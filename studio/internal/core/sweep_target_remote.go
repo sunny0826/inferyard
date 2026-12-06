@@ -57,15 +57,6 @@ func findRemoteService(snap NodeSnapshot, serviceID string) (EngineState, bool) 
 	return EngineState{}, false
 }
 
-func sleepCtx(ctx context.Context, d time.Duration) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(d):
-		return true
-	}
-}
-
 func (t remoteSweepTarget) WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError) {
 	missingSince := time.Now()
 	for {
@@ -88,7 +79,7 @@ func (t remoteSweepTarget) WaitReady(ctx context.Context, serviceID string) (Eng
 		default:
 			missingSince = time.Now()
 		}
-		if !sleepCtx(ctx, remoteSweepPoll) {
+		if !sleepContext(ctx, remoteSweepPoll) {
 			return st, Err("cancelled")
 		}
 	}
@@ -183,7 +174,7 @@ func (t remoteSweepTarget) Report(ctx context.Context, runPath string) (sweepRep
 		if time.Now().After(deadline) {
 			return sweepReport{}, reportUnreadable()
 		}
-		if !sleepCtx(ctx, remoteSweepPoll) {
+		if !sleepContext(ctx, remoteSweepPoll) {
 			return sweepReport{}, Err("cancelled")
 		}
 	}
@@ -216,7 +207,7 @@ func (t remoteSweepTarget) StopService(ctx context.Context, sweepID, serviceID s
 		if st, ok := findRemoteService(snap, serviceID); !ok || !isActiveServiceState(st.State) {
 			return nil
 		}
-		if !sleepCtx(ctx, remoteSweepPoll) {
+		if !sleepContext(ctx, remoteSweepPoll) {
 			return Err("engine_stop_failed")
 		}
 	}

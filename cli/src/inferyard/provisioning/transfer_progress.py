@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from contextlib import contextmanager
 import hashlib
 import json
@@ -16,21 +17,44 @@ from typing import TextIO
 from inferyard.platforms.output_tree import anchored
 from inferyard.platforms.platform_io import open_nofollow, sync_directory
 from inferyard.provisioning.acquire_errors import failure_details
-from inferyard.provisioning.parallel_range import (
-    execute_transfer,
-    parse_content_length,
-)
+from inferyard.provisioning.parallel_range import execute_transfer, parse_content_length
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, json_bytes, linked
+
+
+def publish_file(directory: Path, temporary: str, final: str, *, sync: bool = True) -> None:
+    os.rename(directory / temporary, directory / final)
+    if sync:
+        sync_directory(directory)
+
+
+def cleanup_parts(directory: Path, names: Iterable[str]) -> None:
+    for part in names:
+        try:
+            (directory / part).unlink()
+        except OSError:
+            pass
+
+
+def _open_regular_nofollow_fd(directory: Path, handle, name: str, flags: int) -> int:
+    fd = (
+        open_nofollow(directory / name, flags)
+        if os.name == "nt"
+        else os.open(name, flags | os.O_NOFOLLOW, 0o600, dir_fd=handle)
+    )
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise PreparationError("output_exists")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 class ProgressEmitter:
     """Emit throttled NDJSON transfer.progress events to stderr without URLs or secrets."""
 
     def __init__(
-        self,
-        enabled: bool = False,
-        stream: TextIO | None = None,
-        min_interval_seconds: float = 0.25,
+        self, enabled: bool = False, stream: TextIO | None = None, min_interval_seconds: float = 0.25
     ) -> None:
         self.enabled = bool(enabled)
         self._stream = stream
@@ -61,16 +85,9 @@ class ProgressEmitter:
         return round(rate, 2) if math.isfinite(rate) and rate >= 0 else None
 
     def update(
-        self,
-        stage: str,
-        downloaded_bytes: int,
-        total_bytes: int | None = None,
-        *,
-        force: bool = False,
-        step: int | None = None,
-        step_total: int | None = None,
-        percent: float | None = None,
-        detail: str | None = None,
+        self, stage: str, downloaded_bytes: int, total_bytes: int | None = None, *,
+        force: bool = False, step: int | None = None, step_total: int | None = None,
+        percent: float | None = None, detail: str | None = None,
     ) -> None:
         """Emit a progress line on stage transition, interval elapsed, or forced final update."""
         if not self.enabled:
@@ -78,19 +95,16 @@ class ProgressEmitter:
         now = time.monotonic()
         stage_changed = stage != self._last_stage
         step_changed = step is not None and step != self._last_step
-        transition = stage_changed or step_changed
-        if not force and not transition and self._last_emit_at is not None:
+        if not force and not (stage_changed or step_changed) and self._last_emit_at is not None:
             if (now - self._last_emit_at) < self.min_interval_seconds:
                 return
         downloaded = max(0, int(downloaded_bytes))
-        total = int(total_bytes) if total_bytes is not None and total_bytes > 0 else None
-        rate = self._compute_rate(stage, downloaded, now, stage_changed)
         payload: dict[str, object] = {
             "event": "transfer.progress",
             "stage": stage,
             "downloaded_bytes": downloaded,
-            "total_bytes": total,
-            "bytes_per_second": rate,
+            "total_bytes": int(total_bytes) if total_bytes is not None and total_bytes > 0 else None,
+            "bytes_per_second": self._compute_rate(stage, downloaded, now, stage_changed),
         }
         if step is not None:
             payload["step"] = max(0, int(step))
@@ -98,10 +112,8 @@ class ProgressEmitter:
             payload["step_total"] = int(step_total)
         if percent is not None and math.isfinite(float(percent)):
             payload["percent"] = round(max(0.0, min(100.0, float(percent))), 2)
-        if detail is not None:
-            clean_detail = " ".join(str(detail).replace("\r", " ").replace("\n", " ").split())
-            if clean_detail:
-                payload["detail"] = clean_detail[:200]
+        if detail is not None and (clean := " ".join(str(detail).replace("\r", " ").replace("\n", " ").split())):
+            payload["detail"] = clean[:200]
         target = self._stream if self._stream is not None else sys.stderr
         target.write(json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n")
         target.flush()
@@ -115,28 +127,19 @@ class ResumeDirectory:
     """Safely anchored existing partial output directory for --resume transfers."""
 
     def __init__(self, path: Path, identity: tuple[int, int]) -> None:
-        self.path = path
-        self.identity = identity
+        self.path, self.identity = path, identity
 
     def check(self) -> None:
         with NewDirectory.errors(), anchored(self.path, self.identity):
             pass
 
-    def _open_existing_part_fd(self, tree, handle, name: str, flags: int) -> int:
-        if os.name == "nt":
-            return open_nofollow(self.path / name, flags)
-        return os.open(name, flags | os.O_NOFOLLOW, 0o600, dir_fd=handle)
-
     def part_size(self, name: str) -> int:
         target = self.path / name
         if not os.path.lexists(target):
             return 0
-        if linked(target):
+        if linked(target) or not stat.S_ISREG(target.lstat().st_mode):
             raise PreparationError("output_exists")
-        info = target.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            raise PreparationError("output_exists")
-        return info.st_size
+        return target.lstat().st_size
 
     @contextmanager
     def open_part(self, name: str, *, append: bool):
@@ -145,45 +148,24 @@ class ResumeDirectory:
             if os.path.lexists(target):
                 if linked(target):
                     raise PreparationError("output_exists")
-                fd = self._open_existing_part_fd(tree, handle, name, os.O_RDWR)
-                try:
-                    info = os.fstat(fd)
-                    if not stat.S_ISREG(info.st_mode):
-                        raise PreparationError("output_exists")
-                except BaseException:
-                    os.close(fd)
-                    raise
-                stream = os.fdopen(fd, "r+b")
-                try:
+                fd, mode = _open_regular_nofollow_fd(self.path, handle, name, os.O_RDWR), "r+b"
+            else:
+                fd, mode = tree.file(handle, name), "wb"
+            with os.fdopen(fd, mode) as stream:
+                if mode == "r+b":
                     if append:
                         stream.seek(0, os.SEEK_END)
                     else:
                         stream.seek(0)
                         stream.truncate(0)
-                    yield stream
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                finally:
-                    stream.close()
-            else:
-                fd = tree.file(handle, name)
-                with os.fdopen(fd, "wb") as stream:
-                    yield stream
-                    stream.flush()
-                    os.fsync(stream.fileno())
+                yield stream
+                stream.flush()
+                os.fsync(stream.fileno())
 
     @contextmanager
     def read_part(self, name: str):
-        with NewDirectory.errors(), anchored(self.path, self.identity) as (tree, handle):
-            fd = self._open_existing_part_fd(tree, handle, name, os.O_RDONLY)
-            try:
-                info = os.fstat(fd)
-                if not stat.S_ISREG(info.st_mode):
-                    raise PreparationError("output_exists")
-            except BaseException:
-                os.close(fd)
-                raise
-            with os.fdopen(fd, "rb") as stream:
+        with NewDirectory.errors(), anchored(self.path, self.identity) as (_tree, handle):
+            with os.fdopen(_open_regular_nofollow_fd(self.path, handle, name, os.O_RDONLY), "rb") as stream:
                 yield stream
 
     def json(self, relative: str, value) -> Path:
@@ -193,8 +175,7 @@ class ResumeDirectory:
                 raise PreparationError("output_exists")
             target.unlink()
         with NewDirectory.errors(), anchored(self.path, self.identity) as (tree, handle):
-            fd = tree.file(handle, relative)
-            with os.fdopen(fd, "wb") as stream:
+            with os.fdopen(tree.file(handle, relative), "wb") as stream:
                 stream.write(json_bytes(value))
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -202,11 +183,7 @@ class ResumeDirectory:
 
 
 def open_output_directory(
-    out: Path,
-    *,
-    resume: bool,
-    allowed_parts: set[str],
-    final_names: set[str],
+    out: Path, *, resume: bool, allowed_parts: set[str], final_names: set[str]
 ) -> NewDirectory | ResumeDirectory:
     """Create a fresh NewDirectory, or validate and anchor an existing partial directory."""
     if not resume or not os.path.lexists(out):
@@ -221,31 +198,28 @@ def open_output_directory(
         identity = tree.identity(handle)
     with os.scandir(resolved) as entries:
         for entry in entries:
-            if entry.name in final_names or entry.name not in allowed_parts:
-                raise PreparationError("output_exists")
             entry_path = resolved / entry.name
-            if linked(entry_path):
-                raise PreparationError("output_exists")
-            info = entry_path.lstat()
-            if not stat.S_ISREG(info.st_mode):
+            if (
+                entry.name in final_names
+                or entry.name not in allowed_parts
+                or linked(entry_path)
+                or not stat.S_ISREG(entry_path.lstat().st_mode)
+            ):
                 raise PreparationError("output_exists")
     return ResumeDirectory(resolved, identity)
 
 
-def _unlink_part(directory: Path, part_name: str) -> None:
-    try:
-        (directory / part_name).unlink()
-    except OSError:
-        pass
+@contextmanager
+def _read_new_directory_part(output: NewDirectory, part_name: str):
+    with output.parent(Path()) as (_tree, handle):
+        with os.fdopen(_open_regular_nofollow_fd(output.path, handle, part_name, os.O_RDONLY), "rb") as stream:
+            yield stream
 
 
 def hash_part_file(output: NewDirectory | ResumeDirectory, part_name: str) -> tuple[int, str]:
     """Compute size and SHA-256 over a complete .part file from byte 0."""
     digest, size = hashlib.sha256(), 0
-    if isinstance(output, ResumeDirectory):
-        ctx = output.read_part(part_name)
-    else:
-        ctx = _read_new_directory_part(output, part_name)
+    ctx = output.read_part(part_name) if isinstance(output, ResumeDirectory) else _read_new_directory_part(output, part_name)
     with ctx as stream:
         while chunk := stream.read(1024 * 1024):
             digest.update(chunk)
@@ -254,150 +228,87 @@ def hash_part_file(output: NewDirectory | ResumeDirectory, part_name: str) -> tu
 
 
 @contextmanager
-def _read_new_directory_part(output: NewDirectory, part_name: str):
-    with output.parent(Path()) as (_tree, handle):
-        if os.name == "nt":
-            fd = open_nofollow(output.path / part_name, os.O_RDONLY)
-        else:
-            fd = os.open(part_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=handle)
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise PreparationError("output_exists")
-        except BaseException:
-            os.close(fd)
-            raise
-        with os.fdopen(fd, "rb") as stream:
-            yield stream
-
-
-@contextmanager
 def _open_part_stream(output: NewDirectory | ResumeDirectory, part_name: str, *, append: bool):
-    if isinstance(output, ResumeDirectory):
-        with output.open_part(part_name, append=append) as stream:
-            yield stream
-        return
-    with output.stream(part_name) as stream:
+    with (output.open_part(part_name, append=append) if isinstance(output, ResumeDirectory) else output.stream(part_name)) as stream:
         yield stream
 
 
+def _emit_verify(
+    emitter: ProgressEmitter | None, stage: str, final_bytes: int, *,
+    combined_total: int | None, fallback_total: int | None, use_file_total: bool,
+    step: int | None, step_total: int | None, detail: str | None,
+) -> None:
+    if emitter is not None:
+        total = combined_total if combined_total is not None else (fallback_total if use_file_total else None)
+        emitter.update(stage, final_bytes, total, step=step, step_total=step_total, detail=detail)
+
+
 def download_resumable_part(
-    client,
-    url: str,
-    output: NewDirectory | ResumeDirectory,
-    part_name: str,
-    *,
-    incomplete_reason: str,
-    headers: dict[str, str] | None = None,
-    resume: bool = False,
-    expected_size: int | None = None,
-    expected_sha256: str | None = None,
-    require_nonempty: bool = False,
-    checksum_mismatch_reason: str = "engine_checksum_mismatch",
-    emitter: ProgressEmitter | None = None,
-    base_offset: int = 0,
-    combined_total: int | None = None,
-    use_file_total: bool = True,
-    download_stage: str = "downloading",
-    verify_stage: str = "verifying",
-    step: int | None = None,
-    step_total: int | None = None,
-    detail: str | None = None,
+    client, url: str, output: NewDirectory | ResumeDirectory, part_name: str, *,
+    incomplete_reason: str, headers: dict[str, str] | None = None, resume: bool = False,
+    expected_size: int | None = None, expected_sha256: str | None = None,
+    require_nonempty: bool = False, checksum_mismatch_reason: str = "engine_checksum_mismatch",
+    emitter: ProgressEmitter | None = None, base_offset: int = 0,
+    combined_total: int | None = None, use_file_total: bool = True,
+    download_stage: str = "downloading", verify_stage: str = "verifying",
+    step: int | None = None, step_total: int | None = None, detail: str | None = None,
 ) -> tuple[int, str]:
     """Stream one file into part_name with optional HTTP Range resume and full SHA-256."""
     offset = output.part_size(part_name) if (resume and isinstance(output, ResumeDirectory)) else 0
     if resume and offset > 0 and expected_size is not None and offset > expected_size:
-        _unlink_part(output.path, part_name)
+        cleanup_parts(output.path, (part_name,))
         offset = 0
-    if resume and expected_sha256 is not None and offset > 0 and (
-        expected_size is None or offset == expected_size
+    if resume and offset > 0 and (
+        (expected_sha256 is not None and (expected_size is None or offset == expected_size))
+        or (expected_sha256 is None and expected_size is not None and offset == expected_size)
     ):
         existing_size, existing_digest = hash_part_file(output, part_name)
-        if existing_digest == expected_sha256:
-            reported_total = (
-                combined_total
-                if combined_total is not None
-                else (existing_size if use_file_total else None)
+        if expected_sha256 is None or existing_digest == expected_sha256:
+            _emit_verify(
+                emitter, verify_stage, base_offset + existing_size,
+                combined_total=combined_total, fallback_total=existing_size,
+                use_file_total=use_file_total, step=step, step_total=step_total, detail=detail,
             )
-            if emitter is not None:
-                emitter.update(
-                    verify_stage,
-                    base_offset + existing_size,
-                    reported_total,
-                    step=step,
-                    step_total=step_total,
-                    detail=detail,
-                )
             return existing_size, existing_digest
         if expected_size is not None and offset == expected_size:
-            _unlink_part(output.path, part_name)
+            cleanup_parts(output.path, (part_name,))
             offset = 0
-    elif resume and expected_size is not None and offset > 0 and offset == expected_size:
-        existing_size, existing_digest = hash_part_file(output, part_name)
-        reported_total = (
-            combined_total
-            if combined_total is not None
-            else (existing_size if use_file_total else None)
-        )
-        if emitter is not None:
-            emitter.update(
-                verify_stage,
-                base_offset + existing_size,
-                reported_total,
-                step=step,
-                step_total=step_total,
-                detail=detail,
-            )
-        return existing_size, existing_digest
 
-    req_headers = dict(headers or {"Accept-Encoding": "identity"})
-    downloaded, file_total, _inline_digest = execute_transfer(
-        client,
-        url,
-        lambda append, _off: _open_part_stream(output, part_name, append=append),
-        incomplete_reason=incomplete_reason,
-        headers=req_headers,
-        offset=offset,
-        resume=resume,
-        compute_sha256=False,
-        on_invalid_range=lambda: _unlink_part(output.path, part_name),
-        emitter=emitter,
-        base_offset=base_offset,
-        combined_total=combined_total,
-        use_file_total=use_file_total,
-        download_stage=download_stage,
-        step=step,
-        step_total=step_total,
-        detail=detail,
+    downloaded, file_total, _ = execute_transfer(
+        client, url, lambda append, _off: _open_part_stream(output, part_name, append=append),
+        incomplete_reason=incomplete_reason, headers=dict(headers or {"Accept-Encoding": "identity"}),
+        offset=offset, resume=resume, compute_sha256=False,
+        on_invalid_range=lambda: cleanup_parts(output.path, (part_name,)),
+        emitter=emitter, base_offset=base_offset, combined_total=combined_total,
+        use_file_total=use_file_total, download_stage=download_stage,
+        step=step, step_total=step_total, detail=detail,
     )
 
     final_bytes = base_offset + downloaded
-    reported_total = (
-        combined_total
-        if combined_total is not None
-        else ((file_total or final_bytes) if use_file_total else None)
+    _emit_verify(
+        emitter, verify_stage, final_bytes, combined_total=combined_total,
+        fallback_total=file_total or final_bytes, use_file_total=use_file_total,
+        step=step, step_total=step_total, detail=detail,
     )
-    if emitter is not None:
-        emitter.update(
-            verify_stage,
-            final_bytes,
-            reported_total,
-            step=step,
-            step_total=step_total,
-            detail=detail,
-        )
 
     size, actual = hash_part_file(output, part_name)
     if (expected_size is not None and size != expected_size) or (require_nonempty and size == 0):
-        _unlink_part(output.path, part_name)
-        raise PreparationError(
-            incomplete_reason,
-            details=failure_details("download_body", "transfer_error"),
-        )
+        cleanup_parts(output.path, (part_name,))
+        raise PreparationError(incomplete_reason, details=failure_details("download_body", "transfer_error"))
     if expected_sha256 is not None and actual != expected_sha256:
-        _unlink_part(output.path, part_name)
-        raise PreparationError(
-            checksum_mismatch_reason,
-            details=failure_details("verify", checksum_mismatch_reason),
-        )
+        cleanup_parts(output.path, (part_name,))
+        raise PreparationError(checksum_mismatch_reason, details=failure_details("verify", checksum_mismatch_reason))
     sync_directory(output.path)
     return size, actual
+
+
+__all__ = [
+    "ProgressEmitter",
+    "ResumeDirectory",
+    "cleanup_parts",
+    "download_resumable_part",
+    "hash_part_file",
+    "open_output_directory",
+    "parse_content_length",
+    "publish_file",
+]

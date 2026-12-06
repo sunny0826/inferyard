@@ -3,8 +3,8 @@
 import os
 import sys
 from pathlib import Path
-from inferyard.errors import EvidenceError, PreflightError
 
+from inferyard.errors import EvidenceError, PreflightError
 
 SOURCE = "linux.proc.host_minus_bound_pid.v1"
 MACOS_SOURCE = "macos.psutil.host_minus_bound_pid.v1"
@@ -15,9 +15,7 @@ def native_macos(root=Path("/proc")):
 
 
 def clock_ticks_per_second(root=Path("/proc")):
-    if native_macos(root):
-        return 1_000_000
-    return os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else None
+    return 1_000_000 if native_macos(root) else (os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else None)
 
 
 def read_boot_id(root=Path("/proc")):
@@ -32,6 +30,23 @@ def read_boot_id(root=Path("/proc")):
     return value
 
 
+def external_cpu_row(source, phase, request, started, finished, pid, ticks, boot, hz, host, service, reason):
+    return {
+        "source": source,
+        "phase": phase,
+        "request_id": request,
+        "read_started_ns": started,
+        "read_finished_ns": finished,
+        "server_pid": pid,
+        "process_start_ticks": ticks,
+        "boot_id": boot,
+        "clock_ticks_per_second": hz,
+        "host_ticks": host,
+        "service_ticks": service,
+        "missing_reason": reason,
+    }
+
+
 def capture(pid, ticks, boot, hz, phase, request, clock, root=Path("/proc")):
     if native_macos(root):
         from inferyard.platforms.external_cpu_macos import capture as capture_macos
@@ -39,9 +54,7 @@ def capture(pid, ticks, boot, hz, phase, request, clock, root=Path("/proc")):
         return capture_macos(pid, ticks, boot, hz, phase, request, clock)
     from inferyard.platforms.resources_linux import read_cpu
 
-    started = clock()
-    host = service = None
-    reason = None
+    started, host, service, reason = clock(), None, None, None
     try:
         if not boot or (root / "sys/kernel/random/boot_id").read_text().strip() != boot:
             raise PreflightError("boot_identity_changed")
@@ -56,26 +69,11 @@ def capture(pid, ticks, boot, hz, phase, request, clock, root=Path("/proc")):
     except OSError, ValueError, IndexError, PreflightError:
         host = service = None
         reason = "external_cpu_source_unavailable_or_changed"
-    return {
-        "source": SOURCE,
-        "phase": phase,
-        "request_id": request,
-        "read_started_ns": started,
-        "read_finished_ns": clock(),
-        "server_pid": pid,
-        "process_start_ticks": ticks,
-        "boot_id": boot,
-        "clock_ticks_per_second": hz,
-        "host_ticks": host,
-        "service_ticks": service,
-        "missing_reason": reason,
-    }
+    return external_cpu_row(SOURCE, phase, request, started, clock(), pid, ticks, boot, hz, host, service, reason)
 
 
 def reduce_external_cpu(records, endpoint, interval_ms):
-    intervals = []
-    previous = None
-    last_start = -1
+    intervals, previous, last_start = [], None, -1
     source = records[0].get("source") if records and isinstance(records[0], dict) else SOURCE
     macos = source == MACOS_SOURCE
     for row in records:
@@ -83,10 +81,7 @@ def reduce_external_cpu(records, endpoint, interval_ms):
             not isinstance(row, dict)
             or source not in (SOURCE, MACOS_SOURCE)
             or row.get("source") != source
-            or any(
-                type(row.get(k)) is not int or row[k] < 0
-                for k in ("read_started_ns", "read_finished_ns")
-            )
+            or any(type(row.get(k)) is not int or row[k] < 0 for k in ("read_started_ns", "read_finished_ns"))
             or row["read_finished_ns"] < row["read_started_ns"]
             or row["read_started_ns"] < last_start
         ):
@@ -110,9 +105,8 @@ def reduce_external_cpu(records, endpoint, interval_ms):
             or (macos and row["clock_ticks_per_second"] != 1_000_000)
         ):
             raise EvidenceError("invalid_external_cpu_counters")
-        reason, value = "baseline_only", None
+        reason, value, left = "baseline_only", None, None
         at = (row["read_started_ns"] + row["read_finished_ns"]) // 2
-        left = None
         if not known:
             reason = row.get("missing_reason") or "source_unavailable"
         elif previous is not None:
@@ -137,8 +131,7 @@ def reduce_external_cpu(records, endpoint, interval_ms):
                 elif service_delta > busy:
                     reason = "host_process_counter_skew"
                 else:
-                    value = (busy - service_delta) / total * 100
-                    reason = None
+                    value, reason = (busy - service_delta) / total * 100, None
         intervals.append(
             {
                 "start_ns": left,

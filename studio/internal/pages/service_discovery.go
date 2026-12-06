@@ -67,11 +67,7 @@ func (s *viewState) managedServiceView(c *ui.Context) {
 		ui.Text(c, trf(c, "engine.service.state_line", "state", stateLabel(state.State)))
 	case state.State == "orphaned":
 		heading(c, tr(c, "engine.service.orphan_heading"), 3)
-		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateWarning,
-			Size:    bannerCompact,
-			Message: tr(c, "engine.service.orphan_notice"),
-		})
+		compactNotice(c, stateWarning, tr(c, "engine.service.orphan_notice"))
 	default:
 		ui.Text(c, tr(c, "engine.service.none_managed")).TextColor(tokens(c).Color.FgSecondary)
 		return

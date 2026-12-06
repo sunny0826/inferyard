@@ -160,11 +160,7 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 	total := len(rec.Items)
 	finished := done + failed + excluded + skipped
 	title := sweepRecordTitle(rec)
-	multiEngineCombo := rec.IsCombo() && len(rec.Combo.Engines) > 1
-	singleEngine := strings.TrimSpace(rec.Base.Engine)
-	if singleEngine == "" && rec.IsCombo() && len(rec.Combo.Engines) == 1 {
-		singleEngine = strings.TrimSpace(rec.Combo.Engines[0])
-	}
+	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(rec)
 	nodeID := cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID)
 	openBatch := func() { s.openSweepFromReports(rec.ID, "") }
 
@@ -178,21 +174,9 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 			headerBtn := ui.Row(c.Key("open-report-sweep-"+rec.ID)).Grow(1).MinWidth(200).AlignItems(ui.Center).Gap(t.Density.Stack).
 				Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.Control).
 				Role(ui.RoleButton).Focusable().Label(title).OnClick(openBatch)
-			if headerBtn.Pressed() {
-				headerBtn.Background(t.Color.SurfacePressed)
-			} else if headerBtn.Hovered() {
-				headerBtn.Background(t.Color.SurfaceHover)
-			}
+			applyHoverPressBg(headerBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 			headerBtn.Children(func() {
-				if multiEngineCombo {
-					ui.Box(c).Size(40, 40).Radius(iconR).Shrink(0).
-						Background(brandIconTileBg(c)).Border(1, t.Color.BorderSubtle).
-						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						components.Icon(c, remixicon.SlidersHorizontal).Size(18, 18).TextColor(t.Color.FgPrimary)
-					})
-				} else {
-					engineIconBox(c, s.engineIconHint(cmp.Or(singleEngine, rec.Family)), 40, iconR)
-				}
+				s.renderSweepRecordIcon(c, rec, 40, 18, iconR)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						ui.Text(c, title).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
@@ -370,27 +354,25 @@ func (s *viewState) reportSourceView(c *ui.Context, report *reportViewState, run
 				reportKVRow(c, tr(c, "reports.detail.source.batch"), trf(c, "sweep.history.mode", "id", sweepShortID(sweepID)), true, false, false)
 			}
 			reportKVDivider(c)
-			label := tr(c, "common.stop_reason")
-			val := stopReasonLabelFor(c, run.Summary.StopReason)
+			label, val := tr(c, "common.stop_reason"), stopReasonLabelFor(c, run.Summary.StopReason)
+			renderStopVal := func() {
+				if run.Summary.StopReason == "" {
+					ui.Text(c, val).TextColor(t.Color.FgTertiary)
+				} else {
+					inlineBadge(c, val, stopReasonStateKind(run.Summary.StopReason), badgeOptions{Size: sizeSM, Style: badgeDot})
+				}
+			}
 			if compactLayout(c) {
 				ui.Column(c).FillWidth().Gap(2).Padding(t.Density.Tight, 0).Children(func() {
 					ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					if run.Summary.StopReason == "" {
-						ui.Text(c, val).TextColor(t.Color.FgTertiary)
-					} else {
-						inlineBadge(c, val, stopReasonStateKind(run.Summary.StopReason), badgeOptions{Size: sizeSM, Style: badgeDot})
-					}
+					renderStopVal()
 				})
 			} else {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0).Children(func() {
 					ui.Box(c).Width(c.Theme().Rem(9)).Shrink(0).Children(func() {
 						ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					})
-					if run.Summary.StopReason == "" {
-						ui.Text(c, val).TextColor(t.Color.FgTertiary)
-					} else {
-						inlineBadge(c, val, stopReasonStateKind(run.Summary.StopReason), badgeOptions{Size: sizeSM, Style: badgeDot})
-					}
+					renderStopVal()
 				})
 			}
 			if srcPath := strings.TrimSpace(run.Source.Path); srcPath != "" {

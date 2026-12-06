@@ -135,21 +135,20 @@ func renderTactileTextButtonContent(
 	})
 }
 
-func outlineButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonOutline, sizeMD, label)
+func dotBadgeMinWidth(c *ui.Context, fontSize, extra float32, labels ...string) float32 {
+	var maxW float32
+	for _, label := range labels {
+		if w := tabularSampleWidth(c, label, fontSize, 400); w > maxW {
+			maxW = w
+		}
+	}
+	return maxW + extra
 }
 
-func tertiaryButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonOutline, sizeMD, label)
-}
-
-func ghostButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonGhost, sizeMD, label)
-}
-
-func textButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonLink, sizeMD, label)
-}
+func outlineButton(c *ui.Context, label string) ui.Element  { return sizedButton(c, components.ButtonOutline, sizeMD, label) }
+func tertiaryButton(c *ui.Context, label string) ui.Element { return sizedButton(c, components.ButtonOutline, sizeMD, label) }
+func ghostButton(c *ui.Context, label string) ui.Element    { return sizedButton(c, components.ButtonGhost, sizeMD, label) }
+func textButton(c *ui.Context, label string) ui.Element     { return sizedButton(c, components.ButtonLink, sizeMD, label) }
 
 func iconButton(c *ui.Context, icon func() *ui.SVG, label string, style components.IconButtonStyle) ui.Element {
 	t := tokens(c)

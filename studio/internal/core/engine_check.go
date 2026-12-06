@@ -187,11 +187,7 @@ func (s *Service) VerifyEngines() {
 	var todo []engineCheckTarget
 	s.checkMu.Lock()
 	if cliKey != s.checkCLI {
-		s.checkCLI = cliKey
-		s.checkGeneration++
-		s.checks = map[string]engineCheckEntry{}
-		s.checkInflight = map[string]bool{}
-		s.checkSupported = true
+		s.resetEngineCheckCacheLocked(cliKey)
 	}
 	targets := make([]engineCheckTarget, 0, len(data.engines))
 	for _, e := range data.engines {
@@ -267,10 +263,7 @@ func (s *Service) runEngineCheck(t engineCheckTarget) {
 		cancel()
 		switch {
 		case e == nil && result.Eligible:
-			eligibility = EngineEligibility{State: EngineCheckEligible, Version: str(result.ReportedVersion), Release: result.ExpectedRelease, Mode: str(result.Mode)}
-			if result.Modes != nil {
-				eligibility.Modes = map[string]bool{"cpu": result.Modes.CPU, "metal": result.Modes.Metal}
-			}
+			eligibility = eligibleFromCheckResult(result, false)
 			verified = true
 		case e == nil:
 			eligibility = EngineEligibility{State: EngineCheckIneligible, Reason: str(result.Reason), Release: result.ExpectedRelease}
@@ -278,11 +271,7 @@ func (s *Service) runEngineCheck(t engineCheckTarget) {
 		case e.Code == "cli_outdated":
 			eligibility = EngineEligibility{State: EngineCheckUnknown, Reason: "cli_outdated"}
 		default:
-			eligibility = EngineEligibility{
-				State:  EngineCheckUnknown,
-				Reason: e.Code,
-				Detail: engineCheckErrorDetail(e),
-			}
+			eligibility = EngineEligibility{State: EngineCheckUnknown, Reason: e.Code, Detail: engineCheckErrorDetail(e)}
 			if len(e.Limitations) > 0 {
 				eligibility.Reason = e.Limitations[0]
 			}
@@ -325,6 +314,32 @@ func engineCheckErrorDetail(e *ApiError) string {
 	return ""
 }
 
+func eligibleFromCheckResult(result inferyard.EngineCheck, installation bool) EngineEligibility {
+	eligibility := EngineEligibility{
+		State:   EngineCheckEligible,
+		Version: str(result.ReportedVersion),
+		Release: result.ExpectedRelease,
+		Mode:    str(result.Mode),
+	}
+	if result.Modes != nil {
+		eligibility.Modes = map[string]bool{"cpu": result.Modes.CPU, "metal": result.Modes.Metal}
+	}
+	if installation {
+		eligibility.Family = str(result.Family)
+		eligibility.DeclarationSHA256 = result.DeclarationSHA256
+		eligibility.VerificationScope = "installation_runtime_closure_only"
+	}
+	return eligibility
+}
+
+func (s *Service) resetEngineCheckCacheLocked(cliKey string) {
+	s.checkCLI = cliKey
+	s.checkGeneration++
+	s.checks = map[string]engineCheckEntry{}
+	s.checkInflight = map[string]bool{}
+	s.checkSupported = true
+}
+
 func (s *Service) captureCheckGeneration(p InferyardProbe) (string, uint64) {
 	cliKey := str(p.Path) + "|" + str(p.Version) + "|" + p.Status
 	s.checkMu.Lock()
@@ -339,11 +354,7 @@ func (s *Service) captureCheckGeneration(p InferyardProbe) (string, uint64) {
 		s.checkCLI = cliKey
 		s.checkSupported = true
 	} else if s.checkCLI != cliKey {
-		s.checkCLI = cliKey
-		s.checkGeneration++
-		s.checks = map[string]engineCheckEntry{}
-		s.checkInflight = map[string]bool{}
-		s.checkSupported = true
+		s.resetEngineCheckCacheLocked(cliKey)
 	}
 	return cliKey, s.checkGeneration
 }
@@ -352,18 +363,7 @@ func (s *Service) cacheInstallationCheck(cliKey string, generation uint64, path,
 	if !result.Eligible {
 		return
 	}
-	eligibility := EngineEligibility{
-		State:             EngineCheckEligible,
-		Version:           str(result.ReportedVersion),
-		Release:           result.ExpectedRelease,
-		Mode:              str(result.Mode),
-		Family:            str(result.Family),
-		DeclarationSHA256: result.DeclarationSHA256,
-		VerificationScope: "installation_runtime_closure_only",
-	}
-	if result.Modes != nil {
-		eligibility.Modes = map[string]bool{"cpu": result.Modes.CPU, "metal": result.Modes.Metal}
-	}
+	eligibility := eligibleFromCheckResult(result, true)
 	s.checkMu.Lock()
 	defer s.checkMu.Unlock()
 	if s.checkCLI != cliKey || s.checkGeneration != generation || s.checkInflight[path] {
@@ -380,11 +380,7 @@ func (s *Service) resetEngineChecks() {
 		return
 	}
 	s.checkMu.Lock()
-	s.checkCLI = ""
-	s.checkGeneration++
-	s.checks = map[string]engineCheckEntry{}
-	s.checkInflight = map[string]bool{}
-	s.checkSupported = true
+	s.resetEngineCheckCacheLocked("")
 	s.checkMu.Unlock()
 }
 

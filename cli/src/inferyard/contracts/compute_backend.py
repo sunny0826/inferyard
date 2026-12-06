@@ -2,18 +2,7 @@
 
 from __future__ import annotations
 
-_EXACT_LABELS = {
-    "cpu": "CPU",
-    "cuda": "GPU · CUDA",
-    "metal": "GPU · Metal",
-    "hip": "GPU · HIP",
-    "rocm": "GPU · HIP",
-    "vulkan": "GPU · Vulkan",
-    "sycl": "GPU · SYCL",
-    "gpu": "GPU",
-}
-
-_TOKEN_LABELS = (
+_LABELS = (
     ("cuda", "GPU · CUDA"),
     ("rocm", "GPU · HIP"),
     ("hip", "GPU · HIP"),
@@ -23,25 +12,20 @@ _TOKEN_LABELS = (
     ("gpu", "GPU"),
     ("cpu", "CPU"),
 )
+_EXACT = dict(_LABELS)
 
 
 def compute_backend_label(raw: object) -> str:
     value = str(raw or "").strip().lower()
     if not value:
         return ""
-    if value in _EXACT_LABELS:
-        return _EXACT_LABELS[value]
-    for token, label in _TOKEN_LABELS:
-        if token in value:
-            return label
-    return str(raw).strip()
+    if value in _EXACT:
+        return _EXACT[value]
+    return next((label for token, label in _LABELS if token in value), str(raw).strip())
 
 
 def backend_from_loaded_config(loaded: object) -> str:
     cfg = getattr(loaded, "config", None)
-    if hasattr(cfg, "to_dict"):
-        cfg = cfg.to_dict()
+    cfg = cfg.to_dict() if hasattr(cfg, "to_dict") else cfg
     engine = cfg.get("engine") if isinstance(cfg, dict) else None
-    if not isinstance(engine, dict):
-        return ""
-    return str(engine.get("backend") or "").strip()
+    return str(engine.get("backend") or "").strip() if isinstance(engine, dict) else ""

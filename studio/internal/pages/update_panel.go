@@ -167,18 +167,7 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 }
 
 func updateExternalButton(c *ui.Context, label string) ui.Element {
-	m := tactileButtonMetricsFor(c, sizeMD)
-	b := outlineButton(c, "").Label(label).Cursor(ui.CursorPointer)
-	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconTrailing)
-	b.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
-			ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).SingleLine()
-			ui.Box(c).Size(m.IconSize, m.IconSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				components.Icon(c, remixicon.ArrowUpRight).Size(m.ArrowSize, m.ArrowSize).Role(ui.RoleNone)
-			})
-		})
-	})
-	return b
+	return trailingIconButton(c, components.ButtonOutline, label, remixicon.ArrowUpRight).Cursor(ui.CursorPointer)
 }
 
 func (s *viewState) updateChangelogCard(c *ui.Context, st core.UpdateState) {
@@ -255,10 +244,13 @@ func (s *viewState) updateDialog(c *ui.Context) {
 
 				workloads := s.effectiveUpdateWorkloads()
 				showWorkloads := workloads.Any() && (st.State == core.UpdateAvailable || st.State == core.UpdateDownloading || st.State == core.UpdateVerifying || st.State == core.UpdateReadyToApply)
-				collapseReveal(c, "update-workloads-wrap", showWorkloads, 0, func() {
-					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Icon: remixicon.TriangleAlert, Message: formatUpdateWorkloadWarningFor(loc, workloads)})
-				})
+				compactNoticeReveal(c, "update-workloads-wrap", showWorkloads, 0, stateWarning, formatUpdateWorkloadWarningFor(loc, workloads))
 
+				closeBtn := func() {
+					if button(c, tr(c, "common.close")).Clicked() {
+						s.updateDialogOpen = false
+					}
+				}
 				switch st.State {
 				case core.UpdateIdle, core.UpdateUpToDate:
 					msg := tr(c, "update.dialog.idle_msg")
@@ -267,9 +259,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 					}
 					prettyText(c, msg).TextColor(t.Color.FgSecondary)
 					updateDialogActions(c, func() {
-						if button(c, tr(c, "common.close")).Clicked() {
-							s.updateDialogOpen = false
-						}
+						closeBtn()
 						if updateExternalButton(c, tr(c, "update.prompt.view_changelog")).Clicked() {
 							s.openUpdateURL(c, core.DefaultReleasesURL)
 						}
@@ -281,20 +271,12 @@ func (s *viewState) updateDialog(c *ui.Context) {
 				case core.UpdateChecking:
 					progressBar(c, -1, tr(c, "update.progress.checking"))
 					prettyText(c, tr(c, "update.dialog.checking_msg")).TextColor(t.Color.FgSecondary)
-					updateDialogActions(c, func() {
-						if button(c, tr(c, "common.close")).Clicked() {
-							s.updateDialogOpen = false
-						}
-					}, nil)
+					updateDialogActions(c, closeBtn, nil)
 				case core.UpdateAvailable:
 					if !st.CanSelfUpdate && st.SelfUpdateBlock != "" {
-						noticeBanner(c, noticeBannerOptions{Kind: stateInfo, Size: bannerCompact, Message: st.SelfUpdateBlock})
+						compactNotice(c, stateInfo, st.SelfUpdateBlock)
 					}
-					updateDialogActions(c, func() {
-						if button(c, tr(c, "common.close")).Clicked() {
-							s.updateDialogOpen = false
-						}
-					}, func() {
+					updateDialogActions(c, closeBtn, func() {
 						if st.CanSelfUpdate && st.Release != nil && st.Release.AssetURL != "" && st.Release.ChecksumsURL != "" {
 							if primaryButton(c, tr(c, "update.action.update_now")).Clicked() {
 								s.triggerUpdateStart()
@@ -308,9 +290,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 						if button(c, tr(c, "common.action.cancel_download")).Clicked() {
 							s.triggerUpdateCancel()
 						}
-						if button(c, tr(c, "common.close")).Clicked() {
-							s.updateDialogOpen = false
-						}
+						closeBtn()
 					}, nil)
 				case core.UpdateVerifying:
 					progressBar(c, -1, tr(c, "update.progress.verifying"))
@@ -327,11 +307,9 @@ func (s *viewState) updateDialog(c *ui.Context) {
 						}
 					}, func() {
 						stopAndInstall := workloads.Any()
-						label := tr(c, "update.action.update_and_restart")
-						variant := components.ButtonPrimary
+						label, variant := tr(c, "update.action.update_and_restart"), components.ButtonPrimary
 						if stopAndInstall {
-							label = tr(c, "update.action.stop_and_install")
-							variant = components.ButtonGhost
+							label, variant = tr(c, "update.action.stop_and_install"), components.ButtonGhost
 						}
 						btn := morphingLabelButton(c, "update-apply-btn", variant, sizeMD, label).Disabled(s.updateRPCBusy)
 						if stopAndInstall {
@@ -349,16 +327,14 @@ func (s *viewState) updateDialog(c *ui.Context) {
 					if errMsg == "" {
 						errMsg = tr(c, "update.dialog.error_fallback")
 					}
-					noticeBanner(c, noticeBannerOptions{Kind: stateDanger, Size: bannerCompact, Icon: remixicon.CircleAlert, Message: errMsg})
+					compactNotice(c, stateDanger, errMsg)
 					updateDialogActions(c, func() {
 						if st.FallbackPath != "" {
 							if outlineButton(c, tr(c, "update.action.open_package")).Clicked() {
 								s.openUpdatePath(st.FallbackPath)
 							}
 						}
-						if button(c, tr(c, "common.close")).Clicked() {
-							s.updateDialogOpen = false
-						}
+						closeBtn()
 					}, func() {
 						if primaryButton(c, tr(c, "common.retry")).Disabled(s.updateRPCBusy).Clicked() {
 							s.triggerUpdateRetry()
@@ -390,7 +366,7 @@ func applyUpdateDangerFace(c *ui.Context, b ui.Element) {
 func updateDialogActions(c *ui.Context, secondary, primary func()) {
 	t := tokens(c)
 	ui.Box(c).Grow(1)
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+	cardDivider(c)
 	ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 		if secondary != nil {
 			secondary()

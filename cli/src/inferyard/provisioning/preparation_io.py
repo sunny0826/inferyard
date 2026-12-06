@@ -3,16 +3,19 @@
 import errno
 import hashlib
 import json
+import math
 import os
 import platform
 import stat
+import tempfile
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.output_tree import anchored
-from inferyard.platforms.platform_io import is_reparse
+from inferyard.platforms.platform_io import is_reparse, sync_directory
 
 
 class PreparationError(RuntimeError):
@@ -55,6 +58,100 @@ def read_json(path, reason="invalid_input"):
 
 def sha256(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def utc_now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def validate_positive_timeout(seconds, *, reason: str = "invalid_input") -> float:
+    try:
+        valid = type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise PreparationError(reason)
+    return float(seconds)
+
+
+def resolve_output_path(
+    out,
+    *,
+    resume: bool,
+    inputs=(),
+    stage: str = "preflight",
+    mkdir_parent: bool = False,
+    require_dir_on_resume: bool = False,
+    classify_cause: bool = True,
+) -> Path:
+    from inferyard.provisioning.acquire_errors import classify_os_error, failure_details
+
+    try:
+        if mkdir_parent:
+            Path(out).absolute().parent.mkdir(parents=True, exist_ok=True)
+        if resume:
+            candidate = Path(out).absolute()
+            parent = candidate.parent.resolve(strict=True)
+            if not parent.is_dir():
+                raise NotADirectoryError(parent)
+            out_path = parent / candidate.name
+            if require_dir_on_resume and os.path.lexists(out_path) and (
+                linked(out_path) or not out_path.is_dir()
+            ):
+                raise PreparationError("output_exists")
+            return out_path
+        return new_path(out, inputs=inputs)
+    except OSError as exc:
+        cause = classify_os_error(exc) if classify_cause else "io_error"
+        raise PreparationError("io_error", 4, details=failure_details(stage, cause)) from None
+
+
+def atomic_write_bytes(
+    target: Path,
+    data: bytes,
+    *,
+    prefix: str = ".tmp-",
+    mode: int = 0o600,
+    sync_parent: bool = True,
+) -> Path:
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=prefix, suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, target)
+        if sync_parent:
+            sync_directory(target.parent)
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return target.resolve(strict=True)
+
+
+def write_installation_file(target: Path, payload: dict, *, resume: bool) -> str:
+    from inferyard.platforms.local_engines.detect import write_installation
+
+    if not resume or not os.path.lexists(target):
+        try:
+            return write_installation(target, payload)
+        except FileExistsError:
+            raise PreparationError("output_exists") from None
+    if linked(target) or not target.is_file():
+        raise PreparationError("output_exists")
+    return str(atomic_write_bytes(target, json_bytes(payload), prefix=".installation-"))
 
 
 def linked(path):

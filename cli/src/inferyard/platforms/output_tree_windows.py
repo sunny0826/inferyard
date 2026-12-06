@@ -2,74 +2,42 @@
 
 CreateFileW OPEN_REPARSE_POINT opens the link itself; handle attributes reject it.
 Omitting FILE_SHARE_WRITE/DELETE prevents reparse mutation and rename while held.
-https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-createfilew
 """
 
-import ctypes
 import os
-from ctypes import wintypes
 from pathlib import Path
 
 from inferyard.platforms.output_tree import ChangedDirectory
-from inferyard.platforms.windows_api import _long_path
+from inferyard.platforms.windows_api import (
+    FileInformation,
+    _kernel,
+    _long_path,
+    close_handle,
+    create_file_handle,
+    file_info_by_handle,
+)
 
-
-class FileInformation(ctypes.Structure):
-    _fields_ = [
-        ("attributes", wintypes.DWORD),
-        ("creation", wintypes.FILETIME),
-        ("access", wintypes.FILETIME),
-        ("write", wintypes.FILETIME),
-        ("volume", wintypes.DWORD),
-        ("size_high", wintypes.DWORD),
-        ("size_low", wintypes.DWORD),
-        ("links", wintypes.DWORD),
-        ("index_high", wintypes.DWORD),
-        ("index_low", wintypes.DWORD),
-    ]
+__all__ = ["FileInformation", "WindowsTree"]
 
 
 class WindowsTree:
     def __init__(self):
         self.handles = []
         self.paths = {}
-        self.api = ctypes.WinDLL("kernel32", use_last_error=True)
-        self.api.CreateFileW.argtypes = [
-            wintypes.LPCWSTR,
-            wintypes.DWORD,
-            wintypes.DWORD,
-            ctypes.c_void_p,
-            wintypes.DWORD,
-            wintypes.DWORD,
-            wintypes.HANDLE,
-        ]
-        self.api.CreateFileW.restype = wintypes.HANDLE
-        self.api.GetFileInformationByHandle.argtypes = [
-            wintypes.HANDLE,
-            ctypes.POINTER(FileInformation),
-        ]
-        self.api.GetFileInformationByHandle.restype = wintypes.BOOL
-        self.api.CloseHandle.argtypes = [wintypes.HANDLE]
-        self.api.CloseHandle.restype = wintypes.BOOL
+        self.api = _kernel()
 
     def info(self, handle):
-        info = FileInformation()
-        if not self.api.GetFileInformationByHandle(handle, ctypes.byref(info)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        return info
+        return file_info_by_handle(handle, library=self.api)
 
     def descend(self, parent, name, *, create=False, exclusive=False):
-        path = self.paths[parent] / name if parent is not None else Path(name)
-        path = Path(_long_path(path))
+        path = Path(_long_path(self.paths[parent] / name if parent is not None else Path(name)))
         if create:
             try:
                 path.mkdir()
             except FileExistsError:
                 if exclusive:
                     raise
-        handle = self.api.CreateFileW(str(path), 0x80, 1, None, 3, 0x02200000, None)
-        if handle == ctypes.c_void_p(-1).value:
-            raise ctypes.WinError(ctypes.get_last_error())
+        handle = create_file_handle(path, 0x80, 1, 3, library=self.api)
         self.handles.append(handle)
         info = self.info(handle)
         if info.attributes & 0x400 or not info.attributes & 0x10:
@@ -91,4 +59,4 @@ class WindowsTree:
 
     def close(self):
         for handle in reversed(self.handles):
-            self.api.CloseHandle(handle)
+            close_handle(handle, library=self.api)

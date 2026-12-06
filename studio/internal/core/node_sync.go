@@ -22,18 +22,11 @@ func decodeRemoteRecord(raw json.RawMessage, keys []string) (map[string]any, err
 	}
 	for _, key := range keys {
 		if payload, ok := record[key]; ok {
-			encoded, err := json.Marshal(payload)
-			if err != nil {
-				return nil, err
+			inner, ok := payload.(map[string]any)
+			if !ok {
+				return nil, errors.New("nested record must be object")
 			}
-			var inner map[string]any
-			innerDec := json.NewDecoder(bytes.NewReader(encoded))
-			innerDec.UseNumber()
-			if err := innerDec.Decode(&inner); err != nil {
-				return nil, err
-			}
-			record = inner
-			break
+			return inner, nil
 		}
 	}
 	return record, nil
@@ -180,15 +173,9 @@ func decodeRemoteExitNotice(raw json.RawMessage) (ServiceExitNotice, error) {
 }
 
 func decodeRemoteServices(raw json.RawMessage) ([]EngineState, error) {
-	var records []json.RawMessage
-	if json.Unmarshal(raw, &records) != nil {
-		var envelope struct {
-			Services []json.RawMessage `json:"services"`
-		}
-		if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Services == nil {
-			return nil, errors.New("invalid remote service list")
-		}
-		records = envelope.Services
+	records, err := decodeRemoteRawList(raw, "services")
+	if err != nil {
+		return nil, errors.New("invalid remote service list")
 	}
 	services := make([]EngineState, 0, len(records))
 	for _, rawRecord := range records {

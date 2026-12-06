@@ -120,50 +120,32 @@ func parseUIHardwareMemory(raw []byte) (hostInfo, discreteInfo uiHardwareMemoryI
 			}
 		}
 	}
+	makePool := func(totalGB, capRatio, snapFreeGB float64, hasFree, unified, hostPool bool) uiHardwareMemoryInfo {
+		return uiHardwareMemoryInfo{
+			TotalGB: roundUIMemoryGB(totalGB), CapGB: roundUIMemoryGB(totalGB * capRatio),
+			SnapshotFreeGB: roundUIMemoryGB(snapFreeGB), HasSnapshotFree: hasFree,
+			Unified: unified, UsingHostPool: hostPool, Known: true,
+		}
+	}
 	hasDiscreteGPU := !doc.Hardware.AppleSilicon && discreteVRAM > 0
 	if doc.Hardware.MemoryTotalBytes != nil && *doc.Hardware.MemoryTotalBytes > 0 {
 		total := float64(*doc.Hardware.MemoryTotalBytes) / uiBytesPerGiB
-		var snapFree float64
 		hasHostFree := doc.Hardware.MemoryAvailableBytes != nil && *doc.Hardware.MemoryAvailableBytes >= 0
+		var snapFree float64
 		if hasHostFree {
 			snapFree = float64(*doc.Hardware.MemoryAvailableBytes) / uiBytesPerGiB
 		}
-		hostInfo = uiHardwareMemoryInfo{
-			TotalGB:         roundUIMemoryGB(total),
-			CapGB:           roundUIMemoryGB(total * 0.75),
-			SnapshotFreeGB:  roundUIMemoryGB(snapFree),
-			HasSnapshotFree: hasHostFree,
-			Unified:         !hasDiscreteGPU,
-			UsingHostPool:   true,
-			Known:           true,
-		}
+		hostInfo = makePool(total, 0.75, snapFree, hasHostFree, !hasDiscreteGPU, true)
 	} else if doc.Hardware.MemoryAvailableBytes != nil && *doc.Hardware.MemoryAvailableBytes > 0 {
 		avail := float64(*doc.Hardware.MemoryAvailableBytes) / uiBytesPerGiB
-		hostInfo = uiHardwareMemoryInfo{
-			TotalGB:         roundUIMemoryGB(avail),
-			CapGB:           roundUIMemoryGB(avail),
-			SnapshotFreeGB:  roundUIMemoryGB(avail),
-			HasSnapshotFree: true,
-			Unified:         !hasDiscreteGPU,
-			UsingHostPool:   true,
-			Known:           true,
-		}
+		hostInfo = makePool(avail, 1.0, avail, true, !hasDiscreteGPU, true)
 	}
 	if hasDiscreteGPU {
-		total := float64(discreteVRAM) / uiBytesPerGiB
 		var snapFree float64
 		if hasDiscreteFree {
 			snapFree = float64(discreteFree) / uiBytesPerGiB
 		}
-		discreteInfo = uiHardwareMemoryInfo{
-			TotalGB:         roundUIMemoryGB(total),
-			CapGB:           roundUIMemoryGB(total * 0.90),
-			SnapshotFreeGB:  roundUIMemoryGB(snapFree),
-			HasSnapshotFree: hasDiscreteFree,
-			Unified:         false,
-			UsingHostPool:   false,
-			Known:           true,
-		}
+		discreteInfo = makePool(float64(discreteVRAM)/uiBytesPerGiB, 0.90, snapFree, hasDiscreteFree, false, false)
 	} else {
 		discreteInfo = hostInfo
 	}
@@ -290,25 +272,11 @@ func (s *viewState) estimateLocalMemoryBudgetWithFactor(model, engine string, co
 		}
 	}
 	remaining := roundUIMemoryGB(math.Max(0, availGB-used))
-	if !hwKnown || !estKnown {
-		return core.ServiceMemoryBudget{
-			TotalGB:     totalGB,
-			AvailableGB: availGB,
-			UsedGB:      used,
-			EstimatedGB: est,
-			RemainingGB: remaining,
-			Enough:      true,
-			Known:       false,
-		}, weightsGB, kvGB
-	}
+	known := hwKnown && estKnown
 	return core.ServiceMemoryBudget{
-		TotalGB:     totalGB,
-		AvailableGB: availGB,
-		UsedGB:      used,
-		EstimatedGB: est,
-		RemainingGB: remaining,
-		Enough:      est <= remaining+1e-6,
-		Known:       true,
+		TotalGB: totalGB, AvailableGB: availGB, UsedGB: used,
+		EstimatedGB: est, RemainingGB: remaining,
+		Enough: !known || est <= remaining+1e-6, Known: known,
 	}, weightsGB, kvGB
 }
 
@@ -413,28 +381,39 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 			}
 			ui.Text(c, summaryText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		})
-		collapseReveal(c, "service-memory-over-budget", !budget.Enough, t.Density.Tight, func() {
-			noticeBanner(c, noticeBannerOptions{
-				Kind: stateDanger,
-				Size: bannerCompact,
-				Message: trf(c, "services.params.memory.insufficient",
-					"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
-					"est", fmt.Sprintf("%.1f", budget.EstimatedGB),
-				),
-			})
-		})
+		compactNoticeReveal(c, "service-memory-over-budget", !budget.Enough, t.Density.Tight, stateDanger, trf(c, "services.params.memory.insufficient",
+			"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
+			"est", fmt.Sprintf("%.1f", budget.EstimatedGB),
+		))
 	})
 }
 
 func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, tabular bool) {
+	serviceMetricTileWithIcon(c, radius, label, value, sub, tabular, nil)
+}
+
+func serviceMetricTileWithIcon(c *ui.Context, radius float32, label, value, sub string, tabular bool, icon func()) {
 	t := tokens(c)
 	cardInsetWell(c, ui.Column(c).FillWidth().MinWidth(0).Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
 		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
-		v := ui.Text(c, value).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-		if tabular {
-			v.FontFeatures("tnum")
+		renderVal := func() {
+			v := ui.Text(c, value).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+			if icon != nil {
+				v.Grow(1)
+			}
+			if tabular {
+				v.FontFeatures("tnum")
+			}
+			studioTooltipIfTruncated(c, v, value, value, t.Type.Section, true)
 		}
-		studioTooltipIfTruncated(c, v, value, value, t.Type.Section, true)
+		if icon != nil {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+				ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(icon)
+				renderVal()
+			})
+		} else {
+			renderVal()
+		}
 		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Children(func() {
 			if sub != "" {
 				subEl := ui.Text(c, sub).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()

@@ -19,10 +19,7 @@ func expandPolystrataAssetDir(canonDir string) string {
 	if !strings.EqualFold(filepath.Base(parent), "mtp") || isSymlinkPath(parent) {
 		return canonDir
 	}
-	if isRegularNonSymlink(filepath.Join(parent, "mtp-manifest.json")) {
-		return parent
-	}
-	if info, err := os.Lstat(filepath.Join(parent, "tensors")); err == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir() {
+	if isRegularNonSymlink(filepath.Join(parent, "mtp-manifest.json")) || isNonSymlinkDir(filepath.Join(parent, "tensors")) {
 		return parent
 	}
 	return canonDir
@@ -116,8 +113,7 @@ func estimatePolystrataResidentBytes(args, bases []string, assetFiles []assetFil
 			continue
 		}
 		lowerName := strings.ToLower(filepath.Base(f.path))
-		inMtp := slices.ContainsFunc(mtpDirs, func(d string) bool { return pathWithinDirSameFS(d, f.path) })
-		if inMtp {
+		if slices.ContainsFunc(mtpDirs, func(d string) bool { return pathWithinDirSameFS(d, f.path) }) {
 			if strings.HasSuffix(lowerName, ".gguf") {
 				continue
 			}
@@ -128,8 +124,7 @@ func estimatePolystrataResidentBytes(args, bases []string, assetFiles []assetFil
 			}
 			continue
 		}
-		inPack := slices.ContainsFunc(packDirs, func(d string) bool { return pathWithinDirSameFS(d, f.path) })
-		if inPack {
+		if slices.ContainsFunc(packDirs, func(d string) bool { return pathWithinDirSameFS(d, f.path) }) {
 			resident += f.size
 			continue
 		}
@@ -158,12 +153,10 @@ func polystrataConfigBases(cwd, workDir, cfgDir, dataDir string) []string {
 		}
 	}
 	for _, dir := range []string{workDir, cfgDir, dataDir} {
-		trimmed := strings.TrimSpace(dir)
-		if trimmed == "" {
-			continue
-		}
-		if info, err := os.Stat(trimmed); err == nil && info.IsDir() {
-			candidates = append(candidates, trimmed)
+		if trimmed := strings.TrimSpace(dir); trimmed != "" {
+			if info, err := os.Stat(trimmed); err == nil && info.IsDir() {
+				candidates = append(candidates, trimmed)
+			}
 		}
 	}
 	return uniqueCleanPaths(candidates)
@@ -179,7 +172,7 @@ func extractPolystrataAssetRefs(args []string, rawMap map[string]any) []string {
 			refs = append(refs, mtpVal)
 		}
 	}
-	for _, key := range append(append([]string(nil), polystrataLegacyModelKeys...), "tokenizer", "tokenizer_path", "tokenizer_dir") {
+	for _, key := range append(slices.Clone(polystrataLegacyModelKeys), "tokenizer", "tokenizer_path", "tokenizer_dir") {
 		if val, ok := rawMap[key].(string); ok && strings.TrimSpace(val) != "" {
 			refs = append(refs, strings.TrimSpace(val))
 		}
@@ -219,13 +212,8 @@ func extractStrataArgValue(args []string, flag string) (string, bool) {
 }
 
 func hasPackFallbackMarker(dir string) bool {
-	for _, name := range []string{"tokenizer_config.json", "chat_template.jinja"} {
-		p := filepath.Join(dir, name)
-		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() {
-			return true
-		}
-	}
-	return false
+	return isRegularNonSymlink(filepath.Join(dir, "tokenizer_config.json")) ||
+		isRegularNonSymlink(filepath.Join(dir, "chat_template.jinja"))
 }
 
 func resolvePolystrataAssetRef(raw string, bases []string) (string, bool, bool) {
@@ -235,10 +223,7 @@ func resolvePolystrataAssetRef(raw string, bases []string) (string, bool, bool) 
 	}
 	check := func(candidate string) (string, bool, bool) {
 		info, err := os.Lstat(candidate)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return "", false, false
-		}
-		if !info.IsDir() && !info.Mode().IsRegular() {
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
 			return "", false, false
 		}
 		canon, err := canonical(candidate)
@@ -259,42 +244,53 @@ func resolvePolystrataAssetRef(raw string, bases []string) (string, bool, bool) 
 }
 
 func expandSplitGGUFShards(canonPath string) ([]assetFileSize, bool) {
-	m := splitGGUFPattern.FindStringSubmatch(filepath.Base(canonPath))
-	if m == nil {
+	return expandSplitGGUFShardsMode(canonPath, true)
+}
+
+func expandSplitGGUFShardsMode(canonPath string, strict bool) ([]assetFileSize, bool) {
+	if m := splitGGUFPattern.FindStringSubmatch(filepath.Base(canonPath)); m != nil {
+		index, err1 := strconv.Atoi(m[2])
+		total, err2 := strconv.Atoi(m[3])
+		if err1 == nil && err2 == nil && total >= 2 && index >= 1 && index <= total {
+			if total > 256 {
+				if strict {
+					return nil, false
+				}
+			} else {
+				dir := filepath.Dir(canonPath)
+				shards := make([]assetFileSize, 0, total)
+				for i := 1; i <= total; i++ {
+					shardPath := filepath.Join(dir, fmt.Sprintf("%s-%05d-of-%05d%s", m[1], i, total, m[4]))
+					info, err := os.Lstat(shardPath)
+					if err != nil || !info.Mode().IsRegular() {
+						if strict {
+							return nil, false
+						}
+						continue
+					}
+					canonShard := cleanOrCanonical(shardPath)
+					if strict {
+						shards = append(shards, assetFileSize{path: canonShard, size: info.Size()})
+					} else {
+						appendUniqueAssetFile(&shards, assetFileSize{path: canonShard, size: info.Size()})
+					}
+				}
+				return shards, true
+			}
+		}
+	}
+	if strict {
 		fi, err := os.Stat(canonPath)
 		if err != nil {
 			return nil, false
 		}
 		return []assetFileSize{{path: canonPath, size: fi.Size()}}, true
 	}
-	stem, idxStr, totalStr, ext := m[1], m[2], m[3], m[4]
-	index, err1 := strconv.Atoi(idxStr)
-	total, err2 := strconv.Atoi(totalStr)
-	if err1 != nil || err2 != nil || total < 2 || index < 1 || index > total {
-		fi, err := os.Stat(canonPath)
-		if err != nil {
-			return nil, false
-		}
-		return []assetFileSize{{path: canonPath, size: fi.Size()}}, true
-	}
-	if total > 256 {
+	info, err := os.Lstat(canonPath)
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, false
 	}
-	dir := filepath.Dir(canonPath)
-	shards := make([]assetFileSize, 0, total)
-	for i := 1; i <= total; i++ {
-		shardPath := filepath.Join(dir, fmt.Sprintf("%s-%05d-of-%05d%s", stem, i, total, ext))
-		info, err := os.Lstat(shardPath)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return nil, false
-		}
-		canonShard, err := canonical(shardPath)
-		if err != nil {
-			canonShard = shardPath
-		}
-		shards = append(shards, assetFileSize{path: canonShard, size: info.Size()})
-	}
-	return shards, true
+	return []assetFileSize{{path: canonPath, size: info.Size()}}, true
 }
 
 func collectNonSymlinkDirFiles(root string, maxDepth int) []assetFileSize {
@@ -325,11 +321,7 @@ func collectNonSymlinkDirFiles(root string, maxDepth int) []assetFileSize {
 		}
 		if d.Type().IsRegular() {
 			if info, err := d.Info(); err == nil {
-				canonFile, cerr := canonical(path)
-				if cerr != nil {
-					canonFile = filepath.Clean(path)
-				}
-				files = append(files, assetFileSize{path: canonFile, size: info.Size()})
+				files = append(files, assetFileSize{path: cleanOrCanonical(path), size: info.Size()})
 			}
 		}
 		return nil

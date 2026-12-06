@@ -10,6 +10,26 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
+func fmtShareFloat(v *float64, verb string) string {
+	if v == nil {
+		return "—"
+	}
+	return fmt.Sprintf(verb, *v)
+}
+
+func cmpDescFloatPtr(a, b *float64) int {
+	if a != nil && b != nil {
+		return cmp.Compare(*b, *a)
+	}
+	if a != nil {
+		return -1
+	}
+	if b != nil {
+		return 1
+	}
+	return 0
+}
+
 func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSpec, loc string, portrait bool) {
 	if len(spec.Entries) == 0 {
 		return
@@ -21,22 +41,10 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 	}
 	var kpis []kpiItem
 	if spec.IsSpeedCard {
-		prefillVal := "—"
-		if entry.PrefillTPS != nil {
-			prefillVal = fmt.Sprintf("%.1f", *entry.PrefillTPS)
-		}
-		decodeVal := "—"
-		if entry.DecodeTPS != nil {
-			decodeVal = fmt.Sprintf("%.1f", *entry.DecodeTPS)
-		}
-		timeVal := "—"
-		if entry.LatencyP50Sec != nil {
-			timeVal = fmt.Sprintf("%.2f", *entry.LatencyP50Sec)
-		}
 		kpis = []kpiItem{
-			{label: l10n.T(loc, "share_card.metric.prefill_speed"), value: prefillVal, unit: "tok/s", sub: l10n.T(loc, "share_card.unit.median"), accent: true},
-			{label: l10n.T(loc, "common.metric.decode_speed"), value: decodeVal, unit: "tok/s", sub: l10n.T(loc, "share_card.unit.median")},
-			{label: l10n.T(loc, "common.metric.input_time"), value: timeVal, unit: "s", sub: shareCardContextLabel(entry.ContextSize)},
+			{label: l10n.T(loc, "share_card.metric.prefill_speed"), value: fmtShareFloat(entry.PrefillTPS, "%.1f"), unit: "tok/s", sub: l10n.T(loc, "share_card.unit.median"), accent: true},
+			{label: l10n.T(loc, "common.metric.decode_speed"), value: fmtShareFloat(entry.DecodeTPS, "%.1f"), unit: "tok/s", sub: l10n.T(loc, "share_card.unit.median")},
+			{label: l10n.T(loc, "common.metric.input_time"), value: fmtShareFloat(entry.LatencyP50Sec, "%.2f"), unit: "s", sub: shareCardContextLabel(entry.ContextSize)},
 		}
 	} else {
 		scoreVal, scoreUnit, scoreSub := "—", "", ""
@@ -50,8 +58,7 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 			scoreSub = l10n.Tf(loc, "share_card.kpi.passed_of", "passed", *entry.Passed, "total", *entry.Total)
 		}
 
-		speedLabel := l10n.T(loc, "common.metric.output_throughput")
-		speedVal, speedSub := "—", ""
+		speedLabel, speedSub := l10n.T(loc, "common.metric.output_throughput"), ""
 		sp, metric := entry.primarySpeed()
 		if metric == "decode" {
 			speedLabel = l10n.T(loc, "common.metric.decode_speed")
@@ -59,21 +66,9 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 				speedSub = l10n.Tf(loc, "share_card.kpi.output_sub", "value", fmt.Sprintf("%.1f", *entry.OutputTPS))
 			}
 		}
-		if sp != nil {
-			speedVal = fmt.Sprintf("%.1f", *sp)
-		}
-
-		memVal, memSub := "—", ""
-		if entry.PeakMemGiB != nil {
-			memVal = fmt.Sprintf("%.2f", *entry.PeakMemGiB)
-		}
+		memSub, latSub := "", ""
 		if entry.MinAvailGiB != nil {
 			memSub = l10n.Tf(loc, "share_card.kpi.min_avail_sub", "value", fmt.Sprintf("%.1f", *entry.MinAvailGiB))
-		}
-
-		latVal, latSub := "—", ""
-		if entry.LatencyP50Sec != nil {
-			latVal = fmt.Sprintf("%.2f", *entry.LatencyP50Sec)
 		}
 		if entry.LatencyP95Sec != nil {
 			latSub = fmt.Sprintf("P95 %.2f s", *entry.LatencyP95Sec)
@@ -83,9 +78,9 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 
 		kpis = []kpiItem{
 			{label: l10n.T(loc, "common.metric.score"), value: scoreVal, unit: scoreUnit, sub: scoreSub, accent: true},
-			{label: speedLabel, value: speedVal, unit: "tok/s", sub: speedSub},
-			{label: l10n.T(loc, "common.metric.process_memory"), value: memVal, unit: "GiB", sub: memSub},
-			{label: l10n.T(loc, "common.metric.median_latency"), value: latVal, unit: "s", sub: latSub},
+			{label: speedLabel, value: fmtShareFloat(sp, "%.1f"), unit: "tok/s", sub: speedSub},
+			{label: l10n.T(loc, "common.metric.process_memory"), value: fmtShareFloat(entry.PeakMemGiB, "%.2f"), unit: "GiB", sub: memSub},
+			{label: l10n.T(loc, "common.metric.median_latency"), value: fmtShareFloat(entry.LatencyP50Sec, "%.2f"), unit: "s", sub: latSub},
 		}
 	}
 
@@ -206,19 +201,7 @@ func renderShareCardLeaderboard(c *ui.Context, pal shareCardPalette, spec shareC
 		}
 		return e.ScorePct
 	}
-	slices.SortStableFunc(entries, func(a, b shareCardEntry) int {
-		va, vb := valueOf(a), valueOf(b)
-		if va != nil && vb != nil && *va != *vb {
-			return cmp.Compare(*vb, *va)
-		}
-		if va != nil && vb == nil {
-			return -1
-		}
-		if va == nil && vb != nil {
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(entries, func(a, b shareCardEntry) int { return cmpDescFloatPtr(valueOf(a), valueOf(b)) })
 	if len(entries) > 8 {
 		entries = entries[:8]
 	}
@@ -271,18 +254,7 @@ func renderShareCardLeaderboard(c *ui.Context, pal shareCardPalette, spec shareC
 
 			identity := func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(10).MinWidth(0).Children(func() {
-					ui.Box(c).Size(28, 28).Radius(7).Background(pal.soft).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-						svg, mono := resolveBrandModelIcon(entry.BrandHint)
-						if svg == nil {
-							return
-						}
-						ir := ui.Rect{X: r.X + 5, Y: r.Y + 5, W: r.W - 10, H: r.H - 10}
-						if mono {
-							p.Icon(svg, ir, pal.ink)
-						} else {
-							p.Image(svg, ir, ui.Contain)
-						}
-					})
+					shareCardBrandBox(c, 28, 7, 5, entry.BrandHint, pal)
 					ui.Column(c).MinWidth(0).Gap(1).Children(func() {
 						nw := 650
 						if i == 0 || entry.Hero {

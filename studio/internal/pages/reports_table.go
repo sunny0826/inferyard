@@ -127,12 +127,7 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 
 	if showToolbar {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			searchPlaceholder := tr(c, "reports.list.search_placeholder")
-			box := studioTextBox(c, &s.reportsUI.query).Width(240).MaxWidthPercent(100).
-				Placeholder(searchPlaceholder).Label(searchPlaceholder)
-			if box.Focused() && s.reportsUI.query != "" && box.Shortcut(0, ui.KeyEscape) {
-				s.reportsUI.query = ""
-			}
+			searchQueryBox(c, &s.reportsUI.query, tr(c, "reports.list.search_placeholder"), 240)
 			if hasSweepReports || s.reportsUI.sourceFilter != "" {
 				segmentedControl(c, tr(c, "reports.list.filter_label"), &s.reportsUI.sourceFilter, []components.NativeSelectOption[string]{
 					{Value: "", Label: tr(c, "dashboard.history.filter.all")},
@@ -162,17 +157,8 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 	ui.Column(c.Key("reports-table-results")).FillWidth().MinWidth(0).MinHeight(220).
 		Transition(sizeHeightTransition(c)).Children(func() {
 		if len(filtered) == 0 {
-			emptyGuideCard(c, emptyGuideOptions{
-				Icon:        remixicon.FileSearch,
-				Title:       tr(c, "common.table.no_match_title"),
-				Description: tr(c, "common.table.no_match_desc"),
-				Surface:     emptySunken,
-				Action: func() {
-					ghostButton(c, tr(c, "common.table.clear_filters")).OnClick(func() {
-						s.reportsUI.query = ""
-						s.reportsUI.sourceFilter = ""
-					})
-				},
+			tableNoMatchEmptyState(c, func() {
+				s.reportsUI.query, s.reportsUI.sourceFilter = "", ""
 			})
 			return
 		}

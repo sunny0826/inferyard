@@ -67,12 +67,7 @@ func (s *Service) StopNodeService(ctx context.Context, nodeID, serviceID string)
 	if service.State == "" {
 		service.State = "stopping"
 	}
-	if runtime := s.nodes.runtime(nodeID); runtime != nil {
-		runtime.mu.Lock()
-		upsertRemoteService(runtime, service)
-		runtime.mu.Unlock()
-	}
-	s.Bus.Publish("node.service.updated", map[string]any{"node_id": nodeID, "service": service})
+	s.nodes.publishServiceUpdate(nodeID, service, "", "")
 	return service, nil
 }
 
@@ -106,26 +101,33 @@ func (s *Service) GetNodeServiceLogs(ctx context.Context, nodeID, serviceID stri
 	return text, nil
 }
 
-func decodeRemoteTasks(raw json.RawMessage) ([]RunTask, error) {
+func decodeRemoteRawList(raw json.RawMessage, keys ...string) ([]json.RawMessage, error) {
 	var records []json.RawMessage
-	if json.Unmarshal(raw, &records) != nil {
-		var envelope struct {
-			Jobs  []json.RawMessage `json:"jobs"`
-			Tasks []json.RawMessage `json:"tasks"`
-		}
-		if json.Unmarshal(raw, &envelope) == nil && (envelope.Jobs != nil || envelope.Tasks != nil) {
-			if envelope.Jobs != nil {
-				records = envelope.Jobs
-			} else {
-				records = envelope.Tasks
+	if json.Unmarshal(raw, &records) == nil {
+		return records, nil
+	}
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		if payload, ok := env[key]; ok {
+			if err := json.Unmarshal(payload, &records); err == nil && records != nil {
+				return records, nil
 			}
-		} else {
-			task, err := decodeRemoteTask(raw)
-			if err != nil {
-				return nil, err
-			}
-			return []RunTask{task}, nil
 		}
+	}
+	return nil, errors.New("invalid remote list")
+}
+
+func decodeRemoteTasks(raw json.RawMessage) ([]RunTask, error) {
+	records, err := decodeRemoteRawList(raw, "jobs", "tasks")
+	if err != nil {
+		task, singleErr := decodeRemoteTask(raw)
+		if singleErr != nil {
+			return nil, singleErr
+		}
+		return []RunTask{task}, nil
 	}
 	tasks := make([]RunTask, 0, len(records))
 	for _, record := range records {
@@ -158,16 +160,11 @@ func (s *Service) startNodeBenchmark(ctx context.Context, nodeID, action string,
 	if err != nil {
 		return nil, Err("remote_rpc_failed")
 	}
-	if runtime := s.nodes.runtime(nodeID); runtime != nil {
-		runtime.mu.Lock()
-		for _, task := range tasks {
-			upsertRemoteJob(runtime, RemoteNodeJob{Task: task})
-		}
-		runtime.mu.Unlock()
+	jobs := make([]RemoteNodeJob, len(tasks))
+	for i, task := range tasks {
+		jobs[i] = RemoteNodeJob{Task: task}
 	}
-	for _, task := range tasks {
-		s.Bus.Publish("node.job.updated", map[string]any{"node_id": nodeID, "job": task})
-	}
+	s.nodes.publishJobUpdates(nodeID, jobs...)
 	return tasks, nil
 }
 
@@ -184,11 +181,6 @@ func (s *Service) CancelNodeBenchmark(ctx context.Context, nodeID, jobID string)
 	if err != nil || len(tasks) != 1 {
 		return RunTask{}, Err("remote_rpc_failed")
 	}
-	if runtime := s.nodes.runtime(nodeID); runtime != nil {
-		runtime.mu.Lock()
-		upsertRemoteJob(runtime, RemoteNodeJob{Task: tasks[0]})
-		runtime.mu.Unlock()
-	}
-	s.Bus.Publish("node.job.updated", map[string]any{"node_id": nodeID, "job": tasks[0]})
+	s.nodes.publishJobUpdates(nodeID, RemoteNodeJob{Task: tasks[0]})
 	return tasks[0], nil
 }

@@ -153,11 +153,7 @@ func (s *viewState) speedResultView(c *ui.Context) {
 		if r.stage == speedCancelled {
 			infoBanner(c, tr(c, "speed.result.cancelled_notice"))
 		} else if r.summary == nil {
-			noticeBanner(c, noticeBannerOptions{
-				Kind:    stateWarning,
-				Size:    bannerCompact,
-				Message: tr(c, "speed.result.incomplete_notice"),
-			})
+			compactNotice(c, stateWarning, tr(c, "speed.result.incomplete_notice"))
 		}
 		reportSectionCard(c, remixicon.Gauge, tr(c, "speed.result.card_title"), nil, func() {
 			if r.summary != nil {

@@ -6,40 +6,13 @@ import socket
 import subprocess
 
 from inferyard.errors import PreflightError
-from inferyard.platforms.macos_process import _format_lsof_host, matching_listener
+from inferyard.platforms.macos_process import matching_listener, parse_lsof_records, socket_record
 
 _DEFAULT_SUBPROCESS_RUN = subprocess.run
 
 
-def _records(output):
-    records, current, owner = [], None, None
-    for field in output.split("\0"):
-        field = field.lstrip("\n")
-        if not field:
-            continue
-        key, value = field[0], field[1:]
-        if key in ("p", "f") and current is not None:
-            records.append(current)
-            current = None
-        if key == "p":
-            owner = int(value)
-            if owner < 1:
-                raise ValueError
-        elif key == "f":
-            if owner is None or not value:
-                raise ValueError
-            current = {"p": owner, "f": value}
-        elif current is not None:
-            if key == "T" and not value.startswith("ST="):
-                continue
-            if key in current:
-                raise ValueError
-            current[key] = value
-        else:
-            raise ValueError
-    if current is not None:
-        records.append(current)
-    return records
+def _records(output: str) -> list[dict]:
+    return parse_lsof_records(output, strict_pid_fd=True)
 
 
 def _native_port_listeners(port: int) -> list[dict] | None:
@@ -70,48 +43,41 @@ def _native_port_listeners(port: int) -> list[dict] | None:
         for fd, fam, _typ, laddr, _raddr, raw_status in conns:
             if not laddr or laddr[1] != port or statuses.get(raw_status) != "LISTEN":
                 continue
-            family = "IPv6" if fam == int(socket.AF_INET6) else "IPv4"
             out.append(
-                {
-                    "p": int(candidate_pid),
-                    "f": str(fd if fd >= 0 else len(out)),
-                    "t": family,
-                    "P": "TCP",
-                    "n": f"{_format_lsof_host(laddr[0])}:{port}",
-                    "T": "ST=LISTEN",
-                }
+                socket_record(
+                    candidate_pid, fd if fd >= 0 else len(out), fam, laddr[0], port, "LISTEN"
+                )
             )
     return out
+
+
+def _require_unique_record(records: list[dict], pid: int, address: str, port: int) -> None:
+    if (
+        len(records) != 1
+        or records[0]["p"] != pid
+        or not matching_listener(records[0], address, port)
+    ):
+        raise PreflightError("engine_fit_listener_ambiguous_or_changed")
 
 
 def _lsof_unique_listener(pid, address, port, *, timeout=2):
     try:
         result = subprocess.run(
-            [
-                "/usr/sbin/lsof",
-                "-nP",
-                "-a",
-                f"-iTCP:{port}",
-                "-sTCP:LISTEN",
-                "-F0pftPnT",
-            ],
+            ["/usr/sbin/lsof", "-nP", "-a", f"-iTCP:{port}", "-sTCP:LISTEN", "-F0pftPnT"],
             capture_output=True,
             text=True,
             timeout=timeout,
         )
-        if result.returncode not in (0, 1) or result.stderr.strip():
-            raise ValueError
-        if result.returncode == 1 and result.stdout.strip():
+        if (
+            result.returncode not in (0, 1)
+            or result.stderr.strip()
+            or (result.returncode == 1 and result.stdout.strip())
+        ):
             raise ValueError
         records = _records(result.stdout)
-        if (
-            len(records) != 1
-            or records[0]["p"] != pid
-            or not matching_listener(records[0], address, port)
-        ):
-            raise PreflightError("engine_fit_listener_ambiguous_or_changed")
     except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired) as exc:
         raise PreflightError("engine_fit_listener_identity_unavailable") from exc
+    _require_unique_record(records, pid, address, port)
 
 
 def unique_listener(pid, address, port, *, timeout=2):
@@ -120,12 +86,7 @@ def unique_listener(pid, address, port, *, timeout=2):
         _lsof_unique_listener(pid, address, port, timeout=timeout)
         return
     records = _native_port_listeners(port)
-    if records is None or not records:
+    if not records:
         _lsof_unique_listener(pid, address, port, timeout=timeout)
         return
-    if (
-        len(records) != 1
-        or records[0]["p"] != pid
-        or not matching_listener(records[0], address, port)
-    ):
-        raise PreflightError("engine_fit_listener_ambiguous_or_changed")
+    _require_unique_record(records, pid, address, port)

@@ -25,6 +25,48 @@ type extConnCheckDialogState struct {
 	hasBudget    bool
 }
 
+func (s *viewState) runExtConnProbe(
+	override func() core.ExternalConnProbe,
+	previewFn func(previewExclusivityMode) core.ExternalConnProbe,
+	liveFn func() core.ExternalConnProbe,
+	fallback core.ExternalConnProbe,
+	finish func(core.ExternalConnProbe),
+) {
+	if override != nil {
+		finish(override())
+		return
+	}
+	if s.preview != nil {
+		if pm, ok := s.preview.(previewExclusivityMode); ok {
+			finish(previewFn(pm))
+		} else {
+			finish(fallback)
+		}
+		return
+	}
+	if s.service == nil {
+		finish(fallback)
+		return
+	}
+	if s.win == nil {
+		finish(liveFn())
+		return
+	}
+	s.probingReuse = true
+	s.probeReuseSeq++
+	seq, originNode := s.probeReuseSeq, s.activeNodeID()
+	go func() {
+		probe := liveFn()
+		s.runOnUI(func() {
+			if seq != s.probeReuseSeq || s.activeNodeID() != originNode {
+				return
+			}
+			s.probingReuse = false
+			finish(probe)
+		})
+	}()
+}
+
 func (s *viewState) startBenchmarkForManagedService(svc core.EngineState) {
 	if s.probingReuse || s.busy {
 		return
@@ -35,8 +77,7 @@ func (s *viewState) startBenchmarkForManagedService(svc core.EngineState) {
 	}
 	engineName := strings.TrimSpace(svc.EngineName)
 	if engineName == "" && svc.Family != "" {
-		match := ""
-		count := 0
+		match, count := "", 0
 		for _, eng := range s.activeRegistry().Engines {
 			if eng.Family == svc.Family {
 				match = eng.Name
@@ -47,52 +88,26 @@ func (s *viewState) startBenchmarkForManagedService(svc core.EngineState) {
 			engineName = match
 		}
 	}
-	ctxSize := svc.ContextSize
-	gpuLayers := svc.GPULayers
 	serviceID := strings.TrimSpace(svc.ServiceID)
-	endpoint := strings.TrimSpace(svc.Endpoint)
-
 	finish := func(probe core.ExternalConnProbe) {
-		s.handleExtConnProbeResult(serviceID, modelName, engineName, endpoint, ctxSize, gpuLayers, probe)
+		s.handleExtConnProbeResult(serviceID, modelName, engineName, strings.TrimSpace(svc.Endpoint), svc.ContextSize, svc.GPULayers, probe)
 	}
+	fallback := core.ExternalConnProbe{Status: core.ExclusivityUnknown, Port: svc.Port}
 	if s.remoteView() {
-		finish(core.ExternalConnProbe{Status: core.ExclusivityUnknown, Port: svc.Port})
+		finish(fallback)
 		return
 	}
+	var override func() core.ExternalConnProbe
 	if s.probeServiceConnFunc != nil {
-		finish(s.probeServiceConnFunc(s.ctx, serviceID))
-		return
+		override = func() core.ExternalConnProbe { return s.probeServiceConnFunc(s.ctx, serviceID) }
 	}
-	if s.preview != nil {
-		if pm, ok := s.preview.(previewExclusivityMode); ok {
-			finish(pm.probeServiceConnections(svc))
-		} else {
-			finish(core.ExternalConnProbe{Status: core.ExclusivityUnknown, Port: svc.Port})
-		}
-		return
-	}
-	if s.service == nil {
-		finish(core.ExternalConnProbe{Status: core.ExclusivityUnknown, Port: svc.Port})
-		return
-	}
-	if s.win == nil {
-		finish(s.service.ProbeServiceConnections(s.ctx, serviceID))
-		return
-	}
-	s.probingReuse = true
-	s.probeReuseSeq++
-	seq := s.probeReuseSeq
-	originNode := s.activeNodeID()
-	go func() {
-		probe := s.service.ProbeServiceConnections(s.ctx, serviceID)
-		s.runOnUI(func() {
-			if seq != s.probeReuseSeq || s.activeNodeID() != originNode {
-				return
-			}
-			s.probingReuse = false
-			finish(probe)
-		})
-	}()
+	s.runExtConnProbe(
+		override,
+		func(pm previewExclusivityMode) core.ExternalConnProbe { return pm.probeServiceConnections(svc) },
+		func() core.ExternalConnProbe { return s.service.ProbeServiceConnections(s.ctx, serviceID) },
+		fallback,
+		finish,
+	)
 }
 
 func (s *viewState) startBenchmarkForDiscoveredService(service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint) {
@@ -107,51 +122,26 @@ func (s *viewState) startBenchmarkForDiscoveredService(service inferyard.Discove
 		modelName = s.model
 	}
 	epURL := strings.TrimSpace(endpoint.URL)
-
 	finish := func(probe core.ExternalConnProbe) {
 		s.handleExtConnProbeResult("", modelName, "", epURL, 0, nil, probe)
 	}
+	var override func() core.ExternalConnProbe
 	if s.probeEndpointConnFunc != nil {
-		finish(s.probeEndpointConnFunc(s.ctx, epURL))
-		return
-	}
-	if s.preview != nil {
-		if pm, ok := s.preview.(previewExclusivityMode); ok {
-			finish(pm.probeEndpointConnections(epURL))
-		} else {
-			finish(core.ExternalConnProbe{Status: core.ExclusivityUnknown})
-		}
-		return
-	}
-	if s.service == nil {
-		finish(core.ExternalConnProbe{Status: core.ExclusivityUnknown})
-		return
+		override = func() core.ExternalConnProbe { return s.probeEndpointConnFunc(s.ctx, epURL) }
 	}
 	serverPID := int(service.PID)
-	probeEndpoint := func() core.ExternalConnProbe {
-		if serverPID > 0 {
-			return s.service.ProbeEndpointConnections(s.ctx, epURL, serverPID)
-		}
-		return s.service.ProbeEndpointConnections(s.ctx, epURL)
-	}
-	if s.win == nil {
-		finish(probeEndpoint())
-		return
-	}
-	s.probingReuse = true
-	s.probeReuseSeq++
-	seq := s.probeReuseSeq
-	originNode := s.activeNodeID()
-	go func() {
-		probe := probeEndpoint()
-		s.runOnUI(func() {
-			if seq != s.probeReuseSeq || s.activeNodeID() != originNode {
-				return
+	s.runExtConnProbe(
+		override,
+		func(pm previewExclusivityMode) core.ExternalConnProbe { return pm.probeEndpointConnections(epURL) },
+		func() core.ExternalConnProbe {
+			if serverPID > 0 {
+				return s.service.ProbeEndpointConnections(s.ctx, epURL, serverPID)
 			}
-			s.probingReuse = false
-			finish(probe)
-		})
-	}()
+			return s.service.ProbeEndpointConnections(s.ctx, epURL)
+		},
+		core.ExternalConnProbe{Status: core.ExclusivityUnknown},
+		finish,
+	)
 }
 
 func (s *viewState) clearPendingExclusivity() {
@@ -290,14 +280,10 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 							"est", fmt.Sprintf("%.1f", d.memoryBudget.EstimatedGB),
 						)).TextColor(t.Color.FgSecondary)
 					} else {
-						noticeBanner(c, noticeBannerOptions{
-							Kind: stateWarning,
-							Size: bannerCompact,
-							Message: trf(c, "services.ext_check.memory_insufficient",
-								"remaining", fmt.Sprintf("%.1f", d.memoryBudget.RemainingGB),
-								"est", fmt.Sprintf("%.1f", d.memoryBudget.EstimatedGB),
-							),
-						})
+						compactNotice(c, stateWarning, trf(c, "services.ext_check.memory_insufficient",
+							"remaining", fmt.Sprintf("%.1f", d.memoryBudget.RemainingGB),
+							"est", fmt.Sprintf("%.1f", d.memoryBudget.EstimatedGB),
+						))
 					}
 				}
 
@@ -316,7 +302,7 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 					s.openBenchmarksFlow()
 				}
 
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				cardDivider(c)
 				ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					if button(c, tr(c, "common.cancel")).Clicked() {
 						s.extCheckDialog.open = false

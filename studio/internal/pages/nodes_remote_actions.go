@@ -11,12 +11,7 @@ import (
 )
 
 func (s *viewState) performRemoteAction(action string, fn func() (string, *core.ApiError)) {
-	if s.preview != nil {
-		message, err := fn()
-		s.finishWork(message, err)
-		return
-	}
-	s.workAs(action, fn)
+	s.performRemoteActionForNode(action, "", fn)
 }
 
 func (s *viewState) performRemoteActionForNode(action, nodeID string, fn func() (string, *core.ApiError)) {
@@ -285,11 +280,12 @@ func remoteStarterRequest(opt starterOption, source, platform string) core.NodeD
 		Kind: "model", Title: starterOptionTitle(opt), Format: opt.ModelFormat,
 		Source: source, TotalBytes: opt.EstimatedDownloadBytes,
 	}
-	if opt.ModelFormat != "gguf" || opt.Engine != "polystrata" || opt.Size == "" {
+	size := emptyText(opt.Size)
+	if opt.ModelFormat != "gguf" || opt.Engine != "polystrata" || size == "" {
 		return req
 	}
 	var repo, filename string
-	switch opt.Family {
+	switch emptyText(opt.Family) {
 	case "qwen36":
 		repo, filename = "Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.6-35B-A3B"
 	case "lfm25":
@@ -305,7 +301,7 @@ func remoteStarterRequest(opt starterOption, source, platform string) core.NodeD
 	if source == core.DownloadSourceModelScope {
 		host, ref = "modelscope.cn", "master"
 	}
-	req.SourceURL = "https://" + host + "/unsloth/" + repo + "/resolve/" + ref + "/" + filename + "-" + url.PathEscape(opt.Size) + ".gguf"
+	req.SourceURL = "https://" + host + "/unsloth/" + repo + "/resolve/" + ref + "/" + filename + "-" + url.PathEscape(size) + ".gguf"
 	return req
 }
 

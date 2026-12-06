@@ -319,39 +319,42 @@ func (s *viewState) deletePresetDialog(c *ui.Context) {
 	}
 }
 
+func (s *viewState) finishDeletedPresets(keys []core.ServicePresetKey, toast string) {
+	for _, k := range keys {
+		s.clearDrawerIfMatchingDeletedPreset(k)
+	}
+	if toast != "" {
+		s.enqueueStatusToast(toast)
+	}
+}
+
 func (s *viewState) deleteRecentPresetNow(preset core.ServicePreset) {
-	nodeID := s.activeNodeID()
-	key := recentPresetKey(preset)
-	named := key.PresetName != ""
+	nodeID, key := s.activeNodeID(), recentPresetKey(preset)
 	toastKey := "services.recent.toast.removed"
-	if named {
+	if key.PresetName != "" {
 		toastKey = "services.recent.toast.preset_deleted"
 	}
-
+	keys := []core.ServicePresetKey{key}
 	if s.simulate(previewDeleteServicePreset{nodeID: nodeID, key: key}) {
-		s.clearDrawerIfMatchingDeletedPreset(key)
-		s.enqueueStatusToast(l10n.TR(toastKey))
+		s.finishDeletedPresets(keys, l10n.TR(toastKey))
 		return
 	}
 	if s.service == nil || s.preview != nil {
-		s.removeActiveRecentPresetsLocal([]core.ServicePresetKey{key})
-		s.clearDrawerIfMatchingDeletedPreset(key)
-		s.enqueueStatusToast(l10n.TR(toastKey))
+		s.removeActiveRecentPresetsLocal(keys)
+		s.finishDeletedPresets(keys, l10n.TR(toastKey))
 		return
 	}
 	if err := s.service.DeleteNodeServicePreset(nodeID, key.Model, key.Engine, key.PresetName); err != nil {
 		var apiErr *core.ApiError
 		if errors.As(err, &apiErr) && apiErr != nil {
-			s.failure = apiErr
-			s.failurePage = s.selected
+			s.failure, s.failurePage = apiErr, s.selected
 		}
 		s.enqueueErrorToast(l10n.TR("services.recent.toast.remove_failed"))
 		return
 	}
 	s.refreshActiveRecentServicesCache()
 	s.bumpServiceSnapshotSeq()
-	s.clearDrawerIfMatchingDeletedPreset(key)
-	s.enqueueStatusToast(l10n.TR(toastKey))
+	s.finishDeletedPresets(keys, l10n.TR(toastKey))
 }
 
 func (s *viewState) pruneUnavailableRecentPresets(keys []core.ServicePresetKey) {
@@ -359,21 +362,18 @@ func (s *viewState) pruneUnavailableRecentPresets(keys []core.ServicePresetKey) 
 		return
 	}
 	nodeID := s.activeNodeID()
-	if s.simulate(previewPruneServicePresets{nodeID: nodeID, keys: keys}) {
-		for _, k := range keys {
-			s.clearDrawerIfMatchingDeletedPreset(k)
+	pruneToast := func(n int) string {
+		if n <= 0 {
+			return ""
 		}
-		s.enqueueStatusToast(l10n.TRf("services.recent.toast.pruned_unavailable", "count", len(keys)))
+		return l10n.TRf("services.recent.toast.pruned_unavailable", "count", n)
+	}
+	if s.simulate(previewPruneServicePresets{nodeID: nodeID, keys: keys}) {
+		s.finishDeletedPresets(keys, pruneToast(len(keys)))
 		return
 	}
 	if s.service == nil || s.preview != nil {
-		removed := s.removeActiveRecentPresetsLocal(keys)
-		for _, k := range keys {
-			s.clearDrawerIfMatchingDeletedPreset(k)
-		}
-		if removed > 0 {
-			s.enqueueStatusToast(l10n.TRf("services.recent.toast.pruned_unavailable", "count", removed))
-		}
+		s.finishDeletedPresets(keys, pruneToast(s.removeActiveRecentPresetsLocal(keys)))
 		return
 	}
 	removed, err := s.service.DeleteNodeServicePresets(nodeID, keys)
@@ -383,12 +383,7 @@ func (s *viewState) pruneUnavailableRecentPresets(keys []core.ServicePresetKey) 
 	}
 	s.refreshActiveRecentServicesCache()
 	s.bumpServiceSnapshotSeq()
-	for _, k := range keys {
-		s.clearDrawerIfMatchingDeletedPreset(k)
-	}
-	if removed > 0 {
-		s.enqueueStatusToast(l10n.TRf("services.recent.toast.pruned_unavailable", "count", removed))
-	}
+	s.finishDeletedPresets(keys, pruneToast(removed))
 }
 
 func (s *viewState) clearDrawerIfMatchingDeletedPreset(key core.ServicePresetKey) {

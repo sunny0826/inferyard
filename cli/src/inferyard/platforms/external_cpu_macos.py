@@ -1,8 +1,8 @@
 """Darwin native CPU counters, stored as integer microseconds, never Linux jiffies."""
 
 import math
-from inferyard.errors import PreflightError
 
+from inferyard.errors import PreflightError
 
 SOURCE = "macos.psutil.host_minus_bound_pid.v1"
 TICKS_PER_SECOND = 1_000_000
@@ -34,11 +34,10 @@ def read_cpu(pid, start_ticks):
 
 
 def capture(pid, start_ticks, boot, hz, phase, request, clock):
+    from inferyard.platforms.external_cpu import external_cpu_row
     from inferyard.platforms.macos_native import boot_id, psutil_module
 
-    started = clock()
-    host = service = None
-    reason = None
+    started, host, service, reason = clock(), None, None, None
     psutil = psutil_module()
     try:
         if not boot or boot_id() != boot:
@@ -60,20 +59,7 @@ def capture(pid, start_ticks, boot, hz, phase, request, clock):
         reason = "invalid_counter"
     if reason:
         host = service = None
-    return {
-        "source": SOURCE,
-        "phase": phase,
-        "request_id": request,
-        "read_started_ns": started,
-        "read_finished_ns": clock(),
-        "server_pid": pid,
-        "process_start_ticks": start_ticks,
-        "boot_id": boot,
-        "clock_ticks_per_second": hz,
-        "host_ticks": host,
-        "service_ticks": service,
-        "missing_reason": reason,
-    }
+    return external_cpu_row(SOURCE, phase, request, started, clock(), pid, start_ticks, boot, hz, host, service, reason)
 
 
 class ExternalCpu:
@@ -82,32 +68,21 @@ class ExternalCpu:
     def __init__(self, pid, start_ticks):
         from inferyard.platforms.macos_native import boot_id
 
-        self.pid, self.start_ticks, self.boot = pid, start_ticks, boot_id()
-        self.previous = None
+        self.pid, self.start_ticks, self.boot, self.previous = pid, start_ticks, boot_id(), None
 
     def sample(self):
         import time
 
         from inferyard.platforms.external_cpu import reduce_external_cpu
 
-        row = capture(
-            self.pid,
-            self.start_ticks,
-            self.boot,
-            TICKS_PER_SECOND,
-            "safety",
-            None,
-            time.monotonic_ns,
-        )
+        row = capture(self.pid, self.start_ticks, self.boot, TICKS_PER_SECOND, "safety", None, time.monotonic_ns)
         if row["missing_reason"]:
             raise PreflightError("external_cpu_source_unavailable:" + row["missing_reason"])
         previous, self.previous = self.previous, row
         if previous is None:
             return None
         result = reduce_external_cpu(
-            [previous, row],
-            {"server_pid": self.pid, "process_start_ticks": self.start_ticks},
-            interval_ms=86_400_000,
+            [previous, row], {"server_pid": self.pid, "process_start_ticks": self.start_ticks}, interval_ms=86_400_000
         )["intervals"][-1]
         if result["missing_reason"]:
             raise PreflightError("external_cpu_counter_changed:" + result["missing_reason"])

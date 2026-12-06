@@ -82,22 +82,5 @@ func (m *NodeManager) persistLocked() error {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(dir, "nodes-*.json")
-	if err != nil {
-		return err
-	}
-	tmp := file.Name()
-	defer os.Remove(tmp)
-	if err := file.Chmod(0o600); err != nil {
-		file.Close()
-		return err
-	}
-	if _, err := file.Write(raw); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, m.storePath)
+	return writeFileAtomic(dir, m.storePath, raw, 0o600)
 }

@@ -1,33 +1,26 @@
-"""Objective scoring without execution, answer repair, network or model judges."""
+"""Objective scoring & offline scoring revision without execution, repair, network, or judges."""
 
 import hashlib
 import json
+import math
 import re
 import unicodedata
 from copy import deepcopy
 from decimal import MAX_EMAX, MIN_EMIN, Decimal, DecimalException, localcontext
 
 from inferyard import SCHEMA_VERSION
-from inferyard.analysis.scoring_rules import score_rules
 from inferyard.contracts.bundle import pointer, validate_case
 from inferyard.contracts.scoring_version import SCORER_VERSION
 from inferyard.contracts.validation import strict_json_loads, validate_document
 from inferyard.errors import ContractError, EvidenceError
 
-CATEGORIES = (
-    "instruction",
-    "extraction",
-    "qa",
-    "math",
-    "classification",
-    "structured",
-    "performance",
-    "svg",
-)
+CATEGORIES = ("instruction", "extraction", "qa", "math", "classification", "structured", "performance", "svg")
+REVISION_VERSION = "phase2.v2"
+_TYPE_MAP = {"string": str, "integer": int, "boolean": bool, "null": type(None)}
 
 
-def scorer_hash():
-    return hashlib.sha256(f"inferyard.scorer:{SCORER_VERSION}".encode("utf-8")).hexdigest()
+def scorer_hash(version=SCORER_VERSION):
+    return hashlib.sha256(f"inferyard.scorer:{version}".encode("utf-8")).hexdigest()
 
 
 def typed_equal(left, right):
@@ -38,10 +31,14 @@ def typed_equal(left, right):
     if type(left) is dict:
         return left.keys() == right.keys() and all(typed_equal(left[k], right[k]) for k in left)
     if type(left) is list:
-        return len(left) == len(right) and all(
-            typed_equal(a, b) for a, b in zip(left, right, strict=True)
-        )
+        return len(left) == len(right) and all(typed_equal(a, b) for a, b in zip(left, right, strict=True))
     return left == right
+
+
+def _typed(value, expected):
+    if expected == "number":
+        return type(value) is int or (type(value) is float and math.isfinite(value))
+    return type(value) is _TYPE_MAP[expected]
 
 
 def _parse(answer):
@@ -87,42 +84,81 @@ def _empty(category, identity):
     }
 
 
+def _score_rules(case, answer, policy, result):
+    rules = [_rule("nonempty_final_answer", True, bool(answer.strip()), bool(answer.strip()))]
+    format_ok = None
+    spec = case["rules"]
+    if case["category"] == "instruction":
+        norm = answer.replace("\r\n", "\n")
+        for lit in spec["literal_contains"]:
+            rules.append(_rule("literal_contains", lit, lit in norm, lit in norm))
+        for lit in spec["literal_forbidden"]:
+            rules.append(_rule("literal_forbidden", lit, lit in norm, lit not in norm))
+        if spec["nonempty_line_count"] is not None:
+            lines = norm.split("\n")
+            if policy["strip_line_edges"]:
+                lines = [line.strip() for line in lines]
+            if policy["ignore_empty_lines"]:
+                lines = [line for line in lines if line]
+            rules.append(_rule("nonempty_line_count", spec["nonempty_line_count"], len(lines), len(lines) == spec["nonempty_line_count"]))
+        content_ok = all(r["passed"] for r in rules)
+    else:
+        parsed, value = _parse(answer)
+        format_ok = parsed and type(value) is dict
+        rules.append(_rule("json_object", True, format_ok, format_ok))
+        content_ok = False
+        if format_ok:
+            keys, expected = set(value), set(spec["fields"])
+            fields_ok = expected <= keys and (spec["allow_extra_fields"] or keys == expected)
+            rules.append(_rule("field_set", sorted(expected), sorted(keys), fields_ok))
+            types_ok = all(k in value and _typed(value[k], f["type"]) for k, f in spec["fields"].items())
+            format_ok = bool(fields_ok and types_ok)
+            for k, f in spec["fields"].items():
+                type_ok = k in value and _typed(value[k], f["type"])
+                rules.append(_rule(f"type:{k}", f["type"], type(value.get(k)).__name__, type_ok))
+                rules.append(_rule(f"value:{k}", f["value"], value.get(k), type_ok and value[k] == f["value"]))
+            content_ok = all(r["passed"] for r in rules)
+    passed = all(r["passed"] for r in rules)
+    result.update(
+        quality_state="pass" if passed else "fail",
+        format_ok=format_ok,
+        content_ok=content_ok,
+        rule_results=rules,
+        explanation="all_required_rules_matched" if passed else "required_rule_failed",
+        reason=None,
+    )
+    if case["category"] == "instruction":
+        result["constraint_results"] = [{"rule": r["rule"], "passed": r["passed"]} for r in rules if r["rule"] != "nonempty_final_answer"]
+    else:
+        result["json_parse_ok"], result["schema_ok"] = parsed, format_ok
+        for name, field in spec["fields"].items():
+            ok = parsed and type(value) is dict and name in value and _typed(value[name], field["type"]) and value[name] == field["value"]
+            result["field_results"].append({"path": "/" + name.replace("~", "~0").replace("/", "~1"), "passed": bool(ok)})
+
+
 def _qa(case, answer, result):
     rules = case["rules"]
 
-    def normalize(text):
-        if rules["normalization"] == "nfkc_strip":
-            text = unicodedata.normalize("NFKC", text)
-        return text.strip()
+    def norm(text):
+        return (unicodedata.normalize("NFKC", text) if rules["normalization"] == "nfkc_strip" else text).strip()
 
-    observed = normalize(answer)
-    passed = observed in [normalize(value) for value in rules["answers"]]
-    result["rule_results"] = [_rule("exact_match", rules["answers"], observed, passed)]
+    obs = norm(answer)
+    result["rule_results"] = [_rule("exact_match", rules["answers"], obs, obs in [norm(v) for v in rules["answers"]])]
 
 
 def _math(case, answer, result):
     rules = case["rules"]
-    match = re.fullmatch(
-        r"([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*"
-        + re.escape(rules["unit"]),
-        answer.strip(),
-    )
-    passed = False
-    observed = None
+    match = re.fullmatch(r"([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*" + re.escape(rules["unit"]), answer.strip())
+    passed, observed = False, None
     if match:
         try:
             actual, expected = Decimal(match[1]), Decimal(str(rules["expected"]))
-            absolute = Decimal(str(rules["absolute_tolerance"]))
-            relative = Decimal(str(rules["relative_tolerance"]))
-            with localcontext() as context:
-                context.prec = 32 + 2 * sum(
-                    len(value.as_tuple().digits) + abs(value.as_tuple().exponent)
-                    for value in (expected, absolute, relative)
-                )
-                context.Emax, context.Emin = MAX_EMAX, MIN_EMIN
-                tolerance = max(absolute, relative * abs(expected))
-                lower, upper = expected - tolerance, expected + tolerance
-                passed = actual.is_finite() and lower <= actual <= upper
+            absolute, relative = Decimal(str(rules["absolute_tolerance"])), Decimal(str(rules["relative_tolerance"]))
+            with localcontext() as ctx:
+                ctx.prec = 32 + 2 * sum(len(v.as_tuple().digits) + abs(v.as_tuple().exponent) for v in (expected, absolute, relative))
+                ctx.Emax, ctx.Emin = MAX_EMAX, MIN_EMIN
+                tol = max(absolute, relative * abs(expected))
+                passed = actual.is_finite() and expected - tol <= actual <= expected + tol
             observed = str(actual)
         except DecimalException, OverflowError:
             pass
@@ -132,14 +168,10 @@ def _math(case, answer, result):
 
 def _classification(case, answer, result):
     rules = case["rules"]
-    observed = answer.strip()
-    predicted = observed if observed in rules["labels"] else None
-    result.update(
-        expected_label=rules["expected"], predicted_label=predicted, format_ok=predicted is not None
-    )
-    result["rule_results"] = [
-        _rule("label", rules["expected"], predicted, predicted == rules["expected"])
-    ]
+    obs = answer.strip()
+    pred = obs if obs in rules["labels"] else None
+    result.update(expected_label=rules["expected"], predicted_label=pred, format_ok=pred is not None)
+    result["rule_results"] = [_rule("label", rules["expected"], pred, pred == rules["expected"])]
 
 
 def _structured(case, answer, result, validator):
@@ -147,10 +179,7 @@ def _structured(case, answer, result, validator):
     parsed, value = _parse(answer)
     schema_ok = parsed and validator.is_valid(value)
     result.update(json_parse_ok=parsed, schema_ok=bool(schema_ok), format_ok=bool(schema_ok))
-    result["rule_results"] = [
-        _rule("json_parse", True, parsed, parsed),
-        _rule("json_schema", True, bool(schema_ok), schema_ok),
-    ]
+    result["rule_results"] = [_rule("json_parse", True, parsed, parsed), _rule("json_schema", True, bool(schema_ok), schema_ok)]
     for path in rules["fields"]:
         observed, passed = None, False
         if parsed:
@@ -160,30 +189,36 @@ def _structured(case, answer, result, validator):
             except KeyError, IndexError:
                 pass
         result["field_results"].append({"path": path, "passed": passed})
-        result["rule_results"].append(
-            _rule("field:" + path, pointer(rules["expected"], path), observed, passed)
-        )
+        result["rule_results"].append(_rule(f"field:{path}", pointer(rules["expected"], path), observed, passed))
 
 
 SCORERS = {"qa": _qa, "math": _math, "classification": _classification, "structured": _structured}
 
 
+def _identify(result, identity, version):
+    result.update(scorer_id=f"{result['category']}.{version}", scorer_version=version, scorer_sha256=identity)
+    return result
+
+
+def _revise(result, identity):
+    if result["category"] == "math":
+        numeric = result["rule_results"][0]
+        result["rule_results"] = [
+            _rule("numeric_unit_format", True, result["format_ok"], result["format_ok"]),
+            {**numeric, "rule": "numeric_tolerance_match"},
+        ]
+    return _identify(result, identity, REVISION_VERSION)
+
+
 def _score_prepared(case, answer, policy, identity, validator):
-    category = case["category"]
-    result = _empty(category, identity)
-    if category in ("instruction", "extraction"):
-        score_rules(case, answer, policy, result)
-    elif category in ("performance", "svg"):
-        result.update(
-            quality_state="not_applicable",
-            content_ok=None,
-            explanation=f"{category}_task_without_quality_score",
-        )
+    cat = case["category"]
+    result = _empty(cat, identity)
+    if cat in ("instruction", "extraction"):
+        _score_rules(case, answer, policy, result)
+    elif cat in ("performance", "svg"):
+        result.update(quality_state="not_applicable", content_ok=None, explanation=f"{cat}_task_without_quality_score")
     else:
-        if category == "structured":
-            _structured(case, answer, result, validator)
-        else:
-            SCORERS[category](case, answer, result)
+        _structured(case, answer, result, validator) if cat == "structured" else SCORERS[cat](case, answer, result)
         passed = bool(result["rule_results"]) and all(r["passed"] for r in result["rule_results"])
         result.update(
             quality_state="pass" if passed else "fail",
@@ -193,81 +228,68 @@ def _score_prepared(case, answer, policy, identity, validator):
     return result
 
 
-def _unscorable(category, reason, identity):
-    result = _empty(category, identity)
-    result.update(
-        quality_state="not_applicable" if category in ("performance", "svg") else "unscorable",
-        content_ok=None,
-        explanation=reason,
-        reason=reason,
-    )
-    return result
-
-
 class ScoringContext:
     """One command's identities and detached rules; never a path/global cache."""
 
     def __init__(self):
-        self._identities = {}
-        self._cases = {}
+        self._identities, self._cases = {}, {}
 
     def identity(self, version=SCORER_VERSION):
         if version not in self._identities:
-            if version == SCORER_VERSION:
-                self._identities[version] = scorer_hash()
-            else:
-                from inferyard.analysis import scoring_revision
-
-                if version != scoring_revision.VERSION:
-                    raise EvidenceError("unsupported_rescore_version")
-                self._identities[version] = scoring_revision.scorer_hash(
-                    original_hash=self.identity()
-                )
+            if version not in (SCORER_VERSION, REVISION_VERSION):
+                raise EvidenceError("unsupported_rescore_version")
+            self._identities[version] = scorer_hash(version)
         return self._identities[version]
 
     def prepare(self, cases):
         for case in cases:
             cid = case["case_id"]
-            previous = self._cases.get(cid)
-            if previous is not None and previous[0] == case:
+            if (prev := self._cases.get(cid)) is not None and prev[0] == case:
                 continue
             validate_case(case)
             frozen = deepcopy(case)
+            validator = None
             if frozen["category"] == "structured":
                 from jsonschema import Draft202012Validator
 
                 validator = Draft202012Validator(frozen["rules"]["json_schema"])
-            else:
-                validator = None
             self._cases[cid] = frozen, validator
 
     def score(self, case_id, answer, policy, version=SCORER_VERSION):
         case, validator = self._cases[case_id]
         result = _score_prepared(case, answer, policy, self.identity(), validator)
-        if version != SCORER_VERSION:
-            from inferyard.analysis.scoring_revision import revise
-
-            result = revise(result, self.identity(version))
-        return result
+        return _revise(result, self.identity(version)) if version != SCORER_VERSION else result
 
     def missing(self, category, reason, version=SCORER_VERSION):
-        result = _unscorable(category, reason, self.identity())
-        if version != SCORER_VERSION:
-            from inferyard.analysis.scoring_revision import identify
+        result = _empty(category, self.identity())
+        result.update(
+            quality_state="not_applicable" if category in ("performance", "svg") else "unscorable",
+            content_ok=None, explanation=reason, reason=reason,
+        )
+        return _identify(result, self.identity(version), version) if version != SCORER_VERSION else result
 
-            return identify(result, self.identity(version))
-        return result
 
-
-def score_case(case, answer, policy):
-    context = ScoringContext()
-    context.prepare([case])
-    result = context.score(case["case_id"], answer, policy)
+def score_case(case, answer, policy, *, version=SCORER_VERSION):
+    ctx = ScoringContext()
+    ctx.prepare([case])
+    result = ctx.score(case["case_id"], answer, policy, version)
     validate_document("score", result)
     return result
 
 
-def unscorable(category, reason):
-    result = ScoringContext().missing(category, reason)
+def unscorable(category, reason, *, version=SCORER_VERSION):
+    result = ScoringContext().missing(category, reason, version)
     validate_document("score", result)
     return result
+
+
+def resolve(version):
+    if version == SCORER_VERSION:
+        return score_case, scorer_hash, unscorable
+    if version == REVISION_VERSION:
+        return (
+            lambda case, answer, policy: score_case(case, answer, policy, version=REVISION_VERSION),
+            lambda *, original_hash=None: scorer_hash(REVISION_VERSION),
+            lambda category, reason: unscorable(category, reason, version=REVISION_VERSION),
+        )
+    raise EvidenceError("unsupported_rescore_version")

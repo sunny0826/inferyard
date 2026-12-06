@@ -69,23 +69,7 @@ func saveSpeedTask(root string, task RunTask) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(root, ".task-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	_, err = f.Write(raw)
-	if err == nil && terminal(task.State) {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(name, target)
-	}
-	return err
+	return writeFileTempCommit(root, target, raw, 0, terminal(task.State), false)
 }
 
 func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {

@@ -44,27 +44,12 @@ func exitNoticePath(workspace string) string {
 	return filepath.Join(workspace, "service-exit-notices.json")
 }
 
-func legacyExitNoticePath(workspace string) string {
-	if workspace == "" {
-		return ""
-	}
-	return filepath.Join(workspace, "service-exit-notice.json")
-}
-
 func (s *Service) exitNoticeFilePathLocked() string {
 	w := workspaceRoot(s.settings)
 	if w == nil || *w == "" {
 		return ""
 	}
 	return exitNoticePath(*w)
-}
-
-func (s *Service) legacyExitNoticeFilePathLocked() string {
-	w := workspaceRoot(s.settings)
-	if w == nil || *w == "" {
-		return ""
-	}
-	return legacyExitNoticePath(*w)
 }
 
 func readExitNoticeLogAndHint(logPath string, maxLines int) ([]string, string) {
@@ -79,8 +64,7 @@ func readExitNoticeLogAndHint(logPath string, maxLines int) ([]string, string) {
 	if len(cleanLines) == 0 {
 		return nil, ""
 	}
-	hint := detectServiceExitHint(cleanLines)
-	return summarizeLogTailLines(rawTail, maxLines), hint
+	return summarizeLogTailLines(rawTail, maxLines), detectServiceExitHint(cleanLines)
 }
 
 func containsASCIIWord(lower, word string) bool {
@@ -157,31 +141,11 @@ func writeExitNoticesFile(path string, notices []ServiceExitNotice) error {
 		}
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	raw, err := json.MarshalIndent(notices, "", "  ")
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), "service-exit-notices-*.json")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err := f.Write(raw); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
+	return writeFileAtomicPath(path, raw, 0o700, 0)
 }
 
 func parseExitNoticesBytes(raw []byte) []ServiceExitNotice {
@@ -190,16 +154,8 @@ func parseExitNoticesBytes(raw []byte) []ServiceExitNotice {
 		return nil
 	}
 	var list []ServiceExitNotice
-	if trimmed[0] == '[' {
-		if json.Unmarshal(trimmed, &list) != nil {
-			return nil
-		}
-	} else {
-		var single ServiceExitNotice
-		if json.Unmarshal(trimmed, &single) != nil {
-			return nil
-		}
-		list = []ServiceExitNotice{single}
+	if json.Unmarshal(trimmed, &list) != nil {
+		return nil
 	}
 	out := make([]ServiceExitNotice, 0, len(list))
 	for _, item := range list {
@@ -218,21 +174,18 @@ func readExitNoticesFromWorkspace(workspace string) []ServiceExitNotice {
 	if workspace == "" {
 		return nil
 	}
-	if raw, err := os.ReadFile(exitNoticePath(workspace)); err == nil {
-		return parseExitNoticesBytes(raw)
+	raw, err := os.ReadFile(exitNoticePath(workspace))
+	if err != nil {
+		return nil
 	}
-	if raw, err := os.ReadFile(legacyExitNoticePath(workspace)); err == nil {
-		return parseExitNoticesBytes(raw)
-	}
-	return nil
+	return parseExitNoticesBytes(raw)
 }
 
 func (s *Service) ensureExitNoticesLoadedLocked() {
 	if s.exitNoticesLoaded {
 		return
 	}
-	w := workspaceRoot(s.settings)
-	if w != nil && *w != "" {
+	if w := workspaceRoot(s.settings); w != nil && *w != "" {
 		s.exitNotices = readExitNoticesFromWorkspace(*w)
 	}
 	s.exitNoticesLoaded = true
@@ -243,10 +196,9 @@ func (s *Service) appendExitNoticeLocked(workspace string, notice ServiceExitNot
 	updated := make([]ServiceExitNotice, 0, len(s.exitNotices)+1)
 	updated = append(updated, clone(notice))
 	for _, existing := range s.exitNotices {
-		if existing.ID == notice.ID {
-			continue
+		if existing.ID != notice.ID {
+			updated = append(updated, existing)
 		}
-		updated = append(updated, existing)
 	}
 	s.exitNotices = updated
 	s.exitNoticesLoaded = true
@@ -256,44 +208,35 @@ func (s *Service) appendExitNoticeLocked(workspace string, notice ServiceExitNot
 	return writeExitNoticesFile(exitNoticePath(workspace), updated)
 }
 
+func newServiceExitNotice(n ServiceExitNotice, fallbackModel, fallbackEngine, endpoint string) ServiceExitNotice {
+	n.ID = uuid()
+	if n.Model == "" {
+		n.Model = fallbackModel
+	}
+	if n.Engine == "" {
+		n.Engine = fallbackEngine
+	}
+	if n.Port <= 0 {
+		n.Port = portFromEndpoint(endpoint)
+	}
+	n.GPULayers = cloneValPtr(n.GPULayers)
+	n.Threads = cloneValPtr(n.Threads)
+	n.ExtraArgs = append([]string(nil), n.ExtraArgs...)
+	n.LogTail, n.Hint = readExitNoticeLogAndHint(n.LogPath, exitNoticeLogTailLines)
+	return n
+}
+
 func (s *Service) recordExitedWhileAwayLocked(workspace string, owner engineOwner) error {
 	logPath := ""
 	if owner.LogFile != "" {
 		logPath = filepath.Join(workspace, "logs", owner.LogFile)
 	}
-	logTail, hint := readExitNoticeLogAndHint(logPath, exitNoticeLogTailLines)
-	model := owner.ModelName
-	if model == "" {
-		model = owner.Model
-	}
-	engine := owner.Engine
-	if engine == "" {
-		engine = owner.Family
-	}
-	port := owner.Port
-	if port <= 0 {
-		port = portFromEndpoint(owner.Endpoint)
-	}
-	notice := ServiceExitNotice{
-		ID:            uuid(),
-		ServiceID:     owner.ServiceID,
-		Model:         model,
-		Engine:        engine,
-		Port:          port,
-		RequestedPort: owner.RequestedPort,
-		LANAccess:     owner.LANAccess,
-		ContextSize:   owner.ContextSize,
-		GPULayers:     cloneIntPtr(owner.GPULayers),
-		Threads:       cloneIntPtr(owner.Threads),
-		ExtraArgs:     append([]string(nil), owner.ExtraArgs...),
-		LogPath:       logPath,
-		DetectedAt:    now(),
-		ExitCode:      nil,
-		WhileAway:     true,
-		LogTail:       logTail,
-		Hint:          hint,
-		Dismissed:     false,
-	}
+	notice := newServiceExitNotice(ServiceExitNotice{
+		ServiceID: owner.ServiceID, Model: owner.ModelName, Engine: owner.Engine,
+		Port: owner.Port, RequestedPort: owner.RequestedPort, LANAccess: owner.LANAccess,
+		ContextSize: owner.ContextSize, GPULayers: owner.GPULayers, Threads: owner.Threads,
+		ExtraArgs: owner.ExtraArgs, LogPath: logPath, DetectedAt: now(), WhileAway: true,
+	}, owner.Model, owner.Family, owner.Endpoint)
 	if err := s.appendExitNoticeLocked(workspace, notice); err != nil {
 		return err
 	}
@@ -305,47 +248,18 @@ func (s *Service) recordUnexpectedStandaloneExit(e *engineEntry, exitCode *int) 
 	if normalizeEngineOrigin(e.state.Origin) != EngineOriginStandalone {
 		return nil
 	}
-	logTail, hint := readExitNoticeLogAndHint(e.state.LogPath, exitNoticeLogTailLines)
-	model := e.state.ModelName
-	if model == "" {
-		model = e.state.Model
-	}
-	engine := e.state.EngineName
-	if engine == "" {
-		engine = e.state.Family
-	}
-	port := e.state.Port
-	if port <= 0 {
-		port = portFromEndpoint(e.state.Endpoint)
-	}
-	notice := ServiceExitNotice{
-		ID:            uuid(),
-		ServiceID:     e.state.ServiceID,
-		PresetName:    e.state.PresetName,
-		Model:         model,
-		Engine:        engine,
-		Port:          port,
-		RequestedPort: e.state.RequestedPort,
-		LANAccess:     e.state.LANAccess,
-		ContextSize:   e.state.ContextSize,
-		GPULayers:     cloneIntPtr(e.state.GPULayers),
-		Threads:       cloneIntPtr(e.state.Threads),
-		ExtraArgs:     append([]string(nil), e.state.ExtraArgs...),
-		LogPath:       e.state.LogPath,
-		ExitedAt:      now(),
-		ExitCode:      cloneIntPtr(exitCode),
-		WhileAway:     false,
-		LogTail:       logTail,
-		Hint:          hint,
-		Dismissed:     false,
-	}
+	notice := newServiceExitNotice(ServiceExitNotice{
+		ServiceID: e.state.ServiceID, PresetName: e.state.PresetName, Model: e.state.ModelName, Engine: e.state.EngineName,
+		Port: e.state.Port, RequestedPort: e.state.RequestedPort, LANAccess: e.state.LANAccess,
+		ContextSize: e.state.ContextSize, GPULayers: e.state.GPULayers, Threads: e.state.Threads,
+		ExtraArgs: e.state.ExtraArgs, LogPath: e.state.LogPath, ExitedAt: now(), ExitCode: cloneValPtr(exitCode),
+	}, e.state.Model, e.state.Family, e.state.Endpoint)
 	s.mu.Lock()
-	var persistErr error
-	if w := workspaceRoot(s.settings); w != nil && *w != "" {
-		persistErr = s.appendExitNoticeLocked(*w, notice)
-	} else {
-		persistErr = s.appendExitNoticeLocked("", notice)
+	workspace := ""
+	if w := workspaceRoot(s.settings); w != nil {
+		workspace = *w
 	}
+	persistErr := s.appendExitNoticeLocked(workspace, notice)
 	s.Bus.Publish("service.exited", map[string]any{"notice": clone(notice)})
 	s.mu.Unlock()
 	return persistErr
@@ -370,11 +284,6 @@ func (s *Service) clearExitNoticesForServiceLocked(serviceID, model, engine stri
 	if path := s.exitNoticeFilePathLocked(); path != "" {
 		_ = writeExitNoticesFile(path, remaining)
 	}
-	if len(remaining) == 0 {
-		if legacy := s.legacyExitNoticeFilePathLocked(); legacy != "" {
-			_ = os.Remove(legacy)
-		}
-	}
 }
 
 func (s *Service) ExitedServiceNotices() []ServiceExitNotice {
@@ -384,11 +293,7 @@ func (s *Service) ExitedServiceNotices() []ServiceExitNotice {
 	if len(s.exitNotices) == 0 {
 		return []ServiceExitNotice{}
 	}
-	out := make([]ServiceExitNotice, len(s.exitNotices))
-	for i, n := range s.exitNotices {
-		out[i] = clone(n)
-	}
-	return out
+	return clone(s.exitNotices)
 }
 
 func (s *Service) DismissExitedServiceNoticeByID(id string) error {
@@ -397,22 +302,13 @@ func (s *Service) DismissExitedServiceNoticeByID(id string) error {
 	s.ensureExitNoticesLoadedLocked()
 	remaining := make([]ServiceExitNotice, 0, len(s.exitNotices))
 	for _, n := range s.exitNotices {
-		if n.ID == id {
-			continue
+		if n.ID != id {
+			remaining = append(remaining, n)
 		}
-		remaining = append(remaining, n)
 	}
-	path := s.exitNoticeFilePathLocked()
-	if path != "" {
+	if path := s.exitNoticeFilePathLocked(); path != "" {
 		if err := writeExitNoticesFile(path, remaining); err != nil {
 			return err
-		}
-	}
-	if len(remaining) == 0 {
-		if legacy := s.legacyExitNoticeFilePathLocked(); legacy != "" {
-			if err := os.Remove(legacy); err != nil && !os.IsNotExist(err) {
-				return err
-			}
 		}
 	}
 	s.exitNotices = remaining
@@ -427,11 +323,6 @@ func (s *Service) DismissExitedServiceNotice() error {
 	s.exitNoticesLoaded = true
 	if path := s.exitNoticeFilePathLocked(); path != "" {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	if legacy := s.legacyExitNoticeFilePathLocked(); legacy != "" {
-		if err := os.Remove(legacy); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}

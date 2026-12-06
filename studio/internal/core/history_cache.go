@@ -1,9 +1,6 @@
 package core
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
 	"inferyard/studio/internal/evidence"
 	"os"
 	"path/filepath"
@@ -49,146 +46,8 @@ func lstatSig(path string) (fileStatSig, error) {
 	}, nil
 }
 
-func cloneRunSummary(r RunSummary) RunSummary {
-	out := r
-	out.BatchId = cloneValPtr(r.BatchId)
-	out.Completeness = cloneValPtr(r.Completeness)
-	out.StopReason = cloneValPtr(r.StopReason)
-	out.ModelName = cloneValPtr(r.ModelName)
-	out.ModelPath = cloneValPtr(r.ModelPath)
-	out.Engine = cloneValPtr(r.Engine)
-	out.EngineFamily = cloneValPtr(r.EngineFamily)
-	out.Backend = cloneValPtr(r.Backend)
-	out.ServedModel = cloneValPtr(r.ServedModel)
-	out.Bundle = cloneValPtr(r.Bundle)
-	if r.Score != nil {
-		sc := *r.Score
-		sc.Rate = cloneValPtr(r.Score.Rate)
-		out.Score = &sc
-	}
-	out.Relation = cloneValPtr(r.Relation)
-	out.ParentRunId = cloneValPtr(r.ParentRunId)
-	out.StartedAt = cloneValPtr(r.StartedAt)
-	out.FinishedAt = cloneValPtr(r.FinishedAt)
-	return out
-}
-
-func cloneRunHistoryResponse(h RunHistoryResponse) RunHistoryResponse {
-	out := RunHistoryResponse{
-		ResultsRoot: cloneValPtr(h.ResultsRoot),
-		ScannedAt:   h.ScannedAt,
-		Batches:     make([]BatchSummary, len(h.Batches)),
-	}
-	for i, b := range h.Batches {
-		runs := make([]RunSummary, len(b.Runs))
-		for j, r := range b.Runs {
-			runs[j] = cloneRunSummary(r)
-		}
-		out.Batches[i] = BatchSummary{
-			BatchId: b.BatchId,
-			Path:    b.Path,
-			Runs:    runs,
-		}
-	}
-	out.StandaloneRuns = make([]RunSummary, len(h.StandaloneRuns))
-	for i, r := range h.StandaloneRuns {
-		out.StandaloneRuns[i] = cloneRunSummary(r)
-	}
-	return out
-}
-
 func readHostDirtyRunID(path string) (string, error) {
-	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	var state struct {
-		Schema int    `json:"schema_version"`
-		Dirty  *bool  `json:"dirty"`
-		RunID  string `json:"run_id"`
-		Kind   string `json:"kind"`
-	}
-	if err = json.Unmarshal(raw, &state); err != nil {
-		return "", err
-	}
-	if state.Schema > 1 {
-		return "", nil
-	}
-	if state.Schema < 1 || state.Dirty == nil || (*state.Dirty && (state.RunID == "" || state.Kind == "")) {
-		return "", errors.New("invalid host marker")
-	}
-	if *state.Dirty && state.Kind == "run" {
-		return state.RunID, nil
-	}
-	return "", nil
-}
-
-func readLayout2Run(dir, batch string) (evidence.Run, error) {
-	run := evidence.Run{Path: dir, BatchPath: batch, State: evidence.Partial}
-	raw, err := readRegularJSONObject(filepath.Join(dir, "inputs.json"))
-	if err != nil {
-		return run, err
-	}
-	var inputs struct {
-		SchemaVersion int                        `json:"schema_version"`
-		Layout        int                        `json:"evidence_layout_version"`
-		RunID         string                     `json:"run_id"`
-		Documents     map[string]json.RawMessage `json:"documents"`
-	}
-	if err = json.Unmarshal(raw, &inputs); err != nil {
-		return run, err
-	}
-	if inputs.SchemaVersion != 3 || inputs.Layout != 2 || inputs.RunID == "" || len(inputs.Documents["run"]) == 0 {
-		return run, fmt.Errorf("invalid layout2 inputs")
-	}
-	run.ID, run.Inputs = inputs.RunID, raw
-	manifestPath := filepath.Join(dir, "manifest.json")
-	if _, lerr := os.Lstat(manifestPath); os.IsNotExist(lerr) {
-		return run, nil
-	}
-	mraw, err := readRegularJSONObject(manifestPath)
-	if err != nil {
-		return run, err
-	}
-	var manifest struct {
-		SchemaVersion int    `json:"schema_version"`
-		Layout        int    `json:"evidence_layout_version"`
-		RunID         string `json:"run_id"`
-		Sealed        *bool  `json:"sealed"`
-	}
-	if err = json.Unmarshal(mraw, &manifest); err != nil {
-		return run, err
-	}
-	if manifest.SchemaVersion != 3 || manifest.Layout != 2 || manifest.RunID != run.ID || manifest.Sealed == nil {
-		return run, fmt.Errorf("invalid manifest identity or seal")
-	}
-	run.Manifest = mraw
-	if *manifest.Sealed {
-		run.State = evidence.Sealed
-	}
-	return run, nil
-}
-
-func readRegularJSONObject(path string) (json.RawMessage, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("not a regular file: %s", path)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var obj map[string]json.RawMessage
-	if err = json.Unmarshal(raw, &obj); err != nil || obj == nil {
-		return nil, fmt.Errorf("invalid object: %s", path)
-	}
-	return raw, nil
+	return evidence.ReadDirtyRunID(path)
 }
 
 func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
@@ -212,13 +71,13 @@ func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
 		entry.manifestSig == manSig &&
 		entry.eventsSig == evSig {
 		copied := entry
-		copied.baseSummary = cloneRunSummary(entry.baseSummary)
+		copied.baseSummary = clone(entry.baseSummary)
 		s.caches.mu.Unlock()
 		return copied, true
 	}
 	s.caches.mu.Unlock()
 
-	r, err := readLayout2Run(dir, batch)
+	r, err := evidence.ReadRun(dir, batch)
 	if err != nil {
 		return cachedRunScan{}, false
 	}
@@ -274,15 +133,15 @@ func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
 
 	categories := caseCategories(r.Inputs)
 	v := RunSummary{
-		RunId:       r.ID,
-		Path:        r.Path,
-		Status:      "partial",
-		Sealed:      r.State == evidence.Sealed,
-		StopReason:  a.stop,
-		StartedAt:   a.started,
-		FinishedAt:  a.finished,
-		Relation:    text(runDoc["relation"]),
-		ParentRunId: text(runDoc["parent_run_id"]),
+		RunId:        r.ID,
+		Path:         r.Path,
+		Status:       "partial",
+		Sealed:       r.State == evidence.Sealed,
+		StopReason:   a.stop,
+		StartedAt:    a.started,
+		FinishedAt:   a.finished,
+		Relation:     text(runDoc["relation"]),
+		ParentRunId:  text(runDoc["parent_run_id"]),
 		ModelName:    text(obj(configDoc["model"])["display_name"]),
 		ModelPath:    text(obj(configDoc["model"])["local_path"]),
 		Engine:       text(obj(configDoc["engine"])["adapter"]),
@@ -316,7 +175,7 @@ func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
 		relation:          str(text(runDoc["relation"])),
 		parentRunID:       str(text(runDoc["parent_run_id"])),
 		planTrialIDs:      planTrials,
-		baseSummary:       cloneRunSummary(v),
+		baseSummary:       clone(v),
 		resumableByEvents: resumableByEvents,
 	}
 	s.storeCachedRunScan(dir, entry)
@@ -333,6 +192,6 @@ func (s *Service) storeCachedRunScan(dir string, entry cachedRunScan) {
 		clear(s.caches.runs)
 	}
 	copied := entry
-	copied.baseSummary = cloneRunSummary(entry.baseSummary)
+	copied.baseSummary = clone(entry.baseSummary)
 	s.caches.runs[dir] = copied
 }

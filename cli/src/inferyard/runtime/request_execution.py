@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from contextlib import suppress
 
 from inferyard.adapters.requests import request_body
 from inferyard.adapters.response_state import ResponseState
@@ -13,41 +14,29 @@ from inferyard.runtime.service_observation import clean_observed, native, observ
 
 
 class TrialRequests:
-    def __init__(
-        self,
-        store,
-        config,
-        bundle,
-        adapter,
-        sampler,
-        sampler_task,
-        lock,
-        guard,
-        files,
-        *,
-        scorer=score_case,
-    ):
+    def __init__(self, store, config, bundle, adapter, sampler, sampler_task, lock, guard, files, *, scorer=score_case):
         self.store, self.config, self.bundle = store, config, bundle
         self.adapter, self.sampler, self.sampler_task = adapter, sampler, sampler_task
         self.adapter.capture_arrivals = True
         self.lock, self.guard, self.files, self.scorer = lock, guard, files, scorer
         from inferyard.registry import registered_score
 
-        self.unscorable = False
+        self.unscorable, self.ordinal, self.formal_started, self.next_formal = False, 0, False, 0
+        self.cancellation_reason = "user_cancelled"
         self.builtin_scorer = scorer in (score_case, registered_score)
         self.scoring = getattr(store, "scoring_context", None) or ScoringContext()
         if self.builtin_scorer:
             self.scoring.prepare([c for c in bundle["cases"] if c["case_id"] in store.selected])
-        self.ordinal = 0
-        self.formal_started = False
         self.cases = {case["case_id"]: case for case in bundle["cases"]}
-        self.next_formal = 0
-        self.cancellation_reason = "user_cancelled"
 
     async def idle(self, phase="probe", key=None):
         return await observe_service(
             self.adapter, self.config["execution"]["idle_wait_seconds"], self.store, phase, key
         )
+
+    def _boundary(self, name: str) -> None:
+        if hasattr(self.sampler, "boundary"):
+            self.sampler.boundary(name)
 
     async def one(self, phase, prompt, *, index=None, stream=True, admission_deadline_ns=None):
         if self.lock.fd is None:
@@ -63,6 +52,7 @@ class TrialRequests:
                 raise EvidenceError("formal_prompt_differs_from_plan")
         elif phase not in ("probe", "warmup") or index is not None:
             raise EvidenceError("invalid_request_phase")
+
         if getattr(self.adapter, "local_profile", False):
             self.guard(self.config, self.files, service=False)
         else:
@@ -71,23 +61,18 @@ class TrialRequests:
             await self.sampler_task
             raise EvidenceError("sampler_stopped_early")
         if not await self.idle(phase):
-            self.lock.dirty(
-                self.store.run_id,
-                self.config["endpoint"],
-                "pre_request_idle_unknown",
-                kind=self.store.kind,
-            )
+            self.lock.dirty(self.store.run_id, self.config["endpoint"], "pre_request_idle_unknown", kind=self.store.kind)
             raise PreflightError("service_not_idle")
         if admission_deadline_ns is not None and time.monotonic_ns() >= admission_deadline_ns:
             return None
+
         self.ordinal += 1
         key = f"{self.store.run_id}-{phase}-{self.ordinal}"
         body = request_body(self.config, prompt, stream=stream)
         if getattr(self.store, "cache_protocol", None):
             from inferyard.contracts.cache_execution import request_value
 
-            body["cache_prompt"] = request_value(self.config, phase, self.ordinal)
-            body["n_cache_reuse"] = 0
+            body["cache_prompt"], body["n_cache_reuse"] = request_value(self.config, phase, self.ordinal), 0
         if getattr(self.store, "strict_output", False):
             body["ignore_eos"] = True
         if hasattr(self.adapter, "prepare_request"):
@@ -97,31 +82,21 @@ class TrialRequests:
         self.sampler.set_phase(phase, key)
         if hasattr(self.sampler, "before_request"):
             self.sampler.before_request()
-        started_ns = None
-        declined = False
+        started_ns, declined = None, False
 
         def start_request(send_ns):
             nonlocal started_ns, declined
             if admission_deadline_ns is not None and send_ns >= admission_deadline_ns:
                 declined = True
                 return False
+            msgs = self.store.redactor.clean(body["messages"]) if self.store.redactor.secrets else body["messages"]
             self.store.event(
-                "request_started",
-                phase,
-                key,
+                "request_started", phase, key,
                 {
-                    "case_id": case["case_id"] if case else None,
-                    "plan_index": index,
-                    "attempt": 1,
+                    "case_id": case["case_id"] if case else None, "plan_index": index, "attempt": 1,
                     "body": {
-                        "model": body["model"],
-                        "messages_sha256": messages_sha256(
-                            self.store.redactor.clean(body["messages"])
-                            if self.store.redactor.secrets
-                            else body["messages"]
-                        ),
-                        "stream": stream,
-                        "generation": self.config["generation"],
+                        "model": body["model"], "messages_sha256": messages_sha256(msgs),
+                        "stream": stream, "generation": self.config["generation"],
                     },
                 },
                 monotonic_ns=send_ns,
@@ -137,21 +112,17 @@ class TrialRequests:
 
         def emit(kind, data, timestamp):
             self.store.event(kind, phase, key, data, monotonic_ns=timestamp)
-            if kind == "arrival_capture" and hasattr(self.sampler, "boundary"):
-                self.sampler.boundary("request_start")
+            if kind == "arrival_capture":
+                self._boundary("request_start")
 
         self.adapter.last_state = None
         dispatch_ns = time.monotonic_ns()
         options = {"before_send": start_request} if admission_deadline_ns is not None else {}
         generation = asyncio.create_task(
-            self.adapter.generate(
-                body, self.config["execution"]["timeout_seconds"], emit, **options
-            )
+            self.adapter.generate(body, self.config["execution"]["timeout_seconds"], emit, **options)
         )
         try:
-            done, _ = await asyncio.wait(
-                [generation, self.sampler_task], return_when=asyncio.FIRST_COMPLETED
-            )
+            done, _ = await asyncio.wait([generation, self.sampler_task], return_when=asyncio.FIRST_COMPLETED)
             if self.sampler_task in done:
                 generation.cancel()
                 await asyncio.gather(generation, return_exceptions=True)
@@ -165,37 +136,23 @@ class TrialRequests:
             if started_ns is not None:
                 fallback_ns = started_ns if admission_deadline_ns is not None else dispatch_ns
                 state = self.adapter.last_state or ResponseState(fallback_ns)
-                error = self.cancellation_reason + (
-                    "" if self.adapter.last_state else "_before_send"
-                )
-                terminal = state.terminal(time.monotonic_ns(), error, "cancelled")
-                self.store.event("request_finished", phase, key, terminal)
-                if hasattr(self.sampler, "boundary"):
-                    self.sampler.boundary("request_end")
+                error = self.cancellation_reason + ("" if self.adapter.last_state else "_before_send")
+                self.store.event("request_finished", phase, key, state.terminal(time.monotonic_ns(), error, "cancelled"))
+                self._boundary("request_end")
             residual_key = key if started_ns is not None else None
             self.sampler.set_phase("residual", residual_key)
             if await self.idle("residual", residual_key):
-                if (
-                    self.adapter.last_state is None
-                    and not getattr(self.adapter, "native_uncertain", False)
-                ):
+                if self.adapter.last_state is None and not getattr(self.adapter, "native_uncertain", False):
                     self.lock.clean()
                 else:
-                    try:
-                        clean_observed(
-                            self.lock,
-                            self.adapter,
-                            self.store,
-                            run_id=self.store.run_id,
-                            key=residual_key,
-                        )
-                    except PreflightError:
-                        pass
+                    with suppress(PreflightError):
+                        clean_observed(self.lock, self.adapter, self.store, run_id=self.store.run_id, key=residual_key)
             raise
         except BaseException:
             generation.cancel()
             await asyncio.gather(generation, return_exceptions=True)
             raise
+
         if terminal is None:
             if not declined or started_ns is not None or self.adapter.last_state is not None:
                 raise EvidenceError("request_terminal_missing")
@@ -204,11 +161,9 @@ class TrialRequests:
                 raise PreflightError("service_stop_unconfirmed")
             clean_observed(self.lock, self.adapter, self.store, run_id=self.store.run_id, key=None)
             return None
-        self.store.event(
-            "request_finished", phase, key, terminal, monotonic_ns=terminal["t_terminal_ns"]
-        )
-        if hasattr(self.sampler, "boundary"):
-            self.sampler.boundary("request_end")
+
+        self.store.event("request_finished", phase, key, terminal, monotonic_ns=terminal["t_terminal_ns"])
+        self._boundary("request_end")
         self.sampler.set_phase("residual", key)
         idle = await self.idle("residual", key)
         if native(self.adapter) and terminal["execution_state"] == "failed":
@@ -217,14 +172,12 @@ class TrialRequests:
             raise PreflightError("service_stop_unconfirmed")
         clean_observed(self.lock, self.adapter, self.store, run_id=self.store.run_id, key=key)
         if (
-            phase == "formal"
-            and getattr(self.store, "duration_protocol", None)
+            phase == "formal" and getattr(self.store, "duration_protocol", None)
             and self.next_formal % len(self.store.selected) == 0
             and hasattr(self.sampler, "idle_cycle_rss")
         ):
             self.sampler.idle_cycle_rss()
-        if hasattr(self.sampler, "boundary"):
-            self.sampler.boundary("idle")
+        self._boundary("idle")
         self.sampler.set_phase("scoring", key)
         score = None
         if case is not None and terminal["execution_state"] == "completed":
@@ -233,26 +186,18 @@ class TrialRequests:
             else:
                 try:
                     if self.builtin_scorer:
-                        score = self.scoring.score(
-                            case["case_id"], terminal["content"], self.bundle["answer_policy"]
-                        )
+                        score = self.scoring.score(case["case_id"], terminal["content"], self.bundle["answer_policy"])
                     else:
                         score = self.scorer(case, terminal["content"], self.bundle["answer_policy"])
                         validate_document("score", score)
-                except EvidenceError, OSError:
+                except (EvidenceError, OSError):
                     raise
                 except Exception:
                     score = self.scoring.missing(case["category"], "scorer_exception")
-                if (
-                    score["category"] != case["category"]
-                    or score["scorer_sha256"] != self.store.scorer_sha256
-                ):
+                if score["category"] != case["category"] or score["scorer_sha256"] != self.store.scorer_sha256:
                     raise EvidenceError("scorer_identity_mismatch")
             self.store.event("score", "scoring", key, score)
-        if (
-            getattr(self.adapter, "halt_on_failed", False)
-            and terminal["execution_state"] == "failed"
-        ):
+        if getattr(self.adapter, "halt_on_failed", False) and terminal["execution_state"] == "failed":
             raise PreflightError("lab_generation_failed")
         if score and score["quality_state"] == "unscorable":
             self.unscorable = True

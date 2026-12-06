@@ -1,11 +1,4 @@
-"""Strict decoder for lab-patched OpenAI-style generation responses (T0-A, ADR030).
-
-Pure parsing only: no HTTP, no process startup, no file writes, no dirty cleanup.
-Streaming input is decoded as strict UTF-8 across chunk boundaries with CRLF/LF framing;
-non-streaming input is parsed from the accumulated bytes at finish. Every generation root
-object must carry the lab request/instance ID pair; unknown OpenAI extension fields are
-tolerated while known fields stay strict.
-"""
+"""Strict decoder for lab-patched OpenAI-style generation responses (T0-A, ADR030)."""
 
 from __future__ import annotations
 
@@ -53,24 +46,16 @@ class GenerationDecoder:
         if type(streaming) is not bool:
             raise LabProtocolError(STATE_REASON)
         self._streaming = streaming
-        self._t_send_ns = require_int(t_send_ns, TIME_REASON)
-        self._last_ns = t_send_ns
-        self._finished = False
-        self._complete = False
-        self._raw_total = 0
-        self._buffer = bytearray()
+        self._t_send_ns = self._last_ns = require_int(t_send_ns, TIME_REASON)
+        self._finished = self._complete = self._seen_done = False
+        self._raw_total = self._frame_bytes = 0
+        self._buffer, self._pending, self._frame_data = bytearray(), "", []
         self._utf8 = codecs.getincrementaldecoder("utf-8")("strict") if streaming else None
-        self._pending = ""
-        self._frame_data: list[str] = []
-        self._frame_bytes = 0
-        self._seen_done = False
         self._finish_reason: str | None = None
         self._content_parts: list[str] = []
         self._reasoning_parts: list[str] = []
         self._usage: dict[str, int] = {}
-        self._t_first_content_ns: int | None = None
-        self._t_first_answer_ns: int | None = None
-        self._t_terminal_ns: int | None = None
+        self._t_first_content_ns = self._t_first_answer_ns = self._t_terminal_ns = None
 
     def feed(self, raw: bytes, *, observed_ns: int) -> None:
         if self._finished:
@@ -99,12 +84,10 @@ class GenerationDecoder:
             elif line.startswith(":"):
                 continue
             elif line.startswith("data:"):
-                value = line[5:]
-                self._frame_data.append(value[1:] if value.startswith(" ") else value)
+                self._frame_data.append(line[5:].removeprefix(" "))
             else:
                 raise LabProtocolError(FRAME_REASON)
-        buffered = self._utf8.getstate()[0]
-        pending_bytes = len(self._pending.encode("utf-8")) + len(buffered)
+        pending_bytes = len(self._pending.encode("utf-8")) + len(self._utf8.getstate()[0])
         if self._frame_bytes + pending_bytes > MAX_SSE_FRAME_BYTES:
             raise LabProtocolError(SIZE_REASON)
 
@@ -126,12 +109,7 @@ class GenerationDecoder:
                 raise LabProtocolError(FINISH_REASON)
         else:
             payload = require_object(
-                parse_json(
-                    decode_utf8(
-                        bytes(self._buffer), UTF8_REASON, max_bytes=MAX_GENERATION_WIRE_BYTES
-                    ),
-                    JSON_REASON,
-                ),
+                parse_json(decode_utf8(bytes(self._buffer), UTF8_REASON, max_bytes=MAX_GENERATION_WIRE_BYTES), JSON_REASON),
                 JSON_REASON,
             )
             if payload.get("error") is not None:
@@ -142,10 +120,8 @@ class GenerationDecoder:
                 raise LabProtocolError(CHOICES_REASON)
             choice = require_object(choices[0], CHOICES_REASON)
             self._check_choice_index(choice)
-            message = require_object(choice.get("message"), DELTA_REASON)
-            self._accept_message(message, observed_ns)
-            finish = choice.get("finish_reason")
-            self._finish_reason = require_str_enum(finish, _FINISH_REASONS, FINISH_REASON)
+            self._accept_message(require_object(choice.get("message"), DELTA_REASON), observed_ns)
+            self._finish_reason = require_str_enum(choice.get("finish_reason"), _FINISH_REASONS, FINISH_REASON)
             if payload.get("usage") is not None:
                 self._merge_usage(require_object(payload["usage"], USAGE_REASON))
             self._t_terminal_ns = observed_ns
@@ -153,7 +129,6 @@ class GenerationDecoder:
         return self._result()
 
     def snapshot(self) -> dict:
-        """Return detached partial state for durable deltas and abnormal terminals."""
         return self._result()
 
     def _check_time(self, observed_ns: int) -> None:
@@ -163,9 +138,7 @@ class GenerationDecoder:
         self._last_ns = observed_ns
 
     def _check_ids(self, payload: dict) -> None:
-        if payload.get("lab_request_id") != self._request_id:
-            raise LabProtocolError(ID_REASON)
-        if payload.get("lab_server_instance_id") != self._instance_id:
+        if payload.get("lab_request_id") != self._request_id or payload.get("lab_server_instance_id") != self._instance_id:
             raise LabProtocolError(ID_REASON)
 
     @staticmethod
@@ -174,17 +147,14 @@ class GenerationDecoder:
             raise LabProtocolError(CHOICES_REASON)
 
     def _dispatch_frame(self, observed_ns: int) -> None:
-        data_lines = self._frame_data
-        self._frame_data = []
-        self._frame_bytes = 0
+        data_lines, self._frame_data, self._frame_bytes = self._frame_data, [], 0
         if not data_lines:
             return
         payload = "\n".join(data_lines)
         if self._seen_done:
             raise LabProtocolError(DONE_REASON)
         if payload == "[DONE]":
-            self._seen_done = True
-            self._t_terminal_ns = observed_ns
+            self._seen_done, self._t_terminal_ns = True, observed_ns
             return
         chunk = require_object(parse_json(payload, JSON_REASON), JSON_REASON)
         if chunk.get("error") is not None:
@@ -200,13 +170,11 @@ class GenerationDecoder:
 
     def _accept_chunk_choice(self, choice: dict, observed_ns: int) -> None:
         self._check_choice_index(choice)
-        delta = choice.get("delta")
-        if delta is not None:
+        if (delta := choice.get("delta")) is not None:
             delta = require_object(delta, DELTA_REASON)
             self._accept_text(delta.get("content"), observed_ns, is_content=True)
             self._accept_text(delta.get("reasoning"), observed_ns, is_content=False)
-        finish = choice.get("finish_reason")
-        if finish is not None:
+        if (finish := choice.get("finish_reason")) is not None:
             require_str_enum(finish, _FINISH_REASONS, FINISH_REASON)
             if self._finish_reason is not None:
                 raise LabProtocolError(FINISH_REASON)
@@ -219,10 +187,7 @@ class GenerationDecoder:
             raise LabProtocolError(DELTA_REASON)
         if value and self._finish_reason is not None:
             raise LabProtocolError(FINISH_REASON)
-        if is_content:
-            self._content_parts.append(value)
-        else:
-            self._reasoning_parts.append(value)
+        (self._content_parts if is_content else self._reasoning_parts).append(value)
         if value.strip():
             if self._t_first_content_ns is None:
                 self._t_first_content_ns = observed_ns
@@ -230,14 +195,10 @@ class GenerationDecoder:
                 self._t_first_answer_ns = observed_ns
 
     def _accept_message(self, message: dict, observed_ns: int) -> None:
-        content = message.get("content")
-        if content is not None and type(content) is not str:
+        content, reasoning = message.get("content"), message.get("reasoning")
+        if (content is not None and type(content) is not str) or (reasoning is not None and type(reasoning) is not str):
             raise LabProtocolError(DELTA_REASON)
-        reasoning = message.get("reasoning")
-        if reasoning is not None and type(reasoning) is not str:
-            raise LabProtocolError(DELTA_REASON)
-        content = content or ""
-        reasoning = reasoning or ""
+        content, reasoning = content or "", reasoning or ""
         self._content_parts.append(content)
         self._reasoning_parts.append(reasoning)
         if content.strip() or reasoning.strip():
@@ -246,38 +207,25 @@ class GenerationDecoder:
             self._t_first_answer_ns = observed_ns
 
     def _merge_usage(self, usage: dict) -> None:
-        self._merge_counter(usage, "prompt_tokens")
-        self._merge_counter(usage, "completion_tokens")
-        self._merge_counter(usage, "total_tokens")
-        if usage.get("prompt_tokens_details") is not None:
-            details = require_object(usage["prompt_tokens_details"], USAGE_REASON)
-            self._merge_counter(details, "cached_tokens")
-        if usage.get("completion_tokens_details") is not None:
-            details = require_object(usage["completion_tokens_details"], USAGE_REASON)
-            self._merge_counter(details, "reasoning_tokens")
-        prompt = self._usage.get("prompt_tokens")
-        completion = self._usage.get("completion_tokens")
-        cached = self._usage.get("cached_tokens")
-        reasoning = self._usage.get("reasoning_tokens")
-        total = self._usage.get("total_tokens")
-        if cached is not None and prompt is not None and cached > prompt:
-            raise LabProtocolError(USAGE_REASON)
-        if reasoning is not None and completion is not None and reasoning > completion:
-            raise LabProtocolError(USAGE_REASON)
+        for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            self._merge_counter(usage, k)
+        for parent, child in (("prompt_tokens_details", "cached_tokens"), ("completion_tokens_details", "reasoning_tokens")):
+            if usage.get(parent) is not None:
+                self._merge_counter(require_object(usage[parent], USAGE_REASON), child)
+        u = self._usage
+        p, c, ca, r, t = (u.get(k) for k in ("prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens", "total_tokens"))
         if (
-            total is not None
-            and prompt is not None
-            and completion is not None
-            and total != prompt + completion
+            (ca is not None and p is not None and ca > p)
+            or (r is not None and c is not None and r > c)
+            or (t is not None and p is not None and c is not None and t != p + c)
         ):
             raise LabProtocolError(USAGE_REASON)
 
     def _merge_counter(self, source: dict, key: str) -> None:
-        if key not in source or source[key] is None:
+        if source.get(key) is None:
             return
         value = require_int(source[key], USAGE_REASON)
-        reported = self._usage.get(key)
-        if reported is not None and reported != value:
+        if (reported := self._usage.get(key)) is not None and reported != value:
             raise LabProtocolError(USAGE_REASON)
         self._usage[key] = value
 
@@ -289,13 +237,8 @@ class GenerationDecoder:
             "reasoning": "".join(self._reasoning_parts),
             "finish_reason": self._finish_reason,
             "protocol_complete": self._complete,
-            "prompt_tokens": self._usage.get("prompt_tokens"),
-            "completion_tokens": self._usage.get("completion_tokens"),
-            "cached_tokens": self._usage.get("cached_tokens"),
-            "reasoning_tokens": self._usage.get("reasoning_tokens"),
-            "usage_missing_reasons": {
-                key: None if key in self._usage else NOT_REPORTED for key in USAGE_COUNTERS
-            },
+            **{k: self._usage.get(k) for k in USAGE_COUNTERS},
+            "usage_missing_reasons": {k: None if k in self._usage else NOT_REPORTED for k in USAGE_COUNTERS},
             "t_send_ns": self._t_send_ns,
             "t_first_content_ns": self._t_first_content_ns,
             "t_first_answer_ns": self._t_first_answer_ns,

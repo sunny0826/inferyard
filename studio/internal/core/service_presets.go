@@ -2,6 +2,7 @@ package core
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -31,14 +32,6 @@ func normalizePresetNodeID(nodeID string) string {
 type servicePresetStore struct {
 	Version int             `json:"version"`
 	Presets []ServicePreset `json:"presets"`
-}
-
-func cloneIntPtr(v *int) *int {
-	if v == nil {
-		return nil
-	}
-	cp := *v
-	return &cp
 }
 
 func SanitizeExtraArgs(raw []string) ([]string, bool) {
@@ -141,53 +134,26 @@ func isExtraValueToken(tok string) bool {
 }
 
 func replaceOrAppendFlag(args []string, names []string, flag string, value string) []string {
-	match := func(token string) bool {
-		norm := canonicalParamFlag(token)
-		for _, n := range names {
-			if norm == n {
-				return true
-			}
-		}
-		return false
-	}
-	matchPrefix := func(token string) bool {
-		rawFlag, _, hasEq := strings.Cut(token, "=")
-		if !hasEq {
-			return false
-		}
-		norm := canonicalParamFlag(rawFlag)
-		for _, n := range names {
-			if norm == n {
-				return true
-			}
-		}
-		return false
-	}
 	out := make([]string, 0, len(args)+2)
 	replaced := false
-	for i := 0; i < len(args); i++ {
-		if match(args[i]) {
-			if !replaced {
-				out = append(out, flag, value)
-				replaced = true
-			}
-			if i+1 < len(args) {
-				i++
-			}
-			continue
+	emit := func() {
+		if !replaced {
+			out = append(out, flag, value)
+			replaced = true
 		}
-		if matchPrefix(args[i]) {
-			if !replaced {
-				out = append(out, flag, value)
-				replaced = true
+	}
+	for i := 0; i < len(args); i++ {
+		rawFlag, _, hasEq := strings.Cut(args[i], "=")
+		if slices.Contains(names, canonicalParamFlag(rawFlag)) {
+			emit()
+			if !hasEq && i+1 < len(args) {
+				i++
 			}
 			continue
 		}
 		out = append(out, args[i])
 	}
-	if !replaced {
-		out = append(out, flag, value)
-	}
+	emit()
 	return out
 }
 
@@ -281,8 +247,8 @@ func applyStandaloneArgs(startup Startup, req StandaloneStartRequest) Startup {
 	startup.ModelName = req.Model
 	startup.PresetName = strings.TrimSpace(req.PresetName)
 	startup.RequestedPort = req.Port
-	startup.GPULayers = cloneIntPtr(req.GPULayers)
-	startup.Threads = cloneIntPtr(req.Threads)
+	startup.GPULayers = cloneValPtr(req.GPULayers)
+	startup.Threads = cloneValPtr(req.Threads)
 	if cleaned, ok := sanitizeExtraArgs(req.ExtraArgs); ok {
 		startup.ExtraArgs = cleaned
 	}

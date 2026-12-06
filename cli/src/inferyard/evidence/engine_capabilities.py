@@ -18,7 +18,7 @@ class EngineCapabilities:
 
 def bound_capabilities(root, manifest, *, reads=None):
     from inferyard.adapters.prism import BUILD
-    from inferyard.contracts.template_identity import matches_prism_build
+    from inferyard.contracts.engine_profiles import matches_prism_build
 
     own_reads = reads is None
     reads = reads if reads is not None else TrialEvidence(root)

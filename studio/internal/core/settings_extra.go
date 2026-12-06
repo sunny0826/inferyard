@@ -24,13 +24,7 @@ func normalizeExtraModelsRoots(primary *string, raw []string) ([]string, *ApiErr
 	if raw == nil {
 		return nil, Err("invalid_request")
 	}
-	var primaryKey string
-	if primary != nil && strings.TrimSpace(*primary) != "" {
-		primaryKey = filepath.Clean(strings.TrimSpace(*primary))
-		if c, err := canonical(primaryKey); err == nil {
-			primaryKey = c
-		}
-	}
+	primaryKey := cleanOrCanonical(str(primary))
 	seen := map[string]bool{}
 	out := make([]string, 0, len(raw))
 	for _, item := range raw {
@@ -39,10 +33,7 @@ func normalizeExtraModelsRoots(primary *string, raw []string) ([]string, *ApiErr
 			return nil, Err("invalid_request")
 		}
 		clean := filepath.Clean(trimmed)
-		key := clean
-		if c, err := canonical(clean); err == nil {
-			key = c
-		}
+		key := cleanOrCanonical(clean)
 		if key == primaryKey || seen[key] {
 			continue
 		}
@@ -55,64 +46,52 @@ func normalizeExtraModelsRoots(primary *string, raw []string) ([]string, *ApiErr
 	return out, nil
 }
 
-func slicesEqualStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
+func parseThemeSetting(raw string) (string, bool) {
+	switch strings.TrimSpace(raw) {
+	case "", ThemeSystem:
+		return ThemeSystem, true
+	case ThemeLight, ThemeDark:
+		return strings.TrimSpace(raw), true
+	default:
+		return "", false
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func NormalizeTheme(mode string) string {
-	switch strings.TrimSpace(mode) {
-	case ThemeLight:
-		return ThemeLight
-	case ThemeDark:
-		return ThemeDark
-	default:
-		return ThemeSystem
+	if normalized, ok := parseThemeSetting(mode); ok {
+		return normalized
 	}
+	return ThemeSystem
 }
 
-func (s *Service) Theme() string {
-	return NormalizeTheme(s.userSettings().Theme)
+func (s *Service) Theme() string { return NormalizeTheme(s.userSettings().Theme) }
+
+func parseAccentSetting(raw string) (string, bool) {
+	switch strings.TrimSpace(raw) {
+	case "", AccentCobalt:
+		return AccentCobalt, true
+	case AccentIndigo, AccentTeal, AccentTerracotta, AccentMono:
+		return strings.TrimSpace(raw), true
+	default:
+		return "", false
+	}
 }
 
 func NormalizeAccent(accent string) string {
-	switch strings.TrimSpace(accent) {
-	case AccentIndigo:
-		return AccentIndigo
-	case AccentTeal:
-		return AccentTeal
-	case AccentTerracotta:
-		return AccentTerracotta
-	case AccentMono:
-		return AccentMono
-	default:
-		return AccentCobalt
+	if normalized, ok := parseAccentSetting(accent); ok {
+		return normalized
 	}
+	return AccentCobalt
 }
 
-func (s *Service) Accent() string {
-	return NormalizeAccent(s.userSettings().Accent)
-}
+func (s *Service) Accent() string { return NormalizeAccent(s.userSettings().Accent) }
 
 func ParseFontSize(raw string) (string, bool) {
 	switch strings.TrimSpace(raw) {
 	case "", FontSizeDefault:
 		return FontSizeDefault, true
-	case FontSizeSmaller:
-		return FontSizeSmaller, true
-	case FontSizeSmall:
-		return FontSizeSmall, true
-	case FontSizeLarge:
-		return FontSizeLarge, true
-	case FontSizeLarger:
-		return FontSizeLarger, true
+	case FontSizeSmaller, FontSizeSmall, FontSizeLarge, FontSizeLarger:
+		return strings.TrimSpace(raw), true
 	default:
 		return "", false
 	}
@@ -125,9 +104,7 @@ func NormalizeFontSize(raw string) string {
 	return FontSizeDefault
 }
 
-func (s *Service) FontSize() string {
-	return NormalizeFontSize(s.userSettings().FontSize)
-}
+func (s *Service) FontSize() string { return NormalizeFontSize(s.userSettings().FontSize) }
 
 func isAllowedSettingKey(k string, pathsBound bool) bool {
 	switch k {
@@ -140,13 +117,8 @@ func isAllowedSettingKey(k string, pathsBound bool) bool {
 	}
 }
 
-func NormalizeLanguage(mode string) string {
-	return l10n.NormalizeLanguage(mode)
-}
-
-func (s *Service) Language() string {
-	return NormalizeLanguage(s.userSettings().Language)
-}
+func NormalizeLanguage(mode string) string { return l10n.NormalizeLanguage(mode) }
+func (s *Service) Language() string        { return NormalizeLanguage(s.userSettings().Language) }
 
 func ParseReasoningMode(raw string) (string, bool) {
 	switch strings.TrimSpace(raw) {
@@ -166,9 +138,7 @@ func NormalizeReasoningMode(raw string) string {
 	return ReasoningModeOff
 }
 
-func (s *Service) ReasoningMode() string {
-	return NormalizeReasoningMode(s.userSettings().ReasoningMode)
-}
+func (s *Service) ReasoningMode() string { return NormalizeReasoningMode(s.userSettings().ReasoningMode) }
 
 func ParseDownloadSource(raw string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -188,42 +158,48 @@ func NormalizeDownloadSource(raw string) string {
 	return DownloadSourceModelScope
 }
 
-func (s *Service) DownloadSource() string {
-	return NormalizeDownloadSource(s.userSettings().DownloadSource)
-}
-
-func (s *Service) MinimizeToTray() bool {
-	return s.userSettings().MinimizeToTray
-}
+func (s *Service) DownloadSource() string { return NormalizeDownloadSource(s.userSettings().DownloadSource) }
+func (s *Service) MinimizeToTray() bool   { return s.userSettings().MinimizeToTray }
 
 func EffectiveKeepServicesOnQuitValue(u UserSettings) bool {
-	if u.KeepServicesOnQuit == nil {
-		return true
-	}
-	return *u.KeepServicesOnQuit
+	return u.KeepServicesOnQuit == nil || *u.KeepServicesOnQuit
 }
 
 func (s *Service) EffectiveKeepServicesOnQuit() bool {
 	return EffectiveKeepServicesOnQuitValue(s.userSettings())
 }
 
+func patchStringEnum(raw json.RawMessage, dst *string, def string, parse func(string) (string, bool)) *ApiError {
+	var val *string
+	if json.Unmarshal(raw, &val) != nil {
+		return Err("invalid_request")
+	}
+	if val == nil {
+		*dst = def
+		return nil
+	}
+	normalized, ok := parse(*val)
+	if !ok {
+		return Err("invalid_request")
+	}
+	*dst = normalized
+	return nil
+}
+
 func (s *Service) applySettingsPatchExtra(u *UserSettings, key string, raw json.RawMessage) (bool, *ApiError) {
 	switch key {
 	case "download_source":
-		var source *string
-		if json.Unmarshal(raw, &source) != nil {
-			return true, Err("invalid_request")
-		}
-		if source == nil {
-			u.DownloadSource = DownloadSourceModelScope
-			return true, nil
-		}
-		normalized, ok := ParseDownloadSource(*source)
-		if !ok {
-			return true, Err("invalid_request")
-		}
-		u.DownloadSource = normalized
-		return true, nil
+		return true, patchStringEnum(raw, &u.DownloadSource, DownloadSourceModelScope, ParseDownloadSource)
+	case "theme":
+		return true, patchStringEnum(raw, &u.Theme, ThemeSystem, parseThemeSetting)
+	case "accent":
+		return true, patchStringEnum(raw, &u.Accent, AccentCobalt, parseAccentSetting)
+	case "font_size":
+		return true, patchStringEnum(raw, &u.FontSize, FontSizeDefault, ParseFontSize)
+	case "language":
+		return true, patchStringEnum(raw, &u.Language, LanguageSystem, l10n.ParseLanguageSetting)
+	case "reasoning_mode":
+		return true, patchStringEnum(raw, &u.ReasoningMode, ReasoningModeOff, ParseReasoningMode)
 	case "download_proxy":
 		var proxy *string
 		if json.Unmarshal(raw, &proxy) != nil {
@@ -238,89 +214,6 @@ func (s *Service) applySettingsPatchExtra(u *UserSettings, key string, raw json.
 			return true, Err("invalid_request")
 		}
 		u.DownloadProxy = &trimmed
-		return true, nil
-	case "theme":
-		var mode *string
-		if json.Unmarshal(raw, &mode) != nil {
-			return true, Err("invalid_request")
-		}
-		if mode == nil {
-			u.Theme = ThemeSystem
-			return true, nil
-		}
-		trimmed := strings.TrimSpace(*mode)
-		switch trimmed {
-		case "", ThemeSystem:
-			u.Theme = ThemeSystem
-		case ThemeLight, ThemeDark:
-			u.Theme = trimmed
-		default:
-			return true, Err("invalid_request")
-		}
-		return true, nil
-	case "accent":
-		var accent *string
-		if json.Unmarshal(raw, &accent) != nil {
-			return true, Err("invalid_request")
-		}
-		if accent == nil {
-			u.Accent = AccentCobalt
-			return true, nil
-		}
-		trimmed := strings.TrimSpace(*accent)
-		switch trimmed {
-		case "", AccentCobalt:
-			u.Accent = AccentCobalt
-		case AccentIndigo, AccentTeal, AccentTerracotta, AccentMono:
-			u.Accent = trimmed
-		default:
-			return true, Err("invalid_request")
-		}
-		return true, nil
-	case "font_size":
-		var size *string
-		if json.Unmarshal(raw, &size) != nil {
-			return true, Err("invalid_request")
-		}
-		if size == nil {
-			u.FontSize = FontSizeDefault
-			return true, nil
-		}
-		normalized, ok := ParseFontSize(*size)
-		if !ok {
-			return true, Err("invalid_request")
-		}
-		u.FontSize = normalized
-		return true, nil
-	case "language":
-		var lang *string
-		if json.Unmarshal(raw, &lang) != nil {
-			return true, Err("invalid_request")
-		}
-		if lang == nil {
-			u.Language = LanguageSystem
-			return true, nil
-		}
-		normalized, ok := l10n.ParseLanguageSetting(*lang)
-		if !ok {
-			return true, Err("invalid_request")
-		}
-		u.Language = normalized
-		return true, nil
-	case "reasoning_mode":
-		var mode *string
-		if json.Unmarshal(raw, &mode) != nil {
-			return true, Err("invalid_request")
-		}
-		if mode == nil {
-			u.ReasoningMode = ReasoningModeOff
-			return true, nil
-		}
-		normalized, ok := ParseReasoningMode(*mode)
-		if !ok {
-			return true, Err("invalid_request")
-		}
-		u.ReasoningMode = normalized
 		return true, nil
 	case "minimize_to_tray":
 		var enabled *bool
@@ -363,8 +256,7 @@ func (s *Service) AddExtraModelsRoot(dir string) (SettingsResponse, *ApiError) {
 		return SettingsResponse{}, Conflict("paths_bound")
 	}
 	u := s.userSettings()
-	combined := append([]string(nil), u.ExtraModelsRoots...)
-	combined = append(combined, trimmed)
+	combined := append(append([]string(nil), u.ExtraModelsRoots...), trimmed)
 	normalized, err := normalizeExtraModelsRoots(s.modelsRoot(u), combined)
 	if err != nil {
 		return SettingsResponse{}, err
@@ -378,11 +270,7 @@ func (s *Service) RemoveExtraModelsRoot(dir string) (SettingsResponse, *ApiError
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 		return SettingsResponse{}, Err("invalid_request")
 	}
-	targetClean := filepath.Clean(trimmed)
-	targetKey := targetClean
-	if c, err := canonical(targetClean); err == nil {
-		targetKey = c
-	}
+	targetKey := cleanOrCanonical(trimmed)
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	if s.paths != nil {
@@ -391,11 +279,7 @@ func (s *Service) RemoveExtraModelsRoot(dir string) (SettingsResponse, *ApiError
 	u := s.userSettings()
 	kept := make([]string, 0, len(u.ExtraModelsRoots))
 	for _, root := range u.ExtraModelsRoots {
-		key := filepath.Clean(root)
-		if c, err := canonical(key); err == nil {
-			key = c
-		}
-		if key != targetKey {
+		if cleanOrCanonical(root) != targetKey {
 			kept = append(kept, root)
 		}
 	}

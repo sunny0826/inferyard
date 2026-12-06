@@ -199,7 +199,7 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 			if count < 1 || count > 100 {
 				createReason = tr(c, "reports.dialog.selection_range_hint")
 			}
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			cardDivider(c)
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				countColor := t.Color.FgSecondary
 				if count > 100 {
@@ -231,13 +231,7 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 			})
 		})
 	})
-	if studioAlertDialog(c, &s.reportDiscardConfirm, components.AlertDialogOptions{
-		DialogOptions: components.DialogOptions{Label: tr(c, "reports.dialog.discard_aria")},
-		Title:         tr(c, "reports.dialog.discard_title"),
-		Message:       tr(c, "reports.dialog.discard_message"),
-		ConfirmLabel:  tr(c, "reports.dialog.discard_confirm"),
-		CancelLabel:   tr(c, "reports.dialog.discard_cancel"),
-	}) == components.DialogConfirmed {
+	if confirmAlertDialog(c, &s.reportDiscardConfirm, tr(c, "reports.dialog.discard_aria"), tr(c, "reports.dialog.discard_title"), tr(c, "reports.dialog.discard_message"), tr(c, "reports.dialog.discard_confirm"), tr(c, "reports.dialog.discard_cancel"), false) == components.DialogConfirmed {
 		s.reportChoices.Clear()
 		s.reportDialogOpen = false
 	}
@@ -261,4 +255,80 @@ func historySourceMeta(r core.RunSummary) string {
 		parts = append(parts, ts)
 	}
 	return strings.Join(parts, " · ")
+}
+
+func (s *viewState) matchReportRunAssets(ref string, run core.ReportRun) (nodeID, modelName, engineName string, ok bool) {
+	targetNode := core.LocalNodeID
+	if nID, _, isRemote := remoteReportReferenceParts(ref); isRemote {
+		targetNode = nID
+	}
+	reg := s.registry
+	if targetNode != core.LocalNodeID {
+		node, found := s.findNode(targetNode)
+		if !found || !node.Online {
+			return "", "", "", false
+		}
+		reg = core.ProjectNodeRegistry(node)
+	}
+	wantModel := strings.TrimSpace(run.Model)
+	if wantModel == "" {
+		return "", "", "", false
+	}
+	wantNorm := normalizeMatchToken(wantModel)
+	matchedModel := ""
+	for _, m := range reg.Models {
+		if m.Available && (strings.EqualFold(m.Name, wantModel) || strings.EqualFold(modelLabel(m), wantModel) || (wantNorm != "" && normalizeMatchToken(m.Name) == wantNorm)) {
+			matchedModel = m.Name
+			break
+		}
+	}
+	if matchedModel == "" {
+		return "", "", "", false
+	}
+
+	wantEngine := strings.TrimSpace(core.ReportEngineDisplay(run.Profile.Engine))
+	wantFamily := strings.TrimSpace(emptyText(run.Profile.Engine.Family))
+	wantBin := strings.TrimSpace(emptyText(run.Profile.Engine.BinaryPath))
+	matchedEngine := ""
+	for _, eng := range reg.Engines {
+		if wantBin != "" && cleanMatchPath(eng.Path) == cleanMatchPath(wantBin) {
+			matchedEngine = eng.Name
+			break
+		}
+		if wantEngine != "" && strings.EqualFold(eng.Name, wantEngine) {
+			matchedEngine = eng.Name
+			break
+		}
+		if matchedEngine == "" && wantFamily != "" && strings.EqualFold(eng.Family, wantFamily) {
+			matchedEngine = eng.Name
+		}
+	}
+	if matchedEngine == "" && len(reg.Engines) > 0 {
+		matchedEngine = reg.Engines[0].Name
+	}
+	if matchedEngine == "" {
+		return "", "", "", false
+	}
+	return targetNode, matchedModel, matchedEngine, true
+}
+
+func (s *viewState) canRunReportRun(ref string, run core.ReportRun) bool {
+	_, _, _, ok := s.matchReportRunAssets(ref, run)
+	return ok
+}
+
+func (s *viewState) openServiceParamsFromReportRun(ref string, run core.ReportRun) {
+	nodeID, modelName, engineName, ok := s.matchReportRunAssets(ref, run)
+	if !ok {
+		return
+	}
+	if nodeID != "" && nodeID != s.activeNodeID() {
+		s.selectViewNode(nodeID)
+	}
+	ctxSize := int64(8192)
+	if run.ContextSize != nil && *run.ContextSize > 0 {
+		ctxSize = *run.ContextSize
+	}
+	s.navigateTo("services", "")
+	s.openServiceParamsDrawerForPreset(core.ServicePreset{Model: modelName, Engine: engineName, ContextSize: ctxSize})
 }

@@ -1,27 +1,50 @@
-"""Evidence-backed environment stability and collector schedule diagnostics.
+"""Evidence-backed environment identity, stability, and collector schedule diagnostics."""
 
-A quiet schedule is not evidence of negligible measurement perturbation. The
-separate frozen ABBA workload overhead gate is deliberately retained.
-"""
-
-from inferyard.analysis.environment_identity import LINUX_FIELDS, fields
 from inferyard.contracts.environment_admission import requires_match
 from inferyard.errors import EvidenceError
-from inferyard.evidence.baseline_reads import environment_reads
 from inferyard.evidence.engine_capabilities import observation_sealed
+from inferyard.evidence.trial_reads import environment_reads
 from inferyard.platforms.cpu_policy import assess as assess_cpu_policies
 from inferyard.platforms.external_cpu import reduce_external_cpu
 from inferyard.platforms.external_cpu_windows import assess_windows
 
+LINUX_FIELDS = (
+    "ac_online",
+    "profile",
+    "governor",
+    "epp",
+    "scaling_driver",
+    "kernel",
+    "architecture",
+    "cpu_model",
+    "logical_cpus",
+    "memory_total_bytes",
+)
+MACOS_FIELDS = (
+    "platform",
+    "ac_online",
+    "profile",
+    "macos_power_policy",
+    "kernel",
+    "architecture",
+    "cpu_model",
+    "logical_cpus",
+    "memory_total_bytes",
+)
 FIELDS = LINUX_FIELDS
+
+
+def fields(snapshots, *, include_policy=False):
+    if any(s.get("platform") == "Darwin" for s in snapshots):
+        return MACOS_FIELDS
+    return (*LINUX_FIELDS, "cpu_policies") if include_policy else LINUX_FIELDS
 
 
 def assess_environment(start, end, observations, conditions, requests):
     reasons = set()
     if not start or not end:
         reasons.add("environment_endpoints_missing")
-    snapshots = [start]
-    times = []
+    snapshots, times = [start], []
     for item in observations:
         if (
             type(item.get("monotonic_ns")) is not int
@@ -37,20 +60,20 @@ def assess_environment(start, end, observations, conditions, requests):
     if any(b <= a for a, b in zip(times, times[1:], strict=False)):
         raise EvidenceError("environment_clock_not_increasing")
     for field in fields(snapshots):
-        values = [snapshot.get(field) for snapshot in snapshots]
-        if any(value is None for value in values):
+        values = [s.get(field) for s in snapshots]
+        if any(v is None for v in values):
             reasons.add("environment_unknown:" + field)
-        elif any(value != values[0] for value in values[1:]):
+        elif any(v != values[0] for v in values[1:]):
             reasons.add("environment_changed:" + field)
         if (
             field in conditions
             and requires_match(conditions, field)
-            and any(value != conditions[field] for value in values)
+            and any(v != conditions[field] for v in values)
         ):
             reasons.add("frozen_environment_mismatch:" + field)
     for field in ("pswpin", "pswpout"):
-        values = [snapshot.get("swap_pages", {}).get(field) for snapshot in snapshots]
-        if any(type(value) is not int or value < 0 for value in values):
+        values = [s.get("swap_pages", {}).get(field) for s in snapshots]
+        if any(type(v) is not int or v < 0 for v in values):
             reasons.add("swap_counter_unknown:" + field)
         elif any(b < a for a, b in zip(values, values[1:], strict=False)):
             reasons.add("swap_counter_reset:" + field)
@@ -94,8 +117,7 @@ def assess_environment(start, end, observations, conditions, requests):
 
 
 def assess_schedule(records, interval_ms):
-    periodic = []
-    boundaries = []
+    periodic, boundaries = [], []
     for row in records:
         if row.get("kind") == "resource_boundary":
             left, right = row.get("read_started_ns"), row.get("read_finished_ns")
@@ -103,8 +125,10 @@ def assess_schedule(records, interval_ms):
                 raise EvidenceError("invalid_resource_boundary_schedule")
             boundaries.append(right - left)
             continue
-        keys = ("scheduled_ns", "actual_ns", "late_ns", "collector_work_ns")
-        if any(type(row.get(k)) is not int or row[k] < 0 for k in keys):
+        if any(
+            type(row.get(k)) is not int or row[k] < 0
+            for k in ("scheduled_ns", "actual_ns", "late_ns", "collector_work_ns")
+        ):
             raise EvidenceError("invalid_collector_schedule")
         periodic.append(row)
     return {
@@ -127,22 +151,25 @@ def assess_schedule(records, interval_ms):
 def environment_qualification(environment, external_requests, schedule, requests, interval_ms):
     """Environmental prerequisite only; workload comparability and overhead are separate."""
     reasons = set(environment["reasons"])
-    if not environment["stable_observed_environment"]:
-        reasons.add("environment_not_stable_and_complete")
-    if not environment["cpu_policies"]["complete_and_stable"]:
-        reasons.add("cpu_policy_qualification_failed")
-    if not external_requests["all_requests_eligible"]:
-        reasons.add("external_load_qualification_failed")
+    for cond, msg in (
+        (not environment["stable_observed_environment"], "environment_not_stable_and_complete"),
+        (not environment["cpu_policies"]["complete_and_stable"], "cpu_policy_qualification_failed"),
+        (not external_requests["all_requests_eligible"], "external_load_qualification_failed"),
+        (
+            not requests or any(r["execution_state"] not in ("completed", "failed") for r in requests),
+            "request_execution_scope_incomplete",
+        ),
+        (schedule["periodic_samples"] == 0, "collector_schedule_missing"),
+        (bool(schedule["work_exceeds_interval_count"]), "collector_work_exceeds_interval"),
+        (
+            schedule["max_late_ns"] is None or schedule["max_late_ns"] > interval_ms * 2_000_000,
+            "collector_schedule_lateness_unknown_or_excessive",
+        ),
+    ):
+        if cond:
+            reasons.add(msg)
     for row in external_requests["requests"]:
         reasons.update(row["reasons"])
-    if not requests or any(r["execution_state"] not in ("completed", "failed") for r in requests):
-        reasons.add("request_execution_scope_incomplete")
-    if schedule["periodic_samples"] == 0:
-        reasons.add("collector_schedule_missing")
-    if schedule["work_exceeds_interval_count"]:
-        reasons.add("collector_work_exceeds_interval")
-    if schedule["max_late_ns"] is None or schedule["max_late_ns"] > interval_ms * 2_000_000:
-        reasons.add("collector_schedule_lateness_unknown_or_excessive")
     return {
         "definition": "observed_environment_qualification.v1",
         "eligible": not reasons,
@@ -161,9 +188,8 @@ def measurement_context(
     root, manifest_files, config, requests, *, performance_policy=None, reads=None
 ):
     reads = reads if reads is not None else environment_reads(root)
-    files = ("start", "end", "environment.jsonl", "schedule.jsonl")
     evidence, missing, data = [], [], {}
-    for name in files:
+    for name in ("start", "end", "environment.jsonl", "schedule.jsonl"):
         endpoint = name in ("start", "end")
         sealed = (
             observation_sealed(reads, "environment", manifest_files, stage=name)
@@ -171,8 +197,7 @@ def measurement_context(
             else name in manifest_files
         )
         if not sealed:
-            label = "environment." + name + ".json" if endpoint else name
-            missing.append("unsealed_or_missing:" + label)
+            missing.append("unsealed_or_missing:" + (f"environment.{name}.json" if endpoint else name))
             data[name] = {} if endpoint else []
             continue
         if endpoint:
@@ -185,7 +210,7 @@ def measurement_context(
             missing.extend(name + ":" + issue for issue in truncated)
             evidence.append(reads.log_reference(name))
     environment = assess_environment(
-        data[files[0]], data[files[1]], data[files[2]], config["conditions"], requests
+        data["start"], data["end"], data["environment.jsonl"], config["conditions"], requests
     )
     environment["reasons"] = sorted(set(environment["reasons"] + missing))
     environment["stable_observed_environment"] &= not missing
@@ -195,12 +220,13 @@ def measurement_context(
         if issues:
             raise EvidenceError("invalid_external_cpu_jsonl")
         evidence.append(reads.log_reference("external-cpu.jsonl"))
-    external = reduce_external_cpu(external, config["endpoint"], config["telemetry"]["interval_ms"])
+    interval_ms = config["telemetry"]["interval_ms"]
+    external = reduce_external_cpu(external, config["endpoint"], interval_ms)
     external_requests = assess_windows(external, requests, performance_policy)
-    schedule = assess_schedule(data[files[3]], config["telemetry"]["interval_ms"])
+    schedule = assess_schedule(data["schedule.jsonl"], interval_ms)
     return {
         "environment_qualification": environment_qualification(
-            environment, external_requests, schedule, requests, config["telemetry"]["interval_ms"]
+            environment, external_requests, schedule, requests, interval_ms
         ),
         "external_cpu": external,
         "external_cpu_requests": external_requests,

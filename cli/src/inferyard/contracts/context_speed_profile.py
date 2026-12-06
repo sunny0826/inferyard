@@ -1,6 +1,6 @@
 """Frozen context-speed profile constants and pure experiment rules."""
 
-from inferyard.errors import ContractError
+from inferyard.contracts.json_digest import check_contracts, require_contract
 
 PROFILE = "context-speed.v1"
 BUNDLE_ID = "zh-context-speed"
@@ -23,49 +23,35 @@ GENERATION = {
 
 
 def require_profile(condition, reason):
-    if not condition:
-        raise ContractError("context_speed.profile", reason)
+    require_contract(condition, "context_speed.profile", reason)
 
 
 def validate_experiment_profile(experiment):
     profile = experiment.get("profile")
     if profile is None:
         return
-    require_profile(profile == PROFILE, "unknown_profile")
-    require_profile(len(experiment["workloads"]) == 1, "single_workload_required")
-    execution = experiment["execution"]
-    require_profile(
-        execution["order"] == "fixed" and execution["seed"] is None, "fixed_order_required"
-    )
-    require_profile(
-        execution["concurrency"] == 1 and execution["automatic_retries"] == 0,
-        "serial_without_retry_required",
+    ex = experiment["execution"]
+    check_contracts(
+        (
+            (profile == PROFILE, "unknown_profile"),
+            (len(experiment["workloads"]) == 1, "single_workload_required"),
+            (ex["order"] == "fixed" and ex["seed"] is None, "fixed_order_required"),
+            (ex["concurrency"] == 1 and ex["automatic_retries"] == 0, "serial_without_retry_required"),
+        ),
+        "context_speed.profile",
     )
     workload_profile(experiment["workloads"][0])
 
 
 def workload_profile(workload):
-    require_profile(
-        workload["purpose"] == "performance" and workload["repeats"] == 5,
-        "five_performance_repeats_required",
-    )
-    protocol = workload["protocol"]
-    require_profile(
-        protocol["kind"] == "fixed"
-        and len(protocol["case_ids"]) == 1
-        and protocol["case_ids"][0] in CASES.values(),
-        "fixed_context_case_required",
-    )
-    require_profile(
-        workload["input_target_tokens"] is None and workload.get("input_tolerance_tokens", 0) == 0,
-        "actual_input_required",
-    )
-    require_profile(
-        workload.get("output_mode") == "strict_fixed_length"
-        and workload["output_budget_tokens"] == 256,
-        "fixed_output_required",
-    )
-    require_profile(
-        "cache_protocol" not in workload and "repeat_case_orders" not in workload,
-        "profile_protocol_conflict",
+    proto = workload["protocol"]
+    check_contracts(
+        (
+            (workload["purpose"] == "performance" and workload["repeats"] == 5, "five_performance_repeats_required"),
+            (proto["kind"] == "fixed" and len(proto["case_ids"]) == 1 and proto["case_ids"][0] in CASES.values(), "fixed_context_case_required"),
+            (workload["input_target_tokens"] is None and workload.get("input_tolerance_tokens", 0) == 0, "actual_input_required"),
+            (workload.get("output_mode") == "strict_fixed_length" and workload["output_budget_tokens"] == 256, "fixed_output_required"),
+            ("cache_protocol" not in workload and "repeat_case_orders" not in workload, "profile_protocol_conflict"),
+        ),
+        "context_speed.profile",
     )

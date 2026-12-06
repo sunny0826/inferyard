@@ -2,29 +2,26 @@
 
 from __future__ import annotations
 
-import gzip
-import hashlib
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import shutil
 import stat
-import tarfile
 import tempfile
 import zipfile
-import zlib
 
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning.acquire_errors import failure_details
-from inferyard.provisioning.engine_source import EngineSource, parse_engine_source
+from inferyard.provisioning.engine_source import EngineSource
 from inferyard.provisioning.engine_source_download import download_to_stream, run_with_client
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, linked
 from inferyard.provisioning.runtime_archive import (
     LayoutCheck,
-    normalize_tar_name,
-    resolve_virtual_symlinks,
-    validate_tar_link,
-    zip_entries,
+    copy_and_sha256,
+    extract_safe_tar,
+    extract_safe_zip,
+    resolve_archive_source,
+    strip_single_root,
 )
 from inferyard.provisioning.transfer_progress import (
     ProgressEmitter,
@@ -47,40 +44,27 @@ RUNTIME_RECEIPT_NAME = ".inferyard-runtime.json"
 CONFIG_DIR_NAME = ".inferyard-config"
 _RUNTIME_RECEIPT_DEFINITION = "polystrata-runtime.v1"
 _RESERVED_ARCHIVE_NAMES = frozenset(
-    {
-        SETUP_LOG_NAME.casefold(),
-        INSTALLATION_FILE_NAME.casefold(),
-        RUNTIME_RECEIPT_NAME.casefold(),
-        CONFIG_DIR_NAME.casefold(),
-    }
+    n.casefold()
+    for n in (SETUP_LOG_NAME, INSTALLATION_FILE_NAME, RUNTIME_RECEIPT_NAME, CONFIG_DIR_NAME)
 )
-_TAR_ERRORS = (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error)
-
-
-def _archive_kind(filename: str) -> str:
-    lower = filename.lower()
-    if lower.endswith((".tar.gz", ".tgz")):
-        return "tar_gz"
-    if lower.endswith(".zip"):
-        return "zip"
-    raise PreparationError("invalid_engine_source")
+_copy_and_sha256 = copy_and_sha256
 
 
 def resolve_polystrata_source(source: str | None) -> tuple[EngineSource | None, Path | None, str]:
-    raw = DEFAULT_POLYSTRATA_SOURCE_URL if source is None else source
-    if not isinstance(raw, str) or not raw.strip():
-        raise PreparationError("invalid_engine_source")
-    if "://" in raw:
-        parsed = parse_engine_source(raw)
-        return parsed, None, _archive_kind(parsed.filename)
-    local_path = Path(raw).expanduser().absolute()
-    try:
-        info = local_path.stat()
-    except OSError:
-        raise PreparationError("invalid_engine_source") from None
-    if not stat.S_ISREG(info.st_mode):
-        raise PreparationError("invalid_engine_source")
-    return None, local_path.resolve(strict=True), _archive_kind(local_path.name)
+    return resolve_archive_source(source, DEFAULT_POLYSTRATA_SOURCE_URL, strict_kind=True)
+
+
+def check_default_polystrata_sha256(
+    remote_source: EngineSource | None, expected_sha256: str | None
+) -> str | None:
+    if remote_source is not None and remote_source.url == DEFAULT_POLYSTRATA_SOURCE_URL:
+        if expected_sha256 is not None and expected_sha256 != DEFAULT_POLYSTRATA_SOURCE_SHA256:
+            raise PreparationError(
+                "engine_checksum_mismatch",
+                details=failure_details("verify", "engine_checksum_mismatch"),
+            )
+        return DEFAULT_POLYSTRATA_SOURCE_SHA256
+    return expected_sha256
 
 
 def _has_archive_layout(entries: set[str] | dict[str, zipfile.ZipInfo]) -> bool:
@@ -89,180 +73,49 @@ def _has_archive_layout(entries: set[str] | dict[str, zipfile.ZipInfo]) -> bool:
     )
 
 
-def _strip_prefix_candidate(names: list[str]) -> str | None:
-    if not names:
-        return None
-    roots = {name.split("/", 1)[0] for name in names}
-    if len(roots) != 1 or any("/" not in name for name in names):
-        return None
-    prefix = next(iter(roots))
-    if f"{prefix}/setup.py" in names or f"{prefix}/terminal/setup.py" in names:
-        return prefix + "/"
-    return None
+def extract_polystrata_archive(
+    archive_path: Path, out: Path, *, kind: str, has_layout: LayoutCheck = _has_archive_layout
+) -> NewDirectory:
+    strip_fn = lambda names: strip_single_root(names, require_any=("setup.py", "terminal/setup.py"))
+    is_reserved = lambda name: name.casefold() in _RESERVED_ARCHIVE_NAMES
 
+    def _validate(entries):
+        if not has_layout(entries):
+            raise PreparationError("polystrata_runtime_invalid")
 
-def _extract_polystrata_tar(archive_path: Path, out: Path, *, has_layout: LayoutCheck = _has_archive_layout) -> NewDirectory:
-    try:
-        with tarfile.open(archive_path, "r:gz") as package:
-            members = package.getmembers()
-    except _TAR_ERRORS:
-        raise PreparationError("engine_unpack_failed") from None
-
-    raw_all: list[str] = []
-    raw_files: list[str] = []
-    for member in members:
-        safe_name = normalize_tar_name(member.name, is_dir=member.isdir())
-        if safe_name is not None:
-            raw_all.append(safe_name)
-            if not member.isdir():
-                raw_files.append(safe_name)
-    all_roots = {name.split("/", 1)[0] for name in raw_all}
-    prefix = _strip_prefix_candidate(raw_files) if len(all_roots) == 1 else None
-
-    def strip_name(safe_name: str | None) -> str | None:
-        if safe_name is None:
-            return None
-        if prefix is None:
-            return safe_name
-        if safe_name == prefix[:-1]:
-            return None
-        if safe_name.startswith(prefix):
-            return safe_name[len(prefix) :]
-        return safe_name
-
-    dirs, non_dirs, files, symlinks = {}, {}, set(), {}
-    for member in members:
-        safe_name = strip_name(normalize_tar_name(member.name, is_dir=member.isdir()))
-        if safe_name is None:
-            continue
-        folded = safe_name.casefold()
-        if folded in _RESERVED_ARCHIVE_NAMES:
-            raise PreparationError("unsafe_archive_entry")
-        if member.isdir():
-            if folded in non_dirs or (folded in dirs and dirs[folded] != safe_name):
-                raise PreparationError("unsafe_archive_entry")
-            dirs[folded] = safe_name
-            continue
-        if folded in dirs or folded in non_dirs:
-            raise PreparationError("unsafe_archive_entry")
-        if member.isreg():
-            non_dirs[folded] = safe_name
-            files.add(safe_name)
-        elif member.issym():
-            validate_tar_link(safe_name, member.linkname)
-            non_dirs[folded] = safe_name
-            symlinks[safe_name] = member.linkname
-        elif member.islnk():
-            target = strip_name(normalize_tar_name(member.linkname, is_dir=False))
-            if target not in files:
-                raise PreparationError("unsafe_archive_entry")
-            non_dirs[folded] = safe_name
-            files.add(safe_name)
-        else:
-            raise PreparationError("unsafe_archive_entry")
-
-    if not has_layout(files):
-        raise PreparationError("polystrata_runtime_invalid")
-    resolve_virtual_symlinks(symlinks)
-
-    output = NewDirectory(out)
-    try:
-        with tarfile.open(archive_path, "r:gz") as package:
-            for member in package:
-                safe_name = strip_name(normalize_tar_name(member.name, is_dir=member.isdir()))
-                if safe_name is None:
-                    continue
-                if member.isdir():
-                    output.directory(safe_name)
-                elif member.isreg():
-                    reader = package.extractfile(member)
-                    if reader is None:
-                        raise PreparationError("engine_unpack_failed")
-                    with reader, output.stream(safe_name) as stream:
-                        shutil.copyfileobj(reader, stream, 1024 * 1024)
-                    if os.name != "nt" and (member.mode & 0o111):
-                        os.chmod(output.path / safe_name, 0o755)
-                elif member.islnk():
-                    target = strip_name(normalize_tar_name(member.linkname, is_dir=False))
-                    assert target is not None
-                    with (output.path / target).open("rb") as src, output.stream(safe_name) as dst:
-                        shutil.copyfileobj(src, dst, 1024 * 1024)
-                    if os.name != "nt" and os.access(output.path / target, os.X_OK):
-                        os.chmod(output.path / safe_name, 0o755)
-                elif member.issym():
-                    rel = PurePosixPath(safe_name)
-                    if rel.parent != PurePosixPath("."):
-                        output.directory(str(rel.parent))
-                    os.symlink(member.linkname, output.path / safe_name)
-    except _TAR_ERRORS:
-        raise PreparationError("engine_unpack_failed") from None
-    output.check()
-    root_resolved = output.path.resolve(strict=True)
-    for rel_name in symlinks:
-        try:
-            resolved = (output.path / rel_name).resolve(strict=False)
-        except OSError, RuntimeError:
-            raise PreparationError("unsafe_archive_entry") from None
-        if not resolved.is_relative_to(root_resolved):
-            raise PreparationError("unsafe_archive_entry")
-    return output
-
-
-def _extract_polystrata_zip(archive_path: Path, out: Path, *, has_layout: LayoutCheck = _has_archive_layout) -> NewDirectory:
-    try:
-        with zipfile.ZipFile(archive_path) as package:
-            entries = zip_entries(package)
-            prefix = _strip_prefix_candidate(list(entries))
-            mapped: dict[str, zipfile.ZipInfo] = {}
-            for name, info in entries.items():
-                rel = name[len(prefix) :] if prefix and name.startswith(prefix) else name
-                if rel.casefold() in _RESERVED_ARCHIVE_NAMES:
-                    raise PreparationError("unsafe_archive_entry")
-                mapped[rel] = info
-            if not has_layout(mapped):
-                raise PreparationError("polystrata_runtime_invalid")
-            output = NewDirectory(out)
-            for rel, info in sorted(mapped.items()):
-                with package.open(info) as src, output.stream(rel) as dst:
-                    shutil.copyfileobj(src, dst, 1024 * 1024)
-                if os.name != "nt" and ((info.external_attr >> 16) & 0o111):
-                    os.chmod(output.path / rel, 0o755)
-    except zipfile.BadZipFile:
-        raise PreparationError("engine_unpack_failed") from None
+    if kind == "tar_gz":
+        output, _ = extract_safe_tar(
+            archive_path, out, strip_prefix_fn=strip_fn, is_reserved=is_reserved,
+            validate_files=_validate,
+        )
+    else:
+        output, _ = extract_safe_zip(
+            archive_path, out, strip_prefix_fn=strip_fn, is_reserved=is_reserved,
+            validate_entries=_validate,
+        )
     return output
 
 
 def _is_regular_non_symlink(path: Path) -> bool:
     try:
-        info = path.lstat()
+        return not linked(path) and stat.S_ISREG(path.lstat().st_mode)
     except OSError:
         return False
-    return not linked(path) and stat.S_ISREG(info.st_mode)
 
 
 def has_extracted_polystrata_files(out: Path) -> bool:
-    if _is_regular_non_symlink(out / "setup.py") and _is_regular_non_symlink(
-        out / "serve" / "server.py"
-    ):
+    if _is_regular_non_symlink(out / "setup.py") and _is_regular_non_symlink(out / "serve" / "server.py"):
         return True
     term = out / "terminal"
     try:
-        term_lstat = term.lstat()
+        return (
+            not linked(term)
+            and stat.S_ISDIR(term.lstat().st_mode)
+            and _is_regular_non_symlink(term / "setup.py")
+            and _is_regular_non_symlink(term / "serve" / "server.py")
+        )
     except OSError:
         return False
-    return (
-        not linked(term)
-        and stat.S_ISDIR(term_lstat.st_mode)
-        and _is_regular_non_symlink(term / "setup.py")
-        and _is_regular_non_symlink(term / "serve" / "server.py")
-    )
-
-
-def _source_key(remote_source: EngineSource | None, local_archive: Path | None) -> str:
-    if remote_source is not None:
-        return remote_source.url
-    assert local_archive is not None
-    return f"local:{local_archive}"
 
 
 def _read_runtime_receipt(out: Path) -> dict | None:
@@ -274,52 +127,77 @@ def _read_runtime_receipt(out: Path) -> dict | None:
     except (OSError, ValueError, UnicodeError):
         return None
     if (
-        not isinstance(data, dict)
-        or data.get("definition") != _RUNTIME_RECEIPT_DEFINITION
-        or not isinstance(data.get("source"), str)
-        or not isinstance(data.get("archive_sha256"), str)
+        isinstance(data, dict)
+        and data.get("definition") == _RUNTIME_RECEIPT_DEFINITION
+        and isinstance(data.get("source"), str)
+        and isinstance(data.get("archive_sha256"), str)
     ):
-        return None
-    return data
+        return data
+    return None
 
 
-def _copy_and_sha256(src: Path, dst: Path) -> tuple[int, str]:
-    digest, size = hashlib.sha256(), 0
-    with src.open("rb") as inp, dst.open("wb") as outp:
-        while chunk := inp.read(1024 * 1024):
-            outp.write(chunk)
-            digest.update(chunk)
-            size += len(chunk)
-        outp.flush()
-        os.fsync(outp.fileno())
-    return size, digest.hexdigest()
+def _stream_to_file(
+    active_client, url: str, archive_path: Path, *, expected_sha256: str | None,
+    emitter: ProgressEmitter, stage: str, step: int, step_total: int, detail: str,
+) -> tuple[int, str]:
+    with archive_path.open("wb") as stream:
+        size, digest = download_to_stream(
+            active_client, url, stream, expected_sha256=expected_sha256, emitter=emitter,
+            download_stage=stage, verify_stage=stage, step=step, step_total=step_total,
+            detail=detail,
+        )
+        stream.flush()
+        os.fsync(stream.fileno())
+    return size, digest
+
+
+def stage_archive_file(
+    staging: Path, *, remote_source: EngineSource | None, local_archive: Path | None,
+    expected_sha256: str | None, timeout_seconds: float, proxy_origin: str | None, client,
+    emitter: ProgressEmitter, stage: str, step: int, step_total: int, download_detail: str,
+    local_detail: str | None = None, local_reported_bytes: int | None = None,
+) -> tuple[Path, int, str]:
+    """Copy a local archive or download a remote archive into `staging`, verifying SHA-256."""
+    if local_archive is not None:
+        archive_path = staging / local_archive.name
+        size, digest = copy_and_sha256(local_archive, archive_path)
+        if expected_sha256 is not None and digest != expected_sha256:
+            raise PreparationError(
+                "engine_checksum_mismatch",
+                details=failure_details("verify", "engine_checksum_mismatch"),
+            )
+        if local_detail is not None:
+            reported = size if local_reported_bytes is None else local_reported_bytes
+            emitter.update(
+                stage, reported, reported, step=step, step_total=step_total,
+                percent=100.0, detail=local_detail, force=True,
+            )
+        return archive_path, size, digest
+
+    assert remote_source is not None
+    archive_path = staging / remote_source.filename
+    size, digest = run_with_client(
+        timeout_seconds,
+        client,
+        lambda active: _stream_to_file(
+            active, remote_source.download_url, archive_path, expected_sha256=expected_sha256,
+            emitter=emitter, stage=stage, step=step, step_total=step_total, detail=download_detail,
+        ),
+        proxy_origin=proxy_origin,
+    )
+    return archive_path, size, digest
 
 
 def _extract_and_publish(
-    archive_path: Path,
-    out: Path,
-    *,
-    kind: str,
-    source_id: str,
-    archive_sha256: str,
-    staging_dir: Path,
+    archive_path: Path, out: Path, *, kind: str, source_id: str,
+    archive_sha256: str, staging_dir: Path,
 ) -> None:
-    """Extract into staging_dir/extracted, write receipt, then atomically publish to `out`."""
     if os.path.lexists(out):
         raise PreparationError("output_exists")
-    extracted = staging_dir / "extracted"
-    output = (
-        _extract_polystrata_tar(archive_path, extracted)
-        if kind == "tar_gz"
-        else _extract_polystrata_zip(archive_path, extracted)
-    )
+    output = extract_polystrata_archive(archive_path, staging_dir / "extracted", kind=kind)
     output.json(
         RUNTIME_RECEIPT_NAME,
-        {
-            "definition": _RUNTIME_RECEIPT_DEFINITION,
-            "source": source_id,
-            "archive_sha256": archive_sha256,
-        },
+        {"definition": _RUNTIME_RECEIPT_DEFINITION, "source": source_id, "archive_sha256": archive_sha256},
     )
     sync_directory(output.path)
     try:
@@ -329,48 +207,55 @@ def _extract_and_publish(
     sync_directory(out.parent)
 
 
+def _try_reuse_runtime(
+    out: Path, *, source_id: str, expected_digest: str | None,
+    require_receipt: bool, emitter: ProgressEmitter,
+) -> bool:
+    if not os.path.lexists(out):
+        return False
+    if linked(out) or not out.is_dir():
+        raise PreparationError("output_exists")
+    receipt = _read_runtime_receipt(out)
+    if receipt is None:
+        if require_receipt:
+            raise PreparationError("output_exists")
+        return False
+    if not has_extracted_polystrata_files(out):
+        raise PreparationError("output_exists")
+    if expected_digest is not None and receipt["archive_sha256"] != expected_digest:
+        raise PreparationError(
+            "engine_checksum_mismatch",
+            details=failure_details("verify", "engine_checksum_mismatch"),
+        )
+    if receipt["source"] != source_id:
+        raise PreparationError("output_exists")
+    emitter.update(
+        "downloading_runtime", 0, None, step=2, step_total=4,
+        percent=100.0, detail="reusing extracted runtime", force=True,
+    )
+    return True
+
+
 def acquire_runtime_tree(
-    out: Path,
-    *,
-    remote_source: EngineSource | None,
-    local_archive: Path | None,
-    kind: str,
-    expected_sha256: str | None,
-    resume: bool,
-    timeout_seconds: float,
-    proxy_origin: str | None,
-    client,
-    emitter: ProgressEmitter,
+    out: Path, *, remote_source: EngineSource | None, local_archive: Path | None,
+    kind: str, expected_sha256: str | None, resume: bool, timeout_seconds: float,
+    proxy_origin: str | None, client, emitter: ProgressEmitter,
 ) -> bool:
     """Ensure PolyStrata source files exist in `out`; return True if reused on resume."""
-    source_id = _source_key(remote_source, local_archive)
+    source_id = remote_source.url if remote_source is not None else f"local:{local_archive}"
     if local_archive is not None:
         staging = Path(tempfile.mkdtemp(prefix=".polystrata-prepare-", dir=out.parent))
         try:
-            staged_archive = staging / local_archive.name
-            local_size, local_digest = _copy_and_sha256(local_archive, staged_archive)
-            if expected_sha256 is not None and local_digest != expected_sha256:
-                raise PreparationError(
-                    "engine_checksum_mismatch",
-                    details=failure_details("verify", "engine_checksum_mismatch"),
-                )
-            if resume and os.path.lexists(out):
-                if linked(out) or not out.is_dir():
-                    raise PreparationError("output_exists")
-                receipt = _read_runtime_receipt(out)
-                if receipt is None or not has_extracted_polystrata_files(out):
-                    raise PreparationError("output_exists")
-                if receipt["archive_sha256"] != local_digest:
-                    raise PreparationError(
-                        "engine_checksum_mismatch",
-                        details=failure_details("verify", "engine_checksum_mismatch"),
-                    )
-                if receipt["source"] != source_id:
-                    raise PreparationError("output_exists")
-                emitter.update(
-                    "downloading_runtime", 0, None, step=2, step_total=4,
-                    percent=100.0, detail="reusing extracted runtime", force=True,
-                )
+            staged_archive, local_size, local_digest = stage_archive_file(
+                staging, remote_source=None, local_archive=local_archive,
+                expected_sha256=expected_sha256, timeout_seconds=timeout_seconds,
+                proxy_origin=proxy_origin, client=client, emitter=emitter,
+                stage="downloading_runtime", step=2, step_total=4, download_detail="",
+            )
+            if resume and _try_reuse_runtime(
+                out, source_id=source_id, expected_digest=local_digest,
+                require_receipt=True, emitter=emitter,
+            ):
                 return True
             emitter.update(
                 "downloading_runtime", local_size, local_size, step=2, step_total=4,
@@ -384,25 +269,11 @@ def acquire_runtime_tree(
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
-    if resume and os.path.lexists(out):
-        if linked(out) or not out.is_dir():
-            raise PreparationError("output_exists")
-        receipt = _read_runtime_receipt(out)
-        if receipt is not None:
-            if not has_extracted_polystrata_files(out):
-                raise PreparationError("output_exists")
-            if expected_sha256 is not None and receipt["archive_sha256"] != expected_sha256:
-                raise PreparationError(
-                    "engine_checksum_mismatch",
-                    details=failure_details("verify", "engine_checksum_mismatch"),
-                )
-            if receipt["source"] != source_id:
-                raise PreparationError("output_exists")
-            emitter.update(
-                "downloading_runtime", 0, None, step=2, step_total=4,
-                percent=100.0, detail="reusing extracted runtime", force=True,
-            )
-            return True
+    if resume and _try_reuse_runtime(
+        out, source_id=source_id, expected_digest=expected_sha256,
+        require_receipt=False, emitter=emitter,
+    ):
+        return True
 
     assert remote_source is not None
 
@@ -413,31 +284,18 @@ def acquire_runtime_tree(
             if resume:
                 part_name = remote_source.filename + ".part"
                 output = open_output_directory(
-                    out,
-                    resume=True,
-                    allowed_parts={part_name},
+                    out, resume=True, allowed_parts={part_name},
                     final_names={
-                        "setup.py",
-                        "polystrata.py",
-                        INSTALLATION_FILE_NAME,
-                        RUNTIME_RECEIPT_NAME,
+                        "setup.py", "polystrata.py", INSTALLATION_FILE_NAME, RUNTIME_RECEIPT_NAME,
                     },
                 )
                 try:
                     _, archive_digest = download_resumable_part(
-                        active_client,
-                        remote_source.download_url,
-                        output,
-                        part_name,
-                        incomplete_reason="engine_acquire_incomplete",
-                        resume=True,
-                        expected_sha256=expected_sha256,
-                        emitter=emitter,
-                        download_stage="downloading_runtime",
-                        verify_stage="downloading_runtime",
-                        step=2,
-                        step_total=4,
-                        detail="downloading PolyStrata runtime",
+                        active_client, remote_source.download_url, output, part_name,
+                        incomplete_reason="engine_acquire_incomplete", resume=True,
+                        expected_sha256=expected_sha256, emitter=emitter,
+                        download_stage="downloading_runtime", verify_stage="downloading_runtime",
+                        step=2, step_total=4, detail="downloading PolyStrata runtime",
                     )
                 except PreparationError as exc:
                     if exc.reason == "engine_checksum_mismatch":
@@ -449,50 +307,27 @@ def acquire_runtime_tree(
                 os.rename(output.path / part_name, archive_path)
                 os.rmdir(output.path)
             else:
-                with archive_path.open("wb") as stream:
-                    _, archive_digest = download_to_stream(
-                        active_client,
-                        remote_source.download_url,
-                        stream,
-                        expected_sha256=expected_sha256,
-                        emitter=emitter,
-                        download_stage="downloading_runtime",
-                        verify_stage="downloading_runtime",
-                        step=2,
-                        step_total=4,
-                        detail="downloading PolyStrata runtime",
-                    )
-                    stream.flush()
-                    os.fsync(stream.fileno())
+                _, archive_digest = _stream_to_file(
+                    active_client, remote_source.download_url, archive_path,
+                    expected_sha256=expected_sha256, emitter=emitter,
+                    stage="downloading_runtime", step=2, step_total=4,
+                    detail="downloading PolyStrata runtime",
+                )
+            size = archive_path.stat().st_size
             emitter.update(
-                "downloading_runtime",
-                archive_path.stat().st_size,
-                archive_path.stat().st_size,
-                step=2,
-                step_total=4,
-                percent=100.0,
-                detail="extracting PolyStrata runtime",
-                force=True,
+                "downloading_runtime", size, size, step=2, step_total=4,
+                percent=100.0, detail="extracting PolyStrata runtime", force=True,
             )
             _extract_and_publish(
-                archive_path,
-                out,
-                kind=kind,
-                source_id=source_id,
-                archive_sha256=archive_digest,
-                staging_dir=staging,
+                archive_path, out, kind=kind, source_id=source_id,
+                archive_sha256=archive_digest, staging_dir=staging,
             )
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
     emitter.update(
-        "downloading_runtime",
-        0,
-        None,
-        step=2,
-        step_total=4,
-        detail="downloading PolyStrata runtime",
-        force=True,
+        "downloading_runtime", 0, None, step=2, step_total=4,
+        detail="downloading PolyStrata runtime", force=True,
     )
     run_with_client(timeout_seconds, client, _download_and_extract, proxy_origin=proxy_origin)
     return False

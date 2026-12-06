@@ -344,80 +344,76 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 			sealedKind = stateInfo
 		}
 
-		ui.Scroll(c.Key("history-drawer-scroll-" + run.Path)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Card.Padding), materialSunken).Children(func() {
-					modelIconBox(c, s.modelIconHint(modelTitle), 36, t.Radius.SM)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-						ui.Text(c, modelTitle).Bold().FontSize(t.Type.CardTitle).SingleLine()
-						ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-							if bundleLabel != "—" {
-								inlineBadge(c, bundleLabel, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+		drawerScrollScaffold(c, "history-drawer-scroll-"+run.Path, func() {
+			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Card.Padding), materialSunken).Children(func() {
+				modelIconBox(c, s.modelIconHint(modelTitle), 36, t.Radius.SM)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
+					ui.Text(c, modelTitle).Bold().FontSize(t.Type.CardTitle).SingleLine()
+					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+						if bundleLabel != "—" {
+							inlineBadge(c, bundleLabel, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+						}
+						if engineLabel != "" {
+							s.enginePill(c, engineLabel)
+						}
+						computeBackendBadge(c, emptyText(run.Backend))
+						inlineBadge(c, stateLabelFor(loc, run.Status), historyStatusKind(run.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+						if sweepID != "" {
+							if sweepHistoryBadgeClicked(c, "history-drawer-sweep-"+run.Path) {
+								s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory)
+								return
 							}
-							if engineLabel != "" {
-								s.enginePill(c, engineLabel)
-							}
-							computeBackendBadge(c, emptyText(run.Backend))
-							inlineBadge(c, stateLabelFor(loc, run.Status), historyStatusKind(run.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
-							if sweepID != "" {
-								if sweepHistoryBadgeClicked(c, "history-drawer-sweep-"+run.Path) {
-									s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory)
-									return
-								}
-							}
-							inlineBadge(c, sealedLabel, sealedKind, badgeOptions{Size: sizeSM})
-						})
+						}
+						inlineBadge(c, sealedLabel, sealedKind, badgeOptions{Size: sizeSM})
 					})
 				})
-
-				cols := 2
-				if compactLayout(c) {
-					cols = 1
-				}
-				ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
-					metricCard(c, tr(c, "common.metric.score"), runScore(run), "", "")
-					metricCard(c, tr(c, "common.duration"), runDuration(run), "", "")
-				})
-
-				applyMaterial(c, ui.Column(c).FillWidth().Gap(0).Padding(t.Density.Row, t.Card.Padding), materialCard).Children(func() {
-					keyValueRow(c, tr(c, "dashboard.history.col_run_id"), run.RunId, true)
-					reportKVDivider(c)
-					modeVal := tr(c, "dashboard.history.mode_standalone")
-					if sweepID != "" {
-						modeVal = trf(c, "sweep.history.mode", "id", sweepShortID(sweepID))
-					} else if batch := s.findBatchForHistoryRun(run.Path); batch != nil {
-						modeVal = trf(c, "dashboard.history.batch_header", "id", batch.BatchId, "status", aggregateStatus(batch.Runs))
-					} else if run.BatchId != nil && *run.BatchId != "" {
-						modeVal = *run.BatchId
-					} else if sweepAmbiguous {
-						modeVal = tr(c, "sweep.history.mode_ambiguous")
-					} else if s.sweepsError != nil || s.sweepsPartial {
-						modeVal = tr(c, "sweep.history.mode_unknown")
-					}
-					keyValueRow(c, tr(c, "dashboard.history.mode_label"), modeVal, false)
-					reportKVDivider(c)
-					evidenceVal := sealedLabel
-					if comp := strings.TrimSpace(emptyText(run.Completeness)); comp != "" {
-						evidenceVal = sealedLabel + " · " + stateLabelFor(loc, comp)
-					}
-					keyValueRow(c, tr(c, "dashboard.history.evidence_label"), evidenceVal, false)
-					reportKVDivider(c)
-					keyValueRow(c, tr(c, "dashboard.history.col_started"), historyStarted(run), true)
-					if fin := strings.TrimSpace(emptyText(run.FinishedAt)); fin != "" {
-						reportKVDivider(c)
-						keyValueRow(c, tr(c, "dashboard.history.col_finished"), formatTimestamp(fin), true)
-					}
-					if run.StopReason != nil && strings.TrimSpace(*run.StopReason) != "" {
-						reportKVDivider(c)
-						keyValueRow(c, tr(c, "common.stop_reason"), stopReasonLabelFor(c, *run.StopReason), false)
-					}
-					reportKVDivider(c)
-					pathKeyValueRow(c, tr(c, "dashboard.history.run_path_label"), run.Path)
-				})
 			})
-		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+
+			cols := 2
+			if compactLayout(c) {
+				cols = 1
+			}
+			ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
+				metricCard(c, tr(c, "common.metric.score"), runScore(run), "", "")
+				metricCard(c, tr(c, "common.duration"), runDuration(run), "", "")
+			})
+
+			applyMaterial(c, ui.Column(c).FillWidth().Gap(0).Padding(t.Density.Row, t.Card.Padding), materialCard).Children(func() {
+				keyValueRow(c, tr(c, "dashboard.history.col_run_id"), run.RunId, true)
+				reportKVDivider(c)
+				modeVal := tr(c, "dashboard.history.mode_standalone")
+				if sweepID != "" {
+					modeVal = trf(c, "sweep.history.mode", "id", sweepShortID(sweepID))
+				} else if batch := s.findBatchForHistoryRun(run.Path); batch != nil {
+					modeVal = trf(c, "dashboard.history.batch_header", "id", batch.BatchId, "status", aggregateStatus(batch.Runs))
+				} else if run.BatchId != nil && *run.BatchId != "" {
+					modeVal = *run.BatchId
+				} else if sweepAmbiguous {
+					modeVal = tr(c, "sweep.history.mode_ambiguous")
+				} else if s.sweepsError != nil || s.sweepsPartial {
+					modeVal = tr(c, "sweep.history.mode_unknown")
+				}
+				keyValueRow(c, tr(c, "dashboard.history.mode_label"), modeVal, false)
+				reportKVDivider(c)
+				evidenceVal := sealedLabel
+				if comp := strings.TrimSpace(emptyText(run.Completeness)); comp != "" {
+					evidenceVal = sealedLabel + " · " + stateLabelFor(loc, comp)
+				}
+				keyValueRow(c, tr(c, "dashboard.history.evidence_label"), evidenceVal, false)
+				reportKVDivider(c)
+				keyValueRow(c, tr(c, "dashboard.history.col_started"), historyStarted(run), true)
+				if fin := strings.TrimSpace(emptyText(run.FinishedAt)); fin != "" {
+					reportKVDivider(c)
+					keyValueRow(c, tr(c, "dashboard.history.col_finished"), formatTimestamp(fin), true)
+				}
+				if run.StopReason != nil && strings.TrimSpace(*run.StopReason) != "" {
+					reportKVDivider(c)
+					keyValueRow(c, tr(c, "common.stop_reason"), stopReasonLabelFor(c, *run.StopReason), false)
+				}
+				reportKVDivider(c)
+				pathKeyValueRow(c, tr(c, "dashboard.history.run_path_label"), run.Path)
+			})
+		}, func() {
 			if sweepID != "" {
 				if outlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).Clicked() {
 					s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory)

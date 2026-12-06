@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 import platform
 import socket
 import ssl
+from contextlib import suppress
 from pathlib import Path
 
 from inferyard import __version__
@@ -36,15 +36,15 @@ class PairingError(RuntimeError):
 
 def parse_hub(value: str) -> tuple[str, int]:
     value = value.strip()
-    if not value or "://" in value or any(char.isspace() for char in value):
+    if not value or "://" in value or any(c.isspace() for c in value):
         raise ValueError("hub must be host:port")
     if value.startswith("["):
-        host, separator, port = value[1:].partition("]:")
-        if not separator:
+        host, sep, port = value[1:].partition("]:")
+        if not sep:
             raise ValueError("hub must be [IPv6]:port")
     else:
-        host, separator, port = value.rpartition(":")
-        if not separator or ":" in host:
+        host, sep, port = value.rpartition(":")
+        if not sep or ":" in host:
             raise ValueError("hub must be host:port")
     try:
         number = int(port)
@@ -57,13 +57,12 @@ def parse_hub(value: str) -> tuple[str, int]:
 
 def normalize_hubs(values: list[str] | tuple[str, ...] | str) -> list[str]:
     raw_values = [values] if isinstance(values, str) else values
-    result = []
+    rendered = []
     for raw in raw_values:
         for value in raw.split(","):
             host, port = parse_hub(value)
-            rendered = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
-            if rendered not in result:
-                result.append(rendered)
+            rendered.append(f"[{host}]:{port}" if ":" in host else f"{host}:{port}")
+    result = list(dict.fromkeys(rendered))
     if not result:
         raise ValueError("at least one hub address is required")
     return result
@@ -79,23 +78,13 @@ def device_snapshot() -> dict:
 
 
 def normalized_os_arch() -> tuple[str, str, str]:
-    os_name = platform.system().lower()
-    raw_arch = platform.machine().lower()
-    arch = {
-        "x86_64": "amd64",
-        "amd64": "amd64",
-        "aarch64": "arm64",
-        "arm64": "arm64",
-    }.get(raw_arch, raw_arch)
+    os_name, raw_arch = platform.system().lower(), platform.machine().lower()
+    arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(raw_arch, raw_arch)
     return os_name, arch, f"{os_name}/{arch}"
 
 
 def _device_fields(snapshot: dict) -> dict:
-    hardware = {
-        key: snapshot.get(key)
-        for key in ("cpu_model", "logical_cpus", "memory_total_bytes", "gpu")
-        if snapshot.get(key) is not None
-    }
+    hardware = {k: v for k in ("cpu_model", "logical_cpus", "memory_total_bytes", "gpu") if (v := snapshot.get(k)) is not None}
     os_name, arch, plat = normalized_os_arch()
     return {
         "hostname": socket.gethostname(),
@@ -139,12 +128,7 @@ def _receive_response(stream) -> dict:
 
 
 def _pair_at(
-    hub: str,
-    hello: dict,
-    ca_sha256: str,
-    *,
-    timeout: float,
-    connect_timeout: float | None = None,
+    hub: str, hello: dict, ca_sha256: str, *, timeout: float, connect_timeout: float | None = None
 ) -> dict:
     host, port = parse_hub(hub)
     dial_timeout = min(timeout, 5.0 if connect_timeout is None else connect_timeout)
@@ -153,10 +137,8 @@ def _pair_at(
             raw.settimeout(dial_timeout)
             with pair_context().wrap_socket(raw, server_hostname=host) as tls:
                 ca_pem = pinned_ca_pem(peer_certificates(tls), ca_sha256)
-                try:
+                with suppress(OSError, ssl.SSLError):
                     tls.unwrap()
-                except (OSError, ssl.SSLError):
-                    pass
         with socket.create_connection((host, port), timeout=dial_timeout) as raw:
             raw.settimeout(dial_timeout)
             with pair_context(ca_pem).wrap_socket(raw, server_hostname=host) as tls:
@@ -169,23 +151,19 @@ def _pair_at(
         raise PairingError("pairing_connection_failed", str(exc)) from exc
 
 
-def verify_paired_hub(
-    state_dir: Path, hub: str, *, timeout: float = 15, config: dict | None = None
-) -> None:
+def verify_paired_hub(state_dir: Path, hub: str, *, timeout: float = 15, config: dict | None = None) -> None:
     host, port = parse_hub(hub)
     hello = node_hello(config or load_config(state_dir), state_dir)
     try:
         with socket.create_connection((host, port), timeout=timeout) as raw:
             raw.settimeout(timeout)
-            context = control_context(state_dir)
-            with context.wrap_socket(raw, server_hostname=host) as tls:
+            with control_context(state_dir).wrap_socket(raw, server_hostname=host) as tls:
                 tls.sendall(HANDSHAKE_CONTROL_LINE.encode("ascii"))
                 tls.sendall(encode_ndjson_frame({"event": EVENT_HELLO, "data": hello}))
                 tls.sendall(encode_ndjson_frame({"event": EVENT_PING, "data": {}}))
                 with tls.makefile("rb") as stream:
                     for _ in range(8):
-                        response = _receive_response(stream)
-                        if response.get("event") == EVENT_PONG:
+                        if _receive_response(stream).get("event") == EVENT_PONG:
                             return
                 raise PairingError("paired_hub_verification_failed", "missing control pong")
     except (OSError, ssl.SSLError) as exc:
@@ -205,42 +183,26 @@ def join(
     autostart_manager=None,
 ) -> dict:
     normalized_code = normalize_pair_code(code)
-    has_explicit_hubs = bool(
-        hubs.strip() if isinstance(hubs, str) else hubs
-    )
-    if not has_explicit_hubs:
-        discovered = discover_hub_lan(
-            normalized_code, port=discover_port or DEFAULT_HUB_PORT
-        )
+    if not (hubs.strip() if isinstance(hubs, str) else hubs):
+        discovered = discover_hub_lan(normalized_code, port=discover_port or DEFAULT_HUB_PORT)
         if discovered is None:
-            raise PairingError(
-                "hub_discovery_timeout",
-                "no active InferYard Studio pairing session found on LAN",
-            )
-        candidates = normalize_hubs(discovered[0])
-        pinned_ca = ca_sha256 or discovered[1]
+            raise PairingError("hub_discovery_timeout", "no active InferYard Studio pairing session found on LAN")
+        candidates, pinned_ca = normalize_hubs(discovered[0]), ca_sha256 or discovered[1]
         source_hint = source_hint or "LAN"
     else:
         assert hubs is not None
-        candidates = normalize_hubs(hubs)
-        pinned_ca = (ca_sha256 or "").strip()
+        candidates, pinned_ca = normalize_hubs(hubs), (ca_sha256 or "").strip()
         if not pinned_ca:
             negotiated = fetch_pair_info(candidates, normalized_code)
             if negotiated is None:
-                raise PairingError(
-                    "pairing_connection_failed",
-                    "unable to negotiate pairing session with hub",
-                )
-            candidates = normalize_hubs(negotiated[0])
-            pinned_ca = negotiated[1]
+                raise PairingError("pairing_connection_failed", "unable to negotiate pairing session with hub")
+            candidates, pinned_ca = normalize_hubs(negotiated[0]), negotiated[1]
+
     hello = pair_hello(normalized_code, autostart=not no_autostart, source_hint=source_hint)
-    errors = []
-    response = None
-    paired_hub = None
+    errors, response, paired_hub = [], None, None
     for hub in candidates:
         try:
-            response = _pair_at(hub, hello, pinned_ca, timeout=timeout)
-            paired_hub = hub
+            response, paired_hub = _pair_at(hub, hello, pinned_ca, timeout=timeout), hub
             break
         except PairingError as exc:
             errors.append({"hub": hub, "reason": exc.reason})
@@ -250,16 +212,9 @@ def join(
         raise PairingError("pair_rejected", str(response.get("message") or "pairing rejected"))
     if response.get("ok") is not True or response.get("decision") != "approve_pair":
         raise PairingError("pairing_response_invalid")
-    config = save_pairing(
-        state_dir,
-        response,
-        ca_sha256=pinned_ca,
-        autostart_mode=hello["autostart_mode"],
-    )
-    verify_targets = [paired_hub] if paired_hub else []
-    for candidate in (*candidates, *config["hub_addrs"]):
-        if candidate not in verify_targets:
-            verify_targets.append(candidate)
+
+    config = save_pairing(state_dir, response, ca_sha256=pinned_ca, autostart_mode=hello["autostart_mode"])
+    verify_targets = list(dict.fromkeys([*([paired_hub] if paired_hub else []), *candidates, *config["hub_addrs"]]))
     try:
         last_verify_error: PairingError | None = None
         for target in verify_targets:
@@ -274,6 +229,7 @@ def join(
     except BaseException:
         remove_credentials(state_dir)
         raise
+
     result = {
         "node_id": config["node_id"],
         "state_dir": str(state_dir),
@@ -281,7 +237,6 @@ def join(
         "autostart": {"mode": "none"},
     }
     if not no_autostart:
-        manager = autostart_manager or AutostartManager(state_dir)
-        result["autostart"] = manager.install()
+        result["autostart"] = (autostart_manager or AutostartManager(state_dir)).install()
         installation_marker(state_dir, result["autostart"])
     return result

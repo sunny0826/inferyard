@@ -13,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Sequence
+from contextlib import suppress
 
 import psutil
 
@@ -27,25 +28,8 @@ from inferyard.contracts.node_protocol import (
 from inferyard.node.tls import normalize_fingerprint
 
 _IGNORED_IFACE_PREFIXES = (
-    "docker",
-    "br-",
-    "veth",
-    "virbr",
-    "cni",
-    "flannel",
-    "cali",
-    "podman",
-    "bridge",
-    "vmenet",
-    "vmnet",
-    "vboxnet",
-    "awdl",
-    "llw",
-    "tun",
-    "utun",
-    "wintun",
-    "tailscale",
-    "wg",
+    "docker", "br-", "veth", "virbr", "cni", "flannel", "cali", "podman", "bridge",
+    "vmenet", "vmnet", "vboxnet", "awdl", "llw", "tun", "utun", "wintun", "tailscale", "wg",
 )
 _IGNORED_VETHERNET_TOKENS = ("wsl", "default switch", "dockernat", "nat")
 
@@ -58,24 +42,20 @@ def _is_virtual_bridge(name: str) -> bool:
 
 
 def _is_filtered_ipv4(ip: ipaddress.IPv4Address) -> bool:
-    if ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local:
-        return True
     octets = ip.packed
-    if octets[0] == 198 and (octets[1] & 0xFE) == 18:
-        return True
-    return False
+    return (
+        ip.is_loopback
+        or ip.is_unspecified
+        or ip.is_multicast
+        or ip.is_link_local
+        or (octets[0] == 198 and (octets[1] & 0xFE) == 18)
+    )
 
 
 def _broadcast_targets_from_pairs(
     lan_pairs: Sequence[tuple[str, str]], port: int = DEFAULT_HUB_PORT
 ) -> list[tuple[str, int]]:
-    hosts: list[str] = []
-    for _, bcast in lan_pairs:
-        if bcast and bcast not in hosts:
-            hosts.append(bcast)
-    for fallback in (DISCOVERY_MULTICAST_ADDR, "255.255.255.255", "127.0.0.1"):
-        if fallback not in hosts:
-            hosts.append(fallback)
+    hosts = list(dict.fromkeys([*(b for _, b in lan_pairs if b), DISCOVERY_MULTICAST_ADDR, "255.255.255.255", "127.0.0.1"]))
     return [(host, port) for host in hosts]
 
 
@@ -85,74 +65,50 @@ def broadcast_targets(port: int = DEFAULT_HUB_PORT) -> list[tuple[str, int]]:
 
 
 def _build_probe(code: str) -> tuple[str, bytes]:
-    normalized = normalize_pair_code(code)
     nonce = os.urandom(16).hex()
-    payload = {
-        "magic": DISCOVERY_MAGIC,
-        "nonce": nonce,
-        "mac": discovery_probe_mac(normalized, nonce),
-    }
+    payload = {"magic": DISCOVERY_MAGIC, "nonce": nonce, "mac": discovery_probe_mac(normalize_pair_code(code), nonce)}
     return nonce, json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
 
 def _parse_verified_offer(
-    raw: bytes,
-    *,
-    code: str,
-    nonce: str,
-    sender_host: str | None = None,
+    raw: bytes, *, code: str, nonce: str, sender_host: str | None = None
 ) -> tuple[list[str], str] | None:
     try:
         offer = json.loads(raw.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError):
         return None
-    if not isinstance(offer, dict) or offer.get("magic") != DISCOVERY_MAGIC:
+    if not isinstance(offer, dict) or offer.get("magic") != DISCOVERY_MAGIC or offer.get("nonce") != nonce:
         return None
-    if offer.get("nonce") != nonce:
-        return None
-    raw_addrs = offer.get("hub_addrs")
-    raw_ca = offer.get("ca_sha256")
-    raw_mac = offer.get("mac")
+    raw_addrs, raw_ca, raw_mac = offer.get("hub_addrs"), offer.get("ca_sha256"), offer.get("mac")
     if (
-        not isinstance(raw_addrs, list)
-        or not raw_addrs
+        not isinstance(raw_addrs, list) or not raw_addrs
         or not all(isinstance(item, str) and item for item in raw_addrs)
-        or not isinstance(raw_ca, str)
-        or not isinstance(raw_mac, str)
+        or not isinstance(raw_ca, str) or not isinstance(raw_mac, str)
     ):
         return None
     try:
         ca_sha256 = normalize_fingerprint(raw_ca)
     except ValueError:
         return None
-    expected_mac = discovery_offer_mac(code, nonce, ca_sha256, raw_addrs)
-    if not hmac.compare_digest(raw_mac.strip().lower(), expected_mac):
+    if not hmac.compare_digest(raw_mac.strip().lower(), discovery_offer_mac(code, nonce, ca_sha256, raw_addrs)):
         return None
 
     ordered: list[str] = []
     hub_port = offer.get("hub_port")
     if sender_host and isinstance(hub_port, int) and 1 <= hub_port <= 65535:
-        direct = f"[{sender_host}]:{hub_port}" if ":" in sender_host else f"{sender_host}:{hub_port}"
-        ordered.append(direct)
-    for addr in raw_addrs:
-        if addr not in ordered:
-            ordered.append(addr)
-    return ordered, ca_sha256
+        ordered.append(f"[{sender_host}]:{hub_port}" if ":" in sender_host else f"{sender_host}:{hub_port}")
+    return list(dict.fromkeys([*ordered, *raw_addrs])), ca_sha256
 
 
 def _active_lan_ipv4_broadcasts() -> list[tuple[str, str]]:
     """Return ``(local_ipv4, directed_broadcast)`` pairs for active non-TUN LAN interfaces."""
     pairs: list[tuple[str, str]] = []
     try:
-        stats = psutil.net_if_stats()
-        addrs = psutil.net_if_addrs()
+        stats, addrs = psutil.net_if_stats(), psutil.net_if_addrs()
     except OSError:
         return pairs
     for name, entries in addrs.items():
-        st = stats.get(name)
-        if st is not None and not st.isup:
-            continue
-        if _is_virtual_bridge(name):
+        if ((st := stats.get(name)) is not None and not st.isup) or _is_virtual_bridge(name):
             continue
         for entry in entries:
             if entry.family != socket.AF_INET or not entry.address:
@@ -165,12 +121,10 @@ def _active_lan_ipv4_broadcasts() -> list[tuple[str, str]]:
                 continue
             bcast = entry.broadcast
             if not bcast and entry.netmask:
-                try:
+                with suppress(ValueError):
                     iface = ipaddress.IPv4Interface(f"{entry.address}/{entry.netmask}")
                     if iface.network.prefixlen < 31:
                         bcast = str(iface.network.broadcast_address)
-                except ValueError:
-                    bcast = None
             if bcast and (entry.address, bcast) not in pairs:
                 pairs.append((entry.address, bcast))
     return pairs
@@ -180,12 +134,9 @@ def _open_discovery_socket(bind_ip: str) -> socket.socket | None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sio_udp_connreset = getattr(socket, "SIO_UDP_CONNRESET", None)
-        if sio_udp_connreset is not None and hasattr(sock, "ioctl"):
-            try:
-                sock.ioctl(sio_udp_connreset, False)
-            except OSError:
-                pass
+        if (sio := getattr(socket, "SIO_UDP_CONNRESET", None)) is not None and hasattr(sock, "ioctl"):
+            with suppress(OSError):
+                sock.ioctl(sio, False)
         sock.bind((bind_ip, 0))
         sock.setblocking(False)
         return sock
@@ -205,49 +156,30 @@ def discover_hub_lan(
     normalized = normalize_pair_code(code)
     nonce, packet = _build_probe(normalized)
     lan_pairs = _active_lan_ipv4_broadcasts() if targets is None else []
-    dests = (
-        list(targets) if targets is not None else _broadcast_targets_from_pairs(lan_pairs, port)
-    )
-    rounds = 3
-    round_budget = max(0.15, timeout / rounds)
+    dests = list(targets) if targets is not None else _broadcast_targets_from_pairs(lan_pairs, port)
+    rounds, round_budget = 3, max(0.15, timeout / 3)
 
     sockets: list[tuple[socket.socket, list[tuple[str, int]]]] = []
-    default_sock = _open_discovery_socket("0.0.0.0")
-    if default_sock is not None:
+    if (default_sock := _open_discovery_socket("0.0.0.0")) is not None:
         sockets.append((default_sock, dests))
     for local_ip, bcast in lan_pairs:
-        iface_sock = _open_discovery_socket(local_ip)
-        if iface_sock is not None:
-            sockets.append(
-                (
-                    iface_sock,
-                    [
-                        (bcast, port),
-                        (DISCOVERY_MULTICAST_ADDR, port),
-                        ("255.255.255.255", port),
-                    ],
-                )
-            )
+        if (iface_sock := _open_discovery_socket(local_ip)) is not None:
+            sockets.append((iface_sock, [(bcast, port), (DISCOVERY_MULTICAST_ADDR, port), ("255.255.255.255", port)]))
     if not sockets:
         return None
 
     try:
         overall_deadline = time.monotonic() + max(0.2, timeout)
-        raw_sockets = [item[0] for item in sockets]
+        raw_sockets = [s for s, _ in sockets]
         for _ in range(rounds):
             if time.monotonic() >= overall_deadline:
                 break
             for sock, sock_dests in sockets:
-                for host, target_port in sock_dests:
-                    try:
-                        sock.sendto(packet, (host, target_port))
-                    except OSError:
-                        continue
+                for dest in sock_dests:
+                    with suppress(OSError):
+                        sock.sendto(packet, dest)
             round_deadline = min(overall_deadline, time.monotonic() + round_budget)
-            while True:
-                remaining = round_deadline - time.monotonic()
-                if remaining <= 0:
-                    break
+            while (remaining := round_deadline - time.monotonic()) > 0:
                 try:
                     readable, _, _ = select.select(raw_sockets, [], [], remaining)
                 except OSError:
@@ -257,50 +189,32 @@ def discover_hub_lan(
                 for sock in readable:
                     try:
                         data, addr = sock.recvfrom(4096)
-                    except (BlockingIOError, ConnectionResetError):
-                        continue
                     except OSError:
                         continue
                     sender_ip = addr[0] if isinstance(addr, tuple) and addr else None
-                    verified = _parse_verified_offer(
-                        data, code=normalized, nonce=nonce, sender_host=sender_ip
-                    )
-                    if verified is not None:
+                    if (verified := _parse_verified_offer(data, code=normalized, nonce=nonce, sender_host=sender_ip)) is not None:
                         return verified
     finally:
         for sock, _ in sockets:
-            try:
+            with suppress(OSError):
                 sock.close()
-            except OSError:
-                pass
     return None
 
 
-def fetch_pair_info(
-    hubs: Sequence[str],
-    code: str,
-    *,
-    timeout: float = 4.0,
-) -> tuple[list[str], str] | None:
+def fetch_pair_info(hubs: Sequence[str], code: str, *, timeout: float = 4.0) -> tuple[list[str], str] | None:
     """Resolve ``ca_sha256`` from explicit ``--hub`` endpoints via UDP or HTTP ``/pair-info``."""
     from inferyard.node.join import parse_hub
 
     normalized = normalize_pair_code(code)
     parsed_hubs = [parse_hub(item) for item in hubs]
-    udp_found = discover_hub_lan(
-        normalized, timeout=min(0.45, timeout), targets=parsed_hubs
-    )
-    if udp_found is not None:
-        merged = list(hubs) + [a for a in udp_found[0] if a not in hubs]
-        return merged, udp_found[1]
+    if (udp_found := discover_hub_lan(normalized, timeout=min(0.45, timeout), targets=parsed_hubs)) is not None:
+        return list(dict.fromkeys([*hubs, *udp_found[0]])), udp_found[1]
 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for raw_hub, (host, port) in zip(hubs, parsed_hubs, strict=False):
         nonce = os.urandom(16).hex()
-        mac = discovery_probe_mac(normalized, nonce)
         host_part = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
-        query = urllib.parse.urlencode({"nonce": nonce, "mac": mac})
-        url = f"http://{host_part}/pair-info?{query}"
+        url = f"http://{host_part}/pair-info?{urllib.parse.urlencode({'nonce': nonce, 'mac': discovery_probe_mac(normalized, nonce)})}"
         try:
             with opener.open(url, timeout=timeout) as resp:
                 if resp.status != 200:
@@ -308,8 +222,6 @@ def fetch_pair_info(
                 body = resp.read(8192)
         except (OSError, urllib.error.URLError, ValueError):
             continue
-        verified = _parse_verified_offer(body, code=normalized, nonce=nonce, sender_host=host)
-        if verified is not None:
-            merged = [raw_hub] + [a for a in verified[0] if a != raw_hub]
-            return merged, verified[1]
+        if (verified := _parse_verified_offer(body, code=normalized, nonce=nonce, sender_host=host)) is not None:
+            return list(dict.fromkeys([raw_hub, *verified[0]])), verified[1]
     return None

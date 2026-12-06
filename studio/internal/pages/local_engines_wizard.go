@@ -44,11 +44,8 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 		return localEngineWizardState{family: "llama-cpp"}
 	})
 	if s.wizardPresetFamily != "" {
-		for _, opt := range localEngineFamilyOptions {
-			if opt.Value == s.wizardPresetFamily {
-				w.family = s.wizardPresetFamily
-				break
-			}
+		if hasSelectOption(localEngineFamilyOptions, s.wizardPresetFamily) {
+			w.family = s.wizardPresetFamily
 		}
 		s.wizardPresetFamily = ""
 	}
@@ -192,30 +189,22 @@ func (s *viewState) detectWizardEngines(w *localEngineWizardState) {
 			w.candidates = nil
 		}
 	}
-	update := s.updateWindow
-	if update == nil && s.win != nil {
-		update = s.win.Update
-	}
-	if update == nil {
-		ctx := s.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		res, err := s.service.DetectLocalEngines(ctx)
-		apply(res, err)
-		return
-	}
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go func() {
+	run := func() {
 		res, err := s.service.DetectLocalEngines(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		update(func() { apply(res, err) })
-	}()
+		s.runOnUI(func() { apply(res, err) })
+	}
+	if s.updateWindow == nil && s.win == nil {
+		run()
+		return
+	}
+	go run()
 }
 
 func (s *viewState) initAndRegisterWizardEngine(w *localEngineWizardState) {

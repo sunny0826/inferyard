@@ -7,7 +7,6 @@ import (
 	"inferyard/studio/internal/l10n"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"syscall"
 )
@@ -15,34 +14,13 @@ import (
 const windowsDetachedFlags = 0x08000200
 
 func inspectPlatformInstallTarget(exePath string) updateInstallTarget {
-	installDir := filepath.Dir(exePath)
-	if err := checkDirWritable(installDir); err != nil {
-		return updateInstallTarget{
-			ExePath:       exePath,
-			InstallDir:    installDir,
-			CanSelfUpdate: false,
-			BlockCode:     "update_path_unwritable",
-			BlockMessage:  l10n.TR("core.update.err.install_dir_unwritable"),
-		}
-	}
-	return updateInstallTarget{
-		ExePath:       exePath,
-		InstallDir:    installDir,
-		CanSelfUpdate: true,
-	}
+	return inspectWritableDirInstallTarget(exePath)
 }
 
 func applyPlatformUpdate(_ context.Context, plan platformApplyPlan) error {
-	installDir := plan.InstallDir
-	if installDir == "" {
-		installDir = filepath.Dir(plan.ExePath)
-	}
-	if err := checkDirWritable(installDir); err != nil {
-		return &updateCheckError{
-			code:    "update_path_unwritable",
-			message: l10n.TR("core.update.err.install_dir_unwritable"),
-			cause:   err,
-		}
+	installDir, err := requireWritableInstallDir(plan)
+	if err != nil {
+		return err
 	}
 	psPath, err := exec.LookPath("powershell.exe")
 	if err != nil {

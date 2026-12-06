@@ -103,12 +103,7 @@ func (s *viewState) modelCardHomepageIconButton(c *ui.Context, title, repoURL, s
 		Radius(t.Radius.SM).
 		Role(ui.RoleButton).Focusable().
 		Label(label)
-	switch {
-	case btn.Pressed():
-		btn.Background(t.Color.SurfacePressed)
-	case btn.Hovered():
-		btn.Background(t.Color.SurfaceHover)
-	}
+	applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 	btn.Children(func() {
 		renderModelSourceLogo(c, repoURL, sourceLabel, 15, t.Color.FgSecondary)
 	})
@@ -144,69 +139,65 @@ func modelCardSummarySlot(c *ui.Context, text string, warn bool) {
 	})
 }
 
-func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending *pendingAssetDelete) {
+type installedModelCardOpts struct {
+	key            string
+	title          string
+	iconHint       string
+	selected       bool
+	model          core.ModelAsset
+	catalogMatch   *core.CatalogEntry
+	homepages      []modelHomepageLink
+	summaryText    string
+	summaryWarn    bool
+	sizeVal        string
+	useCatalogMeta bool
+	showFormat     bool
+	headerBadge    func()
+	middleBody     func()
+	footerActions  func()
+}
+
+func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelCardOpts) {
 	t := tokens(c)
-	titleText := strings.TrimSpace(m.Name)
-	if titleText == "" {
-		titleText = modelLabel(m)
-	}
-	selected := (s.standalone.drawerOpen && s.standalone.modelName == m.Name) || (s.serviceParams.open && s.serviceParams.model == m.Name)
-	homepages, catalogMatch := s.installedModelHomepages(m, s.effectiveDownloadSource())
-	params := ""
-	quant := ""
-	if catalogMatch != nil {
-		params = catalogMatch.Parameters
-		quant = catalogMatch.Quantization
+	m := opts.model
+	var params, quant string
+	if opts.catalogMatch != nil {
+		params, quant = opts.catalogMatch.Parameters, opts.catalogMatch.Quantization
 	}
 	if params == "" {
-		params = inferModelParamBadge(m.Name)
+		params = inferModelParamBadge(opts.title)
 	}
 	if quant == "" {
-		quant = inferModelQuantBadge(m.Name)
-	}
-	iconR := modelCardInnerRadius(t)
-
-	summaryText := localModelSummaryText(c, m)
-	summaryWarn := false
-	if !m.Available {
-		reason := strings.TrimSpace(deviceLabel(m.Reason))
-		if reason == "" {
-			reason = strings.TrimSpace(m.Reason)
-		}
-		if reason != "" {
-			summaryText = trf(c, "common.unavailable_reason", "reason", reason)
-			summaryWarn = true
-		}
-	} else if catalogMatch != nil && catalogMatch.Summary != "" {
-		summaryText = catalogMatch.Summary
-	}
-
-	sizeVal := ""
-	if m.SizeBytes != nil && *m.SizeBytes > 0 {
-		sizeVal = compactAssetBytes(*m.SizeBytes)
+		quant = inferModelQuantBadge(opts.title)
 	}
 	archVal := formatModelBrandArch(m.Architecture)
-	if archVal == "" && catalogMatch != nil {
-		archVal = formatModelBrandArch(catalogMatch.Architecture)
+	if archVal == "" && opts.useCatalogMeta && opts.catalogMatch != nil {
+		archVal = formatModelBrandArch(opts.catalogMatch.Architecture)
 	}
 	ctxVal := ""
 	if m.ContextLength != nil && *m.ContextLength > 0 {
 		ctxVal = starterContextShort(*m.ContextLength)
-	} else if catalogMatch != nil && catalogMatch.RecommendedContext > 0 {
-		ctxVal = starterContextShort(catalogMatch.RecommendedContext)
+	} else if opts.useCatalogMeta && opts.catalogMatch != nil && opts.catalogMatch.RecommendedContext > 0 {
+		ctxVal = starterContextShort(opts.catalogMatch.RecommendedContext)
 	}
 
-	modelCardShellLabeled(c, "installed-model-card-"+m.Name, titleText, selected, func() {
+	modelCardShellLabeled(c, opts.key, opts.title, opts.selected, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
-			modelIconBox(c, titleText+" "+s.modelIconHint(m.Name), 36, iconR)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Transition(sizeHeightTransition(c)).Children(func() {
+			modelIconBox(c, opts.iconHint, 36, modelCardInnerRadius(t))
+			metaCol := ui.Column(c).Grow(1).MinWidth(0).Gap(3)
+			if opts.middleBody != nil {
+				metaCol.Transition(sizeHeightTransition(c))
+			}
+			metaCol.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-					titleEl := ui.Text(c, titleText).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-					studioTooltipIfTruncated(c, titleEl, titleText, titleText, t.Type.Body, true)
-					s.renderModelStandaloneBadge(c, m)
+					titleEl := ui.Text(c, opts.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, titleEl, opts.title, opts.title, t.Type.Body, true)
+					if opts.headerBadge != nil {
+						opts.headerBadge()
+					}
 				})
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(5).Children(func() {
-					if m.Format != "" {
+					if opts.showFormat {
 						inlineBadge(c, core.ModelFormatLabel(m.Format), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 					}
 					for i, spec := range nonEmptyStrings(params, quant, archVal, ctxVal) {
@@ -217,44 +208,88 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 					}
 				})
 			})
-			if sizeVal != "" {
-				ui.Text(c, sizeVal).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
+			if opts.sizeVal != "" {
+				ui.Text(c, opts.sizeVal).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
 					TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
 			}
 		})
 
-		modelCardSummarySlot(c, summaryText, summaryWarn)
-
-		_, hasEvidence := s.modelEvidenceFor(m.Name)
-		collapseReveal(c, "installed-model-evidence-"+m.Name, hasEvidence, 0, func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				s.renderModelEvidenceInline(c, m)
-			})
-		})
-		standaloneSub := s.prepareModelStandaloneSubrow(m)
-		collapseReveal(c, "installed-model-standalone-subrow-"+m.Name, standaloneSub.visible(), 0, func() {
-			s.renderModelStandaloneSubrow(c, m, standaloneSub)
-		})
-
+		modelCardSummarySlot(c, opts.summaryText, opts.summaryWarn)
+		if opts.middleBody != nil {
+			opts.middleBody()
+		}
 		ui.Spacer(c)
 
 		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 			cardDivider(c)
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				if len(homepages) > 0 {
-					s.modelCardHomepageButtons(c, titleText, homepages)
+				if len(opts.homepages) > 0 {
+					s.modelCardHomepageButtons(c, opts.title, opts.homepages)
 				} else {
 					modelCardLocalSourcePill(c, m.Path)
 				}
 				ui.Box(c).Grow(1)
-				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
-					s.modelCardDirHoverButton(c, "local-"+m.Name, m.Name, m.Path, true)
-					s.modelDeleteActionButton(c, m, pending)
-					modelTaskAction(c, s, m)
-					s.renderModelStandalonePrimaryAction(c, m)
-				})
+				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), opts.footerActions)
 			})
 		})
+	})
+}
+
+func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending *pendingAssetDelete) {
+	t := tokens(c)
+	titleText := strings.TrimSpace(m.Name)
+	if titleText == "" {
+		titleText = modelLabel(m)
+	}
+	homepages, catalogMatch := s.installedModelHomepages(m, s.effectiveDownloadSource())
+	summaryText, summaryWarn := localModelSummaryText(c, m), false
+	if !m.Available {
+		reason := strings.TrimSpace(deviceLabel(m.Reason))
+		if reason == "" {
+			reason = strings.TrimSpace(m.Reason)
+		}
+		if reason != "" {
+			summaryText, summaryWarn = trf(c, "common.unavailable_reason", "reason", reason), true
+		}
+	} else if catalogMatch != nil && catalogMatch.Summary != "" {
+		summaryText = catalogMatch.Summary
+	}
+	sizeVal := ""
+	if m.SizeBytes != nil && *m.SizeBytes > 0 {
+		sizeVal = compactAssetBytes(*m.SizeBytes)
+	}
+	s.renderInstalledModelCard(c, installedModelCardOpts{
+		key:            "installed-model-card-" + m.Name,
+		title:          titleText,
+		iconHint:       titleText + " " + s.modelIconHint(m.Name),
+		selected:       (s.standalone.drawerOpen && s.standalone.modelName == m.Name) || (s.serviceParams.open && s.serviceParams.model == m.Name),
+		model:          m,
+		catalogMatch:   catalogMatch,
+		homepages:      homepages,
+		summaryText:    summaryText,
+		summaryWarn:    summaryWarn,
+		sizeVal:        sizeVal,
+		useCatalogMeta: true,
+		showFormat:     m.Format != "",
+		headerBadge:    func() { s.renderModelStandaloneBadge(c, m) },
+		middleBody: func() {
+			_, hasEvidence := s.modelEvidenceFor(m.Name)
+			collapseReveal(c, "installed-model-evidence-"+m.Name, hasEvidence, 0, func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					s.renderModelEvidenceInline(c, m)
+				})
+			})
+			standaloneSub := s.prepareModelStandaloneSubrow(m)
+			collapseReveal(c, "installed-model-standalone-subrow-"+m.Name, standaloneSub.visible(), 0, func() {
+				s.renderModelStandaloneSubrow(c, m, standaloneSub)
+			})
+		},
+		footerActions: func() {
+			s.modelCardDirHoverButton(c, "local-"+m.Name, m.Name, m.Path, true)
+			s.modelDeleteActionButton(c, m, pending)
+			modelTaskAction(c, s, m)
+			s.renderModelStandalonePrimaryAction(c, m)
+		},
 	})
 }
 
@@ -269,99 +304,50 @@ func nonEmptyStrings(items ...string) []string {
 }
 
 func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapshot, _ inferyard.AssetScan, m core.ModelAsset, pending *pendingAssetDelete) {
-	t := tokens(c)
 	name := m.Name
 	if name == "" {
 		name = remotePathBase(m.Path)
 	}
-	selected := s.serviceParams.open && s.serviceParams.model == name
 	homepages, catalogMatch := s.remoteInstalledModelHomepages(node, m, s.nodes.remoteModelSource)
-	params := ""
-	quant := ""
-	if catalogMatch != nil {
-		params = catalogMatch.Parameters
-		quant = catalogMatch.Quantization
-	}
-	if params == "" {
-		params = inferModelParamBadge(name)
-	}
-	if quant == "" {
-		quant = inferModelQuantBadge(name)
-	}
-	iconR := modelCardInnerRadius(t)
-
 	summaryText := localModelSummaryText(c, m)
 	if catalogMatch != nil && catalogMatch.Summary != "" {
 		summaryText = catalogMatch.Summary
 	}
-
 	sizeVal := ""
 	if m.SizeBytes != nil && *m.SizeBytes > 0 {
 		sizeVal = formatDownloadBytes(*m.SizeBytes)
 	}
-	archVal := formatModelBrandArch(m.Architecture)
-	ctxVal := ""
-	if m.ContextLength != nil && *m.ContextLength > 0 {
-		ctxVal = starterContextShort(*m.ContextLength)
-	}
-
-	modelCardShellLabeled(c, "remote-inst-model-"+m.Path, name, selected, func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
-			modelIconBox(c, name, 36, iconR)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-					titleEl := ui.Text(c, name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-					studioTooltipIfTruncated(c, titleEl, name, name, t.Type.Body, true)
-					if !m.Available {
-						inlineBadge(c, tr(c, "common.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
-					}
-				})
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(5).Children(func() {
-					inlineBadge(c, core.ModelFormatLabel(m.Format), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-					for i, spec := range nonEmptyStrings(params, quant, archVal, ctxVal) {
-						if i > 0 {
-							ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
-						}
-						ui.Text(c, spec).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-					}
-				})
-			})
-			if sizeVal != "" {
-				ui.Text(c, sizeVal).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
-					TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
+	s.renderInstalledModelCard(c, installedModelCardOpts{
+		key:          "remote-inst-model-" + m.Path,
+		title:        name,
+		iconHint:     name,
+		selected:     s.serviceParams.open && s.serviceParams.model == name,
+		model:        m,
+		catalogMatch: catalogMatch,
+		homepages:    homepages,
+		summaryText:  summaryText,
+		sizeVal:      sizeVal,
+		showFormat:   true,
+		headerBadge: func() {
+			if !m.Available {
+				inlineBadge(c, tr(c, "common.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
 			}
-		})
-
-		modelCardSummarySlot(c, summaryText, false)
-
-		ui.Spacer(c)
-
-		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-			cardDivider(c)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				if len(homepages) > 0 {
-					s.modelCardHomepageButtons(c, name, homepages)
-				} else {
-					modelCardLocalSourcePill(c, m.Path)
+		},
+		footerActions: func() {
+			s.modelCardDirHoverButton(c, "remote-"+node.Record.NodeID+"-"+m.Path, name, m.Path, false)
+			if m.Deletable {
+				if cardDangerIconButton(c, remixicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
+					Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + name).
+					Disabled(!node.Online || s.busy).Clicked() {
+					s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "model", name, m.Path, m.DeletePath, m.SizeBytes)
 				}
-				ui.Box(c).Grow(1)
-				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
-					s.modelCardDirHoverButton(c, "remote-"+node.Record.NodeID+"-"+m.Path, name, m.Path, false)
-					if m.Deletable {
-						if cardDangerIconButton(c, remixicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
-							Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + name).
-							Disabled(!node.Online || s.busy).Clicked() {
-							s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "model", name, m.Path, m.DeletePath, m.SizeBytes)
-						}
-					}
-					if cardPrimaryIconButton(c, remixicon.Play, tr(c, "nodes.lib.serve_on_node")).
-						Label(tr(c, "nodes.lib.serve_on_node") + " · " + name).
-						Disabled(!node.Online || s.busy || !m.Available).Clicked() {
-						s.openServiceParamsDrawerForModel(m)
-						s.navigateTo("services", "")
-					}
-				})
-			})
-		})
+			}
+			if cardPrimaryIconButton(c, remixicon.Play, tr(c, "nodes.lib.serve_on_node")).
+				Label(tr(c, "nodes.lib.serve_on_node") + " · " + name).
+				Disabled(!node.Online || s.busy || !m.Available).Clicked() {
+				s.openServiceParamsDrawerForModel(m)
+				s.navigateTo("services", "")
+			}
+		},
 	})
 }

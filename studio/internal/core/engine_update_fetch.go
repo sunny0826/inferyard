@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"inferyard/studio/internal/l10n"
-	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -84,33 +82,18 @@ func (m *engineUpdateManager) saveCacheLocked() {
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o700)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, path)
+	_ = writeFileAtomicPath(path, data, 0o700, 0o600)
 }
 
 func (m *engineUpdateManager) httpClient() (*http.Client, *ApiError) {
 	if m.opts.HTTPClient != nil {
 		return m.opts.HTTPClient, nil
 	}
-	tr := &http.Transport{Proxy: systemFallbackProxyFunc}
-	if proxyRaw := strings.TrimSpace(m.service.downloadProxy()); proxyRaw != "" {
-		if !ValidateDownloadProxy(proxyRaw) {
-			return nil, &ApiError{Code: "invalid_proxy", Message: l10n.TR("core.update.err.invalid_proxy")}
-		}
-		proxyURL, err := url.Parse(proxyRaw)
-		if err != nil {
-			return nil, &ApiError{Code: "invalid_proxy", Message: l10n.TR("core.update.err.invalid_proxy")}
-		}
-		tr.Proxy = http.ProxyURL(proxyURL)
+	client, err := newProxyHTTPClient(m.service.downloadProxy(), defaultEngineUpdateHTTPTimeout)
+	if err != nil {
+		return nil, &ApiError{Code: "invalid_proxy", Message: l10n.TR("core.update.err.invalid_proxy")}
 	}
-	return &http.Client{
-		Transport: tr,
-		Timeout:   defaultEngineUpdateHTTPTimeout,
-	}, nil
+	return client, nil
 }
 
 func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *http.Client, target engineCheckUpstreamTarget) (remoteEngineRelease, error) {
@@ -207,55 +190,20 @@ func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *ht
 }
 
 func (m *engineUpdateManager) getGitHubReleasePayload(ctx context.Context, client *http.Client, rawURL string) (githubReleasePayload, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return githubReleasePayload{}, 0, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "InferYard-Studio/"+Version)
-	resp, err := client.Do(req)
-	if err != nil {
-		return githubReleasePayload{}, 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return githubReleasePayload{}, resp.StatusCode, fmt.Errorf("github status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineUpdateResponseBytes))
-	if err != nil {
-		return githubReleasePayload{}, resp.StatusCode, err
-	}
 	var payload githubReleasePayload
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return githubReleasePayload{}, resp.StatusCode, err
+	status, err := httpGetJSON(ctx, client, rawURL, "application/vnd.github+json", "InferYard-Studio/"+Version, maxEngineUpdateResponseBytes, &payload)
+	if err != nil {
+		return githubReleasePayload{}, status, err
 	}
 	if payload.Draft {
-		return githubReleasePayload{}, resp.StatusCode, fmt.Errorf("draft release")
+		return githubReleasePayload{}, status, fmt.Errorf("draft release")
 	}
-	return payload, resp.StatusCode, nil
+	return payload, status, nil
 }
 
 func (m *engineUpdateManager) getFirstNonDraftGitHubRelease(ctx context.Context, client *http.Client, rawURL string, requireArchiveAsset bool) (githubReleasePayload, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return githubReleasePayload{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "InferYard-Studio/"+Version)
-	resp, err := client.Do(req)
-	if err != nil {
-		return githubReleasePayload{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return githubReleasePayload{}, fmt.Errorf("github list status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineUpdateResponseBytes))
-	if err != nil {
-		return githubReleasePayload{}, err
-	}
 	var releases []githubReleasePayload
-	if err := json.Unmarshal(body, &releases); err != nil {
+	if _, err := httpGetJSON(ctx, client, rawURL, "application/vnd.github+json", "InferYard-Studio/"+Version, maxEngineUpdateResponseBytes, &releases); err != nil {
 		return githubReleasePayload{}, err
 	}
 	for _, rel := range releases {
@@ -265,8 +213,7 @@ func (m *engineUpdateManager) getFirstNonDraftGitHubRelease(ctx context.Context,
 		if requireArchiveAsset {
 			hasArchive := false
 			for _, a := range rel.Assets {
-				lower := strings.ToLower(strings.TrimSpace(a.Name))
-				if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".zip") {
+				if isEngineArchive(strings.ToLower(strings.TrimSpace(a.Name))) {
 					hasArchive = true
 					break
 				}
@@ -281,32 +228,13 @@ func (m *engineUpdateManager) getFirstNonDraftGitHubRelease(ctx context.Context,
 }
 
 func (m *engineUpdateManager) fetchPyPIRelease(ctx context.Context, client *http.Client, key, family, pkg string) (remoteEngineRelease, error) {
-	base := strings.TrimRight(m.opts.PyPIAPIBase, "/")
-	rawURL := base + "/pypi/" + pkg + "/json"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return remoteEngineRelease{}, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "InferYard-Studio/"+Version)
-	resp, err := client.Do(req)
-	if err != nil {
-		return remoteEngineRelease{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return remoteEngineRelease{}, fmt.Errorf("pypi status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineUpdateResponseBytes))
-	if err != nil {
-		return remoteEngineRelease{}, err
-	}
+	rawURL := strings.TrimRight(m.opts.PyPIAPIBase, "/") + "/pypi/" + pkg + "/json"
 	var doc struct {
 		Info struct {
 			Version string `json:"version"`
 		} `json:"info"`
 	}
-	if err := json.Unmarshal(body, &doc); err != nil {
+	if _, err := httpGetJSON(ctx, client, rawURL, "application/json", "InferYard-Studio/"+Version, maxEngineUpdateResponseBytes, &doc); err != nil {
 		return remoteEngineRelease{}, err
 	}
 	ver := strings.TrimSpace(doc.Info.Version)
@@ -314,11 +242,8 @@ func (m *engineUpdateManager) fetchPyPIRelease(ctx context.Context, client *http
 		return remoteEngineRelease{}, fmt.Errorf("empty pypi version for %s", pkg)
 	}
 	return remoteEngineRelease{
-		Key:          key,
-		Family:       family,
-		Distribution: "PyPI",
-		Version:      ver,
-		ReleaseURL:   fmt.Sprintf("https://pypi.org/project/%s/%s/", pkg, ver),
+		Key: key, Family: family, Distribution: "PyPI", Version: ver,
+		ReleaseURL: fmt.Sprintf("https://pypi.org/project/%s/%s/", pkg, ver),
 	}, nil
 }
 

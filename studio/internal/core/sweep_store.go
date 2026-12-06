@@ -386,15 +386,8 @@ func (s *Service) captureSweepHardware(ctx context.Context, engineNames []string
 	if ctx.Err() != nil {
 		return SweepHardware{}, sweepContextError(ctx)
 	}
-	versions := map[string]string{}
-	for _, name := range engineNames {
-		engine, ok := findRegistryEntry(s.registry().engines, name)
-		if !ok {
-			return SweepHardware{}, Err("not_found")
-		}
-		versions[name] = engine.engine.Version
-	}
-	if len(versions) == 0 {
+	versions, ok := sweepLocalEngineVersions(s.registry(), engineNames)
+	if !ok {
 		return SweepHardware{}, Err("not_found")
 	}
 	if _, apiErr := s.awaitDeviceRefresh(ctx); apiErr != nil {
@@ -420,13 +413,7 @@ func (s *Service) captureSweepHardware(ctx context.Context, engineNames []string
 	if at, err := time.Parse(time.RFC3339Nano, *device.CapturedAt); err != nil || at.Before(after) {
 		return SweepHardware{}, Err("device_check_unavailable")
 	}
-	out := SweepHardware{Hardware: hw, CapturedAt: *device.CapturedAt, OS: runtime.GOOS, Arch: runtime.GOARCH}
-	if len(engineNames) == 1 {
-		out.EngineVersion = versions[engineNames[0]]
-	} else {
-		out.EngineVersions = versions
-	}
-	return out, nil
+	return buildSweepHardware(hw, *device.CapturedAt, runtime.GOOS, runtime.GOARCH, engineNames, versions), nil
 }
 
 func (s *Service) awaitDeviceRefresh(ctx context.Context) (DeviceResponse, *ApiError) {

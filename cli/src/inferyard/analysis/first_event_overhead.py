@@ -1,19 +1,32 @@
-"""Predeclared ABBA qualification for client first-content/first-answer latency."""
+"""Predeclared ABBA qualification for first-event latency and shared ABBA pair helpers."""
 
-import math
 from statistics import median
-from inferyard.errors import EvidenceError
 
+from inferyard.contracts.json_digest import is_finite
+from inferyard.errors import EvidenceError
 
 FIELDS = {"L01": "t_first_content_ns", "L02": "t_first_answer_ns"}
 
 
+def abba_pairs(arms, diff_fn, changes_key, median_key):
+    """Compute adjacent ABBA pair differences and worst absolute pair median."""
+    pairs = []
+    for off, on in ((0, 1), (3, 2)):
+        changes = [diff_fn(a, b) for a, b in zip(arms[off], arms[on], strict=True)]
+        pairs.append(
+            {
+                "off_run": off + 1,
+                "on_run": on + 1,
+                changes_key: changes,
+                median_key: median(changes),
+            }
+        )
+    worst = max((abs(p[median_key]) for p in pairs), default=None)
+    return pairs, worst
+
+
 def contract(tolerance):
-    if (
-        type(tolerance) not in (int, float)
-        or not math.isfinite(tolerance)
-        or not 0 <= tolerance < 1
-    ):
+    if not is_finite(tolerance) or not 0 <= tolerance < 1:
         raise EvidenceError("invalid_first_event_overhead_tolerance")
     return {
         "definition": "first_event_abba.v1",
@@ -26,12 +39,16 @@ def contract(tolerance):
 
 def projection(row):
     start, end = row.get("t_send_ns"), row.get("t_terminal_ns")
-    result = {}
-    for code, field in FIELDS.items():
-        event = row.get(field)
-        valid = all(type(v) is int for v in (start, end, event)) and 0 <= start < event <= end
-        result[code] = event - start if valid else None
-    return result
+    valid_span = type(start) is int and type(end) is int and 0 <= start <= end
+    return {
+        code: (
+            event - start
+            if valid_span and type(event) is int and start < event <= end
+            else None
+        )
+        for code, field in FIELDS.items()
+        for event in (row.get(field),)
+    }
 
 
 def assess(protocol, trials):
@@ -44,19 +61,16 @@ def assess(protocol, trials):
             len(v) == len(protocol["case_ids"]) and all(type(x) is int and x > 0 for x in v)
             for v in values
         )
-        pairs = []
-        if valid:
-            for off, on in ((0, 1), (3, 2)):
-                changes = [(b - a) / a for a, b in zip(values[off], values[on], strict=True)]
-                pairs.append(
-                    {
-                        "off_run": off + 1,
-                        "on_run": on + 1,
-                        "case_relative_latency_changes": changes,
-                        "median_relative_latency_change": median(changes),
-                    }
-                )
-        worst = max((abs(p["median_relative_latency_change"]) for p in pairs), default=None)
+        pairs, worst = (
+            abba_pairs(
+                values,
+                lambda a, b: (b - a) / a,
+                "case_relative_latency_changes",
+                "median_relative_latency_change",
+            )
+            if valid
+            else ([], None)
+        )
         passed = valid and worst <= frozen["tolerance_ratio"]
         results[code] = {
             "definition": frozen["definition"],

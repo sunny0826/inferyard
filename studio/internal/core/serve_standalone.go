@@ -159,11 +159,6 @@ func safeServeDir(workspace, slug string) (string, *ApiError) {
 	return resolved, nil
 }
 
-func isRegularNonSymlinkFile(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular()
-}
-
 func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartRequest) (EngineState, *ApiError) {
 	state, _, apiErr := s.startStandalone(ctx, req, "")
 	return state, apiErr
@@ -182,8 +177,8 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		Port:          req.Port,
 		LANAccess:     req.LANAccess,
 		ContextSize:   req.ContextSize,
-		GPULayers:     cloneIntPtr(req.GPULayers),
-		Threads:       cloneIntPtr(req.Threads),
+		GPULayers:     cloneValPtr(req.GPULayers),
+		Threads:       cloneValPtr(req.Threads),
 		ExtraArgs:     append([]string(nil), startup.ExtraArgs...),
 		LastStartedAt: now(),
 	})
@@ -306,7 +301,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 		}
 		s.preparingServices[serviceID] = preparingService{
 			estimatedMemoryGB: budget.EstimatedGB,
-			gpuLayers:         cloneIntPtr(req.GPULayers),
+			gpuLayers:         cloneValPtr(req.GPULayers),
 		}
 		occupied = s.occupiedPortsLocked()
 		return EngineState{}, nil, false
@@ -416,7 +411,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 			}
 			return EngineState{}, Startup{}, apiErrorWithDetail("cli_error", detail)
 		}
-		if !isRegularNonSymlinkFile(planPath) {
+		if !isRegularNonSymlink(planPath) {
 			return EngineState{}, Startup{}, Err("cli_error")
 		}
 		raw, readErr := os.ReadFile(planPath)

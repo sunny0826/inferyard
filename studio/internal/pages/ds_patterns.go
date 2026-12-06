@@ -21,6 +21,38 @@ func resolveErrorBannerCopy(e *core.ApiError) (string, []string) {
 	return headline, extraLines
 }
 
+func apiErrorSummary(e *core.ApiError) string {
+	headline, extraLines := resolveErrorBannerCopy(e)
+	parts := make([]string, 0, 1+len(extraLines))
+	if headline != "" {
+		parts = append(parts, headline)
+	}
+	return strings.Join(append(parts, extraLines...), " · ")
+}
+
+func compactNotice(c *ui.Context, kind stateKind, message string) {
+	noticeBanner(c, noticeBannerOptions{Kind: kind, Size: bannerCompact, Message: message})
+}
+
+func compactNoticeReveal(c *ui.Context, key string, show bool, gap float32, kind stateKind, message string) {
+	collapseReveal(c, key, show, gap, func() { compactNotice(c, kind, message) })
+}
+
+func compactListRowCard(c *ui.Context, key string, build func(iconR float32) listRowOptions, extra func(rowR float32)) {
+	t := tokens(c)
+	cardEl, rowR := compactCard(c, ui.Column(c.Key(key)).FillWidth(), t.Density.Tight)
+	iconR := concentricRadius(rowR, t.Density.Row)
+	cardEl.Children(func() {
+		opts := build(iconR)
+		opts.Radius = rowR
+		opts.BoldTitle = true
+		listRow(c, opts)
+		if extra != nil {
+			extra(rowR)
+		}
+	})
+}
+
 func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
 	errorRecoveryBannerWithHeadline(c, "", "", e, actions)
 }
@@ -149,23 +181,36 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 	})
 }
 
-type emptyGuideOptions struct {
-	Icon        func() *ui.SVG
-	Title       string
-	Description string
-	Surface     emptyStateSurface
-	Action      func()
-}
-
-func emptyGuideCard(c *ui.Context, opts emptyGuideOptions) {
-	emptyState(c, emptyStateOptions{
-		Icon:        opts.Icon,
-		Title:       opts.Title,
-		Description: opts.Description,
-		Surface:     opts.Surface,
-		Action:      opts.Action,
+func (s *viewState) copyToClipboard(c *ui.Context, text, previewMsg, copiedMsg, failedMsg string, onCopied func()) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if s.preview != nil {
+		if onCopied != nil {
+			onCopied()
+		}
+		s.enqueueStatusToast(previewMsg)
+		return
+	}
+	c.WriteClipboardThen(text, func(err error) {
+		if err != nil {
+			s.enqueueErrorToast(failedMsg)
+			return
+		}
+		if onCopied != nil {
+			onCopied()
+		}
+		s.enqueueStatusToast(copiedMsg)
 	})
 }
+
+func (s *viewState) copyToClipboardKeys(c *ui.Context, text, previewKey, copiedKey, failedKey string) {
+	s.copyToClipboard(c, text, tr(c, previewKey), l10n.TR(copiedKey), l10n.TR(failedKey), nil)
+}
+
+type emptyGuideOptions = emptyStateOptions
+
+func emptyGuideCard(c *ui.Context, opts emptyGuideOptions) { emptyState(c, opts) }
 
 type kpiItem struct {
 	Label  string
@@ -197,13 +242,7 @@ func filterableTable(c *ui.Context, opts filterableTableOptions) {
 		if opts.Query != nil || opts.Filters != nil || opts.Actions != nil {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				if opts.Query != nil {
-					box := studioTextBox(c, opts.Query).Width(240).MaxWidthPercent(100)
-					if opts.SearchPlaceholder != "" {
-						box.Placeholder(opts.SearchPlaceholder).Label(opts.SearchPlaceholder)
-					}
-					if box.Focused() && *opts.Query != "" && box.Shortcut(0, ui.KeyEscape) {
-						*opts.Query = ""
-					}
+					searchQueryBox(c, opts.Query, opts.SearchPlaceholder, 240)
 				}
 				if opts.Filters != nil {
 					opts.Filters()
@@ -232,17 +271,7 @@ func filterableTable(c *ui.Context, opts filterableTableOptions) {
 					Action:      opts.EmptyAction,
 				})
 			case opts.FilteredCount == 0:
-				emptyGuideCard(c, emptyGuideOptions{
-					Icon:        remixicon.FileSearch,
-					Title:       tr(c, "common.table.no_match_title"),
-					Description: tr(c, "common.table.no_match_desc"),
-					Surface:     emptySunken,
-					Action: func() {
-						if opts.OnClearFilters != nil {
-							ghostButton(c, tr(c, "common.table.clear_filters")).OnClick(opts.OnClearFilters)
-						}
-					},
-				})
+				tableNoMatchEmptyState(c, opts.OnClearFilters)
 			default:
 				if opts.Table != nil {
 					opts.Table()

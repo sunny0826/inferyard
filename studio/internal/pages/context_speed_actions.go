@@ -1,12 +1,72 @@
 package pages
 
 import (
+	"context"
 	"strings"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
+
+type speedBackend interface {
+	StartContextSpeed(core.StartContextSpeedRequest) (core.RunTask, *core.ApiError)
+	CancelRun(string) (core.RunTask, *core.ApiError)
+	ReadContextSpeed(context.Context, string) (inferyard.ContextSpeedResult, *core.ApiError)
+}
+
+func startSpeedFlow(backend speedBackend, request core.StartContextSpeedRequest) (*speedTask, *core.ApiError) {
+	task, e := backend.StartContextSpeed(request)
+	if e != nil {
+		return nil, e
+	}
+	return speedFromTask(task), nil
+}
+
+func cancelSpeedFlow(backend speedBackend, id string) *core.ApiError {
+	_, e := backend.CancelRun(id)
+	return e
+}
+
+func preserveSpeedResult(prev, next *speedTask) {
+	if prev != nil && prev.result != nil && next.result == nil {
+		next.result, next.samples, next.summary = prev.result, prev.samples, prev.summary
+	}
+}
+
+func (s *viewState) loadSpeedTaskAsync(selected *speedTask, syncRead bool, fetch func() (inferyard.ContextSpeedResult, *core.ApiError)) {
+	w := s.ensureSpeedWorkspace()
+	cp := *selected
+	cp.samples, cp.summary, cp.result = nil, nil, nil
+	apply := func(res inferyard.ContextSpeedResult, e *core.ApiError) {
+		w.reading = false
+		if e != nil {
+			errCopy := *e
+			w.readErr = &errCopy
+			w.readError = formatSpeedErrorText(e)
+			return
+		}
+		w.readErr = nil
+		applySpeedResult(&cp, res)
+		w.opened = &cp
+	}
+	if syncRead || (s.win == nil && s.updateWindow == nil) {
+		w.opened, w.readError, w.readErr, w.reading = &cp, "", nil, false
+		apply(fetch())
+		return
+	}
+	w.readSeq++
+	seq := w.readSeq
+	w.opened, w.readError, w.readErr, w.reading = &cp, "", nil, true
+	go func() {
+		res, e := fetch()
+		s.updateView(func() {
+			if w.opened != nil && w.opened.id == cp.id && w.readSeq == seq {
+				apply(res, e)
+			}
+		})
+	}()
+}
 
 func (s *viewState) startSpeed() {
 	w := s.speed
@@ -72,13 +132,12 @@ func speedFromTask(t core.RunTask) *speedTask {
 	if stage, ok := stages[v.Stage]; ok {
 		r.stage = stage
 	}
-	if t.State == "cancelling" {
+	switch t.State {
+	case "cancelling":
 		r.stage = speedCancelling
-	}
-	if t.State == "failed" {
+	case "failed":
 		r.stage = speedFailed
-	}
-	if t.State == "cancelled" {
+	case "cancelled":
 		r.stage = speedCancelled
 	}
 	if v.Plan != nil {
@@ -95,10 +154,7 @@ func speedFromTask(t core.RunTask) *speedTask {
 }
 
 func (s *viewState) syncSpeedTasks(tasks []core.RunTask) {
-	if s.speed == nil {
-		s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
-	}
-	w := s.speed
+	w := s.ensureSpeedWorkspace()
 	var remoteHistory []*speedTask
 	for _, existing := range w.history {
 		if existing != nil && existing.nodeID != "" {
@@ -125,13 +181,8 @@ func (s *viewState) syncLiveSpeedCurrent(tasks []core.RunTask) {
 	}
 	for _, task := range tasks {
 		if task.ContextSpeed != nil && task.TaskId == s.speed.current.id {
-			prevResult := s.speed.current.result
-			prevSamples := s.speed.current.samples
-			prevSummary := s.speed.current.summary
 			next := speedFromTask(task)
-			if prevResult != nil && next.result == nil {
-				next.result, next.samples, next.summary = prevResult, prevSamples, prevSummary
-			}
+			preserveSpeedResult(s.speed.current, next)
 			s.speed.current = next
 			return
 		}
@@ -143,40 +194,35 @@ func applySpeedResult(task *speedTask, result inferyard.ContextSpeedResult) {
 	task.model = result.Metadata.Model.DisplayName
 	task.engine = result.Metadata.Engine.Release
 	task.context = result.Metadata.SelectedContextTokens
-	task.samples = nil
-	task.summary = nil
+	task.samples, task.summary = nil, nil
 	task.completed = result.Execution.Counts.Completed
 	if task.stage != speedCancelled && result.Execution.Counts.NotExecuted+result.Execution.Counts.Cancelled+result.Execution.Counts.Invalid > 0 {
 		task.stage = speedPartial
 	}
 	loc := l10n.CurrentLocale()
 	task.reason = speedReasonsLabel(loc, result.Measurement.Reasons)
+	intPtr := func(v *int64) *int {
+		if v == nil {
+			return nil
+		}
+		n := int(*v)
+		return &n
+	}
 	for _, sample := range result.Samples {
 		c := sample.Columns
-		projected := speedSample{seconds: c.Time.Value, prefill: c.Prefill.Value, decode: c.Decode.Value, reason: speedReasonsLabel(loc, sample.Measurement.Reasons)}
-		if c.Context.Value != nil {
-			n := int(*c.Context.Value)
-			projected.context = &n
-		}
-		if c.PromptLength.Value != nil {
-			n := int(*c.PromptLength.Value)
-			projected.prompt = &n
-		}
-		projected.missing = speedMissingLabels(loc, c)
-		task.samples = append(task.samples, projected)
+		task.samples = append(task.samples, speedSample{
+			context: intPtr(c.Context.Value), prompt: intPtr(c.PromptLength.Value),
+			seconds: c.Time.Value, prefill: c.Prefill.Value, decode: c.Decode.Value,
+			reason:  speedReasonsLabel(loc, sample.Measurement.Reasons),
+			missing: speedMissingLabels(loc, c),
+		})
 	}
 	if result.Summary != nil {
 		c := result.Summary.Columns
-		v := speedSample{seconds: &c.Time.Median, prefill: &c.Prefill.Median, decode: &c.Decode.Median}
-		if c.Context.Value != nil {
-			n := int(*c.Context.Value)
-			v.context = &n
+		task.summary = &speedSample{
+			context: intPtr(c.Context.Value), prompt: intPtr(c.PromptLength.Value),
+			seconds: &c.Time.Median, prefill: &c.Prefill.Median, decode: &c.Decode.Median,
 		}
-		if c.PromptLength.Value != nil {
-			n := int(*c.PromptLength.Value)
-			v.prompt = &n
-		}
-		task.summary = &v
 	}
 }
 
@@ -189,9 +235,9 @@ func humanSpeedReason(loc, code string) string {
 }
 
 func speedReasonsLabel(loc string, codes []string) string {
-	var reasons []string
-	for _, code := range codes {
-		reasons = append(reasons, humanSpeedReason(loc, code))
+	reasons := make([]string, len(codes))
+	for i, code := range codes {
+		reasons[i] = humanSpeedReason(loc, code)
 	}
 	return strings.Join(reasons, l10n.T(loc, "common.list_separator"))
 }

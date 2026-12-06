@@ -6,8 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
-	"inferyard/studio/internal/l10n"
 )
 
 type caseDetailItem struct {
@@ -33,36 +33,19 @@ type caseDetailItem struct {
 }
 
 func (s *viewState) copyCaseText(c *ui.Context, content string) {
-	if s.preview != nil {
-		s.enqueueStatusToast(tr(c, "detail.case_drawer.copied"))
-		return
-	}
-	c.WriteClipboardThen(content, func(err error) {
-		if err != nil {
-			s.enqueueErrorToast(l10n.TR("detail.case_drawer.copy_failed"))
-			return
-		}
-		s.enqueueStatusToast(l10n.TR("detail.case_drawer.copied"))
-	})
+	s.copyToClipboardKeys(c, content, "detail.case_drawer.copied", "detail.case_drawer.copied", "detail.case_drawer.copy_failed")
 }
 
 func caseModalIconButton(c *ui.Context, variant components.ButtonVariant, icon func() *ui.SVG, iconSize float32, label string, disabled bool) ui.Element {
 	return withDisabledTooltip(c, label, func() ui.Element {
 		t := tokens(c)
-		b := components.Button(c, "", variant).
-			Size(28, 28).Padding(0).Radius(t.Radius.Control).
-			Label(label).Disabled(disabled)
+		b := components.Button(c, "", variant).Size(28, 28).Padding(0).Radius(t.Radius.Control).Label(label).Disabled(disabled)
 		iconColor := t.Color.FgSecondary
 		if variant == components.ButtonOutline {
-			bg := t.Color.Surface
+			bg := hoverPressColor(b, t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed, disabled)
 			iconColor = t.Color.FgPrimary
 			if disabled {
-				bg = t.Color.Sunken
-				iconColor = t.Color.FgTertiary
-			} else if b.Pressed() {
-				bg = t.Color.SurfacePressed
-			} else if b.Hovered() {
-				bg = t.Color.SurfaceHover
+				bg, iconColor = t.Color.Sunken, t.Color.FgTertiary
 			}
 			b.Background(bg).Border(1, t.Color.BorderDefault)
 		} else if disabled {
@@ -70,9 +53,7 @@ func caseModalIconButton(c *ui.Context, variant components.ButtonVariant, icon f
 		} else if b.Pressed() || b.Hovered() {
 			iconColor = t.Color.FgPrimary
 		}
-		b.Children(func() {
-			components.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor).Role(ui.RoleNone)
-		})
+		b.Children(func() { components.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor).Role(ui.RoleNone) })
 		return b
 	})
 }
@@ -142,7 +123,7 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 			panel.Clicked()
 			panel.Children(func() {
 				s.caseModalHeader(c, headerTitle, item, func() { *open = false })
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				cardDivider(c)
 
 				s.caseModalBody(c, item, hasPrompt, hasResponse, showExpected, split, bodyMaxH)
 			})
@@ -243,30 +224,33 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 	}
 	expectedColor := semanticAccentColor(c, stateScale(c, stateSuccess))
 
+	renderBody := func(icon func() *ui.SVG, color ui.Color, titleKey, copyKey, body, scrollKey string, padL, padR, padB float32) {
+		s.casePaneHeader(c, icon, color, tr(c, titleKey), tr(c, copyKey), body, padL, padR)
+		content := func() {
+			ui.Column(c).FillWidth().Padding(0, padR, padB, padL).Children(func() {
+				ui.Text(c, body).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
+			})
+		}
+		if scrollKey != "" {
+			ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(content)
+		} else {
+			content()
+		}
+	}
+	responseColor := semanticAccentColor(c, stateScale(c, accentKind))
+
 	if split {
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(0).Children(func() {
 			ui.Column(c).Grow(42).MinWidth(0).FillHeight().Background(t.Color.Sunken).Children(func() {
-				s.casePaneHeader(c, remixicon.FileText, t.Color.FgTertiary,
-					tr(c, "detail.case_drawer.prompt_title"), tr(c, "detail.case_drawer.copy_prompt"),
-					item.Prompt, t.Density.Page, t.Density.Section)
-				ui.Scroll(c.Key("case-prompt-scroll-" + item.Key)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-					ui.Column(c).FillWidth().Padding(0, t.Density.Section, t.Density.Section, t.Density.Page).Children(func() {
-						ui.Text(c, item.Prompt).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
-					})
-				})
+				renderBody(remixicon.FileText, t.Color.FgTertiary, "detail.case_drawer.prompt_title", "detail.case_drawer.copy_prompt",
+					item.Prompt, "case-prompt-scroll-"+item.Key, t.Density.Page, t.Density.Section, t.Density.Section)
 			})
 			ui.Box(c).Width(1).FillHeight().Shrink(0).Background(t.Color.BorderSubtle)
 			ui.Column(c).Grow(58).MinWidth(0).FillHeight().Background(t.Color.Surface).Children(func() {
 				if hasResponse {
 					ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-						s.casePaneHeader(c, responseIcon, semanticAccentColor(c, stateScale(c, accentKind)),
-							tr(c, "detail.case_drawer.response_title"), tr(c, "detail.case_drawer.copy_response"),
-							item.Response, t.Density.Section, t.Density.Page)
-						ui.Scroll(c.Key("case-response-scroll-" + item.Key)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-							ui.Column(c).FillWidth().Padding(0, t.Density.Page, t.Density.Section, t.Density.Section).Children(func() {
-								ui.Text(c, item.Response).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
-							})
-						})
+						renderBody(responseIcon, responseColor, "detail.case_drawer.response_title", "detail.case_drawer.copy_response",
+							item.Response, "case-response-scroll-"+item.Key, t.Density.Section, t.Density.Page, t.Density.Section)
 					})
 				}
 				if hasResponse && showExpected {
@@ -280,14 +264,8 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 						expectedBox.Grow(1)
 					}
 					expectedBox.Children(func() {
-						s.casePaneHeader(c, remixicon.CircleCheck, expectedColor,
-							tr(c, "detail.case_drawer.expected_title"), tr(c, "detail.case_drawer.copy_expected"),
-							item.ExpectedAnswer, t.Density.Section, t.Density.Page)
-						ui.Scroll(c.Key("case-expected-scroll-" + item.Key)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-							ui.Column(c).FillWidth().Padding(0, t.Density.Page, t.Density.Section, t.Density.Section).Children(func() {
-								ui.Text(c, item.ExpectedAnswer).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
-							})
-						})
+						renderBody(remixicon.CircleCheck, expectedColor, "detail.case_drawer.expected_title", "detail.case_drawer.copy_expected",
+							item.ExpectedAnswer, "case-expected-scroll-"+item.Key, t.Density.Section, t.Density.Page, t.Density.Section)
 					})
 				}
 			})
@@ -299,12 +277,8 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 		ui.Column(c).FillWidth().Gap(0).Children(func() {
 			if hasPrompt {
 				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Sunken).Children(func() {
-					s.casePaneHeader(c, remixicon.FileText, t.Color.FgTertiary,
-						tr(c, "detail.case_drawer.prompt_title"), tr(c, "detail.case_drawer.copy_prompt"),
-						item.Prompt, t.Density.Page, t.Density.Page)
-					ui.Column(c).FillWidth().Padding(0, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
-						ui.Text(c, item.Prompt).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
-					})
+					renderBody(remixicon.FileText, t.Color.FgTertiary, "detail.case_drawer.prompt_title", "detail.case_drawer.copy_prompt",
+						item.Prompt, "", t.Density.Page, t.Density.Page, t.Density.Page)
 				})
 			} else {
 				ui.Column(c).FillWidth().Padding(t.Density.Section, t.Density.Page).Children(func() {
@@ -313,28 +287,20 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 			}
 			if hasResponse {
 				if hasPrompt {
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+					cardDivider(c)
 				}
 				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Surface).Children(func() {
-					s.casePaneHeader(c, responseIcon, semanticAccentColor(c, stateScale(c, accentKind)),
-						tr(c, "detail.case_drawer.response_title"), tr(c, "detail.case_drawer.copy_response"),
-						item.Response, t.Density.Page, t.Density.Page)
-					ui.Column(c).FillWidth().Padding(0, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
-						ui.Text(c, item.Response).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
-					})
+					renderBody(responseIcon, responseColor, "detail.case_drawer.response_title", "detail.case_drawer.copy_response",
+						item.Response, "", t.Density.Page, t.Density.Page, t.Density.Page)
 				})
 			}
 			if showExpected {
 				if hasPrompt || hasResponse {
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+					cardDivider(c)
 				}
 				ui.Column(c).FillWidth().MinHeight(104).Background(t.Color.Sunken).Children(func() {
-					s.casePaneHeader(c, remixicon.CircleCheck, expectedColor,
-						tr(c, "detail.case_drawer.expected_title"), tr(c, "detail.case_drawer.copy_expected"),
-						item.ExpectedAnswer, t.Density.Page, t.Density.Page)
-					ui.Column(c).FillWidth().Padding(0, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
-						ui.Text(c, item.ExpectedAnswer).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
-					})
+					renderBody(remixicon.CircleCheck, expectedColor, "detail.case_drawer.expected_title", "detail.case_drawer.copy_expected",
+						item.ExpectedAnswer, "", t.Density.Page, t.Density.Page, t.Density.Page)
 				})
 			}
 		})
@@ -352,4 +318,106 @@ func (s *viewState) casePaneHeader(c *ui.Context, icon func() *ui.SVG, iconColor
 			s.copyCaseText(c, body)
 		}
 	})
+}
+
+func isFailedQuality(quality *string) bool {
+	q := emptyText(quality)
+	return q == "fail" || q == "failed"
+}
+
+func bindCaseItemNavigation(item *caseDetailItem, idx, total int, selectIdx func(int)) {
+	item.Index, item.Total = idx, total
+	if idx > 0 {
+		prev := idx - 1
+		item.OnPrev = func() { selectIdx(prev) }
+	}
+	if idx+1 < total {
+		next := idx + 1
+		item.OnNext = func() { selectIdx(next) }
+	}
+}
+
+func detailCaseItem(c *ui.Context, item core.CaseProgress) caseDetailItem {
+	qKind, hasQBadge := reportQualityBadgeKind(item.QualityState)
+	cat := ""
+	if item.Category != nil && *item.Category != "" {
+		cat = categoryLabelFor(c, *item.Category)
+	}
+	dur := ""
+	if item.DurationMs != nil {
+		dur = formatDurationMs(item.DurationMs)
+	}
+	return caseDetailItem{
+		Key: "detail-" + item.CaseId, CaseID: item.CaseId, Category: cat,
+		StateLabel: stateLabel(item.State), StateKind: caseStateKind(item.State),
+		QualityText: caseQuality(item), QualityKind: qKind, HasQualityBadge: hasQBadge,
+		DurationText: dur, ErrorCategory: emptyText(item.ErrorCategory),
+		Prompt: emptyText(item.Prompt), Response: emptyText(item.Response),
+		ExpectedAnswer: emptyText(item.ReferenceAnswer), ShowExpected: isFailedQuality(item.QualityState),
+	}
+}
+
+func reportCaseItem(c *ui.Context, runID string, idx int, req core.ReportRequest) caseDetailItem {
+	qKind, hasQBadge := reportQualityBadgeKind(req.Quality)
+	dur := ""
+	if req.LatencyMS != nil {
+		dur = reportScaled(req.LatencyMS, 1000, "s")
+	}
+	return caseDetailItem{
+		Key: fmt.Sprintf("report-%s-%d-%s", runID, idx, req.CaseID), CaseID: reportText(req.CaseID),
+		Category: reportText(categoryLabelFor(c, req.CategoryLabel)),
+		StateLabel: reportText(stateLabel(req.State)), StateKind: caseStateKind(req.State),
+		QualityText: reportQualityFor(c, req.Quality), QualityKind: qKind, HasQualityBadge: hasQBadge,
+		DurationText: dur, Prompt: emptyText(req.Prompt), Response: emptyText(req.Response),
+		ExpectedAnswer: emptyText(req.ReferenceAnswer), ShowExpected: isFailedQuality(req.Quality), IsReport: true,
+	}
+}
+
+func (s *viewState) detailCaseDrawer(c *ui.Context, d *core.RunTaskDetail) {
+	open := s.detailCaseID != "" && d != nil && d.Progress != nil
+	var item caseDetailItem
+	if open {
+		cases := d.Progress.Cases
+		idx := -1
+		for i := range cases {
+			if cases[i].CaseId == s.detailCaseID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			open, s.detailCaseID = false, ""
+		} else {
+			s.casesTable.selectedKey = cases[idx].CaseId
+			item = detailCaseItem(c, cases[idx])
+			bindCaseItemNavigation(&item, idx, len(cases), func(next int) {
+				s.detailCaseID = cases[next].CaseId
+				s.casesTable.selectedKey = cases[next].CaseId
+				s.casesTablePage = next / 50
+			})
+		}
+	}
+	s.caseDetailDrawer(c, "detail-case-drawer", &open, item)
+	if !open {
+		s.detailCaseID = ""
+	}
+}
+
+func (s *viewState) reportCaseDrawer(c *ui.Context, report *reportViewState, run core.ReportRun) {
+	open := report != nil && report.detailCaseOpen && report.detailCaseIndex >= 0 && report.detailCaseIndex < len(run.Requests)
+	var item caseDetailItem
+	if open {
+		idx := report.detailCaseIndex
+		report.requests.selectedKey = idx
+		item = reportCaseItem(c, run.Source.RunID, idx, run.Requests[idx])
+		bindCaseItemNavigation(&item, idx, len(run.Requests), func(next int) {
+			report.detailCaseIndex = next
+			report.requests.selectedKey = next
+			report.requestsPage = next / reportRequestPageSize
+		})
+	}
+	s.caseDetailDrawer(c, "report-case-drawer", &open, item)
+	if !open && report != nil {
+		report.detailCaseOpen, report.detailCaseIndex = false, -1
+	}
 }

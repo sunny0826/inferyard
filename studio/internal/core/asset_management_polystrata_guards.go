@@ -19,12 +19,9 @@ type polystrataCfgContext struct {
 func seenCfgInContext(list []polystrataCfgContext, cfg, workDir, dataDir string) bool {
 	nw := filepath.Clean(strings.TrimSpace(workDir))
 	nd := filepath.Clean(strings.TrimSpace(dataDir))
-	for _, item := range list {
-		if item.workDir == nw && item.dataDir == nd && sameDirectoryEntry(item.cfg, cfg) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(list, func(item polystrataCfgContext) bool {
+		return item.workDir == nw && item.dataDir == nd && sameDirectoryEntry(item.cfg, cfg)
+	})
 }
 
 func rawPathTraversesDir(rawRef string, bases []string, targetDir string) bool {
@@ -57,10 +54,7 @@ func rawPathTraversesDir(rawRef string, bases []string, targetDir string) bool {
 				}
 				if cur != "" {
 					curNative := filepath.FromSlash(cur)
-					if pathWithinDirSameFS(targetDir, curNative) {
-						return true
-					}
-					if c, cerr := canonical(curNative); cerr == nil && pathWithinDirSameFS(targetDir, c) {
+					if pathWithinDirSameFS(targetDir, curNative) || pathWithinDirSameFS(targetDir, cleanOrCanonical(curNative)) {
 						return true
 					}
 				}
@@ -101,21 +95,14 @@ func survivingPolystrataConfigDependsOnInstallDir(cfgPath, declWorkDir, declData
 		return true
 	}
 	for _, ref := range refs {
-		winBase := winningRefBase(ref, origBases)
-		if rawPathTraversesDir(ref, winBase, installDir) {
+		if rawPathTraversesDir(ref, winningRefBase(ref, origBases), installDir) {
 			return true
 		}
 	}
 	files, dirs := resolvePolystrataConfigRefsWithBases(cfg.Args, rawMap, cfgDir, origBases)
-	for _, f := range files {
-		if pathWithinDirSameFS(installDir, f.path) {
-			return true
-		}
-	}
-	for _, d := range dirs {
-		if sameFileOrPath(d, installDir) || pathWithinDirSameFS(installDir, d) {
-			return true
-		}
+	if slices.ContainsFunc(files, func(f assetFileSize) bool { return pathWithinDirSameFS(installDir, f.path) }) ||
+		slices.ContainsFunc(dirs, func(d string) bool { return touchesSameOrWithin(installDir, d) }) {
+		return true
 	}
 
 	pointsInsideInstall := func(rawDir string) bool {
@@ -123,30 +110,23 @@ func survivingPolystrataConfigDependsOnInstallDir(cfgPath, declWorkDir, declData
 		if trimmed == "" {
 			return false
 		}
-		if sameFileOrPath(trimmed, installDir) || pathWithinDirSameFS(installDir, trimmed) {
-			return true
-		}
-		canonDir, cerr := canonical(trimmed)
-		return cerr == nil && (sameFileOrPath(canonDir, installDir) || pathWithinDirSameFS(installDir, canonDir))
+		return touchesSameOrWithin(installDir, trimmed) || touchesSameOrWithin(installDir, cleanOrCanonical(trimmed))
 	}
-	postWorkDir := declWorkDir
+	postWorkDir, postDataDir := declWorkDir, declDataDir
 	if pointsInsideInstall(postWorkDir) {
 		postWorkDir = ""
 	}
-	postDataDir := declDataDir
 	if pointsInsideInstall(postDataDir) {
 		postDataDir = ""
 	}
-	rawPostBases := polystrataConfigBases(cfg.Cwd, postWorkDir, cfgDir, postDataDir)
-	postBases := make([]string, 0, len(rawPostBases))
-	for _, b := range rawPostBases {
+	var postBases []string
+	for _, b := range polystrataConfigBases(cfg.Cwd, postWorkDir, cfgDir, postDataDir) {
 		if !pointsInsideInstall(b) {
 			postBases = append(postBases, b)
 		}
 	}
 
-	origValidFiles, origValidDirs, origOK := validatePolystrataAssets(refs, cfgDir, origBases)
-	if origOK {
+	if origValidFiles, origValidDirs, origOK := validatePolystrataAssets(refs, cfgDir, origBases); origOK {
 		postFiles, postDirs, postOK := validatePolystrataAssets(refs, cfgDir, postBases)
 		if !postOK || !sameAssetFileSets(origValidFiles, postFiles) || !samePathSets(origValidDirs, postDirs) {
 			return true
@@ -201,113 +181,34 @@ func polystrataInstallHasExternalDependents(u UserSettings, paths *BoundPaths, w
 		if pathWithinDirSameFS(installDir, canonOther) {
 			return true
 		}
-		rawBytes, err := installationBytes(canonOther)
-		if err != nil {
+		decl, ok := readInstallationDecl(canonOther)
+		if !ok {
 			continue
 		}
-		var decl struct {
-			Executable       string   `json:"executable"`
-			WorkingDirectory string   `json:"working_directory"`
-			ModelsRoot       string   `json:"models_root"`
-			DataDir          string   `json:"data_dir"`
-			RuntimeRoots     []string `json:"runtime_roots"`
-		}
-		if json.Unmarshal(rawBytes, &decl) != nil {
-			continue
-		}
-		refs := append([]string{decl.Executable, decl.WorkingDirectory, decl.ModelsRoot, decl.DataDir}, decl.RuntimeRoots...)
-		for _, rawRef := range refs {
-			trimmed := strings.TrimSpace(rawRef)
-			if trimmed == "" {
-				continue
-			}
-			resolved := filepath.Clean(trimmed)
-			if c, cerr := canonical(trimmed); cerr == nil {
-				resolved = c
-			}
-			if pathWithinDirSameFS(installDir, resolved) {
+		for _, rawRef := range decl.referencedPaths() {
+			if resolved := cleanOrCanonical(rawRef); resolved != "" && pathWithinDirSameFS(installDir, resolved) {
 				return true
 			}
 		}
 	}
 
-	var seenContexts []polystrataCfgContext
-	checkSurvivingDir := func(dir, declWorkDir, declDataDir string) bool {
-		dirEntries, err := os.ReadDir(dir)
-		if err != nil {
-			return false
-		}
-		for _, item := range dirEntries {
-			name := item.Name()
-			if item.IsDir() || !strings.HasPrefix(name, "strata-") || !strings.HasSuffix(name, ".json") {
-				continue
-			}
-			full := filepath.Join(dir, name)
-			if pathWithinDirSameFS(installDir, full) {
-				continue
-			}
-			linfo, lerr := os.Lstat(full)
-			info, err := os.Stat(full)
-			if err != nil {
-				if lerr == nil && linfo.Mode()&os.ModeSymlink == 0 && linfo.Mode().IsRegular() {
-					return true
-				}
-				continue
-			}
-			if !info.Mode().IsRegular() {
-				continue
-			}
-			if info.Size() > maxStrataConfigBytes {
-				return true
-			}
-			resolved, err := canonical(full)
-			if err != nil {
-				return true
-			}
-			if pathWithinDirSameFS(installDir, resolved) {
-				continue
-			}
-			if seenCfgInContext(seenContexts, resolved, declWorkDir, declDataDir) {
-				continue
-			}
-			seenContexts = append(seenContexts, polystrataCfgContext{
-				cfg:     resolved,
-				workDir: filepath.Clean(strings.TrimSpace(declWorkDir)),
-				dataDir: filepath.Clean(strings.TrimSpace(declDataDir)),
-			})
-			if survivingPolystrataConfigDependsOnInstallDir(resolved, declWorkDir, declDataDir, installDir) {
-				return true
-			}
-		}
-		return false
-	}
-
-	for _, rawInst := range knownInstalls {
-		rawBytes, err := installationBytes(rawInst)
-		if err != nil {
-			continue
-		}
-		var decl struct {
-			Family           string `json:"family"`
-			WorkingDirectory string `json:"working_directory"`
-			DataDir          string `json:"data_dir"`
-		}
-		if json.Unmarshal(rawBytes, &decl) != nil || decl.Family != "polystrata" {
-			continue
-		}
-		for _, dir := range polystrataConfigSearchDirs(decl.WorkingDirectory, decl.DataDir) {
-			if checkSurvivingDir(dir, decl.WorkingDirectory, decl.DataDir) {
-				return true
-			}
-		}
-	}
 	managedDataDirs := defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot)
-	for _, dd := range managedDataDirs {
-		for _, dir := range polystrataConfigSearchDirs("", dd) {
-			if checkSurvivingDir(dir, "", dd) {
-				return true
+	hasDependent := false
+	walkPolystrataConfigFiles(
+		knownInstalls,
+		managedDataDirs,
+		func(p string) bool { return pathWithinDirSameFS(installDir, p) },
+		func() bool { hasDependent = true; return false },
+		func(_, resolved, workDir, dataDir string) bool {
+			if survivingPolystrataConfigDependsOnInstallDir(resolved, workDir, dataDir, installDir) {
+				hasDependent = true
+				return false
 			}
-		}
+			return true
+		},
+	)
+	if hasDependent {
+		return true
 	}
 
 	beforeModels, _ := scanPolystrataModelConfigs(knownInstalls, managedDataDirs)

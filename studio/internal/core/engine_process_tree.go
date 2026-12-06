@@ -308,23 +308,7 @@ func replaceEngineOwner(path string, expected, next engineOwner) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), "engine-owner-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(raw); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return writeFileAtomic(filepath.Dir(path), path, raw, 0)
 }
 
 func (s *Service) ownedTreeAlive(owner *engineOwner, path string) (bool, error) {

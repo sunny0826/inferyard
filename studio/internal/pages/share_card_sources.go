@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,27 +15,21 @@ func buildCompareShareCard(loc string, cmp *core.ReportComparison) shareCardSpec
 	if cmp == nil {
 		return shareCardSpec{}
 	}
-	sideA := l10n.T(loc, "share_card.compare.side_a")
-	sideB := l10n.T(loc, "share_card.compare.side_b")
+	sideA, sideB := l10n.T(loc, "share_card.compare.side_a"), l10n.T(loc, "share_card.compare.side_b")
 	left := shareCardEntryFromCompare(sideA, cmp.LeftQuality, cmp.LeftBackend, true)
 	right := shareCardEntryFromCompare(sideB, cmp.RightQuality, cmp.RightBackend, false)
 	if len(cmp.Runs) == 1 {
 		r := cmp.Runs[0]
-		if r.Left != nil {
-			name := shareCardCleanModelLabel(firstNonEmpty(r.LeftModel, r.Model, sideA))
-			left = shareCardEntryFromCompare(name, *r.Left, firstNonEmpty(r.LeftBackend, cmp.LeftBackend), true)
-			left.Subtitle = sideA
-			left.SpeedMetric = r.SpeedMetric
+		overrideSide := func(dst *shareCardEntry, m *core.ReportCompareMetrics, model, backend, side string, hero bool) {
+			if m == nil {
+				return
+			}
+			*dst = shareCardEntryFromCompare(shareCardCleanModelLabel(firstNonEmpty(model, r.Model, side)), *m, backend, hero)
+			dst.Subtitle, dst.SpeedMetric = side, r.SpeedMetric
 		}
-		if r.Right != nil {
-			name := shareCardCleanModelLabel(firstNonEmpty(r.RightModel, r.Model, sideB))
-			right = shareCardEntryFromCompare(name, *r.Right, firstNonEmpty(r.RightBackend, cmp.RightBackend), false)
-			right.Subtitle = sideB
-			right.SpeedMetric = r.SpeedMetric
-		}
-		leftCats, rightCats := shareCardCompareCategories(loc, cmp.Cases)
-		left.Categories = leftCats
-		right.Categories = rightCats
+		overrideSide(&left, r.Left, r.LeftModel, firstNonEmpty(r.LeftBackend, cmp.LeftBackend), sideA, true)
+		overrideSide(&right, r.Right, r.RightModel, firstNonEmpty(r.RightBackend, cmp.RightBackend), sideB, false)
+		left.Categories, right.Categories = shareCardCompareCategories(loc, cmp.Cases)
 	}
 	entries := []shareCardEntry{left, right}
 	shareCardDisambiguateNames(entries)
@@ -179,27 +172,12 @@ func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
 			}
 			return 1
 		}
-		if (a.ScorePct != nil) != (b.ScorePct != nil) {
-			if a.ScorePct != nil {
-				return -1
-			}
-			return 1
-		}
-		if a.ScorePct != nil && b.ScorePct != nil && *a.ScorePct != *b.ScorePct {
-			return cmp.Compare(*b.ScorePct, *a.ScorePct)
+		if d := cmpDescFloatPtr(a.ScorePct, b.ScorePct); d != 0 {
+			return d
 		}
 		as, _ := a.primarySpeed()
 		bs, _ := b.primarySpeed()
-		if (as != nil) != (bs != nil) {
-			if as != nil {
-				return -1
-			}
-			return 1
-		}
-		if as != nil && bs != nil {
-			return cmp.Compare(*bs, *as)
-		}
-		return 0
+		return cmpDescFloatPtr(as, bs)
 	})
 	if len(entries) > 0 && !entries[0].Hero {
 		entries[0].Hero = true

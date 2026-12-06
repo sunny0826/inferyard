@@ -2,12 +2,12 @@ package pages
 
 import (
 	"fmt"
-	"strconv"
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/l10n"
+	"strconv"
+	"strings"
 )
 
 func downloadDismissSignature(task core.DownloadTask) string {
@@ -35,24 +35,23 @@ func (s *viewState) dismissDownloadTask(task core.DownloadTask) {
 	s.dismissedDownloadIDs[task.TaskId] = downloadDismissSignature(task)
 }
 
+var downloadFailureStageKeys = map[string]string{
+	"token":         "downloads.failure_stage.token",
+	"download_open": "downloads.failure_stage.download_open",
+	"download_body": "downloads.failure_stage.download_body",
+	"disk_write":    "downloads.failure_stage.disk_write",
+	"checksum":      "downloads.failure_stage.checksum",
+	"verify":        "downloads.failure_stage.checksum",
+}
+
 func downloadFailureStageLabel(stage string) string {
-	switch stage {
-	case "token":
-		return l10n.TR("downloads.failure_stage.token")
-	case "download_open":
-		return l10n.TR("downloads.failure_stage.download_open")
-	case "download_body":
-		return l10n.TR("downloads.failure_stage.download_body")
-	case "disk_write":
-		return l10n.TR("downloads.failure_stage.disk_write")
-	case "checksum", "verify":
-		return l10n.TR("downloads.failure_stage.checksum")
-	default:
-		if label := downloadStageLabel(stage); label != "" {
-			return label
-		}
-		return stage
+	if key, ok := downloadFailureStageKeys[stage]; ok {
+		return l10n.TR(key)
 	}
+	if label := downloadStageLabel(stage); label != "" {
+		return label
+	}
+	return stage
 }
 
 func remainingDownloadErrorDetails(details map[string]any) map[string]any {
@@ -266,4 +265,76 @@ func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
 			kvview(c, "kv-error-details", extra)
 		})
 	}
+}
+
+func downloadStageDot(c *ui.Context, key, stage string, progress float64, size float32) {
+	t := tokens(c)
+	switch stage {
+	case "verifying", "verifying_installation":
+		dotProgressMorph(c, key, dots.PatternScan, 0, size, t.Color.Active.Solid, "")
+	default:
+		dotProgressRing(c, key, progress, size, t.Color.Active.Solid, "")
+	}
+}
+
+func downloadStageLabel(stage string) string {
+	if stage == "downloading" {
+		return l10n.TR("common.state.downloading")
+	}
+	msg, _ := l10nLookupPrefix("", "downloads.stage.", stage)
+	return msg
+}
+
+func engineTaskStatus(task core.DownloadTask) string {
+	prefix := "downloads.engine_archive."
+	if task.Kind == "engine_update" {
+		prefix = "downloads.engine_update."
+	}
+	switch task.State {
+	case "downloading", "done", "failed", "cancelled":
+		return l10n.TR(prefix + task.State)
+	}
+	return l10n.TR(prefix + "unknown")
+}
+
+func downloadStateKind(state string) stateKind {
+	switch state {
+	case "done":
+		return stateSuccess
+	case "failed":
+		return stateDanger
+	case "downloading":
+		return stateActive
+	}
+	return stateNeutral
+}
+
+func downloadTaskMetaLine(c *ui.Context, task core.DownloadTask, indeterminate bool) string {
+	if indeterminate {
+		return engineTaskStatus(task)
+	}
+	var parts []string
+	if task.TotalBytes != nil {
+		total := *task.TotalBytes
+		pct := max(0.0, progressValue(task.DownloadedBytes, task.TotalBytes)*100)
+		parts = append(parts, fmt.Sprintf("%s / %s (%.1f%%)", formatDownloadBytes(task.DownloadedBytes), formatDownloadBytes(total), pct))
+		if task.BytesPerSecond != nil && *task.BytesPerSecond > 0 {
+			parts = append(parts, formatRate(*task.BytesPerSecond))
+			if task.State == "downloading" && task.DownloadedBytes < total && (task.Stage == "" || task.Stage == "downloading") {
+				eta := formatDownloadETA(float64(total-task.DownloadedBytes) / (*task.BytesPerSecond))
+				parts = append(parts, trf(c, "downloads.eta.remaining", "eta", eta))
+			}
+		} else if st := downloadStageLabel(task.Stage); task.State == "downloading" && st != "" && task.Stage != "downloading" {
+			parts = append(parts, st)
+		}
+		return joinParts(parts)
+	}
+	parts = append(parts, formatDownloadBytes(task.DownloadedBytes))
+	if task.BytesPerSecond != nil && *task.BytesPerSecond > 0 {
+		parts = append(parts, formatRate(*task.BytesPerSecond))
+	}
+	if st := downloadStageLabel(task.Stage); st != "" {
+		parts = append(parts, st)
+	}
+	return joinParts(parts)
 }

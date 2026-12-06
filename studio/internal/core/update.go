@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"inferyard/studio/internal/l10n"
@@ -149,58 +150,43 @@ type updateManager struct {
 func newUpdateManager(s *Service, opts UpdateOptions) *updateManager {
 	if opts.APIURL == "" {
 		opts.APIURL = defaultUpdateAPIURL
-		if opts.FallbackAPIURL == "" {
-			opts.FallbackAPIURL = defaultFallbackUpdateAPIURL
-		}
+		opts.FallbackAPIURL = cmp.Or(opts.FallbackAPIURL, defaultFallbackUpdateAPIURL)
 	}
-	if opts.GOOS == "" {
-		opts.GOOS = runtime.GOOS
-	}
-	if opts.GOARCH == "" {
-		opts.GOARCH = runtime.GOARCH
-	}
-	if opts.StartupDelay == 0 {
-		opts.StartupDelay = defaultUpdateStartupDelay
-	}
-	if opts.CheckTimeout == 0 {
-		opts.CheckTimeout = defaultUpdateCheckTimeout
-	}
-	if opts.CheckInterval == 0 {
-		opts.CheckInterval = defaultUpdateCheckInterval
-	}
-	if opts.CheckRetryDelay == 0 {
-		opts.CheckRetryDelay = defaultUpdateCheckRetryDelay
-	}
-	if opts.AutoDownloadRetryDelay == 0 {
-		opts.AutoDownloadRetryDelay = defaultAutoDownloadRetryDelay
-	}
-	if opts.AutoDownloadMaxRetries == 0 {
-		opts.AutoDownloadMaxRetries = defaultAutoDownloadMaxRetries
-	}
+	opts.GOOS = cmp.Or(opts.GOOS, runtime.GOOS)
+	opts.GOARCH = cmp.Or(opts.GOARCH, runtime.GOARCH)
+	opts.StartupDelay = cmp.Or(opts.StartupDelay, defaultUpdateStartupDelay)
+	opts.CheckTimeout = cmp.Or(opts.CheckTimeout, defaultUpdateCheckTimeout)
+	opts.CheckInterval = cmp.Or(opts.CheckInterval, defaultUpdateCheckInterval)
+	opts.CheckRetryDelay = cmp.Or(opts.CheckRetryDelay, defaultUpdateCheckRetryDelay)
+	opts.AutoDownloadRetryDelay = cmp.Or(opts.AutoDownloadRetryDelay, defaultAutoDownloadRetryDelay)
+	opts.AutoDownloadMaxRetries = cmp.Or(opts.AutoDownloadMaxRetries, defaultAutoDownloadMaxRetries)
 	if opts.ExecutablePath == nil {
 		opts.ExecutablePath = os.Executable
 	}
-	m := &updateManager{
+	return &updateManager{
 		service:     s,
 		opts:        opts,
 		requestQuit: opts.RequestQuit,
 		state: UpdateState{
 			State:          UpdateIdle,
-			CurrentVersion: opts.CurrentVersion,
+			CurrentVersion: cmp.Or(opts.CurrentVersion, Version),
 			CanSelfUpdate:  true,
 		},
 	}
-	if m.state.CurrentVersion == "" {
-		m.state.CurrentVersion = Version
+}
+
+func (m *updateManager) defaultCtx(ctx context.Context) context.Context {
+	if ctx != nil {
+		return ctx
 	}
-	return m
+	if m.service != nil && m.service.ctx != nil {
+		return m.service.ctx
+	}
+	return context.Background()
 }
 
 func (m *updateManager) currentVersionLocked() string {
-	if m.opts.CurrentVersion != "" {
-		return m.opts.CurrentVersion
-	}
-	return Version
+	return cmp.Or(m.opts.CurrentVersion, Version)
 }
 
 func (m *updateManager) publishLocked() {
@@ -208,40 +194,36 @@ func (m *updateManager) publishLocked() {
 	if m.service == nil || m.service.Bus == nil {
 		return
 	}
-	snap := m.cloneStateLocked()
-	_ = m.service.Bus.Publish("update.state", map[string]any{"update": snap})
+	_ = m.service.Bus.Publish("update.state", map[string]any{"update": m.cloneStateLocked()})
 }
 
 func (m *updateManager) cloneStateLocked() UpdateState {
-	out := m.state
+	out := clone(m.state)
 	out.CurrentVersion = m.currentVersionLocked()
-	if m.state.Release != nil {
-		rel := *m.state.Release
-		out.Release = &rel
-	}
-	if m.state.TotalBytes != nil {
-		v := *m.state.TotalBytes
-		out.TotalBytes = &v
-	}
-	if m.state.BytesPerSecond != nil {
-		v := *m.state.BytesPerSecond
-		out.BytesPerSecond = &v
-	}
 	return out
 }
 
-func (m *updateManager) stagingBaseDir() (string, error) {
+func (m *updateManager) setErrorLocked(code, msg string) (UpdateState, error) {
+	m.state.State = UpdateError
+	m.state.ErrorCode = code
+	m.state.ErrorMessage = msg
+	m.publishLocked()
+	return m.cloneStateLocked(), &updateCheckError{code: code, message: msg}
+}
+
+func (m *updateManager) stagingRootDir() string {
 	if m.opts.StagingRoot != "" {
-		if err := os.MkdirAll(m.opts.StagingRoot, 0o700); err != nil {
-			return "", err
-		}
-		return m.opts.StagingRoot, nil
+		return m.opts.StagingRoot
 	}
 	cacheDir, err := os.UserCacheDir()
 	if err != nil || strings.TrimSpace(cacheDir) == "" {
 		cacheDir = os.TempDir()
 	}
-	root := filepath.Join(cacheDir, "InferYard Studio", "updates")
+	return filepath.Join(cacheDir, "InferYard Studio", "updates")
+}
+
+func (m *updateManager) stagingBaseDir() (string, error) {
+	root := m.stagingRootDir()
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", err
 	}

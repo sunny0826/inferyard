@@ -5,7 +5,7 @@ from inferyard.config.plan_inputs import read_frozen_plan
 from inferyard.config.workspace_inputs import latest
 from inferyard.contracts.batch_envelope import validate_batch_envelope
 from inferyard.evidence.storage import read_json
-from inferyard.application.context_speed_evidence import read_inputs
+from inferyard.application.context_speed import read_inputs
 
 
 def update(workspace, result, bundle, bound, *, results_root=None):

@@ -136,7 +136,7 @@ func (s *viewState) reportComparePicker(c *ui.Context) {
 				if compareBlocked {
 					compareReason = tr(c, "nodes.compare.same_report_disabled")
 				}
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				cardDivider(c)
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 					if button(c, tr(c, "common.cancel")).Clicked() {
 						s.nodes.comparePickerOpen = false

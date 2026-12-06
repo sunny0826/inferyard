@@ -55,13 +55,7 @@ func (m *updateManager) downloadUpdate(ctx context.Context, manual bool) (Update
 }
 
 func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, expectedSeq uint64) (UpdateState, error) {
-	if ctx == nil {
-		if m.service != nil && m.service.ctx != nil {
-			ctx = m.service.ctx
-		} else {
-			ctx = context.Background()
-		}
-	}
+	ctx = m.defaultCtx(ctx)
 
 	m.mu.Lock()
 	if m.applyInFlight {
@@ -94,22 +88,14 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 	}
 	rel := *m.state.Release
 	if rel.AssetName == "" || !validateUpdateURL(rel.AssetURL, m.opts.AllowInsecureHTTP) {
-		m.state.State = UpdateError
-		m.state.ErrorCode = "update_asset_missing"
-		m.state.ErrorMessage = l10n.TR("core.update.err.asset_missing")
-		m.publishLocked()
-		snap := m.cloneStateLocked()
+		snap, err := m.setErrorLocked("update_asset_missing", l10n.TR("core.update.err.asset_missing"))
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
+		return snap, err
 	}
 	if !validateUpdateURL(rel.ChecksumsURL, m.opts.AllowInsecureHTTP) {
-		m.state.State = UpdateError
-		m.state.ErrorCode = "update_checksums_missing"
-		m.state.ErrorMessage = l10n.TR("core.update.err.checksums_missing")
-		m.publishLocked()
-		snap := m.cloneStateLocked()
+		snap, err := m.setErrorLocked("update_checksums_missing", l10n.TR("core.update.err.checksums_missing"))
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
+		return snap, err
 	}
 
 	if manual {
@@ -226,32 +212,37 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 	return m.cloneStateLocked(), nil
 }
 
-func (m *updateManager) streamDownloadArtifact(ctx context.Context, seq uint64, rel UpdateRelease, currentVer, proxy, partPath string) (int64, string, error) {
-	client, err := m.httpClient(proxy, updateDownloadTimeout)
+func (m *updateManager) doUpdateGET(ctx context.Context, rawURL, currentVer, proxy string, timeout time.Duration, errCode, reqKey, netKey, statusKey string) (*http.Response, error) {
+	client, err := m.httpClient(proxy, timeout)
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rel.AssetURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return 0, "", &updateCheckError{code: "update_download_failed", message: l10n.TR("core.update.err.download_request_failed"), cause: err}
+		return nil, &updateCheckError{code: errCode, message: l10n.TR(reqKey), cause: err}
 	}
 	req.Header.Set("User-Agent", "InferYard-Studio/"+strings.TrimPrefix(currentVer, "v"))
-
 	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return 0, "", context.Canceled
+			return nil, context.Canceled
 		}
-		return 0, "", &updateCheckError{code: "update_download_failed", message: l10n.TR("core.update.err.download_network_failed"), cause: err}
+		return nil, &updateCheckError{code: errCode, message: l10n.TR(netKey), cause: err}
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, &updateCheckError{code: errCode, message: l10n.TRf(statusKey, "status", strconv.Itoa(resp.StatusCode))}
+	}
+	return resp, nil
+}
+
+func (m *updateManager) streamDownloadArtifact(ctx context.Context, seq uint64, rel UpdateRelease, currentVer, proxy, partPath string) (int64, string, error) {
+	resp, err := m.doUpdateGET(ctx, rel.AssetURL, currentVer, proxy, updateDownloadTimeout,
+		"update_download_failed", "core.update.err.download_request_failed", "core.update.err.download_network_failed", "core.update.err.download_http_status")
+	if err != nil {
+		return 0, "", err
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return 0, "", &updateCheckError{
-			code:    "update_download_failed",
-			message: l10n.TRf("core.update.err.download_http_status", "status", strconv.Itoa(resp.StatusCode)),
-		}
-	}
 
 	var totalBytes *int64
 	if resp.ContentLength > 0 {
@@ -330,31 +321,12 @@ func (m *updateManager) streamDownloadArtifact(ctx context.Context, seq uint64, 
 }
 
 func (m *updateManager) verifyArtifactChecksum(ctx context.Context, rel UpdateRelease, currentVer, proxy, actualHex string) (string, error) {
-	client, err := m.httpClient(proxy, updateVerifyTimeout)
+	resp, err := m.doUpdateGET(ctx, rel.ChecksumsURL, currentVer, proxy, updateVerifyTimeout,
+		"update_verify_failed", "core.update.err.verify_request_failed", "core.update.err.verify_download_failed", "core.update.err.verify_http_status")
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rel.ChecksumsURL, nil)
-	if err != nil {
-		return "", &updateCheckError{code: "update_verify_failed", message: l10n.TR("core.update.err.verify_request_failed"), cause: err}
-	}
-	req.Header.Set("User-Agent", "InferYard-Studio/"+strings.TrimPrefix(currentVer, "v"))
-
-	resp, err := client.Do(req)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return "", context.Canceled
-		}
-		return "", &updateCheckError{code: "update_verify_failed", message: l10n.TR("core.update.err.verify_download_failed"), cause: err}
-	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", &updateCheckError{
-			code:    "update_verify_failed",
-			message: l10n.TRf("core.update.err.verify_http_status", "status", strconv.Itoa(resp.StatusCode)),
-		}
-	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
@@ -385,6 +357,27 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+func (m *updateManager) resetToAvailableOrIdleLocked(recordCancel bool) {
+	m.state.DownloadedBytes = 0
+	m.state.BytesPerSecond = nil
+	m.state.ErrorCode = ""
+	m.state.ErrorMessage = ""
+	if m.state.Release != nil {
+		if recordCancel {
+			m.userCancelledVersion = m.state.Release.Version
+		}
+		m.state.State = UpdateAvailable
+		if m.state.Release.AssetSize > 0 {
+			m.state.TotalBytes = ptr(m.state.Release.AssetSize)
+		} else {
+			m.state.TotalBytes = nil
+		}
+	} else {
+		m.state.State = UpdateIdle
+		m.state.TotalBytes = nil
+	}
+}
+
 func (m *updateManager) failDownload(seq uint64, ctx context.Context, stagingDir string, manual bool, err error) (UpdateState, error) {
 	if stagingDir != "" {
 		_ = os.RemoveAll(stagingDir)
@@ -398,21 +391,7 @@ func (m *updateManager) failDownload(seq uint64, ctx context.Context, stagingDir
 	m.removeStagedLocked()
 
 	if !manual || errors.Is(err, context.Canceled) || ctx.Err() != nil {
-		if m.state.Release != nil {
-			m.state.State = UpdateAvailable
-			if m.state.Release.AssetSize > 0 {
-				m.state.TotalBytes = ptr(m.state.Release.AssetSize)
-			} else {
-				m.state.TotalBytes = nil
-			}
-		} else {
-			m.state.State = UpdateIdle
-			m.state.TotalBytes = nil
-		}
-		m.state.DownloadedBytes = 0
-		m.state.BytesPerSecond = nil
-		m.state.ErrorCode = ""
-		m.state.ErrorMessage = ""
+		m.resetToAvailableOrIdleLocked(false)
 		m.publishLocked()
 		return m.cloneStateLocked(), err
 	}
@@ -422,13 +401,10 @@ func (m *updateManager) failDownload(seq uint64, ctx context.Context, stagingDir
 	if errors.As(err, &ce) {
 		code, msg = ce.code, ce.message
 	}
-	m.state.State = UpdateError
 	m.state.DownloadedBytes = 0
 	m.state.BytesPerSecond = nil
-	m.state.ErrorCode = code
-	m.state.ErrorMessage = msg
-	m.publishLocked()
-	return m.cloneStateLocked(), err
+	snap, _ := m.setErrorLocked(code, msg)
+	return snap, err
 }
 
 func (m *updateManager) cancelUpdate() UpdateState {
@@ -444,22 +420,7 @@ func (m *updateManager) cancelUpdate() UpdateState {
 		m.cancel = nil
 	}
 	m.removeStagedLocked()
-	m.state.DownloadedBytes = 0
-	m.state.BytesPerSecond = nil
-	m.state.ErrorCode = ""
-	m.state.ErrorMessage = ""
-	if m.state.Release != nil {
-		m.userCancelledVersion = m.state.Release.Version
-		m.state.State = UpdateAvailable
-		if m.state.Release.AssetSize > 0 {
-			m.state.TotalBytes = ptr(m.state.Release.AssetSize)
-		} else {
-			m.state.TotalBytes = nil
-		}
-	} else {
-		m.state.State = UpdateIdle
-		m.state.TotalBytes = nil
-	}
+	m.resetToAvailableOrIdleLocked(true)
 	m.publishLocked()
 	return m.cloneStateLocked()
 }

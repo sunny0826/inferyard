@@ -1,6 +1,8 @@
 package core
 
 import (
+	"cmp"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,6 +17,34 @@ type parsedSemver struct {
 	major, minor, patch int
 	pre                 string
 	post                int
+}
+
+type semver = parsedSemver
+
+func (v parsedSemver) string() string {
+	return fmt.Sprintf("%d.%d.%d", v.major, v.minor, v.patch)
+}
+
+func parseSemver(raw string) (semver, bool) {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+	if trimmed == "" || strings.Count(trimmed, ".") != 2 || strings.ContainsAny(trimmed, "-+") {
+		return semver{}, false
+	}
+	v, ok := parseSemverVersion(trimmed)
+	if !ok || v.pre != "" || v.post != 0 {
+		return semver{}, false
+	}
+	return v, true
+}
+
+func compareSemver(a, b semver) int {
+	if c := cmp.Compare(a.major, b.major); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.minor, b.minor); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.patch, b.patch)
 }
 
 func parseBuildVersion(raw string) (int, bool) {
@@ -47,8 +77,7 @@ func parseSemverVersion(raw string) (parsedSemver, bool) {
 	}
 	major, err1 := strconv.Atoi(m[1])
 	minor, err2 := strconv.Atoi(m[2])
-	patch := 0
-	post := 0
+	patch, post := 0, 0
 	var err3, err4 error
 	if m[3] != "" {
 		patch, err3 = strconv.Atoi(m[3])
@@ -79,93 +108,44 @@ func compareEngineVersions(installed, latest string) (int, bool) {
 		if !okB {
 			return 0, false
 		}
-		switch {
-		case a < b:
-			return -1, true
-		case a > b:
-			return 1, true
-		default:
-			return 0, true
-		}
+		return cmp.Compare(a, b), true
 	}
 	return 0, false
 }
 
 func compareEngineSemver(a, b parsedSemver) (int, bool) {
-	if a.major != b.major {
-		if a.major < b.major {
-			return -1, true
-		}
-		return 1, true
+	if c := compareSemver(a, b); c != 0 {
+		return c, true
 	}
-	if a.minor != b.minor {
-		if a.minor < b.minor {
-			return -1, true
-		}
-		return 1, true
-	}
-	if a.patch != b.patch {
-		if a.patch < b.patch {
-			return -1, true
-		}
-		return 1, true
-	}
-	if a.pre == b.pre {
-		if a.post != b.post {
-			if a.post < b.post {
-				return -1, true
-			}
+	if a.pre != b.pre {
+		if a.pre == "" {
 			return 1, true
 		}
-		return 0, true
-	}
-	if a.pre == "" {
-		return 1, true
-	}
-	if b.pre == "" {
-		return -1, true
-	}
-	cmp, ok := comparePrerelease(a.pre, b.pre)
-	if !ok || cmp != 0 {
-		return cmp, ok
-	}
-	if a.post != b.post {
-		if a.post < b.post {
+		if b.pre == "" {
 			return -1, true
 		}
-		return 1, true
+		if c, ok := comparePrerelease(a.pre, b.pre); !ok || c != 0 {
+			return c, ok
+		}
 	}
-	return 0, true
+	return cmp.Compare(a.post, b.post), true
 }
 
 func comparePrerelease(a, b string) (int, bool) {
 	partsA := strings.Split(strings.ToLower(a), ".")
 	partsB := strings.Split(strings.ToLower(b), ".")
-	n := len(partsA)
-	if len(partsB) < n {
-		n = len(partsB)
-	}
-	for i := 0; i < n; i++ {
+	for i := range min(len(partsA), len(partsB)) {
 		if partsA[i] == partsB[i] {
 			continue
 		}
 		numA, errA := strconv.Atoi(partsA[i])
 		numB, errB := strconv.Atoi(partsB[i])
 		if errA == nil && errB == nil {
-			if numA < numB {
-				return -1, true
-			}
-			return 1, true
+			return cmp.Compare(numA, numB), true
 		}
 		return 0, false
 	}
-	if len(partsA) != len(partsB) {
-		if len(partsA) < len(partsB) {
-			return -1, true
-		}
-		return 1, true
-	}
-	return 0, true
+	return cmp.Compare(len(partsA), len(partsB)), true
 }
 
 func normalizeCatalogFamilyID(candidates ...string) string {

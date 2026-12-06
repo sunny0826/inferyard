@@ -8,39 +8,38 @@ import stat
 import uuid
 from pathlib import Path
 
-from inferyard.errors import ContractError, PreflightError
 from inferyard.contracts.validation import json_bytes
+from inferyard.errors import ContractError, PreflightError
+from inferyard.platforms.engine_fit_observer_io import (
+    build_resource_snapshot,
+    format_service_binding,
+)
 from inferyard.platforms.identity import (
     _linux_listener_inodes,
+    _linux_owned_socket_inodes,
     memory_available,
     process_start_ticks,
     service_origin,
     verify_listener,
 )
 
-
-def file_stamp(value):
-    return (
-        value.st_dev,
-        value.st_ino,
-        value.st_mode,
-        value.st_size,
-        value.st_mtime_ns,
-        value.st_ctime_ns,
-    )
-
-
 _SAMPLED_HASH_THRESHOLD = 4 * 1024 * 1024
 _SAMPLED_CHUNK_BYTES = 1024 * 1024
+_LINUX_SCOPE = {
+    "processes": "bound_pid_and_observed_live_descendants_via_proc_task_children",
+    "rss": "/proc/PID/stat:rss_pages; summed_shared_pages_may_be_counted_more_than_once",
+    "cpu": "/proc/PID/stat:utime+stime; cumulative_live_processes_excludes_exited_children",
+    "memory_available": "/proc/meminfo:MemAvailable; host_not_model_attribution",
+}
+
+
+def file_stamp(value):
+    return (value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
 
 
 def _read_exact(stream, length: int) -> bytes:
-    chunks: list[bytes] = []
-    remaining = length
-    while remaining > 0:
-        piece = stream.read(remaining)
-        if not piece:
-            break
+    chunks, remaining = [], length
+    while remaining > 0 and (piece := stream.read(remaining)):
         chunks.append(piece)
         remaining -= len(piece)
     return b"".join(chunks)
@@ -51,12 +50,7 @@ def bounded_stream_sha256(stream, size: int) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
     hasher = hashlib.sha256(b"inferyard-sampled-sha256.v1\0")
     hasher.update(size.to_bytes(8, "little", signed=False))
-    offsets = (
-        0,
-        max(0, size // 2 - _SAMPLED_CHUNK_BYTES // 2),
-        max(0, size - _SAMPLED_CHUNK_BYTES),
-    )
-    for offset in offsets:
+    for offset in (0, max(0, size // 2 - _SAMPLED_CHUNK_BYTES // 2), max(0, size - _SAMPLED_CHUNK_BYTES)):
         stream.seek(offset)
         chunk = _read_exact(stream, _SAMPLED_CHUNK_BYTES)
         if len(chunk) != _SAMPLED_CHUNK_BYTES:
@@ -81,26 +75,21 @@ def stable_file_digest(path):
         digest = bounded_stream_sha256(stream, before.st_size)
         if file_stamp(os.fstat(stream.fileno())) != expected:
             raise PreflightError("engine_fit_file_changed")
-    if file_stamp(path.stat()) != file_stamp(before) or file_stamp(path.lstat()) != file_stamp(link):
+    if file_stamp(path.stat()) != expected or file_stamp(path.lstat()) != file_stamp(link):
         raise PreflightError("engine_fit_file_changed")
     return digest, before.st_size
 
 
 def _inventory(root):
-    result = {}
-    pending = [root]
-    visited_dirs: set[tuple[int, int]] = set()
+    result, pending, visited = {}, [root], set()
     while pending:
         directory = pending.pop()
         dir_stat = directory.stat()
         dir_key = (dir_stat.st_dev, dir_stat.st_ino)
-        if dir_key in visited_dirs:
+        if dir_key in visited:
             continue
-        visited_dirs.add(dir_key)
-        result[directory.relative_to(root).as_posix()] = (
-            file_stamp(directory.lstat()),
-            file_stamp(dir_stat),
-        )
+        visited.add(dir_key)
+        result[directory.relative_to(root).as_posix()] = (file_stamp(directory.lstat()), file_stamp(dir_stat))
         for entry in sorted(directory.iterdir()):
             link, target = entry.lstat(), entry.stat()
             if stat.S_ISDIR(target.st_mode):
@@ -115,8 +104,7 @@ def _inventory(root):
 def model_manifest(path: Path, *, definition=None) -> dict:
     """Record a stable directory stat snapshot without reading or hashing weight files."""
     try:
-        path = Path(path)
-        root = path.resolve(strict=True)
+        root = Path(path).resolve(strict=True)
         if not root.is_dir():
             raise PreflightError("engine_fit_model_directory_required")
         inventory = _inventory
@@ -127,8 +115,8 @@ def model_manifest(path: Path, *, definition=None) -> dict:
                 raise PreflightError("engine_fit_model_definition_unknown")
         before = inventory(root)
         files = [
-            {"path": relative, "size": target[3], "mtime_ns": target[4]}
-            for relative, (_, target) in sorted(before.items())
+            {"path": rel, "size": target[3], "mtime_ns": target[4]}
+            for rel, (_, target) in sorted(before.items())
             if stat.S_ISREG(target[2])
         ]
         if not files:
@@ -136,14 +124,10 @@ def model_manifest(path: Path, *, definition=None) -> dict:
         after = inventory(root, frozen_paths=before) if definition else inventory(root)
         if before != after:
             raise PreflightError("engine_fit_model_changed_during_stat")
-        return {
-            **({"definition": definition} if definition else {}),
-            "path": str(root),
-            "files": files,
-        }
+        return {**({"definition": definition} if definition else {}), "path": str(root), "files": files}
+    except PreflightError:
+        raise
     except (OSError, ValueError, RuntimeError) as exc:
-        if isinstance(exc, PreflightError):
-            raise
         raise PreflightError("engine_fit_model_unreadable") from exc
 
 
@@ -160,12 +144,10 @@ def _machine_identity(system):
         from inferyard.platforms.macos_native import query
 
         output = query(["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"]) or ""
-        match = re.search(r'"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]+)"', output)
-        if match:
+        if match := re.search(r'"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]+)"', output):
             try:
-                identity = uuid.UUID(match[1])
-                if identity.int:
-                    return str(identity), "IOPlatformExpertDevice:IOPlatformUUID"
+                if (ident := uuid.UUID(match[1])).int:
+                    return str(ident), "IOPlatformExpertDevice:IOPlatformUUID"
             except ValueError:
                 pass
     elif system == "Windows":
@@ -173,14 +155,11 @@ def _machine_identity(system):
 
         try:
             with winreg.OpenKey(
-                winreg.HKEY_LOCAL_MACHINE,
-                r"SOFTWARE\Microsoft\Cryptography",
-                0,
+                winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
                 winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
             ) as key:
-                identity = uuid.UUID(winreg.QueryValueEx(key, "MachineGuid")[0])
-                if identity.int:
-                    return str(identity), "Windows_registry:MachineGuid"
+                if (ident := uuid.UUID(winreg.QueryValueEx(key, "MachineGuid")[0])).int:
+                    return str(ident), "Windows_registry:MachineGuid"
         except OSError, ValueError:
             pass
     raise PreflightError("engine_fit_host_identity_unavailable")
@@ -191,7 +170,7 @@ def host_identity() -> dict:
     from inferyard.platforms.device_host import snapshot
 
     system = platform.system()
-    identity, source = _machine_identity(system)
+    ident, source = _machine_identity(system)
     if system == "Darwin":
         from inferyard.platforms.macos_native import sysctl_text
 
@@ -207,10 +186,10 @@ def host_identity() -> dict:
         hardware = snapshot(system)
     result = {"platform": system, "architecture": platform.machine(), "identity_source": source}
     for field in ("cpu_model", "logical_cpus", "memory_total_bytes"):
-        result[field] = hardware.get(field)
-        if not result[field]:
+        if not (val := hardware.get(field)):
             raise PreflightError("engine_fit_host_hardware_unavailable")
-    result["sha256"] = hashlib.sha256(json_bytes({**result, "machine_id": identity})).hexdigest()
+        result[field] = val
+    result["sha256"] = hashlib.sha256(json_bytes({**result, "machine_id": ident})).hexdigest()
     return result
 
 
@@ -226,60 +205,30 @@ def _arguments(directory):
     return raw, [os.fsdecode(part) for part in raw[:-1].split(b"\0")]
 
 
+def _vllm_serve_model(remaining):
+    if not remaining or remaining[0].startswith("-") or any(item.split("=", 1)[0] == "--model" for item in remaining[1:]):
+        raise PreflightError("engine_fit_model_argument_ambiguous")
+    return remaining[0]
+
+
 def _startup_model(engine, arguments):
-    cursor = 1
-    while cursor < len(arguments) and arguments[cursor] in (
-        "-u",
-        "-B",
-        "-E",
-        "-I",
-        "-s",
-        "-S",
-        "-P",
-        "-O",
-        "-OO",
-    ):
-        cursor += 1
-    if engine == "vllm" and len(arguments) > 2 and arguments[1] == "serve":
-        remaining = arguments[2:]
-        if remaining[0].startswith("-") or any(
-            item.split("=", 1)[0] == "--model" for item in remaining[1:]
-        ):
-            raise PreflightError("engine_fit_model_argument_ambiguous")
-        return remaining[0]
-    if engine == "vllm" and len(arguments) > cursor + 2:
-        if Path(arguments[cursor]).name == "vllm" and arguments[cursor + 1] == "serve":
-            remaining = arguments[cursor + 2 :]
-            if remaining[0].startswith("-") or any(
-                item.split("=", 1)[0] == "--model" for item in remaining[1:]
-            ):
-                raise PreflightError("engine_fit_model_argument_ambiguous")
-            return remaining[0]
+    from inferyard.platforms.engine_fit_entrypoints import _options, skip_python_flags
+
     if engine != "vllm":
         raise PreflightError("engine_fit_invalid_service")
-    module, option = ("vllm.entrypoints.openai.api_server", "--model")
-    if cursor == 0 or arguments[cursor : cursor + 2] != ["-m", module]:
+    cursor = skip_python_flags(arguments, start=1)
+    if len(arguments) > 2 and arguments[1] == "serve":
+        return _vllm_serve_model(arguments[2:])
+    if len(arguments) > cursor + 2 and Path(arguments[cursor]).name == "vllm" and arguments[cursor + 1] == "serve":
+        return _vllm_serve_model(arguments[cursor + 2 :])
+    if cursor == 0 or arguments[cursor : cursor + 2] != ["-m", "vllm.entrypoints.openai.api_server"]:
         raise PreflightError("engine_fit_startup_entrypoint_unverified")
-    remaining, values = arguments[cursor + 2 :], []
-    for index, argument in enumerate(remaining):
-        if argument == option:
-            if index + 1 == len(remaining):
-                raise PreflightError("engine_fit_model_argument_ambiguous")
-            values.append(remaining[index + 1])
-        elif argument.startswith(option + "="):
-            values.append(argument[len(option) + 1 :])
-    if len(values) != 1 or not values[0] or values[0].startswith("-"):
-        raise PreflightError("engine_fit_model_argument_ambiguous")
-    return values[0]
+    return _options(arguments[cursor + 2 :], model_options={"--model"})
 
 
 def _listener(pid, address, port, proc_root):
     inode = verify_listener(pid, address, port, proc_root)
-    owned = {
-        target[8:-1]
-        for entry in (proc_root / str(pid) / "fd").iterdir()
-        if (target := os.readlink(entry)).startswith("socket:[")
-    }
+    owned = _linux_owned_socket_inodes(pid, proc_root)
     matches = _linux_listener_inodes(pid, address, port, proc_root)
     if not matches or inode not in matches or any(m not in owned for m in matches):
         raise PreflightError("engine_fit_listener_ambiguous_or_changed")
@@ -287,50 +236,23 @@ def _listener(pid, address, port, proc_root):
 
 
 def bind_service(
-    engine,
-    model_path,
-    pid,
-    url,
-    *,
-    proc_root=Path("/proc"),
-    lms_path=None,
-    models_root=None,
-    served_model=None,
+    engine, model_path, pid, url, *, proc_root=Path("/proc"), lms_path=None, models_root=None, served_model=None
 ) -> dict:
     """Bind a same-user native listener to an explicit supported startup entrypoint."""
-    if platform.system() == "Windows" and proc_root == Path("/proc"):
-        from inferyard.platforms.engine_fit_windows import bind_service as windows_bind
-
-        return windows_bind(
-            engine,
-            model_path,
-            pid,
-            url,
-            lms_path=lms_path,
-            models_root=models_root,
-            served_model=served_model,
-        )
-    if platform.system() == "Darwin" and proc_root == Path("/proc"):
-        from inferyard.platforms.engine_fit_macos import bind_service as macos_bind
-
-        return macos_bind(
-            engine,
-            model_path,
-            pid,
-            url,
-            lms_path=lms_path,
-            models_root=models_root,
-            served_model=served_model,
+    if proc_root == Path("/proc") and platform.system() in ("Windows", "Darwin"):
+        if platform.system() == "Windows":
+            from inferyard.platforms.engine_fit_windows import bind_service as delegate
+        else:
+            from inferyard.platforms.engine_fit_macos import bind_service as delegate
+        return delegate(
+            engine, model_path, pid, url, lms_path=lms_path, models_root=models_root, served_model=served_model
         )
     _linux(proc_root)
     if lms_path is not None or models_root is not None:
         raise PreflightError("engine_fit_lms_options_wrong_engine")
     if engine not in ("vllm", "llama-cpp") or type(pid) is not int or pid < 1:
         raise PreflightError("engine_fit_invalid_service")
-    from inferyard.platforms.engine_fit_entrypoints import (
-        startup_binding,
-        validate_model,
-    )
+    from inferyard.platforms.engine_fit_entrypoints import startup_binding, validate_model
 
     try:
         origin, address, port = service_origin(url)
@@ -340,10 +262,7 @@ def bind_service(
         ticks = process_start_ticks(pid, proc_root)
         raw, arguments = _arguments(directory)
         startup_model, source, extras = startup_binding(
-            engine,
-            arguments,
-            (directory / "exe").resolve(strict=True),
-            (directory / "cwd").resolve(strict=True),
+            engine, arguments, (directory / "exe").resolve(strict=True), (directory / "cwd").resolve(strict=True)
         )
         model = validate_model(startup_model, model_path, source)
         model_stat = model.stat()
@@ -351,24 +270,11 @@ def bind_service(
         listener = _listener(pid, address, port, proc_root)
         if process_start_ticks(pid, proc_root) != ticks or _arguments(directory)[0] != raw:
             raise PreflightError("engine_fit_service_identity_changed")
-        return {
-            "pid": pid,
-            "start_ticks": ticks,
-            "origin": origin,
-            "address": address,
-            "port": port,
-            "executable_sha256": executable,
-            "argv_sha256": hashlib.sha256(raw).hexdigest(),
-            "listener_inode": listener,
-            "model_binding": {
-                "engine": engine,
-                "path": str(model),
-                "device": model_stat.st_dev,
-                "inode": model_stat.st_ino,
-                "source": source,
-            },
-            **extras,
-        }
+        return format_service_binding(
+            pid=pid, start_ticks=ticks, origin=origin, address=address, port=port,
+            executable_sha256=executable, raw_argv=raw, engine=engine, model=model,
+            model_stat=model_stat, source=source, extras=extras, listener_inode=listener,
+        )
     except (OSError, ValueError, IndexError, ContractError) as exc:
         raise PreflightError("engine_fit_service_identity_unavailable") from exc
 
@@ -376,13 +282,8 @@ def bind_service(
 def check_service(binding, *, proc_root=Path("/proc")) -> None:
     observer = binding.get("observer", {})
     current = bind_service(
-        binding["model_binding"]["engine"],
-        binding["model_binding"]["path"],
-        binding["pid"],
-        binding["origin"],
-        proc_root=proc_root,
-        lms_path=observer.get("path"),
-        models_root=observer.get("models_root"),
+        binding["model_binding"]["engine"], binding["model_binding"]["path"], binding["pid"], binding["origin"],
+        proc_root=proc_root, lms_path=observer.get("path"), models_root=observer.get("models_root"),
         served_model=observer.get("instance_id"),
     )
     if current != binding:
@@ -391,30 +292,19 @@ def check_service(binding, *, proc_root=Path("/proc")) -> None:
 
 def _process_row(pid, proc_root):
     fields = (proc_root / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
-    row = {
-        key: int(fields[index])
-        for key, index in (
-            ("ppid", 1),
-            ("start", 19),
-            ("user", 11),
-            ("system", 12),
-            ("rss", 21),
-        )
-    }
+    row = {k: int(fields[i]) for k, i in (("ppid", 1), ("start", 19), ("user", 11), ("system", 12), ("rss", 21))}
     if min(row.values()) < 0 or fields[0] in ("Z", "X", "x"):
         raise PreflightError("engine_fit_process_counter_unavailable")
     return row
 
 
 def _children(pid, proc_root):
-    children = set()
     tasks = list((proc_root / str(pid) / "task").iterdir())
     if not tasks:
         raise PreflightError("engine_fit_process_tree_unavailable")
-    for task in tasks:
-        if task.name.isdigit():
-            children.update(int(value) for value in (task / "children").read_text().split())
-    return children
+    return {
+        int(v) for task in tasks if task.name.isdigit() for v in (task / "children").read_text().split()
+    }
 
 
 def _tree_counters(binding, proc_root):
@@ -424,69 +314,42 @@ def _tree_counters(binding, proc_root):
         if pid in rows or len(rows) > 10000:
             raise PreflightError("engine_fit_process_tree_changed")
         row = _process_row(pid, proc_root)
-        if (parent is None and row["start"] != binding["start_ticks"]) or (
-            parent is not None and row["ppid"] != parent
-        ):
+        if (parent is None and row["start"] != binding["start_ticks"]) or (parent is not None and row["ppid"] != parent):
             raise PreflightError("engine_fit_service_identity_changed")
         rows[pid], children[pid] = row, _children(pid, proc_root)
         pending.extend((child, pid) for child in children[pid])
     for pid, row in rows.items():
         after = _process_row(pid, proc_root)
-        if any(after[key] != row[key] for key in ("start", "ppid")) or (
-            _children(pid, proc_root) != children[pid]
-        ):
+        if any(after[k] != row[k] for k in ("start", "ppid")) or _children(pid, proc_root) != children[pid]:
             raise PreflightError("engine_fit_process_tree_changed")
     return rows
 
 
 def resource_snapshot(binding, *, proc_root=Path("/proc")) -> dict:
-    if platform.system() == "Windows" and proc_root == Path("/proc"):
-        from inferyard.platforms.engine_fit_windows import (
-            resource_snapshot as windows_resources,
-        )
+    if proc_root == Path("/proc") and platform.system() in ("Windows", "Darwin"):
+        if platform.system() == "Windows":
+            from inferyard.platforms.engine_fit_windows import resource_snapshot as delegate
+        else:
+            from inferyard.platforms.engine_fit_macos import resource_snapshot as delegate
+        return delegate(binding)
 
-        return windows_resources(binding)
-    if platform.system() == "Darwin" and proc_root == Path("/proc"):
-        from inferyard.platforms.engine_fit_macos import resource_snapshot as macos_resources
-
-        return macos_resources(binding)
-    result = dict.fromkeys(
-        (
-            "memory_available_bytes",
-            "process_tree_rss_bytes",
-            "process_tree_cpu_seconds",
-            "process_count",
-        )
-    )
-    result.update(
-        scope={
-            "processes": "bound_pid_and_observed_live_descendants_via_proc_task_children",
-            "rss": "/proc/PID/stat:rss_pages; summed_shared_pages_may_be_counted_more_than_once",
-            "cpu": "/proc/PID/stat:utime+stime; cumulative_live_processes_excludes_exited_children",
-            "memory_available": "/proc/meminfo:MemAvailable; host_not_model_attribution",
-        },
-        missing_reasons={},
-    )
-    try:
+    def _read_memory():
         _linux(proc_root)
-        result["memory_available_bytes"] = memory_available(proc_root)
-    except PreflightError as exc:
-        result["missing_reasons"]["memory_available_bytes"] = str(exc)
-    try:
+        return memory_available(proc_root)
+
+    def _read_tree():
         _linux(proc_root)
         rows = _tree_counters(binding, proc_root)
         tick_rate, page_size = os.sysconf("SC_CLK_TCK"), os.sysconf("SC_PAGE_SIZE")
         if min(tick_rate, page_size) <= 0:
             raise PreflightError("engine_fit_counter_scale_unavailable")
-        result.update(
-            process_tree_rss_bytes=sum(row["rss"] for row in rows.values()) * page_size,
-            process_tree_cpu_seconds=sum(row["user"] + row["system"] for row in rows.values())
-            / tick_rate,
-            process_count=len(rows),
+        return (
+            sum(r["rss"] for r in rows.values()) * page_size,
+            sum(r["user"] + r["system"] for r in rows.values()) / tick_rate,
+            len(rows),
+            {"clock_ticks_per_second": tick_rate, "page_size_bytes": page_size},
         )
-        result["scope"].update(clock_ticks_per_second=tick_rate, page_size_bytes=page_size)
-    except (OSError, ValueError, IndexError, PreflightError) as exc:
-        reason = str(exc) if isinstance(exc, PreflightError) else "engine_fit_resource_unreadable"
-        for field in ("process_tree_rss_bytes", "process_tree_cpu_seconds", "process_count"):
-            result["missing_reasons"][field] = reason
-    return result
+
+    return build_resource_snapshot(
+        _LINUX_SCOPE, _read_memory, _read_tree, tree_errors=(OSError, ValueError, IndexError, PreflightError)
+    )

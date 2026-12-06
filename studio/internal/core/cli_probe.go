@@ -210,7 +210,7 @@ func (s *Service) cachedProbe(p string, st os.FileInfo, statErr error) (Inferyar
 	if s.probeResult.Status != "ok" || s.probePath != p || s.probeVersion != Version || s.probeSize != st.Size() || s.probeModTime != st.ModTime().UnixNano() {
 		return InferyardProbe{}, false
 	}
-	return copyProbe(s.probeResult), true
+	return clone(s.probeResult), true
 }
 
 func (s *Service) rememberProbe(gen uint64, p string, st os.FileInfo, statErr error, result InferyardProbe) {
@@ -227,7 +227,7 @@ func (s *Service) rememberProbe(gen uint64, p string, st os.FileInfo, statErr er
 	s.probeSize = st.Size()
 	s.probeModTime = st.ModTime().UnixNano()
 	s.probeCheckedAt = time.Now()
-	s.probeResult = copyProbe(result)
+	s.probeResult = clone(result)
 	s.probeMu.Unlock()
 	s.savePersistedProbeCache()
 }
@@ -286,15 +286,4 @@ func (s *Service) clearProbeCache() {
 		s.workerPool.Reset()
 	}
 	s.resetEngineChecks()
-}
-
-func copyProbe(v InferyardProbe) InferyardProbe {
-	c := InferyardProbe{Source: v.Source, Status: v.Status}
-	if v.Path != nil {
-		c.Path = ptr(*v.Path)
-	}
-	if v.Version != nil {
-		c.Version = ptr(*v.Version)
-	}
-	return c
 }

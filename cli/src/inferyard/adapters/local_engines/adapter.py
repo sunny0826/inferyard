@@ -29,25 +29,12 @@ class LocalEngineAdapter(LabAdapter):
     local_profile = True
     observation_mode = "native"
 
-    def __init__(
-        self,
-        origin,
-        *,
-        secret=None,
-        transport=None,
-        binding_verifier=None,
-        observer=None,
-        start_ticks=None,
-    ):
+    def __init__(self, origin, *, secret=None, transport=None, binding_verifier=None, observer=None, start_ticks=None):
         super().__init__(origin, secret=secret, transport=transport)
         self._verify_binding = binding_verifier or verify_bound_service
         self._start_ticks = start_ticks or process_start_ticks
-        self._observer = observer
-        self._service_binding = None
-        self._config = None
-        self.queue_ready = False
-        self._verified = False
-        self._seeded_from_preflight = False
+        self._observer, self._service_binding, self._config = observer, None, None
+        self.queue_ready = self._verified = self._seeded_from_preflight = False
 
     @staticmethod
     def request_body(config, prompt, *, stream=True):
@@ -61,23 +48,12 @@ class LocalEngineAdapter(LabAdapter):
             **({"cache_prompt": False} if prompt_cache_disabled(config) else {}),
         }
         if config["engine"]["family"] in STRATA_SERVER_FAMILIES:
-            model = config.get("model", {})
-            identity = " ".join(
-                (
-                    config["engine"]["served_model"],
-                    model.get("display_name", ""),
-                    model.get("local_path", ""),
-                )
-            ).lower()
-            native_qwen4 = "qwen4-35b-a3b" in identity
-            reasoning_mode = config["generation"].get("reasoning_mode")
-            if reasoning_mode is not None:
-                effort = "high" if native_qwen4 else "medium"
-                body["reasoning_effort"] = effort if reasoning_mode == "on" else "none"
+            m = config.get("model", {})
+            ident = " ".join((config["engine"]["served_model"], m.get("display_name", ""), m.get("local_path", ""))).lower()
+            if (mode := config["generation"].get("reasoning_mode")) is not None:
+                body["reasoning_effort"] = ("high" if "qwen4-35b-a3b" in ident else "medium") if mode == "on" else "none"
         elif "reasoning_mode" in config["generation"]:
-            body["chat_template_kwargs"] = {
-                "enable_thinking": config["generation"]["reasoning_mode"] == "on"
-            }
+            body["chat_template_kwargs"] = {"enable_thinking": config["generation"]["reasoning_mode"] == "on"}
         return body
 
     async def _bound(self, deadline):
@@ -86,42 +62,36 @@ class LocalEngineAdapter(LabAdapter):
             value = await asyncio.to_thread(self._verify_binding, self._config)
         if self._service_binding is not None and value != self._service_binding:
             raise PreflightError("local_engine_bound_service_changed")
-        self._service_binding = deepcopy(value)
-        self._verified = True
+        self._service_binding, self._verified = deepcopy(value), True
         return value
 
     def _same_incarnation(self):
-        """Start ticks are unique per process lifetime, so this proves no root or worker
-        was replaced since the last full verification without repeating it."""
-        service = self._service_binding
-        for row in (service, *service.get("workers", ())):
-            if self._start_ticks(row["pid"]) != row["start_ticks"]:
-                raise PreflightError("local_engine_bound_service_changed")
+        svc = self._service_binding
+        if any(self._start_ticks(r["pid"]) != r["start_ticks"] for r in (svc, *svc.get("workers", ()))):
+            raise PreflightError("local_engine_bound_service_changed")
 
     async def _confirm_bound(self, deadline):
-        """Fully verify once per run; per-request checks only prove the same incarnations."""
         if self._verified:
             self._same_incarnation()
             return self._service_binding
         return await self._bound(deadline)
 
     def seed_verified_binding(self, config, service_binding):
-        """Adopt the full binding already verified during static_preflight."""
-        self._config = deepcopy(config)
-        self._service_binding = deepcopy(service_binding)
-        self._verified = True
-        self._seeded_from_preflight = True
+        self._config, self._service_binding = deepcopy(config), deepcopy(service_binding)
+        self._verified = self._seeded_from_preflight = True
 
     async def verify_service(self, seconds):
-        """Full end-of-run verification: catches changes start ticks cannot (tree, mappings)."""
         await self._bound(time.monotonic() + seconds)
 
-    async def _endpoint(self, path, deadline, matrix):
-        record = await self.inspect_endpoint(path, deadline=deadline)
+    @staticmethod
+    def _record_body(path, record, matrix):
         matrix[path] = record
         if record["available"] is not True:
             raise PreflightError("local_engine_observation_unavailable")
         return record["body"]
+
+    async def _endpoint(self, path, deadline, matrix):
+        return self._record_body(path, await self.inspect_endpoint(path, deadline=deadline), matrix)
 
     async def _polystrata_status(self, deadline, store):
         record = await self.inspect_endpoint("/status", deadline=deadline)
@@ -131,98 +101,53 @@ class LocalEngineAdapter(LabAdapter):
         try:
             observed = sanitize_polystrata_status(record["body"])
         except FitTransportError:
-            store["/status"] = {
-                **record,
-                "available": None,
-                "missing_reason": "polystrata_status_invalid",
-                "body": None,
-            }
+            store["/status"] = {**record, "available": None, "missing_reason": "polystrata_status_invalid", "body": None}
             raise
         store["/status"] = {**record, "body": json.dumps(observed, sort_keys=True)}
         return observed
 
-    @staticmethod
-    def _record_body(path, record, matrix):
-        matrix[path] = record
-        if record["available"] is not True:
-            raise PreflightError("local_engine_observation_unavailable")
-        return record["body"]
-
     async def discover(self, config):
         if self._config is not None and config != self._config:
-            self._verified = False
-            self._seeded_from_preflight = False
+            self._verified = self._seeded_from_preflight = False
         self._config = deepcopy(config)
         family = config["engine"]["family"]
-        self.timing_definition = {
-            "llama-cpp": SERVER_DEFINITION,
-            "polystrata": STRATA_DEFINITION,
-            "strata": STRATA_DEFINITION,
-        }.get(family)
+        served = config["engine"]["served_model"]
+        self.timing_definition = {"llama-cpp": SERVER_DEFINITION, "polystrata": STRATA_DEFINITION, "strata": STRATA_DEFINITION}.get(family)
         deadline = time.monotonic() + config["execution"]["idle_wait_seconds"]
-        matrix = {}
-        verify_step = self._confirm_bound if self._seeded_from_preflight else self._bound
+        matrix, verify_step = {}, (self._confirm_bound if self._seeded_from_preflight else self._bound)
         try:
             binding = await verify_step(deadline)
-            if family == "lmstudio" and self._observer is None:
-                self._observer = LMStudioObserver(binding)
             if family == "lmstudio":
-                models(
-                    await self._endpoint("/v1/models", deadline, matrix),
-                    config["engine"]["served_model"],
-                    family=family,
-                )
+                self._observer = self._observer or LMStudioObserver(binding)
+                models(await self._endpoint("/v1/models", deadline, matrix), served, family=family)
                 async with asyncio.timeout_at(deadline):
                     payload = await self._observer.inspect()
                 properties = service(family, payload, config)
                 async with asyncio.timeout_at(deadline):
-                    normalized = queue(
-                        family, config["engine"]["served_model"], None, await self._observer.idle()
-                    )
-                matrix["lms:ps"] = {
-                    "available": True,
-                    "missing_reason": None,
-                    "status_code": None,
-                    "body": json.dumps(normalized, sort_keys=True),
-                }
+                    norm = queue(family, served, None, await self._observer.idle())
+                matrix["lms:ps"] = {"available": True, "missing_reason": None, "status_code": None, "body": json.dumps(norm, sort_keys=True)}
             elif family in STRATA_SERVER_FAMILIES:
                 ver_path = VERSION_PATHS[family]
                 r_models, r_health, r_ver, prom = await asyncio.gather(
-                    self.inspect_endpoint("/v1/models", deadline=deadline),
-                    self.inspect_endpoint("/health", deadline=deadline),
-                    self.inspect_endpoint(ver_path, deadline=deadline),
-                    self.inspect_endpoint("/metrics/prometheus", deadline=deadline),
+                    *(self.inspect_endpoint(p, deadline=deadline) for p in ("/v1/models", "/health", ver_path, "/metrics/prometheus"))
                 )
-                models(
-                    self._record_body("/v1/models", r_models, matrix),
-                    config["engine"]["served_model"],
-                    family=family,
-                )
+                models(self._record_body("/v1/models", r_models, matrix), served, family=family)
                 health = parse_json_body(self._record_body("/health", r_health, matrix))
-                payload = parse_json_body(self._record_body(ver_path, r_ver, matrix))
-                properties = service(family, payload, config, health=health)
+                properties = service(family, parse_json_body(self._record_body(ver_path, r_ver, matrix)), config, health=health)
                 matrix["/metrics/prometheus"] = prom
                 if prom["available"] is not True:
-                    sanitized = await self._polystrata_status(deadline, matrix)
-                    queue(family, config["engine"]["served_model"], None, sanitized)
+                    queue(family, served, None, await self._polystrata_status(deadline, matrix))
             else:
                 ver_path = VERSION_PATHS[family]
                 r_models, r_ver, r_metrics = await asyncio.gather(
-                    self.inspect_endpoint("/v1/models", deadline=deadline),
-                    self.inspect_endpoint(ver_path, deadline=deadline),
-                    self.inspect_endpoint("/metrics", deadline=deadline),
+                    *(self.inspect_endpoint(p, deadline=deadline) for p in ("/v1/models", ver_path, "/metrics"))
                 )
-                models(
-                    self._record_body("/v1/models", r_models, matrix),
-                    config["engine"]["served_model"],
-                    family=family,
-                )
-                payload = parse_json_body(self._record_body(ver_path, r_ver, matrix))
-                properties = service(family, payload, config)
+                models(self._record_body("/v1/models", r_models, matrix), served, family=family)
+                properties = service(family, parse_json_body(self._record_body(ver_path, r_ver, matrix)), config)
                 self._record_body("/metrics", r_metrics, matrix)
             await verify_step(deadline)
         except (FitTransportError, TimeoutError) as exc:
-            raise PreflightError("local_engine_discovery_failed:" + str(exc)) from exc
+            raise PreflightError(f"local_engine_discovery_failed:{exc}") from exc
         self.capability_evidence = {
             "definition": "local-engine-observation.v1",
             "mode": "native",
@@ -231,10 +156,7 @@ class LocalEngineAdapter(LabAdapter):
             "generation": "/v1/chat/completions",
             "endpoints": matrix,
             "request_id_scope": "client_only",
-            "native_cancel": {
-                "value": None,
-                "missing_reason": "request_cancel_endpoint_not_discovered",
-            },
+            "native_cancel": {"value": None, "missing_reason": "request_cancel_endpoint_not_discovered"},
             "process_evidence": "bound_local_process_and_assets_not_engine_drain",
         }
         self._properties = properties
@@ -275,22 +197,17 @@ class LocalEngineAdapter(LabAdapter):
         self.queue_ready = False
         if self._config is None:
             raise PreflightError("local_engine_discovery_required")
-        family = self._config["engine"]["family"]
+        family, served = self._config["engine"]["family"], self._config["engine"]["served_model"]
         deadline = time.monotonic() + seconds
+        default_src = "lms:ps" if family == "lmstudio" else "/metrics/prometheus" if family in STRATA_SERVER_FAMILIES else "/metrics"
         while True:
             signals = {}
             snapshot = {
                 "definition": "local-engine-queue.v1",
                 "family": family,
-                "served_model": self._config["engine"]["served_model"],
+                "served_model": served,
                 "binding": deepcopy(self._service_binding),
-                "source": (
-                    "lms:ps"
-                    if family == "lmstudio"
-                    else "/metrics/prometheus"
-                    if family in STRATA_SERVER_FAMILIES
-                    else "/metrics"
-                ),
+                "source": default_src,
                 "raw_metrics": None,
                 "observation": None,
                 "client_uncertain": self.native_uncertain,
@@ -304,51 +221,30 @@ class LocalEngineAdapter(LabAdapter):
                     prom = await self.inspect_endpoint("/metrics/prometheus", deadline=deadline)
                     signals["/metrics/prometheus"] = prom
                     if prom["available"] is True:
-                        snapshot["source"] = "/metrics/prometheus"
-                        snapshot["raw_metrics"] = prom["body"]
-                        observed = None
+                        snapshot["source"], snapshot["raw_metrics"], observed = "/metrics/prometheus", prom["body"], None
                     else:
-                        snapshot["source"] = "/status"
-                        observed = await self._polystrata_status(deadline, signals)
+                        snapshot["source"], observed = "/status", await self._polystrata_status(deadline, signals)
                 else:
-                    snapshot["raw_metrics"] = await self._endpoint("/metrics", deadline, signals)
-                    observed = None
-                snapshot["observation"] = queue(
-                    family, snapshot["served_model"], snapshot["raw_metrics"], observed
-                )
+                    snapshot["raw_metrics"], observed = await self._endpoint("/metrics", deadline, signals), None
+                snapshot["observation"] = queue(family, served, snapshot["raw_metrics"], observed)
                 if snapshot["observation"]["idle"]:
                     await self._confirm_bound(deadline)
             except asyncio.CancelledError:
                 self.native_uncertain = True
                 raise
             except (PreflightError, FitTransportError, TimeoutError) as exc:
-                snapshot["observation"] = None
-                snapshot["missing_reason"] = "local_engine_queue_unverified"
-                self.native_uncertain = True
+                snapshot["observation"], snapshot["missing_reason"], self.native_uncertain = None, "local_engine_queue_unverified", True
                 cause = exc.__cause__
                 print(
-                    "local_engine_queue_unverified: "
-                    + f"{type(exc).__name__}({exc})"
+                    f"local_engine_queue_unverified: {type(exc).__name__}({exc})"
                     + (f" from {type(cause).__name__}({cause})" if cause else ""),
                     file=sys.stderr,
                 )
             snapshot["client_uncertain"] = self.native_uncertain
             signals["queue_snapshot"] = snapshot
-            self.queue_ready = (
-                snapshot["observation"] is not None
-                and snapshot["observation"]["idle"]
-                and not self.native_uncertain
-            )
+            self.queue_ready = bool(snapshot["observation"] and snapshot["observation"]["idle"] and not self.native_uncertain)
             if observe:
-                observe(
-                    "unknown",
-                    {
-                        "signals": signals,
-                        "scope": "native_endpoints",
-                        "missing_reason": "native_lifecycle_unavailable",
-                        "cancellation": getattr(self, "native_cancellation", None),
-                    },
-                )
+                observe("unknown", {"signals": signals, "scope": "native_endpoints", "missing_reason": "native_lifecycle_unavailable", "cancellation": getattr(self, "native_cancellation", None)})
             if self.queue_ready:
                 return True
             if self.native_uncertain or time.monotonic() >= deadline:

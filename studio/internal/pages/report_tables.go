@@ -190,12 +190,7 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 				ui.Box(c).MinWidth(tabularSampleWidth(c, pageSample, t.Type.Caption, 400)).Shrink(0).AlignItems(ui.End).Children(func() {
 					ui.Text(c, pageStatus).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 				})
-				if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "common.pagination.prev_cases")).Disabled(pages <= 1 || r.requestsPage == 0).Clicked() {
-					r.requestsPage--
-				}
-				if outlineIconButton(c, remixicon.ArrowRight, tr(c, "common.pagination.next_cases")).Disabled(pages <= 1 || r.requestsPage >= pages-1).Clicked() {
-					r.requestsPage++
-				}
+				renderPagerArrows(c, &r.requestsPage, pages, tr(c, "common.pagination.prev_cases"), tr(c, "common.pagination.next_cases"))
 			})
 		}
 	}
@@ -220,12 +215,7 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 		if totalCount >= 5 || hasScored || activeFilter {
 			prevQuery, prevFilter := r.requestsQuery, r.requestsFilter
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				searchPlaceholder := tr(c, "reports.tables.requests.search_placeholder")
-				box := studioTextBox(c, &r.requestsQuery).Width(220).MaxWidthPercent(100).
-					Placeholder(searchPlaceholder).Label(searchPlaceholder)
-				if box.Focused() && r.requestsQuery != "" && box.Shortcut(0, ui.KeyEscape) {
-					r.requestsQuery = ""
-				}
+				searchQueryBox(c, &r.requestsQuery, tr(c, "reports.tables.requests.search_placeholder"), 220)
 				if hasScored || r.requestsFilter != "" {
 					filterOpts := []components.NativeSelectOption[string]{
 						{Value: "", Label: tr(c, "dashboard.history.filter.all")},
@@ -256,23 +246,12 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 		ui.Column(c.Key("report-requests-body")).FillWidth().MinWidth(0).MinHeight(240).
 			Transition(sizeHeightTransition(c)).Children(func() {
 			if filteredCount == 0 {
-				emptyGuideCard(c, emptyGuideOptions{
-					Icon:        remixicon.FileSearch,
-					Title:       tr(c, "common.table.no_match_title"),
-					Description: tr(c, "common.table.no_match_desc"),
-					Surface:     emptySunken,
-					Action: func() {
-						ghostButton(c, tr(c, "common.table.clear_filters")).OnClick(func() {
-							r.requestsQuery = ""
-							r.requestsFilter = ""
-							r.requestsPage = 0
-						})
-					},
+				tableNoMatchEmptyState(c, func() {
+					r.requestsQuery, r.requestsFilter, r.requestsPage = "", "", 0
 				})
 				return
 			}
-			start := r.requestsPage * reportRequestPageSize
-			visible := filtered[start:min(start+reportRequestPageSize, filteredCount)]
+			visible, _, _ := paginateSlice(filtered, &r.requestsPage, reportRequestPageSize)
 			selectableTable(&r.requests, func(i int) any { return visible[i].origIndex }, func(i int) string { return visible[i].request.CaseID })
 			columns := []ui.TableColumn{
 				{Title: tr(c, "common.col.case"), MinWidth: c.Theme().Rem(13)},
@@ -281,7 +260,7 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 				{Title: tr(c, "common.col.quality"), MinWidth: c.Theme().Rem(7)},
 				{Title: tr(c, "reports.tables.col_latency"), MinWidth: c.Theme().Rem(7)},
 			}
-			applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
+			insetTableBox(c, "", false, func() {
 				pageTable(c.Key("report-requests"), &r.requests, tr(c, "reports.tables.requests.aria_label"), columns, len(visible), func(row, col int) {
 					request := visible[row].request
 					switch col {

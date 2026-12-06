@@ -28,8 +28,6 @@ else:
 LOCK_PATH = _HOST_ROOT / "inferyard-host.lock"
 STATE_PATH = _HOST_ROOT / "inferyard-host.state.json"
 LOCK_FORMAT_VERSION = 1
-
-
 _safe_file = safe_file
 
 
@@ -47,12 +45,10 @@ def _lock(fd, *, release=False):
 
 class HostLock:
     def __init__(self):
-        self.fd = None
-        self.state = None
-        self._fds = []
-        self._locked_fds = set()
-        self._identities = {}
-        self.local_service = None
+        self.fd = self.state = self.local_service = None
+        self._fds: list[int] = []
+        self._locked_fds: set[int] = set()
+        self._identities: dict = {}
 
     def _acquire(self, path):
         root = root_identity(path.parent)
@@ -82,21 +78,15 @@ class HostLock:
     def __enter__(self):
         try:
             self.fd = self._acquire(LOCK_PATH)
-            raw = read_bytes(STATE_PATH)
-            if raw is None:
-                publish_state(
-                    STATE_PATH,
-                    {"schema_version": LOCK_FORMAT_VERSION, "dirty": False},
-                    overwrite=False,
-                )
+            if (raw := read_bytes(STATE_PATH)) is None:
+                publish_state(STATE_PATH, {"schema_version": LOCK_FORMAT_VERSION, "dirty": False}, overwrite=False)
                 raw = read_bytes(STATE_PATH)
             state = decode(raw)
             state.pop("migration", None)
             self.state = validate_state(state)
             return self
         except BaseException as exc:
-            cleanup_error = self._release_fds()
-            if cleanup_error is not None:
+            if self._release_fds() is not None:
                 exc.add_note("host_lock_cleanup_failed")
             if isinstance(exc, OSError):
                 raise PreflightError("host_lock_unavailable") from exc
@@ -110,24 +100,13 @@ class HostLock:
         self.state = state
 
     def dirty(self, run_id, endpoint, request_id, *, kind="run"):
-        self.write(
-            {
-                "schema_version": LOCK_FORMAT_VERSION,
-                "dirty": True,
-                "dirty_token": uuid.uuid4().hex,
-                "run_id": run_id,
-                "kind": kind,
-                "endpoint": endpoint["url"],
-                "server_pid": endpoint["server_pid"],
-                "process_start_ticks": endpoint["process_start_ticks"],
-                "request_id": request_id,
-                **(
-                    {"local_service": self.local_service or self.state["local_service"]}
-                    if self.local_service or (self.state and "local_service" in self.state)
-                    else {}
-                ),
-            }
-        )
+        local = self.local_service or (self.state.get("local_service") if self.state else None)
+        self.write({
+            "schema_version": LOCK_FORMAT_VERSION, "dirty": True, "dirty_token": uuid.uuid4().hex,
+            "run_id": run_id, "kind": kind, "endpoint": endpoint["url"],
+            "server_pid": endpoint["server_pid"], "process_start_ticks": endpoint["process_start_ticks"],
+            "request_id": request_id, **({"local_service": local} if local is not None else {}),
+        })
 
     def clean(self):
         if self.state:
@@ -138,13 +117,7 @@ class HostLock:
 
     def verify_manual_recovery(self, token, note, new_endpoint):
         old = self.state
-        if (
-            not old
-            or not old["dirty"]
-            or token != old.get("dirty_token")
-            or not note
-            or not note.strip()
-        ):
+        if not old or not old["dirty"] or token != old.get("dirty_token") or not note or not note.strip():
             raise PreflightError("invalid_recovery_confirmation")
         try:
             still_same = process_start_ticks(old["server_pid"]) == old["process_start_ticks"]
@@ -158,17 +131,9 @@ class HostLock:
             from inferyard.runtime.local_host import require_gone
 
             require_gone(old["local_service"]["service"], process_start_ticks)
-        if (new_endpoint["server_pid"], new_endpoint["process_start_ticks"]) == (
-            old["server_pid"],
-            old["process_start_ticks"],
-        ):
+        if (new_endpoint["server_pid"], new_endpoint["process_start_ticks"]) == (old["server_pid"], old["process_start_ticks"]):
             raise PreflightError("recovery_requires_new_process")
-        return {
-            "dirty_token": token,
-            "note": note,
-            "old_process_gone": True,
-            "old_run_id": old["run_id"],
-        }
+        return {"dirty_token": token, "note": note, "old_process_gone": True, "old_run_id": old["run_id"]}
 
     def _release_fds(self):
         error = None
@@ -178,13 +143,11 @@ class HostLock:
                     try:
                         _lock(fd, release=True)
                     except BaseException as exc:
-                        if error is None:
-                            error = exc
+                        error = error or exc
                 try:
                     os.close(fd)
                 except BaseException as exc:
-                    if error is None:
-                        error = exc
+                    error = error or exc
         finally:
             self._fds.clear()
             self._locked_fds.clear()
@@ -193,6 +156,5 @@ class HostLock:
         return error
 
     def __exit__(self, *args):
-        error = self._release_fds()
-        if error is not None:
+        if (error := self._release_fds()) is not None:
             raise error

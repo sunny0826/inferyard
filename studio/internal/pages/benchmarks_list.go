@@ -230,15 +230,11 @@ func (s *viewState) renderActiveFlowRow(c *ui.Context) {
 	if s.engine != "" {
 		sub = s.engine + " · " + sub
 	}
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-active-flow")).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			BoldTitle: true,
-			Leading:   func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
-			Title:     title,
-			Subtitle:  sub,
+	compactListRowCard(c, "bench-active-flow", func(iconR float32) listRowOptions {
+		return listRowOptions{
+			Leading:  func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
+			Title:    title,
+			Subtitle: sub,
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					computeBackendBadge(c, s.engineComputeBackendByName(s.engine))
@@ -246,8 +242,8 @@ func (s *viewState) renderActiveFlowRow(c *ui.Context) {
 				})
 			},
 			OnClick: func() { s.benchFlowOpen = true },
-		})
-	})
+		}
+	}, nil)
 }
 
 func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
@@ -290,15 +286,11 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 	}
 	sweepID := lookup.sweepIDForTask(task)
 	openedSweep := false
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-task-"+task.TaskId)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			BoldTitle: true,
-			Leading:   func() { engineIconBox(c, s.engineIconHint(iconEngName), 32, iconR) },
-			Title:     title,
-			Subtitle:  sub,
+	compactListRowCard(c, "bench-task-"+task.TaskId, func(iconR float32) listRowOptions {
+		return listRowOptions{
+			Leading:  func() { engineIconBox(c, s.engineIconHint(iconEngName), 32, iconR) },
+			Title:    title,
+			Subtitle: sub,
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					taskBackend := task.Backend
@@ -345,7 +337,8 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 				}
 				s.selectTask(task.TaskId)
 			},
-		})
+		}
+	}, func(_ float32) {
 		if isLive {
 			ui.Box(c).FillWidth().Padding(0, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
 				progressBar(c, liveProgress, title).Height(4)
@@ -382,26 +375,19 @@ func (s *viewState) benchmarkTaskSubtitle(c *ui.Context, task core.RunTask) stri
 	} else if engine := strings.TrimSpace(task.EngineName); engine != "" {
 		parts = append(parts, engine)
 	}
-	if terminal(task.State) {
+	switch {
+	case terminal(task.State):
 		if ts := cmp.Or(emptyText(task.FinishedAt), emptyText(task.StartedAt), task.CreatedAt); ts != "" {
 			parts = append(parts, formatTimestamp(ts))
 		}
-		if len(parts) == 0 {
-			return taskLabelFor(contextLocale(c), task)
-		}
-		return strings.Join(parts, " · ")
-	}
-	if task.Queued || task.State == "queued" {
+	case task.Queued || task.State == "queued":
 		if ts := cmp.Or(emptyText(task.StartedAt), task.CreatedAt); ts != "" {
 			parts = append(parts, formatTimestamp(ts))
 		}
-		if len(parts) == 0 {
-			return taskLabelFor(contextLocale(c), task)
+	default:
+		if live := s.benchmarkLiveProgressText(c, task); live != "" {
+			parts = append(parts, live)
 		}
-		return strings.Join(parts, " · ")
-	}
-	if live := s.benchmarkLiveProgressText(c, task); live != "" {
-		parts = append(parts, live)
 	}
 	if len(parts) == 0 {
 		return taskLabelFor(contextLocale(c), task)
@@ -429,26 +415,16 @@ func reportAlreadyListed(rep core.ReportSummary, seen map[string]bool) bool {
 }
 
 func taskStatusBadgeMinWidth(c *ui.Context) float32 {
-	fontSize := c.Theme().Rem(.86)
 	loc := contextLocale(c)
-	var maxW float32
-	for _, state := range []string{"starting", "running", "cancelling", "done", "failed", "cancelled", "queued"} {
-		if w := tabularSampleWidth(c, stateLabelFor(loc, state), fontSize, 400); w > maxW {
-			maxW = w
-		}
-	}
-	return maxW + 12 + tokens(c).Density.Tight
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
+		stateLabelFor(loc, "starting"), stateLabelFor(loc, "running"), stateLabelFor(loc, "cancelling"),
+		stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
 }
 
 func sweepStateBadgeMinWidth(c *ui.Context) float32 {
-	fontSize := c.Theme().Rem(.86)
-	var maxW float32
-	for _, state := range []string{core.SweepStateRunning, core.SweepStateCompleted, core.SweepStateInterrupted, core.SweepStateCancelled, "preparing"} {
-		if w := tabularSampleWidth(c, sweepStateLabelFor(c, state), fontSize, 400); w > maxW {
-			maxW = w
-		}
-	}
-	return maxW + 12 + tokens(c).Density.Tight
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
+		sweepStateLabelFor(c, core.SweepStateRunning), sweepStateLabelFor(c, core.SweepStateCompleted),
+		sweepStateLabelFor(c, core.SweepStateInterrupted), sweepStateLabelFor(c, core.SweepStateCancelled), sweepStateLabelFor(c, "preparing"))
 }
 
 func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {

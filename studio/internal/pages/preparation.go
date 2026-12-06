@@ -64,15 +64,7 @@ func (s *viewState) syncSavedGroups(patch map[string]json.RawMessage, submitted 
 }
 
 func (s *viewState) applySavedGroups(patch map[string]json.RawMessage, submitted settingDraft, value core.SettingsResponse) {
-	update := s.win.Update
-	if s.updateWindow != nil {
-		update = s.updateWindow
-	}
-	if s.win == nil && s.updateWindow == nil {
-		s.syncSavedGroups(patch, submitted, value)
-		return
-	}
-	update(func() { s.syncSavedGroups(patch, submitted, value) })
+	s.runOnUI(func() { s.syncSavedGroups(patch, submitted, value) })
 }
 
 func (s *viewState) persistSettings(patch map[string]json.RawMessage, submitted settingDraft, message string) (string, *core.ApiError) {
@@ -185,12 +177,7 @@ func (s *viewState) saveWorkspaceSettings(c *ui.Context) {
 	if s.workspace != emptyText(s.settings.Settings.WorkspaceRoot) {
 		patch["workspace_root"], _ = json.Marshal(s.workspace)
 	}
-	if s.simulate(previewSettings{patch: patch}) {
-		return
-	}
-	submitted := s.settingsDraft()
-	savedMsg := tr(c, "settings.workspace.saved")
-	s.workAs("save-workspace", func() (string, *core.ApiError) { return s.persistSettings(patch, submitted, savedMsg) })
+	s.applySettingsPatch("save-workspace", patch, tr(c, "settings.workspace.saved"))
 }
 
 func (s *viewState) workspaceEdited() bool {
@@ -221,13 +208,7 @@ func (s *viewState) settingsUnsaved() bool {
 
 func (s *viewState) settingsDiscardDialog(c *ui.Context) {
 	c.Key("settings-discard-dialog")
-	result := studioAlertDialog(c, &s.settingsLeaveConfirm, components.AlertDialogOptions{
-		DialogOptions: components.DialogOptions{Label: tr(c, "settings.discard.label")},
-		Title:         tr(c, "settings.discard.title"),
-		Message:       tr(c, "settings.discard.message"),
-		ConfirmLabel:  tr(c, "settings.discard.confirm"),
-		CancelLabel:   tr(c, "settings.discard.cancel"),
-	})
+	result := confirmAlertDialog(c, &s.settingsLeaveConfirm, tr(c, "settings.discard.label"), tr(c, "settings.discard.title"), tr(c, "settings.discard.message"), tr(c, "settings.discard.confirm"), tr(c, "settings.discard.cancel"), false)
 	switch result {
 	case components.DialogConfirmed:
 		s.loadSettings(s.settings)

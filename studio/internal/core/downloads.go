@@ -27,8 +27,21 @@ type downloadEntry struct {
 	replacedEngine  *replacedEngineTarget
 }
 
-var outputName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-var revision = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
+type downloadRetrySpec struct {
+	retryOf     string
+	prevOutName string
+	prevOutDir  string
+	displayName string
+	totalBytes  *int64
+	dataDir     string
+	modelSource string
+}
+
+var (
+	outputName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	revision   = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
+	repoOwner  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+)
 
 func parsePinnedSourceParts(source string) ([]string, bool) {
 	u, e := url.Parse(source)
@@ -59,8 +72,7 @@ func parsePinnedSourceParts(source string) ([]string, bool) {
 			return nil, false
 		}
 	}
-	owner := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	if len(p) < 4 || !owner.MatchString(p[0]) || !owner.MatchString(p[1]) || !revision.MatchString(p[3]) {
+	if len(p) < 4 || !repoOwner.MatchString(p[0]) || !repoOwner.MatchString(p[1]) || !revision.MatchString(p[3]) {
 		return nil, false
 	}
 	return p, true
@@ -87,118 +99,84 @@ func PinnedSourceRevision(source string) string {
 	return p[3]
 }
 
-func (s *Service) activeDownloadLocked(kind, root, sourceURL, requestedSource string) (DownloadTask, bool) {
-	for _, d := range s.downloads {
-		if d.Task.Kind != kind || d.Task.State != "downloading" {
-			continue
-		}
-		if root != "" {
-			if !filepath.IsAbs(d.Task.OutDir) {
-				continue
-			}
-			if _, err := Resolve(root, d.Task.OutDir); err != nil {
-				continue
-			}
-		}
-		for _, want := range []string{sourceURL, requestedSource} {
-			if want == "" {
-				continue
-			}
-			if d.Task.SourceUrl == want || (d.Task.RequestedSourceUrl != "" && d.Task.RequestedSourceUrl == want) {
-				return clone(d.Task), true
-			}
-		}
-	}
-	return DownloadTask{}, false
-}
-
-func (s *Service) activeRetryOrDownloadLocked(retryOf, kind, root, sourceURL string) (DownloadTask, bool) {
-	inRoot := func(d *downloadEntry) bool {
-		if root == "" {
-			return true
-		}
-		if !filepath.IsAbs(d.Task.OutDir) {
-			return false
-		}
-		_, err := Resolve(root, d.Task.OutDir)
-		return err == nil
-	}
-	if retryOf != "" {
-		for _, d := range s.downloads {
-			if d.Task.State == "downloading" && d.retryOf == retryOf && inRoot(d) {
-				return clone(d.Task), true
-			}
-		}
-	}
-	if sourceURL != "" {
-		for _, d := range s.downloads {
-			if d.Task.Kind == kind && d.Task.State == "downloading" && d.Task.SourceUrl == sourceURL && inRoot(d) {
-				return clone(d.Task), true
-			}
-		}
-	}
-	return DownloadTask{}, false
-}
-
 func (s *Service) CreateModelDownload(req CreateDownloadRequest, tokenEnv string) (DownloadTask, *ApiError) {
 	return s.createModelDownload(req, "", tokenEnv)
 }
 
 func (s *Service) createModelDownload(req CreateDownloadRequest, requestedSource, tokenEnv string) (DownloadTask, *ApiError) {
+	return s.createModelDownloadWithRetry(req, requestedSource, tokenEnv, nil)
+}
+
+func (s *Service) createModelDownloadWithRetry(req CreateDownloadRequest, requestedSource, tokenEnv string, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
 	if (req.OutName != "" && !ValidDownloadName(req.OutName)) || (!validSource(req.SourceUrl) && !validDirectorySource(req.SourceUrl)) || (tokenEnv != "" && !envName.MatchString(tokenEnv)) {
 		return DownloadTask{}, Err("invalid_request")
 	}
-	u := s.userSettings()
-	root, apiErr := s.downloadRoot("model", u)
+	u, root, cliPath, apiErr := s.prepareDownloadEnv("model")
 	if apiErr != nil {
 		return DownloadTask{}, apiErr
-	}
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return DownloadTask{}, cliProbeError(p)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if apiErr := s.admitDownloadLocked(); apiErr != nil {
 		return DownloadTask{}, apiErr
 	}
-	if req.OutName == "" {
+	retryOf := ""
+	if retry != nil {
+		retryOf = retry.retryOf
+	}
+	if retry != nil {
+		if existing, found := s.activeDownloadMatchLocked(retryOf, "model", root, req.SourceUrl, ""); found {
+			return existing, nil
+		}
+	} else if req.OutName == "" {
 		if existing, found := s.activeDownloadLocked("model", root, req.SourceUrl, requestedSource); found {
 			return existing, nil
 		}
 	}
 	base := resolveAutoDownloadName("model", req.SourceUrl)
-	name, dir, failure := s.downloadOutputLocked(root, req.OutName, base)
+	name, dir, resume, partBytes, failure := s.resolveOutputWithRetryLocked(root, "model", u, req.SourceUrl, req.OutName, base, retry)
 	if failure != nil {
 		return DownloadTask{}, failure
+	}
+	displayName := ResolveDownloadDisplayName("model", req.SourceUrl)
+	totalBytes := catalogTotalBytes(req.SourceUrl)
+	if retry != nil {
+		if retry.displayName != "" {
+			displayName = retry.displayName
+		}
+		if retry.totalBytes != nil {
+			totalBytes = ptr(*retry.totalBytes)
+		}
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	d := &downloadEntry{Task: DownloadTask{
 		Kind:               "model",
-		DisplayName:        ResolveDownloadDisplayName("model", req.SourceUrl),
+		DisplayName:        displayName,
 		TaskId:             uuid(),
 		State:              "downloading",
 		SourceUrl:          req.SourceUrl,
 		RequestedSourceUrl: requestedSource,
 		OutName:            name,
 		OutDir:             dir,
-		TotalBytes:         catalogTotalBytes(req.SourceUrl),
+		DownloadedBytes:    partBytes,
+		TotalBytes:         totalBytes,
 		StartedAt:          now(),
-	}, cancel: cancel, tokenEnv: tokenEnv}
-	s.downloads = append(s.downloads, d)
-	s.Bus.Publish("download.state", map[string]any{"task": d.Task})
-	go s.download(ctx, *p.Path, d)
-	return clone(d.Task), nil
+	}, cancel: cancel, tokenEnv: tokenEnv, resume: resume, retryOf: retryOf}
+	snap := s.registerDownloadLocked(d)
+	go s.download(ctx, cliPath, d)
+	return snap, nil
 }
+
 func (s *Service) Downloads() []DownloadTask {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []DownloadTask{}
+	out := make([]DownloadTask, 0, len(s.downloads))
 	for i := len(s.downloads) - 1; i >= 0; i-- {
 		out = append(out, clone(s.downloads[i].Task))
 	}
 	return out
 }
+
 func (s *Service) CancelDownload(id string) (DownloadTask, *ApiError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -213,6 +191,7 @@ func (s *Service) CancelDownload(id string) (DownloadTask, *ApiError) {
 	}
 	return DownloadTask{}, Err("not_found")
 }
+
 func (s *Service) download(ctx context.Context, binary string, d *downloadEntry) {
 	defer d.cancel()
 	type result struct {
@@ -245,7 +224,7 @@ func (s *Service) download(ctx context.Context, binary string, d *downloadEntry)
 		at    time.Time
 		bytes int64
 	}
-	window := []reading{}
+	var window []reading
 	poll := func() {
 		entries, e := os.ReadDir(d.Task.OutDir)
 		if e != nil {
@@ -306,8 +285,7 @@ loop:
 			e = json.Unmarshal(cr.Details, &result)
 		}
 		if e != nil || result.Sha256 == "" {
-			raw, e1 := os.ReadFile(filepath.Join(d.Task.OutDir, "source.json"))
-			if e1 == nil {
+			if raw, e1 := os.ReadFile(filepath.Join(d.Task.OutDir, "source.json")); e1 == nil {
 				e = json.Unmarshal(raw, &result)
 			} else {
 				e = e1
@@ -352,7 +330,7 @@ func (s *Service) finishDownloadLocked(ctx context.Context, d *downloadEntry, ou
 			d.Task.State = "done"
 		}
 	}
-	s.Bus.Publish("download.state", map[string]any{"task": d.Task})
+	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
 }
 
 func (s *Service) CreateEngineDownload(source, outName string) (DownloadTask, *ApiError) {
@@ -360,24 +338,29 @@ func (s *Service) CreateEngineDownload(source, outName string) (DownloadTask, *A
 }
 
 func (s *Service) createEngineDownloadTask(source, outName, preferredBase, displayName string, knownBytes int64, replaced *replacedEngineTarget) (DownloadTask, *ApiError) {
+	return s.createEngineDownloadTaskWithRetry(source, outName, preferredBase, displayName, knownBytes, replaced, nil)
+}
+
+func (s *Service) createEngineDownloadTaskWithRetry(source, outName, preferredBase, displayName string, knownBytes int64, replaced *replacedEngineTarget, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
 	if !validEngineSource(source) || (outName != "" && !ValidDownloadName(outName)) {
 		return DownloadTask{}, Err("invalid_request")
 	}
-	u := s.userSettings()
-	root, apiErr := s.downloadRoot("engine", u)
+	u, root, cliPath, apiErr := s.prepareDownloadEnv("engine")
 	if apiErr != nil {
 		return DownloadTask{}, apiErr
-	}
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return DownloadTask{}, cliProbeError(p)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if apiErr := s.admitDownloadLocked(); apiErr != nil {
 		return DownloadTask{}, apiErr
 	}
-	if outName == "" {
+	retryOf := ""
+	if retry != nil {
+		retryOf = retry.retryOf
+		if existing, found := s.activeDownloadMatchLocked(retryOf, "engine", root, source, ""); found {
+			return existing, nil
+		}
+	} else if outName == "" {
 		if existing, found := s.activeDownloadLocked("engine", root, source, ""); found {
 			return existing, nil
 		}
@@ -386,7 +369,7 @@ func (s *Service) createEngineDownloadTask(source, outName, preferredBase, displ
 	if preferredBase != "" && ValidDownloadName(preferredBase) {
 		base = preferredBase
 	}
-	outName, dir, failure := s.downloadOutputLocked(root, outName, base)
+	outName, dir, resume, partBytes, failure := s.resolveOutputWithRetryLocked(root, "engine", u, source, outName, base, retry)
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
@@ -394,26 +377,31 @@ func (s *Service) createEngineDownloadTask(source, outName, preferredBase, displ
 		displayName = ResolveDownloadDisplayName("engine", source)
 	}
 	totalBytes := catalogTotalBytes(source)
-	if totalBytes == nil && knownBytes > 0 {
+	if retry != nil && retry.totalBytes != nil {
+		totalBytes = ptr(*retry.totalBytes)
+	} else if totalBytes == nil && knownBytes > 0 {
 		totalBytes = ptr(knownBytes)
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	d := &downloadEntry{Task: DownloadTask{
-		Kind:           "engine",
-		DisplayName:    displayName,
-		TaskId:         uuid(),
-		State:          "downloading",
-		SourceUrl:      source,
-		OutName:        outName,
-		OutDir:         dir,
-		TotalBytes:     totalBytes,
-		StartedAt:      now(),
-		ProgressReason: ptr("engine_transfer_progress_unavailable"),
-	}, cancel: cancel, replacedEngine: replaced}
-	s.downloads = append(s.downloads, d)
-	s.Bus.Publish("download.state", map[string]any{"task": d.Task})
-	go s.downloadEngine(ctx, *p.Path, d)
-	return clone(d.Task), nil
+	task := DownloadTask{
+		Kind:            "engine",
+		DisplayName:     displayName,
+		TaskId:          uuid(),
+		State:           "downloading",
+		SourceUrl:       source,
+		OutName:         outName,
+		OutDir:          dir,
+		DownloadedBytes: partBytes,
+		TotalBytes:      totalBytes,
+		StartedAt:       now(),
+	}
+	if partBytes == 0 {
+		task.ProgressReason = ptr("engine_transfer_progress_unavailable")
+	}
+	d := &downloadEntry{Task: task, cancel: cancel, resume: resume, retryOf: retryOf, replacedEngine: replaced}
+	snap := s.registerDownloadLocked(d)
+	go s.downloadEngine(ctx, cliPath, d)
+	return snap, nil
 }
 
 func enginePrepareArgs(sourceURL, outDir string, resume bool) []string {
@@ -441,19 +429,6 @@ func enginePrepareArgs(sourceURL, outDir string, resume bool) []string {
 
 func (s *Service) downloadEngine(ctx context.Context, binary string, d *downloadEntry) {
 	defer d.cancel()
-	if req, managed := managedEngineRequestFromTask(d.Task); managed {
-		family, release, build, failure := managedEngineBuild(req)
-		if failure != nil {
-			s.finishManagedEngineInstall(ctx, d, "", failure)
-			return
-		}
-		s.mu.Lock()
-		d.Task.TotalBytes, d.Task.DownloadedBytes, d.Task.ProgressReason = nil, 0, nil
-		s.mu.Unlock()
-		s.setManagedEngineStage(d, "preparing_uv", 1, 5)
-		s.runManagedEngineInstall(ctx, binary, d, family, release, build)
-		return
-	}
 	if d.Task.ProgressReason != nil {
 		s.Bus.Publish("download.progress", map[string]any{
 			"task_id": d.Task.TaskId, "downloaded_bytes": nil, "bytes_per_second": nil,
@@ -466,9 +441,8 @@ func (s *Service) downloadEngine(ctx context.Context, binary string, d *download
 		args = append(args, "--proxy-origin", proxy)
 	}
 	out, execErr := s.execStream(ctx, s.newStderrProgressHandler(d, &streamSeen), binary, args...)
-	var prepEng string
+	var prepEng, prepSHA string
 	var prepBytes int64
-	var prepSHA string
 	var prepOK bool
 	if out.ExitCode == inferyard.ExitComplete && execErr == nil && ctx.Err() == nil {
 		cr, parseErr := inferyard.Parse(out.Stdout)

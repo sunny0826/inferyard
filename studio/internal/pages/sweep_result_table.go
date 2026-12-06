@@ -83,15 +83,7 @@ func sweepTableIdentityColTitle(c *ui.Context, kind sweepTableKind) string {
 }
 
 func sweepExcludeSummary(c *ui.Context, it core.SweepItem) string {
-	if it.Status != core.SweepItemExcluded || it.Reason == "" {
-		return ""
-	}
-	detail := sweepExcludeLabelFor(c, it.Reason)
-	if it.EstimatedGB != nil && it.AvailableGB != nil {
-		est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
-		detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
-	}
-	return detail
+	return sweepPlanExcludeDetail(c, it.Status, it.Reason, it.EstimatedGB, it.AvailableGB)
 }
 
 func (s *viewState) renderSweepTableSection(
@@ -185,23 +177,14 @@ func (s *viewState) renderSweepTableSection(
 }
 
 func renderSweepTableHeader(c *ui.Context, rec core.SweepRecord, kind sweepTableKind, layout sweepTableLayout) {
-	t := tokens(c)
-	hdr := func(text string) ui.Element {
-		return ui.Text(c, text).Role(ui.RoleColumnHeader).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()
-	}
-	ui.Row(c).Role(ui.RoleRow).FillWidth().AlignItems(ui.Center).Gap(layout.colGap).
-		Padding(8, layout.padX).Background(t.Color.Sunken).Children(func() {
-		hdr("#").Width(layout.idxW).Shrink(0)
-		hdr(sweepTableIdentityColTitle(c, kind)).Grow(1).MinWidth(0)
-		hdr(tr(c, "common.status")).Width(layout.statusW).Shrink(0)
-		hdr(tr(c, "common.metric.pass_rate")).Width(layout.passW).Shrink(0)
-		ui.Row(c).Width(layout.speedW).Shrink(0).Justify(ui.End).Children(func() {
-			hdr(sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec)))
-		})
-		ui.Row(c).Width(layout.memW).Shrink(0).Justify(ui.End).Children(func() {
-			hdr(tr(c, "sweep.table.col.peak_memory"))
-		})
-		ui.Box(c).Width(layout.toggleW).Shrink(0)
+	flexTableHeader(c, layout.padX, layout.colGap, true, []flexTableCol{
+		{Title: "#", Width: layout.idxW},
+		{Title: sweepTableIdentityColTitle(c, kind)},
+		{Title: tr(c, "common.status"), Width: layout.statusW},
+		{Title: tr(c, "common.metric.pass_rate"), Width: layout.passW},
+		{Title: sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec)), Width: layout.speedW, Right: true},
+		{Title: tr(c, "sweep.table.col.peak_memory"), Width: layout.memW, Right: true},
+		{Width: layout.toggleW},
 	})
 }
 
@@ -306,11 +289,7 @@ func (s *viewState) renderSweepTableRow(
 			toggleBtn := ui.ButtonBase(c.Key(fmt.Sprintf("sweep-row-toggle-%s-%d", rec.ID, it.Index))).
 				Size(layout.toggleW, layout.toggleW).Shrink(0).Radius(t.Radius.Control).
 				AlignItems(ui.Center).Justify(ui.Center).Label(toggleLabel).Expanded(selected)
-			if toggleBtn.Pressed() {
-				toggleBtn.Background(t.Color.SurfacePressed)
-			} else if toggleBtn.Hovered() {
-				toggleBtn.Background(t.Color.SurfaceHover)
-			}
+			applyHoverPressBg(toggleBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 			if toggleBtn.Clicked() {
 				if selected {
 					*table.Selected = -1

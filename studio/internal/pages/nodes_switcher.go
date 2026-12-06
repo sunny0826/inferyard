@@ -278,15 +278,10 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 			studioSelectNoMatch(c, searchSt.query, len(nodes))
 		}
 
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		cardDivider(c)
 		addRow := ui.Row(c.Key("popover-add-node")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable()
-		if addRow.Pressed() {
-			addRow.Background(t.Color.SurfacePressed)
-		} else if addRow.Hovered() {
-			addRow.Background(t.Color.SurfaceHover)
-		}
+			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable()
+		applyHoverPressBg(addRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 		if addRow.Clicked() {
 			s.nodes.switcherOpen = false
 			s.openAddNodeDialog()
@@ -429,43 +424,33 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 				})
 			}
 
-			checkLabel := tr(c, "nodes.action.check")
-			checkBtn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
-				Label(checkLabel + " · " + name).Disabled(checking || s.busy)
-			checkBtn.Children(func() {
+			switcherGhostBtn := func(tip string, disabled bool, content func()) ui.Element {
+				b := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
+					Label(tip + " · " + name).Disabled(disabled)
+				b.Children(content)
+				studioTooltip(c, b, tip)
+				return b
+			}
+			if switcherGhostBtn(tr(c, "nodes.action.check"), checking || s.busy, func() {
 				if checking {
 					dotLoader(c, dots.PatternRadar, 14, stateColor(c, stateActive), "")
-					return
+				} else {
+					components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				}
-				components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-			})
-			studioTooltip(c, checkBtn, checkLabel)
-			if checkBtn.Clicked() {
+			}).Clicked() {
 				s.checkNode(nodeID)
 			}
-
-			cfgLabel := tr(c, "nodes.action.config")
-			cfgBtn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
-				Label(cfgLabel + " · " + name)
-			cfgBtn.Children(func() {
+			if switcherGhostBtn(tr(c, "nodes.action.config"), false, func() {
 				components.Icon(c, remixicon.Eye).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-			})
-			studioTooltip(c, cfgBtn, cfgLabel)
-			if cfgBtn.Clicked() {
+			}).Clicked() {
 				s.nodes.switcherOpen = false
 				s.openNodeConfig(nodeID)
 			}
-
 			if slots.hasRemove {
 				if !isLocal {
-					rmLabel := tr(c, "nodes.action.remove")
-					rmBtn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
-						Label(rmLabel + " · " + name)
-					rmBtn.Children(func() {
+					if switcherGhostBtn(tr(c, "nodes.action.remove"), false, func() {
 						components.Icon(c, remixicon.Trash).Size(14, 14).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
-					})
-					studioTooltip(c, rmBtn, rmLabel)
-					if rmBtn.Clicked() {
+					}).Clicked() {
 						s.nodes.switcherOpen = false
 						s.requestRemoveNode(nodeID)
 					}

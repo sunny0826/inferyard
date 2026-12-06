@@ -92,19 +92,11 @@ func shortRunIDTime(runID string) string {
 }
 
 func reportRunDotColor(c *ui.Context, run core.ReportRun) ui.Color {
-	t := tokens(c)
 	q := run.Dashboard.Quality
 	if q.Numerator == nil || q.Denominator == nil || *q.Denominator <= 0 {
-		return t.Color.BorderStrong
+		return tokens(c).Color.BorderStrong
 	}
-	if !q.Complete {
-		return t.Color.Active.Solid
-	}
-	ratio := float64(*q.Numerator) / float64(*q.Denominator)
-	if ratio < 0.5 {
-		return t.Color.Warning.Solid
-	}
-	return t.Color.Success.Solid
+	return reportQualityDotColor(c, q, float64(*q.Numerator)/float64(*q.Denominator))
 }
 
 func reportRunSpeedValue(run core.ReportRun, preferDecode bool) *float64 {
@@ -275,36 +267,14 @@ func orderedBatchRunIndices(runs []core.ReportRun, sortMode int, preferDecode bo
 		return cmp.Compare(rb, ra)
 	}
 	compareSpeed := func(a, b int) int {
-		sa := reportRunSpeedValue(runs[a], preferDecode)
-		sb := reportRunSpeedValue(runs[b], preferDecode)
-		if (sa != nil) != (sb != nil) {
-			if sa != nil {
-				return -1
-			}
-			return 1
-		}
-		if sa == nil {
-			return 0
-		}
-		return cmp.Compare(*sb, *sa)
+		return cmpDescFloatPtr(reportRunSpeedValue(runs[a], preferDecode), reportRunSpeedValue(runs[b], preferDecode))
 	}
 	slices.SortStableFunc(indices, func(a, b int) int {
+		first, second := compareQuality, compareSpeed
 		if sortMode == batchOverviewSortSpeed {
-			if d := compareSpeed(a, b); d != 0 {
-				return d
-			}
-			if d := compareQuality(a, b); d != 0 {
-				return d
-			}
-			return cmp.Compare(a, b)
+			first, second = compareSpeed, compareQuality
 		}
-		if d := compareQuality(a, b); d != 0 {
-			return d
-		}
-		if d := compareSpeed(a, b); d != 0 {
-			return d
-		}
-		return cmp.Compare(a, b)
+		return cmp.Or(first(a, b), second(a, b), cmp.Compare(a, b))
 	})
 	return indices
 }

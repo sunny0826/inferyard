@@ -65,11 +65,7 @@ func (s *viewState) destructiveAction(c *ui.Context, option destructiveOption) b
 
 func (s *viewState) destructiveActionWithTrigger(c *ui.Context, option destructiveOption, alignRight bool, renderTrigger func(open bool) ui.Element) bool {
 	t := tokens(c)
-	request := destructiveRequest{kind: string(option.kind), id: option.id}
-	if option.kind == destructiveStopEngine {
-		request.pid, request.startTicks = s.engineState.Pid, s.engineState.StartTicks
-		s.dropStaleStopPrompt()
-	}
+	request := s.destructiveRequestFor(option)
 	c.Key("popconfirm-" + string(option.kind) + "-" + option.id)
 	open := s.pendingDestructive == request
 	trigger := renderTrigger(open)
@@ -105,23 +101,26 @@ func (s *viewState) destructiveActionWithTrigger(c *ui.Context, option destructi
 	if !open && s.pendingDestructive == request {
 		s.pendingDestructive = destructiveRequest{}
 	}
-	if confirmed && (option.disabled || !s.destructiveTargetValid(request)) {
-		s.pendingDestructive = destructiveRequest{}
-		return false
-	}
 	if confirmed {
 		s.pendingDestructive = destructiveRequest{}
+		return !option.disabled && s.destructiveTargetValid(request)
 	}
-	return confirmed
+	return false
 }
 
-func (s *viewState) destructiveDialog(c *ui.Context, option destructiveOption) bool {
+func (s *viewState) destructiveDialogWithTrigger(c *ui.Context, option destructiveOption, trigger func() ui.Element) bool {
 	request := s.destructiveRequestFor(option)
 	c.Key("alertdialog-" + string(option.kind) + "-" + option.id)
-	if dangerButton(c, option.label).AlignSelf(ui.Start).Disabled(option.disabled).Clicked() {
+	if trigger().Clicked() {
 		s.pendingDestructive = request
 	}
 	return s.destructiveDialogModal(c, option)
+}
+
+func (s *viewState) destructiveDialog(c *ui.Context, option destructiveOption) bool {
+	return s.destructiveDialogWithTrigger(c, option, func() ui.Element {
+		return dangerButton(c, option.label).AlignSelf(ui.Start).Disabled(option.disabled)
+	})
 }
 
 func (s *viewState) dangerIconDestructiveAction(c *ui.Context, icon func() *ui.SVG, option destructiveOption) bool {
@@ -135,12 +134,9 @@ func (s *viewState) dangerIconDestructiveAction(c *ui.Context, icon func() *ui.S
 }
 
 func (s *viewState) dangerIconDestructiveDialog(c *ui.Context, icon func() *ui.SVG, option destructiveOption) bool {
-	request := s.destructiveRequestFor(option)
-	c.Key("alertdialog-" + string(option.kind) + "-" + option.id)
-	if dangerIconButton(c, icon, option.label).Disabled(option.disabled).Clicked() {
-		s.pendingDestructive = request
-	}
-	return s.destructiveDialogModal(c, option)
+	return s.destructiveDialogWithTrigger(c, option, func() ui.Element {
+		return dangerIconButton(c, icon, option.label).Disabled(option.disabled)
+	})
 }
 
 func (s *viewState) destructiveRequestFor(option destructiveOption) destructiveRequest {
@@ -155,13 +151,7 @@ func (s *viewState) destructiveRequestFor(option destructiveOption) destructiveR
 func (s *viewState) destructiveDialogModal(c *ui.Context, option destructiveOption) bool {
 	request := s.destructiveRequestFor(option)
 	open := s.pendingDestructive == request
-	result := studioDestructiveAlertDialog(c, &open, components.AlertDialogOptions{
-		DialogOptions: components.DialogOptions{Label: option.label},
-		Title:         option.label,
-		Message:       option.prompt,
-		ConfirmLabel:  option.confirmLabel,
-		CancelLabel:   destructiveDismissLabel(c, option),
-	})
+	result := confirmAlertDialog(c, &open, option.label, option.label, option.prompt, option.confirmLabel, destructiveDismissLabel(c, option), true)
 	if !open && s.pendingDestructive == request {
 		s.pendingDestructive = destructiveRequest{}
 	}

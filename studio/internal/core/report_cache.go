@@ -71,212 +71,6 @@ type cachedCandidateDesc struct {
 	desc        inferyard.CandidateDescription
 }
 
-func cloneValPtr[T any](p *T) *T {
-	if p == nil {
-		return nil
-	}
-	v := *p
-	return &v
-}
-
-func cloneRunProgress(p *RunProgress) *RunProgress {
-	if p == nil {
-		return nil
-	}
-	out := RunProgress{
-		Phase:         cloneValPtr(p.Phase),
-		Done:          p.Done,
-		Total:         cloneValPtr(p.Total),
-		CurrentCaseId: cloneValPtr(p.CurrentCaseId),
-		LastSeq:       p.LastSeq,
-	}
-	if p.Cases != nil {
-		out.Cases = make([]CaseProgress, len(p.Cases))
-		for i, c := range p.Cases {
-			out.Cases[i] = CaseProgress{
-				CaseId:          c.CaseId,
-				PlanIndex:       cloneValPtr(c.PlanIndex),
-				State:           c.State,
-				Category:        cloneValPtr(c.Category),
-				QualityState:    cloneValPtr(c.QualityState),
-				StartedAt:       cloneValPtr(c.StartedAt),
-				FinishedAt:      cloneValPtr(c.FinishedAt),
-				DurationMs:      cloneValPtr(c.DurationMs),
-				ErrorCategory:   cloneValPtr(c.ErrorCategory),
-				Prompt:          cloneValPtr(c.Prompt),
-				Response:        cloneValPtr(c.Response),
-				ReferenceAnswer: cloneValPtr(c.ReferenceAnswer),
-			}
-		}
-	}
-	return &out
-}
-
-func cloneResourceSamples(in []ResourceSample) []ResourceSample {
-	if in == nil {
-		return nil
-	}
-	out := make([]ResourceSample, len(in))
-	for i, s := range in {
-		out[i] = ResourceSample{
-			Source:         s.Source,
-			Seq:            s.Seq,
-			Utc:            s.Utc,
-			ReadStartedNs:  s.ReadStartedNs,
-			ReadFinishedNs: s.ReadFinishedNs,
-			Phase:          s.Phase,
-			RequestID:      cloneValPtr(s.RequestID),
-			Value:          cloneValPtr(s.Value),
-			MissingReason:  cloneValPtr(s.MissingReason),
-		}
-	}
-	return out
-}
-
-func cloneRunTask(t RunTask) RunTask {
-	out := t
-	out.CandidatePath = cloneValPtr(t.CandidatePath)
-	out.ConfigPath = cloneValPtr(t.ConfigPath)
-	out.ResumeFrom = cloneValPtr(t.ResumeFrom)
-	out.Bundle = cloneValPtr(t.Bundle)
-	out.RunId = cloneValPtr(t.RunId)
-	out.RunPath = cloneValPtr(t.RunPath)
-	out.StartedAt = cloneValPtr(t.StartedAt)
-	out.FinishedAt = cloneValPtr(t.FinishedAt)
-	if t.ContextSpeed != nil {
-		out.ContextSpeed = clone(t.ContextSpeed)
-	}
-	if t.Exit != nil {
-		exit := *t.Exit
-		exit.CliStatus = cloneValPtr(t.Exit.CliStatus)
-		exit.Completeness = cloneValPtr(t.Exit.Completeness)
-		exit.StopReason = cloneValPtr(t.Exit.StopReason)
-		if t.Exit.Limitations != nil {
-			exit.Limitations = append([]string(nil), t.Exit.Limitations...)
-		}
-		out.Exit = &exit
-	}
-	out.Error = cloneApiError(t.Error)
-	return out
-}
-
-func cloneRunTaskDetail(d RunTaskDetail) RunTaskDetail {
-	return RunTaskDetail{
-		Task:      cloneRunTask(d.Task),
-		Progress:  cloneRunProgress(d.Progress),
-		Resources: cloneResourceSamples(d.Resources),
-	}
-}
-
-func cloneStudioCounts(c inferyard.StudioCounts) inferyard.StudioCounts {
-	return inferyard.StudioCounts{
-		Numerator:   cloneValPtr(c.Numerator),
-		Denominator: cloneValPtr(c.Denominator),
-		Excluded:    cloneValPtr(c.Excluded),
-	}
-}
-
-func cloneStudioReport(r inferyard.StudioReport) inferyard.StudioReport {
-	out := inferyard.StudioReport{
-		SchemaVersion: r.SchemaVersion,
-		Kind:          r.Kind,
-	}
-	if r.Runs == nil {
-		return out
-	}
-	out.Runs = make([]inferyard.StudioRun, len(r.Runs))
-	for i, run := range r.Runs {
-		cp := run
-		cp.Threads = cloneValPtr(run.Threads)
-		cp.ContextSize = cloneValPtr(run.ContextSize)
-		cp.Profile.Title = cloneValPtr(run.Profile.Title)
-		cp.Profile.Engine.BinaryPath = cloneValPtr(run.Profile.Engine.BinaryPath)
-		cp.Profile.Engine.Family = cloneValPtr(run.Profile.Engine.Family)
-		cp.Profile.Machine.CPU = cloneValPtr(run.Profile.Machine.CPU)
-		cp.Profile.Machine.LogicalCPUs = cloneValPtr(run.Profile.Machine.LogicalCPUs)
-		cp.Profile.Machine.MemoryTotalBytes = cloneValPtr(run.Profile.Machine.MemoryTotalBytes)
-		cp.Summary.CompletionRate = cloneStudioCounts(run.Summary.CompletionRate)
-		cp.Dashboard.Quality = inferyard.StudioQuality{
-			StudioCounts: cloneStudioCounts(run.Dashboard.Quality.StudioCounts),
-			Complete:     run.Dashboard.Quality.Complete,
-			Reason:       cloneValPtr(run.Dashboard.Quality.Reason),
-		}
-		if run.Dashboard.Categories != nil {
-			cp.Dashboard.Categories = make([]inferyard.StudioCategory, len(run.Dashboard.Categories))
-			for j, cat := range run.Dashboard.Categories {
-				cp.Dashboard.Categories[j] = inferyard.StudioCategory{
-					ID:    cat.ID,
-					Label: cat.Label,
-					Rate:  cloneStudioCounts(cat.Rate),
-				}
-			}
-		}
-		cp.Dashboard.Latency = inferyard.StudioLatency{
-			SampleCount: cloneValPtr(run.Dashboard.Latency.SampleCount),
-			Excluded:    cloneValPtr(run.Dashboard.Latency.Excluded),
-			Min:         cloneValPtr(run.Dashboard.Latency.Min),
-			P50:         cloneValPtr(run.Dashboard.Latency.P50),
-			P95:         cloneValPtr(run.Dashboard.Latency.P95),
-			Max:         cloneValPtr(run.Dashboard.Latency.Max),
-		}
-		cp.Dashboard.SampledPeakRSSBytes = cloneValPtr(run.Dashboard.SampledPeakRSSBytes)
-		cp.Dashboard.SampledPeakRSSReason = cloneValPtr(run.Dashboard.SampledPeakRSSReason)
-		cp.Dashboard.SampledMinimumAvailableBytes = cloneValPtr(run.Dashboard.SampledMinimumAvailableBytes)
-		cp.Dashboard.MinimumAvailableReason = cloneValPtr(run.Dashboard.MinimumAvailableReason)
-		if run.Dashboard.Throughput != nil {
-			tp := *run.Dashboard.Throughput
-			tp.RequestsPerSecond = cloneValPtr(tp.RequestsPerSecond)
-			tp.RequestsPerSecondReason = cloneValPtr(tp.RequestsPerSecondReason)
-			tp.OutputTokensPerSecond = cloneValPtr(tp.OutputTokensPerSecond)
-			tp.OutputTokensPerSecondReason = cloneValPtr(tp.OutputTokensPerSecondReason)
-			tp.GoodputPerSecond = cloneValPtr(tp.GoodputPerSecond)
-			tp.GoodputPerSecondReason = cloneValPtr(tp.GoodputPerSecondReason)
-			tp.DecodeTokensPerSecond = cloneValPtr(tp.DecodeTokensPerSecond)
-			tp.DecodeTokensPerSecondReason = cloneValPtr(tp.DecodeTokensPerSecondReason)
-			cp.Dashboard.Throughput = &tp
-		}
-		if run.Dashboard.OutputBlockIntervals != nil {
-			iv := *run.Dashboard.OutputBlockIntervals
-			iv.Min = cloneValPtr(iv.Min)
-			iv.P50 = cloneValPtr(iv.P50)
-			iv.P95 = cloneValPtr(iv.P95)
-			iv.P95Reason = cloneValPtr(iv.P95Reason)
-			iv.Max = cloneValPtr(iv.Max)
-			iv.Reason = cloneValPtr(iv.Reason)
-			cp.Dashboard.OutputBlockIntervals = &iv
-		}
-		if run.Requests != nil {
-			cp.Requests = make([]inferyard.StudioRequest, len(run.Requests))
-			for j, req := range run.Requests {
-				cp.Requests[j] = inferyard.StudioRequest{
-					CaseID:          req.CaseID,
-					CategoryLabel:   req.CategoryLabel,
-					State:           req.State,
-					Quality:         cloneValPtr(req.Quality),
-					LatencyMS:       cloneValPtr(req.LatencyMS),
-					Prompt:          cloneValPtr(req.Prompt),
-					Response:        cloneValPtr(req.Response),
-					ReferenceAnswer: cloneValPtr(req.ReferenceAnswer),
-				}
-			}
-		}
-		if run.SVGOutputs != nil {
-			cp.SVGOutputs = make([]inferyard.StudioSVGOutput, len(run.SVGOutputs))
-			for j, svg := range run.SVGOutputs {
-				cp.SVGOutputs[j] = inferyard.StudioSVGOutput{
-					CaseID: svg.CaseID,
-					Prompt: svg.Prompt,
-					Status: svg.Status,
-					SVG:    cloneValPtr(svg.SVG),
-					Bytes:  svg.Bytes,
-				}
-			}
-		}
-		out.Runs[i] = cp
-	}
-	return out
-}
-
 func reportCacheKey(p string) string {
 	if resolved, err := canonical(p); err == nil {
 		return resolved
@@ -298,7 +92,7 @@ func (s *Service) loadStudioReport(studioJSONPath string) (inferyard.StudioRepor
 	size, modTime := st.Size(), st.ModTime().UnixNano()
 	s.caches.mu.Lock()
 	if entry, ok := s.caches.reports[cleanPath]; ok && entry.size == size && entry.modTime == modTime {
-		copied := cloneStudioReport(entry.report)
+		copied := clone(entry.report)
 		s.caches.mu.Unlock()
 		return copied, st, nil
 	}
@@ -325,7 +119,7 @@ func (s *Service) loadStudioReport(studioJSONPath string) (inferyard.StudioRepor
 	s.caches.reports[cleanPath] = cachedStudioReport{
 		size:    size,
 		modTime: modTime,
-		report:  cloneStudioReport(report),
+		report:  clone(report),
 	}
 	s.caches.mu.Unlock()
 	return report, st, nil
@@ -354,7 +148,7 @@ func (s *Service) CachedReportIndex(reference string) (*ReportIndex, bool) {
 		s.caches.mu.Unlock()
 		return nil, false
 	}
-	copied := cloneStudioReport(entry.report)
+	copied := clone(entry.report)
 	s.caches.mu.Unlock()
 	return &copied, true
 }

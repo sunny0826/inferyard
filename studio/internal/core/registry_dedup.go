@@ -1,7 +1,6 @@
 package core
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"strings"
 )
@@ -9,14 +8,8 @@ import (
 func installationExecutables(paths []string) []string {
 	var out []string
 	for _, raw := range paths {
-		rawBytes, err := installationBytes(raw)
-		if err != nil {
-			continue
-		}
-		var decl struct {
-			Executable string `json:"executable"`
-		}
-		if json.Unmarshal(rawBytes, &decl) != nil || strings.TrimSpace(decl.Executable) == "" {
+		decl, ok := readInstallationDecl(raw)
+		if !ok || strings.TrimSpace(decl.Executable) == "" {
 			continue
 		}
 		exe := strings.TrimSpace(decl.Executable)

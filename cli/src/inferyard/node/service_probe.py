@@ -11,6 +11,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
@@ -18,6 +19,7 @@ from urllib.parse import urlsplit
 import psutil
 
 from inferyard.errors import PreflightError
+from inferyard.node._common import read_json_dict
 from inferyard.node.service_args import merge_extra_service_flags, replace_or_append_flag
 from inferyard.platforms.identity import process_start_ticks
 
@@ -37,8 +39,7 @@ _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def is_port_available(port: int, *, lan_access: bool = False) -> bool:
     """Return True if the port can be bound on loopback (and wildcard when lan_access=True)."""
-    hosts = ("127.0.0.1", "0.0.0.0") if lan_access else ("127.0.0.1",)
-    for host in hosts:
+    for host in (("127.0.0.1", "0.0.0.0") if lan_access else ("127.0.0.1",)):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             try:
                 listener.bind((host, port))
@@ -58,8 +59,7 @@ def log_tail(path: Path, limit: int = 65536) -> str:
     try:
         with path.open("rb") as stream:
             stream.seek(0, os.SEEK_END)
-            size = stream.tell()
-            stream.seek(max(0, size - limit))
+            stream.seek(max(0, stream.tell() - limit))
             return stream.read().decode("utf-8", errors="replace").replace("\r\n", "\n")
     except FileNotFoundError:
         return ""
@@ -70,13 +70,11 @@ def log_lines(path: Path) -> list[str]:
 
 
 def _postorder(process: psutil.Process) -> list[psutil.Process]:
-    result = []
     try:
         children = process.children(recursive=False)
     except psutil.Error:
-        return result
-    for child in children:
-        result.extend(_postorder(child))
+        return []
+    result = [p for child in children for p in _postorder(child)]
     result.append(process)
     return result
 
@@ -85,9 +83,8 @@ def _await_exit(procs: list, timeout: float) -> list:
     """等待退出并返回超时仍存活者；本进程直接子进程只轮询，绝不 wait() 抢走 asyncio 的 reap。"""
     own, pending, others = os.name != "nt", [], []
     for proc in procs:
-        try:
+        with suppress(psutil.Error):
             (pending if own and proc.ppid() == os.getpid() else others).append(proc)
-        except psutil.Error: pass
     if others:
         pending += psutil.wait_procs(others, timeout=timeout)[1]
     deadline = time.monotonic() + timeout
@@ -112,35 +109,22 @@ def terminate_tree(pid: int, start_ticks: int, *, graceful_timeout: float = 5) -
         return None
     snapshot = _postorder(root)
     forced_reason = None
-    try:
+    with suppress(psutil.NoSuchProcess):
         root.terminate()
         forced_reason = "graceful_stop_timeout" if _await_exit([root], graceful_timeout) else None
-    except psutil.NoSuchProcess:
-        pass
-    targets: dict[int, psutil.Process] = {p.pid: p for p in snapshot}
-    for proc in _postorder(root):
-        targets[proc.pid] = proc
+    targets = {p.pid: p for p in (*snapshot, *_postorder(root))}
     survivors = []
     for proc in targets.values():
-        try:
-            if not proc.is_running():
-                continue
-            if proc.pid == pid and process_start_ticks(pid) != start_ticks:
-                continue
-            survivors.append(proc)
-        except (psutil.NoSuchProcess, OSError, PreflightError):
-            continue
+        with suppress(psutil.NoSuchProcess, OSError, PreflightError):
+            if proc.is_running() and (proc.pid != pid or process_start_ticks(pid) == start_ticks):
+                survivors.append(proc)
     if survivors:
         for proc in survivors:
-            try:
+            with suppress(psutil.NoSuchProcess, OSError):
                 proc.kill() if forced_reason else proc.terminate()
-            except (psutil.NoSuchProcess, OSError):
-                continue
         for proc in _await_exit(survivors, 2 if forced_reason else 1):
-            try:
+            with suppress(psutil.NoSuchProcess, OSError):
                 proc.kill()
-            except (psutil.NoSuchProcess, OSError):
-                pass
     return forced_reason
 
 
@@ -149,16 +133,10 @@ def _is_ipv4_loopback_host(host: str) -> bool:
 
 
 def _has_embedded_url_credentials(arg: str) -> bool:
-    candidates = [arg]
-    if "=" in arg:
-        candidates.append(arg.split("=", 1)[1])
-    for cand in candidates:
-        if "://" not in cand:
-            continue
-        parsed = urlsplit(cand)
-        if parsed.username or parsed.password:
-            return True
-    return False
+    parts = [arg, arg.split("=", 1)[1]] if "=" in arg else [arg]
+    return any(
+        "://" in c and bool((p := urlsplit(c)).username or p.password) for c in parts
+    )
 
 
 def _validate_host_args(args: list[str], *, lan_access: bool) -> None:
@@ -172,9 +150,8 @@ def _validate_host_args(args: list[str], *, lan_access: bool) -> None:
                 raise ValueError("engine_host_not_loopback")
             i += 2
             continue
-        if token.startswith("--host=") or token.startswith("-H="):
-            if not _is_ipv4_loopback_host(token.split("=", 1)[1]):
-                raise ValueError("engine_host_not_loopback")
+        if token.startswith(("--host=", "-H=")) and not _is_ipv4_loopback_host(token.split("=", 1)[1]):
+            raise ValueError("engine_host_not_loopback")
         i += 1
 
 
@@ -204,10 +181,7 @@ def sanitize_extra_args(raw: object, *, lan_access: bool) -> list[str]:
         raise ValueError("invalid_extra_args")
     cleaned: list[str] = []
     for item in raw:
-        if not isinstance(item, str):
-            raise ValueError("invalid_extra_args")
-        val = item.strip()
-        if not val or any(ch in val for ch in ("\x00", "\r", "\n")):
+        if not isinstance(item, str) or not (val := item.strip()) or any(ch in val for ch in ("\x00", "\r", "\n")):
             raise ValueError("invalid_extra_args")
         if _is_credential_arg(val):
             raise ValueError("engine_credentials_forbidden")
@@ -235,10 +209,7 @@ def _rewrite_polystrata_lan_config(argv: list[str], service_dir: Path, target_ho
         dst = service_dir / "polystrata-lan-config.json"
         dst.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
         new_rest = list(rest)
-        if inline:
-            new_rest[idx] = f"--config={dst}"
-        else:
-            new_rest[idx + 1] = str(dst)
+        new_rest[idx if inline else idx + 1] = f"--config={dst}" if inline else str(dst)
         return [argv[0], *new_rest]
     return argv
 
@@ -262,31 +233,22 @@ def apply_service_params(
     if threads is not None and (type(threads) is not int or threads <= 0):
         raise ValueError("invalid_threads")
 
-    updated = list(argv)
-    fam = (family or "").strip().lower()
+    updated, fam = list(argv), (family or "").strip().lower()
     if fam in ("", "llama-cpp"):
         if gpu_layers is not None:
-            updated = replace_or_append_flag(
-                updated, ("--n-gpu-layers", "-ngl"), "--n-gpu-layers", str(gpu_layers)
-            )
+            updated = replace_or_append_flag(updated, ("--n-gpu-layers", "-ngl"), "--n-gpu-layers", str(gpu_layers))
         if threads is not None:
-            updated = replace_or_append_flag(
-                updated, ("--threads", "-t"), "--threads", str(threads)
-            )
+            updated = replace_or_append_flag(updated, ("--threads", "-t"), "--threads", str(threads))
     if extra_args:
         updated = merge_extra_service_flags(fam, updated, extra_args)
 
     if lan_access:
-        target_host = "0.0.0.0"
         if fam == "polystrata":
-            updated = _rewrite_polystrata_lan_config(updated, service_dir, target_host)
-            if any(
-                tok in ("--host", "-H") or tok.startswith("--host=") or tok.startswith("-H=")
-                for tok in updated[1:]
-            ):
-                updated = replace_or_append_flag(updated, ("--host", "-H"), "--host", target_host)
+            updated = _rewrite_polystrata_lan_config(updated, service_dir, "0.0.0.0")
+            if any(tok in ("--host", "-H") or tok.startswith(("--host=", "-H=")) for tok in updated[1:]):
+                updated = replace_or_append_flag(updated, ("--host", "-H"), "--host", "0.0.0.0")
         else:
-            updated = replace_or_append_flag(updated, ("--host", "-H"), "--host", target_host)
+            updated = replace_or_append_flag(updated, ("--host", "-H"), "--host", "0.0.0.0")
         return updated, f"http://0.0.0.0:{port}"
 
     _validate_host_args(updated[1:], lan_access=False)
@@ -298,15 +260,9 @@ def _extract_served_model(raw: bytes) -> str:
         payload = json.loads(raw.decode("utf-8", errors="replace"))
     except ValueError:
         return ""
-    if not isinstance(payload, dict):
-        return ""
-    data = payload.get("data")
-    if not isinstance(data, list) or not data:
-        return ""
-    first = data[0]
-    if isinstance(first, dict) and isinstance(first.get("id"), str):
-        return first["id"].strip()
-    return ""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    first = data[0] if isinstance(data, list) and data else None
+    return first["id"].strip() if isinstance(first, dict) and isinstance(first.get("id"), str) else ""
 
 
 def _http_get(url: str, timeout: float) -> tuple[int, bytes]:
@@ -352,13 +308,11 @@ async def wait_for_service_ready(
 ) -> tuple[bool, str, str]:
     """Poll loopback HTTP readiness with fast exponential backoff until ready, exited, or timed out."""
     deadline = time.monotonic() + max(timeout, 0.05)
-    backoff = (0.005, 0.01, 0.025, 0.05, 0.2)
-    attempt = 0
+    backoff, attempt = (0.005, 0.01, 0.025, 0.05, 0.2), 0
     while True:
         if not is_alive():
             return False, "", "exited"
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        if (remaining := deadline - time.monotonic()) <= 0:
             return False, "", "timeout"
         ready, served_model = await asyncio.to_thread(
             probe_service_once, port, timeout=min(1.5, max(remaining, 0.1))
@@ -367,8 +321,7 @@ async def wait_for_service_ready(
             return True, served_model, ""
         if not is_alive():
             return False, "", "exited"
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        if (remaining := deadline - time.monotonic()) <= 0:
             return False, "", "timeout"
         step = min(backoff[min(attempt, len(backoff) - 1)], interval)
         attempt += 1
@@ -390,20 +343,15 @@ def _sample_nvidia_vram_bytes(pids: set[int]) -> int:
     total = 0
     for line in proc.stdout.splitlines():
         parts = [p.strip() for p in line.split(",")]
-        if len(parts) != 2:
-            continue
-        try:
-            pid_val, mib_val = int(parts[0]), float(parts[1])
-        except ValueError:
-            continue
-        if pid_val in pids and mib_val > 0:
-            total += int(mib_val * 1024 * 1024)
+        if len(parts) == 2:
+            with suppress(ValueError):
+                pid_val, mib_val = int(parts[0]), float(parts[1])
+                if pid_val in pids and mib_val > 0:
+                    total += int(mib_val * 1024 * 1024)
     return total
 
 
-def sample_process_tree_memory(
-    pid: int, start_ticks: int, *, include_vram: bool = True
-) -> int | None:
+def sample_process_tree_memory(pid: int, start_ticks: int, *, include_vram: bool = True) -> int | None:
     """Return total RSS (+ discrete GPU VRAM when include_vram=True) for the verified process tree."""
     if type(pid) is not int or type(start_ticks) is not int:
         return None
@@ -414,19 +362,13 @@ def sample_process_tree_memory(
         procs = [root, *root.children(recursive=True)]
     except (psutil.Error, OSError, PreflightError):
         return None
-    total = 0
-    measured = False
-    pids: set[int] = set()
+    total, measured, pids = 0, False, set()
     for proc in procs:
-        try:
+        with suppress(psutil.Error, OSError):
             total += int(proc.memory_info().rss)
             measured = True
             pids.add(proc.pid)
-        except (psutil.Error, OSError):
-            continue
-    if not measured:
-        return None
-    return total + (_sample_nvidia_vram_bytes(pids) if include_vram else 0)
+    return (total + (_sample_nvidia_vram_bytes(pids) if include_vram else 0)) if measured else None
 
 
 def find_binary_runtime_receipt(engine_binary: Path) -> Path | None:
@@ -437,21 +379,11 @@ def find_binary_runtime_receipt(engine_binary: Path) -> Path | None:
 
 
 def resolve_engine_dir_binary(engine_dir: Path) -> Path | None:
-    prepare_record = engine_dir / "engine-prepare.json"
-    if prepare_record.is_file():
-        try:
-            recorded = json.loads(prepare_record.read_text(encoding="utf-8")).get("engine")
-            if isinstance(recorded, str) and recorded:
-                candidate = Path(recorded)
-                if candidate.is_file():
-                    return candidate
-        except (OSError, ValueError):
-            pass
-    exe_names = (
-        ("llama-server.exe", "llama-server")
-        if os.name == "nt"
-        else ("llama-server", "llama-server.exe")
-    )
+    prepare_doc = read_json_dict(engine_dir / "engine-prepare.json")
+    recorded = prepare_doc.get("engine") if prepare_doc is not None else None
+    if isinstance(recorded, str) and recorded and (candidate := Path(recorded)).is_file():
+        return candidate
+    exe_names = ("llama-server.exe", "llama-server") if os.name == "nt" else ("llama-server", "llama-server.exe")
     return next(
         (
             cand

@@ -1,12 +1,10 @@
 package inferyard
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"regexp"
-	"unicode/utf8"
+	"slices"
 )
 
 const (
@@ -18,20 +16,20 @@ const (
 type StudioReport struct {
 	SchemaVersion int         `json:"schema_version"`
 	Kind          string      `json:"kind"`
-	Runs          []StudioRun `json:"runs"`
+	Runs          []StudioRun `json:"runs" strict:"nonempty"`
 }
 type StudioRun struct {
 	Source      StudioSource      `json:"source"`
 	Model       string            `json:"model"`
 	Threads     *int64            `json:"threads"`
-	ContextSize *int64            `json:"context_size,omitempty"`
+	ContextSize *int64            `json:"context_size,omitempty" strict:"pos"`
 	Diagnostic  bool              `json:"diagnostic"`
 	Facets      StudioFacets      `json:"facets"`
 	Profile     StudioProfile     `json:"profile"`
 	Summary     StudioSummary     `json:"summary"`
 	Dashboard   StudioDashboard   `json:"dashboard"`
 	Requests    []StudioRequest   `json:"requests"`
-	SVGOutputs  []StudioSVGOutput `json:"svg_outputs,omitempty"`
+	SVGOutputs  []StudioSVGOutput `json:"svg_outputs,omitempty" strict:"nonempty"`
 }
 type StudioSource struct {
 	RunID string `json:"run_id"`
@@ -57,9 +55,9 @@ type StudioMachine struct {
 	MemoryTotalBytes *int64  `json:"memory_total_bytes"`
 }
 type StudioCounts struct {
-	Numerator   *int64 `json:"numerator"`
-	Denominator *int64 `json:"denominator"`
-	Excluded    *int64 `json:"excluded"`
+	Numerator   *int64 `json:"numerator" strict:"nonnull"`
+	Denominator *int64 `json:"denominator" strict:"nonnull"`
+	Excluded    *int64 `json:"excluded" strict:"nonnull"`
 }
 type StudioSummary struct {
 	CompletionRate StudioCounts `json:"completion_rate"`
@@ -76,14 +74,13 @@ type StudioCategory struct {
 	Rate  StudioCounts `json:"rate"`
 }
 type StudioLatency struct {
-	SampleCount *int64   `json:"sample_count"`
-	Excluded    *int64   `json:"excluded"`
+	SampleCount *int64   `json:"sample_count" strict:"nonnull"`
+	Excluded    *int64   `json:"excluded" strict:"nonnull"`
 	Min         *float64 `json:"min"`
 	P50         *float64 `json:"p50"`
 	P95         *float64 `json:"p95"`
 	Max         *float64 `json:"max"`
 }
-
 type StudioThroughput struct {
 	RequestsPerSecond           *float64 `json:"requests_per_second"`
 	RequestsPerSecondReason     *string  `json:"requests_per_second_reason"`
@@ -91,10 +88,9 @@ type StudioThroughput struct {
 	OutputTokensPerSecondReason *string  `json:"output_tokens_per_second_reason"`
 	GoodputPerSecond            *float64 `json:"goodput_per_second"`
 	GoodputPerSecondReason      *string  `json:"goodput_per_second_reason"`
-	DecodeTokensPerSecond       *float64 `json:"decode_tokens_per_second"`
-	DecodeTokensPerSecondReason *string  `json:"decode_tokens_per_second_reason"`
+	DecodeTokensPerSecond       *float64 `json:"decode_tokens_per_second" strict:"opt"`
+	DecodeTokensPerSecondReason *string  `json:"decode_tokens_per_second_reason" strict:"opt"`
 }
-
 type StudioOutputBlockIntervals struct {
 	IntervalCount int64    `json:"interval_count"`
 	RequestCount  int64    `json:"request_count"`
@@ -105,7 +101,6 @@ type StudioOutputBlockIntervals struct {
 	Max           *float64 `json:"max"`
 	Reason        *string  `json:"reason"`
 }
-
 type StudioDashboard struct {
 	Quality                      StudioQuality               `json:"quality"`
 	Categories                   []StudioCategory            `json:"categories"`
@@ -114,8 +109,8 @@ type StudioDashboard struct {
 	SampledPeakRSSReason         *string                     `json:"sampled_peak_rss_reason"`
 	SampledMinimumAvailableBytes *float64                    `json:"sampled_minimum_available_bytes"`
 	MinimumAvailableReason       *string                     `json:"minimum_available_reason"`
-	Throughput                   *StudioThroughput           `json:"throughput"`
-	OutputBlockIntervals         *StudioOutputBlockIntervals `json:"output_block_intervals"`
+	Throughput                   *StudioThroughput           `json:"throughput" strict:"opt,nonnull"`
+	OutputBlockIntervals         *StudioOutputBlockIntervals `json:"output_block_intervals" strict:"opt,nonnull"`
 }
 type StudioRequest struct {
 	CaseID          string   `json:"case_id"`
@@ -123,9 +118,9 @@ type StudioRequest struct {
 	State           string   `json:"state"`
 	Quality         *string  `json:"quality"`
 	LatencyMS       *float64 `json:"latency_ms"`
-	Prompt          *string  `json:"prompt,omitempty"`
-	Response        *string  `json:"response,omitempty"`
-	ReferenceAnswer *string  `json:"reference_answer,omitempty"`
+	Prompt          *string  `json:"prompt,omitempty" strict:"nonnull,empty"`
+	Response        *string  `json:"response,omitempty" strict:"empty"`
+	ReferenceAnswer *string  `json:"reference_answer,omitempty" strict:"empty"`
 }
 type StudioSVGOutput struct {
 	CaseID string  `json:"case_id"`
@@ -145,127 +140,182 @@ var (
 )
 
 func ParseStudioReport(raw []byte) (StudioReport, error) {
-	var result StudioReport
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '{' {
-		return result, errors.New("stdout must be one JSON object")
+	data, err := validateUniqueJSONObject(raw)
+	if err != nil {
+		return StudioReport{}, err
 	}
-	if !utf8.Valid(raw) {
-		return result, errors.New("invalid UTF-8")
+	var report StudioReport
+	if err := decodeStrictShape(data, &report); err != nil {
+		return StudioReport{}, errors.New("invalid studio report")
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if err := uniqueJSON(d); err != nil {
-		return result, err
+	var rawMeta struct {
+		Runs []struct {
+			Dashboard struct {
+				Throughput map[string]json.RawMessage `json:"throughput"`
+			} `json:"dashboard"`
+		} `json:"runs"`
 	}
-	if _, err := d.Token(); err != io.EOF {
-		return result, errors.New("trailing JSON")
+	_ = json.Unmarshal(data, &rawMeta)
+	if err := validateStudioReportSemantics(report, rawMeta.Runs); err != nil {
+		return StudioReport{}, err
 	}
-	if err := validateStudioReport(raw); err != nil {
-		return result, err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&result); err != nil {
-		return result, errors.New("invalid studio report: " + err.Error())
-	}
-	return result, nil
+	return report, nil
 }
 
-func validateStudioReport(raw []byte) error {
-	root, err := studioObject(raw)
-	if err != nil {
-		return err
-	}
-	if err := studioClosed(root, "schema_version", "kind", "runs"); err != nil {
-		return err
-	}
-	version, err := studioCount(root["schema_version"])
-	if err != nil || version != StudioReportSchemaVersion {
+func validateStudioReportSemantics(report StudioReport, rawRuns []struct {
+	Dashboard struct {
+		Throughput map[string]json.RawMessage `json:"throughput"`
+	} `json:"dashboard"`
+}) error {
+	if report.SchemaVersion != StudioReportSchemaVersion {
 		return errors.New("unsupported studio report version")
 	}
-	if kind, err := studioText(root["kind"]); err != nil || kind != StudioReportKind {
+	if report.Kind != StudioReportKind {
 		return errors.New("unsupported studio report kind")
 	}
-	runs, err := studioArray(root["runs"])
-	if err != nil || len(runs) < 1 || len(runs) > 100 {
+	if len(report.Runs) < 1 || len(report.Runs) > 100 {
 		return errors.New("invalid studio report runs")
 	}
-	seen := map[string]bool{}
-	for _, rawRun := range runs {
-		run, err := studioObject(rawRun)
-		if err != nil {
-			return err
+	seen := make(map[string]bool, len(report.Runs))
+	for i, run := range report.Runs {
+		if !studioIdentifier.MatchString(run.Source.RunID) {
+			return errors.New("invalid studio report run id")
 		}
-		id, err := validateStudioRun(run)
-		if err != nil {
-			return err
-		}
-		if seen[id] {
+		if seen[run.Source.RunID] {
 			return errors.New("duplicate studio report run")
 		}
-		seen[id] = true
+		seen[run.Source.RunID] = true
+		var rawTP map[string]json.RawMessage
+		if i < len(rawRuns) {
+			rawTP = rawRuns[i].Dashboard.Throughput
+		}
+		if err := validateStudioRunSemantics(run, rawTP); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func validateStudioRun(run map[string]json.RawMessage) (string, error) {
-	required := []string{"source", "model", "threads", "diagnostic", "facets", "profile", "summary", "dashboard", "requests"}
-	if err := studioClosedOptional(run, required, []string{"context_size", "svg_outputs"}); err != nil {
-		return "", err
+func validateStudioRunSemantics(run StudioRun, rawTP map[string]json.RawMessage) error {
+	if !slices.Contains(studioBackends, run.Profile.Engine.Backend) {
+		return errors.New("invalid studio report backend")
 	}
-	if raw, ok := run["context_size"]; ok {
-		if _, err := studioNullablePositiveCount(raw); err != nil {
-			return "", err
+	if *run.Summary.CompletionRate.Numerator > *run.Summary.CompletionRate.Denominator {
+		return errors.New("studio report numerator exceeds denominator")
+	}
+	for _, req := range run.Requests {
+		if !studioIdentifier.MatchString(req.CaseID) ||
+			!slices.Contains(studioStates, req.State) ||
+			(req.Quality != nil && !slices.Contains(studioQualities, *req.Quality)) {
+			return errors.New("invalid studio report request")
 		}
 	}
-	source, err := studioObject(run["source"])
-	if err != nil {
-		return "", err
+	if err := validateStudioDashboardSemantics(run.Dashboard, len(run.Requests), rawTP); err != nil {
+		return err
 	}
-	if err := studioClosed(source, "run_id", "path"); err != nil {
-		return "", err
-	}
-	runID, err := studioText(source["run_id"])
-	if err != nil || !studioIdentifier.MatchString(runID) {
-		return "", errors.New("invalid studio report run id")
-	}
-	if _, err := studioText(source["path"]); err != nil {
-		return "", err
-	}
-	if _, err := studioText(run["model"]); err != nil {
-		return "", err
-	}
-	if _, err := studioNullableCount(run["threads"]); err != nil {
-		return "", err
-	}
-	if _, err := studioBool(run["diagnostic"]); err != nil {
-		return "", err
-	}
-	if err := validateStudioFacets(run["facets"]); err != nil {
-		return "", err
-	}
-	if err := validateStudioProfile(run["profile"]); err != nil {
-		return "", err
-	}
-	if err := validateStudioSummary(run["summary"]); err != nil {
-		return "", err
-	}
-	requests, err := studioArray(run["requests"])
-	if err != nil {
-		return "", err
-	}
-	for _, rawRequest := range requests {
-		if err := validateStudioRequest(rawRequest); err != nil {
-			return "", err
+	for _, item := range run.SVGOutputs {
+		if !studioIdentifier.MatchString(item.CaseID) || !slices.Contains(studioSVGStatuses, item.Status) {
+			return errors.New("invalid studio report svg output")
+		}
+		if (item.Status == "ok") != (item.SVG != nil) ||
+			(item.Status == "ok" && (int64(len(*item.SVG)) != item.Bytes || item.Bytes > StudioMaxSVGBytes)) ||
+			(item.Status == "not_found" && item.Bytes != 0) ||
+			(item.Status == "too_large" && item.Bytes <= StudioMaxSVGBytes) {
+			return errors.New("invalid studio report svg payload")
 		}
 	}
-	if err := validateStudioDashboard(run["dashboard"], len(requests)); err != nil {
-		return "", err
+	return nil
+}
+
+func validateStudioDashboardSemantics(d StudioDashboard, requests int, rawTP map[string]json.RawMessage) error {
+	if *d.Quality.Numerator > *d.Quality.Denominator {
+		return errors.New("studio report numerator exceeds denominator")
 	}
-	if raw, ok := run["svg_outputs"]; ok {
-		if err := validateStudioSVGOutputs(raw); err != nil {
-			return "", err
+	if (d.Quality.Reason == nil) != d.Quality.Complete {
+		return errors.New("studio report quality reason must appear exactly when incomplete")
+	}
+	if len(d.Categories) > 6 {
+		return errors.New("invalid studio report categories")
+	}
+	ids := make(map[string]bool, len(d.Categories))
+	var sumNum, sumDen, sumExcl int64
+	for _, cat := range d.Categories {
+		if !slices.Contains(studioCategoryIDs, cat.ID) || ids[cat.ID] {
+			return errors.New("invalid studio report category")
+		}
+		if *cat.Rate.Numerator > *cat.Rate.Denominator {
+			return errors.New("studio report numerator exceeds denominator")
+		}
+		ids[cat.ID] = true
+		sumNum += *cat.Rate.Numerator
+		sumDen += *cat.Rate.Denominator
+		sumExcl += *cat.Rate.Excluded
+	}
+	if *d.Quality.Numerator != sumNum || *d.Quality.Denominator != sumDen || *d.Quality.Excluded != sumExcl {
+		return errors.New("studio report quality must equal the sum of category counts")
+	}
+	if *d.Latency.SampleCount+*d.Latency.Excluded != int64(requests) {
+		return errors.New("studio report latency must cover every request")
+	}
+	if err := validateQuantiles(*d.Latency.SampleCount, d.Latency.Min, d.Latency.P50, d.Latency.P95, d.Latency.Max, false, nil, nil); err != nil {
+		return err
+	}
+	if (d.SampledPeakRSSBytes == nil) != (d.SampledPeakRSSReason != nil) ||
+		(d.SampledMinimumAvailableBytes == nil) != (d.MinimumAvailableReason != nil) {
+		return errors.New("studio report resource reason must appear exactly when the value is missing")
+	}
+	if d.Throughput != nil {
+		tp := d.Throughput
+		_, hasVal := rawTP["decode_tokens_per_second"]
+		_, hasReason := rawTP["decode_tokens_per_second_reason"]
+		if hasVal != hasReason {
+			return errors.New("studio report decode speed and reason must appear together")
+		}
+		if (tp.RequestsPerSecond == nil) != (tp.RequestsPerSecondReason != nil) ||
+			(tp.OutputTokensPerSecond == nil) != (tp.OutputTokensPerSecondReason != nil) ||
+			(tp.GoodputPerSecond == nil) != (tp.GoodputPerSecondReason != nil) ||
+			(hasVal && (tp.DecodeTokensPerSecond == nil) != (tp.DecodeTokensPerSecondReason != nil)) {
+			return errors.New("studio report throughput reason must appear exactly when the value is missing")
 		}
 	}
-	return runID, nil
+	if iv := d.OutputBlockIntervals; iv != nil {
+		if err := validateQuantiles(iv.IntervalCount, iv.Min, iv.P50, iv.P95, iv.Max, true, iv.Reason, iv.P95Reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateQuantiles(count int64, minV, p50, p95, maxV *float64, hasReasons bool, reason, p95Reason *string) error {
+	if hasReasons {
+		if count < 20 {
+			if p95 != nil || p95Reason == nil || *p95Reason != "insufficient_samples" {
+				return errors.New("studio report interval p95 requires null with the insufficient-sample reason below twenty")
+			}
+		} else if p95 == nil || p95Reason != nil {
+			return errors.New("studio report interval p95 is required from twenty samples")
+		}
+	}
+	if count == 0 {
+		if minV != nil || p50 != nil || p95 != nil || maxV != nil {
+			return errors.New("studio report empty quantiles must be null")
+		}
+		if hasReasons && reason == nil {
+			return errors.New("studio report empty intervals require a reason")
+		}
+		return nil
+	}
+	if minV == nil || p50 == nil || maxV == nil {
+		return errors.New("studio report requires min, p50 and max")
+	}
+	if hasReasons && reason != nil {
+		return errors.New("studio report measured intervals have no reason")
+	}
+	if !hasReasons && (p95 == nil) != (count < 20) {
+		return errors.New("studio report p95 is required from twenty samples")
+	}
+	if !(*minV <= *p50 && *p50 <= *maxV) || (p95 != nil && !(*p50 <= *p95 && *p95 <= *maxV)) {
+		return errors.New("studio report quantiles are not ordered")
+	}
+	return nil
 }

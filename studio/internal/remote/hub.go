@@ -118,19 +118,12 @@ func (h *hub) Start(ctx context.Context) error {
 	h.httpSrv = &http.Server{Handler: h.joinHTTPHandler(), ReadHeaderTimeout: 10 * time.Second}
 	h.udpConn = listenDiscoveryUDP(h.cfg.UDPJoinAddr, baseListener.Addr().String())
 	h.started = true
-	h.wg.Add(2)
+	h.wg.Add(1)
 	go h.acceptRawLoop(baseListener, tlsConfig, h.muxHTTP)
-	go func() {
-		defer h.wg.Done()
-		_ = h.httpSrv.Serve(h.muxHTTP)
-	}()
+	h.wg.Go(func() { _ = h.httpSrv.Serve(h.muxHTTP) })
 	if h.httpLn != nil {
 		httpLn := h.httpLn
-		h.wg.Add(1)
-		go func() {
-			defer h.wg.Done()
-			_ = h.httpSrv.Serve(httpLn)
-		}()
+		h.wg.Go(func() { _ = h.httpSrv.Serve(httpLn) })
 	}
 	if h.udpConn != nil {
 		udpConn := h.udpConn

@@ -19,11 +19,11 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(0, 0, 4, 0).Children(func() {
 			ui.Text(c, trf(c, "nodes.lib.dl_section", "node", name)).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
 		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		cardDivider(c)
 		ui.Column(c).FillWidth().Children(func() {
 			for i, dl := range downloads {
 				if i > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+					cardDivider(c)
 				}
 				ratio := 0.0
 				dlProgress := -1.0
@@ -37,18 +37,7 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 				srcLabel := remoteDownloadSourceLabel(dl.Source)
 				ui.Column(c.Key("remote-dl-row-"+dl.TaskID)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						if dl.Kind == "engine" || dl.Kind == "engine_update" {
-							engineIconBox(c, dl.Title, 22, t.Radius.XS)
-						} else {
-							modelIconBox(c, dl.Title, 22, t.Radius.XS)
-						}
-						ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							if node.Online && dl.State == "downloading" {
-								downloadStageDot(c, "remote-dl-dots-"+dl.TaskID, dl.Stage, dlProgress, 14)
-							} else {
-								ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(stateScale(c, downloadStateKind(dl.State)).Solid)
-							}
-						})
+						renderDownloadIconAndDot(c, "remote-dl-dots-"+dl.TaskID, dl.Kind, dl.Title, dl.Stage, dl.State, node.Online && dl.State == "downloading", dlProgress)
 						ui.Text(c, dl.Title).Bold().FontSize(t.Type.Body).MinWidth(0).SingleLine()
 						if srcLabel != "" {
 							inlineBadge(c, srcLabel, stateNeutral, badgeOptions{Size: sizeSM})

@@ -74,28 +74,23 @@ func polystrataPhaseIndex(task core.DownloadTask) int {
 			return 1
 		case "verifying", "verifying_installation":
 			return 2
-		default:
-			if task.Step != nil && *task.Step > 0 {
-				return min(max(*task.Step-1, 0), n-1)
-			}
+		}
+	} else {
+		switch task.Stage {
+		case "preflight":
 			return 0
+		case "downloading_runtime", "extracting":
+			return 1
+		case "setup_engine":
+			return 2
+		case "downloading_model", "verifying", "verifying_installation":
+			return 3
 		}
 	}
-	switch task.Stage {
-	case "preflight":
-		return 0
-	case "downloading_runtime", "extracting":
-		return 1
-	case "setup_engine":
-		return 2
-	case "downloading_model", "verifying", "verifying_installation":
-		return 3
-	default:
-		if task.Step != nil && *task.Step > 0 {
-			return min(max(*task.Step-1, 0), n-1)
-		}
-		return 0
+	if task.Step != nil && *task.Step > 0 {
+		return min(max(*task.Step-1, 0), n-1)
 	}
+	return 0
 }
 
 func polystrataStateLabel(state string) string {
@@ -377,70 +372,55 @@ func (s *viewState) applyPolystrataSelection(wantInst, wantModel string) (bool, 
 	engineMatched := wantInst == ""
 	modelMatched := wantModel == ""
 
-	selectedEngine := ""
-	fallbackEligible := ""
-	fallbackPoly := ""
-	var selectedAssetEng, fallbackEligibleEng, fallbackPolyEng core.EngineAsset
-	for _, eng := range s.registry.Engines {
+	var selectedEng, fallbackEligible, fallbackPoly *core.EngineAsset
+	for i := range s.registry.Engines {
+		eng := &s.registry.Engines[i]
 		if s.eligibility(eng.Name).State == core.EngineCheckIneligible {
 			continue
 		}
 		if wantInst != "" && cleanMatchPath(eng.Path) == wantInst {
-			selectedEngine = eng.Name
-			selectedAssetEng = eng
-			engineMatched = true
+			selectedEng, engineMatched = eng, true
 			break
 		}
 		if eng.Family == "polystrata" {
-			if s.eligibility(eng.Name).State == core.EngineCheckEligible && fallbackEligible == "" {
-				fallbackEligible = eng.Name
-				fallbackEligibleEng = eng
-			} else if fallbackPoly == "" {
-				fallbackPoly = eng.Name
-				fallbackPolyEng = eng
+			if s.eligibility(eng.Name).State == core.EngineCheckEligible && fallbackEligible == nil {
+				fallbackEligible = eng
+			} else if fallbackPoly == nil {
+				fallbackPoly = eng
 			}
 		}
 	}
-	if selectedEngine == "" {
-		if fallbackEligible != "" {
-			selectedEngine = fallbackEligible
-			selectedAssetEng = fallbackEligibleEng
-		} else if fallbackPoly != "" {
-			selectedEngine = fallbackPoly
-			selectedAssetEng = fallbackPolyEng
+	if selectedEng == nil {
+		selectedEng = fallbackEligible
+		if selectedEng == nil {
+			selectedEng = fallbackPoly
 		}
 	}
-	if selectedEngine == "" {
+	if selectedEng == nil {
 		s.engine, s.model = "", ""
 		return engineMatched, modelMatched
 	}
-	s.engine = selectedEngine
+	s.engine = selectedEng.Name
 
-	selectedModel := ""
-	fallbackPack := ""
-	var selectedAsset, fallbackAsset core.ModelAsset
-	for _, m := range s.registry.Models {
+	var selectedModel, fallbackPack *core.ModelAsset
+	for i := range s.registry.Models {
+		m := &s.registry.Models[i]
 		if !m.Available {
 			continue
 		}
 		if wantModel != "" && cleanMatchPath(m.Path) == wantModel {
-			selectedModel = m.Name
-			selectedAsset = m
-			modelMatched = true
+			selectedModel, modelMatched = m, true
 			break
 		}
-		if m.Format == "strata_pack" && fallbackPack == "" {
-			fallbackPack = m.Name
-			fallbackAsset = m
+		if m.Format == "strata_pack" && fallbackPack == nil {
+			fallbackPack = m
 		}
 	}
-	if selectedModel == "" && wantModel == "" && fallbackPack != "" {
-		selectedModel = fallbackPack
-		selectedAsset = fallbackAsset
-		modelMatched = true
+	if selectedModel == nil && wantModel == "" && fallbackPack != nil {
+		selectedModel, modelMatched = fallbackPack, true
 	}
-	if selectedModel != "" && s.compatibleBenchmarkEngineForView(selectedAsset, selectedAssetEng) {
-		s.model = selectedModel
+	if selectedModel != nil && s.compatibleBenchmarkEngineForView(*selectedModel, *selectedEng) {
+		s.model = selectedModel.Name
 	} else {
 		s.model = ""
 	}

@@ -3,7 +3,6 @@ package pages
 import (
 	"encoding/json"
 	"path"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -17,11 +16,9 @@ func remoteModelInstalled(assets inferyard.AssetScan, title string) bool {
 		value = strings.ToLower(strings.TrimSpace(value))
 		return strings.TrimSuffix(strings.TrimSuffix(value, " (gguf)"), ".gguf")
 	}
+	want := normalize(title)
 	for _, model := range assets.Models {
-		if !model.Available {
-			continue
-		}
-		if normalize(model.Name) == normalize(title) || normalize(remotePathBase(model.Path)) == normalize(title) {
+		if model.Available && (normalize(model.Name) == want || normalize(remotePathBase(model.Path)) == want) {
 			return true
 		}
 	}
@@ -47,9 +44,7 @@ func remoteDownloadInFlight(node core.NodeSnapshot, title, sourceURL string) boo
 	return false
 }
 
-func remotePathBase(value string) string {
-	return path.Base(strings.ReplaceAll(value, `\`, "/"))
-}
+func remotePathBase(value string) string { return path.Base(strings.ReplaceAll(value, `\`, "/")) }
 
 func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
 	t := tokens(c)
@@ -83,8 +78,7 @@ func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnap
 		ui.Text(c, trf(c, "nodes.lib.storage_line", "root", root, "used", used, "free", free)).
 			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		collapseReveal(c, "remote-extra-roots-"+node.Record.NodeID, len(node.Record.ExtraModelsRoots) > 0, t.Density.Hairline, func() {
-			ui.Text(c, tr(c, "nodes.lib.extra_roots_label")).
-				FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+			tertiaryCaption(c, tr(c, "nodes.lib.extra_roots_label"))
 			for _, extra := range node.Record.ExtraModelsRoots {
 				studioTooltipGroup(c, ui.Row(c.Key("extra-root-"+extra)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 					extraEl := ui.Text(c, extra).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
@@ -105,45 +99,18 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 	platform := nodeTargetPlatform(node)
 	hwSnapshot, _ := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 	hw := nodeHardware(hwSnapshot)
+	supported, otherPlatform := splitCatalogModelsByPlatform(platform, true)
 
-	supported, otherPlatform := splitRemoteDownloadableCatalogModels(platform)
-
-	ui.Column(c.Key("remote-catalog-models")).FillWidth().Gap(t.Density.CardGap).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			heading(c, trf(c, "nodes.lib.catalog_models_title", "node", name), 2).Grow(1)
-			if len(supported) > 0 {
-				modelCardSearchControl(c, "remote-catalog-models-search", &s.modelLibrary.catalogQuery, tr(c, "models.search.catalog_placeholder"))
-			}
-			remoteModelSourceControl(c, tr(c, "downloads.models.source_label"), &s.nodes.remoteModelSource)
-		})
-		s.modelLibrary.syncCatalogQuery()
-		filtered := filterCatalogModels(supported, s.modelLibrary.catalogQuery)
-		ui.Column(c.Key("remote-catalog-models-results-" + nodeID)).FillWidth().MinHeight(220).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
-			if len(filtered) == 0 {
-				modelCardSearchNoMatch(c, func() { s.modelLibrary.catalogQuery = "" })
-				return
-			}
-			cols := modelCardGridColumns(c, len(filtered))
-			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
-			ui.Grid(c.Key("remote-catalog-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
-				for _, entry := range pageItems {
-					s.remoteCatalogModelCard(c, node, assets, hw, entry)
-				}
-			})
-			modelCardPaginationBar(c, "remote-catalog-models-pager", &s.modelLibrary.catalogPage, totalPages, len(filtered))
-		})
+	s.renderCatalogModelsBrowser(c, catalogModelsBrowserSpec{
+		keyPrefix:       "remote-catalog-models",
+		resultsKey:      "remote-catalog-models-results-" + nodeID,
+		headingText:     trf(c, "nodes.lib.catalog_models_title", "node", name),
+		supported:       supported,
+		otherPlatform:   otherPlatform,
+		source:          &s.nodes.remoteModelSource,
+		renderCard:      func(e core.CatalogEntry) { s.remoteCatalogModelCard(c, node, assets, hw, e) },
+		renderOtherCard: func(e core.CatalogEntry) { s.remoteOtherPlatformModelCard(c, e) },
 	})
-
-	if len(otherPlatform) > 0 {
-		componentFoldKeyed(c, "remote-other-platform-models-"+nodeID, trf(c, "downloads.models.other_platform_fold", "count", strconv.Itoa(len(otherPlatform))), func() {
-			cols := modelCardGridColumns(c, len(otherPlatform))
-			ui.Grid(c.Key("remote-other-models-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
-				for _, entry := range otherPlatform {
-					s.remoteOtherPlatformModelCard(c, entry)
-				}
-			})
-		})
-	}
 
 	componentFoldKeyed(c, "remote-custom-model-url-"+nodeID, trf(c, "nodes.lib.custom_url_fold", "node", name), func() {
 		trimmed := strings.TrimSpace(s.nodes.remoteCustomURL)
@@ -164,19 +131,9 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 			})
 		}
 		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-			validatedField(c, validatedFieldOptions{
-				Label: tr(c, "nodes.lib.custom_url_label"),
-				Error: validation,
-				Input: func() {
-					el := studioTextBox(c, &s.nodes.remoteCustomURL).FillWidth()
-					if el.Submitted() {
-						submitRemoteCustom()
-					}
-				},
-			})
+			monoFieldWithSubmit(c, tr(c, "nodes.lib.custom_url_label"), "", "", validation, &s.nodes.remoteCustomURL, submitRemoteCustom)
 			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-				if primaryButton(c, trf(c, "nodes.lib.custom_url_submit", "node", name)).
-					Disabled(!canSubmitCustom).Clicked() {
+				if primaryButton(c, trf(c, "nodes.lib.custom_url_submit", "node", name)).Disabled(!canSubmitCustom).Clicked() {
 					submitRemoteCustom()
 				}
 			})
@@ -191,12 +148,12 @@ func (s *viewState) renderRemoteEnginesCatalog(c *ui.Context, node core.NodeSnap
 	applyMaterial(c, ui.Column(c.Key("remote-catalog-engines")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		heading(c, trf(c, "nodes.lib.catalog_engines_title", "platform", core.PlatformLabel(platform)), 2)
 		if len(families) == 0 {
-			ui.Text(c, tr(c, "nodes.remote.library_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			secondaryCaption(c, tr(c, "nodes.remote.library_empty"))
 			return
 		}
 		ui.Column(c).FillWidth().Children(func() {
 			for _, family := range families {
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				cardDivider(c)
 				s.renderRemoteCatalogEngineRow(c, node, assets, family)
 			}
 		})
@@ -216,36 +173,22 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 	installable := remoteEngineBuildInstallable(build, platform)
 	downloading := remoteDownloadInFlight(node, req.Title, req.SourceURL)
 
-	row := ui.Row(c.Key("remote-cat-eng-"+family.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
-	if s.nodes.remoteEngineDetails == family.ID {
-		row.Background(t.Color.AccentSelection)
-	}
-	row.Children(func() {
-		engineIconBox(c, family.Name+" "+family.ID, 36, t.Radius.Control)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, family.Name).Bold().FontSize(t.Type.Body).SingleLine()
-				if s.isStarterRecommendedEngineFamily(family.ID) {
-					inlineBadge(c, tr(c, "engines.badge.recommended"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				}
-				computeBackendBadges(c, build.Variant)
-				inlineBadge(c, core.ModelFormatLabel(family.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-				if downloading {
-					inlineBadge(c, tr(c, "downloads.badge.installing"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				} else if showInstalled {
-					inlineBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				} else if !installable {
-					inlineBadge(c, remoteNonInstallableBadge(c, build.AcquireMode), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				}
-			})
+	s.renderCatalogEngineRow(c, "remote-cat-eng-"+family.ID, s.nodes.remoteEngineDetails == family.ID, true, family, build.Variant,
+		func() {
+			switch {
+			case downloading:
+				inlineBadge(c, tr(c, "downloads.badge.installing"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
+			case showInstalled:
+				inlineBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
+			case !installable:
+				inlineBadge(c, remoteNonInstallableBadge(c, build.AcquireMode), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+			}
+		},
+		func() {
 			ui.Text(c, joinParts([]string{core.DistributionLabel(release.Distribution), release.Version, core.PlatformLabel(build.Platform), build.Variant})).
 				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-			if family.Description != "" {
-				ui.Text(c, family.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			}
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+		},
+		func() {
 			outlineIconButton(c, remixicon.Info, trf(c, "downloads.engines.versions_urls_label", "id", family.ID)).
 				OnClick(func() {
 					s.nodes.remoteEngineDetails = family.ID
@@ -259,8 +202,8 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 					Disabled(!node.Online || s.busy || downloading || exactInstalled).
 					OnClick(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
 			}
-		})
-	})
+		},
+	)
 }
 
 func (s *viewState) remoteEngineFamilies(node core.NodeSnapshot) []core.EngineFamilyCatalog {

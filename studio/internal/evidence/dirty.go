@@ -20,7 +20,18 @@ type DirtyState struct {
 	LocalProcesses    []DirtyProcess
 }
 
-func ReadDirtyState(path string) (*DirtyState, error) {
+type dirtyFileHeader struct {
+	Schema            int             `json:"schema_version"`
+	Dirty             *bool           `json:"dirty"`
+	DirtyToken        string          `json:"dirty_token"`
+	RunID             string          `json:"run_id"`
+	Kind              string          `json:"kind"`
+	ServerPID         int64           `json:"server_pid"`
+	ProcessStartTicks int64           `json:"process_start_ticks"`
+	LocalService      json.RawMessage `json:"local_service"`
+}
+
+func readDirtyHeader(path string) (*dirtyFileHeader, error) {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -28,16 +39,7 @@ func ReadDirtyState(path string) (*DirtyState, error) {
 	if err != nil {
 		return nil, err
 	}
-	var state struct {
-		Schema            int             `json:"schema_version"`
-		Dirty             *bool           `json:"dirty"`
-		DirtyToken        string          `json:"dirty_token"`
-		RunID             string          `json:"run_id"`
-		Kind              string          `json:"kind"`
-		ServerPID         int64           `json:"server_pid"`
-		ProcessStartTicks int64           `json:"process_start_ticks"`
-		LocalService      json.RawMessage `json:"local_service"`
-	}
+	var state dirtyFileHeader
 	if err = json.Unmarshal(raw, &state); err != nil {
 		return nil, err
 	}
@@ -49,6 +51,22 @@ func ReadDirtyState(path string) (*DirtyState, error) {
 	}
 	if !*state.Dirty {
 		return nil, nil
+	}
+	return &state, nil
+}
+
+func ReadDirtyRunID(path string) (string, error) {
+	state, err := readDirtyHeader(path)
+	if err != nil || state == nil || state.Kind != "run" {
+		return "", err
+	}
+	return state.RunID, nil
+}
+
+func ReadDirtyState(path string) (*DirtyState, error) {
+	state, err := readDirtyHeader(path)
+	if err != nil || state == nil {
+		return nil, err
 	}
 	out := &DirtyState{
 		DirtyToken:        state.DirtyToken,

@@ -78,21 +78,13 @@ func (s *viewState) computeReportTableLayout(c *ui.Context, reports []core.Unifi
 }
 
 func renderReportsTableHeader(c *ui.Context, layout reportTableLayout) {
-	t := tokens(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(layout.colGap).
-		Padding(8, layout.padX).Background(t.Color.Sunken).Children(func() {
-		ui.Text(c, tr(c, "reports.list.col.model")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
-		ui.Text(c, tr(c, "common.engine")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).Width(layout.engineW).Shrink(0).SingleLine()
-		ui.Text(c, tr(c, "reports.metrics.answer_pass")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).Width(layout.passW).Shrink(0).SingleLine()
-		ui.Row(c).Width(layout.throughputW).Shrink(0).Justify(ui.End).Children(func() {
-			ui.Text(c, tr(c, "reports.list.col.throughput")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()
-		})
-		ui.Row(c).Width(layout.memoryW).Shrink(0).Justify(ui.End).Children(func() {
-			ui.Text(c, tr(c, "common.memory")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()
-		})
-		ui.Row(c).Width(layout.actionsW).Shrink(0).Justify(ui.End).Children(func() {
-			ui.Text(c, tr(c, "reports.list.col.actions")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()
-		})
+	flexTableHeader(c, layout.padX, layout.colGap, false, []flexTableCol{
+		{Title: tr(c, "reports.list.col.model")},
+		{Title: tr(c, "common.engine"), Width: layout.engineW},
+		{Title: tr(c, "reports.metrics.answer_pass"), Width: layout.passW},
+		{Title: tr(c, "reports.list.col.throughput"), Width: layout.throughputW, Right: true},
+		{Title: tr(c, "common.memory"), Width: layout.memoryW, Right: true},
+		{Title: tr(c, "reports.list.col.actions"), Width: layout.actionsW, Right: true},
 	})
 }
 
@@ -114,22 +106,7 @@ func reportRatioBar(c *ui.Context, ratio float64, width, height float32, color u
 }
 
 func reportTruncatedTooltip(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, weight int) {
-	if fullText == "" || !el.Valid() {
-		return
-	}
-	cutOff := displayedText != fullText
-	if !cutOff {
-		availW := el.LayoutBounds().W
-		if availW <= 0 {
-			availW = el.Bounds().W
-		}
-		if availW > 0 {
-			span := ui.Span{Text: displayedText, Size: fontSize, Weight: weight}
-			natW, _ := c.MeasureText(0, span)
-			cutOff = natW > availW+1
-		}
-	}
-	if cutOff {
+	if isElementTextTruncated(c, el, displayedText, fullText, fontSize, weight) {
 		studioTooltip(c, el, fullText)
 	}
 }
@@ -326,13 +303,8 @@ func renderReportSubRunRow(
 		row := ui.Column(c.Key(fmt.Sprintf("%s-run-%d", rowKey, idx))).FillWidth().Gap(3).
 			Padding(7, layout.padX, 7, leftPad)
 		if openRun != nil {
-			row.Role(ui.RoleButton).Focusable().Label(rowLine)
-			if row.Pressed() {
-				row.Background(t.Color.SurfacePressed)
-			} else if row.Hovered() {
-				row.Background(t.Color.SurfaceHover)
-			}
-			row.OnClick(func() { openRun(idx) })
+			row.Role(ui.RoleButton).Focusable().Label(rowLine).OnClick(func() { openRun(idx) })
+			applyHoverPressBg(row, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 		}
 		drawGuide(row)
 		row.Children(func() {
@@ -370,13 +342,8 @@ func renderReportSubRunRow(
 	row := ui.Row(c.Key(fmt.Sprintf("%s-run-%d", rowKey, idx))).FillWidth().AlignItems(ui.Center).Gap(layout.colGap).
 		Padding(7, layout.padX, 7, leftPad)
 	if openRun != nil {
-		row.Role(ui.RoleButton).Focusable().Label(rowLine)
-		if row.Pressed() {
-			row.Background(t.Color.SurfacePressed)
-		} else if row.Hovered() {
-			row.Background(t.Color.SurfaceHover)
-		}
-		row.OnClick(func() { openRun(idx) })
+		row.Role(ui.RoleButton).Focusable().Label(rowLine).OnClick(func() { openRun(idx) })
+		applyHoverPressBg(row, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 	}
 	drawGuide(row)
 	row.Children(func() {

@@ -8,7 +8,6 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
-	"inferyard/studio/internal/l10n"
 )
 
 func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ariaLabel string, active bool) ui.Element {
@@ -39,20 +38,6 @@ func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ar
 	return b
 }
 
-func (s *viewState) copySweepCommand(c *ui.Context, cmdLine string) {
-	if s.preview != nil {
-		s.enqueueStatusToast(tr(c, "services.usage.toast.copied_preview"))
-		return
-	}
-	c.WriteClipboardThen(cmdLine, func(err error) {
-		if err != nil {
-			s.enqueueErrorToast(l10n.TR("services.usage.toast.copy_failed"))
-			return
-		}
-		s.enqueueStatusToast(l10n.TR("services.usage.toast.copied"))
-	})
-}
-
 func (s *viewState) renderSweepCollapsibleCommandBar(c *ui.Context, key, cmdLine string, expanded *bool) {
 	t := tokens(c)
 	isOpen := expanded != nil && *expanded
@@ -65,18 +50,16 @@ func (s *viewState) renderSweepCollapsibleCommandBar(c *ui.Context, key, cmdLine
 				TextColor(t.Color.FgSecondary).SingleLine().Grow(1).MinWidth(0)
 			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 				if expanded != nil {
-					toggleIcon := remixicon.ChevronDown
-					toggleLabel := tr(c, "sweep.action.show_command")
+					toggleIcon, toggleLabel := remixicon.ChevronDown, tr(c, "sweep.action.show_command")
 					if isOpen {
-						toggleIcon = remixicon.ChevronUp
-						toggleLabel = tr(c, "sweep.action.hide_command")
+						toggleIcon, toggleLabel = remixicon.ChevronUp, tr(c, "sweep.action.hide_command")
 					}
 					if cardGhostIconButton(c, toggleIcon, toggleLabel).Expanded(isOpen).Clicked() {
 						*expanded = !isOpen
 					}
 				}
 				if cardGhostIconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy")).Clicked() {
-					s.copySweepCommand(c, cmdLine)
+					s.copyUsageText(c, cmdLine)
 				}
 			})
 		})
@@ -103,7 +86,7 @@ func (s *viewState) renderSweepCommandBar(c *ui.Context, key, cmdLine string, on
 		})
 		ui.Text(c, cmdLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable().Grow(1).MinWidth(0)
 		if cardGhostIconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy")).Shrink(0).Clicked() {
-			s.copySweepCommand(c, cmdLine)
+			s.copyUsageText(c, cmdLine)
 		}
 	})
 }
@@ -166,27 +149,22 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 					}
 				})
 				if hasActions {
-					actionLabel := func(base string) string {
-						return fmt.Sprintf("%s · #%d", base, item.Index+1)
+					actionLabel := func(base string) string { return fmt.Sprintf("%s · #%d", base, item.Index+1) }
+					toggleSection := func(icon func() *ui.SVG, shortKey, showKey, hideKey string, open bool, set func(bool)) {
+						aria := tr(c, showKey)
+						if open {
+							aria = tr(c, hideKey)
+						}
+						if sweepCompactLabeledButton(c, icon, tr(c, shortKey), actionLabel(aria), open).Expanded(open).Clicked() {
+							set(!open)
+						}
 					}
 					ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
 						if hasCmd {
-							cmdAria := tr(c, "sweep.action.show_command")
-							if cmdExpanded {
-								cmdAria = tr(c, "sweep.action.hide_command")
-							}
-							if sweepCompactLabeledButton(c, remixicon.Code, tr(c, "sweep.action.command_short"), actionLabel(cmdAria), cmdExpanded).Expanded(cmdExpanded).Clicked() {
-								r.expandedCmd[item.Index] = !cmdExpanded
-							}
+							toggleSection(remixicon.Code, "sweep.action.command_short", "sweep.action.show_command", "sweep.action.hide_command", cmdExpanded, func(v bool) { r.expandedCmd[item.Index] = v })
 						}
 						if hasLog {
-							logAria := tr(c, "sweep.action.show_log")
-							if logExpanded {
-								logAria = tr(c, "sweep.action.hide_log")
-							}
-							if sweepCompactLabeledButton(c, remixicon.FileText, tr(c, "sweep.action.log_short"), actionLabel(logAria), logExpanded).Expanded(logExpanded).Clicked() {
-								r.expandedLog[item.Index] = !logExpanded
-							}
+							toggleSection(remixicon.FileText, "sweep.action.log_short", "sweep.action.show_log", "sweep.action.hide_log", logExpanded, func(v bool) { r.expandedLog[item.Index] = v })
 						}
 						if hasReport {
 							repLabel := tr(c, "common.action.view_report")
@@ -200,11 +178,9 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 								if saveOpen {
 									r.saveItemIndex = -1
 								} else {
-									r.saveItemIndex = item.Index
-									r.revealItemIndex = item.Index
+									r.saveItemIndex, r.revealItemIndex = item.Index, item.Index
 									r.saveNameDraft = sweepDefaultPresetName(rec.ID)
-									r.saveConfirmOverwrite = false
-									r.saveError = ""
+									r.saveConfirmOverwrite, r.saveError = false, ""
 								}
 							}
 						}

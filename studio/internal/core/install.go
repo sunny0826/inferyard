@@ -35,29 +35,30 @@ func installProxyFromContext(ctx context.Context) string {
 	return proxy
 }
 
-func applyInstallProxyEnv(environ []string, proxy string) []string {
-	trimmed := strings.TrimSpace(proxy)
+func filterEnvKeys(environ []string, drop ...string) []string {
+	dropSet := make(map[string]bool, len(drop))
+	for _, k := range drop {
+		dropSet[strings.ToUpper(k)] = true
+	}
 	filtered := make([]string, 0, len(environ)+6)
 	for _, entry := range environ {
-		k, _, ok := strings.Cut(entry, "=")
-		if ok {
-			switch strings.ToUpper(k) {
-			case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
-				continue
-			}
+		if k, _, ok := strings.Cut(entry, "="); ok && dropSet[strings.ToUpper(k)] {
+			continue
 		}
 		filtered = append(filtered, entry)
 	}
+	return filtered
+}
+
+func applyInstallProxyEnv(environ []string, proxy string) []string {
+	trimmed := strings.TrimSpace(proxy)
+	filtered := filterEnvKeys(environ, "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
 	if trimmed == "" {
 		return filtered
 	}
 	return append(filtered,
-		"HTTP_PROXY="+trimmed,
-		"HTTPS_PROXY="+trimmed,
-		"ALL_PROXY="+trimmed,
-		"http_proxy="+trimmed,
-		"https_proxy="+trimmed,
-		"all_proxy="+trimmed,
+		"HTTP_PROXY="+trimmed, "HTTPS_PROXY="+trimmed, "ALL_PROXY="+trimmed,
+		"http_proxy="+trimmed, "https_proxy="+trimmed, "all_proxy="+trimmed,
 	)
 }
 
@@ -106,18 +107,7 @@ func applyInstallProxyConfigEnv(environ []string, cfg osDownloadProxyConfig) []s
 }
 
 func stripInstallColorEnv(environ []string) []string {
-	filtered := make([]string, 0, len(environ)+1)
-	for _, entry := range environ {
-		k, _, ok := strings.Cut(entry, "=")
-		if ok {
-			switch strings.ToUpper(k) {
-			case "FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR", "UV_COLOR", "NO_COLOR":
-				continue
-			}
-		}
-		filtered = append(filtered, entry)
-	}
-	return append(filtered, "NO_COLOR=1")
+	return append(filterEnvKeys(environ, "FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR", "UV_COLOR", "NO_COLOR"), "NO_COLOR=1")
 }
 
 func defaultInstallHTTPDo(req *http.Request) (*http.Response, error) {
@@ -144,19 +134,15 @@ var (
 	}
 )
 
-func cliBinaryName() string {
+func exeName(base string) string {
 	if runtime.GOOS == "windows" {
-		return "inferyard.exe"
+		return base + ".exe"
 	}
-	return "inferyard"
+	return base
 }
 
-func uvBinaryName() string {
-	if runtime.GOOS == "windows" {
-		return "uv.exe"
-	}
-	return "uv"
-}
+func cliBinaryName() string { return exeName("inferyard") }
+func uvBinaryName() string  { return exeName("uv") }
 
 func extraBinDirs() []string {
 	if runtime.GOOS == "darwin" {
@@ -165,79 +151,70 @@ func extraBinDirs() []string {
 	return nil
 }
 
-func cliCandidatePaths(configured string) []string {
-	var raw []string
-	if trimmed := strings.TrimSpace(configured); trimmed != "" {
-		if st, err := installStat(trimmed); err == nil && !st.IsDir() {
-			raw = append(raw, trimmed)
-		}
-	}
-	if p, err := installLookPath(cliBinaryName()); err == nil {
-		raw = append(raw, p)
-	}
-	var dirs []string
-	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, filepath.Join(home, ".local", "bin", cliBinaryName()))
-	}
-	for _, dir := range extraBinDirs() {
-		dirs = append(dirs, filepath.Join(dir, cliBinaryName()))
-	}
-	for _, p := range dirs {
-		if st, err := installStat(p); err == nil && !st.IsDir() {
-			raw = append(raw, p)
-		}
-	}
+func dedupExistingFiles(prechecked, candidates []string, returnAbs bool) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, cand := range raw {
-		abs, err := filepath.Abs(cand)
+	add := func(p string) {
+		abs, err := filepath.Abs(p)
 		if err != nil {
-			abs = cand
+			abs = p
 		}
 		if seen[abs] {
-			continue
+			return
 		}
 		seen[abs] = true
-		out = append(out, abs)
+		if returnAbs {
+			out = append(out, abs)
+		} else {
+			out = append(out, p)
+		}
+	}
+	for _, p := range prechecked {
+		add(p)
+	}
+	for _, p := range candidates {
+		if st, err := installStat(p); err == nil && !st.IsDir() {
+			add(p)
+		}
 	}
 	return out
 }
 
-func uvCandidatePaths(toolsDir string) []string {
-	raw := []string{}
-	if p, err := installLookPath(uvBinaryName()); err == nil {
-		raw = append(raw, p)
+func cliCandidatePaths(configured string) []string {
+	var prechecked, cands []string
+	if trimmed := strings.TrimSpace(configured); trimmed != "" {
+		cands = append(cands, trimmed)
 	}
-	if strings.TrimSpace(toolsDir) != "" {
-		raw = append(raw, filepath.Join(toolsDir, uvBinaryName()))
+	if p, err := installLookPath(cliBinaryName()); err == nil {
+		prechecked = append(prechecked, p)
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		raw = append(raw,
+		cands = append(cands, filepath.Join(home, ".local", "bin", cliBinaryName()))
+	}
+	for _, dir := range extraBinDirs() {
+		cands = append(cands, filepath.Join(dir, cliBinaryName()))
+	}
+	return dedupExistingFiles(prechecked, cands, true)
+}
+
+func uvCandidatePaths(toolsDir string) []string {
+	var cands []string
+	if p, err := installLookPath(uvBinaryName()); err == nil {
+		cands = append(cands, p)
+	}
+	if strings.TrimSpace(toolsDir) != "" {
+		cands = append(cands, filepath.Join(toolsDir, uvBinaryName()))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		cands = append(cands,
 			filepath.Join(home, ".local", "bin", uvBinaryName()),
 			filepath.Join(home, ".cargo", "bin", uvBinaryName()),
 		)
 	}
 	for _, dir := range extraBinDirs() {
-		raw = append(raw, filepath.Join(dir, uvBinaryName()))
+		cands = append(cands, filepath.Join(dir, uvBinaryName()))
 	}
-	seen := map[string]bool{}
-	var out []string
-	for _, p := range raw {
-		st, err := installStat(p)
-		if err != nil || st.IsDir() {
-			continue
-		}
-		key := p
-		if abs, err := filepath.Abs(p); err == nil {
-			key = abs
-		}
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out = append(out, p)
-	}
-	return out
+	return dedupExistingFiles(nil, cands, false)
 }
 
 func FindUV(toolsDir string) string {
@@ -298,7 +275,7 @@ func (s *Service) inspectCLIForInstall(u UserSettings) (string, *InferyardProbe)
 			return *p.Path, nil
 		}
 		if p.Status == "outdated" && outdated == nil {
-			copyP := copyProbe(p)
+			copyP := clone(p)
 			outdated = &copyP
 		}
 	}

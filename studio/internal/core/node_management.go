@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/remote"
@@ -335,15 +336,7 @@ func (m *NodeManager) commitCompletedDownloadsLocked(nodeID string, runtime *Rem
 			delete(runtime.completingDownloads, id)
 		}
 	}
-	slices.SortFunc(ready, func(a, b completingRemoteDownload) int {
-		if a.order < b.order {
-			return -1
-		}
-		if a.order > b.order {
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(ready, func(a, b completingRemoteDownload) int { return cmp.Compare(a.order, b.order) })
 	for _, entry := range ready {
 		if updated, _ := upsertNodeDownload(runtime, entry.task); updated {
 			m.service.Bus.Publish("node.download.updated", map[string]any{"node_id": nodeID, "download": entry.task})

@@ -247,18 +247,16 @@ func (s *Service) cleanupReplacedManagedBinaryEngine(replaced *replacedEngineTar
 	s.checkMu.Unlock()
 }
 
-func (s *Service) resolveReplacedManagedPolystrataTarget(name string, entry registryEntry) *replacedEngineTarget {
+func (s *Service) resolveReplacedManagedInstallTarget(name string, entry registryEntry, resolveDir func(rawPath, canonPath, wsEngines string, resultsRoot *string) (string, bool)) *replacedEngineTarget {
 	if entry.installation == "" || strings.TrimSpace(entry.path) == "" {
 		return nil
 	}
 	u := s.userSettings()
-	wsEngines := workspaceEnginesRoot(u, s.paths)
-	resultsRoot := derivedResultsRoot(u, s.paths)
 	rawPath := entry.rawPath
 	if strings.TrimSpace(rawPath) == "" {
 		rawPath = entry.path
 	}
-	installDir, ok := managedPolystrataInstallDir(rawPath, entry.path, wsEngines, resultsRoot)
+	installDir, ok := resolveDir(rawPath, entry.path, workspaceEnginesRoot(u, s.paths), derivedResultsRoot(u, s.paths))
 	if !ok {
 		return nil
 	}
@@ -270,7 +268,7 @@ func (s *Service) resolveReplacedManagedPolystrataTarget(name string, entry regi
 	}
 }
 
-func (s *Service) cleanupReplacedManagedPolystrataEngine(replaced *replacedEngineTarget, newInstPath string) {
+func (s *Service) cleanupReplacedManagedInstallEngine(replaced *replacedEngineTarget, newInstPath string, deleteFn func(*replacedEngineTarget)) {
 	if replaced == nil || strings.TrimSpace(replaced.dir) == "" || strings.TrimSpace(newInstPath) == "" {
 		return
 	}
@@ -282,12 +280,35 @@ func (s *Service) cleanupReplacedManagedPolystrataEngine(replaced *replacedEngin
 	if sameFileOrPath(replaced.dir, newInstallDir) || withinCanonicalDir(replaced.dir, newInstallDir) || withinCanonicalDir(newInstallDir, replaced.dir) {
 		return
 	}
-	rawFallback := replaced.entry.rawPath
-	if strings.TrimSpace(rawFallback) == "" {
-		rawFallback = replaced.entry.path
-	}
-	_, _ = s.deleteManagedPolystrataInstall(replaced.name, replaced.entry.path, rawFallback, "", "", replaced)
+	deleteFn(replaced)
 	if s.engineUpdater != nil && replaced.exePath != "" {
 		s.engineUpdater.clearBinaryVersion(replaced.exePath)
 	}
+}
+
+func (s *Service) resolveReplacedManagedPolystrataTarget(name string, entry registryEntry) *replacedEngineTarget {
+	return s.resolveReplacedManagedInstallTarget(name, entry, managedPolystrataInstallDir)
+}
+
+func (s *Service) cleanupReplacedManagedPolystrataEngine(replaced *replacedEngineTarget, newInstPath string) {
+	s.cleanupReplacedManagedInstallEngine(replaced, newInstPath, func(r *replacedEngineTarget) {
+		rawFallback := r.entry.rawPath
+		if strings.TrimSpace(rawFallback) == "" {
+			rawFallback = r.entry.path
+		}
+		_, _ = s.deleteManagedPolystrataInstall(r.name, r.entry.path, rawFallback, "", "", r)
+	})
+}
+
+func (s *Service) resolveReplacedManagedStrataTarget(name string, entry registryEntry) *replacedEngineTarget {
+	return s.resolveReplacedManagedInstallTarget(name, entry, managedStrataInstallDir)
+}
+
+func (s *Service) cleanupReplacedManagedStrataEngine(replaced *replacedEngineTarget, newInstPath string) {
+	s.cleanupReplacedManagedInstallEngine(replaced, newInstPath, func(r *replacedEngineTarget) {
+		if managedVenvHasExternalDependents(r.dir, r.entry.path, s.registry().engines) {
+			return
+		}
+		_ = s.runDeleteManagedDirEngine(r.entry.engine, "", "", managedStrataScope, managedStrataInstallDirResolver)
+	})
 }

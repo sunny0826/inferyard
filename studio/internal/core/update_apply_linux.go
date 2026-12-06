@@ -13,34 +13,12 @@ import (
 )
 
 func inspectPlatformInstallTarget(exePath string) updateInstallTarget {
-	installDir := filepath.Dir(exePath)
-	if err := checkDirWritable(installDir); err != nil {
-		return updateInstallTarget{
-			ExePath:       exePath,
-			InstallDir:    installDir,
-			CanSelfUpdate: false,
-			BlockCode:     "update_path_unwritable",
-			BlockMessage:  l10n.TR("core.update.err.install_dir_unwritable"),
-		}
-	}
-	return updateInstallTarget{
-		ExePath:       exePath,
-		InstallDir:    installDir,
-		CanSelfUpdate: true,
-	}
+	return inspectWritableDirInstallTarget(exePath)
 }
 
 func applyPlatformUpdate(_ context.Context, plan platformApplyPlan) error {
-	installDir := plan.InstallDir
-	if installDir == "" {
-		installDir = filepath.Dir(plan.ExePath)
-	}
-	if err := checkDirWritable(installDir); err != nil {
-		return &updateCheckError{
-			code:    "update_path_unwritable",
-			message: l10n.TR("core.update.err.install_dir_unwritable"),
-			cause:   err,
-		}
+	if _, err := requireWritableInstallDir(plan); err != nil {
+		return err
 	}
 
 	extractDir := filepath.Join(plan.StagingDir, "extract")

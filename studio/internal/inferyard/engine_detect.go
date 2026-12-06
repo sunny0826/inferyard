@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
-	"unicode/utf8"
 )
 
 const (
@@ -17,7 +15,7 @@ type DetectedEngine struct {
 	Family           string   `json:"family"`
 	Executable       string   `json:"executable"`
 	WorkingDirectory string   `json:"working_directory"`
-	RuntimeRoots     []string `json:"runtime_roots"`
+	RuntimeRoots     []string `json:"runtime_roots" strict:"nonempty"`
 	ModelsRoot       *string  `json:"models_root"`
 	DataDir          *string  `json:"data_dir,omitempty"`
 	Version          *string  `json:"version,omitempty"`
@@ -35,199 +33,82 @@ type InitInstallationResult struct {
 	Definition        string          `json:"definition"`
 	Out               string          `json:"out"`
 	Family            string          `json:"family"`
-	Installation      json.RawMessage `json:"installation"`
+	Installation      json.RawMessage `json:"installation" strict:"nonnull"`
 	Verified          bool            `json:"verified"`
 	ModelRequestsSent int             `json:"model_requests_sent"`
 }
 
-func unwrapStrictCommandDetails(raw []byte, command, status string) ([]byte, error) {
-	invalid := errors.New("invalid command payload")
-	data := bytes.TrimSpace(raw)
-	if len(data) == 0 || data[0] != '{' || !utf8.Valid(data) {
-		return nil, invalid
-	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	if err := uniqueJSON(d); err != nil {
-		return nil, invalid
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return nil, invalid
-	}
-	var top map[string]json.RawMessage
-	if json.Unmarshal(data, &top) != nil {
-		return nil, invalid
-	}
-	if _, hasDef := top["definition"]; hasDef {
-		return data, nil
-	}
-	if _, hasCmd := top["command"]; !hasCmd {
-		return nil, invalid
-	}
-	if !discoveryFields(data, "command", "status", "completeness", "run_id", "evidence_dir", "limitations", "details") {
-		return nil, invalid
-	}
-	r, err := Parse(data)
-	if err != nil || r.Command != command || r.Status != status || r.Completeness != "complete" ||
-		r.RunID != nil || r.EvidenceDir != nil || r.Limitations == nil || len(r.Limitations) != 0 {
-		return nil, invalid
-	}
-	details := bytes.TrimSpace(r.Details)
-	if len(details) == 0 || details[0] != '{' {
-		return nil, invalid
-	}
-	return details, nil
-}
-
-func isStrictBoolJSON(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	return bytes.Equal(trimmed, []byte("true")) || bytes.Equal(trimmed, []byte("false"))
-}
-
 func ParseEngineDetect(raw []byte) (EngineDetectResult, error) {
 	invalid := errors.New("invalid engine detect result")
-	data, err := unwrapStrictCommandDetails(raw, "engine detect", "detected")
-	if err != nil || !discoveryFields(data, "definition", "candidates", "model_requests_sent") {
+	data, err := unwrapStrictCommandDetails(raw, "engine detect", "detected", true)
+	if err != nil {
 		return EngineDetectResult{}, invalid
 	}
-	var wire struct {
-		Definition        string            `json:"definition"`
-		Candidates        []json.RawMessage `json:"candidates"`
-		ModelRequestsSent *int              `json:"model_requests_sent"`
-	}
-	if json.Unmarshal(data, &wire) != nil || wire.Definition != LocalEngineDetectDefinition ||
-		wire.Candidates == nil || wire.ModelRequestsSent == nil || *wire.ModelRequestsSent != 0 {
+	var out EngineDetectResult
+	if err := decodeStrictShape(data, &out); err != nil ||
+		out.Definition != LocalEngineDetectDefinition || out.ModelRequestsSent != 0 {
 		return EngineDetectResult{}, invalid
 	}
-	out := EngineDetectResult{
-		Definition:        wire.Definition,
-		Candidates:        make([]DetectedEngine, 0, len(wire.Candidates)),
-		ModelRequestsSent: *wire.ModelRequestsSent,
-	}
-	for _, rawCandidate := range wire.Candidates {
-		cand, err := parseDetectedEngine(rawCandidate)
-		if err != nil {
+	for _, c := range out.Candidates {
+		if !validDetectedEngine(c) {
 			return EngineDetectResult{}, invalid
 		}
-		out.Candidates = append(out.Candidates, cand)
 	}
 	return out, nil
 }
 
-func parseDetectedEngine(raw json.RawMessage) (DetectedEngine, error) {
-	invalid := errors.New("invalid detected engine")
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || fields == nil {
-		return DetectedEngine{}, invalid
-	}
-	required := []string{"family", "executable", "working_directory", "runtime_roots", "models_root", "label"}
-	optional := []string{"data_dir", "version", "model_configs"}
-	for _, key := range required {
-		if _, ok := fields[key]; !ok {
-			return DetectedEngine{}, invalid
-		}
-	}
-	for key := range fields {
-		found := false
-		for _, allowed := range required {
-			if key == allowed {
-				found = true
-				break
-			}
-		}
-		if !found {
-			for _, allowed := range optional {
-				if key == allowed {
-					found = true
-					break
-				}
-			}
-		}
-		if !found {
-			return DetectedEngine{}, invalid
-		}
-	}
-	var c DetectedEngine
-	if json.Unmarshal(raw, &c) != nil {
-		return DetectedEngine{}, invalid
-	}
+func validDetectedEngine(c DetectedEngine) bool {
 	if !localFamily(c.Family) || !candidatePath(c.Executable) || !candidatePath(c.WorkingDirectory) || !candidateText(c.Label) {
-		return DetectedEngine{}, invalid
-	}
-	if len(c.RuntimeRoots) == 0 {
-		return DetectedEngine{}, invalid
+		return false
 	}
 	for _, root := range c.RuntimeRoots {
 		if !candidatePath(root) {
-			return DetectedEngine{}, invalid
+			return false
 		}
 	}
-	if c.ModelsRoot != nil {
-		if c.Family != "lmstudio" || !candidatePath(*c.ModelsRoot) {
-			return DetectedEngine{}, invalid
-		}
+	if c.ModelsRoot != nil && (c.Family != "lmstudio" || !candidatePath(*c.ModelsRoot)) {
+		return false
 	}
-	if c.DataDir != nil {
-		if !IsStrataServerFamily(c.Family) || !candidatePath(*c.DataDir) {
-			return DetectedEngine{}, invalid
-		}
+	if c.DataDir != nil && (!IsStrataServerFamily(c.Family) || !candidatePath(*c.DataDir)) {
+		return false
 	}
-	if c.Version != nil {
-		if !IsStrataServerFamily(c.Family) || !candidateText(*c.Version) {
-			return DetectedEngine{}, invalid
-		}
+	if c.Version != nil && (!IsStrataServerFamily(c.Family) || !candidateText(*c.Version)) {
+		return false
 	}
-	if _, hasConfigs := fields["model_configs"]; hasConfigs {
+	if c.ModelConfigs != nil {
 		if !IsStrataServerFamily(c.Family) {
-			return DetectedEngine{}, invalid
+			return false
 		}
 		for _, cfg := range c.ModelConfigs {
 			if !candidatePath(cfg) {
-				return DetectedEngine{}, invalid
+				return false
 			}
 		}
 	}
-	return c, nil
+	return true
 }
 
 func ParseInitInstallation(raw []byte) (InitInstallationResult, error) {
 	invalid := errors.New("invalid engine init-installation result")
-	data, err := unwrapStrictCommandDetails(raw, "engine init-installation", "prepared")
-	if err != nil || !discoveryFields(data, "definition", "out", "family", "installation", "verified", "model_requests_sent") {
+	data, err := unwrapStrictCommandDetails(raw, "engine init-installation", "prepared", true)
+	if err != nil {
 		return InitInstallationResult{}, invalid
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(data, &fields) != nil || !isStrictBoolJSON(fields["verified"]) {
-		return InitInstallationResult{}, invalid
-	}
-	var wire struct {
-		Definition        string          `json:"definition"`
-		Out               string          `json:"out"`
-		Family            string          `json:"family"`
-		Installation      json.RawMessage `json:"installation"`
-		Verified          bool            `json:"verified"`
-		ModelRequestsSent *int            `json:"model_requests_sent"`
-	}
-	if json.Unmarshal(data, &wire) != nil || wire.Definition != LocalEngineInitDefinition ||
-		!candidatePath(wire.Out) || !localFamily(wire.Family) ||
-		wire.ModelRequestsSent == nil || *wire.ModelRequestsSent != 0 {
+	var out InitInstallationResult
+	if err := decodeStrictShape(data, &out); err != nil ||
+		out.Definition != LocalEngineInitDefinition || !candidatePath(out.Out) || !localFamily(out.Family) || out.ModelRequestsSent != 0 {
 		return InitInstallationResult{}, invalid
 	}
 	var decl struct {
 		Definition string `json:"definition"`
 		Family     string `json:"family"`
 	}
-	trimmedDecl := bytes.TrimSpace(wire.Installation)
+	trimmedDecl := bytes.TrimSpace(out.Installation)
 	if len(trimmedDecl) == 0 || trimmedDecl[0] != '{' ||
 		json.Unmarshal(trimmedDecl, &decl) != nil ||
-		decl.Definition != "local-engine-installation.v1" || decl.Family != wire.Family {
+		decl.Definition != "local-engine-installation.v1" || decl.Family != out.Family {
 		return InitInstallationResult{}, invalid
 	}
-	return InitInstallationResult{
-		Definition:        wire.Definition,
-		Out:               wire.Out,
-		Family:            wire.Family,
-		Installation:      trimmedDecl,
-		Verified:          wire.Verified,
-		ModelRequestsSent: *wire.ModelRequestsSent,
-	}, nil
+	out.Installation = trimmedDecl
+	return out, nil
 }

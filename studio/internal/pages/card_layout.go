@@ -1,6 +1,10 @@
 package pages
 
 import (
+	"regexp"
+	"strings"
+	"unicode"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 )
@@ -190,4 +194,94 @@ func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui
 		})
 	})
 	return b
+}
+
+var (
+	reNoBreakUnit   = regexp.MustCompile(`(\d)\s+(GiB\+?|MiB\+?|KiB|TiB|GB\+?|MB|KB|TB|tok/s|B/s|ms|s|tokens|token|B)\b`)
+	reNoBreakEmDash = regexp.MustCompile(`—\s+(\S)`)
+)
+
+func uiLang(c *ui.Context) string { return contextLocale(c) }
+
+func bindNoBreakPairs(s string) string {
+	if s == "" || !strings.ContainsRune(s, ' ') {
+		return s
+	}
+	out := reNoBreakUnit.ReplaceAllString(s, "$1\u00a0$2")
+	return reNoBreakEmDash.ReplaceAllString(out, "—\u00a0$1")
+}
+
+func prettyText(c *ui.Context, s string) ui.Element {
+	bound := bindNoBreakPairs(s)
+	el := ui.Text(c, bound).Pretty()
+	if bound != s {
+		el.Label(s)
+	}
+	return el
+}
+
+func balancedText(c *ui.Context, s string) ui.Element { return ui.Text(c, s).Balance() }
+
+func hasDigit(s string) bool {
+	for _, r := range s {
+		if unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func tooltipOnParentIfTruncated(c *ui.Context, parent, textEl ui.Element, displayedText, fullText string, fontSize float32, weight int) {
+	if fullText == "" || !parent.Valid() || !textEl.Valid() {
+		return
+	}
+	if isElementTextTruncated(c, textEl, displayedText, fullText, fontSize, weight) {
+		studioTooltip(c, parent, fullText)
+	}
+}
+
+func hoverTooltipIfTruncated(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, weight int) {
+	tooltipOnParentIfTruncated(c, el, el, displayedText, fullText, fontSize, weight)
+}
+
+func isCJKOpeningPunctuation(r rune) bool {
+	switch r {
+	case '（', '「', '『', '《', '【', '〈', '“', '‘', '(', '[', '{':
+		return true
+	}
+	return false
+}
+
+func fitCanvasSingleLine(p *ui.Painter, span ui.Span, maxW float32) (ui.Span, float32) {
+	if maxW <= 0 || span.Text == "" {
+		w, _ := p.MeasureText(0, span)
+		return span, w
+	}
+	w, _ := p.MeasureText(0, span)
+	if w <= maxW {
+		return span, w
+	}
+	runes := []rune(span.Text)
+	lo, hi := 0, len(runes)
+	best := span
+	best.Text = "…"
+	bestW, _ := p.MeasureText(0, best)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		end := mid
+		for end > 0 && (unicode.IsSpace(runes[end-1]) || isCJKOpeningPunctuation(runes[end-1])) {
+			end--
+		}
+		cand := span
+		cand.Text = string(runes[:end]) + "…"
+		cw, _ := p.MeasureText(0, cand)
+		if cw <= maxW {
+			lo = mid
+			best = cand
+			bestW = cw
+		} else {
+			hi = mid - 1
+		}
+	}
+	return best, bestW
 }

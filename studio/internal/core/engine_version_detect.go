@@ -59,13 +59,8 @@ func (s *Service) extractInstalledVersion(ctx context.Context, entry registryEnt
 
 func resolveEngineExecutablePath(entry registryEntry) string {
 	if entry.installation != "" {
-		if raw, err := installationBytes(entry.installation); err == nil {
-			var decl struct {
-				Executable string `json:"executable"`
-			}
-			if json.Unmarshal(raw, &decl) == nil && strings.TrimSpace(decl.Executable) != "" {
-				return filepath.Clean(strings.TrimSpace(decl.Executable))
-			}
+		if decl, ok := readInstallationDecl(entry.installation); ok && strings.TrimSpace(decl.Executable) != "" {
+			return filepath.Clean(strings.TrimSpace(decl.Executable))
 		}
 	}
 	if strings.TrimSpace(entry.path) != "" {

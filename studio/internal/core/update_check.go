@@ -15,12 +15,6 @@ import (
 	"time"
 )
 
-type semver struct {
-	major int
-	minor int
-	patch int
-}
-
 type githubReleaseAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
@@ -53,61 +47,6 @@ func (e *updateCheckError) Error() string {
 }
 
 func (e *updateCheckError) Unwrap() error { return e.cause }
-
-func parseSemver(raw string) (semver, bool) {
-	trimmed := strings.TrimSpace(raw)
-	trimmed = strings.TrimPrefix(trimmed, "v")
-	if trimmed == "" {
-		return semver{}, false
-	}
-	parts := strings.Split(trimmed, ".")
-	if len(parts) != 3 {
-		return semver{}, false
-	}
-	var nums [3]int
-	for i, part := range parts {
-		if part == "" {
-			return semver{}, false
-		}
-		for j := 0; j < len(part); j++ {
-			if part[j] < '0' || part[j] > '9' {
-				return semver{}, false
-			}
-		}
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 {
-			return semver{}, false
-		}
-		nums[i] = n
-	}
-	return semver{major: nums[0], minor: nums[1], patch: nums[2]}, true
-}
-
-func (v semver) string() string {
-	return fmt.Sprintf("%d.%d.%d", v.major, v.minor, v.patch)
-}
-
-func compareSemver(a, b semver) int {
-	if a.major != b.major {
-		if a.major > b.major {
-			return 1
-		}
-		return -1
-	}
-	if a.minor != b.minor {
-		if a.minor > b.minor {
-			return 1
-		}
-		return -1
-	}
-	if a.patch != b.patch {
-		if a.patch > b.patch {
-			return 1
-		}
-		return -1
-	}
-	return 0
-}
 
 func expectedUpdateAssetName(version, goos, goarch string) (string, bool) {
 	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
@@ -142,25 +81,56 @@ func validateUpdateURL(raw string, allowInsecureHTTP bool) bool {
 	return allowInsecureHTTP && scheme == "http"
 }
 
+func newProxyHTTPClient(proxyRaw string, timeout time.Duration) (*http.Client, error) {
+	tr := &http.Transport{Proxy: systemFallbackProxyFunc}
+	if trimmed := strings.TrimSpace(proxyRaw); trimmed != "" {
+		if !ValidateDownloadProxy(trimmed) {
+			return nil, errors.New("invalid proxy")
+		}
+		proxyURL, err := url.Parse(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		tr.Proxy = http.ProxyURL(proxyURL)
+	}
+	return &http.Client{Transport: tr, Timeout: timeout}, nil
+}
+
+func httpGetJSON(ctx context.Context, client *http.Client, rawURL, accept, userAgent string, maxBytes int64, dst any) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return 0, err
+	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return resp.StatusCode, fmt.Errorf("http status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+	if err != nil {
+		return resp.StatusCode, err
+	}
+	return resp.StatusCode, json.Unmarshal(body, dst)
+}
+
 func (m *updateManager) httpClient(proxyRaw string, timeout time.Duration) (*http.Client, error) {
 	if m.opts.HTTPClient != nil {
 		return m.opts.HTTPClient, nil
 	}
-	tr := &http.Transport{Proxy: systemFallbackProxyFunc}
-	if trimmed := strings.TrimSpace(proxyRaw); trimmed != "" {
-		if !ValidateDownloadProxy(trimmed) {
-			return nil, &updateCheckError{code: "update_invalid_proxy", message: l10n.TR("core.update.err.invalid_proxy")}
-		}
-		proxyURL, err := url.Parse(trimmed)
-		if err != nil {
-			return nil, &updateCheckError{code: "update_invalid_proxy", message: l10n.TR("core.update.err.invalid_proxy"), cause: err}
-		}
-		tr.Proxy = http.ProxyURL(proxyURL)
+	client, err := newProxyHTTPClient(proxyRaw, timeout)
+	if err != nil {
+		return nil, &updateCheckError{code: "update_invalid_proxy", message: l10n.TR("core.update.err.invalid_proxy"), cause: err}
 	}
-	return &http.Client{
-		Transport: tr,
-		Timeout:   timeout,
-	}, nil
+	return client, nil
 }
 
 func (m *updateManager) checkForUpdate(ctx context.Context, manual bool) (UpdateState, error) {
@@ -311,39 +281,7 @@ func (m *updateManager) checkForUpdate(ctx context.Context, manual bool) (Update
 		return m.cloneStateLocked(), nil
 	}
 
-	if reuseReady && m.stagedArtifact == prevArtifact && m.stagedSHA256 == prevSHA {
-		m.state.State = UpdateReadyToApply
-		m.state.Release = &rel
-		m.state.FallbackPath = ""
-		m.state.DownloadedBytes = reusedSize
-		if reusedSize > 0 {
-			m.state.TotalBytes = ptr(reusedSize)
-		} else if rel.AssetSize > 0 {
-			m.state.TotalBytes = ptr(rel.AssetSize)
-		} else {
-			m.state.TotalBytes = nil
-		}
-		m.state.BytesPerSecond = nil
-		m.state.Workloads = workloads
-		m.state.CanSelfUpdate = target.CanSelfUpdate
-		m.state.SelfUpdateBlock = target.BlockMessage
-		if m.state.CanSelfUpdate && (rel.AssetURL == "" || rel.ChecksumsURL == "") {
-			m.state.CanSelfUpdate = false
-			m.state.SelfUpdateBlock = l10n.TR("core.update.err.no_compatible_asset")
-		}
-		m.publishLocked()
-		return m.cloneStateLocked(), nil
-	}
-
-	m.removeStagedLocked()
-	m.state.State = UpdateAvailable
 	m.state.Release = &rel
-	m.state.DownloadedBytes = 0
-	if rel.AssetSize > 0 {
-		m.state.TotalBytes = ptr(rel.AssetSize)
-	} else {
-		m.state.TotalBytes = nil
-	}
 	m.state.BytesPerSecond = nil
 	m.state.Workloads = workloads
 	m.state.CanSelfUpdate = target.CanSelfUpdate
@@ -351,6 +289,28 @@ func (m *updateManager) checkForUpdate(ctx context.Context, manual bool) (Update
 	if m.state.CanSelfUpdate && (rel.AssetURL == "" || rel.ChecksumsURL == "") {
 		m.state.CanSelfUpdate = false
 		m.state.SelfUpdateBlock = l10n.TR("core.update.err.no_compatible_asset")
+	}
+	if reuseReady && m.stagedArtifact == prevArtifact && m.stagedSHA256 == prevSHA {
+		m.state.State = UpdateReadyToApply
+		m.state.FallbackPath = ""
+		m.state.DownloadedBytes = reusedSize
+		switch {
+		case reusedSize > 0:
+			m.state.TotalBytes = ptr(reusedSize)
+		case rel.AssetSize > 0:
+			m.state.TotalBytes = ptr(rel.AssetSize)
+		default:
+			m.state.TotalBytes = nil
+		}
+	} else {
+		m.removeStagedLocked()
+		m.state.State = UpdateAvailable
+		m.state.DownloadedBytes = 0
+		if rel.AssetSize > 0 {
+			m.state.TotalBytes = ptr(rel.AssetSize)
+		} else {
+			m.state.TotalBytes = nil
+		}
 	}
 	m.publishLocked()
 	return m.cloneStateLocked(), nil

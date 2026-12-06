@@ -99,24 +99,27 @@ func engineUpdateGroupKey(name string, info EngineUpdateInfo) string {
 	return k
 }
 
+func engineUpdateAtLatest(info EngineUpdateInfo) bool {
+	if strings.TrimSpace(info.InstalledVersion) == "" || strings.TrimSpace(info.LatestVersion) == "" {
+		return false
+	}
+	cmp, ok := compareEngineVersions(info.InstalledVersion, info.LatestVersion)
+	return ok && cmp >= 0
+}
+
 func countUpdatableEngineTargets(updates map[string]EngineUpdateInfo) int {
 	if len(updates) == 0 {
 		return 0
 	}
-	type groupState struct {
-		hasUpdate  bool
-		hasCurrent bool
-	}
+	type groupState struct{ hasUpdate, hasCurrent bool }
 	groups := map[string]groupState{}
 	for name, info := range updates {
 		key := engineUpdateGroupKey(name, info)
 		st := groups[key]
 		if info.HasUpdate {
 			st.hasUpdate = true
-		} else if strings.TrimSpace(info.InstalledVersion) != "" && strings.TrimSpace(info.LatestVersion) != "" {
-			if cmp, ok := compareEngineVersions(info.InstalledVersion, info.LatestVersion); ok && cmp >= 0 {
-				st.hasCurrent = true
-			}
+		} else if engineUpdateAtLatest(info) {
+			st.hasCurrent = true
 		}
 		groups[key] = st
 	}
@@ -132,10 +135,8 @@ func countUpdatableEngineTargets(updates map[string]EngineUpdateInfo) int {
 func markSideBySideLatestInstalled(updates map[string]EngineUpdateInfo) {
 	covered := map[string]bool{}
 	for name, info := range updates {
-		if !info.HasUpdate && strings.TrimSpace(info.InstalledVersion) != "" && strings.TrimSpace(info.LatestVersion) != "" {
-			if cmp, ok := compareEngineVersions(info.InstalledVersion, info.LatestVersion); ok && cmp >= 0 {
-				covered[engineUpdateGroupKey(name, info)] = true
-			}
+		if !info.HasUpdate && engineUpdateAtLatest(info) {
+			covered[engineUpdateGroupKey(name, info)] = true
 		}
 	}
 	for name, info := range updates {

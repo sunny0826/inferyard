@@ -2,28 +2,24 @@
 
 from contextlib import contextmanager
 import hashlib
-import math
-import os
 from pathlib import Path
 import re
-from datetime import UTC, datetime
 
-import httpx
-
-from inferyard.platforms.platform_io import sync_directory
-from inferyard.provisioning.acquire_errors import (
-    classify_httpx_error,
-    classify_os_error,
-    failure_details,
-)
+from inferyard.provisioning.acquire_errors import failure_details
 from inferyard.provisioning.engine_source import DEFINITION, PARSER, parse_engine_source
-from inferyard.provisioning.http_client import open_http_client, validate_proxy_origin
+from inferyard.provisioning.http_client import (
+    build_http_timeout,
+    run_with_http_client,
+    validate_proxy_origin,
+)
 from inferyard.provisioning.parallel_range import execute_transfer
-from inferyard.provisioning.preparation_io import PreparationError, new_path
+from inferyard.provisioning.preparation_io import PreparationError, new_path, utc_now_iso
 from inferyard.provisioning.transfer_progress import (
     ProgressEmitter,
+    cleanup_parts,
     download_resumable_part,
     open_output_directory,
+    publish_file,
 )
 
 INCOMPLETE = "engine_acquire_incomplete"
@@ -38,13 +34,7 @@ def validate_sha256(value):
 
 
 def _timeout(seconds):
-    try:
-        valid = type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0
-    except OverflowError:
-        valid = False
-    if not valid:
-        raise PreparationError("invalid_engine_source")
-    return httpx.Timeout(seconds)
+    return build_http_timeout(seconds, error_reason="invalid_engine_source")
 
 
 def _record(source, size, digest):
@@ -54,13 +44,8 @@ def _record(source, size, digest):
         "source_url": source.url,
         "bytes": size,
         "sha256": digest,
-        "retrieved_at": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "retrieved_at": utc_now_iso(),
     }
-
-
-def _publish(output, temporary, final):
-    os.rename(output.path / temporary, output.path / final)
-    sync_directory(output.path)
 
 
 def download_to_stream(
@@ -111,12 +96,7 @@ def download_to_stream(
     )
     if emitter is not None:
         emitter.update(
-            verify_stage,
-            final_bytes,
-            reported_total,
-            step=step,
-            step_total=step_total,
-            detail=detail,
+            verify_stage, final_bytes, reported_total, step=step, step_total=step_total, detail=detail
         )
     actual = inline_digest if inline_digest is not None else hashlib.sha256(b"").hexdigest()
     if expected is not None and actual != expected:
@@ -128,29 +108,14 @@ def download_to_stream(
 
 
 def run_with_client(timeout_seconds, client, action, *, proxy_origin=None):
-    validate_proxy_origin(proxy_origin)
-    try:
-        if client is not None:
-            return action(client)
-        with open_http_client(
-            timeout_seconds,
-            proxy_origin=proxy_origin,
-            timeout_factory=_timeout,
-        ) as owned:
-            return action(owned)
-    except PreparationError:
-        raise
-    except httpx.HTTPError as exc:
-        raise PreparationError(
-            INCOMPLETE,
-            details=failure_details("download_body", classify_httpx_error(exc)),
-        ) from None
-    except OSError as exc:
-        raise PreparationError(
-            "io_error",
-            4,
-            details=failure_details("disk_write", classify_os_error(exc)),
-        ) from None
+    return run_with_http_client(
+        timeout_seconds,
+        client,
+        action,
+        proxy_origin=proxy_origin,
+        timeout_factory=_timeout,
+        http_error_reason=INCOMPLETE,
+    )
 
 
 def _download(client, source, out, *, emitter, resume):
@@ -172,16 +137,14 @@ def _download(client, source, out, *, emitter, resume):
             emitter=emitter,
         )
         emitter.update("preparing", size, size)
-        _publish(output, temporary, source.filename)
+        publish_file(output.path, temporary, source.filename)
         output.json("engine-source.json.part", _record(source, size, digest))
-        _publish(output, "engine-source.json.part", "engine-source.json")
+        publish_file(output.path, "engine-source.json.part", "engine-source.json")
     except BaseException:
-        cleanup = ("engine-source.json.part",) if resume else (temporary, "engine-source.json.part")
-        for part in cleanup:
-            try:
-                (output.path / part).unlink()
-            except OSError:
-                pass
+        cleanup_parts(
+            output.path,
+            ("engine-source.json.part",) if resume else (temporary, "engine-source.json.part"),
+        )
         raise
     return {
         "out": str(output.path),

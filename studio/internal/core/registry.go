@@ -79,7 +79,7 @@ type registryData struct {
 
 func (s *Service) registry() registryData {
 	s.mu.Lock()
-	u, device, assets := clone(s.settings), s.device, cloneAssetsState(s.assets)
+	u, device, assets := clone(s.settings), s.device, clone(s.assets)
 	device.Snapshot = append(json.RawMessage(nil), device.Snapshot...)
 	device.LastError = clone(device.LastError)
 	tasks := make([]DownloadTask, len(s.downloads))
@@ -433,18 +433,7 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 		} else {
 			m.Deletable = isModelDeletable(e.rawPath, e.path, data.modelRoots, data.resultsRoot)
 			if m.Deletable {
-				target := e.path
-				targetIsDir := m.Format == "directory"
-				if info, statErr := os.Lstat(e.path); statErr == nil {
-					targetIsDir = info.IsDir()
-					if matchedRoot, ok := strictlyInsideAnyRoot(e.path, data.modelRoots); ok {
-						target = resolveStandardModelDeleteTarget(e.path, matchedRoot, targetIsDir, protectedDataDirs)
-						if tInfo, tErr := os.Lstat(target); tErr == nil {
-							targetIsDir = tInfo.IsDir()
-						}
-					}
-				}
-				if isStandardModelProtectedByPolystrata(e.path, target, targetIsDir, protectedDataDirs, prot) {
+				if _, protected := resolveModelDeleteTargetProtected(e.path, m.Format, data.modelRoots, protectedDataDirs, prot); protected {
 					m.Deletable = false
 				}
 			}

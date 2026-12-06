@@ -37,24 +37,12 @@ func countCaseOutcomes(cases []core.CaseProgress) (passCount, failCount int) {
 func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRunning bool) {
 	tok := tokens(c)
 	const detailCasePageSize = 50
-	totalCases := len(p.Cases)
-	pages := max(1, (totalCases+detailCasePageSize-1)/detailCasePageSize)
-	s.casesTablePage = min(max(0, s.casesTablePage), pages-1)
+	visibleCases, page, pages := paginateSlice(p.Cases, &s.casesTablePage, detailCasePageSize)
 	collapseReveal(c, "detail-cases-pagination", pages > 1, 0, func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().MinHeight(tok.Control.MD).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row), func() {
-			ui.Text(c, trf(c, "detail.table.page_status", "page", s.casesTablePage+1, "totalPages", pages, "count", totalCases)).
-				FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgSecondary)
-			ui.Box(c).Grow(1)
-			if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "common.pagination.prev_cases")).Disabled(s.casesTablePage == 0).Clicked() {
-				s.casesTablePage--
-			}
-			if outlineIconButton(c, remixicon.ArrowRight, tr(c, "common.pagination.next_cases")).Disabled(s.casesTablePage == pages-1).Clicked() {
-				s.casesTablePage++
-			}
-		})
+		renderPagerBar(c, &s.casesTablePage, pages,
+			trf(c, "detail.table.page_status", "page", page+1, "totalPages", pages, "count", len(p.Cases)),
+			tr(c, "common.pagination.prev_cases"), tr(c, "common.pagination.next_cases"), tok.Control.MD)
 	})
-	start := s.casesTablePage * detailCasePageSize
-	visibleCases := p.Cases[start:min(start+detailCasePageSize, totalCases)]
 	columns := []ui.TableColumn{
 		{Title: tr(c, "common.col.case"), MinWidth: 160},
 		{Title: tr(c, "common.status"), MinWidth: 108},
@@ -67,7 +55,7 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRun
 	tableLabel := tr(c, "detail.cases_table_label")
 	loc := contextLocale(c)
 	rowCellMinH := max(float32(36)-c.Theme().Space(3), captionLineHeight(c)+tok.Density.Tight*2+2)
-	applyMaterial(c, ui.Box(c.Key("detail-cases-inset")).FillWidth().MinWidth(0).Clip().Transition(sizeHeightTransition(c)), materialInset).Children(func() {
+	insetTableBox(c, "detail-cases-inset", true, func() {
 		tbl := pageTable(c, &s.casesTable, tableLabel, columns, len(visibleCases), func(row, col int) {
 			item := visibleCases[row]
 			switch col {

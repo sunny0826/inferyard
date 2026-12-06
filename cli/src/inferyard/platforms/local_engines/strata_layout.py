@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
 from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
+
+from .strata_python import _usable, child_dirs
 
 _VERSION = re.compile(r"^(\d+(?:\.\d+)*)")
 _PLATFORM_MARKERS = {
     "Darwin": ("-macos-arm64-",),
     "Linux": ("-linux-x86_64-", "-linux-x64-"),
     "Windows": ("-windows-x86_64-", "-windows-x64-"),
+}
+_Q4_LITE_ROLES = {
+    "component:strata-q4-lite": "strata",
+    "component:strata-q4-lite/strata-q4-lite": "strata_q4",
 }
 
 
@@ -22,21 +27,8 @@ def _version_key(path: Path) -> tuple[tuple[int, ...], str]:
     return version, path.name
 
 
-def _child_dirs(parent: Path) -> list[Path]:
-    if not parent.is_dir() or parent.is_symlink():
-        return []
-    try:
-        return sorted(
-            (
-                Path(entry.path)
-                for entry in os.scandir(parent)
-                if entry.is_dir(follow_symlinks=False)
-            ),
-            key=_version_key,
-            reverse=True,
-        )
-    except OSError:
-        return []
+def _versioned_dirs(parent: Path) -> list[Path]:
+    return child_dirs(parent, follow_symlinks=False, key=_version_key, reverse=True)
 
 
 def _valid_terminal(path: Path) -> bool:
@@ -53,20 +45,15 @@ def versioned_terminal(root: Path) -> Path | None:
                 return resolved
         except OSError:
             pass
-    for candidate in _child_dirs(base):
-        if _valid_terminal(candidate):
-            return candidate
-    return None
+    return next((cand for cand in _versioned_dirs(base) if _valid_terminal(cand)), None)
 
 
 def q4_lite_engine_dirs(root: Path, system: str | None = None) -> list[Path]:
-    candidates = _child_dirs(root / "components" / "shapes" / "q4_lite" / "engine")
-    markers = _PLATFORM_MARKERS.get(system or "", ())
-    if system is not None:
-        candidates = [
-            path for path in candidates if any(marker in path.name for marker in markers)
-        ]
-    return candidates
+    candidates = _versioned_dirs(root / "components" / "shapes" / "q4_lite" / "engine")
+    if system is None:
+        return candidates
+    markers = _PLATFORM_MARKERS.get(system, ())
+    return [path for path in candidates if any(marker in path.name for marker in markers)]
 
 
 def q4_lite_engine_dir(
@@ -75,9 +62,7 @@ def q4_lite_engine_dir(
     candidates = q4_lite_engine_dirs(root, system)
     if backend:
         candidates = [
-            path
-            for path in candidates
-            if path.name.endswith(f"-{backend}") or f"-{backend}-" in path.name
+            p for p in candidates if p.name.endswith(f"-{backend}") or f"-{backend}-" in p.name
         ]
     return next(iter(candidates), None)
 
@@ -91,42 +76,28 @@ def with_strata_components_environment(installation: dict) -> dict:
         return installation
     return {
         **installation,
-        "environment": {
-            **environment,
-            "STRATA_COMPONENTS_DIR": str(root / "components"),
-        },
+        "environment": {**environment, "STRATA_COMPONENTS_DIR": str(root / "components")},
     }
-
-
-def _usable(path: Path, system: str) -> bool:
-    return path.is_file() and not path.is_symlink() and (
-        system == "Windows" or os.access(path, os.X_OK)
-    )
 
 
 def find_q4_lite_binaries(
     root: Path, system: str, backend: str | None = None
 ) -> dict[str, Path]:
-    directory = q4_lite_engine_dir(root, system, backend)
-    if directory is None:
+    if (directory := q4_lite_engine_dir(root, system, backend)) is None:
         return {}
     suffix = ".exe" if system == "Windows" else ""
-    found: dict[str, Path] = {}
-    for role, name in (("strata", "strata"), ("strata_q4", "strata-q4-lite")):
-        candidate = directory / f"{name}{suffix}"
-        if _usable(candidate, system):
-            found[role] = candidate.resolve(strict=True)
-    return found
+    return {
+        role: (directory / f"{name}{suffix}").resolve(strict=True)
+        for role, name in (("strata", "strata"), ("strata_q4", "strata-q4-lite"))
+        if not (directory / f"{name}{suffix}").is_symlink()
+        and _usable(directory / f"{name}{suffix}", system)
+    }
 
 
 def resolve_q4_lite_reference(
     root: Path, reference: str, system: str, backend: str | None = None
 ) -> Path | None:
-    if reference == "component:strata-q4-lite":
-        role = "strata"
-    elif reference == "component:strata-q4-lite/strata-q4-lite":
-        role = "strata_q4"
-    else:
+    if (role := _Q4_LITE_ROLES.get(reference)) is None:
         return None
     effective_backend = backend or ("metal" if system == "Darwin" else "cuda")
     return find_q4_lite_binaries(root, system, effective_backend).get(role)

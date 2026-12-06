@@ -4,14 +4,8 @@ import re
 from xml.etree import ElementTree
 
 MAX_SVG_BYTES = 512 * 1024
-_THINK_TOKEN = re.compile(
-    r"<!--|(?-i:<!\[CDATA\[)|<think(?:\s[^>]*)?>|</think\s*>",
-    re.I,
-)
-_FENCE = re.compile(
-    r"^[ \t]*```svg[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$",
-    re.M | re.S | re.I,
-)
+_THINK_TOKEN = re.compile(r"<!--|(?-i:<!\[CDATA\[)|<think(?:\s[^>]*)?>|</think\s*>", re.I)
+_FENCE = re.compile(r"^[ \t]*```svg[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$", re.M | re.S | re.I)
 _COMMENT_DASH_RUN = re.compile(r"-{2,}")
 _DOC_START = re.compile(r"^[ \t]*<[?!A-Za-z]", re.M)
 _SVG_OPEN = re.compile(r"<svg(?=[\s>/])")
@@ -22,17 +16,22 @@ _XML_DECL = re.compile(r"<\?xml\b.*?\?>", re.S)
 _PREFIX_DECL = re.compile(r"<\?xml\b|<!\s*(?:DOCTYPE|ENTITY)\b", re.I)
 _OPEN_TAG = re.compile(r"<([A-Za-z][A-Za-z0-9:_-]*)(?=[\s>/])")
 _CLOSE_TAG = re.compile(r"</([A-Za-z][A-Za-z0-9:_-]*)\s*>")
+_DELIMITED = (("<!--", "-->"), ("<![CDATA[", "]]>"))
+
+
+def _match_delimited(text: str, pos: int) -> tuple[str, int] | None:
+    for opener, closer in _DELIMITED:
+        if text.startswith(opener, pos):
+            close = text.find(closer, pos + len(opener))
+            return opener, (-1 if close < 0 else close + len(closer))
+    return None
 
 
 def _strip_reasoning(content: str) -> str:
     """Drop nested or unclosed <think> blocks while preserving XML comments and CDATA."""
-    out: list[str] = []
-    pos = 0
-    depth = 0
-    length = len(content)
+    out, pos, depth, length = [], 0, 0, len(content)
     while pos < length:
-        match = _THINK_TOKEN.search(content, pos)
-        if match is None:
+        if (match := _THINK_TOKEN.search(content, pos)) is None:
             if depth == 0:
                 out.append(content[pos:])
             break
@@ -40,14 +39,8 @@ def _strip_reasoning(content: str) -> str:
         token = match.group(0)
         if depth == 0 and start > pos:
             out.append(content[pos:start])
-        if token == "<!--":
-            close = content.find("-->", end)
-            tail = length if close < 0 else close + 3
-            if depth == 0:
-                out.append(content[start:tail])
-            pos = tail
-        elif token == "<![CDATA[":
-            close = content.find("]]>", end)
+        if token in ("<!--", "<![CDATA["):
+            close = content.find("-->" if token == "<!--" else "]]>", end)
             tail = length if close < 0 else close + 3
             if depth == 0:
                 out.append(content[start:tail])
@@ -59,20 +52,17 @@ def _strip_reasoning(content: str) -> str:
                 out.append(token)
             pos = end
         else:
-            if not token.rstrip().endswith("/>"):
-                depth += 1
+            depth += not token.rstrip().endswith("/>")
             pos = end
     return "".join(out)
 
 
 def _find_tag_end(text: str, pos: int) -> int:
-    quote = ""
-    length = len(text)
+    quote, length = "", len(text)
     while pos < length:
         ch = text[pos]
         if quote:
-            if ch == quote:
-                quote = ""
+            quote = "" if ch == quote else quote
         elif ch in ("'", '"'):
             quote = ch
         elif ch == ">":
@@ -82,25 +72,14 @@ def _find_tag_end(text: str, pos: int) -> int:
 
 
 def _extract_balanced_svg(text: str, start: int) -> str | None:
-    pos = start
-    depth = 0
-    length = len(text)
+    pos, depth, length = start, 0, len(text)
     while pos < length:
-        if text.startswith("<!--", pos):
-            close = text.find("-->", pos + 4)
-            if close < 0:
+        if (delim := _match_delimited(text, pos)) is not None:
+            if delim[1] < 0:
                 return None
-            pos = close + 3
-            continue
-        if text.startswith("<![CDATA[", pos):
-            close = text.find("]]>", pos + 9)
-            if close < 0:
-                return None
-            pos = close + 3
-            continue
-        if _SVG_OPEN.match(text, pos):
-            end = _find_tag_end(text, pos + 4)
-            if end < 0:
+            pos = delim[1]
+        elif _SVG_OPEN.match(text, pos):
+            if (end := _find_tag_end(text, pos + 4)) < 0:
                 return None
             if text[pos:end].rstrip().endswith("/"):
                 if depth == 0:
@@ -108,125 +87,81 @@ def _extract_balanced_svg(text: str, start: int) -> str | None:
             else:
                 depth += 1
             pos = end + 1
-            continue
-        close_match = _SVG_CLOSE.match(text, pos)
-        if close_match:
+        elif close_match := _SVG_CLOSE.match(text, pos):
             depth -= 1
             pos = close_match.end()
             if depth == 0:
                 return text[start:pos]
-            continue
-        next_lt = text.find("<", pos + 1)
-        if next_lt < 0:
+        elif (next_lt := text.find("<", pos + 1)) >= 0:
+            pos = next_lt
+        else:
             return None
-        pos = next_lt
     return None
-
-
-def _pop_open_tag(stack: list[tuple[str, int]], name: str) -> None:
-    for idx in range(len(stack) - 1, -1, -1):
-        if stack[idx][0] == name:
-            del stack[idx:]
-            return
 
 
 def _rewind_doc_start(cleaned: str, start: int) -> int:
     """Keep leading declarations, unclosed comments, or still-open outer tags before start."""
-    prefix = cleaned[:start]
-    tail = cleaned[start:]
-    earliest = start
-    chain_start: int | None = None
+    prefix, tail, earliest, chain_start = cleaned[:start], cleaned[start:], start, None
     open_stack: list[tuple[str, int]] = []
-    pos = 0
-    length = len(prefix)
-
+    pos, length = 0, len(prefix)
     while pos < length:
         if prefix[pos].isspace():
             pos += 1
-            continue
-        if prefix.startswith("<!--", pos):
-            if chain_start is None:
-                chain_start = pos
-            close = prefix.find("-->", pos + 4)
-            if close < 0:
+        elif prefix.startswith("<!--", pos):
+            chain_start = pos if chain_start is None else chain_start
+            if (close := prefix.find("-->", pos + 4)) < 0:
                 earliest = min(earliest, pos)
                 break
             pos = close + 3
-            continue
-        if prefix.startswith("<?", pos):
-            close = prefix.find("?>", pos + 2)
-            if close >= 0:
-                if chain_start is None:
-                    chain_start = pos
-                if _PREFIX_DECL.match(prefix, pos):
-                    earliest = min(earliest, pos)
-                pos = close + 2
-                continue
-        if _PREFIX_DECL.match(prefix, pos):
-            end = _find_tag_end(prefix, pos + 2)
-            if end >= 0:
-                if chain_start is None:
-                    chain_start = pos
+        elif prefix.startswith("<?", pos) and (close := prefix.find("?>", pos + 2)) >= 0:
+            chain_start = pos if chain_start is None else chain_start
+            if _PREFIX_DECL.match(prefix, pos):
                 earliest = min(earliest, pos)
-                pos = end + 1
-                continue
-        close_match = _CLOSE_TAG.match(prefix, pos)
-        if close_match is not None:
-            if chain_start is None:
-                chain_start = pos
-            _pop_open_tag(open_stack, close_match.group(1))
+            pos = close + 2
+        elif _PREFIX_DECL.match(prefix, pos) and (end := _find_tag_end(prefix, pos + 2)) >= 0:
+            chain_start, earliest, pos = (pos if chain_start is None else chain_start), min(earliest, pos), end + 1
+        elif (close_match := _CLOSE_TAG.match(prefix, pos)) is not None:
+            chain_start = pos if chain_start is None else chain_start
+            name = close_match.group(1)
+            for idx in range(len(open_stack) - 1, -1, -1):
+                if open_stack[idx][0] == name:
+                    del open_stack[idx:]
+                    break
             pos = close_match.end()
-            continue
-        open_match = _OPEN_TAG.match(prefix, pos)
-        if open_match is not None:
-            end = _find_tag_end(prefix, open_match.end())
-            if end >= 0:
-                if chain_start is None:
-                    chain_start = pos
-                if not prefix[pos:end].rstrip().endswith("/"):
-                    open_stack.append((open_match.group(1), pos))
-                pos = end + 1
-                continue
-        chain_start = None
-        next_lt = prefix.find("<", pos + 1)
-        if next_lt < 0:
-            break
-        pos = next_lt
-
+        elif (open_match := _OPEN_TAG.match(prefix, pos)) is not None and (end := _find_tag_end(prefix, open_match.end())) >= 0:
+            chain_start = pos if chain_start is None else chain_start
+            if not prefix[pos:end].rstrip().endswith("/"):
+                open_stack.append((open_match.group(1), pos))
+            pos = end + 1
+        else:
+            chain_start = None
+            if (next_lt := prefix.find("<", pos + 1)) < 0:
+                break
+            pos = next_lt
     for tag_name, tag_pos in open_stack:
-        if chain_start is not None and tag_pos >= chain_start:
+        if (chain_start is not None and tag_pos >= chain_start) or (tag_name != "svg" and re.search(rf"</{re.escape(tag_name)}\s*>", tail)):
             earliest = min(earliest, tag_pos)
-        elif tag_name != "svg" and re.search(rf"</{re.escape(tag_name)}\s*>", tail):
-            earliest = min(earliest, tag_pos)
-
     return earliest
 
 
 def extract_svg(content: str | None) -> str | None:
-    """Strip inline <think> sections, then take the first ```svg fence or bare SVG."""
     if not content:
         return None
     cleaned = _strip_reasoning(content)
-    fence = _FENCE.search(cleaned)
-    if fence:
-        candidate = fence.group(1).strip()
-        return candidate or None
-    doc_match = _DOC_START.search(cleaned)
-    if doc_match is None:
+    if fence := _FENCE.search(cleaned):
+        return fence.group(1).strip() or None
+    if (doc_match := _DOC_START.search(cleaned)) is None:
         return None
-    doc_start = _rewind_doc_start(cleaned, doc_match.start())
-    doc = cleaned[doc_start:].strip()
+    doc = cleaned[_rewind_doc_start(cleaned, doc_match.start()) :].strip()
     if _SVG_OPEN.search(doc) is None:
         return None
     prolog = _LEADING_PROLOG.match(doc)
     first_tag = prolog.end() if prolog else 0
     if _FORBIDDEN_DECLARATION.search(doc[:first_tag]) or not _SVG_OPEN.match(doc, first_tag):
         return doc
-    balanced = _extract_balanced_svg(doc, first_tag)
-    if balanced is None:
+    if (balanced := _extract_balanced_svg(doc, first_tag)) is None:
         return doc
-    decl = _XML_DECL.search(doc[:first_tag])
-    return doc[:first_tag] + balanced if decl else balanced
+    return doc[:first_tag] + balanced if _XML_DECL.search(doc[:first_tag]) else balanced
 
 
 class _NoDTD(ElementTree.TreeBuilder):
@@ -235,83 +170,62 @@ class _NoDTD(ElementTree.TreeBuilder):
 
 
 def _sanitize_xml_comments(svg: str) -> str:
-    """Normalize XML-illegal `--` runs and trailing `-` inside comments outside CDATA and tags."""
     if "<!--" not in svg:
         return svg
-    out: list[str] = []
-    pos = 0
-    length = len(svg)
-    changed = False
+    out, pos, length, changed = [], 0, len(svg), False
     while pos < length:
-        if svg.startswith("<![CDATA[", pos):
-            close = svg.find("]]>", pos + 9)
-            if close < 0:
+        if svg.startswith("<![CDATA[", pos) or svg.startswith("<?", pos):
+            closer = "]]>" if svg.startswith("<![CDATA[", pos) else "?>"
+            offset = 9 if closer == "]]>" else 2
+            if (close := svg.find(closer, pos + offset)) < 0:
                 out.append(svg[pos:])
                 break
-            out.append(svg[pos : close + 3])
-            pos = close + 3
+            out.append(svg[pos : close + len(closer)])
+            pos = close + len(closer)
         elif svg.startswith("<!--", pos):
-            close = svg.find("-->", pos + 4)
-            if close < 0:
+            if (close := svg.find("-->", pos + 4)) < 0:
                 out.append(svg[pos:])
                 break
             body = svg[pos + 4 : close]
-            sanitized = _COMMENT_DASH_RUN.sub("-", body)
-            if sanitized.endswith("-"):
-                sanitized += " "
-            if sanitized != body:
-                changed = True
-            out.append("<!--" + sanitized + "-->")
+            san = _COMMENT_DASH_RUN.sub("-", body)
+            if san.endswith("-"):
+                san += " "
+            changed |= san != body
+            out.append(f"<!--{san}-->")
             pos = close + 3
-        elif svg.startswith("<?", pos):
-            close = svg.find("?>", pos + 2)
-            if close < 0:
-                out.append(svg[pos:])
-                break
-            out.append(svg[pos : close + 2])
-            pos = close + 2
         elif svg[pos] == "<" and pos + 1 < length and svg[pos + 1] not in ("!", "?"):
-            end = _find_tag_end(svg, pos + 1)
-            if end < 0:
+            if (end := _find_tag_end(svg, pos + 1)) < 0:
                 out.append(svg[pos:])
                 break
             out.append(svg[pos : end + 1])
             pos = end + 1
-        else:
-            next_lt = svg.find("<", pos + 1)
-            if next_lt < 0:
-                out.append(svg[pos:])
-                break
+        elif (next_lt := svg.find("<", pos + 1)) >= 0:
             out.append(svg[pos:next_lt])
             pos = next_lt
+        else:
+            out.append(svg[pos:])
+            break
     return "".join(out) if changed else svg
 
 
-def _validate_svg_xml(raw_bytes: bytes, text: str) -> None:
-    if _FORBIDDEN_DECLARATION.search(text):
-        raise ValueError("DTD/ENTITY is prohibited")
-    root = ElementTree.fromstring(raw_bytes, parser=ElementTree.XMLParser(target=_NoDTD()))
-    if root.tag not in ("svg", "{http://www.w3.org/2000/svg}svg"):
-        raise ValueError("SVG root required")
-
-
 def inspect_svg_content(content: str | None) -> dict[str, str | int | None]:
-    """Extract and validate an SVG document, normalizing non-XML dashes in comments."""
-    candidate = extract_svg(content)
-    if candidate is None:
+    if (cand := extract_svg(content)) is None:
         return {"status": "not_found", "svg": None, "bytes": 0}
-    raw_size = len(candidate.encode("utf-8"))
+    raw_size = len(cand.encode("utf-8"))
     if raw_size > MAX_SVG_BYTES:
         return {"status": "too_large", "svg": None, "bytes": raw_size}
-    if _FORBIDDEN_DECLARATION.search(candidate):
+    if _FORBIDDEN_DECLARATION.search(cand):
         return {"status": "malformed", "svg": None, "bytes": raw_size}
-    normalized = _sanitize_xml_comments(candidate)
-    raw_bytes = normalized.encode("utf-8")
-    size = len(raw_bytes)
-    if size > MAX_SVG_BYTES:
-        return {"status": "too_large", "svg": None, "bytes": size}
+    norm = _sanitize_xml_comments(cand)
+    raw_bytes = norm.encode("utf-8")
+    if len(raw_bytes) > MAX_SVG_BYTES:
+        return {"status": "too_large", "svg": None, "bytes": len(raw_bytes)}
     try:
-        _validate_svg_xml(raw_bytes, normalized)
+        if _FORBIDDEN_DECLARATION.search(norm):
+            raise ValueError("DTD/ENTITY is prohibited")
+        root = ElementTree.fromstring(raw_bytes, parser=ElementTree.XMLParser(target=_NoDTD()))
+        if root.tag not in ("svg", "{http://www.w3.org/2000/svg}svg"):
+            raise ValueError("SVG root required")
     except (ElementTree.ParseError, ValueError, LookupError):
-        return {"status": "malformed", "svg": None, "bytes": size}
-    return {"status": "ok", "svg": normalized, "bytes": size}
+        return {"status": "malformed", "svg": None, "bytes": len(raw_bytes)}
+    return {"status": "ok", "svg": norm, "bytes": len(raw_bytes)}

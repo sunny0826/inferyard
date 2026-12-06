@@ -58,17 +58,12 @@ func validateStrataSetupRequest(req StrataSetupRequest) *ApiError {
 		}
 	}
 	for _, raw := range []string{req.TerminalURL, req.FeedURL} {
-		if raw == "" {
-			continue
-		}
-		if !validEngineSource(raw) {
+		if raw != "" && !validEngineSource(raw) {
 			return Err("invalid_request")
 		}
 	}
-	if req.TerminalSHA256 != "" && !isHex64(req.TerminalSHA256) {
-		return Err("invalid_request")
-	}
-	if req.DataDir != "" && (!filepath.IsAbs(req.DataDir) || strings.ContainsAny(req.DataDir, "\x00\r\n")) {
+	if (req.TerminalSHA256 != "" && !isHex64(req.TerminalSHA256)) ||
+		(req.DataDir != "" && (!filepath.IsAbs(req.DataDir) || strings.ContainsAny(req.DataDir, "\x00\r\n"))) {
 		return Err("invalid_request")
 	}
 	return nil
@@ -106,9 +101,8 @@ func (s *Service) CreateStrataSetup(req StrataSetupRequest, replaced *replacedEn
 }
 
 func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEngineTarget, resumeDir string) (DownloadTask, *ApiError) {
-	platform := CurrentPlatform()
 	if strings.TrimSpace(req.TerminalURL) == "" {
-		if artifact, ok := strataTerminalArtifact(platform); ok {
+		if artifact, ok := strataTerminalArtifact(CurrentPlatform()); ok {
 			req.TerminalURL, req.TerminalSHA256 = artifact.URL, artifact.SHA256
 			if req.DisplayVersion == "" {
 				req.DisplayVersion = StrataCatalogVersion
@@ -119,22 +113,14 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 		req.FeedURL = strataRuntimeFeedURL
 	}
 	if req.TerminalURL == "" || !isHex64(req.TerminalSHA256) {
-		return DownloadTask{}, &ApiError{
-			Code:    "engine_update_manual_required",
-			Message: l10n.TR("core.engine_update.err.manual_required"),
-		}
+		return DownloadTask{}, &ApiError{Code: "engine_update_manual_required", Message: l10n.TR("core.engine_update.err.manual_required")}
 	}
 	if failure := validateStrataSetupRequest(req); failure != nil {
 		return DownloadTask{}, failure
 	}
-	u := s.userSettings()
-	root, apiErr := s.downloadRoot(ManagedStrataInstallMode, u)
+	u, root, cliPath, apiErr := s.prepareDownloadEnv(ManagedStrataInstallMode)
 	if apiErr != nil {
 		return DownloadTask{}, apiErr
-	}
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return DownloadTask{}, cliProbeError(p)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -168,58 +154,32 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 			}
 		}
 	}
-	dataDir := strings.TrimSpace(req.DataDir)
-	if dataDir == "" {
-		if models := s.modelsRoot(u); models != nil && strings.TrimSpace(*models) != "" {
-			dataDir = filepath.Join(*models, "Strata-data")
-		} else {
-			dataDir = filepath.Join(filepath.Dir(outDir), "Strata-data")
-		}
-	}
+	dataDir := s.resolveManagedDataDir(u, req.DataDir, outDir, "Strata-data", "Strata-data")
 	ctx, cancel := context.WithCancel(s.ctx)
 	d := &downloadEntry{
 		Task: DownloadTask{
-			Kind:        ManagedStrataInstallMode,
-			DisplayName: strataSetupDisplayName(req),
-			TaskId:      uuid(),
-			State:       "downloading",
-			Stage:       "preflight",
-			SourceUrl:   req.TerminalURL,
-			OutName:     outName,
-			OutDir:      outDir,
-			StartedAt:   now(),
+			Kind: ManagedStrataInstallMode, DisplayName: strataSetupDisplayName(req), TaskId: uuid(),
+			State: "downloading", Stage: "preflight", SourceUrl: req.TerminalURL, OutName: outName, OutDir: outDir, StartedAt: now(),
 		},
-		cancel:         cancel,
-		resume:         resume,
-		strata:         &req,
-		dataDir:        dataDir,
-		replacedEngine: replaced,
+		cancel: cancel, resume: resume, strata: &req, dataDir: dataDir, replacedEngine: replaced,
 	}
-	s.downloads = append(s.downloads, d)
-	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
-	go s.runStrataSetup(ctx, *p.Path, d)
-	return clone(d.Task), nil
+	snap := s.registerDownloadLocked(d)
+	go s.runStrataSetup(ctx, cliPath, d)
+	return snap, nil
 }
 
 func strataPrepareArgs(outDir, dataDir string, req *StrataSetupRequest, resume bool, proxy string) []string {
-	args := []string{
-		"engine", "prepare-strata",
-		"--out", outDir,
-		"--data-dir", dataDir,
-		"--progress-stream",
-	}
+	args := []string{"engine", "prepare-strata", "--out", outDir, "--data-dir", dataDir, "--progress-stream"}
 	if req != nil {
-		if v := strings.TrimSpace(req.TerminalURL); v != "" {
-			args = append(args, "--terminal", v)
-		}
-		if v := strings.TrimSpace(req.TerminalSHA256); v != "" {
-			args = append(args, "--expected-sha256", v)
-		}
-		if v := strings.TrimSpace(req.FeedURL); v != "" {
-			args = append(args, "--feed", v)
-		}
-		if v := strings.TrimSpace(req.DisplayVersion); v != "" {
-			args = append(args, "--release-version", v)
+		for _, pair := range [][2]string{
+			{"--terminal", req.TerminalURL},
+			{"--expected-sha256", req.TerminalSHA256},
+			{"--feed", req.FeedURL},
+			{"--release-version", req.DisplayVersion},
+		} {
+			if v := strings.TrimSpace(pair[1]); v != "" {
+				args = append(args, pair[0], v)
+			}
 		}
 	}
 	if resume {
@@ -243,52 +203,16 @@ func (s *Service) runStrataSetup(ctx context.Context, binary string, d *download
 			InstallationPath string `json:"installation_path"`
 		}
 		if parseErr == nil && json.Unmarshal(cr.Details, &details) == nil && strings.TrimSpace(details.InstallationPath) != "" {
-			s.applyTransferProgress(d, transferProgressLine{
-				Stage:     "verifying_installation",
-				Step:      ptr(4),
-				StepTotal: ptr(4),
-				Detail:    ptr(l10n.TR("core.polystrata.setup.verifying_installation")),
+			s.finishInstalledEngineSetup(ctx, d, details.InstallationPath, "", "", nil, func(instPath string) {
+				s.cleanupReplacedManagedStrataEngine(d.replacedEngine, instPath)
+				s.VerifyEngines()
+				_ = s.RefreshAssets()
+				s.publishEngineUpdatesEvent(false)
 			})
-			_, regErr := s.RegisterEngineInstallation(ctx, details.InstallationPath)
-			instPath := details.InstallationPath
-			if c, err := canonical(instPath); err == nil {
-				instPath = c
-			}
-			s.mu.Lock()
-			d.Task.FinishedAt = ptr(now())
-			d.Task.InstallationPath = ptr(instPath)
-			switch {
-			case regErr == nil:
-				d.Task.State, d.Task.Stage, d.Task.Percent, d.Task.EnginePath = "done", "", ptr(100.0), ptr(instPath)
-			case ctx.Err() != nil:
-				d.Task.State = "cancelled"
-			default:
-				d.Task.State, d.Task.Error = "failed", regErr
-			}
-			doneOK := d.Task.State == "done"
-			taskSnap := clone(d.Task)
-			s.mu.Unlock()
-			s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
-			if doneOK {
-				go func() {
-					s.cleanupReplacedManagedStrataEngine(d.replacedEngine, instPath)
-					s.VerifyEngines()
-					_ = s.RefreshAssets()
-					s.publishEngineUpdatesEvent(false)
-				}()
-			}
 			return
 		}
 	}
-
-	s.mu.Lock()
-	if d.Task.LogPath != nil && !isRegularNonSymlink(*d.Task.LogPath) {
-		d.Task.LogPath = nil
-	}
-	s.finishDownloadLocked(ctx, d, out, execErr, func(inferyard.CommandResult, error) bool { return false })
-	taskSnap := clone(d.Task)
-	s.mu.Unlock()
-	s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
+	s.finishSetupFailure(ctx, d, out, execErr, "", false)
 }
 
 func readStrataRuntimeReceipt(dir string) (strataRuntimeReceipt, bool) {
@@ -301,10 +225,8 @@ func readStrataRuntimeReceipt(dir string) (strataRuntimeReceipt, bool) {
 		return strataRuntimeReceipt{}, false
 	}
 	var receipt strataRuntimeReceipt
-	if json.Unmarshal(raw, &receipt) != nil || receipt.Definition != strataRuntimeReceiptDefinition {
-		return strataRuntimeReceipt{}, false
-	}
-	if !isHex64(receipt.ArchiveSHA256) || strings.TrimSpace(receipt.TerminalVersion) == "" {
+	if json.Unmarshal(raw, &receipt) != nil || receipt.Definition != strataRuntimeReceiptDefinition ||
+		!isHex64(receipt.ArchiveSHA256) || strings.TrimSpace(receipt.TerminalVersion) == "" {
 		return strataRuntimeReceipt{}, false
 	}
 	return receipt, true
@@ -375,9 +297,7 @@ func matchStrataTerminalAsset(assets []remoteReleaseAsset, platform string) (rem
 		if !slices.ContainsFunc(markers[strings.TrimSpace(platform)], func(marker string) bool { return strings.Contains(name, marker) }) {
 			continue
 		}
-		if best == nil {
-			best = &a
-		} else if newerStrataAsset(a, *best) {
+		if best == nil || newerStrataAsset(a, *best) {
 			best = &a
 		}
 	}
@@ -391,7 +311,7 @@ func newerStrataAsset(candidate, current remoteReleaseAsset) bool {
 	parse := func(name string) []int {
 		rest := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "strata-control-")
 		var out []int
-		for _, part := range strings.Split(strings.SplitN(rest, "-", 2)[0], ".") {
+		for part := range strings.SplitSeq(strings.SplitN(rest, "-", 2)[0], ".") {
 			n, err := strconv.Atoi(part)
 			if err != nil {
 				return nil
@@ -404,52 +324,10 @@ func newerStrataAsset(candidate, current remoteReleaseAsset) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	for i := 0; i < len(a) && i < len(b); i++ {
+	for i := range min(len(a), len(b)) {
 		if a[i] != b[i] {
 			return a[i] > b[i]
 		}
 	}
 	return len(a) > len(b)
-}
-
-func (s *Service) resolveReplacedManagedStrataTarget(name string, entry registryEntry) *replacedEngineTarget {
-	if entry.installation == "" || strings.TrimSpace(entry.path) == "" {
-		return nil
-	}
-	u := s.userSettings()
-	rawPath := entry.rawPath
-	if strings.TrimSpace(rawPath) == "" {
-		rawPath = entry.path
-	}
-	installDir, ok := managedStrataInstallDir(rawPath, entry.path, workspaceEnginesRoot(u, s.paths), derivedResultsRoot(u, s.paths))
-	if !ok {
-		return nil
-	}
-	return &replacedEngineTarget{
-		name:    name,
-		dir:     installDir,
-		exePath: resolveEngineExecutablePath(entry),
-		entry:   entry,
-	}
-}
-
-func (s *Service) cleanupReplacedManagedStrataEngine(replaced *replacedEngineTarget, newInstPath string) {
-	if replaced == nil || strings.TrimSpace(replaced.dir) == "" || strings.TrimSpace(newInstPath) == "" {
-		return
-	}
-	canonNewInst, err := canonical(newInstPath)
-	if err != nil {
-		return
-	}
-	newInstallDir := filepath.Dir(canonNewInst)
-	if sameFileOrPath(replaced.dir, newInstallDir) || withinCanonicalDir(replaced.dir, newInstallDir) || withinCanonicalDir(newInstallDir, replaced.dir) {
-		return
-	}
-	if managedVenvHasExternalDependents(replaced.dir, replaced.entry.path, s.registry().engines) {
-		return
-	}
-	_ = s.runDeleteManagedDirEngine(replaced.entry.engine, "", "", managedStrataScope, managedStrataInstallDirResolver)
-	if s.engineUpdater != nil && replaced.exePath != "" {
-		s.engineUpdater.clearBinaryVersion(replaced.exePath)
-	}
 }

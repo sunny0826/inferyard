@@ -82,34 +82,29 @@ func (s *viewState) closeShareCard() {
 	s.shareCard.exporting = false
 }
 
+func (s *viewState) runShareCardAsync(work func() func()) {
+	if s.win == nil && s.updateWindow == nil {
+		if apply := work(); apply != nil {
+			apply()
+		}
+		return
+	}
+	go func() {
+		if apply := work(); apply != nil {
+			s.updateView(apply)
+		}
+	}()
+}
+
 func (s *viewState) triggerShareCardRender() {
 	st := s.shareCard
 	if st == nil || !st.open {
 		return
 	}
 	st.renderSeq++
-	seq := st.renderSeq
-	spec := st.spec
-	opts := st.opts
-	st.rendering = true
-	st.renderErr = ""
-
-	if s.win == nil && s.updateWindow == nil {
-		pngBytes, img, err := renderShareCardPNG(spec, opts)
-		st.rendering = false
-		if err != nil {
-			st.renderErr = err.Error()
-			st.pngBytes = nil
-			st.preview = nil
-			return
-		}
-		st.pngBytes = pngBytes
-		st.preview = ui.NewBitmap(img)
-		st.imgW, st.imgH = img.Bounds().Dx(), img.Bounds().Dy()
-		return
-	}
-
-	go func() {
+	seq, spec, opts := st.renderSeq, st.spec, st.opts
+	st.rendering, st.renderErr = true, ""
+	s.runShareCardAsync(func() func() {
 		pngBytes, img, err := renderShareCardPNG(spec, opts)
 		var bmp *ui.Bitmap
 		var w, h int
@@ -117,112 +112,86 @@ func (s *viewState) triggerShareCardRender() {
 			bmp = ui.NewBitmap(img)
 			w, h = img.Bounds().Dx(), img.Bounds().Dy()
 		}
-		s.updateView(func() {
+		return func() {
 			if s.shareCard != st || !st.open || st.renderSeq != seq {
 				return
 			}
 			st.rendering = false
 			if err != nil {
-				st.renderErr = err.Error()
-				st.pngBytes = nil
-				st.preview = nil
+				st.renderErr, st.pngBytes, st.preview = err.Error(), nil, nil
 				return
 			}
-			st.pngBytes = pngBytes
-			st.preview = bmp
-			st.imgW, st.imgH = w, h
-		})
-	}()
+			st.pngBytes, st.preview, st.imgW, st.imgH = pngBytes, bmp, w, h
+		}
+	})
 }
 
-func (s *viewState) copyShareCardImage(c *ui.Context) {
+func (s *viewState) runShareCardExport(c *ui.Context, work func(sink shareCardSink, data []byte, loc string) (statusToast, errToast string)) {
 	st := s.shareCard
 	if st == nil || st.exporting || len(st.pngBytes) == 0 {
 		return
 	}
-	sink := s.activeShareCardSink()
-	data := st.pngBytes
-	loc := contextLocale(c)
-	if s.win == nil && s.updateWindow == nil {
-		if err := sink.CopyPNG(data); err != nil {
-			s.enqueueErrorToast(l10n.T(loc, "share_card.toast.copy_failed"))
-			return
-		}
-		s.enqueueStatusToast(l10n.T(loc, "share_card.toast.copied"))
-		return
+	sink, data, loc := s.activeShareCardSink(), st.pngBytes, contextLocale(c)
+	if s.win != nil || s.updateWindow != nil {
+		st.exporting = true
 	}
-	st.exporting = true
-	go func() {
-		err := sink.CopyPNG(data)
-		s.updateView(func() {
+	s.runShareCardAsync(func() func() {
+		statusMsg, errMsg := work(sink, data, loc)
+		return func() {
 			if s.shareCard == st {
 				st.exporting = false
 			}
-			if err != nil {
-				s.enqueueErrorToast(l10n.T(loc, "share_card.toast.copy_failed"))
-				return
+			if errMsg != "" {
+				s.enqueueErrorToast(errMsg)
+			} else if statusMsg != "" {
+				s.enqueueStatusToast(statusMsg)
 			}
-			s.enqueueStatusToast(l10n.T(loc, "share_card.toast.copied"))
-		})
-	}()
+		}
+	})
+}
+
+func (s *viewState) copyShareCardImage(c *ui.Context) {
+	s.runShareCardExport(c, func(sink shareCardSink, data []byte, loc string) (string, string) {
+		if err := sink.CopyPNG(data); err != nil {
+			return "", l10n.T(loc, "share_card.toast.copy_failed")
+		}
+		return l10n.T(loc, "share_card.toast.copied"), ""
+	})
 }
 
 func (s *viewState) saveShareCardImage(c *ui.Context) {
 	st := s.shareCard
-	if st == nil || st.exporting || len(st.pngBytes) == 0 {
+	if st == nil {
 		return
 	}
-	sink := s.activeShareCardSink()
-	data := st.pngBytes
-	loc := contextLocale(c)
-	title := l10n.T(loc, "share_card.dialog.save_title")
-	defaultName := st.spec.SuggestedFilename
+	defaultName, win := st.spec.SuggestedFilename, s.win
 	if defaultName == "" {
 		defaultName = "inferyard-benchmark.png"
 	}
-	win := s.win
-	if s.win == nil && s.updateWindow == nil {
-		saved, cancelled, err := sink.SavePNG(win, title, defaultName, data)
+	s.runShareCardExport(c, func(sink shareCardSink, data []byte, loc string) (string, string) {
+		saved, cancelled, err := sink.SavePNG(win, l10n.T(loc, "share_card.dialog.save_title"), defaultName, data)
 		if err != nil {
-			s.enqueueErrorToast(l10n.T(loc, "share_card.toast.save_failed"))
-			return
+			return "", l10n.T(loc, "share_card.toast.save_failed")
 		}
-		if !cancelled {
-			s.enqueueStatusToast(l10n.Tf(loc, "share_card.toast.saved", "name", filepath.Base(saved)))
+		if cancelled {
+			return "", ""
 		}
-		return
-	}
-	st.exporting = true
-	go func() {
-		saved, cancelled, err := sink.SavePNG(win, title, defaultName, data)
-		s.updateView(func() {
-			if s.shareCard == st {
-				st.exporting = false
-			}
-			if err != nil {
-				s.enqueueErrorToast(l10n.T(loc, "share_card.toast.save_failed"))
-				return
-			}
-			if !cancelled {
-				s.enqueueStatusToast(l10n.Tf(loc, "share_card.toast.saved", "name", filepath.Base(saved)))
-			}
-		})
-	}()
+		return l10n.Tf(loc, "share_card.toast.saved", "name", filepath.Base(saved)), ""
+	})
+}
+
+var shareCardTemplateKeys = [...]string{
+	shareTemplateQwenGrid:    "share_card.template.qwen_grid",
+	shareTemplatePareto:      "share_card.template.pareto",
+	shareTemplateSingle:      "share_card.template.single",
+	shareTemplateLeaderboard: "share_card.template.leaderboard",
 }
 
 func shareCardTemplateLabelKey(tpl shareCardTemplate) string {
-	switch tpl {
-	case shareTemplateQwenGrid:
-		return "share_card.template.qwen_grid"
-	case shareTemplatePareto:
-		return "share_card.template.pareto"
-	case shareTemplateSingle:
-		return "share_card.template.single"
-	case shareTemplateLeaderboard:
-		return "share_card.template.leaderboard"
-	default:
-		return "share_card.template.qwen_grid"
+	if int(tpl) < len(shareCardTemplateKeys) {
+		return shareCardTemplateKeys[tpl]
 	}
+	return shareCardTemplateKeys[shareTemplateQwenGrid]
 }
 
 func (s *viewState) shareCardDialog(c *ui.Context) {
@@ -436,19 +405,7 @@ func shareCardSegmented[T comparable](c *ui.Context, title string, selected *T, 
 				active := i == idx
 				item := seg.Segment(i).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).
 					Padding(5, 6).Radius(itemR).Label(opt.Label)
-				if active {
-					bdr := t.Color.BorderSubtle
-					if c.Preferences().HighContrast {
-						bdr = stateColor(c, stateActive)
-					}
-					applyShadow(item.Background(t.Color.Surface).Border(1, bdr), t.Elevation.XS)
-				} else if item.Pressed() {
-					item.Background(t.Color.SurfacePressed).Border(1, ui.Color{})
-				} else if item.Hovered() {
-					item.Background(t.Color.Surface.Alpha(.6)).Border(1, ui.Color{})
-				} else {
-					item.Border(1, ui.Color{})
-				}
+				applySegmentedItemBg(c, item, active, false)
 				item.Children(func() {
 					ui.Box(c).MinWidth(boldStableWidth(c, opt.Label, t.Type.Caption)).AlignItems(ui.Center).Children(func() {
 						lbl := ui.Text(c, opt.Label).FontSize(t.Type.Caption).SingleLine()

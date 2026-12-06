@@ -72,9 +72,9 @@ func (s *viewState) remoteCatalogModelCard(c *ui.Context, node core.NodeSnapshot
 	})
 }
 
-func splitDownloadableCatalogModels(platform string) (supported, otherPlatform []core.CatalogEntry) {
+func splitCatalogModelsByPlatform(platform string, excludeStrata bool) (supported, otherPlatform []core.CatalogEntry) {
 	for _, entry := range core.Catalog() {
-		if entry.Kind != core.CatalogModel || !entry.Downloadable() {
+		if entry.Kind != core.CatalogModel || !entry.Downloadable() || (excludeStrata && entry.Format == "strata_pack") {
 			continue
 		}
 		if entry.Platform == "any" || entry.Platform == platform {
@@ -86,18 +86,8 @@ func splitDownloadableCatalogModels(platform string) (supported, otherPlatform [
 	return supported, otherPlatform
 }
 
-func splitRemoteDownloadableCatalogModels(platform string) (supported, otherPlatform []core.CatalogEntry) {
-	for _, entry := range core.Catalog() {
-		if entry.Kind != core.CatalogModel || !entry.Downloadable() || entry.Format == "strata_pack" {
-			continue
-		}
-		if entry.Platform == "any" || entry.Platform == platform {
-			supported = append(supported, entry)
-		} else {
-			otherPlatform = append(otherPlatform, entry)
-		}
-	}
-	return supported, otherPlatform
+func splitDownloadableCatalogModels(platform string) (supported, otherPlatform []core.CatalogEntry) {
+	return splitCatalogModelsByPlatform(platform, false)
 }
 
 func (s *viewState) otherPlatformModelCard(c *ui.Context, st *downloadsUIState, entry core.CatalogEntry) {

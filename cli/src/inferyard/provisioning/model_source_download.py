@@ -1,57 +1,38 @@
 """In-process streaming acquisition: one pinned URL, one directory, atomic rename."""
 
-import math
-import os
-from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
-
-from inferyard.platforms.platform_io import sync_directory
-from inferyard.provisioning.acquire_errors import (
-    classify_httpx_error,
-    classify_os_error,
-    failure_details,
+from inferyard.provisioning.http_client import (
+    build_http_timeout,
+    origin_of,
+    run_with_http_client,
+    validate_proxy_origin,
 )
-from inferyard.provisioning.http_client import open_http_client, origin_of, validate_proxy_origin
 from inferyard.provisioning.model_source import (
     DEFINITION_V3,
     PARSER,
     parse_gguf_shard_filename,
     parse_source,
-    validate_token_env,
+    read_token_env,
 )
-from inferyard.provisioning.preparation_io import PreparationError, new_path
+from inferyard.provisioning.preparation_io import PreparationError, new_path, utc_now_iso
 from inferyard.provisioning.transfer_progress import (
     ProgressEmitter,
+    cleanup_parts,
     download_resumable_part,
     open_output_directory,
+    publish_file,
 )
 
 INCOMPLETE = "model_acquire_incomplete"
 
 
 def _timeout(seconds):
-    try:
-        valid = type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0
-    except OverflowError:
-        valid = False
-    if not valid:
-        raise PreparationError("invalid_model_source")
-    return httpx.Timeout(seconds)
+    return build_http_timeout(seconds, error_reason="invalid_model_source")
 
 
 def _token(name):
-    validate_token_env(name)
-    if name is None:
-        return None
-    value = os.environ.get(name)
-    if not value or not value.isascii() or any(ord(c) < 33 or ord(c) == 127 for c in value):
-        raise PreparationError(
-            INCOMPLETE,
-            details=failure_details("token", "token_env_missing"),
-        )
-    return value
+    return read_token_env(name, missing_reason=INCOMPLETE)
 
 
 def _record(source, size, digest):
@@ -64,13 +45,8 @@ def _record(source, size, digest):
         "path": source.path,
         "bytes": size,
         "sha256": digest,
-        "retrieved_at": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "retrieved_at": utc_now_iso(),
     }
-
-
-def _publish(output, temporary, final):
-    os.rename(output.path / temporary, output.path / final)
-    sync_directory(output.path)
 
 
 def _download(client, source, out, token, *, emitter, resume):
@@ -98,16 +74,13 @@ def _download(client, source, out, token, *, emitter, resume):
             emitter=emitter,
         )
         emitter.update("preparing", size, size)
-        _publish(output, temporary, name)
+        publish_file(output.path, temporary, name)
         output.json("source.json.part", _record(source, size, digest))
-        _publish(output, "source.json.part", "source.json")
+        publish_file(output.path, "source.json.part", "source.json")
     except BaseException:
-        cleanup = ("source.json.part",) if resume else (temporary, "source.json.part")
-        for part in cleanup:
-            try:
-                (output.path / part).unlink()
-            except OSError:
-                pass
+        cleanup_parts(
+            output.path, ("source.json.part",) if resume else (temporary, "source.json.part")
+        )
         raise
     return {
         "out": str(output.path),
@@ -142,15 +115,8 @@ def acquire(
         from inferyard.provisioning.model_bundle_download import acquire_directory_model
 
         return acquire_directory_model(
-            url,
-            out,
-            token,
-            timeout_factory=_timeout,
-            timeout_seconds=timeout_seconds,
-            client=client,
-            progress_stream=progress_stream,
-            resume=resume,
-            proxy_origin=proxy_origin,
+            url, out, token, timeout_factory=_timeout, timeout_seconds=timeout_seconds,
+            client=client, progress_stream=progress_stream, resume=resume, proxy_origin=proxy_origin,
         )
     source = parse_source(url)
     filename = source.path.rsplit("/", 1)[-1]
@@ -163,39 +129,18 @@ def acquire(
         from inferyard.provisioning.model_bundle_download import acquire_sharded_gguf
 
         return acquire_sharded_gguf(
-            source,
-            out,
-            token,
-            timeout_factory=_timeout,
-            timeout_seconds=timeout_seconds,
-            client=client,
-            progress_stream=progress_stream,
-            resume=resume,
-            proxy_origin=proxy_origin,
+            source, out, token, timeout_factory=_timeout, timeout_seconds=timeout_seconds,
+            client=client, progress_stream=progress_stream, resume=resume, proxy_origin=proxy_origin,
         )
     out = Path(out).absolute() if resume else new_path(out)
     emitter = ProgressEmitter(enabled=progress_stream)
-    try:
-        if client is not None:
-            return _download(client, source, out, token, emitter=emitter, resume=resume)
-        auth_origin = origin_of(source.download_url) if token is not None else None
-        with open_http_client(
-            timeout_seconds,
-            proxy_origin=proxy_origin,
-            auth_origin=auth_origin,
-            timeout_factory=_timeout,
-        ) as owned:
-            return _download(owned, source, out, token, emitter=emitter, resume=resume)
-    except PreparationError:
-        raise
-    except httpx.HTTPError as exc:
-        raise PreparationError(
-            INCOMPLETE,
-            details=failure_details("download_body", classify_httpx_error(exc)),
-        ) from None
-    except OSError as exc:
-        raise PreparationError(
-            "io_error",
-            4,
-            details=failure_details("disk_write", classify_os_error(exc)),
-        ) from None
+    auth_origin = origin_of(source.download_url) if token is not None else None
+    return run_with_http_client(
+        timeout_seconds,
+        client,
+        lambda active: _download(active, source, out, token, emitter=emitter, resume=resume),
+        proxy_origin=proxy_origin,
+        auth_origin=auth_origin,
+        timeout_factory=_timeout,
+        http_error_reason=INCOMPLETE,
+    )

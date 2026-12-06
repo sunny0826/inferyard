@@ -45,15 +45,7 @@ func paginateModelSlice[T any](items []T, page *int, pageSize int) ([]T, int, in
 	if pageSize <= 0 {
 		pageSize = 4
 	}
-	totalPages := max(1, (len(items)+pageSize-1)/pageSize)
-	cur := min(max(0, *page), totalPages-1)
-	*page = cur
-	if len(items) == 0 {
-		return nil, 0, 1
-	}
-	start := cur * pageSize
-	end := min(start+pageSize, len(items))
-	return items[start:end], cur, totalPages
+	return paginateSlice(items, page, pageSize)
 }
 
 func (s *viewState) filterInstalledModels(models []core.ModelAsset, query string) []core.ModelAsset {
@@ -128,17 +120,8 @@ func modelCardSearchControl(c *ui.Context, key string, query *string, placeholde
 					AlignItems(ui.Center).Justify(ui.Center).
 					Role(ui.RoleButton).Focusable().
 					Label(tr(c, "models.search.clear") + " · " + placeholder)
-				fg := t.Color.FgSecondary
-				bg := t.Color.Sunken
-				switch {
-				case clearBtn.Pressed():
-					bg = t.Color.SurfacePressed
-					fg = t.Color.FgPrimary
-				case clearBtn.Hovered():
-					bg = t.Color.SurfaceHover
-					fg = t.Color.FgPrimary
-				}
-				clearBtn.Background(bg).Children(func() {
+				fg := hoverPressColor(clearBtn, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
+				applyHoverPressBg(clearBtn, t.Color.Sunken, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
 					components.Icon(c, remixicon.X).Size(12, 12).TextColor(fg)
 				})
 				studioTooltipVisual(c, clearBtn, tr(c, "models.search.clear"))
@@ -195,12 +178,9 @@ func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, to
 					if active {
 						btn.Background(t.Color.AccentSubtleBg).Border(1, t.Color.Accent)
 						fg = t.Color.FgPrimary
-					} else if btn.Pressed() {
-						btn.Background(t.Color.SurfacePressed)
-						fg = t.Color.FgPrimary
-					} else if btn.Hovered() {
-						btn.Background(t.Color.SurfaceHover)
-						fg = t.Color.FgPrimary
+					} else {
+						applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+						fg = hoverPressColor(btn, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
 					}
 					btn.Children(func() {
 						txt := ui.Text(c, strconv.Itoa(idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
@@ -345,14 +325,9 @@ func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath s
 								Role(ui.RoleButton).Focusable().
 								Label(trf(c, "models.card.copy_path_label", "name", name))
 							copyBtn.Disabled(fullPath == "")
-							switch {
-							case copyBtn.Pressed():
-								copyBtn.Background(t.Color.SurfacePressed)
-							case copyBtn.Hovered():
-								copyBtn.Background(t.Color.SurfaceHover)
-								if !copiedActive {
-									copyTint = t.Color.FgPrimary
-								}
+							applyHoverPressBg(copyBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, fullPath == "")
+							if !copiedActive && copyBtn.Hovered() && !copyBtn.Pressed() {
+								copyTint = t.Color.FgPrimary
 							}
 							copyBtn.Children(func() {
 								components.Icon(c, copyIcon).Size(13, 13).TextColor(copyTint)
@@ -373,12 +348,7 @@ func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath s
 							Label(trf(c, "models.action.open_dir_label", "name", name))
 						openRow.Disabled(s.busy)
 						hovered := openRow.Hovered()
-						switch {
-						case openRow.Pressed():
-							openRow.Background(t.Color.SurfacePressed)
-						case hovered:
-							openRow.Background(t.Color.SurfaceHover)
-						}
+						applyHoverPressBg(openRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 						openRow.Children(func() {
 							components.Icon(c, remixicon.FolderOpen).Size(14, 14).TextColor(t.Color.Accent)
 							ui.Text(c, tr(c, "models.card.open_dir_action")).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).Grow(1).SingleLine()

@@ -122,16 +122,8 @@ func installedVersionFromRegistryEntry(entry registryEntry) string {
 }
 
 func readInstallationVersion(instPath string) string {
-	raw, err := installationBytes(instPath)
-	if err != nil {
-		return ""
-	}
-	var decl struct {
-		Family           string `json:"family"`
-		Version          string `json:"version"`
-		WorkingDirectory string `json:"working_directory"`
-	}
-	if json.Unmarshal(raw, &decl) != nil {
+	decl, ok := readInstallationDecl(instPath)
+	if !ok {
 		return ""
 	}
 	if v := strings.TrimSpace(decl.Version); v != "" {

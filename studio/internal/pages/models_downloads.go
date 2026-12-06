@@ -68,7 +68,6 @@ func (s *viewState) downloadsView(c *ui.Context) {
 		ui.Text(c, tr(c, "downloads.tasks.empty"))
 		return
 	}
-	t := tokens(c)
 	list := ui.Column(c.Key("downloads-task-list")).FillWidth()
 	items := beginStaggerList(c, list, 0)
 	list.Children(func() {
@@ -80,7 +79,7 @@ func (s *viewState) downloadsView(c *ui.Context) {
 			}
 			items.item("dl-task-"+itemKey, func() {
 				if idx > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+					cardDivider(c)
 				}
 				s.downloadTaskCard(c, item)
 			})
@@ -136,6 +135,22 @@ func downloadStateColor(c *ui.Context, state string) ui.Color {
 	}
 }
 
+func renderDownloadIconAndDot(c *ui.Context, dotKey, kind, iconHint, stage, state string, spinning bool, progress float64) {
+	t := tokens(c)
+	if kind == "engine" || kind == "engine_update" {
+		engineIconBox(c, iconHint, 22, t.Radius.XS)
+	} else {
+		modelIconBox(c, iconHint, 22, t.Radius.XS)
+	}
+	ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		if spinning {
+			downloadStageDot(c, dotKey, stage, progress, 14)
+		} else {
+			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(stateScale(c, downloadStateKind(state)).Solid)
+		}
+	})
+}
+
 func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	if task.Kind == "polystrata" || task.Kind == "polystrata_model" || task.Kind == core.ManagedStrataInstallMode {
 		s.polystrataDownloadTaskCard(c, task)
@@ -151,31 +166,22 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
 	meta := downloadTaskMetaLine(c, task, indeterminate)
 	metaMinW := tabularSampleWidth(c, "99.99 GiB / 99.99 GiB (100.0%) · 999.99 MiB/s · 59m 59s", t.Type.ShellLabel, 400)
-	var stateMinW float32
-	for _, st := range []string{"downloading", "done", "failed", "cancelled", "queued"} {
-		if w := tabularSampleWidth(c, stateLabelFor(contextLocale(c), st), c.Theme().Rem(.86), 400) + t.Density.Row*2 + 2; w > stateMinW {
-			stateMinW = w
-		}
-	}
+	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 0,
+		stateLabelFor(contextLocale(c), "downloading"), stateLabelFor(contextLocale(c), "done"),
+		stateLabelFor(contextLocale(c), "failed"), stateLabelFor(contextLocale(c), "cancelled"),
+		stateLabelFor(contextLocale(c), "queued"))
 	ui.Column(c.Key(task.TaskId)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			dlName := downloadDisplayName(task)
-			if task.Kind == "engine" || task.Kind == "engine_update" {
-				engineIconBox(c, dlName, 22, t.Radius.XS)
-			} else {
-				modelIconBox(c, dlName+" "+task.OutName, 22, t.Radius.XS)
+			iconHint := dlName
+			if task.Kind != "engine" && task.Kind != "engine_update" {
+				iconHint = dlName + " " + task.OutName
 			}
-			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				if task.State == "downloading" {
-					dlProgress := -1.0
-					if !indeterminate && task.TotalBytes != nil {
-						dlProgress = progressValue(task.DownloadedBytes, task.TotalBytes)
-					}
-					downloadStageDot(c, "dl-dots-"+task.TaskId, task.Stage, dlProgress, 14)
-				} else {
-					ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(stateScale(c, downloadStateKind(task.State)).Solid)
-				}
-			})
+			dlProgress := -1.0
+			if !indeterminate && task.TotalBytes != nil {
+				dlProgress = progressValue(task.DownloadedBytes, task.TotalBytes)
+			}
+			renderDownloadIconAndDot(c, "dl-dots-"+task.TaskId, task.Kind, iconHint, task.Stage, task.State, task.State == "downloading", dlProgress)
 			ui.Text(c, dlName).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 			inlineBadge(c, kind, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 			inlineBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeOptions{Style: badgeSoft, Size: sizeSM}).MinWidth(stateMinW)
@@ -250,57 +256,33 @@ func (s *viewState) downloadActions(c *ui.Context, task core.DownloadTask) {
 	pendingHere := s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == task.TaskId
 	if task.State == "downloading" || pendingHere {
 		if s.destructiveAction(c, destructiveOption{
-			kind: destructiveCancelDownload, id: task.TaskId, label: tr(c, "common.action.cancel_download"), confirmLabel: tr(c, "downloads.action.cancel_confirm"),
-			prompt:   tr(c, "downloads.action.cancel_prompt"),
-			disabled: s.busy,
-		}) {
-			if s.simulate(previewCancelDownload{id: task.TaskId}) {
-				return
-			}
+			kind: destructiveCancelDownload, id: task.TaskId, label: tr(c, "common.action.cancel_download"),
+			confirmLabel: tr(c, "downloads.action.cancel_confirm"), prompt: tr(c, "downloads.action.cancel_prompt"), disabled: s.busy,
+		}) && !s.simulate(previewCancelDownload{id: task.TaskId}) {
 			s.workDownload(func() (string, *core.ApiError) {
 				_, e := s.service.CancelDownload(task.TaskId)
 				return l10n.TR("downloads.toast.cancel_requested"), e
 			})
 		}
 	}
-	if task.Kind == "engine_update" {
-		if task.State == "failed" || task.State == "cancelled" {
-			dismissLabel := tr(c, "downloads.action.dismiss")
-			outlineIconButton(c, remixicon.X, dismissLabel).
-				Label(dismissLabel + " · " + downloadDisplayName(task)).
-				OnClick(func() { s.dismissDownloadTask(task) })
-		}
+	if task.State != "failed" && task.State != "cancelled" {
 		return
 	}
-	retryDisabled := s.busy || s.downloadRetryActive(task)
-	if task.State == "cancelled" {
-		button(c, tr(c, "downloads.action.resume")).Disabled(retryDisabled).OnClick(func() {
+	if task.Kind != "engine_update" {
+		btnKey, toastKey := "downloads.action.recreate", "downloads.toast.recreated"
+		if task.State == "cancelled" {
+			btnKey, toastKey = "downloads.action.resume", "downloads.toast.resumed"
+		}
+		button(c, tr(c, btnKey)).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
 			if s.simulate(previewRetryDownload{id: task.TaskId}) {
 				return
 			}
 			s.workDownload(func() (string, *core.ApiError) {
 				_, e := s.service.RetryDownload(task.TaskId)
-				return l10n.TR("downloads.toast.resumed"), e
+				return l10n.TR(toastKey), e
 			})
 		})
-		dismissLabel := tr(c, "downloads.action.dismiss")
-		outlineIconButton(c, remixicon.X, dismissLabel).
-			Label(dismissLabel + " · " + downloadDisplayName(task)).
-			OnClick(func() { s.dismissDownloadTask(task) })
-		return
 	}
-	if task.State != "failed" {
-		return
-	}
-	button(c, tr(c, "downloads.action.recreate")).Disabled(retryDisabled).OnClick(func() {
-		if s.simulate(previewRetryDownload{id: task.TaskId}) {
-			return
-		}
-		s.workDownload(func() (string, *core.ApiError) {
-			_, e := s.service.RetryDownload(task.TaskId)
-			return l10n.TR("downloads.toast.recreated"), e
-		})
-	})
 	dismissLabel := tr(c, "downloads.action.dismiss")
 	outlineIconButton(c, remixicon.X, dismissLabel).
 		Label(dismissLabel + " · " + downloadDisplayName(task)).

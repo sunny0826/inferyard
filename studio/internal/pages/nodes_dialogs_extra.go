@@ -1,12 +1,14 @@
 package pages
 
 import (
+	"maps"
 	"path"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
@@ -130,20 +132,18 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 
 				if tunnelCount > 0 || isActiveView {
 					scale := stateScale(c, stateWarning)
+					impactRow := func(icon func() *ui.SVG, text string) {
+						ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+							components.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+							prettyText(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+						})
+					}
 					applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Tight), scale, false).Children(func() {
 						if tunnelCount > 0 {
-							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-								components.Icon(c, remixicon.Link).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
-								prettyText(c, trf(c, "nodes.remove.impact_tunnels", "count", tunnelCount)).
-									FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-							})
+							impactRow(remixicon.Link, trf(c, "nodes.remove.impact_tunnels", "count", tunnelCount))
 						}
 						if isActiveView {
-							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-								components.Icon(c, remixicon.Info).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
-								prettyText(c, tr(c, "nodes.remove.impact_active")).
-									FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-							})
+							impactRow(remixicon.Info, tr(c, "nodes.remove.impact_active"))
 						}
 					})
 				}
@@ -152,7 +152,7 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 					components.Checkbox(c, &s.nodes.removeCleanCache, trf(c, "nodes.remove.clean_reports", "count", cachedCount)).Disabled(s.busy)
 				}
 
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				cardDivider(c)
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 					if button(c, tr(c, "common.cancel")).Disabled(s.busy).Clicked() {
 						s.nodes.removeOpen = false
@@ -197,7 +197,7 @@ func (s *viewState) renderAddRemoteDirDialog(c *ui.Context) {
 						s.changeNodeModelRoot(node, trimmed, false)
 					}
 				})
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				cardDivider(c)
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 					if button(c, tr(c, "common.cancel")).Disabled(s.busy).Clicked() {
 						s.nodes.addDirOpen = false
@@ -217,13 +217,7 @@ func (s *viewState) renderNodeConfigCleanupDialog(c *ui.Context) {
 	if !ok || node.Record.NodeID == core.LocalNodeID {
 		s.nodes.configCleanConfirm = false
 	}
-	if studioDestructiveAlertDialog(c, &s.nodes.configCleanConfirm, components.AlertDialogOptions{
-		DialogOptions: components.DialogOptions{Label: tr(c, "nodes.settings.cleanup_title")},
-		Title:         trf(c, "nodes.settings.clean_node_title", "node", s.nodeName(c, node)),
-		Message:       tr(c, "nodes.settings.clean_node_message"),
-		ConfirmLabel:  tr(c, "nodes.settings.clean_current"),
-		CancelLabel:   tr(c, "common.cancel"),
-	}) != components.DialogConfirmed || !node.Online {
+	if confirmAlertDialog(c, &s.nodes.configCleanConfirm, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_node_title", "node", s.nodeName(c, node)), tr(c, "nodes.settings.clean_node_message"), tr(c, "nodes.settings.clean_current"), "", true) != components.DialogConfirmed || !node.Online {
 		return
 	}
 	clean := s.nodes.cleanNodeFn
@@ -240,4 +234,157 @@ func (s *viewState) renderNodeConfigCleanupDialog(c *ui.Context) {
 		s.updateView(s.syncNodeState)
 		return l10n.TR("nodes.settings.clean_done"), nil
 	})
+}
+
+var nodeUpgradeErrorKeys = map[string]string{
+	"method_not_found":              "nodes.upgrade.err.manual",
+	"run_active":                    "nodes.upgrade.err.busy",
+	"upgrade_in_progress":           "nodes.upgrade.err.in_progress",
+	"cli_upgrade_failed":            "nodes.upgrade.err.failed",
+	"cli_upgrade_unsupported":       "nodes.upgrade.err.unsupported",
+	"node_upgrade_timeout":          "nodes.upgrade.err.timeout",
+	"node_upgrade_version_mismatch": "nodes.upgrade.err.mismatch",
+}
+
+func nodeUpgradeAction(nodeID string) string { return "upgrade-node-" + nodeID }
+
+func (s *viewState) nodeUpgrading(node core.NodeSnapshot) bool {
+	return s.actionBusy(nodeUpgradeAction(node.Record.NodeID))
+}
+
+func (s *viewState) nodeUpgradeVisible(node core.NodeSnapshot) (visible bool, running bool) {
+	running = s.nodeUpgrading(node)
+	if node.Record.NodeID == core.LocalNodeID || !running && (!node.Online || !s.nodeCLIOutdated(node)) {
+		return false, false
+	}
+	return true, running
+}
+
+func (s *viewState) nodeUpgradeLabel(c *ui.Context, running bool) string {
+	if running {
+		return tr(c, "nodes.upgrade.running")
+	}
+	return tr(c, "nodes.upgrade.action")
+}
+
+func (s *viewState) nodeUpgradeIconButton(c *ui.Context, node core.NodeSnapshot) {
+	visible, running := s.nodeUpgradeVisible(node)
+	if !visible {
+		return
+	}
+	label := s.nodeUpgradeLabel(c, running)
+	a11y := label + " · " + nodeDisplayName(node)
+	if running {
+		t := tokens(c)
+		b := ui.ButtonBase(c).Size(t.Control.MD, t.Control.MD).Shrink(0).AlignSelf(ui.Start).
+			AlignItems(ui.Center).Justify(ui.Center).Label(a11y).Disabled(true)
+		applyTactileButtonMaterial(c, b, neutralTactileIconFace(c), studioSquareIconMetrics(t))
+		b.Children(func() { dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "") })
+		studioTooltip(c, b, label)
+		return
+	}
+	outlineIconButton(c, remixicon.CircleArrowUp, label).
+		Label(a11y).Disabled(s.busy).
+		OnClick(func() { s.upgradeRemoteNode(node) })
+}
+
+func (s *viewState) nodeSwitcherUpgradeButton(c *ui.Context, node core.NodeSnapshot) {
+	visible, running := s.nodeUpgradeVisible(node)
+	if !visible {
+		return
+	}
+	t := tokens(c)
+	label := s.nodeUpgradeLabel(c, running)
+	btn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
+		Label(label + " · " + nodeDisplayName(node)).Disabled(running || s.busy)
+	btn.Children(func() {
+		if running {
+			dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "")
+			return
+		}
+		components.Icon(c, remixicon.CircleArrowUp).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+	})
+	studioTooltip(c, btn, label)
+	if btn.Clicked() {
+		s.upgradeRemoteNode(node)
+	}
+}
+
+func (s *viewState) upgradeRemoteNode(node core.NodeSnapshot) {
+	if node.Record.NodeID == core.LocalNodeID || !node.Online || s.busy || !s.nodeCLIOutdated(node) {
+		return
+	}
+	upgrade := s.nodes.upgradeNodeFn
+	if upgrade == nil && s.service != nil {
+		upgrade = s.service.UpgradeNode
+	}
+	if upgrade == nil {
+		return
+	}
+	nodeID := node.Record.NodeID
+	s.performRemoteAction(nodeUpgradeAction(nodeID), func() (string, *core.ApiError) {
+		record, err := upgrade(s.nodeContext(), nodeID)
+		if err != nil {
+			return "", nodeUpgradeError(err)
+		}
+		s.updateView(s.syncNodeState)
+		return l10n.TRf("nodes.upgrade.done", "node", nodeDisplayName(node), "version", strings.TrimPrefix(record.CLIVersion, "v")), nil
+	})
+}
+
+func cloneErrorDetails(src map[string]any) map[string]any {
+	if len(src) == 0 {
+		return map[string]any{}
+	}
+	return maps.Clone(src)
+}
+
+func nodeUpgradeError(e *core.ApiError) *core.ApiError {
+	if e == nil {
+		return nil
+	}
+	if e.Code == "conflict" {
+		if reason := strings.TrimSpace(stringDetail(e.Details, "reason")); reason != "" {
+			if key, ok := nodeUpgradeErrorKeys[reason]; ok {
+				out := *e
+				out.Code = reason
+				out.Message = l10n.TRf(key, "version", strings.TrimPrefix(core.Version, "v"))
+				out.Details = cloneErrorDetails(e.Details)
+				out.Details[internalErrorScopeKey] = "node_upgrade"
+				return &out
+			}
+			if label := conflictReasonLabel(reason); label != "" {
+				out := *e
+				out.Message = label
+				return &out
+			}
+		}
+	}
+	key, ok := nodeUpgradeErrorKeys[e.Code]
+	if !ok {
+		if msg, known := humanKnown(e.Code); known && e.Message != "" && e.Message != msg {
+			out := *e
+			if strings.TrimSpace(stringDetail(e.Details, "detail")) == "" && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details) {
+				out.Details = cloneErrorDetails(e.Details)
+				out.Details["detail"] = strings.TrimSpace(e.Message)
+			}
+			out.Message = msg
+			return &out
+		}
+		return e
+	}
+	out := *e
+	reason := l10n.TRf(key, "version", strings.TrimPrefix(core.Version, "v"))
+	out.Message = reason
+	detail := strings.TrimSpace(e.Message)
+	hasDistinct := e.Code == "cli_upgrade_failed" && detail != "" && !isBoilerplateErrorMessage(e.Code, detail, e.Details)
+	if hasDistinct {
+		out.Message = l10n.TRf("nodes.lib.dl_error_detail", "reason", reason, "detail", detail)
+	}
+	out.Details = cloneErrorDetails(e.Details)
+	out.Details[internalErrorScopeKey] = "node_upgrade"
+	if hasDistinct && strings.TrimSpace(stringDetail(out.Details, "detail")) == "" {
+		out.Details["detail"] = detail
+	}
+	return &out
 }

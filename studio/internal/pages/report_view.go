@@ -335,7 +335,7 @@ func reportKVRowWithIcon(c *ui.Context, label, value string, tabular, muted, emp
 }
 
 func reportKVDivider(c *ui.Context) {
-	ui.Box(c).FillWidth().Height(1).Background(tokens(c).Color.BorderSubtle)
+	cardDivider(c)
 }
 
 func stopReasonStateKind(raw string) stateKind {
@@ -371,23 +371,13 @@ func stopReasonLabelFor(c *ui.Context, raw string) string {
 		return "—"
 	case "plan_finished", "completed":
 		return tr(c, "common.state.completed")
-	case "user_cancelled", "cancelled":
+	case "cancelled":
 		return tr(c, "reports.stop_reason.user_cancelled")
-	case "run_in_progress":
-		return tr(c, "reports.stop_reason.run_in_progress")
-	case "interrupted_checkpoint":
-		return tr(c, "reports.stop_reason.interrupted_checkpoint")
-	case "diagnostic_run_not_formal":
-		return tr(c, "reports.stop_reason.diagnostic_run_not_formal")
-	case "check_only_no_formal_cases":
-		return tr(c, "reports.stop_reason.check_only_no_formal_cases")
-	case "unscorable_case":
-		return tr(c, "reports.stop_reason.unscorable_case")
-	case "service_stop_unconfirmed":
-		return tr(c, "reports.stop_reason.service_stop_unconfirmed")
-	default:
-		return raw
 	}
+	if msg, ok := l10nLookupPrefix(contextLocale(c), "reports.stop_reason.", raw); ok {
+		return msg
+	}
+	return raw
 }
 
 func reportModel(run core.ReportRun) string {

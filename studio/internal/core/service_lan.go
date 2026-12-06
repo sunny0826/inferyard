@@ -120,28 +120,12 @@ func writePolystrataLANConfig(srcPath, serveDir, targetHost string) (string, err
 	if outDir == "" {
 		outDir = filepath.Dir(srcPath)
 	}
-	if err := os.MkdirAll(outDir, 0o700); err != nil {
-		return "", err
-	}
 	dstPath := filepath.Join(outDir, "polystrata-lan.json")
 	encoded, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	f, err := os.CreateTemp(outDir, "polystrata-lan-*.json")
-	if err != nil {
-		return "", err
-	}
-	tmpName := f.Name()
-	defer os.Remove(tmpName)
-	if _, err := f.Write(encoded); err != nil {
-		_ = f.Close()
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmpName, dstPath); err != nil {
+	if err := writeFileAtomicPath(dstPath, encoded, 0o700, 0); err != nil {
 		return "", err
 	}
 	return dstPath, nil

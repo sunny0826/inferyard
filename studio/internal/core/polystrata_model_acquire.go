@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -29,26 +28,10 @@ func validatePolystrataModelRequest(req PolystrataModelRequest) *ApiError {
 	if strings.TrimSpace(req.Family) == "" || strings.TrimSpace(req.Model) == "" {
 		return Err("invalid_request")
 	}
-	if req.Context != 0 && (req.Context < 1 || req.Context > 524288) {
-		return Err("invalid_request")
-	}
-	if req.Backend != "" && !slices.Contains([]string{"auto", "cuda", "hip", "metal"}, req.Backend) {
-		return Err("invalid_request")
-	}
-	if req.ModelSource != "" && !slices.Contains([]string{"auto", "huggingface", "modelscope"}, req.ModelSource) {
-		return Err("invalid_request")
-	}
-	for _, value := range []string{req.Family, req.Model, req.Title, req.CatalogID} {
-		if strings.ContainsAny(value, "\x00\r\n") {
-			return Err("invalid_request")
-		}
-	}
-	for _, absPath := range []string{req.Installation, req.DataDir} {
-		if absPath != "" && (!filepath.IsAbs(absPath) || strings.ContainsAny(absPath, "\x00\r\n")) {
-			return Err("invalid_request")
-		}
-	}
-	return nil
+	return validatePolystrataCommon(req.Context, req.Backend, req.ModelSource,
+		[]string{req.Family, req.Model, req.Title, req.CatalogID},
+		[]string{req.Installation, req.DataDir},
+	)
 }
 
 func polystrataModelDisplayName(req PolystrataModelRequest) string {
@@ -65,6 +48,30 @@ func samePolystrataModelRequest(a, b *PolystrataModelRequest) bool {
 	return strings.EqualFold(strings.TrimSpace(a.Family), strings.TrimSpace(b.Family)) &&
 		strings.EqualFold(strings.TrimSpace(a.Model), strings.TrimSpace(b.Model)) &&
 		strings.TrimSpace(a.Installation) == strings.TrimSpace(b.Installation)
+}
+
+func newPolystrataModelEntry(req PolystrataModelRequest, state, instPath, dataDir string, cancel context.CancelFunc, apiErr *ApiError) *downloadEntry {
+	reqCopy := req
+	var totalBytes *int64
+	if req.TotalBytes > 0 {
+		totalBytes = ptr(req.TotalBytes)
+	}
+	var instPtr *string
+	if trimmed := strings.TrimSpace(instPath); trimmed != "" {
+		instPtr = ptr(trimmed)
+	}
+	ts := now()
+	task := DownloadTask{
+		Kind: "polystrata_model", DisplayName: polystrataModelDisplayName(req), TaskId: uuid(),
+		State: state, Stage: "preflight", ModelSource: strings.TrimSpace(req.ModelSource),
+		SourceUrl: "polystrata://" + strings.TrimSpace(req.Family) + "/" + strings.TrimSpace(req.Model),
+		OutName:   sanitizeEngineUpdateOutName("polystrata", strings.TrimSpace(req.Family)+"-"+strings.TrimSpace(req.Model)),
+		OutDir:    strings.TrimSpace(dataDir), TotalBytes: totalBytes, InstallationPath: instPtr, StartedAt: ts, Error: apiErr,
+	}
+	if apiErr != nil {
+		task.FinishedAt = ptr(ts)
+	}
+	return &downloadEntry{Task: task, cancel: cancel, polystrataModel: &reqCopy, dataDir: strings.TrimSpace(dataDir)}
 }
 
 func (s *Service) findInstalledPolystrataInstallation() (instPath, dataDir string) {
@@ -115,43 +122,28 @@ func (s *Service) CreatePolystrataModelAcquire(req PolystrataModelRequest) (Down
 		reqBackend := strings.ToLower(strings.TrimSpace(req.Backend))
 		if reqBackend == "" || reqBackend == "auto" {
 			if detected := detectPolystrataBackendFromSnapshot(s.Device().Snapshot); detected != "" {
-				reqBackend = detected
-				req.Backend = detected
+				reqBackend, req.Backend = detected, detected
 			}
 		}
 		if spec, ok := defaultPolystrataPrebuilt(CurrentPlatform()); ok && (reqBackend == "" || reqBackend == "auto" || reqBackend == spec.Backend) {
 			reqCopy := req
-			preferredBase := sanitizeEngineUpdateOutName("polystrata", polystrataPinnedTag)
 			return s.createPolystrataSetup(PolystrataSetupRequest{
-				EngineOnly:     true,
-				DisplayVersion: polystrataPinnedTag,
-				Backend:        strings.TrimSpace(req.Backend),
-				DataDir:        dataDir,
-			}, preferredBase, nil, &reqCopy)
+				EngineOnly: true, DisplayVersion: polystrataPinnedTag, Backend: strings.TrimSpace(req.Backend), DataDir: dataDir,
+			}, sanitizeEngineUpdateOutName("polystrata", polystrataPinnedTag), nil, &reqCopy)
 		}
 		return s.createPolystrataSetup(PolystrataSetupRequest{
-			Family:      strings.TrimSpace(req.Family),
-			Model:       strings.TrimSpace(req.Model),
-			Context:     req.Context,
-			Backend:     strings.TrimSpace(req.Backend),
-			ModelSource: strings.TrimSpace(req.ModelSource),
-			DataDir:     dataDir,
+			Family: strings.TrimSpace(req.Family), Model: strings.TrimSpace(req.Model),
+			Context: req.Context, Backend: strings.TrimSpace(req.Backend), ModelSource: strings.TrimSpace(req.ModelSource), DataDir: dataDir,
 		}, "", nil, nil)
 	}
 	req.Installation = instPath
 	if dataDir == "" {
 		_, declData := readPolystrataInstallDirs(instPath)
-		if strings.TrimSpace(declData) != "" && filepath.IsAbs(strings.TrimSpace(declData)) {
-			dataDir = strings.TrimSpace(declData)
+		if trimmed := strings.TrimSpace(declData); trimmed != "" && filepath.IsAbs(trimmed) {
+			dataDir = trimmed
 		}
 	}
-	if dataDir == "" {
-		if models := s.modelsRoot(u); models != nil && strings.TrimSpace(*models) != "" {
-			dataDir = filepath.Join(*models, "polystrata-data")
-		} else {
-			dataDir = filepath.Join(filepath.Dir(filepath.Dir(instPath)), "PolyStrata-data")
-		}
-	}
+	dataDir = s.resolveManagedDataDir(u, dataDir, filepath.Dir(instPath), "polystrata-data", "PolyStrata-data")
 	req.DataDir = dataDir
 	p := s.probe(u)
 	if p.Status != "ok" {
@@ -163,88 +155,27 @@ func (s *Service) CreatePolystrataModelAcquire(req PolystrataModelRequest) (Down
 	if apiErr := s.admitDownloadLocked(); apiErr != nil {
 		return DownloadTask{}, apiErr
 	}
-	for _, existing := range s.downloads {
-		if existing.Task.State != "downloading" {
-			continue
-		}
+	if existing, found := s.activePolystrataSetupLocked(); found {
 		if existing.Task.Kind == "polystrata_model" && samePolystrataModelRequest(existing.polystrataModel, &req) {
 			return clone(existing.Task), nil
 		}
-		if existing.Task.Kind == "polystrata" || existing.Task.Kind == "polystrata_model" {
-			return DownloadTask{}, Conflict("polystrata_setup_active")
-		}
-	}
-
-	reqCopy := req
-	var totalBytes *int64
-	if req.TotalBytes > 0 {
-		totalBytes = ptr(req.TotalBytes)
+		return DownloadTask{}, Conflict("polystrata_setup_active")
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	d := &downloadEntry{
-		Task: DownloadTask{
-			Kind:             "polystrata_model",
-			DisplayName:      polystrataModelDisplayName(req),
-			TaskId:           uuid(),
-			State:            "downloading",
-			Stage:            "preflight",
-			ModelSource:      strings.TrimSpace(req.ModelSource),
-			SourceUrl:        "polystrata://" + strings.TrimSpace(req.Family) + "/" + strings.TrimSpace(req.Model),
-			OutName:          sanitizeEngineUpdateOutName("polystrata", strings.TrimSpace(req.Family)+"-"+strings.TrimSpace(req.Model)),
-			OutDir:           dataDir,
-			TotalBytes:       totalBytes,
-			InstallationPath: ptr(instPath),
-			StartedAt:        now(),
-		},
-		cancel:          cancel,
-		polystrataModel: &reqCopy,
-		dataDir:         dataDir,
-	}
-	s.downloads = append(s.downloads, d)
-	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
+	d := newPolystrataModelEntry(req, "downloading", instPath, dataDir, cancel, nil)
+	snap := s.registerDownloadLocked(d)
 	go s.runPolystrataModelAcquire(ctx, *p.Path, d)
-	return clone(d.Task), nil
+	return snap, nil
 }
 
 func (s *Service) recordFailedPolystrataModelTask(req PolystrataModelRequest, apiErr *ApiError) {
 	if apiErr == nil {
 		return
 	}
-	reqCopy := req
-	var totalBytes *int64
-	if req.TotalBytes > 0 {
-		totalBytes = ptr(req.TotalBytes)
-	}
-	var instPtr *string
-	if strings.TrimSpace(req.Installation) != "" {
-		instPtr = ptr(strings.TrimSpace(req.Installation))
-	}
-	ts := now()
-	d := &downloadEntry{
-		Task: DownloadTask{
-			Kind:             "polystrata_model",
-			DisplayName:      polystrataModelDisplayName(req),
-			TaskId:           uuid(),
-			State:            "failed",
-			Stage:            "preflight",
-			ModelSource:      strings.TrimSpace(req.ModelSource),
-			SourceUrl:        "polystrata://" + strings.TrimSpace(req.Family) + "/" + strings.TrimSpace(req.Model),
-			OutName:          sanitizeEngineUpdateOutName("polystrata", strings.TrimSpace(req.Family)+"-"+strings.TrimSpace(req.Model)),
-			OutDir:           strings.TrimSpace(req.DataDir),
-			TotalBytes:       totalBytes,
-			InstallationPath: instPtr,
-			StartedAt:        ts,
-			FinishedAt:       ptr(ts),
-			Error:            apiErr,
-		},
-		polystrataModel: &reqCopy,
-		dataDir:         strings.TrimSpace(req.DataDir),
-	}
+	d := newPolystrataModelEntry(req, "failed", req.Installation, req.DataDir, nil, apiErr)
 	s.mu.Lock()
-	s.downloads = append(s.downloads, d)
-	snap := clone(d.Task)
+	s.registerDownloadLocked(d)
 	s.mu.Unlock()
-	s.Bus.Publish("download.state", map[string]any{"task": snap})
 }
 
 func polystrataModelAcquireArgs(req *PolystrataModelRequest, dataDir, proxy string) []string {
@@ -280,7 +211,6 @@ func (s *Service) runPolystrataModelAcquire(ctx context.Context, binary string, 
 		execCtx = inferyard.WithPrependedPath(execCtx, uvDir)
 	}
 	out, execErr := s.execStream(execCtx, s.newStderrProgressHandler(d, &streamSeen), binary, args...)
-
 	if out.ExitCode == inferyard.ExitComplete && execErr == nil && ctx.Err() == nil {
 		cr, parseErr := inferyard.Parse(out.Stdout)
 		var details struct {
@@ -312,60 +242,9 @@ func (s *Service) runPolystrataModelAcquire(ctx context.Context, binary string, 
 			taskSnap := clone(d.Task)
 			s.mu.Unlock()
 			s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
-			go func() {
-				_ = s.RefreshAssets()
-			}()
+			go func() { _ = s.RefreshAssets() }()
 			return
 		}
 	}
-
-	s.mu.Lock()
-	var parsedBlockers []map[string]any
-	if cr, err := inferyard.Parse(out.Stdout); err == nil {
-		var errDetails struct {
-			LogPath  string `json:"log_path"`
-			Blockers []struct {
-				Code          string  `json:"code"`
-				Message       string  `json:"message"`
-				FixCommand    *string `json:"fix_command"`
-				RequiredBytes *int64  `json:"required_bytes"`
-				FreeBytes     *int64  `json:"free_bytes"`
-			} `json:"blockers"`
-		}
-		if json.Unmarshal(cr.Details, &errDetails) == nil {
-			if errDetails.LogPath != "" && isRegularNonSymlink(errDetails.LogPath) {
-				d.Task.LogPath = ptr(errDetails.LogPath)
-			}
-			for _, b := range errDetails.Blockers {
-				if strings.TrimSpace(b.Code) == "" {
-					continue
-				}
-				entry := map[string]any{"code": b.Code, "message": b.Message}
-				if b.FixCommand != nil && strings.TrimSpace(*b.FixCommand) != "" {
-					entry["fix_command"] = *b.FixCommand
-				}
-				if b.RequiredBytes != nil {
-					entry["required_bytes"] = *b.RequiredBytes
-				}
-				if b.FreeBytes != nil {
-					entry["free_bytes"] = *b.FreeBytes
-				}
-				parsedBlockers = append(parsedBlockers, entry)
-			}
-		}
-	}
-	if d.Task.LogPath != nil && !isRegularNonSymlink(*d.Task.LogPath) {
-		d.Task.LogPath = nil
-	}
-	s.finishDownloadLocked(ctx, d, out, execErr, func(inferyard.CommandResult, error) bool {
-		return false
-	})
-	if len(parsedBlockers) > 0 && d.Task.Error != nil {
-		if d.Task.Error.Details == nil {
-			d.Task.Error.Details = map[string]any{}
-		}
-		d.Task.Error.Details["blockers"] = parsedBlockers
-		s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
-	}
-	s.mu.Unlock()
+	s.finishSetupFailure(ctx, d, out, execErr, "", true)
 }

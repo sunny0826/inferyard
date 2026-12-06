@@ -1,21 +1,17 @@
 """Read-only repeat analysis with a newly created, self-contained evidence index."""
 
 import hashlib
+from pathlib import Path
 
 from inferyard import SCHEMA_VERSION
-from inferyard.analysis.repetition_analysis import make_analysis
-from inferyard.analysis.repetition_metrics import repetition_metrics
+from inferyard.analysis.repetition_metrics import make_analysis, repetition_metrics
 from inferyard.config.plan_inputs import read_frozen_plan
+from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.errors import EvidenceError
-from inferyard.contracts.validation import json_bytes
-from inferyard.evidence.storage import (
-    atomic_bytes,
-    local_file,
-    new_output,
-    read_json,
-    sha256_file,
-)
+from inferyard.evidence.formats import require_core
+from inferyard.evidence.storage import local_file, read_json, sha256_file
 from inferyard.provenance import tool_source_hash
+from inferyard.reporting.export import write_files
 from inferyard.runtime.batch_state import history
 
 
@@ -24,6 +20,22 @@ def _run_manifest_sha256(run_data):
     if not run_data.get("manifest_sealed") or not manifest_path.is_file():
         raise EvidenceError("original_evidence_unsealed")
     return sha256_file(manifest_path)
+
+
+def _source_runs(root, runs):
+    return [
+        {
+            "run_id": d["run"]["run_id"],
+            "path": str(d["path"].relative_to(root)),
+            "manifest_sha256": _run_manifest_sha256(d),
+            "events_sha256": d["events_sha256"],
+        }
+        for d in runs
+    ]
+
+
+def _analysis_names(groups):
+    return [f"analysis-{i:04}.json" for i, g in enumerate(groups) if any(g["run_ids"])]
 
 
 def write_repetition_summary(root, out):
@@ -36,55 +48,37 @@ def write_repetition_summary(root, out):
         raise EvidenceError("batch_plan_identity_mismatch")
     runs = history(root, plan, loaded, allow_tool_change=True, full_verification=True)
     groups = repetition_metrics(plan, runs)
-    sources = [
-        {
-            "run_id": d["run"]["run_id"],
-            "path": str(d["path"].relative_to(root)),
-            "manifest_sha256": _run_manifest_sha256(d),
-            "events_sha256": d["events_sha256"],
-        }
-        for d in runs
-    ]
+    names = _analysis_names(groups)
     result = {
         "schema_version": SCHEMA_VERSION,
         "kind": "frozen_repeat_summary.phase2.v1",
         "tool_source_sha256": tool_source_hash(),
         "plan_sha256": plan["plan_sha256"],
         "source_batch": str(root.resolve()),
-        "source_runs": sources,
+        "source_runs": _source_runs(root, runs),
         "groups": groups,
         "limitations": [
             "derived_artifact_does_not_replace_source_runs",
             "performance_comparison_gate_pending",
         ],
+        "analysis_files": names,
     }
-    result["analysis_files"] = [
-        f"analysis-{i:04}.json" for i, group in enumerate(groups) if any(group["run_ids"])
-    ]
     summary_bytes, plan_bytes = json_bytes(result), json_bytes(plan)
     refs = [
         {"path": name, "sha256": hashlib.sha256(raw).hexdigest()}
         for name, raw in (("repetition-summary.json", summary_bytes), ("plan.json", plan_bytes))
     ]
-    analyses = [
-        make_analysis(group, runs, plan["experiment"]["definition_versions"], refs)
-        for group in groups
-        if any(group["run_ids"])
-    ]
-    new_output(out, [root])
-    atomic_bytes(out / "repetition-summary.json", summary_bytes)
-    atomic_bytes(out / "plan.json", plan_bytes)
-    for name, analysis in zip(result["analysis_files"], analyses, strict=True):
-        atomic_bytes(out / name, json_bytes(analysis))
+    files = {"repetition-summary.json": summary_bytes, "plan.json": plan_bytes}
+    for name, group in zip(names, (g for g in groups if any(g["run_ids"])), strict=True):
+        files[name] = json_bytes(
+            make_analysis(group, runs, plan["experiment"]["definition_versions"], refs)
+        )
+    write_files(out, [root], files)
     return result
 
 
 def verify_repetition_summary(out):
     """Check saved analyses against the unchanged frozen batch, without writing."""
-    from pathlib import Path
-
-    from inferyard.contracts.validation import validate_document
-
     saved = read_json(local_file(out, "repetition-summary.json"))
     root = Path(saved["source_batch"])
     plan, loaded = read_frozen_plan(local_file(root, "frozen-plan/plan.json"))
@@ -97,28 +91,17 @@ def verify_repetition_summary(out):
     groups = repetition_metrics(plan, runs)
     if groups != saved["groups"]:
         raise EvidenceError("repeat_analysis_groups_changed")
-    actual_sources = [
-        {
-            "run_id": d["run"]["run_id"],
-            "path": str(d["path"].relative_to(root)),
-            "manifest_sha256": _run_manifest_sha256(d),
-            "events_sha256": d["events_sha256"],
-        }
-        for d in runs
-    ]
-    if actual_sources != saved["source_runs"]:
+    if _source_runs(root, runs) != saved["source_runs"]:
         raise EvidenceError("repeat_analysis_sources_changed")
     refs = [
         {"path": name, "sha256": sha256_file(local_file(out, name))}
         for name in ("repetition-summary.json", "plan.json")
     ]
-    names = [f"analysis-{i:04}.json" for i, g in enumerate(groups) if any(g["run_ids"])]
+    names = _analysis_names(groups)
     if names != saved["analysis_files"]:
         raise EvidenceError("repeat_analysis_inventory_changed")
     for name, group in zip(names, (g for g in groups if any(g["run_ids"])), strict=True):
         analysis = read_json(local_file(out, name))
-        from inferyard.evidence.formats import require_core
-
         require_core(analysis, "analysis")
         validate_document("analysis", analysis)
         expected = make_analysis(

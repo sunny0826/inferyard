@@ -11,7 +11,7 @@ import (
 )
 
 func polystrataCachedConfigValid(cfgPath, serveDir string) bool {
-	if cfgPath == "" || !isRegularNonSymlinkFile(cfgPath) {
+	if cfgPath == "" || !isRegularNonSymlink(cfgPath) {
 		return false
 	}
 	raw, err := os.ReadFile(cfgPath)
@@ -28,7 +28,7 @@ func polystrataCachedConfigValid(cfgPath, serveDir string) bool {
 }
 
 func loadCachedStandalonePlan(planPath string, modelPath string, eng registryEntry, contextSize int64) (Startup, string, int, bool) {
-	if !isRegularNonSymlinkFile(planPath) {
+	if !isRegularNonSymlink(planPath) {
 		return Startup{}, "", 0, false
 	}
 	raw, err := os.ReadFile(planPath)

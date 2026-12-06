@@ -161,19 +161,9 @@ func (s *viewState) speedTypeSwitch(c *ui.Context) bool {
 	return w.selected
 }
 
-func (s *viewState) speedSelection(c *ui.Context) bool {
-	if s.speed == nil {
-		return false
-	}
-	w := s.speed
-	if !w.selected {
-		return false
-	}
+func (s *viewState) renderSpeedConfigPanel(c *ui.Context, noticeKey string, maxCtx *int64, reason string, stopAction func(), busy bool, onStart func()) {
 	t := tokens(c)
-	var maxCtx *int64
-	if model, ok := s.findModelAsset(s.model); ok {
-		maxCtx = model.ContextLength
-	}
+	w := s.ensureSpeedWorkspace()
 	contextSpeedTierField(c, &w.context, maxCtx)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
@@ -181,6 +171,25 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
 			FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 	})
+	collapseReveal(c, noticeKey, reason != "" || stopAction != nil, 0, func() {
+		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason, Actions: stopAction})
+	})
+	cardDivider(c)
+	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
+		if primaryActionButton(c, tr(c, "speed.action.start"), busy).Disabled(reason != "").Clicked() {
+			onStart()
+		}
+	})
+}
+
+func (s *viewState) speedSelection(c *ui.Context) bool {
+	if s.speed == nil || !s.speed.selected {
+		return false
+	}
+	var maxCtx *int64
+	if model, ok := s.findModelAsset(s.model); ok {
+		maxCtx = model.ContextLength
+	}
 	reason := s.speedStartBlockReason()
 	var stopAction func()
 	if engineLocked(s.engineState.State) {
@@ -193,15 +202,7 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 			}
 		}
 	}
-	collapseReveal(c, "speed-select-notice", reason != "" || stopAction != nil, 0, func() {
-		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason, Actions: stopAction})
-	})
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-		if primaryButton(c, tr(c, "speed.action.start")).Disabled(reason != "").Clicked() {
-			s.startSpeed()
-		}
-	})
+	s.renderSpeedConfigPanel(c, "speed-select-notice", maxCtx, reason, stopAction, false, s.startSpeed)
 	return true
 }
 
@@ -291,14 +292,11 @@ func speedStageStateKind(stage speedStage) stateKind {
 }
 
 func speedStageBadgeMinWidth(c *ui.Context) float32 {
-	fontSize := c.Theme().Rem(.86)
-	var maxW float32
-	for _, key := range speedStageKeys {
-		if w := tabularSampleWidth(c, tr(c, key), fontSize, 400); w > maxW {
-			maxW = w
-		}
+	labels := make([]string, len(speedStageKeys))
+	for i, key := range speedStageKeys {
+		labels[i] = tr(c, key)
 	}
-	return maxW + 12 + tokens(c).Density.Tight
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight, labels...)
 }
 
 func (s *viewState) speedTaskView(c *ui.Context) {
@@ -398,7 +396,7 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 
 func (s *viewState) speedTaskActions(c *ui.Context, r *speedTask) {
 	t := tokens(c)
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+	cardDivider(c)
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 		outlineIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).Disabled(s.busy).OnClick(func() { s.newSpeedTask(r) })
 		primaryIconButton(c, remixicon.Eye, tr(c, "speed.action.view_result")).OnClick(func() { s.openSpeed(r.id) })
@@ -439,46 +437,15 @@ func (s *viewState) openSpeed(id string) {
 	var selected *speedTask
 	for _, r := range s.speed.history {
 		if r.id == id {
-			copy := *r
-			selected = &copy
+			selected = r
 			break
 		}
 	}
-	if selected == nil {
+	if selected == nil || s.service == nil {
 		return
 	}
-	selected.samples, selected.summary, selected.result = nil, nil, nil
-	if s.service == nil {
-		return
-	}
-	apply := func(result *speedTask, e *core.ApiError) {
-		s.speed.reading = false
-		if e != nil {
-			cp := *e
-			s.speed.readErr = &cp
-			s.speed.readError = formatSpeedErrorText(e)
-			return
-		}
-		s.speed.readErr = nil
-		s.speed.opened = result
-	}
-	if s.win == nil && s.updateWindow == nil {
-		s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading = selected, "", nil, false
-		result, e := readSpeedFlow(s.ctx, s.service, selected)
-		apply(result, e)
-		return
-	}
-	s.speed.readSeq++
-	seq := s.speed.readSeq
-	s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading = selected, "", nil, true
-	ctx, svc := s.ctx, s.service
-	go func() {
-		result, e := readSpeedFlow(ctx, svc, selected)
-		s.updateView(func() {
-			if s.speed.opened == nil || s.speed.opened.id != id || s.speed.readSeq != seq {
-				return
-			}
-			apply(result, e)
-		})
-	}()
+	ctx, svc, taskID := s.ctx, s.service, selected.id
+	s.loadSpeedTaskAsync(selected, false, func() (inferyard.ContextSpeedResult, *core.ApiError) {
+		return svc.ReadContextSpeed(ctx, taskID)
+	})
 }

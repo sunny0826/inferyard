@@ -12,14 +12,86 @@ import (
 
 const internalErrorScopeKey = "ui_error_scope"
 
+func l10nHasKey(key string) bool {
+	_, _, ok := l10n.Catalog().Message(l10n.LanguageEn, key)
+	return ok
+}
+
+func l10nLookupPrefix(locale, prefix, code string) (string, bool) {
+	if code == "" || strings.ContainsAny(code, ". ") {
+		return "", false
+	}
+	key := prefix + code
+	if !l10nHasKey(key) {
+		return "", false
+	}
+	return l10n.T(locale, key), true
+}
+
+var knownErrorKeyAliases = map[string]string{
+	"cli_upgrade_failed":                                   "core.install.err.auto_upgrade_failed",
+	"device_check_timeout":                                 "sweep.err.device_check_timeout",
+	"device_check_unavailable":                             "sweep.err.device_check_unavailable",
+	"dirty_service_requires_bound_recovery":                "err.dirty_service_recovery_required",
+	"download_failed":                                      "core.install.err.download_failed",
+	"engine_environment_invalid":                           "err.engine_isolation_invalid",
+	"engine_orphaned":                                      "core.engine.err.handle_orphan_first",
+	"engine_owner_write_failed":                            "core.engine.err.owner_write_failed",
+	"engine_process_isolation_failed":                      "err.engine_isolation_invalid",
+	"engine_stop_failed":                                   "core.engine.err.orphan_stop_failed",
+	"engine_stopping":                                      "common.conflict.engine_stopping",
+	"engine_working_directory_invalid":                     "err.engine_isolation_invalid",
+	"install_failed":                                       "core.install.err.auto_install_failed",
+	"insufficient_disk_space":                              "err.polystrata.disk_insufficient",
+	"local_engine_chat_template_unavailable":               "err.chat_template_unavailable",
+	"local_engine_external_binding_required":               "err.local.lmstudio_background_pid_required",
+	"local_engine_installation_ineligible":                 "err.local.installation_invalid",
+	"local_engine_installation_rejected":                   "err.local.installation_invalid",
+	"local_engine_installation_unreadable":                 "err.local.installation_invalid",
+	"local_engine_polystrata_engine_missing":               "err.polystrata.runtime_invalid",
+	"local_engine_requires_explicit_candidate":             "err.local.context_speed_unsupported",
+	"native_dirty_requires_bound_recovery":                 "err.dirty_service_recovery_required",
+	"node_offline":                                         "core.err.node_offline",
+	"node_platform_unknown":                                "core.err.node_platform_unknown",
+	"not_resumable":                                        "common.conflict.not_resumable",
+	"output_exists":                                        "common.conflict.output_exists",
+	"output_name_exhausted":                                "core.err.output_name_exhausted",
+	"polystrata_config_required":                           "err.polystrata.config_missing",
+	"polystrata_credentialed_env_url":                      "err.polystrata.plaintext_credential_rejected",
+	"polystrata_gguf_architecture_unsupported":             "err.polystrata.model_unsupported",
+	"preflight_missing":                                    "err.blocked",
+	"previous_local_process_still_alive":                   "err.old_service_still_alive",
+	"remote_rpc_failed":                                    "core.err.remote_rpc_failed",
+	"run_incomplete":                                       "err.incomplete",
+	"run_stop_timeout":                                     "sweep.err.run_stop_timeout",
+	"run_unreadable":                                       "sweep.err.run_unreadable",
+	"service_active":                                       "common.conflict.run_or_engine_active",
+	"startup_timeout":                                      "err.engine_start_timeout",
+	"sweep_corrupt":                                        "sweep.err.corrupt",
+	"sweep_engine_unsupported":                             "sweep.block.engine_unsupported",
+	"sweep_nothing_to_run":                                 "sweep.block.nothing_to_run",
+	"sweep_too_large":                                      "sweep.err.too_large",
+	"unsupported_engine_build_requires_adapter_validation": "err.unsupported_engine_build",
+	"unsupported_format":                                   "core.report.err.unsupported_format",
+	"unsupported_report_format":                            "core.report.err.unsupported_format",
+	"xcode_clt_missing":                                    "err.polystrata.xcode_clt_missing",
+}
+
 func humanKnownFor(locale, code string) (string, bool) {
-	if key, ok := localEngineErrorKeys[code]; ok {
+	if code == "" || code == "unknown_code" || code == "model_context_unsupported_detail" {
+		return "", false
+	}
+	if key, ok := knownErrorKeyAliases[code]; ok {
 		return l10n.T(locale, key), true
 	}
-	if key, ok := knownErrorKeys[code]; ok {
-		return l10n.T(locale, key), true
+	switch {
+	case strings.HasPrefix(code, "local_engine_"):
+		return l10nLookupPrefix(locale, "err.local.", strings.TrimPrefix(code, "local_engine_"))
+	case strings.HasPrefix(code, "polystrata_"):
+		return l10nLookupPrefix(locale, "err.polystrata.", strings.TrimPrefix(code, "polystrata_"))
+	default:
+		return l10nLookupPrefix(locale, "err.", code)
 	}
-	return "", false
 }
 
 func stringDetail(details map[string]any, key string) string {

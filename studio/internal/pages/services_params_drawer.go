@@ -385,14 +385,5 @@ func (s *viewState) saveServicePresetFromRequest(req core.StandaloneStartRequest
 }
 
 func (s *viewState) upsertRecentServiceLocal(preset core.ServicePreset) {
-	preset.PresetName = strings.TrimSpace(preset.PresetName)
-	out := make([]core.ServicePreset, 0, len(s.recentServices)+1)
-	out = append(out, preset)
-	for _, item := range s.recentServices {
-		if item.Model == preset.Model && item.Engine == preset.Engine && strings.TrimSpace(item.PresetName) == preset.PresetName {
-			continue
-		}
-		out = append(out, item)
-	}
-	s.recentServices = out
+	s.recentServices = upsertServicePresetSlice(s.recentServices, preset)
 }

@@ -8,20 +8,18 @@ import shutil
 import subprocess
 import threading
 import time
-from inferyard.errors import PreflightError
 
+from inferyard.errors import PreflightError
+from inferyard.platforms.environment_constants import sensor_sample
 
 OUTPUT_LIMIT = 64 * 1024
+_NOT_REPORTED = frozenset({"N/A", "[N/A]", "Not Supported", "[Not Supported]"})
 
 
 def _read_query(executable):
     deadline = time.monotonic() + 2.0
     process = subprocess.Popen(
-        [
-            executable,
-            "--query-gpu=index,temperature.gpu",
-            "--format=csv,noheader,nounits",
-        ],
+        [executable, "--query-gpu=index,temperature.gpu", "--format=csv,noheader,nounits"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -69,18 +67,17 @@ def _values(raw):
     for row in csv.reader(io.StringIO(raw)):
         if len(row) != 2:
             raise ValueError("nvidia_temperature_invalid_output")
-        index, reported = (cell.strip() for cell in row)
-        if not index.isascii() or not index.isdigit() or len(index) > 5:
+        index_s, reported = (cell.strip() for cell in row)
+        if not index_s.isascii() or not index_s.isdigit() or len(index_s) > 5:
             raise ValueError("nvidia_temperature_invalid_output")
-        index = int(index)
+        index = int(index_s)
         if index in seen or len(seen) >= 256:
             raise ValueError("nvidia_temperature_invalid_output")
         seen.add(index)
-        reason, value = None, None
-        if reported in ("N/A", "[N/A]", "Not Supported", "[Not Supported]"):
-            reason = "nvidia_temperature_not_reported"
+        if reported in _NOT_REPORTED:
+            value, reason = None, "nvidia_temperature_not_reported"
         else:
-            value = float(reported)
+            value, reason = float(reported), None
             if not math.isfinite(value) or not -273.15 <= value <= 200:
                 raise ValueError("nvidia_temperature_invalid_output")
         values.append((f"nvidia-smi:gpu:{index}:temperature.gpu", value, reason))
@@ -95,40 +92,17 @@ class WindowsTemperature:
     def collect(self, phase, request_id):
         started = time.monotonic_ns()
         try:
-            executable = shutil.which("nvidia-smi")
-            if executable is None:
+            if (executable := shutil.which("nvidia-smi")) is None:
                 raise PreflightError("nvidia_temperature_tool_unavailable")
             values = _values(_read_query(executable))
-        except (
-            OSError,
-            UnicodeError,
-            ValueError,
-            PreflightError,
-            subprocess.TimeoutExpired,
-        ) as exc:
-            reason = (
-                str(exc)
-                if isinstance(exc, PreflightError)
-                else ("nvidia_temperature_query_unavailable")
-            )
+        except (OSError, UnicodeError, ValueError, PreflightError, subprocess.TimeoutExpired) as exc:
+            reason = str(exc) if isinstance(exc, PreflightError) else "nvidia_temperature_query_unavailable"
             values = [("nvidia-smi:unavailable", None, reason)]
         finished = time.monotonic_ns()
         return [
-            {
-                "collector": "windows-nvidia-temperature.v1",
-                "server_pid": None,
-                "process_start_ticks": None,
-                "phase": phase,
-                "request_id": request_id,
-                "metric_name": "temperature",
-                "source": source,
-                "unit": "celsius",
-                "semantics": "gpu_temperature_reported",
-                "raw_value": value,
-                "value": value,
-                "missing_reason": reason,
-                "read_started_ns": started,
-                "read_finished_ns": finished,
-            }
+            sensor_sample(
+                "windows-nvidia-temperature.v1", phase, request_id, "temperature", source,
+                "celsius", "gpu_temperature_reported", value, value, reason, started, finished,
+            )
             for source, value, reason in values
         ]

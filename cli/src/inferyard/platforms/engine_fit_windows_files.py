@@ -1,6 +1,6 @@
 """Uniform native Windows file stamps; never mix Python stat/fstat semantics."""
 
-import ctypes
+import ctypes as c
 import os
 import stat
 from ctypes import wintypes
@@ -10,59 +10,44 @@ from inferyard.errors import PreflightError
 from inferyard.platforms.windows_api import _error, _function, _kernel, open_file
 
 
-class _BasicInfo(ctypes.Structure):
+class _BasicInfo(c.Structure):
     _fields_ = [
-        ("creation", ctypes.c_int64),
-        ("access", ctypes.c_int64),
-        ("write", ctypes.c_int64),
-        ("change", ctypes.c_int64),
-        ("attributes", ctypes.c_uint32),
+        ("creation", c.c_int64), ("access", c.c_int64), ("write", c.c_int64),
+        ("change", c.c_int64), ("attributes", c.c_uint32),
     ]
 
 
-class _StandardInfo(ctypes.Structure):
+class _StandardInfo(c.Structure):
     _fields_ = [
-        ("allocation", ctypes.c_int64),
-        ("size", ctypes.c_int64),
-        ("links", ctypes.c_uint32),
-        ("delete_pending", ctypes.c_ubyte),
-        ("directory", ctypes.c_ubyte),
+        ("allocation", c.c_int64), ("size", c.c_int64), ("links", c.c_uint32),
+        ("delete_pending", c.c_ubyte), ("directory", c.c_ubyte),
     ]
 
 
-class _IdInfo(ctypes.Structure):
-    _fields_ = [("volume", ctypes.c_uint64), ("identifier", ctypes.c_ubyte * 16)]
+class _IdInfo(c.Structure):
+    _fields_ = [("volume", c.c_uint64), ("identifier", c.c_ubyte * 16)]
 
 
 def descriptor_stamp(descriptor):
     import msvcrt
 
-    handle = msvcrt.get_osfhandle(descriptor)
-    library = _kernel()
-    get_type = _function(library, "GetFileType", [wintypes.HANDLE], ctypes.c_uint32)
-    if get_type(handle) != 1:
+    handle, library = msvcrt.get_osfhandle(descriptor), _kernel()
+    if _function(library, "GetFileType", [wintypes.HANDLE], c.c_uint32)(handle) != 1:
         raise PreflightError("engine_fit_not_regular_file")
     query = _function(
-        library,
-        "GetFileInformationByHandleEx",
-        [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32],
+        library, "GetFileInformationByHandleEx", [wintypes.HANDLE, c.c_int, c.c_void_p, c.c_uint32]
     )
     basic, standard, identity = _BasicInfo(), _StandardInfo(), _IdInfo()
     for kind, info in ((0, basic), (1, standard), (18, identity)):
-        if not query(handle, kind, ctypes.byref(info), ctypes.sizeof(info)):
+        if not query(handle, kind, c.byref(info), c.sizeof(info)):
             raise _error()
     if basic.attributes & (0x10 | 0x400) or standard.directory or standard.size < 0:
         raise PreflightError("engine_fit_not_regular_file")
     if standard.delete_pending:
         raise PreflightError("engine_fit_file_changed")
     return (
-        identity.volume,
-        bytes(identity.identifier),
-        basic.attributes,
-        standard.size,
-        basic.creation,
-        basic.write,
-        basic.change,
+        identity.volume, bytes(identity.identifier), basic.attributes,
+        standard.size, basic.creation, basic.write, basic.change,
     )
 
 
@@ -83,8 +68,7 @@ def file_hash(path):
         raise PreflightError("engine_fit_not_regular_file")
     resolved = path.resolve(strict=True)
     expected = path_stamp(resolved)
-    descriptor = open_file(resolved, os.O_RDONLY)
-    with os.fdopen(descriptor, "rb") as stream:
+    with os.fdopen(open_file(resolved, os.O_RDONLY), "rb") as stream:
         if descriptor_stamp(stream.fileno()) != expected:
             raise PreflightError("engine_fit_file_changed")
         digest = bounded_stream_sha256(stream, expected[3])

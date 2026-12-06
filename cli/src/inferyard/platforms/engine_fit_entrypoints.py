@@ -6,9 +6,17 @@ from pathlib import Path
 from inferyard.contracts.local_environment import has_embedded_url_credentials
 from inferyard.errors import PreflightError
 
+PYTHON_INTERPRETER_FLAGS = ("-u", "-B", "-E", "-I", "-s", "-S", "-P", "-O", "-OO")
 _CREDENTIAL_FLAGS = frozenset(
     {"--api-key", "--api-key-file", "--password", "--token", "-hft", "--hf-token"}
 )
+
+
+def skip_python_flags(arguments, start=0):
+    cursor = start
+    while cursor < len(arguments) and arguments[cursor] in PYTHON_INTERPRETER_FLAGS:
+        cursor += 1
+    return cursor
 
 
 def reject_credential_arguments(arguments) -> None:
@@ -24,35 +32,33 @@ def reject_credential_arguments(arguments) -> None:
             raise PreflightError("engine_credentials_forbidden")
 
 
+def _next_option_value(arguments, cursor, equal, value):
+    if equal:
+        return cursor, value
+    cursor += 1
+    if cursor == len(arguments):
+        raise PreflightError("engine_fit_model_argument_ambiguous")
+    return cursor, arguments[cursor]
+
+
 def _options(arguments, _valued=None, _flags=None, model_options=(), *, reject_credentials=False):
     if reject_credentials:
         reject_credential_arguments(arguments)
-    models = []
-    cursor = 0
+    models, cursor = [], 0
     while cursor < len(arguments):
-        raw_arg = arguments[cursor]
-        option, equal, value = raw_arg.partition("=")
+        option, equal, value = arguments[cursor].partition("=")
         if option in model_options:
-            if not equal:
-                cursor += 1
-                if cursor == len(arguments):
-                    raise PreflightError("engine_fit_model_argument_ambiguous")
-                value = arguments[cursor]
+            cursor, value = _next_option_value(arguments, cursor, equal, value)
             if not value or value.startswith("-"):
                 raise PreflightError("engine_fit_model_argument_ambiguous")
             models.append(value)
         elif option == "--max-model-len":
-            if not equal:
-                cursor += 1
-                if cursor == len(arguments):
-                    raise PreflightError("engine_fit_model_argument_ambiguous")
-                value = arguments[cursor]
+            cursor, value = _next_option_value(arguments, cursor, equal, value)
             try:
-                valid_length = int(value) >= 1
-            except ValueError:
-                valid_length = False
-            if not valid_length:
-                raise PreflightError("engine_fit_model_argument_ambiguous")
+                if int(value) < 1:
+                    raise ValueError
+            except ValueError as exc:
+                raise PreflightError("engine_fit_model_argument_ambiguous") from exc
         cursor += 1
     if len(models) != 1:
         raise PreflightError("engine_fit_model_argument_ambiguous")
@@ -64,32 +70,20 @@ def _mlx_script(arguments, cwd):
 
     if not arguments:
         raise PreflightError("engine_fit_startup_entrypoint_unverified")
-    cursor = 1
-    while cursor < len(arguments) and arguments[cursor] in (
-        "-u",
-        "-B",
-        "-E",
-        "-I",
-        "-s",
-        "-S",
-        "-P",
-        "-O",
-        "-OO",
-    ):
-        cursor += 1
+    cursor = skip_python_flags(arguments, start=1)
     if cursor == len(arguments):
         raise PreflightError("engine_fit_startup_entrypoint_unverified")
     if arguments[cursor : cursor + 2] in (["-m", "mlx_lm.server"], ["-m", "mlx_lm"]):
-        model = _options(arguments[cursor + 2 :], model_options={"--model"})
-        return model, {}
+        return _options(arguments[cursor + 2 :], model_options={"--model"}), {}
     if arguments[cursor].startswith("-"):
         raise PreflightError("engine_fit_startup_entrypoint_unverified")
     script = Path(arguments[cursor])
     if not script.is_absolute():
         script = cwd / script
     digest, _ = stable_file_digest(script)
-    model = _options(arguments[cursor + 1 :], model_options={"--model"})
-    return model, {"entrypoint_sha256": digest}
+    return _options(arguments[cursor + 1 :], model_options={"--model"}), {
+        "entrypoint_sha256": digest
+    }
 
 
 def startup_binding(engine, arguments, executable, cwd):

@@ -156,12 +156,7 @@ func (s *viewState) openDeleteConfirm(pending *pendingAssetDelete, kind, name, p
 		*pending = next
 		return
 	}
-	updateFn := s.updateWindow
-	if updateFn == nil && s.win != nil {
-		win := s.win
-		updateFn = win.Update
-	}
-	if updateFn == nil {
+	if s.win == nil && s.updateWindow == nil {
 		info, err := s.service.InspectDeleteAsset(kind, name)
 		if err != nil {
 			s.submissionFailed(err)
@@ -173,17 +168,11 @@ func (s *viewState) openDeleteConfirm(pending *pendingAssetDelete, kind, name, p
 		return
 	}
 
-	*pending = pendingAssetDelete{
-		seq:        seq,
-		inspecting: true,
-		kind:       kind,
-		name:       name,
-	}
-	originPage := s.selected
-	svc := s.service
+	*pending = pendingAssetDelete{seq: seq, inspecting: true, kind: kind, name: name}
+	originPage, svc := s.selected, s.service
 	go func() {
 		info, err := svc.InspectDeleteAsset(kind, name)
-		updateFn(func() {
+		s.runOnUI(func() {
 			if pending.seq != seq || !pending.inspecting {
 				return
 			}
@@ -233,22 +222,17 @@ func assetDeleteConfirmMessage(p pendingAssetDelete) string {
 			parts = append(parts, l10n.TR("models.delete.note.keeps_model_data"))
 		}
 		return strings.Join(parts, " ")
-	case "polystrata_model":
-		parts := []string{l10n.TRf("models.delete.confirm.polystrata_model", "name", p.name, "sizeClause", sizeClause)}
+	case "polystrata_model", "polystrata_model_config_only":
+		extKey := "models.delete.note.preserved_external_managed"
+		if p.scope == "polystrata_model_config_only" {
+			extKey = "models.delete.note.preserved_external"
+		}
+		parts := []string{l10n.TRf("models.delete.confirm."+p.scope, "name", p.name, "sizeClause", sizeClause)}
 		if p.preservedShared {
 			parts = append(parts, l10n.TR("models.delete.note.preserved_shared"))
 		}
 		if p.preservedExternal {
-			parts = append(parts, l10n.TR("models.delete.note.preserved_external_managed"))
-		}
-		return strings.Join(parts, " ")
-	case "polystrata_model_config_only":
-		parts := []string{l10n.TRf("models.delete.confirm.polystrata_model_config_only", "name", p.name, "sizeClause", sizeClause)}
-		if p.preservedShared {
-			parts = append(parts, l10n.TR("models.delete.note.preserved_shared"))
-		}
-		if p.preservedExternal {
-			parts = append(parts, l10n.TR("models.delete.note.preserved_external"))
+			parts = append(parts, l10n.TR(extKey))
 		}
 		return strings.Join(parts, " ")
 	default:
@@ -262,13 +246,7 @@ func assetDeleteConfirmMessage(p pendingAssetDelete) string {
 func (s *viewState) assetDeleteDialog(c *ui.Context, pending *pendingAssetDelete) {
 	c.Key("asset-delete-dialog")
 	title := tr(c, "models.delete.dialog_title")
-	result := studioDestructiveAlertDialog(c, &pending.open, components.AlertDialogOptions{
-		DialogOptions: components.DialogOptions{Label: title},
-		Title:         title,
-		Message:       assetDeleteConfirmMessage(*pending),
-		ConfirmLabel:  tr(c, "models.delete.confirm_button"),
-		CancelLabel:   tr(c, "common.cancel"),
-	})
+	result := confirmAlertDialog(c, &pending.open, title, title, assetDeleteConfirmMessage(*pending), tr(c, "models.delete.confirm_button"), "", true)
 	switch result {
 	case components.DialogConfirmed:
 		nodeID, kind, name, seq := pending.nodeID, pending.kind, pending.name, pending.seq

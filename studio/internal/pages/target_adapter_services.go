@@ -129,18 +129,8 @@ func (s *viewState) removeActiveRecentPresetsLocal(keys []core.ServicePresetKey)
 	return s.removeRecentPresetsForNodeLocal(s.activeNodeID(), keys)
 }
 
-func (s *viewState) upsertActiveRecentServiceLocal(preset core.ServicePreset) {
-	if !s.remoteView() {
-		s.upsertRecentServiceLocal(preset)
-		return
-	}
-	nodeID := s.activeNodeID()
-	preset.NodeID = nodeID
+func upsertServicePresetSlice(existing []core.ServicePreset, preset core.ServicePreset) []core.ServicePreset {
 	preset.PresetName = strings.TrimSpace(preset.PresetName)
-	if s.nodes.recentServices == nil {
-		s.nodes.recentServices = map[string][]core.ServicePreset{}
-	}
-	existing := s.nodes.recentServices[nodeID]
 	out := make([]core.ServicePreset, 0, len(existing)+1)
 	out = append(out, preset)
 	for _, item := range existing {
@@ -149,7 +139,20 @@ func (s *viewState) upsertActiveRecentServiceLocal(preset core.ServicePreset) {
 		}
 		out = append(out, item)
 	}
-	s.nodes.recentServices[nodeID] = out
+	return out
+}
+
+func (s *viewState) upsertActiveRecentServiceLocal(preset core.ServicePreset) {
+	if !s.remoteView() {
+		s.upsertRecentServiceLocal(preset)
+		return
+	}
+	nodeID := s.activeNodeID()
+	preset.NodeID = nodeID
+	if s.nodes.recentServices == nil {
+		s.nodes.recentServices = map[string][]core.ServicePreset{}
+	}
+	s.nodes.recentServices[nodeID] = upsertServicePresetSlice(s.nodes.recentServices[nodeID], preset)
 }
 
 func (s *viewState) openServiceParamsDrawerForModel(model core.ModelAsset) {
@@ -221,7 +224,7 @@ func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID strin
 		s.standalone.setPreparing(req.Model, false)
 		if apiErr != nil {
 			s.standalone.setLastError(req.Model, apiErr)
-			s.finishWorkOnPage(originPage, "", apiErr)
+			s.finishWorkOnTarget(originPage, "", "", apiErr)
 			return
 		}
 		s.upsertActiveRecentServiceLocal(core.ServicePreset{
@@ -237,7 +240,7 @@ func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID strin
 			ExtraArgs:   append([]string(nil), req.ExtraArgs...),
 		})
 		s.markServiceExpanded(serviceKey(state))
-		s.finishWorkOnPage(originPage, l10n.TR("models.serve.toast.started"), nil)
+		s.finishWorkOnTarget(originPage, "", l10n.TR("models.serve.toast.started"), nil)
 		return
 	}
 	go func() {
@@ -294,7 +297,7 @@ func (s *viewState) stopRemoteServiceOnPageThen(originPage, nodeID, serviceID st
 		_, apiErr := stopFn(s.nodeContext(), nodeID, serviceID)
 		if apiErr != nil {
 			s.standalone.preparing = nil
-			s.finishWorkOnPage(originPage, "", apiErr)
+			s.finishWorkOnTarget(originPage, "", "", apiErr)
 			return
 		}
 		if after != nil {
@@ -390,42 +393,31 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 			Disabled((isRemote && !node.Online) || s.probingReuse || s.busy).Clicked() {
 			s.startBenchmarkForManagedService(state)
 		}
-		webLabel := tr(c, "common.action.open_web_ui")
-		renderWeb := func() ui.Element {
+		webBtn := iconButtonWithTooltip(c, webDisabledReason, func() ui.Element {
 			return tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "common.web_ui")).
-				Label(actionAria(webLabel)).Disabled(!canOpen)
-		}
-		var webBtn ui.Element
-		if !canOpen && webDisabledReason != "" {
-			webBtn = iconButtonWithTooltip(c, webDisabledReason, renderWeb)
-		} else {
-			webBtn = renderWeb()
-		}
+				Label(actionAria(tr(c, "common.action.open_web_ui"))).Disabled(!canOpen)
+		})
 		if canOpen && webBtn.Clicked() {
 			s.openEngineWebUI(c, uiURL)
 		}
-		usageLabel := tr(c, "common.usage_examples")
-		usageShort := tr(c, "services.card.action.usage_short")
+		usageTip := ""
 		if isRemote && tunnel == nil {
-			iconButtonWithTooltip(c, tr(c, "nodes.remote.usage_requires_tunnel"), func() ui.Element {
-				return tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, usageShort).
-					Label(actionAria(usageLabel)).Disabled(true)
-			})
-		} else {
-			usageBtn := tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, usageShort).
-				Label(actionAria(usageLabel)).Disabled(!hasLocal)
-			if hasLocal && usageBtn.Clicked() {
-				apiModel := strings.TrimSpace(state.ServedModel)
-				if apiModel == "" {
-					apiModel = modelName
-				}
-				s.openServiceUsageDrawer(localURL, apiModel, engineTitle)
+			usageTip = tr(c, "nodes.remote.usage_requires_tunnel")
+		}
+		usageBtn := iconButtonWithTooltip(c, usageTip, func() ui.Element {
+			return tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "services.card.action.usage_short")).
+				Label(actionAria(tr(c, "common.usage_examples"))).Disabled(!hasLocal)
+		})
+		if hasLocal && usageBtn.Clicked() {
+			apiModel := strings.TrimSpace(state.ServedModel)
+			if apiModel == "" {
+				apiModel = modelName
 			}
+			s.openServiceUsageDrawer(localURL, apiModel, engineTitle)
 		}
 		if isRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported || s.preview != nil {
-			paramsLabel := tr(c, "services.card.action.params")
 			if tactileLabeledButton(c, labeledActionSecondary, remixicon.SlidersHorizontal, tr(c, "common.params")).
-				Label(actionAria(paramsLabel)).Disabled(isRemote && !node.Online).Clicked() {
+				Label(actionAria(tr(c, "services.card.action.params"))).Disabled(isRemote && !node.Online).Clicked() {
 				s.openServiceParamsDrawerForService(state)
 			}
 		}
@@ -442,17 +434,10 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		if stopDisabled && q.active() {
 			stopReason = tr(c, "engine.tooltip.stop_busy_run")
 		}
-		renderStop := func() ui.Element {
+		if iconButtonWithTooltip(c, stopReason, func() ui.Element {
 			return tactileLabeledButton(c, labeledActionQuietDanger, remixicon.Square, stopLabel).
 				Label(actionAria(stopLabel)).Disabled(stopDisabled)
-		}
-		var stopBtn ui.Element
-		if stopReason != "" {
-			stopBtn = iconButtonWithTooltip(c, stopReason, renderStop)
-		} else {
-			stopBtn = renderStop()
-		}
-		if stopBtn.Clicked() {
+		}).Clicked() {
 			if state.ServiceID != "" {
 				s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: state.ServiceID})
 			} else {

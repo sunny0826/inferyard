@@ -27,21 +27,10 @@ type CLIUpgradeState struct {
 	Error         *ApiError `json:"error,omitempty"`
 }
 
-func cloneApiError(e *ApiError) *ApiError {
-	if e == nil {
-		return nil
-	}
-	cp := clone(*e)
-	return &cp
-}
-
 func (s *Service) cloneCLIUpgradeLocked() CLIUpgradeState {
-	out := s.cliUpgrade
+	out := clone(s.cliUpgrade)
 	if out.State == "" {
 		out.State = CLIUpgradeIdle
-	}
-	if out.Error != nil {
-		out.Error = cloneApiError(out.Error)
 	}
 	return out
 }
@@ -64,6 +53,14 @@ func (s *Service) CLIUpgradeStatus() CLIUpgradeState {
 	return s.cloneCLIUpgradeLocked()
 }
 
+func (s *Service) setCLIUpgradeLocked(state, target, msg string, apiErr *ApiError) {
+	s.cliUpgrade.State = state
+	s.cliUpgrade.TargetVersion = target
+	s.cliUpgrade.Message = msg
+	s.cliUpgrade.Error = clone(apiErr)
+	s.publishCLIUpgradeLocked()
+}
+
 func (s *Service) clearCLIUpgradeState() {
 	if s == nil {
 		return
@@ -74,11 +71,7 @@ func (s *Service) clearCLIUpgradeState() {
 	unchanged := s.cliUpgrade.State == "" ||
 		(s.cliUpgrade.State == CLIUpgradeIdle && s.cliUpgrade.Error == nil && s.cliUpgrade.Message == "" && s.cliUpgrade.TargetVersion == "")
 	if !unchanged {
-		s.cliUpgrade.State = CLIUpgradeIdle
-		s.cliUpgrade.TargetVersion = ""
-		s.cliUpgrade.Message = ""
-		s.cliUpgrade.Error = nil
-		s.publishCLIUpgradeLocked()
+		s.setCLIUpgradeLocked(CLIUpgradeIdle, "", "", nil)
 	}
 	s.cliUpgradeMu.Unlock()
 	if cancel != nil {
@@ -168,11 +161,7 @@ func (s *Service) StartAutoCLIUpgrade() {
 	s.cliUpgradeOnce.Do(func() {
 		s.cliUpgradeMu.Lock()
 		if s.cliUpgrade.State == "" || s.cliUpgrade.State == CLIUpgradeIdle {
-			s.cliUpgrade.State = CLIUpgradeChecking
-			s.cliUpgrade.TargetVersion = targetVersion
-			s.cliUpgrade.Message = ""
-			s.cliUpgrade.Error = nil
-			s.publishCLIUpgradeLocked()
+			s.setCLIUpgradeLocked(CLIUpgradeChecking, targetVersion, "", nil)
 		}
 		s.cliUpgradeMu.Unlock()
 		go func() {
@@ -230,11 +219,7 @@ func (s *Service) upgradeCLI(ctx context.Context, onStatus func(string), retryDe
 	upgradeCtx, cancel := context.WithCancel(ctx)
 	s.cliUpgradeMu.Lock()
 	s.cliUpgradeCancel = cancel
-	s.cliUpgrade.State = CLIUpgradeUpgrading
-	s.cliUpgrade.TargetVersion = targetVersion
-	s.cliUpgrade.Message = ""
-	s.cliUpgrade.Error = nil
-	s.publishCLIUpgradeLocked()
+	s.setCLIUpgradeLocked(CLIUpgradeUpgrading, targetVersion, "", nil)
 	s.cliUpgradeMu.Unlock()
 	defer func() {
 		s.cliUpgradeMu.Lock()
@@ -272,24 +257,13 @@ func (s *Service) upgradeCLI(ctx context.Context, onStatus func(string), retryDe
 		}
 		if attempt >= len(retryDelays) || !isRetryableCLIUpgradeError(apiErr) {
 			s.cliUpgradeMu.Lock()
-			s.cliUpgrade.State = CLIUpgradeFailed
-			s.cliUpgrade.TargetVersion = targetVersion
-			s.cliUpgrade.Message = ""
-			s.cliUpgrade.Error = cloneApiError(apiErr)
-			s.publishCLIUpgradeLocked()
+			s.setCLIUpgradeLocked(CLIUpgradeFailed, targetVersion, "", apiErr)
 			s.cliUpgradeMu.Unlock()
 			return "", apiErr
 		}
-		delay := retryDelays[attempt]
-		if delay > 0 {
-			timer := time.NewTimer(delay)
-			select {
-			case <-upgradeCtx.Done():
-				timer.Stop()
-				s.clearCLIUpgradeState()
-				return "", apiErr
-			case <-timer.C:
-			}
+		if !sleepContext(upgradeCtx, retryDelays[attempt]) {
+			s.clearCLIUpgradeState()
+			return "", apiErr
 		}
 		if cur := s.userSettings(); s.probe(cur).Status == "ok" {
 			s.recoverAfterCLICompatible(cur)
@@ -297,8 +271,6 @@ func (s *Service) upgradeCLI(ctx context.Context, onStatus func(string), retryDe
 		}
 	}
 
-	s.evictProgressCache()
-	s.warmCompatibleCLI(upgradeCtx)
-	s.publishCLIUpgradedAndClear()
+	s.finishDirectCLIInstall(upgradeCtx)
 	return path, nil
 }

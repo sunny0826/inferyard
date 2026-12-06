@@ -38,8 +38,7 @@ func validLoopbackURL(raw string) (string, bool) {
 	return raw, true
 }
 
-func engineWebUIInfo(state core.EngineState) (url string, canOpen bool, disabledReason string) {
-	u, ok := validLoopbackURL(state.Endpoint)
+func webUIInfoForURL(state core.EngineState, u string, ok bool) (url string, canOpen bool, disabledReason string) {
 	if !ok {
 		return "", false, ""
 	}
@@ -55,29 +54,29 @@ func engineWebUIInfo(state core.EngineState) (url string, canOpen bool, disabled
 	return u, true, ""
 }
 
+func engineWebUIInfo(state core.EngineState) (string, bool, string) {
+	u, ok := validLoopbackURL(state.Endpoint)
+	return webUIInfoForURL(state, u, ok)
+}
+
+var engineFamilyTitles = map[string]string{
+	"llama-cpp":  "llama.cpp",
+	"polystrata": "PolyStrata",
+	"strata":     "Strata",
+	"mlx-lm":     "mlx-lm",
+	"vllm":       "vLLM",
+	"ninfer":     "NInfer",
+	"lmstudio":   "LM Studio",
+}
+
 func engineFamilyTitle(family, adapter string) string {
-	switch family {
-	case "llama-cpp":
-		return "llama.cpp"
-	case "polystrata":
-		return "PolyStrata"
-	case "strata":
-		return "Strata"
-	case "mlx-lm":
-		return "mlx-lm"
-	case "vllm":
-		return "vLLM"
-	case "ninfer":
-		return "NInfer"
-	case "lmstudio":
-		return "LM Studio"
+	if title, ok := engineFamilyTitles[family]; ok {
+		return title
 	}
-	switch adapter {
-	case "prism_llama_server_v1", "llama_cpp_b11146_v1":
+	if adapter == "prism_llama_server_v1" || adapter == "llama_cpp_b11146_v1" {
 		return "llama.cpp"
-	default:
-		return adapter
 	}
+	return adapter
 }
 
 func formatContextTokens(n int64) string {
@@ -91,10 +90,8 @@ func formatContextTokens(n int64) string {
 }
 
 func (s *viewState) selectedEngineFamily() string {
-	for _, e := range s.registry.Engines {
-		if e.Name == s.engine {
-			return e.Family
-		}
+	if e := s.selectedEngineAsset(); e != nil {
+		return e.Family
 	}
 	return ""
 }
@@ -184,9 +181,14 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 	kind := engineStateKind(label)
 	rows := s.engineCardSummary()
 
-	headerOpts := engineHeaderOptions{
-		statusText: stateLabel(label),
-		kind:       kind,
+	statusText := stateLabel(label)
+	headerOpts := engineHeaderOptions{statusText: statusText, kind: kind}
+	setAction := func(actionLabel, action string, busy, disabled bool, tooltip string, onClick func()) {
+		headerOpts.action = &engineHeaderActionOptions{
+			statusText: statusText, actionLabel: actionLabel, kind: kind,
+			action: action, busy: busy, disabled: disabled, tooltip: tooltip,
+		}
+		headerOpts.onClick = onClick
 	}
 	switch state.State {
 	case "starting", "running", "stopping":
@@ -199,19 +201,10 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 				stopTip = tr(c, "engine.tooltip.stopping")
 			}
 		}
-		headerOpts.action = &engineHeaderActionOptions{
-			statusText:  stateLabel(label),
-			actionLabel: tr(c, "shell.header.stop_engine.label"),
-			kind:        kind,
-			action:      "stop",
-			busy:        state.State == "stopping",
-			disabled:    stopDisabled,
-			tooltip:     stopTip,
-		}
-		headerOpts.onClick = func() {
+		setAction(tr(c, "shell.header.stop_engine.label"), "stop", state.State == "stopping", stopDisabled, stopTip, func() {
 			s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
 			close()
-		}
+		})
 	case "orphaned":
 	default:
 		if state.Origin == core.EngineOriginStandalone {
@@ -224,24 +217,15 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 			if target, ok := s.headerStandaloneModel(); ok {
 				headerPreparing = s.standalone.isPreparing(target.Name)
 			}
-			disabled := s.standaloneStartBlockReason() != "" || s.serveProbing || s.busy || headerPreparing
-			tip := s.standaloneStartBlockReason()
+			blockReason := s.standaloneStartBlockReason()
+			tip := blockReason
 			if tip == "" {
 				tip = tr(c, "engine.tooltip.click_start")
 			}
-			headerOpts.action = &engineHeaderActionOptions{
-				statusText:  stateLabel(label),
-				actionLabel: actionLabel,
-				kind:        kind,
-				action:      "start",
-				busy:        headerPreparing,
-				disabled:    disabled,
-				tooltip:     tip,
-			}
-			headerOpts.onClick = func() {
+			setAction(actionLabel, "start", headerPreparing, blockReason != "" || s.serveProbing || s.busy || headerPreparing, tip, func() {
 				s.openStandaloneFromHeader(isRetry)
 				close()
-			}
+			})
 		} else {
 			startDisabled := !s.canStartManagedEngine()
 			startTip := tr(c, "engine.tooltip.click_start")
@@ -250,16 +234,7 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 			} else if startDisabled {
 				startTip = tr(c, "engine.tooltip.cannot_start")
 			}
-			headerOpts.action = &engineHeaderActionOptions{
-				statusText:  stateLabel(label),
-				actionLabel: tr(c, "engine.action.start"),
-				kind:        kind,
-				action:      "start",
-				busy:        s.actionBusy("start-engine"),
-				disabled:    startDisabled,
-				tooltip:     startTip,
-			}
-			headerOpts.onClick = s.startManagedEngine
+			setAction(tr(c, "engine.action.start"), "start", s.actionBusy("start-engine"), startDisabled, startTip, s.startManagedEngine)
 		}
 	}
 
@@ -291,11 +266,7 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 			ui.Text(c, tr(c, "engine.notice.stop_after_run")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
 		})
 		collapseReveal(c, "engine-status-orphaned", state.State == "orphaned", t.Density.Stack, func() {
-			noticeBanner(c, noticeBannerOptions{
-				Kind:    stateWarning,
-				Size:    bannerCompact,
-				Message: tr(c, "engine.notice.orphan_unconfirmed"),
-			})
+			compactNotice(c, stateWarning, tr(c, "engine.notice.orphan_unconfirmed"))
 			button(c, tr(c, "notif.action.resolve")).FillWidth().OnClick(func() {
 				s.navigateTo("services", "")
 				close()
@@ -398,16 +369,7 @@ func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
 				Padding(theme.Space(1.25), theme.Space(1.5)).
 				Radius(concentricRadius(t.Radius.Inset, theme.Space(1))).Cursor(ui.CursorPointer).
 				Label(tr(c, "common.action.open_web_ui"))
-			var bg ui.Color
-			switch {
-			case linkBtn.Pressed():
-				bg = t.Color.SurfacePressed
-			case linkBtn.Hovered():
-				bg = t.Color.Info.SubtleBg
-			}
-			if bg.A > 0 {
-				linkBtn.Background(bg)
-			}
+			applyHoverPressBg(linkBtn, ui.Color{}, t.Color.Info.SubtleBg, t.Color.SurfacePressed, false)
 			linkBtn.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
 					components.Icon(c, remixicon.Globe).Size(14, 14).TextColor(t.Color.Info.Fg)

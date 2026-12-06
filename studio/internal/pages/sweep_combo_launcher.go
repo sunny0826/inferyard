@@ -220,6 +220,57 @@ func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
 	return l.mode == sweepModeCombo
 }
 
+func renderSweepComboPickerCard[T any](
+	c *ui.Context,
+	cardKey, searchKey, barKey, title string,
+	icon func() *ui.SVG,
+	items []T,
+	picked int,
+	sel map[string]bool,
+	nameFn func(T) string,
+	matchFn func(T, string) bool,
+	renderRow func(T, *bool),
+) {
+	t := tokens(c)
+	card := sweepSectionFrame(c, cardKey).Role(ui.RoleGroup).Label(title)
+	search := ui.Local(card, searchKey, func() selectSearchState { return selectSearchState{} })
+	card.Children(func() {
+		sweepSectionHeader(c, title,
+			func() { components.Icon(c, icon).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
+			func() { inlineBadge(c, fmt.Sprintf("%d / %d", picked, len(items)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft}) },
+		)
+		cardDivider(c)
+		multiSelectFilterToolbar(c, barKey, title, &search.query, len(items), picked == len(items), picked == 0,
+			func() {
+				for _, item := range items {
+					if matchFn(item, search.query) {
+						sel[nameFn(item)] = true
+					}
+				}
+			},
+			func() { clear(sel) },
+		)
+		matched := 0
+		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(196).Children(func() {
+			ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row).Children(func() {
+				for _, item := range items {
+					if !matchFn(item, search.query) {
+						continue
+					}
+					matched++
+					name := nameFn(item)
+					checked := sel[name]
+					renderRow(item, &checked)
+					sel[name] = checked
+				}
+				if matched == 0 {
+					studioSelectNoMatch(c, search.query, len(items))
+				}
+			})
+		})
+	})
+}
+
 func (s *viewState) sweepComboSelection(c *ui.Context) {
 	l := s.sweepState()
 	cl := &l.combo
@@ -228,13 +279,12 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 	engines := s.sweepComboEngineAssets()
 	models := s.sweepComboModelAssets()
 
-	pickedEngines := 0
+	pickedEngines, pickedModels := 0, 0
 	for _, eng := range engines {
 		if cl.engines[eng.Name] {
 			pickedEngines++
 		}
 	}
-	pickedModels := 0
 	for _, m := range models {
 		if cl.models[m.Name] {
 			pickedModels++
@@ -246,111 +296,40 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 		pickCols = 1
 	}
 	ui.Grid(c.Key("sweep-combo-pick-grid")).FillWidth().Columns(pickCols).Gap(t.Density.Stack).Children(func() {
-		engCard := ui.Column(c.Key("sweep-combo-engines")).FillWidth().MinWidth(0).
-			Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip().
-			Role(ui.RoleGroup).Label(tr(c, "sweep.combo.engines"))
-		engSearch := ui.Local(engCard, "combo-eng-search", func() selectSearchState { return selectSearchState{} })
-		engCard.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65)).Children(func() {
-				components.Icon(c, remixicon.Server).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
-				ui.Text(c, tr(c, "sweep.combo.engines")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-				inlineBadge(c, fmt.Sprintf("%d / %d", pickedEngines, len(engines)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+		renderSweepComboPickerCard(c, "sweep-combo-engines", "combo-eng-search", "combo-eng-bar", tr(c, "sweep.combo.engines"), remixicon.Server,
+			engines, pickedEngines, cl.engines,
+			func(e core.EngineAsset) string { return e.Name },
+			func(e core.EngineAsset, q string) bool {
+				return selectQueryMatches(q, e.Name, computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
+			},
+			func(e core.EngineAsset, checked *bool) {
+				backend := s.engineComputeBackend(e)
+				sweepAssetCheckRow(c, "combo-eng-"+e.Name, computeBackendChoiceLabel(e.Name, backend), e.Name, checked,
+					func() { engineIconBox(c, s.engineIconHint(e.Name), 22, t.Radius.SM) },
+					func() { computeBackendBadge(c, backend) },
+				)
 			})
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			multiSelectFilterToolbar(c, "combo-eng-bar", tr(c, "sweep.combo.engines"), &engSearch.query, len(engines), pickedEngines == len(engines), pickedEngines == 0,
-				func() {
-					for _, e := range engines {
-						if selectQueryMatches(engSearch.query, e.Name) {
-							cl.engines[e.Name] = true
+		renderSweepComboPickerCard(c, "sweep-combo-models", "combo-mdl-search", "combo-mdl-bar", tr(c, "sweep.combo.models"), remixicon.Box,
+			models, pickedModels, cl.models,
+			func(m core.ModelAsset) string { return m.Name },
+			func(m core.ModelAsset, q string) bool { return selectQueryMatches(q, m.Name, modelLabel(m)) },
+			func(m core.ModelAsset, checked *bool) {
+				fmtTag := core.ModelFormatLabel(m.Format)
+				sweepAssetCheckRow(c, "combo-mdl-"+m.Name, modelLabel(m), m.Name, checked,
+					func() { modelIconBox(c, s.modelIconHint(m.Name), 22, t.Radius.SM) },
+					func() {
+						if fmtTag != "" {
+							inlineBadge(c, fmtTag, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 						}
-					}
-				},
-				func() { clear(cl.engines) },
-			)
-			matchedEng := 0
-			components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(196).Children(func() {
-				ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row).Children(func() {
-					for _, eng := range engines {
-						backend := s.engineComputeBackend(eng)
-						a11y := computeBackendChoiceLabel(eng.Name, backend)
-						if !selectQueryMatches(engSearch.query, eng.Name, a11y) {
-							continue
-						}
-						matchedEng++
-						checked := cl.engines[eng.Name]
-						engCopy := eng
-						sweepAssetCheckRow(c, "combo-eng-"+engCopy.Name, a11y, engCopy.Name, &checked,
-							func() { engineIconBox(c, s.engineIconHint(engCopy.Name), 22, t.Radius.SM) },
-							func() { computeBackendBadge(c, backend) },
-						)
-						cl.engines[eng.Name] = checked
-					}
-					if matchedEng == 0 {
-						studioSelectNoMatch(c, engSearch.query, len(engines))
-					}
-				})
+					})
 			})
-		})
-
-		mdlCard := ui.Column(c.Key("sweep-combo-models")).FillWidth().MinWidth(0).
-			Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip().
-			Role(ui.RoleGroup).Label(tr(c, "sweep.combo.models"))
-		mdlSearch := ui.Local(mdlCard, "combo-mdl-search", func() selectSearchState { return selectSearchState{} })
-		mdlCard.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65)).Children(func() {
-				components.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
-				ui.Text(c, tr(c, "sweep.combo.models")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-				inlineBadge(c, fmt.Sprintf("%d / %d", pickedModels, len(models)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
-			})
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			multiSelectFilterToolbar(c, "combo-mdl-bar", tr(c, "sweep.combo.models"), &mdlSearch.query, len(models), pickedModels == len(models), pickedModels == 0,
-				func() {
-					for _, m := range models {
-						if selectQueryMatches(mdlSearch.query, m.Name, modelLabel(m)) {
-							cl.models[m.Name] = true
-						}
-					}
-				},
-				func() { clear(cl.models) },
-			)
-			matchedMdl := 0
-			components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(196).Children(func() {
-				ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row).Children(func() {
-					for _, m := range models {
-						if !selectQueryMatches(mdlSearch.query, m.Name, modelLabel(m)) {
-							continue
-						}
-						matchedMdl++
-						checked := cl.models[m.Name]
-						mCopy := m
-						fmtTag := core.ModelFormatLabel(mCopy.Format)
-						sweepAssetCheckRow(c, "combo-mdl-"+mCopy.Name, modelLabel(mCopy), mCopy.Name, &checked,
-							func() { modelIconBox(c, s.modelIconHint(mCopy.Name), 22, t.Radius.SM) },
-							func() {
-								if fmtTag != "" {
-									inlineBadge(c, fmtTag, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-								}
-							},
-						)
-						cl.models[m.Name] = checked
-					}
-					if matchedMdl == 0 {
-						studioSelectNoMatch(c, mdlSearch.query, len(models))
-					}
-				})
-			})
-		})
 	})
 
 	cols := 3
 	if compactLayout(c) {
 		cols = 1
 	}
-	round1Box := ui.Column(c.Key("sweep-combo-round1-settings")).FillWidth().
-		Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).
-		Padding(t.Density.Stack).Gap(t.Density.Stack)
+	round1Box := sweepSectionFrame(c, "sweep-combo-round1-settings").Padding(t.Density.Stack).Gap(t.Density.Stack)
 	previewCache := ui.Local(round1Box, "sweep-combo-preview-cache", func() sweepComboPreviewCache {
 		return sweepComboPreviewCache{}
 	})
@@ -360,7 +339,7 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 			monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
 			monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
 		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		cardDivider(c)
 		s.reasoningModeView(c)
 	})
 
@@ -380,17 +359,8 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 		fam := family
 		collapseReveal(c, "sweep-combo-r2-"+fam, slices.Contains(activeFamilies, fam), 0, func() {
 			values, custom := cl.familyState(fam)
-			renderSweepAxisSection(
-				c,
-				"combo-"+fam+"-",
-				trf(c, "sweep.combo.round2_family", "family", sweepFamilyLabel(fam)),
-				func() { engineIconBox(c, fam, 20, t.Radius.SM) },
-				fam,
-				values,
-				custom,
-				core.ModelAsset{},
-				false,
-			)
+			renderSweepAxisSection(c, "combo-"+fam+"-", trf(c, "sweep.combo.round2_family", "family", sweepFamilyLabel(fam)),
+				func() { engineIconBox(c, fam, 20, t.Radius.SM) }, fam, values, custom, core.ModelAsset{}, false)
 		})
 	}
 	s.refreshSweepComboPlan()
@@ -409,56 +379,25 @@ func (s *viewState) sweepComboPreview(c *ui.Context, cache *sweepComboPreviewCac
 			cache.plan = plan
 		}
 	} else if cl.planErr == nil && hasPicks && cache != nil && cache.plan != nil && len(cache.plan.Items) > 0 {
-		plan = cache.plan
-		stale = true
+		plan, stale = cache.plan, true
 	} else if cache != nil && !hasPicks {
 		cache.plan = nil
 	}
-	collapseReveal(c, "sweep-combo-preview-reveal", plan != nil && len(plan.Items) > 0, 0, func() {
+	var items []core.SweepPlanItem
+	summary := ""
+	if plan != nil && len(plan.Items) > 0 {
+		items = plan.Items
 		pending := 0
-		for _, it := range plan.Items {
+		for _, it := range items {
 			if it.Status == core.SweepItemPending {
 				pending++
 			}
 		}
-		summary := trf(c, "sweep.combo.preview.summary", "total", len(plan.Items), "pending", pending,
-			"excluded", len(plan.Items)-pending, "round2", plan.Round2Max)
-		render := func() {
-			renderSweepPlanPreview(c, "sweep-combo-preview", summary, len(plan.Items), func(i int) {
-				it := plan.Items[i]
-				excluded := it.Status == core.SweepItemExcluded
-				detail := ""
-				if excluded {
-					detail = sweepExcludeLabelFor(c, it.Reason)
-					if it.EstimatedGB != nil && it.AvailableGB != nil {
-						est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
-						detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
-					}
-				}
-				textColor := t.Color.FgPrimary
-				if excluded {
-					textColor = t.Color.FgTertiary
-				}
-				ui.Row(c.Key(fmt.Sprintf("sweep-combo-row-%d", it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-					Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.SM).Children(func() {
-					ui.Box(c).Width(28).Shrink(0).Children(func() {
-						ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
-					})
-					engineIconBox(c, s.engineIconHint(it.Request.Engine), 18, t.Radius.SM)
-					ui.Text(c, it.Request.Engine+" · "+it.Request.Model).FontSize(t.Type.Caption).TextColor(textColor).Grow(1).MinWidth(0)
-					if excluded {
-						inlineBadge(c, detail, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-					} else {
-						inlineBadge(c, tr(c, "sweep.item.status.pending"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
-					}
-				})
-			})
-		}
-		if stale {
-			ui.Box(c).FillWidth().Opacity(0.55).Children(render)
-			return
-		}
-		render()
+		summary = trf(c, "sweep.combo.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending, "round2", plan.Round2Max)
+	}
+	renderSweepPreviewBlock(c, "sweep-combo-preview-reveal", "sweep-combo-preview", "sweep-combo-row-", summary, stale, items, func(it core.SweepPlanItem, textColor ui.Color) {
+		engineIconBox(c, s.engineIconHint(it.Request.Engine), 18, t.Radius.SM)
+		ui.Text(c, it.Request.Engine+" · "+it.Request.Model).FontSize(t.Type.Caption).TextColor(textColor).Grow(1).MinWidth(0)
 	})
 }
 
@@ -470,15 +409,8 @@ func (s *viewState) startSweepCombo(floor float64, confirmed []string, stopRunni
 	}
 	if s.preview != nil {
 		norm, _ := core.NormalizeSweepComboRequest(req)
-		items := make([]core.SweepItem, len(cl.plan.Items))
-		running := false
-		for i, pi := range cl.plan.Items {
-			items[i] = core.SweepItem{SweepPlanItem: pi, Round: 1}
-			if !running && pi.Status == core.SweepItemPending {
-				items[i].Status, running = core.SweepItemRunning, true
-			}
-		}
-		if !running {
+		items, ok := buildPreviewSweepItems(cl.plan.Items, 1)
+		if !ok {
 			return
 		}
 		s.openPreviewSweep(core.SweepRecord{SchemaVersion: 1, ID: "previewcombo0001", NodeID: core.LocalNodeID, State: core.SweepStateRunning,

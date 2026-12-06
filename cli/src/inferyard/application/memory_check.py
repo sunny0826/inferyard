@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 
 from inferyard.application.types import CommandResult
 from inferyard.contracts.memory_check import validate_memory_check
-from inferyard.errors import ContractError
 from inferyard.contracts.validation import json_bytes
+from inferyard.errors import ContractError
 from inferyard.evidence.storage import atomic_bytes
 
 DEADLINE_SECONDS = 5
@@ -19,6 +19,11 @@ LIMITATIONS = (
     "review_requires_user_check_of_work_tasks_and_connections",
     "snapshot_is_not_atomic_or_authorization_to_close",
 )
+_WINDOWS_LIMITATIONS = (
+    "private_commit_is_not_resident_or_reclaimable_memory",
+    "executable_groups_do_not_prove_application_ownership",
+    "windows_unknown_groups_never_recommend_termination",
+)
 
 
 def inspect_memory(protect_pids=(), *, collector=None, uid=None):
@@ -26,26 +31,20 @@ def inspect_memory(protect_pids=(), *, collector=None, uid=None):
         raise ContractError("protect_pids", "PID must be a positive integer")
     windows = platform.system() == "Windows" and uid is None
     if windows:
-        from inferyard.application.memory_windows_decisions import missing as is_missing
-        from inferyard.application.memory_windows_decisions import project
+        from inferyard.application.memory_decisions import project_windows, windows_missing
         from inferyard.platforms.memory_windows import collect
     else:
         from inferyard.application.memory_decisions import project
         from inferyard.platforms.memory_macos import collect
 
-    snapshot = (collector or collect)(
-        deadline_seconds=DEADLINE_SECONDS, max_processes=MAX_PROCESSES
-    )
+    snapshot = (collector or collect)(deadline_seconds=DEADLINE_SECONDS, max_processes=MAX_PROCESSES)
     if windows:
-        processes, groups, requests = project(snapshot, protect_pids)
-        missing = sum(is_missing(row) for row in processes)
+        processes, groups, requests = project_windows(snapshot, protect_pids)
+        missing = sum(windows_missing(row) for row in processes)
     else:
-        processes, groups, requests = project(
-            snapshot, protect_pids, os.getuid() if uid is None else uid
-        )
+        processes, groups, requests = project(snapshot, protect_pids, os.getuid() if uid is None else uid)
         missing = sum(
-            row["missing_reason"] is not None
-            or row.get("parent_identity_missing_reason") is not None
+            row["missing_reason"] is not None or row.get("parent_identity_missing_reason") is not None
             for row in processes
         )
     unobserved = snapshot["total_pids"] - len(processes)
@@ -77,16 +76,7 @@ def inspect_memory(protect_pids=(), *, collector=None, uid=None):
         "protected_requests": requests,
         "processes": processes,
         "groups": groups,
-        "limitations": list(LIMITATIONS)
-        + (
-            [
-                "private_commit_is_not_resident_or_reclaimable_memory",
-                "executable_groups_do_not_prove_application_ownership",
-                "windows_unknown_groups_never_recommend_termination",
-            ]
-            if windows
-            else []
-        ),
+        "limitations": list(LIMITATIONS) + (list(_WINDOWS_LIMITATIONS) if windows else []),
     }
     validate_memory_check(report)
     return report

@@ -20,9 +20,7 @@ def boundary_contract(*, collector="linux-resource.v2"):
         raise ValueError("unknown resource collector")
     macos = collector == "macos-resource.v1"
     return {
-        "kind": "outside-request-environment.macos.v1"
-        if macos
-        else "outside-request-environment.v1",
+        "kind": "outside-request-environment.macos.v1" if macos else "outside-request-environment.v1",
         **({"collector": collector} if macos else {}),
         "boundaries": ["before_send", "after_terminal"],
         "sources": ["environment_snapshot", "host_minus_bound_pid_cpu"],
@@ -32,8 +30,7 @@ def boundary_contract(*, collector="linux-resource.v2"):
 
 class BoundaryGuard:
     def __init__(self, store, config, *, proc_root=Path("/proc")):
-        self.store, self.config = store, config
-        self.proc_root = proc_root
+        self.store, self.config, self.proc_root = store, config, proc_root
         self.hz = clock_ticks_per_second(proc_root)
         try:
             self.boot = read_boot_id(proc_root)
@@ -46,18 +43,10 @@ class BoundaryGuard:
         )
 
     def observe(self, phase, request_id, boundary):
-        started = time.monotonic_ns()
-        environment = environment_snapshot()
-        endpoint = self.config["endpoint"]
+        started, environment, endpoint = time.monotonic_ns(), environment_snapshot(), self.config["endpoint"]
         cpu = capture(
-            endpoint["server_pid"],
-            endpoint["process_start_ticks"],
-            self.boot,
-            self.hz,
-            phase,
-            request_id,
-            time.monotonic_ns,
-            self.proc_root,
+            endpoint["server_pid"], endpoint["process_start_ticks"], self.boot, self.hz,
+            phase, request_id, time.monotonic_ns, self.proc_root,
         )
         self.store.observation(
             "request-environment.jsonl",

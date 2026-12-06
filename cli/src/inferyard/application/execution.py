@@ -3,19 +3,11 @@
 import asyncio
 
 _RUN_STATUS = {0: "finished", 130: "interrupted", 2: "blocked"}
-_BATCH_STATUS = {
-    "finished": "finished",
-    "resumed_subset": "resumed_subset",
-    "awaiting_handoff": "awaiting_handoff",
-    "resume_required": "resume_required",
-    "duration_requires_new_window": "duration_requires_new_window",
-    "budget_exhausted": "budget_exhausted",
-    "capacity_scan_stopped": "capacity_scan_stopped",
-    "comparison_history_stopped": "comparison_history_stopped",
-    "interrupted": "interrupted",
-    "blocked": "blocked",
-    "error": "error",
-}
+_BATCH_STATUS = frozenset({
+    "finished", "resumed_subset", "awaiting_handoff", "resume_required",
+    "duration_requires_new_window", "budget_exhausted", "capacity_scan_stopped",
+    "comparison_history_stopped", "interrupted", "blocked", "error",
+})
 
 
 def _backend_details_from_inputs(inputs: dict | None) -> dict:
@@ -33,10 +25,7 @@ def _backend_details_from_inputs(inputs: dict | None) -> dict:
     from inferyard.contracts.compute_backend import compute_backend_label
 
     backend = raw.strip().lower()
-    return {
-        "compute_backend": backend,
-        "compute_backend_label": compute_backend_label(backend),
-    }
+    return {"compute_backend": backend, "compute_backend_label": compute_backend_label(backend)}
 
 
 def _backend_details_from_run_dir(run_path) -> dict:
@@ -59,42 +48,33 @@ def _run_result(request, outcome):
         summary["completeness"] if summary else "incomplete",
         outcome.run_id,
         str(outcome.path),
-        tuple(
-            ([outcome.reason] if outcome.reason != "plan_finished" else [])
-            + (summary["limitations"] if summary else [])
-        ),
+        tuple(([outcome.reason] if outcome.reason != "plan_finished" else []) + (summary["limitations"] if summary else [])),
         details={
             **outcome.observation,
             **_backend_details_from_run_dir(outcome.path),
             "evidence_only": True,
             "next_report_command": [
-                "inferyard",
-                "report",
-                "--runs",
-                str(outcome.path),
-                "--out",
-                str(outcome.path.parent / (outcome.run_id + "-report")),
+                "inferyard", "report", "--runs", str(outcome.path),
+                "--out", str(outcome.path.parent / (outcome.run_id + "-report")),
             ],
         },
     )
 
 
 def _batch_result(request, outcome):
+    from inferyard.analysis.ledger import plan_progress
     from inferyard.analysis.repetition_metrics import repetition_metrics
     from inferyard.application.types import CommandResult
-    from inferyard.analysis.ledger import plan_progress
     from inferyard.runtime.batch_state import remaining_budget
 
+    if outcome.state not in _BATCH_STATUS:
+        raise KeyError(outcome.state)
     plan, runs = outcome.plan, outcome.runs
     code = outcome.code
     progress = plan_progress(plan, runs)
     complete = all(t["status"] == "complete" for t in progress)
     latest = runs[-1] if runs else None
-    if code == 0 and any(
-        (r.get("score") or {}).get("quality_state") == "unscorable"
-        for d in runs
-        for r in d["requests"]
-    ):
+    if code == 0 and any((r.get("score") or {}).get("quality_state") == "unscorable" for d in runs for r in d["requests"]):
         code = 3
     details = {
         "plan_sha256": plan["plan_sha256"],
@@ -114,7 +94,7 @@ def _batch_result(request, outcome):
         details["comparison_stop"] = outcome.comparison_stop
     return code, CommandResult(
         request.command,
-        _BATCH_STATUS[outcome.state],
+        outcome.state,
         "complete" if complete else "incomplete",
         latest["run"]["run_id"] if latest else None,
         str(outcome.root),
@@ -124,9 +104,7 @@ def _batch_result(request, outcome):
 
 
 def _is_batch(request):
-    return request.command == "resume" or (
-        request.command == "run" and request.frozen_plan is not None
-    )
+    return request.command == "resume" or (request.command == "run" and request.frozen_plan is not None)
 
 
 async def execute_async(request, dependencies=None):
@@ -143,29 +121,20 @@ async def execute_async(request, dependencies=None):
         return code, _run_result(request, outcome)
 
 
-def _prepare_length(request):
-    from inferyard.application.types import CommandResult
-    from inferyard.runtime import length_prepare
-
-    result, prompt_present = asyncio.run(length_prepare.prepare(request))
-    return (
-        0 if result["status"] == "matched" else 3,
-        CommandResult(
-            request.command,
-            result["status"],
-            "complete" if prompt_present else "incomplete",
-            evidence_dir=str(request.out),
-            limitations=tuple(result["limitations"]),
-            details=result,
-        ),
-    )
-
-
 def execute(request):
     if request.command == "prepare-length":
-        return _prepare_length(request)
-    if _is_batch(request):
+        from inferyard.application.types import CommandResult
+        from inferyard.runtime import length_prepare
 
+        result, prompt_present = asyncio.run(length_prepare.prepare(request))
+        return (
+            0 if result["status"] == "matched" else 3,
+            CommandResult(
+                request.command, result["status"], "complete" if prompt_present else "incomplete",
+                evidence_dir=str(request.out), limitations=tuple(result["limitations"]), details=result,
+            ),
+        )
+    if _is_batch(request):
         async def dispatch():
             from inferyard.runtime.signals import install_termination_handler
 

@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -67,7 +66,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 		snapshot, parseErr := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 		hw := nodeHardware(snapshot)
 
-		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+		drawerScrollScaffold(c, "", func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Section).Padding(0, 2, t.Density.Row, 0).Children(func() {
 				studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)), func() {
 					ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
@@ -131,10 +130,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 
 				s.renderConnectionMetadataCard(c, node)
 			})
-		})
-
-		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Wrap().Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		}, func() {
 			if isLocal {
 				s.cleanWorkspaceArtifactsButton(c)
 			} else {
@@ -163,34 +159,12 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 }
 
 func nodeStatusBadgeMinWidth(c *ui.Context) float32 {
-	t := tokens(c)
-	fontSize := c.Theme().Rem(.86)
-	var maxW float32
-	for _, sample := range []string{
-		tr(c, "nodes.status.checking"),
-		tr(c, "nodes.remote.offline"),
-		tr(c, "nodes.remote.online"),
-		trf(c, "nodes.status.online_ms", "ms", 999),
-	} {
-		if w := tabularSampleWidth(c, sample, fontSize, 400); w > maxW {
-			maxW = w
-		}
-	}
-	return maxW + 12 + t.Density.Tight
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
+		tr(c, "nodes.status.checking"), tr(c, "nodes.remote.offline"), tr(c, "nodes.remote.online"), trf(c, "nodes.status.online_ms", "ms", 999))
 }
 
 func (s *viewState) renderOfflineReconnectNotice(c *ui.Context) {
 	t := tokens(c)
-	reconnectCmd := nodeReconnectCommand
-	remCopy := s.nodes.copiedUntil.Sub(s.currentTime())
-	copied := s.nodes.copiedCommand == reconnectCmd && remCopy > 0
-	if copied {
-		c.After(remCopy + 10*time.Millisecond)
-	}
-	copyIcon := remixicon.Copy
-	if copied {
-		copyIcon = remixicon.Check
-	}
 	scale := stateScale(c, stateWarning)
 	applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Row), scale, false).Children(func() {
 		ui.Row(c).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
@@ -199,14 +173,7 @@ func (s *viewState) renderOfflineReconnectNotice(c *ui.Context) {
 			})
 			prettyText(c, tr(c, "nodes.config.offline_banner")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		})
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
-			cmdEl := ui.Text(c, reconnectCmd).FontSize(t.Type.Body).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine().Selectable()
-			studioTooltipIfTruncated(c, cmdEl, reconnectCmd, reconnectCmd, t.Type.Body, false)
-			if outlineIconButton(c, copyIcon, tr(c, "nodes.config.reconnect_copy")).Clicked() {
-				s.copyNodeText(c, reconnectCmd)
-			}
-		})
+		s.nodeCopyCommandStrip(c, nodeReconnectCommand, "nodes.config.reconnect_copy", t.Density.Tight, false)
 	})
 }
 
@@ -271,34 +238,6 @@ func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
 		serviceMetricTileWithIcon(c, t.Radius.Inset, tr(c, "nodes.config.tile.gpu"), gpuTitle, gpuSub, true, gpuIcon)
 		serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.memory"), memTotal, memSub, true)
 		serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.disk"), diskFree, "", true)
-	})
-}
-
-func serviceMetricTileWithIcon(c *ui.Context, radius float32, label, value, sub string, tabular bool, icon func()) {
-	if icon == nil {
-		serviceMetricTile(c, radius, label, value, sub, tabular)
-		return
-	}
-	t := tokens(c)
-	cardInsetWell(c, ui.Column(c).FillWidth().MinWidth(0).Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
-			ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(icon)
-			v := ui.Text(c, value).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-			if tabular {
-				v.FontFeatures("tnum")
-			}
-			studioTooltipIfTruncated(c, v, value, value, t.Type.Section, true)
-		})
-		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Children(func() {
-			if sub != "" {
-				subEl := ui.Text(c, sub).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-				if hasDigit(sub) {
-					subEl.FontFeatures("tnum")
-				}
-				studioTooltipIfTruncated(c, subEl, sub, sub, t.Type.Caption, false)
-			}
-		})
 	})
 }
 

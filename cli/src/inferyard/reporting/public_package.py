@@ -1,16 +1,18 @@
 """Local, allowlisted public candidate summary; never publishes or copies raw evidence."""
 
 import hashlib
-import math
 import re
 
+from inferyard.analysis.comparison_input import comparison_input
 from inferyard.analysis.public_metrics import project_metrics
 from inferyard.config.public_recipe import reproduction_recipe
-from inferyard.errors import EvidenceError
 from inferyard.contracts.format_versions import require_version
+from inferyard.contracts.json_digest import digest as json_digest
+from inferyard.contracts.json_digest import is_finite, is_hex
 from inferyard.contracts.validation import json_bytes
-from inferyard.evidence.storage import atomic_bytes, local_file, new_output, read_json, sha256_file
-from inferyard.analysis.comparison_input import comparison_input
+from inferyard.errors import EvidenceError
+from inferyard.evidence.storage import local_file, read_json, sha256_file
+from inferyard.reporting.export import require_only_files, write_files
 
 POLICY = "public-summary.v5"
 REMOVED = [
@@ -44,18 +46,61 @@ the original raw evidence and cannot independently reproduce the original scores
 redactions.json enumerates omitted sections. manifest.json hashes every payload.
 Hashes detect changes, not publisher identity or truth of model measurements.
 """
+_INSTRUCTIONS = (
+    README
+    + "\n## Reproduction conditions\n\n"
+    "The reproduction section includes cache/reasoning mode, power policy, "
+    "execution and telemetry settings, workload timing, order and budgets, "
+    "and the frozen goodput thresholds when the experiment declared them. "
+    "Absence means no thresholds were preregistered, not a default. "
+    "case_order uses zero-based indices into the hash-matched bundle; verify "
+    "each case_sha256 using canonical JSON before running.\n\n"
+    "locally_required_sha256 lists redacted values that must be supplied from "
+    "local artifacts. Null policy labels mean undisclosed/unknown, not default. "
+    "A missing safety section means no periodic safety policy was frozen. "
+    "Do not treat this as a ready-to-run configuration or infer equivalence "
+    "when any required local value is unavailable.\n"
+    "\n## Local binding check\n\n"
+    "Run: inferyard verify --path PACKAGE_DIRECTORY --config LOCAL_CONFIG\n\n"
+    "Model/template paths and loopback host/port can change. The portable startup "
+    "fingerprint retains all other arguments and their order; duplicate local "
+    "bindings are rejected. Artifact hashes remain bound separately. This checks "
+    "declared configuration only, not artifact bytes or a running service. "
+    "A match still requires a new frozen plan and runtime preflight.\n"
+    "\n## Freeze the reproduced workload\n\n"
+    "Run: inferyard public plan --run PACKAGE_DIRECTORY --config LOCAL_CONFIG "
+    "--out NEW_PRIVATE_DIRECTORY\n\n"
+    "This creates a private input snapshot and frozen/plan.json, with all repeats "
+    "and exact per-repeat case orders for the selected workload. Other workloads "
+    "from the original experiment are not included. No generation is performed. "
+    "Local model files, service preparation and live preflight are still required; "
+    "run the frozen plan only after those checks. The private output contains "
+    "local configuration and task text; it is not a public package.\n"
+    "\n## Public metric observations\n\n"
+    "metrics preserves every source observation and numeric value, null, denominator, "
+    "sample count and exclusion. Text descriptors contain value, sha256 and redacted; "
+    "unknown labels and sensor paths are hashed, never silently combined. A redacted "
+    "missing reason is distinct from no missing reason. Request/workload identities "
+    "are hashed; absolute clocks and raw evidence references are omitted. Hashes "
+    "are linkable and do not guarantee anonymity. Source eligibility does not authorize "
+    "public performance comparisons. Source-backed verification requires "
+    "original evidence.\n"
+).encode()
+_OMITTED = [
+    *(item for item in REMOVED if item != "per_request_metrics_and_sensor_sources"),
+    "unreviewed_metric_labels_and_sensor_source_text",
+    "absolute_sample_clocks_and_raw_request_identifiers",
+]
 
 
 def number(value):
-    if value is None:
-        return None
-    if type(value) not in (int, float) or not math.isfinite(value):
+    if value is not None and not is_finite(value):
         raise EvidenceError("invalid_public_numeric_field")
     return value
 
 
 def digest(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+    if not is_hex(value):
         raise EvidenceError("invalid_public_identity_hash")
     return value
 
@@ -69,14 +114,12 @@ def projection(data, source, *, policy=POLICY):
         key: number(summary["counts"].get(key))
         for key in ("planned", "completed", "failed", "invalid", "cancelled", "not_executed")
     }
-    quality = {}
-    for category in ("instruction", "extraction", "qa", "math", "classification", "structured"):
-        row = summary.get("quality", {}).get("Q01", {}).get(category)
-        if row is not None:
-            quality[category] = {
-                key: number(row["rate"].get(key))
-                for key in ("numerator", "denominator", "excluded", "value")
-            }
+    q01 = summary.get("quality", {}).get("Q01", {})
+    quality = {
+        cat: {k: number(q01[cat]["rate"].get(k)) for k in ("numerator", "denominator", "excluded", "value")}
+        for cat in ("instruction", "extraction", "qa", "math", "classification", "structured")
+        if q01.get(cat) is not None
+    }
     candidate = {
         "format_version": int(policy.rsplit("v", 1)[1]),
         "policy": policy,
@@ -103,85 +146,25 @@ def projection(data, source, *, policy=POLICY):
             },
             "conditions": {
                 k: number(config["conditions"][k])
-                for k in (
-                    "threads",
-                    "threads_batch",
-                    "context_size",
-                    "slots",
-                )
+                for k in ("threads", "threads_batch", "context_size", "slots")
             },
         },
         "scope_complete": summary.get("scope_complete") is True,
         "counts": counts,
         "quality_Q01": quality,
         "limitations": LIMITS,
+        "reproduction": reproduction_recipe(data, number),
+        "metrics": project_metrics(summary["metric_observations"], number),
     }
-    candidate["reproduction"] = reproduction_recipe(
-        data,
-        number,
-    )
-    candidate["metrics"] = project_metrics(summary["metric_observations"], number)
-    candidate["candidate_id"] = (
-        "candidate-" + hashlib.sha256(json_bytes(candidate)).hexdigest()[:32]
-    )
+    candidate["candidate_id"] = "candidate-" + json_digest(candidate)[:32]
     return candidate
 
 
 def payloads(candidate):
-    instructions = README
-    instructions += (
-        "\n## Reproduction conditions\n\n"
-        "The reproduction section includes cache/reasoning mode, power policy, "
-        "execution and telemetry settings, workload timing, order and budgets, "
-        "and the frozen goodput thresholds when the experiment declared them. "
-        "Absence means no thresholds were preregistered, not a default. "
-        "case_order uses zero-based indices into the hash-matched bundle; verify "
-        "each case_sha256 using canonical JSON before running.\n\n"
-        "locally_required_sha256 lists redacted values that must be supplied from "
-        "local artifacts. Null policy labels mean undisclosed/unknown, not default. "
-        "A missing safety section means no periodic safety policy was frozen. "
-        "Do not treat this as a ready-to-run configuration or infer equivalence "
-        "when any required local value is unavailable.\n"
-    )
-    instructions += (
-        "\n## Local binding check\n\n"
-        "Run: inferyard verify --path PACKAGE_DIRECTORY --config LOCAL_CONFIG\n\n"
-        "Model/template paths and loopback host/port can change. The portable startup "
-        "fingerprint retains all other arguments and their order; duplicate local "
-        "bindings are rejected. Artifact hashes remain bound separately. This checks "
-        "declared configuration only, not artifact bytes or a running service. "
-        "A match still requires a new frozen plan and runtime preflight.\n"
-    )
-    instructions += (
-        "\n## Freeze the reproduced workload\n\n"
-        "Run: inferyard public plan --run PACKAGE_DIRECTORY --config LOCAL_CONFIG "
-        "--out NEW_PRIVATE_DIRECTORY\n\n"
-        "This creates a private input snapshot and frozen/plan.json, with all repeats "
-        "and exact per-repeat case orders for the selected workload. Other workloads "
-        "from the original experiment are not included. No generation is performed. "
-        "Local model files, service preparation and live preflight are still required; "
-        "run the frozen plan only after those checks. The private output contains "
-        "local configuration and task text; it is not a public package.\n"
-    )
-    removed = [item for item in REMOVED if item != "per_request_metrics_and_sensor_sources"] + [
-        "unreviewed_metric_labels_and_sensor_source_text",
-        "absolute_sample_clocks_and_raw_request_identifiers",
-    ]
-    instructions += (
-        "\n## Public metric observations\n\n"
-        "metrics preserves every source observation and numeric value, null, denominator, "
-        "sample count and exclusion. Text descriptors contain value, sha256 and redacted; "
-        "unknown labels and sensor paths are hashed, never silently combined. A redacted "
-        "missing reason is distinct from no missing reason. Request/workload identities "
-        "are hashed; absolute clocks and raw evidence references are omitted. Hashes "
-        "are linkable and do not guarantee anonymity. Source eligibility does not authorize "
-        "public performance comparisons. Source-backed verification requires "
-        "original evidence.\n"
-    )
     return {
         "candidate.json": json_bytes(candidate),
-        "redactions.json": json_bytes({"policy": candidate["policy"], "omitted_sections": removed}),
-        "REPRODUCE.md": instructions.encode(),
+        "redactions.json": json_bytes({"policy": candidate["policy"], "omitted_sections": _OMITTED}),
+        "REPRODUCE.md": _INSTRUCTIONS,
     }
 
 
@@ -189,15 +172,12 @@ def write_public(root, out):
     data, source = comparison_input(root)
     candidate = projection(data, source)
     files = payloads(candidate)
-    new_output(out, [root])
-    for name, content in files.items():
-        atomic_bytes(out / name, content)
     manifest = {
         "policy": POLICY,
         "candidate_id": candidate["candidate_id"],
         "files": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()},
     }
-    atomic_bytes(out / "manifest.json", json_bytes(manifest))
+    write_files(out, [root], {**files, "manifest.json": json_bytes(manifest)})
     return manifest
 
 
@@ -210,38 +190,37 @@ def verify_public(out, source_root=None):
         or set(saved["files"]) != expected_names
     ):
         raise EvidenceError("public_inventory_mismatch")
-    if {p.name for p in out.iterdir()} != expected_names | {"manifest.json"}:
-        raise EvidenceError("public_unlisted_files")
-    for name, expected in saved["files"].items():
-        if sha256_file(local_file(out, name)) != expected:
-            raise EvidenceError("public_hash_mismatch")
+    require_only_files(out, expected_names | {"manifest.json"}, "public_unlisted_files")
+    if any(sha256_file(local_file(out, name)) != h for name, h in saved["files"].items()):
+        raise EvidenceError("public_hash_mismatch")
     candidate = read_json(local_file(out, "candidate.json"))
     if (
         type(candidate) is not dict
         or type(saved.get("policy")) is not str
         or not re.fullmatch(r"public-summary\.v[0-9]+", saved["policy"])
-    ):
-        raise EvidenceError("public_policy_mismatch")
-    if (
-        candidate.get("policy") != saved["policy"]
+        or candidate.get("policy") != saved["policy"]
         or type(candidate.get("format_version")) is not int
         or candidate["format_version"] != int(saved["policy"].rsplit("v", 1)[1])
     ):
         raise EvidenceError("public_policy_mismatch")
     identity = candidate.get("candidate_id")
-    if type(identity) is not str or type(saved.get("candidate_id")) is not str:
-        raise EvidenceError("public_candidate_identity_mismatch")
-    body = {key: value for key, value in candidate.items() if key != "candidate_id"}
-    if identity != "candidate-" + hashlib.sha256(json_bytes(body)).hexdigest()[:32]:
-        raise EvidenceError("public_candidate_identity_mismatch")
-    if identity != saved["candidate_id"]:
+    body = {k: v for k, v in candidate.items() if k != "candidate_id"}
+    if (
+        type(identity) is not str
+        or type(saved.get("candidate_id")) is not str
+        or identity != "candidate-" + json_digest(body)[:32]
+        or identity != saved["candidate_id"]
+    ):
         raise EvidenceError("public_candidate_identity_mismatch")
     require_version(saved, "policy", (POLICY,), "public-summary")
     require_version(candidate, "format_version", (5,), "public-summary")
-    for name, expected in payloads(candidate).items():
-        if name != "candidate.json" and local_file(out, name).read_bytes() != expected:
-            raise EvidenceError("public_policy_payload_mismatch")
-    from inferyard.analysis.public_metrics_check import validate_metrics
+    if any(
+        local_file(out, name).read_bytes() != content
+        for name, content in payloads(candidate).items()
+        if name != "candidate.json"
+    ):
+        raise EvidenceError("public_policy_payload_mismatch")
+    from inferyard.analysis.public_metrics import validate_metrics
 
     validate_metrics(candidate.get("metrics"))
     result = {

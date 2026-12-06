@@ -33,18 +33,6 @@ func hasUnverifiedLocalEngine(reg core.Registry, checks core.EngineCheckOverview
 	return false
 }
 
-func (s *viewState) runRefreshUI(fn func()) {
-	if s.win != nil {
-		s.win.Update(fn)
-		return
-	}
-	if s.updateWindow != nil {
-		s.updateWindow(fn)
-		return
-	}
-	fn()
-}
-
 func (s *viewState) bootstrap() {
 	if s.preview != nil || s.service == nil {
 		return
@@ -72,7 +60,7 @@ func (s *viewState) bootstrap() {
 	probingServe := ready.CLI.Status == "ok"
 	eagerVerify := probingServe && s.win != nil && hasUnverifiedLocalEngine(registry, checks)
 	svc, ctx := s.service, s.ctx
-	s.runRefreshUI(func() {
+	s.updateView(func() {
 		if s.ctx != nil && s.ctx.Err() != nil {
 			return
 		}
@@ -128,7 +116,7 @@ func (s *viewState) bootstrap() {
 			if ctx.Err() != nil {
 				return
 			}
-			s.runRefreshUI(func() {
+			s.updateView(func() {
 				if !s.refreshBatchCurrent(settingsEpoch) {
 					return
 				}
@@ -158,7 +146,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	}
 	settingsEpoch := s.settingsSequence()
 	cliGen := s.service.CLIGeneration()
-	s.runRefreshUI(func() { s.refreshing = true })
+	s.updateView(func() { s.refreshing = true })
 
 	device, tasks, downloads := s.service.Device(), s.service.RunTasks(), s.service.Downloads()
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
@@ -266,7 +254,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 		return
 	}
 	svc := s.service
-	s.runRefreshUI(func() {
+	s.updateView(func() {
 		if s.ctx != nil && s.ctx.Err() != nil {
 			return
 		}

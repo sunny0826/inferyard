@@ -156,14 +156,9 @@ func (s *Service) StartBackgroundEngineUpdateCheck() {
 	}
 	s.engineUpdater.startupOnce.Do(func() {
 		go func() {
-			timer := time.NewTimer(s.engineUpdater.opts.StartupDelay)
-			defer timer.Stop()
-			select {
-			case <-s.ctx.Done():
-				return
-			case <-timer.C:
+			if sleepContext(s.ctx, s.engineUpdater.opts.StartupDelay) {
+				_, _ = s.checkEngineUpdatesInternal(s.ctx, false)
 			}
-			_, _ = s.checkEngineUpdatesInternal(s.ctx, false)
 		}()
 	})
 }
@@ -216,6 +211,70 @@ type engineCheckUpstreamTarget struct {
 	pyMinor      string
 }
 
+func addEngineUpstreamTarget(seen map[string]engineCheckUpstreamTarget, family, dist, platform, pyMinor string) {
+	switch family {
+	case "llama-cpp":
+		if dist == "" {
+			dist = "ggml-org"
+		}
+		key := "llama-cpp:" + dist
+		seen[key] = engineCheckUpstreamTarget{key: key, family: family, distribution: dist, platform: platform}
+	case "polystrata":
+		seen["polystrata"] = engineCheckUpstreamTarget{key: "polystrata", family: "polystrata", distribution: "simplexai-labs", platform: platform}
+	case "strata":
+		seen["strata"] = engineCheckUpstreamTarget{key: "strata", family: "strata", distribution: "Niko1221", platform: platform}
+	case "mlx-lm":
+		seen["mlx-lm"] = engineCheckUpstreamTarget{key: "mlx-lm", family: "mlx-lm", distribution: "PyPI", platform: platform}
+	case "vllm":
+		key := vllmCacheKey(platform, pyMinor)
+		seen[key] = engineCheckUpstreamTarget{key: key, family: "vllm", distribution: "PyPI", platform: platform, pyMinor: pyMinor}
+	}
+}
+
+func (m *engineUpdateManager) fetchAndMergeTargets(ctx context.Context, targets []engineCheckUpstreamTarget, nowTime time.Time) (int, error, *ApiError) {
+	client, apiErr := m.httpClient()
+	if apiErr != nil {
+		return 0, nil, apiErr
+	}
+	type fetchResult struct {
+		target  engineCheckUpstreamTarget
+		release remoteEngineRelease
+		err     error
+	}
+	results := make([]fetchResult, len(targets))
+	var wg sync.WaitGroup
+	for i, target := range targets {
+		wg.Go(func() {
+			rel, err := m.fetchUpstreamRelease(ctx, client, target)
+			results[i] = fetchResult{target: target, release: rel, err: err}
+		})
+	}
+	wg.Wait()
+
+	succeeded := 0
+	var firstErr error
+	m.mu.Lock()
+	for _, res := range results {
+		if res.err != nil {
+			if firstErr == nil {
+				firstErr = res.err
+			}
+			continue
+		}
+		if strings.TrimSpace(res.release.Version) != "" {
+			res.release.FetchedAt = nowTime
+			prev, hasPrev := m.remote[res.target.key]
+			m.remote[res.target.key] = mergeRemoteEngineRelease(prev, hasPrev, res.release)
+			succeeded++
+		}
+	}
+	if succeeded > 0 {
+		m.saveCacheLocked()
+	}
+	m.mu.Unlock()
+	return succeeded, firstErr, nil
+}
+
 func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBinaries bool) []engineCheckUpstreamTarget {
 	reg := s.registry()
 	checks := s.EngineChecks()
@@ -226,34 +285,13 @@ func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBina
 	}
 	localVLLMPyMinor := s.detectInstalledVenvPythonMinor("vllm")
 
-	addTarget := func(family, dist string) {
-		switch family {
-		case "llama-cpp":
-			if dist == "" {
-				dist = "ggml-org"
-			}
-			key := "llama-cpp:" + dist
-			seen[key] = engineCheckUpstreamTarget{key: key, family: family, distribution: dist, platform: platform}
-		case "polystrata":
-			seen["polystrata"] = engineCheckUpstreamTarget{key: "polystrata", family: "polystrata", distribution: "simplexai-labs", platform: platform}
-		case "strata":
-			seen["strata"] = engineCheckUpstreamTarget{key: "strata", family: "strata", distribution: "Niko1221", platform: platform}
-		case "mlx-lm":
-			seen["mlx-lm"] = engineCheckUpstreamTarget{key: "mlx-lm", family: "mlx-lm", distribution: "PyPI", platform: platform}
-		case "vllm":
-			key := vllmCacheKey(platform, localVLLMPyMinor)
-			seen[key] = engineCheckUpstreamTarget{key: key, family: "vllm", distribution: "PyPI", platform: platform, pyMinor: localVLLMPyMinor}
-		}
-	}
-
 	for _, entry := range reg.engines {
 		fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
 		if fam == "" {
 			continue
 		}
-		elig := checks.Engines[entry.engine.Name]
 		verifiedRelease := ""
-		if elig.State == EngineCheckEligible {
+		if elig := checks.Engines[entry.engine.Name]; elig.State == EngineCheckEligible {
 			verifiedRelease = elig.Release
 		}
 		installed := ""
@@ -264,7 +302,7 @@ func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBina
 		if fam == "llama-cpp" {
 			dist = detectLlamaDistribution(entry, installed, verifiedRelease)
 		}
-		addTarget(fam, dist)
+		addEngineUpstreamTarget(seen, fam, dist, platform, localVLLMPyMinor)
 	}
 	for name, elig := range checks.Engines {
 		fam := normalizeCatalogFamilyID(elig.Family, name)
@@ -275,7 +313,7 @@ func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBina
 		if fam == "llama-cpp" && ((elig.State == EngineCheckEligible && strings.Contains(strings.ToLower(elig.Release), "prism")) || strings.Contains(strings.ToLower(name), "prism")) {
 			dist = "PrismML"
 		}
-		addTarget(fam, dist)
+		addEngineUpstreamTarget(seen, fam, dist, platform, localVLLMPyMinor)
 	}
 
 	keys := make([]string, 0, len(seen))
@@ -329,9 +367,8 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 		m.mu.Unlock()
 	}()
 
-	targets := s.collectInstalledUpstreamTargets(ctx, true)
-	if len(targets) == 0 {
-		nowStr := m.opts.Now().UTC().Format(time.RFC3339)
+	finishReady := func(at time.Time) (EngineUpdatesStatus, *ApiError) {
+		nowStr := at.Format(time.RFC3339)
 		m.mu.Lock()
 		m.state = EngineUpdateCheckReady
 		m.checkedAt = &nowStr
@@ -342,7 +379,11 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 		return status, nil
 	}
 
+	targets := s.collectInstalledUpstreamTargets(ctx, true)
 	nowTime := m.opts.Now().UTC()
+	if len(targets) == 0 {
+		return finishReady(nowTime)
+	}
 	var toFetch []engineCheckUpstreamTarget
 	m.mu.Lock()
 	for _, target := range targets {
@@ -356,23 +397,14 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 	m.mu.Unlock()
 
 	if len(toFetch) == 0 {
-		nowStr := nowTime.Format(time.RFC3339)
-		m.mu.Lock()
-		m.state = EngineUpdateCheckReady
-		m.checkedAt = &nowStr
-		m.lastErr = nil
-		m.mu.Unlock()
-		status := s.EngineUpdateStatus()
-		s.publishEngineUpdatesEvent(manual)
-		return status, nil
+		return finishReady(nowTime)
 	}
 
-	client, apiErr := m.httpClient()
+	succeeded, firstErr, apiErr := m.fetchAndMergeTargets(ctx, toFetch, nowTime)
 	if apiErr != nil {
 		m.mu.Lock()
 		if manual {
-			m.state = EngineUpdateCheckError
-			m.lastErr = apiErr
+			m.state, m.lastErr = EngineUpdateCheckError, apiErr
 		} else {
 			m.state = EngineUpdateCheckIdle
 		}
@@ -385,58 +417,17 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 		return status, nil
 	}
 
-	type fetchResult struct {
-		target  engineCheckUpstreamTarget
-		release remoteEngineRelease
-		err     error
-	}
-	results := make([]fetchResult, len(toFetch))
-	var wg sync.WaitGroup
-	for i, target := range toFetch {
-		wg.Add(1)
-		go func(idx int, t engineCheckUpstreamTarget) {
-			defer wg.Done()
-			rel, err := m.fetchUpstreamRelease(ctx, client, t)
-			results[idx] = fetchResult{target: t, release: rel, err: err}
-		}(i, target)
-	}
-	wg.Wait()
-
-	succeeded := 0
-	var firstErr error
 	m.mu.Lock()
-	for _, res := range results {
-		if res.err != nil {
-			if firstErr == nil {
-				firstErr = res.err
-			}
-			continue
-		}
-		if strings.TrimSpace(res.release.Version) != "" {
-			res.release.FetchedAt = nowTime
-			prev, hasPrev := m.remote[res.target.key]
-			m.remote[res.target.key] = mergeRemoteEngineRelease(prev, hasPrev, res.release)
-			succeeded++
-		}
-	}
-	if succeeded > 0 {
-		m.saveCacheLocked()
-	}
-	nowStr := nowTime.Format(time.RFC3339)
 	if succeeded == 0 && firstErr != nil {
 		if manual {
 			m.state = EngineUpdateCheckError
-			m.lastErr = &ApiError{
-				Code:    "engine_update_check_failed",
-				Message: l10n.TR("core.engine_update.err.check_failed"),
-			}
+			m.lastErr = &ApiError{Code: "engine_update_check_failed", Message: l10n.TR("core.engine_update.err.check_failed")}
 		} else {
 			m.state = EngineUpdateCheckIdle
 		}
 	} else {
-		m.state = EngineUpdateCheckReady
-		m.checkedAt = &nowStr
-		m.lastErr = nil
+		nowStr := nowTime.Format(time.RFC3339)
+		m.state, m.checkedAt, m.lastErr = EngineUpdateCheckReady, &nowStr, nil
 	}
 	errOut := m.lastErr
 	m.mu.Unlock()

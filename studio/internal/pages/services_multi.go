@@ -274,38 +274,14 @@ func serviceEndpointDisplay(st core.EngineState) (string, bool) {
 }
 
 func serviceWebUIInfo(st core.EngineState) (string, bool, string) {
-	localURL, ok := serviceLocalURL(st)
-	if !ok {
-		return "", false, ""
-	}
-	if st.WebUIDisabled {
-		return localURL, false, l10n.TR("engine.webui.disabled")
-	}
-	if st.Family == "mlx-lm" {
-		return localURL, false, l10n.TR("engine.webui.api_only")
-	}
-	if st.State != "running" {
-		return localURL, false, ""
-	}
-	return localURL, true, ""
+	u, ok := serviceLocalURL(st)
+	return webUIInfoForURL(st, u, ok)
 }
 
 func (s *viewState) copyServiceEndpoint(c *ui.Context, st core.EngineState) {
-	target, ok := serviceEndpointDisplay(st)
-	if !ok {
-		return
+	if target, ok := serviceEndpointDisplay(st); ok {
+		s.copyToClipboardKeys(c, target, "engine.toast.endpoint_copied_preview", "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
 	}
-	if s.preview != nil {
-		s.enqueueStatusToast(tr(c, "engine.toast.endpoint_copied_preview"))
-		return
-	}
-	c.WriteClipboardThen(target, func(err error) {
-		if err != nil {
-			s.enqueueErrorToast(l10n.TR("engine.toast.endpoint_copy_failed"))
-			return
-		}
-		s.enqueueStatusToast(l10n.TR("engine.toast.endpoint_copied"))
-	})
 }
 
 func (s *viewState) isServiceExpanded(key string, idx int) bool {
@@ -364,68 +340,58 @@ func (s *viewState) serviceStopEnabled(st core.EngineState, runActive bool) bool
 	return st.State == "starting" || st.State == "running"
 }
 
+func (s *viewState) runManagedServiceStop(serviceID string, fn func(id string) (string, *core.ApiError)) {
+	if s.simulate(previewStopManagedService{serviceID: serviceID}) || s.service == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(serviceID)
+	s.work(func() (string, *core.ApiError) { return fn(trimmed) })
+}
+
 func (s *viewState) stopManagedServiceByID(serviceID string) {
 	if s.remoteView() {
 		s.stopRemoteManagedServiceByID(serviceID)
 		return
 	}
-	if s.simulate(previewStopManagedService{serviceID: serviceID}) {
-		return
-	}
-	if s.service == nil {
-		return
-	}
-	s.work(func() (string, *core.ApiError) {
-		var apiErr *core.ApiError
-		if strings.TrimSpace(serviceID) != "" {
-			_, apiErr = s.service.StopManagedService(serviceID)
+	s.runManagedServiceStop(serviceID, func(id string) (string, *core.ApiError) {
+		var err *core.ApiError
+		if id != "" {
+			_, err = s.service.StopManagedService(id)
 		} else {
-			_, apiErr = s.stopEngineCall()
+			_, err = s.stopEngineCall()
 		}
-		if apiErr != nil {
-			return "", apiErr
+		if err != nil {
+			return "", err
 		}
 		return l10n.TR("models.serve.toast.stopping"), nil
 	})
 }
 
 func (s *viewState) stopOrphanServiceByID(serviceID string) {
-	if s.simulate(previewStopManagedService{serviceID: serviceID}) {
-		return
-	}
-	if s.service == nil {
-		return
-	}
-	s.work(func() (string, *core.ApiError) {
+	s.runManagedServiceStop(serviceID, func(id string) (string, *core.ApiError) {
 		var state core.EngineState
-		var e *core.ApiError
-		if strings.TrimSpace(serviceID) != "" {
-			state, e = s.service.StopOrphanService(serviceID)
+		var err *core.ApiError
+		if id != "" {
+			state, err = s.service.StopOrphanService(id)
 		} else {
-			state, e = s.service.StopOrphanEngine()
+			state, err = s.service.StopOrphanEngine()
 		}
 		if state.State == "stopped" {
-			return l10n.TR("engine.orphan.stopped_cleared"), e
+			return l10n.TR("engine.orphan.stopped_cleared"), err
 		}
-		return l10n.TR("engine.orphan.stop_requested"), e
+		return l10n.TR("engine.orphan.stop_requested"), err
 	})
 }
 
 func (s *viewState) discardOrphanServiceByID(serviceID string) {
-	if s.simulate(previewStopManagedService{serviceID: serviceID}) {
-		return
-	}
-	if s.service == nil {
-		return
-	}
-	s.work(func() (string, *core.ApiError) {
-		var e *core.ApiError
-		if strings.TrimSpace(serviceID) != "" {
-			_, e = s.service.DiscardOrphanService(serviceID)
+	s.runManagedServiceStop(serviceID, func(id string) (string, *core.ApiError) {
+		var err *core.ApiError
+		if id != "" {
+			_, err = s.service.DiscardOrphanService(id)
 		} else {
-			_, e = s.service.DiscardOrphanRecord()
+			_, err = s.service.DiscardOrphanRecord()
 		}
-		return l10n.TR("engine.orphan.discarded"), e
+		return l10n.TR("engine.orphan.discarded"), err
 	})
 }
 

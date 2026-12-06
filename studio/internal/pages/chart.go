@@ -345,23 +345,11 @@ func (s *viewState) resourceSampleFold(c *ui.Context, selected []core.ResourceSa
 
 func (s *viewState) resourceTable(c *ui.Context, samples []core.ResourceSample) {
 	t := tokens(c)
-	const pageSize = 50
-	pages := max(1, (len(samples)+pageSize-1)/pageSize)
-	s.resourceTablePage = min(max(0, s.resourceTablePage), pages-1)
+	pageSamples, page, pages := paginateSlice(samples, &s.resourceTablePage, 50)
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			ui.Text(c, trf(c, "chart.table.page_status", "page", s.resourceTablePage+1, "totalPages", pages, "count", len(samples))).
-				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-			ui.Box(c).Grow(1)
-			if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "chart.table.prev_page")).Disabled(s.resourceTablePage == 0).Clicked() {
-				s.resourceTablePage--
-			}
-			if outlineIconButton(c, remixicon.ArrowRight, tr(c, "chart.table.next_page")).Disabled(s.resourceTablePage == pages-1).Clicked() {
-				s.resourceTablePage++
-			}
-		})
-		start := s.resourceTablePage * pageSize
-		pageSamples := samples[start:min(start+pageSize, len(samples))]
+		renderPagerBar(c, &s.resourceTablePage, pages,
+			trf(c, "chart.table.page_status", "page", page+1, "totalPages", pages, "count", len(samples)),
+			tr(c, "chart.table.prev_page"), tr(c, "chart.table.next_page"), 0)
 		cols := []ui.TableColumn{
 			{Title: tr(c, "chart.table.col_time"), Width: 220},
 			{Title: tr(c, "common.source"), Width: 250},
@@ -371,7 +359,7 @@ func (s *viewState) resourceTable(c *ui.Context, samples []core.ResourceSample) 
 		}
 		tableLabel := tr(c, "chart.table.aria_label")
 		s.samplesTable.Key = func(i int) any { return pageSamples[i].Seq }
-		applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
+		insetTableBox(c, "", false, func() {
 			pageTable(c, &s.samplesTable, tableLabel, cols, len(pageSamples), func(row, col int) {
 				p := pageSamples[row]
 				value, unit := formatResourceSample(c, p)
@@ -427,35 +415,19 @@ func formatResourceSample(c *ui.Context, sample core.ResourceSample) (value, uni
 	return fmt.Sprintf("%.2f", rounded), unit
 }
 
-var resourceMissingReasonKeys = map[string]string{
-	"baseline_required":              "chart.reason.baseline_required",
-	"counter_reset":                  "chart.reason.counter_reset",
-	"invalid_counter":                "chart.reason.invalid_reading",
-	"invalid_memory_value":           "chart.reason.invalid_reading",
-	"invalid_sensor_value":           "chart.reason.invalid_reading",
-	"overlapping_counter_reads":      "chart.reason.overlapping_counter_reads",
-	"per_process_memory_unavailable": "chart.reason.per_process_memory_unavailable",
-	"permission_denied":              "chart.reason.permission_denied",
-	"sampling_gap":                   "chart.reason.sampling_gap",
-	"sensor_unavailable":             "chart.reason.sensor_unavailable",
-	"smc_connection_unavailable":     "chart.reason.sensor_unavailable",
-	"smc_identity_unavailable":       "chart.reason.sensor_unavailable",
-	"smc_native_abi_unavailable":     "chart.reason.sensor_unavailable",
-	"smc_read_unavailable":           "chart.reason.sensor_unavailable",
-	"smc_service_unavailable":        "chart.reason.sensor_unavailable",
-	"smc_source_unavailable":         "chart.reason.sensor_unavailable",
-	"source_changed":                 "chart.reason.source_changed",
-	"source_timeout":                 "chart.reason.source_timeout",
-	"source_unavailable":             "chart.reason.source_unavailable",
-}
-
 func formatResourceMissingReason(c *ui.Context, reason *string) string {
 	raw := strings.TrimSpace(emptyText(reason))
 	if raw == "" {
 		return ""
 	}
-	if key, ok := resourceMissingReasonKeys[raw]; ok {
-		return tr(c, key)
+	switch {
+	case raw == "invalid_counter" || raw == "invalid_memory_value" || raw == "invalid_sensor_value":
+		return tr(c, "chart.reason.invalid_reading")
+	case strings.HasPrefix(raw, "smc_"):
+		return tr(c, "chart.reason.sensor_unavailable")
+	}
+	if msg, ok := l10nLookupPrefix(contextLocale(c), "chart.reason.", raw); ok {
+		return msg
 	}
 	return raw
 }

@@ -1,11 +1,15 @@
 package pages
 
 import (
-	"strings"
-	"time"
-
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/l10n"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 )
 
 type validatedFieldOptions struct {
@@ -246,42 +250,197 @@ func listRow(c *ui.Context, opts listRowOptions) ui.Element {
 	return row
 }
 
-func keyValueRow(c *ui.Context, key, value string, tabular bool) {
+func renderKeyValueRow(c *ui.Context, key, value string, tabular, singleLinePath bool) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Section).
+	align := ui.Start
+	if singleLinePath {
+		align = ui.Center
+	}
+	ui.Row(c).FillWidth().AlignItems(align).Gap(t.Density.Section).
 		Padding(t.Density.Tight, 0).Children(func() {
 		ui.Box(c).Width(kvLabelWidth(c)).Shrink(0).Children(func() {
 			ui.Text(c, key).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
-		display := value
-		valColor := t.Color.FgPrimary
+		display, valColor := value, t.Color.FgPrimary
 		if display == "" {
-			display = tr(c, "common.missing")
-			valColor = t.Color.FgTertiary
+			display, valColor = tr(c, "common.missing"), t.Color.FgTertiary
 		}
 		val := ui.Text(c, display).FontSize(t.Type.Body).TextColor(valColor).Grow(1).MinWidth(0).Selectable()
 		if tabular {
 			val.FontFeatures("tnum")
 		}
+		if singleLinePath {
+			val.SingleLine().TruncateMiddle()
+			if value != "" {
+				studioTooltipIfTruncated(c, val, display, value, t.Type.Body, false)
+			}
+		}
 	})
 }
 
+func keyValueRow(c *ui.Context, key, value string, tabular bool) {
+	renderKeyValueRow(c, key, value, tabular, false)
+}
+
 func pathKeyValueRow(c *ui.Context, key, value string) {
-	t := tokens(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Section).
-		Padding(t.Density.Tight, 0).Children(func() {
-		ui.Box(c).Width(kvLabelWidth(c)).Shrink(0).Children(func() {
-			ui.Text(c, key).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		})
-		display := value
-		valColor := t.Color.FgPrimary
-		if display == "" {
-			display = tr(c, "common.missing")
-			valColor = t.Color.FgTertiary
+	renderKeyValueRow(c, key, value, false, true)
+}
+
+func pathError(value string) string {
+	if value != "" && (!filepath.IsAbs(value) || strings.ContainsRune(value, 0)) {
+		return l10n.TR("common.validation.abs_path")
+	}
+	return ""
+}
+
+func urlError(value string) string {
+	if value == "" {
+		return ""
+	}
+	u, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return l10n.TR("common.validation.http_url")
+	}
+	return ""
+}
+
+func tokenNameError(value string) string {
+	if value != "" && !environmentName.MatchString(value) {
+		return l10n.TR("common.validation.env_var_name")
+	}
+	return ""
+}
+
+func resumeErrors(endpoint, pid string) (string, string) {
+	endpoint, pid = strings.TrimSpace(endpoint), strings.TrimSpace(pid)
+	if (endpoint == "") != (pid == "") {
+		msg := l10n.TR("common.validation.endpoint_pid_pair")
+		return msg, msg
+	}
+	pe := ""
+	if pid != "" {
+		n, err := strconv.ParseInt(pid, 10, 64)
+		if err != nil || n <= 0 {
+			pe = l10n.TR("common.validation.pid_positive_int")
 		}
-		val := ui.Text(c, display).FontSize(t.Type.Body).TextColor(valColor).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
-		if value != "" {
-			studioTooltipIfTruncated(c, val, display, value, t.Type.Body, false)
+	}
+	return urlError(endpoint), pe
+}
+
+func (s *viewState) validateSettings() bool {
+	return settingsPathError(s.workspace, emptyText(s.settings.Effective.WorkspaceRoot)) == ""
+}
+
+func settingsPathError(value, previous string) string {
+	if value == "" && previous != "" {
+		return l10n.TR("common.validation.configured_dir_required")
+	}
+	return pathError(value)
+}
+
+type browseSpec struct {
+	key        string
+	titleKey   string
+	folder     bool
+	extensions []string
+}
+
+func browseFailureText() string {
+	return l10n.TR("browse.failure")
+}
+
+func (spec browseSpec) dialogTitle() string {
+	return l10n.TR(spec.titleKey)
+}
+
+var (
+	browseInstallation  = browseSpec{key: "installation", titleKey: "browse.title.installation", extensions: []string{"json"}}
+	browseExecutable    = browseSpec{key: "engine-exec", titleKey: "browse.title.executable"}
+	browseModelsRootDir = browseSpec{key: "engine-models-root", titleKey: "browse.title.models_root_dir", folder: true}
+	browseWorkspace     = browseSpec{key: "workspace", titleKey: "browse.title.workspace", folder: true}
+)
+
+func (s *viewState) canBrowse() bool {
+	if s.preview != nil {
+		return true
+	}
+	return s.win != nil || s.openDialog != nil
+}
+
+func (s *viewState) browsePath(value *string, spec browseSpec) {
+	if s.preview != nil && (spec.key == browseExecutable.key || spec.key == browseModelsRootDir.key) {
+		root := emptyText(s.settings.Effective.WorkspaceRoot)
+		if root == "" {
+			root = emptyText(s.settings.Settings.WorkspaceRoot)
 		}
-	})
+		if root == "" {
+			root = "/preview"
+		}
+		if spec.key == browseModelsRootDir.key {
+			*value = filepath.Join(root, "lmstudio-models")
+		} else {
+			*value = filepath.Join(root, "engines", "llama-server")
+		}
+		return
+	}
+	if s.simulate(previewBrowsePath{key: spec.key}) {
+		return
+	}
+	open := s.openDialog
+	if open == nil {
+		if s.win == nil {
+			return
+		}
+		open = mygo.Dialog.Open
+	}
+	defaultPath := *value
+	win := s.win
+	apply := func(paths []string, err error) {
+		switch {
+		case err != nil:
+			s.browseFailure(spec.key, browseFailureText())
+		case len(paths) > 0:
+			s.clearBrowseFailure(spec.key)
+			*value = paths[0]
+		}
+	}
+	options := mygo.OpenDialogOptions{
+		Parent: win, Title: spec.dialogTitle(), DefaultPath: defaultPath,
+		Directory: spec.folder, CreateDirectories: spec.folder,
+		Filters: spec.filters(),
+	}
+	if win == nil {
+		paths, err := open(options)
+		apply(paths, err)
+		return
+	}
+	go func() {
+		paths, err := open(options)
+		win.Update(func() { apply(paths, err) })
+	}()
+}
+
+func (spec browseSpec) filters() []mygo.FileFilter {
+	if len(spec.extensions) == 0 {
+		return nil
+	}
+	return []mygo.FileFilter{{Name: "JSON", Extensions: spec.extensions}}
+}
+
+func (s *viewState) browseFailure(key, message string) {
+	if s.browseFailures == nil {
+		s.browseFailures = map[string]string{}
+	}
+	s.browseFailures[key] = message
+}
+
+func (s *viewState) clearBrowseFailure(key string) {
+	delete(s.browseFailures, key)
+}
+
+func (s *viewState) browseError(key, manual string) string {
+	if manual != "" {
+		return manual
+	}
+	return s.browseFailures[key]
 }

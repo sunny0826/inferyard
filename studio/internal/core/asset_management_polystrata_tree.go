@@ -4,14 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 )
 
 const (
@@ -26,15 +24,11 @@ var polystrataKnownSampleRelPaths = []string{
 }
 
 func isKnownPolystrataArchiveSample(archiveSHA, canonRoot, fullPath string, d fs.DirEntry) bool {
-	if archiveSHA == "" || d.Type()&os.ModeSymlink != 0 || !d.Type().IsRegular() {
+	if archiveSHA == "" || !d.Type().IsRegular() {
 		return false
 	}
 	rel, err := filepath.Rel(canonRoot, fullPath)
-	if err != nil {
-		return false
-	}
-	slashRel := filepath.ToSlash(rel)
-	if !slices.Contains(polystrataKnownSampleRelPaths, slashRel) {
+	if err != nil || !slices.Contains(polystrataKnownSampleRelPaths, filepath.ToSlash(rel)) {
 		return false
 	}
 	info, err := d.Info()
@@ -57,28 +51,14 @@ func isAllowedPolystrataVenvSymlink(canonInstallDir, linkPath string, resultsRoo
 		filepath.Join(canonInstallDir, ".venv"),
 		filepath.Join(canonInstallDir, "terminal", ".venv"),
 	} {
-		if venvDir != canonInstallDir {
-			outer := filepath.Dir(venvDir)
-			if outer != canonInstallDir {
-				outerInfo, oerr := os.Lstat(outer)
-				if oerr != nil || outerInfo.Mode()&os.ModeSymlink != 0 || !outerInfo.IsDir() {
-					continue
-				}
-			}
-		}
-		venvInfo, err := os.Lstat(venvDir)
-		if err != nil || venvInfo.Mode()&os.ModeSymlink != 0 || !venvInfo.IsDir() {
+		if outer := filepath.Dir(venvDir); outer != canonInstallDir && !isNonSymlinkDir(outer) {
 			continue
 		}
-		if !isRegularNonSymlink(filepath.Join(venvDir, "pyvenv.cfg")) {
+		if !isNonSymlinkDir(venvDir) || !isRegularNonSymlink(filepath.Join(venvDir, "pyvenv.cfg")) {
 			continue
 		}
 		parent := filepath.Dir(linkPath)
-		if parent != filepath.Join(venvDir, "bin") && parent != filepath.Join(venvDir, "Scripts") {
-			continue
-		}
-		parentInfo, err := os.Lstat(parent)
-		if err != nil || parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
+		if (parent != filepath.Join(venvDir, "bin") && parent != filepath.Join(venvDir, "Scripts")) || !isNonSymlinkDir(parent) {
 			continue
 		}
 		matchedVenv = true
@@ -103,10 +83,7 @@ func isAllowedPolystrataVenvSymlink(canonInstallDir, linkPath string, resultsRoo
 		return false
 	}
 	info, statErr := os.Stat(resolved)
-	if statErr != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	return polystrataPythonTargetName.MatchString(filepath.Base(resolved))
+	return statErr == nil && info.Mode().IsRegular() && polystrataPythonTargetName.MatchString(filepath.Base(resolved))
 }
 
 func verifyPolystrataRuntimeTreeSafe(canonInstallDir string, resultsRoot *string) error {
@@ -133,7 +110,6 @@ func verifyPolystrataRuntimeTreeSafe(canonInstallDir string, resultsRoot *string
 			if linkErr != nil || !withinCanonicalDir(canonRoot, resolved) || isSealedEvidenceMarker(filepath.Base(resolved)) || overlapsResultsRoot(resolved, resultsRoot) {
 				return errUnsafeAssetTree
 			}
-			return nil
 		}
 		return nil
 	})
@@ -186,34 +162,8 @@ func dirDiskUsageNoSymlinks(root string) int64 {
 }
 
 func expandSplitGGUFShardsLenient(canonPath string) []assetFileSize {
-	m := splitGGUFPattern.FindStringSubmatch(filepath.Base(canonPath))
-	if m != nil {
-		stem, idxStr, totalStr, ext := m[1], m[2], m[3], m[4]
-		index, err1 := strconv.Atoi(idxStr)
-		total, err2 := strconv.Atoi(totalStr)
-		if err1 == nil && err2 == nil && total >= 2 && total <= 256 && index >= 1 && index <= total {
-			dir := filepath.Dir(canonPath)
-			var shards []assetFileSize
-			for i := 1; i <= total; i++ {
-				shardPath := filepath.Join(dir, fmt.Sprintf("%s-%05d-of-%05d%s", stem, i, total, ext))
-				info, err := os.Lstat(shardPath)
-				if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-					continue
-				}
-				canonShard, cerr := canonical(shardPath)
-				if cerr != nil {
-					canonShard = shardPath
-				}
-				appendUniqueAssetFile(&shards, assetFileSize{path: canonShard, size: info.Size()})
-			}
-			return shards
-		}
-	}
-	info, err := os.Lstat(canonPath)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil
-	}
-	return []assetFileSize{{path: canonPath, size: info.Size()}}
+	shards, _ := expandSplitGGUFShardsMode(canonPath, false)
+	return shards
 }
 
 func collectBrokenSplitGGUFShards(ref string, bases []string) []assetFileSize {
@@ -232,16 +182,10 @@ func collectBrokenSplitGGUFShards(ref string, bases []string) []assetFileSize {
 	}
 	var shards []assetFileSize
 	for _, dir := range candidateDirs {
-		info, err := os.Lstat(dir)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			continue
-		}
-		canonDir, cerr := canonical(dir)
-		if cerr != nil {
-			continue
-		}
-		for _, sh := range expandSplitGGUFShardsLenient(filepath.Join(canonDir, baseName)) {
-			appendUniqueAssetFile(&shards, sh)
+		if canonDir, ok := canonicalNonSymlinkDir(dir); ok {
+			for _, sh := range expandSplitGGUFShardsLenient(filepath.Join(canonDir, baseName)) {
+				appendUniqueAssetFile(&shards, sh)
+			}
 		}
 	}
 	return shards

@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -313,26 +314,13 @@ func (s *Service) persistSettings(u UserSettings, forceCLIRefresh bool) (Setting
 		return SettingsResponse{}, Err("internal_error")
 	}
 	data, _ := json.Marshal(u)
-	f, err := os.CreateTemp(filepath.Dir(s.settingsPath), "settings-*.json")
-	if err != nil {
-		return SettingsResponse{}, Err("internal_error")
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	_, err = f.Write(data)
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err == nil {
-		err = os.Rename(name, s.settingsPath)
-	}
-	if err != nil {
+	if err := writeFileAtomic(filepath.Dir(s.settingsPath), s.settingsPath, data, 0); err != nil {
 		return SettingsResponse{}, Err("internal_error")
 	}
 	s.mu.Lock()
 	cliChanged := forceCLIRefresh || str(u.InferyardPath) != str(s.settings.InferyardPath)
 	changed := str(s.resultsRoot(u)) != str(s.resultsRoot(s.settings))
-	modelsChanged := str(s.modelsRoot(u)) != str(s.modelsRoot(s.settings)) || !slicesEqualStrings(u.ExtraModelsRoots, s.settings.ExtraModelsRoots)
+	modelsChanged := str(s.modelsRoot(u)) != str(s.modelsRoot(s.settings)) || !slices.Equal(u.ExtraModelsRoots, s.settings.ExtraModelsRoots)
 	if modelsChanged || cliChanged {
 		s.deviceGeneration++
 		s.device.Snapshot = nil

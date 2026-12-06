@@ -219,36 +219,23 @@ func reportMetrics(c *ui.Context, run core.ReportRun) {
 		columns = 2
 	}
 	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0), materialCard).Children(func() {
-		switch columns {
-		case 4:
+		for row := 0; row < len(metrics); row += columns {
+			if row > 0 {
+				cardDivider(c)
+			}
+			if columns == 1 {
+				reportMetricCell(c, metrics[row])
+				continue
+			}
+			end := min(len(metrics), row+columns)
 			ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(0).Children(func() {
-				for i, metric := range metrics {
-					if i > 0 {
+				for i := row; i < end; i++ {
+					if i > row {
 						cardVerticalDivider(c)
 					}
-					reportMetricCell(c, metric)
+					reportMetricCell(c, metrics[i])
 				}
 			})
-		case 2:
-			for row := 0; row < len(metrics); row += 2 {
-				if row > 0 {
-					cardDivider(c)
-				}
-				ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(0).Children(func() {
-					reportMetricCell(c, metrics[row])
-					if row+1 < len(metrics) {
-						cardVerticalDivider(c)
-						reportMetricCell(c, metrics[row+1])
-					}
-				})
-			}
-		default:
-			for i, metric := range metrics {
-				if i > 0 {
-					cardDivider(c)
-				}
-				reportMetricCell(c, metric)
-			}
 		}
 	})
 	if reason := reportMemoryReasonFor(c, d.MinimumAvailableReason); reason != "" {
@@ -365,28 +352,14 @@ func reportDecimal(value float64) string {
 }
 
 func reportThroughputReasonFor(c *ui.Context, reason *string) string {
-	switch emptyText(reason) {
-	case "":
+	raw := emptyText(reason)
+	if raw == "" {
 		return "—"
-	case "no_formal_requests":
-		return tr(c, "reports.throughput.reason.no_formal_requests")
-	case "terminal_window_unavailable":
-		return tr(c, "reports.throughput.reason.terminal_window_unavailable")
-	case "output_token_counts_incomplete":
-		return tr(c, "reports.throughput.reason.output_token_counts_incomplete")
-	case "no_completed_requests":
-		return tr(c, "reports.throughput.reason.no_completed_requests")
-	case "quality_not_applicable":
-		return tr(c, "reports.throughput.reason.quality_not_applicable")
-	case "thresholds_not_preregistered":
-		return tr(c, "reports.throughput.reason.thresholds_not_preregistered")
-	case "goodput_indeterminable":
-		return tr(c, "reports.throughput.reason.goodput_indeterminable")
-	case "observation_missing":
-		return tr(c, "reports.throughput.reason.observation_missing")
-	default:
-		return *reason
 	}
+	if msg, ok := l10nLookupPrefix(contextLocale(c), "reports.throughput.reason.", raw); ok {
+		return msg
+	}
+	return raw
 }
 
 func reportOutputIntervalsBody(c *ui.Context, run core.ReportRun) {
@@ -428,20 +401,13 @@ func reportMilliseconds(value *float64) string {
 }
 
 func reportIntervalReasonFor(c *ui.Context, reason *string) string {
-	switch emptyText(reason) {
-	case "":
-		return ""
-	case "no_completed_requests":
-		return tr(c, "reports.throughput.reason.no_completed_requests")
-	case "arrival_capture_missing":
-		return tr(c, "reports.intervals.reason.arrival_capture_missing")
-	case "not_streaming":
-		return tr(c, "reports.intervals.reason.not_streaming")
-	case "insufficient_blocks":
-		return tr(c, "reports.intervals.reason.insufficient_blocks")
-	case "observation_missing":
-		return tr(c, "reports.throughput.reason.observation_missing")
-	default:
-		return *reason
+	raw := emptyText(reason)
+	loc := contextLocale(c)
+	if msg, ok := l10nLookupPrefix(loc, "reports.intervals.reason.", raw); ok {
+		return msg
 	}
+	if msg, ok := l10nLookupPrefix(loc, "reports.throughput.reason.", raw); ok {
+		return msg
+	}
+	return raw
 }

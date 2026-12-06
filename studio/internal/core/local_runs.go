@@ -332,25 +332,8 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 			return failure
 		}
 		ownedStarted = true
-		if state.State == "starting" || state.State == "stopping" {
-			var wake <-chan struct{}
-			var unsub func()
-			if s.Bus != nil {
-				wake, unsub, _ = s.Bus.Subscribe()
-				defer unsub()
-			}
-			for state.State == "starting" || state.State == "stopping" {
-				if !waitEngineEventOrTick(ctx, wake, 100*time.Millisecond) {
-					return Err("cancelled")
-				}
-				state = s.Engine()
-			}
-		}
-		if state.State != "running" {
-			if state.Error != nil {
-				return state.Error
-			}
-			return Err("engine_start_failed")
+		if state, failure = s.awaitSingleEngineReady(ctx, state, true); failure != nil {
+			return failure
 		}
 	}
 	if ctx.Err() != nil {
@@ -410,6 +393,33 @@ func (s *Service) finishCandidatePreparation(t *runEntry, ctx context.Context, f
 		t.Task.State = "cancelled"
 	}
 	s.state(t)
+}
+
+func (s *Service) awaitSingleEngineReady(ctx context.Context, state EngineState, waitStopping bool) (EngineState, *ApiError) {
+	waiting := func(st string) bool {
+		return st == "starting" || (waitStopping && st == "stopping")
+	}
+	if waiting(state.State) {
+		var wake <-chan struct{}
+		if s.Bus != nil {
+			var unsub func()
+			wake, unsub, _ = s.Bus.Subscribe()
+			defer unsub()
+		}
+		for waiting(state.State) {
+			if !waitEngineEventOrTick(ctx, wake, 100*time.Millisecond) {
+				return state, Err("cancelled")
+			}
+			state = s.Engine()
+		}
+	}
+	if state.State != "running" {
+		if state.Error != nil {
+			return state, state.Error
+		}
+		return state, Err("engine_start_failed")
+	}
+	return state, nil
 }
 
 func waitEngineEventOrTick(ctx context.Context, wake <-chan struct{}, fallback time.Duration) bool {

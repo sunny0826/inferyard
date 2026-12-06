@@ -9,10 +9,12 @@ import os
 import struct
 from pathlib import Path
 
-from inferyard.contracts.validation import strict_json_loads, json_bytes
+from inferyard.contracts.validation import json_bytes, strict_json_loads
 from inferyard.errors import ContractError, PreflightError
 
 MAX_DIRECTORY_BYTES = 16 * 1024**2
+_REQUIRED_KEYS = frozenset({"components", "objects", "bindings", "uses", "files"})
+_ALLOWED_KEYS = _REQUIRED_KEYS | {"metadata", "provenance"}
 
 
 def inspect_asset(config):
@@ -40,20 +42,13 @@ def inspect_asset(config):
 
 
 def inspect_native(directory, artifact_id, length, size, model):
-    required = {"components", "objects", "bindings", "uses", "files"}
-    if (
-        type(directory) is not dict
-        or not required <= directory.keys()
-        or not directory.keys() <= required | {"metadata", "provenance"}
-    ):
+    if type(directory) is not dict or not _REQUIRED_KEYS <= directory.keys() <= _ALLOWED_KEYS:
         raise PreflightError("lab_native_directory_invalid")
     components, files = directory["components"], directory["files"]
     if (
         type(components) is not dict
         or "text" not in components
-        or any(
-            type(v) is not dict or type(v.get("config")) is not dict for v in components.values()
-        )
+        or any(type(v) is not dict or type(v.get("config")) is not dict for v in components.values())
     ):
         raise PreflightError("lab_native_components_invalid")
     if type(files) is not list or len(files) != 1:
@@ -73,21 +68,15 @@ def inspect_native(directory, artifact_id, length, size, model):
     objects = directory["objects"]
     if type(objects) is not list or not objects or len(objects) > 100_000:
         raise PreflightError("lab_native_objects_invalid")
-    previous_end = 0
-    ids = set()
+    previous_end, ids = 0, set()
     for obj in objects:
         if type(obj) is not dict:
             raise PreflightError("lab_native_objects_invalid")
         offset, count, identifier = obj.get("offset"), obj.get("bytes"), obj.get("id")
         if (
-            type(offset) is not int
-            or type(count) is not int
-            or count <= 0
-            or offset < previous_end
-            or offset + count > entry["payload_bytes"]
-            or type(identifier) is not str
-            or not identifier
-            or identifier in ids
+            type(offset) is not int or type(count) is not int or count <= 0
+            or offset < previous_end or offset + count > entry["payload_bytes"]
+            or type(identifier) is not str or not identifier or identifier in ids
         ):
             raise PreflightError("lab_native_objects_invalid")
         previous_end = offset + count

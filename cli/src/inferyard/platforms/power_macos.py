@@ -3,6 +3,20 @@
 import re
 
 from inferyard.contracts.power_policy import LEGACY_SOURCE, SOURCE, valid_power_policy
+from inferyard.platforms.macos_native import cf_cstr, load_cf_iokit
+
+_CF_CACHE: dict[int, tuple[object, object]] = {}
+
+
+def _policy_record(source: str, ac_online: bool, low_power_mode: int, power_mode) -> dict:
+    return {
+        "source": source,
+        "ac_online": ac_online,
+        "low_power_mode": low_power_mode,
+        "power_mode": "unsupported" if power_mode is None else power_mode,
+        "power_mode_supported": power_mode is not None,
+    }
+
 
 def parse(text, ac_online):
     if type(ac_online) is not bool or not isinstance(text, str):
@@ -15,8 +29,7 @@ def parse(text, ac_online):
                 return None
             sections[active] = {}
         elif active:
-            match = re.fullmatch(r"\s+(lowpowermode|powermode)\s+([0-2])\s*", line)
-            if match:
+            if match := re.fullmatch(r"\s+(lowpowermode|powermode)\s+([0-2])\s*", line):
                 key, value = match.groups()
                 if key in sections[active]:
                     return None
@@ -26,39 +39,16 @@ def parse(text, ac_online):
     values = sections.get("AC Power" if ac_online else "Battery Power", {})
     if values.get("lowpowermode") not in (0, 1):
         return None
-    return {
-        "source": LEGACY_SOURCE,
-        "ac_online": ac_online,
-        "low_power_mode": values["lowpowermode"],
-        "power_mode": values.get("powermode", "unsupported"),
-        "power_mode_supported": "powermode" in values,
-    }
+    return _policy_record(LEGACY_SOURCE, ac_online, values["lowpowermode"], values.get("powermode"))
 
 
 def native_policy(ac_online, low_power_mode, power_mode):
     """Build the current IOKit policy. power_mode None means the key is absent."""
-    if (
-        type(ac_online) is not bool
-        or type(low_power_mode) is not int
-        or low_power_mode not in (0, 1)
-    ):
+    if type(ac_online) is not bool or type(low_power_mode) is not int or low_power_mode not in (0, 1):
         return None
-    if power_mode is None:
-        mode, supported = "unsupported", False
-    elif type(power_mode) is int and power_mode in (0, 1, 2):
-        mode, supported = power_mode, True
-    else:
+    if power_mode is not None and (type(power_mode) is not int or power_mode not in (0, 1, 2)):
         return None
-    return {
-        "source": SOURCE,
-        "ac_online": ac_online,
-        "low_power_mode": low_power_mode,
-        "power_mode": mode,
-        "power_mode_supported": supported,
-    }
-
-
-_CF_CACHE: dict[int, tuple[object, object]] = {}
+    return _policy_record(SOURCE, ac_online, low_power_mode, power_mode)
 
 
 def read_native():
@@ -70,54 +60,32 @@ def read_native():
 
 
 def _cf():
-    import ctypes
+    import ctypes as c
 
-    key = id(ctypes.CDLL)
-    cached = _CF_CACHE.get(key)
-    if cached is not None:
+    key = id(c.CDLL)
+    if (cached := _CF_CACHE.get(key)) is not None:
         return cached
-
-    core = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-    iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
-    core.CFStringGetCString.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_char_p,
-        ctypes.c_long,
-        ctypes.c_uint,
-    ]
-    core.CFStringGetCString.restype = ctypes.c_bool
-    core.CFRelease.argtypes = [ctypes.c_void_p]
-    core.CFRelease.restype = None
-    core.CFGetTypeID.argtypes = [ctypes.c_void_p]
-    core.CFGetTypeID.restype = ctypes.c_ulong
-    core.CFNumberGetTypeID.restype = ctypes.c_ulong
-    core.CFDictionaryGetTypeID.restype = ctypes.c_ulong
-    core.CFNumberIsFloatType.argtypes = [ctypes.c_void_p]
-    core.CFNumberIsFloatType.restype = ctypes.c_bool
-    core.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-    core.CFDictionaryGetValue.restype = ctypes.c_void_p
-    core.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint]
-    core.CFStringCreateWithCString.restype = ctypes.c_void_p
-    core.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
-    core.CFNumberGetValue.restype = ctypes.c_bool
-    iokit.IOPSCopyPowerSourcesInfo.restype = ctypes.c_void_p
-    iokit.IOPSGetProvidingPowerSourceType.argtypes = [ctypes.c_void_p]
-    iokit.IOPSGetProvidingPowerSourceType.restype = ctypes.c_void_p
-    iokit.IOPMCopyPMPreferences.restype = ctypes.c_void_p
+    pair = load_cf_iokit(
+        {
+            "CFStringGetCString": ([c.c_void_p, c.c_char_p, c.c_long, c.c_uint], c.c_bool),
+            "CFRelease": ([c.c_void_p], None),
+            "CFGetTypeID": ([c.c_void_p], c.c_ulong),
+            "CFNumberGetTypeID": ([], c.c_ulong),
+            "CFDictionaryGetTypeID": ([], c.c_ulong),
+            "CFNumberIsFloatType": ([c.c_void_p], c.c_bool),
+            "CFDictionaryGetValue": ([c.c_void_p, c.c_void_p], c.c_void_p),
+            "CFStringCreateWithCString": ([c.c_void_p, c.c_char_p, c.c_uint], c.c_void_p),
+            "CFNumberGetValue": ([c.c_void_p, c.c_int, c.c_void_p], c.c_bool),
+        },
+        {
+            "IOPSCopyPowerSourcesInfo": ([], c.c_void_p),
+            "IOPSGetProvidingPowerSourceType": ([c.c_void_p], c.c_void_p),
+            "IOPMCopyPMPreferences": ([], c.c_void_p),
+        },
+    )
     if len(_CF_CACHE) < 4:
-        _CF_CACHE[key] = (core, iokit)
-    return core, iokit
-
-
-def _text(core, ref):
-    import ctypes
-
-    if not ref:
-        return None
-    buffer = ctypes.create_string_buffer(256)
-    if not core.CFStringGetCString(ref, buffer, 256, 0x08000100):
-        return None
-    return buffer.value.decode()
+        _CF_CACHE[key] = pair
+    return pair
 
 
 def _number(core, ref):
@@ -146,34 +114,27 @@ def _section(core, preferences, name):
             core.CFRelease(key)
 
 
-def _setting(core, section, name):
-    return _number(core, _section(core, section, name))
-
-
 def _read_iokit():
     core, iokit = _cf()
-    blob = iokit.IOPSCopyPowerSourcesInfo()
-    preferences = iokit.IOPMCopyPMPreferences()
+    blob, preferences = iokit.IOPSCopyPowerSourcesInfo(), iokit.IOPMCopyPMPreferences()
     try:
         if not blob or not preferences:
             return None, None
-        kind = _text(core, iokit.IOPSGetProvidingPowerSourceType(blob))
+        kind = cf_cstr(core, iokit.IOPSGetProvidingPowerSourceType(blob))
         ac = True if kind == "AC Power" else False if kind == "Battery Power" else None
         if ac is None:
             return None, None
-        section = _section(core, preferences, "AC Power" if ac else "Battery Power")
-        if not section:
+        if not (section := _section(core, preferences, "AC Power" if ac else "Battery Power")):
             return ac, None
-        low = _setting(core, section, "LowPowerMode")
-        mode = _setting(core, section, "powermode")
+        low = _number(core, _section(core, section, "LowPowerMode"))
+        mode = _number(core, _section(core, section, "powermode"))
         if mode is None:
-            mode = _setting(core, section, "PowerMode")
+            mode = _number(core, _section(core, section, "PowerMode"))
         return ac, native_policy(ac, low, mode)
     finally:
-        if blob:
-            core.CFRelease(blob)
-        if preferences:
-            core.CFRelease(preferences)
+        for ref in (blob, preferences):
+            if ref:
+                core.CFRelease(ref)
 
 
 def assess(snapshots, conditions):

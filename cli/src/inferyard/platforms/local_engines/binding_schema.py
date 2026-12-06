@@ -1,12 +1,62 @@
-"""Closed local binding structure, independent of historical binding parsers."""
+"""Closed local binding and runtime snapshot schemas."""
+
+from __future__ import annotations
 
 import ipaddress
 from urllib.parse import urlsplit
 
 from inferyard.contracts.engine_profiles import LOCAL_FAMILIES
-from inferyard.contracts.schemas_common import HASH, LABEL, NAT, POS, VERSION, array, enum, obj
+from inferyard.contracts.schemas_common import (
+    HASH,
+    LABEL,
+    NAT,
+    POS,
+    VERSION,
+    array,
+    enum,
+    nullable,
+    obj,
+)
+from inferyard.contracts.schemas_local_engines import INSTALLATION
 from inferyard.contracts.validation import validate_value
 from inferyard.errors import PreflightError
+
+_PYTHON = obj(
+    {
+        "path": array(LABEL),
+        "prefix": LABEL,
+        "base_prefix": LABEL,
+        "paths": obj(
+            dict.fromkeys(
+                ("stdlib", "platstdlib", "purelib", "platlib", "include", "platinclude", "scripts", "data"),
+                LABEL,
+            )
+        ),
+        "version": {"type": "array", "items": POS, "minItems": 2, "maxItems": 2},
+        "site_packages": LABEL,
+        "import_roots": array(LABEL),
+        "entrypoint_sources": array(LABEL, 1),
+    }
+)
+_ENTRY = obj({"path": LABEL, "sha256": HASH, "size": NAT, "symlink": nullable(LABEL)})
+RUNTIME = obj(
+    {
+        "schema_version": VERSION,
+        "definition": enum("local-engine-runtime.v1"),
+        "installation": INSTALLATION,
+        "python": nullable(_PYTHON),
+        "unresolved_libraries": array(
+            obj(
+                {
+                    "path": LABEL,
+                    "dependency": LABEL,
+                    "reason": enum("unresolved", "ambiguous_or_outside_inventory"),
+                }
+            )
+        ),
+        "roots": array(obj({"path": LABEL, "entries": array(_ENTRY)})),
+    }
+)
 
 MODEL = obj(
     {
@@ -83,15 +133,13 @@ def validate(binding, config):
         or service["model_binding"]["engine"] != engine["family"]
         or service["model_binding"]["path"] != config["model"]["local_path"]
         or ("observer" in service) != (engine["family"] == "lmstudio")
+        or ("observer" in service and service["observer"]["instance_id"] != engine["served_model"])
     ):
         raise PreflightError("local_engine_binding_invalid")
-    if "observer" in service and service["observer"]["instance_id"] != engine["served_model"]:
-        raise PreflightError("local_engine_binding_invalid")
-    workers = service["workers"]
-    identifiers = [row["pid"] for row in workers]
+    identifiers = [row["pid"] for row in service["workers"]]
     if identifiers != sorted(set(identifiers)) or service["pid"] in identifiers:
         raise PreflightError("local_engine_binding_invalid")
-    parents = {row["pid"]: row["parent_pid"] for row in workers}
+    parents = {row["pid"]: row["parent_pid"] for row in service["workers"]}
     for pid in identifiers:
         seen = set()
         while pid != service["pid"]:

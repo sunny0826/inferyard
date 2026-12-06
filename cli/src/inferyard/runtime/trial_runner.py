@@ -8,15 +8,15 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from inferyard.analysis.input_lengths import bind_token_counts, check_input_target
+from inferyard.analysis.ledger import read_trial
 from inferyard.analysis.scoring import ScoringContext, score_case
 from inferyard.config.bundle import require_review
 from inferyard.config.plan_inputs import validate_workload_inputs
 from inferyard.contracts.engine_profiles import is_local
-from inferyard.errors import ContractError, EvidenceError, PreflightError, UnsupportedFormat
 from inferyard.contracts.error_reasons import safe_reason
-from inferyard.evidence.journal import TrialJournal, trial_for, trial_inputs
-from inferyard.analysis.ledger import read_trial
 from inferyard.contracts.redaction import Redactor
+from inferyard.errors import ContractError, EvidenceError, PreflightError, UnsupportedFormat
+from inferyard.evidence.journal import TrialJournal, trial_for, trial_inputs
 from inferyard.evidence.storage import read_json
 from inferyard.evidence.token_budgets import collect_budgets
 from inferyard.platforms.identity import memory_available, process_start_ticks, static_preflight
@@ -27,6 +27,7 @@ from inferyard.runtime.runner import (
     Dependencies,
     _guard as _default_guard,
     read_configuration_source,
+    resolve_secret,
     transport_config,
 )
 from inferyard.runtime.safety import SafetyGuard, monitor
@@ -36,12 +37,13 @@ from inferyard.runtime.signals import install_termination_handler
 from inferyard.runtime.trial_finalization import finish_trial
 from inferyard.runtime.trial_lifecycle import (
     InitialIdle,
+    SingleProfile,
+    TrialDeadline,
     prepare_service,
     probe_service,
     run_formal,
     warmup_and_baseline,
 )
-from inferyard.runtime.trial_profile import SingleProfile, TrialDeadline
 
 
 @dataclass
@@ -54,113 +56,68 @@ class TrialDependencies(Dependencies):
 
 
 async def run_trial(
-    plan,
-    trial_id,
-    loaded,
-    output_root,
-    *,
-    parent=None,
-    resume_case_ids=(),
-    diagnostic=False,
-    recovery_confirm=None,
-    recovery_note=None,
-    dependencies=None,
-    host_lock=None,
-    service_binding=None,
-    wall_budget_seconds=None,
-    scoring_context=None,
-    source_identity=None,
-    profile: SingleProfile | None = None,
+    plan, trial_id, loaded, output_root, *, parent=None, resume_case_ids=(), diagnostic=False,
+    recovery_confirm=None, recovery_note=None, dependencies=None, host_lock=None,
+    service_binding=None, wall_budget_seconds=None, scoring_context=None,
+    source_identity=None, profile: SingleProfile | None = None,
 ):
     single = profile is not None
-    if (
-        not single
-        and os.name == "nt"
-        and dependencies is None
-        and loaded.config.to_dict()["engine"]["adapter"] not in WINDOWS_BATCH_ADAPTERS
-    ):
+    if not single and os.name == "nt" and dependencies is None and loaded.config.to_dict()["engine"]["adapter"] not in WINDOWS_BATCH_ADAPTERS:
         raise PreflightError("windows_phase2_live_not_supported")
     config, bundle = loaded.config.to_dict(), loaded.bundle.to_dict()
     deps = dependencies or TrialDependencies(adapter=adapter_factory(config["engine"]["adapter"]))
     if single:
         store = profile.store
-        started_at, allowed_seconds, secret = (
-            profile.started_at,
-            profile.allowed_seconds,
-            profile.secret,
-        )
+        started_at, allowed_seconds, secret = profile.started_at, profile.allowed_seconds, profile.secret
     else:
         trial = trial_for(plan, trial_id)
         allowed_seconds = (
             min(trial["total_budget_seconds"], wall_budget_seconds)
-            if wall_budget_seconds is not None
-            else trial["total_budget_seconds"]
+            if wall_budget_seconds is not None else trial["total_budget_seconds"]
         )
         if allowed_seconds <= 0:
             raise PreflightError("experiment_wall_budget_exhausted")
-        started_at = time.monotonic()
-        secret_name = config["endpoint"].get("api_key_env")
-        secret = os.environ.get(secret_name) if secret_name else None
-        if secret_name and not secret:
-            raise PreflightError("credential_reference_unavailable")
+        started_at, secret = time.monotonic(), resolve_secret(config)
         configuration_source = read_configuration_source(loaded)
-        _, workload = trial_inputs(
-            plan, trial_id, config, bundle, resume_case_ids=resume_case_ids, parent=parent
-        )
-        validate_workload_inputs(
-            workload, config, bundle, experiment_profile=plan["experiment"].get("profile")
-        )
+        _, workload = trial_inputs(plan, trial_id, config, bundle, resume_case_ids=resume_case_ids, parent=parent)
+        validate_workload_inputs(workload, config, bundle, experiment_profile=plan["experiment"].get("profile"))
         journal_cls = getattr(deps, "journal", TrialJournal)
         journal_extra = (
-            {
-                "pre_encoded_config": loaded.config.to_bytes(),
-                "pre_encoded_bundle": loaded.bundle.to_bytes(),
-            }
-            if journal_cls is TrialJournal
-            else {}
+            {"pre_encoded_config": loaded.config.to_bytes(), "pre_encoded_bundle": loaded.bundle.to_bytes()}
+            if journal_cls is TrialJournal else {}
         )
         store = journal_cls(
-            output_root,
-            plan,
-            trial_id,
-            config,
-            bundle,
-            redactor=Redactor([secret] if secret else []),
-            parent=parent,
-            resume_case_ids=resume_case_ids,
-            diagnostic=diagnostic,
+            output_root, plan, trial_id, config, bundle,
+            redactor=Redactor([secret] if secret else []), parent=parent,
+            resume_case_ids=resume_case_ids, diagnostic=diagnostic,
             scoring_context=scoring_context or ScoringContext(),
-            source_identity=source_identity,
-            configuration_source=configuration_source,
-            **journal_extra,
+            source_identity=source_identity, configuration_source=configuration_source, **journal_extra,
         )
+
     lock, locked = host_lock or deps.lock(), False
-    adapter = sampler = sampler_task = execution = None
+    adapter = sampler = sampler_task = execution = safety = safety_task = safety_reason = safety_trace = None
     identity, reason, code = {}, "plan_finished", 0
-    safety = safety_task = safety_reason = safety_trace = None
     restore_signal = install_termination_handler() if single else None
     deadline = TrialDeadline(started_at, allowed_seconds, profile=profile)
-    current = deadline.current
-    idle_state = InitialIdle() if single else None
+    current, idle_state = deadline.current, InitialIdle() if single else None
 
-    def check_guard(config, files, *, periodic=False, service=True, thermal=False):
-        config = transport_config(config, adapter)
+    def check_guard(cfg, fls, *, periodic=False, service=True, thermal=False):
+        cfg = transport_config(cfg, adapter)
         if single:
             deadline.check()
-        if single and not is_local(config):
-            deadline.check()
-            deps.guard(config, files)
-            deadline.check()
-            return
+            if not is_local(cfg):
+                deps.guard(cfg, fls)
+                deadline.check()
+                return
         budget = plan["experiment"]["budget"]
         if shutil.disk_usage(store.path).free < budget["min_disk_bytes"]:
             raise PreflightError("disk_safety_budget_reached")
         if memory_available() < budget["min_available_memory_bytes"]:
             raise PreflightError("memory_safety_budget_reached")
-        if not (is_local(config) and periodic):
+        if not (is_local(cfg) and periodic):
             if service:
-                deps.guard(config, files)
-            elif not all(item.unchanged() for item in files):
+                deps.guard(cfg, fls)
+            elif not all(item.unchanged() for item in fls):
                 raise PreflightError("identity_file_changed")
         if safety is not None:
             if thermal and isinstance(safety, SafetyGuard):
@@ -168,15 +125,12 @@ async def run_trial(
             else:
                 safety.check(periodic=periodic)
 
-    def guard(config, files, *, periodic=False, service=True, thermal=False):
+    def guard(cfg, fls, *, periodic=False, service=True, thermal=False):
         if safety_trace is None:
-            return check_guard(config, files, periodic=periodic, service=service, thermal=thermal)
+            return check_guard(cfg, fls, periodic=periodic, service=service, thermal=thermal)
         return safety_trace.check(
-            lambda: check_guard(
-                config, files, periodic=periodic, service=service, thermal=thermal
-            ),
-            safety,
-            periodic=periodic,
+            lambda: check_guard(cfg, fls, periodic=periodic, service=service, thermal=thermal),
+            safety, periodic=periodic,
         )
 
     def safety_stop(value):
@@ -194,7 +148,9 @@ async def run_trial(
         elif lock.fd is None:
             raise PreflightError("host_lock_not_held")
         from inferyard.config.environment_binding import run_preflight
-        from inferyard.runtime.service_reuse import record_reuse
+        from inferyard.platforms.identity import verify_process as _orig_verify_process
+        from inferyard.runtime import runner as _runner_mod
+        from inferyard.runtime.local_host import admit, record_reuse, safety_policy
 
         if single:
             record_reuse(store, parent, config, lock)
@@ -206,87 +162,58 @@ async def run_trial(
             if not diagnostic:
                 require_review(loaded.bundle)
             record_reuse(store, parent, config, lock, serial_continuation=True)
-            if (
-                service_binding
-                and parent is None
-                and service_binding.get("transition") == "same_process"
-                and lock.state
-                and lock.state.get("dirty")
-            ):
+            if service_binding and parent is None and service_binding.get("transition") == "same_process" and lock.state and lock.state.get("dirty"):
                 raise PreflightError("dirty_service_requires_bound_recovery")
+
         identity, files = run_preflight(
-            deps.preflight,
-            config,
+            deps.preflight, config,
             diagnostic=diagnostic or (single and profile.kind != "run"),
             policy=plan["experiment"].get("environment_admission"),
         )
-        from inferyard.platforms.identity import verify_process as _orig_verify_process
-        from inferyard.runtime import runner as _runner_mod
-
-        preflight_local_bound = (
-            is_local(config)
-            and deps.preflight is static_preflight
-            and deps.guard is _default_guard
-            and isinstance(identity.get("process"), dict)
-            and "pid" in identity["process"]
-        )
+        local_engine = is_local(config)
+        default_preflight = deps.preflight is static_preflight and deps.guard is _default_guard
+        has_proc = isinstance(identity.get("process"), dict) and "pid" in identity["process"]
+        preflight_local_bound = local_engine and default_preflight and has_proc
         preflight_prism_bound = (
-            not is_local(config)
-            and deps.preflight is static_preflight
-            and deps.guard is _default_guard
+            not local_engine and default_preflight and has_proc
             and _runner_mod.verify_process is _orig_verify_process
-            and isinstance(identity.get("process"), dict)
-            and "pid" in identity["process"]
         )
 
-        def _confirm_local_incarnation() -> None:
+        def _confirm_incarnation(include_workers: bool, err: str) -> None:
             proc_info = identity["process"]
-            for row in (proc_info, *proc_info.get("workers", ())):
-                if process_start_ticks(row["pid"]) != row["start_ticks"]:
-                    raise PreflightError("local_engine_bound_service_changed")
+            rows = (proc_info, *proc_info.get("workers", ())) if include_workers else (proc_info,)
+            if any(process_start_ticks(r["pid"]) != r["start_ticks"] for r in rows):
+                raise PreflightError(err)
 
-        def _confirm_prism_incarnation() -> None:
-            proc_info = identity["process"]
-            if process_start_ticks(proc_info["pid"]) != proc_info["start_ticks"]:
-                raise PreflightError("service_process_identity_changed")
+        def _guard_bound() -> None:
+            if preflight_local_bound:
+                _confirm_incarnation(True, "local_engine_bound_service_changed")
+                guard(config, files, service=False)
+            elif preflight_prism_bound:
+                _confirm_incarnation(False, "service_process_identity_changed")
+                guard(config, files, service=False)
+            else:
+                guard(config, files)
 
-        policy = None if single else plan["experiment"].get("safety")
-        if is_local(config):
-            from inferyard.runtime.local_profile import safety_policy
-
-            policy = safety_policy(plan, config)
+        policy = safety_policy(plan, config) if local_engine else (None if single else plan["experiment"].get("safety"))
         if policy is not None:
             safety = getattr(deps, "safety", SafetyGuard)(policy, config, deps.environment)
             if isinstance(safety, SafetyGuard):
                 safety.environment_admission = plan["experiment"].get("environment_admission")
             safety_trace = SafetyTrace(store, policy["interval_seconds"])
             store.observe("safety_policy", safety.metadata(), stage="prepare")
-        if not single or is_local(config):
-            if preflight_local_bound:
-                _confirm_local_incarnation()
-                guard(config, files, service=False)
-            elif preflight_prism_bound:
-                _confirm_prism_incarnation()
-                guard(config, files, service=False)
-            else:
-                guard(config, files)
+        if not single or local_engine:
+            _guard_bound()
         if policy is not None:
             safety_task = asyncio.create_task(
-                monitor(
-                    policy["interval_seconds"],
-                    lambda: guard(config, files, periodic=True),
-                    safety_stop,
-                )
+                monitor(policy["interval_seconds"], lambda: guard(config, files, periodic=True), safety_stop)
             )
         identity["files"] = [asdict(f) for f in files]
-        if not is_local(config):
+        if not local_engine:
             manifest_rel = config["engine"].get("runtime_library_manifest")
-            identity["runtime_library_hashes"] = (
-                read_json(Path(manifest_rel)) if manifest_rel else {}
-            )
+            identity["runtime_library_hashes"] = read_json(Path(manifest_rel)) if manifest_rel else {}
         store.observe("environment", identity["environment"], stage="start")
-        if is_local(config):
-            from inferyard.runtime.local_host import admit
+        if local_engine:
             from inferyard.runtime.lock import process_start_ticks as lock_start_ticks
 
             admit(lock, config, bundle, identity, lock_start_ticks)
@@ -296,54 +223,30 @@ async def run_trial(
 
             if getattr(adapter, "_verify_binding", None) is verify_bound_service:
                 adapter.seed_verified_binding(config, identity["process"])
-        if preflight_local_bound:
-            _confirm_local_incarnation()
-            guard(config, files, service=False)
-        elif preflight_prism_bound:
-            _confirm_prism_incarnation()
-            guard(config, files, service=False)
-        else:
-            guard(config, files)
+        _guard_bound()
         if single:
             deadline.check()
         else:
             adapter.cache_protocol = store.cache_protocol
         await prepare_service(
-            adapter,
-            config,
-            store,
-            lock,
-            recovery_confirm=recovery_confirm,
-            recovery_note=recovery_note,
-            single_kind=profile.kind if single else None,
-            idle_state=idle_state,
+            adapter, config, store, lock, recovery_confirm=recovery_confirm, recovery_note=recovery_note,
+            single_kind=profile.kind if single else None, idle_state=idle_state,
         )
         if getattr(adapter, "template_identity", None) is not None:
             identity["template_identity"] = adapter.template_identity
         by_id = {c["case_id"]: c for c in bundle["cases"]}
         budgets = await collect_budgets(
-            adapter,
-            config,
-            bundle,
-            store.selected,
-            **({"kind": profile.kind} if single else {}),
+            adapter, config, bundle, store.selected, **({"kind": profile.kind} if single else {})
         )
         if single:
             deadline.check()
         store.observe("token_budgets", budgets, stage="prepare")
         workload = None
         if not single:
-            workload = next(
-                w
-                for w in plan["experiment"]["workloads"]
-                if w["workload_id"] == trial["workload_id"]
-            )
+            workload = next(w for w in plan["experiment"]["workloads"] if w["workload_id"] == trial["workload_id"])
             counts = bind_token_counts(
-                store.selected,
-                budgets,
-                workload["output_budget_tokens"],
-                source="/lab/v1/token-budget"
-                if config["engine"]["adapter"] in ("kvmem", "ninfer")
+                store.selected, budgets, workload["output_budget_tokens"],
+                source="/lab/v1/token-budget" if config["engine"]["adapter"] in ("kvmem", "ninfer")
                 else "apply-template+tokenize:add_special,parse_special",
             )
             target_check = check_input_target(workload, store.selected, counts)
@@ -353,33 +256,20 @@ async def run_trial(
         sampler = deps.sampler(store, config)
         sampler.use_start_environment(identity["environment"])
         sampler_task = asyncio.create_task(sampler.run())
+
         def request_guard(cfg, fls, *, service=True):
             if preflight_prism_bound and service:
-                _confirm_prism_incarnation()
+                _confirm_incarnation(False, "service_process_identity_changed")
                 return guard(cfg, fls, service=False)
             return guard(cfg, fls, service=service)
 
         execution = TrialRequests(
-            store,
-            config,
-            bundle,
-            adapter,
-            sampler,
-            sampler_task,
-            lock,
-            request_guard,
-            files,
-            scorer=deps.scorer,
+            store, config, bundle, adapter, sampler, sampler_task, lock, request_guard, files, scorer=deps.scorer
         )
         deadline.execution = execution
         if single and profile.kind == "check":
             await probe_service(
-                execution,
-                adapter,
-                config,
-                store,
-                budgets,
-                identity,
+                execution, adapter, config, store, budgets, identity,
                 output_budget_tokens=workload["output_budget_tokens"] if workload else None,
                 check_budget=deadline.check,
             )
@@ -387,13 +277,9 @@ async def run_trial(
                 store.observe("identity", identity, stage="post_probe")
             reason = "check_only_no_formal_cases"
         else:
-            await warmup_and_baseline(
-                execution, config, sampler, sleep=profile.sleep if single else asyncio.sleep
-            )
+            await warmup_and_baseline(execution, config, sampler, sleep=profile.sleep if single else asyncio.sleep)
             await run_formal(
-                execution,
-                store,
-                bundle["cases"] if single else [by_id[cid] for cid in store.selected],
+                execution, store, bundle["cases"] if single else [by_id[cid] for cid in store.selected],
                 duration_protocol=None if single else store.duration_protocol,
                 capacity_stop=None if single else plan["experiment"].get("capacity_stop"),
             )
@@ -411,17 +297,13 @@ async def run_trial(
             guard(config, files, service=False, thermal=True)
     except asyncio.CancelledError:
         code, reason = (
-            (3, safety_reason)
-            if safety_reason is not None
-            else (3, deadline.reason)
-            if deadline.expired
+            (3, safety_reason) if safety_reason is not None
+            else (3, deadline.reason) if deadline.expired
             else (130, "user_cancelled")
         )
         if single and idle_state.pending and not (lock.state and lock.state.get("dirty")):
             try:
-                lock.dirty(
-                    store.run_id, config["endpoint"], "initial_idle_unknown", kind=profile.kind
-                )
+                lock.dirty(store.run_id, config["endpoint"], "initial_idle_unknown", kind=profile.kind)
             except (EvidenceError, OSError) as exc:
                 code, reason = 4, safe_reason(exc, "evidence_io_error")
     except UnsupportedFormat:
@@ -438,24 +320,11 @@ async def run_trial(
             budget_task.cancel()
             if safety_task is not None:
                 safety_task.cancel()
-            await asyncio.gather(
-                budget_task, *([safety_task] if safety_task else []), return_exceptions=True
-            )
+            await asyncio.gather(budget_task, *([safety_task] if safety_task else []), return_exceptions=True)
             code, reason = await finish_trial(
-                store,
-                adapter,
-                sampler,
-                sampler_task,
-                identity,
-                deps.environment,
-                code,
-                reason,
-                lock=lock,
-                locked=locked,
-                safety=safety,
-                started_at=started_at,
-                allowed_seconds=allowed_seconds,
-                single=single,
+                store, adapter, sampler, sampler_task, identity, deps.environment, code, reason,
+                lock=lock, locked=locked, safety=safety, started_at=started_at,
+                allowed_seconds=allowed_seconds, single=single,
             )
         finally:
             if restore_signal is not None:
@@ -467,13 +336,8 @@ async def run_trial(
             code, reason, summary = 4, safe_reason(exc, "evidence_reconstruction_failed"), None
         if code == 0 and execution and execution.unscorable:
             code, reason = 3, "unscorable_case"
-        return (
-            code,
-            {"summary": summary, "reason": reason, "observation": observation_manifest(adapter)},
-            store.path,
-        )
-    readout = getattr(deps, "readout", None)
-    metadata = {}
+        return code, {"summary": summary, "reason": reason, "observation": observation_manifest(adapter)}, store.path
+    readout, metadata = getattr(deps, "readout", None), {}
     data = readout(store) if readout is not None else read_trial(store.path, metadata=metadata)
     data["service_drain"] = metadata.get("service_drain")
     if code == 0 and execution and execution.unscorable:

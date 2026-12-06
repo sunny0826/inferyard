@@ -60,7 +60,7 @@ func (s *Service) inspectRunForResume(u UserSettings, path string) (RunSummary, 
 				return RunSummary{}, Err("not_found")
 			}
 			if _, err := os.Lstat(filepath.Join(cur, "batch.json")); !os.IsNotExist(err) {
-				if _, err := readRegularJSONObject(filepath.Join(cur, "batch.json")); err != nil {
+				if _, err := evidence.ReadRegularJSONObject(filepath.Join(cur, "batch.json")); err != nil {
 					return RunSummary{}, Err("not_found")
 				}
 				if i+1 >= len(parts) || parts[i+1] != "runs" {

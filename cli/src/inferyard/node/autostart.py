@@ -10,7 +10,14 @@ import shlex
 import shutil
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
+
+from inferyard.node._common import read_json_dict
+
+WINDOWS_RUN_KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+WINDOWS_RUN_VALUE = "InferYardAgent"
+WINDOWS_BACKGROUND_FLAGS = 0x00000200 | 0x08000000
 
 
 def agent_command(state_dir: Path, *, windows: bool = False) -> list[str]:
@@ -24,44 +31,36 @@ def agent_command(state_dir: Path, *, windows: bool = False) -> list[str]:
 
 
 def launch_agent(state_dir: Path) -> dict:
-    command = agent_command(state_dir)
+    log = str(state_dir / "agent.log")
     return {
         "Label": "io.inferyard.agent",
-        "ProgramArguments": command,
+        "ProgramArguments": agent_command(state_dir),
         "RunAtLoad": True,
         "KeepAlive": True,
         "ProcessType": "Background",
-        "StandardOutPath": str(state_dir / "agent.log"),
-        "StandardErrorPath": str(state_dir / "agent.log"),
+        "StandardOutPath": log,
+        "StandardErrorPath": log,
     }
 
 
 def systemd_unit(state_dir: Path) -> str:
-    command = shlex.join(agent_command(state_dir))
     return (
         "[Unit]\nDescription=InferYard Node Agent\nAfter=network-online.target\n\n"
         "[Service]\nType=simple\n"
-        f"ExecStart={command}\nRestart=on-failure\nRestartSec=5\n"
+        f"ExecStart={shlex.join(agent_command(state_dir))}\nRestart=on-failure\nRestartSec=5\n"
         f"WorkingDirectory={state_dir}\n\n"
         "[Install]\nWantedBy=default.target\n"
     )
 
 
 def fallback_script(state_dir: Path) -> str:
-    command = shlex.join(agent_command(state_dir))
-    log = shlex.quote(str(state_dir / "agent.log"))
-    pid = shlex.quote(str(state_dir / "agent.pid"))
+    log, pid = shlex.quote(str(state_dir / "agent.log")), shlex.quote(str(state_dir / "agent.pid"))
     return (
         "#!/bin/sh\nset -eu\n"
-        f"if [ -f {pid} ] && kill -0 \"$(cat {pid})\" 2>/dev/null; then exit 0; fi\n"
-        f"nohup {command} >> {log} 2>&1 &\n"
+        f'if [ -f {pid} ] && kill -0 "$(cat {pid})" 2>/dev/null; then exit 0; fi\n'
+        f"nohup {shlex.join(agent_command(state_dir))} >> {log} 2>&1 &\n"
         f"echo $! > {pid}\n"
     )
-
-
-WINDOWS_RUN_KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
-WINDOWS_RUN_VALUE = "InferYardAgent"
-WINDOWS_BACKGROUND_FLAGS = 0x00000200 | 0x08000000
 
 
 def _uid() -> int:
@@ -75,22 +74,24 @@ def windows_run_key(override: str | None = None) -> str:
 
 def windows_run_command(state_dir: Path, *, registry_key: str | None = None) -> list[str]:
     command = subprocess.list2cmdline(agent_command(state_dir, windows=True))
-    return [
-        "reg",
-        "add",
-        windows_run_key(registry_key),
-        "/v",
-        WINDOWS_RUN_VALUE,
-        "/t",
-        "REG_SZ",
-        "/d",
-        command,
-        "/f",
-    ]
+    return ["reg", "add", windows_run_key(registry_key), "/v", WINDOWS_RUN_VALUE, "/t", "REG_SZ", "/d", command, "/f"]
 
 
 def _is_windows() -> bool:
     return os.name == "nt"
+
+
+def _xdg_systemd_dir() -> Path:
+    xdg = Path(os.environ["XDG_CONFIG_HOME"]) if os.environ.get("XDG_CONFIG_HOME") else Path.home() / ".config"
+    return xdg / "systemd" / "user"
+
+
+def _read_pid_pair(pid_path: Path) -> tuple[int, int] | None:
+    doc = read_json_dict(pid_path)
+    if doc is None:
+        return None
+    pid, ticks = doc.get("pid"), doc.get("start_ticks")
+    return (pid, ticks) if isinstance(pid, int) and isinstance(ticks, int) else None
 
 
 def _start_windows_background(state_dir: Path) -> int | None:
@@ -100,16 +101,11 @@ def _start_windows_background(state_dir: Path) -> int | None:
     from inferyard.platforms.identity import process_start_ticks
 
     pid_path = state_dir / "agent.pid"
-    if pid_path.is_file():
-        try:
-            existing = json.loads(pid_path.read_text(encoding="utf-8"))
-            pid, ticks = existing.get("pid"), existing.get("start_ticks")
-            if isinstance(pid, int) and isinstance(ticks, int) and process_start_ticks(pid) == ticks:
-                return pid
-        except (OSError, ValueError, PreflightError):
-            pass
-    log_path = state_dir / "agent.log"
-    with log_path.open("ab") as output:
+    if (pair := _read_pid_pair(pid_path)) is not None:
+        with suppress(OSError, ValueError, PreflightError):
+            if process_start_ticks(pair[0]) == pair[1]:
+                return pair[0]
+    with (state_dir / "agent.log").open("ab") as output:
         process = subprocess.Popen(
             agent_command(state_dir, windows=True),
             cwd=str(state_dir),
@@ -123,24 +119,17 @@ def _start_windows_background(state_dir: Path) -> int | None:
         ticks = process_start_ticks(process.pid)
     except (OSError, PreflightError):
         ticks = None
-    pid_path.write_text(
-        json.dumps({"pid": process.pid, "start_ticks": ticks}) + "\n", encoding="utf-8"
-    )
+    pid_path.write_text(json.dumps({"pid": process.pid, "start_ticks": ticks}) + "\n", encoding="utf-8")
     return process.pid
 
 
 def _stop_windows_background(state_dir: Path) -> None:
     pid_path = state_dir / "agent.pid"
-    if os.name == "nt" and pid_path.is_file():
-        try:
+    if os.name == "nt" and (pair := _read_pid_pair(pid_path)) is not None:
+        with suppress(OSError, ValueError):
             from inferyard.node.service_supervisor import terminate_tree
 
-            existing = json.loads(pid_path.read_text(encoding="utf-8"))
-            pid, ticks = existing.get("pid"), existing.get("start_ticks")
-            if isinstance(pid, int) and isinstance(ticks, int):
-                terminate_tree(pid, ticks, graceful_timeout=2)
-        except (OSError, ValueError):
-            pass
+            terminate_tree(pair[0], pair[1], graceful_timeout=2)
     pid_path.unlink(missing_ok=True)
 
 
@@ -166,45 +155,38 @@ class AutostartManager:
     def _directory(self, key: str, default: Path) -> Path:
         return self.directories.get(key, default)
 
+    def _darwin_path(self) -> Path:
+        return self._directory("launch_agents", Path.home() / "Library" / "LaunchAgents") / "io.inferyard.agent.plist"
+
+    def _linux_paths(self) -> tuple[Path, Path]:
+        return (
+            self._directory("systemd", _xdg_systemd_dir()) / "inferyard-agent.service",
+            self._directory("fallback", self.state_dir) / "start-agent.sh",
+        )
+
     def install(self, *, activate: bool = True) -> dict:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         if self.system == "Darwin":
-            root = self._directory(
-                "launch_agents", Path.home() / "Library" / "LaunchAgents"
-            )
-            path = root / "io.inferyard.agent.plist"
-            root.mkdir(parents=True, exist_ok=True)
+            path = self._darwin_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(plistlib.dumps(launch_agent(self.state_dir), sort_keys=False))
             if activate:
-                self.runner(
-                    ["launchctl", "bootstrap", f"gui/{_uid()}", str(path)], check=True
-                )
+                self.runner(["launchctl", "bootstrap", f"gui/{_uid()}", str(path)], check=True)
             return {"mode": "launch_agent", "path": str(path)}
         if self.system == "Windows":
             key = windows_run_key(self.registry_key)
-            command = windows_run_command(self.state_dir, registry_key=key)
-            pid = None
+            command, pid = windows_run_command(self.state_dir, registry_key=key), None
             if activate:
                 self.runner(command, check=True, capture_output=True, timeout=30)
                 if self.spawner is not None:
                     pid = self.spawner(self.state_dir)
                 elif self.runner is subprocess.run:
                     pid = _start_windows_background(self.state_dir)
-            return {
-                "mode": "registry_run",
-                "key": key,
-                "value": WINDOWS_RUN_VALUE,
-                "command": command,
-                "pid": pid,
-            }
+            return {"mode": "registry_run", "key": key, "value": WINDOWS_RUN_VALUE, "command": command, "pid": pid}
         if self.system != "Linux":
             raise ValueError("unsupported autostart platform")
-        xdg_config = (
-            Path(os.environ["XDG_CONFIG_HOME"])
-            if os.environ.get("XDG_CONFIG_HOME")
-            else Path.home() / ".config"
-        )
-        systemd_root = self._directory("systemd", xdg_config / "systemd" / "user")
+
+        service, script = self._linux_paths()
         has_systemd = "systemd" in self.directories or (
             not self._explicit_directories
             and "fallback" not in self.directories
@@ -212,54 +194,39 @@ class AutostartManager:
             and shutil.which("systemctl") is not None
         )
         if has_systemd:
-            path = systemd_root / "inferyard-agent.service"
-            systemd_root.mkdir(parents=True, exist_ok=True)
-            path.write_text(systemd_unit(self.state_dir), encoding="utf-8")
-            if activate:
-                try:
-                    self.runner(["systemctl", "--user", "daemon-reload"], check=True)
-                    self.runner(["systemctl", "--user", "enable", "--now", path.name], check=True)
-                except (subprocess.CalledProcessError, OSError):
-                    if self._explicit_directories:
-                        raise
-                    path.unlink(missing_ok=True)
-                else:
-                    return {"mode": "systemd_user", "path": str(path)}
-            else:
-                return {"mode": "systemd_user", "path": str(path)}
-        path = self._directory("fallback", self.state_dir) / "start-agent.sh"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(fallback_script(self.state_dir), encoding="utf-8")
-        path.chmod(0o700)
+            service.parent.mkdir(parents=True, exist_ok=True)
+            service.write_text(systemd_unit(self.state_dir), encoding="utf-8")
+            if not activate:
+                return {"mode": "systemd_user", "path": str(service)}
+            try:
+                self.runner(["systemctl", "--user", "daemon-reload"], check=True)
+                self.runner(["systemctl", "--user", "enable", "--now", service.name], check=True)
+                return {"mode": "systemd_user", "path": str(service)}
+            except (subprocess.CalledProcessError, OSError):
+                if self._explicit_directories:
+                    raise
+                service.unlink(missing_ok=True)
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text(fallback_script(self.state_dir), encoding="utf-8")
+        script.chmod(0o700)
         if activate:
-            self.runner([str(path)], check=True)
-        return {"mode": "background_script", "path": str(path)}
+            self.runner([str(script)], check=True)
+        return {"mode": "background_script", "path": str(script)}
 
     def uninstall(self, *, activate: bool = True) -> dict:
         if self.system == "Darwin":
-            path = self._directory(
-                "launch_agents", Path.home() / "Library" / "LaunchAgents"
-            ) / "io.inferyard.agent.plist"
+            path: Path | None = self._darwin_path()
             if activate and path.exists():
                 self.runner(["launchctl", "bootout", f"gui/{_uid()}", str(path)], check=False)
             path.unlink(missing_ok=True)
         elif self.system == "Windows":
             key = windows_run_key(self.registry_key)
-            command = ["reg", "delete", key, "/v", WINDOWS_RUN_VALUE, "/f"]
             if activate:
-                self.runner(command, check=False, capture_output=True, timeout=30)
+                self.runner(["reg", "delete", key, "/v", WINDOWS_RUN_VALUE, "/f"], check=False, capture_output=True, timeout=30)
                 _stop_windows_background(self.state_dir)
             path = None
         elif self.system == "Linux":
-            xdg_config = (
-                Path(os.environ["XDG_CONFIG_HOME"])
-                if os.environ.get("XDG_CONFIG_HOME")
-                else Path.home() / ".config"
-            )
-            service = self._directory(
-                "systemd", xdg_config / "systemd" / "user"
-            ) / "inferyard-agent.service"
-            script = self._directory("fallback", self.state_dir) / "start-agent.sh"
+            service, script = self._linux_paths()
             if activate and service.exists():
                 self.runner(["systemctl", "--user", "disable", "--now", service.name], check=False)
             service.unlink(missing_ok=True)

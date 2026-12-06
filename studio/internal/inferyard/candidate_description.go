@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
 type CandidateDescription struct {
@@ -82,10 +80,11 @@ type CandidateGeneration struct {
 	ReasoningMode string  `json:"reasoning_mode,omitempty"`
 }
 
-var candidateDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
-var candidateVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-var candidateRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-var candidateWindowsPath = regexp.MustCompile(`^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+[\\/])`)
+var (
+	candidateDigest      = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	candidateVariable    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	candidateWindowsPath = regexp.MustCompile(`^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+[\\/])`)
+)
 
 func candidateHash(value string) bool { return candidateDigest.MatchString(value) }
 func localFamily(value string) bool {
@@ -98,59 +97,26 @@ func candidatePath(value string) bool {
 	return candidateText(value) && (filepath.IsAbs(value) || strings.HasPrefix(value, "/") || candidateWindowsPath.MatchString(value))
 }
 
-func candidateObject(raw []byte, required, optional []string) (map[string]json.RawMessage, bool) {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || fields == nil {
-		return nil, false
-	}
-	for _, key := range required {
-		if _, ok := fields[key]; !ok {
-			return nil, false
-		}
-	}
-	for key, value := range fields {
-		if (!slices.Contains(required, key) && !slices.Contains(optional, key)) || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return nil, false
-		}
-	}
-	return fields, true
-}
-
 func ParseCandidateDescription(raw []byte, exitCode int) (CandidateDescription, error) {
-	var result CandidateDescription
 	invalid := errors.New("invalid candidate description")
-	if exitCode != 0 || !utf8.Valid(raw) {
-		return result, invalid
+	if exitCode != 0 {
+		return CandidateDescription{}, invalid
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if uniqueJSON(d) != nil {
-		return result, invalid
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return result, invalid
-	}
-	r, err := Parse(raw)
-	if err != nil || !discoveryFields(raw, "command", "status", "completeness", "run_id", "evidence_dir", "limitations", "details") ||
-		r.Command != "config describe" || r.Status != "prepared" || r.Completeness != "complete" || r.RunID != nil || r.EvidenceDir != nil || r.Limitations == nil || len(r.Limitations) != 0 {
-		return result, invalid
+	r, err := parseStrictEnvelope(raw, "config describe")
+	if err != nil || r.Status != "prepared" || r.Completeness != "complete" || r.EvidenceDir != nil || len(r.Limitations) != 0 {
+		return CandidateDescription{}, invalid
 	}
 	return ParseCandidateDescriptionDetails(r.Details)
 }
 
 func ParseCandidateDescriptionDetails(rawDetails []byte) (CandidateDescription, error) {
-	var result CandidateDescription
 	invalid := errors.New("invalid candidate description")
-	if !utf8.Valid(rawDetails) {
-		return result, invalid
+	data, err := validateUniqueJSONObject(rawDetails)
+	if err != nil {
+		return CandidateDescription{}, invalid
 	}
-	d := json.NewDecoder(bytes.NewReader(rawDetails))
-	if uniqueJSON(d) != nil {
-		return result, invalid
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return result, invalid
-	}
-	if json.Unmarshal(rawDetails, &result) != nil {
+	var result CandidateDescription
+	if json.Unmarshal(data, &result) != nil {
 		return CandidateDescription{}, invalid
 	}
 	local := result.Definition == "local-engine-description.v2"
@@ -163,27 +129,27 @@ func ParseCandidateDescriptionDetails(rawDetails []byte) (CandidateDescription, 
 	} else {
 		keys = append(keys, "adapter")
 	}
-	if !discoveryFields(rawDetails, keys...) {
+	fields, ok := strictObject(data, keys, nil, false)
+	if !ok {
 		return CandidateDescription{}, invalid
 	}
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(rawDetails, &fields)
 	var version, requests *int
 	if json.Unmarshal(fields["schema_version"], &version) != nil || version == nil || *version != 3 ||
 		json.Unmarshal(fields["model_requests_sent"], &requests) != nil || requests == nil || *requests != 0 {
 		return CandidateDescription{}, invalid
 	}
 	if local {
-		if !localFamily(result.Family) || !bytes.Equal(fields["effective_parameters"], []byte("null")) || !bytes.Equal(fields["effective_template"], []byte("null")) ||
-			!bytes.Equal(fields["effective_unknown_reason"], []byte(`"requires_live_engine_observation"`)) ||
-			(!bytes.Equal(fields["bound"], []byte("true")) && !bytes.Equal(fields["bound"], []byte("false"))) || !validCandidateSafety(fields["safety"]) {
+		if !localFamily(result.Family) || !isJSONNull(fields["effective_parameters"]) || !isJSONNull(fields["effective_template"]) ||
+			!bytes.Equal(bytes.TrimSpace(fields["effective_unknown_reason"]), []byte(`"requires_live_engine_observation"`)) ||
+			!isStrictBoolJSON(fields["bound"]) || !validCandidateSafety(fields["safety"]) {
 			return CandidateDescription{}, invalid
 		}
 	} else if !slices.Contains([]string{ContextSpeedAdapter, "llama_cpp_b11146_v1", "kvmem", "ninfer"}, result.Adapter) {
 		return CandidateDescription{}, invalid
 	}
 	if !validCandidateLaunch(fields["launch"], result.Launch, local, result.Family) ||
-		!validCandidateAssets(fields["assets"], result.Assets, local) || !validCandidateEndpoint(fields["endpoint"], result.Endpoint, local, result.Bound) ||
+		!validCandidateAssets(fields["assets"], result.Assets, local) ||
+		!validCandidateEndpoint(fields["endpoint"], result.Endpoint, local, result.Bound) ||
 		!validCandidateParameters(fields, local, result.Family) {
 		return CandidateDescription{}, invalid
 	}
@@ -196,27 +162,27 @@ func ParseCandidateDescriptionDetails(rawDetails []byte) (CandidateDescription, 
 func validCandidateLaunch(raw []byte, launch CandidateLaunch, local bool, family string) bool {
 	keys := []string{"kind", "working_directory", "environment", "ownership"}
 	lmstudio := local && family == "lmstudio"
+	argvKey := "argv"
 	if lmstudio {
+		argvKey = "background_argv"
 		keys = append(keys, "lms_executable", "models_root", "background_argv", "served_model", "requires_loaded_instance")
 	} else {
 		keys = append(keys, "argv")
 	}
-	if !discoveryFields(raw, keys...) || launch.Ownership != "operator" {
+	fields, ok := strictObject(raw, keys, nil, false)
+	if !ok || launch.Ownership != "operator" {
 		return false
 	}
 	if local {
 		if launch.WorkingDirectory == nil || !candidatePath(*launch.WorkingDirectory) || launch.Environment == nil {
 			return false
 		}
-		if !validCandidateEnvironment(launch.Environment) {
+		var envRaw map[string]json.RawMessage
+		if json.Unmarshal(fields["environment"], &envRaw) != nil {
 			return false
 		}
-		var fields map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &fields)
-		var env map[string]json.RawMessage
-		_ = json.Unmarshal(fields["environment"], &env)
-		for _, value := range env {
-			if bytes.Equal(value, []byte("null")) {
+		for k, v := range envRaw {
+			if isJSONNull(v) || !candidateVariable.MatchString(k) || strings.ContainsRune(launch.Environment[k], 0) {
 				return false
 			}
 		}
@@ -240,22 +206,11 @@ func validCandidateLaunch(raw []byte, launch CandidateLaunch, local bool, family
 			return false
 		}
 	}
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &fields)
-	key := "argv"
-	if lmstudio {
-		key = "background_argv"
-	}
-	var args []*string
-	if json.Unmarshal(fields[key], &args) != nil {
+	var rawArgs []*string
+	if json.Unmarshal(fields[argvKey], &rawArgs) != nil {
 		return false
 	}
-	for _, arg := range args {
-		if arg == nil {
-			return false
-		}
-	}
-	return true
+	return !slices.Contains(rawArgs, nil)
 }
 
 func validCandidateAssets(raw []byte, assets CandidateAssets, local bool) bool {
@@ -265,19 +220,20 @@ func validCandidateAssets(raw []byte, assets CandidateAssets, local bool) bool {
 	} else {
 		keys = append(keys, "engine")
 	}
-	fields, ok := candidateObject(raw, keys, nil)
-	if !ok || !discoveryFields(fields["template"], "path", "sha256") || !candidatePath(assets.Template.Path) || !candidateHash(assets.Template.SHA256) {
-		return false
-	}
-	if !discoveryFields(fields["model"], "path", "kind") || !candidatePath(assets.Model.Path) {
+	fields, ok := strictObject(raw, keys, nil, true)
+	if !ok || !exactKeys(fields["template"], "path", "sha256") || !candidatePath(assets.Template.Path) || !candidateHash(assets.Template.SHA256) ||
+		!exactKeys(fields["model"], "path", "kind") || !candidatePath(assets.Model.Path) {
 		return false
 	}
 	if local {
 		a := assets.Installation
-		return a != nil && discoveryFields(fields["installation"], "path", "sha256", "declaration_sha256") && candidatePath(a.Path) && candidateHash(a.SHA256) && candidateHash(a.DeclarationSHA256) &&
+		return a != nil && exactKeys(fields["installation"], "path", "sha256", "declaration_sha256") &&
+			candidatePath(a.Path) && candidateHash(a.SHA256) && candidateHash(a.DeclarationSHA256) &&
 			slices.Contains([]string{"gguf", "directory", "strata"}, assets.Model.Kind)
 	}
-	return assets.Engine != nil && discoveryFields(fields["engine"], "path", "sha256") && candidatePath(assets.Engine.Path) && candidateHash(assets.Engine.SHA256) && slices.Contains([]string{"gguf", "ninfer"}, assets.Model.Kind)
+	return assets.Engine != nil && exactKeys(fields["engine"], "path", "sha256") &&
+		candidatePath(assets.Engine.Path) && candidateHash(assets.Engine.SHA256) &&
+		slices.Contains([]string{"gguf", "ninfer"}, assets.Model.Kind)
 }
 
 func validCandidateEndpoint(raw []byte, endpoint CandidateEndpoint, local, bound bool) bool {
@@ -285,7 +241,7 @@ func validCandidateEndpoint(raw []byte, endpoint CandidateEndpoint, local, bound
 	if local {
 		optional = append(optional, "binding_path", "binding_sha256")
 	}
-	fields, ok := candidateObject(raw, []string{"url", "server_pid", "process_start_ticks"}, optional)
+	fields, ok := strictObject(raw, []string{"url", "server_pid", "process_start_ticks"}, optional, true)
 	if !ok || endpoint.ServerPID <= 0 || endpoint.ProcessStartTicks <= 0 {
 		return false
 	}
@@ -303,69 +259,49 @@ func validCandidateEndpoint(raw []byte, endpoint CandidateEndpoint, local, bound
 	if _, ok := fields["api_key_env"]; ok && !candidateVariable.MatchString(endpoint.APIKeyEnv) {
 		return false
 	}
-	_, path := fields["binding_path"]
-	_, hash := fields["binding_sha256"]
-	return path == hash && (!local || bound == path) && (!path || (candidatePath(endpoint.BindingPath) && candidateHash(endpoint.BindingSHA256)))
+	_, hasPath := fields["binding_path"]
+	_, hasHash := fields["binding_sha256"]
+	return hasPath == hasHash && (!local || bound == hasPath) && (!hasPath || (candidatePath(endpoint.BindingPath) && candidateHash(endpoint.BindingSHA256)))
 }
 
 func validCandidateParameters(fields map[string]json.RawMessage, local bool, family string) bool {
-	var conditions, generation map[string]json.RawMessage
-	if json.Unmarshal(fields["conditions"], &conditions) != nil || conditions == nil || json.Unmarshal(fields["generation"], &generation) != nil || generation == nil {
+	var cond struct {
+		ContextSize *int64 `json:"context_size"`
+	}
+	var gen struct {
+		MaxTokens     *int64   `json:"max_tokens"`
+		Temperature   *float64 `json:"temperature"`
+		ReasoningMode string   `json:"reasoning_mode"`
+	}
+	if json.Unmarshal(fields["conditions"], &cond) != nil || cond.ContextSize == nil || *cond.ContextSize <= 0 ||
+		json.Unmarshal(fields["generation"], &gen) != nil || gen.MaxTokens == nil || *gen.MaxTokens <= 0 || *gen.MaxTokens > *cond.ContextSize ||
+		gen.Temperature == nil || *gen.Temperature < 0 {
 		return false
 	}
-	var contextSize, maxTokens *int64
-	var temperature *float64
-	if json.Unmarshal(conditions["context_size"], &contextSize) != nil || contextSize == nil || *contextSize <= 0 ||
-		json.Unmarshal(generation["max_tokens"], &maxTokens) != nil || maxTokens == nil || *maxTokens <= 0 || *maxTokens > *contextSize ||
-		json.Unmarshal(generation["temperature"], &temperature) != nil || temperature == nil || *temperature < 0 {
+	if !local {
+		return true
+	}
+	maxCtx := int64(32768)
+	if IsStrataServerFamily(family) {
+		maxCtx = 524288
+	}
+	if *gen.Temperature != 0 || *gen.MaxTokens > 32768 || *cond.ContextSize > maxCtx {
 		return false
 	}
-	if local {
-		maxCtx := int64(32768)
-		if IsStrataServerFamily(family) {
-			maxCtx = 524288
-		}
-		if *temperature != 0 || *maxTokens > 32768 || *contextSize > maxCtx {
-			return false
-		}
-		genFields, ok := candidateObject(fields["generation"], []string{"temperature", "max_tokens"}, []string{"reasoning_mode"})
-		if !ok {
-			return false
-		}
-		if rawMode, has := genFields["reasoning_mode"]; has {
-			var mode string
-			if json.Unmarshal(rawMode, &mode) != nil || !slices.Contains([]string{"off", "on"}, mode) {
-				return false
-			}
-		}
+	genFields, ok := strictObject(fields["generation"], []string{"temperature", "max_tokens"}, []string{"reasoning_mode"}, true)
+	if !ok {
+		return false
 	}
-	return true
-}
-
-func validCandidateEnvironment(environment map[string]string) bool {
-	for key, value := range environment {
-		if !candidateVariable.MatchString(key) || strings.ContainsRune(value, 0) {
-			return false
-		}
+	if _, has := genFields["reasoning_mode"]; has && !slices.Contains([]string{"off", "on"}, gen.ReasoningMode) {
+		return false
 	}
 	return true
 }
 
 func validCandidateSafety(raw []byte) bool {
-	if _, ok := candidateObject(
-		raw,
-		[]string{"interval_seconds", "check_environment"},
-		nil,
-	); !ok {
-		return false
-	}
 	var value struct {
-		Interval    *float64 `json:"interval_seconds"`
-		Environment *bool    `json:"check_environment"`
+		Interval    float64 `json:"interval_seconds"`
+		Environment bool    `json:"check_environment"`
 	}
-	if json.Unmarshal(raw, &value) != nil || value.Interval == nil || *value.Interval < 0.1 || *value.Interval > 5 ||
-		value.Environment == nil {
-		return false
-	}
-	return true
+	return decodeStrictShape(raw, &value) == nil && value.Interval >= 0.1 && value.Interval <= 5
 }

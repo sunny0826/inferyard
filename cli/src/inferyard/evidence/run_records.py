@@ -1,12 +1,12 @@
 """Closed durable observation slots and prepared request identities for run writers."""
 
-import hashlib
 import time
 from datetime import UTC, datetime
 
 from inferyard import SCHEMA_VERSION
 from inferyard.contracts.engine_profiles import observes_before_idle
-from inferyard.contracts.validation import validate_document, json_bytes
+from inferyard.contracts.json_digest import digest
+from inferyard.contracts.validation import validate_document
 from inferyard.errors import ContractError, EvidenceError
 from inferyard.evidence.observations import MULTI_STAGE, validate_query
 
@@ -14,10 +14,8 @@ from inferyard.evidence.observations import MULTI_STAGE, validate_query
 class RunRecords:
     def _initialize_records(self, config):
         self._record_adapter = config["engine"]["adapter"]
-        self._observation_slots = {}
-        self._observation_seq = 0
-        self._prepared_requests = {}
-        self._prepared_ordinal = 0
+        self._observation_slots, self._observation_seq = {}, 0
+        self._prepared_requests, self._prepared_ordinal = {}, 0
 
     def observe(self, kind, payload, *, stage, key=None):
         self._ensure_writable()
@@ -36,14 +34,13 @@ class RunRecords:
                 "monotonic_ns": time.monotonic_ns(),
                 "utc": datetime.now(UTC).isoformat(),
                 "payload": cleaned,
-                "payload_sha256": hashlib.sha256(json_bytes(cleaned)).hexdigest(),
+                "payload_sha256": digest(cleaned),
             }
             validate_document("observation_record", row)
         except (ValueError, ContractError) as exc:
             raise EvidenceError("invalid_observation_record") from exc
         if kind == "service_properties":
-            expected = "pre_idle" if observes_before_idle(self._record_adapter) else "post_idle"
-            if stage != expected:
+            if stage != ("pre_idle" if observes_before_idle(self._record_adapter) else "post_idle"):
                 raise EvidenceError("service_properties_stage_mismatch")
         slot = (kind, stage if kind in MULTI_STAGE else None, key)
         if slot in self._observation_slots:
@@ -74,7 +71,7 @@ class RunRecords:
                 "phase": phase,
                 "ordinal": ordinal,
                 "body": cleaned,
-                "body_sha256": hashlib.sha256(json_bytes(cleaned)).hexdigest(),
+                "body_sha256": digest(cleaned),
             }
             validate_document("prepared_request", row)
         except (ValueError, ContractError) as exc:
@@ -82,11 +79,7 @@ class RunRecords:
         if request_id in self._prepared_requests or ordinal <= self._prepared_ordinal:
             raise EvidenceError("duplicate_or_misordered_prepared_request")
         self._publish_prepared(row)
-        self._prepared_requests[request_id] = (
-            phase,
-            ordinal,
-            hashlib.sha256(json_bytes(cleaned["messages"])).hexdigest(),
-        )
+        self._prepared_requests[request_id] = (phase, ordinal, digest(cleaned["messages"]))
         self._prepared_ordinal = ordinal
 
     def _check_prepared_start(self, phase, request_id, body):
@@ -95,8 +88,8 @@ class RunRecords:
             raise EvidenceError("request_snapshot_missing")
         if prepared[0] != phase:
             raise EvidenceError("request_body_identity_mismatch")
-        digest = body.get("messages_sha256")
-        if digest is None and "messages" in body:
-            digest = hashlib.sha256(json_bytes(self.redactor.clean(body["messages"]))).hexdigest()
-        if prepared[2] != digest:
+        messages_hash = body.get("messages_sha256")
+        if messages_hash is None and "messages" in body:
+            messages_hash = digest(self.redactor.clean(body["messages"]))
+        if prepared[2] != messages_hash:
             raise EvidenceError("request_messages_hash_mismatch")

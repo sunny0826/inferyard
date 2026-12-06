@@ -70,27 +70,21 @@ def attributed_pids(pid: int, ticks: int, workers) -> set[int]:
 class NvidiaGpuMemory:
     def __init__(self, *, executable=None, clock=time.monotonic_ns, run=subprocess.run):
         self.executable = shutil.which("nvidia-smi") if executable is None else executable
-        self.clock = clock
-        self.run = run
-        self.pending: Future | None = None
-        self.executor = (
-            ThreadPoolExecutor(1, thread_name_prefix="inferyard-gpu-memory")
-            if self.executable
-            else None
+        self.clock, self.run, self.pending = clock, run, None
+        self.executor: ThreadPoolExecutor | None = (
+            ThreadPoolExecutor(1, thread_name_prefix="inferyard-gpu-memory") if self.executable else None
         )
 
     def collect(self, pid, ticks, workers, phase, request_id) -> list[dict]:
         """Return the reading finished since the last tick and start the next query."""
         if self.executor is None:
             return []
-        samples = []
+        samples: list[dict] = []
         if self.pending is not None:
             if not self.pending.done():
                 return []
             samples.append(self.pending.result())
-        self.pending = self.executor.submit(
-            self.read, pid, ticks, tuple(workers), phase, request_id
-        )
+        self.pending = self.executor.submit(self.read, pid, ticks, tuple(workers), phase, request_id)
         return samples
 
     def close(self):
@@ -101,17 +95,13 @@ class NvidiaGpuMemory:
     def read(self, pid, ticks, workers, phase, request_id) -> dict:
         import psutil
 
-        started = self.clock()
-        value = reason = None
+        started, value, reason = self.clock(), None, None
         try:
             pids = attributed_pids(pid, ticks, workers)
             proc = self.run(
                 [self.executable, *QUERY_ARGS],
-                capture_output=True,
-                text=True,
-                timeout=QUERY_TIMEOUT_S,
-                check=False,
-                creationflags=_no_window_flags(),
+                capture_output=True, text=True, timeout=QUERY_TIMEOUT_S,
+                check=False, creationflags=_no_window_flags(),
             )
             if proc.returncode != 0:
                 reason = "source_unavailable"

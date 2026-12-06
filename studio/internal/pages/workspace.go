@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"inferyard/studio/internal/core"
@@ -144,12 +145,7 @@ func (s *viewState) newBenchmarkWithSelection(engine, model string) {
 		return
 	}
 	tasks := func() []core.RunTask { return s.runTasksAll() }
-	update := s.win.Update
-	if s.updateWindow != nil {
-		update = s.updateWindow
-	}
-
-	go awaitBenchmarkReset(s.ctx, tasks, s.cancelRoundTask, update, func(e *core.ApiError) bool {
+	go awaitBenchmarkReset(s.ctx, tasks, s.cancelRoundTask, s.updateView, func(e *core.ApiError) bool {
 		if e != nil {
 			s.newTaskPending = false
 			s.failure = e
@@ -169,18 +165,12 @@ func (s *viewState) runTasksAll() []core.RunTask {
 		return s.runTasks()
 	}
 	if s.cancelRound != nil {
-		return cloneTasks(s.tasks)
+		return slices.Clone(s.tasks)
 	}
 	if s.service == nil {
 		return nil
 	}
 	return s.service.RunTasks()
-}
-
-func cloneTasks(tasks []core.RunTask) []core.RunTask {
-	out := make([]core.RunTask, len(tasks))
-	copy(out, tasks)
-	return out
 }
 
 func (s *viewState) cancelRoundTask(id string) (core.RunTask, *core.ApiError) {

@@ -264,25 +264,23 @@ func svgCaseLatencyMS(run core.ReportRun, outputs []core.ReportSVGOutput, index 
 			occ++
 		}
 	}
-	seen := 0
-	for _, req := range run.Requests {
-		if req.CategoryLabel == svgCategoryLabel && req.CaseID == target {
+	find := func(requireSVG bool) *float64 {
+		seen := 0
+		for _, req := range run.Requests {
+			if req.CaseID != target || (requireSVG && req.CategoryLabel != svgCategoryLabel) {
+				continue
+			}
 			if seen == occ {
 				return req.LatencyMS
 			}
 			seen++
 		}
+		return nil
 	}
-	seen = 0
-	for _, req := range run.Requests {
-		if req.CaseID == target {
-			if seen == occ {
-				return req.LatencyMS
-			}
-			seen++
-		}
+	if lat := find(true); lat != nil {
+		return lat
 	}
-	return nil
+	return find(false)
 }
 
 func (s *viewState) ensureSVGStage(report *reportViewState, item core.ReportSVGOutput) bool {
@@ -392,11 +390,7 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 			report.releaseSVGStage()
 			applyMaterial(c, ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).
 				AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.Section), materialSunken).Children(func() {
-				noticeBanner(c, noticeBannerOptions{
-					Kind:    stateWarning,
-					Size:    bannerCompact,
-					Message: svgStatusMessage(c, item.Status),
-				})
+				compactNotice(c, stateWarning, svgStatusMessage(c, item.Status))
 			})
 		} else if s.ensureSVGStage(report, item) {
 			ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).
@@ -449,29 +443,15 @@ func svgItemHeader(c *ui.Context, run core.ReportRun, outputs []core.ReportSVGOu
 }
 
 func svgStatusLabel(c *ui.Context, status string) string {
-	switch status {
-	case "ok":
-		return tr(c, "reports.svg.status.ok")
-	case "not_found":
-		return tr(c, "reports.svg.status.not_found")
-	case "malformed":
-		return tr(c, "reports.svg.status.malformed")
-	case "too_large":
-		return tr(c, "reports.svg.status.too_large")
-	default:
-		return reportText(status)
+	if msg, ok := l10nLookupPrefix(contextLocale(c), "reports.svg.status.", status); ok {
+		return msg
 	}
+	return reportText(status)
 }
 
 func svgStatusMessage(c *ui.Context, status string) string {
-	switch status {
-	case "not_found":
-		return tr(c, "reports.svg.message.not_found")
-	case "malformed":
-		return tr(c, "reports.svg.message.malformed")
-	case "too_large":
-		return tr(c, "reports.svg.message.too_large")
-	default:
-		return tr(c, "reports.svg.message.not_found")
+	if msg, ok := l10nLookupPrefix(contextLocale(c), "reports.svg.message.", status); ok {
+		return msg
 	}
+	return tr(c, "reports.svg.message.not_found")
 }

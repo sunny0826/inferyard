@@ -149,7 +149,7 @@ func effectiveRunParamValue(spans []runParamSpan) (string, bool) {
 }
 
 func parseRunParams(family string, req StandaloneStartRequest, perOccurrence bool, allow func(flag, value string) bool) RunParams {
-	p := RunParams{ContextSize: req.ContextSize, GPULayers: cloneIntPtr(req.GPULayers), Threads: cloneIntPtr(req.Threads)}
+	p := RunParams{ContextSize: req.ContextSize, GPULayers: cloneValPtr(req.GPULayers), Threads: cloneValPtr(req.Threads)}
 	extra := req.ExtraArgs
 	consumed := make([]bool, len(extra))
 	consume := func(spans []runParamSpan) {
@@ -328,8 +328,8 @@ func (p RunParams) ComposeExtraArgs(family string) []string {
 
 func (p RunParams) Apply(family string, base StandaloneStartRequest) StandaloneStartRequest {
 	base.ContextSize = p.ContextSize
-	base.GPULayers = cloneIntPtr(p.GPULayers)
-	base.Threads = cloneIntPtr(p.Threads)
+	base.GPULayers = cloneValPtr(p.GPULayers)
+	base.Threads = cloneValPtr(p.Threads)
 	base.ExtraArgs = p.ComposeExtraArgs(family)
 	return base
 }

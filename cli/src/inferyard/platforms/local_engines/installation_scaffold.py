@@ -21,13 +21,7 @@ from inferyard.platforms.local_engines.detect_polystrata import (
     polystrata_runtime_roots,
 )
 from inferyard.platforms.local_engines.installation import description
-
-
-def _safe_resolve(path: Path) -> Path | None:
-    try:
-        return path.resolve(strict=True)
-    except OSError:
-        return None
+from inferyard.platforms.local_engines.strata_python import safe_resolve
 
 
 def _binary_runtime_roots(executable: Path, resolved: Path) -> list[str]:
@@ -35,19 +29,27 @@ def _binary_runtime_roots(executable: Path, resolved: Path) -> list[str]:
     if executable.is_symlink() and resolved.parent.name == "bin":
         sibling_lib = resolved.parent.parent / "lib"
         if sibling_lib.is_dir() and not sibling_lib.is_symlink():
-            lib_resolved = _safe_resolve(sibling_lib)
-            if lib_resolved is not None and str(lib_resolved) not in roots:
+            if (lib_resolved := safe_resolve(sibling_lib)) is not None and str(lib_resolved) not in roots:
                 roots.append(str(lib_resolved))
     return roots
 
 
-def _require_existing_path(raw: str | Path, missing_reason: str) -> Path:
+def _require_path(raw: str | Path, *, dir_error: str | None = None) -> Path:
     path = Path(raw)
     if not path.is_absolute():
         raise PreflightError("local_engine_absolute_path_required")
     if not path.exists():
-        raise PreflightError(missing_reason)
+        raise PreflightError("local_engine_locator_missing")
+    if dir_error is not None and not path.is_dir():
+        raise PreflightError(dir_error)
     return path
+
+
+def _write_fd_fsync(fd: int, data: bytes) -> None:
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def build_installation(
@@ -64,13 +66,12 @@ def build_installation(
         raise PreflightError("local_engine_direct_family_invalid")
     if not executable:
         raise PreflightError("local_engine_locator_missing")
-    exe_path = _require_existing_path(executable, "local_engine_locator_missing")
+    exe_path = _require_path(executable)
     if not exe_path.is_file():
         raise PreflightError("local_engine_executable_invalid")
 
     if family in DIRECTORY_FAMILIES or family in STRATA_SERVER_FAMILIES:
-        parent_resolved = _safe_resolve(exe_path.parent)
-        if parent_resolved is None:
+        if (parent_resolved := safe_resolve(exe_path.parent)) is None:
             raise PreflightError("local_engine_locator_missing")
         declared_executable = os.path.normpath(str(parent_resolved / exe_path.name))
     else:
@@ -78,39 +79,30 @@ def build_installation(
 
     if working_directory is None:
         inferred = infer_polystrata_root(exe_path) if family in STRATA_SERVER_FAMILIES else None
-        cwd_resolved = inferred if inferred is not None else _safe_resolve(exe_path.parent)
+        cwd_resolved = inferred if inferred is not None else safe_resolve(exe_path.parent)
         if cwd_resolved is None or not cwd_resolved.is_dir():
             raise PreflightError("local_engine_cwd_invalid")
         declared_cwd = str(cwd_resolved)
     else:
-        cwd_path = _require_existing_path(working_directory, "local_engine_locator_missing")
-        if not cwd_path.is_dir():
-            raise PreflightError("local_engine_cwd_invalid")
+        cwd_path = _require_path(working_directory, dir_error="local_engine_cwd_invalid")
         if family in STRATA_SERVER_FAMILIES:
-            cwd_path = _safe_resolve(normalize_polystrata_root(cwd_path)) or cwd_path
+            cwd_path = safe_resolve(normalize_polystrata_root(cwd_path)) or cwd_path
         declared_cwd = os.path.normpath(str(cwd_path))
 
-    if runtime_roots is None:
-        if family in DIRECTORY_FAMILIES:
-            venv_candidate = (
-                exe_path.parent.parent
-                if (exe_path.parent.parent / "pyvenv.cfg").is_file()
-                or exe_path.parent.name in ("bin", "Scripts")
-                else exe_path.parent
-            )
-            root_resolved = _safe_resolve(venv_candidate)
-            if root_resolved is None or not root_resolved.is_dir():
-                raise PreflightError("local_engine_runtime_root_invalid")
-            declared_roots = [str(root_resolved)]
-        elif family in STRATA_SERVER_FAMILIES:
-            declared_roots = polystrata_runtime_roots(Path(declared_cwd), exe_path)
-        else:
-            resolved_exe = _safe_resolve(exe_path)
-            if resolved_exe is None:
-                raise PreflightError("local_engine_locator_missing")
-            declared_roots = _binary_runtime_roots(exe_path, resolved_exe)
-    else:
+    if runtime_roots is not None:
         declared_roots = [os.path.normpath(str(item)) for item in runtime_roots]
+    elif family in DIRECTORY_FAMILIES:
+        is_venv = (exe_path.parent.parent / "pyvenv.cfg").is_file() or exe_path.parent.name in ("bin", "Scripts")
+        root_resolved = safe_resolve(exe_path.parent.parent if is_venv else exe_path.parent)
+        if root_resolved is None or not root_resolved.is_dir():
+            raise PreflightError("local_engine_runtime_root_invalid")
+        declared_roots = [str(root_resolved)]
+    elif family in STRATA_SERVER_FAMILIES:
+        declared_roots = polystrata_runtime_roots(Path(declared_cwd), exe_path)
+    else:
+        if (resolved_exe := safe_resolve(exe_path)) is None:
+            raise PreflightError("local_engine_locator_missing")
+        declared_roots = _binary_runtime_roots(exe_path, resolved_exe)
 
     if (family == "lmstudio") != (models_root is not None):
         raise PreflightError("local_engine_models_root_required_for_lmstudio_only")
@@ -127,15 +119,13 @@ def build_installation(
         "environment": {},
     }
     if models_root is not None:
-        models_path = _require_existing_path(models_root, "local_engine_locator_missing")
-        if not models_path.is_dir():
-            raise PreflightError("local_engine_runtime_root_invalid")
-        payload["models_root"] = os.path.normpath(str(models_path))
+        payload["models_root"] = os.path.normpath(
+            str(_require_path(models_root, dir_error="local_engine_runtime_root_invalid"))
+        )
     if data_dir is not None:
-        data_path = _require_existing_path(data_dir, "local_engine_locator_missing")
-        if not data_path.is_dir():
-            raise PreflightError("local_engine_data_dir_invalid")
-        payload["data_dir"] = os.path.normpath(str(data_path))
+        payload["data_dir"] = os.path.normpath(
+            str(_require_path(data_dir, dir_error="local_engine_data_dir_invalid"))
+        )
     return description(payload)
 
 
@@ -153,33 +143,21 @@ def write_installation(out_path: str | Path, payload: dict) -> str:
     if os.path.lexists(final_target):
         raise FileExistsError("output_exists")
 
-    encoded = (json.dumps(validated, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode(
-        "utf-8"
-    )
+    encoded = (json.dumps(validated, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
     fd, tmp_name = tempfile.mkstemp(dir=parent, prefix=".installation-", suffix=".tmp")
     tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(encoded)
-            stream.flush()
-            os.fsync(stream.fileno())
+        _write_fd_fsync(fd, encoded)
         os.chmod(tmp_path, 0o600)
         try:
             os.link(tmp_path, final_target)
         except OSError as exc:
             if exc.errno == errno.EEXIST:
                 raise FileExistsError("output_exists") from exc
-            if exc.errno in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                if hasattr(os, "O_NOFOLLOW"):
-                    flags |= os.O_NOFOLLOW
-                out_fd = os.open(final_target, flags, 0o600)
-                with os.fdopen(out_fd, "wb") as out_stream:
-                    out_stream.write(encoded)
-                    out_stream.flush()
-                    os.fsync(out_stream.fileno())
-            else:
+            if exc.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
                 raise
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            _write_fd_fsync(os.open(final_target, flags, 0o600), encoded)
     finally:
         try:
             tmp_path.unlink(missing_ok=True)

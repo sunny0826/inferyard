@@ -201,7 +201,7 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 		} else {
 			navBody()
 		}
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		cardDivider(c)
 		s.sidebarFooterBar(c)
 	})
 }
@@ -234,12 +234,9 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 		Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
 	if active {
 		btn.Background(t.Color.AccentSelection)
-	} else if btn.Pressed() {
-		btn.Background(t.Color.SurfacePressed)
-		fg = t.Color.FgPrimary
-	} else if btn.Hovered() {
-		btn.Background(t.Color.SurfaceHover)
-		fg = t.Color.FgPrimary
+	} else {
+		applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+		fg = hoverPressColor(btn, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
 	}
 	if btn.Clicked() {
 		s.pendingDestructive = destructiveRequest{}
@@ -287,58 +284,16 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 			}
 		})
 	}
-	if trailing == nil {
-		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
+	renderButton := func(btn, bgTarget ui.Element) {
 		if active {
-			row.Background(t.Color.AccentSelection)
-		} else if row.Pressed() {
-			row.Background(t.Color.SurfacePressed)
-			fg = t.Color.FgPrimary
-			iconFg = fg
-		} else if row.Hovered() {
-			row.Background(t.Color.SurfaceHover)
-			fg = t.Color.FgPrimary
-			iconFg = fg
-		}
-		if row.Clicked() {
-			onSelect()
-		}
-		var txt ui.Element
-		row.Children(func() {
-			sidebarIconSlot(c, func() {
-				components.Icon(c, icon).Size(15, 15).TextColor(iconFg)
-			})
-			txt = ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
-			if active {
-				txt.Bold()
+			bgTarget.Background(t.Color.AccentSelection)
+		} else if btn.Pressed() || btn.Hovered() {
+			bg := t.Color.SurfaceHover
+			if btn.Pressed() {
+				bg = t.Color.SurfacePressed
 			}
-			renderCountPill()
-		})
-		weight := 400
-		if active {
-			weight = 700
-		}
-		tooltipOnParentIfTruncated(c, row, txt, label, label, t.Type.Body, weight)
-		return
-	}
-	row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control)
-	row.Children(func() {
-		btn := ui.Row(c.Key("nav-btn-"+id)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
-		if active {
-			row.Background(t.Color.AccentSelection)
-		} else if btn.Pressed() {
-			row.Background(t.Color.SurfacePressed)
-			fg = t.Color.FgPrimary
-			iconFg = fg
-		} else if btn.Hovered() {
-			row.Background(t.Color.SurfaceHover)
-			fg = t.Color.FgPrimary
-			iconFg = fg
+			bgTarget.Background(bg)
+			fg, iconFg = t.Color.FgPrimary, t.Color.FgPrimary
 		}
 		if btn.Clicked() {
 			onSelect()
@@ -359,6 +314,21 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 			weight = 700
 		}
 		tooltipOnParentIfTruncated(c, btn, txt, label, label, t.Type.Body, weight)
+	}
+	if trailing == nil {
+		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
+			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
+		renderButton(row, row)
+		return
+	}
+	row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
+		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control)
+	row.Children(func() {
+		btn := ui.Row(c.Key("nav-btn-"+id)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
+			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
+			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
+		renderButton(btn, row)
 		trailing()
 	})
 }

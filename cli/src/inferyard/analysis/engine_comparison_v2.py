@@ -1,13 +1,4 @@
-"""Internal engine-comparison.v2 run-set construction (ADR 057c).
-
-One CLI judgement source serves both the execution entry (before dispatching the
-next frozen slot) and this offline reader. The reader validates the whole batch
-first, selects runs by frozen slot order, and only then exposes per-bundle block
-groups for the existing six-block verdict. It never sorts slots by event time.
-
-T2a keeps this internal: ``compare-engines`` still derives v1. Public v2 output,
-HTML and ``verify`` belong to T2b.
-"""
+"""Internal engine-comparison.v2 run-set construction (ADR 057c)."""
 
 from __future__ import annotations
 
@@ -63,12 +54,13 @@ def empty_comparison_document(
     *,
     plan_hash_ok: bool = True,
 ) -> JSONRecord:
-    document = {
+    diagnostics: list[JSONRecord] = []
+    append_diagnostic(diagnostics, issue["reason"], detail=issue["detail"], error=issue.get("error"))
+    if not plan_hash_ok:
+        append_diagnostic(diagnostics, PLAN_HASH_MISMATCH, detail="batch_plan_mismatch")
+    return {
         "definition": DEFINITION,
-        "plan": {
-            "path": str(plan_path),
-            "sha256": None if plan is None else plan.get("plan_sha256"),
-        },
+        "plan": {"path": str(plan_path), "sha256": None if plan is None else plan.get("plan_sha256")},
         "run_set": {
             "expected_trials": [],
             "observed_runs": [],
@@ -80,18 +72,9 @@ def empty_comparison_document(
         "handoff": {"slots": [], "blockers": []},
         "history_stop": None,
         "bundles": {},
-        "diagnostics": [],
+        "diagnostics": diagnostics,
         "eligible": False,
     }
-    append_diagnostic(
-        document["diagnostics"],
-        issue["reason"],
-        detail=issue["detail"],
-        error=issue.get("error"),
-    )
-    if not plan_hash_ok:
-        append_diagnostic(document["diagnostics"], PLAN_HASH_MISMATCH, detail="batch_plan_mismatch")
-    return document
 
 
 def evaluate_comparison(
@@ -107,10 +90,7 @@ def evaluate_comparison(
         slots = comparison_slots(plan)
     except (ContractError, KeyError, TypeError, ValueError) as exc:
         return empty_comparison_document(
-            plan,
-            plan_path,
-            {"reason": PLAN_REQUIRED, "detail": str(exc)},
-            plan_hash_ok=plan_hash_ok,
+            plan, plan_path, {"reason": PLAN_REQUIRED, "detail": str(exc)}, plan_hash_ok=plan_hash_ok
         )
     parts = build_run_set(plan, slots, runs, evidence_errors, plan_hash_ok=plan_hash_ok)
     return {
@@ -121,49 +101,38 @@ def evaluate_comparison(
     }
 
 
-def _blocked_comparison(document: JSONRecord) -> JSONRecord:
-    from inferyard.analysis.engine_blocks import METRIC_IDS, METRICS
-
-    return {
-        "definition": "engine-comparison.v1",
-        "eligible": False,
-        "blockers": sorted(
-            {row["reason"] for row in document["diagnostics"]} | {"comparison_overall_blocked"}
-        ),
-        "overall_diagnostics": document["diagnostics"],
-        "blocks": [],
-        "verdicts": {
-            metric: {
-                "metric_id": METRIC_IDS[metric],
-                "higher_is_better": higher,
-                "verdict": "not_eligible",
-            }
-            for metric, higher in METRICS.items()
-        },
-    }
-
-
-def _bundle_result(
-    group: JSONRecord, data_by_run_id: dict[str, JSONRecord]
-) -> JSONRecord:
-    from inferyard.analysis.engine_blocks import compare_paired_blocks
-
-    ordered = []
-    for block in group["blocks"]:
-        for identifier in (block["left_run_id"], block["right_run_id"]):
-            if identifier is None or identifier not in data_by_run_id:
-                raise EvidenceError("comparison_bundle_run_missing")
-            ordered.append(data_by_run_id[identifier])
-    return compare_paired_blocks(ordered)
-
-
 def bundle_comparisons(
     document: JSONRecord, data_by_run_id: dict[str, JSONRecord]
 ) -> JSONRecord:
     """Judge each bundle only for a fully eligible whole-plan run set."""
+    from inferyard.analysis.engine_blocks import METRIC_IDS, METRICS, compare_paired_blocks
+
     if not document["eligible"]:
-        return {key: _blocked_comparison(document) for key in document["bundles"]}
-    return {
-        key: _bundle_result(group, data_by_run_id)
-        for key, group in document["bundles"].items()
-    }
+        blocked = {
+            "definition": "engine-comparison.v1",
+            "eligible": False,
+            "blockers": sorted(
+                {row["reason"] for row in document["diagnostics"]} | {"comparison_overall_blocked"}
+            ),
+            "overall_diagnostics": document["diagnostics"],
+            "blocks": [],
+            "verdicts": {
+                metric: {
+                    "metric_id": METRIC_IDS[metric],
+                    "higher_is_better": higher,
+                    "verdict": "not_eligible",
+                }
+                for metric, higher in METRICS.items()
+            },
+        }
+        return {key: dict(blocked) for key in document["bundles"]}
+    results = {}
+    for key, group in document["bundles"].items():
+        ordered = []
+        for block in group["blocks"]:
+            for identifier in (block["left_run_id"], block["right_run_id"]):
+                if identifier is None or identifier not in data_by_run_id:
+                    raise EvidenceError("comparison_bundle_run_missing")
+                ordered.append(data_by_run_id[identifier])
+        results[key] = compare_paired_blocks(ordered)
+    return results

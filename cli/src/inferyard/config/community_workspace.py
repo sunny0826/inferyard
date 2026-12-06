@@ -6,6 +6,7 @@ from pathlib import Path
 
 from inferyard.bundles.registry import default_bundles, resolve_bundle_spec
 from inferyard.config.bundle import require_review
+from inferyard.errors import ContractError
 from inferyard.platforms.output_tree import anchored
 from inferyard.provisioning.community_resources import resource_bytes
 from inferyard.provisioning.preparation_io import (
@@ -17,7 +18,6 @@ from inferyard.provisioning.preparation_io import (
     require_platform,
     sha256,
 )
-from inferyard.errors import ContractError
 
 _MANAGED_WORKSPACE_SUBDIRS = frozenset({"models", "engines", "results", "reports"})
 
@@ -29,11 +29,7 @@ def _prepare_workspace_output(raw_out):
     if linked(out) or not stat.S_ISDIR(out.lstat().st_mode):
         raise PreparationError("output_exists")
     for entry in os.scandir(out):
-        if (
-            entry.name not in _MANAGED_WORKSPACE_SUBDIRS
-            or linked(Path(entry.path))
-            or not entry.is_dir(follow_symlinks=False)
-        ):
+        if entry.name not in _MANAGED_WORKSPACE_SUBDIRS or linked(Path(entry.path)) or not entry.is_dir(follow_symlinks=False):
             raise PreparationError("output_exists")
     parent = out.parent.resolve(strict=True)
     if not parent.is_dir():
@@ -55,10 +51,7 @@ def _load_bundles(specs):
         try:
             require_review(doc)
         except ContractError as error:
-            if (
-                error.path == "bundle.review_records"
-                and error.reason == "human_corpus_review_required"
-            ):
+            if error.path == "bundle.review_records" and error.reason == "human_corpus_review_required":
                 raise PreparationError("human_corpus_review_required", 4) from None
             raise PreparationError("package_resource_invalid", 4) from None
         except ValueError:
@@ -69,38 +62,23 @@ def _load_bundles(specs):
 
 def initialize(request):
     require_platform(("Linux", "x64"), ("Windows", "x64"), ("Darwin", "arm64"))
-    multi = getattr(request, "community_bundles", None)
-    single = getattr(request, "community_bundle", None)
-    if multi:
-        specs = tuple(multi)
-    elif single:
-        specs = (single,)
-    else:
-        specs = default_bundles()
+    multi, single = getattr(request, "community_bundles", None), getattr(request, "community_bundle", None)
+    specs = tuple(multi) if multi else ((single,) if single else default_bundles())
     bundles = _load_bundles(specs)
-    templates = {
-        p: resource_bytes(f"configs/{p}.example.toml") for p in ("linux", "macos", "windows")
-    }
+    templates = {p: resource_bytes(f"configs/{p}.example.toml") for p in ("linux", "macos", "windows")}
     output = _prepare_workspace_output(request.out)
-    roadmap = resource_bytes("README.md").decode().replace("{{WORKSPACE}}", str(output.path))
-    output.write("README.md", roadmap.encode())
+    output.write("README.md", resource_bytes("README.md").decode().replace("{{WORKSPACE}}", str(output.path)).encode())
     for name, raw in bundles.items():
         output.write(f"bundles/{name}.json", raw)
     for system, raw in templates.items():
         output.write(f"configs/{system}.example.toml", raw)
-    output.directory("assets")
-    output.directory("results")
-    for name in ("preflight", "candidates", "bound", "reports"):
+    for name in ("assets", "results", "preflight", "candidates", "bound", "reports"):
         output.directory(name)
     selected = next(iter(bundles))
     details = {
         **base_details(output.path),
         "bundles": [
-            {
-                "bundle": name,
-                "bundle_path": str(output.path / f"bundles/{name}.json"),
-                "bundle_sha256": sha256(raw),
-            }
+            {"bundle": name, "bundle_path": str(output.path / f"bundles/{name}.json"), "bundle_sha256": sha256(raw)}
             for name, raw in bundles.items()
         ],
         "bundle": selected,

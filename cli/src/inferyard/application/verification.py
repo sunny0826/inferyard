@@ -29,10 +29,7 @@ _HANDLERS = {
     "export": ("inferyard.application.reporting", "export-check"),
     "public": ("inferyard.application.reporting", "public-check"),
     "comparison": ("inferyard.application.reporting", "compare-check"),
-    "engine-comparison": (
-        "inferyard.application.reporting",
-        "engine-compare-check",
-    ),
+    "engine-comparison": ("inferyard.application.reporting", "engine-compare-check"),
     "extension": ("inferyard.application.extensions", "extension-check"),
 }
 
@@ -69,8 +66,8 @@ def _identify(root: Path) -> set[str]:
         return {"studio-report"}
     found = {kind for kind, markers in _MARKERS.items() if names & markers}
     fit = "checkpoint.json" in names
-    if "manifest.json" in names:
-        manifest = _object(root, "manifest.json")
+    manifest = _object(root, "manifest.json") if "manifest.json" in names else None
+    if manifest is not None:
         fit |= str(manifest.get("definition", "")).startswith("engine_fit_manifest.")
         if "evidence_layout_version" in manifest:
             found.add("run")
@@ -88,12 +85,8 @@ def _identify(root: Path) -> set[str]:
         if found - {"comparison"} or "index.json" in names:
             raise EvidenceError("conflicting_verify_artifacts")
         return {"engine-fit"}
-    if "manifest.json" in names:
-        manifest = _object(root, "manifest.json")
-        if isinstance(manifest.get("policy"), str) and manifest["policy"].startswith(
-            "public-summary."
-        ):
-            found.add("public")
+    if manifest is not None and isinstance(manifest.get("policy"), str) and manifest["policy"].startswith("public-summary."):
+        found.add("public")
     if "report.html" in names and not found & {"extension", "engine-comparison"}:
         found.add("legacy-report")
     if "batch.json" in names:
@@ -130,10 +123,7 @@ def _check_markers(root: Path, kinds: set[str]) -> None:
         primary = (
             next(iter(_MARKERS[kind]))
             if len(_MARKERS[kind]) == 1
-            else {
-                "rescore": "rescore.json",
-                "public": "candidate.json",
-            }[kind]
+            else {"rescore": "rescore.json", "public": "candidate.json"}[kind]
         )
         marker = _object(root, primary)
         for version in ("schema_version", "format_version", "report_format_version"):
@@ -147,11 +137,11 @@ def _check_markers(root: Path, kinds: set[str]) -> None:
         if kind == "overhead" and (
             not isinstance(marker.get("protocol_sha256"), str)
             or len(marker["protocol_sha256"]) != 64
-            or any(character not in "0123456789abcdef" for character in marker["protocol_sha256"])
+            or any(c not in "0123456789abcdef" for c in marker["protocol_sha256"])
             or marker.get("status") not in ("evaluated", "incomplete")
             or type(marker.get("passed")) is not bool
             or not isinstance(marker.get("limitations"), list)
-            or any(not isinstance(value, str) for value in marker["limitations"])
+            or any(not isinstance(v, str) for v in marker["limitations"])
         ):
             raise EvidenceError("invalid_overhead_result_marker")
     if "extension" in kinds:
@@ -163,9 +153,8 @@ def _check_markers(root: Path, kinds: set[str]) -> None:
 
 def _dedicated(request: CommandRequest, kind: str, *, options=None) -> tuple[int, CommandResult]:
     module, command = _HANDLERS[kind]
-    if kind in {"report", "comparison", "engine-comparison"}:
-        return import_module(module).execute(replace(request, command=command), options=options)
-    return import_module(module).execute(replace(request, command=command))
+    kw = {"options": options} if kind in {"report", "comparison", "engine-comparison"} else {}
+    return import_module(module).execute(replace(request, command=command), **kw)
 
 
 def _public(request: CommandRequest) -> tuple[int, CommandResult]:
@@ -175,8 +164,9 @@ def _public(request: CommandRequest) -> tuple[int, CommandResult]:
         if request.config is None:
             return code, result
         source_result = result
-    module = import_module("inferyard.application.public_plan")
-    code, result = module.execute(replace(request, command="public-config-check"))
+    code, result = import_module("inferyard.application.reporting").execute(
+        replace(request, command="public-config-check")
+    )
     if source_result is not None:
         result = replace(
             result,
@@ -202,9 +192,7 @@ def execute(request: CommandRequest) -> tuple[int, CommandResult]:
         raise ContractError("verify.target_run", "only overhead artifacts accept target run")
     accepted = kinds - {"legacy-report"} if "comparison" in kinds else kinds
     if request.source_roots and not accepted <= {"comparison", "engine-comparison"}:
-        raise ContractError(
-            "verify.source_root", "only comparison/engine-comparison accept source roots"
-        )
+        raise ContractError("verify.source_root", "only comparison/engine-comparison accept source roots")
     options = verification_options(request)
     try:
         if kinds <= {"run", "batch", "plan", "engine-fit"}:
@@ -219,12 +207,8 @@ def execute(request: CommandRequest) -> tuple[int, CommandResult]:
             _legacy_report(request.run)
         _check_markers(request.run, kinds)
         kind = "comparison" if "comparison" in kinds else next(iter(kinds))
-        if kind == "public":
-            code, result = _public(request)
-        else:
-            code, result = _dedicated(request, kind, options=options)
-        details = {**(result.details or {}), "artifact_type": kind}
-        return code, replace(result, command=request.command, details=details)
+        code, result = _public(request) if kind == "public" else _dedicated(request, kind, options=options)
+        return code, replace(result, command=request.command, details={**(result.details or {}), "artifact_type": kind})
     except ContractError as exc:
         if options.source_roots and exc.path == "source_root":
             raise

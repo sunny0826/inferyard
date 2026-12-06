@@ -339,6 +339,22 @@ func sanitizeRemoteOutName(raw string) string {
 	return strings.Trim(b.String(), "-")
 }
 
+func remoteEngineMatchesBuild(eng core.EngineAsset, familyID string, release core.EngineRelease, build core.EnginePlatformBuild) bool {
+	if !strings.EqualFold(strings.TrimSpace(eng.Family), familyID) {
+		return false
+	}
+	if familyID != "llama-cpp" {
+		return true
+	}
+	wantCUDA := strings.Contains(strings.ToLower(build.Variant), "cuda") || strings.Contains(strings.ToLower(build.Profile), "cuda")
+	if wantCUDA != strings.Contains(strings.ToLower(eng.Distribution), "cuda") {
+		return false
+	}
+	engPrism := strings.Contains(strings.ToLower(eng.Version), "prism") || strings.Contains(strings.ToLower(eng.Distribution), "prism")
+	relPrism := strings.Contains(strings.ToLower(release.Version), "prism") || strings.Contains(strings.ToLower(release.Distribution), "prism")
+	return engPrism == relPrism
+}
+
 func remoteEngineRequestForTarget(node core.NodeSnapshot, family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild, explicitMode bool, explicitReplacePath string) (core.NodeDownloadStartRequest, string, bool) {
 	req := remoteEngineRequest(node, family, release, build)
 	reg := core.ProjectNodeRegistry(node)
@@ -348,68 +364,33 @@ func remoteEngineRequestForTarget(node core.NodeSnapshot, family core.EngineFami
 	}
 	if explicitMode {
 		explicit := strings.TrimSpace(explicitReplacePath)
-		if explicit == "" {
-			return req, "", false
-		}
 		for _, eng := range reg.Engines {
-			if eng.Path == explicit && eng.Deletable && isNewer(eng.Version) {
-				req.Upgrade = true
-				req.ReplacePath = eng.Path
+			if explicit != "" && eng.Path == explicit && eng.Deletable && isNewer(eng.Version) {
+				req.Upgrade, req.ReplacePath = true, eng.Path
 				return req, eng.Name, true
 			}
 		}
 		return req, "", false
 	}
-	wantCUDA := strings.Contains(strings.ToLower(build.Variant), "cuda") || strings.Contains(strings.ToLower(build.Profile), "cuda")
 	var matches []core.EngineAsset
 	for _, eng := range reg.Engines {
-		if !eng.Deletable || !strings.EqualFold(strings.TrimSpace(eng.Family), family.ID) {
-			continue
+		if eng.Deletable && remoteEngineMatchesBuild(eng, family.ID, release, build) && isNewer(eng.Version) {
+			matches = append(matches, eng)
 		}
-		if family.ID == "llama-cpp" {
-			isCUDA := strings.Contains(strings.ToLower(eng.Distribution), "cuda")
-			if wantCUDA != isCUDA {
-				continue
-			}
-			engPrism := strings.Contains(strings.ToLower(eng.Version), "prism") || strings.Contains(strings.ToLower(eng.Distribution), "prism")
-			relPrism := strings.Contains(strings.ToLower(release.Version), "prism") || strings.Contains(strings.ToLower(release.Distribution), "prism")
-			if engPrism != relPrism {
-				continue
-			}
-		}
-		if !isNewer(eng.Version) {
-			continue
-		}
-		matches = append(matches, eng)
 	}
 	if len(matches) == 1 {
-		req.Upgrade = true
-		req.ReplacePath = matches[0].Path
+		req.Upgrade, req.ReplacePath = true, matches[0].Path
 		return req, matches[0].Name, true
 	}
 	return req, "", false
 }
 
 func remoteEngineExactBuildInstalled(node core.NodeSnapshot, family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild) bool {
-	reg := core.ProjectNodeRegistry(node)
-	wantCUDA := strings.Contains(strings.ToLower(build.Variant), "cuda") || strings.Contains(strings.ToLower(build.Profile), "cuda")
-	for _, eng := range reg.Engines {
-		if !strings.EqualFold(strings.TrimSpace(eng.Family), family.ID) {
-			continue
-		}
-		if family.ID == "llama-cpp" {
-			isCUDA := strings.Contains(strings.ToLower(eng.Distribution), "cuda")
-			if wantCUDA != isCUDA {
-				continue
+	for _, eng := range core.ProjectNodeRegistry(node).Engines {
+		if remoteEngineMatchesBuild(eng, family.ID, release, build) {
+			if cmp, ok := core.CompareEngineVersions(eng.Version, release.Version); ok && cmp == 0 {
+				return true
 			}
-			engPrism := strings.Contains(strings.ToLower(eng.Version), "prism") || strings.Contains(strings.ToLower(eng.Distribution), "prism")
-			relPrism := strings.Contains(strings.ToLower(release.Version), "prism") || strings.Contains(strings.ToLower(release.Distribution), "prism")
-			if engPrism != relPrism {
-				continue
-			}
-		}
-		if cmp, ok := core.CompareEngineVersions(eng.Version, release.Version); ok && cmp == 0 {
-			return true
 		}
 	}
 	return false

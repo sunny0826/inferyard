@@ -70,7 +70,7 @@ Open simulated native pages without touching `core.Service`, user settings, or m
 mise exec -- go run -tags ui_debug . --debug-ui
 ```
 
-Use the sidebar scenario selector to jump to a starting state (including **Design System · Color Audit**, ten **Best Config** scenes covering parameter-grid configuration, running, partial failure, and completed results, pick-combo configuration, round 1, round 2, recommended, and no-qualified results, and a remote batch paused by a machine disconnect with changed hardware, and seven in-memory multi-machine scenarios covering zero-IP pairing, first-time & cross-subnet pairing, pairing confirmation, remote services with active port mappings, remote library recommendations/downloads, machine specs & offline snapshots, and side-by-side report comparison—sharing the production UI with zero network listeners or disk writes), switch accent color themes and UI languages live, or drive workflows end-to-end through normal page controls.
+Use the sidebar scenario selector to jump to a starting state (including **Design System · Color Audit**, **Best Config** scenes covering parameter-grid configuration, pick-combo configuration, and recommended results, and seven in-memory multi-machine scenarios covering zero-IP pairing, first-time & cross-subnet pairing, pairing confirmation, remote services with active port mappings, remote library recommendations/downloads, machine specs & offline snapshots, and side-by-side report comparison—sharing the production UI with zero network listeners or disk writes), switch accent color themes and UI languages live, or drive workflows end-to-end through normal page controls.
 
 ## Verification
 

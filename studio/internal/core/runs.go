@@ -156,7 +156,7 @@ func (s *Service) RunTasks() []RunTask {
 	defer s.mu.Unlock()
 	out := make([]RunTask, 0, len(s.runs))
 	for i := len(s.runs) - 1; i >= 0; i-- {
-		out = append(out, cloneRunTask(s.runs[i].Task))
+		out = append(out, clone(s.runs[i].Task))
 	}
 	return out
 }
@@ -166,7 +166,7 @@ func (s *Service) RunDetail(id string) (RunTaskDetail, *ApiError) {
 	defer s.mu.Unlock()
 	for _, t := range s.runs {
 		if t.Task.TaskId == id {
-			return cloneRunTaskDetail(RunTaskDetail{t.Task, t.Progress, t.Resources}), nil
+			return clone(RunTaskDetail{t.Task, t.Progress, t.Resources}), nil
 		}
 	}
 	return RunTaskDetail{}, Err("not_found")

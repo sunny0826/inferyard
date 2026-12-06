@@ -248,63 +248,90 @@ func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.E
 	})
 }
 
-func (s *viewState) sidebarQueueRow(c *ui.Context) {
-	if s.remoteView() {
-		s.sidebarRemoteQueueRow(c)
-		return
-	}
-	q := s.queueActivity()
-	if !q.active() && !s.busy {
-		return
+func (s *viewState) sidebarQueueRow(c *ui.Context) { s.sidebarQueueRowFor(c, s.remoteView()) }
+
+func (s *viewState) sidebarQueueRowFor(c *ui.Context, remote bool) {
+	var running, waiting int
+	var activeTasks []core.RunTask
+	online := true
+	if remote {
+		node := s.activeNode()
+		online = node.Online
+		for _, job := range node.Jobs {
+			if terminal(job.Task.State) {
+				continue
+			}
+			activeTasks = append(activeTasks, job.Task)
+			if job.Task.Queued || job.Task.State == "queued" {
+				waiting++
+			} else {
+				running++
+			}
+		}
+		if len(activeTasks) == 0 {
+			return
+		}
+	} else {
+		q := s.queueActivity()
+		if !q.active() && !s.busy {
+			return
+		}
+		running, waiting = q.running, q.waiting
+		for _, task := range s.tasks {
+			if !terminal(task.State) {
+				activeTasks = append(activeTasks, task)
+			}
+		}
 	}
 	label := tr(c, "sidebar.status.queue_preparing")
-	if q.active() {
-		if q.waiting > 0 {
-			label = trf(c, "sidebar.status.queue_running_waiting", "running", q.running, "waiting", q.waiting)
+	if running+waiting > 0 {
+		if waiting > 0 {
+			label = trf(c, "sidebar.status.queue_running_waiting", "running", running, "waiting", waiting)
 		} else {
-			label = trf(c, "sidebar.status.queue_running", "running", q.running)
+			label = trf(c, "sidebar.status.queue_running", "running", running)
 		}
 	}
 	badgeText := ""
-	if total := q.running + q.waiting; total > 0 {
+	if total := running + waiting; total > 0 {
 		badgeText = fmt.Sprintf("%d", total)
 	}
+	key := "sidebar-queue-status"
+	if remote {
+		key = "sidebar-remote-queue-status"
+	}
 	s.sidebarStatusRow(c, sidebarStatusSpec{
-		key:       "sidebar-queue-status",
-		label:     label,
-		ariaLabel: label,
-		badgeText: badgeText,
-		kind:      stateActive,
-		progress:  -1,
-		leading: func() {
-			sidebarQueueLeading(c, q.running > 0 || s.busy)
-		},
-		open: &s.sidebarQueueOpen,
+		key: key, label: label, ariaLabel: label, badgeText: badgeText, kind: stateActive, progress: -1,
+		leading: func() { sidebarQueueLeading(c, (online && running > 0) || (!remote && s.busy)) },
+		open:    &s.sidebarQueueOpen,
 		pop: func(close func()) {
 			t := tokens(c)
 			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					heading(c, tr(c, "shell.header.task_queue"), 3).Grow(1)
+					heading(c, tr(c, "shell.header.task_queue"), 3).Grow(1).MinWidth(0)
 					inlineBadge(c, label, stateActive, badgeOptions{Size: sizeSM})
 				})
 				queueList := ui.Column(c.Key("sidebar-queue-list")).FillWidth().Gap(t.Density.Tight)
 				qItems := beginStaggerList(c, queueList, 0)
 				queueList.Children(func() {
-					for _, task := range s.tasks {
-						if !terminal(task.State) {
-							task := task
-							qItems.item("sidebar-queue-"+task.TaskId, func() {
-								name := tr(c, "common.context_speed")
-								if task.Bundle != nil {
-									name = *task.Bundle
-								}
-								applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-									Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
-									queueTaskIndicator(c, !task.Queued && task.State != "queued")
-									ui.Text(c, name+" · "+taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-								})
+					for _, raw := range activeTasks {
+						task := raw
+						qItems.item("sidebar-queue-"+task.TaskId, func() {
+							isRunning := online && !task.Queued && task.State != "queued"
+							title := ""
+							if remote {
+								task = s.effectiveLiveTask(s.enrichTaskForDisplay(task))
+								title = benchmarkTaskTitle(c, task)
+							} else if task.Bundle != nil {
+								title = *task.Bundle
+							} else {
+								title = tr(c, "common.context_speed")
+							}
+							applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+								Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
+								queueTaskIndicator(c, isRunning)
+								ui.Text(c, title+" · "+taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 							})
-						}
+						})
 					}
 					qItems.end()
 				})

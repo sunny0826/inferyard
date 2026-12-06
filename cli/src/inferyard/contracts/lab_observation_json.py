@@ -1,14 +1,10 @@
-"""Shared strict wire primitives for the frozen lab protocol modules (T0-A, ADR030).
-
-Both ``lab_observation`` and ``lab_generation`` build on these helpers so duplicate-key,
-non-finite number, boolean-as-count, and UTF-8 rejection stay identical across modules.
-This batch ships parsing and validation only; nothing here performs I/O.
-"""
+"""Shared strict wire primitives for the frozen lab protocol modules (T0-A, ADR030)."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from inferyard.contracts.json_digest import is_hex
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError
 
@@ -30,8 +26,6 @@ RANK_RELEASED = len(ACTIVE_PHASES)
 ENGINES = ("ninfer", "kvmem")
 MODEL_KINDS = {"ninfer": "ninfer", "kvmem": "gguf"}
 
-_HEX_DIGITS = frozenset("0123456789abcdef")
-
 
 class LabProtocolError(RuntimeError):
     """Stable reason code only; never echoes response bytes, paths, or credentials."""
@@ -42,9 +36,7 @@ class LabProtocolError(RuntimeError):
 
 
 def decode_utf8(raw: bytes | bytearray, reason: str, *, max_bytes: int = MAX_RESPONSE_BYTES) -> str:
-    if not isinstance(raw, (bytes, bytearray)):
-        raise LabProtocolError(reason)
-    if len(raw) > max_bytes:
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) > max_bytes:
         raise LabProtocolError(reason)
     try:
         return bytes(raw).decode("utf-8", "strict")
@@ -69,7 +61,7 @@ def require_object(value: Any, reason: str) -> dict:
     return value
 
 
-def require_exact_keys(obj: dict, keys: set | frozenset, reason: str) -> None:
+def require_exact_keys(obj: dict, keys: set | frozenset | tuple, reason: str) -> None:
     if set(obj) != set(keys):
         raise LabProtocolError(reason)
 
@@ -93,11 +85,7 @@ def require_int(value: Any, reason: str, *, minimum: int = 0) -> int:
 
 
 def _require_hex(value: Any, length: int, reason: str) -> str:
-    if (
-        type(value) is not str
-        or len(value) != length
-        or any(char not in _HEX_DIGITS for char in value)
-    ):
+    if not is_hex(value, length):
         raise LabProtocolError(reason)
     return value
 

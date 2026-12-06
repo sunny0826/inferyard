@@ -7,13 +7,9 @@ from pathlib import Path
 import psutil
 
 from inferyard.errors import PreflightError
-from inferyard.platforms.identity import sanitized_arguments
+from inferyard.platforms.startup_arguments import argument_values, sanitized_arguments
 from inferyard.platforms.windows_lab_api import current_windows_lab_api
-from inferyard.platforms.windows_lab_checks import (
-    argv_digest,
-    cwd_digest,
-    windows_file_ancestors,
-)
+from inferyard.platforms.windows_lab_checks import argv_digest, cwd_digest, windows_file_ancestors
 from inferyard.platforms.windows_lab_files import manifest_hash_seconds, verify_file_manifest
 from inferyard.platforms.windows_lab_process import verify_process_binding
 
@@ -34,8 +30,7 @@ class LabFileIdentity:
             api = current_windows_lab_api()
             for path in windows_file_ancestors(self.path):
                 api.reject_reparse(path)
-            current = api.path_stamp(self.path)
-            volume, identifier, *rest = current
+            volume, identifier, *rest = api.path_stamp(self.path)
             return [volume, identifier.hex(), *rest] == self.native_stamp
         except OSError, PreflightError:
             return False
@@ -76,8 +71,7 @@ def bind_files(config, library_manifest):
 
 
 def verify_process(config, model, engine, address, port):
-    endpoint = config["endpoint"]
-    settings = config["engine"]
+    endpoint, settings = config["endpoint"], config["engine"]
     expected = {
         "pid": endpoint["server_pid"],
         "creation_filetime": endpoint["process_start_ticks"],
@@ -92,7 +86,7 @@ def verify_process(config, model, engine, address, port):
         expected,
         deadline=time.monotonic() + 5,
         bound_executable=engine,
-        inspect_details=lambda: _process_details(config, model, engine),
+        inspect_details=lambda: _process_details(config, model),
     )
     args = first.pop("details")
     return {
@@ -108,17 +102,13 @@ def verify_process(config, model, engine, address, port):
     }
 
 
-def _process_details(config, model, engine):
+def _process_details(config, model):
     endpoint, settings = config["endpoint"], config["engine"]
     try:
-        process = psutil.Process(endpoint["server_pid"])
-        args = process.cmdline()[1:]
+        args = psutil.Process(endpoint["server_pid"]).cmdline()[1:]
         if sanitized_arguments(args) != settings["startup_args"]:
             raise PreflightError("service_startup_arguments_mismatch")
-        models = [args[i + 1] for i, value in enumerate(args[:-1]) if value in ("-m", "--model")]
-        models.extend(
-            value.split("=", 1)[1] for value in args if value.startswith(("--model=", "-m="))
-        )
+        models = [v for _, _, v in argument_values(args, ("-m", "--model")) if v is not None]
         if settings["adapter"] == "ninfer" and args and not args[0].startswith("-"):
             models.insert(0, args[0])
         if len(models) != 1:
@@ -126,12 +116,8 @@ def _process_details(config, model, engine):
         candidate = Path(models[0])
         if not candidate.is_absolute():
             candidate = Path(settings["working_directory"]) / candidate
-        api = current_windows_lab_api()
-        stamp = api.path_stamp(str(candidate))
-        if (stamp[0], int.from_bytes(stamp[1], "big")) != (
-            model.device,
-            model.inode,
-        ) or not model.unchanged():
+        stamp = current_windows_lab_api().path_stamp(str(candidate))
+        if (stamp[0], int.from_bytes(stamp[1], "big")) != (model.device, model.inode) or not model.unchanged():
             raise PreflightError("service_model_argument_mismatch")
     except (OSError, psutil.Error) as exc:
         raise PreflightError("lab_windows_identity_incomplete") from exc

@@ -111,43 +111,32 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 		}
 
 		canLaunch := !s.standalone.isPreparing(notice.Model) && s.activeCanLaunchService()
+		noticeAction := func(render func(*ui.Context, func() *ui.SVG, string) ui.Element, icon func() *ui.SVG, labelKey string, disabled bool, onClick func()) {
+			lbl := tr(c, labelKey)
+			btn := render(c, icon, lbl).Disabled(disabled)
+			if multi {
+				btn.Label(lbl + " · " + modelName)
+			}
+			if btn.Clicked() {
+				onClick()
+			}
+		}
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			restartLabel := tr(c, "services.exited.action.restart_same")
-			restartBtn := primaryIconButton(c, remixicon.RotateCw, restartLabel).
-				Disabled(!canLaunch || notice.Model == "" || notice.Engine == "")
-			if multi {
-				restartBtn.Label(restartLabel + " · " + modelName)
-			}
-			if restartBtn.Clicked() {
+			noticeAction(primaryIconButton, remixicon.RotateCw, "services.exited.action.restart_same", !canLaunch || notice.Model == "" || notice.Engine == "", func() {
 				s.restartFromExitNotice(notice)
-			}
-			adjustLabel := tr(c, "services.exited.action.adjust_params")
-			adjustBtn := outlineIconButton(c, remixicon.SlidersHorizontal, adjustLabel).Disabled(!canLaunch)
-			if multi {
-				adjustBtn.Label(adjustLabel + " · " + modelName)
-			}
-			if adjustBtn.Clicked() {
+			})
+			noticeAction(outlineIconButton, remixicon.SlidersHorizontal, "services.exited.action.adjust_params", !canLaunch, func() {
 				s.openServiceParamsDrawerFromExitNotice(notice)
-			}
+			})
 			if !s.remoteView() {
-				logLabel := tr(c, "services.exited.action.view_log")
-				logBtn := outlineIconButton(c, remixicon.FileText, logLabel).Disabled(strings.TrimSpace(notice.LogPath) == "")
-				if multi {
-					logBtn.Label(logLabel + " · " + modelName)
-				}
-				if logBtn.Clicked() {
+				noticeAction(outlineIconButton, remixicon.FileText, "services.exited.action.view_log", strings.TrimSpace(notice.LogPath) == "", func() {
 					s.openEngineCardLog(notice.LogPath)
-				}
+				})
 			}
 			ui.Box(c).Grow(1)
-			dismissLabel := tr(c, "services.exited.action.dismiss")
-			dismissBtn := outlineIconButton(c, remixicon.X, dismissLabel)
-			if multi {
-				dismissBtn.Label(dismissLabel + " · " + modelName)
-			}
-			if dismissBtn.Clicked() {
+			noticeAction(outlineIconButton, remixicon.X, "services.exited.action.dismiss", false, func() {
 				s.dismissExitedServiceNoticeByID(notice.ID)
-			}
+			})
 		})
 	})
 }
@@ -217,18 +206,15 @@ func (s *viewState) dismissExitedServiceNoticeByID(id string) {
 	}
 	s.removeExitedNotice(id)
 	s.bumpServiceSnapshotSeq()
-	if s.simulate(previewDismissExitNotice{id: id}) {
-		delete(s.dismissingNoticeIDs, id)
-		if id == "" {
+	clearDismissing := func() {
+		if id != "" {
+			delete(s.dismissingNoticeIDs, id)
+		} else {
 			s.dismissingAllNotices = false
 		}
-		return
 	}
-	if s.service == nil {
-		delete(s.dismissingNoticeIDs, id)
-		if id == "" {
-			s.dismissingAllNotices = false
-		}
+	if s.simulate(previewDismissExitNotice{id: id}) || s.service == nil {
+		clearDismissing()
 		return
 	}
 	originPage := s.selected
@@ -244,11 +230,7 @@ func (s *viewState) dismissExitedServiceNoticeByID(id string) {
 			restored = s.service.ExitedServiceNotices()
 		}
 		s.runOnUI(func() {
-			if id != "" {
-				delete(s.dismissingNoticeIDs, id)
-			} else {
-				s.dismissingAllNotices = false
-			}
+			clearDismissing()
 			if dismissErr != nil {
 				s.syncExitedNotices(restored)
 				var apiErr *core.ApiError

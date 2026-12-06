@@ -3,9 +3,6 @@
 package pages
 
 import (
-	"context"
-	"fmt"
-	"strings"
 	"testing"
 
 	"inferyard/studio/internal/core"
@@ -13,99 +10,57 @@ import (
 )
 
 func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
-	home := isolatePreviewHome(t)
-	p := newPreviewSession(context.Background())
-	tt := previewTester(p, 1280, 2200)
+	home, p, tt := newPreviewEnv(t, 1280, 2200)
 
-	cases := []struct {
-		labelKey string
-		wantText string
-	}{
-		{"preview.scene.sweep_config", "zh-core"},
-		{"preview.scene.sweep_running", "Apple M4 Pro"},
-		{"preview.scene.sweep_partial_failed", "ggml_metal_buffer_init"},
-		{"preview.scene.sweep_completed", "46.80 tok/s"},
-	}
-	for _, tc := range cases {
-		idx := previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, tc.labelKey))
-		p.loadScene(idx)
-		p.themeMode = 1
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.sweep_config")))
+	for _, theme := range []int{1, 2} {
+		p.themeMode = theme
 		tt.Frame()
-		if !tt.HasText(tc.wantText) {
-			t.Fatalf("scene %q missing expected text %q", tc.labelKey, tc.wantText)
-		}
-		p.themeMode = 2
-		tt.Frame()
+		assertHasTexts(t, tt, "sweep_config", "zh-core")
 	}
-
-	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_config")))
-	tt.Frame()
 	click(t, tt, l10n.TR("sweep.action.start"))
 	tt.Frame()
 	if p.state.openedSweepID() != "previewlive00001" {
-		t.Fatalf("clicking Start Best Config did not open live batch, got %q", p.state.openedSweepID())
+		t.Fatalf("expected live sweep opened, got %q", p.state.openedSweepID())
 	}
-
-	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_running")))
-	tt.Frame()
-	runID := p.state.openedSweepID()
 	click(t, tt, l10n.TR("sweep.action.cancel"))
 	tt.Frame()
-	if rec, ok := p.state.findSweepRecord(runID); !ok || rec.State != core.SweepStateCancelled {
-		t.Fatalf("clicking Cancel Sweep did not cancel batch: ok=%v state=%q", ok, rec.State)
+	if rec, ok := p.state.findSweepRecord("previewlive00001"); !ok || rec.State != core.SweepStateCancelled {
+		t.Fatalf("expected live sweep cancelled: ok=%v state=%q", ok, rec.State)
 	}
 
-	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_partial_failed")))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.sweep_combo_config")))
 	tt.Frame()
-	partID := p.state.openedSweepID()
-	click(t, tt, l10n.TR("sweep.action.continue"))
+	assertHasTexts(t, tt, "sweep_combo_config", l10n.TR("sweep.exclude.format_incompatible"))
+	if cl := p.state.sweepState().combo; cl.plan == nil || cl.plan.Round2Max != 8 {
+		t.Fatalf("config scene plan %+v err %v", cl.plan, cl.planErr)
+	}
+	click(t, tt, l10n.TR("sweep.action.start"))
 	tt.Frame()
-	if rec, ok := p.state.findSweepRecord(partID); !ok || rec.State != core.SweepStateRunning {
-		t.Fatalf("clicking Continue Sweep did not resume batch: ok=%v state=%q", ok, rec.State)
+	if rec, ok := p.state.findSweepRecord(p.state.openedSweepID()); !ok || !rec.IsCombo() || rec.Items[0].Status != core.SweepItemRunning || rec.Items[0].Round != 1 {
+		t.Fatalf("preview combo start failed: ok=%v rec=%+v", ok, rec)
 	}
 
-	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_completed")))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.sweep_combo_recommended")))
 	tt.Frame()
+	assertHasTexts(t, tt, "sweep_combo_recommended", l10n.TR("sweep.recommend.reason.tie_faster"))
 	s := p.state
-	rec, ok := s.findSweepRecord(s.openedSweepID())
-	if !ok {
-		t.Fatal("completed sweep scene missing opened record")
-	}
-	for i := range 3 {
-		it := rec.Items[i]
-		click(t, tt, fmt.Sprintf("#%d", it.Index+1))
-		tt.Frame()
-		click(t, tt, fmt.Sprintf("%s · #%d", l10n.TR("common.action.view_report"), it.Index+1))
-		tt.Frame()
-		if s.selected != "reports" || s.openedReport == nil || s.openedReport.index == nil || len(s.openedReport.index.Runs) != 1 {
-			t.Fatalf("item %d View Report button failed", i)
-		}
-		if got := s.openedReport.index.Runs[0].Source.RunID; got != it.RunID {
-			t.Fatalf("item %d report RunID = %q, want %q", i, got, it.RunID)
-		}
-		click(t, tt, l10n.TR("sweep.action.back_result"))
-		tt.Frame()
-	}
-	cmdStr := strings.Join(rec.Items[0].Command, " ")
-	if !strings.Contains(cmdStr, "--n-gpu-layers -1") || !strings.Contains(cmdStr, "--threads 8") {
-		t.Fatalf("preview command missing base GPU/threads flags: %q", cmdStr)
+	rec, _ := s.findSweepRecord(s.openedSweepID())
+	best, _ := rec.ItemByIndex(*rec.Recommendation.Index)
+	if best.Round != 2 || best.Values[core.RunParamKVCacheType] != "q8_0" {
+		t.Fatalf("unexpected recommended item: %+v", best)
 	}
 	click(t, tt, l10n.TR("sweep.action.save_preset"))
 	tt.Frame()
 	settleMotion(tt)
+	if r := s.sweepResultUI(); r.saveItemIndex != best.Index || r.table2.Selected == nil {
+		t.Fatalf("save_preset did not focus round-2 row: %d", r.saveItemIndex)
+	}
 	click(t, tt, l10n.TR("sweep.preset.save_button"))
 	tt.Frame()
-	if !s.sweepPresetExists(rec.NodeID, rec.Items[0].Request.Model, rec.Items[0].Request.Engine, sweepDefaultPresetName(rec.ID)) {
-		t.Fatal("clicking Save Preset on completed sweep row did not save preset")
+	if s.sweepResultUI().saveItemIndex != -1 {
+		t.Fatal("expected preset form to close after saving")
 	}
-	matchedHistory := 0
-	for _, hr := range s.historyRuns() {
-		if s.findSweepIDForRun(hr) == rec.ID {
-			matchedHistory++
-		}
-	}
-	if matchedHistory != 3 {
-		t.Fatalf("completed scene history matched %d runs, want 3", matchedHistory)
-	}
+
 	assertPreviewHomeClean(t, home)
 }

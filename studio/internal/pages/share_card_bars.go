@@ -72,25 +72,52 @@ func drawHorizontalGradientBar(p *ui.Painter, r ui.Rect, radius float32, leftCol
 	}, rad)
 }
 
-func drawBrandMedallion(p *ui.Painter, cx, cy, boxSize, radius float32, brandHint string, pal shareCardPalette) {
-	box := ui.Rect{X: cx - boxSize/2, Y: cy - boxSize/2, W: boxSize, H: boxSize}
-	p.Fill(box, pal.logoBg, radius)
-	iconPad := max(float32(3), boxSize*0.18)
-	iconRect := ui.Rect{
-		X: box.X + iconPad,
-		Y: box.Y + iconPad,
-		W: box.W - 2*iconPad,
-		H: box.H - 2*iconPad,
-	}
+func drawShareCardBrandIcon(p *ui.Painter, iconRect ui.Rect, brandHint string, monoColor ui.Color) {
 	svg, mono := resolveBrandModelIcon(brandHint)
 	if svg == nil {
 		return
 	}
 	if mono {
-		p.Icon(svg, iconRect, ui.Hex("#18181b"))
+		p.Icon(svg, iconRect, monoColor)
 		return
 	}
 	p.Image(svg, iconRect, ui.Contain)
+}
+
+func shareCardBrandBox(c *ui.Context, size, radius, pad float32, brandHint string, pal shareCardPalette) {
+	ui.Box(c).Size(size, size).Radius(radius).Background(pal.soft).Shrink(0).
+		AlignItems(ui.Center).Justify(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {
+		drawShareCardBrandIcon(p, ui.Rect{X: r.X + pad, Y: r.Y + pad, W: r.W - 2*pad, H: r.H - 2*pad}, brandHint, pal.ink)
+	})
+}
+
+func drawBrandMedallion(p *ui.Painter, cx, cy, boxSize, radius float32, brandHint string, pal shareCardPalette) {
+	box := ui.Rect{X: cx - boxSize/2, Y: cy - boxSize/2, W: boxSize, H: boxSize}
+	p.Fill(box, pal.logoBg, radius)
+	iconPad := max(float32(3), boxSize*0.18)
+	drawShareCardBrandIcon(p, ui.Rect{X: box.X + iconPad, Y: box.Y + iconPad, W: box.W - 2*iconPad, H: box.H - 2*iconPad}, brandHint, ui.Hex("#18181b"))
+}
+
+func drawShareCardYAxis(p *ui.Painter, r ui.Rect, pal shareCardPalette, ticks []float64, maxVal float64, loc string, fontSize, minAxisW, maxAxisW, axisGap, topPad, botPad float32) (plotX, plotW, barAreaH, baseY float32) {
+	axisW := minAxisW
+	for _, tk := range ticks {
+		lbl := ui.Span{Text: formatAxisTick(tk), Size: fontSize, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
+		if lw, _ := p.MeasureText(0, lbl); lw > axisW {
+			axisW = min(maxAxisW, lw)
+		}
+	}
+	plotX = r.X + axisW + axisGap
+	plotW = r.W - axisW - axisGap
+	barAreaH = r.H - topPad - botPad
+	baseY = r.Y + topPad + barAreaH
+	for _, tk := range ticks {
+		y := baseY - float32(max(0, min(1, tk/maxVal)))*barAreaH
+		p.Line(plotX, y, plotX+plotW, y, 1, pal.grid)
+		lbl := ui.Span{Text: formatAxisTick(tk), Size: fontSize, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
+		lw, lh := p.MeasureText(0, lbl)
+		p.RichText(r.X+axisW-lw, y-lh/2, 0, lbl)
+	}
+	return plotX, plotW, barAreaH, baseY
 }
 
 func niceAxisScale(maxVal float64, minCeil float64) (float64, []float64) {
@@ -167,35 +194,7 @@ func drawQwenMetricPanel(c *ui.Context, pal shareCardPalette, panel qwenMetricPa
 			if r.W <= 36 || r.H <= 40 || len(entries) == 0 || panel.Max <= 0 {
 				return
 			}
-			const (
-				axisGap float32 = 8
-				topPad  float32 = 24
-				botPad  float32 = 2
-			)
-			axisW := float32(30)
-			for _, tk := range panel.Ticks {
-				lbl := ui.Span{Text: formatAxisTick(tk), Size: 10.5, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
-				if lw, _ := p.MeasureText(0, lbl); lw > axisW {
-					axisW = min(56, lw)
-				}
-			}
-			plotX := r.X + axisW + axisGap
-			plotW := r.W - axisW - axisGap
-			barAreaH := r.H - topPad - botPad
-			baseY := r.Y + topPad + barAreaH
-
-			yFor := func(v float64) float32 {
-				ratio := max(0, min(1, v/panel.Max))
-				return baseY - float32(ratio)*barAreaH
-			}
-
-			for _, tk := range panel.Ticks {
-				y := yFor(tk)
-				p.Line(plotX, y, plotX+plotW, y, 1, pal.grid)
-				lbl := ui.Span{Text: formatAxisTick(tk), Size: 10.5, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
-				lw, lh := p.MeasureText(0, lbl)
-				p.RichText(r.X+axisW-lw, y-lh/2, 0, lbl)
-			}
+			plotX, plotW, barAreaH, baseY := drawShareCardYAxis(p, r, pal, panel.Ticks, panel.Max, loc, 10.5, 30, 56, 8, 24, 2)
 
 			n := len(entries)
 			gap := float32(9)
@@ -277,34 +276,12 @@ func drawSingleVerticalBars(
 		chartH = 204
 	}
 	ui.Box(c).FillWidth().Height(chartH + 28).Draw(func(p *ui.Painter, r ui.Rect) {
-		const (
-			axisGap float32 = 10
-			topPad  float32 = 28
-			labelH  float32 = 26
-		)
-		axisW := float32(34)
-		for _, tk := range ticks {
-			lbl := ui.Span{Text: formatAxisTick(tk), Size: 11, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
-			if lw, _ := p.MeasureText(0, lbl); lw > axisW {
-				axisW = min(60, lw)
-			}
-		}
-		plotX := r.X + axisW + axisGap
-		plotW := r.W - axisW - axisGap
-		barAreaH := r.H - topPad - labelH
-		baseY := r.Y + topPad + barAreaH
-		if plotW <= 40 || barAreaH <= 40 {
+		if r.W <= 84 || r.H <= 94 {
 			return
 		}
-		yFor := func(v float64) float32 {
-			return baseY - float32(max(0, min(1, v/maxVal)))*barAreaH
-		}
-		for _, tk := range ticks {
-			y := yFor(tk)
-			p.Line(plotX, y, plotX+plotW, y, 1, pal.grid)
-			lbl := ui.Span{Text: formatAxisTick(tk), Size: 11, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
-			lw, lh := p.MeasureText(0, lbl)
-			p.RichText(r.X+axisW-lw, y-lh/2, 0, lbl)
+		plotX, plotW, barAreaH, baseY := drawShareCardYAxis(p, r, pal, ticks, maxVal, loc, 11, 34, 60, 10, 28, 26)
+		if plotW <= 40 || barAreaH <= 40 {
+			return
 		}
 		p.Line(plotX, baseY, plotX+plotW, baseY, 1, pal.rule)
 

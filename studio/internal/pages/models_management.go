@@ -2,7 +2,6 @@ package pages
 
 import (
 	"fmt"
-	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -79,14 +78,25 @@ func (s *viewState) suggestedModelDirs() []core.SuggestedModelDir {
 	return core.SuggestLocalModelDirs(s.registry.ModelRoots)
 }
 
-func (s *viewState) addExtraModelsRoot(dir string) {
+func (s *viewState) mutateExtraModelsRoot(dir string, remove bool) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return
 	}
-	if s.preview != nil {
-		if !slices.ContainsFunc(s.registry.ModelRoots, func(r string) bool { return samePreviewPath(r, dir) }) {
+	applyRoots := func(match func(string, string) bool) {
+		if remove {
+			s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, func(r string) bool { return match(r, dir) })
+		} else if !slices.ContainsFunc(s.registry.ModelRoots, func(r string) bool { return match(r, dir) }) {
 			s.registry.ModelRoots = append(s.registry.ModelRoots, dir)
+		}
+	}
+	if s.preview != nil {
+		applyRoots(samePreviewPath)
+		if remove {
+			s.settings.Settings.ExtraModelsRoots = slices.DeleteFunc(s.settings.Settings.ExtraModelsRoots, func(r string) bool { return samePreviewPath(r, dir) })
+			s.settings.Effective.ExtraModelsRoots = slices.Clone(s.settings.Settings.ExtraModelsRoots)
+			s.enqueueStatusToast(l10n.TRf("models.roots.toast.removed_preview", "dir", dir))
+			return
 		}
 		primaryRoot := emptyText(s.settings.Effective.ModelsRoot)
 		if (primaryRoot == "" || !samePreviewPath(dir, primaryRoot)) &&
@@ -100,80 +110,37 @@ func (s *viewState) addExtraModelsRoot(dir string) {
 	if s.service == nil {
 		return
 	}
+	action, toastKey, call := "add-models-root", "models.roots.toast.added", s.service.AddExtraModelsRoot
+	if remove {
+		action, toastKey, call = "remove-models-root", "models.roots.toast.removed", s.service.RemoveExtraModelsRoot
+	}
+	toast := l10n.TRf(toastKey, "dir", dir)
 	if s.win != nil {
-		s.workAs("add-models-root", func() (string, *core.ApiError) {
-			v, err := s.service.AddExtraModelsRoot(dir)
+		s.workAs(action, func() (string, *core.ApiError) {
+			v, err := call(dir)
 			if err != nil {
 				return "", err
 			}
 			s.win.Update(func() {
 				s.settings = v
-				if !slices.ContainsFunc(s.registry.ModelRoots, func(r string) bool { return sameModelRoot(r, dir) }) {
-					s.registry.ModelRoots = append(s.registry.ModelRoots, dir)
-				}
+				applyRoots(sameModelRoot)
 			})
-			return l10n.TRf("models.roots.toast.added", "dir", dir), nil
+			return toast, nil
 		})
 		return
 	}
-	v, err := s.service.AddExtraModelsRoot(dir)
+	v, err := call(dir)
 	if err != nil {
 		s.submissionFailed(err)
 		return
 	}
 	s.settings = v
-	if !slices.ContainsFunc(s.registry.ModelRoots, func(r string) bool { return sameModelRoot(r, dir) }) {
-		s.registry.ModelRoots = append(s.registry.ModelRoots, dir)
-	}
-	s.enqueueStatusToast(l10n.TRf("models.roots.toast.added", "dir", dir))
+	applyRoots(sameModelRoot)
+	s.enqueueStatusToast(toast)
 }
 
-func (s *viewState) removeExtraModelsRoot(dir string) {
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		return
-	}
-	if s.preview != nil {
-		s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, func(r string) bool {
-			return samePreviewPath(r, dir)
-		})
-		s.settings.Settings.ExtraModelsRoots = slices.DeleteFunc(s.settings.Settings.ExtraModelsRoots, func(r string) bool {
-			return samePreviewPath(r, dir)
-		})
-		s.settings.Effective.ExtraModelsRoots = slices.Clone(s.settings.Settings.ExtraModelsRoots)
-		s.enqueueStatusToast(l10n.TRf("models.roots.toast.removed_preview", "dir", dir))
-		return
-	}
-	if s.service == nil {
-		return
-	}
-	if s.win != nil {
-		s.workAs("remove-models-root", func() (string, *core.ApiError) {
-			v, err := s.service.RemoveExtraModelsRoot(dir)
-			if err != nil {
-				return "", err
-			}
-			s.win.Update(func() {
-				s.settings = v
-				s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, func(r string) bool {
-					return sameModelRoot(r, dir)
-				})
-			})
-			return l10n.TRf("models.roots.toast.removed", "dir", dir), nil
-		})
-		return
-	}
-	v, err := s.service.RemoveExtraModelsRoot(dir)
-	if err != nil {
-		s.submissionFailed(err)
-		return
-	}
-	s.settings = v
-	s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, func(r string) bool {
-		return sameModelRoot(r, dir)
-	})
-	s.enqueueStatusToast(l10n.TRf("models.roots.toast.removed", "dir", dir))
-}
+func (s *viewState) addExtraModelsRoot(dir string)    { s.mutateExtraModelsRoot(dir, false) }
+func (s *viewState) removeExtraModelsRoot(dir string) { s.mutateExtraModelsRoot(dir, true) }
 
 func (s *viewState) pickExtraModelsRoot(defaultPath string) {
 	if s.preview != nil {
@@ -262,15 +229,8 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 							Role(ui.RoleButton).Focusable().
 							Label(trf(c, "models.roots.remove_label", "dir", dir)).
 							Disabled(s.busy)
-						tint := t.Color.FgTertiary
-						switch {
-						case rmBtn.Pressed():
-							rmBtn.Background(t.Color.SurfacePressed)
-							tint = t.Color.FgPrimary
-						case rmBtn.Hovered():
-							rmBtn.Background(t.Color.SurfaceHover)
-							tint = t.Color.FgPrimary
-						}
+						tint := hoverPressColor(rmBtn, t.Color.FgTertiary, t.Color.FgPrimary, t.Color.FgPrimary, false)
+						applyHoverPressBg(rmBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 						rmBtn.Children(func() {
 							components.Icon(c, remixicon.X).Size(11, 11).TextColor(tint)
 						})
@@ -300,21 +260,8 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 }
 
 func engineEligibilityBadgeMinWidth(c *ui.Context) float32 {
-	t := tokens(c)
-	fontSize := c.Theme().Rem(.86)
-	var maxW float32
-	for _, key := range []string{
-		"engine.badge.eligible",
-		"engine.badge.checking",
-		"common.unavailable",
-		"engine.badge.unknown",
-	} {
-		w, _ := c.MeasureText(0, ui.Span{Text: tr(c, key), Size: fontSize})
-		if w > maxW {
-			maxW = w
-		}
-	}
-	return float32(math.Ceil(float64(maxW))) + 5 + t.Density.Tight + 2
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 7+tokens(c).Density.Tight,
+		tr(c, "engine.badge.eligible"), tr(c, "engine.badge.checking"), tr(c, "common.unavailable"), tr(c, "engine.badge.unknown"))
 }
 
 func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pending *pendingAssetDelete) {

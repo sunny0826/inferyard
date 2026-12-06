@@ -16,9 +16,7 @@ def loopback_host(address):
     host = ipaddress.ip_address(address)
     if host.is_unspecified:
         return "::1" if host.version == 6 else "127.0.0.1"
-    if host.is_loopback or (
-        host.version == 6 and host.ipv4_mapped and host.ipv4_mapped.is_loopback
-    ):
+    if host.is_loopback or (host.version == 6 and host.ipv4_mapped and host.ipv4_mapped.is_loopback):
         return str(host)
     return None
 
@@ -43,9 +41,8 @@ def linux_listeners(proc_root=Path("/proc")):
                     fields = line.split()
                     if fields[3] != "0A":
                         continue
-                    encoded, port = fields[1].split(":")
-                    host = loopback_host(identity._socket_address(encoded, ipv6))
-                    port = int(port, 16)
+                    encoded, port_hex = fields[1].split(":")
+                    host, port = loopback_host(identity._socket_address(encoded, ipv6)), int(port_hex, 16)
                     if not 1 <= port <= 65535:
                         raise ValueError
                     if host is not None:
@@ -79,8 +76,7 @@ def linux_listeners(proc_root=Path("/proc")):
                     continue
                 if target.startswith("socket:["):
                     inodes.add(target[8:-1])
-            matched = inodes & sockets.keys()
-            if not matched:
+            if not (matched := inodes & sockets.keys()):
                 continue
             name = Path(os.readlink(directory / "exe")).name
             if not name or identity.process_start_ticks(pid, proc_root) != ticks:
@@ -107,15 +103,12 @@ def psutil_listeners():
         if pid <= 0:
             continue
         try:
-            process = psutil.Process(pid)
-            ticks = identity.process_start_ticks(pid)
-            listeners = []
-            for connection in process.net_connections(kind="tcp"):
-                if connection.status != psutil.CONN_LISTEN:
-                    continue
-                host = loopback_host(connection.laddr.ip)
-                if host is not None:
-                    listeners.append((host, connection.laddr.port))
+            process, ticks = psutil.Process(pid), identity.process_start_ticks(pid)
+            listeners = [
+                (host, conn.laddr.port)
+                for conn in process.net_connections(kind="tcp")
+                if conn.status == psutil.CONN_LISTEN and (host := loopback_host(conn.laddr.ip)) is not None
+            ]
             if not listeners:
                 continue
             name = Path(process.exe()).name

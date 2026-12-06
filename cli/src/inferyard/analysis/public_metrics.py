@@ -1,10 +1,11 @@
-"""Allowlisted numeric observations with hashed identities and explicit text redaction."""
+"""Allowlisted public metric projection & structural validation with explicit text redaction."""
 
-import hashlib
 import re
 from collections.abc import Callable, Set
 
-from inferyard.contracts.validation import json_bytes
+from inferyard.contracts.json_digest import digest as fingerprint
+from inferyard.contracts.json_digest import is_finite, is_hex, is_nonneg_int
+from inferyard.errors import EvidenceError
 from inferyard.registry import catalogue
 
 type JsonScalar = str | int | float | bool | None
@@ -13,17 +14,9 @@ type JsonObject = dict[str, JsonNode]
 type Number = Callable[[int | float | None], int | float | None]
 
 MISSING_REASONS = frozenset(
-    {
-        "quality_unscorable",
-        "latency_missing",
-        "failed",
-        "arrival_capture_missing",
-        "not_streaming",
-        "insufficient_blocks",
-    }
+    "quality_unscorable latency_missing failed arrival_capture_missing not_streaming insufficient_blocks".split()
 )
 MISSING_LIMIT = re.compile(r"missing:([a-z_]+):([0-9]+)\Z")
-
 VOCABULARY = frozenset(
     "instruction extraction qa math classification structured performance "
     "observed derived missing not_applicable experiment request engine process system "
@@ -53,20 +46,20 @@ VOCABULARY = frozenset(
     "endpoint.usage/completion_tokens_over_batch_window".split()
 )
 NUMERIC = ("value", "sample_count", "numerator", "denominator", "excluded", "coverage_ratio")
-TEXT = (
-    "metric_id",
-    "definition_version",
-    "statistic",
-    "unit",
-    "layer",
-    "source",
-    "status",
-    "missing_reason",
+TEXT = ("metric_id", "definition_version", "statistic", "unit", "layer", "source", "status", "missing_reason")
+_ROW_KEYS = (
+    set(NUMERIC)
+    | set(TEXT)
+    | {
+        "observation_index",
+        "request_identity_sha256",
+        "group",
+        "limitations",
+        "source_comparison_eligible",
+        "public_comparison_authorized",
+        "sampled_span_ns",
+    }
 )
-
-
-def fingerprint(value: JsonNode) -> str:
-    return hashlib.sha256(json_bytes(value)).hexdigest()
 
 
 def is_reviewed(value: str, vocabulary: Set[str]) -> bool:
@@ -78,9 +71,8 @@ def is_reviewed(value: str, vocabulary: Set[str]) -> bool:
 
 
 def _vocabulary() -> Set[str]:
-    definitions = catalogue("metrics")["items"]
     return VOCABULARY | {
-        metric[key] for metric in definitions for key in ("metric_id", "unit", "layer", "source")
+        m[k] for m in catalogue("metrics")["items"] for k in ("metric_id", "unit", "layer", "source")
     }
 
 
@@ -88,42 +80,31 @@ def _public_label(value: str | None, vocabulary: Set[str]) -> dict[str, str | bo
     if value is None:
         return None
     reviewed = is_reviewed(value, vocabulary)
-    return {
-        "value": value if reviewed else None,
-        "sha256": fingerprint(value),
-        "redacted": not reviewed,
-    }
+    return {"value": value if reviewed else None, "sha256": fingerprint(value), "redacted": not reviewed}
 
 
 def project_metrics(rows: list[JsonObject], number: Number) -> JsonObject:
-    vocabulary = _vocabulary()
-    result = []
-    for index, row in enumerate(rows):
-        result.append(
-            {
-                "observation_index": index,
-                **{key: number(row[key]) for key in NUMERIC},
-                **{key: _public_label(row[key], vocabulary) for key in TEXT},
-                "request_identity_sha256": fingerprint(row["request_id"])
-                if row["request_id"] is not None
-                else None,
-                "group": {
-                    "workload_identity_sha256": fingerprint(row["group"]["workload_id"])
-                    if row["group"]["workload_id"] is not None
-                    else None,
-                    "category": _public_label(row["group"]["category"], vocabulary),
-                    "error_category": _public_label(row["group"]["error_category"], vocabulary),
-                },
-                "limitations": [
-                    _public_label(value, vocabulary) for value in row["limitations"]
-                ],
-                "source_comparison_eligible": row["comparison_eligible"],
-                "public_comparison_authorized": False,
-                "sampled_span_ns": number(row["sampled_end_ns"] - row["sampled_start_ns"])
-                if row["sampled_start_ns"] is not None and row["sampled_end_ns"] is not None
-                else None,
-            }
-        )
+    vocab = _vocabulary()
+    result = [
+        {
+            "observation_index": i,
+            **{k: number(row[k]) for k in NUMERIC},
+            **{k: _public_label(row[k], vocab) for k in TEXT},
+            "request_identity_sha256": fingerprint(row["request_id"]) if row["request_id"] is not None else None,
+            "group": {
+                "workload_identity_sha256": fingerprint(row["group"]["workload_id"]) if row["group"]["workload_id"] is not None else None,
+                "category": _public_label(row["group"]["category"], vocab),
+                "error_category": _public_label(row["group"]["error_category"], vocab),
+            },
+            "limitations": [_public_label(v, vocab) for v in row["limitations"]],
+            "source_comparison_eligible": row["comparison_eligible"],
+            "public_comparison_authorized": False,
+            "sampled_span_ns": number(row["sampled_end_ns"] - row["sampled_start_ns"])
+            if row["sampled_start_ns"] is not None and row["sampled_end_ns"] is not None
+            else None,
+        }
+        for i, row in enumerate(rows)
+    ]
     return {
         "projection_version": "public-metrics.v1",
         "observation_count": len(result),
@@ -135,3 +116,54 @@ def project_metrics(rows: list[JsonObject], number: Number) -> JsonObject:
             "source_eligibility_is_not_public_pair_comparison_authorization",
         ],
     }
+
+
+def _require(condition: bool) -> None:
+    if not condition:
+        raise EvidenceError("public_metrics_inconsistent")
+
+
+def _validate_label(value: JsonNode, vocab: Set[str]) -> None:
+    if value is None:
+        return
+    _require(isinstance(value, dict) and set(value) == {"value", "sha256", "redacted"})
+    _require(is_hex(value["sha256"]) and type(value["redacted"]) is bool)
+    if value["redacted"]:
+        _require(value["value"] is None)
+    else:
+        _require(isinstance(value["value"], str) and is_reviewed(value["value"], vocab))
+        _require(value["sha256"] == fingerprint(value["value"]))
+
+
+def validate_metrics(metrics: JsonObject) -> None:
+    vocab = _vocabulary()
+    _require(isinstance(metrics, dict) and metrics.get("projection_version") == "public-metrics.v1")
+    rows = metrics.get("observations")
+    _require(isinstance(rows, list) and type(metrics.get("observation_count")) is int and metrics["observation_count"] == len(rows))
+    for i, row in enumerate(rows):
+        _require(isinstance(row, dict) and set(row) == _ROW_KEYS)
+        _require(type(row["observation_index"]) is int and row["observation_index"] == i)
+        _require(all(row[k] is None or is_finite(row[k]) for k in (*NUMERIC, "sampled_span_ns")))
+        _require(all(is_nonneg_int(row[k]) for k in ("sample_count", "excluded")))
+        _require(all(row[k] is None or is_nonneg_int(row[k]) for k in ("numerator", "denominator", "sampled_span_ns")))
+        _require(row["coverage_ratio"] is None or 0 <= row["coverage_ratio"] <= 1)
+        for k in TEXT:
+            _validate_label(row[k], vocab)
+            if k != "missing_reason":
+                _require(row[k] is not None)
+        status = row["status"]["value"]
+        _require(status in ("observed", "derived", "missing", "not_applicable"))
+        missing = status in ("missing", "not_applicable")
+        _require(missing == (row["value"] is None) and missing == (row["missing_reason"] is not None))
+        _require(type(row["source_comparison_eligible"]) is bool and row["public_comparison_authorized"] is False)
+        _require(not missing or not row["source_comparison_eligible"])
+        _require(row["request_identity_sha256"] is None or is_hex(row["request_identity_sha256"]))
+        group = row["group"]
+        _require(isinstance(group, dict) and set(group) == {"workload_identity_sha256", "category", "error_category"})
+        _require(group["workload_identity_sha256"] is None or is_hex(group["workload_identity_sha256"]))
+        _validate_label(group["category"], vocab)
+        _validate_label(group["error_category"], vocab)
+        _require(isinstance(row["limitations"], list))
+        for lim in row["limitations"]:
+            _require(lim is not None)
+            _validate_label(lim, vocab)

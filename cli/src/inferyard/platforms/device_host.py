@@ -23,11 +23,10 @@ def _physical_cpus() -> int | None:
 
 def _linux():
     cpu = _read("/proc/cpuinfo") or ""
-    names = ("model name", "Hardware", "Processor")
     model = next(
         (
             line.split(":", 1)[1].strip()
-            for name in names
+            for name in ("model name", "Hardware", "Processor")
             for line in cpu.splitlines()
             if ":" in line and line.split(":", 1)[0].strip() == name
         ),
@@ -36,18 +35,18 @@ def _linux():
     memory = {}
     for line in (_read("/proc/meminfo") or "").splitlines():
         fields = line.split()
-        if len(fields) == 3 and fields[0] in ("MemTotal:", "MemAvailable:"):
+        if len(fields) == 3 and fields[0] in ("MemTotal:", "MemAvailable:") and fields[2] == "kB":
             try:
-                number = int(fields[1])
-                if number >= 0 and fields[2] == "kB":
+                if (number := int(fields[1])) >= 0:
                     memory[fields[0]] = number * 1024
             except ValueError:
                 pass
-    power = []
-    for entry in sorted(Path("/sys/class/power_supply").glob("*")):
-        if _read(entry / "type") in ("Mains", "USB", "USB_C"):
-            if (online := _read(entry / "online")) in ("0", "1"):
-                power.append(online == "1")
+    power = [
+        online == "1"
+        for entry in sorted(Path("/sys/class/power_supply").glob("*"))
+        if _read(entry / "type") in ("Mains", "USB", "USB_C")
+        and (online := _read(entry / "online")) in ("0", "1")
+    ]
     return {
         "cpu_model": model,
         "logical_cpus": os.cpu_count(),
@@ -75,9 +74,7 @@ def _windows():
     if values["physical_cpus"] is None:
         missing["physical_cpus"] = "not_reported"
     try:
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
-        ) as key:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
             values["cpu_model"] = winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
     except OSError:
         missing["cpu_model"] = "registry_unavailable"
@@ -92,8 +89,7 @@ def _windows():
         if values["page_file_total_bytes"] is None:
             missing["page_file_total_bytes"] = "invalid_output"
     except OSError, RuntimeError, psutil.Error:
-        values["page_file_total_bytes"] = None
-        missing["page_file_total_bytes"] = "query_failed"
+        values["page_file_total_bytes"], missing["page_file_total_bytes"] = None, "query_failed"
     try:
         battery = psutil.sensors_battery()
         values["ac_online"] = battery.power_plugged if battery else None

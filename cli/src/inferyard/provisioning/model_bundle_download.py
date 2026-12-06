@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import os
 from pathlib import Path, PurePosixPath
-from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -15,13 +13,8 @@ from inferyard.errors import ContractError
 from inferyard.platforms.model_assets import DEFINITION as MODEL_ASSETS_DEFINITION, is_asset
 from inferyard.platforms.output_tree import anchored
 from inferyard.platforms.platform_io import sync_directory
-from inferyard.provisioning.acquire_errors import (
-    classify_http_status,
-    classify_httpx_error,
-    classify_os_error,
-    failure_details,
-)
-from inferyard.provisioning.http_client import open_http_client, origin_of, validate_proxy_origin
+from inferyard.provisioning.acquire_errors import classify_http_status, failure_details
+from inferyard.provisioning.http_client import origin_of, run_with_http_client, validate_proxy_origin
 from inferyard.provisioning.model_source import (
     DEFINITION_V3,
     PARSER,
@@ -29,23 +22,23 @@ from inferyard.provisioning.model_source import (
     ModelDirectorySource,
     ModelSource,
     build_file_download_url,
+    build_tree_api_url,
+    extract_modelscope_files,
+    extract_tree_item_size,
     parse_directory_source,
     parse_gguf_shard_filename,
 )
-from inferyard.provisioning.preparation_io import PreparationError, new_path
+from inferyard.provisioning.preparation_io import PreparationError, new_path, utc_now_iso
 from inferyard.provisioning.transfer_progress import (
     ProgressEmitter,
     ResumeDirectory,
+    cleanup_parts,
     download_resumable_part,
     open_output_directory,
     parse_content_length,
 )
 
 INCOMPLETE = "model_acquire_incomplete"
-
-
-def _now_utc() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _safe_relpath(raw_path: str, prefix: str = "") -> str | None:
@@ -61,18 +54,12 @@ def _safe_relpath(raw_path: str, prefix: str = "") -> str | None:
         if len(parts) <= len(prefix_parts) or parts[: len(prefix_parts)] != prefix_parts:
             return None
         parts = parts[len(prefix_parts) :]
-    if any(part.startswith(".") for part in parts):
-        return None
-    return "/".join(parts)
+    return None if any(part.startswith(".") for part in parts) else "/".join(parts)
 
 
 def _part_name_for_relpath(rel_path: str, index: int, used: set[str]) -> str:
     candidate = f"{rel_path}.part"
-    if "/" not in rel_path and candidate not in used:
-        used.add(candidate)
-        return candidate
-    safe_base = Path(rel_path).name
-    part = f"part_{index:04d}_{safe_base}.part"
+    part = candidate if ("/" not in rel_path and candidate not in used) else f"part_{index:04d}_{Path(rel_path).name}.part"
     used.add(part)
     return part
 
@@ -91,9 +78,8 @@ def _ensure_parent_dirs(output, rel_dir: PurePosixPath) -> None:
     if rel_dir == PurePosixPath("."):
         return
     if isinstance(output, ResumeDirectory):
-        with output.check_context() if hasattr(output, "check_context") else anchored(
-            output.path, output.identity
-        ) as (tree, handle):
+        ctx = output.check_context() if hasattr(output, "check_context") else anchored(output.path, output.identity)
+        with ctx as (tree, handle):
             for part in rel_dir.parts:
                 handle = tree.descend(handle, part, create=True)
         return
@@ -101,41 +87,19 @@ def _ensure_parent_dirs(output, rel_dir: PurePosixPath) -> None:
 
 
 def _download_staged_files(
-    client: httpx.Client,
-    output,
-    items: list[tuple[str, str, str, int | None, str | None]],
-    token: str | None,
-    *,
-    emitter: ProgressEmitter,
-    resume: bool,
+    client: httpx.Client, output, items: list[tuple[str, str, str, int | None, str | None]],
+    token: str | None, *, emitter: ProgressEmitter, resume: bool,
 ) -> tuple[list[dict], int]:
-    headers = {"Accept-Encoding": "identity"}
-    if token is not None:
-        headers["Authorization"] = f"Bearer {token}"
+    headers = {"Accept-Encoding": "identity", **({"Authorization": f"Bearer {token}"} if token is not None else {})}
     known_sizes = [item[3] for item in items]
-    combined_total = (
-        sum(known_sizes)
-        if known_sizes and all(isinstance(s, int) and s > 0 for s in known_sizes)
-        else None
-    )
-    offset = 0
-    downloaded: list[tuple[str, str, int, str]] = []
+    combined_total = sum(known_sizes) if known_sizes and all(isinstance(s, int) and s > 0 for s in known_sizes) else None
+    offset, downloaded = 0, []
     for rel_path, url, part_name, expected_size, expected_sha256 in items:
         size, digest = download_resumable_part(
-            client,
-            url,
-            output,
-            part_name,
-            incomplete_reason=INCOMPLETE,
-            headers=headers,
-            resume=resume,
-            expected_size=expected_size,
-            expected_sha256=expected_sha256,
-            require_nonempty=True,
-            checksum_mismatch_reason="checksum_mismatch",
-            emitter=emitter,
-            base_offset=offset,
-            combined_total=combined_total,
+            client, url, output, part_name, incomplete_reason=INCOMPLETE, headers=headers,
+            resume=resume, expected_size=expected_size, expected_sha256=expected_sha256,
+            require_nonempty=True, checksum_mismatch_reason="checksum_mismatch",
+            emitter=emitter, base_offset=offset, combined_total=combined_total,
             use_file_total=len(items) == 1,
         )
         offset += size
@@ -153,21 +117,78 @@ def _download_staged_files(
     return entries, offset
 
 
+def _finalize_bundle(
+    active: httpx.Client, output, staged_items: list[tuple[str, str, str, int | None, str | None]],
+    *, allowed_parts: set[str], token: str | None, emitter: ProgressEmitter,
+    resume: bool, record_fields: dict, include_shards_in_record: bool = False,
+) -> tuple[list[dict], int, str]:
+    try:
+        entries, total_bytes = _download_staged_files(
+            active, output, staged_items, token, emitter=emitter, resume=resume
+        )
+        manifest_sha = canonical_digest(entries)
+        manifest = {
+            "definition": MODEL_ASSETS_DEFINITION,
+            "path": str(output.path),
+            "sha256": manifest_sha,
+            "files": entries,
+        }
+        output.json("model-assets.json.part", manifest)
+        os.rename(output.path / "model-assets.json.part", output.path / "model-assets.json")
+        record = {
+            "definition": DEFINITION_V3,
+            "parser": PARSER,
+            **record_fields,
+            **({"shards": entries} if include_shards_in_record else {}),
+            "bytes": total_bytes,
+            "sha256": manifest_sha,
+            "retrieved_at": utc_now_iso(),
+        }
+        output.json("source.json.part", record)
+        os.rename(output.path / "source.json.part", output.path / "source.json")
+        sync_directory(output.path)
+    except BaseException:
+        cleanup_parts(
+            output.path,
+            {"source.json.part", "model-assets.json.part"} if resume else allowed_parts,
+        )
+        raise
+    return entries, total_bytes, manifest_sha
+
+
+def _bundle_response(out_path: Path, model_path: Path, kind: str, total_bytes: int, manifest_sha: str, **extra) -> dict:
+    return {
+        "out": str(out_path),
+        "model": str(model_path),
+        "kind": kind,
+        **extra,
+        "source_record": str(out_path / "source.json"),
+        "manifest": str(out_path / "model-assets.json"),
+        "bytes": total_bytes,
+        "sha256": manifest_sha,
+        "ready_to_run": False,
+        "model_requests_sent": 0,
+    }
+
+
+def _run_bundle(host: str, out, token: str | None, *, timeout_factory, timeout_seconds, client, progress_stream, resume, proxy_origin, runner):
+    validate_proxy_origin(proxy_origin)
+    resolved_out = Path(out).absolute() if resume else new_path(out)
+    emitter = ProgressEmitter(enabled=progress_stream)
+    return run_with_http_client(
+        timeout_seconds, client, lambda active: runner(active, resolved_out, emitter),
+        proxy_origin=proxy_origin,
+        auth_origin=origin_of(f"https://{host}") if token is not None else None,
+        timeout_factory=timeout_factory, http_error_reason=INCOMPLETE,
+    )
+
+
 def acquire_sharded_gguf(
-    source: ModelSource,
-    out,
-    token: str | None,
-    *,
-    timeout_factory,
-    timeout_seconds,
-    client=None,
-    progress_stream=False,
-    resume=False,
-    proxy_origin=None,
+    source: ModelSource, out, token: str | None, *, timeout_factory, timeout_seconds,
+    client=None, progress_stream=False, resume=False, proxy_origin=None,
 ) -> dict:
     """Download all 1..N shards of a multi-shard GGUF model set atomically."""
-    filename = source.path.rsplit("/", 1)[-1]
-    parsed_shard = parse_gguf_shard_filename(filename)
+    parsed_shard = parse_gguf_shard_filename(source.path.rsplit("/", 1)[-1])
     if parsed_shard is None:
         raise PreparationError("invalid_model_source")
     prefix, _idx, total = parsed_shard
@@ -181,168 +202,63 @@ def acquire_sharded_gguf(
         part_name = _part_name_for_relpath(shard_name, idx, used_parts)
         allowed_parts.add(part_name)
         remote_path = f"{remote_dir}/{shard_name}" if remote_dir else shard_name
-        url = build_file_download_url(source.platform, source.repository, source.revision, remote_path)
-        items_specs.append((shard_name, url, part_name))
+        items_specs.append((shard_name, build_file_download_url(source.platform, source.repository, source.revision, remote_path), part_name))
 
-    validate_proxy_origin(proxy_origin)
-    out = Path(out).absolute() if resume else new_path(out)
-    emitter = ProgressEmitter(enabled=progress_stream)
-
-    def _run(active: httpx.Client) -> dict:
-        output = open_output_directory(
-            out,
-            resume=resume,
-            allowed_parts=allowed_parts,
-            final_names=final_names,
+    def _run(active: httpx.Client, resolved_out: Path, emitter: ProgressEmitter) -> dict:
+        output = open_output_directory(resolved_out, resume=resume, allowed_parts=allowed_parts, final_names=final_names)
+        head_headers = {"Accept-Encoding": "identity", **({"Authorization": f"Bearer {token}"} if token is not None else {})}
+        items = [(rel, url, part, _probe_optional_size(active, url, head_headers), None) for rel, url, part in items_specs]
+        first_remote = f"{remote_dir}/{shard_names[0]}" if remote_dir else shard_names[0]
+        entries, total_bytes, manifest_sha = _finalize_bundle(
+            active, output, items, allowed_parts=allowed_parts, token=token, emitter=emitter,
+            resume=resume, include_shards_in_record=True,
+            record_fields={
+                "kind": "gguf_sharded", "platform": source.platform,
+                "repository": source.repository, "revision": source.revision, "path": first_remote,
+            },
         )
-        head_headers = {"Accept-Encoding": "identity"}
-        if token is not None:
-            head_headers["Authorization"] = f"Bearer {token}"
-        items = [
-            (rel_path, url, part_name, _probe_optional_size(active, url, head_headers), None)
-            for rel_path, url, part_name in items_specs
-        ]
-        try:
-            entries, total_bytes = _download_staged_files(
-                active, output, items, token, emitter=emitter, resume=resume
-            )
-            manifest_sha = canonical_digest(entries)
-            manifest = {
-                "definition": MODEL_ASSETS_DEFINITION,
-                "path": str(output.path),
-                "sha256": manifest_sha,
-                "files": entries,
-            }
-            output.json("model-assets.json.part", manifest)
-            os.rename(output.path / "model-assets.json.part", output.path / "model-assets.json")
-            first_remote = f"{remote_dir}/{shard_names[0]}" if remote_dir else shard_names[0]
-            record = {
-                "definition": DEFINITION_V3,
-                "kind": "gguf_sharded",
-                "parser": PARSER,
-                "platform": source.platform,
-                "repository": source.repository,
-                "revision": source.revision,
-                "path": first_remote,
-                "shards": entries,
-                "bytes": total_bytes,
-                "sha256": manifest_sha,
-                "retrieved_at": _now_utc(),
-            }
-            output.json("source.json.part", record)
-            os.rename(output.path / "source.json.part", output.path / "source.json")
-            sync_directory(output.path)
-        except BaseException:
-            cleanup = (
-                {"source.json.part", "model-assets.json.part"} if resume else allowed_parts
-            )
-            for part in cleanup:
-                try:
-                    (output.path / part).unlink()
-                except OSError:
-                    pass
-            raise
-        return {
-            "out": str(output.path),
-            "model": str(output.path / shard_names[0]),
-            "kind": "gguf",
-            "shards": entries,
-            "source_record": str(output.path / "source.json"),
-            "manifest": str(output.path / "model-assets.json"),
-            "bytes": total_bytes,
-            "sha256": manifest_sha,
-            "ready_to_run": False,
-            "model_requests_sent": 0,
-        }
+        return _bundle_response(output.path, output.path / shard_names[0], "gguf", total_bytes, manifest_sha, shards=entries)
 
-    try:
-        if client is not None:
-            return _run(client)
-        auth_origin = origin_of(f"https://{source.host}") if token is not None else None
-        with open_http_client(
-            timeout_seconds,
-            proxy_origin=proxy_origin,
-            auth_origin=auth_origin,
-            timeout_factory=timeout_factory,
-        ) as owned:
-            return _run(owned)
-    except PreparationError:
-        raise
-    except httpx.HTTPError as exc:
-        raise PreparationError(
-            INCOMPLETE, details=failure_details("download_body", classify_httpx_error(exc))
-        ) from None
-    except OSError as exc:
-        raise PreparationError(
-            "io_error", 4, details=failure_details("disk_write", classify_os_error(exc))
-        ) from None
+    return _run_bundle(
+        source.host, out, token, timeout_factory=timeout_factory, timeout_seconds=timeout_seconds,
+        client=client, progress_stream=progress_stream, resume=resume, proxy_origin=proxy_origin, runner=_run,
+    )
 
 
 def _extract_entry_sha256(item: dict, platform: str) -> str | None:
-    if platform == "huggingface":
-        lfs = item.get("lfs")
-        raw = lfs.get("oid") if isinstance(lfs, dict) else None
-    else:
-        raw = item.get("Sha256")
-    if isinstance(raw, str):
-        cand = raw.removeprefix("sha256:").strip().lower()
-        if SHA256.fullmatch(cand):
-            return cand
+    raw = (item.get("lfs") or {}).get("oid") if platform == "huggingface" and isinstance(item.get("lfs"), dict) else item.get("Sha256")
+    if isinstance(raw, str) and SHA256.fullmatch(cand := raw.removeprefix("sha256:").strip().lower()):
+        return cand
     return None
 
 
+def _listing_err(cause: str) -> PreparationError:
+    return PreparationError(INCOMPLETE, details=failure_details("listing", cause))
+
+
 def _list_directory_tree(
-    client: httpx.Client,
-    dir_source: ModelDirectorySource,
-    token: str | None,
+    client: httpx.Client, dir_source: ModelDirectorySource, token: str | None
 ) -> list[tuple[str, str, int | None, str | None]]:
-    headers = {"Accept": "application/json"}
-    if token is not None:
-        headers["Authorization"] = f"Bearer {token}"
-    if dir_source.platform == "huggingface":
-        suffix = f"/{quote(dir_source.subpath, safe='/')}" if dir_source.subpath else ""
-        url = (
-            f"https://huggingface.co/api/models/{dir_source.repository}"
-            f"/tree/{dir_source.revision}{suffix}?recursive=true"
-        )
-    else:
-        query = urlencode({"Revision": dir_source.revision, "Recursive": "True"})
-        url = f"https://modelscope.cn/api/v1/models/{dir_source.repository}/repo/files?{query}"
-    resp = client.get(url, headers=headers)
+    headers = {"Accept": "application/json", **({"Authorization": f"Bearer {token}"} if token is not None else {})}
+    resp = client.get(
+        build_tree_api_url(dir_source.platform, dir_source.repository, dir_source.revision, dir_source.subpath),
+        headers=headers,
+    )
     if resp.status_code != 200:
-        raise PreparationError(
-            INCOMPLETE, details=failure_details("listing", classify_http_status(resp.status_code))
-        )
+        raise _listing_err(classify_http_status(resp.status_code))
     try:
         payload = strict_json_loads(resp.text)
     except ContractError, ValueError:
-        raise PreparationError(
-            INCOMPLETE, details=failure_details("listing", "upstream_http_error")
-        ) from None
+        raise _listing_err("upstream_http_error") from None
 
-    raw_items: list[dict]
     if dir_source.platform == "huggingface":
         if not isinstance(payload, list):
-            raise PreparationError(
-                INCOMPLETE, details=failure_details("listing", "upstream_http_error")
-            )
-        raw_items = [item for item in payload if isinstance(item, dict) and item.get("type") == "file"]
+            raise _listing_err("upstream_http_error")
+        raw_items = [i for i in payload if isinstance(i, dict) and i.get("type") == "file"]
     else:
-        if not isinstance(payload, dict) or payload.get("Success") is False:
-            raise PreparationError(
-                INCOMPLETE, details=failure_details("listing", "upstream_http_error")
-            )
-        data = payload.get("Data") if isinstance(payload.get("Data"), dict) else payload
-        files = data.get("Files")
-        if not isinstance(files, list):
-            raise PreparationError(
-                INCOMPLETE, details=failure_details("listing", "upstream_http_error")
-            )
-        raw_items = [
-            item
-            for item in files
-            if isinstance(item, dict) and item.get("Type") in (None, "blob", "file")
-        ]
+        if not isinstance(payload, dict) or payload.get("Success") is False or (files := extract_modelscope_files(payload)) is None:
+            raise _listing_err("upstream_http_error")
+        raw_items = [i for i in files if isinstance(i, dict) and i.get("Type") in (None, "blob", "file")]
 
     selected: list[tuple[str, str, int | None, str | None]] = []
     seen_rel: set[str] = set()
@@ -351,63 +267,36 @@ def _list_directory_tree(
         if not isinstance(repo_path, str):
             continue
         if "\\" in repo_path or repo_path.startswith("/") or ".." in repo_path.split("/"):
-            raise PreparationError(
-                INCOMPLETE, details=failure_details("listing", "invalid_directory_entry")
-            )
+            raise _listing_err("invalid_directory_entry")
         rel_path = _safe_relpath(repo_path, dir_source.subpath)
-        if rel_path is None or rel_path in seen_rel:
-            continue
-        if not is_asset(Path(rel_path)):
+        if rel_path is None or rel_path in seen_rel or not is_asset(Path(rel_path)):
             continue
         seen_rel.add(rel_path)
-        raw_size = item.get("size") if dir_source.platform == "huggingface" else item.get("Size")
-        if raw_size is None and isinstance(item.get("lfs"), dict):
-            raw_size = item["lfs"].get("size")
-        size = int(raw_size) if type(raw_size) is int and raw_size > 0 else None
-        expected_sha = _extract_entry_sha256(item, dir_source.platform)
-        dl_url = build_file_download_url(
-            dir_source.platform, dir_source.repository, dir_source.revision, repo_path
-        )
-        selected.append((rel_path, dl_url, size, expected_sha))
+        selected.append((
+            rel_path,
+            build_file_download_url(dir_source.platform, dir_source.repository, dir_source.revision, repo_path),
+            extract_tree_item_size(item, dir_source.platform),
+            _extract_entry_sha256(item, dir_source.platform),
+        ))
 
     rel_names = {rel.lower() for rel, _, _, _ in selected}
     has_config = "config.json" in rel_names
-    has_tokenizer = any(
-        n in ("tokenizer.json", "tokenizer.model", "tokenizer_config.json")
-        or n.endswith("/tokenizer.json")
-        for n in rel_names
-    )
-    has_weights = any(
-        n.endswith(".safetensors") or (Path(n).name.startswith("pytorch_model") and n.endswith(".bin"))
-        for n in rel_names
-    )
+    has_tokenizer = any(n in ("tokenizer.json", "tokenizer.model", "tokenizer_config.json") or n.endswith("/tokenizer.json") for n in rel_names)
+    has_weights = any(n.endswith(".safetensors") or (Path(n).name.startswith("pytorch_model") and n.endswith(".bin")) for n in rel_names)
     if not (has_config and has_tokenizer and has_weights):
-        raise PreparationError(
-            INCOMPLETE, details=failure_details("listing", "incomplete_model_directory")
-        )
+        raise _listing_err("incomplete_model_directory")
     selected.sort(key=lambda item: item[0])
     return selected
 
 
 def acquire_directory_model(
-    url: str,
-    out,
-    token: str | None,
-    *,
-    timeout_factory,
-    timeout_seconds,
-    client=None,
-    progress_stream=False,
-    resume=False,
-    proxy_origin=None,
+    url: str, out, token: str | None, *, timeout_factory, timeout_seconds,
+    client=None, progress_stream=False, resume=False, proxy_origin=None,
 ) -> dict:
     """Download a pinned HF/ModelScope directory model (MLX/safetensors) atomically."""
     dir_source = parse_directory_source(url, allow_file_parent=True)
-    validate_proxy_origin(proxy_origin)
-    out = Path(out).absolute() if resume else new_path(out)
-    emitter = ProgressEmitter(enabled=progress_stream)
 
-    def _run(active: httpx.Client) -> dict:
+    def _run(active: httpx.Client, resolved_out: Path, emitter: ProgressEmitter) -> dict:
         tree_items = _list_directory_tree(active, dir_source, token)
         used_parts: set[str] = set()
         allowed_parts = {"source.json.part", "model-assets.json.part"}
@@ -418,81 +307,19 @@ def acquire_directory_model(
             allowed_parts.add(part_name)
             final_names.add(rel_path.split("/", 1)[0])
             staged_items.append((rel_path, dl_url, part_name, size, expected_sha))
-        output = open_output_directory(
-            out,
-            resume=resume,
-            allowed_parts=allowed_parts,
-            final_names=final_names,
-        )
-        try:
-            entries, total_bytes = _download_staged_files(
-                active, output, staged_items, token, emitter=emitter, resume=resume
-            )
-            manifest_sha = canonical_digest(entries)
-            manifest = {
-                "definition": MODEL_ASSETS_DEFINITION,
-                "path": str(output.path),
-                "sha256": manifest_sha,
-                "files": entries,
-            }
-            output.json("model-assets.json.part", manifest)
-            os.rename(output.path / "model-assets.json.part", output.path / "model-assets.json")
-            record = {
-                "definition": DEFINITION_V3,
-                "kind": "directory",
-                "parser": PARSER,
-                "platform": dir_source.platform,
-                "repository": dir_source.repository,
-                "revision": dir_source.revision,
+        output = open_output_directory(resolved_out, resume=resume, allowed_parts=allowed_parts, final_names=final_names)
+        entries, total_bytes, manifest_sha = _finalize_bundle(
+            active, output, staged_items, allowed_parts=allowed_parts, token=token,
+            emitter=emitter, resume=resume,
+            record_fields={
+                "kind": "directory", "platform": dir_source.platform,
+                "repository": dir_source.repository, "revision": dir_source.revision,
                 "path": dir_source.subpath,
-                "bytes": total_bytes,
-                "sha256": manifest_sha,
-                "retrieved_at": _now_utc(),
-            }
-            output.json("source.json.part", record)
-            os.rename(output.path / "source.json.part", output.path / "source.json")
-            sync_directory(output.path)
-        except BaseException:
-            cleanup = (
-                {"source.json.part", "model-assets.json.part"} if resume else allowed_parts
-            )
-            for part in cleanup:
-                try:
-                    (output.path / part).unlink()
-                except OSError:
-                    pass
-            raise
-        return {
-            "out": str(output.path),
-            "model": str(output.path),
-            "kind": "directory",
-            "files": len(entries),
-            "source_record": str(output.path / "source.json"),
-            "manifest": str(output.path / "model-assets.json"),
-            "bytes": total_bytes,
-            "sha256": manifest_sha,
-            "ready_to_run": False,
-            "model_requests_sent": 0,
-        }
+            },
+        )
+        return _bundle_response(output.path, output.path, "directory", total_bytes, manifest_sha, files=len(entries))
 
-    try:
-        if client is not None:
-            return _run(client)
-        auth_origin = origin_of(f"https://{dir_source.host}") if token is not None else None
-        with open_http_client(
-            timeout_seconds,
-            proxy_origin=proxy_origin,
-            auth_origin=auth_origin,
-            timeout_factory=timeout_factory,
-        ) as owned:
-            return _run(owned)
-    except PreparationError:
-        raise
-    except httpx.HTTPError as exc:
-        raise PreparationError(
-            INCOMPLETE, details=failure_details("download_body", classify_httpx_error(exc))
-        ) from None
-    except OSError as exc:
-        raise PreparationError(
-            "io_error", 4, details=failure_details("disk_write", classify_os_error(exc))
-        ) from None
+    return _run_bundle(
+        dir_source.host, out, token, timeout_factory=timeout_factory, timeout_seconds=timeout_seconds,
+        client=client, progress_stream=progress_stream, resume=resume, proxy_origin=proxy_origin, runner=_run,
+    )

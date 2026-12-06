@@ -1,10 +1,13 @@
 package pages
 
 import (
+	"encoding/json"
+	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"net"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -104,4 +107,167 @@ func (s *viewState) applyDashboard(v dashboardSnapshot, e *core.ApiError) {
 		}
 	}
 	s.startup, s.bindingStale = v.startup, v.stale
+}
+
+type refreshMask uint16
+
+const (
+	refreshNone refreshMask = 0
+	refreshCore refreshMask = 1 << iota
+	refreshProgress
+	refreshHistory
+	refreshReports
+	refreshRegistry
+	refreshEngineVfy
+
+	refreshAll = refreshCore | refreshProgress | refreshHistory | refreshReports | refreshRegistry | refreshEngineVfy
+)
+
+func refreshMaskFor(events []core.Event, reset bool) refreshMask {
+	if reset {
+		return refreshAll
+	}
+	var mask refreshMask
+	for _, event := range events {
+		switch event.Type {
+		case "sync.reset":
+			return refreshAll
+		case "update.state", "cli.upgrade", "services.memory", "engine.updates", "run.progress", "run.resources", "download.progress", "engine.check":
+			continue
+		case "services.state", "engine.state", "service.exited", "service.exit_notice_cleared":
+			mask |= refreshCore
+		case "device.updated", "assets.updated":
+			mask |= refreshCore | refreshRegistry | refreshEngineVfy
+		case "download.state":
+			var payload struct {
+				Task struct {
+					State string `json:"state"`
+				} `json:"task"`
+			}
+			if json.Unmarshal(event.Data, &payload) == nil && payload.Task.State == "done" {
+				mask |= refreshCore | refreshRegistry | refreshEngineVfy
+			}
+		case "report.created":
+			mask |= refreshCore | refreshReports | refreshProgress
+		case "sweep.updated":
+			mask |= refreshCore | refreshHistory | refreshReports
+		case "run.state":
+			var payload struct {
+				Task struct {
+					State string `json:"state"`
+				} `json:"task"`
+			}
+			if json.Unmarshal(event.Data, &payload) == nil && payload.Task.State != "" && !terminal(payload.Task.State) {
+				mask |= refreshCore
+			} else {
+				mask |= refreshCore | refreshHistory | refreshProgress
+			}
+		default:
+			mask |= refreshCore | refreshProgress
+		}
+	}
+	return mask
+}
+
+func reasoningModeFromSettings(v core.SettingsResponse) string {
+	return effectiveSettingValue(v.Effective.ReasoningMode, v.Settings.ReasoningMode, core.NormalizeReasoningMode)
+}
+
+func (s *viewState) effectiveReasoningMode() string {
+	if strings.TrimSpace(s.reasoningMode) != "" {
+		return core.NormalizeReasoningMode(s.reasoningMode)
+	}
+	return reasoningModeFromSettings(s.settings)
+}
+
+func (s *viewState) loadReasoningSettings(v core.SettingsResponse) {
+	if !s.reasoningModePersist.saving {
+		s.reasoningMode = reasoningModeFromSettings(v)
+	}
+}
+
+func reasoningModeSummaryLabelFor(c *ui.Context, mode string) string {
+	if core.NormalizeReasoningMode(mode) == core.ReasoningModeOn {
+		return tr(c, "dashboard.exec.thinking_on")
+	}
+	return tr(c, "dashboard.exec.thinking_none")
+}
+
+func reasoningModeSummaryLabel(mode string) string { return reasoningModeSummaryLabelFor(nil, mode) }
+
+func taskThinkingBadge(c *ui.Context, task core.RunTask) (string, stateKind, bool) {
+	if strings.TrimSpace(task.ReasoningMode) != "" {
+		mode := core.NormalizeReasoningMode(task.ReasoningMode)
+		kind := stateNeutral
+		if mode == core.ReasoningModeOn {
+			kind = stateInfo
+		}
+		return trf(c, "dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(c, mode)), kind, true
+	}
+	return "", stateNeutral, false
+}
+
+func (s *viewState) benchmarkReasoningView(c *ui.Context) {
+	collapseReveal(c, "benchmark-reasoning-mode", s.engine != "", tokens(c).Density.Tight, func() {
+		s.reasoningModeView(c)
+	})
+}
+
+func (s *viewState) reasoningModeView(c *ui.Context) {
+	prev := s.effectiveReasoningMode()
+	enabled := prev == core.ReasoningModeOn
+	labeledCheckboxRow(c, tr(c, "dashboard.candidate.reasoning_mode_switch"), tr(c, "dashboard.candidate.reasoning_mode_hint"), &enabled)
+	next := core.ReasoningModeOff
+	if enabled {
+		next = core.ReasoningModeOn
+	}
+	if next != prev {
+		s.reasoningMode = next
+	}
+}
+
+func (s *viewState) reasoningModeSettingRow(c *ui.Context) {
+	prev := reasoningModeFromSettings(s.settings)
+	enabled := prev == core.ReasoningModeOn
+	labeledSwitchRow(c, tr(c, "dashboard.candidate.reasoning_mode"), tr(c, "dashboard.candidate.reasoning_mode_hint"), tr(c, "dashboard.candidate.reasoning_mode_switch"), &enabled)
+	next := core.ReasoningModeOff
+	if enabled {
+		next = core.ReasoningModeOn
+	}
+	if next != prev {
+		s.changeReasoningMode(next)
+	}
+}
+
+func (s *viewState) changeReasoningMode(mode string) {
+	prev := s.effectiveReasoningMode()
+	next := core.NormalizeReasoningMode(mode)
+	if next == prev {
+		return
+	}
+	s.reasoningMode = next
+	s.settings.Settings.ReasoningMode = next
+	s.settings.Effective.ReasoningMode = next
+	s.reasoningModePersist.persist(s, settingPersistSpec[string]{
+		key:      "reasoning_mode",
+		value:    next,
+		fallback: prev,
+		apply: func(resp core.SettingsResponse) {
+			resolved := reasoningModeFromSettings(resp)
+			s.reasoningMode = resolved
+			s.settings.Settings.ReasoningMode = resp.Settings.ReasoningMode
+			s.settings.Effective.ReasoningMode = resolved
+			s.bumpSettingsEpoch()
+		},
+		rollback: func(lastSaved *core.SettingsResponse, fallback string) {
+			confirmed := fallback
+			if lastSaved != nil {
+				confirmed = reasoningModeFromSettings(*lastSaved)
+			}
+			s.reasoningMode = confirmed
+			s.settings.Settings.ReasoningMode = confirmed
+			s.settings.Effective.ReasoningMode = confirmed
+			s.bumpSettingsEpoch()
+		},
+	})
 }

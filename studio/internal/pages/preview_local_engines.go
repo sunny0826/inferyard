@@ -25,21 +25,9 @@ type previewLocalTask struct {
 	fail     bool
 }
 
-func previewLocalEngineVersion(family string) string {
-	switch family {
-	case "polystrata":
-		return "v0.2.20-poly.5"
-	case "llama-cpp":
-		return "prism-b10743-adfffbe"
-	case "mlx-lm":
-		return "0.32.2"
-	case "vllm":
-		return "v0.31.0"
-	case "lmstudio":
-		return "0.3.14"
-	default:
-		return "preview"
-	}
+var previewLocalVersions = map[string]string{
+	"polystrata": "v0.2.20-poly.5", "llama-cpp": "prism-b10743-adfffbe",
+	"mlx-lm": "0.32.2", "vllm": "v0.31.0", "lmstudio": "0.3.14",
 }
 
 func previewLocalEngines(s *viewState) {
@@ -50,18 +38,16 @@ func previewLocalEngines(s *viewState) {
 		{Name: "local-weights", Path: "/preview/models/local-weights", Format: "directory", SizeBytes: previewValue(int64(3 << 30)), Available: true},
 	}
 	s.registry.TotalModelBytes = int64(7<<30) + 58400000000
-	s.registry.Engines = nil
-	s.settings.Settings.EngineInstallations = nil
+	s.registry.Engines, s.settings.Settings.EngineInstallations = nil, nil
 	s.checks = core.EngineCheckOverview{Supported: true, Engines: map[string]core.EngineEligibility{}}
 	for _, family := range []string{"polystrata", "llama-cpp", "mlx-lm", "vllm", "lmstudio"} {
 		name := l10n.TRf("preview.engine.local_name", "family", family)
 		s.registry.Engines = append(s.registry.Engines, core.EngineAsset{Name: name, Family: family, Kind: "local_installation", Source: l10n.TR("preview.source.local_manifest")})
-		s.checks.Engines[name] = core.EngineEligibility{State: core.EngineCheckEligible, Family: family, VerificationScope: "installation", Version: previewLocalEngineVersion(family)}
+		s.checks.Engines[name] = core.EngineEligibility{State: core.EngineCheckEligible, Family: family, VerificationScope: "installation", Version: previewLocalVersions[family]}
 		s.settings.Settings.EngineInstallations = append(s.settings.Settings.EngineInstallations, "/preview/"+family+".json")
 	}
 	s.model, s.engine = "local-weights", l10n.TRf("preview.engine.local_name", "family", "mlx-lm")
-	s.engineState = core.EngineState{State: "stopped"}
-	s.downloads, s.tasks = nil, nil
+	s.engineState, s.downloads, s.tasks = core.EngineState{State: "stopped"}, nil, nil
 }
 
 func (p *previewSession) installation(op previewInstallation) {
@@ -92,11 +78,8 @@ func (p *previewSession) installation(op previewInstallation) {
 		}
 		name := family + " · " + filepath.Base(op.path)
 		s.settings.Settings.EngineInstallations = append(s.settings.Settings.EngineInstallations, op.path)
-		s.registry.Engines = append(s.registry.Engines, core.EngineAsset{Name: name, Family: family, Kind: "local_installation", Source: l10n.TR("preview.source.local_manifest")})
-		if s.checks.Engines == nil {
-			s.checks.Engines = map[string]core.EngineEligibility{}
-		}
-		s.checks.Engines[name] = core.EngineEligibility{State: core.EngineCheckEligible, Family: family, VerificationScope: "installation"}
+		p.registerPreviewEngine(core.EngineAsset{Name: name, Family: family, Kind: "local_installation", Source: l10n.TR("preview.source.local_manifest")},
+			core.EngineEligibility{State: core.EngineCheckEligible, Family: family, VerificationScope: "installation"}, false)
 	case "remove":
 		s.settings.Settings.EngineInstallations = slices.DeleteFunc(s.settings.Settings.EngineInstallations, func(path string) bool { return path == op.path })
 		s.registry.Engines = slices.DeleteFunc(s.registry.Engines, func(e core.EngineAsset) bool {
@@ -118,34 +101,26 @@ func (p *previewSession) beginLocalBenchmark(op previewBenchmark, retry bool) {
 	if s.busy || s.running() != nil || len(op.bundles) == 0 || s.localEngine() == nil || !s.preflightReady() {
 		return
 	}
-	family := s.localEngine().Family
-	used := map[int64]bool{}
-	allBundles := slices.Clone(op.bundles)
+	family, used, allBundles := s.localEngine().Family, map[int64]bool{}, slices.Clone(op.bundles)
 	if retry && p.local != nil {
-		used = p.local.usedPIDs
-		allBundles = slices.Clone(s.task.bundles)
+		used, allBundles = p.local.usedPIDs, slices.Clone(s.task.bundles)
 	}
 	p.cancelEvents("task")
 	p.local = &previewLocalTask{op: op, family: family, usedPIDs: used, fail: p.takeFailure()}
-	pid := int64(0)
-	endpoint := s.localEndpoint
+	pid, endpoint := int64(0), s.localEndpoint
 	if op.reusedService != nil && family != "lmstudio" {
-		pid = op.reusedService.Pid
-		endpoint = op.reusedService.Endpoint
-		p.local.pid = pid
-		p.local.reused = true
+		pid, endpoint, p.local.pid, p.local.reused = op.reusedService.Pid, op.reusedService.Endpoint, op.reusedService.Pid, true
 		if !retry {
 			s.task.runs = nil
 		}
 	} else if !retry {
 		pid, _ = strconv.ParseInt(s.localPID, 10, 64)
-		p.local.pid = pid
-		s.task.runs = nil
+		p.local.pid, s.task.runs = pid, nil
 	} else {
 		s.localPID = ""
 	}
 	s.busy, s.busyAction, s.failure, s.task.failure = true, "prepare-benchmark", nil, nil
-	s.task.stage, s.task.bundles = "prepare_candidate", allBundles
+	s.task.stage, s.task.bundles, s.progress.DefaultScopeComplete = "prepare_candidate", allBundles, false
 	s.task.start = startChainResult{
 		workspace:       s.workspace,
 		localRequest:    &core.LocalCandidateRequest{ModelName: op.model, EngineName: op.engine, Bundles: allBundles, ServicePID: pid, Endpoint: endpoint},
@@ -154,17 +129,14 @@ func (p *previewSession) beginLocalBenchmark(op previewBenchmark, retry bool) {
 	for _, bundle := range allBundles {
 		s.task.start.localCandidates = append(s.task.start.localCandidates, core.CandidateRun{Bundle: bundle, Family: family, CandidatePath: filepath.Join(s.workspace, "candidates", p.nextID("candidate"))})
 	}
-	s.progress.DefaultScopeComplete = false
 	p.after("task", 400*time.Millisecond, func() {
 		p.local.ids = p.queueRuns(op)
 		for i, id := range p.local.ids {
 			task := &p.details[id].Task
-			task.EngineFamily = family
-			task.CandidatePath = previewValue(filepath.Join(s.workspace, "candidates", id))
+			task.EngineFamily, task.CandidatePath = family, previewValue(filepath.Join(s.workspace, "candidates", id))
 			p.copyLocalTask(id)
 			for j := range s.progress.Bundles {
-				b := &s.progress.Bundles[j]
-				if b.Bundle == op.bundles[i] {
+				if b := &s.progress.Bundles[j]; b.Bundle == op.bundles[i] {
 					b.CandidatePath, b.Phase, b.NextAction = task.CandidatePath, "bound_missing", "bind"
 				}
 			}
@@ -174,11 +146,8 @@ func (p *previewSession) beginLocalBenchmark(op previewBenchmark, retry bool) {
 }
 
 func (p *previewSession) copyLocalTask(id string) {
-	for i := range p.state.tasks {
-		if p.state.tasks[i].TaskId == id {
-			p.state.tasks[i] = p.details[id].Task
-			return
-		}
+	if idx := slices.IndexFunc(p.state.tasks, func(t core.RunTask) bool { return t.TaskId == id }); idx >= 0 {
+		p.state.tasks[idx] = p.details[id].Task
 	}
 }
 
@@ -188,12 +157,10 @@ func (p *previewSession) advanceLocalRun(index int) {
 		p.finishBenchmark()
 		return
 	}
-	l.index = index
-	s.runProgress = nil
+	l.index, s.runProgress = index, nil
 	id := l.ids[index]
 	task := &p.details[id].Task
-	task.Queued, task.PreparationStage = false, "switching_service"
-	s.task.stage = "run"
+	task.Queued, task.PreparationStage, s.task.stage = false, "switching_service", "run"
 	if l.family == "lmstudio" {
 		if index == 0 && l.pid > 0 {
 			s.reserveLocalPID(id, l.pid)
@@ -226,8 +193,7 @@ func (p *previewSession) bindLocal(op previewLocalBinding) {
 		p.state.failure = core.Conflict("invalid_state")
 		return
 	}
-	expected := p.state.localExpectedEndpoint()
-	if op.pid <= 0 || expected != "" && op.endpoint != expected {
+	if expected := p.state.localExpectedEndpoint(); op.pid <= 0 || expected != "" && op.endpoint != expected {
 		p.state.failure, p.state.handoffFailure = core.Err("candidate_endpoint_mismatch"), core.Err("candidate_endpoint_mismatch")
 		return
 	}
@@ -257,35 +223,29 @@ func (p *previewSession) startLocalBinding(pid int64) {
 		if l.fail {
 			s.handoffFailure = core.Err("cli_blocked")
 			delete(s.localPendingPIDs, id)
-			p.failLocalScope(core.Err("cli_blocked"))
+			for i := l.index; i < len(l.ids); i++ {
+				tid := l.ids[i]
+				p.terminalRun(tid, "failed")
+				err := core.Err("cli_blocked")
+				if i > l.index {
+					err = core.Err("previous_scope_incomplete")
+				}
+				p.details[tid].Task.Error = err
+				p.copyLocalTask(tid)
+			}
+			s.busy, s.busyAction, s.failure, s.task.failure = false, "", core.Err("cli_blocked"), core.Err("cli_blocked")
+			if l.family != "lmstudio" && !l.reused {
+				s.engineState.State = "stopped"
+			}
 			return
 		}
 		l.usedPIDs[pid] = true
 		s.markServiceUsed(pid)
 		delete(s.localPendingPIDs, id)
-		s.handoffFailure, s.bindFailure, s.failure = nil, nil, nil
-		task.PreparationStage = ""
+		s.handoffFailure, s.bindFailure, s.failure, task.PreparationStage = nil, nil, nil, ""
 		p.copyLocalTask(id)
 		p.startRun(l.index, l.op, l.ids)
 	})
-}
-
-func (p *previewSession) failLocalScope(failure *core.ApiError) {
-	l, s := p.local, p.state
-	for i := l.index; i < len(l.ids); i++ {
-		id := l.ids[i]
-		p.terminalRun(id, "failed")
-		err := failure
-		if i > l.index {
-			err = core.Err("previous_scope_incomplete")
-		}
-		p.details[id].Task.Error = err
-		p.copyLocalTask(id)
-	}
-	s.busy, s.busyAction, s.failure, s.task.failure = false, "", failure, failure
-	if l.family != "lmstudio" && !l.reused {
-		s.engineState.State = "stopped"
-	}
 }
 
 func (p *previewSession) retryLocalBenchmark() {
@@ -295,13 +255,9 @@ func (p *previewSession) retryLocalBenchmark() {
 	op := p.local.op
 	op.bundles = nil
 	for _, bundle := range p.state.task.bundles {
-		complete := false
-		for _, task := range p.state.tasks {
-			if emptyText(task.Bundle) == bundle && task.State == "done" && slices.Contains(p.state.task.runs, emptyText(task.RunPath)) {
-				complete = true
-			}
-		}
-		if !complete {
+		if !slices.ContainsFunc(p.state.tasks, func(t core.RunTask) bool {
+			return emptyText(t.Bundle) == bundle && t.State == "done" && slices.Contains(p.state.task.runs, emptyText(t.RunPath))
+		}) {
 			op.bundles = append(op.bundles, bundle)
 		}
 	}
@@ -309,40 +265,10 @@ func (p *previewSession) retryLocalBenchmark() {
 }
 
 func (p *previewSession) detectedEngines() []inferyard.DetectedEngine {
-	lmsModels := "/Users/demo/.lmstudio/models"
-	psDataDir := "/Users/demo/PolyStrata-data"
-	psVersion := "v0.2.20-poly.5"
 	return []inferyard.DetectedEngine{
-		{
-			Family:           "polystrata",
-			Executable:       "/Users/demo/PolyStrata/.venv/bin/python",
-			WorkingDirectory: "/Users/demo/PolyStrata",
-			RuntimeRoots:     []string{"/Users/demo/PolyStrata/.venv", "/Users/demo/PolyStrata/serve"},
-			DataDir:          &psDataDir,
-			Version:          &psVersion,
-			Label:            "polystrata · v0.2.20-poly.5 (/Users/demo/PolyStrata)",
-		},
-		{
-			Family:           "llama-cpp",
-			Executable:       "/opt/homebrew/bin/llama-server",
-			WorkingDirectory: "/opt/homebrew/bin",
-			RuntimeRoots:     []string{"/opt/homebrew/bin"},
-			Label:            "llama-cpp · /opt/homebrew/bin/llama-server",
-		},
-		{
-			Family:           "mlx-lm",
-			Executable:       "/Users/demo/.local/share/uv/tools/mlx-lm/bin/python",
-			WorkingDirectory: "/Users/demo/.local/share/uv/tools/mlx-lm",
-			RuntimeRoots:     []string{"/Users/demo/.local/share/uv/tools/mlx-lm"},
-			Label:            "mlx-lm · mlx-lm (uv tool)",
-		},
-		{
-			Family:           "lmstudio",
-			Executable:       "/Users/demo/.lmstudio/bin/lms",
-			WorkingDirectory: "/Users/demo/.lmstudio/bin",
-			RuntimeRoots:     []string{"/Users/demo/.lmstudio/bin"},
-			ModelsRoot:       &lmsModels,
-			Label:            "lmstudio · /Users/demo/.lmstudio/bin/lms",
-		},
+		{Family: "polystrata", Executable: "/Users/demo/PolyStrata/.venv/bin/python", WorkingDirectory: "/Users/demo/PolyStrata", RuntimeRoots: []string{"/Users/demo/PolyStrata/.venv", "/Users/demo/PolyStrata/serve"}, DataDir: previewValue("/Users/demo/PolyStrata-data"), Version: previewValue("v0.2.20-poly.5"), Label: "polystrata · v0.2.20-poly.5 (/Users/demo/PolyStrata)"},
+		{Family: "llama-cpp", Executable: "/opt/homebrew/bin/llama-server", WorkingDirectory: "/opt/homebrew/bin", RuntimeRoots: []string{"/opt/homebrew/bin"}, Label: "llama-cpp · /opt/homebrew/bin/llama-server"},
+		{Family: "mlx-lm", Executable: "/Users/demo/.local/share/uv/tools/mlx-lm/bin/python", WorkingDirectory: "/Users/demo/.local/share/uv/tools/mlx-lm", RuntimeRoots: []string{"/Users/demo/.local/share/uv/tools/mlx-lm"}, Label: "mlx-lm · mlx-lm (uv tool)"},
+		{Family: "lmstudio", Executable: "/Users/demo/.lmstudio/bin/lms", WorkingDirectory: "/Users/demo/.lmstudio/bin", RuntimeRoots: []string{"/Users/demo/.lmstudio/bin"}, ModelsRoot: previewValue("/Users/demo/.lmstudio/models"), Label: "lmstudio · /Users/demo/.lmstudio/bin/lms"},
 	}
 }

@@ -71,17 +71,17 @@ func discoverNewRunOutsideLock(root string, beforeNames map[string]bool) (eviden
 			continue
 		}
 		candidate := filepath.Join(root, entry.Name())
-		if run, err := readLayout2Run(candidate, ""); err == nil {
+		if run, err := evidence.ReadRun(candidate, ""); err == nil {
 			return run, true
 		}
 		if _, err := os.Lstat(filepath.Join(candidate, "batch.json")); err == nil {
-			if _, err := readRegularJSONObject(filepath.Join(candidate, "batch.json")); err == nil {
+			if _, err := evidence.ReadRegularJSONObject(filepath.Join(candidate, "batch.json")); err == nil {
 				runsDir := filepath.Join(candidate, "runs")
 				subEntries, subErr := os.ReadDir(runsDir)
 				if subErr == nil {
 					for _, sub := range subEntries {
 						if sub.IsDir() {
-							if run, err := readLayout2Run(filepath.Join(runsDir, sub.Name()), candidate); err == nil {
+							if run, err := evidence.ReadRun(filepath.Join(runsDir, sub.Name()), candidate); err == nil {
 								return run, true
 							}
 						}
@@ -172,7 +172,7 @@ func (s *Service) executeStandardRun(t *runEntry) {
 		if t.Task.State != "cancelling" {
 			t.Task.State = "running"
 		}
-		t.Progress = cloneRunProgress(&a.Progress)
+		t.Progress = clone(&a.Progress)
 		s.state(t)
 		s.mu.Unlock()
 		if curInterval != fallbackTailInterval {
@@ -185,7 +185,7 @@ func (s *Service) executeStandardRun(t *runEntry) {
 		if a == nil {
 			return
 		}
-		progSnap := cloneRunProgress(&a.Progress)
+		progSnap := clone(&a.Progress)
 		publishProg := false
 		if pending && (force || lastProgress.IsZero() || time.Since(lastProgress) >= liveProgressInterval) {
 			publishProg = true
@@ -245,7 +245,7 @@ func (s *Service) executeStandardRun(t *runEntry) {
 			switch ev.Kind {
 			case inferyard.LiveEventRunCreated:
 				if a == nil && ev.RunPath != "" {
-					if run, err := readLayout2Run(ev.RunPath, ""); err == nil {
+					if run, err := evidence.ReadRun(ev.RunPath, ""); err == nil {
 						id := ev.RunID
 						if id == "" {
 							id = run.ID

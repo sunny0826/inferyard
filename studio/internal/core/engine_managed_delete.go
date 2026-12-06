@@ -3,7 +3,6 @@ package core
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"inferyard/studio/internal/l10n"
 	"io/fs"
@@ -12,6 +11,134 @@ import (
 	"slices"
 	"strings"
 )
+
+type inodeByteCounter struct {
+	inodes map[fileInodeKey]*struct {
+		size  int64
+		nlink uint64
+		count uint64
+	}
+	direct int64
+}
+
+func newInodeByteCounter() *inodeByteCounter {
+	return &inodeByteCounter{
+		inodes: map[fileInodeKey]*struct {
+			size  int64
+			nlink uint64
+			count uint64
+		}{},
+	}
+}
+
+func (c *inodeByteCounter) add(path string, info os.FileInfo) {
+	if info == nil || !info.Mode().IsRegular() {
+		return
+	}
+	if key, nlink, ok := fileInodeLinks(path, info); ok {
+		acc, exists := c.inodes[key]
+		if !exists {
+			acc = &struct {
+				size  int64
+				nlink uint64
+				count uint64
+			}{size: info.Size(), nlink: nlink}
+			c.inodes[key] = acc
+		}
+		acc.count++
+		return
+	}
+	c.direct += info.Size()
+}
+
+func (c *inodeByteCounter) total() int64 {
+	total := c.direct
+	for _, acc := range c.inodes {
+		if acc.count >= acc.nlink {
+			total += acc.size
+		}
+	}
+	return total
+}
+
+func (s *Service) beginAssetDelete(busyFn func() bool) (UserSettings, *BoundPaths, func(), *ApiError) {
+	s.mu.Lock()
+	busy := s.assetWorkspaceBusyLocked()
+	if busyFn != nil {
+		busy = busyFn()
+	}
+	if busy {
+		s.mu.Unlock()
+		return UserSettings{}, nil, nil, workspaceBusyError()
+	}
+	s.deletingAssets++
+	u, paths := clone(s.settings), s.paths
+	s.mu.Unlock()
+	done := func() {
+		s.mu.Lock()
+		s.deletingAssets--
+		s.mu.Unlock()
+	}
+	return u, paths, done, nil
+}
+
+func (s *Service) stageUninstallManagedDir(
+	u UserSettings, installDir, engPath string, removeRaw map[string]bool, checkWritable, pruneModels bool,
+) (bool, *ApiError) {
+	stagedDir := filepath.Join(filepath.Dir(installDir), ".inferyard-uninstall-"+filepath.Base(installDir)+"-"+uuid())
+	if err := os.Rename(installDir, stagedDir); err != nil {
+		return false, Err("internal_error")
+	}
+	if checkWritable {
+		if err := checkDirTreeWritable(stagedDir); err != nil {
+			_ = os.Rename(stagedDir, installDir)
+			return false, Err("internal_error")
+		}
+	}
+	if len(removeRaw) > 0 {
+		nextU := clone(u)
+		nextU.EngineInstallations = slices.DeleteFunc(slices.Clone(nextU.EngineInstallations), func(raw string) bool {
+			return removeRaw[raw]
+		})
+		if _, saveErr := s.saveSettings(nextU); saveErr != nil {
+			_ = os.Rename(stagedDir, installDir)
+			return false, saveErr
+		}
+	}
+
+	rmErr := removeStagedManagedEngineDir(stagedDir)
+
+	s.mu.Lock()
+	s.pruneAssetSnapshotLocked("engine", installDir)
+	if pruneModels {
+		s.pruneAssetSnapshotLocked("model", installDir)
+	}
+	s.mu.Unlock()
+
+	matches := func(p string) bool {
+		return (engPath != "" && sameDirectoryEntry(p, engPath)) || pathWithinDirSameFS(installDir, p)
+	}
+	s.checkMu.Lock()
+	for path := range s.checks {
+		if matches(path) {
+			delete(s.checks, path)
+		}
+	}
+	for path := range s.checkInflight {
+		if matches(path) {
+			delete(s.checkInflight, path)
+		}
+	}
+	s.checkNames = slices.DeleteFunc(s.checkNames, func(t engineCheckTarget) bool { return matches(t.path) })
+	s.checkMu.Unlock()
+
+	if rmErr != nil && !os.IsNotExist(rmErr) {
+		apiErr := Err("internal_error")
+		apiErr.Message = l10n.TR("core.asset.err.polystrata_staged_cleanup_failed")
+		return true, apiErr
+	}
+	return true, nil
+}
 
 func (s *Service) deleteManagedLocalInstallationEngine(name string, eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
 	if eng.Family == "polystrata" {
@@ -30,41 +157,17 @@ func managedVenvHasExternalDependents(installDir, selfCanonPath string, engines 
 	if otherEngineSharesInstallDir(installDir, selfCanonPath, engines) {
 		return true
 	}
-	touchesInstallDir := func(raw string) bool {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			return false
-		}
-		if pathWithinDirSameFS(installDir, trimmed) {
-			return true
-		}
-		if canon, err := canonical(trimmed); err == nil && pathWithinDirSameFS(installDir, canon) {
-			return true
-		}
-		return false
-	}
 	for _, other := range engines {
 		if other.installation == "" || sameDirectoryEntry(other.path, selfCanonPath) {
 			continue
 		}
-		raw, err := installationBytes(other.installation)
-		if err != nil {
+		decl, ok := readInstallationDecl(other.installation)
+		if !ok {
 			continue
 		}
-		var decl struct {
-			Executable       string   `json:"executable"`
-			WorkingDirectory string   `json:"working_directory"`
-			RuntimeRoots     []string `json:"runtime_roots"`
-			DataDir          string   `json:"data_dir"`
-		}
-		if json.Unmarshal(raw, &decl) != nil {
-			continue
-		}
-		if touchesInstallDir(decl.Executable) || touchesInstallDir(decl.WorkingDirectory) || touchesInstallDir(decl.DataDir) {
-			return true
-		}
-		for _, root := range decl.RuntimeRoots {
-			if touchesInstallDir(root) {
+		for _, raw := range decl.referencedPaths() {
+			trimmed := strings.TrimSpace(raw)
+			if trimmed != "" && (pathWithinDirSameFS(installDir, trimmed) || pathWithinDirSameFS(installDir, cleanOrCanonical(trimmed))) {
 				return true
 			}
 		}
@@ -74,21 +177,11 @@ func managedVenvHasExternalDependents(installDir, selfCanonPath string, engines 
 
 func managedVenvInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, resultsRoot *string) (string, managedEngineReceipt, bool) {
 	empty := managedEngineReceipt{}
-	if wsEnginesRoot == "" || filepath.Base(canonInstPath) != "installation.json" ||
-		isSymlinkPath(rawInstPath) || isSymlinkPath(canonInstPath) || isSymlinkPath(filepath.Dir(rawInstPath)) {
+	if filepath.Base(canonInstPath) != "installation.json" {
 		return "", empty, false
 	}
-	root, err := canonical(wsEnginesRoot)
-	if err != nil {
-		return "", empty, false
-	}
-	installDir := filepath.Dir(canonInstPath)
-	if sameFileOrPath(installDir, root) || !sameFileOrPath(filepath.Dir(installDir), root) {
-		return "", empty, false
-	}
-	info, err := os.Lstat(installDir)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 ||
-		overlapsResultsRoot(installDir, resultsRoot) {
+	installDir, ok := managedEngineInstallDir(rawInstPath, canonInstPath, wsEnginesRoot, resultsRoot)
+	if !ok {
 		return "", empty, false
 	}
 	receipt, ok := readManagedEngineReceipt(installDir)
@@ -96,27 +189,15 @@ func managedVenvInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, res
 	if !ok || !isManagedInstall {
 		return "", empty, false
 	}
-	raw, err := installationBytes(canonInstPath)
-	if err != nil {
-		return "", empty, false
-	}
-	var declaration struct {
-		Family string `json:"family"`
-	}
-	if json.Unmarshal(raw, &declaration) != nil || declaration.Family != receipt.Family {
+	decl, ok := readInstallationDecl(canonInstPath)
+	if !ok || decl.Family != receipt.Family {
 		return "", empty, false
 	}
 	return installDir, receipt, true
 }
 
 func inspectDirTree(root string) (int64, string, error) {
-	type inodeAcc struct {
-		size  int64
-		nlink uint64
-		count uint64
-	}
-	inodes := map[fileInodeKey]*inodeAcc{}
-	var total int64
+	counter := newInodeByteCounter()
 	h := sha256.New()
 	var safetyErr error
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
@@ -156,26 +237,10 @@ func inspectDirTree(root string) (int64, string, error) {
 			return nil
 		}
 		_, _ = fmt.Fprintf(h, "file|%s|%d|%d\n", rel, info.Size(), info.ModTime().UnixNano())
-		if info.Mode().IsRegular() {
-			if key, nlink, ok := fileInodeLinks(path, info); ok {
-				acc, exists := inodes[key]
-				if !exists {
-					acc = &inodeAcc{size: info.Size(), nlink: nlink}
-					inodes[key] = acc
-				}
-				acc.count++
-			} else {
-				total += info.Size()
-			}
-		}
+		counter.add(path, info)
 		return nil
 	})
-	for _, acc := range inodes {
-		if acc.count >= acc.nlink {
-			total += acc.size
-		}
-	}
-	return total, hex.EncodeToString(h.Sum(nil)), safetyErr
+	return counter.total(), hex.EncodeToString(h.Sum(nil)), safetyErr
 }
 
 func verifyManagedVenvTreeSafe(root string) error {
@@ -196,14 +261,10 @@ func (s *Service) inspectManagedDirEngineDelete(
 		return AssetDeleteInfo{}, errAssetNotDeletable()
 	}
 	reclaimable, manifestHash, safeErr := inspectDirTree(installDir)
-	if safeErr != nil {
+	if safeErr != nil || managedVenvHasExternalDependents(installDir, eng.Path, s.registry().engines) {
 		return AssetDeleteInfo{}, errAssetNotDeletable()
 	}
-	if managedVenvHasExternalDependents(installDir, eng.Path, s.registry().engines) {
-		return AssetDeleteInfo{}, errAssetNotDeletable()
-	}
-	raw := fmt.Sprintf("%s|%s|true|%d|%s", scope, installDir, reclaimable, manifestHash)
-	sum := sha256.Sum256([]byte(raw))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|true|%d|%s", scope, installDir, reclaimable, manifestHash)))
 	return AssetDeleteInfo{
 		Kind: "engine", Name: eng.Name, TargetPath: installDir,
 		Fingerprint:      hex.EncodeToString(sum[:]),
@@ -252,19 +313,12 @@ func (s *Service) runDeleteManagedDirEngine(
 	rawPath := s.findAssetRawPath("engine", eng.Name, eng.Path)
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
-	s.mu.Lock()
-	if s.assetWorkspaceBusyLocked() {
-		s.mu.Unlock()
-		return workspaceBusyError()
+
+	u, paths, done, busyErr := s.beginAssetDelete(nil)
+	if busyErr != nil {
+		return busyErr
 	}
-	s.deletingAssets++
-	u, paths := clone(s.settings), s.paths
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.deletingAssets--
-		s.mu.Unlock()
-	}()
+	defer done()
 
 	installDir, ok := resolve(u, paths, rawPath, eng.Path)
 	if !ok || managedVenvHasExternalDependents(installDir, eng.Path, s.registry().engines) || verifyManagedVenvTreeSafe(installDir) != nil {
@@ -280,38 +334,6 @@ func (s *Service) runDeleteManagedDirEngine(
 			removeRaw[rawInst] = true
 		}
 	}
-	stagedDir := filepath.Join(filepath.Dir(installDir), ".inferyard-uninstall-"+filepath.Base(installDir)+"-"+uuid())
-	if err := os.Rename(installDir, stagedDir); err != nil {
-		return Err("internal_error")
-	}
-	nextU := clone(u)
-	nextU.EngineInstallations = slices.DeleteFunc(slices.Clone(nextU.EngineInstallations), func(raw string) bool { return removeRaw[raw] })
-	if len(removeRaw) > 0 {
-		if _, saveErr := s.saveSettings(nextU); saveErr != nil {
-			_ = os.Rename(stagedDir, installDir)
-			return saveErr
-		}
-	}
-	removeErr := removeStagedManagedEngineDir(stagedDir)
-	s.mu.Lock()
-	s.pruneAssetSnapshotLocked("engine", installDir)
-	s.mu.Unlock()
-	s.checkMu.Lock()
-	for path := range s.checks {
-		if pathWithinDirSameFS(installDir, path) {
-			delete(s.checks, path)
-		}
-	}
-	for path := range s.checkInflight {
-		if pathWithinDirSameFS(installDir, path) {
-			delete(s.checkInflight, path)
-		}
-	}
-	s.checkMu.Unlock()
-	if removeErr != nil && !os.IsNotExist(removeErr) {
-		apiErr := Err("internal_error")
-		apiErr.Message = l10n.TR("core.asset.err.polystrata_staged_cleanup_failed")
-		return apiErr
-	}
-	return nil
+	_, apiErr := s.stageUninstallManagedDir(u, installDir, "", removeRaw, false, false)
+	return apiErr
 }

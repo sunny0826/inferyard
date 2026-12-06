@@ -18,7 +18,7 @@ def _freeze(request):
 def _replay(request):
     from inferyard.errors import EvidenceError
     from inferyard.evidence.storage import read_json
-    from inferyard.extensions.workflow import save_packet
+    from inferyard.extensions.extension_evidence import save_packet
 
     packet = read_json(request.extension_spec)
     if packet.get("evidence_kind") != "fixture":

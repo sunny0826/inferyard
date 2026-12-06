@@ -219,37 +219,14 @@ func summarizeReportRowMetrics(c *ui.Context, report core.ReportSummary) reportA
 		m.backend = core.ComputeBackendLabel(backends[0])
 	}
 
-	if len(report.RunSummaries) == 1 {
-		run := report.RunSummaries[0]
-		m.engine = strings.TrimSpace(run.Engine)
-		if m.engine != "" {
-			m.engineCount = 1
-		}
-		if run.ContextSize != nil && *run.ContextSize > 0 {
+	single := len(report.RunSummaries) == 1
+	m.isBest = !single
+	if single {
+		if run := report.RunSummaries[0]; run.ContextSize != nil && *run.ContextSize > 0 {
 			m.contextText = formatContextTokens(*run.ContextSize)
 		}
-		if run.Quality.Numerator != nil && run.Quality.Denominator != nil && *run.Quality.Denominator > 0 {
-			m.hasPass = true
-			m.passRatio = float64(*run.Quality.Numerator) / float64(*run.Quality.Denominator)
-			m.passText = reportRate(run.Quality.StudioCounts)
-			m.partialPass = !run.Quality.Complete
-			m.passDot = reportQualityDotColor(c, run.Quality, m.passRatio)
-		}
-		if speed := reportListRunSpeed(run, allDecode); speed != nil {
-			m.hasSpeed = true
-			m.speedValue = reportDecimal(*speed)
-		}
-		if run.PeakRSSBytes != nil {
-			m.hasMem = true
-			m.memText = fmt.Sprintf("%.2f GiB", *run.PeakRSSBytes/(1<<30))
-		}
-		return m
 	}
-
-	m.isBest = true
-	var bestPassRatio float64 = -1
-	var bestSpeed float64 = -1
-	var maxMem float64 = -1
+	var bestPassRatio, bestSpeed, maxMem float64 = -1, -1, -1
 	for _, run := range report.RunSummaries {
 		if eng := strings.TrimSpace(run.Engine); eng != "" {
 			if m.engine == "" {
@@ -260,23 +237,18 @@ func summarizeReportRowMetrics(c *ui.Context, report core.ReportSummary) reportA
 		if run.Quality.Numerator != nil && run.Quality.Denominator != nil && *run.Quality.Denominator > 0 {
 			ratio := float64(*run.Quality.Numerator) / float64(*run.Quality.Denominator)
 			if !m.hasPass || ratio > bestPassRatio {
-				m.hasPass = true
-				bestPassRatio = ratio
-				m.passRatio = ratio
+				m.hasPass, bestPassRatio, m.passRatio = true, ratio, ratio
 				m.passText = reportRate(run.Quality.StudioCounts)
+				m.partialPass = single && !run.Quality.Complete
 				m.passDot = reportQualityDotColor(c, run.Quality, ratio)
 			}
 		}
-		if speed := reportListRunSpeed(run, allDecode); speed != nil {
-			if !m.hasSpeed || *speed > bestSpeed {
-				m.hasSpeed = true
-				bestSpeed = *speed
-				m.speedValue = reportDecimal(*speed)
-			}
+		if speed := reportListRunSpeed(run, allDecode); speed != nil && (!m.hasSpeed || *speed > bestSpeed) {
+			m.hasSpeed, bestSpeed = true, *speed
+			m.speedValue = reportDecimal(*speed)
 		}
-		if run.PeakRSSBytes != nil && *run.PeakRSSBytes > maxMem {
-			m.hasMem = true
-			maxMem = *run.PeakRSSBytes
+		if run.PeakRSSBytes != nil && (!m.hasMem || *run.PeakRSSBytes > maxMem) {
+			m.hasMem, maxMem = true, *run.PeakRSSBytes
 			m.memText = fmt.Sprintf("%.2f GiB", maxMem/(1<<30))
 		}
 	}

@@ -74,43 +74,22 @@ func (s *viewState) enqueueToast(spec toastSpec) {
 	s.pendingToasts = append(s.pendingToasts, spec)
 }
 
-func (s *viewState) enqueueStatusToast(title string) {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return
+func (s *viewState) enqueueSimpleToast(id string, kind toastKind, title string, duration time.Duration) {
+	if title = strings.TrimSpace(title); title != "" {
+		s.enqueueToast(toastSpec{ID: id, Kind: kind, Title: title, Duration: duration})
 	}
-	s.enqueueToast(toastSpec{
-		ID:       "studio-status-toast",
-		Kind:     toastKindStatus,
-		Title:    title,
-		Duration: statusToastDuration(title),
-	})
+}
+
+func (s *viewState) enqueueStatusToast(title string) {
+	s.enqueueSimpleToast("studio-status-toast", toastKindStatus, title, statusToastDuration(title))
 }
 
 func (s *viewState) enqueueErrorToast(title string) {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return
-	}
-	s.enqueueToast(toastSpec{
-		ID:       "studio-error-toast",
-		Kind:     toastKindDanger,
-		Title:    title,
-		Duration: 5 * time.Second,
-	})
+	s.enqueueSimpleToast("studio-error-toast", toastKindDanger, title, 5*time.Second)
 }
 
 func (s *viewState) enqueueWarningToast(title string) {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return
-	}
-	s.enqueueToast(toastSpec{
-		ID:       "studio-warning-toast",
-		Kind:     toastKindWarning,
-		Title:    title,
-		Duration: 4500 * time.Millisecond,
-	})
+	s.enqueueSimpleToast("studio-warning-toast", toastKindWarning, title, 4500*time.Millisecond)
 }
 
 func (s *viewState) enqueueActionToast(id, title, actionLabel, restoredTitle string, duration time.Duration, onAction func()) {
@@ -394,11 +373,7 @@ func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data to
 				if toast.Action != "" {
 					btn := parts.ActionButton().MinHeight(t.Control.SM).Padding(0, t.Density.Stack).Radius(innerRadius).
 						AlignItems(ui.Center).Justify(ui.Center).Label(toast.Action)
-					if btn.Pressed() {
-						btn.Background(t.Color.AccentSelection)
-					} else if btn.Hovered() {
-						btn.Background(t.Color.AccentSubtleBg)
-					}
+					applyHoverPressBg(btn, ui.Color{}, t.Color.AccentSubtleBg, t.Color.AccentSelection, false)
 					btn.Children(func() {
 						ui.Text(c, toast.Action).FontSize(t.Type.Caption).Bold().TextColor(t.Color.Active.Fg).SingleLine()
 					})
@@ -407,11 +382,7 @@ func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data to
 					closeLabel := tr(c, "common.toast.dismiss")
 					closeBtn := parts.CloseButton().Size(t.Control.SM, t.Control.SM).Radius(innerRadius).
 						AlignItems(ui.Center).Justify(ui.Center).Label(closeLabel)
-					if closeBtn.Pressed() {
-						closeBtn.Background(t.Color.SurfacePressed)
-					} else if closeBtn.Hovered() {
-						closeBtn.Background(t.Color.SurfaceHover)
-					}
+					applyHoverPressBg(closeBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 					closeBtn.Children(func() {
 						components.Icon(c, remixicon.X).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 					})

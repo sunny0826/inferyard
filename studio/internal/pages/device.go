@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
+	"strings"
 )
 
 type deviceObject map[string]any
@@ -242,4 +241,57 @@ func emptyGPUReasonLabel(c *ui.Context, gpu deviceObject) string {
 		return tr(c, "device.label.unsupported_gpu")
 	}
 	return deviceLabelFor(c, reason)
+}
+
+var deviceLabelAliases = map[string]string{
+	"metal":                   "common.accel.metal",
+	"cuda":                    "common.accel.cuda",
+	"hip":                     "common.accel.hip",
+	"llama-cpp":               "device.label.llama_cpp",
+	"mlx-lm":                  "device.label.mlx_lm",
+	"insufficient_disk_space": "device.label.insufficient_disk",
+	"disk_usage_unavailable":  "device.label.disk_space_unavailable",
+	"unavailable":             "common.unavailable",
+}
+
+func deviceLabelForLocale(locale, value string) string {
+	if key, ok := deviceLabelAliases[value]; ok {
+		return l10n.T(locale, key)
+	}
+	if msg, ok := l10nLookupPrefix(locale, "device.label.", value); ok {
+		return msg
+	}
+	return value
+}
+
+func deviceLabel(value string) string {
+	return deviceLabelForLocale("", value)
+}
+
+func deviceLabelFor(c *ui.Context, value string) string {
+	return deviceLabelForLocale(contextLocale(c), value)
+}
+
+func localizedDeviceNotes(notes []string) []string {
+	return localizedDeviceNotesWith(notes, deviceLabel)
+}
+
+func localizedDeviceNotesWith(notes []string, lookup func(string) string) []string {
+	if len(notes) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(notes))
+	out := make([]string, 0, len(notes))
+	for _, note := range notes {
+		key := strings.TrimSpace(note)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		label := strings.TrimSpace(lookup(key))
+		if label != "" {
+			out = append(out, label)
+		}
+	}
+	return out
 }

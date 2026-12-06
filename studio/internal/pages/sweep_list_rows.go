@@ -16,15 +16,11 @@ import (
 func (s *viewState) renderPreparingSweepRow(c *ui.Context, activeID string) {
 	t := tokens(c)
 	r := s.sweepResultUI()
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-sweep-prep-"+activeID)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			BoldTitle: true,
-			Leading:   func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
-			Title:     tr(c, "sweep.tab"),
-			Subtitle:  tr(c, "sweep.state.preparing"),
+	compactListRowCard(c, "bench-sweep-prep-"+activeID, func(iconR float32) listRowOptions {
+		return listRowOptions{
+			Leading:  func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
+			Title:    tr(c, "sweep.tab"),
+			Subtitle: tr(c, "sweep.state.preparing"),
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					inlineBadge(c, tr(c, "sweep.state.preparing"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true})
@@ -33,8 +29,8 @@ func (s *viewState) renderPreparingSweepRow(c *ui.Context, activeID string) {
 					}
 				})
 			},
-		})
-	})
+		}
+	}, nil)
 }
 
 func (s *viewState) renderReadOnlySweepsFallback(c *ui.Context) {
@@ -55,6 +51,29 @@ func (s *viewState) renderSweepListRow(c *ui.Context, rec core.SweepRecord) {
 	s.renderSweepListRowWithTask(c, rec, nil)
 }
 
+func (s *viewState) sweepRecordEngineInfo(rec core.SweepRecord) (singleEngine string, multiEngineCombo bool) {
+	multiEngineCombo = rec.IsCombo() && len(rec.Combo.Engines) > 1
+	singleEngine = strings.TrimSpace(rec.Base.Engine)
+	if singleEngine == "" && rec.IsCombo() && len(rec.Combo.Engines) == 1 {
+		singleEngine = strings.TrimSpace(rec.Combo.Engines[0])
+	}
+	return singleEngine, multiEngineCombo
+}
+
+func (s *viewState) renderSweepRecordIcon(c *ui.Context, rec core.SweepRecord, boxSize, iconSize, radius float32) {
+	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(rec)
+	if multiEngineCombo {
+		t := tokens(c)
+		ui.Box(c).Size(boxSize, boxSize).Radius(radius).Shrink(0).AlignSelf(ui.Center).
+			Background(brandIconTileBg(c)).Border(1, t.Color.BorderSubtle).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			components.Icon(c, remixicon.SlidersHorizontal).Size(iconSize, iconSize).TextColor(t.Color.FgPrimary)
+		})
+		return
+	}
+	engineIconBox(c, s.engineIconHint(cmp.Or(singleEngine, rec.Family)), boxSize, radius)
+}
+
 func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepRecord, liveTask *core.RunTask) {
 	t := tokens(c)
 	done, failed, excluded, skipped, _ := sweepProgressCounts(rec)
@@ -63,28 +82,10 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 	recCopy := rec
 	title := sweepRecordTitleFor(c, rec)
 	sub := trf(c, "sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedTextFor(contextLocale(c), rec, time.Now))
-	multiEngineCombo := recCopy.IsCombo() && len(recCopy.Combo.Engines) > 1
-	singleEngine := strings.TrimSpace(recCopy.Base.Engine)
-	if singleEngine == "" && recCopy.IsCombo() && len(recCopy.Combo.Engines) == 1 {
-		singleEngine = strings.TrimSpace(recCopy.Combo.Engines[0])
-	}
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-sweep-"+rec.ID)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			BoldTitle: true,
-			Leading: func() {
-				if multiEngineCombo {
-					ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
-						Background(brandIconTileBg(c)).Border(1, t.Color.BorderSubtle).
-						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						components.Icon(c, remixicon.SlidersHorizontal).Size(16, 16).TextColor(t.Color.FgPrimary)
-					})
-					return
-				}
-				engineIconBox(c, s.engineIconHint(singleEngine), 32, iconR)
-			},
+	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(recCopy)
+	compactListRowCard(c, "bench-sweep-"+rec.ID, func(iconR float32) listRowOptions {
+		return listRowOptions{
+			Leading:  func() { s.renderSweepRecordIcon(c, recCopy, 32, 16, iconR) },
 			Title:    title,
 			Subtitle: sub,
 			Trailing: func() {
@@ -103,7 +104,8 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 				})
 			},
 			OnClick: func() { s.openSweep(recCopy.ID) },
-		})
+		}
+	}, func(rowR float32) {
 		collapseReveal(c, "bench-sweep-live-"+recCopy.ID, recCopy.State == core.SweepStateRunning, 0, func() {
 			if total > 0 {
 				ui.Box(c).FillWidth().Padding(0, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {

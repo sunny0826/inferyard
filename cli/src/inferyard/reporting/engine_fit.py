@@ -1,4 +1,4 @@
-"""Sealed, independently verifiable engine-fit runs and portable comparisons."""
+"""Sealed, independently verifiable engine-fit runs, checkpoints, and portable comparisons."""
 
 from pathlib import Path
 
@@ -9,12 +9,14 @@ from inferyard.analysis.engine_fit_artifacts import (
     load_manifest,
     manifest_document,
     manifest_present,
+    observations,
+    read_entry,
     require_directory,
     sha256_hex,
 )
-from inferyard.analysis.engine_fit_metrics import observations
+from inferyard.analysis.engine_fit_checkpoint import request_counts
 from inferyard.analysis.engine_fit_validation import fields, require, validate_run
-from inferyard.config.engine_fit import validate_plan
+from inferyard.config.engine_fit import request_rows, validate_plan
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
 from inferyard.evidence.storage import atomic_bytes
@@ -29,6 +31,41 @@ LIMITATIONS = [
 ]
 
 
+def read_partial(root):
+    """Read-only recovery of durable diagnostic identity and request checkpoints."""
+    root = require_directory(root)
+    require(not manifest_present(root), "partial_has_manifest")
+    plan = validate_plan(decode_json_bytes(read_entry(root, "plan.json")))
+    rows = decode_json_bytes(read_entry(root, "requests.json"))
+    require(
+        type(rows) is list and all(type(r) is dict and type(r.get("status")) is str for r in rows),
+        "checkpoint_rows",
+    )
+    if (root / "checkpoint.json").exists():
+        checkpoint = decode_json_bytes(read_entry(root, "checkpoint.json"))
+        fields(checkpoint, {"definition", "run"}, "checkpoint_fields")
+        require(checkpoint["definition"] == "engine_fit_checkpoint.v1", "checkpoint_definition")
+        run = checkpoint["run"]
+        validate_run(plan, run, request_rows(plan))
+        require(
+            run["completeness"] == "incomplete" and run["stop_reason"] == "run_in_progress",
+            "checkpoint_state",
+        )
+        run = {**run, "counts": request_counts(rows), "stop_reason": "interrupted_checkpoint"}
+    else:
+        run = decode_json_bytes(read_entry(root, "run.json"))
+    validate_run(plan, run, rows)
+    return {
+        "kind": "engine_fit_run",
+        "plan": plan,
+        "run": run,
+        "requests": rows,
+        "integrity": "unsealed",
+        "verified": False,
+        "limitations": ["unsealed_checkpoint_not_final_run", "resources_only_as_saved"],
+    }
+
+
 def _verified_run(root, *, allow_legacy=False, verified=None):
     root = require_directory(root)
     manifest, blobs = verified if verified is not None else load_manifest(root)
@@ -37,19 +74,16 @@ def _verified_run(root, *, allow_legacy=False, verified=None):
         plan = validate_plan(decode_json_bytes(blobs["plan.json"]))
     except ContractError as exc:
         raise EvidenceError("engine_fit_invalid_plan_evidence") from exc
-    run = decode_json_bytes(blobs["run.json"])
-    rows = decode_json_bytes(blobs["requests.json"])
+    run, rows = decode_json_bytes(blobs["run.json"]), decode_json_bytes(blobs["requests.json"])
     validate_run(plan, run, rows)
     if manifest["definition"] == LEGACY_V2_DEFINITION and not allow_legacy:
         raise UnsupportedFormat("engine-fit manifest", manifest["definition"], (DEFINITION,))
-    data = {"kind": "engine_fit_run", "plan": plan, "run": run, "requests": rows}
-    return {**data, "manifest": manifest}, blobs
+    return {"kind": "engine_fit_run", "plan": plan, "run": run, "requests": rows, "manifest": manifest}, blobs
 
 
 def _comparison(runs, source_hashes):
     require(len(runs) == 2, "comparison_run_count")
-    plan = runs[0]["plan"]
-    seen = set()
+    plan, seen = runs[0]["plan"], set()
     for data in runs:
         require(data["plan"] == plan, "comparison_plan_mismatch")
         engine = data["run"]["engine"]
@@ -95,8 +129,9 @@ def compare(paths, out):
         "output_inside_source",
     )
     sources = [_verified_run(path) for path in paths]
-    runs = [data for data, _ in sources]
-    result = _comparison(runs, [sha256_hex(blobs["manifest.json"]) for _, blobs in sources])
+    result = _comparison(
+        [data for data, _ in sources], [sha256_hex(blobs["manifest.json"]) for _, blobs in sources]
+    )
     try:
         out.mkdir(parents=True, mode=0o700)
         (out / "sources").mkdir(mode=0o700)
@@ -108,8 +143,7 @@ def compare(paths, out):
     except OSError as exc:
         raise EvidenceError("engine_fit_output_creation_failed") from exc
     blobs = {"comparison.json": json_bytes(result)}
-    for name, content in blobs.items():
-        atomic_bytes(out / name, content)
+    atomic_bytes(out / "comparison.json", blobs["comparison.json"])
     atomic_bytes(out / "manifest.json", json_bytes(manifest_document(blobs, "comparison")))
     return result
 
@@ -131,21 +165,19 @@ def _verified_comparison(root, manifest, blobs):
         hashes.append(digest)
     rebuilt = _comparison(runs, hashes)
     require(json_bytes(saved) == json_bytes(rebuilt), "comparison_rebuild_mismatch")
-    result = {"kind": "engine_fit_comparison", "comparison": rebuilt, "manifest": manifest}
-    return result, [data["manifest"] for data in runs]
+    return {"kind": "engine_fit_comparison", "comparison": rebuilt, "manifest": manifest}, [
+        data["manifest"] for data in runs
+    ]
 
 
 def verify(path):
     """Verify hashes, plan/row semantics and copied source seals before version gates."""
     root = require_directory(path)
     if not manifest_present(root):
-        from inferyard.reporting.engine_fit_checkpoint import read_partial
-
         return read_partial(root)
     manifest, blobs = load_manifest(root)
     if manifest["kind"] == "run":
-        result = _verified_run(root, allow_legacy=True, verified=(manifest, blobs))[0]
-        sources = []
+        result, sources = _verified_run(root, allow_legacy=True, verified=(manifest, blobs))[0], []
     else:
         result, sources = _verified_comparison(root, manifest, blobs)
     for participant in (manifest, *sources):

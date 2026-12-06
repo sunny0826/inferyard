@@ -237,25 +237,8 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 		return e
 	}
 	ownedStarted = true
-	if engine.State == "starting" {
-		var wake <-chan struct{}
-		var unsub func()
-		if s.Bus != nil {
-			wake, unsub, _ = s.Bus.Subscribe()
-			defer unsub()
-		}
-		for engine.State == "starting" {
-			if !waitEngineEventOrTick(ctx, wake, 100*time.Millisecond) {
-				return Err("cancelled")
-			}
-			engine = s.Engine()
-		}
-	}
-	if engine.State != "running" {
-		if engine.Error != nil {
-			return engine.Error
-		}
-		return Err("engine_start_failed")
+	if engine, e = s.awaitSingleEngineReady(ctx, engine, false); e != nil {
+		return e
 	}
 	bind, e := BindArgs(filepath.Join(candidate, "candidate.toml"), bound, engine.Pid, engine.Endpoint)
 	if e != nil {

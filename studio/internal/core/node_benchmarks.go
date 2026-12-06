@@ -67,21 +67,8 @@ func normalizeRemoteLiveJobState(job *RemoteNodeJob) {
 }
 
 func decodeRemoteJobs(raw json.RawMessage) ([]RemoteNodeJob, error) {
-	var records []json.RawMessage
-	if json.Unmarshal(raw, &records) != nil {
-		var envelope struct {
-			Jobs  []json.RawMessage `json:"jobs"`
-			Tasks []json.RawMessage `json:"tasks"`
-		}
-		if err := json.Unmarshal(raw, &envelope); err != nil {
-			return nil, err
-		}
-		records = envelope.Jobs
-		if records == nil {
-			records = envelope.Tasks
-		}
-	}
-	if records == nil {
+	records, err := decodeRemoteRawList(raw, "jobs", "tasks")
+	if err != nil {
 		return nil, errors.New("invalid remote job list")
 	}
 	out := make([]RemoteNodeJob, 0, len(records))
@@ -140,11 +127,7 @@ func (s *Service) NodeRunDetail(nodeID, taskID string) (RunTaskDetail, *ApiError
 	defer runtime.mu.RUnlock()
 	for _, job := range runtime.Jobs {
 		if job.Task.TaskId == taskID {
-			return RunTaskDetail{
-				Task:      cloneRunTask(job.Task),
-				Progress:  cloneRunProgress(job.Progress),
-				Resources: cloneResourceSamples(job.Resources),
-			}, nil
+			return clone(RunTaskDetail{Task: job.Task, Progress: job.Progress, Resources: job.Resources}), nil
 		}
 	}
 	return RunTaskDetail{}, Err("not_found")
@@ -225,6 +208,10 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 		params["initial_exclusivity"] = excl
 	}
 
+	return s.startRemoteJob(ctx, nodeID, params)
+}
+
+func (s *Service) startRemoteJob(ctx context.Context, nodeID string, params map[string]any) (RunTask, *ApiError) {
 	var raw json.RawMessage
 	if err := s.nodes.call(ctx, nodeID, remote.MethodJobStart, params, &raw); err != nil {
 		return RunTask{}, err
@@ -233,12 +220,7 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	if err != nil || job.Task.TaskId == "" {
 		return RunTask{}, Err("remote_rpc_failed")
 	}
-	if runtime := s.nodes.runtime(nodeID); runtime != nil {
-		runtime.mu.Lock()
-		upsertRemoteJob(runtime, job)
-		runtime.mu.Unlock()
-	}
-	s.Bus.Publish("node.job.updated", map[string]any{"node_id": nodeID, "job": job.Task})
+	s.nodes.publishJobUpdates(nodeID, job)
 	return job.Task, nil
 }
 
@@ -278,21 +260,7 @@ func (s *Service) StartNodeContextSpeed(ctx context.Context, nodeID string, req 
 	if receipt != "" {
 		params["runtime_receipt"] = receipt
 	}
-	var raw json.RawMessage
-	if err := s.nodes.call(ctx, nodeID, remote.MethodJobStart, params, &raw); err != nil {
-		return RunTask{}, err
-	}
-	job, err := decodeRemoteJob(raw)
-	if err != nil || job.Task.TaskId == "" {
-		return RunTask{}, Err("remote_rpc_failed")
-	}
-	if runtime := s.nodes.runtime(nodeID); runtime != nil {
-		runtime.mu.Lock()
-		upsertRemoteJob(runtime, job)
-		runtime.mu.Unlock()
-	}
-	s.Bus.Publish("node.job.updated", map[string]any{"node_id": nodeID, "job": job.Task})
-	return job.Task, nil
+	return s.startRemoteJob(ctx, nodeID, params)
 }
 
 func (s *Service) ReadNodeContextSpeed(ctx context.Context, nodeID, taskID string) (inferyard.ContextSpeedResult, *ApiError) {

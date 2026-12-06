@@ -3,25 +3,14 @@
 from __future__ import annotations
 
 import json
-import os
-from datetime import UTC, datetime
 from pathlib import Path
 
-
-def timestamp() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-def set_status(record: dict, status: str) -> None:
-    record["state"] = status
-    record["status"] = status
+from inferyard.node._common import now_iso as timestamp
+from inferyard.node._common import set_status, write_atomic_json
 
 
 def save_receipt(root: Path, record: dict) -> None:
-    path = root / record["service_id"] / "receipt.json"
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    write_atomic_json(root / record["service_id"] / "receipt.json", record)
 
 
 def load_saved_receipts(root: Path, process_matches_fn, mark_exited_fn) -> dict[str, dict]:

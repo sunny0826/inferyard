@@ -38,19 +38,9 @@ func (s *viewState) renderRecentServicesBlock(c *ui.Context) {
 
 func quietTextActionButton(c *ui.Context, label string) ui.Element {
 	t := tokens(c)
-	b := ui.ButtonBase(c).
-		Shrink(0).
-		Height(24).
-		Padding(0, t.Density.Row).
-		Radius(t.Radius.XS).
-		AlignItems(ui.Center).
-		Justify(ui.Center).
-		Label(label)
-	if b.Pressed() {
-		b.Background(t.Color.SurfacePressed)
-	} else if b.Hovered() {
-		b.Background(t.Color.SurfaceHover)
-	}
+	b := ui.ButtonBase(c).Shrink(0).Height(24).Padding(0, t.Density.Row).Radius(t.Radius.XS).
+		AlignItems(ui.Center).Justify(ui.Center).Label(label)
+	applyHoverPressBg(b, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 	b.Children(func() {
 		fg := t.Color.FgSecondary
 		if b.Hovered() || b.Pressed() {
@@ -124,21 +114,10 @@ func (s *viewState) renderRecentCollapseFooter(c *ui.Context, expanded bool, hid
 		label = trf(c, "services.recent.action.expand_more", "count", hiddenCount)
 		icon = remixicon.ChevronDown
 	}
-	footer := ui.ButtonBase(c.Key("recent-services-toggle-expand")).
-		FillWidth().
-		Height(30).
-		Margin(t.Density.Tight, 0, 0, 0).
-		Padding(0, t.Density.Stack).
-		Radius(max(t.Radius.SM, rowR-2)).
-		AlignItems(ui.Center).
-		Justify(ui.Center).
-		Background(t.Color.Sunken).
-		Label(label)
-	if footer.Pressed() {
-		footer.Background(t.Color.SurfacePressed)
-	} else if footer.Hovered() {
-		footer.Background(t.Color.SurfaceHover)
-	}
+	footer := ui.ButtonBase(c.Key("recent-services-toggle-expand")).FillWidth().Height(30).
+		Margin(t.Density.Tight, 0, 0, 0).Padding(0, t.Density.Stack).Radius(max(t.Radius.SM, rowR-2)).
+		AlignItems(ui.Center).Justify(ui.Center).Label(label)
+	applyHoverPressBg(footer, t.Color.Sunken, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 	if footer.Clicked() {
 		s.setRecentServicesExpandedForActiveNode(!expanded)
 	}
@@ -212,7 +191,7 @@ func (s *viewState) renderRecentServiceRow(c *ui.Context, entry recentServiceEnt
 					if entry.modelAvailable {
 						titleEl.Bold()
 					}
-					recentTitleTooltip(c, titleEl, displayTitle, preset.Model, t.Type.Body, entry.modelAvailable)
+					studioTooltipIfTruncated(c, titleEl, displayTitle, preset.Model, t.Type.Body, entry.modelAvailable)
 
 					if entry.modelAvailable {
 						s.enginePill(c, preset.Engine)
@@ -278,21 +257,13 @@ func (s *viewState) renderRecentServiceRow(c *ui.Context, entry recentServiceEnt
 				launchLabel = tr(c, "services.recent.action.switch_restart")
 			}
 			disabledReason := s.recentLaunchDisabledReason(c, entry, canLaunchBase, preparing)
-			renderLaunch := func() ui.Element {
+			launchBtn := iconButtonWithTooltip(c, disabledReason, func() ui.Element {
 				tip := launchLabel
 				if disabledReason != "" {
 					tip = ""
 				}
-				return cardPrimaryIconButton(c, launchIcon, tip).
-					Label(launchLabel + " · " + preset.Model).
-					Disabled(!canLaunch)
-			}
-			var launchBtn ui.Element
-			if !canLaunch && disabledReason != "" {
-				launchBtn = iconButtonWithTooltip(c, disabledReason, renderLaunch)
-			} else {
-				launchBtn = renderLaunch()
-			}
+				return cardPrimaryIconButton(c, launchIcon, tip).Label(launchLabel + " · " + preset.Model).Disabled(!canLaunch)
+			})
 			if launchBtn.Clicked() {
 				restartID := ""
 				if entry.siblingRunning {
@@ -376,30 +347,6 @@ func recentMetaChip(c *ui.Context, label string, danger bool) {
 			txt.Bold()
 		}
 	})
-}
-
-func recentTitleTooltip(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, bold bool) {
-	if fullText == "" || !el.Valid() {
-		return
-	}
-	cutOff := displayedText != fullText
-	if !cutOff {
-		availW := el.LayoutBounds().W
-		if availW <= 0 {
-			availW = el.Bounds().W
-		}
-		if availW > 0 {
-			span := ui.Span{Text: displayedText, Size: fontSize}
-			if bold {
-				span.Weight = 700
-			}
-			natW, _ := c.MeasureText(0, span)
-			cutOff = natW > availW+1
-		}
-	}
-	if cutOff {
-		studioTooltip(c, el, fullText)
-	}
 }
 
 func recentEmphasizedParamsButton(c *ui.Context, label string, selected bool) ui.Element {

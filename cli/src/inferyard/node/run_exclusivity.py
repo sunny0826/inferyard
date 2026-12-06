@@ -7,7 +7,7 @@ import ipaddress
 import os
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from urllib.parse import urlsplit
 
 import psutil
@@ -38,23 +38,17 @@ def merge(current: str, nxt: str) -> str:
         return EXTERNAL
     if not current:
         return nxt if nxt in (EXCLUSIVE, UNKNOWN) else UNKNOWN
-    if current == EXCLUSIVE and nxt == EXCLUSIVE:
-        return EXCLUSIVE
-    return UNKNOWN
+    return EXCLUSIVE if current == EXCLUSIVE and nxt == EXCLUSIVE else UNKNOWN
 
 
 def _tree(pid: int) -> list[psutil.Process]:
     root = psutil.Process(pid)
-    if os.uname().sysname == "Darwin" if hasattr(os, "uname") else False:
+    if hasattr(os, "uname") and os.uname().sysname == "Darwin":
         from inferyard.platforms.macos_native import child_pids
 
-        out = [root]
-        seen = {pid}
-        queue = [pid]
-        used_native = True
+        out, seen, queue, used_native = [root], {pid}, [pid], True
         while queue:
-            cur = queue.pop()
-            kids = child_pids(cur)
+            kids = child_pids(queue.pop())
             if kids is None:
                 used_native = False
                 break
@@ -62,13 +56,19 @@ def _tree(pid: int) -> list[psutil.Process]:
                 if k not in seen:
                     seen.add(k)
                     queue.append(k)
-                    try:
+                    with suppress(psutil.NoSuchProcess):
                         out.append(psutil.Process(k))
-                    except psutil.NoSuchProcess:
-                        continue
         if used_native:
             return out
     return [root, *root.children(recursive=True)]
+
+
+def _tcp_connections(pid: int) -> list:
+    conns: list = []
+    for proc in _tree(pid):
+        with suppress(psutil.NoSuchProcess):
+            conns.extend(proc.net_connections(kind="tcp"))
+    return conns
 
 
 def _is_loopback(ip: str) -> bool:
@@ -76,21 +76,27 @@ def _is_loopback(ip: str) -> bool:
         addr = ipaddress.ip_address(ip.split("%", 1)[0])
     except ValueError:
         return False
-    mapped = getattr(addr, "ipv4_mapped", None)
-    return (mapped or addr).is_loopback
+    return (getattr(addr, "ipv4_mapped", None) or addr).is_loopback
 
 
 def _own_client_ports(port: int) -> set[int]:
-    ports: set[int] = set()
-    for proc in _tree(os.getpid()):
-        try:
-            conns = proc.net_connections(kind="tcp")
-        except psutil.NoSuchProcess:
-            continue
-        for c in conns:
-            if c.raddr and c.raddr.port == port and _is_loopback(c.raddr.ip):
-                ports.add(c.laddr.port)
-    return ports
+    return {
+        c.laddr.port
+        for c in _tcp_connections(os.getpid())
+        if c.raddr and c.raddr.port == port and _is_loopback(c.raddr.ip)
+    }
+
+
+def _established_on_port(server_pid: int, port: int) -> list:
+    return [
+        c
+        for c in _tcp_connections(server_pid)
+        if c.status == psutil.CONN_ESTABLISHED and c.raddr and c.laddr.port == port
+    ]
+
+
+def _has_external(conns: list, own: set[int]) -> bool:
+    return any(not _is_loopback(c.raddr.ip) or c.raddr.port not in own for c in conns)
 
 
 def probe(server_pid: int, port: int) -> str:
@@ -98,42 +104,17 @@ def probe(server_pid: int, port: int) -> str:
     if _tunnel_active.get(port, 0) > 0:
         return EXTERNAL
     try:
-        served = []
-        for proc in _tree(server_pid):
-            try:
-                served.extend(proc.net_connections(kind="tcp"))
-            except psutil.NoSuchProcess:
-                continue
-        established = [
-            c
-            for c in served
-            if c.status == psutil.CONN_ESTABLISHED and c.raddr and c.laddr.port == port
-        ]
+        established = _established_on_port(server_pid, port)
         if not established:
             return EXCLUSIVE
         own = _own_client_ports(port)
-        non_own = [
-            (c.raddr.ip, c.raddr.port)
-            for c in established
-            if not _is_loopback(c.raddr.ip) or c.raddr.port not in own
-        ]
-        if not non_own:
+        if not _has_external(established, own):
             return EXCLUSIVE
-        still_served = []
-        for proc in _tree(server_pid):
-            try:
-                still_served.extend(proc.net_connections(kind="tcp"))
-            except psutil.NoSuchProcess:
-                continue
+        still_served = _established_on_port(server_pid, port)
         own |= _own_client_ports(port)
     except (psutil.Error, OSError):
         return UNKNOWN
-    for c in still_served:
-        if c.status != psutil.CONN_ESTABLISHED or not c.raddr or c.laddr.port != port:
-            continue
-        if not _is_loopback(c.raddr.ip) or c.raddr.port not in own:
-            return EXTERNAL
-    return EXCLUSIVE
+    return EXTERNAL if _has_external(still_served, own) else EXCLUSIVE
 
 
 async def watch(

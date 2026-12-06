@@ -41,19 +41,46 @@ func runTaskStateKind(task core.RunTask) stateKind {
 	return stateNeutral
 }
 
+var runTaskIcons = map[stateKind]func() *ui.SVG{
+	stateActive:  remixicon.Activity,
+	stateSuccess: remixicon.CircleCheck,
+	stateDanger:  remixicon.CircleAlert,
+	stateWarning: remixicon.TriangleAlert,
+}
+
 func runTaskIcon(kind stateKind) func() *ui.SVG {
-	switch kind {
-	case stateActive:
-		return remixicon.Activity
-	case stateSuccess:
-		return remixicon.CircleCheck
-	case stateDanger:
-		return remixicon.CircleAlert
-	case stateWarning:
-		return remixicon.TriangleAlert
-	default:
-		return remixicon.FileText
+	if ic, ok := runTaskIcons[kind]; ok {
+		return ic
 	}
+	return remixicon.FileText
+}
+
+func detailRunPathRow(c *ui.Context, key, runPathRaw string) {
+	tok := tokens(c)
+	collapseReveal(c, key, runPathRaw != "", 0, func() {
+		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Density.Row).
+			Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
+			components.Icon(c, remixicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
+			disp := trf(c, "detail.run_dir", "path", runPathRaw)
+			pathEl := ui.Text(c, disp).
+				FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+			studioTooltipIfTruncated(c, pathEl, disp, runPathRaw, tok.Type.Caption, false)
+		})
+	})
+}
+
+func detailWaitingProgressRow(c *ui.Context, key string, isRunning bool) {
+	tok := tokens(c)
+	ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if isRunning {
+				dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
+			} else {
+				staticStatusDot(c, tok.Color.Active.Solid)
+			}
+		})
+		prettyText(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
+	})
 }
 
 func (s *viewState) detailView(c *ui.Context) {
@@ -136,17 +163,7 @@ func (s *viewState) detailView(c *ui.Context) {
 				cancelConfirmed = s.dangerIconDestructiveAction(c, remixicon.Square, cancelOption)
 			}
 		})
-		runPathRaw := emptyText(t.RunPath)
-		collapseReveal(c, "detail-run-path-"+t.TaskId, runPathRaw != "", 0, func() {
-			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Density.Row).
-				Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
-				components.Icon(c, remixicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
-				disp := trf(c, "detail.run_dir", "path", runPathRaw)
-				pathEl := ui.Text(c, disp).
-					FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
-				studioTooltipIfTruncated(c, pathEl, disp, runPathRaw, tok.Type.Caption, false)
-			})
-		})
+		detailRunPathRow(c, "detail-run-path-"+t.TaskId, emptyText(t.RunPath))
 		collapseReveal(c, "detail-task-error-"+t.TaskId, t.Error != nil, 0, func() {
 			errorView(c, t.Error)
 		})
@@ -245,30 +262,11 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 				detailOutcomeBadges(c, passCount, failCount, d.Progress.Total)
 			}
 		})
-		runPathRaw := emptyText(d.Task.RunPath)
-		collapseReveal(c, "inline-detail-run-path-"+d.Task.TaskId, runPathRaw != "", 0, func() {
-			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Density.Row).
-				Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
-				components.Icon(c, remixicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
-				disp := trf(c, "detail.run_dir", "path", runPathRaw)
-				pathEl := ui.Text(c, disp).
-					FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
-				studioTooltipIfTruncated(c, pathEl, disp, runPathRaw, tok.Type.Caption, false)
-			})
-		})
+		detailRunPathRow(c, "inline-detail-run-path-"+d.Task.TaskId, emptyText(d.Task.RunPath))
 		ui.Column(c.Key("inline-detail-progress-body-" + d.Task.TaskId)).FillWidth().MinWidth(0).
 			Gap(tok.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 			if d.Progress == nil {
-				ui.Row(c.Key("inline-detail-waiting-" + d.Task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-					ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						if isRunning {
-							dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
-						} else {
-							staticStatusDot(c, tok.Color.Active.Solid)
-						}
-					})
-					prettyText(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
-				})
+				detailWaitingProgressRow(c, "inline-detail-waiting-"+d.Task.TaskId, isRunning)
 				return
 			}
 			s.detailCasesTable(c, d.Progress, isRunning)
@@ -308,16 +306,7 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 	p := d.Progress
 	isRunning := !terminal(d.Task.State) && d.Task.State != "cancelling"
 	if p == nil {
-		ui.Row(c.Key("detail-waiting-elapsed-" + d.Task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				if isRunning {
-					dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
-				} else {
-					staticStatusDot(c, tok.Color.Active.Solid)
-				}
-			})
-			prettyText(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
-		})
+		detailWaitingProgressRow(c, "detail-waiting-elapsed-"+d.Task.TaskId, isRunning)
 		progressBar(c, -1, tr(c, "detail.progress_bar_label")).Height(10)
 		return
 	}

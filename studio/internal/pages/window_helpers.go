@@ -1,12 +1,15 @@
 package pages
 
 import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"github.com/oneo-me/onevra/source/shells/sidebar"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/remixicon"
+	"inferyard/studio/internal/l10n"
 	"sync"
 	"time"
-
-	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
-	"inferyard/studio/internal/l10n"
 )
 
 var (
@@ -258,4 +261,172 @@ func pageOrder(page string) int {
 		}
 	}
 	return len(navigation)
+}
+
+type WindowHooks struct {
+	BindTray         func(win *mygo.Window) func(bool) error
+	MinimizeToTray   func() error
+	RestoreFromTray  func()
+	OnLocaleChanged  func(locale string)
+	BindTrayControls func(navigate func(page string), requestQuit func())
+}
+
+func (s *viewState) bindWindowHooks(w *mygo.Window, hooks []WindowHooks, initialMinimizeToTray bool) func() {
+	var localeHook func(string)
+	s.appliedMinimizeToTray = initialMinimizeToTray
+	if len(hooks) > 0 {
+		h := hooks[0]
+		s.minimizeToTrayNow = h.MinimizeToTray
+		s.restoreFromTray = h.RestoreFromTray
+		localeHook = h.OnLocaleChanged
+		if h.BindTrayControls != nil {
+			h.BindTrayControls(s.navigateFromTray, s.requestTrayQuit)
+		}
+		if h.BindTray != nil {
+			s.applyMinimizeToTray = h.BindTray(w)
+			_ = s.syncMinimizeToTrayIfNeeded()
+		}
+	}
+	return mygo.App.OnLocaleChanged(func(locale string) {
+		if localeHook != nil {
+			localeHook(locale)
+		}
+		go s.refresh(true)
+	})
+}
+
+func (s *viewState) navigateFromTray(page string) {
+	s.runOnUI(func() {
+		openLocalPage := func() {
+			s.selectViewNode(core.LocalNodeID)
+			s.navigateToNow(page, "")
+		}
+		if !s.guardLeaveSettings(page, openLocalPage) {
+			openLocalPage()
+		}
+		if s.win != nil {
+			s.win.Invalidate()
+		}
+	})
+}
+
+func (s *viewState) restoreAndFocusWindow() {
+	if s.restoreFromTray != nil {
+		s.restoreFromTray()
+	} else if s.win != nil {
+		if s.win.IsMinimized() {
+			s.win.Restore()
+		}
+		if !s.win.IsVisible() {
+			s.win.Show()
+		}
+		s.win.Focus()
+		mygo.App.Focus()
+	}
+	if s.win != nil {
+		s.win.Invalidate()
+	}
+}
+
+func pageShellOptions(title, stateKey string, left, content func(*ui.Context)) sidebar.ShellOptions {
+	return sidebar.ShellOptions{
+		Title:              title,
+		Width:              1120,
+		Height:             800,
+		MinWidth:           800,
+		MinHeight:          600,
+		StateKey:           stateKey,
+		LeftWidth:          232,
+		LeftToggleTrailing: true,
+		Left:               left,
+		Content:            content,
+		Theme:              studioTheme,
+		Toasts:             components.ToastOptions{Placement: components.ToastTop},
+	}
+}
+
+func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
+	page := canonicalPageID(s.selected)
+	if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
+		return "", nil
+	}
+	switch page {
+	case "benchmarks":
+		if s.detailID != "" {
+			return tr(c, "detail.back_dashboard"), func() {
+				s.detailID = ""
+				s.detailCaseID = ""
+			}
+		}
+		if !s.benchFlowOpen && s.openedSweepID() != "" {
+			backLabel := tr(c, "benchmarks.action.back_list")
+			if s.sweepResult != nil && s.sweepResult.returnToReports {
+				if s.sweepResult.returnReportRef != "" {
+					backLabel = tr(c, "reports.detail.back_to_report")
+				} else if s.sweepResult.returnReportsTab == reportsTabSweeps {
+					backLabel = tr(c, "reports.sweeps.back")
+				} else {
+					backLabel = tr(c, "reports.detail.back")
+				}
+			}
+			return backLabel, func() {
+				s.closeSweep()
+			}
+		}
+		if (!s.remoteView() && s.environmentMissing()) || s.newTaskPending {
+			return "", nil
+		}
+		if s.benchFlowOpen {
+			return tr(c, "benchmarks.action.back_list"), func() {
+				s.benchFlowOpen = false
+				s.historyFromFlow = false
+			}
+		}
+		if s.benchmarksTab == benchmarksTabHistory {
+			if s.historyFromFlow {
+				return tr(c, "onboarding.guide.back_dashboard"), func() {
+					s.historyFromFlow = false
+					s.benchFlowOpen = true
+					s.benchmarksTab = benchmarksTabTasks
+				}
+			}
+			return tr(c, "benchmarks.action.back_list"), func() {
+				s.benchmarksTab = benchmarksTabTasks
+			}
+		}
+	case "reports":
+		if s.nodes.compareOpen {
+			return tr(c, "reports.detail.back"), func() { s.nodes.compareOpen = false }
+		}
+		if s.speed != nil && s.speed.opened != nil {
+			return tr(c, "speed.action.back_history"), func() {
+				s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading = nil, "", nil, false
+				s.reportsTab = reportsTabSpeed
+			}
+		}
+		if s.openedReport != nil {
+			if returnSweep := s.reportReturnSweepID; returnSweep != "" {
+				return tr(c, "sweep.action.back_result"), func() {
+					s.reportReturnSweepID = ""
+					s.closeOpenedReport()
+					s.openSweep(returnSweep)
+				}
+			}
+			return tr(c, "reports.detail.back"), func() {
+				s.closeOpenedReport()
+				s.reportsTab = reportsTabList
+			}
+		}
+	}
+	return "", nil
+}
+
+func (s *viewState) shellLeftHeader(c *ui.Context) {
+	label, onBack := s.activeBackAction(c)
+	if label == "" || onBack == nil {
+		return
+	}
+	if sidebar.IconButton(c, remixicon.ArrowLeft(), label).Clicked() {
+		onBack()
+	}
 }

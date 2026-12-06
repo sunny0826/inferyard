@@ -2,22 +2,42 @@ package core
 
 import (
 	"encoding/json"
+	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 )
 
-func readPolystrataInstallDirs(canonInstPath string) (workDir, dataDir string) {
-	rawBytes, err := installationBytes(canonInstPath)
+type installationDecl struct {
+	Family           string   `json:"family"`
+	Version          string   `json:"version"`
+	Executable       string   `json:"executable"`
+	WorkingDirectory string   `json:"working_directory"`
+	ModelsRoot       string   `json:"models_root"`
+	DataDir          string   `json:"data_dir"`
+	RuntimeRoots     []string `json:"runtime_roots"`
+}
+
+func readInstallationDecl(path string) (installationDecl, bool) {
+	raw, err := installationBytes(path)
 	if err != nil {
-		return "", ""
+		return installationDecl{}, false
 	}
-	var decl struct {
-		WorkingDirectory string `json:"working_directory"`
-		DataDir          string `json:"data_dir"`
+	var decl installationDecl
+	if json.Unmarshal(raw, &decl) != nil {
+		return installationDecl{}, false
 	}
-	if json.Unmarshal(rawBytes, &decl) != nil {
+	return decl, true
+}
+
+func (d installationDecl) referencedPaths() []string {
+	return append([]string{d.Executable, d.WorkingDirectory, d.ModelsRoot, d.DataDir}, d.RuntimeRoots...)
+}
+
+func readPolystrataInstallDirs(canonInstPath string) (workDir, dataDir string) {
+	decl, ok := readInstallationDecl(canonInstPath)
+	if !ok {
 		return "", ""
 	}
 	return strings.TrimSpace(decl.WorkingDirectory), strings.TrimSpace(decl.DataDir)
@@ -30,64 +50,112 @@ func registeredInstallationProtectedPaths(u UserSettings, paths *BoundPaths, wsE
 		if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 			return
 		}
-		resolved := filepath.Clean(trimmed)
-		if c, err := canonical(trimmed); err == nil {
-			resolved = c
-		}
-		if !slices.ContainsFunc(out, func(prev string) bool { return sameDirectoryEntry(prev, resolved) }) {
+		resolved := cleanOrCanonical(trimmed)
+		if !containsSameDirEntry(out, resolved) {
 			out = append(out, resolved)
 		}
 	}
 	for _, rawInst := range u.EngineInstallations {
 		addPath(rawInst)
-		rawBytes, err := installationBytes(rawInst)
-		if err != nil {
-			continue
-		}
-		var decl struct {
-			Executable       string   `json:"executable"`
-			WorkingDirectory string   `json:"working_directory"`
-			ModelsRoot       string   `json:"models_root"`
-			DataDir          string   `json:"data_dir"`
-			RuntimeRoots     []string `json:"runtime_roots"`
-		}
-		if json.Unmarshal(rawBytes, &decl) != nil {
-			continue
-		}
-		for _, p := range append([]string{decl.Executable, decl.WorkingDirectory, decl.ModelsRoot, decl.DataDir}, decl.RuntimeRoots...) {
-			addPath(p)
+		if decl, ok := readInstallationDecl(rawInst); ok {
+			for _, p := range decl.referencedPaths() {
+				addPath(p)
+			}
 		}
 	}
 	return out
 }
 
-func writeFileAtomic(dir, destPath string, payload []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(dir, ".inferyard-atomic-*.tmp")
-	if err != nil {
-		return err
+func walkPolystrataSearchDirs(installs, extraDataDirs []string, strataFamily bool, fn func(dir, workDir, dataDir string) bool) {
+	for _, rawInst := range installs {
+		decl, ok := readInstallationDecl(rawInst)
+		if !ok {
+			continue
+		}
+		if strataFamily {
+			if !inferyard.IsStrataServerFamily(decl.Family) {
+				continue
+			}
+		} else if decl.Family != "polystrata" {
+			continue
+		}
+		for _, dir := range polystrataConfigSearchDirs(decl.WorkingDirectory, decl.DataDir) {
+			if !fn(dir, decl.WorkingDirectory, decl.DataDir) {
+				return
+			}
+		}
 	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
+	for _, dd := range extraDataDirs {
+		for _, dir := range polystrataConfigSearchDirs("", dd) {
+			if !fn(dir, "", dd) {
+				return
+			}
+		}
 	}
-	if _, err := tmp.Write(payload); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := renameRetryWindows(tmpPath, destPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+}
+
+func walkPolystrataConfigFiles(
+	installs, extraDataDirs []string,
+	skip func(path string) bool,
+	onUnreadable func() bool,
+	onConfig func(full, resolved, workDir, dataDir string) bool,
+) {
+	var seen []polystrataCfgContext
+	walkPolystrataSearchDirs(installs, extraDataDirs, false, func(dir, workDir, dataDir string) bool {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return true
+		}
+		for _, item := range entries {
+			name := item.Name()
+			if item.IsDir() || !strings.HasPrefix(name, "strata-") || !strings.HasSuffix(name, ".json") {
+				continue
+			}
+			full := filepath.Join(dir, name)
+			if skip != nil && skip(full) {
+				continue
+			}
+			linfo, lerr := os.Lstat(full)
+			info, err := os.Stat(full)
+			if err != nil {
+				if lerr == nil && linfo.Mode().IsRegular() && !onUnreadable() {
+					return false
+				}
+				continue
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			if info.Size() > maxStrataConfigBytes {
+				if !onUnreadable() {
+					return false
+				}
+				continue
+			}
+			resolved, err := canonical(full)
+			if err != nil {
+				if !onUnreadable() {
+					return false
+				}
+				continue
+			}
+			if skip != nil && skip(resolved) {
+				continue
+			}
+			if seenCfgInContext(seen, resolved, workDir, dataDir) {
+				continue
+			}
+			seen = append(seen, polystrataCfgContext{
+				cfg:     resolved,
+				workDir: filepath.Clean(strings.TrimSpace(workDir)),
+				dataDir: filepath.Clean(strings.TrimSpace(dataDir)),
+			})
+			if !onConfig(full, resolved, workDir, dataDir) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 func parseAndResolvePolystrataRefs(cfgPath, declWorkDir, declDataDir string, includeNonRelCwd bool) ([]assetFileSize, []string, bool) {
@@ -114,9 +182,7 @@ func parseAndResolvePolystrataRefs(cfgPath, declWorkDir, declDataDir string, inc
 				appendUniqueAssetFile(&files, f)
 			}
 			for _, d := range cliDirs {
-				if !slices.ContainsFunc(dirs, func(prev string) bool { return sameFileOrPath(prev, d) }) {
-					dirs = append(dirs, d)
-				}
+				appendUniqueSamePath(&dirs, d)
 			}
 		}
 	}
@@ -153,10 +219,7 @@ func resolvePolystrataConfigRefsWithBases(args []string, rawMap map[string]any, 
 				continue
 			}
 			if isDir {
-				canonPath = expandPolystrataAssetDir(canonPath)
-				if !slices.ContainsFunc(dirs, func(prev string) bool { return sameFileOrPath(prev, canonPath) }) {
-					dirs = append(dirs, canonPath)
-				}
+				appendUniqueSamePath(&dirs, expandPolystrataAssetDir(canonPath))
 				continue
 			}
 			for _, f := range expandSplitGGUFShardsLenient(canonPath) {

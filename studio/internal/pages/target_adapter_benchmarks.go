@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -240,98 +241,22 @@ func (s *viewState) formatModelMetaAsset(m core.ModelAsset) string {
 }
 
 func formatGiB(bytes int64) string {
-	val := float64(bytes) / (1 << 30)
-	return strings.TrimRight(strings.TrimRight(coreFormatOneDecimal(val), "0"), ".")
-}
-
-func coreFormatOneDecimal(val float64) string {
-	intPart := int64(val * 10)
-	whole := intPart / 10
+	intPart := int64(float64(bytes) / (1 << 30) * 10)
 	frac := intPart % 10
 	if frac < 0 {
 		frac = -frac
 	}
-	return strconvI64(whole) + "." + strconvI64(frac)
+	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%d.%d", intPart/10, frac), "0"), ".")
 }
 
-func strconvI64(v int64) string {
-	if v == 0 {
-		return "0"
-	}
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	var buf [20]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
-}
-
-func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.NodeSnapshot, model core.ModelAsset, hasModel bool) {
+func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.NodeSnapshot, _ core.ModelAsset, hasModel bool) {
 	t := tokens(c)
-	bundles := []inferyard.BundleProgress{
-		{Bundle: inferyard.DefaultBundleCore},
-		{Bundle: inferyard.DefaultBundlePelican},
-	}
-	cols := 2
-	if compactLayout(c) {
-		cols = 1
-	}
-	ui.Field(c, tr(c, "common.task_set"), func() {
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
-			for _, b := range bundles {
-				bundle := b
-				checked := s.selectedBundles[bundle.Bundle]
-				tile := ui.Row(c.Key("remote-bundle-" + bundle.Bundle)).FillWidth().AlignItems(ui.Center).
-					Gap(t.Density.Row).Padding(t.Density.Stack).Radius(t.Radius.Control)
-				bg, border := t.Color.Sunken, t.Color.BorderSubtle
-				if checked {
-					bg = t.Color.Surface
-					if c.Theme().Dark {
-						bg = t.Color.Elevated
-					}
-					applyAccentBorderOverlay(tile, t.Color.Accent, t.Radius.Control)
-				} else {
-					tile.Border(1, border)
-				}
-				tile.Background(bg)
-				var cbChanged bool
-				tile.Children(func() {
-					cb := components.Checkbox(c, &checked, bundle.Bundle)
-					if cb.Changed() {
-						cbChanged = true
-						s.selectedBundles[bundle.Bundle] = checked
-					}
-					if desc := bundleDescription(bundle); desc != "" {
-						ui.Text(c, "· "+desc).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-					}
-				})
-				if tile.Clicked() && !cbChanged {
-					s.selectedBundles[bundle.Bundle] = !checked
-				}
-			}
-		})
-	})
-
-	s.benchmarkReasoningView(c)
-
 	selectedBundles := s.remoteSelectedBundleIDs()
-	ui.Box(c.Key("remote-bundle-required-slot")).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
-		if len(selectedBundles) == 0 {
-			ui.Text(c, tr(c, "dashboard.candidate.select_bundle_required")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
-		}
-	})
+	bundles := []inferyard.BundleProgress{{Bundle: inferyard.DefaultBundleCore}, {Bundle: inferyard.DefaultBundlePelican}}
+	s.renderBundlePicker(c, "remote-bundle-", "remote-bundle-required-slot", bundles, false, len(selectedBundles))
+	s.benchmarkReasoningView(c)
 	canStart := node.Online && !s.busy && !remoteNodeHasActiveJob(node) && hasModel && s.engine != "" && len(selectedBundles) > 0
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+	cardDivider(c)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 		if primaryActionButton(c, tr(c, "dashboard.candidate.start"), s.actionBusy("start-remote-candidate")).
 			Disabled(!canStart).Clicked() {
@@ -370,30 +295,11 @@ func (s *viewState) remoteSpeedBlockReason(node core.NodeSnapshot, model core.Mo
 }
 
 func (s *viewState) renderRemoteSpeedConfigBody(c *ui.Context, node core.NodeSnapshot, model core.ModelAsset, hasModel bool) {
-	t := tokens(c)
-	w := s.ensureSpeedWorkspace()
 	var maxCtx *int64
 	if hasModel {
 		maxCtx = model.ContextLength
 	}
-	contextSpeedTierField(c, &w.context, maxCtx)
-	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
-		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
-			FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
-	})
-	reason := s.remoteSpeedBlockReason(node, model, hasModel)
-	collapseReveal(c, "remote-speed-block-reason", reason != "", 0, func() {
-		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
-	})
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-		if primaryActionButton(c, tr(c, "speed.action.start"), s.actionBusy("start-remote-speed")).
-			Disabled(reason != "").Clicked() {
-			s.startRemoteContextSpeed()
-		}
-	})
+	s.renderSpeedConfigPanel(c, "remote-speed-block-reason", maxCtx, s.remoteSpeedBlockReason(node, model, hasModel), nil, s.actionBusy("start-remote-speed"), s.startRemoteContextSpeed)
 }
 
 func (s *viewState) startRemoteCandidateBenchmark() {

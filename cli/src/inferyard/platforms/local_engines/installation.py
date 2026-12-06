@@ -13,6 +13,10 @@ from inferyard.platforms.identity import cached_hash_file
 from inferyard.platforms.local_engines.strata_layout import with_strata_components_environment
 
 RUNTIME = "local-engine-runtime.v1"
+_ARCH_ALIASES = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}
+_RUNTIME_KEYS = frozenset(
+    {"schema_version", "definition", "installation", "python", "roots", "unresolved_libraries"}
+)
 
 
 def darwin():
@@ -21,12 +25,8 @@ def darwin():
 
 
 def _normalized_platform() -> tuple[str, str]:
-    system = platform.system()
     machine = platform.machine().lower()
-    arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
-        machine, machine
-    )
-    return system, arch
+    return platform.system(), _ARCH_ALIASES.get(machine, machine)
 
 
 def check_family_platform(family: str | None) -> tuple[str, str]:
@@ -50,21 +50,17 @@ def description(value):
     validate_value(value, INSTALLATION, "installation")
     result = dict(value)
     for key in ("executable", "working_directory", "models_root", "data_dir"):
-        if key in result:
-            path = Path(result[key])
-            if not path.is_absolute():
-                raise PreflightError("local_engine_absolute_path_required")
-            if not path.exists():
-                raise PreflightError("local_engine_locator_missing")
-            result[key] = (
-                os.path.normpath(str(path))
-                if key == "executable"
-                else str(path.resolve(strict=True))
-            )
-    raw_roots = result.get("runtime_roots")
-    if not raw_roots:
-        raw_roots = [result["working_directory"]]
-    roots = [Path(item) for item in raw_roots]
+        if key not in result:
+            continue
+        path = Path(result[key])
+        if not path.is_absolute():
+            raise PreflightError("local_engine_absolute_path_required")
+        if not path.exists():
+            raise PreflightError("local_engine_locator_missing")
+        result[key] = (
+            os.path.normpath(str(path)) if key == "executable" else str(path.resolve(strict=True))
+        )
+    roots = [Path(item) for item in (result.get("runtime_roots") or [result["working_directory"]])]
     if any(not p.is_absolute() or not p.is_dir() for p in roots):
         raise PreflightError("local_engine_runtime_root_invalid")
     result["runtime_roots"] = sorted({str(p.resolve(strict=True)) for p in roots})
@@ -84,15 +80,6 @@ def description(value):
     return result
 
 
-def _verify_polystrata_layout(declaration: dict) -> None:
-    from inferyard.platforms.local_engines.detect_polystrata import validate_polystrata_layout
-
-    validate_polystrata_layout(
-        Path(declaration["working_directory"]),
-        Path(declaration["executable"]),
-    )
-
-
 def read_installation(path):
     try:
         return description(read_json(path))
@@ -101,33 +88,22 @@ def read_installation(path):
 
 
 def _freeze(value):
-    family = value.get("family") if isinstance(value, dict) else None
-    check_family_platform(family)
+    check_family_platform(value.get("family") if isinstance(value, dict) else None)
     try:
         declaration = description(value)
         if declaration["family"] in STRATA_SERVER_FAMILIES:
-            _verify_polystrata_layout(declaration)
+            from inferyard.platforms.local_engines.detect_polystrata import validate_polystrata_layout
+
+            validate_polystrata_layout(Path(declaration["working_directory"]), Path(declaration["executable"]))
         exe_resolved = Path(declaration["executable"]).resolve(strict=True)
         identity = cached_hash_file(exe_resolved)
-        roots = [
-            {
-                "path": str(exe_resolved),
-                "entries": [
-                    {
-                        "path": exe_resolved.name,
-                        "sha256": identity.sha256,
-                        "size": identity.size,
-                        "symlink": None,
-                    }
-                ],
-            }
-        ]
+        entry = {"path": exe_resolved.name, "sha256": identity.sha256, "size": identity.size, "symlink": None}
         return {
             "schema_version": 3,
             "definition": RUNTIME,
             "installation": declaration,
             "python": None,
-            "roots": roots,
+            "roots": [{"path": str(exe_resolved), "entries": [entry]}],
             "unresolved_libraries": [],
         }, [identity]
     except (OSError, UnicodeError) as exc:
@@ -140,28 +116,19 @@ def freeze_installation(value):
 
 def verify_installation(snapshot):
     family = (
-        snapshot.get("installation", {}).get("family")
+        snapshot["installation"].get("family")
         if isinstance(snapshot, dict) and isinstance(snapshot.get("installation"), dict)
         else None
     )
     check_family_platform(family)
     if (
         not isinstance(snapshot, dict)
-        or set(snapshot)
-        != {
-            "schema_version",
-            "definition",
-            "installation",
-            "python",
-            "roots",
-            "unresolved_libraries",
-        }
+        or set(snapshot) != _RUNTIME_KEYS
         or snapshot["schema_version"] != 3
         or snapshot["definition"] != RUNTIME
     ):
         raise PreflightError("local_engine_runtime_invalid")
-    from inferyard.platforms.local_engines.runtime_schema import RUNTIME as schema
+    from inferyard.platforms.local_engines.binding_schema import RUNTIME as schema
 
     validate_value(snapshot, schema, "local_engine_runtime")
-    _, identities = _freeze(snapshot["installation"])
-    return identities
+    return _freeze(snapshot["installation"])[1]

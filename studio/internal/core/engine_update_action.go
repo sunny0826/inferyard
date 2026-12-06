@@ -39,23 +39,19 @@ func sanitizeEngineUpdateOutName(prefix, version string) string {
 }
 
 func engineUpdateDisplayTitle(familyID, engineName string) string {
-	switch familyID {
-	case "llama-cpp":
-		return "llama.cpp"
-	case "polystrata":
-		return "PolyStrata"
-	case "strata":
-		return "Strata"
-	case "mlx-lm":
-		return "mlx-lm"
-	case "vllm":
-		return "vLLM"
-	default:
-		if strings.TrimSpace(engineName) != "" {
-			return engineName
-		}
-		return familyID
+	if title, ok := map[string]string{
+		"llama-cpp": "llama.cpp", "polystrata": "PolyStrata", "strata": "Strata", "mlx-lm": "mlx-lm", "vllm": "vLLM",
+	}[familyID]; ok {
+		return title
 	}
+	if strings.TrimSpace(engineName) != "" {
+		return engineName
+	}
+	return familyID
+}
+
+func engineUpdateManualRequiredErr() *ApiError {
+	return &ApiError{Code: "engine_update_manual_required", Message: l10n.TR("core.engine_update.err.manual_required")}
 }
 
 func readPolystrataBackend(dir string) string {
@@ -203,10 +199,7 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 	switch info.Action {
 	case EngineUpdateActionDownload:
 		if strings.TrimSpace(info.DownloadURL) == "" {
-			return DownloadTask{}, &ApiError{
-				Code:    "engine_update_manual_required",
-				Message: l10n.TR("core.engine_update.err.manual_required"),
-			}
+			return DownloadTask{}, engineUpdateManualRequiredErr()
 		}
 		if existing, found := s.activeEngineDownloadForURL(info.DownloadURL); found {
 			return existing, nil
@@ -226,10 +219,7 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 	case EngineUpdateActionManaged:
 		if info.Family == "strata" {
 			if strings.TrimSpace(info.DownloadURL) == "" || !isHex64(info.ArchiveSHA256) {
-				return DownloadTask{}, &ApiError{
-					Code:    "engine_update_manual_required",
-					Message: l10n.TR("core.engine_update.err.manual_required"),
-				}
+				return DownloadTask{}, engineUpdateManualRequiredErr()
 			}
 			var dataDir string
 			var replaced *replacedEngineTarget
@@ -247,10 +237,7 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 			}, replaced, "")
 		}
 		if strings.TrimSpace(info.DownloadURL) == "" || strings.TrimSpace(info.PrebuiltURL) == "" {
-			return DownloadTask{}, &ApiError{
-				Code:    "engine_update_manual_required",
-				Message: l10n.TR("core.engine_update.err.manual_required"),
-			}
+			return DownloadTask{}, engineUpdateManualRequiredErr()
 		}
 		var dataDir, backend string
 		var replaced *replacedEngineTarget
@@ -285,18 +272,12 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 		venvPython := venvPythonPath(entry)
 		pkg := venvPackageInstallName(info.Family)
 		if venvPython == "" || (pkg == "" && len(info.WheelURLs) == 0) {
-			return DownloadTask{}, &ApiError{
-				Code:    "engine_update_manual_required",
-				Message: l10n.TR("core.engine_update.err.manual_required"),
-			}
+			return DownloadTask{}, engineUpdateManualRequiredErr()
 		}
 		return s.startVenvEngineUpgrade(name, entry, info, venvPython, pkg)
 
 	default:
-		return DownloadTask{}, &ApiError{
-			Code:    "engine_update_manual_required",
-			Message: l10n.TR("core.engine_update.err.manual_required"),
-		}
+		return DownloadTask{}, engineUpdateManualRequiredErr()
 	}
 }
 

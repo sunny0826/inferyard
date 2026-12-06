@@ -131,7 +131,7 @@ func (m *NodeManager) refreshNodeAssetsAt(ctx context.Context, nodeID string, ma
 		}
 		runtime.AssetsSnapshot.AssetsError = failure
 	}
-	response := cloneAssetsState(runtime.AssetsSnapshot)
+	response := clone(runtime.AssetsSnapshot)
 	runtime.mu.Unlock()
 	m.mu.Unlock()
 	if failure != nil {

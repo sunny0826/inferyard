@@ -1,23 +1,16 @@
 """Request-weighted L05 qualification; decoded chunks are never token samples."""
 
-import hashlib
-import math
-from statistics import median
-
+from inferyard.analysis.first_event_overhead import abba_pairs
 from inferyard.analysis.performance import distribution
+from inferyard.contracts.json_digest import digest, is_finite
 from inferyard.errors import EvidenceError
-from inferyard.contracts.validation import json_bytes
 
 DEFINITION = "block_gap_abba.v1"
 STATISTICS = ("min", "p50", "p95", "max")
 
 
 def contract(tolerance_ms):
-    if (
-        type(tolerance_ms) not in (int, float)
-        or not math.isfinite(tolerance_ms)
-        or tolerance_ms < 0
-    ):
+    if not is_finite(tolerance_ms) or tolerance_ms < 0:
         raise EvidenceError("invalid_block_gap_overhead_tolerance")
     return {
         "definition": DEFINITION,
@@ -33,8 +26,7 @@ def contract(tolerance_ms):
 
 
 def projection(row):
-    capture = row.get("arrival_capture")
-    blocks = row.get("block_arrivals", [])
+    capture, blocks = row.get("arrival_capture"), row.get("block_arrivals", [])
     start, end = row.get("t_send_ns"), row.get("t_terminal_ns")
     valid = (
         row.get("execution_state") == "completed"
@@ -58,23 +50,13 @@ def projection(row):
             break
         last = stamp
     gaps = (
-        [
-            (b["monotonic_ns"] - a["monotonic_ns"]) / 1e6
-            for a, b in zip(blocks, blocks[1:], strict=False)
-        ]
+        [(b["monotonic_ns"] - a["monotonic_ns"]) / 1e6 for a, b in zip(blocks, blocks[1:], strict=False)]
         if valid
         else []
     )
     stats = distribution(gaps)
     return {
-        "shape": hashlib.sha256(
-            json_bytes(
-                {
-                    "capture": capture,
-                    "channels": [b["channel"] for b in blocks],
-                }
-            )
-        ).hexdigest()
+        "shape": digest({"capture": capture, "channels": [b["channel"] for b in blocks]})
         if valid
         else None,
         "gap_count": len(gaps),
@@ -83,11 +65,9 @@ def projection(row):
 
 
 def known(row, statistic):
-    value = row.get("statistics", {}).get(statistic)
-    count = row.get("gap_count")
+    value, count = row.get("statistics", {}).get(statistic), row.get("gap_count")
     return (
-        type(value) in (int, float)
-        and math.isfinite(value)
+        is_finite(value)
         and value >= 0
         and type(count) is int
         and count >= (20 if statistic == "within_request_p95" else 1)
@@ -109,22 +89,16 @@ def assess(protocol, trials):
             len({(arm[i]["shape"], arm[i]["gap_count"]) for arm in rows}) == 1
             for i in range(len(protocol["case_ids"]))
         )
-        pairs = []
-        if matched:
-            for off, on in ((0, 1), (3, 2)):
-                changes = [
-                    b["statistics"][statistic] - a["statistics"][statistic]
-                    for a, b in zip(rows[off], rows[on], strict=True)
-                ]
-                pairs.append(
-                    {
-                        "off_run": off + 1,
-                        "on_run": on + 1,
-                        "case_gap_changes_ms": changes,
-                        "median_gap_change_ms": median(changes),
-                    }
-                )
-        worst = max((abs(p["median_gap_change_ms"]) for p in pairs), default=None)
+        pairs, worst = (
+            abba_pairs(
+                rows,
+                lambda a, b, s=statistic: b["statistics"][s] - a["statistics"][s],
+                "case_gap_changes_ms",
+                "median_gap_change_ms",
+            )
+            if matched
+            else ([], None)
+        )
         passed = matched and worst <= frozen["tolerance_ms"]
         results[statistic] = {
             "definition": DEFINITION,
@@ -157,7 +131,7 @@ def pair_reasons(statistic, assessments, cohorts):
         reasons.append("block_gap_overhead_contract_mismatch")
     if any(len(rows) != 1 for rows in cohorts):
         return reasons + ["block_gaps_require_one_request_per_case"]
-    a, b = [projection(rows[0]) for rows in cohorts]
+    a, b = (projection(rows[0]) for rows in cohorts)
     if (
         not known(a, statistic)
         or not known(b, statistic)

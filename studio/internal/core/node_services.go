@@ -208,20 +208,7 @@ func (s *Service) startRemoteService(ctx context.Context, nodeID string, req Sta
 	if service.State == "" {
 		service.State = "starting"
 	}
-	if runtime := s.nodes.runtime(nodeID); runtime != nil {
-		runtime.mu.Lock()
-		upsertRemoteService(runtime, service)
-		kept := runtime.ExitNotices[:0]
-		for _, n := range runtime.ExitNotices {
-			if n.ServiceID == service.ServiceID || (n.Model == modelName && n.Engine == engineName) {
-				continue
-			}
-			kept = append(kept, n)
-		}
-		runtime.ExitNotices = kept
-		runtime.mu.Unlock()
-	}
-	s.Bus.Publish("node.service.updated", map[string]any{"node_id": nodeID, "service": service})
+	s.nodes.publishServiceUpdate(nodeID, service, modelName, engineName)
 	if !savePreset {
 		return service, nil
 	}
@@ -233,8 +220,8 @@ func (s *Service) startRemoteService(ctx context.Context, nodeID string, req Sta
 		Port:          req.Port,
 		LANAccess:     req.LANAccess,
 		ContextSize:   req.ContextSize,
-		GPULayers:     cloneIntPtr(req.GPULayers),
-		Threads:       cloneIntPtr(req.Threads),
+		GPULayers:     cloneValPtr(req.GPULayers),
+		Threads:       cloneValPtr(req.Threads),
 		ExtraArgs:     cleanedArgs,
 		LastStartedAt: now(),
 	})

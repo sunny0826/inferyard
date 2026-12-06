@@ -197,22 +197,14 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 	}
 	switch event.EventName {
 	case remote.EventServiceUpdated:
-		service, err := decodeRemoteService(event.Payload)
-		if err != nil {
-			return
+		if service, err := decodeRemoteService(event.Payload); err == nil {
+			m.publishServiceUpdate(event.NodeID, service, "", "")
 		}
-		runtime.mu.Lock()
-		upsertRemoteService(runtime, service)
-		runtime.mu.Unlock()
-		m.service.Bus.Publish("node.service.updated", map[string]any{"node_id": event.NodeID, "service": service})
 	case remote.EventServiceExited:
 		if record, err := decodeRemoteRecord(event.Payload, []string{"notice", "exit", "service"}); err == nil {
 			if crashed, hasCrashed := record["crashed"].(bool); (hasCrashed && !crashed) || record["status"] == "stopped" || record["state"] == "stopped" {
 				if service, svcErr := decodeRemoteService(event.Payload); svcErr == nil {
-					runtime.mu.Lock()
-					upsertRemoteService(runtime, service)
-					runtime.mu.Unlock()
-					m.service.Bus.Publish("node.service.updated", map[string]any{"node_id": event.NodeID, "service": service})
+					m.publishServiceUpdate(event.NodeID, service, "", "")
 				}
 				return
 			}
@@ -269,6 +261,38 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 	}
 }
 
+func (m *NodeManager) publishServiceUpdate(nodeID string, service EngineState, clearExitModel, clearExitEngine string) {
+	if runtime := m.runtime(nodeID); runtime != nil {
+		runtime.mu.Lock()
+		upsertRemoteService(runtime, service)
+		if clearExitModel != "" || clearExitEngine != "" {
+			kept := runtime.ExitNotices[:0]
+			for _, n := range runtime.ExitNotices {
+				if n.ServiceID == service.ServiceID || (n.Model == clearExitModel && n.Engine == clearExitEngine) {
+					continue
+				}
+				kept = append(kept, n)
+			}
+			runtime.ExitNotices = kept
+		}
+		runtime.mu.Unlock()
+	}
+	m.service.Bus.Publish("node.service.updated", map[string]any{"node_id": nodeID, "service": service})
+}
+
+func (m *NodeManager) publishJobUpdates(nodeID string, jobs ...RemoteNodeJob) {
+	if runtime := m.runtime(nodeID); runtime != nil {
+		runtime.mu.Lock()
+		for _, job := range jobs {
+			upsertRemoteJob(runtime, job)
+		}
+		runtime.mu.Unlock()
+	}
+	for _, job := range jobs {
+		m.service.Bus.Publish("node.job.updated", map[string]any{"node_id": nodeID, "job": job.Task})
+	}
+}
+
 func upsertRemoteService(runtime *RemoteNodeRuntime, service EngineState) {
 	for i := range runtime.Services {
 		if runtime.Services[i].ServiceID == service.ServiceID {
@@ -290,7 +314,7 @@ func upsertRemoteJob(runtime *RemoteNodeRuntime, job RemoteNodeJob) (prevState s
 		if runtime.Jobs[i].Task.TaskId == job.Task.TaskId {
 			prevState = runtime.Jobs[i].Task.State
 			if job.Progress != nil {
-				runtime.Jobs[i].Progress = cloneRunProgress(job.Progress)
+				runtime.Jobs[i].Progress = clone(job.Progress)
 			}
 			if len(job.Resources) > 0 {
 				runtime.Jobs[i].Resources = appendResources(nil, job.Resources)
@@ -332,7 +356,7 @@ func (m *NodeManager) updateRemoteJobProgress(runtime *RemoteNodeRuntime, event 
 	for i := range runtime.Jobs {
 		if runtime.Jobs[i].Task.TaskId == jobID {
 			if payload.Progress != nil {
-				runtime.Jobs[i].Progress = cloneRunProgress(payload.Progress)
+				runtime.Jobs[i].Progress = clone(payload.Progress)
 				normalizeRemoteLiveJobState(&runtime.Jobs[i])
 			}
 			if len(payload.Resources) > 0 {

@@ -57,20 +57,10 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 			s.standalone.drawerOpen = false
 			return
 		}
-		t := tokens(c)
 		s.verifyTaskEngines()
 		engineOptions := s.standaloneEngineOptions(model)
-		if len(engineOptions) > 0 {
-			validSelected := false
-			for _, opt := range engineOptions {
-				if opt.Value == s.standalone.engineName {
-					validSelected = true
-					break
-				}
-			}
-			if !validSelected {
-				s.standalone.engineName = s.defaultStandaloneEngine(model, engineOptions)
-			}
+		if len(engineOptions) > 0 && !hasSelectOption(engineOptions, s.standalone.engineName) {
+			s.standalone.engineName = s.defaultStandaloneEngine(model, engineOptions)
 		}
 		ctxVal, ctxErr := s.resolvedStandaloneContext(model)
 		budgetCtx := ctxVal
@@ -83,54 +73,40 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 			memErr = s.standaloneMemoryShortfall(model)
 		}
 
-		ui.Scroll(c.Key("standalone-drawer-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-				keyValueRowWithIcon(c, tr(c, "common.model"), modelLabel(model), false, func() {
-					renderBrandModelIcon(c, modelLabel(model)+" "+s.modelIconHint(model.Name), 15)
-				})
-				ui.Column(c.Key("standalone-drawer-engine-slot")).FillWidth().MinHeight(62).
-					Transition(sizeHeightTransition(c)).Children(func() {
-					if len(engineOptions) == 0 {
-						if s.checks.Checking > 0 {
-							ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
-						} else if !s.engineVerifyPending {
-							noticeBanner(c, noticeBannerOptions{
-								Kind:    stateWarning,
-								Size:    bannerCompact,
-								Message: tr(c, "models.serve.drawer.no_engine"),
-							})
-						}
-					} else {
-						s.engineSelectField(c, "standalone-drawer-engine-select", tr(c, "common.engine"), "", &s.standalone.engineName, engineOptions)
-					}
-				})
-
-				ctxOptions := standaloneContextOptions(model)
-				ctxHint := ""
-				if model.ContextLength != nil && *model.ContextLength > 0 {
-					ctxHint = trf(c, "models.serve.drawer.context_limit", "limit", strconv.FormatInt(*model.ContextLength, 10))
-				}
-				selectFieldStableHint(c, tr(c, "common.context_length"), ctxHint, &s.standalone.contextPreset, ctxOptions)
-				collapseReveal(c, "standalone-drawer-custom-ctx", s.standalone.contextPreset == standaloneCustomContext, 0, func() {
-					field(c, tr(c, "models.serve.drawer.context_custom_label"), &s.standalone.customContext)
-				})
-
-				collapseReveal(c, "standalone-drawer-ctx-err", ctxErr != "", 0, func() {
-					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: ctxErr})
-				})
-				collapseReveal(c, "standalone-drawer-mem-budget", budget.Known, 0, func() {
-					s.serviceMemoryBudgetBar(c, budget)
-				})
-				collapseReveal(c, "standalone-drawer-mem-err", !budget.Known && memErr != "", 0, func() {
-					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: memErr})
-				})
-			})
-		})
-
 		memEnough := !budget.Known || budget.Enough
 		canStart := len(engineOptions) > 0 && s.standalone.engineName != "" && ctxErr == "" && memEnough && memErr == "" && !s.busy && !s.standalone.isPreparing(model.Name)
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Shrink(0).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		drawerScrollScaffold(c, "standalone-drawer-scroll", func() {
+			keyValueRowWithIcon(c, tr(c, "common.model"), modelLabel(model), false, func() {
+				renderBrandModelIcon(c, modelLabel(model)+" "+s.modelIconHint(model.Name), 15)
+			})
+			ui.Column(c.Key("standalone-drawer-engine-slot")).FillWidth().MinHeight(62).
+				Transition(sizeHeightTransition(c)).Children(func() {
+				if len(engineOptions) == 0 {
+					if s.checks.Checking > 0 {
+						ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
+					} else if !s.engineVerifyPending {
+						compactNotice(c, stateWarning, tr(c, "models.serve.drawer.no_engine"))
+					}
+				} else {
+					s.engineSelectField(c, "standalone-drawer-engine-select", tr(c, "common.engine"), "", &s.standalone.engineName, engineOptions)
+				}
+			})
+
+			ctxOptions := standaloneContextOptions(model)
+			ctxHint := ""
+			if model.ContextLength != nil && *model.ContextLength > 0 {
+				ctxHint = trf(c, "models.serve.drawer.context_limit", "limit", strconv.FormatInt(*model.ContextLength, 10))
+			}
+			selectFieldStableHint(c, tr(c, "common.context_length"), ctxHint, &s.standalone.contextPreset, ctxOptions)
+			collapseReveal(c, "standalone-drawer-custom-ctx", s.standalone.contextPreset == standaloneCustomContext, 0, func() {
+				field(c, tr(c, "models.serve.drawer.context_custom_label"), &s.standalone.customContext)
+			})
+			compactNoticeReveal(c, "standalone-drawer-ctx-err", ctxErr != "", 0, stateWarning, ctxErr)
+			collapseReveal(c, "standalone-drawer-mem-budget", budget.Known, 0, func() {
+				s.serviceMemoryBudgetBar(c, budget)
+			})
+			compactNoticeReveal(c, "standalone-drawer-mem-err", !budget.Known && memErr != "", 0, stateWarning, memErr)
+		}, func() {
 			button(c, tr(c, "common.cancel")).OnClick(func() {
 				s.standalone.drawerOpen = false
 			})
@@ -144,70 +120,39 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 func (s *viewState) standaloneDialogs(c *ui.Context) {
 	c.Key("standalone-switch-dialog")
 	switchTitle := tr(c, "models.serve.switch.title")
-	switchRes := studioAlertDialog(c, &s.standalone.switchConfirm, components.AlertDialogOptions{
-		DialogOptions: components.DialogOptions{Label: switchTitle},
-		Title:         switchTitle,
-		Message:       trf(c, "models.serve.switch.message", "model", s.standalone.switchModel),
-		ConfirmLabel:  tr(c, "models.serve.action.switch_confirm"),
-		CancelLabel:   tr(c, "common.cancel"),
-	})
-	switch switchRes {
-	case components.DialogConfirmed:
-		targetName := s.standalone.switchModel
-		prefill := s.standalone.switchPrefill
-		action := s.standalone.switchAction
-		s.standalone.switchConfirm = false
-		s.standalone.switchModel = ""
-		s.standalone.switchPrefill = false
-		s.standalone.switchAction = nil
-		if action != nil {
-			s.stopActiveServiceThen(action)
-		} else {
-			s.stopActiveServiceThen(func() {
-				if target, ok := s.findModelAsset(targetName); ok {
-					s.openStandaloneDrawer(target, prefill)
+	switchRes := confirmAlertDialog(c, &s.standalone.switchConfirm, switchTitle, switchTitle, trf(c, "models.serve.switch.message", "model", s.standalone.switchModel), tr(c, "models.serve.action.switch_confirm"), "", false)
+	if switchRes == components.DialogConfirmed || switchRes == components.DialogCancelled {
+		targetName, prefill, action := s.standalone.switchModel, s.standalone.switchPrefill, s.standalone.switchAction
+		s.standalone.switchConfirm, s.standalone.switchModel, s.standalone.switchPrefill, s.standalone.switchAction = false, "", false, nil
+		if switchRes == components.DialogConfirmed {
+			if action == nil {
+				action = func() {
+					if target, ok := s.findModelAsset(targetName); ok {
+						s.openStandaloneDrawer(target, prefill)
+					}
 				}
-			})
+			}
+			s.stopActiveServiceThen(action)
 		}
-	case components.DialogCancelled:
-		s.standalone.switchConfirm = false
-		s.standalone.switchModel = ""
-		s.standalone.switchPrefill = false
-		s.standalone.switchAction = nil
 	}
 
 	c.Key("standalone-benchmark-handoff-dialog")
 	activeCount := len(s.activeStandaloneServices())
-	titleKey, msgKey, confirmKey := standaloneHandoffCopyKeys(activeCount)
-	handoffTitle := tr(c, titleKey)
+	titleKey, msgKey, confirmKey := "models.serve.handoff.title", "models.serve.handoff.message", "models.serve.handoff.confirm"
 	handoffMsg := tr(c, msgKey)
 	if activeCount > 1 {
+		titleKey, msgKey, confirmKey = "models.serve.handoff.multi_title", "models.serve.handoff.multi_message", "models.serve.handoff.multi_confirm"
 		handoffMsg = trf(c, msgKey, "count", strconv.Itoa(activeCount))
 	}
-	handoffRes := studioAlertDialog(c, &s.standalone.benchmarkConfirm, components.AlertDialogOptions{
-		DialogOptions: components.DialogOptions{Label: handoffTitle},
-		Title:         handoffTitle,
-		Message:       handoffMsg,
-		ConfirmLabel:  tr(c, confirmKey),
-		CancelLabel:   tr(c, "common.cancel"),
-	})
-	switch handoffRes {
-	case components.DialogConfirmed:
+	handoffTitle := tr(c, titleKey)
+	handoffRes := confirmAlertDialog(c, &s.standalone.benchmarkConfirm, handoffTitle, handoffTitle, handoffMsg, tr(c, confirmKey), "", false)
+	if handoffRes == components.DialogConfirmed || handoffRes == components.DialogCancelled {
 		next := s.standalone.benchmarkAction
-		s.standalone.benchmarkConfirm = false
-		s.standalone.benchmarkAction = nil
-		s.stopActiveServiceThen(next)
-	case components.DialogCancelled:
-		s.standalone.benchmarkConfirm = false
-		s.standalone.benchmarkAction = nil
+		s.standalone.benchmarkConfirm, s.standalone.benchmarkAction = false, nil
+		if handoffRes == components.DialogConfirmed {
+			s.stopActiveServiceThen(next)
+		}
 	}
-}
-
-func standaloneHandoffCopyKeys(activeCount int) (titleKey, msgKey, confirmKey string) {
-	if activeCount > 1 {
-		return "models.serve.handoff.multi_title", "models.serve.handoff.multi_message", "models.serve.handoff.multi_confirm"
-	}
-	return "models.serve.handoff.title", "models.serve.handoff.message", "models.serve.handoff.confirm"
 }
 
 func (s *viewState) renderModelStandaloneBadge(c *ui.Context, m core.ModelAsset) {
@@ -276,13 +221,7 @@ func (s *viewState) prepareModelStandaloneSubrow(m core.ModelAsset) modelStandal
 		}
 		sub.apiErr = apiErr
 		if apiErr != nil {
-			headline, extraLines := resolveErrorBannerCopy(apiErr)
-			parts := make([]string, 0, 1+len(extraLines))
-			if headline != "" {
-				parts = append(parts, headline)
-			}
-			parts = append(parts, extraLines...)
-			sub.errSummary = strings.Join(parts, " · ")
+			sub.errSummary = apiErrorSummary(apiErr)
 		}
 	}
 	return sub

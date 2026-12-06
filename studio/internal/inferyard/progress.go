@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"slices"
-	"unicode/utf8"
 )
 
 type WorkspaceProgress struct {
@@ -41,34 +39,6 @@ type BundleProgress struct {
 	NextCommand   *string         `json:"next_command"`
 	BlockedReason *string         `json:"blocked_reason"`
 }
-
-func ResolveLocalizedText(raw json.RawMessage, lang string) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return ""
-	}
-	var plain string
-	if err := json.Unmarshal(trimmed, &plain); err == nil {
-		return plain
-	}
-	var localized map[string]string
-	if err := json.Unmarshal(trimmed, &localized); err != nil || len(localized) == 0 {
-		return ""
-	}
-	if v := localized[lang]; v != "" {
-		return v
-	}
-	if v := localized["en"]; v != "" {
-		return v
-	}
-	for _, v := range localized {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 type ProgressReport struct {
 	Status string   `json:"status"`
 	Path   *string  `json:"path"`
@@ -79,27 +49,41 @@ type ProgressVersionError struct {
 	Version int
 }
 
-func (e ProgressVersionError) Error() string {
-	return "unsupported progress version"
+func (e ProgressVersionError) Error() string { return "unsupported progress version" }
+
+func ResolveLocalizedText(raw json.RawMessage, lang string) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || isJSONNull(trimmed) {
+		return ""
+	}
+	var plain string
+	if json.Unmarshal(trimmed, &plain) == nil {
+		return plain
+	}
+	var localized map[string]string
+	if json.Unmarshal(trimmed, &localized) != nil || len(localized) == 0 {
+		return ""
+	}
+	for _, key := range []string{lang, "en"} {
+		if v := localized[key]; v != "" {
+			return v
+		}
+	}
+	for _, v := range localized {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func ParseProgress(raw []byte) (WorkspaceProgress, error) {
 	var result WorkspaceProgress
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '{' {
-		return result, errors.New("stdout must be one JSON object")
-	}
-	if !utf8.Valid(raw) {
-		return result, errors.New("invalid UTF-8")
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if err := uniqueJSON(d); err != nil {
+	data, err := validateUniqueJSONObject(raw)
+	if err != nil {
 		return result, err
 	}
-	if _, err := d.Token(); err != io.EOF {
-		return result, errors.New("trailing JSON")
-	}
-	if err := json.Unmarshal(raw, &result); err != nil {
+	if err := json.Unmarshal(data, &result); err != nil {
 		return result, err
 	}
 	if result.Kind != "progress" {
@@ -114,22 +98,19 @@ func ParseProgress(raw []byte) (WorkspaceProgress, error) {
 	if result.Bundles == nil {
 		return result, errors.New("bundles must be an array")
 	}
-	for _, b := range result.Bundles {
-		if b.Bundle == "" || b.Phase == "" || b.NextAction == "" {
-			return result, errors.New("missing required fields")
-		}
-	}
 	var obj map[string]json.RawMessage
-	if json.Unmarshal(raw, &obj) != nil || require(obj, "kind", "progress_version", "workspace", "device_preflight", "bundles", "report", "next_action", "next_command", "default_scope_complete") != nil {
+	if json.Unmarshal(data, &obj) != nil || requireProgressFields(obj, "kind", "progress_version", "workspace", "device_preflight", "bundles", "report", "next_action", "next_command", "default_scope_complete") != nil {
 		return result, errors.New("missing progress fields")
 	}
 	if !slices.Contains([]string{"device_check", "prepare_candidate", "bind", "run", "report", "done"}, result.NextAction) {
 		return result, errors.New("invalid progress action")
 	}
 	var pre, report map[string]json.RawMessage
-	json.Unmarshal(obj["device_preflight"], &pre)
-	json.Unmarshal(obj["report"], &report)
-	if require(pre, "status", "path") != nil || require(report, "status", "path", "runs") != nil || result.Report.Runs == nil || !slices.Contains([]string{"ok", "missing"}, result.DevicePreflight.Status) || !slices.Contains([]string{"missing", "present"}, result.Report.Status) {
+	_ = json.Unmarshal(obj["device_preflight"], &pre)
+	_ = json.Unmarshal(obj["report"], &report)
+	if requireProgressFields(pre, "status", "path") != nil || requireProgressFields(report, "status", "path", "runs") != nil ||
+		result.Report.Runs == nil || !slices.Contains([]string{"ok", "missing"}, result.DevicePreflight.Status) ||
+		!slices.Contains([]string{"missing", "present"}, result.Report.Status) {
 		return result, errors.New("invalid progress state")
 	}
 	switch result.NextAction {
@@ -147,66 +128,32 @@ func ParseProgress(raw []byte) (WorkspaceProgress, error) {
 		}
 	}
 	var bundles []map[string]json.RawMessage
-	json.Unmarshal(obj["bundles"], &bundles)
+	_ = json.Unmarshal(obj["bundles"], &bundles)
 	for i, b := range result.Bundles {
-		if require(bundles[i], "bundle", "phase", "candidate_path", "bound_path", "runs", "next_action", "next_command", "blocked_reason") != nil || b.Bundle == "" || b.Runs == nil || !slices.Contains([]string{"preflight_missing", "candidate_missing", "bound_missing", "run_missing", "run_incomplete", "run_complete"}, b.Phase) || !slices.Contains([]string{"device_check", "prepare_candidate", "bind", "run", "resume", "none"}, b.NextAction) {
+		if requireProgressFields(bundles[i], "bundle", "phase", "candidate_path", "bound_path", "runs", "next_action", "next_command", "blocked_reason") != nil ||
+			b.Bundle == "" || b.Runs == nil ||
+			!slices.Contains([]string{"preflight_missing", "candidate_missing", "bound_missing", "run_missing", "run_incomplete", "run_complete"}, b.Phase) ||
+			!slices.Contains([]string{"device_check", "prepare_candidate", "bind", "run", "resume", "none"}, b.NextAction) {
 			return result, errors.New("invalid bundle progress")
 		}
 		var runs []map[string]json.RawMessage
-		json.Unmarshal(bundles[i]["runs"], &runs)
+		_ = json.Unmarshal(bundles[i]["runs"], &runs)
 		for j, r := range b.Runs {
-			if require(runs[j], "path", "complete", "sealed") != nil || r.Path == "" {
+			if requireProgressFields(runs[j], "path", "complete", "sealed") != nil || r.Path == "" {
 				return result, errors.New("invalid run progress")
 			}
 		}
 	}
 	return result, nil
 }
-func require(obj map[string]json.RawMessage, names ...string) error {
+
+func requireProgressFields(obj map[string]json.RawMessage, names ...string) error {
 	for _, name := range names {
 		value, ok := obj[name]
 		nullable := slices.Contains([]string{"path", "candidate_path", "bound_path", "next_command", "blocked_reason"}, name)
-		if !ok || (!nullable && bytes.Equal(bytes.TrimSpace(value), []byte("null"))) {
+		if !ok || (!nullable && isJSONNull(value)) {
 			return errors.New("missing field")
 		}
 	}
 	return nil
-}
-func uniqueJSON(d *json.Decoder) error {
-	t, err := d.Token()
-	if err != nil {
-		return err
-	}
-	delim, ok := t.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		seen := map[string]bool{}
-		for d.More() {
-			k, e := d.Token()
-			if e != nil {
-				return e
-			}
-			name, ok := k.(string)
-			if !ok || seen[name] {
-				return errors.New("duplicate JSON key")
-			}
-			seen[name] = true
-			if e = uniqueJSON(d); e != nil {
-				return e
-			}
-		}
-	case '[':
-		for d.More() {
-			if e := uniqueJSON(d); e != nil {
-				return e
-			}
-		}
-	default:
-		return errors.New("invalid JSON")
-	}
-	_, err = d.Token()
-	return err
 }

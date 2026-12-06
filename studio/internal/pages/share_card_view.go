@@ -87,20 +87,7 @@ func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSp
 	titleBlock := func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(14).MinWidth(0).Children(func() {
 			if showBrand {
-				entry := spec.Entries[0]
-				ui.Box(c).Size(44, 44).Radius(11).Background(pal.soft).Shrink(0).
-					AlignItems(ui.Center).Justify(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {
-					svg, mono := resolveBrandModelIcon(entry.BrandHint)
-					if svg == nil {
-						return
-					}
-					ir := ui.Rect{X: r.X + 9, Y: r.Y + 9, W: r.W - 18, H: r.H - 18}
-					if mono {
-						p.Icon(svg, ir, pal.ink)
-					} else {
-						p.Image(svg, ir, ui.Contain)
-					}
-				})
+				shareCardBrandBox(c, 44, 11, 9, spec.Entries[0].BrandHint, pal)
 			}
 			ui.Column(c).MinWidth(0).Gap(4).Children(func() {
 				if spec.Kicker != "" {

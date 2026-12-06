@@ -2,14 +2,16 @@ package pages
 
 import (
 	"fmt"
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 func stateBanner(c *ui.Context, kind stateKind, icon func() *ui.SVG, fn func(foreground ui.Color)) {
@@ -30,33 +32,13 @@ func errorView(c *ui.Context, e *core.ApiError) {
 	errorRecoveryBanner(c, e, nil)
 }
 
-var conflictReasonKeys = map[string]string{
-	"not_resumable":               "common.conflict.not_resumable",
-	"run_active":                  "common.conflict.run_or_engine_active",
-	"engine_active":               "common.conflict.run_or_engine_active",
-	"engine_stopping":             "common.conflict.engine_stopping",
-	"engine_orphaned":             "common.conflict.engine_orphaned",
-	"settings_incomplete":         "common.conflict.settings_incomplete",
-	"output_exists":               "common.conflict.output_exists",
-	"invalid_state":               "common.conflict.invalid_state",
-	"polystrata_setup_active":     "common.conflict.polystrata_setup_active",
-	"update_applying":             "common.conflict.update_applying",
-	"refresh_in_progress":         "common.conflict.refresh_in_progress",
-	"queue_duplicate":             "common.conflict.queue_duplicate",
-	"output_root_outside_results": "common.conflict.output_root_outside_results",
-	"cli_binding_failed":          "common.conflict.cli_binding_failed",
-	"request_rejected":            "common.conflict.request_rejected",
-	"node_upgrade_not_needed":     "common.conflict.node_upgrade_not_needed",
-	"context_speed_preparing":     "common.conflict.context_speed_preparing",
-	"delete_target_changed":       "common.conflict.delete_target_changed",
-	"engine_update_not_available": "common.conflict.engine_update_not_available",
-	"no_orphan_record":            "common.conflict.no_orphan_record",
-	"paths_bound":                 "common.conflict.paths_bound",
-	"preset_exists":               "common.conflict.preset_exists",
-	"workspace_busy":              "err.workspace_busy",
-	"sweep_active":                "sweep.conflict.active",
-	"sweep_services_running":      "sweep.conflict.services_running",
-	"sweep_not_interrupted":       "sweep.conflict.not_interrupted",
+var conflictReasonAliases = map[string]string{
+	"run_active":             "common.conflict.run_or_engine_active",
+	"engine_active":          "common.conflict.run_or_engine_active",
+	"workspace_busy":         "err.workspace_busy",
+	"sweep_active":           "sweep.conflict.active",
+	"sweep_services_running": "sweep.conflict.services_running",
+	"sweep_not_interrupted":  "sweep.conflict.not_interrupted",
 }
 
 func conflictReasonLabel(reason string) string {
@@ -64,8 +46,11 @@ func conflictReasonLabel(reason string) string {
 }
 
 func conflictReasonLabelFor(locale, reason string) string {
-	if key, ok := conflictReasonKeys[reason]; ok {
+	if key, ok := conflictReasonAliases[reason]; ok {
 		return l10n.T(locale, key)
+	}
+	if msg, ok := l10nLookupPrefix(locale, "common.conflict.", reason); ok {
+		return msg
 	}
 	return ""
 }
@@ -79,21 +64,14 @@ func warningBanner(c *ui.Context, message string) {
 	})
 }
 
-var taskPrepStageKeys = map[string]string{
-	"awaiting_service":  "common.task.prep.awaiting_service",
-	"switching_service": "common.task.prep.switching_service",
-	"starting_engine":   "common.task.prep.starting_engine",
-	"binding":           "common.task.prep.binding",
-}
-
 func taskLabel(t core.RunTask) string {
 	return taskLabelFor("", t)
 }
 
 func taskLabelFor(locale string, t core.RunTask) string {
 	if !terminal(t.State) && t.PreparationStage != "" {
-		if key, ok := taskPrepStageKeys[t.PreparationStage]; ok {
-			return l10n.T(locale, key)
+		if msg, ok := l10nLookupPrefix(locale, "common.task.prep.", t.PreparationStage); ok {
+			return msg
 		}
 	}
 	if t.Exit != nil {
@@ -116,46 +94,16 @@ func taskLabelFor(locale string, t core.RunTask) string {
 	return stateLabelFor(locale, t.State)
 }
 
-var stateLabelKeys = map[string]string{
-	"orphaned":          "common.state.orphaned",
-	"":                  "common.missing",
-	"stopped":           "common.state.stopped",
-	"stopping":          "common.state.stopping",
-	"starting":          "common.state.starting",
-	"running":           "common.state.running",
-	"cancelling":        "common.state.cancelling",
-	"done":              "common.state.done",
-	"failed":            "common.state.failed",
-	"cancelled":         "common.state.cancelled",
-	"downloading":       "common.state.downloading",
-	"complete":          "common.state.complete",
-	"partial":           "common.state.partial",
-	"dirty":             "common.state.dirty",
-	"pending":           "common.state.pending",
-	"completed":         "common.state.completed",
-	"invalid":           "common.state.invalid",
-	"probe":             "common.state.probe",
-	"warmup":            "common.state.warmup",
-	"baseline":          "common.state.baseline",
-	"formal":            "common.state.formal",
-	"scoring":           "common.state.scoring",
-	"residual":          "common.state.residual",
-	"finalizing":        "common.state.finalizing",
-	"candidate_missing": "common.state.candidate_missing",
-	"bound_missing":     "common.state.bound_missing",
-	"run_missing":       "common.state.run_missing",
-	"run_incomplete":    "common.state.run_incomplete",
-	"run_complete":      "common.state.run_complete",
-	"preflight_missing": "common.state.preflight_missing",
-}
-
 func stateLabel(v string) string {
 	return stateLabelFor("", v)
 }
 
 func stateLabelFor(locale, v string) string {
-	if key, ok := stateLabelKeys[v]; ok {
-		return l10n.T(locale, key)
+	if v == "" {
+		return l10n.T(locale, "common.missing")
+	}
+	if msg, ok := l10nLookupPrefix(locale, "common.state.", v); ok {
+		return msg
 	}
 	return v
 }
@@ -203,4 +151,178 @@ func groupedInt(v int64) string {
 		b.WriteByte(s[i])
 	}
 	return b.String()
+}
+
+func displayName(value string) string {
+	if value == "" {
+		return ""
+	}
+	return path.Base(strings.ReplaceAll(value, "\\", "/"))
+}
+
+func displayValue(value string) string {
+	if filepath.IsAbs(value) || strings.HasPrefix(value, "\\\\") ||
+		len(value) > 2 && value[1] == ':' && (value[2] == '\\' || value[2] == '/') {
+		return displayName(value)
+	}
+	return value
+}
+
+func formatBytes(value *int64) string {
+	if value == nil {
+		return l10n.TR("common.missing")
+	}
+	v := *value
+	switch {
+	case v >= 1073741824 || v <= -1073741824:
+		return fmt.Sprintf("%.2f GiB", float64(v)/1073741824)
+	case v >= 1048576 || v <= -1048576:
+		return fmt.Sprintf("%.2f MiB", float64(v)/1048576)
+	default:
+		return fmt.Sprintf("%d B", v)
+	}
+}
+
+func formatDurationMs(value *float64) string {
+	if value == nil {
+		return "—"
+	}
+	if *value < 1000 {
+		return fmt.Sprintf("%.0f ms", *value)
+	}
+	return fmt.Sprintf("%.2f s", *value/1000)
+}
+
+func formatTimestamp(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return parsed.Local().Format("2006-01-02 15:04:05")
+	}
+	return raw
+}
+
+func computeBackendStateKind(backend string) stateKind {
+	switch core.ComputeBackendClass(backend) {
+	case "gpu":
+		return stateInfo
+	case "cpu":
+		return stateWarning
+	default:
+		return stateNeutral
+	}
+}
+
+func computeBackendBadge(c *ui.Context, backend string) bool {
+	label := core.ComputeBackendLabel(backend)
+	if label == "" {
+		return false
+	}
+	kind := computeBackendStateKind(backend)
+	if svg, _ := resolveBrandBackendIcon(backend); svg == nil {
+		inlineBadge(c, label, kind, badgeOptions{Style: badgeSoft, Size: sizeSM})
+		return true
+	}
+	t := tokens(c)
+	scale := stateScale(c, kind)
+	pill := ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Density.Tight).
+		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Label(label)
+	if c.Preferences().HighContrast {
+		pill.Background(t.Color.Surface).Border(1, scale.Border)
+	} else {
+		pill.Background(scale.SubtleBg).Border(1, ui.Color{})
+	}
+	pill.Children(func() {
+		renderBrandBackendIcon(c, backend, 12, scale.Fg)
+		ui.Text(c, label).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
+	})
+	return true
+}
+
+func computeBackendBadges(c *ui.Context, raw string) {
+	for _, b := range core.ComputeBackendList(raw) {
+		computeBackendBadge(c, b)
+	}
+}
+
+func computeBackendChoiceLabel(name, backend string) string {
+	label := core.ComputeBackendLabel(backend)
+	if label == "" || strings.HasPrefix(name, "["+label+"]") {
+		return name
+	}
+	return "[" + label + "] " + name
+}
+
+func (s *viewState) engineComputeBackend(eng core.EngineAsset) string {
+	if !s.remoteView() {
+		if b := core.BackendFromEligibility(s.eligibility(eng.Name)); b != "" {
+			return b
+		}
+	}
+	if b := core.NormalizeComputeBackend(eng.Backend); b != "" {
+		return b
+	}
+	return core.DetectEngineBackend(eng.Family, eng.Path, eng.Name, eng.Distribution, "", "", false)
+}
+
+func (s *viewState) engineComputeBackendByName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	for _, eng := range s.activeRegistry().Engines {
+		if eng.Name == trimmed {
+			return s.engineComputeBackend(eng)
+		}
+	}
+	return core.NormalizeComputeBackend(trimmed)
+}
+
+func (s *viewState) serviceComputeBackend(state core.EngineState) string {
+	var asset *core.EngineAsset
+	for i := range s.activeRegistry().Engines {
+		eng := &s.activeRegistry().Engines[i]
+		if (state.EngineName != "" && eng.Name == state.EngineName) ||
+			(state.Executable != "" && cleanMatchPath(eng.Path) == cleanMatchPath(state.Executable)) {
+			asset = eng
+			break
+		}
+	}
+	var el *core.EngineEligibility
+	if !s.remoteView() && asset != nil {
+		v := s.eligibility(asset.Name)
+		el = &v
+	}
+	return core.DetectServiceBackend(state, asset, el)
+}
+
+func reportSummaryBackends(report core.ReportSummary) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, run := range report.RunSummaries {
+		if b := core.NormalizeComputeBackend(run.Backend); b != "" && !seen[b] {
+			seen[b] = true
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func (s *viewState) speedTaskBackend(r *speedTask) string {
+	if r == nil {
+		return ""
+	}
+	if r.backend != "" {
+		return r.backend
+	}
+	if r.selectionEngine != "" {
+		if b := s.engineComputeBackendByName(r.selectionEngine); b != "" {
+			return b
+		}
+	}
+	if r.engine != "" {
+		return s.engineComputeBackendByName(r.engine)
+	}
+	return ""
 }

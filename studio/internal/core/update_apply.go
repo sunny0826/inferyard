@@ -24,13 +24,7 @@ type pendingApplyErrorRecord struct {
 }
 
 func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bool) (UpdateState, error) {
-	if ctx == nil {
-		if m.service != nil && m.service.ctx != nil {
-			ctx = m.service.ctx
-		} else {
-			ctx = context.Background()
-		}
-	}
+	ctx = m.defaultCtx(ctx)
 
 	m.mu.Lock()
 	if m.state.State == UpdateApplying || m.applyInFlight {
@@ -66,26 +60,18 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 	if st, err := os.Stat(artifact); err != nil || !st.Mode().IsRegular() {
 		m.mu.Lock()
 		m.removeStagedLocked()
-		m.state.State = UpdateError
-		m.state.ErrorCode = "update_artifact_missing"
-		m.state.ErrorMessage = l10n.TR("core.update.err.artifact_missing")
-		m.publishLocked()
-		snap := m.cloneStateLocked()
+		snap, apiErr := m.setErrorLocked("update_artifact_missing", l10n.TR("core.update.err.artifact_missing"))
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
+		return snap, apiErr
 	}
 
 	actualSHA, hashErr := sha256File(artifact)
 	if expectedSHA == "" || hashErr != nil || subtle.ConstantTimeCompare([]byte(actualSHA), []byte(expectedSHA)) != 1 {
 		m.mu.Lock()
 		m.removeStagedLocked()
-		m.state.State = UpdateError
-		m.state.ErrorCode = "update_checksum_mismatch"
-		m.state.ErrorMessage = l10n.TR("core.update.err.apply_checksum_mismatch")
-		m.publishLocked()
-		snap := m.cloneStateLocked()
+		snap, apiErr := m.setErrorLocked("update_checksum_mismatch", l10n.TR("core.update.err.apply_checksum_mismatch"))
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
+		return snap, apiErr
 	}
 
 	workloads, apiErr, admitted := m.service.beginUpdateApplyAdmission(confirmStopWorkloads)
@@ -124,17 +110,13 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 			code = "update_path_unwritable"
 		}
 		m.mu.Lock()
-		m.state.State = UpdateError
 		m.state.CanSelfUpdate = false
 		m.state.SelfUpdateBlock = msg
-		m.state.ErrorCode = code
-		m.state.ErrorMessage = msg
 		m.state.Workloads = workloads
 		m.state.FallbackPath = artifact
-		m.publishLocked()
-		snap := m.cloneStateLocked()
+		snap, apiErr := m.setErrorLocked(code, msg)
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: code, message: msg}
+		return snap, apiErr
 	}
 
 	m.mu.Lock()
@@ -227,14 +209,7 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 }
 
 func (m *updateManager) pendingErrorRecordPath() string {
-	if m.opts.StagingRoot != "" {
-		return filepath.Join(m.opts.StagingRoot, updateErrorRecordFile)
-	}
-	cacheDir, err := os.UserCacheDir()
-	if err != nil || strings.TrimSpace(cacheDir) == "" {
-		cacheDir = os.TempDir()
-	}
-	return filepath.Join(cacheDir, "InferYard Studio", "updates", updateErrorRecordFile)
+	return filepath.Join(m.stagingRootDir(), updateErrorRecordFile)
 }
 
 func (m *updateManager) consumePendingApplyError() bool {
@@ -305,6 +280,35 @@ func checkDirWritable(dir string) error {
 	_ = probe.Close()
 	_ = os.Remove(name)
 	return nil
+}
+
+func inspectWritableDirInstallTarget(exePath string) updateInstallTarget {
+	installDir := filepath.Dir(exePath)
+	if err := checkDirWritable(installDir); err != nil {
+		return updateInstallTarget{
+			ExePath:       exePath,
+			InstallDir:    installDir,
+			CanSelfUpdate: false,
+			BlockCode:     "update_path_unwritable",
+			BlockMessage:  l10n.TR("core.update.err.install_dir_unwritable"),
+		}
+	}
+	return updateInstallTarget{ExePath: exePath, InstallDir: installDir, CanSelfUpdate: true}
+}
+
+func requireWritableInstallDir(plan platformApplyPlan) (string, error) {
+	installDir := plan.InstallDir
+	if installDir == "" {
+		installDir = filepath.Dir(plan.ExePath)
+	}
+	if err := checkDirWritable(installDir); err != nil {
+		return "", &updateCheckError{
+			code:    "update_path_unwritable",
+			message: l10n.TR("core.update.err.install_dir_unwritable"),
+			cause:   err,
+		}
+	}
+	return installDir, nil
 }
 
 func resolveDarwinAppBundle(exePath string) (appBundlePath, blockCode, blockMsg string) {

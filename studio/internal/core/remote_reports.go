@@ -191,15 +191,23 @@ func validRemoteRunPaths(paths []string) bool {
 	return true
 }
 
-func (s *Service) ResumeRemoteReport(ctx context.Context, nodeID, remoteReportID string) ([]RunTask, *ApiError) {
+func (s *Service) remoteReportPeerMeta(nodeID, remoteReportID string) (RemoteReportImportMeta, *ApiError) {
 	meta, apiErr := s.RemoteReportMetadata(nodeID, remoteReportID)
 	if apiErr != nil {
-		return nil, apiErr
+		return RemoteReportImportMeta{}, apiErr
 	}
 	if s.nodes == nil {
-		return nil, Err("invalid_request")
+		return RemoteReportImportMeta{}, Err("invalid_request")
 	}
 	if _, apiErr := s.nodes.peer(nodeID); apiErr != nil {
+		return RemoteReportImportMeta{}, apiErr
+	}
+	return meta, nil
+}
+
+func (s *Service) ResumeRemoteReport(ctx context.Context, nodeID, remoteReportID string) ([]RunTask, *ApiError) {
+	meta, apiErr := s.remoteReportPeerMeta(nodeID, remoteReportID)
+	if apiErr != nil {
 		return nil, apiErr
 	}
 	if meta.ResumableRunPaths == nil || len(*meta.ResumableRunPaths) != 1 || !validRemoteRunPaths(*meta.ResumableRunPaths) {
@@ -213,14 +221,8 @@ func (s *Service) ResumeRemoteReport(ctx context.Context, nodeID, remoteReportID
 }
 
 func (s *Service) RerunRemoteReport(ctx context.Context, nodeID, remoteReportID string) ([]RunTask, *ApiError) {
-	meta, apiErr := s.RemoteReportMetadata(nodeID, remoteReportID)
+	meta, apiErr := s.remoteReportPeerMeta(nodeID, remoteReportID)
 	if apiErr != nil {
-		return nil, apiErr
-	}
-	if s.nodes == nil {
-		return nil, Err("invalid_request")
-	}
-	if _, apiErr := s.nodes.peer(nodeID); apiErr != nil {
 		return nil, apiErr
 	}
 	paths := meta.RemoteRunPaths

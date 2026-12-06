@@ -241,13 +241,7 @@ func (s *viewState) setupGuide(c *ui.Context) {
 	}
 	card(c, tr(c, "onboarding.setup.title"), func() {
 		ui.Text(c, tr(c, "onboarding.setup.steps_summary")).TextColor(c.Theme().TextMuted)
-		collapseReveal(c, "setup-cli-outdated", s.ready.CLI.Status == "outdated" && !s.cliAutoUpgradeActive() && !s.cliUpgradeErrorVisible(), t.Density.Tight, func() {
-			noticeBanner(c, noticeBannerOptions{
-				Kind:    stateWarning,
-				Size:    bannerCompact,
-				Message: cliOutdatedSummary(s.ready.CLI.Version),
-			})
-		})
+		compactNoticeReveal(c, "setup-cli-outdated", s.ready.CLI.Status == "outdated" && !s.cliAutoUpgradeActive() && !s.cliUpgradeErrorVisible(), t.Density.Tight, stateWarning, cliOutdatedSummary(s.ready.CLI.Version))
 		preparing := s.actionBusy("prepare-env")
 		row := ui.Row(c.Key("setup-actions")).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
 		showProgress, elapsed := delayedElapsed(c, row, "prepare-env", preparing)

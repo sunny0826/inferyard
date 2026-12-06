@@ -19,25 +19,16 @@ from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, EvidenceError, PreflightError
 from inferyard.platforms.linux_environment import environment_snapshot, memory_available
 from inferyard.platforms.platform_io import filesystem_path
-from inferyard.platforms.startup_arguments import model_argument
+from inferyard.platforms.startup_arguments import sanitized_arguments, verify_process_pipeline
 
 __all__ = [
-    "FileIdentity",
-    "cached_hash_file",
-    "check_resources",
-    "environment_snapshot",
-    "hash_file",
-    "memory_available",
-    "process_start_ticks",
-    "read_library_manifest",
-    "resolve_loopback_origin",
-    "sanitized_arguments",
-    "service_origin",
-    "stat_file",
-    "static_preflight",
-    "verify_listener",
+    "FileIdentity", "cached_hash_file", "check_resources", "environment_snapshot", "hash_file",
+    "memory_available", "process_start_ticks", "read_library_manifest", "resolve_loopback_origin",
+    "sanitized_arguments", "service_origin", "stat_file", "static_preflight", "verify_listener",
     "verify_process",
 ]
+
+_HASH_CACHE: dict[tuple[int, str, int, int, int, int, int], FileIdentity] = {}
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,15 +42,16 @@ class FileIdentity:
 
     def unchanged(self) -> bool:
         try:
-            current = Path(self.path).stat()
-            return (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) == (
-                self.device,
-                self.inode,
-                self.size,
-                self.mtime_ns,
+            cur = Path(self.path).stat()
+            return (cur.st_dev, cur.st_ino, cur.st_size, cur.st_mtime_ns) == (
+                self.device, self.inode, self.size, self.mtime_ns
             )
         except OSError:
             return False
+
+
+def _file_identity(path: Path, digest: str, st: os.stat_result) -> FileIdentity:
+    return FileIdentity(str(path.resolve()), digest, st.st_size, st.st_dev, st.st_ino, st.st_mtime_ns)
 
 
 def stat_file(path: Path) -> FileIdentity:
@@ -67,14 +59,7 @@ def stat_file(path: Path) -> FileIdentity:
         st = path.stat()
         if not stat.S_ISREG(st.st_mode):
             raise PreflightError("identity_not_regular_file")
-        return FileIdentity(
-            str(path.resolve()),
-            "",
-            st.st_size,
-            st.st_dev,
-            st.st_ino,
-            st.st_mtime_ns,
-        )
+        return _file_identity(path, "", st)
     except OSError as exc:
         raise PreflightError("identity_file_unreadable") from exc
 
@@ -87,18 +72,9 @@ def hash_file(path: Path, expected: str | None = None) -> FileIdentity:
                 raise PreflightError("identity_not_regular_file")
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
             after = os.fstat(stream.fileno())
-        result = FileIdentity(
-            str(path.resolve()),
-            digest,
-            after.st_size,
-            after.st_dev,
-            after.st_ino,
-            after.st_mtime_ns,
-        )
+        result = _file_identity(path, digest, after)
         if (before.st_size, before.st_mtime_ns, before.st_ino) != (
-            after.st_size,
-            after.st_mtime_ns,
-            after.st_ino,
+            after.st_size, after.st_mtime_ns, after.st_ino
         ) or not result.unchanged():
             raise PreflightError("identity_file_changed_during_hash")
         if expected is not None and digest != expected:
@@ -108,65 +84,49 @@ def hash_file(path: Path, expected: str | None = None) -> FileIdentity:
         raise PreflightError("identity_file_unreadable") from exc
 
 
-_HASH_CACHE: dict[tuple[int, str, int, int, int, int, int], FileIdentity] = {}
+def _cache_key(resolved: str, st: os.stat_result):
+    return (id(hash_file), resolved, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 def cached_hash_file(path: Path, expected: str | None = None) -> FileIdentity:
     """Reuse SHA-256 across checks within one process when file stat metadata is unchanged."""
     target = Path(path)
     try:
-        resolved = str(target.resolve())
-        st = target.stat()
+        resolved, st = str(target.resolve()), target.stat()
     except OSError as exc:
         raise PreflightError("identity_file_unreadable") from exc
     if not stat.S_ISREG(st.st_mode):
         raise PreflightError("identity_not_regular_file")
-    key = (
-        (id(hash_file), resolved, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-        if st.st_ino != 0
-        else None
-    )
-    cached = _HASH_CACHE.get(key) if key is not None else None
-    if cached is not None and cached.unchanged():
+    key = _cache_key(resolved, st) if st.st_ino != 0 else None
+    if key is not None and (cached := _HASH_CACHE.get(key)) is not None and cached.unchanged():
         if expected is not None and cached.sha256 != expected:
             raise PreflightError("identity_hash_mismatch")
         return cached
     computed = hash_file(target, expected)
-    if key is None:
-        return computed
-    try:
-        after = target.stat()
-    except OSError:
-        return computed
-    after_key = (
-        id(hash_file),
-        resolved,
-        after.st_dev,
-        after.st_ino,
-        after.st_size,
-        after.st_mtime_ns,
-        after.st_ctime_ns,
-    )
-    if after_key == key:
-        _HASH_CACHE.pop(key, None)
-        _HASH_CACHE[key] = computed
-        while len(_HASH_CACHE) > 64:
-            _HASH_CACHE.pop(next(iter(_HASH_CACHE)))
+    if key is not None:
+        try:
+            if _cache_key(resolved, target.stat()) == key:
+                _HASH_CACHE.pop(key, None)
+                _HASH_CACHE[key] = computed
+                while len(_HASH_CACHE) > 64:
+                    _HASH_CACHE.pop(next(iter(_HASH_CACHE)))
+        except OSError:
+            pass
     return computed
 
 
 def process_start_ticks(pid: int, proc_root: Path = Path("/proc")) -> int:
-    if platform.system() == "Darwin" and proc_root == Path("/proc"):
-        from inferyard.platforms.macos_identity import process_start_ticks as macos_start
+    if proc_root == Path("/proc"):
+        if platform.system() == "Darwin":
+            from inferyard.platforms.macos_identity import process_start_ticks as delegate
 
-        return macos_start(pid)
-    if os.name == "nt" and proc_root == Path("/proc"):
-        from inferyard.platforms.windows_identity import process_start_ticks as windows_start
+            return delegate(pid)
+        if os.name == "nt":
+            from inferyard.platforms.windows_identity import process_start_ticks as delegate
 
-        return windows_start(pid)
+            return delegate(pid)
     try:
-        fields = (proc_root / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
-        return int(fields[19])
+        return int((proc_root / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19])
     except (OSError, ValueError, IndexError) as exc:
         raise PreflightError("service_process_unavailable") from exc
 
@@ -187,12 +147,8 @@ def _resolve_origin(url, *, check):
     parsed = urlsplit(url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     if parsed.hostname == "localhost":
-        addresses = {
-            item[4][0] for item in socket.getaddrinfo("localhost", port, type=socket.SOCK_STREAM)
-        }
-        if not addresses or (
-            check and any(not ipaddress.ip_address(a).is_loopback for a in addresses)
-        ):
+        addresses = {item[4][0] for item in socket.getaddrinfo("localhost", port, type=socket.SOCK_STREAM)}
+        if not addresses or (check and any(not ipaddress.ip_address(a).is_loopback for a in addresses)):
             raise PreflightError("localhost_resolved_outside_loopback")
         address = "127.0.0.1" if "127.0.0.1" in addresses else sorted(addresses)[0]
     else:
@@ -203,25 +159,16 @@ def _resolve_origin(url, *, check):
 
 def _socket_address(encoded: str, ipv6: bool) -> str:
     raw = bytes.fromhex(encoded)
-    if ipv6:
-        raw = b"".join(raw[i : i + 4][::-1] for i in range(0, 16, 4))
-    else:
-        raw = raw[::-1]
+    raw = b"".join(raw[i : i + 4][::-1] for i in range(0, 16, 4)) if ipv6 else raw[::-1]
     return str(ipaddress.ip_address(raw))
 
 
-def _linux_table_inodes(
-    table: Path, table_v6: bool, allowed: tuple[str, ...], port: int
-) -> list[str]:
+def _linux_table_inodes(table: Path, table_v6: bool, allowed: tuple[str, ...], port: int) -> list[str]:
     matches: list[str] = []
     for line in table.read_text().splitlines()[1:]:
         fields = line.split()
         encoded, encoded_port = fields[1].split(":")
-        if (
-            fields[3] == "0A"
-            and int(encoded_port, 16) == port
-            and _socket_address(encoded, table_v6) in allowed
-        ):
+        if fields[3] == "0A" and int(encoded_port, 16) == port and _socket_address(encoded, table_v6) in allowed:
             matches.append(fields[9])
     return matches
 
@@ -230,52 +177,40 @@ def _linux_listener_inodes(pid: int, address: str, port: int, proc_root: Path) -
     net_dir = proc_root / str(pid) / "net"
     if ":" in address:
         return _linux_table_inodes(net_dir / "tcp6", True, (address, "::"), port)
-    v4 = _linux_table_inodes(net_dir / "tcp", False, (address, "0.0.0.0"), port)
-    if v4:
+    if v4 := _linux_table_inodes(net_dir / "tcp", False, (address, "0.0.0.0"), port):
         return v4
-    v4_mapped = str(ipaddress.IPv6Address(f"::ffff:{address}"))
     try:
-        return _linux_table_inodes(net_dir / "tcp6", True, ("::", v4_mapped), port)
+        return _linux_table_inodes(net_dir / "tcp6", True, ("::", str(ipaddress.IPv6Address(f"::ffff:{address}"))), port)
     except FileNotFoundError:
         return []
 
 
+def _linux_owned_socket_inodes(pid: int, proc_root: Path) -> set[str]:
+    return {
+        target[8:-1]
+        for entry in (proc_root / str(pid) / "fd").iterdir()
+        if (target := os.readlink(entry)).startswith("socket:[")
+    }
+
+
 def verify_listener(pid: int, address: str, port: int, proc_root: Path = Path("/proc")) -> str:
-    if platform.system() == "Darwin" and proc_root == Path("/proc"):
-        from inferyard.platforms.macos_identity import verify_listener as macos_listener
+    if proc_root == Path("/proc"):
+        if platform.system() == "Darwin":
+            from inferyard.platforms.macos_identity import verify_listener as delegate
 
-        return macos_listener(pid, address, port)
-    if os.name == "nt" and proc_root == Path("/proc"):
-        from inferyard.platforms.windows_identity import verify_listener as windows_listener
+            return delegate(pid, address, port)
+        if os.name == "nt":
+            from inferyard.platforms.windows_identity import verify_listener as delegate
 
-        return windows_listener(pid, address, port)
+            return delegate(pid, address, port)
     try:
-        owned = {
-            target[8:-1]
-            for entry in (proc_root / str(pid) / "fd").iterdir()
-            if (target := os.readlink(entry)).startswith("socket:[")
-        }
+        owned = _linux_owned_socket_inodes(pid, proc_root)
         matches = _linux_listener_inodes(pid, address, port, proc_root)
         if matches and all(inode in owned for inode in matches):
             return matches[0]
     except (OSError, ValueError, IndexError) as exc:
         raise PreflightError("listener_identity_unavailable") from exc
     raise PreflightError("endpoint_pid_mismatch")
-
-
-def sanitized_arguments(arguments: list[str]) -> list[str]:
-    result = []
-    skip = False
-    for argument in arguments:
-        if skip:
-            skip = False
-            continue
-        option = argument.split("=", 1)[0]
-        if option in ("--api-key", "--api-key-file", "--password", "--token", "-hft", "--hf-token"):
-            skip = "=" not in argument
-            continue
-        result.append(argument)
-    return result
 
 
 def verify_process(
@@ -298,58 +233,35 @@ def verify_process(
         from inferyard.platforms.lab_identity import verify_process as lab_process
 
         return lab_process(config, model, engine, address, port)
-    if platform.system() == "Darwin" and proc_root == Path("/proc"):
-        from inferyard.platforms.macos_identity import verify_process as macos_process
+    if proc_root == Path("/proc"):
+        if platform.system() == "Darwin":
+            from inferyard.platforms.macos_identity import verify_process as macos_process
 
-        return macos_process(config, model, engine, address, port, bound_files=bound_files)
-    if os.name == "nt" and proc_root == Path("/proc"):
-        from inferyard.platforms.windows_identity import verify_process as windows_process
+            return macos_process(config, model, engine, address, port, bound_files=bound_files)
+        if os.name == "nt":
+            from inferyard.platforms.windows_identity import verify_process as windows_process
 
-        return windows_process(config, model, engine, address, port)
-    pid = config["endpoint"]["server_pid"]
-    expected_start = config["endpoint"]["process_start_ticks"]
-    if process_start_ticks(pid, proc_root) != expected_start:
-        raise PreflightError("service_process_identity_changed")
-    directory = proc_root / str(pid)
-    try:
-        actual_exe = (directory / "exe").stat()
-        if (actual_exe.st_dev, actual_exe.st_ino) != (engine.device, engine.inode):
-            raise PreflightError("service_binary_mismatch")
-        args = (directory / "cmdline").read_bytes().decode("utf-8").rstrip("\0").split("\0")[1:]
-        if sanitized_arguments(args) != config["engine"]["startup_args"]:
-            raise PreflightError("service_startup_arguments_mismatch")
-        if config["engine"].get("slots_debug") is True:
-            values = [
-                item.partition(b"=")[2]
-                for item in (directory / "environ").read_bytes().split(b"\0")
-                if item.partition(b"=")[0] == b"LLAMA_SERVER_SLOTS_DEBUG"
-            ]
-            if values != [b"1"]:
-                raise PreflightError("service_slots_debug_environment_mismatch")
-        model_path = model_argument(args)
-        if model_path is None:
-            raise PreflightError("service_model_mapping_unverified")
-        candidate = Path(model_path)
-        if not candidate.is_absolute():
-            candidate = directory / "cwd" / candidate
-        actual_model = candidate.stat()
-        if (actual_model.st_dev, actual_model.st_ino) != (model.device, model.inode):
-            raise PreflightError("service_model_argument_mismatch")
-        inode = verify_listener(pid, address, port, proc_root)
-        if process_start_ticks(pid, proc_root) != expected_start:
-            raise PreflightError("service_process_identity_changed")
-        return {
-            "pid": pid,
-            "start_ticks": expected_start,
-            "listener_inode": inode,
-            "binary": "verified",
-            "model_mapping": "not_observed",
-            "model_binding": "verified_startup_file_inode",
-            "endpoint": "verified",
-            "startup_args": sanitized_arguments(args),
-        }
-    except (OSError, UnicodeError, ValueError, IndexError) as exc:
-        raise PreflightError("service_identity_unreadable") from exc
+            return windows_process(config, model, engine, address, port)
+
+    def _has_slots_debug(d: Path) -> bool:
+        return [
+            item.partition(b"=")[2]
+            for item in (d / "environ").read_bytes().split(b"\0")
+            if item.partition(b"=")[0] == b"LLAMA_SERVER_SLOTS_DEBUG"
+        ] == [b"1"]
+
+    return verify_process_pipeline(
+        config, model, engine,
+        get_start_ticks=lambda pid: process_start_ticks(pid, proc_root),
+        open_process=lambda pid: proc_root / str(pid),
+        match_exe=lambda d, eng: ((st := (d / "exe").stat()).st_dev, st.st_ino) == (eng.device, eng.inode),
+        read_args=lambda d, _pid: (d / "cmdline").read_bytes().decode("utf-8").rstrip("\0").split("\0")[1:],
+        has_slots_debug=_has_slots_debug,
+        read_cwd=lambda d: d / "cwd",
+        check_listener=lambda _d, pid, _pre: {"listener_inode": verify_listener(pid, address, port, proc_root)},
+        model_binding="verified_startup_file_inode",
+        error_types=(OSError, UnicodeError, ValueError, IndexError),
+    )
 
 
 def check_resources(config: dict, available: int, free_disk: int) -> None:
@@ -370,15 +282,54 @@ def read_library_manifest(config: dict):
         raise EvidenceError("invalid_json_evidence") from exc
 
 
+def _append_library_manifest(config: dict, identities: list[FileIdentity]) -> None:
+    if not (manifest_raw := config["engine"].get("runtime_library_manifest")):
+        return
+    try:
+        manifest = strict_json_loads(Path(manifest_raw).read_text())
+        if not isinstance(manifest, dict) or not manifest:
+            raise PreflightError("invalid_library_manifest")
+        engine_dir = Path(config["engine"]["binary_path"]).parent
+        for filename, digest in manifest.items():
+            if Path(filename).name != filename or not isinstance(digest, str) or len(digest) != 64:
+                raise PreflightError("invalid_library_manifest")
+            lib_path = engine_dir / filename
+            if lib_path.resolve() == Path(identities[1].path):
+                if digest != identities[1].sha256:
+                    raise PreflightError("identity_hash_mismatch")
+                continue
+            identities.append(stat_file(lib_path))
+    except (OSError, ContractError) as exc:
+        raise PreflightError("library_manifest_unreadable") from exc
+
+
+def _attach_backend_gpu(environment: dict, system: str, backend: str) -> None:
+    if backend == "metal":
+        from inferyard.platforms.macos_identity import metal_capability
+
+        environment.update(metal_capability())
+    elif backend == "cuda":
+        from inferyard.platforms.device_preflight import nvidia_snapshot
+
+        if (gpu := nvidia_snapshot())["status"] != "observed":
+            raise PreflightError("cuda_device_unavailable")
+        environment["gpu"] = {"backend": "cuda", "source": "nvidia-smi", "devices": gpu["devices"]}
+    elif backend == "hip":
+        from inferyard.platforms.device_gpu import amd_linux_snapshot, amd_windows_snapshot
+
+        gpu = amd_windows_snapshot() if system == "Windows" else amd_linux_snapshot()
+        if gpu["status"] != "observed":
+            raise PreflightError("hip_device_unavailable")
+        environment["gpu"] = {"backend": "hip", "source": gpu.get("source") or "rocm", "devices": gpu["devices"]}
+
+
 def static_preflight(
     config: dict, *, diagnostic=False, environment_policy=None
 ) -> tuple[dict, list[FileIdentity]]:
     system, backend = platform.system(), config["engine"].get("backend", "cpu")
     if system not in ("Linux", "Windows", "Darwin"):
         raise PreflightError("unsupported_platform")
-    if (backend == "metal" and system != "Darwin") or (
-        backend in ("cuda", "hip") and system == "Darwin"
-    ):
+    if (backend == "metal" and system != "Darwin") or (backend in ("cuda", "hip") and system == "Darwin"):
         raise PreflightError("unsupported_backend_platform")
     origin, address, port = service_origin(config["endpoint"]["url"])
     local_identity = {}
@@ -399,59 +350,12 @@ def static_preflight(
             hash_file(Path(config["engine"]["binary_path"]), config["engine"]["binary_sha256"]),
             hash_file(Path(config["model"]["template_path"]), config["model"]["template_sha256"]),
         ]
-        manifest_raw = config["engine"].get("runtime_library_manifest")
-        if manifest_raw:
-            manifest_path = Path(manifest_raw)
-            try:
-                manifest = strict_json_loads(manifest_path.read_text())
-                if not isinstance(manifest, dict) or not manifest:
-                    raise PreflightError("invalid_library_manifest")
-                engine_bin = Path(config["engine"]["binary_path"])
-                for filename, digest in manifest.items():
-                    if (
-                        Path(filename).name != filename
-                        or not isinstance(digest, str)
-                        or len(digest) != 64
-                    ):
-                        raise PreflightError("invalid_library_manifest")
-                    lib_path = engine_bin.parent / filename
-                    if lib_path.resolve() == Path(identities[1].path):
-                        if digest != identities[1].sha256:
-                            raise PreflightError("identity_hash_mismatch")
-                        continue
-                    identities.append(stat_file(lib_path))
-            except (OSError, ContractError) as exc:
-                raise PreflightError("library_manifest_unreadable") from exc
+        _append_library_manifest(config, identities)
     if not is_local(config):
-        process = verify_process(
-            config, identities[0], identities[1], address, port, bound_files=identities
-        )
+        process = verify_process(config, identities[0], identities[1], address, port, bound_files=identities)
     environment = environment_snapshot()
-    if backend == "metal":
-        from inferyard.platforms.macos_identity import metal_capability
-
-        environment.update(metal_capability())
-    gpu = None
-    if config["engine"].get("backend", "cpu") == "cuda":
-        from inferyard.platforms.device_preflight import nvidia_snapshot
-
-        gpu = nvidia_snapshot()
-        if gpu["status"] != "observed":
-            raise PreflightError("cuda_device_unavailable")
-        environment["gpu"] = {"backend": "cuda", "source": "nvidia-smi", "devices": gpu["devices"]}
-    elif backend == "hip":
-        from inferyard.platforms.device_gpu import amd_linux_snapshot, amd_windows_snapshot
-
-        gpu = amd_windows_snapshot() if system == "Windows" else amd_linux_snapshot()
-        if gpu["status"] != "observed":
-            raise PreflightError("hip_device_unavailable")
-        environment["gpu"] = {
-            "backend": "hip",
-            "source": gpu.get("source") or "rocm",
-            "devices": gpu["devices"],
-        }
-    root = Path(config["output"]["root"])
-    ancestor = root
+    _attach_backend_gpu(environment, system, backend)
+    ancestor = Path(config["output"]["root"])
     while not ancestor.exists():
         ancestor = ancestor.parent
     disk_free = shutil.disk_usage(ancestor).free

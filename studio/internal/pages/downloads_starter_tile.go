@@ -117,7 +117,7 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 					checkCircle.Border(1.5, t.Color.BorderStrong)
 				}
 
-				modelIconBox(c, opt.ModelTitle+" "+opt.Family+" "+opt.ModelID, 36, t.Radius.Control)
+				modelIconBox(c, opt.ModelTitle+" "+emptyText(opt.Family)+" "+opt.ModelID, 36, t.Radius.Control)
 
 				hasFit := opt.FitLevel != "" && opt.FitLevel != "fits"
 				showSummary := summary != ""
@@ -198,40 +198,36 @@ func renderStarterRowMetricColumns(c *ui.Context, opt starterOption, showScoreCo
 
 	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(12).Children(func() {
 		ui.Box(c).Width(1).Height(28).Shrink(0).Background(t.Color.BorderDefault)
-		if showScoreCol {
-			score := starterBenchmarkScoreText(opt.Benchmark)
-			if score != "" {
-				cell(102, tr(c, "downloads.starter.metric.zh_core"), score, t.Color.FgPrimary, true)
+		cellOrDash := func(w float32, label, val string, valColor ui.Color) {
+			if val != "" {
+				cell(w, label, val, valColor, true)
 			} else {
-				cell(102, tr(c, "downloads.starter.metric.zh_core"), "—", t.Color.FgTertiary, false)
+				cell(w, label, "—", t.Color.FgTertiary, false)
 			}
+		}
+		if showScoreCol {
+			cellOrDash(102, tr(c, "downloads.starter.metric.zh_core"), starterBenchmarkScoreText(opt.Benchmark), t.Color.FgPrimary)
 		}
 		if showSpeedCol {
 			sk, sv := starterBenchmarkSpeedText(opt.Benchmark)
 			if sk == "" {
 				sk = defaultSpeedKey
 			}
-			if sv != "" {
-				cell(92, tr(c, sk), sv, stateColor(c, stateSuccess), true)
-			} else {
-				cell(92, tr(c, sk), "—", t.Color.FgTertiary, false)
-			}
+			cellOrDash(92, tr(c, sk), sv, stateColor(c, stateSuccess))
 		}
-		dlVal := "—"
+		dlVal, ramVal, ctxVal := "", "", ""
 		if opt.EstimatedDownloadBytes > 0 {
 			dlVal = formatDownloadBytes(opt.EstimatedDownloadBytes)
 		}
-		cell(76, tr(c, "downloads.starter.metric.download"), dlVal, t.Color.FgPrimary, opt.EstimatedDownloadBytes > 0)
-		ramVal := "—"
 		if opt.EstimatedRAMBytes > 0 {
 			ramVal = formatDownloadBytes(opt.EstimatedRAMBytes)
 		}
-		cell(66, tr(c, "downloads.starter.metric.ram"), ramVal, t.Color.FgPrimary, opt.EstimatedRAMBytes > 0)
-		ctxVal := "—"
 		if opt.RecommendedContext > 0 {
 			ctxVal = starterContextShort(opt.RecommendedContext)
 		}
-		cell(44, tr(c, "common.context"), ctxVal, t.Color.FgPrimary, opt.RecommendedContext > 0)
+		cellOrDash(76, tr(c, "downloads.starter.metric.download"), dlVal, t.Color.FgPrimary)
+		cellOrDash(66, tr(c, "downloads.starter.metric.ram"), ramVal, t.Color.FgPrimary)
+		cellOrDash(44, tr(c, "common.context"), ctxVal, t.Color.FgPrimary)
 	})
 }
 
@@ -386,10 +382,7 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 	}
 	if fallbackModelURL != "" {
 		outlineButton(c, tr(c, "downloads.starter.cta.download_model")).Disabled(s.busy).OnClick(func() {
-			if navigateToDownloads {
-				s.setStarterPanelExpanded(false)
-				s.navigateTo("overview", "")
-			}
+			s.collapseStarterAndOpenOverview(navigateToDownloads)
 			s.acquireModelSource(fallbackModelURL, "")
 		})
 	}

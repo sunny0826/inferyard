@@ -41,148 +41,119 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 			}
 		}
 
-		ui.Scroll(c.Key("service-params-scroll")).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-				s.renderServiceParamsCascade(c, engineOpts)
+		drawerScrollScaffold(c, "service-params-scroll", func() {
+			s.renderServiceParamsCascade(c, engineOpts)
 
-				modelAsset, foundModel := s.findModelAsset(st.model)
-				hasModel := foundModel && modelAsset.Available
-				collapseReveal(c, "service-params-model-missing", st.mode != serviceParamsModeNew && st.model != "" && !hasModel, t.Density.Tight, func() {
-					noticeBanner(c, noticeBannerOptions{
-						Kind:    stateWarning,
-						Size:    bannerCompact,
-						Message: tr(c, "services.params.model_missing"),
-					})
-				})
+			modelAsset, foundModel := s.findModelAsset(st.model)
+			hasModel := foundModel && modelAsset.Available
+			compactNoticeReveal(c, "service-params-model-missing", st.mode != serviceParamsModeNew && st.model != "" && !hasModel, t.Density.Tight, stateWarning, tr(c, "services.params.model_missing"))
 
-				if key := st.engine + "\x00" + st.model; st.engine != "" && st.model != "" && key != st.lastLookupKey {
-					s.applyPresetForSelection(st.model, st.engine)
-				}
+			if key := st.engine + "\x00" + st.model; st.engine != "" && st.model != "" && key != st.lastLookupKey {
+				s.applyPresetForSelection(st.model, st.engine)
+			}
 
-				var validationErr string
-				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+			var validationErr string
+			req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
 
-				collapseReveal(c, "service-params-preset-bar", hasModel && st.engine != "", t.Density.Tight, func() {
-					s.renderServiceParamsPresetBar(c, req, validationErr == "")
-				})
-
-				prevTier := st.tier
-				tierVal := st.tier
-				isCustom := st.tier == serviceParamsTierCustom
-				tierOpts := []components.NativeSelectOption[string]{
-					{Value: serviceParamsTierBalanced, Label: tr(c, "services.params.tier.balanced")},
-					{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
-					{Value: serviceParamsTierThroughput, Label: tr(c, "services.params.tier.throughput")},
-				}
-				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
-						ui.Text(c, tr(c, "services.params.tier.label")).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
-						if isCustom {
-							inlineBadge(c, tr(c, "common.custom"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
-						}
-					})
-					segmentedControlNoClamp(c, "service-params-tier", tr(c, "services.params.tier.label"), &tierVal, tierOpts).AlignSelf(ui.Start)
-				})
-				if tierVal != prevTier && tierVal != serviceParamsTierCustom {
-					s.applyServiceParamsTier(tierVal)
-					req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
-				}
-
-				cols := 2
-				if compactLayout(c) {
-					cols = 1
-				}
-				ctxOpts := standaloneContextOptions(modelAsset)
-				ctxHint := ""
-				if hasModel && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 {
-					ctxHint = trf(c, "models.serve.drawer.context_limit", "limit", formatContextTokens(*modelAsset.ContextLength))
-				}
-				ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
-					prevCtx := st.contextPreset
-					selectFieldStableHint(c, tr(c, "common.context_length"), ctxHint, &st.contextPreset, ctxOpts)
-					if st.contextPreset != prevCtx {
-						st.tier = serviceParamsTierCustom
-					}
-					field(c, tr(c, "services.params.port_label"), &st.portText).
-						Placeholder(tr(c, "services.params.port_placeholder")).
-						Description(tr(c, "services.params.port_desc"))
-				})
-				collapseReveal(c, "service-params-custom-ctx", st.contextPreset == standaloneCustomContext, t.Density.Tight, func() {
-					field(c, tr(c, "models.serve.drawer.context_custom_label"), &st.customContext)
-				})
-
-				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
-					labeledCheckboxRow(c, tr(c, "services.params.lan_label"), tr(c, "services.params.lan_desc"), &st.lanAccess)
-					collapseReveal(c, "service-params-lan-warn", st.lanAccess, t.Density.Tight, func() {
-						noticeBanner(c, noticeBannerOptions{
-							Kind:    stateWarning,
-							Size:    bannerCompact,
-							Message: tr(c, "services.params.lan_warning"),
-						})
-					})
-				})
-
-				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
-				budgetCtx := req.ContextSize
-				if budgetCtx <= 0 {
-					budgetCtx = 8192
-				}
-				budget, weightsGB, kvGB := s.estimateLocalMemoryBudgetWithFactor(st.model, st.engine, budgetCtx, req.GPULayers, s.serviceParamsKVFactor())
-				displayBudget := budget
-				if !hasModel {
-					displayBudget.Known = false
-				}
-				s.serviceMemoryBreakdownBar(c, displayBudget, weightsGB, kvGB)
-
-				s.renderServiceEngineTuningSection(c)
-				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
-
-				componentFoldKeyed(c, "service-params-advanced", tr(c, "services.params.advanced_fold"), func() {
-					ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-						collapseReveal(c, "service-params-threads", s.engineSupportsLlamaFlags(st.engine), t.Density.Tight, func() {
-							field(c, tr(c, "services.params.threads_label"), &st.threadsText).Description(tr(c, "services.params.threads_desc"))
-						})
-						field(c, tr(c, "services.params.extra_args_label"), &st.extraArgsText).
-							Placeholder("--temp 0.6").
-							Description(tr(c, "services.params.extra_args_desc"))
-					})
-				})
-
-				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
-				s.renderServiceCommandPreviewBox(c, modelAsset, hasModel, req)
-
-				conflicts := s.detectServiceExtraArgsConflicts(st.extraArgsText)
-				collapseReveal(c, "service-params-conflicts", len(conflicts) > 0, t.Density.Tight, func() {
-					noticeBanner(c, noticeBannerOptions{
-						Kind:    stateWarning,
-						Size:    bannerCompact,
-						Message: trf(c, "services.params.conflict_warning", "fields", strings.Join(conflicts, " / ")),
-					})
-				})
-				collapseReveal(c, "service-params-validation", validationErr != "", t.Density.Tight, func() {
-					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: validationErr})
-				})
-				memErr := ""
-				if hasModel && !budget.Known {
-					memErr = s.standaloneMemoryShortfall(modelAsset)
-				}
-				collapseReveal(c, "service-params-mem-err", memErr != "", t.Density.Tight, func() {
-					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: memErr})
-				})
-				collapseReveal(c, "service-params-save-err", st.saveError != "", t.Density.Tight, func() {
-					noticeBanner(c, noticeBannerOptions{Kind: stateDanger, Size: bannerCompact, Message: st.saveError})
-				})
-
-				memEnough := !budget.Known || budget.Enough
-				engAsset, hasEng := s.findEngineAsset(st.engine)
-				compatPair := !hasModel || !hasEng || s.compatibleStandaloneEngine(modelAsset, engAsset)
-				valid = validationErr == "" && hasModel && compatPair && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
-				canStart = valid && memEnough && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
+			collapseReveal(c, "service-params-preset-bar", hasModel && st.engine != "", t.Density.Tight, func() {
+				s.renderServiceParamsPresetBar(c, req, validationErr == "")
 			})
-		})
 
-		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Shrink(0).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			prevTier := st.tier
+			tierVal := st.tier
+			isCustom := st.tier == serviceParamsTierCustom
+			tierOpts := []components.NativeSelectOption[string]{
+				{Value: serviceParamsTierBalanced, Label: tr(c, "services.params.tier.balanced")},
+				{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
+				{Value: serviceParamsTierThroughput, Label: tr(c, "services.params.tier.throughput")},
+			}
+			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
+					ui.Text(c, tr(c, "services.params.tier.label")).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
+					if isCustom {
+						inlineBadge(c, tr(c, "common.custom"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					}
+				})
+				segmentedControlNoClamp(c, "service-params-tier", tr(c, "services.params.tier.label"), &tierVal, tierOpts).AlignSelf(ui.Start)
+			})
+			if tierVal != prevTier && tierVal != serviceParamsTierCustom {
+				s.applyServiceParamsTier(tierVal)
+				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+			}
+
+			cols := 2
+			if compactLayout(c) {
+				cols = 1
+			}
+			ctxOpts := standaloneContextOptions(modelAsset)
+			ctxHint := ""
+			if hasModel && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 {
+				ctxHint = trf(c, "models.serve.drawer.context_limit", "limit", formatContextTokens(*modelAsset.ContextLength))
+			}
+			ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
+				prevCtx := st.contextPreset
+				selectFieldStableHint(c, tr(c, "common.context_length"), ctxHint, &st.contextPreset, ctxOpts)
+				if st.contextPreset != prevCtx {
+					st.tier = serviceParamsTierCustom
+				}
+				field(c, tr(c, "services.params.port_label"), &st.portText).
+					Placeholder(tr(c, "services.params.port_placeholder")).
+					Description(tr(c, "services.params.port_desc"))
+			})
+			collapseReveal(c, "service-params-custom-ctx", st.contextPreset == standaloneCustomContext, t.Density.Tight, func() {
+				field(c, tr(c, "models.serve.drawer.context_custom_label"), &st.customContext)
+			})
+
+			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+				labeledCheckboxRow(c, tr(c, "services.params.lan_label"), tr(c, "services.params.lan_desc"), &st.lanAccess)
+				compactNoticeReveal(c, "service-params-lan-warn", st.lanAccess, t.Density.Tight, stateWarning, tr(c, "services.params.lan_warning"))
+			})
+
+			req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+			budgetCtx := req.ContextSize
+			if budgetCtx <= 0 {
+				budgetCtx = 8192
+			}
+			budget, weightsGB, kvGB := s.estimateLocalMemoryBudgetWithFactor(st.model, st.engine, budgetCtx, req.GPULayers, s.serviceParamsKVFactor())
+			displayBudget := budget
+			if !hasModel {
+				displayBudget.Known = false
+			}
+			s.serviceMemoryBreakdownBar(c, displayBudget, weightsGB, kvGB)
+
+			s.renderServiceEngineTuningSection(c)
+			req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+
+			componentFoldKeyed(c, "service-params-advanced", tr(c, "services.params.advanced_fold"), func() {
+				ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
+					collapseReveal(c, "service-params-threads", s.engineSupportsLlamaFlags(st.engine), t.Density.Tight, func() {
+						field(c, tr(c, "services.params.threads_label"), &st.threadsText).Description(tr(c, "services.params.threads_desc"))
+					})
+					field(c, tr(c, "services.params.extra_args_label"), &st.extraArgsText).
+						Placeholder("--temp 0.6").
+						Description(tr(c, "services.params.extra_args_desc"))
+				})
+			})
+
+			req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+			s.renderServiceCommandPreviewBox(c, modelAsset, hasModel, req)
+
+			conflicts := s.detectServiceExtraArgsConflicts(st.extraArgsText)
+			compactNoticeReveal(c, "service-params-conflicts", len(conflicts) > 0, t.Density.Tight, stateWarning, trf(c, "services.params.conflict_warning", "fields", strings.Join(conflicts, " / ")))
+			compactNoticeReveal(c, "service-params-validation", validationErr != "", t.Density.Tight, stateWarning, validationErr)
+			memErr := ""
+			if hasModel && !budget.Known {
+				memErr = s.standaloneMemoryShortfall(modelAsset)
+			}
+			compactNoticeReveal(c, "service-params-mem-err", memErr != "", t.Density.Tight, stateWarning, memErr)
+			compactNoticeReveal(c, "service-params-save-err", st.saveError != "", t.Density.Tight, stateDanger, st.saveError)
+
+			memEnough := !budget.Known || budget.Enough
+			engAsset, hasEng := s.findEngineAsset(st.engine)
+			compatPair := !hasModel || !hasEng || s.compatibleStandaloneEngine(modelAsset, engAsset)
+			valid = validationErr == "" && hasModel && compatPair && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
+			canStart = valid && memEnough && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
+		}, func() {
 			if outlineButton(c, tr(c, "common.cancel")).Clicked() {
 				st.open = false
 			}

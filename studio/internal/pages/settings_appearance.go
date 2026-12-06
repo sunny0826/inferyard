@@ -1,9 +1,6 @@
 package pages
 
 import (
-	"encoding/json"
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
@@ -23,10 +20,11 @@ var appearanceOptions = []appearanceOption{
 }
 
 func themeFromSettings(v core.SettingsResponse) string {
-	if strings.TrimSpace(v.Effective.Theme) != "" {
-		return normalizeThemeMode(v.Effective.Theme)
-	}
-	return normalizeThemeMode(v.Settings.Theme)
+	return effectiveSettingValue(v.Effective.Theme, v.Settings.Theme, normalizeThemeMode)
+}
+
+func accentFromSettings(v core.SettingsResponse) string {
+	return effectiveSettingValue(v.Effective.Accent, v.Settings.Accent, core.NormalizeAccent)
 }
 
 func (s *viewState) syncNativeThemeIfNeeded() {
@@ -56,11 +54,19 @@ func (s *viewState) themeFor(c *ui.Context) *ui.Theme {
 func (s *viewState) loadThemeSettings(v core.SettingsResponse) {
 	s.loadAccentSettings(v)
 	s.loadFontSizeSettings(v)
-	if s.themeSaving {
+	if s.themePersist.saving {
 		return
 	}
 	s.themeMode = themeFromSettings(v)
 	s.syncNativeThemeIfNeeded()
+}
+
+func (s *viewState) loadAccentSettings(v core.SettingsResponse) {
+	if s.accentPersist.saving {
+		return
+	}
+	s.accentMode = accentFromSettings(v)
+	setActiveAccent(s.accentMode)
 }
 
 func (s *viewState) appearanceSettingRows(c *ui.Context) {
@@ -182,26 +188,18 @@ func drawThemePreview(p *ui.Painter, r ui.Rect, mode string, frameBorder ui.Colo
 	darkPal := paletteForAccent(activeAccent(), true)
 	switch normalizeThemeMode(mode) {
 	case core.ThemeLight:
-		p.Clip(inner, innerRadius, func() {
-			drawStudioMockup(p, r, lightPal)
-		})
+		p.Clip(inner, innerRadius, func() { drawStudioMockup(p, r, lightPal) })
 		p.Stroke(r, lightPal.border, thumbRadius, 1)
 	case core.ThemeDark:
-		p.Clip(inner, innerRadius, func() {
-			drawStudioMockup(p, r, darkPal)
-		})
+		p.Clip(inner, innerRadius, func() { drawStudioMockup(p, r, darkPal) })
 		p.Stroke(r, darkPal.border, thumbRadius, 1)
 	default:
 		mid := r.W / 2
 		leftClip := ui.Rect{X: inner.X, Y: inner.Y, W: mid - 1, H: inner.H}
 		rightClip := ui.Rect{X: r.X + mid, Y: inner.Y, W: r.W - mid - 1, H: inner.H}
 		p.Clip(inner, innerRadius, func() {
-			p.Clip(leftClip, 0, func() {
-				drawStudioMockup(p, r, lightPal)
-			})
-			p.Clip(rightClip, 0, func() {
-				drawStudioMockup(p, r, darkPal)
-			})
+			p.Clip(leftClip, 0, func() { drawStudioMockup(p, r, lightPal) })
+			p.Clip(rightClip, 0, func() { drawStudioMockup(p, r, darkPal) })
 			p.Fill(ui.Rect{X: r.X + mid - 0.5, Y: inner.Y, W: 1, H: inner.H}, frameBorder, 0)
 		})
 		p.Stroke(r, frameBorder, thumbRadius, 1)
@@ -261,28 +259,56 @@ func drawStudioMockup(p *ui.Painter, r ui.Rect, pal paletteColors) {
 	}
 }
 
-func (s *viewState) bumpSettingsEpoch() {
-	s.settingsEpochMu.Lock()
-	s.settingsEpoch++
-	s.settingsEpochMu.Unlock()
-}
-
-func (s *viewState) currentThemeSeq() uint64 {
-	s.themeMu.Lock()
-	defer s.themeMu.Unlock()
-	return s.themeWantedSeq
-}
-
-func (s *viewState) runOnUI(fn func()) {
-	if s.updateWindow != nil {
-		s.updateWindow(fn)
-		return
+func (s *viewState) accentColorRow(c *ui.Context) {
+	t := tokens(c)
+	selected := core.NormalizeAccent(s.accentMode)
+	spec := studioAccentSpecFor(selected)
+	dark := c.Theme().Dark
+	rimAlpha := float32(.12)
+	if dark {
+		rimAlpha = .20
 	}
-	if s.win != nil {
-		s.win.Update(fn)
-		return
-	}
-	fn()
+	rim := t.Color.FgPrimary.Alpha(rimAlpha)
+
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Padding(t.Density.Tight, 0, 0, 0).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(140).Gap(2).Children(func() {
+			ui.Text(c, tr(c, "settings.appearance.accent_label")).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+			ui.Text(c, tr(c, spec.labelKey)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		})
+
+		chosen := selected
+		studioTooltipGroup(c, ui.Box(c), func() {
+			ui.RadioGroup(c, func() {
+				for _, candidate := range studioAccentSpecs {
+					candidate := candidate
+					active := candidate.id == chosen
+					swatchColor := candidate.light.accent
+					if dark {
+						swatchColor = candidate.dark.accent
+					}
+					label := tr(c, candidate.labelKey)
+
+					ring := ui.RadioBase(c.Key("accent-"+candidate.id), &chosen, candidate.id).Size(30, 30).Radius(t.Radius.Full).
+						AlignItems(ui.Center).Justify(ui.Center).Label(label)
+					switch {
+					case active:
+						ring.Border(2, swatchColor).Background(t.Color.Surface)
+					case ring.Hovered():
+						ring.Border(2, t.Color.BorderStrong)
+					default:
+						ring.Border(2, ui.Color{})
+					}
+					ring.Children(func() {
+						ui.Box(c).Size(22, 22).Radius(t.Radius.Full).Background(swatchColor).Border(1, rim)
+					})
+					studioTooltip(c, ring, label)
+				}
+			}).Row().AlignItems(ui.Center).Gap(6).Label(tr(c, "settings.appearance.accent_label"))
+		})
+		if chosen != selected {
+			s.changeAccentMode(chosen)
+		}
+	})
 }
 
 func (s *viewState) changeThemeMode(mode string) {
@@ -292,91 +318,47 @@ func (s *viewState) changeThemeMode(mode string) {
 	}
 	s.themeMode = next
 	s.syncNativeThemeIfNeeded()
-	raw, _ := json.Marshal(next)
-	patch := map[string]json.RawMessage{"theme": raw}
-	if s.simulate(previewSettings{patch: patch}) {
-		return
-	}
-	update := s.persistTheme
-	if update == nil && s.service != nil {
-		update = s.service.UpdateSettings
-	}
-	if update == nil {
-		return
-	}
-	s.themeSaving = true
-	s.bumpSettingsEpoch()
-
-	s.themeMu.Lock()
-	s.themeWantedSeq++
-	s.themeWanted = next
-	startWorker := !s.themeWorkerRunning
-	s.themeWorkerRunning = true
-	s.themeMu.Unlock()
-
-	originPage := s.selected
-	if startWorker {
-		go s.runThemePersistWorker(update, originPage)
-	}
+	s.themePersist.persist(s, settingPersistSpec[string]{
+		key:           "theme",
+		value:         next,
+		clearSettings: true,
+		commit: func(saved core.SettingsResponse) {
+			s.settings.Settings.Theme = saved.Settings.Theme
+			s.settings.Effective.Theme = themeFromSettings(saved)
+		},
+		apply: func(resp core.SettingsResponse) {
+			s.themeMode = themeFromSettings(resp)
+			s.syncNativeThemeIfNeeded()
+		},
+		rollback: func(*core.SettingsResponse, string) {
+			s.themeMode = themeFromSettings(s.settings)
+			s.syncNativeThemeIfNeeded()
+		},
+	})
 }
 
-func (s *viewState) runThemePersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError), originPage string) {
-	var lastSaved *core.SettingsResponse
-	for {
-		s.themeMu.Lock()
-		mode := s.themeWanted
-		seq := s.themeWantedSeq
-		s.themeMu.Unlock()
-
-		if s.ctx != nil && s.ctx.Err() != nil {
-			s.themeMu.Lock()
-			s.themeWorkerRunning = false
-			s.themeMu.Unlock()
-			return
-		}
-
-		raw, _ := json.Marshal(mode)
-		value, apiErr := update(map[string]json.RawMessage{"theme": raw})
-		if apiErr == nil {
-			v := value
-			lastSaved = &v
-		}
-
-		s.themeMu.Lock()
-		latest := seq == s.themeWantedSeq
-		if latest {
-			s.themeWorkerRunning = false
-		}
-		s.themeMu.Unlock()
-
-		if latest {
-			s.runOnUI(func() { s.finishThemePersist(originPage, seq, lastSaved, value, apiErr) })
-			return
-		}
-	}
-}
-
-func (s *viewState) finishThemePersist(originPage string, seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
-	if lastSaved != nil {
-		s.settings.Settings.Theme = lastSaved.Settings.Theme
-		s.settings.Effective.Theme = themeFromSettings(*lastSaved)
-		s.bumpSettingsEpoch()
-	}
-	if seq != s.currentThemeSeq() {
+func (s *viewState) changeAccentMode(accent string) {
+	next := core.NormalizeAccent(accent)
+	if next == core.NormalizeAccent(s.accentMode) {
 		return
 	}
-	s.themeSaving = false
-	if apiErr != nil {
-		s.themeMode = themeFromSettings(s.settings)
-		s.syncNativeThemeIfNeeded()
-		s.failure = apiErr
-		s.failurePage = originPage
-		return
-	}
-	s.themeMode = themeFromSettings(value)
-	s.syncNativeThemeIfNeeded()
-	if s.failurePage == "settings" {
-		s.failure = nil
-		s.failurePage = ""
-	}
+	s.accentMode = next
+	setActiveAccent(next)
+	s.accentPersist.persist(s, settingPersistSpec[string]{
+		key:           "accent",
+		value:         next,
+		clearSettings: true,
+		commit: func(saved core.SettingsResponse) {
+			s.settings.Settings.Accent = saved.Settings.Accent
+			s.settings.Effective.Accent = accentFromSettings(saved)
+		},
+		apply: func(resp core.SettingsResponse) {
+			s.accentMode = accentFromSettings(resp)
+			setActiveAccent(s.accentMode)
+		},
+		rollback: func(*core.SettingsResponse, string) {
+			s.accentMode = accentFromSettings(s.settings)
+			setActiveAccent(s.accentMode)
+		},
+	})
 }

@@ -49,17 +49,11 @@ type batchCreateDetails struct {
 }
 
 func readInstallationFamilyFast(installationPath string) string {
-	raw, err := os.ReadFile(installationPath)
-	if err != nil {
+	decl, ok := readInstallationDecl(installationPath)
+	if !ok {
 		return ""
 	}
-	var doc struct {
-		Family string `json:"family"`
-	}
-	if json.Unmarshal(raw, &doc) != nil {
-		return ""
-	}
-	return strings.TrimSpace(doc.Family)
+	return strings.TrimSpace(decl.Family)
 }
 
 func (s *Service) resolveEngineFamilyFast(selected *registryEntry) string {
@@ -290,16 +284,28 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 	return candidates, nil
 }
 
+func parseHTTPBareEndpoint(endpoint string) (host string, port int, ok bool) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
+		return "", 0, false
+	}
+	p, err := strconv.Atoi(u.Port())
+	if err != nil || p < 1 || p > 65535 {
+		return "", 0, false
+	}
+	return u.Hostname(), p, true
+}
+
 func localEndpointPort(endpoint string) (string, *ApiError) {
-	parsed, err := url.Parse(endpoint)
-	if err != nil || parsed.Scheme != "http" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
 		return "", Err("invalid_request")
 	}
-	if parsed.Hostname() != "127.0.0.1" {
+	if u.Hostname() != "127.0.0.1" {
 		return "", Err("engine_host_not_loopback")
 	}
-	port, err := strconv.Atoi(parsed.Port())
-	if err != nil || port < 1 || port > 65535 {
+	_, port, ok := parseHTTPBareEndpoint(endpoint)
+	if !ok {
 		return "", Err("invalid_request")
 	}
 	return strconv.Itoa(port), nil
@@ -324,14 +330,9 @@ func NextOutput(workspace, category, prefix string) (string, *ApiError) {
 }
 
 func validBindingEndpoint(endpoint string) bool {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
+	if strings.ContainsRune(endpoint, 0) {
 		return false
 	}
-	host := u.Hostname()
-	if host != "localhost" && !net.ParseIP(host).IsLoopback() {
-		return false
-	}
-	port, err := strconv.Atoi(u.Port())
-	return err == nil && port > 0 && port <= 65535 && !strings.ContainsRune(endpoint, 0)
+	host, _, ok := parseHTTPBareEndpoint(endpoint)
+	return ok && (host == "localhost" || net.ParseIP(host).IsLoopback())
 }

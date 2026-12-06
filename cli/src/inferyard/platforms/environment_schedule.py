@@ -4,7 +4,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import time
 
-from inferyard.platforms.environment_projection import periodic_environment
+from inferyard.platforms.environment_constants import periodic_environment
 from inferyard.platforms.identity import environment_snapshot
 
 
@@ -40,30 +40,22 @@ async def run_sampler(sampler):
                 pid, ticks = endpoint["server_pid"], endpoint["process_start_ticks"]
                 if executor is not None:
                     phase, req_id, fast_rows = sampler.collect_fast(pid, ticks)
-                    gpu_rows = sampler.gpu_memory_samples(pid, ticks)
-                    temp_rows = await loop.run_in_executor(executor, sensors.collect, phase, req_id)
-                    for sample in [*fast_rows, *gpu_rows, *temp_rows]:
-                        sampler.store.sample(sample)
+                    rows = [*fast_rows, *sampler.gpu_memory_samples(pid, ticks), *await loop.run_in_executor(executor, sensors.collect, phase, req_id)]
                 else:
-                    for sample in [
-                        *sampler.collect(pid, ticks),
-                        *sampler.gpu_memory_samples(pid, ticks),
-                    ]:
-                        sampler.store.sample(sample)
+                    rows = [*sampler.collect(pid, ticks), *sampler.gpu_memory_samples(pid, ticks)]
+                for sample in rows:
+                    sampler.store.sample(sample)
             if actual >= environment_due:
-                snap_phase = sampler.phase
-                consts = getattr(sampler, "environment_constants", None)
+                snap_phase, consts = sampler.phase, getattr(sampler, "environment_constants", None)
                 env_raw = (
                     await loop.run_in_executor(executor, lambda c=consts: environment_snapshot(constants=c))
                     if executor is not None
                     else environment_snapshot(constants=consts)
                 )
-                observation = {
-                    "monotonic_ns": time.monotonic_ns(),
-                    "phase": snap_phase,
-                    "snapshot": periodic_environment(env_raw),
-                }
-                sampler.store.observation("environment.jsonl", observation)
+                sampler.store.observation(
+                    "environment.jsonl",
+                    {"monotonic_ns": time.monotonic_ns(), "phase": snap_phase, "snapshot": periodic_environment(env_raw)},
+                )
                 environment_due = advance(environment_due, 1, loop.time())
             sampler.store.flush_due()
             if resource_due:

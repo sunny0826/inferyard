@@ -291,11 +291,7 @@ func (s *viewState) renderStageAlerts(c *ui.Context, action string) {
 			if b.Phase == "run_incomplete" {
 				bannerKind = stateWarning
 			}
-			noticeBanner(c, noticeBannerOptions{
-				Kind:    bannerKind,
-				Size:    bannerCompact,
-				Message: human(*b.BlockedReason),
-			})
+			compactNotice(c, bannerKind, human(*b.BlockedReason))
 		}
 	}
 	if (s.task.failure != nil || s.bindFailure != nil) && !s.stageHandlesFailure(action) {
@@ -304,11 +300,7 @@ func (s *viewState) renderStageAlerts(c *ui.Context, action string) {
 		if cause != nil {
 			code = cause.Code
 		}
-		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateDanger,
-			Size:    bannerCompact,
-			Message: trf(c, "dashboard.task.aborted", "reason", human(code)),
-		})
+		compactNotice(c, stateDanger, trf(c, "dashboard.task.aborted", "reason", human(code)))
 	}
 }
 
@@ -465,7 +457,7 @@ func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool)
 	case "run", "resume":
 		collapseReveal(c, "dashboard-run-service-view", s.serviceCardVisible(), tokens(c).Density.CardGap, func() {
 			s.serviceViewWithBar(c, embedBar)
-			ui.Box(c).FillWidth().Height(1).Background(tokens(c).Color.BorderSubtle)
+			cardDivider(c)
 		})
 		s.runViewWithBar(c, embedBar)
 	case "report":

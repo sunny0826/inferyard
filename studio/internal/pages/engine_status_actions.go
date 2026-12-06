@@ -2,7 +2,6 @@ package pages
 
 import (
 	"math"
-	"path/filepath"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -24,46 +23,31 @@ type engineHeaderActionOptions struct {
 
 func enginePillSolidFill(dark, pressed bool, kind stateKind) ui.Color {
 	bp := paletteFor(dark).buttons
+	pick := func(token, tokenPressed ui.Color, light, lightPressed, darkH, darkPressed string) ui.Color {
+		if pressed && tokenPressed.A > 0 {
+			return tokenPressed
+		}
+		if !pressed && token.A > 0 {
+			return token
+		}
+		if dark {
+			if pressed {
+				return ui.Hex(darkPressed)
+			}
+			return ui.Hex(darkH)
+		}
+		if pressed {
+			return ui.Hex(lightPressed)
+		}
+		return ui.Hex(light)
+	}
 	switch kind {
 	case stateDanger:
-		if pressed && bp.dangerSolidPressed.A > 0 {
-			return bp.dangerSolidPressed
-		}
-		if !pressed && bp.dangerSolid.A > 0 {
-			return bp.dangerSolid
-		}
-		if dark {
-			if pressed {
-				return ui.Hex("#b02c3b")
-			}
-			return ui.Hex("#c93647")
-		}
-		if pressed {
-			return ui.Hex("#9f1c2c")
-		}
-		return ui.Hex("#be2436")
+		return pick(bp.dangerSolid, bp.dangerSolidPressed, "#be2436", "#9f1c2c", "#c93647", "#b02c3b")
 	case stateActive:
-		if dark {
-			return ui.Hex("#2e6db0")
-		}
-		return ui.Hex("#255b98")
+		return pick(ui.Color{}, ui.Color{}, "#255b98", "#255b98", "#2e6db0", "#2e6db0")
 	default:
-		if pressed && bp.engineRunningPressed.A > 0 {
-			return bp.engineRunningPressed
-		}
-		if !pressed && bp.engineRunning.A > 0 {
-			return bp.engineRunning
-		}
-		if dark {
-			if pressed {
-				return ui.Hex("#197449")
-			}
-			return ui.Hex("#208a58")
-		}
-		if pressed {
-			return ui.Hex("#0f5434")
-		}
-		return ui.Hex("#16794b")
+		return pick(bp.engineRunning, bp.engineRunningPressed, "#16794b", "#0f5434", "#208a58", "#197449")
 	}
 }
 
@@ -196,21 +180,9 @@ func (s *viewState) openEngineWebUI(c *ui.Context, rawURL string) {
 }
 
 func (s *viewState) copyEngineEndpoint(c *ui.Context, rawURL string) {
-	u, ok := validLoopbackURL(rawURL)
-	if !ok {
-		return
+	if u, ok := validLoopbackURL(rawURL); ok {
+		s.copyToClipboardKeys(c, u, "engine.toast.endpoint_copied_preview", "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
 	}
-	if s.preview != nil {
-		s.enqueueStatusToast(tr(c, "engine.toast.endpoint_copied_preview"))
-		return
-	}
-	c.WriteClipboardThen(u, func(err error) {
-		if err != nil {
-			s.enqueueErrorToast(l10n.TR("engine.toast.endpoint_copy_failed"))
-			return
-		}
-		s.enqueueStatusToast(l10n.TR("engine.toast.endpoint_copied"))
-	})
 }
 
 func (s *viewState) openEngineCardLog(logPath string) {
@@ -218,16 +190,7 @@ func (s *viewState) openEngineCardLog(logPath string) {
 		s.enqueueStatusToast(l10n.TR("engine.toast.no_log_preview"))
 		return
 	}
-	target := logPath
-	if s.service != nil && !filepath.IsAbs(target) {
-		if resolved, err := s.service.ResolveEngineLogPath(target); err == nil {
-			target = resolved
-		}
-	}
-	if err := openLogPathFunc(target); err != nil {
-		s.failure = &core.ApiError{Code: "io_error", Message: l10n.TRf("common.open_log_failed", "error", err.Error())}
-		s.failurePage = s.selected
-	}
+	s.openEngineLogFile(logPath)
 }
 
 func (s *viewState) managedEngineCandidate() string {
@@ -267,4 +230,49 @@ func (s *viewState) startManagedEngine() {
 		}
 		return "", nil
 	})
+}
+
+func (s *viewState) stopOrphanButton(c *ui.Context) {
+	if s.destructiveDialog(c, destructiveOption{
+		kind: destructiveStopOrphan, label: tr(c, "engine.orphan.stop"), confirmLabel: tr(c, "engine.orphan.stop_confirm"),
+		prompt:   tr(c, "engine.orphan.stop_prompt"),
+		disabled: s.busy || s.running() != nil,
+	}) {
+		if s.simulate(previewStopEngine) {
+			return
+		}
+		s.work(func() (string, *core.ApiError) {
+			state, e := s.service.StopOrphanEngine()
+			if state.State == "stopped" {
+				return l10n.TR("engine.orphan.stopped_cleared"), e
+			}
+			return l10n.TR("engine.orphan.stop_requested"), e
+		})
+	}
+	collapseReveal(c, "engine-orphan-discard", orphanRecordRecoverable(s.engineState), tokens(c).Density.Tight, func() {
+		if s.destructiveDialog(c, destructiveOption{
+			kind: destructiveDiscardOrphan, label: tr(c, "engine.orphan.discard"), confirmLabel: tr(c, "engine.orphan.discard_confirm"),
+			prompt:   tr(c, "engine.orphan.discard_prompt"),
+			disabled: s.busy || s.running() != nil,
+		}) {
+			if s.simulate(previewStopEngine) {
+				return
+			}
+			s.work(func() (string, *core.ApiError) {
+				_, e := s.service.DiscardOrphanRecord()
+				return l10n.TR("engine.orphan.discarded"), e
+			})
+		}
+	})
+}
+
+func orphanRecordRecoverable(state core.EngineState) bool {
+	if state.State != "orphaned" || state.Error == nil {
+		return false
+	}
+	switch state.Error.Code {
+	case "engine_owner_invalid", "service_identity_unreadable", "engine_owner_remove_failed":
+		return true
+	}
+	return false
 }

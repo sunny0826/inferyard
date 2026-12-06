@@ -66,6 +66,14 @@ func (s *viewState) openedSweepID() string {
 	return s.sweepResult.openedID
 }
 
+func (r *sweepResultState) clearReturn() {
+	r.returnToHistory, r.returnToReports, r.returnReportsTab, r.returnReportRef, r.returnReportRun = false, false, 0, "", 0
+}
+
+func (r *sweepResultState) clearSave() {
+	r.saveItemIndex, r.saveNameDraft, r.saveConfirmOverwrite, r.saveError = -1, "", false, ""
+}
+
 func (s *viewState) openSweep(id string) {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -74,25 +82,14 @@ func (s *viewState) openSweep(id string) {
 	r := s.sweepResultUI()
 	if r.openedID != id {
 		r.openedID = id
-		r.returnToHistory = false
-		r.returnToReports = false
-		r.returnReportsTab = 0
-		r.returnReportRef = ""
-		r.returnReportRun = 0
+		r.clearReturn()
+		r.clearSave()
 		r.loadError = nil
 		r.table, r.table2 = pageTableState{}, pageTableState{}
-		r.expandedCmd = map[int]bool{}
-		r.expandedLog = map[int]bool{}
-		r.dismissedAutoExpand = nil
-		r.recommendCmdExpanded = false
-		r.revealItemIndex = -1
-		r.saveItemIndex = -1
-		r.saveNameDraft = ""
-		r.saveConfirmOverwrite = false
-		r.saveError = ""
+		r.expandedCmd, r.expandedLog = map[int]bool{}, map[int]bool{}
+		r.dismissedAutoExpand, r.recommendCmdExpanded, r.revealItemIndex = nil, false, -1
 		if r.continueConfirmID != id {
-			r.continueConfirmID = ""
-			r.continueConfirmServices = nil
+			r.continueConfirmID, r.continueConfirmServices = "", nil
 		}
 	}
 	s.selected = "benchmarks"
@@ -170,23 +167,14 @@ func (s *viewState) closeSweep() {
 	if s.sweepResult == nil {
 		return
 	}
-	returnToReports := s.sweepResult.returnToReports
-	returnReportsTab := s.sweepResult.returnReportsTab
-	returnReportRef := s.sweepResult.returnReportRef
-	returnReportRun := s.sweepResult.returnReportRun
-	if s.sweepResult.returnToHistory {
+	r := s.sweepResult
+	returnToReports, returnReportsTab, returnReportRef, returnReportRun := r.returnToReports, r.returnReportsTab, r.returnReportRef, r.returnReportRun
+	if r.returnToHistory {
 		s.benchmarksTab = benchmarksTabHistory
 	}
-	s.sweepResult.returnToHistory = false
-	s.sweepResult.returnToReports = false
-	s.sweepResult.returnReportsTab = 0
-	s.sweepResult.returnReportRef = ""
-	s.sweepResult.returnReportRun = 0
-	s.sweepResult.openedID = ""
-	s.sweepResult.loadError = nil
-	s.sweepResult.saveItemIndex = -1
-	s.sweepResult.saveConfirmOverwrite = false
-	s.sweepResult.saveError = ""
+	r.clearReturn()
+	r.clearSave()
+	r.openedID, r.loadError = "", nil
 	s.historyDetailPath = ""
 	if returnToReports {
 		s.reportsTab = returnReportsTab
@@ -298,21 +286,13 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 		Threads:     cloneIntPtrUI(it.Request.Threads),
 		ExtraArgs:   append([]string(nil), cleanedExtra...),
 	}
-	if s.preview != nil {
+	if s.preview != nil || s.service == nil {
 		if s.sweepPresetExists(nodeID, it.Request.Model, it.Request.Engine, trimmed) && !overwriteConfirmed {
 			return false, true, ""
 		}
-		if !s.simulate(previewSaveServicePreset{preset: preset}) {
+		if s.preview == nil || !s.simulate(previewSaveServicePreset{preset: preset}) {
 			s.upsertRecentServiceLocal(preset)
 		}
-		s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
-		return true, false, ""
-	}
-	if s.service == nil {
-		if s.sweepPresetExists(nodeID, it.Request.Model, it.Request.Engine, trimmed) && !overwriteConfirmed {
-			return false, true, ""
-		}
-		s.upsertRecentServiceLocal(preset)
 		s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
 		return true, false, ""
 	}

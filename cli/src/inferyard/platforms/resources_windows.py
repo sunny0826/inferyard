@@ -6,7 +6,7 @@ from pathlib import Path
 from inferyard import SCHEMA_VERSION
 from inferyard.errors import PreflightError
 from inferyard.platforms.identity import process_start_ticks
-from inferyard.platforms.telemetry import Sampler
+from inferyard.platforms.telemetry import Sampler, memory_sample
 
 COLLECTOR = "windows-resource.v1"
 SOURCES = {
@@ -14,14 +14,8 @@ SOURCES = {
     "service_rss": "psutil:Process.memory_info:rss",
 }
 UNAVAILABLE = (
-    "service_cpu_ticks",
-    "system_swap_in",
-    "system_swap_out",
-    "temperature",
-    "frequency",
-    "gpu_utilization",
-    "power",
-    "energy",
+    "service_cpu_ticks", "system_swap_in", "system_swap_out", "temperature",
+    "frequency", "gpu_utilization", "power", "energy",
 )
 
 
@@ -36,8 +30,7 @@ class ResourceSampler(Sampler):
         if proc_root != Path("/proc"):
             raise ValueError("Windows resources require the native platform source")
         super().__init__(store, config)
-        self.clock = clock
-        self.process_lost = False
+        self.clock, self.process_lost = clock, False
         store.observe(
             "collector",
             {
@@ -53,11 +46,8 @@ class ResourceSampler(Sampler):
                     "missing_metrics": ["temperature", "frequency", "power", "energy"],
                 },
                 "unavailable_metrics": {
-                    metric: {
-                        "value": None,
-                        "missing_reason": "windows_resource_metric_not_collected",
-                    }
-                    for metric in UNAVAILABLE
+                    m: {"value": None, "missing_reason": "windows_resource_metric_not_collected"}
+                    for m in UNAVAILABLE
                 },
                 "limitations": [
                     "sampled_memory_not_instantaneous_peak",
@@ -75,7 +65,6 @@ class ResourceSampler(Sampler):
 
     def _read(self, metric, pid, ticks):
         psutil = psutil_module()
-
         try:
             if metric == "service_rss":
                 value = 0
@@ -90,9 +79,7 @@ class ResourceSampler(Sampler):
                     value += part
             else:
                 value = psutil.virtual_memory().available
-            if type(value) is not int or value < 0:
-                return None, "invalid_memory_value"
-            return value, None
+            return (value, None) if type(value) is int and value >= 0 else (None, "invalid_memory_value")
         except psutil.AccessDenied, PermissionError:
             return None, "permission_denied"
         except PreflightError as exc:
@@ -111,18 +98,9 @@ class ResourceSampler(Sampler):
             value, reason = self._read(metric, pid, ticks)
             service = metric == "service_rss"
             samples.append(
-                {
-                    "phase": self.phase,
-                    "request_id": self.request_id,
-                    "metric_name": metric,
-                    "value": value,
-                    "unit": "bytes",
-                    "source": source,
-                    "read_started_ns": started,
-                    "read_finished_ns": self.clock(),
-                    "server_pid": pid if service else None,
-                    "process_start_ticks": ticks if service else None,
-                    "missing_reason": reason,
-                }
+                memory_sample(
+                    self.phase, self.request_id, metric, value, source, started, self.clock(),
+                    pid if service else None, ticks if service else None, reason,
+                )
             )
         return samples

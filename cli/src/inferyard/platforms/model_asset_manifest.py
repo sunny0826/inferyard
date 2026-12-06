@@ -25,22 +25,16 @@ def _single_gguf_entry(target, *, expected_count=None, expected_index=None):
         raise PreflightError("engine_fit_single_gguf_required")
     st = resolved.stat()
     before = file_stamp(st)
-    size = st.st_size
     metadata = read_metadata(resolved, extra_keys=("split.count", "split.no"))
     count, index = metadata.get("split.count"), metadata.get("split.no")
-    if expected_count is not None:
-        if (count is not None and (type(count) is not int or count != expected_count)) or (
-            index is not None and (type(index) is not int or index != expected_index)
-        ):
-            raise PreflightError("engine_fit_split_gguf_unsupported")
-    elif (count is not None and type(count) is not int) or (
-        index is not None and type(index) is not int
+    if (count is not None and (type(count) is not int or (expected_count is not None and count != expected_count))) or (
+        index is not None and (type(index) is not int or (expected_count is not None and index != expected_index))
     ):
         raise PreflightError("engine_fit_split_gguf_unsupported")
     if file_stamp(resolved.stat()) != before:
         raise PreflightError("engine_fit_model_changed_during_stat")
-    entry_name = target.name if expected_count is not None else resolved.name
-    return resolved, {"path": entry_name, "size": size, "mtime_ns": st.st_mtime_ns}, count, index
+    name = target.name if expected_count is not None else resolved.name
+    return resolved, {"path": name, "size": st.st_size, "mtime_ns": st.st_mtime_ns}, count, index
 
 
 def _multi_shard_gguf_entries(root, total):
@@ -49,16 +43,12 @@ def _multi_shard_gguf_entries(root, total):
     parsed = parse_gguf_shard_filename(root.name)
     if parsed is None or parsed[1] != 1 or parsed[2] != total:
         raise PreflightError("engine_fit_split_gguf_incomplete")
-    prefix = parsed[0]
     entries = []
     for shard_no in range(1, total + 1):
-        shard_path = root.parent / f"{prefix}-{shard_no:05d}-of-{total:05d}.gguf"
+        shard_path = root.parent / f"{parsed[0]}-{shard_no:05d}-of-{total:05d}.gguf"
         if not shard_path.exists() and not shard_path.is_symlink():
             raise PreflightError("engine_fit_split_gguf_incomplete")
-        _, entry, _, _ = _single_gguf_entry(
-            shard_path, expected_count=total, expected_index=shard_no - 1
-        )
-        entries.append(entry)
+        entries.append(_single_gguf_entry(shard_path, expected_count=total, expected_index=shard_no - 1)[1])
     return entries
 
 
@@ -71,21 +61,13 @@ def model_asset_manifest(path, *, definition=MODEL_ASSETS_DEFINITION):
 
         if definition is None:
             raise UnsupportedFormat("model-assets", "unversioned", (MODEL_ASSETS_DEFINITION,))
-
-        require_version(
-            {"definition": definition}, "definition", (MODEL_ASSETS_DEFINITION,), "model-assets"
-        )
+        require_version({"definition": definition}, "definition", (MODEL_ASSETS_DEFINITION,), "model-assets")
         return {"kind": "directory", **model_manifest(path, definition=definition)}
     try:
         root, entry, count, index = _single_gguf_entry(path)
-        if index is not None and index != 0:
+        if index not in (None, 0) or (count is not None and count < 1):
             raise PreflightError("engine_fit_split_gguf_unsupported")
-        if count is not None and count != 1:
-            if count < 1:
-                raise PreflightError("engine_fit_split_gguf_unsupported")
-            entries = _multi_shard_gguf_entries(root, count)
-        else:
-            entries = [entry]
+        entries = _multi_shard_gguf_entries(root, count) if count not in (None, 1) else [entry]
         return {"kind": "gguf", "path": str(root), "files": entries}
     except PreflightError:
         raise

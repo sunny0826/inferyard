@@ -1,19 +1,60 @@
-"""Operator-bound length preparation; management calls only, no generation."""
+"""Operator-bound length preparation and bounded measured search; management calls only."""
 
 import asyncio
-import os
+import hashlib
 from dataclasses import asdict
 
-from inferyard.errors import EvidenceError, PreflightError
+from inferyard.contracts.length_spec import validate_spec
 from inferyard.contracts.validation import json_bytes
+from inferyard.errors import EvidenceError, PreflightError
 from inferyard.evidence.storage import atomic_bytes, new_output, read_json, sha256_file
 from inferyard.provenance import tool_source_hash
 from inferyard.registry import adapter_factory
 from inferyard.runtime.batch_state import bind_service
-from inferyard.contracts.length_spec import validate_spec
-from inferyard.runtime.length_builder import fit_length
-from inferyard.runtime.runner import Dependencies, transport_config
+from inferyard.runtime.runner import Dependencies, resolve_secret, transport_config
 from inferyard.runtime.template_tokens import count_template
+
+
+async def fit_length(spec, counter, *, observe=lambda record: None):
+    validate_spec(spec)
+    limit = min(
+        spec["max_repetitions"],
+        (spec["max_characters"] - len(spec["prefix"]) - len(spec["suffix"]))
+        // len(spec["padding_unit"]),
+    )
+    tried, trace = set(), []
+    low, high, candidate = 0, None, 0
+    while len(trace) < spec["max_probes"]:
+        if candidate in tried or not 0 <= candidate <= limit:
+            break
+        tried.add(candidate)
+        prompt = spec["prefix"] + spec["padding_unit"] * candidate + spec["suffix"]
+        measurement = await counter(prompt)
+        count = measurement.get("input_tokens")
+        if type(count) is not int or count < 0 or measurement.get("verification") != "verified":
+            raise EvidenceError("length_counter_unverified")
+        record = {
+            "repetitions": candidate,
+            "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+            "measurement": measurement,
+        }
+        trace.append(record)
+        observe(record)
+        if abs(count - spec["target_tokens"]) <= spec["tolerance_tokens"]:
+            return {"status": "matched", "prompt": prompt, "selected": record, "probes": trace}
+        if count < spec["target_tokens"]:
+            low = candidate
+            candidate = (low + high) // 2 if high is not None else min(limit, max(1, candidate * 2))
+        else:
+            high = candidate
+            candidate = (low + high) // 2
+    return {
+        "status": "search_exhausted",
+        "prompt": None,
+        "selected": None,
+        "probes": trace,
+        "reason": "bounded_search_did_not_find_match_not_proof_of_impossibility",
+    }
 
 
 async def prepare(request, dependencies=None):
@@ -27,10 +68,7 @@ async def prepare(request, dependencies=None):
     ):
         raise PreflightError("declared_length_context_budget_exceeded")
     deps = dependencies or Dependencies(adapter=adapter_factory(config["engine"]["adapter"]))
-    secret_name = config["endpoint"].get("api_key_env")
-    secret = os.environ.get(secret_name) if secret_name else None
-    if secret_name and not secret:
-        raise PreflightError("credential_reference_unavailable")
+    secret = resolve_secret(config)
     with deps.lock() as lock:
         if lock.state and lock.state.get("dirty"):
             raise PreflightError("length_preparation_requires_clean_service")

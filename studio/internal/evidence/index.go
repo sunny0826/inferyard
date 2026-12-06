@@ -47,7 +47,7 @@ func Index(root string) ResultIndex {
 			return
 		}
 		if exists(filepath.Join(dir, "inputs.json")) {
-			run, err := readRun(dir, batch)
+			run, err := ReadRun(dir, batch)
 			if err != nil {
 				index.Skipped++
 				return
@@ -56,7 +56,7 @@ func Index(root string) ResultIndex {
 			return
 		}
 		if exists(filepath.Join(dir, "batch.json")) {
-			raw, err := readObject(filepath.Join(dir, "batch.json"))
+			raw, err := ReadRegularJSONObject(filepath.Join(dir, "batch.json"))
 			if err != nil {
 				index.Skipped++
 				return
@@ -92,7 +92,7 @@ func Index(root string) ResultIndex {
 	return index
 }
 func exists(path string) bool { _, err := os.Lstat(path); return !os.IsNotExist(err) }
-func readObject(path string) (json.RawMessage, error) {
+func ReadRegularJSONObject(path string) (json.RawMessage, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -113,9 +113,9 @@ func readObject(path string) (json.RawMessage, error) {
 	}
 	return raw, nil
 }
-func readRun(dir, batch string) (Run, error) {
+func ReadRun(dir, batch string) (Run, error) {
 	run := Run{Path: dir, BatchPath: batch, State: Partial}
-	raw, err := readObject(filepath.Join(dir, "inputs.json"))
+	raw, err := ReadRegularJSONObject(filepath.Join(dir, "inputs.json"))
 	if err != nil {
 		return run, err
 	}
@@ -135,7 +135,7 @@ func readRun(dir, batch string) (Run, error) {
 	if !exists(filepath.Join(dir, "manifest.json")) {
 		return run, nil
 	}
-	raw, err = readObject(filepath.Join(dir, "manifest.json"))
+	raw, err = ReadRegularJSONObject(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		return run, err
 	}

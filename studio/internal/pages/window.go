@@ -319,43 +319,45 @@ type viewState struct {
 	processesLoadedAt                                                                                       time.Time
 }
 
-func (s *viewState) work(fn func() (string, *core.ApiError)) {
-	s.workAs("", fn)
-}
+func (s *viewState) work(fn func() (string, *core.ApiError)) { s.startWork("", "", false, fn) }
 
 func (s *viewState) workAs(action string, fn func() (string, *core.ApiError)) {
-	s.startWorkAs(action, "", fn)
+	s.startWork(action, "", false, fn)
 }
 
 func (s *viewState) workAsForNode(action, targetNode string, fn func() (string, *core.ApiError)) {
-	s.startWorkAs(action, targetNode, fn)
+	s.startWork(action, targetNode, false, fn)
 }
 
-func (s *viewState) startWorkAs(action, targetNode string, fn func() (string, *core.ApiError)) {
-	if s.previewAction() {
-		return
-	}
-	if s.busy {
+func (s *viewState) workDownload(fn func() (string, *core.ApiError)) {
+	s.startWork("", "", true, fn)
+}
+
+func (s *viewState) startWork(action, targetNode string, syncDownloads bool, fn func() (string, *core.ApiError)) {
+	if s.previewAction() || s.busy {
 		return
 	}
 	originPage := s.selected
-	s.busy = true
-	s.busyAction = action
-	s.failure = nil
-	s.failurePage = ""
-	s.pendingToast = ""
+	s.busy, s.busyAction = true, action
+	s.failure, s.failurePage, s.pendingToast = nil, "", ""
 	go func() {
 		message, e := fn()
 		if s.ctx != nil && s.ctx.Err() != nil {
 			return
 		}
-		if s.updateWindow != nil {
-			s.updateWindow(func() { s.finishWorkOnTarget(originPage, targetNode, message, e) })
-		} else if s.win != nil {
-			s.win.Update(func() { s.finishWorkOnTarget(originPage, targetNode, message, e) })
-		} else {
+		var downloads []core.DownloadTask
+		if syncDownloads && s.service != nil {
+			downloads = s.service.Downloads()
+		}
+		if s.updateWindow == nil && s.win == nil {
 			return
 		}
+		s.updateView(func() {
+			if downloads != nil {
+				s.downloads = downloads
+			}
+			s.finishWorkOnTarget(originPage, targetNode, message, e)
+		})
 		if s.win != nil {
 			s.refresh(true)
 		}
@@ -364,14 +366,6 @@ func (s *viewState) startWorkAs(action, targetNode string, fn func() (string, *c
 
 func (s *viewState) actionBusy(action string) bool {
 	return s.busy && action != "" && s.busyAction == action
-}
-
-func (s *viewState) finishWork(message string, e *core.ApiError) {
-	s.finishWorkOnTarget(s.selected, "", message, e)
-}
-
-func (s *viewState) finishWorkOnPage(originPage, message string, e *core.ApiError) {
-	s.finishWorkOnTarget(originPage, "", message, e)
 }
 
 func (s *viewState) finishWorkOnTarget(originPage, targetNode, message string, e *core.ApiError) {

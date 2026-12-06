@@ -175,20 +175,16 @@ func (s *viewState) submitPairingDecision(request remote.PairingRequest, option 
 		}
 	}
 	record, err := decide(remote.PairingDecision{RequestID: request.RequestID, Option: option, DisplayName: displayName})
-	if option == remote.PairingReject {
-		s.nodes.pairingRequests = nil
-		s.nodes.approveRequestID, s.nodes.approveDisplayName = "", ""
-		s.nodes.addOpen = false
-		return
-	}
-	if err != nil {
+	if option != remote.PairingReject && err != nil {
 		s.nodes.pairingErr = err
 		return
 	}
 	s.nodes.pairingRequests = nil
 	s.nodes.approveRequestID, s.nodes.approveDisplayName = "", ""
 	s.nodes.addOpen = false
-	s.selectViewNode(record.NodeID)
+	if option != remote.PairingReject {
+		s.selectViewNode(record.NodeID)
+	}
 }
 
 func (s *viewState) openServiceTunnel(node core.NodeSnapshot, service core.EngineState) {

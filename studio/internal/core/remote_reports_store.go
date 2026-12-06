@@ -67,24 +67,7 @@ func (s *Service) remoteReportDir(nodeID, reportID string, create bool) (string,
 }
 
 func writeRemoteCacheFile(dir, name string, raw []byte) error {
-	file, err := os.CreateTemp(dir, ".import-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := file.Name()
-	defer os.Remove(tmp)
-	if err := file.Chmod(0o600); err != nil {
-		file.Close()
-		return err
-	}
-	if _, err := file.Write(raw); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, name))
+	return writeFileAtomic(dir, filepath.Join(dir, name), raw, 0o600)
 }
 
 func decodeRemoteReportExport(raw json.RawMessage) ([]byte, remoteReportExport, error) {

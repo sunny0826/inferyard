@@ -51,7 +51,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 					})
 				}
 			})
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			cardDivider(c)
 			ui.Row(c).FillWidth().MinHeight(t.Control.MD).AlignItems(ui.Center).Children(func() {
 				components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.badge.detecting")})
 			})
@@ -149,13 +149,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			})
 		}
 
-		collapseReveal(c, "starter-reason-notice", rec.Reason != "" && rec.Reason != "polystrata_hardware_fit" && rec.Reason != "benchmark_hardware_fit", 0, func() {
-			noticeBanner(c, noticeBannerOptions{
-				Kind:    stateInfo,
-				Size:    bannerCompact,
-				Message: deviceLabel(rec.Reason),
-			})
-		})
+		compactNoticeReveal(c, "starter-reason-notice", rec.Reason != "" && rec.Reason != "polystrata_hardware_fit" && rec.Reason != "benchmark_hardware_fit", 0, stateInfo, deviceLabel(rec.Reason))
 
 		hasScoreCol, hasSpeedCol, defaultSpeedKey := starterAnyBenchmark(opts)
 		rowGap := t.Density.Row

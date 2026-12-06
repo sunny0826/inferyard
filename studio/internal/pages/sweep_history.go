@@ -330,16 +330,12 @@ func (s *viewState) renderRecentHistoryRunRowWithLookup(c *ui.Context, r core.Ru
 	runPath := r.Path
 	sweepID := lookup.sweepIDForRun(r)
 	openedSweep := false
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-run-"+runPath)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			Selected:  s.historyDetailPath != "" && s.historyDetailPath == runPath,
-			BoldTitle: true,
-			Leading:   func() { modelIconBox(c, s.modelIconHint(modelTitle), 32, iconR) },
-			Title:     title,
-			Subtitle:  strings.Join(subParts, " · "),
+	compactListRowCard(c, "bench-recent-run-"+runPath, func(iconR float32) listRowOptions {
+		return listRowOptions{
+			Selected: s.historyDetailPath != "" && s.historyDetailPath == runPath,
+			Leading:  func() { modelIconBox(c, s.modelIconHint(modelTitle), 32, iconR) },
+			Title:    title,
+			Subtitle: strings.Join(subParts, " · "),
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					if sweepID != "" {
@@ -359,8 +355,8 @@ func (s *viewState) renderRecentHistoryRunRowWithLookup(c *ui.Context, r core.Ru
 					s.openHistoryRunDetail(runPath)
 				}
 			},
-		})
-	})
+		}
+	}, nil)
 }
 
 func (s *viewState) renderRecentReportRow(c *ui.Context, rep core.ReportSummary) {
@@ -372,12 +368,8 @@ func (s *viewState) renderRecentReportRowWithLookup(c *ui.Context, rep core.Repo
 	repCopy := rep
 	sweepID := lookup.sweepIDForReport(repCopy)
 	openedSweep := false
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-rep-"+rep.ReportId)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			BoldTitle: true,
+	compactListRowCard(c, "bench-recent-rep-"+rep.ReportId, func(iconR float32) listRowOptions {
+		return listRowOptions{
 			Leading: func() {
 				ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
 					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
@@ -406,6 +398,6 @@ func (s *viewState) renderRecentReportRowWithLookup(c *ui.Context, rep core.Repo
 					s.openReport(repCopy.ReportId)
 				}
 			},
-		})
-	})
+		}
+	}, nil)
 }

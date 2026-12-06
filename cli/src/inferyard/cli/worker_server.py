@@ -14,8 +14,13 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import suppress
 from pathlib import Path
+
+
+def _encode_frame(frame: dict) -> str:
+    return json.dumps(frame, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
 
 
 def _warmup_runtime() -> None:
@@ -45,19 +50,15 @@ def _warmup_runtime() -> None:
 
     _compiled_nodes()
     tool_source_hash()
-    try:
+    with suppress(Exception):
         catalog()
-    except Exception:
-        pass
     if sys.platform == "darwin":
-        try:
+        with suppress(Exception):
             from inferyard.platforms.device_macos import apple_gpu_snapshot
             from inferyard.platforms.sensors_macos import warm_sensors
 
             apple_gpu_snapshot(unified_memory=True)
             warm_sensors()
-        except Exception:
-            pass
 
 
 def _sync_environ(target: dict[str, str]) -> None:
@@ -107,11 +108,11 @@ class _CancelTracker:
 
     def request_cancel(self, req_id: object) -> None:
         with self.lock:
+            if req_id is None:
+                return
+            self.cancelled_ids.add(req_id)
             if self.active_id is not None and req_id == self.active_id:
-                self.cancelled_ids.add(req_id)
                 _thread.interrupt_main()
-            elif req_id is not None:
-                self.cancelled_ids.add(req_id)
 
     def cancel_active(self) -> None:
         with self.lock:
@@ -149,8 +150,7 @@ def _execute_one_request(
     req_id = req.get("id")
     raw_argv = req.get("argv")
     argv = [str(item) for item in raw_argv] if isinstance(raw_argv, list) else []
-    req_cwd = req.get("cwd")
-    req_env = req.get("env")
+    req_cwd, req_env = req.get("cwd"), req.get("env")
     stream_events = bool(req.get("stream_events", False))
 
     stdout_buf = io.StringIO()
@@ -162,10 +162,13 @@ def _execute_one_request(
         if stream_events
         else None
     )
+    saved_env, saved_cwd, exit_code = dict(os.environ), os.getcwd(), 0
 
-    saved_env = dict(os.environ)
-    saved_cwd = os.getcwd()
-    exit_code = 0
+    def _restore() -> None:
+        sys.stdout, sys.stderr = real_stdout, real_stderr
+        _sync_environ(saved_env)
+        with suppress(OSError):
+            os.chdir(saved_cwd)
 
     try:
         if not tracker.begin(req_id):
@@ -176,8 +179,7 @@ def _execute_one_request(
                 _sync_environ({str(k): str(v) for k, v in req_env.items()})
             if isinstance(req_cwd, str) and req_cwd:
                 os.chdir(req_cwd)
-            sys.stdout = stdout_buf
-            sys.stderr = stderr_writer
+            sys.stdout, sys.stderr = stdout_buf, stderr_writer
             with live_event_sink(event_cb, worker_mode=True):
                 try:
                     exit_code = _inprocess_main(argv)
@@ -201,58 +203,39 @@ def _execute_one_request(
     finally:
         was_cancelled = tracker.end(req_id)
         try:
-            sys.stdout = real_stdout
-            sys.stderr = real_stderr
-            _sync_environ(saved_env)
-            os.chdir(saved_cwd)
+            _restore()
         except KeyboardInterrupt:
             exit_code = 130
-            sys.stdout = real_stdout
-            sys.stderr = real_stderr
-            _sync_environ(saved_env)
-            try:
-                os.chdir(saved_cwd)
-            except OSError:
-                pass
-        except OSError:
-            pass
+            _restore()
         if was_cancelled and exit_code == 0:
             exit_code = 130
 
+    def _send_done(code: int) -> None:
+        write_frame(
+            {
+                "id": req_id,
+                "type": "done",
+                "exit_code": code,
+                "stdout": stdout_buf.getvalue(),
+                "stderr": stderr_writer.getvalue(),
+            }
+        )
+
     try:
         stderr_writer.flush_trailing()
-        write_frame(
-            {
-                "id": req_id,
-                "type": "done",
-                "exit_code": int(exit_code),
-                "stdout": stdout_buf.getvalue(),
-                "stderr": stderr_writer.getvalue(),
-            }
-        )
+        _send_done(int(exit_code))
     except KeyboardInterrupt:
-        write_frame(
-            {
-                "id": req_id,
-                "type": "done",
-                "exit_code": 130,
-                "stdout": stdout_buf.getvalue(),
-                "stderr": stderr_writer.getvalue(),
-            }
-        )
+        _send_done(130)
 
 
 def _serve_stdio() -> int:
     signal.signal(signal.SIGINT, signal.default_int_handler)
-    real_stdin = sys.stdin
-    real_stdout = sys.stdout
-    real_stderr = sys.stderr
-    write_lock = threading.Lock()
-    tracker = _CancelTracker()
+    real_stdin, real_stdout, real_stderr = sys.stdin, sys.stdout, sys.stderr
+    write_lock, tracker = threading.Lock(), _CancelTracker()
     exec_queue: queue.Queue[dict | None] = queue.Queue()
 
     def write_frame(frame: dict) -> None:
-        line = json.dumps(frame, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
+        line = _encode_frame(frame)
         with write_lock:
             real_stdout.write(line)
             real_stdout.flush()
@@ -262,10 +245,7 @@ def _serve_stdio() -> int:
 
     def _reader() -> None:
         try:
-            while True:
-                raw = real_stdin.readline()
-                if not raw:
-                    break
+            while raw := real_stdin.readline():
                 text = raw.strip()
                 if not text:
                     continue
@@ -273,13 +253,11 @@ def _serve_stdio() -> int:
                     msg = json.loads(text)
                 except ValueError:
                     continue
-                if not isinstance(msg, dict):
-                    continue
-                op = msg.get("op")
-                if op == "exec":
-                    exec_queue.put(msg)
-                elif op == "cancel":
-                    tracker.request_cancel(msg.get("id"))
+                if isinstance(msg, dict):
+                    if msg.get("op") == "exec":
+                        exec_queue.put(msg)
+                    elif msg.get("op") == "cancel":
+                        tracker.request_cancel(msg.get("id"))
         except OSError:
             pass
         finally:
@@ -287,7 +265,6 @@ def _serve_stdio() -> int:
             exec_queue.put(None)
 
     threading.Thread(target=_reader, name="inferyard-worker-stdin", daemon=True).start()
-
     while True:
         try:
             item = exec_queue.get()
@@ -296,6 +273,25 @@ def _serve_stdio() -> int:
         if item is None:
             return 0
         _execute_one_request(item, write_frame, tracker, real_stdout, real_stderr)
+
+
+def _iter_socket_messages(
+    conn: socket.socket, buf: bytearray, chunk_size: int
+) -> Iterator[dict]:
+    while True:
+        while b"\n" in buf:
+            idx = buf.index(b"\n")
+            text = bytes(buf[:idx]).strip().decode("utf-8", errors="replace")
+            del buf[: idx + 1]
+            if not text:
+                continue
+            msg = json.loads(text)
+            if isinstance(msg, dict):
+                yield msg
+        chunk = conn.recv(chunk_size)
+        if not chunk:
+            return
+        buf.extend(chunk)
 
 
 def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
@@ -308,7 +304,6 @@ def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
     if not stat.S_ISDIR(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
         return 2
     os.chmod(sock_dir, 0o700)
-
     _warmup_runtime()
 
     tmp_sock = sock_dir / f".bind-{os.getpid()}-{uuid.uuid4().hex[:8]}.sock"
@@ -325,93 +320,57 @@ def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
         os.replace(tmp_sock, sock_path)
         bound_ino = sock_path.lstat().st_ino
         server.settimeout(1.0)
-
-        real_stdout = sys.stdout
-        real_stderr = sys.stderr
-        last_active = time.monotonic()
+        real_stdout, real_stderr, last_active = sys.stdout, sys.stderr, time.monotonic()
 
         while True:
             if time.monotonic() - last_active >= idle_timeout:
                 return 0
             try:
-                cur_st = sock_path.lstat()
-                if cur_st.st_ino != bound_ino:
+                if sock_path.lstat().st_ino != bound_ino:
                     return 0
             except OSError:
                 return 0
             try:
                 conn, _ = server.accept()
-            except TimeoutError:
-                continue
-            except KeyboardInterrupt:
+            except (TimeoutError, KeyboardInterrupt):
                 continue
             except OSError:
                 return 0
 
             with conn:
                 conn.settimeout(5.0)
-                write_lock = threading.Lock()
-                tracker = _CancelTracker()
+                write_lock, tracker = threading.Lock(), _CancelTracker()
 
                 def send_conn_frame(
                     frame: dict, _conn: socket.socket = conn, _lk: threading.Lock = write_lock
                 ) -> None:
-                    raw = (
-                        json.dumps(frame, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-                        + "\n"
-                    ).encode("utf-8")
+                    raw = _encode_frame(frame).encode("utf-8")
                     with _lk:
-                        try:
+                        with suppress(OSError):
                             _conn.sendall(raw)
-                        except OSError:
-                            pass
 
                 send_conn_frame({"inferyard_worker": 1, "pid": os.getpid()})
-
-                buf = b""
+                buf = bytearray()
                 req: dict | None = None
-                try:
-                    while req is None:
-                        chunk = conn.recv(65536)
-                        if not chunk:
+                with suppress(OSError, ValueError):
+                    for msg in _iter_socket_messages(conn, buf, 65536):
+                        if msg.get("op") == "exec":
+                            req = msg
                             break
-                        buf += chunk
-                        while b"\n" in buf:
-                            line, buf = buf.split(b"\n", 1)
-                            text = line.strip().decode("utf-8", errors="replace")
-                            if not text:
-                                continue
-                            msg = json.loads(text)
-                            if isinstance(msg, dict):
-                                if msg.get("op") == "exec" and req is None:
-                                    req = msg
-                                elif msg.get("op") == "cancel":
-                                    tracker.request_cancel(msg.get("id"))
-                except (OSError, ValueError):
-                    req = None
+                        if msg.get("op") == "cancel":
+                            tracker.request_cancel(msg.get("id"))
 
                 if req is not None:
                     def _cancel_reader(
                         _conn: socket.socket = conn,
-                        _init_buf: bytes = buf,
+                        _buf: bytearray = buf,
                         _tracker: _CancelTracker = tracker,
                     ) -> None:
-                        rbuf = _init_buf
                         try:
                             _conn.settimeout(None)
-                            while True:
-                                while b"\n" in rbuf:
-                                    ln, rbuf = rbuf.split(b"\n", 1)
-                                    txt = ln.strip().decode("utf-8", errors="replace")
-                                    if not txt:
-                                        continue
-                                    m = json.loads(txt)
-                                    if isinstance(m, dict) and m.get("op") == "cancel":
-                                        _tracker.request_cancel(m.get("id"))
-                                chk = _conn.recv(4096)
-                                if not chk:
-                                    break
-                                rbuf += chk
+                            for m in _iter_socket_messages(_conn, _buf, 4096):
+                                if m.get("op") == "cancel":
+                                    _tracker.request_cancel(m.get("id"))
                         except (OSError, ValueError):
                             pass
                         finally:
@@ -424,16 +383,12 @@ def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
                 last_active = time.monotonic()
     finally:
         server.close()
-        try:
+        with suppress(OSError):
             tmp_sock.unlink(missing_ok=True)
-        except OSError:
-            pass
         if bound_ino is not None:
-            try:
+            with suppress(OSError):
                 if sock_path.lstat().st_ino == bound_ino:
                     sock_path.unlink(missing_ok=True)
-            except OSError:
-                pass
 
 
 def serve_worker(

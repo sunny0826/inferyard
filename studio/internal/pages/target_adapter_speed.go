@@ -164,12 +164,8 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 func (s *viewState) renderRecentUnifiedReportRow(c *ui.Context, rep core.UnifiedReportSummary) {
 	t := tokens(c)
 	repCopy := rep
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-urep-"+rep.ReportRef)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			BoldTitle: true,
+	compactListRowCard(c, "bench-recent-urep-"+rep.ReportRef, func(iconR float32) listRowOptions {
+		return listRowOptions{
 			Leading: func() {
 				ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
 					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
@@ -179,12 +175,10 @@ func (s *viewState) renderRecentUnifiedReportRow(c *ui.Context, rep core.Unified
 			},
 			Title:    reportHeadingFor(c, repCopy.ReportSummary),
 			Subtitle: reportSubheadingFor(c, repCopy.ReportSummary),
-			Trailing: func() {
-				inlineBadge(c, tr(c, "common.report"), stateSuccess, badgeOptions{Size: sizeSM})
-			},
-			OnClick: func() { s.openReport(repCopy.ReportRef) },
-		})
-	})
+			Trailing: func() { inlineBadge(c, tr(c, "common.report"), stateSuccess, badgeOptions{Size: sizeSM}) },
+			OnClick:  func() { s.openReport(repCopy.ReportRef) },
+		}
+	}, nil)
 }
 
 func (s *viewState) syncRemoteSpeedCurrent(node core.NodeSnapshot) {
@@ -196,11 +190,7 @@ func (s *viewState) syncRemoteSpeedCurrent(node core.NodeSnapshot) {
 		if job.Task.TaskId == w.current.id && job.Task.ContextSpeed != nil {
 			updated := speedFromTask(job.Task)
 			updated.nodeID = node.Record.NodeID
-			if w.current.result != nil {
-				updated.result = w.current.result
-				updated.samples = w.current.samples
-				updated.summary = w.current.summary
-			}
+			preserveSpeedResult(w.current, updated)
 			w.current = updated
 			return
 		}
@@ -209,13 +199,12 @@ func (s *viewState) syncRemoteSpeedCurrent(node core.NodeSnapshot) {
 
 func (s *viewState) syncRemoteSpeedHistory() {
 	w := s.ensureSpeedWorkspace()
-	var localOnly []*speedTask
+	var localOnly, remoteItems []*speedTask
 	for _, item := range w.history {
 		if item != nil && item.nodeID == "" {
 			localOnly = append(localOnly, item)
 		}
 	}
-	var remoteItems []*speedTask
 	for _, snap := range s.nodes.snapshots {
 		if snap.Record.NodeID == "" || snap.Record.NodeID == core.LocalNodeID {
 			continue
@@ -227,11 +216,7 @@ func (s *viewState) syncRemoteSpeedHistory() {
 			r := speedFromTask(job.Task)
 			r.nodeID = snap.Record.NodeID
 			if w.current != nil && w.current.nodeID == snap.Record.NodeID && w.current.id == r.id {
-				if w.current.result != nil {
-					r.result = w.current.result
-					r.samples = w.current.samples
-					r.summary = w.current.summary
-				}
+				preserveSpeedResult(w.current, r)
 				w.current = r
 			}
 			remoteItems = append(remoteItems, r)
@@ -240,7 +225,10 @@ func (s *viewState) syncRemoteSpeedHistory() {
 	w.history = append(localOnly, remoteItems...)
 }
 
-func (s *viewState) cancelRemoteSpeed(nodeID, id string) {
+func (s *viewState) cancelRemoteBenchmarkJob(actionKey, nodeID, jobID, toastKey string, afterSync func()) {
+	if nodeID == "" || jobID == "" {
+		return
+	}
 	cancelFn := s.nodes.cancelBenchmarkFn
 	if cancelFn == nil && s.service != nil {
 		cancelFn = s.service.CancelNodeBenchmark
@@ -248,14 +236,22 @@ func (s *viewState) cancelRemoteSpeed(nodeID, id string) {
 	if cancelFn == nil {
 		return
 	}
-	s.performRemoteAction("cancel-remote-speed", func() (string, *core.ApiError) {
-		_, err := cancelFn(s.nodeContext(), nodeID, id)
-		if err != nil {
+	s.performRemoteAction(actionKey, func() (string, *core.ApiError) {
+		if _, err := cancelFn(s.nodeContext(), nodeID, jobID); err != nil {
 			return "", err
 		}
-		s.updateView(s.syncNodeState)
-		return l10n.TR("speed.toast.cancel_requested"), nil
+		s.updateView(func() {
+			s.syncNodeState()
+			if afterSync != nil {
+				afterSync()
+			}
+		})
+		return l10n.TR(toastKey), nil
 	})
+}
+
+func (s *viewState) cancelRemoteSpeed(nodeID, id string) {
+	s.cancelRemoteBenchmarkJob("cancel-remote-speed", nodeID, id, "speed.toast.cancel_requested", nil)
 }
 
 func (s *viewState) openRemoteSpeed(nodeID string, task core.RunTask) {
@@ -272,46 +268,20 @@ func (s *viewState) openRemoteSpeedTask(selected *speedTask) {
 	s.closeOpenedReport()
 	s.selected = "reports"
 	s.reportsTab = reportsTabSpeed
-	cp := *selected
-	cp.samples, cp.summary, cp.result = nil, nil, nil
 	readFn := s.nodes.readContextSpeedFn
 	if readFn == nil && s.service != nil {
 		readFn = s.service.ReadNodeContextSpeed
 	}
 	if readFn == nil {
+		cp := *selected
+		cp.samples, cp.summary, cp.result = nil, nil, nil
 		w.opened = &cp
 		return
 	}
-	apply := func(res inferyard.ContextSpeedResult, e *core.ApiError) {
-		w.reading = false
-		if e != nil {
-			errCopy := *e
-			w.readErr = &errCopy
-			w.readError = formatSpeedErrorText(e)
-			return
-		}
-		w.readErr = nil
-		applySpeedResult(&cp, res)
-		w.opened = &cp
-	}
-	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
-		w.opened, w.readError, w.readErr, w.reading = &cp, "", nil, false
-		res, e := readFn(s.nodeContext(), cp.nodeID, cp.id)
-		apply(res, e)
-		return
-	}
-	w.readSeq++
-	seq := w.readSeq
-	w.opened, w.readError, w.readErr, w.reading = &cp, "", nil, true
-	go func() {
-		res, e := readFn(s.nodeContext(), cp.nodeID, cp.id)
-		s.updateView(func() {
-			if w.opened == nil || w.opened.id != cp.id || w.readSeq != seq {
-				return
-			}
-			apply(res, e)
-		})
-	}()
+	nodeID, taskID := selected.nodeID, selected.id
+	s.loadSpeedTaskAsync(selected, s.preview != nil, func() (inferyard.ContextSpeedResult, *core.ApiError) {
+		return readFn(s.nodeContext(), nodeID, taskID)
+	})
 }
 
 func (s *viewState) selectRemoteTask(id string) {
@@ -341,11 +311,7 @@ func (s *viewState) refreshRemoteViewedDetail() {
 	}
 	for _, job := range s.activeNode().Jobs {
 		if job.Task.TaskId == s.detailID {
-			d := core.RunTaskDetail{
-				Task:      job.Task,
-				Progress:  job.Progress,
-				Resources: job.Resources,
-			}
+			d := core.RunTaskDetail{Task: job.Task, Progress: job.Progress, Resources: job.Resources}
 			s.detail, s.detailError = &d, nil
 			return
 		}
@@ -353,26 +319,5 @@ func (s *viewState) refreshRemoteViewedDetail() {
 }
 
 func (s *viewState) cancelRemoteTaskByID(jobID string) {
-	nodeID := s.activeNodeID()
-	if nodeID == "" || jobID == "" {
-		return
-	}
-	cancelFn := s.nodes.cancelBenchmarkFn
-	if cancelFn == nil && s.service != nil {
-		cancelFn = s.service.CancelNodeBenchmark
-	}
-	if cancelFn == nil {
-		return
-	}
-	s.performRemoteAction("cancel-remote-job", func() (string, *core.ApiError) {
-		_, err := cancelFn(s.nodeContext(), nodeID, jobID)
-		if err != nil {
-			return "", err
-		}
-		s.updateView(func() {
-			s.syncNodeState()
-			s.refreshRemoteViewedDetail()
-		})
-		return l10n.TR("dashboard.toast.cancel_requested"), nil
-	})
+	s.cancelRemoteBenchmarkJob("cancel-remote-job", s.activeNodeID(), jobID, "dashboard.toast.cancel_requested", s.refreshRemoteViewedDetail)
 }

@@ -136,73 +136,45 @@ func (w *viewState) candidateFields(c *ui.Context) {
 	w.bundleSelection(c)
 	w.localSelectionView(c)
 	handoffNotice := lmStudioHandoffNotice(w)
-	collapseReveal(c, "candidate-lmstudio-handoff", handoffNotice != "", t.Density.Tight, func() {
-		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateInfo,
-			Size:    bannerCompact,
-			Message: handoffNotice,
-		})
-	})
+	compactNoticeReveal(c, "candidate-lmstudio-handoff", handoffNotice != "", t.Density.Tight, stateInfo, handoffNotice)
 	createDisabled := w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || len(compatModels) == 0 || revoked || !hasEligible || len(w.checkedBundles()) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
-	collapseReveal(c, "candidate-engine-revoked", revoked, t.Density.Tight, func() {
-		el := w.eligibility(w.engine)
-		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-			statusBadge(c, tr(c, "dashboard.candidate.revoked_badge"), stateColor(c, stateWarning))
-			prettyText(c, trf(c, "dashboard.candidate.revoked_reason", "engine", w.engine, "reason", human(el.Reason))).Grow(1).MinWidth(160)
-			outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() {
-				w.navigateTo("engines", "")
-			})
+	hintStrip := func(key string, show bool, body func()) {
+		collapseReveal(c, key, show, t.Density.Tight, func() {
+			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(body)
 		})
+	}
+	hintStrip("candidate-engine-revoked", revoked, func() {
+		el := w.eligibility(w.engine)
+		statusBadge(c, tr(c, "dashboard.candidate.revoked_badge"), stateColor(c, stateWarning))
+		prettyText(c, trf(c, "dashboard.candidate.revoked_reason", "engine", w.engine, "reason", human(el.Reason))).Grow(1).MinWidth(160)
+		outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() { w.navigateTo("engines", "") })
 	})
 	showNoEligible := !revoked && !hasEligible && w.checks.Checking == 0 && !w.engineVerifyPending
-	collapseReveal(c, "candidate-no-eligible-engine", showNoEligible, t.Density.Tight, func() {
+	hintStrip("candidate-no-eligible-engine", showNoEligible, func() {
 		if badName, badEl, ok := w.firstIneligibleEngine(); ok {
-			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-				statusBadge(c, tr(c, "common.unavailable"), stateColor(c, stateWarning))
-				prettyText(c, badName+" · "+human(badEl.Reason)).Grow(1).MinWidth(160)
-				outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() {
-					w.navigateTo("engines", "")
-				})
-			})
-		} else {
-			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-				components.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
-				prettyText(c, tr(c, "dashboard.candidate.no_engines")).Grow(1).MinWidth(160)
-				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-					outlineIconButton(c, remixicon.Download, tr(c, "common.action.go_overview")).OnClick(func() {
-						w.navigateTo("engines", "")
-					})
-					outlineIconButton(c, remixicon.Link, tr(c, "common.action.register_local_engine")).OnClick(func() {
-						w.openLocalEngineWizard("")
-					})
-				})
-			})
+			statusBadge(c, tr(c, "common.unavailable"), stateColor(c, stateWarning))
+			prettyText(c, badName+" · "+human(badEl.Reason)).Grow(1).MinWidth(160)
+			outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() { w.navigateTo("engines", "") })
+			return
 		}
-	})
-	collapseReveal(c, "candidate-no-compat-models", engineReady && len(compatModels) == 0, t.Density.Tight, func() {
-		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-			components.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary)
-			prettyText(c, tr(c, "dashboard.candidate.no_compatible_models_hint")).Grow(1).MinWidth(160)
-			outlineIconButton(c, remixicon.Download, tr(c, "common.action.download_model")).OnClick(func() {
-				w.navigateTo("models", "")
-			})
+		components.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
+		prettyText(c, tr(c, "dashboard.candidate.no_engines")).Grow(1).MinWidth(160)
+		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			outlineIconButton(c, remixicon.Download, tr(c, "common.action.go_overview")).OnClick(func() { w.navigateTo("engines", "") })
+			outlineIconButton(c, remixicon.Link, tr(c, "common.action.register_local_engine")).OnClick(func() { w.openLocalEngineWizard("") })
 		})
+	})
+	hintStrip("candidate-no-compat-models", engineReady && len(compatModels) == 0, func() {
+		components.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary)
+		prettyText(c, tr(c, "dashboard.candidate.no_compatible_models_hint")).Grow(1).MinWidth(160)
+		outlineIconButton(c, remixicon.Download, tr(c, "common.action.download_model")).OnClick(func() { w.navigateTo("models", "") })
 	})
 	collapseReveal(c, "candidate-orphan-actions", w.engineState.State == "orphaned", t.Density.Tight, func() {
 		w.stopOrphanButton(c)
 	})
-	collapseReveal(c, "candidate-battery-warning", macOSBatteryWarning(w.device.Snapshot), t.Density.Tight, func() {
-		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateWarning,
-			Size:    bannerCompact,
-			Message: tr(c, "dashboard.candidate.macos_battery_warning"),
-		})
-	})
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+	compactNoticeReveal(c, "candidate-battery-warning", macOSBatteryWarning(w.device.Snapshot), t.Density.Tight, stateWarning, tr(c, "dashboard.candidate.macos_battery_warning"))
+	cardDivider(c)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		if primaryButton(c, tr(c, "dashboard.candidate.start")).Disabled(createDisabled).Clicked() {
 			w.startBenchmark()
@@ -350,7 +322,7 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 	if b.NextAction == "resume" {
 		label = tr(c, "dashboard.run.resume_button")
 	}
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+	cardDivider(c)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		if primaryButton(c, label).Disabled(w.busy || !w.runServiceReady(*b)).Clicked() {
 			if w.simulate(previewStartRun{bundle: b.Bundle}) {

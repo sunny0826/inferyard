@@ -2,13 +2,16 @@ package pages
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -54,7 +57,7 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 				endpointError, pidError := resumeErrors(s.endpoint, s.pid)
 				monoField(c, tr(c, "dashboard.resume.endpoint_label"), tr(c, "dashboard.resume.endpoint_desc"), "", endpointError, &s.endpoint)
 				monoField(c, tr(c, "dashboard.resume.pid_label"), tr(c, "dashboard.resume.pid_desc"), "", pidError, &s.pid)
-				ui.Box(c).FillWidth().Height(1).Background(tokens(c).Color.BorderSubtle)
+				cardDivider(c)
 				ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.CardGap).Children(func() {
 					if outlineButton(c, tr(c, "dashboard.resume.close_button")).Clicked() {
 						if s.resumeDirty() {
@@ -77,13 +80,7 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 			s.closeResumeDialog()
 		}
 	}
-	if studioAlertDialog(c, &s.resumeDiscardConfirm, components.AlertDialogOptions{
-		DialogOptions: components.DialogOptions{Label: tr(c, "dashboard.resume.discard_label")},
-		Title:         tr(c, "dashboard.resume.discard_title"),
-		Message:       tr(c, "dashboard.resume.discard_message"),
-		ConfirmLabel:  tr(c, "dashboard.resume.discard_confirm"),
-		CancelLabel:   tr(c, "dashboard.resume.discard_cancel"),
-	}) == components.DialogConfirmed {
+	if confirmAlertDialog(c, &s.resumeDiscardConfirm, tr(c, "dashboard.resume.discard_label"), tr(c, "dashboard.resume.discard_title"), tr(c, "dashboard.resume.discard_message"), tr(c, "dashboard.resume.discard_confirm"), tr(c, "dashboard.resume.discard_cancel"), false) == components.DialogConfirmed {
 		s.closeResumeDialog()
 	}
 }
@@ -190,4 +187,147 @@ func benchmarkTaskTitle(c *ui.Context, task core.RunTask) string {
 		return base
 	}
 	return label
+}
+
+func macOSBatteryWarning(raw json.RawMessage) bool {
+	snapshot, err := parseDeviceSnapshot(raw)
+	if err != nil || snapshot == nil {
+		return false
+	}
+	hw := snapshot.object("hardware")
+	if hw == nil {
+		return false
+	}
+	platform, _ := hw["platform"].(string)
+	if platform != "Darwin" {
+		return false
+	}
+	online, ok := hw["ac_online"].(bool)
+	return ok && !online
+}
+
+func failureView(c *ui.Context, title string, e *core.ApiError, next string) {
+	balancedText(c, title).Bold().TextColor(stateColor(c, stateDanger))
+	if e != nil {
+		errorView(c, e)
+	} else {
+		compactNotice(c, stateDanger, tr(c, "dashboard.failure.no_detail"))
+	}
+	if next != "" {
+		prettyText(c, next).TextColor(tokens(c).Color.FgSecondary)
+	}
+}
+
+func localBackendLabel(family string) string {
+	switch family {
+	case "llama-cpp":
+		if runtime.GOOS == "darwin" {
+			return l10n.TR("dashboard.exec.backend_llamacpp_metal")
+		}
+		return "llama.cpp"
+	case "mlx-lm":
+		return l10n.TR("dashboard.exec.backend_mlx_metal")
+	case "":
+		return l10n.TR("core.registry.source.local_engine")
+	default:
+		return cmp.Or(engineFamilyTitle(family, ""), family)
+	}
+}
+
+func (w *viewState) selectedModel() *core.ModelAsset {
+	for i := range w.registry.Models {
+		if w.registry.Models[i].Name == w.model {
+			return &w.registry.Models[i]
+		}
+	}
+	return nil
+}
+
+func localSummaryContextSize(w *viewState) int64 {
+	if w == nil {
+		return defaultBenchmarkContextSize
+	}
+	if reused, ok := w.reusableStandaloneService(w.model, w.engine); ok && reused.ContextSize > 0 {
+		return reused.ContextSize
+	}
+	model := w.selectedModel()
+	if model == nil {
+		return w.benchmarkDefaultContext(core.ModelAsset{}, false, defaultBenchmarkContextSize)
+	}
+	return w.benchmarkDefaultContext(*model, true, defaultBenchmarkContextSize)
+}
+
+func prismBackendLabel(w *viewState) string {
+	if el, ok := w.checks.Engines[w.engine]; ok {
+		if el.Mode == "cpu" {
+			return "CPU"
+		}
+		if label, found := l10nLookupPrefix("", "common.accel.", el.Mode); found {
+			return label
+		}
+		if el.Modes != nil && !el.Modes["metal"] {
+			return "CPU"
+		}
+	}
+	if snapshot, err := parseDeviceSnapshot(w.device.Snapshot); err == nil && snapshot != nil {
+		hw := snapshot.object("hardware")
+		platform, _ := hw["platform"].(string)
+		if appleSilicon, ok := hw["apple_silicon"].(bool); ok && !appleSilicon {
+			return "CPU"
+		}
+		if platform == "" || platform == "Darwin" {
+			for _, item := range hw.object("gpu").list("devices") {
+				if deviceItem(item).flag("metal_supported") {
+					return l10n.TR("common.accel.metal")
+				}
+			}
+		}
+		if platform != "" && platform != "Darwin" {
+			return "CPU"
+		}
+	}
+	if el, ok := w.checks.Engines[w.engine]; ok && el.Modes != nil && el.Modes["metal"] {
+		return l10n.TR("common.accel.metal")
+	}
+	return "CPU"
+}
+
+func polystrataBackendLabel(w *viewState) string {
+	if w != nil {
+		if el, ok := w.checks.Engines[w.engine]; ok {
+			if label, found := l10nLookupPrefix("", "dashboard.exec.polystrata_", el.Mode); found {
+				return label
+			}
+		}
+	}
+	return "PolyStrata"
+}
+
+func launchSummaryLine(w *viewState) string {
+	if w == nil || w.engine == "" || w.model == "" {
+		return ""
+	}
+	thinking := reasoningModeSummaryLabel(w.effectiveReasoningMode())
+	backend := prismBackendLabel(w)
+	if e := w.localEngine(); e != nil {
+		if e.Family == "lmstudio" {
+			return l10n.TRf("dashboard.exec.summary_lmstudio", "backend", localBackendLabel(e.Family), "thinking", thinking)
+		}
+		if inferyard.IsStrataServerFamily(e.Family) {
+			return l10n.TRf("dashboard.exec.summary_polystrata_thinking", "backend", polystrataBackendLabel(w), "thinking", thinking)
+		}
+		backend = localBackendLabel(e.Family)
+	}
+	return l10n.TRf("dashboard.exec.summary_local", "backend", backend, "context", localSummaryContextSize(w), "thinking", thinking)
+}
+
+func lmStudioHandoffNotice(w *viewState) string {
+	if w == nil {
+		return ""
+	}
+	e := w.localEngine()
+	if e == nil || e.Family != "lmstudio" || len(w.checkedBundles()) <= 1 {
+		return ""
+	}
+	return l10n.TR("dashboard.exec.lmstudio_handoff")
 }

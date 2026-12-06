@@ -109,14 +109,6 @@ func (s *Service) reportForCompare(reference string) (*ReportIndex, *ApiError) {
 	return s.ReportIndex(reference)
 }
 
-func cloneCompareRequest(request *ReportRequest) *ReportRequest {
-	if request == nil {
-		return nil
-	}
-	copy := clone(*request)
-	return &copy
-}
-
 func compareReportCases(left, right *ReportRun) []ReportCompareCase {
 	var leftRequests, rightRequests []ReportRequest
 	leftRunID, rightRunID, runID := "", "", ""
@@ -140,7 +132,7 @@ func compareReportCases(left, right *ReportRun) []ReportCompareCase {
 	appendCase := func(caseID string, leftRequest, rightRequest *ReportRequest) {
 		out = append(out, ReportCompareCase{
 			RunID: runID, CaseID: caseID, LeftRunID: leftRunID, RightRunID: rightRunID,
-			Left: cloneCompareRequest(leftRequest), Right: cloneCompareRequest(rightRequest),
+			Left: clone(leftRequest), Right: clone(rightRequest),
 		})
 	}
 	for i := range leftRequests {
@@ -213,37 +205,32 @@ func (s *Service) CompareReports(leftRef, rightRef string) (*ReportComparison, *
 		LeftQuality: aggregateReportQuality(left.Runs), RightQuality: aggregateReportQuality(right.Runs),
 		Runs: []ReportCompareRun{}, Cases: []ReportCompareCase{},
 	}
+	recordBackend := func(backend string, primary *string, list *[]string, seen map[string]bool) {
+		if backend == "" {
+			return
+		}
+		if *primary == "" {
+			*primary = backend
+		}
+		if !seen[backend] {
+			seen[backend] = true
+			*list = append(*list, backend)
+		}
+	}
 	leftSeen, rightSeen := map[string]bool{}, map[string]bool{}
 	for _, runs := range pairReportRuns(left.Runs, right.Runs) {
 		pair := ReportCompareRun{}
 		if runs.left != nil {
 			metrics := metricsForReportRun(*runs.left)
-			pair.Left, pair.LeftRunID, pair.Model = &metrics, runs.left.Source.RunID, runs.left.Model
-			pair.LeftModel = runs.left.Model
+			pair.Left, pair.LeftRunID, pair.Model, pair.LeftModel = &metrics, runs.left.Source.RunID, runs.left.Model, runs.left.Model
 			pair.LeftBackend = NormalizeComputeBackend(runs.left.Profile.Engine.Backend)
-			if pair.LeftBackend != "" {
-				if comparison.LeftBackend == "" {
-					comparison.LeftBackend = pair.LeftBackend
-				}
-				if !leftSeen[pair.LeftBackend] {
-					leftSeen[pair.LeftBackend] = true
-					comparison.LeftBackends = append(comparison.LeftBackends, pair.LeftBackend)
-				}
-			}
+			recordBackend(pair.LeftBackend, &comparison.LeftBackend, &comparison.LeftBackends, leftSeen)
 		}
 		if runs.right != nil {
 			metrics := metricsForReportRun(*runs.right)
 			pair.Right, pair.RightRunID, pair.RightModel = &metrics, runs.right.Source.RunID, runs.right.Model
 			pair.RightBackend = NormalizeComputeBackend(runs.right.Profile.Engine.Backend)
-			if pair.RightBackend != "" {
-				if comparison.RightBackend == "" {
-					comparison.RightBackend = pair.RightBackend
-				}
-				if !rightSeen[pair.RightBackend] {
-					rightSeen[pair.RightBackend] = true
-					comparison.RightBackends = append(comparison.RightBackends, pair.RightBackend)
-				}
-			}
+			recordBackend(pair.RightBackend, &comparison.RightBackend, &comparison.RightBackends, rightSeen)
 			if pair.Model == "" {
 				pair.Model = runs.right.Model
 			}

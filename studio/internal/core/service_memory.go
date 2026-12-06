@@ -120,64 +120,35 @@ func parseHardwareMemoryBudget(snapshot json.RawMessage, forceHostMemory bool) h
 			}
 		}
 	}
+	build := func(totalBytes int64, freeBytes int64, hasFree bool, capRatio float64, unified, hostPool bool) hardwareMemoryInfo {
+		total := float64(totalBytes) / bytesPerGiB
+		capGB := total * capRatio
+		avail := capGB
+		var snapFree float64
+		if hasFree {
+			snapFree = float64(freeBytes) / bytesPerGiB
+			avail = min(avail, snapFree)
+		}
+		return hardwareMemoryInfo{
+			TotalGB: roundMemoryGB(total), AvailableGB: roundMemoryGB(avail), CapGB: roundMemoryGB(capGB),
+			SnapshotFreeGB: roundMemoryGB(snapFree), HasSnapshotFree: hasFree,
+			Unified: unified, UsingHostPool: hostPool, Known: true,
+		}
+	}
 	hasDiscreteGPU := !doc.Hardware.AppleSilicon && discreteVRAMBytes > 0
 	if hasDiscreteGPU && !forceHostMemory {
-		total := float64(discreteVRAMBytes) / bytesPerGiB
-		capGB := total * 0.90
-		avail := capGB
-		var snapFree float64
-		if hasDiscreteFree {
-			snapFree = float64(discreteFreeBytes) / bytesPerGiB
-			if snapFree < avail {
-				avail = snapFree
-			}
-		}
-		return hardwareMemoryInfo{
-			TotalGB:         roundMemoryGB(total),
-			AvailableGB:     roundMemoryGB(avail),
-			CapGB:           roundMemoryGB(capGB),
-			SnapshotFreeGB:  roundMemoryGB(snapFree),
-			HasSnapshotFree: hasDiscreteFree,
-			Unified:         false,
-			UsingHostPool:   false,
-			Known:           true,
-		}
+		return build(discreteVRAMBytes, discreteFreeBytes, hasDiscreteFree, 0.90, false, false)
 	}
 	if doc.Hardware.MemoryTotalBytes != nil && *doc.Hardware.MemoryTotalBytes > 0 {
-		total := float64(*doc.Hardware.MemoryTotalBytes) / bytesPerGiB
-		capGB := total * 0.75
-		avail := capGB
-		var snapFree float64
-		hasHostFree := doc.Hardware.MemoryAvailableBytes != nil && *doc.Hardware.MemoryAvailableBytes >= 0
-		if hasHostFree {
-			snapFree = float64(*doc.Hardware.MemoryAvailableBytes) / bytesPerGiB
-			if snapFree < avail {
-				avail = snapFree
-			}
+		var freeBytes int64
+		hasFree := doc.Hardware.MemoryAvailableBytes != nil && *doc.Hardware.MemoryAvailableBytes >= 0
+		if hasFree {
+			freeBytes = *doc.Hardware.MemoryAvailableBytes
 		}
-		return hardwareMemoryInfo{
-			TotalGB:         roundMemoryGB(total),
-			AvailableGB:     roundMemoryGB(avail),
-			CapGB:           roundMemoryGB(capGB),
-			SnapshotFreeGB:  roundMemoryGB(snapFree),
-			HasSnapshotFree: hasHostFree,
-			Unified:         !hasDiscreteGPU,
-			UsingHostPool:   true,
-			Known:           true,
-		}
+		return build(*doc.Hardware.MemoryTotalBytes, freeBytes, hasFree, 0.75, !hasDiscreteGPU, true)
 	}
 	if doc.Hardware.MemoryAvailableBytes != nil && *doc.Hardware.MemoryAvailableBytes > 0 {
-		avail := float64(*doc.Hardware.MemoryAvailableBytes) / bytesPerGiB
-		return hardwareMemoryInfo{
-			TotalGB:         roundMemoryGB(avail),
-			AvailableGB:     roundMemoryGB(avail),
-			CapGB:           roundMemoryGB(avail),
-			SnapshotFreeGB:  roundMemoryGB(avail),
-			HasSnapshotFree: true,
-			Unified:         !hasDiscreteGPU,
-			UsingHostPool:   true,
-			Known:           true,
-		}
+		return build(*doc.Hardware.MemoryAvailableBytes, *doc.Hardware.MemoryAvailableBytes, true, 1.0, !hasDiscreteGPU, true)
 	}
 	return hardwareMemoryInfo{}
 }
@@ -406,25 +377,10 @@ func (s *Service) checkServiceMemoryBudgetWithArgsLocked(model, engine string, c
 	}
 
 	remaining := roundMemoryGB(math.Max(0, availGB-used))
-	if !hw.Known || !estKnown {
-		return ServiceMemoryBudget{
-			TotalGB:     hw.TotalGB,
-			AvailableGB: availGB,
-			UsedGB:      used,
-			EstimatedGB: est,
-			RemainingGB: remaining,
-			Enough:      true,
-			Known:       false,
-		}
-	}
+	known := hw.Known && estKnown
 	return ServiceMemoryBudget{
-		TotalGB:     hw.TotalGB,
-		AvailableGB: availGB,
-		UsedGB:      used,
-		EstimatedGB: est,
-		RemainingGB: remaining,
-		Enough:      est <= remaining+1e-6,
-		Known:       true,
+		TotalGB: hw.TotalGB, AvailableGB: availGB, UsedGB: used, EstimatedGB: est, RemainingGB: remaining,
+		Enough: !known || est <= remaining+1e-6, Known: known,
 	}
 }
 

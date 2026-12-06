@@ -124,13 +124,8 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 	cardBox.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			toggleRow := ui.Row(c.Key("toggle-"+svcKey)).Grow(1).MinWidth(200).AlignItems(ui.Center).Gap(t.Density.Stack).
-				Padding(2, 4).Radius(t.Radius.XS).
-				Role(ui.RoleButton).Focusable().Expanded(expanded).Label(modelName)
-			if toggleRow.Pressed() {
-				toggleRow.Background(t.Color.SurfacePressed)
-			} else if toggleRow.Hovered() {
-				toggleRow.Background(t.Color.SurfaceHover)
-			}
+				Padding(2, 4).Radius(t.Radius.XS).Role(ui.RoleButton).Focusable().Expanded(expanded).Label(modelName)
+			applyHoverPressBg(toggleRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 			if toggleRow.Clicked() {
 				s.toggleServiceExpanded(svcKey, idx)
 			}
@@ -198,14 +193,10 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 					pillLabel = trf(c, "services.card.lan_listen", "addr", shortAddr)
 				}
 				copyPill := ui.Row(c).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(26).Gap(6).
-					Padding(4, 10).Radius(innerR).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-					Role(ui.RoleButton).Focusable().Label(tr(c, "services.card.copy_endpoint") + " · " + pillLabel)
+					Padding(4, 10).Radius(innerR).Role(ui.RoleButton).Focusable().Label(tr(c, "services.card.copy_endpoint") + " · " + pillLabel)
 				studioTooltip(c, copyPill, tr(c, "services.card.copy_endpoint"))
-				if copyPill.Pressed() {
-					copyPill.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
-				} else if copyPill.Hovered() {
-					copyPill.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderDefault)
-				}
+				applyHoverPressBg(copyPill, t.Color.Sunken, t.Color.SurfaceHover, t.Color.SurfacePressed, false).
+					Border(1, hoverPressColor(copyPill, t.Color.BorderSubtle, t.Color.BorderDefault, t.Color.BorderStrong, false))
 				if copyPill.Clicked() {
 					s.copyServiceEndpoint(c, state)
 				}

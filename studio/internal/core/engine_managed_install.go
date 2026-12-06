@@ -105,6 +105,10 @@ func managedEngineSourceURL(release EngineRelease, build EnginePlatformBuild) st
 }
 
 func (s *Service) CreateManagedEngineInstall(ctx context.Context, req ManagedEngineInstallRequest) (DownloadTask, *ApiError) {
+	return s.createManagedEngineInstallWithRetry(ctx, req, nil)
+}
+
+func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req ManagedEngineInstallRequest, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
 	if managedEngineTargetPlatform(req) != runtime.GOOS+"/"+runtime.GOARCH {
 		return DownloadTask{}, Err("invalid_request")
 	}
@@ -112,14 +116,9 @@ func (s *Service) CreateManagedEngineInstall(ctx context.Context, req ManagedEng
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
-	u := s.userSettings()
-	root, failure := s.downloadRoot("engine", u)
+	u, root, cliPath, failure := s.prepareDownloadEnv("engine")
 	if failure != nil {
 		return DownloadTask{}, failure
-	}
-	probe := s.probe(u)
-	if probe.Status != "ok" {
-		return DownloadTask{}, cliProbeError(probe)
 	}
 	sourceURL := managedEngineSourceURL(release, build)
 	identity := family.ID + ":" + release.ID + ":" + build.ID
@@ -128,10 +127,14 @@ func (s *Service) CreateManagedEngineInstall(ctx context.Context, req ManagedEng
 	if failure := s.admitDownloadLocked(); failure != nil {
 		return DownloadTask{}, failure
 	}
-	if existing, found := s.activeDownloadLocked("engine", root, sourceURL, identity); found {
+	retryOf := ""
+	if retry != nil {
+		retryOf = retry.retryOf
+	}
+	if existing, found := s.activeDownloadMatchLocked(retryOf, "engine", root, sourceURL, identity); found {
 		return existing, nil
 	}
-	outName, outDir, failure := s.downloadOutputLocked(root, "", managedEngineOutputName(family, release))
+	outName, outDir, _, _, failure := s.resolveOutputWithRetryLocked(root, "engine", u, sourceURL, "", managedEngineOutputName(family, release), retry)
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
@@ -144,11 +147,10 @@ func (s *Service) CreateManagedEngineInstall(ctx context.Context, req ManagedEng
 		TaskId: uuid(), State: "downloading", Stage: "preparing_uv",
 		SourceUrl: sourceURL, RequestedSourceUrl: identity, OutName: outName, OutDir: outDir,
 		Step: ptr(1), StepTotal: ptr(4), Percent: ptr(5.0), StartedAt: now(),
-	}, cancel: cancel}
-	s.downloads = append(s.downloads, d)
-	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
-	go s.runManagedEngineInstall(taskCtx, *probe.Path, d, family, release, build)
-	return clone(d.Task), nil
+	}, cancel: cancel, retryOf: retryOf}
+	snap := s.registerDownloadLocked(d)
+	go s.runManagedEngineInstall(taskCtx, cliPath, d, family, release, build)
+	return snap, nil
 }
 
 func (s *Service) setManagedEngineStage(d *downloadEntry, stage string, step int, percent float64) {
@@ -317,16 +319,7 @@ func writeManagedEngineReceipt(installDir string, receipt managedEngineReceipt) 
 		return Err("internal_error")
 	}
 	raw = append(raw, '\n')
-	if err := os.MkdirAll(installDir, 0o700); err != nil {
-		return Err("internal_error")
-	}
-	target := filepath.Join(installDir, managedEngineReceiptName)
-	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return Err("internal_error")
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		_ = os.Remove(tmp)
+	if err := writeFileAtomicPath(filepath.Join(installDir, managedEngineReceiptName), raw, 0o700, 0o600); err != nil {
 		return Err("internal_error")
 	}
 	return nil

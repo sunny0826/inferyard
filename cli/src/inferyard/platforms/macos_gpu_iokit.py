@@ -4,57 +4,43 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from inferyard.platforms.macos_native import (
+    apple_display_device,
+    cf_cstr,
+    infer_gpu_vendor,
+    load_cf_iokit,
+)
+
 _GPU_CACHE: dict[bool, dict] = {}
 
 
 def _load_frameworks():
-    import ctypes
+    import ctypes as c
 
-    core = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-    iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
-    iokit.IOServiceMatching.argtypes = [ctypes.c_char_p]
-    iokit.IOServiceMatching.restype = ctypes.c_void_p
-    iokit.IOServiceGetMatchingServices.argtypes = [
-        ctypes.c_uint32,
-        ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_uint32),
-    ]
-    iokit.IOServiceGetMatchingServices.restype = ctypes.c_int
-    iokit.IOIteratorNext.argtypes = [ctypes.c_uint32]
-    iokit.IOIteratorNext.restype = ctypes.c_uint32
-    iokit.IOObjectRelease.argtypes = [ctypes.c_uint32]
-    iokit.IOObjectRelease.restype = ctypes.c_int
-    iokit.IORegistryEntrySearchCFProperty.argtypes = [
-        ctypes.c_uint32,
-        ctypes.c_char_p,
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-    ]
-    iokit.IORegistryEntrySearchCFProperty.restype = ctypes.c_void_p
-    core.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
-    core.CFStringCreateWithCString.restype = ctypes.c_void_p
-    core.CFStringGetCString.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_char_p,
-        ctypes.c_long,
-        ctypes.c_uint32,
-    ]
-    core.CFStringGetCString.restype = ctypes.c_bool
-    core.CFDataGetLength.argtypes = [ctypes.c_void_p]
-    core.CFDataGetLength.restype = ctypes.c_long
-    core.CFDataGetBytePtr.argtypes = [ctypes.c_void_p]
-    core.CFDataGetBytePtr.restype = ctypes.c_void_p
-    core.CFGetTypeID.argtypes = [ctypes.c_void_p]
-    core.CFGetTypeID.restype = ctypes.c_ulong
-    core.CFStringGetTypeID.restype = ctypes.c_ulong
-    core.CFDataGetTypeID.restype = ctypes.c_ulong
-    core.CFNumberGetTypeID.restype = ctypes.c_ulong
-    core.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
-    core.CFNumberGetValue.restype = ctypes.c_bool
-    core.CFRelease.argtypes = [ctypes.c_void_p]
-    core.CFRelease.restype = None
-    return core, iokit
+    return load_cf_iokit(
+        {
+            "CFStringCreateWithCString": ([c.c_void_p, c.c_char_p, c.c_uint32], c.c_void_p),
+            "CFStringGetCString": ([c.c_void_p, c.c_char_p, c.c_long, c.c_uint32], c.c_bool),
+            "CFDataGetLength": ([c.c_void_p], c.c_long),
+            "CFDataGetBytePtr": ([c.c_void_p], c.c_void_p),
+            "CFGetTypeID": ([c.c_void_p], c.c_ulong),
+            "CFStringGetTypeID": ([], c.c_ulong),
+            "CFDataGetTypeID": ([], c.c_ulong),
+            "CFNumberGetTypeID": ([], c.c_ulong),
+            "CFNumberGetValue": ([c.c_void_p, c.c_int, c.c_void_p], c.c_bool),
+            "CFRelease": ([c.c_void_p], None),
+        },
+        {
+            "IOServiceMatching": ([c.c_char_p], c.c_void_p),
+            "IOServiceGetMatchingServices": ([c.c_uint32, c.c_void_p, c.POINTER(c.c_uint32)], c.c_int),
+            "IOIteratorNext": ([c.c_uint32], c.c_uint32),
+            "IOObjectRelease": ([c.c_uint32], c.c_int),
+            "IORegistryEntrySearchCFProperty": (
+                [c.c_uint32, c.c_char_p, c.c_void_p, c.c_void_p, c.c_uint32],
+                c.c_void_p,
+            ),
+        },
+    )
 
 
 def _search_property(core, iokit, entry: int, name: str):
@@ -72,43 +58,24 @@ def _search_property(core, iokit, entry: int, name: str):
         try:
             tid = core.CFGetTypeID(ref)
             if tid == core.CFStringGetTypeID():
-                buf = ctypes.create_string_buffer(256)
-                if core.CFStringGetCString(ref, buf, 256, 0x08000100):
-                    return buf.value.decode("utf-8", errors="replace").strip() or None
-                return None
+                return cf_cstr(core, ref, errors="replace", strip=True)
             if tid == core.CFDataGetTypeID():
                 length = core.CFDataGetLength(ref)
-                if length <= 0 or length > 4096:
+                if not 0 < length <= 4096:
                     return None
                 raw = ctypes.string_at(core.CFDataGetBytePtr(ref), length)
                 if name == "gpu-core-count" and length in (4, 8):
                     val = int.from_bytes(raw, "little", signed=False)
                     return val if val > 0 else None
-                text = raw.rstrip(b"\x00").decode("utf-8", errors="replace").strip()
-                return text or None
+                return raw.rstrip(b"\x00").decode("utf-8", errors="replace").strip() or None
             if tid == core.CFNumberGetTypeID():
                 val = ctypes.c_longlong()
-                if core.CFNumberGetValue(ref, 11, ctypes.byref(val)):
-                    return int(val.value)
-                return None
+                return int(val.value) if core.CFNumberGetValue(ref, 11, ctypes.byref(val)) else None
             return None
         finally:
             core.CFRelease(ref)
     finally:
         core.CFRelease(key)
-
-
-def _vendor_from_name(name: str, io_class: str) -> str | None:
-    combined = f"{name} {io_class}".lower()
-    if "apple" in combined or "agx" in combined:
-        return "apple"
-    if "amd" in combined or "radeon" in combined:
-        return "amd"
-    if "intel" in combined:
-        return "intel"
-    if "nvidia" in combined or "geforce" in combined:
-        return "nvidia"
-    return None
 
 
 def iokit_displays(*, unified_memory: bool) -> dict | None:
@@ -121,10 +88,8 @@ def iokit_displays(*, unified_memory: bool) -> dict | None:
     try:
         core, iokit = _load_frameworks()
         matching = iokit.IOServiceMatching(b"IOAccelerator")
-        if not matching:
-            return None
         iterator = ctypes.c_uint32()
-        if iokit.IOServiceGetMatchingServices(0, matching, ctypes.byref(iterator)) != 0:
+        if not matching or iokit.IOServiceGetMatchingServices(0, matching, ctypes.byref(iterator)) != 0:
             return None
         devices: list[dict] = []
         try:
@@ -140,33 +105,10 @@ def iokit_displays(*, unified_memory: bool) -> dict | None:
                 if not name:
                     continue
                 cores = cores_raw if isinstance(cores_raw, int) and cores_raw > 0 else None
-                if any(
-                    "paravirt" in str(val or "").lower()
-                    for val in (name, io_class, metal_plugin)
-                ):
-                    supported = None
-                else:
-                    supported = bool(isinstance(metal_plugin, str) and metal_plugin.strip())
-                vendor = _vendor_from_name(name, str(io_class))
+                paravirt = any("paravirt" in str(v or "").lower() for v in (name, io_class, metal_plugin))
+                supported = None if paravirt else bool(isinstance(metal_plugin, str) and metal_plugin.strip())
                 devices.append(
-                    {
-                        "vendor": vendor,
-                        "name": name,
-                        "cores": cores,
-                        "metal_supported": supported,
-                        "memory_kind": "shared_host" if unified_memory else "unmeasured",
-                        "memory_total_bytes": None,
-                        "memory_free_bytes": None,
-                        "missing": {
-                            **({"vendor": "not_reported"} if vendor is None else {}),
-                            **({"cores": "not_reported"} if cores is None else {}),
-                            "memory_total_bytes": (
-                                "shared_host_memory" if unified_memory else "not_measured"
-                            ),
-                            "memory_free_bytes": "not_measured",
-                            **({"metal_supported": "not_reported"} if supported is None else {}),
-                        },
-                    }
+                    apple_display_device(infer_gpu_vendor(name, io_class), name, cores, supported, unified_memory)
                 )
         finally:
             if iterator.value:

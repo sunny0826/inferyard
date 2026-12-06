@@ -79,36 +79,23 @@ def execute(request):
         )
 
         installation = None
+        eligible, reason, digest = True, None, None
         try:
             installation = read_installation(request.installation)
-            snapshot = freeze_installation(installation)
-            verify_installation(snapshot)
+            verify_installation(freeze_installation(installation))
+            digest = sha256(json_bytes(installation))
         except PreflightError as exc:
-            return 0, CommandResult(
-                request.command,
-                "checked",
-                "complete",
-                details={
-                    "definition": "local-engine-check.v2",
-                    "eligible": False,
-                    "reason": str(exc),
-                    "family": installation["family"] if installation else None,
-                    "declaration_sha256": None,
-                    "verification_scope": "installation_runtime_closure_only",
-                    "model_requests_sent": 0,
-                    "ready_to_run": False,
-                },
-            )
+            eligible, reason = False, str(exc)
         return 0, CommandResult(
             request.command,
             "checked",
             "complete",
             details={
                 "definition": "local-engine-check.v2",
-                "eligible": True,
-                "reason": None,
-                "family": installation["family"],
-                "declaration_sha256": sha256(json_bytes(installation)),
+                "eligible": eligible,
+                "reason": reason,
+                "family": installation["family"] if installation else None,
+                "declaration_sha256": digest,
                 "verification_scope": "installation_runtime_closure_only",
                 "model_requests_sent": 0,
                 "ready_to_run": False,

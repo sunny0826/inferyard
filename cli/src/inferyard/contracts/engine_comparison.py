@@ -1,8 +1,4 @@
-"""Gates for the engine comparison mode (ADR 056).
-
-A single left/right pair checks identity only and stays blocked; the block
-comparison in ``engine_blocks`` owns the performance verdict.
-"""
+"""Gates for the engine comparison mode (ADR 056)."""
 
 from inferyard.contracts.comparison_types import JSONRecord
 from inferyard.contracts.engine_profiles import is_local
@@ -38,34 +34,27 @@ def families(left, right):
 
 
 def allowed_differences(left, right):
-    if families(left, right) == CROSS_FORMAT:
-        return ENGINE_DIFFERENCES + MODEL_FORMAT_DIFFERENCES
-    return ENGINE_DIFFERENCES
+    return ENGINE_DIFFERENCES + MODEL_FORMAT_DIFFERENCES if families(left, right) == CROSS_FORMAT else ENGINE_DIFFERENCES
 
 
-def config_pair_blockers(
-    left_config: JSONRecord, right_config: JSONRecord
-) -> list[str]:
+def config_pair_blockers(left_config: JSONRecord, right_config: JSONRecord) -> list[str]:
     """Supported engine pairs for plan freezing and frozen-plan reading (ADR 056)."""
-    left = {"config": left_config}
-    right = {"config": right_config}
-    blockers = [item for item in engine_blockers(left, right) if item not in PENDING]
-    if families(left, right) == SAME_ASSET:
-        if left_config["model"].get("local_path") != right_config["model"].get("local_path"):
-            blockers.append("config.model.local_path:different")
+    left, right = {"config": left_config}, {"config": right_config}
+    blockers = [b for b in engine_blockers(left, right) if b not in PENDING]
+    if families(left, right) == SAME_ASSET and left_config["model"].get("local_path") != right_config["model"].get("local_path"):
+        blockers.append("config.model.local_path:different")
     return blockers
 
 
 def engine_blockers(left, right):
-    sides = (left, right)
-    if not all(is_local(d["config"]) for d in sides):
+    if not all(is_local(d["config"]) for d in (left, right)):
         return ["engine_mode_requires_local_profile"]
-    blockers = []
     pair = families(left, right)
-    if len(pair) != 2:
-        blockers.append("engine_family_did_not_change")
-    elif pair not in SUPPORTED_PAIRS:
-        blockers.append("unsupported_engine_pair")
-    if pair == SAME_ASSET and any(d["config"]["model"].get("kind") != "gguf" for d in sides):
+    blockers = (
+        ["engine_family_did_not_change"] if len(pair) != 2
+        else ["unsupported_engine_pair"] if pair not in SUPPORTED_PAIRS
+        else []
+    )
+    if pair == SAME_ASSET and any(d["config"]["model"].get("kind") != "gguf" for d in (left, right)):
         blockers.append("engine_mode_requires_single_gguf")
     return blockers + list(PENDING)

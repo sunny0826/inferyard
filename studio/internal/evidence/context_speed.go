@@ -55,7 +55,7 @@ func ContextSpeedBatchPaths(root string) ([]string, error) {
 			paths = append(paths, path)
 			return filepath.SkipDir
 		}
-		raw, err := readObject(planPath)
+		raw, err := ReadRegularJSONObject(planPath)
 		if err != nil || speedPlan(raw) || !knownOrdinaryPlan(raw) {
 			paths = append(paths, path)
 		}
@@ -113,6 +113,6 @@ func IsContextSpeedBatch(path string) bool {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return false
 	}
-	raw, err := readObject(plan)
+	raw, err := ReadRegularJSONObject(plan)
 	return err == nil && speedPlan(raw)
 }

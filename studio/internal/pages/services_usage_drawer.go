@@ -12,7 +12,6 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
-	"inferyard/studio/internal/l10n"
 )
 
 const serviceUsageDefaultAPIKey = "not-needed"
@@ -243,20 +242,7 @@ func (s *viewState) runServiceConnectivityTest() {
 }
 
 func (s *viewState) copyUsageText(c *ui.Context, text string) {
-	if strings.TrimSpace(text) == "" {
-		return
-	}
-	if s.preview != nil {
-		s.enqueueStatusToast(tr(c, "services.usage.toast.copied_preview"))
-		return
-	}
-	c.WriteClipboardThen(text, func(err error) {
-		if err != nil {
-			s.enqueueErrorToast(l10n.TR("services.usage.toast.copy_failed"))
-			return
-		}
-		s.enqueueStatusToast(l10n.TR("services.usage.toast.copied"))
-	})
+	s.copyToClipboardKeys(c, text, "services.usage.toast.copied_preview", "services.usage.toast.copied", "services.usage.toast.copy_failed")
 }
 
 func shellSingleQuote(raw string) string {

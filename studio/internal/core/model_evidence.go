@@ -42,36 +42,53 @@ func NormalizeEvidenceEngineKey(raw string) string {
 	return key
 }
 
+var evidenceEngineRules = []struct {
+	key, display string
+	tokens       []string
+	binaryOnly   []string
+	textOnly     []string
+}{
+	{"polystrata", "PolyStrata", []string{"polystrata", "strata-poly"}, nil, nil},
+	{"strata", "Strata", []string{"strata-q4-lite", "strata-v"}, []string{"/strata/"}, nil},
+	{"ninfer", "NInfer", []string{"ninfer"}, nil, nil},
+	{"kvmem", "KVMem", []string{"kvmem"}, nil, nil},
+	{"llama.cpp", "llama.cpp", []string{"llama-server", "llama.cpp", "llama-cpp"}, nil, []string{"llama_cpp", "prism_llama_server_v1", "llama_cpp_b11146_v1", "llama"}},
+	{"mlx-lm", "mlx-lm", []string{"mlx_lm", "mlx-lm"}, nil, []string{"mlx"}},
+	{"vllm", "vLLM", []string{"vllm"}, nil, nil},
+	{"lmstudio", "LM Studio", []string{"lmstudio", "lm-studio"}, nil, []string{"lm studio"}},
+	{"ollama", "Ollama", []string{"ollama"}, nil, nil},
+}
+
+func matchEvidenceEngine(lower string, binaryPath bool) (string, string, bool) {
+	if !binaryPath && lower == "strata" {
+		return "strata", "Strata", true
+	}
+	containsAny := func(list []string) bool {
+		for _, tok := range list {
+			if strings.Contains(lower, tok) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, r := range evidenceEngineRules {
+		if containsAny(r.tokens) || (binaryPath && containsAny(r.binaryOnly)) || (!binaryPath && containsAny(r.textOnly)) {
+			return r.key, r.display, true
+		}
+	}
+	return "", "", false
+}
+
 func normalizeEvidenceEngine(raw string) (key, display string) {
 	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", ""
-	}
 	lower := strings.ToLower(s)
-	switch {
-	case lower == "local_openai_v1":
+	if s == "" || lower == "local_openai_v1" {
 		return "", ""
-	case lower == "polystrata" || strings.Contains(lower, "polystrata") || strings.Contains(lower, "strata-poly"):
-		return "polystrata", "PolyStrata"
-	case lower == "strata" || strings.Contains(lower, "strata-q4-lite") || strings.Contains(lower, "strata-v"):
-		return "strata", "Strata"
-	case lower == "ninfer" || strings.Contains(lower, "ninfer"):
-		return "ninfer", "NInfer"
-	case lower == "kvmem" || strings.Contains(lower, "kvmem"):
-		return "kvmem", "KVMem"
-	case lower == "llama-cpp" || lower == "llama.cpp" || lower == "llama_cpp" || lower == "prism_llama_server_v1" || lower == "llama_cpp_b11146_v1" || strings.Contains(lower, "llama-server") || strings.Contains(lower, "llama"):
-		return "llama.cpp", "llama.cpp"
-	case lower == "mlx-lm" || lower == "mlx_lm" || lower == "mlx" || strings.Contains(lower, "mlx"):
-		return "mlx-lm", "mlx-lm"
-	case lower == "vllm" || strings.Contains(lower, "vllm"):
-		return "vllm", "vLLM"
-	case lower == "lmstudio" || lower == "lm studio" || lower == "lm-studio" || strings.Contains(lower, "lmstudio") || strings.Contains(lower, "lm-studio") || strings.Contains(lower, "lm studio"):
-		return "lmstudio", "LM Studio"
-	case lower == "ollama" || strings.Contains(lower, "ollama"):
-		return "ollama", "Ollama"
-	default:
-		return lower, s
 	}
+	if k, d, ok := matchEvidenceEngine(lower, false); ok {
+		return k, d
+	}
+	return lower, s
 }
 
 func engineFromReportProfile(eng ReportEngine) (key, display string) {
@@ -82,25 +99,8 @@ func engineFromReportProfile(eng ReportEngine) (key, display string) {
 	}
 	if eng.BinaryPath != nil && strings.TrimSpace(*eng.BinaryPath) != "" {
 		bin := strings.ToLower(strings.TrimSpace(*eng.BinaryPath))
-		switch {
-		case strings.Contains(bin, "polystrata") || strings.Contains(bin, "strata-poly"):
-			return "polystrata", "PolyStrata"
-		case strings.Contains(bin, "strata-q4-lite") || strings.Contains(bin, "strata-v") || strings.Contains(bin, "/strata/"):
-			return "strata", "Strata"
-		case strings.Contains(bin, "ninfer"):
-			return "ninfer", "NInfer"
-		case strings.Contains(bin, "kvmem"):
-			return "kvmem", "KVMem"
-		case strings.Contains(bin, "llama-server") || strings.Contains(bin, "llama.cpp") || strings.Contains(bin, "llama-cpp"):
-			return "llama.cpp", "llama.cpp"
-		case strings.Contains(bin, "mlx_lm") || strings.Contains(bin, "mlx-lm"):
-			return "mlx-lm", "mlx-lm"
-		case strings.Contains(bin, "vllm"):
-			return "vllm", "vLLM"
-		case strings.Contains(bin, "ollama"):
-			return "ollama", "Ollama"
-		case strings.Contains(bin, "lmstudio") || strings.Contains(bin, "lm-studio"):
-			return "lmstudio", "LM Studio"
+		if k, d, ok := matchEvidenceEngine(bin, true); ok {
+			return k, d
 		}
 		base := filepath.Base(strings.ReplaceAll(strings.TrimSpace(*eng.BinaryPath), "\\", "/"))
 		if base != "" && base != "." && base != "/" {

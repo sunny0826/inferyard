@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import gzip
 import os
 from pathlib import Path, PurePosixPath
 import shutil
 import tarfile
 import zipfile
-import zlib
 
 from inferyard.provisioning.engine_source import EngineSource, parse_engine_source
 from inferyard.provisioning.engine_source_download import validate_sha256
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError
 from inferyard.provisioning.runtime_archive import (
+    TAR_ERRORS,
     normalize_tar_name,
     resolve_virtual_symlinks,
     validate_tar_link,
@@ -65,8 +64,6 @@ _LINUX_CUDA_12_8_ENGINE_URLS = frozenset(
 def known_archive_bytes(url: str) -> int | None:
     return _KNOWN_ARCHIVE_BYTES.get(url)
 
-_TAR_ERRORS = (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error)
-
 
 @dataclass(frozen=True, slots=True)
 class RuntimeArchiveSpec:
@@ -80,9 +77,7 @@ def _as_optional_list(value) -> list[str]:
         return []
     if isinstance(value, str):
         return [value]
-    if isinstance(value, (list, tuple)):
-        if any(not isinstance(item, str) for item in value):
-            raise PreparationError("invalid_input")
+    if isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value):
         return list(value)
     raise PreparationError("invalid_input")
 
@@ -92,16 +87,19 @@ def default_linux_cuda_runtime_specs(engine_url: str) -> list[RuntimeArchiveSpec
         return []
     return [
         RuntimeArchiveSpec(
-            source=parse_engine_source(LINUX_CUDA_12_8_CUDART_URL),
-            expected_sha256=LINUX_CUDA_12_8_CUDART_SHA256,
-            known_bytes=LINUX_CUDA_12_8_CUDART_BYTES,
-        ),
-        RuntimeArchiveSpec(
-            source=parse_engine_source(LINUX_CUDA_12_8_CUBLAS_URL),
-            expected_sha256=LINUX_CUDA_12_8_CUBLAS_SHA256,
-            known_bytes=LINUX_CUDA_12_8_CUBLAS_BYTES,
-        ),
+            parse_engine_source(url), sha, size
+        )
+        for url, sha, size in (
+            (LINUX_CUDA_12_8_CUDART_URL, LINUX_CUDA_12_8_CUDART_SHA256, LINUX_CUDA_12_8_CUDART_BYTES),
+            (LINUX_CUDA_12_8_CUBLAS_URL, LINUX_CUDA_12_8_CUBLAS_SHA256, LINUX_CUDA_12_8_CUBLAS_BYTES),
+        )
     ]
+
+
+def _make_spec(url, sha=None, raw_bytes=None) -> RuntimeArchiveSpec:
+    parsed = parse_engine_source(url)
+    known = int(raw_bytes) if type(raw_bytes) is int and raw_bytes > 0 else known_archive_bytes(parsed.url)
+    return RuntimeArchiveSpec(parsed, expected_sha256=validate_sha256(sha), known_bytes=known)
 
 
 def normalize_runtime_specs(
@@ -119,23 +117,13 @@ def normalize_runtime_specs(
             raise PreparationError("invalid_input")
         for item in runtime_sources:
             if isinstance(item, str):
-                parsed = parse_engine_source(item)
-                specs.append(RuntimeArchiveSpec(parsed, known_bytes=known_archive_bytes(parsed.url)))
+                specs.append(_make_spec(item))
             elif isinstance(item, dict):
-                raw_url = item.get("source_url") or item.get("url")
-                raw_sha = item.get("expected_sha256") or item.get("sha256")
-                raw_bytes = item.get("bytes")
-                parsed = parse_engine_source(raw_url)
-                known_bytes = (
-                    int(raw_bytes)
-                    if type(raw_bytes) is int and raw_bytes > 0
-                    else known_archive_bytes(parsed.url)
-                )
                 specs.append(
-                    RuntimeArchiveSpec(
-                        source=parsed,
-                        expected_sha256=validate_sha256(raw_sha),
-                        known_bytes=known_bytes,
+                    _make_spec(
+                        item.get("source_url") or item.get("url"),
+                        item.get("expected_sha256") or item.get("sha256"),
+                        item.get("bytes"),
                     )
                 )
             else:
@@ -145,23 +133,12 @@ def normalize_runtime_specs(
         shas = _as_optional_list(runtime_expected_sha256)
         if shas and len(shas) != len(urls):
             raise PreparationError("invalid_input")
-        padded_shas: list[str | None] = (
-            [validate_sha256(s) for s in shas] if shas else [None] * len(urls)
-        )
-        for u, sha in zip(urls, padded_shas, strict=True):
-            parsed = parse_engine_source(u)
-            specs.append(
-                RuntimeArchiveSpec(
-                    source=parsed,
-                    expected_sha256=sha,
-                    known_bytes=known_archive_bytes(parsed.url),
-                )
-            )
+        specs = [_make_spec(u, s) for u, s in zip(urls, shas or [None] * len(urls), strict=True)]
 
     if runtime_profile is not None and len(specs) > 1:
         raise PreparationError("invalid_input")
     if runtime_profile is None and not specs:
-        specs = default_linux_cuda_runtime_specs(engine_url)
+        return default_linux_cuda_runtime_specs(engine_url)
     return specs
 
 
@@ -172,10 +149,11 @@ def runtime_part_names(engine_part_name: str, specs: list[RuntimeArchiveSpec]) -
     for idx, spec in enumerate(specs):
         candidate = spec.source.filename + ".part"
         if candidate in used:
-            if len(specs) == 1:
-                candidate = spec.source.filename + ".runtime.part"
-            else:
-                candidate = f"runtime_{idx:02d}_{spec.source.filename}.part"
+            candidate = (
+                spec.source.filename + ".runtime.part"
+                if len(specs) == 1
+                else f"runtime_{idx:02d}_{spec.source.filename}.part"
+            )
         used.add(candidate)
         names.append(candidate)
     return names
@@ -216,9 +194,18 @@ def scan_runtime_shared_libs(archive_paths: list[Path]) -> list[_RuntimeLibEntry
     """Validate runtime archives (.whl/.zip/.tar.gz) and list shared libraries before extraction."""
     planned: list[_RuntimeLibEntry] = []
     seen_by_name: dict[str, tuple[int, str | None]] = {}
+
+    def _record(
+        archive_path: Path, kind: str, member: str, base: str, size: int, link: str | None = None
+    ) -> None:
+        sig = (-1, link) if link is not None else (size, None)
+        if seen_by_name.setdefault(base, sig) != sig:
+            raise PreparationError("runtime_library_collision")
+        planned.append(_RuntimeLibEntry(archive_path, kind, member, base, size, link))
+
     for archive_path in archive_paths:
         lower = archive_path.name.lower()
-        found_here = 0
+        before = len(planned)
         if lower.endswith((".whl", ".zip")):
             try:
                 with zipfile.ZipFile(archive_path) as package:
@@ -227,22 +214,14 @@ def scan_runtime_shared_libs(archive_paths: list[Path]) -> list[_RuntimeLibEntry
                 raise PreparationError("engine_unpack_failed") from None
             for member_name, info in sorted(entries.items()):
                 base = PurePosixPath(member_name).name
-                if not _is_shared_lib_filename(base):
-                    continue
-                sig = (info.file_size, None)
-                prev = seen_by_name.setdefault(base, sig)
-                if prev != sig:
-                    raise PreparationError("runtime_library_collision")
-                found_here += 1
-                planned.append(
-                    _RuntimeLibEntry(archive_path, "zip", member_name, base, info.file_size)
-                )
+                if _is_shared_lib_filename(base):
+                    _record(archive_path, "zip", member_name, base, info.file_size)
         elif lower.endswith((".tar.gz", ".tgz")):
             symlinks: dict[str, str] = {}
             try:
                 with tarfile.open(archive_path, "r:gz") as package:
                     members = package.getmembers()
-            except _TAR_ERRORS:
+            except TAR_ERRORS:
                 raise PreparationError("engine_unpack_failed") from None
             for member in members:
                 safe_name = normalize_tar_name(member.name, is_dir=member.isdir())
@@ -252,103 +231,72 @@ def scan_runtime_shared_libs(archive_paths: list[Path]) -> list[_RuntimeLibEntry
                 if member.issym():
                     validate_tar_link(safe_name, member.linkname)
                     symlinks[safe_name] = member.linkname
-                    target_base = PurePosixPath(member.linkname).name
                     if _is_shared_lib_filename(base) and "/" not in member.linkname:
-                        sig = (-1, target_base)
-                        prev = seen_by_name.setdefault(base, sig)
-                        if prev != sig:
-                            raise PreparationError("runtime_library_collision")
-                        found_here += 1
-                        planned.append(
-                            _RuntimeLibEntry(
-                                archive_path, "tar_gz", safe_name, base, 0, target_base
-                            )
+                        _record(
+                            archive_path, "tar_gz", safe_name, base, 0,
+                            PurePosixPath(member.linkname).name,
                         )
                 elif member.isreg() and _is_shared_lib_filename(base):
-                    sig = (member.size, None)
-                    prev = seen_by_name.setdefault(base, sig)
-                    if prev != sig:
-                        raise PreparationError("runtime_library_collision")
-                    found_here += 1
-                    planned.append(
-                        _RuntimeLibEntry(archive_path, "tar_gz", safe_name, base, member.size)
-                    )
+                    _record(archive_path, "tar_gz", safe_name, base, member.size)
             resolve_virtual_symlinks(symlinks)
         else:
             raise PreparationError("engine_unpack_failed")
-        if found_here == 0:
+        if len(planned) == before:
             raise PreparationError("runtime_asset_mismatch")
     return planned
 
 
 def install_runtime_shared_libs(
-    planned: list[_RuntimeLibEntry],
-    output: NewDirectory,
-    engine_rel: str,
+    planned: list[_RuntimeLibEntry], output: NewDirectory, engine_rel: str
 ) -> list[str]:
     """Extract validated shared libraries alongside the engine binary ($ORIGIN)."""
     if not planned:
         return []
     parent = PurePosixPath(engine_rel).parent
+
+    def _rel(name: str) -> str:
+        return str(parent / name) if parent != PurePosixPath(".") else name
+
     written: set[str] = set()
     by_archive: dict[Path, list[_RuntimeLibEntry]] = {}
     for item in planned:
         by_archive.setdefault(item.archive_path, []).append(item)
 
+    def _install_entry(item: _RuntimeLibEntry, reader_fn) -> None:
+        if item.basename in written:
+            return
+        rel_target = _rel(item.basename)
+        dest = output.path / rel_target
+        if os.path.lexists(dest):
+            raise PreparationError("runtime_library_collision")
+        if item.symlink_target is not None:
+            os.symlink(item.symlink_target, dest)
+        else:
+            reader = reader_fn()
+            if reader is None:
+                raise PreparationError("engine_unpack_failed")
+            with reader, output.stream(rel_target) as dst:
+                shutil.copyfileobj(reader, dst, 1024 * 1024)
+            if os.name != "nt":
+                os.chmod(dest, 0o755)
+        written.add(item.basename)
+
     for archive_path, entries in by_archive.items():
-        kind = entries[0].archive_kind
-        if kind == "zip":
+        if entries[0].archive_kind == "zip":
             with zipfile.ZipFile(archive_path) as package:
                 for item in entries:
-                    if item.basename in written:
-                        continue
-                    rel_target = (
-                        str(parent / item.basename)
-                        if parent != PurePosixPath(".")
-                        else item.basename
-                    )
-                    dest = output.path / rel_target
-                    if os.path.lexists(dest):
-                        raise PreparationError("runtime_library_collision")
-                    with package.open(item.member_name) as src, output.stream(rel_target) as dst:
-                        shutil.copyfileobj(src, dst, 1024 * 1024)
-                    if os.name != "nt":
-                        os.chmod(dest, 0o755)
-                    written.add(item.basename)
+                    _install_entry(item, lambda name=item.member_name: package.open(name))
         else:
             wanted = {item.member_name: item for item in entries}
             with tarfile.open(archive_path, "r:gz") as package:
                 for member in package:
-                    safe_name = normalize_tar_name(member.name, is_dir=member.isdir())
-                    item = wanted.get(safe_name or "")
-                    if item is None or item.basename in written:
-                        continue
-                    rel_target = (
-                        str(parent / item.basename)
-                        if parent != PurePosixPath(".")
-                        else item.basename
-                    )
-                    dest = output.path / rel_target
-                    if os.path.lexists(dest):
-                        raise PreparationError("runtime_library_collision")
-                    if item.symlink_target is not None:
-                        os.symlink(item.symlink_target, dest)
-                    else:
-                        reader = package.extractfile(member)
-                        if reader is None:
-                            raise PreparationError("engine_unpack_failed")
-                        with reader, output.stream(rel_target) as dst:
-                            shutil.copyfileobj(reader, dst, 1024 * 1024)
-                        if os.name != "nt":
-                            os.chmod(dest, 0o755)
-                    written.add(item.basename)
+                    item = wanted.get(normalize_tar_name(member.name, is_dir=member.isdir()) or "")
+                    if item is not None:
+                        _install_entry(item, lambda m=member: package.extractfile(m))
     output.check()
     root_resolved = output.path.resolve(strict=True)
     for name in sorted(written):
-        rel_target = str(parent / name) if parent != PurePosixPath(".") else name
-        candidate = output.path / rel_target
-        if candidate.is_symlink():
-            resolved = candidate.resolve(strict=False)
-            if not resolved.is_relative_to(root_resolved):
-                raise PreparationError("unsafe_archive_entry")
+        candidate = output.path / _rel(name)
+        if candidate.is_symlink() and not candidate.resolve(strict=False).is_relative_to(root_resolved):
+            raise PreparationError("unsafe_archive_entry")
     return sorted(written)

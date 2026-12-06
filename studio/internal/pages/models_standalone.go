@@ -107,12 +107,8 @@ func (s *viewState) defaultStandaloneEngine(model core.ModelAsset, options []com
 	if len(options) == 0 {
 		return ""
 	}
-	if s.engine != "" {
-		for _, opt := range options {
-			if opt.Value == s.engine {
-				return opt.Value
-			}
-		}
+	if s.engine != "" && hasSelectOption(options, s.engine) {
+		return s.engine
 	}
 	return options[0].Value
 }
@@ -293,13 +289,8 @@ func (s *viewState) openStandaloneDrawer(model core.ModelAsset, prefillLast bool
 		}
 	}
 	selectedEngine := s.defaultStandaloneEngine(model, options)
-	if prefillLast && hasAttempt && attempt.engine != "" {
-		for _, opt := range options {
-			if opt.Value == attempt.engine {
-				selectedEngine = opt.Value
-				break
-			}
-		}
+	if prefillLast && hasAttempt && attempt.engine != "" && hasSelectOption(options, attempt.engine) {
+		selectedEngine = attempt.engine
 	}
 	s.standalone.drawerOpen = true
 	s.standalone.modelName = model.Name
@@ -405,20 +396,15 @@ func (s *viewState) stopActiveServiceThen(after func()) {
 		stopCtx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
 		defer cancel()
 		apiErr := s.service.StopActiveServicesAndWait(stopCtx)
-		if parentCtx.Err() != nil {
-			s.runOnUI(func() { s.stoppingForHandoff = false })
-			return
-		}
-		if apiErr != nil {
-			s.runOnUI(func() {
-				s.stoppingForHandoff = false
-				s.failure = apiErr
-				s.failurePage = originPage
-			})
-			return
-		}
 		s.runOnUI(func() {
 			s.stoppingForHandoff = false
+			if parentCtx.Err() != nil {
+				return
+			}
+			if apiErr != nil {
+				s.failure, s.failurePage = apiErr, originPage
+				return
+			}
 			s.managedServices = s.service.ManagedServices()
 			s.engineState = s.service.Engine()
 			if after != nil {

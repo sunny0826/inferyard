@@ -30,25 +30,15 @@ func (s *viewState) localEngine() *core.EngineAsset {
 }
 
 func (s *viewState) selectedEnginePath() string {
-	if s.engine == "" {
-		return ""
-	}
-	for _, eng := range s.registry.Engines {
-		if eng.Name == s.engine {
-			return cleanMatchPath(eng.Path)
-		}
+	if e := s.selectedEngineAsset(); e != nil {
+		return cleanMatchPath(e.Path)
 	}
 	return ""
 }
 
 func (s *viewState) reconcileSelectedEngine(prevEnginePath string) bool {
-	if s.engine == "" {
+	if s.engine == "" || s.selectedEngineAsset() != nil {
 		return false
-	}
-	for _, eng := range s.registry.Engines {
-		if eng.Name == s.engine {
-			return false
-		}
 	}
 	if prevEnginePath != "" {
 		for _, eng := range s.registry.Engines {
@@ -304,9 +294,7 @@ func (s *viewState) localSelectionView(c *ui.Context) {
 		s.localServicePicker(c, tr(c, "engine.local.lmstudio_pid"), tr(c, "engine.local.lmstudio_endpoint"))
 	})
 	reason := s.localSelectionError()
-	collapseReveal(c, "local-selection-error", reason != "", t.Density.Tight, func() {
-		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
-	})
+	compactNoticeReveal(c, "local-selection-error", reason != "", t.Density.Tight, stateWarning, reason)
 }
 
 func (s *viewState) localEngineRegistrationView(c *ui.Context) {
@@ -331,7 +319,7 @@ func (s *viewState) localEngineRegistrationView(c *ui.Context) {
 				i, path := i, path
 				items.item("inst-"+path, func() {
 					if i > 0 {
-						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+						cardDivider(c)
 					}
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight).Children(func() {
 						components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0)
@@ -349,12 +337,14 @@ func (s *viewState) localEngineRegistrationView(c *ui.Context) {
 }
 
 func (s *viewState) removeInstallationWithUndo(path string) {
+	notifyUndo := func() {
+		s.enqueueActionToast("undo-remove-installation", l10n.TR("engine.local.toast.removed"), l10n.TR("engine.local.toast.undo"), l10n.TR("engine.local.toast.restored"), 6*time.Second, func() {
+			s.changeInstallation("register", path)
+		})
+	}
 	if s.simulate(previewInstallation{action: "remove", path: path}) {
 		if s.failure == nil {
-			removedPath := path
-			s.enqueueActionToast("undo-remove-installation", l10n.TR("engine.local.toast.removed"), l10n.TR("engine.local.toast.undo"), l10n.TR("engine.local.toast.restored"), 6*time.Second, func() {
-				s.changeInstallation("register", removedPath)
-			})
+			notifyUndo()
 		}
 		return
 	}
@@ -364,10 +354,7 @@ func (s *viewState) removeInstallationWithUndo(path string) {
 	s.workAs("install-remove-"+path, func() (string, *core.ApiError) {
 		_, err := s.service.RemoveEngineInstallation(path)
 		if err == nil {
-			removedPath := path
-			s.enqueueActionToast("undo-remove-installation", l10n.TR("engine.local.toast.removed"), l10n.TR("engine.local.toast.undo"), l10n.TR("engine.local.toast.restored"), 6*time.Second, func() {
-				s.changeInstallation("register", removedPath)
-			})
+			notifyUndo()
 		}
 		return "", err
 	})
@@ -429,12 +416,12 @@ func (s *viewState) awaitingLocalServiceView(c *ui.Context) {
 				ui.Column(c.Key("handoff-status-" + task.TaskId)).FillWidth().MinHeight(38).
 					Justify(ui.Center).Transition(sizeHeightTransition(c)).Children(func() {
 					if reused {
-						noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
+						compactNotice(c, stateWarning, reason)
 					} else if reason != "" {
-						ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						secondaryCaption(c, reason)
 					}
 				})
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				cardDivider(c)
 				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 					withDisabledTooltip(c, reason, func() ui.Element {
 						return primaryButton(c, tr(c, "engine.local.handoff.connect_continue")).Disabled(reason != "").OnClick(func() {

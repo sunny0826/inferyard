@@ -16,26 +16,10 @@ type AssetsState struct {
 	AssetsError      *ApiError            `json:"last_error"`
 }
 
-func cloneAssetsState(a AssetsState) AssetsState {
-	out := AssetsState{
-		Snapshot:         append(json.RawMessage(nil), a.Snapshot...),
-		AssetsRefreshing: a.AssetsRefreshing,
-		AssetsError:      clone(a.AssetsError),
-	}
-	if a.CapturedAt != nil {
-		out.CapturedAt = ptr(*a.CapturedAt)
-	}
-	if a.Parsed != nil {
-		copied := clone(*a.Parsed)
-		out.Parsed = &copied
-	}
-	return out
-}
-
 func (s *Service) Assets() AssetsState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return cloneAssetsState(s.assets)
+	return clone(s.assets)
 }
 
 func (s *Service) RefreshAssets() *ApiError {

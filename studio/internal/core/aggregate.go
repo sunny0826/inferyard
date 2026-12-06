@@ -280,7 +280,7 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 			return
 		}
 		if _, err := os.Lstat(filepath.Join(dir, "batch.json")); !os.IsNotExist(err) {
-			if _, err := readRegularJSONObject(filepath.Join(dir, "batch.json")); err != nil {
+			if _, err := evidence.ReadRegularJSONObject(filepath.Join(dir, "batch.json")); err != nil {
 				skipped++
 				return
 			}
@@ -433,7 +433,7 @@ func (s *Service) rebuild(u UserSettings) {
 func (s *Service) History() (RunHistoryResponse, *ApiError) {
 	s.mu.Lock()
 	if s.rebuilding {
-		h := cloneRunHistoryResponse(s.history)
+		h := clone(s.history)
 		s.mu.Unlock()
 		return h, nil
 	}

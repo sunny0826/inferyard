@@ -1,12 +1,7 @@
-"""Frozen engine tuning for the engine comparison mode (ADR 056).
-
-llama-server tuning is read from the frozen startup arguments; local binding
-verifies that the bound process runs exactly those arguments. LM Studio load
-parameters are not exposed by any bound observation, so declaring them is
-rejected instead of recorded as unverifiable.
-"""
+"""Frozen engine tuning for the engine comparison mode (ADR 056)."""
 
 from inferyard.contracts.engine_profiles import TUNING_KEYS
+from inferyard.contracts.json_digest import require_contract
 from inferyard.errors import ContractError
 
 LLAMA_OPTIONS = {
@@ -33,7 +28,7 @@ def llama_arguments(args):
             elif index + 1 < len(args):
                 observed[key] = args[index + 1]
             else:
-                raise ContractError("config.engine.startup_args", key + " without value")
+                raise ContractError("config.engine.startup_args", f"{key} without value")
     return observed
 
 
@@ -42,39 +37,29 @@ def validate_tuning(engine):
     if tuning is None:
         return
     family = engine["family"]
-    declared = {key: value for key, value in tuning.items() if key != "prompt_cache"}
-    if family not in OBSERVABLE or not set(declared) <= OBSERVABLE[family]:
-        raise ContractError("config.engine.tuning", "tuning not observable for " + family)
-    if "prompt_cache" in tuning and family != "llama-cpp":
-        raise ContractError("config.engine.tuning.prompt_cache", "not controllable for " + family)
+    declared = {k: v for k, v in tuning.items() if k != "prompt_cache"}
+    require_contract(family in OBSERVABLE and set(declared) <= OBSERVABLE[family], "config.engine.tuning", f"tuning not observable for {family}")
+    require_contract("prompt_cache" not in tuning or family == "llama-cpp", "config.engine.tuning.prompt_cache", f"not controllable for {family}")
     if family == "llama-cpp":
         observed = llama_arguments(engine["startup_args"])
         for key, value in declared.items():
-            if observed.get(key) != value:
-                raise ContractError("config.engine.tuning." + key, "differs from startup_args")
+            require_contract(observed.get(key) == value, f"config.engine.tuning.{key}", "differs from startup_args")
 
 
 def observe(config):
     """Each key maps to an observed value or None with a missing reason."""
-    engine = config["engine"]
-    family = engine.get("family")
-    observed = llama_arguments(engine["startup_args"]) if family == "llama-cpp" else {}
-    rows = {}
-    for key in TUNING_KEYS:
-        if family == "llama-cpp":
-            value = observed.get(key, "engine_default")
-            rows[key] = {"value": value, "source": "verified_startup_args", "missing_reason": None}
-        else:
-            rows[key] = {
-                "value": None,
-                "source": None,
-                "missing_reason": family + "_load_parameters_not_exposed",
-            }
-    return rows
+    family = config["engine"].get("family")
+    observed = llama_arguments(config["engine"]["startup_args"]) if family == "llama-cpp" else {}
+    return {
+        key: (
+            {"value": observed.get(key, "engine_default"), "source": "verified_startup_args", "missing_reason": None}
+            if family == "llama-cpp"
+            else {"value": None, "source": None, "missing_reason": f"{family}_load_parameters_not_exposed"}
+        )
+        for key in TUNING_KEYS
+    }
 
 
 def prompt_cache_disabled(config):
     tuning = config["engine"].get("tuning") or {}
-    return (
-        config["engine"].get("family") == "llama-cpp" and tuning.get("prompt_cache") == "disabled"
-    )
+    return config["engine"].get("family") == "llama-cpp" and tuning.get("prompt_cache") == "disabled"

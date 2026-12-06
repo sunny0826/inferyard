@@ -1,10 +1,10 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"inferyard/studio/internal/l10n"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -12,29 +12,14 @@ func collectNodeUpstreamTargets(entries []registryEntry, versionByName map[strin
 	seen := map[string]engineCheckUpstreamTarget{}
 	for _, entry := range entries {
 		fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
+		dist, pyMinor := "", ""
 		switch fam {
 		case "llama-cpp":
-			instHint := strings.TrimSpace(versionByName[entry.engine.Name])
-			if instHint == "" {
-				instHint = strings.TrimSpace(entry.engine.Version)
-			}
-			dist := remoteLlamaDistribution(entry, instHint)
-			key := "llama-cpp:" + dist
-			seen[key] = engineCheckUpstreamTarget{key: key, family: fam, distribution: dist, platform: platform}
-		case "polystrata":
-			seen["polystrata"] = engineCheckUpstreamTarget{key: "polystrata", family: fam, distribution: "simplexai-labs", platform: platform}
-		case "strata":
-			seen["strata"] = engineCheckUpstreamTarget{key: "strata", family: fam, distribution: "Niko1221", platform: platform}
-		case "mlx-lm":
-			seen["mlx-lm"] = engineCheckUpstreamTarget{key: "mlx-lm", family: fam, distribution: "PyPI", platform: platform}
+			dist = remoteLlamaDistribution(entry, cmp.Or(strings.TrimSpace(versionByName[entry.engine.Name]), strings.TrimSpace(entry.engine.Version)))
 		case "vllm":
-			pyMinor := parsePythonMinor(entry.engine.Python)
-			if pyMinor == "" {
-				pyMinor = "12"
-			}
-			key := vllmCacheKey(platform, pyMinor)
-			seen[key] = engineCheckUpstreamTarget{key: key, family: fam, distribution: "PyPI", platform: platform, pyMinor: pyMinor}
+			pyMinor = cmp.Or(parsePythonMinor(entry.engine.Python), "12")
 		}
+		addEngineUpstreamTarget(seen, fam, dist, platform, pyMinor)
 	}
 	targets := make([]engineCheckUpstreamTarget, 0, len(seen))
 	for _, t := range seen {
@@ -100,53 +85,11 @@ func (s *Service) CheckNodeEngineUpdates(ctx context.Context, nodeID string) (En
 	if len(targets) > 0 && s.engineUpdater != nil {
 		m := s.engineUpdater
 		m.loadCacheOnce()
-		client, err := m.httpClient()
-		if err != nil {
-			fetchErr = err
-		} else {
-			type res struct {
-				target  engineCheckUpstreamTarget
-				release remoteEngineRelease
-				err     error
-			}
-			results := make([]res, len(targets))
-			var wg sync.WaitGroup
-			for i, target := range targets {
-				wg.Add(1)
-				go func(idx int, t engineCheckUpstreamTarget) {
-					defer wg.Done()
-					rel, rErr := m.fetchUpstreamRelease(ctx, client, t)
-					results[idx] = res{target: t, release: rel, err: rErr}
-				}(i, target)
-			}
-			wg.Wait()
-			succeeded := 0
-			var firstErr error
-			m.mu.Lock()
-			for _, r := range results {
-				if r.err != nil {
-					if firstErr == nil {
-						firstErr = r.err
-					}
-					continue
-				}
-				if strings.TrimSpace(r.release.Version) != "" {
-					r.release.FetchedAt = nowTime
-					prev, hasPrev := m.remote[r.target.key]
-					m.remote[r.target.key] = mergeRemoteEngineRelease(prev, hasPrev, r.release)
-					succeeded++
-				}
-			}
-			if succeeded > 0 {
-				m.saveCacheLocked()
-			}
-			m.mu.Unlock()
-			if succeeded == 0 && firstErr != nil {
-				fetchErr = &ApiError{
-					Code:    "engine_update_check_failed",
-					Message: l10n.TR("core.engine_update.err.check_failed"),
-				}
-			}
+		succeeded, firstErr, apiErr := m.fetchAndMergeTargets(ctx, targets, nowTime)
+		if apiErr != nil {
+			fetchErr = apiErr
+		} else if succeeded == 0 && firstErr != nil {
+			fetchErr = &ApiError{Code: "engine_update_check_failed", Message: l10n.TR("core.engine_update.err.check_failed")}
 		}
 	}
 	if rt := s.nodes.runtime(nodeID); rt != nil {

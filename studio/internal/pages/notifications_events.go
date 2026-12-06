@@ -8,6 +8,23 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
+func decodeEventData[T any](raw json.RawMessage) (T, bool) {
+	var v T
+	return v, json.Unmarshal(raw, &v) == nil
+}
+
+func (s *viewState) pushActionNotification(key, title, body string, kind stateKind, needsDecision bool, actionLabel string, onClick func()) {
+	n := studioNotification{Key: key, Title: title, Body: body, Kind: kind, NeedsDecision: needsDecision}
+	if actionLabel != "" && onClick != nil {
+		n.Primary = &notificationAction{Label: actionLabel, OnClick: onClick}
+	}
+	s.pushNotification(n)
+}
+
+func (s *viewState) pushNavNotification(key, title, body string, kind stateKind, needsDecision bool, actionLabel, page string) {
+	s.pushActionNotification(key, title, body, kind, needsDecision, actionLabel, func() { s.navigateTo(page, "") })
+}
+
 func (s *viewState) ingestCoreEvents(events []core.Event) {
 	syncRuns, syncDownloads, syncChecks := false, false, false
 	for _, event := range events {
@@ -46,8 +63,7 @@ func (s *viewState) syncLiveRunState() {
 	}
 	if active := activeRunTask(tasks); active != nil {
 		if d, e := s.service.RunDetail(active.TaskId); e == nil {
-			s.runProgress = d.Progress
-			s.activeRunDetail = &d
+			s.runProgress, s.activeRunDetail = d.Progress, &d
 			if d.Task.TaskId != prevID && s.detailID == "" {
 				s.resetDetailViewState()
 				s.viewedDetailTaskID = d.Task.TaskId
@@ -58,8 +74,7 @@ func (s *viewState) syncLiveRunState() {
 			}
 		}
 	} else {
-		s.runProgress = nil
-		s.activeRunDetail = nil
+		s.runProgress, s.activeRunDetail = nil, nil
 		if prevID != "" && s.detailID == "" {
 			s.resetDetailViewState()
 			s.viewedDetailTaskID = ""
@@ -77,38 +92,35 @@ func (s *viewState) syncLiveRunState() {
 func (s *viewState) ingestCoreEvent(event core.Event) {
 	switch event.Type {
 	case "services.state", "services.memory":
-		var payload struct {
+		if p, ok := decodeEventData[struct {
 			Services []core.EngineState `json:"services"`
-		}
-		if json.Unmarshal(event.Data, &payload) == nil {
-			s.applyServicesStateEvent(payload.Services)
+		}](event.Data); ok {
+			s.applyServicesStateEvent(p.Services)
 		}
 	case "service.exited":
-		var payload struct {
+		if p, ok := decodeEventData[struct {
 			Notice *core.ServiceExitNotice `json:"notice"`
-		}
-		if json.Unmarshal(event.Data, &payload) == nil && payload.Notice != nil {
-			s.appendExitedNotice(*payload.Notice)
+		}](event.Data); ok && p.Notice != nil {
+			s.appendExitedNotice(*p.Notice)
 		}
 	case "service.exit_notice_cleared":
-		var payload struct {
+		if p, ok := decodeEventData[struct {
 			ID string `json:"id"`
-		}
-		if json.Unmarshal(event.Data, &payload) == nil && strings.TrimSpace(payload.ID) != "" {
-			s.removeExitedNotice(strings.TrimSpace(payload.ID))
+		}](event.Data); ok && strings.TrimSpace(p.ID) != "" {
+			s.removeExitedNotice(strings.TrimSpace(p.ID))
 		} else {
 			s.syncExitedNotices(nil)
 		}
 	case "report.created":
-		var payload struct {
+		p, ok := decodeEventData[struct {
 			Report struct {
 				ReportId string `json:"report_id"`
 			} `json:"report"`
-		}
-		if json.Unmarshal(event.Data, &payload) != nil {
+		}](event.Data)
+		if !ok {
 			return
 		}
-		reportID := strings.TrimSpace(payload.Report.ReportId)
+		reportID := strings.TrimSpace(p.Report.ReportId)
 		if reportID != "" && s.lastManualReportID == reportID {
 			s.lastManualReportID = ""
 			return
@@ -117,38 +129,26 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		if reportID != "" {
 			body = l10n.TRf("notif.report_created.body_id", "id", reportID)
 		}
-		s.pushNotification(studioNotification{
-			Key:   "report:" + reportID,
-			Title: l10n.TR("common.report_ready"),
-			Body:  body,
-			Kind:  stateSuccess,
-			Primary: &notificationAction{
-				Label: l10n.TR("common.action.view_report"),
-				OnClick: func() {
-					if reportID != "" {
-						s.openReport(reportID)
-					} else {
-						s.navigateTo("reports", "")
-					}
-				},
-			},
+		s.pushActionNotification("report:"+reportID, l10n.TR("common.report_ready"), body, stateSuccess, false, l10n.TR("common.action.view_report"), func() {
+			if reportID != "" {
+				s.openReport(reportID)
+			} else {
+				s.navigateTo("reports", "")
+			}
 		})
 	case "run.state":
-		var payload struct {
+		p, ok := decodeEventData[struct {
 			Task struct {
 				TaskId string  `json:"task_id"`
 				Kind   string  `json:"kind"`
 				State  string  `json:"state"`
 				Bundle *string `json:"bundle"`
 			} `json:"task"`
-		}
-		if json.Unmarshal(event.Data, &payload) != nil {
+		}](event.Data)
+		if !ok || !terminal(p.Task.State) {
 			return
 		}
-		task := payload.Task
-		if !terminal(task.State) {
-			return
-		}
+		task := p.Task
 		name := l10n.TR("desktop.notif.run.name_default")
 		if task.Kind == "context_speed" {
 			name = l10n.TR("common.context_speed")
@@ -157,170 +157,41 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		}
 		switch task.State {
 		case "done":
-			s.pushNotification(studioNotification{
-				Key:   "run:" + task.TaskId + ":done",
-				Title: l10n.TRf("desktop.notif.run.done.title", "name", name),
-				Body:  l10n.TR("notif.run.done.body"),
-				Kind:  stateSuccess,
-				Primary: &notificationAction{
-					Label: l10n.TR("notif.action.view_details"),
-					OnClick: func() {
-						if task.Kind == "context_speed" {
-							s.openSpeed(task.TaskId)
-						} else {
-							s.navigateTo("benchmarks", "")
-							s.selectTask(task.TaskId)
-						}
-					},
-				},
+			s.pushActionNotification("run:"+task.TaskId+":done", l10n.TRf("desktop.notif.run.done.title", "name", name), l10n.TR("notif.run.done.body"), stateSuccess, false, l10n.TR("notif.action.view_details"), func() {
+				if task.Kind == "context_speed" {
+					s.openSpeed(task.TaskId)
+				} else {
+					s.navigateTo("benchmarks", "")
+					s.selectTask(task.TaskId)
+				}
 			})
 		case "failed":
-			s.pushNotification(studioNotification{
-				Key:           "run:" + task.TaskId + ":failed",
-				Title:         l10n.TRf("desktop.notif.run.failed.title", "name", name),
-				Body:          l10n.TR("notif.run.failed.body"),
-				Kind:          stateDanger,
-				NeedsDecision: true,
-				Primary: &notificationAction{
-					Label: l10n.TR("notif.action.troubleshoot"),
-					OnClick: func() {
-						s.navigateTo("benchmarks", "")
-						if task.Kind != "context_speed" {
-							s.selectTask(task.TaskId)
-						}
-					},
-				},
+			s.pushActionNotification("run:"+task.TaskId+":failed", l10n.TRf("desktop.notif.run.failed.title", "name", name), l10n.TR("notif.run.failed.body"), stateDanger, true, l10n.TR("notif.action.troubleshoot"), func() {
+				s.navigateTo("benchmarks", "")
+				if task.Kind != "context_speed" {
+					s.selectTask(task.TaskId)
+				}
 			})
 		case "cancelled":
-			s.pushNotification(studioNotification{
-				Key:   "run:" + task.TaskId + ":cancelled",
-				Title: l10n.TRf("desktop.notif.run.cancelled.title", "name", name),
-				Body:  l10n.TR("notif.run.cancelled.body"),
-				Kind:  stateInfo,
-			})
+			s.pushActionNotification("run:"+task.TaskId+":cancelled", l10n.TRf("desktop.notif.run.cancelled.title", "name", name), l10n.TR("notif.run.cancelled.body"), stateInfo, false, "", nil)
 		}
 	case "download.state":
-		var payload struct {
+		if p, ok := decodeEventData[struct {
 			Task core.DownloadTask `json:"task"`
-		}
-		if json.Unmarshal(event.Data, &payload) != nil {
-			return
-		}
-		task := payload.Task
-		if task.Kind == "engine_update" {
-			target := strings.TrimSpace(task.DisplayName)
-			if target == "" {
-				target = strings.TrimSpace(task.OutName)
-			}
-			switch task.State {
-			case "done":
-				s.pushNotification(studioNotification{
-					Key:   "dl:" + task.TaskId + ":done",
-					Title: l10n.TR("notif.engine_update.done.title"),
-					Body:  l10n.TRf("notif.engine_update.done.body", "target", target),
-					Kind:  stateSuccess,
-					Primary: &notificationAction{
-						Label: l10n.TR("notif.action.view_engines"),
-						OnClick: func() {
-							s.navigateTo("engines", "")
-						},
-					},
-				})
-			case "failed":
-				s.pushNotification(studioNotification{
-					Key:           "dl:" + task.TaskId + ":failed",
-					Title:         l10n.TR("notif.engine_update.failed.title"),
-					Body:          l10n.TRf("notif.engine_update.failed.body", "target", target),
-					Kind:          stateDanger,
-					NeedsDecision: true,
-					Primary: &notificationAction{
-						Label: l10n.TR("notif.action.view_engines"),
-						OnClick: func() {
-							s.navigateTo("engines", "")
-						},
-					},
-				})
-			}
-			return
-		}
-		if task.Kind == "polystrata" {
-			label := strings.TrimSpace(task.DisplayName)
-			if label == "" {
-				label = "PolyStrata"
-			}
-			switch task.State {
-			case "done":
-				s.pushNotification(studioNotification{
-					Key:   "dl:" + task.TaskId + ":done",
-					Title: l10n.TR("desktop.notif.download.polystrata.done.title"),
-					Body:  l10n.TRf("notif.download.polystrata.done.body", "label", label),
-					Kind:  stateSuccess,
-					Primary: &notificationAction{
-						Label:   l10n.TR("notif.action.go_benchmark"),
-						OnClick: func() { s.startBenchmarkFromPolystrataTask(task) },
-					},
-				})
-			case "failed":
-				s.pushNotification(studioNotification{
-					Key:           "dl:" + task.TaskId + ":failed",
-					Title:         l10n.TR("desktop.notif.download.polystrata.failed.title"),
-					Body:          l10n.TRf("notif.download.polystrata.failed.body", "label", label),
-					Kind:          stateDanger,
-					NeedsDecision: true,
-					Primary: &notificationAction{
-						Label:   l10n.TR("notif.action.view_and_retry"),
-						OnClick: func() { s.navigateTo("engines", "") },
-					},
-				})
-			}
-			return
-		}
-		kind := l10n.TR("common.model")
-		dlTargetPage := "models"
-		if task.Kind == "engine" || task.Kind == "engine_install" {
-			kind = l10n.TR("common.engine")
-			dlTargetPage = "engines"
-		}
-		target := kind
-		if strings.TrimSpace(task.OutName) != "" {
-			target = l10n.TRf("desktop.notif.download.target", "kind", kind, "name", task.OutName)
-		}
-		switch task.State {
-		case "done":
-			s.pushNotification(studioNotification{
-				Key:   "dl:" + task.TaskId + ":done",
-				Title: l10n.TRf("desktop.notif.download.done.title", "kind", kind),
-				Body:  l10n.TRf("notif.download.done.body", "target", target),
-				Kind:  stateSuccess,
-				Primary: &notificationAction{
-					Label:   l10n.TR("common.action.open_models"),
-					OnClick: func() { s.navigateTo(dlTargetPage, "") },
-				},
-			})
-		case "failed":
-			s.pushNotification(studioNotification{
-				Key:           "dl:" + task.TaskId + ":failed",
-				Title:         l10n.TRf("desktop.notif.download.failed.title", "kind", kind),
-				Body:          l10n.TRf("notif.download.failed.body", "target", target),
-				Kind:          stateDanger,
-				NeedsDecision: true,
-				Primary: &notificationAction{
-					Label:   l10n.TR("notif.action.view_and_retry"),
-					OnClick: func() { s.navigateTo(dlTargetPage, "") },
-				},
-			})
+		}](event.Data); ok {
+			s.ingestDownloadStateEvent(p.Task)
 		}
 	case "engine.state":
-		var payload struct {
+		p, ok := decodeEventData[struct {
 			Engine struct {
 				State  string `json:"state"`
 				Origin string `json:"origin"`
 			} `json:"engine"`
-		}
-		if json.Unmarshal(event.Data, &payload) != nil {
+		}](event.Data)
+		if !ok {
 			return
 		}
-		switch payload.Engine.State {
+		switch p.Engine.State {
 		case "running":
 			if s.engineStartToastID != "" {
 				s.resolveProgressToast(s.engineStartToastID, l10n.TR("common.engine_ready"), "", nil)
@@ -331,85 +202,87 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 				s.failProgressToast(s.engineStartToastID, l10n.TR("engine.toast.start_failed"))
 				s.engineStartToastID = ""
 			}
-			primaryLabel := l10n.TR("sidebar.status.open_services")
-			primaryTarget := "services"
-			if payload.Engine.Origin == core.EngineOriginStandalone && s.engineState.State != "failed" && len(s.exitedNotices) == 0 && len(s.standalone.lastErrors) > 0 {
-				primaryLabel = l10n.TR("common.action.open_models")
-				primaryTarget = "models"
+			label, target := l10n.TR("sidebar.status.open_services"), "services"
+			if p.Engine.Origin == core.EngineOriginStandalone && s.engineState.State != "failed" && len(s.exitedNotices) == 0 && len(s.standalone.lastErrors) > 0 {
+				label, target = l10n.TR("common.action.open_models"), "models"
 			}
-			s.pushNotification(studioNotification{
-				Key:           "engine:failed",
-				Title:         l10n.TR("desktop.notif.engine.failed.title"),
-				Body:          l10n.TR("notif.engine.failed.body"),
-				Kind:          stateDanger,
-				NeedsDecision: true,
-				Primary: &notificationAction{
-					Label: primaryLabel,
-					OnClick: func() {
-						s.navigateTo(primaryTarget, "")
-					},
-				},
-			})
+			s.pushNavNotification("engine:failed", l10n.TR("desktop.notif.engine.failed.title"), l10n.TR("notif.engine.failed.body"), stateDanger, true, label, target)
 		case "orphaned":
-			s.pushNotification(studioNotification{
-				Key:           "engine:orphaned",
-				Title:         l10n.TR("desktop.notif.engine.orphaned.title"),
-				Body:          l10n.TR("notif.engine.orphaned.body"),
-				Kind:          stateWarning,
-				NeedsDecision: true,
-				Primary: &notificationAction{
-					Label:   l10n.TR("notif.action.resolve"),
-					OnClick: func() { s.navigateTo("services", "") },
-				},
-			})
+			s.pushNavNotification("engine:orphaned", l10n.TR("desktop.notif.engine.orphaned.title"), l10n.TR("notif.engine.orphaned.body"), stateWarning, true, l10n.TR("notif.action.resolve"), "services")
 		}
 	case "update.state":
-		var payload struct {
+		if p, ok := decodeEventData[struct {
 			Update core.UpdateState `json:"update"`
+		}](event.Data); ok {
+			s.applyUpdateState(p.Update)
 		}
-		if json.Unmarshal(event.Data, &payload) != nil {
-			return
-		}
-		s.applyUpdateState(payload.Update)
 	case "cli.upgrade":
-		var payload struct {
+		if p, ok := decodeEventData[struct {
 			CLIUpgrade core.CLIUpgradeState `json:"cli_upgrade"`
+		}](event.Data); ok {
+			s.applyCLIUpgradeState(p.CLIUpgrade)
 		}
-		if json.Unmarshal(event.Data, &payload) != nil {
-			return
-		}
-		s.applyCLIUpgradeState(payload.CLIUpgrade)
 	case "engine.updates":
-		var payload struct {
+		if p, ok := decodeEventData[struct {
 			Status core.EngineUpdatesStatus `json:"status"`
 			Manual bool                     `json:"manual"`
+		}](event.Data); ok {
+			s.applyEngineUpdatesStatus(p.Status, p.Manual)
 		}
-		if json.Unmarshal(event.Data, &payload) != nil {
-			return
-		}
-		s.applyEngineUpdatesStatus(payload.Status, payload.Manual)
 	case "engine.check":
-		var payload struct {
+		p, ok := decodeEventData[struct {
 			Engine      string                 `json:"engine"`
 			Eligibility core.EngineEligibility `json:"eligibility"`
+		}](event.Data)
+		if ok && p.Engine != "" && p.Engine == s.engine && p.Eligibility.State == core.EngineCheckIneligible {
+			s.pushNavNotification("engine-check:"+p.Engine, l10n.TR("notif.engine_check.ineligible.title"), l10n.TRf("notif.engine_check.ineligible.body", "engine", p.Engine, "reason", human(p.Eligibility.Reason)), stateWarning, true, l10n.TR("notif.action.view_engines"), "engines")
 		}
-		if json.Unmarshal(event.Data, &payload) != nil {
-			return
+	}
+}
+
+func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
+	if task.State != "done" && task.State != "failed" {
+		return
+	}
+	failed := task.State == "failed"
+	kind, key := stateSuccess, "dl:"+task.TaskId+":"+task.State
+	if failed {
+		kind = stateDanger
+	}
+	switch task.Kind {
+	case "engine_update":
+		target := strings.TrimSpace(task.DisplayName)
+		if target == "" {
+			target = strings.TrimSpace(task.OutName)
 		}
-		if payload.Engine != "" && payload.Engine == s.engine && payload.Eligibility.State == core.EngineCheckIneligible {
-			s.pushNotification(studioNotification{
-				Key:           "engine-check:" + payload.Engine,
-				Title:         l10n.TR("notif.engine_check.ineligible.title"),
-				Body:          l10n.TRf("notif.engine_check.ineligible.body", "engine", payload.Engine, "reason", human(payload.Eligibility.Reason)),
-				Kind:          stateWarning,
-				NeedsDecision: true,
-				Primary: &notificationAction{
-					Label: l10n.TR("notif.action.view_engines"),
-					OnClick: func() {
-						s.navigateTo("engines", "")
-					},
-				},
-			})
+		if failed {
+			s.pushNavNotification(key, l10n.TR("notif.engine_update.failed.title"), l10n.TRf("notif.engine_update.failed.body", "target", target), kind, true, l10n.TR("notif.action.view_engines"), "engines")
+		} else {
+			s.pushNavNotification(key, l10n.TR("notif.engine_update.done.title"), l10n.TRf("notif.engine_update.done.body", "target", target), kind, false, l10n.TR("notif.action.view_engines"), "engines")
+		}
+	case "polystrata":
+		label := strings.TrimSpace(task.DisplayName)
+		if label == "" {
+			label = "PolyStrata"
+		}
+		if failed {
+			s.pushNavNotification(key, l10n.TR("desktop.notif.download.polystrata.failed.title"), l10n.TRf("notif.download.polystrata.failed.body", "label", label), kind, true, l10n.TR("notif.action.view_and_retry"), "engines")
+		} else {
+			s.pushActionNotification(key, l10n.TR("desktop.notif.download.polystrata.done.title"), l10n.TRf("notif.download.polystrata.done.body", "label", label), kind, false, l10n.TR("notif.action.go_benchmark"), func() { s.startBenchmarkFromPolystrataTask(task) })
+		}
+	default:
+		kindLabel, targetPage := l10n.TR("common.model"), "models"
+		if task.Kind == "engine" || task.Kind == "engine_install" {
+			kindLabel, targetPage = l10n.TR("common.engine"), "engines"
+		}
+		target := kindLabel
+		if strings.TrimSpace(task.OutName) != "" {
+			target = l10n.TRf("desktop.notif.download.target", "kind", kindLabel, "name", task.OutName)
+		}
+		if failed {
+			s.pushNavNotification(key, l10n.TRf("desktop.notif.download.failed.title", "kind", kindLabel), l10n.TRf("notif.download.failed.body", "target", target), kind, true, l10n.TR("notif.action.view_and_retry"), targetPage)
+		} else {
+			s.pushNavNotification(key, l10n.TRf("desktop.notif.download.done.title", "kind", kindLabel), l10n.TRf("notif.download.done.body", "target", target), kind, false, l10n.TR("common.action.open_models"), targetPage)
 		}
 	}
 }

@@ -116,9 +116,6 @@ func writeServicePresetsFile(path string, presets []ServicePreset) error {
 	if path == "" {
 		return errors.New("presets path unavailable")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	sort.SliceStable(presets, func(i, j int) bool {
 		return presets[i].LastStartedAt > presets[j].LastStartedAt
 	})
@@ -126,24 +123,7 @@ func writeServicePresetsFile(path string, presets []ServicePreset) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), "service-presets-*.json")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err := f.Write(raw); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
+	return writeFileAtomicPath(path, raw, 0o700, 0)
 }
 
 func (s *Service) RecentServices() []ServicePreset {
@@ -180,8 +160,8 @@ func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
 	if preset.LastStartedAt == "" {
 		preset.LastStartedAt = now()
 	}
-	preset.GPULayers = cloneIntPtr(preset.GPULayers)
-	preset.Threads = cloneIntPtr(preset.Threads)
+	preset.GPULayers = cloneValPtr(preset.GPULayers)
+	preset.Threads = cloneValPtr(preset.Threads)
 	preset.ExtraArgs = cleaned
 	return preset, nil
 }

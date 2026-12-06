@@ -83,19 +83,13 @@ func installationEntries(paths []string) []registryEntry {
 			continue
 		}
 		path, err := canonical(raw)
-		if err != nil || slices.ContainsFunc(seen, func(prev string) bool { return sameDirectoryEntry(prev, path) }) {
+		if err != nil || containsSameDirEntry(seen, path) {
 			continue
 		}
 		seen = append(seen, path)
 		family := "local"
 		displayName := ""
-		var display struct {
-			Family           string `json:"family"`
-			Version          string `json:"version"`
-			Executable       string `json:"executable"`
-			WorkingDirectory string `json:"working_directory"`
-		}
-		if rawBytes, err := installationBytes(path); err == nil && json.Unmarshal(rawBytes, &display) == nil &&
+		if display, ok := readInstallationDecl(path); ok &&
 			slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "strata", "ninfer"}, display.Family) {
 			family = display.Family
 			if family == "polystrata" {

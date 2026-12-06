@@ -169,69 +169,85 @@ func nodeSweepBudget(device []byte, services []EngineState, src sweepPlanSource,
 
 const sweepRecentDeviceMaxAge = 10 * time.Second
 
+func buildSweepHardware(hw []byte, capturedAt, osName, arch string, engineNames []string, versions map[string]string) SweepHardware {
+	out := SweepHardware{Hardware: hw, CapturedAt: capturedAt, OS: osName, Arch: arch}
+	if len(engineNames) == 1 {
+		out.EngineVersion = versions[engineNames[0]]
+	} else {
+		out.EngineVersions = versions
+	}
+	return out
+}
+
+func sweepLocalEngineVersions(reg registryData, engineNames []string) (map[string]string, bool) {
+	if len(engineNames) == 0 {
+		return nil, false
+	}
+	versions := make(map[string]string, len(engineNames))
+	for _, name := range engineNames {
+		engine, ok := findRegistryEntry(reg.engines, name)
+		if !ok {
+			return nil, false
+		}
+		versions[name] = engine.engine.Version
+	}
+	return versions, true
+}
+
+func sweepRemoteEngineVersions(snap NodeSnapshot, engineNames []string) (map[string]string, bool) {
+	if len(engineNames) == 0 {
+		return nil, false
+	}
+	reg, _, _ := projectNodeRegistry(snap)
+	versions := make(map[string]string, len(engineNames))
+	for _, name := range engineNames {
+		i := slices.IndexFunc(reg.Engines, func(e EngineAsset) bool { return e.Name == name })
+		if i < 0 {
+			return nil, false
+		}
+		versions[name] = reg.Engines[i].Version
+	}
+	return versions, true
+}
+
+func recentDeviceSweepHardware(dev DeviceResponse, osName, arch string, engineNames []string, versions map[string]string) (SweepHardware, bool) {
+	if dev.Refreshing || dev.LastError != nil || dev.CapturedAt == nil {
+		return SweepHardware{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, *dev.CapturedAt)
+	if err != nil || time.Since(at) > sweepRecentDeviceMaxAge {
+		return SweepHardware{}, false
+	}
+	hw := extractHardware(dev.Snapshot)
+	if hw == nil {
+		return SweepHardware{}, false
+	}
+	return buildSweepHardware(hw, *dev.CapturedAt, osName, arch, engineNames, versions), true
+}
+
 func (s *Service) captureSweepHardwareRecentOn(ctx context.Context, nodeID string, engineNames []string) (SweepHardware, *ApiError) {
 	if ctx.Err() != nil {
 		return SweepHardware{}, sweepContextError(ctx)
 	}
 	if isLocalNode(nodeID) {
-		versions := map[string]string{}
-		reg := s.registry()
-		for _, name := range engineNames {
-			engine, ok := findRegistryEntry(reg.engines, name)
-			if !ok {
-				return SweepHardware{}, Err("not_found")
-			}
-			versions[name] = engine.engine.Version
-		}
-		if len(versions) == 0 {
+		versions, ok := sweepLocalEngineVersions(s.registry(), engineNames)
+		if !ok {
 			return SweepHardware{}, Err("not_found")
 		}
 		s.mu.Lock()
 		noBusy := len(s.sweepBusyServicesLocked()) == 0
 		s.mu.Unlock()
 		if noBusy {
-			device := s.Device()
-			if !device.Refreshing && device.LastError == nil && device.CapturedAt != nil {
-				if at, err := time.Parse(time.RFC3339Nano, *device.CapturedAt); err == nil && time.Since(at) <= sweepRecentDeviceMaxAge {
-					if hw := extractHardware(device.Snapshot); hw != nil {
-						out := SweepHardware{Hardware: hw, CapturedAt: *device.CapturedAt, OS: goruntime.GOOS, Arch: goruntime.GOARCH}
-						if len(engineNames) == 1 {
-							out.EngineVersion = versions[engineNames[0]]
-						} else {
-							out.EngineVersions = versions
-						}
-						return out, nil
-					}
-				}
+			if out, ok := recentDeviceSweepHardware(s.Device(), goruntime.GOOS, goruntime.GOARCH, engineNames, versions); ok {
+				return out, nil
 			}
 		}
 	} else if snap, apiErr := s.onlineNode(nodeID); apiErr == nil {
-		busy, _ := remoteSweepBusy(snap)
-		dev := snap.DeviceSnapshot
-		if len(busy) == 0 && !dev.Refreshing && dev.LastError == nil && dev.CapturedAt != nil {
-			if at, err := time.Parse(time.RFC3339Nano, *dev.CapturedAt); err == nil && time.Since(at) <= sweepRecentDeviceMaxAge {
-				if hw := extractHardware(dev.Snapshot); hw != nil {
-					reg, _, _ := projectNodeRegistry(snap)
-					versions := map[string]string{}
-					allFound := len(engineNames) > 0
-					for _, name := range engineNames {
-						i := slices.IndexFunc(reg.Engines, func(e EngineAsset) bool { return e.Name == name })
-						if i < 0 {
-							allFound = false
-							break
-						}
-						versions[name] = reg.Engines[i].Version
-					}
-					if allFound {
-						osName, arch, _ := strings.Cut(snap.Record.Platform, "/")
-						out := SweepHardware{Hardware: hw, CapturedAt: *dev.CapturedAt, OS: osName, Arch: arch}
-						if len(engineNames) == 1 {
-							out.EngineVersion = versions[engineNames[0]]
-						} else {
-							out.EngineVersions = versions
-						}
-						return out, nil
-					}
+		if busy, _ := remoteSweepBusy(snap); len(busy) == 0 {
+			if versions, ok := sweepRemoteEngineVersions(snap, engineNames); ok {
+				osName, arch, _ := strings.Cut(snap.Record.Platform, "/")
+				if out, ok := recentDeviceSweepHardware(snap.DeviceSnapshot, osName, arch, engineNames, versions); ok {
+					return out, nil
 				}
 			}
 		}
@@ -248,10 +264,8 @@ func (s *Service) captureSweepHardwareOn(ctx context.Context, nodeID string, eng
 	}
 	device, apiErr := s.RefreshNodeDevice(ctx, nodeID)
 	for isRefreshInProgress(apiErr) {
-		select {
-		case <-ctx.Done():
+		if !sleepContext(ctx, 200*time.Millisecond) {
 			return SweepHardware{}, sweepContextError(ctx)
-		case <-time.After(200 * time.Millisecond):
 		}
 		device, apiErr = s.RefreshNodeDevice(ctx, nodeID)
 	}
@@ -269,23 +283,12 @@ func (s *Service) captureSweepHardwareOn(ctx context.Context, nodeID string, eng
 	if at, err := time.Parse(time.RFC3339Nano, *device.CapturedAt); err != nil || at.Before(after.Add(-time.Second)) {
 		return SweepHardware{}, Err("device_check_unavailable")
 	}
-	reg, _, _ := projectNodeRegistry(snap)
-	versions := map[string]string{}
-	for _, name := range engineNames {
-		i := slices.IndexFunc(reg.Engines, func(e EngineAsset) bool { return e.Name == name })
-		if i < 0 {
-			return SweepHardware{}, Err("not_found")
-		}
-		versions[name] = reg.Engines[i].Version
+	versions, ok := sweepRemoteEngineVersions(snap, engineNames)
+	if !ok {
+		return SweepHardware{}, Err("not_found")
 	}
 	osName, arch, _ := strings.Cut(snap.Record.Platform, "/")
-	out := SweepHardware{Hardware: hw, CapturedAt: *device.CapturedAt, OS: osName, Arch: arch}
-	if len(engineNames) == 1 {
-		out.EngineVersion = versions[engineNames[0]]
-	} else {
-		out.EngineVersions = versions
-	}
-	return out, nil
+	return buildSweepHardware(hw, *device.CapturedAt, osName, arch, engineNames, versions), nil
 }
 
 func pinsGPULayers(args []string) bool {

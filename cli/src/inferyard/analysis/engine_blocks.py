@@ -1,8 +1,4 @@
-"""Interleaved block verdict for the engine comparison mode (ADR 056).
-
-Only client-side timings decide. A winner requires every gate to pass and
-every block pair's median difference to point the same way.
-"""
+"""Interleaved block verdict for the engine comparison mode (ADR 056)."""
 
 import statistics
 
@@ -39,12 +35,12 @@ CROSS_FORMAT_DISPLAY = {
 
 
 def _service(data):
-    service = (
-        data.get("identity", {}).get("local_engine", {}).get("binding", {}).get("service") or {}
+    svc = data.get("identity", {}).get("local_engine", {}).get("binding", {}).get("service") or {}
+    return (
+        (svc["pid"], svc["start_ticks"])
+        if type(svc.get("pid")) is int and svc.get("start_ticks") is not None
+        else None
     )
-    if type(service.get("pid")) is not int or service.get("start_ticks") is None:
-        return None
-    return service["pid"], service["start_ticks"]
 
 
 def _side_scope(data):
@@ -53,13 +49,6 @@ def _side_scope(data):
         data["selection"]["bundle_sha256"],
         data["selection"]["case_ids"],
     )
-
-
-def _order(blocks, blockers):
-    if any(not isinstance(d.get("first_event_utc"), str) for d in blocks):
-        blockers.append("block_start_time_unknown")
-        return list(blocks)
-    return sorted(blocks, key=lambda d: d["first_event_utc"])
 
 
 def _structure(ordered, blockers):
@@ -82,17 +71,15 @@ def _structure(ordered, blockers):
 
 
 def _usage(row, field):
-    detail = row.get("usage_detail") or {}
-    value = detail.get(field)
+    value = (row.get("usage_detail") or {}).get(field)
     return value if type(value) is int else None
 
 
 def _metrics(row):
     tokens = row["completion_tokens"]
     e2e = (row["t_terminal_ns"] - row["t_send_ns"]) / 1e6
-    first = row.get("t_first_content_ns")
+    first, body = row.get("t_first_content_ns"), row.get("t_first_body_ns")
     ttft = (first - row["t_send_ns"]) / 1e6 if first is not None else None
-    body = row.get("t_first_body_ns")
     return {
         "first_content_ms": ttft,
         "first_body_text_ms": (body - row["t_send_ns"]) / 1e6 if body is not None else None,
@@ -107,7 +94,6 @@ def _metrics(row):
 def _pair_requests(left, right, blockers, mismatches, cache_evidence, cross_format, unmatched):
     rows = {r["plan_index"]: r for r in right["requests"]}
     pairs, excluded = [], {}
-    sides = (("left", left), ("right", right))
     for a in left["requests"]:
         b = rows.get(a["plan_index"])
         if b is None or b["case_id"] != a["case_id"]:
@@ -122,7 +108,7 @@ def _pair_requests(left, right, blockers, mismatches, cache_evidence, cross_form
         elif prompts[0] != prompts[1]:
             blockers.append("prompt_tokens_differ")
             mismatches.append({"case_id": a["case_id"], "prompt_tokens": list(prompts)})
-        for (side, data), row in zip(sides, (a, b), strict=True):
+        for (side, data), row in zip((("left", left), ("right", right)), (a, b), strict=True):
             cached = _usage(row, "cached_tokens")
             structural = STRUCTURAL_COLD_CACHE.get(data["config"]["engine"].get("family"))
             if cached is None and structural is not None:
@@ -146,21 +132,24 @@ def _pair_requests(left, right, blockers, mismatches, cache_evidence, cross_form
     return pairs, excluded
 
 
-def _median(values):
-    values = [v for v in values if v is not None]
-    return statistics.median(values) if values else None
-
-
 def _tuning(left, right):
     a, b = observe(left["config"]), observe(right["config"])
-    rows = []
-    for key in TUNING_KEYS:
-        known = a[key]["value"] is not None and b[key]["value"] is not None
-        status = "unknown" if not known else "same" if a[key] == b[key] else "different"
-        rows.append({"key": key, "left": a[key], "right": b[key], "status": status})
+    rows = [
+        {
+            "key": k,
+            "left": a[k],
+            "right": b[k],
+            "status": "unknown"
+            if a[k]["value"] is None or b[k]["value"] is None
+            else "same"
+            if a[k] == b[k]
+            else "different",
+        }
+        for k in TUNING_KEYS
+    ]
     scope = (
         "engine_implementation"
-        if all(row["status"] == "same" for row in rows)
+        if all(r["status"] == "same" for r in rows)
         else "product_configuration"
     )
     return rows, scope
@@ -174,43 +163,40 @@ def _verdict(metric, deltas, eligible, families):
     signs = {d > 0 for d in deltas}
     if len(signs) != 1:
         return "no_clear_difference"
-    right_better = signs.pop() == METRICS[metric]
-    return families[1] if right_better else families[0]
+    return families[1] if (signs.pop() == METRICS[metric]) else families[0]
 
 
 def compare_blocks(blocks: list[JSONRecord]) -> JSONRecord:
     """Blocks are verified trial data carrying first_event_utc, in any order."""
-    blockers = []
-    ordered = _order(blocks, blockers)
+    blockers: list[str] = []
+    if any(not isinstance(d.get("first_event_utc"), str) for d in blocks):
+        blockers.append("block_start_time_unknown")
+        ordered = list(blocks)
+    else:
+        ordered = sorted(blocks, key=lambda d: d["first_event_utc"])
     return _compare_ordered(ordered, blockers)
 
 
 def compare_paired_blocks(blocks: list[JSONRecord]) -> JSONRecord:
-    """Blocks arrive in verified frozen pair order: left, right, left, right.
-
-    The frozen plan and its sealed handoff chain already prove continuity, so the
-    v2 path never re-sorts by event time. Structural gates still run below.
-    """
+    """Blocks arrive in verified frozen pair order: left, right, left, right."""
     return _compare_ordered(list(blocks), [])
 
 
 def _compare_ordered(ordered: list[JSONRecord], blockers: list[str]) -> JSONRecord:
     from inferyard.analysis.comparison import compare_trials
 
-    mismatches = []
+    mismatches: list[JSONRecord] = []
     left, right = _structure(ordered, blockers)
     if not left or not right:
-
         raise EvidenceError("engine_comparison_requires_two_families")
-    conditions = None
-    block_rows = []
+    conditions, block_rows = None, []
     cache_evidence = {"left": set(), "right": set()}
     families = [left[0]["config"]["engine"]["family"], right[0]["config"]["engine"]["family"]]
     cross_format = frozenset(families) == CROSS_FORMAT
     judged = CROSS_FORMAT_JUDGED if cross_format else tuple(METRICS)
     for index, (a, b) in enumerate(zip(left, right, strict=False)):
         identity = compare_trials(a, b, mode="engine")
-        conditions = conditions if conditions is not None else identity["conditions"]
+        conditions = identity["conditions"] if conditions is None else conditions
         blockers.extend(x for x in identity["blockers"] if x not in PENDING)
         unmatched = {"output_length_unmatched": 0}
         pairs, excluded = _pair_requests(
@@ -223,7 +209,14 @@ def _compare_ordered(ordered: list[JSONRecord], blockers: list[str]) -> JSONReco
                 for p in pairs
                 if p[0][metric] is not None and p[1][metric] is not None
             ]
-            medians[metric] = [_median(item[side] for item in joint) for side in (0, 1)]
+            pair_med = [
+                statistics.median(item[s] for item in joint) if joint else None for s in (0, 1)
+            ]
+            medians[metric] = {
+                "left": pair_med[0],
+                "right": pair_med[1],
+                "difference": pair_med[1] - pair_med[0] if None not in pair_med else None,
+            }
         block_rows.append(
             {
                 "block": index + 1,
@@ -231,14 +224,7 @@ def _compare_ordered(ordered: list[JSONRecord], blockers: list[str]) -> JSONReco
                 "paired_requests": len(pairs),
                 **(unmatched if cross_format else {}),
                 "excluded": excluded,
-                "medians": {
-                    metric: {
-                        "left": pair[0],
-                        "right": pair[1],
-                        "difference": pair[1] - pair[0] if None not in pair else None,
-                    }
-                    for metric, pair in medians.items()
-                },
+                "medians": medians,
             }
         )
         if not pairs:
@@ -253,10 +239,7 @@ def _compare_ordered(ordered: list[JSONRecord], blockers: list[str]) -> JSONReco
             "metric_id": METRIC_IDS[metric],
             "higher_is_better": higher,
             "verdict": _verdict(
-                metric,
-                [row["medians"][metric]["difference"] for row in block_rows],
-                eligible,
-                families,
+                metric, [row["medians"][metric]["difference"] for row in block_rows], eligible, families
             )
             if metric in judged
             else CROSS_FORMAT_DISPLAY[metric],

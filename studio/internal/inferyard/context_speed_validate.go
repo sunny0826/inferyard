@@ -24,8 +24,7 @@ func validSpeedResult(r ContextSpeedResult) bool {
 	if !validSpeedValue(r.Execution.StopReason) {
 		return false
 	}
-	counts := map[string]int{}
-	seen := map[string]bool{}
+	counts, seen := map[string]int{}, map[string]bool{}
 	unique := func(kind, id string) bool {
 		key := kind + ":" + id
 		if seen[key] {
@@ -77,18 +76,17 @@ func validSpeedResult(r ContextSpeedResult) bool {
 	} else if mismatch {
 		reasons = append(reasons, "cohort_mismatch")
 	}
-	for _, key := range []string{"context", "prompt_length"} {
-		first := r.Samples[0].Columns.Context.Value
-		if key == "prompt_length" {
-			first = r.Samples[0].Columns.PromptLength.Value
-		}
+	for _, col := range []struct {
+		key string
+		get func(SpeedSample) *int64
+	}{
+		{"context", func(s SpeedSample) *int64 { return s.Columns.Context.Value }},
+		{"prompt_length", func(s SpeedSample) *int64 { return s.Columns.PromptLength.Value }},
+	} {
+		first := col.get(r.Samples[0])
 		for _, s := range r.Samples {
-			value := s.Columns.Context.Value
-			if key == "prompt_length" {
-				value = s.Columns.PromptLength.Value
-			}
-			if first == nil || value == nil || *first != *value {
-				reasons = append(reasons, "aggregate_"+key+"_mismatch")
+			if val := col.get(s); first == nil || val == nil || *first != *val {
+				reasons = append(reasons, "aggregate_"+col.key+"_mismatch")
 				break
 			}
 		}
@@ -97,14 +95,17 @@ func validSpeedResult(r ContextSpeedResult) bool {
 		return false
 	}
 	complete := len(r.Measurement.Reasons) == 0
-	if (r.Measurement.Status == "complete") != complete || !containsSpeed([]string{"complete", "incomplete"}, r.Measurement.Status) || (r.Summary != nil) != complete {
+	if (r.Measurement.Status == "complete") != complete || !slices.Contains([]string{"complete", "incomplete"}, r.Measurement.Status) || (r.Summary != nil) != complete {
 		return false
 	}
 	if !complete {
 		return true
 	}
 	summary := r.Summary
-	if len(summary.TrialIDs) != 5 || !validSpeedValue(summary.Columns.Context) || !validSpeedValue(summary.Columns.PromptLength) {
+	if len(summary.TrialIDs) != 5 || !validSpeedValue(summary.Columns.Context) || !validSpeedValue(summary.Columns.PromptLength) ||
+		summary.Columns.Context.Value == nil || summary.Columns.PromptLength.Value == nil ||
+		*summary.Columns.Context.Value != *r.Samples[0].Columns.Context.Value ||
+		*summary.Columns.PromptLength.Value != *r.Samples[0].Columns.PromptLength.Value {
 		return false
 	}
 	for i, s := range r.Samples {
@@ -112,11 +113,8 @@ func validSpeedResult(r ContextSpeedResult) bool {
 			return false
 		}
 	}
-	if summary.Columns.Context.Value == nil || summary.Columns.PromptLength.Value == nil || *summary.Columns.Context.Value != *r.Samples[0].Columns.Context.Value || *summary.Columns.PromptLength.Value != *r.Samples[0].Columns.PromptLength.Value {
-		return false
-	}
 	for i, stat := range []SpeedStatistics{summary.Columns.Time, summary.Columns.Prefill, summary.Columns.Decode} {
-		values := []float64{}
+		values := make([]float64, 0, len(r.Samples))
 		for _, s := range r.Samples {
 			v := []*float64{s.Columns.Time.Value, s.Columns.Prefill.Value, s.Columns.Decode.Value}[i]
 			if v == nil {
@@ -133,7 +131,7 @@ func validSpeedResult(r ContextSpeedResult) bool {
 }
 
 func speedReasons(declared, required []string) bool {
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(declared))
 	for _, s := range declared {
 		if s == "" || seen[s] {
 			return false
@@ -164,12 +162,12 @@ func speedRefs(v reflect.Value) []SpeedRef {
 	var out []SpeedRef
 	switch v.Kind() {
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
+		for i := range v.NumField() {
 			out = append(out, speedRefs(v.Field(i))...)
 		}
 	case reflect.Slice:
-		if v.Type() != reflect.TypeOf(json.RawMessage{}) {
-			for i := 0; i < v.Len(); i++ {
+		if v.Type() != rawMessageType {
+			for i := range v.Len() {
 				out = append(out, speedRefs(v.Index(i))...)
 			}
 		}
@@ -177,25 +175,37 @@ func speedRefs(v reflect.Value) []SpeedRef {
 	return out
 }
 
+func speedMemberKindAndRequestID(member json.RawMessage) (string, string) {
+	var m struct {
+		Kind      string `json:"kind"`
+		RequestID string `json:"request_id"`
+	}
+	_ = json.Unmarshal(member, &m)
+	return m.Kind, m.RequestID
+}
+
 func validSpeedSample(s SpeedSample, context int) bool {
 	c, p := s.Columns, s.Proof
-	if !containsSpeed([]string{"completed", "failed", "cancelled", "invalid", "not_executed"}, s.ExecutionState) || !validSpeedValue(s.StopReason) ||
+	if !slices.Contains([]string{"completed", "failed", "cancelled", "invalid", "not_executed"}, s.ExecutionState) || !validSpeedValue(s.StopReason) ||
 		!validSpeedValue(c.Context) || !validSpeedValue(c.PromptLength) || !validSpeedValue(c.Time) || !validSpeedValue(c.Prefill) || !validSpeedValue(c.Decode) {
 		return false
 	}
-	if c.Context.Value != nil && !ValidContextSpeedContext(int(*c.Context.Value)) || c.PromptLength.Value != nil && *c.PromptLength.Value < 1 {
-		return false
-	}
-	if s.Measurement.CohortSHA256 != nil && !speedHash.MatchString(*s.Measurement.CohortSHA256) {
+	if (c.Context.Value != nil && !ValidContextSpeedContext(int(*c.Context.Value))) ||
+		(c.PromptLength.Value != nil && *c.PromptLength.Value < 1) ||
+		(s.Measurement.CohortSHA256 != nil && !speedHash.MatchString(*s.Measurement.CohortSHA256)) {
 		return false
 	}
 	if s.Run == nil {
-		if s.ExecutionState != "not_executed" || s.RequestID != nil || len(speedRefs(reflect.ValueOf(p))) != 0 || s.Measurement.CohortSHA256 != nil || c.Context.Value != nil || c.PromptLength.Value != nil || c.Time.Value != nil || c.Prefill.Value != nil || c.Decode.Value != nil {
+		if s.ExecutionState != "not_executed" || s.RequestID != nil || len(speedRefs(reflect.ValueOf(p))) != 0 ||
+			s.Measurement.CohortSHA256 != nil || c.Context.Value != nil || c.PromptLength.Value != nil ||
+			c.Time.Value != nil || c.Prefill.Value != nil || c.Decode.Value != nil {
 			return false
 		}
 	} else {
 		run := s.Run
-		if !speedPath(run.Path) || !containsSpeed([]string{"sealed", "unsealed"}, run.Integrity) || run.Integrity == "sealed" && run.ManifestSHA256 == nil || run.ManifestSHA256 != nil && !speedHash.MatchString(*run.ManifestSHA256) {
+		if !speedPath(run.Path) || !slices.Contains([]string{"sealed", "unsealed"}, run.Integrity) ||
+			(run.Integrity == "sealed" && run.ManifestSHA256 == nil) ||
+			(run.ManifestSHA256 != nil && !speedHash.MatchString(*run.ManifestSHA256)) {
 			return false
 		}
 		refs := append([]SpeedRef{run.Inputs}, speedRefs(reflect.ValueOf(p))...)
@@ -204,27 +214,17 @@ func validSpeedSample(s SpeedSample, context int) bool {
 			if !strings.HasPrefix(ref.Path, run.Path+"/") {
 				return false
 			}
-			var m struct {
-				Kind      string `json:"kind"`
-				RequestID string `json:"request_id"`
-			}
-			_ = json.Unmarshal(ref.Member, &m)
-			if m.Kind == "request" && (s.RequestID == nil || m.RequestID != *s.RequestID) {
+			if kind, reqID := speedMemberKindAndRequestID(ref.Member); kind == "request" && (s.RequestID == nil || reqID != *s.RequestID) {
 				return false
 			}
 		}
 		if p.Request != nil {
-			var m struct {
-				Kind      string `json:"kind"`
-				RequestID string `json:"request_id"`
-			}
-			_ = json.Unmarshal(p.Request.Member, &m)
-			if m.Kind != "request" || s.RequestID == nil || m.RequestID != *s.RequestID {
+			if kind, reqID := speedMemberKindAndRequestID(p.Request.Member); kind != "request" || s.RequestID == nil || reqID != *s.RequestID {
 				return false
 			}
 		}
 	}
-	defects := []string{}
+	var defects []string
 	need := func(ok bool, reason string) {
 		if !ok {
 			defects = append(defects, reason)
@@ -274,8 +274,8 @@ func validSpeedTiming(t SpeedTiming, s SpeedSample) bool {
 		return false
 	}
 	c := s.Columns
-	close := func(a, b float64) bool { return math.Abs(a-b) <= 1e-12*math.Max(math.Abs(a), math.Abs(b)) }
-	if c.Time.Value != nil && (!all || !t.Final || t.Speculative || *t.PromptMS <= 0 || !close(*c.Time.Value, *t.PromptMS/1000)) {
+	near := func(a, b float64) bool { return math.Abs(a-b) <= 1e-12*math.Max(math.Abs(a), math.Abs(b)) }
+	if c.Time.Value != nil && (!all || !t.Final || t.Speculative || *t.PromptMS <= 0 || !near(*c.Time.Value, *t.PromptMS/1000)) {
 		return false
 	}
 	for i, v := range []*float64{c.Prefill.Value, c.Decode.Value} {
@@ -289,7 +289,7 @@ func validSpeedTiming(t SpeedTiming, s SpeedSample) bool {
 		if i == 1 {
 			count, duration = max(0, *t.PredictedN-1), *t.PredictedMS
 		}
-		if count <= 0 || duration <= 0 || !close(*v, float64(count)/(duration/1000)) {
+		if count <= 0 || duration <= 0 || !near(*v, float64(count)/(duration/1000)) {
 			return false
 		}
 	}

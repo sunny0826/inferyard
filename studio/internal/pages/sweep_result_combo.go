@@ -175,68 +175,63 @@ func (s *viewState) renderSweepRecommendMetrics(c *ui.Context, rec core.SweepRec
 	memVal := formatSweepPeakMemory(it.Metrics)
 	floorNote := trf(c, "sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS))
 
-	passCell := func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(5).Padding(12, 16).Children(func() {
-			ui.Text(c, tr(c, "common.metric.pass_rate")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				if pass.hasValue {
-					ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(pass.dot)
-				}
-				valColor := t.Color.FgPrimary
-				if !pass.hasValue {
-					valColor = t.Color.FgTertiary
-				}
-				ui.Text(c, pass.primary).FontWeight(600).FontSize(t.Type.Metric).FontFeatures("tnum").
-					TextColor(valColor).SingleLine().Selectable()
-				if pass.counts != "" {
-					ui.Text(c, "("+pass.counts+")").FontSize(t.Type.Caption).FontFeatures("tnum").
-						TextColor(t.Color.FgSecondary).Padding(3, 0, 0, 0).SingleLine().Selectable()
+	cells := []func(){
+		func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(5).Padding(12, 16).Children(func() {
+				ui.Text(c, tr(c, "common.metric.pass_rate")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					if pass.hasValue {
+						ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(pass.dot)
+					}
+					valColor := t.Color.FgPrimary
+					if !pass.hasValue {
+						valColor = t.Color.FgTertiary
+					}
+					ui.Text(c, pass.primary).FontWeight(600).FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(valColor).SingleLine().Selectable()
+					if pass.counts != "" {
+						ui.Text(c, "("+pass.counts+")").FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Padding(3, 0, 0, 0).SingleLine().Selectable()
+					}
+				})
+				if pass.complete {
+					reportRatioBar(c, pass.ratio, 132, 4, pass.dot)
 				}
 			})
-			if pass.complete {
-				reportRatioBar(c, pass.ratio, 132, 4, pass.dot)
-			}
-		})
+		},
+		func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Padding(12, 16).Children(func() {
+				ui.Text(c, speedLabel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+				valColor := okScale.Fg
+				if speedVal == "—" {
+					valColor = t.Color.FgTertiary
+				}
+				ui.Text(c, speedVal).Bold().FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(valColor).SingleLine().Selectable()
+				ui.Text(c, floorNote).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+			})
+		},
+		func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Padding(12, 16).Children(func() {
+				ui.Text(c, tr(c, "sweep.table.col.peak_memory")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+				valColor := t.Color.FgPrimary
+				if memVal == "—" {
+					valColor = t.Color.FgTertiary
+				}
+				ui.Text(c, memVal).FontWeight(600).FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(valColor).SingleLine().Selectable()
+			})
+		},
 	}
-	speedCell := func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Padding(12, 16).Children(func() {
-			ui.Text(c, speedLabel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-			valColor := okScale.Fg
-			if speedVal == "—" {
-				valColor = t.Color.FgTertiary
-			}
-			ui.Text(c, speedVal).Bold().FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(valColor).SingleLine().Selectable()
-			ui.Text(c, floorNote).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
-		})
-	}
-	memCell := func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Padding(12, 16).Children(func() {
-			ui.Text(c, tr(c, "sweep.table.col.peak_memory")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-			valColor := t.Color.FgPrimary
-			if memVal == "—" {
-				valColor = t.Color.FgTertiary
-			}
-			ui.Text(c, memVal).FontWeight(600).FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(valColor).SingleLine().Selectable()
-		})
-	}
-
 	winW, _ := c.Size()
-	if (winW > 0 && winW < 760) || c.Preferences().TextScale > 1 {
-		cardInsetWell(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0)).Children(func() {
-			passCell()
-			cardDivider(c)
-			speedCell()
-			cardDivider(c)
-			memCell()
-		})
-		return
+	stacked := (winW > 0 && winW < 760) || c.Preferences().TextScale > 1
+	container, div := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Gap(0), cardVerticalDivider
+	if stacked {
+		container, div = ui.Column(c).FillWidth().MinWidth(0).Gap(0), cardDivider
 	}
-	cardInsetWell(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Gap(0)).Children(func() {
-		passCell()
-		cardVerticalDivider(c)
-		speedCell()
-		cardVerticalDivider(c)
-		memCell()
+	cardInsetWell(c, container).Children(func() {
+		for i, cell := range cells {
+			if i > 0 {
+				div(c)
+			}
+			cell()
+		}
 	})
 }
 
@@ -244,7 +239,6 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 	t := tokens(c)
 	r := s.sweepResultUI()
 	warnScale := stateScale(c, stateWarning)
-	actScale := stateScale(c, stateActive)
 	noticeBanner(c, noticeBannerOptions{
 		Kind:    stateWarning,
 		Size:    bannerCompact,
@@ -275,21 +269,9 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 					pass := summarizeSweepPassRate(c, itCopy.Metrics)
 					rowLabel := fmt.Sprintf("#%d · %s · %s · %s", itCopy.Index+1, itCopy.Request.Model, metaText, speedText)
 					row := ui.ButtonBase(c.Key(fmt.Sprintf("sweep-nearest-%d", itCopy.Index))).Label(rowLabel).
-						AccessSelected(selected).
-						FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+						AccessSelected(selected).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 						Padding(t.Density.Tight+2, t.Density.Row).Radius(t.Radius.Control)
-					switch {
-					case selected:
-						border := actScale.Border
-						if c.Preferences().HighContrast {
-							border = actScale.Solid
-						}
-						row.Background(actScale.SubtleBg).Border(1, border)
-					case row.Hovered():
-						row.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
-					default:
-						row.Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
-					}
+					applySweepSelectableStyle(c, row, selected, t.Color.BorderStrong, t.Color.BorderSubtle)
 					if row.Clicked() {
 						s.focusSweepItem(rec, itCopy, false)
 					}

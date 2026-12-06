@@ -32,8 +32,7 @@ def manifest_hash_seconds(entries: list[dict]) -> int:
 
 def verify_file_manifest(entries: list[dict], *, deadline: float) -> list[dict]:
     reject_deadline(deadline)
-    items = _parse_entries(entries)
-    api = current_windows_lab_api()
+    items, api = _parse_entries(entries), current_windows_lab_api()
     verified = [_verify_one(api, item, deadline) for item in items]
     reject_deadline(deadline)
     return verified
@@ -42,33 +41,22 @@ def verify_file_manifest(entries: list[dict], *, deadline: float) -> list[dict]:
 def _parse_entries(entries: object) -> list[dict]:
     if type(entries) is not list or not 1 <= len(entries) <= MAX_MANIFEST_ENTRIES:
         raise PreflightError("lab_windows_manifest_invalid")
-    parsed = []
-    seen: set[str] = set()
-    total = 0
+    parsed, seen, total = [], set(), 0
     for entry in entries:
-        if type(entry) is not dict or set(entry) != _FIELDS:
-            raise PreflightError("lab_windows_manifest_invalid")
-        role = entry["role"]
-        if type(role) is not str or role not in ROLES:
+        if type(entry) is not dict or set(entry) != _FIELDS or type(entry["role"]) is not str or entry["role"] not in ROLES:
             raise PreflightError("lab_windows_manifest_invalid")
         size = positive_int(entry["bytes"], "lab_windows_manifest_invalid")
-        total += size
-        if total > MAX_MANIFEST_BYTES:
+        if (total := total + size) > MAX_MANIFEST_BYTES:
             raise PreflightError("lab_windows_manifest_invalid")
         ancestors = windows_file_ancestors(entry["path"])
-        key = path_key(ancestors[-1])
-        if key in seen:
+        if (key := path_key(ancestors[-1])) in seen:
             raise PreflightError("lab_windows_manifest_duplicate")
         seen.add(key)
-        parsed.append(
-            {
-                "path": entry["path"],
-                "role": role,
-                "bytes": size,
-                "sha256": require_sha256(entry["sha256"], "lab_windows_manifest_invalid"),
-                "ancestors": ancestors,
-            }
-        )
+        parsed.append({
+            "path": entry["path"], "role": entry["role"], "bytes": size,
+            "sha256": require_sha256(entry["sha256"], "lab_windows_manifest_invalid"),
+            "ancestors": ancestors,
+        })
     return parsed
 
 
@@ -76,7 +64,12 @@ def _verify_one(api, item: dict, deadline: float) -> dict:
     try:
         for ancestor in item["ancestors"]:
             reject_deadline(deadline)
-            _reject_reparse(api, ancestor)
+            try:
+                api.reject_reparse(ancestor)
+            except OSError as exc:
+                if str(exc) == "reparse_point_rejected":
+                    raise PreflightError("lab_windows_reparse_rejected") from exc
+                raise
             reject_deadline(deadline)
         leaf = item["ancestors"][-1]
         before = _require_stamp(api.path_stamp(leaf))
@@ -104,26 +97,13 @@ def _verify_one(api, item: dict, deadline: float) -> dict:
         raise PreflightError("lab_windows_hash_mismatch")
     reject_deadline(deadline)
     return {
-        "path": item["path"],
-        "role": item["role"],
-        "bytes": item["bytes"],
-        "sha256": item["sha256"],
-        "native_stamp": _native_stamp(before),
+        "path": item["path"], "role": item["role"], "bytes": item["bytes"],
+        "sha256": item["sha256"], "native_stamp": _native_stamp(before),
     }
 
 
-def _reject_reparse(api, path: str) -> None:
-    try:
-        api.reject_reparse(path)
-    except OSError as exc:
-        if str(exc) == "reparse_point_rejected":
-            raise PreflightError("lab_windows_reparse_rejected") from exc
-        raise
-
-
 def _digest(api, handle, size: int, deadline: float) -> str:
-    hasher = hashlib.sha256()
-    remaining = size
+    hasher, remaining = hashlib.sha256(), size
     while remaining:
         reject_deadline(deadline)
         chunk = api.read_file(handle, min(READ_CHUNK_BYTES, remaining))
@@ -147,15 +127,13 @@ def _require_stamp(value):
 
 def _native_stamp(stamp) -> list:
     volume, identifier, attributes, size, creation, write, change = stamp
-    if type(volume) is not int or not 0 <= volume <= 2**64 - 1:
+    bounds = (
+        (volume, 0, 2**64 - 1), (attributes, 0, 0xFFFFFFFF), (size, 1, MAX_INT),
+        (creation, -(2**63), MAX_INT), (write, -(2**63), MAX_INT), (change, -(2**63), MAX_INT),
+    )
+    if (
+        type(identifier) is not bytes or len(identifier) != 16
+        or any(type(val) is not int or not lo <= val <= hi for val, lo, hi in bounds)
+    ):
         raise PreflightError("lab_windows_file_unreadable")
-    if type(identifier) is not bytes or len(identifier) != 16:
-        raise PreflightError("lab_windows_file_unreadable")
-    if type(attributes) is not int or not 0 <= attributes <= 0xFFFFFFFF:
-        raise PreflightError("lab_windows_file_unreadable")
-    if type(size) is not int or not 0 < size <= MAX_INT:
-        raise PreflightError("lab_windows_file_unreadable")
-    for value in (creation, write, change):
-        if type(value) is not int or not -(2**63) <= value <= MAX_INT:
-            raise PreflightError("lab_windows_file_unreadable")
     return [volume, identifier.hex(), attributes, size, creation, write, change]

@@ -20,19 +20,41 @@ func (s *viewState) renderSweepBundlePill(c *ui.Context) {
 	})
 }
 
-func sweepCheckIndicator(c *ui.Context, checked bool) {
+func sweepCheckIndicatorSized(c *ui.Context, checked bool, boxSize, iconSize, rad float32) {
 	t := tokens(c)
-	rad := max(float32(4), t.Radius.SM-1)
 	if checked {
 		fill := t.Color.Active.Solid
-		ui.Box(c).Size(15, 15).Radius(rad).Shrink(0).
+		ui.Box(c).Size(boxSize, boxSize).Radius(rad).Shrink(0).
 			Background(fill).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			components.Icon(c, remixicon.Check).Size(11, 11).TextColor(solidContrastFg(fill)).Role(ui.RoleNone)
+			components.Icon(c, remixicon.Check).Size(iconSize, iconSize).TextColor(solidContrastFg(fill)).Role(ui.RoleNone)
 		})
 		return
 	}
-	ui.Box(c).Size(15, 15).Radius(rad).Shrink(0).
+	ui.Box(c).Size(boxSize, boxSize).Radius(rad).Shrink(0).
 		Background(t.Color.Surface).Border(1, t.Color.BorderStrong)
+}
+
+func sweepCheckIndicator(c *ui.Context, checked bool) {
+	sweepCheckIndicatorSized(c, checked, 15, 11, max(float32(4), tokens(c).Radius.SM-1))
+}
+
+func applySweepSelectableStyle(c *ui.Context, el ui.Element, selected bool, hoverBorder, defaultBorder ui.Color) {
+	t := tokens(c)
+	switch {
+	case selected:
+		scale := stateScale(c, stateActive)
+		border := scale.Border
+		if c.Preferences().HighContrast {
+			border = scale.Solid
+		}
+		el.Background(scale.SubtleBg).Border(1, border)
+	case el.Pressed():
+		el.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
+	case el.Hovered():
+		el.Background(t.Color.SurfaceHover).Border(1, hoverBorder)
+	default:
+		el.Background(t.Color.Surface).Border(1, defaultBorder)
+	}
 }
 
 func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
@@ -42,30 +64,10 @@ func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
 		Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
 		MinHeight(28).Padding(t.Density.Tight, t.Density.Row+2).
 		Radius(t.Radius.Control)
-	switch {
-	case *checked:
-		border := scale.Border
-		if c.Preferences().HighContrast {
-			border = scale.Solid
-		}
-		chip.Background(scale.SubtleBg).Border(1, border)
-	case chip.Pressed():
-		chip.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
-	case chip.Hovered():
-		chip.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
-	default:
-		chip.Background(t.Color.Surface).Border(1, t.Color.BorderDefault)
-	}
+	applySweepSelectableStyle(c, chip, *checked, t.Color.BorderStrong, t.Color.BorderDefault)
 	labelW := boldStableWidth(c, label, t.Type.Caption)
 	chip.Children(func() {
-		box := ui.Box(c).Size(12, 12).Radius(3).Shrink(0).AlignItems(ui.Center).Justify(ui.Center)
-		if *checked {
-			box.Background(scale.Solid).Children(func() {
-				components.Icon(c, remixicon.Check).Size(9, 9).TextColor(solidContrastFg(scale.Solid)).Role(ui.RoleNone)
-			})
-		} else {
-			box.Background(t.Color.Surface).Border(1, t.Color.BorderStrong)
-		}
+		sweepCheckIndicatorSized(c, *checked, 12, 9, 3)
 		ui.Box(c).MinWidth(labelW).Children(func() {
 			txt := ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine()
 			if *checked {
@@ -79,24 +81,10 @@ func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
 
 func sweepAssetCheckRow(c *ui.Context, key, a11yLabel, title string, checked *bool, leading, trailing func()) {
 	t := tokens(c)
-	scale := stateScale(c, stateActive)
 	row := ui.CheckboxBase(c.Key(key), checked).Label(a11yLabel).FillWidth().
 		AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Tight+2, t.Density.Row).Radius(t.Radius.Control)
-	switch {
-	case *checked:
-		border := scale.Border
-		if c.Preferences().HighContrast {
-			border = scale.Solid
-		}
-		row.Background(scale.SubtleBg).Border(1, border)
-	case row.Pressed():
-		row.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
-	case row.Hovered():
-		row.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderDefault)
-	default:
-		row.Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
-	}
+	applySweepSelectableStyle(c, row, *checked, t.Color.BorderDefault, t.Color.BorderSubtle)
 	var txt ui.Element
 	row.Children(func() {
 		sweepCheckIndicator(c, *checked)
@@ -120,6 +108,83 @@ func sweepAssetCheckRow(c *ui.Context, key, a11yLabel, title string, checked *bo
 	tooltipOnParentIfTruncated(c, row, txt, title, title, t.Type.Caption, w)
 }
 
+func sweepSectionHeader(c *ui.Context, title string, leading, trailing func()) {
+	t := tokens(c)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+		Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65)).Children(func() {
+		if leading != nil {
+			leading()
+		}
+		balancedText(c, title).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+		if trailing != nil {
+			trailing()
+		}
+	})
+}
+
+func sweepSectionFrame(c *ui.Context, key string) ui.Element {
+	t := tokens(c)
+	return ui.Column(c.Key(key)).FillWidth().MinWidth(0).
+		Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip()
+}
+
+func sweepPlanExcludeDetail(c *ui.Context, status, reason string, estGB, availGB *float64) string {
+	if status != core.SweepItemExcluded || reason == "" {
+		return ""
+	}
+	detail := sweepExcludeLabelFor(c, reason)
+	if estGB != nil && availGB != nil {
+		est, avail := formatSweepMemoryPair(*estGB, *availGB)
+		detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
+	}
+	return detail
+}
+
+func renderSweepPreviewBlock(c *ui.Context, revealKey, previewKey, rowKeyPrefix, summary string, stale bool, items []core.SweepPlanItem, bodyFn func(core.SweepPlanItem, ui.Color)) {
+	t := tokens(c)
+	collapseReveal(c, revealKey, len(items) > 0, 0, func() {
+		render := func() {
+			renderSweepPlanPreview(c, previewKey, summary, len(items), func(i int) {
+				it := items[i]
+				excluded := it.Status == core.SweepItemExcluded
+				textColor := t.Color.FgPrimary
+				if excluded {
+					textColor = t.Color.FgTertiary
+				}
+				ui.Row(c.Key(fmt.Sprintf("%s%d", rowKeyPrefix, it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+					Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.SM).Children(func() {
+					ui.Box(c).Width(28).Shrink(0).Children(func() {
+						ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+					})
+					bodyFn(it, textColor)
+					if excluded {
+						inlineBadge(c, sweepPlanExcludeDetail(c, it.Status, it.Reason, it.EstimatedGB, it.AvailableGB), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+					} else {
+						inlineBadge(c, tr(c, "sweep.item.status.pending"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
+					}
+				})
+			})
+		}
+		if stale {
+			ui.Box(c).FillWidth().Opacity(0.55).Children(render)
+			return
+		}
+		render()
+	})
+}
+
+func buildPreviewSweepItems(planItems []core.SweepPlanItem, round int) ([]core.SweepItem, bool) {
+	items := make([]core.SweepItem, len(planItems))
+	running := false
+	for i, pi := range planItems {
+		items[i] = core.SweepItem{SweepPlanItem: pi, Round: round}
+		if !running && pi.Status == core.SweepItemPending {
+			items[i].Status, running = core.SweepItemRunning, true
+		}
+	}
+	return items, running
+}
+
 func renderSweepAxisSection(
 	c *ui.Context,
 	keyPrefix, title string,
@@ -136,19 +201,13 @@ func renderSweepAxisSection(
 	}
 	t := tokens(c)
 	compact := compactLayout(c)
-	ui.Column(c.Key(keyPrefix+"sweep-axes-box")).FillWidth().
-		Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65)).Children(func() {
-			if leading != nil {
-				leading()
-			} else {
-				components.Icon(c, remixicon.SlidersHorizontal).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
-			}
-			balancedText(c, title).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-		})
+	sweepSectionFrame(c, keyPrefix+"sweep-axes-box").Children(func() {
+		if leading == nil {
+			leading = func() { components.Icon(c, remixicon.SlidersHorizontal).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) }
+		}
+		sweepSectionHeader(c, title, leading, nil)
 		for idx, field := range fields {
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			cardDivider(c)
 			axisTitle := sweepAxisLabelFor(c, field)
 			renderOptions := func() {
 				ui.Row(c.Key(keyPrefix + "sweep-axis-" + string(field))).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).
@@ -206,7 +265,7 @@ func renderSweepPlanPreview(c *ui.Context, key, summary string, count int, rowFn
 			ui.Box(c).Grow(1)
 			prettyText(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		cardDivider(c)
 		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(220).Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Padding(t.Density.Tight, t.Density.Row).Children(func() {
 				for i := range count {

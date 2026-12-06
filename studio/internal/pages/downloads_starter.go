@@ -9,23 +9,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-type starterOption struct {
-	Engine                 string
-	Backend                string
-	ModelID                string
-	ModelTitle             string
-	Family                 string
-	Size                   string
-	EngineCore             string
-	ModelFormat            string
-	FitLevel               string
-	Tier                   string
-	RecommendedContext     int64
-	EstimatedDownloadBytes int64
-	EstimatedRAMBytes      int64
-	Benchmark              *core.StarterBenchmark
-	RecommendedArgs        []string
-}
+type starterOption = core.StarterAlternative
 
 func (s *viewState) starterRecommendation() core.StarterRecommendation {
 	if rec, ok := core.ParseStarterRecommendation(s.device.Snapshot); ok {
@@ -45,9 +29,9 @@ func starterOptions(rec core.StarterRecommendation) []starterOption {
 			Backend:                rec.Backend,
 			ModelID:                rec.ModelID,
 			ModelTitle:             rec.ModelTitle,
-			Family:                 emptyText(rec.Family),
-			Size:                   emptyText(rec.Size),
-			EngineCore:             emptyText(rec.EngineCore),
+			Family:                 rec.Family,
+			Size:                   rec.Size,
+			EngineCore:             rec.EngineCore,
 			ModelFormat:            rec.ModelFormat,
 			FitLevel:               rec.FitLevel,
 			Tier:                   rec.Tier,
@@ -62,23 +46,8 @@ func starterOptions(rec core.StarterRecommendation) []starterOption {
 		if strings.TrimSpace(alt.Engine) == "" || strings.TrimSpace(alt.ModelID) == "" {
 			continue
 		}
-		opts = append(opts, starterOption{
-			Engine:                 alt.Engine,
-			Backend:                alt.Backend,
-			ModelID:                alt.ModelID,
-			ModelTitle:             alt.ModelTitle,
-			Family:                 emptyText(alt.Family),
-			Size:                   emptyText(alt.Size),
-			EngineCore:             emptyText(alt.EngineCore),
-			ModelFormat:            alt.ModelFormat,
-			FitLevel:               alt.FitLevel,
-			Tier:                   alt.Tier,
-			RecommendedContext:     alt.RecommendedContext,
-			EstimatedDownloadBytes: alt.EstimatedDownloadBytes,
-			EstimatedRAMBytes:      alt.EstimatedRAMBytes,
-			Benchmark:              alt.Benchmark,
-			RecommendedArgs:        append([]string(nil), alt.RecommendedArgs...),
-		})
+		alt.RecommendedArgs = append([]string(nil), alt.RecommendedArgs...)
+		opts = append(opts, alt)
 	}
 	for i := range opts {
 		opts[i].Tier = resolveStarterTier(i, opts[i])
@@ -97,7 +66,7 @@ func resolveStarterTier(index int, opt starterOption) string {
 	if opt.Engine == "llama-cpp" {
 		return "fallback"
 	}
-	if opt.EngineCore == "strata-poly" {
+	if emptyText(opt.EngineCore) == "strata-poly" {
 		return "lightweight"
 	}
 	return "balanced"
@@ -125,8 +94,8 @@ func polystrataModelRequestForOption(opt starterOption, modelSource string) core
 	req := core.PolystrataModelRequest{
 		CatalogID:   opt.ModelID,
 		Title:       starterOptionTitle(opt),
-		Family:      opt.Family,
-		Model:       opt.Size,
+		Family:      emptyText(opt.Family),
+		Model:       emptyText(opt.Size),
 		ModelSource: modelSource,
 		TotalBytes:  opt.EstimatedDownloadBytes,
 	}
@@ -149,20 +118,7 @@ func validPolystrataBackend(backend string) bool {
 }
 
 func starterEngineLabel(engine string) string {
-	switch engine {
-	case "polystrata":
-		return "PolyStrata"
-	case "mlx-lm":
-		return "mlx-lm"
-	case "vllm":
-		return "vLLM"
-	case "ninfer":
-		return "NInfer"
-	case "llama-cpp":
-		return "llama.cpp"
-	default:
-		return engine
-	}
+	return engineFamilyTitle(engine, engine)
 }
 
 func starterEngineDisplayLabel(engine, backend string) string {
@@ -256,8 +212,7 @@ func (s *viewState) starterHardwareSummary(rec core.StarterRecommendation) strin
 			parts = append(parts, gpuText)
 		}
 	}
-	snapshot, err := parseDeviceSnapshot(s.device.Snapshot)
-	if err == nil && snapshot != nil {
+	if snapshot, err := parseDeviceSnapshot(s.device.Snapshot); err == nil && snapshot != nil {
 		hw := snapshot.object("hardware")
 		if !hasUnified {
 			if mem, ok := validDeviceBytes(hw["memory_total_bytes"]); ok && mem != "" {
@@ -294,10 +249,7 @@ func starterCardNotes(notes []string, excludeXcodeCLT bool) []string {
 
 func (s *viewState) hasUnresolvedDownloadTask() bool {
 	for i, task := range s.downloads {
-		if task.State != "failed" && task.State != "cancelled" {
-			continue
-		}
-		if !s.downloadResolved(task, i) {
+		if (task.State == "failed" || task.State == "cancelled") && !s.downloadResolved(task, i) {
 			return true
 		}
 	}
@@ -316,14 +268,6 @@ func (s *viewState) starterDefaultCollapsed() bool {
 	return assets.engine || assets.model || s.downloadActive("engine") || s.downloadActive("model") || s.downloadActive("polystrata") || s.downloadActive(core.ManagedStrataInstallMode) || s.downloadActive("polystrata_model") || s.hasUnresolvedDownloadTask()
 }
 
-func (s *viewState) starterPanelExpanded() bool {
-	st := s.ensureDownloadsUI()
-	if st.starterExpandedOverride != nil {
-		return *st.starterExpandedOverride
-	}
-	return !s.starterDefaultCollapsed()
-}
-
 func (s *viewState) setStarterPanelExpanded(expanded bool) {
 	st := s.ensureDownloadsUI()
 	v := expanded
@@ -335,14 +279,18 @@ func (s *viewState) openDownloadsWithStarterExpanded() {
 	s.navigateTo("overview", "")
 }
 
+func (s *viewState) collapseStarterAndOpenOverview(navigate bool) {
+	if navigate {
+		s.setStarterPanelExpanded(false)
+		s.navigateTo("overview", "")
+	}
+}
+
 func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bool) {
 	st := s.ensureDownloadsUI()
 	switch opt.Engine {
 	case "polystrata":
-		if navigateToDownloads {
-			s.setStarterPanelExpanded(false)
-			s.navigateTo("overview", "")
-		}
+		s.collapseStarterAndOpenOverview(navigateToDownloads)
 		s.acquirePolystrataModel(polystrataModelRequestForOption(opt, st.polystrataModelSource))
 	case "mlx-lm", "vllm":
 		s.startStarterManagedVenvOption(opt, navigateToDownloads)
@@ -353,27 +301,17 @@ func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bo
 			return
 		}
 		hostPlatform := s.downloadsHostPlatform()
-		rec := s.starterRecommendation()
-		engineURL := starterDirectEngineURL(rec, hostPlatform, opt)
+		engineURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, opt)
 		modelURL := starterModelURLForOption(opt, st.modelSource)
 		switch {
 		case engineInstalled && modelURL != "":
-			if navigateToDownloads {
-				s.setStarterPanelExpanded(false)
-				s.navigateTo("overview", "")
-			}
+			s.collapseStarterAndOpenOverview(navigateToDownloads)
 			s.acquireModelSource(modelURL, "")
 		case modelInstalled && engineURL != "":
-			if navigateToDownloads {
-				s.setStarterPanelExpanded(false)
-				s.navigateTo("overview", "")
-			}
+			s.collapseStarterAndOpenOverview(navigateToDownloads)
 			s.acquireEngine(engineURL, "")
 		case !engineInstalled && !modelInstalled && engineURL != "" && modelURL != "":
-			if navigateToDownloads {
-				s.setStarterPanelExpanded(false)
-				s.navigateTo("overview", "")
-			}
+			s.collapseStarterAndOpenOverview(navigateToDownloads)
 			s.acquireStarterBundle(engineURL, modelURL)
 		default:
 			if navigateToDownloads {

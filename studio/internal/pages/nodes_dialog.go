@@ -10,7 +10,6 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
-	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
 
@@ -31,21 +30,16 @@ func pairingSessionActive(session *remote.PairingSession) bool {
 	return session.ExpiresAt.IsZero() || time.Now().Before(session.ExpiresAt)
 }
 
+var pairingNetworkKeys = map[string]string{
+	"LAN": "common.lan", "Tailscale": "nodes.pairing.net.tailscale",
+	"mDNS": "nodes.pairing.net.mdns", "Public": "nodes.pairing.net.public", "DNS": "nodes.pairing.net.dns",
+}
+
 func pairingNetworkLabel(c *ui.Context, kind string) string {
-	switch kind {
-	case "LAN":
-		return tr(c, "common.lan")
-	case "Tailscale":
-		return tr(c, "nodes.pairing.net.tailscale")
-	case "mDNS":
-		return tr(c, "nodes.pairing.net.mdns")
-	case "Public":
-		return tr(c, "nodes.pairing.net.public")
-	case "DNS":
-		return tr(c, "nodes.pairing.net.dns")
-	default:
-		return kind
+	if key, ok := pairingNetworkKeys[kind]; ok {
+		return tr(c, key)
 	}
+	return kind
 }
 
 func pairingCandidateLabel(c *ui.Context, cand remote.PairingCandidate) string {
@@ -174,7 +168,7 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	s.pairingStatusStrip(c, session, active)
 
 	ui.Box(c).Grow(1)
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+	cardDivider(c)
 	ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 		if button(c, tr(c, "common.close")).Clicked() {
 			s.nodes.addOpen = false
@@ -218,9 +212,9 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 	})
 }
 
-func (s *viewState) pairingCommandBar(c *ui.Context, command string) {
+func (s *viewState) nodeCopyCommandStrip(c *ui.Context, command, copyTipKey string, padY float32, truncateMiddle bool) {
 	t := tokens(c)
-	remCopy := time.Until(s.nodes.copiedUntil)
+	remCopy := s.nodes.copiedUntil.Sub(s.currentTime())
 	copied := command != "" && s.nodes.copiedCommand == command && remCopy > 0
 	if copied {
 		c.After(remCopy + 10*time.Millisecond)
@@ -230,56 +224,54 @@ func (s *viewState) pairingCommandBar(c *ui.Context, command string) {
 		copyIcon = remixicon.Check
 	}
 	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
-		cmdDisplay := command
-		cmdColor := t.Color.FgPrimary
+		Padding(padY, t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
+		cmdDisplay, cmdColor := command, t.Color.FgPrimary
 		if cmdDisplay == "" {
-			cmdDisplay = "—"
-			cmdColor = t.Color.FgTertiary
+			cmdDisplay, cmdColor = "—", t.Color.FgTertiary
 		}
 		val := ui.Text(c, cmdDisplay).FontSize(t.Type.Body).FontFeatures("tnum").
-			TextColor(cmdColor).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+			TextColor(cmdColor).Grow(1).MinWidth(0).SingleLine().Selectable()
+		if truncateMiddle {
+			val.TruncateMiddle()
+		}
 		if command != "" {
 			studioTooltipIfTruncated(c, val, cmdDisplay, command, t.Type.Body, false)
 		}
-		if outlineIconButton(c, copyIcon, tr(c, "nodes.pairing.copy")).Disabled(command == "").Clicked() {
+		if outlineIconButton(c, copyIcon, tr(c, copyTipKey)).Disabled(command == "").Clicked() {
 			s.copyNodeText(c, command)
 		}
 	})
 }
 
+func (s *viewState) pairingCommandBar(c *ui.Context, command string) {
+	s.nodeCopyCommandStrip(c, command, "nodes.pairing.copy", tokens(c).Density.Row, true)
+}
+
 func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSession, active bool) {
 	t := tokens(c)
-	if active && session != nil {
-		if !session.ExpiresAt.IsZero() {
-			if rem := time.Until(session.ExpiresAt); rem > 0 {
-				wait := rem % time.Second
-				if wait <= 0 {
-					wait = time.Second
-				}
-				c.After(min(rem+10*time.Millisecond, wait))
+	if active && session != nil && !session.ExpiresAt.IsZero() {
+		if rem := time.Until(session.ExpiresAt); rem > 0 {
+			wait := rem % time.Second
+			if wait <= 0 {
+				wait = time.Second
 			}
+			c.After(min(rem+10*time.Millisecond, wait))
 		}
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
+	}
+	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+		Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
+		if active && session != nil {
 			dotLoader(c, dots.PatternRadar, 16, stateColor(c, stateActive), "")
 			waitText := trf(c, "nodes.pairing.waiting", "code", session.FormattedCode)
-			waitEl := ui.Text(c, waitText).
-				FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
+			waitEl := ui.Text(c, waitText).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, waitEl, waitText, waitText, t.Type.Caption, false)
 			if countdown := formatPairingCountdown(session.ExpiresAt); countdown != "" {
 				ui.Text(c, countdown).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
 			}
-			if outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.pairing.refresh")).Clicked() {
-				s.refreshNodePairing()
-			}
-		})
-		return
-	}
-	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
-		components.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning))
-		prettyText(c, tr(c, "nodes.pairing.expired")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
+		} else {
+			components.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning))
+			prettyText(c, tr(c, "nodes.pairing.expired")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
+		}
 		if outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.pairing.refresh")).Clicked() {
 			s.refreshNodePairing()
 		}
@@ -344,7 +336,7 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 	})
 	errorView(c, s.nodes.pairingErr)
 	ui.Box(c).Grow(1)
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+	cardDivider(c)
 	ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 		if dangerButton(c, tr(c, "nodes.pairing.reject")).Clicked() {
 			s.submitPairingDecision(request, remote.PairingReject)
@@ -366,7 +358,7 @@ func (s *viewState) remoteLogDialog(c *ui.Context) {
 						ui.Text(c, s.nodes.logText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
 					})
 				})
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				cardDivider(c)
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 					if outlineButton(c, tr(c, "common.copy")).Disabled(s.nodes.logText == "").Clicked() {
 						s.copyNodeText(c, s.nodes.logText)
@@ -386,15 +378,5 @@ func (s *viewState) copyNodeText(c *ui.Context, value string) {
 	}
 	s.nodes.copiedCommand = value
 	s.nodes.copiedUntil = s.nodeCopyTime(value).Add(1500 * time.Millisecond)
-	if s.preview != nil {
-		s.enqueueStatusToast(tr(c, "nodes.copy_preview"))
-		return
-	}
-	c.WriteClipboardThen(value, func(err error) {
-		if err != nil {
-			s.enqueueErrorToast(l10n.TR("nodes.copy_failed"))
-			return
-		}
-		s.enqueueStatusToast(l10n.TR("nodes.copied"))
-	})
+	s.copyToClipboardKeys(c, value, "nodes.copy_preview", "nodes.copied", "nodes.copy_failed")
 }

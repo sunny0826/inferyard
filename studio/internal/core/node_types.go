@@ -201,23 +201,11 @@ func validOpaqueRemotePath(value string) bool {
 	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0)
 }
 
-func cloneRemoteJob(job RemoteNodeJob) RemoteNodeJob {
-	return RemoteNodeJob{
-		Task:           cloneRunTask(job.Task),
-		Progress:       cloneRunProgress(job.Progress),
-		Resources:      cloneResourceSamples(job.Resources),
-		RemoteReportID: job.RemoteReportID,
-		Completeness:   job.Completeness,
-	}
-}
+func cloneRemoteJob(job RemoteNodeJob) RemoteNodeJob { return clone(job) }
 
 func snapshotRemoteRuntime(runtime *RemoteNodeRuntime) NodeSnapshot {
 	runtime.mu.RLock()
 	defer runtime.mu.RUnlock()
-	jobs := make([]RemoteNodeJob, len(runtime.Jobs))
-	for i, job := range runtime.Jobs {
-		jobs[i] = cloneRemoteJob(job)
-	}
 	return NodeSnapshot{
 		Online:                runtime.Online,
 		Refreshing:            runtime.Refreshing,
@@ -225,10 +213,10 @@ func snapshotRemoteRuntime(runtime *RemoteNodeRuntime) NodeSnapshot {
 		LastChecked:           clone(runtime.LastChecked),
 		LastProbeErr:          clone(runtime.LastProbeErr),
 		DeviceSnapshot:        clone(runtime.DeviceSnapshot),
-		AssetsSnapshot:        cloneAssetsState(runtime.AssetsSnapshot),
+		AssetsSnapshot:        clone(runtime.AssetsSnapshot),
 		Services:              clone(runtime.Services),
 		ExitNotices:           clone(runtime.ExitNotices),
-		Jobs:                  jobs,
+		Jobs:                  clone(runtime.Jobs),
 		Downloads:             clone(runtime.Downloads),
 		Tunnels:               clone(runtime.Tunnels),
 		CLIUpgrade:            clone(runtime.CLIUpgrade),
