@@ -132,18 +132,7 @@ func extractPreflightBlockers(details map[string]any) []preflightBlockerItem {
 }
 
 func renderDownloadLogSnippet(c *ui.Context, caption, body string) {
-	body = strings.TrimSpace(body)
-	if body == "" {
-		return
-	}
-	t := tokens(c)
-	ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-		if caption != "" {
-			ui.Text(c, caption).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
-		}
-		ui.Text(c, body).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-	})
+	diagnosticLogBlock(c, "dl-log-"+caption, caption, body, false)
 }
 
 func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
