@@ -27,9 +27,6 @@ type protectedPolystrataRefs struct {
 	unreadable bool
 }
 
-// sameDirectoryEntry returns true when two paths refer to the same file AND the same
-// directory entry (case aliases on case-insensitive volumes return true, while hardlinks
-// with distinct names or directories return false).
 func sameDirectoryEntry(a, b string) bool {
 	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
 		return false

@@ -13,7 +13,6 @@ const (
 	strataCatalogDownload = "https://github.com/Niko1221/Strata/releases/download/v0.2.26/"
 )
 
-// strataPinnedTerminals mirrors the CLI's pinned official Terminal archives per platform.
 var strataPinnedTerminals = map[string]EngineArtifact{
 	"darwin/arm64": {
 		Role: "engine", Version: StrataCatalogVersion,

@@ -12,7 +12,6 @@ type sweepReport struct {
 	Metrics                        ReportCompareMetrics
 }
 
-// sweepTarget is the node a sweep runs on; tests inject a fake.
 type sweepTarget interface {
 	Online() bool
 	PreflightItem(req StandaloneStartRequest) *ApiError
@@ -154,7 +153,6 @@ func (t localSweepTarget) RunTask(taskID string) (RunTask, bool) {
 
 func (t localSweepTarget) CancelRun(taskID string) { _, _ = t.s.CancelRun(taskID) }
 
-// RunComplete trusts only a sealed, complete scan result; an early-stop manifest is not enough.
 func (t localSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
 	h, apiErr := t.s.scan(t.s.userSettings())
 	if apiErr != nil {

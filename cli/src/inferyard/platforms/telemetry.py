@@ -162,7 +162,6 @@ def sample_memory(
 
 
 class Sampler:
-    # Resource samplers add per-process GPU memory; observer-only arms opt out.
     gpu_memory = True
 
     def __init__(self, store, config):

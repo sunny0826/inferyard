@@ -16,8 +16,6 @@ func stopContextError(ctx context.Context) *ApiError {
 	return Err("cancelled")
 }
 
-// StopManagedServiceAndWait stops a single managed standalone service by ServiceID
-// and waits directly on its monitor completion channel (entry.done) without polling.
 func (s *Service) StopManagedServiceAndWait(ctx context.Context, serviceID string) *ApiError {
 	return s.stopManagedServiceAndWait(ctx, serviceID, "")
 }
@@ -82,8 +80,6 @@ func (s *Service) stopManagedServiceAndWait(ctx context.Context, serviceID, swee
 	return nil
 }
 
-// StopPrimaryEngineAndWait stops only the primary engine (s.engine if present,
-// otherwise the first active managed service) and waits directly on entry.done.
 func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
 	if apiErr := stopContextError(ctx); apiErr != nil {
 		return apiErr
@@ -152,8 +148,6 @@ func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
 	return nil
 }
 
-// StopActiveServicesAndWait stops all active managed standalone services and any active
-// primary engine, looping until no active services remain, waiting directly on entry.done.
 func (s *Service) StopActiveServicesAndWait(ctx context.Context) *ApiError {
 	return s.stopActiveServicesAndWait(ctx, "")
 }

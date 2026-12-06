@@ -266,7 +266,6 @@ func (s *viewState) compareCasesCard(c *ui.Context, cases []core.ReportCompareCa
 	})
 }
 
-// compareSpeedKeys labels the speed row and ratio with the metric the comparison actually uses.
 func compareSpeedKeys(metric string) (speed, ratio string) {
 	if metric == core.CompareSpeedDecode {
 		return "nodes.compare.decode", "nodes.compare.speedup_decode"

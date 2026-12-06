@@ -51,7 +51,6 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	}
 	s.history = core.RunHistoryResponse{StandaloneRuns: []core.RunSummary{sweepRun, priorAttemptRun, olderPathRun, plainRun}}
 
-	// Exact path match works; prior restarted attempt retains sweep attribution; ambiguous RunID never guesses wrong batch.
 	if got := s.findSweepIDForRun(sweepRun); got != rec.ID {
 		t.Fatalf("sweepRun matched %q, want %q", got, rec.ID)
 	}
@@ -68,7 +67,6 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 		t.Fatalf("plainRun matched %q, want empty", got)
 	}
 
-	// Tasks and Reports in Recent section also attribute to their sweep batch; mixed-batch reports stay unattributed.
 	runPath := sweepRun.Path
 	runID := sweepRun.RunId
 	if got := s.findSweepIDForTask(core.RunTask{TaskId: "task-sweep-0", RunPath: &runPath, RunId: &runID}); got != rec.ID {
@@ -81,7 +79,6 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	if got := s.findSweepIDForReport(core.ReportSummary{ReportId: "rep-mix", Path: "/ws/reports/rep-mix", RunPaths: []*string{&runPath, &olderPath}}); got != "" {
 		t.Fatalf("mixed-batch report matched %q, want empty", got)
 	}
-	// Mixed report where second batch's run directory was removed (nil path, RunID still present) or mixed with standalone run.
 	if got := s.findSweepIDForReport(core.ReportSummary{
 		ReportId: "rep-mix-missing-path", Path: "/ws/reports/rep-mix-missing-path",
 		RunIds: []string{sweepRun.RunId, "run-other-batch"}, RunPaths: []*string{&runPath, nil},
@@ -95,11 +92,9 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	}); got != "" {
 		t.Fatalf("sweep+standalone report matched %q, want empty", got)
 	}
-	// Ambiguous RunID sets ambiguous=true so the detail drawer displays unknown attribution instead of standalone.
 	if sid, ambiguous := s.sweepAttributionForRun(movedAmbiguousRun); sid != "" || !ambiguous {
 		t.Fatalf("movedAmbiguousRun attribution = (%q, %v), want ('', true)", sid, ambiguous)
 	}
-	// When sweepsPartial is true (another batch was corrupt), RunID fallback must NOT misattribute to another batch.
 	s.sweeps = []core.SweepRecord{rec}
 	s.sweepsPartial = true
 	if got := s.findSweepIDForRun(olderPathRun); got != "" {
@@ -111,7 +106,6 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	s.sweeps = []core.SweepRecord{rec, older}
 	s.sweepsPartial = false
 
-	// Remote node view never misattributes local sweeps to remote runs.
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{Record: core.NodeRecord{NodeID: core.LocalNodeID}},
 		{Record: core.NodeRecord{NodeID: "remote-1"}},
@@ -122,7 +116,6 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	}
 	s.nodes.activeID = core.LocalNodeID
 
-	// Searching "sweep" or short batch ID filters matching sweep runs.
 	s.historyQuery = "sweep"
 	filtered := s.filterHistoryRuns(s.historyRuns())
 	if len(filtered) != 3 {
@@ -135,7 +128,6 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	}
 	s.historyQuery = ""
 
-	// Opening sweep from history clears drawer, preserves returnToHistory across report view, and restores History tab on close.
 	s.benchmarksTab = benchmarksTabHistory
 	s.historyDetailPath = sweepRun.Path
 	s.openSweepFromHistory(rec.ID, true)
@@ -143,13 +135,12 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 		t.Fatalf("openSweepFromHistory state wrong: detail=%q sweep=%q page=%q", s.historyDetailPath, s.openedSweepID(), s.selected)
 	}
 	s.openSweepReport(rec.ID, rec.Items[0].ReportPath)
-	s.openSweep(rec.ID) // Returning from report to same sweep must keep returnToHistory.
+	s.openSweep(rec.ID)
 	s.closeSweep()
 	if s.openedSweepID() != "" || s.benchmarksTab != benchmarksTabHistory || s.historyDetailPath != "" {
 		t.Fatalf("closeSweep did not restore History tab: sweep=%q tab=%d detail=%q", s.openedSweepID(), s.benchmarksTab, s.historyDetailPath)
 	}
 
-	// Render History table, History drawer, Recent task/report/history rows, and sweepsError fallback cleanly.
 	s.benchmarksTab = benchmarksTabHistory
 	tt := testUI(func(c *ui.Context) {
 		s.historyView(c)
@@ -201,7 +192,6 @@ func TestSweepHistoryBadgeEnterActivatesSweepNotDrawer(t *testing.T) {
 		t.Fatalf("Enter on focused Sweep badge unexpectedly opened history drawer %q", s.historyDetailPath)
 	}
 
-	// Switching to a remote node while a local sweep was opened must not block clicking remote task rows.
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{Record: core.NodeRecord{NodeID: core.LocalNodeID}},
 		{Record: core.NodeRecord{NodeID: "remote-1"}},

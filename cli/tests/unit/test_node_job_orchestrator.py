@@ -133,7 +133,6 @@ def test_live_run_tailer_parses_events_and_cpu_percent(tmp_path: Path) -> None:
     assert pts[2]["source"]["metric"] == "service_cpu_percent"
     assert pts[2]["value"] == pytest.approx(50.0)
 
-    # Append completion and score incrementally.
     with (run_dir / "events.jsonl").open("a", encoding="utf-8") as stream:
         stream.write(
             json.dumps(
@@ -324,14 +323,12 @@ async def _run_candidate_orchestrator_check(tmp_path: Path) -> None:
             for name, p in emitted
         )
 
-        # Verify RPC report.export preserves verified_from_raw=True and exclusivity.
         exported = await rpc.call("report.export", {"remote_report_id": "report-job-cand-1"})
         assert exported["verified_from_raw"] is True
         assert exported["verification"] == "raw_evidence"
         assert exported["exclusivity"] == "exclusive"
         assert exported["report"]["schema_version"] == 3
 
-        # Reused standalone service must NOT be stopped after candidate_run completes.
         supervisor.stopped_ids.clear()
         supervisor.seed_running("user-svc-1", port=48870)
         await runner.start_request(

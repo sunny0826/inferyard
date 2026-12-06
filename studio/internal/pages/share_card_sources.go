@@ -102,7 +102,6 @@ func shareCardCompareCategories(loc string, cases []core.ReportCompareCase) ([]s
 				counted = true
 			}
 		} else if req.State == "failed" {
-			// Match CLI quality denominator: failed executions count in valid denominator.
 			counted = true
 		}
 		if !counted {

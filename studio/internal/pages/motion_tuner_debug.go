@@ -13,15 +13,12 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
-// The panel shows only when the debug build starts with
-// INFERYARD_MOTION_TUNER=1, so it never covers controls otherwise.
 func init() {
 	if os.Getenv("INFERYARD_MOTION_TUNER") == "1" {
 		motionTuner = renderMotionTuner
 	}
 }
 
-// tunerRow is one tunable number of a motion kind, as a slider.
 type tunerRow struct {
 	label  string
 	lo, hi float64
@@ -213,8 +210,6 @@ func motionTunerRow(c *ui.Context, k motionKind, row tunerRow, def motionTokenSe
 	})
 }
 
-// motionCurve returns the progress of the kind's main transform over time,
-// as the components run it at playback speed 1, and how long to plot it.
 func motionCurve(k motionKind) (func(time.Duration) float64, time.Duration) {
 	tk := k.tokens()
 	scale := tk.Speed
@@ -287,8 +282,6 @@ var motionKindNames = [motionKindCount]string{
 	"motionAccordion", "motionList", "motionToast", "motionPage", "motionSheet",
 }
 
-// motionTokensSource writes the current tokens in the form of
-// defaultMotionTokens, to paste back into motion_tokens.go.
 func motionTokensSource() string {
 	var b strings.Builder
 	num := func(name string, v float64) string {

@@ -138,14 +138,15 @@ func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
 		GOARCH:              "amd64",
 		StagingRoot:         stagingRoot,
 		DisableAutoDownload: true,
-		InspectTarget:       func() updateInstallTarget { return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard/inferyard-studio"} },
+		InspectTarget: func() updateInstallTarget {
+			return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard/inferyard-studio"}
+		},
 	})
 
 	if _, err := s.CheckForUpdate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
-	// Corrupted payload must fail SHA-256 verification and delete all staging files.
 	st, err := s.DownloadUpdate(context.Background())
 	if err == nil || st.State != UpdateError || st.ErrorCode != "update_checksum_mismatch" || st.FallbackPath != "" {
 		t.Fatalf("expected checksum mismatch with empty fallback, got state=%+v err=%v", st, err)
@@ -154,7 +155,6 @@ func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
 		t.Fatalf("corrupted staging files were not deleted: %v", entries)
 	}
 
-	// Slow download cancellation cleans up staging and returns to available.
 	serveCorrupted.Store(false)
 	slowDownload.Store(true)
 	dlDone := make(chan struct{})
@@ -172,7 +172,6 @@ func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
 		t.Fatalf("cancelled staging files were not deleted: %v", entries)
 	}
 
-	// Retry succeeds and transitions to ready_to_apply.
 	slowDownload.Store(false)
 	st, err = s.DownloadUpdate(context.Background())
 	if err != nil || st.State != UpdateReadyToApply || st.DownloadedBytes != int64(len(goodPayload)) {
@@ -225,10 +224,11 @@ func TestUpdateCheckPrimaryAndFallback(t *testing.T) {
 		GOOS:                "linux",
 		GOARCH:              "amd64",
 		DisableAutoDownload: true,
-		InspectTarget:       func() updateInstallTarget { return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard/inferyard-studio"} },
+		InspectTarget: func() updateInstallTarget {
+			return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard/inferyard-studio"}
+		},
 	})
 
-	// Primary 200: must not hit fallback and must send application/json.
 	st, err := s.CheckForUpdate(context.Background())
 	if err != nil || st.State != UpdateAvailable || st.Release == nil || st.Release.Version != "0.10.0" {
 		t.Fatalf("primary check failed: state=%+v err=%v", st, err)
@@ -240,7 +240,6 @@ func TestUpdateCheckPrimaryAndFallback(t *testing.T) {
 		t.Fatalf("expected Accept=application/json for static manifest, got %q", got)
 	}
 
-	// Primary 404 (e.g. manifest not yet published to R2): falls back cleanly.
 	primaryStatus.Store(http.StatusNotFound)
 	st, err = s.CheckForUpdate(context.Background())
 	if err != nil || st.State != UpdateAvailable || st.Release == nil || st.Release.Version != "0.10.1" {
@@ -250,7 +249,6 @@ func TestUpdateCheckPrimaryAndFallback(t *testing.T) {
 		t.Fatalf("expected 1 fallback hit after 404, got %d", fallbackHits.Load())
 	}
 
-	// Primary 503: falls back cleanly.
 	primaryStatus.Store(http.StatusServiceUnavailable)
 	st, err = s.CheckForUpdate(context.Background())
 	if err != nil || st.State != UpdateAvailable || st.Release == nil || st.Release.Version != "0.10.1" {

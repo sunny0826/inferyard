@@ -7,7 +7,6 @@ import (
 	"strings"
 )
 
-// RecentNodeServices returns remembered service launch presets scoped to nodeID.
 func (s *Service) RecentNodeServices(nodeID string) []ServicePreset {
 	want := normalizePresetNodeID(nodeID)
 	s.presetsMu.Lock()
@@ -23,7 +22,6 @@ func (s *Service) RecentNodeServices(nodeID string) []ServicePreset {
 	return out
 }
 
-// NodeServicePresetFor looks up the most recent preset for (nodeID, model, engine).
 func (s *Service) NodeServicePresetFor(nodeID, model, engine string) (ServicePreset, bool) {
 	model = strings.TrimSpace(model)
 	engine = strings.TrimSpace(engine)
@@ -38,7 +36,6 @@ func (s *Service) NodeServicePresetFor(nodeID, model, engine string) (ServicePre
 	return ServicePreset{}, false
 }
 
-// NodeServicePresetsFor returns all remembered presets (default and named) for (nodeID, model, engine).
 func (s *Service) NodeServicePresetsFor(nodeID, model, engine string) []ServicePreset {
 	model = strings.TrimSpace(model)
 	engine = strings.TrimSpace(engine)
@@ -54,19 +51,16 @@ func (s *Service) NodeServicePresetsFor(nodeID, model, engine string) []ServiceP
 	return out
 }
 
-// SaveNodeServicePreset persists launch parameters scoped to nodeID.
 func (s *Service) SaveNodeServicePreset(nodeID string, preset ServicePreset) error {
 	preset.NodeID = normalizePresetNodeID(nodeID)
 	return s.SaveServicePreset(preset)
 }
 
-// SaveNodeServicePresetChecked persists launch parameters scoped to nodeID, enforcing overwrite confirmation.
 func (s *Service) SaveNodeServicePresetChecked(nodeID string, preset ServicePreset, allowOverwrite bool) error {
 	preset.NodeID = normalizePresetNodeID(nodeID)
 	return s.SaveServicePresetChecked(preset, allowOverwrite)
 }
 
-// DeleteNodeServicePreset removes a remembered launch preset scoped to nodeID if present.
 func (s *Service) DeleteNodeServicePreset(nodeID, model, engine, presetName string) error {
 	_, err := s.deleteNodeServicePresets(nodeID, []ServicePresetKey{{
 		Model:      model,
@@ -76,7 +70,6 @@ func (s *Service) DeleteNodeServicePreset(nodeID, model, engine, presetName stri
 	return err
 }
 
-// DeleteNodeServicePresets removes matching remembered presets scoped to nodeID in one atomic write.
 func (s *Service) DeleteNodeServicePresets(nodeID string, keys []ServicePresetKey) (int, error) {
 	return s.deleteNodeServicePresets(nodeID, keys)
 }
@@ -132,7 +125,6 @@ func resolveRemoteServiceAssets(snap NodeSnapshot, req StandaloneStartRequest) (
 	return modelPath, modelName, enginePath, engineName, family, installation, receipt, nil
 }
 
-// StartTargetService launches a standalone model service on local or a paired remote node.
 func (s *Service) StartTargetService(ctx context.Context, nodeID string, req StandaloneStartRequest) (EngineState, *ApiError) {
 	if nodeID == "" || nodeID == LocalNodeID {
 		return s.StartStandalone(ctx, req)
@@ -140,7 +132,6 @@ func (s *Service) StartTargetService(ctx context.Context, nodeID string, req Sta
 	return s.startRemoteService(ctx, nodeID, req, true)
 }
 
-// startRemoteService launches a service on a paired node; a sweep passes savePreset=false so batches never touch presets.
 func (s *Service) startRemoteService(ctx context.Context, nodeID string, req StandaloneStartRequest, savePreset bool) (EngineState, *ApiError) {
 	if s.nodes == nil || !validNodeID(nodeID) {
 		return EngineState{}, Err("invalid_request")
@@ -250,7 +241,6 @@ func (s *Service) startRemoteService(ctx context.Context, nodeID string, req Sta
 	return service, nil
 }
 
-// StopTargetService stops a managed service on local or a paired remote node.
 func (s *Service) StopTargetService(ctx context.Context, nodeID, serviceID string) (EngineState, *ApiError) {
 	if nodeID == "" || nodeID == LocalNodeID {
 		if strings.TrimSpace(serviceID) == "" {
@@ -261,7 +251,6 @@ func (s *Service) StopTargetService(ctx context.Context, nodeID, serviceID strin
 	return s.StopNodeService(ctx, nodeID, serviceID)
 }
 
-// StopTargetServiceAndWait stops a service and waits for completion on local or remote.
 func (s *Service) StopTargetServiceAndWait(ctx context.Context, nodeID, serviceID string) *ApiError {
 	if nodeID == "" || nodeID == LocalNodeID {
 		if strings.TrimSpace(serviceID) == "" {
@@ -273,7 +262,6 @@ func (s *Service) StopTargetServiceAndWait(ctx context.Context, nodeID, serviceI
 	return err
 }
 
-// TargetServiceLogs fetches trailing service log text on local or a paired remote node.
 func (s *Service) TargetServiceLogs(ctx context.Context, nodeID, serviceID string, maxLines int) (string, *ApiError) {
 	if nodeID == "" || nodeID == LocalNodeID {
 		lines, err := s.ServiceLogTail(serviceID, maxLines)
@@ -285,7 +273,6 @@ func (s *Service) TargetServiceLogs(ctx context.Context, nodeID, serviceID strin
 	return s.GetNodeServiceLogs(ctx, nodeID, serviceID, maxLines)
 }
 
-// DismissTargetExitedServiceNotice dismisses one or all exited service notices on local or remote.
 func (s *Service) DismissTargetExitedServiceNotice(nodeID, noticeID string) error {
 	if nodeID == "" || nodeID == LocalNodeID {
 		if strings.TrimSpace(noticeID) != "" {

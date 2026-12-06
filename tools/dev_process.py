@@ -93,7 +93,7 @@ def _process_identity_macos(pid: int) -> tuple[str, str] | None:
     info_size = ctypes.sizeof(info)
     got = lib.proc_pidinfo(
         ctypes.c_int(pid),
-        ctypes.c_int(3),  # PROC_PIDTBSDINFO
+        ctypes.c_int(3),
         ctypes.c_uint64(0),
         ctypes.byref(info),
         ctypes.c_int(info_size),
@@ -107,7 +107,7 @@ def _process_identity_macos(pid: int) -> tuple[str, str] | None:
         except (ProcessLookupError, PermissionError):
             return None
         raise DevError(f"Cannot query kernel process info for PID {pid} (errno {err})")
-    if info.status == 5:  # SZOMB
+    if info.status == 5:
         return None
     buf = ctypes.create_string_buffer(4096)
     size = lib.proc_pidpath(ctypes.c_int(pid), buf, ctypes.c_uint32(len(buf)))

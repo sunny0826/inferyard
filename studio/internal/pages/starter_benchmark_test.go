@@ -189,7 +189,6 @@ func TestStarterOptionRowInstalledStatusPreservesUniformHeightAndBounds(t *testi
 		s := readyState("library")
 		hasScore, hasSpeed, speedKey := starterAnyBenchmark(opts)
 		tt := testUI(func(c *ui.Context) {
-			// Emulate content pane width inside the main window (window width minus 205px sidebar and 48px horizontal padding).
 			ui.Column(c).Width(float32(tc.width - 253)).Gap(10).Children(func() {
 				for i, opt := range opts {
 					installed := i < 2
@@ -217,7 +216,6 @@ func TestStarterOptionRowInstalledStatusPreservesUniformHeightAndBounds(t *testi
 			}
 		}
 
-		// When side-by-side metrics are shown, installed/fit labels must never overlap the right-hand benchmark score column.
 		if !starterRowCompactWidthForTest(tc.width) {
 			scoreRect, ok := tt.Find("97/120 (80.8%)")
 			if !ok {

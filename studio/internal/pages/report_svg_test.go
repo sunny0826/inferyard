@@ -43,7 +43,6 @@ func TestBuildSVGPreviewHTMLSandboxNamespaceAndSizeLimit(t *testing.T) {
 		t.Fatalf("raw SVG markup must never be embedded directly in HTML: %s", html)
 	}
 
-	// Table-driven namespace normalization covering all four root namespace cases plus BOM/prolog/charset fallback.
 	cases := []struct {
 		name   string
 		input  string

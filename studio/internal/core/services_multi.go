@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-// ServiceIDFor returns a deterministic, filesystem-safe service ID for a (model, engine) pair.
 func ServiceIDFor(model, engine string) string {
 	m := strings.TrimSpace(model)
 	e := strings.TrimSpace(engine)
@@ -28,13 +27,10 @@ func isActiveServiceState(state string) bool {
 	return state == "starting" || state == "running" || state == "stopping"
 }
 
-// StartStandaloneEngine starts an independent model service without stopping other running services.
 func (s *Service) StartStandaloneEngine(req StandaloneStartRequest) (EngineState, *ApiError) {
 	return s.StartStandalone(s.ctx, req)
 }
 
-// ManagedServices returns all active (starting/running/stopping) and orphaned standalone services,
-// sorted stably by start time and service ID.
 func (s *Service) ManagedServices() []EngineState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,7 +77,6 @@ func (s *Service) managedServicesLocked() []EngineState {
 	return out
 }
 
-// ManagedService looks up a standalone service or orphaned standalone service by ServiceID.
 func (s *Service) ManagedService(serviceID string) (EngineState, bool) {
 	id := strings.TrimSpace(serviceID)
 	if id == "" {
@@ -101,7 +96,6 @@ func (s *Service) ManagedService(serviceID string) (EngineState, bool) {
 	return EngineState{}, false
 }
 
-// StopManagedService safely stops a single standalone service by ServiceID without affecting others.
 func (s *Service) StopManagedService(serviceID string) (EngineState, *ApiError) {
 	id := strings.TrimSpace(serviceID)
 	if id == "" {
@@ -127,7 +121,6 @@ func (s *Service) StopManagedService(serviceID string) (EngineState, *ApiError) 
 	return clone(entry.state), nil
 }
 
-// StopOrphanService safely stops a specific orphaned standalone service by ServiceID.
 func (s *Service) StopOrphanService(serviceID string) (EngineState, *ApiError) {
 	id := strings.TrimSpace(serviceID)
 	if id == "" {
@@ -148,7 +141,6 @@ func (s *Service) StopOrphanService(serviceID string) (EngineState, *ApiError) {
 	return s.stopOrphanEntryLocked(orphan)
 }
 
-// DiscardOrphanService removes a specific orphaned standalone service record without killing any process.
 func (s *Service) DiscardOrphanService(serviceID string) (EngineState, *ApiError) {
 	id := strings.TrimSpace(serviceID)
 	if id == "" {
@@ -169,7 +161,6 @@ func (s *Service) DiscardOrphanService(serviceID string) (EngineState, *ApiError
 	return s.discardOrphanEntryLocked(orphan)
 }
 
-// StopAllManagedServices stops all running/starting standalone services in parallel and waits for completion.
 func (s *Service) StopAllManagedServices() {
 	s.mu.Lock()
 	var targets []*engineEntry
@@ -198,7 +189,6 @@ func (s *Service) StopAllManagedServices() {
 	}
 }
 
-// ServiceLogTail reads up to lines trailing non-empty log lines for a specific managed service.
 func (s *Service) ServiceLogTail(serviceID string, lines int) ([]string, *ApiError) {
 	st, ok := s.ManagedService(serviceID)
 	if !ok {
@@ -446,10 +436,10 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 		family:      startup.Family,
 		processPort: ownedProcessPort,
 		cmd:         cmd,
-		logFile: logFile,
-		stop:    make(chan struct{}),
-		detach:  make(chan struct{}),
-		done:    make(chan struct{}),
+		logFile:     logFile,
+		stop:        make(chan struct{}),
+		detach:      make(chan struct{}),
+		done:        make(chan struct{}),
 		state: EngineState{
 			ServiceID:         serviceID,
 			State:             "starting",

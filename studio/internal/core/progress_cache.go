@@ -196,9 +196,6 @@ func (s *Service) workspaceProgressSignature(u UserSettings, p InferyardProbe) (
 	return hex.EncodeToString(h.Sum(nil)), true
 }
 
-// ProgressCached returns a cached WorkspaceProgress response when the CLI binary
-// and all workspace/results/reports artifact metadata are unchanged, avoiding
-// repeated Python subprocess spawns during UI refreshes.
 func (s *Service) ProgressCached(ctx context.Context) (ProgressResponse, *ApiError) {
 	u := s.userSettings()
 	p := s.probe(u)

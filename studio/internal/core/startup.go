@@ -13,19 +13,19 @@ import (
 )
 
 type Startup struct {
-	Path             string            `json:"path"`
-	Args             []string          `json:"startup_args"`
-	Kind             string            `json:"kind"`
-	Family           string            `json:"family"`
-	Adapter          string            `json:"adapter,omitempty"`
-	Local            bool              `json:"local"`
-	WorkingDirectory string            `json:"working_directory"`
-	Environment      map[string]string `json:"environment"`
-	Endpoint         string            `json:"endpoint"`
-	ModelPath        string            `json:"model_path,omitempty"`
-	ModelKind        string            `json:"model_kind,omitempty"`
-	ContextSize      int64             `json:"context_size,omitempty"`
-	WebUIDisabled    bool              `json:"webui_disabled,omitempty"`
+	Path              string            `json:"path"`
+	Args              []string          `json:"startup_args"`
+	Kind              string            `json:"kind"`
+	Family            string            `json:"family"`
+	Adapter           string            `json:"adapter,omitempty"`
+	Local             bool              `json:"local"`
+	WorkingDirectory  string            `json:"working_directory"`
+	Environment       map[string]string `json:"environment"`
+	Endpoint          string            `json:"endpoint"`
+	ModelPath         string            `json:"model_path,omitempty"`
+	ModelKind         string            `json:"model_kind,omitempty"`
+	ContextSize       int64             `json:"context_size,omitempty"`
+	WebUIDisabled     bool              `json:"webui_disabled,omitempty"`
 	EngineName        string            `json:"engine_name,omitempty"`
 	ModelName         string            `json:"model_name,omitempty"`
 	PresetName        string            `json:"preset_name,omitempty"`
@@ -51,9 +51,6 @@ func (s *Service) Startup(candidate string) (Startup, *ApiError) {
 	return startupFromDescription(description), nil
 }
 
-// StartupCached resolves candidate startup metadata using the fingerprinted display
-// cache. Use this only for read-only UI refresh; execution and admission paths must
-// call Startup or DescribeCandidate directly so CLI asset manifest checks run.
 func (s *Service) StartupCached(candidate string) (Startup, *ApiError) {
 	description, failure := s.describeCandidateCached(s.ctx, candidate)
 	if failure != nil {

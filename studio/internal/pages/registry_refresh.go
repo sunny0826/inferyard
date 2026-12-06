@@ -9,13 +9,13 @@ import (
 type refreshMask uint16
 
 const (
-	refreshNone      refreshMask = 0
-	refreshCore      refreshMask = 1 << iota
-	refreshProgress              // ProgressCached + dashboard candidate state
-	refreshHistory               // History + ContextSpeedHistory
-	refreshReports               // Reports + ReportExclusivities
-	refreshRegistry              // Registry + ModelBenchmarkEvidence
-	refreshEngineVfy             // VerifyEngines when visible
+	refreshNone refreshMask = 0
+	refreshCore refreshMask = 1 << iota
+	refreshProgress
+	refreshHistory
+	refreshReports
+	refreshRegistry
+	refreshEngineVfy
 
 	refreshAll = refreshCore | refreshProgress | refreshHistory | refreshReports | refreshRegistry | refreshEngineVfy
 )

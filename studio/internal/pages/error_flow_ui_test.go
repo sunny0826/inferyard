@@ -47,7 +47,6 @@ func TestLiveLocaleErrorResolutionAndRemoteRPCMessageDetail(t *testing.T) {
 		t.Fatalf("expected remoteDownloadErrorText to keep zh-Hans headline + RPC detail, got %q", dlTextZh)
 	}
 
-	// Switch live locale to English and re-resolve the exact same ApiError pointer.
 	restoreSwitchEn := l10n.SetTestLocale(l10n.LanguageEn)
 	enHeadline, enLines := resolveErrorBannerCopy(rpcErr)
 	restoreSwitchEn()
@@ -229,7 +228,6 @@ func TestWorkAsBindsFailurePageToOriginAndNotificationsClearNeedsDecision(t *tes
 		<-proceed
 		return "", &core.ApiError{Code: "engine_port_in_use", Message: "port 8080 busy"}
 	})
-	// User switches page before slow-service-op finishes.
 	s.selected = "reports"
 	close(proceed)
 
@@ -249,7 +247,6 @@ func TestWorkAsBindsFailurePageToOriginAndNotificationsClearNeedsDecision(t *tes
 		t.Fatal("expected origin-bound 'services' error banner NOT to slap onto 'reports' page")
 	}
 
-	// Standalone engine failure notification should route to "services" and be clearable via bell × or mark-all-read.
 	s.engineState = core.EngineState{State: "failed", Origin: core.EngineOriginStandalone}
 	rawEvt, _ := json.Marshal(map[string]any{
 		"engine": map[string]any{"state": "failed", "origin": core.EngineOriginStandalone},
@@ -267,7 +264,6 @@ func TestWorkAsBindsFailurePageToOriginAndNotificationsClearNeedsDecision(t *tes
 	if nc.unreadCount() != 2 {
 		t.Fatalf("expected 2 unread NeedsDecision notifications, got %d", nc.unreadCount())
 	}
-	// Verify standalone engine failure primary action routes to "services".
 	var engineNotif *studioNotification
 	for _, it := range nc.items {
 		if it.Key == "engine:failed" {
@@ -283,7 +279,6 @@ func TestWorkAsBindsFailurePageToOriginAndNotificationsClearNeedsDecision(t *tes
 		t.Fatalf("expected standalone engine failure notification to route to 'services', got %q", s.selected)
 	}
 
-	// Open bell inbox and click × on the first notification inside the inbox.
 	nc.bellOpen = true
 	tt.Frame()
 	settleMotion(tt)
@@ -294,7 +289,6 @@ func TestWorkAsBindsFailurePageToOriginAndNotificationsClearNeedsDecision(t *tes
 		t.Fatalf("expected inbox × dismiss to clear NeedsDecision unread count from 2 to 1, got %d", nc.unreadCount())
 	}
 
-	// Mark all read must clear remaining NeedsDecision notification too.
 	click(t, tt, l10n.TR("notif.mark_all_read"))
 	tt.Frame()
 	if nc.unreadCount() != 0 || len(nc.inboxItems()) != 0 {
@@ -321,14 +315,12 @@ func TestBannerDiagnosticsStandaloneCardErrorNodeErrorAndDownloadDismiss(t *test
 		}
 	}
 
-	// Standalone model card shows lastErrors[m.Name] and × clears it.
 	s := readyState("library")
 	s.libraryTab = libraryTabModels
 	s.registry = core.Registry{
 		Models: []core.ModelAsset{{Name: "Qwen3-8B-Q4_K_M.gguf", Format: "gguf", Path: "/models/Qwen3-8B-Q4_K_M.gguf", Available: true}},
 	}
 	s.standalone.setLastError("Qwen3-8B-Q4_K_M.gguf", &core.ApiError{Code: "engine_port_in_use"})
-	// Also include a failed engine_update download with output_tail.
 	s.downloads = []core.DownloadTask{
 		{
 			TaskId:      "upd-1",
@@ -358,7 +350,6 @@ func TestBannerDiagnosticsStandaloneCardErrorNodeErrorAndDownloadDismiss(t *test
 		t.Fatal("expected clicking dismiss on model card to clear standalone.lastErrors")
 	}
 
-	// Verify output_tail rendered cleanly without raw "output_tail" key and failed engine_update is dismissible.
 	if _, ok := tt.Find("uv pip install failed: No matching distribution"); !ok {
 		t.Fatal("expected downloadErrorView to render output_tail content")
 	}
@@ -371,7 +362,6 @@ func TestBannerDiagnosticsStandaloneCardErrorNodeErrorAndDownloadDismiss(t *test
 		t.Fatal("expected failed engine_update task to be hidden after clicking dismiss")
 	}
 
-	// Node config drawer renders node.LastProbeErr (e.g. host_key_changed).
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Mac"}, Online: true},
 		{
@@ -392,7 +382,6 @@ func TestFailedManagedCardSweepDetailAndDismissibleBanners(t *testing.T) {
 	restore := l10n.SetTestLocale(l10n.LanguageZhHans)
 	defer restore()
 
-	// 1. Failed managed card renders one banner with title, localized error, detail, and Copy Diagnostics.
 	svcState := readyState("services")
 	svcState.engineState = core.EngineState{
 		State: "failed",
@@ -416,7 +405,6 @@ func TestFailedManagedCardSweepDetailAndDismissibleBanners(t *testing.T) {
 		t.Fatal("expected Copy Diagnostics icon button on errorRecoveryBanner")
 	}
 
-	// 2. Top-level s.failure banner renders details and × clears s.failure.
 	svcState.engineState = core.EngineState{State: "stopped"}
 	svcState.failure = &core.ApiError{
 		Code:    "cli_error",
@@ -434,7 +422,6 @@ func TestFailedManagedCardSweepDetailAndDismissibleBanners(t *testing.T) {
 		t.Fatal("expected clicking × on s.failure banner to clear s.failure")
 	}
 
-	// 3. Context speed readError banner shows Retry + × dismiss.
 	spdState := readyState("reports")
 	spdState.speed = &speedWorkspace{
 		opened:    &speedTask{id: "spd-1", model: "Qwen3-8B", engine: "llama-cpp", stage: speedFailed},
@@ -452,7 +439,6 @@ func TestFailedManagedCardSweepDetailAndDismissibleBanners(t *testing.T) {
 		t.Fatal("expected clicking × on speed readError banner to clear readError and readErr")
 	}
 
-	// 4. renderSweepItemDetail surfaces conflictReasonLabel, Limitations, detail, and log_tail.
 	swpState := readyState("benchmarks")
 	rec := core.SweepRecord{
 		ID:            "swp-test-1",

@@ -23,9 +23,8 @@ HANDSHAKE_PAIR_LINE = "INFERYARD_PAIR 1\n"
 HANDSHAKE_CONTROL_LINE = "INFERYARD_CONTROL 1\n"
 HANDSHAKE_TUNNEL_PREFIX = "INFERYARD_TUNNEL 1 "
 
-MAX_CONTROL_LINE_BYTES = 16 * 1024 * 1024  # 16 MiB
+MAX_CONTROL_LINE_BYTES = 16 * 1024 * 1024
 
-# Control-plane RPC methods (Studio -> Agent).
 METHOD_NODE_PING = "node.ping"
 METHOD_NODE_DEVICE_CHECK = "node.device_check"
 METHOD_NODE_ASSETS_SCAN = "node.assets_scan"
@@ -57,7 +56,6 @@ METHOD_REPORT_EXPORT = "report.export"
 
 METHOD_WORKSPACE_CLEAN = "workspace.clean"
 
-# Control-plane one-way events.
 EVENT_HELLO = "hello"
 EVENT_PING = "ping"
 EVENT_PONG = "pong"
@@ -69,12 +67,10 @@ EVENT_JOB_PROGRESS = "job.progress"
 EVENT_DEVICE_UPDATED = "device.updated"
 EVENT_DOWNLOAD_UPDATED = "download.updated"
 
-# Explicit option-based pairing decisions (never boolean).
 PAIRING_OPTION_APPROVE = "approve_pair"
 PAIRING_OPTION_REJECT = "reject_pair"
 PAIRING_OPTIONS = (PAIRING_OPTION_APPROVE, PAIRING_OPTION_REJECT)
 
-# Cooperative job cancellation marker filename inside jobs/<job_id>/.
 CANCEL_MARKER_FILENAME = "cancel.json"
 
 _STREAM_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")

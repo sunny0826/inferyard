@@ -225,7 +225,6 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 	}
 
 	modelCardShellLabeled(c, "installed-model-card-"+m.Name, titleText, selected, func() {
-		// Tier 1: Identity + quiet inline spec row + right-aligned file size anchor
 		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, titleText+" "+s.modelIconHint(m.Name), 36, iconR)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Transition(sizeHeightTransition(c)).Children(func() {
@@ -252,7 +251,6 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 			}
 		})
 
-		// Tier 2: Fixed single-line summary + measured benchmark proof (quiet when unmeasured)
 		modelCardSummarySlot(c, summaryText, summaryWarn)
 
 		if _, hasEvidence := s.modelEvidenceFor(m.Name); hasEvidence {
@@ -267,7 +265,6 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 
 		ui.Spacer(c)
 
-		// Tier 3: Unified footer bar — source links on left, all actions aligned on right
 		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 			cardDivider(c)
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

@@ -36,7 +36,6 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 	}))
 	defer srv.Close()
 
-	// 1. Tampered staged artifact on disk is caught by pre-apply SHA-256 verification and cleaned up.
 	stagingRoot := filepath.Join(t.TempDir(), "staging")
 	tamperSvc := newUpdateTestService(t, UpdateOptions{
 		APIURL:              srv.URL + "/latest",
@@ -45,7 +44,9 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 		GOARCH:              "amd64",
 		StagingRoot:         stagingRoot,
 		DisableAutoDownload: true,
-		InspectTarget:       func() updateInstallTarget { return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard-studio"} },
+		InspectTarget: func() updateInstallTarget {
+			return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard-studio"}
+		},
 	})
 	if _, err := tamperSvc.CheckForUpdate(context.Background()); err != nil {
 		t.Fatal(err)
@@ -67,7 +68,6 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 		t.Fatalf("tampered staging dir not deleted: %v", entries)
 	}
 
-	// 2. During UpdateApplying: new downloads/runs are blocked, late CancelUpdate is ignored, and admission restores on error.
 	enteredApply := make(chan struct{})
 	releaseApply := make(chan struct{})
 	applySvc := newUpdateTestService(t, UpdateOptions{
@@ -77,7 +77,9 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 		GOARCH:              "amd64",
 		StagingRoot:         filepath.Join(t.TempDir(), "staging2"),
 		DisableAutoDownload: true,
-		InspectTarget:       func() updateInstallTarget { return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard-studio"} },
+		InspectTarget: func() updateInstallTarget {
+			return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard-studio"}
+		},
 		ApplyFunc: func(_ context.Context, plan platformApplyPlan) error {
 			close(enteredApply)
 			<-releaseApply
@@ -132,7 +134,6 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 		t.Fatalf("admission not restored after failed apply: %+v", restoredErr)
 	}
 
-	// 3. Windows failed-apply error record (with UTF-8 BOM) is consumed and surfaced on next startup.
 	winStaging := filepath.Join(t.TempDir(), "win-staging")
 	if err := os.MkdirAll(winStaging, 0o700); err != nil {
 		t.Fatal(err)

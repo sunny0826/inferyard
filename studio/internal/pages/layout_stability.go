@@ -9,8 +9,6 @@ import (
 	"inferyard/studio/internal/dots"
 )
 
-// collapseTransition returns the shared height-collapse transition backed by
-// motionAccordion tokens. When ReduceMotion is enabled, changes settle at once.
 func collapseTransition(c *ui.Context) ui.ElementTransition {
 	if c.Preferences().ReduceMotion {
 		return ui.ElementTransition{Duration: -1, ExitDuration: -1}
@@ -27,8 +25,6 @@ func collapseTransition(c *ui.Context) ui.ElementTransition {
 	}
 }
 
-// sizeHeightTransition smoothly eases container height changes (such as a
-// message wrapping from one line to two) without snapping siblings below.
 func sizeHeightTransition(c *ui.Context) ui.ElementTransition {
 	if c.Preferences().ReduceMotion {
 		return ui.ElementTransition{Duration: -1, ExitDuration: -1}
@@ -42,9 +38,6 @@ func sizeHeightTransition(c *ui.Context) ui.ElementTransition {
 	}
 }
 
-// collapseReveal mounts a keyed column directly inside a persistent parent
-// Column when visible is true so mygo animates both height and parent gap
-// without leaving an empty ghost gap when hidden.
 func collapseReveal(c *ui.Context, key string, visible bool, gap float32, fn func()) {
 	if !visible {
 		return
@@ -108,9 +101,6 @@ type busyHoldButtonState struct {
 	lastLabel string
 }
 
-// busyHoldButton keeps the button's exact measured idle width and height while
-// active, showing a centered spinner in place of the label so adjacent controls
-// never jump when a busy indicator appears or clears.
 func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label string, active bool) ui.Element {
 	t := tokens(c)
 	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", variant), sizeMD), variant, sizeMD).Label(label)
@@ -154,9 +144,6 @@ type morphingButtonState struct {
 	changedAt time.Time
 }
 
-// morphingLabelButton eases width over ~240ms ease-out and cross-fades labels
-// when a control settles on a label of another length (1b), without reserving
-// empty width for the longest possible label. Under ReduceMotion it snaps at once.
 func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVariant, size controlSize, label string) ui.Element {
 	t := tokens(c)
 	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c.Key(key), "", variant), size), variant, size).Label(label)
@@ -218,10 +205,6 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 	return b
 }
 
-// stableFieldMessageSlot reserves a permanent single-line slot below a form
-// control (1c): shows hint when present, empty room otherwise, replaced in
-// place by an error message. Returns the active text element so the owning
-// ui.Field can wire DescribedBy / ErrorMessage without duplicating visible text.
 func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) ui.Element {
 	t := tokens(c)
 	lineH := captionLineHeight(c)

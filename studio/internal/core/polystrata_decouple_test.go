@@ -60,8 +60,8 @@ func TestPolystrataModelAcquireAutoChainsEngineAndSupportsRetry(t *testing.T) {
 					"run_id": nil, "evidence_dir": nil, "limitations": []string{},
 					"details": map[string]any{
 						"definition": "local-engine-check.v2", "eligible": true, "reason": nil, "family": "polystrata",
-						"declaration_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-						"verification_scope": "installation_runtime_closure_only",
+						"declaration_sha256":  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+						"verification_scope":  "installation_runtime_closure_only",
 						"model_requests_sent": 0, "ready_to_run": false,
 					},
 				})
@@ -128,7 +128,6 @@ func TestPolystrataModelAcquireAutoChainsEngineAndSupportsRetry(t *testing.T) {
 	s.settings.WorkspaceRoot = ptr(ws)
 	s.settingsMu.Unlock()
 
-	// Calling CreatePolystrataModelAcquire with no PolyStrata engine installed chains engine-only -> model acquire.
 	firstTask, apiErr := s.CreatePolystrataModelAcquire(PolystrataModelRequest{
 		CatalogID:   "polystrata-qwen38-q2-0",
 		Title:       "Qwen3.8-Flash-Next (Q2_0)",
@@ -381,7 +380,6 @@ func TestPolystrataMutualExclusionFollowUpConflictAndFailureVisibility(t *testin
 		Execute: func(ctx context.Context, bin string, args ...string) (inferyard.Execution, error) {
 			if len(args) >= 2 && args[0] == "engine" && args[1] == "check" {
 				if failModelProbe.CompareAndSwap(true, false) {
-					// RegisterEngineInstallation succeeds, then chained CreatePolystrataModelAcquire hits missing CLI probe.
 					s.settingsMu.Lock()
 					s.settings.InferyardPath = ptr(filepath.Join(base, "missing-cli-binary"))
 					s.settingsMu.Unlock()
@@ -425,23 +423,19 @@ func TestPolystrataMutualExclusionFollowUpConflictAndFailureVisibility(t *testin
 	s.settings.WorkspaceRoot = ptr(ws)
 	s.settingsMu.Unlock()
 
-	// 1. Start Q2_0 with no engine -> starts pure-engine with followUpModel=Q2_0.
 	failModelProbe.Store(true)
 	t1, apiErr := s.CreatePolystrataModelAcquire(PolystrataModelRequest{Family: "qwen", Model: "Q2_0"})
 	if apiErr != nil || t1.Kind != "polystrata" || t1.RequestedSourceUrl != "polystrata://qwen/Q2_0" {
 		t.Fatalf("unexpected first task: %+v err=%+v", t1, apiErr)
 	}
-	// Clicking a DIFFERENT model while engine setup has a pending followUp must conflict, not drop silently.
 	if _, conflictErr := s.CreatePolystrataModelAcquire(PolystrataModelRequest{Family: "qwen", Model: "IQ3_XXS"}); conflictErr == nil || conflictErr.Code != "conflict" || conflictErr.Details["reason"] != "polystrata_setup_active" {
 		t.Fatalf("expected polystrata_setup_active conflict for distinct 2nd model during engine setup, got %+v", conflictErr)
 	}
-	// Clicking the SAME model deduplicates cleanly.
 	if dup, dupErr := s.CreatePolystrataModelAcquire(PolystrataModelRequest{Family: "qwen", Model: "Q2_0"}); dupErr != nil || dup.TaskId != t1.TaskId {
 		t.Fatalf("expected same model to deduplicate to %s, got %+v err=%+v", t1.TaskId, dup, dupErr)
 	}
 	close(releaseEngine)
 
-	// Chained CreatePolystrataModelAcquire fails probe -> must surface a visible, retryable failed polystrata_model task!
 	var failedChainedID string
 	wait(t, func() bool {
 		for _, d := range s.Downloads() {
@@ -453,7 +447,6 @@ func TestPolystrataMutualExclusionFollowUpConflictAndFailureVisibility(t *testin
 		return false
 	})
 
-	// 2. Restore CLI path, retry the failed model task -> while active, engine setup & dir cleanup must be blocked!
 	s.settingsMu.Lock()
 	s.settings.InferyardPath = ptr(os.Args[0])
 	s.settingsMu.Unlock()

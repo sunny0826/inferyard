@@ -328,7 +328,6 @@ func TestConnectionSyncHandsOffFollowUpScanForLiveDoneDuringInitialScan(t *testi
 		rt.mu.RUnlock()
 		return queued
 	})
-	// First scan finishes with scanV1; live-after-scan-start requires minScanSeq=2 so it must stay uncommitted.
 	close(releaseFirstScan)
 	<-secondScanEntered
 	if midSnap, _ := svc.Node(peer.NodeID()); len(midSnap.Downloads) != 0 {

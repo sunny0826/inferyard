@@ -234,8 +234,6 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 		return
 	}
 
-	// Keep the rendered chart synced automatically when the user changes Studio's
-	// accent theme, dark/light mode, or interface language.
 	curAccent := activeAccent()
 	curDark := c.Theme().Dark
 	curLoc := contextLocale(c)
@@ -256,7 +254,6 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 	}, func(panel ui.Element) {
 		panel.Width(modalW)
 		ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
-			// Header
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, title).FontWeight(650).FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).SingleLine()
 				if st.imgW > 0 && st.imgH > 0 {
@@ -269,7 +266,6 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 				}
 			})
 
-			// Body: left WYSIWYG preview stage, right compact controls
 			stacked := modalW < 740
 			buildStage := func() {
 				applyMaterial(c, ui.Box(c).FillWidth().Height(previewH).Radius(t.Radius.Control).
@@ -384,7 +380,6 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 				})
 			}
 
-			// Footer actions: Cancel on left, Save PNG + primary Copy Image on right
 			ready := len(st.pngBytes) > 0 && !st.rendering && !st.exporting
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				if button(c, tr(c, "share_card.dialog.cancel")).Clicked() {

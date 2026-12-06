@@ -28,20 +28,17 @@ const (
 	SweepItemFailed  = "failed"
 	SweepItemSkipped = "skipped"
 
-	// SweepModeCombo is the two-round engine × model funnel; "" is the single-combo parameter grid.
 	SweepModeCombo = "combo"
 
 	sweepComboRound = 1
 )
 
-// SweepHardware freezes the target node's hardware at sweep start.
 type SweepHardware struct {
-	Hardware      json.RawMessage `json:"hardware"`
-	CapturedAt    string          `json:"captured_at"`
-	OS            string          `json:"os"`
-	Arch          string          `json:"arch"`
-	EngineVersion string          `json:"engine_version,omitempty"`
-	// EngineVersions maps engine name to version for combo batches spanning several engines.
+	Hardware       json.RawMessage   `json:"hardware"`
+	CapturedAt     string            `json:"captured_at"`
+	OS             string            `json:"os"`
+	Arch           string            `json:"arch"`
+	EngineVersion  string            `json:"engine_version,omitempty"`
 	EngineVersions map[string]string `json:"engine_versions,omitempty"`
 }
 
@@ -86,21 +83,18 @@ type SweepRecord struct {
 	Recommendation *SweepRecommendation   `json:"recommendation,omitempty"`
 }
 
-// SweepCombo holds the round-1 inputs and, once round 1 ends, the frozen promotion list.
 type SweepCombo struct {
-	Engines      []string          `json:"engines"`
-	Models       []string          `json:"models"`
-	ContextSize  int64             `json:"context_size"`
-	PromoteK     int               `json:"promote_k"`
-	TieQuestions int               `json:"tie_questions"`
-	Round2Axes   []SweepFamilyAxes `json:"round2_axes,omitempty"`
-	Promoted     []int             `json:"promoted,omitempty"`
-	PromotedAt   string            `json:"promoted_at,omitempty"`
-	// PromotedSpeedMetric is the speed metric round 1 was ranked by when Promoted froze.
-	PromotedSpeedMetric string `json:"promoted_speed_metric,omitempty"`
+	Engines             []string          `json:"engines"`
+	Models              []string          `json:"models"`
+	ContextSize         int64             `json:"context_size"`
+	PromoteK            int               `json:"promote_k"`
+	TieQuestions        int               `json:"tie_questions"`
+	Round2Axes          []SweepFamilyAxes `json:"round2_axes,omitempty"`
+	Promoted            []int             `json:"promoted,omitempty"`
+	PromotedAt          string            `json:"promoted_at,omitempty"`
+	PromotedSpeedMetric string            `json:"promoted_speed_metric,omitempty"`
 }
 
-// SweepFamilyAxes is the round-2 grid applied to every promoted combo of one engine family.
 type SweepFamilyAxes struct {
 	Family string      `json:"family"`
 	Axes   []SweepAxis `json:"axes"`
@@ -129,7 +123,6 @@ func validSweepID(id string) bool {
 	return id != "" && strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") == ""
 }
 
-// realEntry reports whether path is absent or an existing non-symlink of the wanted kind.
 func realEntry(path string, wantDir bool) bool {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
@@ -157,7 +150,6 @@ func (s *Service) sweepsRootDir() (string, string, *ApiError) {
 	return canonWs, root, nil
 }
 
-// sweepPath rejects any symlink on sweeps/<id>/sweep.json so files stay where ListSweeps looks.
 func (s *Service) sweepPath(id string) (string, *ApiError) {
 	if !validSweepID(id) {
 		return "", Err("invalid_input")
@@ -226,7 +218,6 @@ func validSweepRecord(rec SweepRecord, id string) bool {
 	return true
 }
 
-// ItemByIndex finds an item by its stable Index rather than slice position.
 func (rec SweepRecord) ItemByIndex(idx int) (SweepItem, bool) {
 	for _, it := range rec.Items {
 		if it.Index == idx {
@@ -236,7 +227,6 @@ func (rec SweepRecord) ItemByIndex(idx int) (SweepItem, bool) {
 	return SweepItem{}, false
 }
 
-// saveSweep validates like LoadSweep before touching disk, then updates rec on success.
 func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 	if rec == nil {
 		return Err("invalid_input")
@@ -266,7 +256,6 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 	return nil
 }
 
-// LoadSweep reads one persisted sweep batch, backfilling legacy QualityComplete from reports on demand.
 func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 	return s.loadSweep(id, true)
 }
@@ -275,15 +264,11 @@ func (s *Service) loadSweep(id string, backfillMetrics bool) (SweepRecord, *ApiE
 	return s.loadSweepInterleaved(id, backfillMetrics, nil)
 }
 
-// loadSweepInterleaved reads one batch; interleave runs after the first read so tests can
-// reproduce a batch that writes its terminal state and releases the lock mid-load.
 func (s *Service) loadSweepInterleaved(id string, backfillMetrics bool, interleave func()) (SweepRecord, *ApiError) {
 	path, apiErr := s.sweepPath(id)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	// Sample the active lock before reading: a batch that releases it while we read has
-	// already written its terminal state, so a stale "running" must not become interrupted.
 	wasActive := s.ActiveSweepID() == id
 	rec, apiErr := readSweepRecord(path, id)
 	if apiErr != nil {
@@ -358,13 +343,11 @@ func (s *Service) backfillSweepQualityComplete(rec *SweepRecord) {
 	}
 }
 
-// ListSweeps returns readable batches newest first; unreadable directories are skipped.
 func (s *Service) ListSweeps() ([]SweepRecord, *ApiError) {
 	out, _, apiErr := s.ListSweepsStatus()
 	return out, apiErr
 }
 
-// ListSweepsStatus returns readable batches newest first along with the count of skipped unreadable batch directories.
 func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 	_, root, apiErr := s.sweepsRootDir()
 	if apiErr != nil {
@@ -417,7 +400,6 @@ func isRefreshInProgress(apiErr *ApiError) bool {
 	return apiErr != nil && apiErr.Code == "conflict" && apiErr.Details["reason"] == "refresh_in_progress"
 }
 
-// captureSweepHardware waits out any in-flight check, then freezes a fresh one started at or after `after`.
 func (s *Service) captureSweepHardware(ctx context.Context, engineNames []string, after time.Time) (SweepHardware, *ApiError) {
 	if ctx.Err() != nil {
 		return SweepHardware{}, sweepContextError(ctx)
@@ -465,7 +447,6 @@ func (s *Service) captureSweepHardware(ctx context.Context, engineNames []string
 	return out, nil
 }
 
-// awaitDeviceRefresh waits until no device check is running.
 func (s *Service) awaitDeviceRefresh(ctx context.Context) (DeviceResponse, *ApiError) {
 	var wake <-chan struct{}
 	if s.Bus != nil {

@@ -49,8 +49,6 @@ def process_start(pid):
     if not handle:
         raise _error()
     try:
-        # A terminated process stays openable while any caller still holds its HANDLE, so
-        # creation times alone cannot tell a live process from an exited one.
         exit_code = wintypes.DWORD()
         if not get_exit_code(handle, ctypes.byref(exit_code)):
             raise _error()

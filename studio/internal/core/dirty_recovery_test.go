@@ -79,38 +79,32 @@ func TestWithDirtyRecoveryArgsSafetyBoundaries(t *testing.T) {
 	}
 	base := []string{"run", "--config", "/tmp/config.toml"}
 
-	// Clean host state: no recovery flags appended.
 	writeDirtyHostMarker(t, s.hostStatePath, false, "tok-clean", 100, 1000, 0, 0)
 	if got := s.withDirtyRecoveryArgs(base, 200, 2000); !slices.Equal(got, base) {
 		t.Fatalf("unexpected recovery args on clean marker: %v", got)
 	}
 
-	// Dirty state with old process and worker gone + new process started: recovery flags appended.
 	writeDirtyHostMarker(t, s.hostStatePath, true, "tok-dirty", 100, 1000, 101, 1001)
 	want := []string{"run", "--config", "/tmp/config.toml", "--recovery-confirm", "tok-dirty", "--recovery-note", studioDirtyRecoveryNote}
 	if got := s.withDirtyRecoveryArgs(base, 200, 2000); !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 
-	// Same process identity as dirty marker: never append recovery flags.
 	if got := s.withDirtyRecoveryArgs(base, 100, 1000); !slices.Equal(got, base) {
 		t.Fatalf("must not append recovery for same process: %v", got)
 	}
 
-	// Old server process still alive: never append recovery flags.
 	live[100] = 1000
 	if got := s.withDirtyRecoveryArgs(base, 200, 2000); !slices.Equal(got, base) {
 		t.Fatalf("must not append recovery while old server alive: %v", got)
 	}
 	delete(live, 100)
 
-	// Old local worker still alive: never append recovery flags.
 	live[101] = 1001
 	if got := s.withDirtyRecoveryArgs(base, 200, 2000); !slices.Equal(got, base) {
 		t.Fatalf("must not append recovery while old worker alive: %v", got)
 	}
 
-	// PID reused with different start_ticks counts as old worker gone.
 	live[101] = 9999
 	if got := s.withDirtyRecoveryArgs(base, 200, 2000); !slices.Equal(got, want) {
 		t.Fatalf("expected recovery when old PID has new start_ticks, got %v", got)
@@ -132,7 +126,6 @@ func TestLocalQueueAutoRecoversDirtyHostOnce(t *testing.T) {
 			recordedRunArgs = append(recordedRunArgs, append([]string{}, args...))
 			f.mu.Unlock()
 			if slices.Contains(args, "--recovery-confirm") {
-				// Simulate CLI clearing dirty state upon successful recovery.
 				writeDirtyHostMarker(t, f.s.hostStatePath, false, "tok-polystrata-cancel", 999991, 888881, 0, 0)
 			}
 		}

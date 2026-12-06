@@ -484,8 +484,6 @@ func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {
 	})
 }
 
-// taskRows lays benchmark task rows out as a list whose rows come in one
-// after another and make room for each other (preset 2h).
 func (s *viewState) taskRows(c *ui.Context, key string, lookup sweepRunLookup, build func(items *staggerList, row func(core.RunTask))) {
 	gap := tokens(c).Density.CardGap
 	list := ui.Column(c.Key(key)).FillWidth().Gap(gap)

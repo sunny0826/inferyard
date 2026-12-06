@@ -214,7 +214,6 @@ func previewNotificationsScene(s *viewState) {
 			OnClick: func() { s.openReport("preview-report") },
 		},
 	})
-	// Seed one older center-only item so the bell drawer shows history beyond the 3-card screen stack.
 	s.pushNotification(studioNotification{
 		Key:       "run:preview-run:done",
 		Title:     l10n.TRf("notif.run.done.title", "name", l10n.TRf("notif.run.name_bundle", "bundle", inferyard.DefaultBundleCore)),
@@ -231,7 +230,6 @@ func previewNotificationsScene(s *viewState) {
 	})
 	if len(nc.items) > 0 {
 		nc.items[0].VisibleOnScreen = false
-		// Reorder so the 3 screen-visible items sit at the front in chronological order.
 		oldestCenter := nc.items[0]
 		nc.items = append(nc.items[1:], oldestCenter)
 	}
@@ -246,8 +244,6 @@ func (p *previewSession) recordPreviewEvent(eventType string, payload any) {
 		return
 	}
 	p.state.ingestCoreEvent(core.Event{Type: eventType, Data: raw})
-	// Keep automated preview event notifications in the bell center (unread badge)
-	// without covering header popovers during fast simulated transitions.
 	if nc := p.state.notifs; nc != nil && len(nc.items) > 0 {
 		nc.items[0].VisibleOnScreen = false
 	}

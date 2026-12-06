@@ -133,7 +133,7 @@ def test_versioned_strata_installation_is_detected_without_venv(
     assert found[0]["family"] == "strata"
     assert found[0]["working_directory"] == str(root)
     assert found[0]["data_dir"] == str(root / "Strata-data")
-    assert found[0]["version"] == "v0.2.26"  # release tag from the versioned dir, not component BUILD.json
+    assert found[0]["version"] == "v0.2.26"
 
     declaration = build_installation("strata", python)
     assert declaration["working_directory"] == str(root)

@@ -60,7 +60,6 @@ func TestStandaloneModelCardDismissesSvcErrorAndShowsSubsequentFailures(t *testi
 		t.Fatalf("expected model card subrow to surface %q", wantFirstSummary)
 	}
 
-	// Click × on model card when lastErrors is nil and only svc.Error is set.
 	click(t, tt, l10n.TR("models.serve.action.dismiss_error")+" · "+modelName)
 	tt.Frame()
 
@@ -71,7 +70,6 @@ func TestStandaloneModelCardDismissesSvcErrorAndShowsSubsequentFailures(t *testi
 		t.Fatal("expected dismissed svc.Error to be cleared from model card")
 	}
 
-	// A new failure with a different run signature (Pid / StartedAt / Error) must NOT be suppressed.
 	s.engineState.StartedAt = "2026-12-02T10:05:00Z"
 	s.engineState.Pid = 4101
 	s.engineState.Error = &core.ApiError{Code: "engine_start_failed", Message: "bind address already in use"}
@@ -84,7 +82,6 @@ func TestStandaloneModelCardDismissesSvcErrorAndShowsSubsequentFailures(t *testi
 		t.Fatalf("expected subsequent failure diagnostic %q to render on model card", wantSecondSummary)
 	}
 
-	// Dismiss again, then simulate starting the model again (markStandalonePreparing) and failing with identical state.
 	click(t, tt, l10n.TR("models.serve.action.dismiss_error")+" · "+modelName)
 	tt.Frame()
 	if rowState, _, _, _, _ := s.standaloneRowState(model); rowState != "" {
@@ -122,7 +119,6 @@ func TestLaunchStandaloneRequestBindsFailurePageToOrigin(t *testing.T) {
 		ContextSize: 8192,
 	})
 
-	// User navigates away to "reports" before StartStandalone UI callback runs.
 	s.selected = "reports"
 
 	select {
@@ -273,7 +269,6 @@ func TestRestartRunningServiceBindsFailurePageToOriginAcrossStopAndStart(t *test
 			ContextSize: 8192,
 		}, "")
 
-		// Switch page while stop is in flight, before stop's UI callback triggers StartStandalone.
 		s.selected = "reports"
 
 		for step := range 2 {

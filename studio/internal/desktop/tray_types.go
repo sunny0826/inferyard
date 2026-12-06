@@ -81,7 +81,6 @@ func trayUsesLeftClickRestore(goos string) bool {
 	return goos == "windows"
 }
 
-// TrayWindow is the subset of mygo.Window used by TrayController.
 type TrayWindow interface {
 	Hide()
 	Show()
@@ -91,7 +90,6 @@ type TrayWindow interface {
 	IsVisible() bool
 }
 
-// TrayIcon is the subset of mygo.Tray used by TrayController.
 type TrayIcon interface {
 	SetMenu(*mygo.Menu)
 	SetToolTip(string)
@@ -102,7 +100,6 @@ type TrayIcon interface {
 	Destroy()
 }
 
-// TrayConfig configures a TrayController bound to a MyGo window and app lifecycle.
 type TrayConfig struct {
 	Window         *mygo.Window
 	ToolTip        string

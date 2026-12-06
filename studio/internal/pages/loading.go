@@ -95,7 +95,6 @@ func refreshButton(c *ui.Context, label string, active bool) ui.Element {
 			}
 		} else {
 			elapsed := now.Sub(state.startedAt).Seconds()
-			// First turn eases over 640ms; longer waits continue smoothly at 600 deg/s.
 			deg := elapsed * 600
 			if elapsed < 0.64 && state.stopAt == 360 {
 				t := elapsed / 0.64

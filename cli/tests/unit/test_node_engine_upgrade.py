@@ -160,7 +160,6 @@ def test_binary_upgrade_rejects_active_service_from_real_supervisor_and_reports_
             await supervisor.stop(svc["service_id"])
             await supervisor.close()
 
-        # If a benchmark starts mid-download, cleanup must fail with run_active instead of done.
         jobs = _FakeJobs(False)
         done = asyncio.Event()
         final_record = {}
@@ -192,7 +191,6 @@ def test_binary_upgrade_rejects_active_service_from_real_supervisor_and_reports_
             assert old_dir.exists()
             assert (ws / "engines" / "llama-cpp-b8509" / "llama-server").is_file()
 
-            # After benchmark ends, retrying the exact upgrade cleans old_dir without conflict.
             jobs.active = False
             done.clear()
             final_record.clear()
@@ -315,7 +313,6 @@ def test_upgrade_guards_reject_family_mismatch_and_non_upgrade_replace(tmp_path:
 
     async def run():
         rpc = NodeRPC(tmp_path, _FakeSupervisor(), _FakeJobs(False))
-        # Non-upgrade install must reject replace_path.
         with pytest.raises(RPCError) as non_upg_err:
             await rpc.call(
                 "node.download_start",
@@ -331,7 +328,6 @@ def test_upgrade_guards_reject_family_mismatch_and_non_upgrade_replace(tmp_path:
             )
         assert non_upg_err.value.code == "invalid_params"
 
-        # Family mismatch on managed_venv upgrade must be rejected.
         with pytest.raises(RPCError) as fam_err:
             await rpc.call(
                 "node.download_start",
@@ -349,7 +345,6 @@ def test_upgrade_guards_reject_family_mismatch_and_non_upgrade_replace(tmp_path:
             )
         assert fam_err.value.code == "invalid_params"
 
-        # Empty family on managed_venv upgrade with replace_path must be rejected.
         with pytest.raises(RPCError) as empty_fam_err:
             await rpc.call(
                 "node.download_start",
@@ -367,7 +362,6 @@ def test_upgrade_guards_reject_family_mismatch_and_non_upgrade_replace(tmp_path:
             )
         assert empty_fam_err.value.code == "invalid_params"
 
-        # Active job blocks asset_delete with run_active.
         rpc_busy = NodeRPC(tmp_path, _FakeSupervisor(), _FakeJobs(True))
         with pytest.raises(RPCError) as busy_err:
             await rpc_busy.call("node.asset_delete", {"target": str(inst), "kind": "engine"})
@@ -390,10 +384,8 @@ def test_legacy_receipt_occupancy_and_bin_layout_family_detection(tmp_path: Path
     (svc_dir / "serve-plan.json").write_text(
         json.dumps({"argv": [str(bin_exe), "--port", "48857"]}), encoding="utf-8"
     )
-    # Legacy receipt has no engine_path, only family + log_path pointing to serve-plan.json.
     sup = _FakeSupervisor([{"status": "running", "engine": "llama-cpp", "log_path": str(log_path)}])
     assert is_engine_dir_in_use(eng_dir, sup) is True
-    # Legacy receipt with model path but no engine_path/serve-plan still falls back to family match.
     sup_fam = _FakeSupervisor(
         [
             {
@@ -441,7 +433,6 @@ def test_reuse_prepared_dest_checks_runtime_profile_and_exec_bit(tmp_path: Path)
         )
         is True
     )
-    # engine-prepare.json alone must not satisfy a request requiring runtime_profile.
     cuda_prep = tmp_path / "llama-cpp-cuda-only"
     cuda_exe = cuda_prep / "llama-server.exe"
     _make_exec(cuda_exe)

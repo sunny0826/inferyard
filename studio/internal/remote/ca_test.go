@@ -54,8 +54,6 @@ func TestCAPersistsKeyAndRevocations(t *testing.T) {
 		}
 	}
 
-	// Re-issuing a revoked nodeID (e.g., reconnecting a removed SSH host) must allow the fresh cert
-	// while keeping the older revoked cert permanently rejected, even across CA reload.
 	reissued, err := second.issueNode("node-test")
 	if err != nil {
 		t.Fatal(err)

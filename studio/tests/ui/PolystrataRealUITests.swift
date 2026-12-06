@@ -47,7 +47,6 @@ final class PolystrataRealUITests: XCTestCase {
     func testRealPolystrataStudioLifecycle() {
         let expectedModel = ProcessInfo.processInfo.environment["INFERYARD_POLYSTRATA_UI_MODEL"] ?? ""
 
-        // 1. Library: verify Strata Pack model registration, no MTP GGUF leak, and engine eligibility.
         click("模型库")
         expectText("已安装的模型", timeout: 20)
         if !expectedModel.isEmpty {
@@ -64,7 +63,6 @@ final class PolystrataRealUITests: XCTestCase {
         }
         keepScreenshot("1-Library-Engines-Verified")
 
-        // 2. Services: launch standalone PolyStrata service, probe /v1/chat/completions, and stop cleanly.
         click("服务")
         expectText("受管服务", timeout: 15)
         click("启动模型", timeout: 20)
@@ -125,7 +123,6 @@ final class PolystrataRealUITests: XCTestCase {
                 && !self.anyTextContains("服务停止中")
         }
 
-        // 3. Benchmarks: run real single-bundle (zh-svg-pelican) benchmark and inspect generated report.
         click("测评")
         let newBenchBtn = app.buttons.matching(
             NSPredicate(format: "title == %@ OR label == %@", "新建测评", "新建测评")

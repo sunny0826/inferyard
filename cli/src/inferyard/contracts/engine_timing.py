@@ -8,12 +8,7 @@ sampling (reasoning and special/stop tokens), not just visible answer text.
 import math
 
 DEFINITION = "prism.adfffbe41.timings.v1"
-# llama-server's streamed `timings` read with the same counts and formulas, for any llama.cpp
-# build. Only L06/L07 accept it without a verified build; cache and context-speed analyses
-# keep requiring the calibrated Prism definition.
 SERVER_DEFINITION = "llama_cpp.server.timings.v1"
-# Strata's native DONE generation count and decode interval define predicted_per_second.
-# API predicted_n can additionally contain server-inserted template tokens and is not the rate numerator.
 STRATA_DEFINITION = "strata.server.timings.v1"
 DEFINITIONS = (DEFINITION, SERVER_DEFINITION, STRATA_DEFINITION)
 COUNTS = ("cache_n", "prompt_n", "predicted_n")

@@ -6,7 +6,6 @@ import (
 	"sync"
 )
 
-// Channel identifies a baked per-dot byte channel.
 type Channel int
 
 const (
@@ -18,13 +17,10 @@ const (
 )
 
 const (
-	// BakeFPS is Dots Engine's track baking frame rate.
-	BakeFPS = 30.0
-	// ScaleMax is the maximum scale factor represented by byte 255 in the scale channel.
+	BakeFPS  = 30.0
 	ScaleMax = 1.6
 )
 
-// ChannelRest returns the neutral value when an optional channel is absent.
 func ChannelRest(ch Channel) float64 {
 	switch ch {
 	case ChannelScale:
@@ -36,7 +32,6 @@ func ChannelRest(ch Channel) float64 {
 	}
 }
 
-// Track stores a pre-baked dot-matrix loop or one-shot animation as compact bytes.
 type Track struct {
 	Lattice    *Lattice
 	Frames     int
@@ -81,7 +76,6 @@ var (
 	trackCache = map[trackCacheKey]*Track{}
 )
 
-// BakeTrack bakes scene onto lattice at 30 fps and caches the immutable Track.
 func BakeTrack(scene *ScenePattern, l *Lattice) *Track {
 	if scene == nil {
 		scene = PatternOf(PatternOrbit)
@@ -174,7 +168,6 @@ func bakeTrackUncached(scene *ScenePattern, l *Lattice) *Track {
 	}
 }
 
-// StillTrack creates a static 2-frame track representing frame 0 of scene.
 func StillTrack(scene *ScenePattern, l *Lattice, input float64) *Track {
 	if scene == nil {
 		scene = PatternOf(PatternOrbit)
@@ -203,7 +196,6 @@ func StillTrack(scene *ScenePattern, l *Lattice, input float64) *Track {
 	}
 }
 
-// DarkTrack creates an all-dark track used for enter and exit morphs.
 func DarkTrack(l *Lattice, durationMs float64) *Track {
 	if durationMs <= 0 {
 		durationMs = 1000
@@ -235,7 +227,6 @@ func framePlace(tr *Track, t float64) (a, b int, share float64) {
 	return from % frames, (from + 1) % frames, at - float64(from)
 }
 
-// ValueAt interpolates channel for dot at normalized time t and input in [0, 1].
 func ValueAt(tr *Track, ch Channel, dot int, t, input float64) float64 {
 	data := tr.channelData(ch)
 	if len(data) == 0 {
@@ -265,12 +256,10 @@ func ValueAt(tr *Track, ch Channel, dot int, t, input float64) float64 {
 	return (lv + (sample(high)-lv)*(at-float64(low))) / 255.0
 }
 
-// LevelAt returns the light channel level [0..1] for dot at time t and input.
 func LevelAt(tr *Track, dot int, t, input float64) float64 {
 	return ValueAt(tr, ChannelLight, dot, t, input)
 }
 
-// FrameAt samples every dot's light value at time t and input.
 func FrameAt(tr *Track, t, input float64) []float64 {
 	out := make([]float64, tr.Lattice.Count)
 	for dot := 0; dot < tr.Lattice.Count; dot++ {
@@ -279,7 +268,6 @@ func FrameAt(tr *Track, t, input float64) []float64 {
 	return out
 }
 
-// TrackStats returns a human-readable cache key summary for diagnostics.
 func (tr *Track) String() string {
 	return fmt.Sprintf("Track(%s, %df, %dsteps, %.0fms)", tr.Lattice.Key, tr.Frames, tr.Steps, tr.DurationMs)
 }

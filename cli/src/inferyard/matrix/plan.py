@@ -43,7 +43,6 @@ def check_plan(plan) -> dict:
         if len(set(labels)) != len(labels):
             raise ContractError("matrix_plan.groups.variants", "variant labels must be unique")
         for variant in group.get("variants", ()):
-            # Reject before anything is persisted; credentials and bind flags never reach disk.
             try:
                 sanitize_extra_args(variant["args"], lan_access=False)
             except ValueError as exc:

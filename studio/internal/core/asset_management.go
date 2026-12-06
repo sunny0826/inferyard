@@ -419,8 +419,6 @@ func (s *Service) DeleteManagedAsset(kind, name string) *ApiError {
 	return s.deleteManagedAssetInternal(kind, name, "", "")
 }
 
-// DeleteManagedAssetVerified deletes a managed asset after confirming its target path and plan
-// fingerprint still match what was inspected for user confirmation.
 func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, expectedFingerprint string) *ApiError {
 	return s.deleteManagedAssetInternal(kind, name, expectedTargetPath, expectedFingerprint)
 }

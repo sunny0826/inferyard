@@ -40,7 +40,6 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 		t.Fatalf("missing LAN-prefixed endpoint copy button %q in accessibility tree", wantLANCopy)
 	}
 
-	// Open sidebar service popover and verify multi-service status summary.
 	click(t, tt, l10n.TRf("sidebar.status.services_running_count", "count", 2))
 	tt.Frame()
 	settleMotion(tt)
@@ -50,7 +49,6 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 	s.sidebarServiceOpen = false
 	tt.Frame()
 
-	// Expand second service card (Preview-Small.gguf) and open its Usage Examples drawer.
 	click(t, tt, "Preview-Small.gguf")
 	tt.Frame()
 	settleMotion(tt)
@@ -62,7 +60,6 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 		t.Fatalf("expected usage drawer for Preview-Small.gguf, got %+v", s.serviceUsage)
 	}
 
-	// Switch snippet tabs and verify copy stays in memory.
 	click(t, tt, l10n.TR("services.usage.tab.python"))
 	tt.Frame()
 	if s.serviceUsage.tab != "python" || !tt.HasText("from openai import OpenAI") {
@@ -71,7 +68,6 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 	click(t, tt, l10n.TR("services.usage.copy_code"))
 	tt.Frame()
 
-	// Trigger live endpoint connectivity probe (success path).
 	click(t, tt, l10n.TR("services.usage.test.action"))
 	p.advance(500 * time.Millisecond)
 	tt.Frame()
@@ -82,7 +78,6 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 		t.Fatalf("missing 200 OK probe banner in usage drawer: %v", tt.Texts())
 	}
 
-	// Trigger endpoint connectivity probe failure via failNext (503 path).
 	p.failNext = true
 	click(t, tt, l10n.TR("services.usage.test.action"))
 	p.advance(500 * time.Millisecond)
@@ -97,7 +92,6 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 	tt.Frame()
 	settleMotion(tt)
 
-	// Open Usage Examples for discovered external Ollama service.
 	click(t, tt, l10n.TR("services.discovered.usage"))
 	tt.Frame()
 	settleMotion(tt)
@@ -108,7 +102,6 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 	tt.Frame()
 	settleMotion(tt)
 
-	// Stop only Preview-Small.gguf via per-service confirmation dialog; verify first service remains active.
 	click(t, tt, l10n.TR("services.card.action.stop")+" · Preview-Small.gguf")
 	tt.Frame()
 	settleMotion(tt)
@@ -119,7 +112,6 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 		t.Fatalf("expected only Preview-Model-Q4.gguf remaining, got %+v", s.activeManagedServices())
 	}
 
-	// Stop the remaining service via its UI stop button + confirmation dialog -> idle card appears.
 	click(t, tt, l10n.TR("services.card.action.stop"))
 	tt.Frame()
 	settleMotion(tt)
@@ -138,7 +130,6 @@ func TestPreviewServiceExitedAndOrphanRecovery(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	tt := previewTester(p, 1200, 2200)
 
-	// 1. Unexpected OOM exit scene -> inspect log tail & hint -> adjust params -> restart -> clear notice.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.service_exited")))
 	tt.Frame()
 	s := p.state
@@ -170,7 +161,6 @@ func TestPreviewServiceExitedAndOrphanRecovery(t *testing.T) {
 		t.Fatalf("restart_same should clear exit notice and start service: notices=%d active=%d", len(s.effectiveExitedNotices()), len(s.activeManagedServices()))
 	}
 
-	// Reload service_exited and verify dismiss action clears notice without starting service.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.service_exited")))
 	tt.Frame()
 	s = p.state
@@ -180,7 +170,6 @@ func TestPreviewServiceExitedAndOrphanRecovery(t *testing.T) {
 		t.Fatalf("dismiss did not clear exit notice cleanly: notices=%d active=%d", len(s.effectiveExitedNotices()), len(s.activeManagedServices()))
 	}
 
-	// 2. Orphaned service scene -> navigate to Services -> stop orphan via confirmation modal.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.service_orphaned")))
 	p.state.selectPage("services")
 	tt.Frame()
@@ -214,7 +203,6 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 		t.Fatalf("expected service_params_drawer open in new mode: %+v", s.serviceParams)
 	}
 
-	// Switch tuning tier to Throughput and save a named preset.
 	click(t, tt, l10n.TR("services.params.tier.throughput"))
 	tt.Frame()
 	if s.serviceParams.tier != serviceParamsTierThroughput {
@@ -231,7 +219,6 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 		t.Fatalf("expected saved preset selected, got %q", s.serviceParams.presetChoice)
 	}
 
-	// Enable LAN access, verify security warning, and start standalone service.
 	s.serviceParams.lanAccess = true
 	tt.Frame()
 	if !tt.HasText(l10n.TR("services.params.lan_warning")) {
@@ -244,7 +231,6 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 		t.Fatalf("expected standalone service running on LAN port 48857: %+v", s.activeManagedServices())
 	}
 
-	// Selecting a 32B model alongside the running 14B model triggers the memory budget guard (Start disabled).
 	s.openServiceParamsDrawerForNew()
 	s.serviceParams.model = "DeepSeek-R1-Distill-32B-Q4_K_M.gguf"
 	tt.Frame()
@@ -256,7 +242,6 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 		t.Fatalf("memory-blocked 32B model should not have started: %+v", s.activeManagedServices())
 	}
 
-	// Switch to MLX 14B (fits remaining memory) on occupied port 48857 -> verify engine_port_in_use error.
 	s.serviceParams.engine = "mlx-lm · 0.32.2"
 	tt.Frame()
 	s.serviceParams.portText = "48857"
@@ -268,7 +253,6 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 		t.Fatalf("expected engine_port_in_use error when requesting occupied port 48857, got %+v", s.failure)
 	}
 
-	// Verify local engine + directory model scene and LM Studio bind scene via real UI controls.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.engines_local_and_dir")))
 	tt.Frame()
 	s = p.state
@@ -320,21 +304,18 @@ func TestPreviewRecentServicesRemoveConfirmAndPrune(t *testing.T) {
 	tt.Frame()
 	settleMotion(tt)
 
-	// 1. Prune unavailable removes deleted model without disk IO.
 	click(t, tt, l10n.TRf("services.recent.action.prune_unavailable", "count", 1))
 	tt.Frame()
 	if len(s.recentServices) != 3 {
 		t.Fatalf("expected 3 presets after pruning unavailable in preview, got %+v", s.recentServices)
 	}
 
-	// 2. Removing default auto entry succeeds immediately without confirmation modal.
 	click(t, tt, l10n.TR("services.recent.action.remove")+" · Qwen3-14B-Q4_K_M.gguf")
 	tt.Frame()
 	if len(s.recentServices) != 2 || s.pendingDeletePreset != nil {
 		t.Fatalf("expected default recent entry removed immediately in preview: len=%d pending=%+v", len(s.recentServices), s.pendingDeletePreset)
 	}
 
-	// 3. Removing a named preset requires confirmation modal and removes only after confirm.
 	presetName := l10n.TR("preview.preset.long_ctx_q8")
 	click(t, tt, l10n.TR("services.recent.action.delete_preset")+" · Qwen3-14B-Q4_K_M.gguf · "+presetName)
 	tt.Frame()

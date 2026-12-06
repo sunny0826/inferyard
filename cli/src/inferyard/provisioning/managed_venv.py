@@ -162,8 +162,6 @@ def prepare_managed_venv(
         if os.path.lexists(target) and linked(target):
             raise PreparationError("unsafe_output_path")
         if os.path.lexists(target):
-            # Allow reusing an existing empty non-symlink directory only? No — reject non-empty
-            # or pre-existing directories consistently via new_path to avoid clobbering.
             target = new_path(target)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)

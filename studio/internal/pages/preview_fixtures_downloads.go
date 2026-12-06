@@ -77,7 +77,7 @@ func previewDownloadsPolystrataModel(s *viewState) {
 	s.libraryTab = 1
 	s.registry.Engines = nil
 	s.registry.Models = nil
-	totalBytes := int64(66400000000) // 61.84 GiB strata_pack
+	totalBytes := int64(66400000000)
 	s.downloads = []core.DownloadTask{
 		{
 			TaskId:          "preview-polystrata-model-live",
@@ -87,9 +87,9 @@ func previewDownloadsPolystrataModel(s *viewState) {
 			Stage:           "downloading_model",
 			Step:            previewValue(4),
 			StepTotal:       previewValue(4),
-			DownloadedBytes: 7856028569, // 7.32 GiB
+			DownloadedBytes: 7856028569,
 			TotalBytes:      previewValue(totalBytes),
-			BytesPerSecond:  previewValue(22502441.0), // 21.46 MiB/s
+			BytesPerSecond:  previewValue(22502441.0),
 			Detail:          previewValue("Qwen3.8-Flash-Next-Q2_0-00001-of-00002.strata"),
 			SourceUrl:       "https://github.com/simplexai-labs/PolyStrata/archive/d62dfacbe185dfbb447e79c5fb1091ae189afc64.tar.gz",
 			OutName:         "polystrata-qwen-q2",

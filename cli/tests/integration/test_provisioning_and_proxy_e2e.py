@@ -111,7 +111,7 @@ def test_resumable_part_download_survives_midstream_drop_and_verifies_sha256(
     monkeypatch.setattr(pr_mod, "DEFAULT_CHUNK_BYTES", chunk_size)
     monkeypatch.setattr(rw_mod, "MAX_CHUNK_RETRIES", 1)
 
-    payload = b"GGUF-PAYLOAD-BLOCK-" * 4096  # ~77 KiB (> 4 chunks)
+    payload = b"GGUF-PAYLOAD-BLOCK-" * 4096
     expected_sha = hashlib.sha256(payload).hexdigest()
     srv = _RangeDropServer(payload, drop_from_offset=chunk_size)
     out_dir = tmp_path / "dl"
@@ -132,13 +132,11 @@ def test_resumable_part_download_survives_midstream_drop_and_verifies_sha256(
                 download_model_source(
                     client, source, out_dir, None, emitter=emitter, resume=True
                 )
-            # First chunk was committed to .part; transfer aborted before publishing final artifacts.
             persisted = part_path.stat().st_size
             assert persisted == chunk_size
             assert not final_path.exists()
             assert not source_record_path.exists()
 
-            # Snapshot request log before resume so assertions check ONLY the resumed attempt.
             before_resume = len(srv.requests)
             srv.fault_active = False
             result = download_model_source(
@@ -150,7 +148,6 @@ def test_resumable_part_download_survives_midstream_drop_and_verifies_sha256(
             assert first_method == "GET" and first_range is not None
             assert first_range.startswith(f"bytes={persisted}-"), resume_requests
 
-            # Production _download must verify SHA-256 and atomically publish model + source.json.
             assert result["bytes"] == len(payload)
             assert result["sha256"] == expected_sha
             assert final_path.read_bytes() == payload
@@ -237,19 +234,16 @@ def test_proxy_isolation_downloads_use_explicit_proxy_while_loopback_probes_bypa
     env_proxy_origin = f"http://127.0.0.1:{env_proxy_srv.server_port}"
     explicit_proxy_origin = f"http://127.0.0.1:{explicit_proxy_srv.server_port}"
     try:
-        # Remove any host NO_PROXY exemptions so loopback bypass must come from product code.
         for key in ("NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"):
             monkeypatch.delenv(key, raising=False)
         for key in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"):
             monkeypatch.setenv(key, env_proxy_origin)
 
-        # 1. Loopback service probe MUST bypass HTTP_PROXY even when NO_PROXY is unset.
         served = probe_served_model_once(local_srv.server_port, timeout=5.0)
         assert served == "local-model"
         assert "/v1/models" in loopback_hits
         assert env_proxy_hits == [], f"loopback probe leaked into env proxy: {env_proxy_hits}"
 
-        # 2. Explicit proxy_origin MUST route external requests to explicit proxy, NOT env proxy.
         with open_http_client(5.0, proxy_origin=explicit_proxy_origin) as client:
             resp = client.get("http://example.invalid/weights.gguf")
             assert resp.status_code == 200 and resp.content == b"via-explicit-proxy"

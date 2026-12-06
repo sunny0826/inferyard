@@ -26,8 +26,8 @@ const (
 )
 
 type ExternalConnProbe struct {
-	Status  string   `json:"status"`            // exclusive | external | unknown
-	Clients []string `json:"clients,omitempty"` // e.g. ["Cherry Studio (PID 4182)"]
+	Status  string   `json:"status"`
+	Clients []string `json:"clients,omitempty"`
 	Count   int      `json:"count,omitempty"`
 	Port    int      `json:"port,omitempty"`
 }
@@ -40,9 +40,6 @@ var (
 	descendantPIDsFunc              = descendantPIDsOf
 )
 
-// ProbePortExternalConnections inspects ESTABLISHED TCP connections on port and reports
-// whether any process outside excludePIDs and the current Studio process is connected.
-// When probing is unsupported or fails, Status is strictly ExclusivityUnknown (never exclusive).
 func ProbePortExternalConnections(ctx context.Context, port int, excludePIDs []int) ExternalConnProbe {
 	if port <= 0 || port > 65535 {
 		return ExternalConnProbe{Status: ExclusivityUnknown, Port: port}
@@ -86,7 +83,6 @@ func probePortUsingRunner(ctx context.Context, port int, excludePIDs []int, runn
 		if probeCtx.Err() != nil || errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			return ExternalConnProbe{Status: ExclusivityUnknown, Port: port}
 		}
-		// lsof exits with code 1 and empty stdout/stderr when no matching connections exist.
 		if exitCode == 1 && len(bytes.TrimSpace(stdout)) == 0 && len(bytes.TrimSpace(stderr)) == 0 {
 			return ExternalConnProbe{Status: ExclusivityExclusive, Port: port}
 		}
@@ -290,7 +286,6 @@ func unescapeLsofField(s string) string {
 	return b.String()
 }
 
-// ProbeServiceConnections probes external TCP connections on a managed service's port.
 func (s *Service) ProbeServiceConnections(ctx context.Context, serviceID string) ExternalConnProbe {
 	id := strings.TrimSpace(serviceID)
 	if id == "" {
@@ -319,8 +314,6 @@ func (s *Service) ProbeServiceConnections(ctx context.Context, serviceID string)
 	return ProbePortExternalConnections(ctx, port, exclude)
 }
 
-// ProbeEndpointConnections probes external TCP connections on an endpoint URL's port.
-// Optional extraExcludePIDs can supply the known PID(s) of a discovered external server.
 func (s *Service) ProbeEndpointConnections(ctx context.Context, endpoint string, extraExcludePIDs ...int) ExternalConnProbe {
 	port := portFromEndpoint(endpoint)
 	if port <= 0 {

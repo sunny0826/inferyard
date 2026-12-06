@@ -117,7 +117,6 @@ def test_tunnel_bidirectional_sse_bytes_and_port_rejection(tmp_path):
             assert handshake == f"{HANDSHAKE_TUNNEL_PREFIX}stream-1\n".encode()
             writer.write(payload)
             await writer.drain()
-            # Read until EOF (verifies engine connection-close EOF is forwarded over TLS).
             data = await reader.read()
             if not received_all.done():
                 received_all.set_result(data)

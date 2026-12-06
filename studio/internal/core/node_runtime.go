@@ -130,7 +130,6 @@ func nodeNetworkHint(remoteAddr string) string {
 	}
 }
 
-// The caller holds the runtime lock and saves the updated record.
 func setNodeDeviceSnapshot(record *NodeRecord, runtime *RemoteNodeRuntime, snapshot json.RawMessage, captured string) {
 	raw := append(json.RawMessage(nil), snapshot...)
 	record.CachedDeviceSnapshot, record.CachedDeviceCapturedAt = raw, &captured

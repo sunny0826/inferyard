@@ -299,28 +299,24 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
             tmp_path = Path(tmp)
             work, _ = _init_repo_with_remote(tmp_path)
 
-            # Dirty worktree
             (work / "dirty.txt").write_text("x\n", encoding="utf-8")
             with mock.patch("shutil.which", return_value="/usr/bin/mock"):
                 with self.assertRaises(release.ReleaseError):
                     release.preflight_git_and_gh(work, "0.0.8", require_gh=False, dry_run=False)
             (work / "dirty.txt").unlink()
 
-            # Non-main branch
             _git(work, "checkout", "-b", "other")
             with mock.patch("shutil.which", return_value="/usr/bin/mock"):
                 with self.assertRaises(release.ReleaseError):
                     release.preflight_git_and_gh(work, "0.0.8", require_gh=False, dry_run=False)
             _git(work, "checkout", "main")
 
-            # Existing tag
             _git(work, "tag", "v0.0.8")
             with mock.patch("shutil.which", return_value="/usr/bin/mock"):
                 with self.assertRaises(release.ReleaseError):
                     release.preflight_git_and_gh(work, "0.0.8", require_gh=False, dry_run=False)
             _git(work, "tag", "-d", "v0.0.8")
 
-            # Merge SHA mismatch aborts before tagging
             real_run = subprocess.run
 
             def bad_merge_gh(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:

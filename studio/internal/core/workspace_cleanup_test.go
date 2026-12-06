@@ -90,7 +90,6 @@ func TestCleanWorkspaceArtifactsRemovesArtifactsAndPreservesAssets(t *testing.T)
 			t.Fatalf("expected %s to be removed, err=%v", gone, err)
 		}
 	}
-	// Empty workspace artifact parent directories are preserved so subsequent runs work without re-init.
 	for _, preservedDir := range []string{"candidates", "bound", "results", "reports"} {
 		if st, err := os.Lstat(filepath.Join(ws, preservedDir)); err != nil || !st.IsDir() {
 			t.Fatalf("expected empty %s dir to be preserved, err=%v", preservedDir, err)

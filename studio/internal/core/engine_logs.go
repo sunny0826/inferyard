@@ -35,7 +35,6 @@ func (s *Service) configuredWorkspace() string {
 	return ""
 }
 
-// ResolveEngineLogPath validates and resolves logPath within the service workspace logs directory.
 func (s *Service) ResolveEngineLogPath(logPath string) (string, error) {
 	if s == nil {
 		return "", errors.New("service unavailable")
@@ -55,7 +54,6 @@ func (s *Service) ResolveEngineLogPath(logPath string) (string, error) {
 	return filepath.Clean(logPath), nil
 }
 
-// EngineLogTail reads the trailing lines of an engine log file safely within the configured workspace.
 func (s *Service) EngineLogTail(logPath string, maxLines int) (string, error) {
 	resolved, err := s.ResolveEngineLogPath(logPath)
 	if err != nil {
@@ -64,7 +62,6 @@ func (s *Service) EngineLogTail(logPath string, maxLines int) (string, error) {
 	return ReadLogTail(resolved, maxLines)
 }
 
-// readLogTailWindow reads at most the last 64 KiB of logPath as raw UTF-8 text.
 func readLogTailWindow(logPath string) (string, error) {
 	if strings.TrimSpace(logPath) == "" || strings.ContainsRune(logPath, 0) {
 		return "", errors.New("invalid log path")
@@ -110,7 +107,6 @@ func readLogTailWindow(logPath string) (string, error) {
 	return string(raw), nil
 }
 
-// ReadLogTail reads at most the last 64 KiB of logPath and returns up to maxLines trailing non-empty lines.
 func ReadLogTail(logPath string, maxLines int) (string, error) {
 	if maxLines <= 0 {
 		maxLines = defaultEngineLogTailLines
@@ -148,7 +144,6 @@ func openOSCommand(goos string) (string, error) {
 	}
 }
 
-// OpenPathInOS opens an existing path using the host operating system's default handler.
 func OpenPathInOS(path string) error {
 	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, 0) {
 		return errors.New("invalid path")

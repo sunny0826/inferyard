@@ -69,7 +69,6 @@ func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
 		t.Fatalf("UpdateSettings: %+v", apiErr)
 	}
 
-	// 1. Pair & connect real Python NodeAgent to Go Hub + core.Service.
 	nodeID := pairLoopbackNode(t, env, svc, hub, cliPath, stateDir)
 	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, cliPath, stateDir, hub.Addr(), agentHostDir)
 	defer func() {
@@ -78,7 +77,6 @@ func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
 	}()
 	waitNodeOnline(t, svc, nodeID, agentOut)
 
-	// 2. Stage synthetic 128K GGUF model + managed llama-cpp v1 (b8500) & prepared v2 (b9000), then upgrade via StartNodeDownload.
 	exeName := "llama-server"
 	if runtime.GOOS == "windows" {
 		exeName = "llama-server.exe"
@@ -150,7 +148,6 @@ func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
 		t.Fatalf("expected upgraded engine llama-cpp · b9000, got %+v", reg.Engines)
 	}
 
-	// 3. Unified Standalone Service lifecycle: StartTargetService -> HTTP readiness -> service_active guard -> Logs -> Stop.
 	startedSvc, apiErr := svc.StartTargetService(ctx, nodeID, core.StandaloneStartRequest{
 		Model:       DisplayName,
 		Engine:      "llama-cpp · b9000",
@@ -189,7 +186,6 @@ func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
 		}
 	}
 
-	// 4. Unified Standard Benchmark (candidate_run) -> live progress -> studio.json v3 auto-synced to Studio reports.
 	candTask, apiErr := svc.StartNodeCandidateBenchmark(ctx, nodeID, core.RemoteCandidateBenchmarkRequest{
 		ModelName:  DisplayName,
 		EngineName: "llama-cpp · b9000",
@@ -212,7 +208,6 @@ func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
 		t.Fatalf("RemoteReportIndex(%q): doc=%+v err=%+v", syncedReport.ReportId, reportDoc, apiErr)
 	}
 
-	// 5. Unified Remote Context Speed -> 5 samples -> offline cache survives agent disconnect.
 	speedTask, apiErr := svc.StartNodeContextSpeed(ctx, nodeID, core.StartContextSpeedRequest{
 		Model:   DisplayName,
 		Engine:  "llama-cpp · b9000",
@@ -227,7 +222,6 @@ func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
 		t.Fatalf("ReadNodeContextSpeed online: res=%+v err=%+v\nagent:\n%s", speedRes, apiErr, agentOut.String())
 	}
 
-	// Disconnect agent and verify offline cache serves both Context Speed result and synced studio.json report.
 	cancelAgent()
 	_ = agentCmd.Wait()
 	waitNodeOffline(t, svc, nodeID)

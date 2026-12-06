@@ -274,9 +274,6 @@ func quoteWindowsShellArg(arg string) string {
 		return `""`
 	}
 	argv := quoteWindowsArgvToken(arg)
-	// Quotes inside cmd.exe toggle quoting state even after '\', and '%' expands inside double quotes.
-	// Caret-escaping every cmd.exe metacharacter (including the outer quotes) keeps cmd.exe unquoted
-	// while forwarding the exact CommandLineToArgvW-encoded token to CreateProcess.
 	if strings.ContainsAny(arg, `"%`) {
 		return escapeCmdMeta(argv)
 	}

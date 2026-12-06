@@ -2,7 +2,6 @@ import XCTest
 
 @MainActor
 extension PreviewUITests {
-    /// #15: Cross-machine report comparison, create-from-history drawer, SVG source fold, and Share Card dialog.
     func reportCompareCreateSVGAndShareCard() {
         expectText("980.0 ms")
         expectText("31.2 tok/s")
@@ -13,7 +12,6 @@ extension PreviewUITests {
         keepScreenshot("Cross-machine report comparison")
         click("返回报告列表")
 
-        // Create report from History drawer opens cleanly on completed benchmark scene.
         selectScene("测评 · 已完成")
         click("报告")
         click("从历史运行生成报告")
@@ -24,7 +22,6 @@ extension PreviewUITests {
             !self.app.buttons["生成报告"].exists
         }
 
-        // Animated Pelican SVG report: raw <svg source starts collapsed and expands on click.
         selectScene("报告 · 鹈鹕 SVG 动图")
         expectText("SVG 生成展示")
         expectText("svg-pelican-01")
@@ -36,7 +33,6 @@ extension PreviewUITests {
         expectExists(svgSource, timeout: 5)
         keepScreenshot("Pelican SVG showcase with source expanded")
 
-        // Share Card export dialog: switch template & portrait ratio and copy rendered PNG.
         selectScene("导出测评图")
         selectSegment("帕累托前沿")
         selectSegment("竖版")
@@ -49,8 +45,6 @@ extension PreviewUITests {
         }
     }
 
-    /// #16: Remote Nodes pairing (zero-IP + install OS toggle + confirm), remote services/tunnels/logs,
-    /// remote library hardware recommendations, and node configuration drawer.
     func remoteNodesPairingServicesLibraryAndConfig() {
         expectTextContaining("inferyard join 839-204")
         click("复制配对命令")
@@ -105,8 +99,6 @@ extension PreviewUITests {
         wait("node config drawer closes", timeout: 5) { !saveNameBtn.exists }
     }
 
-    /// #17: Settings appearance, About diagnostics copy, and live en <-> zh-Hans language switching
-    /// with zero leaked raw i18n keys.
     func settingsAppearanceLiveLanguageAndAbout() {
         click("设置")
         expectTab("通用")
@@ -126,7 +118,6 @@ extension PreviewUITests {
         keepScreenshot("Settings about tab with diagnostics")
 
         selectTab("通用")
-        // Switch live UI language to English and assert top-level navigation updates cleanly.
         selectSegment("English", in: contentScrollView, reveal: true)
         expectExists(app.buttons["Benchmarks"], timeout: 5)
         expectExists(app.buttons["Services"], timeout: 5)
@@ -141,7 +132,6 @@ extension PreviewUITests {
         }
         keepScreenshot("Settings switched live to English")
 
-        // Restore zh-Hans locale so window ends cleanly in default preview language.
         selectSegment("简体中文", in: contentScrollView, reveal: true)
         expectExists(app.buttons["测评"], timeout: 5)
         expectExists(app.buttons["设置"], timeout: 5)

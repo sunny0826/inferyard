@@ -11,7 +11,6 @@ import (
 	"strings"
 )
 
-// RemoteCandidateBenchmarkRequest launches 1–2 standard evaluation bundles on a remote node.
 type RemoteCandidateBenchmarkRequest struct {
 	ModelName          string   `json:"model_name"`
 	EngineName         string   `json:"engine_name"`
@@ -126,7 +125,6 @@ func (s *Service) remoteSpeedCachePath(nodeID, taskID string, createDir bool) (s
 	return filePath, nil
 }
 
-// NodeRunDetail returns live or completed task detail (including Progress & Resources) for local or remote.
 func (s *Service) NodeRunDetail(nodeID, taskID string) (RunTaskDetail, *ApiError) {
 	if nodeID == "" || nodeID == LocalNodeID {
 		return s.RunDetail(taskID)
@@ -152,7 +150,6 @@ func (s *Service) NodeRunDetail(nodeID, taskID string) (RunTaskDetail, *ApiError
 	return RunTaskDetail{}, Err("not_found")
 }
 
-// StartNodeCandidateBenchmark launches 1–2 standard benchmark bundles on a paired remote node.
 func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string, req RemoteCandidateBenchmarkRequest) (RunTask, *ApiError) {
 	if s.nodes == nil || !validNodeID(nodeID) || len(req.Bundles) < 1 {
 		return RunTask{}, Err("invalid_request")
@@ -245,7 +242,6 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	return job.Task, nil
 }
 
-// StartNodeContextSpeed launches a context-speed.v1 benchmark on local or a paired remote node.
 func (s *Service) StartNodeContextSpeed(ctx context.Context, nodeID string, req StartContextSpeedRequest) (RunTask, *ApiError) {
 	if nodeID == "" || nodeID == LocalNodeID {
 		return s.StartContextSpeed(req)
@@ -299,7 +295,6 @@ func (s *Service) StartNodeContextSpeed(ctx context.Context, nodeID string, req 
 	return job.Task, nil
 }
 
-// ReadNodeContextSpeed reads a completed context-speed.v1 result from local cache or remote RPC.
 func (s *Service) ReadNodeContextSpeed(ctx context.Context, nodeID, taskID string) (inferyard.ContextSpeedResult, *ApiError) {
 	if nodeID == "" || nodeID == LocalNodeID {
 		return s.ReadContextSpeed(ctx, taskID)

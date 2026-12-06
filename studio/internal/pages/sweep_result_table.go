@@ -94,7 +94,6 @@ func sweepExcludeSummary(c *ui.Context, it core.SweepItem) string {
 	return detail
 }
 
-// renderSweepTableSection draws a section title above a full-width card table with inline expandable row details.
 func (s *viewState) renderSweepTableSection(
 	c *ui.Context,
 	rec core.SweepRecord,

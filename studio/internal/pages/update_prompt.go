@@ -17,8 +17,6 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 	}
 	if st.State != core.UpdateReadyToApply || st.Release == nil || s.updateDialogOpen ||
 		ver == "" || s.updateReadyPromptDismissedVersion == ver {
-		// Keep the empty host so a prompt just dismissed has a parent to
-		// leave from.
 		ui.Overlay(c, func() {
 			ui.Box(c.Key("update-ready-prompt-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough()
 		})

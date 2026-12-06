@@ -8,8 +8,6 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
-// studioSquareIconButton builds a Control.MD tactile square icon button with deferred paint-time
-// shadow, bevel, and hover/press resolution so chained .Disabled(true) never shows elevation or hover tint.
 func studioSquareIconButton(
 	c *ui.Context,
 	icon func() *ui.SVG,
@@ -72,12 +70,10 @@ func neutralTactileIconFace(c *ui.Context) tactileButtonFaceSpec {
 	}
 }
 
-// outlineIconButton renders a tactile bordered icon-only button with an accessible label and hover tooltip.
 func outlineIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	return studioSquareIconButton(c, icon, label, neutralTactileIconFace(c), tokens(c).Color.FgPrimary)
 }
 
-// primaryIconButton renders a machined accent icon-only button with an accessible label and hover tooltip.
 func primaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
 	dark := c.Theme().Dark
@@ -103,7 +99,6 @@ func primaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Elem
 	}, t.Color.FgOnAccent)
 }
 
-// dangerIconButton renders a quiet tactile icon-only danger button that reveals danger tint on hover/press.
 func dangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	theme := c.Theme()
 	t := tokens(c)
@@ -170,7 +165,6 @@ func cardSquareIconButton(
 	return b
 }
 
-// cardPrimaryIconButton renders a refined 28x28 accent-tinted icon button for card headers.
 func cardPrimaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
 	bg := t.Color.AccentSubtleBg
@@ -196,7 +190,6 @@ func cardPrimaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.
 	)
 }
 
-// cardGhostIconButton renders a low-noise 28x28 borderless-at-rest icon button for secondary card actions.
 func cardGhostIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
 	transparent := ui.RGBA(0, 0, 0, 0)
@@ -212,7 +205,6 @@ func cardGhostIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.El
 	)
 }
 
-// cardDangerIconButton stays quiet at rest and reveals danger tint only on hover/press.
 func cardDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
 	theme := c.Theme()
@@ -238,7 +230,6 @@ func cardDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.E
 	)
 }
 
-// cardActiveDangerIconButton renders a visible soft-danger 28x28 button for active stop actions.
 func cardActiveDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
 	theme := c.Theme()
@@ -255,7 +246,6 @@ func cardActiveDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string
 	)
 }
 
-// compactPaginationIconButton matches the Control.SM height of pagination controls.
 func compactPaginationIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
 	return cardSquareIconButton(
@@ -307,8 +297,6 @@ func spinRefreshAngle(c *ui.Context, b ui.Element, active bool) float32 {
 	return float32(math.Mod(state.angle, 360))
 }
 
-// refreshIconButton renders a tactile icon-only refresh button with spinning RefreshCw feedback,
-// accessible label, and hover tooltip.
 func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
 	t := tokens(c)
 	face := neutralTactileIconFace(c)
@@ -333,7 +321,6 @@ func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
 	return b
 }
 
-// iconButtonWithTooltip renders an icon button and attaches a custom tooltip (including when disabled).
 func iconButtonWithTooltip(c *ui.Context, tip string, render func() ui.Element) ui.Element {
 	return withDisabledTooltip(c, tip, render)
 }

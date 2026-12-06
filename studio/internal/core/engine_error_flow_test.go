@@ -104,7 +104,6 @@ func TestPrepareCandidateRunPreservesPrimaryFailureOnCleanupError(t *testing.T) 
 		if len(args) >= 2 && args[0] == "config" && args[1] == "bind" {
 			f.s.mu.Lock()
 			liveEntry = f.s.engine
-			// Simulate an orphan state blocking stopEngineForHandoff during defer cleanup.
 			f.s.orphan = &orphanEngine{}
 			f.s.mu.Unlock()
 			stdout, _ := json.Marshal(map[string]any{

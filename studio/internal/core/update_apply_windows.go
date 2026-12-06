@@ -12,7 +12,7 @@ import (
 	"syscall"
 )
 
-const windowsDetachedFlags = 0x08000200 // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+const windowsDetachedFlags = 0x08000200
 
 func inspectPlatformInstallTarget(exePath string) updateInstallTarget {
 	installDir := filepath.Dir(exePath)

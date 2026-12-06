@@ -1,6 +1,5 @@
 param([Parameter(Mandatory = $true)][string]$OutFile)
 
-# Read only, selected benchmark fields. Never export host/user IDs or credentials.
 $ErrorActionPreference = 'Stop'
 $benchFullPath = [System.IO.Path]::GetFullPath($OutFile)
 if ([System.IO.Path]::GetPathRoot($benchFullPath) -ne 'D:\') {
@@ -32,7 +31,6 @@ function Save-BenchSection {
             missing_reason = $_.Exception.GetType().FullName
         }
     }
-    # Retain completed sections if a later provider hangs and the owner times out.
     [System.IO.File]::WriteAllText($benchFullPath, ($benchResults | ConvertTo-Json -Depth 10), $benchUtf8)
 }
 

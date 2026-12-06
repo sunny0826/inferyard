@@ -228,8 +228,6 @@ def test_generation_decoder_wire_limit_is_chunk_size_invariant(
     over_by: int, chunk_size: int
 ) -> None:
     """Short blank-line-delimited SSE frames succeed up to 16 MiB and fail at 16 MiB + 1 B."""
-    # Each 1024 B frame ends with a blank line so _dispatch_frame resets _frame_bytes every frame,
-    # isolating the 16 MiB total stream limit from the 256 KiB per-frame limit.
     frame = b":" + b"x" * 1021 + b"\n\n"
     assert len(frame) == 1024
     assert MAX_GENERATION_WIRE_BYTES % len(frame) == 0
@@ -239,7 +237,6 @@ def test_generation_decoder_wire_limit_is_chunk_size_invariant(
     t_ns = 1
     while remaining > 0:
         step = min(chunk_size, remaining)
-        # Align each chunk to an arbitrary byte offset inside the repeated 1024 B frame stream.
         offset = (MAX_GENERATION_WIRE_BYTES - remaining) % len(frame)
         repeats = (offset + step + len(frame) - 1) // len(frame)
         block = (frame * repeats)[offset : offset + step]

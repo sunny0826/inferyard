@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// Wire protocol handshake lines and frame constants shared with Python CLI
-// (cli/src/inferyard/contracts/node_protocol.py).
 const (
 	ProtocolVersion = 1
 
@@ -23,10 +21,9 @@ const (
 	DefaultTunnelMin    = 18001
 	DefaultTunnelMax    = 18099
 	DefaultPairTTL      = 5 * time.Minute
-	MaxControlLineBytes = 16 * 1024 * 1024 // 16 MiB (accommodates v3 studio.json export)
+	MaxControlLineBytes = 16 * 1024 * 1024
 )
 
-// Control-plane RPC method names (Studio -> Agent).
 const (
 	MethodNodePing           = "node.ping"
 	MethodNodeDeviceCheck    = "node.device_check"
@@ -57,7 +54,6 @@ const (
 	MethodWorkspaceClean = "workspace.clean"
 )
 
-// Control-plane one-way event names.
 const (
 	EventHello           = "hello"
 	EventPing            = "ping"
@@ -71,7 +67,6 @@ const (
 	EventDownloadUpdated = "download.updated"
 )
 
-// Explicit option-based pairing decisions (must not degrade into bool).
 type PairingOption string
 
 const (
@@ -79,7 +74,6 @@ const (
 	PairingReject  PairingOption = "reject_pair"
 )
 
-// Explicit option-based SSH host key decisions (must not degrade into bool).
 type HostKeyOption string
 
 const (
@@ -88,7 +82,6 @@ const (
 	HostKeyReject       HostKeyOption = "reject"
 )
 
-// Sentinel errors returned by Hub implementations.
 var (
 	ErrNotImplemented      = errors.New("remote hub not implemented")
 	ErrPeerOffline         = errors.New("remote node peer offline")
@@ -108,23 +101,21 @@ var (
 	ErrTunnelPortExhaust   = errors.New("no available local tunnel ports")
 )
 
-// HubConfig configures the Studio embedded mTLS Hub and pairing HTTP endpoint.
 type HubConfig struct {
 	DataDir          string
-	ListenAddr       string // e.g. ":0" or ":48860"
-	HTTPJoinAddr     string // Empty = multiplex HTTP onto ListenAddr; non-empty opens dedicated listener
-	UDPJoinAddr      string // Empty = bind UDP discovery on Hub port; non-empty overrides for tests
+	ListenAddr       string
+	HTTPJoinAddr     string
+	UDPJoinAddr      string
 	TunnelPortMin    int
 	TunnelPortMax    int
 	CLIVersion       string
 	DownloadSource   string
 	DownloadProxy    string
-	CandidateHosts   []string // Optional override for deterministic tests
+	CandidateHosts   []string
 	KnownHostsPath   string
 	DisableAutoStart bool
 }
 
-// PairingSessionOptions customizes a one-time pairing session.
 type PairingSessionOptions struct {
 	TTL            time.Duration
 	CLIVersion     string
@@ -132,19 +123,17 @@ type PairingSessionOptions struct {
 	DownloadProxy  string
 }
 
-// PairingCandidate describes one single-host bootstrap command option for first-time setup or cross-subnet join.
 type PairingCandidate struct {
 	Host           string `json:"host"`
-	Network        string `json:"network,omitempty"` // "Tailscale", "LAN", "mDNS", "Public", "DNS"
+	Network        string `json:"network,omitempty"`
 	CLICommand     string `json:"cli_command"`
 	UnixCommand    string `json:"unix_command"`
 	WindowsCommand string `json:"windows_command"`
 }
 
-// PairingSession represents an active, single-use pairing code and join commands.
 type PairingSession struct {
 	Code           string             `json:"code"`
-	FormattedCode  string             `json:"formatted_code"` // e.g. "839-204"
+	FormattedCode  string             `json:"formatted_code"`
 	CASha256       string             `json:"ca_sha256"`
 	CandidateAddrs []string           `json:"candidate_addrs"`
 	CLICommand     string             `json:"cli_command"`
@@ -157,7 +146,6 @@ type PairingSession struct {
 	ExpiresAt      time.Time          `json:"expires_at"`
 }
 
-// PairingRequest is emitted when a remote machine dials in with a valid pairing code.
 type PairingRequest struct {
 	RequestID       string          `json:"request_id"`
 	Code            string          `json:"code"`
@@ -165,25 +153,23 @@ type PairingRequest struct {
 	Hostname        string          `json:"hostname"`
 	OS              string          `json:"os"`
 	Arch            string          `json:"arch"`
-	Platform        string          `json:"platform"` // e.g. "windows/amd64", "linux/amd64", "darwin/arm64"
+	Platform        string          `json:"platform"`
 	CLIVersion      string          `json:"cli_version"`
 	HardwareSummary string          `json:"hardware_summary"`
 	SourceIP        string          `json:"source_ip"`
-	SourceHint      string          `json:"source_hint,omitempty"` // e.g. "Tailscale", "LAN"
+	SourceHint      string          `json:"source_hint,omitempty"`
 	AutostartMode   string          `json:"autostart_mode,omitempty"`
 	DeviceSnapshot  json.RawMessage `json:"device_snapshot,omitempty"`
 	RequestedAt     time.Time       `json:"requested_at"`
 	Options         []PairingOption `json:"options"`
 }
 
-// PairingDecision carries an explicit user choice for a pending PairingRequest.
 type PairingDecision struct {
 	RequestID   string        `json:"request_id"`
 	Option      PairingOption `json:"option"`
 	DisplayName string        `json:"display_name,omitempty"`
 }
 
-// PairedNodeCredentials describes the approved node identity (never includes private keys in JSON).
 type PairedNodeCredentials struct {
 	NodeID          string          `json:"node_id"`
 	DisplayName     string          `json:"display_name"`
@@ -199,7 +185,6 @@ type PairedNodeCredentials struct {
 	DeviceSnapshot  json.RawMessage `json:"device_snapshot,omitempty"`
 }
 
-// NodePeerInfo summarizes a connected remote node peer.
 type NodePeerInfo struct {
 	NodeID             string          `json:"node_id"`
 	Hostname           string          `json:"hostname"`
@@ -209,25 +194,23 @@ type NodePeerInfo struct {
 	CLIVersion         string          `json:"cli_version"`
 	HardwareSummary    string          `json:"hardware_summary"`
 	RemoteAddr         string          `json:"remote_addr"`
-	Transport          string          `json:"transport"` // "mtls" | "ssh_reverse"
+	Transport          string          `json:"transport"`
 	AutostartInstalled bool            `json:"autostart_installed"`
 	ConnectedAt        time.Time       `json:"connected_at"`
 	LastHeartbeatAt    time.Time       `json:"last_heartbeat_at"`
 	DeviceSnapshot     json.RawMessage `json:"device_snapshot,omitempty"`
 }
 
-// OpenTunnelRequest asks the Hub to expose a remote loopback port locally on 127.0.0.1.
 type OpenTunnelRequest struct {
-	NodeID      string `json:"node_id"`
-	NodeName    string `json:"node_name,omitempty"`
-	ServiceID   string `json:"service_id"`
-	ModelName   string `json:"model_name,omitempty"`
-	EngineName  string `json:"engine_name,omitempty"`
-	RemotePort  int    `json:"remote_port"`
-	LocalPort   int    `json:"local_port,omitempty"` // 0 = auto-allocate in [18001, 18099]
+	NodeID     string `json:"node_id"`
+	NodeName   string `json:"node_name,omitempty"`
+	ServiceID  string `json:"service_id"`
+	ModelName  string `json:"model_name,omitempty"`
+	EngineName string `json:"engine_name,omitempty"`
+	RemotePort int    `json:"remote_port"`
+	LocalPort  int    `json:"local_port,omitempty"`
 }
 
-// TunnelInfo describes an active local OpenAI port forward backed by on-demand mTLS TUNNEL streams.
 type TunnelInfo struct {
 	TunnelID    string    `json:"tunnel_id"`
 	NodeID      string    `json:"node_id"`
@@ -236,13 +219,12 @@ type TunnelInfo struct {
 	ModelName   string    `json:"model_name,omitempty"`
 	EngineName  string    `json:"engine_name,omitempty"`
 	LocalPort   int       `json:"local_port"`
-	LocalURL    string    `json:"local_url"` // e.g. "http://127.0.0.1:18001/v1"
+	LocalURL    string    `json:"local_url"`
 	RemotePort  int       `json:"remote_port"`
 	ActiveConns int64     `json:"active_conns"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-// ParsedSSHCommand is the sanitized result of parsing a pasted cloud `ssh ...` command.
 type ParsedSSHCommand struct {
 	User         string `json:"user"`
 	Host         string `json:"host"`
@@ -252,18 +234,15 @@ type ParsedSSHCommand struct {
 	RawTarget    string `json:"raw_target"`
 }
 
-// SSHConnectRequest initiates cloud GPU onboarding via a pasted `ssh ...` command.
-// Password is kept in memory only for first-time public-key installation and is never persisted.
 type SSHConnectRequest struct {
 	Command        string `json:"command"`
 	DisplayName    string `json:"display_name,omitempty"`
-	Password       string `json:"-"` // In-memory only; never marshaled or persisted
+	Password       string `json:"-"`
 	CLIVersion     string `json:"cli_version,omitempty"`
 	DownloadSource string `json:"download_source,omitempty"`
 	DownloadProxy  string `json:"download_proxy,omitempty"`
 }
 
-// HostKeyRequest asks the user for an explicit decision on an unknown SSH host key.
 type HostKeyRequest struct {
 	RequestID         string          `json:"request_id"`
 	Host              string          `json:"host"`
@@ -275,13 +254,11 @@ type HostKeyRequest struct {
 	Options           []HostKeyOption `json:"options"`
 }
 
-// HostKeyDecision carries an explicit user choice for a pending HostKeyRequest.
 type HostKeyDecision struct {
 	RequestID string        `json:"request_id"`
 	Option    HostKeyOption `json:"option"`
 }
 
-// SSHSession describes an active SSH reverse-tunnel bridge session.
 type SSHSession struct {
 	NodeID           string    `json:"node_id"`
 	Host             string    `json:"host"`
@@ -291,7 +268,6 @@ type SSHSession struct {
 	ConnectedAt      time.Time `json:"connected_at"`
 }
 
-// RPCError is a structured error returned over the control plane.
 type RPCError struct {
 	Code    string         `json:"code"`
 	Message string         `json:"message"`
@@ -308,7 +284,6 @@ func (e *RPCError) Error() string {
 	return e.Code
 }
 
-// HubEventType classifies asynchronous Hub lifecycle and peer events.
 type HubEventType string
 
 const (
@@ -323,21 +298,19 @@ const (
 	HubEventTunnelClosed     HubEventType = "tunnel.closed"
 )
 
-// HubEvent carries asynchronous notifications from the Hub to core.NodeManager.
 type HubEvent struct {
-	Type           HubEventType    `json:"type"`
-	NodeID         string          `json:"node_id,omitempty"`
-	EventName      string          `json:"event_name,omitempty"`
-	Peer           *NodePeerInfo   `json:"peer,omitempty"`
-	Pairing        *PairingRequest `json:"pairing,omitempty"`
-	HostKey        *HostKeyRequest `json:"host_key,omitempty"`
-	Tunnel         *TunnelInfo     `json:"tunnel,omitempty"`
-	Payload        json.RawMessage `json:"payload,omitempty"`
-	Reason         string          `json:"reason,omitempty"`
-	Timestamp      time.Time       `json:"timestamp"`
+	Type      HubEventType    `json:"type"`
+	NodeID    string          `json:"node_id,omitempty"`
+	EventName string          `json:"event_name,omitempty"`
+	Peer      *NodePeerInfo   `json:"peer,omitempty"`
+	Pairing   *PairingRequest `json:"pairing,omitempty"`
+	HostKey   *HostKeyRequest `json:"host_key,omitempty"`
+	Tunnel    *TunnelInfo     `json:"tunnel,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+	Reason    string          `json:"reason,omitempty"`
+	Timestamp time.Time       `json:"timestamp"`
 }
 
-// NodePeer represents an authenticated control-plane connection to a single remote node.
 type NodePeer interface {
 	NodeID() string
 	Info() NodePeerInfo
@@ -346,7 +319,6 @@ type NodePeer interface {
 	Close() error
 }
 
-// Hub is the Studio-side remote control hub, CA, pairing server, tunnel pool, and SSH bridge.
 type Hub interface {
 	Start(ctx context.Context) error
 	Close() error

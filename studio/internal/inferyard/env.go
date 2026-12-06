@@ -10,7 +10,6 @@ import (
 
 type prependedPathKey struct{}
 
-// WithPrependedPath attaches directories to prepend to PATH when executing CLI commands.
 func WithPrependedPath(ctx context.Context, dirs ...string) context.Context {
 	merged := cleanUniqueDirs(append(append([]string(nil), dirs...), PrependedPaths(ctx)...))
 	if len(merged) == 0 {
@@ -19,7 +18,6 @@ func WithPrependedPath(ctx context.Context, dirs ...string) context.Context {
 	return context.WithValue(ctx, prependedPathKey{}, merged)
 }
 
-// PrependedPaths returns a copy of extra PATH directories attached to ctx.
 func PrependedPaths(ctx context.Context) []string {
 	if ctx == nil {
 		return nil
@@ -31,7 +29,6 @@ func PrependedPaths(ctx context.Context) []string {
 	return append([]string(nil), dirs...)
 }
 
-// PathContainsDir reports whether pathEnv already lists dir.
 func PathContainsDir(pathEnv, dir string) bool {
 	cleaned := strings.TrimSpace(dir)
 	if cleaned == "" {
@@ -49,7 +46,6 @@ func PathContainsDir(pathEnv, dir string) bool {
 	return false
 }
 
-// MergePrependedPath returns a copy of environ with dirs prepended to PATH without duplicates.
 func MergePrependedPath(environ []string, dirs []string) []string {
 	cleanDirs := cleanUniqueDirs(dirs)
 	out := append([]string(nil), environ...)

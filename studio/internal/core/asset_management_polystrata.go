@@ -105,8 +105,6 @@ func managedPolystrataInstallDir(rawInstPath, canonInstPath, wsEnginesRoot strin
 	return managedEngineInstallDir(rawInstPath, canonInstPath, wsEnginesRoot, resultsRoot)
 }
 
-// managedEngineInstallDir validates that an installation manifest sits in a versioned directory
-// directly under the workspace engines root; callers add their own receipt requirement.
 func managedEngineInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, resultsRoot *string) (string, bool) {
 	if strings.TrimSpace(wsEnginesRoot) == "" || canonInstPath == "" || !filepath.IsAbs(canonInstPath) {
 		return "", false

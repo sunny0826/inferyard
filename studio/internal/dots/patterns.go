@@ -2,7 +2,6 @@ package dots
 
 import "math"
 
-// PatternName identifies one of the 34 built-in Dots Engine patterns.
 type PatternName string
 
 const (
@@ -42,7 +41,6 @@ const (
 	PatternCross        PatternName = "cross"
 )
 
-// AllPatterns lists all 34 built-in patterns in canonical Dots Engine order.
 var AllPatterns = []PatternName{
 	PatternOrbit, PatternSpinner, PatternPulse, PatternBreathe, PatternScan,
 	PatternRadar, PatternSpiral, PatternBounce, PatternEqualizer, PatternTyping,
@@ -64,12 +62,10 @@ func buildBuiltinPatterns() map[PatternName]*ScenePattern {
 	width := vRef(RefWidth)
 	height := vRef(RefHeight)
 
-	// spinner
 	const growth = 3.9
 	sweep := vKeys([]Stop{{0, 0.5}, {0.5, 0.5 + growth}, {1, 0.5}}, EaseInOut)
 	tail := vAdd(vMul(t, vConst(tau*2-growth)), vKeys([]Stop{{0, 0}, {0.5, 0}, {1, growth}}, EaseInOut))
 
-	// pulse helper
 	ringAt := func(offset float64) SceneField {
 		k := vMod(vAdd(t, vConst(offset)), vConst(1))
 		arc := SceneForm{
@@ -79,28 +75,20 @@ func buildBuiltinPatterns() map[PatternName]*ScenePattern {
 		return SceneField{Op: "paint", Form: &arc, Light: vPtr(vPow(vSub(vConst(1), k), vConst(0.8)))}
 	}
 
-	// radar
 	behind := vMod(vSub(vMul(t, vConst(tau)), vRef(RefAngle)), vConst(tau))
 
-	// spiral
 	wind := vEase(EaseInOut, vSub(vConst(1), vAbs(vSub(vMul(t, vConst(2)), vConst(1)))))
 
-	// bounce
 	squash := vAdd(vConst(1), vMul(vConst(0.35), vSmooth(vConst(0.12), vConst(0), vMin(t, vSub(vConst(1), t)))))
 
-	// equalizer
 	eqLevel := vAdd(vConst(0.12), vMul(vConst(0.78), vPow(vNoise(vMul(vRef(RefCol), vConst(1.7)), vConst(0.3), vMul(t, vConst(5)), 5), vConst(1.6))))
 
-	// typing
 	hop := vPow(vSin(vMul(vConst(math.Pi), vMin(vConst(1), vDiv(vMod(vSub(t, vMul(vRef(RefI), vConst(0.14))), vConst(1)), vConst(0.45))))), vConst(2))
 
-	// rain
 	drop := vMod(vAdd(vMul(t, vAdd(vConst(1), vFloor(vMul(vRef(RefSeed), vConst(2))))), vRef(RefSeed)), vConst(1))
 
-	// metaballs
 	ang := vMul(t, vConst(tau))
 
-	// ripple / swell shared rings field
 	ringsField := SceneField{
 		Op: "fit",
 		Of: &SceneField{
@@ -112,32 +100,26 @@ func buildBuiltinPatterns() map[PatternName]*ScenePattern {
 		},
 	}
 
-	// helix
 	phase := vAdd(vMul(t, vConst(tau)), vMul(vRef(RefV), vConst(2.6)))
 	strand := vMul(vSin(phase), vMin(vConst(0.7), vMul(width, vConst(0.8))))
 	strandAt := func(x, depth SceneValue) SceneValue {
 		return vMul(vCoverage(vSub(vAbs(vSub(vRef(RefU), x)), vMul(unit, vConst(0.3)))), depth)
 	}
 
-	// fill
 	surface := vAdd(
 		vMul(vConst(-1), vKeys([]Stop{{0, -1.15}, {0.45, 0.45}, {0.6, 0.45}, {1, -1.15}}, EaseInOut), vAdd(height, unit)),
 		vMul(vConst(0.12), vSin(vAdd(vMul(vRef(RefU), vConst(3.5)), vMul(t, vConst(tau*2))))),
 	)
 
-	// progress
 	filled := vSub(vMul(vRef(RefInput), vAdd(vMul(width, vConst(2)), unit)), vAdd(width, vMul(unit, vConst(0.5))))
 
-	// voice
 	loud := vMul(
 		vAdd(height, unit),
 		vAdd(vConst(0.08), vMul(vRef(RefInput), vAdd(vConst(0.35), vMul(vConst(0.65), vNoise(vMul(vRef(RefCol), vConst(1.3)), vConst(0), vMul(t, vConst(4)), 4))))),
 	)
 
-	// confetti
 	flight := vMod(vAdd(t, vRef(RefSeed)), vConst(1))
 
-	// cross
 	late := vMax(vConst(0), vSub(t, vConst(0.6)))
 	crossStroke := func(a, b Point, from, to float64) SceneForm {
 		return SceneForm{
@@ -254,7 +236,7 @@ func buildBuiltinPatterns() map[PatternName]*ScenePattern {
 		PatternEqualizer: {
 			Key: "equalizer", DurationMs: 1600,
 			Light: SceneField{
-				Op: "light",
+				Op:    "light",
 				Value: vPtr(vAdd(vConst(0.5), vDiv(vSub(vRef(RefV), vSub(height, vMul(eqLevel, vConst(2), vAdd(height, vMul(unit, vConst(0.5)))))), unit))),
 			},
 		},
@@ -398,7 +380,7 @@ func buildBuiltinPatterns() map[PatternName]*ScenePattern {
 		PatternSpectrum: {
 			Key: "spectrum", DurationMs: 3000,
 			Light: SceneField{
-				Op: "light",
+				Op:    "light",
 				Value: vPtr(vAdd(vConst(0.35), vMul(vConst(0.65), vPow(vClamp(vSin(vAdd(vMul(vRef(RefU), vConst(3)), vMul(t, vConst(tau))))), vConst(1.5))))),
 			},
 			Tint: &SceneField{
@@ -433,7 +415,6 @@ func buildBuiltinPatterns() map[PatternName]*ScenePattern {
 
 func ptrField(f SceneField) *SceneField { return &f }
 
-// PatternOf returns the ScenePattern for name, falling back to PatternOrbit if unknown.
 func PatternOf(name PatternName) *ScenePattern {
 	if p, ok := builtinPatterns[name]; ok {
 		return p

@@ -19,7 +19,6 @@ const (
 	sweepModeParams = "params"
 )
 
-// sweepComboLauncher holds the round-1 picks and the per-family round-2 grid.
 type sweepComboLauncher struct {
 	engines, models   map[string]bool
 	context, promoteK string
@@ -82,7 +81,6 @@ func parseSweepOptionalInt(raw string, lo, hi int64) (int64, bool) {
 	return n, err == nil && n >= lo && n <= hi
 }
 
-// sweepComboRequest builds the request in registry order; the string is a block reason when the form is invalid.
 func (s *viewState) sweepComboRequest() (core.SweepComboRequest, []core.EngineAsset, []core.ModelAsset, string) {
 	l := &s.sweepState().combo
 	l.init()
@@ -184,7 +182,6 @@ type sweepComboPreviewCache struct {
 	plan *core.SweepComboPlan
 }
 
-// sweepModeSwitch shows the combo/params toggle on the best-config tab and renders the combo form when chosen.
 func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
 	if s.speed == nil || !s.speed.sweep {
 		return false
@@ -423,7 +420,6 @@ func (s *viewState) sweepComboPreview(c *ui.Context, cache *sweepComboPreviewCac
 	})
 }
 
-// startSweepCombo submits the funnel, or in preview opens an in-memory batch with round 1 running.
 func (s *viewState) startSweepCombo(floor float64, confirmed []string, stopRunning bool) {
 	req, _, _, reason := s.sweepComboRequest()
 	cl := &s.sweepState().combo

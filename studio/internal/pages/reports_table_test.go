@@ -64,7 +64,6 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 	tt := testUI(func(c *ui.Context) { s.reportsTableView(c) }, 1120, 900)
 	tt.Frame()
 
-	// Offline notice & verbose verification banner must not repeat inline on every row.
 	if tt.HasText(l10n.TR("nodes.reports.offline")) {
 		t.Fatalf("offline notice must not repeat as inline footer text on table rows: %v", tt.Texts())
 	}
@@ -80,7 +79,6 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 		}
 	}
 
-	// Main row click target must never overlap trailing action buttons.
 	mainRect, ok := tt.Find("Lfm2-8B-A1B")
 	if !ok {
 		t.Fatalf("missing main row button: %v", tt.Texts())
@@ -106,7 +104,6 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 		t.Fatal("offline remote report must hide rerun button")
 	}
 
-	// Long (80-char) renamed source machine names must truncate inside the model column without overflowing into actions.
 	longName := "Workstation-NVIDIA-RTX-4090-CUDA-Benchmark-Runner-With-Maximum-Allowed-Node-Name"
 	s.nodes.unifiedReports[0].NodeName = longName
 	tt.Frame()
@@ -123,7 +120,6 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 	}
 	s.nodes.unifiedReports[0].NodeName = "San3an-win"
 
-	// Report Detail's Data Source section preserves full remote machine + raw verification provenance.
 	rawIdx, err := coreReportFromFixture(t)
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +215,6 @@ func TestReportsTableCompactModeKeepsMetricsVisible(t *testing.T) {
 				}
 			}
 
-			// Expand toggle must sit inline beside the open action button (same row, same size, non-overlapping).
 			expandLabel := l10n.TRf("reports.list.expand_runs", "count", 2)
 			openLabel := l10n.Tf(l10n.LanguageZhHans, "reports.list.open_aria", "id", "rep-multi-compact")
 			expandRect, ok := tt.Find(expandLabel)
@@ -242,7 +237,6 @@ func TestReportsTableCompactModeKeepsMetricsVisible(t *testing.T) {
 					t.Fatalf("mode=%s expanded sub-run dropped %q: %v", tc.name, want, tt.Texts())
 				}
 			}
-			// Mixed-backend sub-run already renders the GPU · CUDA badge; it must not repeat GPU · CUDA in adjacent engine text.
 			if tt.HasText("GPU · CUDA · 16K") {
 				t.Fatalf("mode=%s duplicated backend text beside compute backend badge: %v", tc.name, tt.Texts())
 			}

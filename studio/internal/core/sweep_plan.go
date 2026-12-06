@@ -22,7 +22,6 @@ const (
 	SweepExcludePlatform       = "engine_platform_unsupported"
 )
 
-// SweepAxis is one tuned parameter and its candidate values, in user order.
 type SweepAxis struct {
 	Field  RunParamField `json:"field"`
 	Values []string      `json:"values"`
@@ -50,7 +49,6 @@ type SweepPlan struct {
 	Items  []SweepPlanItem `json:"items"`
 }
 
-// SweepAxesForFamily lists the fields a sweep may tune for an engine family.
 func SweepAxesForFamily(family string) []RunParamField {
 	switch {
 	case isLlamaFamily(family):
@@ -61,7 +59,6 @@ func SweepAxesForFamily(family string) []RunParamField {
 	return nil
 }
 
-// SweepValueKey canonicalizes a valid candidate so "04" and "4" count as one value.
 func SweepValueKey(field RunParamField, v string) string {
 	if field == RunParamGPUMemoryUtil {
 		f, _ := strconv.ParseFloat(v, 64)
@@ -79,7 +76,6 @@ func isFloatCacheType(v string) bool { return v == "f32" || v == "f16" || v == "
 
 var vllmFP8CacheDtypes = []string{"fp8", "fp8_e4m3", "fp8_e5m2"}
 
-// syncLeftoverGPULayers mirrors the last valued -ngl left in ExtraArgs into GPULayers so budget and launch agree.
 func syncLeftoverGPULayers(p *RunParams) {
 	spans := collectRunParamSpans(p.ExtraArgs, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key]
 	for i := len(spans) - 1; i >= 0; i-- {
@@ -111,7 +107,6 @@ func isDecimalFloatLiteral(v string) bool {
 	return true
 }
 
-// ValidSweepValue reports whether v is a valid candidate value for the given sweep axis.
 func ValidSweepValue(field RunParamField, v string) bool {
 	switch field {
 	case SweepAxisContextSize:
@@ -191,7 +186,6 @@ func validateSweepAxes(family string, axes []SweepAxis) (int, *ApiError) {
 	return total, nil
 }
 
-// BuildSweepItems expands the axes over the base request without memory checks.
 func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxis, contextLimit *int64) ([]SweepPlanItem, *ApiError) {
 	if apiErr := validateStandaloneStartRequest(base); apiErr != nil {
 		return nil, apiErr
@@ -244,12 +238,10 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 	return items, nil
 }
 
-// PlanSweep plans on this machine.
 func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
 	return s.PlanSweepOn(LocalNodeID, req)
 }
 
-// PlanSweepOn builds the grid and excludes combos that cannot fit when the sweep runs alone on the node.
 func (s *Service) PlanSweepOn(nodeID string, req SweepPlanRequest) (SweepPlan, *ApiError) {
 	src, apiErr := s.sweepPlanSourceFor(nodeID)
 	if apiErr != nil {
@@ -280,7 +272,6 @@ func (s *Service) PlanSweepOn(nodeID string, req SweepPlanRequest) (SweepPlan, *
 	return SweepPlan{Family: family, Items: items}, nil
 }
 
-// excludeOverBudget drops pending items whose memory estimate exceeds what the node has when the sweep runs alone.
 func excludeOverBudget(items []SweepPlanItem, budgetFor func(StandaloneStartRequest) ServiceMemoryBudget) {
 	for i := range items {
 		if items[i].Status != SweepItemPending {

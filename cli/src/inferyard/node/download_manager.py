@@ -89,7 +89,6 @@ def _download_model(url: str, destination: Path, params: dict) -> dict:
     if REVISION.fullmatch(source.ref):
         pinned = f"{prefix}/{source.ref.lower()}{suffix}"
     else:
-        # The resolver accepts browser URLs. Give it a normalized one for direct links too.
         resolvable = f"{prefix}/{quote(source.ref, safe='')}{suffix}"
         resolved = resolve_model_url(resolvable, kind=source.kind, proxy_origin=proxy)
         pinned = resolved["pinned_url"]
@@ -108,8 +107,6 @@ def _worker() -> None:
     params = request["params"]
     destination = Path(request["destination"])
     try:
-        # Provisioning writes NDJSON progress to stderr. Mux it with the result in
-        # this dedicated process so multiple downloads never share a progress stream.
         with redirect_stderr(sys.stdout):
             if params["kind"] == "model":
                 details = _download_model(params["source_url"], destination, params)
@@ -135,7 +132,6 @@ async def _stop_worker(process: asyncio.subprocess.Process) -> None:
     if process.returncode is not None:
         return
     if os.name == "nt":
-        # uv can spawn children during managed_venv installation.
         with suppress(OSError, subprocess.SubprocessError):
             await asyncio.to_thread(
                 subprocess.run,
@@ -151,7 +147,6 @@ async def _stop_worker(process: asyncio.subprocess.Process) -> None:
         with suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGINT)
         try:
-            # Let the provisioner's context managers clean up their staging files.
             await asyncio.wait_for(process.wait(), timeout=0.5)
         except TimeoutError:
             with suppress(ProcessLookupError):

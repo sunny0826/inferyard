@@ -14,14 +14,12 @@ var (
 	nodeUpgradePollInterval     = 500 * time.Millisecond
 )
 
-// NodeCLIOutdated reports whether a node CLI version is older than the Hub version.
 func NodeCLIOutdated(nodeVersion, hubVersion string) bool {
 	node, okNode := parseSemver(strings.TrimSpace(nodeVersion))
 	hub, okHub := parseSemver(strings.TrimSpace(hubVersion))
 	return okNode && okHub && compareSemver(node, hub) < 0
 }
 
-// UpgradeNode upgrades a remote node CLI to the Hub version and waits for it to reconnect.
 func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *ApiError) {
 	if s.nodes == nil || !validNodeID(nodeID) {
 		return NodeRecord{}, Err("not_found")

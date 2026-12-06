@@ -165,8 +165,6 @@ func aggregateRunExclusivity(runs map[string]string, runIDs []string) string {
 	return status
 }
 
-// ReportExclusivity returns the recorded external-connection exclusivity status for a
-// report reference or run ID ("exclusive", "external", or "unknown" when unrecorded).
 func (s *Service) ReportExclusivity(reportRef string) string {
 	ref := strings.TrimSpace(reportRef)
 	if ref == "" {
@@ -200,8 +198,6 @@ func (s *Service) ReportExclusivity(reportRef string) string {
 	return ExclusivityUnknown
 }
 
-// ReportExclusivities builds a batch map of reportID -> exclusivity status using a single
-// sidecar read and ReportSummary.RunIds (no per-report studio.json reads).
 func (s *Service) ReportExclusivities(reports []ReportSummary) map[string]string {
 	out := make(map[string]string, len(reports))
 	if len(reports) == 0 {

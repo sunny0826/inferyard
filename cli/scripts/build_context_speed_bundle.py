@@ -30,7 +30,6 @@ BUNDLE_NAME = "zh-context-speed.json"
 REVIEW_NAME = "zh-context-speed.review.json"
 MARKDOWN_NAME = "CONTEXT-SPEED-REVIEW.md"
 
-# Frozen offline observations, bound to exact prompt bytes; generation does not tokenize.
 REFERENCE_BINARY_SHA256 = "8d4023c3812a6106c564b18b2ebe6a13bfe0f1240b2b65e1b2f4f2582a4388f6"
 REFERENCE_MODEL_SHA256 = "ed5fa30c487b282ec156c29062f1222e5c20875a944ac98289dbd242e947f747"
 REFERENCE_COUNTS = {
@@ -227,7 +226,6 @@ def outputs():
 
 
 def write_outputs(out_dir):
-    # Reserve every name before writing; pre-existing files/symlinks are never replaced.
     data = outputs()
     out_dir.mkdir(parents=True, exist_ok=True)
     if any((out_dir / name).exists() or (out_dir / name).is_symlink() for name in data):

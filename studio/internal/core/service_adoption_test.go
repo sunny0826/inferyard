@@ -41,7 +41,6 @@ func TestShutdownKeepsStandaloneAndReopenAdoptsThenStops(t *testing.T) {
 	}
 	st1 = pollEngine(t, s1, "running")
 
-	// Default Shutdown keeps standalone service running and preserves engine-owner.json.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s1.Shutdown(shutdownCtx); err != nil {
@@ -54,7 +53,6 @@ func TestShutdownKeepsStandaloneAndReopenAdoptsThenStops(t *testing.T) {
 		t.Fatalf("expected standalone process %d still alive after shutdown: %v", st1.Pid, err)
 	}
 
-	// Reopen a new Service on the same workspace: verifies PID+StartTicks and auto-adopts.
 	s2 := engineService(t, workspace)
 	t.Cleanup(func() {
 		ctx, c := context.WithTimeout(context.Background(), 5*time.Second)
@@ -69,7 +67,6 @@ func TestShutdownKeepsStandaloneAndReopenAdoptsThenStops(t *testing.T) {
 		t.Fatalf("expected preserved metadata on adoption, got %+v", st2)
 	}
 
-	// StopEngine terminates the adopted service cleanly and clears engine-owner.json.
 	if _, stopErr := s2.StopEngine(); stopErr != nil {
 		t.Fatalf("StopEngine on adopted service failed: %+v", stopErr)
 	}
@@ -181,7 +178,6 @@ func TestExitedWhileAwayPersistsNoticeWithOOMHintAndDismiss(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
 
-	// engine-owner.json should be cleaned up after recording the exit notice.
 	assertOwnerGone(t, ownerPath(workspace))
 	if s.Engine().State != "stopped" {
 		t.Fatalf("expected stopped state after dead standalone cleanup, got %+v", s.Engine())

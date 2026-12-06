@@ -47,8 +47,6 @@ func TestEngineTrackKeySeparatesSideBySideLlamaBuilds(t *testing.T) {
 	}
 }
 
-// assertOrderIsInputIndependent asserts every permutation of engines produces
-// the same row order, which is what a total display order guarantees.
 func assertOrderIsInputIndependent(t *testing.T, label string, engines []core.EngineAsset, want []string) {
 	t.Helper()
 	for _, perm := range permutations(len(engines)) {
@@ -98,8 +96,6 @@ func TestOrderedEngineRowsOrdersPrereleaseSegmentsOfDifferentLength(t *testing.T
 		{Name: "B", Family: "llama-cpp", Version: "v1.0.0-rc-hotfix", Distribution: "ggml-org", Backend: "cpu"},
 		{Name: "C", Family: "llama-cpp", Version: "v1.0.0-rc.1", Distribution: "ggml-org", Backend: "cpu"},
 	}
-	// SemVer precedence: a shorter prefix ranks lowest, and within "rc" a numeric
-	// segment ("1") ranks below an alphanumeric one ("hotfix").
 	assertOrderIsInputIndependent(t, "prerelease segment lengths", engines, []string{"B", "C", "A"})
 }
 

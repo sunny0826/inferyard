@@ -282,8 +282,6 @@ def test_linux_verify_listener_falls_back_to_dual_stack_tcp6_and_rejects_v4_conf
     assert identity.verify_listener(99, "127.0.0.1", 8080, proc_root=tmp_path) == "12345"
     assert engine_fit._listener(99, "127.0.0.1", 8080, tmp_path) == "12345"
 
-    # If another process owns an IPv4 listener on 127.0.0.1:8080, pid's [::]:8080 socket must NOT
-    # verify the IPv4 endpoint.
     (pid_dir / "net" / "tcp").write_text(
         "sl local_address rem_address st tx rx tr tm retrnsmt uid timeout inode\n"
         "0: 0100007F:1F90 00000000:0000 0A 00:00 00:00 0 0 0 99999\n",

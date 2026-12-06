@@ -54,7 +54,7 @@ type shareCardEntry struct {
 	DecodeTPS       *float64
 	OutputTPS       *float64
 	PrefillTPS      *float64
-	SpeedMetric     string // "decode" | "output" | ""
+	SpeedMetric     string
 	PeakMemGiB      *float64
 	MinAvailGiB     *float64
 	LatencyP50Sec   *float64
@@ -83,7 +83,7 @@ type shareCardSpec struct {
 type shareCardOptions struct {
 	Template     shareCardTemplate
 	Ratio        shareCardRatio
-	ThemeMode    string // core.ThemeSystem | core.ThemeLight | core.ThemeDark
+	ThemeMode    string
 	Accent       string
 	StudioDark   bool
 	HideHardware bool
@@ -117,9 +117,6 @@ func (e shareCardEntry) speedForMetric(metric string) *float64 {
 	}
 }
 
-// shareCardBatchSpeedMetric chooses one consistent speed metric across all
-// entries in a chart so decode speed and output throughput are never mixed on
-// the same axis or ranking.
 func shareCardBatchSpeedMetric(entries []shareCardEntry) string {
 	hasAnySpeed := false
 	allDecode := true
@@ -413,7 +410,6 @@ func buildBatchReportShareCard(loc string, runs []core.ReportRun, selectedIndex 
 		entries = append(entries, e)
 	}
 	shareCardDisambiguateNames(entries)
-	// Put selected run first so hero styling always anchors slot 0 in Qwen grid.
 	if selectedIndex > 0 {
 		sel := entries[selectedIndex]
 		entries = append([]shareCardEntry{sel}, append(entries[:selectedIndex], entries[selectedIndex+1:]...)...)

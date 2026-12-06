@@ -14,18 +14,16 @@ type EngineSpeedRecord struct {
 	TokensPerSecond float64  `json:"tokens_per_second"`
 	TTFTMs          *float64 `json:"ttft_ms,omitempty"`
 	ReportRef       string   `json:"report_ref"`
-	Exclusivity     string   `json:"exclusivity,omitempty"` // "exclusive" | "external" | "unknown"
+	Exclusivity     string   `json:"exclusivity,omitempty"`
 	CreatedAt       string   `json:"created_at,omitempty"`
 }
 
 type ModelEvidenceSummary struct {
 	Model    string              `json:"model"`
 	Best     *EngineSpeedRecord  `json:"best,omitempty"`
-	ByEngine []EngineSpeedRecord `json:"by_engine,omitempty"` // sorted by TokensPerSecond descending
+	ByEngine []EngineSpeedRecord `json:"by_engine,omitempty"`
 }
 
-// NormalizeModelEvidenceKey normalizes a model name or path into a canonical lookup key
-// for ModelBenchmarkEvidence.
 func NormalizeModelEvidenceKey(model string) string {
 	s := strings.TrimSpace(model)
 	if s == "" {
@@ -39,7 +37,6 @@ func NormalizeModelEvidenceKey(model string) string {
 	return strings.TrimSpace(lower)
 }
 
-// NormalizeEvidenceEngineKey normalizes an engine/family/adapter identifier into a canonical key.
 func NormalizeEvidenceEngineKey(raw string) string {
 	key, _ := normalizeEvidenceEngine(raw)
 	return key
@@ -113,16 +110,11 @@ func engineFromReportProfile(eng ReportEngine) (key, display string) {
 	return normalizeEvidenceEngine(eng.Adapter)
 }
 
-// ReportEngineDisplay returns the standard display label for a Studio report engine,
-// or empty string when only a generic transport adapter is recorded.
 func ReportEngineDisplay(eng ReportEngine) string {
 	_, display := engineFromReportProfile(eng)
 	return display
 }
 
-// ModelBenchmarkEvidence aggregates valid throughput measurements across all readable
-// Studio reports, grouped by normalized model keys (report model name, filename, and
-// registry aliases) and engine.
 func (s *Service) ModelBenchmarkEvidence() map[string]ModelEvidenceSummary {
 	_, summaries, apiErr := s.Reports()
 	if apiErr != nil || len(summaries) == 0 {
@@ -132,8 +124,6 @@ func (s *Service) ModelBenchmarkEvidence() map[string]ModelEvidenceSummary {
 	return s.ModelBenchmarkEvidenceWith(summaries, history)
 }
 
-// ModelBenchmarkEvidenceWith aggregates throughput measurements reusing already-scanned
-// report summaries and run history to avoid redundant disk scans during full refreshes.
 func (s *Service) ModelBenchmarkEvidenceWith(summaries []ReportSummary, history RunHistoryResponse) map[string]ModelEvidenceSummary {
 	if len(summaries) == 0 {
 		return map[string]ModelEvidenceSummary{}
@@ -410,8 +400,6 @@ func bestSpeedFromEvidence(evidence map[string]ModelEvidenceSummary, modelKey, e
 	return nil, false
 }
 
-// BestSpeedFor returns the best recorded throughput for model (optionally filtered to a
-// specific engine). Returns (nil, false) when no valid measurement exists.
 func (s *Service) BestSpeedFor(model, engine string) (*EngineSpeedRecord, bool) {
 	modelKey := NormalizeModelEvidenceKey(model)
 	if modelKey == "" {

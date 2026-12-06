@@ -68,8 +68,6 @@ func waitTaskTerminal(t *testing.T, svc *core.Service, taskID string, timeout ti
 	return core.RunTask{}
 }
 
-// INV-SVC-03: Concurrent standalone services bind distinct ports, survive restart under
-// KeepServicesOnQuit, get adopted with matching PID/port, and stop independently without orphans.
 func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 	allowParallel(t)
 	env, svc1, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Multi-A.gguf", "Multi-B.gguf"})
@@ -127,20 +125,17 @@ func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 	assertEndpointHTTP(t, runA.Endpoint, true)
 	assertEndpointHTTP(t, runB.Endpoint, true)
 
-	// Shut down svc1 with KeepServicesOnQuit=true -> both processes must stay alive.
 	shutCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	_ = svc1.Shutdown(shutCtx)
 	cancel()
 	assertEndpointHTTP(t, runA.Endpoint, true)
 	assertEndpointHTTP(t, runB.Endpoint, true)
 
-	// Open fresh svc2 on the same workspace -> both live services must be adopted.
 	svc2, err := core.New(ctx, env.Options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		// Ensure neither engine process leaks even if assertions fail.
 		c, done := context.WithTimeout(context.Background(), 15*time.Second)
 		defer done()
 		_ = svc2.ShutdownWithOptions(c, true)
@@ -169,7 +164,6 @@ func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 		t.Fatalf("adopted service B mismatch: got=%+v want pid=%d port=%d", gotByID[runB.ServiceID], runB.Pid, runB.Port)
 	}
 
-	// Stopping A must leave B running; stopping B leaves zero services and no surviving endpoints.
 	if _, apiErr := svc2.StopManagedService(runA.ServiceID); apiErr != nil {
 		t.Fatalf("StopManagedService A: %+v", apiErr)
 	}
@@ -214,8 +208,6 @@ func runSingleSVGBenchmark(t *testing.T, svc *core.Service, engineName, modelNam
 	return waitTaskTerminal(t, svc, tasks[0].TaskId, 2*time.Minute)
 }
 
-// INV-RPT-02: CreateReport merges real sealed runs into studio.json v3 and CompareReports
-// aligns runs, computes speed ratio, and preserves nil for missing quality metrics.
 func TestReportCreateAndCompareRealCLI(t *testing.T) {
 	allowParallel(t)
 	_, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Report-Model.gguf"})
@@ -268,15 +260,12 @@ func TestReportCreateAndCompareRealCLI(t *testing.T) {
 	if cmp.Runs[0].SpeedMetric == "" || cmp.Runs[0].SpeedupRatio == nil || *cmp.Runs[0].SpeedupRatio <= 0 {
 		t.Fatalf("expected positive speedup ratio, got %+v", cmp.Runs[0])
 	}
-	// SVG-only bundle has no rule-graded quality denominator -> must stay nil, never fabricated 0.
 	if cmp.Runs[0].Left.Rate != nil || cmp.Runs[0].Right.Rate != nil {
 		t.Fatalf("expected nil quality pass rate for SVG-only runs, got left=%v right=%v",
 			cmp.Runs[0].Left.Rate, cmp.Runs[0].Right.Rate)
 	}
 }
 
-// INV-DIRTY-01: Studio refuses to auto-bypass a dirty host while the recorded old process is
-// still alive, and auto-recovers via --recovery-confirm/--recovery-note once it is dead.
 func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 	allowParallel(t)
 	env, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Dirty-A.gguf", "Dirty-B.gguf"})
@@ -319,7 +308,6 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 		}
 	}
 
-	// 1. Old dirty process (liveB) is still alive -> Studio must NOT pass --recovery-confirm; CLI must block.
 	writeDirty("tok-still-alive", liveB)
 	blocked := runSingleSVGBenchmark(t, svc, engineName, models[0], liveA)
 	if blocked.State != "failed" {
@@ -336,7 +324,6 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 		}
 	}
 
-	// 2. Stop liveB so the old dirty process is genuinely dead -> Studio auto-recovers via real CLI.
 	if _, apiErr := svc.StopManagedService(liveB.ServiceID); apiErr != nil {
 		t.Fatalf("StopManagedService B: %+v", apiErr)
 	}

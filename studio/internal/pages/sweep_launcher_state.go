@@ -12,7 +12,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-// sweepLauncher holds the "best config" form; values[field] is the set of checked candidates.
 type sweepLauncher struct {
 	mode                           string
 	combo                          sweepComboLauncher
@@ -45,7 +44,6 @@ func (s *viewState) sweepState() *sweepLauncher {
 	return s.sweep
 }
 
-// syncSweepSelection clears stale confirmation and invalid preset choices after model/engine changes.
 func (s *viewState) syncSweepSelection() {
 	l := s.sweepState()
 	key := s.engine + "\x00" + s.model
@@ -126,7 +124,6 @@ func (s *viewState) sweepAxesAndError() ([]core.SweepAxis, string) {
 	return collectSweepAxes(s.serviceParamsEngineFamily(s.engine), l.values, l.customValues, model, hasModel)
 }
 
-// collectSweepAxes turns checked and custom candidates into axes in family order, deduplicating equal values.
 func collectSweepAxes(family string, values map[core.RunParamField]map[string]bool, custom map[core.RunParamField]string, model core.ModelAsset, hasModel bool) ([]core.SweepAxis, string) {
 	var axes []core.SweepAxis
 	for _, field := range core.SweepAxesForFamily(family) {
@@ -189,7 +186,6 @@ func (s *viewState) sweepHasOrphanedService() bool {
 	return false
 }
 
-// sweepEnvKey captures the hardware snapshot and service states a memory plan depends on.
 func (s *viewState) sweepEnvKey() (capturedAt, snapshot string, services []string) {
 	dev, eng, svcs := s.device, s.engineState, s.managedServices
 	switch {
@@ -242,7 +238,6 @@ func (s *viewState) sweepPlanCacheKey(req core.SweepPlanRequest) string {
 	return string(raw)
 }
 
-// refreshSweepPlan recomputes the preview only when valid base, axes, hardware or service state changed.
 func (s *viewState) refreshSweepPlan() {
 	l := s.sweepState()
 	clearPlan := func() { l.planKey, l.plan, l.planErr = "", nil, nil }
@@ -307,7 +302,6 @@ func sweepPendingCount(plan *core.SweepPlan) int {
 	return n
 }
 
-// sweepNodeBlockReason covers the target machine: a remote node only needs to be online, this machine needs its environment.
 func (s *viewState) sweepNodeBlockReason() string {
 	switch {
 	case s.remoteView() && !s.activeNode().Online:
@@ -322,7 +316,6 @@ func (s *viewState) sweepNodeBlockReason() string {
 	return ""
 }
 
-// sweepContinueBlocked judges Continue by the batch's own node, not by whichever node the sidebar shows.
 func (s *viewState) sweepContinueBlocked(rec core.SweepRecord) bool {
 	if nodeID := cmp.Or(rec.NodeID, core.LocalNodeID); nodeID != core.LocalNodeID {
 		node, ok := s.findNode(nodeID)

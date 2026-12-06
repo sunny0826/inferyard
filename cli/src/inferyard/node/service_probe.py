@@ -21,7 +21,7 @@ from inferyard.errors import PreflightError
 from inferyard.node.service_args import merge_extra_service_flags, replace_or_append_flag
 from inferyard.platforms.identity import process_start_ticks
 
-MEMORY_DELTA_THRESHOLD = 16 * 1024 * 1024  # 16 MiB
+MEMORY_DELTA_THRESHOLD = 16 * 1024 * 1024
 DEFAULT_READY_TIMEOUT = 180.0
 DEFAULT_PROBE_INTERVAL = 0.25
 DEFAULT_MEMORY_INTERVAL = 3.0
@@ -117,7 +117,6 @@ def terminate_tree(pid: int, start_ticks: int, *, graceful_timeout: float = 5) -
         forced_reason = "graceful_stop_timeout" if _await_exit([root], graceful_timeout) else None
     except psutil.NoSuchProcess:
         pass
-    # Collect any surviving descendants even if root exited gracefully.
     targets: dict[int, psutil.Process] = {p.pid: p for p in snapshot}
     for proc in _postorder(root):
         targets[proc.pid] = proc

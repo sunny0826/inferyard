@@ -22,7 +22,6 @@ const (
 	ManagedStrataInstallMode       = "strata"
 )
 
-// StrataSetupRequest describes a managed install or upgrade of the official Strata Terminal.
 type StrataSetupRequest struct {
 	DisplayVersion string `json:"display_version,omitempty"`
 	TerminalURL    string `json:"terminal_url,omitempty"`
@@ -41,7 +40,6 @@ type strataRuntimeReceipt struct {
 	TerminalVersion string `json:"terminal_version"`
 }
 
-// strataFeedURL derives the signed release feed folder that publishes a Terminal archive.
 func strataFeedURL(terminalURL string) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(terminalURL), "/")
 	if idx := strings.Index(trimmed, "/releases/download/"); idx > 0 {
@@ -103,7 +101,6 @@ func (s *Service) activeStrataSetupLocked() (*downloadEntry, bool) {
 	return nil, false
 }
 
-// CreateStrataSetup starts a managed Strata Terminal install into the engines root.
 func (s *Service) CreateStrataSetup(req StrataSetupRequest, replaced *replacedEngineTarget) (DownloadTask, *ApiError) {
 	return s.createStrataSetup(req, replaced, "")
 }
@@ -274,8 +271,6 @@ func (s *Service) runStrataSetup(ctx context.Context, binary string, d *download
 			s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
 			if doneOK {
 				go func() {
-					// The old version is removed only after this task leaves the downloading state; the
-					// workspace-busy guard still protects running services, benchmarks, and sweeps.
 					s.cleanupReplacedManagedStrataEngine(d.replacedEngine, instPath)
 					s.VerifyEngines()
 					_ = s.RefreshAssets()
@@ -317,7 +312,6 @@ func readStrataRuntimeReceipt(dir string) (strataRuntimeReceipt, bool) {
 
 var strataReleaseDir = regexp.MustCompile(`^strata-v(\d+(?:\.\d+)+)$`)
 
-// strataInstalledVersion reads the release version from a managed receipt or a versioned install directory.
 func strataInstalledVersion(roots []string) string {
 	for _, root := range roots {
 		if receipt, ok := readStrataRuntimeReceipt(root); ok {
@@ -346,7 +340,6 @@ func managedStrataInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, r
 	return managedEngineInstallDir(rawInstPath, canonInstPath, wsEnginesRoot, resultsRoot)
 }
 
-// strataTerminalArtifact returns the pinned official Terminal archive for a platform.
 func strataTerminalArtifact(platform string) (EngineArtifact, bool) {
 	family, ok := DefaultEngineCatalog().FamilyByID("strata")
 	if !ok {
@@ -364,7 +357,6 @@ func strataTerminalArtifact(platform string) (EngineArtifact, bool) {
 	return EngineArtifact{}, false
 }
 
-// matchStrataTerminalAsset picks the official Terminal archive from a GitHub release.
 func matchStrataTerminalAsset(assets []remoteReleaseAsset, platform string) (remoteReleaseAsset, bool) {
 	markers := map[string][]string{
 		"darwin/arm64":  {"macos-arm64"},
@@ -383,7 +375,6 @@ func matchStrataTerminalAsset(assets []remoteReleaseAsset, platform string) (rem
 		if !slices.ContainsFunc(markers[strings.TrimSpace(platform)], func(marker string) bool { return strings.Contains(name, marker) }) {
 			continue
 		}
-		// One release can ship several Terminal builds per platform; the newest wins, as install-manifest.txt does.
 		if best == nil {
 			best = &a
 		} else if newerStrataAsset(a, *best) {
@@ -396,8 +387,6 @@ func matchStrataTerminalAsset(assets []remoteReleaseAsset, platform string) (rem
 	return *best, true
 }
 
-// newerStrataAsset orders Terminal archives by numeric version segments; Terminal versions such as
-// "0.1.74.1" have four segments and are not engine release tags.
 func newerStrataAsset(candidate, current remoteReleaseAsset) bool {
 	parse := func(name string) []int {
 		rest := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "strata-control-")

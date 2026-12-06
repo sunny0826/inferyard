@@ -155,7 +155,6 @@ def test_prepare_venv_fresh_and_upgrade_writes_unified_receipt(tmp_path: Path, m
     assert inst_doc["version"] == "0.31.0+cpu"
     original_installed_at = receipt["installed_at"]
 
-    # Upgrade in place updates version and preserves release/build/source metadata.
     code_up, res_up = prepare_venv_app.execute(
         CommandRequest(
             "engine prepare-venv",
@@ -181,7 +180,6 @@ def test_prepare_venv_fresh_and_upgrade_writes_unified_receipt(tmp_path: Path, m
 def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch):
     dest = tmp_path / "engines" / "mlx-fail"
 
-    # Missing packages and wheel_urls is blocked without creating target.
     code, res = prepare_venv_app.execute(
         CommandRequest("engine prepare-venv", family="mlx-lm", out=dest)
     )
@@ -189,7 +187,6 @@ def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch
     assert res.limitations == ("invalid_input",)
     assert not dest.exists()
 
-    # Leading-dash package spec is rejected.
     code_flag, res_flag = prepare_venv_app.execute(
         CommandRequest(
             "engine prepare-venv",
@@ -201,7 +198,6 @@ def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch
     assert code_flag == 2
     assert res_flag.limitations == ("invalid_input",)
 
-    # Partial venv dir is cleaned up on pip install failure.
     def failing_run(cmd, **_kwargs):
         if cmd[1] == "venv":
             _make_exec(_venv_py(dest))
@@ -222,7 +218,6 @@ def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch
     assert res_err.limitations == ("engine_install_failed",)
     assert not dest.exists()
 
-    # Dependency-only wheel (e.g. mlx without mlx-lm) must fail before registration and clean up.
     dep_only = tmp_path / "engines" / "mlx-dep-only"
 
     def dep_only_run(cmd, **_kwargs):
@@ -250,7 +245,6 @@ def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch
     assert res_dep.details == {"failure_cause": "engine_package_missing:mlx-lm"}
     assert not dep_only.exists()
 
-    # Upgrade must reject a symlinked install directory without invoking uv.
     if os.name != "nt":
         real_dir = tmp_path / "engines" / "real-mlx"
         real_py = _venv_py(real_dir)
@@ -352,7 +346,6 @@ def test_engine_prepare_writes_managed_receipt_for_llama_and_ninfer_and_blocks_s
     assert ninfer_receipt["version"] == "v0.4.2"
     assert (ninfer_out / "installation.json").is_file()
 
-    # Smuggled receipts (top-level or nested inside a wrapper directory) must be rejected.
     for archive_name, member_path in (
         ("smuggle.tar.gz", MANAGED_ENGINE_RECEIPT_NAME),
         ("nested-receipt.tar.gz", f"llama-wrap/{MANAGED_ENGINE_RECEIPT_NAME}"),
@@ -396,7 +389,6 @@ def test_cli_assets_scan_discovers_managed_installations_and_respects_meta_flag(
     tmp_path: Path, capsys
 ):
     engines = tmp_path / "engines"
-    # 1. Binary llama-cpp with managed receipt only.
     llama_dir = engines / "llama-cpp-b12887"
     llama_bin = llama_dir / "llama-server"
     _make_exec(llama_bin)
@@ -411,7 +403,6 @@ def test_cli_assets_scan_discovers_managed_installations_and_respects_meta_flag(
         ),
         encoding="utf-8",
     )
-    # 2. Managed venv engine (vllm).
     vllm_dir = engines / "vllm-0.31.0"
     vllm_py = _venv_py(vllm_dir)
     _make_exec(vllm_py)
@@ -434,7 +425,6 @@ def test_cli_assets_scan_discovers_managed_installations_and_respects_meta_flag(
         ),
         encoding="utf-8",
     )
-    # 3. External binary wrapped by installation.json inside engines/ must be ignored.
     ext_bin = tmp_path / "homebrew" / "llama-server"
     _make_exec(ext_bin)
     ext_wrap = engines / "llama-cpp-upstream-1.1.0"
@@ -455,7 +445,6 @@ def test_cli_assets_scan_discovers_managed_installations_and_respects_meta_flag(
     for item in res_basic.details["engines"]:
         assert set(item.keys()) == {"path", "receipt", "modified_ns"}
 
-    # CLI flag --include-engine-meta returns normalized managed metadata.
     exit_code = cli_main(["assets", "scan", "--engine-root", str(engines), "--include-engine-meta"])
     assert exit_code == 0
     payload = json.loads(capsys.readouterr().out)

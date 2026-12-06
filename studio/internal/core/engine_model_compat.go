@@ -27,7 +27,6 @@ var polystrataSupportedGGUFArchs = []string{
 	"clover_moe",
 }
 
-// IsPrismOnlyGGUF reports GGUF quantizations only PrismML llama.cpp builds can load.
 func IsPrismOnlyGGUF(model ModelAsset) bool {
 	if model.Format == "directory" || model.Format == "strata_pack" || model.Format == "ninfer" {
 		return false
@@ -50,7 +49,6 @@ func IsNonPrismLlamaEngine(eng EngineAsset) bool {
 	return eng.Kind == "local_installation" || strings.TrimSpace(eng.Version) != ""
 }
 
-// IsQwen4GGUF reports GGUF models requiring llama.cpp b12969+ Qwen4 architecture support.
 func IsQwen4GGUF(model ModelAsset) bool {
 	if model.Format == "directory" || model.Format == "strata_pack" || model.Format == "ninfer" {
 		return false
@@ -86,7 +84,6 @@ func llamaVersionSupportsQwen4(raw string) (supported bool, known bool) {
 	return false, false
 }
 
-// SupportsQwen4LlamaVersion reports whether any candidate version string proves llama.cpp b12969+ (or v1.2.0+).
 func SupportsQwen4LlamaVersion(candidates ...string) bool {
 	for _, cand := range candidates {
 		if supported, known := llamaVersionSupportsQwen4(cand); known {
@@ -96,7 +93,6 @@ func SupportsQwen4LlamaVersion(candidates ...string) bool {
 	return false
 }
 
-// EngineWithVerifiedVersion enriches an engine with verified engine-check version metadata when its own version is unset.
 func EngineWithVerifiedVersion(eng EngineAsset, el EngineEligibility) EngineAsset {
 	if strings.TrimSpace(eng.Version) != "" || el.State != EngineCheckEligible {
 		return eng
@@ -109,7 +105,6 @@ func EngineWithVerifiedVersion(eng EngineAsset, el EngineEligibility) EngineAsse
 	return eng
 }
 
-// SupportsQwen4LlamaEngine reports whether a llama.cpp engine build supports Qwen4 GGUF models.
 func SupportsQwen4LlamaEngine(eng EngineAsset) bool {
 	if eng.Family != "" && eng.Family != "llama-cpp" {
 		return false
@@ -117,7 +112,6 @@ func SupportsQwen4LlamaEngine(eng EngineAsset) bool {
 	return SupportsQwen4LlamaVersion(eng.Version, eng.Name, eng.Path)
 }
 
-// CompatibleStandaloneEngine reports whether a standalone service can serve the model on the engine.
 func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 	if IsPrismOnlyGGUF(model) {
 		return model.Format == "gguf" && (eng.Family == "" || eng.Family == "llama-cpp") && !IsNonPrismLlamaEngine(eng)

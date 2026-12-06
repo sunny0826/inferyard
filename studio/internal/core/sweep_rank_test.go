@@ -62,7 +62,6 @@ func TestRankSweepItemsKeepsMissingMetricsOutOfRanking(t *testing.T) {
 func TestRankSweepItemsOrdersRepeatedlyByRule(t *testing.T) {
 	items := []SweepItem{rankItem(0, 110, 30), rankItem(1, 109, 50), rankItem(2, 100, 80), rankItem(3, 107, 70)}
 	r := RankSweepItems(items, 20, nil)
-	// 1 ties 0 and is faster; then 0 vs 3 (gap 3) keeps quality; 3 before 2.
 	if !slices.Equal(r.Qualified, []int{1, 0, 3, 2}) {
 		t.Fatalf("order %v", r.Qualified)
 	}
@@ -82,13 +81,11 @@ func withDecode(it SweepItem, tps float64) SweepItem {
 }
 
 func TestSweepRanksByDecodeOnlyWhenEveryItemHasIt(t *testing.T) {
-	// Output throughput says #0 is too slow; decode speed says both clear the floor, so quality picks #0.
 	slow, fast := withDecode(rankItem(0, 110, 6), 32), withDecode(rankItem(1, 90, 25), 40)
 	got := RecommendSweep([]SweepItem{slow, fast}, 20)
 	if got.SpeedMetric != SweepSpeedDecode || got.Index == nil || *got.Index != 0 {
 		t.Fatalf("decode batch: %+v", got)
 	}
-	// One item without decode speed (e.g. vLLM) puts the whole batch back on output throughput.
 	mixed := RecommendSweep([]SweepItem{withDecode(rankItem(0, 110, 6), 32), rankItem(1, 90, 25)}, 20)
 	if mixed.SpeedMetric != SweepSpeedOutput || mixed.Index == nil || *mixed.Index != 1 {
 		t.Fatalf("mixed batch must not mix metrics: %+v", mixed)
@@ -104,7 +101,6 @@ func TestSweepDisplayMetricHonoursTheSavedRecommendation(t *testing.T) {
 	if SweepDisplayMetric(live) != SweepSpeedDecode {
 		t.Fatal("a running batch shows its live metric")
 	}
-	// A record saved before speed_metric existed was ranked by output throughput.
 	old := SweepRecord{Items: items, Recommendation: &SweepRecommendation{Nearest: []int{0}}}
 	if SweepDisplayMetric(old) != SweepSpeedOutput {
 		t.Fatal("older recommendations must keep showing output throughput")

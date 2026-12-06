@@ -103,7 +103,6 @@ def test_directory_acquire_resume_preserves_completed_parts_against_eof_200_zero
             start = int(raw_range.removeprefix("bytes=").split("-", 1)[0])
             if start >= len(payload):
                 past_eof_hits.append(file_path)
-                # Simulate ModelScope Git blob handler returning empty 200 OK on past-EOF Range.
                 return httpx.Response(200, content=b"")
         if file_path == "model.safetensors":
             if fail_weights:

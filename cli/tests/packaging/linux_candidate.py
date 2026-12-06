@@ -139,9 +139,6 @@ def prepare_linux_candidate(
             ]
         )
         candidate_path = out / "candidate.toml"
-        # Cloud Linux VMs omit ACPI profile/governor/power_supply sysfs nodes.
-        # Mirror Studio E2E's explicit admission policy so preflight accepts the VM
-        # while still recording all observed differences.
         from inferyard.config.toml_writer import render
 
         doc = tomllib.loads(candidate_path.read_text(encoding="utf-8"))

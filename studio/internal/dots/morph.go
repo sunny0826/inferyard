@@ -5,7 +5,6 @@ import (
 	"sort"
 )
 
-// MorphName identifies how a dot-matrix transitions between patterns or states.
 type MorphName string
 
 const (
@@ -18,10 +17,8 @@ const (
 	MorphNone     MorphName = "none"
 )
 
-// DefaultMorphDurationMs is Dots Engine's standard morph transition length.
 const DefaultMorphDurationMs = 560.0
 
-// AllMorphs lists the 6 animated morph kinds in canonical order.
 var AllMorphs = []MorphName{
 	MorphWave,
 	MorphImplode,
@@ -31,7 +28,6 @@ var AllMorphs = []MorphName{
 	MorphFly,
 }
 
-// Showing captures what a dot-matrix is currently displaying at a moment in time.
 type Showing struct {
 	Track    *Track
 	HasStart bool
@@ -39,7 +35,6 @@ type Showing struct {
 	Input    float64
 }
 
-// MorphOptions configures a dot-to-dot morph bake.
 type MorphOptions struct {
 	NowMs      float64
 	Speed      float64
@@ -200,7 +195,7 @@ func morphOrderAndFlash(kind MorphName, u, v float64, l *Lattice, index int) (or
 		return Hash(float64(index) + 0.5), 0.3
 	case MorphFlow:
 		return 0, 0
-	default: // MorphWave
+	default:
 		return math.Hypot(u, v) / reach, 0.45
 	}
 }
@@ -296,7 +291,6 @@ func flyMorph(from Showing, to *Track, opts MorphOptions) *Track {
 	return tr
 }
 
-// MorphTrack bakes a one-shot transition track from an active Showing to target to.
 func MorphTrack(from Showing, to *Track, opts MorphOptions) *Track {
 	if opts.Kind == MorphFly {
 		return flyMorph(from, to, opts)

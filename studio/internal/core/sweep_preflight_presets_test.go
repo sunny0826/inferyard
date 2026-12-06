@@ -13,7 +13,6 @@ import (
 )
 
 func TestSweepContinuePreflightPresetSafetyAndLegacyQualityBackfill(t *testing.T) {
-	// 1. ContinueSweep preflight failure (missing model) leaves running services untouched.
 	env := newSweepStoreEnv(t, "", 1, 0)
 	env.s.sweepTarget = &localSweepTarget{s: env.s}
 	intRec := sweepRunnerRecord("preflight-miss", 4096)
@@ -40,7 +39,6 @@ func TestSweepContinuePreflightPresetSafetyAndLegacyQualityBackfill(t *testing.T
 		t.Fatal("ContinueSweep stopped live-svc despite preflight failure")
 	}
 
-	// 2. Corrupt service-presets.json fails closed without overwriting; duplicate returns preset_exists conflict.
 	presetPath := filepath.Join(env.ws, "service-presets.json")
 	corruptBody := "{corrupt-json"
 	if err := os.WriteFile(presetPath, []byte(corruptBody), 0o600); err != nil {
@@ -67,7 +65,6 @@ func TestSweepContinuePreflightPresetSafetyAndLegacyQualityBackfill(t *testing.T
 		t.Fatalf("explicit overwrite failed: %v", err)
 	}
 
-	// 3. LoadSweep backfills QualityComplete from studio.json for legacy records missing quality_complete.
 	repCompleteDir := filepath.Join(env.ws, "reports", "rep-complete")
 	repPartialDir := filepath.Join(env.ws, "reports", "rep-partial")
 	writeSweepQualityReport(t, repCompleteDir, "r1", true)
@@ -110,7 +107,6 @@ func TestSweepRound3Regressions(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
 	env.s.sweepTarget = &localSweepTarget{s: env.s}
 
-	// 1. Registered model/engine whose file was removed on disk fails PreflightItem before stopping services.
 	modelFile := filepath.Join(env.ws, "models", "tiny.gguf")
 	engineFile := filepath.Join(env.ws, "engines", "llama", "llama-server")
 	mustWriteFile(t, modelFile, []byte("gguf"), 0o600)
@@ -152,7 +148,6 @@ func TestSweepRound3Regressions(t *testing.T) {
 	if !kept {
 		t.Fatal("ContinueSweep stopped live-svc after model file removal")
 	}
-	// Restore model and remove engine binary instead.
 	mustWriteFile(t, modelFile, []byte("gguf"), 0o600)
 	if err := os.Remove(engineFile); err != nil {
 		t.Fatal(err)
@@ -161,7 +156,6 @@ func TestSweepRound3Regressions(t *testing.T) {
 		t.Fatal("ContinueSweep proceeded after registered engine binary was removed")
 	}
 
-	// 2. Malformed preset entry (missing engine) fails closed without overwriting; in-workspace symlink stays readable & writable.
 	presetPath := filepath.Join(env.ws, "service-presets.json")
 	malformed := `{"version":1,"presets":[{"preset_name":"broken","model":"m"}]}`
 	if err := os.WriteFile(presetPath, []byte(malformed), 0o600); err != nil {
@@ -196,7 +190,6 @@ func TestSweepRound3Regressions(t *testing.T) {
 		t.Fatalf("expected 2 presets through symlink, got %d", len(after))
 	}
 
-	// 3. Mismatched RunID never borrows another run's QualityComplete; ListSweeps does not backfill reports.
 	repBDir := filepath.Join(env.ws, "reports", "rep-b")
 	writeSweepQualityReport(t, repBDir, "run-B", true)
 	p4, v6 := int64(4), int64(6)
@@ -216,7 +209,6 @@ func TestSweepRound3Regressions(t *testing.T) {
 	if loadedMismatch.Items[0].Metrics.QualityComplete != nil {
 		t.Fatalf("run-A borrowed run-B QualityComplete: %+v", loadedMismatch.Items[0].Metrics)
 	}
-	// Exact-match legacy batch stays un-backfilled in ListSweeps and backfills only in LoadSweep.
 	exact := sweepRunnerRecord("legacy-list", 4096)
 	exact.State = SweepStateCompleted
 	exact.Items[0].Status = SweepItemDone
@@ -247,7 +239,6 @@ func TestSweepRound3Regressions(t *testing.T) {
 		t.Fatalf("LoadSweep did not backfill exact match: err=%v metrics=%+v", errExact, loadedExact.Items[0].Metrics)
 	}
 
-	// 4. Local installation.json with missing executable fails PreflightItem before stopping services.
 	instDir := filepath.Join(env.ws, "engines", "local-llama")
 	missingExe := filepath.Join(instDir, "llama-server")
 	instFile := filepath.Join(instDir, "installation.json")
@@ -279,7 +270,6 @@ func TestSweepRound3Regressions(t *testing.T) {
 		t.Fatal("ContinueSweep proceeded with missing installation.json executable")
 	}
 
-	// 5. Unknown key ("preset" instead of "presets") fails closed without overwriting.
 	typoPath := filepath.Join(env.ws, "typo-presets.json")
 	typoBody := `{"version":1,"preset":[{"preset_name":"keep","model":"m","engine":"llama.cpp","context_size":4096}]}`
 	if err := os.WriteFile(typoPath, []byte(typoBody), 0o600); err != nil {
@@ -296,8 +286,6 @@ func TestSweepRound3Regressions(t *testing.T) {
 		t.Fatalf("unknown-key presets file modified: err=%v body=%q", err, string(raw))
 	}
 
-	// 6. Cancelled ctx during preflight returns cancelled instead of sweep_services_running;
-	// user cancel during stop wait persists cancelled + skipped items.
 	cancelledCtx, cancelNow := context.WithCancel(context.Background())
 	cancelNow()
 	if _, apiErr := env.s.ContinueSweep(cancelledCtx, "removed-model", false); apiErr == nil || apiErr.Code != "cancelled" {

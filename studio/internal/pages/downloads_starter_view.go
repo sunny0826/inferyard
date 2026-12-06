@@ -154,7 +154,6 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 	}
 
 	renderBody := func() {
-		// Header row: title + option count + refresh / collapse controls
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				if onCanvas {
@@ -173,7 +172,6 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			})
 		})
 
-		// Hardware summary strip (omitted inside libraryView where sidebar hardware already sits)
 		if hwSummary != "" && !onCanvas {
 			applyMaterial(c, ui.Row(c.Key("starter-hardware-strip")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset, t.Density.Stack), materialSunken).Children(func() {
 				ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
@@ -187,7 +185,6 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			})
 		}
 
-		// Fallback reason notice (e.g. GPU unsupported -> switched to llama.cpp)
 		if rec.Reason != "" && rec.Reason != "polystrata_hardware_fit" && rec.Reason != "benchmark_hardware_fit" {
 			noticeBanner(c, noticeBannerOptions{
 				Kind:    stateInfo,
@@ -196,7 +193,6 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			})
 		}
 
-		// Full-width horizontal comparison rows (aligned metrics across all tiers, zero empty right void)
 		hasScoreCol, hasSpeedCol, defaultSpeedKey := starterAnyBenchmark(opts)
 		rowGap := t.Density.Row
 		if onCanvas {
@@ -212,7 +208,6 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		chosen := opts[st.starterChoice]
 		s.renderStarterRecommendedArgsStrip(c, "starter-recommended-args", chosen)
 
-		// Inline macOS Xcode CLT notice only when a Strata Pack model is selected
 		needsXcodeCLT := chosen.Engine == "polystrata" && chosen.ModelFormat == "strata_pack" && slices.Contains(rec.Notes, "xcode_clt_missing")
 		collapseReveal(c, "starter-xcode-clt-reveal", needsXcodeCLT, 0, func() {
 			applyMaterial(c, ui.Row(c.Key("starter-xcode-clt-hint")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
@@ -225,7 +220,6 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			})
 		})
 
-		// Other hardware/environment notes
 		notes := starterCardNotes(rec.Notes, chosen.Engine == "polystrata")
 		collapseReveal(c, "starter-notes-reveal", len(notes) > 0, 0, func() {
 			ui.Text(c, trf(c, "downloads.starter.notes_line", "notes", strings.Join(notes, tr(c, "downloads.punctuation.semicolon")))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -272,7 +266,6 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			})
 		}
 
-		// Unified bottom bar: crisp compact Surface bar on Canvas, or divided bar inside card
 		if onCanvas {
 			applyMaterial(c, ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(12, t.Card.PaddingX), materialCard).
 				Children(actionRow)

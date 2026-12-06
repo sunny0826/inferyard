@@ -146,12 +146,10 @@ func writeServicePresetsFile(path string, presets []ServicePreset) error {
 	return os.Rename(name, path)
 }
 
-// RecentServices returns all remembered local (Model, Engine) service presets sorted by most recent first.
 func (s *Service) RecentServices() []ServicePreset {
 	return s.RecentNodeServices(LocalNodeID)
 }
 
-// ServicePresetFor looks up the remembered local launch preset for a (model, engine) pair.
 func (s *Service) ServicePresetFor(model, engine string) (ServicePreset, bool) {
 	return s.NodeServicePresetFor(LocalNodeID, model, engine)
 }
@@ -192,12 +190,10 @@ func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
 	return preset, nil
 }
 
-// SaveServicePreset persists or updates launch parameters for a (NodeID, Model, Engine, PresetName) combination.
 func (s *Service) SaveServicePreset(preset ServicePreset) error {
 	return s.saveServicePreset(preset, true)
 }
 
-// SaveServicePresetChecked saves a preset while refusing to overwrite an existing one unless allowOverwrite is true.
 func (s *Service) SaveServicePresetChecked(preset ServicePreset, allowOverwrite bool) error {
 	return s.saveServicePreset(preset, allowOverwrite)
 }
@@ -238,14 +234,12 @@ func (s *Service) saveServicePreset(preset ServicePreset, allowOverwrite bool) e
 	return writeServicePresetsFile(targetPath, updated)
 }
 
-// ServicePresetKey identifies a remembered launch preset within a single node scope.
 type ServicePresetKey struct {
 	Model      string
 	Engine     string
 	PresetName string
 }
 
-// DeleteServicePreset removes a remembered local service launch preset if present.
 func (s *Service) DeleteServicePreset(model, engine, presetName string) error {
 	return s.DeleteNodeServicePreset(LocalNodeID, model, engine, presetName)
 }

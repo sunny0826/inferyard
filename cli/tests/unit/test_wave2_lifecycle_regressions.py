@@ -158,7 +158,6 @@ def test_node_agent_handshake_flushes_hello_and_pending_events_before_publishing
         async def drain(self):
             self.drains += 1
             if self.drains == 1:
-                # Concurrent background event arriving mid-handshake must queue behind hello.
                 await node_agent.queue_event("job.progress", {"seq": 2})
 
         def close(self):
@@ -233,7 +232,6 @@ def test_closed_concurrency_emit_error_stops_siblings_and_propagates():
     }
     with pytest.raises(OSError, match="disk full"):
         asyncio.run(run_closed(spec, SlowAdapter(), failing_emit))
-    # Sibling slot must be signalled to stop promptly without pulling remaining cases.
     assert len(started_cases) <= 1
     assert wait_idle_calls == len(started_cases)
 

@@ -22,7 +22,6 @@ const (
 	traySupersampleFactor = 4
 )
 
-// TrayBadge represents the semantic status dot rendered on the tray icon.
 type TrayBadge uint8
 
 const (
@@ -161,7 +160,6 @@ func sampleIYMark(px, py float64) bool {
 	if py < 8.0 || py > 56.0 || px < 7.0 || px > 60.0 {
 		return false
 	}
-	// Left vertical ruler bar "I" with 2 crisp horizontal tick cutouts on its right edge.
 	if sdRoundedBox(px, py, 7.0, 8.0, 20.0, 56.0, 2.4) <= 0 {
 		inUpperTick := px >= 13.0 && py >= 20.5 && py <= 25.0
 		inLowerTick := px >= 13.0 && py >= 37.0 && py <= 41.5
@@ -169,7 +167,6 @@ func sampleIYMark(px, py float64) bool {
 			return true
 		}
 	}
-	// Right geometric "Y" fork clipped cleanly to the top/bottom cap lines.
 	if sdRoundedBox(px, py, 24.0, 8.0, 60.0, 56.0, 2.0) > 0 {
 		return false
 	}

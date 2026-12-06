@@ -1,5 +1,3 @@
-// Package remixicon provides embedded Remix Icon (https://remixicon.com) line icons for Studio.
-// Upstream icons are licensed under Remix Icon License v1.0 (https://github.com/Remix-Design/RemixIcon/blob/v4.9.1/License).
 package remixicon
 
 import (

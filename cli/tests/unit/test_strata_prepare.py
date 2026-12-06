@@ -67,7 +67,7 @@ def test_prepare_strata_installs_terminal_receipt_and_installation(tmp_path: Pat
     )
     assert details["version"] == "v0.2.26" and details["terminal_version"] == "0.1.74"
     assert details["engine_only"] is True
-    assert details["ready_to_run"] is False  # engine=False: no engine component, so it cannot serve yet
+    assert details["ready_to_run"] is False
     terminal = out / "terminal" / "0.1.74"
     assert (terminal / "bin" / "strata").is_file()
     if os.name != "nt":
@@ -79,7 +79,6 @@ def test_prepare_strata_installs_terminal_receipt_and_installation(tmp_path: Pat
     receipt = json.loads((out / ".inferyard-runtime.json").read_text(encoding="utf-8"))
     assert receipt["definition"] == STRATA_RUNTIME_RECEIPT_DEFINITION
     assert receipt["terminal_version"] == "0.1.74" and len(receipt["archive_sha256"]) == 64
-    # A Terminal without its engine component cannot serve; managed installs add it from the signed feed.
     from inferyard.errors import PreflightError
     from inferyard.platforms.local_engines.detect_polystrata import validate_polystrata_layout
 
@@ -131,7 +130,6 @@ def test_prepare_strata_resume_reuses_matching_terminal(tmp_path: Path) -> None:
     again = prepare_strata(out, terminal=str(archive), resume=True, platform_info=_MACOS, engine=False)
     assert again["resumed"] is True
     assert again["installation_path"] == first["installation_path"]
-    # A resume that omits --release-version keeps the release the matching receipt recorded.
     assert again["version"] == "v0.2.26"
     receipt = json.loads((out / ".inferyard-runtime.json").read_text(encoding="utf-8"))
     assert receipt["release_version"] == "v0.2.26"
@@ -184,7 +182,6 @@ def test_platform_keys_match_pinned_archives_and_feed_selection() -> None:
     assert _platform_key(("Linux", "x86_64")) == "linux/amd64"
     assert _platform_key(("Windows", "AMD64")) == "windows/amd64"
     assert _platform_key(("Darwin", "arm64")) == "darwin/arm64"
-    # The official Windows Terminal ships bin/strata.cmd, not strata.exe.
     assert has_strata_terminal_layout({"bin/strata.cmd", "serve/server.py"})
     assert not has_strata_terminal_layout({"bin/strata.cmd"})
 
@@ -212,7 +209,6 @@ def test_release_version_stays_unknown_without_a_source(tmp_path: Path) -> None:
     details = prepare_strata(
         tmp_path / "engines" / "strata-v0.2.26", terminal=str(archive), platform_info=_MACOS, engine=False
     )
-    # The Terminal build number is not the Strata release; Studio falls back to the directory name.
     assert details["version"] is None
     receipt = json.loads(Path(details["installation_path"]).with_name(".inferyard-runtime.json").read_text(encoding="utf-8"))
     assert receipt["release_version"] == ""

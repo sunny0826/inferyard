@@ -11,7 +11,7 @@ from pathlib import Path
 
 @dataclass(frozen=True, slots=True)
 class TrialOutcome:
-    state: str  # "done" | "failed"
+    state: str
     reason: str | None = None
     run_path: str | None = None
     metrics: dict = field(default_factory=dict)
@@ -112,8 +112,6 @@ class NodeTrialExecutor:
         )
 
         job_dir.mkdir(parents=True, exist_ok=False)
-        # Start the service with the variant flags first, then let the candidate be derived
-        # from that live process (same path as Studio sweeps); declared args then match argv.
         service_id, failure = await self._start_service(params)
         if failure is not None:
             return TrialOutcome("failed", failure)

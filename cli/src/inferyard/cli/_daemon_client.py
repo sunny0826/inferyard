@@ -158,7 +158,6 @@ def _spawn_daemon_background(sock_path: str) -> None:
             os.close(lock_fd)
         return
     try:
-        # Clean stale sockets from older source fingerprints in the same private directory.
         try:
             with os.scandir(daemon_dir) as it:
                 for entry in it:
@@ -253,7 +252,6 @@ def try_daemon_exec(argv: list[str] | None = None) -> int | None:
                 _spawn_daemon_background(sock_path)
             return None
 
-        # Read immediate handshake; if daemon is busy with another request, timeout fast & fallback.
         try:
             hello_raw = _readline_sock(client, buf)
         except TimeoutError, OSError:

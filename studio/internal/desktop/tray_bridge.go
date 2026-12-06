@@ -12,7 +12,6 @@ import (
 	"inferyard/studio/internal/core"
 )
 
-// TrayBridgeOptions customizes navigation and host side effects for the tray status bridge.
 type TrayBridgeOptions struct {
 	OnNavigate     func(page string)
 	WriteClipboard func(text string)
@@ -41,12 +40,10 @@ func (o TrayBridgeOptions) navCallback(page string) func() {
 	return func() { nav(page) }
 }
 
-// ProjectTrayStatus converts core engine snapshots into a stable tray view model.
 func ProjectTrayStatus(engine core.EngineState, services []core.EngineState) TrayEngineStatus {
 	return projectTrayServices(engine, services, 0, nil, TrayBridgeOptions{})
 }
 
-// ProjectTraySnapshot projects the full Studio background state for the tray icon and menu.
 func ProjectTraySnapshot(svc *core.Service, opts TrayBridgeOptions) TrayEngineStatus {
 	if svc == nil {
 		return TrayEngineStatus{State: TrayEngineIdle, Downloads: TrayDownloadSummary{ProgressPct: -1}}
@@ -247,12 +244,10 @@ func trayEngineName(state core.EngineState) string {
 	return ""
 }
 
-// StartTrayStatusBridge pushes an initial snapshot and follows background lifecycle events.
 func StartTrayStatusBridge(ctx context.Context, svc *core.Service, tray *TrayController) {
 	StartTrayStatusBridgeWithOptions(ctx, svc, tray, TrayBridgeOptions{})
 }
 
-// StartTrayStatusBridgeWithOptions starts the tray bridge with navigation and host callbacks.
 func StartTrayStatusBridgeWithOptions(ctx context.Context, svc *core.Service, tray *TrayController, opts TrayBridgeOptions) {
 	if svc == nil || tray == nil {
 		return

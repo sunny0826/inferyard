@@ -194,7 +194,6 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 		t.Fatalf("explicit --hub CLICommand must pin --ca-sha256, got %q", session.CLICommand)
 	}
 	handler := h.hub.joinHTTPHandler()
-	// Non-code probes such as /favicon.ico must not lock out a valid pairing session.
 	for range maxPairingFailures + 2 {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
@@ -210,8 +209,6 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 	if session.Code == wrongCode {
 		wrongCode = "000001"
 	}
-	// Repeated broadcasts of the same failed (nonce, MAC) probe from one user typo
-	// must deduplicate to a single attempt instead of immediately locking out the session.
 	const dupNonce = "0123456789abcdef0123456789abcdef"
 	dupMAC := strings.Repeat("0", 64)
 	for range maxPairingFailures + 5 {
@@ -223,7 +220,6 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 		t.Fatal("retransmitted identical failed probe unexpectedly locked out pairing session")
 	}
 
-	// Mix invalid attempts across HTTP code lookup, distinct discovery probe, and TLS code validation.
 	for i := range maxPairingFailures - 3 {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+wrongCode, nil))
@@ -237,7 +233,6 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 	if _, ok := h.hub.validPairingCode(wrongCode); ok {
 		t.Fatal("wrong TLS pairing code unexpectedly succeeded")
 	}
-	// The 10th failed attempt must invalidate the active pairing session completely.
 	if _, ok := h.hub.ActivePairingSession(); ok {
 		t.Fatal("pairing session stayed active after exceeding maxPairingFailures")
 	}
@@ -252,7 +247,6 @@ func TestPairingApprovalAfterHandshakeDeadlineSucceeds(t *testing.T) {
 	h := startTestHub(t)
 	h.hub.handshakeTTL = 30 * time.Millisecond
 	_, _, reader, request := h.beginPairingWithTTL(t, 5*time.Second)
-	// Approve after the initial handshake deadline has elapsed, still well within the pairing TTL.
 	time.Sleep(60 * time.Millisecond)
 	credentials, err := h.hub.DecidePairing(PairingDecision{
 		RequestID: request.RequestID, Option: PairingApprove,

@@ -19,8 +19,6 @@ func (s *viewState) shellContentTitle(c *ui.Context, trailingMeta func(*ui.Conte
 func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, trailingMeta func(*ui.Context)) {
 	t := tokens(c)
 	collapsed := s.shell != nil && !s.shell.LeftExpanded()
-	// Sidebar shell already insets ContentTitle by 16px on the leading edge (when expanded)
-	// and 16px on the trailing edge (on macOS); add the remaining gap to align seamlessly with Density.Page.
 	sidePad := max(float32(0), t.Density.Page-16)
 	leftPad := sidePad
 	if collapsed {

@@ -210,13 +210,10 @@ func TestLoadSweepKeepsCompletedBatchThatReleasedItsLockMidRead(t *testing.T) {
 	if apiErr := s.saveSweep(&running); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	// The batch owns the queue lock while its last item runs.
 	s.mu.Lock()
 	s.activeSweep, s.activeSweepNode = running.ID, LocalNodeID
 	s.mu.Unlock()
 
-	// Interleave: after the first read sees "running", the runner writes the terminal
-	// state and releases the lock, exactly as runSweep + releaseSweep do.
 	interleave := func() {
 		done := running
 		done.State = SweepStateCompleted
@@ -234,7 +231,6 @@ func TestLoadSweepKeepsCompletedBatchThatReleasedItsLockMidRead(t *testing.T) {
 		t.Fatalf("state = %s, want completed: a batch that finished mid-read must not be rewritten to interrupted", got.State)
 	}
 
-	// A batch that was never active is still reported as interrupted on restart.
 	orphan := sweepFixture("orphan", "2026-11-30T01:00:00Z")
 	orphan.State = SweepStateRunning
 	if apiErr := s.saveSweep(&orphan); apiErr != nil {

@@ -66,9 +66,6 @@ func isIgnoredWindowsVEthernet(name string) bool {
 	return false
 }
 
-// TestRemoteNodeHostInterfacesAndHyperVFilter verifies live host candidate selection
-// on real network interfaces (including preserving Windows Hyper-V External Virtual
-// Switches while excluding WSL/Default Switch/DockerNAT and Fake-IP TUN adapters).
 func TestRemoteNodeHostInterfacesAndHyperVFilter(t *testing.T) {
 	requireLANE2E(t)
 
@@ -140,22 +137,6 @@ func TestRemoteNodeHostInterfacesAndHyperVFilter(t *testing.T) {
 	}
 }
 
-// TestRemoteNodeLANRealBroadcast runs a real-machine cross-host LAN zero-IP UDP
-// broadcast pairing + mTLS agent verification.
-//
-// Manual usage (from repo root):
-//
-//	mise run test:studio:e2e:lan
-//
-// Then run the printed zero-IP `inferyard join <CODE> --state-dir <tmp> --no-autostart`
-// command on a second physical/LAN machine (e.g. a Windows host on the same subnet).
-//
-// Optional environment variables:
-//   - INFERYARD_LAN_HUB_PORT: override hub/UDP port (default 48860 for zero-IP)
-//   - INFERYARD_LAN_READY_FILE: write pairing session JSON here once Hub is listening
-//   - INFERYARD_LAN_WAIT_TIMEOUT: wait timeout for remote join request (default 3m)
-//   - INFERYARD_LAN_AGENT_TIMEOUT: wait timeout for mTLS agent online (default 60s)
-//   - INFERYARD_LAN_SKIP_AGENT=1: stop after pairing approval without waiting for `inferyard agent run`
 func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 	requireLANE2E(t)
 
@@ -227,7 +208,6 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 		}
 	}
 
-	// Verify single-port HTTP join script mux over a real LAN IP.
 	primaryLAN := lanHosts[0]
 	verifyJoinScripts(t, net.JoinHostPort(primaryLAN, hubPort), session.Code)
 

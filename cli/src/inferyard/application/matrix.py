@@ -59,7 +59,6 @@ def execute(request: CommandRequest) -> tuple[int, CommandResult]:
         raise ValueError("unsupported matrix command")
     lock_fd = None
     try:
-        # A duplicate dispatch to the same --out exits here, before touching any service.
         lock_fd = acquire_output_lock(request.out, wait=1.0)
         token = os.environ.get(START_TOKEN_ENV, "-")
         print(f"{STARTED_MARKER} token={token} pid={os.getpid()}", file=sys.stderr, flush=True)

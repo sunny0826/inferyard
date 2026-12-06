@@ -42,7 +42,6 @@ type BundleProgress struct {
 	BlockedReason *string         `json:"blocked_reason"`
 }
 
-// ResolveLocalizedText extracts a display string from a JSON string or locale map.
 func ResolveLocalizedText(raw json.RawMessage, lang string) string {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -69,6 +68,7 @@ func ResolveLocalizedText(raw json.RawMessage, lang string) string {
 	}
 	return ""
 }
+
 type ProgressReport struct {
 	Status string   `json:"status"`
 	Path   *string  `json:"path"`

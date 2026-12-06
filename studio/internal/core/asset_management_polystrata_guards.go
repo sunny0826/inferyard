@@ -405,7 +405,6 @@ func polystrataInstallHasExternalDependents(u UserSettings, paths *BoundPaths, w
 		}
 	}
 
-	// Verify surviving Registry models keep identical availability & resolved assets after uninstall.
 	beforeModels, _ := scanPolystrataModelConfigs(knownInstalls, managedDataDirs)
 	afterInstalls := make([]string, 0, len(knownInstalls))
 	for _, rawInst := range knownInstalls {

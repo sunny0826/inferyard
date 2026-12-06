@@ -56,14 +56,12 @@ func TestResetActivePageClearsTransientStateAndPreservesDirtySelections(t *testi
 		t.Fatalf("expected settingsTab reset to general, got %d", s.settingsTab)
 	}
 
-	// Clean reportChoices should close reportDialogOpen on benchmarks/reports reset.
 	s.resetActivePage("benchmarks")
 	if s.detailID != "" || s.detailCaseID != "" || s.benchmarksTab != benchmarksTabTasks ||
 		s.historyDetailPath != "" || s.benchFlowOpen || s.reportDialogOpen {
 		t.Fatalf("expected benchmarks transient state cleared")
 	}
 
-	// Dirty reportChoices must preserve reportDialogOpen across benchmarks & reports reset.
 	s.reportDialogOpen = true
 	s.reportChoices.Add("/tmp/run-1")
 	s.resetActivePage("reports")
@@ -151,7 +149,6 @@ func TestEnglishPluralCatalogRulesAndUnitConsistency(t *testing.T) {
 		}
 	}
 
-	// Hard contract: zh-Hans speed.select.spec_summary keeps singular "token" per glossary.
 	if gotZh := l10n.Tf("zh-Hans", "speed.select.spec_summary", "bundle", "zh-context-speed", "samples", 5); gotZh != "zh-context-speed · 5 次测量 · 每次输出 256 token" {
 		t.Fatalf("unexpected zh-Hans speed.select.spec_summary: %q", gotZh)
 	}

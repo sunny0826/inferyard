@@ -51,7 +51,6 @@ func (s *viewState) renderReadOnlySweepsFallback(c *ui.Context) {
 	})
 }
 
-// renderSweepListRow renders one sweep batch row inside the Benchmarks list.
 func (s *viewState) renderSweepListRow(c *ui.Context, rec core.SweepRecord) {
 	s.renderSweepListRowWithTask(c, rec, nil)
 }
@@ -341,7 +340,6 @@ func sweepProgressCounts(rec core.SweepRecord) (done, failed, excluded, skipped,
 	return
 }
 
-// sweepElapsedText includes final service teardown by taking the latest of rec.UpdatedAt and item FinishedAt.
 func sweepElapsedText(rec core.SweepRecord, nowFn func() time.Time) string {
 	return sweepElapsedTextFor(l10n.CurrentLocale(), rec, nowFn)
 }
@@ -381,7 +379,6 @@ func formatSweepPassRate(m *core.ReportCompareMetrics) string {
 	return reportNumber(m.Passed) + " / " + reportNumber(m.Valid)
 }
 
-// formatSweepSpeed shows the speed the floor is checked against under the batch's metric.
 func formatSweepSpeed(m *core.ReportCompareMetrics, metric string) string {
 	v := core.SweepSpeedTPS(m, metric)
 	if v == nil {
@@ -390,7 +387,6 @@ func formatSweepSpeed(m *core.ReportCompareMetrics, metric string) string {
 	return reportDecimal(*v) + " tok/s"
 }
 
-// sweepSpeedTitleFor labels the speed column with the metric the batch ranks by.
 func sweepSpeedTitleFor(c *ui.Context, metric string) string {
 	loc := contextLocale(c)
 	if metric == core.SweepSpeedDecode {

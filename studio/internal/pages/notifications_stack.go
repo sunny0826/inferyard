@@ -151,7 +151,6 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 			roots := make([]ui.Element, n)
 
 			stack.Children(func() {
-				// Render oldest first so newest (index 0) sits in front.
 				for i := n - 1; i >= 0; i-- {
 					item := visible[i]
 					roots[i] = s.notificationStackCard(c, item, i, n > 1, expanded, reduced, func(h float32) {

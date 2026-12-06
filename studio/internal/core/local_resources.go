@@ -121,8 +121,6 @@ func installationEntries(paths []string) []registryEntry {
 	return entries
 }
 
-// installationModified keeps installation entries sortable against scanned binaries,
-// whose modification time is always observed from disk.
 func installationModified(path string) time.Time {
 	info, err := os.Stat(path)
 	if err != nil {

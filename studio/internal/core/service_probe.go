@@ -15,8 +15,6 @@ import (
 
 const serviceProbeTimeout = 15 * time.Second
 
-// ServiceTestResult reports the outcome of a single minimal connectivity check
-// against an OpenAI-compatible /chat/completions endpoint.
 type ServiceTestResult struct {
 	OK         bool   `json:"ok"`
 	StatusCode int    `json:"status_code"`
@@ -25,14 +23,10 @@ type ServiceTestResult struct {
 	Error      string `json:"error,omitempty"`
 }
 
-// TestServiceEndpoint sends a single minimal chat completion request to
-// strings.TrimRight(baseURL, "/") + "/chat/completions" to verify reachability.
 func (s *Service) TestServiceEndpoint(ctx context.Context, baseURL, model string) ServiceTestResult {
 	return TestServiceEndpoint(ctx, baseURL, model)
 }
 
-// TestServiceEndpoint verifies an OpenAI-compatible chat completions endpoint
-// without persisting any conversation history.
 func TestServiceEndpoint(ctx context.Context, baseURL, model string) ServiceTestResult {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if trimmed == "" {

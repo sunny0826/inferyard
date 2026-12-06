@@ -7,8 +7,6 @@ from pathlib import Path
 
 if importlib.util.find_spec("inferyard") is not None:
     try:
-        # Patch linux_environment BEFORE importing inferyard.runtime.lock (which imports
-        # inferyard.platforms.identity) so every binding of environment_snapshot sees it.
         if platform.system() == "Linux":
             import inferyard.platforms.linux_environment as linux_env_mod
 

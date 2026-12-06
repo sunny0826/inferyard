@@ -81,7 +81,6 @@ func TestLayoutStabilityMorphingButtonEasesAndRespectsReduceMotion(t *testing.T)
 		t.Fatalf("expected smooth ease between short and long widths: short=%.1f mid=%.1f long=%.1f", shortW, midW, longW)
 	}
 
-	// Verify ReduceMotion snaps immediately on the very first frame after label change.
 	rmLabel := "Save"
 	ttRM := ui.NewTesterWith(func(c *ui.Context) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -207,7 +206,6 @@ func TestLayoutStabilityPageTableNarrowViewportActivatesHorizontalScroll(t *test
 	var st pageTableState
 	st.Selected = &sel
 	st.Key = func(i int) any { return i }
-	// 800px window with a 232px sidebar leaves ~520px content width for a 672px min-width table.
 	tt := ui.NewTester(func(c *ui.Context) {
 		cols := []ui.TableColumn{
 			{Title: "Case", MinWidth: 160},
@@ -226,7 +224,6 @@ func TestLayoutStabilityPageTableNarrowViewportActivatesHorizontalScroll(t *test
 			})
 		})
 	}, 800, 400)
-	// Advance 10ms without any click so cold-start viewport measurement settles automatically.
 	tt.Advance(10 * time.Millisecond)
 	tbl, ok := tt.AccessByRole(ui.RoleTable, "narrow-cases")
 	if !ok {

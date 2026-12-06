@@ -16,7 +16,6 @@ const (
 	previewComboDir   = "Qwen3-4B-MLX-4bit"
 )
 
-// previewComboAssets adds an MLX engine and an MLX model so incompatible pairs show up as excluded.
 func previewComboAssets(s *viewState) {
 	s.registry.Engines = append(s.registry.Engines, core.EngineAsset{Name: previewComboMLX, Family: "mlx-lm", Kind: "local_installation", Version: "0.26.3"})
 	s.checks.Engines[previewComboMLX] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "mlx-lm", VerificationScope: "installation"}
@@ -81,7 +80,6 @@ func previewComboItem(i int, r previewComboRow) core.SweepItem {
 	return it
 }
 
-// previewComboRecord builds a 2 × 3 batch; stage picks how far it has progressed.
 func previewComboRecord(s *viewState, id, stage string, floor float64) core.SweepRecord {
 	previewComboAssets(s)
 	small, q4 := "Preview-Small.gguf", "Preview-Model-Q4.gguf"
@@ -199,7 +197,6 @@ func previewSweepComboNoQualifiedScene(s *viewState) {
 	previewOpenCombo(s, previewComboRecord(s, "previewcomboslow", "slow", 30))
 }
 
-// previewSweepRemotePausedScene shows a remote batch paused by a node drop whose node hardware has since changed.
 func previewSweepRemotePausedScene(s *viewState) {
 	seedPreviewNodes(s)
 	s.nodes.activeID = previewWinNodeID

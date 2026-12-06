@@ -219,7 +219,6 @@ func TestWorkerPoolHandshakeReuseAndLiveEvents(t *testing.T) {
 		t.Fatalf("control line leaked into out1.Stderr: %q", string(out1.Stderr))
 	}
 
-	// Second call must reuse the exact same warm worker PID without spawning another process.
 	t.Setenv("CUSTOM_TEST_VAR", "second-call")
 	out2, err := pool.Exec(context.Background(), cli, "--version")
 	if err != nil || out2.ExitCode != 0 {
@@ -244,7 +243,6 @@ func TestWorkerPoolHandshakeReuseAndLiveEvents(t *testing.T) {
 	if len(stderrLines) != 1 || stderrLines[0] != "progress line 1" {
 		t.Fatalf("unexpected stderrLines: %+v", stderrLines)
 	}
-	// 1 control line from stderr frame + 4 structured event frames = 5 events
 	if len(events) != 5 || events[1].Kind != LiveEventRunCreated || events[2].Kind != LiveEventTrialEvent ||
 		events[3].Kind != LiveEventMemorySample || events[4].Kind != LiveEventBatchTrialSealed || events[4].Completed != 3 {
 		t.Fatalf("unexpected live events: %+v", events)
@@ -278,7 +276,6 @@ func TestWorkerPoolFallbackOnUnsupportedScriptAndStripControlStderr(t *testing.T
 		t.Fatalf("expected 2 parsed stderr live events, got %+v", events)
 	}
 
-	// Second call must skip `worker --stdio` probe (only 1 additional spawn instead of 2).
 	before := countLinesInFile(spawnLog)
 	out2, err := pool.Exec(context.Background(), cli, "status")
 	if err != nil || out2.ExitCode != 0 {
@@ -319,7 +316,6 @@ func TestWorkerPoolCancelIsolationAndHungKill(t *testing.T) {
 			t.Fatalf("expected graceful cancelled exit 130, got %+v", out)
 		}
 
-		// Subsequent command reuses the same healthy worker (total spawns == 1).
 		out2, err := pool.Exec(context.Background(), cli, "ping")
 		if err != nil || out2.ExitCode != 0 {
 			t.Fatalf("post-cancel Exec failed: err=%v out=%+v", err, out2)
@@ -359,7 +355,6 @@ func TestWorkerPoolCancelIsolationAndHungKill(t *testing.T) {
 			t.Fatalf("hung worker was not killed promptly: elapsed=%v out=%+v", time.Since(cancelAt), out)
 		}
 
-		// Next call spawns a fresh worker (total spawns == 2).
 		out2, err := pool.Exec(context.Background(), cli, "ping")
 		if err != nil || out2.ExitCode != 0 {
 			t.Fatalf("recovery Exec failed: err=%v out=%+v", err, out2)
@@ -392,7 +387,6 @@ func TestWorkerPoolCancelIsolationAndHungKill(t *testing.T) {
 		_ = idle.cmd.Process.Kill()
 		<-idle.doneCh
 
-		// Checkout discards dead worker without closeGracefully hanging, and spawns fresh worker.
 		out2, err := pool.Exec(context.Background(), cli, "ping")
 		if err != nil || out2.ExitCode != 0 {
 			t.Fatalf("Exec after idle worker death failed: err=%v out=%+v", err, out2)

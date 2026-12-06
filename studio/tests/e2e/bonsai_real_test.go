@@ -130,7 +130,6 @@ func TestBonsaiRealLifecycle(t *testing.T) {
 		t.Fatalf("staged workspace Bonsai assets must be deletable: model=%+v engine=%+v", modelAsset, engineAsset)
 	}
 
-	// Stage 1: Memory budget check + Standalone start #1.
 	for _, checkCtx := range []int64{4096, 16384} {
 		budget := service.CheckServiceMemoryBudget(modelAsset.Name, engineAsset.Name, checkCtx)
 		t.Logf("memory budget (ctx=%d): %+v", checkCtx, budget)
@@ -204,7 +203,6 @@ func TestBonsaiRealLifecycle(t *testing.T) {
 		t.Fatalf("expected owner file removed after stop, err=%v", err)
 	}
 
-	// Stage 2: Cached serve-plan.json reuse + LANAccess on explicit port.
 	countServePrepare := func() int {
 		n := 0
 		for _, rec := range env.Recorder.Records() {
@@ -256,7 +254,6 @@ func TestBonsaiRealLifecycle(t *testing.T) {
 	}
 	waitManagedServiceStopped(t, service, started.ServiceID, 45*time.Second)
 
-	// Stage 3: Single-bundle real benchmark (zh-svg-pelican) -> studio.json report.
 	preflightDir := filepath.Join(env.Workspace, "preflight", "device-bonsai")
 	devRes, devErr := service.WizardExecute(ctx, core.WizardRequest{
 		ModelName: modelAsset.Name,
@@ -336,7 +333,6 @@ func TestBonsaiRealLifecycle(t *testing.T) {
 	}
 	assertReportExists(t, env.Workspace)
 
-	// Stage 4: Safe managed deletion on staged CoW assets (host ~/.inferyard verified unchanged in Cleanup).
 	modDelInfo, apiErr := service.InspectDeleteAsset("model", modelAsset.Name)
 	if apiErr != nil {
 		t.Fatalf("InspectDeleteAsset(model) failed: %+v", apiErr)

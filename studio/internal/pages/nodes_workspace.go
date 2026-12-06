@@ -15,7 +15,6 @@ func nodeWorkspacePlaceholder(node core.NodeSnapshot) string {
 	return "/data/inferyard"
 }
 
-// renderNodeWorkspaceField edits where a remote node downloads engines and models.
 func (s *viewState) renderNodeWorkspaceField(c *ui.Context, node core.NodeSnapshot) {
 	t := tokens(c)
 	current := strings.TrimSpace(node.Record.WorkspaceRoot)

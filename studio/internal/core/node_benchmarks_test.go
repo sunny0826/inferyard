@@ -69,8 +69,8 @@ func TestStartNodeCandidateBenchmarkProgressAndAutoReportSync(t *testing.T) {
 				"modified_ns":  90,
 			},
 		},
-		"roots":              []map[string]any{{"path": "/srv/models", "kind": "models", "disk_usage_bytes": 4096, "disk_free_bytes": 999999}},
-		"total_model_bytes":  4096,
+		"roots":               []map[string]any{{"path": "/srv/models", "kind": "models", "disk_usage_bytes": 4096, "disk_free_bytes": 999999}},
+		"total_model_bytes":   4096,
 		"model_requests_sent": 0,
 	}
 	peer.responses[remote.MethodJobStart] = map[string]any{
@@ -116,7 +116,6 @@ func TestStartNodeCandidateBenchmarkProgressAndAutoReportSync(t *testing.T) {
 		t.Fatalf("unexpected candidate_run RPC params: %+v", sent)
 	}
 
-	// Stream job.progress with live resource samples.
 	rssVal := 5368709120.0
 	total := int64(4)
 	progPayload, _ := json.Marshal(map[string]any{
@@ -159,7 +158,6 @@ func TestStartNodeCandidateBenchmarkProgressAndAutoReportSync(t *testing.T) {
 		t.Fatalf("unexpected NodeRunDetail: %+v err=%+v", detail, apiErr)
 	}
 
-	// Transition to done with remote_report_id -> auto SyncNodeReport imports studio.json!
 	donePayload, _ := json.Marshal(map[string]any{
 		"job_id":           "job-cand-1",
 		"task_id":          "job-cand-1",
@@ -197,7 +195,6 @@ func TestStartNodeCandidateBenchmarkProgressAndAutoReportSync(t *testing.T) {
 		t.Fatal("completed remote candidate_run did not auto-sync remote report into Studio cache")
 	}
 
-	// Context Speed: reject managed_venv installation, accept binary llama-cpp, cache offline.
 	if _, err := svc.StartNodeContextSpeed(context.Background(), "node-bench", StartContextSpeedRequest{
 		Model: "Qwen3-8B", Engine: vllmLabel, Context: 65536,
 	}); err == nil || err.Code != "local_engine_context_speed_unsupported" {
@@ -234,7 +231,6 @@ func TestStartNodeCandidateBenchmarkProgressAndAutoReportSync(t *testing.T) {
 		t.Fatalf("ReadNodeContextSpeed online failed: res=%+v err=%+v", resOnline, apiErr)
 	}
 
-	// Disconnect peer and verify offline cache hit without extra RPC calls.
 	peer.mu.Lock()
 	peer.connected = false
 	peer.mu.Unlock()

@@ -156,8 +156,6 @@ func isLlamaServerBinary(bin string) bool {
 
 var llamaCppBuildPattern = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?(?:-\d+)?$`)
 
-// llamaCppReadableLabel unifies llama.cpp release folders (upstream and PrismML
-// fork) into "llama.cpp · [PrismML ·] <build>"; ok is false for other names.
 func llamaCppReadableLabel(folder string) (string, bool) {
 	m := llamaCppBuildPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(folder)))
 	if m == nil {
@@ -301,8 +299,6 @@ func nameEntries(entries []registryEntry, engine bool) {
 	}
 }
 
-// RegistryAndEvidence computes both Registry and ModelBenchmarkEvidence from a
-// single shared registryData scan, avoiding duplicate directory walks during refreshes.
 func (s *Service) RegistryAndEvidence(summaries []ReportSummary, history RunHistoryResponse) (Registry, map[string]ModelEvidenceSummary) {
 	data := s.registry()
 	return s.buildRegistryFromData(data), s.modelBenchmarkEvidenceFromData(summaries, history, data)

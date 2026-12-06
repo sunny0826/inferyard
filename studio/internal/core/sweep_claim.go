@@ -7,7 +7,6 @@ import (
 	"slices"
 )
 
-// sweepClaim owns the queue lock from claim until the background run, or abort, closes done.
 type sweepClaim struct {
 	id     string
 	ctx    context.Context
@@ -22,7 +21,6 @@ func serviceLabel(st EngineState) string {
 	return ServiceIDFor(cmp.Or(st.ModelName, filepath.Base(st.Model)), cmp.Or(st.EngineName, st.Executable, st.Family, st.Candidate))
 }
 
-// sweepBusyServicesLocked lists services that would share the node with a sweep.
 func (s *Service) sweepBusyServicesLocked() []string {
 	var busy []string
 	for id, e := range s.services {
@@ -49,12 +47,10 @@ func hasUnconfirmedBusyServices(busy, confirmed []string) bool {
 	return false
 }
 
-// claimSweep claims this machine.
 func (s *Service) claimSweep(id string, stopRunning bool, confirmedStop ...string) (*sweepClaim, *ApiError) {
 	return s.claimSweepOn(id, LocalNodeID, stopRunning, confirmedStop...)
 }
 
-// claimSweepOn checks every precondition and takes the queue lock for nodeID in one critical section.
 func (s *Service) claimSweepOn(id, nodeID string, stopRunning bool, confirmedStop ...string) (*sweepClaim, *ApiError) {
 	local := isLocalNode(nodeID)
 	var remoteBusy []string
@@ -107,19 +103,16 @@ func (s *Service) abortClaim(c *sweepClaim) {
 	close(c.done)
 }
 
-// prepareContext ends when either the caller or the claim is cancelled; call the returned stop when done.
 func (c *sweepClaim) prepareContext(caller context.Context) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(c.ctx)
 	unregister := context.AfterFunc(caller, cancel)
 	return ctx, func() { unregister(); cancel() }
 }
 
-// clearNodeForSweep clears this machine.
 func (s *Service) clearNodeForSweep(ctx context.Context, sweepID string, stopRunning bool, confirmedStop []string) *ApiError {
 	return s.clearNodeForSweepOn(ctx, LocalNodeID, sweepID, stopRunning, confirmedStop)
 }
 
-// clearNodeForSweepOn stops confirmed services and verifies the node is idle before the batch starts.
 func (s *Service) clearNodeForSweepOn(ctx context.Context, nodeID, sweepID string, stopRunning bool, confirmedStop []string) *ApiError {
 	_, err := s.clearNodeForSweepChangedOn(ctx, nodeID, sweepID, stopRunning, confirmedStop)
 	return err

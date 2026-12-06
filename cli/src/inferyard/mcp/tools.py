@@ -95,7 +95,7 @@ def _await_start(process: subprocess.Popen, log_path: Path, offset: int, token: 
         exited = process.poll() is not None
         lines = _log_lines(log_path, offset)
         if exited:
-            if process.returncode in (0, 3):  # already finished, e.g. a resume with nothing left
+            if process.returncode in (0, 3):
                 return
             result = _last_result(lines) or {}
             raise ToolError(", ".join(result.get("limitations") or ()) or "matrix_start_failed")
@@ -156,7 +156,7 @@ def _last_result(lines: list[str]) -> dict | None:
             if not isinstance(value, dict) or value.get("command") != "matrix run":
                 continue
             if value.get("limitations") == ["matrix_already_running"]:
-                continue  # a refused duplicate, not the run that owns this segment
+                continue
             return value
     return None
 
@@ -193,7 +193,6 @@ def _status(arguments: dict) -> dict:
         "outcome": outcome,
         "progress": progress,
         "result": result,
-        # Only this directory's own summary, and only when this attempt reported one.
         "summary": _read_json(out / "matrix-summary.json") if has_summary else None,
         "log_tail": lines[-LOG_TAIL_LINES:],
     }

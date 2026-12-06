@@ -10,13 +10,10 @@ import (
 
 const (
 	exitNoticeLogTailLines = 12
-	// ExitHintOOM is the structured reason code indicating a likely out-of-memory exit.
-	ExitHintOOM = "oom"
-	// ExitHintPortInUse indicates the service exited because its listen port was already bound.
-	ExitHintPortInUse = "port_in_use"
+	ExitHintOOM            = "oom"
+	ExitHintPortInUse      = "port_in_use"
 )
 
-// ServiceExitNotice records an unexpected standalone service exit for UI presentation.
 type ServiceExitNotice struct {
 	ID            string   `json:"id"`
 	ServiceID     string   `json:"service_id,omitempty"`
@@ -384,7 +381,6 @@ func (s *Service) clearExitNoticesForServiceLocked(serviceID, model, engine stri
 	}
 }
 
-// ExitedServiceNotices returns all undismissed standalone exit notices, newest first.
 func (s *Service) ExitedServiceNotices() []ServiceExitNotice {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -399,7 +395,6 @@ func (s *Service) ExitedServiceNotices() []ServiceExitNotice {
 	return out
 }
 
-// ExitedServiceNotice returns the latest undismissed standalone exit notice, or nil.
 func (s *Service) ExitedServiceNotice() *ServiceExitNotice {
 	notices := s.ExitedServiceNotices()
 	if len(notices) == 0 {
@@ -409,7 +404,6 @@ func (s *Service) ExitedServiceNotice() *ServiceExitNotice {
 	return &cp
 }
 
-// DismissExitedServiceNoticeByID dismisses a single persisted exit notice by ID.
 func (s *Service) DismissExitedServiceNoticeByID(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -439,7 +433,6 @@ func (s *Service) DismissExitedServiceNoticeByID(id string) error {
 	return nil
 }
 
-// DismissExitedServiceNotice clears all persisted standalone exit notices.
 func (s *Service) DismissExitedServiceNotice() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

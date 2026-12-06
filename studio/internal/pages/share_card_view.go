@@ -218,7 +218,6 @@ func buildQwenPanels(loc string, entries []shareCardEntry) []qwenMetricPanel {
 		return e.PeakMemGiB
 	})
 
-	// Append category breakdowns (prioritizing structured output since it is the most discriminative in zh-core).
 	catOrder := []string{}
 	type catSummary struct {
 		label      string
@@ -303,7 +302,6 @@ func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCard
 		}
 	})
 
-	// Minimal centered legend strip matching Qwen publication charts.
 	ui.Row(c).FillWidth().Wrap().Justify(ui.Center).AlignItems(ui.Center).Gap(22).Padding(6, 0, 0, 0).Children(func() {
 		for i, entry := range entries {
 			swatch, _ := qwenBarGradientForSlot(pal, i, twoUp)

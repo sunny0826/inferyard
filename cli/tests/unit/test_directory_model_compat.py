@@ -126,7 +126,6 @@ def test_scan_assets_directory_chat_template_variants_and_symlink_boundary(tmp_p
     outside = tmp_path / "outside.jinja"
     outside.write_text("{{ messages }}", encoding="utf-8")
 
-    # 1. tokenizer.json + standalone chat_template.jinja without tokenizer_config.json
     jinja_only = models_root / "jinja-only"
     jinja_only.mkdir(parents=True)
     (jinja_only / "config.json").write_text(
@@ -136,7 +135,6 @@ def test_scan_assets_directory_chat_template_variants_and_symlink_boundary(tmp_p
     (jinja_only / "chat_template.jinja").write_text("{{ messages }}")
     (jinja_only / "model.safetensors").write_bytes(b"weights")
 
-    # 2. Whitespace-only chat_template.jinja and no chat_template in tokenizer_config.json
     empty_tpl = models_root / "empty-template"
     empty_tpl.mkdir(parents=True)
     (empty_tpl / "config.json").write_text('{"model_type":"qwen3"}')
@@ -144,7 +142,6 @@ def test_scan_assets_directory_chat_template_variants_and_symlink_boundary(tmp_p
     (empty_tpl / "chat_template.jinja").write_text("   \n")
     (empty_tpl / "model.safetensors").write_bytes(b"weights")
 
-    # 3. Symlinked chat_template.jinja escaping models_root must not be trusted
     escaped = models_root / "escaped-jinja"
     escaped.mkdir(parents=True)
     (escaped / "config.json").write_text('{"model_type":"qwen3"}')

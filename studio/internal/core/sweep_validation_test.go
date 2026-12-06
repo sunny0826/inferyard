@@ -81,7 +81,6 @@ func TestSweepFlagAliasesAndLegacyLoad(t *testing.T) {
 	if err != nil || loaded.ID != "legacy-m" {
 		t.Fatalf("load legacy -m sweep failed: %+v err=%v", loaded, err)
 	}
-	// Legacy completed sweep.json containing --max_model_len still loads cleanly.
 	rec2 := sweepRunnerRecord("legacy-mml", 4096)
 	rec2.State = SweepStateCompleted
 	rec2.Base.ExtraArgs = []string{"--max_model_len", "4096"}
@@ -93,7 +92,6 @@ func TestSweepFlagAliasesAndLegacyLoad(t *testing.T) {
 	if loaded2, err := env.s.LoadSweep("legacy-mml"); err != nil || loaded2.ID != "legacy-mml" {
 		t.Fatalf("load legacy --max_model_len sweep failed: %+v err=%v", loaded2, err)
 	}
-	// ContinueSweep rejects interrupted legacy batch with -m BEFORE stopping running services.
 	legacyInt := sweepRunnerRecord("legacy-int", 4096)
 	legacyInt.State = SweepStateInterrupted
 	legacyInt.Items[0].Status = SweepItemPending
@@ -119,7 +117,6 @@ func TestSweepFlagAliasesAndLegacyLoad(t *testing.T) {
 		t.Fatal("ContinueSweep stopped running service for an invalid pending legacy item")
 	}
 
-	// vLLM --device-memory-utilization alias and mixed underscore/hyphen order agree between MergeExtraFlags, ParseRunParams and drawer.
 	devItems, err := BuildSweepItems("vllm", StandaloneStartRequest{
 		Model: "qwen", Engine: "vllm", ContextSize: 4096, ExtraArgs: []string{"--device-memory-utilization", "0.85"},
 	}, []SweepAxis{{Field: RunParamGPUMemoryUtil, Values: []string{"0.75", "0.90"}}}, nil)
@@ -140,7 +137,6 @@ func TestSweepFlagAliasesAndLegacyLoad(t *testing.T) {
 		t.Fatal("-C policy mismatch between local and remote")
 	}
 
-	// resetSweepItemRun preserves prior RunID/RunPath/TaskID so restarted attempts keep Sweep attribution in Run History.
 	item := SweepItem{TaskID: "task-1", RunID: "run-1", RunPath: "/ws/results/run-1"}
 	resetSweepItemRun(&item)
 	if item.TaskID != "" || item.RunID != "" || item.RunPath != "" {
@@ -150,7 +146,6 @@ func TestSweepFlagAliasesAndLegacyLoad(t *testing.T) {
 		t.Fatalf("prior run fields not preserved: %+v", item)
 	}
 
-	// ListSweepsStatus reports skipped unreadable/corrupt batch directories alongside readable batches.
 	env2 := newSweepStoreEnv(t, "", 1, 0)
 	good := sweepRunnerRecord("goodbatch1", 4096)
 	good.State = SweepStateCompleted

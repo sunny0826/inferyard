@@ -58,7 +58,6 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 		}
 		return count
 	}
-	// Once on the sidebar trigger card and once as the local row title; must not repeat in the status column.
 	if got := countText(localName); got != 2 {
 		t.Fatalf("expected %q to appear 2 times (trigger + row title), got %d in %v", localName, got, tt.Texts())
 	}
@@ -104,8 +103,6 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 	}
 	addText := findRequired(addLabel)
 
-	// Switch active node to remote so local title & hardware appear exclusively inside the popover,
-	// confirming local subtitle aligns with the machine-name column and footer text without a duplicate Apple icon.
 	s.nodes.activeID = "node-omarchy"
 	tt.Frame()
 	localHW := findRequired("Apple M4 · 16GB RAM")
@@ -117,7 +114,6 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 	s.nodes.activeID = core.LocalNodeID
 	tt.Frame()
 
-	// Renamed local node keeps its role tag, and an outdated remote node's upgrade button keeps all rows aligned.
 	s.nodes.snapshots[0].Record.DisplayName = "Desk Mac"
 	s.nodes.snapshots[1].Record.CLIVersion = "0.0.26"
 	tt.Frame()
@@ -137,7 +133,6 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 		findRequired(l10n.TR("nodes.action.config")+" · omarchy"),
 	)
 
-	// Single-node popover (local selected) keeps local title, local hardware, and add text aligned without duplicate label.
 	s.nodes.snapshots = s.nodes.snapshots[:1]
 	s.nodes.snapshots[0].Record.DisplayName = ""
 	s.nodes.activeID = core.LocalNodeID

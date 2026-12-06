@@ -58,7 +58,6 @@ final class EnginesRealUITests: XCTestCase {
         )
         let polystrataModel = env["INFERYARD_ENGINES_UI_POLYSTRATA_MODEL"] ?? ""
 
-        // 1. Library: verify staged small models, catalog sections, update detection, and one-click upgrades.
         click("模型库")
         expectText("已安装的模型", timeout: 25)
         if enabled.contains("llama-cpp") {
@@ -112,7 +111,6 @@ final class EnginesRealUITests: XCTestCase {
         }
         keepScreenshot("2-Library-All-Engines-Upgraded")
 
-        // 2. Services: verify standalone launch, live /v1/chat/completions HTTP 200, and clean stop.
         let hasStandaloneTarget =
             enabled.contains("llama-cpp") || enabled.contains("mlx-lm")
             || enabled.contains("vllm") || enabled.contains("polystrata")
@@ -158,7 +156,6 @@ final class EnginesRealUITests: XCTestCase {
             }
         }
 
-        // 3. Benchmarks: run real zh-svg-pelican benchmark (600s CLI budget for 8192 max_tokens) and verify studio.json report view.
         if enabled.contains("mlx-lm") && MTLCreateSystemDefaultDevice() != nil {
             verifyBenchmarkRun(family: "mlx-lm", enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 720)
         } else if enabled.contains("llama-cpp") {

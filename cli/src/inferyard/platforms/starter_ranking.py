@@ -91,7 +91,6 @@ def select_polystrata_alternatives(
             if isinstance(fam, str) and fam:
                 picked_families.add(fam)
 
-    # Slot 1: balanced alternative (prefer distinct family, or a non-tight fit if chosen is tight).
     if chosen_core == "strata":
         balanced = (
             _pick_first(
@@ -118,7 +117,6 @@ def select_polystrata_alternatives(
         )
     _add(balanced)
 
-    # Slot 2: lightweight alternative (strata-poly on strata hosts, preferring unseen families).
     if len(picked) < limit:
         pool = [item for item in remaining if item["model_id"] not in picked_ids]
         has_strata_poly = chosen_core == "strata-poly" or any(
@@ -154,7 +152,6 @@ def select_polystrata_alternatives(
                 lightweight = None
         _add(lightweight)
 
-    # Fill any remaining slots in quality order without duplicates.
     for item in remaining:
         if len(picked) >= limit:
             break
@@ -250,10 +247,8 @@ def select_benchmark_starter_cards(
             picked.append((item, tier))
             picked_ids.add(item["model_id"])
 
-    # Slot 1: second-highest benchmarked option overall.
     _take(all_other[0], "balanced")
 
-    # Slot 2: diverse engine on Apple Silicon (e.g. vllm-metal) when competitive, else next best.
     rem = [item for item in all_other if item["model_id"] not in picked_ids]
     if system == "Darwin":
         alt_eng = _pick_first(
@@ -264,7 +259,6 @@ def select_benchmark_starter_cards(
     elif rem:
         _take(rem[0], "balanced")
 
-    # Slot 3: lightweight / fast-resident option.
     rem = [item for item in all_other if item["model_id"] not in picked_ids]
     chosen_dl = int(chosen.get("estimated_download_bytes") or 0)
     chosen_ram = int(chosen.get("estimated_ram_bytes") or 0)

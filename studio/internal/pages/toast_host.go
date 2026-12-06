@@ -264,7 +264,6 @@ func studioToasts(c *ui.Context) {
 		if len(toasts) == 0 {
 			return
 		}
-		// Keep one toast visible at a time: always render the newest one.
 		toast := toasts[len(toasts)-1]
 		data, ok := toast.Data.(toastRenderData)
 		if !ok {

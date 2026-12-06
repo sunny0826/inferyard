@@ -61,7 +61,6 @@ def test_collect_queries_off_loop_and_emits_valid_samples(identity):
     gpu = NvidiaGpuMemory(executable="nvidia-smi", run=run)
     try:
         assert gpu.collect(100, 7, ((200, 9),), "formal", "case-1") == []
-        # The query is still blocked: the sampling loop must not wait for it.
         assert gpu.collect(100, 7, ((200, 9),), "formal", "case-1") == []
         gate.set()
         gpu.pending.result(5)

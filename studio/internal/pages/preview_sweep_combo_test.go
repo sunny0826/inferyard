@@ -36,7 +36,6 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 		}
 	}
 
-	// sweep_remote_paused: verify remote node context, then click Continue to resume interrupted batch in memory.
 	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_remote_paused")))
 	tt.Frame()
 	if !tt.HasText("Win-RTX4090") || !p.state.remoteView() {
@@ -52,7 +51,6 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 		t.Fatalf("clicking Continue on sweep_remote_paused did not resume batch: ok=%v state=%q", ok, rec.State)
 	}
 
-	// sweep_combo_config: click real Start Best Config button.
 	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_combo_config")))
 	tt.Frame()
 	if cl := p.state.sweepState().combo; cl.plan == nil || cl.plan.Round2Max != 8 {
@@ -65,7 +63,6 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 		t.Fatalf("preview combo start: ok=%v rec=%+v", ok, rec)
 	}
 
-	// sweep_combo_recommended: click Save as Preset on recommendation card -> click Save in inline form.
 	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_combo_recommended")))
 	tt.Frame()
 	s := p.state
@@ -86,7 +83,6 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 		t.Fatal("expected preset form to close after clicking save_button")
 	}
 
-	// sweep_combo_round1: click completed row #1 -> click View Report · #1 -> click Back -> click Cancel button.
 	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_combo_round1")))
 	tt.Frame()
 	s = p.state
@@ -109,7 +105,6 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 		t.Fatalf("expected round-1 sweep cancelled via UI button, got %q", updated.State)
 	}
 
-	// sweep_combo_round2: click completed round-2 row -> click its scoped Save as Preset button -> verify tuned ExtraArgs.
 	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_combo_round2")))
 	tt.Frame()
 	s = p.state
@@ -148,7 +143,6 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 		t.Fatalf("expected combo-r2-preset saved with round-2 ExtraArgs %v, got %+v", wantExtra, savedPreset)
 	}
 
-	// sweep_combo_no_qualified: verify nearest fallback list, select #1 in Round 1 table -> expand command & click View Report.
 	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_combo_no_qualified")))
 	tt.Frame()
 	s = p.state

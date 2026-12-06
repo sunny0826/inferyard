@@ -78,7 +78,6 @@ def test_svg_pelican_context_and_token_budgets_scale_with_reasoning_and_model_li
     model_128k = _write_gguf(tmp_path / "models" / "Qwen4-128k.gguf", context_length=131072)
     model_8k = _write_gguf(tmp_path / "models" / "Small-8k.gguf", context_length=8192)
 
-    # 1. Thinking OFF on zh-svg-pelican keeps 8K context and allows 7936 tokens (8192 - 256 headroom).
     off_out = tmp_path / "cand-svg-off"
     off_res = local_candidate.create(
         CommandRequest(
@@ -98,7 +97,6 @@ def test_svg_pelican_context_and_token_budgets_scale_with_reasoning_and_model_li
     assert off_cfg["generation"]["max_tokens"] == 7936
     assert off_cfg["execution"]["timeout_seconds"] == 600
 
-    # 2. Thinking ON on [zh-core, zh-svg-pelican] elevates shared batch context to 32K for 128K model.
     core_on_out = tmp_path / "cand-core-on"
     svg_on_out = tmp_path / "cand-svg-on"
     batch_res = local_candidate.create(
@@ -124,7 +122,6 @@ def test_svg_pelican_context_and_token_budgets_scale_with_reasoning_and_model_li
     assert core_cfg["execution"]["timeout_seconds"] == 600
     assert svg_cfg["execution"]["timeout_seconds"] == 1200
 
-    # 3. Thinking ON on zh-core alone remains at 8K context.
     core_only_out = tmp_path / "cand-core-only"
     core_only = local_candidate.create(
         CommandRequest(
@@ -143,7 +140,6 @@ def test_svg_pelican_context_and_token_budgets_scale_with_reasoning_and_model_li
     assert core_only_cfg["conditions"]["context_size"] == 8192
     assert core_only_cfg["generation"]["max_tokens"] == 4096
 
-    # 4. Thinking ON on zh-svg-pelican with an 8K-context model clamps context to 8K.
     small_out = tmp_path / "cand-small-8k"
     small_res = local_candidate.create(
         CommandRequest(
@@ -177,7 +173,6 @@ def test_generation_decoder_allows_multi_megabyte_sse_streams_up_to_wire_cap() -
         )
         + "\n\n"
     ).encode("utf-8")
-    # Exceed old 2 MiB MAX_RESPONSE_BYTES limit (simulating >8K SSE token chunks).
     count = (MAX_RESPONSE_BYTES // len(chunk)) + 100
     ts = 10
     for _ in range(count):
@@ -192,7 +187,6 @@ def test_generation_decoder_allows_multi_megabyte_sse_streams_up_to_wire_cap() -
     assert result["content"] == "<svg/>"
     assert len(result["reasoning"]) == count * 200
 
-    # Exceeding MAX_GENERATION_WIRE_BYTES still fails cleanly with lab_generation_size.
     overflow = GenerationDecoder("0" * 32, "0" * 32, streaming=False, t_send_ns=1)
     with pytest.raises(LabProtocolError, match=SIZE_REASON):
         overflow.feed(b"a" * (MAX_GENERATION_WIRE_BYTES + 1), observed_ns=2)
@@ -271,8 +265,6 @@ def test_polystrata_strata_json_raises_context_for_pelican_without_downgrading(
     from inferyard.platforms.local_engines.detect import build_installation
 
     monkeypatch.setattr(preparation_io, "native_platform", lambda: ("Linux", "x64"))
-    # A Windows host must still validate this synthetic Linux layout as Linux, without
-    # changing the host platform that other modules gate on.
     monkeypatch.setattr(
         "inferyard.platforms.local_engines.detect_polystrata.platform",
         SimpleNamespace(system=lambda: "Linux"),

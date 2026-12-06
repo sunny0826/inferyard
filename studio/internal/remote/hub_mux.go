@@ -115,7 +115,6 @@ func (h *hub) routeIncomingConn(raw net.Conn, tlsConfig *tls.Config, httpSink *c
 	}
 	_ = raw.SetReadDeadline(time.Time{})
 	wrapped := &peekConn{Conn: raw, reader: reader}
-	// TLS record type 0x16 = Handshake (ClientHello); ASCII letters route to plain HTTP join handler.
 	if first[0] == 0x16 {
 		h.handleConnection(tls.Server(wrapped, tlsConfig))
 		return
@@ -134,12 +133,12 @@ type discoveryProbe struct {
 }
 
 type discoveryOffer struct {
-	Magic     string   `json:"magic"`
-	Nonce     string   `json:"nonce"`
-	HubPort   int      `json:"hub_port"`
-	HubAddrs  []string `json:"hub_addrs"`
-	CASha256  string   `json:"ca_sha256"`
-	MAC       string   `json:"mac"`
+	Magic    string   `json:"magic"`
+	Nonce    string   `json:"nonce"`
+	HubPort  int      `json:"hub_port"`
+	HubAddrs []string `json:"hub_addrs"`
+	CASha256 string   `json:"ca_sha256"`
+	MAC      string   `json:"mac"`
 }
 
 const (
@@ -258,8 +257,6 @@ func listenDiscoveryUDP(explicitAddr, tcpAddr string) net.PacketConn {
 		}
 		return nil
 	}
-	// Prefer DefaultHubPort on UDP even when TCP fell back to another port so zero-IP
-	// `inferyard join <CODE>` still discovers the actual Hub TCP port in the signed offer.
 	defaultUDP := net.JoinHostPort("", fmt.Sprint(DefaultHubPort))
 	if conn, err := net.ListenPacket("udp4", defaultUDP); err == nil {
 		return conn

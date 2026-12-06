@@ -91,7 +91,6 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 		t.Fatal("expected back button to exit cross-machine report comparison")
 	}
 
-	// Machine Configuration & Offline Snapshot drawer scene -> rename offline node in memory.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_config_drawer")))
 	tt.Frame()
 	settleMotion(tt)
@@ -133,17 +132,14 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_library")))
 	tt.Frame()
 
-	// Primary navigation must NOT contain duplicate "机器" button.
 	if _, dupNav := tt.AccessByRole(ui.RoleButton, "机器"); dupNav {
 		t.Fatal("primary navigation must not duplicate machine switcher")
 	}
 
-	// Verify remote library renders hardware-aware recommendation and active remote download on Win-RTX4090.
 	if !tt.HasText("Qwen3.8-Flash-Next Coder (IQ1_M)") || !tt.HasText("Qwen3-14B-Q4_K_M.gguf") {
 		t.Fatalf("expected remote recommendation and active download on Win-RTX4090: %v", tt.Texts())
 	}
 
-	// Advance virtual clock so seeded remote download completes and lands in installed models.
 	p.advance(5 * time.Second)
 	tt.Frame()
 	win, _ := p.state.findNode(previewWinNodeID)
@@ -152,7 +148,6 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 		t.Fatalf("expected seeded remote download to complete: tasks=%+v models=%+v", win.Downloads, winAssets.Models)
 	}
 
-	// Switch to remote Models tab, add a remote model directory, and verify VRAM fit badges.
 	click(t, tt, "模型")
 	tt.Frame()
 	if !tt.HasText(l10n.TR("nodes.lib.fit.vram")) {
@@ -169,7 +164,6 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 		t.Fatalf("expected added remote model root: %+v", win.Record.ExtraModelsRoots)
 	}
 
-	// Open top-left machine switcher popover -> inspect, probe, and remove machines directly inside popover.
 	click(t, tt, "可用机器")
 	tt.Frame()
 	if !p.state.nodes.switcherOpen || !tt.HasText("已接入机器") || !tt.HasText("3/4 在线") {
@@ -179,7 +173,6 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 		t.Fatal("local machine must not expose delete button in switcher popover")
 	}
 
-	// Open offline Lab-H100 configuration drawer from popover -> verify cached 2x H100 snapshot + rename.
 	click(t, tt, "查看机器配置 · Lab-H100")
 	tt.Frame()
 	if !p.state.nodes.configOpen || !tt.HasText("2× NVIDIA H100 PCIe") || !tt.HasText("inferyard agent run") {
@@ -196,7 +189,6 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	p.state.nodes.configOpen = false
 	tt.Frame()
 
-	// Re-open switcher popover -> probe offline Cluster-H100 -> recovers online (4/4 online).
 	click(t, tt, "可用机器")
 	tt.Frame()
 	click(t, tt, "检查在线状态 · Cluster-H100")
@@ -207,7 +199,6 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 		t.Fatalf("expected Cluster-H100 to recover online inside popover: node=%+v texts=%v", h100, tt.Texts())
 	}
 
-	// Remove active machine (Win-RTX4090) from popover -> warns about active tunnel and falls back to Local.
 	click(t, tt, l10n.TR("nodes.action.remove")+" · Win-RTX4090")
 	tt.Frame()
 	if !p.state.nodes.removeOpen || !tt.HasText("将立即断开 1 个活跃的本地映射端口。") {
@@ -220,7 +211,6 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 			p.state.nodes.activeID, len(p.state.nodes.tunnels), len(p.state.nodes.snapshots))
 	}
 
-	// Local machine also supports renaming in configuration drawer and updates sidebar switcher immediately.
 	click(t, tt, "当前机器配置")
 	tt.Frame()
 	if !p.state.nodes.configOpen || !tt.HasText("Mac M3 Max · 机器配置") {
@@ -282,7 +272,6 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	tt := previewTester(p, 1280, 1600)
 
-	// 1. Remote Library -> Engines tab shows update badge & performs one-click upgrade in memory.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_library")))
 	tt.Frame()
 	click(t, tt, l10n.TR("library.tab.engines"))
@@ -297,7 +286,6 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 		t.Fatalf("expected in-memory engine upgrade to replace b8500 with b9000: %v", tt.Texts())
 	}
 
-	// 2. Remote Services -> unified "运行模型" drawer launches service in memory.
 	p.state.selected = "services"
 	tt.Frame()
 	click(t, tt, l10n.TR("services.page.action.start_model"))
@@ -318,7 +306,6 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 		t.Fatalf("expected newly started remote service in memory, got %+v", win.Services)
 	}
 
-	// 3. Remote Benchmarks -> unified wizard launches both standard candidate_run and Context Speed in memory.
 	p.state.selected = "benchmarks"
 	tt.Frame()
 	click(t, tt, l10n.TR("benchmarks.action.new"))
@@ -329,7 +316,6 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 		t.Fatalf("expected remote candidate benchmark to enter unified detailView: detailID=%q texts=%v", p.state.detailID, tt.Texts())
 	}
 
-	// Clear active job so Context Speed is unblocked, then run Context Speed to completion.
 	p.state.previewNodeSnapshot(previewWinNodeID).Jobs = nil
 	p.state.openRemoteNewBenchmark()
 	p.state.speed.selected = true

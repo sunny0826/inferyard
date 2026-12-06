@@ -34,7 +34,6 @@ func TestTrayQuitImmediateWhenNoStandaloneServiceRunning(t *testing.T) {
 	s.restoreFromTray = func() { restored++ }
 	s.quitDialog.quitAppFn = func() { quitCalls++ }
 
-	// Benchmark-owned engine is not a standalone service; tray Quit exits immediately without restoring window.
 	s.engineState = core.EngineState{Origin: core.EngineOriginBenchmark, State: "running"}
 	s.requestTrayQuit()
 	if quitCalls != 1 || restored != 0 || s.quitDialog.open {
@@ -115,7 +114,6 @@ func TestNavigateFromTraySwitchesRemoteViewToLocalAndGuardsUnsavedSettings(t *te
 		t.Fatalf("expected switch to local node and library page, got switched=%q active=%q page=%q", switchedNode, s.nodes.activeID, s.selected)
 	}
 
-	// Unsaved settings edits must defer both node switch and page jump until user confirms leaving settings.
 	s.selected = "settings"
 	s.nodes.activeID = "remote-node-1"
 	switchedNode = ""

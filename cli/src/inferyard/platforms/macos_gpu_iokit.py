@@ -66,7 +66,6 @@ def _search_property(core, iokit, entry: int, name: str):
     try:
         ref = iokit.IORegistryEntrySearchCFProperty(entry, b"IOService", key, None, 0)
         if not ref:
-            # Search parent PCI/AGX nub when property lives on parent IOService node (3 = recursive+parents).
             ref = iokit.IORegistryEntrySearchCFProperty(entry, b"IOService", key, None, 3)
         if not ref:
             return None

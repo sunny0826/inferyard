@@ -6,15 +6,12 @@ import (
 )
 
 var (
-	// BuildTime is optionally injected at link time (RFC3339 UTC, e.g. 2026-11-25T03:30:00Z).
 	BuildTime = ""
-	// GitCommit is optionally injected at link time; when empty, CurrentBuildInfo falls back to Go VCS metadata.
 	GitCommit = ""
 
 	readBuildInfo = debug.ReadBuildInfo
 )
 
-// BuildInfo describes static build metadata for the running Studio binary.
 type BuildInfo struct {
 	Version   string
 	BuildTime string
@@ -22,7 +19,6 @@ type BuildInfo struct {
 	Dirty     bool
 }
 
-// CurrentBuildInfo returns version, build time, and Git commit metadata without inventing missing fields.
 func CurrentBuildInfo() BuildInfo {
 	info := BuildInfo{
 		Version:   strings.TrimSpace(Version),

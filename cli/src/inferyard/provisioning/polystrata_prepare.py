@@ -319,7 +319,6 @@ def prepare_polystrata(
     )
     progress = emitter if emitter is not None else ProgressEmitter(enabled=progress_stream)
 
-    # Stage 1: read-only preflight
     progress.update(
         "preflight", 0, None, step=1, step_total=4, detail="checking prerequisites", force=True
     )
@@ -350,7 +349,6 @@ def prepare_polystrata(
     effective_family = preflight.get("resolved_family", family)
     effective_model = preflight.get("resolved_model", model)
 
-    # Stage 2: acquire runtime archive into --out
     reused_runtime = acquire_runtime_tree(
         out_path,
         remote_source=remote_source,
@@ -365,7 +363,6 @@ def prepare_polystrata(
     )
     data_path.mkdir(parents=True, exist_ok=True)
 
-    # Stage 3: venv + setup.py --yes --no-start
     resolved_creator = (
         VenvCreator.from_dict(preflight["venv_creator"])
         if isinstance(preflight.get("venv_creator"), dict)
@@ -412,7 +409,6 @@ def prepare_polystrata(
         emitter=progress,
     )
 
-    # Stage 4: verify .venv, native engine artifacts, strata-*.json, and write installation.json
     progress.update(
         "verifying",
         0,

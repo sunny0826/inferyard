@@ -171,7 +171,6 @@ func TestTrayControllerAppearanceZeroTitleAndDeduplication(t *testing.T) {
 		t.Fatalf("unexpected initial idle render: template=%v title=%q menuCalls=%d", icon.lastTemplate, icon.lastTitle, icon.menuCalls)
 	}
 
-	// Streaming download progress within the same 5% step must be deduplicated (no native menu flicker).
 	dl45 := TrayEngineStatus{
 		State:     TrayEngineIdle,
 		Downloads: TrayDownloadSummary{ActiveCount: 1, ProgressPct: 45, PrimaryName: "Qwen3-8B"},
@@ -190,7 +189,6 @@ func TestTrayControllerAppearanceZeroTitleAndDeduplication(t *testing.T) {
 		t.Fatalf("light appearance ink = %+v, want dark ink", got)
 	}
 
-	// Theme switch via OnAppearanceChange immediately re-renders foreground ink.
 	icon.setDarkAndNotify(true)
 	if icon.iconCalls != 3 {
 		t.Fatalf("expected appearance change re-render, got iconCalls=%d", icon.iconCalls)
@@ -200,7 +198,6 @@ func TestTrayControllerAppearanceZeroTitleAndDeduplication(t *testing.T) {
 		t.Fatalf("dark appearance ink = %+v, want light ink", got)
 	}
 
-	// Advancing to the next 5% bucket triggers a render.
 	dl50 := dl45
 	dl50.Downloads.ProgressPct = 50
 	c.UpdateStatus(dl50)
@@ -208,7 +205,6 @@ func TestTrayControllerAppearanceZeroTitleAndDeduplication(t *testing.T) {
 		t.Fatalf("expected render on 50%% bucket, got menuCalls=%d", icon.menuCalls)
 	}
 
-	// RefreshLocale forces a full re-render even when status is unchanged.
 	restoreZh := l10n.SetTestLocale(l10n.LanguageZhHans)
 	defer restoreZh()
 	c.RefreshLocale()
@@ -226,7 +222,6 @@ func TestBuildTrayMenuLayeredSectionsAndActions(t *testing.T) {
 	restoreLocale := l10n.SetTestLocale(l10n.LanguageEn)
 	defer restoreLocale()
 
-	// 1. Idle menu
 	shown, quit := 0, 0
 	idleItems := buildTrayMenu(TrayEngineStatus{State: TrayEngineIdle}, func() { shown++ }, func() { quit++ }).Items()
 	if len(idleItems) != 4 {
@@ -241,7 +236,6 @@ func TestBuildTrayMenuLayeredSectionsAndActions(t *testing.T) {
 		t.Fatalf("footer clicks: shown=%d quit=%d, want 1/1", shown, quit)
 	}
 
-	// 2. Exited alert menu when no active services
 	exitedClicked := 0
 	exitedItems := buildTrayMenu(TrayEngineStatus{
 		State:          TrayEngineIdle,
@@ -256,7 +250,6 @@ func TestBuildTrayMenuLayeredSectionsAndActions(t *testing.T) {
 		t.Fatalf("exited alert click = %d, want 1", exitedClicked)
 	}
 
-	// 3. Full active menu with service submenu, benchmarks, downloads, and tunnels
 	var copied, webOpened, viewed, stopped, benchOpened, libOpened, tunCopied, tunClosed int
 	activeMenu := buildTrayMenu(TrayEngineStatus{
 		State:       TrayEngineRunning,
@@ -357,7 +350,6 @@ func TestTrayUpdateStatusDoesNotDestroyTrayWhileMinimizingToTray(t *testing.T) {
 	if icon == nil || icon.destroyed != 0 {
 		t.Fatal("expected active tray icon")
 	}
-	// Simulate window still visible right after MinimizeToTray sets hiddenToTray=true before win.Hide().
 	c.mu.Lock()
 	c.hiddenToTray = true
 	c.mu.Unlock()
@@ -393,8 +385,6 @@ func TestTrayBackgroundUpdateDoesNotDeadlockWithAppearanceCallback(t *testing.T)
 	restoreLocale := l10n.SetTestLocale(l10n.LanguageEn)
 	defer restoreLocale()
 
-	// Simulate MyGo's single main-thread event loop: calls on the main goroutine execute
-	// directly; calls from other goroutines post to the loop and wait.
 	queue := make(chan func(), 16)
 	stopLoop := make(chan struct{})
 	loopReady := make(chan struct{})
@@ -450,7 +440,6 @@ func TestTrayBackgroundUpdateDoesNotDeadlockWithAppearanceCallback(t *testing.T)
 	}, true)
 	defer c.Close()
 
-	// Hold the main thread inside OnAppearanceChange while a background goroutine invokes UpdateStatus.
 	mainEntered := make(chan struct{})
 	releaseMain := make(chan struct{})
 	bgDone := make(chan struct{})

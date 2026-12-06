@@ -40,7 +40,6 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 		t.Fatalf("raw adapter or UUID leaked into compare-report view: %v", tt.Texts())
 	}
 
-	// Open the Select Run dropdown, verify search input & readable option items, filter, and handle empty match.
 	click(t, tt, "53.8% · 12.25 tok/s")
 	tt.Frame()
 	if !tt.HasText("69.00 tok/s · 13.84 GiB") || !tt.HasText("92.3% (12/13)") {
@@ -56,14 +55,12 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 	if !tt.HasText("Qwen3.8-Flash-Next-Q2_0") {
 		t.Fatalf("expected filtered PolyStrata option in run dropdown: %v", tt.Texts())
 	}
-	// Pick the filtered PolyStrata run (#7, index 6) directly from the dropdown item!
 	click(t, tt, "9.90 tok/s · 38.54 GiB")
 	tt.Frame()
 	if s.openedReport.run != 6 || !tt.HasText("PolyStrata · GPU · Metal") {
 		t.Fatalf("selecting dropdown option did not switch to run 6 (PolyStrata): run=%d texts=%v", s.openedReport.run, tt.Texts())
 	}
 
-	// Step runs via Previous / Next buttons.
 	click(t, tt, l10n.TR("reports.detail.prev_run"))
 	tt.Frame()
 	if s.openedReport.run != 5 || !tt.HasText("vLLM · GPU · Metal") || !tt.HasText("32K") {
@@ -75,7 +72,6 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 		t.Fatalf("next_run did not return to run 6: run=%d", s.openedReport.run)
 	}
 
-	// Collapse and re-expand Batch Overview card.
 	click(t, tt, l10n.TR("reports.batch.collapse"))
 	tt.Frame()
 	if !s.openedReport.overviewCollapsed || tt.HasText("GPT-OSS-20B-MXFP4-Q8") {
@@ -87,7 +83,6 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 		t.Fatalf("expected batch overview re-expanded")
 	}
 
-	// Return to Reports List -> verify multi-model row, collapsed run toggle, and direct run-row navigation.
 	click(t, tt, l10n.TR("reports.detail.back"))
 	tt.Frame()
 	if s.openedReport != nil {
@@ -113,7 +108,6 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 		t.Fatalf("clicking specific run row did not open run index 5: %+v", s.openedReport)
 	}
 
-	// Load completed benchmark scene (2 history runs) and create a new multi-run report from Run History drawer.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.task_completed")))
 	p.state.selectPage("reports")
 	tt.Frame()
@@ -150,7 +144,6 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 	if s.openedReport == nil || len(s.openedReport.index.Runs) != 2 || !tt.HasText("批次运行总览") {
 		t.Fatalf("newly created multi-run report did not render batch overview: %+v", s.openedReport)
 	}
-	// 2-run batch must also render the sort control and support quality/speed sorting.
 	if !tt.HasText(l10n.TR("reports.batch.sort_default")) {
 		t.Fatalf("expected sort control on 2-run batch overview: %v", tt.Texts())
 	}
@@ -162,8 +155,6 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 		t.Fatalf("expected 2-run batch overviewSort=speed, got %d", s.openedReport.overviewSort)
 	}
 
-	// Load Reports List & Best Config Batches scene -> click offline remote report into Detail,
-	// then return, filter sweep reports, and open Best Config batch via UI button.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.reports_batches")))
 	tt.Frame()
 	s = p.state
@@ -199,7 +190,6 @@ func TestPreviewReportSpecialtyScenesInteractive(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	tt := previewTester(p, 1200, 2200)
 
-	// 1. Read failure & retry recovery scene.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.report_read_failed")))
 	tt.Frame()
 	if p.state.openedReport == nil || p.state.openedReport.failure == nil || !tt.HasText("模拟读取失败，可重新读取。") {
@@ -211,7 +201,6 @@ func TestPreviewReportSpecialtyScenesInteractive(t *testing.T) {
 		t.Fatalf("retry_read did not recover broken-report in preview: failure=%+v", p.state.openedReport.failure)
 	}
 
-	// 2. Long per-case table pagination scene (> 50 cases -> 2 pages).
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.report_long_missing")))
 	tt.Frame()
 	if !tt.HasText("preview-case-000") || tt.HasText("preview-case-051") {
@@ -228,7 +217,6 @@ func TestPreviewReportSpecialtyScenesInteractive(t *testing.T) {
 		t.Fatalf("prev_page did not return to page 1: page=%d", p.state.openedReport.requestsPage)
 	}
 
-	// 3. Pelican animated SVG showcase scene -> expand SVG source fold interactively.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.report_svg_pelican")))
 	tt.Frame()
 	for _, want := range []string{l10n.TR("reports.svg.title"), l10n.TR("reports.svg.source_fold"), "svg-pelican-01"} {

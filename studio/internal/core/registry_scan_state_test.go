@@ -78,7 +78,6 @@ func TestRegistryDownloadBackfillSkipsSecondarySplitGGUFShards(t *testing.T) {
 	s.downloads = []*downloadEntry{{
 		Task: DownloadTask{TaskId: "dl-1", Kind: "model", State: "done", OutDir: outDir},
 	}}
-	// Case 1: asset_scan already merged both shards under shard 1.
 	totalSize := int64(12)
 	s.assets = AssetsState{
 		Parsed: &inferyard.AssetScan{
@@ -97,7 +96,6 @@ func TestRegistryDownloadBackfillSkipsSecondarySplitGGUFShards(t *testing.T) {
 		t.Fatalf("scanned + download backfill models = %+v, want only shard 1 %q", reg.Models, canonShard1)
 	}
 
-	// Case 2: download backfill before asset_scan refreshes.
 	s.mu.Lock()
 	s.assets = AssetsState{}
 	s.mu.Unlock()
@@ -139,7 +137,6 @@ func TestRegistryDropsBareBinaryAlreadyCoveredByInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The bare binary alone is a receipt-less scan entry.
 	bare := []registryEntry{{path: canonBin, source: "engines"}}
 	if got := dropInstalledBareBinaries(bare, []string{instPath}); len(got) != 0 {
 		t.Fatalf("bare binary duplicating an installation survived: %+v", got)
@@ -152,7 +149,6 @@ func TestRegistryDropsBareBinaryAlreadyCoveredByInstallation(t *testing.T) {
 	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	// A binary with a managed receipt, or one no installation declares, is kept.
 	receipted := []registryEntry{{path: canonBin, source: "engines", receipt: canonBin + "/runtime-receipt.json"}}
 	if got := dropInstalledBareBinaries(receipted, []string{instPath}); len(got) != 1 {
 		t.Fatalf("receipted binary was dropped: %+v", got)
@@ -172,7 +168,6 @@ func TestRegistryDropsBareBinaryAlreadyCoveredByInstallation(t *testing.T) {
 		t.Fatalf("unrelated binary was dropped: %+v", got)
 	}
 
-	// installation entries carry an observed modification time so they sort with scanned binaries.
 	entries := installationEntries([]string{instPath})
 	canonInst, err := canonical(instPath)
 	if err != nil {
@@ -182,7 +177,6 @@ func TestRegistryDropsBareBinaryAlreadyCoveredByInstallation(t *testing.T) {
 		t.Fatalf("installation entry = %+v, want canonical path with observed modified time", entries)
 	}
 
-	// End to end: the registry keeps only the authoritative local_installation entry.
 	if err := os.RemoveAll(filepath.Dir(other)); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +281,6 @@ func TestSweepPlannersUseVerifiedEngineCheckVersionForQwen4(t *testing.T) {
 		t.Fatalf("PlanSweepCombosOn items = %+v, want 1 pending item", comboPlan.Items)
 	}
 
-	// Negative control: verified older PrismML release must be excluded by both planners.
 	s.checkMu.Lock()
 	s.checks[canonBin] = engineCheckEntry{
 		verified: true,

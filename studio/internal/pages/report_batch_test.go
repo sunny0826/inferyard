@@ -208,9 +208,6 @@ func TestLegacyStudioReportBackfillsEngineFamilyAndContextFromInputs(t *testing.
 }
 
 func TestBatchSortingStrictSpeedMetricAndIncompleteQuality(t *testing.T) {
-	// Run 0: OutputTokensPerSecond missing (nil), DecodeTokensPerSecond present (99.0).
-	// When batch uses Output Throughput (allDecodeSpeed == false), Run 0 must stay nil ("—")
-	// and sort AFTER Run 1 (OutputTokensPerSecond = 25.0), never mixing decode tok/s into output tok/s.
 	r0 := makeBatchReportRun("run-0", "m0", "llama-cpp", 8192, ptr(int64(90)), nil)
 	r0.Dashboard.Throughput.DecodeTokensPerSecond = ptr(99.0)
 	r1 := makeBatchReportRun("run-1", "m1", "mlx-lm", 8192, ptr(int64(90)), ptr(25.0))
@@ -227,7 +224,6 @@ func TestBatchSortingStrictSpeedMetricAndIncompleteQuality(t *testing.T) {
 		t.Fatalf("expected r1 (valid output tok/s) before r0 (missing output tok/s): %v", bySpeed)
 	}
 
-	// Incomplete partial run (1/1, Complete=false) must NOT rank as 100% ahead of completed 108/120 (90.0%).
 	partial := makeBatchReportRun("run-partial", "m-partial", "llama-cpp", 8192, ptr(int64(1)), ptr(30.0))
 	partial.Dashboard.Quality = core.ReportQuality{
 		StudioCounts: core.ReportCounts{Numerator: ptr(int64(1)), Denominator: ptr(int64(1)), Excluded: ptr(int64(0))},

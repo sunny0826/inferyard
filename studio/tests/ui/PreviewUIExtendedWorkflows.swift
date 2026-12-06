@@ -18,7 +18,6 @@ extension PreviewUITests {
         revealInContent(chart)
         XCTAssertTrue(chart.isHittable)
         keepScreenshot("CPU curve and temperature plot without source dropdown")
-        // The sample table lives inside a fold; expand it before asserting rows.
         expandFold("原始采样数值")
         let table = app.tables["资源采样数值表"]
         expectExists(table, timeout: 5)

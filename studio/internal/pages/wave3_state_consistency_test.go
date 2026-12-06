@@ -43,7 +43,6 @@ func TestRemoteSpeedCurrentDoesNotLeakIntoLocalViewOrQueue(t *testing.T) {
 		t.Fatal("remote speed task leaked into local hasActiveBenchmarkFlow")
 	}
 
-	// Switching to the owning remote node still surfaces the active remote speed task.
 	s.nodes.activeID = "node-remote-1"
 	if s.activeSpeedCurrent() == nil || s.activeSpeedCurrent().id != "remote-speed-1" {
 		t.Fatal("activeSpeedCurrent lost remote speed task when viewing owning node")
@@ -168,7 +167,6 @@ func TestBuildSweepShareCardUsesStrictWeakOrdering(t *testing.T) {
 		},
 	}
 
-	// Verify ordering is independent of input permutation (strict weak ordering: 90% > 80% > nil).
 	perms := [][]int{{0, 1, 2}, {2, 1, 0}, {1, 0, 2}, {0, 2, 1}}
 	var want []string
 	for _, perm := range perms {
@@ -214,7 +212,6 @@ func TestWorkAsForNodeSuppressesErrorAndToastAfterNodeSwitch(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{})
 
-	// 1. Failing action started on node-a, user switches to node-b before it returns.
 	s.workAsForNode("start-remote-candidate", "node-a", func() (string, *core.ApiError) {
 		close(started)
 		<-release
@@ -233,7 +230,6 @@ func TestWorkAsForNodeSuppressesErrorAndToastAfterNodeSwitch(t *testing.T) {
 	}
 	uiMu.Unlock()
 
-	// 2. Succeeding action started on node-a, user switches to node-b before toast fires.
 	release2 := make(chan struct{})
 	started2 := make(chan struct{})
 	uiMu.Lock()

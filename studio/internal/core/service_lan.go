@@ -11,8 +11,6 @@ import (
 	"strings"
 )
 
-// localHealthEndpoint converts wildcard bind addresses (0.0.0.0 / ::) to 127.0.0.1
-// so local health checks, unload calls, and endpoint tests always connect via loopback.
 func localHealthEndpoint(endpoint string) string {
 	trimmed := strings.TrimSpace(endpoint)
 	if trimmed == "" {
@@ -35,8 +33,6 @@ func localHealthEndpoint(endpoint string) string {
 	return u.String()
 }
 
-// applyLANAccess updates startup listen arguments, endpoint, and (for PolyStrata)
-// writes a non-destructive config copy when LANAccess is enabled.
 func applyLANAccess(startup Startup, serveDir string, lanAccess bool) (Startup, *ApiError) {
 	startup.LANAccess = lanAccess
 	targetHost := "127.0.0.1"

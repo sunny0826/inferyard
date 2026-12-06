@@ -205,7 +205,6 @@ func TestNodeSweepBudgetAddsBackServicesTheBatchStops(t *testing.T) {
 	if b := nodeSweepBudget(device, running, src, req); !b.Enough {
 		t.Fatalf("memory freed by stopping services was ignored: %+v", b)
 	}
-	// On a discrete GPU, a CPU-only service frees host memory, not VRAM.
 	gpu, _ := json.Marshal(map[string]any{"hardware": map[string]any{"memory_total_bytes": int64(64 << 30), "memory_available_bytes": int64(48 << 30),
 		"gpu": map[string]any{"devices": []any{map[string]any{"name": "RTX", "memory_total_bytes": int64(12 << 30), "memory_free_bytes": int64(4 << 30)}}}}})
 	cpuOnly, allLayers := 0, -1
@@ -214,7 +213,6 @@ func TestNodeSweepBudgetAddsBackServicesTheBatchStops(t *testing.T) {
 	if b := nodeSweepBudget(gpu, cpuSvc, src, req); !b.Known || b.Enough {
 		t.Fatalf("CPU service memory counted toward VRAM: %+v", b)
 	}
-	// A GPU service's reported memory mixes RSS and VRAM, so it is not added back to discrete VRAM either.
 	gpuSvc := []EngineState{{State: "running", EstimatedMemoryGB: 8}}
 	if b := nodeSweepBudget(gpu, gpuSvc, src, req); !b.Known || b.Enough {
 		t.Fatalf("mixed RSS+VRAM counted as free VRAM: %+v", b)
@@ -232,7 +230,6 @@ func TestNodeSweepBudgetUsesHostMemoryForCPUAndSpilledGPUEngines(t *testing.T) {
 			t.Fatalf("%s engine should fit in host RAM: %+v", engine, b)
 		}
 	}
-	// Neither pool alone fits a 3.5 GiB model; spilled GPU layers use both.
 	tight, _ := json.Marshal(map[string]any{"hardware": map[string]any{"memory_total_bytes": int64(40 << 30), "memory_available_bytes": int64(3 << 30),
 		"gpu": map[string]any{"devices": []any{map[string]any{"name": "MX550", "memory_total_bytes": int64(2 << 30), "memory_free_bytes": int64(1700 << 20)}}}}})
 	mid := int64(3584 << 20)

@@ -37,14 +37,12 @@ func TestTrayIconIdleTemplate64PNG(t *testing.T) {
 		t.Fatalf("tray icon size = %dx%d, want 64x64", bounds.Dx(), bounds.Dy())
 	}
 
-	// All four outer corners must be completely transparent.
 	for _, pt := range [][2]int{{0, 0}, {63, 0}, {0, 63}, {63, 63}} {
 		if got := pixelNRGBA(img, pt[0], pt[1]); got.A != 0 {
 			t.Fatalf("corner (%d,%d) alpha = %d, want 0", pt[0], pt[1], got.A)
 		}
 	}
 
-	// Left ruler spine uses black ink for template tinting; the 2 horizontal ticks are cut out cleanly.
 	spine := pixelNRGBA(img, 10, 14)
 	if spine != (color.NRGBA{R: 0, G: 0, B: 0, A: 255}) {
 		t.Fatalf("left I spine pixel = %+v, want opaque black", spine)
@@ -55,7 +53,6 @@ func TestTrayIconIdleTemplate64PNG(t *testing.T) {
 		}
 	}
 
-	// Right Y fork arms and stem are opaque, while the upper V-notch is open.
 	for _, pt := range [][2]int{{31, 14}, {54, 14}, {42, 45}, {42, 52}} {
 		if got := pixelNRGBA(img, pt[0], pt[1]); got.A != 255 {
 			t.Fatalf("Y glyph pixel (%d,%d) alpha = %d, want 255", pt[0], pt[1], got.A)
@@ -113,7 +110,6 @@ func TestTrayIconBadgedKnockoutAndThemeInk(t *testing.T) {
 			lightImg := decodeTrayPNG(t, lightRaw)
 			darkImg := decodeTrayPNG(t, darkRaw)
 
-			// Foreground ink switches between dark slate on light bar and crisp white on dark bar.
 			if got := pixelNRGBA(lightImg, 10, 14); got != (color.NRGBA{R: 17, G: 24, B: 39, A: 255}) {
 				t.Fatalf("light-bar foreground ink = %+v, want RGB(17,24,39)", got)
 			}
@@ -121,12 +117,10 @@ func TestTrayIconBadgedKnockoutAndThemeInk(t *testing.T) {
 				t.Fatalf("dark-bar foreground ink = %+v, want RGB(248,250,252)", got)
 			}
 
-			// Badge dot center matches exact semantic color.
 			if got := pixelNRGBA(darkImg, 52, 52); got != tc.wantColor {
 				t.Fatalf("badge center color = %+v, want %+v", got, tc.wantColor)
 			}
 
-			// Transparent knockout ring between Y stem and badge dot must be erased to Alpha == 0 (no white halo).
 			if knockedOutStem := pixelNRGBA(darkImg, 42, 52); knockedOutStem.A != 0 {
 				t.Fatalf("knockout gap over Y stem (42,52) = %+v, want Alpha == 0", knockedOutStem)
 			}

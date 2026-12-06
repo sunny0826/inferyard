@@ -58,7 +58,6 @@ func TestPolystrataRealLifecycle(t *testing.T) {
 	_ = service.RefreshDevice()
 	service.VerifyEngines()
 
-	// Wait for DeviceCheck snapshot so memory budgeting exercises real hardware constraints.
 	devDeadline := time.Now().Add(45 * time.Second)
 	for time.Now().Before(devDeadline) {
 		dev := service.Device()
@@ -107,7 +106,6 @@ func TestPolystrataRealLifecycle(t *testing.T) {
 		t.Fatalf("staged workspace PolyStrata assets must be deletable: model=%+v engine=%+v", modelAsset, engineAsset)
 	}
 
-	// Stage 1: Memory budget check + Standalone start #1 (including preset GPU layers & CPU threads).
 	for _, checkCtx := range []int64{8192, 32768} {
 		budget := service.CheckServiceMemoryBudget(modelAsset.Name, engineAsset.Name, checkCtx)
 		t.Logf("memory budget (ctx=%d): %+v", checkCtx, budget)
@@ -135,7 +133,6 @@ func TestPolystrataRealLifecycle(t *testing.T) {
 		t.Fatalf("unexpected running PolyStrata state: %+v", running)
 	}
 
-	// Verify /health and Studio's TestServiceEndpoint chat completion probe.
 	healthResp, err := http.Get(running.Endpoint + "/health")
 	if err != nil {
 		t.Fatalf("GET /health failed: %v", err)
@@ -182,7 +179,6 @@ func TestPolystrataRealLifecycle(t *testing.T) {
 		t.Fatalf("expected owner file removed after stop, err=%v", err)
 	}
 
-	// Stage 2: Second start reuses serve-plan.json; third start verifies explicit Port + LANAccess.
 	countServePrepare := func() int {
 		n := 0
 		for _, rec := range env.Recorder.Records() {
@@ -234,7 +230,6 @@ func TestPolystrataRealLifecycle(t *testing.T) {
 	}
 	waitManagedServiceStopped(t, service, started.ServiceID, 45*time.Second)
 
-	// Stage 3: Studio Local Benchmark flow (with reasoning_mode=on) -> CreateReport -> ReportIndex.
 	if _, apiErr := service.UpdateSettings(map[string]json.RawMessage{
 		"reasoning_mode": mustJSON(core.ReasoningModeOn),
 	}); apiErr != nil {
@@ -285,7 +280,6 @@ func TestPolystrataRealLifecycle(t *testing.T) {
 	}
 	assertReportExists(t, env.Workspace)
 
-	// Stage 4: Safe managed deletion on staged CoW clone (host /Users/xd/.inferyard verified untouched in Cleanup).
 	modDelInfo, apiErr := service.InspectDeleteAsset("model", modelAsset.Name)
 	if apiErr != nil {
 		t.Fatalf("InspectDeleteAsset(model) failed: %+v", apiErr)

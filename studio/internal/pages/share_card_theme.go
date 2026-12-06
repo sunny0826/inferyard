@@ -17,8 +17,6 @@ func shareCardThemeFor(accent string, dark bool) *ui.Theme {
 	return t
 }
 
-// shareCardPalette holds publication-grade colors derived strictly from the
-// user's selected Studio accent palette and light/dark appearance.
 type shareCardPalette struct {
 	dark       bool
 	bg         ui.Color
@@ -30,9 +28,9 @@ type shareCardPalette struct {
 	soft       ui.Color
 	logoBg     ui.Color
 	accent     ui.Color
-	bars       [4][2]ui.Color // top -> bottom vertical gradient stops
-	swatches   [4]ui.Color    // legend swatch colors
-	singleGrad [2]ui.Color    // single-model primary bar gradient
+	bars       [4][2]ui.Color
+	swatches   [4]ui.Color
+	singleGrad [2]ui.Color
 }
 
 func deriveShareCardPalette(accent string, dark bool) shareCardPalette {

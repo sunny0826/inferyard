@@ -5,12 +5,10 @@ import (
 	"sync"
 )
 
-// Sampler evaluates a compiled value or field at ctx.
 type Sampler func(ctx *SampleContext) float64
 
 type formSampler func(ctx *SampleContext, x, y float64) float64
 
-// Program is the compiled executable form of a ScenePattern.
 type Program struct {
 	Light   Sampler
 	Scale   Sampler
@@ -198,7 +196,6 @@ var (
 	progCache = map[*ScenePattern]*Program{}
 )
 
-// Compile compiles a ScenePattern into a cached executable Program.
 func Compile(scene *ScenePattern) *Program {
 	progMu.RLock()
 	if hit, ok := progCache[scene]; ok {

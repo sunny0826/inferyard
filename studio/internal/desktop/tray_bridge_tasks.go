@@ -7,7 +7,6 @@ import (
 	"inferyard/studio/internal/core"
 )
 
-// ProjectTrayDownloads summarizes active local downloads with 5%-quantized progress.
 func ProjectTrayDownloads(tasks []core.DownloadTask, onOpenLibrary func()) TrayDownloadSummary {
 	summary := TrayDownloadSummary{ProgressPct: -1}
 	var totalBytes, doneBytes int64
@@ -46,7 +45,6 @@ func ProjectTrayDownloads(tasks []core.DownloadTask, onOpenLibrary func()) TrayD
 	return summary
 }
 
-// QuantizeTrayProgress rounds a percentage into 5% steps while preserving 0 and 100.
 func QuantizeTrayProgress(pct int) int {
 	if pct < 0 {
 		return -1
@@ -83,7 +81,6 @@ func trayDownloadName(task core.DownloadTask) string {
 	return ""
 }
 
-// ProjectTrayBenchmarks summarizes active local benchmark and context-speed tasks.
 func ProjectTrayBenchmarks(tasks []core.RunTask, onOpenBenchmarks func()) TrayBenchmarkSummary {
 	var summary TrayBenchmarkSummary
 	for _, task := range tasks {

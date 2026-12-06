@@ -102,7 +102,7 @@ def test_start_waits_for_the_run_lock_and_refuses_duplicates(tmp_path: Path, mon
 
     def spawn(argv, log, token):
         spawned.append(argv)
-        held.append(acquire_output_lock(out))  # the child takes the lock, then confirms
+        held.append(acquire_output_lock(out))
         log.write(f"[matrix] started token={token} pid=1\n".encode())
         log.flush()
         return FakeChild()
@@ -167,7 +167,7 @@ def test_status_scopes_result_and_summary_to_the_latest_attempt(tmp_path: Path) 
     _log(out, "[matrix] started token=a pid=1", done, duplicate)
     status = _call("matrix_status", {"out": str(out)})["structuredContent"]
     assert status["outcome"] == "complete"
-    assert status["summary"] == {"status": "complete"}  # never the path named in the log
+    assert status["summary"] == {"status": "complete"}
     assert status["progress"]["done"] == 1 and status["progress"]["pending"] == 1
 
     _log(out, "[matrix] started token=a pid=1", done, "[matrix] started token=b pid=2",

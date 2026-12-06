@@ -17,7 +17,6 @@ def _host_dirty() -> bool:
     raw = read_bytes(STATE_PATH)
     if raw is None or decode(raw).get("dirty") is not True:
         return False
-    # Allow auto-recovery when the recorded dirty service process is already gone.
     return not recovery_fields({})
 
 

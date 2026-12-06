@@ -209,7 +209,6 @@ func TestShareCardRenderAllFourTemplatesAndRatios(t *testing.T) {
 				decoded.Bounds().Dy() >= shareCardProbeHeight*int(shareCardRenderScale) {
 				t.Fatalf("adaptive height measurement failed: got %d px", decoded.Bounds().Dy())
 			}
-			// Verify canvas is not uniform solid color.
 			first := img.RGBAAt(0, 0)
 			diffPixels := 0
 			for y := 0; y < img.Bounds().Dy(); y += 8 {
@@ -235,7 +234,6 @@ func TestComputeParetoPointsFrontier(t *testing.T) {
 			paretoNames[pt.entry.Name] = true
 		}
 	}
-	// Qwen4 (85.8%, 64.0 tok/s) and Qwen3.6 (86.7%, 31.3 tok/s) dominate Qwen3-Next (85.8%, 34.3) and GLM-5.3 (85.0%, 20.9).
 	if !paretoNames["Qwen4-35B-A3B-Q4_K_M"] || !paretoNames["Qwen3.6-35B-A3B-8bit"] {
 		t.Fatalf("expected Qwen4 and Qwen3.6 on Pareto frontier, got %v", paretoNames)
 	}
@@ -270,9 +268,9 @@ func TestShareCardCompareSweepAndSpeedBuilders(t *testing.T) {
 
 	recIdx := 0
 	sweepSpec := buildSweepShareCard(l10n.LanguageEn, core.SweepRecord{
-		Bundle: "zh-core",
-		Family: "llama.cpp",
-		Base:   core.StandaloneStartRequest{Model: "Qwen4-35B-A3B"},
+		Bundle:         "zh-core",
+		Family:         "llama.cpp",
+		Base:           core.StandaloneStartRequest{Model: "Qwen4-35B-A3B"},
 		Recommendation: &core.SweepRecommendation{Index: &recIdx},
 		Items: []core.SweepItem{
 			{
@@ -332,7 +330,6 @@ func TestShareCardDialogFollowsStudioAccentAndExportsViaSink(t *testing.T) {
 		t.Fatalf("expected open share card dialog with rendered preview bitmap")
 	}
 
-	// Switch Studio accent and verify the dialog automatically re-syncs on next frame.
 	setActiveAccent(core.AccentTerracotta)
 	tt := testUI(func(c *ui.Context) {
 		ui.Themed(c, studioTheme(c)).Fill().Children(func() {
@@ -370,7 +367,6 @@ func TestShareCardHeaderActionAcrossReportSurfaces(t *testing.T) {
 	passed, total, dec := int64(103), int64(120), 64.0
 	rate := float64(passed) / float64(total)
 
-	// 1. Opened Report Detail -> clicking header action opens share card modal.
 	s := &viewState{
 		selected: "reports",
 		loaded:   true,
@@ -391,7 +387,6 @@ func TestShareCardHeaderActionAcrossReportSurfaces(t *testing.T) {
 		t.Fatalf("expected report header export button to open share card dialog")
 	}
 
-	// 2. Compare view header exposes export button.
 	s2 := &viewState{
 		selected: "reports",
 		loaded:   true,
@@ -421,7 +416,6 @@ func TestShareCardHeaderActionAcrossReportSurfaces(t *testing.T) {
 		t.Fatalf("expected compare header export button to open share card dialog")
 	}
 
-	// 3. Context Speed Result header exposes export button.
 	pre, sec := 410.0, 150.0
 	s3 := &viewState{
 		selected: "reports",
@@ -448,7 +442,6 @@ func TestShareCardHeaderActionAcrossReportSurfaces(t *testing.T) {
 		t.Fatalf("expected speed header export button to open speed share card dialog")
 	}
 
-	// 4. Sweep Result header exposes export button when at least one item succeeded.
 	s4 := &viewState{
 		selected: "benchmarks",
 		loaded:   true,

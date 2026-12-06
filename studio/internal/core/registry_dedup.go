@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-// installationExecutables lists the canonical executables declared by every known
-// installation.json, so a bare binary scan entry pointing at one of them can be dropped.
 func installationExecutables(paths []string) []string {
 	var out []string
 	for _, raw := range paths {
@@ -32,9 +30,6 @@ func installationExecutables(paths []string) []string {
 	return out
 }
 
-// dropInstalledBareBinaries removes scan entries that only duplicate an authoritative
-// local_installation entry: an unmanaged bare binary whose executable is already declared
-// by a registered installation.json must not shadow that installation in the registry.
 func dropInstalledBareBinaries(entries []registryEntry, installations []string) []registryEntry {
 	if len(installations) == 0 {
 		return entries

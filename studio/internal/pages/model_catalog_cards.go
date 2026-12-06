@@ -165,7 +165,6 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 	}
 
 	modelCardShell(c, opts.key, opts.selected, func() {
-		// Tier 1: Identity + quiet inline specs + right-aligned download size anchor
 		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, title+" "+entry.ID+" "+entry.URL, 36, modelCardInnerRadius(t))
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Transition(sizeHeightTransition(c)).Children(func() {
@@ -202,12 +201,10 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 				TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
 		})
 
-		// Tier 2: Fixed single-line summary
 		modelCardSummarySlot(c, entry.Summary, false)
 
 		ui.Spacer(c)
 
-		// Tier 3: Unified footer bar — homepages + engine/platform on left, actions on right
 		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 			cardDivider(c)
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

@@ -18,7 +18,6 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 	tt := previewTester(p, 1280, 2400)
 	tt.Frame()
 
-	// Installed model card shows rich metadata without inline full path text or top-right open-dir button
 	if !tt.HasText("Qwen3-4B-Q4_K_M.gguf") {
 		t.Fatalf("expected installed model title on card, texts=%v", tt.Texts())
 	}
@@ -30,7 +29,6 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 		t.Fatalf("expected top-right open directory button to be removed before popover opens: %q", topRightOpenDir)
 	}
 
-	// Bottom-right folder icon opens popover with absolute path, copy action, and local open-dir action
 	dirTrigger := l10n.TRf("models.card.dir_popover_label", "name", "Qwen3-4B-Q4_K_M.gguf")
 	if _, found := tt.AccessByRole(ui.RoleButton, dirTrigger); !found {
 		t.Fatalf("expected bottom-right folder icon trigger %q", dirTrigger)
@@ -53,11 +51,9 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 	if !tt.HasText(wantCopyToast) {
 		t.Fatalf("expected copy path toast %q, texts=%v", wantCopyToast, tt.Texts())
 	}
-	// Close popover by toggling trigger
 	click(t, tt, dirTrigger)
 	tt.Frame()
 
-	// Installed catalog model card renders compact Hugging Face and ModelScope icon links
 	installedHF := l10n.TRf("models.card.homepage_source_label", "source", "Hugging Face", "name", "Qwen3-4B-Q4_K_M.gguf")
 	installedMS := l10n.TRf("models.card.homepage_source_label", "source", "ModelScope", "name", "Qwen3-4B-Q4_K_M.gguf")
 	hfNode, found := tt.AccessByRole(ui.RoleButton, installedHF)
@@ -72,7 +68,6 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 		t.Fatalf("expected compact icon homepage buttons (<=36px each), got HF=%.1f MS=%.1f", hfNode.Bounds.W, msNode.Bounds.W)
 	}
 
-	// Catalog model homepage clicks (use search to bring Qwen3-4B onto page 1 deterministically)
 	qwenEntry, ok := core.CatalogEntryByID("model-qwen3-4b-q4km")
 	if !ok {
 		t.Fatal("expected qwen3-4b catalog entry")
@@ -99,7 +94,6 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 		t.Fatalf("expected ModelScope click to render preview open toast %q, texts=%v", wantToast, tt.Texts())
 	}
 
-	// Local-only unknown model does not fabricate a homepage link
 	for _, label := range []string{
 		l10n.TRf("models.card.homepage_label", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
 		l10n.TRf("models.card.homepage_source_label", "source", "Hugging Face", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
@@ -117,7 +111,6 @@ func TestModelCardsSearchAndPagination(t *testing.T) {
 	tt := previewTester(p, 1280, 2400)
 	tt.Frame()
 
-	// Page 1 shows first 4 installed models, page 2 shows remaining 2
 	if !tt.HasText("Qwen3-4B-Q4_K_M.gguf") || tt.HasText("DeepSeek-R1-Distill-32B-Q4_K_M.gguf") {
 		t.Fatalf("expected page 1 to show first 4 models and hide 6th model")
 	}
@@ -128,7 +121,6 @@ func TestModelCardsSearchAndPagination(t *testing.T) {
 		t.Fatalf("expected page 2 to show 5th-6th installed models")
 	}
 
-	// Search filters installed models and resets to page 1
 	p.state.modelLibrary.installedQuery = "DeepSeek"
 	tt.Frame()
 	if p.state.modelLibrary.installedPage != 0 || !tt.HasText("DeepSeek-R1-Distill-32B-Q4_K_M.gguf") {
@@ -195,7 +187,6 @@ func TestModelCardMetaHelpersAndSidebarHardwarePopover(t *testing.T) {
 		t.Fatalf("installedModelHomepages(custom SourceURL) = %+v", links)
 	}
 
-	// Installed catalog model with /models/ ModelScope receipt deduplicates ModelScope and appends Hugging Face
 	installedCatalog := core.ModelAsset{
 		Name:      "Qwen3-4B-Q4_K_M.gguf",
 		Format:    "gguf",

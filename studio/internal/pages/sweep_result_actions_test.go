@@ -40,7 +40,6 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 	rec := sweepResultFixture()
 	s.sweeps = []core.SweepRecord{rec}
 
-	// Cancel bypasses s.busy so prepare-phase cancellation is never dropped.
 	s.busy = true
 	s.sweepResultUI().cancellingID = ""
 	s.cancelSweep(rec.ID)
@@ -52,7 +51,6 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 		t.Fatal("cancelSweep did not run/finish while s.busy was true")
 	}
 
-	// Opening an unreadable/missing sweep evicts stale cache and surfaces loadError.
 	s.openSweep(rec.ID)
 	if s.sweepResult.loadError == nil {
 		t.Fatal("expected loadError for missing sweep on disk")
@@ -63,7 +61,6 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 	ttErr := testUI(func(c *ui.Context) { s.sweepResultView(c) }, 1280, 900)
 	ttErr.Frame()
 
-	// Corrupt presets file fails cleanly on save without touching disk contents.
 	presetPath := filepath.Join(dir, "service-presets.json")
 	if err := os.WriteFile(presetPath, []byte("{bad"), 0o600); err != nil {
 		t.Fatal(err)
@@ -72,7 +69,6 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 		t.Fatalf("corrupt preset file should fail cleanly: saved=%v confirm=%v err=%q", saved, confirm, errMsg)
 	}
 
-	// Report retry preserves reportReturnSweepID.
 	s.sweeps = []core.SweepRecord{rec}
 	s.openSweepReport(rec.ID, rec.Items[0].ReportPath)
 	if s.reportReturnSweepID != rec.ID {
@@ -83,7 +79,6 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 		t.Fatalf("report retry dropped reportReturnSweepID: %q", s.reportReturnSweepID)
 	}
 
-	// Cancel during continuing stops the continue context cleanly without surfacing not_found.
 	contCtx, contCancel := context.WithCancel(context.Background())
 	s.sweepResultUI().continuingID = rec.ID
 	s.sweepResultUI().continueCancel = contCancel
@@ -96,7 +91,6 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 		t.Fatalf("cancelSweep during continue surfaced unexpected error: %v", s.failure)
 	}
 
-	// Stale refresh batch omitting newly opened sweep keeps the record reloaded from disk.
 	s.ctx = context.Background()
 	diskRec := rec
 	diskRec.Items = []core.SweepItem{rec.Items[0]}
@@ -120,7 +114,6 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 		t.Fatal("reloaded sweep discarded after stale list refresh")
 	}
 
-	// User-entered literal "<model>" in service params drawer is quoted in POSIX preview while <auto-port> stays a placeholder.
 	ps := sweepLauncherState()
 	ps.serviceParams.model = "tiny.gguf"
 	ps.serviceParams.engine = "llama.cpp"
@@ -132,7 +125,6 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 		t.Fatalf("literal <model> arg left unquoted in POSIX preview: %q", previewCmd)
 	}
 
-	// Recovering an opened legacy sweep after a transient read error re-backfills QualityComplete from its report.
 	repDir := filepath.Join(dir, "reports", "rep-recover")
 	if err := os.MkdirAll(repDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -169,10 +161,8 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.openSweep(legacyRec.ID)
-	// Simulate transient unreadable refresh wiping cache and setting loadError.
 	s.sweeps = nil
 	s.sweepResultUI().loadError = core.Err("io_error")
-	// Refresh recovers the un-backfilled list record; applyRefreshBatch must re-backfill QualityComplete.
 	s.applyRefreshBatch(refreshBatch{epoch: s.settingsSequence(), cliGen: s.appliedCLIGen, sweeps: []core.SweepRecord{legacyRec}})
 	recovered, ok := s.findSweepRecord(legacyRec.ID)
 	if !ok || recovered.Items[0].Metrics == nil || recovered.Items[0].Metrics.QualityComplete == nil || !*recovered.Items[0].Metrics.QualityComplete {

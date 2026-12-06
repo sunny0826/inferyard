@@ -55,7 +55,6 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 		_ = svc.Shutdown(ctx)
 	}()
 
-	// 1. Start pairing session and verify multiplexed HTTP join script delivery + native syntax.
 	session, apiErr := svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{})
 	if apiErr != nil {
 		t.Fatalf("StartNodePairing: %+v", apiErr)
@@ -71,7 +70,6 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Run real Python zero-IP `inferyard join <CODE>` against Go Hub via UDP discovery and approve.
 	joinDone := make(chan error, 1)
 	var joinOut []byte
 	go func() {
@@ -111,7 +109,6 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 		t.Fatalf("inferyard join failed: %v\noutput: %s", joinErr, string(joinOut))
 	}
 
-	// 3. Spin up a local SSE server and authorize its port in agent_config.json for tunnel test.
 	sseServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
@@ -127,7 +124,6 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	ssePort, _ := strconv.Atoi(parsedSSE.Port())
 	allowAgentTunnelPort(t, stateDir, ssePort)
 
-	// 4. Launch real Python `inferyard agent run` and wait for mTLS peer online.
 	agentCtx, cancelAgent := context.WithCancel(context.Background())
 	agentCmd := env.CommandContext(agentCtx, cliPath, "agent", "run",
 		"--state-dir", stateDir,
@@ -157,7 +153,6 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 		t.Fatalf("python agent did not come online on Go Hub; agent output:\n%s", agentBuf.String())
 	}
 
-	// 5. Verify cross-process RPC (`node.device_check`) and normalized platform.
 	snap, _ := svc.Node(creds.NodeID)
 	if !strings.Contains(snap.Record.Platform, "/") {
 		t.Fatalf("expected normalized goos/goarch platform, got %q", snap.Record.Platform)
@@ -167,7 +162,6 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 		t.Fatalf("RefreshNodeDevice failed: resp=%+v err=%#v\nagent output:\n%s", devResp, apiErr, agentBuf.String())
 	}
 
-	// 6. Open on-demand mTLS TUNNEL and stream SSE through Go Hub <-> Python Agent.
 	tunnel, apiErr := svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
 		NodeID:     creds.NodeID,
 		ServiceID:  "sse-test-svc",
@@ -192,12 +186,11 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 		t.Fatalf("unexpected tunneled SSE payload: %q", got)
 	}
 
-	// 7. Verify fallback `inferyard join <CODE> --hub <addr>` (no --ca-sha256, UDP blocked) negotiates over HTTP /pair-info.
 	fallbackHub, err := remote.NewHub(remote.HubConfig{
 		DataDir:        filepath.Join(t.TempDir(), "hub-no-udp"),
 		ListenAddr:     "127.0.0.1:0",
 		HTTPJoinAddr:   "",
-		UDPJoinAddr:    "127.0.0.1:99999", // Invalid port forces UDP bind nil, exercising HTTP /pair-info fallback
+		UDPJoinAddr:    "127.0.0.1:99999",
 		CandidateHosts: []string{"127.0.0.1"},
 		CLIVersion:     "0.0.24",
 	})

@@ -373,6 +373,5 @@ def test_discover_hub_lan_ignores_windows_udp_connreset(monkeypatch):
         targets=[("192.168.1.255", 48860), ("127.0.0.1", 48860)],
     )
     assert found == (hub_addrs, ca_fp)
-    # Must recover within round 1 (2 targets sent) instead of breaking out on 10054 and retrying.
     assert len(sent_nonces) == 2
 

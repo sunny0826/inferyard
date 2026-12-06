@@ -44,7 +44,6 @@ func newRecentServicesTestState() *viewState {
 func TestRecentServicesMetadataSiblingPresetAndMissingPrune(t *testing.T) {
 	s := newRecentServicesTestState()
 	gpuAll := -1
-	// Running default preset for Qwen3-14B: should hide default entry while keeping its named preset visible!
 	s.managedServices = []core.EngineState{{
 		ServiceID:   core.ServiceIDFor("Qwen3-14B-Q4_K_M.gguf", "llama.cpp · Metal"),
 		State:       "running",
@@ -90,7 +89,6 @@ func TestRecentServicesMetadataSiblingPresetAndMissingPrune(t *testing.T) {
 	tt := testUI(s.view, 1280, 1400)
 	tt.Frame()
 
-	// Sibling named preset remains visible with tuning chips, relative time, and switch_restart action.
 	for _, want := range []string{
 		"LongCtx-Q8",
 		l10n.TRf("services.recent.chip.kv", "value", "q8_0"),
@@ -107,12 +105,10 @@ func TestRecentServicesMetadataSiblingPresetAndMissingPrune(t *testing.T) {
 	if _, ok := tt.Find(l10n.TR("services.recent.action.switch_restart") + " · Qwen3-14B-Q4_K_M.gguf"); !ok {
 		t.Fatalf("expected sibling named preset to expose switch_restart button")
 	}
-	// Missing model row must not render a disabled start button.
 	if _, ok := tt.Find(l10n.TR("services.recent.action.start") + " · Removed-Old-Model.gguf"); ok {
 		t.Fatalf("missing model row should not expose Start button")
 	}
 
-	// Clicking whole row opens params drawer for that preset.
 	click(t, tt, l10n.TR("services.recent.action.params")+" · Qwen3-14B-Q4_K_M.gguf · LongCtx-Q8")
 	tt.Frame()
 	if !s.serviceParams.open || s.serviceParams.mode != serviceParamsModePreset || s.serviceParams.presetChoice != "LongCtx-Q8" {
@@ -121,7 +117,6 @@ func TestRecentServicesMetadataSiblingPresetAndMissingPrune(t *testing.T) {
 	s.serviceParams.open = false
 	tt.Frame()
 
-	// Prune unavailable removes missing model entry cleanly in one click.
 	click(t, tt, l10n.TRf("services.recent.action.prune_unavailable", "count", 1))
 	tt.Frame()
 	if len(s.recentServices) != 3 {
@@ -131,14 +126,12 @@ func TestRecentServicesMetadataSiblingPresetAndMissingPrune(t *testing.T) {
 		t.Fatalf("expected model_missing badge gone after prune: %v", tt.Texts())
 	}
 
-	// Auto history delete is immediate (no confirm dialog).
 	click(t, tt, l10n.TR("services.recent.action.remove")+" · DeepSeek-R1-32B-Q4_K_M.gguf")
 	tt.Frame()
 	if len(s.recentServices) != 2 || s.pendingDeletePreset != nil {
 		t.Fatalf("expected auto history removed immediately without modal: len=%d pending=%+v", len(s.recentServices), s.pendingDeletePreset)
 	}
 
-	// Named preset delete requires confirmation modal.
 	click(t, tt, l10n.TR("services.recent.action.delete_preset")+" · Qwen3-14B-Q4_K_M.gguf · LongCtx-Q8")
 	tt.Frame()
 	settleMotion(tt)
@@ -176,7 +169,6 @@ func TestRecentServicesCollapseThresholdRule(t *testing.T) {
 
 	tt := testUI(s.view, 1280, 1400)
 	tt.Frame()
-	// Exactly 5 items: never show an awkward "Show 1 more" toggle!
 	if tt.HasText(l10n.TRf("services.recent.action.expand_more", "count", 1)) {
 		t.Fatalf("5 items should all render without a 'Show 1 more' footer")
 	}
@@ -184,7 +176,6 @@ func TestRecentServicesCollapseThresholdRule(t *testing.T) {
 		t.Fatalf("expected 5th item visible when count <= 5: %v", tt.Texts())
 	}
 
-	// Add 6th item (> 5): collapses to 4 + "Show 2 more".
 	s.recentServices = append(s.recentServices, core.ServicePreset{
 		Model:         "DeepSeek-R1-32B-Q4_K_M.gguf",
 		Engine:        "llama.cpp · Metal",
