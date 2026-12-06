@@ -128,8 +128,8 @@ final class PreviewUITests: XCTestCase {
         // leaves the modal open and stalls every later step.
         dismissSystemNotificationIfNeeded()
         click("确认取消任务")
-        wait("Cancel confirmation closes", timeout: 1.5) { !self.app.buttons["确认取消任务"].exists }
-        if app.buttons["确认取消任务"].exists {
+        // Probing must not fail the test: a swallowed click is recoverable here.
+        if !poll(timeout: 1.5, condition: { !self.app.buttons["确认取消任务"].exists }) {
             if dismissSystemNotificationIfNeeded() {
                 let note = XCTAttachment(string: "Retried 确认取消任务 after a system dialog stole focus")
                 note.lifetime = .keepAlways
