@@ -273,7 +273,12 @@ final class PreviewUITests: XCTestCase {
         queue.click()
         expectText("任务队列", timeout: 3)
         keepScreenshot("Task icon opens live queue panel")
-        queue.click()
+        // Under accelerated debug clocks the queued item can promote or finish during screenshot capture,
+        // changing "测评 1 · 等待 1" to "测评 1" or unmounting the status icon altogether.
+        let queueClose = app.buttons.matching(NSPredicate(format: "title BEGINSWITH %@", "测评 ")).firstMatch
+        if queueClose.exists && queueClose.isHittable {
+            queueClose.click()
+        }
         click("查看报告", timeout: 25)
         expectText("各类任务表现")
     }
