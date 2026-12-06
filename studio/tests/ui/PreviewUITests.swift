@@ -118,40 +118,49 @@ final class PreviewUITests: XCTestCase {
     }
 
     private func cancellationAllowsAnotherTask() {
-        click("开始测评")
         dismissSystemNotificationIfNeeded()
-        click("取消任务", timeout: 10)
-        if !poll(timeout: 1.5, condition: { self.app.buttons["确认取消任务"].exists }) {
+        click("开始测评")
+        let cancelBtn = app.buttons["取消任务"].firstMatch
+        let confirmBtn = app.buttons["确认取消任务"].firstMatch
+        wait("Cancel button becomes hittable", timeout: 10) {
+            cancelBtn.exists && cancelBtn.isEnabled && cancelBtn.isHittable
+        }
+        cancelBtn.click()
+        if !poll(timeout: 1.5, condition: { confirmBtn.exists }) {
             dismissSystemNotificationIfNeeded()
-            if !app.buttons["确认取消任务"].exists && app.buttons["取消任务"].exists {
-                click("取消任务", timeout: 10)
+            if !confirmBtn.exists && cancelBtn.exists && cancelBtn.isHittable {
+                cancelBtn.click()
             }
         }
-        expectExists(app.buttons["确认取消任务"], timeout: 5)
+        expectExists(confirmBtn, timeout: 5)
         keepScreenshot("Cancel asks before discarding the run")
-        if dismissSystemNotificationIfNeeded() || !app.buttons["确认取消任务"].exists {
-            if !app.buttons["确认取消任务"].exists && app.buttons["取消任务"].exists {
-                click("取消任务", timeout: 10)
-                expectExists(app.buttons["确认取消任务"], timeout: 5)
+        if dismissSystemNotificationIfNeeded() || !confirmBtn.exists {
+            if !confirmBtn.exists && cancelBtn.exists {
+                wait("Cancel button is clickable again", timeout: 5) { cancelBtn.exists && cancelBtn.isHittable }
+                cancelBtn.click()
+                expectExists(confirmBtn, timeout: 5)
             }
         }
-        click("确认取消任务")
-        if !poll(timeout: 1.5, condition: { !self.app.buttons["确认取消任务"].exists && !self.app.buttons["取消任务"].exists }) {
+        wait("Cancel confirmation button is clickable", timeout: 5) {
+            confirmBtn.exists && confirmBtn.isEnabled && confirmBtn.isHittable
+        }
+        confirmBtn.click()
+        if !poll(timeout: 1.5, condition: { !confirmBtn.exists && !cancelBtn.exists }) {
             if dismissSystemNotificationIfNeeded() {
                 let note = XCTAttachment(string: "Retried 确认取消任务 after a system dialog stole focus")
                 note.lifetime = .keepAlways
                 add(note)
             }
             app.activate()
-            if !app.buttons["确认取消任务"].exists && app.buttons["取消任务"].exists {
-                click("取消任务", timeout: 10)
+            if !confirmBtn.exists && cancelBtn.exists {
+                wait("Cancel button is clickable on retry", timeout: 5) { cancelBtn.exists && cancelBtn.isHittable }
+                cancelBtn.click()
             }
-            if app.buttons["确认取消任务"].exists {
-                let confirm = app.buttons["确认取消任务"].firstMatch
-                wait("Cancel confirmation is clickable again", timeout: 5) { confirm.exists && confirm.isHittable }
-                confirm.click()
+            if confirmBtn.exists {
+                wait("Cancel confirmation is clickable again", timeout: 5) { confirmBtn.exists && confirmBtn.isHittable }
+                confirmBtn.click()
             }
-            wait("Cancel confirmation closes after retry", timeout: 5) { !self.app.buttons["确认取消任务"].exists }
+            wait("Cancel confirmation closes after retry", timeout: 5) { !confirmBtn.exists }
         }
         click("开始测评", timeout: 10)
         click("查看报告", timeout: 25)
