@@ -13,8 +13,8 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 	s := sweepLauncherState()
 	nodeID := "node-win-4060"
 	bundle := core.SweepBundle
-	winRunPath := `C:\Users\AI\.inferyard\node\jobs\aa4a86d93fe1497f963224805af820d4\results\20261201-215627-zh-core`
-	winStandalonePath := `C:\Users\AI\.inferyard\node\jobs\1111222233334444\results\20261201-214000-zh-core`
+	winRunPath := `C:\Users\tester\.inferyard\node\jobs\aa4a86d93fe1497f963224805af820d4\results\20261201-215627-zh-core`
+	winStandalonePath := `C:\Users\tester\.inferyard\node\jobs\1111222233334444\results\20261201-214000-zh-core`
 	started := "2026-12-01T13:56:27Z"
 	finished := "2026-12-01T13:57:10Z"
 	total := int64(120)
@@ -63,7 +63,7 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Local"}},
 		{
-			Record: core.NodeRecord{NodeID: nodeID, DisplayName: "San3an-win", Platform: "windows/amd64"},
+			Record: core.NodeRecord{NodeID: nodeID, DisplayName: "win-node", Platform: "windows/amd64"},
 			Online: true,
 			Jobs: []core.RemoteNodeJob{
 				{
@@ -150,7 +150,7 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 		t.Fatal("empty queued section should be hidden when no tasks are queued")
 	}
 
-	if tt.HasText(`C:\Users\AI`) {
+	if tt.HasText(`C:\Users\tester`) {
 		t.Fatal("raw Windows file path leaked into benchmarks list")
 	}
 	if tt.HasText("Qwen3-4B-Q4_K_M.gguf") {
@@ -186,7 +186,7 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 }
 
 func TestBenchmarkTaskTitleNeverShowsRawWindowsPath(t *testing.T) {
-	winPath := `C:\Users\AI\.inferyard\node\jobs\aa4a86d9\results\20261201-215627-zh-core`
+	winPath := `C:\Users\tester\.inferyard\node\jobs\aa4a86d9\results\20261201-215627-zh-core`
 	bundle := core.SweepBundle
 	var gotWithModel, gotWithEngine, gotPathOnly string
 	tt := testUI(func(c *ui.Context) {

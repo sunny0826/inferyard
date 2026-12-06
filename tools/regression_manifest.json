@@ -688,7 +688,7 @@
       "id": "INV-NODE-06",
       "domain": "remote_nodes_and_tunnels",
       "tier": "L2",
-      "summary": "Real linux/amd64 remote node (e.g. omarchy) pairing and engine install pass under INFERYARD_LINUX_E2E=1; full serve, benchmark, report-sync, and CLI upgrade stages additionally require INFERYARD_LINUX_E2E_FULL=1 and INFERYARD_LINUX_UPGRADE_TARGET (Windows real-node runs stay manual via multi-platform-e2e).",
+      "summary": "Real linux/amd64 remote node pairing and engine install pass under INFERYARD_LINUX_E2E=1; full serve, benchmark, report-sync, and CLI upgrade stages additionally require INFERYARD_LINUX_E2E_FULL=1 and INFERYARD_LINUX_UPGRADE_TARGET (Windows real-node runs stay manual via multi-platform-e2e).",
       "entrypoints": [
         "skill:.agents/skills/multi-platform-e2e/SKILL.md"
       ],

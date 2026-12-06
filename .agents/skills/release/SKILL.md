@@ -15,23 +15,23 @@ description: "Run InferYard's fast PR-compliant release workflow (`mise run rele
 
 ## 标准执行步骤（直接执行发版）
 
-### 1. 启动 `64G` 本地 macOS Runner（按需启停，离线自动回退 `macos-15`）
+### 1. 启动本地 macOS ARM64 Runner（按需启停，离线自动回退 `macos-15`）
 
-`.github/workflows/release.yml` 的 `Studio (darwin-arm64)` job 优先使用 `64G` 的本地 self-hosted runner（`macOS-64G`，labels: `self-hosted, macOS, ARM64`），若 `macOS-64G` 未在线则自动回退到默认 `macos-15`。
+`.github/workflows/release.yml` 的 `Studio (darwin-arm64)` job 优先使用带 `self-hosted, macOS, ARM64` 标签的本地 self-hosted runner，若未在线则自动回退到默认 `macos-15`。
 
 - **发版前启动**（`--dry-run` / `--prepare-only` 无需启动）：
-  - 在 `64G` 机器上（若当前即 `64G` 则直接后台执行；若在其他机器则通过 Lody 在 `64G` 执行）进入 `/Users/xd/actions-runner` 执行 `./run.sh`（不要使用 `svc.sh install` 装为常驻服务）；
-  - 启动前先检查是否已有 `/Users/xd/actions-runner/bin/Runner.Listener` 运行，避免重复启动；
-  - 用 `gh api repos/sunny0826/inferyard/actions/runners -q '.runners[] | select(.name=="macOS-64G") | .status'` 确认其状态变为 `online` 后，执行 `gh variable set MACOS_SELF_HOSTED_RUNNER --body true` 启用本地 runner 路由（若仓库已配置只读 `RUNNER_STATUS_TOKEN` secret，`release.yml` 会优先实时探测 `macOS-64G` 在线状态）；
-  - 若 `64G` 离线或无法启动 `run.sh`，确保 `MACOS_SELF_HOSTED_RUNNER` 未设为 `true`（或删除该变量），直接继续执行发版即可自动走默认 `macos-15`。
+  - 在目标 Apple Silicon 构建机上（若非本机，先通过 `lody_catalog` 查询在线 macOS 机器并经 Lody 启动）进入 `~/actions-runner` 执行 `./run.sh`（不要使用 `svc.sh install` 装为常驻服务）；
+  - 启动前先检查是否已有 `~/actions-runner/bin/Runner.Listener` 运行，避免重复启动；
+  - 用 `gh api repos/sunny0826/inferyard/actions/runners -q '.runners[] | select(([.labels[].name] | contains(["self-hosted","macOS","ARM64"]))) | .status'` 确认其状态变为 `online` 后，执行 `gh variable set MACOS_SELF_HOSTED_RUNNER --body true` 启用本地 runner 路由（若仓库已配置只读 `RUNNER_STATUS_TOKEN` secret，`release.yml` 会优先实时探测在线状态）；
+  - 若本地构建机离线或无法启动 `run.sh`，确保 `MACOS_SELF_HOSTED_RUNNER` 未设为 `true`（或删除该变量），直接继续执行发版即可自动走默认 `macos-15`。
 - **发布结束后必须关闭**：
-  - 无论 `release.yml` 成功、用户取消还是失败不再重跑，收尾时必须删除 `MACOS_SELF_HOSTED_RUNNER` 变量（`gh variable delete MACOS_SELF_HOSTED_RUNNER`）并优雅停止本次启动的 `run.sh` / `Runner.Listener`（发送 `SIGINT` 或 `SIGTERM` 并等待退出，勿留后台常驻进程），最后复核 `macOS-64G` 回到 `offline`。
+  - 无论 `release.yml` 成功、用户取消还是失败不再重跑，收尾时必须删除 `MACOS_SELF_HOSTED_RUNNER` 变量（`gh variable delete MACOS_SELF_HOSTED_RUNNER`）并优雅停止本次启动的 `run.sh` / `Runner.Listener`（发送 `SIGINT` 或 `SIGTERM` 并等待退出，勿留后台常驻进程），最后复核对应 runner 回到 `offline`。
 
 ### 2. 确定目标版本并直接执行
 
 默认目标为 `patch`，也可由用户指定 `minor`、`major` 或 `X.Y.Z`（若用户输入带 `v` 前缀如 `v0.0.11`，传参时去掉 `v`）。
 
-收到用户明确发版请求后，**无需先展示 `--dry-run` 预览或二次确认**。先按步骤 1 启动 `64G` 本地 macOS runner；若当前位于干净的 `main` 分支且仅纯快进落后于 `origin/main`（无本地独有提交或分叉），直接执行 `git pull --ff-only` 同步，再在仓库根目录执行：
+收到用户明确发版请求后，**无需先展示 `--dry-run` 预览或二次确认**。先按步骤 1 启动本地 macOS ARM64 runner；若当前位于干净的 `main` 分支且仅纯快进落后于 `origin/main`（无本地独有提交或分叉），直接执行 `git pull --ff-only` 同步，再在仓库根目录执行：
 
 ```sh
 mise run release <target>

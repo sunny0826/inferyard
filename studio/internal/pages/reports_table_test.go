@@ -22,7 +22,7 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "local"}, Online: true},
-		{Record: core.NodeRecord{NodeID: "node-win", DisplayName: "San3an-win"}, Online: false},
+		{Record: core.NodeRecord{NodeID: "node-win", DisplayName: "win-node"}, Online: false},
 	}
 	s.nodes.activeID = core.LocalNodeID
 
@@ -49,7 +49,7 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 		},
 		ReportRef:       "remote://node-win/rep-win-lfm2-1",
 		NodeID:          "node-win",
-		NodeName:        "San3an-win",
+		NodeName:        "win-node",
 		IsRemote:        true,
 		RemoteReportID:  "rep-win-lfm2-1",
 		VerifiedFromRaw: true,
@@ -73,7 +73,7 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 	if tt.HasText("—") {
 		t.Fatalf("known CUDA backend must promote to engine cell instead of rendering a dangling dash: %v", tt.Texts())
 	}
-	for _, want := range []string{"Lfm2-8B-A1B", "San3an-win", "zh-core-v2", "GPU · CUDA", "8K", "95 / 120", "93.28", "5.09 GiB", l10n.TR("reports.exclusivity.exclusive")} {
+	for _, want := range []string{"Lfm2-8B-A1B", "win-node", "zh-core-v2", "GPU · CUDA", "8K", "95 / 120", "93.28", "5.09 GiB", l10n.TR("reports.exclusivity.exclusive")} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in remote offline sweep row: %v", want, tt.Texts())
 		}
@@ -118,7 +118,7 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 	if longMainRect.X+longMainRect.W > longBatchRect.X {
 		t.Fatalf("80-char node name overflowed into actions: main=%+v batch=%+v", longMainRect, longBatchRect)
 	}
-	s.nodes.unifiedReports[0].NodeName = "San3an-win"
+	s.nodes.unifiedReports[0].NodeName = "win-node"
 
 	rawIdx, err := coreReportFromFixture(t)
 	if err != nil {
@@ -127,7 +127,7 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 	s.openedReport = &reportViewState{reference: remoteRep.ReportRef, index: &rawIdx}
 	detailTester := testUI(func(c *ui.Context) { s.reportView(c) }, 1120, 2200)
 	detailTester.Frame()
-	wantSource := "San3an-win · " + l10n.TR("nodes.reports.verified") + " · " + l10n.TR("nodes.remote.offline")
+	wantSource := "win-node · " + l10n.TR("nodes.reports.verified") + " · " + l10n.TR("nodes.remote.offline")
 	if !detailTester.HasText(l10n.TR("reports.detail.source.machine")) || !detailTester.HasText(wantSource) {
 		t.Fatalf("report detail missing remote provenance %q: %v", wantSource, detailTester.Texts())
 	}

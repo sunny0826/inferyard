@@ -92,7 +92,7 @@ func TestDistinctNodeGPUHintSkipsDuplicateOSBrand(t *testing.T) {
 
 	linuxNvidia := core.NodeSnapshot{
 		Record: core.NodeRecord{
-			NodeID:          "node-omarchy",
+			NodeID:          "node-linux",
 			OS:              "linux",
 			Platform:        "linux/amd64",
 			HardwareSummary: "NVIDIA GeForce MX550 2GB · 39GB RAM",

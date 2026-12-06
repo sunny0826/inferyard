@@ -4,9 +4,9 @@
 
 | 节点 | 平台 | 门禁 |
 | --- | --- | --- |
-| `San3an-win` | Windows | 空闲显存 ≥ 7.0 GiB；空闲 RAM ≥ 8.5 GiB；HostLock `dirty=false` |
-| `64G` | macOS | M-A 可用内存 ≥ 48.0 GiB；M-B ≥ 56.0 GiB；HostLock `dirty=false` |
-| `omarchy` | Linux | 空闲 RAM ≥ 32.0 GiB；HostLock `dirty=false` |
+| `<win-node>` | Windows | 空闲显存 ≥ 7.0 GiB；空闲 RAM ≥ 8.5 GiB；HostLock `dirty=false` |
+| `<mac-node>` | macOS | M-A 可用内存 ≥ 48.0 GiB；M-B ≥ 56.0 GiB；HostLock `dirty=false` |
+| `<linux-node>` | Linux | 空闲 RAM ≥ 32.0 GiB；HostLock `dirty=false` |
 
 ## 批测矩阵
 

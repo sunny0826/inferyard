@@ -37,7 +37,7 @@ func TestWindowsNVIDIANodePrefersCUDABuildAndKeepsItInstallableAlongsideCPU(t *t
 			Parsed: &inferyard.AssetScan{
 				Engines: []inferyard.ScannedEngine{
 					{
-						Path:         `C:\Users\AI\.inferyard\node\workspace\engines\llama-cpp-prism-b10743-cpu\engine\llama-server.exe`,
+						Path:         `C:\Users\tester\.inferyard\node\workspace\engines\llama-cpp-prism-b10743-cpu\engine\llama-server.exe`,
 						Family:       "llama-cpp",
 						Version:      rel.Version,
 						Distribution: rel.Version + "-cpu",
@@ -162,13 +162,13 @@ func TestNodeSwitchResetsRemoteEngineSelectionAndPolystrataCommandTargetsEngines
 		AssetsSnapshot: core.AssetsState{
 			Parsed: &inferyard.AssetScan{
 				Roots: []inferyard.ScannedRoot{
-					{Kind: "engines", Path: `C:\Users\AI\.inferyard\node\workspace\engines`},
+					{Kind: "engines", Path: `C:\Users\tester\.inferyard\node\workspace\engines`},
 				},
 			},
 		},
 	}
 	gotCmd := remoteEngineInstallCommand(winNode, psBuild, "windows/amd64")
-	wantSub := `--out C:\Users\AI\.inferyard\node\workspace\engines\polystrata`
+	wantSub := `--out C:\Users\tester\.inferyard\node\workspace\engines\polystrata`
 	if !strings.Contains(gotCmd, wantSub) {
 		t.Fatalf("remoteEngineInstallCommand = %q, want substring %q", gotCmd, wantSub)
 	}

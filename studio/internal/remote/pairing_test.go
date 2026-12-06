@@ -138,12 +138,12 @@ func TestCandidateHostsFiltersTUNVirtualBridgeLinkLocalDownAndNormalizesMDNS(t *
 			"fe80::1/64",
 		}},
 	}
-	got := collectCandidateHosts(ifaces, "XudongdeMac-Mini.local.")
-	want := []string{"100.101.2.3", "192.168.1.105", "8.8.4.4", "XudongdeMac-Mini.local"}
+	got := collectCandidateHosts(ifaces, "dev-mac.local.")
+	want := []string{"100.101.2.3", "192.168.1.105", "8.8.4.4", "dev-mac.local"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("collectCandidateHosts(macOS) = %v, want %v", got, want)
 	}
-	if gotLinux := collectCandidateHosts(nil, "omarchy"); !slices.Equal(gotLinux, []string{"omarchy.local"}) {
+	if gotLinux := collectCandidateHosts(nil, "linux-box"); !slices.Equal(gotLinux, []string{"linux-box.local"}) {
 		t.Fatalf("collectCandidateHosts(linux) = %v", gotLinux)
 	}
 	if gotFQDN := collectCandidateHosts(nil, "gpu01.corp.internal"); !slices.Equal(gotFQDN, []string{"gpu01.corp.internal"}) {

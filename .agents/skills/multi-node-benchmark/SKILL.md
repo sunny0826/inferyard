@@ -1,11 +1,11 @@
 ---
 name: multi-node-benchmark
-description: "Orchestrate a multi-node batch benchmark from the coordinator machine to San3an-win (Windows), 64G (macOS), and omarchy (Linux) through Lody. Formal track: each node runs one deterministic `inferyard matrix run` and returns matrix-summary.json; exploration track: free-form node sessions. Use when the user asks for 多端/三端批量测评 or to dispatch batch benchmarks to these real machines."
+description: "Orchestrate a multi-node batch benchmark from the coordinator machine to Windows, macOS, and Linux nodes through Lody. Formal track: each node runs one deterministic `inferyard matrix run` and returns matrix-summary.json; exploration track: free-form node sessions. Use when the user asks for 多端/三端批量测评 or to dispatch batch benchmarks to remote machines."
 ---
 
 # Multi-Node Batch Benchmark
 
-本机（`San3an.local`）只做 **派发、巡检、汇总**，不跑模型。Lody 负责跨机通道；节点上的执行由 `inferyard matrix run` 固定下来，节点 agent 不做判断。
+本机协调端只做 **派发、巡检、汇总**，不跑模型。Lody 负责跨机通道；节点上的执行由 `inferyard matrix run` 固定下来，节点 agent 不做判断。
 
 ## 两条轨道
 
@@ -18,14 +18,14 @@ description: "Orchestrate a multi-node batch benchmark from the coordinator mach
 
 ## 角色与机器
 
-| 角色 | Lody 机器名 | 平台 |
+| 角色 | Lody 机器标识 | 平台 |
 | --- | --- | --- |
-| 协调者 | `San3an.local` | macOS |
-| 节点 | `San3an-win` | Windows |
-| 节点 | `64G` | macOS |
-| 节点 | `omarchy` | Linux（不是离线的 `omarchy-mac`） |
+| 协调者 | 本机协调端 | macOS |
+| 节点 | `<win-node>` | Windows |
+| 节点 | `<mac-node>` | macOS |
+| 节点 | `<linux-node>` | Linux |
 
-派发用 Lody Role `worker-fast` + `agentRoleMachineId`。节点上不再嵌套派发。
+实际在线机名在派发前通过 `lody_catalog`（`action: "machines"`）查询确认。派发用 Lody Role `worker-fast` + `agentRoleMachineId`。节点上不再嵌套派发。
 
 ## 正式轨道流程
 
@@ -44,7 +44,7 @@ description: "Orchestrate a multi-node batch benchmark from the coordinator mach
 ```text
 lody_session_create:
   agentRoleId: "worker-fast"
-  agentRoleMachineId: "<San3an-win | 64G | omarchy>"
+  agentRoleMachineId: "<win-node | mac-node | linux-node>"
   useCurrentSessionAsParent: false
   workContext: {kind: "chat"}
   title: "<run_id> / <node> matrix"
