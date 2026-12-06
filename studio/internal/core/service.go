@@ -47,7 +47,7 @@ type Service struct {
 	registryRoots                                                            func(string) []string
 	ctx                                                                      context.Context
 	cancel                                                                   context.CancelFunc
-	closing, updateApplying                                                  bool
+	closing, execClosed, updateApplying                                      bool
 	shutdownOnce                                                             sync.Once
 	shutdownDone, queueDone                                                  chan struct{}
 	speedPreparing, execWG                                                   sync.WaitGroup
@@ -176,18 +176,20 @@ func New(ctx context.Context, o Options) (*Service, error) {
 			return inferyard.Execution{}, context.Canceled
 		}
 		defer s.execWG.Done()
-		boundCtx, stop := s.bindServiceContext(execCtx)
-		defer stop()
-		return execBase(boundCtx, path, args...)
+		if execCtx == nil {
+			execCtx = s.ctx
+		}
+		return execBase(execCtx, path, args...)
 	}
 	s.execStream = func(execCtx context.Context, onLine func(string), path string, args ...string) (inferyard.Execution, error) {
 		if !s.beginExec() {
 			return inferyard.Execution{}, context.Canceled
 		}
 		defer s.execWG.Done()
-		boundCtx, stop := s.bindServiceContext(execCtx)
-		defer stop()
-		return execStreamBase(boundCtx, onLine, path, args...)
+		if execCtx == nil {
+			execCtx = s.ctx
+		}
+		return execStreamBase(execCtx, onLine, path, args...)
 	}
 	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
 	if raw, err := os.ReadFile(o.SettingsPath); err == nil {

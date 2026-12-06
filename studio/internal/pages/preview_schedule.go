@@ -43,6 +43,7 @@ func (p *previewSession) advance(delta time.Duration) bool {
 	if p.ctx.Err() != nil || delta < 0 {
 		return false
 	}
+	prevNow := p.now()
 	target := p.clock + delta
 	fired := false
 	for p.ctx.Err() == nil {
@@ -76,7 +77,44 @@ func (p *previewSession) advance(delta time.Duration) bool {
 			p.state.syncViewedDetailTask("")
 		}
 	}
-	return fired || p.state.detail != prevDetail || p.state.activeRunDetail != prevActive
+	return fired || p.state.detail != prevDetail || p.state.activeRunDetail != prevActive || p.clockDisplayChanged(prevNow, p.now())
+}
+
+func relativeAgeBucket(now, ts time.Time) int64 {
+	if ts.IsZero() {
+		return -1
+	}
+	diff := max(0, now.Sub(ts))
+	switch {
+	case diff < time.Minute:
+		return 0
+	case diff < time.Hour:
+		return 1 + int64(diff/time.Minute)
+	case diff < 24*time.Hour:
+		return 100 + int64(diff/time.Hour)
+	default:
+		return 200 + int64(diff/(24*time.Hour))
+	}
+}
+
+func (p *previewSession) clockDisplayChanged(prevNow, nextNow time.Time) bool {
+	if p.state == nil || !nextNow.After(prevNow) {
+		return false
+	}
+	if !p.state.nodes.copiedUntil.IsZero() && prevNow.Before(p.state.nodes.copiedUntil) && !nextNow.Before(p.state.nodes.copiedUntil) {
+		return true
+	}
+	for _, node := range p.state.nodes.snapshots {
+		if node.Record.LastSeenAt != nil && relativeAgeBucket(prevNow, *node.Record.LastSeenAt) != relativeAgeBucket(nextNow, *node.Record.LastSeenAt) {
+			return true
+		}
+	}
+	for _, preset := range p.state.activeRecentServices() {
+		if ts, ok := parseUIMemoryTimestamp(preset.LastStartedAt); ok && relativeAgeBucket(prevNow, ts) != relativeAgeBucket(nextNow, ts) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *previewSession) runClock() {

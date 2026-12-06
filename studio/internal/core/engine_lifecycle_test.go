@@ -204,7 +204,7 @@ func TestShutdownWaitsForInFlightExecBeforeReturning(t *testing.T) {
 	})
 	must(t, err)
 
-	go func() { _, _ = s.exec(context.Background(), "inferyard", "--version") }()
+	go func() { _, _ = s.exec(s.ctx, "inferyard", "--version") }()
 	select {
 	case <-entered:
 	case <-time.After(2 * time.Second):
@@ -224,5 +224,42 @@ func TestShutdownWaitsForInFlightExecBeforeReturning(t *testing.T) {
 	}
 	if lateCalls.Load() != 0 {
 		t.Fatalf("Execute must not be invoked after shutdown, got %d calls", lateCalls.Load())
+	}
+}
+
+func TestShutdownAllowsBoundedPostCancelQueueDrainExec(t *testing.T) {
+	dir := t.TempDir()
+	startedRun := make(chan struct{}, 1)
+	readSucceeded := make(chan bool, 1)
+	s, err := New(context.Background(), Options{
+		SettingsPath: filepath.Join(dir, "settings.json"),
+		Execute: func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
+			if len(args) > 0 && args[0] == "speed-results" {
+				return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"ok":true}`)}, nil
+			}
+			return inferyard.Execution{}, ctx.Err()
+		},
+	})
+	must(t, err)
+
+	// Simulate an in-flight speed-preparing/queue task holding shutdown before queueDone closes.
+	s.speedPreparing.Add(1)
+	go func() {
+		defer s.speedPreparing.Done()
+		startedRun <- struct{}{}
+		<-s.ctx.Done()
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), 5*time.Second)
+		defer cancel()
+		out, execErr := s.exec(readCtx, "inferyard", "speed-results", "--batch", dir)
+		readSucceeded <- (execErr == nil && out.ExitCode == 0)
+	}()
+	<-startedRun
+
+	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	must(t, s.Shutdown(shutCtx))
+
+	if !<-readSucceeded {
+		t.Fatal("bounded post-cancel drain exec must succeed before queueDone/execClosed")
 	}
 }

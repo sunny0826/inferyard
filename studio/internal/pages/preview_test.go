@@ -313,4 +313,15 @@ func TestPreviewAdvanceReportsChangeOnlyWhenWorkFires(t *testing.T) {
 	if p.advance(50 * time.Millisecond) {
 		t.Fatal("subsequent idle advance must report no UI change")
 	}
+
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_services")))
+	if p.advance(20 * time.Second) {
+		t.Fatal("idle advance staying within same relative-age minute bucket must report no UI change")
+	}
+	if !p.advance(20 * time.Second) {
+		t.Fatal("idle advance crossing node last-seen minute boundary must request redraw")
+	}
+	if p.advance(20 * time.Second) {
+		t.Fatal("subsequent idle advance staying in 1-minute bucket must report no UI change")
+	}
 }
