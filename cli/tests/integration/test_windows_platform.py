@@ -80,3 +80,12 @@ def test_wrong_native_identity_blocks(service, changed):
         model = engine
     with pytest.raises(PreflightError):
         verify_process(config, model, engine, "127.0.0.1", port)
+
+
+def test_exited_process_with_an_open_handle_is_not_alive(service):
+    """A reaped child whose HANDLE this process still holds must read as gone, not alive."""
+    process, _port, _original, _model, _engine = service
+    process.kill()
+    process.wait(timeout=5)
+    with pytest.raises(PreflightError, match="service_process_unavailable"):
+        process_start_ticks(process.pid)

@@ -270,6 +270,15 @@ def create(request):
         from inferyard.config.context_speed_plan import experiment_for
 
         experiment_for(config, bundle_wrapper or bundle)
+    else:
+        # The bundle's own budget sets the per-request deadline; the 180s default is too short for SVG.
+        from inferyard.config.local_engines.candidate_batch import (
+            default_bundle_timeout_seconds,
+        )
+
+        config["execution"]["timeout_seconds"] = default_bundle_timeout_seconds(
+            bundle, reasoning_mode
+        )
     validate_document("config", config)
     try:
         content = render(config)

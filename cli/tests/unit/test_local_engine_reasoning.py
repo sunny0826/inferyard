@@ -271,6 +271,12 @@ def test_polystrata_strata_json_raises_context_for_pelican_without_downgrading(
     from inferyard.platforms.local_engines.detect import build_installation
 
     monkeypatch.setattr(preparation_io, "native_platform", lambda: ("Linux", "x64"))
+    # A Windows host must still validate this synthetic Linux layout as Linux, without
+    # changing the host platform that other modules gate on.
+    monkeypatch.setattr(
+        "inferyard.platforms.local_engines.detect_polystrata.platform",
+        SimpleNamespace(system=lambda: "Linux"),
+    )
     monkeypatch.setattr(
         "inferyard.config.local_engines.candidate.environment_snapshot",
         lambda: {"ac_online": True, "platform": "Linux"},

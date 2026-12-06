@@ -120,7 +120,8 @@ def terminal_dir(out_path: Path, terminal_version: str) -> Path:
 
 
 def _link_current(out_path: Path, terminal_version: str, *, system: str) -> None:
-    if system == "Windows":
+    # Windows hosts cannot create symlinks without privilege, whatever target is being simulated.
+    if os.name == "nt" or system == "Windows":
         return
     link = out_path / "terminal" / "current"
     staged = link.with_name(f".current-{os.getpid()}")
