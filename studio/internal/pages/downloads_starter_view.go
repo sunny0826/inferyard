@@ -162,6 +162,10 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					outlineButton(c, tr(c, "downloads.starter.redetect")).Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice() })
 					button(c, tr(c, "downloads.starter.view_device")).OnClick(func() {
+						if contextMode == "overview" {
+							s.openOverviewHardwareDetails()
+							return
+						}
 						s.closeSidebarPopoversExcept(&s.libraryHwExpanded)
 						s.libraryHwExpanded = true
 					})

@@ -18,8 +18,9 @@ func TestResetActivePageClearsTransientStateAndPreservesDirtySelections(t *testi
 		serviceUsage:      serviceUsageDrawerState{open: true, baseURL: "http://127.0.0.1:8080/v1"},
 		extCheckDialog:    extConnCheckDialogState{open: true},
 		standalone:        standaloneServeState{drawerOpen: true, modelName: "qwen3"},
-		downloadsUI:       &downloadsUIState{modelDrawerOpen: true, engineDrawerOpen: true},
-		libraryHwExpanded: true,
+		downloadsUI:        &downloadsUIState{modelDrawerOpen: true, engineDrawerOpen: true},
+		libraryHwExpanded:  true,
+		overviewHwExpanded: true,
 		settingsTab:       settingsTabAbout,
 		detailID:          "task-1",
 		detailCaseID:      "case-2",
@@ -47,7 +48,7 @@ func TestResetActivePageClearsTransientStateAndPreservesDirtySelections(t *testi
 	s.resetActivePage("overview")
 	if s.standalone.drawerOpen || s.downloadsUI.modelDrawerOpen || s.downloadsUI.engineDrawerOpen ||
 		s.nodes.remoteModelDetails != "" || s.nodes.remoteEngineDetails != "" ||
-		s.libraryHwExpanded || s.nodes.hwExpanded {
+		s.libraryHwExpanded || s.overviewHwExpanded || s.nodes.hwExpanded {
 		t.Fatalf("expected library drawers and hardware expansions closed")
 	}
 

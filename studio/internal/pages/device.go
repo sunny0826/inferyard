@@ -158,7 +158,13 @@ func deviceHardware(c *ui.Context, hw deviceObject) {
 	})
 }
 
-func deviceHardwareRows(c *ui.Context, hw deviceObject) {
+type hardwareSpecItem struct {
+	label string
+	value string
+	icon  func()
+}
+
+func collectDeviceHardwareSpecs(c *ui.Context, hw deviceObject, pairForGrid bool) []hardwareSpecItem {
 	t := tokens(c)
 	cpuModel := deviceMeasurementFor(c, hw, "cpu_model", false)
 	cpuHint := cpuModel
@@ -169,12 +175,25 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 	if svg, _ := resolveBrandHardwareIcon(cpuHint); svg != nil {
 		cpuIcon = func() { renderBrandHardwareIcon(c, cpuHint, 14, remixicon.Cpu, t.Color.FgPrimary) }
 	}
-	deviceRowWithIcon(c, tr(c, "device.hardware.cpu"), trf(c, "device.hardware.cpu_value", "model", cpuModel, "cores", deviceMeasurementFor(c, hw, "logical_cpus", false)), cpuIcon)
-	if hw["physical_cpus"] != nil {
-		deviceRow(c, tr(c, "device.hardware.physical_cores"), deviceMeasurementFor(c, hw, "physical_cpus", false))
+	cpuSpec := hardwareSpecItem{
+		label: tr(c, "device.hardware.cpu"),
+		value: trf(c, "device.hardware.cpu_value", "model", cpuModel, "cores", deviceMeasurementFor(c, hw, "logical_cpus", false)),
+		icon:  cpuIcon,
 	}
-	memory := trf(c, "device.hardware.memory_value", "total", deviceMeasurementFor(c, hw, "memory_total_bytes", true), "available", deviceMeasurementFor(c, hw, "memory_available_bytes", true))
-	deviceRow(c, tr(c, "device.hardware.memory"), memory)
+	var physicalSpec *hardwareSpecItem
+	if hw["physical_cpus"] != nil {
+		spec := hardwareSpecItem{
+			label: tr(c, "device.hardware.physical_cores"),
+			value: deviceMeasurementFor(c, hw, "physical_cpus", false),
+		}
+		physicalSpec = &spec
+	}
+	memorySpec := hardwareSpecItem{
+		label: tr(c, "device.hardware.memory"),
+		value: trf(c, "device.hardware.memory_value", "total", deviceMeasurementFor(c, hw, "memory_total_bytes", true), "available", deviceMeasurementFor(c, hw, "memory_available_bytes", true)),
+	}
+
+	var gpuSpecs []hardwareSpecItem
 	gpu := hw.object("gpu")
 	devices := gpu.list("devices")
 	for i, item := range devices {
@@ -204,16 +223,20 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 			hintCopy := gpuHint
 			gpuIcon = func() { renderBrandHardwareIcon(c, hintCopy, 14, remixicon.Cpu, t.Color.FgPrimary) }
 		}
-		deviceRowWithIcon(c, label, name, gpuIcon)
-		deviceRow(c, trf(c, "device.hardware.gpu_vram", "label", label), deviceGPUVRAMFor(c, v))
+		gpuSpecs = append(gpuSpecs,
+			hardwareSpecItem{label: label, value: name, icon: gpuIcon},
+			hardwareSpecItem{label: trf(c, "device.hardware.gpu_vram", "label", label), value: deviceGPUVRAMFor(c, v)},
+		)
 	}
 	if len(devices) == 0 {
 		value := emptyGPUReasonLabel(c, gpu)
 		if value == "" {
 			value = "—"
 		}
-		deviceRow(c, "GPU", value)
+		gpuSpecs = append(gpuSpecs, hardwareSpecItem{label: "GPU", value: value})
 	}
+
+	var instrSpec *hardwareSpecItem
 	if feats := hw.object("cpu_features"); len(feats) > 0 {
 		var flags []string
 		if feats.flag("avx2") {
@@ -223,24 +246,118 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 			flags = append(flags, "AVX-512")
 		}
 		if len(flags) > 0 {
-			deviceRow(c, tr(c, "device.hardware.instruction_set"), strings.Join(flags, " · "))
+			spec := hardwareSpecItem{
+				label: tr(c, "device.hardware.instruction_set"),
+				value: strings.Join(flags, " · "),
+			}
+			instrSpec = &spec
 		}
 	}
-	deviceRow(c, tr(c, "device.hardware.disk_free"), deviceMeasurementFor(c, hw, "disk_free_bytes", true))
+
+	diskSpec := hardwareSpecItem{
+		label: tr(c, "device.hardware.disk_free"),
+		value: deviceMeasurementFor(c, hw, "disk_free_bytes", true),
+	}
+
+	var powerSpec *hardwareSpecItem
 	if online, ok := hw["ac_online"].(bool); ok {
 		power := tr(c, "device.hardware.power_battery")
 		if online {
 			power = tr(c, "device.hardware.power_ac")
 		}
-		deviceRow(c, tr(c, "device.hardware.power"), power)
+		spec := hardwareSpecItem{
+			label: tr(c, "device.hardware.power"),
+			value: power,
+		}
+		powerSpec = &spec
 	}
+
 	architecture := hw.valueFor(c, "architecture")
 	var archIcon func()
 	if hw.flag("apple_silicon") {
 		architecture = trf(c, "device.hardware.architecture_apple_silicon", "arch", architecture)
 		archIcon = func() { renderBrandHardwareIcon(c, "apple", 14, remixicon.Cpu, t.Color.FgPrimary) }
 	}
-	deviceRowWithIcon(c, tr(c, "device.hardware.architecture"), architecture, archIcon)
+	archSpec := hardwareSpecItem{
+		label: tr(c, "device.hardware.architecture"),
+		value: architecture,
+		icon:  archIcon,
+	}
+
+	if pairForGrid {
+		items := make([]hardwareSpecItem, 0, 8+len(gpuSpecs))
+		items = append(items, cpuSpec, memorySpec)
+		items = append(items, gpuSpecs...)
+		items = append(items, diskSpec, archSpec)
+		if physicalSpec != nil {
+			items = append(items, *physicalSpec)
+		}
+		if instrSpec != nil {
+			items = append(items, *instrSpec)
+		}
+		if powerSpec != nil {
+			items = append(items, *powerSpec)
+		}
+		return items
+	}
+
+	items := make([]hardwareSpecItem, 0, 8+len(gpuSpecs))
+	items = append(items, cpuSpec)
+	if physicalSpec != nil {
+		items = append(items, *physicalSpec)
+	}
+	items = append(items, memorySpec)
+	items = append(items, gpuSpecs...)
+	if instrSpec != nil {
+		items = append(items, *instrSpec)
+	}
+	items = append(items, diskSpec)
+	if powerSpec != nil {
+		items = append(items, *powerSpec)
+	}
+	items = append(items, archSpec)
+	return items
+}
+
+func deviceHardwareRows(c *ui.Context, hw deviceObject) {
+	for _, item := range collectDeviceHardwareSpecs(c, hw, false) {
+		deviceRowWithIcon(c, item.label, item.value, item.icon)
+	}
+}
+
+func deviceHardwareSpecGrid(c *ui.Context, hw deviceObject) {
+	t := tokens(c)
+	items := collectDeviceHardwareSpecs(c, hw, true)
+	if len(items) == 0 {
+		return
+	}
+	cols := 2
+	if w, _ := c.Size(); w > 0 && w < 720 {
+		cols = 1
+	}
+	ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
+		for _, item := range items {
+			deviceHardwareSpecCell(c, item)
+		}
+	})
+}
+
+func deviceHardwareSpecCell(c *ui.Context, item hardwareSpecItem) {
+	t := tokens(c)
+	ariaLabel := trf(c, "device.row.aria_label", "label", item.label, "value", item.value)
+	ui.Column(c).MinWidth(0).Gap(3).Children(func() {
+		ui.Text(c, item.label).FontSize(c.Theme().Rem(.86)).TextColor(t.Color.FgTertiary).SingleLine()
+		if item.icon == nil {
+			ui.Text(c, item.value).FontSize(t.Type.Body).FontWeight(500).FontFeatures("tnum").
+				TextColor(t.Color.FgPrimary).MinWidth(0).Selectable().Label(ariaLabel)
+			return
+		}
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(item.icon)
+			ui.Text(c, item.value).Grow(1).MinWidth(0).FontSize(t.Type.Body).FontWeight(500).FontFeatures("tnum").
+				TextColor(t.Color.FgPrimary).Selectable().Label(ariaLabel)
+		})
+	})
 }
 
 func emptyGPUReasonLabel(c *ui.Context, gpu deviceObject) string {
