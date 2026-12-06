@@ -371,6 +371,7 @@ def stage_engines_environment(
         installations.append(str(staged_ps.installation_path))
 
     home = output / "home"
+    (home / ".cache/huggingface/hub").mkdir(parents=True, exist_ok=True)
     settings_dir = home / "Library/Application Support/InferYard Studio"
     settings_dir.mkdir(parents=True, exist_ok=True)
     settings_dir.chmod(0o700)

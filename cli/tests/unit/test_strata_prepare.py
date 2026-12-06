@@ -137,7 +137,13 @@ def test_prepare_strata_resume_reuses_matching_terminal(tmp_path: Path) -> None:
     assert receipt["release_version"] == "v0.2.26"
 
 
-def test_cli_prepare_strata_reports_prepared_and_blocks(tmp_path: Path, capsys) -> None:
+def test_cli_prepare_strata_reports_prepared_and_blocks(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "inferyard.provisioning.strata_terminal._platform_key",
+        lambda _info=None: "darwin/arm64",
+    )
     archive = _terminal_archive(tmp_path / "strata-control-0.1.74-macos-arm64.tar.gz")
     out = tmp_path / "engines" / "strata-v0.2.26"
     code = cli.main(
