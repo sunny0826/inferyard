@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 )
@@ -43,8 +42,6 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 	t := tokens(c)
 	scale := stateScale(c, stateDanger)
 	outerR := t.Radius.Surface
-	pad := t.Card.Padding
-	innerR := concentricRadius(outerR, pad)
 
 	modelName := strings.TrimSpace(notice.Model)
 	if modelName == "" {
@@ -57,23 +54,14 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 	}
 
 	cardBox := ui.Column(c.Key("service-exited-notice-card-"+cardKey)).FillWidth().
-		Padding(pad).Radius(outerR).Gap(t.Density.Row).
-		Background(scale.SubtleBg).Border(1, scale.Border)
+		Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(outerR).Gap(t.Density.Stack).
+		Background(t.Color.Surface)
+	if c.Preferences().HighContrast {
+		cardBox.Border(1.5, scale.Solid)
+	} else {
+		applyShadow(cardBox.Border(t.Card.Edge, scale.Border), t.Elevation.XS)
+	}
 	cardBox.Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			components.Icon(c, remixicon.CircleAlert).Size(18, 18).Shrink(0).TextColor(scale.Fg)
-			exitedTitle := tr(c, "services.exited.title")
-			titleEl := ui.Text(c, exitedTitle).Bold().FontSize(t.Type.CardTitle).TextColor(scale.Fg).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, titleEl, exitedTitle, exitedTitle, t.Type.CardTitle, true)
-			if notice.WhileAway {
-				inlineBadge(c, tr(c, "services.exited.while_away_badge"), stateDanger, badgeOptions{Size: sizeSM})
-			}
-			ui.Box(c).Grow(1)
-			if notice.ExitCode != nil {
-				inlineBadge(c, trf(c, "services.exited.exit_code", "code", fmt.Sprintf("%d", *notice.ExitCode)), stateDanger, badgeOptions{Size: sizeSM, Style: badgeOutline})
-			}
-		})
-
 		metaParts := []string{modelName}
 		if engineName != "" {
 			metaParts = append(metaParts, engineName)
@@ -86,34 +74,41 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 		} else if notice.DetectedAt != "" {
 			metaParts = append(metaParts, trf(c, "services.exited.detected_at", "time", formatTimestampShort(notice.DetectedAt)))
 		}
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
-			if strings.TrimSpace(notice.Model) != "" {
-				renderBrandModelIcon(c, s.modelIconHint(notice.Model), 14)
-			}
-			ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+			noticeIconBadge(c, remixicon.CircleAlert, scale)
+			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					exitedTitle := tr(c, "services.exited.title")
+					titleEl := ui.Text(c, exitedTitle).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, titleEl, exitedTitle, exitedTitle, t.Type.Body, true)
+					if notice.WhileAway {
+						inlineBadge(c, tr(c, "services.exited.while_away_badge"), stateDanger, badgeOptions{Size: sizeSM})
+					}
+					if notice.ExitCode != nil {
+						inlineBadge(c, trf(c, "services.exited.exit_code", "code", fmt.Sprintf("%d", *notice.ExitCode)), stateDanger, badgeOptions{Size: sizeSM, Style: badgeOutline})
+					}
+				})
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+					if strings.TrimSpace(notice.Model) != "" {
+						renderBrandModelIcon(c, s.modelIconHint(notice.Model), 14)
+					}
+					ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				})
+			})
 		})
 
 		if notice.WhileAway {
 			prettyText(c, tr(c, "services.exited.while_away_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		}
 		if hintText := serviceExitHintText(c, notice.Hint); hintText != "" {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
-				Padding(t.Density.Tight, t.Density.Row).Radius(innerR).
-				Background(t.Color.Sunken).Border(1, scale.Border).Children(func() {
-				components.Icon(c, remixicon.Info).Size(14, 14).Shrink(0).TextColor(scale.Fg)
-				prettyText(c, hintText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-			})
+			diagnosticCalloutLine(c, hintText, stateDanger)
 		}
 		if len(notice.LogTail) > 0 {
-			ui.Column(c).FillWidth().Gap(t.Density.Hairline).
-				Padding(t.Density.Row).Radius(innerR).
-				Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-				ui.Text(c, tr(c, "services.exited.log_tail")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
-				ui.Text(c, strings.Join(notice.LogTail, "\n")).
-					FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-			})
+			diagnosticLogBlock(c, "exited-log-"+cardKey, tr(c, "services.exited.log_tail"), strings.Join(notice.LogTail, "\n"), false)
 		}
 
+		cardDivider(c)
 		canLaunch := !s.standalone.isPreparing(notice.Model) && s.activeCanLaunchService()
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			restartLabel := tr(c, "services.exited.action.restart_same")

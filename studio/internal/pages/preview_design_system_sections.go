@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -84,6 +85,16 @@ func (p *previewSession) dsStatesCard(c *ui.Context) {
 				Title:   tr(c, "preview.ds.banner.danger_title"),
 				Message: tr(c, "preview.ds.banner.danger"),
 				Actions: func() { inlineDangerButton(c, tr(c, "preview.ds.alt.retry")) },
+			})
+			errorRecoveryBannerWithHeadline(c, tr(c, "services.failed.title"), "", &core.ApiError{
+				Code:    "engine_exited",
+				Message: tr(c, "core.engine.err.exited"),
+				Details: map[string]any{
+					"log_tail": "strata generate: memory guard: limit 64.0 GiB, available 43.0 GiB\nstrata generate: native_experts.txt: layer 0 blob is 1382400 B but its formats make 884736",
+				},
+			}, func() {
+				outlineIconButton(c, remixicon.FileText, tr(c, "services.card.action.log"))
+				primaryIconButton(c, remixicon.RotateCw, tr(c, "services.card.action.retry"))
 			})
 		})
 
