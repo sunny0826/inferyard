@@ -234,6 +234,9 @@ func TestShutdownAllowsBoundedPostCancelQueueDrainExec(t *testing.T) {
 	s, err := New(context.Background(), Options{
 		SettingsPath: filepath.Join(dir, "settings.json"),
 		Execute: func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
+			if ctx.Err() != nil {
+				return inferyard.Execution{}, ctx.Err()
+			}
 			if len(args) > 0 && args[0] == "speed-results" {
 				return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"ok":true}`)}, nil
 			}

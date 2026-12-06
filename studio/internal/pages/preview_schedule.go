@@ -105,13 +105,19 @@ func (p *previewSession) clockDisplayChanged(prevNow, nextNow time.Time) bool {
 		return true
 	}
 	for _, node := range p.state.nodes.snapshots {
-		if node.Record.LastSeenAt != nil && relativeAgeBucket(prevNow, *node.Record.LastSeenAt) != relativeAgeBucket(nextNow, *node.Record.LastSeenAt) {
+		if node.Record.LastSeenAt == nil {
+			continue
+		}
+		visible := !node.Online || (p.state.nodes.configOpen && node.Record.NodeID == p.state.nodes.configNodeID)
+		if visible && relativeAgeBucket(prevNow, *node.Record.LastSeenAt) != relativeAgeBucket(nextNow, *node.Record.LastSeenAt) {
 			return true
 		}
 	}
-	for _, preset := range p.state.activeRecentServices() {
-		if ts, ok := parseUIMemoryTimestamp(preset.LastStartedAt); ok && relativeAgeBucket(prevNow, ts) != relativeAgeBucket(nextNow, ts) {
-			return true
+	if p.state.selected == "services" {
+		for _, preset := range p.state.activeRecentServices() {
+			if ts, ok := parseUIMemoryTimestamp(preset.LastStartedAt); ok && relativeAgeBucket(prevNow, ts) != relativeAgeBucket(nextNow, ts) {
+				return true
+			}
 		}
 	}
 	return false
