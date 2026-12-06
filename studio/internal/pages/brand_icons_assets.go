@@ -12,6 +12,12 @@ var brandLlamaCppSVG []byte
 //go:embed brand_icons/polystrata-color.svg
 var brandPolyStrataSVG []byte
 
+//go:embed brand_icons/strata-light.svg
+var brandStrataLightSVG []byte
+
+//go:embed brand_icons/strata-dark.svg
+var brandStrataDarkSVG []byte
+
 //go:embed brand_icons/mlx.svg
 var brandMLXSVG []byte
 
@@ -127,9 +133,11 @@ var brandIntelSVG []byte
 var brandVulkanSVG []byte
 
 var (
-	svgBrandLlamaCpp   = ui.MustParseSVG(brandLlamaCppSVG)
-	svgBrandPolyStrata = ui.MustParseSVG(brandPolyStrataSVG)
-	svgBrandMLX        = ui.MustParseSVG(brandMLXSVG)
+	svgBrandLlamaCpp    = ui.MustParseSVG(brandLlamaCppSVG)
+	svgBrandPolyStrata  = ui.MustParseSVG(brandPolyStrataSVG)
+	svgBrandStrataLight = ui.MustParseSVG(brandStrataLightSVG)
+	svgBrandStrataDark  = ui.MustParseSVG(brandStrataDarkSVG)
+	svgBrandMLX         = ui.MustParseSVG(brandMLXSVG)
 	svgBrandVLLM       = ui.MustParseSVG(brandVLLMSVG)
 	svgBrandOllama     = ui.MustParseSVG(brandOllamaSVG)
 	svgBrandLMStudio   = ui.MustParseSVG(brandLMStudioSVG)

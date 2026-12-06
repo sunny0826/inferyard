@@ -61,6 +61,8 @@ func engineFamilyTitle(family, adapter string) string {
 		return "llama.cpp"
 	case "polystrata":
 		return "PolyStrata"
+	case "strata":
+		return "Strata"
 	case "mlx-lm":
 		return "mlx-lm"
 	case "vllm":

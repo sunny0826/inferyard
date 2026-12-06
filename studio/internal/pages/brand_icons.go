@@ -114,11 +114,16 @@ func renderBrandModelIcon(c *ui.Context, modelName string, size float32) {
 	ui.Image(c, svg).Size(size, size).TextColor(t.Color.FgPrimary)
 }
 
-func resolveBrandEngineIcon(engineName string) (svg *ui.SVG, colorImage bool) {
+func resolveBrandEngineIcon(engineName string, dark bool) (svg *ui.SVG, colorImage bool) {
 	lower := strings.ToLower(strings.TrimSpace(engineName))
 	switch {
-	case hasAnySubstring(lower, "polystrata", "strata"):
+	case strings.Contains(lower, "polystrata"):
 		return svgBrandPolyStrata, true
+	case strings.Contains(lower, "strata"):
+		if dark {
+			return svgBrandStrataDark, true
+		}
+		return svgBrandStrataLight, true
 	case strings.Contains(lower, "vllm"):
 		return svgBrandVLLM, true
 	case hasAnySubstring(lower, "lm studio", "lmstudio") || hasBrandToken(lower, "lms"):
@@ -135,7 +140,7 @@ func resolveBrandEngineIcon(engineName string) (svg *ui.SVG, colorImage bool) {
 }
 
 func renderBrandEngineIcon(c *ui.Context, engineName string, size float32, tint ui.Color) {
-	svg, colorImage := resolveBrandEngineIcon(engineName)
+	svg, colorImage := resolveBrandEngineIcon(engineName, c.Theme().Dark)
 	switch {
 	case svg == nil:
 		components.Icon(c, remixicon.Server).Size(size, size).TextColor(tint)
