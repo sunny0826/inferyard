@@ -20,7 +20,7 @@ func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, retry
 	s.envMu.Lock()
 	prevCancel := s.envCancel
 	if !cancelExisting && s.envState.Phase == EnvPhaseRunning {
-		done := s.envDone
+		waitedRunID, done := s.envRunID, s.envDone
 		s.envMu.Unlock()
 		if done != nil {
 			select {
@@ -29,12 +29,15 @@ func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, retry
 				return s.EnvironmentStatus(), Err("cancelled")
 			}
 		}
-		st := s.EnvironmentStatus()
+		s.envMu.Lock()
+		curRunID, st := s.envRunID, cloneEnvState(s.envState)
+		s.envMu.Unlock()
+		if curRunID != waitedRunID || st.Phase == EnvPhaseRunning || st.Phase == EnvPhaseCancelled {
+			return st, Err("cancelled")
+		}
 		switch st.Phase {
 		case EnvPhaseReady:
 			return st, nil
-		case EnvPhaseCancelled:
-			return st, Err("cancelled")
 		default:
 			if st.Error != nil {
 				return st, st.Error
@@ -339,7 +342,7 @@ func (s *Service) envStepDeviceScan(runID uint64, ctx context.Context) {
 		s.mu.Unlock()
 		if !refreshing && (captured || lastErr != nil) {
 			status := StepDone
-			if lastErr != nil && !captured {
+			if lastErr != nil {
 				status = StepSkipped
 			}
 			s.updateEnvironmentStep(runID, StepDeviceScan, func(st *SetupStep) {

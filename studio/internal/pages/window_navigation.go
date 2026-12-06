@@ -292,7 +292,11 @@ func (s *viewState) benchmarkCreateAction(locale string, onLocal, onRemote func(
 }
 
 func (s *viewState) newTaskPlusButton(c *ui.Context) {
-	hint, onCreate := s.benchmarkCreateAction(contextLocale(c), s.newBenchmark, s.openRemoteNewBenchmark)
+	onRemote := func() {
+		s.openRemoteNewBenchmark()
+		s.navigateTo("benchmarks", "")
+	}
+	hint, onCreate := s.benchmarkCreateAction(contextLocale(c), s.newBenchmark, onRemote)
 	label := tr(c, "shell.nav.new_task")
 	if hint == "" {
 		if iconButton(c, remixicon.Plus, label, components.IconButtonCompact).Size(24, 24).Padding(0).AlignSelf(ui.Center).Clicked() &&

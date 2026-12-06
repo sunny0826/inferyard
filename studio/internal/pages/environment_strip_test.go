@@ -77,6 +77,13 @@ func TestEnvironmentStripNonBlockingAndInlineConfig(t *testing.T) {
 	if hint, _ := s.benchmarkCreateAction("zh-Hans", nil, nil); hint != "" {
 		t.Fatalf("expected remote benchmark entry enabled while local env missing, got hint=%q", hint)
 	}
+	s.selected, s.benchFlowOpen = "reports", false
+	tt.Frame()
+	click(t, tt, l10n.TR("shell.nav.new_task"))
+	tt.Frame()
+	if s.selected != "benchmarks" || !s.benchFlowOpen {
+		t.Fatalf("expected sidebar + from remote reports to navigate to benchmarks flow, got selected=%q benchFlowOpen=%v", s.selected, s.benchFlowOpen)
+	}
 	if mask := refreshMaskFor([]core.Event{{Type: "env.state"}}, false); mask != refreshNone {
 		t.Fatalf("expected env.state to be consumed directly without extra refresh, got mask=%v", mask)
 	}
