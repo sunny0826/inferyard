@@ -112,8 +112,16 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
 	}
 
+	if manual {
+		m.userCancelledVersion = ""
+	}
+	if m.cancel != nil {
+		m.cancel()
+		m.cancel = nil
+	}
 	m.removeStagedLocked()
 	m.opSeq++
+	m.checkSeq = 0
 	seq := m.opSeq
 	opCtx, cancel := context.WithCancel(ctx)
 	m.cancel = cancel
@@ -430,6 +438,7 @@ func (m *updateManager) cancelUpdate() UpdateState {
 		return m.cloneStateLocked()
 	}
 	m.opSeq++
+	m.checkSeq = 0
 	if m.cancel != nil {
 		m.cancel()
 		m.cancel = nil
@@ -440,6 +449,7 @@ func (m *updateManager) cancelUpdate() UpdateState {
 	m.state.ErrorCode = ""
 	m.state.ErrorMessage = ""
 	if m.state.Release != nil {
+		m.userCancelledVersion = m.state.Release.Version
 		m.state.State = UpdateAvailable
 		if m.state.Release.AssetSize > 0 {
 			m.state.TotalBytes = ptr(m.state.Release.AssetSize)

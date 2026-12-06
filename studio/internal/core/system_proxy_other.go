@@ -1,7 +1,7 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package core
 
-func readOSDownloadProxy() string {
-	return ""
+func readOSDownloadProxy() osDownloadProxyConfig {
+	return osDownloadProxyConfig{}
 }

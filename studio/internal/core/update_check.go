@@ -181,15 +181,8 @@ func (m *updateManager) checkForUpdate(ctx context.Context, manual bool) (Update
 		}
 		return snap, &updateCheckError{code: "update_busy", message: l10n.TR("core.update.err.busy")}
 	}
-	switch m.state.State {
-	case UpdateDownloading, UpdateVerifying, UpdateApplying:
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		if !manual {
-			return snap, nil
-		}
-		return snap, &updateCheckError{code: "update_busy", message: l10n.TR("core.update.err.busy")}
-	case UpdateChecking:
+	activeCheck := (m.checkSeq != 0 && m.checkSeq == m.opSeq) || m.state.State == UpdateChecking
+	if activeCheck {
 		if !manual {
 			snap := m.cloneStateLocked()
 			m.mu.Unlock()
@@ -199,14 +192,27 @@ func (m *updateManager) checkForUpdate(ctx context.Context, manual bool) (Update
 			m.cancel()
 			m.cancel = nil
 		}
+	}
+	switch m.state.State {
+	case UpdateDownloading, UpdateVerifying, UpdateApplying:
+		snap := m.cloneStateLocked()
+		m.mu.Unlock()
+		if !manual {
+			return snap, nil
+		}
+		return snap, &updateCheckError{code: "update_busy", message: l10n.TR("core.update.err.busy")}
 	default:
-		if !manual && m.state.State != UpdateIdle {
+		if !manual && m.state.State != UpdateIdle && m.state.State != UpdateUpToDate && m.state.State != UpdateAvailable {
 			snap := m.cloneStateLocked()
 			m.mu.Unlock()
 			return snap, nil
 		}
 	}
 
+	if manual {
+		m.userCancelledVersion = ""
+	}
+	prevState := m.state.State
 	prevArtifact := m.stagedArtifact
 	prevSHA := m.stagedSHA256
 	var prevVer, prevAsset string
@@ -217,15 +223,18 @@ func (m *updateManager) checkForUpdate(ctx context.Context, manual bool) (Update
 
 	m.opSeq++
 	seq := m.opSeq
+	m.checkSeq = seq
 	opCtx, cancel := context.WithTimeout(ctx, m.opts.CheckTimeout)
 	m.cancel = cancel
 	currentVerStr := m.currentVersionLocked()
-	m.state.State = UpdateChecking
-	m.state.ManualCheck = manual
-	m.state.ErrorCode = ""
-	m.state.ErrorMessage = ""
-	m.state.Workloads = UpdateActiveWorkloads{}
-	m.publishLocked()
+	if manual || prevState == UpdateIdle {
+		m.state.State = UpdateChecking
+		m.state.ManualCheck = manual
+		m.state.ErrorCode = ""
+		m.state.ErrorMessage = ""
+		m.state.Workloads = UpdateActiveWorkloads{}
+		m.publishLocked()
+	}
 	m.mu.Unlock()
 	defer cancel()
 
@@ -258,14 +267,17 @@ func (m *updateManager) checkForUpdate(ctx context.Context, manual bool) (Update
 	if seq != m.opSeq {
 		return m.cloneStateLocked(), opCtx.Err()
 	}
+	m.checkSeq = 0
 	m.cancel = nil
 
 	if checkErr != nil {
 		if !manual {
-			m.state.State = UpdateIdle
-			m.state.ErrorCode = ""
-			m.state.ErrorMessage = ""
-			m.publishLocked()
+			if m.state.State == UpdateChecking {
+				m.state.State = UpdateIdle
+				m.state.ErrorCode = ""
+				m.state.ErrorMessage = ""
+				m.publishLocked()
+			}
 			return m.cloneStateLocked(), checkErr
 		}
 		var ce *updateCheckError

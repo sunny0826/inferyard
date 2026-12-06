@@ -11,25 +11,25 @@ import (
 
 const internetSettingsRegPath = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 
-func readOSDownloadProxy() string {
+func readOSDownloadProxy() osDownloadProxyConfig {
 	subkey, err := syscall.UTF16PtrFromString(internetSettingsRegPath)
 	if err != nil {
-		return ""
+		return osDownloadProxyConfig{}
 	}
 	var key syscall.Handle
 	if err := syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER, subkey, 0, syscall.KEY_QUERY_VALUE, &key); err != nil {
-		return ""
+		return osDownloadProxyConfig{}
 	}
 	defer syscall.RegCloseKey(key)
 
 	if !regQueryProxyEnabled(key) {
-		return ""
+		return osDownloadProxyConfig{}
 	}
 	server := regQueryStringValue(key, "ProxyServer")
 	if server == "" {
-		return ""
+		return osDownloadProxyConfig{}
 	}
-	return parseWindowsProxyServer(server)
+	return osDownloadProxyConfig{Origin: parseWindowsProxyServer(server)}
 }
 
 func regQueryProxyEnabled(key syscall.Handle) bool {

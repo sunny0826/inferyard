@@ -61,6 +61,50 @@ func applyInstallProxyEnv(environ []string, proxy string) []string {
 	)
 }
 
+func applyInstallProxyConfigEnv(environ []string, cfg osDownloadProxyConfig) []string {
+	env := applyInstallProxyEnv(environ, cfg.Origin)
+	if strings.TrimSpace(cfg.Origin) == "" {
+		return env
+	}
+	extra := sanitizeSubprocessNoProxy(cfg.Bypass)
+	if len(extra) == 0 {
+		return env
+	}
+	var merged []string
+	seen := map[string]bool{}
+	filtered := make([]string, 0, len(env)+2)
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(k, "NO_PROXY") {
+			for _, part := range strings.Split(v, ",") {
+				rule := strings.TrimSpace(part)
+				if rule == "" {
+					continue
+				}
+				key := strings.ToLower(rule)
+				if !seen[key] {
+					seen[key] = true
+					merged = append(merged, rule)
+				}
+			}
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	for _, rule := range extra {
+		key := strings.ToLower(rule)
+		if !seen[key] {
+			seen[key] = true
+			merged = append(merged, rule)
+		}
+	}
+	if len(merged) == 0 {
+		return filtered
+	}
+	joined := strings.Join(merged, ",")
+	return append(filtered, "NO_PROXY="+joined, "no_proxy="+joined)
+}
+
 func stripInstallColorEnv(environ []string) []string {
 	filtered := make([]string, 0, len(environ)+1)
 	for _, entry := range environ {
@@ -95,7 +139,7 @@ var (
 	installStat          = os.Stat
 	installCommandOutput = func(ctx context.Context, path string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
-		cmd.Env = stripInstallColorEnv(applyInstallProxyEnv(os.Environ(), effectiveSubprocessProxy(installProxyFromContext(ctx))))
+		cmd.Env = stripInstallColorEnv(applyInstallProxyConfigEnv(os.Environ(), effectiveSubprocessProxyConfig(installProxyFromContext(ctx))))
 		return cmd.CombinedOutput()
 	}
 )
