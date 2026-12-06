@@ -19,7 +19,7 @@ final class PolystrataRealUITests: StudioUITestCase {
         click("模型")
         expectText("已安装的模型", timeout: 20)
         if !expectedModel.isEmpty {
-            expectText("\(expectedModel) · PolyStrata", timeout: 20)
+            expectInstalledModelCard(title: expectedModel, format: "PolyStrata 模型包", timeout: 20)
         }
         XCTAssertFalse(
             anyTextContains("mtp-"),

@@ -28,7 +28,7 @@ final class BonsaiRealUITests: StudioUITestCase {
         click("模型")
         expectText("已安装的模型", timeout: 25)
         for modelFile in allModels {
-            expectText("\(modelFile) · GGUF", timeout: 25)
+            expectInstalledModelCard(title: modelFile, format: "GGUF", timeout: 25)
         }
 
         click("引擎")
