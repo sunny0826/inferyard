@@ -21,8 +21,8 @@ func (w *viewState) engineChoices(c *ui.Context) ([]components.NativeSelectOptio
 		}
 	}
 	options := []components.NativeSelectOption[string]{}
-	if len(eligible) > 0 || w.engine != "" {
-		options = append(options, components.NativeSelectOption[string]{Value: "", Label: tr(c, "dashboard.candidate.select_engine")})
+	if w.engine == "" && len(eligible) > 0 {
+		options = append(options, components.NativeSelectOption[string]{Value: "", Label: tr(c, "dashboard.candidate.select_engine"), Disabled: true})
 	}
 	listed := false
 	for _, name := range eligible {
@@ -96,7 +96,9 @@ func (w *viewState) candidateFields(c *ui.Context) {
 			disabledSelectField(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.no_compatible_models"))
 		default:
 			modelOptions := make([]components.NativeSelectOption[string], 0, len(compatModels)+1)
-			modelOptions = append(modelOptions, components.NativeSelectOption[string]{Value: "", Label: tr(c, "dashboard.candidate.select_model")})
+			if w.model == "" {
+				modelOptions = append(modelOptions, components.NativeSelectOption[string]{Value: "", Label: tr(c, "dashboard.candidate.select_model"), Disabled: true})
+			}
 			for _, m := range compatModels {
 				modelOptions = append(modelOptions, components.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
 			}

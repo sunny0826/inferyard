@@ -211,25 +211,7 @@ func taskCard(c *ui.Context, options taskCardOptions) {
 }
 
 func selectField[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
-	f := ui.Field(c, name, func() {
-		t := tokens(c)
-		current := ""
-		for _, option := range options {
-			if option.Value == *selected {
-				current = option.Label
-				break
-			}
-		}
-		components.NativeSelect(c, selected, options).Trigger.
-			FillWidth().MinWidth(0).
-			MinHeight(t.Control.MD).
-			Padding(t.Density.Tight, c.Theme().Space(6), t.Density.Tight, t.Density.Stack).
-			Radius(t.Radius.Control).
-			Label(name).Value(current)
-	})
-	if description != "" {
-		f.Description(description)
-	}
+	studioSelectField(c, "", name, description, selected, options, false)
 }
 
 func disabledSelectField(c *ui.Context, name, description, placeholder string) {

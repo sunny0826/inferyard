@@ -56,13 +56,14 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 		w.family = "llama-cpp"
 	}
 	container.Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, tr(c, "engine.wizard.family_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.End).Gap(t.Density.Row).Children(func() {
+			ui.Box(c).Grow(1).MinWidth(220).Children(func() {
+				selectField(c, tr(c, "engine.wizard.family_label"), "", &w.family, localEngineFamilyOptions)
+			})
 			if secondaryActionButton(c, tr(c, "engine.wizard.detect_button"), w.detecting).Disabled(s.busy || w.detecting).Clicked() {
 				s.detectWizardEngines(w)
 			}
 		})
-		segmentedControl(c, tr(c, "engine.wizard.family_label"), &w.family, localEngineFamilyOptions).AlignSelf(ui.Start)
 		collapseReveal(c, "wizard-detect-error", w.detectError != nil, t.Density.Tight, func() {
 			errorView(c, w.detectError)
 		})
@@ -81,7 +82,7 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 					} else {
 						b = outlineButton(c, cand.Label)
 					}
-					if b.Disabled(s.busy).Clicked() {
+					if b.AccessSelected(selected).Disabled(s.busy).Clicked() {
 						applyDetectedEngine(w, cand)
 					}
 				}

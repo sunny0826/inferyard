@@ -153,10 +153,11 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 			continue
 		}
 		label := computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng))
-		if w.selected && eng.Kind == "local_installation" {
-			label = label + " (" + tr(c, "speed.block.local_engine") + ")"
+		unsupportedLocal := w.selected && eng.Kind == "local_installation"
+		if unsupportedLocal {
+			label = label + " · " + tr(c, "engine.badge.ineligible")
 		}
-		engineOpts = append(engineOpts, components.NativeSelectOption[string]{Value: eng.Name, Label: label})
+		engineOpts = append(engineOpts, components.NativeSelectOption[string]{Value: eng.Name, Label: label, Disabled: unsupportedLocal})
 	}
 	if len(engineOpts) > 0 && !hasSelectOption(engineOpts, s.engine) {
 		s.engine = engineOpts[0].Value
@@ -371,11 +372,11 @@ func (s *viewState) remoteSpeedBlockReason(node core.NodeSnapshot, model core.Mo
 func (s *viewState) renderRemoteSpeedConfigBody(c *ui.Context, node core.NodeSnapshot, model core.ModelAsset, hasModel bool) {
 	t := tokens(c)
 	w := s.ensureSpeedWorkspace()
-	segmentedField(c, tr(c, "speed.select.context_tier"), "", &w.context, []components.NativeSelectOption[int]{
-		{Value: inferyard.ContextSpeed64K, Label: "64K"},
-		{Value: inferyard.ContextSpeed128K, Label: "128K"},
-		{Value: inferyard.ContextSpeed256K, Label: "256K"},
-	})
+	var maxCtx *int64
+	if hasModel {
+		maxCtx = model.ContextLength
+	}
+	contextSpeedTierField(c, &w.context, maxCtx)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)

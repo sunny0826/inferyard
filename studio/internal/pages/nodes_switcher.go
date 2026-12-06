@@ -171,7 +171,8 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 		trigger := ui.Row(c.Key("node-switcher-trigger")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).
 			Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
 			Background(t.Color.Surface).Border(1, t.Color.BorderDefault).
-			Role(ui.RoleButton).Focusable().Label(tr(c, "nodes.switcher.list_aria"))
+			Role(ui.RolePopUpButton).Focusable().Expanded(s.nodes.switcherOpen).
+			Label(tr(c, "nodes.switcher.list_aria")).Value(s.nodeName(c, active))
 		if trigger.Pressed() {
 			trigger.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
 		} else if trigger.Hovered() || s.nodes.switcherOpen {
@@ -251,7 +252,9 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 			slots.hasUpgrade = true
 		}
 	}
-	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+	col := ui.Column(c.Key("node-switcher-popover-body")).FillWidth().Gap(t.Density.Row)
+	searchSt := ui.Local(col, "node-switcher-search", func() selectSearchState { return selectSearchState{} })
+	col.Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 			ui.Text(c, tr(c, "nodes.popover.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 			ui.Text(c, trf(c, "nodes.popover.summary", "online", online, "total", len(nodes))).
@@ -260,13 +263,29 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 				Size(28, 28).Disabled(s.busy || s.nodes.checkAllBusy || len(s.nodes.checking) > 0).OnClick(s.checkAllNodes)
 		})
 
+		if len(nodes) >= selectSearchThreshold {
+			ph := tr(c, "common.select.search_placeholder")
+			studioTextBox(c.Key("node-switcher-query"), &searchSt.query, components.TextBoxOptions{LeadingIcon: remixicon.Search()}).
+				FillWidth().Placeholder(ph).Label(tr(c, "nodes.popover.title") + " · " + ph)
+		} else if searchSt.query != "" {
+			searchSt.query = ""
+		}
+
+		matched := 0
 		components.ScrollView(c, components.ScrollViewOptions{}).MaxHeight(310).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
 				for _, node := range nodes {
+					if !selectQueryMatches(searchSt.query, s.nodeName(c, node), s.nodeHardwareLabel(c, node)) {
+						continue
+					}
+					matched++
 					s.renderNodeSwitcherRow(c, node, node.Record.NodeID == activeID, slots)
 				}
 			})
 		})
+		if matched == 0 {
+			studioSelectNoMatch(c, searchSt.query, len(nodes))
+		}
 
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		addRow := ui.Row(c.Key("popover-add-node")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
@@ -362,7 +381,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 		selectBtn := ui.Row(c.Key("switcher-sel-"+nodeID)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).
 			Radius(t.Radius.Control).FocusRingOffset(-2).
-			Role(ui.RoleButton).Focusable().Label(tr(c, "nodes.action.switch") + " · " + name)
+			Role(ui.RoleButton).Focusable().AccessSelected(selected).Label(tr(c, "nodes.action.switch") + " · " + name)
 		if selected {
 			row.Background(t.Color.AccentSelection)
 		} else if selectBtn.Pressed() {

@@ -174,9 +174,13 @@ func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, to
 			ui.Text(c, trf(c, "models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount)).
 				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 			ui.Box(c).Grow(1)
-			studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+			sectionScope := tr(c, "models.section.installed_models")
+			if strings.Contains(key, "catalog") {
+				sectionScope = tr(c, "library.section.catalog_models")
+			}
+			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 				if compactPaginationIconButton(c, remixicon.ArrowLeft, tr(c, "models.pagination.prev")).
-					Label(tr(c, "models.pagination.prev") + " · " + key).
+					Label(tr(c, "models.pagination.prev") + " · " + sectionScope).
 					Disabled(cur == 0).Clicked() {
 					*page = cur - 1
 				}
@@ -185,8 +189,8 @@ func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, to
 					active := idx == cur
 					btn := ui.Box(c.Key(key + "-p-" + strconv.Itoa(idx))).Width(t.Control.SM).Height(t.Control.SM).
 						Radius(t.Radius.SM).AlignItems(ui.Center).Justify(ui.Center).
-						Role(ui.RoleButton).Focusable().
-						Label(trf(c, "models.pagination.page_btn_label", "page", idx+1) + " · " + key)
+						Role(ui.RoleButton).Focusable().AccessSelected(active).
+						Label(trf(c, "models.pagination.page_btn_label", "page", idx+1) + " · " + sectionScope)
 					fg := t.Color.FgSecondary
 					if active {
 						btn.Background(t.Color.AccentSubtleBg).Border(1, t.Color.Accent)
@@ -209,7 +213,7 @@ func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, to
 					}
 				}
 				if compactPaginationIconButton(c, remixicon.ArrowRight, tr(c, "models.pagination.next")).
-					Label(tr(c, "models.pagination.next") + " · " + key).
+					Label(tr(c, "models.pagination.next") + " · " + sectionScope).
 					Disabled(cur >= totalPages-1).Clicked() {
 					*page = cur + 1
 				}

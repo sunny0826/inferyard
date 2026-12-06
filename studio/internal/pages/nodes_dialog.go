@@ -132,7 +132,7 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	session := s.nodes.pairing
 	active := pairingSessionActive(session)
 
-	segmentedControl(c, tr(c, "nodes.pairing.mode_label"), &s.nodes.pairMode, []components.NativeSelectOption[int]{
+	segmentedField(c, tr(c, "nodes.pairing.mode_label"), "", &s.nodes.pairMode, []components.NativeSelectOption[int]{
 		{Value: 0, Label: tr(c, "nodes.pairing.mode_cli")},
 		{Value: 1, Label: tr(c, "nodes.pairing.mode_install")},
 	})
@@ -150,6 +150,7 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	})
 	collapseReveal(c, "pairing-os-controls", s.nodes.pairMode != 0, 0, func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Text(c, tr(c, "nodes.pairing.os_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Role(ui.RoleNone)
 			segmentedControl(c, tr(c, "nodes.pairing.os_label"), &s.nodes.pairOS, []components.NativeSelectOption[int]{
 				{Value: 0, Label: "macOS / Linux"},
 				{Value: 1, Label: "Windows"},
@@ -184,25 +185,32 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.PairingCandidate) {
 	t := tokens(c)
 	idx := max(0, min(s.nodes.pairCandidateIdx, len(candidates)-1))
-	sel := studioSelect(c.Key("pairing-network-select"), &idx)
-	current := pairingCandidateLabel(c, candidates[idx])
-	sel.Trigger.MinWidth(180).Label(tr(c, "nodes.pairing.network_label")).Value(current).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			components.Icon(c, remixicon.Globe).Size(13, 13).TextColor(t.Color.FgSecondary)
-			ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
-		})
-	})
-	sel.Popup(func(ui.Element) {
-		for i, cand := range candidates {
-			label := pairingCandidateLabel(c, cand)
-			sel.Item(i).Label(label).Children(func() {
-				ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine()
+	pickerLabel := tr(c, "nodes.pairing.network_label")
+	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Shrink(0).Children(func() {
+		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Role(ui.RoleNone)
+		sel := studioSelect(c.Key("pairing-network-select"), &idx)
+		current := pairingCandidateLabel(c, candidates[idx])
+		sel.Trigger.MinWidth(180).Label(pickerLabel).Value(current).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				components.Icon(c, remixicon.Globe).Size(13, 13).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+				ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 			})
+		})
+		sel.Popup(func(ui.Element) {
+			components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(220).Children(func() {
+				for i, cand := range candidates {
+					label := pairingCandidateLabel(c, cand)
+					active := i == idx
+					sel.Item(i).Label(label).Children(func() {
+						studioSelectItemRow(c, label, active, false)
+					})
+				}
+			})
+		})
+		if sel.Trigger.Changed() {
+			s.nodes.pairCandidateIdx = idx
 		}
 	})
-	if sel.Trigger.Changed() {
-		s.nodes.pairCandidateIdx = idx
-	}
 }
 
 func (s *viewState) pairingCommandBar(c *ui.Context, command string) {

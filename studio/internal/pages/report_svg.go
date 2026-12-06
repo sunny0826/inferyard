@@ -339,20 +339,37 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 		trailing = func() {
 			pickerLabel := tr(c, "reports.svg.select_case")
 			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0).Children(func() {
-				ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
-				picker := studioSelect(c, &report.svgIndex)
+				ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0).Role(ui.RoleNone)
+				picker := studioSelect(c.Key("report-svg-case-select"), &report.svgIndex)
+				st := ui.Local(picker.Trigger, "svg-search-query", func() selectSearchState { return selectSearchState{} })
+				if !picker.Open() && st.query != "" {
+					st.query = ""
+				}
 				current := outputs[report.svgIndex].CaseID
 				picker.Trigger.MinWidth(180).Label(pickerLabel).Value(current).Children(func() {
-					ui.Text(c, current).FontSize(t.Type.Caption).SingleLine()
+					ui.Text(c, current).FontSize(t.Type.Caption).SingleLine().TruncateMiddle()
 				})
 				picker.Popup(func(ui.Element) {
+					if len(outputs) >= selectSearchThreshold {
+						ph := tr(c, "common.select.search_placeholder")
+						picker.SearchField(&st.query).Placeholder(ph).Label(pickerLabel + " · " + ph)
+					}
+					matched := 0
 					components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(260).Children(func() {
 						for i, item := range outputs {
+							if !selectQueryMatches(st.query, item.CaseID) {
+								continue
+							}
+							matched++
+							active := i == report.svgIndex
 							picker.Item(i).Label(item.CaseID).Children(func() {
-								ui.Text(c, item.CaseID).FontFeatures("tnum").SingleLine()
+								studioSelectItemRow(c, item.CaseID, active, false)
 							})
 						}
 					})
+					if matched == 0 {
+						studioSelectNoMatch(c, st.query, len(outputs))
+					}
 				})
 			})
 		}

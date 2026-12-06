@@ -135,7 +135,7 @@
   "services.params.preset.save_confirm": "Save",
   "services.params.tier.label": "Tuning Profile",
   "services.params.tier.balanced": "Balanced",
-  "services.params.tier.memory": "Low Memory · Long Context",
+  "services.params.tier.memory": "Long Context",
   "services.params.tier.throughput": "High Throughput",
   "services.params.tier.custom": "Custom",
   "services.params.tuning.llama_title": "llama.cpp Tuning",

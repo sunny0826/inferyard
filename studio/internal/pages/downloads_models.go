@@ -24,9 +24,12 @@ func (s *viewState) downloadsModelsTab(c *ui.Context) {
 					modelCardSearchControl(c, "catalog-models-search", &s.modelLibrary.catalogQuery, tr(c, "models.search.catalog_placeholder"))
 				}
 				prev := st.modelSource
-				segmentedControl(c, tr(c, "downloads.models.source_label"), &st.modelSource, []components.NativeSelectOption[string]{
-					{Value: "huggingface", Label: "Hugging Face"},
-					{Value: "modelscope", Label: "ModelScope"},
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+					ui.Text(c, tr(c, "downloads.models.source_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Role(ui.RoleNone)
+					segmentedControl(c, tr(c, "downloads.models.source_label"), &st.modelSource, []components.NativeSelectOption[string]{
+						{Value: "modelscope", Label: "ModelScope"},
+						{Value: "huggingface", Label: "Hugging Face"},
+					})
 				})
 				if st.modelSource != prev {
 					st.setDirectModelSource(st.modelSource)

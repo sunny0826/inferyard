@@ -125,7 +125,7 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			toggleRow := ui.Row(c.Key("toggle-"+svcKey)).Grow(1).MinWidth(200).AlignItems(ui.Center).Gap(t.Density.Stack).
 				Padding(2, 4).Radius(t.Radius.XS).
-				Role(ui.RoleButton).Focusable().Label(modelName)
+				Role(ui.RoleButton).Focusable().Expanded(expanded).Label(modelName)
 			if toggleRow.Pressed() {
 				toggleRow.Background(t.Color.SurfacePressed)
 			} else if toggleRow.Hovered() {

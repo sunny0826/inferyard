@@ -34,24 +34,24 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 
 			switch family {
 			case "vllm":
-				ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
+				ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 					prevMem, prevTP, prevKV, prevSeq := st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs
-					selectField(c, tr(c, "services.params.vllm_mem_label"), "", &st.vllmMemUtil, []components.NativeSelectOption[string]{
+					segmentedField(c, tr(c, "services.params.vllm_mem_label"), "", &st.vllmMemUtil, []components.NativeSelectOption[string]{
 						{Value: "", Label: tr(c, "services.params.opt.engine_default")},
 						{Value: "0.85", Label: "85%"},
 						{Value: "0.90", Label: "90%"},
 						{Value: "0.95", Label: "95%"},
 					})
-					selectField(c, tr(c, "services.params.vllm_tp_label"), "", &st.vllmTP, []components.NativeSelectOption[string]{
+					segmentedField(c, tr(c, "services.params.vllm_tp_label"), "", &st.vllmTP, []components.NativeSelectOption[string]{
 						{Value: "", Label: tr(c, "services.params.vllm_tp_1")},
 						{Value: "2", Label: tr(c, "services.params.vllm_tp_2")},
 						{Value: "4", Label: tr(c, "services.params.vllm_tp_4")},
 					})
-					selectField(c, tr(c, "services.params.kv_cache_label"), "", &st.vllmKVDtype, []components.NativeSelectOption[string]{
+					segmentedField(c, tr(c, "services.params.kv_cache_label"), "", &st.vllmKVDtype, []components.NativeSelectOption[string]{
 						{Value: "", Label: tr(c, "services.params.opt.engine_default")},
 						{Value: "fp8", Label: tr(c, "services.params.kv_fp8")},
 					})
-					selectField(c, tr(c, "services.params.parallel_label"), "", &st.vllmMaxSeqs, []components.NativeSelectOption[string]{
+					segmentedField(c, tr(c, "services.params.parallel_label"), "", &st.vllmMaxSeqs, []components.NativeSelectOption[string]{
 						{Value: "", Label: tr(c, "services.params.opt.engine_default")},
 						{Value: "16", Label: "16"},
 						{Value: "64", Label: "64"},
@@ -63,11 +63,11 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 				})
 			case "mlx-lm":
 				prevTok := st.mlxMaxTokens
-				selectField(c, tr(c, "services.params.mlx_max_tokens_label"), "", &st.mlxMaxTokens, []components.NativeSelectOption[string]{
+				segmentedField(c, tr(c, "services.params.mlx_max_tokens_label"), "", &st.mlxMaxTokens, []components.NativeSelectOption[string]{
 					{Value: "", Label: tr(c, "services.params.opt.engine_default")},
-					{Value: "4096", Label: "4K (4,096)"},
-					{Value: "8192", Label: "8K (8,192)"},
-					{Value: "16384", Label: "16K (16,384)"},
+					{Value: "4096", Label: "4K"},
+					{Value: "8192", Label: "8K"},
+					{Value: "16384", Label: "16K"},
 				})
 				if st.mlxMaxTokens != prevTok {
 					st.tier = serviceParamsTierCustom
@@ -78,8 +78,8 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 					prevOffload = gpuOffloadCustom
 				}
 				offloadMode := prevOffload
+				prevKV, prevPar, prevFA := st.kvCacheType, st.parallelSlots, st.flashAttn
 				ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
-					prevKV, prevPar := st.kvCacheType, st.parallelSlots
 					f16Value := ""
 					if st.kvCacheType == "f16" {
 						f16Value = "f16"
@@ -100,13 +100,13 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 						{Value: "2", Label: "2"},
 						{Value: "4", Label: tr(c, "services.params.parallel_4")},
 					})
-					prevFA := st.flashAttn
-					labeledSwitchRow(c, tr(c, "services.params.flash_attn_label"), tr(c, "services.params.flash_attn_desc"), tr(c, "services.params.flash_attn_label"), &st.flashAttn)
-					if st.kvCacheType != prevKV || st.parallelSlots != prevPar || st.flashAttn != prevFA {
-						st.tier = serviceParamsTierCustom
-					}
 				})
+				labeledCheckboxRow(c, tr(c, "services.params.flash_attn_label"), tr(c, "services.params.flash_attn_desc"), &st.flashAttn)
+				if st.kvCacheType != prevKV || st.parallelSlots != prevPar || st.flashAttn != prevFA {
+					st.tier = serviceParamsTierCustom
+				}
 				if offloadMode != prevOffload {
+					st.tier = serviceParamsTierCustom
 					st.gpuOffloadMode = offloadMode
 					switch offloadMode {
 					case gpuOffloadDefault:

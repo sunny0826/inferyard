@@ -285,7 +285,7 @@ func renderReportExpandToggleButton(c *ui.Context, spec reportTableRowSpec, tota
 	} else {
 		btn = outlineIconButton(c, toggleIcon, toggleLabel)
 	}
-	btn.AlignSelf(ui.Center).OnClick(spec.toggleExpanded)
+	btn.AlignSelf(ui.Center).Expanded(spec.expanded).OnClick(spec.toggleExpanded)
 }
 
 func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingText string) {

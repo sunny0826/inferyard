@@ -46,17 +46,17 @@ func starterRowCompact(c *ui.Context, onCanvas, showScoreCol, showSpeedCol bool)
 	return width-chromeW-metricsW < 250
 }
 
-func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOption, selected, installed, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string, onSelect func()) {
+func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOption, selectedIdx *int, idx int, installed, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
 	t := tokens(c)
+	selected := selectedIdx != nil && *selectedIdx == idx
 	compact := starterRowCompact(c, onCanvas, showScoreCol, showSpeedCol)
 	rad := t.Radius.Surface
 	padY, padX := float32(13), t.Card.PaddingX
 	if !onCanvas {
 		padY, padX = 11, 14
 	}
-	rowCard := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(t.Density.Row).
+	rowCard := ui.RadioBase(c.Key(key), selectedIdx, idx).Column().FillWidth().MinWidth(0).Gap(t.Density.Row).
 		Padding(padY, padX).Radius(rad).
-		Role(ui.RoleButton).Focusable().
 		Label(trf(c, "downloads.starter.select_option_label", "id", opt.ModelID))
 
 	bg := t.Color.Sunken
@@ -90,9 +90,6 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 		applyShadow(rowCard, t.Elevation.MD)
 	} else if onCanvas {
 		applyShadow(rowCard, t.Elevation.XS)
-	}
-	if onSelect != nil {
-		rowCard.OnClick(onSelect)
 	}
 
 	summary := ""
@@ -225,10 +222,8 @@ func renderStarterRowMetricColumns(c *ui.Context, opt starterOption, showScoreCo
 	})
 }
 
-func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx int, opt starterOption, selected bool, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
-	s.starterOptionRow(c, "starter-option-"+opt.ModelID, opt, selected, s.isStarterOptionInstalled(opt), onCanvas, showScoreCol, showSpeedCol, defaultSpeedKey, func() {
-		st.starterChoice = idx
-	})
+func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx int, opt starterOption, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
+	s.starterOptionRow(c, "starter-option-"+opt.ModelID, opt, &st.starterChoice, idx, s.isStarterOptionInstalled(opt), onCanvas, showScoreCol, showSpeedCol, defaultSpeedKey)
 }
 
 func renderStarterTileMetrics(c *ui.Context, opt starterOption) {

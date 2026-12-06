@@ -156,10 +156,11 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 	t := tokens(c)
 	activeWS := s.activeWorkspace()
 	inSettings := canonicalPageID(s.selected) == "settings"
-	idx := 0
-	if activeWS == workspaceBenchmark {
-		idx = 1
+	initialWS := activeWS
+	if inSettings {
+		initialWS = ""
 	}
+	chosenWS := initialWS
 
 	modes := []struct {
 		id       string
@@ -193,73 +194,68 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 	trackPad := float32(3)
 	itemR := concentricRadius(trackR, trackPad)
 	switched := false
-	seg := ui.SegmentedBase(c.Key("workspace-mode-switcher"), &idx, len(modes))
-	seg.Track.FillWidth().AlignItems(ui.Center).Gap(3).
-		Padding(trackPad).Radius(trackR).
-		Background(t.Color.Canvas).Border(1, t.Color.BorderDefault).
-		Label(tr(c, "workspace.switcher.aria")).
-		Children(func() {
-			for i, mode := range modes {
-				selected := !inSettings && i == idx
-				fg := t.Color.FgSecondary
-				if selected {
+	ui.RadioGroup(c.Key("workspace-mode-switcher"), func() {
+		for _, mode := range modes {
+			selected := !inSettings && chosenWS == mode.id
+			fg := t.Color.FgSecondary
+			if selected {
+				fg = t.Color.FgPrimary
+			}
+			item := ui.RadioBase(c, &chosenWS, mode.id).Grow(1).Basis(0).MinWidth(0).Height(28).
+				AlignItems(ui.Center).Justify(ui.Center).
+				Padding(0, t.Density.Row).Radius(itemR).
+				Label(mode.aria)
+			if selected {
+				activeBorder := t.Color.BorderSubtle
+				if c.Preferences().HighContrast {
+					activeBorder = t.Color.Accent
+				}
+				applyShadow(item.Background(t.Color.Surface).Border(1, activeBorder), t.Elevation.XS)
+			} else {
+				item.Border(1, ui.Transparent)
+				if item.Pressed() {
+					item.Background(t.Color.SurfacePressed)
+					fg = t.Color.FgPrimary
+				} else if item.Hovered() {
+					item.Background(t.Color.SurfaceHover)
 					fg = t.Color.FgPrimary
 				}
-				item := seg.Segment(i).Grow(1).Basis(0).MinWidth(0).Height(28).
-					AlignItems(ui.Center).Justify(ui.Center).
-					Padding(0, t.Density.Row).Radius(itemR).
-					Label(mode.aria)
-				if selected {
-					activeBorder := t.Color.BorderSubtle
-					if c.Preferences().HighContrast {
-						activeBorder = t.Color.Accent
-					}
-					applyShadow(item.Background(t.Color.Surface).Border(1, activeBorder), t.Elevation.XS)
-				} else {
-					item.Border(1, ui.Transparent)
-					if item.Pressed() {
-						item.Background(t.Color.SurfacePressed)
-						fg = t.Color.FgPrimary
-					} else if item.Hovered() {
-						item.Background(t.Color.SurfaceHover)
-						fg = t.Color.FgPrimary
-					}
-				}
-				item.Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(5).Children(func() {
-						iconColor := fg
-						if selected {
-							iconColor = t.Color.Accent
-						}
-						components.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(iconColor).Role(ui.RoleNone)
-						ui.Box(c).MinWidth(boldStableWidth(c, mode.label, t.Type.Caption)).AlignItems(ui.Center).Children(func() {
-							txt := ui.Text(c, mode.label).FontSize(t.Type.Caption).TextColor(fg).SingleLine()
-							if selected {
-								txt.Bold()
-							}
-						})
-					})
-					if mode.showDot {
-						dot := ui.Box(c).Absolute().Top(4).Right(5).Size(6, 6).Radius(t.Radius.Full).Background(stateColor(c, mode.dotKind)).PassThrough()
-						if mode.dotPulse && !c.Preferences().ReduceMotion {
-							phase := dot.Loop("ws-dot-"+mode.id, 1400*time.Millisecond, ui.Linear)
-							dot.Opacity(.5 + .5*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
-						}
-					}
-				})
-				if item.Clicked() {
-					switched = true
-					s.closeSidebarPopoversExcept(nil)
-					s.switchWorkspace(mode.id)
-				}
 			}
-		})
-	if !switched && seg.Track.Changed() && idx >= 0 && idx < len(modes) {
-		targetWS := modes[idx].id
-		if inSettings || targetWS != activeWS {
-			s.closeSidebarPopoversExcept(nil)
-			s.switchWorkspace(targetWS)
+			item.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(5).Children(func() {
+					iconColor := fg
+					if selected {
+						iconColor = t.Color.Accent
+					}
+					components.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(iconColor).Role(ui.RoleNone)
+					ui.Box(c).MinWidth(boldStableWidth(c, mode.label, t.Type.Caption)).AlignItems(ui.Center).Children(func() {
+						txt := ui.Text(c, mode.label).FontSize(t.Type.Caption).TextColor(fg).SingleLine()
+						if selected {
+							txt.Bold()
+						}
+					})
+				})
+				if mode.showDot {
+					dot := ui.Box(c).Absolute().Top(4).Right(5).Size(6, 6).Radius(t.Radius.Full).Background(stateColor(c, mode.dotKind)).PassThrough()
+					if mode.dotPulse && !c.Preferences().ReduceMotion {
+						phase := dot.Loop("ws-dot-"+mode.id, 1400*time.Millisecond, ui.Linear)
+						dot.Opacity(.5 + .5*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
+					}
+				}
+			})
+			if item.Clicked() {
+				switched = true
+				s.closeSidebarPopoversExcept(nil)
+				s.switchWorkspace(mode.id)
+			}
 		}
+	}).Row().FillWidth().AlignItems(ui.Center).Gap(3).
+		Padding(trackPad).Radius(trackR).
+		Background(t.Color.Canvas).Border(1, t.Color.BorderDefault).
+		Label(tr(c, "workspace.switcher.aria"))
+	if !switched && chosenWS != initialWS && chosenWS != "" {
+		s.closeSidebarPopoversExcept(nil)
+		s.switchWorkspace(chosenWS)
 	}
 }
 

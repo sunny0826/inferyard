@@ -60,6 +60,24 @@ func (s *viewState) benchmarkReasoningView(c *ui.Context) {
 func (s *viewState) reasoningModeView(c *ui.Context) {
 	prev := s.effectiveReasoningMode()
 	enabled := prev == core.ReasoningModeOn
+	labeledCheckboxRow(
+		c,
+		tr(c, "dashboard.candidate.reasoning_mode_switch"),
+		tr(c, "dashboard.candidate.reasoning_mode_hint"),
+		&enabled,
+	)
+	next := core.ReasoningModeOff
+	if enabled {
+		next = core.ReasoningModeOn
+	}
+	if next != prev {
+		s.reasoningMode = next
+	}
+}
+
+func (s *viewState) reasoningModeSettingRow(c *ui.Context) {
+	prev := reasoningModeFromSettings(s.settings)
+	enabled := prev == core.ReasoningModeOn
 	labeledSwitchRow(
 		c,
 		tr(c, "dashboard.candidate.reasoning_mode"),

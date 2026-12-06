@@ -2,6 +2,7 @@ package pages
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -270,11 +271,17 @@ func (s *viewState) localServicePicker(c *ui.Context, pidLabel, endpointLabel st
 	collapseReveal(c, "local-service-choices", len(choices) > 0, t.Density.Row, func() {
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			for _, choice := range choices {
-				label := trf(c, "engine.local.service_choice", "pid", strconv.FormatInt(choice.pid, 10), "endpoint", choice.endpoint, "count", choice.models)
+				pidStr := strconv.FormatInt(choice.pid, 10)
+				label := trf(c, "engine.local.service_choice", "pid", pidStr, "endpoint", choice.endpoint, "count", choice.models)
 				if name := displayName(choice.name); name != "" {
 					label += " · " + name
 				}
-				outlineButton(c, label).OnClick(func() { s.useDiscoveredService(choice) })
+				matched := strings.TrimSpace(s.localPID) == pidStr && strings.TrimSpace(s.localEndpoint) == strings.TrimSpace(choice.endpoint)
+				btnFn := outlineButton
+				if matched {
+					btnFn = primaryButton
+				}
+				btnFn(c, label).AccessSelected(matched).OnClick(func() { s.useDiscoveredService(choice) })
 			}
 		})
 	})

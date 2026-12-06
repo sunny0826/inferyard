@@ -86,7 +86,7 @@ func (s *viewState) engineDrawerConfigSection(
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 		collapseReveal(c, "engine-drawer-stable-"+family.ID, showStableToggle, 0, func() {
 			prev := st.drawerStableOnly
-			components.Checkbox(c, &st.drawerStableOnly, tr(c, "downloads.engine_drawer.stable_only"))
+			components.Switch(c, &st.drawerStableOnly, tr(c, "downloads.engine_drawer.stable_only"))
 			if st.drawerStableOnly != prev {
 				nextReleases := filterEngineReleases(family.Releases, st.drawerStableOnly)
 				nextRel := resolveEngineRelease(st.selectedRelease[family.ID], nextReleases)
@@ -104,14 +104,15 @@ func (s *viewState) engineDrawerConfigSection(
 					sel := studioSelect(c, &chosenID)
 					distLabel := core.DistributionLabel(rel.Distribution)
 					sel.Trigger.FillWidth().MinWidth(0).Label(verLabel).Value(rel.Version + " · " + distLabel).Children(func() {
-						ui.Text(c, rel.Version+" · "+distLabel).SingleLine()
+						ui.Text(c, rel.Version+" · "+distLabel).SingleLine().TruncateMiddle()
 					})
 					sel.Popup(func(ui.Element) {
 						components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "downloads.engine_drawer.version_list")).MaxHeight(220).Children(func() {
 							for _, candidate := range releases {
 								itemLabel := engineReleaseOptionLabel(candidate)
+								active := candidate.ID == rel.ID
 								sel.Item(candidate.ID).Label(itemLabel).Children(func() {
-									ui.Text(c, itemLabel).SingleLine()
+									studioSelectItemRow(c, itemLabel, active, false)
 								})
 							}
 						})
@@ -140,10 +141,15 @@ func (s *viewState) engineDrawerConfigSection(
 							for _, plat := range platforms {
 								plat := plat
 								platLabel := core.PlatformLabel(plat)
+								active := plat == activePlatform
 								sel.Item(plat).Label(platLabel).Children(func() {
 									ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 										renderBrandOSIcon(c, plat, 14, t.Color.FgPrimary)
-										ui.Text(c, platLabel).SingleLine()
+										txt := ui.Text(c, platLabel).Grow(1).MinWidth(0).SingleLine()
+										if active {
+											txt.FontWeight(500)
+											components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
+										}
 									})
 								})
 							}
@@ -168,7 +174,7 @@ func (s *viewState) engineDrawerConfigSection(
 				opts = append(opts, components.NativeSelectOption[string]{Value: candidate.ID, Label: label})
 			}
 			chosenBuild := build.ID
-			segmentedControl(c, tr(c, "downloads.engine_drawer.select_variant"), &chosenBuild, opts)
+			studioSelectField(c, "downloads-drawer-variant-"+family.ID, tr(c, "downloads.engine_drawer.select_variant"), "", &chosenBuild, opts, false)
 			if chosenBuild != build.ID {
 				st.selectedBuild[family.ID] = chosenBuild
 			}

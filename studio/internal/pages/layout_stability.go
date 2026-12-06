@@ -230,25 +230,7 @@ func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) ui.Element {
 }
 
 func selectFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
-	t := tokens(c)
-	ui.Field(c, name, func() {
-		ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
-			current := ""
-			for _, option := range options {
-				if option.Value == *selected {
-					current = option.Label
-					break
-				}
-			}
-			components.NativeSelect(c, selected, options).Trigger.
-				FillWidth().MinWidth(0).
-				MinHeight(t.Control.MD).
-				Padding(t.Density.Tight, c.Theme().Space(6), t.Density.Tight, t.Density.Stack).
-				Radius(t.Radius.Control).
-				Label(name).Value(current)
-			stableFieldMessageSlot(c, description, "")
-		})
-	})
+	studioSelectField(c, "", name, description, selected, options, true)
 }
 
 func elapsedPillMinWidth(c *ui.Context) float32 {

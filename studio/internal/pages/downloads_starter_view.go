@@ -224,12 +224,12 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		if onCanvas {
 			rowGap = t.Density.Stack
 		}
-		ui.Column(c.Key("starter-options-grid")).FillWidth().Gap(rowGap).Children(func() {
+		ui.RadioGroup(c.Key("starter-options-grid"), func() {
 			for i, opt := range opts {
 				idx, option := i, opt
-				s.starterOptionTile(c, st, idx, option, idx == st.starterChoice, onCanvas, hasScoreCol, hasSpeedCol, defaultSpeedKey)
+				s.starterOptionTile(c, st, idx, option, onCanvas, hasScoreCol, hasSpeedCol, defaultSpeedKey)
 			}
-		})
+		}).FillWidth().Gap(rowGap).Label(tr(c, "downloads.starter.heading"))
 
 		chosen := opts[st.starterChoice]
 		s.renderStarterRecommendedArgsStrip(c, "starter-recommended-args", chosen)
@@ -273,8 +273,8 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 						ui.Box(c.Key("starter-source-direct")).Children(func() {
 							prev := st.modelSource
 							segmentedControl(c, tr(c, "downloads.starter.direct_source_label"), &st.modelSource, []components.NativeSelectOption[string]{
-								{Value: "huggingface", Label: "Hugging Face"},
 								{Value: "modelscope", Label: "ModelScope"},
+								{Value: "huggingface", Label: "Hugging Face"},
 							})
 							if st.modelSource != prev {
 								st.setDirectModelSource(st.modelSource)

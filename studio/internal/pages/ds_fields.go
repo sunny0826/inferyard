@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -84,6 +85,9 @@ func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick 
 	t := tokens(c)
 	tabs := ui.TabsBase(c, selected, len(labels))
 	tabs.List.Gap(theme.Space(1))
+	if len(labels) > 0 {
+		tabs.List.Label(strings.Join(labels, " / "))
+	}
 	var active ui.Element
 	tabs.List.Children(func() {
 		for i, label := range labels {
@@ -159,20 +163,7 @@ func switchField(c *ui.Context, label, description string, on *bool) ui.Element 
 }
 
 func labeledSwitchRow(c *ui.Context, label, description, switchLabel string, on *bool) ui.Element {
-	t := tokens(c)
-	return ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
-		labelCol := ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline)
-		if on != nil && labelCol.Clicked() {
-			*on = !*on
-		}
-		labelCol.Children(func() {
-			ui.Text(c, label).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-			if description != "" {
-				ui.Text(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			}
-		})
-		components.Switch(c, on, switchLabel, components.SwitchOptions{HideLabel: true})
-	})
+	return labeledSwitchRowDisabled(c, label, description, switchLabel, "", on, false)
 }
 
 func monoField(c *ui.Context, label, description, placeholder, errMsg string, value *string) ui.Element {

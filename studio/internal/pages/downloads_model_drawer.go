@@ -50,9 +50,12 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				if entry.MirrorURL != "" || isStrataPack {
 					prev := st.modelSource
-					segmentedControl(c, tr(c, "downloads.model_drawer.source_label"), &st.modelSource, []components.NativeSelectOption[string]{
-						{Value: "huggingface", Label: "Hugging Face"},
-						{Value: "modelscope", Label: modelCatalogMirrorLabel(entry)},
+					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						ui.Text(c, tr(c, "downloads.models.source_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Role(ui.RoleNone)
+						segmentedControl(c, tr(c, "downloads.model_drawer.source_label"), &st.modelSource, []components.NativeSelectOption[string]{
+							{Value: "modelscope", Label: modelCatalogMirrorLabel(entry)},
+							{Value: "huggingface", Label: "Hugging Face"},
+						})
 					})
 					if st.modelSource != prev {
 						st.setDirectModelSource(st.modelSource)

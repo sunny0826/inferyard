@@ -37,6 +37,9 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0).Role(ui.RoleNone)
 		chosen := r.run
 		selectRun := studioSelect(c.Key("report-run-select"), &chosen)
+		if !selectRun.Open() && r.runQuery != "" {
+			r.runQuery = ""
+		}
 		selectRun.Trigger.Width(340).MaxWidthPercent(100).Label(pickerLabel).Value(currentAria).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, current))
@@ -53,13 +56,9 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 			panel.MinWidth(440).MaxWidth(560)
 			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 				if len(runs) >= 6 {
-					ui.Box(c).FillWidth().Padding(t.Density.Hairline, t.Density.Hairline, t.Density.Tight, t.Density.Hairline).Children(func() {
-						studioTextBox(c.Key("report-run-search"), &r.runQuery, components.TextBoxOptions{
-							LeadingIcon: remixicon.Search(),
-						}).FillWidth().
-							Placeholder(tr(c, "reports.detail.search_runs_placeholder")).
-							Label(tr(c, "reports.detail.search_runs_aria"))
-					})
+					selectRun.SearchField(&r.runQuery).
+						Placeholder(tr(c, "reports.detail.search_runs_placeholder")).
+						Label(tr(c, "reports.detail.search_runs_aria"))
 				}
 				matched := 0
 				components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(320).Children(func() {
@@ -139,28 +138,21 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 	trailing := func() {
 		studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0), func() {
 			inlineBadge(c, trf(c, "reports.list.run_count", "count", len(runs)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
-			sortAria := tr(c, "reports.batch.sort_aria")
-			currentSortLabel := batchSortOptionLabel(c, r.overviewSort)
-			sel := studioSelect(c.Key("report-batch-sort"), &r.overviewSort)
-			sel.Trigger.MinWidth(140).Disabled(r.overviewCollapsed).Label(sortAria).Value(currentSortLabel).Children(func() {
-				ui.Text(c, currentSortLabel).FontSize(t.Type.Caption).SingleLine()
-			})
-			sel.Popup(func(ui.Element) {
-				for _, mode := range []int{batchOverviewSortDefault, batchOverviewSortQuality, batchOverviewSortSpeed} {
-					optLabel := batchSortOptionLabel(c, mode)
-					sel.Item(mode).Label(optLabel).Children(func() {
-						ui.Text(c, optLabel).SingleLine()
-					})
-				}
-			})
-			sel.Trigger.Changed()
+			if !r.overviewCollapsed {
+				sortAria := tr(c, "reports.batch.sort_aria")
+				segmentedControl(c, sortAria, &r.overviewSort, []components.NativeSelectOption[int]{
+					{Value: batchOverviewSortDefault, Label: batchSortOptionLabel(c, batchOverviewSortDefault)},
+					{Value: batchOverviewSortQuality, Label: batchSortOptionLabel(c, batchOverviewSortQuality)},
+					{Value: batchOverviewSortSpeed, Label: batchSortOptionLabel(c, batchOverviewSortSpeed)},
+				})
+			}
 			toggleIcon := remixicon.ChevronUp
 			toggleLabel := tr(c, "reports.batch.collapse")
 			if r.overviewCollapsed {
 				toggleIcon = remixicon.ChevronDown
 				toggleLabel = tr(c, "reports.batch.expand")
 			}
-			if outlineIconButton(c, toggleIcon, toggleLabel).Clicked() {
+			if outlineIconButton(c, toggleIcon, toggleLabel).Expanded(!r.overviewCollapsed).Clicked() {
 				r.overviewCollapsed = !r.overviewCollapsed
 			}
 		})

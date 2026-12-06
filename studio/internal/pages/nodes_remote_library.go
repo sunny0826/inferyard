@@ -137,18 +137,20 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 			remoteModelSourceControl(c, tr(c, "nodes.lib.rec_source_label"), &s.nodes.remoteModelSource)
 		})
 
-		ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
+		chosenIdx := selected
+		ui.RadioGroup(c.Key("remote-starter-options-grid"), func() {
 			for i, opt := range opts {
 				idx, option := i, opt
 				installed := remoteModelInstalled(assets, starterOptionTitle(option))
-				s.starterOptionRow(c, "remote-starter-opt-"+option.ModelID, option, idx == selected, installed, true, hasScoreCol, hasSpeedCol, defaultSpeedKey, func() {
-					if s.nodes.remoteStarterSelected == nil {
-						s.nodes.remoteStarterSelected = make(map[string]int)
-					}
-					s.nodes.remoteStarterSelected[nodeID] = idx
-				})
+				s.starterOptionRow(c, "remote-starter-opt-"+option.ModelID, option, &chosenIdx, idx, installed, true, hasScoreCol, hasSpeedCol, defaultSpeedKey)
 			}
-		})
+		}).FillWidth().Gap(t.Density.Stack).Label(tr(c, "downloads.starter.heading"))
+		if chosenIdx != selected {
+			if s.nodes.remoteStarterSelected == nil {
+				s.nodes.remoteStarterSelected = make(map[string]int)
+			}
+			s.nodes.remoteStarterSelected[nodeID] = chosenIdx
+		}
 
 		s.renderStarterRecommendedArgsStrip(c, "remote-starter-recommended-args", chosen)
 

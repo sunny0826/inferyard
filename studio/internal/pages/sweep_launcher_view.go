@@ -58,11 +58,14 @@ func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
 	}
 	labelW := boldStableWidth(c, label, t.Type.Caption)
 	chip.Children(func() {
-		ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			if *checked {
-				components.Icon(c, remixicon.Check).Size(12, 12).TextColor(scale.Fg).Role(ui.RoleNone)
-			}
-		})
+		box := ui.Box(c).Size(12, 12).Radius(3).Shrink(0).AlignItems(ui.Center).Justify(ui.Center)
+		if *checked {
+			box.Background(scale.Solid).Children(func() {
+				components.Icon(c, remixicon.Check).Size(9, 9).TextColor(solidContrastFg(scale.Solid)).Role(ui.RoleNone)
+			})
+		} else {
+			box.Background(t.Color.Surface).Border(1, t.Color.BorderStrong)
+		}
 		ui.Box(c).MinWidth(labelW).Children(func() {
 			txt := ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine()
 			if *checked {
@@ -142,7 +145,8 @@ func renderSweepAxisSection(
 			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 			axisTitle := sweepAxisLabelFor(c, field)
 			renderOptions := func() {
-				ui.Row(c.Key(keyPrefix + "sweep-axis-" + string(field))).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+				ui.Row(c.Key(keyPrefix + "sweep-axis-" + string(field))).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).
+					Role(ui.RoleGroup).Label(axisTitle).Children(func() {
 					for _, opt := range sweepAxisOptionsFor(contextLocale(c), field, model, hasModel) {
 						if values[field] == nil {
 							values[field] = map[string]bool{}

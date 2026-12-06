@@ -145,7 +145,7 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 				}
 
 				if cachedCount > 0 {
-					components.Checkbox(c, &s.nodes.removeCleanCache, trf(c, "nodes.remove.clean_reports", "count", cachedCount))
+					components.Checkbox(c, &s.nodes.removeCleanCache, trf(c, "nodes.remove.clean_reports", "count", cachedCount)).Disabled(s.busy)
 				}
 
 				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)

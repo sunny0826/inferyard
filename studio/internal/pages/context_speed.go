@@ -170,11 +170,11 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 		return false
 	}
 	t := tokens(c)
-	segmentedField(c, tr(c, "speed.select.context_tier"), "", &w.context, []components.NativeSelectOption[int]{
-		{Value: inferyard.ContextSpeed64K, Label: "64K"},
-		{Value: inferyard.ContextSpeed128K, Label: "128K"},
-		{Value: inferyard.ContextSpeed256K, Label: "256K"},
-	})
+	var maxCtx *int64
+	if model, ok := s.findModelAsset(s.model); ok {
+		maxCtx = model.ContextLength
+	}
+	contextSpeedTierField(c, &w.context, maxCtx)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)

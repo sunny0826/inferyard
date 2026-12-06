@@ -86,7 +86,7 @@ func (s *viewState) renderSweepCollapsibleCommandBar(c *ui.Context, key, cmdLine
 						toggleIcon = remixicon.ChevronUp
 						toggleLabel = tr(c, "sweep.action.hide_command")
 					}
-					if cardGhostIconButton(c, toggleIcon, toggleLabel).Clicked() {
+					if cardGhostIconButton(c, toggleIcon, toggleLabel).Expanded(isOpen).Clicked() {
 						*expanded = !isOpen
 					}
 				}
@@ -190,7 +190,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 							if cmdExpanded {
 								cmdAria = tr(c, "sweep.action.hide_command")
 							}
-							if sweepCompactLabeledButton(c, remixicon.Code, tr(c, "sweep.action.command_short"), actionLabel(cmdAria), cmdExpanded).Clicked() {
+							if sweepCompactLabeledButton(c, remixicon.Code, tr(c, "sweep.action.command_short"), actionLabel(cmdAria), cmdExpanded).Expanded(cmdExpanded).Clicked() {
 								r.expandedCmd[item.Index] = !cmdExpanded
 							}
 						}
@@ -199,7 +199,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 							if logExpanded {
 								logAria = tr(c, "sweep.action.hide_log")
 							}
-							if sweepCompactLabeledButton(c, remixicon.FileText, tr(c, "sweep.action.log_short"), actionLabel(logAria), logExpanded).Clicked() {
+							if sweepCompactLabeledButton(c, remixicon.FileText, tr(c, "sweep.action.log_short"), actionLabel(logAria), logExpanded).Expanded(logExpanded).Clicked() {
 								r.expandedLog[item.Index] = !logExpanded
 							}
 						}
@@ -211,7 +211,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 						}
 						if canSave {
 							saveLabel := tr(c, "sweep.action.save_preset")
-							if sweepCompactLabeledButton(c, remixicon.FolderPlus, saveLabel, actionLabel(saveLabel), saveOpen).Clicked() {
+							if sweepCompactLabeledButton(c, remixicon.FolderPlus, saveLabel, actionLabel(saveLabel), saveOpen).Expanded(saveOpen).Clicked() {
 								if saveOpen {
 									r.saveItemIndex = -1
 								} else {

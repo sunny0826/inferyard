@@ -175,7 +175,8 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 				}
 			}
 			activeWS := s.activeWorkspace()
-			ui.Column(c.Key("nav-list-"+activeWS)).FillWidth().Gap(t.Density.Hairline).Children(func() {
+			ui.Column(c.Key("nav-list-"+activeWS)).FillWidth().Gap(t.Density.Hairline).
+				Role(ui.RoleNavigation).Label(tr(c, "workspace.switcher.aria")).Children(func() {
 				for _, n := range navigationForWorkspace(activeWS) {
 					n := n
 					var trailing func()
@@ -230,7 +231,7 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 	}
 	btn := ui.Box(c.Key("nav-settings")).Size(sidebarFooterIconSize, sidebarFooterIconSize).
 		Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
-		Role(ui.RoleButton).Focusable().Label(label)
+		Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
 	if active {
 		btn.Background(t.Color.AccentSelection)
 	} else if btn.Pressed() {
@@ -289,7 +290,7 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 	if trailing == nil {
 		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable().Label(label)
+			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
 		if active {
 			row.Background(t.Color.AccentSelection)
 		} else if row.Pressed() {
@@ -321,7 +322,7 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 	row.Children(func() {
 		btn := ui.Row(c.Key("nav-btn-"+id)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable().Label(label)
+			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
 		if active {
 			row.Background(t.Color.AccentSelection)
 		} else if btn.Pressed() {

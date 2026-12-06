@@ -89,6 +89,7 @@
   "reports.dialog.retry_load": "Retry Loading Sources",
   "reports.dialog.select_runs": "Select source runs (1–100)",
   "reports.dialog.selected_count": "Selected {count} / 100",
+  "reports.dialog.selection_range_hint": "Select 1 to 100 runs to create a report.",
   "reports.dialog.sources_list_aria": "Report source runs list",
   "reports.intervals.median": "Median",
   "reports.intervals.p95_insufficient_value": "{value} (< 20 samples)",

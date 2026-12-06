@@ -241,5 +241,6 @@
   "nodes.lib.upgrade_engine": "在此机器升级",
   "nodes.toast.online": "{node} 在线。",
   "nodes.lib.extra_roots_label": "附加模型目录",
-  "nodes.lib.rec_source_unavailable": "此机器暂无该推荐档位的模型直连下载。"
+  "nodes.lib.rec_source_unavailable": "此机器暂无该推荐档位的模型直连下载。",
+  "nodes.compare.same_report_disabled": "请选择两份不同的报告进行对比。"
 }

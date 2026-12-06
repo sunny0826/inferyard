@@ -76,9 +76,18 @@ func (s *viewState) remoteTunnelBar(c *ui.Context, nodeID string, serviceID stri
 	tunnel := s.tunnelForService(nodeID, serviceID)
 	enabled := tunnel != nil
 	before := enabled
+	nodeOnline := true
+	if node, ok := s.findNode(nodeID); ok {
+		nodeOnline = node.Online
+	}
+	disabled := !nodeOnline || s.busy
+	disabledReason := ""
+	if !nodeOnline {
+		disabledReason = tr(c, "nodes.remote.offline")
+	}
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack).
 		Radius(t.Radius.Inset), materialSunken).Children(func() {
-		labeledSwitchRow(c, tr(c, "nodes.tunnels.map_action"), tr(c, "nodes.tunnels.disabled_desc"), tr(c, "nodes.tunnels.map_action"), &enabled)
+		labeledSwitchRowDisabled(c, tr(c, "nodes.tunnels.map_action"), tr(c, "nodes.tunnels.disabled_desc"), tr(c, "nodes.tunnels.map_action"), disabledReason, &enabled, disabled)
 		collapseReveal(c, "remote-tunnel-url-"+nodeID+"-"+serviceID, tunnel != nil, 0, func() {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 				Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control), materialControl).Children(func() {

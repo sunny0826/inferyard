@@ -89,6 +89,7 @@
   "reports.dialog.retry_load": "重试读取来源",
   "reports.dialog.select_runs": "选择来源运行（1–100 个）",
   "reports.dialog.selected_count": "已选 {count} / 100",
+  "reports.dialog.selection_range_hint": "请选择 1 至 100 条运行记录以生成报告。",
   "reports.dialog.sources_list_aria": "报告来源运行列表",
   "reports.intervals.median": "中位",
   "reports.intervals.p95_insufficient_value": "{value}（样本少于 20）",

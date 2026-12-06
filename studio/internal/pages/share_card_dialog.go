@@ -305,17 +305,27 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 				changed := false
 				ui.Column(c).FillWidth().Gap(t.Density.Section).Children(func() {
 					if len(st.spec.AllowedTemplates) > 1 {
+						prevTpl := st.opts.Template
 						ui.Column(c).FillWidth().Gap(t.Density.Tight + 2).Children(func() {
 							ui.Text(c, tr(c, "share_card.field.template")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
-							ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+							ui.RadioGroup(c.Key("share-card-template"), func() {
 								for _, tpl := range st.spec.AllowedTemplates {
 									active := st.opts.Template == tpl
 									label := tr(c, shareCardTemplateLabelKey(tpl))
-									item := ui.ButtonBase(c).FillWidth().Height(t.Control.SM).Radius(t.Radius.Control).
+									item := ui.RadioBase(c, &st.opts.Template, tpl).FillWidth().Height(t.Control.SM).Radius(t.Radius.Control).
 										Padding(0, 10).AlignItems(ui.Center).Justify(ui.Start).Label(label)
-									if active {
-										item.Background(t.Color.AccentSelection).Border(1, t.Color.Accent.Alpha(0.45))
-									} else {
+									switch {
+									case active:
+										bdr := t.Color.Accent.Alpha(0.45)
+										if c.Preferences().HighContrast {
+											bdr = t.Color.Accent
+										}
+										item.Background(t.Color.AccentSelection).Border(1, bdr)
+									case item.Pressed():
+										item.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
+									case item.Hovered():
+										item.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderDefault)
+									default:
 										item.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
 									}
 									item.Children(func() {
@@ -326,13 +336,12 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 											txt.TextColor(t.Color.FgPrimary)
 										}
 									})
-									if item.Clicked() && !active {
-										st.opts.Template = tpl
-										changed = true
-									}
 								}
-							})
+							}).FillWidth().Gap(t.Density.Tight).Label(tr(c, "share_card.field.template"))
 						})
+						if st.opts.Template != prevTpl {
+							changed = true
+						}
 					}
 
 					prevRatio := st.opts.Ratio
@@ -427,7 +436,15 @@ func shareCardSegmented[T comparable](c *ui.Context, title string, selected *T, 
 				item := seg.Segment(i).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).
 					Padding(5, 6).Radius(itemR).Label(opt.Label)
 				if active {
-					applyShadow(item.Background(t.Color.Surface).Border(1, t.Color.BorderSubtle), t.Elevation.XS)
+					bdr := t.Color.BorderSubtle
+					if c.Preferences().HighContrast {
+						bdr = stateColor(c, stateActive)
+					}
+					applyShadow(item.Background(t.Color.Surface).Border(1, bdr), t.Elevation.XS)
+				} else if item.Pressed() {
+					item.Background(t.Color.SurfacePressed).Border(1, ui.Color{})
+				} else if item.Hovered() {
+					item.Background(t.Color.Surface.Alpha(.6)).Border(1, ui.Color{})
 				} else {
 					item.Border(1, ui.Color{})
 				}

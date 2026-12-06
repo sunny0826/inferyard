@@ -111,6 +111,10 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 		s.appearanceSettingRows(c)
 		cardDivider(c)
 		s.languageSettingRow(c)
+		cardDivider(c)
+		s.downloadSourceSettingRow(c)
+		cardDivider(c)
+		s.reasoningModeSettingRow(c)
 	})
 
 	groupedSection(c, tr(c, "settings.group.desktop"), nil, func() {
@@ -161,8 +165,6 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 				stableFieldMessageSlot(c, "", errMsg)
 			})
 		}
-		cardDivider(c)
-		s.downloadSourceSettingRow(c)
 		cardDivider(c)
 		s.proxySettingRows(c)
 	})
