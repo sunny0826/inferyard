@@ -376,9 +376,7 @@ func (s *Service) StartBackgroundUpdateCheck() {
 	}
 	m := s.updater
 	m.startupOnce.Do(func() {
-		if m.consumePendingApplyError() {
-			return
-		}
+		_ = m.consumePendingApplyError()
 		go m.runBackgroundLoop(s.ctx)
 	})
 }

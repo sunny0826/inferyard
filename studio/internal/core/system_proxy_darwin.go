@@ -13,11 +13,11 @@ const darwinScutilProxyCacheTTL = 5 * time.Second
 
 var (
 	darwinScutilProxyMu    sync.Mutex
-	darwinScutilProxyValue string
+	darwinScutilProxyValue osDownloadProxyConfig
 	darwinScutilProxyUntil time.Time
 )
 
-func readOSDownloadProxy() string {
+func readOSDownloadProxy() osDownloadProxyConfig {
 	nowTime := time.Now()
 	darwinScutilProxyMu.Lock()
 	if !darwinScutilProxyUntil.IsZero() && nowTime.Before(darwinScutilProxyUntil) {
@@ -30,7 +30,7 @@ func readOSDownloadProxy() string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--proxy").Output()
-	val := ""
+	var val osDownloadProxyConfig
 	if err == nil {
 		val = parseDarwinScutilProxy(string(out))
 	}

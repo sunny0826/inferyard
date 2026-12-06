@@ -157,13 +157,9 @@ func isRetryableAutoDownloadError(err error) bool {
 	var ce *updateCheckError
 	if errors.As(err, &ce) {
 		switch ce.code {
-		case "update_busy",
-			"update_not_available",
-			"update_asset_missing",
-			"update_checksums_missing",
-			"update_invalid_proxy",
-			"update_invalid_url",
-			"update_checksum_missing":
+		case "update_download_failed", "update_verify_failed":
+			return true
+		default:
 			return false
 		}
 	}

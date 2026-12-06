@@ -2,6 +2,6 @@
 
 package core
 
-func readOSDownloadProxy() string {
-	return ""
+func readOSDownloadProxy() osDownloadProxyConfig {
+	return osDownloadProxyConfig{}
 }

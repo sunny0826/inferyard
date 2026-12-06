@@ -460,7 +460,7 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 		return s.engineUpdater.opts.ExecUpgrade(ctx, cmdName, args...)
 	}
 	cmd := exec.CommandContext(ctx, cmdName, args...)
-	cmd.Env = applyInstallProxyEnv(os.Environ(), effectiveSubprocessProxy(s.downloadProxy()))
+	cmd.Env = applyInstallProxyConfigEnv(os.Environ(), effectiveSubprocessProxyConfig(s.downloadProxy()))
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

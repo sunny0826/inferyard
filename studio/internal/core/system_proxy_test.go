@@ -31,16 +31,20 @@ func TestParseWindowsProxyServer(t *testing.T) {
 
 func TestParseDarwinScutilProxy(t *testing.T) {
 	cases := []struct {
-		name string
-		raw  string
-		want string
+		name       string
+		raw        string
+		wantOrigin string
+		wantBypass []string
 	}{
 		{
-			name: "prefers https over http and ignores socks and exceptions",
+			name: "prefers https over http and preserves exceptions list",
 			raw: `<dictionary> {
   ExceptionsList : <array> {
     0 : 127.0.0.1
     1 : *.local
+    2 : github.com
+    3 : <local>
+    4 : 192.168.*
   }
   HTTPEnable : 1
   HTTPPort : 7890
@@ -52,7 +56,8 @@ func TestParseDarwinScutilProxy(t *testing.T) {
   SOCKSPort : 7898
   SOCKSProxy : 127.0.0.1
 }`,
-			want: "http://127.0.0.1:7897",
+			wantOrigin: "http://127.0.0.1:7897",
+			wantBypass: []string{"127.0.0.1", "*.local", "github.com", "<local>", "192.168.*"},
 		},
 		{
 			name: "falls back to http when https disabled",
@@ -64,7 +69,7 @@ func TestParseDarwinScutilProxy(t *testing.T) {
   HTTPSPort : 7897
   HTTPSProxy : 127.0.0.1
 }`,
-			want: "http://127.0.0.1:7890",
+			wantOrigin: "http://127.0.0.1:7890",
 		},
 		{
 			name: "ignores socks-only config",
@@ -75,7 +80,7 @@ func TestParseDarwinScutilProxy(t *testing.T) {
   SOCKSPort : 1080
   SOCKSProxy : 127.0.0.1
 }`,
-			want: "",
+			wantOrigin: "",
 		},
 		{
 			name: "supports ipv6 host",
@@ -84,7 +89,7 @@ func TestParseDarwinScutilProxy(t *testing.T) {
   HTTPSPort : 7897
   HTTPSProxy : ::1
 }`,
-			want: "http://[::1]:7897",
+			wantOrigin: "http://[::1]:7897",
 		},
 		{
 			name: "ignores nested dictionary keys",
@@ -96,17 +101,27 @@ func TestParseDarwinScutilProxy(t *testing.T) {
   }
   HTTPEnable : 0
 }`,
-			want: "",
+			wantOrigin: "",
 		},
 		{
-			name: "empty output",
-			raw:  "",
-			want: "",
+			name:       "empty output",
+			raw:        "",
+			wantOrigin: "",
 		},
 	}
 	for _, tc := range cases {
-		if got := parseDarwinScutilProxy(tc.raw); got != tc.want {
-			t.Errorf("%s: parseDarwinScutilProxy = %q, want %q", tc.name, got, tc.want)
+		got := parseDarwinScutilProxy(tc.raw)
+		if got.Origin != tc.wantOrigin {
+			t.Errorf("%s: Origin = %q, want %q", tc.name, got.Origin, tc.wantOrigin)
+		}
+		if len(got.Bypass) != len(tc.wantBypass) {
+			t.Errorf("%s: Bypass = %v, want %v", tc.name, got.Bypass, tc.wantBypass)
+			continue
+		}
+		for i := range tc.wantBypass {
+			if got.Bypass[i] != tc.wantBypass[i] {
+				t.Errorf("%s: Bypass[%d] = %q, want %q", tc.name, i, got.Bypass[i], tc.wantBypass[i])
+			}
 		}
 	}
 }
@@ -125,7 +140,12 @@ func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 
 	origReader := osDownloadProxyReader
 	t.Cleanup(func() { osDownloadProxyReader = origReader })
-	osDownloadProxyReader = func() string { return liveOrigin }
+	osDownloadProxyReader = func() osDownloadProxyConfig {
+		return osDownloadProxyConfig{
+			Origin: liveOrigin,
+			Bypass: []string{"*.local", "direct.example.org", "<local>", "192.168.*"},
+		}
+	}
 
 	t.Setenv("HTTPS_PROXY", "")
 	t.Setenv("https_proxy", "")
@@ -152,6 +172,11 @@ func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 		"http://127.0.0.1:18080/v1/models",
 		"http://localhost:8080/health",
 		"https://example.test/archive.zip",
+		"https://direct.example.org/releases/latest",
+		"https://sub.direct.example.org/file.dmg",
+		"http://mybox.local/api",
+		"http://intranet:8080/status",
+		"http://192.168.1.50:8000/v1",
 	} {
 		req, _ := http.NewRequest(http.MethodGet, bypassURL, nil)
 		p, err := systemFallbackProxyFunc(req)
@@ -159,6 +184,19 @@ func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 			_ = ln.Close()
 			t.Fatalf("systemFallbackProxyFunc(%q) = (%v, %v), want nil", bypassURL, p, err)
 		}
+	}
+
+	subEnv := applyInstallProxyConfigEnv([]string{"PATH=/usr/bin", "NO_PROXY=existing.internal"}, effectiveSubprocessProxyConfig(""))
+	gotNoProxy := ""
+	for _, item := range subEnv {
+		if strings.HasPrefix(item, "NO_PROXY=") {
+			gotNoProxy = strings.TrimPrefix(item, "NO_PROXY=")
+		}
+	}
+	if !strings.Contains(gotNoProxy, "existing.internal") || !strings.Contains(gotNoProxy, ".local") || !strings.Contains(gotNoProxy, "direct.example.org") ||
+		strings.Contains(gotNoProxy, "<local>") || strings.Contains(gotNoProxy, "192.168.*") {
+		_ = ln.Close()
+		t.Fatalf("unexpected merged subprocess NO_PROXY=%q", gotNoProxy)
 	}
 
 	t.Setenv("INFERYARD_NO_SYSTEM_PROXY", "1")
