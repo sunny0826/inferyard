@@ -1,4 +1,3 @@
-import Metal
 import XCTest
 
 @MainActor
@@ -156,7 +155,8 @@ final class EnginesRealUITests: XCTestCase {
             }
         }
 
-        if enabled.contains("mlx-lm") && MTLCreateSystemDefaultDevice() != nil {
+        let nativeAppleMetal = hasNativeAppleMetalGPU()
+        if enabled.contains("mlx-lm") && nativeAppleMetal {
             verifyBenchmarkRun(family: "mlx-lm", enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 720)
         } else if enabled.contains("llama-cpp") {
             verifyBenchmarkRun(family: "llama-cpp", enginePrefix: "llama.cpp · PrismML · ", excludedEngine: "llama.cpp · PrismML · b10743", modelOption: "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", timeout: 720)
@@ -324,11 +324,16 @@ final class EnginesRealUITests: XCTestCase {
         let abortedLine = app.descendants(matching: .any).matching(
             NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "当前任务已中止：", "当前任务已中止：")
         ).firstMatch
+        let stageFailures = ["配置测评失败", "连接并核验服务失败", "模型服务失败", "运行未完成"]
         let viewReportBtn = app.buttons["查看报告"].firstMatch
         wait("Real benchmark finishes and exposes View Report", timeout: timeout) {
             if abortedLine.exists {
                 let msg = abortedLine.label.isEmpty ? abortedLine.title : abortedLine.label
                 XCTFail("Real benchmark aborted: \(msg)")
+                return true
+            }
+            for heading in stageFailures where self.textExists(heading) {
+                XCTFail("Real benchmark failed at stage heading: \(heading)")
                 return true
             }
             return viewReportBtn.exists && viewReportBtn.isEnabled

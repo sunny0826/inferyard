@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -319,4 +320,58 @@ func TestSweepStoreRejectsSymlinksInsideWorkspace(t *testing.T) {
 	if apiErr := inside.s.saveSweep(&rec); apiErr == nil {
 		t.Fatal("saved through sweeps symlink inside workspace")
 	}
+}
+
+func TestSaveAndLoadSweepConcurrent(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	const id = "345d0fdd32004bc4a9b8157aa82bf060"
+	base := sweepFixture(id, "2026-11-30T01:00:00Z")
+	if apiErr := env.s.saveSweep(&base); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				got, apiErr := env.s.LoadSweep(id)
+				if apiErr != nil {
+					t.Errorf("concurrent LoadSweep: %+v", apiErr)
+					return
+				}
+				if got.ID != id {
+					t.Errorf("unexpected ID %q", got.ID)
+					return
+				}
+				if _, skipped, listErr := env.s.ListSweepsStatus(); listErr != nil || skipped != 0 {
+					t.Errorf("concurrent ListSweepsStatus: skipped=%d err=%+v", skipped, listErr)
+					return
+				}
+			}
+		}()
+	}
+
+	for i := range 120 {
+		next := base
+		if i%2 == 0 {
+			next.State = SweepStateRunning
+		} else {
+			next.State = SweepStateCompleted
+		}
+		if apiErr := env.s.saveSweep(&next); apiErr != nil {
+			close(stop)
+			wg.Wait()
+			t.Fatalf("saveSweep(%d): %+v", i, apiErr)
+		}
+	}
+	close(stop)
+	wg.Wait()
 }

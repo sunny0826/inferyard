@@ -62,6 +62,7 @@ type Service struct {
 	reportMu               sync.Mutex
 	presetsMu              sync.Mutex
 	exclusivityMu          sync.Mutex
+	sweepIOMu              sync.RWMutex
 	settings               UserSettings
 	keepServicesOnShutdown *bool
 	exitNotices            []ServiceExitNotice

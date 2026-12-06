@@ -1,7 +1,23 @@
+import Darwin
+import Metal
 import XCTest
 
 @MainActor
 extension EnginesRealUITests {
+    func hasNativeAppleMetalGPU() -> Bool {
+        var vmm: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        if sysctlbyname("kern.hv_vmm_present", &vmm, &size, nil, 0) == 0 && vmm != 0 {
+            return false
+        }
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            return false
+        }
+        let name = device.name
+        return name.hasPrefix("Apple")
+            && !name.localizedCaseInsensitiveContains("paravirt")
+            && !name.localizedCaseInsensitiveContains("virtual")
+    }
     @discardableResult
     private func selectPopUpMatchingOption(
         menuLabel: String,
