@@ -393,7 +393,7 @@ func writeFileAtomic(dir, destPath string, payload []byte, mode os.FileMode) err
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
+	if err := renameRetryWindows(tmpPath, destPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}

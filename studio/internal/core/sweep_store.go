@@ -246,11 +246,8 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 		return Err("internal_error")
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return Err("io_error")
-	}
-	if err := writeFileAtomic(dir, path, raw, 0o644); err != nil {
-		return Err("io_error")
+	if apiErr := s.writeSweepFile(dir, path, raw); apiErr != nil {
+		return apiErr
 	}
 	*rec = next
 	return nil
@@ -270,7 +267,7 @@ func (s *Service) loadSweepInterleaved(id string, backfillMetrics bool, interlea
 		return SweepRecord{}, apiErr
 	}
 	wasActive := s.ActiveSweepID() == id
-	rec, apiErr := readSweepRecord(path, id)
+	rec, apiErr := s.readSweepRecord(path, id)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
@@ -279,7 +276,7 @@ func (s *Service) loadSweepInterleaved(id string, backfillMetrics bool, interlea
 	}
 	if rec.State == SweepStateRunning && s.ActiveSweepID() != id {
 		if wasActive {
-			if reread, err := readSweepRecord(path, id); err == nil {
+			if reread, err := s.readSweepRecord(path, id); err == nil {
 				rec = reread
 			}
 		}
@@ -289,21 +286,6 @@ func (s *Service) loadSweepInterleaved(id string, backfillMetrics bool, interlea
 	}
 	if backfillMetrics {
 		s.backfillSweepQualityComplete(&rec)
-	}
-	return rec, nil
-}
-
-func readSweepRecord(path, id string) (SweepRecord, *ApiError) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return SweepRecord{}, Err("not_found")
-	}
-	if err != nil {
-		return SweepRecord{}, Err("io_error")
-	}
-	var rec SweepRecord
-	if json.Unmarshal(raw, &rec) != nil || !validSweepRecord(rec, id) {
-		return SweepRecord{}, Err("sweep_corrupt")
 	}
 	return rec, nil
 }

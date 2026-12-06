@@ -21,6 +21,7 @@ final class PreviewUITests: XCTestCase {
         expectExists(app.windows["InferYard Studio · UI 调试"], timeout: 10)
         positionPreviewWindowForCapture(app.windows["InferYard Studio · UI 调试"])
         expectText("模拟数据模式")
+        dismissSystemNotificationIfNeeded()
     }
 
     override func tearDownWithError() throws {
@@ -118,21 +119,32 @@ final class PreviewUITests: XCTestCase {
 
     private func cancellationAllowsAnotherTask() {
         click("开始测评")
+        dismissSystemNotificationIfNeeded()
         click("取消任务", timeout: 10)
         expectExists(app.buttons["确认取消任务"], timeout: 5)
         keepScreenshot("Cancel asks before discarding the run")
-        dismissSystemNotificationIfNeeded()
+        if dismissSystemNotificationIfNeeded() || !app.buttons["确认取消任务"].exists {
+            if !app.buttons["确认取消任务"].exists && app.buttons["取消任务"].exists {
+                click("取消任务", timeout: 10)
+                expectExists(app.buttons["确认取消任务"], timeout: 5)
+            }
+        }
         click("确认取消任务")
-        if !poll(timeout: 1.5, condition: { !self.app.buttons["确认取消任务"].exists }) {
+        if !poll(timeout: 1.5, condition: { !self.app.buttons["确认取消任务"].exists && !self.app.buttons["取消任务"].exists }) {
             if dismissSystemNotificationIfNeeded() {
                 let note = XCTAttachment(string: "Retried 确认取消任务 after a system dialog stole focus")
                 note.lifetime = .keepAlways
                 add(note)
             }
             app.activate()
-            let confirm = app.buttons["确认取消任务"].firstMatch
-            wait("Cancel confirmation is clickable again", timeout: 5) { confirm.exists && confirm.isHittable }
-            confirm.click()
+            if !app.buttons["确认取消任务"].exists && app.buttons["取消任务"].exists {
+                click("取消任务", timeout: 10)
+            }
+            if app.buttons["确认取消任务"].exists {
+                let confirm = app.buttons["确认取消任务"].firstMatch
+                wait("Cancel confirmation is clickable again", timeout: 5) { confirm.exists && confirm.isHittable }
+                confirm.click()
+            }
             wait("Cancel confirmation closes after retry", timeout: 5) { !self.app.buttons["确认取消任务"].exists }
         }
         click("开始测评", timeout: 10)
