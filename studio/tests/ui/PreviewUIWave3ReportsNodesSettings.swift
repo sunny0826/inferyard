@@ -79,7 +79,7 @@ extension PreviewUITests {
         selectScene("机器 · 远端模型库（推荐与下载）")
         expectExists(app.buttons["选择推荐方案 · polystrata-qwen38-coder-iq1-m"], timeout: 5)
         expectExists(app.buttons["一键安装并下载到 Win-RTX4090"], timeout: 5)
-        selectTab("模型")
+        click("模型")
         expectTextContaining("全显存运行")
 
         selectScene("机器 · 机器配置与离线快照")
@@ -120,20 +120,28 @@ extension PreviewUITests {
         selectTab("通用")
         selectSegment("English", in: contentScrollView, reveal: true)
         expectExists(app.buttons["Benchmarks"], timeout: 5)
-        expectExists(app.buttons["Services"], timeout: 5)
-        expectExists(app.buttons["Library"], timeout: 5)
         expectExists(app.buttons["Reports"], timeout: 5)
         expectExists(app.buttons["Settings"], timeout: 5)
-        for leaked in ["nav.benchmarks", "settings.language.", "settings.appearance."] {
+        for leaked in ["nav.benchmarks", "settings.language.", "settings.appearance.", "workspace.inference"] {
             let raw = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", leaked, leaked)
             ).firstMatch
             XCTAssertFalse(raw.exists, "Raw i18n key prefix \(leaked) must not leak in English mode")
         }
+        switchWorkspace("Inference workspace")
+        expectExists(app.buttons["Overview"], timeout: 5)
+        expectExists(app.buttons["Services"], timeout: 5)
+        expectExists(app.buttons["Models"], timeout: 5)
+        expectExists(app.buttons["Engines"], timeout: 5)
         keepScreenshot("Settings switched live to English")
 
+        click("Settings")
+        selectTab("General")
         selectSegment("简体中文", in: contentScrollView, reveal: true)
-        expectExists(app.buttons["测评"], timeout: 5)
+        expectExists(app.buttons["总览"], timeout: 5)
+        expectExists(app.buttons["服务"], timeout: 5)
+        expectExists(app.buttons["模型"], timeout: 5)
+        expectExists(app.buttons["引擎"], timeout: 5)
         expectExists(app.buttons["设置"], timeout: 5)
     }
 }

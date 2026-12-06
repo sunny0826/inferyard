@@ -59,16 +59,15 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 	}
 
 	s.serviceParams.engine = "PolyStrata · 0.2"
-	s.libraryTab = libraryTabRecommended
 	tt.Frame()
-	if s.serviceParams.model != "" || !tt.HasText(l10n.TR("services.empty.go_library")) {
-		t.Fatalf("expected empty compatible model guidance with Library CTA, model=%q texts=%v", s.serviceParams.model, tt.Texts())
+	if s.serviceParams.model != "" || !tt.HasText(l10n.TR("services.params.go_models")) {
+		t.Fatalf("expected empty compatible model guidance with Models CTA, model=%q texts=%v", s.serviceParams.model, tt.Texts())
 	}
 	settleMotion(tt)
-	click(t, tt, l10n.TR("services.empty.go_library"))
+	click(t, tt, l10n.TR("services.params.go_models"))
 	tt.Frame()
-	if s.selected != "library" || s.libraryTab != libraryTabModels {
-		t.Fatalf("expected Go to Library to land on libraryTabModels (%d), got page=%q tab=%d", libraryTabModels, s.selected, s.libraryTab)
+	if s.selected != "models" {
+		t.Fatalf("expected Go to Models to land on models, got page=%q", s.selected)
 	}
 
 	s.selected = "services"

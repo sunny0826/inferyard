@@ -154,8 +154,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 			statusBadge(c, tr(c, "dashboard.candidate.revoked_badge"), stateColor(c, stateWarning))
 			ui.Text(c, trf(c, "dashboard.candidate.revoked_reason", "engine", w.engine, "reason", human(el.Reason))).Grow(1).MinWidth(160)
 			outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() {
-				w.libraryTab = 1
-				w.navigateTo("library", "")
+				w.navigateTo("engines", "")
 			})
 		})
 	})
@@ -167,8 +166,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 				statusBadge(c, tr(c, "engine.badge.ineligible"), stateColor(c, stateWarning))
 				ui.Text(c, badName+" · "+human(badEl.Reason)).Grow(1).MinWidth(160)
 				outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() {
-					w.libraryTab = 1
-					w.navigateTo("library", "")
+					w.navigateTo("engines", "")
 				})
 			})
 		} else {
@@ -178,8 +176,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 				ui.Text(c, tr(c, "dashboard.candidate.no_engines")).Grow(1).MinWidth(160)
 				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 					outlineIconButton(c, remixicon.Download, tr(c, "onboarding.assets.go_downloads")).OnClick(func() {
-						w.libraryTab = 1
-						w.navigateTo("library", "")
+						w.navigateTo("engines", "")
 					})
 					outlineIconButton(c, remixicon.Link, tr(c, "dashboard.candidate.register_engine")).OnClick(func() {
 						w.openLocalEngineWizard("")
@@ -194,8 +191,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 			components.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary)
 			ui.Text(c, tr(c, "dashboard.candidate.no_compatible_models_hint")).Grow(1).MinWidth(160)
 			outlineIconButton(c, remixicon.Download, tr(c, "dashboard.candidate.download_model")).OnClick(func() {
-				w.libraryTab = 0
-				w.navigateTo("library", "")
+				w.navigateTo("models", "")
 			})
 		})
 	})

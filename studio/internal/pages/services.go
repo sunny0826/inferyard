@@ -379,11 +379,11 @@ func (s *viewState) renderIdleManagedCard(c *ui.Context) {
 						s.startManagedEngine()
 					}
 				}
-				if button(c, tr(c, "services.empty.go_library")).Clicked() {
-					s.navigateTo("library", "")
+				if button(c, tr(c, "overview.action.view_recommendations")).Clicked() {
+					s.navigateTo("overview", "")
 				}
-				if button(c, tr(c, "services.empty.go_benchmarks")).Clicked() {
-					s.navigateTo("benchmarks", "")
+				if button(c, tr(c, "services.empty.go_models")).Clicked() {
+					s.navigateTo("models", "")
 				}
 			})
 		},

@@ -24,7 +24,7 @@ func remoteFormTestState(page string, online bool) *viewState {
 }
 
 func TestNodeManagementUsesSharedProductionOverlays(t *testing.T) {
-	s := remoteFormTestState("library", true)
+	s := remoteFormTestState("overview", true)
 	remoteNode := s.nodes.snapshots[0]
 	s.nodes.snapshots = append([]core.NodeSnapshot{{
 		Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Desk Mac"}, Online: true,
@@ -116,9 +116,8 @@ func waitNodeViewUpdates(t *testing.T, updates <-chan func()) {
 	}
 }
 
-func TestRemoteLibraryReadsSnapshotsAcrossThreeTabs(t *testing.T) {
-	s := remoteFormTestState("library", true)
-	s.libraryTab = libraryTabRecommended
+func TestRemoteLibraryReadsSnapshotsAcrossThreePages(t *testing.T) {
+	s := remoteFormTestState("overview", true)
 	node := &s.nodes.snapshots[0]
 	node.DeviceSnapshot.Snapshot = json.RawMessage(`{"hardware":{"memory_total_bytes":68719476736,"gpu":{"devices":[{"memory_total_bytes":25769803776}]}},"starter_recommendation":{"definition":"starter-recommendation.v1","status":"recommended","engine":"llama-cpp","model_id":"model-qwen3-4b-q4km","model_title":"Remote recommendation","model_format":"gguf"}}`)
 	node.AssetsSnapshot.Snapshot = json.RawMessage(`{"definition":"asset-scan.v1","models":[{"path":"/srv/models/custom.gguf","name":"Remote installed model","format":"gguf","available":true}],"engines":[{"path":"/srv/engines/llama-server","family":"llama-cpp","version":"b8000","distribution":"b8000-cuda","install_mode":"binary","managed":true,"deletable":true,"modified_ns":0}],"roots":[{"path":"/srv/models","kind":"models","disk_usage_bytes":4000,"disk_free_bytes":999999999}],"model_requests_sent":0}`)
@@ -147,25 +146,25 @@ func TestRemoteLibraryReadsSnapshotsAcrossThreeTabs(t *testing.T) {
 	tt := testUI(s.view, 1280, 1800)
 	tt.Frame()
 	if !tt.HasText("Remote recommendation") || !tt.HasText("Remote transfer") {
-		t.Fatal("recommended tab did not render the active machine's snapshot and download")
+		t.Fatal("overview page did not render the active machine's snapshot and download")
 	}
 	click(t, tt, l10n.TRf("nodes.lib.rec_cta", "node", node.Record.DisplayName))
 	waitNodeViewUpdates(t, updates)
 	if target != node.Record.NodeID || requested.Kind != "model" || requested.SourceURL == "" || requested.Title != "Remote recommendation" {
 		t.Fatalf("recommended download routed incorrectly: node=%q request=%+v", target, requested)
 	}
-	click(t, tt, l10n.TR("library.tab.models"))
+	click(t, tt, l10n.TR("nav.models"))
 	tt.Frame()
-	if s.libraryTab != libraryTabModels || !tt.HasText("Remote installed model") || !tt.HasText("/srv/models") || !tt.HasText(l10n.TR("nodes.lib.fit.vram")) {
-		t.Fatal("model tab did not render remote storage, models and hardware fit")
+	if s.selected != "models" || !tt.HasText("Remote installed model") || !tt.HasText("/srv/models") || !tt.HasText(l10n.TR("nodes.lib.fit.vram")) {
+		t.Fatal("models page did not render remote storage, models and hardware fit")
 	}
-	click(t, tt, l10n.TR("library.tab.engines"))
+	click(t, tt, l10n.TR("nav.engines"))
 	tt.Frame()
-	if s.libraryTab != libraryTabEngines || !tt.HasText("/srv/engines/llama-server") || !tt.HasText("b8000") || !tt.HasText(core.PlatformLabel("linux/amd64")) {
-		t.Fatal("engine tab did not render installed engines, version, and target platform")
+	if s.selected != "engines" || !tt.HasText("/srv/engines/llama-server") || !tt.HasText("b8000") || !tt.HasText(core.PlatformLabel("linux/amd64")) {
+		t.Fatal("engines page did not render installed engines, version, and target platform")
 	}
 	if _, hasCheck := tt.AccessByRole(ui.RoleButton, l10n.TR("models.engine.action.check_updates")); !hasCheck {
-		t.Fatal("unified engine tab missing check updates button on remote node")
+		t.Fatal("unified engines page missing check updates button on remote node")
 	}
 }
 

@@ -134,8 +134,8 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 			Description: tr(c, "dashboard.assets.missing_body"),
 			Surface:     emptyCard,
 			Action: func() {
-				if primaryButton(c, tr(c, "services.empty.go_library")).Clicked() {
-					s.navigateTo("library", "")
+				if primaryButton(c, tr(c, "overview.action.view_recommendations")).Clicked() {
+					s.navigateTo("overview", "")
 				}
 			},
 		})

@@ -232,10 +232,9 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 					Size:    bannerCompact,
 					Message: tr(c, "models.serve.drawer.no_engine"),
 					Actions: func() {
-						if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.empty.go_library")).Clicked() {
+						if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.params.go_engines")).Clicked() {
 							st.open = false
-							s.libraryTab = libraryTabEngines
-							s.navigateTo("library", "")
+							s.navigateTo("engines", "")
 						}
 					},
 				})
@@ -271,10 +270,9 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 				Size:    bannerCompact,
 				Message: trf(c, "services.params.no_compat_models", "format", formatHint),
 				Actions: func() {
-					if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.empty.go_library")).Clicked() {
+					if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.params.go_models")).Clicked() {
 						st.open = false
-						s.libraryTab = libraryTabModels
-						s.navigateTo("library", "")
+						s.navigateTo("models", "")
 					}
 				},
 			})

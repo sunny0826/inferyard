@@ -10,8 +10,7 @@ import (
 )
 
 func previewDownloadsPolystrata(s *viewState) {
-	s.selected = "library"
-	s.libraryTab = 1
+	s.selected = "engines"
 	s.registry.Engines = nil
 	s.registry.Models = nil
 	blockerErr := core.Err("polystrata_preflight_blocked")
@@ -73,8 +72,7 @@ func previewDownloadsPolystrata(s *viewState) {
 }
 
 func previewDownloadsPolystrataModel(s *viewState) {
-	s.selected = "library"
-	s.libraryTab = 1
+	s.selected = "engines"
 	s.registry.Engines = nil
 	s.registry.Models = nil
 	totalBytes := int64(66400000000)
@@ -101,8 +99,7 @@ func previewDownloadsPolystrataModel(s *viewState) {
 }
 
 func previewDownloadsActiveAndFailed(s *viewState) {
-	s.selected = "library"
-	s.libraryTab = 0
+	s.selected = "models"
 	ws := emptyText(s.settings.Effective.WorkspaceRoot)
 	modelsRoot := emptyText(s.settings.Effective.ModelsRoot)
 	engineOutDir := "/preview/engines/preview-engine"

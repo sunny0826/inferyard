@@ -131,6 +131,9 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, fam.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+				if s.isStarterRecommendedEngineFamily(fam.ID) {
+					inlineBadge(c, tr(c, "engines.badge.recommended"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				}
 				computeBackendBadges(c, build.Variant)
 				inlineBadge(c, core.ModelFormatLabel(fam.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				if installed {
@@ -208,6 +211,9 @@ func (s *viewState) externalEngineAppRow(c *ui.Context, fam core.EngineFamilyCat
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, fam.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+				if s.isStarterRecommendedEngineFamily(fam.ID) {
+					inlineBadge(c, tr(c, "engines.badge.recommended"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				}
 				computeBackendBadges(c, build.Variant)
 				inlineBadge(c, core.ModelFormatLabel(fam.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				if installed {

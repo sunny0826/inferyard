@@ -1,4 +1,6 @@
 {
+  "engines.badge.recommended": "Recommended",
+  "engines.page.title": "Engines",
   "engine.action.copy_endpoint": "Copy Service Endpoint",
   "engine.action.go_dashboard": "Open Benchmarks",
   "engine.action.in_progress": "{action} in progress",

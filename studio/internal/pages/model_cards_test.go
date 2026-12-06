@@ -323,8 +323,7 @@ func TestDownloadedModelCardTitleAndDropdownLabel(t *testing.T) {
 	tt := previewTester(p, 1280, 2400)
 	tt.Frame()
 
-	p.state.navigateTo("library", "")
-	p.state.libraryTab = libraryTabModels
+	p.state.navigateTo("models", "")
 	tt.Frame()
 
 	entry, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")

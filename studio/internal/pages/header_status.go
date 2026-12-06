@@ -342,8 +342,8 @@ func (s *viewState) sidebarDownloadRow(c *ui.Context) {
 		open: &s.sidebarDownloadOpen,
 		pop: func(close func()) {
 			ui.Text(c, label)
-			button(c, tr(c, "sidebar.status.open_library")).AlignSelf(ui.Start).OnClick(func() {
-				s.navigateTo("library", "")
+			button(c, tr(c, "sidebar.status.open_models")).AlignSelf(ui.Start).OnClick(func() {
+				s.navigateTo("models", "")
 				close()
 			})
 		},

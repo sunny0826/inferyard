@@ -14,7 +14,7 @@ func TestMlxLMStandalonePairingAndContextReuse(t *testing.T) {
 	mlxEng := core.EngineAsset{Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Kind: "local_installation", Path: "/ws/engines/mlx-lm-0.32.2/installation.json"}
 	llamaEng := core.EngineAsset{Name: "llama-prism", Family: "llama-cpp", Path: "/ws/engines/llama-prism/llama-server"}
 
-	s := readyState("library")
+	s := readyState("models")
 	s.serveSupported = true
 	s.engine = mlxEng.Name
 	s.registry = core.Registry{

@@ -41,10 +41,14 @@ func queueTaskIndicator(c *ui.Context, running bool) {
 
 func (s *viewState) remoteNodePage(c *ui.Context, page string) {
 	switch page {
+	case "overview":
+		s.overviewView(c)
 	case "services":
 		s.servicesView(c)
-	case "library":
-		s.libraryView(c)
+	case "models":
+		s.modelsPageView(c)
+	case "engines":
+		s.enginesPageView(c)
 	case "benchmarks":
 		if s.detailID != "" {
 			s.detailView(c)

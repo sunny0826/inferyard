@@ -37,6 +37,7 @@
   "chart.table.prev_page": "上一页采样",
   "reports.action.create_from_history": "从历史运行生成报告",
   "reports.action.new_task": "新任务",
+  "reports.action.run_with_config": "以此配置运行",
   "reports.action.view_batches": "查看最佳配置批次",
   "reports.batch.aria_label": "批次运行总览表",
   "reports.batch.col_decode_tps": "解码（tok/s）",

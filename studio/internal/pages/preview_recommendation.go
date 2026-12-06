@@ -35,13 +35,11 @@ func previewRecRTX5090FirstUse(s *viewState) {
 }
 
 func previewRecRTX4070Tight(s *viewState) {
-	s.libraryTab = libraryTabRecommended
-	previewRecEmptyHost(s, "library", "windows/amd64", previewSnapshotRTX4070)
+	previewRecEmptyHost(s, "overview", "windows/amd64", previewSnapshotRTX4070)
 }
 
 func previewRecExistingAssetsCollapsed(s *viewState) {
-	s.selected = "library"
-	s.libraryTab = libraryTabRecommended
+	s.selected = "overview"
 	s.downloads = nil
 	s.device.Snapshot = json.RawMessage(previewSnapshotMac48)
 	st := s.ensureDownloadsUI()
@@ -55,8 +53,7 @@ func previewRecCPUFallback(s *viewState) {
 }
 
 func previewRecBlockedDisk(s *viewState) {
-	s.libraryTab = libraryTabRecommended
-	previewRecEmptyHost(s, "library", "darwin/arm64", previewSnapshotBlockedDisk)
+	previewRecEmptyHost(s, "overview", "darwin/arm64", previewSnapshotBlockedDisk)
 }
 
 const previewSnapshotMac48 = `{

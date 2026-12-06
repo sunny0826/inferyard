@@ -47,7 +47,7 @@ final class PolystrataRealUITests: XCTestCase {
     func testRealPolystrataStudioLifecycle() {
         let expectedModel = ProcessInfo.processInfo.environment["INFERYARD_POLYSTRATA_UI_MODEL"] ?? ""
 
-        click("模型库")
+        click("模型")
         expectText("已安装的模型", timeout: 20)
         if !expectedModel.isEmpty {
             expectText("\(expectedModel) · PolyStrata", timeout: 20)
@@ -56,7 +56,7 @@ final class PolystrataRealUITests: XCTestCase {
             anyTextContains("mtp-"),
             "Auxiliary MTP GGUF under polystrata-data/mtp must not leak as a standalone model"
         )
-        clickSectionSwitch("引擎", timeout: 10)
+        click("引擎")
         expectText("已安装的引擎", timeout: 15)
         wait("PolyStrata engine is verified", timeout: 60) {
             self.anyTextContains("PolyStrata") && self.textExists("已核验")
@@ -123,7 +123,7 @@ final class PolystrataRealUITests: XCTestCase {
                 && !self.anyTextContains("服务停止中")
         }
 
-        click("测评")
+        clickSectionSwitch("测评工作区", timeout: 10)
         let newBenchBtn = app.buttons.matching(
             NSPredicate(format: "title == %@ OR label == %@", "新建测评", "新建测评")
         ).firstMatch

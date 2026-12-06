@@ -448,7 +448,7 @@ func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool)
 			ui.Text(c, tr(c, "dashboard.device_check.running")).Grow(1).MinWidth(0)
 			outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.device_check.open_device")).OnClick(func() {
 				s.libraryHwExpanded = true
-				s.navigateTo("library", "")
+				s.navigateTo("overview", "")
 			})
 		})
 	case "prepare_candidate":

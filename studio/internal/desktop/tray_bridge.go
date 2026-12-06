@@ -49,7 +49,7 @@ func ProjectTraySnapshot(svc *core.Service, opts TrayBridgeOptions) TrayEngineSt
 		return TrayEngineStatus{State: TrayEngineIdle, Downloads: TrayDownloadSummary{ProgressPct: -1}}
 	}
 	benchmarks := ProjectTrayBenchmarks(svc.RunTasks(), opts.navCallback("benchmarks"))
-	downloads := ProjectTrayDownloads(svc.Downloads(), opts.navCallback("library"))
+	downloads := ProjectTrayDownloads(svc.Downloads(), opts.navCallback("models"))
 	status := projectTrayServices(svc.Engine(), svc.ManagedServices(), benchmarks.ActiveCount(), svc, opts)
 	status.Benchmarks = benchmarks
 	status.Downloads = downloads

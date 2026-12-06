@@ -23,8 +23,7 @@ func TestPreviewPolystrataDecoupledEngineAndStrataPackModels(t *testing.T) {
 	s.registry.Models = nil
 	s.ensureDownloadsUI().hostPlatform = "darwin/arm64"
 
-	s.selected = "library"
-	s.libraryTab = libraryTabEngines
+	s.selected = "engines"
 	tt.Frame()
 
 	click(t, tt, l10n.TRf("downloads.engines.versions_urls_label", "id", "polystrata"))
@@ -48,7 +47,7 @@ func TestPreviewPolystrataDecoupledEngineAndStrataPackModels(t *testing.T) {
 		t.Fatalf("expected pure-engine PolyStrata install not to register any model, got %+v", s.registry.Models)
 	}
 
-	s.libraryTab = libraryTabModels
+	s.selected = "models"
 	s.modelLibrary.catalogQuery = "Qwen3.8-Flash-Next"
 	tt.Frame()
 	entry, ok := core.CatalogEntryByID("polystrata-qwen38-q2-0")
@@ -82,7 +81,7 @@ func TestPreviewPolystrataDecoupledEngineAndStrataPackModels(t *testing.T) {
 	s.downloads = nil
 	s.registry.Engines = nil
 	s.registry.Models = nil
-	s.libraryTab = libraryTabEngines
+	s.selected = "engines"
 	tt.Frame()
 	click(t, tt, l10n.TRf("downloads.engines.install_label", "id", "polystrata"))
 	tt.Frame()

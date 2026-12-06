@@ -1,21 +1,13 @@
 package pages
 
 import (
-	"fmt"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
-const (
-	libraryTabModels      = 0
-	libraryTabEngines     = 1
-	libraryTabRecommended = 2
-)
-
-func (s *viewState) libraryView(c *ui.Context) {
+func (s *viewState) modelsPageView(c *ui.Context) {
 	t := tokens(c)
 	isRemote := s.remoteView()
 	node := s.activeNode()
@@ -25,36 +17,42 @@ func (s *viewState) libraryView(c *ui.Context) {
 		s.nodes.remoteModelSource = s.effectiveDownloadSource()
 	}
 
-	host := ui.Column(c.Key("library-page-host-" + nodeID)).FillWidth().Gap(t.Density.Section)
+	host := ui.Column(c.Key("models-page-host-" + nodeID)).FillWidth().Gap(t.Density.Section)
+	pending := ui.Local(host, "pending-delete", func() pendingAssetDelete { return pendingAssetDelete{} })
+
+	host.Children(func() {
+		collapseReveal(c, "models-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() {
+			s.libraryRemoteOfflineStrip(c, node)
+		})
+		s.renderActiveDownloadsCard(c)
+		s.libraryModelsTab(c, isRemote, node, reg, pending)
+	})
+
+	s.assetDeleteDialog(c, pending)
+	s.renderActiveLibraryDrawers(c)
+}
+
+func (s *viewState) enginesPageView(c *ui.Context) {
+	t := tokens(c)
+	isRemote := s.remoteView()
+	node := s.activeNode()
+	nodeID := s.activeNodeID()
+	reg := s.activeRegistry()
+
+	host := ui.Column(c.Key("engines-page-host-" + nodeID)).FillWidth().Gap(t.Density.Section)
 	pending := ui.Local(host, "pending-delete", func() pendingAssetDelete { return pendingAssetDelete{} })
 	wizardOpen := ui.Local(host, "local-engine-wizard-open", func() bool { return false })
 	if !isRemote && s.wizardOpenRequested {
 		*wizardOpen = true
-		s.libraryTab = libraryTabEngines
 		s.wizardOpenRequested = false
 	}
 
 	host.Children(func() {
-		collapseReveal(c, "library-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() {
+		collapseReveal(c, "engines-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() {
 			s.libraryRemoteOfflineStrip(c, node)
 		})
 		s.renderActiveDownloadsCard(c)
-		s.libraryTabBar(c, reg)
-
-		switch s.libraryTab {
-		case libraryTabRecommended:
-			if isRemote {
-				assets := nodeAssetScan(node)
-				rec := s.activeStarterRecommendation()
-				s.renderRemoteRecommendedTab(c, node, assets, starterOptions(rec))
-			} else {
-				s.renderStarterRecommendationPanel(c, "library")
-			}
-		case libraryTabEngines:
-			s.libraryEnginesTab(c, isRemote, node, reg, pending, wizardOpen)
-		default:
-			s.libraryModelsTab(c, isRemote, node, reg, pending)
-		}
+		s.libraryEnginesTab(c, isRemote, node, reg, pending, wizardOpen)
 	})
 
 	s.assetDeleteDialog(c, pending)
@@ -71,85 +69,6 @@ func (s *viewState) libraryRemoteOfflineStrip(c *ui.Context, node core.NodeSnaps
 		ui.Text(c, tr(c, "nodes.lib.offline_strip")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(200)
 		refreshIconButton(c, tr(c, "nodes.action.check"), checking).
 			Disabled(checking || s.busy).OnClick(func() { s.checkNode(nodeID) })
-	})
-}
-
-func (s *viewState) libraryTabBar(c *ui.Context, reg core.Registry) {
-	t := tokens(c)
-	recCount := len(starterOptions(s.activeStarterRecommendation()))
-	tabs := []struct {
-		idx   int
-		label string
-		count int
-		icon  func() *ui.SVG
-	}{
-		{libraryTabRecommended, tr(c, "library.tab.recommended"), recCount, remixicon.Star},
-		{libraryTabModels, tr(c, "library.tab.models"), len(reg.Models), remixicon.Box},
-		{libraryTabEngines, tr(c, "library.tab.engines"), len(reg.Engines), remixicon.Cpu},
-	}
-
-	tabPos := 1
-	for i, tab := range tabs {
-		if tab.idx == s.libraryTab {
-			tabPos = i
-			break
-		}
-	}
-
-	ui.Column(c.Key("library-tabbar")).FillWidth().Children(func() {
-		bar := ui.TabsBase(c, &tabPos, len(tabs))
-		bar.List.FillWidth().AlignItems(ui.End).Gap(t.Density.Section).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Color.BorderDefault).Children(func() {
-			for i, tab := range tabs {
-				active := s.libraryTab == tab.idx
-				item := bar.Tab(i).Column().AlignItems(ui.Center).Label(tab.label)
-				if active && item.Clicked() {
-					s.pageScroll().ScrollTo(0, 0, ui.Animation{})
-				}
-				fg := t.Color.FgSecondary
-				if active {
-					fg = t.Color.FgPrimary
-				} else if item.Hovered() {
-					fg = t.Color.FgPrimary.Alpha(.82)
-				}
-				item.Children(func() {
-					row := ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
-						Padding(t.Density.Row, t.Density.Tight, t.Density.Row, t.Density.Tight).
-						Radius(t.Radius.Control)
-					if !active && item.Hovered() {
-						row.Background(t.Color.SurfaceHover)
-					}
-					row.Children(func() {
-						components.Icon(c, tab.icon).Size(15, 15).TextColor(fg)
-						labelW := boldStableWidth(c, tab.label, t.Type.Body)
-						ui.Box(c).MinWidth(labelW).AlignItems(ui.Center).Children(func() {
-							txt := ui.Text(c, tab.label).FontSize(t.Type.Body).TextColor(fg).SingleLine()
-							if active {
-								txt.Bold()
-							}
-						})
-						cntBg, cntFg := t.Color.Sunken, t.Color.FgSecondary
-						if active {
-							cntBg, cntFg = t.Color.AccentSubtleBg, t.Color.FgPrimary
-						}
-						pillFont := c.Theme().Rem(.86)
-						pillW := tabularSampleWidth(c, "99", max(t.Type.ShellLabel, pillFont), 400) + 14
-						ui.Box(c).AlignSelf(ui.Center).MinWidth(pillW).AlignItems(ui.Center).Justify(ui.Center).Padding(1, 7).Radius(t.Radius.Full).Background(cntBg).Children(func() {
-							ui.Text(c, fmt.Sprintf("%d", tab.count)).FontSize(pillFont).FontFeatures("tnum").TextColor(cntFg).SingleLine()
-						})
-					})
-					barColor := ui.RGBA(0, 0, 0, 0)
-					if active {
-						barColor = t.Color.Accent
-					}
-					ui.Box(c).FillWidth().Height(2).Radius(t.Radius.Full).Background(barColor)
-				})
-			}
-			ui.Box(c).Grow(1)
-		})
-		if tabPos >= 0 && tabPos < len(tabs) && tabs[tabPos].idx != s.libraryTab {
-			s.libraryTab = tabs[tabPos].idx
-		}
 	})
 }
 
@@ -188,6 +107,11 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 				Icon:    remixicon.Layers,
 				Title:   tr(c, "models.empty.no_models"),
 				Surface: emptySunken,
+				Action: func() {
+					button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() {
+						s.navigateTo("overview", "")
+					})
+				},
 			})
 			return
 		}
@@ -255,7 +179,12 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 			var action func()
 			if !isRemote {
 				action = func() {
-					button(c, tr(c, "models.action.configure_local_engine")).OnClick(func() { *wizardOpen = true })
+					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() {
+							s.navigateTo("overview", "")
+						})
+						button(c, tr(c, "models.action.configure_local_engine")).OnClick(func() { *wizardOpen = true })
+					})
 				}
 			}
 			emptyGuideCard(c, emptyGuideOptions{

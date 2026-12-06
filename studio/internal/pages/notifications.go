@@ -334,9 +334,9 @@ func (s *viewState) shouldSuppressOSNotification(event core.Event) bool {
 	case "run.state":
 		return cur == "benchmarks"
 	case "download.state":
-		return cur == "library"
+		return cur == "overview" || cur == "models" || cur == "engines"
 	case "engine.state":
-		return cur == "services" || cur == "benchmarks"
+		return cur == "overview" || cur == "services" || cur == "benchmarks"
 	default:
 		return false
 	}

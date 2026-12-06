@@ -63,7 +63,7 @@ func TestNodeUpgradeIconButtonsMatchSurroundingStyles(t *testing.T) {
 	core.Version = "0.0.27"
 	t.Cleanup(func() { core.Version = previous })
 
-	s := readyState("library")
+	s := readyState("overview")
 	s.nodes.activeID = core.LocalNodeID
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Desk Mac", CLIVersion: "0.0.27"}, Online: true},

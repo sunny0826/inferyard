@@ -42,8 +42,7 @@ func TestStarterDirectEngineURLSelectsNInferGPUVariant(t *testing.T) {
 }
 
 func TestStarterPanelRendersBenchmarksAndRecommendedArgs(t *testing.T) {
-	s := readyState("library")
-	s.libraryTab = libraryTabRecommended
+	s := readyState("overview")
 	s.registry = core.Registry{}
 	s.downloads = nil
 	st := s.ensureDownloadsUI()
@@ -110,7 +109,7 @@ func TestStarterPanelRendersBenchmarksAndRecommendedArgs(t *testing.T) {
 	}`)
 
 	tt := testUI(func(c *ui.Context) {
-		s.downloadsStarterCardInContext(c, "library")
+		s.downloadsStarterCardInContext(c, "overview")
 	}, 960, 800)
 	tt.Frame()
 
@@ -186,7 +185,7 @@ func TestStarterOptionRowInstalledStatusPreservesUniformHeightAndBounds(t *testi
 		{"en", 1050},
 	} {
 		restore := l10n.SetTestLocale(tc.locale)
-		s := readyState("library")
+		s := readyState("overview")
 		hasScore, hasSpeed, speedKey := starterAnyBenchmark(opts)
 		tt := testUI(func(c *ui.Context) {
 			ui.Column(c).Width(float32(tc.width - 253)).Gap(10).Children(func() {

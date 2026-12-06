@@ -57,10 +57,14 @@ func (s *viewState) activePageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{title: s.loadingPageTitle(c)}
 	}
 	switch page {
+	case "overview":
+		return s.overviewPageHeader(c)
 	case "services":
 		return s.servicesPageHeader(c)
-	case "library":
-		return s.libraryPageHeader(c)
+	case "models":
+		return s.modelsPageHeader(c)
+	case "engines":
+		return s.enginesPageHeader(c)
 	case "benchmarks":
 		return s.benchmarksPageHeader(c)
 	case "reports":
@@ -68,7 +72,7 @@ func (s *viewState) activePageHeader(c *ui.Context) pageHeaderSpec {
 	case "settings":
 		return pageHeaderSpec{title: tr(c, "nav.settings")}
 	default:
-		return s.servicesPageHeader(c)
+		return s.overviewPageHeader(c)
 	}
 }
 
@@ -127,11 +131,19 @@ func (s *viewState) servicesPageHeader(c *ui.Context) pageHeaderSpec {
 	return spec
 }
 
-func (s *viewState) libraryPageHeader(c *ui.Context) pageHeaderSpec {
+func (s *viewState) modelsPageHeader(c *ui.Context) pageHeaderSpec {
+	return s.assetPageHeader(c, "models.page.title")
+}
+
+func (s *viewState) enginesPageHeader(c *ui.Context) pageHeaderSpec {
+	return s.assetPageHeader(c, "engines.page.title")
+}
+
+func (s *viewState) assetPageHeader(c *ui.Context, titleKey string) pageHeaderSpec {
 	isRemote := s.remoteView()
 	node := s.activeNode()
 	reg := s.activeRegistry()
-	spec := pageHeaderSpec{title: tr(c, "library.page.title")}
+	spec := pageHeaderSpec{title: tr(c, titleKey)}
 	if isRemote {
 		spec.badges = s.remoteNodeHeaderBadges(c, node)
 		spec.actions = func() {
@@ -365,6 +377,15 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 				if sweepID != "" {
 					headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
 						OnClick(func() { s.openSweepFromReports(sweepID, ref) })
+				}
+				if loaded {
+					run := report.index.Runs[report.run]
+					if s.canRunReportRun(ref, run) {
+						headerActionDivider(c)
+						if headerPrimaryCTAButton(c, remixicon.Play, tr(c, "reports.action.run_with_config"), "").Clicked() {
+							s.openServiceParamsFromReportRun(ref, run)
+						}
+					}
 				}
 			}
 		}

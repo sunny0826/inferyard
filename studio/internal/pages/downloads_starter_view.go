@@ -116,7 +116,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 
 	hwSummary := s.starterHardwareSummary(rec)
 	showCollapse := contextMode == "downloads" && s.starterDefaultCollapsed()
-	onCanvas := contextMode == "library"
+	onCanvas := contextMode == "overview" || contextMode == "library"
 
 	if rec.Status == "blocked" && len(opts) == 0 {
 		applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
@@ -141,8 +141,8 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					outlineButton(c, tr(c, "downloads.starter.redetect")).Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice() })
 					button(c, tr(c, "downloads.starter.view_device")).OnClick(func() {
+						s.closeSidebarPopoversExcept(&s.libraryHwExpanded)
 						s.libraryHwExpanded = true
-						s.selected = "library"
 					})
 					if showCollapse {
 						ghostButton(c, tr(c, "downloads.starter.collapse")).OnClick(func() { s.setStarterPanelExpanded(false) })
@@ -165,7 +165,14 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 				}
 			})
 			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-				refreshIconButton(c, tr(c, "downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice() })
+				if contextMode == "overview" {
+					if ghostButton(c, tr(c, "overview.rec.go_benchmarks")).Clicked() {
+						s.switchWorkspace(workspaceBenchmark)
+					}
+				}
+				if contextMode != "overview" {
+					refreshIconButton(c, tr(c, "downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice() })
+				}
 				if showCollapse {
 					outlineButton(c, tr(c, "downloads.starter.collapse")).OnClick(func() { s.setStarterPanelExpanded(false) })
 				}
@@ -179,8 +186,8 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 					ui.Text(c, trf(c, "downloads.starter.hw_line", "summary", hwSummary)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).FontFeatures("tnum")
 				})
 				ghostButton(c, tr(c, "downloads.starter.device_details")).OnClick(func() {
+					s.closeSidebarPopoversExcept(&s.libraryHwExpanded)
 					s.libraryHwExpanded = true
-					s.selected = "library"
 				})
 			})
 		}

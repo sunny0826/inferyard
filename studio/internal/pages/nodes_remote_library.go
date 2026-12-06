@@ -127,6 +127,9 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 				heading(c, tr(c, "downloads.starter.heading"), 2)
 				ui.Text(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary)
 			})
+			if ghostButton(c, tr(c, "overview.rec.go_benchmarks")).Clicked() {
+				s.switchWorkspace(workspaceBenchmark)
+			}
 			remoteModelSourceControl(c, tr(c, "nodes.lib.rec_source_label"), &s.nodes.remoteModelSource)
 		})
 
@@ -147,17 +150,24 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 
 		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
 			req := remoteStarterRequest(chosen, s.nodes.remoteModelSource, nodeTargetPlatform(node))
+			modelReady := remoteModelInstalled(assets, req.Title) || remoteModelInstalled(assets, remoteModelURLTitle(req.SourceURL)) || remoteModelInstalled(assets, starterOptionTitle(chosen))
+			_, hasMatchedModel := s.matchStarterInstalledModel(chosen)
+			_, hasMatchedEngine := s.matchStarterInstalledEngine(chosen)
 			if !node.Online {
 				ui.Text(c, tr(c, "nodes.lib.rec_offline_hint")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
-			} else if req.SourceURL == "" {
+			} else if !modelReady && req.SourceURL == "" {
 				ui.Text(c, tr(c, "nodes.lib.rec_source_unavailable")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
 			} else {
 				ui.Box(c).Grow(1)
 			}
 			inFlight := remoteDownloadInFlight(node, req.Title, req.SourceURL)
+			if !inFlight && modelReady && hasMatchedModel && hasMatchedEngine {
+				s.renderStarterInstalledCTAs(c, chosen)
+				return
+			}
 			ctaLabel := trf(c, "nodes.lib.rec_cta", "node", name)
 			ctaVariant := components.ButtonPrimary
-			ctaDisabled := !node.Online || s.busy || req.SourceURL == "" || remoteModelInstalled(assets, req.Title) || remoteModelInstalled(assets, remoteModelURLTitle(req.SourceURL))
+			ctaDisabled := !node.Online || s.busy || req.SourceURL == "" || modelReady
 			if inFlight {
 				ctaLabel = tr(c, "downloads.action.downloading")
 				ctaVariant = components.ButtonSecondary

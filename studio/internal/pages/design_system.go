@@ -407,7 +407,7 @@ func (s *viewState) announceChanges(c *ui.Context) {
 	switch cur {
 	case "services":
 		add(s.engineState.Error)
-	case "library":
+	case "overview", "models", "engines":
 		if !s.suppressOutdatedCLIError(s.device.LastError) {
 			add(s.device.LastError)
 		}

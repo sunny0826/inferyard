@@ -228,7 +228,7 @@
   "downloads.starter.est_download_badge": "预计下载 {size}",
   "downloads.starter.est_ram_badge": "预计内存 {size}",
   "downloads.starter.expand": "展开推荐方案",
-  "downloads.starter.go_downloads": "前往模型库",
+  "downloads.starter.go_downloads": "前往总览",
   "downloads.starter.heading": "推荐配置",
   "downloads.starter.hw.disk_free": "可用磁盘 {size}",
   "downloads.starter.hw.memory": "内存 {size}",

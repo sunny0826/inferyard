@@ -133,8 +133,11 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 						s.openSweepReport(rec.ID, it.ReportPath)
 					}
 				}
-				if tactileLabeledButton(c, labeledActionPrimary, remixicon.FolderPlus, tr(c, "sweep.action.save_preset")).Clicked() {
+				if tactileLabeledButton(c, labeledActionSecondary, remixicon.FolderPlus, tr(c, "sweep.action.save_preset")).Clicked() {
 					s.focusSweepItem(rec, it, true)
+				}
+				if tactileLabeledButton(c, labeledActionPrimary, remixicon.Play, tr(c, "sweep.action.run_with_config")).Clicked() {
+					s.openServiceParamsFromSweepItem(rec, it)
 				}
 			})
 		})

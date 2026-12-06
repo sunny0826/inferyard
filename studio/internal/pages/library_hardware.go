@@ -100,10 +100,9 @@ func (s *viewState) sidebarHardwarePopoverContent(
 			for _, b := range badges {
 				inlineBadge(c, tr(c, b.key), b.kind, badgeOptions{Size: sizeSM})
 				if b.action != "" {
-					tab := b.tab
+					targetPage := b.page
 					ghostButton(c, tr(c, b.action)).OnClick(func() {
-						s.libraryTab = tab
-						s.navigateTo("library", "")
+						s.navigateTo(targetPage, "")
 						close()
 					})
 				}
@@ -184,7 +183,7 @@ func (s *viewState) libraryDeviceRefreshButton(c *ui.Context, label string) {
 type hardwareBadge struct {
 	key, action string
 	kind        stateKind
-	tab         int
+	page        string
 }
 
 func libraryHardwareBadges(offline, scanned bool, assets taskAssets) []hardwareBadge {
@@ -196,10 +195,10 @@ func libraryHardwareBadges(offline, scanned bool, assets taskAssets) []hardwareB
 	}
 	var badges []hardwareBadge
 	if !assets.engine {
-		badges = append(badges, hardwareBadge{key: "library.hw.missing_engine", action: "library.hw.go_engines", kind: stateWarning, tab: libraryTabEngines})
+		badges = append(badges, hardwareBadge{key: "library.hw.missing_engine", action: "library.hw.go_engines", kind: stateWarning, page: "engines"})
 	}
 	if !assets.model {
-		badges = append(badges, hardwareBadge{key: "library.hw.missing_model", action: "library.hw.go_models", kind: stateWarning, tab: libraryTabModels})
+		badges = append(badges, hardwareBadge{key: "library.hw.missing_model", action: "library.hw.go_models", kind: stateWarning, page: "models"})
 	}
 	if len(badges) == 0 {
 		return []hardwareBadge{{key: "library.hw.ready", kind: stateSuccess}}

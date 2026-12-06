@@ -8,6 +8,7 @@
   "sweep.action.hide_command": "Hide Command",
   "sweep.action.hide_log": "Hide Log",
   "sweep.action.log_short": "Log",
+  "sweep.action.run_with_config": "Run with Config",
   "sweep.action.save_preset": "Save as Preset",
   "sweep.action.show_command": "Show Command",
   "sweep.action.show_log": "Show Log",

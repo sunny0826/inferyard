@@ -43,8 +43,7 @@ func previewLocalEngineVersion(family string) string {
 }
 
 func previewLocalEngines(s *viewState) {
-	s.selected, s.benchFlowOpen, s.task.stage = "library", true, "prepare_candidate"
-	s.libraryTab = 1
+	s.selected, s.benchFlowOpen, s.task.stage = "engines", true, "prepare_candidate"
 	s.registry.Models = []core.ModelAsset{
 		{Name: "local.gguf", Path: "/preview/models/local.gguf", Format: "gguf", SizeBytes: previewValue(int64(4 << 30)), Available: true},
 		{Name: "strata-qwen38-coder-iq1-m.json", Path: "/preview/models/strata-qwen38-coder-iq1-m.json", Format: "strata_pack", SizeBytes: previewValue(int64(58400000000)), Available: true},

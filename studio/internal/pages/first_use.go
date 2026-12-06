@@ -140,13 +140,12 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 					s.openLocalEngineWizard("")
 					return
 				}
-				s.libraryTab = libraryTabModels
-				s.navigateTo("library", "")
+				s.navigateTo("models", "")
 			})
 			if s.activeDownloadCount() > 0 {
-				primaryButton(c, tr(c, "onboarding.assets.view_install")).OnClick(func() { s.navigateTo("library", "") })
+				primaryButton(c, tr(c, "onboarding.assets.view_install")).OnClick(func() { s.navigateTo("models", "") })
 			} else if !hasStarter {
-				primaryButton(c, tr(c, "onboarding.assets.go_downloads")).OnClick(func() { s.navigateTo("library", "") })
+				primaryButton(c, tr(c, "onboarding.assets.go_downloads")).OnClick(func() { s.navigateTo("overview", "") })
 			}
 		})
 	})

@@ -365,8 +365,7 @@ func (s *viewState) starterCardVisible() bool {
 
 func (s *viewState) openDownloadsWithStarterExpanded() {
 	s.setStarterPanelExpanded(true)
-	s.libraryTab = libraryTabRecommended
-	s.selected = "library"
+	s.navigateTo("overview", "")
 }
 
 func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bool) {
@@ -375,7 +374,7 @@ func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bo
 	case "polystrata":
 		if navigateToDownloads {
 			s.setStarterPanelExpanded(false)
-			s.selected = "library"
+			s.navigateTo("overview", "")
 		}
 		s.acquirePolystrataModel(polystrataModelRequestForOption(opt, st.polystrataModelSource))
 	case "mlx-lm", "vllm":
@@ -394,24 +393,24 @@ func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bo
 		case engineInstalled && modelURL != "":
 			if navigateToDownloads {
 				s.setStarterPanelExpanded(false)
-				s.selected = "library"
+				s.navigateTo("overview", "")
 			}
 			s.acquireModelSource(modelURL, "")
 		case modelInstalled && engineURL != "":
 			if navigateToDownloads {
 				s.setStarterPanelExpanded(false)
-				s.selected = "library"
+				s.navigateTo("overview", "")
 			}
 			s.acquireEngine(engineURL, "")
 		case !engineInstalled && !modelInstalled && engineURL != "" && modelURL != "":
 			if navigateToDownloads {
 				s.setStarterPanelExpanded(false)
-				s.selected = "library"
+				s.navigateTo("overview", "")
 			}
 			s.acquireStarterBundle(engineURL, modelURL)
 		default:
 			if navigateToDownloads {
-				s.selected = "library"
+				s.navigateTo("engines", "")
 			}
 			famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, opt)
 			st.openEngineDrawer(famID, relID, hostPlatform, buildID)

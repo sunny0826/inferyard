@@ -137,7 +137,9 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 						renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
 						engineEl := ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 						studioTooltipIfTruncated(c, engineEl, engineMeta, engineMeta, t.Type.Caption, false)
-						if installed {
+						if _, running := s.findRunningStarterService(opt); running {
+							starterInlineStatus(c, tr(c, "common.state.running"), stateSuccess)
+						} else if installed {
 							starterInlineStatus(c, tr(c, "downloads.badge.installed"), stateSuccess)
 						}
 						if hasFit {
@@ -272,6 +274,27 @@ func (s *viewState) renderStarterRecommendedArgsStrip(c *ui.Context, key string,
 	})
 }
 
+func (s *viewState) renderStarterInstalledCTAs(c *ui.Context, chosen starterOption) {
+	if svc, running := s.findRunningStarterService(chosen); running {
+		if usageURL, ok := serviceLocalURL(svc); ok {
+			if outlineButton(c, tr(c, "services.card.action.usage")).Clicked() {
+				s.openServiceUsageDrawer(usageURL, s.serviceModelTitle(c, svc), serviceEngineTitle(svc))
+			}
+		}
+		if primaryButton(c, tr(c, "overview.rec.action.view_service")).Clicked() {
+			s.navigateTo("services", "")
+		}
+		return
+	}
+	canStart := !s.busy && (!s.remoteView() || s.activeNodeOnline())
+	if outlineButton(c, tr(c, "overview.rec.action.configure_run")).Disabled(!canStart).Clicked() {
+		s.launchStarterOption(chosen, true)
+	}
+	if morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.run_now")).Disabled(!canStart).Clicked() {
+		s.launchStarterOption(chosen, false)
+	}
+}
+
 func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chosen starterOption, navigateToDownloads bool) {
 	variant := components.ButtonPrimary
 	label := ""
@@ -284,7 +307,8 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 		if s.downloadActive("polystrata") || s.downloadActive("polystrata_model") {
 			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.installing"), true
 		} else if s.isStarterOptionInstalled(chosen) {
-			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
+			s.renderStarterInstalledCTAs(c, chosen)
+			return
 		} else {
 			label = tr(c, "downloads.starter.cta.install_polystrata")
 			if s.isEngineFamilyInstalled("polystrata") {
@@ -296,7 +320,8 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 		engineInstalled := s.isStarterEngineInstalled(chosen)
 		modelInstalled := s.isStarterModelInstalled(chosen)
 		if engineInstalled && modelInstalled {
-			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
+			s.renderStarterInstalledCTAs(c, chosen)
+			return
 		} else if fam, _, _, ok := s.starterManagedVenvTarget(chosen.Engine); ok && s.isEngineFamilyDownloading(fam) {
 			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.installing"), true
 		} else if entry, ok := core.CatalogEntryByID(chosen.ModelID); ok && s.isModelEntryDownloading(entry) {
@@ -315,8 +340,8 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 		engineInstalled := s.isStarterEngineInstalled(chosen)
 		modelInstalled := s.isStarterModelInstalled(chosen)
 		if engineInstalled && modelInstalled {
-			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
-			break
+			s.renderStarterInstalledCTAs(c, chosen)
+			return
 		}
 		hostPlatform := s.downloadsHostPlatform()
 		engineURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, chosen)
@@ -336,7 +361,7 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 			disabled = false
 			onClick = func() {
 				if navigateToDownloads {
-					s.selected = "library"
+					s.navigateTo("engines", "")
 				}
 				famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, chosen)
 				st.openEngineDrawer(famID, relID, hostPlatform, buildID)
@@ -355,7 +380,7 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 		outlineButton(c, tr(c, "downloads.starter.cta.download_model")).Disabled(s.busy).OnClick(func() {
 			if navigateToDownloads {
 				s.setStarterPanelExpanded(false)
-				s.selected = "library"
+				s.navigateTo("overview", "")
 			}
 			s.acquireModelSource(fallbackModelURL, "")
 		})

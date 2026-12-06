@@ -37,6 +37,7 @@
   "chart.table.prev_page": "Previous Samples",
   "reports.action.create_from_history": "Create Report from History",
   "reports.action.new_task": "New Task",
+  "reports.action.run_with_config": "Run with Config",
   "reports.action.view_batches": "View Best Config Batches",
   "reports.batch.aria_label": "Batch runs overview table",
   "reports.batch.col_decode_tps": "Decode (tok/s)",

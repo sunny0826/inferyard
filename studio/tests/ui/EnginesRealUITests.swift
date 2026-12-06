@@ -57,7 +57,7 @@ final class EnginesRealUITests: XCTestCase {
         )
         let polystrataModel = env["INFERYARD_ENGINES_UI_POLYSTRATA_MODEL"] ?? ""
 
-        click("模型库")
+        click("模型")
         expectText("已安装的模型", timeout: 25)
         if enabled.contains("llama-cpp") {
             expectInstalledModelCard(title: "SmolLM2-135M-Instruct-Q4_K_M.gguf", format: "GGUF", timeout: 20)
@@ -72,7 +72,7 @@ final class EnginesRealUITests: XCTestCase {
             expectInstalledModelCard(title: polystrataModel, format: "PolyStrata 模型包", timeout: 20)
         }
 
-        clickSectionSwitch("引擎", timeout: 10)
+        click("引擎")
         expectText("已安装的引擎", timeout: 20)
         expectText("可下载引擎", timeout: 15)
         expectText("外部应用", timeout: 15)
@@ -276,7 +276,7 @@ final class EnginesRealUITests: XCTestCase {
         modelOption: String,
         timeout: TimeInterval
     ) {
-        click("测评")
+        clickSectionSwitch("测评工作区", timeout: 10)
         let newBenchBtn = buttonMatching("新建测评")
         let engineMenu = app.popUpButtons["引擎"].firstMatch
         wait("Benchmarks page renders", timeout: 20) {

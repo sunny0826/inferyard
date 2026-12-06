@@ -137,7 +137,7 @@ func TestLocalNodeCLIVersionAndRecoverySnapshotSync(t *testing.T) {
 
 func TestApplyRefreshBatchDropsCrossGenerationStaleDevice(t *testing.T) {
 	svc, dir := newIsolatedSweepService(t)
-	s := readyState("library")
+	s := readyState("overview")
 	s.service = svc
 	s.discovering = true
 	s.appliedCLIGen = svc.CLIGeneration()

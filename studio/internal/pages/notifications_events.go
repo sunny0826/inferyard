@@ -222,8 +222,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 					Primary: &notificationAction{
 						Label: l10n.TR("notif.action.view_engines"),
 						OnClick: func() {
-							s.libraryTab = 1
-							s.navigateTo("library", "")
+							s.navigateTo("engines", "")
 						},
 					},
 				})
@@ -237,8 +236,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 					Primary: &notificationAction{
 						Label: l10n.TR("notif.action.view_engines"),
 						OnClick: func() {
-							s.libraryTab = 1
-							s.navigateTo("library", "")
+							s.navigateTo("engines", "")
 						},
 					},
 				})
@@ -271,15 +269,17 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 					NeedsDecision: true,
 					Primary: &notificationAction{
 						Label:   l10n.TR("notif.action.view_and_retry"),
-						OnClick: func() { s.navigateTo("library", "") },
+						OnClick: func() { s.navigateTo("engines", "") },
 					},
 				})
 			}
 			return
 		}
 		kind := l10n.TR("notif.download.kind_model")
-		if task.Kind == "engine" {
+		dlTargetPage := "models"
+		if task.Kind == "engine" || task.Kind == "engine_install" {
 			kind = l10n.TR("notif.download.kind_engine")
+			dlTargetPage = "engines"
 		}
 		target := kind
 		if strings.TrimSpace(task.OutName) != "" {
@@ -294,7 +294,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 				Kind:  stateSuccess,
 				Primary: &notificationAction{
 					Label:   l10n.TR("notif.action.go_downloads"),
-					OnClick: func() { s.navigateTo("library", "") },
+					OnClick: func() { s.navigateTo(dlTargetPage, "") },
 				},
 			})
 		case "failed":
@@ -306,7 +306,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 				NeedsDecision: true,
 				Primary: &notificationAction{
 					Label:   l10n.TR("notif.action.view_and_retry"),
-					OnClick: func() { s.navigateTo("library", "") },
+					OnClick: func() { s.navigateTo(dlTargetPage, "") },
 				},
 			})
 		}
@@ -335,7 +335,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			primaryTarget := "services"
 			if payload.Engine.Origin == core.EngineOriginStandalone && s.engineState.State != "failed" && len(s.exitedNotices) == 0 && len(s.standalone.lastErrors) > 0 {
 				primaryLabel = l10n.TR("models.serve.action.go_models")
-				primaryTarget = "library"
+				primaryTarget = "models"
 			}
 			s.pushNotification(studioNotification{
 				Key:           "engine:failed",
@@ -346,9 +346,6 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 				Primary: &notificationAction{
 					Label: primaryLabel,
 					OnClick: func() {
-						if primaryTarget == "library" {
-							s.libraryTab = 0
-						}
 						s.navigateTo(primaryTarget, "")
 					},
 				},
@@ -409,8 +406,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 				Primary: &notificationAction{
 					Label: l10n.TR("notif.action.view_engines"),
 					OnClick: func() {
-						s.libraryTab = 1
-						s.navigateTo("library", "")
+						s.navigateTo("engines", "")
 					},
 				},
 			})
