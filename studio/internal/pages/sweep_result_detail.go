@@ -13,42 +13,27 @@ import (
 
 func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ariaLabel string, active bool) ui.Element {
 	t := tokens(c)
+	m := tactileButtonMetricsFor(c, sizeSM)
 	var b ui.Element
 	var fg ui.Color
 	if active {
 		scale := stateScale(c, stateActive)
 		hovBg := scale.SubtleBg.Mix(t.Color.SurfaceHover, .35)
 		prsBg := scale.SubtleBg.Mix(t.Color.SurfacePressed, .5)
-		topHi, botLip, shCol, shY, shBlur := tactileNeutralDepth(c.Theme().Dark)
+		vt := tactileLightTintedTokens(scale.SubtleBg, hovBg, prsBg, scale.Border, scale.Solid, scale.Solid, scale.Fg, c.Theme().Dark)
 		b = ui.ButtonBase(c).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
-			MinHeight(t.Control.SM).Radius(t.Radius.Control)
-		applyTactileButtonFace(b, tactileButtonFaceSpec{
-			radius:         t.Radius.Control,
-			restBg:         scale.SubtleBg,
-			hoverBg:        hovBg,
-			pressedBg:      prsBg,
-			disabledBg:     scale.SubtleBg,
-			restBorder:     scale.Border,
-			hoverBorder:    scale.Solid,
-			pressedBorder:  scale.Solid,
-			disabledBorder: t.Color.BorderSubtle,
-			topHighlight:   topHi,
-			bottomLip:      botLip,
-			shadowColor:    shCol,
-			shadowY:        shY,
-			shadowBlur:     shBlur,
-		})
-		fg = scale.Fg
+			MinHeight(t.Control.SM)
+		fg, _, _, _ = applyTactileButtonMaterial(c, b, vt, m)
 	} else {
 		b = sizedButton(c, components.ButtonSecondary, sizeSM, "")
-		fg = t.Color.FgPrimary
+		fg = tactileSecondaryTokens(c.Theme().Dark).Rest.Label
 	}
 	b.Padding(0, 10).Label(ariaLabel).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 			if icon != nil {
 				components.Icon(c, icon).Size(13, 13).TextColor(fg).Shrink(0).Role(ui.RoleNone)
 			}
-			ui.Text(c, shortText).FontSize(t.Type.Caption).FontWeight(500).TextColor(fg).SingleLine().Role(ui.RoleNone)
+			ui.Text(c, shortText).FontSize(t.Type.Caption).FontWeight(600).TextColor(fg).SingleLine().Role(ui.RoleNone)
 		})
 	})
 	return b

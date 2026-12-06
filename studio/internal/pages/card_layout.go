@@ -177,25 +177,27 @@ const (
 
 func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui.SVG, text string) ui.Element {
 	t := tokens(c)
+	dark := c.Theme().Dark
 	var b ui.Element
 	var fg ui.Color
 	switch tone {
 	case labeledActionPrimary:
-		b = primaryButton(c, "")
-		fg = t.Color.FgOnAccent
+		b = sizedButton(c, components.ButtonPrimary, sizeSM, "")
+		fg = tactilePrimaryTokens(dark).Rest.Label
 	case labeledActionQuietDanger:
 		b = quietDangerButton(c, "")
 		fg = t.Color.Danger.Fg
 	default:
-		b = button(c, "")
-		fg = t.Color.FgPrimary
+		b = sizedButton(c, components.ButtonSecondary, sizeSM, "")
+		fg = tactileSecondaryTokens(dark).Rest.Label
 	}
-	b.Padding(0, 11).Label(text).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+	m := tactileButtonMetricsFor(c, sizeSM)
+	b.MinHeight(m.Height).Padding(0, m.IconPaddingX).Label(text).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
 			if icon != nil {
-				components.Icon(c, icon).Size(14, 14).TextColor(fg).Role(ui.RoleNone)
+				components.Icon(c, icon).Size(m.IconSize, m.IconSize).TextColor(fg).Role(ui.RoleNone)
 			}
-			ui.Text(c, text).FontSize(t.Type.Caption).FontWeight(500).TextColor(fg).SingleLine().Role(ui.RoleNone)
+			ui.Text(c, text).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).SingleLine().Role(ui.RoleNone)
 		})
 	})
 	return b

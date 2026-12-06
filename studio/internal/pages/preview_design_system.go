@@ -206,19 +206,27 @@ func (p *previewSession) dsButtonsCard(c *ui.Context) {
 		ui.Text(c, tr(c, "preview.ds.section.buttons_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Text(c, tr(c, "preview.ds.btn.size_md")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).FontFeatures("tnum")
 			primaryButton(c, tr(c, "preview.ds.btn.primary"))
 			button(c, tr(c, "preview.ds.btn.secondary"))
-			outlineButton(c, tr(c, "preview.ds.btn.outline"))
+			tertiaryButton(c, tr(c, "preview.ds.btn.tertiary"))
 			ghostButton(c, tr(c, "preview.ds.btn.ghost"))
-			dangerButton(c, tr(c, "preview.ds.btn.danger_soft"))
-			quietDangerButton(c, tr(c, "preview.ds.btn.danger_quiet"))
-			solidDangerButton(c, tr(c, "preview.ds.btn.danger_solid"))
+			textButton(c, tr(c, "preview.ds.btn.text"))
+		})
+
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Text(c, tr(c, "preview.ds.btn.size_lg")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).FontFeatures("tnum")
+			sizedButton(c, components.ButtonPrimary, sizeLG, tr(c, "preview.ds.btn.primary"))
+			sizedButton(c, components.ButtonSecondary, sizeLG, tr(c, "preview.ds.btn.secondary"))
+			sizedButton(c, components.ButtonOutline, sizeLG, tr(c, "preview.ds.btn.tertiary"))
+			sizedButton(c, components.ButtonGhost, sizeLG, tr(c, "preview.ds.btn.ghost"))
+			sizedButton(c, components.ButtonLink, sizeLG, tr(c, "preview.ds.btn.text"))
 		})
 
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			leadingIconButton(c, components.ButtonPrimary, remixicon.Play, tr(c, "preview.ds.btn.icon_start"))
 			leadingIconButton(c, components.ButtonSecondary, remixicon.RefreshCw, tr(c, "preview.ds.btn.icon_refresh"))
-			trailingIconButton(c, components.ButtonOutline, tr(c, "preview.ds.btn.icon_external"), remixicon.ArrowUpRight)
+			leadingIconButton(c, components.ButtonOutline, remixicon.ArrowUpRight, tr(c, "preview.ds.btn.icon_external"))
 			trailingIconButton(c, components.ButtonGhost, tr(c, "preview.ds.btn.icon_next"), remixicon.ChevronRight)
 			primaryIconButton(c, remixicon.Play, tr(c, "preview.ds.btn.primary"))
 			outlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "preview.ds.btn.outline"))
@@ -227,6 +235,9 @@ func (p *previewSession) dsButtonsCard(c *ui.Context) {
 		})
 
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			dangerButton(c, tr(c, "preview.ds.btn.danger_soft"))
+			quietDangerButton(c, tr(c, "preview.ds.btn.danger_quiet"))
+			solidDangerButton(c, tr(c, "preview.ds.btn.danger_solid"))
 			primaryButton(c, tr(c, "preview.ds.btn.primary_disabled")).Disabled(true).Description(disabledHint)
 			button(c, tr(c, "preview.ds.btn.secondary_disabled")).Disabled(true).Description(disabledHint)
 			dangerButton(c, tr(c, "preview.ds.btn.danger_disabled")).Disabled(true).Description(disabledHint)

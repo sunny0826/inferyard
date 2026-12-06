@@ -101,6 +101,10 @@ var (
 	motionEaseOut    = ui.CubicBezier(0.22, 1, 0.36, 1)
 	motionEaseIn     = ui.CubicBezier(0.4, 0, 1, 1)
 	motionEaseRecede = ui.CubicBezier(0.2, 0.9, 0.1, 1)
+
+	buttonTransformDuration = 120 * time.Millisecond
+	buttonShadowDuration    = 140 * time.Millisecond
+	buttonColorDuration     = 160 * time.Millisecond
 )
 
 func motionBounceEase(y1 float64) ui.Easing {

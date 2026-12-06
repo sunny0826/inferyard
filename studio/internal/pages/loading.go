@@ -70,9 +70,9 @@ type spinIconState struct {
 }
 
 func refreshButton(c *ui.Context, label string, active bool) ui.Element {
-	t := tokens(c)
+	m := tactileButtonMetricsFor(c, sizeMD)
 	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", components.ButtonSecondary), sizeMD).Label(label), components.ButtonSecondary, sizeMD)
-	applyButtonOpticalPadding(b, t, sizeMD, buttonIconLeading)
+	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconLeading)
 	state := ui.Local(b, "refresh-spin", func() spinIconState { return spinIconState{} })
 	now := c.Now()
 	if active {
@@ -112,14 +112,14 @@ func refreshButton(c *ui.Context, label string, active bool) ui.Element {
 		}
 	}
 	b.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
-			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				icon := components.Icon(c, remixicon.RefreshCw).Size(14, 14)
+		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
+			ui.Box(c).Size(m.IconSize, m.IconSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				icon := components.Icon(c, remixicon.RefreshCw).Size(m.IconSize, m.IconSize)
 				if angle != 0 {
 					icon.Rotate(angle)
 				}
 			})
-			ui.Text(c, label).SingleLine()
+			ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).SingleLine()
 		})
 	})
 	return b
