@@ -150,7 +150,13 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	}
 	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
 	meta := downloadTaskMetaLine(c, task, indeterminate)
-	metaMinW := tabularSampleWidth(c, "999.9 MiB / 999.9 MiB · 99.9 MiB/s", t.Type.Caption, 400)
+	metaMinW := tabularSampleWidth(c, "99.99 GiB / 99.99 GiB (100.0%) · 999.99 MiB/s · 59m 59s", t.Type.ShellLabel, 400)
+	var stateMinW float32
+	for _, st := range []string{"downloading", "done", "failed", "cancelled", "queued"} {
+		if w := tabularSampleWidth(c, stateLabelFor(contextLocale(c), st), c.Theme().Rem(.86), 400) + t.Density.Row*2 + 2; w > stateMinW {
+			stateMinW = w
+		}
+	}
 	ui.Column(c.Key(task.TaskId)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			dlName := downloadDisplayName(task)
@@ -159,23 +165,27 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 			} else {
 				modelIconBox(c, dlName+" "+task.OutName, 22, t.Radius.XS)
 			}
-			if task.State == "downloading" {
-				dlProgress := -1.0
-				if !indeterminate && task.TotalBytes != nil {
-					dlProgress = progressValue(task.DownloadedBytes, task.TotalBytes)
+			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				if task.State == "downloading" {
+					dlProgress := -1.0
+					if !indeterminate && task.TotalBytes != nil {
+						dlProgress = progressValue(task.DownloadedBytes, task.TotalBytes)
+					}
+					downloadStageDot(c, "dl-dots-"+task.TaskId, task.Stage, dlProgress, 14)
+				} else {
+					ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(stateScale(c, downloadStateKind(task.State)).Solid)
 				}
-				downloadStageDot(c, "dl-dots-"+task.TaskId, task.Stage, dlProgress, 14)
-			}
+			})
 			ui.Text(c, dlName).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 			inlineBadge(c, kind, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-			inlineBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeOptions{Style: badgeSoft, Size: sizeSM})
+			inlineBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeOptions{Style: badgeSoft, Size: sizeSM}).MinWidth(stateMinW)
 			ui.Box(c).Grow(1)
 			if meta != "" {
 				ui.Row(c).Shrink(0).MinWidth(metaMinW).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, meta).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 				})
 			}
-			ui.Row(c).Shrink(0).MinHeight(t.Control.MD).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).Shrink(0).MinWidth(76).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				s.downloadActions(c, task)
 			})
 		})

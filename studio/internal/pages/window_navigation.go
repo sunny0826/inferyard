@@ -26,31 +26,32 @@ func (s *viewState) resolvePageRedirect(page string) string {
 	switch raw {
 	case "dashboard":
 		return "benchmarks"
-	case "models":
-		s.libraryTab = 0
-		return "library"
+	case "library":
+		return "models"
 	case "downloads":
 		if s.downloadsUI != nil && s.downloadsUI.activeTab == 0 {
-			s.libraryTab = 1
-		} else {
-			s.libraryTab = 0
+			return "engines"
 		}
-		return "library"
+		return "models"
 	case "device":
 		s.libraryHwExpanded = true
-		return "library"
+		return "overview"
 	default:
 		return canonicalPageID(raw)
 	}
 }
 
 func (s *viewState) navigateToNow(page, detail string) {
+	if prev := canonicalPageID(s.selected); prev != "" && prev != "settings" {
+		s.rememberPageForWorkspace(prev)
+	}
 	resolved := s.resolvePageRedirect(page)
 	if resolved != "reports" && s.openedReport != nil {
 		s.openedReport.releaseSVGStage()
 	}
 	s.pendingDestructive = destructiveRequest{}
 	s.selected, s.detailID = resolved, detail
+	s.rememberPageForWorkspace(resolved)
 	s.promptPage = resolved
 }
 
@@ -73,7 +74,7 @@ func (s *viewState) selectPageNow(id string) {
 		detail = ""
 	}
 	s.navigateToNow(resolved, detail)
-	if resolved != "library" || s.service == nil {
+	if (resolved != "overview" && resolved != "models" && resolved != "engines") || s.service == nil {
 		return
 	}
 	go func() {
@@ -125,8 +126,10 @@ func (s *viewState) resetActivePage(resolved string) {
 		s.serviceParams.open = false
 		s.serviceUsage.open = false
 		s.extCheckDialog.open = false
-	case "library":
+	case "overview", "models", "engines":
 		s.standalone.drawerOpen = false
+		s.serviceParams.open = false
+		s.serviceUsage.open = false
 		if s.downloadsUI != nil {
 			s.downloadsUI.modelDrawerOpen = false
 			s.downloadsUI.engineDrawerOpen = false
@@ -162,27 +165,31 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 	navBody := func() {
 		ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Gap(t.Density.Row).Children(func() {
 			s.nodeSwitcher(c)
+			s.workspaceModeSwitcher(c)
 			if s.service != nil {
 				if paths := s.service.BoundPaths(); paths != nil {
 					ui.Column(c).FillWidth().Padding(0, t.Density.Row, t.Density.Tight, t.Density.Row).Gap(t.Density.Hairline).Children(func() {
-						components.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel)
+						components.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel).Balance()
 						components.Text(c, paths.SourceLabel).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgSecondary)
 					})
 				}
 			}
-			ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
-				for _, n := range navigation {
+			activeWS := s.activeWorkspace()
+			ui.Column(c.Key("nav-list-"+activeWS)).FillWidth().Gap(t.Density.Hairline).
+				Role(ui.RoleNavigation).Label(tr(c, "workspace.switcher.aria")).Children(func() {
+				for _, n := range navigationForWorkspace(activeWS) {
 					n := n
 					var trailing func()
 					if n.id == "benchmarks" {
 						trailing = func() { s.newTaskPlusButton(c) }
 					}
-					s.sidebarNavRow(c, n.id, tr(c, n.labelKey), n.icon, trailing)
+					countText, countLive := s.sidebarNavCount(n.id)
+					s.sidebarNavRow(c, n.id, tr(c, n.labelKey), n.icon, countText, countLive, trailing)
 				}
 			})
 		})
 	}
-	root := ui.Column(c).FillWidth().MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, t.Density.Row, 0)
+	root := ui.Column(c).Lang(uiLang(c)).FillWidth().MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, t.Density.Row, 0)
 	if fillHeight {
 		root.FillHeight()
 	} else {
@@ -224,7 +231,7 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 	}
 	btn := ui.Box(c.Key("nav-settings")).Size(sidebarFooterIconSize, sidebarFooterIconSize).
 		Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
-		Role(ui.RoleButton).Focusable().Label(label)
+		Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
 	if active {
 		btn.Background(t.Color.AccentSelection)
 	} else if btn.Pressed() {
@@ -245,7 +252,7 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 	studioTooltip(c, btn, label)
 }
 
-func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *ui.SVG, trailing func()) {
+func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *ui.SVG, countText string, countLive bool, trailing func()) {
 	t := tokens(c)
 	active := s.selected != "design_system" && canonicalPageID(s.selected) == id
 	onSelect := func() {
@@ -256,34 +263,64 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 		s.selectPage(id)
 	}
 	fg := t.Color.FgSecondary
+	iconFg := fg
 	if active {
 		fg = t.Color.FgPrimary
+		iconFg = t.Color.Accent
+	}
+	renderCountPill := func() {
+		if countText == "" {
+			return
+		}
+		bg, txtFg := t.Color.Canvas, t.Color.FgSecondary
+		if countLive {
+			sc := stateScale(c, stateSuccess)
+			bg, txtFg = sc.SubtleBg, sc.Fg
+		}
+		pillFont := c.Theme().Rem(.78)
+		pillMinW := max(float32(24), tabularSampleWidth(c, "99+", pillFont, 700)+12)
+		ui.Box(c).Shrink(0).MinWidth(pillMinW).AlignItems(ui.Center).Justify(ui.Center).
+			Padding(1, 6).Radius(t.Radius.Full).Background(bg).Children(func() {
+			el := ui.Text(c, countText).FontSize(pillFont).FontFeatures("tnum").TextColor(txtFg).SingleLine()
+			if countLive {
+				el.Bold()
+			}
+		})
 	}
 	if trailing == nil {
 		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable().Label(label)
+			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
 		if active {
 			row.Background(t.Color.AccentSelection)
 		} else if row.Pressed() {
 			row.Background(t.Color.SurfacePressed)
 			fg = t.Color.FgPrimary
+			iconFg = fg
 		} else if row.Hovered() {
 			row.Background(t.Color.SurfaceHover)
 			fg = t.Color.FgPrimary
+			iconFg = fg
 		}
 		if row.Clicked() {
 			onSelect()
 		}
+		var txt ui.Element
 		row.Children(func() {
 			sidebarIconSlot(c, func() {
-				components.Icon(c, icon).Size(15, 15).TextColor(fg)
+				components.Icon(c, icon).Size(15, 15).TextColor(iconFg)
 			})
-			txt := ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).SingleLine()
+			txt = ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 			if active {
 				txt.Bold()
 			}
+			renderCountPill()
 		})
+		weight := 400
+		if active {
+			weight = 700
+		}
+		tooltipOnParentIfTruncated(c, row, txt, label, label, t.Type.Body, weight)
 		return
 	}
 	row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
@@ -291,28 +328,37 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 	row.Children(func() {
 		btn := ui.Row(c.Key("nav-btn-"+id)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable().Label(label)
+			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
 		if active {
 			row.Background(t.Color.AccentSelection)
 		} else if btn.Pressed() {
 			row.Background(t.Color.SurfacePressed)
 			fg = t.Color.FgPrimary
+			iconFg = fg
 		} else if btn.Hovered() {
 			row.Background(t.Color.SurfaceHover)
 			fg = t.Color.FgPrimary
+			iconFg = fg
 		}
 		if btn.Clicked() {
 			onSelect()
 		}
+		var txt ui.Element
 		btn.Children(func() {
 			sidebarIconSlot(c, func() {
-				components.Icon(c, icon).Size(15, 15).TextColor(fg)
+				components.Icon(c, icon).Size(15, 15).TextColor(iconFg)
 			})
-			txt := ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).SingleLine()
+			txt = ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 			if active {
 				txt.Bold()
 			}
+			renderCountPill()
 		})
+		weight := 400
+		if active {
+			weight = 700
+		}
+		tooltipOnParentIfTruncated(c, btn, txt, label, label, t.Type.Body, weight)
 		trailing()
 	})
 }

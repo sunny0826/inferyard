@@ -33,10 +33,12 @@ final class ReleaseUITests: XCTestCase {
     }
 
     func testProductionPagesAndRealReport() {
+        switchWorkspace("测评工作区")
         click("报告")
         expectTab("测评报告")
         openRealReport()
-        click("模型库")
+        switchWorkspace("推理工作区")
+        click("模型")
         expectText("已安装的模型")
         expectExists(app.buttons["下载设置"], timeout: 10)
         openAndCloseHardwareStatus()
@@ -50,6 +52,7 @@ final class ReleaseUITests: XCTestCase {
         }
         expectText(workspace)
         keepScreenshot("Production settings")
+        switchWorkspace("测评工作区")
         click("报告")
         openRealReport()
     }
@@ -81,6 +84,22 @@ final class ReleaseUITests: XCTestCase {
         expectExists(button, timeout: 10)
         wait("Button is enabled: \(label)", timeout: 10) { button.isEnabled }
         button.click()
+    }
+
+    private func switchWorkspace(_ name: String) {
+        let predicate = NSPredicate(format: "title == %@ OR label == %@", name, name)
+        let radio = app.radioButtons.matching(predicate).firstMatch
+        let tab = app.tabs.matching(predicate).firstMatch
+        let btn = app.buttons.matching(predicate).firstMatch
+        var found = radio
+        wait("Missing workspace segment: \(name)", timeout: 10) {
+            if radio.exists { found = radio; return true }
+            if tab.exists { found = tab; return true }
+            if btn.exists { found = btn; return true }
+            return false
+        }
+        wait("Workspace segment is hittable: \(name)", timeout: 10) { found.exists && found.isHittable }
+        found.click()
     }
 
     private func expectText(_ value: String, timeout: TimeInterval = 10) {

@@ -130,49 +130,83 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 			}
 			if len(runs) > 0 {
 				itemRadius := concentricRadius(t.Radius.Inset, t.Density.Tight)
-				applyMaterial(c, ui.Scroll(c.Key("report-sources")).FillWidth().Grow(1).MinHeight(220), materialSunken).
-					Label(tr(c, "reports.dialog.sources_list_aria")).Children(func() {
-					ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row).Children(func() {
-						for _, r := range runs {
-							r := r
-							checked := s.reportChoices.Has(r.Path)
-							row := ui.Column(c.Key(r.Path)).FillWidth().Gap(2).
-								Padding(t.Density.Row, t.Density.Stack).Radius(itemRadius)
-							if checked {
-								row.Background(t.Color.AccentSelection)
-							} else if row.Hovered() {
-								row.Background(t.Color.SurfaceHover)
-							}
-							var cbChanged bool
-							row.Children(func() {
-								primary := historySourceTitle(r)
-								if components.Checkbox(c, &checked, primary).Disabled(s.busy).Changed() {
-									cbChanged = true
-									if checked {
-										s.reportChoices.Add(r.Path)
-									} else {
-										s.reportChoices.Remove(r.Path)
-									}
+				srcWrap := ui.Column(c.Key("report-sources-wrap")).FillWidth().Grow(1).MinHeight(220).Gap(t.Density.Tight)
+				srcSearch := ui.Local(srcWrap, "report-sources-search", func() selectSearchState { return selectSearchState{} })
+				srcWrap.Children(func() {
+					multiSelectFilterToolbar(c, "report-sources-bar", tr(c, "reports.dialog.sources_list_aria"), &srcSearch.query, len(runs),
+						s.reportChoices.Len() >= min(len(runs), 100), s.reportChoices.Len() == 0,
+						func() {
+							for _, r := range runs {
+								if s.reportChoices.Len() >= 100 {
+									break
 								}
-								meta := historySourceMeta(r)
-								ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-							})
-							if !s.busy && !cbChanged && row.Clicked() {
-								if checked {
-									s.reportChoices.Remove(r.Path)
-								} else {
+								if selectQueryMatches(srcSearch.query, historySourceTitle(r), historySourceMeta(r)) {
 									s.reportChoices.Add(r.Path)
 								}
 							}
-						}
+						},
+						func() { s.reportChoices.Clear() },
+					)
+					matched := 0
+					applyMaterial(c, ui.Scroll(c.Key("report-sources")).FillWidth().Grow(1).MinHeight(200), materialSunken).
+						Label(tr(c, "reports.dialog.sources_list_aria")).Children(func() {
+						ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row).Children(func() {
+							for _, r := range runs {
+								r := r
+								primary := historySourceTitle(r)
+								meta := historySourceMeta(r)
+								if !selectQueryMatches(srcSearch.query, primary, meta) {
+									continue
+								}
+								matched++
+								checked := s.reportChoices.Has(r.Path)
+								row := ui.Column(c.Key(r.Path)).FillWidth().Gap(2).
+									Padding(t.Density.Row, t.Density.Stack).Radius(itemRadius)
+								if checked {
+									row.Background(t.Color.AccentSelection)
+								} else if row.Hovered() {
+									row.Background(t.Color.SurfaceHover)
+								}
+								var cbChanged bool
+								row.Children(func() {
+									if components.Checkbox(c, &checked, primary).Disabled(s.busy).Changed() {
+										cbChanged = true
+										if checked {
+											s.reportChoices.Add(r.Path)
+										} else {
+											s.reportChoices.Remove(r.Path)
+										}
+									}
+									ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+								})
+								if !s.busy && !cbChanged && row.Clicked() {
+									if checked {
+										s.reportChoices.Remove(r.Path)
+									} else {
+										s.reportChoices.Add(r.Path)
+									}
+								}
+							}
+							if matched == 0 {
+								studioSelectNoMatch(c, srcSearch.query, len(runs))
+							}
+						})
 					})
 				})
 			}
 			count := s.reportChoices.Len()
+			createReason := ""
+			if count < 1 || count > 100 {
+				createReason = tr(c, "reports.dialog.selection_range_hint")
+			}
 			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				countColor := t.Color.FgSecondary
+				if count > 100 {
+					countColor = t.Color.Danger.Fg
+				}
 				ui.Text(c, trf(c, "reports.dialog.selected_count", "count", count)).
-					FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1)
+					FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(countColor).Grow(1)
 				if button(c, tr(c, "reports.dialog.close")).Clicked() {
 					if s.reportChoices.Len() > 0 {
 						s.reportDiscardConfirm = true
@@ -180,16 +214,20 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 						s.reportDialogOpen = false
 					}
 				}
-				if primaryActionButton(c, tr(c, "reports.dialog.create"), s.actionBusy("create-report")).Disabled(s.busy || count < 1 || count > 100).Clicked() {
-					paths := []string{}
-					for _, r := range runs {
-						if s.reportChoices.Has(r.Path) {
-							paths = append(paths, r.Path)
+				withDisabledTooltip(c, createReason, func() ui.Element {
+					btn := primaryActionButton(c, tr(c, "reports.dialog.create"), s.actionBusy("create-report")).Disabled(s.busy || count < 1 || count > 100)
+					if btn.Clicked() {
+						paths := []string{}
+						for _, r := range runs {
+							if s.reportChoices.Has(r.Path) {
+								paths = append(paths, r.Path)
+							}
 						}
+						s.reportDialogOpen = false
+						s.createReportFromPaths(c, paths)
 					}
-					s.reportDialogOpen = false
-					s.createReportFromPaths(c, paths)
-				}
+					return btn
+				})
 			})
 		})
 	})

@@ -57,7 +57,7 @@ func (s *viewState) modelsView(c *ui.Context) {
 					Title:   tr(c, "models.empty.no_models"),
 					Surface: emptySunken,
 					Action: func() {
-						button(c, tr(c, "models.action.go_downloads")).OnClick(func() { s.navigateTo("library", "") })
+						button(c, tr(c, "models.action.go_downloads")).OnClick(func() { s.navigateTo("overview", "") })
 					},
 				})
 				return
@@ -90,7 +90,7 @@ func (s *viewState) modelsView(c *ui.Context) {
 					Surface: emptySunken,
 					Action: func() {
 						ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.CardGap).Children(func() {
-							button(c, tr(c, "models.action.goto_downloads")).OnClick(func() { s.navigateTo("library", "") })
+							button(c, tr(c, "models.action.goto_downloads")).OnClick(func() { s.navigateTo("engines", "") })
 							button(c, tr(c, "models.action.configure_local_engine")).OnClick(func() { *wizardOpen = true })
 						})
 					},
@@ -125,8 +125,7 @@ func (s *viewState) modelsIconPageActions(c *ui.Context, wizardOpen *bool) {
 	t := tokens(c)
 	studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.CardGap), func() {
 		outlineIconButton(c, remixicon.Download, tr(c, "models.action.download_more")).OnClick(func() {
-			s.libraryTab = 0
-			s.navigateTo("library", "")
+			s.navigateTo("models", "")
 		})
 		outlineIconButton(c, remixicon.FolderPlus, tr(c, "models.action.add_model_dir")).Disabled(s.busy || !s.canBrowse()).OnClick(func() {
 			s.pickExtraModelsRoot(emptyText(s.settings.Effective.ModelsRoot))

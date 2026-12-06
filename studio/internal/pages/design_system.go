@@ -18,7 +18,7 @@ func heading(c *ui.Context, title string, level int) ui.Element {
 	} else if level == 2 {
 		size = scale.CardTitle
 	}
-	return ui.Text(c, title).Bold().FontSize(size).Role(ui.RoleHeading).Level(level)
+	return ui.Text(c, title).Bold().FontSize(size).Role(ui.RoleHeading).Level(level).Balance()
 }
 
 func section(c *ui.Context, title string, fn func()) {
@@ -407,7 +407,7 @@ func (s *viewState) announceChanges(c *ui.Context) {
 	switch cur {
 	case "services":
 		add(s.engineState.Error)
-	case "library":
+	case "overview", "models", "engines":
 		if !s.suppressOutdatedCLIError(s.device.LastError) {
 			add(s.device.LastError)
 		}

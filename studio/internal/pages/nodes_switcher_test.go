@@ -14,7 +14,7 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 	t.Cleanup(func() { core.Version = previous })
 
 	latency := 6
-	s := readyState("library")
+	s := readyState("overview")
 	s.nodes.activeID = core.LocalNodeID
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{

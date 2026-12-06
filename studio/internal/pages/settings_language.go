@@ -79,8 +79,19 @@ func (s *viewState) languageSettingRow(c *ui.Context) {
 		}
 	}
 	prev := idx
-	cardSettingRow(c, tr(c, "settings.language.heading"), desc, func() {
-		segmentedControl(c, tr(c, "settings.language.label"), &idx, options)
+	t := tokens(c)
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline).Children(func() {
+			balancedText(c, tr(c, "settings.language.heading")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+			ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+				if desc != "" {
+					prettyText(c, desc).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				}
+			})
+		})
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			segmentedControl(c, tr(c, "settings.language.label"), &idx, options)
+		})
 	})
 	if idx != prev && idx >= 0 && idx < len(languageOptions) {
 		s.changeLanguageMode(languageOptions[idx].value)

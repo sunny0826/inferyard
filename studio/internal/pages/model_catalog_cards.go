@@ -210,16 +210,21 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				s.modelCardHomepageButtons(c, title, opts.homepages)
 				if opts.otherHost {
-					ui.Text(c, core.PlatformLabel(entry.Platform)).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+					platText := core.PlatformLabel(entry.Platform)
+					platEl := ui.Text(c, platText).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, platEl, platText, platText, t.Type.Caption, false)
 				} else {
 					ui.Row(c).AlignItems(ui.Center).Gap(5).MinWidth(0).Children(func() {
 						renderBrandEngineIcon(c, entry.Family, 12, t.Color.FgSecondary)
-						ui.Text(c, modelCatalogEngineLabel(entry)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+						engText := modelCatalogEngineLabel(entry)
+						engEl := ui.Text(c, engText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, engEl, engText, engText, t.Type.Caption, false)
 					})
 				}
 				if repoSlug != "" && !compactLayout(c) {
-					slugEl := ui.Text(c, "· "+repoSlug).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-					studioTooltipIfTruncated(c, slugEl, repoSlug, repoSlug, t.Type.ShellDetail, false)
+					displayedSlug := "· " + repoSlug
+					slugEl := ui.Text(c, displayedSlug).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, slugEl, displayedSlug, repoSlug, t.Type.ShellDetail, false)
 				} else {
 					ui.Box(c).Grow(1)
 				}

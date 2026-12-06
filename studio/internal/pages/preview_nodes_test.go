@@ -274,7 +274,7 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_library")))
 	tt.Frame()
-	click(t, tt, l10n.TR("library.tab.engines"))
+	click(t, tt, l10n.TR("nav.engines"))
 	tt.Frame()
 	if !tt.HasText("llama-cpp · b8500-cuda") || !tt.HasText(l10n.TRf("models.engine.update_available", "version", "b9000")) {
 		t.Fatalf("expected remote engine update badge on Win-RTX4090: %v", tt.Texts())

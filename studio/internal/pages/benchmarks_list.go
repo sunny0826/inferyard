@@ -67,9 +67,9 @@ func (s *viewState) benchmarksListView(c *ui.Context) {
 		s.benchmarksTab = benchmarksTabTasks
 	}
 
-	if isRemote && !node.Online {
+	collapseReveal(c, "benchmarks-remote-offline-"+node.Record.NodeID, isRemote && !node.Online, 0, func() {
 		s.libraryRemoteOfflineStrip(c, node)
-	}
+	})
 	if isRemote {
 		s.benchmarksTasksTabView(c)
 		return
@@ -447,7 +447,7 @@ func taskStatusBadgeMinWidth(c *ui.Context) float32 {
 			maxW = w
 		}
 	}
-	return maxW + 5 + tokens(c).Density.Tight
+	return maxW + 12 + tokens(c).Density.Tight
 }
 
 func sweepStateBadgeMinWidth(c *ui.Context) float32 {
@@ -458,7 +458,7 @@ func sweepStateBadgeMinWidth(c *ui.Context) float32 {
 			maxW = w
 		}
 	}
-	return maxW + 5 + tokens(c).Density.Tight
+	return maxW + 12 + tokens(c).Density.Tight
 }
 
 func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {

@@ -137,7 +137,7 @@ func (p *previewSession) startUpdateDownload(oneClick bool) {
 }
 
 func (p *previewSession) tickUpdateDownload(fail bool, step int, oneClick bool) {
-	p.after("update", 300*time.Millisecond, func() {
+	p.after("update", 500*time.Millisecond, func() {
 		s := p.state
 		if s.updateState.State != core.UpdateDownloading || s.updateState.Release == nil {
 			return

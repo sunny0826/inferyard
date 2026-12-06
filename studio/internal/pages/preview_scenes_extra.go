@@ -27,8 +27,7 @@ func previewCLIOutdatedScene(s *viewState) {
 }
 
 func previewLibraryEdgeStatesScene(s *viewState) {
-	s.selected = "library"
-	s.libraryTab = 0
+	s.selected = "models"
 	s.downloads = nil
 	extraRoot := "/preview/extra-models"
 	s.registry.ModelRoots = append(s.registry.ModelRoots, extraRoot)
@@ -182,8 +181,7 @@ func previewNotificationsScene(s *viewState) {
 		Primary: &notificationAction{
 			Label: l10n.TR("notif.action.view_and_retry"),
 			OnClick: func() {
-				s.libraryTab = 1
-				s.navigateTo("library", "")
+				s.navigateTo("engines", "")
 			},
 		},
 	})
@@ -197,8 +195,7 @@ func previewNotificationsScene(s *viewState) {
 		Primary: &notificationAction{
 			Label: l10n.TR("notif.action.view_engines"),
 			OnClick: func() {
-				s.libraryTab = 1
-				s.navigateTo("library", "")
+				s.navigateTo("engines", "")
 			},
 		},
 	})

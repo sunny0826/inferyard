@@ -37,11 +37,11 @@ func (s *viewState) loadingView(c *ui.Context) {
 		button(c, tr(c, "shell.loading.retry_page")).AlignSelf(ui.Start).OnClick(s.refreshAction)
 		return
 	}
-	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section)
+	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
 	show := delayedVisible(c, host, "page-load", !s.loaded || s.hydrating)
 	host.Children(func() {
 		if show {
-			pageLoadingSkeleton(c)
+			pageLoadingSkeletonFor(c, canonicalPageID(s.selected))
 		}
 	})
 }
@@ -131,15 +131,7 @@ func (s *viewState) pageScroll() *ui.ScrollState {
 		} else if s.reportsTab == reportsTabSweeps {
 			key = "reports/sweeps"
 		}
-	case "library":
-		switch s.libraryTab {
-		case libraryTabEngines:
-			key = "library/engines"
-		case libraryTabRecommended:
-			key = "library/recommended"
-		default:
-			key = "library/models"
-		}
+	case "overview", "models", "engines":
 	case "settings":
 		if s.settingsTab == settingsTabAbout {
 			key = "settings/about"
@@ -162,8 +154,7 @@ func (s *viewState) shouldVerifyEngines(full, visible bool, now time.Time) bool 
 func (s *viewState) openLocalEngineWizard(family string) {
 	s.wizardOpenRequested = true
 	s.wizardPresetFamily = family
-	s.libraryTab = 1
-	s.navigateTo("library", "")
+	s.navigateTo("engines", "")
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 }
 
@@ -177,7 +168,7 @@ func (s *viewState) contentView(c *ui.Context) {
 	s.dropStaleStopPrompt()
 	s.clearPromptOnNavigation()
 	t := tokens(c)
-	root := ui.Column(c).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0)
+	root := ui.Column(c).Lang(uiLang(c)).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0)
 	swap := beginViewSwap(root, page, pageOrder(page), false)
 	root.Children(func() {
 		scroll := ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page)
@@ -190,10 +181,14 @@ func (s *viewState) contentView(c *ui.Context) {
 					return
 				}
 				switch page {
+				case "overview":
+					s.overviewView(c)
 				case "services":
 					s.servicesView(c)
-				case "library":
-					s.libraryView(c)
+				case "models":
+					s.modelsPageView(c)
+				case "engines":
+					s.enginesPageView(c)
 				case "benchmarks":
 					detailOrder := 0
 					if s.detailID != "" {
@@ -217,7 +212,7 @@ func (s *viewState) contentView(c *ui.Context) {
 				case "settings":
 					s.settingsView(c)
 				default:
-					s.servicesView(c)
+					s.overviewView(c)
 				}
 			})
 		})

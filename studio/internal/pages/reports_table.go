@@ -83,7 +83,8 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 		return
 	}
 	if !s.loaded || s.hydrating {
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Card.Padding), materialCard).Children(func() {
+		applyMaterial(c, ui.Row(c.Key("reports-table-loading")).FillWidth().MinHeight(240).AlignItems(ui.Center).Justify(ui.Center).
+			Gap(t.Density.Row).Padding(t.Card.Padding).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
 			activitySpinner(c, tr(c, "reports.list.loading"))
 			ui.Text(c, tr(c, "reports.list.loading")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
@@ -158,37 +159,40 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 		})
 	}
 
-	if len(filtered) == 0 {
-		emptyGuideCard(c, emptyGuideOptions{
-			Icon:        remixicon.FileSearch,
-			Title:       tr(c, "common.table.no_match_title"),
-			Description: tr(c, "common.table.no_match_desc"),
-			Surface:     emptySunken,
-			Action: func() {
-				ghostButton(c, tr(c, "common.table.clear_filters")).OnClick(func() {
-					s.reportsUI.query = ""
-					s.reportsUI.sourceFilter = ""
-				})
-			},
-		})
-		return
-	}
-
-	multiSource := len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
-	layout := s.computeReportTableLayout(c, filtered, sweepByRef)
-	tableCard := applyMaterial(c, ui.Column(c.Key("reports-unified-table")).FillWidth().MinWidth(0).Gap(0).Clip(), materialCard)
-	tableCard.Children(func() {
-		if !layout.compact {
-			renderReportsTableHeader(c, layout)
-			cardDivider(c)
+	ui.Column(c.Key("reports-table-results")).FillWidth().MinWidth(0).MinHeight(220).
+		Transition(sizeHeightTransition(c)).Children(func() {
+		if len(filtered) == 0 {
+			emptyGuideCard(c, emptyGuideOptions{
+				Icon:        remixicon.FileSearch,
+				Title:       tr(c, "common.table.no_match_title"),
+				Description: tr(c, "common.table.no_match_desc"),
+				Surface:     emptySunken,
+				Action: func() {
+					ghostButton(c, tr(c, "common.table.clear_filters")).OnClick(func() {
+						s.reportsUI.query = ""
+						s.reportsUI.sourceFilter = ""
+					})
+				},
+			})
+			return
 		}
-		for idx, report := range filtered {
-			if idx > 0 {
+
+		multiSource := len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
+		layout := s.computeReportTableLayout(c, filtered, sweepByRef)
+		tableCard := applyMaterial(c, ui.Column(c.Key("reports-unified-table")).FillWidth().MinWidth(0).Gap(0).Clip(), materialCard)
+		tableCard.Children(func() {
+			if !layout.compact {
+				renderReportsTableHeader(c, layout)
 				cardDivider(c)
 			}
-			sid := sweepByRef[report.ReportRef]
-			s.unifiedReportTableRowWithSweep(c, report, multiSource, sid, layout)
-		}
+			for idx, report := range filtered {
+				if idx > 0 {
+					cardDivider(c)
+				}
+				sid := sweepByRef[report.ReportRef]
+				s.unifiedReportTableRowWithSweep(c, report, multiSource, sid, layout)
+			}
+		})
 	})
 }
 
@@ -281,7 +285,7 @@ func renderReportExpandToggleButton(c *ui.Context, spec reportTableRowSpec, tota
 	} else {
 		btn = outlineIconButton(c, toggleIcon, toggleLabel)
 	}
-	btn.AlignSelf(ui.Center).OnClick(spec.toggleExpanded)
+	btn.AlignSelf(ui.Center).Expanded(spec.expanded).OnClick(spec.toggleExpanded)
 }
 
 func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingText string) {
@@ -413,7 +417,7 @@ func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
 
 		if bundleLabel != "" {
 			emitSep()
-			bundleEl := ui.Text(c, bundleLabel).FontSize(t.Type.Caption).FontFeatures("tnum").
+			bundleEl := ui.Text(c, bundleLabel).FontSize(t.Type.Caption).
 				TextColor(t.Color.FgSecondary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 			reportTruncatedTooltip(c, bundleEl, bundleLabel, fullBundle, t.Type.Caption, 400)
 		}

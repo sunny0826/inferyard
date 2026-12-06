@@ -82,19 +82,19 @@ func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnap
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(t.Density.Row, t.Density.Stack), materialSunken).Radius(t.Radius.Control).Children(func() {
 		ui.Text(c, trf(c, "nodes.lib.storage_line", "root", root, "used", used, "free", free)).
 			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-		if len(node.Record.ExtraModelsRoots) > 0 {
+		collapseReveal(c, "remote-extra-roots-"+node.Record.NodeID, len(node.Record.ExtraModelsRoots) > 0, t.Density.Hairline, func() {
 			ui.Text(c, tr(c, "nodes.lib.extra_roots_label")).
 				FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-		}
-		for _, extra := range node.Record.ExtraModelsRoots {
-			studioTooltipGroup(c, ui.Row(c.Key("extra-root-"+extra)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-				extraEl := ui.Text(c, extra).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-				studioTooltipIfTruncated(c, extraEl, extra, extra, t.Type.Caption, false)
-				label := tr(c, "nodes.lib.remove_dir")
-				outlineIconButton(c, remixicon.X, label).Label(label + " · " + extra).
-					Disabled(!node.Online || s.busy).OnClick(func() { s.changeNodeModelRoot(node, extra, true) })
-			})
-		}
+			for _, extra := range node.Record.ExtraModelsRoots {
+				studioTooltipGroup(c, ui.Row(c.Key("extra-root-"+extra)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+					extraEl := ui.Text(c, extra).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, extraEl, extra, extra, t.Type.Caption, false)
+					label := tr(c, "nodes.lib.remove_dir")
+					outlineIconButton(c, remixicon.X, label).Label(label + " · " + extra).
+						Disabled(!node.Online || s.busy).OnClick(func() { s.changeNodeModelRoot(node, extra, true) })
+				})
+			}
+		})
 	})
 }
 
@@ -118,18 +118,20 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 		})
 		s.modelLibrary.syncCatalogQuery()
 		filtered := filterCatalogModels(supported, s.modelLibrary.catalogQuery)
-		if len(filtered) == 0 {
-			modelCardSearchNoMatch(c, func() { s.modelLibrary.catalogQuery = "" })
-			return
-		}
-		cols := modelCardGridColumns(c, len(filtered))
-		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
-		ui.Grid(c.Key("remote-catalog-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
-			for _, entry := range pageItems {
-				s.remoteCatalogModelCard(c, node, assets, hw, entry)
+		ui.Column(c.Key("remote-catalog-models-results-"+nodeID)).FillWidth().MinHeight(220).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
+			if len(filtered) == 0 {
+				modelCardSearchNoMatch(c, func() { s.modelLibrary.catalogQuery = "" })
+				return
 			}
+			cols := modelCardGridColumns(c, len(filtered))
+			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
+			ui.Grid(c.Key("remote-catalog-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+				for _, entry := range pageItems {
+					s.remoteCatalogModelCard(c, node, assets, hw, entry)
+				}
+			})
+			modelCardPaginationBar(c, "remote-catalog-models-pager", &s.modelLibrary.catalogPage, totalPages, len(filtered))
 		})
-		modelCardPaginationBar(c, "remote-catalog-models-pager", &s.modelLibrary.catalogPage, totalPages, len(filtered))
 	})
 
 	if len(otherPlatform) > 0 {
@@ -224,6 +226,9 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, family.Name).Bold().FontSize(t.Type.Body).SingleLine()
+				if s.isStarterRecommendedEngineFamily(family.ID) {
+					inlineBadge(c, tr(c, "engines.badge.recommended"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				}
 				computeBackendBadges(c, build.Variant)
 				inlineBadge(c, core.ModelFormatLabel(family.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				if downloading {

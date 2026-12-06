@@ -228,7 +228,7 @@
   "downloads.starter.est_download_badge": "Est. Download {size}",
   "downloads.starter.est_ram_badge": "Est. RAM {size}",
   "downloads.starter.expand": "Show Recommendations",
-  "downloads.starter.go_downloads": "Go to Library",
+  "downloads.starter.go_downloads": "Go to Overview",
   "downloads.starter.heading": "Recommended Setup",
   "downloads.starter.hw.disk_free": "Free disk {size}",
   "downloads.starter.hw.memory": "RAM {size}",

@@ -43,8 +43,7 @@ func (s *viewState) applyEngineUpdatesStatus(status core.EngineUpdatesStatus, ma
 		Primary: &notificationAction{
 			Label: l10n.TR("notif.action.view_engines"),
 			OnClick: func() {
-				s.libraryTab = 1
-				s.navigateTo("library", "")
+				s.navigateTo("engines", "")
 			},
 		},
 	})

@@ -39,7 +39,7 @@ func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
 	t := tokens(c)
 	scale := stateScale(c, stateActive)
 	chip := ui.CheckboxBase(c.Key(key), checked).Label(label).
-		AlignItems(ui.Center).Gap(t.Density.Tight).
+		Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
 		MinHeight(28).Padding(t.Density.Tight, t.Density.Row+2).
 		Radius(t.Radius.Control)
 	switch {
@@ -58,11 +58,14 @@ func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
 	}
 	labelW := boldStableWidth(c, label, t.Type.Caption)
 	chip.Children(func() {
-		ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			if *checked {
-				components.Icon(c, remixicon.Check).Size(12, 12).TextColor(scale.Fg).Role(ui.RoleNone)
-			}
-		})
+		box := ui.Box(c).Size(12, 12).Radius(3).Shrink(0).AlignItems(ui.Center).Justify(ui.Center)
+		if *checked {
+			box.Background(scale.Solid).Children(func() {
+				components.Icon(c, remixicon.Check).Size(9, 9).TextColor(solidContrastFg(scale.Solid)).Role(ui.RoleNone)
+			})
+		} else {
+			box.Background(t.Color.Surface).Border(1, t.Color.BorderStrong)
+		}
 		ui.Box(c).MinWidth(labelW).Children(func() {
 			txt := ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine()
 			if *checked {
@@ -94,12 +97,13 @@ func sweepAssetCheckRow(c *ui.Context, key, a11yLabel, title string, checked *bo
 	default:
 		row.Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
 	}
+	var txt ui.Element
 	row.Children(func() {
 		sweepCheckIndicator(c, *checked)
 		if leading != nil {
 			leading()
 		}
-		txt := ui.Text(c, title).FontSize(t.Type.Caption).SingleLine().Grow(1).MinWidth(0)
+		txt = ui.Text(c, title).FontSize(t.Type.Caption).SingleLine().Grow(1).MinWidth(0)
 		if *checked {
 			txt.Bold().TextColor(t.Color.FgPrimary)
 		} else {
@@ -109,6 +113,11 @@ func sweepAssetCheckRow(c *ui.Context, key, a11yLabel, title string, checked *bo
 			trailing()
 		}
 	})
+	w := 400
+	if *checked {
+		w = 700
+	}
+	tooltipOnParentIfTruncated(c, row, txt, title, title, t.Type.Caption, w)
 }
 
 func renderSweepAxisSection(
@@ -136,13 +145,14 @@ func renderSweepAxisSection(
 			} else {
 				components.Icon(c, remixicon.SlidersHorizontal).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
 			}
-			ui.Text(c, title).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			balancedText(c, title).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		})
 		for idx, field := range fields {
 			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 			axisTitle := sweepAxisLabelFor(c, field)
 			renderOptions := func() {
-				ui.Row(c.Key(keyPrefix + "sweep-axis-" + string(field))).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+				ui.Row(c.Key(keyPrefix + "sweep-axis-" + string(field))).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).
+					Role(ui.RoleGroup).Label(axisTitle).Children(func() {
 					for _, opt := range sweepAxisOptionsFor(contextLocale(c), field, model, hasModel) {
 						if values[field] == nil {
 							values[field] = map[string]bool{}
@@ -166,13 +176,13 @@ func renderSweepAxisSection(
 			}
 			if compact {
 				ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack).Children(func() {
-					ui.Text(c, axisTitle).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+					balancedText(c, axisTitle).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 					renderOptions()
 				})
 			} else {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, t.Density.Stack).Children(func() {
 					ui.Box(c).Width(c.Theme().Rem(9.2)).Shrink(0).Children(func() {
-						ui.Text(c, axisTitle).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+						balancedText(c, axisTitle).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 					})
 					renderOptions()
 				})
@@ -192,9 +202,9 @@ func renderSweepPlanPreview(c *ui.Context, key, summary string, count int, rowFn
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface).Children(func() {
 			components.Icon(c, remixicon.List).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
-			ui.Text(c, tr(c, "sweep.section.preview")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+			ui.Text(c, tr(c, "sweep.section.preview")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 			ui.Box(c).Grow(1)
-			ui.Text(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+			prettyText(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		})
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(220).Children(func() {

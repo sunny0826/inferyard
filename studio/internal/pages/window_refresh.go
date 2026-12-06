@@ -290,7 +290,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 			return
 		}
 		curPage := canonicalPageID(s.selected)
-		verifyVisible := curPage == "library" ||
+		verifyVisible := curPage == "overview" || curPage == "models" || curPage == "engines" ||
 			(curPage == "services" && (s.serviceParams.open || s.standalone.drawerOpen || hasUnverifiedLocalEngine(s.registry, s.checks))) ||
 			(curPage == "benchmarks" && s.benchmarkNeedsEngineVerify())
 		if s.shouldVerifyEngines(mask == refreshAll, verifyVisible, time.Now()) {

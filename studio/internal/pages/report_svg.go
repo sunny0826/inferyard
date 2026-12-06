@@ -339,20 +339,39 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 		trailing = func() {
 			pickerLabel := tr(c, "reports.svg.select_case")
 			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0).Children(func() {
-				ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
-				picker := studioSelect(c, &report.svgIndex)
+				ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0).Role(ui.RoleNone)
+				picker := studioSelect(c.Key("report-svg-case-select"), &report.svgIndex)
+				st := ui.Local(picker.Trigger, "svg-search-query", func() selectSearchState { return selectSearchState{} })
+				if !picker.Open() && st.query != "" {
+					st.query = ""
+				}
 				current := outputs[report.svgIndex].CaseID
+				var curEl ui.Element
 				picker.Trigger.MinWidth(180).Label(pickerLabel).Value(current).Children(func() {
-					ui.Text(c, current).FontSize(t.Type.Caption).SingleLine()
+					curEl = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				})
+				tooltipOnParentIfTruncated(c, picker.Trigger, curEl, current, current, t.Type.Caption, 400)
 				picker.Popup(func(ui.Element) {
+					if len(outputs) >= selectSearchThreshold {
+						ph := tr(c, "common.select.search_placeholder")
+						picker.SearchField(&st.query).Placeholder(ph).Label(pickerLabel + " · " + ph)
+					}
+					matched := 0
 					components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(260).Children(func() {
 						for i, item := range outputs {
+							if !selectQueryMatches(st.query, item.CaseID) {
+								continue
+							}
+							matched++
+							active := i == report.svgIndex
 							picker.Item(i).Label(item.CaseID).Children(func() {
-								ui.Text(c, item.CaseID).FontFeatures("tnum").SingleLine()
+								studioSelectItemRow(c, item.CaseID, active, false)
 							})
 						}
 					})
+					if matched == 0 {
+						studioSelectNoMatch(c, st.query, len(outputs))
+					}
 				})
 			})
 		}
@@ -364,7 +383,7 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 			ui.Column(c.Key("report-svg-prompt")).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).
 				Transition(sizeHeightTransition(c)).Children(func() {
 				if item.Prompt != "" {
-					ui.Text(c, item.Prompt).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Selectable()
+					prettyText(c, item.Prompt).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Selectable()
 				}
 			})
 		})
@@ -417,7 +436,8 @@ func svgItemHeader(c *ui.Context, run core.ReportRun, outputs []core.ReportSVGOu
 	t := tokens(c)
 	item := outputs[index]
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		ui.Text(c, item.CaseID).Bold().FontFeatures("tnum").SingleLine()
+		caseEl := ui.Text(c, item.CaseID).Bold().FontFeatures("tnum").MinWidth(0).SingleLine()
+		studioTooltipIfTruncated(c, caseEl, item.CaseID, item.CaseID, t.Type.Body, true)
 		inlineBadge(c, svgStatusLabel(c, item.Status), svgStatusKind(item.Status), badgeOptions{Size: sizeSM, Style: badgeSoft})
 		ui.Box(c).Grow(1)
 		meta := trf(c, "reports.svg.meta_bytes", "bytes", item.Bytes)

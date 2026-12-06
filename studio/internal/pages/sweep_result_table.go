@@ -335,9 +335,9 @@ func (s *viewState) renderSweepTableRow(
 			})
 		})
 
-		if selected {
+		collapseReveal(c, fmt.Sprintf("sweep-detail-wrap-%s-%d", rec.ID, it.Index), selected, 0, func() {
 			s.renderSweepItemDetail(c, rec, it, r, table, layout)
-		}
+		})
 	})
 	return rowFocusEl
 }

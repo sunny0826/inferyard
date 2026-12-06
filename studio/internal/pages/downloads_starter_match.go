@@ -237,7 +237,7 @@ func (s *viewState) startStarterManagedVenvOption(opt starterOption, navigateToD
 	}
 	if navigateToDownloads {
 		s.setStarterPanelExpanded(false)
-		s.selected = "library"
+		s.navigateTo("overview", "")
 	}
 	if !engineInstalled {
 		if fam, rel, build, ok := s.starterManagedVenvTarget(opt.Engine); ok {

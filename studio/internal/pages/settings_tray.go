@@ -65,8 +65,12 @@ func (s *viewState) loadTraySettings(v core.SettingsResponse) {
 
 func (s *viewState) traySettingRows(c *ui.Context) {
 	enabled := s.minimizeToTray
-	labeledSwitchRow(c, tr(c, "settings.tray.minimize_label"), tr(c, "settings.tray.minimize_desc"), tr(c, "settings.tray.switch_label"), &enabled)
-	if enabled != s.minimizeToTray {
+	trayDisabledReason := ""
+	if s.trayUnavailable {
+		trayDisabledReason = tr(c, "settings.tray.unavailable")
+	}
+	labeledSwitchRowDisabled(c, tr(c, "settings.tray.minimize_label"), tr(c, "settings.tray.minimize_desc"), tr(c, "settings.tray.switch_label"), trayDisabledReason, &enabled, s.trayUnavailable)
+	if !s.trayUnavailable && enabled != s.minimizeToTray {
 		s.changeMinimizeToTray(enabled)
 	}
 	cardDivider(c)

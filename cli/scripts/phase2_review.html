@@ -2,9 +2,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>新增80题审核</title>
 <style>
 body{font-family:system-ui,sans-serif;max-width:1000px;margin:32px auto;padding:0 20px;background:#fafafa;color:#162132}
-h1{font-size:26px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.stats strong{font-size:30px;display:block}.stats div{font-size:14px}
-details{padding:16px;margin:12px 0;background:white;border:1px solid #ddd;border-radius:10px}summary{cursor:pointer;font-weight:600}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 system-ui}code{overflow-wrap:anywhere}select{padding:8px}.note{color:#775100}p{line-height:1.6}
+h1,h2,h3,summary{text-wrap:balance}
+h1{font-size:26px}
+p,li{text-wrap:pretty}
+p{line-height:1.6}
+:lang(zh){text-autospace:normal;text-spacing-trim:trim-start}
+:lang(zh) p{text-align:justify;max-width:38em}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.stats>div{min-width:0;font-size:14px}
+.stats strong{font-size:30px;display:block;font-variant-numeric:tabular-nums}
+details{min-width:0;padding:16px;margin:12px 0;background:white;border:1px solid #ddd;border-radius:10px}
+summary{cursor:pointer;font-weight:600}
+button,select,label{white-space:nowrap}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 system-ui;text-autospace:no-autospace}
+code{overflow-wrap:anywhere;text-autospace:no-autospace}
+input,select{text-autospace:no-autospace}
+select{padding:8px}
+.note{color:#775100}
 </style><h1>新增80题 · 待人工审核</h1>
 <div class="stats"><div><strong>40</strong>原题不变</div><div><strong>80</strong>新增题目</div><div><strong>120</strong>组合总数</div></div>
 <p>请核对新增题目的题意、答案与评分规则。</p>

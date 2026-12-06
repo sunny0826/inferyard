@@ -45,7 +45,7 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 		ui.Scroll(c.Key("downloads-engine-drawer-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				if family.Description != "" {
-					ui.Text(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
+					prettyText(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 				}
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					inlineBadge(c, core.ModelFormatLabel(family.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
@@ -58,7 +58,7 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 					}
 				})
 
-				ui.Text(c, trf(c, "downloads.platform.supported_line", "platforms", enginePlatformSummary(rel))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, trf(c, "downloads.platform.supported_line", "platforms", enginePlatformSummary(rel))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				s.engineDrawerConfigSection(c, st, family, releases, rel, platforms, activePlatform, builds, build, hostPlatform, hasStable && hasNonStable)
 				s.engineDrawerArtifactsSection(c, build)
 				s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), strings.TrimSpace(build.InstallCommand))
@@ -86,7 +86,7 @@ func (s *viewState) engineDrawerConfigSection(
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 		collapseReveal(c, "engine-drawer-stable-"+family.ID, showStableToggle, 0, func() {
 			prev := st.drawerStableOnly
-			components.Checkbox(c, &st.drawerStableOnly, tr(c, "downloads.engine_drawer.stable_only"))
+			components.Switch(c, &st.drawerStableOnly, tr(c, "downloads.engine_drawer.stable_only"))
 			if st.drawerStableOnly != prev {
 				nextReleases := filterEngineReleases(family.Releases, st.drawerStableOnly)
 				nextRel := resolveEngineRelease(st.selectedRelease[family.ID], nextReleases)
@@ -103,16 +103,23 @@ func (s *viewState) engineDrawerConfigSection(
 					chosenID := rel.ID
 					sel := studioSelect(c, &chosenID)
 					distLabel := core.DistributionLabel(rel.Distribution)
-					sel.Trigger.FillWidth().MinWidth(0).Label(verLabel).Value(rel.Version + " · " + distLabel).Children(func() {
-						ui.Text(c, rel.Version+" · "+distLabel).SingleLine()
+					verDisplay := rel.Version + " · " + distLabel
+					var verTxt ui.Element
+					sel.Trigger.FillWidth().MinWidth(0).Label(verLabel).Value(verDisplay).Children(func() {
+						verTxt = ui.Text(c, verDisplay).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 					})
+					tooltipOnParentIfTruncated(c, sel.Trigger, verTxt, verDisplay, verDisplay, t.Type.Body, 400)
 					sel.Popup(func(ui.Element) {
 						components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "downloads.engine_drawer.version_list")).MaxHeight(220).Children(func() {
 							for _, candidate := range releases {
 								itemLabel := engineReleaseOptionLabel(candidate)
-								sel.Item(candidate.ID).Label(itemLabel).Children(func() {
-									ui.Text(c, itemLabel).SingleLine()
+								active := candidate.ID == rel.ID
+								item := sel.Item(candidate.ID).Label(itemLabel)
+								var optTxt ui.Element
+								item.Children(func() {
+									optTxt = studioSelectItemRowEl(c, itemLabel, active, false)
 								})
+								tooltipOnParentIfTruncated(c, item, optTxt, itemLabel, itemLabel, t.Type.Body, 400)
 							}
 						})
 					})
@@ -129,23 +136,34 @@ func (s *viewState) engineDrawerConfigSection(
 				ui.Box(c.Key("downloads-drawer-plat-" + family.ID)).FillWidth().Children(func() {
 					chosenPlat := activePlatform
 					sel := studioSelect(c, &chosenPlat)
-					sel.Trigger.FillWidth().MinWidth(0).Label(platFieldLabel).Value(core.PlatformLabel(activePlatform)).Children(func() {
+					platDisplay := core.PlatformLabel(activePlatform)
+					var platTxt ui.Element
+					sel.Trigger.FillWidth().MinWidth(0).Label(platFieldLabel).Value(platDisplay).Children(func() {
 						ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 							renderBrandOSIcon(c, activePlatform, 14, t.Color.FgPrimary)
-							ui.Text(c, core.PlatformLabel(activePlatform)).SingleLine()
+							platTxt = ui.Text(c, platDisplay).Grow(1).MinWidth(0).SingleLine()
 						})
 					})
+					tooltipOnParentIfTruncated(c, sel.Trigger, platTxt, platDisplay, platDisplay, t.Type.Body, 400)
 					sel.Popup(func(ui.Element) {
 						components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "downloads.engine_drawer.platform_list")).MaxHeight(220).Children(func() {
 							for _, plat := range platforms {
 								plat := plat
 								platLabel := core.PlatformLabel(plat)
-								sel.Item(plat).Label(platLabel).Children(func() {
+								active := plat == activePlatform
+								item := sel.Item(plat).Label(platLabel)
+								var optTxt ui.Element
+								item.Children(func() {
 									ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 										renderBrandOSIcon(c, plat, 14, t.Color.FgPrimary)
-										ui.Text(c, platLabel).SingleLine()
+										optTxt = ui.Text(c, platLabel).Grow(1).MinWidth(0).SingleLine()
+										if active {
+											optTxt.FontWeight(500)
+											components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
+										}
 									})
 								})
+								tooltipOnParentIfTruncated(c, item, optTxt, platLabel, platLabel, t.Type.Body, 400)
 							}
 						})
 					})
@@ -168,7 +186,7 @@ func (s *viewState) engineDrawerConfigSection(
 				opts = append(opts, components.NativeSelectOption[string]{Value: candidate.ID, Label: label})
 			}
 			chosenBuild := build.ID
-			segmentedControl(c, tr(c, "downloads.engine_drawer.select_variant"), &chosenBuild, opts)
+			studioSelectField(c, "downloads-drawer-variant-"+family.ID, tr(c, "downloads.engine_drawer.select_variant"), "", &chosenBuild, opts, false)
 			if chosenBuild != build.ID {
 				st.selectedBuild[family.ID] = chosenBuild
 			}
@@ -209,64 +227,70 @@ func (s *viewState) engineDrawerArtifactsSection(c *ui.Context, build core.Engin
 	if len(build.Artifacts) == 1 && build.Artifacts[0].Role == "release_page" {
 		sectionTitle = tr(c, "downloads.engine_drawer.section.urls")
 	}
-	heading(c, sectionTitle, 3)
+	ui.Column(c.Key("engine-drawer-artifacts")).FillWidth().Gap(t.Density.Row).Transition(sizeHeightTransition(c)).Children(func() {
+		heading(c, sectionTitle, 3)
 
-	for i, art := range build.Artifacts {
-		index, artifact := i, art
-		title := artifact.Label
-		if title == "" {
-			title = artifact.Filename
-		}
-		applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("downloads-art-%s-%d", build.ID, index))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				ui.Text(c, title).Bold()
-				if artifact.Bytes > 0 {
-					badge(c, catalogHumanSize(artifact.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-				}
-			})
-			ui.Text(c, artifact.URL).Selectable().FontSize(t.Type.Caption)
-			if artifact.Role != "release_page" {
-				shaLine := tr(c, "downloads.engine_drawer.sha256_missing")
-				if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
-					shaLine = trf(c, "downloads.engine_drawer.sha256_value", "sha256", sha)
-				}
-				ui.Text(c, shaLine).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+		for i, art := range build.Artifacts {
+			index, artifact := i, art
+			title := artifact.Label
+			if title == "" {
+				title = artifact.Filename
 			}
-			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-				indexStr := strconv.Itoa(index)
-				outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
-					s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), artifact.URL)
+			applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("downloads-art-%s-%d", build.ID, index))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					balancedText(c, title).Bold()
+					if artifact.Bytes > 0 {
+						badge(c, catalogHumanSize(artifact.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+					}
 				})
-				if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
-					outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_sha256")).Label(trf(c, "downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
-						s.copyDownloadText(c, "SHA-256", sha)
-					})
+				ui.Text(c, artifact.URL).Selectable().FontSize(t.Type.Caption)
+				if artifact.Role != "release_page" {
+					shaLine := tr(c, "downloads.engine_drawer.sha256_missing")
+					hasSHA := false
+					if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
+						shaLine = trf(c, "downloads.engine_drawer.sha256_value", "sha256", sha)
+						hasSHA = true
+					}
+					shaEl := ui.Text(c, shaLine).Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					if hasSHA {
+						shaEl.FontFeatures("tnum")
+					}
 				}
-				outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.engine_drawer.btn.open_link")).Label(trf(c, "downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
-					s.openDownloadURL(c, title, artifact.URL)
+				studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+					indexStr := strconv.Itoa(index)
+					outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+						s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), artifact.URL)
+					})
+					if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
+						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_sha256")).Label(trf(c, "downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+							s.copyDownloadText(c, "SHA-256", sha)
+						})
+					}
+					outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.engine_drawer.btn.open_link")).Label(trf(c, "downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+						s.openDownloadURL(c, title, artifact.URL)
+					})
 				})
 			})
-		})
-	}
+		}
+	})
 }
 
 func (s *viewState) engineDrawerInstructionsBlock(c *ui.Context, note, cmd string) {
-	if note == "" && cmd == "" {
-		return
-	}
 	t := tokens(c)
-	heading(c, tr(c, "downloads.engine_drawer.section.instructions"), 3)
-	if note != "" {
-		ui.Text(c, note).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-	}
-	if cmd != "" {
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
-			ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
-			outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
-				s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd)
+	collapseReveal(c, "engine-drawer-instructions", note != "" || cmd != "", t.Density.Row, func() {
+		heading(c, tr(c, "downloads.engine_drawer.section.instructions"), 3)
+		if note != "" {
+			prettyText(c, note).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		}
+		if cmd != "" {
+			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
+				ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
+				outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
+					s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd)
+				})
 			})
-		})
-	}
+		}
+	})
 }
 
 func (s *viewState) engineDrawerFooter(

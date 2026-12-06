@@ -5,8 +5,7 @@ package pages
 import "inferyard/studio/internal/core"
 
 func previewLibraryModelCardsScene(s *viewState) {
-	s.selected = "library"
-	s.libraryTab = libraryTabModels
+	s.selected = "models"
 	modelsRoot := emptyText(s.settings.Effective.ModelsRoot)
 	if modelsRoot == "" {
 		modelsRoot = "/preview/models"

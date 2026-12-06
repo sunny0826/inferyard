@@ -15,7 +15,7 @@ import (
 func stateBanner(c *ui.Context, kind stateKind, icon func() *ui.SVG, fn func(foreground ui.Color)) {
 	t := tokens(c)
 	scale := stateScale(c, kind)
-	strip := applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Transition(collapseTransition(c)), scale, false)
+	strip := applyNeutralNoticeStrip(c, ui.Column(c.Key("state-banner-"+string(rune('0'+kind)))).FillWidth().Gap(t.Density.Tight).Transition(collapseTransition(c)), scale, false)
 	strip.Children(func() {
 		ui.Row(c).AlignItems(ui.Start).Gap(t.Density.Stack).Children(func() {
 			ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
@@ -75,7 +75,7 @@ func warningBanner(c *ui.Context, message string) {
 		return
 	}
 	stateBanner(c, stateWarning, remixicon.TriangleAlert, func(foreground ui.Color) {
-		ui.Text(c, message).Role(ui.RoleStatus).TextColor(foreground)
+		prettyText(c, message).Role(ui.RoleStatus).TextColor(foreground)
 	})
 }
 

@@ -29,7 +29,7 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 		ui.Box(c.Key("update-ready-prompt-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
 			AlignItems(ui.End).Justify(ui.End).Padding(t.Density.Section).Children(func() {
 			card := applyShadow(
-				ui.Column(c.Key("update-ready-prompt")).
+				ui.Column(c.Key("update-ready-prompt")).Lang(uiLang(c)).
 					Width(340).MaxWidthPercent(90).
 					Padding(promptPad).Gap(t.Density.Stack).Radius(t.Radius.Modal).
 					Background(t.Color.Elevated).
@@ -42,19 +42,19 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 				s.dismissUpdateReadyPrompt(st)
 			}
 			card.Children(func() {
-				ui.Text(c, tr(c, "update.badge.available")).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary)
-				ui.Text(c, trf(c, "update.prompt.ready_body", "version", ver)).
+				balancedText(c, tr(c, "update.badge.available")).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary)
+				prettyText(c, trf(c, "update.prompt.ready_body", "version", ver)).
 					FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 				if releaseURL := updateReleaseURL(st.Release); releaseURL != "" {
 					notesLabel := tr(c, "update.prompt.view_changelog")
 					notesBtn := components.Button(c, "", components.ButtonGhost).
-						MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).
+						Shrink(0).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).
 						Radius(promptBtnRadius).AlignSelf(ui.Start).Cursor(ui.CursorPointer).Label(notesLabel)
 					notesBtn.Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Hairline).Children(func() {
 							ui.Text(c, notesLabel).FontSize(t.Type.Body).
-								TextColor(t.Color.Info.Fg).Underline().UnderlineOffset(2)
-							components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).TextColor(t.Color.Info.Fg).Role(ui.RoleNone)
+								TextColor(t.Color.Info.Fg).Underline().UnderlineOffset(2).SingleLine()
+							components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).Shrink(0).TextColor(t.Color.Info.Fg).Role(ui.RoleNone)
 						})
 					})
 					if notesBtn.Clicked() {

@@ -246,6 +246,8 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 						AlignSelf(ui.Center).
 						Disabled(s.busy || s.activeSweepID() != "").
 						OnClick(func() { s.continueSweep(rec.ID, false) })
+				} else {
+					ui.Box(c).Size(t.Control.MD, t.Control.MD).Shrink(0)
 				}
 				outlineIconButton(c, remixicon.Eye, tr(c, "sweep.history.open_batch")).
 					AlignSelf(ui.Center).
@@ -272,8 +274,10 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 				cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 					Padding(t.Density.Row, t.Density.Stack)).Children(func() {
 					components.Icon(c, remixicon.TriangleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateWarning))
-					ui.Text(c, tr(c, "sweep.recommend.none_title")+" · "+trf(c, "sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS))).
-						FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+					noneText := tr(c, "sweep.recommend.none_title") + " · " + trf(c, "sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS))
+					noneEl := ui.Text(c, noneText).
+						FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, noneEl, noneText, noneText, t.Type.Caption, false)
 				})
 			})
 		})
@@ -307,9 +311,12 @@ func (s *viewState) renderReportSweepWinnerStrip(c *ui.Context, rec core.SweepRe
 		Padding(t.Density.Row, t.Density.Stack)).Children(func() {
 		components.Icon(c, remixicon.Star).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale))
 		inlineBadge(c, tr(c, "sweep.recommend.title"), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeSoft})
-		ui.Text(c, comboText).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+		comboEl := ui.Text(c, comboText).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+		studioTooltipIfTruncated(c, comboEl, comboText, comboText, t.Type.Caption, true)
 		if paramSub != "" {
-			ui.Text(c, "· "+paramSub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			dispParam := "· " + paramSub
+			paramEl := ui.Text(c, dispParam).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, paramEl, dispParam, paramSub, t.Type.Caption, false)
 		}
 		ui.Box(c).Grow(1)
 		ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

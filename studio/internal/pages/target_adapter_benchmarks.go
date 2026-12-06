@@ -110,9 +110,9 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 	w := s.ensureSpeedWorkspace()
 	s.ensureRemoteDefaultBundles()
 
-	if !node.Online {
+	collapseReveal(c, "remote-bench-offline-"+nodeID, !node.Online, 0, func() {
 		s.libraryRemoteOfflineStrip(c, node)
-	}
+	})
 
 	if w.current != nil && w.current.nodeID == nodeID {
 		s.syncRemoteSpeedCurrent(node)
@@ -134,8 +134,8 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 			Description: tr(c, "dashboard.assets.missing_body"),
 			Surface:     emptyCard,
 			Action: func() {
-				if primaryButton(c, tr(c, "services.empty.go_library")).Clicked() {
-					s.navigateTo("library", "")
+				if primaryButton(c, tr(c, "overview.action.view_recommendations")).Clicked() {
+					s.navigateTo("overview", "")
 				}
 			},
 		})
@@ -153,10 +153,11 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 			continue
 		}
 		label := computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng))
-		if w.selected && eng.Kind == "local_installation" {
-			label = label + " (" + tr(c, "speed.block.local_engine") + ")"
+		unsupportedLocal := w.selected && eng.Kind == "local_installation"
+		if unsupportedLocal {
+			label = label + " · " + tr(c, "engine.badge.ineligible")
 		}
-		engineOpts = append(engineOpts, components.NativeSelectOption[string]{Value: eng.Name, Label: label})
+		engineOpts = append(engineOpts, components.NativeSelectOption[string]{Value: eng.Name, Label: label, Disabled: unsupportedLocal})
 	}
 	if len(engineOpts) > 0 && !hasSelectOption(engineOpts, s.engine) {
 		s.engine = engineOpts[0].Value
@@ -292,14 +293,17 @@ func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.Node
 				checked := s.selectedBundles[bundle.Bundle]
 				tile := ui.Row(c.Key("remote-bundle-" + bundle.Bundle)).FillWidth().AlignItems(ui.Center).
 					Gap(t.Density.Row).Padding(t.Density.Stack).Radius(t.Radius.Control)
-				bg, border, bw := t.Color.Sunken, t.Color.BorderSubtle, float32(1)
+				bg, border := t.Color.Sunken, t.Color.BorderSubtle
 				if checked {
-					bg, border, bw = t.Color.Surface, t.Color.Accent, 1.5
+					bg = t.Color.Surface
 					if c.Theme().Dark {
 						bg = t.Color.Elevated
 					}
+					applyAccentBorderOverlay(tile, t.Color.Accent, t.Radius.Control)
+				} else {
+					tile.Border(1, border)
 				}
-				tile.Background(bg).Border(bw, border)
+				tile.Background(bg)
 				var cbChanged bool
 				tile.Children(func() {
 					cb := components.Checkbox(c, &checked, bundle.Bundle)
@@ -321,9 +325,11 @@ func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.Node
 	s.benchmarkReasoningView(c)
 
 	selectedBundles := s.remoteSelectedBundleIDs()
-	if len(selectedBundles) == 0 {
-		ui.Text(c, tr(c, "dashboard.candidate.select_bundle_required")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
-	}
+	ui.Box(c.Key("remote-bundle-required-slot")).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+		if len(selectedBundles) == 0 {
+			ui.Text(c, tr(c, "dashboard.candidate.select_bundle_required")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
+		}
+	})
 	canStart := node.Online && !s.busy && !remoteNodeHasActiveJob(node) && hasModel && s.engine != "" && len(selectedBundles) > 0
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -366,21 +372,21 @@ func (s *viewState) remoteSpeedBlockReason(node core.NodeSnapshot, model core.Mo
 func (s *viewState) renderRemoteSpeedConfigBody(c *ui.Context, node core.NodeSnapshot, model core.ModelAsset, hasModel bool) {
 	t := tokens(c)
 	w := s.ensureSpeedWorkspace()
-	segmentedField(c, tr(c, "speed.select.context_tier"), "", &w.context, []components.NativeSelectOption[int]{
-		{Value: inferyard.ContextSpeed64K, Label: "64K"},
-		{Value: inferyard.ContextSpeed128K, Label: "128K"},
-		{Value: inferyard.ContextSpeed256K, Label: "256K"},
-	})
+	var maxCtx *int64
+	if hasModel {
+		maxCtx = model.ContextLength
+	}
+	contextSpeedTierField(c, &w.context, maxCtx)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
-		ui.Text(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
-			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
+			FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 	})
 	reason := s.remoteSpeedBlockReason(node, model, hasModel)
-	if reason != "" {
+	collapseReveal(c, "remote-speed-block-reason", reason != "", 0, func() {
 		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
-	}
+	})
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		if primaryActionButton(c, tr(c, "speed.action.start"), s.actionBusy("start-remote-speed")).

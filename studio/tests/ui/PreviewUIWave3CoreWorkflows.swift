@@ -46,6 +46,7 @@ extension PreviewUITests {
         selectScene("最佳配置 · 有推荐")
         expectText("推荐配置")
         expectTextContaining("通过率持平")
+        expectExists(app.buttons["以此配置运行"], timeout: 5)
         click("存为预设")
         expectExists(app.buttons["保存预设"], timeout: 5)
         keepScreenshot("Sweep recommended winner save preset form")
@@ -62,7 +63,11 @@ extension PreviewUITests {
         expectExists(presetField, timeout: 5)
         presetField.click()
         presetField.typeText("Fast-Preset")
-        expectExists(app.buttons["保存"], timeout: 5)
+        let savePresetBtn = app.buttons["保存"].firstMatch
+        expectExists(savePresetBtn, timeout: 5)
+        if !savePresetBtn.isEnabled {
+            presetField.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        }
         keepScreenshot("Service params drawer named preset save")
         click("保存")
         click("启动服务")
@@ -96,7 +101,7 @@ extension PreviewUITests {
         }
         keepScreenshot("Library extra model roots updated")
 
-        selectTab("引擎")
+        click("引擎")
         expectText("不可用")
         click("检查引擎更新")
         let updateButton = app.buttons["更新 preview-engine · llama-server"].firstMatch

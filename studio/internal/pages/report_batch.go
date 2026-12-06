@@ -37,29 +37,30 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0).Role(ui.RoleNone)
 		chosen := r.run
 		selectRun := studioSelect(c.Key("report-run-select"), &chosen)
+		if !selectRun.Open() && r.runQuery != "" {
+			r.runQuery = ""
+		}
+		var triggerTitleEl ui.Element
 		selectRun.Trigger.Width(340).MaxWidthPercent(100).Label(pickerLabel).Value(currentAria).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, current))
 				ui.Text(c, fmt.Sprintf("#%d", r.run+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
 					TextColor(t.Color.FgTertiary).Width(c.Theme().Rem(2.1)).SingleLine().Shrink(0)
 				renderBrandModelIcon(c, reportModel(current), 14)
-				ui.Text(c, currentTitle).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+				triggerTitleEl = ui.Text(c, currentTitle).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				if currentMetric != "" {
 					ui.Text(c, currentMetric).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
 				}
 			})
 		})
+		tooltipOnParentIfTruncated(c, selectRun.Trigger, triggerTitleEl, currentTitle, currentTitle, t.Type.Caption, 700)
 		selectRun.Popup(func(panel ui.Element) {
 			panel.MinWidth(440).MaxWidth(560)
 			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 				if len(runs) >= 6 {
-					ui.Box(c).FillWidth().Padding(t.Density.Hairline, t.Density.Hairline, t.Density.Tight, t.Density.Hairline).Children(func() {
-						studioTextBox(c.Key("report-run-search"), &r.runQuery, components.TextBoxOptions{
-							LeadingIcon: remixicon.Search(),
-						}).FillWidth().
-							Placeholder(tr(c, "reports.detail.search_runs_placeholder")).
-							Label(tr(c, "reports.detail.search_runs_aria"))
-					})
+					selectRun.SearchField(&r.runQuery).
+						Placeholder(tr(c, "reports.detail.search_runs_placeholder")).
+						Label(tr(c, "reports.detail.search_runs_aria"))
 				}
 				matched := 0
 				components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(320).Children(func() {
@@ -74,21 +75,24 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 							sub := strings.Join(reportRunSubtitleParts(run, facets), " · ")
 							scoreLine := reportRunScoreSummaryFor(c, run)
 							perfLine := reportRunPerfSummary(run, facets.allDecodeSpeed)
-							selectRun.Item(i).Label(itemLabel).Children(func() {
+							item := selectRun.Item(i).Label(itemLabel)
+							var titleEl, subEl ui.Element
+							modelText := reportModel(run)
+							item.Children(func() {
 								ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 									ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, run))
 									ui.Text(c, fmt.Sprintf("#%d", i+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
 										TextColor(t.Color.FgTertiary).Width(c.Theme().Rem(2.1)).Shrink(0).SingleLine()
 									ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-										renderBrandModelIcon(c, reportModel(run), 15)
+										renderBrandModelIcon(c, modelText, 15)
 									})
 									ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-										titleEl := ui.Text(c, reportModel(run)).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine().TruncateMiddle()
+										titleEl = ui.Text(c, modelText).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
 										if selected {
 											titleEl.Bold()
 										}
 										if sub != "" {
-											ui.Text(c, sub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+											subEl = ui.Text(c, sub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 										}
 									})
 									ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(1).Children(func() {
@@ -108,12 +112,26 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 									})
 								})
 							})
+							w := 400
+							if selected {
+								w = 700
+							}
+							var tips []string
+							if isElementTextTruncated(c, titleEl, modelText, modelText, t.Type.Body, w) {
+								tips = append(tips, modelText)
+							}
+							if sub != "" && isElementTextTruncated(c, subEl, sub, sub, t.Type.Caption, 400) {
+								tips = append(tips, sub)
+							}
+							if len(tips) > 0 {
+								studioTooltip(c, item, strings.Join(tips, "\n"))
+							}
 						}
 					})
 				})
 				if matched == 0 {
 					ui.Box(c).FillWidth().Padding(t.Density.Row, t.Density.Stack).Children(func() {
-						ui.Text(c, tr(c, "reports.detail.search_runs_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						prettyText(c, tr(c, "reports.detail.search_runs_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					})
 				}
 			})
@@ -139,28 +157,21 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 	trailing := func() {
 		studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0), func() {
 			inlineBadge(c, trf(c, "reports.list.run_count", "count", len(runs)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
-			sortAria := tr(c, "reports.batch.sort_aria")
-			currentSortLabel := batchSortOptionLabel(c, r.overviewSort)
-			sel := studioSelect(c.Key("report-batch-sort"), &r.overviewSort)
-			sel.Trigger.MinWidth(140).Disabled(r.overviewCollapsed).Label(sortAria).Value(currentSortLabel).Children(func() {
-				ui.Text(c, currentSortLabel).FontSize(t.Type.Caption).SingleLine()
-			})
-			sel.Popup(func(ui.Element) {
-				for _, mode := range []int{batchOverviewSortDefault, batchOverviewSortQuality, batchOverviewSortSpeed} {
-					optLabel := batchSortOptionLabel(c, mode)
-					sel.Item(mode).Label(optLabel).Children(func() {
-						ui.Text(c, optLabel).SingleLine()
-					})
-				}
-			})
-			sel.Trigger.Changed()
+			if !r.overviewCollapsed {
+				sortAria := tr(c, "reports.batch.sort_aria")
+				segmentedControl(c, sortAria, &r.overviewSort, []components.NativeSelectOption[int]{
+					{Value: batchOverviewSortDefault, Label: batchSortOptionLabel(c, batchOverviewSortDefault)},
+					{Value: batchOverviewSortQuality, Label: batchSortOptionLabel(c, batchOverviewSortQuality)},
+					{Value: batchOverviewSortSpeed, Label: batchSortOptionLabel(c, batchOverviewSortSpeed)},
+				})
+			}
 			toggleIcon := remixicon.ChevronUp
 			toggleLabel := tr(c, "reports.batch.collapse")
 			if r.overviewCollapsed {
 				toggleIcon = remixicon.ChevronDown
 				toggleLabel = tr(c, "reports.batch.expand")
 			}
-			if outlineIconButton(c, toggleIcon, toggleLabel).Clicked() {
+			if outlineIconButton(c, toggleIcon, toggleLabel).Expanded(!r.overviewCollapsed).Clicked() {
 				r.overviewCollapsed = !r.overviewCollapsed
 			}
 		})
@@ -226,11 +237,13 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 							ui.Box(c).Size(15, 15).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 								renderBrandModelIcon(c, baseModel, 14)
 							})
-							el := ui.Text(c, modelName).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+							el := ui.Text(c, modelName).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+							w := 400
 							if active {
 								el.Bold()
+								w = 700
 							}
-							studioTooltipIfTruncated(c, el, modelName, modelName, t.Type.Body, active)
+							hoverTooltipIfTruncated(c, el, modelName, modelName, t.Type.Body, w)
 						})
 					case 2:
 						rawEng := reportRunEngine(run)
@@ -250,12 +263,14 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 							eng, colFg = "—", t.Color.FgTertiary
 						}
 						if rawEng != "" {
-							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+							ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 								renderBrandEngineIcon(c, rawEng, 13, colFg)
-								ui.Text(c, eng).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).SingleLine()
+								engEl := ui.Text(c, eng).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).MinWidth(0).SingleLine()
+								hoverTooltipIfTruncated(c, engEl, eng, eng, t.Type.Caption, 400)
 							})
 						} else {
-							ui.Text(c, eng).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).SingleLine()
+							engEl := ui.Text(c, eng).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).MinWidth(0).SingleLine()
+							hoverTooltipIfTruncated(c, engEl, eng, eng, t.Type.Caption, 400)
 						}
 					case bundleCol:
 						b := reportText(run.Facets.BundleLabel)
@@ -263,7 +278,8 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 						if b == "—" {
 							colFg = t.Color.FgTertiary
 						}
-						ui.Text(c, b).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).SingleLine()
+						bEl := ui.Text(c, b).FontSize(t.Type.Caption).TextColor(colFg).MinWidth(0).SingleLine()
+						hoverTooltipIfTruncated(c, bEl, b, b, t.Type.Caption, 400)
 					case qualityCol:
 						q := run.Dashboard.Quality
 						if q.Numerator != nil && q.Denominator != nil && *q.Denominator > 0 {

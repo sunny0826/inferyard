@@ -298,11 +298,11 @@ func (s *viewState) renderHistoryMetadataFooter(c *ui.Context) {
 			disp := trf(c, "dashboard.history.results_root", "path", resultsRoot)
 			pathTxt := ui.Text(c, disp).
 				FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).
-				MaxWidth(460).SingleLine().TruncateMiddle().Selectable()
+				MinWidth(0).MaxWidth(460).SingleLine().TruncateMiddle().Selectable()
 			studioTooltipIfTruncated(c, pathTxt, disp, resultsRoot, t.Type.Caption, false)
 		}
 		if resultsRoot != "" && scannedAt != "" {
-			ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+			ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 		}
 		if scannedAt != "" {
 			ui.Text(c, trf(c, "dashboard.history.meta_scanned", "time", scannedAt)).

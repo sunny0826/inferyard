@@ -1,4 +1,6 @@
 {
+  "engines.badge.recommended": "本机推荐",
+  "engines.page.title": "引擎",
   "engine.action.copy_endpoint": "复制服务地址",
   "engine.action.go_dashboard": "前往测评",
   "engine.action.in_progress": "{action}处理中",

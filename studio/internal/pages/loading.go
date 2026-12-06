@@ -153,8 +153,41 @@ func skeletonCard(c *ui.Context, title string, lines int, label string) {
 }
 
 func pageLoadingSkeleton(c *ui.Context) {
-	skeletonCard(c, "", 4, tr(c, "common.loading.primary_content"))
-	skeletonCard(c, "", 5, tr(c, "common.loading.detail_content"))
+	pageLoadingSkeletonFor(c, "")
+}
+
+func pageLoadingSkeletonFor(c *ui.Context, page string) {
+	t := tokens(c)
+	switch page {
+	case "overview":
+		skeletonCard(c, "", 2, tr(c, "common.loading.primary_content"))
+		for i := range 3 {
+			ui.Box(c.Key("ov-skel-"+string(rune('0'+i)))).FillWidth().Children(func() {
+				skeletonCard(c, "", 2, tr(c, "common.loading.detail_content"))
+			})
+		}
+	case "services":
+		cols := 3
+		if w, _ := c.Size(); w > 0 && w < 760 {
+			cols = 1
+		}
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+			for range 3 {
+				skeletonCard(c, "", 2, tr(c, "common.loading.primary_content"))
+			}
+		})
+		skeletonCard(c, "", 4, tr(c, "common.loading.detail_content"))
+	case "models":
+		cols := modelCardGridColumns(c, 4)
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+			for range cols * 2 {
+				skeletonCard(c, "", 3, tr(c, "common.loading.primary_content"))
+			}
+		})
+	default:
+		skeletonCard(c, "", 4, tr(c, "common.loading.primary_content"))
+		skeletonCard(c, "", 5, tr(c, "common.loading.detail_content"))
+	}
 }
 
 func detailLoadingSkeleton(c *ui.Context) {

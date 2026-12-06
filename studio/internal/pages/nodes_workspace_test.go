@@ -10,7 +10,7 @@ import (
 )
 
 func TestNodeConfigSavesRemoteDownloadDirectory(t *testing.T) {
-	s := remoteFormTestState("library", true)
+	s := remoteFormTestState("overview", true)
 	s.nodes.snapshots[0].Record.Platform = "windows/amd64"
 	s.nodes.snapshots[0].Record.WorkspaceRoot = `C:\Users\me\.inferyard\node\workspace`
 	updates := make(chan func(), 2)

@@ -270,12 +270,12 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 		panel.Role(ui.RoleAlertDialog).Width(c.Theme().Space(135)).MaxWidthPercent(92).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				heading(c, title, 2)
-				components.Text(c, trf(c, "services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).TextColor(t.Color.FgSecondary)
+				prettyText(c, trf(c, "services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).TextColor(t.Color.FgSecondary)
 
 				if len(d.probe.Clients) > 0 {
 					applyMaterial(c, ui.Scroll(c).FillWidth().MaxHeight(160), materialSunken).Children(func() {
 						ui.Column(c).FillWidth().Padding(t.Density.Row, t.Density.Stack).Gap(t.Density.Hairline).Children(func() {
-							ui.Text(c, tr(c, "services.ext_check.clients_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+							balancedText(c, tr(c, "services.ext_check.clients_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 							for _, client := range d.probe.Clients {
 								ui.Text(c, client).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 							}
@@ -285,10 +285,10 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 
 				if d.hasBudget {
 					if canDedicated {
-						components.Text(c, trf(c, "services.ext_check.memory_enough",
+						prettyText(c, trf(c, "services.ext_check.memory_enough",
 							"remaining", fmt.Sprintf("%.1f", d.memoryBudget.RemainingGB),
 							"est", fmt.Sprintf("%.1f", d.memoryBudget.EstimatedGB),
-						)).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+						)).TextColor(t.Color.FgSecondary)
 					} else {
 						noticeBanner(c, noticeBannerOptions{
 							Kind: stateWarning,

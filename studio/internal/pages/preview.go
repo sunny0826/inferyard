@@ -279,7 +279,7 @@ func (p *previewSession) loadScene(index int) {
 
 func (p *previewSession) left(c *ui.Context) {
 	t := tokens(c)
-	ui.Column(c.Key(p.generation)).Fill().MinWidth(0).Children(func() {
+	ui.Column(c.Key(p.generation)).Lang(uiLang(c)).Fill().MinWidth(0).Children(func() {
 		ui.Column(c).FillWidth().Shrink(0).Children(func() {
 			p.state.renderLeftNav(c, false)
 		})
@@ -293,7 +293,7 @@ func (p *previewSession) left(c *ui.Context) {
 			ui.Field(c, sceneFieldLabel, func() {
 				choice := studioSelect(c, &p.scene)
 				currentSceneLabel := tr(c, previewScenes[p.scene].labelKey)
-				choice.Trigger.FillWidth().MinWidth(0).Label(sceneFieldLabel).Value(currentSceneLabel).Children(func() { ui.Text(c, currentSceneLabel).SingleLine() })
+				choice.Trigger.FillWidth().MinWidth(0).Label(sceneFieldLabel).Value(currentSceneLabel).Children(func() { ui.Text(c, currentSceneLabel).MinWidth(0).SingleLine() })
 				choice.Popup(func(ui.Element) {
 					components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "preview.scene.list_aria")).MaxHeight(280).Children(func() {
 						for i, scene := range previewScenes {
@@ -324,7 +324,7 @@ func (p *previewSession) left(c *ui.Context) {
 				ui.Field(c, paletteFieldLabel, func() {
 					choice := studioSelect(c, &accentIdx)
 					currentPaletteLabel := tr(c, studioAccentSpecs[accentIdx].labelKey)
-					choice.Trigger.FillWidth().MinWidth(0).Label(paletteFieldLabel).Value(currentPaletteLabel).Children(func() { ui.Text(c, currentPaletteLabel).SingleLine() })
+					choice.Trigger.FillWidth().MinWidth(0).Label(paletteFieldLabel).Value(currentPaletteLabel).Children(func() { ui.Text(c, currentPaletteLabel).MinWidth(0).SingleLine() })
 					choice.Popup(func(ui.Element) {
 						components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "preview.palette.list_aria")).MaxHeight(220).Children(func() {
 							for i, spec := range studioAccentSpecs {
@@ -355,7 +355,7 @@ func (p *previewSession) left(c *ui.Context) {
 				currentFontLabel := tr(c, studioFontSizeSpecFor(chosenFont).labelKey)
 				ui.Field(c, fontFieldLabel, func() {
 					choice := studioSelect(c, &chosenFont)
-					choice.Trigger.FillWidth().MinWidth(0).Label(fontFieldLabel).Value(currentFontLabel).Children(func() { ui.Text(c, currentFontLabel).SingleLine() })
+					choice.Trigger.FillWidth().MinWidth(0).Label(fontFieldLabel).Value(currentFontLabel).Children(func() { ui.Text(c, currentFontLabel).MinWidth(0).SingleLine() })
 					choice.Popup(func(ui.Element) {
 						for _, spec := range studioFontSizeSpecs {
 							label := tr(c, spec.labelKey)
@@ -381,9 +381,9 @@ func (p *previewSession) left(c *ui.Context) {
 					p.syncNativeLanguage()
 					p.reapplyPreviewLocale(l10n.LocaleForSetting(previewLanguageModeString(p.languageMode)))
 				}
-				ui.Text(c, tr(c, "preview.mode_caption")).TextColor(c.Theme().TextMuted)
+				prettyText(c, tr(c, "preview.mode_caption")).TextColor(c.Theme().TextMuted)
 				if p.noticeKey != "" {
-					ui.Text(c, tr(c, p.noticeKey)).Role(ui.RoleStatus).TextColor(stateColor(c, stateWarning))
+					prettyText(c, tr(c, p.noticeKey)).Role(ui.RoleStatus).TextColor(stateColor(c, stateWarning))
 				}
 			})
 		})
@@ -392,10 +392,10 @@ func (p *previewSession) left(c *ui.Context) {
 
 func (p *previewSession) content(c *ui.Context) {
 	if p.state != nil && p.state.selected == "design_system" {
-		ui.Column(c.Key(p.generation)).Fill().Children(func() { p.designSystemView(c) })
+		ui.Column(c.Key(p.generation)).Lang(uiLang(c)).Fill().Children(func() { p.designSystemView(c) })
 		return
 	}
-	ui.Column(c.Key(p.generation)).Fill().Children(func() { p.state.contentView(c) })
+	ui.Column(c.Key(p.generation)).Lang(uiLang(c)).Fill().Children(func() { p.state.contentView(c) })
 }
 func (p *previewSession) showNotice() {
 	p.noticeKey = "preview.notice.unsupported"

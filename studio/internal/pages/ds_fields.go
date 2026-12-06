@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -48,7 +49,7 @@ type studioSelectParts[T comparable] struct {
 func (s *studioSelectParts[T]) Popup(build func(panel ui.Element)) ui.Element {
 	t := tokens(s.ctx)
 	return s.SelectParts.Popup(func(panel ui.Element) {
-		panel.Padding(t.Density.Tight).Radius(t.Radius.Floating).
+		panel.Lang(uiLang(s.ctx)).Padding(t.Density.Tight).Radius(t.Radius.Floating).
 			Gradient(t.Color.Elevated, t.Color.Elevated, 0).
 			Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
 			TextColor(t.Color.FgPrimary)
@@ -84,10 +85,13 @@ func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick 
 	t := tokens(c)
 	tabs := ui.TabsBase(c, selected, len(labels))
 	tabs.List.Gap(theme.Space(1))
+	if len(labels) > 0 {
+		tabs.List.Label(strings.Join(labels, " / "))
+	}
 	var active ui.Element
 	tabs.List.Children(func() {
 		for i, label := range labels {
-			tab := tabs.Tab(i).Padding(theme.Space(2), theme.Space(3)).FocusRing(false)
+			tab := tabs.Tab(i).Shrink(0).Padding(theme.Space(2), theme.Space(3)).FocusRing(false)
 			on := i == *selected
 			if on && onActiveClick != nil && tab.Clicked() {
 				onActiveClick()
@@ -159,20 +163,7 @@ func switchField(c *ui.Context, label, description string, on *bool) ui.Element 
 }
 
 func labeledSwitchRow(c *ui.Context, label, description, switchLabel string, on *bool) ui.Element {
-	t := tokens(c)
-	return ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
-		labelCol := ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline)
-		if on != nil && labelCol.Clicked() {
-			*on = !*on
-		}
-		labelCol.Children(func() {
-			ui.Text(c, label).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-			if description != "" {
-				ui.Text(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			}
-		})
-		components.Switch(c, on, switchLabel, components.SwitchOptions{HideLabel: true})
-	})
+	return labeledSwitchRowDisabled(c, label, description, switchLabel, "", on, false)
 }
 
 func monoField(c *ui.Context, label, description, placeholder, errMsg string, value *string) ui.Element {
@@ -213,23 +204,45 @@ func listRow(c *ui.Context, opts listRowOptions) ui.Element {
 	if opts.OnClick != nil {
 		row.Role(ui.RoleButton).Focusable().OnClick(opts.OnClick)
 	}
+	var titleEl, subEl ui.Element
 	row.Children(func() {
 		if opts.Leading != nil {
 			opts.Leading()
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
-			title := ui.Text(c, opts.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+			titleEl = ui.Text(c, opts.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 			if opts.Selected || opts.BoldTitle {
-				title.Bold()
+				titleEl.Bold()
 			}
 			if opts.Subtitle != "" {
-				ui.Text(c, opts.Subtitle).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				subEl = ui.Text(c, opts.Subtitle).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 			}
 		})
 		if opts.Trailing != nil {
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(opts.Trailing)
 		}
 	})
+	titleWeight := 400
+	if opts.Selected || opts.BoldTitle {
+		titleWeight = 700
+	}
+	if opts.OnClick != nil {
+		var tips []string
+		if isElementTextTruncated(c, titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight) {
+			tips = append(tips, opts.Title)
+		}
+		if opts.Subtitle != "" && isElementTextTruncated(c, subEl, opts.Subtitle, opts.Subtitle, t.Type.Caption, 400) {
+			tips = append(tips, opts.Subtitle)
+		}
+		if len(tips) > 0 {
+			studioTooltip(c, row, strings.Join(tips, "\n"))
+		}
+	} else {
+		studioTooltipIfTruncated(c, titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight >= 700)
+		if opts.Subtitle != "" {
+			studioTooltipIfTruncated(c, subEl, opts.Subtitle, opts.Subtitle, t.Type.Caption, false)
+		}
+	}
 	return row
 }
 

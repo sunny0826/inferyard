@@ -9,7 +9,7 @@ mise run test:studio-ui       # Daily: 8 core workflows
 mise run test:studio-ui:full  # Full: all 17 workflows (8 daily + 9 full-only; also run by CI)
 ```
 
-Workflow coverage spans preparation to report, cancellation, Context Speed (success/history/missing-timing/retry), first-use recommendations, dense resource charts, multi-model batch reports, multi-service/exit recovery, updates/notifications, LM Studio manual binding, CLI outdated upgrade & long-report pagination, Best Config / Sweep (parameter grid, combo funnel, recommended preset save), Service parameters/presets & orphan recovery, Library extra roots & engine updates, cross-machine report comparison / SVG showcase / Share Card export, Remote Nodes (pairing, tunnels/logs, remote library, config drawer), and Settings (appearance, About diagnostics, live `en` <-> `zh-Hans` switching).
+Workflow coverage spans preparation to report, cancellation, Context Speed (success/history/missing-timing/retry), first-use recommendations, dense resource charts, multi-model batch reports, multi-service/exit recovery, updates/notifications, LM Studio manual binding, CLI outdated upgrade & long-report pagination, Best Config / Sweep (parameter grid, combo funnel, recommended preset save), Service parameters/presets & orphan recovery, Models extra roots & Engines updates, cross-machine report comparison / SVG showcase / Share Card export, Remote Nodes (pairing, tunnels/logs, remote models/engines, config drawer), and Settings (appearance, About diagnostics, live `en` <-> `zh-Hans` switching).
 
 Watch for the macOS automation authorization prompt on first launch and keep the desktop unlocked throughout the run. Artifacts (`run.json`, `xcodebuild.log`, `Results.xcresult`) are written to a new `studio/build/ui-e2e/run-*` directory.
 
@@ -31,7 +31,7 @@ To drive a real production `InferYard Studio.app` window (without `--debug-ui`) 
 mise run test:studio-ui:polystrata
 ```
 
-`tests/ui/run_polystrata.py` (`PolystrataRealUITests`) auto-discovers `~/.inferyard/engines/polystrata*/installation.json`, Studio `settings.json`, or `~/PolyStrata/installation.json` (override via `--installation` or `INFERYARD_POLYSTRATA_INSTALLATION`), clones local PolyStrata assets via APFS copy-on-write into an isolated temporary workspace and `HOME`, verifies **Library**, **Services** (standalone launch, live `/v1/chat/completions` probe, multi-process memory reporting, clean stop), and **Benchmarks** (**Thinking Mode** toggle and `zh-svg-pelican` through `studio.json` **View Report**), and asserts that the host `~/.inferyard` directory remains untouched. This task is intentionally excluded from CI workflows; `PolystrataRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.
+`tests/ui/run_polystrata.py` (`PolystrataRealUITests`) auto-discovers `~/.inferyard/engines/polystrata*/installation.json`, Studio `settings.json`, or `~/PolyStrata/installation.json` (override via `--installation` or `INFERYARD_POLYSTRATA_INSTALLATION`), clones local PolyStrata assets via APFS copy-on-write into an isolated temporary workspace and `HOME`, verifies **Models**, **Engines**, **Services** (standalone launch, live `/v1/chat/completions` probe, multi-process memory reporting, clean stop), and **Benchmarks** (**Thinking Mode** toggle and `zh-svg-pelican` through `studio.json` **View Report**), and asserts that the host `~/.inferyard` directory remains untouched. This task is intentionally excluded from CI workflows; `PolystrataRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.
 
 ## Local real-machine Bonsai 2.5 27B UI E2E (not in CI)
 
@@ -41,7 +41,7 @@ To drive a real production `InferYard Studio.app` window (without `--debug-ui`) 
 mise run test:studio-ui:bonsai
 ```
 
-`tests/ui/run_bonsai.py` (`BonsaiRealUITests`) auto-discovers `llama.cpp` (PrismML Fork) (`b12232+`) and local Bonsai 2.5 27B GGUF weights under `~/.inferyard` or Studio `settings.json` (override via `--engine` / `--model` or `INFERYARD_BONSAI_ENGINE` / `INFERYARD_BONSAI_MODEL`), stages them via APFS copy-on-write into an isolated temporary workspace and `HOME`, verifies **Library**, **Services** (standalone launch, live `/v1/chat/completions` probe, real multi-GiB memory reporting, clean stop), and **Benchmarks** (`zh-svg-pelican` -> `studio.json` **View Report**), and asserts that host asset directories and `~/.inferyard` remain untouched. `BonsaiRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.
+`tests/ui/run_bonsai.py` (`BonsaiRealUITests`) auto-discovers `llama.cpp` (PrismML Fork) (`b12232+`) and local Bonsai 2.5 27B GGUF weights under `~/.inferyard` or Studio `settings.json` (override via `--engine` / `--model` or `INFERYARD_BONSAI_ENGINE` / `INFERYARD_BONSAI_MODEL`), stages them via APFS copy-on-write into an isolated temporary workspace and `HOME`, verifies **Models**, **Engines**, **Services** (standalone launch, live `/v1/chat/completions` probe, real multi-GiB memory reporting, clean stop), and **Benchmarks** (`zh-svg-pelican` -> `studio.json` **View Report**), and asserts that host asset directories and `~/.inferyard` remain untouched. `BonsaiRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.
 
 ## Real-machine multi-engine one-click upgrade & run UI E2E
 
@@ -61,7 +61,7 @@ mise run test:studio-ui:engines:ci  # Lightweight CI tier: llama-cpp, mlx-lm, vl
 | `vllm` | `0.31.0+cpu` + `vllm-metal 0.31.0` | Paired macOS arm64 GitHub Release wheels (`EngineUpdateActionVenv`) | `HuggingFaceTB/SmolLM2-135M-Instruct` (~260 MiB) | **Services** (`/v1/chat/completions` HTTP 200) |
 | `polystrata` | Local install downgraded to `v0.2.20-poly.4` | Managed 4-stage `prepare-polystrata` reusing CoW `polystrata-data` | Smallest existing local PolyStrata Pack (`strata-*.json`) | **Services** (`/v1/chat/completions` HTTP 200) |
 
-Non-managed catalog entries (`LM Studio` external desktop app) are verified in the **Library -> Engines** catalog view. `test:studio-ui:engines:ci` runs daily in [nightly.yml](../../../.github/workflows/nightly.yml) on `macos-15`, while full `test:studio-ui:engines` (`polystrata` included) stays local-only due to unified memory requirements. `EnginesRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.
+Non-managed catalog entries (`LM Studio` external desktop app) are verified in the **Engines** catalog view. `test:studio-ui:engines:ci` runs daily in [nightly.yml](../../../.github/workflows/nightly.yml) on `macos-15`, while full `test:studio-ui:engines` (`polystrata` included) stays local-only due to unified memory requirements. `EnginesRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.
 
 ## Local real-machine 5-minute idle pairing expiry UI E2E (not in CI)
 

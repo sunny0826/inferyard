@@ -173,14 +173,20 @@ func (p *previewSession) dsHeaderCard(c *ui.Context, spec studioAccentSpec) {
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
 			ui.Text(c, tr(c, "preview.ds.jump_hint")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-			if inlineButton(c, components.ButtonOutline, tr(c, "nav.benchmarks")).Clicked() {
-				p.state.selectPage("benchmarks")
+			if inlineButton(c, components.ButtonOutline, tr(c, "nav.overview")).Clicked() {
+				p.state.selectPage("overview")
 			}
 			if inlineButton(c, components.ButtonOutline, tr(c, "nav.services")).Clicked() {
 				p.state.selectPage("services")
 			}
-			if inlineButton(c, components.ButtonOutline, tr(c, "nav.library")).Clicked() {
-				p.state.selectPage("library")
+			if inlineButton(c, components.ButtonOutline, tr(c, "nav.models")).Clicked() {
+				p.state.selectPage("models")
+			}
+			if inlineButton(c, components.ButtonOutline, tr(c, "nav.engines")).Clicked() {
+				p.state.selectPage("engines")
+			}
+			if inlineButton(c, components.ButtonOutline, tr(c, "nav.benchmarks")).Clicked() {
+				p.state.selectPage("benchmarks")
 			}
 			if inlineButton(c, components.ButtonOutline, tr(c, "nav.reports")).Clicked() {
 				p.state.selectPage("reports")

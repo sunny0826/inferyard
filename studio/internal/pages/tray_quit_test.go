@@ -109,9 +109,9 @@ func TestNavigateFromTraySwitchesRemoteViewToLocalAndGuardsUnsavedSettings(t *te
 		return nil
 	}
 
-	s.navigateFromTray("library")
-	if switchedNode != core.LocalNodeID || s.nodes.activeID != core.LocalNodeID || s.selected != "library" {
-		t.Fatalf("expected switch to local node and library page, got switched=%q active=%q page=%q", switchedNode, s.nodes.activeID, s.selected)
+	s.navigateFromTray("models")
+	if switchedNode != core.LocalNodeID || s.nodes.activeID != core.LocalNodeID || s.selected != "models" {
+		t.Fatalf("expected switch to local node and models page, got switched=%q active=%q page=%q", switchedNode, s.nodes.activeID, s.selected)
 	}
 
 	s.selected = "settings"

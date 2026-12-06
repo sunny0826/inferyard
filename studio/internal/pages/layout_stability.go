@@ -52,6 +52,11 @@ func captionLineHeight(c *ui.Context) float32 {
 	return max(float32(16), float32(math.Ceil(float64(h))))
 }
 
+func badgeRowMinHeight(c *ui.Context) float32 {
+	t := tokens(c)
+	return max(float32(28), captionLineHeight(c)+t.Density.Tight*2+2)
+}
+
 func shellLabelLineHeight(c *ui.Context) float32 {
 	t := tokens(c)
 	_, h := c.MeasureText(0, ui.Span{Text: "Ag", Size: t.Type.ShellLabel})
@@ -64,7 +69,7 @@ func boldStableWidth(c *ui.Context, label string, size float32) float32 {
 }
 
 func tabularSampleWidth(c *ui.Context, sample string, size float32, weight int) float32 {
-	span := ui.Span{Text: sample, Size: size, Weight: weight}
+	span := ui.Span{Text: sample, Size: size, Weight: weight, Features: "tnum"}
 	w, _ := c.MeasureText(0, span)
 	return float32(math.Ceil(float64(w))) + 2
 }
@@ -214,14 +219,18 @@ func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) ui.Element {
 	slot.Children(func() {
 		switch {
 		case errMsg != "":
-			msgEl = ui.Text(c, errMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).Role(ui.RoleAlert)
+			msgEl = prettyText(c, errMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).Role(ui.RoleAlert)
 		case hint != "":
-			msgEl = ui.Text(c, hint).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			msgEl = prettyText(c, hint).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		default:
 			ui.Box(c).Height(lineH)
 		}
 	})
 	return msgEl
+}
+
+func selectFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
+	studioSelectField(c, "", name, description, selected, options, true)
 }
 
 func elapsedPillMinWidth(c *ui.Context) float32 {

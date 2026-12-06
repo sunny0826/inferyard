@@ -34,7 +34,7 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 		message = customHeadline
 	}
 	diagText := formatErrorDiagnostics(e, message)
-	host := ui.Column(c.Key("error-banner-" + e.Code)).FillWidth()
+	host := ui.Column(c.Key("error-banner-" + e.Code)).FillWidth().Transition(collapseTransition(c))
 	pendingToast := ui.Local(host, "copy-diag-toast", func() *toastSpec { return nil })
 	if *pendingToast != nil {
 		spec := **pendingToast
@@ -106,7 +106,7 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 				t := tokens(c)
 				scale := stateScale(c, stateDanger)
 				for _, msg := range extraLines {
-					ui.Text(c, msg).TextColor(scale.Fg)
+					prettyText(c, msg).TextColor(scale.Fg)
 				}
 				if detailText != "" {
 					ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
@@ -313,7 +313,7 @@ func settingsFormSection(c *ui.Context, opts settingsFormOptions) {
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
 		ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
-			ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				heading(c, opts.Title, 2).Grow(1).MinWidth(0).SingleLine()
 				if opts.Dirty {
 					badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})

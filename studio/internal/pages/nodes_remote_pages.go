@@ -41,10 +41,14 @@ func queueTaskIndicator(c *ui.Context, running bool) {
 
 func (s *viewState) remoteNodePage(c *ui.Context, page string) {
 	switch page {
+	case "overview":
+		s.overviewView(c)
 	case "services":
 		s.servicesView(c)
-	case "library":
-		s.libraryView(c)
+	case "models":
+		s.modelsPageView(c)
+	case "engines":
+		s.enginesPageView(c)
 	case "benchmarks":
 		if s.detailID != "" {
 			s.detailView(c)
@@ -243,7 +247,16 @@ func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
 		t := tokens(c)
 		st := s.remoteEngineUI()
 		platform := nodeTargetPlatform(node)
-		release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], family.Releases, platform)
+		hasStable, hasNonStable := false, false
+		for _, r := range family.Releases {
+			if r.Channel == "stable" {
+				hasStable = true
+			} else {
+				hasNonStable = true
+			}
+		}
+		releases := filterEngineReleases(family.Releases, st.drawerStableOnly)
+		release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], releases, platform)
 		build := pickEngineBuildForPlatformPref(st, family.ID, release, platform, nodePrefersCUDA(node))
 		installable := remoteEngineBuildInstallable(build, platform)
 		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
@@ -251,8 +264,8 @@ func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
 				if family.Description != "" {
 					ui.Text(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 				}
-				s.engineDrawerConfigSection(c, st, family, family.Releases, release, []string{platform},
-					platform, release.BuildsForPlatform(platform), build, platform, false)
+				s.engineDrawerConfigSection(c, st, family, releases, release, []string{platform},
+					platform, release.BuildsForPlatform(platform), build, platform, hasStable && hasNonStable)
 				s.engineDrawerArtifactsSection(c, build)
 				s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
 			})
@@ -296,9 +309,13 @@ func remoteLibraryDrawerFooter(c *ui.Context, open *bool, label string, disabled
 }
 
 func remoteModelSourceControl(c *ui.Context, label string, source *string) {
-	segmentedControl(c, label, source, []components.NativeSelectOption[string]{
-		{Value: core.DownloadSourceHuggingFace, Label: remoteDownloadSourceLabel(core.DownloadSourceHuggingFace)},
-		{Value: core.DownloadSourceModelScope, Label: remoteDownloadSourceLabel(core.DownloadSourceModelScope)},
+	t := tokens(c)
+	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+		ui.Text(c, tr(c, "downloads.models.source_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Role(ui.RoleNone)
+		segmentedControl(c, label, source, []components.NativeSelectOption[string]{
+			{Value: core.DownloadSourceModelScope, Label: remoteDownloadSourceLabel(core.DownloadSourceModelScope)},
+			{Value: core.DownloadSourceHuggingFace, Label: remoteDownloadSourceLabel(core.DownloadSourceHuggingFace)},
+		})
 	})
 }
 

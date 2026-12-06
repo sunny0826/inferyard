@@ -171,7 +171,8 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 		trigger := ui.Row(c.Key("node-switcher-trigger")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).
 			Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
 			Background(t.Color.Surface).Border(1, t.Color.BorderDefault).
-			Role(ui.RoleButton).Focusable().Label(tr(c, "nodes.switcher.list_aria"))
+			Role(ui.RolePopUpButton).Focusable().Expanded(s.nodes.switcherOpen).
+			Label(tr(c, "nodes.switcher.list_aria")).Value(s.nodeName(c, active))
 		if trigger.Pressed() {
 			trigger.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
 		} else if trigger.Hovered() || s.nodes.switcherOpen {
@@ -203,10 +204,10 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 						if gpuHint := distinctNodeGPUHint(active, hw); gpuHint != "" {
 							ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 								renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
-								ui.Text(c, hw).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+								ui.Text(c, hw).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
 							})
 						} else {
-							ui.Text(c, hw).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+							ui.Text(c, hw).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 						}
 					}
 				})
@@ -251,22 +252,42 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 			slots.hasUpgrade = true
 		}
 	}
-	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+	col := ui.Column(c.Key("node-switcher-popover-body")).FillWidth().Gap(t.Density.Row)
+	searchSt := ui.Local(col, "node-switcher-search", func() selectSearchState { return selectSearchState{} })
+	col.Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-			ui.Text(c, tr(c, "nodes.popover.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
-			ui.Text(c, trf(c, "nodes.popover.summary", "online", online, "total", len(nodes))).
+			ui.Text(c, tr(c, "nodes.popover.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
+			popSummary := trf(c, "nodes.popover.summary", "online", online, "total", len(nodes))
+			sumEl := ui.Text(c, popSummary).
 				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, sumEl, popSummary, popSummary, t.Type.Caption, false)
 			refreshIconButton(c, tr(c, "nodes.popover.check_all"), s.nodes.checkAllBusy).
 				Size(28, 28).Disabled(s.busy || s.nodes.checkAllBusy || len(s.nodes.checking) > 0).OnClick(s.checkAllNodes)
 		})
 
+		if len(nodes) >= selectSearchThreshold {
+			ph := tr(c, "common.select.search_placeholder")
+			studioTextBox(c.Key("node-switcher-query"), &searchSt.query, components.TextBoxOptions{LeadingIcon: remixicon.Search()}).
+				FillWidth().Placeholder(ph).Label(tr(c, "nodes.popover.title") + " · " + ph)
+		} else if searchSt.query != "" {
+			searchSt.query = ""
+		}
+
+		matched := 0
 		components.ScrollView(c, components.ScrollViewOptions{}).MaxHeight(310).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
 				for _, node := range nodes {
+					if !selectQueryMatches(searchSt.query, s.nodeName(c, node), s.nodeHardwareLabel(c, node)) {
+						continue
+					}
+					matched++
 					s.renderNodeSwitcherRow(c, node, node.Record.NodeID == activeID, slots)
 				}
 			})
 		})
+		if matched == 0 {
+			studioSelectNoMatch(c, searchSt.query, len(nodes))
+		}
 
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		addRow := ui.Row(c.Key("popover-add-node")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
@@ -285,7 +306,9 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 			ui.Box(c).Size(34, 20).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				components.Icon(c, remixicon.Plus).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
 			})
-			ui.Text(c, tr(c, "nodes.switcher.add")).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).SingleLine()
+			addLabel := tr(c, "nodes.switcher.add")
+			addTxt := ui.Text(c, addLabel).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+			tooltipOnParentIfTruncated(c, addRow, addTxt, addLabel, addLabel, t.Type.Body, 400)
 		})
 	})
 }
@@ -362,7 +385,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 		selectBtn := ui.Row(c.Key("switcher-sel-"+nodeID)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).
 			Radius(t.Radius.Control).FocusRingOffset(-2).
-			Role(ui.RoleButton).Focusable().Label(tr(c, "nodes.action.switch") + " · " + name)
+			Role(ui.RoleButton).Focusable().AccessSelected(selected).Label(tr(c, "nodes.action.switch") + " · " + name)
 		if selected {
 			row.Background(t.Color.AccentSelection)
 		} else if selectBtn.Pressed() {
@@ -377,7 +400,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 		selectBtn.Children(func() {
 			s.renderNodeSwitcherAvatar(c, node, selected, dotKind)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
 					txt := ui.Text(c, name).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Shrink(1).MinWidth(0).SingleLine()
 					if selected {
 						txt.Bold()
@@ -387,30 +410,34 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 						inlineBadge(c, "v"+ver, stateWarning, badgeOptions{Size: sizeSM})
 					}
 					if statusText != "" {
-						ui.Text(c, statusText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(statusColor).Shrink(0).SingleLine()
+						statusMinW := tabularSampleWidth(c, tr(c, "nodes.status.checking"), t.Type.ShellLabel, 400)
+						ui.Box(c).MinWidth(statusMinW).Shrink(0).AlignItems(ui.Start).Children(func() {
+							ui.Text(c, statusText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(statusColor).SingleLine()
+						})
 					}
 				})
-				if len(subParts) > 0 {
-					hwText := strings.Join(subParts, " · ")
-					if gpuHint := distinctNodeGPUHint(node, hwText); gpuHint != "" {
-						ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					if len(subParts) > 0 {
+						hwText := strings.Join(subParts, " · ")
+						if gpuHint := distinctNodeGPUHint(node, hwText); gpuHint != "" {
 							renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
 							ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-						})
-					} else {
-						ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						} else {
+							ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						}
 					}
-				}
+				})
 			})
 		})
 
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2), func() {
 			if slots.hasUpgrade {
-				if visible, _ := s.nodeUpgradeVisible(node); visible {
-					s.nodeSwitcherUpgradeButton(c, node)
-				} else {
-					ui.Box(c).Size(28, 28).Shrink(0)
-				}
+				ui.Box(c.Key("node-upgrade-slot-"+nodeID)).Size(28, 28).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
+					Transition(collapseTransition(c)).Children(func() {
+					if visible, _ := s.nodeUpgradeVisible(node); visible {
+						s.nodeSwitcherUpgradeButton(c, node)
+					}
+				})
 			}
 
 			checkLabel := tr(c, "nodes.action.check")

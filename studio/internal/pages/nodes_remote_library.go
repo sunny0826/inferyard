@@ -42,9 +42,13 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 						} else {
 							modelIconBox(c, dl.Title, 22, t.Radius.XS)
 						}
-						if node.Online && dl.State == "downloading" {
-							downloadStageDot(c, "remote-dl-dots-"+dl.TaskID, dl.Stage, dlProgress, 14)
-						}
+						ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							if node.Online && dl.State == "downloading" {
+								downloadStageDot(c, "remote-dl-dots-"+dl.TaskID, dl.Stage, dlProgress, 14)
+							} else {
+								ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(stateScale(c, downloadStateKind(dl.State)).Solid)
+							}
+						})
 						ui.Text(c, dl.Title).Bold().FontSize(t.Type.Body).MinWidth(0).SingleLine()
 						if srcLabel != "" {
 							inlineBadge(c, srcLabel, stateNeutral, badgeOptions{Size: sizeSM})
@@ -68,7 +72,7 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 						ui.Box(c).MinWidth(progressMinW).Shrink(0).AlignItems(ui.End).Children(func() {
 							ui.Text(c, progressText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 						})
-						studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+						studioTooltipGroup(c, ui.Row(c).Shrink(0).MinWidth(76).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 							if dl.State == "failed" {
 								updEng := ""
 								if targets := s.nodes.engineUpdateTargets[node.Record.NodeID]; targets != nil {
@@ -127,37 +131,49 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 				heading(c, tr(c, "downloads.starter.heading"), 2)
 				ui.Text(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary)
 			})
+			if ghostButton(c, tr(c, "overview.rec.go_benchmarks")).Clicked() {
+				s.switchWorkspace(workspaceBenchmark)
+			}
 			remoteModelSourceControl(c, tr(c, "nodes.lib.rec_source_label"), &s.nodes.remoteModelSource)
 		})
 
-		ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
+		chosenIdx := selected
+		ui.RadioGroup(c.Key("remote-starter-options-grid"), func() {
 			for i, opt := range opts {
 				idx, option := i, opt
 				installed := remoteModelInstalled(assets, starterOptionTitle(option))
-				s.starterOptionRow(c, "remote-starter-opt-"+option.ModelID, option, idx == selected, installed, true, hasScoreCol, hasSpeedCol, defaultSpeedKey, func() {
-					if s.nodes.remoteStarterSelected == nil {
-						s.nodes.remoteStarterSelected = make(map[string]int)
-					}
-					s.nodes.remoteStarterSelected[nodeID] = idx
-				})
+				s.starterOptionRow(c, "remote-starter-opt-"+option.ModelID, option, &chosenIdx, idx, installed, true, hasScoreCol, hasSpeedCol, defaultSpeedKey)
 			}
-		})
+		}).FillWidth().Gap(t.Density.Stack).Label(tr(c, "downloads.starter.heading"))
+		if chosenIdx != selected {
+			if s.nodes.remoteStarterSelected == nil {
+				s.nodes.remoteStarterSelected = make(map[string]int)
+			}
+			s.nodes.remoteStarterSelected[nodeID] = chosenIdx
+		}
 
 		s.renderStarterRecommendedArgsStrip(c, "remote-starter-recommended-args", chosen)
 
-		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
+		applyMaterial(c, ui.Row(c.Key("remote-starter-action-bar-"+nodeID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(12, t.Card.PaddingX).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
 			req := remoteStarterRequest(chosen, s.nodes.remoteModelSource, nodeTargetPlatform(node))
+			modelReady := remoteModelInstalled(assets, req.Title) || remoteModelInstalled(assets, remoteModelURLTitle(req.SourceURL)) || remoteModelInstalled(assets, starterOptionTitle(chosen))
+			_, hasMatchedModel := s.matchStarterInstalledModel(chosen)
+			_, hasMatchedEngine := s.matchStarterInstalledEngine(chosen)
 			if !node.Online {
 				ui.Text(c, tr(c, "nodes.lib.rec_offline_hint")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
-			} else if req.SourceURL == "" {
+			} else if !modelReady && req.SourceURL == "" {
 				ui.Text(c, tr(c, "nodes.lib.rec_source_unavailable")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
 			} else {
 				ui.Box(c).Grow(1)
 			}
 			inFlight := remoteDownloadInFlight(node, req.Title, req.SourceURL)
+			if !inFlight && modelReady && hasMatchedModel && hasMatchedEngine {
+				s.renderStarterInstalledCTAs(c, chosen)
+				return
+			}
 			ctaLabel := trf(c, "nodes.lib.rec_cta", "node", name)
 			ctaVariant := components.ButtonPrimary
-			ctaDisabled := !node.Online || s.busy || req.SourceURL == "" || remoteModelInstalled(assets, req.Title) || remoteModelInstalled(assets, remoteModelURLTitle(req.SourceURL))
+			ctaDisabled := !node.Online || s.busy || req.SourceURL == "" || modelReady
 			if inFlight {
 				ctaLabel = tr(c, "downloads.action.downloading")
 				ctaVariant = components.ButtonSecondary

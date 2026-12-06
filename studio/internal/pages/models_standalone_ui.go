@@ -110,7 +110,7 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 				if model.ContextLength != nil && *model.ContextLength > 0 {
 					ctxHint = trf(c, "models.serve.drawer.context_limit", "limit", strconv.FormatInt(*model.ContextLength, 10))
 				}
-				selectField(c, tr(c, "models.serve.drawer.context"), ctxHint, &s.standalone.contextPreset, ctxOptions)
+				selectFieldStableHint(c, tr(c, "models.serve.drawer.context"), ctxHint, &s.standalone.contextPreset, ctxOptions)
 				collapseReveal(c, "standalone-drawer-custom-ctx", s.standalone.contextPreset == standaloneCustomContext, 0, func() {
 					field(c, tr(c, "models.serve.drawer.context_custom_label"), &s.standalone.customContext)
 				})

@@ -8,6 +8,7 @@
   "sweep.action.hide_command": "收起启动命令",
   "sweep.action.hide_log": "收起日志",
   "sweep.action.log_short": "日志",
+  "sweep.action.run_with_config": "以此配置运行",
   "sweep.action.save_preset": "存为预设",
   "sweep.action.show_command": "展开启动命令",
   "sweep.action.show_log": "展开日志",

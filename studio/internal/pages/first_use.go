@@ -114,9 +114,9 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 				badge(c, asset.label+" · "+status, kind, badgeOptions{Style: badgeDot})
 			}
 		})
-		if s.registry.Refreshing {
+		collapseReveal(c, "onboarding-assets-refreshing", s.registry.Refreshing, 0, func() {
 			ui.Text(c, tr(c, "onboarding.assets.refreshing")).TextColor(t.Color.FgSecondary)
-		}
+		})
 		errorView(c, s.registry.ModelError)
 		shown := map[string]bool{}
 		for _, bundle := range s.taskBundles() {
@@ -130,9 +130,9 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 				shown[reason] = true
 			}
 		}
-		if s.engineState.State == "orphaned" {
+		collapseReveal(c, "onboarding-stop-orphan", s.engineState.State == "orphaned", 0, func() {
 			s.stopOrphanButton(c)
-		}
+		})
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			outlineIconButton(c, remixicon.FolderOpen, tr(c, "onboarding.assets.use_existing")).OnClick(func() {
@@ -140,13 +140,12 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 					s.openLocalEngineWizard("")
 					return
 				}
-				s.libraryTab = libraryTabModels
-				s.navigateTo("library", "")
+				s.navigateTo("models", "")
 			})
 			if s.activeDownloadCount() > 0 {
-				primaryButton(c, tr(c, "onboarding.assets.view_install")).OnClick(func() { s.navigateTo("library", "") })
+				primaryButton(c, tr(c, "onboarding.assets.view_install")).OnClick(func() { s.navigateTo("models", "") })
 			} else if !hasStarter {
-				primaryButton(c, tr(c, "onboarding.assets.go_downloads")).OnClick(func() { s.navigateTo("library", "") })
+				primaryButton(c, tr(c, "onboarding.assets.go_downloads")).OnClick(func() { s.navigateTo("overview", "") })
 			}
 		})
 	})

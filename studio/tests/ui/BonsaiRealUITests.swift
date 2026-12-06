@@ -56,13 +56,13 @@ final class BonsaiRealUITests: XCTestCase {
         let engineHint = enginePrefix.hasSuffix(" · ") ? String(enginePrefix.dropLast(3)) : enginePrefix
         let modelOption = "\(chosenModel) · GGUF"
 
-        click("模型库")
+        click("模型")
         expectText("已安装的模型", timeout: 25)
         for modelFile in allModels {
             expectText("\(modelFile) · GGUF", timeout: 25)
         }
 
-        clickSectionSwitch("引擎", timeout: 10)
+        click("引擎")
         expectText("已安装的引擎", timeout: 15)
         wait("PrismML llama-cpp engine is verified", timeout: 90) {
             self.anyTextContains(engineHint)
@@ -139,7 +139,7 @@ final class BonsaiRealUITests: XCTestCase {
                 && !self.anyTextContains("服务停止中")
         }
 
-        click("测评")
+        clickSectionSwitch("测评工作区", timeout: 10)
         let newBenchBtn = buttonMatching("新建测评")
         let engineMenu = app.popUpButtons["引擎"].firstMatch
         wait("Benchmarks page renders", timeout: 20) {

@@ -70,7 +70,7 @@
   "core.catalog.reason.lmstudio_manual": "Install LM Studio and load a model separately, then register installation.json in Settings to connect to the running service.",
   "core.catalog.reason.manual_engine_register": "Download manually and register the local engine.",
   "core.catalog.reason.polystrata_managed": "Automated local setup via inferyard engine prepare-polystrata.",
-  "core.catalog.reason.python_wheel_venv": "Install the Python package in a dedicated virtual environment, then add installation.json in Library → Engines.",
+  "core.catalog.reason.python_wheel_venv": "Install the Python package in a dedicated virtual environment, then add installation.json in Engines.",
   "core.catalog.runtime.linux_cuda_cublas.title": "CUDA Runtime · Linux cuBLAS 12.8 x64",
   "core.catalog.runtime.linux_cuda_cudart.title": "CUDA Runtime · Linux cudart 12.8 x64",
   "core.catalog.runtime.win_cuda.title": "CUDA Runtime · Windows CUDA 12.4 x64",

@@ -241,5 +241,6 @@
   "nodes.lib.upgrade_engine": "Upgrade on This Machine",
   "nodes.toast.online": "{node} is online.",
   "nodes.lib.extra_roots_label": "Extra model directories",
-  "nodes.lib.rec_source_unavailable": "This recommended setup has no direct model download for this machine."
+  "nodes.lib.rec_source_unavailable": "This recommended setup has no direct model download for this machine.",
+  "nodes.compare.same_report_disabled": "Choose two different reports to compare."
 }

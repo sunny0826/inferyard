@@ -70,7 +70,7 @@
   "core.catalog.reason.lmstudio_manual": "LM Studio 需自行安装并加载模型，再在设置页注册 installation.json 连接已有服务。",
   "core.catalog.reason.manual_engine_register": "请手动下载并注册本地引擎。",
   "core.catalog.reason.polystrata_managed": "通过 inferyard engine prepare-polystrata 自动准备本地环境。",
-  "core.catalog.reason.python_wheel_venv": "Python 安装包需在独立虚拟环境安装，再在「模型库 → 引擎」中添加 installation.json。",
+  "core.catalog.reason.python_wheel_venv": "Python 安装包需在独立虚拟环境安装，再在「引擎」页中添加 installation.json。",
   "core.catalog.runtime.linux_cuda_cublas.title": "CUDA 运行时 · Linux cuBLAS 12.8 x64",
   "core.catalog.runtime.linux_cuda_cudart.title": "CUDA 运行时 · Linux cudart 12.8 x64",
   "core.catalog.runtime.win_cuda.title": "CUDA 运行时 · Windows CUDA 12.4 x64",

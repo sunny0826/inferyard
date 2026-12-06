@@ -90,7 +90,7 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 	t := tokens(c)
 	nc := s.notifications()
 	inbox := nc.inboxItems()
-	ui.Column(c).FillWidth().Children(func() {
+	ui.Column(c.Key("notif-inbox-panel")).FillWidth().MinHeight(140).Transition(sizeHeightTransition(c)).Children(func() {
 		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Stack, t.Density.Section).Children(func() {
 			ui.Text(c, tr(c, "notif.title")).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).

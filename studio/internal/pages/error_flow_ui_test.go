@@ -315,8 +315,7 @@ func TestBannerDiagnosticsStandaloneCardErrorNodeErrorAndDownloadDismiss(t *test
 		}
 	}
 
-	s := readyState("library")
-	s.libraryTab = libraryTabModels
+	s := readyState("models")
 	s.registry = core.Registry{
 		Models: []core.ModelAsset{{Name: "Qwen3-8B-Q4_K_M.gguf", Format: "gguf", Path: "/models/Qwen3-8B-Q4_K_M.gguf", Available: true}},
 	}

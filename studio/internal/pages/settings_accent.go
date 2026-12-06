@@ -40,36 +40,38 @@ func (s *viewState) accentColorRow(c *ui.Context) {
 			ui.Text(c, tr(c, spec.labelKey)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
 
-		studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(6), func() {
-			for _, candidate := range studioAccentSpecs {
-				candidate := candidate
-				active := candidate.id == selected
-				swatchColor := candidate.light.accent
-				if dark {
-					swatchColor = candidate.dark.accent
-				}
-				label := tr(c, candidate.labelKey)
+		chosen := selected
+		studioTooltipGroup(c, ui.Box(c), func() {
+			ui.RadioGroup(c, func() {
+				for _, candidate := range studioAccentSpecs {
+					candidate := candidate
+					active := candidate.id == chosen
+					swatchColor := candidate.light.accent
+					if dark {
+						swatchColor = candidate.dark.accent
+					}
+					label := tr(c, candidate.labelKey)
 
-				ring := ui.Box(c.Key("accent-"+candidate.id)).Size(30, 30).Radius(t.Radius.Full).
-					AlignItems(ui.Center).Justify(ui.Center).
-					Role(ui.RoleButton).Focusable().Label(label)
-				switch {
-				case active:
-					ring.Border(2, swatchColor).Background(t.Color.Surface)
-				case ring.Hovered():
-					ring.Border(1.5, t.Color.BorderStrong)
-				default:
-					ring.Border(2, ui.Color{})
+					ring := ui.RadioBase(c.Key("accent-"+candidate.id), &chosen, candidate.id).Size(30, 30).Radius(t.Radius.Full).
+						AlignItems(ui.Center).Justify(ui.Center).Label(label)
+					switch {
+					case active:
+						ring.Border(2, swatchColor).Background(t.Color.Surface)
+					case ring.Hovered():
+						ring.Border(2, t.Color.BorderStrong)
+					default:
+						ring.Border(2, ui.Color{})
+					}
+					ring.Children(func() {
+						ui.Box(c).Size(22, 22).Radius(t.Radius.Full).Background(swatchColor).Border(1, rim)
+					})
+					studioTooltip(c, ring, label)
 				}
-				if ring.Clicked() {
-					s.changeAccentMode(candidate.id)
-				}
-				ring.Children(func() {
-					ui.Box(c).Size(22, 22).Radius(t.Radius.Full).Background(swatchColor).Border(1, rim)
-				})
-				studioTooltip(c, ring, label)
-			}
+			}).Row().AlignItems(ui.Center).Gap(6).Label(tr(c, "settings.appearance.accent_label"))
 		})
+		if chosen != selected {
+			s.changeAccentMode(chosen)
+		}
 	})
 }
 

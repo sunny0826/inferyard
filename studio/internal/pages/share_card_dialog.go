@@ -255,7 +255,8 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 		panel.Width(modalW)
 		ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, title).FontWeight(650).FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).SingleLine()
+				titleEl := ui.Text(c, title).FontWeight(650).FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, titleEl, title, title, t.Type.CardTitle, true)
 				if st.imgW > 0 && st.imgH > 0 {
 					sizeLabel := trf(c, "share_card.dialog.size_badge", "width", st.imgW, "height", st.imgH)
 					inlineBadge(c, sizeLabel, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
@@ -293,10 +294,10 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 					} else if st.rendering {
 						ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 							dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, "")
-							ui.Text(c, tr(c, "share_card.dialog.rendering")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+							prettyText(c, tr(c, "share_card.dialog.rendering")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 						})
 					} else if st.renderErr != "" {
-						ui.Text(c, tr(c, "share_card.dialog.render_failed")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
+						prettyText(c, tr(c, "share_card.dialog.render_failed")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
 					}
 				})
 			}
@@ -305,17 +306,27 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 				changed := false
 				ui.Column(c).FillWidth().Gap(t.Density.Section).Children(func() {
 					if len(st.spec.AllowedTemplates) > 1 {
+						prevTpl := st.opts.Template
 						ui.Column(c).FillWidth().Gap(t.Density.Tight + 2).Children(func() {
-							ui.Text(c, tr(c, "share_card.field.template")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
-							ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+							balancedText(c, tr(c, "share_card.field.template")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
+							ui.RadioGroup(c.Key("share-card-template"), func() {
 								for _, tpl := range st.spec.AllowedTemplates {
 									active := st.opts.Template == tpl
 									label := tr(c, shareCardTemplateLabelKey(tpl))
-									item := ui.ButtonBase(c).FillWidth().Height(t.Control.SM).Radius(t.Radius.Control).
+									item := ui.RadioBase(c, &st.opts.Template, tpl).FillWidth().Height(t.Control.SM).Radius(t.Radius.Control).
 										Padding(0, 10).AlignItems(ui.Center).Justify(ui.Start).Label(label)
-									if active {
-										item.Background(t.Color.AccentSelection).Border(1, t.Color.Accent.Alpha(0.45))
-									} else {
+									switch {
+									case active:
+										bdr := t.Color.Accent.Alpha(0.45)
+										if c.Preferences().HighContrast {
+											bdr = t.Color.Accent
+										}
+										item.Background(t.Color.AccentSelection).Border(1, bdr)
+									case item.Pressed():
+										item.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
+									case item.Hovered():
+										item.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderDefault)
+									default:
 										item.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
 									}
 									item.Children(func() {
@@ -326,13 +337,12 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 											txt.TextColor(t.Color.FgPrimary)
 										}
 									})
-									if item.Clicked() && !active {
-										st.opts.Template = tpl
-										changed = true
-									}
 								}
-							})
+							}).FillWidth().Gap(t.Density.Tight).Label(tr(c, "share_card.field.template"))
 						})
+						if st.opts.Template != prevTpl {
+							changed = true
+						}
 					}
 
 					prevRatio := st.opts.Ratio
@@ -356,7 +366,7 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 
 					if strings.TrimSpace(st.spec.Hardware) != "" {
 						ui.Column(c).FillWidth().Gap(t.Density.Tight + 2).Children(func() {
-							ui.Text(c, tr(c, "share_card.field.privacy")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
+							balancedText(c, tr(c, "share_card.field.privacy")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
 							if components.Checkbox(c, &st.opts.HideHardware, tr(c, "share_card.field.hide_hardware")).Changed() {
 								changed = true
 							}
@@ -416,7 +426,7 @@ func shareCardSegmented[T comparable](c *ui.Context, title string, selected *T, 
 		}
 	}
 	ui.Column(c).FillWidth().Gap(t.Density.Tight + 2).Children(func() {
-		ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
+		balancedText(c, title).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
 		seg := ui.SegmentedBase(c, &idx, len(options))
 		trackR := t.Radius.Control
 		itemR := concentricRadius(trackR, 2)
@@ -424,18 +434,30 @@ func shareCardSegmented[T comparable](c *ui.Context, title string, selected *T, 
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(title).Children(func() {
 			for i, opt := range options {
 				active := i == idx
-				item := seg.Segment(i).Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).
+				item := seg.Segment(i).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).
 					Padding(5, 6).Radius(itemR).Label(opt.Label)
 				if active {
-					applyShadow(item.Background(t.Color.Surface).Border(1, t.Color.BorderSubtle), t.Elevation.XS)
+					bdr := t.Color.BorderSubtle
+					if c.Preferences().HighContrast {
+						bdr = stateColor(c, stateActive)
+					}
+					applyShadow(item.Background(t.Color.Surface).Border(1, bdr), t.Elevation.XS)
+				} else if item.Pressed() {
+					item.Background(t.Color.SurfacePressed).Border(1, ui.Color{})
+				} else if item.Hovered() {
+					item.Background(t.Color.Surface.Alpha(.6)).Border(1, ui.Color{})
+				} else {
+					item.Border(1, ui.Color{})
 				}
 				item.Children(func() {
-					lbl := ui.Text(c, opt.Label).FontSize(t.Type.Caption).SingleLine()
-					if active {
-						lbl.FontWeight(600).TextColor(t.Color.FgPrimary)
-					} else {
-						lbl.TextColor(t.Color.FgSecondary)
-					}
+					ui.Box(c).MinWidth(boldStableWidth(c, opt.Label, t.Type.Caption)).AlignItems(ui.Center).Children(func() {
+						lbl := ui.Text(c, opt.Label).FontSize(t.Type.Caption).SingleLine()
+						if active {
+							lbl.FontWeight(600).TextColor(t.Color.FgPrimary)
+						} else {
+							lbl.TextColor(t.Color.FgSecondary)
+						}
+					})
 				})
 			}
 		})

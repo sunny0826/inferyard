@@ -24,15 +24,16 @@ func speedElapsedRow(c *ui.Context, r *speedTask, elapsed string, pct int, embed
 				staticStatusDot(c, stateColor(c, speedStageStateKind(r.stage)))
 			}
 		})
-		ui.Text(c, trf(c, "speed.task.completed_count", "completed", r.completed)).Bold().FontFeatures("tnum")
-		ui.Box(c).MinWidth(elapsedPillMinWidth(c)).Children(func() {
+		ui.Text(c, trf(c, "speed.task.completed_count", "completed", r.completed)).Bold().FontFeatures("tnum").Shrink(0).SingleLine()
+		elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
+		ui.Box(c).MinWidth(elapsedMinW).Children(func() {
 			if elapsed != "" {
-				ui.Text(c, "· "+elapsed).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				ui.Text(c, "· "+elapsed).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 			}
 		})
 		if embedBar {
 			ui.Box(c).Grow(1)
-			ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, speedStageStateKind(r.stage)))
+			ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, speedStageStateKind(r.stage))).Shrink(0).SingleLine()
 		}
 	})
 }
@@ -105,10 +106,13 @@ func (s *viewState) speedResultView(c *ui.Context) {
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 		modelIconBox(c, s.modelIconHint(r.model), 32, t.Radius.SM)
-		ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
-			ui.Text(c, r.model+" · "+r.engine+" · "+inferyard.ContextSpeedBundleID).
-				Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine().Selectable()
-			ui.Text(c, metaText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			resTitle := r.model + " · " + r.engine + " · " + inferyard.ContextSpeedBundleID
+			titleEl := ui.Text(c, resTitle).
+				Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().Selectable()
+			studioTooltipIfTruncated(c, titleEl, resTitle, resTitle, t.Type.Body, true)
+			metaEl := ui.Text(c, metaText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, metaEl, metaText, metaText, t.Type.Caption, false)
 		})
 		computeBackendBadge(c, s.speedTaskBackend(r))
 		inlineBadge(c, tr(c, speedStageKeys[r.stage]), stageKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
@@ -157,12 +161,12 @@ func (s *viewState) speedResultView(c *ui.Context) {
 		}
 		reportSectionCard(c, remixicon.Gauge, tr(c, "speed.result.card_title"), nil, func() {
 			if r.summary != nil {
-				ui.Text(c, tr(c, "speed.result.valid_median")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, tr(c, "speed.result.valid_median")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				if r.result != nil && r.result.Summary != nil {
 					v := r.result.Summary.Columns
 					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 						Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-						ui.Text(c, trf(c, "speed.result.range",
+						prettyText(c, trf(c, "speed.result.range",
 							"time_min", fmt.Sprintf("%.2f", v.Time.Min),
 							"time_max", fmt.Sprintf("%.2f", v.Time.Max),
 							"prefill_min", fmt.Sprintf("%.2f", v.Prefill.Min),
@@ -174,7 +178,7 @@ func (s *viewState) speedResultView(c *ui.Context) {
 				}
 				speedTable(c.Key("speed-summary"), &w.table, tr(c, "speed.table.summary_label"), r, []speedSample{*r.summary})
 			} else {
-				ui.Text(c, trf(c, "speed.result.valid_partial", "valid", r.validCount())).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				prettyText(c, trf(c, "speed.result.valid_partial", "valid", r.validCount())).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				if len(r.samples) > 0 {
 					speedTable(c.Key("speed-partial"), &w.table, tr(c, "speed.table.partial_label"), nil, r.samples)
 				}
@@ -193,7 +197,7 @@ func speedResultFolds(c *ui.Context, w *speedWorkspace, r *speedTask) {
 				reason = speedReasonsLabel(loc, r.result.Measurement.Reasons)
 			}
 			if reason != "" {
-				ui.Text(c, reason).TextColor(stateColor(c, stateWarning))
+				prettyText(c, reason).TextColor(stateColor(c, stateWarning))
 			}
 			for i, sample := range r.samples {
 				if r.result != nil {
@@ -202,10 +206,10 @@ func speedResultFolds(c *ui.Context, w *speedWorkspace, r *speedTask) {
 					sample.missing = speedMissingLabels(loc, raw.Columns)
 				}
 				if sample.missing != "" {
-					ui.Text(c, trf(c, "speed.result.sample_missing", "index", i+1, "detail", sample.missing)).TextColor(stateColor(c, stateWarning))
+					prettyText(c, trf(c, "speed.result.sample_missing", "index", i+1, "detail", sample.missing)).FontFeatures("tnum").TextColor(stateColor(c, stateWarning))
 				}
 				if sample.reason != "" {
-					ui.Text(c, trf(c, "speed.result.sample_reason", "index", i+1, "reason", sample.reason)).TextColor(stateColor(c, stateWarning))
+					prettyText(c, trf(c, "speed.result.sample_reason", "index", i+1, "reason", sample.reason)).FontFeatures("tnum").TextColor(stateColor(c, stateWarning))
 				}
 			}
 		})

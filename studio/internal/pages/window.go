@@ -10,19 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 )
-
-var navigation = []struct {
-	id, labelKey string
-	icon         func() *ui.SVG
-}{
-	{"benchmarks", "nav.benchmarks", remixicon.Play},
-	{"services", "nav.services", remixicon.Server},
-	{"library", "nav.library", remixicon.Layers},
-	{"reports", "nav.reports", remixicon.FileText},
-}
 
 func New(ctx context.Context, service *core.Service, page string, hooks ...WindowHooks) func(core.Event) bool {
 	ctx, cancel := context.WithCancel(ctx)
@@ -138,27 +127,26 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 	}()
 	return s.shouldSuppressOSNotification
 }
-func firstOpen(page string, first bool) string {
+func firstOpen(page string, _ bool) string {
 	if strings.TrimPrefix(page, "/") != "" {
 		return pageID(page)
 	}
-	if first {
-		return "services"
-	}
-	return "services"
+	return "overview"
 }
 
 func canonicalPageID(page string) string {
 	page = strings.TrimPrefix(strings.TrimSpace(page), "/")
 	switch page {
-	case "benchmarks", "services", "library", "reports", "settings":
+	case "overview", "services", "models", "engines", "benchmarks", "reports", "settings":
 		return page
 	case "dashboard":
 		return "benchmarks"
-	case "models", "downloads", "device":
-		return "library"
+	case "library", "downloads":
+		return "models"
+	case "device":
+		return "overview"
 	default:
-		return "services"
+		return "overview"
 	}
 }
 
@@ -263,7 +251,7 @@ type viewState struct {
 	appliedCLIGen                                                                                           uint64
 	requestedDetail                                                                                         string
 	selected, detailID                                                                                      string
-	libraryTab                                                                                              int
+	uiWorkspace, lastInferencePage, lastBenchmarkPage                                                       string
 	libraryHwExpanded                                                                                       bool
 	benchFlowOpen                                                                                           bool
 	sidebarServiceOpen, sidebarQueueOpen, sidebarDownloadOpen                                               bool
@@ -479,7 +467,7 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 }
 
 func (s *viewState) view(c *ui.Context) {
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+	ui.Row(c).Lang(uiLang(c)).Fill().AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c).Width(205).Shrink(0).FillHeight().Children(func() {
 			s.leftNav(c)
 			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(sidebar.HeaderHeight(c)).

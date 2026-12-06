@@ -79,18 +79,20 @@ func (r *reportViewState) categoryView(c *ui.Context, run core.ReportRun) {
 				}
 				switch col {
 				case 0:
-					ui.Text(c, reportText(label)).Bold().SingleLine()
+					catLabel := reportText(label)
+					catEl := ui.Text(c, catLabel).Bold().MinWidth(0).SingleLine()
+					hoverTooltipIfTruncated(c, catEl, catLabel, catLabel, t.Type.Body, 700)
 				case 1:
 					rateText := reportRate(category.Rate)
 					ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						ui.Text(c, rateText).Bold().FontFeatures("tnum").SingleLine()
+						ui.Text(c, rateText).Bold().FontFeatures("tnum").Shrink(0).SingleLine()
 						if run.Dashboard.Quality.Complete && category.Rate.Numerator != nil && category.Rate.Denominator != nil && *category.Rate.Denominator > 0 {
 							ratio := float64(*category.Rate.Numerator) / float64(*category.Rate.Denominator)
 							barColor := t.Color.Success.Solid
 							if ratio < 0.5 {
 								barColor = t.Color.Warning.Solid
 							}
-							ui.Text(c, fmt.Sprintf("%.0f%%", ratio*100)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+							ui.Text(c, fmt.Sprintf("%.0f%%", ratio*100)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
 							reportRatioBar(c, ratio, 64, 6, barColor)
 						}
 					})
@@ -183,7 +185,8 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 				badgeMinW := tabularSampleWidth(c, badgeSample, c.Theme().Rem(.86), 400) + t.Density.Row*2
 				inlineBadge(c, badgeText, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft}).MinWidth(badgeMinW)
 				pageStatus := trf(c, "chart.table.page_status", "page", r.requestsPage+1, "totalPages", pages, "count", filteredCount)
-				pageSample := trf(c, "chart.table.page_status", "page", pages, "totalPages", pages, "count", totalCount)
+				maxPages := max(1, (totalCount+reportRequestPageSize-1)/reportRequestPageSize)
+				pageSample := trf(c, "chart.table.page_status", "page", maxPages, "totalPages", maxPages, "count", totalCount)
 				ui.Box(c).MinWidth(tabularSampleWidth(c, pageSample, t.Type.Caption, 400)).Shrink(0).AlignItems(ui.End).Children(func() {
 					ui.Text(c, pageStatus).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 				})

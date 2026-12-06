@@ -73,9 +73,16 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 					{Value: serviceParamsTierBalanced, Label: tr(c, "services.params.tier.balanced")},
 					{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
 					{Value: serviceParamsTierThroughput, Label: tr(c, "services.params.tier.throughput")},
-					{Value: serviceParamsTierCustom, Label: tr(c, "services.params.tier.custom"), Disabled: !isCustom},
 				}
-				segmentedField(c, tr(c, "services.params.tier.label"), "", &tierVal, tierOpts)
+				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
+						ui.Text(c, tr(c, "services.params.tier.label")).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
+						if isCustom {
+							inlineBadge(c, tr(c, "services.params.tier.custom"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+						}
+					})
+					segmentedControlNoClamp(c, "service-params-tier", tr(c, "services.params.tier.label"), &tierVal, tierOpts).AlignSelf(ui.Start)
+				})
 				if tierVal != prevTier && tierVal != serviceParamsTierCustom {
 					s.applyServiceParamsTier(tierVal)
 					req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
@@ -92,7 +99,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				}
 				ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
 					prevCtx := st.contextPreset
-					selectField(c, tr(c, "services.params.context_label"), ctxHint, &st.contextPreset, ctxOpts)
+					selectFieldStableHint(c, tr(c, "services.params.context_label"), ctxHint, &st.contextPreset, ctxOpts)
 					if st.contextPreset != prevCtx {
 						st.tier = serviceParamsTierCustom
 					}
@@ -105,7 +112,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				})
 
 				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
-					labeledSwitchRow(c, tr(c, "services.params.lan_label"), tr(c, "services.params.lan_desc"), tr(c, "services.params.lan_switch_label"), &st.lanAccess)
+					labeledCheckboxRow(c, tr(c, "services.params.lan_label"), tr(c, "services.params.lan_desc"), &st.lanAccess)
 					collapseReveal(c, "service-params-lan-warn", st.lanAccess, t.Density.Tight, func() {
 						noticeBanner(c, noticeBannerOptions{
 							Kind:    stateWarning,
@@ -225,17 +232,16 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 		if len(engineOpts) == 0 {
 			st.engine = ""
 			if !s.remoteView() && s.checks.Checking > 0 {
-				ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
+				prettyText(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
 			} else if s.remoteView() || !s.engineVerifyPending {
 				noticeBanner(c, noticeBannerOptions{
 					Kind:    stateWarning,
 					Size:    bannerCompact,
 					Message: tr(c, "models.serve.drawer.no_engine"),
 					Actions: func() {
-						if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.empty.go_library")).Clicked() {
+						if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.params.go_engines")).Clicked() {
 							st.open = false
-							s.libraryTab = libraryTabEngines
-							s.navigateTo("library", "")
+							s.navigateTo("engines", "")
 						}
 					},
 				})
@@ -271,10 +277,9 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 				Size:    bannerCompact,
 				Message: trf(c, "services.params.no_compat_models", "format", formatHint),
 				Actions: func() {
-					if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.empty.go_library")).Clicked() {
+					if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.params.go_models")).Clicked() {
 						st.open = false
-						s.libraryTab = libraryTabModels
-						s.navigateTo("library", "")
+						s.navigateTo("models", "")
 					}
 				},
 			})

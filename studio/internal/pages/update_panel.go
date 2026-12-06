@@ -70,23 +70,34 @@ func (s *viewState) updateHeaderBadge(c *ui.Context) {
 	theme := c.Theme()
 	t := tokens(c)
 	color := stateColor(c, kind)
+	iconSlot := theme.Space(4)
+	var maxLabelW float32
+	for _, sample := range []string{
+		label,
+		trf(c, "update.badge.downloading_pct", "pct", 100),
+		tr(c, "update.badge.verifying"),
+		tr(c, "update.badge.ready"),
+	} {
+		if w := tabularSampleWidth(c, sample, t.Type.Caption, 400); w > maxLabelW {
+			maxLabelW = w
+		}
+	}
 	b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
 		Height(headerControlSize(c)).Padding(0, t.Density.Row, 0, max(4, t.Density.Row-2)).Radius(max(t.Radius.SM, t.Radius.Control-1)).
+		MinWidth(maxLabelW + iconSlot + t.Density.Tight + t.Density.Row*2).
 		Transition(collapseTransition(c)).
 		Label(label)
-	if st.State == core.UpdateDownloading {
-		sample := trf(c, "update.badge.downloading_pct", "pct", 100)
-		b.MinWidth(tabularSampleWidth(c, sample, t.Type.Caption, 400) + theme.Space(4) + t.Density.Tight + t.Density.Row*2)
-	}
 	b.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			if animated {
-				if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
-					dotProgressMorph(c, "update-header-dots", pat, val, 14, dotCol, "")
+			ui.Box(c).Size(iconSlot, iconSlot).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				if animated {
+					if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
+						dotProgressMorph(c, "update-header-dots", pat, val, 14, dotCol, "")
+					}
+				} else {
+					components.Icon(c, icon).Size(iconSlot, iconSlot).TextColor(color)
 				}
-			} else {
-				components.Icon(c, icon).Size(theme.Space(4), theme.Space(4)).TextColor(color)
-			}
+			})
 			ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine().TextColor(color)
 		})
 	})
@@ -118,35 +129,38 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 		st.State == core.UpdateVerifying || st.State == core.UpdateApplying
 	hasUpdateDetail := st.Release != nil || st.State == core.UpdateReadyToApply || st.State == core.UpdateError
 
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
+	ui.Row(c.Key("update-setting-row")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).
+		Transition(sizeHeightTransition(c)).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline).Children(func() {
-			ui.Text(c, tr(c, "update.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+			balancedText(c, tr(c, "update.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, versionText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				ui.Text(c, versionText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 				if cliText != "" {
 					cliColor := t.Color.FgSecondary
 					if cliHighlighted {
 						cliColor = stateColor(c, cliKind)
 					}
-					ui.Text(c, "· "+cliText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(cliColor)
+					ui.Text(c, "· "+cliText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(cliColor).SingleLine()
 				}
 				if statusText != "" {
-					ui.Text(c, "· "+statusText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind))
+					ui.Text(c, "· "+statusText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind)).SingleLine()
 				}
 			})
 		})
 		ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			if hasUpdateDetail {
+				ui.Box(c.Key("update-setting-view-btn")).Transition(collapseTransition(c)).Children(func() {
+					if outlineButton(c, tr(c, "update.action.view")).Clicked() {
+						s.updateDialogOpen = true
+					}
+				})
+			}
 			if button(c, tr(c, "update.action.check")).Disabled(checkingOrBusy).Clicked() {
 				s.updateDialogOpen = true
 				s.triggerUpdateCheck()
 			}
 			if updateExternalButton(c, tr(c, "update.prompt.view_changelog")).Clicked() {
 				s.openUpdateURL(c, updateChangelogURL(st))
-			}
-			if hasUpdateDetail {
-				if outlineButton(c, tr(c, "update.action.view")).Clicked() {
-					s.updateDialogOpen = true
-				}
 			}
 		})
 	})
@@ -188,8 +202,8 @@ func (s *viewState) updateChangelogCard(c *ui.Context, st core.UpdateState) {
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
-					ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-					ui.Text(c, subtitle).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					balancedText(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+					prettyText(c, subtitle).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				})
 			})
 			if updateExternalButton(c, tr(c, "update.action.open_release")).Clicked() {
@@ -211,20 +225,22 @@ func (s *viewState) updateDialog(c *ui.Context) {
 		panel.Width(c.Theme().Space(125)).MaxWidthPercent(92).Children(func() {
 			ui.Column(c).FillWidth().MinHeight(200).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
-						dotMatrix(c, dotMatrixOptions{
-							Key:        "update-dialog-status-dots",
-							Pattern:    pat,
-							Lattice:    dots.LatticeCircle,
-							Size:       18,
-							Grid:       dotStatusGrid(18),
-							Color:      dotCol,
-							Value:      val,
-							Enter:      true,
-							Morph:      dots.MorphFly,
-							Decorative: true,
-						})
-					}
+					ui.Box(c).Size(18, 18).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
+							dotMatrix(c, dotMatrixOptions{
+								Key:        "update-dialog-status-dots",
+								Pattern:    pat,
+								Lattice:    dots.LatticeCircle,
+								Size:       18,
+								Grid:       dotStatusGrid(18),
+								Color:      dotCol,
+								Value:      val,
+								Enter:      true,
+								Morph:      dots.MorphFly,
+								Decorative: true,
+							})
+						}
+					})
 					heading(c, tr(c, "update.title"), 2).Grow(1).MinWidth(0).SingleLine()
 					if st.Release != nil {
 						badge(c, "v"+strings.TrimPrefix(st.CurrentVersion, "v")+" → v"+st.Release.Version, stateActive, badgeOptions{Size: sizeSM})
@@ -249,7 +265,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 					if st.State == core.UpdateUpToDate {
 						msg = tr(c, "update.dialog.up_to_date_msg")
 					}
-					ui.Text(c, msg).TextColor(t.Color.FgSecondary)
+					prettyText(c, msg).TextColor(t.Color.FgSecondary)
 					updateDialogActions(c, func() {
 						if button(c, tr(c, "common.close")).Clicked() {
 							s.updateDialogOpen = false
@@ -264,7 +280,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 					})
 				case core.UpdateChecking:
 					progressBar(c, -1, tr(c, "update.progress.checking"))
-					ui.Text(c, tr(c, "update.dialog.checking_msg")).TextColor(t.Color.FgSecondary)
+					prettyText(c, tr(c, "update.dialog.checking_msg")).TextColor(t.Color.FgSecondary)
 					updateDialogActions(c, func() {
 						if button(c, tr(c, "common.close")).Clicked() {
 							s.updateDialogOpen = false

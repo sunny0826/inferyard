@@ -252,10 +252,9 @@ func seedPreviewNodeFleet(s *viewState) {
 func previewNodeRemoteLibraryScene(s *viewState) {
 	seedPreviewNodeFleet(s)
 	s.nodes.activeID = previewWinNodeID
-	s.selected = "library"
-	s.libraryTab = libraryTabRecommended
+	s.selected = "overview"
 	if os.Getenv("INFERYARD_DEBUG_REMOTE_TAB") == "models" {
-		s.libraryTab = libraryTabModels
+		s.selected = "models"
 	}
 	s.nodes.switcherOpen = os.Getenv("INFERYARD_DEBUG_SWITCHER_OPEN") == "1"
 	if p, ok := s.preview.(*previewSession); ok {
@@ -272,7 +271,7 @@ func previewNodeRemoteLibraryScene(s *viewState) {
 func previewNodeConfigDrawerScene(s *viewState) {
 	seedPreviewNodeFleet(s)
 	s.nodes.activeID = previewWinNodeID
-	s.selected = "library"
+	s.selected = "overview"
 	s.openNodeConfig(previewCloudNodeID)
 }
 

@@ -32,8 +32,7 @@ func TestStandaloneModelCardDismissesSvcErrorAndShowsSubsequentFailures(t *testi
 	const modelPath = "/models/Qwen3-8B-Q4_K_M.gguf"
 	model := core.ModelAsset{Name: modelName, Format: "gguf", Path: modelPath, Available: true}
 
-	s := readyState("library")
-	s.libraryTab = libraryTabModels
+	s := readyState("models")
 	s.registry = core.Registry{Models: []core.ModelAsset{model}}
 	s.engineState = core.EngineState{
 		ServiceID:  "svc-qwen-1",
@@ -107,7 +106,7 @@ func TestLaunchStandaloneRequestBindsFailurePageToOrigin(t *testing.T) {
 	}
 	defer svc.Shutdown(context.Background())
 
-	s := readyState("library")
+	s := readyState("models")
 	s.ctx = context.Background()
 	s.service = svc
 	updates := make(chan func(), 2)
@@ -131,14 +130,14 @@ func TestLaunchStandaloneRequestBindsFailurePageToOrigin(t *testing.T) {
 	if s.failure == nil {
 		t.Fatal("expected StartStandalone on unconfigured service to set s.failure")
 	}
-	if s.failurePage != "library" {
-		t.Fatalf("expected failurePage bound to origin 'library', got %q", s.failurePage)
+	if s.failurePage != "models" {
+		t.Fatalf("expected failurePage bound to origin 'models', got %q", s.failurePage)
 	}
 
 	tt := testUI(s.view, 1120, 800)
 	tt.Frame()
 	if s.failure != nil {
-		t.Fatal("expected origin-bound 'library' failure banner to clear instead of rendering on 'reports'")
+		t.Fatal("expected origin-bound 'models' failure banner to clear instead of rendering on 'reports'")
 	}
 }
 
@@ -151,8 +150,7 @@ func TestEngineStateLineRendersLocalizedReasonAndErrorDetail(t *testing.T) {
 		Family: "llama-cpp",
 		Path:   "/engines/llama-b5000/llama-server",
 	}
-	s := readyState("library")
-	s.libraryTab = libraryTabEngines
+	s := readyState("engines")
 	s.registry = core.Registry{Engines: []core.EngineAsset{eng}}
 	s.checks = core.EngineCheckOverview{
 		Supported: true,

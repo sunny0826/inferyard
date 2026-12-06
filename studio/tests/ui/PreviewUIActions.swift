@@ -323,6 +323,10 @@ extension PreviewUITests {
         return found
     }
 
+    func switchWorkspace(_ name: String, timeout: TimeInterval = 5) {
+        _ = selectSegment(name, timeout: timeout)
+    }
+
     func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {
         let card = app.groups.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
         let titleEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch

@@ -156,8 +156,8 @@ func TestPreviewNotificationsCenterAndDesignSystem(t *testing.T) {
 	}
 	click(t, tt, l10n.TR("notif.action.view_and_retry"))
 	tt.Frame()
-	if nc.bellOpen || nc.unreadCount() != 3 || s.selected != "library" || s.libraryTab != libraryTabEngines {
-		t.Fatalf("expected view_and_retry to close bell and open library engines: bell=%v unread=%d page=%q tab=%d", nc.bellOpen, nc.unreadCount(), s.selected, s.libraryTab)
+	if nc.bellOpen || nc.unreadCount() != 3 || s.selected != "engines" {
+		t.Fatalf("expected view_and_retry to close bell and open engines page: bell=%v unread=%d page=%q", nc.bellOpen, nc.unreadCount(), s.selected)
 	}
 
 	click(t, tt, l10n.TR("notif.report_created.title"))

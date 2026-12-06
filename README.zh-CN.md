@@ -40,7 +40,7 @@
   xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
   ```
 
-  启动后在「服务」页选择「准备环境」，再按 [Studio 首次使用说明](studio/README.md#pages-and-first-launch) 依次选择引擎、兼容模型和测评题集。
+  启动后在「总览」页选择「准备环境」，即可一键下载并运行适配本机硬件的推荐模型与引擎组合，或在侧栏顶部切至「测评」工作区执行测评与查看报告。详见 [Studio 首次使用说明](studio/README.md#pages-and-first-launch)。
 - **终端测评**　从 [CLI 说明](cli/README.zh-CN.md)开始。按测评配置参数启动服务，绑定实际 PID 和端点，分别运行测评题集并生成汇总报告。
 
 ## 现有测评题集

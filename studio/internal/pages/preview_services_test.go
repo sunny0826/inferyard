@@ -260,7 +260,7 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 	if !tt.HasText(mlxLocal) {
 		t.Fatalf("missing local MLX engine %q in engines_local_and_dir: %v", mlxLocal, tt.Texts())
 	}
-	click(t, tt, l10n.TR("nav.benchmarks"))
+	click(t, tt, l10n.TR("workspace.benchmark.aria"))
 	s.engine, s.model = mlxLocal, "local-weights"
 	tt.Frame()
 	click(t, tt, l10n.TR("dashboard.candidate.start"))

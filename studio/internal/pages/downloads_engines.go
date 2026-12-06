@@ -34,30 +34,29 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 	}
 
 	ui.Column(c.Key("downloads-engines-tab")).FillWidth().Gap(t.Density.Section).Children(func() {
-		if len(managed) > 0 {
-			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-				heading(c, tr(c, "library.section.catalog_engines"), 2).Padding(0, 2)
-				applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Padding(4, t.Card.PaddingX).Gap(0), materialCard).Children(func() {
-					list := ui.Column(c.Key("downloads-catalog-engines-list")).FillWidth()
-					items := beginStaggerList(c, list, 0)
-					list.Children(func() {
-						for i, fam := range managed {
-							idx, family := i, fam
-							items.item("cat-eng-"+family.ID, func() {
-								if idx > 0 {
-									cardDivider(c)
-								}
-								hostReleases := family.ReleasesForPlatform(hostPlatform, false)
-								rel := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], hostReleases, hostPlatform)
-								build := pickEngineBuildForPlatformPref(st, family.ID, rel, hostPlatform, s.localPrefersCUDA())
-								s.engineFamilyRow(c, family, rel, build, hostPlatform)
-							})
-						}
-						items.end()
-					})
+		collapseReveal(c, "downloads-catalog-engines-section", len(managed) > 0, t.Density.Row, func() {
+			heading(c, tr(c, "library.section.catalog_engines"), 2).Padding(0, 2)
+			applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Padding(4, t.Card.PaddingX).Gap(0), materialCard).Children(func() {
+				list := ui.Column(c.Key("downloads-catalog-engines-list")).FillWidth()
+				items := beginStaggerList(c, list, 0)
+				list.Children(func() {
+					for i, fam := range managed {
+						idx, family := i, fam
+						items.item("cat-eng-"+family.ID, func() {
+							if idx > 0 {
+								cardDivider(c)
+							}
+							hostReleases := family.ReleasesForPlatform(hostPlatform, false)
+							rel := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], hostReleases, hostPlatform)
+							build := pickEngineBuildForPlatformPref(st, family.ID, rel, hostPlatform, s.localPrefersCUDA())
+							s.engineFamilyRow(c, family, rel, build, hostPlatform)
+						})
+					}
+					items.end()
 				})
 			})
-		} else if !hasSupportedManaged {
+		})
+		if len(managed) == 0 && !hasSupportedManaged {
 			ui.Text(c, tr(c, "downloads.engines.none_available")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Padding(0, 2)
 		}
 
@@ -130,7 +129,11 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 		engineIconBox(c, fam.Name+" "+fam.ID, 36, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, fam.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+				nameEl := ui.Text(c, fam.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, nameEl, fam.Name, fam.Name, t.Type.Body, true)
+				if s.isStarterRecommendedEngineFamily(fam.ID) {
+					inlineBadge(c, tr(c, "engines.badge.recommended"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				}
 				computeBackendBadges(c, build.Variant)
 				inlineBadge(c, core.ModelFormatLabel(fam.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				if installed {
@@ -151,7 +154,7 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 				inlineBadge(c, core.ChannelLabel(rel.Channel), engineChannelState(rel.Channel), badgeOptions{Style: badgeSoft, Size: sizeSM})
 			})
 			if fam.Description != "" {
-				ui.Text(c, fam.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, fam.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
@@ -207,7 +210,11 @@ func (s *viewState) externalEngineAppRow(c *ui.Context, fam core.EngineFamilyCat
 		engineIconBox(c, fam.Name+" "+fam.ID, 36, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, fam.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+				nameEl := ui.Text(c, fam.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, nameEl, fam.Name, fam.Name, t.Type.Body, true)
+				if s.isStarterRecommendedEngineFamily(fam.ID) {
+					inlineBadge(c, tr(c, "engines.badge.recommended"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				}
 				computeBackendBadges(c, build.Variant)
 				inlineBadge(c, core.ModelFormatLabel(fam.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				if installed {
@@ -220,7 +227,7 @@ func (s *viewState) externalEngineAppRow(c *ui.Context, fam core.EngineFamilyCat
 			}
 			ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 			if fam.Description != "" {
-				ui.Text(c, fam.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, fam.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
@@ -258,12 +265,13 @@ func (s *viewState) otherPlatformEngineRow(c *ui.Context, fam core.EngineFamilyC
 		engineIconBox(c, fam.Name+" "+fam.ID, 36, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, fam.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+				nameEl := ui.Text(c, fam.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, nameEl, fam.Name, fam.Name, t.Type.Body, true)
 				inlineBadge(c, core.ModelFormatLabel(fam.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 			})
-			ui.Text(c, trf(c, "downloads.platform.supported_line", "platforms", enginePlatformSummary(rel))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(c, trf(c, "downloads.platform.supported_line", "platforms", enginePlatformSummary(rel))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			if fam.Description != "" {
-				ui.Text(c, fam.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, fam.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 		})
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(func() {

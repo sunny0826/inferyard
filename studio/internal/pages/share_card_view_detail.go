@@ -112,7 +112,7 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 						}
 						ui.Text(c, k.value).FontWeight(800).FontSize(valSize).FontFeatures("tnum").TextColor(vc).SingleLine()
 						if k.unit != "" && k.value != "—" {
-							ui.Text(c, k.unit).FontWeight(600).FontSize(13).TextColor(pal.muted).Padding(0, 0, 3, 0).SingleLine()
+							ui.Text(c, k.unit).FontWeight(600).FontSize(13).TextColor(pal.muted).Padding(0, 0, 3, 0).Shrink(0).SingleLine()
 						}
 					})
 					if k.sub != "" {
@@ -138,8 +138,8 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 		ceil, ticks := niceAxisScale(maxV, 10)
 		ticks = append(ticks, 0)
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, l10n.T(loc, "share_card.section.speed_samples")).FontWeight(700).FontSize(14).TextColor(pal.ink)
-			drawSingleVerticalBars(c, pal, bars, ceil, ticks, func(v float64) string { return fmt.Sprintf("%.1f", v) }, portrait)
+			balancedText(c, l10n.T(loc, "share_card.section.speed_samples")).FontWeight(700).FontSize(14).TextColor(pal.ink)
+			drawSingleVerticalBars(c, pal, bars, ceil, ticks, func(v float64) string { return fmt.Sprintf("%.1f", v) }, loc, portrait)
 		})
 		return
 	}
@@ -180,11 +180,14 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 				note = l10n.T(loc, "share_card.section.categories_mixed")
 			}
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.End).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, l10n.T(loc, "share_card.section.categories")).FontWeight(700).FontSize(14).TextColor(pal.ink)
-					ui.Text(c, note).FontSize(12).FontFeatures("tnum").TextColor(pal.muted)
+				ui.Row(c).FillWidth().AlignItems(ui.End).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+					balancedText(c, l10n.T(loc, "share_card.section.categories")).FontWeight(700).FontSize(14).TextColor(pal.ink).MinWidth(0)
+					noteEl := ui.Text(c, note).FontSize(12).TextColor(pal.muted).Shrink(0).SingleLine()
+					if !mixed {
+						noteEl.FontFeatures("tnum")
+					}
 				})
-				drawSingleVerticalBars(c, pal, bars, maxScale, ticks, nil, portrait)
+				drawSingleVerticalBars(c, pal, bars, maxScale, ticks, nil, loc, portrait)
 			})
 		}
 	}
@@ -287,7 +290,7 @@ func renderShareCardLeaderboard(c *ui.Context, pal shareCardPalette, spec shareC
 						}
 						ui.Text(c, entry.Name).FontWeight(nw).FontSize(13.5).TextColor(pal.ink).SingleLine().TruncateMiddle()
 						if entry.Subtitle != "" {
-							ui.Text(c, entry.Subtitle).FontSize(11).TextColor(pal.muted).SingleLine().TruncateMiddle()
+							ui.Text(c, entry.Subtitle).FontSize(11).FontFeatures("tnum").TextColor(pal.muted).SingleLine().TruncateMiddle()
 						}
 					})
 				})
@@ -312,7 +315,7 @@ func renderShareCardLeaderboard(c *ui.Context, pal shareCardPalette, spec shareC
 					ui.Row(c).AlignItems(ui.End).Gap(3).Children(func() {
 						ui.Text(c, mainText).FontWeight(750).FontSize(16).FontFeatures("tnum").TextColor(vc).SingleLine()
 						if unitText != "" {
-							ui.Text(c, unitText).FontWeight(550).FontSize(11.5).TextColor(pal.muted).Padding(0, 0, 1, 0).SingleLine()
+							ui.Text(c, unitText).FontWeight(550).FontSize(11.5).TextColor(pal.muted).Padding(0, 0, 1, 0).Shrink(0).SingleLine()
 						}
 					})
 					if subRight != "" {

@@ -56,8 +56,8 @@ func TestPreviewLibraryRecommendationsAcrossHardwareProfiles(t *testing.T) {
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_rtx4070_tight")))
 	tt.Frame()
 	s = p.state
-	if s.selected != "library" || s.libraryTab != libraryTabRecommended || len(starterOptions(s.starterRecommendation())) == 0 {
-		t.Fatalf("expected library recommended tab populated in rec_rtx4070_tight: page=%q tab=%d", s.selected, s.libraryTab)
+	if s.selected != "overview" || len(starterOptions(s.starterRecommendation())) == 0 {
+		t.Fatalf("expected overview page populated in rec_rtx4070_tight: page=%q", s.selected)
 	}
 	click(t, tt, l10n.TR("downloads.starter.cta.download_bundle"))
 	p.advance(5 * time.Second)
@@ -77,10 +77,10 @@ func TestPreviewLibraryRecommendationsAcrossHardwareProfiles(t *testing.T) {
 	if s.ensureDownloadsUI().starterChoice != 2 {
 		t.Fatalf("expected starterChoice=2 in rec_existing_collapsed, got %d", s.ensureDownloadsUI().starterChoice)
 	}
-	click(t, tt, l10n.TR("library.tab.models"))
+	click(t, tt, l10n.TR("nav.models"))
 	tt.Frame()
-	if s.libraryTab != libraryTabModels || !tt.HasText("Preview-Model-Q4.gguf") {
-		t.Fatalf("expected library.tab.models to display existing models: tab=%d texts=%v", s.libraryTab, tt.Texts())
+	if s.selected != "models" || !tt.HasText("Preview-Model-Q4.gguf") {
+		t.Fatalf("expected nav.models to display existing models: page=%q texts=%v", s.selected, tt.Texts())
 	}
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_cpu_fallback")))
@@ -203,10 +203,10 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 		t.Fatalf("expected /preview/extra-models removed: %v", s.registry.ModelRoots)
 	}
 
-	click(t, tt, l10n.TR("library.tab.engines"))
+	click(t, tt, l10n.TR("nav.engines"))
 	tt.Frame()
 	if !tt.HasText(l10n.TR("engine.badge.ineligible")) || !tt.HasText(human("local_engine_python_venv_required")) {
-		t.Fatalf("missing ineligible vLLM badge or reason on Engines tab: %v", tt.Texts())
+		t.Fatalf("missing ineligible vLLM badge or reason on Engines page: %v", tt.Texts())
 	}
 	click(t, tt, l10n.TR("models.engine.action.check_updates"))
 	tt.Frame()

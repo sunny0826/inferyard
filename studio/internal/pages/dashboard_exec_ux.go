@@ -28,14 +28,14 @@ func macOSBatteryWarning(raw json.RawMessage) bool {
 }
 
 func failureView(c *ui.Context, title string, e *core.ApiError, next string) {
-	ui.Text(c, title).Bold().TextColor(stateColor(c, stateDanger))
+	balancedText(c, title).Bold().TextColor(stateColor(c, stateDanger))
 	if e != nil {
 		errorView(c, e)
 	} else {
 		noticeBanner(c, noticeBannerOptions{Kind: stateDanger, Size: bannerCompact, Message: tr(c, "dashboard.failure.no_detail")})
 	}
 	if next != "" {
-		ui.Text(c, next).TextColor(tokens(c).Color.FgSecondary)
+		prettyText(c, next).TextColor(tokens(c).Color.FgSecondary)
 	}
 }
 

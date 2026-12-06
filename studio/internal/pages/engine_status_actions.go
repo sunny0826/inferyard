@@ -158,16 +158,18 @@ func engineHeaderActionButton(c *ui.Context, opts engineHeaderActionOptions) ui.
 		b.Background(bg).Border(borderWidth, border).TextColor(fg)
 		b.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(theme.Space(1.5)).Children(func() {
-				switch {
-				case showSpinner:
-					dotLoader(c, dots.PatternSpinner, 12, iconFg, trf(c, "engine.action.in_progress", "action", opts.actionLabel))
-				case opts.action == "stop" && b.IsDisabled():
-					ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(iconFg)
-				case opts.action == "stop":
-					ui.Box(c).Size(8, 8).Radius(2).Background(iconFg)
-				default:
-					components.Icon(c, remixicon.Play).Size(11, 11).TextColor(iconFg)
-				}
+				ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					switch {
+					case showSpinner:
+						dotLoader(c, dots.PatternSpinner, 12, iconFg, trf(c, "engine.action.in_progress", "action", opts.actionLabel))
+					case opts.action == "stop" && b.IsDisabled():
+						ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(iconFg)
+					case opts.action == "stop":
+						ui.Box(c).Size(8, 8).Radius(2).Background(iconFg)
+					default:
+						components.Icon(c, remixicon.Play).Size(11, 11).TextColor(iconFg)
+					}
+				})
 				ui.Text(c, labelText).Bold().FontSize(t.Type.Caption).TextColor(fg).SingleLine()
 			})
 		})

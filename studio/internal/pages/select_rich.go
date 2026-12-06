@@ -43,7 +43,12 @@ func richSelectField[T comparable](c *ui.Context, key, name, description string,
 			ctx = c.Key(key)
 		}
 		sel := studioSelect(ctx, selected)
-		sel.Trigger.FillWidth().MinWidth(0).Label(name).Value(currentValue).Children(func() {
+		st := ui.Local(sel.Trigger, "select-search-query", func() selectSearchState { return selectSearchState{} })
+		if !sel.Open() && st.query != "" {
+			st.query = ""
+		}
+		var triggerTxt ui.Element
+		sel.Trigger.FillWidth().MinWidth(0).Disabled(len(options) == 0).Label(name).Value(currentValue).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				if currentOpt != nil && currentOpt.Leading != nil {
 					currentOpt.Leading()
@@ -54,14 +59,22 @@ func richSelectField[T comparable](c *ui.Context, key, name, description string,
 						fg = t.Color.FgSecondary
 					}
 				}
-				ui.Text(c, currentDisplay).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
+				triggerTxt = ui.Text(c, currentDisplay).TextColor(fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				if currentOpt != nil && currentOpt.Trailing != nil {
 					currentOpt.Trailing()
 				}
 			})
 		})
+		if isElementTextTruncated(c, triggerTxt, currentDisplay, currentDisplay, t.Type.Body, 400) {
+			studioTooltip(c, sel.Trigger, currentValue)
+		}
 		sel.Popup(func(panel ui.Element) {
 			panel.MinWidth(240)
+			if len(options) >= selectSearchThreshold {
+				placeholder := tr(c, "common.select.search_placeholder")
+				sel.SearchField(&st.query).Placeholder(placeholder).Label(name + " · " + placeholder)
+			}
+			matched := 0
 			components.ScrollView(c, components.ScrollViewOptions{}).Label(name).MaxHeight(280).Children(func() {
 				for _, opt := range options {
 					opt := opt
@@ -69,7 +82,12 @@ func richSelectField[T comparable](c *ui.Context, key, name, description string,
 					if display == "" {
 						display = opt.Label
 					}
+					if !selectQueryMatches(st.query, opt.Label, display) {
+						continue
+					}
+					matched++
 					item := sel.Item(opt.Value).Label(opt.Label).Disabled(opt.Disabled)
+					var optTxt ui.Element
 					item.Children(func() {
 						ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 							if opt.Leading != nil {
@@ -79,17 +97,23 @@ func richSelectField[T comparable](c *ui.Context, key, name, description string,
 							if opt.Disabled {
 								fg = t.Color.FgTertiary
 							}
-							ui.Text(c, display).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
+							optTxt = ui.Text(c, display).TextColor(fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 							if opt.Trailing != nil {
 								opt.Trailing()
 							}
 							if opt.Value == *selected {
-								components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent)
+								components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
 							}
 						})
 					})
+					if isElementTextTruncated(c, optTxt, display, display, t.Type.Body, 400) {
+						studioTooltip(c, item, opt.Label)
+					}
 				}
 			})
+			if matched == 0 {
+				studioSelectNoMatch(c, st.query, len(options))
+			}
 		})
 	})
 	if description != "" {

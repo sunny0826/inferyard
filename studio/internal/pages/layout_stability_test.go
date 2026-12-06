@@ -275,32 +275,28 @@ func TestLayoutStabilityModelCardSearchControlNoShiftOnFirstChar(t *testing.T) {
 	}
 }
 
-func TestLayoutStabilityLibraryTabBarNoShiftOnSelectOrDigitRollover(t *testing.T) {
-	s := readyState("library")
-	s.libraryTab = libraryTabRecommended
-	modelCount := 9
+func TestLayoutStabilityWorkspaceSwitcherNoShiftOnSelectOrActivityDot(t *testing.T) {
+	s := readyState("overview")
 	tt := ui.NewTester(func(c *ui.Context) {
-		reg := core.Registry{
-			Models:  make([]core.ModelAsset, modelCount),
-			Engines: make([]core.EngineAsset, 4),
-		}
-		s.libraryTabBar(c, reg)
-	}, 800, 120)
+		ui.Box(c).Width(220).Children(func() {
+			s.workspaceModeSwitcher(c)
+		})
+	}, 260, 80)
 	tt.Frame()
-	eng0, ok := tt.AccessByRole(ui.RoleTab, l10n.TR("library.tab.engines"))
+	bench0, ok := tt.Access(l10n.TR("workspace.benchmark.aria"))
 	if !ok {
-		t.Fatal("expected engines tab")
+		t.Fatal("expected benchmark workspace segment")
 	}
 
-	s.libraryTab = libraryTabModels
-	modelCount = 10
+	s.selected = "benchmarks"
+	s.managedServices = []core.EngineState{{ServiceID: "svc-1", State: "running"}}
 	tt.Frame()
-	eng1, ok := tt.AccessByRole(ui.RoleTab, l10n.TR("library.tab.engines"))
+	bench1, ok := tt.Access(l10n.TR("workspace.benchmark.aria"))
 	if !ok {
-		t.Fatal("expected engines tab after switch")
+		t.Fatal("expected benchmark workspace segment after switch")
 	}
-	if !almostEq(eng0.Bounds.X, eng1.Bounds.X, 1.0) {
-		t.Fatalf("engines tab shifted on tab switch + count 9->10: beforeX=%.1f afterX=%.1f", eng0.Bounds.X, eng1.Bounds.X)
+	if !almostEq(bench0.Bounds.X, bench1.Bounds.X, 1.0) || !almostEq(bench0.Bounds.W, bench1.Bounds.W, 1.0) {
+		t.Fatalf("workspace segment shifted on switch + live dot: before=%+v after=%+v", bench0.Bounds, bench1.Bounds)
 	}
 }
 

@@ -50,16 +50,19 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				if entry.MirrorURL != "" || isStrataPack {
 					prev := st.modelSource
-					segmentedControl(c, tr(c, "downloads.model_drawer.source_label"), &st.modelSource, []components.NativeSelectOption[string]{
-						{Value: "huggingface", Label: "Hugging Face"},
-						{Value: "modelscope", Label: modelCatalogMirrorLabel(entry)},
+					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						ui.Text(c, tr(c, "downloads.models.source_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Role(ui.RoleNone)
+						segmentedControl(c, tr(c, "downloads.model_drawer.source_label"), &st.modelSource, []components.NativeSelectOption[string]{
+							{Value: "modelscope", Label: modelCatalogMirrorLabel(entry)},
+							{Value: "huggingface", Label: "Hugging Face"},
+						})
 					})
 					if st.modelSource != prev {
 						st.setDirectModelSource(st.modelSource)
 					}
 				}
 				if entry.Summary != "" {
-					ui.Text(c, entry.Summary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					prettyText(c, entry.Summary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				}
 				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 					if entry.Publisher != "" {
@@ -83,7 +86,7 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 					if entry.RecommendedContext > 0 {
 						keyValueRow(c, tr(c, "downloads.model_drawer.field.recommended_context"), starterContextShort(entry.RecommendedContext), true)
 					}
-					keyValueRow(c, tr(c, "downloads.model_drawer.field.version"), versionText, false)
+					keyValueRow(c, tr(c, "downloads.model_drawer.field.version"), versionText, true)
 				})
 				if entry.Platform != "any" && entry.Platform != hostPlatform {
 					noticeBanner(c, noticeBannerOptions{
@@ -108,7 +111,7 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 					heading(c, tr(c, "downloads.engine_drawer.section.urls"), 3)
 					applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
 						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-							ui.Text(c, activeSourceLabel).Bold()
+							balancedText(c, activeSourceLabel).Bold()
 							if entry.Bytes > 0 {
 								badge(c, catalogHumanSize(entry.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 							}

@@ -179,11 +179,11 @@ func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
 
 	shownLines := map[string]bool{}
 	if message != "" {
-		ui.Text(c, message).TextColor(stateColor(c, stateDanger))
+		prettyText(c, message).TextColor(stateColor(c, stateDanger))
 		shownLines[message] = true
 	}
 	if ctxLine := contextLimitLine(e); ctxLine != "" && !shownLines[ctxLine] {
-		ui.Text(c, ctxLine).TextColor(stateColor(c, stateDanger))
+		prettyText(c, ctxLine).TextColor(stateColor(c, stateDanger))
 		shownLines[ctxLine] = true
 	}
 	for _, raw := range e.Limitations {
@@ -196,18 +196,18 @@ func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
 		if !ok || line == "" || shownLines[line] || blockerLines[line] {
 			continue
 		}
-		ui.Text(c, line).TextColor(stateColor(c, stateDanger))
+		prettyText(c, line).TextColor(stateColor(c, stateDanger))
 		shownLines[line] = true
 	}
 	if cause := strings.TrimSpace(stringDetail(e.Details, "failure_cause")); cause != "" && !blockerCodes[cause] {
 		line := strings.TrimSpace(human(cause))
 		if line != "" && !shownLines[line] && !blockerLines[line] {
-			ui.Text(c, line).TextColor(stateColor(c, stateDanger))
+			prettyText(c, line).TextColor(stateColor(c, stateDanger))
 			shownLines[line] = true
 		}
 	}
 	if failureStage != "" {
-		ui.Text(c, trf(c, "downloads.error.failure_stage", "stage", downloadFailureStageLabel(failureStage))).
+		prettyText(c, trf(c, "downloads.error.failure_stage", "stage", downloadFailureStageLabel(failureStage))).
 			FontSize(t.Type.Caption).
 			TextColor(t.Color.FgSecondary)
 	}
@@ -225,7 +225,7 @@ func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
 		idx := renderIdx
 		renderIdx++
 		applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("download-blocker-%d-%s", idx, item.code))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-			ui.Text(c, text).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateDanger))
+			prettyText(c, text).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
 			if item.fixCommand != "" {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					ui.Text(c, item.fixCommand).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)

@@ -114,7 +114,7 @@ func TestModelCardsSearchAndPagination(t *testing.T) {
 	if !tt.HasText("Qwen3-4B-Q4_K_M.gguf") || tt.HasText("DeepSeek-R1-Distill-32B-Q4_K_M.gguf") {
 		t.Fatalf("expected page 1 to show first 4 models and hide 6th model")
 	}
-	nextInstalled := l10n.TR("models.pagination.next") + " · installed-models-pager"
+	nextInstalled := l10n.TR("models.pagination.next") + " · " + l10n.TR("models.section.installed_models")
 	click(t, tt, nextInstalled)
 	tt.Frame()
 	if !tt.HasText("DeepSeek-R1-Distill-32B-Q4_K_M.gguf") || tt.HasText("Custom-Local-Llama-8B-Q5_K_M.gguf") {
@@ -323,8 +323,7 @@ func TestDownloadedModelCardTitleAndDropdownLabel(t *testing.T) {
 	tt := previewTester(p, 1280, 2400)
 	tt.Frame()
 
-	p.state.navigateTo("library", "")
-	p.state.libraryTab = libraryTabModels
+	p.state.navigateTo("models", "")
 	tt.Frame()
 
 	entry, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")

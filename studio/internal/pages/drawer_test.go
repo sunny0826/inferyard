@@ -70,11 +70,24 @@ func TestMainHeaderContainsTitleAndActionButtons(t *testing.T) {
 			bodyText: l10n.TR("services.section.managed"),
 		},
 		{
-			name:     "library",
-			setup:    func() *viewState { return readyState("library") },
-			title:    l10n.TR("library.page.title"),
+			name:    "overview",
+			setup:   func() *viewState { return readyState("overview") },
+			title:   l10n.TR("overview.page.title"),
+			actions: []string{l10n.TR("downloads.starter.redetect"), l10n.TR("services.page.action.start_model")},
+		},
+		{
+			name:     "models",
+			setup:    func() *viewState { return readyState("models") },
+			title:    l10n.TR("models.page.title"),
 			actions:  []string{l10n.TR("models.action.rescan"), l10n.TR("downloads.page.settings")},
-			bodyText: l10n.TR("library.tab.models"),
+			bodyText: l10n.TR("models.section.installed_models"),
+		},
+		{
+			name:     "engines",
+			setup:    func() *viewState { return readyState("engines") },
+			title:    l10n.TR("engines.page.title"),
+			actions:  []string{l10n.TR("models.action.rescan"), l10n.TR("downloads.page.settings")},
+			bodyText: l10n.TR("models.section.installed_engines"),
 		},
 		{
 			name:     "benchmarks",
@@ -168,13 +181,13 @@ func TestMainHeaderContainsTitleAndActionButtons(t *testing.T) {
 }
 
 func TestMainHeaderIconButtonsTriggerActions(t *testing.T) {
-	s := readyState("library")
+	s := readyState("models")
 	var headerHeight float32
 	tt := renderContentWithHeader(s, 1120, 800, &headerHeight)
 
 	click(t, tt, l10n.TR("downloads.page.settings"))
 	if canonicalPageID(s.selected) != "settings" {
-		t.Fatalf("clicking library header settings icon selected %q, want settings", s.selected)
+		t.Fatalf("clicking models header settings icon selected %q, want settings", s.selected)
 	}
 
 	s.selected = "reports"

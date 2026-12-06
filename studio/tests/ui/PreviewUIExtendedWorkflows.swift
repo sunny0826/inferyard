@@ -137,7 +137,7 @@ extension PreviewUITests {
         inboxScroll.scroll(byDeltaX: 0, deltaY: -120)
         wait("notification retry button is hittable", timeout: 5) { retryButton.isHittable }
         retryButton.click()
-        expectTab("引擎")
+        expectText("已安装的引擎")
         click("通知（3 条未读）")
         click("全部已读")
         expectText("暂无未读通知。")

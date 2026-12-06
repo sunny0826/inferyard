@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
@@ -168,20 +169,21 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 		if b := w.bindTarget(); b != nil && b.BoundPath != nil {
 			rebindLabel = tr(c, "dashboard.service.rebind_button")
 		}
+		rebindVariant := components.ButtonOutline
 		if showRebind {
-			if primaryButton(c, rebindLabel).Disabled(w.busy || w.running() != nil).Clicked() {
-				if w.task.stage == "bind" {
-					w.retryBenchmark()
-				} else if w.bindingPhase() {
-					w.bindDiscovered(w.engineState.Pid, w.engineState.Endpoint)
-				} else {
-					target := w.bindTargetBundle()
-					command, e := w.managedBindCommand()
-					w.executeBindingFor(target, command, e)
-				}
+			rebindVariant = components.ButtonPrimary
+		}
+		if morphingLabelButton(c, "service-rebind-btn", rebindVariant, sizeMD, rebindLabel).
+			Disabled(!showRebind || w.busy || w.running() != nil).Clicked() && showRebind {
+			if w.task.stage == "bind" {
+				w.retryBenchmark()
+			} else if w.bindingPhase() {
+				w.bindDiscovered(w.engineState.Pid, w.engineState.Endpoint)
+			} else {
+				target := w.bindTargetBundle()
+				command, e := w.managedBindCommand()
+				w.executeBindingFor(target, command, e)
 			}
-		} else {
-			outlineButton(c, rebindLabel).Disabled(true)
 		}
 		startButton := button
 		if startable {

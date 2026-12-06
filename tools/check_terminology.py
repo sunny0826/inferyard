@@ -101,7 +101,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "no-stale-nav",
         _rx(r"Studio Tasks page|Studio 任务页|引擎页一键更新"),
-        "stale Studio navigation reference; use Services / Benchmarks / Library / Reports",
+        "stale Studio navigation reference; use Inference (Overview / Services / Models / Engines) and Benchmark (Benchmarks / Reports)",
         frozenset({"l10n_en", "l10n_zh", "docs"}),
     ),
     Rule(

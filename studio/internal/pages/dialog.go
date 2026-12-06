@@ -55,7 +55,7 @@ func studioDialog(c *ui.Context, open *bool, options components.DialogOptions, b
 		}
 		back.Children(func() {
 			ui.Box(c).Grow(1).MinHeight(0)
-			panel = ui.Column(c).Role(ui.RoleDialog).Label(options.Label).
+			panel = ui.Column(c).Lang(uiLang(c)).Role(ui.RoleDialog).Label(options.Label).
 				Width(theme.Space(110)).MaxWidth(max(0, w-2*inset)).MaxHeight(max(0, h-2*inset)).Shrink(0).
 				Padding(t.Density.Section).Gap(t.Density.Stack).Radius(t.Radius.Modal).
 				Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
@@ -101,10 +101,10 @@ func studioAlertDialogStyled(c *ui.Context, open *bool, options components.Alert
 	studioDialog(c, open, opts, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog)
 		if options.Title != "" {
-			components.Text(c, options.Title).Bold()
+			components.Text(c, options.Title).Bold().Balance()
 		}
 		if options.Message != "" {
-			components.Text(c, options.Message).TextColor(t.Color.FgSecondary)
+			prettyText(c, options.Message).TextColor(t.Color.FgSecondary)
 		}
 		ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 			if !options.HideCancel && button(c, options.CancelLabel).Clicked() {

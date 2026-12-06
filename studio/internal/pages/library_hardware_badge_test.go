@@ -17,8 +17,8 @@ func TestLibraryHardwareBadgesNameEachMissingAssetWithItsTab(t *testing.T) {
 	if got := keys(empty); !slices.Equal(got, []string{"library.hw.missing_engine", "library.hw.missing_model"}) {
 		t.Fatalf("empty node badges = %v", got)
 	}
-	if empty[0].tab != libraryTabEngines || empty[1].tab != libraryTabModels || empty[0].kind != stateWarning {
-		t.Fatalf("missing badges jump to wrong tabs: %+v", empty)
+	if empty[0].page != "engines" || empty[1].page != "models" || empty[0].kind != stateWarning {
+		t.Fatalf("missing badges jump to wrong pages: %+v", empty)
 	}
 	if got := keys(libraryHardwareBadges(false, true, taskAssets{engine: true})); !slices.Equal(got, []string{"library.hw.missing_model"}) {
 		t.Fatalf("engine-only badges = %v", got)

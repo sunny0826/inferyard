@@ -46,17 +46,17 @@ func starterRowCompact(c *ui.Context, onCanvas, showScoreCol, showSpeedCol bool)
 	return width-chromeW-metricsW < 250
 }
 
-func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOption, selected, installed, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string, onSelect func()) {
+func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOption, selectedIdx *int, idx int, installed, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
 	t := tokens(c)
+	selected := selectedIdx != nil && *selectedIdx == idx
 	compact := starterRowCompact(c, onCanvas, showScoreCol, showSpeedCol)
 	rad := t.Radius.Surface
 	padY, padX := float32(13), t.Card.PaddingX
 	if !onCanvas {
 		padY, padX = 11, 14
 	}
-	rowCard := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(t.Density.Row).
+	rowCard := ui.RadioBase(c.Key(key), selectedIdx, idx).Column().FillWidth().MinWidth(0).Gap(t.Density.Row).
 		Padding(padY, padX).Radius(rad).
-		Role(ui.RoleButton).Focusable().
 		Label(trf(c, "downloads.starter.select_option_label", "id", opt.ModelID))
 
 	bg := t.Color.Sunken
@@ -91,9 +91,6 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 	} else if onCanvas {
 		applyShadow(rowCard, t.Elevation.XS)
 	}
-	if onSelect != nil {
-		rowCard.OnClick(onSelect)
-	}
 
 	summary := ""
 	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok && strings.TrimSpace(entry.Summary) != "" {
@@ -103,6 +100,10 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 	if opt.Backend != "" {
 		engineMeta += " · " + deviceLabel(opt.Backend)
 	}
+
+	title := starterOptionTitle(opt)
+	var titleEl, engineEl, summaryEl ui.Element
+	displayedSummary := "· " + summary
 
 	rowCard.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
@@ -128,24 +129,22 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 
 				ui.Column(c).Grow(1).MinWidth(0).ClipX().Gap(3).Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-						title := starterOptionTitle(opt)
-						titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
-						studioTooltipIfTruncated(c, titleEl, title, title, t.Type.Body, true)
+						titleEl = ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
 						inlineBadge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
+						if _, running := s.findRunningStarterService(opt); running {
+							starterInlineStatus(c, tr(c, "common.state.running"), stateSuccess)
+						} else if installed {
+							starterInlineStatus(c, tr(c, "downloads.badge.installed"), stateSuccess)
+						}
 					})
 					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
 						renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
-						engineEl := ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-						studioTooltipIfTruncated(c, engineEl, engineMeta, engineMeta, t.Type.Caption, false)
-						if installed {
-							starterInlineStatus(c, tr(c, "downloads.badge.installed"), stateSuccess)
-						}
+						engineEl = ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 						if hasFit {
 							starterInlineStatus(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel))
 						}
 						if showSummary {
-							summaryEl := ui.Text(c, "· "+summary).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Grow(1).Basis(0).MinWidth(0).SingleLine()
-							studioTooltipIfTruncated(c, summaryEl, summary, summary, t.Type.Caption, false)
+							summaryEl = ui.Text(c, displayedSummary).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Grow(1).Basis(0).MinWidth(0).SingleLine()
 						}
 					})
 				})
@@ -161,6 +160,19 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 			renderStarterTileMetrics(c, opt)
 		}
 	})
+	var tips []string
+	if isElementTextTruncated(c, titleEl, title, title, t.Type.Body, 700) {
+		tips = append(tips, title)
+	}
+	if isElementTextTruncated(c, engineEl, engineMeta, engineMeta, t.Type.Caption, 400) {
+		tips = append(tips, engineMeta)
+	}
+	if summaryEl.Valid() && isElementTextTruncated(c, summaryEl, displayedSummary, summary, t.Type.Caption, 400) {
+		tips = append(tips, summary)
+	}
+	if len(tips) > 0 {
+		studioTooltip(c, rowCard, strings.Join(tips, "\n"))
+	}
 }
 
 func starterInlineStatus(c *ui.Context, label string, kind stateKind) {
@@ -223,10 +235,8 @@ func renderStarterRowMetricColumns(c *ui.Context, opt starterOption, showScoreCo
 	})
 }
 
-func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx int, opt starterOption, selected bool, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
-	s.starterOptionRow(c, "starter-option-"+opt.ModelID, opt, selected, s.isStarterOptionInstalled(opt), onCanvas, showScoreCol, showSpeedCol, defaultSpeedKey, func() {
-		st.starterChoice = idx
-	})
+func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx int, opt starterOption, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
+	s.starterOptionRow(c, "starter-option-"+opt.ModelID, opt, &st.starterChoice, idx, s.isStarterOptionInstalled(opt), onCanvas, showScoreCol, showSpeedCol, defaultSpeedKey)
 }
 
 func renderStarterTileMetrics(c *ui.Context, opt starterOption) {
@@ -253,8 +263,8 @@ func renderStarterTileMetrics(c *ui.Context, opt starterOption) {
 func starterTileMetric(c *ui.Context, label, value string) {
 	t := tokens(c)
 	ui.Column(c).Gap(t.Density.Hairline).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary)
-		ui.Text(c, value).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+		ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
+		ui.Text(c, value).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 	})
 }
 
@@ -272,6 +282,27 @@ func (s *viewState) renderStarterRecommendedArgsStrip(c *ui.Context, key string,
 	})
 }
 
+func (s *viewState) renderStarterInstalledCTAs(c *ui.Context, chosen starterOption) {
+	if svc, running := s.findRunningStarterService(chosen); running {
+		if usageURL, ok := serviceLocalURL(svc); ok {
+			if outlineButton(c, tr(c, "services.card.action.usage")).Clicked() {
+				s.openServiceUsageDrawer(usageURL, s.serviceModelTitle(c, svc), serviceEngineTitle(svc))
+			}
+		}
+		if morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.view_service")).Clicked() {
+			s.navigateTo("services", "")
+		}
+		return
+	}
+	canStart := !s.busy && (!s.remoteView() || s.activeNodeOnline())
+	if outlineButton(c, tr(c, "overview.rec.action.configure_run")).Disabled(!canStart).Clicked() {
+		s.launchStarterOption(chosen, true)
+	}
+	if morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.run_now")).Disabled(!canStart).Clicked() {
+		s.launchStarterOption(chosen, false)
+	}
+}
+
 func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chosen starterOption, navigateToDownloads bool) {
 	variant := components.ButtonPrimary
 	label := ""
@@ -284,7 +315,8 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 		if s.downloadActive("polystrata") || s.downloadActive("polystrata_model") {
 			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.installing"), true
 		} else if s.isStarterOptionInstalled(chosen) {
-			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
+			s.renderStarterInstalledCTAs(c, chosen)
+			return
 		} else {
 			label = tr(c, "downloads.starter.cta.install_polystrata")
 			if s.isEngineFamilyInstalled("polystrata") {
@@ -296,7 +328,8 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 		engineInstalled := s.isStarterEngineInstalled(chosen)
 		modelInstalled := s.isStarterModelInstalled(chosen)
 		if engineInstalled && modelInstalled {
-			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
+			s.renderStarterInstalledCTAs(c, chosen)
+			return
 		} else if fam, _, _, ok := s.starterManagedVenvTarget(chosen.Engine); ok && s.isEngineFamilyDownloading(fam) {
 			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.installing"), true
 		} else if entry, ok := core.CatalogEntryByID(chosen.ModelID); ok && s.isModelEntryDownloading(entry) {
@@ -315,8 +348,8 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 		engineInstalled := s.isStarterEngineInstalled(chosen)
 		modelInstalled := s.isStarterModelInstalled(chosen)
 		if engineInstalled && modelInstalled {
-			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
-			break
+			s.renderStarterInstalledCTAs(c, chosen)
+			return
 		}
 		hostPlatform := s.downloadsHostPlatform()
 		engineURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, chosen)
@@ -336,7 +369,7 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 			disabled = false
 			onClick = func() {
 				if navigateToDownloads {
-					s.selected = "library"
+					s.navigateTo("engines", "")
 				}
 				famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, chosen)
 				st.openEngineDrawer(famID, relID, hostPlatform, buildID)
@@ -355,7 +388,7 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 		outlineButton(c, tr(c, "downloads.starter.cta.download_model")).Disabled(s.busy).OnClick(func() {
 			if navigateToDownloads {
 				s.setStarterPanelExpanded(false)
-				s.selected = "library"
+				s.navigateTo("overview", "")
 			}
 			s.acquireModelSource(fallbackModelURL, "")
 		})

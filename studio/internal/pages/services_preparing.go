@@ -107,5 +107,5 @@ func serviceStateBadgeMinWidth(c *ui.Context) float32 {
 			maxW = w
 		}
 	}
-	return 5 + t.Density.Tight + maxW
+	return 12 + t.Density.Tight + maxW
 }

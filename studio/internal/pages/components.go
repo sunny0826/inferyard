@@ -132,10 +132,10 @@ func metricCard(c *ui.Context, label, value, detail, note string) {
 			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			ui.Text(c, value).Bold().FontSize(t.Type.MetricLarge).FontFeatures("tnum").Selectable()
 			if detail != "" {
-				ui.Text(c, detail).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, detail).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 			if note != "" {
-				ui.Text(c, note).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+				prettyText(c, note).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 			}
 		})
 }
@@ -160,7 +160,7 @@ func taskCard(c *ui.Context, options taskCardOptions) {
 	applyMaterial(c, ui.Column(c).Label(options.name).Gap(t.Density.Stack).Padding(t.Card.Padding), materialInset).Children(func() {
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.CardGap).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, options.name).Bold().FontSize(t.Type.Section)
+				balancedText(c, options.name).Bold().FontSize(t.Type.Section)
 				if options.kind != "" {
 					ui.Text(c, options.kind).FontSize(t.Type.Caption).TextColor(c.Theme().TextMuted)
 				}
@@ -172,7 +172,7 @@ func taskCard(c *ui.Context, options taskCardOptions) {
 			}
 		})
 		if options.status != "" {
-			ui.Text(c, options.status).TextColor(c.Theme().TextMuted)
+			prettyText(c, options.status).TextColor(c.Theme().TextMuted)
 		} else {
 			columns := max(1, min(3, len(options.metrics)))
 			width, _ := c.Size()
@@ -197,35 +197,21 @@ func taskCard(c *ui.Context, options taskCardOptions) {
 		collapseReveal(c, "task-card-progress", options.active, 0, func() {
 			progressBar(c, -1, tr(c, "common.task.download_activity")).Height(t.Density.Tight)
 		})
-		if options.notice != nil {
-			options.notice()
-		}
-		if options.actions != nil {
-			options.actions()
-		}
+		collapseReveal(c, "task-card-notice", options.notice != nil, 0, func() {
+			if options.notice != nil {
+				options.notice()
+			}
+		})
+		collapseReveal(c, "task-card-actions", options.actions != nil, 0, func() {
+			if options.actions != nil {
+				options.actions()
+			}
+		})
 	})
 }
 
 func selectField[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
-	f := ui.Field(c, name, func() {
-		t := tokens(c)
-		current := ""
-		for _, option := range options {
-			if option.Value == *selected {
-				current = option.Label
-				break
-			}
-		}
-		components.NativeSelect(c, selected, options).Trigger.
-			FillWidth().MinWidth(0).
-			MinHeight(t.Control.MD).
-			Padding(t.Density.Tight, c.Theme().Space(6), t.Density.Tight, t.Density.Stack).
-			Radius(t.Radius.Control).
-			Label(name).Value(current)
-	})
-	if description != "" {
-		f.Description(description)
-	}
+	studioSelectField(c, "", name, description, selected, options, false)
 }
 
 func disabledSelectField(c *ui.Context, name, description, placeholder string) {
@@ -234,13 +220,15 @@ func disabledSelectField(c *ui.Context, name, description, placeholder string) {
 		ui.Box(c).FillWidth().Disabled(true).Children(func() {
 			empty := ""
 			parts := studioSelect(c, &empty)
+			var txt ui.Element
 			parts.Trigger.
 				Disabled(true).
 				FillWidth().MinWidth(0).
 				Label(name).Value(placeholder).
 				Children(func() {
-					components.Text(c, placeholder).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+					txt = components.Text(c, placeholder).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 				})
+			tooltipOnParentIfTruncated(c, parts.Trigger, txt, placeholder, placeholder, t.Type.Body, 400)
 		})
 	})
 	if description != "" {
@@ -265,16 +253,21 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 	trackPad := c.Theme().Space(0.75)
 	itemRadius := concentricRadius(trackRadius, trackPad)
 	segHeight := max(float32(20), t.Control.MD-trackPad*2-2)
-	track := seg.Track.AlignItems(ui.Center).Gap(t.Density.Tight).
+	track := seg.Track.Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
 		MinHeight(t.Control.MD).
 		Padding(trackPad).Radius(trackRadius).
 		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name).
 		Children(func() {
 			for i, option := range options {
 				active := i == idx
-				boldW, _ := c.MeasureText(0, ui.Span{Text: option.Label, Size: t.Type.Body, Weight: 600})
+				numOpt := hasDigit(option.Label)
+				span := ui.Span{Text: option.Label, Size: t.Type.Body, Weight: 600}
+				if numOpt {
+					span.Features = "tnum"
+				}
+				boldW, _ := c.MeasureText(0, span)
 				item := seg.Segment(i).
-					AlignItems(ui.Center).Justify(ui.Center).
+					Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
 					MinWidth(float32(math.Ceil(float64(boldW)))+t.Density.Stack*2+2).
 					MinHeight(segHeight).
 					Padding(0, t.Density.Stack).
@@ -296,6 +289,9 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 				}
 				item.Children(func() {
 					label := ui.Text(c, option.Label).SingleLine()
+					if numOpt {
+						label.FontFeatures("tnum")
+					}
 					if active {
 						label.FontWeight(600).TextColor(t.Color.FgPrimary)
 					} else {
@@ -384,7 +380,7 @@ func searchableSelectField(c *ui.Context, name, description, placeholder, emptyF
 									if len(options) > 0 {
 										msg = fmt.Sprintf(emptyFormat, strings.TrimSpace(state.query))
 									}
-									ui.Text(c, msg).TextColor(t.Color.FgSecondary).Padding(t.Density.Inset, t.Density.Row)
+									prettyText(c, msg).TextColor(t.Color.FgSecondary).Padding(t.Density.Inset, t.Density.Row)
 									return
 								}
 								for _, opt := range visible {
@@ -395,6 +391,7 @@ func searchableSelectField(c *ui.Context, name, description, placeholder, emptyF
 										item.Background(t.Color.SurfaceHover)
 									}
 									picked := opt == *selected
+									var labelEl ui.Element
 									item.Children(func() {
 										ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 											ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -402,12 +399,17 @@ func searchableSelectField(c *ui.Context, name, description, placeholder, emptyF
 													components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
 												}
 											})
-											label := ui.Text(c, opt).SingleLine().Grow(1).MinWidth(0)
+											labelEl = ui.Text(c, opt).SingleLine().Grow(1).MinWidth(0)
 											if picked {
-												label.Bold()
+												labelEl.Bold()
 											}
 										})
 									})
+									weight := 400
+									if picked {
+										weight = 700
+									}
+									tooltipOnParentIfTruncated(c, item, labelEl, opt, opt, t.Type.Body, weight)
 								}
 							})
 						})
@@ -440,7 +442,7 @@ func studioPopover(c *ui.Context, anchor ui.Element, open *bool, motion popoverM
 		suppressTooltipFor(c, anchor)
 	}
 	return ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		applyMaterial(c, panel.Column().Padding(t.Card.Padding).Gap(t.Density.Stack).
+		applyMaterial(c, panel.Lang(uiLang(c)).Column().Padding(t.Card.Padding).Gap(t.Density.Stack).
 			Margin(t.Density.Row, 0, 0, 0).TextColor(t.Color.FgPrimary).Clip().
 			AttachEdgeMargin(t.Density.Stack), materialFloating).
 			Radius(t.Radius.Surface)

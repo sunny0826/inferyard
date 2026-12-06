@@ -326,13 +326,12 @@ func (s *viewState) headerStandaloneModel() (core.ModelAsset, bool) {
 func (s *viewState) openStandaloneFromHeader(prefillLast bool) {
 	target, hasTarget := s.headerStandaloneModel()
 	openNow := func() {
-		s.libraryTab = 0
-		s.selectPageNow("library")
+		s.selectPageNow("models")
 		if hasTarget {
 			s.requestStandaloneStart(target, prefillLast)
 		}
 	}
-	if s.guardLeaveSettings("library", openNow) {
+	if s.guardLeaveSettings("models", openNow) {
 		return
 	}
 	openNow()

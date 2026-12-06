@@ -375,7 +375,7 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 			Padding(pad).Radius(outerR).
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, tr(c, "services.params.memory.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+				balancedText(c, tr(c, "services.params.memory.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 				badge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM})
 			})
 			ui.Row(c).FillWidth().Height(6).Radius(t.Radius.Full).Clip().Background(t.Color.BorderSubtle).Children(func() {
@@ -428,15 +428,20 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 
 func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, tabular bool) {
 	t := tokens(c)
-	cardInsetWell(c, ui.Column(c).FillWidth().Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-		v := ui.Text(c, value).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
+	cardInsetWell(c, ui.Column(c).FillWidth().MinWidth(0).Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
+		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+		v := ui.Text(c, value).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 		if tabular {
 			v.FontFeatures("tnum")
 		}
+		studioTooltipIfTruncated(c, v, value, value, t.Type.Section, true)
 		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Children(func() {
 			if sub != "" {
-				ui.Text(c, sub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				subEl := ui.Text(c, sub).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				if hasDigit(sub) {
+					subEl.FontFeatures("tnum")
+				}
+				studioTooltipIfTruncated(c, subEl, sub, sub, t.Type.Caption, false)
 			}
 		})
 	})

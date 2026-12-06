@@ -72,7 +72,7 @@ func buttonRadiusForSize(t designTokens, size controlSize) float32 {
 
 func styleButtonSize(c *ui.Context, b ui.Element, size controlSize) ui.Element {
 	t := tokens(c)
-	b.Radius(buttonRadiusForSize(t, size)).MaxWidthPercent(100).AlignSelf(ui.Start).FontWeight(500)
+	b.Shrink(0).Radius(buttonRadiusForSize(t, size)).MaxWidthPercent(100).AlignSelf(ui.Start).FontWeight(500)
 	switch size {
 	case sizeSM:
 		return b.MinHeight(t.Control.SM).Padding(t.Density.Hairline, t.Density.Row+2).FontSize(t.Type.Caption)
@@ -180,25 +180,27 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 		padY, padX = t.Density.Tight, t.Density.Row
 	}
 	if opts.Style == badgeDot {
+		slotSize := float32(14)
+		if opts.Size == sizeSM {
+			slotSize = 12
+		}
 		row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Label(label)
 		row.Children(func() {
-			if opts.Live {
-				pat := opts.LivePattern
-				if pat == "" {
-					pat = dots.PatternOrbit
+			ui.Box(c).Size(slotSize, slotSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				if opts.Live {
+					pat := opts.LivePattern
+					if pat == "" {
+						pat = dots.PatternOrbit
+					}
+					dotLoader(c, pat, slotSize, scale.Solid, "")
+				} else {
+					dotSize := float32(6)
+					if opts.Size == sizeSM {
+						dotSize = 5
+					}
+					ui.Box(c).Size(dotSize, dotSize).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
 				}
-				dotSize := float32(14)
-				if opts.Size == sizeSM {
-					dotSize = 12
-				}
-				dotLoader(c, pat, dotSize, scale.Solid, "")
-			} else {
-				dotSize := float32(6)
-				if opts.Size == sizeSM {
-					dotSize = 5
-				}
-				ui.Box(c).Size(dotSize, dotSize).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
-			}
+			})
 			ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 		})
 		return row
@@ -272,7 +274,7 @@ func renderNoticeBodyText(c *ui.Context, opts noticeBannerOptions, compact, quie
 		if compact {
 			size = t.Type.Caption
 		}
-		ui.Text(c, opts.Title).Bold().FontSize(size).TextColor(t.Color.FgPrimary)
+		balancedText(c, opts.Title).Bold().FontSize(size).TextColor(t.Color.FgPrimary)
 	}
 	if opts.Message != "" {
 		size := t.Type.Body
@@ -286,7 +288,7 @@ func renderNoticeBodyText(c *ui.Context, opts noticeBannerOptions, compact, quie
 		} else if compact {
 			size = t.Type.Caption
 		}
-		ui.Text(c, opts.Message).FontSize(size).Role(ui.RoleStatus).TextColor(msgColor)
+		prettyText(c, opts.Message).FontSize(size).Role(ui.RoleStatus).TextColor(msgColor)
 	}
 }
 
@@ -302,12 +304,13 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 	}
 	compact := opts.Size == bannerCompact
 
+	bannerCtx := c.Key("notice-banner-" + string(rune('0'+opts.Kind)) + "-" + opts.Title)
 	if isQuietInlineNotice(opts) {
 		align := ui.Center
 		if opts.Title != "" {
 			align = ui.Start
 		}
-		ui.Row(c).FillWidth().AlignItems(align).Gap(t.Density.Row).Padding(2, 0).
+		ui.Row(bannerCtx).FillWidth().AlignItems(align).Gap(t.Density.Row).Padding(2, 0).
 			Transition(collapseTransition(c)).Children(func() {
 			if opts.Kind == stateSuccess || opts.Icon != nil {
 				topPad := float32(0)
@@ -333,7 +336,7 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 		return
 	}
 
-	strip := applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Transition(collapseTransition(c)), scale, compact)
+	strip := applyNeutralNoticeStrip(c, ui.Column(bannerCtx).FillWidth().Gap(t.Density.Row).Transition(collapseTransition(c)), scale, compact)
 	strip.Children(func() {
 		singleLineCompact := compact && opts.Title == "" && opts.Details == nil
 		rowAlign := ui.Start
@@ -391,10 +394,10 @@ func emptyState(c *ui.Context, opts emptyStateOptions) {
 			components.Icon(c, opts.Icon).Size(28, 28).TextColor(t.Color.FgTertiary)
 		}
 		if opts.Title != "" {
-			ui.Text(c, opts.Title).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary)
+			balancedText(c, opts.Title).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary)
 		}
 		if opts.Description != "" {
-			ui.Text(c, opts.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(c, opts.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		}
 		if opts.Action != nil {
 			ui.Row(c).Padding(t.Density.Tight, 0, 0, 0).Children(opts.Action)

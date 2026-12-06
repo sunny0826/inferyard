@@ -20,7 +20,7 @@ func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ar
 		hovBg := scale.SubtleBg.Mix(t.Color.SurfaceHover, .35)
 		prsBg := scale.SubtleBg.Mix(t.Color.SurfacePressed, .5)
 		topHi, botLip, shCol, shY, shBlur := tactileNeutralDepth(c.Theme().Dark)
-		b = ui.ButtonBase(c).AlignItems(ui.Center).Justify(ui.Center).
+		b = ui.ButtonBase(c).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
 			MinHeight(t.Control.SM).Radius(t.Radius.Control)
 		applyTactileButtonFace(b, tactileButtonFaceSpec{
 			radius:         t.Radius.Control,
@@ -86,7 +86,7 @@ func (s *viewState) renderSweepCollapsibleCommandBar(c *ui.Context, key, cmdLine
 						toggleIcon = remixicon.ChevronUp
 						toggleLabel = tr(c, "sweep.action.hide_command")
 					}
-					if cardGhostIconButton(c, toggleIcon, toggleLabel).Clicked() {
+					if cardGhostIconButton(c, toggleIcon, toggleLabel).Expanded(isOpen).Clicked() {
 						*expanded = !isOpen
 					}
 				}
@@ -172,7 +172,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 						}
 					}
 					if len(metaParts) > 0 {
-						ui.Text(c, strings.Join(metaParts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+						prettyText(c, strings.Join(metaParts, " · ")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					} else {
 						ui.Text(c, sweepItemStatusLabelFor(c, item.Status)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					}
@@ -190,7 +190,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 							if cmdExpanded {
 								cmdAria = tr(c, "sweep.action.hide_command")
 							}
-							if sweepCompactLabeledButton(c, remixicon.Code, tr(c, "sweep.action.command_short"), actionLabel(cmdAria), cmdExpanded).Clicked() {
+							if sweepCompactLabeledButton(c, remixicon.Code, tr(c, "sweep.action.command_short"), actionLabel(cmdAria), cmdExpanded).Expanded(cmdExpanded).Clicked() {
 								r.expandedCmd[item.Index] = !cmdExpanded
 							}
 						}
@@ -199,7 +199,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 							if logExpanded {
 								logAria = tr(c, "sweep.action.hide_log")
 							}
-							if sweepCompactLabeledButton(c, remixicon.FileText, tr(c, "sweep.action.log_short"), actionLabel(logAria), logExpanded).Clicked() {
+							if sweepCompactLabeledButton(c, remixicon.FileText, tr(c, "sweep.action.log_short"), actionLabel(logAria), logExpanded).Expanded(logExpanded).Clicked() {
 								r.expandedLog[item.Index] = !logExpanded
 							}
 						}
@@ -211,7 +211,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 						}
 						if canSave {
 							saveLabel := tr(c, "sweep.action.save_preset")
-							if sweepCompactLabeledButton(c, remixicon.FolderPlus, saveLabel, actionLabel(saveLabel), saveOpen).Clicked() {
+							if sweepCompactLabeledButton(c, remixicon.FolderPlus, saveLabel, actionLabel(saveLabel), saveOpen).Expanded(saveOpen).Clicked() {
 								if saveOpen {
 									r.saveItemIndex = -1
 								} else {
@@ -233,10 +233,10 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 				errorLogTail = logTailText
 				dangerFg := stateColor(c, stateDanger)
 				if headline != "" {
-					ui.Text(c, headline).FontWeight(500).FontSize(t.Type.Caption).TextColor(dangerFg)
+					prettyText(c, headline).FontWeight(500).FontSize(t.Type.Caption).TextColor(dangerFg)
 				}
 				for _, line := range extraLines {
-					ui.Text(c, line).FontSize(t.Type.Caption).TextColor(dangerFg)
+					prettyText(c, line).FontSize(t.Type.Caption).TextColor(dangerFg)
 				}
 				if detailText != "" {
 					ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
@@ -256,7 +256,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).
 					Transition(sizeHeightTransition(c)).Children(func() {
 					if hasLog && logExpanded {
-						ui.Text(c, strings.Join(item.LogTail, "\n")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Selectable()
+						ui.Text(c, strings.Join(item.LogTail, "\n")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Selectable()
 					} else if errorLogTail != "" {
 						ui.Text(c, tr(c, "services.exited.log_tail")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
 						ui.Text(c, errorLogTail).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()

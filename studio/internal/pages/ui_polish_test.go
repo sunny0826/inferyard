@@ -44,7 +44,7 @@ func TestResetActivePageClearsTransientStateAndPreservesDirtySelections(t *testi
 			s.serviceParams.open, s.serviceUsage.open, s.extCheckDialog.open)
 	}
 
-	s.resetActivePage("library")
+	s.resetActivePage("overview")
 	if s.standalone.drawerOpen || s.downloadsUI.modelDrawerOpen || s.downloadsUI.engineDrawerOpen ||
 		s.nodes.remoteModelDetails != "" || s.nodes.remoteEngineDetails != "" ||
 		s.libraryHwExpanded || s.nodes.hwExpanded {

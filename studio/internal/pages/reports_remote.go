@@ -129,40 +129,43 @@ func (s *viewState) reportComparePicker(c *ui.Context) {
 		panel.Width(c.Theme().Space(140)).MaxWidthPercent(92).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				heading(c, tr(c, "nodes.compare.title"), 2)
-				s.reportRefSelect(c, tr(c, "nodes.compare.left"), &s.nodes.compareLeftRef)
-				s.reportRefSelect(c, tr(c, "nodes.compare.right"), &s.nodes.compareRightRef)
+				s.reportRefSelect(c, "compare-left-select", tr(c, "nodes.compare.left"), &s.nodes.compareLeftRef, s.nodes.compareRightRef)
+				s.reportRefSelect(c, "compare-right-select", tr(c, "nodes.compare.right"), &s.nodes.compareRightRef, s.nodes.compareLeftRef)
+				compareBlocked := s.nodes.compareLeftRef == "" || s.nodes.compareRightRef == "" || s.nodes.compareLeftRef == s.nodes.compareRightRef
+				compareReason := ""
+				if compareBlocked {
+					compareReason = tr(c, "nodes.compare.same_report_disabled")
+				}
 				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 					if button(c, tr(c, "common.cancel")).Clicked() {
 						s.nodes.comparePickerOpen = false
 					}
-					if primaryButton(c, tr(c, "nodes.compare.run")).Disabled(s.nodes.compareLeftRef == "" || s.nodes.compareRightRef == "" || s.nodes.compareLeftRef == s.nodes.compareRightRef).Clicked() {
-						s.loadReportComparison()
-					}
+					withDisabledTooltip(c, compareReason, func() ui.Element {
+						btn := primaryButton(c, tr(c, "nodes.compare.run")).Disabled(compareBlocked)
+						if btn.Clicked() {
+							s.loadReportComparison()
+						}
+						return btn
+					})
 				})
 			})
 		})
 	})
 }
 
-func (s *viewState) reportRefSelect(c *ui.Context, label string, selected *string) {
+func (s *viewState) reportRefSelect(c *ui.Context, key, label string, selected *string, excludeRef string) {
 	reports := s.reportSummaries()
-	ui.Field(c, label, func() {
-		choice := studioSelect(c, selected)
-		current := *selected
-		currentLabel := s.comparisonReportNameFor(c, current)
-		choice.Trigger.FillWidth().MinWidth(0).Label(label).Value(currentLabel).Children(func() { ui.Text(c, currentLabel).SingleLine() })
-		choice.Popup(func(ui.Element) {
-			components.ScrollView(c, components.ScrollViewOptions{}).Label(label).MaxHeight(300).Children(func() {
-				for _, report := range reports {
-					ref := report.ReportRef
-					name := s.comparisonReportNameFor(c, ref)
-					choice.Item(ref).Label(name).Children(func() { ui.Text(c, name).SingleLine() })
-				}
-			})
+	opts := make([]components.NativeSelectOption[string], 0, len(reports))
+	for _, report := range reports {
+		ref := report.ReportRef
+		opts = append(opts, components.NativeSelectOption[string]{
+			Value:    ref,
+			Label:    s.comparisonReportNameFor(c, ref),
+			Disabled: excludeRef != "" && ref == excludeRef && ref != *selected,
 		})
-		choice.Trigger.Changed()
-	})
+	}
+	studioSelectField(c, key, label, "", selected, opts, false)
 }
 
 func (s *viewState) comparisonReportName(reference string) string {
