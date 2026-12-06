@@ -132,18 +132,18 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 	ui.Row(c.Key("update-setting-row")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).
 		Transition(sizeHeightTransition(c)).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline).Children(func() {
-			ui.Text(c, tr(c, "update.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+			balancedText(c, tr(c, "update.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, versionText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				ui.Text(c, versionText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 				if cliText != "" {
 					cliColor := t.Color.FgSecondary
 					if cliHighlighted {
 						cliColor = stateColor(c, cliKind)
 					}
-					ui.Text(c, "· "+cliText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(cliColor)
+					ui.Text(c, "· "+cliText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(cliColor).SingleLine()
 				}
 				if statusText != "" {
-					ui.Text(c, "· "+statusText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind))
+					ui.Text(c, "· "+statusText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind)).SingleLine()
 				}
 			})
 		})
@@ -202,8 +202,8 @@ func (s *viewState) updateChangelogCard(c *ui.Context, st core.UpdateState) {
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
-					ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-					ui.Text(c, subtitle).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					balancedText(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+					prettyText(c, subtitle).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				})
 			})
 			if updateExternalButton(c, tr(c, "update.action.open_release")).Clicked() {
@@ -265,7 +265,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 					if st.State == core.UpdateUpToDate {
 						msg = tr(c, "update.dialog.up_to_date_msg")
 					}
-					ui.Text(c, msg).TextColor(t.Color.FgSecondary)
+					prettyText(c, msg).TextColor(t.Color.FgSecondary)
 					updateDialogActions(c, func() {
 						if button(c, tr(c, "common.close")).Clicked() {
 							s.updateDialogOpen = false
@@ -280,7 +280,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 					})
 				case core.UpdateChecking:
 					progressBar(c, -1, tr(c, "update.progress.checking"))
-					ui.Text(c, tr(c, "update.dialog.checking_msg")).TextColor(t.Color.FgSecondary)
+					prettyText(c, tr(c, "update.dialog.checking_msg")).TextColor(t.Color.FgSecondary)
 					updateDialogActions(c, func() {
 						if button(c, tr(c, "common.close")).Clicked() {
 							s.updateDialogOpen = false

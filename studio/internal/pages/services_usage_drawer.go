@@ -122,7 +122,7 @@ func (s *viewState) usageCopyRow(c *ui.Context, key, label, value, hint string) 
 			}
 		})
 		if hint != "" {
-			ui.Text(c, hint).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(c, hint).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		}
 	})
 }
@@ -133,7 +133,7 @@ func (s *viewState) usageConnectivitySection(c *ui.Context) {
 	applyMaterial(c, ui.Column(c.Key("service-usage-test")).FillWidth().Gap(t.Density.Row).
 		Padding(t.Density.Stack), materialInset).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, tr(c, "services.usage.test.title")).Bold().FontSize(t.Type.Section).Grow(1).MinWidth(0)
+			balancedText(c, tr(c, "services.usage.test.title")).Bold().FontSize(t.Type.Section).Grow(1).MinWidth(0)
 			btn := primaryActionButton(c, tr(c, "services.usage.test.action"), st.testing).
 				Disabled(st.testing || strings.TrimSpace(st.baseURL) == "")
 			if btn.Clicked() {
@@ -178,7 +178,10 @@ func (s *viewState) usageConnectivitySection(c *ui.Context) {
 				Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					dotStatusMorph(c, fmt.Sprintf("service-usage-probe-dots-%d", st.testSeq), pat, 18, scale.Fg, "")
-					txt := ui.Text(c.Key("service-usage-probe-status"), headline).Role(ui.RoleStatus).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg).Grow(1)
+					txt := ui.Text(c.Key("service-usage-probe-status"), headline).Pretty().Role(ui.RoleStatus).FontSize(t.Type.Caption).TextColor(scale.Fg).Grow(1).MinWidth(0)
+					if hasDigit(headline) {
+						txt.FontFeatures("tnum")
+					}
 					if bold {
 						txt.Bold()
 					}

@@ -139,8 +139,10 @@ func renderReportEngineCell(c *ui.Context, metrics reportAggregateMetrics, width
 	ui.Column(c).Width(width).Shrink(0).MinWidth(0).Gap(2).Children(func() {
 		switch {
 		case metrics.engineCount > 1:
-			ui.Text(c, trf(c, "reports.list.engines_count", "count", metrics.engineCount)).
-				FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
+			engCountText := trf(c, "reports.list.engines_count", "count", metrics.engineCount)
+			engCountEl := ui.Text(c, engCountText).
+				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+			reportTruncatedTooltip(c, engCountEl, engCountText, engCountText, t.Type.Caption, 400)
 			if metrics.backend != "" {
 				ui.Text(c, metrics.backend).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
 			}
@@ -199,8 +201,8 @@ func renderReportSpeedCell(c *ui.Context, metrics reportAggregateMetrics, width 
 		}
 		ui.Row(c).Justify(ui.End).AlignItems(ui.Center).Gap(3).Children(func() {
 			ui.Text(c, metrics.speedValue).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").
-				TextColor(t.Color.FgPrimary).SingleLine()
-			ui.Text(c, "tok/s").FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+				TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
+			ui.Text(c, "tok/s").FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 		})
 		ui.Text(c, metrics.speedLabel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
 	})
@@ -234,11 +236,12 @@ func renderReportCompactMetrics(c *ui.Context, metrics reportAggregateMetrics) {
 	}
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(10).Padding(3, 0, 0, 0).Children(func() {
 		if engineSummary != "" {
-			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+			ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(4).Children(func() {
 				if metrics.engineCount <= 1 && metrics.engine != "" {
 					renderBrandEngineIcon(c, metrics.engine, 11, t.Color.FgSecondary)
 				}
-				ui.Text(c, engineSummary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				engSumEl := ui.Text(c, engineSummary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				reportTruncatedTooltip(c, engSumEl, engineSummary, engineSummary, t.Type.Caption, 400)
 			})
 		}
 		if metrics.hasPass {
@@ -248,14 +251,14 @@ func renderReportCompactMetrics(c *ui.Context, metrics reportAggregateMetrics) {
 			}
 			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(metrics.passDot)
-				ui.Text(c, passLabel).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+				ui.Text(c, passLabel).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 				reportRatioBar(c, metrics.passRatio, 44, 4, metrics.passDot)
 			})
 		}
 		if metrics.hasSpeed {
 			ui.Row(c).AlignItems(ui.Center).Gap(4).Label(metrics.speedLabel + " " + metrics.speedValue + " tok/s").Children(func() {
-				ui.Text(c, metrics.speedValue+" tok/s").FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
-				ui.Text(c, metrics.speedLabel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+				ui.Text(c, metrics.speedValue+" tok/s").FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
+				ui.Text(c, metrics.speedLabel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 			})
 		}
 		if metrics.hasMem {

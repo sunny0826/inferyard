@@ -41,7 +41,7 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 		nc.resetStackExpansion()
 		nc.screenPaused = false
 		ui.Overlay(c, func() {
-			ui.Box(c.Key("studio-notif-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
+			ui.Box(c.Key("studio-notif-overlay")).Lang(uiLang(c)).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
 				AlignItems(ui.End).Justify(ui.Start).Padding(topInset, 16, 16, 16).Children(func() {
 				ui.Box(c.Key("studio-notif-stack")).Width(cardWidth).Height(0).PassThrough()
 			})
@@ -52,7 +52,7 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 	now := frameNow(c)
 
 	ui.Overlay(c, func() {
-		ui.Box(c.Key("studio-notif-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
+		ui.Box(c.Key("studio-notif-overlay")).Lang(uiLang(c)).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
 			AlignItems(ui.End).Justify(ui.Start).Padding(topInset, 16, 16, 16).Children(func() {
 			stack := ui.Box(c.Key("studio-notif-stack")).Width(cardWidth)
 			stackHovered := stack.Hovered()
@@ -332,7 +332,7 @@ func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotificatio
 				})
 			})
 			if item.Body != "" {
-				ui.Text(c, item.Body).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxLines(3)
+				prettyText(c, item.Body).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxLines(3)
 			}
 			if item.Secondary != nil || item.Primary != nil {
 				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight, 0, 0, 0).Children(func() {

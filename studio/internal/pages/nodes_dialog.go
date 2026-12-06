@@ -143,7 +143,7 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 		instrText = tr(c, "nodes.pairing.install_instructions")
 	}
 	ui.Row(c).FillWidth().MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		ui.Text(c, instrText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
+		prettyText(c, instrText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
 		if s.nodes.pairMode == 0 && cliCommandNeedsHubPicker(session) {
 			s.pairingNetworkPicker(c, session.Candidates)
 		}
@@ -190,20 +190,25 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Role(ui.RoleNone)
 		sel := studioSelect(c.Key("pairing-network-select"), &idx)
 		current := pairingCandidateLabel(c, candidates[idx])
+		var curTxt ui.Element
 		sel.Trigger.MinWidth(180).Label(pickerLabel).Value(current).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				components.Icon(c, remixicon.Globe).Size(13, 13).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-				ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				components.Icon(c, remixicon.Globe).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+				curTxt = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 			})
 		})
+		tooltipOnParentIfTruncated(c, sel.Trigger, curTxt, current, current, t.Type.Caption, 400)
 		sel.Popup(func(ui.Element) {
 			components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(220).Children(func() {
 				for i, cand := range candidates {
 					label := pairingCandidateLabel(c, cand)
 					active := i == idx
-					sel.Item(i).Label(label).Children(func() {
-						studioSelectItemRow(c, label, active, false)
+					item := sel.Item(i).Label(label)
+					var optTxt ui.Element
+					item.Children(func() {
+						optTxt = studioSelectItemRowEl(c, label, active, false)
 					})
+					tooltipOnParentIfTruncated(c, item, optTxt, label, label, t.Type.Body, 400)
 				}
 			})
 		})
@@ -258,10 +263,12 @@ func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSes
 		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
 			dotLoader(c, dots.PatternRadar, 16, stateColor(c, stateActive), "")
-			ui.Text(c, trf(c, "nodes.pairing.waiting", "code", session.FormattedCode)).
+			waitText := trf(c, "nodes.pairing.waiting", "code", session.FormattedCode)
+			waitEl := ui.Text(c, waitText).
 				FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, waitEl, waitText, waitText, t.Type.Caption, false)
 			if countdown := formatPairingCountdown(session.ExpiresAt); countdown != "" {
-				ui.Text(c, countdown).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				ui.Text(c, countdown).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
 			}
 			if outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.pairing.refresh")).Clicked() {
 				s.refreshNodePairing()
@@ -272,7 +279,7 @@ func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSes
 	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
 		components.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning))
-		ui.Text(c, tr(c, "nodes.pairing.expired")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
+		prettyText(c, tr(c, "nodes.pairing.expired")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 		if outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.pairing.refresh")).Clicked() {
 			s.refreshNodePairing()
 		}
@@ -314,17 +321,18 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 				Decorative: true,
 			})
 			renderBrandOSIcon(c, request.OS, 16, t.Color.FgPrimary)
-			ui.Text(c, request.Hostname).Bold().FontSize(t.Type.CardTitle).Grow(1).MinWidth(0).SingleLine()
+			hostEl := ui.Text(c, request.Hostname).Bold().FontSize(t.Type.CardTitle).Grow(1).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, hostEl, request.Hostname, request.Hostname, t.Type.CardTitle, true)
 			inlineBadge(c, request.FormattedCode, stateInfo, badgeOptions{Size: sizeSM})
 		})
 		if meta != "" {
 			if svg, _ := resolveBrandHardwareIcon(hardware); svg != nil {
 				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					renderBrandHardwareIcon(c, hardware, 13, remixicon.Cpu, t.Color.FgSecondary)
-					ui.Text(c, meta).FontSize(t.Type.Caption).Grow(1).MinWidth(0)
+					ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0)
 				})
 			} else {
-				ui.Text(c, meta).FontSize(t.Type.Caption)
+				ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum")
 			}
 		}
 		ui.Text(c, sourceText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)

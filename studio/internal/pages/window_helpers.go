@@ -168,7 +168,7 @@ func (s *viewState) contentView(c *ui.Context) {
 	s.dropStaleStopPrompt()
 	s.clearPromptOnNavigation()
 	t := tokens(c)
-	root := ui.Column(c).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0)
+	root := ui.Column(c).Lang(uiLang(c)).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0)
 	swap := beginViewSwap(root, page, pageOrder(page), false)
 	root.Children(func() {
 		scroll := ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page)

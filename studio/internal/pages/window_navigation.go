@@ -169,7 +169,7 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 			if s.service != nil {
 				if paths := s.service.BoundPaths(); paths != nil {
 					ui.Column(c).FillWidth().Padding(0, t.Density.Row, t.Density.Tight, t.Density.Row).Gap(t.Density.Hairline).Children(func() {
-						components.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel)
+						components.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel).Balance()
 						components.Text(c, paths.SourceLabel).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgSecondary)
 					})
 				}
@@ -189,7 +189,7 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 			})
 		})
 	}
-	root := ui.Column(c).FillWidth().MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, t.Density.Row, 0)
+	root := ui.Column(c).Lang(uiLang(c)).FillWidth().MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, t.Density.Row, 0)
 	if fillHeight {
 		root.FillHeight()
 	} else {
@@ -305,16 +305,22 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 		if row.Clicked() {
 			onSelect()
 		}
+		var txt ui.Element
 		row.Children(func() {
 			sidebarIconSlot(c, func() {
 				components.Icon(c, icon).Size(15, 15).TextColor(iconFg)
 			})
-			txt := ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
+			txt = ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 			if active {
 				txt.Bold()
 			}
 			renderCountPill()
 		})
+		weight := 400
+		if active {
+			weight = 700
+		}
+		tooltipOnParentIfTruncated(c, row, txt, label, label, t.Type.Body, weight)
 		return
 	}
 	row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
@@ -337,16 +343,22 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 		if btn.Clicked() {
 			onSelect()
 		}
+		var txt ui.Element
 		btn.Children(func() {
 			sidebarIconSlot(c, func() {
 				components.Icon(c, icon).Size(15, 15).TextColor(iconFg)
 			})
-			txt := ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
+			txt = ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 			if active {
 				txt.Bold()
 			}
 			renderCountPill()
 		})
+		weight := 400
+		if active {
+			weight = 700
+		}
+		tooltipOnParentIfTruncated(c, btn, txt, label, label, t.Type.Body, weight)
 		trailing()
 	})
 }

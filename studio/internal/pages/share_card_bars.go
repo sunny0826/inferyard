@@ -159,7 +159,7 @@ func qwenBarGradientForSlot(pal shareCardPalette, idx int, twoUp bool) (ui.Color
 	return pal.bars[slot][0], pal.bars[slot][1]
 }
 
-func drawQwenMetricPanel(c *ui.Context, pal shareCardPalette, panel qwenMetricPanel, entries []shareCardEntry, twoUp bool) {
+func drawQwenMetricPanel(c *ui.Context, pal shareCardPalette, panel qwenMetricPanel, entries []shareCardEntry, loc string, twoUp bool) {
 	ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
 		ui.Text(c, panel.Title).FontWeight(700).FontSize(13.5).TextColor(pal.ink).SingleLine().TruncateMiddle()
 		ui.Text(c, panel.Subtitle).FontSize(11).TextColor(pal.muted).SingleLine().TruncateMiddle()
@@ -168,11 +168,17 @@ func drawQwenMetricPanel(c *ui.Context, pal shareCardPalette, panel qwenMetricPa
 				return
 			}
 			const (
-				axisW   float32 = 30
 				axisGap float32 = 8
 				topPad  float32 = 24
 				botPad  float32 = 2
 			)
+			axisW := float32(30)
+			for _, tk := range panel.Ticks {
+				lbl := ui.Span{Text: formatAxisTick(tk), Size: 10.5, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
+				if lw, _ := p.MeasureText(0, lbl); lw > axisW {
+					axisW = min(56, lw)
+				}
+			}
 			plotX := r.X + axisW + axisGap
 			plotW := r.W - axisW - axisGap
 			barAreaH := r.H - topPad - botPad
@@ -186,7 +192,7 @@ func drawQwenMetricPanel(c *ui.Context, pal shareCardPalette, panel qwenMetricPa
 			for _, tk := range panel.Ticks {
 				y := yFor(tk)
 				p.Line(plotX, y, plotX+plotW, y, 1, pal.grid)
-				lbl := ui.Span{Text: formatAxisTick(tk), Size: 10.5, Weight: 500, Color: pal.faint, Features: "tnum"}
+				lbl := ui.Span{Text: formatAxisTick(tk), Size: 10.5, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
 				lw, lh := p.MeasureText(0, lbl)
 				p.RichText(r.X+axisW-lw, y-lh/2, 0, lbl)
 			}
@@ -260,6 +266,7 @@ func drawSingleVerticalBars(
 	maxVal float64,
 	ticks []float64,
 	formatVal func(float64) string,
+	loc string,
 	portrait bool,
 ) {
 	if len(bars) == 0 || maxVal <= 0 {
@@ -271,11 +278,17 @@ func drawSingleVerticalBars(
 	}
 	ui.Box(c).FillWidth().Height(chartH + 28).Draw(func(p *ui.Painter, r ui.Rect) {
 		const (
-			axisW   float32 = 34
 			axisGap float32 = 10
 			topPad  float32 = 28
 			labelH  float32 = 26
 		)
+		axisW := float32(34)
+		for _, tk := range ticks {
+			lbl := ui.Span{Text: formatAxisTick(tk), Size: 11, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
+			if lw, _ := p.MeasureText(0, lbl); lw > axisW {
+				axisW = min(60, lw)
+			}
+		}
 		plotX := r.X + axisW + axisGap
 		plotW := r.W - axisW - axisGap
 		barAreaH := r.H - topPad - labelH
@@ -289,7 +302,7 @@ func drawSingleVerticalBars(
 		for _, tk := range ticks {
 			y := yFor(tk)
 			p.Line(plotX, y, plotX+plotW, y, 1, pal.grid)
-			lbl := ui.Span{Text: formatAxisTick(tk), Size: 11, Weight: 500, Color: pal.faint, Features: "tnum"}
+			lbl := ui.Span{Text: formatAxisTick(tk), Size: 11, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
 			lw, lh := p.MeasureText(0, lbl)
 			p.RichText(r.X+axisW-lw, y-lh/2, 0, lbl)
 		}
@@ -300,12 +313,15 @@ func drawSingleVerticalBars(
 		barW := min(float32(76), max(float32(24), slotW*0.58))
 		for i, item := range bars {
 			cx := plotX + (float32(i)+0.5)*slotW
-			lblSpan := ui.Span{Text: item.Label, Size: 11.5, Weight: 600, Color: pal.muted}
+			lblSpan := ui.Span{Text: item.Label, Size: 11.5, Weight: 600, Color: pal.muted, Lang: loc}
+			if hasDigit(item.Label) {
+				lblSpan.Features = "tnum"
+			}
 			if portrait {
 				lblSpan.Size = 10.5
 			}
-			lw, _ := p.MeasureText(slotW-4, lblSpan)
-			p.RichText(cx-lw/2, baseY+9, slotW-4, lblSpan)
+			fitSpan, lw := fitCanvasSingleLine(p, lblSpan, max(16, slotW-4))
+			p.RichText(cx-lw/2, baseY+9, 0, fitSpan)
 
 			if !item.HasValue {
 				dash := ui.Span{Text: "—", Size: 12, Weight: 500, Color: pal.faint}

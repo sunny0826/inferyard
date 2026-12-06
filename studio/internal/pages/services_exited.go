@@ -61,8 +61,10 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 		Background(scale.SubtleBg).Border(1, scale.Border)
 	cardBox.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			components.Icon(c, remixicon.CircleAlert).Size(18, 18).TextColor(scale.Fg)
-			ui.Text(c, tr(c, "services.exited.title")).Bold().FontSize(t.Type.CardTitle).TextColor(scale.Fg).SingleLine()
+			components.Icon(c, remixicon.CircleAlert).Size(18, 18).Shrink(0).TextColor(scale.Fg)
+			exitedTitle := tr(c, "services.exited.title")
+			titleEl := ui.Text(c, exitedTitle).Bold().FontSize(t.Type.CardTitle).TextColor(scale.Fg).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, titleEl, exitedTitle, exitedTitle, t.Type.CardTitle, true)
 			if notice.WhileAway {
 				inlineBadge(c, tr(c, "services.exited.while_away_badge"), stateDanger, badgeOptions{Size: sizeSM})
 			}
@@ -92,14 +94,14 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 		})
 
 		if notice.WhileAway {
-			ui.Text(c, tr(c, "services.exited.while_away_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(c, tr(c, "services.exited.while_away_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		}
 		if hintText := serviceExitHintText(c, notice.Hint); hintText != "" {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
 				Padding(t.Density.Tight, t.Density.Row).Radius(innerR).
 				Background(t.Color.Sunken).Border(1, scale.Border).Children(func() {
 				components.Icon(c, remixicon.Info).Size(14, 14).Shrink(0).TextColor(scale.Fg)
-				ui.Text(c, hintText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+				prettyText(c, hintText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 			})
 		}
 		if len(notice.LogTail) > 0 {

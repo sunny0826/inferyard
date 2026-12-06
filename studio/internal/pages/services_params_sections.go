@@ -30,7 +30,7 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 		ui.Column(c.Key("service-engine-tuning-card")).FillWidth().
 			Padding(t.Density.Stack).Radius(t.Radius.Inset).Gap(t.Density.Row).
 			Border(1, t.Color.BorderSubtle).Transition(sizeHeightTransition(c)).Children(func() {
-			ui.Text(c, tr(c, sectionTitleKey)).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+			balancedText(c, tr(c, sectionTitleKey)).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 
 			switch family {
 			case "vllm":
@@ -139,7 +139,7 @@ func (s *viewState) renderServiceCommandPreviewBox(c *ui.Context, modelAsset cor
 		Padding(pad).Radius(outerR).Gap(t.Density.Tight).
 		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, tr(c, "services.params.cmd_preview_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
+			balancedText(c, tr(c, "services.params.cmd_preview_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 			if iconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy"), components.IconButtonCompact).Clicked() {
 				if s.preview != nil {
 					s.enqueueStatusToast(tr(c, "services.usage.toast.copied_preview"))

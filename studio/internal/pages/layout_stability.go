@@ -69,7 +69,7 @@ func boldStableWidth(c *ui.Context, label string, size float32) float32 {
 }
 
 func tabularSampleWidth(c *ui.Context, sample string, size float32, weight int) float32 {
-	span := ui.Span{Text: sample, Size: size, Weight: weight}
+	span := ui.Span{Text: sample, Size: size, Weight: weight, Features: "tnum"}
 	w, _ := c.MeasureText(0, span)
 	return float32(math.Ceil(float64(w))) + 2
 }
@@ -219,9 +219,9 @@ func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) ui.Element {
 	slot.Children(func() {
 		switch {
 		case errMsg != "":
-			msgEl = ui.Text(c, errMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).Role(ui.RoleAlert)
+			msgEl = prettyText(c, errMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).Role(ui.RoleAlert)
 		case hint != "":
-			msgEl = ui.Text(c, hint).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			msgEl = prettyText(c, hint).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		default:
 			ui.Box(c).Height(lineH)
 		}

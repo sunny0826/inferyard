@@ -82,10 +82,10 @@ func (s *viewState) languageSettingRow(c *ui.Context) {
 	t := tokens(c)
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline).Children(func() {
-			ui.Text(c, tr(c, "settings.language.heading")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+			balancedText(c, tr(c, "settings.language.heading")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 			ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
 				if desc != "" {
-					ui.Text(c, desc).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					prettyText(c, desc).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				}
 			})
 		})

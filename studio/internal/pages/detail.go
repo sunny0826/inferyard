@@ -267,7 +267,7 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 							staticStatusDot(c, tok.Color.Active.Solid)
 						}
 					})
-					ui.Text(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
+					prettyText(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
 				})
 				return
 			}
@@ -316,18 +316,18 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 					staticStatusDot(c, tok.Color.Active.Solid)
 				}
 			})
-			ui.Text(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
+			prettyText(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
 		})
 		progressBar(c, -1, tr(c, "detail.progress_bar_label")).Height(10)
 		return
 	}
 	headline := progressHeadline(p)
 	val := progressValue(p.Done, p.Total)
-	_, metricLineH := c.MeasureText(0, ui.Span{Text: "100.0%", Size: tok.Type.Metric, Weight: 700})
+	_, metricLineH := c.MeasureText(0, ui.Span{Text: "100.0%", Size: tok.Type.Metric, Weight: 700, Features: "tnum"})
 	headlineMinH := max(float32(28), float32(math.Ceil(float64(metricLineH))))
 	pctMinW := tabularSampleWidth(c, "100.0%", tok.Type.Metric, 700)
 	ui.Row(c.Key("detail-elapsed-" + d.Task.TaskId)).FillWidth().MinHeight(headlineMinH).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-		ui.Text(c, headline).Bold().FontSize(tok.Type.Section).FontFeatures("tnum")
+		balancedText(c, headline).Bold().FontSize(tok.Type.Section).FontFeatures("tnum")
 		ui.Box(c).Grow(1)
 		ui.Row(c).MinWidth(pctMinW).Justify(ui.End).Shrink(0).Children(func() {
 			if val >= 0 {
@@ -351,8 +351,10 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 				components.Icon(c, remixicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
 			}
 		})
-		ui.Text(c, trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId)))).
+		curCase := trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId)))
+		curCaseEl := ui.Text(c, curCase).
 			FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+		studioTooltipIfTruncated(c, curCaseEl, curCase, curCase, tok.Type.Caption, false)
 		detailOutcomeBadges(c, passCount, failCount, p.Total)
 	})
 

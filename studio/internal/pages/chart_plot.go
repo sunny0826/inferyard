@@ -147,7 +147,7 @@ func renderResourcePlotBody(
 	leftAxisW := tabularSampleWidth(c, "9999.9", axisSize, 400)
 	tickWidth := theme.Space(11)
 	for _, label := range data.Labels {
-		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: axisSize})
+		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: axisSize, Features: "tnum"})
 		tickWidth = max(tickWidth, min(theme.Space(21), w+theme.Space(3)))
 	}
 	limit := max(1, int((width-leftAxisW-16)/tickWidth))
@@ -340,7 +340,7 @@ func renderResourcePlotBody(
 			}
 			reduced := c.Preferences().ReduceMotion
 			ui.Overlay(c, func() {
-				tip := ui.Column(c.Key("resource-chart-tip-"+opts.id)).Absolute().PassThrough().Role(ui.RoleTooltip).
+				tip := ui.Column(c.Key("resource-chart-tip-"+opts.id)).Lang(uiLang(c)).Absolute().PassThrough().Role(ui.RoleTooltip).
 					AttachTo(anchor, ui.AnchorEnd, ui.AnchorStart).
 					AttachEdgeMargin(tok.Density.Row).
 					MarginStart(theme.Space(3)).

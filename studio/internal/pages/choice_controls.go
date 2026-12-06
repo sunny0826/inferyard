@@ -42,7 +42,7 @@ func labeledCheckboxRowDisabled(c *ui.Context, label, description, checkboxLabel
 			cb.Label(checkboxLabel)
 		}
 		if description != "" {
-			desc := ui.Text(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).
+			desc := prettyText(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).
 				Padding(0, 0, 0, c.Theme().Space(6))
 			if !disabled && checked != nil && desc.Clicked() {
 				*checked = !*checked
@@ -68,9 +68,9 @@ func labeledSwitchRowDisabled(c *ui.Context, label, description, switchLabel, di
 			titleColor = t.Color.FgTertiary
 		}
 		labelCol.Children(func() {
-			ui.Text(c, label).FontSize(t.Type.Body).TextColor(titleColor)
+			ui.Text(c, label).FontSize(t.Type.Body).TextColor(titleColor).Pretty()
 			if description != "" {
-				ui.Text(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 		})
 		components.Switch(c, on, switchLabel, components.SwitchOptions{HideLabel: true}).Disabled(disabled)
@@ -109,7 +109,7 @@ func studioSelectNoMatch(c *ui.Context, query string, total int) {
 		msg = trf(c, "common.select.no_match", "query", strings.TrimSpace(query))
 	}
 	ui.Box(c).FillWidth().Padding(t.Density.Row, t.Density.Stack).Children(func() {
-		ui.Text(c, msg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		prettyText(c, msg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 	})
 }
 
@@ -204,9 +204,14 @@ func segmentedControlNoClamp[T comparable](c *ui.Context, key, name string, sele
 	track := ui.RadioGroup(ctx, func() {
 		for _, option := range options {
 			active := *selected == option.Value
-			boldW, _ := c.MeasureText(0, ui.Span{Text: option.Label, Size: t.Type.Body, Weight: 600})
+			numOpt := hasDigit(option.Label)
+			span := ui.Span{Text: option.Label, Size: t.Type.Body, Weight: 600}
+			if numOpt {
+				span.Features = "tnum"
+			}
+			boldW, _ := c.MeasureText(0, span)
 			item := ui.RadioBase(c, selected, option.Value).
-				AlignItems(ui.Center).Justify(ui.Center).
+				Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
 				MinWidth(float32(math.Ceil(float64(boldW)))+t.Density.Stack*2+2).
 				MinHeight(segHeight).
 				Padding(0, t.Density.Stack).
@@ -228,6 +233,9 @@ func segmentedControlNoClamp[T comparable](c *ui.Context, key, name string, sele
 			}
 			item.Children(func() {
 				label := ui.Text(c, option.Label).SingleLine()
+				if numOpt {
+					label.FontFeatures("tnum")
+				}
 				if active {
 					label.FontWeight(600).TextColor(t.Color.FgPrimary)
 				} else {
@@ -235,7 +243,7 @@ func segmentedControlNoClamp[T comparable](c *ui.Context, key, name string, sele
 				}
 			})
 		}
-	}).Row().AlignItems(ui.Center).Gap(t.Density.Tight).
+	}).Row().Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
 		MinHeight(t.Control.MD).
 		Padding(trackPad).Radius(trackRadius).
 		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name)

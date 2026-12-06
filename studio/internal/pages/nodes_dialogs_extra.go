@@ -106,23 +106,27 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 					Padding(t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
 					renderBrandOSIcon(c, nodeOSHint(node), 18, t.Color.FgSecondary)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, name).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine()
+						nameEl := ui.Text(c, name).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, nameEl, name, name, t.Type.CardTitle, true)
 						if hw := s.nodeHardwareLabel(c, node); hw != "" {
+							hwPlatform := hw + " · " + nodeTargetPlatform(node)
 							gpuHint := nodeGPUHint(node, hw)
 							if svg, _ := resolveBrandHardwareIcon(gpuHint); svg != nil {
 								ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 									renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
-									ui.Text(c, hw+" · "+nodeTargetPlatform(node)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+									hwEl := ui.Text(c, hwPlatform).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+									studioTooltipIfTruncated(c, hwEl, hwPlatform, hwPlatform, t.Type.Caption, false)
 								})
 							} else {
-								ui.Text(c, hw+" · "+nodeTargetPlatform(node)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+								hwEl := ui.Text(c, hwPlatform).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+								studioTooltipIfTruncated(c, hwEl, hwPlatform, hwPlatform, t.Type.Caption, false)
 							}
 						}
 					})
 					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
 				})
 
-				ui.Text(c, tr(c, "nodes.remove.desc")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
+				prettyText(c, tr(c, "nodes.remove.desc")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 
 				if tunnelCount > 0 || isActiveView {
 					scale := stateScale(c, stateWarning)
@@ -130,14 +134,14 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 						if tunnelCount > 0 {
 							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 								components.Icon(c, remixicon.Link).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
-								ui.Text(c, trf(c, "nodes.remove.impact_tunnels", "count", tunnelCount)).
-									FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+								prettyText(c, trf(c, "nodes.remove.impact_tunnels", "count", tunnelCount)).
+									FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 							})
 						}
 						if isActiveView {
 							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 								components.Icon(c, remixicon.Info).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
-								ui.Text(c, tr(c, "nodes.remove.impact_active")).
+								prettyText(c, tr(c, "nodes.remove.impact_active")).
 									FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 							})
 						}
@@ -181,7 +185,7 @@ func (s *viewState) renderAddRemoteDirDialog(c *ui.Context) {
 			trimmed := strings.TrimSpace(s.nodes.addDirDraft)
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				heading(c, title, 2)
-				ui.Text(c, tr(c, "nodes.lib.add_dir_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, tr(c, "nodes.lib.add_dir_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				label := tr(c, "nodes.lib.add_dir_label")
 				validPath := nodeModelDirAbsolute(node, trimmed)
 				validation := ""

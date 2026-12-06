@@ -72,7 +72,7 @@ func buttonRadiusForSize(t designTokens, size controlSize) float32 {
 
 func styleButtonSize(c *ui.Context, b ui.Element, size controlSize) ui.Element {
 	t := tokens(c)
-	b.Radius(buttonRadiusForSize(t, size)).MaxWidthPercent(100).AlignSelf(ui.Start).FontWeight(500)
+	b.Shrink(0).Radius(buttonRadiusForSize(t, size)).MaxWidthPercent(100).AlignSelf(ui.Start).FontWeight(500)
 	switch size {
 	case sizeSM:
 		return b.MinHeight(t.Control.SM).Padding(t.Density.Hairline, t.Density.Row+2).FontSize(t.Type.Caption)
@@ -274,7 +274,7 @@ func renderNoticeBodyText(c *ui.Context, opts noticeBannerOptions, compact, quie
 		if compact {
 			size = t.Type.Caption
 		}
-		ui.Text(c, opts.Title).Bold().FontSize(size).TextColor(t.Color.FgPrimary)
+		balancedText(c, opts.Title).Bold().FontSize(size).TextColor(t.Color.FgPrimary)
 	}
 	if opts.Message != "" {
 		size := t.Type.Body
@@ -288,7 +288,7 @@ func renderNoticeBodyText(c *ui.Context, opts noticeBannerOptions, compact, quie
 		} else if compact {
 			size = t.Type.Caption
 		}
-		ui.Text(c, opts.Message).FontSize(size).Role(ui.RoleStatus).TextColor(msgColor)
+		prettyText(c, opts.Message).FontSize(size).Role(ui.RoleStatus).TextColor(msgColor)
 	}
 }
 
@@ -394,10 +394,10 @@ func emptyState(c *ui.Context, opts emptyStateOptions) {
 			components.Icon(c, opts.Icon).Size(28, 28).TextColor(t.Color.FgTertiary)
 		}
 		if opts.Title != "" {
-			ui.Text(c, opts.Title).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary)
+			balancedText(c, opts.Title).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary)
 		}
 		if opts.Description != "" {
-			ui.Text(c, opts.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(c, opts.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		}
 		if opts.Action != nil {
 			ui.Row(c).Padding(t.Density.Tight, 0, 0, 0).Children(opts.Action)

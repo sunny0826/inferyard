@@ -31,7 +31,7 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec, opts shareCardOption
 	}
 
 	ui.Themed(c, th).FillWidth().Children(func() {
-		root := ui.Column(c).FillWidth().Background(pal.bg).TextColor(pal.ink).
+		root := ui.Column(c).Lang(loc).FillWidth().Background(pal.bg).TextColor(pal.ink).
 			Padding(padV, padH, padV-6, padH).Gap(gap)
 		root.Draw(func(_ *ui.Painter, r ui.Rect) {
 			if onMeasured != nil && r.H > 0 {
@@ -125,7 +125,7 @@ func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSp
 					}
 				}
 				if sub != "" {
-					ui.Text(c, sub).FontSize(13).TextColor(pal.muted).SingleLine().TruncateMiddle()
+					ui.Text(c, sub).FontSize(13).FontFeatures("tnum").TextColor(pal.muted).SingleLine().TruncateMiddle()
 				}
 			})
 		})
@@ -135,7 +135,7 @@ func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSp
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			titleBlock()
 			if hwText != "" {
-				ui.Text(c, hwText).FontSize(12).FontWeight(500).TextColor(pal.muted).SingleLine().TruncateMiddle()
+				ui.Text(c, hwText).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(pal.muted).SingleLine().TruncateMiddle()
 			}
 		})
 		return
@@ -143,7 +143,7 @@ func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSp
 	ui.Row(c).FillWidth().AlignItems(ui.End).Justify(ui.SpaceBetween).Gap(16).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(0).Children(titleBlock)
 		if hwText != "" {
-			ui.Text(c, hwText).FontSize(12.5).FontWeight(500).TextColor(pal.muted).SingleLine().Shrink(0)
+			ui.Text(c, hwText).FontSize(12.5).FontWeight(500).FontFeatures("tnum").TextColor(pal.muted).SingleLine().Shrink(0)
 		}
 	})
 }
@@ -152,8 +152,8 @@ func renderShareCardFooter(c *ui.Context, pal shareCardPalette, spec shareCardSp
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
 		ui.Box(c).FillWidth().Height(1).Background(pal.rule)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Box(c).Size(18, 18).Radius(5).Background(pal.ink).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Box(c).Size(18, 18).Shrink(0).Radius(5).Background(pal.ink).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Text(c, "IY").FontWeight(800).FontSize(9).TextColor(pal.bg).SingleLine()
 				})
 				brand := l10n.T(loc, "share_card.footer.brand")
@@ -170,7 +170,7 @@ func renderShareCardFooter(c *ui.Context, pal shareCardPalette, spec shareCardSp
 				rightParts = append(rightParts, hw)
 			}
 			ui.Text(c, strings.Join(rightParts, " · ")).FontSize(11.5).FontFeatures("tnum").
-				TextColor(pal.faint).SingleLine().TruncateMiddle()
+				TextColor(pal.faint).MinWidth(0).SingleLine().TruncateMiddle()
 		})
 	})
 }
@@ -298,16 +298,16 @@ func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCard
 
 	ui.Grid(c).FillWidth().Columns(cols).Gap(26).Children(func() {
 		for _, panel := range panels {
-			drawQwenMetricPanel(c, pal, panel, entries, twoUp)
+			drawQwenMetricPanel(c, pal, panel, entries, loc, twoUp)
 		}
 	})
 
 	ui.Row(c).FillWidth().Wrap().Justify(ui.Center).AlignItems(ui.Center).Gap(22).Padding(6, 0, 0, 0).Children(func() {
 		for i, entry := range entries {
 			swatch, _ := qwenBarGradientForSlot(pal, i, twoUp)
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Box(c).Size(20, 9).Radius(3).Background(swatch).Shrink(0)
-				lbl := ui.Text(c, entry.Name).FontSize(12.5).SingleLine()
+				lbl := ui.Text(c, entry.Name).FontSize(12.5).MinWidth(0).SingleLine()
 				if entry.Hero {
 					lbl.FontWeight(750).TextColor(pal.ink)
 				} else {

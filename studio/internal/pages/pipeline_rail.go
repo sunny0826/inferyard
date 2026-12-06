@@ -86,7 +86,8 @@ func pipelineCard(c *ui.Context, spec pipelineCardOptions) {
 			}
 			collapseReveal(c, "pipeline-stepcount-"+spec.Key, spec.StepCount != "" && spec.Header == nil && len(spec.Steps) > 0, 0, func() {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					ui.Text(c, spec.RowLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).SingleLine()
+					rowEl := ui.Text(c, spec.RowLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, rowEl, spec.RowLabel, spec.RowLabel, t.Type.Caption, false)
 					inlineBadge(c, spec.StepCount, spec.StepKind, badgeOptions{Size: sizeSM})
 				})
 			})

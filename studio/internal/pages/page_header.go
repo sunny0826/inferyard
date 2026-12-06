@@ -24,7 +24,7 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 	if collapsed {
 		leftPad = 0
 	}
-	row := ui.Row(c.Key("content-title-bar")).Fill().AlignItems(ui.Center).
+	row := ui.Row(c.Key("content-title-bar")).Lang(uiLang(c)).Fill().AlignItems(ui.Center).
 		Padding(0, sidePad, 0, leftPad).Gap(t.Density.Row)
 	studioTooltipGroup(c, row, func() {
 		ui.Row(c).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Clip().Children(func() {

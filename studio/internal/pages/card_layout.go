@@ -37,9 +37,9 @@ func cardSettingRow(c *ui.Context, title, description string, control func()) {
 	t := tokens(c)
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline).Children(func() {
-			ui.Text(c, title).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+			balancedText(c, title).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 			if description != "" {
-				ui.Text(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 		})
 		if control != nil {
@@ -54,7 +54,8 @@ func groupedSection(c *ui.Context, title string, headerRight func(), body func()
 		if title != "" || headerRight != nil {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(0, 2).Children(func() {
 				if title != "" {
-					ui.Text(c, title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+					el := ui.Text(c, title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, el, title, title, t.Type.Section, true)
 				}
 				if headerRight != nil {
 					headerRight()
@@ -121,19 +122,20 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 			tile.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 					if item.Icon != nil {
-						components.Icon(c, item.Icon).Size(13, 13).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+						components.Icon(c, item.Icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 					}
-					ui.Text(c, item.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+					lbl := ui.Text(c, item.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, lbl, item.Label, item.Label, t.Type.Caption, false)
 				})
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 					if item.ShowDot {
 						ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(stateScale(c, item.DotKind).Solid)
 					}
 					ui.Text(c, item.Value).FontWeight(600).FontSize(t.Type.Metric).FontFeatures("tnum").
-						TextColor(t.Color.FgPrimary).SingleLine()
+						TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 					if item.Unit != "" {
 						ui.Text(c, item.Unit).FontSize(t.Type.Caption).FontFeatures("tnum").
-							TextColor(t.Color.FgTertiary).SingleLine()
+							TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 					}
 				})
 				ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Children(func() {
@@ -155,8 +157,9 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 							}
 						})
 					} else if item.Sub != "" {
-						ui.Text(c, item.Sub).FontSize(t.Type.Caption).FontFeatures("tnum").
-							TextColor(t.Color.FgTertiary).SingleLine()
+						subEl := ui.Text(c, item.Sub).FontSize(t.Type.Caption).FontFeatures("tnum").
+							TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, subEl, item.Sub, item.Sub, t.Type.Caption, false)
 					}
 				})
 			})

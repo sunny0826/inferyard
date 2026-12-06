@@ -380,8 +380,8 @@ func (s *viewState) renderRemoteSpeedConfigBody(c *ui.Context, node core.NodeSna
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
-		ui.Text(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
-			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
+			FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 	})
 	reason := s.remoteSpeedBlockReason(node, model, hasModel)
 	collapseReveal(c, "remote-speed-block-reason", reason != "", 0, func() {

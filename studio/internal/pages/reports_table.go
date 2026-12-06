@@ -417,7 +417,7 @@ func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
 
 		if bundleLabel != "" {
 			emitSep()
-			bundleEl := ui.Text(c, bundleLabel).FontSize(t.Type.Caption).FontFeatures("tnum").
+			bundleEl := ui.Text(c, bundleLabel).FontSize(t.Type.Caption).
 				TextColor(t.Color.FgSecondary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 			reportTruncatedTooltip(c, bundleEl, bundleLabel, fullBundle, t.Type.Caption, 400)
 		}

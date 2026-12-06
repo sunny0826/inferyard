@@ -101,6 +101,10 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 		engineMeta += " · " + deviceLabel(opt.Backend)
 	}
 
+	title := starterOptionTitle(opt)
+	var titleEl, engineEl, summaryEl ui.Element
+	displayedSummary := "· " + summary
+
 	rowCard.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
@@ -125,9 +129,7 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 
 				ui.Column(c).Grow(1).MinWidth(0).ClipX().Gap(3).Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-						title := starterOptionTitle(opt)
-						titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
-						studioTooltipIfTruncated(c, titleEl, title, title, t.Type.Body, true)
+						titleEl = ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
 						inlineBadge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
 						if _, running := s.findRunningStarterService(opt); running {
 							starterInlineStatus(c, tr(c, "common.state.running"), stateSuccess)
@@ -137,14 +139,12 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 					})
 					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
 						renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
-						engineEl := ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-						studioTooltipIfTruncated(c, engineEl, engineMeta, engineMeta, t.Type.Caption, false)
+						engineEl = ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 						if hasFit {
 							starterInlineStatus(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel))
 						}
 						if showSummary {
-							summaryEl := ui.Text(c, "· "+summary).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Grow(1).Basis(0).MinWidth(0).SingleLine()
-							studioTooltipIfTruncated(c, summaryEl, summary, summary, t.Type.Caption, false)
+							summaryEl = ui.Text(c, displayedSummary).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Grow(1).Basis(0).MinWidth(0).SingleLine()
 						}
 					})
 				})
@@ -160,6 +160,19 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 			renderStarterTileMetrics(c, opt)
 		}
 	})
+	var tips []string
+	if isElementTextTruncated(c, titleEl, title, title, t.Type.Body, 700) {
+		tips = append(tips, title)
+	}
+	if isElementTextTruncated(c, engineEl, engineMeta, engineMeta, t.Type.Caption, 400) {
+		tips = append(tips, engineMeta)
+	}
+	if summaryEl.Valid() && isElementTextTruncated(c, summaryEl, displayedSummary, summary, t.Type.Caption, 400) {
+		tips = append(tips, summary)
+	}
+	if len(tips) > 0 {
+		studioTooltip(c, rowCard, strings.Join(tips, "\n"))
+	}
 }
 
 func starterInlineStatus(c *ui.Context, label string, kind stateKind) {
@@ -250,8 +263,8 @@ func renderStarterTileMetrics(c *ui.Context, opt starterOption) {
 func starterTileMetric(c *ui.Context, label, value string) {
 	t := tokens(c)
 	ui.Column(c).Gap(t.Density.Hairline).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary)
-		ui.Text(c, value).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+		ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
+		ui.Text(c, value).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 	})
 }
 

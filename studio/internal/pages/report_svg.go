@@ -346,9 +346,11 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 					st.query = ""
 				}
 				current := outputs[report.svgIndex].CaseID
+				var curEl ui.Element
 				picker.Trigger.MinWidth(180).Label(pickerLabel).Value(current).Children(func() {
-					ui.Text(c, current).FontSize(t.Type.Caption).SingleLine().TruncateMiddle()
+					curEl = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				})
+				tooltipOnParentIfTruncated(c, picker.Trigger, curEl, current, current, t.Type.Caption, 400)
 				picker.Popup(func(ui.Element) {
 					if len(outputs) >= selectSearchThreshold {
 						ph := tr(c, "common.select.search_placeholder")
@@ -381,7 +383,7 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 			ui.Column(c.Key("report-svg-prompt")).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).
 				Transition(sizeHeightTransition(c)).Children(func() {
 				if item.Prompt != "" {
-					ui.Text(c, item.Prompt).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Selectable()
+					prettyText(c, item.Prompt).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Selectable()
 				}
 			})
 		})
@@ -434,7 +436,8 @@ func svgItemHeader(c *ui.Context, run core.ReportRun, outputs []core.ReportSVGOu
 	t := tokens(c)
 	item := outputs[index]
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		ui.Text(c, item.CaseID).Bold().FontFeatures("tnum").SingleLine()
+		caseEl := ui.Text(c, item.CaseID).Bold().FontFeatures("tnum").MinWidth(0).SingleLine()
+		studioTooltipIfTruncated(c, caseEl, item.CaseID, item.CaseID, t.Type.Body, true)
 		inlineBadge(c, svgStatusLabel(c, item.Status), svgStatusKind(item.Status), badgeOptions{Size: sizeSM, Style: badgeSoft})
 		ui.Box(c).Grow(1)
 		meta := trf(c, "reports.svg.meta_bytes", "bytes", item.Bytes)

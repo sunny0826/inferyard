@@ -56,7 +56,7 @@ func drawer(c *ui.Context, open *bool, options drawerOptions, build func(panel u
 		}
 		back.Children(func() {
 			panel = applyShadow(
-				ui.Column(c).Role(ui.RoleDialog).Label(label).
+				ui.Column(c).Lang(uiLang(c)).Role(ui.RoleDialog).Label(label).
 					Width(panelWidth).MaxWidthPercent(92).FillHeight().Shrink(0).
 					Padding(t.Card.Padding).
 					Gap(t.Density.CardGap).

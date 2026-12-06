@@ -255,7 +255,8 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 		panel.Width(modalW)
 		ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, title).FontWeight(650).FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).SingleLine()
+				titleEl := ui.Text(c, title).FontWeight(650).FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, titleEl, title, title, t.Type.CardTitle, true)
 				if st.imgW > 0 && st.imgH > 0 {
 					sizeLabel := trf(c, "share_card.dialog.size_badge", "width", st.imgW, "height", st.imgH)
 					inlineBadge(c, sizeLabel, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
@@ -293,10 +294,10 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 					} else if st.rendering {
 						ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 							dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, "")
-							ui.Text(c, tr(c, "share_card.dialog.rendering")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+							prettyText(c, tr(c, "share_card.dialog.rendering")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 						})
 					} else if st.renderErr != "" {
-						ui.Text(c, tr(c, "share_card.dialog.render_failed")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
+						prettyText(c, tr(c, "share_card.dialog.render_failed")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
 					}
 				})
 			}
@@ -307,7 +308,7 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 					if len(st.spec.AllowedTemplates) > 1 {
 						prevTpl := st.opts.Template
 						ui.Column(c).FillWidth().Gap(t.Density.Tight + 2).Children(func() {
-							ui.Text(c, tr(c, "share_card.field.template")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
+							balancedText(c, tr(c, "share_card.field.template")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
 							ui.RadioGroup(c.Key("share-card-template"), func() {
 								for _, tpl := range st.spec.AllowedTemplates {
 									active := st.opts.Template == tpl
@@ -365,7 +366,7 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 
 					if strings.TrimSpace(st.spec.Hardware) != "" {
 						ui.Column(c).FillWidth().Gap(t.Density.Tight + 2).Children(func() {
-							ui.Text(c, tr(c, "share_card.field.privacy")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
+							balancedText(c, tr(c, "share_card.field.privacy")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
 							if components.Checkbox(c, &st.opts.HideHardware, tr(c, "share_card.field.hide_hardware")).Changed() {
 								changed = true
 							}
@@ -425,7 +426,7 @@ func shareCardSegmented[T comparable](c *ui.Context, title string, selected *T, 
 		}
 	}
 	ui.Column(c).FillWidth().Gap(t.Density.Tight + 2).Children(func() {
-		ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
+		balancedText(c, title).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
 		seg := ui.SegmentedBase(c, &idx, len(options))
 		trackR := t.Radius.Control
 		itemR := concentricRadius(trackR, 2)

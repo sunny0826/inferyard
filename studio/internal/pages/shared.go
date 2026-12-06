@@ -75,7 +75,7 @@ func warningBanner(c *ui.Context, message string) {
 		return
 	}
 	stateBanner(c, stateWarning, remixicon.TriangleAlert, func(foreground ui.Color) {
-		ui.Text(c, message).Role(ui.RoleStatus).TextColor(foreground)
+		prettyText(c, message).Role(ui.RoleStatus).TextColor(foreground)
 	})
 }
 

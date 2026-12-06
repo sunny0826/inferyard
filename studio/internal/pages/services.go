@@ -134,12 +134,14 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 			if toggleRow.Clicked() {
 				s.toggleServiceExpanded(svcKey, idx)
 			}
+			var nameEl, engEl, metaEl ui.Element
+			var metaLine string
 			toggleRow.Children(func() {
 				chevronBox(c, expanded)
 				modelIconBox(c, s.modelIconHint(modelName)+" "+state.Model, 32, innerR)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						ui.Text(c, modelName).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine()
+					ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						nameEl = ui.Text(c, modelName).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine()
 						transitioning := state.State == "starting" || state.State == "stopping"
 						inlineBadge(c, stateLabelFor(contextLocale(c), state.State), engineStateKind(state.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning}).
 							MinWidth(serviceStateBadgeMinWidth(c))
@@ -160,21 +162,35 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 					if state.Adopted {
 						metaParts = append(metaParts, tr(c, "services.card.badge.adopted"))
 					}
-					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
 						if engineTitle != "" {
 							renderBrandEngineIcon(c, state.Family+" "+state.Adapter+" "+s.engineIconHint(engineTitle)+" "+state.Executable, 12, t.Color.FgSecondary)
-							ui.Text(c, engineTitle).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+							engEl = ui.Text(c, engineTitle).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 						}
 						if len(metaParts) > 0 {
 							prefix := ""
 							if engineTitle != "" {
 								prefix = "· "
 							}
-							ui.Text(c, prefix+strings.Join(metaParts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+							metaLine = prefix + strings.Join(metaParts, " · ")
+							metaEl = ui.Text(c, metaLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 						}
 					})
 				})
 			})
+			var tips []string
+			if isElementTextTruncated(c, nameEl, modelName, modelName, t.Type.CardTitle, 700) {
+				tips = append(tips, modelName)
+			}
+			if engineTitle != "" && isElementTextTruncated(c, engEl, engineTitle, engineTitle, t.Type.Caption, 400) {
+				tips = append(tips, engineTitle)
+			}
+			if metaLine != "" && isElementTextTruncated(c, metaEl, metaLine, metaLine, t.Type.Caption, 400) {
+				tips = append(tips, strings.TrimPrefix(metaLine, "· "))
+			}
+			if len(tips) > 0 {
+				studioTooltip(c, toggleRow, strings.Join(tips, "\n"))
+			}
 			if hasEndpoint {
 				shortAddr := strings.TrimPrefix(strings.TrimPrefix(displayURL, "http://"), "https://")
 				pillLabel := shortAddr
@@ -195,7 +211,7 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				}
 				copyPill.Children(func() {
 					ui.Text(c, pillLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-					components.Icon(c, remixicon.Copy).Size(12, 12).TextColor(t.Color.FgTertiary)
+					components.Icon(c, remixicon.Copy).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary)
 				})
 			}
 		})
@@ -229,8 +245,9 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 					ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						if bestSpeed != nil {
 							speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", bestSpeed.TokensPerSecond))
-							ui.Text(c, speedText).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").
-								TextColor(stateColor(c, stateSuccess)).SingleLine()
+							speedEl := ui.Text(c, speedText).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").
+								TextColor(stateColor(c, stateSuccess)).MinWidth(0).SingleLine()
+							studioTooltipIfTruncated(c, speedEl, speedText, speedText, t.Type.Section, true)
 							if bestSpeed.ReportRef != "" {
 								ref := bestSpeed.ReportRef
 								link := inlineButton(c, components.ButtonGhost, tr(c, "services.card.metric.view_report")).
@@ -240,7 +257,9 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 								}
 							}
 						} else {
-							ui.Text(c, tr(c, "services.card.metric.speed_unmeasured")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+							unm := tr(c, "services.card.metric.speed_unmeasured")
+							unmEl := ui.Text(c, unm).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+							studioTooltipIfTruncated(c, unmEl, unm, unm, t.Type.Caption, false)
 						}
 					})
 				})
@@ -249,7 +268,8 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				}
 				ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
 					ui.Text(c, tr(c, "services.card.metric.memory")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-					ui.Text(c, memVal).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+					memEl := ui.Text(c, memVal).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, memEl, memVal, memVal, t.Type.Section, true)
 					showBar := memKnown && memSummary.Known && memSummary.AvailableGB > 0
 					var ratio float64
 					barColor := t.Color.Accent
@@ -274,8 +294,10 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				}
 				ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
 					ui.Text(c, tr(c, "services.card.metric.runtime")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-					ui.Text(c, portCtxVal).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
-					ui.Text(c, sourceSub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+					portEl := ui.Text(c, portCtxVal).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, portEl, portCtxVal, portCtxVal, t.Type.Section, true)
+					srcEl := ui.Text(c, sourceSub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, srcEl, sourceSub, sourceSub, t.Type.Caption, false)
 				})
 			})
 
@@ -308,7 +330,7 @@ func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineSt
 					keyValueRow(c, "PID", fmt.Sprintf("%d", state.Pid), true)
 				}
 				if ep, ok := serviceEndpointDisplay(state); ok {
-					keyValueRow(c, tr(c, "engine.service.endpoint_label"), ep, false)
+					keyValueRow(c, tr(c, "engine.service.endpoint_label"), ep, true)
 				}
 			})
 		},

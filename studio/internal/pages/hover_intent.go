@@ -389,7 +389,7 @@ func renderLabelTipOverlayNode(c *ui.Context, coord *hoverCoordinator, target ui
 	theme := c.Theme()
 	reduced := c.Preferences().ReduceMotion
 	tr := tooltipTransition(reduced)
-	tip := ui.Box(c.Key("studio-label-tip")).Absolute().PassThrough().Role(ui.RoleTooltip).
+	tip := ui.Box(c.Key("studio-label-tip")).Lang(uiLang(c)).Absolute().PassThrough().Role(ui.RoleTooltip).
 		MaxWidth(theme.Space(80)).
 		Padding(theme.Space(1.25), theme.Space(2)).
 		Radius(t.Radius.Control).

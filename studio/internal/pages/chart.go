@@ -190,7 +190,7 @@ func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, sample
 					} else {
 						components.Icon(c, remixicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
 					}
-					ui.Text(c, emptyMsg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					prettyText(c, emptyMsg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				})
 				return
 			}
@@ -225,14 +225,16 @@ func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, sample
 					latest := latestResourceReading(c, chosen)
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 						ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(metric.color)
-						ui.Text(c, metric.label).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+						lblEl := ui.Text(c, metric.label).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, lblEl, metric.label, metric.label, t.Type.Caption, true)
 						if latest != "" {
-							ui.Text(c, latest).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+							ui.Text(c, latest).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 						}
 					})
 					ui.Box(c).FillWidth().MinHeight(subLineH).Children(func() {
 						if label := secondarySourceLabel(c, metric.id, chosen.source); label != "" {
-							ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+							subEl := ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+							studioTooltipIfTruncated(c, subEl, label, label, t.Type.ShellLabel, false)
 						}
 					})
 					resourceLinePlot(c, grp, &state.chart, data, resourcePlotOptions{
@@ -349,7 +351,7 @@ func (s *viewState) resourceTable(c *ui.Context, samples []core.ResourceSample) 
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			ui.Text(c, trf(c, "chart.table.page_status", "page", s.resourceTablePage+1, "totalPages", pages, "count", len(samples))).
-				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 			ui.Box(c).Grow(1)
 			if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "chart.table.prev_page")).Disabled(s.resourceTablePage == 0).Clicked() {
 				s.resourceTablePage--

@@ -115,13 +115,19 @@ func reportMetricCell(c *ui.Context, spec reportMetricSpec) {
 		if spec.detail != "" || spec.subDetail != "" || spec.note != "" {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				if spec.detail != "" {
-					ui.Text(c, spec.detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+					det := prettyText(c, spec.detail).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					if hasDigit(spec.detail) {
+						det.FontFeatures("tnum")
+					}
 				}
 				if spec.detail != "" && spec.subDetail != "" {
-					ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+					ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 				}
 				if spec.subDetail != "" {
-					ui.Text(c, spec.subDetail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+					sub := prettyText(c, spec.subDetail).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					if hasDigit(spec.subDetail) {
+						sub.FontFeatures("tnum")
+					}
 				}
 				if spec.note != "" {
 					badge(c, spec.note, spec.noteKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
@@ -273,7 +279,7 @@ func reportFactSummary(c *ui.Context, run core.ReportRun) {
 	if d.Quality.Numerator == nil && d.Quality.Denominator == nil &&
 		run.Summary.CompletionRate.Numerator == nil && run.Summary.CompletionRate.Denominator == nil &&
 		d.Latency.P50 == nil && d.SampledPeakRSSBytes == nil {
-		ui.Text(c, tr(c, "reports.metrics.no_summary")).TextColor(c.Theme().TextMuted)
+		prettyText(c, tr(c, "reports.metrics.no_summary")).TextColor(c.Theme().TextMuted)
 	}
 }
 
@@ -285,8 +291,8 @@ func reportStatRow(c *ui.Context, label, value string, muted bool) {
 		valColor = t.Color.FgTertiary
 	}
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight+1, 0).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(100)
-		el := ui.Text(c, value).FontFeatures("tnum").TextColor(valColor).Selectable().Label(ariaLabel)
+		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(100).SingleLine()
+		el := ui.Text(c, value).FontFeatures("tnum").TextColor(valColor).Shrink(0).SingleLine().Selectable().Label(ariaLabel)
 		if !muted && value != "" && value != "—" {
 			el.Bold()
 		}

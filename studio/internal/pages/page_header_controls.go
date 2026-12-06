@@ -16,12 +16,14 @@ func headerIconSize(c *ui.Context) float32 {
 
 func headerHeading(c *ui.Context, title string) ui.Element {
 	t := tokens(c)
-	return ui.Text(c, title).
+	el := ui.Text(c, title).
 		FontWeight(600).
 		FontSize(t.Type.HeaderTitle).
 		TextColor(t.Color.FgPrimary).
 		Role(ui.RoleHeading).Level(1).
 		SingleLine().MinWidth(0)
+	studioTooltipIfTruncated(c, el, title, title, t.Type.HeaderTitle, true)
+	return el
 }
 
 func headerActionDivider(c *ui.Context) {

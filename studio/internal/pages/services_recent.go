@@ -39,6 +39,7 @@ func (s *viewState) renderRecentServicesBlock(c *ui.Context) {
 func quietTextActionButton(c *ui.Context, label string) ui.Element {
 	t := tokens(c)
 	b := ui.ButtonBase(c).
+		Shrink(0).
 		Height(24).
 		Padding(0, t.Density.Row).
 		Radius(t.Radius.XS).
@@ -344,8 +345,10 @@ func (s *viewState) renderRecentMetadataRow(c *ui.Context, entry recentServiceEn
 			tailParts = append(tailParts, agoLabel)
 		}
 		if len(tailParts) > 0 {
-			ui.Text(c, "· "+strings.Join(tailParts, " · ")).
+			tailText := "· " + strings.Join(tailParts, " · ")
+			tailEl := ui.Text(c, tailText).
 				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(tailColor).MinWidth(0).SingleLine()
+			hoverTooltipIfTruncated(c, tailEl, tailText, strings.Join(tailParts, " · "), t.Type.Caption, 400)
 		}
 	})
 }

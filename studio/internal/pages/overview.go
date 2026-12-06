@@ -106,8 +106,9 @@ func (s *viewState) overviewLiveServicesBanner(c *ui.Context, active []core.Engi
 		ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 			modelIconBox(c, s.modelIconHint(modelName)+" "+primary.Model, 34, t.Radius.Control)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					ui.Text(c, modelName).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine().TruncateMiddle()
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					nameEl := ui.Text(c, modelName).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, nameEl, modelName, modelName, t.Type.Body, true)
 					transitioning := primary.State == "starting" || primary.State == "stopping"
 					inlineBadge(c, stateLabelFor(contextLocale(c), primary.State), engineStateKind(primary.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning}).
 						MinWidth(serviceStateBadgeMinWidth(c))
@@ -117,7 +118,9 @@ func (s *viewState) overviewLiveServicesBanner(c *ui.Context, active []core.Engi
 				})
 				ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
 					if len(metaParts) > 0 {
-						ui.Text(c, strings.Join(metaParts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+						metaLine := strings.Join(metaParts, " · ")
+						metaEl := ui.Text(c, metaLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, metaEl, metaLine, metaLine, t.Type.Caption, false)
 					}
 				})
 			})
@@ -205,10 +208,13 @@ func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node cor
 		})
 		ui.Column(c).Grow(1).MinWidth(200).Gap(3).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, title).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+				titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+				studioTooltipIfTruncated(c, titleEl, title, title, t.Type.Body, true)
 				inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeSoft, Live: !isRemote && s.device.Refreshing})
 			})
-			ui.Text(c, strings.Join(subParts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+			subLine := strings.Join(subParts, " · ")
+			subEl := ui.Text(c, subLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, subEl, subLine, subLine, t.Type.Caption, false)
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 			if isRemote {

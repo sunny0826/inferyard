@@ -178,8 +178,8 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
-		ui.Text(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
-			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
+			FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 	})
 	reason := s.speedStartBlockReason()
 	var stopAction func()
@@ -339,7 +339,7 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 				modelIconBox(c, s.modelIconHint(r.model), 36, t.Radius.Control)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						ui.Text(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
+						balancedText(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
 						computeBackendBadge(c, s.speedTaskBackend(r))
 						inlineBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeOptions{Size: sizeSM, Style: badgeDot}).
 							MinWidth(speedStageBadgeMinWidth(c))
@@ -351,8 +351,8 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 							ui.Text(c, inferyard.ContextSpeedBundleID+" · "+r.id).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 						}
 						if r.budget > 0 {
-							ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-							ui.Text(c, trf(c, "speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+							ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
+							ui.Text(c, trf(c, "speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
 						}
 					})
 				})

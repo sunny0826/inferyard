@@ -99,7 +99,7 @@ func (s *viewState) renderSweepRowIdentityCell(
 				})
 				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
 					renderBrandEngineIcon(c, s.engineIconHint(it.Request.Engine), 12, subFg)
-					eng := ui.Text(c, it.Request.Engine).FontSize(t.Type.Caption).FontFeatures("tnum").
+					eng := ui.Text(c, it.Request.Engine).FontSize(t.Type.Caption).
 						TextColor(subFg).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 					appendTruncatedTip(c, rowTips, eng, it.Request.Engine, t.Type.Caption, 400)
 				})
@@ -127,7 +127,7 @@ func (s *viewState) renderSweepRowIdentityCell(
 				})
 				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(4).Children(func() {
 					renderBrandEngineIcon(c, s.engineIconHint(it.Request.Engine), 11, t.Color.FgTertiary)
-					eng := ui.Text(c, it.Request.Engine).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
+					eng := ui.Text(c, it.Request.Engine).FontSize(t.Type.ShellLabel).
 						TextColor(t.Color.FgTertiary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 					appendTruncatedTip(c, rowTips, eng, it.Request.Engine, t.Type.ShellLabel, 400)
 				})
@@ -149,7 +149,8 @@ func (s *viewState) renderSweepRowIdentityCell(
 				renderSweepParamChips(c, rec, it, excluded)
 			})
 			if reason := sweepExcludeSummary(c, it); reason != "" {
-				ui.Text(c, reason).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+				rEl := ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine().TruncateMiddle()
+				appendTruncatedTip(c, rowTips, rEl, reason, t.Type.Caption, 400)
 			}
 		})
 	}

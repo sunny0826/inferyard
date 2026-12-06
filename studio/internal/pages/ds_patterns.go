@@ -106,7 +106,7 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 				t := tokens(c)
 				scale := stateScale(c, stateDanger)
 				for _, msg := range extraLines {
-					ui.Text(c, msg).TextColor(scale.Fg)
+					prettyText(c, msg).TextColor(scale.Fg)
 				}
 				if detailText != "" {
 					ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).

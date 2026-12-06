@@ -109,9 +109,9 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			p.RichText(x-lw/2, r.Y+padT+plotH+10, 0, lbl)
 		}
 
-		yAxisCap := ui.Span{Text: l10n.T(loc, "share_card.axis.score"), Size: 11.5, Weight: 600, Color: pal.muted}
+		yAxisCap := ui.Span{Text: l10n.T(loc, "share_card.axis.score"), Size: 11.5, Weight: 600, Color: pal.muted, Lang: loc}
 		p.RichText(r.X+padL+4, r.Y+4, 0, yAxisCap)
-		xAxisCap := ui.Span{Text: l10n.T(loc, "share_card.axis.speed"), Size: 11.5, Weight: 600, Color: pal.muted}
+		xAxisCap := ui.Span{Text: l10n.T(loc, "share_card.axis.speed"), Size: 11.5, Weight: 600, Color: pal.muted, Lang: loc}
 		xw, _ := p.MeasureText(0, xAxisCap)
 		p.RichText(r.X+padL+(plotW-xw)/2, r.Y+r.H-16, 0, xAxisCap)
 
@@ -147,9 +147,10 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			midA, midB := frontier[len(frontier)/2-1], frontier[len(frontier)/2]
 			fx := (sx(midA.speed) + sx(midB.speed)) / 2
 			fy := min(sy(midA.score), sy(midB.score)) - 22
-			tag := ui.Span{Text: l10n.T(loc, "share_card.pareto.frontier"), Size: 11, Weight: 700, Color: pal.accent}
+			tag := ui.Span{Text: l10n.T(loc, "share_card.pareto.frontier"), Size: 11, Weight: 700, Color: pal.accent, Lang: loc}
 			tw, _ := p.MeasureText(0, tag)
-			p.RichText(fx-tw/2, max(r.Y+padT+4, fy), 0, tag)
+			tagX := max(r.X+padL+4, min(r.X+padL+plotW-tw-4, fx-tw/2))
+			p.RichText(tagX, max(r.Y+padT+4, fy), 0, tag)
 		}
 
 		var placed []ui.Rect
@@ -199,12 +200,12 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			} else if pt.pareto {
 				nameW, nameCol = 700, pal.ink
 			}
-			subText := fmt.Sprintf("%.1f%% · %.1f tok/s", pt.score, pt.speed)
+			subText := fmt.Sprintf("%.1f%% · %.1f\u00a0tok/s", pt.score, pt.speed)
 			if pt.entry.PeakMemGiB != nil {
-				subText += fmt.Sprintf(" · %.1f GiB", *pt.entry.PeakMemGiB)
+				subText += fmt.Sprintf(" · %.1f\u00a0GiB", *pt.entry.PeakMemGiB)
 			}
-			nameSpan := ui.Span{Text: pt.entry.Name, Size: 11.5, Weight: nameW, Color: nameCol}
-			subSpan := ui.Span{Text: subText, Size: 10, Weight: 500, Color: pal.faint, Features: "tnum"}
+			nameSpan := ui.Span{Text: pt.entry.Name, Size: 11.5, Weight: nameW, Color: nameCol, Lang: loc}
+			subSpan := ui.Span{Text: subText, Size: 10, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
 			nw, nh := p.MeasureText(180, nameSpan)
 			sw, sh := p.MeasureText(180, subSpan)
 			lw := max(nw, sw)

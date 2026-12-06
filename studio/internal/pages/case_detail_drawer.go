@@ -130,7 +130,7 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 
 		back.Children(func() {
 			panel := applyShadow(
-				ui.Column(c).Role(ui.RoleDialog).Label(ariaTitle).
+				ui.Column(c).Lang(uiLang(c)).Role(ui.RoleDialog).Label(ariaTitle).
 					Width(modalW).MaxWidthPercent(94).Height(maxModalH).
 					Padding(0).Gap(0).
 					Background(t.Color.Elevated).
@@ -162,8 +162,9 @@ func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item case
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight + 2).Children(func() {
 			rowMinH := badgeRowMinHeight(c)
 			ui.Row(c).FillWidth().MinHeight(rowMinH).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, headerTitle).Bold().FontSize(c.Theme().Rem(1.25)).FontFeatures("tnum").
-					TextColor(t.Color.FgPrimary).SingleLine().Selectable()
+				titleEl := ui.Text(c, headerTitle).Bold().FontSize(c.Theme().Rem(1.25)).FontFeatures("tnum").
+					TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().Selectable()
+				studioTooltipIfTruncated(c, titleEl, headerTitle, headerTitle, c.Theme().Rem(1.25), true)
 				if item.StateLabel != "" {
 					inlineBadge(c, item.StateLabel, item.StateKind, badgeOptions{Size: sizeSM, Style: badgeDot})
 				}
@@ -345,7 +346,8 @@ func (s *viewState) casePaneHeader(c *ui.Context, icon func() *ui.SVG, iconColor
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight+2).
 		Padding(t.Density.Stack+2, padRight, t.Density.Stack, padLeft).Children(func() {
 		components.Icon(c, icon).Size(13, 13).TextColor(iconColor).Shrink(0).Role(ui.RoleNone)
-		ui.Text(c, label).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).SingleLine()
+		titleEl := ui.Text(c, label).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+		studioTooltipIfTruncated(c, titleEl, label, label, t.Type.Caption, true)
 		if caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, copyLabel, false).Clicked() {
 			s.copyCaseText(c, body)
 		}

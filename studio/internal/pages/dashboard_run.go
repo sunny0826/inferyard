@@ -107,8 +107,8 @@ func (w *viewState) candidateFields(c *ui.Context) {
 	})
 	w.recordCandidateSelection()
 	collapseReveal(c, "candidate-verifying-engines", w.checks.Checking > 0, t.Density.Tight, func() {
-		ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", w.checks.Checking)).
-			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+		prettyText(c, trf(c, "dashboard.candidate.verifying_engines", "count", w.checks.Checking)).
+			FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 	})
 
 	meta := w.modelMetadata(w.model)
@@ -128,9 +128,9 @@ func (w *viewState) candidateFields(c *ui.Context) {
 			}
 			if summary != "" {
 				if meta != "" {
-					ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+					ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 				}
-				ui.Text(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				prettyText(c, summary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 		})
 	})
@@ -154,7 +154,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 			statusBadge(c, tr(c, "dashboard.candidate.revoked_badge"), stateColor(c, stateWarning))
-			ui.Text(c, trf(c, "dashboard.candidate.revoked_reason", "engine", w.engine, "reason", human(el.Reason))).Grow(1).MinWidth(160)
+			prettyText(c, trf(c, "dashboard.candidate.revoked_reason", "engine", w.engine, "reason", human(el.Reason))).Grow(1).MinWidth(160)
 			outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() {
 				w.navigateTo("engines", "")
 			})
@@ -166,7 +166,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 				statusBadge(c, tr(c, "engine.badge.ineligible"), stateColor(c, stateWarning))
-				ui.Text(c, badName+" · "+human(badEl.Reason)).Grow(1).MinWidth(160)
+				prettyText(c, badName+" · "+human(badEl.Reason)).Grow(1).MinWidth(160)
 				outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() {
 					w.navigateTo("engines", "")
 				})
@@ -175,7 +175,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 				components.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
-				ui.Text(c, tr(c, "dashboard.candidate.no_engines")).Grow(1).MinWidth(160)
+				prettyText(c, tr(c, "dashboard.candidate.no_engines")).Grow(1).MinWidth(160)
 				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 					outlineIconButton(c, remixicon.Download, tr(c, "onboarding.assets.go_downloads")).OnClick(func() {
 						w.navigateTo("engines", "")
@@ -191,7 +191,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 			components.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary)
-			ui.Text(c, tr(c, "dashboard.candidate.no_compatible_models_hint")).Grow(1).MinWidth(160)
+			prettyText(c, tr(c, "dashboard.candidate.no_compatible_models_hint")).Grow(1).MinWidth(160)
 			outlineIconButton(c, remixicon.Download, tr(c, "dashboard.candidate.download_model")).OnClick(func() {
 				w.navigateTo("models", "")
 			})
@@ -253,12 +253,14 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 					components.Icon(c, remixicon.Play).Size(15, 15).TextColor(stateColor(c, stateActive))
 				}
 				if bundleName := emptyText(task.Bundle); bundleName != "" {
-					ui.Text(c, bundleName).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
+					bundleEl := ui.Text(c, bundleName).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, bundleEl, bundleName, bundleName, t.Type.Section, true)
 				} else {
 					heading(c, tr(c, "dashboard.run.heading"), 3)
 				}
 				if w.model != "" {
-					ui.Text(c, w.model).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+					modelEl := ui.Text(c, w.model).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, modelEl, w.model, w.model, t.Type.Caption, false)
 				}
 				if w.engine != "" {
 					w.enginePill(c, w.engine)
@@ -280,7 +282,7 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 			progressBar(c, value, tr(c, "dashboard.run.progress_bar_label"))
 		}
 		collapseReveal(c, "run-cancelling-notice-"+task.TaskId, task.State == "cancelling", t.Density.Tight, func() {
-			ui.Text(c, tr(c, "dashboard.run.cancelling_notice")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
+			prettyText(c, tr(c, "dashboard.run.cancelling_notice")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
 		})
 		elapsed := ""
 		if task.State != "cancelling" && !task.AwaitingService {
@@ -305,16 +307,16 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 			})
 			if elapsed != "" {
 				elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
-				ui.Text(c, "· "+elapsed).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(elapsedMinW)
+				ui.Text(c, "· "+elapsed).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(elapsedMinW).Shrink(0).SingleLine()
 			}
 			ui.Box(c).Grow(1)
 			if p != nil && p.CurrentCaseId != nil && *p.CurrentCaseId != "" {
 				inlineBadge(c, trf(c, "detail.current_case", "case_id", *p.CurrentCaseId), stateActive, badgeOptions{Size: sizeSM, Style: badgeSoft})
 			}
 			if embedBar {
-				ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Section, 700)).Justify(ui.End).Children(func() {
+				ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Section, 700)).Shrink(0).Justify(ui.End).Children(func() {
 					if value >= 0 {
-						ui.Text(c, fmt.Sprintf("%.0f%%", value*100)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, stateActive))
+						ui.Text(c, fmt.Sprintf("%.0f%%", value*100)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, stateActive)).SingleLine()
 					}
 				})
 			}
@@ -339,7 +341,7 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 	}
 	for _, task := range w.tasks {
 		if task.State == "failed" || task.State == "cancelled" {
-			ui.Text(c, tr(c, "dashboard.run.last_incomplete"))
+			prettyText(c, tr(c, "dashboard.run.last_incomplete"))
 			break
 		}
 	}
@@ -348,7 +350,7 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 		return
 	}
 	if b.BlockedReason != nil {
-		ui.Text(c, human(*b.BlockedReason))
+		prettyText(c, human(*b.BlockedReason))
 	}
 	if blockedPlan(*b) {
 		return

@@ -43,13 +43,15 @@ func (s *viewState) downloadsCompactStarterBar(c *ui.Context, rec core.StarterRe
 				if reason == "" {
 					reason = tr(c, "downloads.starter.blocked_default")
 				}
-				ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			} else if len(opts) > 0 {
 				top := opts[0]
 				badge(c, tr(c, "downloads.starter.badge.hw_recommended"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				renderBrandEngineIcon(c, top.Engine, 14, t.Color.FgPrimary)
 				renderBrandModelIcon(c, top.ModelTitle+" "+top.Family+" "+top.ModelID, 14)
-				ui.Text(c, starterEngineDisplayLabel(top.Engine, top.Backend)+" · "+starterOptionTitle(top)).Bold().SingleLine()
+				topTitle := starterEngineDisplayLabel(top.Engine, top.Backend) + " · " + starterOptionTitle(top)
+				topEl := ui.Text(c, topTitle).Bold().MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, topEl, topTitle, topTitle, t.Type.Body, true)
 				meta := []string{}
 				if score := starterBenchmarkScoreText(top.Benchmark); score != "" {
 					meta = append(meta, tr(c, "downloads.starter.metric.zh_core")+" "+score)
@@ -97,7 +99,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 				})
 				return
 			}
-			ui.Text(c, tr(c, "downloads.starter.detecting_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(c, tr(c, "downloads.starter.detecting_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			applyMaterial(c, ui.Column(c).FillWidth().Padding(t.Density.Inset, t.Density.Stack), materialSunken).Children(func() {
 				components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.detecting_desc")})
 			})
@@ -146,15 +148,15 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 						badge(c, tr(c, "downloads.starter.badge.unavailable"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
 					})
 					if hwSummary != "" {
-						ui.Text(c, trf(c, "downloads.starter.hw_line", "summary", hwSummary)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						prettyText(c, trf(c, "downloads.starter.hw_line", "summary", hwSummary)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 					}
 					reason := deviceLabel(rec.Reason)
 					if reason == "" {
 						reason = tr(c, "downloads.starter.blocked_default")
 					}
-					ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					prettyText(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					if notes := localizedDeviceNotes(rec.Notes); len(notes) > 0 {
-						ui.Text(c, strings.Join(notes, tr(c, "downloads.punctuation.semicolon"))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						prettyText(c, strings.Join(notes, tr(c, "downloads.punctuation.semicolon"))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					}
 				})
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
@@ -177,7 +179,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				if onCanvas {
 					heading(c, tr(c, "downloads.starter.heading"), 2)
-					ui.Text(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary)
+					ui.Text(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 				} else {
 					heading(c, tr(c, "downloads.starter.heading"), 3)
 					badge(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts)), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
@@ -238,7 +240,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		collapseReveal(c, "starter-xcode-clt-reveal", needsXcodeCLT, 0, func() {
 			applyMaterial(c, ui.Row(c.Key("starter-xcode-clt-hint")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
 				badge(c, tr(c, "downloads.starter.xcode_badge"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				ui.Text(c, tr(c, "downloads.starter.xcode_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, tr(c, "downloads.starter.xcode_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				ui.Text(c, "xcode-select --install").Selectable().FontSize(t.Type.Caption)
 				outlineButton(c, tr(c, "downloads.action.copy_cmd")).Label(tr(c, "downloads.starter.copy_xcode_cmd_label")).OnClick(func() {
 					s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), "xcode-select --install")
@@ -248,12 +250,12 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 
 		notes := starterCardNotes(rec.Notes, chosen.Engine == "polystrata")
 		collapseReveal(c, "starter-notes-reveal", len(notes) > 0, 0, func() {
-			ui.Text(c, trf(c, "downloads.starter.notes_line", "notes", strings.Join(notes, tr(c, "downloads.punctuation.semicolon")))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(c, trf(c, "downloads.starter.notes_line", "notes", strings.Join(notes, tr(c, "downloads.punctuation.semicolon")))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
 
 		actionRow := func() {
 			ui.Row(c.Key("starter-model-source-row")).Grow(1).MinWidth(0).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, tr(c, "downloads.starter.model_source")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				ui.Text(c, tr(c, "downloads.starter.model_source")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
 				ui.Box(c).MinWidth(210).AlignItems(ui.Start).Children(func() {
 					if chosen.Engine == "polystrata" {
 						ui.Box(c.Key("starter-source-polystrata")).Children(func() {

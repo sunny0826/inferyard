@@ -76,7 +76,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				}
 				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
-						ui.Text(c, tr(c, "services.params.tier.label")).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary)
+						ui.Text(c, tr(c, "services.params.tier.label")).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
 						if isCustom {
 							inlineBadge(c, tr(c, "services.params.tier.custom"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
 						}
@@ -232,7 +232,7 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 		if len(engineOpts) == 0 {
 			st.engine = ""
 			if !s.remoteView() && s.checks.Checking > 0 {
-				ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
+				prettyText(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
 			} else if s.remoteView() || !s.engineVerifyPending {
 				noticeBanner(c, noticeBannerOptions{
 					Kind:    stateWarning,

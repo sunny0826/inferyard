@@ -467,7 +467,7 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 }
 
 func (s *viewState) view(c *ui.Context) {
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+	ui.Row(c).Lang(uiLang(c)).Fill().AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c).Width(205).Shrink(0).FillHeight().Children(func() {
 			s.leftNav(c)
 			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(sidebar.HeaderHeight(c)).

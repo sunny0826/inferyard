@@ -25,7 +25,7 @@ func (s *viewState) downloadsModelsTab(c *ui.Context) {
 				}
 				prev := st.modelSource
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
-					ui.Text(c, tr(c, "downloads.models.source_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Role(ui.RoleNone)
+					ui.Text(c, tr(c, "downloads.models.source_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine().Role(ui.RoleNone)
 					segmentedControl(c, tr(c, "downloads.models.source_label"), &st.modelSource, []components.NativeSelectOption[string]{
 						{Value: "modelscope", Label: "ModelScope"},
 						{Value: "huggingface", Label: "Hugging Face"},
@@ -37,7 +37,7 @@ func (s *viewState) downloadsModelsTab(c *ui.Context) {
 			})
 			s.modelLibrary.syncCatalogQuery()
 			if len(supported) == 0 {
-				ui.Text(c, tr(c, "downloads.models.none_preset")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(c, tr(c, "downloads.models.none_preset")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				return
 			}
 			filtered := filterCatalogModels(supported, s.modelLibrary.catalogQuery)
@@ -146,16 +146,16 @@ func (s *viewState) customModelURLFold(c *ui.Context, st *downloadsUIState) {
 					Transition(sizeHeightTransition(c)).Children(func() {
 					switch {
 					case resState.resolving:
-						ui.Text(c, tr(c, "downloads.models.resolving")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						prettyText(c, tr(c, "downloads.models.resolving")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					case resState.errText != "":
-						ui.Text(c, resState.errText).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
+						prettyText(c, resState.errText).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
 					case resState.resolved != nil:
 						sizeText := tr(c, "downloads.size.unknown")
 						if resState.resolved.Bytes != nil && *resState.resolved.Bytes > 0 {
 							sizeText = catalogHumanSize(*resState.resolved.Bytes)
 						}
 						applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-							ui.Text(c, trf(c, "downloads.models.resolved_revision", "revision", resState.resolved.Revision)).Selectable().FontSize(t.Type.Caption)
+							ui.Text(c, trf(c, "downloads.models.resolved_revision", "revision", resState.resolved.Revision)).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum")
 							ui.Text(c, trf(c, "downloads.models.resolved_file", "filename", resState.resolved.Filename, "size", sizeText)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 								ui.Text(c, trf(c, "downloads.models.resolved_pinned_url", "url", resState.resolved.PinnedURL)).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)

@@ -76,12 +76,12 @@ func (s *viewState) proxySettingRows(c *ui.Context) {
 	errMsg := downloadProxyErrorFor(loc, s.downloadProxy)
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
-			ui.Text(c, tr(c, "settings.proxy.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			balancedText(c, tr(c, "settings.proxy.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 			if s.proxyEdited() {
 				badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			}
 		})
-		ui.Text(c, tr(c, "settings.proxy.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		prettyText(c, tr(c, "settings.proxy.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			el := studioTextBox(c, &s.downloadProxy).Grow(1).MinWidth(220).
 				Placeholder("http://127.0.0.1:7890").

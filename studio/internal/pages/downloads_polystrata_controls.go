@@ -43,7 +43,7 @@ func polystrataInstallStatusButton(c *ui.Context, confirmOpen, disabled bool) ui
 	wCancel, _ := c.MeasureText(0, ui.Span{Text: cancelText, Size: t.Type.Caption, Weight: 700})
 	wInstall, _ := c.MeasureText(0, ui.Span{Text: installText, Size: t.Type.Caption, Weight: 700})
 	pillMinW := max(float32(100), float32(math.Ceil(float64(max(wCancel, wInstall)+12+theme.Space(1.5)+theme.Space(5.25)+4))))
-	b := ui.ButtonBase(c).MinWidth(pillMinW).MinHeight(t.Control.SM).Padding(0, theme.Space(3), 0, theme.Space(2.25)).Radius(t.Radius.Full).Label(cancelText)
+	b := ui.ButtonBase(c).Shrink(0).MinWidth(pillMinW).MinHeight(t.Control.SM).Padding(0, theme.Space(3), 0, theme.Space(2.25)).Radius(t.Radius.Full).Label(cancelText)
 	b.Disabled(disabled)
 
 	showCancel := !disabled && (b.Hovered() || b.Pressed() || b.FocusVisible() || confirmOpen)
@@ -126,10 +126,12 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 				Background(t.Color.Sunken).
 				Border(1, t.Color.BorderSubtle).
 				Children(func() {
-					ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-						ui.Text(c, filepath.Base(logPath)).FontSize(max(11, t.Type.Caption-1)).TextColor(t.Color.FgTertiary).SingleLine()
+					ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
+						logBase := filepath.Base(logPath)
+						logEl := ui.Text(c, logBase).FontSize(max(11, t.Type.Caption-1)).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, logEl, logBase, logBase, max(11, t.Type.Caption-1), false)
 						if snippet != "" {
-							copyBtn := ui.ButtonBase(c).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.XS).Label(tr(c, "downloads.polystrata.log.copy_label"))
+							copyBtn := ui.ButtonBase(c).Shrink(0).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.XS).Label(tr(c, "downloads.polystrata.log.copy_label"))
 							copyFg := t.Color.FgTertiary
 							if copyBtn.Pressed() {
 								copyFg = t.Color.FgSecondary
@@ -151,7 +153,7 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 					})
 					ui.Scroll(c).FillWidth().Height(168).Children(func() {
 						if snippet == "" {
-							ui.Text(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+							prettyText(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 							return
 						}
 						ui.Text(c, snippet).Selectable().

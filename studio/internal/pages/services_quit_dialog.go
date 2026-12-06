@@ -133,7 +133,7 @@ func (s *viewState) quitServiceDialog(c *ui.Context) {
 		panel.Role(ui.RoleAlertDialog).Width(c.Theme().Space(135)).MaxWidthPercent(92).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				heading(c, title, 2)
-				components.Text(c, msg).TextColor(t.Color.FgSecondary)
+				prettyText(c, msg).TextColor(t.Color.FgSecondary)
 				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 				ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					if button(c, tr(c, "services.quit_dialog.cancel")).Clicked() {
