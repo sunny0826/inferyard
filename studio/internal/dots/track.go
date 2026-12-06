@@ -1,7 +1,6 @@
 package dots
 
 import (
-	"fmt"
 	"math"
 	"sync"
 )
@@ -14,35 +13,27 @@ const (
 	ChannelAngle
 	ChannelTint
 	ChannelHue
-)
 
-const (
-	BakeFPS  = 30.0
+	bakeFPS  = 30.0
 	ScaleMax = 1.6
 )
 
-func ChannelRest(ch Channel) float64 {
-	switch ch {
-	case ChannelScale:
+func channelRest(ch Channel) float64 {
+	if ch == ChannelScale {
 		return 1.0 / ScaleMax
-	case ChannelHue:
-		return 1.0
-	default:
-		return 0.0
 	}
+	if ch == ChannelHue {
+		return 1.0
+	}
+	return 0.0
 }
 
 type Track struct {
-	Lattice    *Lattice
-	Frames     int
-	DurationMs float64
-	Once       bool
-	Steps      int
-	Light      []uint8
-	Scale      []uint8
-	Angle      []uint8
-	Tint       []uint8
-	Hue        []uint8
+	Lattice                        *Lattice
+	Frames, Steps                  int
+	DurationMs                     float64
+	Once                           bool
+	Light, Scale, Angle, Tint, Hue []uint8
 }
 
 func (tr *Track) channelData(ch Channel) []uint8 {
@@ -57,13 +48,8 @@ func (tr *Track) channelData(ch Channel) []uint8 {
 		return tr.Tint
 	case ChannelHue:
 		return tr.Hue
-	default:
-		return nil
 	}
-}
-
-func framesForScene(scene *ScenePattern) int {
-	return max(2, int(math.Round((scene.DurationMs/1000.0)*BakeFPS)))
+	return nil
 }
 
 type trackCacheKey struct {
@@ -71,184 +57,91 @@ type trackCacheKey struct {
 	lattice string
 }
 
-var (
-	trackMu    sync.RWMutex
-	trackCache = map[trackCacheKey]*Track{}
-)
+var trackCache sync.Map
 
 func BakeTrack(scene *ScenePattern, l *Lattice) *Track {
 	if scene == nil {
 		scene = PatternOf(PatternOrbit)
 	}
 	ck := trackCacheKey{scene: scene, lattice: l.Key}
-	trackMu.RLock()
-	if hit, ok := trackCache[ck]; ok {
-		trackMu.RUnlock()
-		return hit
+	if hit, ok := trackCache.Load(ck); ok {
+		return hit.(*Track)
 	}
-	trackMu.RUnlock()
-
-	tr := bakeTrackUncached(scene, l)
-
-	trackMu.Lock()
-	if hit, ok := trackCache[ck]; ok {
-		trackMu.Unlock()
-		return hit
-	}
-	trackCache[ck] = tr
-	trackMu.Unlock()
-	return tr
+	actual, _ := trackCache.LoadOrStore(ck, bakeTrack(scene, l))
+	return actual.(*Track)
 }
 
-func bakeTrackUncached(scene *ScenePattern, l *Lattice) *Track {
-	prog := Compile(scene)
-	frames := framesForScene(scene)
+func bakeTrack(scene *ScenePattern, l *Lattice) *Track {
+	frames := max(2, int(math.Round((scene.DurationMs/1000.0)*bakeFPS)))
 	steps := max(1, scene.InputSteps)
 	size := steps * l.Count * frames
-
-	type fillPair struct {
-		sampler Sampler
-		data    []uint8
-	}
-	fills := make([]fillPair, 0, 4)
 	light := make([]uint8, size)
-	fills = append(fills, fillPair{prog.Light, light})
-
-	var scale, angle, tint []uint8
-	if prog.Scale != nil {
-		scale = make([]uint8, size)
-		fills = append(fills, fillPair{prog.Scale, scale})
-	}
-	if prog.Angle != nil {
-		angle = make([]uint8, size)
-		fills = append(fills, fillPair{prog.Angle, angle})
-	}
-	if prog.Tint != nil {
+	var tint []uint8
+	if scene.tint != nil {
 		tint = make([]uint8, size)
-		fills = append(fills, fillPair{prog.Tint, tint})
 	}
-
-	prog.Prepare(l, frames)
-	ctx := NewSampleContext()
-	ctx.Frames = frames
-
-	totalUnits := steps * l.Count
-	for unit := 0; unit < totalUnits; unit++ {
-		step := unit / l.Count
-		dot := unit % l.Count
-		AtDot(ctx, l, dot)
+	s := sampleState{unit: l.Unit, width: l.Width, height: l.Height}
+	for unit := 0; unit < steps*l.Count; unit++ {
+		step, dot := unit/l.Count, unit%l.Count
+		s.index, s.col = dot, int(l.Xs[dot])
+		s.u, s.v = float64(l.Us[dot]), float64(l.Vs[dot])
+		s.input = 0
 		if steps > 1 {
-			ctx.Input = float64(step) / float64(steps-1)
-		} else {
-			ctx.Input = 0
+			s.input = float64(step) / float64(steps-1)
 		}
 		base := unit * frames
 		for frame := 0; frame < frames; frame++ {
 			if scene.Once {
-				ctx.T = float64(frame) / float64(frames-1)
+				s.t = float64(frame) / float64(frames-1)
 			} else {
-				ctx.T = float64(frame) / float64(frames)
+				s.t = float64(frame) / float64(frames)
 			}
-			for _, fp := range fills {
-				fp.data[base+frame] = uint8(math.Round(Clamp01(fp.sampler(ctx)) * 255))
+			if scene.light != nil {
+				light[base+frame] = quantize(scene.light(&s))
+			}
+			if tint != nil {
+				tint[base+frame] = quantize(scene.tint(&s))
 			}
 		}
 	}
-
-	return &Track{
-		Lattice:    l,
-		Frames:     frames,
-		DurationMs: scene.DurationMs,
-		Once:       scene.Once,
-		Steps:      steps,
-		Light:      light,
-		Scale:      scale,
-		Angle:      angle,
-		Tint:       tint,
-	}
-}
-
-func StillTrack(scene *ScenePattern, l *Lattice, input float64) *Track {
-	if scene == nil {
-		scene = PatternOf(PatternOrbit)
-	}
-	prog := Compile(scene)
-	frames := framesForScene(scene)
-	prog.Prepare(l, frames)
-	light := make([]uint8, l.Count*2)
-	ctx := NewSampleContext()
-	ctx.Frames = frames
-	ctx.T = 0
-	ctx.Input = Clamp01(input)
-	for dot := 0; dot < l.Count; dot++ {
-		AtDot(ctx, l, dot)
-		v := uint8(math.Round(Clamp01(prog.Light(ctx)) * 255))
-		light[dot*2] = v
-		light[dot*2+1] = v
-	}
-	return &Track{
-		Lattice:    l,
-		Frames:     2,
-		DurationMs: scene.DurationMs,
-		Once:       true,
-		Steps:      1,
-		Light:      light,
-	}
+	return &Track{Lattice: l, Frames: frames, DurationMs: scene.DurationMs, Once: scene.Once, Steps: steps, Light: light, Tint: tint}
 }
 
 func DarkTrack(l *Lattice, durationMs float64) *Track {
 	if durationMs <= 0 {
 		durationMs = 1000
 	}
-	return &Track{
-		Lattice:    l,
-		Frames:     2,
-		DurationMs: durationMs,
-		Once:       true,
-		Steps:      1,
-		Light:      make([]uint8, l.Count*2),
-	}
-}
-
-func framePlace(tr *Track, t float64) (a, b int, share float64) {
-	frames := tr.Frames
-	if frames <= 1 {
-		return 0, 0, 0
-	}
-	var at float64
-	if tr.Once {
-		at = Clamp01(t) * float64(frames-1)
-		from := int(math.Floor(at))
-		return min(from, frames-1), min(from+1, frames-1), at - float64(from)
-	}
-	frac := t - math.Floor(t)
-	at = frac * float64(frames)
-	from := int(math.Floor(at))
-	return from % frames, (from + 1) % frames, at - float64(from)
+	return &Track{Lattice: l, Frames: 2, DurationMs: durationMs, Once: true, Steps: 1, Light: make([]uint8, l.Count*2)}
 }
 
 func ValueAt(tr *Track, ch Channel, dot int, t, input float64) float64 {
 	data := tr.channelData(ch)
 	if len(data) == 0 {
-		return ChannelRest(ch)
+		return channelRest(ch)
 	}
-	frames := tr.Frames
-	steps := tr.Steps
-	count := tr.Lattice.Count
-	a, b, share := framePlace(tr, t)
-	if steps <= 1 {
-		base := dot * frames
-		from := float64(data[base+a])
-		return (from + (float64(data[base+b])-from)*share) / 255.0
+	frames, steps, count := tr.Frames, tr.Steps, tr.Lattice.Count
+	a, b, share := 0, 0, 0.0
+	if frames > 1 {
+		if tr.Once {
+			at := Clamp01(t) * float64(frames-1)
+			from := int(math.Floor(at))
+			a, b, share = min(from, frames-1), min(from+1, frames-1), at-float64(from)
+		} else {
+			at := (t - math.Floor(t)) * float64(frames)
+			from := int(math.Floor(at))
+			a, b, share = from%frames, (from+1)%frames, at-float64(from)
+		}
 	}
-	at := Clamp01(input) * float64(steps-1)
-	low := int(math.Floor(at))
-	high := min(low+1, steps-1)
 	sample := func(step int) float64 {
 		base := (step*count + dot) * frames
 		from := float64(data[base+a])
 		return from + (float64(data[base+b])-from)*share
 	}
+	if steps <= 1 {
+		return sample(0) / 255.0
+	}
+	at := Clamp01(input) * float64(steps-1)
+	low, high := int(math.Floor(at)), min(int(math.Floor(at))+1, steps-1)
 	lv := sample(low)
 	if low == high {
 		return lv / 255.0
@@ -258,16 +151,4 @@ func ValueAt(tr *Track, ch Channel, dot int, t, input float64) float64 {
 
 func LevelAt(tr *Track, dot int, t, input float64) float64 {
 	return ValueAt(tr, ChannelLight, dot, t, input)
-}
-
-func FrameAt(tr *Track, t, input float64) []float64 {
-	out := make([]float64, tr.Lattice.Count)
-	for dot := 0; dot < tr.Lattice.Count; dot++ {
-		out[dot] = LevelAt(tr, dot, t, input)
-	}
-	return out
-}
-
-func (tr *Track) String() string {
-	return fmt.Sprintf("Track(%s, %df, %dsteps, %.0fms)", tr.Lattice.Key, tr.Frames, tr.Steps, tr.DurationMs)
 }

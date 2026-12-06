@@ -162,27 +162,26 @@ func standardAssetDeleteFingerprint(kind, canonTarget string) string {
 	return fp
 }
 
-func polystrataEngineDeleteSummary(installDir, canonInstPath string, migPlans []migratedPolystrataConfig) (string, int64) {
+func polystrataEngineDeleteSummary(installDir, canonInstPath string) (string, int64) {
 	reclaimable, manifestHash, _ := inspectDirTree(installDir)
 	info, err := os.Lstat(canonInstPath)
 	if err != nil {
 		return "", reclaimable
 	}
 	raw := fmt.Sprintf(
-		"%s|%s|%d|%d|%s|%s",
+		"%s|%s|%d|%d|%s",
 		installDir,
 		canonInstPath,
 		reclaimable,
 		info.ModTime().UnixNano(),
 		manifestHash,
-		polystrataMigPlansDigest(migPlans),
 	)
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:]), reclaimable
 }
 
-func polystrataEngineDeleteFingerprint(installDir, canonInstPath string, migPlans []migratedPolystrataConfig) string {
-	fp, _ := polystrataEngineDeleteSummary(installDir, canonInstPath, migPlans)
+func polystrataEngineDeleteFingerprint(installDir, canonInstPath string) string {
+	fp, _ := polystrataEngineDeleteSummary(installDir, canonInstPath)
 	return fp
 }
 
@@ -353,18 +352,7 @@ func (s *Service) inspectDeleteEngineAsset(u UserSettings, paths *BoundPaths, re
 			if verifyPolystrataRuntimeTreeSafe(installDir, resultsRoot) != nil {
 				return AssetDeleteInfo{}, errAssetNotDeletable()
 			}
-			declWorkDir, declDataDir := readPolystrataInstallDirs(eng.Path)
-			surviving := survivingInstallsExcluding(u, wsEngines, eng.Path, installDir)
-			migPlans, migErr := snapshotPolystrataRootConfigs(installDir, declWorkDir, declDataDir, defaultManagedPolystrataDataDirs(u, paths, wsEngines), surviving, false)
-			if migErr != nil {
-				if apiErr, ok := polystrataCredentialApiError(migErr); ok {
-					return AssetDeleteInfo{}, apiErr
-				}
-				apiErr := Err("internal_error")
-				apiErr.Message = l10n.TRf("core.asset.err.migration_config_read_failed", "err", migErr.Error())
-				return AssetDeleteInfo{}, apiErr
-			}
-			fp, reclaimable := polystrataEngineDeleteSummary(installDir, eng.Path, migPlans)
+			fp, reclaimable := polystrataEngineDeleteSummary(installDir, eng.Path)
 			return AssetDeleteInfo{
 				Kind:             "engine",
 				Name:             name,

@@ -6,72 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 )
-
-func (s *viewState) downloadsStarterCard(c *ui.Context) {
-	s.downloadsStarterCardInContext(c, "downloads")
-}
-
-func (s *viewState) downloadsStarterCardInContext(c *ui.Context, contextMode string) {
-	rec := s.starterRecommendation()
-	collapseReveal(c, "downloads-starter-host", s.hasStarterContent(rec), 0, func() {
-		expanded := s.starterPanelExpanded()
-		ui.Column(c.Key("downloads-starter-surface")).FillWidth().MinWidth(0).
-			Transition(sizeHeightTransition(c)).Children(func() {
-			collapseReveal(c, "downloads-starter-compact-reveal", !expanded, 0, func() {
-				s.downloadsCompactStarterBar(c, rec)
-			})
-			collapseReveal(c, "downloads-starter-expanded-reveal", expanded, 0, func() {
-				s.renderStarterRecommendationPanel(c, contextMode)
-			})
-		})
-	})
-}
-
-func (s *viewState) downloadsCompactStarterBar(c *ui.Context, rec core.StarterRecommendation) {
-	t := tokens(c)
-	opts := starterOptions(rec)
-	hwSummary := s.starterHardwareSummary(rec)
-
-	applyMaterial(c, ui.Row(c.Key("downloads-starter-compact-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Stack, t.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			if rec.Status == "blocked" && len(opts) == 0 {
-				badge(c, tr(c, "downloads.starter.badge.hw_unavailable"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				reason := deviceLabel(rec.Reason)
-				if reason == "" {
-					reason = tr(c, "downloads.starter.blocked_default")
-				}
-				prettyText(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			} else if len(opts) > 0 {
-				top := opts[0]
-				badge(c, tr(c, "downloads.starter.badge.hw_recommended"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				renderBrandEngineIcon(c, top.Engine, 14, t.Color.FgPrimary)
-				renderBrandModelIcon(c, top.ModelTitle+" "+top.Family+" "+top.ModelID, 14)
-				topTitle := starterEngineDisplayLabel(top.Engine, top.Backend) + " · " + starterOptionTitle(top)
-				topEl := ui.Text(c, topTitle).Bold().MinWidth(0).SingleLine()
-				studioTooltipIfTruncated(c, topEl, topTitle, topTitle, t.Type.Body, true)
-				meta := []string{}
-				if score := starterBenchmarkScoreText(top.Benchmark); score != "" {
-					meta = append(meta, tr(c, "downloads.starter.metric.zh_core")+" "+score)
-				}
-				if hwSummary != "" {
-					meta = append(meta, hwSummary)
-				}
-				if len(opts) > 1 {
-					meta = append(meta, trf(c, "downloads.starter.options_total", "count", len(opts)))
-				}
-				if len(meta) > 0 {
-					ui.Text(c, joinParts(meta)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-				}
-			}
-		})
-		outlineButton(c, tr(c, "downloads.starter.expand")).OnClick(func() {
-			s.setStarterPanelExpanded(true)
-		})
-	})
-}
 
 func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode string) {
 	st := s.ensureDownloadsUI()
@@ -156,7 +92,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 					}
 					prettyText(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					if notes := localizedDeviceNotes(rec.Notes); len(notes) > 0 {
-						prettyText(c, strings.Join(notes, tr(c, "downloads.punctuation.semicolon"))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						prettyText(c, strings.Join(notes, tr(c, "common.semicolon_separator"))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					}
 				})
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
@@ -166,7 +102,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 						s.libraryHwExpanded = true
 					})
 					if showCollapse {
-						ghostButton(c, tr(c, "downloads.starter.collapse")).OnClick(func() { s.setStarterPanelExpanded(false) })
+						ghostButton(c, tr(c, "common.collapse")).OnClick(func() { s.setStarterPanelExpanded(false) })
 					}
 				})
 			})
@@ -195,7 +131,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 					refreshIconButton(c, tr(c, "downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice() })
 				}
 				if showCollapse {
-					outlineButton(c, tr(c, "downloads.starter.collapse")).OnClick(func() { s.setStarterPanelExpanded(false) })
+					outlineButton(c, tr(c, "common.collapse")).OnClick(func() { s.setStarterPanelExpanded(false) })
 				}
 			})
 		})
@@ -250,7 +186,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 
 		notes := starterCardNotes(rec.Notes, chosen.Engine == "polystrata")
 		collapseReveal(c, "starter-notes-reveal", len(notes) > 0, 0, func() {
-			prettyText(c, trf(c, "downloads.starter.notes_line", "notes", strings.Join(notes, tr(c, "downloads.punctuation.semicolon")))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(c, trf(c, "downloads.starter.notes_line", "notes", strings.Join(notes, tr(c, "common.semicolon_separator")))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
 
 		actionRow := func() {
@@ -288,7 +224,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				if contextMode == "dashboard" {
-					outlineButton(c, tr(c, "downloads.starter.go_downloads")).OnClick(func() {
+					outlineButton(c, tr(c, "common.action.go_overview")).OnClick(func() {
 						s.openDownloadsWithStarterExpanded()
 					})
 				}

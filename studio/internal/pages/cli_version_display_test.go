@@ -23,11 +23,11 @@ func TestAboutCLIVersionFormatting(t *testing.T) {
 		{"ok zh", "zh-Hans", core.InferyardProbe{Status: "ok", Version: &okVer}, "v0.0.35"},
 		{"outdated en", "en", core.InferyardProbe{Status: "outdated", Version: &outdatedVer}, "v0.0.33 (outdated)"},
 		{"outdated zh", "zh-Hans", core.InferyardProbe{Status: "outdated", Version: &outdatedVer}, "v0.0.33（版本过旧）"},
-		{"not found en", "en", core.InferyardProbe{Status: "not_found"}, l10n.T("en", "settings.about.cli_not_installed")},
-		{"not found zh", "zh-Hans", core.InferyardProbe{Status: "not_found"}, l10n.T("zh-Hans", "settings.about.cli_not_installed")},
-		{"not executable en", "en", core.InferyardProbe{Status: "not_executable"}, l10n.T("en", "settings.about.unknown")},
-		{"not executable zh", "zh-Hans", core.InferyardProbe{Status: "not_executable"}, l10n.T("zh-Hans", "settings.about.unknown")},
-		{"unknown en", "en", core.InferyardProbe{Status: "version_failed"}, l10n.T("en", "settings.about.unknown")},
+		{"not found en", "en", core.InferyardProbe{Status: "not_found"}, l10n.T("en", "common.not_installed")},
+		{"not found zh", "zh-Hans", core.InferyardProbe{Status: "not_found"}, l10n.T("zh-Hans", "common.not_installed")},
+		{"not executable en", "en", core.InferyardProbe{Status: "not_executable"}, l10n.T("en", "common.unknown")},
+		{"not executable zh", "zh-Hans", core.InferyardProbe{Status: "not_executable"}, l10n.T("zh-Hans", "common.unknown")},
+		{"unknown en", "en", core.InferyardProbe{Status: "version_failed"}, l10n.T("en", "common.unknown")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,7 +58,7 @@ func TestSettingsDisplaysCLIVersionInGeneralAndAbout(t *testing.T) {
 
 	s.settingsTab = settingsTabAbout
 	tt.Frame()
-	if !tt.HasText(l10n.TR("settings.about.cli_version")) || !tt.HasText("v0.0.35") || !tt.HasText("v0.0.36") {
+	if !tt.HasText(l10n.TR("common.cli_version_label")) || !tt.HasText("v0.0.35") || !tt.HasText("v0.0.36") {
 		t.Fatalf("expected About tab to show Studio v0.0.35 and CLI v0.0.36, texts=%v", tt.Texts())
 	}
 

@@ -13,15 +13,14 @@ import (
 type destructiveKind string
 
 const (
-	destructiveCancelRun          destructiveKind = "cancel_run"
-	destructiveStopEngine         destructiveKind = "stop_engine"
-	destructiveStopService        destructiveKind = "stop_service"
-	destructiveStopStandalone     destructiveKind = "stop_standalone"
-	destructiveStopOrphan         destructiveKind = "stop_orphan"
-	destructiveDiscardOrphan      destructiveKind = "discard_orphan"
-	destructiveCancelDownload     destructiveKind = "cancel_download"
-	destructiveRemoveInstallation destructiveKind = "remove_installation"
-	destructiveDeletePreset       destructiveKind = "delete_preset"
+	destructiveCancelRun      destructiveKind = "cancel_run"
+	destructiveStopEngine     destructiveKind = "stop_engine"
+	destructiveStopService    destructiveKind = "stop_service"
+	destructiveStopStandalone destructiveKind = "stop_standalone"
+	destructiveStopOrphan     destructiveKind = "stop_orphan"
+	destructiveDiscardOrphan  destructiveKind = "discard_orphan"
+	destructiveCancelDownload destructiveKind = "cancel_download"
+	destructiveDeletePreset   destructiveKind = "delete_preset"
 )
 
 type destructiveRequest struct {
@@ -61,12 +60,6 @@ func destructiveDismissLabel(c *ui.Context, option destructiveOption) string {
 func (s *viewState) destructiveAction(c *ui.Context, option destructiveOption) bool {
 	return s.destructiveActionWithTrigger(c, option, false, func(bool) ui.Element {
 		return dangerButton(c, option.label).AlignSelf(ui.Start).Disabled(option.disabled)
-	})
-}
-
-func (s *viewState) quietDestructiveAction(c *ui.Context, option destructiveOption) bool {
-	return s.destructiveActionWithTrigger(c, option, false, func(bool) ui.Element {
-		return quietDangerButton(c, option.label).AlignSelf(ui.Start).Disabled(option.disabled)
 	})
 }
 
@@ -126,15 +119,6 @@ func (s *viewState) destructiveDialog(c *ui.Context, option destructiveOption) b
 	request := s.destructiveRequestFor(option)
 	c.Key("alertdialog-" + string(option.kind) + "-" + option.id)
 	if dangerButton(c, option.label).AlignSelf(ui.Start).Disabled(option.disabled).Clicked() {
-		s.pendingDestructive = request
-	}
-	return s.destructiveDialogModal(c, option)
-}
-
-func (s *viewState) quietDestructiveDialog(c *ui.Context, option destructiveOption) bool {
-	request := s.destructiveRequestFor(option)
-	c.Key("alertdialog-" + string(option.kind) + "-" + option.id)
-	if quietDangerButton(c, option.label).AlignSelf(ui.Start).Disabled(option.disabled).Clicked() {
 		s.pendingDestructive = request
 	}
 	return s.destructiveDialogModal(c, option)

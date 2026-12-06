@@ -23,7 +23,7 @@ func TestDeleteManagedAssetInternalAndEscapingSymlinks(t *testing.T) {
 	mustWriteFile(t, outsideSecret, []byte("keep"), 0o644)
 
 	safeEngineDir := filepath.Join(ws, "engines", "llama-safe")
-	safeBin := filepath.Join(safeEngineDir, "bin", engineBinaryName())
+	safeBin := filepath.Join(safeEngineDir, "bin", "llama-server")
 	safeLibReal := filepath.Join(safeEngineDir, "bin", "libfoo.0.dylib")
 	safeLibLink := filepath.Join(safeEngineDir, "bin", "libfoo.dylib")
 	mustWriteFile(t, safeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755)
@@ -34,7 +34,7 @@ func TestDeleteManagedAssetInternalAndEscapingSymlinks(t *testing.T) {
 	}
 
 	escapeEngineDir := filepath.Join(ws, "engines", "llama-escape")
-	escapeBin := filepath.Join(escapeEngineDir, "bin", engineBinaryName())
+	escapeBin := filepath.Join(escapeEngineDir, "bin", "llama-server")
 	escapeLink := filepath.Join(escapeEngineDir, "bin", "escape.dylib")
 	mustWriteFile(t, escapeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	mustWriteFile(t, filepath.Join(escapeEngineDir, "engine-prepare.json"), []byte(`{"out":"`+filepath.ToSlash(escapeEngineDir)+`"}`), 0o644)

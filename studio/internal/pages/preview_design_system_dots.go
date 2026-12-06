@@ -41,7 +41,7 @@ func (p *previewSession) dsDotsEngineCard(c *ui.Context) {
 	case 2:
 		statusPattern = dots.PatternCross
 		statusColor = t.Color.Danger.Solid
-		statusLabel = tr(c, "preview.ds.dots.state_failed")
+		statusLabel = tr(c, "common.state.failed")
 	}
 
 	cardBox.Children(func() {
@@ -53,7 +53,7 @@ func (p *previewSession) dsDotsEngineCard(c *ui.Context) {
 			segmentedControl(c, tr(c, "preview.ds.dots.state_label"), &st.statusIdx, []components.NativeSelectOption[int]{
 				{Value: 0, Label: tr(c, "preview.ds.dots.state_running")},
 				{Value: 1, Label: tr(c, "preview.ds.dots.state_done")},
-				{Value: 2, Label: tr(c, "preview.ds.dots.state_failed")},
+				{Value: 2, Label: tr(c, "common.state.failed")},
 			})
 			segmentedControl(c, tr(c, "preview.ds.dots.morph_label"), &st.morphIdx, []components.NativeSelectOption[int]{
 				{Value: 0, Label: "fly"},

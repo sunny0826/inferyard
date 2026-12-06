@@ -213,10 +213,6 @@ func engineIconBox(c *ui.Context, name string, size, radius float32) {
 	})
 }
 
-func enginePill(c *ui.Context, name string) {
-	enginePillWithHint(c, name, name)
-}
-
 func enginePillWithHint(c *ui.Context, label, hint string) {
 	t := tokens(c)
 	if strings.TrimSpace(hint) == "" {

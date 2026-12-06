@@ -32,12 +32,12 @@ var polystrataPhaseLabelKeys = []string{
 	"downloads.polystrata.phase.preflight",
 	"downloads.polystrata.phase.runtime",
 	"downloads.polystrata.phase.setup",
-	"downloads.polystrata.phase.model_verify",
+	"downloads.polystrata.phase.verify",
 }
 
 var polystrataModelPhaseLabelKeys = []string{
 	"downloads.polystrata.phase.preflight",
-	"downloads.polystrata.phase.download_model",
+	"common.action.download_model",
 	"downloads.polystrata.phase.verify",
 }
 
@@ -230,7 +230,7 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 		taskKindLabel = tr(c, "downloads.strata.task_kind")
 	}
 	if task.Kind == "polystrata_model" {
-		taskKindLabel = tr(c, "downloads.kind.model")
+		taskKindLabel = tr(c, "common.model")
 	}
 	ui.Column(c.Key(task.TaskId)).Children(func() {
 		taskCard(c, taskCardOptions{

@@ -51,7 +51,7 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 						{Value: "", Label: tr(c, "services.params.opt.engine_default")},
 						{Value: "fp8", Label: tr(c, "services.params.kv_fp8")},
 					})
-					segmentedField(c, tr(c, "services.params.parallel_label"), "", &st.vllmMaxSeqs, []components.NativeSelectOption[string]{
+					segmentedField(c, tr(c, "common.max_concurrency"), "", &st.vllmMaxSeqs, []components.NativeSelectOption[string]{
 						{Value: "", Label: tr(c, "services.params.opt.engine_default")},
 						{Value: "16", Label: "16"},
 						{Value: "64", Label: "64"},
@@ -95,13 +95,13 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 						{Value: gpuOffloadCPU, Label: tr(c, "services.params.gpu_cpu")},
 						{Value: gpuOffloadCustom, Label: tr(c, "services.params.gpu_custom")},
 					})
-					selectField(c, tr(c, "services.params.parallel_label"), "", &st.parallelSlots, []components.NativeSelectOption[string]{
+					selectField(c, tr(c, "common.max_concurrency"), "", &st.parallelSlots, []components.NativeSelectOption[string]{
 						{Value: "", Label: tr(c, "services.params.parallel_1")},
 						{Value: "2", Label: "2"},
 						{Value: "4", Label: tr(c, "services.params.parallel_4")},
 					})
 				})
-				labeledCheckboxRow(c, tr(c, "services.params.flash_attn_label"), tr(c, "services.params.flash_attn_desc"), &st.flashAttn)
+				labeledCheckboxRow(c, tr(c, "common.flash_attn"), tr(c, "services.params.flash_attn_desc"), &st.flashAttn)
 				if st.kvCacheType != prevKV || st.parallelSlots != prevPar || st.flashAttn != prevFA {
 					st.tier = serviceParamsTierCustom
 				}

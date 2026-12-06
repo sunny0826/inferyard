@@ -83,11 +83,6 @@ func (e CatalogEntry) Downloadable() bool {
 	return false
 }
 
-func isLlamaArchive(source string) bool {
-	lower := strings.ToLower(source)
-	return strings.Contains(lower, "/llama.cpp/releases/") && isEngineArchive(lower)
-}
-
 func isSupportedCatalogEngineArchive(source string) bool {
 	lower := strings.ToLower(source)
 	return (strings.Contains(lower, "/llama.cpp/releases/") || strings.Contains(lower, "/kvmem/kvmem/releases/")) && isEngineArchive(lower)
@@ -98,20 +93,6 @@ const (
 	catalogEngineWindowsBase        = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/"
 	catalogEngineUpstreamB12973Base = "https://github.com/ggml-org/llama.cpp/releases/download/b12973/"
 )
-
-func (e CatalogEntry) RunsOnCurrentPlatform() bool {
-	return e.Platform == "any" || e.Platform == CurrentPlatform()
-}
-
-func CatalogForPlatform(platform string) []CatalogEntry {
-	var entries []CatalogEntry
-	for _, entry := range catalogEntries() {
-		if entry.Platform == "any" || entry.Platform == platform {
-			entries = append(entries, entry)
-		}
-	}
-	return entries
-}
 
 func Catalog() []CatalogEntry {
 	return catalogEntries()

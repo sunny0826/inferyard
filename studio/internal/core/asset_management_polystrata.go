@@ -353,20 +353,11 @@ func (s *Service) deleteManagedPolystrataInstall(name, engPath, rawFallback, exp
 	if err := verifyPolystrataRuntimeTreeSafe(installDir, resultsRoot); err != nil {
 		return false, errAssetNotDeletable()
 	}
-	declWorkDir, declDataDir := readPolystrataInstallDirs(engPath)
-	surviving := survivingInstallsExcluding(u, wsEngines, engPath, installDir)
-	migPlans, migErr := snapshotPolystrataRootConfigs(installDir, declWorkDir, declDataDir, defaultManagedPolystrataDataDirs(u, paths, wsEngines), surviving, replaced != nil)
-	if migErr != nil {
-		if apiErr, ok := polystrataCredentialApiError(migErr); ok {
-			return false, apiErr
-		}
-		return false, Err("internal_error")
-	}
 	if expectedTarget != "" {
 		if !sameFileOrPath(installDir, expectedTarget) {
 			return false, deleteTargetChangedError()
 		}
-		if expectedFP != "" && polystrataEngineDeleteFingerprint(installDir, engPath, migPlans) != expectedFP {
+		if expectedFP != "" && polystrataEngineDeleteFingerprint(installDir, engPath) != expectedFP {
 			return false, deleteTargetChangedError()
 		}
 	}
@@ -391,21 +382,12 @@ func (s *Service) deleteManagedPolystrataInstall(name, engPath, rawFallback, exp
 		return false, Err("internal_error")
 	}
 
-	migratedPaths, migErr := writeMigratedPolystrataConfigs(migPlans)
-	if migErr != nil {
-		_ = os.Rename(stagedDir, installDir)
-		return false, Err("internal_error")
-	}
-
 	if len(removeRaw) > 0 {
 		nextU := clone(u)
 		nextU.EngineInstallations = slices.DeleteFunc(slices.Clone(nextU.EngineInstallations), func(rawInst string) bool {
 			return removeRaw[rawInst]
 		})
 		if _, saveErr := s.saveSettings(nextU); saveErr != nil {
-			for i := len(migratedPaths) - 1; i >= 0; i-- {
-				_ = os.Remove(migratedPaths[i])
-			}
 			_ = os.Rename(stagedDir, installDir)
 			return false, saveErr
 		}

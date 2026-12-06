@@ -25,7 +25,7 @@ var (
 	studioFontSizeSpecs = []studioFontSizeSpec{
 		{id: core.FontSizeSmaller, labelKey: "settings.appearance.font_size.smaller", scale: 1 - 2*fontSizeStepScale},
 		{id: core.FontSizeSmall, labelKey: "settings.appearance.font_size.small", scale: 1 - fontSizeStepScale},
-		{id: core.FontSizeDefault, labelKey: "settings.appearance.font_size.default", scale: 1},
+		{id: core.FontSizeDefault, labelKey: "common.default", scale: 1},
 		{id: core.FontSizeLarge, labelKey: "settings.appearance.font_size.large", scale: 1 + fontSizeStepScale},
 		{id: core.FontSizeLarger, labelKey: "settings.appearance.font_size.larger", scale: 1 + 2*fontSizeStepScale},
 	}

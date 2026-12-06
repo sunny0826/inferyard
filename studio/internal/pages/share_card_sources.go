@@ -266,7 +266,7 @@ func buildSpeedShareCard(loc string, task *speedTask, hw string) shareCardSpec {
 		})
 	}
 	return shareCardSpec{
-		Kicker:            l10n.T(loc, "share_card.kicker.speed"),
+		Kicker:            l10n.T(loc, "common.context_speed"),
 		Title:             modelName,
 		Subtitle:          e.Subtitle,
 		BundleLabel:       "zh-context-speed",

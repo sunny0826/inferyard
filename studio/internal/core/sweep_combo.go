@@ -114,10 +114,6 @@ func FinishSweepComboPlan(req SweepComboRequest, plan *SweepComboPlan) *ApiError
 	return nil
 }
 
-func (s *Service) PlanSweepCombos(req SweepComboRequest) (SweepComboPlan, *ApiError) {
-	return s.PlanSweepCombosOn(LocalNodeID, req)
-}
-
 func (s *Service) PlanSweepCombosOn(nodeID string, req SweepComboRequest) (SweepComboPlan, *ApiError) {
 	req, apiErr := NormalizeSweepComboRequest(req)
 	if apiErr != nil {

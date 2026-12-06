@@ -288,7 +288,7 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 
 	p.state.selected = "services"
 	tt.Frame()
-	click(t, tt, l10n.TR("services.page.action.start_model"))
+	click(t, tt, l10n.TR("common.action.start_model"))
 	tt.Frame()
 	if !p.state.serviceParams.open || p.state.serviceParams.model == "" || p.state.serviceParams.engine == "" {
 		t.Fatalf("expected unified service params drawer populated on remote node: %+v", p.state.serviceParams)
@@ -299,7 +299,7 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 	p.state.serviceParams.gpuLayersText = "0"
 	tt.Frame()
 	settleMotion(tt)
-	click(t, tt, l10n.TR("services.params.action.start"))
+	click(t, tt, l10n.TR("common.action.start_service"))
 	tt.Frame()
 	win, _ := p.state.findNode(previewWinNodeID)
 	if len(win.Services) < 2 {

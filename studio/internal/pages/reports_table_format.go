@@ -64,10 +64,6 @@ func reportListRunSpeed(run core.ReportListRun, preferDecode bool) *float64 {
 	return run.OutputTPS
 }
 
-func reportHeading(report core.ReportSummary) string {
-	return reportHeadingFor(nil, report)
-}
-
 func reportHeadingFor(c *ui.Context, report core.ReportSummary) string {
 	if report.Unreadable {
 		return trf(c, "reports.list.unreadable_heading", "id", report.ReportId)
@@ -80,10 +76,6 @@ func reportHeadingFor(c *ui.Context, report core.ReportSummary) string {
 		return trf(c, "reports.list.multi_model_heading", "model", primary, "count", models)
 	}
 	return primary
-}
-
-func reportSubheading(report core.ReportSummary) string {
-	return reportSubheadingFor(nil, report)
 }
 
 func reportSubheadingFor(c *ui.Context, report core.ReportSummary) string {
@@ -152,14 +144,6 @@ func newReportCardMeta(c *ui.Context, report core.ReportSummary) reportCardMeta 
 	}
 }
 
-func reportRunLine(report core.ReportSummary, run core.ReportListRun) string {
-	return reportRunLineFor(nil, report, run)
-}
-
-func reportRunLineFor(c *ui.Context, report core.ReportSummary, run core.ReportListRun) string {
-	return reportRunLineWithMeta(c, newReportCardMeta(c, report), run)
-}
-
 func reportRunLineWithMeta(c *ui.Context, meta reportCardMeta, run core.ReportListRun) string {
 	var prefixParts []string
 	if run.Model != "" && (meta.multi || reportText(run.Model) != meta.heading) {
@@ -224,7 +208,7 @@ func summarizeReportRowMetrics(c *ui.Context, report core.ReportSummary) reportA
 		return m
 	}
 	allDecode := reportSummaryAllDecode(report)
-	speedMetricKey := "sweep.table.col.throughput"
+	speedMetricKey := "common.metric.output_throughput"
 	if allDecode {
 		speedMetricKey = "speed.metric.decode"
 	}

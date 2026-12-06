@@ -93,7 +93,7 @@ func TestReconnectSyncClearsOrphanedInFlightDownloads(t *testing.T) {
 	svc.nodes.updateNodeDownload(peer.NodeID(), RemoteDownloadTask{TaskID: "done-dl", Title: "Done", State: "done"})
 
 	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{"downloads": []any{}})
-	svc.nodes.syncNodeDownloads(context.Background(), peer.NodeID())
+	svc.nodes.syncNodeDownloadsWithRefresh(context.Background(), peer.NodeID(), true)
 
 	snap, apiErr := svc.Node(peer.NodeID())
 	if apiErr != nil {

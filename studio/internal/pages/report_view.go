@@ -365,16 +365,12 @@ func reportSummaryGrid(c *ui.Context, cards ...func(*ui.Context)) {
 	})
 }
 
-func stopReasonLabel(raw string) string {
-	return stopReasonLabelFor(nil, raw)
-}
-
 func stopReasonLabelFor(c *ui.Context, raw string) string {
 	switch raw {
 	case "":
 		return "—"
 	case "plan_finished", "completed":
-		return tr(c, "reports.stop_reason.completed")
+		return tr(c, "common.state.completed")
 	case "user_cancelled", "cancelled":
 		return tr(c, "reports.stop_reason.user_cancelled")
 	case "run_in_progress":
@@ -404,7 +400,7 @@ func reportModel(run core.ReportRun) string {
 func reportProfileView(c *ui.Context, run core.ReportRun) {
 	reportSectionCard(c, remixicon.Cpu, tr(c, "reports.detail.profile.title"), nil, func() {
 		ui.Column(c).FillWidth().Gap(0).Children(func() {
-			reportKVRow(c, tr(c, "reports.detail.profile.model"), reportModel(run), false, false, true)
+			reportKVRow(c, tr(c, "common.model"), reportModel(run), false, false, true)
 			reportKVDivider(c)
 			engine := reportRunEngine(run)
 			if engine == "" {
@@ -432,10 +428,10 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 					renderBrandBackendIcon(c, engBackend, 13, t.Color.FgPrimary)
 				}
 			}
-			reportKVRowWithIcon(c, tr(c, "reports.detail.profile.engine"), engineVal, true, false, false, engIcon)
+			reportKVRowWithIcon(c, tr(c, "common.engine"), engineVal, true, false, false, engIcon)
 			if run.ContextSize != nil && *run.ContextSize > 0 {
 				reportKVDivider(c)
-				reportKVRow(c, tr(c, "reports.detail.profile.context"), formatContextTokens(*run.ContextSize), true, false, false)
+				reportKVRow(c, tr(c, "common.context_length"), formatContextTokens(*run.ContextSize), true, false, false)
 			}
 			reportKVDivider(c)
 			machine := run.Profile.Machine
@@ -447,7 +443,7 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 			}
 			reportKVRowWithIcon(c, tr(c, "reports.detail.profile.machine"), trf(c, "reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), true, false, false, machineIcon)
 			reportKVDivider(c)
-			reportKVRow(c, tr(c, "reports.detail.profile.bundle"), reportText(run.Facets.BundleLabel), false, run.Facets.BundleLabel == "", false)
+			reportKVRow(c, tr(c, "common.task_set"), reportText(run.Facets.BundleLabel), false, run.Facets.BundleLabel == "", false)
 		})
 	})
 }

@@ -45,10 +45,10 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRun
 			ui.Text(c, trf(c, "detail.table.page_status", "page", s.casesTablePage+1, "totalPages", pages, "count", totalCases)).
 				FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgSecondary)
 			ui.Box(c).Grow(1)
-			if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "detail.table.prev_page")).Disabled(s.casesTablePage == 0).Clicked() {
+			if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "common.pagination.prev_cases")).Disabled(s.casesTablePage == 0).Clicked() {
 				s.casesTablePage--
 			}
-			if outlineIconButton(c, remixicon.ArrowRight, tr(c, "detail.table.next_page")).Disabled(s.casesTablePage == pages-1).Clicked() {
+			if outlineIconButton(c, remixicon.ArrowRight, tr(c, "common.pagination.next_cases")).Disabled(s.casesTablePage == pages-1).Clicked() {
 				s.casesTablePage++
 			}
 		})
@@ -56,11 +56,11 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRun
 	start := s.casesTablePage * detailCasePageSize
 	visibleCases := p.Cases[start:min(start+detailCasePageSize, totalCases)]
 	columns := []ui.TableColumn{
-		{Title: tr(c, "detail.col.case"), MinWidth: 160},
-		{Title: tr(c, "detail.col.status"), MinWidth: 108},
-		{Title: tr(c, "detail.col.category"), MinWidth: 96},
-		{Title: tr(c, "detail.col.quality"), MinWidth: 88},
-		{Title: tr(c, "detail.col.duration"), MinWidth: 88},
+		{Title: tr(c, "common.col.case"), MinWidth: 160},
+		{Title: tr(c, "common.status"), MinWidth: 108},
+		{Title: tr(c, "common.col.category"), MinWidth: 96},
+		{Title: tr(c, "common.col.quality"), MinWidth: 88},
+		{Title: tr(c, "common.duration"), MinWidth: 88},
 		{Title: tr(c, "detail.col.error_category"), MinWidth: 132},
 	}
 	selectableTable(&s.casesTable, func(i int) any { return visibleCases[i].CaseId }, func(i int) string { return visibleCases[i].CaseId })
@@ -151,7 +151,7 @@ func detailCasesTableHeight(theme *ui.Theme, rows int) float32 {
 }
 
 func progressHeadline(p *core.RunProgress) string {
-	label := l10n.TRf("detail.headline_cases", "done", p.Done, "total", progressTotal(p.Total))
+	label := l10n.TRf("dashboard.run.cases_progress", "done", p.Done, "total", progressTotal(p.Total))
 	if phase := emptyText(p.Phase); phase != "" {
 		return stateLabel(phase) + " · " + label
 	}
@@ -167,10 +167,6 @@ func caseQualityFor(c *ui.Context, item core.CaseProgress) string {
 		return "—"
 	}
 	return reportQualityFor(c, item.QualityState)
-}
-
-func caseErrorCategory(item core.CaseProgress) string {
-	return caseErrorCategoryFor(nil, item)
 }
 
 func caseErrorCategoryFor(_ *ui.Context, item core.CaseProgress) string {

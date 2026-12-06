@@ -346,10 +346,6 @@ func (s *Service) ownedTreeAliveMode(owner *engineOwner, path string, allowExite
 	return alive, nil
 }
 
-func (s *Service) signalEngineTree(owner *engineOwner, path string, sig os.Signal) error {
-	return s.signalEngineTreeMode(owner, path, sig, false)
-}
-
 func (s *Service) signalEngineTreeMode(owner *engineOwner, path string, sig os.Signal, allowExitedRootGroup bool) error {
 	if err := s.refreshEngineTreeMode(owner, path, allowExitedRootGroup); err != nil {
 		return err

@@ -147,10 +147,6 @@ func detectServiceExitHint(lines []string) string {
 	return ""
 }
 
-func writeExitNoticeFile(path string, notice ServiceExitNotice) error {
-	return writeExitNoticesFile(path, []ServiceExitNotice{notice})
-}
-
 func writeExitNoticesFile(path string, notices []ServiceExitNotice) error {
 	if path == "" {
 		return nil
@@ -393,15 +389,6 @@ func (s *Service) ExitedServiceNotices() []ServiceExitNotice {
 		out[i] = clone(n)
 	}
 	return out
-}
-
-func (s *Service) ExitedServiceNotice() *ServiceExitNotice {
-	notices := s.ExitedServiceNotices()
-	if len(notices) == 0 {
-		return nil
-	}
-	cp := clone(notices[0])
-	return &cp
 }
 
 func (s *Service) DismissExitedServiceNoticeByID(id string) error {

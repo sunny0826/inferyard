@@ -14,18 +14,15 @@ func TestNodeEventErrorUnwrappingAndRemoteNormalization(t *testing.T) {
 		wantCode string
 		reason   string
 	}{
-		{fmt.Errorf("pairing: %w", remote.ErrHostKeyRejected), "conflict", "request_rejected"},
 		{fmt.Errorf("pairing: %w", remote.ErrPairingExpired), "conflict", "request_rejected"},
 		{fmt.Errorf("pairing: %w", remote.ErrPairingRejected), "conflict", "request_rejected"},
 		{fmt.Errorf("dial: %w", remote.ErrPeerOffline), "node_offline", ""},
 		{fmt.Errorf("dial: %w", remote.ErrNodeOffline), "node_offline", ""},
 		{fmt.Errorf("close: %w", remote.ErrTunnelNotFound), "not_found", ""},
 		{fmt.Errorf("auth: %w", remote.ErrUnauthorized), "unauthorized", ""},
-		{fmt.Errorf("ssh: %w", remote.ErrHostKeyChanged), "host_key_changed", ""},
 		{fmt.Errorf("check: %w", remote.ErrCLIOutdated), "cli_outdated", ""},
 		{fmt.Errorf("meta: %w", remote.ErrPlatformUnknown), "node_platform_unknown", ""},
 		{fmt.Errorf("alloc: %w", remote.ErrTunnelPortExhaust), "tunnel_port_exhausted", ""},
-		{fmt.Errorf("ssh flag -o ProxyCommand: %w", remote.ErrInvalidSSHCommand), "invalid_request", ""},
 		{fmt.Errorf("bad workspace: %w", remote.ErrInvalidWorkspace), "invalid_request", ""},
 		{fmt.Errorf("bad endpoint: %w", remote.ErrInvalidNodeEndpoint), "invalid_request", ""},
 		{fmt.Errorf("bad option: %w", remote.ErrInvalidOption), "invalid_request", ""},

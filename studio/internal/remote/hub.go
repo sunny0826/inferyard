@@ -36,8 +36,6 @@ type hub struct {
 	peers          map[string]*nodePeer
 	tunnels        map[string]*nodeTunnel
 	pendingStreams map[string]*pendingTunnelStream
-	hostRequests   map[string]*pendingHostKey
-	sshSessions    map[string]*sshBridgeSession
 
 	certMu       sync.Mutex
 	certHostsKey string
@@ -186,14 +184,6 @@ func (h *hub) Close() error {
 	for _, request := range h.pairRequests {
 		pairings = append(pairings, request)
 	}
-	hostKeys := make([]*pendingHostKey, 0, len(h.hostRequests))
-	for _, request := range h.hostRequests {
-		hostKeys = append(hostKeys, request)
-	}
-	sshSessions := make([]*sshBridgeSession, 0, len(h.sshSessions))
-	for _, session := range h.sshSessions {
-		sshSessions = append(sshSessions, session)
-	}
 	pendingConns := make([]net.Conn, 0, len(h.pendingConns))
 	for conn := range h.pendingConns {
 		pendingConns = append(pendingConns, conn)
@@ -225,17 +215,11 @@ func (h *hub) Close() error {
 	for _, request := range pairings {
 		request.finish(pairingResult{err: ErrPairingExpired})
 	}
-	for _, request := range hostKeys {
-		request.finish(ErrHostKeyRejected)
-	}
 	for _, peer := range peers {
 		_ = peer.Close()
 	}
 	for _, tunnel := range tunnels {
 		_ = tunnel.close()
-	}
-	for _, session := range sshSessions {
-		_ = session.close()
 	}
 	h.events.close()
 	h.wg.Wait()

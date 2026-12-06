@@ -8,7 +8,6 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import stat
 import sys
 import time
@@ -19,17 +18,9 @@ from inferyard.platforms.platform_io import open_nofollow, sync_directory
 from inferyard.provisioning.acquire_errors import failure_details
 from inferyard.provisioning.parallel_range import (
     execute_transfer,
-    parse_bounded_content_range,
     parse_content_length,
-    parse_unsatisfied_range_total,
 )
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, json_bytes, linked
-
-
-def parse_content_range(headers, expected_offset: int) -> tuple[bool, int | None]:
-    """Validate Content-Range for a 206 response starting at expected_offset."""
-    ok, _end, total = parse_bounded_content_range(headers, expected_offset)
-    return ok, total
 
 
 class ProgressEmitter:

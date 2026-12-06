@@ -12,7 +12,7 @@ import (
 
 func TestSweepLockBlocksOutsideStartsAndStops(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
-	claim, apiErr := env.s.claimSweep("hold", false)
+	claim, apiErr := env.s.claimSweepOn("hold", LocalNodeID, false)
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -39,7 +39,7 @@ func TestSweepLockBlocksOutsideStartsAndStops(t *testing.T) {
 
 func TestSweepCancelReachesPreparingClaim(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
-	claim, apiErr := env.s.claimSweep("prep", false)
+	claim, apiErr := env.s.claimSweepOn("prep", LocalNodeID, false)
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -61,7 +61,7 @@ func TestSweepCancelReachesPreparingClaim(t *testing.T) {
 	env.s.abortClaim(claim)
 	<-waited
 	caller, cancel := context.WithCancel(context.Background())
-	again, _ := env.s.claimSweep("prep2", false)
+	again, _ := env.s.claimSweepOn("prep2", LocalNodeID, false)
 	ctx2, stop2 := again.prepareContext(caller)
 	defer stop2()
 	cancel()

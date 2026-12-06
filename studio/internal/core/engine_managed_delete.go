@@ -246,10 +246,6 @@ func (s *Service) finishDeleteManagedDirEngine(failure *ApiError) *ApiError {
 	return failure
 }
 
-func (s *Service) runDeleteManagedVenvEngine(eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
-	return s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedVenvScope, managedVenvInstallDirResolver)
-}
-
 func (s *Service) runDeleteManagedDirEngine(
 	eng EngineAsset, expectedTarget, expectedFP, scope string, resolve managedInstallDirResolver,
 ) *ApiError {

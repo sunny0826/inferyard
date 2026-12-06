@@ -37,13 +37,6 @@ func (s *viewState) activeDevice() core.DeviceResponse {
 	return s.activeNode().DeviceSnapshot
 }
 
-func (s *viewState) activeTargetPlatform() string {
-	if !s.remoteView() {
-		return core.CurrentPlatform()
-	}
-	return nodeTargetPlatform(s.activeNode())
-}
-
 func (s *viewState) activeStarterRecommendation() core.StarterRecommendation {
 	if !s.remoteView() {
 		return s.starterRecommendation()

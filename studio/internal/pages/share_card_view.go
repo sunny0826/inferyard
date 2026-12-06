@@ -205,16 +205,16 @@ func buildQwenPanels(loc string, entries []shareCardEntry) []qwenMetricPanel {
 	fmtOne := func(v float64) string { return fmt.Sprintf("%.1f", v) }
 	fmtInt := func(v float64) string { return fmt.Sprintf("%.0f", v) }
 
-	addIfAny(l10n.T(loc, "share_card.metric.score"), l10n.T(loc, "share_card.unit.score_pct"), 100, 100, []float64{100, 75, 50, 25}, fmtOne, func(e shareCardEntry) *float64 {
+	addIfAny(l10n.T(loc, "common.metric.score"), l10n.T(loc, "share_card.unit.score_pct"), 100, 100, []float64{100, 75, 50, 25}, fmtOne, func(e shareCardEntry) *float64 {
 		return e.ScorePct
 	})
-	addIfAny(l10n.T(loc, "share_card.metric.decode_speed"), l10n.T(loc, "share_card.unit.tps_higher"), 10, 0, nil, fmtOne, func(e shareCardEntry) *float64 {
+	addIfAny(l10n.T(loc, "common.metric.decode_speed"), l10n.T(loc, "share_card.unit.tps_higher"), 10, 0, nil, fmtOne, func(e shareCardEntry) *float64 {
 		return e.DecodeTPS
 	})
-	addIfAny(l10n.T(loc, "share_card.metric.output_throughput"), l10n.T(loc, "share_card.unit.tps_higher"), 10, 0, nil, fmtOne, func(e shareCardEntry) *float64 {
+	addIfAny(l10n.T(loc, "common.metric.output_throughput"), l10n.T(loc, "share_card.unit.tps_higher"), 10, 0, nil, fmtOne, func(e shareCardEntry) *float64 {
 		return e.OutputTPS
 	})
-	addIfAny(l10n.T(loc, "share_card.metric.process_memory"), l10n.T(loc, "share_card.unit.gib_lower"), 8, 0, nil, fmtOne, func(e shareCardEntry) *float64 {
+	addIfAny(l10n.T(loc, "common.metric.process_memory"), l10n.T(loc, "share_card.unit.gib_lower"), 8, 0, nil, fmtOne, func(e shareCardEntry) *float64 {
 		return e.PeakMemGiB
 	})
 
@@ -272,7 +272,7 @@ func buildQwenPanels(loc string, entries []shareCardEntry) []qwenMetricPanel {
 		})
 	}
 	if len(panels) < 8 {
-		addIfAny(l10n.T(loc, "share_card.metric.latency_p50"), l10n.T(loc, "share_card.unit.sec_lower"), 1, 0, nil, fmtOne, func(e shareCardEntry) *float64 {
+		addIfAny(l10n.T(loc, "common.metric.median_latency"), l10n.T(loc, "share_card.unit.sec_lower"), 1, 0, nil, fmtOne, func(e shareCardEntry) *float64 {
 			return e.LatencyP50Sec
 		})
 	}

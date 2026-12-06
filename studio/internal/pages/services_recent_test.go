@@ -92,7 +92,7 @@ func TestRecentServicesMetadataSiblingPresetAndMissingPrune(t *testing.T) {
 	for _, want := range []string{
 		"LongCtx-Q8",
 		l10n.TRf("services.recent.chip.kv", "value", "q8_0"),
-		l10n.TR("services.recent.chip.flash_attn"),
+		l10n.TR("common.flash_attn"),
 		l10n.TR("services.recent.sibling_running"),
 		l10n.TR("services.recent.badge.model_missing"),
 		l10n.TRf("services.recent.action.prune_unavailable", "count", 1),
@@ -105,11 +105,11 @@ func TestRecentServicesMetadataSiblingPresetAndMissingPrune(t *testing.T) {
 	if _, ok := tt.Find(l10n.TR("services.recent.action.switch_restart") + " · Qwen3-14B-Q4_K_M.gguf"); !ok {
 		t.Fatalf("expected sibling named preset to expose switch_restart button")
 	}
-	if _, ok := tt.Find(l10n.TR("services.recent.action.start") + " · Removed-Old-Model.gguf"); ok {
+	if _, ok := tt.Find(l10n.TR("common.start") + " · Removed-Old-Model.gguf"); ok {
 		t.Fatalf("missing model row should not expose Start button")
 	}
 
-	click(t, tt, l10n.TR("services.recent.action.params")+" · Qwen3-14B-Q4_K_M.gguf · LongCtx-Q8")
+	click(t, tt, l10n.TR("common.params")+" · Qwen3-14B-Q4_K_M.gguf · LongCtx-Q8")
 	tt.Frame()
 	if !s.serviceParams.open || s.serviceParams.mode != serviceParamsModePreset || s.serviceParams.presetChoice != "LongCtx-Q8" {
 		t.Fatalf("clicking recent row body should open params drawer for preset, got %+v", s.serviceParams)

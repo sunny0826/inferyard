@@ -3,7 +3,6 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"inferyard/studio/internal/core"
@@ -173,16 +172,6 @@ func starterEngineDisplayLabel(engine, backend string) string {
 	return starterEngineLabel(engine)
 }
 
-func starterContextLabel(ctx int64) string {
-	if ctx <= 0 {
-		return ""
-	}
-	if ctx%1024 == 0 {
-		return l10n.TRf("downloads.starter.context_k", "k", strconv.FormatInt(ctx/1024, 10))
-	}
-	return l10n.TRf("downloads.starter.context_n", "n", strconv.FormatInt(ctx, 10))
-}
-
 func starterContextShort(ctx int64) string {
 	if ctx <= 0 {
 		return "—"
@@ -207,9 +196,9 @@ func starterBenchmarkSpeedText(b *core.StarterBenchmark) (labelKey, value string
 	if b == nil || b.SpeedTPS <= 0 {
 		return "", ""
 	}
-	labelKey = "downloads.starter.metric.output_throughput"
+	labelKey = "common.metric.output_throughput"
 	if b.SpeedMetric == "decode_tps" {
-		labelKey = "downloads.starter.metric.decode_speed"
+		labelKey = "common.metric.decode_speed"
 	}
 	return labelKey, fmt.Sprintf("%.1f tok/s", b.SpeedTPS)
 }
@@ -303,20 +292,6 @@ func starterCardNotes(notes []string, excludeXcodeCLT bool) []string {
 	return localizedDeviceNotes(filtered)
 }
 
-func starterSummaryMeta(rec core.StarterRecommendation, opt starterOption) string {
-	parts := []string{starterEngineDisplayLabel(opt.Engine, opt.Backend), starterOptionTitle(opt)}
-	if ctx := starterContextLabel(opt.RecommendedContext); ctx != "" {
-		parts = append(parts, ctx)
-	}
-	if opt.EstimatedDownloadBytes > 0 {
-		parts = append(parts, l10n.TRf("downloads.starter.est_download_badge", "size", formatDownloadBytes(opt.EstimatedDownloadBytes)))
-	}
-	if gpuText := starterGPUChipText(rec); gpuText != "" {
-		parts = append(parts, gpuText)
-	}
-	return joinParts(parts)
-}
-
 func (s *viewState) hasUnresolvedDownloadTask() bool {
 	for i, task := range s.downloads {
 		if task.State != "failed" && task.State != "cancelled" {
@@ -353,14 +328,6 @@ func (s *viewState) setStarterPanelExpanded(expanded bool) {
 	st := s.ensureDownloadsUI()
 	v := expanded
 	st.starterExpandedOverride = &v
-}
-
-func (s *viewState) starterCardVisible() bool {
-	rec := s.starterRecommendation()
-	if !s.hasStarterContent(rec) {
-		return false
-	}
-	return s.starterPanelExpanded()
 }
 
 func (s *viewState) openDownloadsWithStarterExpanded() {

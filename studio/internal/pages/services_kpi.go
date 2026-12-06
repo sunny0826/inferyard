@@ -60,7 +60,7 @@ func (s *viewState) renderServicesKPIStrip(c *ui.Context) {
 		hw := snapshot.object("hardware")
 		total := deviceBytesFor(c, hw["memory_total_bytes"])
 		avail := deviceBytesFor(c, hw["memory_available_bytes"])
-		missing := tr(c, "device.missing")
+		missing := tr(c, "common.unknown")
 		if avail != missing {
 			availVal = avail
 		}
@@ -126,7 +126,7 @@ func (s *viewState) servicesSummaryLine(c *ui.Context) string {
 		hw := snapshot.object("hardware")
 		total := deviceBytesFor(c, hw["memory_total_bytes"])
 		avail := deviceBytesFor(c, hw["memory_available_bytes"])
-		missing := tr(c, "device.missing")
+		missing := tr(c, "common.unknown")
 		if total != missing && avail != missing {
 			parts = append(parts, trf(c, "services.page.summary_memory", "available", avail, "total", total))
 		}

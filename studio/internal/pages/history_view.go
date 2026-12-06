@@ -180,7 +180,7 @@ func (s *viewState) createReportFromPaths(c *ui.Context, paths []string) {
 		reportID := report.ReportId
 		s.updateView(func() {
 			s.lastManualReportID = reportID
-			s.resolveProgressToast(toastID, l10n.TR("reports.toast.created"), l10n.TR("reports.toast.view_report"), func() {
+			s.resolveProgressToast(toastID, l10n.TR("common.report_ready"), l10n.TR("common.action.view_report"), func() {
 				s.openReport(reportID)
 			})
 		})
@@ -219,9 +219,9 @@ func (s *viewState) historyView(c *ui.Context) {
 	filtered := s.filterHistoryRuns(runs)
 	filterOptions := []components.NativeSelectOption[string]{
 		{Value: "", Label: tr(c, "dashboard.history.filter.all")},
-		{Value: "complete", Label: tr(c, "dashboard.history.filter.complete")},
-		{Value: "incomplete", Label: tr(c, "dashboard.history.filter.incomplete")},
-		{Value: "resumable", Label: tr(c, "dashboard.history.filter.resumable")},
+		{Value: "complete", Label: tr(c, "common.state.complete")},
+		{Value: "incomplete", Label: tr(c, "common.state.incomplete")},
+		{Value: "resumable", Label: tr(c, "dashboard.history.badge_resumable")},
 	}
 	var emptyAction func()
 	if !s.environmentMissing() && !s.roundWorkActive() {
@@ -264,10 +264,10 @@ func (s *viewState) historyView(c *ui.Context) {
 			c.Key("history-table")
 			tableLabel := tr(c, "dashboard.history.table_label")
 			pageTable(c, &s.historyTable, tableLabel, []ui.TableColumn{
-				{Title: tr(c, "dashboard.history.col_model"), MinWidth: 210},
-				{Title: tr(c, "dashboard.candidate.bundle"), Width: 140, MinWidth: 110},
-				{Title: tr(c, "dashboard.completion.status"), Width: 170, MinWidth: 130},
-				{Title: tr(c, "dashboard.history.col_score"), MinWidth: 165},
+				{Title: tr(c, "common.model"), MinWidth: 210},
+				{Title: tr(c, "common.task_set"), Width: 140, MinWidth: 110},
+				{Title: tr(c, "common.status"), Width: 170, MinWidth: 130},
+				{Title: tr(c, "common.metric.score"), MinWidth: 165},
 				{Title: tr(c, "dashboard.history.col_started"), MinWidth: 155},
 			}, len(filtered), func(row, col int) {
 				r := filtered[row]
@@ -325,7 +325,7 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 		}
 	}
 	c.Key("history-run-drawer")
-	title := tr(c, "dashboard.history.detail_title")
+	title := tr(c, "shell.page.run_detail")
 	drawer(c, &open, drawerOptions{
 		Label: title,
 		Title: title,
@@ -375,8 +375,8 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 					cols = 1
 				}
 				ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
-					metricCard(c, tr(c, "dashboard.history.col_score"), runScore(run), "", "")
-					metricCard(c, tr(c, "dashboard.completion.duration"), runDuration(run), "", "")
+					metricCard(c, tr(c, "common.metric.score"), runScore(run), "", "")
+					metricCard(c, tr(c, "common.duration"), runDuration(run), "", "")
 				})
 
 				applyMaterial(c, ui.Column(c).FillWidth().Gap(0).Padding(t.Density.Row, t.Card.Padding), materialCard).Children(func() {
@@ -409,7 +409,7 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 					}
 					if run.StopReason != nil && strings.TrimSpace(*run.StopReason) != "" {
 						reportKVDivider(c)
-						keyValueRow(c, tr(c, "dashboard.history.stop_reason_label"), stopReasonLabelFor(c, *run.StopReason), false)
+						keyValueRow(c, tr(c, "common.stop_reason"), stopReasonLabelFor(c, *run.StopReason), false)
 					}
 					reportKVDivider(c)
 					pathKeyValueRow(c, tr(c, "dashboard.history.run_path_label"), run.Path)
@@ -464,7 +464,7 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 				})
 			}
 			if repID := s.findReportForRun(run); repID != "" {
-				if primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_report")).Clicked() {
+				if primaryIconButton(c, remixicon.Eye, tr(c, "common.action.view_report")).Clicked() {
 					s.historyDetailPath = ""
 					s.openReport(repID)
 					return

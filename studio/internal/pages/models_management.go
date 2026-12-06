@@ -306,7 +306,7 @@ func engineEligibilityBadgeMinWidth(c *ui.Context) float32 {
 	for _, key := range []string{
 		"engine.badge.eligible",
 		"engine.badge.checking",
-		"engine.badge.ineligible",
+		"common.unavailable",
 		"engine.badge.unknown",
 	} {
 		w, _ := c.MeasureText(0, ui.Span{Text: tr(c, key), Size: fontSize})
@@ -321,7 +321,7 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 	t := tokens(c)
 	badgeLabel, badgeKind := s.engineBadgeState(eng)
 	eligMinW := engineEligibilityBadgeMinWidth(c)
-	originTag := tr(c, "models.engine.badge.linked")
+	originTag := tr(c, "common.badge.linked")
 	if eng.Managed {
 		originTag = tr(c, "models.engine.badge.managed")
 	}

@@ -38,7 +38,7 @@ func (s *viewState) reportsView(c *ui.Context) {
 	}
 	t := tokens(c)
 	ui.Column(c.Key("reports-tabs")).FillWidth().Gap(t.Density.Stack).Children(func() {
-		s.pageUnderlineTabs(c, &s.reportsTab, tr(c, "reports.tab.reports"), tr(c, "reports.tab.context_speed"), tr(c, "sweep.tab"))
+		s.pageUnderlineTabs(c, &s.reportsTab, tr(c, "reports.tab.reports"), tr(c, "common.context_speed"), tr(c, "sweep.tab"))
 		tabPanel(c, "reports", s.reportsTab, t.Density.Stack, func() {
 			switch s.reportsTab {
 			case reportsTabSpeed:
@@ -58,7 +58,7 @@ func (s *viewState) speedReportsTabView(c *ui.Context) {
 	if s.speed == nil || len(s.speed.history) == 0 {
 		emptyGuideCard(c, emptyGuideOptions{
 			Icon:        remixicon.Gauge,
-			Title:       tr(c, "reports.tab.context_speed"),
+			Title:       tr(c, "common.context_speed"),
 			Description: tr(c, "reports.speed.empty_description"),
 			Surface:     emptyCard,
 		})
@@ -111,7 +111,7 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 						Title:   tr(c, "reports.dialog.empty"),
 						Surface: emptySunken,
 						Action: func() {
-							primaryButton(c, tr(c, "reports.action.new_task")).OnClick(func() {
+							primaryButton(c, tr(c, "shell.nav.new_task")).OnClick(func() {
 								s.reportDialogOpen = false
 								s.newBenchmark()
 							})
@@ -207,7 +207,7 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 				}
 				ui.Text(c, trf(c, "reports.dialog.selected_count", "count", count)).
 					FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(countColor).Grow(1)
-				if button(c, tr(c, "reports.dialog.close")).Clicked() {
+				if button(c, tr(c, "common.close")).Clicked() {
 					if s.reportChoices.Len() > 0 {
 						s.reportDiscardConfirm = true
 					} else {

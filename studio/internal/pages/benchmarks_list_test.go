@@ -160,7 +160,7 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 	if !tt.HasText("Gemma3-4B-Q4_K_M.gguf · zh-core") {
 		t.Fatal("standalone remote completed task missing readable model · bundle title")
 	}
-	if tt.HasText(l10n.TR("benchmarks.badge.report")) {
+	if tt.HasText(l10n.TR("common.report")) {
 		t.Fatal("synced report already represented by standalone remote task or sweep should not be duplicated in Recently Completed")
 	}
 

@@ -50,7 +50,7 @@ func TestPreviewBenchmarkRunningFailedSpeedAndResources(t *testing.T) {
 	if s.engineState.State != "failed" {
 		t.Fatalf("expected failed engine state in task_failed, got %q", s.engineState.State)
 	}
-	click(t, tt, l10n.TR("dashboard.service.start_button"))
+	click(t, tt, l10n.TR("common.action.start_service"))
 	p.advance(3 * time.Second)
 	tt.Frame()
 	if s.engineState.State != "running" || len(s.tasks) == 0 {

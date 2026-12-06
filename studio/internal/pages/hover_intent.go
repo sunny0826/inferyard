@@ -9,25 +9,15 @@ import (
 )
 
 const (
-	labelOpenDelay     = 500 * time.Millisecond
-	labelWarmWindow    = 400 * time.Millisecond
-	labelEnterDuration = 140 * time.Millisecond
-	labelExitDuration  = 60 * time.Millisecond
-
+	labelOpenDelay    = 500 * time.Millisecond
+	labelWarmWindow   = 400 * time.Millisecond
 	cardOpenDelay     = 700 * time.Millisecond
 	cardCloseGrace    = 300 * time.Millisecond
 	cardEnterDuration = 200 * time.Millisecond
 	cardExitDuration  = 120 * time.Millisecond
 
-	previewOpenDelay     = 900 * time.Millisecond
-	previewCloseGrace    = 400 * time.Millisecond
-	previewEnterDuration = 250 * time.Millisecond
-	previewExitDuration  = 140 * time.Millisecond
-
-	swapCrossFadeDuration       = 200 * time.Millisecond
 	pointerVelocityWindow       = 90 * time.Millisecond
 	pointerFastThresholdPxPerMs = 0.1
-	pointerSlowSwapDuration     = 60 * time.Millisecond
 )
 
 type pointerSample struct {
@@ -208,20 +198,6 @@ func (h *hoverCoordinator) isFast(c *ui.Context, now time.Time) bool {
 		} else {
 			c.After(16 * time.Millisecond)
 		}
-	}
-	return true
-}
-
-func (h *hoverCoordinator) restedSlowlyFor(c *ui.Context, now time.Time, d time.Duration) bool {
-	if h.isFast(c, now) {
-		return false
-	}
-	if h.slowSince.IsZero() {
-		h.slowSince = now
-	}
-	if wait := d - now.Sub(h.slowSince); wait > 0 {
-		c.After(wait)
-		return false
 	}
 	return true
 }
@@ -457,16 +433,4 @@ func withDisabledTooltip(c *ui.Context, tip string, render func() ui.Element) ui
 		studioTooltip(c, ctrl, tip)
 	}
 	return ctrl
-}
-
-func pointInSafeTriangle(px, py, ox, oy, ax, ay, bx, by float32) bool {
-	sign := func(x1, y1, x2, y2, x3, y3 float32) float32 {
-		return (x1-x3)*(y2-y3) - (x2-x3)*(y1-y3)
-	}
-	d1 := sign(px, py, ox, oy, ax, ay)
-	d2 := sign(px, py, ax, ay, bx, by)
-	d3 := sign(px, py, bx, by, ox, oy)
-	hasNeg := (d1 < 0) || (d2 < 0) || (d3 < 0)
-	hasPos := (d1 > 0) || (d2 > 0) || (d3 > 0)
-	return !(hasNeg && hasPos)
 }

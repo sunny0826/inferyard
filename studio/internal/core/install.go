@@ -203,13 +203,6 @@ func cliCandidatePaths(configured string) []string {
 	return out
 }
 
-func FindCLI() string {
-	if paths := cliCandidatePaths(""); len(paths) > 0 {
-		return paths[0]
-	}
-	return ""
-}
-
 func uvCandidatePaths(toolsDir string) []string {
 	raw := []string{}
 	if p, err := installLookPath(uvBinaryName()); err == nil {

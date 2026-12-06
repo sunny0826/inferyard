@@ -292,11 +292,3 @@ func (s *Service) BuildNodeEngineUpdateRequest(nodeID, engineName string) (NodeD
 	}
 	return req, nil
 }
-
-func (s *Service) UpdateNodeEngine(ctx context.Context, nodeID, engineName string) (RemoteDownloadTask, *ApiError) {
-	req, apiErr := s.BuildNodeEngineUpdateRequest(nodeID, engineName)
-	if apiErr != nil {
-		return RemoteDownloadTask{}, apiErr
-	}
-	return s.StartNodeDownload(ctx, nodeID, req)
-}

@@ -128,7 +128,7 @@ func (s *viewState) hardwareCompactSummary(c *ui.Context, snapshot deviceObject,
 		return tr(c, "library.hw.title")
 	}
 	hw := snapshot.object("hardware")
-	missing := tr(c, "device.missing")
+	missing := tr(c, "common.unknown")
 	var parts []string
 	if cpu := deviceMeasurementFor(c, hw, "cpu_model", false); cpu != "" && cpu != missing {
 		parts = append(parts, cpu)
@@ -154,8 +154,8 @@ func (s *viewState) libraryHardwareDetails(c *ui.Context, snapshot deviceObject,
 		deviceErr = nil
 	}
 	errorRecoveryBanner(c, deviceErr, func() {
-		s.libraryDeviceRefreshButton(c, tr(c, "device.action.retry"))
-		if button(c, tr(c, "device.action.open_settings")).Clicked() {
+		s.libraryDeviceRefreshButton(c, tr(c, "common.retry"))
+		if button(c, tr(c, "common.action.go_settings")).Clicked() {
 			s.openGeneralSettings()
 		}
 	})
@@ -198,7 +198,7 @@ func libraryHardwareBadges(offline, scanned bool, assets taskAssets) []hardwareB
 		badges = append(badges, hardwareBadge{key: "library.hw.missing_engine", action: "library.hw.go_engines", kind: stateWarning, page: "engines"})
 	}
 	if !assets.model {
-		badges = append(badges, hardwareBadge{key: "library.hw.missing_model", action: "library.hw.go_models", kind: stateWarning, page: "models"})
+		badges = append(badges, hardwareBadge{key: "library.hw.missing_model", action: "common.action.download_model", kind: stateWarning, page: "models"})
 	}
 	if len(badges) == 0 {
 		return []hardwareBadge{{key: "library.hw.ready", kind: stateSuccess}}

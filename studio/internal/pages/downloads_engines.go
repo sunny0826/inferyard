@@ -218,7 +218,7 @@ func (s *viewState) externalEngineAppRow(c *ui.Context, fam core.EngineFamilyCat
 				computeBackendBadges(c, build.Variant)
 				inlineBadge(c, core.ModelFormatLabel(fam.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				if installed {
-					inlineBadge(c, tr(c, "downloads.badge.linked"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
+					inlineBadge(c, tr(c, "common.badge.linked"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				}
 			})
 			metaParts := []string{core.DistributionLabel(rel.Distribution), rel.Version, core.PlatformLabel(build.Platform)}
@@ -389,5 +389,5 @@ func enginePlatformSummary(rel core.EngineRelease) string {
 	for _, plat := range platforms {
 		labels = append(labels, core.PlatformLabel(plat))
 	}
-	return strings.Join(labels, l10n.TR("downloads.list.separator"))
+	return strings.Join(labels, l10n.TR("common.list_separator"))
 }

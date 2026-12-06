@@ -107,7 +107,7 @@ func (s *viewState) servicesPageHeader(c *ui.Context) pageHeaderSpec {
 	isRemote := s.remoteView()
 	node := s.activeNode()
 	needsSetup := !isRemote && s.environmentMissing()
-	spec := pageHeaderSpec{title: tr(c, "services.page.title")}
+	spec := pageHeaderSpec{title: tr(c, "nav.services")}
 	if isRemote {
 		spec.badges = s.remoteNodeHeaderBadges(c, node)
 	}
@@ -121,7 +121,7 @@ func (s *viewState) servicesPageHeader(c *ui.Context) pageHeaderSpec {
 			blockedTip = tr(c, blockedTipKey)
 		}
 		startModelBtn := withDisabledTooltip(c, blockedTip, func() ui.Element {
-			return headerPrimaryCTAButton(c, remixicon.Plus, tr(c, "services.page.action.start_model"), "").
+			return headerPrimaryCTAButton(c, remixicon.Plus, tr(c, "common.action.start_model"), "").
 				Disabled(!canOpenLauncher || (!isRemote && s.serveProbing) || s.busy)
 		})
 		if startModelBtn.Clicked() {
@@ -132,11 +132,11 @@ func (s *viewState) servicesPageHeader(c *ui.Context) pageHeaderSpec {
 }
 
 func (s *viewState) modelsPageHeader(c *ui.Context) pageHeaderSpec {
-	return s.assetPageHeader(c, "models.page.title")
+	return s.assetPageHeader(c, "nav.models")
 }
 
 func (s *viewState) enginesPageHeader(c *ui.Context) pageHeaderSpec {
-	return s.assetPageHeader(c, "engines.page.title")
+	return s.assetPageHeader(c, "nav.engines")
 }
 
 func (s *viewState) assetPageHeader(c *ui.Context, titleKey string) pageHeaderSpec {
@@ -167,14 +167,14 @@ func (s *viewState) assetPageHeader(c *ui.Context, titleKey string) pageHeaderSp
 
 func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 	if s.detailID != "" {
-		return pageHeaderSpec{title: tr(c, "detail.title")}
+		return pageHeaderSpec{title: tr(c, "shell.page.run_detail")}
 	}
 	if s.remoteView() {
 		if s.benchFlowOpen {
 			node := s.activeNode()
 			title := tr(c, "dashboard.title")
 			if s.speed != nil && s.speed.current != nil && s.speed.current.nodeID == node.Record.NodeID {
-				title = tr(c, "speed.title")
+				title = tr(c, "common.context_speed")
 			}
 			return pageHeaderSpec{
 				title:  title,
@@ -188,7 +188,7 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 	}
 	if s.newTaskPending {
 		if s.localSpeedCurrent() != nil {
-			return pageHeaderSpec{title: tr(c, "speed.title")}
+			return pageHeaderSpec{title: tr(c, "common.context_speed")}
 		}
 		return pageHeaderSpec{title: tr(c, "dashboard.title")}
 	}
@@ -196,12 +196,12 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 		return s.sweepResultPageHeader(c)
 	}
 	if s.environmentMissing() {
-		return pageHeaderSpec{title: tr(c, "benchmarks.page.title")}
+		return pageHeaderSpec{title: tr(c, "nav.benchmarks")}
 	}
 	if s.benchFlowOpen {
 		title := tr(c, "dashboard.title")
 		if s.localSpeedCurrent() != nil {
-			title = tr(c, "speed.title")
+			title = tr(c, "common.context_speed")
 		}
 		return pageHeaderSpec{
 			title: title,
@@ -220,7 +220,7 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
 	isRemote := s.remoteView()
 	node := s.activeNode()
-	spec := pageHeaderSpec{title: tr(c, "benchmarks.page.title")}
+	spec := pageHeaderSpec{title: tr(c, "nav.benchmarks")}
 	if isRemote {
 		spec.badges = s.remoteNodeHeaderBadges(c, node)
 	}
@@ -391,14 +391,14 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 					canRun = s.canRunReportRun(ref, run)
 				}
 				headerActionDivider(c)
-				if headerPrimaryCTAButton(c, remixicon.Play, tr(c, "reports.action.run_with_config"), "").Disabled(!canRun).Clicked() && canRun {
+				if headerPrimaryCTAButton(c, remixicon.Play, tr(c, "common.action.run_with_config"), "").Disabled(!canRun).Clicked() && canRun {
 					s.openServiceParamsFromReportRun(ref, run)
 				}
 			},
 		}
 		return spec
 	}
-	spec := pageHeaderSpec{title: tr(c, "reports.title")}
+	spec := pageHeaderSpec{title: tr(c, "nav.reports")}
 	switch s.reportsTab {
 	case reportsTabList:
 		spec.actions = func() {

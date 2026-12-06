@@ -27,7 +27,6 @@ from inferyard.provisioning.polystrata_preflight_checks import (
     _validate_gguf_path,
 )
 from inferyard.provisioning.polystrata_python import (
-    check_python_venv,
     is_supported_python_version,
     probe_python_version,
     resolve_polystrata_venv_creator,
@@ -97,10 +96,6 @@ def _default_xcode_clt_check() -> bool:
         return False
     clt_path = result.stdout.strip()
     return result.returncode == 0 and bool(clt_path) and Path(clt_path).is_dir()
-
-
-def _default_linux_venv_check(python_executable: str) -> bool:
-    return check_python_venv(python_executable)
 
 
 _NVCC_VER_RE = re.compile(r"release\s+(\d+)\.(\d+)", re.IGNORECASE)

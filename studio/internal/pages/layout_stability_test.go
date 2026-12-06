@@ -393,32 +393,3 @@ func TestLayoutStabilityCaseDetailModalPinnedAcrossPrevNext(t *testing.T) {
 		t.Fatalf("caseDetailDrawer moved/resized on Prev/Next: before=%+v after=%+v", dlg0.Bounds, dlg1.Bounds)
 	}
 }
-
-func TestLayoutStabilitySettingsFormSectionAndKVLabelAcrossLocales(t *testing.T) {
-	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
-		restore := l10n.SetTestLocale(loc)
-		dirty := false
-		var bodyRect ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			settingsFormSection(c, settingsFormOptions{
-				Title: "Download Proxy & Network Configuration",
-				Dirty: dirty,
-				Fields: func() {
-					b := ui.Box(c).Height(32).FillWidth()
-					bodyRect = b.LayoutBounds()
-					keyValueRow(c, "Recommended Context", "32768", true)
-				},
-			})
-		}, 420, 300)
-		tt.Frame()
-		y0 := bodyRect.Y
-
-		dirty = true
-		tt.Frame()
-		y1 := bodyRect.Y
-		restore()
-		if !almostEq(y0, y1, 1.0) {
-			t.Fatalf("locale %s: settingsFormSection dirty badge shifted fields vertically: beforeY=%.1f afterY=%.1f", loc, y0, y1)
-		}
-	}
-}

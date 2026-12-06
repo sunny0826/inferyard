@@ -127,12 +127,12 @@ func (s *viewState) overviewLiveServicesBanner(c *ui.Context, active []core.Engi
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 			if !s.remoteView() && canOpenWebUI {
-				if tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "services.card.action.open_web_short")).Clicked() {
+				if tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "common.web_ui")).Clicked() {
 					s.openEngineWebUI(c, uiURL)
 				}
 			}
 			if !s.remoteView() || hasUsageURL {
-				if tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "services.card.action.usage")).Disabled(!hasUsageURL).Clicked() && hasUsageURL {
+				if tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "common.usage_examples")).Disabled(!hasUsageURL).Clicked() && hasUsageURL {
 					s.openServiceUsageDrawer(usageURL, modelName, engineTitle)
 				}
 			}
@@ -235,7 +235,7 @@ func (s *viewState) overviewPageHeader(c *ui.Context) pageHeaderSpec {
 	isRemote := s.remoteView()
 	node := s.activeNode()
 	needsSetup := !isRemote && s.environmentMissing()
-	spec := pageHeaderSpec{title: tr(c, "overview.page.title")}
+	spec := pageHeaderSpec{title: tr(c, "nav.overview")}
 	if isRemote {
 		spec.badges = s.remoteNodeHeaderBadges(c, node)
 	}
@@ -260,7 +260,7 @@ func (s *viewState) overviewPageHeader(c *ui.Context) pageHeaderSpec {
 			blockedTip = tr(c, blockedTipKey)
 		}
 		startModelBtn := withDisabledTooltip(c, blockedTip, func() ui.Element {
-			return headerPrimaryCTAButton(c, remixicon.Plus, tr(c, "services.page.action.start_model"), "").
+			return headerPrimaryCTAButton(c, remixicon.Plus, tr(c, "common.action.start_model"), "").
 				Disabled(!canOpenLauncher || (!isRemote && s.serveProbing) || s.busy)
 		})
 		if startModelBtn.Clicked() {

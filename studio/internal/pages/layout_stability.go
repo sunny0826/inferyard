@@ -83,28 +83,6 @@ func kvLabelWidth(c *ui.Context) float32 {
 	return min(base, 200)
 }
 
-func buttonHorizontalPad(_ designTokens, size controlSize) float32 {
-	base := tactileButtonBaseLabelSize
-	switch size {
-	case sizeSM:
-		base = 12
-	case sizeLG:
-		base = 16
-	}
-	return tactileButtonMetricsForLabel(base).PaddingX
-}
-
-func buttonFontSize(_ designTokens, size controlSize) float32 {
-	switch size {
-	case sizeSM:
-		return 12
-	case sizeLG:
-		return 16
-	default:
-		return tactileButtonBaseLabelSize
-	}
-}
-
 type busyHoldButtonState struct {
 	idleWidth float32
 	lastLabel string

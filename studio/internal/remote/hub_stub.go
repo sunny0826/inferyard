@@ -28,7 +28,5 @@ func NewHub(cfg HubConfig) (Hub, error) {
 		peers:          make(map[string]*nodePeer),
 		tunnels:        make(map[string]*nodeTunnel),
 		pendingStreams: make(map[string]*pendingTunnelStream),
-		hostRequests:   make(map[string]*pendingHostKey),
-		sshSessions:    make(map[string]*sshBridgeSession),
 	}, nil
 }

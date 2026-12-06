@@ -124,8 +124,8 @@ func TestEnglishPluralCatalogRulesAndUnitConsistency(t *testing.T) {
 		kv   []any
 		want string
 	}{
-		{"nodes.config.tile.cores", []any{"cores", 1}, "1 core"},
-		{"nodes.config.tile.cores", []any{"cores", 2}, "2 cores"},
+		{"common.gpu_cores", []any{"cores", 1}, "1 core"},
+		{"common.gpu_cores", []any{"cores", 2}, "2 cores"},
 		{"device.hardware.cpu_value", []any{"model", "M4 Max", "cores", "1"}, "M4 Max · 1 core"},
 		{"device.hardware.cpu_value", []any{"model", "M4 Max", "cores", "16"}, "M4 Max · 16 cores"},
 		{"reports.detail.profile.engine_value", []any{"engine", "llama-server", "backend", "Metal", "threads", "1"}, "llama-server · Metal · 1 thread"},

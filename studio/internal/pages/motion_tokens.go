@@ -70,8 +70,6 @@ var motionPlayback = 1.0
 
 var motionInstant bool
 
-var motionTuner func(c *ui.Context)
-
 var motionEpochs [motionKindCount]int
 
 func (k motionKind) tokens() motionTokenSet { return motionTokens[k] }

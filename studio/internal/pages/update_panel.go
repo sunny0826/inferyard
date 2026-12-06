@@ -109,9 +109,9 @@ func (s *viewState) updateHeaderBadge(c *ui.Context) {
 func (s *viewState) updateSettingCLIStatus(c *ui.Context) (string, stateKind, bool) {
 	if ver := strings.TrimPrefix(strings.TrimSpace(emptyText(s.ready.CLI.Version)), "v"); ver != "" {
 		if s.ready.CLI.Status == "outdated" {
-			return trf(c, "update.cli_version", "version", ver), stateWarning, true
+			return trf(c, "common.cli_version", "version", ver), stateWarning, true
 		}
-		return trf(c, "update.cli_version", "version", ver), stateNeutral, false
+		return trf(c, "common.cli_version", "version", ver), stateNeutral, false
 	}
 	if s.ready.CLI.Status == "not_found" {
 		return tr(c, "update.cli_not_installed"), stateWarning, true
@@ -305,7 +305,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 					progressBar(c, progressValue(st.DownloadedBytes, st.TotalBytes), tr(c, "update.progress.downloading"))
 					ui.Text(c, formatUpdateProgress(st)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 					updateDialogActions(c, func() {
-						if button(c, tr(c, "update.action.cancel_download")).Clicked() {
+						if button(c, tr(c, "common.action.cancel_download")).Clicked() {
 							s.triggerUpdateCancel()
 						}
 						if button(c, tr(c, "common.close")).Clicked() {

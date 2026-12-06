@@ -64,34 +64,6 @@ func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, 
 	cardBox.Children(body)
 }
 
-func modelCardSpecStrip(c *ui.Context, cols int, body func()) {
-	t := tokens(c)
-	cardInsetWell(c, ui.Box(c).FillWidth().Padding(10, 14)).Children(func() {
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(body)
-	})
-}
-
-func modelCardMetric(c *ui.Context, label, value string) {
-	t := tokens(c)
-	ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
-		valEl := ui.Text(c, value).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-		studioTooltipIfTruncated(c, valEl, value, value, t.Type.Caption, true)
-	})
-}
-
-func modelCardEngineMetric(c *ui.Context, engineFamily, label, value string) {
-	t := tokens(c)
-	ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
-		ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			renderBrandEngineIcon(c, engineFamily, 12, t.Color.FgSecondary)
-			valEl := ui.Text(c, value).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, valEl, value, value, t.Type.Caption, true)
-		})
-	})
-}
-
 func modelCardLocalSourcePill(c *ui.Context, fullPath string) {
 	t := tokens(c)
 	label := tr(c, "models.card.local_file")
@@ -202,7 +174,7 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 			reason = strings.TrimSpace(m.Reason)
 		}
 		if reason != "" {
-			summaryText = trf(c, "models.detail.unavailable_reason", "reason", reason)
+			summaryText = trf(c, "common.unavailable_reason", "reason", reason)
 			summaryWarn = true
 		}
 	} else if catalogMatch != nil && catalogMatch.Summary != "" {
@@ -341,7 +313,7 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 					titleEl := ui.Text(c, name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 					studioTooltipIfTruncated(c, titleEl, name, name, t.Type.Body, true)
 					if !m.Available {
-						inlineBadge(c, tr(c, "models.badge.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
+						inlineBadge(c, tr(c, "common.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
 					}
 				})
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(5).Children(func() {

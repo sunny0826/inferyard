@@ -322,7 +322,7 @@ func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineSt
 		Details: func() {
 			ui.Column(c.Key("orphan-details-" + svcKey)).FillWidth().Gap(t.Density.Tight).Children(func() {
 				if state.ModelName != "" {
-					keyValueRow(c, tr(c, "services.card.metric.model"), state.ModelName, false)
+					keyValueRow(c, tr(c, "common.model"), state.ModelName, false)
 				} else if state.Candidate != "" {
 					keyValueRow(c, tr(c, "engine.service.candidate_label"), displayName(state.Candidate), false)
 				}
@@ -330,7 +330,7 @@ func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineSt
 					keyValueRow(c, "PID", fmt.Sprintf("%d", state.Pid), true)
 				}
 				if ep, ok := serviceEndpointDisplay(state); ok {
-					keyValueRow(c, tr(c, "engine.service.endpoint_label"), ep, true)
+					keyValueRow(c, tr(c, "common.service_endpoint"), ep, true)
 				}
 			})
 		},
@@ -395,19 +395,19 @@ func (s *viewState) renderIdleManagedCard(c *ui.Context) {
 		Action: func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				if s.remoteView() {
-					if leadingIconButton(c, components.ButtonPrimary, remixicon.Plus, tr(c, "services.page.action.start_model")).
+					if leadingIconButton(c, components.ButtonPrimary, remixicon.Plus, tr(c, "common.action.start_model")).
 						Disabled(!s.activeNodeOnline() || s.busy).Clicked() {
 						s.openServiceParamsDrawerForNew()
 					}
 				} else if s.canStartManagedEngine() {
-					if primaryActionButton(c, tr(c, "services.card.action.start"), s.actionBusy("start-engine")).Disabled(s.busy).Clicked() {
+					if primaryActionButton(c, tr(c, "common.action.start_service"), s.actionBusy("start-engine")).Disabled(s.busy).Clicked() {
 						s.startManagedEngine()
 					}
 				}
 				if button(c, tr(c, "overview.action.view_recommendations")).Clicked() {
 					s.navigateTo("overview", "")
 				}
-				if button(c, tr(c, "services.empty.go_models")).Clicked() {
+				if button(c, tr(c, "common.action.open_models")).Clicked() {
 					s.navigateTo("models", "")
 				}
 			})

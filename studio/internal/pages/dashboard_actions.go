@@ -61,12 +61,6 @@ func (w *viewState) running() *core.RunTask {
 	return activeRunTask(w.tasks)
 }
 
-func executeMessage(r core.WizardResult) string {
-	if len(r.Tasks) > 0 {
-		return l10n.TR("dashboard.toast.run_started")
-	}
-	return l10n.TR("dashboard.toast.action_done")
-}
 func (w *viewState) baseCommand() []string {
 	if w.progress == nil {
 		return nil

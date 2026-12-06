@@ -1,17 +1,12 @@
 {
-  "services.recent.running_badge": "Running",
   "services.recent.port_auto": "Auto port",
   "services.recent.port_fixed": "Port {port}",
-  "services.recent.memory_insufficient": "Insufficient memory (needs {est} GiB, {remaining} GiB left)",
-  "services.recent.action.params": "Params",
-  "services.recent.action.start": "Start",
   "services.recent.action.switch_restart": "Switch Preset & Restart",
   "services.recent.action.remove": "Remove",
   "services.recent.action.delete_preset": "Delete Preset",
   "services.recent.action.prune_unavailable": "Clean Unavailable ({count})",
   "services.recent.action.expand_more": "Show {count} more",
   "services.recent.action.collapse": "Show less",
-  "services.recent.badge.lan_short": "LAN",
   "services.recent.badge.model_missing": "Model missing",
   "services.recent.chip.parallel": "{count}x parallel",
   "services.recent.chip.cpu_only": "CPU only",
@@ -33,6 +28,5 @@
   "services.recent.toast.pruned_unavailable": "Cleaned {count, plural, one {{count} unavailable entry} other {{count} unavailable entries}}.",
   "services.recent.chip.kv": "KV {value}",
   "services.recent.chip.tp": "{count}-GPU TP",
-  "services.recent.chip.max_tokens": "Max {count}",
-  "services.recent.chip.flash_attn": "Flash Attention"
+  "services.recent.chip.max_tokens": "Max {count}"
 }

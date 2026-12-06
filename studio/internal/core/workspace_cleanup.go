@@ -194,7 +194,6 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 	s.caches.clearAll()
 	s.mu.Lock()
 	s.history = RunHistoryResponse{}
-	s.candidateOrigins = map[string]localCandidateOrigin{}
 	keptRuns := s.runs[:0]
 	for _, r := range s.runs {
 		if r != nil && !terminal(r.Task.State) {

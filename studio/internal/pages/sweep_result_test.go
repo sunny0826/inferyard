@@ -347,7 +347,7 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 	if s.sweepResultUI().revealItemIndex != -1 {
 		t.Fatalf("expected revealItemIndex reset to -1 after frame, got %d", s.sweepResultUI().revealItemIndex)
 	}
-	if !ttFocus.Focused(l10n.TR("sweep.preset.name_label")) {
+	if !ttFocus.Focused(l10n.TR("common.preset_name")) {
 		t.Fatal("focusSweepItem(..., true) did not focus preset name input")
 	}
 

@@ -11,96 +11,96 @@ import (
 )
 
 type nodeViewState struct {
-	switcherOpen          bool
-	checking              map[string]bool
-	checkAllBusy          bool
-	configOpen            bool
-	configNodeID          string
-	configNameDraft       string
-	configWorkspaceDraft  string
-	configCleanConfirm    bool
-	removeOpen            bool
-	removeTargetID        string
-	removeCleanCache      bool
-	addDirOpen            bool
-	addDirNodeID          string
-	addDirDraft           string
-	hwExpanded            bool
-	remoteModelSource     string
-	remoteCustomURL       string
+	switcherOpen                bool
+	checking                    map[string]bool
+	checkAllBusy                bool
+	configOpen                  bool
+	configNodeID                string
+	configNameDraft             string
+	configWorkspaceDraft        string
+	configCleanConfirm          bool
+	removeOpen                  bool
+	removeTargetID              string
+	removeCleanCache            bool
+	addDirOpen                  bool
+	addDirNodeID                string
+	addDirDraft                 string
+	hwExpanded                  bool
+	remoteModelSource           string
+	remoteCustomURL             string
 	remoteModelDetails          string
 	remoteEngineDetails         string
 	remoteEngineUpgradeExplicit bool
 	remoteEngineUpgradePath     string
 	remoteEngineSelection       downloadsUIState
-	remoteStarterSelected map[string]int
-	downloadRequests      map[string]map[string]core.NodeDownloadStartRequest
-	engineUpdateTargets   map[string]map[string]string
-	engineUpdates         map[string]core.EngineUpdatesStatus
-	engineUpdatesChecking map[string]bool
-	checkEngineUpdatesFn  func(context.Context, string) (core.EngineUpdatesStatus, *core.ApiError)
-	updateEngineFn        func(context.Context, string, string) (core.RemoteDownloadTask, *core.ApiError)
-	renameNodeFn          func(string, string) (core.NodeRecord, *core.ApiError)
-	probeNodeFn           func(context.Context, string) (core.NodeProbeResult, *core.ApiError)
-	probeAllNodesFn       func(context.Context) ([]core.NodeProbeResult, *core.ApiError)
-	removeNodeFn          func(string, core.NodeRemoveOptions) *core.ApiError
-	addModelRootFn        func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
-	removeModelRootFn     func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
-	setWorkspaceFn        func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
-	startDownloadFn       func(context.Context, string, core.NodeDownloadStartRequest) (core.RemoteDownloadTask, *core.ApiError)
-	cancelDownloadFn      func(context.Context, string, string) (core.RemoteDownloadTask, *core.ApiError)
-	deleteAssetFn         func(context.Context, string, string, string) *core.ApiError
-	refreshNodeAssetsFn   func(context.Context, string) (core.AssetsState, *core.ApiError)
-	scheduleNodeProbeFn   func(func())
+	remoteStarterSelected       map[string]int
+	downloadRequests            map[string]map[string]core.NodeDownloadStartRequest
+	engineUpdateTargets         map[string]map[string]string
+	engineUpdates               map[string]core.EngineUpdatesStatus
+	engineUpdatesChecking       map[string]bool
+	checkEngineUpdatesFn        func(context.Context, string) (core.EngineUpdatesStatus, *core.ApiError)
+	updateEngineFn              func(context.Context, string, string) (core.RemoteDownloadTask, *core.ApiError)
+	renameNodeFn                func(string, string) (core.NodeRecord, *core.ApiError)
+	probeNodeFn                 func(context.Context, string) (core.NodeProbeResult, *core.ApiError)
+	probeAllNodesFn             func(context.Context) ([]core.NodeProbeResult, *core.ApiError)
+	removeNodeFn                func(string, core.NodeRemoveOptions) *core.ApiError
+	addModelRootFn              func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
+	removeModelRootFn           func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
+	setWorkspaceFn              func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
+	startDownloadFn             func(context.Context, string, core.NodeDownloadStartRequest) (core.RemoteDownloadTask, *core.ApiError)
+	cancelDownloadFn            func(context.Context, string, string) (core.RemoteDownloadTask, *core.ApiError)
+	deleteAssetFn               func(context.Context, string, string, string) *core.ApiError
+	refreshNodeAssetsFn         func(context.Context, string) (core.AssetsState, *core.ApiError)
+	scheduleNodeProbeFn         func(func())
 
-	snapshots              []core.NodeSnapshot
-	activeID               string
-	tunnels                []remote.TunnelInfo
-	tunnelsOpen            bool
-	addOpen                bool
-	pairMode               int
-	pairOS                 int
-	pairCandidateIdx       int
-	pairing                *remote.PairingSession
-	pairingRequests        []remote.PairingRequest
-	pairingErr             *core.ApiError
-	copiedCommand          string
-	copiedUntil            time.Time
-	approveRequestID       string
-	approveDisplayName     string
-	catalog                []core.EngineFamilyCatalog
-	catalogNodeID          string
-	unifiedReports         []core.UnifiedReportSummary
-	reportsLoaded          bool
-	comparePickerOpen      bool
-	compareOpen            bool
-	compareLoading         bool
-	compareLeftRef         string
-	compareRightRef        string
-	comparison             *core.ReportComparison
-	compareErr             *core.ApiError
-	cleanNodeConfirm       bool
-	cleanCacheConfirm      bool
-	logOpen                bool
-	logReqSeq              uint64
-	logTitle               string
-	logText                string
-	serviceFormOpen        bool
-	serviceModel           string
-	serviceEngine          string
-	serviceContext         string
-	servicePort            string
-	benchmarkFormOpen      bool
-	benchmarkConfigs       string
-	reportSyncOpen         bool
-	reportSyncNodeID       string
-	reportSyncID           string
-	recentServices         map[string][]core.ServicePreset
-	setActiveNodeFn        func(string) *core.ApiError
-	decidePairingFn        func(remote.PairingDecision) (core.NodeRecord, *core.ApiError)
-	startPairingFn         func(context.Context, remote.PairingSessionOptions) (remote.PairingSession, *core.ApiError)
-	startServiceFn         func(context.Context, string, core.NodeServiceStartRequest) (core.EngineState, *core.ApiError)
-	upgradeNodeFn          func(context.Context, string) (core.NodeRecord, *core.ApiError)
+	snapshots                 []core.NodeSnapshot
+	activeID                  string
+	tunnels                   []remote.TunnelInfo
+	tunnelsOpen               bool
+	addOpen                   bool
+	pairMode                  int
+	pairOS                    int
+	pairCandidateIdx          int
+	pairing                   *remote.PairingSession
+	pairingRequests           []remote.PairingRequest
+	pairingErr                *core.ApiError
+	copiedCommand             string
+	copiedUntil               time.Time
+	approveRequestID          string
+	approveDisplayName        string
+	catalog                   []core.EngineFamilyCatalog
+	catalogNodeID             string
+	unifiedReports            []core.UnifiedReportSummary
+	reportsLoaded             bool
+	comparePickerOpen         bool
+	compareOpen               bool
+	compareLoading            bool
+	compareLeftRef            string
+	compareRightRef           string
+	comparison                *core.ReportComparison
+	compareErr                *core.ApiError
+	cleanNodeConfirm          bool
+	cleanCacheConfirm         bool
+	logOpen                   bool
+	logReqSeq                 uint64
+	logTitle                  string
+	logText                   string
+	serviceFormOpen           bool
+	serviceModel              string
+	serviceEngine             string
+	serviceContext            string
+	servicePort               string
+	benchmarkFormOpen         bool
+	benchmarkConfigs          string
+	reportSyncOpen            bool
+	reportSyncNodeID          string
+	reportSyncID              string
+	recentServices            map[string][]core.ServicePreset
+	setActiveNodeFn           func(string) *core.ApiError
+	decidePairingFn           func(remote.PairingDecision) (core.NodeRecord, *core.ApiError)
+	startPairingFn            func(context.Context, remote.PairingSessionOptions) (remote.PairingSession, *core.ApiError)
+	startServiceFn            func(context.Context, string, core.NodeServiceStartRequest) (core.EngineState, *core.ApiError)
+	upgradeNodeFn             func(context.Context, string) (core.NodeRecord, *core.ApiError)
 	startTargetServiceFn      func(context.Context, string, core.StandaloneStartRequest) (core.EngineState, *core.ApiError)
 	stopTargetServiceFn       func(context.Context, string, string) (core.EngineState, *core.ApiError)
 	startCandidateBenchmarkFn func(context.Context, string, core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError)
@@ -108,16 +108,16 @@ type nodeViewState struct {
 	cancelBenchmarkFn         func(context.Context, string, string) (core.RunTask, *core.ApiError)
 	nodeRunDetailFn           func(string, string) (core.RunTaskDetail, *core.ApiError)
 	readContextSpeedFn        func(context.Context, string, string) (inferyard.ContextSpeedResult, *core.ApiError)
-	startBenchmarkFn       func(context.Context, string, core.NodeBenchmarkStartRequest) ([]core.RunTask, *core.ApiError)
-	syncReportFn           func(context.Context, string, string) (core.UnifiedReportSummary, *core.ApiError)
-	fetchRemoteServiceLogs func(string, string) (string, *core.ApiError)
-	openTunnelFn           func(context.Context, remote.OpenTunnelRequest) (remote.TunnelInfo, *core.ApiError)
-	closeTunnelFn          func(string) *core.ApiError
-	compareReportsFn       func(string, string) (*core.ReportComparison, *core.ApiError)
-	resumeRemoteFn         func(context.Context, string, string) ([]core.RunTask, *core.ApiError)
-	rerunRemoteFn          func(context.Context, string, string) ([]core.RunTask, *core.ApiError)
-	cleanNodeFn            func(context.Context, string) (core.WorkspaceCleanupResult, *core.ApiError)
-	cleanReportCacheFn     func(...string) (core.WorkspaceCleanupResult, *core.ApiError)
+	startBenchmarkFn          func(context.Context, string, core.NodeBenchmarkStartRequest) ([]core.RunTask, *core.ApiError)
+	syncReportFn              func(context.Context, string, string) (core.UnifiedReportSummary, *core.ApiError)
+	fetchRemoteServiceLogs    func(string, string) (string, *core.ApiError)
+	openTunnelFn              func(context.Context, remote.OpenTunnelRequest) (remote.TunnelInfo, *core.ApiError)
+	closeTunnelFn             func(string) *core.ApiError
+	compareReportsFn          func(string, string) (*core.ReportComparison, *core.ApiError)
+	resumeRemoteFn            func(context.Context, string, string) ([]core.RunTask, *core.ApiError)
+	rerunRemoteFn             func(context.Context, string, string) ([]core.RunTask, *core.ApiError)
+	cleanNodeFn               func(context.Context, string) (core.WorkspaceCleanupResult, *core.ApiError)
+	cleanReportCacheFn        func(...string) (core.WorkspaceCleanupResult, *core.ApiError)
 }
 
 func remoteReportReferenceParts(reference string) (string, string, bool) {
@@ -202,16 +202,6 @@ func (s *viewState) tunnelForService(nodeID, serviceID string) *remote.TunnelInf
 		}
 	}
 	return nil
-}
-
-func (s *viewState) onlineRemoteNodes() []core.NodeSnapshot {
-	out := []core.NodeSnapshot{}
-	for _, node := range s.nodes.snapshots {
-		if node.Record.NodeID != core.LocalNodeID && node.Online {
-			out = append(out, node)
-		}
-	}
-	return out
 }
 
 func (s *viewState) hasCachedRemoteReports() bool {

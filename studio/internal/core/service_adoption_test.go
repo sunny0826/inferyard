@@ -183,10 +183,11 @@ func TestExitedWhileAwayPersistsNoticeWithOOMHintAndDismiss(t *testing.T) {
 		t.Fatalf("expected stopped state after dead standalone cleanup, got %+v", s.Engine())
 	}
 
-	notice := s.ExitedServiceNotice()
-	if notice == nil {
+	notices := s.ExitedServiceNotices()
+	if len(notices) == 0 {
 		t.Fatalf("expected ServiceExitNotice recorded for exited-while-away standalone service")
 	}
+	notice := notices[0]
 	if !notice.WhileAway || notice.Model != "big.gguf" || notice.Engine != "llama-cpp" || notice.Port != 48999 || notice.ContextSize != 32768 {
 		t.Fatalf("unexpected notice fields: %+v", notice)
 	}
@@ -203,7 +204,7 @@ func TestExitedWhileAwayPersistsNoticeWithOOMHintAndDismiss(t *testing.T) {
 	if err := s.DismissExitedServiceNotice(); err != nil {
 		t.Fatalf("DismissExitedServiceNotice failed: %v", err)
 	}
-	if got := s.ExitedServiceNotice(); got != nil {
-		t.Fatalf("expected nil notice after dismiss, got %+v", got)
+	if got := s.ExitedServiceNotices(); len(got) != 0 {
+		t.Fatalf("expected no notices after dismiss, got %+v", got)
 	}
 }

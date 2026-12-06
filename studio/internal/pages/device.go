@@ -21,10 +21,10 @@ func (v deviceObject) object(key string) deviceObject {
 func (v deviceObject) list(key string) []any { value, _ := v[key].([]any); return value }
 func (v deviceObject) flag(key string) bool  { value, _ := v[key].(bool); return value }
 func (v deviceObject) value(key string) string {
-	return v.valueWithMissing(key, l10n.TR("device.missing"))
+	return v.valueWithMissing(key, l10n.TR("common.unknown"))
 }
 func (v deviceObject) valueFor(c *ui.Context, key string) string {
-	return v.valueWithMissing(key, tr(c, "device.missing"))
+	return v.valueWithMissing(key, tr(c, "common.unknown"))
 }
 func (v deviceObject) valueWithMissing(key, missing string) string {
 	if v[key] == nil {
@@ -33,16 +33,13 @@ func (v deviceObject) valueWithMissing(key, missing string) string {
 	return fmt.Sprint(v[key])
 }
 func (v deviceObject) label(key string) string { return deviceLabel(v.value(key)) }
-func (v deviceObject) labelFor(c *ui.Context, key string) string {
-	return deviceLabelFor(c, v.valueFor(c, key))
-}
-func deviceItem(value any) deviceObject { item, _ := value.(map[string]any); return deviceObject(item) }
+func deviceItem(value any) deviceObject        { item, _ := value.(map[string]any); return deviceObject(item) }
 
 func deviceBytes(value any) string {
-	return deviceBytesWithMissing(value, l10n.TR("device.missing"))
+	return deviceBytesWithMissing(value, l10n.TR("common.unknown"))
 }
 func deviceBytesFor(c *ui.Context, value any) string {
-	return deviceBytesWithMissing(value, tr(c, "device.missing"))
+	return deviceBytesWithMissing(value, tr(c, "common.unknown"))
 }
 func deviceBytesWithMissing(value any, missing string) string {
 	n, ok := value.(json.Number)
@@ -64,10 +61,10 @@ func deviceBytesWithMissing(value any, missing string) string {
 	return fmt.Sprintf("%d B", v)
 }
 func deviceMeasurement(v deviceObject, key string, capacity bool) string {
-	return deviceMeasurementWith(v, key, capacity, l10n.TR("device.missing"), deviceLabel)
+	return deviceMeasurementWith(v, key, capacity, l10n.TR("common.unknown"), deviceLabel)
 }
 func deviceMeasurementFor(c *ui.Context, v deviceObject, key string, capacity bool) string {
-	return deviceMeasurementWith(v, key, capacity, tr(c, "device.missing"), func(code string) string {
+	return deviceMeasurementWith(v, key, capacity, tr(c, "common.unknown"), func(code string) string {
 		return deviceLabelFor(c, code)
 	})
 }
@@ -131,11 +128,6 @@ func (s *viewState) refreshDevice() {
 
 func (s *viewState) deviceCollectionBlocked() bool { return s.busy || s.device.Refreshing }
 
-func (s *viewState) deviceRefreshButton(c *ui.Context, label string) {
-	if refreshButton(c, label, s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).Clicked() {
-		s.refreshDevice()
-	}
-}
 func parseDeviceSnapshot(raw json.RawMessage) (deviceObject, error) {
 	var snapshot deviceObject
 	raw = bytes.TrimSpace(raw)
@@ -150,12 +142,6 @@ func parseDeviceSnapshot(raw json.RawMessage) (deviceObject, error) {
 		}
 	}
 	return snapshot, parseError
-}
-
-func deviceHardware(c *ui.Context, hw deviceObject) {
-	card(c, tr(c, "device.hardware.title"), func() {
-		deviceHardwareRows(c, hw)
-	})
 }
 
 func deviceHardwareRows(c *ui.Context, hw deviceObject) {
@@ -174,7 +160,7 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 		deviceRow(c, tr(c, "device.hardware.physical_cores"), deviceMeasurementFor(c, hw, "physical_cpus", false))
 	}
 	memory := trf(c, "device.hardware.memory_value", "total", deviceMeasurementFor(c, hw, "memory_total_bytes", true), "available", deviceMeasurementFor(c, hw, "memory_available_bytes", true))
-	deviceRow(c, tr(c, "device.hardware.memory"), memory)
+	deviceRow(c, tr(c, "common.memory"), memory)
 	gpu := hw.object("gpu")
 	devices := gpu.list("devices")
 	for i, item := range devices {
@@ -186,7 +172,7 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 			gpuHint += " " + arch
 		}
 		if v["cores"] != nil {
-			name += " · " + trf(c, "device.hardware.gpu_cores", "cores", v.valueFor(c, "cores"))
+			name += " · " + trf(c, "common.gpu_cores", "cores", v.valueFor(c, "cores"))
 		}
 		if v.flag("metal_supported") {
 			name += " · " + tr(c, "device.hardware.metal_supported")

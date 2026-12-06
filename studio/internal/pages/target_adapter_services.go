@@ -385,14 +385,14 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 			}
 			return base
 		}
-		if tactileLabeledButton(c, labeledActionPrimary, remixicon.Gauge, tr(c, "services.card.action.benchmark_short")).
+		if tactileLabeledButton(c, labeledActionPrimary, remixicon.Gauge, tr(c, "workspace.benchmark")).
 			Label(actionAria(tr(c, "services.card.action.benchmark"))).
 			Disabled((isRemote && !node.Online) || s.probingReuse || s.busy).Clicked() {
 			s.startBenchmarkForManagedService(state)
 		}
-		webLabel := tr(c, "services.card.action.open_web")
+		webLabel := tr(c, "common.action.open_web_ui")
 		renderWeb := func() ui.Element {
-			return tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "services.card.action.open_web_short")).
+			return tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "common.web_ui")).
 				Label(actionAria(webLabel)).Disabled(!canOpen)
 		}
 		var webBtn ui.Element
@@ -404,7 +404,7 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		if canOpen && webBtn.Clicked() {
 			s.openEngineWebUI(c, uiURL)
 		}
-		usageLabel := tr(c, "services.card.action.usage")
+		usageLabel := tr(c, "common.usage_examples")
 		usageShort := tr(c, "services.card.action.usage_short")
 		if isRemote && tunnel == nil {
 			iconButtonWithTooltip(c, tr(c, "nodes.remote.usage_requires_tunnel"), func() ui.Element {
@@ -424,7 +424,7 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		}
 		if isRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported || s.preview != nil {
 			paramsLabel := tr(c, "services.card.action.params")
-			if tactileLabeledButton(c, labeledActionSecondary, remixicon.SlidersHorizontal, tr(c, "services.card.action.params_short")).
+			if tactileLabeledButton(c, labeledActionSecondary, remixicon.SlidersHorizontal, tr(c, "common.params")).
 				Label(actionAria(paramsLabel)).Disabled(isRemote && !node.Online).Clicked() {
 				s.openServiceParamsDrawerForService(state)
 			}
@@ -437,7 +437,7 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		}
 		ui.Box(c).Grow(1)
 		stopDisabled := !s.serviceStopEnabled(state, q.active())
-		stopLabel := tr(c, "services.card.action.stop")
+		stopLabel := tr(c, "common.stop")
 		stopReason := ""
 		if stopDisabled && q.active() {
 			stopReason = tr(c, "engine.tooltip.stop_busy_run")

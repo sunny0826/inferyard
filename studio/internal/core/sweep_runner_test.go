@@ -21,7 +21,7 @@ func sweepRunnerRecord(id string, contexts ...int64) SweepRecord {
 func startFakeSweep(t *testing.T, s *Service, f *fakeSweepTarget, rec SweepRecord) chan struct{} {
 	t.Helper()
 	s.sweepTarget = f
-	claim, apiErr := s.claimSweep(rec.ID, false)
+	claim, apiErr := s.claimSweepOn(rec.ID, LocalNodeID, false)
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -190,7 +190,7 @@ func TestSweepRunnerAbortsWhenServiceDoesNotStop(t *testing.T) {
 
 func TestSweepHoldsQueueAgainstOtherWork(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
-	hold, apiErr := env.s.claimSweep("hold", false)
+	hold, apiErr := env.s.claimSweepOn("hold", LocalNodeID, false)
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -205,7 +205,7 @@ func TestSweepHoldsQueueAgainstOtherWork(t *testing.T) {
 	if _, apiErr := env.s.StartStandalone(context.Background(), StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096}); apiErr == nil {
 		t.Fatal("standalone start allowed during sweep")
 	}
-	if _, apiErr := env.s.claimSweep("other", true); apiErr == nil || apiErr.Details["reason"] != "sweep_active" {
+	if _, apiErr := env.s.claimSweepOn("other", LocalNodeID, true); apiErr == nil || apiErr.Details["reason"] != "sweep_active" {
 		t.Fatalf("second sweep: %v", apiErr)
 	}
 }
@@ -223,14 +223,14 @@ func TestSweepPreflightListsRunningServices(t *testing.T) {
 		delete(env.s.services, "busy")
 		env.s.mu.Unlock()
 	}()
-	_, apiErr := env.s.claimSweep("pre", false)
+	_, apiErr := env.s.claimSweepOn("pre", LocalNodeID, false)
 	if apiErr == nil || apiErr.Details["reason"] != "sweep_services_running" {
 		t.Fatalf("preflight %v", apiErr)
 	}
 	if ids, _ := apiErr.Details["services"].([]string); len(ids) != 1 || ids[0] != "busy" {
 		t.Fatalf("services %v", apiErr.Details["services"])
 	}
-	pre, apiErr := env.s.claimSweep("pre", true, "busy")
+	pre, apiErr := env.s.claimSweepOn("pre", LocalNodeID, true, "busy")
 	if apiErr != nil {
 		t.Fatalf("stop-confirmed claim %v", apiErr)
 	}
@@ -239,7 +239,7 @@ func TestSweepPreflightListsRunningServices(t *testing.T) {
 
 func TestLocalSweepTargetStartsWithoutSavingPreset(t *testing.T) {
 	s, _, engine := setupMultiServiceTestEnv(t, map[string]int64{"tiny.gguf": 4}, nil)
-	local, apiErr := s.claimSweep("local", false)
+	local, apiErr := s.claimSweepOn("local", LocalNodeID, false)
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -372,7 +372,7 @@ func TestContinueSweepRejectsActiveSweepBeforeCancellingLeftoverRuns(t *testing.
 	if apiErr := env.s.saveSweep(&rec); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	hold, apiErr := env.s.claimSweep("other-sweep", false)
+	hold, apiErr := env.s.claimSweepOn("other-sweep", LocalNodeID, false)
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -388,7 +388,7 @@ func TestContinueSweepRejectsActiveSweepBeforeCancellingLeftoverRuns(t *testing.
 
 func TestActiveSweepBlocksWorkspaceCleanupAndAssetDeletion(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
-	hold, apiErr := env.s.claimSweep("active-sweep-1", false)
+	hold, apiErr := env.s.claimSweepOn("active-sweep-1", LocalNodeID, false)
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}

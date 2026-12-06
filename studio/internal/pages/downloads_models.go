@@ -137,7 +137,7 @@ func (s *viewState) customModelURLFold(c *ui.Context, st *downloadsUIState) {
 				outlineButton(c, tr(c, "downloads.models.resolve_url")).Disabled(!canResolve).OnClick(func() {
 					s.triggerModelResolve(resState, trimmed, tokenEnv)
 				})
-				primaryButton(c, tr(c, "downloads.models.download_button")).Label(tr(c, "downloads.models.download_custom_label")).Disabled(s.busy || !urlValid).OnClick(submitCustomModel)
+				primaryButton(c, tr(c, "common.action.download_model")).Label(tr(c, "downloads.models.download_custom_label")).Disabled(s.busy || !urlValid).OnClick(submitCustomModel)
 			})
 
 			hasResolution := resState.resolving || resState.errText != "" || resState.resolved != nil

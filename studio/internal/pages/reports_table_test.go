@@ -203,7 +203,7 @@ func TestReportsTableCompactModeKeepsMetricsVisible(t *testing.T) {
 
 			for _, want := range []string{
 				"lfm2.5-8b-a1b-q4_k_m.gguf",
-				l10n.TRf("reports.list.models_count", "count", 2),
+				l10n.TRf("common.models_count", "count", 2),
 				l10n.TRf("reports.list.run_count", "count", 2),
 				l10n.TRf("reports.list.best_inline", "value", "105 / 120"),
 				"158.87",

@@ -190,10 +190,6 @@ def _parse_bundle_doc_cached(raw: bytes, error_reason: str, error_code: int = 2)
     return wrapped
 
 
-def _parse_bundle_cached(raw: bytes, error_reason: str, error_code: int = 2) -> dict:
-    return _parse_bundle_doc_cached(raw, error_reason, error_code).to_dict()
-
-
 def resolve_bundle_spec_document(spec: str) -> tuple[str, bytes, Document, dict]:
     """Resolve a registered benchmark name or local bundle path with cached Document."""
     if not isinstance(spec, str) or not spec.strip():

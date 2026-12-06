@@ -60,11 +60,11 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 
 	s.serviceParams.engine = "PolyStrata · 0.2"
 	tt.Frame()
-	if s.serviceParams.model != "" || !tt.HasText(l10n.TR("services.params.go_models")) {
+	if s.serviceParams.model != "" || !tt.HasText(l10n.TR("common.action.open_models")) {
 		t.Fatalf("expected empty compatible model guidance with Models CTA, model=%q texts=%v", s.serviceParams.model, tt.Texts())
 	}
 	settleMotion(tt)
-	click(t, tt, l10n.TR("services.params.go_models"))
+	click(t, tt, l10n.TR("common.action.open_models"))
 	tt.Frame()
 	if s.selected != "models" {
 		t.Fatalf("expected Go to Models to land on models, got page=%q", s.selected)

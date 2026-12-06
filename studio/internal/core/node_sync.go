@@ -373,10 +373,6 @@ func (m *NodeManager) currentDownloadTouchSeq(nodeID string) uint64 {
 	return runtime.downloadTouchSeq
 }
 
-func (m *NodeManager) syncNodeDownloads(ctx context.Context, nodeID string) {
-	m.syncNodeDownloadsWithRefresh(ctx, nodeID, true)
-}
-
 func (m *NodeManager) syncNodeDownloadsWithRefresh(ctx context.Context, nodeID string, triggerRefresh bool) {
 	beforeFetchSeq := m.currentDownloadTouchSeq(nodeID)
 	if tasks, ok := m.fetchNodeDownloads(ctx, nodeID); ok {

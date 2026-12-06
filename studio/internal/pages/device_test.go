@@ -13,7 +13,7 @@ func TestDeviceGPUVRAMSharedHostMemoryOmitsUnknownPrefix(t *testing.T) {
 		t.Run(locale, func(t *testing.T) {
 			t.Cleanup(l10n.SetTestLocale(locale))
 			wantShared := l10n.TR("device.label.shared_host_memory")
-			wantMissing := l10n.TR("device.missing")
+			wantMissing := l10n.TR("common.unknown")
 			wantNotMeasured := l10n.TR("device.label.not_measured")
 
 			appleWithMissing := deviceObject{

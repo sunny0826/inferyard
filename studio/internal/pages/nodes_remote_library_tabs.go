@@ -55,7 +55,7 @@ func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnap
 	t := tokens(c)
 	hwSnapshot, _ := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 	hw := nodeHardware(hwSnapshot)
-	missing := tr(c, "device.missing")
+	missing := tr(c, "common.unknown")
 	root, used, free := nodeModelRoot(node, assets), missing, missing
 	if root == "" {
 		root = missing
@@ -118,7 +118,7 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 		})
 		s.modelLibrary.syncCatalogQuery()
 		filtered := filterCatalogModels(supported, s.modelLibrary.catalogQuery)
-		ui.Column(c.Key("remote-catalog-models-results-"+nodeID)).FillWidth().MinHeight(220).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
+		ui.Column(c.Key("remote-catalog-models-results-" + nodeID)).FillWidth().MinHeight(220).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 			if len(filtered) == 0 {
 				modelCardSearchNoMatch(c, func() { s.modelLibrary.catalogQuery = "" })
 				return
@@ -283,18 +283,6 @@ func (s *viewState) remoteEngineFamilies(node core.NodeSnapshot) []core.EngineFa
 		}
 	}
 	return families
-}
-
-func remoteEngineName(engine inferyard.ScannedEngine) string {
-	name := remotePathBase(engine.Path)
-	parent := path.Base(path.Dir(strings.ReplaceAll(engine.Path, `\`, "/")))
-	if strings.EqualFold(name, "installation.json") && parent != "." && parent != "/" && parent != "engines" {
-		return parent
-	}
-	if parent != "." && parent != "bin" && parent != "engines" {
-		return parent + " · " + name
-	}
-	return name
 }
 
 func remoteEngineInstalled(scan inferyard.AssetScan, family string) bool {

@@ -180,19 +180,19 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 	body := func() {
 		collapseReveal(c, "report-batch-overview-body", !r.overviewCollapsed, 0, func() {
 			ordered := orderedBatchRunIndices(runs, r.overviewSort, facets.allDecodeSpeed)
-			speedColTitle := tr(c, "reports.batch.col_output_tps")
+			speedColTitle := tr(c, "reports.throughput.output_tokens_per_sec")
 			if facets.allDecodeSpeed {
-				speedColTitle = tr(c, "reports.batch.col_decode_tps")
+				speedColTitle = tr(c, "common.col.decode_tps")
 			}
 			columns := []ui.TableColumn{
 				{Title: "#", Width: c.Theme().Rem(4.2)},
-				{Title: tr(c, "reports.detail.profile.model"), MinWidth: c.Theme().Rem(13.8)},
-				{Title: tr(c, "reports.detail.profile.engine"), MinWidth: c.Theme().Rem(7.0)},
+				{Title: tr(c, "common.model"), MinWidth: c.Theme().Rem(13.8)},
+				{Title: tr(c, "common.engine"), MinWidth: c.Theme().Rem(7.0)},
 			}
 			bundleCol := -1
 			if facets.multiBundle {
 				bundleCol = len(columns)
-				columns = append(columns, ui.TableColumn{Title: tr(c, "reports.detail.profile.bundle"), MinWidth: c.Theme().Rem(8.5)})
+				columns = append(columns, ui.TableColumn{Title: tr(c, "common.task_set"), MinWidth: c.Theme().Rem(8.5)})
 			}
 			qualityCol := len(columns)
 			speedCol := qualityCol + 1
@@ -201,8 +201,8 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 			columns = append(columns,
 				ui.TableColumn{Title: tr(c, "reports.metrics.answer_pass"), MinWidth: c.Theme().Rem(10.8)},
 				ui.TableColumn{Title: speedColTitle, MinWidth: c.Theme().Rem(10.7)},
-				ui.TableColumn{Title: tr(c, "reports.batch.col_median_latency"), MinWidth: c.Theme().Rem(6.8)},
-				ui.TableColumn{Title: tr(c, "reports.batch.col_process_memory"), MinWidth: c.Theme().Rem(6.2)},
+				ui.TableColumn{Title: tr(c, "common.metric.median_latency"), MinWidth: c.Theme().Rem(6.8)},
+				ui.TableColumn{Title: tr(c, "common.metric.process_memory"), MinWidth: c.Theme().Rem(6.2)},
 			)
 
 			r.overview.selectedKey = r.run

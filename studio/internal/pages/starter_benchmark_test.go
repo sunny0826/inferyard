@@ -109,7 +109,7 @@ func TestStarterPanelRendersBenchmarksAndRecommendedArgs(t *testing.T) {
 	}`)
 
 	tt := testUI(func(c *ui.Context) {
-		s.downloadsStarterCardInContext(c, "overview")
+		s.renderStarterRecommendationPanel(c, "overview")
 	}, 960, 800)
 	tt.Frame()
 

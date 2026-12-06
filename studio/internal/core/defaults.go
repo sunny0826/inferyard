@@ -3,16 +3,8 @@ package core
 import (
 	"net/url"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
-
-func engineBinaryName() string {
-	if runtime.GOOS == "windows" {
-		return "llama-server.exe"
-	}
-	return "llama-server"
-}
 
 func validEngineSource(source string) bool {
 	u, err := url.Parse(source)

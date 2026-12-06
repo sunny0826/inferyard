@@ -16,7 +16,7 @@ type languageOption struct {
 }
 
 var languageOptions = []languageOption{
-	{value: core.LanguageSystem, labelKey: "settings.language.system"},
+	{value: core.LanguageSystem, labelKey: "common.follow_system"},
 	{value: core.LanguageEn, labelKey: "settings.language.en"},
 	{value: core.LanguageZhHans, labelKey: "settings.language.zh_hans"},
 }

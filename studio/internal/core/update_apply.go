@@ -333,16 +333,6 @@ func resolveDarwinAppBundle(exePath string) (appBundlePath, blockCode, blockMsg 
 	return appDir, "", ""
 }
 
-func windowsInstallerArgs(installDir string) []string {
-	return []string{
-		"/SP-",
-		"/VERYSILENT",
-		"/SUPPRESSMSGBOXES",
-		"/NORESTART",
-		"/DIR=" + installDir,
-	}
-}
-
 func windowsUpdateScriptContent() string {
 	return `param(
   [int]$TargetPid,

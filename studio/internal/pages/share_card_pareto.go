@@ -147,7 +147,7 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			midA, midB := frontier[len(frontier)/2-1], frontier[len(frontier)/2]
 			fx := (sx(midA.speed) + sx(midB.speed)) / 2
 			fy := min(sy(midA.score), sy(midB.score)) - 22
-			tag := ui.Span{Text: l10n.T(loc, "share_card.pareto.frontier"), Size: 11, Weight: 700, Color: pal.accent, Lang: loc}
+			tag := ui.Span{Text: l10n.T(loc, "share_card.template.pareto"), Size: 11, Weight: 700, Color: pal.accent, Lang: loc}
 			tw, _ := p.MeasureText(0, tag)
 			tagX := max(r.X+padL+4, min(r.X+padL+plotW-tw-4, fx-tw/2))
 			p.RichText(tagX, max(r.Y+padT+4, fy), 0, tag)

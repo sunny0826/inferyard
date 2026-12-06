@@ -160,14 +160,14 @@ func sweepFixedSlotInfoFor(loc, family string, base core.StandaloneStartRequest)
 	switch {
 	case family == "" || family == "llama-cpp":
 		if p.ParallelSlots != "" {
-			return "sweep.fixed.parallel_slots", "-np " + p.ParallelSlots, true
+			return "common.max_concurrency", "-np " + p.ParallelSlots, true
 		}
-		return "sweep.fixed.parallel_slots", l10n.T(loc, "sweep.fixed.default"), true
+		return "common.max_concurrency", l10n.T(loc, "common.default"), true
 	case family == "vllm":
 		if p.MaxNumSeqs != "" {
 			return "sweep.fixed.max_num_seqs", "--max-num-seqs " + p.MaxNumSeqs, true
 		}
-		return "sweep.fixed.max_num_seqs", l10n.T(loc, "sweep.fixed.default"), true
+		return "sweep.fixed.max_num_seqs", l10n.T(loc, "common.default"), true
 	}
 	return "", "", false
 }

@@ -35,12 +35,6 @@ def normalize_legacy_startup_args(family: str, args: list[str]) -> list[str]:
     return ["-m", "vllm.entrypoints.openai.api_server", *tail]
 
 
-def check_environment(actual, expected, *, allowed_extras=None):
-    _ = expected, allowed_extras
-    if not isinstance(actual, dict):
-        raise PreflightError("local_engine_environment_mismatch")
-
-
 def _optional_value(arguments, names):
     found = []
     for index, argument in enumerate(arguments):

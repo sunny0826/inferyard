@@ -45,7 +45,7 @@ func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 	if !stLAN.LANAccess || !strings.HasPrefix(stLAN.Endpoint, "http://0.0.0.0:") {
 		t.Fatalf("expected 0.0.0.0 endpoint for LANAccess=true, got %+v", stLAN)
 	}
-	preset, ok := s.ServicePresetFor("model-lan.gguf", engine)
+	preset, ok := s.NodeServicePresetFor(LocalNodeID, "model-lan.gguf", engine)
 	if !ok || !preset.LANAccess {
 		t.Fatalf("expected LANAccess=true persisted in ServicePreset, got %+v ok=%v", preset, ok)
 	}

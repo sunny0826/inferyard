@@ -136,7 +136,7 @@ func (s *viewState) quitServiceDialog(c *ui.Context) {
 				prettyText(c, msg).TextColor(t.Color.FgSecondary)
 				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 				ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					if button(c, tr(c, "services.quit_dialog.cancel")).Clicked() {
+					if button(c, tr(c, "common.cancel")).Clicked() {
 						s.quitDialog.open = false
 						s.quitDialog.quitApp = false
 						s.quitDialog.appQuitting = false

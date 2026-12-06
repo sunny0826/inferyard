@@ -190,7 +190,7 @@ func formatSpeedErrorText(e *core.ApiError) string {
 		return ""
 	}
 	headline, extraLines, detailText, _ := resolveErrorBannerParts(e)
-	sep := l10n.TR("speed.list_sep")
+	sep := l10n.TR("common.list_separator")
 	parts := make([]string, 0, 2+len(extraLines))
 	if headline != "" {
 		parts = append(parts, headline)

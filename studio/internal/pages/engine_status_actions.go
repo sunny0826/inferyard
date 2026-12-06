@@ -72,11 +72,11 @@ func engineHeaderActionButton(c *ui.Context, opts engineHeaderActionOptions) ui.
 		t := tokens(c)
 		theme := c.Theme()
 		scale := stateScale(c, opts.kind)
-		actionText := tr(c, "engine.action.start_short")
+		actionText := tr(c, "common.start")
 		if opts.action == "stop" {
-			actionText = tr(c, "engine.action.stop_short")
+			actionText = tr(c, "common.stop")
 		} else if opts.kind == stateDanger {
-			actionText = tr(c, "engine.action.retry_short")
+			actionText = tr(c, "common.retry")
 		}
 		wStatus, _ := c.MeasureText(0, ui.Span{Text: opts.statusText, Size: t.Type.Caption, Weight: 700})
 		wAction, _ := c.MeasureText(0, ui.Span{Text: actionText, Size: t.Type.Caption, Weight: 700})
@@ -225,7 +225,7 @@ func (s *viewState) openEngineCardLog(logPath string) {
 		}
 	}
 	if err := openLogPathFunc(target); err != nil {
-		s.failure = &core.ApiError{Code: "io_error", Message: l10n.TRf("engine.error.open_log_failed", "error", err.Error())}
+		s.failure = &core.ApiError{Code: "io_error", Message: l10n.TRf("common.open_log_failed", "error", err.Error())}
 		s.failurePage = s.selected
 	}
 }
@@ -263,7 +263,7 @@ func (s *viewState) startManagedEngine() {
 		}
 		if state.State == "running" {
 			s.engineStartToastID = ""
-			s.resolveProgressToast(toastID, l10n.TR("engine.toast.ready"), "", nil)
+			s.resolveProgressToast(toastID, l10n.TR("common.engine_ready"), "", nil)
 		}
 		return "", nil
 	})

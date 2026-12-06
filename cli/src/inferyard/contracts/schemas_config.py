@@ -209,17 +209,17 @@ CONFIG_DEFAULTS = {
 }
 
 
-def _make_config_input(base_schema):
+def make_config_input(base_schema):
     out_spec = deepcopy(base_schema)
     for section, defaults in CONFIG_DEFAULTS.items():
         spec = out_spec["properties"][section]
         for key, value in defaults.items():
             spec["required"].remove(key)
-            spec["properties"][key]["default"] = deepcopy(value)
+            spec["properties"][key] = {**spec["properties"][key], "default": deepcopy(value)}
         if not spec["required"]:
             out_spec["required"].remove(section)
     return out_spec
 
 
-CONFIG_INPUT = _make_config_input(CONFIG)
-LAB_CONFIG_INPUT = _make_config_input(LAB_CONFIG)
+CONFIG_INPUT = make_config_input(CONFIG)
+LAB_CONFIG_INPUT = make_config_input(LAB_CONFIG)

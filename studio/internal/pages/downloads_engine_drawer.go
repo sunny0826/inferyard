@@ -258,11 +258,11 @@ func (s *viewState) engineDrawerArtifactsSection(c *ui.Context, build core.Engin
 				}
 				studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 					indexStr := strconv.Itoa(index)
-					outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+					outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
 						s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), artifact.URL)
 					})
 					if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
-						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_sha256")).Label(trf(c, "downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).Label(trf(c, "downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
 							s.copyDownloadText(c, "SHA-256", sha)
 						})
 					}
@@ -307,7 +307,7 @@ func (s *viewState) engineDrawerFooter(
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				if family.SupportsWizard {
-					outlineButton(c, tr(c, "downloads.engine_drawer.register_local")).Label(trf(c, "downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(func() {
+					outlineButton(c, tr(c, "common.action.register_local_engine")).Label(trf(c, "downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(func() {
 						st.engineDrawerOpen = false
 						s.openLocalEngineWizard(family.ID)
 					})

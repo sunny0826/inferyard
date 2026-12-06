@@ -26,7 +26,7 @@ func (w *viewState) openEngineLogFile(logPath string) {
 		}
 	}
 	if err := openLogPathFunc(target); err != nil {
-		w.failure = &core.ApiError{Code: "io_error", Message: l10n.TRf("dashboard.engine_log.open_failed", "error", err.Error())}
+		w.failure = &core.ApiError{Code: "io_error", Message: l10n.TRf("common.open_log_failed", "error", err.Error())}
 		w.failurePage = w.selected
 	}
 }
@@ -83,7 +83,7 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 		}
 		ui.Box(c).Grow(1)
 		if showLogIcon {
-			outlineIconButton(c, remixicon.FileText, tr(c, "dashboard.engine_log.open_button")).OnClick(func() {
+			outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() {
 				w.openEngineLogFile(w.engineState.LogPath)
 			})
 		}
@@ -147,7 +147,7 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 			options = append(options, fmt.Sprintf("%d · %s", p.PID, p.Name))
 		}
 		searchableSelectField(c, tr(c, "dashboard.service.manual_process"), "", tr(c, "dashboard.service.manual_process_placeholder"), tr(c, "dashboard.service.manual_process_empty"), &w.process, options)
-		monoField(c, tr(c, "dashboard.service.manual_endpoint"), tr(c, "dashboard.service.manual_endpoint_desc"), "", urlError(w.bindEndpoint), &w.bindEndpoint)
+		monoField(c, tr(c, "common.service_endpoint"), tr(c, "dashboard.service.manual_endpoint_desc"), "", urlError(w.bindEndpoint), &w.bindEndpoint)
 		ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 			if secondaryActionButton(c, tr(c, "dashboard.service.manual_connect_button"), w.binding).Disabled(w.busy || w.running() != nil || w.process == "" || w.bindEndpoint == "").Clicked() {
 				if urlError(w.bindEndpoint) != "" {
@@ -189,7 +189,7 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 		if startable {
 			startButton = primaryButton
 		}
-		if startButton(c, tr(c, "dashboard.service.start_button")).Disabled(w.busy || !candidateReady || !startable || w.running() != nil).Clicked() {
+		if startButton(c, tr(c, "common.action.start_service")).Disabled(w.busy || !candidateReady || !startable || w.running() != nil).Clicked() {
 			w.startEngine()
 		}
 	})

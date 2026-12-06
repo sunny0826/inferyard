@@ -36,10 +36,6 @@ func reportScaled[T ~float64 | ~int64](value *T, divisor float64, unit string) s
 	return fmt.Sprintf("%.2f %s", float64(*value)/divisor, unit)
 }
 
-func reportMemoryReason(reason *string) string {
-	return reportMemoryReasonFor(nil, reason)
-}
-
 func reportMemoryReasonFor(c *ui.Context, reason *string) string {
 	switch emptyText(reason) {
 	case "multiple_sources":
@@ -51,10 +47,6 @@ func reportMemoryReasonFor(c *ui.Context, reason *string) string {
 	default:
 		return *reason
 	}
-}
-
-func reportExcludedNote(v *int64) string {
-	return reportExcludedNoteFor(nil, v)
 }
 
 func reportExcludedNoteFor(c *ui.Context, v *int64) string {
@@ -198,7 +190,7 @@ func reportMetrics(c *ui.Context, run core.ReportRun) {
 		{
 			icon:       remixicon.Clock,
 			accentKind: stateInfo,
-			label:      tr(c, "reports.metrics.median_latency"),
+			label:      tr(c, "common.metric.median_latency"),
 			value:      reportScaled(d.Latency.P50, 1000, "s"),
 			detail: func() string {
 				if d.Latency.SampleCount != nil {
@@ -355,10 +347,6 @@ func reportThroughputBody(c *ui.Context, run core.ReportRun) {
 	})
 }
 
-func reportPerSecond(value *float64, reason *string) string {
-	return reportPerSecondFor(nil, value, reason)
-}
-
 func reportPerSecondFor(c *ui.Context, value *float64, reason *string) string {
 	if value == nil {
 		return reportThroughputReasonFor(c, reason)
@@ -374,10 +362,6 @@ func reportDecimal(value float64) string {
 		return fmt.Sprintf("%.2f", value)
 	}
 	return strconv.FormatFloat(value, 'f', 4, 64)
-}
-
-func reportThroughputReason(reason *string) string {
-	return reportThroughputReasonFor(nil, reason)
 }
 
 func reportThroughputReasonFor(c *ui.Context, reason *string) string {
@@ -422,10 +406,6 @@ func reportOutputIntervalsBody(c *ui.Context, run core.ReportRun) {
 	}
 }
 
-func reportIntervalP95(intervals *core.ReportOutputBlockIntervals) string {
-	return reportIntervalP95For(nil, intervals)
-}
-
 func reportIntervalP95For(c *ui.Context, intervals *core.ReportOutputBlockIntervals) string {
 	if intervals.P95 == nil {
 		if emptyText(intervals.P95Reason) == "insufficient_samples" {
@@ -447,16 +427,12 @@ func reportMilliseconds(value *float64) string {
 	return fmt.Sprintf("%.2f ms", *value)
 }
 
-func reportIntervalReason(reason *string) string {
-	return reportIntervalReasonFor(nil, reason)
-}
-
 func reportIntervalReasonFor(c *ui.Context, reason *string) string {
 	switch emptyText(reason) {
 	case "":
 		return ""
 	case "no_completed_requests":
-		return tr(c, "reports.intervals.reason.no_completed_requests")
+		return tr(c, "reports.throughput.reason.no_completed_requests")
 	case "arrival_capture_missing":
 		return tr(c, "reports.intervals.reason.arrival_capture_missing")
 	case "not_streaming":
@@ -464,7 +440,7 @@ func reportIntervalReasonFor(c *ui.Context, reason *string) string {
 	case "insufficient_blocks":
 		return tr(c, "reports.intervals.reason.insufficient_blocks")
 	case "observation_missing":
-		return tr(c, "reports.intervals.reason.observation_missing")
+		return tr(c, "reports.throughput.reason.observation_missing")
 	default:
 		return *reason
 	}

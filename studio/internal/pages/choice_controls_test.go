@@ -30,7 +30,7 @@ func TestChoiceControlsSwitchVsCheckboxSemantics(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleSwitch, l10n.TR("services.params.lan_switch_label")); ok {
 		t.Fatal("LAN access inside submit form must not use RoleSwitch")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleCheckBox, l10n.TR("services.params.flash_attn_label")); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleCheckBox, l10n.TR("common.flash_attn")); !ok {
 		t.Fatal("expected Flash Attention in submit form to use RoleCheckBox")
 	}
 
@@ -238,7 +238,7 @@ func TestChoiceControlsTuningProfileCustomNoDisabledSegment(t *testing.T) {
 	tt.Frame()
 	settleMotion(tt)
 
-	if _, ok := tt.AccessByRole(ui.RoleRadio, l10n.TR("services.params.tier.custom")); ok {
+	if _, ok := tt.AccessByRole(ui.RoleRadio, l10n.TR("common.custom")); ok {
 		t.Fatal("Custom should be shown as a badge, not an unclickable disabled RoleRadio segment")
 	}
 	for _, key := range []string{"services.params.tier.balanced", "services.params.tier.memory", "services.params.tier.throughput"} {

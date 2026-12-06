@@ -72,12 +72,6 @@ mise exec -- go run -tags ui_debug . --debug-ui
 
 Use the sidebar scenario selector to jump to a starting state (including **Design System · Color Audit**, ten **Best Config** scenes covering parameter-grid configuration, running, partial failure, and completed results, pick-combo configuration, round 1, round 2, recommended, and no-qualified results, and a remote batch paused by a machine disconnect with changed hardware, and seven in-memory multi-machine scenarios covering zero-IP pairing, first-time & cross-subnet pairing, pairing confirmation, remote services with active port mappings, remote library recommendations/downloads, machine specs & offline snapshots, and side-by-side report comparison—sharing the production UI with zero network listeners or disk writes), switch accent color themes and UI languages live, or drive workflows end-to-end through normal page controls.
 
-To tune entrance motion live, start the debug build with `INFERYARD_MOTION_TUNER=1`. A **Motion** button appears in the bottom-right corner; its panel adjusts each motion family (menus, side panels, dialogs, previews, tooltips, sections, lists, toasts, pages, drawers) with sliders, replays at 1x or 0.25x, and **Copy Tokens** copies the values in the format of `internal/pages/motion_tokens.go`:
-
-```sh
-INFERYARD_MOTION_TUNER=1 mise exec -- go run -tags ui_debug . --debug-ui
-```
-
 ## Verification
 
 Preferred root-level `mise` tasks (run from the repository root):

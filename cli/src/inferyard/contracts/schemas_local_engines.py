@@ -11,7 +11,7 @@ from inferyard.contracts.engine_profiles import (
     TUNING_KEYS,
 )
 from inferyard.contracts.schemas_common import BOOL, HASH, LABEL, TEXT, VERSION, array, enum, obj
-from inferyard.contracts.schemas_config import CONFIG, CONFIG_DEFAULTS
+from inferyard.contracts.schemas_config import CONFIG, make_config_input
 
 ENVIRONMENT = {
     "type": "object",
@@ -114,12 +114,8 @@ LOCAL_CONFIG_SCHEMA["properties"]["conditions"]["properties"]["context_size"] = 
     "maximum": 524288,
 }
 
-LOCAL_CONFIG_INPUT = deepcopy(LOCAL_CONFIG_SCHEMA)
-for section, defaults in CONFIG_DEFAULTS.items():
-    specification = LOCAL_CONFIG_INPUT["properties"][section]
-    for key, value in defaults.items():
-        specification["required"].remove(key)
-        specification["properties"][key]["default"] = deepcopy(value)
-    if not specification["required"]:
-        LOCAL_CONFIG_INPUT["required"].remove(section)
-LOCAL_CONFIG_INPUT["properties"]["execution"]["properties"]["idle_wait_seconds"]["default"] = 30
+LOCAL_CONFIG_INPUT = make_config_input(LOCAL_CONFIG_SCHEMA)
+LOCAL_CONFIG_INPUT["properties"]["execution"]["properties"]["idle_wait_seconds"] = {
+    **LOCAL_CONFIG_INPUT["properties"]["execution"]["properties"]["idle_wait_seconds"],
+    "default": 30,
+}

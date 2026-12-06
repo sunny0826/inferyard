@@ -230,24 +230,6 @@ func (s *Service) ReportExclusivities(reports []ReportSummary) map[string]string
 	return out
 }
 
-func (s *Service) runExclusivityFromStore(runID, reportRef string) string {
-	path := s.exclusivityFilePath()
-	s.exclusivityMu.Lock()
-	store := readExclusivityStore(path)
-	s.exclusivityMu.Unlock()
-	if runID != "" {
-		if st, ok := store.Runs[runID]; ok && validExclusivityStatus(st) {
-			return st
-		}
-	}
-	if reportRef != "" {
-		if st, ok := store.Reports[reportRef]; ok && validExclusivityStatus(st) {
-			return st
-		}
-	}
-	return ExclusivityUnknown
-}
-
 type runExclusivityTracker struct {
 	service     *Service
 	port        int

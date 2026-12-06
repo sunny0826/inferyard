@@ -187,7 +187,7 @@ func (s *viewState) renderRecentServiceRow(c *ui.Context, entry recentServiceEnt
 			bodyLabel += " · " + presetName
 		}
 		body := ui.Row(c.Key("body-"+rowKey)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(10).
-			Role(ui.RoleButton).Focusable().Label(tr(c, "services.recent.action.params") + " · " + bodyLabel)
+			Role(ui.RoleButton).Focusable().Label(tr(c, "common.params") + " · " + bodyLabel)
 		if body.Clicked() {
 			s.openServiceParamsDrawerForPreset(preset)
 		}
@@ -221,7 +221,7 @@ func (s *viewState) renderRecentServiceRow(c *ui.Context, entry recentServiceEnt
 						inlineBadge(c, presetName, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 					}
 					if preset.LANAccess && entry.modelAvailable {
-						inlineBadge(c, tr(c, "services.recent.badge.lan_short"), stateWarning, badgeOptions{Size: sizeSM})
+						inlineBadge(c, tr(c, "common.lan"), stateWarning, badgeOptions{Size: sizeSM})
 					}
 					if !entry.modelAvailable {
 						inlineBadge(c, tr(c, "services.recent.badge.model_missing"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
@@ -260,7 +260,7 @@ func (s *viewState) renderRecentServiceRow(c *ui.Context, entry recentServiceEnt
 				s.requestDeleteRecentPreset(preset)
 			}
 
-			paramsLabel := tr(c, "services.recent.action.params")
+			paramsLabel := tr(c, "common.params")
 			var paramsBtn ui.Element
 			if entry.memBlocked || selected {
 				paramsBtn = recentEmphasizedParamsButton(c, paramsLabel, selected)
@@ -272,7 +272,7 @@ func (s *viewState) renderRecentServiceRow(c *ui.Context, entry recentServiceEnt
 			}
 
 			launchIcon := remixicon.Play
-			launchLabel := tr(c, "services.recent.action.start")
+			launchLabel := tr(c, "common.start")
 			if entry.siblingRunning {
 				launchIcon = remixicon.RotateCw
 				launchLabel = tr(c, "services.recent.action.switch_restart")

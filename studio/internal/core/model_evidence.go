@@ -408,16 +408,6 @@ func (s *Service) BestSpeedFor(model, engine string) (*EngineSpeedRecord, bool) 
 	return bestSpeedFromEvidence(s.ModelBenchmarkEvidence(), modelKey, engine)
 }
 
-func (s *Service) ModelBenchmarkEvidenceForNode(nodeID string) map[string]ModelEvidenceSummary {
-	if nodeID == "" || nodeID == LocalNodeID {
-		return s.ModelBenchmarkEvidence()
-	}
-	if !validNodeID(nodeID) {
-		return map[string]ModelEvidenceSummary{}
-	}
-	return s.remoteModelBenchmarkEvidence(nodeID)
-}
-
 func (s *Service) BestSpeedForNode(nodeID, model, engine string) (*EngineSpeedRecord, bool) {
 	if nodeID == "" || nodeID == LocalNodeID {
 		return s.BestSpeedFor(model, engine)

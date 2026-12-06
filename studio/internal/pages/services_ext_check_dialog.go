@@ -318,7 +318,7 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 
 				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 				ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					if button(c, tr(c, "services.ext_check.action.cancel")).Clicked() {
+					if button(c, tr(c, "common.cancel")).Clicked() {
 						s.extCheckDialog.open = false
 					}
 					if outlineButton(c, tr(c, "services.ext_check.action.benchmark_anyway")).Clicked() {

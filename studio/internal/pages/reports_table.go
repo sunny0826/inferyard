@@ -99,7 +99,7 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 			Surface:     emptyCard,
 			Action: func() {
 				ui.Row(c).Wrap().Justify(ui.Center).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					primaryButton(c, tr(c, "reports.action.new_task")).OnClick(s.newBenchmark)
+					primaryButton(c, tr(c, "shell.nav.new_task")).OnClick(s.newBenchmark)
 					if len(s.sweeps) > 0 {
 						outlineButton(c, tr(c, "reports.action.view_batches")).OnClick(func() {
 							s.reportsTab = reportsTabSweeps
@@ -314,7 +314,7 @@ func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingTex
 					titleEl := ui.Text(c, primary).FontWeight(600).FontSize(t.Type.Body).
 						TextColor(t.Color.FgPrimary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 					reportTruncatedTooltip(c, titleEl, primary, headingText, t.Type.Body, 600)
-					inlineBadge(c, trf(c, "reports.list.models_count", "count", distinctModels), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					inlineBadge(c, trf(c, "common.models_count", "count", distinctModels), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
 				} else {
 					titleEl := ui.Text(c, headingText).FontWeight(600).FontSize(t.Type.Body).
 						TextColor(t.Color.FgPrimary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()

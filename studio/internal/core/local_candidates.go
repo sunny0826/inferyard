@@ -28,10 +28,6 @@ type CandidateRun struct {
 	Description   *inferyard.CandidateDescription
 }
 
-type localCandidateOrigin struct {
-	installationPath, installationKey, declarationHash string
-}
-
 type preparedBundleTarget struct {
 	bundle     string
 	bundlePath string
@@ -275,12 +271,6 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 			return nil, Err("candidate_mismatch")
 		}
 		expectedDeclSHA = declSHA
-		originPath := selected.installation
-		originKey := instKey
-		if originPath == "" {
-			originPath = description.Assets.Installation.Path
-			originKey = installationKey(originPath)
-		}
 		if selected.installation != "" {
 			s.cacheInstallationCheck(cliKey, generation, selected.path, instKey, inferyard.EngineCheck{
 				Eligible:          true,
@@ -289,12 +279,6 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 				VerificationScope: "installation_runtime_closure_only",
 			})
 		}
-		s.mu.Lock()
-		if s.candidateOrigins == nil {
-			s.candidateOrigins = map[string]localCandidateOrigin{}
-		}
-		s.candidateOrigins[candidate] = localCandidateOrigin{originPath, originKey, declSHA}
-		s.mu.Unlock()
 		descCopy := description
 		candidates = append(candidates, CandidateRun{
 			CandidatePath: candidate,

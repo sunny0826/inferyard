@@ -52,8 +52,8 @@ func (r *reportViewState) categoryView(c *ui.Context, run core.ReportRun) {
 			return
 		}
 		columns := []ui.TableColumn{
-			{Title: tr(c, "reports.tables.col_category"), MinWidth: c.Theme().Rem(12)},
-			{Title: tr(c, "reports.tables.col_pass_denominator"), MinWidth: c.Theme().Rem(14)},
+			{Title: tr(c, "common.col.category"), MinWidth: c.Theme().Rem(12)},
+			{Title: tr(c, "reports.metrics.answer_pass_detail"), MinWidth: c.Theme().Rem(14)},
 		}
 		for _, category := range categories {
 			if category.Rate.Excluded == nil || *category.Rate.Excluded > 0 {
@@ -190,10 +190,10 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 				ui.Box(c).MinWidth(tabularSampleWidth(c, pageSample, t.Type.Caption, 400)).Shrink(0).AlignItems(ui.End).Children(func() {
 					ui.Text(c, pageStatus).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 				})
-				if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "reports.tables.requests.prev_page")).Disabled(pages <= 1 || r.requestsPage == 0).Clicked() {
+				if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "common.pagination.prev_cases")).Disabled(pages <= 1 || r.requestsPage == 0).Clicked() {
 					r.requestsPage--
 				}
-				if outlineIconButton(c, remixicon.ArrowRight, tr(c, "reports.tables.requests.next_page")).Disabled(pages <= 1 || r.requestsPage >= pages-1).Clicked() {
+				if outlineIconButton(c, remixicon.ArrowRight, tr(c, "common.pagination.next_cases")).Disabled(pages <= 1 || r.requestsPage >= pages-1).Clicked() {
 					r.requestsPage++
 				}
 			})
@@ -237,7 +237,7 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 							Value: "unscorable", Label: tr(c, "reports.quality.unscorable"),
 						})
 					}
-					segmentedControl(c, tr(c, "reports.tables.col_quality"), &r.requestsFilter, filterOpts)
+					segmentedControl(c, tr(c, "common.col.quality"), &r.requestsFilter, filterOpts)
 				}
 				ui.Box(c).Grow(1)
 				outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).Disabled(!activeFilter).OnClick(func() {
@@ -275,10 +275,10 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 			visible := filtered[start:min(start+reportRequestPageSize, filteredCount)]
 			selectableTable(&r.requests, func(i int) any { return visible[i].origIndex }, func(i int) string { return visible[i].request.CaseID })
 			columns := []ui.TableColumn{
-				{Title: tr(c, "reports.tables.col_case"), MinWidth: c.Theme().Rem(13)},
-				{Title: tr(c, "reports.tables.col_category"), MinWidth: c.Theme().Rem(9)},
+				{Title: tr(c, "common.col.case"), MinWidth: c.Theme().Rem(13)},
+				{Title: tr(c, "common.col.category"), MinWidth: c.Theme().Rem(9)},
 				{Title: tr(c, "reports.tables.col_execution"), MinWidth: c.Theme().Rem(7)},
-				{Title: tr(c, "reports.tables.col_quality"), MinWidth: c.Theme().Rem(7)},
+				{Title: tr(c, "common.col.quality"), MinWidth: c.Theme().Rem(7)},
 				{Title: tr(c, "reports.tables.col_latency"), MinWidth: c.Theme().Rem(7)},
 			}
 			applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
@@ -323,10 +323,6 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 			}
 		})
 	})
-}
-
-func reportQuality(value *string) string {
-	return reportQualityFor(nil, value)
 }
 
 func reportQualityFor(c *ui.Context, value *string) string {

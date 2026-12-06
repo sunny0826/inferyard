@@ -161,7 +161,7 @@ func runScore(r core.RunSummary) string {
 }
 
 func benchmarkTaskTitle(c *ui.Context, task core.RunTask) string {
-	label := tr(c, "shell.header.context_speed")
+	label := tr(c, "common.context_speed")
 	if speed := task.ContextSpeed; task.Kind == "context_speed" && speed != nil {
 		var parts []string
 		if model := cmp.Or(strings.TrimSpace(speed.DisplayModel), strings.TrimSpace(speed.Model)); model != "" {

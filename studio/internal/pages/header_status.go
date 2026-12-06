@@ -9,7 +9,6 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
-	"inferyard/studio/internal/l10n"
 )
 
 type queueActivity struct{ running, waiting int }
@@ -217,21 +216,21 @@ func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.E
 						})
 						studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 							if canOpen {
-								if outlineIconButton(c, remixicon.ExternalLink, tr(c, "sidebar.popover.web")).
-									Label(tr(c, "sidebar.popover.web") + " · " + modelName).Clicked() {
+								if outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.web_ui")).
+									Label(tr(c, "common.web_ui") + " · " + modelName).Clicked() {
 									s.openEngineWebUI(c, uiURL)
 								}
 							}
 							if hasEndpoint {
-								if outlineIconButton(c, remixicon.Copy, tr(c, "sidebar.popover.copy")).
-									Label(tr(c, "sidebar.popover.copy") + " · " + modelName).Clicked() {
+								if outlineIconButton(c, remixicon.Copy, tr(c, "common.copy")).
+									Label(tr(c, "common.copy") + " · " + modelName).Clicked() {
 									s.copyServiceEndpoint(c, svc)
 								}
 							}
 							ui.Box(c).Grow(1)
 							stopDisabled := !s.serviceStopEnabled(svc, runActive)
-							if dangerIconButton(c, remixicon.Square, tr(c, "sidebar.popover.stop")).
-								Label(tr(c, "sidebar.popover.stop") + " · " + modelName).
+							if dangerIconButton(c, remixicon.Square, tr(c, "common.stop")).
+								Label(tr(c, "common.stop") + " · " + modelName).
 								Disabled(stopDisabled).Clicked() {
 								if svc.ServiceID != "" {
 									s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: svc.ServiceID})
@@ -295,7 +294,7 @@ func (s *viewState) sidebarQueueRow(c *ui.Context) {
 						if !terminal(task.State) {
 							task := task
 							qItems.item("sidebar-queue-"+task.TaskId, func() {
-								name := tr(c, "shell.header.context_speed")
+								name := tr(c, "common.context_speed")
 								if task.Bundle != nil {
 									name = *task.Bundle
 								}
@@ -459,32 +458,5 @@ func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 				Label(trf(c, "shell.header.status_panel_label", "label", aria))
 			popoverBody(c, panel, func() { sp.pop(func() { *sp.open = false }) })
 		})
-	}
-}
-
-func (s *viewState) closeEngineStatusPanel() {
-	if destructiveKind(s.pendingDestructive.kind) == destructiveStopEngine {
-		s.pendingDestructive = destructiveRequest{}
-	}
-}
-
-func engineStatusText(state string) string {
-	return engineStatusTextFor("", state)
-}
-
-func engineStatusTextFor(locale, state string) string {
-	switch state {
-	case "running":
-		return l10n.T(locale, "common.state.running")
-	case "starting":
-		return l10n.T(locale, "common.state.starting")
-	case "stopping":
-		return l10n.T(locale, "common.state.stopping")
-	case "failed":
-		return l10n.T(locale, "common.state.failed")
-	case "orphaned":
-		return l10n.T(locale, "shell.header.engine_orphaned")
-	default:
-		return l10n.T(locale, "common.state.stopped")
 	}
 }

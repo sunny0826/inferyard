@@ -2,12 +2,12 @@ package pages
 
 import (
 	"fmt"
+	"math"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
-	"inferyard/studio/internal/l10n"
-	"math"
 )
 
 func heading(c *ui.Context, title string, level int) ui.Element {
@@ -23,13 +23,6 @@ func heading(c *ui.Context, title string, level int) ui.Element {
 
 func section(c *ui.Context, title string, fn func()) {
 	ui.Column(c).Gap(tokens(c).Density.CardGap).Children(func() { heading(c, title, 3); fn() })
-}
-
-func configuredValue(value string) string {
-	if value == "" {
-		return l10n.TR("common.not_configured")
-	}
-	return value
 }
 
 type buttonIconSide int
@@ -49,17 +42,6 @@ func applyButtonOpticalPaddingWithMetrics(b ui.Element, m tactileButtonMetrics, 
 	default:
 		return b.Padding(0, m.PaddingX)
 	}
-}
-
-func applyButtonOpticalPadding(b ui.Element, _ designTokens, size controlSize, side buttonIconSide) ui.Element {
-	base := tactileButtonBaseLabelSize
-	switch size {
-	case sizeSM:
-		base = 12
-	case sizeLG:
-		base = 16
-	}
-	return applyButtonOpticalPaddingWithMetrics(b, tactileButtonMetricsForLabel(base), side)
 }
 
 func sizedIconLabelButton(c *ui.Context, variant components.ButtonVariant, size controlSize, side buttonIconSide, icon func() *ui.SVG, label string) ui.Element {
@@ -374,31 +356,6 @@ func (s *viewState) announceChanges(c *ui.Context) {
 		}
 	}
 	s.announcedErrors = current
-}
-
-func runColor(c *ui.Context, task core.RunTask) ui.Color {
-	if task.Queued && task.State == "starting" {
-		return stateColor(c, stateNeutral)
-	}
-	if task.Exit != nil {
-		switch task.Exit.ExitCode {
-		case 0:
-			return stateColor(c, stateSuccess)
-		case 2, 3:
-			return stateColor(c, stateWarning)
-		case 4:
-			return stateColor(c, stateDanger)
-		case 130:
-			return stateColor(c, stateNeutral)
-		}
-	}
-	switch task.State {
-	case "starting", "running", "cancelling":
-		return stateColor(c, stateActive)
-	case "failed":
-		return stateColor(c, stateDanger)
-	}
-	return stateColor(c, stateNeutral)
 }
 
 func progressTotal(total *int64) string {

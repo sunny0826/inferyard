@@ -47,13 +47,6 @@ func ProbePortExternalConnections(ctx context.Context, port int, excludePIDs []i
 	return probePortFunc(ctx, port, excludePIDs)
 }
 
-func isDefaultProbePortFunc() bool {
-	return probePortFunc != nil &&
-		reflect.ValueOf(probePortFunc).Pointer() == reflect.ValueOf(probePortWithLsof).Pointer() &&
-		lsofRunner != nil &&
-		reflect.ValueOf(lsofRunner).Pointer() == reflect.ValueOf(runLsofEstablished).Pointer()
-}
-
 func probePortWithLsof(ctx context.Context, port int, excludePIDs []int) ExternalConnProbe {
 	if runtime.GOOS == "windows" {
 		return ExternalConnProbe{Status: ExclusivityUnknown, Port: port}

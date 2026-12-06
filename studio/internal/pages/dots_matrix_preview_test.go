@@ -31,7 +31,7 @@ func TestDesignSystemDotsEngineShowcaseRendersAndMorphs(t *testing.T) {
 		t.Fatalf("click done state: %v", err)
 	}
 	tt.Advance(950 * time.Millisecond)
-	if err := tt.Click(l10n.TR("preview.ds.dots.state_failed")); err != nil {
+	if err := tt.Click(l10n.TR("common.state.failed")); err != nil {
 		t.Fatalf("click failed state: %v", err)
 	}
 	tt.Advance(950 * time.Millisecond)

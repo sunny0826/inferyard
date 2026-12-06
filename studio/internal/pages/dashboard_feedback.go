@@ -11,8 +11,8 @@ import (
 
 var knownErrorKeys = map[string]string{
 	"sweep_too_large":                                      "sweep.err.too_large",
-	"sweep_engine_unsupported":                             "sweep.err.engine_unsupported",
-	"sweep_nothing_to_run":                                 "sweep.err.nothing_to_run",
+	"sweep_engine_unsupported":                             "sweep.block.engine_unsupported",
+	"sweep_nothing_to_run":                                 "sweep.block.nothing_to_run",
 	"sweep_corrupt":                                        "sweep.err.corrupt",
 	"device_check_timeout":                                 "sweep.err.device_check_timeout",
 	"device_check_unavailable":                             "sweep.err.device_check_unavailable",
@@ -31,12 +31,12 @@ var knownErrorKeys = map[string]string{
 	"model_discovery_unreadable":                           "err.model_discovery_unreadable",
 	"service_closing":                                      "err.service_closing",
 	"run_active":                                           "err.run_active",
-	"engine_orphaned":                                      "err.engine_orphaned",
+	"engine_orphaned":                                      "core.engine.err.handle_orphan_first",
 	"engine_owner_invalid":                                 "err.engine_owner_invalid",
-	"engine_owner_write_failed":                            "err.engine_owner_write_failed",
+	"engine_owner_write_failed":                            "core.engine.err.owner_write_failed",
 	"engine_owner_remove_failed":                           "err.engine_owner_remove_failed",
-	"engine_stop_failed":                                   "err.engine_stop_failed",
-	"engine_stopping":                                      "err.engine_stopping",
+	"engine_stop_failed":                                   "core.engine.err.orphan_stop_failed",
+	"engine_stopping":                                      "common.conflict.engine_stopping",
 	"workspace_artifact_unreadable":                        "err.workspace_artifact_unreadable",
 	"workspace_busy":                                       "err.workspace_busy",
 	"engine_host_not_loopback":                             "err.engine_host_not_loopback",
@@ -56,22 +56,22 @@ var knownErrorKeys = map[string]string{
 	"incomplete":                                           "err.incomplete",
 	"run_incomplete":                                       "err.incomplete",
 	"single_run_resume_not_supported":                      "err.single_run_resume_not_supported",
-	"not_resumable":                                        "err.not_resumable",
+	"not_resumable":                                        "common.conflict.not_resumable",
 	"duration_resume_requires_new_window":                  "err.duration_resume_requires_new_window",
 	"batch_plan_not_finished":                              "err.batch_plan_not_finished",
 	"cancelled":                                            "err.cancelled",
-	"output_name_exhausted":                                "err.output_name_exhausted",
+	"output_name_exhausted":                                "core.err.output_name_exhausted",
 	"cli_blocked":                                          "err.cli_blocked",
-	"output_exists":                                        "err.output_exists",
+	"output_exists":                                        "common.conflict.output_exists",
 	"settings_incomplete":                                  "err.settings_incomplete",
 	"cli_unavailable":                                      "err.cli_unavailable",
 	"install_unsupported":                                  "err.install_unsupported",
-	"download_failed":                                      "err.download_failed",
+	"download_failed":                                      "core.install.err.download_failed",
 	"engine_install_failed":                                "err.engine_install_failed",
 	"install_checksum_failed":                              "err.install_checksum_failed",
 	"install_unpack_failed":                                "err.install_unpack_failed",
-	"install_failed":                                       "err.install_failed",
-	"cli_upgrade_failed":                                   "err.cli_upgrade_failed",
+	"install_failed":                                       "core.install.err.auto_install_failed",
+	"cli_upgrade_failed":                                   "core.install.err.auto_upgrade_failed",
 	"install_version_unknown":                              "err.install_version_unknown",
 	"ac_power_required":                                    "err.ac_power_required",
 	"chat_template_unavailable":                            "err.chat_template_unavailable",
@@ -138,7 +138,7 @@ var knownErrorKeys = map[string]string{
 	"binding_progress_changed":                             "err.binding_progress_changed",
 	"report_unreadable":                                    "err.report_unreadable",
 	"report_export_failed":                                 "err.report_export_failed",
-	"unsupported_report_format":                            "err.unsupported_report_format",
+	"unsupported_report_format":                            "core.report.err.unsupported_format",
 	"model_context_unsupported":                            "err.model_context_unsupported",
 	"initial_service_not_idle":                             "err.initial_service_not_idle",
 	"service_not_idle":                                     "err.service_not_idle",
@@ -198,7 +198,7 @@ var knownErrorKeys = map[string]string{
 	"available_ram_below_threshold":                        "err.available_ram_below_threshold",
 	"vram_unobservable":                                    "err.vram_unobservable",
 	"free_vram_below_threshold":                            "err.free_vram_below_threshold",
-	"unsupported_format":                                   "err.unsupported_report_format",
+	"unsupported_format":                                   "core.report.err.unsupported_format",
 	"node_offline":                                         "core.err.node_offline",
 	"node_platform_unknown":                                "core.err.node_platform_unknown",
 	"remote_rpc_failed":                                    "core.err.remote_rpc_failed",
@@ -277,7 +277,7 @@ func (s *viewState) feedback(c *ui.Context) {
 				if s.refreshFailureCode == "workspace_artifact_unreadable" {
 					s.cleanWorkspaceArtifactsButton(c)
 				}
-				refreshIconButton(c, tr(c, "dashboard.feedback.retry"), s.refreshing).OnClick(s.refreshAction)
+				refreshIconButton(c, tr(c, "common.retry"), s.refreshing).OnClick(s.refreshAction)
 				if outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
 					s.refreshFailure = ""
 					s.refreshFailureCode = ""
@@ -326,7 +326,7 @@ func (s *viewState) cliUpgradeErrorMessage(c *ui.Context, e *core.ApiError) stri
 		return ""
 	}
 	if e.Code == "cli_upgrade_failed" {
-		return tr(c, "err.cli_upgrade_failed")
+		return tr(c, "core.install.err.auto_upgrade_failed")
 	}
 	detail := resolveErrorHeadlineText(e)
 	return trf(c, "onboarding.cli.auto_upgrade_failed", "error", detail)
@@ -339,11 +339,11 @@ func (s *viewState) cliUpgradeBanner(c *ui.Context) {
 		headline := s.cliUpgradeErrorMessage(c, s.cliUpgrade.Error)
 		errorRecoveryBannerWithHeadline(c, "", headline, s.cliUpgrade.Error, func() {
 			upgrading := s.actionBusy("upgrade-cli") || s.cliAutoUpgradeActive()
-			if primaryActionButton(c, tr(c, "dashboard.feedback.retry"), upgrading).Disabled(s.busy || upgrading).Clicked() {
+			if primaryActionButton(c, tr(c, "common.retry"), upgrading).Disabled(s.busy || upgrading).Clicked() {
 				s.upgradeCLI()
 			}
 			if s.selected != "settings" {
-				if button(c, tr(c, "onboarding.setup.open_settings")).Disabled(s.busy).Clicked() {
+				if button(c, tr(c, "common.action.go_settings")).Disabled(s.busy).Clicked() {
 					s.openGeneralSettings()
 				}
 			}

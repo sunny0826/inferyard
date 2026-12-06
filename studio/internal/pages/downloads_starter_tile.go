@@ -231,7 +231,7 @@ func renderStarterRowMetricColumns(c *ui.Context, opt starterOption, showScoreCo
 		if opt.RecommendedContext > 0 {
 			ctxVal = starterContextShort(opt.RecommendedContext)
 		}
-		cell(44, tr(c, "downloads.starter.metric.context"), ctxVal, t.Color.FgPrimary, opt.RecommendedContext > 0)
+		cell(44, tr(c, "common.context"), ctxVal, t.Color.FgPrimary, opt.RecommendedContext > 0)
 	})
 }
 
@@ -255,7 +255,7 @@ func renderStarterTileMetrics(c *ui.Context, opt starterOption) {
 			starterTileMetric(c, tr(c, "downloads.starter.metric.ram"), formatDownloadBytes(opt.EstimatedRAMBytes))
 		}
 		if opt.RecommendedContext > 0 {
-			starterTileMetric(c, tr(c, "downloads.starter.metric.context"), starterContextShort(opt.RecommendedContext))
+			starterTileMetric(c, tr(c, "common.context"), starterContextShort(opt.RecommendedContext))
 		}
 	})
 }
@@ -275,7 +275,7 @@ func (s *viewState) renderStarterRecommendedArgsStrip(c *ui.Context, key string,
 		applyMaterial(c, ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
 			inlineBadge(c, tr(c, "downloads.starter.recommended_args"), stateInfo, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			ui.Text(c, argsText).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(160)
-			outlineButton(c, tr(c, "downloads.action.copy")).Label(tr(c, "downloads.starter.copy_recommended_args_label")).OnClick(func() {
+			outlineButton(c, tr(c, "common.copy")).Label(tr(c, "downloads.starter.copy_recommended_args_label")).OnClick(func() {
 				s.copyDownloadText(c, tr(c, "downloads.copy_subject.recommended_args"), argsText)
 			})
 		})
@@ -285,7 +285,7 @@ func (s *viewState) renderStarterRecommendedArgsStrip(c *ui.Context, key string,
 func (s *viewState) renderStarterInstalledCTAs(c *ui.Context, chosen starterOption) {
 	if svc, running := s.findRunningStarterService(chosen); running {
 		if usageURL, ok := serviceLocalURL(svc); ok {
-			if outlineButton(c, tr(c, "services.card.action.usage")).Clicked() {
+			if outlineButton(c, tr(c, "common.usage_examples")).Clicked() {
 				s.openServiceUsageDrawer(usageURL, s.serviceModelTitle(c, svc), serviceEngineTitle(svc))
 			}
 		}

@@ -150,10 +150,6 @@ func (s *Service) RecentServices() []ServicePreset {
 	return s.RecentNodeServices(LocalNodeID)
 }
 
-func (s *Service) ServicePresetFor(model, engine string) (ServicePreset, bool) {
-	return s.NodeServicePresetFor(LocalNodeID, model, engine)
-}
-
 func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
 	preset.NodeID = normalizePresetNodeID(preset.NodeID)
 	preset.PresetName = strings.TrimSpace(preset.PresetName)
@@ -238,10 +234,6 @@ type ServicePresetKey struct {
 	Model      string
 	Engine     string
 	PresetName string
-}
-
-func (s *Service) DeleteServicePreset(model, engine, presetName string) error {
-	return s.DeleteNodeServicePreset(LocalNodeID, model, engine, presetName)
 }
 
 func (s *Service) deleteNodeServicePresets(nodeID string, keys []ServicePresetKey) (int, error) {

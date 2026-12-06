@@ -52,7 +52,6 @@ type emptyStateSurface int
 const (
 	emptySunken emptyStateSurface = iota
 	emptyCard
-	emptyInline
 )
 
 type emptyStateOptions struct {
@@ -61,17 +60,6 @@ type emptyStateOptions struct {
 	Description string
 	Surface     emptyStateSurface
 	Action      func()
-}
-
-func buttonRadiusForSize(_ designTokens, size controlSize) float32 {
-	base := tactileButtonBaseLabelSize
-	switch size {
-	case sizeSM:
-		base = 12
-	case sizeLG:
-		base = 16
-	}
-	return tactileButtonMetricsForLabel(base).Radius
 }
 
 func styleButtonSize(c *ui.Context, b ui.Element, size controlSize) ui.Element {

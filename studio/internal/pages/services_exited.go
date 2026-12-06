@@ -11,10 +11,6 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
-func (s *viewState) hasActiveExitNotice() bool {
-	return len(s.effectiveExitedNotices()) > 0
-}
-
 func (s *viewState) renderExitedServiceCard(c *ui.Context) {
 	notices := s.effectiveExitedNotices()
 	t := tokens(c)

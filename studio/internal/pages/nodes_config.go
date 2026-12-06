@@ -76,7 +76,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 							MinWidth(nodeStatusBadgeMinWidth(c))
 						if ver := s.nodeCLIVersion(node); ver != "" {
 							cliKind := stateNeutral
-							cliLabel := trf(c, "nodes.cli_version", "version", ver)
+							cliLabel := trf(c, "common.cli_version", "version", ver)
 							if s.nodeCLIOutdated(node) {
 								cliKind = stateWarning
 								cliLabel = trf(c, "nodes.cli_outdated", "version", ver)
@@ -216,11 +216,11 @@ func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
 	if compactLayout(c) {
 		cols = 1
 	}
-	missing := tr(c, "device.missing")
+	missing := tr(c, "common.unknown")
 	cpuModel := deviceMeasurementFor(c, hw, "cpu_model", false)
 	cpuSub := ""
 	if cores := hw.valueWithMissing("logical_cpus", ""); cores != "" {
-		cpuSub = trf(c, "nodes.config.tile.cores", "cores", cores)
+		cpuSub = trf(c, "common.gpu_cores", "cores", cores)
 	}
 	gpuTitle, gpuSub := "—", ""
 	gpuObj := hw.object("gpu")
@@ -303,7 +303,7 @@ func serviceMetricTileWithIcon(c *ui.Context, radius float32, label, value, sub 
 }
 
 func (s *viewState) renderConnectionMetadataCard(c *ui.Context, node core.NodeSnapshot) {
-	missing := tr(c, "device.missing")
+	missing := tr(c, "common.unknown")
 	valOrMissing := func(v string) string {
 		if strings.TrimSpace(v) == "" {
 			return missing
@@ -332,9 +332,9 @@ func (s *viewState) renderConnectionMetadataCard(c *ui.Context, node core.NodeSn
 		if cliVer != "" {
 			cliVer = "v" + cliVer
 		}
-		deviceRow(c, tr(c, "nodes.config.field.cli"), valOrMissing(cliVer))
+		deviceRow(c, tr(c, "common.cli_version_label"), valOrMissing(cliVer))
 		if node.Record.NodeID != core.LocalNodeID && node.Record.AutostartInstalled != nil {
-			autoLabel := tr(c, "nodes.config.autostart_off")
+			autoLabel := tr(c, "common.not_installed")
 			if *node.Record.AutostartInstalled {
 				autoLabel = tr(c, "nodes.config.autostart_on")
 			}

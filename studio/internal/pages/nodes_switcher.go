@@ -22,17 +22,6 @@ func nodeDisplayName(node core.NodeSnapshot) string {
 	return node.Record.NodeID
 }
 
-func nodePlatformLabel(node core.NodeSnapshot) string {
-	if hardware := core.FormatNodeHardwareSummary(node.Record.HardwareSummary, node.DeviceSnapshot.Snapshot); hardware != "" {
-		return hardware
-	}
-	platform := strings.TrimSpace(node.Record.Platform)
-	if platform == "" {
-		platform = strings.TrimSpace(node.Record.OS + " " + node.Record.Arch)
-	}
-	return platform
-}
-
 func nodeHardware(snapshot deviceObject) deviceObject {
 	if snapshot == nil {
 		return nil
@@ -130,9 +119,9 @@ func (s *viewState) formatNodeAgo(c *ui.Context, ts time.Time) string {
 	case diff < time.Minute:
 		return tr(c, "nodes.time.just_now")
 	case diff < time.Hour:
-		return trf(c, "nodes.time.minutes_ago", "count", max(1, int(diff.Minutes())))
+		return trf(c, "common.time.minutes_ago", "count", max(1, int(diff.Minutes())))
 	case diff < 24*time.Hour:
-		return trf(c, "nodes.time.hours_ago", "count", max(1, int(diff.Hours())))
+		return trf(c, "common.time.hours_ago", "count", max(1, int(diff.Hours())))
 	default:
 		return trf(c, "nodes.time.days_ago", "count", max(1, int(diff.Hours()/24)))
 	}

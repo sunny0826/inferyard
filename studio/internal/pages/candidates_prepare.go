@@ -150,7 +150,7 @@ func (s *viewState) startBenchmark() {
 			if e != nil {
 				s.failedBundle = s.task.bindings.failedBundle
 			} else {
-				s.resolveProgressToast("benchmark-report-toast", l10n.TR("models.benchmark.report_ready"), l10n.TR("models.benchmark.view_report"), func() {
+				s.resolveProgressToast("benchmark-report-toast", l10n.TR("models.benchmark.report_ready"), l10n.TR("common.action.view_report"), func() {
 					s.navigateTo("reports", "")
 				})
 			}
@@ -319,7 +319,7 @@ func (s *viewState) retryBenchmark() {
 			if e != nil {
 				s.failedBundle = s.task.bindings.failedBundle
 			} else {
-				s.resolveProgressToast("benchmark-report-toast", l10n.TR("models.benchmark.report_ready"), l10n.TR("models.benchmark.view_report"), func() {
+				s.resolveProgressToast("benchmark-report-toast", l10n.TR("models.benchmark.report_ready"), l10n.TR("common.action.view_report"), func() {
 					s.navigateTo("reports", "")
 				})
 			}

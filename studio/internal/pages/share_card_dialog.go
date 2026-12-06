@@ -228,7 +228,7 @@ func shareCardTemplateLabelKey(tpl shareCardTemplate) string {
 func (s *viewState) shareCardDialog(c *ui.Context) {
 	st := s.shareCard
 	open := st != nil && st.open
-	title := tr(c, "share_card.dialog.title")
+	title := tr(c, "share_card.action.export")
 	if !open {
 		studioDialog(c.Key("share-card-dialog"), &open, components.DialogOptions{Label: title}, nil)
 		return
@@ -262,7 +262,7 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 					inlineBadge(c, sizeLabel, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
 				}
 				ui.Spacer(c)
-				if outlineIconButton(c, remixicon.X, tr(c, "share_card.dialog.close")).Clicked() {
+				if outlineIconButton(c, remixicon.X, tr(c, "common.close")).Clicked() {
 					open = false
 				}
 			})
@@ -355,10 +355,10 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 					}
 
 					prevTheme := st.opts.ThemeMode
-					shareCardSegmented(c, tr(c, "share_card.field.appearance"), &st.opts.ThemeMode, []shareCardSegOpt[string]{
+					shareCardSegmented(c, tr(c, "common.appearance"), &st.opts.ThemeMode, []shareCardSegOpt[string]{
 						{Label: tr(c, "share_card.theme.follow"), Value: core.ThemeSystem},
-						{Label: tr(c, "share_card.theme.light"), Value: core.ThemeLight},
-						{Label: tr(c, "share_card.theme.dark"), Value: core.ThemeDark},
+						{Label: tr(c, "common.theme.light"), Value: core.ThemeLight},
+						{Label: tr(c, "common.theme.dark"), Value: core.ThemeDark},
 					})
 					if st.opts.ThemeMode != prevTheme {
 						changed = true
@@ -392,7 +392,7 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 
 			ready := len(st.pngBytes) > 0 && !st.rendering && !st.exporting
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				if button(c, tr(c, "share_card.dialog.cancel")).Clicked() {
+				if button(c, tr(c, "common.cancel")).Clicked() {
 					open = false
 				}
 				ui.Spacer(c)

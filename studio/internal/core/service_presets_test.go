@@ -134,8 +134,8 @@ func TestDeleteAndPruneServicePresetsNodeAndNamedIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.DeleteServicePreset(model, engine, ""); err != nil {
-		t.Fatalf("DeleteServicePreset default failed: %v", err)
+	if err := s.DeleteNodeServicePreset(LocalNodeID, model, engine, ""); err != nil {
+		t.Fatalf("DeleteNodeServicePreset default failed: %v", err)
 	}
 	local := s.RecentServices()
 	if len(local) != 2 {
@@ -160,8 +160,8 @@ func TestDeleteAndPruneServicePresetsNodeAndNamedIsolation(t *testing.T) {
 		t.Fatalf("expected only named preset remaining, got %+v", local)
 	}
 
-	if err := s.DeleteServicePreset(model, engine, "64K Q8"); err != nil {
-		t.Fatalf("DeleteServicePreset named failed: %v", err)
+	if err := s.DeleteNodeServicePreset(LocalNodeID, model, engine, "64K Q8"); err != nil {
+		t.Fatalf("DeleteNodeServicePreset named failed: %v", err)
 	}
 	if len(s.RecentServices()) != 0 {
 		t.Fatalf("expected 0 local presets remaining, got %+v", s.RecentServices())

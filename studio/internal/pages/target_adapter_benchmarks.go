@@ -155,7 +155,7 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 		label := computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng))
 		unsupportedLocal := w.selected && eng.Kind == "local_installation"
 		if unsupportedLocal {
-			label = label + " · " + tr(c, "engine.badge.ineligible")
+			label = label + " · " + tr(c, "common.unavailable")
 		}
 		engineOpts = append(engineOpts, components.NativeSelectOption[string]{Value: eng.Name, Label: label, Disabled: unsupportedLocal})
 	}
@@ -201,11 +201,11 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 			if s.sweepModeSwitch(c) {
 				return
 			}
-			s.modelSelectField(c, "remote-benchmark-model-select", tr(c, "services.params.model_label"), s.activeModelMetadata(s.model), &s.model, modelOpts)
+			s.modelSelectField(c, "remote-benchmark-model-select", tr(c, "common.model"), s.activeModelMetadata(s.model), &s.model, modelOpts)
 			if len(engineOpts) == 0 {
 				noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: tr(c, "models.serve.drawer.no_engine")})
 			} else {
-				s.engineSelectField(c, "remote-benchmark-engine-select", tr(c, "services.params.engine_label"), "", &s.engine, engineOpts)
+				s.engineSelectField(c, "remote-benchmark-engine-select", tr(c, "common.engine"), "", &s.engine, engineOpts)
 			}
 			if s.sweepSelection(c) {
 				return
@@ -286,7 +286,7 @@ func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.Node
 	if compactLayout(c) {
 		cols = 1
 	}
-	ui.Field(c, tr(c, "dashboard.candidate.bundle"), func() {
+	ui.Field(c, tr(c, "common.task_set"), func() {
 		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
 			for _, b := range bundles {
 				bundle := b

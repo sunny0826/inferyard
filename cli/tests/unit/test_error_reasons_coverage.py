@@ -6,9 +6,7 @@ import ast
 import re
 from pathlib import Path
 
-from inferyard.contracts.error_reasons import SAFE_REASONS, SAFE_REASONS_C, safe_reason
-from inferyard.contracts.error_reasons_catalog_a import SAFE_REASONS_A
-from inferyard.contracts.error_reasons_catalog_b import SAFE_REASONS_B
+from inferyard.contracts.error_reasons import SAFE_REASONS, safe_reason
 from inferyard.errors import EvidenceError, PreflightError
 
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "inferyard"
@@ -56,7 +54,7 @@ def test_all_preflight_and_evidence_error_literals_are_registered() -> None:
 
 
 def test_safe_reasons_shards_are_disjoint_and_snake_case() -> None:
-    assert len(SAFE_REASONS) == len(SAFE_REASONS_A) + len(SAFE_REASONS_B) + len(SAFE_REASONS_C)
+    assert SAFE_REASONS
     bad = [code for code in SAFE_REASONS if not SNAKE_CASE.fullmatch(code)]
     assert not bad, f"Non-snake_case reasons in SAFE_REASONS: {bad}"
 

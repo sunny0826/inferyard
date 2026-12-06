@@ -17,7 +17,6 @@ from pathlib import Path
 
 from inferyard.platforms.device_gpu_windows import (
     amd_windows_snapshot as _win_amd_snapshot,
-    parse_windows_amd_adapters as _win_parse_amd,
     windows_cpu_features as _windows_cpu_features,
 )
 
@@ -307,10 +306,6 @@ def amd_linux_snapshot(
     if not devices:
         return {"status": "unavailable", "reason": "no_amd_devices", "devices": []}
     return {"status": "observed", "source": "sysfs_drm", "devices": devices}
-
-
-def _parse_windows_amd_adapters(stdout: str) -> list[dict]:
-    return _win_parse_amd(stdout, _AMD_PCI_ARCH)
 
 
 def amd_windows_snapshot(*, winreg_mod=None, allow_powershell: bool = True) -> dict:

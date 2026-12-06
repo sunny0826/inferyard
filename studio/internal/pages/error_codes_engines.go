@@ -1,7 +1,5 @@
 package pages
 
-import "inferyard/studio/internal/l10n"
-
 var localEngineErrorKeys = map[string]string{
 	"local_engine_installation_changed":                   "err.local.installation_changed",
 	"local_engine_installation_unreadable":                "err.local.installation_invalid",
@@ -92,11 +90,4 @@ var localEngineErrorKeys = map[string]string{
 	"polystrata_gguf_unmatched_model":                     "err.polystrata.gguf_unmatched_model",
 	"polystrata_data_dir_mismatch":                        "err.polystrata.data_dir_mismatch",
 	"polystrata_sibling_migration_risk":                   "err.polystrata.sibling_migration_risk",
-}
-
-func humanLocalEngineCode(code string) (string, bool) {
-	if key, ok := localEngineErrorKeys[code]; ok {
-		return l10n.TR(key), true
-	}
-	return "", false
 }

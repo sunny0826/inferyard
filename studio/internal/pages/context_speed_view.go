@@ -224,7 +224,7 @@ func speedResultFolds(c *ui.Context, w *speedWorkspace, r *speedTask) {
 func speedTable(c *ui.Context, state *pageTableState, label string, summaryTask *speedTask, rows []speedSample) {
 	first := ui.TableColumn{Title: tr(c, "speed.col.sample"), Width: c.Theme().Rem(6)}
 	if summaryTask != nil {
-		first = ui.TableColumn{Title: tr(c, "speed.col.model_engine"), MinWidth: c.Theme().Rem(14)}
+		first = ui.TableColumn{Title: tr(c, "common.col.model_engine"), MinWidth: c.Theme().Rem(14)}
 	}
 	columns := []ui.TableColumn{
 		first,
@@ -232,7 +232,7 @@ func speedTable(c *ui.Context, state *pageTableState, label string, summaryTask 
 		{Title: tr(c, "speed.col.prompt_tokens"), MinWidth: c.Theme().Rem(11)},
 		{Title: tr(c, "speed.col.input_time"), MinWidth: c.Theme().Rem(9)},
 		{Title: tr(c, "speed.col.prefill"), MinWidth: c.Theme().Rem(9)},
-		{Title: tr(c, "speed.col.decode"), MinWidth: c.Theme().Rem(9)},
+		{Title: tr(c, "common.col.decode_tps"), MinWidth: c.Theme().Rem(9)},
 	}
 	loc := contextLocale(c)
 	selectableTable(state, func(i int) any { return i }, func(i int) string { return l10n.Tf(loc, "speed.table.row_label", "index", i+1) })
@@ -299,8 +299,8 @@ func (s *viewState) speedHistoryView(c *ui.Context) {
 		selectableTable(&w.historyTable, func(i int) any { return w.history[i].id }, func(i int) string { return w.history[i].id })
 		applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
 			pageTable(c.Key("speed-history"), &w.historyTable, tr(c, "speed.history.table_label"), []ui.TableColumn{
-				{Title: tr(c, "speed.history.col_task"), MinWidth: c.Theme().Rem(17)}, {Title: tr(c, "speed.col.model_engine"), MinWidth: c.Theme().Rem(20)},
-				{Title: tr(c, "speed.history.col_context"), MinWidth: c.Theme().Rem(6)}, {Title: tr(c, "speed.history.col_status"), MinWidth: c.Theme().Rem(8)},
+				{Title: tr(c, "speed.history.col_task"), MinWidth: c.Theme().Rem(17)}, {Title: tr(c, "common.col.model_engine"), MinWidth: c.Theme().Rem(20)},
+				{Title: tr(c, "common.context"), MinWidth: c.Theme().Rem(6)}, {Title: tr(c, "common.status"), MinWidth: c.Theme().Rem(8)},
 			}, len(w.history), func(row, col int) {
 				r := w.history[row]
 				switch col {

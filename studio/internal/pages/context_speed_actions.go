@@ -193,7 +193,7 @@ func speedReasonsLabel(loc string, codes []string) string {
 	for _, code := range codes {
 		reasons = append(reasons, humanSpeedReason(loc, code))
 	}
-	return strings.Join(reasons, l10n.T(loc, "speed.list_sep"))
+	return strings.Join(reasons, l10n.T(loc, "common.list_separator"))
 }
 
 func speedMissingLabels(loc string, c inferyard.SpeedColumns) string {
@@ -202,9 +202,9 @@ func speedMissingLabels(loc string, c inferyard.SpeedColumns) string {
 		metric string
 		reason *string
 	}{
-		{"speed.metric.context", c.Context.MissingReason},
+		{"common.context", c.Context.MissingReason},
 		{"speed.metric.prompt_length", c.PromptLength.MissingReason},
-		{"speed.metric.input_time", c.Time.MissingReason},
+		{"common.metric.input_time", c.Time.MissingReason},
 		{"speed.metric.prefill", c.Prefill.MissingReason},
 		{"speed.metric.decode", c.Decode.MissingReason},
 	} {
@@ -213,5 +213,5 @@ func speedMissingLabels(loc string, c inferyard.SpeedColumns) string {
 				"metric", l10n.T(loc, item.metric), "reason", humanSpeedReason(loc, *item.reason)))
 		}
 	}
-	return strings.Join(missing, l10n.T(loc, "speed.missing_sep"))
+	return strings.Join(missing, l10n.T(loc, "common.semicolon_separator"))
 }

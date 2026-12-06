@@ -28,8 +28,6 @@ func normalizePresetNodeID(nodeID string) string {
 	return trimmed
 }
 
-type RecentServiceRecord = ServicePreset
-
 type servicePresetStore struct {
 	Version int             `json:"version"`
 	Presets []ServicePreset `json:"presets"`

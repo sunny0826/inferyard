@@ -156,7 +156,7 @@ func TestOverviewInstalledRecommendationLaunchesConfigureAndViewService(t *testi
 	if s.selected != "overview" || !s.serviceParams.open {
 		t.Fatalf("expected Configure CTA to open global service params drawer from overview: page=%q open=%v", s.selected, s.serviceParams.open)
 	}
-	if !tt.HasText(l10n.TR("services.params.action.start")) {
+	if !tt.HasText(l10n.TR("common.action.start_service")) {
 		t.Fatalf("expected service params drawer rendered over overview: %v", tt.Texts())
 	}
 	if s.serviceParams.engine != "llama-cpp · Metal" || s.serviceParams.model != "Qwen3-8B-Q4_K_M.gguf" {

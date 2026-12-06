@@ -17,9 +17,9 @@ type appearanceOption struct {
 }
 
 var appearanceOptions = []appearanceOption{
-	{value: core.ThemeSystem, labelKey: "settings.appearance.system", icon: remixicon.Monitor},
-	{value: core.ThemeLight, labelKey: "settings.appearance.light", icon: remixicon.Sun},
-	{value: core.ThemeDark, labelKey: "settings.appearance.dark", icon: remixicon.Moon},
+	{value: core.ThemeSystem, labelKey: "common.follow_system", icon: remixicon.Monitor},
+	{value: core.ThemeLight, labelKey: "common.theme.light", icon: remixicon.Sun},
+	{value: core.ThemeDark, labelKey: "common.theme.dark", icon: remixicon.Moon},
 }
 
 func themeFromSettings(v core.SettingsResponse) string {
@@ -76,7 +76,7 @@ func (s *viewState) appearanceSettingRows(c *ui.Context) {
 
 	ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, tr(c, "settings.appearance.heading")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(c, tr(c, "common.appearance")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 			if selected == core.ThemeSystem {
 				current := tr(c, "settings.appearance.current_light")
 				if c.Theme().Dark {

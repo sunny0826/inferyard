@@ -78,10 +78,6 @@ func formatCompareBytes(value *float64) string {
 	return fmt.Sprintf("%.1f GiB", *value/(1<<30))
 }
 
-func compareRequestSummary(request *core.ReportRequest) string {
-	return compareRequestSummaryFor(nil, request)
-}
-
 func compareRequestSummaryFor(c *ui.Context, request *core.ReportRequest) string {
 	if request == nil {
 		return compareMissing

@@ -75,7 +75,7 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 		it := rec.Items[i]
 		click(t, tt, fmt.Sprintf("#%d", it.Index+1))
 		tt.Frame()
-		click(t, tt, fmt.Sprintf("%s · #%d", l10n.TR("sweep.action.view_report"), it.Index+1))
+		click(t, tt, fmt.Sprintf("%s · #%d", l10n.TR("common.action.view_report"), it.Index+1))
 		tt.Frame()
 		if s.selected != "reports" || s.openedReport == nil || s.openedReport.index == nil || len(s.openedReport.index.Runs) != 1 {
 			t.Fatalf("item %d View Report button failed", i)

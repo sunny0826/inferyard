@@ -77,10 +77,6 @@ func (s *viewState) openServiceParamsDrawerForPreset(preset core.ServicePreset) 
 	s.serviceParams.lastLookupKey = preset.Engine + "\x00" + preset.Model
 }
 
-func (s *viewState) openServiceParamsDrawerForRunning() {
-	s.openServiceParamsDrawerForService(s.engineState)
-}
-
 func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
 	modelName := strings.TrimSpace(st.ModelName)
 	if modelName == "" {

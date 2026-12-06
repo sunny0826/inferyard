@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import contextvars
 import sys
-from contextlib import contextmanager
 from inferyard.errors import PreflightError
 
 
@@ -13,7 +11,6 @@ SYNCHRONIZE = 0x00100000
 PROCESS_ACCESS = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE
 WAIT_FAILED = 0xFFFFFFFF
 
-_CURRENT: contextvars.ContextVar = contextvars.ContextVar("windows_lab_api", default=None)
 _REAL = None
 
 
@@ -26,23 +23,7 @@ def _bounded_open_process(open_process, pid: int):
     return open_process(PROCESS_ACCESS, False, pid)
 
 
-@contextmanager
-def override_windows_lab_api(api):
-    """Install a fake API for unit tests. A fake result is not a Windows measurement."""
-
-    if api is None:
-        raise PreflightError("lab_windows_api_unavailable")
-    token = _CURRENT.set(api)
-    try:
-        yield api
-    finally:
-        _CURRENT.reset(token)
-
-
 def current_windows_lab_api():
-    api = _CURRENT.get()
-    if api is not None:
-        return api
     if sys.platform != "win32":
         raise PreflightError("lab_windows_api_unavailable")
     global _REAL

@@ -229,10 +229,6 @@ def _gguf_asset_from_info(info: dict, stem: str) -> dict:
     }
 
 
-def _gguf_asset(path: Path, stem: str) -> dict:
-    return _gguf_asset_from_info(inspect_gguf_file(path, fallback_name=stem), stem)
-
-
 def inspect_gguf_entries(paths: list[Path], *, metadata_reader=read_metadata) -> list[dict]:
     """Inspect GGUF files, collapsing multi-shard sets per directory into single model entries."""
     standalone: list[Path] = []

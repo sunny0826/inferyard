@@ -22,17 +22,6 @@ func cardInsetWell(c *ui.Context, el ui.Element) ui.Element {
 	return el
 }
 
-func cardFooterBar(c *ui.Context, actions func()) {
-	if actions == nil {
-		return
-	}
-	t := tokens(c)
-	ui.Column(c).FillWidth().Gap(t.Density.Stack).Padding(t.Density.Tight, 0, 0, 0).Children(func() {
-		cardDivider(c)
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(actions)
-	})
-}
-
 func cardSettingRow(c *ui.Context, title, description string, control func()) {
 	t := tokens(c)
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {

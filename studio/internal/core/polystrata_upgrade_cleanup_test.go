@@ -116,15 +116,13 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 	if _, err := os.Stat(poly5Dir); !os.IsNotExist(err) {
 		t.Fatalf("expected old poly.5 dir removed, stat err=%v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "strata-q2_0-retained-1.json")); !os.IsNotExist(err) {
-		t.Fatalf("must not create redundant strata-q2_0-retained-1.json when surviving model exists")
+	if _, err := os.Stat(sharedCfg); err != nil {
+		t.Fatalf("expected shared model config in dataDir to remain intact: %v", err)
 	}
 
-	_ = os.Remove(sharedCfg)
 	_ = os.RemoveAll(poly6Dir)
 	poly5Inst = setupPolystrataV0220InstallFixture(t, poly5Dir, dataDir, "0.2.20", polystrataDefaultSourceURL, polystrataDefaultSourceSHA256)
-	writeFullCfg(filepath.Join(poly5Dir, "terminal", "strata-q2_0.json"), poly5Dir)
-	writeStrataConfigFixture(t, filepath.Join(poly5Dir, "terminal", "strata-gemma4.json"), "gemma4-q4_k_m", []string{
+	writeStrataConfigFixture(t, filepath.Join(dataDir, "strata-gemma4.json"), "gemma4-q4_k_m", []string{
 		"--model", extraGGUF, "--max-context", "16384",
 	})
 
@@ -263,20 +261,16 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 		t.Fatalf("expected single deletable PolyStrata · v0.2.20-poly.6 after upgrade, got %+v", afterReg.Engines)
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "strata-q2_0.json")); err != nil {
-		t.Fatalf("primary model strata-q2_0.json must migrate to shared dataDir on pure-engine upgrade: %v", err)
+		t.Fatalf("primary model strata-q2_0.json in dataDir must remain intact after pure-engine upgrade: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "strata-gemma4.json")); err != nil {
-		t.Fatalf("uncovered secondary model strata-gemma4.json must migrate to dataDir: %v", err)
+		t.Fatalf("secondary model strata-gemma4.json in dataDir must remain intact after pure-engine upgrade: %v", err)
 	}
 
 	extDataDir := filepath.Join(base, "custom-ps-data")
-	extSecondaryGGUF := filepath.Join(extDataDir, "models", "lfm25-Q4_K_M", "lfm25.gguf")
-	mustWriteFile(t, extSecondaryGGUF, bytes.Repeat([]byte("l"), 256), 0o600)
+	mustMkdir(t, extDataDir)
 	oldCustomDir := filepath.Join(ws, "engines", "polystrata-custom-old")
 	oldCustomInst := setupPolystrataV0220InstallFixture(t, oldCustomDir, extDataDir, "0.2.20", polystrataDefaultSourceURL, polystrataDefaultSourceSHA256)
-	writeStrataConfigFixture(t, filepath.Join(oldCustomDir, "terminal", "strata-lfm25.json"), "lfm25-q4_k_m", []string{
-		"--model", extSecondaryGGUF, "--max-context", "8192",
-	})
 	upSvc.settingsMu.Lock()
 	upSvc.settings.EngineInstallations = append(upSvc.settings.EngineInstallations, oldCustomInst)
 	upSvc.settingsMu.Unlock()
@@ -287,12 +281,6 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 		entry: registryEntry{path: oldCustomInst, rawPath: oldCustomInst, installation: oldCustomInst, family: "polystrata"},
 	}
 	newPoly6Inst := filepath.Join(ws, "engines", "polystrata-v0.2.20-poly.6", "installation.json")
-	upSvc.cleanupReplacedManagedPolystrataEngine(replacedCustom, newPoly6Inst)
-	if _, err := os.Stat(oldCustomDir); err != nil {
-		t.Fatalf("expected oldCustomDir kept when custom external data_dir secondary config cannot migrate: %v", err)
-	}
-
-	_ = os.Remove(filepath.Join(oldCustomDir, "terminal", "strata-lfm25.json"))
 	upSvc.mu.Lock()
 	upSvc.orphan = &orphanEngine{state: EngineState{State: "orphaned"}}
 	upSvc.mu.Unlock()
@@ -305,7 +293,7 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 	upSvc.mu.Unlock()
 	upSvc.cleanupReplacedManagedPolystrataEngine(replacedCustom, newPoly6Inst)
 	if _, err := os.Stat(oldCustomDir); !os.IsNotExist(err) {
-		t.Fatalf("expected oldCustomDir removed once s.orphan cleared and all configs covered, stat err=%v", err)
+		t.Fatalf("expected oldCustomDir removed once s.orphan cleared, stat err=%v", err)
 	}
 }
 

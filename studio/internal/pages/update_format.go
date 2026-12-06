@@ -11,10 +11,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func updateBadgePresentation(st core.UpdateState) (label string, kind stateKind, icon func() *ui.SVG, animated bool) {
-	return updateBadgePresentationFor("", st)
-}
-
 func updateBadgePresentationFor(locale string, st core.UpdateState) (label string, kind stateKind, icon func() *ui.SVG, animated bool) {
 	switch st.State {
 	case core.UpdateAvailable:
@@ -56,10 +52,6 @@ func updateBadgePresentationFor(locale string, st core.UpdateState) (label strin
 	default:
 		return "", stateNeutral, remixicon.Info, false
 	}
-}
-
-func updateSettingsStatus(st core.UpdateState) (string, stateKind) {
-	return updateSettingsStatusFor("", st)
 }
 
 func updateSettingsStatusFor(locale string, st core.UpdateState) (string, stateKind) {
@@ -123,10 +115,6 @@ func formatUpdateProgress(st core.UpdateState) string {
 		done += " · " + formatBytes(&bps) + "/s"
 	}
 	return done
-}
-
-func formatUpdateWorkloadWarning(w core.UpdateActiveWorkloads) string {
-	return formatUpdateWorkloadWarningFor("", w)
 }
 
 func formatUpdateWorkloadWarningFor(locale string, w core.UpdateActiveWorkloads) string {

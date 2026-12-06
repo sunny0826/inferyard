@@ -284,15 +284,6 @@ func (b EnginePlatformBuild) TotalBytes() int64 {
 	return total
 }
 
-func (b EnginePlatformBuild) HasSHA256() bool {
-	for _, artifact := range b.Artifacts {
-		if strings.TrimSpace(artifact.SHA256) != "" {
-			return true
-		}
-	}
-	return false
-}
-
 func (b EnginePlatformBuild) CanDirectDownloadOn(currentPlatform string) bool {
 	return b.AcquireMode == EngineAcquireDirect && (b.Platform == currentPlatform || b.Platform == "any")
 }
@@ -360,10 +351,6 @@ func ModelFormatLabel(format string) string {
 	default:
 		return format
 	}
-}
-
-func CatalogPlatforms() []string {
-	return []string{"darwin/arm64", "darwin/amd64", "windows/amd64", "linux/amd64", "linux/arm64"}
 }
 
 func cloneEnginePlatformBuild(b EnginePlatformBuild) EnginePlatformBuild {

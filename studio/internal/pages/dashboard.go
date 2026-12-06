@@ -133,12 +133,12 @@ func (s *viewState) benchmarkWorkflowSteps(c *ui.Context) ([]workflowStepItem, i
 		bindSummary = s.engineState.Endpoint
 	}
 	items := []workflowStepItem{
-		{Label: tr(c, "dashboard.stage.prepare")},
+		{Label: tr(c, "common.stage.prepare")},
 		{Label: tr(c, "dashboard.stage.device_check")},
 		{Label: tr(c, "dashboard.stage.configure"), Summary: configSummary},
-		{Label: tr(c, "dashboard.stage.bind"), Summary: bindSummary},
-		{Label: tr(c, "dashboard.stage.run")},
-		{Label: tr(c, "dashboard.stage.report")},
+		{Label: tr(c, "common.stage.bind"), Summary: bindSummary},
+		{Label: tr(c, "common.stage.run")},
+		{Label: tr(c, "common.report")},
 	}
 	return items, step, failed, stepText, stepKind
 }
@@ -161,8 +161,8 @@ func speedWorkflowSteps(c *ui.Context, current int, failed bool, r *speedTask) (
 		}
 	}
 	items := []workflowStepItem{
-		{Label: tr(c, "speed.step.prepare"), Summary: configSummary},
-		{Label: tr(c, "speed.step.bind")},
+		{Label: tr(c, "common.stage.prepare"), Summary: configSummary},
+		{Label: tr(c, "common.stage.bind")},
 		{Label: tr(c, "speed.step.plan")},
 		{Label: tr(c, "speed.step.measure"), Summary: measureSummary},
 		{Label: tr(c, "speed.step.read")},
@@ -474,7 +474,7 @@ func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool)
 		} else {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row).Children(func() {
 				ui.Text(c, tr(c, "dashboard.report.open_hint")).Grow(1).MinWidth(0)
-				primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_report")).OnClick(func() { s.selected = "reports" })
+				primaryIconButton(c, remixicon.Eye, tr(c, "common.action.view_report")).OnClick(func() { s.selected = "reports" })
 			})
 		}
 	case "done":

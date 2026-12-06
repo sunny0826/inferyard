@@ -2,6 +2,14 @@ package dots
 
 import "math"
 
+type Outcome string
+
+const (
+	OutcomeNone    Outcome = ""
+	OutcomeSuccess Outcome = "success"
+	OutcomeFailure Outcome = "failure"
+)
+
 type PatternName string
 
 const (
@@ -11,31 +19,12 @@ const (
 	PatternBreathe      PatternName = "breathe"
 	PatternScan         PatternName = "scan"
 	PatternRadar        PatternName = "radar"
-	PatternSpiral       PatternName = "spiral"
-	PatternBounce       PatternName = "bounce"
 	PatternEqualizer    PatternName = "equalizer"
 	PatternTyping       PatternName = "typing"
-	PatternWave         PatternName = "wave"
-	PatternRain         PatternName = "rain"
-	PatternSparkle      PatternName = "sparkle"
-	PatternPlasma       PatternName = "plasma"
-	PatternMetaballs    PatternName = "metaballs"
-	PatternForms        PatternName = "forms"
-	PatternRipple       PatternName = "ripple"
-	PatternSnake        PatternName = "snake"
 	PatternHelix        PatternName = "helix"
 	PatternHeartbeat    PatternName = "heartbeat"
-	PatternFill         PatternName = "fill"
 	PatternProgress     PatternName = "progress"
 	PatternProgressRing PatternName = "progressRing"
-	PatternVoice        PatternName = "voice"
-	PatternMarquee      PatternName = "marquee"
-	PatternLife         PatternName = "life"
-	PatternSand         PatternName = "sand"
-	PatternFlock        PatternName = "flock"
-	PatternReaction     PatternName = "reaction"
-	PatternSwell        PatternName = "swell"
-	PatternConfetti     PatternName = "confetti"
 	PatternSpectrum     PatternName = "spectrum"
 	PatternCheck        PatternName = "check"
 	PatternCross        PatternName = "cross"
@@ -43,377 +32,214 @@ const (
 
 var AllPatterns = []PatternName{
 	PatternOrbit, PatternSpinner, PatternPulse, PatternBreathe, PatternScan,
-	PatternRadar, PatternSpiral, PatternBounce, PatternEqualizer, PatternTyping,
-	PatternWave, PatternRain, PatternSparkle, PatternPlasma, PatternMetaballs,
-	PatternForms, PatternRipple, PatternSnake, PatternHelix, PatternHeartbeat,
-	PatternFill, PatternProgress, PatternProgressRing, PatternVoice, PatternMarquee,
-	PatternLife, PatternSand, PatternFlock, PatternReaction, PatternSwell,
-	PatternConfetti, PatternSpectrum, PatternCheck, PatternCross,
+	PatternRadar, PatternEqualizer, PatternTyping, PatternHelix, PatternHeartbeat,
+	PatternProgress, PatternProgressRing, PatternSpectrum, PatternCheck, PatternCross,
 }
 
-func f64Ptr(v float64) *float64 { return &v }
-func intPtr(v int) *int         { return &v }
-
-var builtinPatterns = buildBuiltinPatterns()
-
-func buildBuiltinPatterns() map[PatternName]*ScenePattern {
-	t := vRef(RefT)
-	unit := vRef(RefUnit)
-	width := vRef(RefWidth)
-	height := vRef(RefHeight)
-
-	const growth = 3.9
-	sweep := vKeys([]Stop{{0, 0.5}, {0.5, 0.5 + growth}, {1, 0.5}}, EaseInOut)
-	tail := vAdd(vMul(t, vConst(tau*2-growth)), vKeys([]Stop{{0, 0}, {0.5, 0}, {1, growth}}, EaseInOut))
-
-	ringAt := func(offset float64) SceneField {
-		k := vMod(vAdd(t, vConst(offset)), vConst(1))
-		arc := SceneForm{
-			Form: "arc", Radius: vPtr(vAdd(vConst(0.08), vMul(k, vConst(0.92)))),
-			Start: vPtr(vConst(0)), Sweep: vPtr(vConst(tau)), Width: vPtr(vConst(0.3)),
-		}
-		return SceneField{Op: "paint", Form: &arc, Light: vPtr(vPow(vSub(vConst(1), k), vConst(0.8)))}
-	}
-
-	behind := vMod(vSub(vMul(t, vConst(tau)), vRef(RefAngle)), vConst(tau))
-
-	wind := vEase(EaseInOut, vSub(vConst(1), vAbs(vSub(vMul(t, vConst(2)), vConst(1)))))
-
-	squash := vAdd(vConst(1), vMul(vConst(0.35), vSmooth(vConst(0.12), vConst(0), vMin(t, vSub(vConst(1), t)))))
-
-	eqLevel := vAdd(vConst(0.12), vMul(vConst(0.78), vPow(vNoise(vMul(vRef(RefCol), vConst(1.7)), vConst(0.3), vMul(t, vConst(5)), 5), vConst(1.6))))
-
-	hop := vPow(vSin(vMul(vConst(math.Pi), vMin(vConst(1), vDiv(vMod(vSub(t, vMul(vRef(RefI), vConst(0.14))), vConst(1)), vConst(0.45))))), vConst(2))
-
-	drop := vMod(vAdd(vMul(t, vAdd(vConst(1), vFloor(vMul(vRef(RefSeed), vConst(2))))), vRef(RefSeed)), vConst(1))
-
-	ang := vMul(t, vConst(tau))
-
-	ringsField := SceneField{
-		Op: "fit",
-		Of: &SceneField{
-			Op: "light",
-			Value: vPtr(vMul(
-				vPow(vClamp(vSin(vSub(vMul(vRef(RefR), vConst(9)), vMul(t, vConst(tau*2))))), vConst(2)),
-				vExp(vMul(vRef(RefR), vConst(-1.4))),
-			)),
-		},
-	}
-
-	phase := vAdd(vMul(t, vConst(tau)), vMul(vRef(RefV), vConst(2.6)))
-	strand := vMul(vSin(phase), vMin(vConst(0.7), vMul(width, vConst(0.8))))
-	strandAt := func(x, depth SceneValue) SceneValue {
-		return vMul(vCoverage(vSub(vAbs(vSub(vRef(RefU), x)), vMul(unit, vConst(0.3)))), depth)
-	}
-
-	surface := vAdd(
-		vMul(vConst(-1), vKeys([]Stop{{0, -1.15}, {0.45, 0.45}, {0.6, 0.45}, {1, -1.15}}, EaseInOut), vAdd(height, unit)),
-		vMul(vConst(0.12), vSin(vAdd(vMul(vRef(RefU), vConst(3.5)), vMul(t, vConst(tau*2))))),
-	)
-
-	filled := vSub(vMul(vRef(RefInput), vAdd(vMul(width, vConst(2)), unit)), vAdd(width, vMul(unit, vConst(0.5))))
-
-	loud := vMul(
-		vAdd(height, unit),
-		vAdd(vConst(0.08), vMul(vRef(RefInput), vAdd(vConst(0.35), vMul(vConst(0.65), vNoise(vMul(vRef(RefCol), vConst(1.3)), vConst(0), vMul(t, vConst(4)), 4))))),
-	)
-
-	flight := vMod(vAdd(t, vRef(RefSeed)), vConst(1))
-
-	late := vMax(vConst(0), vSub(t, vConst(0.6)))
-	crossStroke := func(a, b Point, from, to float64) SceneForm {
-		return SceneForm{
-			Form: "polyline", Points: []Point{a, b},
-			Width: vPtr(vConst(0.27)), UpTo: vPtr(vKeys([]Stop{{from, 0}, {to, 1}}, EaseOut)),
-		}
-	}
-
-	orbitDot := fOrbiting(vConst(0.17), vConst(0.62), vAdd(vSpin(1), vMul(vRef(RefI), vConst(math.Pi))))
-	orbitRepeat := SceneForm{Form: "repeat", Count: 2, Of: &orbitDot}
-
-	scanBox := SceneForm{Form: "box", W: vPtr(vMul(unit, vConst(0.45))), H: vPtr(vAdd(height, unit))}
-	scanPlace := SceneForm{Form: "place", Of: &scanBox, X: vPtr(vMul(vKeys([]Stop{{0, -1}, {0.5, 1}, {1, -1}}, EaseInOut), vAdd(width, unit)))}
-
-	spiralForm := fOrbiting(vConst(0.15), vAdd(vConst(0.15), vMul(wind, vConst(0.62))), vMul(wind, vConst(tau*1.75)))
-
-	bounceBox := SceneForm{Form: "box", W: vPtr(vMul(vConst(0.24), squash)), H: vPtr(vDiv(vConst(0.24), squash)), R: vPtr(vDiv(vConst(0.24), squash))}
-	bouncePlace := SceneForm{
-		Form: "place", Of: &bounceBox,
-		Y: vPtr(vAdd(
-			vSub(height, vConst(0.24)),
-			vMul(vConst(-1), vPow(vSin(vMul(t, vConst(math.Pi))), vConst(0.8)), vAdd(vSub(height, vConst(0.24)), vConst(0.6))),
-			vSub(vConst(0.24), vDiv(vConst(0.24), squash)),
-		)),
-	}
-
-	typingDisc := fDisc(
-		vConst(0.2),
-		vMul(vSub(vRef(RefI), vConst(1)), vMin(vConst(0.55), vMul(width, vConst(0.55)))),
-		vMul(vConst(-1), hop, vMin(vConst(0.42), vMul(height, vConst(0.9)))),
-	)
-	typingRepeat := SceneForm{Form: "repeat", Count: 3, Of: &typingDisc}
-
-	triPoly := SceneForm{Form: "polygon", Sides: 3, Radius: vPtr(vConst(0.72))}
-	formsCycle := SceneForm{
-		Form: "cycle",
-		List: []SceneForm{
-			{Form: "circle", Radius: vPtr(vConst(0.6))},
-			{Form: "box", W: vPtr(vConst(0.5)), H: vPtr(vConst(0.5)), R: vPtr(vConst(0.08))},
-			{Form: "place", Of: &triPoly, Y: vPtr(vConst(0.12))},
-			{Form: "star", Tips: 5, Radius: vPtr(vConst(0.75)), Depth: vPtr(vConst(0.48))},
-		},
-	}
-
-	snakeForm := SceneForm{
-		Form: "dot", Radius: vPtr(vMul(unit, vConst(0.45))),
-		Points: []Point{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}, At: &t, Closed: true, Stretch: true,
-	}
-	heartbeatForm := SceneForm{
-		Form: "dot", Radius: vPtr(vMul(unit, vConst(0.45))),
-		Points: []Point{{-1, 0}, {-0.35, 0}, {-0.2, -0.25}, {-0.08, 0.75}, {0.06, -0.95}, {0.2, 0.3}, {0.32, 0}, {1, 0}},
-		At:     &t, Stretch: true,
-	}
-
-	crossUnion := SceneForm{
-		Form: "union",
-		List: []SceneForm{
-			crossStroke(Point{-0.5, -0.5}, Point{0.5, 0.5}, 0.05, 0.35),
-			crossStroke(Point{0.5, -0.5}, Point{-0.5, 0.5}, 0.30, 0.60),
-		},
-	}
-
-	m := map[PatternName]*ScenePattern{
-		PatternOrbit: {
-			Key: "orbit", DurationMs: 1400,
-			Light: SceneField{Op: "fit", Of: ptrField(fieldTrail(SceneField{Op: "paint", Form: &orbitRepeat}, 0.3, 8))},
-		},
-		PatternSpinner: {
-			Key: "spinner", DurationMs: 1600,
-			Light: fieldFitted(SceneForm{
-				Form: "arc", Radius: vPtr(vConst(0.62)),
-				Start: vPtr(vAdd(tail, vMul(sweep, vConst(0.5)))), Sweep: &sweep, Width: vPtr(vConst(0.26)),
-			}, nil, 0),
-		},
-		PatternPulse: {
-			Key: "pulse", DurationMs: 1800,
-			Light: SceneField{Op: "fit", Of: &SceneField{Op: "brightest", List: []SceneField{ringAt(0), ringAt(0.5)}}},
-		},
-		PatternBreathe: {
-			Key: "breathe", DurationMs: 2400,
-			Light: fieldFitted(
-				SceneForm{Form: "circle", Radius: vPtr(vPulse(vConst(0.22), vConst(0.62), 1))},
-				vPtr(vPulse(vConst(0.45), vConst(1), 1)), 1.2,
-			),
-		},
-		PatternScan: {
-			Key: "scan", DurationMs: 1800,
-			Light: fieldTrail(SceneField{Op: "paint", Form: &scanPlace}, 0.14, 6),
-		},
-		PatternRadar: {
-			Key: "radar", DurationMs: 2000,
-			Light: SceneField{
-				Op: "fit",
-				Of: &SceneField{
-					Op: "light",
-					Value: vPtr(vMul(
-						vClamp(vAdd(vConst(0.5), vDiv(vSub(vConst(0.95), vRef(RefR)), unit))),
-						vMax(
-							vCoverage(vMul(vMin(behind, vSub(vConst(tau), behind)), vRef(RefR))),
-							vMul(vConst(0.7), vPow(vClamp(vSub(vConst(1), vDiv(behind, vConst(math.Pi*0.9)))), vConst(3))),
-						),
-					)),
-				},
-			},
-		},
-		PatternSpiral: {
-			Key: "spiral", DurationMs: 2200,
-			Light: SceneField{Op: "fit", Of: ptrField(fieldTrail(SceneField{Op: "paint", Form: &spiralForm}, 0.16, 8))},
-		},
-		PatternBounce: {
-			Key: "bounce", DurationMs: 1100,
-			Light: fieldFitted(bouncePlace, nil, 0),
-		},
-		PatternEqualizer: {
-			Key: "equalizer", DurationMs: 1600,
-			Light: SceneField{
-				Op:    "light",
-				Value: vPtr(vAdd(vConst(0.5), vDiv(vSub(vRef(RefV), vSub(height, vMul(eqLevel, vConst(2), vAdd(height, vMul(unit, vConst(0.5)))))), unit))),
-			},
-		},
-		PatternTyping: {
-			Key: "typing", DurationMs: 1400,
-			Light: SceneField{Op: "paint", Form: &typingRepeat},
-		},
-		PatternWave: {
-			Key: "wave", DurationMs: 1800,
-			Light: SceneField{
-				Op: "light",
-				Value: vPtr(vCoverage(vSub(
-					vAbs(vSub(vRef(RefV), vMul(vMax(height, unit), vConst(0.7), vSin(vSub(vMul(vRef(RefU), vConst(2.6)), vMul(t, vConst(tau))))))),
-					vMul(unit, vConst(0.45)),
-				))),
-			},
-		},
-		PatternRain: {
-			Key: "rain", DurationMs: 1600,
-			Light: fieldTrail(SceneField{
-				Op: "particles", Count: 7,
-				X:    vPtr(vSub(vMul(vFloor(vAdd(vConst(0.5), vMul(vDiv(vRef(RefI), vConst(6)), vConst(2), vDiv(width, unit)))), unit), width)),
-				Y:    vPtr(vAdd(vSub(vConst(-0.5), height), vMul(drop, vAdd(vMul(height, vConst(2)), vConst(1))))),
-				Size: vPtr(vMul(unit, vConst(0.4))),
-			}, 0.08, 5),
-		},
-		PatternSparkle: {
-			Key: "sparkle", DurationMs: 2400,
-			Light: SceneField{Op: "sparkle", Density: 0.2, Rate: 2},
-		},
-		PatternPlasma: {
-			Key: "plasma", DurationMs: 4000, Most: 13,
-			Light: SceneField{
-				Op: "light",
-				Value: vPtr(vSmooth(vConst(0.38), vConst(0.82), vNoise(
-					vAdd(vMul(vRef(RefU), vConst(2.2)), vConst(4)),
-					vAdd(vMul(vRef(RefV), vConst(2.2)), vConst(4)),
-					vMul(t, vConst(3)), 3,
-				))),
-			},
-		},
-		PatternMetaballs: {
-			Key: "metaballs", DurationMs: 3200,
-			Light: fieldFitted(SceneForm{
-				Form: "smoothUnion", K: vPtr(vConst(0.42)),
-				List: []SceneForm{
-					fDisc(vConst(0.26), vMul(vSin(ang), vConst(0.45)), vMul(vCos(vMul(ang, vConst(2))), vConst(0.32))),
-					fDisc(vConst(0.22), vMul(vCos(ang), vConst(0.5)), vMul(vSin(ang), vConst(0.45))),
-					fDisc(vConst(0.20), vMul(vSin(vMul(ang, vConst(-2))), vConst(0.35)), vMul(vCos(vMul(ang, vConst(-1))), vConst(0.5))),
-				},
-			}, nil, 0.6),
-		},
-		PatternForms: {
-			Key: "forms", DurationMs: 4800,
-			Light: fieldFitted(SceneForm{Form: "place", Angle: vPtr(vMul(t, vConst(math.Pi))), Of: &formsCycle}, nil, 0),
-		},
-		PatternRipple: {Key: "ripple", DurationMs: 2000, Most: 13, Light: ringsField},
-		PatternSnake: {
-			Key: "snake", DurationMs: 2400,
-			Light: fieldTrail(SceneField{Op: "paint", Form: &snakeForm}, 0.22, 10),
-		},
-		PatternHelix: {
-			Key: "helix", DurationMs: 2000,
-			Light: SceneField{
-				Op: "light",
-				Value: vPtr(vMax(
-					strandAt(strand, vAdd(vConst(0.55), vMul(vConst(0.45), vCos(phase)))),
-					strandAt(vMul(strand, vConst(-1)), vSub(vConst(0.55), vMul(vConst(0.45), vCos(phase)))),
-				)),
-			},
-		},
-		PatternHeartbeat: {
-			Key: "heartbeat", DurationMs: 1800,
-			Light: fieldTrail(SceneField{Op: "paint", Form: &heartbeatForm}, 0.3, 12),
-		},
-		PatternFill: {
-			Key: "fill", DurationMs: 2800,
-			Light: SceneField{Op: "light", Value: vPtr(vCoverage(vSub(surface, vRef(RefV))))},
-		},
-		PatternProgress: {
-			Key: "progress", DurationMs: 1600, InputSteps: 33,
-			Light: SceneField{
-				Op: "brightest",
-				List: []SceneField{
-					{Op: "light", Value: vPtr(vCoverage(vSub(vRef(RefU), filled)))},
-					{Op: "gain", Of: &SceneField{Op: "sparkle", Density: 0.12, Rate: 2}, By: vPtr(vConst(0.35))},
-				},
-			},
-		},
-		PatternProgressRing: {
-			Key: "progressRing", DurationMs: 1600, InputSteps: 33,
-			Light: fieldFitted(
-				SceneForm{
-					Form: "arc", Radius: vPtr(vConst(0.66)),
-					Start: vPtr(vMul(vRef(RefInput), vConst(math.Pi))),
-					Sweep: vPtr(vMul(vRef(RefInput), vConst(tau))),
-					Width: vPtr(vConst(0.24)),
-				},
-				vPtr(vAdd(vConst(0.75), vMul(vConst(0.25), vPulse(vConst(0), vConst(1), 2)))), 0,
-			),
-		},
-		PatternVoice: {
-			Key: "voice", DurationMs: 1200, InputSteps: 9,
-			Light: SceneField{Op: "light", Value: vPtr(vCoverage(vSub(vAbs(vRef(RefV)), loud)))},
-		},
-		PatternMarquee: {
-			Key: "marquee", DurationMs: 4000,
-			Light: SceneField{Op: "text", Text: "LOADING", Font: Font5x7, Scroll: 1},
-		},
-		PatternLife: {
-			Key: "life", DurationMs: 4000, Most: 13,
-			Light: SceneField{Op: "life", Sim: SimulationParams{Density: f64Ptr(0.35), Steps: intPtr(12)}},
-		},
-		PatternSand: {
-			Key: "sand", DurationMs: 4000, Most: 13,
-			Light: SceneField{Op: "sand", Sim: SimulationParams{Rate: f64Ptr(0.5)}},
-		},
-		PatternFlock: {
-			Key: "flock", DurationMs: 4000, Most: 13,
-			Light: SceneField{Op: "flock", Sim: SimulationParams{Count: intPtr(6)}},
-		},
-		PatternReaction: {
-			Key: "reaction", DurationMs: 5000, Most: 13,
-			Light: SceneField{Op: "reaction"},
-		},
-		PatternSwell: {
-			Key: "swell", DurationMs: 2000,
-			Light: ringsField, Scale: ptrField(ringsField),
-		},
-		PatternConfetti: {
-			Key: "confetti", DurationMs: 2400,
-			Light: fieldTrail(SceneField{
-				Op: "particles", Count: 8,
-				X:     vPtr(vMul(vSin(vMul(vRef(RefSeed), vConst(tau))), flight, vConst(1.1))),
-				Y:     vPtr(vMul(vConst(-1), vCos(vMul(vRef(RefSeed), vConst(tau))), flight, vConst(1.1))),
-				Size:  vPtr(vMul(unit, vConst(0.45))),
-				Light: vPtr(vSub(vConst(1), flight)),
-			}, 0.06, 4),
-			Angle: &SceneField{Op: "light", Value: vPtr(vMod(vAdd(vMul(t, vConst(2)), vMul(vRef(RefIndex), vConst(0.13))), vConst(1)))},
-		},
-		PatternSpectrum: {
-			Key: "spectrum", DurationMs: 3000,
-			Light: SceneField{
-				Op:    "light",
-				Value: vPtr(vAdd(vConst(0.35), vMul(vConst(0.65), vPow(vClamp(vSin(vAdd(vMul(vRef(RefU), vConst(3)), vMul(t, vConst(tau))))), vConst(1.5))))),
-			},
-			Tint: &SceneField{
-				Op:    "light",
-				Value: vPtr(vMod(vAdd(vMul(vRef(RefU), vConst(0.25)), vMul(vRef(RefV), vConst(0.15)), t), vConst(1))),
-			},
-		},
-		PatternCheck: {
-			Key: "check", DurationMs: 900, Once: true, Outcome: OutcomeSuccess,
-			Light: fieldFitted(
-				SceneForm{
-					Form: "polyline", Points: []Point{{-0.58, 0.02}, {-0.16, 0.44}, {0.6, -0.42}},
-					Width: vPtr(vConst(0.27)), UpTo: vPtr(vKeys([]Stop{{0.05, 0}, {0.55, 1}}, EaseOut)),
-				},
-				vPtr(vKeys([]Stop{{0, 0.75}, {0.55, 1}, {1, 0.92}}, EaseInOut)), 0.5,
-			),
-		},
-		PatternCross: {
-			Key: "cross", DurationMs: 900, Once: true, Outcome: OutcomeFailure,
-			Light: fieldFitted(
-				SceneForm{
-					Form: "place",
-					X:    vPtr(vMul(vSin(vMul(late, vConst(40))), vConst(0.12), vSub(vConst(1), vEase(EaseOut, vDiv(late, vConst(0.4)))))),
-					Of:   &crossUnion,
-				},
-				nil, 0.5,
-			),
-		},
-	}
-	return m
+type sampleState struct {
+	t, input, u, v, unit, width, height float64
+	index, col                          int
 }
 
-func ptrField(f SceneField) *SceneField { return &f }
+type sampleFunc func(s *sampleState) float64
+
+type ScenePattern struct {
+	Key              string
+	DurationMs       float64
+	Most, InputSteps int
+	Once             bool
+	Outcome          Outcome
+	light, tint      sampleFunc
+}
+
+func coverage(d, unit float64) float64 { return Clamp01(0.75 - d/unit) }
+
+func pulseWave(low, high, t, beats float64) float64 {
+	return mix(low, high, 0.5-math.Cos(tau*t*beats)/2)
+}
+
+func paint(d, unit, light, glow float64) float64 {
+	sd := d/unit - 0.25
+	fill := Clamp01(0.5 - sd)
+	if glow > 0 && sd > 0 {
+		fill = max(fill, math.Exp(-sd/glow)*0.45)
+	}
+	return fill * light
+}
+
+func withFit(fn sampleFunc) sampleFunc {
+	return func(s *sampleState) float64 {
+		scale := min(s.width, s.height)
+		if scale == 0 {
+			scale = 1
+		}
+		f := *s
+		f.u, f.v, f.unit, f.width, f.height = s.u/scale, s.v/scale, s.unit/scale, s.width/scale, s.height/scale
+		return fn(&f)
+	}
+}
+
+func withTrail(length float64, samples int, fn sampleFunc) sampleFunc {
+	return func(s *sampleState) float64 {
+		light, savedT := fn(s), s.t
+		for step := 1; step <= samples; step++ {
+			s.t = wrap(savedT-(length*float64(step))/float64(samples), 1)
+			light = max(light, fn(s)*math.Pow(1-float64(step)/float64(samples+1), 1.6))
+		}
+		s.t = savedT
+		return light
+	}
+}
+
+var (
+	heartbeatPts = []Point{{-1, 0}, {-0.35, 0}, {-0.2, -0.25}, {-0.08, 0.75}, {0.06, -0.95}, {0.2, 0.3}, {0.32, 0}, {1, 0}}
+	checkPts     = []Point{{-0.58, 0.02}, {-0.16, 0.44}, {0.6, -0.42}}
+	crossPts     = [2][]Point{{{-0.5, -0.5}, {0.5, 0.5}}, {{0.5, -0.5}, {-0.5, 0.5}}}
+)
+
+var builtinPatterns = map[PatternName]*ScenePattern{
+	PatternOrbit: {
+		Key: "orbit", DurationMs: 1400,
+		light: withFit(withTrail(0.3, 8, func(s *sampleState) float64 {
+			cx, cy := math.Sin(s.t*tau)*0.62, -math.Cos(s.t*tau)*0.62
+			return paint(min(math.Hypot(s.u-cx, s.v-cy), math.Hypot(s.u+cx, s.v+cy))-0.17, s.unit, 1, 0)
+		})),
+	},
+	PatternSpinner: {
+		Key: "spinner", DurationMs: 1600,
+		light: withFit(func(s *sampleState) float64 {
+			const growth = 3.9
+			sweep, tailBump := 0.5+growth*easeInOut(s.t*2), 0.0
+			if s.t > 0.5 {
+				k := easeInOut((s.t - 0.5) * 2)
+				sweep, tailBump = (0.5+growth)-growth*k, growth*k
+			}
+			tail := s.t*(tau*2-growth) + tailBump
+			return paint(sdArc(s.u, s.v, 0.62, tail+sweep*0.5, sweep)-0.13, s.unit, 1, 0)
+		}),
+	},
+	PatternPulse: {
+		Key: "pulse", DurationMs: 1800,
+		light: withFit(func(s *sampleState) float64 {
+			r := math.Hypot(s.u, s.v)
+			ring := func(off float64) float64 {
+				k := wrap(s.t+off, 1)
+				return paint(math.Abs(r-(0.08+k*0.92))-0.15, s.unit, math.Pow(1-k, 0.8), 0)
+			}
+			return max(ring(0), ring(0.5))
+		}),
+	},
+	PatternBreathe: {
+		Key: "breathe", DurationMs: 2400,
+		light: withFit(func(s *sampleState) float64 {
+			return paint(math.Hypot(s.u, s.v)-pulseWave(0.22, 0.62, s.t, 1), s.unit, pulseWave(0.45, 1, s.t, 1), 1.2)
+		}),
+	},
+	PatternScan: {
+		Key: "scan", DurationMs: 1800,
+		light: withTrail(0.14, 6, func(s *sampleState) float64 {
+			pos := -1 + 2*easeInOut(s.t*2)
+			if s.t > 0.5 {
+				pos = 1 - 2*easeInOut((s.t-0.5)*2)
+			}
+			return paint(sdBox(s.u-pos*(s.width+s.unit), s.v, s.unit*0.45, s.height+s.unit), s.unit, 1, 0)
+		}),
+	},
+	PatternRadar: {
+		Key: "radar", DurationMs: 2000,
+		light: withFit(func(s *sampleState) float64 {
+			r := math.Hypot(s.u, s.v)
+			behind := wrap(s.t*tau-wrap(angleOf(s.u, s.v), tau), tau)
+			beam := coverage(min(behind, tau-behind)*r, s.unit)
+			wake := 0.7 * math.Pow(Clamp01(1-behind/(math.Pi*0.9)), 3)
+			return Clamp01(Clamp01(0.5+(0.95-r)/s.unit) * max(beam, wake))
+		}),
+	},
+	PatternEqualizer: {
+		Key: "equalizer", DurationMs: 1600,
+		light: func(s *sampleState) float64 {
+			level := 0.12 + 0.78*math.Pow(math.Abs(noise3(float64(s.col)*1.7, 0.3, s.t*5, 5)), 1.6)
+			top := s.height - level*2*(s.height+s.unit*0.5)
+			return Clamp01(0.5 + (s.v-top)/s.unit)
+		},
+	},
+	PatternTyping: {
+		Key: "typing", DurationMs: 1400,
+		light: func(s *sampleState) float64 {
+			xStep, yLift, d := min(0.55, s.width*0.55), min(0.42, s.height*0.9), math.Inf(1)
+			for i := 0; i < 3; i++ {
+				hop := math.Sin(math.Pi * min(1.0, wrap(s.t-float64(i)*0.14, 1)/0.45))
+				d = min(d, math.Hypot(s.u-float64(i-1)*xStep, s.v+hop*hop*yLift)-0.2)
+			}
+			return paint(d, s.unit, 1, 0)
+		},
+	},
+	PatternHelix: {
+		Key: "helix", DurationMs: 2000,
+		light: func(s *sampleState) float64 {
+			phase := s.t*tau + s.v*2.6
+			strand, depth := math.Sin(phase)*min(0.7, s.width*0.8), 0.45*math.Cos(phase)
+			a := coverage(math.Abs(s.u-strand)-s.unit*0.3, s.unit) * (0.55 + depth)
+			b := coverage(math.Abs(s.u+strand)-s.unit*0.3, s.unit) * (0.55 - depth)
+			return Clamp01(max(a, b))
+		},
+	},
+	PatternHeartbeat: {
+		Key: "heartbeat", DurationMs: 1800,
+		light: withTrail(0.3, 12, func(s *sampleState) float64 {
+			pt := pointAlong(heartbeatPts, s.t)
+			return paint(math.Hypot(s.u-pt[0]*s.width, s.v-pt[1]*s.height)-s.unit*0.45, s.unit, 1, 0)
+		}),
+	},
+	PatternProgress: {
+		Key: "progress", DurationMs: 1600, InputSteps: 33,
+		light: func(s *sampleState) float64 {
+			bar := coverage(s.u-(s.input*(s.width*2+s.unit)-(s.width+s.unit*0.5)), s.unit)
+			beat := s.t*2 + hash(float64(s.index+7))
+			round := math.Floor(beat)
+			if hash(float64(s.index*3)+wrap(round, 2)) < 0.12 {
+				sn := math.Sin((beat - round) * math.Pi)
+				return max(bar, sn*sn*0.35)
+			}
+			return bar
+		},
+	},
+	PatternProgressRing: {
+		Key: "progressRing", DurationMs: 1600, InputSteps: 33,
+		light: withFit(func(s *sampleState) float64 {
+			d := sdArc(s.u, s.v, 0.66, s.input*math.Pi, s.input*tau) - 0.12
+			return paint(d, s.unit, 0.75+0.25*pulseWave(0, 1, s.t, 2), 0)
+		}),
+	},
+	PatternSpectrum: {
+		Key: "spectrum", DurationMs: 3000,
+		light: func(s *sampleState) float64 {
+			return Clamp01(0.35 + 0.65*math.Pow(Clamp01(math.Sin(s.u*3+s.t*tau)), 1.5))
+		},
+		tint: func(s *sampleState) float64 { return wrap(s.u*0.25+s.v*0.15+s.t, 1) },
+	},
+	PatternCheck: {
+		Key: "check", DurationMs: 900, Once: true, Outcome: OutcomeSuccess,
+		light: withFit(func(s *sampleState) float64 {
+			upTo := easeOut(Clamp01((s.t - 0.05) / 0.50))
+			lit := 0.75 + 0.25*easeInOut(Clamp01(s.t/0.55))
+			if s.t > 0.55 {
+				lit = 1.0 - 0.08*easeInOut(Clamp01((s.t-0.55)/0.45))
+			}
+			return paint(sdPolyline(s.u, s.v, checkPts, upTo)-0.135, s.unit, lit, 0.5)
+		}),
+	},
+	PatternCross: {
+		Key: "cross", DurationMs: 900, Once: true, Outcome: OutcomeFailure,
+		light: withFit(func(s *sampleState) float64 {
+			late := max(0.0, s.t-0.6)
+			x := s.u - math.Sin(late*40)*0.12*(1-easeOut(Clamp01(late/0.4)))
+			d1 := sdPolyline(x, s.v, crossPts[0], easeOut(Clamp01((s.t-0.05)/0.30)))
+			d2 := sdPolyline(x, s.v, crossPts[1], easeOut(Clamp01((s.t-0.30)/0.30)))
+			return paint(min(d1, d2)-0.135, s.unit, 1, 0.5)
+		}),
+	},
+}
 
 func PatternOf(name PatternName) *ScenePattern {
 	if p, ok := builtinPatterns[name]; ok {

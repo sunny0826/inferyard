@@ -126,7 +126,7 @@ func (s *viewState) detailView(c *ui.Context) {
 			})
 			wholeRound := !s.remoteView() && s.task.stage != ""
 			cancelOption := destructiveOption{
-				kind: destructiveCancelRun, id: t.TaskId, label: tr(c, "detail.cancel.label"), confirmLabel: tr(c, "detail.cancel.confirm"),
+				kind: destructiveCancelRun, id: t.TaskId, label: tr(c, "common.confirm.cancel_run.label"), confirmLabel: tr(c, "common.confirm.cancel_run.confirm"),
 				prompt:   cancelRunPrompt(wholeRound),
 				disabled: (s.remoteView() && !s.activeNodeOnline()) || (s.busy && s.task.stage == "") || terminal(t.State) || t.State == "cancelling",
 			}
@@ -238,7 +238,7 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 	isRunning := !terminal(d.Task.State) && d.Task.State != "cancelling"
 	applyMaterial(c, ui.Column(c.Key("inline-detail-cases-card-"+d.Task.TaskId)).FillWidth().MinWidth(0).Gap(tok.Density.CardGap).Padding(tok.Card.Padding), materialCard).Children(func() {
 		ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-			heading(c, tr(c, "detail.live_progress_card"), 2)
+			heading(c, tr(c, "common.loading.live_progress_title"), 2)
 			ui.Box(c).Grow(1)
 			if d.Progress != nil {
 				passCount, failCount := countCaseOutcomes(d.Progress.Cases)
@@ -284,7 +284,7 @@ func (s *viewState) detailProgressCard(c *ui.Context, d *core.RunTaskDetail) {
 	}
 	applyMaterial(c, ui.Column(c.Key("detail-progress-card-"+d.Task.TaskId)).FillWidth().MinWidth(0).Gap(tok.Density.CardGap).Padding(tok.Card.Padding), materialCard).Children(func() {
 		ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-			heading(c, tr(c, "detail.live_progress_card"), 2)
+			heading(c, tr(c, "common.loading.live_progress_title"), 2)
 			ui.Box(c).Grow(1)
 			if elapsed != "" {
 				applyMaterial(c, ui.Row(c).AlignItems(ui.Center).Gap(tok.Density.Tight).

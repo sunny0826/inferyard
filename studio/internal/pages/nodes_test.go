@@ -174,11 +174,8 @@ func TestUnifiedReportSourceBadgeReflectsRenamedLocalMachine(t *testing.T) {
 		t.Fatalf("renamed local report source label = %q, want Office Mac", got)
 	}
 	defaultLocal := core.UnifiedReportSummary{NodeID: core.LocalNodeID, NodeName: core.LocalNodeID, IsRemote: false}
-	if got := unifiedReportNodeName(nil, defaultLocal); got != l10n.TR("nodes.reports.local") {
-		t.Fatalf("default local report source label = %q, want %q", got, l10n.TR("nodes.reports.local"))
-	}
-	if got := remoteEngineName(inferyard.ScannedEngine{Path: "/srv/engines/mlx-lm-0.25.0/installation.json"}); got != "mlx-lm-0.25.0" {
-		t.Fatalf("managed venv installation engine name = %q, want mlx-lm-0.25.0", got)
+	if got := unifiedReportNodeName(nil, defaultLocal); got != l10n.TR("nodes.role.local") {
+		t.Fatalf("default local report source label = %q, want %q", got, l10n.TR("nodes.role.local"))
 	}
 }
 

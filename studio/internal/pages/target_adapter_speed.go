@@ -180,7 +180,7 @@ func (s *viewState) renderRecentUnifiedReportRow(c *ui.Context, rep core.Unified
 			Title:    reportHeadingFor(c, repCopy.ReportSummary),
 			Subtitle: reportSubheadingFor(c, repCopy.ReportSummary),
 			Trailing: func() {
-				inlineBadge(c, tr(c, "benchmarks.badge.report"), stateSuccess, badgeOptions{Size: sizeSM})
+				inlineBadge(c, tr(c, "common.report"), stateSuccess, badgeOptions{Size: sizeSM})
 			},
 			OnClick: func() { s.openReport(repCopy.ReportRef) },
 		})

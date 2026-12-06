@@ -36,7 +36,7 @@ func defaultNodeHubConfig(s *Service, configDir string) remote.HubConfig {
 		DataDir: configDir, ListenAddr: "", HTTPJoinAddr: "",
 		TunnelPortMin: remote.DefaultTunnelMin, TunnelPortMax: remote.DefaultTunnelMax,
 		CLIVersion: Version, DownloadSource: NormalizeDownloadSource(u.DownloadSource),
-		DownloadProxy: str(u.DownloadProxy), KnownHostsPath: filepath.Join(configDir, "known_hosts"),
+		DownloadProxy: str(u.DownloadProxy),
 	}
 }
 
@@ -194,10 +194,6 @@ func (s *Service) SetActiveViewNodeID(nodeID string) *ApiError {
 		s.nodes.mu.Unlock()
 	}
 	return nil
-}
-
-func (s *Service) RemoveNode(nodeID string) *ApiError {
-	return s.RemoveNodeWithOptions(nodeID, NodeRemoveOptions{})
 }
 
 func (s *Service) Tunnels() []remote.TunnelInfo {

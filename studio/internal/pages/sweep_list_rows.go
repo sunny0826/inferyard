@@ -393,13 +393,9 @@ func formatSweepSpeed(m *core.ReportCompareMetrics, metric string) string {
 func sweepSpeedTitleFor(c *ui.Context, metric string) string {
 	loc := contextLocale(c)
 	if metric == core.SweepSpeedDecode {
-		return l10n.T(loc, "sweep.table.col.decode")
+		return l10n.T(loc, "common.metric.decode_speed")
 	}
-	return l10n.T(loc, "sweep.table.col.throughput")
-}
-
-func sweepSpeedTitle(metric string) string {
-	return sweepSpeedTitleFor(nil, metric)
+	return l10n.T(loc, "common.metric.output_throughput")
 }
 
 func formatSweepPeakMemory(m *core.ReportCompareMetrics) string {

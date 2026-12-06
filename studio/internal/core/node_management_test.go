@@ -247,7 +247,7 @@ func TestProbeAllNodesIsConcurrentAndSorted(t *testing.T) {
 	}
 	hub.peers["revoked"] = newMockNodePeer("revoked", "linux/amd64")
 	svc, _ := newNodeTestService(t, hub)
-	if e := svc.RemoveNode("revoked"); e != nil {
+	if e := svc.RemoveNodeWithOptions("revoked", NodeRemoveOptions{}); e != nil {
 		t.Fatal(e)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -288,7 +288,7 @@ func TestRemoveNodeWithOptionsKeepsOrCleansReports(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if e := svc.RemoveNode(LocalNodeID); e == nil || e.Code != "invalid_request" {
+	if e := svc.RemoveNodeWithOptions(LocalNodeID, NodeRemoveOptions{}); e == nil || e.Code != "invalid_request" {
 		t.Fatalf("local node removed: %v", e)
 	}
 	if e := svc.SetActiveViewNodeID("clean"); e != nil {
@@ -308,7 +308,7 @@ func TestRemoveNodeWithOptionsKeepsOrCleansReports(t *testing.T) {
 			t.Fatalf("missing removal event %s", topic)
 		}
 	}
-	if e := svc.RemoveNode("keep"); e != nil {
+	if e := svc.RemoveNodeWithOptions("keep", NodeRemoveOptions{}); e != nil {
 		t.Fatal(e)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "remote_reports", "keep", "report", "studio.json")); err != nil {

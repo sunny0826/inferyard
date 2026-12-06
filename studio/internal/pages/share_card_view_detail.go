@@ -35,8 +35,8 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 		}
 		kpis = []kpiItem{
 			{label: l10n.T(loc, "share_card.metric.prefill_speed"), value: prefillVal, unit: "tok/s", sub: l10n.T(loc, "share_card.unit.median"), accent: true},
-			{label: l10n.T(loc, "share_card.metric.decode_speed"), value: decodeVal, unit: "tok/s", sub: l10n.T(loc, "share_card.unit.median")},
-			{label: l10n.T(loc, "share_card.metric.input_time"), value: timeVal, unit: "s", sub: shareCardContextLabel(entry.ContextSize)},
+			{label: l10n.T(loc, "common.metric.decode_speed"), value: decodeVal, unit: "tok/s", sub: l10n.T(loc, "share_card.unit.median")},
+			{label: l10n.T(loc, "common.metric.input_time"), value: timeVal, unit: "s", sub: shareCardContextLabel(entry.ContextSize)},
 		}
 	} else {
 		scoreVal, scoreUnit, scoreSub := "—", "", ""
@@ -50,11 +50,11 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 			scoreSub = l10n.Tf(loc, "share_card.kpi.passed_of", "passed", *entry.Passed, "total", *entry.Total)
 		}
 
-		speedLabel := l10n.T(loc, "share_card.metric.output_throughput")
+		speedLabel := l10n.T(loc, "common.metric.output_throughput")
 		speedVal, speedSub := "—", ""
 		sp, metric := entry.primarySpeed()
 		if metric == "decode" {
-			speedLabel = l10n.T(loc, "share_card.metric.decode_speed")
+			speedLabel = l10n.T(loc, "common.metric.decode_speed")
 			if entry.OutputTPS != nil {
 				speedSub = l10n.Tf(loc, "share_card.kpi.output_sub", "value", fmt.Sprintf("%.1f", *entry.OutputTPS))
 			}
@@ -82,10 +82,10 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 		}
 
 		kpis = []kpiItem{
-			{label: l10n.T(loc, "share_card.metric.score"), value: scoreVal, unit: scoreUnit, sub: scoreSub, accent: true},
+			{label: l10n.T(loc, "common.metric.score"), value: scoreVal, unit: scoreUnit, sub: scoreSub, accent: true},
 			{label: speedLabel, value: speedVal, unit: "tok/s", sub: speedSub},
-			{label: l10n.T(loc, "share_card.metric.process_memory"), value: memVal, unit: "GiB", sub: memSub},
-			{label: l10n.T(loc, "share_card.metric.latency_p50"), value: latVal, unit: "s", sub: latSub},
+			{label: l10n.T(loc, "common.metric.process_memory"), value: memVal, unit: "GiB", sub: memSub},
+			{label: l10n.T(loc, "common.metric.median_latency"), value: latVal, unit: "s", sub: latSub},
 		}
 	}
 

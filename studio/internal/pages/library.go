@@ -157,7 +157,7 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 			ui.Box(c).Grow(1)
 			s.renderEngineUpdateCheckButton(c)
 			if !isRemote {
-				btnLabel, btnIcon := tr(c, "models.action.register_local_engine"), remixicon.Link
+				btnLabel, btnIcon := tr(c, "common.action.register_local_engine"), remixicon.Link
 				if *wizardOpen {
 					btnLabel, btnIcon = tr(c, "models.action.collapse_local_engine"), remixicon.ChevronUp
 				}
@@ -168,9 +168,9 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
 				studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 					ui.Row(c).Grow(1).MinWidth(0).Children(func() {
-						heading(c, tr(c, "models.wizard.card_title"), 3)
+						heading(c, tr(c, "common.action.register_local_engine"), 3)
 					})
-					if outlineIconButton(c, remixicon.ChevronUp, tr(c, "models.action.collapse")).Clicked() {
+					if outlineIconButton(c, remixicon.ChevronUp, tr(c, "common.collapse")).Clicked() {
 						*wizardOpen = false
 					}
 				})
@@ -232,7 +232,7 @@ func (s *viewState) installedRemoteEngineRow(c *ui.Context, node core.NodeSnapsh
 				if eng.Managed {
 					inlineBadge(c, tr(c, "models.engine.badge.managed"), stateSuccess, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				} else {
-					inlineBadge(c, tr(c, "models.engine.badge.linked"), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+					inlineBadge(c, tr(c, "common.badge.linked"), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				}
 				if eng.Version != "" {
 					inlineBadge(c, eng.Version, stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})

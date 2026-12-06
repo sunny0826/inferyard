@@ -31,7 +31,7 @@ func TestServicePresetsScopedByNodeIDAndBackwardCompatible(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	localPreset, ok := svc.ServicePresetFor("Qwen3-8B", "llama-cpp (b8000)")
+	localPreset, ok := svc.NodeServicePresetFor(LocalNodeID, "Qwen3-8B", "llama-cpp (b8000)")
 	if !ok || localPreset.ContextSize != 8192 || localPreset.NodeID != "" {
 		t.Fatalf("legacy local preset not loaded: ok=%v preset=%+v", ok, localPreset)
 	}
@@ -61,7 +61,7 @@ func TestServicePresetsScopedByNodeIDAndBackwardCompatible(t *testing.T) {
 		t.Fatalf("SaveNodeServicePreset node-b failed: %v", err)
 	}
 
-	gotLocal, ok := svc.ServicePresetFor("Qwen3-8B", "llama-cpp (b8000)")
+	gotLocal, ok := svc.NodeServicePresetFor(LocalNodeID, "Qwen3-8B", "llama-cpp (b8000)")
 	if !ok || gotLocal.ContextSize != 8192 {
 		t.Fatalf("local preset overwritten by remote preset: ok=%v preset=%+v", ok, gotLocal)
 	}

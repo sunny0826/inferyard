@@ -87,7 +87,6 @@ type Service struct {
 	orphanedServices  map[string]*orphanEngine
 	reservedPorts     map[int]bool
 	preparingServices map[string]preparingService
-	candidateOrigins  map[string]localCandidateOrigin
 	engineTimeout     time.Duration
 	wake              chan struct{}
 	hostStatePath     string

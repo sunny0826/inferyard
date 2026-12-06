@@ -45,10 +45,6 @@ func (s *viewState) openRemoteDeleteConfirm(pending *pendingAssetDelete, nodeID,
 	}
 }
 
-func (s *viewState) deleteManagedAsset(kind, name string) {
-	s.deleteManagedAssetVerified(kind, name, "", "")
-}
-
 func (s *viewState) deleteManagedAssetVerified(kind, name, expectedPath, expectedFP string) {
 	if s.preview != nil {
 		if kind == "model" {
@@ -271,7 +267,7 @@ func (s *viewState) assetDeleteDialog(c *ui.Context, pending *pendingAssetDelete
 		Title:         title,
 		Message:       assetDeleteConfirmMessage(*pending),
 		ConfirmLabel:  tr(c, "models.delete.confirm_button"),
-		CancelLabel:   tr(c, "models.delete.cancel_button"),
+		CancelLabel:   tr(c, "common.cancel"),
 	})
 	switch result {
 	case components.DialogConfirmed:

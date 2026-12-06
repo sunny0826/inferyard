@@ -134,10 +134,6 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 	})
 }
 
-func relativeNotificationTime(at time.Time) string {
-	return relativeNotificationTimeFor("", at)
-}
-
 func relativeNotificationTimeFor(locale string, at time.Time) string {
 	if at.IsZero() {
 		return l10n.T(locale, "notif.time.just_now")
@@ -147,9 +143,9 @@ func relativeNotificationTimeFor(locale string, at time.Time) string {
 	case diff < time.Minute:
 		return l10n.T(locale, "notif.time.just_now")
 	case diff < time.Hour:
-		return l10n.Tf(locale, "notif.time.minutes_ago", "count", int(diff.Minutes()))
+		return l10n.Tf(locale, "common.time.minutes_ago", "count", int(diff.Minutes()))
 	case diff < 24*time.Hour:
-		return l10n.Tf(locale, "notif.time.hours_ago", "count", int(diff.Hours()))
+		return l10n.Tf(locale, "common.time.hours_ago", "count", int(diff.Hours()))
 	default:
 		return at.Format("01-02 15:04")
 	}

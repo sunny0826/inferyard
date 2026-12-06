@@ -76,13 +76,13 @@ func (s *viewState) managedServiceView(c *ui.Context) {
 		ui.Text(c, tr(c, "engine.service.none_managed")).TextColor(tokens(c).Color.FgSecondary)
 		return
 	}
-	keyValueRow(c, tr(c, "engine.origin.label"), engineOriginLabel(state.Origin), false)
+	keyValueRow(c, tr(c, "common.source"), engineOriginLabel(state.Origin), false)
 	if state.Origin == core.EngineOriginStandalone {
 		if state.Model != "" {
-			keyValueRow(c, tr(c, "engine.info.model"), displayName(state.Model), false)
+			keyValueRow(c, tr(c, "common.model"), displayName(state.Model), false)
 		}
 		if ctxStr := formatContextTokens(state.ContextSize); ctxStr != "" {
-			keyValueRow(c, tr(c, "engine.info.context"), ctxStr, true)
+			keyValueRow(c, tr(c, "common.context"), ctxStr, true)
 		}
 	} else if state.Candidate != "" {
 		keyValueRow(c, tr(c, "engine.service.candidate_label"), displayName(state.Candidate), false)
@@ -91,7 +91,7 @@ func (s *viewState) managedServiceView(c *ui.Context) {
 		keyValueRow(c, "PID", fmt.Sprintf("%d", state.Pid), true)
 	}
 	if state.Endpoint != "" {
-		keyValueRow(c, tr(c, "engine.service.endpoint_label"), loopbackEndpoint(state.Endpoint), false)
+		keyValueRow(c, tr(c, "common.service_endpoint"), loopbackEndpoint(state.Endpoint), false)
 	}
 	if s.managedServiceActive() {
 		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row), func() {
@@ -101,26 +101,19 @@ func (s *viewState) managedServiceView(c *ui.Context) {
 				})
 			}
 			if _, canOpen, _ := engineWebUIInfo(state); canOpen {
-				outlineIconButton(c, remixicon.ExternalLink, tr(c, "engine.action.open_webui")).OnClick(func() {
+				outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.action.open_web_ui")).OnClick(func() {
 					s.openEngineWebUI(c, state.Endpoint)
 				})
 			}
 			if state.LogPath != "" {
-				outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
+				outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() {
 					s.openEngineCardLog(state.LogPath)
 				})
 			}
 			runActive := s.roundWorkActive()
-			dangerIconButton(c, remixicon.Square, tr(c, "models.serve.action.stop")).Disabled(state.State == "stopping" || runActive || s.busy).OnClick(s.stopStandaloneService)
+			dangerIconButton(c, remixicon.Square, tr(c, "common.stop")).Disabled(state.State == "stopping" || runActive || s.busy).OnClick(s.stopStandaloneService)
 		})
 	}
-}
-
-func (s *viewState) discoveryView(c *ui.Context, bindable bool) {
-	if bindable {
-		heading(c, tr(c, "engine.discovery.heading"), 3)
-	}
-	s.discoveryBody(c, bindable)
 }
 
 func (s *viewState) discoveryBody(c *ui.Context, bindable bool) {
@@ -262,7 +255,7 @@ func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.
 			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					ui.Text(c, name).Bold().FontSize(t.Type.Section).SingleLine()
-					ui.Text(c, tr(c, "services.discovered.external_badge")+" · "+trf(c, "services.discovered.models_count", "count", len(endpoint.Models))).
+					ui.Text(c, tr(c, "services.discovered.external_badge")+" · "+trf(c, "common.models_count", "count", len(endpoint.Models))).
 						FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
 				})
 				ui.Text(c, fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL)).
@@ -270,10 +263,10 @@ func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.
 			})
 			studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 				if hasValidURL {
-					if outlineIconButton(c, remixicon.Copy, tr(c, "services.discovered.copy_url")).Clicked() {
+					if outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).Clicked() {
 						s.copyEngineEndpoint(c, validURL)
 					}
-					if tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "services.discovered.usage")).Clicked() {
+					if tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "common.usage_examples")).Clicked() {
 						targetModel := name
 						if len(endpoint.Models) > 0 && strings.TrimSpace(endpoint.Models[0]) != "" {
 							targetModel = endpoint.Models[0]

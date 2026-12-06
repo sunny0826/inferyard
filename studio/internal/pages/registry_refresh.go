@@ -65,11 +65,3 @@ func refreshMaskFor(events []core.Event, reset bool) refreshMask {
 	}
 	return mask
 }
-
-func fullRefresh(events []core.Event, reset bool) bool {
-	return refreshMaskFor(events, reset) == refreshAll
-}
-
-func needsRefresh(events []core.Event, reset bool) bool {
-	return refreshMaskFor(events, reset) != refreshNone
-}

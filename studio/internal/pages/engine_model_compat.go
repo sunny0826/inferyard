@@ -78,18 +78,6 @@ func (s *viewState) compatibleBenchmarkEngineForView(model core.ModelAsset, eng 
 	return compatibleBenchmarkEngine(model, s.engineAssetForCompat(eng))
 }
 
-func (s *viewState) hasCompatibleUsableBenchmarkEngine(model core.ModelAsset) bool {
-	if s == nil {
-		return false
-	}
-	for _, eng := range s.activeRegistry().Engines {
-		if s.isBenchmarkEngineUsable(eng.Name) && s.compatibleBenchmarkEngineForView(model, eng) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *viewState) hasSelectedUsableEngine() bool {
 	if s == nil || s.engine == "" {
 		return false

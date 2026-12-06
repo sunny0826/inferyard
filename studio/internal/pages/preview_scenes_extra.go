@@ -110,7 +110,7 @@ func seedPreviewSpeedHistory(s *viewState) {
 		context:         inferyard.ContextSpeed256K,
 		stage:           speedCancelled,
 		completed:       2,
-		reason:          l10n.TR("preview.speed.cancelled_reason"),
+		reason:          l10n.TR("speed.result.cancelled_notice"),
 		startedAt:       "2026-10-16T23:52:00Z",
 		selectionModel:  "Preview-Small.gguf",
 		selectionEngine: s.engine,
@@ -172,7 +172,7 @@ func previewNotificationsScene(s *viewState) {
 
 	s.pushNotification(studioNotification{
 		Key:              "dl:preview-polystrata-blocked:failed",
-		Title:            l10n.TR("notif.download.polystrata.failed.title"),
+		Title:            l10n.TR("desktop.notif.download.polystrata.failed.title"),
 		Body:             l10n.TRf("notif.download.polystrata.failed.body", "label", "PolyStrata · coder · IQ1_M"),
 		Kind:             stateDanger,
 		CreatedAt:        baseTime.Add(-4 * time.Minute),
@@ -201,19 +201,19 @@ func previewNotificationsScene(s *viewState) {
 	})
 	s.pushNotification(studioNotification{
 		Key:              "report:preview-report",
-		Title:            l10n.TR("notif.report_created.title"),
+		Title:            l10n.TR("common.report_ready"),
 		Body:             l10n.TRf("notif.report_created.body_id", "id", "preview-report"),
 		Kind:             stateSuccess,
 		CreatedAt:        baseTime.Add(-30 * time.Second),
 		AutoDismissAfter: hold,
 		Primary: &notificationAction{
-			Label:   l10n.TR("notif.action.view_report"),
+			Label:   l10n.TR("common.action.view_report"),
 			OnClick: func() { s.openReport("preview-report") },
 		},
 	})
 	s.pushNotification(studioNotification{
 		Key:       "run:preview-run:done",
-		Title:     l10n.TRf("notif.run.done.title", "name", l10n.TRf("notif.run.name_bundle", "bundle", inferyard.DefaultBundleCore)),
+		Title:     l10n.TRf("desktop.notif.run.done.title", "name", l10n.TRf("desktop.notif.run.name_bundle", "bundle", inferyard.DefaultBundleCore)),
 		Body:      l10n.TR("notif.run.done.body"),
 		Kind:      stateSuccess,
 		CreatedAt: baseTime.Add(-8 * time.Minute),
@@ -357,7 +357,7 @@ func (p *previewSession) reapplyPreviewLocale(locale string) {
 	if s.speed != nil {
 		for _, item := range s.speed.history {
 			if item.stage == speedCancelled {
-				item.reason = l10n.T(locale, "preview.speed.cancelled_reason")
+				item.reason = l10n.T(locale, "speed.result.cancelled_notice")
 			}
 			for j := range item.samples {
 				if item.samples[j].reason != "" {

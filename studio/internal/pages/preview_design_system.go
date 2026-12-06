@@ -122,8 +122,8 @@ func (p *previewSession) dsHeaderCard(c *ui.Context, spec studioAccentSpec) {
 				ui.Box(c).MinWidth(184).Children(func() {
 					previewCompactSegmentedField(c, tr(c, "preview.theme.label"), &p.themeMode, []components.NativeSelectOption[int]{
 						{Label: tr(c, "preview.theme.system"), Value: 0},
-						{Label: tr(c, "preview.theme.light"), Value: 1},
-						{Label: tr(c, "preview.theme.dark"), Value: 2},
+						{Label: tr(c, "common.theme.light"), Value: 1},
+						{Label: tr(c, "common.theme.dark"), Value: 2},
 					})
 				})
 				if p.themeMode != prevTheme {
@@ -207,7 +207,7 @@ func (p *previewSession) dsButtonsCard(c *ui.Context) {
 
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Text(c, tr(c, "preview.ds.btn.size_md")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).FontFeatures("tnum")
-			primaryButton(c, tr(c, "preview.ds.btn.primary"))
+			primaryButton(c, tr(c, "dashboard.candidate.start"))
 			button(c, tr(c, "preview.ds.btn.secondary"))
 			tertiaryButton(c, tr(c, "preview.ds.btn.tertiary"))
 			ghostButton(c, tr(c, "preview.ds.btn.ghost"))
@@ -216,7 +216,7 @@ func (p *previewSession) dsButtonsCard(c *ui.Context) {
 
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Text(c, tr(c, "preview.ds.btn.size_lg")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).FontFeatures("tnum")
-			sizedButton(c, components.ButtonPrimary, sizeLG, tr(c, "preview.ds.btn.primary"))
+			sizedButton(c, components.ButtonPrimary, sizeLG, tr(c, "dashboard.candidate.start"))
 			sizedButton(c, components.ButtonSecondary, sizeLG, tr(c, "preview.ds.btn.secondary"))
 			sizedButton(c, components.ButtonOutline, sizeLG, tr(c, "preview.ds.btn.tertiary"))
 			sizedButton(c, components.ButtonGhost, sizeLG, tr(c, "preview.ds.btn.ghost"))
@@ -228,7 +228,7 @@ func (p *previewSession) dsButtonsCard(c *ui.Context) {
 			leadingIconButton(c, components.ButtonSecondary, remixicon.RefreshCw, tr(c, "preview.ds.btn.icon_refresh"))
 			leadingIconButton(c, components.ButtonOutline, remixicon.ArrowUpRight, tr(c, "preview.ds.btn.icon_external"))
 			trailingIconButton(c, components.ButtonGhost, tr(c, "preview.ds.btn.icon_next"), remixicon.ChevronRight)
-			primaryIconButton(c, remixicon.Play, tr(c, "preview.ds.btn.primary"))
+			primaryIconButton(c, remixicon.Play, tr(c, "dashboard.candidate.start"))
 			outlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "preview.ds.btn.outline"))
 			dangerIconButton(c, remixicon.Trash, tr(c, "preview.ds.btn.danger_soft"))
 			refreshIconButton(c, tr(c, "preview.ds.btn.icon_refresh"), false)

@@ -51,11 +51,6 @@ func (w *viewState) engineChoices(c *ui.Context) ([]components.NativeSelectOptio
 	return options, revoked, len(eligible) > 0
 }
 
-func (w *viewState) candidateView(c *ui.Context) {
-	w.speedTypeSwitch(c)
-	w.candidateFields(c)
-}
-
 func (w *viewState) candidateFields(c *ui.Context) {
 	w.verifyTaskEngines()
 	w.reconcileCandidateSelection()
@@ -67,7 +62,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 	engineOptions, revoked, hasEligible := w.engineChoices(c)
 	engineHint := ""
 	if !w.checks.Supported {
-		engineHint = tr(c, "dashboard.candidate.cli_outdated_hint")
+		engineHint = tr(c, "common.cli_outdated_verify_hint")
 	}
 	cols := 2
 	if compactLayout(c) {
@@ -78,9 +73,9 @@ func (w *viewState) candidateFields(c *ui.Context) {
 	ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
 		prevEngine := w.engine
 		if len(engineOptions) == 0 {
-			disabledSelectField(c, tr(c, "dashboard.candidate.engine"), engineHint, tr(c, "dashboard.candidate.select_engine"))
+			disabledSelectField(c, tr(c, "common.engine"), engineHint, tr(c, "dashboard.candidate.select_engine"))
 		} else {
-			w.engineSelectField(c, "candidate-engine-select", tr(c, "dashboard.candidate.engine"), engineHint, &w.engine, engineOptions)
+			w.engineSelectField(c, "candidate-engine-select", tr(c, "common.engine"), engineHint, &w.engine, engineOptions)
 		}
 		if w.engine != prevEngine {
 			w.skipAutoModelAdopt = false
@@ -165,7 +160,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 		if badName, badEl, ok := w.firstIneligibleEngine(); ok {
 			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-				statusBadge(c, tr(c, "engine.badge.ineligible"), stateColor(c, stateWarning))
+				statusBadge(c, tr(c, "common.unavailable"), stateColor(c, stateWarning))
 				prettyText(c, badName+" · "+human(badEl.Reason)).Grow(1).MinWidth(160)
 				outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() {
 					w.navigateTo("engines", "")
@@ -177,10 +172,10 @@ func (w *viewState) candidateFields(c *ui.Context) {
 				components.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
 				prettyText(c, tr(c, "dashboard.candidate.no_engines")).Grow(1).MinWidth(160)
 				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-					outlineIconButton(c, remixicon.Download, tr(c, "onboarding.assets.go_downloads")).OnClick(func() {
+					outlineIconButton(c, remixicon.Download, tr(c, "common.action.go_overview")).OnClick(func() {
 						w.navigateTo("engines", "")
 					})
-					outlineIconButton(c, remixicon.Link, tr(c, "dashboard.candidate.register_engine")).OnClick(func() {
+					outlineIconButton(c, remixicon.Link, tr(c, "common.action.register_local_engine")).OnClick(func() {
 						w.openLocalEngineWizard("")
 					})
 				})
@@ -192,7 +187,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 			components.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary)
 			prettyText(c, tr(c, "dashboard.candidate.no_compatible_models_hint")).Grow(1).MinWidth(160)
-			outlineIconButton(c, remixicon.Download, tr(c, "dashboard.candidate.download_model")).OnClick(func() {
+			outlineIconButton(c, remixicon.Download, tr(c, "common.action.download_model")).OnClick(func() {
 				w.navigateTo("models", "")
 			})
 		})
@@ -215,15 +210,11 @@ func (w *viewState) candidateFields(c *ui.Context) {
 	})
 }
 
-func (w *viewState) runView(c *ui.Context) {
-	w.runViewWithBar(c, true)
-}
-
 func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 	t := tokens(c)
 	collapseReveal(c, "run-step-failed", w.stepFailed() && w.running() == nil && !w.serviceCardVisible(), t.Density.Tight, func() {
 		heading(c, tr(c, "dashboard.run.heading"), 3)
-		failureView(c, tr(c, "dashboard.run.incomplete_title"), w.activeTaskFailure(), tr(c, "dashboard.retry.completed_kept"))
+		failureView(c, tr(c, "common.state.run_incomplete"), w.activeTaskFailure(), tr(c, "dashboard.retry.completed_kept"))
 	})
 	if task := w.running(); task != nil {
 		value := -1.0

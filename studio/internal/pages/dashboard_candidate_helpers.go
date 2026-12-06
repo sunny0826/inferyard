@@ -53,7 +53,7 @@ func (s *viewState) bundleSelection(c *ui.Context) {
 	if compactLayout(c) {
 		cols = 1
 	}
-	ui.Field(c, tr(c, "dashboard.candidate.bundle"), func() {
+	ui.Field(c, tr(c, "common.task_set"), func() {
 		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
 			for _, b := range s.progress.Bundles {
 				bundle := b

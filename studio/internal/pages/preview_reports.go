@@ -33,13 +33,13 @@ const previewPelicanSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 	`</g></svg>`
 
 func localizePreviewReportRun(run *core.ReportRun, locale string) {
-	catMath := l10n.T(locale, "preview.fixture.cat_math")
-	catQA := l10n.T(locale, "preview.fixture.cat_qa")
+	catMath := l10n.T(locale, "common.category.math")
+	catQA := l10n.T(locale, "common.category.qa")
 	catSim := l10n.T(locale, "preview.fixture.category")
-	zhMath := l10n.T(l10n.LanguageZhHans, "preview.fixture.cat_math")
-	enMath := l10n.T(l10n.LanguageEn, "preview.fixture.cat_math")
-	zhQA := l10n.T(l10n.LanguageZhHans, "preview.fixture.cat_qa")
-	enQA := l10n.T(l10n.LanguageEn, "preview.fixture.cat_qa")
+	zhMath := l10n.T(l10n.LanguageZhHans, "common.category.math")
+	enMath := l10n.T(l10n.LanguageEn, "common.category.math")
+	zhQA := l10n.T(l10n.LanguageZhHans, "common.category.qa")
+	enQA := l10n.T(l10n.LanguageEn, "common.category.qa")
 	zhSim := l10n.T(l10n.LanguageZhHans, "preview.fixture.category")
 	enSim := l10n.T(l10n.LanguageEn, "preview.fixture.category")
 	for i := range run.Dashboard.Categories {

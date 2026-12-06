@@ -134,11 +134,11 @@ func cliOutdatedSummary(version *string) string {
 	}
 	switch {
 	case cur != "" && req != "":
-		return l10n.TRf("onboarding.cli.outdated_cur_req", "current", cur, "required", req)
+		return l10n.TRf("core.cli.err.outdated_with_required", "current", cur, "required", req)
 	case cur != "":
-		return l10n.TRf("onboarding.cli.outdated_cur", "current", cur)
+		return l10n.TRf("core.cli.err.outdated_with_current", "current", cur)
 	default:
-		return l10n.TR("onboarding.cli.outdated")
+		return l10n.TR("core.cli.err.outdated")
 	}
 }
 
@@ -216,7 +216,7 @@ func (s *viewState) setupGuide(c *ui.Context) {
 					if primaryActionButton(c, tr(c, "onboarding.cli.upgrade_button"), upgrading).Disabled(s.busy).Clicked() {
 						s.upgradeCLI()
 					}
-					button(c, tr(c, "onboarding.setup.open_settings")).Disabled(s.busy).OnClick(func() { s.openGeneralSettings() })
+					button(c, tr(c, "common.action.go_settings")).Disabled(s.busy).OnClick(func() { s.openGeneralSettings() })
 				})
 			}
 			ui.Column(c.Key("upgrade-cli-status")).FillWidth().MinHeight(44).Gap(t.Density.Tight).
@@ -255,7 +255,7 @@ func (s *viewState) setupGuide(c *ui.Context) {
 			if primaryActionButton(c, tr(c, "onboarding.setup.prepare_button"), preparing).Disabled(s.busy).Clicked() {
 				s.prepareEnvironment()
 			}
-			button(c, tr(c, "onboarding.setup.open_settings")).Disabled(s.busy).OnClick(func() { s.openGeneralSettings() })
+			button(c, tr(c, "common.action.go_settings")).Disabled(s.busy).OnClick(func() { s.openGeneralSettings() })
 		})
 		ui.Column(c.Key("setup-progress-status")).FillWidth().MinHeight(44).Gap(t.Density.Tight).
 			Transition(sizeHeightTransition(c)).Children(func() {

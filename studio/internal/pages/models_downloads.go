@@ -142,9 +142,9 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 		return
 	}
 	t := tokens(c)
-	kind := tr(c, "downloads.kind.model")
+	kind := tr(c, "common.model")
 	if task.Kind == "engine" {
-		kind = tr(c, "downloads.kind.engine")
+		kind = tr(c, "common.engine")
 	} else if task.Kind == "engine_update" {
 		kind = tr(c, "downloads.kind.engine_update")
 	}
@@ -250,7 +250,7 @@ func (s *viewState) downloadActions(c *ui.Context, task core.DownloadTask) {
 	pendingHere := s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == task.TaskId
 	if task.State == "downloading" || pendingHere {
 		if s.destructiveAction(c, destructiveOption{
-			kind: destructiveCancelDownload, id: task.TaskId, label: tr(c, "downloads.action.cancel"), confirmLabel: tr(c, "downloads.action.cancel_confirm"),
+			kind: destructiveCancelDownload, id: task.TaskId, label: tr(c, "common.action.cancel_download"), confirmLabel: tr(c, "downloads.action.cancel_confirm"),
 			prompt:   tr(c, "downloads.action.cancel_prompt"),
 			disabled: s.busy,
 		}) {

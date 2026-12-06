@@ -40,10 +40,6 @@ func (o TrayBridgeOptions) navCallback(page string) func() {
 	return func() { nav(page) }
 }
 
-func ProjectTrayStatus(engine core.EngineState, services []core.EngineState) TrayEngineStatus {
-	return projectTrayServices(engine, services, 0, nil, TrayBridgeOptions{})
-}
-
 func ProjectTraySnapshot(svc *core.Service, opts TrayBridgeOptions) TrayEngineStatus {
 	if svc == nil {
 		return TrayEngineStatus{State: TrayEngineIdle, Downloads: TrayDownloadSummary{ProgressPct: -1}}
@@ -242,10 +238,6 @@ func trayEngineName(state core.EngineState) string {
 		}
 	}
 	return ""
-}
-
-func StartTrayStatusBridge(ctx context.Context, svc *core.Service, tray *TrayController) {
-	StartTrayStatusBridgeWithOptions(ctx, svc, tray, TrayBridgeOptions{})
 }
 
 func StartTrayStatusBridgeWithOptions(ctx context.Context, svc *core.Service, tray *TrayController, opts TrayBridgeOptions) {

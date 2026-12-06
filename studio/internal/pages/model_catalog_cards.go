@@ -177,7 +177,7 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 					if opts.downloaded {
 						inlineBadge(c, tr(c, "downloads.metric.downloaded"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
 					} else if opts.downloading {
-						inlineBadge(c, tr(c, "downloads.stage.downloading"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
+						inlineBadge(c, tr(c, "common.state.downloading"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
 					}
 				})
 				specParts := nonEmptyStrings(entry.Parameters, entry.Quantization)

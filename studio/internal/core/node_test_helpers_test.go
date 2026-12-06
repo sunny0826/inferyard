@@ -106,10 +106,8 @@ type mockRemoteHub struct {
 	events         chan remote.HubEvent
 	closeCount     int
 	paired         remote.PairedNodeCredentials
-	sshSession     remote.SSHSession
 	tunnels        []remote.TunnelInfo
 	pairingOptions remote.PairingSessionOptions
-	sshRequest     remote.SSHConnectRequest
 }
 
 func newMockRemoteHub() *mockRemoteHub {
@@ -132,7 +130,6 @@ func (h *mockRemoteHub) StartPairingSession(_ context.Context, opts remote.Pairi
 func (h *mockRemoteHub) ActivePairingSession() (remote.PairingSession, bool) {
 	return remote.PairingSession{Code: "123456"}, true
 }
-func (h *mockRemoteHub) CancelPairingSession(string) error               { return nil }
 func (h *mockRemoteHub) PendingPairingRequests() []remote.PairingRequest { return nil }
 func (h *mockRemoteHub) DecidePairing(remote.PairingDecision) (remote.PairedNodeCredentials, error) {
 	return h.paired, nil
@@ -193,16 +190,6 @@ func (h *mockRemoteHub) Tunnels() []remote.TunnelInfo {
 	defer h.mu.Unlock()
 	return append([]remote.TunnelInfo(nil), h.tunnels...)
 }
-func (h *mockRemoteHub) ParseSSHCommand(raw string) (remote.ParsedSSHCommand, error) {
-	return remote.ParsedSSHCommand{User: "gpu", Host: "example.test", Port: 22, IdentityFile: "/tmp/private-key", RawTarget: raw}, nil
-}
-func (h *mockRemoteHub) ConnectSSH(_ context.Context, req remote.SSHConnectRequest) (remote.SSHSession, error) {
-	h.sshRequest = req
-	return h.sshSession, nil
-}
-func (h *mockRemoteHub) PendingHostKeyRequests() []remote.HostKeyRequest { return nil }
-func (h *mockRemoteHub) DecideHostKey(remote.HostKeyDecision) error      { return nil }
-func (h *mockRemoteHub) DisconnectSSH(string) error                      { return nil }
 func (h *mockRemoteHub) SubscribeEvents() (<-chan remote.HubEvent, func()) {
 	return h.events, func() {}
 }

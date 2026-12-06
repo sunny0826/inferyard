@@ -61,7 +61,7 @@ type aboutInfoRow struct {
 
 func aboutFieldValue(locale, value string) string {
 	if value == "" {
-		return l10n.T(locale, "settings.about.unknown")
+		return l10n.T(locale, "common.unknown")
 	}
 	return value
 }
@@ -74,15 +74,15 @@ func formatAboutCLIVersion(locale string, cli core.InferyardProbe) string {
 		return ver
 	}
 	if cli.Status == "not_found" {
-		return l10n.T(locale, "settings.about.cli_not_installed")
+		return l10n.T(locale, "common.not_installed")
 	}
-	return l10n.T(locale, "settings.about.unknown")
+	return l10n.T(locale, "common.unknown")
 }
 
 func aboutInfoRows(locale string, info core.BuildInfo, cli core.InferyardProbe) []aboutInfoRow {
 	return []aboutInfoRow{
 		{label: l10n.T(locale, "settings.about.version"), value: aboutFieldValue(locale, formatAboutVersion(info.Version))},
-		{label: l10n.T(locale, "settings.about.cli_version"), value: formatAboutCLIVersion(locale, cli)},
+		{label: l10n.T(locale, "common.cli_version_label"), value: formatAboutCLIVersion(locale, cli)},
 		{label: l10n.T(locale, "settings.about.build_time"), value: aboutFieldValue(locale, formatAboutBuildTime(info.BuildTime))},
 		{label: l10n.T(locale, "settings.about.git_commit"), value: aboutFieldValue(locale, formatAboutCommit(info.GitCommit, info.Dirty))},
 	}

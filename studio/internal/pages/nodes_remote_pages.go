@@ -39,25 +39,6 @@ func queueTaskIndicator(c *ui.Context, running bool) {
 	})
 }
 
-func (s *viewState) remoteNodePage(c *ui.Context, page string) {
-	switch page {
-	case "overview":
-		s.overviewView(c)
-	case "services":
-		s.servicesView(c)
-	case "models":
-		s.modelsPageView(c)
-	case "engines":
-		s.enginesPageView(c)
-	case "benchmarks":
-		if s.detailID != "" {
-			s.detailView(c)
-		} else {
-			s.benchmarksView(c)
-		}
-	}
-}
-
 func (s *viewState) sidebarRemoteServiceRow(c *ui.Context) {
 	node := s.activeNode()
 	running := 0
@@ -187,7 +168,7 @@ func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, ass
 							Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					})
 					studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_url")).
+						outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).
 							Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() {
 							s.copyNodeText(c, activeURL)
 						})

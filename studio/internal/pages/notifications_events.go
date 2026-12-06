@@ -119,11 +119,11 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		}
 		s.pushNotification(studioNotification{
 			Key:   "report:" + reportID,
-			Title: l10n.TR("notif.report_created.title"),
+			Title: l10n.TR("common.report_ready"),
 			Body:  body,
 			Kind:  stateSuccess,
 			Primary: &notificationAction{
-				Label: l10n.TR("notif.action.view_report"),
+				Label: l10n.TR("common.action.view_report"),
 				OnClick: func() {
 					if reportID != "" {
 						s.openReport(reportID)
@@ -149,17 +149,17 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		if !terminal(task.State) {
 			return
 		}
-		name := l10n.TR("notif.run.name_default")
+		name := l10n.TR("desktop.notif.run.name_default")
 		if task.Kind == "context_speed" {
-			name = l10n.TR("notif.run.name_context_speed")
+			name = l10n.TR("common.context_speed")
 		} else if task.Bundle != nil && strings.TrimSpace(*task.Bundle) != "" {
-			name = l10n.TRf("notif.run.name_bundle", "bundle", *task.Bundle)
+			name = l10n.TRf("desktop.notif.run.name_bundle", "bundle", *task.Bundle)
 		}
 		switch task.State {
 		case "done":
 			s.pushNotification(studioNotification{
 				Key:   "run:" + task.TaskId + ":done",
-				Title: l10n.TRf("notif.run.done.title", "name", name),
+				Title: l10n.TRf("desktop.notif.run.done.title", "name", name),
 				Body:  l10n.TR("notif.run.done.body"),
 				Kind:  stateSuccess,
 				Primary: &notificationAction{
@@ -177,7 +177,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		case "failed":
 			s.pushNotification(studioNotification{
 				Key:           "run:" + task.TaskId + ":failed",
-				Title:         l10n.TRf("notif.run.failed.title", "name", name),
+				Title:         l10n.TRf("desktop.notif.run.failed.title", "name", name),
 				Body:          l10n.TR("notif.run.failed.body"),
 				Kind:          stateDanger,
 				NeedsDecision: true,
@@ -194,7 +194,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		case "cancelled":
 			s.pushNotification(studioNotification{
 				Key:   "run:" + task.TaskId + ":cancelled",
-				Title: l10n.TRf("notif.run.cancelled.title", "name", name),
+				Title: l10n.TRf("desktop.notif.run.cancelled.title", "name", name),
 				Body:  l10n.TR("notif.run.cancelled.body"),
 				Kind:  stateInfo,
 			})
@@ -252,7 +252,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			case "done":
 				s.pushNotification(studioNotification{
 					Key:   "dl:" + task.TaskId + ":done",
-					Title: l10n.TR("notif.download.polystrata.done.title"),
+					Title: l10n.TR("desktop.notif.download.polystrata.done.title"),
 					Body:  l10n.TRf("notif.download.polystrata.done.body", "label", label),
 					Kind:  stateSuccess,
 					Primary: &notificationAction{
@@ -263,7 +263,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			case "failed":
 				s.pushNotification(studioNotification{
 					Key:           "dl:" + task.TaskId + ":failed",
-					Title:         l10n.TR("notif.download.polystrata.failed.title"),
+					Title:         l10n.TR("desktop.notif.download.polystrata.failed.title"),
 					Body:          l10n.TRf("notif.download.polystrata.failed.body", "label", label),
 					Kind:          stateDanger,
 					NeedsDecision: true,
@@ -275,32 +275,32 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			}
 			return
 		}
-		kind := l10n.TR("notif.download.kind_model")
+		kind := l10n.TR("common.model")
 		dlTargetPage := "models"
 		if task.Kind == "engine" || task.Kind == "engine_install" {
-			kind = l10n.TR("notif.download.kind_engine")
+			kind = l10n.TR("common.engine")
 			dlTargetPage = "engines"
 		}
 		target := kind
 		if strings.TrimSpace(task.OutName) != "" {
-			target = l10n.TRf("notif.download.target", "kind", kind, "name", task.OutName)
+			target = l10n.TRf("desktop.notif.download.target", "kind", kind, "name", task.OutName)
 		}
 		switch task.State {
 		case "done":
 			s.pushNotification(studioNotification{
 				Key:   "dl:" + task.TaskId + ":done",
-				Title: l10n.TRf("notif.download.done.title", "kind", kind),
+				Title: l10n.TRf("desktop.notif.download.done.title", "kind", kind),
 				Body:  l10n.TRf("notif.download.done.body", "target", target),
 				Kind:  stateSuccess,
 				Primary: &notificationAction{
-					Label:   l10n.TR("notif.action.go_downloads"),
+					Label:   l10n.TR("common.action.open_models"),
 					OnClick: func() { s.navigateTo(dlTargetPage, "") },
 				},
 			})
 		case "failed":
 			s.pushNotification(studioNotification{
 				Key:           "dl:" + task.TaskId + ":failed",
-				Title:         l10n.TRf("notif.download.failed.title", "kind", kind),
+				Title:         l10n.TRf("desktop.notif.download.failed.title", "kind", kind),
 				Body:          l10n.TRf("notif.download.failed.body", "target", target),
 				Kind:          stateDanger,
 				NeedsDecision: true,
@@ -323,7 +323,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		switch payload.Engine.State {
 		case "running":
 			if s.engineStartToastID != "" {
-				s.resolveProgressToast(s.engineStartToastID, l10n.TR("notif.engine.ready"), "", nil)
+				s.resolveProgressToast(s.engineStartToastID, l10n.TR("common.engine_ready"), "", nil)
 				s.engineStartToastID = ""
 			}
 		case "failed":
@@ -334,12 +334,12 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			primaryLabel := l10n.TR("sidebar.status.open_services")
 			primaryTarget := "services"
 			if payload.Engine.Origin == core.EngineOriginStandalone && s.engineState.State != "failed" && len(s.exitedNotices) == 0 && len(s.standalone.lastErrors) > 0 {
-				primaryLabel = l10n.TR("models.serve.action.go_models")
+				primaryLabel = l10n.TR("common.action.open_models")
 				primaryTarget = "models"
 			}
 			s.pushNotification(studioNotification{
 				Key:           "engine:failed",
-				Title:         l10n.TR("notif.engine.failed.title"),
+				Title:         l10n.TR("desktop.notif.engine.failed.title"),
 				Body:          l10n.TR("notif.engine.failed.body"),
 				Kind:          stateDanger,
 				NeedsDecision: true,
@@ -353,7 +353,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		case "orphaned":
 			s.pushNotification(studioNotification{
 				Key:           "engine:orphaned",
-				Title:         l10n.TR("notif.engine.orphaned.title"),
+				Title:         l10n.TR("desktop.notif.engine.orphaned.title"),
 				Body:          l10n.TR("notif.engine.orphaned.body"),
 				Kind:          stateWarning,
 				NeedsDecision: true,

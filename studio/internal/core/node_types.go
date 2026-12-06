@@ -179,7 +179,6 @@ type NodeSnapshot struct {
 
 type NodeServiceStartRequest = StandaloneStartRequest
 type NodeBenchmarkStartRequest = StartRunsRequest
-type NodeBenchmarkResumeRequest = ResumeRunRequest
 
 func validNodeID(nodeID string) bool {
 	return validRemoteCacheID(nodeID) && nodeID != LocalNodeID
@@ -353,14 +352,6 @@ func nodeEventError(err error) *ApiError {
 			}
 		}
 		return e
-	case errors.Is(err, remote.ErrHostKeyChanged):
-		e := Err("host_key_changed")
-		if strings.TrimSpace(err.Error()) != remote.ErrHostKeyChanged.Error() {
-			if detail := summarizeStderr([]byte(err.Error())); detail != "" {
-				e.Details = map[string]any{"detail": detail}
-			}
-		}
-		return e
 	case errors.Is(err, remote.ErrCLIOutdated):
 		return Err("cli_outdated")
 	case errors.Is(err, remote.ErrPlatformUnknown):
@@ -368,13 +359,11 @@ func nodeEventError(err error) *ApiError {
 	case errors.Is(err, remote.ErrTunnelPortExhaust):
 		return Err("tunnel_port_exhausted")
 	case errors.Is(err, remote.ErrInvalidOption),
-		errors.Is(err, remote.ErrInvalidSSHCommand),
 		errors.Is(err, remote.ErrInvalidNodeEndpoint),
 		errors.Is(err, remote.ErrInvalidWorkspace):
 		return apiErrorWithDetail("invalid_request", err.Error())
 	case errors.Is(err, remote.ErrPairingExpired),
-		errors.Is(err, remote.ErrPairingRejected),
-		errors.Is(err, remote.ErrHostKeyRejected):
+		errors.Is(err, remote.ErrPairingRejected):
 		return Conflict("request_rejected")
 	}
 	var rpc *remote.RPCError

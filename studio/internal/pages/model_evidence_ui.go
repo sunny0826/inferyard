@@ -133,29 +133,6 @@ func serviceMemoryDisplay(c *ui.Context, state core.EngineState) string {
 	return trf(c, "services.card.metric.memory_estimated", "gb", fmt.Sprintf("%.1f", gb))
 }
 
-func serviceModelSpeedTile(c *ui.Context, radius float32, label, modelName, engineTitle string, rec *core.EngineSpeedRecord, onOpenReport func()) {
-	if rec == nil {
-		serviceMetricTile(c, radius, label, modelName, engineTitle, false)
-		return
-	}
-	t := tokens(c)
-	cardInsetWell(c, ui.Column(c).FillWidth().Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-		ui.Text(c, modelName).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
-		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", rec.TokensPerSecond))
-			ui.Text(c, speedText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateSuccess)).MinWidth(0).SingleLine()
-			if rec.ReportRef != "" && onOpenReport != nil {
-				link := inlineButton(c, components.ButtonGhost, tr(c, "services.card.metric.view_report")).
-					Label(trf(c, "services.card.metric.view_report_label", "model", modelName)).Shrink(0)
-				if link.Clicked() {
-					onOpenReport()
-				}
-			}
-		})
-	})
-}
-
 func exclusivityBadge(c *ui.Context, status string) {
 	switch strings.TrimSpace(status) {
 	case core.ExclusivityExclusive:

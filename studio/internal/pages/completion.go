@@ -33,15 +33,15 @@ func (s *viewState) completionView(c *ui.Context) {
 				}
 				ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
 					ui.Column(c).Gap(t.Density.Hairline).Children(func() {
-						ui.Text(c, tr(c, "dashboard.completion.pass_rate")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						ui.Text(c, tr(c, "common.metric.pass_rate")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 						ui.Text(c, runPassRate(r)).Bold().FontFeatures("tnum")
 					})
 					ui.Column(c).Gap(t.Density.Hairline).Children(func() {
-						ui.Text(c, tr(c, "dashboard.completion.duration")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						ui.Text(c, tr(c, "common.duration")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 						ui.Text(c, runDuration(r)).Bold().FontFeatures("tnum")
 					})
 					ui.Column(c).Gap(t.Density.Hairline).Children(func() {
-						ui.Text(c, tr(c, "dashboard.completion.status")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						ui.Text(c, tr(c, "common.status")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 						ui.Text(c, stateLabel(r.Status)).Bold()
 					})
 				})
@@ -59,7 +59,7 @@ func (s *viewState) completionActions(c *ui.Context, path string) {
 			s.newBenchmark()
 		}
 		if path != "" {
-			if primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_report")).Clicked() {
+			if primaryIconButton(c, remixicon.Eye, tr(c, "common.action.view_report")).Clicked() {
 				s.openReport(path)
 			}
 		} else if primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_reports")).Clicked() {
@@ -162,14 +162,14 @@ func formatDuration(d time.Duration) string {
 
 func formatDurationFor(loc string, d time.Duration) string {
 	if d < time.Minute {
-		return l10n.Tf(loc, "dashboard.duration.seconds", "seconds", fmt.Sprintf("%.2f", d.Seconds()))
+		return l10n.Tf(loc, "common.duration.seconds", "seconds", fmt.Sprintf("%.2f", d.Seconds()))
 	}
 	d = d.Round(time.Second)
 	hours := int(d / time.Hour)
 	minutes := int(d/time.Minute) % 60
 	seconds := int(d/time.Second) % 60
 	if hours > 0 {
-		return l10n.Tf(loc, "dashboard.duration.hours_minutes", "hours", hours, "minutes", minutes)
+		return l10n.Tf(loc, "common.duration.hours_minutes", "hours", hours, "minutes", minutes)
 	}
-	return l10n.Tf(loc, "dashboard.duration.minutes_seconds", "minutes", minutes, "seconds", seconds)
+	return l10n.Tf(loc, "common.duration.minutes_seconds", "minutes", minutes, "seconds", seconds)
 }

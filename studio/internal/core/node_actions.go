@@ -42,39 +42,6 @@ func (m *NodeManager) call(ctx context.Context, nodeID, method string, params, r
 	return nil
 }
 
-func (s *Service) StartNodeService(ctx context.Context, nodeID string, req NodeServiceStartRequest) (EngineState, *ApiError) {
-	if s.nodes == nil || !validOpaqueRemotePath(req.Model) || !validOpaqueRemotePath(req.Engine) {
-		return EngineState{}, Err("invalid_request")
-	}
-	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
-		return EngineState{}, apiErr
-	}
-	var raw json.RawMessage
-	if err := s.nodes.call(ctx, nodeID, remote.MethodServiceStart, req, &raw); err != nil {
-		return EngineState{}, err
-	}
-	var service EngineState
-	if len(raw) > 0 {
-		var err error
-		if service, err = decodeRemoteService(raw); err != nil {
-			return EngineState{}, Err("remote_rpc_failed")
-		}
-	}
-	if service.ServiceID == "" {
-		service.ServiceID = ServiceIDFor(req.Model, req.Engine)
-	}
-	if service.State == "" {
-		service.State = "starting"
-	}
-	if runtime := s.nodes.runtime(nodeID); runtime != nil {
-		runtime.mu.Lock()
-		upsertRemoteService(runtime, service)
-		runtime.mu.Unlock()
-	}
-	s.Bus.Publish("node.service.updated", map[string]any{"node_id": nodeID, "service": service})
-	return service, nil
-}
-
 func (s *Service) StopNodeService(ctx context.Context, nodeID, serviceID string) (EngineState, *ApiError) {
 	if s.nodes == nil || strings.TrimSpace(serviceID) == "" {
 		return EngineState{}, Err("invalid_request")
@@ -204,18 +171,6 @@ func (s *Service) startNodeBenchmark(ctx context.Context, nodeID, action string,
 	return tasks, nil
 }
 
-func (s *Service) StartNodeBenchmark(ctx context.Context, nodeID string, req NodeBenchmarkStartRequest) ([]RunTask, *ApiError) {
-	if s.nodes == nil || len(req.ConfigPaths) == 0 {
-		return nil, Err("invalid_request")
-	}
-	for _, path := range req.ConfigPaths {
-		if !validOpaqueRemotePath(path) {
-			return nil, Err("invalid_request")
-		}
-	}
-	return s.startNodeBenchmark(ctx, nodeID, "start", req)
-}
-
 func (s *Service) CancelNodeBenchmark(ctx context.Context, nodeID, jobID string) (RunTask, *ApiError) {
 	if s.nodes == nil || strings.TrimSpace(jobID) == "" {
 		return RunTask{}, Err("invalid_request")
@@ -236,23 +191,4 @@ func (s *Service) CancelNodeBenchmark(ctx context.Context, nodeID, jobID string)
 	}
 	s.Bus.Publish("node.job.updated", map[string]any{"node_id": nodeID, "job": tasks[0]})
 	return tasks[0], nil
-}
-
-func (s *Service) ResumeNodeBenchmark(ctx context.Context, nodeID string, req NodeBenchmarkResumeRequest) ([]RunTask, *ApiError) {
-	if s.nodes == nil || !validOpaqueRemotePath(req.FromRun) {
-		return nil, Err("invalid_request")
-	}
-	return s.startNodeBenchmark(ctx, nodeID, "resume", req)
-}
-
-func (s *Service) RerunNodeBenchmark(ctx context.Context, nodeID string, req NodeBenchmarkStartRequest) ([]RunTask, *ApiError) {
-	if s.nodes == nil || len(req.ConfigPaths) == 0 {
-		return nil, Err("invalid_request")
-	}
-	for _, path := range req.ConfigPaths {
-		if !validOpaqueRemotePath(path) {
-			return nil, Err("invalid_request")
-		}
-	}
-	return s.startNodeBenchmark(ctx, nodeID, "rerun", req)
 }

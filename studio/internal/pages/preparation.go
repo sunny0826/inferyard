@@ -128,12 +128,12 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 			p := s.service.BoundPaths()
 			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 				ui.Text(c, tr(c, "settings.dev_paths.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-				pathKeyValueRow(c, tr(c, "settings.dev_paths.source"), p.Source)
+				pathKeyValueRow(c, tr(c, "common.source"), p.Source)
 				pathKeyValueRow(c, "CLI", p.CLI)
 				pathKeyValueRow(c, tr(c, "settings.dev_paths.workspace"), p.Workspace)
 				pathKeyValueRow(c, tr(c, "settings.dev_paths.results"), p.Results)
-				pathKeyValueRow(c, tr(c, "settings.dev_paths.models"), p.Models)
-				pathKeyValueRow(c, tr(c, "settings.dev_paths.engines"), p.Engines)
+				pathKeyValueRow(c, tr(c, "nav.models"), p.Models)
+				pathKeyValueRow(c, tr(c, "nav.engines"), p.Engines)
 			})
 		} else {
 			loc := contextLocale(c)
@@ -142,7 +142,7 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 			wsLabel := tr(c, "settings.workspace.label")
 			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
-					ui.Text(c, tr(c, "settings.workspace.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+					ui.Text(c, tr(c, "settings.workspace.label")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 					if s.workspaceEdited() {
 						badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
 					} else if dirState != "" {
@@ -256,21 +256,6 @@ func (s *viewState) applySettings(value core.SettingsResponse) {
 		s.loadTraySettings(value)
 		s.loadDownloadSourceSettings(value)
 	}
-}
-
-func (s *viewState) workspaceField(c *ui.Context) {
-	loc := contextLocale(c)
-	desc := directoryStateFor(loc, s.workspace, s.ready.Workspace, emptyText(s.settings.Effective.WorkspaceRoot))
-	errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, emptyText(s.settings.Effective.WorkspaceRoot)))
-	ui.Column(c).FillWidth().Gap(tokens(c).Density.Row).Children(func() {
-		validatedPathField(c, s, tr(c, "settings.workspace.label"), desc, errMsg, &s.workspace, browseWorkspace, func() {
-			s.saveWorkspaceSettings(c)
-		})
-	})
-}
-
-func directoryState(value string, readiness core.DirectoryReadiness, previous string) string {
-	return directoryStateFor("", value, readiness, previous)
 }
 
 func directoryStateFor(locale, value string, readiness core.DirectoryReadiness, previous string) string {

@@ -82,13 +82,13 @@ func renderReportsTableHeader(c *ui.Context, layout reportTableLayout) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(layout.colGap).
 		Padding(8, layout.padX).Background(t.Color.Sunken).Children(func() {
 		ui.Text(c, tr(c, "reports.list.col.model")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
-		ui.Text(c, tr(c, "reports.list.col.engine")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).Width(layout.engineW).Shrink(0).SingleLine()
-		ui.Text(c, tr(c, "reports.list.col.pass")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).Width(layout.passW).Shrink(0).SingleLine()
+		ui.Text(c, tr(c, "common.engine")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).Width(layout.engineW).Shrink(0).SingleLine()
+		ui.Text(c, tr(c, "reports.metrics.answer_pass")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).Width(layout.passW).Shrink(0).SingleLine()
 		ui.Row(c).Width(layout.throughputW).Shrink(0).Justify(ui.End).Children(func() {
 			ui.Text(c, tr(c, "reports.list.col.throughput")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()
 		})
 		ui.Row(c).Width(layout.memoryW).Shrink(0).Justify(ui.End).Children(func() {
-			ui.Text(c, tr(c, "reports.list.col.memory")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()
+			ui.Text(c, tr(c, "common.memory")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()
 		})
 		ui.Row(c).Width(layout.actionsW).Shrink(0).Justify(ui.End).Children(func() {
 			ui.Text(c, tr(c, "reports.list.col.actions")).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()

@@ -157,7 +157,7 @@ func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, sample
 			sampleCount = len(samples)
 		}
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			heading(c, tr(c, "chart.resource.title"), 2)
+			heading(c, tr(c, "common.loading.resource_chart_title"), 2)
 			ui.Box(c).Grow(1)
 			inlineBadge(c, trf(c, "chart.resource.sample_count", "count", sampleCount), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
 		})
@@ -364,7 +364,7 @@ func (s *viewState) resourceTable(c *ui.Context, samples []core.ResourceSample) 
 		pageSamples := samples[start:min(start+pageSize, len(samples))]
 		cols := []ui.TableColumn{
 			{Title: tr(c, "chart.table.col_time"), Width: 220},
-			{Title: tr(c, "chart.table.col_source"), Width: 250},
+			{Title: tr(c, "common.source"), Width: 250},
 			{Title: tr(c, "chart.table.col_value"), Width: 140},
 			{Title: tr(c, "chart.table.col_unit"), Width: 80},
 			{Title: tr(c, "chart.table.col_missing_reason"), Width: 180},

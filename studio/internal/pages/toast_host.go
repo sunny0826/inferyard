@@ -173,10 +173,6 @@ func (s *viewState) failProgressToast(id, title string) {
 	})
 }
 
-func (s *viewState) dismissToast(id string) {
-	s.enqueueToast(toastSpec{ID: id, CloseOnly: true})
-}
-
 func (s *viewState) flushToasts(c *ui.Context) {
 	if s.pendingToast != "" {
 		message := s.pendingToast

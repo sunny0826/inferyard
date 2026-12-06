@@ -86,22 +86,6 @@ func (s polystrataDedupeScope) covers(canonPath string) bool {
 	return false
 }
 
-func pathWithinDir(path, dir string) bool {
-	if path == "" || dir == "" {
-		return false
-	}
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func pathStrictlyInsideDir(path, dir string) bool {
-	if path == "" || dir == "" {
-		return false
-	}
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
 func deduplicatePolystrataModels(entries []registryEntry, scope polystrataDedupeScope) []registryEntry {
 	if len(scope.dataDirs) == 0 {
 		return entries

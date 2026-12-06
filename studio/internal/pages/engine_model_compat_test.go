@@ -62,7 +62,7 @@ func TestMlxLMStandalonePairingAndContextReuse(t *testing.T) {
 		s.renderModelStandalonePrimaryAction(c, strataModel)
 	}, 800, 200)
 	tt.Frame()
-	startLabel := l10n.TR("models.serve.action.start") + " · " + strataModel.Name
+	startLabel := l10n.TR("common.start") + " · " + strataModel.Name
 	btn, found := tt.AccessByRole(ui.RoleButton, startLabel)
 	if !found || !btn.Disabled || btn.Description != l10n.TR("models.serve.drawer.no_engine") {
 		t.Fatalf("expected incompatible model start button disabled with no_engine reason, got found=%v btn=%+v", found, btn)

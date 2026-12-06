@@ -214,10 +214,6 @@ func reportRunTriggerTitle(run core.ReportRun, facets reportBatchFacets) string 
 	return strings.Join(parts, " · ")
 }
 
-func reportRunLabel(run core.ReportRun) string {
-	return reportRunLabelFor(nil, -1, run, reportBatchFacets{})
-}
-
 func reportRunLabelFor(c *ui.Context, index int, run core.ReportRun, facets reportBatchFacets) string {
 	var parts []string
 	if index >= 0 {

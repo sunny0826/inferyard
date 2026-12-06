@@ -364,7 +364,9 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw hardwar
 
 func (s *Service) CheckServiceMemoryBudget(model, engine string, contextSize int64) ServiceMemoryBudget {
 	reg := s.registry()
-	return s.checkServiceMemoryBudgetWithRegistry(model, engine, contextSize, nil, reg)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checkServiceMemoryBudgetWithArgsLocked(model, engine, contextSize, nil, nil, reg)
 }
 
 func (s *Service) CheckServiceMemoryBudgetForRequest(req StandaloneStartRequest) ServiceMemoryBudget {
@@ -372,16 +374,6 @@ func (s *Service) CheckServiceMemoryBudgetForRequest(req StandaloneStartRequest)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.checkServiceMemoryBudgetWithArgsLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg)
-}
-
-func (s *Service) checkServiceMemoryBudgetWithRegistry(model, engine string, contextSize int64, gpuLayers *int, reg registryData) ServiceMemoryBudget {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.checkServiceMemoryBudgetLocked(model, engine, contextSize, gpuLayers, reg)
-}
-
-func (s *Service) checkServiceMemoryBudgetLocked(model, engine string, contextSize int64, gpuLayers *int, reg registryData) ServiceMemoryBudget {
-	return s.checkServiceMemoryBudgetWithArgsLocked(model, engine, contextSize, gpuLayers, nil, reg)
 }
 
 func engineFamilyFromRegistry(reg registryData, engine string) string {

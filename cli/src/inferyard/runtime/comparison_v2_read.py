@@ -138,11 +138,6 @@ def _read_comparison(
     )
 
 
-def read_comparison_v2(plan_path: Path | str, batch_root: Path | str) -> JSONRecord:
-    """Read one batch into the internal v2 document without computing metrics."""
-    return _read_comparison(plan_path, batch_root)[0]
-
-
 def derive_comparison_v2(
     plan_path: Path | str, batch_root: Path | str
 ) -> tuple[JSONRecord, list[JSONRecord]]:

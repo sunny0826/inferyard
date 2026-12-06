@@ -47,10 +47,6 @@ func hasUnconfirmedBusyServices(busy, confirmed []string) bool {
 	return false
 }
 
-func (s *Service) claimSweep(id string, stopRunning bool, confirmedStop ...string) (*sweepClaim, *ApiError) {
-	return s.claimSweepOn(id, LocalNodeID, stopRunning, confirmedStop...)
-}
-
 func (s *Service) claimSweepOn(id, nodeID string, stopRunning bool, confirmedStop ...string) (*sweepClaim, *ApiError) {
 	local := isLocalNode(nodeID)
 	var remoteBusy []string
@@ -107,10 +103,6 @@ func (c *sweepClaim) prepareContext(caller context.Context) (context.Context, fu
 	ctx, cancel := context.WithCancel(c.ctx)
 	unregister := context.AfterFunc(caller, cancel)
 	return ctx, func() { unregister(); cancel() }
-}
-
-func (s *Service) clearNodeForSweep(ctx context.Context, sweepID string, stopRunning bool, confirmedStop []string) *ApiError {
-	return s.clearNodeForSweepOn(ctx, LocalNodeID, sweepID, stopRunning, confirmedStop)
 }
 
 func (s *Service) clearNodeForSweepOn(ctx context.Context, nodeID, sweepID string, stopRunning bool, confirmedStop []string) *ApiError {

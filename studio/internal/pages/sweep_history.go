@@ -398,7 +398,7 @@ func (s *viewState) renderRecentReportRowWithLookup(c *ui.Context, rep core.Repo
 					if !repCopy.Unreadable {
 						exclusivityBadge(c, s.reportExclusivity(repCopy.ReportId))
 					}
-					inlineBadge(c, tr(c, "benchmarks.badge.report"), stateSuccess, badgeOptions{Size: sizeSM})
+					inlineBadge(c, tr(c, "common.report"), stateSuccess, badgeOptions{Size: sizeSM})
 				})
 			},
 			OnClick: func() {

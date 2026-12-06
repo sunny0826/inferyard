@@ -34,7 +34,7 @@ func pairingSessionActive(session *remote.PairingSession) bool {
 func pairingNetworkLabel(c *ui.Context, kind string) string {
 	switch kind {
 	case "LAN":
-		return tr(c, "nodes.pairing.net.lan")
+		return tr(c, "common.lan")
 	case "Tailscale":
 		return tr(c, "nodes.pairing.net.tailscale")
 	case "mDNS":
@@ -368,7 +368,7 @@ func (s *viewState) remoteLogDialog(c *ui.Context) {
 				})
 				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
-					if outlineButton(c, tr(c, "services.usage.copy")).Disabled(s.nodes.logText == "").Clicked() {
+					if outlineButton(c, tr(c, "common.copy")).Disabled(s.nodes.logText == "").Clicked() {
 						s.copyNodeText(c, s.nodes.logText)
 					}
 					if button(c, tr(c, "common.close")).Clicked() {

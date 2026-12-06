@@ -55,7 +55,7 @@ func (s *viewState) openServiceUsageDrawer(endpoint, model, engine string) {
 
 func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 	drawer(c, &s.serviceUsage.open, drawerOptions{
-		Title: tr(c, "services.usage.title"),
+		Title: tr(c, "common.usage_examples"),
 		Width: c.Theme().Space(140),
 	}, func(_ ui.Element) {
 		t := tokens(c)
@@ -114,8 +114,8 @@ func (s *viewState) usageCopyRow(c *ui.Context, key, label, value, hint string) 
 				ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).SingleLine()
 				ui.Text(c, nonEmptyOrMissing(c, value)).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable()
 			})
-			copyBtn := outlineIconButton(c, remixicon.Copy, tr(c, "services.usage.copy")).
-				Label(tr(c, "services.usage.copy") + " " + label).
+			copyBtn := outlineIconButton(c, remixicon.Copy, tr(c, "common.copy")).
+				Label(tr(c, "common.copy") + " " + label).
 				Disabled(strings.TrimSpace(value) == "")
 			if copyBtn.Clicked() {
 				s.copyUsageText(c, value)

@@ -1,13 +1,11 @@
 package pages
 
 import (
-	"math"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -69,62 +67,6 @@ type spinIconState struct {
 	stopAt    float64
 }
 
-func refreshButton(c *ui.Context, label string, active bool) ui.Element {
-	m := tactileButtonMetricsFor(c, sizeMD)
-	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", components.ButtonSecondary), sizeMD).Label(label), components.ButtonSecondary, sizeMD)
-	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconLeading)
-	state := ui.Local(b, "refresh-spin", func() spinIconState { return spinIconState{} })
-	now := c.Now()
-	if active {
-		if !state.spinning {
-			state.spinning = true
-			state.startedAt = now
-			state.angle = 0
-		}
-		state.stopAt = 0
-	} else if state.spinning && state.stopAt == 0 {
-		turns := math.Max(1, math.Ceil(state.angle/360))
-		state.stopAt = turns * 360
-	}
-	angle := float32(0)
-	if state.spinning {
-		if c.Preferences().ReduceMotion {
-			if !active {
-				state.spinning = false
-				state.angle = 0
-			}
-		} else {
-			elapsed := now.Sub(state.startedAt).Seconds()
-			deg := elapsed * 600
-			if elapsed < 0.64 && state.stopAt == 360 {
-				t := elapsed / 0.64
-				deg = float64(ui.EaseInOut(float32(t))) * 360
-			}
-			state.angle = deg
-			if state.stopAt > 0 && state.angle >= state.stopAt {
-				state.spinning = false
-				state.angle = 0
-				state.stopAt = 0
-			} else {
-				angle = float32(math.Mod(state.angle, 360))
-				c.AnimationFrame()
-			}
-		}
-	}
-	b.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
-			ui.Box(c).Size(m.IconSize, m.IconSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				icon := components.Icon(c, remixicon.RefreshCw).Size(m.IconSize, m.IconSize)
-				if angle != 0 {
-					icon.Rotate(angle)
-				}
-			})
-			ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).SingleLine()
-		})
-	})
-	return b
-}
-
 func actionButton(c *ui.Context, variant components.ButtonVariant, label string, active bool) ui.Element {
 	return busyHoldButton(c, variant, label, active)
 }
@@ -162,7 +104,7 @@ func pageLoadingSkeletonFor(c *ui.Context, page string) {
 	case "overview":
 		skeletonCard(c, "", 2, tr(c, "common.loading.primary_content"))
 		for i := range 3 {
-			ui.Box(c.Key("ov-skel-"+string(rune('0'+i)))).FillWidth().Children(func() {
+			ui.Box(c.Key("ov-skel-" + string(rune('0'+i)))).FillWidth().Children(func() {
 				skeletonCard(c, "", 2, tr(c, "common.loading.detail_content"))
 			})
 		}

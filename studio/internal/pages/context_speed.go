@@ -56,9 +56,9 @@ func (r *speedTask) active() bool {
 }
 
 var speedStageKeys = [...]string{
-	"speed.stage.preparing", "speed.stage.binding", "speed.stage.planning",
+	"speed.stage.preparing", "common.stage.bind", "speed.stage.planning",
 	"speed.stage.measuring", "speed.stage.reading", "speed.stage.done",
-	"speed.stage.cancelling", "speed.stage.cancelled", "speed.stage.failed",
+	"speed.stage.cancelling", "common.state.cancelled", "common.state.incomplete",
 	"speed.stage.partial", "speed.stage.queued",
 }
 
@@ -154,7 +154,7 @@ func (s *viewState) speedTypeSwitch(c *ui.Context) bool {
 	if w.typeTabSeen != want {
 		w.typeTab, w.typeTabSeen = want, want
 	}
-	tabs := studioUnderlineTabs(c, &w.typeTab, tr(c, "speed.tab.standard"), tr(c, "speed.tab.context_speed"), tr(c, "sweep.tab"))
+	tabs := studioUnderlineTabs(c, &w.typeTab, tr(c, "speed.tab.standard"), tr(c, "common.context_speed"), tr(c, "sweep.tab"))
 	if tabs.List.Changed() {
 		w.selected, w.sweep, w.typeTabSeen = w.typeTab == 1, w.typeTab == 2, w.typeTab
 	}

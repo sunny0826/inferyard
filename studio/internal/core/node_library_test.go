@@ -178,8 +178,12 @@ func TestCheckAndUpdateNodeEngineUsesRemotePlatform(t *testing.T) {
 		t.Fatalf("unexpected vllm update info: %+v", vllmInfo)
 	}
 
-	if _, apiErr = svc.UpdateNodeEngine(context.Background(), "node-upd", "llama-cpp · b8000-cpu"); apiErr != nil {
-		t.Fatalf("UpdateNodeEngine llama failed: %+v", apiErr)
+	llamaReq, apiErr := svc.BuildNodeEngineUpdateRequest("node-upd", "llama-cpp · b8000-cpu")
+	if apiErr != nil {
+		t.Fatalf("BuildNodeEngineUpdateRequest llama failed: %+v", apiErr)
+	}
+	if _, apiErr = svc.StartNodeDownload(context.Background(), "node-upd", llamaReq); apiErr != nil {
+		t.Fatalf("StartNodeDownload llama failed: %+v", apiErr)
 	}
 	var binParams NodeDownloadStartRequest
 	binParams = nodeRPCParams[NodeDownloadStartRequest](t, peer, remote.MethodNodeDownloadStart)
@@ -187,8 +191,12 @@ func TestCheckAndUpdateNodeEngineUsesRemotePlatform(t *testing.T) {
 		t.Fatalf("unexpected binary upgrade params: %+v", binParams)
 	}
 
-	if _, apiErr = svc.UpdateNodeEngine(context.Background(), "node-upd", "vllm · 0.6.0"); apiErr != nil {
-		t.Fatalf("UpdateNodeEngine vllm failed: %+v", apiErr)
+	vllmReq, apiErr := svc.BuildNodeEngineUpdateRequest("node-upd", "vllm · 0.6.0")
+	if apiErr != nil {
+		t.Fatalf("BuildNodeEngineUpdateRequest vllm failed: %+v", apiErr)
+	}
+	if _, apiErr = svc.StartNodeDownload(context.Background(), "node-upd", vllmReq); apiErr != nil {
+		t.Fatalf("StartNodeDownload vllm failed: %+v", apiErr)
 	}
 	venvParams := nodeRPCParams[NodeDownloadStartRequest](t, peer, remote.MethodNodeDownloadStart)
 	if !venvParams.Upgrade || venvParams.InstallMode != "managed_venv" || venvParams.ReplacePath != "/srv/workspace/engines/vllm-latest/installation.json" || len(venvParams.Packages) != 1 || venvParams.Packages[0] != "vllm" || len(venvParams.WheelURLs) != 0 {
@@ -312,8 +320,12 @@ func TestRemoteEngineUpdateIsolationAndEdgeCases(t *testing.T) {
 		t.Fatalf("expected CPU-latest + CUDA-outdated count=1, got %d", got)
 	}
 	peerA.responses[remote.MethodNodeDownloadStart] = map[string]any{"task_id": "dl-cuda", "kind": "engine", "title": "cuda", "state": "queued"}
-	if _, apiErr = svc.UpdateNodeEngine(context.Background(), "node-a", "llama-cpp · b8000-cuda"); apiErr != nil {
-		t.Fatalf("UpdateNodeEngine CUDA failed: %+v", apiErr)
+	cudaReq, apiErr := svc.BuildNodeEngineUpdateRequest("node-a", "llama-cpp · b8000-cuda")
+	if apiErr != nil {
+		t.Fatalf("BuildNodeEngineUpdateRequest CUDA failed: %+v", apiErr)
+	}
+	if _, apiErr = svc.StartNodeDownload(context.Background(), "node-a", cudaReq); apiErr != nil {
+		t.Fatalf("StartNodeDownload CUDA failed: %+v", apiErr)
 	}
 	cudaParams := nodeRPCParams[NodeDownloadStartRequest](t, peerA, remote.MethodNodeDownloadStart)
 	if !strings.HasSuffix(cudaParams.OutName, "-cuda") || !strings.Contains(cudaParams.SourceURL, "cuda") {

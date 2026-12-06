@@ -15,16 +15,6 @@ func (s *viewState) openBenchmarksFlow() {
 	s.navigateTo("benchmarks", "")
 }
 
-func (s *viewState) modelArchFor(name string) string {
-	trimmed := strings.TrimSpace(name)
-	for _, m := range s.activeRegistry().Models {
-		if m.Name == trimmed || modelLabel(m) == trimmed {
-			return m.Architecture
-		}
-	}
-	return ""
-}
-
 func (s *viewState) benchmarksView(c *ui.Context) {
 	if s.remoteView() {
 		if s.benchFlowOpen {
@@ -151,7 +141,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 		queuedTasks = append(queuedTasks, extraSpeed)
 	}
 	collapseReveal(c, "benchmarks-queued-section", len(queuedTasks) > 0, 0, func() {
-		section(c, tr(c, "benchmarks.group.queued"), func() {
+		section(c, tr(c, "common.task.queued"), func() {
 			s.taskRows(c, "benchmarks-queued-list", lookup, func(_ *staggerList, row func(core.RunTask)) {
 				for _, task := range queuedTasks {
 					row(task)

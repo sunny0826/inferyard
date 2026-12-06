@@ -107,7 +107,7 @@ func taskLabelFor(locale string, t core.RunTask) string {
 		case inferyard.ExitToolError:
 			return l10n.T(locale, "common.task.exit.tool_error")
 		case inferyard.ExitCancelled:
-			return l10n.T(locale, "common.task.exit.cancelled")
+			return l10n.T(locale, "common.state.cancelled")
 		}
 	}
 	if t.State == "starting" && t.Queued {

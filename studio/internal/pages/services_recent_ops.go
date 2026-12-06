@@ -190,7 +190,7 @@ func (s *viewState) recentPresetTuningChips(c *ui.Context, family string, preset
 			}
 		}
 		if p.FlashAttn == "on" {
-			appendChip(tr(c, "services.recent.chip.flash_attn"))
+			appendChip(tr(c, "common.flash_attn"))
 		}
 	}
 	return chips
@@ -215,13 +215,13 @@ func (s *viewState) formatRecentStartedAgo(c *ui.Context, raw string, compact bo
 		if compact {
 			return fmt.Sprintf("%dm", mins), full
 		}
-		return trf(c, "nodes.time.minutes_ago", "count", mins), full
+		return trf(c, "common.time.minutes_ago", "count", mins), full
 	case diff < 24*time.Hour:
 		hours := max(1, int(diff.Hours()))
 		if compact {
 			return fmt.Sprintf("%dh", hours), full
 		}
-		return trf(c, "nodes.time.hours_ago", "count", hours), full
+		return trf(c, "common.time.hours_ago", "count", hours), full
 	case diff < 48*time.Hour:
 		if compact {
 			return "1d", full
@@ -258,10 +258,6 @@ func (s *viewState) recentLaunchDisabledReason(c *ui.Context, entry recentServic
 	default:
 		return ""
 	}
-}
-
-func (s *viewState) startFromPreset(preset core.ServicePreset) {
-	s.startFromPresetWithRestart(preset, "")
 }
 
 func (s *viewState) startFromPresetWithRestart(preset core.ServicePreset, restartServiceID string) {

@@ -313,7 +313,7 @@ func (p *previewSession) left(c *ui.Context) {
 				if p.state.speed != nil && (p.state.speed.selected || p.state.speed.current != nil) {
 					components.Checkbox(c, &p.speedMissingTiming, tr(c, "preview.toggle.speed_missing_timing"))
 				}
-				paletteFieldLabel := tr(c, "preview.palette.label")
+				paletteFieldLabel := tr(c, "settings.appearance.accent_label")
 				accentIdx := 0
 				for i, spec := range studioAccentSpecs {
 					if spec.id == core.NormalizeAccent(p.accentMode) {
@@ -343,8 +343,8 @@ func (p *previewSession) left(c *ui.Context) {
 				prevTheme := p.themeMode
 				previewCompactSegmentedField(c, tr(c, "preview.theme.label"), &p.themeMode, []components.NativeSelectOption[int]{
 					{Label: tr(c, "preview.theme.system"), Value: 0},
-					{Label: tr(c, "preview.theme.light"), Value: 1},
-					{Label: tr(c, "preview.theme.dark"), Value: 2},
+					{Label: tr(c, "common.theme.light"), Value: 1},
+					{Label: tr(c, "common.theme.dark"), Value: 2},
 				})
 				if p.themeMode != prevTheme {
 					p.syncStateTheme()
@@ -372,7 +372,7 @@ func (p *previewSession) left(c *ui.Context) {
 				})
 				prevLang := p.languageMode
 				previewCompactSegmentedField(c, tr(c, "preview.language.label"), &p.languageMode, []components.NativeSelectOption[int]{
-					{Label: tr(c, "preview.language.system"), Value: 0},
+					{Label: tr(c, "preview.theme.system"), Value: 0},
 					{Label: tr(c, "settings.language.en"), Value: 1},
 					{Label: tr(c, "settings.language.zh_hans"), Value: 2},
 				})

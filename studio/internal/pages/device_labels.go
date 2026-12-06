@@ -8,9 +8,9 @@ import (
 )
 
 var deviceLabelKeys = map[string]string{
-	"metal":                       "device.label.metal",
-	"cuda":                        "device.label.cuda",
-	"hip":                         "device.label.hip",
+	"metal":                       "common.accel.metal",
+	"cuda":                        "common.accel.cuda",
+	"hip":                         "common.accel.hip",
 	"cpu":                         "device.label.cpu",
 	"polystrata":                  "device.label.polystrata",
 	"llama-cpp":                   "device.label.llama_cpp",
@@ -51,17 +51,17 @@ var deviceLabelKeys = map[string]string{
 	"memory_estimates_require_live_preflight":                             "device.label.memory_estimates_require_live_preflight",
 	"runtime_backend_and_model_compatibility_require_verification":        "device.label.runtime_backend_and_model_compatibility_require_verification",
 	"accelerator_execution_requires_verified_backend_and_service_binding": "device.label.accelerator_execution_requires_verified_backend_and_service_binding",
-	"shared_host_memory":                  "device.label.shared_host_memory",
-	"not_measured":                        "device.label.not_measured",
-	"not_reported":                        "device.label.not_reported",
-	"live_preflight_required":             "device.label.live_preflight_required",
-	"provide_local_gguf":                  "device.label.provide_local_gguf",
-	"resolve_blocker":                     "device.label.resolve_blocker",
-	"configure_and_bind_existing_service": "device.label.configure_and_bind_existing_service",
-	"unavailable":                         "device.label.unavailable",
-	"polystrata_hardware_fit":             "device.label.polystrata_hardware_fit",
-	"benchmark_hardware_fit":              "device.label.benchmark_hardware_fit",
-	"invalid_or_unreadable_ninfer":        "device.label.invalid_or_unreadable_ninfer",
+	"shared_host_memory":                                  "device.label.shared_host_memory",
+	"not_measured":                                        "device.label.not_measured",
+	"not_reported":                                        "device.label.not_reported",
+	"live_preflight_required":                             "device.label.live_preflight_required",
+	"provide_local_gguf":                                  "device.label.provide_local_gguf",
+	"resolve_blocker":                                     "device.label.resolve_blocker",
+	"configure_and_bind_existing_service":                 "device.label.configure_and_bind_existing_service",
+	"unavailable":                                         "common.unavailable",
+	"polystrata_hardware_fit":                             "device.label.polystrata_hardware_fit",
+	"benchmark_hardware_fit":                              "device.label.benchmark_hardware_fit",
+	"invalid_or_unreadable_ninfer":                        "device.label.invalid_or_unreadable_ninfer",
 	"fallback_llama_cpp_no_compatible_polystrata_gpu":     "device.label.fallback_llama_cpp_no_compatible_polystrata_gpu",
 	"fallback_llama_cpp_insufficient_ram_for_polystrata":  "device.label.fallback_llama_cpp_insufficient_ram_for_polystrata",
 	"fallback_llama_cpp_insufficient_disk_for_polystrata": "device.label.fallback_llama_cpp_insufficient_disk_for_polystrata",
@@ -90,13 +90,6 @@ var deviceLabelKeys = map[string]string{
 	"polystrata_config_model_missing":                     "device.label.polystrata_config_model_missing",
 }
 
-func deviceLabelKnown(value string) (string, bool) {
-	if key, ok := deviceLabelKeys[value]; ok {
-		return l10n.TR(key), true
-	}
-	return "", false
-}
-
 func deviceLabel(value string) string {
 	if key, ok := deviceLabelKeys[value]; ok {
 		return l10n.TR(key)
@@ -113,12 +106,6 @@ func deviceLabelFor(c *ui.Context, value string) string {
 
 func localizedDeviceNotes(notes []string) []string {
 	return localizedDeviceNotesWith(notes, deviceLabel)
-}
-
-func localizedDeviceNotesFor(c *ui.Context, notes []string) []string {
-	return localizedDeviceNotesWith(notes, func(value string) string {
-		return deviceLabelFor(c, value)
-	})
 }
 
 func localizedDeviceNotesWith(notes []string, lookup func(string) string) []string {

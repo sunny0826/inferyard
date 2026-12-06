@@ -38,9 +38,6 @@ func (h *hub) handleControl(conn *tls.Conn, reader *bufio.Reader) {
 		_ = conn.Close()
 		return
 	}
-	if h.sshSessions[nodeID] != nil {
-		peer.info.Transport = "ssh_reverse"
-	}
 	previous := h.peers[nodeID]
 	h.peers[nodeID] = peer
 	info := peer.Info()
@@ -92,8 +89,6 @@ func (h *hub) RevokeNode(nodeID string) error {
 	}
 	h.mu.Lock()
 	peer := h.peers[nodeID]
-	sshSession := h.sshSessions[nodeID]
-	delete(h.sshSessions, nodeID)
 	tunnels := make([]*nodeTunnel, 0)
 	for id, tunnel := range h.tunnels {
 		if tunnel.info.NodeID == nodeID {
@@ -114,9 +109,6 @@ func (h *hub) RevokeNode(nodeID string) error {
 	}
 	for _, tunnel := range tunnels {
 		_ = tunnel.close()
-	}
-	if sshSession != nil {
-		_ = sshSession.close()
 	}
 	if peer != nil {
 		return peer.Close()

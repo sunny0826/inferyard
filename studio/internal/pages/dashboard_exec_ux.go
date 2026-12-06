@@ -60,7 +60,7 @@ func localBackendLabel(family string) string {
 		if family != "" {
 			return family
 		}
-		return l10n.TR("dashboard.exec.backend_local_default")
+		return l10n.TR("core.registry.source.local_engine")
 	}
 }
 
@@ -91,11 +91,11 @@ func prismBackendLabel(w *viewState) string {
 	if el, ok := w.checks.Engines[w.engine]; ok {
 		switch el.Mode {
 		case "metal":
-			return l10n.TR("dashboard.exec.accel_metal")
+			return l10n.TR("common.accel.metal")
 		case "cuda":
-			return l10n.TR("dashboard.exec.accel_cuda")
+			return l10n.TR("common.accel.cuda")
 		case "hip":
-			return l10n.TR("dashboard.exec.accel_hip")
+			return l10n.TR("common.accel.hip")
 		case "cpu":
 			return "CPU"
 		}
@@ -112,7 +112,7 @@ func prismBackendLabel(w *viewState) string {
 		if platform == "" || platform == "Darwin" {
 			for _, item := range hw.object("gpu").list("devices") {
 				if deviceItem(item).flag("metal_supported") {
-					return l10n.TR("dashboard.exec.accel_metal")
+					return l10n.TR("common.accel.metal")
 				}
 			}
 		}
@@ -121,7 +121,7 @@ func prismBackendLabel(w *viewState) string {
 		}
 	}
 	if el, ok := w.checks.Engines[w.engine]; ok && el.Modes != nil && el.Modes["metal"] {
-		return l10n.TR("dashboard.exec.accel_metal")
+		return l10n.TR("common.accel.metal")
 	}
 	return "CPU"
 }
@@ -171,7 +171,7 @@ func launchSummaryLine(w *viewState) string {
 		)
 	}
 	return l10n.TRf(
-		"dashboard.exec.summary_prism",
+		"dashboard.exec.summary_local",
 		"backend", prismBackendLabel(w),
 		"context", localSummaryContextSize(w),
 		"thinking", reasoningModeSummaryLabel(w.effectiveReasoningMode()),

@@ -222,35 +222,6 @@ func (a *aggregate) events(records []evidence.Record) {
 		}
 	}
 }
-func summarize(r evidence.Run, host string) (RunSummary, *aggregate, error) {
-	a := newAggregate(r.Inputs)
-	rows, _, err := evidence.Tail(filepath.Join(r.Path, "events.jsonl"), evidence.Cursor{})
-	if err != nil && !os.IsNotExist(err) {
-		return RunSummary{}, nil, err
-	}
-	a.events(rows)
-	run, config, bundle := payload(r.Inputs, "run"), payload(r.Inputs, "config"), payload(r.Inputs, "bundle")
-	categories := caseCategories(r.Inputs)
-	v := RunSummary{RunId: r.ID, Path: r.Path, Status: "partial", Sealed: r.State == evidence.Sealed, StopReason: a.stop, StartedAt: a.started, FinishedAt: a.finished, Relation: text(run["relation"]), ParentRunId: text(run["parent_run_id"]), ModelName: text(obj(config["model"])["display_name"]), ModelPath: text(obj(config["model"])["local_path"]), Engine: text(obj(config["engine"])["adapter"]), EngineFamily: text(obj(config["engine"])["family"]), Backend: text(obj(config["engine"])["backend"]), Bundle: text(bundle["bundle_id"])}
-	if r.BatchPath != "" {
-		v.BatchId = ptr(filepath.Base(r.BatchPath))
-	}
-	if a.stop != nil {
-		v.Completeness = ptr("incomplete")
-		if runComplete(a.Progress, r, run, a.stop) {
-			v.Completeness = ptr("complete")
-		}
-	}
-	dirty, e := evidence.DirtyRun(host, r.ID)
-	if e != nil {
-		return v, a, e
-	}
-	v.Status = evidence.RunStatus(v.Sealed, str(v.Completeness), str(a.stop), dirty)
-	if score, ok := runScore(a.Progress.Cases, categories, str(v.Completeness) == "complete"); ok {
-		v.Score = &score
-	}
-	return v, a, nil
-}
 
 func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 	results := s.resultsRoot(u)

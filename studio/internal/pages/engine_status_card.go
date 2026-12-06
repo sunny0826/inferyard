@@ -152,22 +152,22 @@ func (s *viewState) engineCardSummary() []engineInfoRow {
 		engineParts = append(engineParts, s.engine)
 	}
 	if len(engineParts) > 0 {
-		rows = append(rows, engineInfoRow{label: l10n.TR("engine.info.engine"), value: strings.Join(engineParts, " · ")})
+		rows = append(rows, engineInfoRow{label: l10n.TR("common.engine"), value: strings.Join(engineParts, " · ")})
 	}
 	if modelName := displayName(modelRaw); modelName != "" {
-		rows = append(rows, engineInfoRow{label: l10n.TR("engine.info.model"), value: modelName})
+		rows = append(rows, engineInfoRow{label: l10n.TR("common.model"), value: modelName})
 	}
 	ctxStr := formatContextTokens(contextSize)
 	switch {
 	case ctxStr != "" && state.Pid > 0:
-		rows = append(rows, engineInfoRow{label: l10n.TR("engine.info.params"), value: l10n.TRf("engine.info.context_pid", "context", ctxStr, "pid", fmt.Sprintf("%d", state.Pid)), tabular: true})
+		rows = append(rows, engineInfoRow{label: l10n.TR("common.params"), value: l10n.TRf("engine.info.context_pid", "context", ctxStr, "pid", fmt.Sprintf("%d", state.Pid)), tabular: true})
 	case ctxStr != "":
-		rows = append(rows, engineInfoRow{label: l10n.TR("engine.info.context"), value: ctxStr, tabular: true})
+		rows = append(rows, engineInfoRow{label: l10n.TR("common.context"), value: ctxStr, tabular: true})
 	case state.Pid > 0:
 		rows = append(rows, engineInfoRow{label: l10n.TR("engine.info.process"), value: fmt.Sprintf("PID %d", state.Pid), tabular: true})
 	}
 	if state.Origin == core.EngineOriginStandalone {
-		rows = append(rows, engineInfoRow{label: l10n.TR("engine.origin.label"), value: engineOriginLabel(state.Origin)})
+		rows = append(rows, engineInfoRow{label: l10n.TR("common.source"), value: engineOriginLabel(state.Origin)})
 	} else if candidateRaw != "" {
 		rows = append(rows, engineInfoRow{label: l10n.TR("engine.info.config"), value: displayName(candidateRaw)})
 	}
@@ -201,7 +201,7 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 		}
 		headerOpts.action = &engineHeaderActionOptions{
 			statusText:  stateLabel(label),
-			actionLabel: tr(c, "engine.action.stop"),
+			actionLabel: tr(c, "shell.header.stop_engine.label"),
 			kind:        kind,
 			action:      "stop",
 			busy:        state.State == "stopping",
@@ -218,7 +218,7 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 			isRetry := state.State == "failed"
 			actionLabel := tr(c, "engine.action.start")
 			if isRetry {
-				actionLabel = tr(c, "models.serve.action.retry")
+				actionLabel = tr(c, "common.retry")
 			}
 			headerPreparing := false
 			if target, ok := s.headerStandaloneModel(); ok {
@@ -283,7 +283,7 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 			progressBar(c, -1, tr(c, "engine.status.transitioning"))
 		})
 		collapseReveal(c, "engine-status-active-log", isActive && state.Origin == core.EngineOriginStandalone && state.LogPath != "", t.Density.Tight, func() {
-			outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
+			outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() {
 				s.openEngineCardLog(state.LogPath)
 			})
 		})
@@ -305,7 +305,7 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 			errorView(c, state.Error)
 		})
 		collapseReveal(c, "engine-status-failed-log", isIdle && state.State == "failed" && state.LogPath != "", t.Density.Tight, func() {
-			outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
+			outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() {
 				s.openEngineCardLog(state.LogPath)
 			})
 		})
@@ -397,7 +397,7 @@ func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
 			linkBtn := ui.ButtonBase(c).Grow(1).MinWidth(0).
 				Padding(theme.Space(1.25), theme.Space(1.5)).
 				Radius(concentricRadius(t.Radius.Inset, theme.Space(1))).Cursor(ui.CursorPointer).
-				Label(tr(c, "engine.action.open_webui"))
+				Label(tr(c, "common.action.open_web_ui"))
 			var bg ui.Color
 			switch {
 			case linkBtn.Pressed():
@@ -415,7 +415,7 @@ func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
 						TextColor(t.Color.Info.Fg).Grow(1).MinWidth(0).SingleLine()
 					ui.Row(c).AlignItems(ui.Center).Gap(3).
 						Padding(2, 7).Radius(t.Radius.XS).Background(t.Color.Info.SubtleBg).Shrink(0).Children(func() {
-						ui.Text(c, tr(c, "engine.action.open_webui")).FontSize(t.Type.ShellLabel).Bold().
+						ui.Text(c, tr(c, "common.action.open_web_ui")).FontSize(t.Type.ShellLabel).Bold().
 							TextColor(t.Color.Info.Fg).SingleLine()
 						components.Icon(c, remixicon.ArrowUpRight).Size(12, 12).TextColor(t.Color.Info.Fg)
 					})

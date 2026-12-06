@@ -52,7 +52,7 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 	click(t, tt, "Preview-Small.gguf")
 	tt.Frame()
 	settleMotion(tt)
-	usageLabel := l10n.TR("services.card.action.usage") + " · Preview-Small.gguf"
+	usageLabel := l10n.TR("common.usage_examples") + " · Preview-Small.gguf"
 	click(t, tt, usageLabel)
 	tt.Frame()
 	settleMotion(tt)
@@ -92,7 +92,7 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 	tt.Frame()
 	settleMotion(tt)
 
-	click(t, tt, l10n.TR("services.discovered.usage"))
+	click(t, tt, l10n.TR("common.usage_examples"))
 	tt.Frame()
 	settleMotion(tt)
 	if !s.serviceUsage.open || s.serviceUsage.baseURL != "http://127.0.0.1:11434/v1" || s.serviceUsage.model != "qwen3:8b-q4_K_M" {
@@ -102,7 +102,7 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 	tt.Frame()
 	settleMotion(tt)
 
-	click(t, tt, l10n.TR("services.card.action.stop")+" · Preview-Small.gguf")
+	click(t, tt, l10n.TR("common.stop")+" · Preview-Small.gguf")
 	tt.Frame()
 	settleMotion(tt)
 	click(t, tt, l10n.TR("services.card.stop_confirm_action"))
@@ -112,7 +112,7 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 		t.Fatalf("expected only Preview-Model-Q4.gguf remaining, got %+v", s.activeManagedServices())
 	}
 
-	click(t, tt, l10n.TR("services.card.action.stop"))
+	click(t, tt, l10n.TR("common.stop"))
 	tt.Frame()
 	settleMotion(tt)
 	click(t, tt, l10n.TR("services.card.stop_confirm_action"))
@@ -150,7 +150,7 @@ func TestPreviewServiceExitedAndOrphanRecovery(t *testing.T) {
 	if !s.serviceParams.open || s.serviceParams.mode != serviceParamsModePreset || s.serviceParams.contextPreset != "32768" {
 		t.Fatalf("adjust_params did not populate preset drawer from exit notice: %+v", s.serviceParams)
 	}
-	click(t, tt, l10n.TR("services.params.action.cancel"))
+	click(t, tt, l10n.TR("common.cancel"))
 	tt.Frame()
 	settleMotion(tt)
 
@@ -213,7 +213,7 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 	settleMotion(tt)
 	s.serviceParams.namedPresetDraft = "Fast-Throughput-Preset"
 	tt.Frame()
-	click(t, tt, l10n.TR("services.params.preset.save_confirm"))
+	click(t, tt, l10n.TR("common.save"))
 	tt.Frame()
 	if s.serviceParams.presetChoice != "Fast-Throughput-Preset" {
 		t.Fatalf("expected saved preset selected, got %q", s.serviceParams.presetChoice)
@@ -224,7 +224,7 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 	if !tt.HasText(l10n.TR("services.params.lan_warning")) {
 		t.Fatalf("missing LAN warning banner when lanAccess=true: %v", tt.Texts())
 	}
-	click(t, tt, l10n.TR("services.params.action.start"))
+	click(t, tt, l10n.TR("common.action.start_service"))
 	p.advance(2 * time.Second)
 	tt.Frame()
 	if len(s.activeManagedServices()) != 1 || s.activeManagedServices()[0].Port != 48857 || !s.activeManagedServices()[0].LANAccess {
@@ -235,7 +235,7 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 	s.serviceParams.model = "DeepSeek-R1-Distill-32B-Q4_K_M.gguf"
 	tt.Frame()
 	settleMotion(tt)
-	click(t, tt, l10n.TR("services.params.action.start"))
+	click(t, tt, l10n.TR("common.action.start_service"))
 	p.advance(time.Second)
 	tt.Frame()
 	if len(s.activeManagedServices()) != 1 {
@@ -246,7 +246,7 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 	tt.Frame()
 	s.serviceParams.portText = "48857"
 	tt.Frame()
-	click(t, tt, l10n.TR("services.params.action.start"))
+	click(t, tt, l10n.TR("common.action.start_service"))
 	p.advance(time.Second)
 	tt.Frame()
 	if s.failure == nil || s.failure.Code != "engine_port_in_use" {

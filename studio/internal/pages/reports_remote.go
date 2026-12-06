@@ -54,8 +54,8 @@ func (s *viewState) unifiedReportTableRowWithSweep(c *ui.Context, report core.Un
 				s.runRemoteReport(report, "rerun")
 			}
 		},
-		open:    func() { s.openReport(report.ReportRef) },
-		openRun: func(runIdx int) { s.openReportAtRun(report.ReportRef, runIdx) },
+		open:     func() { s.openReport(report.ReportRef) },
+		openRun:  func(runIdx int) { s.openReportAtRun(report.ReportRef, runIdx) },
 		expanded: expanded,
 		toggleExpanded: func() {
 			if s.expandedReportCards == nil {
@@ -168,14 +168,10 @@ func (s *viewState) reportRefSelect(c *ui.Context, key, label string, selected *
 	studioSelectField(c, key, label, "", selected, opts, false)
 }
 
-func (s *viewState) comparisonReportName(reference string) string {
-	return s.comparisonReportNameFor(nil, reference)
-}
-
 func unifiedReportNodeName(c *ui.Context, report core.UnifiedReportSummary) string {
 	nodeName := strings.TrimSpace(report.NodeName)
 	if !report.IsRemote && (nodeName == "" || nodeName == core.LocalNodeID) {
-		return tr(c, "nodes.reports.local")
+		return tr(c, "nodes.role.local")
 	}
 	return nodeName
 }

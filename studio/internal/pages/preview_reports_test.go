@@ -176,7 +176,7 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 	if s.reportsTab != reportsTabSweeps || !tt.HasText(l10n.TR("sweep.recommend.title")) {
 		t.Fatalf("expected Best Config Batches tab with recommendation strip: tab=%d texts=%v", s.reportsTab, tt.Texts())
 	}
-	click(t, tt, l10n.Tf(l10n.LanguageZhHans, "reports.sweeps.open_aria", "id", sweepShortID(s.sweeps[0].ID)))
+	click(t, tt, l10n.Tf(l10n.LanguageZhHans, "reports.list.open_batch_aria", "id", sweepShortID(s.sweeps[0].ID)))
 	tt.Frame()
 	if s.openedSweepID() != s.sweeps[0].ID {
 		t.Fatalf("expected openedSweepID=%q after clicking batch open button, got %q", s.sweeps[0].ID, s.openedSweepID())
@@ -206,12 +206,12 @@ func TestPreviewReportSpecialtyScenesInteractive(t *testing.T) {
 	if !tt.HasText("preview-case-000") || tt.HasText("preview-case-051") {
 		t.Fatalf("expected page 1 of long report requests: %v", tt.Texts())
 	}
-	click(t, tt, l10n.TR("reports.tables.requests.next_page"))
+	click(t, tt, l10n.TR("common.pagination.next_cases"))
 	tt.Frame()
 	if p.state.openedReport.requestsPage != 1 || !tt.HasText("preview-case-051") {
 		t.Fatalf("next_page did not advance to page 2: page=%d texts=%v", p.state.openedReport.requestsPage, tt.Texts())
 	}
-	click(t, tt, l10n.TR("reports.tables.requests.prev_page"))
+	click(t, tt, l10n.TR("common.pagination.prev_cases"))
 	tt.Frame()
 	if p.state.openedReport.requestsPage != 0 {
 		t.Fatalf("prev_page did not return to page 1: page=%d", p.state.openedReport.requestsPage)

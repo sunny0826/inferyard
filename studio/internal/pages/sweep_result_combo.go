@@ -129,14 +129,14 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 			})
 			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 				if it.ReportPath != "" {
-					if tactileLabeledButton(c, labeledActionSecondary, remixicon.Eye, tr(c, "sweep.action.view_report")).Clicked() {
+					if tactileLabeledButton(c, labeledActionSecondary, remixicon.Eye, tr(c, "common.action.view_report")).Clicked() {
 						s.openSweepReport(rec.ID, it.ReportPath)
 					}
 				}
 				if tactileLabeledButton(c, labeledActionSecondary, remixicon.FolderPlus, tr(c, "sweep.action.save_preset")).Clicked() {
 					s.focusSweepItem(rec, it, true)
 				}
-				if tactileLabeledButton(c, labeledActionPrimary, remixicon.Play, tr(c, "sweep.action.run_with_config")).Clicked() {
+				if tactileLabeledButton(c, labeledActionPrimary, remixicon.Play, tr(c, "common.action.run_with_config")).Clicked() {
 					s.openServiceParamsFromSweepItem(rec, it)
 				}
 			})
@@ -177,7 +177,7 @@ func (s *viewState) renderSweepRecommendMetrics(c *ui.Context, rec core.SweepRec
 
 	passCell := func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(5).Padding(12, 16).Children(func() {
-			ui.Text(c, tr(c, "sweep.table.col.pass_rate")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+			ui.Text(c, tr(c, "common.metric.pass_rate")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				if pass.hasValue {
 					ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(pass.dot)

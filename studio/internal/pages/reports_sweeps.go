@@ -12,15 +12,6 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
-func (s *viewState) findSweepIDForReportRun(reference string, run core.ReportRun) string {
-	nodeID := core.LocalNodeID
-	if nid, _, ok := remoteReportReferenceParts(reference); ok {
-		nodeID = nid
-	}
-	lookup := s.buildSweepRunLookupForNode(nodeID)
-	return findSweepIDForRunWithLookup(lookup, run)
-}
-
 func findSweepIDForRunWithLookup(lookup sweepRunLookup, run core.ReportRun) string {
 	if id := lookup.byPath.get(cleanMatchPath(run.Source.Path)); id != "" {
 		return id
@@ -214,7 +205,7 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 							computeBackendBadge(c, s.engineComputeBackendByName(singleEngine))
 						}
 						if multiNode || nodeID != core.LocalNodeID {
-							nodeLabel := tr(c, "nodes.reports.local")
+							nodeLabel := tr(c, "nodes.role.local")
 							nodeKind := stateNeutral
 							if nodeID != core.LocalNodeID {
 								nodeKind = stateInfo
@@ -251,7 +242,7 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 				}
 				outlineIconButton(c, remixicon.Eye, tr(c, "sweep.history.open_batch")).
 					AlignSelf(ui.Center).
-					Label(trf(c, "reports.sweeps.open_aria", "id", sweepShortID(rec.ID))).
+					Label(trf(c, "reports.list.open_batch_aria", "id", sweepShortID(rec.ID))).
 					OnClick(openBatch)
 			})
 		})
@@ -299,9 +290,9 @@ func (s *viewState) renderReportSweepWinnerStrip(c *ui.Context, rec core.SweepRe
 		paramSub = sweepItemParamSummary(rec, winner)
 	}
 	metric := core.SweepDisplayMetric(rec)
-	metricLabel := tr(c, "sweep.table.col.throughput")
+	metricLabel := tr(c, "common.metric.output_throughput")
 	if metric == core.SweepSpeedDecode {
-		metricLabel = tr(c, "sweep.table.col.decode")
+		metricLabel = tr(c, "common.metric.decode_speed")
 	}
 	speedStr := formatSweepSpeed(winner.Metrics, metric)
 	passStr := formatSweepPassRate(winner.Metrics)
@@ -343,7 +334,7 @@ func (s *viewState) reportSourceView(c *ui.Context, report *reportViewState, run
 		}
 		trailing = func() {
 			outlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
-				Label(trf(c, "reports.sweeps.open_aria", "id", sweepShortID(sweepID))).
+				Label(trf(c, "reports.list.open_batch_aria", "id", sweepShortID(sweepID))).
 				OnClick(func() { s.openSweepFromReports(sweepID, ref) })
 		}
 	}
@@ -373,13 +364,13 @@ func (s *viewState) reportSourceView(c *ui.Context, report *reportViewState, run
 				reportKVRow(c, tr(c, "reports.detail.source.machine"), strings.Join(parts, " · "), false, false, false)
 				reportKVDivider(c)
 			}
-			reportKVRow(c, tr(c, "reports.detail.source.run"), reportText(run.Source.RunID), true, run.Source.RunID == "", false)
+			reportKVRow(c, tr(c, "common.stage.run"), reportText(run.Source.RunID), true, run.Source.RunID == "", false)
 			if sweepID != "" {
 				reportKVDivider(c)
 				reportKVRow(c, tr(c, "reports.detail.source.batch"), trf(c, "sweep.history.mode", "id", sweepShortID(sweepID)), true, false, false)
 			}
 			reportKVDivider(c)
-			label := tr(c, "reports.detail.source.stop_reason")
+			label := tr(c, "common.stop_reason")
 			val := stopReasonLabelFor(c, run.Summary.StopReason)
 			if compactLayout(c) {
 				ui.Column(c).FillWidth().Gap(2).Padding(t.Density.Tight, 0).Children(func() {

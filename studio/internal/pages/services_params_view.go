@@ -11,7 +11,7 @@ import (
 )
 
 func (s *viewState) serviceParamsDrawer(c *ui.Context) {
-	titleKey := "services.params.title.new"
+	titleKey := "common.action.start_model_service"
 	switch s.serviceParams.mode {
 	case serviceParamsModePreset:
 		titleKey = "services.params.title.preset"
@@ -26,7 +26,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 		st := &s.serviceParams
 		var req core.StandaloneStartRequest
 		var valid, canStart bool
-		startLabel := tr(c, "services.params.action.start")
+		startLabel := tr(c, "common.action.start_service")
 		if st.mode == serviceParamsModeRunning {
 			startLabel = tr(c, "services.params.action.save_restart")
 		}
@@ -78,7 +78,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
 						ui.Text(c, tr(c, "services.params.tier.label")).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
 						if isCustom {
-							inlineBadge(c, tr(c, "services.params.tier.custom"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+							inlineBadge(c, tr(c, "common.custom"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
 						}
 					})
 					segmentedControlNoClamp(c, "service-params-tier", tr(c, "services.params.tier.label"), &tierVal, tierOpts).AlignSelf(ui.Start)
@@ -99,7 +99,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				}
 				ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
 					prevCtx := st.contextPreset
-					selectFieldStableHint(c, tr(c, "services.params.context_label"), ctxHint, &st.contextPreset, ctxOpts)
+					selectFieldStableHint(c, tr(c, "common.context_length"), ctxHint, &st.contextPreset, ctxOpts)
 					if st.contextPreset != prevCtx {
 						st.tier = serviceParamsTierCustom
 					}
@@ -183,7 +183,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 
 		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
 		ui.Row(c).FillWidth().Shrink(0).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if outlineButton(c, tr(c, "services.params.action.cancel")).Clicked() {
+			if outlineButton(c, tr(c, "common.cancel")).Clicked() {
 				st.open = false
 			}
 			if outlineButton(c, tr(c, "services.params.action.save_only")).Disabled(!valid).Clicked() {
@@ -220,10 +220,10 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 	}
 	cascade.Children(func() {
 		if st.mode == serviceParamsModeRunning {
-			keyValueRowWithIcon(c, tr(c, "services.params.engine_label"), st.engine, false, func() {
+			keyValueRowWithIcon(c, tr(c, "common.engine"), st.engine, false, func() {
 				renderBrandEngineIcon(c, s.engineIconHint(st.engine), 15, t.Color.FgPrimary)
 			})
-			keyValueRowWithIcon(c, tr(c, "services.params.model_label"), st.model, false, func() {
+			keyValueRowWithIcon(c, tr(c, "common.model"), st.model, false, func() {
 				renderBrandModelIcon(c, s.modelIconHint(st.model), 15)
 			})
 			return
@@ -256,14 +256,14 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 			}
 		}
 		prevEngine := st.engine
-		s.engineSelectField(c, "service-params-engine-select", tr(c, "services.params.engine_label"), formatHint, &st.engine, engineOpts)
+		s.engineSelectField(c, "service-params-engine-select", tr(c, "common.engine"), formatHint, &st.engine, engineOpts)
 		if st.engine != prevEngine {
 			family = s.serviceParamsEngineFamily(st.engine)
 			formatHint = tr(c, serviceParamsFormatKeyForFamily(family))
 		}
 
 		if st.mode == serviceParamsModePreset {
-			keyValueRowWithIcon(c, tr(c, "services.params.model_label"), st.model, false, func() {
+			keyValueRowWithIcon(c, tr(c, "common.model"), st.model, false, func() {
 				renderBrandModelIcon(c, s.modelIconHint(st.model), 15)
 			})
 			return
@@ -277,7 +277,7 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 				Size:    bannerCompact,
 				Message: trf(c, "services.params.no_compat_models", "format", formatHint),
 				Actions: func() {
-					if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.params.go_models")).Clicked() {
+					if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "common.action.open_models")).Clicked() {
 						st.open = false
 						s.navigateTo("models", "")
 					}
@@ -300,7 +300,7 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 				modelHintParts = append(modelHintParts, meta)
 			}
 		}
-		s.modelSelectField(c, "service-params-model-select", tr(c, "services.params.model_label"), joinParts(modelHintParts), &st.model, modelOpts)
+		s.modelSelectField(c, "service-params-model-select", tr(c, "common.model"), joinParts(modelHintParts), &st.model, modelOpts)
 	})
 }
 
@@ -361,7 +361,7 @@ func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.Standal
 		collapseReveal(c, "service-params-save-named", st.savingNamedPreset, t.Density.Tight, func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				box := studioTextBox(c, &st.namedPresetDraft).Grow(1).MinWidth(0).
-					Label(tr(c, "services.params.preset.name_label")).
+					Label(tr(c, "common.preset_name")).
 					Placeholder(tr(c, "services.params.preset.name_placeholder"))
 				canSaveNamed := valid && strings.TrimSpace(st.namedPresetDraft) != ""
 				saveNamed := func() {
@@ -373,7 +373,7 @@ func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.Standal
 				if box.Submitted() && canSaveNamed {
 					saveNamed()
 				}
-				if sizedButton(c, components.ButtonSecondary, sizeMD, tr(c, "services.params.preset.save_confirm")).
+				if sizedButton(c, components.ButtonSecondary, sizeMD, tr(c, "common.save")).
 					Disabled(!canSaveNamed).Clicked() {
 					saveNamed()
 				}

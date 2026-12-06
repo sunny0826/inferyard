@@ -22,7 +22,7 @@ func downloadStageDot(c *ui.Context, key, stage string, progress float64, size f
 func downloadStageLabel(stage string) string {
 	switch stage {
 	case "downloading":
-		return l10n.TR("downloads.stage.downloading")
+		return l10n.TR("common.state.downloading")
 	case "verifying":
 		return l10n.TR("downloads.stage.verifying")
 	case "extracting":

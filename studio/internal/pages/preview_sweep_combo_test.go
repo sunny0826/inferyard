@@ -89,7 +89,7 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 	rec, _ = s.findSweepRecord(s.openedSweepID())
 	click(t, tt, "#1")
 	tt.Frame()
-	click(t, tt, fmt.Sprintf("%s · #1", l10n.TR("sweep.action.view_report")))
+	click(t, tt, fmt.Sprintf("%s · #1", l10n.TR("common.action.view_report")))
 	tt.Frame()
 	if s.openedReport == nil || s.reportReturnSweepID != rec.ID {
 		t.Fatalf("expected round-1 item report open with returnSweepID=%q, got %+v", rec.ID, s.openedReport)
@@ -154,7 +154,7 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 	tt.Frame()
 	click(t, tt, fmt.Sprintf("%s · #1", l10n.TR("sweep.action.show_command")))
 	tt.Frame()
-	click(t, tt, fmt.Sprintf("%s · #1", l10n.TR("sweep.action.view_report")))
+	click(t, tt, fmt.Sprintf("%s · #1", l10n.TR("common.action.view_report")))
 	tt.Frame()
 	if s.openedReport == nil || s.openedReport.reference != rec.Items[0].ReportPath {
 		t.Fatalf("expected row #1 report %q opened via UI button, got %+v", rec.Items[0].ReportPath, s.openedReport)

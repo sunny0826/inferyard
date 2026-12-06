@@ -130,7 +130,7 @@ func (p *previewSession) cancelSpeed(after func()) {
 	p.cancelEvents("speed")
 	r.stage = speedCancelling
 	p.after("speed", 500*time.Millisecond, func() {
-		r.stage, r.reason = speedCancelled, l10n.TR("preview.speed.cancelled_reason")
+		r.stage, r.reason = speedCancelled, l10n.TR("speed.result.cancelled_notice")
 		if s.engineState.State == "starting" {
 			s.engineState.State = "stopped"
 		}

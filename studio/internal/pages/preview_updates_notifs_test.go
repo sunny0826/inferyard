@@ -33,7 +33,7 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 	if s.updateState.State != core.UpdateDownloading || s.updateState.DownloadedBytes <= 0 {
 		t.Fatalf("expected update downloading progress, got %+v", s.updateState)
 	}
-	click(t, tt, l10n.TR("update.action.cancel_download"))
+	click(t, tt, l10n.TR("common.action.cancel_download"))
 	tt.Frame()
 	if s.updateState.State != core.UpdateAvailable {
 		t.Fatalf("expected cancel_download to return to UpdateAvailable, got %q", s.updateState.State)
@@ -141,7 +141,7 @@ func TestPreviewNotificationsCenterAndDesignSystem(t *testing.T) {
 	if len(nc.screenItems()) != 3 || len(nc.inboxItems()) != 4 || nc.unreadCount() != 4 {
 		t.Fatalf("expected 3 screen items and 4 unread inbox items: screen=%d inbox=%d unread=%d", len(nc.screenItems()), len(nc.inboxItems()), nc.unreadCount())
 	}
-	if !tt.HasText(l10n.TR("notif.report_created.title")) {
+	if !tt.HasText(l10n.TR("common.report_ready")) {
 		t.Fatalf("missing front report notification on screen: %v", tt.Texts())
 	}
 	if tt.HasText(l10n.TR("notif.run.done.body")) {
@@ -160,7 +160,7 @@ func TestPreviewNotificationsCenterAndDesignSystem(t *testing.T) {
 		t.Fatalf("expected view_and_retry to close bell and open engines page: bell=%v unread=%d page=%q", nc.bellOpen, nc.unreadCount(), s.selected)
 	}
 
-	click(t, tt, l10n.TR("notif.report_created.title"))
+	click(t, tt, l10n.TR("common.report_ready"))
 	tt.Frame()
 	click(t, tt, l10n.TR("notif.clear_all"))
 	tt.Frame()

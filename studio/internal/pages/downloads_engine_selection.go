@@ -159,10 +159,6 @@ func pickEngineBuildForPlatformPref(st *downloadsUIState, familyID string, rel c
 	return pickEngineBuildForIDPref(st.selectedBuild[familyID], builds, preferCUDA)
 }
 
-func pickEngineBuildForID(wantID string, builds []core.EnginePlatformBuild) core.EnginePlatformBuild {
-	return pickEngineBuildForIDPref(wantID, builds, false)
-}
-
 func pickEngineBuildForIDPref(wantID string, builds []core.EnginePlatformBuild, preferCUDA bool) core.EnginePlatformBuild {
 	for _, b := range builds {
 		if b.ID == wantID {

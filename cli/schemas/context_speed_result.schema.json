@@ -32,416 +32,16 @@
           "type": "object",
           "properties": {
             "batch_metadata": {
-              "type": "object",
-              "properties": {
-                "path": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "sha256": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                },
-                "member": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "input"
-                          ]
-                        },
-                        "name": {
-                          "type": "string",
-                          "enum": [
-                            "run",
-                            "plan",
-                            "selection",
-                            "config",
-                            "bundle"
-                          ]
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "name",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "observation"
-                          ]
-                        },
-                        "seq": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "seq",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "request"
-                          ]
-                        },
-                        "request_id": {
-                          "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "request_id",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "path",
-                "sha256"
-              ],
-              "additionalProperties": false
+              "$ref": "#/$defs/evidence_reference"
             },
             "plan": {
-              "type": "object",
-              "properties": {
-                "path": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "sha256": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                },
-                "member": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "input"
-                          ]
-                        },
-                        "name": {
-                          "type": "string",
-                          "enum": [
-                            "run",
-                            "plan",
-                            "selection",
-                            "config",
-                            "bundle"
-                          ]
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "name",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "observation"
-                          ]
-                        },
-                        "seq": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "seq",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "request"
-                          ]
-                        },
-                        "request_id": {
-                          "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "request_id",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "path",
-                "sha256"
-              ],
-              "additionalProperties": false
+              "$ref": "#/$defs/evidence_reference"
             },
             "config": {
-              "type": "object",
-              "properties": {
-                "path": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "sha256": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                },
-                "member": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "input"
-                          ]
-                        },
-                        "name": {
-                          "type": "string",
-                          "enum": [
-                            "run",
-                            "plan",
-                            "selection",
-                            "config",
-                            "bundle"
-                          ]
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "name",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "observation"
-                          ]
-                        },
-                        "seq": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "seq",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "request"
-                          ]
-                        },
-                        "request_id": {
-                          "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "request_id",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "path",
-                "sha256"
-              ],
-              "additionalProperties": false
+              "$ref": "#/$defs/evidence_reference"
             },
             "bundle": {
-              "type": "object",
-              "properties": {
-                "path": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "sha256": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                },
-                "member": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "input"
-                          ]
-                        },
-                        "name": {
-                          "type": "string",
-                          "enum": [
-                            "run",
-                            "plan",
-                            "selection",
-                            "config",
-                            "bundle"
-                          ]
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "name",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "observation"
-                          ]
-                        },
-                        "seq": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "seq",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "request"
-                          ]
-                        },
-                        "request_id": {
-                          "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "request_id",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "path",
-                "sha256"
-              ],
-              "additionalProperties": false
+              "$ref": "#/$defs/evidence_reference"
             },
             "plan_sha256": {
               "type": "string",
@@ -599,144 +199,7 @@
               "additionalProperties": false
             },
             "stop_reason": {
-              "type": "object",
-              "properties": {
-                "value": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "missing_reason": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "evidence_refs": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "path": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "sha256": {
-                        "type": "string",
-                        "pattern": "^[a-f0-9]{64}$"
-                      },
-                      "member": {
-                        "oneOf": [
-                          {
-                            "type": "object",
-                            "properties": {
-                              "kind": {
-                                "type": "string",
-                                "enum": [
-                                  "input"
-                                ]
-                              },
-                              "name": {
-                                "type": "string",
-                                "enum": [
-                                  "run",
-                                  "plan",
-                                  "selection",
-                                  "config",
-                                  "bundle"
-                                ]
-                              },
-                              "sha256": {
-                                "type": "string",
-                                "pattern": "^[a-f0-9]{64}$"
-                              }
-                            },
-                            "required": [
-                              "kind",
-                              "name",
-                              "sha256"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "kind": {
-                                "type": "string",
-                                "enum": [
-                                  "observation"
-                                ]
-                              },
-                              "seq": {
-                                "type": "integer",
-                                "minimum": 1
-                              },
-                              "sha256": {
-                                "type": "string",
-                                "pattern": "^[a-f0-9]{64}$"
-                              }
-                            },
-                            "required": [
-                              "kind",
-                              "seq",
-                              "sha256"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "kind": {
-                                "type": "string",
-                                "enum": [
-                                  "request"
-                                ]
-                              },
-                              "request_id": {
-                                "type": "string",
-                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                              },
-                              "sha256": {
-                                "type": "string",
-                                "pattern": "^[a-f0-9]{64}$"
-                              }
-                            },
-                            "required": [
-                              "kind",
-                              "request_id",
-                              "sha256"
-                            ],
-                            "additionalProperties": false
-                          }
-                        ]
-                      }
-                    },
-                    "required": [
-                      "path",
-                      "sha256"
-                    ],
-                    "additionalProperties": false
-                  },
-                  "minItems": 0
-                }
-              },
-              "required": [
-                "value",
-                "missing_reason",
-                "evidence_refs"
-              ],
-              "additionalProperties": false
+              "$ref": "#/$defs/stop_reason_value"
             }
           },
           "required": [
@@ -812,118 +275,10 @@
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
                       },
                       "inputs": {
-                        "type": "object",
-                        "properties": {
-                          "path": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "sha256": {
-                            "type": "string",
-                            "pattern": "^[a-f0-9]{64}$"
-                          },
-                          "member": {
-                            "oneOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "input"
-                                    ]
-                                  },
-                                  "name": {
-                                    "type": "string",
-                                    "enum": [
-                                      "run",
-                                      "plan",
-                                      "selection",
-                                      "config",
-                                      "bundle"
-                                    ]
-                                  },
-                                  "sha256": {
-                                    "type": "string",
-                                    "pattern": "^[a-f0-9]{64}$"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "name",
-                                  "sha256"
-                                ],
-                                "additionalProperties": false
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "observation"
-                                    ]
-                                  },
-                                  "seq": {
-                                    "type": "integer",
-                                    "minimum": 1
-                                  },
-                                  "sha256": {
-                                    "type": "string",
-                                    "pattern": "^[a-f0-9]{64}$"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "seq",
-                                  "sha256"
-                                ],
-                                "additionalProperties": false
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "request"
-                                    ]
-                                  },
-                                  "request_id": {
-                                    "type": "string",
-                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                  },
-                                  "sha256": {
-                                    "type": "string",
-                                    "pattern": "^[a-f0-9]{64}$"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "request_id",
-                                  "sha256"
-                                ],
-                                "additionalProperties": false
-                              }
-                            ]
-                          }
-                        },
-                        "required": [
-                          "path",
-                          "sha256"
-                        ],
-                        "additionalProperties": false
+                        "$ref": "#/$defs/evidence_reference"
                       },
                       "manifest_sha256": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "pattern": "^[a-f0-9]{64}$"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
+                        "$ref": "#/$defs/nullable_sha256"
                       },
                       "integrity": {
                         "type": "string",
@@ -969,155 +324,10 @@
                 ]
               },
               "error_category": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/$defs/nullable_non_empty_string"
               },
               "stop_reason": {
-                "type": "object",
-                "properties": {
-                  "value": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "missing_reason": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "evidence_refs": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "path": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        },
-                        "member": {
-                          "oneOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "input"
-                                  ]
-                                },
-                                "name": {
-                                  "type": "string",
-                                  "enum": [
-                                    "run",
-                                    "plan",
-                                    "selection",
-                                    "config",
-                                    "bundle"
-                                  ]
-                                },
-                                "sha256": {
-                                  "type": "string",
-                                  "pattern": "^[a-f0-9]{64}$"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "name",
-                                "sha256"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "observation"
-                                  ]
-                                },
-                                "seq": {
-                                  "type": "integer",
-                                  "minimum": 1
-                                },
-                                "sha256": {
-                                  "type": "string",
-                                  "pattern": "^[a-f0-9]{64}$"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "seq",
-                                "sha256"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "request"
-                                  ]
-                                },
-                                "request_id": {
-                                  "type": "string",
-                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                },
-                                "sha256": {
-                                  "type": "string",
-                                  "pattern": "^[a-f0-9]{64}$"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "request_id",
-                                "sha256"
-                              ],
-                              "additionalProperties": false
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "path",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "minItems": 0
-                  }
-                },
-                "required": [
-                  "value",
-                  "missing_reason",
-                  "evidence_refs"
-                ],
-                "additionalProperties": false
+                "$ref": "#/$defs/stop_reason_value"
               },
               "measurement": {
                 "type": "object",
@@ -1134,15 +344,7 @@
                     "minItems": 0
                   },
                   "cohort_sha256": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "pattern": "^[a-f0-9]{64}$"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_sha256"
                   }
                 },
                 "required": [
@@ -1156,708 +358,19 @@
                 "type": "object",
                 "properties": {
                   "context": {
-                    "type": "object",
-                    "properties": {
-                      "value": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "enum": [
-                              65536,
-                              131072,
-                              262144
-                            ]
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "missing_reason": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "evidence_refs": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "path": {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "sha256": {
-                              "type": "string",
-                              "pattern": "^[a-f0-9]{64}$"
-                            },
-                            "member": {
-                              "oneOf": [
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "input"
-                                      ]
-                                    },
-                                    "name": {
-                                      "type": "string",
-                                      "enum": [
-                                        "run",
-                                        "plan",
-                                        "selection",
-                                        "config",
-                                        "bundle"
-                                      ]
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "name",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "observation"
-                                      ]
-                                    },
-                                    "seq": {
-                                      "type": "integer",
-                                      "minimum": 1
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "seq",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "request"
-                                      ]
-                                    },
-                                    "request_id": {
-                                      "type": "string",
-                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "request_id",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                }
-                              ]
-                            }
-                          },
-                          "required": [
-                            "path",
-                            "sha256"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "minItems": 0
-                      }
-                    },
-                    "required": [
-                      "value",
-                      "missing_reason",
-                      "evidence_refs"
-                    ],
-                    "additionalProperties": false
+                    "$ref": "#/$defs/context_value"
                   },
                   "prompt_length": {
-                    "type": "object",
-                    "properties": {
-                      "value": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "minimum": 1
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "missing_reason": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "evidence_refs": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "path": {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "sha256": {
-                              "type": "string",
-                              "pattern": "^[a-f0-9]{64}$"
-                            },
-                            "member": {
-                              "oneOf": [
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "input"
-                                      ]
-                                    },
-                                    "name": {
-                                      "type": "string",
-                                      "enum": [
-                                        "run",
-                                        "plan",
-                                        "selection",
-                                        "config",
-                                        "bundle"
-                                      ]
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "name",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "observation"
-                                      ]
-                                    },
-                                    "seq": {
-                                      "type": "integer",
-                                      "minimum": 1
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "seq",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "request"
-                                      ]
-                                    },
-                                    "request_id": {
-                                      "type": "string",
-                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "request_id",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                }
-                              ]
-                            }
-                          },
-                          "required": [
-                            "path",
-                            "sha256"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "minItems": 0
-                      }
-                    },
-                    "required": [
-                      "value",
-                      "missing_reason",
-                      "evidence_refs"
-                    ],
-                    "additionalProperties": false
+                    "$ref": "#/$defs/prompt_length_value"
                   },
                   "time": {
-                    "type": "object",
-                    "properties": {
-                      "value": {
-                        "anyOf": [
-                          {
-                            "type": "number",
-                            "minimum": 0
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "missing_reason": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "evidence_refs": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "path": {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "sha256": {
-                              "type": "string",
-                              "pattern": "^[a-f0-9]{64}$"
-                            },
-                            "member": {
-                              "oneOf": [
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "input"
-                                      ]
-                                    },
-                                    "name": {
-                                      "type": "string",
-                                      "enum": [
-                                        "run",
-                                        "plan",
-                                        "selection",
-                                        "config",
-                                        "bundle"
-                                      ]
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "name",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "observation"
-                                      ]
-                                    },
-                                    "seq": {
-                                      "type": "integer",
-                                      "minimum": 1
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "seq",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "request"
-                                      ]
-                                    },
-                                    "request_id": {
-                                      "type": "string",
-                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "request_id",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                }
-                              ]
-                            }
-                          },
-                          "required": [
-                            "path",
-                            "sha256"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "minItems": 0
-                      }
-                    },
-                    "required": [
-                      "value",
-                      "missing_reason",
-                      "evidence_refs"
-                    ],
-                    "additionalProperties": false
+                    "$ref": "#/$defs/measured_value"
                   },
                   "prefill": {
-                    "type": "object",
-                    "properties": {
-                      "value": {
-                        "anyOf": [
-                          {
-                            "type": "number",
-                            "minimum": 0
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "missing_reason": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "evidence_refs": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "path": {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "sha256": {
-                              "type": "string",
-                              "pattern": "^[a-f0-9]{64}$"
-                            },
-                            "member": {
-                              "oneOf": [
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "input"
-                                      ]
-                                    },
-                                    "name": {
-                                      "type": "string",
-                                      "enum": [
-                                        "run",
-                                        "plan",
-                                        "selection",
-                                        "config",
-                                        "bundle"
-                                      ]
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "name",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "observation"
-                                      ]
-                                    },
-                                    "seq": {
-                                      "type": "integer",
-                                      "minimum": 1
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "seq",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "request"
-                                      ]
-                                    },
-                                    "request_id": {
-                                      "type": "string",
-                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "request_id",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                }
-                              ]
-                            }
-                          },
-                          "required": [
-                            "path",
-                            "sha256"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "minItems": 0
-                      }
-                    },
-                    "required": [
-                      "value",
-                      "missing_reason",
-                      "evidence_refs"
-                    ],
-                    "additionalProperties": false
+                    "$ref": "#/$defs/measured_value"
                   },
                   "decode": {
-                    "type": "object",
-                    "properties": {
-                      "value": {
-                        "anyOf": [
-                          {
-                            "type": "number",
-                            "minimum": 0
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "missing_reason": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "evidence_refs": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "path": {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "sha256": {
-                              "type": "string",
-                              "pattern": "^[a-f0-9]{64}$"
-                            },
-                            "member": {
-                              "oneOf": [
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "input"
-                                      ]
-                                    },
-                                    "name": {
-                                      "type": "string",
-                                      "enum": [
-                                        "run",
-                                        "plan",
-                                        "selection",
-                                        "config",
-                                        "bundle"
-                                      ]
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "name",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "observation"
-                                      ]
-                                    },
-                                    "seq": {
-                                      "type": "integer",
-                                      "minimum": 1
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "seq",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "type": "string",
-                                      "enum": [
-                                        "request"
-                                      ]
-                                    },
-                                    "request_id": {
-                                      "type": "string",
-                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                    },
-                                    "sha256": {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{64}$"
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "request_id",
-                                    "sha256"
-                                  ],
-                                  "additionalProperties": false
-                                }
-                              ]
-                            }
-                          },
-                          "required": [
-                            "path",
-                            "sha256"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "minItems": 0
-                      }
-                    },
-                    "required": [
-                      "value",
-                      "missing_reason",
-                      "evidence_refs"
-                    ],
-                    "additionalProperties": false
+                    "$ref": "#/$defs/measured_value"
                   }
                 },
                 "required": [
@@ -1873,331 +386,13 @@
                 "type": "object",
                 "properties": {
                   "identity": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "path": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        },
-                        "member": {
-                          "oneOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "input"
-                                  ]
-                                },
-                                "name": {
-                                  "type": "string",
-                                  "enum": [
-                                    "run",
-                                    "plan",
-                                    "selection",
-                                    "config",
-                                    "bundle"
-                                  ]
-                                },
-                                "sha256": {
-                                  "type": "string",
-                                  "pattern": "^[a-f0-9]{64}$"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "name",
-                                "sha256"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "observation"
-                                  ]
-                                },
-                                "seq": {
-                                  "type": "integer",
-                                  "minimum": 1
-                                },
-                                "sha256": {
-                                  "type": "string",
-                                  "pattern": "^[a-f0-9]{64}$"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "seq",
-                                "sha256"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "request"
-                                  ]
-                                },
-                                "request_id": {
-                                  "type": "string",
-                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                },
-                                "sha256": {
-                                  "type": "string",
-                                  "pattern": "^[a-f0-9]{64}$"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "request_id",
-                                "sha256"
-                              ],
-                              "additionalProperties": false
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "path",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "minItems": 0
+                    "$ref": "#/$defs/evidence_reference_list"
                   },
                   "token_budget": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "path": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "sha256": {
-                            "type": "string",
-                            "pattern": "^[a-f0-9]{64}$"
-                          },
-                          "member": {
-                            "oneOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "input"
-                                    ]
-                                  },
-                                  "name": {
-                                    "type": "string",
-                                    "enum": [
-                                      "run",
-                                      "plan",
-                                      "selection",
-                                      "config",
-                                      "bundle"
-                                    ]
-                                  },
-                                  "sha256": {
-                                    "type": "string",
-                                    "pattern": "^[a-f0-9]{64}$"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "name",
-                                  "sha256"
-                                ],
-                                "additionalProperties": false
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "observation"
-                                    ]
-                                  },
-                                  "seq": {
-                                    "type": "integer",
-                                    "minimum": 1
-                                  },
-                                  "sha256": {
-                                    "type": "string",
-                                    "pattern": "^[a-f0-9]{64}$"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "seq",
-                                  "sha256"
-                                ],
-                                "additionalProperties": false
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "request"
-                                    ]
-                                  },
-                                  "request_id": {
-                                    "type": "string",
-                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                  },
-                                  "sha256": {
-                                    "type": "string",
-                                    "pattern": "^[a-f0-9]{64}$"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "request_id",
-                                  "sha256"
-                                ],
-                                "additionalProperties": false
-                              }
-                            ]
-                          }
-                        },
-                        "required": [
-                          "path",
-                          "sha256"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_evidence_reference"
                   },
                   "request": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "path": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "sha256": {
-                            "type": "string",
-                            "pattern": "^[a-f0-9]{64}$"
-                          },
-                          "member": {
-                            "oneOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "input"
-                                    ]
-                                  },
-                                  "name": {
-                                    "type": "string",
-                                    "enum": [
-                                      "run",
-                                      "plan",
-                                      "selection",
-                                      "config",
-                                      "bundle"
-                                    ]
-                                  },
-                                  "sha256": {
-                                    "type": "string",
-                                    "pattern": "^[a-f0-9]{64}$"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "name",
-                                  "sha256"
-                                ],
-                                "additionalProperties": false
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "observation"
-                                    ]
-                                  },
-                                  "seq": {
-                                    "type": "integer",
-                                    "minimum": 1
-                                  },
-                                  "sha256": {
-                                    "type": "string",
-                                    "pattern": "^[a-f0-9]{64}$"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "seq",
-                                  "sha256"
-                                ],
-                                "additionalProperties": false
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "request"
-                                    ]
-                                  },
-                                  "request_id": {
-                                    "type": "string",
-                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                  },
-                                  "sha256": {
-                                    "type": "string",
-                                    "pattern": "^[a-f0-9]{64}$"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "request_id",
-                                  "sha256"
-                                ],
-                                "additionalProperties": false
-                              }
-                            ]
-                          }
-                        },
-                        "required": [
-                          "path",
-                          "sha256"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_evidence_reference"
                   },
                   "final_timing": {
                     "anyOf": [
@@ -2205,107 +400,7 @@
                         "type": "object",
                         "properties": {
                           "file": {
-                            "type": "object",
-                            "properties": {
-                              "path": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "sha256": {
-                                "type": "string",
-                                "pattern": "^[a-f0-9]{64}$"
-                              },
-                              "member": {
-                                "oneOf": [
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "enum": [
-                                          "input"
-                                        ]
-                                      },
-                                      "name": {
-                                        "type": "string",
-                                        "enum": [
-                                          "run",
-                                          "plan",
-                                          "selection",
-                                          "config",
-                                          "bundle"
-                                        ]
-                                      },
-                                      "sha256": {
-                                        "type": "string",
-                                        "pattern": "^[a-f0-9]{64}$"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "name",
-                                      "sha256"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "enum": [
-                                          "observation"
-                                        ]
-                                      },
-                                      "seq": {
-                                        "type": "integer",
-                                        "minimum": 1
-                                      },
-                                      "sha256": {
-                                        "type": "string",
-                                        "pattern": "^[a-f0-9]{64}$"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "seq",
-                                      "sha256"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "enum": [
-                                          "request"
-                                        ]
-                                      },
-                                      "request_id": {
-                                        "type": "string",
-                                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                      },
-                                      "sha256": {
-                                        "type": "string",
-                                        "pattern": "^[a-f0-9]{64}$"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "request_id",
-                                      "sha256"
-                                    ],
-                                    "additionalProperties": false
-                                  }
-                                ]
-                              }
-                            },
-                            "required": [
-                              "path",
-                              "sha256"
-                            ],
-                            "additionalProperties": false
+                            "$ref": "#/$defs/evidence_reference"
                           },
                           "event_seq": {
                             "type": "integer",
@@ -2342,70 +437,22 @@
                                 ]
                               },
                               "cache_n": {
-                                "anyOf": [
-                                  {
-                                    "type": "integer",
-                                    "minimum": 0
-                                  },
-                                  {
-                                    "type": "null"
-                                  }
-                                ]
+                                "$ref": "#/$defs/nullable_non_negative_integer"
                               },
                               "prompt_n": {
-                                "anyOf": [
-                                  {
-                                    "type": "integer",
-                                    "minimum": 0
-                                  },
-                                  {
-                                    "type": "null"
-                                  }
-                                ]
+                                "$ref": "#/$defs/nullable_non_negative_integer"
                               },
                               "predicted_n": {
-                                "anyOf": [
-                                  {
-                                    "type": "integer",
-                                    "minimum": 0
-                                  },
-                                  {
-                                    "type": "null"
-                                  }
-                                ]
+                                "$ref": "#/$defs/nullable_non_negative_integer"
                               },
                               "prompt_ms": {
-                                "anyOf": [
-                                  {
-                                    "type": "number",
-                                    "minimum": 0
-                                  },
-                                  {
-                                    "type": "null"
-                                  }
-                                ]
+                                "$ref": "#/$defs/nullable_non_negative_number"
                               },
                               "predicted_ms": {
-                                "anyOf": [
-                                  {
-                                    "type": "number",
-                                    "minimum": 0
-                                  },
-                                  {
-                                    "type": "null"
-                                  }
-                                ]
+                                "$ref": "#/$defs/nullable_non_negative_number"
                               },
                               "predicted_per_second": {
-                                "anyOf": [
-                                  {
-                                    "type": "number",
-                                    "minimum": 0
-                                  },
-                                  {
-                                    "type": "null"
-                                  }
-                                ]
+                                "$ref": "#/$defs/nullable_non_negative_number"
                               }
                             },
                             "required": [
@@ -2435,111 +482,7 @@
                     ]
                   },
                   "fixed_output": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "path": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        },
-                        "member": {
-                          "oneOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "input"
-                                  ]
-                                },
-                                "name": {
-                                  "type": "string",
-                                  "enum": [
-                                    "run",
-                                    "plan",
-                                    "selection",
-                                    "config",
-                                    "bundle"
-                                  ]
-                                },
-                                "sha256": {
-                                  "type": "string",
-                                  "pattern": "^[a-f0-9]{64}$"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "name",
-                                "sha256"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "observation"
-                                  ]
-                                },
-                                "seq": {
-                                  "type": "integer",
-                                  "minimum": 1
-                                },
-                                "sha256": {
-                                  "type": "string",
-                                  "pattern": "^[a-f0-9]{64}$"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "seq",
-                                "sha256"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "request"
-                                  ]
-                                },
-                                "request_id": {
-                                  "type": "string",
-                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                },
-                                "sha256": {
-                                  "type": "string",
-                                  "pattern": "^[a-f0-9]{64}$"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "request_id",
-                                "sha256"
-                              ],
-                              "additionalProperties": false
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "path",
-                        "sha256"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "minItems": 0
+                    "$ref": "#/$defs/evidence_reference_list"
                   }
                 },
                 "required": [
@@ -2588,357 +531,19 @@
                   "type": "object",
                   "properties": {
                     "context": {
-                      "type": "object",
-                      "properties": {
-                        "value": {
-                          "anyOf": [
-                            {
-                              "type": "integer",
-                              "enum": [
-                                65536,
-                                131072,
-                                262144
-                              ]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "missing_reason": {
-                          "anyOf": [
-                            {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "evidence_refs": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "path": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "sha256": {
-                                "type": "string",
-                                "pattern": "^[a-f0-9]{64}$"
-                              },
-                              "member": {
-                                "oneOf": [
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "enum": [
-                                          "input"
-                                        ]
-                                      },
-                                      "name": {
-                                        "type": "string",
-                                        "enum": [
-                                          "run",
-                                          "plan",
-                                          "selection",
-                                          "config",
-                                          "bundle"
-                                        ]
-                                      },
-                                      "sha256": {
-                                        "type": "string",
-                                        "pattern": "^[a-f0-9]{64}$"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "name",
-                                      "sha256"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "enum": [
-                                          "observation"
-                                        ]
-                                      },
-                                      "seq": {
-                                        "type": "integer",
-                                        "minimum": 1
-                                      },
-                                      "sha256": {
-                                        "type": "string",
-                                        "pattern": "^[a-f0-9]{64}$"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "seq",
-                                      "sha256"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "enum": [
-                                          "request"
-                                        ]
-                                      },
-                                      "request_id": {
-                                        "type": "string",
-                                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                      },
-                                      "sha256": {
-                                        "type": "string",
-                                        "pattern": "^[a-f0-9]{64}$"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "request_id",
-                                      "sha256"
-                                    ],
-                                    "additionalProperties": false
-                                  }
-                                ]
-                              }
-                            },
-                            "required": [
-                              "path",
-                              "sha256"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "minItems": 0
-                        }
-                      },
-                      "required": [
-                        "value",
-                        "missing_reason",
-                        "evidence_refs"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/$defs/context_value"
                     },
                     "prompt_length": {
-                      "type": "object",
-                      "properties": {
-                        "value": {
-                          "anyOf": [
-                            {
-                              "type": "integer",
-                              "minimum": 1
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "missing_reason": {
-                          "anyOf": [
-                            {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "evidence_refs": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "path": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "sha256": {
-                                "type": "string",
-                                "pattern": "^[a-f0-9]{64}$"
-                              },
-                              "member": {
-                                "oneOf": [
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "enum": [
-                                          "input"
-                                        ]
-                                      },
-                                      "name": {
-                                        "type": "string",
-                                        "enum": [
-                                          "run",
-                                          "plan",
-                                          "selection",
-                                          "config",
-                                          "bundle"
-                                        ]
-                                      },
-                                      "sha256": {
-                                        "type": "string",
-                                        "pattern": "^[a-f0-9]{64}$"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "name",
-                                      "sha256"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "enum": [
-                                          "observation"
-                                        ]
-                                      },
-                                      "seq": {
-                                        "type": "integer",
-                                        "minimum": 1
-                                      },
-                                      "sha256": {
-                                        "type": "string",
-                                        "pattern": "^[a-f0-9]{64}$"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "seq",
-                                      "sha256"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "enum": [
-                                          "request"
-                                        ]
-                                      },
-                                      "request_id": {
-                                        "type": "string",
-                                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-                                      },
-                                      "sha256": {
-                                        "type": "string",
-                                        "pattern": "^[a-f0-9]{64}$"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "request_id",
-                                      "sha256"
-                                    ],
-                                    "additionalProperties": false
-                                  }
-                                ]
-                              }
-                            },
-                            "required": [
-                              "path",
-                              "sha256"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "minItems": 0
-                        }
-                      },
-                      "required": [
-                        "value",
-                        "missing_reason",
-                        "evidence_refs"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/$defs/prompt_length_value"
                     },
                     "time": {
-                      "type": "object",
-                      "properties": {
-                        "median": {
-                          "type": "number",
-                          "minimum": 0
-                        },
-                        "min": {
-                          "type": "number",
-                          "minimum": 0
-                        },
-                        "max": {
-                          "type": "number",
-                          "minimum": 0
-                        }
-                      },
-                      "required": [
-                        "median",
-                        "min",
-                        "max"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/$defs/statistics"
                     },
                     "prefill": {
-                      "type": "object",
-                      "properties": {
-                        "median": {
-                          "type": "number",
-                          "minimum": 0
-                        },
-                        "min": {
-                          "type": "number",
-                          "minimum": 0
-                        },
-                        "max": {
-                          "type": "number",
-                          "minimum": 0
-                        }
-                      },
-                      "required": [
-                        "median",
-                        "min",
-                        "max"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/$defs/statistics"
                     },
                     "decode": {
-                      "type": "object",
-                      "properties": {
-                        "median": {
-                          "type": "number",
-                          "minimum": 0
-                        },
-                        "min": {
-                          "type": "number",
-                          "minimum": 0
-                        },
-                        "max": {
-                          "type": "number",
-                          "minimum": 0
-                        }
-                      },
-                      "required": [
-                        "median",
-                        "min",
-                        "max"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/$defs/statistics"
                     }
                   },
                   "required": [
@@ -3004,15 +609,7 @@
               "minLength": 1
             },
             "source_path": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/$defs/nullable_non_empty_string"
             }
           },
           "required": [
@@ -3030,5 +627,294 @@
       ],
       "additionalProperties": false
     }
-  ]
+  ],
+  "$defs": {
+    "context_value": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "enum": [
+                65536,
+                131072,
+                262144
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missing_reason": {
+          "$ref": "#/$defs/nullable_non_empty_string"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_reference_list"
+        }
+      },
+      "required": [
+        "value",
+        "missing_reason",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_reference": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "member": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "input"
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "enum": [
+                    "run",
+                    "plan",
+                    "selection",
+                    "config",
+                    "bundle"
+                  ]
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "kind",
+                "name",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "observation"
+                  ]
+                },
+                "seq": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "kind",
+                "seq",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "request"
+                  ]
+                },
+                "request_id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "kind",
+                "request_id",
+                "sha256"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_reference_list": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidence_reference"
+      },
+      "minItems": 0
+    },
+    "measured_value": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/nullable_non_negative_number"
+        },
+        "missing_reason": {
+          "$ref": "#/$defs/nullable_non_empty_string"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_reference_list"
+        }
+      },
+      "required": [
+        "value",
+        "missing_reason",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    },
+    "nullable_evidence_reference": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/evidence_reference"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_non_empty_string": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_non_negative_integer": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_non_negative_number": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "prompt_length_value": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missing_reason": {
+          "$ref": "#/$defs/nullable_non_empty_string"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_reference_list"
+        }
+      },
+      "required": [
+        "value",
+        "missing_reason",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    },
+    "statistics": {
+      "type": "object",
+      "properties": {
+        "median": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "median",
+        "min",
+        "max"
+      ],
+      "additionalProperties": false
+    },
+    "stop_reason_value": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/nullable_non_empty_string"
+        },
+        "missing_reason": {
+          "$ref": "#/$defs/nullable_non_empty_string"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_reference_list"
+        }
+      },
+      "required": [
+        "value",
+        "missing_reason",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

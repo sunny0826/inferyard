@@ -163,10 +163,6 @@ func TestUpdatePlatformHelpersAndSecurityGuards(t *testing.T) {
 		t.Fatal("expected symlink tar.gz to fail")
 	}
 
-	winArgs := windowsInstallerArgs(`C:\Program Files\InferYard Studio`)
-	if strings.Join(winArgs, " ") != `/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\Program Files\InferYard Studio` {
-		t.Fatalf("unexpected Windows installer args: %v", winArgs)
-	}
 	if script := windowsUpdateScriptContent(); !strings.Contains(script, "[string]$InstallDir") || !strings.Contains(script, "/VERYSILENT") {
 		t.Fatalf("unexpected Windows helper script: %s", script)
 	}

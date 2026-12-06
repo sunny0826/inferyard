@@ -2,19 +2,13 @@ package core
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
-	"inferyard/studio/internal/l10n"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 )
 
 const maxStrataConfigBytes = 16 << 20
-
-var polystrataSecretEnvSubstrings = []string{"API_KEY", "TOKEN", "PASSWORD", "SECRET", "AUTH"}
 
 type polystrataCfgContext struct {
 	cfg     string
@@ -31,95 +25,6 @@ func seenCfgInContext(list []polystrataCfgContext, cfg, workDir, dataDir string)
 		}
 	}
 	return false
-}
-
-type polystrataCredentialError struct {
-	configName string
-	field      string
-}
-
-func (e *polystrataCredentialError) Error() string {
-	return fmt.Sprintf("plaintext credential in %s (%s)", e.configName, e.field)
-}
-
-func polystrataCredentialApiError(err error) (*ApiError, bool) {
-	var credErr *polystrataCredentialError
-	if !errors.As(err, &credErr) {
-		return nil, false
-	}
-	apiErr := errAssetNotDeletable()
-	apiErr.Message = l10n.TRf("core.asset.err.polystrata_plaintext_credential", "config", credErr.configName, "field", credErr.field)
-	return apiErr, true
-}
-
-func findPolystrataPlaintextCredentialField(rawMap map[string]any, args []string) (string, bool) {
-	if apiKey, exists := rawMap["api_key"]; exists {
-		if s, ok := apiKey.(string); ok {
-			if strings.TrimSpace(s) != "" {
-				return "api_key", true
-			}
-		} else if apiKey != nil {
-			return "api_key", true
-		}
-	}
-	for _, item := range args {
-		flag := strings.ToLower(strings.TrimSpace(strings.SplitN(item, "=", 2)[0]))
-		switch flag {
-		case "--api-key", "--api-key-file", "--token", "--hf-token":
-			return "args", true
-		}
-	}
-	hasSecretKey := func(m map[string]any) (string, bool) {
-		keys := make([]string, 0, len(m))
-		for k := range m {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			v := m[k]
-			upper := strings.ToUpper(k)
-			matched := slices.ContainsFunc(polystrataSecretEnvSubstrings, func(sub string) bool {
-				return strings.Contains(upper, sub)
-			})
-			if matched {
-				if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
-					continue
-				}
-				return k, true
-			}
-		}
-		return "", false
-	}
-	if envMap, ok := rawMap["env"].(map[string]any); ok {
-		if key, found := hasSecretKey(envMap); found {
-			return "env." + key, true
-		}
-	}
-	for _, mcpKey := range []string{"mcp_servers", "mcpServers"} {
-		mcpMap, ok := rawMap[mcpKey].(map[string]any)
-		if !ok {
-			continue
-		}
-		srvKeys := make([]string, 0, len(mcpMap))
-		for srv := range mcpMap {
-			srvKeys = append(srvKeys, srv)
-		}
-		sort.Strings(srvKeys)
-		for _, srv := range srvKeys {
-			entry, ok := mcpMap[srv].(map[string]any)
-			if !ok {
-				continue
-			}
-			for _, subKey := range []string{"headers", "env"} {
-				if subMap, ok := entry[subKey].(map[string]any); ok {
-					if key, found := hasSecretKey(subMap); found {
-						return mcpKey + "." + subKey + "." + key, true
-					}
-				}
-			}
-		}
-	}
-	return "", false
 }
 
 func rawPathTraversesDir(rawRef string, bases []string, targetDir string) bool {
@@ -425,34 +330,6 @@ func polystrataInstallHasExternalDependents(u UserSettings, paths *BoundPaths, w
 				}
 				break
 			}
-		}
-	}
-	return false
-}
-
-func survivingInstallsExcluding(u UserSettings, wsEnginesRoot, canonInstPath, installDir string) []string {
-	known := allKnownEngineInstallations(u, wsEnginesRoot)
-	out := make([]string, 0, len(known))
-	for _, rawInst := range known {
-		if c, err := canonical(rawInst); err == nil && (sameDirectoryEntry(c, canonInstPath) || pathWithinDirSameFS(installDir, c)) {
-			continue
-		}
-		out = append(out, rawInst)
-	}
-	return out
-}
-
-func survivingModelAlreadyCovered(survivingInstalls, managedDataDirs []string, installDir, origDisplayName string, origValidFiles []assetFileSize) bool {
-	if len(origValidFiles) == 0 {
-		return false
-	}
-	entries, _ := scanPolystrataModelConfigs(survivingInstalls, managedDataDirs)
-	for _, e := range entries {
-		if pathWithinDirSameFS(installDir, e.path) || !e.model.Available {
-			continue
-		}
-		if e.displayName == origDisplayName && sameAssetFileSets(e.assetFiles, origValidFiles) {
-			return true
 		}
 	}
 	return false

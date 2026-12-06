@@ -90,7 +90,7 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 							} else if s.destructiveAction(c, destructiveOption{
 								kind:         destructiveCancelDownload,
 								id:           node.Record.NodeID + ":" + dl.TaskID,
-								label:        tr(c, "downloads.action.cancel"),
+								label:        tr(c, "common.action.cancel_download"),
 								confirmLabel: tr(c, "downloads.action.cancel_confirm"),
 								prompt:       tr(c, "downloads.action.cancel_prompt"),
 								disabled:     !node.Online || s.busy,

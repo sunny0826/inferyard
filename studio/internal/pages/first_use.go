@@ -94,8 +94,8 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 				kind, label string
 				available   bool
 			}{
-				{"engine", tr(c, "onboarding.assets.engine"), assets.engine},
-				{"model", tr(c, "onboarding.assets.model"), assets.model},
+				{"engine", tr(c, "common.engine"), assets.engine},
+				{"model", tr(c, "common.model"), assets.model},
 			} {
 				status := tr(c, "onboarding.assets.pending")
 				kind := stateNeutral
@@ -105,7 +105,7 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 				} else {
 					for _, task := range s.downloads {
 						if (task.Kind == asset.kind || task.Kind == "polystrata") && task.State == "downloading" {
-							status = tr(c, "onboarding.assets.downloading")
+							status = tr(c, "common.state.downloading")
 							kind = stateActive
 							break
 						}
@@ -145,7 +145,7 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 			if s.activeDownloadCount() > 0 {
 				primaryButton(c, tr(c, "onboarding.assets.view_install")).OnClick(func() { s.navigateTo("models", "") })
 			} else if !hasStarter {
-				primaryButton(c, tr(c, "onboarding.assets.go_downloads")).OnClick(func() { s.navigateTo("overview", "") })
+				primaryButton(c, tr(c, "common.action.go_overview")).OnClick(func() { s.navigateTo("overview", "") })
 			}
 		})
 	})

@@ -20,10 +20,6 @@ func extraModelsRootsOf(u UserSettings) []string {
 	return append([]string(nil), u.ExtraModelsRoots...)
 }
 
-func (s *Service) extraModelsRoots() []string {
-	return extraModelsRootsOf(s.userSettings())
-}
-
 func activeModelRoots(u UserSettings, paths *BoundPaths) []string {
 	roots := []string{}
 	seen := map[string]bool{}

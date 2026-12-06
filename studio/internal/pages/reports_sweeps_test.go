@@ -155,7 +155,7 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 	tt.Frame()
 
 	wantDecode := l10n.TR("speed.metric.decode") + " 56.20 tok/s"
-	wantThroughput := l10n.TR("sweep.table.col.throughput") + " 12.25 tok/s"
+	wantThroughput := l10n.TR("common.metric.output_throughput") + " 12.25 tok/s"
 	if !tt.HasText(wantDecode) || !tt.HasText(wantThroughput) || !tt.HasText("5.00 GiB") || !tt.HasText("llama-server") {
 		t.Fatalf("missing disambiguated report summary metrics: %v", tt.Texts())
 	}
@@ -191,10 +191,10 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 	if s.reportsTab != reportsTabSweeps {
 		t.Fatalf("view_batches header button did not switch to sweeps tab: %d", s.reportsTab)
 	}
-	if !tt.HasText(l10n.TR("sweep.recommend.title")) || !tt.HasText(l10n.TR("sweep.table.col.decode")+" 56.20 tok/s") || !tt.HasText("Win-RTX4090") {
+	if !tt.HasText(l10n.TR("sweep.recommend.title")) || !tt.HasText(l10n.TR("common.metric.decode_speed")+" 56.20 tok/s") || !tt.HasText("Win-RTX4090") {
 		t.Fatalf("sweeps tab missing recommendation strip, metric label, or remote batch: %v", tt.Texts())
 	}
-	openSweepTabBtn := l10n.Tf(l10n.LanguageZhHans, "reports.sweeps.open_aria", "id", sweepShortID(remoteRec.ID))
+	openSweepTabBtn := l10n.Tf(l10n.LanguageZhHans, "reports.list.open_batch_aria", "id", sweepShortID(remoteRec.ID))
 	click(t, tt, openSweepTabBtn)
 	tt.Frame()
 	if s.openedSweepID() != remoteRec.ID {
@@ -337,7 +337,7 @@ func TestReportsCardsAndHeaderGeometryAcrossAllFontSizes(t *testing.T) {
 			if hdrBatchRect.X < titleRect.X+titleRect.W {
 				t.Fatalf("font=%s width=%d: detail header batch button %+v overlaps title %+v", spec.id, width, hdrBatchRect, titleRect)
 			}
-			srcBatchLabel := l10n.Tf(l10n.LanguageZhHans, "reports.sweeps.open_aria", "id", sweepShortID(rec.ID))
+			srcBatchLabel := l10n.Tf(l10n.LanguageZhHans, "reports.list.open_batch_aria", "id", sweepShortID(rec.ID))
 			srcBatchRect, ok := tt.Find(srcBatchLabel)
 			if !ok || srcBatchRect.W != srcBatchRect.H || srcBatchRect.W != openRect.W {
 				t.Fatalf("font=%s width=%d: source card batch button %+v (found=%v) does not match standard %v button", spec.id, width, srcBatchRect, ok, openRect)

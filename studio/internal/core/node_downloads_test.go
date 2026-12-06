@@ -235,7 +235,7 @@ func TestRemoteDownloadCompletionRefreshesAssetsBeforeExposingDone(t *testing.T)
 	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{
 		"downloads": []RemoteDownloadTask{{TaskID: "upgrade-1", Kind: "engine", State: "done"}},
 	})
-	svc.nodes.syncNodeDownloads(ctx, "win")
+	svc.nodes.syncNodeDownloadsWithRefresh(ctx, "win", true)
 	assertNotPrematureDone("syncNodeDownloads")
 
 	close(releaseScan)

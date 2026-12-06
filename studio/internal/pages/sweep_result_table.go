@@ -74,7 +74,7 @@ func (s *viewState) computeSweepTableLayout(c *ui.Context) sweepTableLayout {
 func sweepTableIdentityColTitle(c *ui.Context, kind sweepTableKind) string {
 	switch kind {
 	case sweepTableRound1:
-		return tr(c, "sweep.table.col.identity")
+		return tr(c, "common.col.model_engine")
 	case sweepTableRound2:
 		return tr(c, "sweep.table.col.combo_params")
 	default:
@@ -193,8 +193,8 @@ func renderSweepTableHeader(c *ui.Context, rec core.SweepRecord, kind sweepTable
 		Padding(8, layout.padX).Background(t.Color.Sunken).Children(func() {
 		hdr("#").Width(layout.idxW).Shrink(0)
 		hdr(sweepTableIdentityColTitle(c, kind)).Grow(1).MinWidth(0)
-		hdr(tr(c, "sweep.table.col.status")).Width(layout.statusW).Shrink(0)
-		hdr(tr(c, "sweep.table.col.pass_rate")).Width(layout.passW).Shrink(0)
+		hdr(tr(c, "common.status")).Width(layout.statusW).Shrink(0)
+		hdr(tr(c, "common.metric.pass_rate")).Width(layout.passW).Shrink(0)
 		ui.Row(c).Width(layout.speedW).Shrink(0).Justify(ui.End).Children(func() {
 			hdr(sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec)))
 		})

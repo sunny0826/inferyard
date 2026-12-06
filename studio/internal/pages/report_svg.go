@@ -463,13 +463,6 @@ func svgStatusLabel(c *ui.Context, status string) string {
 	}
 }
 
-func svgStatusColor(c *ui.Context, status string) ui.Color {
-	if status == "ok" {
-		return stateColor(c, stateSuccess)
-	}
-	return stateColor(c, stateWarning)
-}
-
 func svgStatusMessage(c *ui.Context, status string) string {
 	switch status {
 	case "not_found":

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import uuid
 from collections.abc import Sequence
@@ -219,7 +218,3 @@ def export_report(
         "resumable_run_paths": resumable,
         "rerunnable_run_paths": rerunnable,
     }
-
-
-def export_bytes(result: dict) -> bytes:
-    return json.dumps(result["report"], ensure_ascii=False, allow_nan=False).encode("utf-8")

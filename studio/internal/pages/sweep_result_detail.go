@@ -189,7 +189,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 							}
 						}
 						if hasReport {
-							repLabel := tr(c, "sweep.action.view_report")
+							repLabel := tr(c, "common.action.view_report")
 							if sweepCompactLabeledButton(c, remixicon.Eye, repLabel, actionLabel(repLabel), false).Clicked() {
 								s.openSweepReport(rec.ID, item.ReportPath)
 							}
@@ -272,7 +272,7 @@ func (s *viewState) renderSweepSavePresetForm(c *ui.Context, rec core.SweepRecor
 		Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
 		prevDraft := r.saveNameDraft
 		validatedField(c, validatedFieldOptions{
-			Label: tr(c, "sweep.preset.name_label"),
+			Label: tr(c, "common.preset_name"),
 			Error: r.saveError,
 			Input: func() {
 				studioTextBox(c, &r.saveNameDraft).FillWidth().Placeholder(sweepDefaultPresetName(rec.ID)).Bind(&r.saveInputFocus)

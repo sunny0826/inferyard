@@ -28,44 +28,13 @@
       "type": "object",
       "properties": {
         "display_name": {
-          "oneOf": [
-            {
-              "type": "string",
-              "minLength": 1
-            },
-            {
-              "type": "object",
-              "minProperties": 1,
-              "additionalProperties": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
-          ]
+          "$ref": "#/$defs/localized_text"
         },
         "description": {
-          "oneOf": [
-            {
-              "type": "string",
-              "minLength": 1
-            },
-            {
-              "type": "object",
-              "minProperties": 1,
-              "additionalProperties": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
-          ]
+          "$ref": "#/$defs/localized_text"
         },
         "tags": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "minItems": 0
+          "$ref": "#/$defs/non_empty_string_list"
         }
       },
       "required": [],
@@ -190,31 +159,13 @@
                 "type": "object",
                 "properties": {
                   "literal_contains": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "minItems": 0
+                    "$ref": "#/$defs/non_empty_string_list"
                   },
                   "literal_forbidden": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "minItems": 0
+                    "$ref": "#/$defs/non_empty_string_list"
                   },
                   "nonempty_line_count": {
-                    "anyOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_integer"
                   }
                 },
                 "required": [
@@ -565,15 +516,7 @@
                 "type": "object",
                 "properties": {
                   "output_target_tokens": {
-                    "anyOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_integer"
                   }
                 },
                 "required": [
@@ -723,5 +666,42 @@
     "cases",
     "task_protocol"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "localized_text": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    "non_empty_string_list": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0
+    },
+    "nullable_non_negative_integer": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
 }

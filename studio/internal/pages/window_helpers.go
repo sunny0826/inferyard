@@ -55,10 +55,6 @@ func (s *viewState) refreshAction() {
 	}
 }
 
-func (s *viewState) header(c *ui.Context, title string) {
-	heading(c, title, 1)
-}
-
 func validatedPathField(c *ui.Context, s *viewState, label, description, errMsg string, value *string, spec browseSpec, onSubmit func()) ui.Element {
 	return validatedField(c, validatedFieldOptions{
 		Label:       label,
@@ -232,7 +228,7 @@ func (s *viewState) contentView(c *ui.Context) {
 			if s.destructiveDialogModal(c, destructiveOption{
 				kind:         destructiveStopService,
 				id:           targetID,
-				label:        tr(c, "services.card.stop_confirm_title"),
+				label:        tr(c, "common.confirm.stop_engine.label"),
 				confirmLabel: tr(c, "services.card.stop_confirm_action"),
 				prompt:       trf(c, "services.card.stop_confirm_prompt", "model", s.serviceModelTitle(c, svc)),
 				disabled:     !s.serviceStopEnabled(svc, activeQ.active()),
@@ -253,9 +249,6 @@ func (s *viewState) contentView(c *ui.Context) {
 	s.studioNotifications(c)
 	studioToasts(c)
 	applyRecede(c, root)
-	if motionTuner != nil {
-		motionTuner(c)
-	}
 }
 
 func pageOrder(page string) int {

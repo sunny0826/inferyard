@@ -124,43 +124,6 @@ func (st *downloadsUIState) setPolystrataModelSource(source string) {
 	st.sourceCustomized = true
 }
 
-func (s *viewState) downloadsPageView(c *ui.Context) {
-	st := s.ensureDownloadsUI()
-	t := tokens(c)
-
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Children(func() { s.header(c, tr(c, "downloads.page.title")) })
-		button(c, tr(c, "downloads.page.settings")).OnClick(func() { s.openGeneralSettings() })
-	})
-	s.downloadsStarterCard(c)
-	collapseReveal(c, "downloads-page-tasks-card", len(s.orderedDownloads()) > 0, 0, func() {
-		card(c, tr(c, "downloads.section.tasks"), func() { s.downloadsView(c) })
-	})
-	ui.Column(c.Key("downloads-tabs")).FillWidth().Gap(t.Density.Row).Children(func() {
-		studioUnderlineTabs(c, &st.activeTab, tr(c, "downloads.kind.engine"), tr(c, "downloads.kind.model"))
-		tabPanel(c, "downloads", st.activeTab, t.Density.Row, func() {
-			if st.activeTab == 1 {
-				s.downloadsModelsTab(c)
-			} else {
-				s.downloadsEnginesTab(c)
-			}
-		})
-	})
-	s.downloadsEngineDrawer(c)
-	s.downloadsModelDrawer(c)
-}
-
-func (s *viewState) downloadPrimaryKind() string {
-	assets := s.availableTaskAssets()
-	if !assets.engine && !s.downloadActive("engine") && !s.downloadActive("polystrata") && !s.downloadActive(core.ManagedStrataInstallMode) {
-		return "engine"
-	}
-	if !assets.model && !s.downloadActive("model") && !s.downloadActive("polystrata_model") && !s.downloadActive("polystrata") && !s.downloadActive(core.ManagedStrataInstallMode) {
-		return "model"
-	}
-	return ""
-}
-
 func (s *viewState) downloadActive(kind string) bool {
 	for _, task := range s.downloads {
 		if (task.Kind == kind || kind == "engine" && task.Kind == "engine_install") && task.State == "downloading" {
@@ -168,16 +131,6 @@ func (s *viewState) downloadActive(kind string) bool {
 		}
 	}
 	return false
-}
-
-func (s *viewState) downloadAction(c *ui.Context, kind, label string) ui.Element {
-	if kind == "engine" && s.starterCardVisible() {
-		return button(c, label)
-	}
-	if s.downloadPrimaryKind() == kind {
-		return primaryButton(c, label)
-	}
-	return button(c, label)
 }
 
 func (s *viewState) workDownload(fn func() (string, *core.ApiError)) {

@@ -79,9 +79,9 @@ func engineOriginLabel(origin string) string {
 	case core.EngineOriginStandalone:
 		return l10n.TR("engine.origin.standalone")
 	case core.EngineOriginContextSpeed:
-		return l10n.TR("engine.origin.context_speed")
+		return l10n.TR("common.context_speed")
 	default:
-		return l10n.TR("engine.origin.benchmark")
+		return l10n.TR("workspace.benchmark")
 	}
 }
 
@@ -172,7 +172,7 @@ func standaloneContextOptions(model core.ModelAsset) []components.NativeSelectOp
 	}
 	options = append(options, components.NativeSelectOption[string]{
 		Value: standaloneCustomContext,
-		Label: l10n.TR("models.serve.drawer.context_custom"),
+		Label: l10n.TR("common.custom"),
 	})
 	return options
 }

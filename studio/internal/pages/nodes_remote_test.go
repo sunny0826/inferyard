@@ -145,7 +145,7 @@ func TestRemoteServicesUsesUnifiedParamsDrawerAndTunnelBar(t *testing.T) {
 		t.Fatal("remote services page must not render local discovered services section")
 	}
 
-	click(t, tt, l10n.TR("services.page.action.start_model"))
+	click(t, tt, l10n.TR("common.action.start_model"))
 	tt.Frame()
 	if !s.serviceParams.open || s.serviceParams.model != "Qwen3-8B" || s.serviceParams.engine != "llama-cpp · b8000" {
 		t.Fatalf("unified params drawer did not populate remote assets: %+v", s.serviceParams)
@@ -154,7 +154,7 @@ func TestRemoteServicesUsesUnifiedParamsDrawerAndTunnelBar(t *testing.T) {
 	s.serviceParams.gpuLayersText = "24"
 	tt.Frame()
 	settleMotion(tt)
-	click(t, tt, l10n.TR("services.params.action.start"))
+	click(t, tt, l10n.TR("common.action.start_service"))
 	select {
 	case upd := <-updates:
 		upd()

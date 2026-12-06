@@ -50,10 +50,6 @@ func presetMatchesServiceState(p core.ServicePreset, st core.EngineState, reques
 		slices.Equal(p.ExtraArgs, st.ExtraArgs)
 }
 
-func hasForbiddenExtraPrimaryFlags(rawExtra string) bool {
-	return hasForbiddenExtraPrimaryFlagsForTarget(rawExtra, false)
-}
-
 func hasForbiddenExtraPrimaryFlagsForTarget(rawExtra string, remote bool) bool {
 	tokens, ok := splitExtraArgs(rawExtra)
 	if !ok || len(tokens) == 0 {
@@ -323,9 +319,9 @@ func (s *viewState) detectServiceExtraArgsConflicts(rawExtra string) []string {
 	rules := []rule{
 		{flags: []string{"-ngl", "--gpu-layers", "--n-gpu-layers"}, labelKey: "services.params.gpu_layers_label"},
 		{flags: []string{"-t", "--threads"}, labelKey: "services.params.threads_label"},
-		{flags: []string{"-fa", "--flash-attn"}, labelKey: "services.params.flash_attn_label"},
+		{flags: []string{"-fa", "--flash-attn"}, labelKey: "common.flash_attn"},
 		{flags: []string{"-ctk", "-ctv", "--cache-type-k", "--cache-type-v", "--kv-cache-dtype"}, labelKey: "services.params.kv_cache_label"},
-		{flags: []string{"-np", "--parallel", "--max-num-seqs"}, labelKey: "services.params.parallel_label"},
+		{flags: []string{"-np", "--parallel", "--max-num-seqs"}, labelKey: "common.max_concurrency"},
 		{flags: []string{"--gpu-memory-utilization"}, labelKey: "services.params.vllm_mem_label"},
 		{flags: []string{"-tp", "--tensor-parallel-size"}, labelKey: "services.params.vllm_tp_label"},
 		{flags: []string{"--max-tokens"}, labelKey: "services.params.mlx_max_tokens_label"},

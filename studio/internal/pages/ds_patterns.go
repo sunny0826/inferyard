@@ -174,45 +174,6 @@ type kpiItem struct {
 	Note   string
 }
 
-type kpiOverviewOptions struct {
-	Title         string
-	Items         []kpiItem
-	EvidenceKey   string
-	EvidenceTitle string
-	Evidence      func()
-}
-
-func kpiOverviewSection(c *ui.Context, opts kpiOverviewOptions) {
-	t := tokens(c)
-	ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
-		if opts.Title != "" {
-			heading(c, opts.Title, 2)
-		}
-		if len(opts.Items) > 0 {
-			cols := min(4, len(opts.Items))
-			if compactLayout(c) {
-				cols = 1
-			}
-			ui.Grid(c).Columns(cols).Gap(t.Density.Stack).Children(func() {
-				for _, item := range opts.Items {
-					metricCard(c, item.Label, item.Value, item.Detail, item.Note)
-				}
-			})
-		}
-		if opts.Evidence != nil {
-			title := opts.EvidenceTitle
-			if title == "" {
-				title = tr(c, "common.kpi.evidence_title")
-			}
-			key := opts.EvidenceKey
-			if key == "" {
-				key = title
-			}
-			componentFoldKeyed(c, key, title, opts.Evidence)
-		}
-	})
-}
-
 type filterableTableOptions struct {
 	SearchPlaceholder string
 	Query             *string
@@ -298,36 +259,5 @@ func filterableTable(c *ui.Context, opts filterableTableOptions) {
 				}
 			})
 		})
-	})
-}
-
-type settingsFormOptions struct {
-	Title       string
-	Description string
-	Dirty       bool
-	Fields      func()
-	Actions     func()
-}
-
-func settingsFormSection(c *ui.Context, opts settingsFormOptions) {
-	t := tokens(c)
-	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
-		ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
-			ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				heading(c, opts.Title, 2).Grow(1).MinWidth(0).SingleLine()
-				if opts.Dirty {
-					badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				}
-			})
-			if opts.Description != "" {
-				ui.Text(c, opts.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			}
-		})
-		if opts.Fields != nil {
-			ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(opts.Fields)
-		}
-		if opts.Actions != nil {
-			cardFooterBar(c, opts.Actions)
-		}
 	})
 }

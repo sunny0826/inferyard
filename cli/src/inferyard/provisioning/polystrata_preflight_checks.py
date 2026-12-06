@@ -206,30 +206,6 @@ def _estimate_model_disk_bytes(
     return base, exact
 
 
-def _required_model_disk_bytes(
-    *,
-    system: str,
-    family: str | None,
-    model: str | None,
-    gguf_path: Path | None,
-    resume: bool,
-    data_dir: Path,
-    backend: str | None = None,
-    avx512: bool | None = None,
-) -> int:
-    required, _exact = _estimate_model_disk_bytes(
-        system=system,
-        backend=backend,
-        family=family,
-        model=model,
-        gguf_path=gguf_path,
-        resume=resume,
-        data_dir=data_dir,
-        avx512=avx512,
-    )
-    return required
-
-
 def _resolve_macos_gguf_choice(
     gguf_path: Path,
     family: str | None,

@@ -129,7 +129,7 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 	if len(s.downloads) != 2 {
 		t.Fatalf("expected 2 downloads in downloads_active_failed, got %d", len(s.downloads))
 	}
-	click(t, tt, l10n.TR("downloads.action.cancel"))
+	click(t, tt, l10n.TR("common.action.cancel_download"))
 	tt.Frame()
 	click(t, tt, l10n.TR("downloads.action.cancel_confirm"))
 	tt.Frame()
@@ -205,7 +205,7 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 
 	click(t, tt, l10n.TR("nav.engines"))
 	tt.Frame()
-	if !tt.HasText(l10n.TR("engine.badge.ineligible")) || !tt.HasText(human("local_engine_python_venv_required")) {
+	if !tt.HasText(l10n.TR("common.unavailable")) || !tt.HasText(human("local_engine_python_venv_required")) {
 		t.Fatalf("missing ineligible vLLM badge or reason on Engines page: %v", tt.Texts())
 	}
 	click(t, tt, l10n.TR("models.engine.action.check_updates"))

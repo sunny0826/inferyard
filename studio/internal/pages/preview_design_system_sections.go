@@ -52,10 +52,10 @@ func (p *previewSession) dsStatesCard(c *ui.Context) {
 
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			badge(c, tr(c, "preview.ds.state.neutral"), stateNeutral, badgeOptions{Style: badgeSoft})
-			badge(c, tr(c, "preview.ds.state.info"), stateInfo, badgeOptions{Style: badgeSoft})
-			badge(c, tr(c, "preview.ds.state.success"), stateSuccess, badgeOptions{Style: badgeSoft})
+			badge(c, tr(c, "common.state.running"), stateInfo, badgeOptions{Style: badgeSoft})
+			badge(c, tr(c, "common.state.completed"), stateSuccess, badgeOptions{Style: badgeSoft})
 			badge(c, tr(c, "preview.ds.state.warning"), stateWarning, badgeOptions{Style: badgeSoft})
-			badge(c, tr(c, "preview.ds.state.danger"), stateDanger, badgeOptions{Style: badgeSoft})
+			badge(c, tr(c, "common.state.failed"), stateDanger, badgeOptions{Style: badgeSoft})
 			badge(c, tr(c, "preview.ds.state.dot"), stateSuccess, badgeOptions{Style: badgeDot})
 			badge(c, tr(c, "preview.ds.state.outline"), stateInfo, badgeOptions{Style: badgeOutline})
 		})
@@ -77,13 +77,13 @@ func (p *previewSession) dsStatesCard(c *ui.Context) {
 				Kind:    stateWarning,
 				Title:   tr(c, "preview.ds.banner.warning_title"),
 				Message: tr(c, "preview.ds.banner.warning"),
-				Actions: func() { inlineButton(c, components.ButtonSecondary, tr(c, "preview.ds.alt.c.inspect")) },
+				Actions: func() { inlineButton(c, components.ButtonSecondary, tr(c, "notif.action.view_details")) },
 			})
 			noticeBanner(c, noticeBannerOptions{
 				Kind:    stateDanger,
 				Title:   tr(c, "preview.ds.banner.danger_title"),
 				Message: tr(c, "preview.ds.banner.danger"),
-				Actions: func() { inlineDangerButton(c, tr(c, "preview.ds.alt.retry")) },
+				Actions: func() { inlineDangerButton(c, tr(c, "common.retry")) },
 			})
 		})
 
@@ -92,12 +92,12 @@ func (p *previewSession) dsStatesCard(c *ui.Context) {
 				Key:      "ds-pipeline-active",
 				RowLabel: tr(c, "preview.ds.progress.active"),
 				Steps: []workflowStepItem{
-					{Label: tr(c, "dashboard.stage.prepare")},
+					{Label: tr(c, "common.stage.prepare")},
 					{Label: tr(c, "dashboard.stage.device_check")},
 					{Label: tr(c, "dashboard.stage.configure")},
-					{Label: tr(c, "dashboard.stage.bind")},
-					{Label: tr(c, "dashboard.stage.run")},
-					{Label: tr(c, "dashboard.stage.report")},
+					{Label: tr(c, "common.stage.bind")},
+					{Label: tr(c, "common.stage.run")},
+					{Label: tr(c, "common.report")},
 				},
 				Current: 4,
 				Progress: workflowProgressInfo{
@@ -133,14 +133,14 @@ func (p *previewSession) dsControlsCard(c *ui.Context) {
 					Title:    tr(c, "preview.ds.row.selected_title"),
 					Subtitle: tr(c, "preview.ds.row.selected_sub"),
 					Selected: true,
-					Trailing: func() { badge(c, tr(c, "preview.ds.state.success"), stateSuccess, badgeOptions{Size: sizeSM}) },
+					Trailing: func() { badge(c, tr(c, "common.state.completed"), stateSuccess, badgeOptions{Size: sizeSM}) },
 				})
 				listRow(c, listRowOptions{
 					Leading:  func() { components.Icon(c, remixicon.Server).Size(15, 15).TextColor(t.Color.FgSecondary) },
 					Title:    tr(c, "preview.ds.row.normal_title"),
 					Subtitle: tr(c, "preview.ds.row.normal_sub"),
 					OnClick:  func() {},
-					Trailing: func() { badge(c, tr(c, "preview.ds.state.info"), stateInfo, badgeOptions{Size: sizeSM}) },
+					Trailing: func() { badge(c, tr(c, "common.state.running"), stateInfo, badgeOptions{Size: sizeSM}) },
 				})
 			})
 		})
