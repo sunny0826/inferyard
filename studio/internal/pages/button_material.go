@@ -7,16 +7,10 @@ import (
 	"inferyard/studio/internal/design"
 )
 
-const tactileButtonBaseLabelSize = design.TactileButtonBaseLabelSize
+const tactileButtonMaterialRefHeight = design.TactileButtonMaterialRefHeight
 
 type tactileButtonMetrics = design.TactileButtonMetrics
 
-func tactileButtonMetricsForLabel(labelSize float32) tactileButtonMetrics {
-	return design.TactileButtonMetricsForLabel(labelSize)
-}
-func tactileButtonLabelSize(c *ui.Context, size controlSize) float32 {
-	return design.TactileButtonLabelSize(c, size)
-}
 func tactileButtonMetricsFor(c *ui.Context, size controlSize) tactileButtonMetrics {
 	return design.TactileButtonMetricsFor(c, size)
 }

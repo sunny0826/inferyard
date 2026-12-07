@@ -151,7 +151,7 @@ func engineHeaderActionButton(c *ui.Context, opts engineHeaderActionOptions) ui.
 			}
 		} else {
 			dark := theme.Dark
-			m := tactileButtonMetricsForLabel(t.Control.SM * tactileButtonBaseLabelSize / 40)
+			m := tactileButtonMetricsFor(c, sizeMD)
 			var vt tactileVariantTokens
 			switch {
 			case opts.action == "stop":

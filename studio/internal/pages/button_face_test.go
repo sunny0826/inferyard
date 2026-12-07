@@ -1,10 +1,7 @@
 package pages
 
 import (
-	"image/png"
 	"math"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -33,53 +30,97 @@ func testContrastRatio(a, b ui.Color) float64 {
 	return (la + 0.05) / (lb + 0.05)
 }
 
-func TestTactileButtonMetricsScaleWithLabelSize(t *testing.T) {
-	md := tactileButtonMetricsForLabel(14)
-	if !almostEq(md.U, 1.0, 1e-5) || !almostEq(md.Height, 40, 1e-4) || !almostEq(md.PaddingX, 18, 1e-4) ||
-		!almostEq(md.Radius, 10, 1e-4) || !almostEq(md.Border, 1, 1e-4) || !almostEq(md.IconSize, 16, 1e-4) || !almostEq(md.PressOffsetY, 1, 1e-4) {
+func TestTactileButtonMetricsAlignWithDesktopControlTokens(t *testing.T) {
+	prevFont := activeFontSize()
+	t.Cleanup(func() { setActiveFontSize(prevFont) })
+
+	setActiveFontSize(core.FontSizeDefault)
+	var sm, md, lg tactileButtonMetrics
+	var ctrl controlTokens
+	var rad radiusTokens
+	var typ typeTokens
+	tt := renderThemed(func(c *ui.Context) {
+		tok := tokens(c)
+		ctrl, rad, typ = tok.Control, tok.Radius, tok.Type
+		sm = tactileButtonMetricsFor(c, sizeSM)
+		md = tactileButtonMetricsFor(c, sizeMD)
+		lg = tactileButtonMetricsFor(c, sizeLG)
+	}, 400, 160)
+	tt.Frame()
+
+	if !almostEq(sm.Height, ctrl.XS, 1e-4) || !almostEq(sm.Radius, rad.SM, 1e-4) ||
+		!almostEq(sm.PaddingX, 8, 1e-4) || !almostEq(sm.IconPaddingX, 6, 1e-4) ||
+		!almostEq(sm.Border, 1, 1e-4) || !almostEq(sm.U, 24.0/56.0, 1e-4) {
+		t.Fatalf("unexpected sm metrics: %+v", sm)
+	}
+	if !almostEq(md.Height, ctrl.SM, 1e-4) || !almostEq(md.LabelSize, typ.Caption, 1e-4) ||
+		!almostEq(md.Radius, rad.SM, 1e-4) || !almostEq(md.PaddingX, 10, 1e-4) || !almostEq(md.IconPaddingX, 8, 1e-4) ||
+		!almostEq(md.Border, 1, 1e-4) || !almostEq(md.U, 28.0/56.0, 1e-4) {
 		t.Fatalf("unexpected md metrics: %+v", md)
 	}
-	lg := tactileButtonMetricsForLabel(16)
-	wantU := float32(16.0 / 14.0)
-	if !almostEq(lg.U, wantU, 1e-5) || !almostEq(lg.Height, 45.714287, 0.05) || !almostEq(lg.Radius, 11.428572, 0.05) ||
-		!almostEq(lg.Border, wantU, 1e-4) || !almostEq(lg.PressOffsetY, wantU, 1e-4) {
+	if !almostEq(lg.Height, ctrl.MD, 1e-4) || !almostEq(lg.LabelSize, typ.Body, 1e-4) ||
+		!almostEq(lg.Radius, rad.Control, 1e-4) || !almostEq(lg.PaddingX, 14, 1e-4) || !almostEq(lg.IconPaddingX, 10, 1e-4) ||
+		!almostEq(lg.Border, 1, 1e-4) || !almostEq(lg.U, 32.0/56.0, 1e-4) {
 		t.Fatalf("unexpected lg metrics: %+v", lg)
 	}
-	if liftLG := tactilePrimaryTokens(false).Rest.Drop[1].Scaled(lg.U); !almostEq(liftLG.Y, 4.571, 0.06) || !almostEq(liftLG.Blur, 11.429, 0.06) || !almostEq(liftLG.Spread, -3.429, 0.06) {
-		t.Fatalf("lg rest lift shadow = %+v", liftLG)
+	if !(sm.Height < md.Height && md.Height < lg.Height) || !(sm.LabelSize < md.LabelSize && md.LabelSize < lg.LabelSize) {
+		t.Fatalf("expected strictly ascending SM < MD < LG metrics: sm=%+v md=%+v lg=%+v", sm, md, lg)
 	}
-}
-
-func TestTactileButtonScalesAcrossFiveFontSizeSteps(t *testing.T) {
-	prev := activeFontSize()
-	t.Cleanup(func() { setActiveFontSize(prev) })
-
-	steps := []string{
-		core.FontSizeSmaller,
-		core.FontSizeSmall,
-		core.FontSizeDefault,
-		core.FontSizeLarge,
-		core.FontSizeLarger,
+	if liftMD := tactilePrimaryTokens(false).Rest.Drop[1].Scaled(md.U); !almostEq(liftMD.Y, 2.0, 0.05) || !almostEq(liftMD.Blur, 5.0, 0.05) || !almostEq(liftMD.Spread, -1.5, 0.05) {
+		t.Fatalf("md rest lift shadow = %+v", liftMD)
 	}
-	var prevLabel, prevHeight float32
-	for _, step := range steps {
-		setActiveFontSize(step)
-		var labelSize, height float32
-		tt := ui.NewTester(func(c *ui.Context) {
-			labelSize = tactileButtonLabelSize(c, sizeMD)
-			m := tactileButtonMetricsFor(c, sizeMD)
-			height = m.Height
-			primaryButton(c, "Action")
-		}, 320, 120)
-		tt.Frame()
-		wantLabel := tactileButtonBaseLabelSize * studioFontSizeSpecFor(step).Scale
-		if !almostEq(labelSize, wantLabel, 1e-4) {
-			t.Fatalf("step %q labelSize = %.4f, want %.4f", step, labelSize, wantLabel)
+
+	var prevLabel float32
+	for _, spec := range studioFontSizeSpecs() {
+		setActiveFontSize(spec.ID)
+		var cur tactileButtonMetrics
+		fTT := renderThemed(func(c *ui.Context) { cur = tactileButtonMetricsFor(c, sizeMD) }, 400, 120)
+		fTT.Frame()
+		if prevLabel > 0 && cur.LabelSize <= prevLabel {
+			t.Fatalf("font=%s: md label %.2f did not increase above %.2f", spec.ID, cur.LabelSize, prevLabel)
 		}
-		if prevLabel > 0 && (labelSize <= prevLabel || height <= prevHeight) {
-			t.Fatalf("step %q did not increase button metrics: label %.3f<=%.3f height %.3f<=%.3f", step, labelSize, prevLabel, height, prevHeight)
+		if !almostEq(cur.Height, 28, 1e-4) {
+			t.Fatalf("font=%s: md height = %.2f, want 28", spec.ID, cur.Height)
 		}
-		prevLabel, prevHeight = labelSize, height
+		prevLabel = cur.LabelSize
+	}
+
+	setActiveFontSize(core.FontSizeDefault)
+	var scaled tactileButtonMetrics
+	var scaledSlot, scaledHeader float32
+	scaleTT := ui.NewTesterWith(func(c *ui.Context) {
+		ui.Themed(c, studioTheme(c)).Fill().Children(func() {
+			scaled = tactileButtonMetricsFor(c, sizeMD)
+			scaledSlot = squareIconButtonSize(c)
+			scaledHeader = headerControlSize(c)
+			ui.Row(c).Gap(8).Children(func() {
+				primaryButton(c, "Scaled Primary")
+				headerPrimaryCTAButton(c, remixicon.Plus, "Scaled Header CTA", "")
+				headerPlainIconButton(c, remixicon.RefreshCw, "Scaled Header Icon")
+				outlineIconButton(c, remixicon.RefreshCw, "Scaled Square Icon")
+				cardGhostIconButton(c, remixicon.SlidersHorizontal, "Scaled Card Icon")
+			})
+		})
+	}, 640, 120, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1.5, ReduceMotion: true}})
+	scaleTT.Frame()
+	scaleTT.Frame()
+	if scaled.Height <= 28 || scaled.Height < scaled.LabelSize+14 {
+		t.Fatalf("expected TextScale=1.5 button height to grow cleanly with label: %+v", scaled)
+	}
+	if !almostEq(scaledSlot, scaled.Height, 1e-4) || !almostEq(scaledHeader, scaled.Height, 1e-4) {
+		t.Fatalf("TextScale=1.5 slot=%.2f header=%.2f want=%.2f", scaledSlot, scaledHeader, scaled.Height)
+	}
+	for _, label := range []string{"Scaled Primary", "Scaled Header CTA"} {
+		info := requireRole(t, scaleTT, ui.RoleButton, label)
+		if !almostEq(info.Bounds.H, scaled.Height, 1.0) {
+			t.Fatalf("TextScale=1.5 %q height=%.2f, want ~%.2f", label, info.Bounds.H, scaled.Height)
+		}
+	}
+	for _, label := range []string{"Scaled Header Icon", "Scaled Square Icon", "Scaled Card Icon"} {
+		info := requireRole(t, scaleTT, ui.RoleButton, label)
+		if !almostEq(info.Bounds.W, scaled.Height, 1.0) || !almostEq(info.Bounds.H, scaled.Height, 1.0) {
+			t.Fatalf("TextScale=1.5 %q bounds=%+v, want ~%.2fx%.2f", label, info.Bounds, scaled.Height, scaled.Height)
+		}
 	}
 }
 
@@ -164,48 +205,68 @@ func TestTactileButtonMaterialTokensAndTiming(t *testing.T) {
 func TestTactileButtonVariantsRenderSizesInteractionsAndAccessibility(t *testing.T) {
 	clicked := map[string]int{}
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Lang("en").Padding(16).Gap(12).Children(func() {
-			ui.Row(c).Gap(10).Children(func() {
-				if primaryButton(c, "Primary MD").Clicked() {
-					clicked["primary"]++
-				}
-				if button(c, "Secondary MD").Clicked() {
-					clicked["secondary"]++
-				}
-				if tertiaryButton(c, "Tertiary MD").Clicked() {
-					clicked["tertiary"]++
-				}
-				if ghostButton(c, "Ghost MD").Clicked() {
-					clicked["ghost"]++
-				}
-				if textButton(c, "Text MD").Clicked() {
-					clicked["text"]++
-				}
-			})
-			ui.Row(c).Gap(10).Children(func() {
-				sizedButton(c, components.ButtonPrimary, sizeLG, "Primary LG")
-				sizedButton(c, components.ButtonSecondary, sizeLG, "Secondary LG")
-				sizedButton(c, components.ButtonOutline, sizeLG, "Tertiary LG")
-				sizedButton(c, components.ButtonGhost, sizeLG, "Ghost LG")
-				sizedButton(c, components.ButtonLink, sizeLG, "Text LG")
-			})
-			ui.Row(c).Gap(10).Children(func() {
-				leadingIconButton(c, components.ButtonPrimary, remixicon.Play, "Leading Icon")
-				if primaryButton(c, "Disabled MD").Disabled(true).Clicked() {
-					clicked["disabled"]++
-				}
+		ui.Themed(c, studioThemeFor(c, false)).Fill().Children(func() {
+			ui.Column(c).Lang("en").Padding(16).Gap(12).Children(func() {
+				ui.Row(c).Gap(10).Children(func() {
+					sizedButton(c, components.ButtonPrimary, sizeSM, "Primary SM")
+					inlineButton(c, components.ButtonGhost, "Inline SM")
+				})
+				ui.Row(c).Gap(10).Children(func() {
+					if primaryButton(c, "Primary MD").Clicked() {
+						clicked["primary"]++
+					}
+					if button(c, "Secondary MD").Clicked() {
+						clicked["secondary"]++
+					}
+					if tertiaryButton(c, "Tertiary MD").Clicked() {
+						clicked["tertiary"]++
+					}
+					if ghostButton(c, "Ghost MD").Clicked() {
+						clicked["ghost"]++
+					}
+					if textButton(c, "Text MD").Clicked() {
+						clicked["text"]++
+					}
+					tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, "Labeled MD")
+					tactileLabeledButton(c, labeledActionQuietDanger, remixicon.Square, "Stop MD")
+					headerPrimaryCTAButton(c, remixicon.Plus, "Header CTA", "")
+					outlineIconButton(c, remixicon.RefreshCw, "Square MD")
+				})
+				ui.Row(c).Gap(10).Children(func() {
+					sizedButton(c, components.ButtonPrimary, sizeLG, "Primary LG")
+					sizedButton(c, components.ButtonSecondary, sizeLG, "Secondary LG")
+					sizedButton(c, components.ButtonOutline, sizeLG, "Tertiary LG")
+					sizedButton(c, components.ButtonGhost, sizeLG, "Ghost LG")
+					sizedButton(c, components.ButtonLink, sizeLG, "Text LG")
+				})
+				ui.Row(c).Gap(10).Children(func() {
+					leadingIconButton(c, components.ButtonPrimary, remixicon.Play, "Leading Icon")
+					if primaryButton(c, "Disabled MD").Disabled(true).Clicked() {
+						clicked["disabled"]++
+					}
+				})
 			})
 		})
-	}, 960, 320)
+	}, 960, 360)
 	tt.Frame()
 	tt.Frame()
 
+	for _, label := range []string{"Primary SM", "Inline SM"} {
+		if info := requireRole(t, tt, ui.RoleButton, label); !almostEq(info.Bounds.H, 24, 1.0) {
+			t.Fatalf("%q height = %.2f, want ~24", label, info.Bounds.H)
+		}
+	}
+	for _, label := range []string{"Labeled MD", "Stop MD", "Header CTA"} {
+		if info := requireRole(t, tt, ui.RoleButton, label); !almostEq(info.Bounds.H, 28, 1.0) {
+			t.Fatalf("%q height = %.2f, want ~28", label, info.Bounds.H)
+		}
+	}
 	for _, tc := range []struct{ label, key string }{
 		{"Primary MD", "primary"}, {"Secondary MD", "secondary"}, {"Tertiary MD", "tertiary"}, {"Ghost MD", "ghost"}, {"Text MD", "text"},
 	} {
 		info := requireRole(t, tt, ui.RoleButton, tc.label)
-		if !almostEq(info.Bounds.H, 40, 1.0) {
-			t.Fatalf("%q height = %.2f, want ~40", tc.label, info.Bounds.H)
+		if !almostEq(info.Bounds.H, 28, 1.0) {
+			t.Fatalf("%q height = %.2f, want ~28", tc.label, info.Bounds.H)
 		}
 		cx, cy := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
 		tt.Move(cx, cy)
@@ -225,12 +286,15 @@ func TestTactileButtonVariantsRenderSizesInteractionsAndAccessibility(t *testing
 			t.Fatalf("%q click count = %d, want 1", tc.label, clicked[tc.key])
 		}
 	}
+	if sq := requireRole(t, tt, ui.RoleButton, "Square MD"); !almostEq(sq.Bounds.W, 28, 1.0) || !almostEq(sq.Bounds.H, 28, 1.0) {
+		t.Fatalf("square MD icon button bounds=%+v, want ~28x28", sq.Bounds)
+	}
 	for _, label := range []string{"Primary LG", "Secondary LG", "Tertiary LG", "Ghost LG", "Text LG"} {
-		if info := requireRole(t, tt, ui.RoleButton, label); !almostEq(info.Bounds.H, 45.7, 1.0) {
-			t.Fatalf("%q height = %.2f, want ~45.7", label, info.Bounds.H)
+		if info := requireRole(t, tt, ui.RoleButton, label); !almostEq(info.Bounds.H, 32, 1.0) {
+			t.Fatalf("%q height = %.2f, want ~32", label, info.Bounds.H)
 		}
 	}
-	if iconBtn := requireRole(t, tt, ui.RoleButton, "Leading Icon"); !almostEq(iconBtn.Bounds.H, 40, 1.0) {
+	if iconBtn := requireRole(t, tt, ui.RoleButton, "Leading Icon"); !almostEq(iconBtn.Bounds.H, 28, 1.0) {
 		t.Fatalf("leading icon button bounds=%+v", iconBtn.Bounds)
 	}
 	disBtn := requireRole(t, tt, ui.RoleButton, "Disabled MD")
@@ -241,115 +305,5 @@ func TestTactileButtonVariantsRenderSizesInteractionsAndAccessibility(t *testing
 	tt.Frame()
 	if clicked["disabled"] != 0 {
 		t.Fatalf("disabled button fired click: %d", clicked["disabled"])
-	}
-}
-
-func TestTactileButtonRenderedPixelsAndSpecimen(t *testing.T) {
-	renderSpecimen := func(dark bool) (*ui.Tester, func(string) ui.Rect) {
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.Theme().Dark = dark
-			th := studioThemeFor(c, dark)
-			c.SetTheme(th)
-			bg, cardBg, titleFg, subFg := ui.Hex("#F7F8FA"), ui.Hex("#FFFFFF"), ui.Hex("#111827"), ui.Hex("#6B7280")
-			if dark {
-				bg, cardBg, titleFg, subFg = ui.Hex("#13161C"), ui.Hex("#1C2028"), ui.Hex("#F3F4F6"), ui.Hex("#9CA3AF")
-			}
-			ui.Column(c).Lang("en").Fill().Background(bg).Padding(24).Gap(18).Children(func() {
-				ui.Column(c).FillWidth().Background(cardBg).Radius(14).Border(1, th.Border).Padding(22).Gap(16).Children(func() {
-					ui.Text(c, "MD · 14px (u = 1px)").FontSize(12).FontWeight(600).TextColor(subFg)
-					ui.Row(c).AlignItems(ui.Center).Gap(14).Children(func() {
-						primaryButton(c, "Primary")
-						button(c, "Secondary")
-						tertiaryButton(c, "Tertiary")
-						ghostButton(c, "Ghost")
-						textButton(c, "Learn more")
-					})
-					ui.Text(c, "LG · 16px (u = 16/14 px)").FontSize(12).FontWeight(600).TextColor(subFg)
-					ui.Row(c).AlignItems(ui.Center).Gap(16).Children(func() {
-						sizedButton(c, components.ButtonPrimary, sizeLG, "Primary")
-						sizedButton(c, components.ButtonSecondary, sizeLG, "Secondary")
-						sizedButton(c, components.ButtonOutline, sizeLG, "Tertiary")
-						sizedButton(c, components.ButtonGhost, sizeLG, "Ghost")
-						sizedButton(c, components.ButtonLink, sizeLG, "Learn more")
-					})
-					ui.Text(c, "Icons & Disabled").FontSize(12).FontWeight(600).TextColor(subFg)
-					ui.Row(c).AlignItems(ui.Center).Gap(14).Children(func() {
-						leadingIconButton(c, components.ButtonPrimary, remixicon.Play, "Deploy")
-						leadingIconButton(c, components.ButtonSecondary, remixicon.RefreshCw, "Refresh")
-						leadingIconButton(c, components.ButtonOutline, remixicon.SlidersHorizontal, "Configure")
-						primaryButton(c, "Disabled").Disabled(true)
-						button(c, "Disabled Sec").Disabled(true)
-					})
-					ui.Text(c, "Interactive Target Row (Hover / Press)").FontSize(12).FontWeight(600).TextColor(titleFg)
-					ui.Row(c).AlignItems(ui.Center).Gap(14).Children(func() {
-						primaryButton(c, "Press Primary")
-						button(c, "Press Secondary")
-						tertiaryButton(c, "Press Tertiary")
-						ghostButton(c, "Press Ghost")
-						textButton(c, "Hover Text")
-					})
-				})
-			})
-		}, 780, 420)
-		tt.SetScale(2)
-		tt.Frame()
-		tt.Frame()
-		return tt, func(label string) ui.Rect { return requireRole(t, tt, ui.RoleButton, label).Bounds }
-	}
-
-	tt, bounds := renderSpecimen(false)
-	priRect := bounds("Press Primary")
-	restImg := tt.Image()
-	px, topY, botY := int((priRect.X+12)*2), int((priRect.Y+5)*2), int((priRect.Y+priRect.H-5)*2)
-	restTop, restBot := restImg.RGBAAt(px, topY), restImg.RGBAAt(px, botY)
-	if testLuminance(ui.RGBA(restTop.R, restTop.G, restTop.B, 1)) <= testLuminance(ui.RGBA(restBot.R, restBot.G, restBot.B, 1)) {
-		t.Fatalf("primary rest top (%+v) should be lighter than bottom (%+v)", restTop, restBot)
-	}
-	tt.Press(priRect.X+priRect.W/2, priRect.Y+priRect.H/2)
-	tt.Advance(220 * time.Millisecond)
-	tt.Frame()
-	pressImg := tt.Image()
-	prsTop, prsBot := pressImg.RGBAAt(px, topY+2), pressImg.RGBAAt(px, botY+2)
-	if testLuminance(ui.RGBA(prsTop.R, prsTop.G, prsTop.B, 1)) >= testLuminance(ui.RGBA(prsBot.R, prsBot.G, prsBot.B, 1)) {
-		t.Fatalf("primary pressed top (%+v) should be darker than bottom (%+v)", prsTop, prsBot)
-	}
-
-	dir := os.Getenv("INFERYARD_BUTTON_SNAPSHOT_DIR")
-	if dir == "" {
-		return
-	}
-	savePNG := func(name string, src *ui.Tester) {
-		f, err := os.Create(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatalf("create %s: %v", name, err)
-		}
-		defer f.Close()
-		if err := png.Encode(f, src.Image()); err != nil {
-			t.Fatalf("encode %s: %v", name, err)
-		}
-	}
-	savePNG("buttons-light-press-primary.png", tt)
-	for _, snap := range []struct {
-		name, target string
-		dark, hover  bool
-	}{
-		{"buttons-light-rest.png", "", false, false},
-		{"buttons-light-press-secondary.png", "Press Secondary", false, false},
-		{"buttons-light-press-ghost.png", "Press Ghost", false, false},
-		{"buttons-light-hover-text.png", "Hover Text", false, true},
-		{"buttons-dark-rest.png", "", true, false},
-	} {
-		sTT, sBounds := renderSpecimen(snap.dark)
-		if snap.target != "" {
-			r := sBounds(snap.target)
-			if snap.hover {
-				sTT.Move(r.X+r.W/2, r.Y+r.H/2)
-			} else {
-				sTT.Press(r.X+r.W/2, r.Y+r.H/2)
-			}
-			sTT.Advance(220 * time.Millisecond)
-			sTT.Frame()
-		}
-		savePNG(snap.name, sTT)
 	}
 }

@@ -15,24 +15,25 @@ import (
 )
 
 func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ariaLabel string, active bool) ui.Element {
-	t, m := tokens(c), tactileButtonMetricsFor(c, sizeSM)
+	t, m := tokens(c), tactileButtonMetricsFor(c, sizeMD)
 	var b ui.Element
 	var fg ui.Color
 	if active {
 		scale := stateScale(c, stateActive)
 		vt := tactileLightTintedTokens(scale.SubtleBg, scale.SubtleBg.Mix(t.Color.SurfaceHover, .35), scale.SubtleBg.Mix(t.Color.SurfacePressed, .5), scale.Border, scale.Solid, scale.Solid, scale.Fg, c.Theme().Dark)
-		b = ui.ButtonBase(c).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).MinHeight(t.Control.SM)
+		b = ui.ButtonBase(c).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).MinHeight(m.Height)
 		fg, _, _, _ = applyTactileButtonMaterial(c, b, vt, m)
 	} else {
-		b = sizedButton(c, components.ButtonSecondary, sizeSM, "")
+		b = sizedButton(c, components.ButtonSecondary, sizeMD, "")
 		fg = tactileSecondaryTokens(c.Theme().Dark).Rest.Label
 	}
-	b.Padding(0, 10).Label(ariaLabel).Children(func() {
-		hCenter(c, 5, func() {
+	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
+	b.Label(ariaLabel).Children(func() {
+		hCenter(c, m.IconGap, func() {
 			if icon != nil {
-				components.Icon(c, icon).Size(13, 13).TextColor(fg).Shrink(0).Role(ui.RoleNone)
+				components.Icon(c, icon).Size(m.IconSize, m.IconSize).TextColor(fg).Shrink(0).Role(ui.RoleNone)
 			}
-			ui.Text(c, shortText).FontSize(t.Type.Caption).FontWeight(600).TextColor(fg).SingleLine().Role(ui.RoleNone)
+			ui.Text(c, shortText).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).SingleLine().Role(ui.RoleNone)
 		})
 	})
 	return b

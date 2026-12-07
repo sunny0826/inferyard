@@ -145,7 +145,7 @@ const (
 )
 
 func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui.SVG, text string) ui.Element {
-	m := tactileButtonMetricsFor(c, sizeSM)
+	m := tactileButtonMetricsFor(c, sizeMD)
 	variant, vt := components.ButtonSecondary, tactileSecondaryTokens(c.Theme().Dark)
 	switch tone {
 	case labeledActionPrimary:
@@ -153,9 +153,10 @@ func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui
 	case labeledActionQuietDanger:
 		variant, vt = components.ButtonOutline, quietDangerButtonTokens(c, .08, .16, .42, .58)
 	}
-	b := styleButtonSize(c, components.Button(c, "", variant), sizeSM).Padding(0, m.IconPaddingX).Label(text)
+	b := styleButtonSize(c, components.Button(c, "", variant), sizeMD)
+	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
 	fg, _, _, _ := applyTactileButtonMaterial(c, b, vt, m)
-	b.Children(func() {
+	b.Label(text).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
 			if icon != nil {
 				components.Icon(c, icon).Size(m.IconSize, m.IconSize).TextColor(fg).Role(ui.RoleNone)

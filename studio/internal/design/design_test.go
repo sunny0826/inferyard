@@ -28,13 +28,13 @@ func TestDesignTokensAndWindowScopedAppearanceIsolation(t *testing.T) {
 	}
 
 	var accentA, accentB string
-	var labelA, labelB float32
+	var fontA, fontB string
 	var tokA, tokB Tokens
 	ttA := ui.NewTester(func(c *ui.Context) {
 		SetWindowAccent(c, AccentTeal)
 		SetWindowFontSize(c, FontSizeLarger)
 		accentA = AccentFor(c)
-		labelA = TactileButtonLabelSize(c, SizeMD)
+		fontA = FontSizeFor(c)
 		tokA = TokensOf(c)
 		ApplyMaterial(c, ui.Column(c).FillWidth(), MaterialCard)
 	}, 400, 200)
@@ -42,7 +42,7 @@ func TestDesignTokensAndWindowScopedAppearanceIsolation(t *testing.T) {
 		SetWindowAccent(c, AccentTerracotta)
 		SetWindowFontSize(c, FontSizeSmaller)
 		accentB = AccentFor(c)
-		labelB = TactileButtonLabelSize(c, SizeMD)
+		fontB = FontSizeFor(c)
 		tokB = TokensOf(c)
 		ApplyMaterial(c, ui.Column(c).FillWidth(), MaterialFloating)
 	}, 400, 200, ui.TesterOptions{Preferences: ui.Preferences{HighContrast: true}})
@@ -52,8 +52,8 @@ func TestDesignTokensAndWindowScopedAppearanceIsolation(t *testing.T) {
 	if accentA != AccentTeal || accentB != AccentTerracotta {
 		t.Fatalf("window accent bleed: A=%q B=%q", accentA, accentB)
 	}
-	if !(labelA > TactileButtonBaseLabelSize && labelB < TactileButtonBaseLabelSize) {
-		t.Fatalf("window font size isolation failed: labelA=%.2f labelB=%.2f", labelA, labelB)
+	if fontA != FontSizeLarger || fontB != FontSizeSmaller || !(FontSizeSpecFor(fontA).Scale > 1 && FontSizeSpecFor(fontB).Scale < 1) {
+		t.Fatalf("window font size isolation failed: fontA=%q fontB=%q", fontA, fontB)
 	}
 	if tokA.Color.Sunken == tokB.Color.Sunken || tokB.Color.BorderSubtle != tokB.Color.BorderDefault {
 		t.Fatalf("high-contrast / accent token mismatch: A=%+v B=%+v", tokA.Color, tokB.Color)
@@ -80,9 +80,15 @@ func TestDesignTokensAndWindowScopedAppearanceIsolation(t *testing.T) {
 }
 
 func TestTactileButtonTokensMetricsAndMaterial(t *testing.T) {
-	md := TactileButtonMetricsForLabel(14)
-	if !almostEq(md.U, 1, 1e-5) || !almostEq(md.Height, 40, 1e-4) || !almostEq(md.Radius, 10, 1e-4) {
-		t.Fatalf("unexpected MD button metrics: %+v", md)
+	var sm, md, lg TactileButtonMetrics
+	mTT := ui.NewTester(func(c *ui.Context) {
+		sm = TactileButtonMetricsFor(c, SizeSM)
+		md = TactileButtonMetricsFor(c, SizeMD)
+		lg = TactileButtonMetricsFor(c, SizeLG)
+	}, 320, 120)
+	mTT.Frame()
+	if !almostEq(sm.Height, 24, 1e-4) || !almostEq(md.Height, 28, 1e-4) || !almostEq(lg.Height, 32, 1e-4) || !almostEq(md.U, 28.0/56.0, 1e-5) {
+		t.Fatalf("unexpected button metrics: sm=%+v md=%+v lg=%+v", sm, md, lg)
 	}
 	for _, dark := range []bool{false, true} {
 		for _, v := range []components.ButtonVariant{components.ButtonPrimary, components.ButtonSecondary, components.ButtonOutline} {
