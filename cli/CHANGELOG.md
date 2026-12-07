@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.41
+
+- fix(studio): widen preview benchmark tick windows for 2x UI clock (#430)
+- fix(studio-ui): avoid NSPredicate string operators on numeric AXValue (#429)
+- fix(ci,studio,node): resolve Nightly CI races and preview clock redraw flood (#428)
+- feat(studio): redesign local environment setup with unified state machine and non-blocking top strip (#427)
+- refactor: slim CLI, Studio, schemas, and test harnesses (-107.8K LOC) (#426)
+- feat(studio): add embedded local MCP server and stdio bridge (#425)
+- style(studio): polish error recovery banners and log diagnostics (#424)
+- feat(studio): expand overview hardware details inline and align ready badge (#423)
+- feat(studio): restyle button variants with five-layer neutral tactile material (#422)
+- fix(studio): use official Strata brand mark icons for Strata engine (#421)
+
 ## 0.0.40
 
 - feat(studio): redesign Inference/Benchmark workspaces and polish UI stability, controls, and typography (#419)
