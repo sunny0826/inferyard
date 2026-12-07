@@ -40,7 +40,10 @@ def rescore_rows(
             else:
                 try:
                     if builtin:
-                        new = context.score(row["case_id"], row["content"], policy, version)
+                        new = context.score(
+                            row["case_id"], row["content"], policy, version,
+                            finish_reason=row.get("raw_finish_reason"),
+                        )
                     else:
                         new = scorer(by_id[row["case_id"]], row["content"], policy)
                         validate_document("score", new)

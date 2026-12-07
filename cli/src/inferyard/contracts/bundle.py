@@ -63,6 +63,10 @@ def _validate_case_semantics(case):
         return
     if cat in ("instruction", "extraction"):
         bundle_invariants({"cases": [case]})
+    elif cat == "math":
+        aliases = rules.get("unit_aliases") or []
+        require_contract(len(set(aliases)) == len(aliases), "case.rules.unit_aliases", "duplicate unit alias")
+        require_contract(all(u == u.strip() for u in aliases), "case.rules.unit_aliases", "unit aliases must not have edge whitespace")
     elif cat == "classification":
         labels = rules["labels"]
         require_contract(len(set(labels)) == len(labels) and rules["expected"] in labels, "case.rules.labels", "duplicate label or unknown reference")
@@ -96,13 +100,10 @@ def validate_bundle(bundle):
 
 
 def validate_bundle_semantics(bundle):
-    seen, label_sets = set(), set()
+    seen = set()
     for case in bundle["cases"]:
         _validate_case_semantics(case)
         require_contract(case["case_id"] not in seen, "bundle.cases", "duplicate case_id")
         seen.add(case["case_id"])
         require_contract((case["category"] == "performance") == (bundle["task_protocol"] == "performance"), "bundle.task_protocol", "mixed quality and performance tasks")
-        if case["category"] == "classification":
-            label_sets.add(tuple(case["rules"]["labels"]))
-    require_contract(len(label_sets) <= 1, "bundle.cases", "classification label set must be frozen per bundle")
     return []

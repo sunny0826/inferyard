@@ -186,7 +186,10 @@ class TrialRequests:
             else:
                 try:
                     if self.builtin_scorer:
-                        score = self.scoring.score(case["case_id"], terminal["content"], self.bundle["answer_policy"])
+                        score = self.scoring.score(
+                            case["case_id"], terminal["content"], self.bundle["answer_policy"],
+                            finish_reason=terminal.get("raw_finish_reason"),
+                        )
                     else:
                         score = self.scorer(case, terminal["content"], self.bundle["answer_policy"])
                         validate_document("score", score)

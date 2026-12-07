@@ -221,8 +221,33 @@ def bundle_invariants(data: dict) -> None:
             raise ContractError(path + ".case_id", "duplicate case_id")
         ids.add(case["case_id"])
         if case["category"] == "instruction":
-            if not (rules["literal_contains"] or rules["literal_forbidden"] or rules["nonempty_line_count"] is not None):
+            has_rule = bool(
+                rules["literal_contains"]
+                or rules["literal_forbidden"]
+                or rules["nonempty_line_count"] is not None
+                or rules.get("min_chars") is not None
+                or rules.get("max_chars") is not None
+                or rules.get("regex_matches")
+                or rules.get("regex_forbidden")
+                or rules.get("line_prefixes")
+                or rules.get("line_suffixes")
+            )
+            if not has_rule:
                 raise ContractError(path + ".rules", "at least one rule required")
+            lo, hi = rules.get("min_chars"), rules.get("max_chars")
+            if lo is not None and hi is not None and lo > hi:
+                raise ContractError(path + ".rules", "min_chars must not exceed max_chars")
+            for key in ("regex_matches", "regex_forbidden"):
+                for pat in rules.get(key, ()):
+                    try:
+                        re.compile(pat)
+                    except re.error as exc:
+                        raise ContractError(path + ".rules." + key, "invalid regex pattern") from exc
+            line_count = rules["nonempty_line_count"]
+            for key in ("line_prefixes", "line_suffixes"):
+                items = rules.get(key)
+                if line_count is not None and items and len(items) != line_count:
+                    raise ContractError(path + ".rules." + key, "line rule count differs from nonempty_line_count")
         else:
             for key, field in rules["fields"].items():
                 if not _is_type(field["value"], field["type"]):

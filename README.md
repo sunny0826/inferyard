@@ -67,7 +67,7 @@ Results stay on your machine. Frozen rules score the quality tasks.
 | --- | --- |
 | `zh-core` | 120 Chinese tasks: instruction following, information extraction, grounded Q&A, math & logic, text classification, and structured output (20 each) |
 | `zh-svg-pelican` | 1 animated SVG drawing task. Raw evidence retains the generated output and Studio renders an animated preview without a quality score |
-| `zh-smoke` | 40 tasks (instruction following and information extraction) for a quick check |
+| `zh-smoke` | 24 tasks across all 6 quality categories (4 each) for a quick check |
 | `zh-context-speed` | 3 fixed prompts for 64K / 128K / 256K context lengths that measure prefill speed and decode speed without a quality score |
 
 A standard benchmark runs `zh-core` and `zh-svg-pelican` separately. Every task

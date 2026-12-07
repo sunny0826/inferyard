@@ -17,13 +17,36 @@ from inferyard.errors import ContractError, EvidenceError
 CATEGORIES = ("instruction", "extraction", "qa", "math", "classification", "structured", "performance", "svg")
 REVISION_VERSION = "phase2.v2"
 _TYPE_MAP = {"string": str, "integer": int, "boolean": bool, "null": type(None)}
+_CJK = r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]"
+_QUOTE_PAIRS = (('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’"), ("《", "》"), ("「", "」"), ("『", "』"))
+_TRAILING_PUNCT = "。.!！?？;；"
+_NUM_PATTERN = r"([+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]*)?|[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)"
 
 
 def scorer_hash(version=SCORER_VERSION):
     return hashlib.sha256(f"inferyard.scorer:{version}".encode("utf-8")).hexdigest()
 
 
-def typed_equal(left, right):
+def _canonical_key(value, *, unordered_arrays=False):
+    if type(value) is bool:
+        return ("bool", value)
+    if type(value) in (int, float):
+        return ("num", Decimal(0) if value == 0 else Decimal(str(value)).normalize())
+    if value is None:
+        return ("null", 0)
+    if type(value) is str:
+        return ("str", value)
+    if type(value) is dict:
+        return ("dict", tuple(sorted((k, _canonical_key(v, unordered_arrays=unordered_arrays)) for k, v in value.items())))
+    if type(value) is list:
+        items = [_canonical_key(v, unordered_arrays=unordered_arrays) for v in value]
+        return ("bag", tuple(sorted(items))) if unordered_arrays else ("list", tuple(items))
+    return ("other", repr(value))
+
+
+def typed_equal(left, right, *, unordered_arrays=False):
+    if unordered_arrays:
+        return _canonical_key(left, unordered_arrays=True) == _canonical_key(right, unordered_arrays=True)
     if type(left) in (int, float) and type(right) in (int, float):
         return left == right
     if type(left) is not type(right):
@@ -33,6 +56,31 @@ def typed_equal(left, right):
     if type(left) is list:
         return len(left) == len(right) and all(typed_equal(a, b) for a, b in zip(left, right, strict=True))
     return left == right
+
+
+def _normalize_zh_strict(text):
+    s = unicodedata.normalize("NFKC", text).strip()
+    for _ in range(3):
+        prev = s
+        s = s.rstrip(_TRAILING_PUNCT).strip()
+        for left, right in _QUOTE_PAIRS:
+            if len(s) >= 2 and s[0] == left and s[-1] == right:
+                s = s[1:-1].strip()
+        if s == prev:
+            break
+    s = re.sub(r"\s+", " ", s)
+    s = re.sub(rf"(?<={_CJK})\s+", "", s)
+    s = re.sub(rf"\s+(?={_CJK})", "", s)
+    return s
+
+
+def _instruction_lines(norm, policy):
+    lines = norm.split("\n")
+    if policy["strip_line_edges"]:
+        lines = [line.strip() for line in lines]
+    if policy["ignore_empty_lines"]:
+        lines = [line for line in lines if line]
+    return lines
 
 
 def _typed(value, expected):
@@ -76,17 +124,35 @@ def _score_rules(case, answer, policy, result):
     spec = case["rules"]
     if case["category"] == "instruction":
         norm = answer.replace("\r\n", "\n")
+        stripped = norm.strip()
+        lines = None
         for lit in spec["literal_contains"]:
             rules.append(_rule("literal_contains", lit, lit in norm, lit in norm))
         for lit in spec["literal_forbidden"]:
             rules.append(_rule("literal_forbidden", lit, lit in norm, lit not in norm))
         if spec["nonempty_line_count"] is not None:
-            lines = norm.split("\n")
-            if policy["strip_line_edges"]:
-                lines = [line.strip() for line in lines]
-            if policy["ignore_empty_lines"]:
-                lines = [line for line in lines if line]
+            lines = _instruction_lines(norm, policy)
             rules.append(_rule("nonempty_line_count", spec["nonempty_line_count"], len(lines), len(lines) == spec["nonempty_line_count"]))
+        if (min_chars := spec.get("min_chars")) is not None:
+            rules.append(_rule("min_chars", min_chars, len(stripped), len(stripped) >= min_chars))
+        if (max_chars := spec.get("max_chars")) is not None:
+            rules.append(_rule("max_chars", max_chars, len(stripped), len(stripped) <= max_chars))
+        for pat in spec.get("regex_matches") or ():
+            matched = re.search(pat, norm, re.MULTILINE) is not None
+            rules.append(_rule("regex_matches", pat, matched, matched))
+        for pat in spec.get("regex_forbidden") or ():
+            matched = re.search(pat, norm, re.MULTILINE) is not None
+            rules.append(_rule("regex_forbidden", pat, matched, not matched))
+        if prefixes := spec.get("line_prefixes"):
+            lines = _instruction_lines(norm, policy) if lines is None else lines
+            for idx, prefix in enumerate(prefixes, 1):
+                line = lines[idx - 1] if idx - 1 < len(lines) else ""
+                rules.append(_rule(f"line_prefix:{idx}", prefix, line, idx - 1 < len(lines) and line.startswith(prefix)))
+        if suffixes := spec.get("line_suffixes"):
+            lines = _instruction_lines(norm, policy) if lines is None else lines
+            for idx, suffix in enumerate(suffixes, 1):
+                line = lines[idx - 1] if idx - 1 < len(lines) else ""
+                rules.append(_rule(f"line_suffix:{idx}", suffix, line, idx - 1 < len(lines) and line.endswith(suffix)))
         content_ok = all(r["passed"] for r in rules)
     else:
         parsed, value = _parse(answer)
@@ -121,9 +187,12 @@ def _score_rules(case, answer, policy, result):
 
 def _qa(case, answer, result):
     rules = case["rules"]
+    mode = rules["normalization"]
 
     def norm(text):
-        return (unicodedata.normalize("NFKC", text) if rules["normalization"] == "nfkc_strip" else text).strip()
+        if mode == "zh_strict":
+            return _normalize_zh_strict(text)
+        return (unicodedata.normalize("NFKC", text) if mode == "nfkc_strip" else text).strip()
 
     obs = norm(answer)
     result["rule_results"] = [_rule("exact_match", rules["answers"], obs, obs in [norm(v) for v in rules["answers"]])]
@@ -131,11 +200,18 @@ def _qa(case, answer, result):
 
 def _math(case, answer, result):
     rules = case["rules"]
-    match = re.fullmatch(r"([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*" + re.escape(rules["unit"]), answer.strip())
+    raw = unicodedata.normalize("NFKC", answer).strip().rstrip("。").strip()
+    primary_unit = unicodedata.normalize("NFKC", rules["unit"])
+    if primary_unit and not primary_unit.endswith(".") and raw.endswith("."):
+        raw = raw[:-1].strip()
+    units = list(dict.fromkeys(unicodedata.normalize("NFKC", u) for u in (rules["unit"], *(rules.get("unit_aliases") or ()))))
+    units.sort(key=len, reverse=True)
+    unit_pattern = "(?:" + "|".join(re.escape(u) for u in units) + ")"
+    match = re.fullmatch(_NUM_PATTERN + r"\s*" + unit_pattern, raw)
     passed, observed = False, None
     if match:
         try:
-            actual, expected = Decimal(match[1]), Decimal(str(rules["expected"]))
+            actual, expected = Decimal(match[1].replace(",", "")), Decimal(str(rules["expected"]))
             absolute, relative = Decimal(str(rules["absolute_tolerance"])), Decimal(str(rules["relative_tolerance"]))
             with localcontext() as ctx:
                 ctx.prec = 32 + 2 * sum(len(v.as_tuple().digits) + abs(v.as_tuple().exponent) for v in (expected, absolute, relative))
@@ -151,14 +227,22 @@ def _math(case, answer, result):
 
 def _classification(case, answer, result):
     rules = case["rules"]
-    obs = answer.strip()
-    pred = obs if obs in rules["labels"] else None
+    cand = unicodedata.normalize("NFKC", answer).strip().rstrip("。").strip()
+    if cand not in rules["labels"]:
+        for left, right in _QUOTE_PAIRS:
+            if len(cand) >= 2 and cand[0] == left and cand[-1] == right:
+                inner = cand[1:-1].strip().rstrip("。").strip()
+                if inner in rules["labels"]:
+                    cand = inner
+                    break
+    pred = cand if cand in rules["labels"] else None
     result.update(expected_label=rules["expected"], predicted_label=pred, format_ok=pred is not None)
     result["rule_results"] = [_rule("label", rules["expected"], pred, pred == rules["expected"])]
 
 
 def _structured(case, answer, result, validator):
     rules = case["rules"]
+    unordered = rules["array_matching"] == "unordered"
     parsed, value = _parse(answer)
     schema_ok = parsed and validator.is_valid(value)
     result.update(json_parse_ok=parsed, schema_ok=bool(schema_ok), format_ok=bool(schema_ok))
@@ -168,7 +252,7 @@ def _structured(case, answer, result, validator):
         if parsed:
             try:
                 observed = pointer(value, path)
-                passed = typed_equal(observed, pointer(rules["expected"], path))
+                passed = typed_equal(observed, pointer(rules["expected"], path), unordered_arrays=unordered)
             except KeyError, IndexError:
                 pass
         result["field_results"].append({"path": path, "passed": passed})
@@ -189,11 +273,12 @@ def _revise(result, identity):
         result["rule_results"] = [
             _rule("numeric_unit_format", True, result["format_ok"], result["format_ok"]),
             {**numeric, "rule": "numeric_tolerance_match"},
+            *result["rule_results"][1:],
         ]
     return _identify(result, identity, REVISION_VERSION)
 
 
-def _score_prepared(case, answer, policy, identity, validator):
+def _score_prepared(case, answer, policy, identity, validator, finish_reason=None):
     cat = case["category"]
     result = _empty(cat, identity)
     if cat in ("instruction", "extraction"):
@@ -207,6 +292,9 @@ def _score_prepared(case, answer, policy, identity, validator):
             quality_state="pass" if passed else "fail", content_ok=passed,
             explanation="all_required_rules_matched" if passed else "required_rule_failed",
         )
+    if cat not in ("performance", "svg") and finish_reason == "length":
+        result["rule_results"].append(_rule("complete_output", True, False, False))
+        result.update(quality_state="fail", content_ok=False, explanation="output_truncated")
     return result
 
 
@@ -237,9 +325,9 @@ class ScoringContext:
                 validator = Draft202012Validator(frozen["rules"]["json_schema"])
             self._cases[cid] = frozen, validator
 
-    def score(self, case_id, answer, policy, version=SCORER_VERSION):
+    def score(self, case_id, answer, policy, version=SCORER_VERSION, *, finish_reason=None):
         case, validator = self._cases[case_id]
-        result = _score_prepared(case, answer, policy, self.identity(), validator)
+        result = _score_prepared(case, answer, policy, self.identity(), validator, finish_reason=finish_reason)
         return _revise(result, self.identity(version)) if version != SCORER_VERSION else result
 
     def missing(self, category, reason, version=SCORER_VERSION):
@@ -251,10 +339,10 @@ class ScoringContext:
         return _identify(result, self.identity(version), version) if version != SCORER_VERSION else result
 
 
-def score_case(case, answer, policy, *, version=SCORER_VERSION):
+def score_case(case, answer, policy, *, version=SCORER_VERSION, finish_reason=None):
     ctx = ScoringContext()
     ctx.prepare([case])
-    result = ctx.score(case["case_id"], answer, policy, version)
+    result = ctx.score(case["case_id"], answer, policy, version, finish_reason=finish_reason)
     validate_document("score", result)
     return result
 

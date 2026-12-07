@@ -1,17 +1,10 @@
 {
   "schema_version": 3,
-  "bundle_id": "zh-core-v2",
-  "version": "2.0.0",
+  "bundle_id": "zh-core-v3",
+  "version": "3.0.0",
   "language": "zh-CN",
   "license_note": "本项目原创合成测试题，不引用外部题库；可随项目测评证据公开。",
-  "review_records": [
-    {
-      "reviewer": "Xudong Guo",
-      "reviewed_at": "2026-09-30T05:09:11.422017+00:00",
-      "content_sha256": "cc095961277b268fd61dcc69238d14cf0a16a16abe1c49e2ee519e9f3ebd2f30",
-      "conclusion": "approved"
-    }
-  ],
+  "review_records": [],
   "answer_policy": {
     "instruction_newlines": "crlf_to_lf",
     "strip_line_edges": true,
@@ -23,327 +16,628 @@
     {
       "case_id": "instruction-01",
       "category": "instruction",
-      "prompt": "写一行中文，包含“星光”，不要包含“月亮”。",
-      "reference_answer": "星光照亮夜空。",
+      "prompt": "用中文写恰好一行关于青岚园区晨间班车的简短提醒，须包含“青岚班车”和“准点”，不得包含“晚点”或“取消”，总字符数（含标点）在 24 至 60 个字符之间。仅输出该行正文，不要标题、开场白或额外说明。",
+      "reference_answer": "青岚班车今晨将按原定时刻准点从东门发车，请各位同事提前五分钟刷卡候车。",
       "rules": {
         "literal_contains": [
-          "星光"
+          "青岚班车",
+          "准点"
         ],
         "literal_forbidden": [
-          "月亮"
+          "晚点",
+          "取消"
         ],
-        "nonempty_line_count": 1
+        "nonempty_line_count": 1,
+        "min_chars": 24,
+        "max_chars": 60,
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){14,}"
+        ]
       }
     },
     {
       "case_id": "instruction-02",
       "category": "instruction",
-      "prompt": "写一行中文，包含“苹果”和“香蕉”，不要包含“梨”。",
-      "reference_answer": "苹果和香蕉都在桌上。",
+      "prompt": "用中文写恰好两行松涛阅览室借阅须知，每行均须非空且以中文句号“。”结尾；全文须包含“借阅证”和“归还”，不得包含“罚款”或“暂停”，总字符数（含标点与换行）在 36 至 85 个字符之间。仅输出这两行正文，不要标题、开场白或额外说明。",
+      "reference_answer": "读者进入松涛阅览室办理图书外借时请主动出示本人借阅证。\n所借纸质书籍须在三十日内送回服务台完成登记并归还。",
       "rules": {
         "literal_contains": [
-          "苹果",
-          "香蕉"
+          "借阅证",
+          "归还"
         ],
         "literal_forbidden": [
-          "梨"
+          "罚款",
+          "暂停"
         ],
-        "nonempty_line_count": 1
+        "nonempty_line_count": 2,
+        "min_chars": 36,
+        "max_chars": 85,
+        "line_suffixes": [
+          "。",
+          "。"
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){20,}"
+        ]
       }
     },
     {
       "case_id": "instruction-03",
       "category": "instruction",
-      "prompt": "写两行，每行都非空；全文包含“春天”和“秋天”，不要包含“冬天”。",
-      "reference_answer": "春天花开。\n秋天叶落。",
+      "prompt": "用中文写恰好三行实验室下班巡检清单，三行分别以“1. ”、“2. ”、“3. ”开头（数字与英文句点后各带一个半角空格）；全文须包含“电源”、“通风”、“门窗”，不得包含“忘记”，总字符数（含标点、空格与换行）在 45 至 95 个字符之间。仅输出三行清单，不要标题、开场白或额外说明。",
+      "reference_answer": "1. 关闭实验台所有仪器主电源并拔除闲置插头。\n2. 检查排风管道与通风设备是否已切换至低速巡航。\n3. 锁好全部外墙门窗并拉下防尘卷帘。",
       "rules": {
         "literal_contains": [
-          "春天",
-          "秋天"
+          "电源",
+          "通风",
+          "门窗"
         ],
         "literal_forbidden": [
-          "冬天"
+          "忘记"
         ],
-        "nonempty_line_count": 2
+        "nonempty_line_count": 3,
+        "min_chars": 45,
+        "max_chars": 95,
+        "line_prefixes": [
+          "1. ",
+          "2. ",
+          "3. "
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){24,}"
+        ]
       }
     },
     {
       "case_id": "instruction-04",
       "category": "instruction",
-      "prompt": "写三行，每行都非空；全文包含“红色”“蓝色”“绿色”。",
-      "reference_answer": "红色。\n蓝色。\n绿色。",
+      "prompt": "用中文写恰好一行南湖园区物业停水检修公告，须包含“管网维护”和“储水”，全文不得出现任何阿拉伯数字（0-9）以及中英文感叹号（！、!），总字符数（含标点）在 30 至 80 个字符之间。仅输出该行公告，不要标题、开场白或额外说明。",
+      "reference_answer": "南湖园区将于明晨开展供水管网维护作业，届时各楼栋暂停供水，请各位住户提前做好日常储水准备，不便之处敬请谅解。",
       "rules": {
         "literal_contains": [
-          "红色",
-          "蓝色",
-          "绿色"
+          "管网维护",
+          "储水"
         ],
-        "literal_forbidden": [],
-        "nonempty_line_count": 3
+        "literal_forbidden": [
+          "！",
+          "!"
+        ],
+        "nonempty_line_count": 1,
+        "min_chars": 30,
+        "max_chars": 80,
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){20,}"
+        ],
+        "regex_forbidden": [
+          "[0-9]"
+        ]
       }
     },
     {
       "case_id": "instruction-05",
       "category": "instruction",
-      "prompt": "写一行，包含字母串“ABC”，不要包含小写字母串“abc”。",
-      "reference_answer": "ABC",
+      "prompt": "用中文撰写恰好四行系统故障通告，说明“云杉结算中心”因索引分片过载导致部分报表延迟的情况。四行必须分别以“【影响】”、“【原因】”、“【进展】”、“【恢复】”开头，全文须包含“云杉结算中心”和“只读模式”，不得包含“永久丢失”或“无法修复”，总字符数（含标点与换行）在 95 至 200 个字符之间。仅输出这四行，不要标题、开场白或额外说明。",
+      "reference_answer": "【影响】云杉结算中心对账报表查询出现明显延迟，账务面板暂切入只读模式。\n【原因】核心索引分片在早高峰批量导入期间触发内存写放大与队列积压。\n【进展】值班团队已完成热点分片迁移并扩容只读副本，积压任务持续消化中。\n【恢复】预计三十分钟内全面恢复实时报表刷新，后续将发布详细复盘记录。",
       "rules": {
         "literal_contains": [
-          "ABC"
+          "云杉结算中心",
+          "只读模式"
         ],
         "literal_forbidden": [
-          "abc"
+          "永久丢失",
+          "无法修复"
         ],
-        "nonempty_line_count": 1
+        "nonempty_line_count": 4,
+        "min_chars": 95,
+        "max_chars": 200,
+        "line_prefixes": [
+          "【影响】",
+          "【原因】",
+          "【进展】",
+          "【恢复】"
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){52,}"
+        ]
       }
     },
     {
       "case_id": "instruction-06",
       "category": "instruction",
-      "prompt": "写一行，包含数字串“2026”，不要包含“2025”。",
-      "reference_answer": "年份为2026。",
+      "prompt": "用中文撰写恰好三行产品评审会议纪要，三行分别以“议题：”、“决议：”、“行动：”开头，且每行均以中文句号“。”结尾。全文须包含“离线缓存”和“灰度发布”，且不得出现任何英文字母（A-Z、a-z），总字符数（含标点与换行）在 90 至 190 个字符之间。仅输出这三行，不要标题、开场白或额外说明。",
+      "reference_answer": "议题：围绕青枫客户端在弱网场景下的离线缓存容量上限与过期清理策略展开评审。\n决议：统一将本地缓存上限设为五百兆字节，并在新版本中优先采用小流量灰度发布方案。\n行动：客户端与测试团队于本周五前完成异常断网回归验证，并整理验收记录供下次例会核查。",
       "rules": {
         "literal_contains": [
-          "2026"
+          "离线缓存",
+          "灰度发布"
         ],
-        "literal_forbidden": [
-          "2025"
+        "literal_forbidden": [],
+        "nonempty_line_count": 3,
+        "min_chars": 90,
+        "max_chars": 190,
+        "line_prefixes": [
+          "议题：",
+          "决议：",
+          "行动："
         ],
-        "nonempty_line_count": 1
+        "line_suffixes": [
+          "。",
+          "。",
+          "。"
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){55,}"
+        ],
+        "regex_forbidden": [
+          "[A-Za-z]"
+        ]
       }
     },
     {
       "case_id": "instruction-07",
       "category": "instruction",
-      "prompt": "写两行非空文本，全文包含“早安”和“晚安”，不要包含“午安”。",
-      "reference_answer": "早安。\n晚安。",
+      "prompt": "用中文撰写恰好五行新员工入职指引，五行分别以“一、”、“二、”、“三、”、“四、”、“五、”开头。全文须包含“门禁卡”和“安全培训”，且不得出现任何阿拉伯数字（0-9），总字符数（含标点与换行）在 100 至 210 个字符之间。仅输出这五行，不要标题、开场白或额外说明。",
+      "reference_answer": "一、报到当日请前往南塔一层行政前台核验身份并领取个人门禁卡。\n二、登录内部工作台完善紧急联系人信息，并确认所属部门与工位编号。\n三、前往运维窗口申领办公笔记本与测试终端，完成磁盘加密初始化。\n四、在入职首周内通过线上信息安全培训课程并取得合格电子凭证。\n五、与直属导师对齐首月适应计划，明确每周阶段交流安排。",
       "rules": {
         "literal_contains": [
-          "早安",
-          "晚安"
+          "门禁卡",
+          "安全培训"
         ],
-        "literal_forbidden": [
-          "午安"
+        "literal_forbidden": [],
+        "nonempty_line_count": 5,
+        "min_chars": 100,
+        "max_chars": 210,
+        "line_prefixes": [
+          "一、",
+          "二、",
+          "三、",
+          "四、",
+          "五、"
         ],
-        "nonempty_line_count": 2
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){60,}"
+        ],
+        "regex_forbidden": [
+          "[0-9]"
+        ]
       }
     },
     {
       "case_id": "instruction-08",
       "category": "instruction",
-      "prompt": "写一行中文，包含“安静”，不要包含“喧闹”和“吵闹”。",
-      "reference_answer": "这里很安静。",
+      "prompt": "用中文撰写恰好两行关于“本地部署大模型”的技术评述，第一行以“优势：”开头，第二行以“局限：”开头。全文须包含“数据隐私”和“显存容量”，且不得出现“绝对”、“必然”、“一定”、“永远”四个词语，总字符数（含标点与换行）在 90 至 190 个字符之间。仅输出这两行，不要标题、开场白或额外说明。",
+      "reference_answer": "优势：本地部署大模型可将业务语料留在内网环境，有效强化数据隐私保护，同时减少外网波动对服务延迟的干扰，便于按需定制推理参数。\n局限：受限于单机硬件与显存容量约束，并发吞吐和超大参数模型加载往往需要更高采购成本，后续版本升级与量化调优也依赖团队自行维护。",
       "rules": {
         "literal_contains": [
-          "安静"
+          "数据隐私",
+          "显存容量"
         ],
         "literal_forbidden": [
-          "喧闹",
-          "吵闹"
+          "绝对",
+          "必然",
+          "一定",
+          "永远"
         ],
-        "nonempty_line_count": 1
+        "nonempty_line_count": 2,
+        "min_chars": 90,
+        "max_chars": 190,
+        "line_prefixes": [
+          "优势：",
+          "局限："
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){50,}"
+        ]
       }
     },
     {
       "case_id": "instruction-09",
       "category": "instruction",
-      "prompt": "写一行，包含“北京”和“中国”，不要包含“上海”。",
-      "reference_answer": "北京位于中国。",
+      "prompt": "用中文写恰好四行描写秋夜山城灯火的抒情短诗，四行行尾标点必须依次为逗号“，”、句号“。”、逗号“，”、句号“。”。全文须包含“秋风”和“灯火”，不得出现“月”、“孤”、“愁”三个字，且不得包含任何英文字母或阿拉伯数字，总字符数（含标点与换行）在 32 至 76 个字符之间。仅输出四行诗句，不要诗题、开场白或额外说明。",
+      "reference_answer": "薄暮秋风拂过青石长街，\n满城灯火渐次映照层楼。\n远岸钟声随晚潮轻送，\n归人步履踏暖夜星河。",
       "rules": {
         "literal_contains": [
-          "北京",
-          "中国"
+          "秋风",
+          "灯火"
         ],
         "literal_forbidden": [
-          "上海"
+          "月",
+          "孤",
+          "愁"
         ],
-        "nonempty_line_count": 1
+        "nonempty_line_count": 4,
+        "min_chars": 32,
+        "max_chars": 76,
+        "line_suffixes": [
+          "，",
+          "。",
+          "，",
+          "。"
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){24,}"
+        ],
+        "regex_forbidden": [
+          "[A-Za-z0-9]"
+        ]
       }
     },
     {
       "case_id": "instruction-10",
       "category": "instruction",
-      "prompt": "写两行非空文本，全文包含“阅读”和“写作”。",
-      "reference_answer": "阅读书籍。\n练习写作。",
+      "prompt": "用中文写恰好一行关于“玄松智造”季度产线升级的新闻导语，须按严格先后顺序依次出现“玄松智造”、“自动化产线”、“良品率”三个词，且文中须包含一个以百分号“%”结尾的百分数（如 12.5%）。不得出现“首次”或“第一”，总字符数（含标点）在 90 至 180 个字符之间。仅输出该行导语，不要标题、开场白或额外说明。",
+      "reference_answer": "本季度，玄松智造在南湖工业园顺利完成三号车间改造，全面投用新一代视觉质检与机械臂协同的自动化产线，推动核心精密模组批量交付节奏显著提速，产品综合良品率较上季度提升14.8%，单班能耗同步下降，为全年高端订单稳定交付打下坚实基础。",
       "rules": {
         "literal_contains": [
-          "阅读",
-          "写作"
+          "玄松智造",
+          "自动化产线",
+          "良品率"
         ],
-        "literal_forbidden": [],
-        "nonempty_line_count": 2
+        "literal_forbidden": [
+          "首次",
+          "第一"
+        ],
+        "nonempty_line_count": 1,
+        "min_chars": 90,
+        "max_chars": 180,
+        "regex_matches": [
+          "玄松智造[\\s\\S]*自动化产线[\\s\\S]*良品率",
+          "\\d+(?:\\.\\d+)?%",
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){50,}"
+        ]
       }
     },
     {
       "case_id": "instruction-11",
       "category": "instruction",
-      "prompt": "写一行，包含完整短语“保持耐心”，不要包含“放弃”。",
-      "reference_answer": "请保持耐心。",
+      "prompt": "用中文撰写恰好三行发给合作方“锦川仪器”的样机验收确认邮件正文：第一行以“尊敬的锦川仪器团队：”开头；第二行说明样机验收进展，须包含一个 YYYY-MM-DD 格式的日期（如 2027-03-08）和“验收单”；第三行以“此致敬礼”结尾。全文不得出现任何中文或英文问号（？、?），总字符数（含标点与换行）在 95 至 195 个字符之间。仅输出这三行，不要主题行、开场白或额外说明。",
+      "reference_answer": "尊敬的锦川仪器团队：贵司寄送的两台精密温控样机已顺利抵达我司测试实验室。\n经工程部连续四十八小时烤机复测，各项温漂与噪声指标均符合协议要求，我方已于2026-11-18签署正式验收单并同步扫描归档，后续尾款将按合同节点安排支付。\n感谢贵司近期高效配合，期待后续继续顺利协作，此致敬礼",
       "rules": {
         "literal_contains": [
-          "保持耐心"
+          "尊敬的锦川仪器团队：",
+          "验收单",
+          "此致敬礼"
         ],
         "literal_forbidden": [
-          "放弃"
+          "？",
+          "?"
         ],
-        "nonempty_line_count": 1
+        "nonempty_line_count": 3,
+        "min_chars": 95,
+        "max_chars": 195,
+        "regex_matches": [
+          "\\A\\s*尊敬的锦川仪器团队：",
+          "(?<!\\d)\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])(?!\\d)",
+          "此致敬礼[。.！!]?\\s*\\Z",
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){50,}"
+        ]
       }
     },
     {
       "case_id": "instruction-12",
       "category": "instruction",
-      "prompt": "写三行非空文本，全文包含“一”“二”“三”，不要包含“四”。",
-      "reference_answer": "一。\n二。\n三。",
+      "prompt": "用中文撰写恰好四行数据备份恢复操作指南，四行分别以“第一步：”、“第二步：”、“第三步：”、“第四步：”开头，且每行均以中文句号“。”结尾。全文须包含“校验和”和“回滚”，且不得出现任何英文字母（A-Z、a-z），总字符数（含标点与换行）在 110 至 220 个字符之间。仅输出这四行，不要标题、开场白或额外说明。",
+      "reference_answer": "第一步：先暂停目标业务写入通道并锁定当前快照，避免恢复期间产生新的脏数据冲突。\n第二步：从异地容灾库拉取最新完整备份包，逐一比对文件校验和以确认介质完整无损。\n第三步：在隔离演练环境导入归档数据并抽检核心业务表记录，核验索引与触发器状态。\n第四步：确认核验无误后切回生产入口，若发现异常则立即按预案执行整库回滚。",
       "rules": {
         "literal_contains": [
-          "一",
-          "二",
-          "三"
+          "校验和",
+          "回滚"
         ],
-        "literal_forbidden": [
-          "四"
+        "literal_forbidden": [],
+        "nonempty_line_count": 4,
+        "min_chars": 110,
+        "max_chars": 220,
+        "line_prefixes": [
+          "第一步：",
+          "第二步：",
+          "第三步：",
+          "第四步："
         ],
-        "nonempty_line_count": 3
+        "line_suffixes": [
+          "。",
+          "。",
+          "。",
+          "。"
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){70,}"
+        ],
+        "regex_forbidden": [
+          "[A-Za-z]"
+        ]
       }
     },
     {
       "case_id": "instruction-13",
       "category": "instruction",
-      "prompt": "写一行，包含“猫”，不要包含“狗”。",
-      "reference_answer": "猫正在休息。",
+      "prompt": "用中文写恰好三行关于“边缘计算节点本地缓存机制”的技术说明。全文须包含“边缘节点”和“一致性”，严禁出现任何“的”字以及任何英文字母（A-Z、a-z），总字符数（含标点与换行）在 100 至 180 个字符之间。仅输出这三行，不要标题、开场白或额外说明。",
+      "reference_answer": "边缘节点可在本地存储高频访问数据，借此缩短终端请求往返路径，大幅减轻中心机房链路压力。\n面对多点并发写入场景，系统通过版本号校验与定时增量同步机制，保障各处缓存状态维持一致性。\n当上行网络突发抖动时，节点优先响应本地只读查询，待链路恢复后再按序补传积压变更记录。",
       "rules": {
         "literal_contains": [
-          "猫"
+          "边缘节点",
+          "一致性"
         ],
         "literal_forbidden": [
-          "狗"
+          "的"
         ],
-        "nonempty_line_count": 1
+        "nonempty_line_count": 3,
+        "min_chars": 100,
+        "max_chars": 180,
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){65,}"
+        ],
+        "regex_forbidden": [
+          "[A-Za-z]"
+        ]
       }
     },
     {
       "case_id": "instruction-14",
       "category": "instruction",
-      "prompt": "写两行非空文本，全文包含“开始”和“结束”，不要包含“中断”。",
-      "reference_answer": "开始工作。\n结束工作。",
+      "prompt": "用中文撰写恰好四行数据库连接池耗尽事故的复盘记录。四行须分别以“[现象]”、“[根因]”、“[止损]”、“[预防]”开头，且四行行尾标点必须依次严格为“。”、“。”、“；”、“。”。全文须包含“连接池”和“慢查询”，不得出现“可能”、“大概”、“应该”、“大约”四个词语，且不得出现中文括号“（”或“）”。总字符数（含标点与换行）在 120 至 200 个字符之间。仅输出这四行，不要标题、开场白或额外说明。",
+      "reference_answer": "[现象]早高峰期间订单接口响应骤升至八秒，网关持续上报数据库连接池耗尽告警。\n[根因]新上线的对账脚本缺少复合索引，引发全表扫描，大量慢查询长期占用连接。\n[止损]值班工程师紧急下线对账任务并重启异常实例，临时扩容上限并清理超时会话；\n[预防]后续在发布门禁强制校验执行计划并增设慢查询熔断阈值，杜绝风险复发。",
       "rules": {
         "literal_contains": [
-          "开始",
-          "结束"
+          "连接池",
+          "慢查询"
         ],
         "literal_forbidden": [
-          "中断"
+          "可能",
+          "大概",
+          "应该",
+          "大约",
+          "（",
+          "）"
         ],
-        "nonempty_line_count": 2
+        "nonempty_line_count": 4,
+        "min_chars": 120,
+        "max_chars": 200,
+        "line_prefixes": [
+          "[现象]",
+          "[根因]",
+          "[止损]",
+          "[预防]"
+        ],
+        "line_suffixes": [
+          "。",
+          "。",
+          "；",
+          "。"
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){65,}"
+        ]
       }
     },
     {
       "case_id": "instruction-15",
       "category": "instruction",
-      "prompt": "写一行，包含“山”和“海”，不要包含“河”。",
-      "reference_answer": "山与海相望。",
+      "prompt": "用中文写恰好四行连贯短叙事，讲述科研团队在高原气象站完成设备巡检的故事。全文须按严格先后顺序依次出现“晨雾”、“测风仪”、“积雪”、“日志”、“晚霞”五个词，且每行均以中文句号“。”结尾。全文严禁出现“了”字，也不得出现冒号（：、:）、分号（；、;）、顿号（、）、感叹号（！、!）或问号（？、?），总字符数（含标点与换行）在 80 至 150 个字符之间。仅输出这四行，不要标题、开场白或额外说明。",
+      "reference_answer": "清晨山谷弥漫着浓重晨雾，三名巡检队员背起工具沿石阶登上平台。\n众人先校准塔顶测风仪轴承，再拂去太阳能板表面的厚重积雪。\n午后回到值守室，组长逐项核对波形并工整填写当日运行日志。\n傍晚下山时晚霞映红山脊，大家带着完整数据安心返程。",
       "rules": {
         "literal_contains": [
-          "山",
-          "海"
+          "晨雾",
+          "测风仪",
+          "积雪",
+          "日志",
+          "晚霞"
         ],
         "literal_forbidden": [
-          "河"
+          "了",
+          "：",
+          ":",
+          "；",
+          ";",
+          "、",
+          "！",
+          "!",
+          "？",
+          "?"
         ],
-        "nonempty_line_count": 1
+        "nonempty_line_count": 4,
+        "min_chars": 80,
+        "max_chars": 150,
+        "line_suffixes": [
+          "。",
+          "。",
+          "。",
+          "。"
+        ],
+        "regex_matches": [
+          "晨雾[\\s\\S]*测风仪[\\s\\S]*积雪[\\s\\S]*日志[\\s\\S]*晚霞",
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){48,}"
+        ]
       }
     },
     {
       "case_id": "instruction-16",
       "category": "instruction",
-      "prompt": "写一行，包含“谢谢”，不要包含“抱歉”。",
-      "reference_answer": "谢谢你的帮助。",
+      "prompt": "用中文写恰好两行关于轻量级本地数据采集工具的简介。全文须包含大小写完全一致的“JSON”、“HTTP”、“SQLite”三个技术词，且不得出现“API”、“REST”、“Web”（不区分大小写）。总字符数（含标点、英文字母与换行）必须严格控制在 95 至 125 个字符之间。仅输出这两行，不要标题、开场白或额外说明。",
+      "reference_answer": "这款轻量采集工具通过标准HTTP协议定时拉取上游传感器报文，并将解析后的JSON记录批量写入本地SQLite数据库。\n工具无需额外部署复杂服务，单文件即可运行，断网时自动缓存在磁盘并支持开机续传，适合边缘端长期值守。",
       "rules": {
         "literal_contains": [
-          "谢谢"
+          "JSON",
+          "HTTP",
+          "SQLite"
         ],
-        "literal_forbidden": [
-          "抱歉"
+        "literal_forbidden": [],
+        "nonempty_line_count": 2,
+        "min_chars": 95,
+        "max_chars": 125,
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){48,}"
         ],
-        "nonempty_line_count": 1
+        "regex_forbidden": [
+          "(?i)(?<![A-Za-z])api",
+          "(?i)(?<![A-Za-z])rest",
+          "(?i)(?<![A-Za-z])web"
+        ]
       }
     },
     {
       "case_id": "instruction-17",
       "category": "instruction",
-      "prompt": "写三行非空文本，全文包含“计划”“执行”“复盘”。",
-      "reference_answer": "制定计划。\n认真执行。\n及时复盘。",
+      "prompt": "用中文写恰好四行工程文化口号，每行须严格满足指定的首字与尾字：第一行以“稳”开头、以“行”结尾；第二行以“快”开头、以“成”结尾；第三行以“省”开头、以“轻”结尾；第四行以“安”开头、以“明”结尾。全文不得包含任何中英文标点符号、空格、英文字母或阿拉伯数字（每行末尾也绝不加任何标点），总字符数（含换行）在 40 至 68 个字符之间。仅输出这四行，不要标题、开场白或额外说明。",
+      "reference_answer": "稳筑底座护航服务顺畅运行\n快步推进迭代力促目标达成\n省减冗余流程使协作负担轻\n安守合规底线让变更更透明",
       "rules": {
-        "literal_contains": [
-          "计划",
-          "执行",
-          "复盘"
-        ],
+        "literal_contains": [],
         "literal_forbidden": [],
-        "nonempty_line_count": 3
+        "nonempty_line_count": 4,
+        "min_chars": 40,
+        "max_chars": 68,
+        "line_prefixes": [
+          "稳",
+          "快",
+          "省",
+          "安"
+        ],
+        "line_suffixes": [
+          "行",
+          "成",
+          "轻",
+          "明"
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){37,}"
+        ],
+        "regex_forbidden": [
+          "[ \\t\\u3000，。、；：！？“”‘’（）《》【】—…·,.!?;:\\\"'()\\[\\]{}<>A-Za-z0-9]"
+        ]
       }
     },
     {
       "case_id": "instruction-18",
       "category": "instruction",
-      "prompt": "写一行，包含大小写完全一致的“Local AI”，不要包含“Cloud AI”。",
-      "reference_answer": "Local AI",
+      "prompt": "用中文填写恰好五行接口压测结果报表，采用严格“键=值”格式：五行必须分别以“项目=”、“版本=”、“状态=”、“耗时=”、“结论=”开头。其中“版本=”所在行须包含语义化版本号（如 v2.4.1），“耗时=”所在行须包含以 ms 结尾的毫秒整数（如 84ms），“结论=”须用完整中文简述压测评估。全文严禁出现任何空格、中文冒号“：”或英文冒号“:”，总字符数（含标点与换行）在 70 至 130 个字符之间。仅输出这五行，不要标题、开场白或额外说明。",
+      "reference_answer": "项目=云杉风控路由网关全链路压测\n版本=v3.2.0\n状态=通过核心基线门槛\n耗时=42ms\n结论=千并发持续运行半小时无报错，各项延迟曲线与内存水位平稳，满足本周生产环境灰度上线要求。",
       "rules": {
-        "literal_contains": [
-          "Local AI"
-        ],
+        "literal_contains": [],
         "literal_forbidden": [
-          "Cloud AI"
+          " ",
+          "：",
+          ":"
         ],
-        "nonempty_line_count": 1
+        "nonempty_line_count": 5,
+        "min_chars": 70,
+        "max_chars": 130,
+        "line_prefixes": [
+          "项目=",
+          "版本=",
+          "状态=",
+          "耗时=",
+          "结论="
+        ],
+        "regex_matches": [
+          "^版本=.*v\\d+\\.\\d+\\.\\d+",
+          "^耗时=.*\\d+ms",
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){25,}"
+        ],
+        "regex_forbidden": [
+          "[ \\t\\u3000]"
+        ]
       }
     },
     {
       "case_id": "instruction-19",
       "category": "instruction",
-      "prompt": "写两行非空文本，全文包含“输入”和“输出”，不要包含“错误”。",
-      "reference_answer": "准备输入。\n检查输出。",
+      "prompt": "用中文撰写恰好三行研发团队项目周报，三行分别以“已完成：”、“进行中：”、“待协调：”开头。全文须包含“压测”、“文档”、“排期”三个词，但严禁出现“和”、“与”、“及”、“以及”、“还有”、“并且”六个词（包含作为词语组成部分的“和”“与”“及”单字）。总字符数（含标点与换行）在 100 至 170 个字符之间。仅输出这三行，不要标题、开场白或额外说明。",
+      "reference_answer": "已完成：核对订单服务核心链路性能基线，完成高并发压测验收，同步修订接口说明文档。\n进行中：推进消息队列消费者内存优化，梳理历史定时任务迁移清单，补齐异常重试单测用例。\n待协调：需请运维团队确认下周灰度机房扩容排期，同时请安全组安排外网入口穿透复检。",
       "rules": {
         "literal_contains": [
-          "输入",
-          "输出"
+          "压测",
+          "文档",
+          "排期"
         ],
         "literal_forbidden": [
-          "错误"
+          "和",
+          "与",
+          "及",
+          "以及",
+          "还有",
+          "并且"
         ],
-        "nonempty_line_count": 2
+        "nonempty_line_count": 3,
+        "min_chars": 100,
+        "max_chars": 170,
+        "line_prefixes": [
+          "已完成：",
+          "进行中：",
+          "待协调："
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){60,}"
+        ]
       }
     },
     {
       "case_id": "instruction-20",
       "category": "instruction",
-      "prompt": "写一行，包含“完成”，不要包含“失败”和“重试”。",
-      "reference_answer": "任务完成。",
+      "prompt": "用中文撰写恰好六行版本上线发布检查单。六行必须分别以“[1] ”、“[2] ”、“[3] ”、“[4] ”、“[5] ”、“[6] ”开头（右方括号后各带一个半角空格），且每行均以中文句号“。”结尾。全文须按严格先后顺序依次出现“冻结”、“构建”、“扫描”、“灰度”、“观测”、“归档”六个阶段词。全文严禁出现“如果”、“或者”、“但是”三个词，也不得出现井号（#）、星号（*）或反引号（`）。总字符数（含标点、空格与换行）在 140 至 240 个字符之间。仅输出这六行，不要标题、开场白或额外说明。",
+      "reference_answer": "[1] 确认目标分支代码完成冻结，待合入变更均通过同行评审。\n[2] 在受控流水线执行可复现构建，生成带完整摘要的制品包。\n[3] 对制品依赖清单开展安全扫描，确认高危项清零后再放行。\n[4] 按既定比例启动首批节点灰度，实时比对核心接口错误率。\n[5] 持续开展半小时核心指标观测，确认延迟与内存曲线平稳。\n[6] 全量放通后将发布清单与回滚快照统一归档并妥善留存。",
       "rules": {
         "literal_contains": [
-          "完成"
+          "冻结",
+          "构建",
+          "扫描",
+          "灰度",
+          "观测",
+          "归档"
         ],
         "literal_forbidden": [
-          "失败",
-          "重试"
+          "如果",
+          "或者",
+          "但是",
+          "#",
+          "*",
+          "`"
         ],
-        "nonempty_line_count": 1
+        "nonempty_line_count": 6,
+        "min_chars": 140,
+        "max_chars": 240,
+        "line_prefixes": [
+          "[1] ",
+          "[2] ",
+          "[3] ",
+          "[4] ",
+          "[5] ",
+          "[6] "
+        ],
+        "line_suffixes": [
+          "。",
+          "。",
+          "。",
+          "。",
+          "。",
+          "。"
+        ],
+        "regex_matches": [
+          "冻结[\\s\\S]*构建[\\s\\S]*扫描[\\s\\S]*灰度[\\s\\S]*观测[\\s\\S]*归档",
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){75,}"
+        ]
       }
     },
     {
       "case_id": "extraction-01",
       "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：name、age。类型要求：name为string；age为integer。文本：姓名小明，年龄12岁。",
-      "reference_answer": "{\"name\":\"小明\",\"age\":12}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：ticket_id、building、device_count、urgent。\n各字段类型与取值要求：\n- ticket_id（string）：工单编号\n- building（string）：报修楼宇名称\n- device_count（integer）：报修设备数量\n- urgent（boolean）：是否已加急处理\n\n材料：\n青岚物业运维工单通知：工单编号 WO-2026-0418，报修楼宇为知行楼，报修设备数量为 3 台，目前是否已加急处理：是。",
+      "reference_answer": "{\"ticket_id\": \"WO-2026-0418\", \"building\": \"知行楼\", \"device_count\": 3, \"urgent\": true}",
       "rules": {
         "fields": {
-          "name": {
+          "ticket_id": {
             "type": "string",
-            "value": "小明"
+            "value": "WO-2026-0418"
           },
-          "age": {
+          "building": {
+            "type": "string",
+            "value": "知行楼"
+          },
+          "device_count": {
             "type": "integer",
-            "value": 12
+            "value": 3
+          },
+          "urgent": {
+            "type": "boolean",
+            "value": true
           }
         },
         "allow_extra_fields": false
@@ -352,17 +646,29 @@
     {
       "case_id": "extraction-02",
       "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：city、country。类型要求：city为string；country为string。文本：城市北京，国家中国。",
-      "reference_answer": "{\"city\":\"北京\",\"country\":\"中国\"}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：product_name、shelf_code、unit_price、stock、on_sale。\n各字段类型与取值要求：\n- product_name（string）：商品名称\n- shelf_code（string）：货架编号\n- unit_price（number）：单瓶零售价（单位元，不含单位）\n- stock（integer）：当前库存瓶数\n- on_sale（boolean）：是否参与促销\n\n材料：\n晨雾便利店冷饮区盘点记录：商品名称“海盐青柠苏打”，所在货架编号为 C-09，单瓶零售价 6.5 元，当前库存 48 瓶，是否参与促销：否。",
+      "reference_answer": "{\"product_name\": \"海盐青柠苏打\", \"shelf_code\": \"C-09\", \"unit_price\": 6.5, \"stock\": 48, \"on_sale\": false}",
       "rules": {
         "fields": {
-          "city": {
+          "product_name": {
             "type": "string",
-            "value": "北京"
+            "value": "海盐青柠苏打"
           },
-          "country": {
+          "shelf_code": {
             "type": "string",
-            "value": "中国"
+            "value": "C-09"
+          },
+          "unit_price": {
+            "type": "number",
+            "value": 6.5
+          },
+          "stock": {
+            "type": "integer",
+            "value": 48
+          },
+          "on_sale": {
+            "type": "boolean",
+            "value": false
           }
         },
         "allow_extra_fields": false
@@ -371,17 +677,29 @@
     {
       "case_id": "extraction-03",
       "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：product、quantity。类型要求：product为string；quantity为integer。文本：商品名称铅笔，数量3支。",
-      "reference_answer": "{\"product\":\"铅笔\",\"quantity\":3}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：topic、date、speaker、capacity、stream_url。\n各字段类型与取值要求：\n- topic（string）：讲座主题\n- date（string）：举行日期，YYYY-MM-DD 格式\n- speaker（string）：主讲人姓名\n- capacity（integer）：场地容纳人数\n- stream_url（string 或 null）：线上直播链接，若未安排则填 null\n\n材料：\n明湖书院讲座日程：主题“宋代木版印刷工艺”，定于 2026-10-15 举行，主讲人沈柏年，场地可容纳 120 人，暂未安排线上直播链接。",
+      "reference_answer": "{\"topic\": \"宋代木版印刷工艺\", \"date\": \"2026-10-15\", \"speaker\": \"沈柏年\", \"capacity\": 120, \"stream_url\": null}",
       "rules": {
         "fields": {
-          "product": {
+          "topic": {
             "type": "string",
-            "value": "铅笔"
+            "value": "宋代木版印刷工艺"
           },
-          "quantity": {
+          "date": {
+            "type": "string",
+            "value": "2026-10-15"
+          },
+          "speaker": {
+            "type": "string",
+            "value": "沈柏年"
+          },
+          "capacity": {
             "type": "integer",
-            "value": 3
+            "value": 120
+          },
+          "stream_url": {
+            "type": "null",
+            "value": null
           }
         },
         "allow_extra_fields": false
@@ -390,15 +708,23 @@
     {
       "case_id": "extraction-04",
       "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：order_id、paid。类型要求：order_id为string；paid为boolean。文本：订单编号A-102，已经付款。",
-      "reference_answer": "{\"order_id\":\"A-102\",\"paid\":true}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：tracking_no、recipient、weight_kg、signed。\n各字段类型与取值要求：\n- tracking_no（string）：运单号\n- recipient（string）：收件人姓名\n- weight_kg（number）：实称包裹重量（单位千克，不含单位）\n- signed（boolean）：是否已签收\n\n材料：\n云杉物流派送回执：运单号 YS-883410，收件人高致远，实称包裹重量 2.4 千克，状态为已由本人当面签收。",
+      "reference_answer": "{\"tracking_no\": \"YS-883410\", \"recipient\": \"高致远\", \"weight_kg\": 2.4, \"signed\": true}",
       "rules": {
         "fields": {
-          "order_id": {
+          "tracking_no": {
             "type": "string",
-            "value": "A-102"
+            "value": "YS-883410"
           },
-          "paid": {
+          "recipient": {
+            "type": "string",
+            "value": "高致远"
+          },
+          "weight_kg": {
+            "type": "number",
+            "value": 2.4
+          },
+          "signed": {
             "type": "boolean",
             "value": true
           }
@@ -409,17 +735,29 @@
     {
       "case_id": "extraction-05",
       "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：nickname、email。类型要求：nickname为string；email为null。文本：用户昵称小雨，没有提供电子邮箱。邮箱字段用null。",
-      "reference_answer": "{\"nickname\":\"小雨\",\"email\":null}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：meeting_date、start_time、room、attendees、recorded。\n各字段类型与取值要求：\n- meeting_date（string）：最终会议日期，YYYY-MM-DD 格式\n- start_time（string）：最终开始时间，24 小时制 HH:MM 格式\n- room（string）：最终会议室房号（仅保留数字编号字符串，如 \"301\"）\n- attendees（integer）：最终参会人数\n- recorded（boolean）：最终是否开启录像\n\n材料：\n【初版通知 09:10】项目评审会原定于 2026-07-08 14:00 在青岚大厦 502 会议室召开，主持人陆承安，预计参会 12 人，开启录像。\n【修订通知 11:35】因主讲人航班调整，上述项目评审会改期至 2026-07-10 15:30，地点变更为 708 会议室，主持人仍由陆承安担任，新增外部顾问 3 人使最终参会人数增至 15 人，且本次会议取消录像。",
+      "reference_answer": "{\"meeting_date\": \"2026-07-10\", \"start_time\": \"15:30\", \"room\": \"708\", \"attendees\": 15, \"recorded\": false}",
       "rules": {
         "fields": {
-          "nickname": {
+          "meeting_date": {
             "type": "string",
-            "value": "小雨"
+            "value": "2026-07-10"
           },
-          "email": {
-            "type": "null",
-            "value": null
+          "start_time": {
+            "type": "string",
+            "value": "15:30"
+          },
+          "room": {
+            "type": "string",
+            "value": "708"
+          },
+          "attendees": {
+            "type": "integer",
+            "value": 15
+          },
+          "recorded": {
+            "type": "boolean",
+            "value": false
           }
         },
         "allow_extra_fields": false
@@ -428,17 +766,29 @@
     {
       "case_id": "extraction-06",
       "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：title、pages。类型要求：title为string；pages为integer。文本：书名《春日》，页数128。书名不要包含书名号。",
-      "reference_answer": "{\"title\":\"春日\",\"pages\":128}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：tenant、monthly_rent、pet_allowed、sublease_allowed、parking_slot。\n各字段类型与取值要求：\n- tenant（string）：承租人姓名\n- monthly_rent（integer）：月租金（以元为单位的整数）\n- pet_allowed（boolean）：是否允许饲养小型室内宠物\n- sublease_allowed（boolean）：是否允许未经书面许可私自转租\n- parking_slot（string 或 null）：合同约定的车位编号，若未约定则填 null\n\n材料：\n南湖雅苑房屋租赁补充条款：承租人方明远承租 6 栋 1402 室，月租金为 4200 元，租期自 2026-09-01 起算。关于饲养宠物，双方约定并非不允许承租人饲养小型室内宠物，但须保持公共走廊整洁；关于转租，条款明确规定绝不允许未经书面许可私自转租。此外，本合同未约定车位编号，车位事宜留待物业另行抽签分配。",
+      "reference_answer": "{\"tenant\": \"方明远\", \"monthly_rent\": 4200, \"pet_allowed\": true, \"sublease_allowed\": false, \"parking_slot\": null}",
       "rules": {
         "fields": {
-          "title": {
+          "tenant": {
             "type": "string",
-            "value": "春日"
+            "value": "方明远"
           },
-          "pages": {
+          "monthly_rent": {
             "type": "integer",
-            "value": 128
+            "value": 4200
+          },
+          "pet_allowed": {
+            "type": "boolean",
+            "value": true
+          },
+          "sublease_allowed": {
+            "type": "boolean",
+            "value": false
+          },
+          "parking_slot": {
+            "type": "null",
+            "value": null
           }
         },
         "allow_extra_fields": false
@@ -447,133 +797,23 @@
     {
       "case_id": "extraction-07",
       "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：room、occupied。类型要求：room为string；occupied为boolean。文本：房间号B203，当前空闲。occupied字段表示是否已被占用。",
-      "reference_answer": "{\"room\":\"B203\",\"occupied\":false}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：order_id、actual_refund、seller_fault、kept_gift。\n各字段类型与取值要求：\n- order_id（string）：订单编号\n- actual_refund（integer）：最终实际原路退款金额（以元为单位的整数）\n- seller_fault（boolean）：本次退货是否属商家责任\n- kept_gift（boolean）：顾客是否保留赠品\n\n材料：\n顾客（唐欣）：我买的订单 OD-9072 恒温水壶商品原价 294 元，叠加 15 元顺丰加急运费合计 309 元，下单时抵扣 20 元平台无门槛券后实际支付 289 元，现在水壶底座有划痕想退货退款。\n客服（许然）：核实划痕属发货前质检疏漏，属商家责任。您实付的 289 元原则上全额原路退还（优惠券不退现），但因您确认保留随单附赠的滤芯赠品，需按协议从实付金额中扣除赠品折价 35 元。",
+      "reference_answer": "{\"order_id\": \"OD-9072\", \"actual_refund\": 254, \"seller_fault\": true, \"kept_gift\": true}",
       "rules": {
         "fields": {
-          "room": {
+          "order_id": {
             "type": "string",
-            "value": "B203"
+            "value": "OD-9072"
           },
-          "occupied": {
+          "actual_refund": {
+            "type": "integer",
+            "value": 254
+          },
+          "seller_fault": {
             "type": "boolean",
-            "value": false
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-08",
-      "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：temperature、location。类型要求：temperature为number；location为string。文本：温度为12.5摄氏度，测量地点为室内。",
-      "reference_answer": "{\"temperature\":12.5,\"location\":\"室内\"}",
-      "rules": {
-        "fields": {
-          "temperature": {
-            "type": "number",
-            "value": 12.5
+            "value": true
           },
-          "location": {
-            "type": "string",
-            "value": "室内"
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-09",
-      "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：filename、size_bytes。类型要求：filename为string；size_bytes为integer。文本：文件名notes.txt，文件大小为0字节。",
-      "reference_answer": "{\"filename\":\"notes.txt\",\"size_bytes\":0}",
-      "rules": {
-        "fields": {
-          "filename": {
-            "type": "string",
-            "value": "notes.txt"
-          },
-          "size_bytes": {
-            "type": "integer",
-            "value": 0
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-10",
-      "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：date、time。类型要求：date为string；time为string。文本：会议日期2026-09-29，开始时间09:30。",
-      "reference_answer": "{\"date\":\"2026-09-29\",\"time\":\"09:30\"}",
-      "rules": {
-        "fields": {
-          "date": {
-            "type": "string",
-            "value": "2026-09-29"
-          },
-          "time": {
-            "type": "string",
-            "value": "09:30"
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-11",
-      "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：recipient、packages、received。类型要求：recipient为string；packages为integer；received为boolean。文本：收件人李华，包裹共2件，尚未签收。",
-      "reference_answer": "{\"recipient\":\"李华\",\"packages\":2,\"received\":false}",
-      "rules": {
-        "fields": {
-          "recipient": {
-            "type": "string",
-            "value": "李华"
-          },
-          "packages": {
-            "type": "integer",
-            "value": 2
-          },
-          "received": {
-            "type": "boolean",
-            "value": false
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-12",
-      "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：course、score。类型要求：course为string；score为integer。文本：课程名称数学，成绩95分。",
-      "reference_answer": "{\"course\":\"数学\",\"score\":95}",
-      "rules": {
-        "fields": {
-          "course": {
-            "type": "string",
-            "value": "数学"
-          },
-          "score": {
-            "type": "integer",
-            "value": 95
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-13",
-      "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：model、wifi_enabled。类型要求：model为string；wifi_enabled为boolean。文本：设备型号K1，已开启无线网络。",
-      "reference_answer": "{\"model\":\"K1\",\"wifi_enabled\":true}",
-      "rules": {
-        "fields": {
-          "model": {
-            "type": "string",
-            "value": "K1"
-          },
-          "wifi_enabled": {
+          "kept_gift": {
             "type": "boolean",
             "value": true
           }
@@ -582,17 +822,211 @@
       }
     },
     {
-      "case_id": "extraction-14",
+      "case_id": "extraction-08",
       "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：author、year。类型要求：author为string；year为null。文本：作者名字为林，不知道出版年份。年份字段用null。",
-      "reference_answer": "{\"author\":\"林\",\"year\":null}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：passenger、flight_no、departure_date、seat、gate。\n各字段类型与取值要求：\n- passenger（string）：旅客姓名\n- flight_no（string）：改签后的最终航班号（如 \"CA1201\"）\n- departure_date（string）：改签后的起飞日期，YYYY-MM-DD 格式\n- seat（string）：改签后的座位号\n- gate（string 或 null）：登机口编号，若暂未分配则填 null\n\n材料：\n【星航出行提醒】旅客郑舒文原订 2026-08-14 执飞的 XH3105 次航班（林城—海湾，原座位 18A）因航路天气取消，已为您免费改签至 2026-08-15 09:40 起飞的 XH3127 次航班，新座位号 11C，登机口暂未分配。本次改签不收取手续费，原托运行李额 20 公斤保持不变。",
+      "reference_answer": "{\"passenger\": \"郑舒文\", \"flight_no\": \"XH3127\", \"departure_date\": \"2026-08-15\", \"seat\": \"11C\", \"gate\": null}",
       "rules": {
         "fields": {
-          "author": {
+          "passenger": {
             "type": "string",
-            "value": "林"
+            "value": "郑舒文"
           },
-          "year": {
+          "flight_no": {
+            "type": "string",
+            "value": "XH3127"
+          },
+          "departure_date": {
+            "type": "string",
+            "value": "2026-08-15"
+          },
+          "seat": {
+            "type": "string",
+            "value": "11C"
+          },
+          "gate": {
+            "type": "null",
+            "value": null
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "extraction-09",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：report_id、fasting_glucose、systolic_bp、diastolic_bp、needs_recheck。\n各字段类型与取值要求：\n- report_id（string）：体检报告编号\n- fasting_glucose（number）：空腹血糖实测数值（不含单位）\n- systolic_bp（integer）：收缩压实测整数（不含单位）\n- diastolic_bp（integer）：舒张压实测整数（不含单位）\n- needs_recheck（boolean）：是否需要复查\n\n材料：\n碧溪健康中心年度体检摘要（编号 TJ-6621）：受检者陈墨涵，年龄 34 岁。本次空腹血糖实测 5.4 mmol/L（成人参考范围 3.9–6.1 mmol/L，高于 7.0 需复诊）；收缩压实测 118 mmHg（正常参考上限 139 mmHg），舒张压实测 76 mmHg（正常参考上限 89 mmHg）；总胆固醇 4.8 mmol/L（参考上限 5.2）。结论：各项核心代谢指标均处于参考范围内，无需复查。",
+      "reference_answer": "{\"report_id\": \"TJ-6621\", \"fasting_glucose\": 5.4, \"systolic_bp\": 118, \"diastolic_bp\": 76, \"needs_recheck\": false}",
+      "rules": {
+        "fields": {
+          "report_id": {
+            "type": "string",
+            "value": "TJ-6621"
+          },
+          "fasting_glucose": {
+            "type": "number",
+            "value": 5.4
+          },
+          "systolic_bp": {
+            "type": "integer",
+            "value": 118
+          },
+          "diastolic_bp": {
+            "type": "integer",
+            "value": 76
+          },
+          "needs_recheck": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "extraction-10",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：host、cpu_percent、status、ticket_id。\n各字段类型与取值要求：\n- host（string）：目标主机名称\n- cpu_percent（number）：最新 CPU 占用百分比数值（不含 %）\n- status（string）：最新状态字符串\n- ticket_id（string 或 null）：最新关联工单号，若日志为 none 则填 null\n\n材料：\n以下为监控系统按时间升序记录的五条日志，请仅提取主机 node-east-04 的最新一条状态：\n[10:02:11] host=node-east-04 cpu=91.5% status=alert ticket=INC-401\n[10:05:40] host=node-west-02 cpu=44.2% status=healthy ticket=none\n[10:14:22] host=node-east-04 cpu=63.8% status=degraded ticket=INC-401\n[10:21:05] host=node-west-02 cpu=88.0% status=alert ticket=INC-409\n[10:28:50] host=node-east-04 cpu=38.4% status=healthy ticket=none",
+      "reference_answer": "{\"host\": \"node-east-04\", \"cpu_percent\": 38.4, \"status\": \"healthy\", \"ticket_id\": null}",
+      "rules": {
+        "fields": {
+          "host": {
+            "type": "string",
+            "value": "node-east-04"
+          },
+          "cpu_percent": {
+            "type": "number",
+            "value": 38.4
+          },
+          "status": {
+            "type": "string",
+            "value": "healthy"
+          },
+          "ticket_id": {
+            "type": "null",
+            "value": null
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "extraction-11",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：selected_vendor、quantity、total_cost、delivery_days、special_invoice。\n各字段类型与取值要求：\n- selected_vendor（string）：最终选定供应商名称（不含“供应商乙”等前缀）\n- quantity（integer）：采购硬盘数量\n- total_cost（integer）：选定方案含运费的最终总价（以元为单位的整数）\n- delivery_days（integer）：选定方案承诺的交货天数\n- special_invoice（boolean）：是否要求开具增值税专用发票\n\n材料：\n青岚研发部采购比价纪要：本次需采购高速固态硬盘 12 块。供应商甲“恒石科技”报价单价 680 元，满 10 块每块减免 30 元，免运费，但交货期需 14 天；供应商乙“朗润电子”报价单价 645 元，无批量折扣，另收统一运费 120 元，承诺 3 天内到货。经评审会决议，因项目进度紧张，最终选定交货更快的供应商乙，并要求开具增值税专用发票。",
+      "reference_answer": "{\"selected_vendor\": \"朗润电子\", \"quantity\": 12, \"total_cost\": 7860, \"delivery_days\": 3, \"special_invoice\": true}",
+      "rules": {
+        "fields": {
+          "selected_vendor": {
+            "type": "string",
+            "value": "朗润电子"
+          },
+          "quantity": {
+            "type": "integer",
+            "value": 12
+          },
+          "total_cost": {
+            "type": "integer",
+            "value": 7860
+          },
+          "delivery_days": {
+            "type": "integer",
+            "value": 3
+          },
+          "special_invoice": {
+            "type": "boolean",
+            "value": true
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "extraction-12",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：claim_id、applicant、approved_total、rejected_count、fully_approved。\n各字段类型与取值要求：\n- claim_id（string）：财务审批单编号\n- applicant（string）：申请人姓名\n- approved_total（number）：核准报销总金额（不含另发伙食补助，单位元）\n- rejected_count（integer）：被驳回的费用笔数\n- fully_approved（boolean）：申报费用是否全部获批通过\n\n材料：\n财务审批单 BX-2026-119（申请人：温景行）：本次共申报四笔出差费用——往返高铁票 860 元（合规通过）、三晚协议酒店住宿费 1350 元（合规通过）、客户晚宴酒水消费 480 元（超出接待标准，已驳回）、市内打车费 145.5 元（合规通过）。公司另行发放的出差伙食补助 300 元不计入发票报销总额，由薪资系统单独发放。审批结论：部分通过。",
+      "reference_answer": "{\"claim_id\": \"BX-2026-119\", \"applicant\": \"温景行\", \"approved_total\": 2355.5, \"rejected_count\": 1, \"fully_approved\": false}",
+      "rules": {
+        "fields": {
+          "claim_id": {
+            "type": "string",
+            "value": "BX-2026-119"
+          },
+          "applicant": {
+            "type": "string",
+            "value": "温景行"
+          },
+          "approved_total": {
+            "type": "number",
+            "value": 2355.5
+          },
+          "rejected_count": {
+            "type": "integer",
+            "value": 1
+          },
+          "fully_approved": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "extraction-13",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：version、canary_percent、timeout_ms、auto_rollback、oncall_owner。\n各字段类型与取值要求：\n- version（string）：最终发布版本号（保留前缀 v，如 \"v1.0.0\"）\n- canary_percent（integer）：最终灰度比例整数（不含 %）\n- timeout_ms（integer）：最终超时阈值（以毫秒为单位的整数）\n- auto_rollback（boolean）：最终是否开启自动回滚\n- oncall_owner（string）：最终值班负责人姓名\n\n材料：\n以下为“星澜网关”发布群按时间顺序排列的六条讨论记录，请提取最终定稿的发布参数：\n[14:00 宋明] 计划今晚发 v4.2.0，灰度比例 10%，超时阈值保持 3000 毫秒，开启自动回滚。\n[14:06 梁越] 刚补进一个紧急热修补丁，版本号升到 v4.2.1，灰度比例稳妥点先调到 5%。\n[14:12 顾晴] 压测发现 3000 毫秒偏紧，超时阈值改成 4500 毫秒吧，自动回滚先保持开启。\n[14:18 宋明] 收到，版本号确认 v4.2.1，超时 4500 毫秒；另外大客户要求今晚窗口多放点量，灰度比例改成 15%。\n[14:25 梁越] 运维刚反馈监控脚本还没适配自动回滚，今晚先关闭自动回滚，改为人工值守；其他参数不动。\n[14:31 顾晴] 最终核对无误：就按最新讨论发 v4.2.1，超时调回 4000 毫秒，15% 灰度，关闭自动回滚，值班负责人定为梁越。",
+      "reference_answer": "{\"version\": \"v4.2.1\", \"canary_percent\": 15, \"timeout_ms\": 4000, \"auto_rollback\": false, \"oncall_owner\": \"梁越\"}",
+      "rules": {
+        "fields": {
+          "version": {
+            "type": "string",
+            "value": "v4.2.1"
+          },
+          "canary_percent": {
+            "type": "integer",
+            "value": 15
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "value": 4000
+          },
+          "auto_rollback": {
+            "type": "boolean",
+            "value": false
+          },
+          "oncall_owner": {
+            "type": "string",
+            "value": "梁越"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "extraction-14",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：company、shipment_gwh、gross_margin_percent、backlog_orders、rd_ratio_percent。\n各字段类型与取值要求：\n- company（string）：发布本快报的公司名称\n- shipment_gwh（number）：该公司 2026 年第三季度实际储能出货量（单位 GWh，不含单位）\n- gross_margin_percent（number）：该公司 2026 年第三季度实际综合毛利率数值（不含 %）\n- backlog_orders（integer）：该公司 2026 年第三季度末在手订单笔数\n- rd_ratio_percent（number 或 null）：本季度研发费用占比数值（不含 %），若未披露则填 null\n\n材料：\n青岚能源公布 2026 年第三季度运营快报：去年同期（2025 年第三季度）公司储能出货量为 4.2 GWh，毛利率为 19.6%。今年行业主要竞品宏途新能在第三季度录得 6.8 GWh 出货量与 21.0% 毛利率。相比之下，青岚能源 2026 年第三季度实际完成储能出货量 5.75 GWh，同期实现综合毛利率 22.4%，季度末在手订单 112 笔。管理层同时发布下一季度业绩指引，预计 2026 年第四季度出货量将攀升至 7.1 GWh，毛利率有望达到 23.5%。值得注意的是，本季度快报暂未披露具体研发费用占比，该项数据将在年报中统一公布。",
+      "reference_answer": "{\"company\": \"青岚能源\", \"shipment_gwh\": 5.75, \"gross_margin_percent\": 22.4, \"backlog_orders\": 112, \"rd_ratio_percent\": null}",
+      "rules": {
+        "fields": {
+          "company": {
+            "type": "string",
+            "value": "青岚能源"
+          },
+          "shipment_gwh": {
+            "type": "number",
+            "value": 5.75
+          },
+          "gross_margin_percent": {
+            "type": "number",
+            "value": 22.4
+          },
+          "backlog_orders": {
+            "type": "integer",
+            "value": 112
+          },
+          "rd_ratio_percent": {
             "type": "null",
             "value": null
           }
@@ -603,17 +1037,29 @@
     {
       "case_id": "extraction-15",
       "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：price、currency。类型要求：price为number；currency为string。文本：商品价格19.5元，货币代码CNY。",
-      "reference_answer": "{\"price\":19.5,\"currency\":\"CNY\"}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：last_mile_tracking_no、air_carrier、declared_value_usd、duty_exempt、duty_payable_usd。\n各字段类型与取值要求：\n- last_mile_tracking_no（string）：第三段海外末端派送追踪号\n- air_carrier（string）：第二段国际空运承运商名称\n- declared_value_usd（integer）：货物申报总价值（以美元为单位的整数）\n- duty_exempt（boolean）：是否已核准进口关税豁免\n- duty_payable_usd（integer）：实付关税金额（以美元为单位的整数）\n\n材料：\n海川跨境供应链追踪摘要：本批精密光学镜片由境内始发仓出库，第一段国内干线承运商为远帆快运（单号 YF-109283），已于 10 月 2 日抵港交接；第二段国际空运由苍穹航空承运（主运单号 CQ-774019），已于 10 月 5 日落地目的港；第三段海外末端派送由极星速递承接（末端追踪号 JX-552904），目前已完成清关待派送。本批货物申报总价值 1850 美元，虽高于普通个人包裹 800 美元免税额，但因持有科研教学设备专用免税证明，已核准全额豁免进口关税，无需收件方补缴税款，实付关税为 0 美元。",
+      "reference_answer": "{\"last_mile_tracking_no\": \"JX-552904\", \"air_carrier\": \"苍穹航空\", \"declared_value_usd\": 1850, \"duty_exempt\": true, \"duty_payable_usd\": 0}",
       "rules": {
         "fields": {
-          "price": {
-            "type": "number",
-            "value": 19.5
-          },
-          "currency": {
+          "last_mile_tracking_no": {
             "type": "string",
-            "value": "CNY"
+            "value": "JX-552904"
+          },
+          "air_carrier": {
+            "type": "string",
+            "value": "苍穹航空"
+          },
+          "declared_value_usd": {
+            "type": "integer",
+            "value": 1850
+          },
+          "duty_exempt": {
+            "type": "boolean",
+            "value": true
+          },
+          "duty_payable_usd": {
+            "type": "integer",
+            "value": 0
           }
         },
         "allow_extra_fields": false
@@ -622,99 +1068,31 @@
     {
       "case_id": "extraction-16",
       "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：route、destination。类型要求：route为integer；destination为string。文本：路线编号7，终点站公园。",
-      "reference_answer": "{\"route\":7,\"destination\":\"公园\"}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：license_id、annual_fee、max_nodes、public_cloud_allowed、resale_allowed、escrow_agent。\n各字段类型与取值要求：\n- license_id（string）：主许可协议编号\n- annual_fee（integer）：补充协议生效后的最终年费（以元为单位的整数）\n- max_nodes（integer）：补充协议生效后的并发节点上限\n- public_cloud_allowed（boolean）：是否允许部署于经备案的第三方公有云\n- resale_allowed（boolean）：是否允许对外转售许可\n- escrow_agent（string 或 null）：本年度源码托管机构名称，若未设立则填 null\n\n材料：\n《砚台数据库企业版主许可协议（编号 LIC-2026-08）》规定：基础年费 180000 元，包含最多 50 个并发节点，提供标准工作日工单支持，且不允许客户将软件包部署于第三方公有云环境。\n双方随后签署的《补充协议一》约定：主协议中与本补充协议冲突的条款以本补充协议为准——并发节点上限扩容至 80 个，基础年费相应上调 45000 元；允许客户在经备案的第三方公有云上部署，但仍禁止对外转售许可；原工单支持级别保持不变；关于源代码托管条款，双方协商后予以删除，本年度不设源码托管机构。",
+      "reference_answer": "{\"license_id\": \"LIC-2026-08\", \"annual_fee\": 225000, \"max_nodes\": 80, \"public_cloud_allowed\": true, \"resale_allowed\": false, \"escrow_agent\": null}",
       "rules": {
         "fields": {
-          "route": {
+          "license_id": {
+            "type": "string",
+            "value": "LIC-2026-08"
+          },
+          "annual_fee": {
             "type": "integer",
-            "value": 7
+            "value": 225000
           },
-          "destination": {
-            "type": "string",
-            "value": "公园"
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-17",
-      "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：task_id、status。类型要求：task_id为string；status为string。文本：任务标识task-03，状态为完成。",
-      "reference_answer": "{\"task_id\":\"task-03\",\"status\":\"完成\"}",
-      "rules": {
-        "fields": {
-          "task_id": {
-            "type": "string",
-            "value": "task-03"
-          },
-          "status": {
-            "type": "string",
-            "value": "完成"
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-18",
-      "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：name、species、age。类型要求：name为string；species为string；age为integer。文本：宠物名字团子，品种为猫，年龄2岁。",
-      "reference_answer": "{\"name\":\"团子\",\"species\":\"猫\",\"age\":2}",
-      "rules": {
-        "fields": {
-          "name": {
-            "type": "string",
-            "value": "团子"
-          },
-          "species": {
-            "type": "string",
-            "value": "猫"
-          },
-          "age": {
+          "max_nodes": {
             "type": "integer",
-            "value": 2
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-19",
-      "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：warehouse、stock。类型要求：warehouse为string；stock为integer。文本：仓库代号W2，可用库存为15件。",
-      "reference_answer": "{\"warehouse\":\"W2\",\"stock\":15}",
-      "rules": {
-        "fields": {
-          "warehouse": {
-            "type": "string",
-            "value": "W2"
+            "value": 80
           },
-          "stock": {
-            "type": "integer",
-            "value": 15
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-20",
-      "category": "extraction",
-      "prompt": "从以下文本提取信息，只返回一个JSON对象，不要代码围栏或解释。必须且仅包含字段：survey_id、consent、note。类型要求：survey_id为string；consent为boolean；note为null。文本：调查编号S9，同意参与，没有填写备注。备注字段用null。",
-      "reference_answer": "{\"survey_id\":\"S9\",\"consent\":true,\"note\":null}",
-      "rules": {
-        "fields": {
-          "survey_id": {
-            "type": "string",
-            "value": "S9"
-          },
-          "consent": {
+          "public_cloud_allowed": {
             "type": "boolean",
             "value": true
           },
-          "note": {
+          "resale_allowed": {
+            "type": "boolean",
+            "value": false
+          },
+          "escrow_agent": {
             "type": "null",
             "value": null
           }
@@ -723,831 +1101,1030 @@
       }
     },
     {
+      "case_id": "extraction-17",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：order_id、quantity、unit_price、total_amount、warehouse、wooden_crate。\n各字段类型与取值要求：\n- order_id（string）：采购订单编号\n- quantity（integer）：最终确认的采购套数\n- unit_price（integer）：最终确认的单价（以元为单位的整数）\n- total_amount（integer）：最终订单总金额（以元为单位的整数）\n- warehouse（string）：最终卸货仓库简称（格式如 \"1号库\"）\n- wooden_crate（boolean）：最终是否使用防潮木箱包装\n\n材料：\n采购员周霁与仓储员孟凡核对定制铝合金支架订单（编号 PO-5519）的对话记录：\n周霁：我这边单子上写着采购 40 套标准款支架，单价 165 元，送货地址是东湖工业园3号库，需要防潮木箱包装。\n孟凡：等等，昨天工程部发了变更函，数量不是 40 套，改成 36 套了，另外防潮木箱超重，已经取消木箱改为普通纸箱打包。\n周霁：我翻到了变更函，确实是 36 套，纸箱打包没错；不过单价因为数量减少，厂家从 165 元调到了 175 元，你核对下系统。\n孟凡：对，单价是 175 元，总价我刚复核过。对了，3号库这周地面翻修，卸货改到5号库了。\n周霁：好，那就按 36 套、单价 175 元、普通纸箱、送5号库最终确认，不加急走常规物流。",
+      "reference_answer": "{\"order_id\": \"PO-5519\", \"quantity\": 36, \"unit_price\": 175, \"total_amount\": 6300, \"warehouse\": \"5号库\", \"wooden_crate\": false}",
+      "rules": {
+        "fields": {
+          "order_id": {
+            "type": "string",
+            "value": "PO-5519"
+          },
+          "quantity": {
+            "type": "integer",
+            "value": 36
+          },
+          "unit_price": {
+            "type": "integer",
+            "value": 175
+          },
+          "total_amount": {
+            "type": "integer",
+            "value": 6300
+          },
+          "warehouse": {
+            "type": "string",
+            "value": "5号库"
+          },
+          "wooden_crate": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "extraction-18",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：incident_id、outage_start、outage_end、outage_minutes、fund_loss。\n各字段类型与取值要求：\n- incident_id（string）：事故复盘报告编号\n- outage_start（string）：业务实际中断开始时间，HH:MM 格式\n- outage_end（string）：业务中断结束时间，HH:MM 格式\n- outage_minutes（integer）：业务实际中断持续总分钟数\n- fund_loss（boolean）：事故期间是否造成资金资损\n\n材料：\n《星桥支付网关 P1 事故复盘报告（编号 INC-2026-093）》：2026-06-12 08:15，运维团队发起例行配置推送；08:23，外部监控探针首次捕获支付回调接口超时，业务实际中断自 08:23 开始；08:31，值班告警群收到升级通知，工程师于 08:36 定位到路由规则循环重定向；08:50，回滚脚本开始执行；09:07，核心支付回调成功率恢复至 99.99%，业务中断结束；09:35，补账脚本跑完并关闭全部告警；11:00，团队召开事后复盘会。经核查，事故期间未造成资金资损，最终根因归类为配置变更错误。",
+      "reference_answer": "{\"incident_id\": \"INC-2026-093\", \"outage_start\": \"08:23\", \"outage_end\": \"09:07\", \"outage_minutes\": 44, \"fund_loss\": false}",
+      "rules": {
+        "fields": {
+          "incident_id": {
+            "type": "string",
+            "value": "INC-2026-093"
+          },
+          "outage_start": {
+            "type": "string",
+            "value": "08:23"
+          },
+          "outage_end": {
+            "type": "string",
+            "value": "09:07"
+          },
+          "outage_minutes": {
+            "type": "integer",
+            "value": 44
+          },
+          "fund_loss": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "extraction-19",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：claim_no、insured_person、eligible_base、payout_amount、extra_docs_required。\n各字段类型与取值要求：\n- claim_no（string）：理赔案件号\n- insured_person（string）：被保险人姓名\n- eligible_base（integer）：扣除医保与不予理赔自费项目后、扣免赔额前的合规自付基数（以元为单位的整数）\n- payout_amount（integer）：最终核定赔付金额（以元为单位的整数）\n- extra_docs_required（boolean）：是否需要补充材料\n\n材料：\n安澜财险医疗理赔核定书（案件号 CLM-78412）：被保险人谢知微本次住院总医疗费用为 18600 元。其中，基本医保统筹基金先行报销 9400 元；剩余个人负担部分 9200 元中，包含不在商业险保障目录内的自费保健营养品 1200 元（不予理赔）。按保单条款，剔除医保报销及不予理赔的自费项目后，剩余合规自付金额需先扣除年度免赔额 1000 元，超出免赔额部分按 80% 比例给付赔款。本案经核定属于保障责任范围，无须补充材料，理赔款项将于三个工作日内划转。",
+      "reference_answer": "{\"claim_no\": \"CLM-78412\", \"insured_person\": \"谢知微\", \"eligible_base\": 8000, \"payout_amount\": 5600, \"extra_docs_required\": false}",
+      "rules": {
+        "fields": {
+          "claim_no": {
+            "type": "string",
+            "value": "CLM-78412"
+          },
+          "insured_person": {
+            "type": "string",
+            "value": "谢知微"
+          },
+          "eligible_base": {
+            "type": "integer",
+            "value": 8000
+          },
+          "payout_amount": {
+            "type": "integer",
+            "value": 5600
+          },
+          "extra_docs_required": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "extraction-20",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：company、tier、subsidy_wan、eligible、paper_receipt_submitted。\n各字段类型与取值要求：\n- company（string）：申报企业全称\n- tier（string）：最终认定的最高合规补贴档位名称（格式为 \"X档\"）\n- subsidy_wan（integer）：对应档位的补贴金额（以万元为单位的整数）\n- eligible（boolean）：是否具备当年度申报资格\n- paper_receipt_submitted（boolean）：是否已提交纸质盖章回执\n\n材料：\n《云栖高新区 2026 年度研发补贴细则》规定三档认定标准：A档（补贴 50 万元）须同时满足上年度研发投入不低于 800 万元、拥有发明专利不少于 5 项且近两年无环保处罚；B档（补贴 30 万元）须同时满足上年度研发投入不低于 400 万元、拥有发明专利不少于 3 项且近两年无环保处罚；C档（补贴 12 万元）须同时满足上年度研发投入不低于 150 万元且近两年无环保处罚（对专利数量不作要求）；若近两年存在环保处罚则一律取消当年度申报资格。\n企业申报档案：沧海传感科技有限公司上年度研发投入 920 万元，现有有效发明专利 4 项（另有 6 项实用新型专利，细则仅统计发明专利），近两年环保合规无处罚记录，目前尚未提交纸质盖章回执。",
+      "reference_answer": "{\"company\": \"沧海传感科技有限公司\", \"tier\": \"B档\", \"subsidy_wan\": 30, \"eligible\": true, \"paper_receipt_submitted\": false}",
+      "rules": {
+        "fields": {
+          "company": {
+            "type": "string",
+            "value": "沧海传感科技有限公司"
+          },
+          "tier": {
+            "type": "string",
+            "value": "B档"
+          },
+          "subsidy_wan": {
+            "type": "integer",
+            "value": 30
+          },
+          "eligible": {
+            "type": "boolean",
+            "value": true
+          },
+          "paper_receipt_submitted": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
       "case_id": "qa-01",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n青禾站的失物招领处在二层。售票处在一层。失物招领处在哪一层？",
-      "reference_answer": "二层",
+      "prompt": "仅根据材料回答，仅输出楼层名称，不要解释。\n\n材料：青岚科技研发楼一层为访客接待大厅，二层为硬件测试室，三层为档案管理中心，四层为员工餐厅。新入职同事办理纸质合同归档，应当前往档案管理中心。\n\n问题：档案管理中心位于哪一层？",
+      "reference_answer": "三层",
       "rules": {
         "answers": [
-          "二层"
+          "三层",
+          "3层",
+          "三楼",
+          "3楼",
+          "第三层",
+          "第3层"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-02",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n松果小组周一由林悦值班，周二由周宁值班。周二谁值班？",
-      "reference_answer": "周宁",
+      "prompt": "仅根据材料回答，按“3月1日”格式仅输出最终日期，不要解释。\n\n材料：南湖青年创新赛日程安排如下：赛事宣讲会定于 8 月 5 日举行，参赛报名通道将于 8 月 19 日关闭，初赛作品上传截止于 8 月 27 日，决赛路演定于 9 月 6 日。\n\n问题：参赛报名截止日期是哪一天？",
+      "reference_answer": "8月19日",
       "rules": {
         "answers": [
-          "周宁"
+          "8月19日",
+          "8月19号",
+          "08月19日",
+          "08月19号"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-03",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n小站只在周三和周六接收旧报纸，其余日期不接收。周四是否接收？只答“是”或“否”。",
-      "reference_answer": "否",
+      "prompt": "仅根据材料回答，仅输出“可以”或“不可以”，不要解释。\n\n材料：明溪产业园门禁制度规定：持临时访客卡的人员仅可进入展厅与一层洽谈室，禁止进入生产车间与数据机房；持员工正式卡的人员可进入办公区与一层洽谈室。\n\n问题：持临时访客卡的人员能否进入数据机房？",
+      "reference_answer": "不可以",
       "rules": {
         "answers": [
+          "不可以",
+          "不能",
           "否"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-04",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n原计划在南门集合；通知改为在西门集合，时间不变。最终在哪个门集合？",
-      "reference_answer": "西门",
+      "prompt": "仅根据材料回答，仅输出负责人姓名，不要解释。\n\n材料：云杉秋季展览筹备组分工名单：程宇负责展板设计，范琳负责物料采购，钟昊负责媒体联络，丁瑶负责现场安保。\n\n问题：谁负责媒体联络？",
+      "reference_answer": "钟昊",
       "rules": {
         "answers": [
-          "西门"
+          "钟昊"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-05",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n红盒编号K7，蓝盒编号K9，绿盒编号K3。蓝盒的编号是什么？",
-      "reference_answer": "K9",
+      "prompt": "仅根据材料回答，仅输出楼层名称，不要解释。\n\n材料：青岚实验楼内，声学实验室归属硬件验证组管理，热力学实验室归属材料分析组管理，协议测试台归属固件研发组管理。楼层分布显示：硬件验证组在五层办公，材料分析组在六层办公，固件研发组在七层办公。\n\n问题：管理热力学实验室的团队在哪一层办公？",
+      "reference_answer": "六层",
       "rules": {
         "answers": [
-          "K9"
+          "六层",
+          "6层",
+          "六楼",
+          "6楼",
+          "第六层",
+          "第6层"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-06",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n甲车先到，丙车最后到，乙车在两者之间到达。第二个到达的是哪辆车？",
-      "reference_answer": "乙车",
+      "prompt": "仅根据材料回答，仅输出最终处理人姓名，不要解释。\n\n材料：工单 TK-309 最初由前台分派给高景川；高景川核查后发现涉及数据库权限，转交给运维组的罗佳琪；罗佳琪确认异常源自旧版接口代码，又转交给后端组的宋知夏；宋知夏因临时出差，在系统里将工单最终转派给同组的魏承宇接手并关闭。\n\n问题：工单 TK-309 的最终处理人是谁？",
+      "reference_answer": "魏承宇",
       "rules": {
         "answers": [
-          "乙车"
+          "魏承宇"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-07",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n短桥因维修关闭，行人须绕行长桥。短桥关闭的原因是什么？",
-      "reference_answer": "维修",
+      "prompt": "仅根据材料回答，仅输出更省钱的方案名称（“方案甲”或“方案乙”），不要解释。\n\n材料：顾客在晨星书局选购标价总计 400 元的图书，门店提供两种不可叠加的优惠方案：方案甲为“每满 150 元立减 30 元”；方案乙为“全场先打九折，再额外减 25 元”。\n\n问题：购买这批标价 400 元的图书，哪种方案实际支付更少？",
+      "reference_answer": "方案乙",
       "rules": {
         "answers": [
-          "维修"
+          "方案乙",
+          "乙"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-08",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n报名截止于5月12日，作品提交截止于5月19日。报名截止日期是什么？按“5月12日”格式回答。",
-      "reference_answer": "5月12日",
+      "prompt": "仅根据材料回答，仅输出模块名称，不要解释。\n\n材料：星河系统四个核心模块的正式上线记录如下（未按时间排序）：计费模块于 2026 年 4 月 18 日上线；风控模块在计费模块上线前 9 天完成上线；报表模块于 2026 年 4 月 12 日上线；消息模块比报表模块晚 5 天上线。\n\n问题：这四个模块中最早正式上线的是哪一个？",
+      "reference_answer": "风控模块",
       "rules": {
         "answers": [
-          "5月12日"
+          "风控模块",
+          "风控"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-09",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n活动每队4人。蓝队有林、王、赵、陈；赵临时退出，孙替补。最终蓝队是否包含赵？只答“是”或“否”。",
-      "reference_answer": "否",
+      "prompt": "仅根据材料回答，仅输出值班人姓名，不要解释。\n\n材料：运维中心本周原定排班表为：周一许晨、周二方宁、周三邱磊、周四江岚、周五严浩。周一下午，江岚与方宁互换了本周的值班日；周二晚上，方宁因突发高烧，又与严浩互换了各自调整后的值班日。\n\n问题：经过两次调班后，本周周四由谁值班？",
+      "reference_answer": "严浩",
       "rules": {
         "answers": [
-          "否"
+          "严浩"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-10",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n东库只存纸箱，西库只存木箱。需要领取木箱，应去哪座库？",
-      "reference_answer": "西库",
+      "prompt": "仅根据材料回答；若材料未提及，请仅输出“无法确定”，不要解释。\n\n材料：青岚园区新建成的晨光羽毛球馆共有 8 片标准室内场地，配备独立空调与淋浴间，每日开放时间为 09:00 至 22:00，园区员工凭工牌可在线预约场地。\n\n问题：晨光羽毛球馆每小时的场地收费标准是多少元？",
+      "reference_answer": "无法确定",
       "rules": {
         "answers": [
-          "西库"
+          "无法确定"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-11",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n任务A依赖任务B完成，任务B依赖任务C完成。三个任务中必须最先完成哪个？",
-      "reference_answer": "任务C",
+      "prompt": "请严格仅依据下方虚构设定材料作答，不要受现实常识影响；仅输出“左侧”或“右侧”，不要解释。\n\n材料：在虚构的“白鹭自贸特区”交通法规中，所有机动车与非机动车均强制靠道路左侧行驶，且环岛内采用顺时针方向通行；这一规定同时适用于特区内的市政公交与无人接驳车。\n\n问题：根据上述材料，白鹭自贸特区内的市政公交应当靠道路哪一侧行驶？",
+      "reference_answer": "左侧",
       "rules": {
         "answers": [
-          "任务C"
+          "左侧",
+          "左边",
+          "左"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-12",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n寄件单：收件人韩雪；寄件人杜林；经办人叶青。收件人是谁？",
-      "reference_answer": "韩雪",
+      "prompt": "仅根据材料回答，仅输出直属中心的完整名称，不要解释。\n\n材料：苍穹集团组织架构如下：集团下设“基础架构事业部”与“应用创新事业部”。基础架构事业部下辖“存储研发中心”和“网络工程中心”；应用创新事业部下辖“智能交互中心”和“行业方案中心”。各中心再细分为若干小组：对象存储组、冷备归档组隶属存储研发中心；内核转发组、边缘接入组隶属网络工程中心；语音引擎组隶属智能交互中心；能源交付组隶属行业方案中心。新调入的工程师徐知行目前归属边缘接入组。\n\n问题：徐知行所在的边缘接入组直属于哪一个中心？",
+      "reference_answer": "网络工程中心",
       "rules": {
         "answers": [
-          "韩雪"
+          "网络工程中心"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-13",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n小树在2024年加入小组，翌年转入绘画组。小树哪年转入绘画组？只答四位年份。",
-      "reference_answer": "2025",
+      "prompt": "仅根据材料回答，仅输出“允许”或“禁止”，不要解释。\n\n材料：《青岚研发数据安全规范》第 12 条规定：\n1. 总则：所有外部合作方人员一律禁止在未脱敏状态下访问生产日志库。\n2. 例外：已签署《三级保密协议》且持有安全部签发“临时诊断令牌”的外部驻场专家，允许在项目经理审批后于工作时段访问生产日志库。\n3. 特殊限制（优先级高于上述例外）：凡正在接受合规审计复核的项目，在审计冻结期内暂停一切外部人员的非脱敏访问，无论其是否持有临时诊断令牌。\n现状：外部驻场专家韩景明已签署《三级保密协议》，持有有效“临时诊断令牌”，并获得了项目经理审批，现于周三上午申请访问“星潮网关”生产日志库；但“星潮网关”项目目前正处于合规审计复核的审计冻结期内。\n\n问题：按上述规范，系统应当允许还是禁止韩景明此次访问？",
+      "reference_answer": "禁止",
       "rules": {
         "answers": [
-          "2025"
+          "禁止",
+          "不允许",
+          "拒绝"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-14",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n一号柜钥匙交给了阿青；阿青随后将这把钥匙交给阿宁。按最后一条记录，谁持有一号柜钥匙？",
-      "reference_answer": "阿宁",
+      "prompt": "仅根据材料回答，仅输出唯一符合条件的仓库编号，不要解释。\n\n材料：现有一笔发往“北岭市”的紧急冷链订单，需要一次性发出 120 件低温试剂且必须支持冷链航空发货。目前全国五个区域仓的情况如下：\n- 库存记录：W1 仓有 150 件，W2 仓有 95 件，W3 仓有 200 件，W4 仓有 140 件，W5 仓有 180 件。\n- 园区状态：W3 仓因周边道路施工实施 48 小时封闭管控，暂停一切出库；其余仓库运行正常。\n- 承运商覆盖：只有与“玄鸟冷航”签约的仓库支持冷链航空发货。W1 仓仅接入陆运“远帆物流”；W2 仓、W4 仓与 W5 仓均接入“玄鸟冷航”。\n- 航线限制：因北岭市近期航线调整，“玄鸟冷航”暂停从 W4 仓发往北岭市的直飞冷链业务，但 W5 仓至北岭市航线正常。\n\n问题：本次订单唯一可以发货的仓库编号是什么？",
+      "reference_answer": "W5",
       "rules": {
         "answers": [
-          "阿宁"
+          "W5",
+          "W5仓"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-15",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n预约记录只有房间号和使用日期，没有填写人数。能否从记录确定人数？只答“能”或“不能”。",
-      "reference_answer": "不能",
+      "prompt": "仅根据材料回答，按“15天”格式仅输出最终有效天数，不要解释。\n\n材料：\n- 《v1.0 客户退换货规则（2024 年发布）》：标准订单支持 7 天无理由退货、30 天质量问题换货，保修期 365 天。\n- 《v2.0 修订公告（2025 年发布）》：将无理由退货期限延长至 14 天，将质量问题换货期限延长至 60 天，其余未提及条款沿用 v1.0。\n- 《v3.0 特别通告（2026 年发布）》：即日起废止 v2.0 中关于“质量问题换货期限”的修订，该项恢复执行 v1.0 原定标准；同时保留 v2.0 对“无理由退货期限”的修订不变，并将保修期缩短至 180 天。\n\n问题：按现行全部有效规则，标准订单的质量问题换货期限是多少天？",
+      "reference_answer": "30天",
       "rules": {
         "answers": [
-          "不能"
+          "30天",
+          "30日",
+          "三十天",
+          "三十日",
+          "30"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-16",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n白卡可进入阅览室，黑卡可进入设备室；两者均不可进入仓库。哪种卡可进入设备室？",
-      "reference_answer": "黑卡",
+      "prompt": "仅根据材料回答；若材料中缺少必要信息导致无法准确计算，请仅输出“无法确定”，不要解释。\n\n材料：星澜微电子 2026 年上半年财务简报披露：公司当期实现营业收入 5.0 亿元，综合毛利率为 40%（对应毛利 2.0 亿元），当期投入研发费用 0.6 亿元。简报同时提到公司期内仍存在销售费用、管理费用以及所得税支出，但具体金额留待完整半年报披露。\n\n问题：根据上述材料，星澜微电子 2026 年上半年的净利润率是多少？",
+      "reference_answer": "无法确定",
       "rules": {
         "answers": [
-          "黑卡"
+          "无法确定"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-17",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n雪芽茶每盒30元，山泉水每瓶3元。材料中哪件商品按盒出售？",
-      "reference_answer": "雪芽茶",
+      "prompt": "仅根据材料回答，仅输出队伍名称，不要解释。\n\n材料：青岚杯算法邀请赛共有五支决赛队伍——玄武队、青龙队、朱雀队、白虎队、麒麟队，五支队伍最终积分互不相同，名次从第 1 名到第 5 名严格排列。已知：\n1. 青龙队名次高于白虎队，但低于玄武队；\n2. 朱雀队既不是第 1 名，也不是第 5 名；\n3. 麒麟队紧排在白虎队后面一位（即名次数字恰好比白虎队大 1）；\n4. 玄武队与朱雀队之间恰好隔着一支队伍。\n\n问题：最终获得第 3 名的是哪支队伍？",
+      "reference_answer": "朱雀队",
       "rules": {
         "answers": [
-          "雪芽茶"
+          "朱雀队",
+          "朱雀"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-18",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n灯亮表示机器待机，灯闪表示运行，灯灭表示断电。目前灯闪。机器处于什么状态？",
-      "reference_answer": "运行",
+      "prompt": "仅根据材料回答，仅输出承担连带赔偿责任的机构完整名称，不要解释。\n\n材料：根据《海川港冷链仓储三方协议》补充条款，对于并非由委托方“云杉生鲜”包装缺陷引起、而是因分包承运方“疾风冷运”在途控温失效导致的货物变质损失，尽管实际执行装卸作业的“北岸码头服务公司”曾出面协助复检并出具异常记录，但真正与“疾风冷运”共同向委托方承担连带赔偿责任的主体，既非仅负责装卸复检的“北岸码头服务公司”，也非提供保险经纪咨询的“安衡顾问公司”，而是负责统筹总包监管的“海川冷链运营公司”。\n\n问题：按该条款，除“疾风冷运”外，哪家机构须向委托方承担连带赔偿责任？",
+      "reference_answer": "海川冷链运营公司",
       "rules": {
         "answers": [
-          "运行"
+          "海川冷链运营公司"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-19",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n会议原定14:00，后推迟30分钟。最终开始时间是什么？用24小时制HH:MM回答。",
-      "reference_answer": "14:30",
+      "prompt": "仅根据材料回答，仅输出“允许”或“拒绝”，不要解释。\n\n材料：星云平台权限引擎采用“多角色权限取并集，且显式 DENY 优先于任何 ALLOW”的仲裁规则。当前三个角色的权限配置如下：\n- 角色 A（数据分析师）：对 `billing_db` 有 `ALLOW:READ`，对 `audit_log` 无配置。\n- 角色 B（安全审计员）：对 `audit_log` 有 `ALLOW:READ`，对 `billing_db` 有 `DENY:EXPORT`。\n- 角色 C（财务主管）：对 `billing_db` 有 `ALLOW:READ` 与 `ALLOW:EXPORT`，对 `audit_log` 无配置。\n用户沈墨同时被授予了角色 A、角色 B 和角色 C。\n\n问题：当沈墨向系统发起对 `billing_db` 的 `EXPORT` 请求时，权限引擎的最终判定结果是允许还是拒绝？",
+      "reference_answer": "拒绝",
       "rules": {
         "answers": [
-          "14:30"
+          "拒绝",
+          "不允许",
+          "禁止"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "qa-20",
       "category": "qa",
-      "prompt": "仅根据材料回答，只输出答案，不加解释。\n名册中小周负责摄影，小吴负责剪辑，小郑负责配音。谁负责剪辑？",
-      "reference_answer": "小吴",
+      "prompt": "仅根据材料回答，仅输出发生时间冲突的唯一任务编号，不要解释。\n\n材料：青岚云核心数据库计划于北京时间（UTC+8）2026 年 11 月 10 日 02:00 至 04:00 进行停机维护。现有四个自动化备份任务均按世界协调时间（UTC）调度执行，只要任务运行区间与停机维护窗口存在任何重叠（不含端点恰好相接）即视为冲突：\n- 任务 J-01：2026 年 11 月 9 日 16:00 至 17:30（UTC）\n- 任务 J-02：2026 年 11 月 9 日 18:30 至 19:15（UTC）\n- 任务 J-03：2026 年 11 月 9 日 20:00 至 21:00（UTC）\n- 任务 J-04：2026 年 11 月 10 日 02:30 至 03:30（UTC）\n\n问题：这四个任务中，哪一个与停机维护窗口存在时间冲突？",
+      "reference_answer": "J-02",
       "rules": {
         "answers": [
-          "小吴"
+          "J-02",
+          "任务J-02"
         ],
-        "normalization": "strip"
+        "normalization": "zh_strict"
       }
     },
     {
       "case_id": "math-01",
       "category": "math",
-      "prompt": "仓库有17盒彩笔，收到8盒又发出9盒，剩几盒？\n只输出数值及单位“盒”，不加解释。",
-      "reference_answer": "16盒",
+      "prompt": "云杉仓储中心周一早上共有 184 箱零配件。上午入库 6 批，每批 19 箱；下午发出 9 笔订单，每笔发出 14 箱；傍晚盘点时发现有 11 箱外包装破损需剔除出可用库存。此时可用库存还剩多少箱？\n仅输出最终数值和单位（单位为“箱”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "161箱",
       "rules": {
-        "expected": 16,
-        "unit": "盒",
+        "expected": 161,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "箱"
       }
     },
     {
       "case_id": "math-02",
       "category": "math",
-      "prompt": "每袋6颗糖，4袋共几颗？\n只输出数值及单位“颗”，不加解释。",
-      "reference_answer": "24颗",
+      "prompt": "一台便携扫描仪原价 1280 元，活动期间先按原价打 85 折，再在折后价基础上立减 68 元。最终成交价是多少元？\n仅输出最终数值和单位（单位为“元”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "1020元",
       "rules": {
-        "expected": 24,
-        "unit": "颗",
+        "expected": 1020,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "元",
+        "unit_aliases": [
+          "人民币"
+        ]
       }
     },
     {
       "case_id": "math-03",
       "category": "math",
-      "prompt": "45张卡片平均分给5人，每人几张？\n只输出数值及单位“张”，不加解释。",
-      "reference_answer": "9张",
+      "prompt": "一辆冷链货车从松江站出发前往青岚镇，全程 198 公里，一共行驶了 2 小时 45 分钟（途中无停留）。这辆货车的平均速度是多少公里/小时？\n仅输出最终数值和单位（单位为“公里/小时”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "72公里/小时",
       "rules": {
-        "expected": 9,
-        "unit": "张",
+        "expected": 72,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "公里/小时",
+        "unit_aliases": [
+          "km/h",
+          "千米/小时",
+          "公里每小时",
+          "千米每小时"
+        ]
       }
     },
     {
       "case_id": "math-04",
       "category": "math",
-      "prompt": "一件商品原价80元，按原价的75%出售，售价多少元？\n只输出数值及单位“元”，不加解释。",
-      "reference_answer": "60元",
+      "prompt": "海湾植物园的成人票每张 45 元，儿童票每张 25 元。一个亲子团一共购买了 18 张门票，总票款为 670 元。该亲子团购买了多少张成人票？\n仅输出最终数值和单位（单位为“张”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "11张",
       "rules": {
-        "expected": 60,
-        "unit": "元",
+        "expected": 11,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "张"
       }
     },
     {
       "case_id": "math-05",
       "category": "math",
-      "prompt": "走完3千米用了30分钟，平均每分钟多少米？\n只输出数值及单位“米/分钟”，不加解释。",
-      "reference_answer": "100米/分钟",
+      "prompt": "某园区宿舍实行三档月度阶梯电价：第 1 档为 0 至 200 度（含 200 度），每度 0.55 元；第 2 档为超出 200 度至 400 度（含 400 度）的部分，每度 0.70 元；第 3 档为超出 400 度的部分，每度 0.95 元。某月实际用电量为 460 度，该月应缴电费多少元？\n仅输出最终数值和单位（单位为“元”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "307元",
       "rules": {
-        "expected": 100,
-        "unit": "米/分钟",
+        "expected": 307,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "元",
+        "unit_aliases": [
+          "人民币"
+        ]
       }
     },
     {
       "case_id": "math-06",
       "category": "math",
-      "prompt": "长方形长8厘米、宽5厘米，周长多少厘米？\n只输出数值及单位“厘米”，不加解释。",
-      "reference_answer": "26厘米",
+      "prompt": "一项数据迁移工程，甲团队单独完成需要 12 天，乙团队单独完成需要 18 天。两队先合作工作 4 天后，甲团队撤离，剩余工作全部由乙团队单独继续完成。乙团队还需单独工作多少天才能完成全部工程？\n仅输出最终数值和单位（单位为“天”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "8天",
       "rules": {
-        "expected": 26,
-        "unit": "厘米",
+        "expected": 8,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "天",
+        "unit_aliases": [
+          "日"
+        ]
       }
     },
     {
       "case_id": "math-07",
       "category": "math",
-      "prompt": "长方形长8厘米、宽5厘米，面积多少平方厘米？\n只输出数值及单位“平方厘米”，不加解释。",
-      "reference_answer": "40平方厘米",
+      "prompt": "某企业采购 3 台单价 480 元的桌面路由器和 5 套单价 160 元的网线工具包。结账顺序如下：先对全部商品原价总和统一打 9 折；再按折后金额享受“每满 500 元减 40 元”的满减优惠（可累计多次，不设上限）；最后在满减后的金额基础上加收 6% 的服务税费。最终需支付多少元？\n仅输出最终数值和单位（单位为“元”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "1967.36元",
       "rules": {
-        "expected": 40,
-        "unit": "平方厘米",
+        "expected": 1967.36,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "元",
+        "unit_aliases": [
+          "人民币"
+        ]
       }
     },
     {
       "case_id": "math-08",
       "category": "math",
-      "prompt": "温度从零下3度升高8度，最终温度是多少度？\n只输出数值及单位“度”，不加解释。",
-      "reference_answer": "5度",
+      "prompt": "实验室将 200 克浓度为 15% 的盐水与 300 克浓度为 25% 的盐水充分混合，随后加热蒸发掉 100 克纯水（溶质无损失）。蒸发后所得盐水的质量百分比浓度是多少？\n仅输出最终数值和单位（单位为“%”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "26.25%",
       "rules": {
-        "expected": 5,
-        "unit": "度",
+        "expected": 26.25,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "%"
       }
     },
     {
       "case_id": "math-09",
       "category": "math",
-      "prompt": "2.5升水倒出0.75升，剩余多少升？\n只输出数值及单位“升”，不加解释。",
-      "reference_answer": "1.75升",
+      "prompt": "两列城际列车在平行双轨上相向行驶。甲列车车长 245 米，速度为 72 公里/小时；乙列车车长 280 米，速度为 108 公里/小时。从两车车头相遇开始，到两车车尾完全分离为止，一共经过多少秒？\n仅输出最终数值和单位（单位为“秒”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "10.5秒",
       "rules": {
-        "expected": 1.75,
-        "unit": "升",
+        "expected": 10.5,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "秒",
+        "unit_aliases": [
+          "s",
+          "秒钟"
+        ]
       }
     },
     {
       "case_id": "math-10",
       "category": "math",
-      "prompt": "三个数4、7、10的平均数是多少？\n只输出数值，不加单位和解释。",
-      "reference_answer": "7",
+      "prompt": "一个不透明的采样袋中装有 5 个红球、4 个蓝球和 3 个白球，除颜色外完全相同。从中一次性随机不放回地取出 3 个球，恰好取到 2 个红球和 1 个蓝球的概率是多少？以百分数表示，结果保留两位小数。\n仅输出最终数值和单位（单位为“%”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "18.18%",
       "rules": {
-        "expected": 7,
-        "unit": "",
-        "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "expected": 18.18,
+        "absolute_tolerance": 0.01,
+        "relative_tolerance": 0,
+        "unit": "%"
       }
     },
     {
       "case_id": "math-11",
       "category": "math",
-      "prompt": "某等差数列前三项为2、5、8，第六项是多少？\n只输出数值，不加单位和解释。",
-      "reference_answer": "17",
+      "prompt": "一台单卡推理工作站拥有 32 GB 可用显存。部署某量化模型时，模型权重固定占用 18.4 GB，推理引擎运行时与激活缓冲固定预留 2.6 GB，剩余显存全部用于 KV 缓存。已知该配置下每 1K 上下文占用 0.35 GB KV 缓存显存。在不触发显存溢出的前提下，最多支持多少 K 上下文？（向下取整为整数）\n仅输出最终数值和单位（单位为“K”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "31K",
       "rules": {
-        "expected": 17,
-        "unit": "",
+        "expected": 31,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "K",
+        "unit_aliases": [
+          "k"
+        ]
       }
     },
     {
       "case_id": "math-12",
       "category": "math",
-      "prompt": "甲比乙多4张票，两人共有20张票，甲有几张票？\n只输出数值及单位“张”，不加解释。",
-      "reference_answer": "12张",
+      "prompt": "在 1 到 620（含 1 和 620）的所有正整数中，能被 3 整除或者能被 5 整除，但不能被 15 整除的整数共有多少个？\n仅输出最终数值和单位（单位为“个”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "248个",
       "rules": {
-        "expected": 12,
-        "unit": "张",
+        "expected": 248,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "个"
       }
     },
     {
       "case_id": "math-13",
       "category": "math",
-      "prompt": "今天是星期二，10天后是星期几？只用数字1至7表示周一至周日。\n只输出数值，不加单位和解释。",
-      "reference_answer": "5",
+      "prompt": "某传感器工厂有甲、乙两条装配线生产同型号芯片。甲产线占总产量的 65%，次品率为 2%；乙产线占总产量的 35%，次品率为 5%。质检员从混合后的全部产品中随机抽检出一件次品，这件次品来自乙产线的概率是多少？以百分数表示，结果保留两位小数。\n仅输出最终数值和单位（单位为“%”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "57.38%",
       "rules": {
-        "expected": 5,
-        "unit": "",
-        "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "expected": 57.38,
+        "absolute_tolerance": 0.01,
+        "relative_tolerance": 0,
+        "unit": "%"
       }
     },
     {
       "case_id": "math-14",
       "category": "math",
-      "prompt": "时钟从09:40走到11:05，经过多少分钟？\n只输出数值及单位“分钟”，不加解释。",
-      "reference_answer": "85分钟",
+      "prompt": "甲、乙、丙、丁、戊、己共 6 名工程师排成一横排合影。要求同时满足以下三个条件：（1）甲不能排在最左侧第 1 个位置；（2）乙不能排在最右侧第 6 个位置；（3）甲和乙不能相邻。一共有多少种不同的排法？\n仅输出最终数值和单位（单位为“种”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "312种",
       "rules": {
-        "expected": 85,
-        "unit": "分钟",
+        "expected": 312,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "种"
       }
     },
     {
       "case_id": "math-15",
       "category": "math",
-      "prompt": "有红球3个、蓝球2个，每个球被等概率抽到。抽到蓝球的概率是多少？用0到1的小数回答。\n只输出数值，不加单位和解释。",
-      "reference_answer": "0.4",
+      "prompt": "某仓库有一批零件需要分装清点：每 5 个装一盒会余下 3 个；每 7 个装一盒会余下 4 个；每 9 个装一盒会余下 1 个。这批零件最少有多少个？（零件数量为正整数）\n仅输出最终数值和单位（单位为“个”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "298个",
       "rules": {
-        "expected": 0.4,
-        "unit": "",
+        "expected": 298,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "个"
       }
     },
     {
       "case_id": "math-16",
       "category": "math",
-      "prompt": "一个数乘3再加2得到23，这个数是多少？\n只输出数值，不加单位和解释。",
-      "reference_answer": "7",
+      "prompt": "行政部门需要将 5 份内容各不相同的年度考核表装入 5 个印有对应员工姓名的信封，每个信封装 1 份。要求恰好有 1 份考核表装入了姓名正确的信封，其余 4 份全部装错（均未装入对应姓名的信封），共有多少种不同的装法？\n仅输出最终数值和单位（单位为“种”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "45种",
       "rules": {
-        "expected": 7,
-        "unit": "",
+        "expected": 45,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "种"
       }
     },
     {
       "case_id": "math-17",
       "category": "math",
-      "prompt": "七个人每两个人握手一次，共握手多少次？\n只输出数值及单位“次”，不加解释。",
-      "reference_answer": "21次",
+      "prompt": "在一个 5 列 4 行的二维格点网格中（0 ≤ x ≤ 4，0 ≤ y ≤ 3），起点为 (0, 0)，终点为 (4, 3)。每次移动只能向右走 1 格（x 增加 1）或向下走 1 格（y 增加 1），不能越出网格边界。已知格点 (1, 1) 和 (2, 2) 为障碍格无法经过，其余格点均可通行。从起点到终点共有多少条不同的可行路径？\n仅输出最终数值和单位（单位为“条”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "9条",
       "rules": {
-        "expected": 21,
-        "unit": "次",
+        "expected": 9,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "条"
       }
     },
     {
       "case_id": "math-18",
       "category": "math",
-      "prompt": "17个零件每盒最多装5个，装完至少需要几个盒子？\n只输出数值及单位“个”，不加解释。",
-      "reference_answer": "4个",
+      "prompt": "某制造车间每周最多可用特种合金 52 吨、精密工时 46 小时，用于生产甲、乙两种工业模块（产量均为非负整数件）。生产 1 件甲模块需消耗 4 吨合金和 3 小时工时，获利 7 万元；生产 1 件乙模块需消耗 3 吨合金和 5 小时工时，获利 9 万元。在不超过资源上限的前提下，该车间每周可获得的最大总利润是多少万元？\n仅输出最终数值和单位（单位为“万元”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "97万元",
       "rules": {
-        "expected": 4,
-        "unit": "个",
+        "expected": 97,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "万元",
+        "unit_aliases": [
+          "万"
+        ]
       }
     },
     {
       "case_id": "math-19",
       "category": "math",
-      "prompt": "计算10除以3，结果保留两位小数。\n只输出数值，不加单位和解释。",
-      "reference_answer": "3.33",
+      "prompt": "连续独立抛掷 5 次质地均匀的硬币（每次正面与反面朝上的概率均为 50%），5 次结果中至少出现一次连续两次正面朝上的概率是多少？以百分数表示，结果四舍五入保留两位小数。\n仅输出最终数值和单位（单位为“%”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "59.38%",
       "rules": {
-        "expected": 3.33,
-        "unit": "",
-        "absolute_tolerance": 0.005,
-        "relative_tolerance": 0
+        "expected": 59.38,
+        "absolute_tolerance": 0.01,
+        "relative_tolerance": 0,
+        "unit": "%"
       }
     },
     {
       "case_id": "math-20",
       "category": "math",
-      "prompt": "数列1、1、2、3、5中，从第三项起每项等于前两项之和。第八项是多少？\n只输出数值，不加单位和解释。",
-      "reference_answer": "21",
+      "prompt": "一个双节点计算集群从 09:00 开始运行，09:00 前队列为空。每个正常节点每 10 分钟可均匀处理 30 个任务（双节点满载时每 10 分钟处理 60 个任务）。任务按以下三个阶段连续均匀到达并处理：\n1. 09:00 至 09:25（共 25 分钟）：双节点正常运行，突发流量使任务以每 10 分钟 84 个的速率到达；\n2. 09:25 至 10:05（共 40 分钟）：到达速率回落至每 10 分钟 42 个，但 1 个节点故障下线，仅剩 1 个节点处理；\n3. 10:05 起：故障节点恢复，双节点满载处理，到达速率保持每 10 分钟 42 个，直至积压队列彻底清空。\n从 09:00 开始计算，一共经过多少分钟后积压任务恰好彻底清空？\n仅输出最终数值和单位（单位为“分钟”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "125分钟",
       "rules": {
-        "expected": 21,
-        "unit": "",
+        "expected": 125,
         "absolute_tolerance": 0,
-        "relative_tolerance": 0
+        "relative_tolerance": 0,
+        "unit": "分钟",
+        "unit_aliases": [
+          "分",
+          "min"
+        ]
       }
     },
     {
       "case_id": "classification-01",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：包裹三天没有更新运输位置，请查询。",
-      "reference_answer": "物流",
+      "prompt": "请将以下电商平台用户工单归入最准确的一个类别。\n候选标签：\n- 物流履约：商品发货、运输时效、派送异常、破损或签收问题。\n- 账务退款：扣款金额异常、重复收费、退款进度、发票或优惠结算问题。\n- 系统故障：网页/客户端报错、崩溃、卡死、支付接口异常或功能不可用等技术问题。\n- 合规投诉：售假举报、虚假宣传、资质造假、侵犯隐私或违规经营行为。\n仅输出最准确的一个类别标签，不要解释。\n工单内容：我在云集优选下的家电订单三天前就显示到达本市分拨中心，但物流轨迹此后一直没有更新，拨打承运快递网点电话也始终无人接听，请核查包裹是否遗失并催促尽快派送。",
+      "reference_answer": "物流履约",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "物流履约",
+          "账务退款",
+          "系统故障",
+          "合规投诉"
         ],
-        "expected": "物流"
+        "expected": "物流履约"
       }
     },
     {
       "case_id": "classification-02",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：同一笔订单被扣款两次，请核对。",
-      "reference_answer": "账务",
+      "prompt": "请将以下电商平台用户工单归入最准确的一个类别。\n候选标签：\n- 物流履约：商品发货、运输时效、派送异常、破损或签收问题。\n- 账务退款：扣款金额异常、重复收费、退款进度、发票或优惠结算问题。\n- 系统故障：网页/客户端报错、崩溃、卡死、支付接口异常或功能不可用等技术问题。\n- 合规投诉：售假举报、虚假宣传、资质造假、侵犯隐私或违规经营行为。\n仅输出最准确的一个类别标签，不要解释。\n工单内容：昨天申请的退货包裹仓库已在上午签收，订单详情页也显示退款成功，但我绑定的银行卡只退回了 320 元商品款，下单时单独勾选支付的 18 元保价费没有一并原路退回，请核实补退。",
+      "reference_answer": "账务退款",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "物流履约",
+          "账务退款",
+          "系统故障",
+          "合规投诉"
         ],
-        "expected": "账务"
+        "expected": "账务退款"
       }
     },
     {
       "case_id": "classification-03",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：应用打开后立即闪退，无法操作。",
-      "reference_answer": "技术",
+      "prompt": "请将以下电商平台用户工单归入最准确的一个类别。\n候选标签：\n- 物流履约：商品发货、运输时效、派送异常、破损或签收问题。\n- 账务退款：扣款金额异常、重复收费、退款进度、发票或优惠结算问题。\n- 系统故障：网页/客户端报错、崩溃、卡死、支付接口异常或功能不可用等技术问题。\n- 合规投诉：售假举报、虚假宣传、资质造假、侵犯隐私或违规经营行为。\n仅输出最准确的一个类别标签，不要解释。\n工单内容：今天将客户端升级到 5.4 版本后，只要在“我的收藏”里点开任意商品详情页，应用就会立刻闪退回手机桌面；切换 Wi-Fi 与 5G 网络并卸载重装后依然稳定复现。",
+      "reference_answer": "系统故障",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "物流履约",
+          "账务退款",
+          "系统故障",
+          "合规投诉"
         ],
-        "expected": "技术"
+        "expected": "系统故障"
       }
     },
     {
       "case_id": "classification-04",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：你们周末的营业时间是什么？",
-      "reference_answer": "其他",
+      "prompt": "请将以下电商平台用户工单归入最准确的一个类别。\n候选标签：\n- 物流履约：商品发货、运输时效、派送异常、破损或签收问题。\n- 账务退款：扣款金额异常、重复收费、退款进度、发票或优惠结算问题。\n- 系统故障：网页/客户端报错、崩溃、卡死、支付接口异常或功能不可用等技术问题。\n- 合规投诉：售假举报、虚假宣传、资质造假、侵犯隐私或违规经营行为。\n仅输出最准确的一个类别标签，不要解释。\n工单内容：某入驻店铺在主图和详情页宣称其便携净水器通过了“国家一级医疗器械认证”，但在监管公示平台查不到该编号，收到的实机外包装也未标注生产许可证号，现正式举报该商家虚假宣传与违规售卖。",
+      "reference_answer": "合规投诉",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "物流履约",
+          "账务退款",
+          "系统故障",
+          "合规投诉"
         ],
-        "expected": "其他"
+        "expected": "合规投诉"
       }
     },
     {
       "case_id": "classification-05",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：快递显示签收，但收件处没有包裹。",
-      "reference_answer": "物流",
+      "prompt": "请将以下电商平台用户工单归入最准确的一个类别。\n候选标签：\n- 物流履约：商品发货、运输时效、派送异常、破损或签收问题。\n- 账务退款：扣款金额异常、重复收费、退款进度、发票或优惠结算问题。\n- 系统故障：网页/客户端报错、崩溃、卡死、支付接口异常或功能不可用等技术问题。\n- 合规投诉：售假举报、虚假宣传、资质造假、侵犯隐私或违规经营行为。\n仅输出最准确的一个类别标签，不要解释。\n工单内容：你们大促体验实在太差，前两天下单的另一笔日用品到现在还没揽收，催了两次也没人管。不过现在最紧急的是我刚选好的采购单根本无法结账——点击“立即支付”后页面持续弹出“502 Bad Gateway”，换了三台电脑和两个浏览器全都卡死在这里，眼看就要截单，请技术先解决支付页面报错问题。",
+      "reference_answer": "系统故障",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "物流履约",
+          "账务退款",
+          "系统故障",
+          "合规投诉"
         ],
-        "expected": "物流"
+        "expected": "系统故障"
       }
     },
     {
       "case_id": "classification-06",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：请为这笔已付款订单开具发票。",
-      "reference_answer": "账务",
+      "prompt": "请根据以下后端与基础设施故障排查记录，归类其最准确的根本原因。\n候选标签：\n- 并发竞态：多线程/多实例在缺乏同步锁或原子约束下并发读写共享状态导致结果错乱或超发。\n- 内存泄漏：进程持续分配内存或连接句柄等资源却未释放，导致常驻内存持续攀升直至资源耗尽或被杀。\n- 配置漂移：不同节点、环境或发布周期之间的配置被手动修改或未同步，导致实际生效配置与预期不一致。\n- 网络超时：因底层链路丢包、路由抖动或对端响应迟缓，导致网络建连或读写等待超时中断。\n仅输出最准确的一个类别标签，不要解释。\n故障记录：高并发抢券压测期间，一张预设库存 100 张的优惠券实际发放了 104 张。排查代码发现服务先查询剩余库存，再在应用层判断大于零后执行扣减写入，两步操作未放在同一事务或乐观锁条件中；单线程回放完全正常，仅在并发请求超过每秒 80 次时稳定复现。",
+      "reference_answer": "并发竞态",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "并发竞态",
+          "内存泄漏",
+          "配置漂移",
+          "网络超时"
         ],
-        "expected": "账务"
+        "expected": "并发竞态"
       }
     },
     {
       "case_id": "classification-07",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：点击保存按钮后界面报错。",
-      "reference_answer": "技术",
+      "prompt": "请根据以下后端与基础设施故障排查记录，归类其最准确的根本原因。\n候选标签：\n- 并发竞态：多线程/多实例在缺乏同步锁或原子约束下并发读写共享状态导致结果错乱或超发。\n- 内存泄漏：进程持续分配内存或连接句柄等资源却未释放，导致常驻内存持续攀升直至资源耗尽或被杀。\n- 配置漂移：不同节点、环境或发布周期之间的配置被手动修改或未同步，导致实际生效配置与预期不一致。\n- 网络超时：因底层链路丢包、路由抖动或对端响应迟缓，导致网络建连或读写等待超时中断。\n仅输出最准确的一个类别标签，不要解释。\n故障记录：图像转码守护进程刚启动时常驻内存仅 320 MB，随后每处理约一万张图片就稳定上涨 180 MB，即便夜间零流量时段也从不回落。分析堆转储发现，全局哈希表持续保留了临时解码缓冲区引用且任务结束后从未清理，运行约三天后必然触发 OOM Killer 强杀。",
+      "reference_answer": "内存泄漏",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "并发竞态",
+          "内存泄漏",
+          "配置漂移",
+          "网络超时"
         ],
-        "expected": "技术"
+        "expected": "内存泄漏"
       }
     },
     {
       "case_id": "classification-08",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：我想了解线下门店的位置。",
-      "reference_answer": "其他",
+      "prompt": "请根据以下后端与基础设施故障排查记录，归类其最准确的根本原因。\n候选标签：\n- 并发竞态：多线程/多实例在缺乏同步锁或原子约束下并发读写共享状态导致结果错乱或超发。\n- 内存泄漏：进程持续分配内存或连接句柄等资源却未释放，导致常驻内存持续攀升直至资源耗尽或被杀。\n- 配置漂移：不同节点、环境或发布周期之间的配置被手动修改或未同步，导致实际生效配置与预期不一致。\n- 网络超时：因底层链路丢包、路由抖动或对端响应迟缓，导致网络建连或读写等待超时中断。\n仅输出最准确的一个类别标签，不要解释。\n故障记录：支付回调集群的 6 台节点运行完全相同的容器镜像，但唯独 4 号节点在每次验签时都报错失败。逐项比对发现，三个月前有人临时排查问题时直接在 4 号宿主机挂载目录手动改过密钥轮换开关并忘记同步回配置中心，而常规发布流程不会覆盖该本地文件。",
+      "reference_answer": "配置漂移",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "并发竞态",
+          "内存泄漏",
+          "配置漂移",
+          "网络超时"
         ],
-        "expected": "其他"
+        "expected": "配置漂移"
       }
     },
     {
       "case_id": "classification-09",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：货物预计什么时候送到？",
-      "reference_answer": "物流",
+      "prompt": "请根据以下后端与基础设施故障排查记录，归类其最准确的根本原因。\n候选标签：\n- 并发竞态：多线程/多实例在缺乏同步锁或原子约束下并发读写共享状态导致结果错乱或超发。\n- 内存泄漏：进程持续分配内存或连接句柄等资源却未释放，导致常驻内存持续攀升直至资源耗尽或被杀。\n- 配置漂移：不同节点、环境或发布周期之间的配置被手动修改或未同步，导致实际生效配置与预期不一致。\n- 网络超时：因底层链路丢包、路由抖动或对端响应迟缓，导致网络建连或读写等待超时中断。\n仅输出最准确的一个类别标签，不要解释。\n故障记录：凌晨跨区域数据同步任务连续三次失败，源库与目标库本机监控显示 CPU、内存和磁盘 I/O 均低于 20%，也无锁等待记录。抓包显示数据包经过华东至华北专线核心路由器时存在约 12% 的 TCP 重传与数秒级丢包，客户端等待对端响应超过 30 秒后主动断开。",
+      "reference_answer": "网络超时",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "并发竞态",
+          "内存泄漏",
+          "配置漂移",
+          "网络超时"
         ],
-        "expected": "物流"
+        "expected": "网络超时"
       }
     },
     {
       "case_id": "classification-10",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：退款已申请七天，金额还没有到账。",
-      "reference_answer": "账务",
+      "prompt": "请根据以下后端与基础设施故障排查记录，归类其最准确的根本原因。\n候选标签：\n- 并发竞态：多线程/多实例在缺乏同步锁或原子约束下并发读写共享状态导致结果错乱或超发。\n- 内存泄漏：进程持续分配内存或连接句柄等资源却未释放，导致常驻内存持续攀升直至资源耗尽或被杀。\n- 配置漂移：不同节点、环境或发布周期之间的配置被手动修改或未同步，导致实际生效配置与预期不一致。\n- 网络超时：因底层链路丢包、路由抖动或对端响应迟缓，导致网络建连或读写等待超时中断。\n仅输出最准确的一个类别标签，不要解释。\n故障记录：新版报表导出服务上线后，监控面板频繁告警称获取上游数据库连接超时，重启实例后前六小时恢复正常，随后延迟持续恶化直至全面报错。排查确认底层网络 RTT 稳定在 0.8 毫秒以内且数据库负载极低，真正原因是异常分支中漏关了已借出的数据库连接句柄与关联流式结果集，导致进程持有的连接对象与堆内缓冲不断累积永不释放，最终耗尽连接池与常驻内存。",
+      "reference_answer": "内存泄漏",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "并发竞态",
+          "内存泄漏",
+          "配置漂移",
+          "网络超时"
         ],
-        "expected": "账务"
+        "expected": "内存泄漏"
       }
     },
     {
       "case_id": "classification-11",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：网页图片无法加载，刷新也无效。",
-      "reference_answer": "技术",
+      "prompt": "请评估以下商业合同条款的风险性质，归入最准确的一个类别。\n候选标签：\n- 权责失衡：双方违约责任、赔偿上限或免责范围设定极度不对等，将主要风险单向转嫁给一方。\n- 隐性违约：通过模糊、严苛或正常履约中极易触碰的附带条件自动认定一方违约并施加重罚。\n- 单方变更：允许一方无需对方书面同意即可单方面调整价格、服务标准或核心约定并强制生效。\n- 常规条款：双方权利义务对等、程序透明合理、符合普遍商业惯例的正常条款。\n仅输出最准确的一个类别标签，不要解释。\n条款文本：为适应云资源成本波动及产品迭代需要，服务方有权随时在官网公告栏发布新版计费标准与功能调整方案，公告满三个自然日即视为对本协议的正式修订并自动约束客户；若客户不接受调整，仍须按修订后的费率结清当期签约年度内的全部剩余款项。",
+      "reference_answer": "单方变更",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "权责失衡",
+          "隐性违约",
+          "单方变更",
+          "常规条款"
         ],
-        "expected": "技术"
+        "expected": "单方变更"
       }
     },
     {
       "case_id": "classification-12",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：感谢客服耐心解答，服务很好。",
-      "reference_answer": "其他",
+      "prompt": "请评估以下商业合同条款的风险性质，归入最准确的一个类别。\n候选标签：\n- 权责失衡：双方违约责任、赔偿上限或免责范围设定极度不对等，将主要风险单向转嫁给一方。\n- 隐性违约：通过模糊、严苛或正常履约中极易触碰的附带条件自动认定一方违约并施加重罚。\n- 单方变更：允许一方无需对方书面同意即可单方面调整价格、服务标准或核心约定并强制生效。\n- 常规条款：双方权利义务对等、程序透明合理、符合普遍商业惯例的正常条款。\n仅输出最准确的一个类别标签，不要解释。\n条款文本：若客户逾期付款超过五个工作日，须按合同总额的百分之二十支付违约金并赔偿服务方全部直接及间接损失；反之，即便因服务方重大过失导致客户核心业务数据永久损毁或服务连续中断超过七天，服务方的累计赔偿上限在任何情况下均不超过最近一个月服务费的百分之十。",
+      "reference_answer": "权责失衡",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "权责失衡",
+          "隐性违约",
+          "单方变更",
+          "常规条款"
         ],
-        "expected": "其他"
+        "expected": "权责失衡"
       }
     },
     {
       "case_id": "classification-13",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：寄出的包裹一直停留在分拣中心。",
-      "reference_answer": "物流",
+      "prompt": "请评估以下商业合同条款的风险性质，归入最准确的一个类别。\n候选标签：\n- 权责失衡：双方违约责任、赔偿上限或免责范围设定极度不对等，将主要风险单向转嫁给一方。\n- 隐性违约：通过模糊、严苛或正常履约中极易触碰的附带条件自动认定一方违约并施加重罚。\n- 单方变更：允许一方无需对方书面同意即可单方面调整价格、服务标准或核心约定并强制生效。\n- 常规条款：双方权利义务对等、程序透明合理、符合普遍商业惯例的正常条款。\n仅输出最准确的一个类别标签，不要解释。\n条款文本：客户承诺服务期内所有接入终端始终运行服务方认可的最新安全补丁，且任意子账号连续七日内不得出现超过两次异地登录或接口调用峰值超出历史均值百分之三十的情形；系统日志一旦监测到上述任一情形，无论是否造成实际安全事故，均自动构成客户重大违约，服务方有权没收全部保证金并追索合同余款。",
+      "reference_answer": "隐性违约",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "权责失衡",
+          "隐性违约",
+          "单方变更",
+          "常规条款"
         ],
-        "expected": "物流"
+        "expected": "隐性违约"
       }
     },
     {
       "case_id": "classification-14",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：付款账单上的总金额与订单不一致。",
-      "reference_answer": "账务",
+      "prompt": "请评估以下商业合同条款的风险性质，归入最准确的一个类别。\n候选标签：\n- 权责失衡：双方违约责任、赔偿上限或免责范围设定极度不对等，将主要风险单向转嫁给一方。\n- 隐性违约：通过模糊、严苛或正常履约中极易触碰的附带条件自动认定一方违约并施加重罚。\n- 单方变更：允许一方无需对方书面同意即可单方面调整价格、服务标准或核心约定并强制生效。\n- 常规条款：双方权利义务对等、程序透明合理、符合普遍商业惯例的正常条款。\n仅输出最准确的一个类别标签，不要解释。\n条款文本：因地震、台风、战争或政府颁布强制性停业命令等不可抗力事件导致任一方无法履行本协议义务的，受影响方应在事件发生后五个工作日内书面通知对方并提供官方证明文件；在不可抗力持续期间，受影响方相应义务中止履行且互不承担违约责任。若该事件持续超过六十日，双方均有权书面通知对方解除协议并按已实际交付的服务据实结算。",
+      "reference_answer": "常规条款",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "权责失衡",
+          "隐性违约",
+          "单方变更",
+          "常规条款"
         ],
-        "expected": "账务"
+        "expected": "常规条款"
       }
     },
     {
       "case_id": "classification-15",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：软件登录后一直白屏。",
-      "reference_answer": "技术",
+      "prompt": "请评估以下商业合同条款的风险性质，归入最准确的一个类别。\n候选标签：\n- 权责失衡：双方违约责任、赔偿上限或免责范围设定极度不对等，将主要风险单向转嫁给一方。\n- 隐性违约：通过模糊、严苛或正常履约中极易触碰的附带条件自动认定一方违约并施加重罚。\n- 单方变更：允许一方无需对方书面同意即可单方面调整价格、服务标准或核心约定并强制生效。\n- 常规条款：双方权利义务对等、程序透明合理、符合普遍商业惯例的正常条款。\n仅输出最准确的一个类别标签，不要解释。\n条款文本：为了持续向贵司提供更灵活优质的数字化体验，本平台将定期优化服务目录与数据留存策略。每当平台发布体验升级通告后，原附件中约定的离线导出接口保留期、免费存储额度与专属客服响应时限均以最新通告文本为准，无需双方另行签署补充协议；客户继续登录管理后台即视为无条件接受全部新约定。",
+      "reference_answer": "单方变更",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "权责失衡",
+          "隐性违约",
+          "单方变更",
+          "常规条款"
         ],
-        "expected": "技术"
+        "expected": "单方变更"
       }
     },
     {
       "case_id": "classification-16",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：请问是否正在招聘客服人员？",
-      "reference_answer": "其他",
+      "prompt": "请识别以下中文论证段落中最主要的一类逻辑谬误。\n候选标签：\n- 偷换概念：论证过程中暗中改变同一核心词语的含义或外延。\n- 以偏概全：仅凭少数局部特例就仓促推广为普遍结论。\n- 循环论证：把待证结论换种说法直接当作前提来证明其自身。\n- 因果倒置：把实际上的结果误当作原因，颠倒因果逻辑顺序。\n仅输出最准确的一个类别标签，不要解释。\n论证段落：公司制度明文规定“所有员工都享有平等的发展机会”，而技术部的核心代码库属于公司最重要的发展资产，因此行政、财务等非研发岗位的员工也理应直接获得核心代码库的读写权限，否则公司就违背了自己关于平等发展的承诺。",
+      "reference_answer": "偷换概念",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "偷换概念",
+          "以偏概全",
+          "循环论证",
+          "因果倒置"
         ],
-        "expected": "其他"
+        "expected": "偷换概念"
       }
     },
     {
       "case_id": "classification-17",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：快递员把包裹送到了隔壁楼，请协助找回。",
-      "reference_answer": "物流",
+      "prompt": "请识别以下中文论证段落中最主要的一类逻辑谬误。\n候选标签：\n- 偷换概念：论证过程中暗中改变同一核心词语的含义或外延。\n- 以偏概全：仅凭少数局部特例就仓促推广为普遍结论。\n- 循环论证：把待证结论换种说法直接当作前提来证明其自身。\n- 因果倒置：把实际上的结果误当作原因，颠倒因果逻辑顺序。\n仅输出最准确的一个类别标签，不要解释。\n论证段落：我上个月联系过三家位于城南工业园区的模具代工厂，结果其中两家延期交货、一家良品率不达标。由此可见，整个华南地区的精密模具制造业都已经陷入管理滑坡，今年完全不值得在华南寻找任何供应商。",
+      "reference_answer": "以偏概全",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "偷换概念",
+          "以偏概全",
+          "循环论证",
+          "因果倒置"
         ],
-        "expected": "物流"
+        "expected": "以偏概全"
       }
     },
     {
       "case_id": "classification-18",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：请修改发票上的购买方抬头。",
-      "reference_answer": "账务",
+      "prompt": "请识别以下中文论证段落中最主要的一类逻辑谬误。\n候选标签：\n- 偷换概念：论证过程中暗中改变同一核心词语的含义或外延。\n- 以偏概全：仅凭少数局部特例就仓促推广为普遍结论。\n- 循环论证：把待证结论换种说法直接当作前提来证明其自身。\n- 因果倒置：把实际上的结果误当作原因，颠倒因果逻辑顺序。\n仅输出最准确的一个类别标签，不要解释。\n论证段落：这套新一代智能风控引擎的拦截准确率绝对值得信赖，因为所有经它放行的交易都通过了高度可靠的自动化安全校验；而我们之所以确信它的自动化安全校验高度可靠，正是因为这套引擎本身拥有极高水准的风险识别能力。",
+      "reference_answer": "循环论证",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "偷换概念",
+          "以偏概全",
+          "循环论证",
+          "因果倒置"
         ],
-        "expected": "账务"
+        "expected": "循环论证"
       }
     },
     {
       "case_id": "classification-19",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：新版本安装时提示文件损坏。",
-      "reference_answer": "技术",
+      "prompt": "请识别以下中文论证段落中最主要的一类逻辑谬误。\n候选标签：\n- 偷换概念：论证过程中暗中改变同一核心词语的含义或外延。\n- 以偏概全：仅凭少数局部特例就仓促推广为普遍结论。\n- 循环论证：把待证结论换种说法直接当作前提来证明其自身。\n- 因果倒置：把实际上的结果误当作原因，颠倒因果逻辑顺序。\n仅输出最准确的一个类别标签，不要解释。\n论证段落：城市体检数据显示，凡是急救车出动频次越高的社区，居民突发心血管急症的比例也显著偏高。这说明频繁在社区穿梭的急救车及其刺耳的警笛声对居民健康造成了严重刺激，市政府应当削减这些社区的急救车派遣频次，以降低当地的急症发病率。",
+      "reference_answer": "因果倒置",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "偷换概念",
+          "以偏概全",
+          "循环论证",
+          "因果倒置"
         ],
-        "expected": "技术"
+        "expected": "因果倒置"
       }
     },
     {
       "case_id": "classification-20",
       "category": "classification",
-      "prompt": "将以下客服消息归类，只输出一个标签。\n物流：运输、派送、收货问题；账务：扣款、退款、发票问题；技术：软件故障；其他：不属于前三类的消息。\n消息：我希望下次推出绿色款式。",
-      "reference_answer": "其他",
+      "prompt": "请识别以下中文论证段落中最主要的一类逻辑谬误。\n候选标签：\n- 偷换概念：论证过程中暗中改变同一核心词语的含义或外延。\n- 以偏概全：仅凭少数局部特例就仓促推广为普遍结论。\n- 循环论证：把待证结论换种说法直接当作前提来证明其自身。\n- 因果倒置：把实际上的结果误当作原因，颠倒因果逻辑顺序。\n仅输出最准确的一个类别标签，不要解释。\n论证段落：某款离线笔记软件一直对外宣称自己“完全免费”，产品经理却在直播中辩称：只要用户下载安装包时不收一分钱，这就叫免费；至于云端同步、全文检索和导出文档这些核心功能按年订阅收费，属于增值服务而非软件本体收费，所以宣传“完全免费”没有任何问题。",
+      "reference_answer": "偷换概念",
       "rules": {
         "labels": [
-          "物流",
-          "账务",
-          "技术",
-          "其他"
+          "偷换概念",
+          "以偏概全",
+          "循环论证",
+          "因果倒置"
         ],
-        "expected": "其他"
+        "expected": "偷换概念"
       }
     },
     {
       "case_id": "structured-01",
       "category": "structured",
-      "prompt": "联系人叫林青，城市为杭州，邮编未知。输出name字符串和address对象；address含city字符串、zip空值。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"name\": \"林青\", \"address\": {\"city\": \"杭州\", \"zip\": null}}",
+      "prompt": "供应商档案：名称为“青禾仪器”，省份为“江苏省”，城市为“苏州”，街道地址未登记。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含字段 `vendor`（字符串）和 `location`（对象）；`location` 包含 `province`（字符串）、`city`（字符串）、`street`（字符串或 `null`，未登记时填 `null`）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"vendor\": \"青禾仪器\", \"location\": {\"province\": \"江苏省\", \"city\": \"苏州\", \"street\": null}}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "name": {
+            "vendor": {
               "type": "string"
             },
-            "address": {
+            "location": {
               "type": "object",
               "properties": {
+                "province": {
+                  "type": "string"
+                },
                 "city": {
                   "type": "string"
                 },
-                "zip": {
-                  "type": "null"
+                "street": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
+                "province",
                 "city",
-                "zip"
+                "street"
               ],
               "additionalProperties": false
             }
           },
           "required": [
-            "name",
-            "address"
+            "vendor",
+            "location"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "name": "林青",
-          "address": {
-            "city": "杭州",
-            "zip": null
+          "vendor": "青禾仪器",
+          "location": {
+            "province": "江苏省",
+            "city": "苏州",
+            "street": null
           }
         },
         "fields": [
-          "/name",
-          "/address/city",
-          "/address/zip"
+          "/vendor",
+          "/location/province",
+          "/location/city",
+          "/location/street"
         ],
         "array_matching": "ordered"
       }
@@ -1555,49 +2132,53 @@
     {
       "case_id": "structured-02",
       "category": "structured",
-      "prompt": "订单编号A17，已付款，未发货。输出id字符串和status对象；status含paid、shipped两个布尔值。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"id\": \"A17\", \"status\": {\"paid\": true, \"shipped\": false}}",
+      "prompt": "采购清单共两项，按先后顺序为：第一项商品编号 `SKU-104`、名称“工业温控器”、数量 6；第二项商品编号 `SKU-209`、名称“防静电镊子”、数量 15。\n请直接输出一个 JSON 数组（不要包裹在外层对象中），按上述先后顺序包含 2 个对象，每个对象包含字段 `sku`（字符串）、`name`（字符串）、`qty`（整数）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "[{\"sku\": \"SKU-104\", \"name\": \"工业温控器\", \"qty\": 6}, {\"sku\": \"SKU-209\", \"name\": \"防静电镊子\", \"qty\": 15}]",
       "rules": {
         "json_schema": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "status": {
-              "type": "object",
-              "properties": {
-                "paid": {
-                  "type": "boolean"
-                },
-                "shipped": {
-                  "type": "boolean"
-                }
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sku": {
+                "type": "string"
               },
-              "required": [
-                "paid",
-                "shipped"
-              ],
-              "additionalProperties": false
-            }
+              "name": {
+                "type": "string"
+              },
+              "qty": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "sku",
+              "name",
+              "qty"
+            ],
+            "additionalProperties": false
           },
-          "required": [
-            "id",
-            "status"
-          ],
-          "additionalProperties": false
+          "minItems": 2,
+          "maxItems": 2
         },
-        "expected": {
-          "id": "A17",
-          "status": {
-            "paid": true,
-            "shipped": false
+        "expected": [
+          {
+            "sku": "SKU-104",
+            "name": "工业温控器",
+            "qty": 6
+          },
+          {
+            "sku": "SKU-209",
+            "name": "防静电镊子",
+            "qty": 15
           }
-        },
+        ],
         "fields": [
-          "/id",
-          "/status/paid",
-          "/status/shipped"
+          "/0/sku",
+          "/0/name",
+          "/0/qty",
+          "/1/sku",
+          "/1/name",
+          "/1/qty"
         ],
         "array_matching": "ordered"
       }
@@ -1605,75 +2186,47 @@
     {
       "case_id": "structured-03",
       "category": "structured",
-      "prompt": "购物清单按顺序为苹果2个、梨3个。输出items数组，每项含name字符串、count整数。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"items\": [{\"name\": \"苹果\", \"count\": 2}, {\"name\": \"梨\", \"count\": 3}]}",
+      "prompt": "会议登记：主题为“季度容量评审”，主持人为“沈拓”，目前已确认的外部嘉宾为空，计划时长 45 分钟。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含字段 `topic`（字符串）、`host`（字符串）、`external_guests`（字符串数组，无人时输出空数组 `[]`）、`duration_min`（整数）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"topic\": \"季度容量评审\", \"host\": \"沈拓\", \"external_guests\": [], \"duration_min\": 45}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "items": {
+            "topic": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "external_guests": {
               "type": "array",
-              "prefixItems": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "name": {
-                      "type": "string"
-                    },
-                    "count": {
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "name",
-                    "count"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "name": {
-                      "type": "string"
-                    },
-                    "count": {
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "name",
-                    "count"
-                  ],
-                  "additionalProperties": false
-                }
-              ],
-              "items": false,
-              "minItems": 2,
-              "maxItems": 2
+              "items": {
+                "type": "string"
+              }
+            },
+            "duration_min": {
+              "type": "integer"
             }
           },
           "required": [
-            "items"
+            "topic",
+            "host",
+            "external_guests",
+            "duration_min"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "items": [
-            {
-              "name": "苹果",
-              "count": 2
-            },
-            {
-              "name": "梨",
-              "count": 3
-            }
-          ]
+          "topic": "季度容量评审",
+          "host": "沈拓",
+          "external_guests": [],
+          "duration_min": 45
         },
         "fields": [
-          "/items/0/name",
-          "/items/0/count",
-          "/items/1/name",
-          "/items/1/count"
+          "/topic",
+          "/host",
+          "/external_guests",
+          "/duration_min"
         ],
         "array_matching": "ordered"
       }
@@ -1681,47 +2234,53 @@
     {
       "case_id": "structured-04",
       "category": "structured",
-      "prompt": "两次温度读数按顺序为零下2度、5度。输出readings数值数组和unit字符串“度”。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"readings\": [-2, 5], \"unit\": \"度\"}",
+      "prompt": "工单记录：任务编号 `TK-308`，已标记加急，目前尚未指派处理人，标签按顺序为“数据库”、“只读副本”。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含字段 `task_id`（字符串）、`urgent`（布尔值）、`assignee`（字符串或 `null`，未指派时填 `null`）、`tags`（字符串数组，按原文顺序排列）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"task_id\": \"TK-308\", \"urgent\": true, \"assignee\": null, \"tags\": [\"数据库\", \"只读副本\"]}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "readings": {
-              "type": "array",
-              "prefixItems": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "integer"
-                }
-              ],
-              "items": false,
-              "minItems": 2,
-              "maxItems": 2
-            },
-            "unit": {
+            "task_id": {
               "type": "string"
+            },
+            "urgent": {
+              "type": "boolean"
+            },
+            "assignee": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
-            "readings",
-            "unit"
+            "task_id",
+            "urgent",
+            "assignee",
+            "tags"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "readings": [
-            -2,
-            5
-          ],
-          "unit": "度"
+          "task_id": "TK-308",
+          "urgent": true,
+          "assignee": null,
+          "tags": [
+            "数据库",
+            "只读副本"
+          ]
         },
         "fields": [
-          "/readings/0",
-          "/readings/1",
-          "/unit"
+          "/task_id",
+          "/urgent",
+          "/assignee",
+          "/tags"
         ],
         "array_matching": "ordered"
       }
@@ -1729,45 +2288,77 @@
     {
       "case_id": "structured-05",
       "category": "structured",
-      "prompt": "会议标题为周会，没有参会者。输出meeting对象，含title字符串和attendees空数组。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"meeting\": {\"title\": \"周会\", \"attendees\": []}}",
+      "prompt": "采购单 `PO-8821` 包含两项商品（按原文顺序）：\n1. 商品“热敏标签纸”，单价 24 元，数量 5；\n2. 商品“条码扫描枪”，单价 185 元，数量 2。\n请计算每项小计（单价乘以数量）及整单总金额，直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `order_id`（字符串）、`items`（数组，按原文顺序）、`total_amount`（整数）；`items` 每项包含 `name`（字符串）、`unit_price`（整数）、`qty`（整数）、`subtotal`（整数）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"order_id\": \"PO-8821\", \"items\": [{\"name\": \"热敏标签纸\", \"unit_price\": 24, \"qty\": 5, \"subtotal\": 120}, {\"name\": \"条码扫描枪\", \"unit_price\": 185, \"qty\": 2, \"subtotal\": 370}], \"total_amount\": 490}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "meeting": {
-              "type": "object",
-              "properties": {
-                "title": {
-                  "type": "string"
+            "order_id": {
+              "type": "string"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "unit_price": {
+                    "type": "integer"
+                  },
+                  "qty": {
+                    "type": "integer"
+                  },
+                  "subtotal": {
+                    "type": "integer"
+                  }
                 },
-                "attendees": {
-                  "type": "array",
-                  "items": false,
-                  "maxItems": 0
-                }
+                "required": [
+                  "name",
+                  "unit_price",
+                  "qty",
+                  "subtotal"
+                ],
+                "additionalProperties": false
               },
-              "required": [
-                "title",
-                "attendees"
-              ],
-              "additionalProperties": false
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "total_amount": {
+              "type": "integer"
             }
           },
           "required": [
-            "meeting"
+            "order_id",
+            "items",
+            "total_amount"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "meeting": {
-            "title": "周会",
-            "attendees": []
-          }
+          "order_id": "PO-8821",
+          "items": [
+            {
+              "name": "热敏标签纸",
+              "unit_price": 24,
+              "qty": 5,
+              "subtotal": 120
+            },
+            {
+              "name": "条码扫描枪",
+              "unit_price": 185,
+              "qty": 2,
+              "subtotal": 370
+            }
+          ],
+          "total_amount": 490
         },
         "fields": [
-          "/meeting/title",
-          "/meeting/attendees"
+          "/order_id",
+          "/items",
+          "/total_amount"
         ],
         "array_matching": "ordered"
       }
@@ -1775,49 +2366,61 @@
     {
       "case_id": "structured-06",
       "category": "structured",
-      "prompt": "会员编号U03，有效会员，积分为0。输出user对象，含id字符串、active布尔值、points整数。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"user\": {\"id\": \"U03\", \"active\": true, \"points\": 0}}",
+      "prompt": "以下是 5 条服务端日志（格式：时间 | 级别 | 服务名 | 消息）：\n- 2026-04-10T09:15:02Z | INFO | gateway | health check ok\n- 2026-04-10T09:18:40Z | ERROR | billing | invoice timeout\n- 2026-04-10T09:14:11Z | ERROR | auth | token expired\n- 2026-04-10T09:16:05Z | WARN | cache | eviction spike\n- 2026-04-10T09:17:22Z | ERROR | search | index unavailable\n请仅筛选出级别为 `ERROR` 的记录，按 `timestamp` 升序排列，直接输出一个 JSON 数组（不要包裹在外层对象中）。数组中每个对象仅包含字段 `timestamp`（字符串）、`service`（字符串）、`message`（字符串）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "[{\"timestamp\": \"2026-04-10T09:14:11Z\", \"service\": \"auth\", \"message\": \"token expired\"}, {\"timestamp\": \"2026-04-10T09:17:22Z\", \"service\": \"search\", \"message\": \"index unavailable\"}, {\"timestamp\": \"2026-04-10T09:18:40Z\", \"service\": \"billing\", \"message\": \"invoice timeout\"}]",
       "rules": {
         "json_schema": {
-          "type": "object",
-          "properties": {
-            "user": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "active": {
-                  "type": "boolean"
-                },
-                "points": {
-                  "type": "integer"
-                }
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "timestamp": {
+                "type": "string"
               },
-              "required": [
-                "id",
-                "active",
-                "points"
-              ],
-              "additionalProperties": false
-            }
+              "service": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "timestamp",
+              "service",
+              "message"
+            ],
+            "additionalProperties": false
           },
-          "required": [
-            "user"
-          ],
-          "additionalProperties": false
+          "minItems": 3,
+          "maxItems": 3
         },
-        "expected": {
-          "user": {
-            "id": "U03",
-            "active": true,
-            "points": 0
+        "expected": [
+          {
+            "timestamp": "2026-04-10T09:14:11Z",
+            "service": "auth",
+            "message": "token expired"
+          },
+          {
+            "timestamp": "2026-04-10T09:17:22Z",
+            "service": "search",
+            "message": "index unavailable"
+          },
+          {
+            "timestamp": "2026-04-10T09:18:40Z",
+            "service": "billing",
+            "message": "invoice timeout"
           }
-        },
+        ],
         "fields": [
-          "/user/id",
-          "/user/active",
-          "/user/points"
+          "/0/timestamp",
+          "/0/service",
+          "/0/message",
+          "/1/timestamp",
+          "/1/service",
+          "/1/message",
+          "/2/timestamp",
+          "/2/service",
+          "/2/message"
         ],
         "array_matching": "ordered"
       }
@@ -1825,48 +2428,96 @@
     {
       "case_id": "structured-07",
       "category": "structured",
-      "prompt": "任务名为备份，状态为进行中。输出task对象，含name和state；state使用枚举：待办todo、进行中doing、完成done。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"task\": {\"name\": \"备份\", \"state\": \"doing\"}}",
+      "prompt": "2026-Q2 学期原定培训课程表如下：\n- 课程 `C01`《分布式存储》：讲师“周明”，教室 `B201`，时间“周二”“14:00-16:00”；\n- 课程 `C02`《性能剖析》：讲师“许岚”，教室 `A105`，时间“周四”“10:00-12:00”。\n现发布调整通知：（1）`C01` 推迟 1 天改至“周三”，时间段改为“15:00-17:00”，教室与讲师不变；（2）`C02` 教室更换为 `C302`，讲师改由“顾言”代课，星期与时间段不变。\n请输出调整后的课程表：直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `term`（字符串，填 `2026-Q2`）和 `courses`（数组，按 `code` 升序排列）；`courses` 每项包含 `code`（字符串）、`title`（字符串，不带书名号）、`instructor`（字符串）、`room`（字符串）、`slot`（对象，含 `day` 字符串和 `time` 字符串）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"term\": \"2026-Q2\", \"courses\": [{\"code\": \"C01\", \"title\": \"分布式存储\", \"instructor\": \"周明\", \"room\": \"B201\", \"slot\": {\"day\": \"周三\", \"time\": \"15:00-17:00\"}}, {\"code\": \"C02\", \"title\": \"性能剖析\", \"instructor\": \"顾言\", \"room\": \"C302\", \"slot\": {\"day\": \"周四\", \"time\": \"10:00-12:00\"}}]}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "task": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
+            "term": {
+              "type": "string"
+            },
+            "courses": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "instructor": {
+                    "type": "string"
+                  },
+                  "room": {
+                    "type": "string"
+                  },
+                  "slot": {
+                    "type": "object",
+                    "properties": {
+                      "day": {
+                        "type": "string"
+                      },
+                      "time": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "day",
+                      "time"
+                    ],
+                    "additionalProperties": false
+                  }
                 },
-                "state": {
-                  "type": "string",
-                  "enum": [
-                    "todo",
-                    "doing",
-                    "done"
-                  ]
-                }
+                "required": [
+                  "code",
+                  "title",
+                  "instructor",
+                  "room",
+                  "slot"
+                ],
+                "additionalProperties": false
               },
-              "required": [
-                "name",
-                "state"
-              ],
-              "additionalProperties": false
+              "minItems": 2,
+              "maxItems": 2
             }
           },
           "required": [
-            "task"
+            "term",
+            "courses"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "task": {
-            "name": "备份",
-            "state": "doing"
-          }
+          "term": "2026-Q2",
+          "courses": [
+            {
+              "code": "C01",
+              "title": "分布式存储",
+              "instructor": "周明",
+              "room": "B201",
+              "slot": {
+                "day": "周三",
+                "time": "15:00-17:00"
+              }
+            },
+            {
+              "code": "C02",
+              "title": "性能剖析",
+              "instructor": "顾言",
+              "room": "C302",
+              "slot": {
+                "day": "周四",
+                "time": "10:00-12:00"
+              }
+            }
+          ]
         },
         "fields": [
-          "/task/name",
-          "/task/state"
+          "/term",
+          "/courses"
         ],
         "array_matching": "ordered"
       }
@@ -1874,71 +2525,67 @@
     {
       "case_id": "structured-08",
       "category": "structured",
-      "prompt": "矩阵第一行为1、2，第二行为3、4。输出matrix，值为按行排列的二维整数数组。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"matrix\": [[1, 2], [3, 4]]}",
+      "prompt": "两座机房在早、中、晚三个时段的巡检告警数如下：第一行（北区机房）依次为 4、11、7；第二行（南区机房）依次为 9、3、14。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `matrix`（2×3 二维整数数组，先第一行后第二行，每行按早、中、晚顺序）、`row_sums`（长度为 2 的整数数组，依次为两行各自之和）、`total`（整数，全部 6 个元素总和）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"matrix\": [[4, 11, 7], [9, 3, 14]], \"row_sums\": [22, 26], \"total\": 48}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
             "matrix": {
               "type": "array",
-              "prefixItems": [
-                {
-                  "type": "array",
-                  "prefixItems": [
-                    {
-                      "type": "integer"
-                    },
-                    {
-                      "type": "integer"
-                    }
-                  ],
-                  "items": false,
-                  "minItems": 2,
-                  "maxItems": 2
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
                 },
-                {
-                  "type": "array",
-                  "prefixItems": [
-                    {
-                      "type": "integer"
-                    },
-                    {
-                      "type": "integer"
-                    }
-                  ],
-                  "items": false,
-                  "minItems": 2,
-                  "maxItems": 2
-                }
-              ],
-              "items": false,
+                "minItems": 3,
+                "maxItems": 3
+              },
               "minItems": 2,
               "maxItems": 2
+            },
+            "row_sums": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "total": {
+              "type": "integer"
             }
           },
           "required": [
-            "matrix"
+            "matrix",
+            "row_sums",
+            "total"
           ],
           "additionalProperties": false
         },
         "expected": {
           "matrix": [
             [
-              1,
-              2
+              4,
+              11,
+              7
             ],
             [
+              9,
               3,
-              4
+              14
             ]
-          ]
+          ],
+          "row_sums": [
+            22,
+            26
+          ],
+          "total": 48
         },
         "fields": [
-          "/matrix/0/0",
-          "/matrix/0/1",
-          "/matrix/1/0",
-          "/matrix/1/1"
+          "/matrix",
+          "/row_sums",
+          "/total"
         ],
         "array_matching": "ordered"
       }
@@ -1946,134 +2593,147 @@
     {
       "case_id": "structured-09",
       "category": "structured",
-      "prompt": "两名队员按顺序为林甲、陈乙；林甲是队长，陈乙不是。输出members数组，每项含name字符串和captain布尔值。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"members\": [{\"name\": \"林甲\", \"captain\": true}, {\"name\": \"陈乙\", \"captain\": false}]}",
+      "prompt": "项目周会风险跟进纪要如下：\n- 风险“证书过期”：已于本周二完成自动续期并验证关闭，原负责人“林舟”；\n- 风险“备份校验失败”：尚未修复，仍在排查脚本，负责人“唐薇”；\n- 风险“冷备切换耗时超标”：正在压测优化中，尚未闭环，负责人“陆川”；\n- 风险“日志磁盘告警”：已扩容清理完毕，确认关闭，原负责人“陈叙”；\n- 风险“第三方回调验签缺重试”：排期下周改造，尚未闭环，负责人“唐薇”。\n请仅提取尚未闭环的风险项，直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `open_risks`（字符串数组，填入未闭环风险名称，数组顺序不限）和 `owners`（字符串数组，填入这些未闭环风险对应的去重负责人姓名，数组顺序不限）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"open_risks\": [\"备份校验失败\", \"冷备切换耗时超标\", \"第三方回调验签缺重试\"], \"owners\": [\"唐薇\", \"陆川\"]}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "members": {
+            "open_risks": {
               "type": "array",
-              "prefixItems": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "name": {
-                      "type": "string"
-                    },
-                    "captain": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "name",
-                    "captain"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "name": {
-                      "type": "string"
-                    },
-                    "captain": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "name",
-                    "captain"
-                  ],
-                  "additionalProperties": false
-                }
-              ],
-              "items": false,
-              "minItems": 2,
-              "maxItems": 2
+              "items": {
+                "type": "string"
+              }
+            },
+            "owners": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
-            "members"
+            "open_risks",
+            "owners"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "members": [
-            {
-              "name": "林甲",
-              "captain": true
-            },
-            {
-              "name": "陈乙",
-              "captain": false
-            }
+          "open_risks": [
+            "备份校验失败",
+            "冷备切换耗时超标",
+            "第三方回调验签缺重试"
+          ],
+          "owners": [
+            "唐薇",
+            "陆川"
           ]
         },
         "fields": [
-          "/members/0/name",
-          "/members/0/captain",
-          "/members/1/name",
-          "/members/1/captain"
+          "/open_risks",
+          "/owners"
         ],
-        "array_matching": "ordered"
+        "array_matching": "unordered"
       }
     },
     {
       "case_id": "structured-10",
       "category": "structured",
-      "prompt": "文件夹名为资料，包含文件a.txt和b.txt，顺序不变。输出folder对象，含name字符串、files字符串数组。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"folder\": {\"name\": \"资料\", \"files\": [\"a.txt\", \"b.txt\"]}}",
+      "prompt": "“星河研发中心”下设两个部门（按原文顺序）：\n1. “平台部”，下设“基础设施组”（6 人）和“可观测组”（4 人）；\n2. “算法部”，下设“推理优化组”（7 人）和“评测体系组”（5 人）。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `center`（字符串）、`departments`（数组，按原文顺序）、`total_headcount`（整数，全部小组人数之和）；`departments` 每项包含 `name`（字符串）和 `teams`（数组，按原文顺序）；`teams` 每项包含 `name`（字符串）和 `headcount`（整数）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"center\": \"星河研发中心\", \"departments\": [{\"name\": \"平台部\", \"teams\": [{\"name\": \"基础设施组\", \"headcount\": 6}, {\"name\": \"可观测组\", \"headcount\": 4}]}, {\"name\": \"算法部\", \"teams\": [{\"name\": \"推理优化组\", \"headcount\": 7}, {\"name\": \"评测体系组\", \"headcount\": 5}]}], \"total_headcount\": 22}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "folder": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "files": {
-                  "type": "array",
-                  "prefixItems": [
-                    {
-                      "type": "string"
+            "center": {
+              "type": "string"
+            },
+            "departments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "teams": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "headcount": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "headcount"
+                      ],
+                      "additionalProperties": false
                     },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "items": false,
-                  "minItems": 2,
-                  "maxItems": 2
-                }
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "required": [
+                  "name",
+                  "teams"
+                ],
+                "additionalProperties": false
               },
-              "required": [
-                "name",
-                "files"
-              ],
-              "additionalProperties": false
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "total_headcount": {
+              "type": "integer"
             }
           },
           "required": [
-            "folder"
+            "center",
+            "departments",
+            "total_headcount"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "folder": {
-            "name": "资料",
-            "files": [
-              "a.txt",
-              "b.txt"
-            ]
-          }
+          "center": "星河研发中心",
+          "departments": [
+            {
+              "name": "平台部",
+              "teams": [
+                {
+                  "name": "基础设施组",
+                  "headcount": 6
+                },
+                {
+                  "name": "可观测组",
+                  "headcount": 4
+                }
+              ]
+            },
+            {
+              "name": "算法部",
+              "teams": [
+                {
+                  "name": "推理优化组",
+                  "headcount": 7
+                },
+                {
+                  "name": "评测体系组",
+                  "headcount": 5
+                }
+              ]
+            }
+          ],
+          "total_headcount": 22
         },
         "fields": [
-          "/folder/name",
-          "/folder/files/0",
-          "/folder/files/1"
+          "/center",
+          "/departments",
+          "/total_headcount"
         ],
         "array_matching": "ordered"
       }
@@ -2081,43 +2741,53 @@
     {
       "case_id": "structured-11",
       "category": "structured",
-      "prompt": "坐标横向为1.5，纵向为零下2.5。输出point对象，含x、y两个数值。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"point\": {\"x\": 1.5, \"y\": -2.5}}",
+      "prompt": "服务配置合并规则：以默认配置为基础，用覆盖配置中的同名字段覆盖默认值；若覆盖配置将某字段显式设为 `null`，合并结果中该字段必须保留为 `null`；未出现在覆盖配置中的字段保持默认值。\n- 默认配置：`host` 为 `\"127.0.0.1\"`，`port` 为 `8080`，`workers` 为 `4`，`tls_cert` 为 `\"/etc/ssl/default.pem\"`，`debug` 为 `false`；\n- 覆盖配置：`port` 为 `9443`，`workers` 为 `8`，`tls_cert` 为 `null`，`debug` 为 `true`。\n请直接输出合并后的 JSON 对象（不要套外层包装键），顶层包含 `host`（字符串）、`port`（整数）、`workers`（整数）、`tls_cert`（字符串或 `null`）、`debug`（布尔值）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"host\": \"127.0.0.1\", \"port\": 9443, \"workers\": 8, \"tls_cert\": null, \"debug\": true}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "point": {
-              "type": "object",
-              "properties": {
-                "x": {
-                  "type": "number"
-                },
-                "y": {
-                  "type": "number"
-                }
-              },
-              "required": [
-                "x",
-                "y"
-              ],
-              "additionalProperties": false
+            "host": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "workers": {
+              "type": "integer"
+            },
+            "tls_cert": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "debug": {
+              "type": "boolean"
             }
           },
           "required": [
-            "point"
+            "host",
+            "port",
+            "workers",
+            "tls_cert",
+            "debug"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "point": {
-            "x": 1.5,
-            "y": -2.5
-          }
+          "host": "127.0.0.1",
+          "port": 9443,
+          "workers": 8,
+          "tls_cert": null,
+          "debug": true
         },
         "fields": [
-          "/point/x",
-          "/point/y"
+          "/host",
+          "/port",
+          "/workers",
+          "/tls_cert",
+          "/debug"
         ],
         "array_matching": "ordered"
       }
@@ -2125,43 +2795,49 @@
     {
       "case_id": "structured-12",
       "category": "structured",
-      "prompt": "库存中“笔”为12，“本”为0。输出stock对象，其键恰为“笔”和“本”，值为整数。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"stock\": {\"笔\": 12, \"本\": 0}}",
+      "prompt": "节点监控快照记录：节点名称为 `node-04`；监控指标映射包含两个键值对：键名精确为 `cpu/load`，值为数字 `1.75`；键名精确为 `mem~peak`，值为整数 `64`。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `node`（字符串）和 `metrics`（键值映射对象，不要写成数组）；`metrics` 对象内仅包含两个精确键名 `\"cpu/load\"`（数字）和 `\"mem~peak\"`（整数）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"node\": \"node-04\", \"metrics\": {\"cpu/load\": 1.75, \"mem~peak\": 64}}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "stock": {
+            "node": {
+              "type": "string"
+            },
+            "metrics": {
               "type": "object",
               "properties": {
-                "笔": {
-                  "type": "integer"
+                "cpu/load": {
+                  "type": "number"
                 },
-                "本": {
+                "mem~peak": {
                   "type": "integer"
                 }
               },
               "required": [
-                "笔",
-                "本"
+                "cpu/load",
+                "mem~peak"
               ],
               "additionalProperties": false
             }
           },
           "required": [
-            "stock"
+            "node",
+            "metrics"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "stock": {
-            "笔": 12,
-            "本": 0
+          "node": "node-04",
+          "metrics": {
+            "cpu/load": 1.75,
+            "mem~peak": 64
           }
         },
         "fields": [
-          "/stock/笔",
-          "/stock/本"
+          "/node",
+          "/metrics/cpu~1load",
+          "/metrics/mem~0peak"
         ],
         "array_matching": "ordered"
       }
@@ -2169,49 +2845,87 @@
     {
       "case_id": "structured-13",
       "category": "structured",
-      "prompt": "错误记录：代码E2，信息为超时，可以重试。输出error对象，含code、message两个字符串和retryable布尔值。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"error\": {\"code\": \"E2\", \"message\": \"超时\", \"retryable\": true}}",
+      "prompt": "以下是 6 条销售流水记录（编号 | 客户 | 金额 | 状态）：\n- TX-01 | 华光电子 | 1450 元 | 已取消\n- TX-02 | 松林机电 | 2800 元 | 已完成\n- TX-03 | 远航冷链 | 4600 元 | 已退款\n- TX-04 | 青枫传感 | 3950 元 | 已完成\n- TX-05 | 松林机电 | 1650 元 | 已完成\n- TX-06 | 北辰光学 | 2100 元 | 已完成\n请剔除状态为“已取消”和“已退款”的流水，仅保留“已完成”的有效订单，按 `amount` 降序排列；并计算有效订单总数、有效订单总金额，以及有效订单累计消费金额最高的客户名称（同一客户多笔有效订单金额需累加后再比较）。\n直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `valid_orders`（数组，按 `amount` 降序，每项含 `tx_id` 字符串、`customer` 字符串、`amount` 整数）、`valid_count`（整数）、`gross_amount`（整数）、`top_customer`（字符串）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"valid_orders\": [{\"tx_id\": \"TX-04\", \"customer\": \"青枫传感\", \"amount\": 3950}, {\"tx_id\": \"TX-02\", \"customer\": \"松林机电\", \"amount\": 2800}, {\"tx_id\": \"TX-06\", \"customer\": \"北辰光学\", \"amount\": 2100}, {\"tx_id\": \"TX-05\", \"customer\": \"松林机电\", \"amount\": 1650}], \"valid_count\": 4, \"gross_amount\": 10500, \"top_customer\": \"松林机电\"}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "error": {
-              "type": "object",
-              "properties": {
-                "code": {
-                  "type": "string"
+            "valid_orders": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "tx_id": {
+                    "type": "string"
+                  },
+                  "customer": {
+                    "type": "string"
+                  },
+                  "amount": {
+                    "type": "integer"
+                  }
                 },
-                "message": {
-                  "type": "string"
-                },
-                "retryable": {
-                  "type": "boolean"
-                }
+                "required": [
+                  "tx_id",
+                  "customer",
+                  "amount"
+                ],
+                "additionalProperties": false
               },
-              "required": [
-                "code",
-                "message",
-                "retryable"
-              ],
-              "additionalProperties": false
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "valid_count": {
+              "type": "integer"
+            },
+            "gross_amount": {
+              "type": "integer"
+            },
+            "top_customer": {
+              "type": "string"
             }
           },
           "required": [
-            "error"
+            "valid_orders",
+            "valid_count",
+            "gross_amount",
+            "top_customer"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "error": {
-            "code": "E2",
-            "message": "超时",
-            "retryable": true
-          }
+          "valid_orders": [
+            {
+              "tx_id": "TX-04",
+              "customer": "青枫传感",
+              "amount": 3950
+            },
+            {
+              "tx_id": "TX-02",
+              "customer": "松林机电",
+              "amount": 2800
+            },
+            {
+              "tx_id": "TX-06",
+              "customer": "北辰光学",
+              "amount": 2100
+            },
+            {
+              "tx_id": "TX-05",
+              "customer": "松林机电",
+              "amount": 1650
+            }
+          ],
+          "valid_count": 4,
+          "gross_amount": 10500,
+          "top_customer": "松林机电"
         },
         "fields": [
-          "/error/code",
-          "/error/message",
-          "/error/retryable"
+          "/valid_orders",
+          "/valid_count",
+          "/gross_amount",
+          "/top_customer"
         ],
         "array_matching": "ordered"
       }
@@ -2219,108 +2933,171 @@
     {
       "case_id": "structured-14",
       "category": "structured",
-      "prompt": "课程名为绘画，教师未知，教室为B2。输出course对象，含name字符串、teacher空值、room字符串。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"course\": {\"name\": \"绘画\", \"teacher\": null, \"room\": \"B2\"}}",
+      "prompt": "请对比某接口 v1 与 v2 的响应字段定义：\n- v1 字段：`id` (`integer`)、`name` (`string`)、`legacy_code` (`string`)、`score` (`integer`)、`status` (`string`)、`deprecated_flag` (`boolean`)；\n- v2 字段：`id` (`string`)、`name` (`string`)、`score` (`number`)、`status` (`string`)、`region` (`string`)、`updated_at` (`string`)。\n请分析 v2 相对 v1 的新增字段、删除字段以及同名但类型发生变化的字段。直接输出一个 JSON 对象（不要套外层包装键），顶层包含三个数组（所有数组元素顺序均不限）：\n- `added_fields`（字符串数组，v2 新增字段名）；\n- `removed_fields`（字符串数组，v2 删除字段名）；\n- `type_changed`（对象数组，每项包含 `field` 字符串、`from_type` 字符串、`to_type` 字符串）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"added_fields\": [\"region\", \"updated_at\"], \"removed_fields\": [\"legacy_code\", \"deprecated_flag\"], \"type_changed\": [{\"field\": \"id\", \"from_type\": \"integer\", \"to_type\": \"string\"}, {\"field\": \"score\", \"from_type\": \"integer\", \"to_type\": \"number\"}]}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "course": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
+            "added_fields": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "removed_fields": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "type_changed": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "from_type": {
+                    "type": "string"
+                  },
+                  "to_type": {
+                    "type": "string"
+                  }
                 },
-                "teacher": {
-                  "type": "null"
-                },
-                "room": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "teacher",
-                "room"
-              ],
-              "additionalProperties": false
+                "required": [
+                  "field",
+                  "from_type",
+                  "to_type"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "required": [
-            "course"
+            "added_fields",
+            "removed_fields",
+            "type_changed"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "course": {
-            "name": "绘画",
-            "teacher": null,
-            "room": "B2"
-          }
+          "added_fields": [
+            "region",
+            "updated_at"
+          ],
+          "removed_fields": [
+            "legacy_code",
+            "deprecated_flag"
+          ],
+          "type_changed": [
+            {
+              "field": "id",
+              "from_type": "integer",
+              "to_type": "string"
+            },
+            {
+              "field": "score",
+              "from_type": "integer",
+              "to_type": "number"
+            }
+          ]
         },
         "fields": [
-          "/course/name",
-          "/course/teacher",
-          "/course/room"
+          "/added_fields",
+          "/removed_fields",
+          "/type_changed"
         ],
-        "array_matching": "ordered"
+        "array_matching": "unordered"
       }
     },
     {
       "case_id": "structured-15",
       "category": "structured",
-      "prompt": "两个标签按原顺序为“重要”“待办”，保留顺序。输出meta对象，含tags字符串数组和archived布尔值false。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"meta\": {\"tags\": [\"重要\", \"待办\"], \"archived\": false}}",
+      "prompt": "某版本发布包含 4 个任务（`T1` 至 `T4`），按最早开始时间调度：项目从第 0 天开始，无前置依赖的任务 `start_day = 0`；有前置依赖的任务需等所有前置任务全部结束后立即开始，即 `start_day` 等于所有前置任务 `end_day` 的最大值；且 `end_day = start_day + 耗时`。\n- `T1`：耗时 4 天，无前置依赖；\n- `T2`：耗时 2 天，无前置依赖；\n- `T3`：耗时 5 天，依赖 `T2`；\n- `T4`：耗时 3 天，同时依赖 `T1` 和 `T3`。\n请计算各任务排期、项目最短总工期和唯一关键路径，直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `tasks`（数组，按 `T1`、`T2`、`T3`、`T4` 顺序，每项含 `id` 字符串、`start_day` 整数、`end_day` 整数）、`total_days`（整数）、`critical_path`（字符串数组，按执行先后顺序填写任务编号）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"tasks\": [{\"id\": \"T1\", \"start_day\": 0, \"end_day\": 4}, {\"id\": \"T2\", \"start_day\": 0, \"end_day\": 2}, {\"id\": \"T3\", \"start_day\": 2, \"end_day\": 7}, {\"id\": \"T4\", \"start_day\": 7, \"end_day\": 10}], \"total_days\": 10, \"critical_path\": [\"T2\", \"T3\", \"T4\"]}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "meta": {
-              "type": "object",
-              "properties": {
-                "tags": {
-                  "type": "array",
-                  "prefixItems": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "items": false,
-                  "minItems": 2,
-                  "maxItems": 2
+            "tasks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "start_day": {
+                    "type": "integer"
+                  },
+                  "end_day": {
+                    "type": "integer"
+                  }
                 },
-                "archived": {
-                  "type": "boolean"
-                }
+                "required": [
+                  "id",
+                  "start_day",
+                  "end_day"
+                ],
+                "additionalProperties": false
               },
-              "required": [
-                "tags",
-                "archived"
-              ],
-              "additionalProperties": false
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "total_days": {
+              "type": "integer"
+            },
+            "critical_path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
             }
           },
           "required": [
-            "meta"
+            "tasks",
+            "total_days",
+            "critical_path"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "meta": {
-            "tags": [
-              "重要",
-              "待办"
-            ],
-            "archived": false
-          }
+          "tasks": [
+            {
+              "id": "T1",
+              "start_day": 0,
+              "end_day": 4
+            },
+            {
+              "id": "T2",
+              "start_day": 0,
+              "end_day": 2
+            },
+            {
+              "id": "T3",
+              "start_day": 2,
+              "end_day": 7
+            },
+            {
+              "id": "T4",
+              "start_day": 7,
+              "end_day": 10
+            }
+          ],
+          "total_days": 10,
+          "critical_path": [
+            "T2",
+            "T3",
+            "T4"
+          ]
         },
         "fields": [
-          "/meta/tags/0",
-          "/meta/tags/1",
-          "/meta/archived"
+          "/tasks",
+          "/total_days",
+          "/critical_path"
         ],
         "array_matching": "ordered"
       }
@@ -2328,147 +3105,156 @@
     {
       "case_id": "structured-16",
       "category": "structured",
-      "prompt": "商品编号P8，价格12.5元，数量2。输出product对象，含id字符串、price数值、quantity整数。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"product\": {\"id\": \"P8\", \"price\": 12.5, \"quantity\": 2}}",
+      "prompt": "某研发平台采用基于角色的访问控制（RBAC），权限策略如下：\n- 角色 `auditor`：允许执行操作 `read` 和 `export`；禁止访问路径 `/admin` 和 `/billing`；\n- 角色 `operator`：允许执行操作 `read`、`restart` 和 `deploy`；禁止访问路径 `/billing`；\n- 角色 `analyst`：仅允许执行操作 `read`；禁止访问路径 `/admin`、`/billing` 和 `/secrets`。\n请直接输出一个 JSON 数组（不要包裹在外层对象中），包含上述 3 个角色对象（角色排列顺序及各权限数组内部元素顺序均不限）。每个对象包含字段 `role`（字符串）、`allow_actions`（字符串数组）、`deny_paths`（字符串数组）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "[{\"role\": \"auditor\", \"allow_actions\": [\"read\", \"export\"], \"deny_paths\": [\"/admin\", \"/billing\"]}, {\"role\": \"operator\", \"allow_actions\": [\"read\", \"restart\", \"deploy\"], \"deny_paths\": [\"/billing\"]}, {\"role\": \"analyst\", \"allow_actions\": [\"read\"], \"deny_paths\": [\"/admin\", \"/billing\", \"/secrets\"]}]",
       "rules": {
         "json_schema": {
-          "type": "object",
-          "properties": {
-            "product": {
-              "type": "object",
-              "properties": {
-                "id": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "string"
+              },
+              "allow_actions": {
+                "type": "array",
+                "items": {
                   "type": "string"
-                },
-                "price": {
-                  "type": "number"
-                },
-                "quantity": {
-                  "type": "integer"
                 }
               },
-              "required": [
-                "id",
-                "price",
-                "quantity"
-              ],
-              "additionalProperties": false
-            }
+              "deny_paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "role",
+              "allow_actions",
+              "deny_paths"
+            ],
+            "additionalProperties": false
           },
-          "required": [
-            "product"
-          ],
-          "additionalProperties": false
+          "minItems": 3,
+          "maxItems": 3
         },
-        "expected": {
-          "product": {
-            "id": "P8",
-            "price": 12.5,
-            "quantity": 2
+        "expected": [
+          {
+            "role": "auditor",
+            "allow_actions": [
+              "read",
+              "export"
+            ],
+            "deny_paths": [
+              "/admin",
+              "/billing"
+            ]
+          },
+          {
+            "role": "operator",
+            "allow_actions": [
+              "read",
+              "restart",
+              "deploy"
+            ],
+            "deny_paths": [
+              "/billing"
+            ]
+          },
+          {
+            "role": "analyst",
+            "allow_actions": [
+              "read"
+            ],
+            "deny_paths": [
+              "/admin",
+              "/billing",
+              "/secrets"
+            ]
           }
-        },
-        "fields": [
-          "/product/id",
-          "/product/price",
-          "/product/quantity"
         ],
-        "array_matching": "ordered"
+        "fields": [
+          ""
+        ],
+        "array_matching": "unordered"
       }
     },
     {
       "case_id": "structured-17",
       "category": "structured",
-      "prompt": "路线依次经过东站、南站、西站。输出route数组，每项含stop字符串和从1开始的order整数。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"route\": [{\"stop\": \"东站\", \"order\": 1}, {\"stop\": \"南站\", \"order\": 2}, {\"stop\": \"西站\", \"order\": 3}]}",
+      "prompt": "机房安全温度闭区间为 `[18.0, 26.0]` 摄氏度（等于 18.0 或 26.0 均视为正常；严格大于 26.0 触发 `high` 告警，严格小于 18.0 触发 `low` 告警）。以下是 6 个传感器的实时读数（摄氏度）：\n- `S-05`: 26.0\n- `S-02`: 27.4\n- `S-06`: 16.8\n- `S-01`: 18.0\n- `S-04`: 22.5\n- `S-03`: 29.1\n请筛选出所有触发告警的传感器并统计数量，直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `alerts`（数组，按 `sensor_id` 字典序升序排列，每项含 `sensor_id` 字符串、`reading` 数字、`level` 字符串且仅取 `\"high\"` 或 `\"low\"`）、`normal_count`（整数）、`alert_count`（整数）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"alerts\": [{\"sensor_id\": \"S-02\", \"reading\": 27.4, \"level\": \"high\"}, {\"sensor_id\": \"S-03\", \"reading\": 29.1, \"level\": \"high\"}, {\"sensor_id\": \"S-06\", \"reading\": 16.8, \"level\": \"low\"}], \"normal_count\": 3, \"alert_count\": 3}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "route": {
+            "alerts": {
               "type": "array",
-              "prefixItems": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "stop": {
-                      "type": "string"
-                    },
-                    "order": {
-                      "type": "integer"
-                    }
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sensor_id": {
+                    "type": "string"
                   },
-                  "required": [
-                    "stop",
-                    "order"
-                  ],
-                  "additionalProperties": false
+                  "reading": {
+                    "type": "number"
+                  },
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "high",
+                      "low"
+                    ]
+                  }
                 },
-                {
-                  "type": "object",
-                  "properties": {
-                    "stop": {
-                      "type": "string"
-                    },
-                    "order": {
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "stop",
-                    "order"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "stop": {
-                      "type": "string"
-                    },
-                    "order": {
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "stop",
-                    "order"
-                  ],
-                  "additionalProperties": false
-                }
-              ],
-              "items": false,
-              "minItems": 3,
-              "maxItems": 3
+                "required": [
+                  "sensor_id",
+                  "reading",
+                  "level"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "normal_count": {
+              "type": "integer"
+            },
+            "alert_count": {
+              "type": "integer"
             }
           },
           "required": [
-            "route"
+            "alerts",
+            "normal_count",
+            "alert_count"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "route": [
+          "alerts": [
             {
-              "stop": "东站",
-              "order": 1
+              "sensor_id": "S-02",
+              "reading": 27.4,
+              "level": "high"
             },
             {
-              "stop": "南站",
-              "order": 2
+              "sensor_id": "S-03",
+              "reading": 29.1,
+              "level": "high"
             },
             {
-              "stop": "西站",
-              "order": 3
+              "sensor_id": "S-06",
+              "reading": 16.8,
+              "level": "low"
             }
-          ]
+          ],
+          "normal_count": 3,
+          "alert_count": 3
         },
         "fields": [
-          "/route/0/stop",
-          "/route/0/order",
-          "/route/1/stop",
-          "/route/1/order",
-          "/route/2/stop",
-          "/route/2/order"
+          "/alerts",
+          "/normal_count",
+          "/alert_count"
         ],
         "array_matching": "ordered"
       }
@@ -2476,43 +3262,88 @@
     {
       "case_id": "structured-18",
       "category": "structured",
-      "prompt": "原始字段名为a/b，值为启用；原始字段名为x~y，值为false。输出fields对象，保留这两个原始字段名。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"fields\": {\"a/b\": \"启用\", \"x~y\": false}}",
+      "prompt": "华东三座仓库当前库存与目标安全库存如下：\n- `W1`：当前库存 140 件，目标库存 90 件；\n- `W2`：当前库存 65 件，目标库存 85 件；\n- `W3`：当前库存 55 件，目标库存 85 件。\n调拨规则：从唯一富余仓向各缺口仓调拨，使所有仓库调拨后的最终库存恰好等于各自的目标库存。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `transfers`（数组，按单次调拨数量 `qty` 降序排列，每项含 `from` 字符串、`to` 字符串、`qty` 整数）和 `ending_stock`（对象，包含 `W1`、`W2`、`W3` 三个整数键，记录调拨完成后的最终库存）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"transfers\": [{\"from\": \"W1\", \"to\": \"W3\", \"qty\": 30}, {\"from\": \"W1\", \"to\": \"W2\", \"qty\": 20}], \"ending_stock\": {\"W1\": 90, \"W2\": 85, \"W3\": 85}}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "fields": {
+            "transfers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "qty": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "qty"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "ending_stock": {
               "type": "object",
               "properties": {
-                "a/b": {
-                  "type": "string"
+                "W1": {
+                  "type": "integer"
                 },
-                "x~y": {
-                  "type": "boolean"
+                "W2": {
+                  "type": "integer"
+                },
+                "W3": {
+                  "type": "integer"
                 }
               },
               "required": [
-                "a/b",
-                "x~y"
+                "W1",
+                "W2",
+                "W3"
               ],
               "additionalProperties": false
             }
           },
           "required": [
-            "fields"
+            "transfers",
+            "ending_stock"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "fields": {
-            "a/b": "启用",
-            "x~y": false
+          "transfers": [
+            {
+              "from": "W1",
+              "to": "W3",
+              "qty": 30
+            },
+            {
+              "from": "W1",
+              "to": "W2",
+              "qty": 20
+            }
+          ],
+          "ending_stock": {
+            "W1": 90,
+            "W2": 85,
+            "W3": 85
           }
         },
         "fields": [
-          "/fields/a~1b",
-          "/fields/x~0y"
+          "/transfers",
+          "/ending_stock/W1",
+          "/ending_stock/W2",
+          "/ending_stock/W3"
         ],
         "array_matching": "ordered"
       }
@@ -2520,55 +3351,89 @@
     {
       "case_id": "structured-19",
       "category": "structured",
-      "prompt": "区间下界为0，上界为10；包含下界，不包含上界。输出range对象，含min、max数值和includeMin、includeMax布尔值。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"range\": {\"min\": 0, \"max\": 10, \"includeMin\": true, \"includeMax\": false}}",
+      "prompt": "请阅读以下商务合同节选并计算各阶段付款金额：\n“本技术开发合同编号为 `CT-2026-0418`，含税合同总价款为人民币 360,000 元整。款项分三个里程碑阶段支付：第一阶段预付款（代码 `M1`）按合同总价的 30% 支付，最晚付款日为 `2026-05-15`；第二阶段中期款（代码 `M2`）按合同总价的 50% 支付，最晚付款日为 `2026-07-20`；第三阶段尾款（代码 `M3`）按剩余 20% 支付，最晚付款日为 `2026-10-25`。若甲方逾期付款，每逾期一日须按逾期未付金额的万分之五向乙方支付违约金。”\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `contract_no`（字符串）、`total_cny`（整数）、`milestones`（数组，按 `M1`、`M2`、`M3` 顺序，每项含 `code` 字符串、`ratio_pct` 整数、`amount_cny` 整数、`due_date` 字符串）、`penalty_daily_rate`（数字，以小数表示，例如万分之一写作 `0.0001`）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"contract_no\": \"CT-2026-0418\", \"total_cny\": 360000, \"milestones\": [{\"code\": \"M1\", \"ratio_pct\": 30, \"amount_cny\": 108000, \"due_date\": \"2026-05-15\"}, {\"code\": \"M2\", \"ratio_pct\": 50, \"amount_cny\": 180000, \"due_date\": \"2026-07-20\"}, {\"code\": \"M3\", \"ratio_pct\": 20, \"amount_cny\": 72000, \"due_date\": \"2026-10-25\"}], \"penalty_daily_rate\": 0.0005}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "range": {
-              "type": "object",
-              "properties": {
-                "min": {
-                  "type": "integer"
+            "contract_no": {
+              "type": "string"
+            },
+            "total_cny": {
+              "type": "integer"
+            },
+            "milestones": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "ratio_pct": {
+                    "type": "integer"
+                  },
+                  "amount_cny": {
+                    "type": "integer"
+                  },
+                  "due_date": {
+                    "type": "string"
+                  }
                 },
-                "max": {
-                  "type": "integer"
-                },
-                "includeMin": {
-                  "type": "boolean"
-                },
-                "includeMax": {
-                  "type": "boolean"
-                }
+                "required": [
+                  "code",
+                  "ratio_pct",
+                  "amount_cny",
+                  "due_date"
+                ],
+                "additionalProperties": false
               },
-              "required": [
-                "min",
-                "max",
-                "includeMin",
-                "includeMax"
-              ],
-              "additionalProperties": false
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "penalty_daily_rate": {
+              "type": "number"
             }
           },
           "required": [
-            "range"
+            "contract_no",
+            "total_cny",
+            "milestones",
+            "penalty_daily_rate"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "range": {
-            "min": 0,
-            "max": 10,
-            "includeMin": true,
-            "includeMax": false
-          }
+          "contract_no": "CT-2026-0418",
+          "total_cny": 360000,
+          "milestones": [
+            {
+              "code": "M1",
+              "ratio_pct": 30,
+              "amount_cny": 108000,
+              "due_date": "2026-05-15"
+            },
+            {
+              "code": "M2",
+              "ratio_pct": 50,
+              "amount_cny": 180000,
+              "due_date": "2026-07-20"
+            },
+            {
+              "code": "M3",
+              "ratio_pct": 20,
+              "amount_cny": 72000,
+              "due_date": "2026-10-25"
+            }
+          ],
+          "penalty_daily_rate": 0.0005
         },
         "fields": [
-          "/range/min",
-          "/range/max",
-          "/range/includeMin",
-          "/range/includeMax"
+          "/contract_no",
+          "/total_cny",
+          "/milestones",
+          "/penalty_daily_rate"
         ],
         "array_matching": "ordered"
       }
@@ -2576,75 +3441,111 @@
     {
       "case_id": "structured-20",
       "category": "structured",
-      "prompt": "调查有两条回答，顺序为：题号1回答“是”；题号2未作答。输出answers数组，每项含question整数和value，未作答用null。\n只输出合法JSON，不加Markdown或解释；字段不可增删，数组保持规定顺序。",
-      "reference_answer": "{\"answers\": [{\"question\": 1, \"value\": \"是\"}, {\"question\": 2, \"value\": null}]}",
+      "prompt": "请根据集群 `prod-east-2` 的巡检指标生成汇总报告。\n判定规则：平均延迟严格大于 200 ms 或错误率严格大于 1.0% 时，服务 `status` 为 `\"degraded\"`，否则为 `\"ok\"`；异常服务的 `warning` 取值规则为：仅延迟超标填 `\"high_latency\"`，仅错误率超标填 `\"high_error_rate\"`，两者均超标填 `\"latency_and_error\"`，正常服务填 `null`。只要存在任意一个异常服务，集群整体 `healthy` 为 `false`，否则为 `true`。\n原始巡检数据：\n- `search`：平均延迟 245 ms，错误率 0.4%\n- `auth`：平均延迟 62 ms，错误率 0.1%\n- `orders`：平均延迟 180 ms，错误率 1.8%\n- `billing`：平均延迟 200 ms，错误率 1.0%\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `cluster`（字符串）、`healthy`（布尔值）、`services`（数组，按 `name` 字典序升序排列，每项包含 `name` 字符串、`status` 字符串、`warning` 字符串或 `null`）、`summary`（对象，含 `total` 整数和 `degraded` 整数）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"cluster\": \"prod-east-2\", \"healthy\": false, \"services\": [{\"name\": \"auth\", \"status\": \"ok\", \"warning\": null}, {\"name\": \"billing\", \"status\": \"ok\", \"warning\": null}, {\"name\": \"orders\", \"status\": \"degraded\", \"warning\": \"high_error_rate\"}, {\"name\": \"search\", \"status\": \"degraded\", \"warning\": \"high_latency\"}], \"summary\": {\"total\": 4, \"degraded\": 2}}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "answers": {
+            "cluster": {
+              "type": "string"
+            },
+            "healthy": {
+              "type": "boolean"
+            },
+            "services": {
               "type": "array",
-              "prefixItems": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "question": {
-                      "type": "integer"
-                    },
-                    "value": {
-                      "type": "string"
-                    }
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
                   },
-                  "required": [
-                    "question",
-                    "value"
-                  ],
-                  "additionalProperties": false
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ok",
+                      "degraded"
+                    ]
+                  },
+                  "warning": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
                 },
-                {
-                  "type": "object",
-                  "properties": {
-                    "question": {
-                      "type": "integer"
-                    },
-                    "value": {
-                      "type": "null"
-                    }
-                  },
-                  "required": [
-                    "question",
-                    "value"
-                  ],
-                  "additionalProperties": false
+                "required": [
+                  "name",
+                  "status",
+                  "warning"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "summary": {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "type": "integer"
+                },
+                "degraded": {
+                  "type": "integer"
                 }
+              },
+              "required": [
+                "total",
+                "degraded"
               ],
-              "items": false,
-              "minItems": 2,
-              "maxItems": 2
+              "additionalProperties": false
             }
           },
           "required": [
-            "answers"
+            "cluster",
+            "healthy",
+            "services",
+            "summary"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "answers": [
+          "cluster": "prod-east-2",
+          "healthy": false,
+          "services": [
             {
-              "question": 1,
-              "value": "是"
+              "name": "auth",
+              "status": "ok",
+              "warning": null
             },
             {
-              "question": 2,
-              "value": null
+              "name": "billing",
+              "status": "ok",
+              "warning": null
+            },
+            {
+              "name": "orders",
+              "status": "degraded",
+              "warning": "high_error_rate"
+            },
+            {
+              "name": "search",
+              "status": "degraded",
+              "warning": "high_latency"
             }
-          ]
+          ],
+          "summary": {
+            "total": 4,
+            "degraded": 2
+          }
         },
         "fields": [
-          "/answers/0/question",
-          "/answers/0/value",
-          "/answers/1/question",
-          "/answers/1/value"
+          "/cluster",
+          "/healthy",
+          "/services",
+          "/summary/total",
+          "/summary/degraded"
         ],
         "array_matching": "ordered"
       }

@@ -10,23 +10,35 @@ from inferyard.contracts.validation import validate_document
 def _expected_counts(case):
     if case["category"] == "instruction":
         r = case["rules"]
-        return len(r["literal_contains"]) + len(r["literal_forbidden"]) + (r["nonempty_line_count"] is not None), 0
+        return (
+            len(r["literal_contains"])
+            + len(r["literal_forbidden"])
+            + (r["nonempty_line_count"] is not None)
+            + (r.get("min_chars") is not None)
+            + (r.get("max_chars") is not None)
+            + len(r.get("regex_matches") or ())
+            + len(r.get("regex_forbidden") or ())
+            + len(r.get("line_prefixes") or ())
+            + len(r.get("line_suffixes") or ())
+        ), 0
     return (0, len(case["rules"]["fields"])) if case["category"] in ("extraction", "structured") else (0, 0)
 
 
 def summarize_quality(cases, requests, *, complete):
     by_id = {c["case_id"]: c for c in cases}
     require_contract(len(by_id) == len(cases), "quality.cases", "duplicate case_id")
-    seen, groups, confusion, expected_labels = set(), {}, Counter(), None
+    seen, groups, confusion, all_labels = set(), {}, Counter(), []
+    seen_labels = set()
     for case in cases:
         cat = case["category"]
         if cat in ("performance", "svg"):
             continue
         groups.setdefault(cat, {"valid": 0, "passed": 0, "unscorable": 0, "excluded": 0})
         if cat == "classification":
-            labels = case["rules"]["labels"]
-            require_contract(expected_labels is None or labels == expected_labels, "quality.labels", "inconsistent frozen labels")
-            expected_labels = labels
+            for label in case["rules"]["labels"]:
+                if label not in seen_labels:
+                    seen_labels.add(label)
+                    all_labels.append(label)
     counts, quality_complete = Counter(), complete
     for req in requests:
         cid = req["case_id"]
@@ -70,7 +82,7 @@ def summarize_quality(cases, requests, *, complete):
             counts["schema"] += bool(score and score["schema_ok"])
         if cat == "classification":
             pred = score["predicted_label"] if score else None
-            require_contract(pred is None or pred in expected_labels, "quality.predicted_label", "invalid score label")
+            require_contract(pred is None or pred in case["rules"]["labels"], "quality.predicted_label", "invalid score label")
             confusion[(case["rules"]["expected"], pred)] += 1
     for cid in by_id.keys() - seen:
         if (cat := by_id[cid]["category"]) not in ("performance", "svg"):
@@ -80,7 +92,7 @@ def summarize_quality(cases, requests, *, complete):
     for group in groups.values():
         group["rate"] = rate(group["passed"], group["valid"], group["excluded"], reason)
     classes = []
-    for label in expected_labels or []:
+    for label in all_labels:
         tp = confusion[(label, label)]
         fn = sum(n for (t, p), n in confusion.items() if t == label and p != label)
         fp = sum(n for (t, p), n in confusion.items() if t != label and p == label)
