@@ -119,6 +119,10 @@ def _load_from_dir(models_dir: Path) -> tuple[JSONRecord, EvidenceMap]:
     return catalog, evidence_map
 
 
+def _has_unversioned_evidence(evidence_map: EvidenceMap) -> bool:
+    return any(not e.get("inferyard_version") for entries in evidence_map.values() for e in entries)
+
+
 def _load_cached_bundle(cache_root: Path) -> tuple[JSONRecord, EvidenceMap] | None:
     bundle_path = cache_root / _CACHE_BUNDLE_NAME
     if not bundle_path.is_file():
@@ -136,9 +140,7 @@ def _load_cached_bundle(cache_root: Path) -> tuple[JSONRecord, EvidenceMap] | No
         if isinstance(raw_ev, dict)
         else {}
     )
-    if validate_catalog(catalog, evidence_map=ev_map) or any(
-        not e.get("inferyard_version") for entries in ev_map.values() for e in entries
-    ):
+    if validate_catalog(catalog, evidence_map=ev_map) or _has_unversioned_evidence(ev_map):
         return None
     return catalog, ev_map
 
@@ -452,6 +454,8 @@ def _validate_remote_bundle(
     raw_ev = doc.get("evidence")
     ev_map: EvidenceMap = {str(k): _dict_items(v) for k, v in raw_ev.items()} if isinstance(raw_ev, dict) else {}
     errors = validate_catalog(doc["catalog"], evidence_map=ev_map)
+    if _has_unversioned_evidence(ev_map):
+        errors.append("evidence: missing inferyard_version")
     if errors:
         return {"status": "rejected", "error": "validation_failed", "details": errors[:5]}
     return actual_sha, doc["catalog"]

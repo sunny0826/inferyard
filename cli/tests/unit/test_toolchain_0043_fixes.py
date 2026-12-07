@@ -197,6 +197,20 @@ def test_matrix_trial_uses_managed_mlx_server_and_nvidia_smi_fallback_is_shared(
     assert stopped_owned is True
     assert captured_specs and captured_specs[0]["reuse_service_id"] is None
 
+    # mlx-lm variants with extra_args fail fast instead of falling back to incompatible upstream mlx_lm.server.
+    rejected = asyncio.run(
+        executor(
+            tmp_path / "job-extra",
+            {
+                "model_path": str(tmp_path / "m"), "engine_path": str(inst_dir),
+                "bundles": ["zh-smoke"], "context_size": 8192, "extra_args": ["--max-tokens", "512"],
+            },
+        )
+    )
+    assert rejected.state == "failed"
+    assert rejected.reason == "mlx_lm_extra_args_unsupported"
+    assert started_standalone is False
+
     # Shared find_nvidia_smi() fallback reaches both NvidiaGpuMemory and service_probe.
     fake_smi = str(tmp_path / "nvidia-smi.exe")
     monkeypatch.setattr(gpu_memory_nvidia, "find_nvidia_smi", lambda: fake_smi)
@@ -215,3 +229,105 @@ def test_matrix_trial_uses_managed_mlx_server_and_nvidia_smi_fallback_is_shared(
     )
     assert service_probe._sample_nvidia_vram_bytes({123}) == 512 * 1024 * 1024
     assert seen_cmd == [[fake_smi, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"]]
+
+
+def test_stale_v2_cache_falls_back_to_bundled_and_import_rejects_v2(tmp_path: Path) -> None:
+    import json
+
+    from inferyard.catalog.curation import import_evidence
+    from inferyard.catalog.loader import _validate_remote_bundle, load_catalog
+
+    clean_cat = json.loads((Path(__file__).resolve().parents[3] / "models" / "catalog.json").read_text(encoding="utf-8"))
+    legacy_entry = {
+        "engine": "llama-cpp", "backends": ["cuda"], "suite": "zh-core-v2",
+        "passed": 95, "total": 120, "pass_rate": 0.792,
+        "speed_tps": 28.75, "speed_metric": "decode_tps",
+        "peak_mem_bytes": 5808943923, "hardware_label": "MX550 2GB",
+    }
+
+    # 1. Stale cache with zh-core-v2 suite OR pre-v3 unversioned zh-core must be ignored.
+    for case_name, entry in (
+        ("v2-suite", legacy_entry),
+        ("pre-v3-unversioned", {**legacy_entry, "suite": "zh-core"}),
+    ):
+        cache_dir = tmp_path / case_name
+        cache_dir.mkdir()
+        (cache_dir / "catalog.bundle.json").write_text(
+            json.dumps({"catalog": clean_cat, "evidence": {"model-lfm2-8b-a1b-q4km": [entry]}}),
+            encoding="utf-8",
+        )
+        loaded = load_catalog(use_cache=True, cache_dir=cache_dir)
+        assert loaded["_source_kind"] == "bundled"
+        lfm = next(a for f in loaded["models"] for a in f["artifacts"] if a["id"] == "model-lfm2-8b-a1b-q4km")
+        assert lfm["evidence"] == []
+
+    # 2. import_evidence rejects zh-core-v2 and missing bundle_label on both Studio and matrix reports.
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    (models_dir / "catalog.json").write_text(json.dumps(clean_cat), encoding="utf-8")
+
+    def _studio_run(label: str | None) -> dict:
+        facets = {"bundle_label": label} if label is not None else {}
+        return {
+            "source": {"run_id": "legacy-run"}, "model": "model-lfm2-8b-a1b-q4km",
+            "facets": facets,
+            "profile": {"title": "Host", "engine": {"family": "llama-cpp", "backend": "cuda"}, "machine": {"cpu": "x86"}},
+            "dashboard": {
+                "quality": {"numerator": 95, "denominator": 120, "complete": True},
+                "throughput": {"decode_tokens_per_second": 28.75},
+                "sampled_peak_rss_bytes": 5808943923,
+            },
+        }
+
+    bad_studio = tmp_path / "bad-studio.json"
+    bad_studio.write_text(
+        json.dumps({"kind": "studio-report.v1", "runs": [_studio_run("zh-core-v2 · 2.0.0"), _studio_run(None)]}),
+        encoding="utf-8",
+    )
+    res_studio = import_evidence(bad_studio, models_dir=models_dir)
+    assert res_studio["imported"] == []
+    assert [r["reason"] for r in res_studio["rejected"]] == ["unsupported_suite", "unsupported_suite"]
+
+    bad_matrix = tmp_path / "bad-matrix.json"
+    bad_matrix.write_text(
+        json.dumps({
+            "run_id": "legacy-m", "node": "Host", "suite": "zh-core-v2",
+            "trials": [{
+                "model": "model-lfm2-8b-a1b-q4km", "engine_family": "llama-cpp", "backend": "cuda",
+                "status": "done", "passed": 95, "total": 120, "decode_tokens_per_second": 28.75,
+            }],
+        }),
+        encoding="utf-8",
+    )
+    res_matrix = import_evidence(bad_matrix, models_dir=models_dir)
+    assert res_matrix["imported"] == []
+    assert [r["reason"] for r in res_matrix["rejected"]] == ["unsupported_suite"]
+
+    # 3. Companion Studio report (or sealed inputs.json) v2 bundle_id overrides generic trial.suite="zh-core".
+    v2_run_dir = tmp_path / "v2-run"
+    v2_run_dir.mkdir()
+    v2_studio = tmp_path / "v2-companion-studio.json"
+    v2_studio.write_text(
+        json.dumps({"kind": "studio-report.v1", "runs": [{**_studio_run("zh-core-v2 · 2.0.0"), "source": {"run_id": "r2", "path": str(v2_run_dir)}}]}),
+        encoding="utf-8",
+    )
+    masked_matrix = tmp_path / "masked-v2-matrix.json"
+    masked_matrix.write_text(
+        json.dumps({
+            "run_id": "legacy-m2", "node": "Host", "suite": "zh-core", "studio_report": str(v2_studio),
+            "trials": [{
+                "model": "model-lfm2-8b-a1b-q4km", "engine_family": "llama-cpp", "backend": "cuda",
+                "suite": "zh-core", "run_path": str(v2_run_dir),
+                "status": "done", "passed": 95, "total": 120, "decode_tokens_per_second": 28.75,
+            }],
+        }),
+        encoding="utf-8",
+    )
+    res_masked = import_evidence(masked_matrix, models_dir=models_dir)
+    assert res_masked["imported"] == []
+    assert [r["reason"] for r in res_masked["rejected"]] == ["unsupported_suite"]
+
+    # 4. Remote bundle validation shares the same unversioned legacy evidence rejection as cache loading.
+    raw_legacy = json.dumps({"catalog": clean_cat, "evidence": {"model-lfm2-8b-a1b-q4km": [{**legacy_entry, "suite": "zh-core"}]}}).encode("utf-8")
+    validated = _validate_remote_bundle(raw_legacy, expected_sha256=None)
+    assert isinstance(validated, dict) and validated["status"] == "rejected"

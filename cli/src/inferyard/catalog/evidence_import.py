@@ -227,9 +227,9 @@ def _resolve_trial_engine_and_backend(
         trial.get("backend") or rv_eng.get("backend") or in_eng.get("backend"), engine,
     )
     suite = _normalize_suite(
-        trial.get("suite")
-        or _as_dict(run_view.get("facets")).get("bundle_label")
+        _as_dict(run_view.get("facets")).get("bundle_label")
         or _as_dict(inputs_doc.get("bundle")).get("bundle_id")
+        or trial.get("suite")
         or fallback_suite,
     )
     return engine, backend, suite

@@ -57,11 +57,6 @@ def _resolve_engine_family(params: JSONRecord) -> str:
     return ""
 
 
-def _uses_managed_mlx_server(params: JSONRecord) -> bool:
-    """Use InferYard's official mlx_server.py wrapper via run_candidate_job for mlx-lm."""
-    return _resolve_engine_family(params) == "mlx-lm" and not params.get("extra_args")
-
-
 class NodeTrialExecutor:
     """Owns a private ServiceSupervisor so services never mix with a resident node agent."""
 
@@ -129,6 +124,13 @@ class NodeTrialExecutor:
             else:
                 await asyncio.sleep(0.2)
 
+    async def _acquire_service(self, params: JSONRecord) -> tuple[str | None, str | None]:
+        if _resolve_engine_family(params) == "mlx-lm":
+            if params.get("extra_args"):
+                return None, "mlx_lm_extra_args_unsupported"
+            return None, None
+        return await self._start_service(params)
+
     async def __call__(self, job_dir: Path, params: JSONRecord) -> TrialOutcome:
         from inferyard.application.execution import execute_async
         from inferyard.node.job_orchestrator import (
@@ -136,11 +138,9 @@ class NodeTrialExecutor:
         )
 
         job_dir.mkdir(parents=True, exist_ok=False)
-        service_id: str | None = None
-        if not _uses_managed_mlx_server(params):
-            service_id, failure = await self._start_service(params)
-            if failure is not None:
-                return TrialOutcome("failed", failure)
+        service_id, failure = await self._acquire_service(params)
+        if failure is not None:
+            return TrialOutcome("failed", failure)
         try:
             spec_params = (
                 {**params, "reuse_service_id": service_id} if service_id is not None else dict(params)
