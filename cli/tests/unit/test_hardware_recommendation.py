@@ -78,16 +78,21 @@ def test_recommend_starter_windows_rtx4060_8g_includes_llama_cpp_and_ninfer():
 
 def test_recommend_starter_linux_mx550_2g_39g_picks_hybrid_offload_and_resident_light():
     rec = recommend_starter(_linux_mx550_2g_39g())
-    assert (rec["status"], rec["engine"], rec["model_id"], rec["recommended_context"], rec["reason"], rec["benchmark"]["passed"]) == (
-        "recommended", "llama-cpp", "model-lfm2-8b-a1b-q4km", 4096, "benchmark_hardware_fit", 95,
+    assert (rec["status"], rec["engine"], rec["model_id"], rec["recommended_context"], rec["reason"]) == (
+        "recommended", "llama-cpp", "model-lfm2-8b-a1b-q4km", 4096,
+        "fallback_llama_cpp_insufficient_vram_for_polystrata",
     )
+    assert "benchmark" not in rec
     assert [a["model_id"] for a in rec["alternatives"]] == ["model-gemma4-26b-a4b-ud-q4km", "model-qwen3.6-35b-a3b-ud-q4kxl", "model-qwen3-1.7b-q4km"]
     assert rec["alternatives"][2]["recommended_args"] == ["-ngl", "auto", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]
 
 
 def test_recommend_starter_cpu_high_vram_and_low_ram_hosts():
     rec = recommend_starter(_hw("Linux", 16, 80))
-    assert (rec["backend"], rec["model_id"], rec["benchmark"]["passed"], rec["benchmark"]["speed_tps"]) == ("cpu", "model-lfm2-8b-a1b-q4km", 93, 20.87)
+    assert (rec["backend"], rec["model_id"], rec["reason"]) == (
+        "cpu", "model-lfm2-8b-a1b-q4km", "fallback_llama_cpp_no_compatible_polystrata_gpu",
+    )
+    assert "benchmark" not in rec
     assert "-ngl" not in rec.get("recommended_args", [])
     by_id = {alt["model_id"]: alt for alt in rec["alternatives"]}
     assert "benchmark" not in by_id["model-qwen3-4b-q4km"] and "recommended_args" not in by_id["model-qwen3-1.7b-q4km"]

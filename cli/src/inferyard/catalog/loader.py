@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 from jsonschema import Draft202012Validator
 
+from inferyard.bundles.registry import bundle_names
 from inferyard.contracts.schemas_model_catalog import MODEL_CATALOG, MODEL_EVIDENCE
 
 if TYPE_CHECKING:
@@ -118,6 +119,10 @@ def _load_from_dir(models_dir: Path) -> tuple[JSONRecord, EvidenceMap]:
     return catalog, evidence_map
 
 
+def _has_unversioned_evidence(evidence_map: EvidenceMap) -> bool:
+    return any(not e.get("inferyard_version") for entries in evidence_map.values() for e in entries)
+
+
 def _load_cached_bundle(cache_root: Path) -> tuple[JSONRecord, EvidenceMap] | None:
     bundle_path = cache_root / _CACHE_BUNDLE_NAME
     if not bundle_path.is_file():
@@ -135,18 +140,14 @@ def _load_cached_bundle(cache_root: Path) -> tuple[JSONRecord, EvidenceMap] | No
         if isinstance(raw_ev, dict)
         else {}
     )
-    return None if validate_catalog(catalog, evidence_map=ev_map) else (catalog, ev_map)
+    if validate_catalog(catalog, evidence_map=ev_map) or _has_unversioned_evidence(ev_map):
+        return None
+    return catalog, ev_map
 
 
 def _is_valid_evidence_entry(entry: JSONRecord) -> bool:
-    passed, total, speed = entry.get("passed"), entry.get("total"), entry.get("speed_tps")
-    return (
-        isinstance(passed, int)
-        and isinstance(total, int)
-        and total > 0
-        and isinstance(speed, (int, float))
-        and speed > 0
-    )
+    p, t, s = entry.get("passed"), entry.get("total"), entry.get("speed_tps")
+    return isinstance(p, int) and isinstance(t, int) and t > 0 and isinstance(s, (int, float)) and s > 0
 
 
 def _attach_evidence(catalog: JSONRecord, evidence_map: EvidenceMap, *, source_kind: str) -> JSONRecord:
@@ -260,6 +261,7 @@ def _validate_families(stripped: JSONRecord) -> tuple[set[str], list[str]]:
 def _validate_evidence_map(evidence_map: EvidenceMap, seen_artifacts: set[str]) -> list[str]:
     errors: list[str] = []
     ev_validator = Draft202012Validator(MODEL_EVIDENCE)
+    valid_suites = frozenset(bundle_names())
     for art_id, entries in sorted(evidence_map.items()):
         if art_id not in seen_artifacts:
             errors.append(f"evidence references unknown artifact_id: {art_id}")
@@ -268,6 +270,11 @@ def _validate_evidence_map(evidence_map: EvidenceMap, seen_artifacts: set[str]) 
             "artifact_id": art_id, "entries": entries,
         }
         errors.extend(_collect_schema_errors(ev_validator, doc, f"evidence[{art_id}]"))
+        errors.extend(
+            f"evidence[{art_id}].entries.{i}.suite: unsupported suite {e['suite']!r}"
+            for i, e in enumerate(entries)
+            if isinstance(e.get("suite"), str) and e["suite"] not in valid_suites
+        )
     return errors
 
 
@@ -322,10 +329,9 @@ def _project_polystrata_entry(
         entry["gguf_sources"] = deepcopy(ps["gguf_sources"])
 
 
-def _legacy_bench_obj(ev: JSONRecord) -> tuple[str, int, JSONRecord]:
-    suite = str(ev.get("suite") or "zh-core")
-    return suite, (2 if suite == "zh-core" else 1), {
-        "suite": suite, "passed": ev.get("passed"), "total": ev.get("total"),
+def _legacy_bench_obj(ev: JSONRecord) -> JSONRecord:
+    return {
+        "suite": str(ev.get("suite") or "zh-core"), "passed": ev.get("passed"), "total": ev.get("total"),
         "pass_rate": ev.get("pass_rate"), "speed_tps": ev.get("speed_tps"),
         "speed_metric": ev.get("speed_metric"), "peak_mem_bytes": ev.get("peak_mem_bytes"),
         "hardware_label": ev.get("hardware_label", ""),
@@ -334,19 +340,16 @@ def _legacy_bench_obj(ev: JSONRecord) -> tuple[str, int, JSONRecord]:
 
 def _attach_legacy_benchmarks(entry: JSONRecord, art: JSONRecord, pool: str) -> None:
     by_backend: dict[str, JSONRecord] = {}
-    ranks: dict[str, int] = {}
-    primary_rank = -1
     for ev in _dict_items(art.get("evidence")):
         raw_backends = ev.get("backends")
         backends = [str(b) for b in raw_backends] if isinstance(raw_backends, list) else []
-        _, srank, bench_obj = _legacy_bench_obj(ev)
+        bench_obj = _legacy_bench_obj(ev)
         for b in backends:
-            if srank > ranks.get(b, -1):
-                by_backend[b], ranks[b] = bench_obj, srank
+            by_backend.setdefault(b, bench_obj)
         if backends == ["cpu"]:
-            entry["cpu_benchmark"] = bench_obj
-        elif srank > primary_rank:
-            entry["benchmark"], primary_rank = bench_obj, srank
+            entry.setdefault("cpu_benchmark", bench_obj)
+        elif "benchmark" not in entry:
+            entry["benchmark"] = bench_obj
             if pool == "fallback_models" and backends != ["metal", "cuda", "hip"]:
                 entry["benchmark_backends"] = backends
     if by_backend:
@@ -451,6 +454,8 @@ def _validate_remote_bundle(
     raw_ev = doc.get("evidence")
     ev_map: EvidenceMap = {str(k): _dict_items(v) for k, v in raw_ev.items()} if isinstance(raw_ev, dict) else {}
     errors = validate_catalog(doc["catalog"], evidence_map=ev_map)
+    if _has_unversioned_evidence(ev_map):
+        errors.append("evidence: missing inferyard_version")
     if errors:
         return {"status": "rejected", "error": "validation_failed", "details": errors[:5]}
     return actual_sha, doc["catalog"]
@@ -488,9 +493,6 @@ def refresh_catalog(
     meta_path.write_text(json.dumps({"etag": new_etag, "sha256": actual_sha, "url": url}, indent=2), encoding="utf-8")
     clear_catalog_cache()
     return {
-        "status": "updated",
-        "etag": new_etag,
-        "sha256": actual_sha,
-        "cache_path": str(bundle_path),
-        "family_count": len(_dict_items(catalog_doc.get("models"))),
+        "status": "updated", "etag": new_etag, "sha256": actual_sha,
+        "cache_path": str(bundle_path), "family_count": len(_dict_items(catalog_doc.get("models"))),
     }

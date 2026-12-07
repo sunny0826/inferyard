@@ -4,8 +4,10 @@ import hashlib
 import os
 import platform
 from collections.abc import Sequence
+from collections.abc import Iterable
 from pathlib import Path
 from types import ModuleType
+from typing import Protocol
 
 from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import PreflightError
@@ -122,7 +124,57 @@ def _verify_same_user(proc, psutil: ModuleType) -> None:
         raise PreflightError("local_engine_service_user_mismatch")
 
 
-def _psutil_listener_identity(psutil: ModuleType, _proc, pid: int, address: str, port: int) -> str:
+class _ProcLike(Protocol):
+    pid: int
+
+    def children(self, recursive: bool = False) -> Iterable[_ProcLike]: ...
+
+
+class _AddrLike(Protocol):
+    ip: str
+    port: int
+
+
+class _ConnLike(Protocol):
+    status: str | None
+    laddr: _AddrLike | None
+    pid: int | None
+
+
+def _allowed_listener_pids(psutil: ModuleType, proc: _ProcLike | None, pid: int) -> set[int]:
+    allowed = {pid}
+    if platform.system() != "Windows":
+        return allowed
+    if proc is None:
+        proc_cls = getattr(psutil, "Process", None)
+        if not callable(proc_cls):
+            return allowed
+        root = proc_cls(pid)
+    else:
+        root = proc
+    children_fn = getattr(root, "children", None)
+    if not callable(children_fn):
+        return allowed
+    try:
+        for child in children_fn(recursive=True):
+            try:
+                _verify_same_user(child, psutil)
+                allowed.add(int(child.pid))
+            except (OSError, PreflightError, psutil.Error):
+                continue
+    except (OSError, psutil.Error):
+        pass
+    return allowed
+
+
+def _tcp_listen_pids(all_conns: Iterable[_ConnLike], wildcards: tuple[str, ...], port: int) -> list[int | None]:
+    return [
+        getattr(c, "pid", None) for c in all_conns
+        if getattr(c, "status", None) == "LISTEN" and c.laddr and c.laddr.port == port and c.laddr.ip in wildcards
+    ]
+
+
+def _psutil_listener_identity(psutil: ModuleType, proc: _ProcLike | None, pid: int, address: str, port: int) -> str:
     wildcards = (address, "::") if ":" in address else (address, "0.0.0.0", "::")
     if not callable(system_getter := getattr(psutil, "net_connections", None)):
         raise PreflightError("local_engine_listener_unverifiable")
@@ -130,13 +182,12 @@ def _psutil_listener_identity(psutil: ModuleType, _proc, pid: int, address: str,
         all_conns = system_getter(kind="tcp")
     except (OSError, PermissionError, psutil.Error) as exc:
         raise PreflightError("local_engine_listener_unverifiable") from exc
-    matches = [
-        c for c in all_conns
-        if getattr(c, "status", None) == "LISTEN" and c.laddr and c.laddr.port == port and c.laddr.ip in wildcards
-    ]
-    if not matches or any(getattr(c, "pid", None) != pid for c in matches):
+    matched_pids = _tcp_listen_pids(all_conns, wildcards, port)
+    allowed_pids = _allowed_listener_pids(psutil, proc, pid)
+    if not matched_pids or any(mp not in allowed_pids for mp in matched_pids):
         raise PreflightError("local_engine_listener_mismatch")
-    return f"tcp://{address}:{port}/pid:{pid}"
+    owner_pid = pid if pid in matched_pids else min(int(mp) for mp in matched_pids if mp is not None)
+    return f"tcp://{address}:{port}/pid:{owner_pid}"
 
 
 def _direct_bind(

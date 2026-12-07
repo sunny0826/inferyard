@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
-    from inferyard.contracts.json_digest import JSONRows
+    from inferyard.contracts.json_digest import JSONRecord, JSONRows
 
 import psutil
 
@@ -153,13 +153,14 @@ class ServiceSupervisor:
             return False
         return True
 
-    def endpoint(self, service_id: str) -> dict:
+    def endpoint(self, service_id: str) -> JSONRecord:
         record = self._record(service_id)
         if record.get("status") != "running":
             raise ValueError("service_not_running")
         return {
             "url": f"http://127.0.0.1:{record['port']}", "server_pid": record["pid"],
             "process_start_ticks": record["start_ticks"],
+            "served_model": str(record.get("served_model") or ""),
         }
 
     def _prepare_plan(self, params: dict, service_dir: Path, port: int) -> dict:

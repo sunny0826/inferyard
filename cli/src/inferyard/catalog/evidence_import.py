@@ -83,15 +83,15 @@ def _first_str(*values: JSONValue, default: str = "") -> str:
     return default
 
 
-def _normalize_suite(raw: JSONValue, default: str = "zh-core") -> str:
-    text = _first_str(raw, default=default)
+def _normalize_suite(raw: JSONValue) -> str | None:
+    text = _first_str(raw)
     base = text.split("·", 1)[0].strip()
     if not base:
-        return default
+        return None
     entry = catalog_entry(base)
     if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"].strip():
         return entry["name"].strip()
-    return base
+    return None
 
 
 def _normalize_engine(*candidates: JSONValue) -> str | None:
@@ -213,8 +213,8 @@ def _trial_companion_context(trial: JSONRecord, meta: _ReportMeta) -> tuple[JSON
 
 
 def _resolve_trial_engine_and_backend(
-    trial: JSONRecord, run_view: JSONRecord, inputs_doc: JSONRecord,
-) -> tuple[str | None, str | None, str]:
+    trial: JSONRecord, run_view: JSONRecord, inputs_doc: JSONRecord, fallback_suite: str,
+) -> tuple[str | None, str | None, str | None]:
     rv_eng = _as_dict(_as_dict(run_view.get("profile")).get("engine"))
     in_eng = _as_dict(_as_dict(inputs_doc.get("config")).get("engine"))
     engine = _normalize_engine(
@@ -222,15 +222,15 @@ def _resolve_trial_engine_and_backend(
         in_eng.get("family"), in_eng.get("adapter"), trial.get("engine"),
     )
     if engine is None:
-        return None, None, ""
+        return None, None, None
     backend = _resolve_backend(
         trial.get("backend") or rv_eng.get("backend") or in_eng.get("backend"), engine,
     )
     suite = _normalize_suite(
-        trial.get("suite")
-        or _as_dict(run_view.get("facets")).get("bundle_label")
-        or _as_dict(inputs_doc.get("bundle")).get("bundle_id"),
-        default="",
+        _as_dict(run_view.get("facets")).get("bundle_label")
+        or _as_dict(inputs_doc.get("bundle")).get("bundle_id")
+        or trial.get("suite")
+        or fallback_suite,
     )
     return engine, backend, suite
 
@@ -247,15 +247,17 @@ def _extract_matrix_trial(
     if metrics is None:
         return None, {"artifact_id": tid, "reason": "incomplete_metrics_unranked"}
     run_view, inputs_doc = _trial_companion_context(trial, meta)
-    engine, backend, suite = _resolve_trial_engine_and_backend(trial, run_view, inputs_doc)
+    engine, backend, suite = _resolve_trial_engine_and_backend(trial, run_view, inputs_doc, meta.suite)
     if engine is None:
         return None, {"artifact_id": tid, "reason": "unknown_engine"}
     if backend is None:
         return None, {"artifact_id": tid, "reason": "missing_backend"}
+    if suite is None:
+        return None, {"artifact_id": tid, "reason": "unsupported_suite"}
     fields: JSONRecord = {
         "engine": engine,
         "backends": [backend],
-        "suite": suite or meta.suite,
+        "suite": suite,
         "speed_metric": speed_metric,
         "peak_mem_bytes": _opt_int(trial.get("peak_rss_bytes")) or _opt_int(trial.get("peak_mem_bytes")),
         "hardware_label": _first_str(trial.get("hardware_label"), meta.hw_label),
@@ -269,7 +271,7 @@ def _extract_matrix_trials(
     report: JSONRecord, base_dir: Path, artifact_id: str | None,
 ) -> tuple[list[JSONRecord], list[JSONRecord]]:
     meta = _ReportMeta(
-        suite=_normalize_suite(report.get("suite"), default="zh-core"),
+        suite=_first_str(report.get("suite")),
         run_id=str(report.get("run_id") or ""),
         hw_label=str(report.get("node") or ""),
         version=str(report.get("inferyard_version") or __version__),
@@ -308,11 +310,14 @@ def _extract_studio_run(
     if backend is None:
         return None, {"artifact_id": tid, "reason": "missing_backend"}
     facets, source = _as_dict(run.get("facets")), _as_dict(run.get("source"))
+    suite = _normalize_suite(facets.get("bundle_label"))
+    if suite is None:
+        return None, {"artifact_id": tid, "reason": "unsupported_suite"}
     machine = _as_dict(profile.get("machine"))
     fields: JSONRecord = {
         "engine": engine,
         "backends": [backend],
-        "suite": _normalize_suite(facets.get("bundle_label"), default="zh-core"),
+        "suite": suite,
         "speed_metric": speed_metric,
         "peak_mem_bytes": _opt_int(dashboard.get("sampled_peak_rss_bytes")),
         "hardware_label": _first_str(profile.get("title"), machine.get("cpu")),

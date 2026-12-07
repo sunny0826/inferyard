@@ -267,10 +267,10 @@ def _blocked_result(reason: str, disk_free: int | None, notes: list[str]) -> dic
     }
 
 
-def _recommendation_reason(chosen: dict, poly_rejects: list[str]) -> str:
+def _recommendation_reason(chosen: JSONRecord, poly_rejects: list[str]) -> str:
     if chosen["engine"] == "polystrata":
         return "polystrata_hardware_fit"
-    if chosen["engine"] in ("mlx-lm", "vllm", "ninfer") or int(chosen.get("quality_rank") or 0) >= 75:
+    if isinstance(chosen.get("benchmark"), dict):
         return "benchmark_hardware_fit"
     for reject, code in (
         ("insufficient_disk", "fallback_llama_cpp_insufficient_disk_for_polystrata"),

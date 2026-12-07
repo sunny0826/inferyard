@@ -15,6 +15,7 @@ import time
 from copy import deepcopy
 from pathlib import Path
 
+from inferyard.contracts.json_digest import JSONRecord
 from inferyard.platforms.device_gpu_windows import (
     amd_windows_snapshot as _win_amd_snapshot, windows_cpu_features as _windows_cpu_features,
 )
@@ -133,9 +134,25 @@ def _query_nvidia_smi(executable: str) -> dict:
         return _unavail("nvidia_driver_query_failed")
 
 
-def nvidia_snapshot() -> dict:
+def find_nvidia_smi() -> str | None:
+    if found := shutil.which("nvidia-smi"):
+        return found
+    if platform.system() != "Windows":
+        return None
+    sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    prog_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    for candidate in (
+        sys_root / "System32" / "nvidia-smi.exe",
+        prog_files / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe",
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def nvidia_snapshot() -> JSONRecord:
     global _NVIDIA_CACHE
-    executable = shutil.which("nvidia-smi")
+    executable = find_nvidia_smi()
     key = (id(subprocess.run), id(shutil.which), executable)
     now = time.monotonic()
     if _NVIDIA_CACHE is not None and _NVIDIA_CACHE[0] == key and (now - _NVIDIA_CACHE[1]) < _NVIDIA_TTL_SECONDS:

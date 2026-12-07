@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
 import socket
 import subprocess
 import time
@@ -21,6 +20,7 @@ import psutil
 from inferyard.errors import PreflightError
 from inferyard.node._common import read_json_dict
 from inferyard.node.service_args import merge_extra_service_flags, replace_or_append_flag
+from inferyard.platforms.device_gpu import find_nvidia_smi
 from inferyard.platforms.identity import process_start_ticks
 
 MEMORY_DELTA_THRESHOLD = 16 * 1024 * 1024
@@ -317,11 +317,11 @@ async def wait_for_service_ready(
 
 
 def _sample_nvidia_vram_bytes(pids: set[int]) -> int:
-    if not pids or not shutil.which("nvidia-smi"):
+    if not pids or not (smi := find_nvidia_smi()):
         return 0
     try:
         proc = subprocess.run(
-            ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
+            [smi, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=1.5, check=False,
         )
     except (OSError, subprocess.SubprocessError):

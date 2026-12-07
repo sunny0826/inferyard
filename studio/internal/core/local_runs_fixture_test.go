@@ -82,7 +82,7 @@ func (f *localQueueFixture) writeConfig(path, bundle string) error {
 	}
 	bundleID := bundle
 	if bundle == inferyard.DefaultBundleCore {
-		bundleID = "zh-core-v2"
+		bundleID = "zh-core-v3"
 	}
 	raw, _ := json.Marshal(map[string]string{"bundle_id": bundleID})
 	if err := os.WriteFile(bundlePath, raw, 0o600); err != nil {
