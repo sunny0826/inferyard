@@ -307,8 +307,10 @@ def test_job_runner_start_and_batch_rollback_on_initial_save_failure(
     tmp_path: Path, config_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Initial _save failure must roll back in-memory state, allow same-ID retry, and free unlaunched batch dirs."""
+    from inferyard.application.types import CommandResult
+
     async def _noop_executor(_req):
-        return 0, SimpleNamespace(evidence_dir=str(tmp_path / "ev"), run_id="r-1")
+        return 0, CommandResult("run", "completed", evidence_dir=str(tmp_path / "ev"), run_id="r-1")
 
     runner = JobRunner(tmp_path / "state", tmp_path / "ws", executor=_noop_executor)
     real_save = runner._save
@@ -329,10 +331,11 @@ def test_job_runner_start_and_batch_rollback_on_initial_save_failure(
         assert not runner.has_active_jobs()
         assert not (runner.root / "job-retry-1").exists()
 
-        # Retrying with the same job_id succeeds cleanly.
+        # Retrying with the same job_id succeeds cleanly and reaches done.
         rec = await runner.start({"job_id": "job-retry-1", "config": str(config_path)})
         assert rec["job_id"] == "job-retry-1"
         await runner.tasks["job-retry-1"]
+        assert runner.jobs["job-retry-1"]["state"] == "done"
 
         # Batch mid-flight failure removes failed dir and unlaunched trailing dirs.
         def fail_second(record: dict) -> None:
@@ -348,6 +351,7 @@ def test_job_runner_start_and_batch_rollback_on_initial_save_failure(
                 {"job_id": "batch-3", "config": str(config_path)},
             ])
         await runner.tasks["batch-1"]
+        assert runner.jobs["batch-1"]["state"] == "done"
         assert "batch-2" not in runner.jobs and "batch-3" not in runner.jobs
         assert not (runner.root / "batch-2").exists()
         assert not (runner.root / "batch-3").exists()

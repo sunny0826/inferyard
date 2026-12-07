@@ -272,6 +272,7 @@ func TestShutdownAllowsBoundedPostCancelQueueDrainExec(t *testing.T) {
 }
 
 func TestEngineLaunchDoesNotHoldServiceMuAndCleansUpOnConcurrentShutdown(t *testing.T) {
+	t.Setenv("ENGINE_HELPER", "1")
 	ws, candidate := engineWorkspace(t, freePort(t))
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
@@ -339,5 +340,58 @@ func TestEngineLaunchDoesNotHoldServiceMuAndCleansUpOnConcurrentShutdown(t *test
 	}
 	if _, err := os.Stat(ownerPath(ws)); !os.IsNotExist(err) {
 		t.Fatalf("expected owner file removed after aborted launch, stat err = %v", err)
+	}
+}
+
+func TestStopActiveServicesAndWaitWaitsForInFlightLaunchAndStopsEngine(t *testing.T) {
+	t.Setenv("ENGINE_HELPER", "1")
+	ws, candidate := engineWorkspace(t, freePort(t))
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var blockedOnce atomic.Bool
+	s := engineService(t, ws)
+	s.identityReader = func(pid int64) (int64, error) {
+		if blockedOnce.CompareAndSwap(false, true) {
+			entered <- struct{}{}
+			<-release
+		}
+		return proctree.StartTicks(pid)
+	}
+
+	startErrCh := make(chan *ApiError, 1)
+	go func() {
+		_, apiErr := s.StartEngine(candidate)
+		startErrCh <- apiErr
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("engine launch did not reach identityReader")
+	}
+
+	stopErrCh := make(chan *ApiError, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		stopErrCh <- s.StopActiveServicesAndWait(ctx)
+	}()
+
+	// StopActiveServicesAndWait must wait for the in-flight launch instead of returning early.
+	select {
+	case err := <-stopErrCh:
+		close(release)
+		t.Fatalf("StopActiveServicesAndWait returned prematurely while launch was in flight: %v", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	close(release)
+	if apiErr := <-startErrCh; apiErr != nil {
+		t.Fatalf("StartEngine returned unexpected error: %v", apiErr)
+	}
+	if apiErr := <-stopErrCh; apiErr != nil {
+		t.Fatalf("StopActiveServicesAndWait returned error: %v", apiErr)
+	}
+	if st := s.Engine(); isActiveServiceState(st.State) {
+		t.Fatalf("expected engine stopped after StopActiveServicesAndWait, got %+v", st)
 	}
 }

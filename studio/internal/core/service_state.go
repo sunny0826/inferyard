@@ -61,7 +61,8 @@ type engineRuntime struct {
 	orphanedServices       map[string]*orphanEngine
 	reservedPorts          map[int]bool
 	preparingServices      map[string]preparingService
-	startingServices       map[string]bool
+	startingEngineDone     chan struct{}
+	startingServices       map[string]chan struct{}
 	exitNotices            []ServiceExitNotice
 	exitNoticesLoaded      bool
 	keepServicesOnShutdown *bool
@@ -79,7 +80,7 @@ func newEngineRuntime(o Options) engineRuntime {
 		orphanedServices:  map[string]*orphanEngine{},
 		reservedPorts:     map[int]bool{},
 		preparingServices: map[string]preparingService{},
-		startingServices:  map[string]bool{},
+		startingServices:  map[string]chan struct{}{},
 		engineTimeout:     o.EngineStartTimeout,
 		orphanStopTimeout: o.OrphanStopTimeout,
 		identityReader:    o.ProcessStartTicks,

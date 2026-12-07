@@ -283,13 +283,28 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 		return st, nil, err
 	}
 	portErr := &ApiError{Code: "engine_port_in_use", Message: l10n.TR("core.engine.err.port_in_use")}
+	if s.startingEngineDone != nil {
+		s.mu.Unlock()
+		return EngineState{}, nil, Err("engine_candidate_mismatch")
+	}
 	if s.reservedPorts[port] || !claimProcessPort(port) {
 		s.mu.Unlock()
 		return EngineState{}, nil, portErr
 	}
+	launchDone := make(chan struct{})
+	s.startingEngineDone = launchDone
 	s.reservedPorts[port] = true
 	s.postSetupWG.Add(1)
 	s.mu.Unlock()
+
+	clearLaunchDone := func() {
+		s.mu.Lock()
+		if s.startingEngineDone == launchDone {
+			s.startingEngineDone = nil
+		}
+		s.mu.Unlock()
+		close(launchDone)
+	}
 
 	logName := fmt.Sprintf("engine-%d.log", time.Now().UnixNano())
 	entry, launchCleanup, failure := s.launchEngineProcess(*w, startup, origin, ref, "", host, port, port, ownerPath(*w), logName, portErr)
@@ -297,22 +312,29 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 	s.mu.Lock()
 	delete(s.reservedPorts, port)
 	if failure != nil {
-		s.mu.Unlock()
-		if launchCleanup != nil {
-			return EngineState{}, func() {
-				defer s.postSetupWG.Done()
-				launchCleanup()
-				releaseProcessPort(port)
-			}, failure
+		if launchCleanup == nil {
+			if s.startingEngineDone == launchDone {
+				s.startingEngineDone = nil
+			}
+			s.mu.Unlock()
+			close(launchDone)
+			releaseProcessPort(port)
+			s.postSetupWG.Done()
+			return EngineState{}, nil, failure
 		}
-		releaseProcessPort(port)
-		s.postSetupWG.Done()
-		return EngineState{}, nil, failure
+		s.mu.Unlock()
+		return EngineState{}, func() {
+			defer s.postSetupWG.Done()
+			defer clearLaunchDone()
+			launchCleanup()
+			releaseProcessPort(port)
+		}, failure
 	}
 	if guardErr := s.checkStartGuardsLocked(startup.EngineName, startup.Path, true); guardErr != nil {
 		s.mu.Unlock()
 		return EngineState{}, func() {
 			defer s.postSetupWG.Done()
+			defer clearLaunchDone()
 			s.cleanupEngineLaunch(entry, true)
 			releaseProcessPort(port)
 		}, guardErr
@@ -321,6 +343,7 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 		s.mu.Unlock()
 		return st, func() {
 			defer s.postSetupWG.Done()
+			defer clearLaunchDone()
 			s.cleanupEngineLaunch(entry, true)
 			releaseProcessPort(port)
 		}, err
@@ -328,26 +351,14 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 	s.engine = entry
 	s.publishEngineLocked(entry)
 	state := clone(entry.state)
+	if s.startingEngineDone == launchDone {
+		s.startingEngineDone = nil
+	}
 	s.mu.Unlock()
+	close(launchDone)
 	s.postSetupWG.Done()
 	go s.monitorEngine(entry, entry.state.Endpoint)
 	return state, nil, nil
-}
-
-func (s *Service) StopEngine() (EngineState, *ApiError) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
-		return EngineState{}, apiErr
-	}
-	if s.runsActiveLocked() {
-		return EngineState{}, Err("run_active")
-	}
-	if s.engine != nil {
-		s.stopEngineLocked(s.engine)
-		return clone(s.engine.state), nil
-	}
-	return s.stopPrimaryManagedServiceLocked(), nil
 }
 
 func (s *Service) stopEngineLocked(e *engineEntry) {
