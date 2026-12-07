@@ -54,7 +54,7 @@ func caseModalIconButton(c *ui.Context, variant components.ButtonVariant, icon f
 		} else if b.Pressed() || b.Hovered() {
 			iconColor = t.Color.FgPrimary
 		}
-		b.Children(func() { components.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor).Role(ui.RoleNone) })
+		b.Children(func() { remixicon.Icon(c, icon, iconSize, iconColor, b) })
 		return b
 	})
 }

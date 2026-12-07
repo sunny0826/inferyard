@@ -31,7 +31,7 @@ func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ar
 	b.Label(ariaLabel).Children(func() {
 		hCenter(c, m.IconGap, func() {
 			if icon != nil {
-				components.Icon(c, icon).Size(m.IconSize, m.IconSize).TextColor(fg).Shrink(0).Role(ui.RoleNone)
+				remixicon.Icon(c, icon, m.IconSize, fg, b)
 			}
 			ui.Text(c, shortText).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).SingleLine().Role(ui.RoleNone)
 		})

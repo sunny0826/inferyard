@@ -45,7 +45,7 @@ func studioSquareIconButtonRender(c *ui.Context, label string, vt tactileVariant
 
 func studioSquareIconButton(c *ui.Context, icon func() *ui.SVG, label string, vt tactileVariantTokens) ui.Element {
 	return studioSquareIconButtonRender(c, label, vt, func(b ui.Element, fg ui.Color) {
-		b.Children(func() { components.Icon(c, icon).Size(14, 14).TextColor(fg).Role(ui.RoleNone) })
+		b.Children(func() { remixicon.Icon(c, icon, 14, fg, b) })
 	})
 }
 
@@ -65,40 +65,37 @@ func dangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Eleme
 	return studioSquareIconButton(c, icon, label, quietDangerButtonTokens(c, .10, .18, .45, .62))
 }
 
-func cardSquareIconButtonR(
-	c *ui.Context,
-	icon func() *ui.SVG,
-	label string,
-	size, rad, iconSize float32,
-	bg, hoverBg, pressedBg, border, hoverBorder, pressedBorder, fg, hoverFg ui.Color,
-) ui.Element {
+type cardSquareButtonStyle struct {
+	size, rad, iconSize                      float32
+	bg, hoverBg, pressedBg                   ui.Color
+	border, hoverBorder, pressedBorder       ui.Color
+	fg, hoverFg                              ui.Color
+}
+
+func cardSquareIconButtonR(c *ui.Context, icon func() *ui.SVG, label string, st cardSquareButtonStyle) ui.Element {
 	b := ui.ButtonBase(c).
-		Size(size, size).Shrink(0).Radius(rad).
+		Size(st.size, st.size).Shrink(0).Radius(st.rad).
 		AlignSelf(ui.Center).AlignItems(ui.Center).Justify(ui.Center).
-		Background(bg).Border(1, border).TextColor(fg)
+		Background(st.bg).Border(1, st.border).TextColor(st.fg)
 	if label != "" {
 		b.Label(label)
 		studioTooltip(c, b, label)
 	}
-	applyDeferredButtonFace(b, rad, hoverBg, pressedBg, hoverBorder, pressedBorder)
-	iconColor := fg
-	if !b.IsDisabled() && (b.Hovered() || b.Pressed()) && hoverFg.A > 0 {
-		iconColor = hoverFg
+	applyDeferredButtonFace(b, st.rad, st.hoverBg, st.pressedBg, st.hoverBorder, st.pressedBorder)
+	iconColor := st.fg
+	if !b.IsDisabled() && (b.Hovered() || b.Pressed()) && st.hoverFg.A > 0 {
+		iconColor = st.hoverFg
 	}
 	if icon != nil {
-		b.Children(func() { components.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor).Role(ui.RoleNone) })
+		b.Children(func() { remixicon.Icon(c, icon, st.iconSize, iconColor, b) })
 	}
 	return b
 }
 
-func cardSquareIconButton(
-	c *ui.Context,
-	icon func() *ui.SVG,
-	label string,
-	iconSize float32,
-	bg, hoverBg, pressedBg, border, hoverBorder, pressedBorder, fg, hoverFg ui.Color,
-) ui.Element {
-	return cardSquareIconButtonR(c, icon, label, squareIconButtonSize(c), tokens(c).Radius.SM, iconSize, bg, hoverBg, pressedBg, border, hoverBorder, pressedBorder, fg, hoverFg)
+func cardSquareIconButton(c *ui.Context, icon func() *ui.SVG, label string, st cardSquareButtonStyle) ui.Element {
+	st.size = squareIconButtonSize(c)
+	st.rad = tokens(c).Radius.SM
+	return cardSquareIconButtonR(c, icon, label, st)
 }
 
 func cardPrimaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
@@ -110,7 +107,11 @@ func cardPrimaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.
 	if c.Preferences().HighContrast {
 		border, fg = t.Color.Accent, t.Color.FgPrimary
 	}
-	return cardSquareIconButton(c, icon, label, 14, bg, t.Color.Accent, t.Color.AccentPressed, border, t.Color.Accent, t.Color.AccentPressed, fg, t.Color.FgOnAccent)
+	return cardSquareIconButton(c, icon, label, cardSquareButtonStyle{
+		iconSize: 14, bg: bg, hoverBg: t.Color.Accent, pressedBg: t.Color.AccentPressed,
+		border: border, hoverBorder: t.Color.Accent, pressedBorder: t.Color.AccentPressed,
+		fg: fg, hoverFg: t.Color.FgOnAccent,
+	})
 }
 
 func cardGhostIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
@@ -120,7 +121,11 @@ func cardGhostIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.El
 	if c.Preferences().HighContrast {
 		border = t.Color.BorderDefault
 	}
-	return cardSquareIconButton(c, icon, label, 14, transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, border, t.Color.BorderDefault, t.Color.BorderStrong, t.Color.FgSecondary, t.Color.FgPrimary)
+	return cardSquareIconButton(c, icon, label, cardSquareButtonStyle{
+		iconSize: 14, bg: transparent, hoverBg: t.Color.SurfaceHover, pressedBg: t.Color.SurfacePressed,
+		border: border, hoverBorder: t.Color.BorderDefault, pressedBorder: t.Color.BorderStrong,
+		fg: t.Color.FgSecondary, hoverFg: t.Color.FgPrimary,
+	})
 }
 
 func cardDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
@@ -131,19 +136,31 @@ func cardDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.E
 	if c.Preferences().HighContrast {
 		fg, border, hoverBorder = danger, danger, danger
 	}
-	return cardSquareIconButton(c, icon, label, 14, transparent, theme.Surface.Mix(danger, .14), theme.Surface.Mix(danger, .24), border, hoverBorder, danger.Alpha(.65), fg, danger)
+	return cardSquareIconButton(c, icon, label, cardSquareButtonStyle{
+		iconSize: 14, bg: transparent, hoverBg: theme.Surface.Mix(danger, .14), pressedBg: theme.Surface.Mix(danger, .24),
+		border: border, hoverBorder: hoverBorder, pressedBorder: danger.Alpha(.65),
+		fg: fg, hoverFg: danger,
+	})
 }
 
 func cardActiveDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t, theme := tokens(c), c.Theme()
 	danger := t.State.Danger
 	pressedBg := danger.Mix(theme.Text, .14)
-	return cardSquareIconButton(c, icon, label, 13, theme.Surface.Mix(danger, .10), danger, pressedBg, danger.Alpha(.34), danger, pressedBg, danger, solidContrastFg(danger))
+	return cardSquareIconButton(c, icon, label, cardSquareButtonStyle{
+		iconSize: 13, bg: theme.Surface.Mix(danger, .10), hoverBg: danger, pressedBg: pressedBg,
+		border: danger.Alpha(.34), hoverBorder: danger, pressedBorder: pressedBg,
+		fg: danger, hoverFg: solidContrastFg(danger),
+	})
 }
 
 func compactPaginationIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
-	return cardSquareIconButton(c, icon, label, 14, t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed, t.Color.BorderDefault, t.Color.BorderStrong, t.Color.BorderStrong, t.Color.FgPrimary, t.Color.FgPrimary)
+	return cardSquareIconButton(c, icon, label, cardSquareButtonStyle{
+		iconSize: 14, bg: t.Color.Surface, hoverBg: t.Color.SurfaceHover, pressedBg: t.Color.SurfacePressed,
+		border: t.Color.BorderDefault, hoverBorder: t.Color.BorderStrong, pressedBorder: t.Color.BorderStrong,
+		fg: t.Color.FgPrimary, hoverFg: t.Color.FgPrimary,
+	})
 }
 
 func spinRefreshAngle(c *ui.Context, b ui.Element, active bool) float32 {
@@ -184,10 +201,11 @@ func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
 	return studioSquareIconButtonRender(c, label, neutralTactileIconFace(c), func(b ui.Element, fg ui.Color) {
 		angle := spinRefreshAngle(c, b, active)
 		b.Children(func() {
-			icon := components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(fg)
 			if angle != 0 {
-				icon.Rotate(angle)
+				components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(fg).Rotate(angle)
+				return
 			}
+			remixicon.Icon(c, remixicon.RefreshCw, 14, fg, b)
 		})
 	})
 }
@@ -219,14 +237,19 @@ func headerPlainIconButtonBase(c *ui.Context, label string) (ui.Element, float32
 	if c.Preferences().HighContrast {
 		border, hoverBorder = t.Color.BorderDefault, t.Color.BorderStrong
 	}
-	b := cardSquareIconButtonR(c, nil, label, sz, rad, glyph, transparent, t.Color.FgPrimary.Alpha(0.08), t.Color.FgPrimary.Alpha(0.14), border, hoverBorder, hoverBorder, t.Color.FgSecondary, ui.Color{})
+	b := cardSquareIconButtonR(c, nil, label, cardSquareButtonStyle{
+		size: sz, rad: rad, iconSize: glyph,
+		bg: transparent, hoverBg: t.Color.FgPrimary.Alpha(0.08), pressedBg: t.Color.FgPrimary.Alpha(0.14),
+		border: border, hoverBorder: hoverBorder, pressedBorder: hoverBorder,
+		fg: t.Color.FgSecondary,
+	})
 	return b, glyph
 }
 
 func headerPlainIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	b, glyph := headerPlainIconButtonBase(c, label)
 	b.Children(func() {
-		components.Icon(c, icon).Size(glyph, glyph).TextColor(tokens(c).Color.FgSecondary).Role(ui.RoleNone)
+		remixicon.Icon(c, icon, glyph, tokens(c).Color.FgSecondary, b)
 	})
 	return b
 }
@@ -235,10 +258,11 @@ func headerRefreshIconButton(c *ui.Context, label string, active bool) ui.Elemen
 	b, glyph := headerPlainIconButtonBase(c, label)
 	angle := spinRefreshAngle(c, b, active)
 	b.Children(func() {
-		icon := components.Icon(c, remixicon.RefreshCw).Size(glyph, glyph).TextColor(tokens(c).Color.FgSecondary).Role(ui.RoleNone)
 		if angle != 0 {
-			icon.Rotate(angle)
+			components.Icon(c, remixicon.RefreshCw).Size(glyph, glyph).TextColor(tokens(c).Color.FgSecondary).Role(ui.RoleNone).Rotate(angle)
+			return
 		}
+		remixicon.Icon(c, remixicon.RefreshCw, glyph, tokens(c).Color.FgSecondary, b)
 	})
 	return b
 }
@@ -250,7 +274,12 @@ func headerDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui
 	if c.Preferences().HighContrast {
 		border, hoverBorder = danger, danger
 	}
-	return cardSquareIconButtonR(c, icon, label, sz, rad, 13, theme.Surface.Mix(danger, .10), theme.Surface.Mix(danger, .18), theme.Surface.Mix(danger, .26), border, hoverBorder, danger, danger, danger)
+	return cardSquareIconButtonR(c, icon, label, cardSquareButtonStyle{
+		size: sz, rad: rad, iconSize: 13,
+		bg: theme.Surface.Mix(danger, .10), hoverBg: theme.Surface.Mix(danger, .18), pressedBg: theme.Surface.Mix(danger, .26),
+		border: border, hoverBorder: hoverBorder, pressedBorder: danger,
+		fg: danger, hoverFg: danger,
+	})
 }
 
 func headerPrimaryCTAButton(c *ui.Context, icon func() *ui.SVG, visibleLabel, accessibleLabel string) ui.Element {
@@ -266,7 +295,7 @@ func headerPrimaryCTAButton(c *ui.Context, icon func() *ui.SVG, visibleLabel, ac
 	b.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
 			if icon != nil {
-				components.Icon(c, icon).Size(m.IconSize, m.IconSize).TextColor(fg).Role(ui.RoleNone)
+				remixicon.Icon(c, icon, m.IconSize, fg, b)
 			}
 			ui.Text(c, visibleLabel).FontSize(m.LabelSize).FontWeight(600).SingleLine().TextColor(fg)
 		})

@@ -9,12 +9,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestAllIconsParseAndRender(t *testing.T) {
-	getters := []struct {
-		name string
-		file string
-		fn   func() *ui.SVG
-	}{
+var allIcons = []struct {
+	name string
+	file string
+	fn   func() *ui.SVG
+}{
 		{"Activity", "activity", Activity},
 		{"ArrowLeft", "arrow-left", ArrowLeft},
 		{"ArrowRight", "arrow-right", ArrowRight},
@@ -68,7 +67,10 @@ func TestAllIconsParseAndRender(t *testing.T) {
 		{"TriangleAlert", "triangle-alert", TriangleAlert},
 		{"Unlink", "unlink", Unlink},
 		{"X", "x", X},
-	}
+}
+
+func TestAllIconsParseAndRender(t *testing.T) {
+	getters := allIcons
 
 	seen := make(map[string]bool, len(getters))
 	for _, g := range getters {

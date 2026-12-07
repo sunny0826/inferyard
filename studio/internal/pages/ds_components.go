@@ -76,32 +76,32 @@ func applyButtonVariantStyle(c *ui.Context, b ui.Element, variant components.But
 	return b
 }
 
-func renderTactileTextButtonContent(
-	c *ui.Context,
-	b ui.Element,
-	m tactileButtonMetrics,
-	label string,
-	leadingIcon func() *ui.SVG,
-	labelColor, underlineColor ui.Color,
-	hovered, pressed bool,
-) {
+type tactileTextButtonSpec struct {
+	label          string
+	leadingIcon    func() *ui.SVG
+	labelColor     ui.Color
+	underlineColor ui.Color
+	hovered        bool
+	pressed        bool
+}
+
+func renderTactileTextButtonContent(c *ui.Context, b ui.Element, m tactileButtonMetrics, spec tactileTextButtonSpec) {
 	nudgeTarget := float32(0)
-	if hovered || pressed {
+	if spec.hovered || spec.pressed {
 		nudgeTarget = m.ArrowNudgeX
 	}
 	nudgeX := b.AnimateTo("tactile-arrow-x", nudgeTarget, ui.Animation{
 		Duration: scaledButtonDuration(c, buttonTransformDuration),
 		Ease:     motionEaseOut,
 	})
-	ulThick := m.UnderlineThickness
-	ulCol := underlineColor
+	ulThick, ulCol := m.UnderlineThickness, spec.underlineColor
 	b.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(m.ArrowGap).Children(func() {
-			if leadingIcon != nil {
+			if spec.leadingIcon != nil {
 				ui.Box(c).Size(m.IconSize, m.IconSize).Shrink(0).
 					Padding(0, 0, m.UnderlineOffset, 0).
 					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, leadingIcon).Size(m.IconSize, m.IconSize).TextColor(labelColor).Role(ui.RoleNone)
+					remixicon.Icon(c, spec.leadingIcon, m.IconSize, spec.labelColor, b)
 				})
 			}
 			labelWrap := ui.Box(c).Padding(0, 0, m.UnderlineOffset, 0)
@@ -112,7 +112,7 @@ func renderTactileTextButtonContent(
 				}
 			})
 			labelWrap.Children(func() {
-				ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).TextColor(labelColor).SingleLine()
+				ui.Text(c, spec.label).FontSize(m.LabelSize).FontWeight(600).TextColor(spec.labelColor).SingleLine()
 			})
 			arrowSlot := ui.Box(c).Size(m.ArrowSize, m.ArrowSize).Shrink(0).
 				Margin(0, 0, m.UnderlineOffset, 0).
@@ -121,7 +121,7 @@ func renderTactileTextButtonContent(
 				arrowSlot.Translate(nudgeX, 0)
 			}
 			arrowSlot.Children(func() {
-				components.Icon(c, remixicon.ArrowRight).Size(m.ArrowSize, m.ArrowSize).TextColor(labelColor).Role(ui.RoleNone)
+				components.Icon(c, remixicon.ArrowRight).Size(m.ArrowSize, m.ArrowSize).TextColor(spec.labelColor).Role(ui.RoleNone)
 			})
 		})
 	})
@@ -178,7 +178,7 @@ func sizedButton(c *ui.Context, variant components.ButtonVariant, size controlSi
 		}
 		labelColor, underlineColor, hovered, pressed := applyTactileButtonMaterial(c, b, vt, m)
 		if label != "" {
-			renderTactileTextButtonContent(c, b, m, label, nil, labelColor, underlineColor, hovered, pressed)
+			renderTactileTextButtonContent(c, b, m, tactileTextButtonSpec{label: label, labelColor: labelColor, underlineColor: underlineColor, hovered: hovered, pressed: pressed})
 		}
 		return b
 	}

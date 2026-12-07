@@ -158,7 +158,10 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 						trailing = func() { s.newTaskPlusButton(c) }
 					}
 					countText, countLive := s.sidebarNavCount(n.id)
-					s.sidebarNavRow(c, n.id, tr(c, n.labelKey), n.icon, countText, countLive, trailing)
+					s.sidebarNavRow(c, sidebarNavRowSpec{
+						id: n.id, label: tr(c, n.labelKey), icon: n.icon,
+						countText: countText, countLive: countLive, trailing: trailing,
+					})
 				}
 			})
 		}).Padding(t.Density.Tight, t.Density.Row)
@@ -211,33 +214,44 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 		s.closeSidebarPopoversExcept(nil)
 		s.selectPage("settings")
 	}
-	btn.Children(func() { components.Icon(c, remixicon.Settings).Size(15, 15).TextColor(fg).Role(ui.RoleNone) })
+	btn.Children(func() { remixicon.Icon(c, remixicon.Settings, 15, fg, btn) })
 	studioTooltip(c, btn, label)
 }
 
-func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *ui.SVG, countText string, countLive bool, trailing func()) {
+type sidebarNavRowSpec struct {
+	id, label string
+	icon      func() *ui.SVG
+	countText string
+	countLive bool
+	trailing  func()
+}
+
+func renderSidebarCountPill(c *ui.Context, countText string, countLive bool) {
+	if countText == "" {
+		return
+	}
+	t := tokens(c)
+	bg, txtFg := t.Color.Canvas, t.Color.FgSecondary
+	if countLive {
+		sc := stateScale(c, stateSuccess)
+		bg, txtFg = sc.SubtleBg, sc.Fg
+	}
+	pillFont := c.Theme().Rem(.78)
+	pillMinW := max(float32(24), tabularSampleWidth(c, "99+", pillFont, 700)+12)
+	ui.Box(c).Shrink(0).MinWidth(pillMinW).AlignItems(ui.Center).Justify(ui.Center).
+		Padding(1, 6).Radius(t.Radius.Full).Background(bg).Children(func() {
+		el := ui.Text(c, countText).FontSize(pillFont).FontFeatures("tnum").TextColor(txtFg).SingleLine()
+		if countLive {
+			el.Bold()
+		}
+	})
+}
+
+func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
+	id, label, icon, countText, countLive, trailing := spec.id, spec.label, spec.icon, spec.countText, spec.countLive, spec.trailing
 	t := tokens(c)
 	active := s.selected != "design_system" && canonicalPageID(s.selected) == id
 	fg, iconFg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary), pick(active, t.Color.Accent, t.Color.FgSecondary)
-	renderCountPill := func() {
-		if countText == "" {
-			return
-		}
-		bg, txtFg := t.Color.Canvas, t.Color.FgSecondary
-		if countLive {
-			sc := stateScale(c, stateSuccess)
-			bg, txtFg = sc.SubtleBg, sc.Fg
-		}
-		pillFont := c.Theme().Rem(.78)
-		pillMinW := max(float32(24), tabularSampleWidth(c, "99+", pillFont, 700)+12)
-		ui.Box(c).Shrink(0).MinWidth(pillMinW).AlignItems(ui.Center).Justify(ui.Center).
-			Padding(1, 6).Radius(t.Radius.Full).Background(bg).Children(func() {
-			el := ui.Text(c, countText).FontSize(pillFont).FontFeatures("tnum").TextColor(txtFg).SingleLine()
-			if countLive {
-				el.Bold()
-			}
-		})
-	}
 	renderButton := func(btn, bgTarget ui.Element) {
 		if active {
 			bgTarget.Background(t.Color.AccentSelection)
@@ -254,12 +268,12 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 		}
 		var txt ui.Element
 		btn.Children(func() {
-			sidebarIconSlot(c, func() { components.Icon(c, icon).Size(15, 15).TextColor(iconFg) })
+			sidebarIconSlot(c, func() { remixicon.Icon(c, icon, 15, iconFg, btn) })
 			txt = ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 			if active {
 				txt.Bold()
 			}
-			renderCountPill()
+			renderSidebarCountPill(c, countText, countLive)
 		})
 		tooltipOnParentIfTruncated(c, btn, txt, label, label, t.Type.Body, pick(active, 700, 400))
 	}

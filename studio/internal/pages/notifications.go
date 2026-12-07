@@ -317,7 +317,7 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 		})
 		anchor.Children(func() {
 			iconColor := pick(unread > 0 || nc.bellOpen || anchor.Hovered(), t.Color.FgPrimary, t.Color.FgSecondary)
-			components.Icon(c, remixicon.Bell).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
+			remixicon.Icon(c, remixicon.Bell, 15, iconColor, anchor)
 			if unread > 0 {
 				countText := pick(unread > 99, "99+", fmt.Sprintf("%d", unread))
 				badgeBg := paletteFor(c, theme.Dark).Buttons.DangerSolid

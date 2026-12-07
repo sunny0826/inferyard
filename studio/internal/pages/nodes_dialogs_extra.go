@@ -270,12 +270,12 @@ func (s *viewState) nodeSwitcherUpgradeButton(c *ui.Context, node core.NodeSnaps
 	}
 	t := tokens(c)
 	label := s.nodeUpgradeLabel(c, running)
-	nodeSwitcherGhostBtn(c, label, nodeDisplayName(node), running || s.busy, func() {
+	nodeSwitcherGhostBtn(c, label, nodeDisplayName(node), running || s.busy, func(b ui.Element) {
 		if running {
 			dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "")
 			return
 		}
-		components.Icon(c, remixicon.CircleArrowUp).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+		remixicon.Icon(c, remixicon.CircleArrowUp, 14, t.Color.Accent, b)
 	}).OnClick(func() { s.upgradeRemoteNode(node) })
 }
 
