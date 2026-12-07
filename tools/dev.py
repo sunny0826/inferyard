@@ -24,6 +24,7 @@ from dev_process import (  # noqa: E402
     process_identity,
     stop_recorded,
 )
+from dev_prod_assets import discover_prod_readonly_assets  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE_DIR_NAME = ".inferyard-dev"
@@ -34,6 +35,7 @@ __all__ = [
     "branch_key",
     "check_legacy_active",
     "develop",
+    "discover_prod_readonly_assets",
     "ensure_workspace",
     "launch_studio",
     "launcher_lock",
@@ -378,12 +380,27 @@ def ensure_workspace(cli: Path, profile: Path) -> Path:
     return workspace
 
 
+def _is_isolated_mode(flag: bool) -> bool:
+    if flag:
+        return True
+    env_val = os.environ.get("INFERYARD_DEV_ISOLATED", "").strip().lower()
+    return env_val in {"1", "true", "yes"}
+
+
+def _print_readonly_assets(ro_models: list[Path], ro_engines: list[Path]) -> None:
+    if ro_models:
+        print(f"Read-only prod models: {', '.join(str(p) for p in ro_models)}")
+    if ro_engines:
+        print(f"Read-only prod engines: {', '.join(str(p) for p in ro_engines)}")
+
+
 def develop(
     root: Path,
     action: str,
     *,
     prepare_only: bool = False,
     assets_dir: str | None = None,
+    isolated: bool = False,
 ) -> None:
     root = root.resolve()
     state_dir = _safe_subdir(root, STATE_DIR_NAME)
@@ -397,22 +414,36 @@ def develop(
         cli = sync_cli(root)
         staged_binary, final_binary = build_studio_staged(root, state_dir)
         assets = resolve_assets_dir(root, state_dir, assets_dir)
+        ro_models, ro_engines = (
+            ([], []) if _is_isolated_mode(isolated) else discover_prod_readonly_assets(assets)
+        )
         profile, pointer = resolve_profile(state_dir, branch, rebuild=(action == "rebuild"))
         workspace = ensure_workspace(cli, profile)
         if prepare_only:
             print(f"Prepared development build without launching Studio: {staged_binary}")
             print(f"CLI: {cli}")
             print(f"Workspace: {workspace}")
+            _print_readonly_assets(ro_models, ro_engines)
             return
         stop_recorded(state_dir)
         os.replace(staged_binary, final_binary)
         binary = final_binary.resolve()
         label = branch_label(branch)
-        session = launch_studio(root, state_dir, binary, cli, profile, assets, label)
+        session = launch_studio(
+            root,
+            state_dir,
+            binary,
+            cli,
+            profile,
+            assets,
+            label,
+            readonly_assets=(ro_models, ro_engines),
+        )
         atomic_write_json(pointer, {"profile_root": str(profile)})
         print(f"Development Studio started (PID {session['pid']}) [{label}]")
         print(f"CLI: {cli}")
         print(f"Workspace: {workspace}")
+        _print_readonly_assets(ro_models, ro_engines)
         print(f"Log: {session['log']}")
 
 
@@ -429,13 +460,26 @@ def main(argv: list[str] | None = None) -> int:
         metavar="DIR",
         help="Directory for downloaded models and engines instead of the default shared location",
     )
+    parser.add_argument(
+        "--isolated",
+        action="store_true",
+        help="Do not mount production Studio models and engines read-only",
+    )
     args = parser.parse_args(argv)
     if args.prepare_only and args.action == "stop":
         parser.error("--prepare-only cannot be combined with stop")
     if args.assets and args.action == "stop":
         parser.error("--assets cannot be combined with stop")
+    if args.isolated and args.action == "stop":
+        parser.error("--isolated cannot be combined with stop")
     try:
-        develop(ROOT, args.action, prepare_only=args.prepare_only, assets_dir=args.assets)
+        develop(
+            ROOT,
+            args.action,
+            prepare_only=args.prepare_only,
+            assets_dir=args.assets,
+            isolated=args.isolated,
+        )
     except (DevError, OSError) as exc:
         print(f"Development launcher: {exc}", file=sys.stderr)
         return 1

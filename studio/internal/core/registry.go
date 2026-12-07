@@ -177,8 +177,8 @@ func (s *Service) registry() registryData {
 	engines := indexScannedEngines(data.engines, roots, u)
 	s.mergeCompletedDownloadTasks(tasks, u, models, engines, &data)
 
-	installations := allKnownEngineInstallations(u, data.wsEngines)
-	psModels, psScope := scanPolystrataModelConfigs(installations, defaultManagedPolystrataDataDirs(u, s.paths, data.wsEngines))
+	installations := allKnownEngineInstallations(u, data.wsEngines, readOnlyEngineRoots(s.paths)...)
+	psModels, psScope := scanPolystrataModelConfigs(installations, polystrataScanDataDirs(u, s.paths, data.wsEngines))
 	for _, entry := range psModels {
 		if _, found := models[entry.path]; !found {
 			models[entry.path] = len(data.models)
@@ -292,14 +292,17 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 	}
 	protectedDataDirs := protectedPolystrataDataDirs(data.settings, s.paths, data.wsEngines)
 	prot := collectOtherPolystrataProtectedRefs(data.settings, s.paths, data.wsEngines, "")
+	deletableModels := deletableModelRoots(data.settings, s.paths)
 	for _, e := range data.models {
 		m := e.publicModel()
 		if m.Format == "strata_pack" {
-			m.Deletable = isManagedPolystrataModelDeletable(e.rawPath, e.path, data.psScope, data.resultsRoot)
+			m.Deletable = isManagedPolystrataModelDeletable(e.rawPath, e.path, data.psScope, data.resultsRoot) &&
+				!isReadOnlyModelPath(e.rawPath, e.path, s.paths) && !isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
 		} else {
-			m.Deletable = isModelDeletable(e.rawPath, e.path, data.modelRoots, data.resultsRoot)
+			m.Deletable = isModelDeletable(e.rawPath, e.path, deletableModels, data.resultsRoot) &&
+				!isReadOnlyModelPath(e.rawPath, e.path, s.paths)
 			if m.Deletable {
-				if _, protected := resolveModelDeleteTargetProtected(e.path, m.Format, data.modelRoots, protectedDataDirs, prot); protected {
+				if _, protected := resolveModelDeleteTargetProtected(e.path, m.Format, deletableModels, protectedDataDirs, prot); protected {
 					m.Deletable = false
 				}
 			}
@@ -308,7 +311,8 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 	}
 	for _, e := range data.engines {
 		eng := e.publicEngine()
-		eng.Deletable = isEngineAssetDeletable(data.settings, s.paths, e.rawPath, e.path, eng.Kind, eng.Family, data.wsEngines, data.resultsRoot, data.engines)
+		eng.Deletable = isEngineAssetDeletable(data.settings, s.paths, e.rawPath, e.path, eng.Kind, eng.Family, data.wsEngines, data.resultsRoot, data.engines) &&
+			!isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
 		result.Engines = append(result.Engines, eng)
 	}
 	if len(result.Engines) > 0 {

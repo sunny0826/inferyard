@@ -381,7 +381,7 @@ func (s *Service) inspectDeleteModelAsset(u UserSettings, paths *BoundPaths, reg
 			}, nil
 		}
 		wsEngines := workspaceEnginesRoot(u, paths)
-		target, protected := resolveModelDeleteTargetProtected(m.Path, m.Format, activeModelRoots(u, paths),
+		target, protected := resolveModelDeleteTargetProtected(m.Path, m.Format, deletableModelRoots(u, paths),
 			protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""))
 		if protected {
 			return AssetDeleteInfo{}, errAssetNotDeletable()
