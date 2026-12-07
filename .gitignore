@@ -11,6 +11,7 @@
 /.ruff_cache/
 /.tools/
 /.inferyard-dev/
+/.lody/
 /.playwright-cli/
 /output/playwright/
 .agent-conductor/

@@ -19,7 +19,7 @@ func TestContextSpeedPublicCLI(t *testing.T) {
 	}
 	uv, err := exec.LookPath("uv")
 	if err != nil {
-		t.Skip("mise uv required for public CLI fixture")
+		skipOrFailOnCI(t, "mise uv required for public CLI fixture")
 	}
 	root := t.TempDir()
 	if keep := os.Getenv("STUDIO_SPEED_E2E_ROOT"); keep != "" {

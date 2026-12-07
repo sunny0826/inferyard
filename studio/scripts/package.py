@@ -100,9 +100,10 @@ def assemble_distribution(directory: Path, version: str, target: str, binary: Pa
         shutil.copy2(ICON_ICO_SOURCE, directory / "icon.ico")
         instructions += "Run: inferyard-studio.exe\nRequires Windows 10/11; native UI uses Direct3D 11.\n"
     instructions += (
-        "\nConfigure the separately installed inferyard CLI and data directories in Settings.\n"
+        "\nOn launch, Studio automatically prepares the local runtime environment (uv, inferyard CLI, workspace directories, and hardware check) in a non-blocking top strip.\n"
+        "Adjust the unified Workspace Directory, download source, or HTTP(S) proxy inline or in Settings.\n"
         "Desktop application with MyGo native UI and reports rendered from studio.json in the main window.\n"
-        "Guidance is embedded in the main window. Studio starts and manages the frozen model engine, stops its owned engine on shutdown, and never restarts it automatically.\n"
+        "Studio starts and manages the model engine, stops its owned engine on shutdown (unless keep-running is enabled), and never restarts it automatically.\n"
         "Unsigned build; not notarized.\n"
     )
     (directory / "README.txt").write_text(instructions)

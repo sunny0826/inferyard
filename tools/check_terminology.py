@@ -3,7 +3,7 @@
 
 Enforces the canonical bilingual standard in ``report/glossary.md`` across:
 - Studio l10n catalogs (``studio/internal/l10n/locales/*/{en,zh-Hans}.json``)
-- Studio production Go UI code (``studio/internal/{pages,core}/**/*.go``)
+- Studio production Go code (``studio/**/*.go`` excluding ``l10n`` and ``dots``)
 - Benchmark reports (``report/*.md``) and user-facing documentation
 - Benchmark catalog and CLI bundled data/help copy
 """
@@ -100,7 +100,7 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         "no-stale-nav",
-        _rx(r"Studio Tasks page|Studio 任务页|引擎页一键更新"),
+        _rx(r"Studio Tasks page|Studio Services page|Studio 任务页|引擎页一键更新"),
         "stale Studio navigation reference; use Inference (Overview / Services / Models / Engines) and Benchmark (Benchmarks / Reports)",
         frozenset({"l10n_en", "l10n_zh", "docs"}),
     ),
@@ -316,6 +316,8 @@ def _collect_doc_paths(root: Path) -> list[tuple[Path, set[str]]]:
         "README.zh-CN.md",
         "DESIGN.md",
         "CONTRIBUTING.md",
+        "AGENTS.md",
+        "tools/README.md",
         "studio/README.md",
         "studio/tests/e2e/README.md",
         "studio/tests/ui/README.md",
@@ -347,12 +349,15 @@ def check_repo(root: Path) -> list[str]:
         for p in sorted(locales_dir.glob("*/*.json")):
             violations.extend(_check_json_l10n(root, p))
 
-    for sub in ("pages", "core"):
-        go_dir = root / "studio" / "internal" / sub
-        if not go_dir.is_dir():
-            continue
-        for p in sorted(go_dir.rglob("*.go")):
+    studio_dir = root / "studio"
+    if studio_dir.is_dir():
+        for p in sorted(studio_dir.rglob("*.go")):
             if p.name.endswith("_test.go"):
+                continue
+            rel_parts = p.relative_to(studio_dir).parts
+            if rel_parts and rel_parts[0] == "build":
+                continue
+            if len(rel_parts) >= 2 and rel_parts[0] == "internal" and rel_parts[1] in {"l10n", "dots"}:
                 continue
             rel = p.relative_to(root).as_posix()
             violations.extend(_check_text(rel, p.read_text(encoding="utf-8"), {"studio_go"}))

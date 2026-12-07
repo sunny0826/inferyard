@@ -15,7 +15,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CODE_SUFFIXES = frozenset({".py", ".go", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".sh"})
+CODE_SUFFIXES = frozenset(
+    {".py", ".go", ".swift", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".sh"}
+)
 EXCLUDED_PARTS = frozenset({".git", ".venv", "__pycache__", "node_modules", "build", "dist", ".inferyard-dev"})
 
 

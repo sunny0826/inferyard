@@ -154,10 +154,10 @@ func ResolveCLI(t *testing.T) string {
 	}
 	uv, err := resolvePath("uv")
 	if err != nil || runtime.GOOS == "windows" {
-		t.Skip("inferyard CLI not available (set INFERYARD_E2E_CLI or uv sync cli/)")
+		skipOrFailOnCI(t, "inferyard CLI not available (set INFERYARD_E2E_CLI or uv sync cli/)")
 	}
 	if _, err := os.Stat(filepath.Join(project, "pyproject.toml")); err != nil {
-		t.Skip("in-repo cli project not found")
+		skipOrFailOnCI(t, "in-repo cli project not found")
 	}
 	wrapper := filepath.Join(t.TempDir(), "inferyard-e2e")
 	script := "#!/bin/sh\nexec " + uv + " run --frozen --project " + shellQuote(project) + " inferyard \"$@\"\n"
@@ -177,4 +177,16 @@ func resolvePath(name string) (string, error) {
 
 func shellQuote(s string) string {
 	return "'" + s + "'"
+}
+
+func isCI() bool {
+	return os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") == "true"
+}
+
+func skipOrFailOnCI(t *testing.T, msg string) {
+	t.Helper()
+	if isCI() {
+		t.Fatalf("CI precondition missing: %s", msg)
+	}
+	t.Skip(msg)
 }

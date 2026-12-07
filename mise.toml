@@ -3,6 +3,10 @@ python = "3.15.2"
 uv = "0.13.6"
 go = "1.27.3"
 
+[env]
+GOTOOLCHAIN = "go1.27.3"
+CGO_ENABLED = '{{ env.CGO_ENABLED | default(value="0") }}'
+
 [tasks.dev]
 description = "Build and start this checkout's paired Studio and CLI"
 run = "python tools/dev.py"
@@ -33,58 +37,59 @@ run = "uv run --frozen pytest tests/unit -q"
 [tasks."test:studio"]
 description = "Run Studio Go unit tests across all packages"
 dir = "studio"
-env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0" }
 run = "go test . ./internal/... -count=1"
 
 [tasks."test:studio:preview"]
 description = "Run Studio UI debug preview Go tests (single pass with default page tests)"
 dir = "studio"
-env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0" }
 run = "go test -tags ui_debug . ./internal/pages -count=1 -timeout 10m"
 
 [tasks."test:studio:all"]
 description = "Run Studio Go unit and ui_debug preview tests across all packages in a single pass"
 dir = "studio"
-env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0" }
 run = "go test -tags ui_debug . ./internal/... -count=1 -timeout 10m"
+
+[tasks."test:studio:race"]
+description = "Run Studio Go race-detector unit tests across core/backend packages"
+dir = "studio"
+env = { CGO_ENABLED = "1" }
+run = "go test -race ./internal/core ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop -count=1 -timeout 5m"
 
 [tasks."test:studio:e2e"]
 description = "Run Studio Go e2e tests (ensures CLI environment is synced first)"
 depends = ["cli:sync"]
 dir = "studio"
-env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0" }
 run = "go test ./tests/e2e/ -count=1"
 
 [tasks."test:studio:e2e:polystrata"]
 description = "Run real-machine Studio PolyStrata e2e lifecycle using existing local assets"
 depends = ["cli:sync"]
 dir = "studio"
-env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0", INFERYARD_POLYSTRATA_E2E = "1" }
+env = { INFERYARD_POLYSTRATA_E2E = "1" }
 run = "go test -v -timeout 45m ./tests/e2e/ -run TestPolystrataRealLifecycle -count=1"
 
 [tasks."test:studio:e2e:bonsai"]
 description = "Run real-machine Studio Bonsai 2.5 27B e2e lifecycle using existing local assets"
 depends = ["cli:sync"]
 dir = "studio"
-env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0", INFERYARD_BONSAI_E2E = "1" }
+env = { INFERYARD_BONSAI_E2E = "1" }
 run = "go test -v -timeout 25m ./tests/e2e/ -run TestBonsaiRealLifecycle -count=1"
 
 [tasks."test:studio:e2e:lan"]
 description = "Run real-machine cross-host LAN zero-IP broadcast & Hyper-V interface E2E"
 depends = ["cli:sync"]
 dir = "studio"
-env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0", INFERYARD_LAN_E2E = "1" }
+env = { INFERYARD_LAN_E2E = "1" }
 run = 'go test -v -timeout 10m ./tests/e2e/ -run "TestRemoteNodeHostInterfacesAndHyperVFilter|TestRemoteNodeLANRealBroadcast" -count=1'
 
 [tasks.lint]
 description = "Run CLI and repo-wide Python static/type lint"
 dir = "cli"
-run = "uv run --frozen ruff check src tests scripts ../tools ../studio/scripts ../studio/tests/ui && uv run --frozen ty check"
+run = "uv run --frozen ruff check src tests scripts hatch_build.py ../tools ../studio/scripts ../studio/tests/ui ../studio/tests/e2e && uv run --frozen ty check"
 
 [tasks."lint:studio"]
 description = "Run fast Studio Go vet (default + ui_debug) and i18n/release gates"
 dir = "studio"
-env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0" }
 run = "go vet ./... && go vet -tags ui_debug . ./internal/pages && go test ./internal/l10n -count=1 && go test -tags ui_debug,release . -count=1"
 
 [tasks."lint:copy"]
@@ -102,8 +107,12 @@ depends = ["lint", "lint:copy", "schemas", "check:benchmarks", "lint:studio"]
 run = "python tools/check_file_length.py --base origin/main"
 
 [tasks."test:tools"]
-description = "Run repository tooling, release, terminology, and INV-* regression manifest self-tests"
-run = "python -m unittest discover -s tools"
+description = "Run repository tooling, Studio packaging/UI runner, terminology, and INV-* regression manifest self-tests"
+run = [
+  "python -m unittest discover -s tools",
+  "python -m unittest discover -s studio/scripts -p 'test_*.py'",
+  "python -m unittest discover -s studio/tests/ui -p 'test_*.py'",
+]
 
 [tasks."regress:fast"]
 description = "Run L0 fast regression gate (PR checks + tooling and INV-* manifest validation)"
