@@ -86,13 +86,20 @@ include = ["src"]
 exclude = ["src/inferyard/data/**"]
 
 [tool.ty.rules]
-all = "ignore"
-import-not-found = "error"
-unresolved-reference = "error"
-missing-argument = "error"
-unknown-argument = "error"
-too-many-positional-arguments = "error"
-parameter-already-assigned = "error"
-duplicate-base = "error"
-division-by-zero = "error"
-index-out-of-bounds = "error"
+# Default-ON: all built-in ty checks (imports, member resolution, async await,
+# TypedDict/dataclass/Protocol contracts, overrides) run on cli/src.
+# Only high-debt dynamic-JSON rules and known legacy/async false positives stay ignored
+# until remaining legacy dict payloads are typed.
+invalid-argument-type = "ignore"
+not-subscriptable = "ignore"
+missing-union-attribute = "ignore"
+missing-attribute = "ignore"
+unsupported-operator = "ignore"
+not-iterable = "ignore"
+invalid-assignment = "ignore"
+no-matching-overload = "ignore"
+not-callable = "ignore"
+invalid-explicit-return = "ignore"
+invalid-parameter-default = "ignore"
+incompatible-method-override = "ignore"
+redundant-condition = "ignore"

@@ -10,7 +10,11 @@ import uuid
 from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRows
 
 from inferyard.application.types import CommandRequest
 from inferyard.contracts.node_protocol import (
@@ -108,7 +112,7 @@ class JobRunner:
     def has_active_jobs(self) -> bool:
         return any(r.get("state") in ("running", "starting", "queued") for r in self.jobs.values())
 
-    def list(self) -> list[dict]:
+    def list(self) -> JSONRows:
         return [dict(self.jobs[key]) for key in sorted(self.jobs)]
 
     def progress(self, job_id: str) -> dict:
@@ -307,7 +311,7 @@ class JobRunner:
             job_id, record, lambda: self._execute(request, record), cleanup_dir=job_dir
         )
 
-    async def _start_many(self, items: list[dict]) -> list[dict]:
+    async def _start_many(self, items: JSONRows) -> JSONRows:
         prepared: list[tuple[str, Path, CommandRequest]] = []
         reserved: set[str] = set()
         try:
@@ -319,7 +323,7 @@ class JobRunner:
             for _, job_dir, _ in prepared:
                 shutil.rmtree(job_dir, ignore_errors=True)
             raise
-        launched: list[dict] = []
+        launched: JSONRows = []
         for idx, (job_id, job_dir, request) in enumerate(prepared):
             try:
                 launched.append(await self._launch(job_id, job_dir, request))

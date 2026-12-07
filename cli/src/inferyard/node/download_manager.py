@@ -14,8 +14,12 @@ from collections.abc import Awaitable, Callable
 from contextlib import redirect_stderr, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRows
 
 from inferyard._io import taskkill_tree
 from inferyard.contracts import node_protocol as protocol
@@ -277,7 +281,7 @@ class NodeDownloadManager:
         download.runner = asyncio.create_task(self._run(download, params.copy()))
         return record.copy()
 
-    def list(self) -> list[dict]:
+    def list(self) -> JSONRows:
         return [download.record.copy() for download in self.downloads.values()]
 
     async def cancel(self, task_id: str) -> dict:

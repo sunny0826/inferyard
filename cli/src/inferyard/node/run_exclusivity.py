@@ -6,7 +6,7 @@ import asyncio
 import ipaddress
 import os
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager, suppress
 from urllib.parse import urlsplit
 
@@ -22,7 +22,7 @@ _tunnel_opened: Counter[int] = Counter()
 
 
 @contextmanager
-def tunnel_stream(port: int) -> Iterator[None]:
+def tunnel_stream(port: int) -> Generator[None]:
     _tunnel_active[port] += 1
     _tunnel_opened[port] += 1
     try:

@@ -5,13 +5,17 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 EVENT_STDERR_PREFIX = "\x1eINFERYARD_EVENT:"
 
-_EVENT_SINK: ContextVar[Callable[[dict], None] | None] = ContextVar(
+_EVENT_SINK: ContextVar[Callable[[JSONRecord], None] | None] = ContextVar(
     "inferyard_live_event_sink", default=None
 )
 _IN_WORKER: ContextVar[bool] = ContextVar("inferyard_in_worker", default=False)
@@ -19,8 +23,8 @@ _IN_WORKER: ContextVar[bool] = ContextVar("inferyard_in_worker", default=False)
 
 @contextmanager
 def live_event_sink(
-    callback: Callable[[dict], None] | None, *, worker_mode: bool = False
-) -> Iterator[None]:
+    callback: Callable[[JSONRecord], None] | None, *, worker_mode: bool = False
+) -> Generator[None]:
     tok_sink = _EVENT_SINK.set(callback)
     tok_worker = _IN_WORKER.set(worker_mode)
     try:

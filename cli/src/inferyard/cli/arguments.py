@@ -46,13 +46,19 @@ class _LazyVersionAction(argparse.Action):
     def __init__(self, option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, **kwargs):
         super().__init__(option_strings=option_strings, dest=dest, default=default, nargs=0, **kwargs)
 
-    def __call__(self, parser_obj, namespace, values, option_string=None):
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: str | Sequence[str] | None,
+        option_string: str | None = None,
+    ) -> None:
         import sys
 
         from inferyard.cli.metadata import version_line
 
-        parser_obj._print_message(version_line() + "\n", sys.stdout)
-        parser_obj.exit()
+        parser._print_message(version_line() + "\n", sys.stdout)
+        parser.exit()
 
 
 def _select_modules(argv: Sequence[str] | None) -> tuple[str, ...]:

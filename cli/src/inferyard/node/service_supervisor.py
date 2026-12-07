@@ -11,7 +11,11 @@ import uuid
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRows
 
 import psutil
 
@@ -132,7 +136,7 @@ class ServiceSupervisor:
             raise ValueError("unknown service_id")
         return self.services[service_id]
 
-    def list(self) -> list[dict]:
+    def list(self) -> JSONRows:
         self.ensure_adopted_monitors()
         return [dict(self.services[key]) for key in sorted(self.services)]
 
