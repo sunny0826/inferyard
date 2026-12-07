@@ -57,6 +57,12 @@ def _resolve_engine_family(params: JSONRecord) -> str:
     return ""
 
 
+def unsupported_trial_reason(params: JSONRecord) -> str | None:
+    if _resolve_engine_family(params) == "mlx-lm" and params.get("extra_args"):
+        return "mlx_lm_extra_args_unsupported"
+    return None
+
+
 class NodeTrialExecutor:
     """Owns a private ServiceSupervisor so services never mix with a resident node agent."""
 
@@ -125,9 +131,9 @@ class NodeTrialExecutor:
                 await asyncio.sleep(0.2)
 
     async def _acquire_service(self, params: JSONRecord) -> tuple[str | None, str | None]:
+        if reason := unsupported_trial_reason(params):
+            return None, reason
         if _resolve_engine_family(params) == "mlx-lm":
-            if params.get("extra_args"):
-                return None, "mlx_lm_extra_args_unsupported"
             return None, None
         return await self._start_service(params)
 

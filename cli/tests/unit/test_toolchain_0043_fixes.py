@@ -211,6 +211,53 @@ def test_matrix_trial_uses_managed_mlx_server_and_nvidia_smi_fallback_is_shared(
     assert rejected.reason == "mlx_lm_extra_args_unsupported"
     assert started_standalone is False
 
+    # Unsupported MLX extra_args variant before default variant must NOT poison shared smoke cache.
+    from inferyard.matrix.preflight import Probes
+    from inferyard.matrix.runner import MatrixDeps, run_matrix
+    from inferyard.matrix.trial import TrialOutcome
+
+    model_dir = tmp_path / "mlx-model"
+    model_dir.mkdir()
+    plan_path = tmp_path / "mlx-smoke-order.json"
+    plan_path.write_text(
+        json.dumps({
+            "schema_version": 3, "run_id": "mlx-smoke-order", "node": "mac", "suite": "zh-core",
+            "smoke": {"suite": "zh-smoke", "min_pass_rate": 0.5},
+            "groups": [{
+                "id": "g1",
+                "engines": [{"name": "mlx-lm", "path": str(inst_dir), "family": "mlx-lm"}],
+                "models": [{"name": "qwen-mlx", "path": str(model_dir)}],
+                "context_sizes": [8192],
+                "variants": [{"label": "max512", "args": ["--max-tokens", "512"]}, {"label": "default", "args": []}],
+            }],
+        }),
+        encoding="utf-8",
+    )
+    called_bundles: list[tuple[list[str], list[str]]] = []
+
+    async def fake_runner(_job_dir: Path, params: dict) -> TrialOutcome:
+        called_bundles.append((list(params["bundles"]), list(params.get("extra_args") or [])))
+        return TrialOutcome("done", None, str(tmp_path / "run-ok"), {"passed": 2, "total": 2, "output_tokens_per_second": 50.0})
+
+    probes = Probes(
+        host_dirty=lambda: False, available_ram=lambda: 64 * (1 << 30),
+        free_vram=lambda: None, process_names=set, sleep=lambda _s: None,
+    )
+    deps = MatrixDeps(run_trial=fake_runner, export_report=lambda _runs, out: str(out / "studio.json"), probes=probes, settle_seconds=0.0)
+    out_dir = tmp_path / "matrix-out"
+    code, summary = asyncio.run(run_matrix(plan_path, out_dir, deps))
+    assert code == 3
+    by_var = {t["variant"]: t for t in summary["trials"]}
+    assert (by_var["max512"]["status"], by_var["max512"]["reason"]) == ("failed", "mlx_lm_extra_args_unsupported")
+    assert by_var["default"]["status"] == "done"
+    assert called_bundles == [(["zh-smoke"], []), (["zh-core"], [])]
+
+    resumed_code, resumed = asyncio.run(run_matrix(plan_path, out_dir, deps))
+    assert resumed_code == 3
+    by_var_resumed = {t["variant"]: t for t in resumed["trials"]}
+    assert (by_var_resumed["max512"]["status"], by_var_resumed["default"]["status"]) == ("failed", "done")
+    assert len(called_bundles) == 2
+
     # Shared find_nvidia_smi() fallback reaches both NvidiaGpuMemory and service_probe.
     fake_smi = str(tmp_path / "nvidia-smi.exe")
     monkeypatch.setattr(gpu_memory_nvidia, "find_nvidia_smi", lambda: fake_smi)
