@@ -1,9 +1,15 @@
 """Bounded, non-mutating capability discovery for unpatched release binaries."""
 
+from __future__ import annotations
+
 import asyncio
 import time
+from typing import TYPE_CHECKING
 
 import httpx
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 from inferyard.adapters.http_stream import read_bounded_bytes
 from inferyard.adapters.lab_generation import GenerationDecoder
@@ -114,13 +120,13 @@ class OpenAIGenerationDecoder(GenerationDecoder):
         if isinstance(payload.get("timings"), dict):
             self.timings = payload["timings"]
 
-    def _accept_message(self, message, now):
+    def _accept_message(self, message: JSONRecord, observed_ns: int) -> None:
         if "reasoning_content" in message and message.get("reasoning") is None:
             message = {**message, "reasoning": message["reasoning_content"]}
-        return super()._accept_message(message, now)
+        return super()._accept_message(message, observed_ns)
 
-    def _accept_chunk_choice(self, choice, now):
+    def _accept_chunk_choice(self, choice: JSONRecord, observed_ns: int) -> None:
         delta = choice.get("delta")
         if isinstance(delta, dict) and "reasoning_content" in delta and delta.get("reasoning") is None:
             choice = {**choice, "delta": {**delta, "reasoning": delta["reasoning_content"]}}
-        return super()._accept_chunk_choice(choice, now)
+        return super()._accept_chunk_choice(choice, observed_ns)

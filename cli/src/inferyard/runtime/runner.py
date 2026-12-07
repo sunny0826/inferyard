@@ -8,6 +8,7 @@ import time
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urlsplit
 
 from inferyard.adapters.prism import PrismAdapter
@@ -52,15 +53,57 @@ def transport_config(config, adapter):
     return {**config, "endpoint": {**config["endpoint"], "url": origin}} if isinstance(origin, str) else config
 
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from inferyard.contracts.json_digest import JSONRecord
+    from inferyard.platforms.identity import FileIdentity
+
+    class RuntimeAdapter(Protocol):
+        origin: str
+        cache_protocol: str | None
+
+        # Optional LocalEngineAdapter hooks guarded by hasattr() in trial_runner.run_trial.
+        def seed_verified_binding(self, config: JSONRecord, service_binding: JSONRecord) -> None: ...
+        async def verify_service(self, seconds: float) -> None: ...
+
+    class PreflightFn(Protocol):
+        def __call__(
+            self,
+            config: JSONRecord,
+            *,
+            diagnostic: bool = False,
+            environment_policy: JSONRecord | None = None,
+        ) -> tuple[JSONRecord, tuple[FileIdentity, ...]]: ...
+
+    class AdapterFactory(Protocol):
+        def __call__(self, origin: str, *, secret: str | None = None) -> RuntimeAdapter: ...
+
+    class LockFactory(Protocol):
+        def __call__(self) -> HostLock: ...
+
+    class SamplerFactory(Protocol):
+        def __call__(self, store: TrialJournal, config: JSONRecord) -> Sampler: ...
+
+    class GuardFn(Protocol):
+        def __call__(self, config: JSONRecord, files: Sequence[FileIdentity]) -> None: ...
+
+    class ScorerFn(Protocol):
+        def __call__(self, case: JSONRecord, content: str, policy: JSONRecord) -> JSONRecord: ...
+
+    class EnvironmentFn(Protocol):
+        def __call__(self) -> JSONRecord: ...
+
+
 @dataclass
 class Dependencies:
-    preflight: object = static_preflight
-    adapter: object = PrismAdapter
-    lock: object = HostLock
-    sampler: object = Sampler
-    guard: object = _guard
-    scorer: object = score_case
-    environment: object = environment_snapshot
+    preflight: PreflightFn = static_preflight
+    adapter: AdapterFactory = PrismAdapter
+    lock: LockFactory = HostLock
+    sampler: SamplerFactory = Sampler
+    guard: GuardFn = _guard
+    scorer: ScorerFn = score_case
+    environment: EnvironmentFn = environment_snapshot
 
 
 @dataclass(frozen=True, slots=True)

@@ -130,9 +130,11 @@ def _open_discovery_socket(bind_ip: str) -> socket.socket | None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        if (sio := getattr(socket, "SIO_UDP_CONNRESET", None)) is not None and hasattr(sock, "ioctl"):
+        if (sio := getattr(socket, "SIO_UDP_CONNRESET", None)) is not None and callable(
+            ioctl := getattr(sock, "ioctl", None)
+        ):
             with suppress(OSError):
-                sock.ioctl(sio, False)
+                ioctl(sio, False)
         sock.bind((bind_ip, 0))
         sock.setblocking(False)
         return sock

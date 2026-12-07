@@ -19,6 +19,23 @@ checked. Include both a package itself and its descendants where needed. All
 matching boundaries apply. Dynamic imports, escaped module strings and build
 aliases still need language-aware review.
 
+#### Rust
+
+`use` declarations expand to canonical `::`-separated paths: `use vendor::api::Client;`
+yields `vendor::api::Client`, `use vendor::{a, b};` yields `vendor::a` and
+`vendor::b`, bare `use {a::B, c};` lists expand to `a::B` and `c`, nested brace
+forms normalize, `use vendor::*;` and `use vendor::{*};` yield `vendor::*`,
+`use x as y;` keeps `x`, nested lists and `self` keep their full path, and
+`extern crate name;` yields `name`. Leading `::` prefixes, whitespace around
+`::` and comments inside use lists normalize to the same canonical identity.
+Paths written without a `use` declaration (`vendor::Client::new()`) and `mod`
+declarations are not imports, and each expanded path is anchored at its `use`
+or `extern crate` keyword. Conditional compilation (`#[cfg]`) and changed-mode
+selection follow
+[Shared Rust analysis limits](../checkers.md#shared-rust-analysis-limits).
+
+## Configuration
+
 **Options**: `enabled` (boolean, default `true`); `boundaries` (list, default
 empty). Each boundary is `{"name": ..., "sources": [...], "forbidden_imports":
 [...]}` with a non-empty name and at least one source and one forbidden pattern.

@@ -96,14 +96,22 @@ run = "go vet ./... && go vet -tags ui_debug . ./internal/design ./internal/page
 description = "Run repository-wide terminology, bilingual copy, and jargon lint"
 run = "python tools/check_terminology.py"
 
+[tasks."lint:arch"]
+description = "Run Pluvy architecture, test integrity, and incremental production quality gates"
+run = [
+  "uvx --python 3.13 --from pluvy==0.0.5 pluvy --all",
+  "uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/production-incremental.json --base origin/main",
+  "uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python-types.json --base origin/main",
+]
+
 [tasks."check:benchmarks"]
 description = "Verify root benchmarks/ catalog and all bundle schemas/semantics"
 dir = "cli"
 run = "uv run --frozen inferyard bundles verify"
 
 [tasks."check:fast"]
-description = "Run PR-equivalent fast compile, lint, copy/terminology, schema, benchmark, and file-length checks"
-depends = ["lint", "lint:copy", "schemas", "check:benchmarks", "lint:studio"]
+description = "Run PR-equivalent fast compile, lint, copy/terminology, architecture, schema, benchmark, and file-length checks"
+depends = ["lint", "lint:copy", "lint:arch", "schemas", "check:benchmarks", "lint:studio"]
 run = "python tools/check_file_length.py --base origin/main"
 
 [tasks."test:tools"]

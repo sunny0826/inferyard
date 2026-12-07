@@ -14,6 +14,7 @@ module-level functions can produce findings. Candidates differ by language:
 | --- | --- |
 | Python, JavaScript, TypeScript and TSX | module-level function declarations, and JavaScript/TypeScript/TSX function-valued declarations, whose name does not start with `_`. A lowercase name such as `check` is reported exactly like `Check`; no export keyword is required. |
 | Java | no findings. Java has no module-level functions; its methods belong to classes, which are the object seam this check asks for. |
+| Rust | file top-level `fn` declarations (in any `.rs` file) whose name does not start with `_`, with or without `pub`, including `fn main` (whose `unused.function` exemption does not apply here, as in Go). Functions inside inline `mod`, `impl` or `trait` bodies are not file top-level and produce no findings. |
 
 The candidate test is the leading underscore of the declared name, not export
 status or capitalization.

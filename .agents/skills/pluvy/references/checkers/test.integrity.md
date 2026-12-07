@@ -26,20 +26,21 @@ recognized assertion is a tautology only in these frozen positive forms: a
 literal-`true` assertion; a single-argument literal-`true` call whose name is not
 negated; an `assert` statement whose operands mirror on `==`/`is`, or an equality
 matcher whose expected and actual operands mirror; or a named positive-equality
-call from the per-language set in the table above. Negative and non-equality
-forms such as `assertNotEqual`, `assertLess`, `assertFalse` and `assert.notEqual`
-stay outside the set. The always-true matchers are `.not.toThrow()`,
+call from the per-language set. Negative and non-equality
+forms such as `assertNotEqual`, `assertLess`, `assertFalse`, `assert.notEqual`,
+`assert_ne!` and `debug_assert_ne!` stay outside the set. The always-true matchers are `.not.toThrow()`,
 `toBeTruthy()` and `toBeDefined()`. Go does not claim mirrored or always-true
 forms. Each assertion site produces at most one diagnostic, and a test containing
 both kinds reports each defective site separately.
 
 A test with no recognized assertion is vacuous only when its body also has no
 unrecognized call and no control-flow, context-manager or abort statement listed
-in the table. This is the conservative confirmed-no-assertion standard: only a
+for its language. This is the conservative confirmed-no-assertion standard: only a
 body made of literals, assignments and print calls is reported. Calls to the language
 print family are exempt from that conservative check: Python `print`,
-JavaScript-family `console.*`, Go `fmt.Print*`/`log.Print*` and Java
-`System.out.print*`/`System.err.print*`. Any other unrecognized call can be a
+JavaScript-family `console.*`, Go `fmt.Print*`/`log.Print*`, Java
+`System.out.print*`/`System.err.print*` and Rust `println!`/`print!`/`eprintln!`/
+`eprint!`/`dbg!`. Any other unrecognized call can be a
 custom assertion helper, so the missing-assertion signal stays silent rather
 than guessing that the helper cannot fail. A constructor invocation (`new` in
 JavaScript, object creation in Java) is handled the same way: it is never an
@@ -58,6 +59,33 @@ both diagnostics independently. A missing-assertion or snapshot finding can also
 be avoided by removing the test from the configured test paths. Disabling
 `test.integrity` disables both diagnostics, and text reports list the switch name
 rather than the diagnostic IDs.
+
+#### Rust
+
+Test declarations are functions carrying a `#[test]` attribute, an attribute
+path ending in `::test` (such as `#[tokio::test]`) or a single-level `cfg_attr`
+applying one (such as `#[cfg_attr(test, tokio::test)]`), and `#[should_panic]`
+counts as the test's assertion. The `assert!`, `assert_eq!`, `assert_ne!`,
+`debug_assert!`, `debug_assert_eq!` and `debug_assert_ne!` macros and the print
+family (`println!`, `print!`, `eprintln!`, `eprint!`, `dbg!`) are recognized by
+final path segment (so `std::`/`core::` prefixes match identically). Tautology
+detection covers `assert!(true)`, `debug_assert!(true)`, mirrored operands of
+`assert_eq!`/`debug_assert_eq!`, and `assert!`/`debug_assert!` whose first
+argument (after stripping outer parentheses) has `==` as its outermost operator
+with identical operand token spans (respecting Rust precedence, including unary
+operators such as `!` and `-` and grouping arguments by top-level commas while
+ignoring commas inside string literals, turbofish generics or nested
+delimiters; optional format messages follow the assertion operands).
+`assert_ne!` and `debug_assert_ne!` are recognized assertions and never report
+tautologies. Control-flow and abort statements for the conservative
+missing-assertion check are `if`, `while`, `loop`, `for`, `match`, `return`,
+`break`, `continue` and `?`. Because the default `paths` match `tests/*` and
+`*/tests/*` rather than `src/*`, inline `#[cfg(test)] mod tests` modules in
+source files are not checked unless `paths` is configured to include them. For
+nested `cfg_attr`, macro-name shadowing and changed-mode selection limits, see
+[Shared Rust analysis limits](../checkers.md#shared-rust-analysis-limits).
+
+## Configuration
 
 **Options**: `enabled` (boolean, default `true`); `paths` (tuple of strings,
 default `("test_*.py", "*/test_*.py", "*_test.py", "tests/*", "*/tests/*",
@@ -90,8 +118,9 @@ Incorrect — `globs` is not an option and unknown options are rejected:
 Known limits are deliberate. A custom assertion helper is recognized only when
 its name starts with `assert` or `_assert`; other helpers suppress the
 missing-assertion signal but are never proven to assert. Negative and inequality
-assertions (`assertNotEqual`, `assertLess`, `assert.notStrictEqual`) are not
-reported as tautologies: they fail rather than pass, which is a different defect
+assertions (`assertNotEqual`, `assertLess`, `assert.notStrictEqual`,
+`assert_ne!`, `debug_assert_ne!`) are not reported as tautologies: they fail
+rather than pass, which is a different defect
 outside this checker. `assertFalse(false)` is not detected. A custom equality
 helper outside the per-language set is not a tautology, although an
 `assert*`/`_assert*` name still counts as an assertion for the conservative

@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Protocol
 
 from inferyard._io import atomic_write_json, now_iso as now_iso, read_json_dict as read_json_dict
 from inferyard.provisioning.preparation_io import linked
@@ -90,8 +92,21 @@ async def start_temp_service(
         raise
 
 
+class _StoppableSupervisor(Protocol):
+    services: Mapping[str, Mapping[str, str | int | float | bool | None]]
+
+    async def stop(self, service_id: str) -> Mapping[str, str | int | float | bool | None]: ...
+
+
+class _StopErrorRecord(Protocol):
+    def __setitem__(self, key: str, value: str) -> None: ...
+
+
 async def stop_temp_service(
-    supervisor, service_id: str | None, *, record: dict | None = None
+    supervisor: _StoppableSupervisor,
+    service_id: str | None,
+    *,
+    record: _StopErrorRecord | None = None,
 ) -> str | None:
     if service_id is None:
         return None
@@ -101,11 +116,9 @@ async def stop_temp_service(
     stop_task = asyncio.ensure_future(supervisor.stop(service_id))
     while not stop_task.done():
         try:
-            await asyncio.shield(stop_task)
+            await asyncio.wait({stop_task})
         except asyncio.CancelledError:
             continue
-        except Exception:
-            break
     reason: str | None = None
     if stop_task.cancelled():
         reason = "service_stop_cancelled"

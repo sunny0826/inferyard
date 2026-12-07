@@ -6,7 +6,7 @@ Reports unchecked type assertions and casts.
 
 **Severity**: error.
 
-**Languages**: Python, Java, TypeScript and TSX; Go and JavaScript do not
+**Languages**: Python, Java, TypeScript, TSX and Rust; Go and JavaScript do not
 register this diagnostic.
 
 Each language exposes a different set of forms:
@@ -25,6 +25,22 @@ calls to `typing.cast` and `typing_extensions.cast`, and calls to
 `type.suppression` and no `type.assertion` finding, because it is not a call.
 A `typing.no_type_check(...)` call reports both `type.assertion` for the call
 and `type.suppression` for the marker reference.
+
+#### Rust
+
+`as` casts whose target is a pointer type (`value as *const u8`,
+`value as *mut T`), and call sites of `std::mem::transmute`,
+`std::mem::transmute_copy` and their `core::mem` spellings, including turbofish
+forms and explicit `use std::mem::transmute` bindings. Primitive `as` conversions
+(`n as usize`, `n as f64`), a locally declared function that happens to be named
+`transmute`, and referencing `transmute::<u32, f32>` without calling it are not
+reported. Type checking does not descend into macro bodies, so casts or
+`transmute` calls written inside a macro invocation (such as
+`vec![v as *const u8]`) are not reported. Parenthesized `transmute` calls (`(std::mem::transmute)(x)`) are not matched by
+the `transmute` callee check (which requires a direct identifier or path in the
+callee slot without unwrapping parentheses), and value alias chains exceeding
+the 64-step path-spelling budget (counting each syntax unwrap and each alias
+hop) yield no resolved path spelling, so neither is reported.
 
 ## Configuration
 

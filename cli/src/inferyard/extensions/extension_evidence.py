@@ -4,7 +4,7 @@ import time
 
 from inferyard._io import now_iso
 from inferyard.contracts.json_digest import digest
-from inferyard.contracts.schemas import IDENTIFIER, LABEL, NAT, POS, obj
+from inferyard.contracts.schemas_common import IDENTIFIER, LABEL, NAT, POS, obj
 from inferyard.contracts.validation import validate_document, validate_value
 from inferyard.errors import EvidenceError, UnsupportedFormat
 from inferyard.evidence.storage import EvidenceStore, local_file, read_json, read_jsonl, sha256_file, verify_manifest

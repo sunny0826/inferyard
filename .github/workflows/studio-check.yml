@@ -9,6 +9,7 @@ on:
       - "tools/**"
       - "cli/schemas/**"
       - "mise.toml"
+      - ".pluvy/**"
       - ".github/workflows/studio-check.yml"
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - "tools/**"
       - "cli/schemas/**"
       - "mise.toml"
+      - ".pluvy/**"
       - ".github/workflows/studio-check.yml"
 permissions:
   contents: read
@@ -30,8 +32,6 @@ jobs:
     name: studio lint & build (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      MISE_DISABLE_TOOLS: uv
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -68,6 +68,32 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
+      - name: Cache uv (Pluvy)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/uv
+          key: uv-pluvy-${{ runner.os }}-0.0.5
+          restore-keys: |
+            uv-pluvy-${{ runner.os }}-
+      - name: Architecture, test integrity, and incremental production gates (Pluvy)
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --all
+          base_sha=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            base_sha="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          fi
+          if [ -n "$base_sha" ]; then
+            git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
+            mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/production-incremental.json --base "$base_sha"
+            mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python-types.json --base "$base_sha"
+          fi
       - name: Go vet, i18n parity, and release boundary checks
         working-directory: studio
         run: |

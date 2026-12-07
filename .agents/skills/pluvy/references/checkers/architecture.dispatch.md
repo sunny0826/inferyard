@@ -9,11 +9,12 @@ and `match`/`switch` statements on those selectors.
 **Severity**: error.
 
 **Languages**: every analyzer, using each language's own comparison and switch
-syntax. One Java difference:
+syntax. Per-language differences:
 
 | Language | Difference |
 | --- | --- |
 | Java | additionally recognizes `switch` expressions and `equals` comparisons on those selectors, with enum constants. |
+| Rust | additionally recognizes `match` expressions whose scrutinee is a `language`/`rule_id` selector (including `self.language`), and treats enum-variant members spelled `Lang::RUST` as identities alongside string literals. |
 
 Comparing two runtime identities for compatibility is allowed. The check cannot
 detect every alias or indirect dispatch, so cohesion and interface conformance

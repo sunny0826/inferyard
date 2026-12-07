@@ -75,23 +75,30 @@ line-length = 100
 
 [tool.ruff.lint]
 # Execution failures only; formatting, import order and syntax preferences are not gates.
-# E9: syntax; F63/F7: invalid expressions/control flow; F811: accidental redefinition;
-# F82: undefined names; B006/B012/B023: shared mutable defaults, swallowed exits, and
-# late-bound loop closures; PLE: pylint runtime error class.
-select = ["E9", "F63", "F7", "F811", "F82", "B006", "B012", "B023", "PLE"]
+# E9: syntax; F403: wildcard imports; F63/F7: invalid expressions/control flow;
+# F811: accidental redefinition; F82: undefined names; B006/B012/B023: shared
+# mutable defaults, swallowed exits, and late-bound loop closures; PLE: pylint
+# runtime error class.
+select = ["E9", "F403", "F63", "F7", "F811", "F82", "B006", "B012", "B023", "PLE"]
 
 [tool.ty.src]
 include = ["src"]
 exclude = ["src/inferyard/data/**"]
 
 [tool.ty.rules]
-all = "ignore"
-import-not-found = "error"
-unresolved-reference = "error"
-missing-argument = "error"
-unknown-argument = "error"
-too-many-positional-arguments = "error"
-parameter-already-assigned = "error"
-duplicate-base = "error"
-division-by-zero = "error"
-index-out-of-bounds = "error"
+# Default-ON: all built-in ty checks (imports, member resolution, async await,
+# TypedDict/dataclass/Protocol contracts, overrides) run on cli/src.
+# Only high-debt dynamic-JSON rules and known legacy/async false positives stay ignored
+# until remaining legacy dict payloads are typed.
+invalid-argument-type = "ignore"
+not-subscriptable = "ignore"
+missing-union-attribute = "ignore"
+missing-attribute = "ignore"
+unsupported-operator = "ignore"
+not-iterable = "ignore"
+invalid-assignment = "ignore"
+no-matching-overload = "ignore"
+invalid-explicit-return = "ignore"
+invalid-parameter-default = "ignore"
+incompatible-method-override = "ignore"
+redundant-condition = "ignore"

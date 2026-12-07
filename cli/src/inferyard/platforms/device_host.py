@@ -17,7 +17,7 @@ def _physical_cpus() -> int | None:
 
         count = psutil.cpu_count(logical=False)
         return count if isinstance(count, int) and count > 0 else None
-    except Exception:
+    except (ImportError, OSError, RuntimeError, AttributeError):
         return None
 
 

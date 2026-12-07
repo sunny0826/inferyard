@@ -79,6 +79,11 @@ root.
    not a `--base` run alone, and have the policy change reviewed.
 3. Unrelated dirty changes that predate the task are swept into `--base HEAD`
    runs: list them truthfully; do not filter them silently.
+4. When a repository contains mixed-language directories (for example Rust
+   alongside Python, Go, Java or JavaScript/TypeScript files), run and accept
+   the gate on the mixed-language directory in one session rather than testing
+   each language in isolation, so cross-language isolation and selection match
+   real runs.
 
 ## Report format
 
@@ -96,7 +101,7 @@ of gate applicability.
    allowed, in every supported language, only for an exception explicitly
    approved by a human beforehand; the written reason only records that
    approval. Use the language's own line-comment marker: `#` in Python, `//`
-   in Go, Java and the JavaScript family. Block-comment forms, wildcards,
+   in Go, Java, Rust and the JavaScript family. Block-comment forms, wildcards,
    lists, `type.suppression` itself and a missing reason are invalid and
    report `type.suppression`. Syntax and validation rules:
    [approved next-line diagnostic exceptions](references/comment-suppressions.md).
@@ -123,9 +128,16 @@ evidence and applies the policy. What it does not do:
 - JavaScript and JSX carry no type annotations: type safety needs a configured
   type-aware checker, while usage, boundary and encoding analysis still run on
   those files.
+- Rust analysis is single-file only: it resolves `crate::`, `self::` and
+  `super::` paths only through inline `mod` declarations in the same file, does
+  not evaluate `#[cfg(...)]` predicates or follow type aliases or cross-file
+  modules, and treats unknown keyword-rooted paths and unconfirmed type
+  annotations conservatively (not reporting rather than guessing). Rust uses
+  its own interop group so its unresolved member reads and module names do not
+  affect the six other built-in analyzers in mixed-language directories.
 - A passing syntax gate does not certify compliance with every policy rule.
 
-Six analyzers cover five languages (including JSX and TSX syntax):
+Seven analyzers cover six languages (including JSX and TSX syntax):
 
 | Analyzer | Source suffixes |
 |---|---|
@@ -135,6 +147,7 @@ Six analyzers cover five languages (including JSX and TSX syntax):
 | JavaScript and JSX | `.js`, `.jsx`, `.mjs`, `.cjs` |
 | TypeScript | `.ts`, `.mts`, `.cts` |
 | TSX | `.tsx` |
+| Rust | `.rs` |
 
 Selection and enablement:
 
@@ -181,14 +194,14 @@ registration, and every other checker name matches its diagnostic ID.
 | [`unused.function`](references/checkers/unused.function.md) | Non-exported functions and methods without resolved references | All |
 | [`unused.field`](references/checkers/unused.field.md) | Fields without reads; initialization and writes alone do not count | All |
 | [`unused.return`](references/checkers/unused.return.md) | Known non-void results discarded at a call site; always a warning | All |
-| [`type.assertion`](references/checkers/type.assertion.md) | Unchecked casts and assertions | Python, Java, TypeScript, TSX |
+| [`type.assertion`](references/checkers/type.assertion.md) | Unchecked casts and assertions | Python, Java, TypeScript, TSX, Rust |
 | [`type.suppression`](references/checkers/type.suppression.md) | Foreign suppression directives and malformed or unused next-line exceptions | All |
 | [`imports.wildcard`](references/checkers/imports.wildcard.md) | Python wildcard imports | Python |
 | [`architecture.owner`](references/checkers/architecture.owner.md) | Missing or overlapping responsibility owners | All |
 | [`architecture.structure`](references/checkers/architecture.structure.md) | Selected modules outside their configured owning locations | All |
 | [`architecture.import`](references/checkers/architecture.import.md) | Dependencies forbidden by configured boundaries | All |
 | [`architecture.dispatch`](references/checkers/architecture.dispatch.md) | Language and rule identity comparison or match/switch dispatch | All |
-| [`architecture.object_model`](references/checkers/architecture.object_model.md) | Non-underscore module-level functions in configured extension paths; Go reports unexported lowercase package-level functions too, receiver methods and Java are not reported | Python, Go, JavaScript, TypeScript, TSX |
+| [`architecture.object_model`](references/checkers/architecture.object_model.md) | Non-underscore module-level functions in configured extension paths; Go reports unexported lowercase package-level functions too, receiver methods, trait methods and Java are not reported | Python, Go, JavaScript, TypeScript, TSX, Rust |
 
 Every analyzer registers the same base set of 19 diagnostic IDs:
 `unused.parameter`, `unused.function`, `unused.field`, `unused.return`,
@@ -210,34 +223,25 @@ diagnostic can only report for the analyzer that registered it:
 | Java | `type.assertion`, `type.broad`, `flow.swallow` |
 | JavaScript and JSX | `type.broad`, `flow.swallow`, `flow.fallback` |
 | TypeScript and TSX | `type.assertion`, `type.broad`, `type.nullable`, `type.union`, `flow.swallow`, `flow.fallback` |
+| Rust | `type.assertion`, `type.broad` |
 
 Key differences:
 
-- `type.annotation`, `type.signature` and `imports.wildcard` appear in Python
-  files only.
-- `type.assertion` covers Python, Java, TypeScript and TSX, but not Go or
-  JavaScript.
-- `type.nullable` and `type.union` appear in TypeScript and TSX files only.
-- `flow.swallow` covers Python, Java and the JavaScript family; `flow.fallback`
-  appears in JavaScript, JSX, TypeScript and TSX files only.
 - `unused.return` is always a warning, snapshot-only `test.vacuous` findings are
   warnings, and `test.deletion` reports a changed snapshot path as a warning;
   every other diagnostic reports errors. Warnings never change the exit code.
-- `architecture.object_model` is registered by every analyzer, but only
-  grammars with module-level functions can report. Go is included: a
-  package-level function whose name does not start with `_` is reported, so an
-  unexported `func check(...)` is a finding — the test is the leading underscore,
-  not export status. Go receiver methods and Java files produce no findings.
-- `type.broad` markers differ per language: `typing.Any`,
-  `typing_extensions.Any` and `pydantic.JsonValue` references plus internal
-  `json.dumps` results and pydantic `dump_json`/`model_dump_json` results in
-  Python; `any`, empty interfaces and imported
-  `encoding/json` results in Go; `java.lang.Object`, unbounded wildcards and
-  recognized raw collections plus Gson/Jackson results in Java; `JSON.stringify`
-  results in JavaScript and JSX; `any`, `unknown`, `object` and empty object
-  types plus `JSON.stringify` results in TypeScript and TSX.
 - One Python annotation can report twice: `typing.Any` triggers both
   `type.annotation` and `type.broad`.
+- `architecture.object_model` is registered by every analyzer, but candidate
+  matching checks the leading `_` rather than export status: Go unexported
+  lowercase package-level functions and Rust file top-level `fn` declarations
+  (including `fn main`) are reported, whereas Go receiver methods, Rust inline
+  `mod`/`impl`/`trait` functions and Java files produce no findings.
+- Language-specific markers (`type.broad`), cast/assertion forms
+  (`type.assertion`), foreign lint attributes (`type.suppression`), test
+  candidates (`test.integrity`) and shared Rust limits are documented on each
+  checker page and in the
+  [checker index](references/checkers.md#shared-rust-analysis-limits).
 
 Full detail for every checker — role, language differences, options, defaults,
 types and correct/incorrect configuration — is on its own page linked from the
@@ -275,9 +279,11 @@ Rules that apply to every checker:
   key.
 - `include` and `exclude` are the only global file selectors and must stay at
   the top level.
-- `third_party_modules` is a top-level list of exact import specifiers. It
-  grants a directional library-input exception for erased dictionaries, not a
-  file or checker exemption.
+- `third_party_modules` is a top-level list of exact import specifiers; in Rust
+  a configured external crate root also covers sub-items imported from that
+  crate while keyword roots (`crate`, `self`, `super`) stay internal. It grants
+  a directional library-input exception for erased dictionaries, not a file or
+  checker exemption.
 - `type.broad.encoding` holds four lists, all empty by default: `encoders`,
   `decoders`, `outputs` and `instance_outputs`. They extend built-in
   serialization recognition; they never exempt broad annotations, casts or

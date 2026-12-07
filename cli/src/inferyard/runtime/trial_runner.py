@@ -1,11 +1,14 @@
 """A complete fixed-trial lifecycle on a manually prepared local service."""
 
+from __future__ import annotations
+
 import asyncio
 import os
 import shutil
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
 from inferyard.analysis.input_lengths import bind_token_counts, check_input_target
 from inferyard.analysis.ledger import read_trial
@@ -37,13 +40,25 @@ from inferyard.runtime.trial_lifecycle import (
 )
 
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from inferyard.contracts.json_digest import JSONRecord
+    from inferyard.runtime.runner import EnvironmentFn, SamplerFactory, ScorerFn
+
+    class SafetyFactory(Protocol):
+        def __call__(
+            self, policy: JSONRecord, config: JSONRecord, environment: EnvironmentFn
+        ) -> SafetyGuard: ...
+
+
 @dataclass
 class TrialDependencies(Dependencies):
-    scorer: object = score_case
-    sampler: object = ResourceSampler
-    safety: object = SafetyGuard
-    journal: object = TrialJournal
-    readout: object = None
+    scorer: ScorerFn = score_case
+    sampler: SamplerFactory = ResourceSampler
+    safety: SafetyFactory = SafetyGuard
+    journal: type[TrialJournal] = TrialJournal
+    readout: Callable[[TrialJournal], JSONRecord] | None = None
 
 
 async def run_trial(

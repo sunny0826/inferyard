@@ -7,7 +7,6 @@ from copy import deepcopy
 from functools import cache
 
 from inferyard import SCHEMA_VERSION
-from inferyard.contracts.schemas_common import *  # noqa: F403
 from inferyard.contracts.schemas_common import VERSION, obj
 from inferyard.contracts.schemas_config import (
     CONFIG,
