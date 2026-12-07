@@ -77,6 +77,9 @@ func TestAllIconsParseAndRender(t *testing.T) {
 		if svg == nil {
 			t.Fatalf("icon %s returned nil SVG", g.name)
 		}
+		if svg != load(g.file) {
+			t.Fatalf("icon %s did not load expected %s.svg", g.name, g.file)
+		}
 		if unsupported := svg.Unsupported(); len(unsupported) > 0 {
 			t.Fatalf("icon %s (%s.svg) has unsupported SVG features: %v", g.name, g.file, unsupported)
 		}
