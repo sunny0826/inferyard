@@ -29,6 +29,7 @@ uv tool upgrade inferyard
 | --- | --- |
 | `inferyard init --out DIR` | 初始化工作区并导出测评题集（默认导出 `benchmarks/catalog.json` 中的默认测评题集，也可重复传 `--bundle <名称\|本地JSON路径>`） |
 | `inferyard bundles list\|verify` | 列出 `benchmarks/` 已注册测评题集，或校验内置/本地自定义测评题集 JSON |
+| `inferyard catalog list\|recommend\|verify\|refresh\|pending\|plan-matrix\|import-evidence\|add` | 浏览、校验与维护统一模型目录 `models/catalog.json`，执行 5 级硬件适配推荐、生成待测矩阵计划并导入实测证据 |
 | `inferyard device-check --json` | 只读设备预检并输出基于实测数据的硬件感知首装推荐（`mlx-lm`、`vllm-metal`、`llama.cpp`、`NInfer`、`PolyStrata`） |
 | `inferyard engine prepare-polystrata` | 自动准备本地 PolyStrata（支持 `--engine-only --prebuilt-source` 仅安装纯引擎运行时，或完整引导安装） |
 | `inferyard engine prepare-strata` | 安装官方 Strata Terminal 与 q4_lite 引擎组件（校验 SHA-256 与签名 feed，生成 `installation.json`，不下载模型） |
