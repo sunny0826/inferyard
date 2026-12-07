@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"math"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -241,7 +242,7 @@ func highContrastVariantTokens(c *ui.Context, vt tactileVariantTokens) tactileVa
 	return out
 }
 
-const tactileButtonBaseLabelSize = float32(14)
+const tactileButtonMaterialRefHeight = float32(56)
 
 type tactileButtonMetrics struct {
 	LabelSize, U, Height, PaddingX, IconPaddingX, IconGap, Radius, Border, IconSize float32
@@ -249,35 +250,73 @@ type tactileButtonMetrics struct {
 	UnderlineThickness, UnderlineOffset                                             float32
 }
 
-func tactileButtonMetricsForLabel(labelSize float32) tactileButtonMetrics {
-	if labelSize <= 0 {
-		labelSize = tactileButtonBaseLabelSize
-	}
-	u := labelSize / tactileButtonBaseLabelSize
-	return tactileButtonMetrics{
-		LabelSize: labelSize, U: u, Height: 40 * u, PaddingX: 18 * u, IconPaddingX: 15 * u,
-		IconGap: 8 * u, Radius: 10 * u, Border: 1 * u, IconSize: 16 * u,
-		PressOffsetY: 1 * u, TextShadowY: -1 * u, ArrowSize: 15 * u, ArrowGap: 6 * u,
-		ArrowNudgeX: 3 * u, UnderlineThickness: 1 * u, UnderlineOffset: 2 * u,
-	}
-}
-
-func tactileButtonLabelSize(c *ui.Context, size controlSize) float32 {
-	base := tactileButtonBaseLabelSize
+func tactileButtonMetricsFor(c *ui.Context, size controlSize) tactileButtonMetrics {
+	t := tokens(c)
 	switch size {
 	case sizeSM:
-		base = 12
+		labelSize := c.Theme().Rem(0.92)
+		height := max(t.Control.XS, float32(math.Ceil(float64(labelSize+10))))
+		return tactileButtonMetrics{
+			LabelSize:          labelSize,
+			U:                  height / tactileButtonMaterialRefHeight,
+			Height:             height,
+			PaddingX:           t.Density.Row,
+			IconPaddingX:       t.Density.Row - 2,
+			IconGap:            4,
+			Radius:             t.Radius.SM,
+			Border:             1,
+			IconSize:           13,
+			PressOffsetY:       1,
+			TextShadowY:        -1,
+			ArrowSize:          12,
+			ArrowGap:           4,
+			ArrowNudgeX:        2,
+			UnderlineThickness: 1,
+			UnderlineOffset:    2,
+		}
 	case sizeLG:
-		base = 16
+		labelSize := t.Type.Body
+		height := max(t.Control.MD, float32(math.Ceil(float64(labelSize+16))))
+		return tactileButtonMetrics{
+			LabelSize:          labelSize,
+			U:                  height / tactileButtonMaterialRefHeight,
+			Height:             height,
+			PaddingX:           t.Density.Stack + 2,
+			IconPaddingX:       t.Density.Row + 2,
+			IconGap:            6,
+			Radius:             t.Radius.Control,
+			Border:             1,
+			IconSize:           14,
+			PressOffsetY:       1,
+			TextShadowY:        -1,
+			ArrowSize:          14,
+			ArrowGap:           5,
+			ArrowNudgeX:        2.5,
+			UnderlineThickness: 1,
+			UnderlineOffset:    2,
+		}
+	default:
+		labelSize := t.Type.Caption
+		height := max(t.Control.SM, float32(math.Ceil(float64(labelSize+14))))
+		return tactileButtonMetrics{
+			LabelSize:          labelSize,
+			U:                  height / tactileButtonMaterialRefHeight,
+			Height:             height,
+			PaddingX:           t.Density.Row + 2,
+			IconPaddingX:       t.Density.Row,
+			IconGap:            5,
+			Radius:             t.Radius.SM,
+			Border:             1,
+			IconSize:           14,
+			PressOffsetY:       1,
+			TextShadowY:        -1,
+			ArrowSize:          13,
+			ArrowGap:           4,
+			ArrowNudgeX:        2,
+			UnderlineThickness: 1,
+			UnderlineOffset:    2,
+		}
 	}
-	if s := c.Preferences().TextScale; s > 0 && s != 1 {
-		base *= s
-	}
-	return base
-}
-
-func tactileButtonMetricsFor(c *ui.Context, size controlSize) tactileButtonMetrics {
-	return tactileButtonMetricsForLabel(tactileButtonLabelSize(c, size))
 }
 
 func buttonMotionScale() float64 {

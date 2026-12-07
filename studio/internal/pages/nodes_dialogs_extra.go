@@ -251,10 +251,10 @@ func (s *viewState) nodeUpgradeIconButton(c *ui.Context, node core.NodeSnapshot)
 	label := s.nodeUpgradeLabel(c, running)
 	a11y := label + " · " + nodeDisplayName(node)
 	if running {
-		t := tokens(c)
-		b := ui.ButtonBase(c).Size(t.Control.MD, t.Control.MD).Shrink(0).AlignSelf(ui.Start).
+		t, m := tokens(c), tactileButtonMetricsFor(c, sizeMD)
+		b := ui.ButtonBase(c).Size(m.Height, m.Height).Shrink(0).AlignSelf(ui.Start).
 			AlignItems(ui.Center).Justify(ui.Center).Label(a11y).Disabled(true)
-		applyTactileButtonMaterial(c, b, neutralTactileIconFace(c), studioSquareIconMetrics(t))
+		applyTactileButtonMaterial(c, b, neutralTactileIconFace(c), m)
 		b.Children(func() { dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "") })
 		studioTooltip(c, b, label)
 		return

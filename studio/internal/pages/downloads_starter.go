@@ -403,7 +403,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			}).Grow(1).MinWidth(0)
 			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 				if contextMode == "overview" {
-					ghostButton(c, tr(c, "overview.rec.go_benchmarks")).OnClick(func() { s.switchWorkspace(workspaceBenchmark) })
+					inlineButton(c, components.ButtonGhost, tr(c, "overview.rec.go_benchmarks")).OnClick(func() { s.switchWorkspace(workspaceBenchmark) })
 				} else {
 					refreshIconButton(c, tr(c, "downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
 				}
@@ -419,7 +419,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 					renderBrandHardwareIcon(c, hwSummary, 14, remixicon.Cpu, t.Color.FgSecondary)
 					ui.Text(c, trf(c, "downloads.starter.hw_line", "summary", hwSummary)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).FontFeatures("tnum")
 				}).Grow(1).MinWidth(0)
-				ghostButton(c, tr(c, "downloads.starter.device_details")).OnClick(openHwPopover)
+				inlineButton(c, components.ButtonGhost, tr(c, "downloads.starter.device_details")).OnClick(openHwPopover)
 			})
 		}
 
