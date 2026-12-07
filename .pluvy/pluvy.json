@@ -1,14 +1,23 @@
 {
   "version": 2,
   "include": [
-    "cli/src/*"
+    "cli/src/*",
+    "cli/tests/*",
+    "studio/*.go",
+    "studio/internal/*",
+    "studio/scripts/*",
+    "studio/tests/*",
+    "tools/*"
   ],
-  "exclude": [],
+  "exclude": [
+    "studio/build/*",
+    "studio/dist/*",
+    "studio/node_modules/*"
+  ],
   "third_party_modules": [],
   "checkers": {
     "structure.guarded_projection": {"enabled": false},
     "function_size": {"enabled": false},
-    "test.integrity": {"enabled": false},
     "test.deletion": {"enabled": false},
     "flow.handling": {"enabled": false},
     "type.contract": {"enabled": false},
@@ -30,29 +39,103 @@
     "architecture.import": {
       "boundaries": [
         {
-          "name": "business modules do not depend on the CLI layer",
+          "name": "CLI business modules do not depend on the CLI layer",
           "sources": [
-            "cli/src/inferyard/application/*",
-            "cli/src/inferyard/contracts/*",
-            "cli/src/inferyard/config/*",
-            "cli/src/inferyard/config/local_engines/*",
-            "cli/src/inferyard/runtime/*",
+            "cli/src/inferyard/__init__.py",
+            "cli/src/inferyard/_io.py",
+            "cli/src/inferyard/errors.py",
+            "cli/src/inferyard/provenance.py",
+            "cli/src/inferyard/registry.py",
             "cli/src/inferyard/adapters/*",
-            "cli/src/inferyard/adapters/local_engines/*",
-            "cli/src/inferyard/evidence/*",
             "cli/src/inferyard/analysis/*",
-            "cli/src/inferyard/reporting/*",
-            "cli/src/inferyard/platforms/*",
-            "cli/src/inferyard/platforms/local_engines/*",
-            "cli/src/inferyard/extensions/*",
-            "cli/src/inferyard/provisioning/*",
+            "cli/src/inferyard/application/*",
             "cli/src/inferyard/bundles/*",
+            "cli/src/inferyard/config/*",
+            "cli/src/inferyard/contracts/*",
             "cli/src/inferyard/data/*",
+            "cli/src/inferyard/evidence/*",
+            "cli/src/inferyard/extensions/*",
             "cli/src/inferyard/matrix/*",
             "cli/src/inferyard/mcp/*",
-            "cli/src/inferyard/node/*"
+            "cli/src/inferyard/node/*",
+            "cli/src/inferyard/platforms/*",
+            "cli/src/inferyard/provisioning/*",
+            "cli/src/inferyard/reporting/*",
+            "cli/src/inferyard/runtime/*"
           ],
           "forbidden_imports": ["inferyard.cli", "inferyard.cli.*"]
+        },
+        {
+          "name": "Studio core does not depend on UI, desktop, or MCP shells",
+          "sources": ["studio/internal/core/*"],
+          "forbidden_imports": [
+            "inferyard/studio/internal/pages",
+            "inferyard/studio/internal/pages/*",
+            "inferyard/studio/internal/design",
+            "inferyard/studio/internal/design/*",
+            "inferyard/studio/internal/desktop",
+            "inferyard/studio/internal/desktop/*",
+            "inferyard/studio/internal/mcp",
+            "inferyard/studio/internal/mcp/*"
+          ]
+        },
+        {
+          "name": "Studio design system does not depend on core, pages, or backend packages",
+          "sources": ["studio/internal/design/*"],
+          "forbidden_imports": [
+            "inferyard/studio/internal/core",
+            "inferyard/studio/internal/core/*",
+            "inferyard/studio/internal/pages",
+            "inferyard/studio/internal/pages/*",
+            "inferyard/studio/internal/desktop",
+            "inferyard/studio/internal/desktop/*",
+            "inferyard/studio/internal/mcp",
+            "inferyard/studio/internal/mcp/*",
+            "inferyard/studio/internal/evidence",
+            "inferyard/studio/internal/evidence/*",
+            "inferyard/studio/internal/inferyard",
+            "inferyard/studio/internal/inferyard/*",
+            "inferyard/studio/internal/remote",
+            "inferyard/studio/internal/remote/*"
+          ]
+        },
+        {
+          "name": "Studio MCP and desktop shells do not depend on UI pages or design",
+          "sources": [
+            "studio/internal/mcp/*",
+            "studio/internal/desktop/*"
+          ],
+          "forbidden_imports": [
+            "inferyard/studio/internal/pages",
+            "inferyard/studio/internal/pages/*",
+            "inferyard/studio/internal/design",
+            "inferyard/studio/internal/design/*"
+          ]
+        },
+        {
+          "name": "Studio pages do not depend on desktop or MCP shells",
+          "sources": ["studio/internal/pages/*"],
+          "forbidden_imports": [
+            "inferyard/studio/internal/desktop",
+            "inferyard/studio/internal/desktop/*",
+            "inferyard/studio/internal/mcp",
+            "inferyard/studio/internal/mcp/*"
+          ]
+        },
+        {
+          "name": "Studio leaf packages do not depend on other internal packages",
+          "sources": [
+            "studio/internal/core/proctree/*",
+            "studio/internal/core/sysproxy/*",
+            "studio/internal/core/version/*",
+            "studio/internal/dots/*",
+            "studio/internal/evidence/*",
+            "studio/internal/icons/*",
+            "studio/internal/inferyard/*",
+            "studio/internal/l10n/*",
+            "studio/internal/remote/*"
+          ],
+          "forbidden_imports": ["inferyard/studio/internal/*"]
         }
       ]
     }

@@ -11,15 +11,16 @@ unused approved next-line exceptions.
 
 Shared foreign directives are reported in every supported language: `noqa`,
 `type: ignore`, `pyright: ignore`, `mypy: ignore`, the `@ts-ignore` family, the
-`eslint-disable` family, `nolint` and `lint:ignore`. Two further marker families
+`eslint-disable` family, `nolint` and `lint:ignore`. Three further marker families
 are language-specific:
 
 | Language | Markers |
 | --- | --- |
 | Java | `NOSONAR`, `CHECKSTYLE:OFF`, `noinspection` and the `@SuppressWarnings`/`@SuppressFBWarnings` annotations. |
+| Rust | every `#[allow(...)]` and `#[expect(...)]` attribute, including `#![allow(...)]` crate-root forms and single-level `#[cfg_attr(..., allow(...))]` / `#[cfg_attr(..., expect(...))]` attributes that apply `allow` or `expect`, reported at the attribute regardless of the lint named. `#[derive]`, `#[deny]`, `#[warn]`, `#[cfg(...)]`, `cfg_attr` predicates such as `#[cfg_attr(allow, derive(Clone))]` and nested `#[cfg_attr(..., cfg_attr(...))]` attributes (not expanded recursively) are not suppressions. |
 
 The only allowed form is a standalone next-line comment using the language's own
-line marker (`#` in Python, `//` in Go, Java and the JavaScript family) naming one
+line marker (`#` in Python, `//` in Go, Java, Rust and the JavaScript family) naming one
 exact diagnostic ID and a nonblank reason, for an exception that received
 explicit human approval beforehand. Block comments, trailing directives,
 file-wide forms, wildcards, lists, missing reasons, unknown IDs, the

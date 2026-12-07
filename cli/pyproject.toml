@@ -75,10 +75,11 @@ line-length = 100
 
 [tool.ruff.lint]
 # Execution failures only; formatting, import order and syntax preferences are not gates.
-# E9: syntax; F63/F7: invalid expressions/control flow; F811: accidental redefinition;
-# F82: undefined names; B006/B012/B023: shared mutable defaults, swallowed exits, and
-# late-bound loop closures; PLE: pylint runtime error class.
-select = ["E9", "F63", "F7", "F811", "F82", "B006", "B012", "B023", "PLE"]
+# E9: syntax; F403: wildcard imports; F63/F7: invalid expressions/control flow;
+# F811: accidental redefinition; F82: undefined names; B006/B012/B023: shared
+# mutable defaults, swallowed exits, and late-bound loop closures; PLE: pylint
+# runtime error class.
+select = ["E9", "F403", "F63", "F7", "F811", "F82", "B006", "B012", "B023", "PLE"]
 
 [tool.ty.src]
 include = ["src"]

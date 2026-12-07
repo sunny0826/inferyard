@@ -10,8 +10,8 @@ semantically appropriate.
 
 **Severity**: error.
 
-**Languages**: Python, Java, JavaScript, JSX, TypeScript and TSX; the recognized
-wide captures differ:
+**Languages**: Python, Java, JavaScript, JSX, TypeScript and TSX (Go and Rust do
+not register this checker); the recognized wide captures differ:
 
 | Language | Wide captures |
 | --- | --- |
@@ -86,6 +86,9 @@ is compared literally, and a computed member reference such
 as `promise["catch"]` is not recognized while the optional call
 `promise.catch?.(...)` is; both are conservative misses. Go has no exception
 handler and is not covered: an `err` value discarded or logged without
-propagation is a different failure shape. An approved next-line directive can
+propagation is a different failure shape. Rust likewise has no exception handlers
+and models recoverable failures with `Result`, so `Result` handling such as
+`unwrap_or`, `ok()` or `let _ = fallible()?` is not classified as swallowing. An
+approved next-line directive can
 name `flow.swallow` or `flow.fallback` independently; disabling `flow.handling`
 disables both diagnostics.
