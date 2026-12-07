@@ -286,6 +286,52 @@ func TestLoopingIconStopsWhenFrameStepsPastCycleBoundary(t *testing.T) {
 	}
 }
 
+func TestIconInExitingSubtreeDoesNotPanicAcrossPasses(t *testing.T) {
+	for _, playing := range []bool{false, true} {
+		name := "static"
+		if playing {
+			name = "playing"
+		}
+		t.Run(name, func(t *testing.T) {
+			page := 0
+			tt := ui.NewTester(func(c *ui.Context) {
+				host := ui.Column(c.Key("page-host")).Size(120, 120)
+				host.ChildExit(ui.Motion{Opacity: 0})
+				host.Children(func() {
+					if page == 0 {
+						panel := ui.Column(c.Key("page-0")).Size(120, 120)
+						panel.Transition(ui.ElementTransition{Duration: 200 * time.Millisecond, Exit: &ui.Motion{Opacity: 0}})
+						panel.Children(func() {
+							btn := ui.ButtonBase(c).Size(64, 64).AlignItems(ui.Center).Justify(ui.Center).Label("Refresh")
+							btn.Children(func() {
+								Icon(c, RefreshCw, 28, ui.RGB(20, 24, 30), btn)
+							})
+						})
+					} else {
+						ui.Box(c.Key("page-1")).Size(120, 120)
+					}
+				})
+			}, 120, 120)
+
+			tt.Frame()
+			if playing {
+				tt.Move(20, 20)
+				tt.Advance(60 * time.Millisecond)
+			}
+			// Switch pages so page-0 becomes a leaving ghost painted in subsequent passes.
+			page = 1
+			tt.Frame()
+			exitingImg := cloneRGBA(tt.Image())
+			tt.Advance(32 * time.Millisecond)
+			tt.Advance(250 * time.Millisecond)
+			settledImg := cloneRGBA(tt.Image())
+			if diffPixels(exitingImg, settledImg) == 0 {
+				t.Fatalf("expected exiting %s icon ghost to fade out across passes", name)
+			}
+		})
+	}
+}
+
 func resetSpecCache() {
 	specMu.Lock()
 	defer specMu.Unlock()

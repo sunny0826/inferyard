@@ -49,7 +49,9 @@ func Icon(c *ui.Context, fn func() *ui.SVG, size float32, color ui.Color, trigge
 	spec, elapsedMs, playing := advanceMotionState(c, name, st, trig)
 	if !playing {
 		box.Draw(func(_ *ui.Painter, _ ui.Rect) {
-			st.wasDisabled = trig.IsDisabled()
+			if trig.Valid() {
+				st.wasDisabled = trig.IsDisabled()
+			}
 		})
 		return renderStaticIcon(c, box, svg, size, color)
 	}
@@ -60,7 +62,11 @@ func Icon(c *ui.Context, fn func() *ui.SVG, size float32, color ui.Color, trigge
 		drawColor = c.Theme().Text
 	}
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		if trig.IsDisabled() {
+		disabled := st.wasDisabled
+		if trig.Valid() {
+			disabled = trig.IsDisabled()
+		}
+		if disabled {
 			st.wasDisabled = true
 			st.playing = false
 			st.stopAtMs = 0
