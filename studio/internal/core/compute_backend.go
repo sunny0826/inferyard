@@ -242,6 +242,9 @@ func IsPrismOnlyGGUF(model ModelAsset) bool {
 	if model.Format == "directory" || model.Format == "strata_pack" || model.Format == "ninfer" {
 		return false
 	}
+	if model.FileType != nil {
+		return *model.FileType == 141 || *model.FileType == 143
+	}
 	hay := strings.ToLower(model.Name + " " + model.Path)
 	return strings.Contains(hay, "ptq1_0") || strings.Contains(hay, "pq2_0")
 }
@@ -311,27 +314,47 @@ func SupportsQwen4LlamaEngine(eng EngineAsset) bool {
 	return (eng.Family == "" || eng.Family == "llama-cpp") && SupportsQwen4LlamaVersion(eng.Version, eng.Name, eng.Path)
 }
 
+func engineUsesMetalBackend(eng EngineAsset) bool {
+	if b := NormalizeComputeBackend(eng.Backend); b != "" {
+		return b == "metal"
+	}
+	return DetectEngineBackend(eng.Family, eng.Path, eng.Name, eng.Distribution, "", "", false) == "metal"
+}
+
+func compatibleStrataServerEngine(model ModelAsset, family string) bool {
+	if model.Format == "strata_pack" {
+		return model.PackFamily == "" || model.PackFamily == family
+	}
+	return family == inferyard.PolystrataFamily &&
+		model.Format == "gguf" &&
+		model.Architecture != "" &&
+		slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)
+}
+
+func compatibleDirectoryEngine(model ModelAsset, eng EngineAsset) bool {
+	if model.Format != "directory" {
+		return false
+	}
+	if eng.Family == "mlx-lm" {
+		return model.QuantFormat != "hf_quant" && model.QuantFormat != "pytorch_bin"
+	}
+	return model.QuantFormat != "mlx" || engineUsesMetalBackend(eng)
+}
+
 func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 	if IsPrismOnlyGGUF(model) {
 		return model.Format == "gguf" && (eng.Family == "" || eng.Family == "llama-cpp") && !IsNonPrismLlamaEngine(eng)
 	}
 	if IsQwen4GGUF(model) {
-		if eng.Family == inferyard.StrataFamily {
-			return model.Format == "gguf" || model.Format == "strata"
-		}
 		return model.Format == "gguf" && SupportsQwen4LlamaEngine(eng)
 	}
 	switch eng.Family {
 	case "", "llama-cpp":
 		return model.Format == "gguf"
-	case "strata":
-		return model.Format == "strata" || model.Format == "strata_pack" ||
-			(model.Format == "gguf" && (model.Architecture == "" || model.Architecture == "qwen4exp" || slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)))
-	case "polystrata":
-		return model.Format == "strata_pack" ||
-			(model.Format == "gguf" && (model.Architecture == "" || slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)))
+	case inferyard.StrataFamily, inferyard.PolystrataFamily:
+		return compatibleStrataServerEngine(model, eng.Family)
 	case "mlx-lm", "vllm":
-		return model.Format == "directory"
+		return compatibleDirectoryEngine(model, eng)
 	case "ninfer":
 		return model.Format == "ninfer"
 	default:

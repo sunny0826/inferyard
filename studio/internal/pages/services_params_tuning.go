@@ -44,6 +44,8 @@ func (s *viewState) serviceParamsEngineFamily(engineName string) string {
 		return "polystrata"
 	case strings.Contains(lower, "strata"):
 		return "strata"
+	case strings.Contains(lower, "ninfer"):
+		return "ninfer"
 	default:
 		return "llama-cpp"
 	}
@@ -59,6 +61,8 @@ func serviceParamsFormatKeyForFamily(family string) string {
 		return "services.params.format.polystrata"
 	case "strata":
 		return "services.params.format.strata"
+	case "ninfer":
+		return "services.params.format.ninfer"
 	default:
 		return "services.params.format.gguf"
 	}
@@ -101,6 +105,25 @@ func (s *viewState) compatibleModelSelectOptions(engineName string) []components
 	return opts
 }
 
+func standaloneEngineFamilyPriority(family string) int {
+	switch strings.TrimSpace(family) {
+	case "", "llama-cpp":
+		return 0
+	case "mlx-lm":
+		return 1
+	case "vllm":
+		return 2
+	case "ninfer":
+		return 3
+	case "polystrata":
+		return 4
+	case "strata":
+		return 5
+	default:
+		return 6
+	}
+}
+
 func (s *viewState) defaultServiceEngineChoice() string {
 	opts := s.availableStandaloneEngineOptions()
 	if len(opts) == 0 {
@@ -109,10 +132,17 @@ func (s *viewState) defaultServiceEngineChoice() string {
 	if s.engine != "" && hasSelectOption(opts, s.engine) && len(s.compatibleModelsForStandaloneEngine(s.engine)) > 0 {
 		return s.engine
 	}
+	bestName, bestRank := "", 999
 	for _, opt := range opts {
-		if len(s.compatibleModelsForStandaloneEngine(opt.Value)) > 0 {
-			return opt.Value
+		if len(s.compatibleModelsForStandaloneEngine(opt.Value)) == 0 {
+			continue
 		}
+		if rank := standaloneEngineFamilyPriority(s.serviceParamsEngineFamily(opt.Value)); rank < bestRank {
+			bestName, bestRank = opt.Value, rank
+		}
+	}
+	if bestName != "" {
+		return bestName
 	}
 	if s.engine != "" && hasSelectOption(opts, s.engine) {
 		return s.engine
@@ -233,10 +263,82 @@ func (s *viewState) serviceParamsKVFactor() float64 {
 	return core.ExtraArgsKVFactor(family, composeStructuredExtraArgs(st, family, userExtra))
 }
 
+func renderVllmTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt string) {
+	t := tokens(c)
+	vStack(c, t.Density.Row, func() {
+		prevMem, prevTP, prevKV, prevSeq := st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs
+		segmentedField(c, tr(c, "services.params.vllm_mem_label"), "", &st.vllmMemUtil, []components.NativeSelectOption[string]{
+			{Value: "", Label: defOpt}, {Value: "0.85", Label: "85%"}, {Value: "0.90", Label: "90%"}, {Value: "0.95", Label: "95%"},
+		})
+		segmentedField(c, tr(c, "services.params.vllm_tp_label"), "", &st.vllmTP, []components.NativeSelectOption[string]{
+			{Value: "", Label: tr(c, "services.params.vllm_tp_1")}, {Value: "2", Label: tr(c, "services.params.vllm_tp_2")}, {Value: "4", Label: tr(c, "services.params.vllm_tp_4")},
+		})
+		segmentedField(c, tr(c, "services.params.kv_cache_label"), "", &st.vllmKVDtype, []components.NativeSelectOption[string]{
+			{Value: "", Label: defOpt}, {Value: "fp8", Label: tr(c, "services.params.kv_fp8")},
+		})
+		segmentedField(c, tr(c, "common.max_concurrency"), "", &st.vllmMaxSeqs, []components.NativeSelectOption[string]{
+			{Value: "", Label: defOpt}, {Value: "16", Label: "16"}, {Value: "64", Label: "64"}, {Value: "256", Label: "256"},
+		})
+		if st.vllmMemUtil != prevMem || st.vllmTP != prevTP || st.vllmKVDtype != prevKV || st.vllmMaxSeqs != prevSeq {
+			st.tier = serviceParamsTierCustom
+		}
+	})
+}
+
+func applyLlamaOffloadChange(st *serviceParamsDrawerState, offloadMode string) {
+	st.tier, st.gpuOffloadMode = serviceParamsTierCustom, offloadMode
+	switch offloadMode {
+	case gpuOffloadDefault:
+		st.gpuLayersText = ""
+	case gpuOffloadAll:
+		st.gpuLayersText = "-1"
+	case gpuOffloadCPU:
+		st.gpuLayersText = "0"
+	case gpuOffloadCustom:
+		if st.gpuLayersText == "" || st.gpuLayersText == "-1" || st.gpuLayersText == "0" {
+			st.gpuLayersText = "32"
+		}
+	}
+}
+
+func renderLlamaTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt string) {
+	t := tokens(c)
+	prevOffload := gpuOffloadPresetFromText(st.gpuLayersText)
+	if st.gpuOffloadMode == gpuOffloadCustom && prevOffload == gpuOffloadDefault {
+		prevOffload = gpuOffloadCustom
+	}
+	offloadMode := prevOffload
+	prevKV, prevPar, prevFA := st.kvCacheType, st.parallelSlots, st.flashAttn
+	ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Row).Children(func() {
+		selectField(c, tr(c, "services.params.kv_cache_label"), "", &st.kvCacheType, []components.NativeSelectOption[string]{
+			{Value: pick(st.kvCacheType == "f16", "f16", ""), Label: tr(c, "services.params.kv_f16")},
+			{Value: "q8_0", Label: tr(c, "services.params.kv_q8")},
+			{Value: "q4_0", Label: tr(c, "services.params.kv_q4")},
+		})
+		selectField(c, tr(c, "services.params.gpu_layers_label"), "", &offloadMode, []components.NativeSelectOption[string]{
+			{Value: gpuOffloadDefault, Label: defOpt}, {Value: gpuOffloadAll, Label: tr(c, "services.params.gpu_all")},
+			{Value: gpuOffloadCPU, Label: tr(c, "services.params.gpu_cpu")}, {Value: gpuOffloadCustom, Label: tr(c, "services.params.gpu_custom")},
+		})
+		selectField(c, tr(c, "common.max_concurrency"), "", &st.parallelSlots, []components.NativeSelectOption[string]{
+			{Value: "", Label: tr(c, "services.params.parallel_1")}, {Value: "2", Label: "2"}, {Value: "4", Label: tr(c, "services.params.parallel_4")},
+		})
+	})
+	labeledCheckboxRow(c, tr(c, "common.flash_attn"), tr(c, "services.params.flash_attn_desc"), &st.flashAttn)
+	if st.kvCacheType != prevKV || st.parallelSlots != prevPar || st.flashAttn != prevFA {
+		st.tier = serviceParamsTierCustom
+	}
+	if offloadMode != prevOffload {
+		applyLlamaOffloadChange(st, offloadMode)
+	}
+	collapseReveal(c, "service-params-gpu-custom", offloadMode == gpuOffloadCustom, t.Density.Tight, func() {
+		field(c, tr(c, "services.params.gpu_custom_layers_label"), &st.gpuLayersText).Description(tr(c, "services.params.gpu_layers_desc"))
+	})
+}
+
 func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 	t, st := tokens(c), &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
-	collapseReveal(c, "service-engine-tuning", !inferyard.IsStrataServerFamily(family), t.Density.Row, func() {
+	collapseReveal(c, "service-engine-tuning", !inferyard.IsStrataServerFamily(family) && family != "ninfer", t.Density.Row, func() {
 		sectionTitleKey := pick(family == "vllm", "services.params.tuning.vllm_title",
 			pick(family == "mlx-lm", "services.params.tuning.mlx_title", "services.params.tuning.llama_title"))
 		ui.Column(c.Key("service-engine-tuning-card")).FillWidth().
@@ -246,24 +348,7 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 			defOpt := tr(c, "services.params.opt.engine_default")
 			switch family {
 			case "vllm":
-				vStack(c, t.Density.Row, func() {
-					prevMem, prevTP, prevKV, prevSeq := st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs
-					segmentedField(c, tr(c, "services.params.vllm_mem_label"), "", &st.vllmMemUtil, []components.NativeSelectOption[string]{
-						{Value: "", Label: defOpt}, {Value: "0.85", Label: "85%"}, {Value: "0.90", Label: "90%"}, {Value: "0.95", Label: "95%"},
-					})
-					segmentedField(c, tr(c, "services.params.vllm_tp_label"), "", &st.vllmTP, []components.NativeSelectOption[string]{
-						{Value: "", Label: tr(c, "services.params.vllm_tp_1")}, {Value: "2", Label: tr(c, "services.params.vllm_tp_2")}, {Value: "4", Label: tr(c, "services.params.vllm_tp_4")},
-					})
-					segmentedField(c, tr(c, "services.params.kv_cache_label"), "", &st.vllmKVDtype, []components.NativeSelectOption[string]{
-						{Value: "", Label: defOpt}, {Value: "fp8", Label: tr(c, "services.params.kv_fp8")},
-					})
-					segmentedField(c, tr(c, "common.max_concurrency"), "", &st.vllmMaxSeqs, []components.NativeSelectOption[string]{
-						{Value: "", Label: defOpt}, {Value: "16", Label: "16"}, {Value: "64", Label: "64"}, {Value: "256", Label: "256"},
-					})
-					if st.vllmMemUtil != prevMem || st.vllmTP != prevTP || st.vllmKVDtype != prevKV || st.vllmMaxSeqs != prevSeq {
-						st.tier = serviceParamsTierCustom
-					}
-				})
+				renderVllmTuningFields(c, st, defOpt)
 			case "mlx-lm":
 				prevTok := st.mlxMaxTokens
 				segmentedField(c, tr(c, "services.params.mlx_max_tokens_label"), "", &st.mlxMaxTokens, []components.NativeSelectOption[string]{
@@ -273,52 +358,7 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 					st.tier = serviceParamsTierCustom
 				}
 			default:
-				prevOffload := gpuOffloadPresetFromText(st.gpuLayersText)
-				if st.gpuOffloadMode == gpuOffloadCustom && prevOffload == gpuOffloadDefault {
-					prevOffload = gpuOffloadCustom
-				}
-				offloadMode := prevOffload
-				prevKV, prevPar, prevFA := st.kvCacheType, st.parallelSlots, st.flashAttn
-				ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Row).Children(func() {
-					selectField(c, tr(c, "services.params.kv_cache_label"), "", &st.kvCacheType, []components.NativeSelectOption[string]{
-						{Value: pick(st.kvCacheType == "f16", "f16", ""), Label: tr(c, "services.params.kv_f16")},
-						{Value: "q8_0", Label: tr(c, "services.params.kv_q8")},
-						{Value: "q4_0", Label: tr(c, "services.params.kv_q4")},
-					})
-					selectField(c, tr(c, "services.params.gpu_layers_label"), "", &offloadMode, []components.NativeSelectOption[string]{
-						{Value: gpuOffloadDefault, Label: defOpt},
-						{Value: gpuOffloadAll, Label: tr(c, "services.params.gpu_all")},
-						{Value: gpuOffloadCPU, Label: tr(c, "services.params.gpu_cpu")},
-						{Value: gpuOffloadCustom, Label: tr(c, "services.params.gpu_custom")},
-					})
-					selectField(c, tr(c, "common.max_concurrency"), "", &st.parallelSlots, []components.NativeSelectOption[string]{
-						{Value: "", Label: tr(c, "services.params.parallel_1")},
-						{Value: "2", Label: "2"},
-						{Value: "4", Label: tr(c, "services.params.parallel_4")},
-					})
-				})
-				labeledCheckboxRow(c, tr(c, "common.flash_attn"), tr(c, "services.params.flash_attn_desc"), &st.flashAttn)
-				if st.kvCacheType != prevKV || st.parallelSlots != prevPar || st.flashAttn != prevFA {
-					st.tier = serviceParamsTierCustom
-				}
-				if offloadMode != prevOffload {
-					st.tier, st.gpuOffloadMode = serviceParamsTierCustom, offloadMode
-					switch offloadMode {
-					case gpuOffloadDefault:
-						st.gpuLayersText = ""
-					case gpuOffloadAll:
-						st.gpuLayersText = "-1"
-					case gpuOffloadCPU:
-						st.gpuLayersText = "0"
-					case gpuOffloadCustom:
-						if st.gpuLayersText == "" || st.gpuLayersText == "-1" || st.gpuLayersText == "0" {
-							st.gpuLayersText = "32"
-						}
-					}
-				}
-				collapseReveal(c, "service-params-gpu-custom", offloadMode == gpuOffloadCustom, t.Density.Tight, func() {
-					field(c, tr(c, "services.params.gpu_custom_layers_label"), &st.gpuLayersText).Description(tr(c, "services.params.gpu_layers_desc"))
-				})
+				renderLlamaTuningFields(c, st, defOpt)
 			}
 		})
 	})

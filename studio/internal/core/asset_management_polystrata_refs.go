@@ -343,14 +343,64 @@ func winningRefBase(ref string, bases []string) []string {
 	return bases
 }
 
+func pythonVenvExecIdentity(exe string) string {
+	binDir := filepath.Dir(exe)
+	if base := strings.ToLower(filepath.Base(binDir)); base == "bin" || base == "scripts" {
+		venvRoot := filepath.Dir(binDir)
+		if resolved, err := canonical(venvRoot); err == nil {
+			return resolved
+		}
+		return filepath.Clean(venvRoot)
+	}
+	if resolvedDir, err := canonical(binDir); err == nil {
+		return filepath.Join(resolvedDir, filepath.Base(exe))
+	}
+	return filepath.Clean(exe)
+}
+
+func installationExecKey(instPath string) string {
+	decl, ok := readInstallationDecl(instPath)
+	if !ok || strings.TrimSpace(decl.Family) == "" || strings.TrimSpace(decl.Executable) == "" {
+		return ""
+	}
+	family := strings.ToLower(strings.TrimSpace(decl.Family))
+	exe := strings.TrimSpace(decl.Executable)
+	if !filepath.IsAbs(exe) {
+		exe = filepath.Join(filepath.Dir(instPath), exe)
+	}
+	if family == "vllm" || family == "mlx-lm" {
+		return family + "|" + pythonVenvExecIdentity(exe)
+	}
+	if resolved, err := canonical(exe); err == nil {
+		exe = resolved
+	} else {
+		exe = filepath.Clean(exe)
+	}
+	return family + "|" + exe
+}
+
 func allKnownEngineInstallations(u UserSettings, wsEnginesRoot string) []string {
 	out := make([]string, 0, len(u.EngineInstallations)+4)
-	for _, list := range [][]string{u.EngineInstallations, discoverManagedEngineInstallations(wsEnginesRoot)} {
-		for _, rawInst := range list {
-			if strings.TrimSpace(rawInst) != "" && !containsSameDirEntry(out, rawInst) {
-				out = append(out, rawInst)
-			}
+	seenExec := map[string]bool{}
+	appendInst := func(rawInst string, dedupeExec bool) {
+		trimmed := strings.TrimSpace(rawInst)
+		if trimmed == "" || containsSameDirEntry(out, trimmed) {
+			return
 		}
+		execKey := installationExecKey(trimmed)
+		if dedupeExec && execKey != "" && seenExec[execKey] {
+			return
+		}
+		out = append(out, trimmed)
+		if execKey != "" {
+			seenExec[execKey] = true
+		}
+	}
+	for _, rawInst := range u.EngineInstallations {
+		appendInst(rawInst, false)
+	}
+	for _, rawInst := range discoverManagedEngineInstallations(wsEnginesRoot) {
+		appendInst(rawInst, true)
 	}
 	return out
 }

@@ -101,8 +101,8 @@ func (s *viewState) resolvePreviewServedModelName(modelArg, family string) strin
 		return "model"
 	}
 	base := remotePathBase(modelArg)
-	if strings.EqualFold(filepath.Ext(base), ".gguf") {
-		base = base[:len(base)-len(".gguf")]
+	if ext := filepath.Ext(base); strings.EqualFold(ext, ".gguf") || strings.EqualFold(ext, ".ninfer") {
+		base = base[:len(base)-len(ext)]
 	}
 	if base == "" || base == "." || base == "/" || base == string(filepath.Separator) {
 		return "model"
@@ -110,37 +110,55 @@ func (s *viewState) resolvePreviewServedModelName(modelArg, family string) strin
 	return base
 }
 
+type previewTokenArgs struct {
+	modelArg, servedName, ctxVal, host, portStr string
+	engAsset                                    core.EngineAsset
+	hasEng                                      bool
+	req                                         core.StandaloneStartRequest
+}
+
+func buildLlamaPreviewTokens(p previewTokenArgs) []string {
+	localInst := p.hasEng && p.engAsset.Kind == "local_installation"
+	exe := pick(p.hasEng && !localInst && strings.TrimSpace(p.engAsset.Path) != "", p.engAsset.Path, "llama-server")
+	ngl := pick(p.req.GPULayers != nil, formatOptInt(p.req.GPULayers), "99")
+	tokens := []string{exe, "-m", p.modelArg, "--n-gpu-layers", ngl, "-c", p.ctxVal, "--metrics"}
+	if !localInst {
+		tokens = append(tokens, "--jinja")
+	}
+	tokens = append(tokens, "--alias", p.servedName)
+	if p.req.Threads != nil {
+		tokens = append(tokens, "--threads", strconv.Itoa(*p.req.Threads))
+	}
+	return append(tokens, "--host", p.host, "--port", p.portStr)
+}
+
+func previewBaseTokens(family string, p previewTokenArgs) []string {
+	switch family {
+	case "vllm":
+		return []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", p.modelArg, "--max-model-len", p.ctxVal, "--gpu-memory-utilization", "0.40", "--served-model-name", p.servedName, "--host", p.host, "--port", p.portStr}
+	case "mlx-lm":
+		return []string{"python", "-m", "mlx_lm.server", "--model", p.modelArg, "--host", p.host, "--port", p.portStr}
+	case "polystrata", "strata":
+		return []string{"python", "serve/server.py", "--engine", "strata", "--config", previewStrataConfigSentinel, "--host", p.host, "--port", p.portStr}
+	case "ninfer":
+		exe := pick(p.hasEng && p.engAsset.Kind != "local_installation" && strings.TrimSpace(p.engAsset.Path) != "", p.engAsset.Path, "ninfer-kvmem-server")
+		return []string{exe, p.modelArg, "--max-context", p.ctxVal, "--model-id", p.servedName, "--kv-dtype", "int8", "--host", p.host, "--port", p.portStr}
+	default:
+		return buildLlamaPreviewTokens(p)
+	}
+}
+
 func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasModel bool, req core.StandaloneStartRequest) string {
 	st := &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
 	engAsset, hasEng := s.findEngineAsset(st.engine)
 	modelArg := cmp.Or(pick(hasModel, strings.TrimSpace(model.Path), ""), st.model, previewModelSentinel)
-	servedName := s.resolvePreviewServedModelName(modelArg, family)
-	host, portStr := pick(st.lanAccess, "0.0.0.0", "127.0.0.1"), s.resolvePreviewPortToken(req)
-	ctxVal := strconv.FormatInt(defaultServiceContextSize(req.ContextSize), 10)
-
-	var tokens []string
-	switch family {
-	case "vllm":
-		tokens = []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", modelArg, "--max-model-len", ctxVal, "--gpu-memory-utilization", "0.40", "--served-model-name", servedName, "--host", host, "--port", portStr}
-	case "mlx-lm":
-		tokens = []string{"python", "-m", "mlx_lm.server", "--model", modelArg, "--host", host, "--port", portStr}
-	case "polystrata":
-		tokens = []string{"python", "serve/server.py", "--engine", "strata", "--config", previewStrataConfigSentinel, "--host", host, "--port", portStr}
-	default:
-		localInst := hasEng && engAsset.Kind == "local_installation"
-		exe := pick(hasEng && !localInst && strings.TrimSpace(engAsset.Path) != "", engAsset.Path, "llama-server")
-		ngl := pick(req.GPULayers != nil, formatOptInt(req.GPULayers), "99")
-		tokens = []string{exe, "-m", modelArg, "--n-gpu-layers", ngl, "-c", ctxVal, "--metrics"}
-		if !localInst {
-			tokens = append(tokens, "--jinja")
-		}
-		tokens = append(tokens, "--alias", servedName)
-		if req.Threads != nil {
-			tokens = append(tokens, "--threads", strconv.Itoa(*req.Threads))
-		}
-		tokens = append(tokens, "--host", host, "--port", portStr)
-	}
+	tokens := previewBaseTokens(family, previewTokenArgs{
+		modelArg: modelArg, servedName: s.resolvePreviewServedModelName(modelArg, family),
+		ctxVal: strconv.FormatInt(defaultServiceContextSize(req.ContextSize), 10),
+		host:   pick(st.lanAccess, "0.0.0.0", "127.0.0.1"), portStr: s.resolvePreviewPortToken(req),
+		engAsset: engAsset, hasEng: hasEng, req: req,
+	})
 	userExtra, _ := splitExtraArgs(st.extraArgsText)
 	if effectiveExtra := composeStructuredExtraArgs(st, family, userExtra); len(effectiveExtra) > 0 && len(tokens) > 0 {
 		tokens = append([]string{tokens[0]}, core.MergeExtraFlags(family, tokens[1:], effectiveExtra)...)

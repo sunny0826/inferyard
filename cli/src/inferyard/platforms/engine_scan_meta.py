@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.metadata as importlib_metadata
 import os
+import platform
 import re
 import stat
 from collections.abc import Sequence
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from inferyard._io import read_json_dict as _io_read_json_dict
+from inferyard.contracts.json_digest import JSONRecord
+from inferyard.platforms.local_engines.detect import vllm_venv_supports_metal
 from inferyard.platforms.local_engines.strata_layout import read_pyvenv_cfg
 
 ENGINE_BINARY_NAMES = frozenset({
@@ -220,9 +223,36 @@ def extract_binary_engine_meta(
     )
 
 
+def _vllm_installation_backend(
+    inst_dir: Path, installation_doc: JSONRecord, family: str
+) -> str | None:
+    if family != "vllm" or platform.system() != "Darwin":
+        return None
+    raw_exe = installation_doc.get("executable")
+    if not isinstance(raw_exe, str) or not raw_exe.strip():
+        return None
+    exe_path = Path(raw_exe.strip())
+    if not exe_path.is_absolute():
+        exe_path = inst_dir / exe_path
+    metal = vllm_venv_supports_metal(exe_path)
+    return "metal" if metal is True else "cpu" if metal is False else None
+
+
+def _resolve_installation_version(
+    inst_dir: Path, installation_doc: JSONRecord, managed_doc: JSONRecord,
+    venv_dir: Path, family: str, *, has_venv: bool,
+) -> str | None:
+    if has_venv and (venv_ver := read_venv_package_version(venv_dir, family)):
+        return venv_ver
+    raw_ver = installation_doc.get("version") or managed_doc.get("version")
+    if isinstance(raw_ver, str) and raw_ver.strip():
+        return raw_ver.strip()
+    return _extract_version(str(managed_doc.get("source_url") or "")) or _extract_version(inst_dir.name)
+
+
 def extract_installation_engine_meta(
-    inst_path: Path, installation_doc: dict[str, Any], deletable_roots: Sequence[Path] | None = None
-) -> dict[str, Any]:
+    inst_path: Path, installation_doc: JSONRecord, deletable_roots: Sequence[Path] | None = None
+) -> JSONRecord:
     """Extract optional metadata for an installation.json managed engine."""
     inst_dir = inst_path.parent
     managed_doc = _read_managed_receipt(inst_dir)
@@ -230,18 +260,15 @@ def extract_installation_engine_meta(
     venv_dir = inst_dir / "venv"
     has_venv = venv_dir.is_dir() and not venv_dir.is_symlink()
     install_mode = "managed_venv" if has_venv else (str(managed_doc.get("install_mode") or "").strip() or "binary")
-    version = read_venv_package_version(venv_dir, family) if has_venv else None
-    if not version:
-        raw_ver = installation_doc.get("version") or managed_doc.get("version")
-        version = (
-            raw_ver.strip() if isinstance(raw_ver, str) and raw_ver.strip()
-            else _extract_version(str(managed_doc.get("source_url") or "")) or _extract_version(inst_dir.name)
-        )
-    return _build_engine_meta(
+    version = _resolve_installation_version(inst_dir, installation_doc, managed_doc, venv_dir, family, has_venv=has_venv)
+    meta = _build_engine_meta(
         install_mode=install_mode, managed=True, deletable=is_path_within_roots(inst_path, deletable_roots),
         family=family, version=version, variant=extract_variant_from_text(inst_dir.name),
         python_ver=_read_venv_python_minor(venv_dir) if has_venv else None,
     )
+    if backend := _vllm_installation_backend(inst_dir, installation_doc, family):
+        meta["backend"] = backend
+    return meta
 
 
 def scan_engine_root(

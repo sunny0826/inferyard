@@ -154,6 +154,71 @@ func parseDistInfoMetadataVersion(path string) string {
 	return ""
 }
 
+func venvRootFromExecutablePath(enginePath string) string {
+	exe := strings.TrimSpace(enginePath)
+	if exe == "" {
+		return ""
+	}
+	if strings.EqualFold(filepath.Ext(exe), ".json") {
+		decl, ok := readInstallationDecl(exe)
+		if !ok || strings.TrimSpace(decl.Executable) == "" {
+			return ""
+		}
+		exe = strings.TrimSpace(decl.Executable)
+		if !filepath.IsAbs(exe) {
+			exe = filepath.Join(filepath.Dir(enginePath), exe)
+		}
+	}
+	binDir := filepath.Dir(exe)
+	if base := strings.ToLower(filepath.Base(binDir)); base == "bin" || base == "scripts" {
+		return filepath.Dir(binDir)
+	}
+	return ""
+}
+
+func scanVLLMSiteDir(siteDir string) (hasMetal, hasVLLM bool) {
+	entries, err := os.ReadDir(siteDir)
+	if err != nil {
+		return false, false
+	}
+	for _, de := range entries {
+		if !de.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(de.Name())
+		isDistInfo := strings.HasSuffix(lower, ".dist-info")
+		if lower == "vllm_metal" || (isDistInfo && distInfoMatches(lower, []string{"vllm_metal", "vllm-metal"})) {
+			return true, true
+		}
+		if lower == "vllm" || (isDistInfo && distInfoMatches(lower, []string{"vllm"})) {
+			hasVLLM = true
+		}
+	}
+	return false, hasVLLM
+}
+
+func detectVLLMVenvBackendForPlatform(enginePath, platform string) string {
+	if platform != "darwin/arm64" {
+		return ""
+	}
+	venvRoot := venvRootFromExecutablePath(enginePath)
+	if venvRoot == "" {
+		return ""
+	}
+	hasVLLM := false
+	for _, siteDir := range venvSitePackagesDirs(venvRoot) {
+		metal, vllm := scanVLLMSiteDir(siteDir)
+		if metal {
+			return "metal"
+		}
+		hasVLLM = hasVLLM || vllm
+	}
+	if hasVLLM {
+		return "cpu"
+	}
+	return ""
+}
+
 func venvRootFromEntry(entry registryEntry) string {
 	exe := resolveEngineExecutablePath(entry)
 	if exe == "" {

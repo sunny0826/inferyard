@@ -117,7 +117,7 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 		chosenIdx := selected
 		ui.RadioGroup(c.Key("remote-starter-options-grid"), func() {
 			for i, opt := range opts {
-				installed := remoteModelInstalled(assets, starterOptionTitle(opt))
+				installed := s.isRemoteStarterOptionReady(assets, opt, "", "")
 				s.starterOptionRow(c, "remote-starter-opt-"+opt.ModelID, opt, &chosenIdx, i, installed, true, hasScoreCol, hasSpeedCol, defaultSpeedKey)
 			}
 		}).FillWidth().Gap(t.Density.Stack).Label(tr(c, "downloads.starter.heading"))
@@ -129,8 +129,8 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 
 		applyMaterial(c, ui.Row(c.Key("remote-starter-action-bar-"+nodeID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(12, t.Card.PaddingX).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
 			req := remoteStarterRequest(chosen, s.nodes.remoteModelSource, nodeTargetPlatform(node))
-			modelReady := remoteModelInstalled(assets, req.Title) || remoteModelInstalled(assets, remoteModelURLTitle(req.SourceURL)) || remoteModelInstalled(assets, starterOptionTitle(chosen))
 			_, hasMatchedModel := s.matchStarterInstalledModel(chosen)
+			modelReady := s.isRemoteStarterOptionReady(assets, chosen, req.Title, req.SourceURL)
 			_, hasMatchedEngine := s.matchStarterInstalledEngine(chosen)
 			if !node.Online {
 				secondaryCaption(c, tr(c, "nodes.lib.rec_offline_hint")).Grow(1).MinWidth(180)

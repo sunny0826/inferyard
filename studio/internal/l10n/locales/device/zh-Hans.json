@@ -23,6 +23,7 @@
   "device.label.amd_arch_unsupported": "AMD GPU 架构不受支持",
   "device.label.amd_vram_unverified": "AMD 显存容量未检测到",
   "device.label.apple_silicon_required": "需要 Apple Silicon 芯片",
+  "device.label.auxiliary_gguf_not_standalone": "MTP 辅助权重不可独立启动",
   "device.label.benchmark_hardware_fit": "按实测硬件档位推荐",
   "device.label.blocked": "暂不可运行",
   "device.label.chat_template_unavailable": "模型缺少聊天模板",

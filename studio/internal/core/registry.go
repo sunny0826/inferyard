@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"inferyard/studio/internal/inferyard"
-	"inferyard/studio/internal/l10n"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,12 +98,14 @@ type Registry struct {
 }
 
 type ModelAsset struct {
-	Name, Format, Architecture, Reason, Path string
-	SizeBytes, ResidentBytes, ContextLength  *int64
-	SourceURL                                string `json:"source_url,omitempty"`
-	DeletePath                               string `json:"delete_path,omitempty"`
-	Available, Deletable                     bool
-	CoveredPaths                             []string `json:"-"`
+	Name, Format, Architecture, Reason, Path        string
+	SizeBytes, ResidentBytes, ContextLength, FileType *int64
+	QuantFormat                                     string   `json:"quant_format,omitempty"`
+	PackFamily                                      string   `json:"pack_family,omitempty"`
+	SourceURL                                       string   `json:"source_url,omitempty"`
+	DeletePath                                      string   `json:"delete_path,omitempty"`
+	Available, Deletable                            bool
+	CoveredPaths                                    []string `json:"-"`
 }
 
 type EngineAsset struct {
@@ -136,8 +137,9 @@ type registryData struct {
 	diskFreeBytes   *int64
 }
 
-func (s *Service) registry() registryData {
+func (s *Service) snapshotRegistryInputs() (UserSettings, DeviceResponse, AssetsState, []DownloadTask) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	u, device, assets := clone(s.settings), s.device, clone(s.assets)
 	device.Snapshot = append(json.RawMessage(nil), device.Snapshot...)
 	device.LastError = clone(device.LastError)
@@ -145,165 +147,36 @@ func (s *Service) registry() registryData {
 	for i, d := range s.downloads {
 		tasks[i] = clone(d.Task)
 	}
-	s.mu.Unlock()
+	return u, device, assets, tasks
+}
+
+func (s *Service) registry() registryData {
+	u, device, assets, tasks := s.snapshotRegistryInputs()
 	data := registryData{
 		settings: u, refreshing: assets.AssetsRefreshing || device.Refreshing,
 		modelRoots: activeModelRoots(u, s.paths), resultsRoot: s.resultsRoot(u), wsEngines: workspaceEnginesRoot(u, s.paths),
 	}
 	data.psScope = polystrataManagedScopeFor(u, s.paths, data.wsEngines)
 	models := map[string]int{}
-	var scanned *inferyard.AssetScan
-	if assets.Parsed != nil {
-		scanned = assets.Parsed
-	} else if len(assets.Snapshot) > 0 {
-		if parsed, err := inferyard.ParseAssetScan(assets.Snapshot); err == nil {
-			scanned = &parsed
-		} else {
-			data.modelError = &ApiError{Code: "cli_error", Message: l10n.TR("core.registry.err.asset_snapshot_unreadable")}
-		}
+	scanned, snapErr := parseAssetsSnapshot(assets)
+	if snapErr != nil {
+		data.modelError = snapErr
 	}
 	if scanned != nil {
 		data.modelError, data.scanIncomplete = assets.AssetsError, assets.AssetsError != nil
-		for _, model := range scanned.Models {
-			path, err := canonical(model.Path)
-			if err != nil || !filepath.IsAbs(path) {
-				continue
-			}
-			if _, found := models[path]; found {
-				continue
-			}
-			source := l10n.TR("core.registry.source.local_model")
-			if model.Format == "directory" {
-				source = l10n.TR("core.registry.source.model_directory")
-			}
-			models[path] = len(data.models)
-			data.models = append(data.models, registryEntry{
-				path: path, rawPath: model.Path, source: source,
-				model: ModelAsset{
-					Name: filepath.Base(path), Format: model.Format, SizeBytes: model.SizeBytes,
-					Architecture: str(model.Architecture), ContextLength: model.ContextLength, Available: model.Available, Reason: str(model.Reason),
-				},
-			})
-		}
+		appendScannedRegistryModels(scanned, models, &data)
 	} else {
-		data.modelError = device.LastError
-		if data.modelError == nil && assets.AssetsError != nil && assets.AssetsError.Code != "cli_outdated" {
-			data.modelError = assets.AssetsError
-		}
-		var snapshot struct {
-			Models []struct {
-				Path                  string
-				SizeBytes             *int64 `json:"size_bytes"`
-				Architecture          string
-				ContextLength         *int64 `json:"context_length"`
-				Status, Reason        string
-				ChatTemplateAvailable *bool `json:"chat_template_available"`
-			}
-		}
-		parseErr := json.Unmarshal(device.Snapshot, &snapshot)
-		data.scanIncomplete = len(device.Snapshot) == 0 || parseErr != nil || device.LastError != nil || assets.AssetsError != nil
-		if len(device.Snapshot) > 0 && parseErr != nil {
-			data.modelError = &ApiError{Code: "cli_error", Message: l10n.TR("core.registry.err.device_snapshot_unreadable")}
-		}
-		if parseErr == nil {
-			for _, model := range snapshot.Models {
-				path, err := canonical(model.Path)
-				if err != nil || !filepath.IsAbs(path) {
-					continue
-				}
-				if _, found := models[path]; found {
-					continue
-				}
-				available, reason := model.Status == "available", model.Reason
-				if available && model.ChatTemplateAvailable != nil && !*model.ChatTemplateAvailable {
-					available, reason = false, "chat_template_unavailable"
-				}
-				models[path] = len(data.models)
-				data.models = append(data.models, registryEntry{
-					path: path, rawPath: model.Path, source: l10n.TR("core.registry.source.device_snapshot"),
-					model: ModelAsset{
-						Name: filepath.Base(path), Format: "gguf", SizeBytes: model.SizeBytes,
-						Architecture: model.Architecture, ContextLength: model.ContextLength, Available: available, Reason: reason,
-					},
-				})
-			}
-		}
-		for i, root := range data.modelRoots {
-			local, failure := scanDirectoryModels(root)
-			if i == 0 && data.modelError == nil {
-				data.modelError = failure
-			}
-			for _, entry := range local {
-				if _, found := models[entry.path]; !found {
-					models[entry.path] = len(data.models)
-					data.models = append(data.models, entry)
-				}
-			}
-		}
+		populateFallbackRegistryModels(device, assets, models, &data)
 	}
-	rootsFor := EngineRoots
-	if customRoots := s.getRegistryRoots(); customRoots != nil {
-		rootsFor = customRoots
+	rootsFor := s.getRegistryRoots()
+	if rootsFor == nil {
+		rootsFor = EngineRoots
 	}
 	roots := rootsFor(str(u.WorkspaceRoot))
 	data.engines = scanEngineBinaries(roots...)
-	engines := map[string]int{}
-	for i, e := range data.engines {
-		identity := e.path
-		if resolved, err := canonical(e.path); err == nil {
-			identity = resolved
-		}
-		data.engines[i].path, engines[identity] = identity, i
-		source := l10n.TR("core.registry.source.user_engines_dir")
-		if len(roots) > 0 && e.source == roots[0] && str(u.WorkspaceRoot) != "" {
-			source = l10n.TR("core.registry.source.workspace_engines_dir")
-		}
-		data.engines[i].source = source
-	}
-	for _, task := range tasks {
-		if task.State != "done" {
-			continue
-		}
-		if task.Kind == "engine" {
-			path, err := canonical(str(task.EnginePath))
-			if err != nil || !filepath.IsAbs(path) || str(task.EnginePath) == "" {
-				continue
-			}
-			root := filepath.Join(str(workspaceRoot(u)), "engines")
-			if s.paths != nil {
-				root = s.paths.Engines
-			}
-			if _, err := Resolve(root, task.OutDir); err != nil {
-				continue
-			}
-			if _, err := Resolve(task.OutDir, path); err != nil {
-				continue
-			}
-			if instInfo, instErr := os.Lstat(filepath.Join(task.OutDir, "installation.json")); instErr == nil && instInfo.Mode().IsRegular() {
-				continue
-			}
-			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode()&0o111 == 0) {
-				continue
-			}
-			completed, _ := time.Parse(time.RFC3339Nano, str(task.FinishedAt))
-			entry := registryEntry{
-				path: path, rawPath: str(task.EnginePath),
-				source:      l10n.TRf("core.registry.source.engine_download", "dir", filepath.Base(task.OutDir)),
-				receipt:     engineReceipt(path),
-				displayName: engineReadableName(path, filepath.Base(task.OutDir), task.SourceUrl),
-				modified:    info.ModTime(), downloaded: completed,
-			}
-			if i, found := engines[path]; found {
-				data.engines[i] = entry
-			} else {
-				engines[path] = len(data.engines)
-				data.engines = append(data.engines, entry)
-			}
-		} else if task.Kind == "model" {
-			appendDownloadedModelEntries(task.OutDir, s.modelsRoot(u), models, &data.models)
-		}
-	}
+	engines := indexScannedEngines(data.engines, roots, u)
+	s.mergeCompletedDownloadTasks(tasks, u, models, engines, &data)
+
 	installations := allKnownEngineInstallations(u, data.wsEngines)
 	psModels, psScope := scanPolystrataModelConfigs(installations, defaultManagedPolystrataDataDirs(u, s.paths, data.wsEngines))
 	for _, entry := range psModels {
@@ -380,45 +253,7 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 		return wsEnginesRoot != "" && err == nil && withinCanonicalDir(root, path)
 	}
 	for i := range entries {
-		entry := &entries[i]
-		entry.engine.InstallMode = "external"
-		if entry.installation != "" {
-			entry.engine.Version = readInstallationVersion(entry.path)
-		} else {
-			entry.engine.Version = readLlamaPrepareSourceVersion(*entry)
-		}
-		var receipt managedEngineReceipt
-		var found bool
-		for _, dir := range []string{filepath.Dir(entry.path), filepath.Dir(filepath.Dir(entry.path))} {
-			if receipt, found = readManagedEngineReceipt(dir); found {
-				break
-			}
-		}
-		if found {
-			entry.engine.Managed, entry.engine.InstallMode = true, receipt.InstallMode
-			if receipt.InstallMode == managedEngineVenvInstallMode {
-				if liveVer := readVenvPackageVersion(*entry, receipt.Family); liveVer != "" {
-					entry.engine.Version = liveVer
-					continue
-				}
-			}
-			entry.engine.Version = cmp.Or(receipt.Version, entry.engine.Version)
-			continue
-		}
-		if entry.installation != "" && hasPolystrataRuntimeReceipt(filepath.Dir(entry.path)) {
-			entry.engine.Managed, entry.engine.InstallMode = true, "polystrata"
-			continue
-		}
-		if entry.installation != "" && hasStrataRuntimeReceipt(filepath.Dir(entry.path)) {
-			entry.engine.Managed, entry.engine.InstallMode = true, ManagedStrataInstallMode
-			if r, ok := readStrataRuntimeReceipt(filepath.Dir(entry.path)); ok && strings.TrimSpace(r.ReleaseVersion) != "" {
-				entry.engine.Version = strings.TrimSpace(r.ReleaseVersion)
-			}
-			continue
-		}
-		if entry.engine.Kind != "local_installation" && insideWorkspace(entry.path) {
-			entry.engine.Managed, entry.engine.InstallMode = true, "binary"
-		}
+		applyManagedEntryMetadata(&entries[i], insideWorkspace(entries[i].path))
 	}
 }
 
@@ -439,6 +274,9 @@ func (e registryEntry) publicEngine() EngineAsset {
 		if eng.Backend == "" && eng.Path != "" {
 			eng.Backend = NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(eng.Path)))
 		}
+	}
+	if eng.Backend == "" && eng.Family == "vllm" {
+		eng.Backend = detectVLLMVenvBackendForPlatform(cmp.Or(e.installation, eng.Path), runtime.GOOS+"/"+runtime.GOARCH)
 	}
 	if eng.Backend == "" {
 		eng.Backend = DetectEngineBackend(eng.Family, eng.Path, eng.Name, eng.Distribution, "", "", true)

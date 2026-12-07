@@ -69,25 +69,90 @@ func remoteModelDeletable(m inferyard.ScannedModel, primaryRoot string) bool {
 	return remotePathInsideRoot(m.Path, primaryRoot)
 }
 
+func projectScannedModels(scanned *inferyard.AssetScan, primaryRoot string, reg *Registry) {
+	for _, m := range scanned.Models {
+		name := cmp.Or(strings.TrimSpace(m.Name), remotePathBase(m.Path))
+		if m.SizeBytes != nil && scanned.TotalModelBytes == nil {
+			reg.TotalModelBytes += *m.SizeBytes
+		}
+		reg.Models = append(reg.Models, ModelAsset{
+			Name: name, Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat,
+			Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason),
+			Path: m.Path, DeletePath: strings.TrimSpace(m.DeletePath), Deletable: remoteModelDeletable(m, primaryRoot),
+		})
+	}
+}
+
+func projectScannedEngine(e inferyard.ScannedEngine, platform string, seenNames map[string]int) (EngineAsset, registryEntry) {
+	name := remoteEngineDisplayName(e, seenNames)
+	family := cmp.Or(version.NormalizeCatalogFamilyID(e.Family, name, e.Path), strings.TrimSpace(e.Family))
+	isInstallJSON := strings.EqualFold(remotePathBase(e.Path), "installation.json")
+	installMode := cmp.Or(strings.TrimSpace(e.InstallMode), pickStr(isInstallJSON, "managed_venv", "binary"))
+	kind := pickStr(installMode == "managed_venv" || isInstallJSON, "local_installation", "binary")
+	managed, deletable := e.Managed != nil && *e.Managed, e.Deletable != nil && *e.Deletable
+	source := pickStr(managed, l10n.TR("core.registry.source.managed"), l10n.TR("core.registry.source.local_engine"))
+	asset := EngineAsset{
+		Name: name, Family: family, Kind: kind, Source: source, Managed: managed, InstallMode: installMode,
+		Python: strings.TrimSpace(e.Python), Version: strings.TrimSpace(e.Version), Distribution: strings.TrimSpace(e.Distribution),
+		Backend: cmp.Or(NormalizeComputeBackend(e.Backend), DetectEngineBackend(family, e.Path, name, strings.TrimSpace(e.Distribution), "", platform, false)),
+		Path:    e.Path, DeletePath: strings.TrimSpace(e.DeletePath), Deletable: deletable,
+	}
+	entry := registryEntry{path: e.Path, rawPath: e.Path, family: family, receipt: str(e.Receipt), displayName: name, engine: asset}
+	if kind == "local_installation" {
+		entry.installation = e.Path
+	}
+	return asset, entry
+}
+
+func pickStr(cond bool, a, b string) string {
+	if cond {
+		return a
+	}
+	return b
+}
+
+func resolveNodeAssetScan(snap NodeSnapshot) *inferyard.AssetScan {
+	if snap.AssetsSnapshot.Parsed != nil {
+		return snap.AssetsSnapshot.Parsed
+	}
+	if len(snap.AssetsSnapshot.Snapshot) == 0 {
+		return nil
+	}
+	if parsed, err := inferyard.ParseAssetScan(snap.AssetsSnapshot.Snapshot); err == nil {
+		return &parsed
+	}
+	return nil
+}
+
+func nodeModelRoots(record NodeRecord) []string {
+	var roots []string
+	if root := strings.TrimSpace(record.ModelsRoot); root != "" {
+		roots = append(roots, root)
+	}
+	for _, extra := range record.ExtraModelsRoots {
+		if trimmed := strings.TrimSpace(extra); trimmed != "" {
+			roots = append(roots, trimmed)
+		}
+	}
+	return roots
+}
+
+func firstModelsRootFreeBytes(roots []inferyard.ScannedRoot) *int64 {
+	for _, r := range roots {
+		if r.Kind == "models" && r.DiskFreeBytes != nil {
+			return ptr(*r.DiskFreeBytes)
+		}
+	}
+	return nil
+}
+
 func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[string]string) {
 	reg := Registry{
 		Refreshing: snap.AssetsSnapshot.AssetsRefreshing || snap.Refreshing,
 		ModelError: snap.AssetsSnapshot.AssetsError,
+		ModelRoots: nodeModelRoots(snap.Record),
 	}
-	if root := strings.TrimSpace(snap.Record.ModelsRoot); root != "" {
-		reg.ModelRoots = append(reg.ModelRoots, root)
-	}
-	for _, extra := range snap.Record.ExtraModelsRoots {
-		if trimmed := strings.TrimSpace(extra); trimmed != "" {
-			reg.ModelRoots = append(reg.ModelRoots, trimmed)
-		}
-	}
-	scanned := snap.AssetsSnapshot.Parsed
-	if scanned == nil && len(snap.AssetsSnapshot.Snapshot) > 0 {
-		if parsed, err := inferyard.ParseAssetScan(snap.AssetsSnapshot.Snapshot); err == nil {
-			scanned = &parsed
-		}
-	}
+	scanned := resolveNodeAssetScan(snap)
 	reg.ScanIncomplete = scanned == nil || snap.AssetsSnapshot.AssetsError != nil
 	if scanned == nil {
 		return reg, nil, nil
@@ -95,63 +160,16 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 	if scanned.TotalModelBytes != nil {
 		reg.TotalModelBytes = *scanned.TotalModelBytes
 	}
-	for _, r := range scanned.Roots {
-		if r.Kind == "models" && r.DiskFreeBytes != nil {
-			reg.DiskFreeBytes = ptr(*r.DiskFreeBytes)
-			break
-		}
-	}
-	primaryRoot := strings.TrimSpace(snap.Record.ModelsRoot)
-	for _, m := range scanned.Models {
-		name := cmp.Or(strings.TrimSpace(m.Name), remotePathBase(m.Path))
-		if m.SizeBytes != nil && scanned.TotalModelBytes == nil {
-			reg.TotalModelBytes += *m.SizeBytes
-		}
-		reg.Models = append(reg.Models, ModelAsset{
-			Name: name, Format: m.Format, SizeBytes: m.SizeBytes, Architecture: str(m.Architecture),
-			ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason),
-			Path: m.Path, DeletePath: strings.TrimSpace(m.DeletePath), Deletable: remoteModelDeletable(m, primaryRoot),
-		})
-	}
-	entries := make([]registryEntry, 0, len(scanned.Engines))
-	versionByName := make(map[string]string, len(scanned.Engines))
-	seenNames := map[string]int{}
+	reg.DiskFreeBytes = firstModelsRootFreeBytes(scanned.Roots)
+	projectScannedModels(scanned, strings.TrimSpace(snap.Record.ModelsRoot), &reg)
+	entries, versionByName, seenNames := make([]registryEntry, 0, len(scanned.Engines)), make(map[string]string, len(scanned.Engines)), map[string]int{}
+	platform := strings.TrimSpace(snap.Record.Platform)
 	for _, e := range scanned.Engines {
-		name := remoteEngineDisplayName(e, seenNames)
-		family := cmp.Or(version.NormalizeCatalogFamilyID(e.Family, name, e.Path), strings.TrimSpace(e.Family))
-		isInstallJSON := strings.EqualFold(remotePathBase(e.Path), "installation.json")
-		installMode := strings.TrimSpace(e.InstallMode)
-		if installMode == "" {
-			if isInstallJSON {
-				installMode = "managed_venv"
-			} else {
-				installMode = "binary"
-			}
-		}
-		kind := "binary"
-		if installMode == "managed_venv" || isInstallJSON {
-			kind = "local_installation"
-		}
-		managed, deletable := e.Managed != nil && *e.Managed, e.Deletable != nil && *e.Deletable
-		source := l10n.TR("core.registry.source.local_engine")
-		if managed {
-			source = l10n.TR("core.registry.source.managed")
-		}
-		asset := EngineAsset{
-			Name: name, Family: family, Kind: kind, Source: source, Managed: managed, InstallMode: installMode,
-			Python: strings.TrimSpace(e.Python), Version: strings.TrimSpace(e.Version), Distribution: strings.TrimSpace(e.Distribution),
-			Backend: DetectEngineBackend(family, e.Path, name, strings.TrimSpace(e.Distribution), "", strings.TrimSpace(snap.Record.Platform), false),
-			Path:    e.Path, DeletePath: strings.TrimSpace(e.DeletePath), Deletable: deletable,
-		}
-		reg.Engines = append(reg.Engines, asset)
+		asset, entry := projectScannedEngine(e, platform, seenNames)
+		reg.Engines, entries = append(reg.Engines, asset), append(entries, entry)
 		if asset.Version != "" {
-			versionByName[name] = asset.Version
+			versionByName[asset.Name] = asset.Version
 		}
-		entry := registryEntry{path: e.Path, rawPath: e.Path, family: family, receipt: str(e.Receipt), displayName: name, engine: asset}
-		if kind == "local_installation" {
-			entry.installation = e.Path
-		}
-		entries = append(entries, entry)
 	}
 	if len(reg.Engines) > 0 {
 		reg.DefaultEngine = reg.Engines[0].Name

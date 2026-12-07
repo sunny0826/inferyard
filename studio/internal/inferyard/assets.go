@@ -15,6 +15,8 @@ type ScannedModel struct {
 	SizeBytes     *int64  `json:"size_bytes" strict:"opt"`
 	Architecture  *string `json:"architecture" strict:"opt,empty"`
 	ContextLength *int64  `json:"context_length" strict:"opt,pos"`
+	FileType      *int64  `json:"file_type,omitempty" strict:"opt"`
+	QuantFormat   string  `json:"quant_format,omitempty" strict:"empty"`
 	Available     bool    `json:"available"`
 	Reason        *string `json:"reason" strict:"opt,empty"`
 	Deletable     *bool   `json:"deletable,omitempty" strict:"nonnull"`
@@ -28,6 +30,7 @@ type ScannedEngine struct {
 	Family       string  `json:"family,omitempty" strict:"empty"`
 	Version      string  `json:"version,omitempty" strict:"empty"`
 	Distribution string  `json:"distribution,omitempty" strict:"empty"`
+	Backend      string  `json:"backend,omitempty" strict:"empty"`
 	InstallMode  string  `json:"install_mode,omitempty" strict:"empty"`
 	Python       string  `json:"python,omitempty" strict:"empty"`
 	Managed      *bool   `json:"managed,omitempty"`

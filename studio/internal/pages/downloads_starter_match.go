@@ -58,55 +58,62 @@ func strataAssetConflictsWithSize(asset core.ModelAsset, wantSize string) bool {
 	return false
 }
 
+func starterDirectEngineMatch(eng core.EngineAsset, opt starterOption, wantBackend string, matchNamePath bool) bool {
+	matched := eng.Family == opt.Engine || (matchNamePath && strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), opt.Engine))
+	return matched && !(opt.Engine == "vllm" && wantBackend == "metal" && core.NormalizeComputeBackend(eng.Backend) == "cpu")
+}
+
+func starterEligibleBackendMatch(check core.EngineEligibility, wantBackend string) (bool, bool) {
+	if check.State != core.EngineCheckEligible {
+		return false, false
+	}
+	if strings.EqualFold(strings.TrimSpace(check.Mode), wantBackend) || check.Modes[wantBackend] {
+		return true, true
+	}
+	return false, strings.TrimSpace(check.Mode) != "" || len(check.Modes) > 0
+}
+
+func (s *viewState) starterLlamaCheckAllows(eng core.EngineAsset, wantBackend string, requiresQwen4 bool) (matched, decided bool) {
+	check, checked := s.checks.Engines[eng.Name]
+	if checked && check.State == core.EngineCheckIneligible {
+		return false, true
+	}
+	if requiresQwen4 && !core.SupportsQwen4LlamaEngine(pick(checked, core.EngineWithVerifiedVersion(eng, check), eng)) {
+		return false, true
+	}
+	if wantBackend == "" || wantBackend == "cpu" {
+		return true, true
+	}
+	if checked {
+		return starterEligibleBackendMatch(check, wantBackend)
+	}
+	return false, false
+}
+
+func (s *viewState) starterLlamaEngineMatch(eng core.EngineAsset, opt starterOption, checkLocal, matchNamePath bool) bool {
+	wantBackend, modelHay := strings.ToLower(strings.TrimSpace(opt.Backend)), strings.ToLower(opt.ModelID+" "+opt.ModelTitle)
+	nameHay := strings.ToLower(pick(matchNamePath, eng.Name+" "+eng.Path, eng.Name))
+	if eng.Family != "llama-cpp" && !(eng.Family == "" && strings.Contains(nameHay, "llama")) {
+		return false
+	}
+	if hasAnySubstring(modelHay, "ptq1_0", "pq2_0", "ptq1", "pq2") && core.IsNonPrismLlamaEngine(eng) {
+		return false
+	}
+	if checkLocal {
+		if matched, decided := s.starterLlamaCheckAllows(eng, wantBackend, strings.Contains(modelHay, "qwen4")); decided {
+			return matched
+		}
+	}
+	return wantBackend != "cuda" || strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), "cuda")
+}
+
 func (s *viewState) matchStarterEngineIn(reg core.Registry, opt starterOption, checkLocal, matchNamePath bool) (core.EngineAsset, bool) {
 	wantBackend := strings.ToLower(strings.TrimSpace(opt.Backend))
-	modelHay := strings.ToLower(opt.ModelID + " " + opt.ModelTitle)
-	requiresPrism := hasAnySubstring(modelHay, "ptq1_0", "pq2_0", "ptq1", "pq2")
-	requiresQwen4 := strings.Contains(modelHay, "qwen4")
-
+	direct := opt.Engine == "polystrata" || opt.Engine == "mlx-lm" || opt.Engine == "vllm" || opt.Engine == "ninfer"
 	for _, eng := range reg.Engines {
-		switch opt.Engine {
-		case "polystrata", "mlx-lm", "vllm", "ninfer":
-			if eng.Family == opt.Engine || (matchNamePath && strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), opt.Engine)) {
-				return eng, true
-			}
-			continue
+		if (direct && starterDirectEngineMatch(eng, opt, wantBackend, matchNamePath)) || (!direct && s.starterLlamaEngineMatch(eng, opt, checkLocal, matchNamePath)) {
+			return eng, true
 		}
-		nameHay := strings.ToLower(pick(matchNamePath, eng.Name+" "+eng.Path, eng.Name))
-		if eng.Family != "llama-cpp" && !(eng.Family == "" && strings.Contains(nameHay, "llama")) {
-			continue
-		}
-		if requiresPrism && core.IsNonPrismLlamaEngine(eng) {
-			continue
-		}
-		if checkLocal {
-			check, checked := s.checks.Engines[eng.Name]
-			if checked && check.State == core.EngineCheckIneligible {
-				continue
-			}
-			engForCheck := eng
-			if checked {
-				engForCheck = core.EngineWithVerifiedVersion(eng, check)
-			}
-			if requiresQwen4 && !core.SupportsQwen4LlamaEngine(engForCheck) {
-				continue
-			}
-			if wantBackend == "" || wantBackend == "cpu" {
-				return eng, true
-			}
-			if checked && check.State == core.EngineCheckEligible {
-				if strings.EqualFold(strings.TrimSpace(check.Mode), wantBackend) || check.Modes[wantBackend] {
-					return eng, true
-				}
-				if strings.TrimSpace(check.Mode) != "" || len(check.Modes) > 0 {
-					continue
-				}
-			}
-		}
-		if wantBackend == "cuda" && !strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), "cuda") {
-			continue
-		}
-		return eng, true
 	}
 	return core.EngineAsset{}, false
 }
@@ -120,67 +127,125 @@ func (s *viewState) isStarterEngineInstalled(opt starterOption) bool {
 	return ok
 }
 
-func (s *viewState) matchStarterModelIn(reg core.Registry, opt starterOption, checkDownloads, allowFuzzyTitle bool) (core.ModelAsset, bool) {
-	if opt.Engine == "polystrata" {
-		fam, size := strings.ToLower(strings.TrimSpace(emptyText(opt.Family))), strings.ToLower(strings.TrimSpace(emptyText(opt.Size)))
-		availableStrata := map[string]core.ModelAsset{}
-		for _, m := range reg.Models {
-			if !m.Available || m.Format != "strata_pack" {
-				continue
-			}
-			if cleaned := cleanMatchPath(m.Path); cleaned != "" {
-				availableStrata[cleaned] = m
-			}
-			if strataAssetMatches(strataAssetPrimaryText(m), fam, size) {
-				return m, true
-			}
+func (s *viewState) matchPolystrataStarterModel(reg core.Registry, opt starterOption, checkDownloads bool) (core.ModelAsset, bool) {
+	fam, size := strings.ToLower(strings.TrimSpace(emptyText(opt.Family))), strings.ToLower(strings.TrimSpace(emptyText(opt.Size)))
+	availableStrata := map[string]core.ModelAsset{}
+	for _, m := range reg.Models {
+		if !m.Available || m.Format != "strata_pack" {
+			continue
 		}
-		if !checkDownloads || len(availableStrata) == 0 {
-			return core.ModelAsset{}, false
+		if cleaned := cleanMatchPath(m.Path); cleaned != "" {
+			availableStrata[cleaned] = m
 		}
-		seenCfg := map[string]bool{}
-		for _, task := range s.downloads {
-			if (task.Kind != "polystrata" && task.Kind != "polystrata_model") || task.State != "done" || task.ModelConfigPath == nil {
-				continue
-			}
-			cfgPath := cleanMatchPath(*task.ModelConfigPath)
-			if cfgPath == "" || seenCfg[cfgPath] {
-				continue
-			}
-			seenCfg[cfgPath] = true
-			if asset, ok := availableStrata[cfgPath]; ok && (size == "" || !strataAssetConflictsWithSize(asset, size)) && strataAssetMatches(strings.ToLower(task.DisplayName), fam, size) {
-				return asset, true
-			}
+		if strataAssetMatches(strataAssetPrimaryText(m), fam, size) {
+			return m, true
 		}
+	}
+	if !checkDownloads || len(availableStrata) == 0 {
 		return core.ModelAsset{}, false
 	}
+	return s.matchPolystrataDownloadStarterModel(availableStrata, fam, size)
+}
 
-	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
-		if u, err := url.Parse(strings.TrimSpace(entry.URL)); err == nil {
-			if opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm" {
-				if parts := strings.Split(strings.Trim(u.Path, "/"), "/"); len(parts) >= 2 {
-					if repoToken := normalizeMatchToken(parts[1]); repoToken != "" {
-						for _, m := range reg.Models {
-							if m.Available && strings.Contains(normalizeMatchToken(m.Name+" "+m.Path), repoToken) {
-								return m, true
-							}
-						}
-					}
-				}
-				if !allowFuzzyTitle {
-					return core.ModelAsset{}, false
-				}
-			}
-			if base := strings.ToLower(strings.TrimSpace(path.Base(u.Path))); strings.HasSuffix(base, ".gguf") || strings.HasSuffix(base, ".ninfer") {
-				for _, m := range reg.Models {
-					if m.Available && (strings.EqualFold(strings.TrimSpace(m.Name), base) || strings.EqualFold(filepath.Base(strings.TrimSpace(m.Path)), base)) {
-						return m, true
-					}
-				}
-			}
-		} else if !allowFuzzyTitle && (opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm") {
-			return core.ModelAsset{}, false
+func (s *viewState) matchPolystrataDownloadStarterModel(availableStrata map[string]core.ModelAsset, fam, size string) (core.ModelAsset, bool) {
+	seenCfg := map[string]bool{}
+	for _, task := range s.downloads {
+		if (task.Kind != "polystrata" && task.Kind != "polystrata_model") || task.State != "done" || task.ModelConfigPath == nil {
+			continue
 		}
+		cfgPath := cleanMatchPath(*task.ModelConfigPath)
+		if cfgPath == "" || seenCfg[cfgPath] {
+			continue
+		}
+		seenCfg[cfgPath] = true
+		if asset, ok := availableStrata[cfgPath]; ok && (size == "" || !strataAssetConflictsWithSize(asset, size)) && strataAssetMatches(strings.ToLower(task.DisplayName), fam, size) {
+			return asset, true
+		}
+	}
+	return core.ModelAsset{}, false
+}
+
+func starterRepoParts(u *url.URL) (string, string) {
+	if u == nil {
+		return "", ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if strings.Contains(strings.ToLower(u.Host), "modelscope") && len(parts) >= 3 && strings.EqualFold(parts[0], "models") {
+		parts = parts[1:]
+	}
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return "", ""
+	}
+	return strings.ToLower(parts[0] + "/" + parts[1]), normalizeMatchToken(parts[1])
+}
+
+func starterSourceRepoID(raw string) string {
+	if u, err := url.Parse(strings.TrimSpace(raw)); err == nil {
+		repoID, _ := starterRepoParts(u)
+		return repoID
+	}
+	return ""
+}
+
+func matchDirectoryStarterByRepo(reg core.Registry, u *url.URL) (core.ModelAsset, bool) {
+	wantRepoID, repoToken := starterRepoParts(u)
+	if wantRepoID == "" || repoToken == "" {
+		return core.ModelAsset{}, false
+	}
+	for _, m := range reg.Models {
+		if !m.Available || m.Format != "directory" {
+			continue
+		}
+		if gotRepoID := starterSourceRepoID(m.SourceURL); gotRepoID != "" {
+			if gotRepoID == wantRepoID {
+				return m, true
+			}
+		} else if strings.Contains(normalizeMatchToken(m.Name+" "+m.Path), repoToken) {
+			return m, true
+		}
+	}
+	return core.ModelAsset{}, false
+}
+
+func matchSingleFileStarterByBase(reg core.Registry, u *url.URL) (core.ModelAsset, bool) {
+	base := strings.ToLower(strings.TrimSpace(path.Base(u.Path)))
+	if !strings.HasSuffix(base, ".gguf") && !strings.HasSuffix(base, ".ninfer") {
+		return core.ModelAsset{}, false
+	}
+	for _, m := range reg.Models {
+		if m.Available && (strings.EqualFold(strings.TrimSpace(m.Name), base) || strings.EqualFold(filepath.Base(strings.TrimSpace(m.Path)), base)) {
+			return m, true
+		}
+	}
+	return core.ModelAsset{}, false
+}
+
+func matchCatalogStarterModel(reg core.Registry, opt starterOption, allowFuzzyTitle bool) (core.ModelAsset, bool, bool) {
+	entry, ok := core.CatalogEntryByID(opt.ModelID)
+	if !ok {
+		return core.ModelAsset{}, false, false
+	}
+	isDirOpt := opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm"
+	u, err := url.Parse(strings.TrimSpace(entry.URL))
+	if err != nil {
+		return core.ModelAsset{}, false, !allowFuzzyTitle && isDirOpt
+	}
+	if isDirOpt {
+		m, matched := matchDirectoryStarterByRepo(reg, u)
+		return m, matched, true
+	}
+	if m, matched := matchSingleFileStarterByBase(reg, u); matched {
+		return m, true, true
+	}
+	return core.ModelAsset{}, false, false
+}
+
+func (s *viewState) matchStarterModelIn(reg core.Registry, opt starterOption, checkDownloads, allowFuzzyTitle bool) (core.ModelAsset, bool) {
+	if opt.Engine == "polystrata" {
+		return s.matchPolystrataStarterModel(reg, opt, checkDownloads)
+	}
+	if m, matched, stop := matchCatalogStarterModel(reg, opt, allowFuzzyTitle); stop {
+		return m, matched
 	}
 	if !allowFuzzyTitle {
 		return core.ModelAsset{}, false
