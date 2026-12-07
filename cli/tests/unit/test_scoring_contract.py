@@ -177,6 +177,9 @@ def test_instruction_extended_rules_and_truncation_guard():
     [
         (["二层", "2层"], "二层。", True),
         (["二层", "2层"], "“二层。”", True),
+        (["二层", "2层"], "**二层**", True),
+        (["二层", "2层"], "`二层`", True),
+        (["二层", "2层"], "**二层**\n理由如下", False),
         (["5月12日"], "5 月 12 日。", True),
         (["任务C"], "任务 C", True),
         (["New York"], "New York.", True),
@@ -193,9 +196,13 @@ def test_qa_zh_strict_normalization(answers, candidate, passed):
     "candidate,passed",
     [
         ("1200元", True),
+        ("**1200元**", True),
+        ("**1,200 元**。", True),
+        ("`1200元`", True),
         ("1,200元", True),
         ("1,200 元。", True),
         ("1200人民币", True),
+        ("计算结果：**1200元**", False),
         ("1,20元", False),
         ("1200", False),
     ],
@@ -213,11 +220,12 @@ def test_classification_multi_label_sets_and_punctuation():
         case("classification", dict(labels=["并发竞态", "内存泄漏"], expected="内存泄漏"), "c4"),
     ]
     rows = [
-        scored(tasks[0], "物流履约。"),
+        scored(tasks[0], "**物流履约**"),
         scored(tasks[1], "“系统故障”"),
-        scored(tasks[2], "并发竞态"),
+        scored(tasks[2], "`并发竞态`。"),
         scored(tasks[3], "物流履约"),
     ]
+    assert scored(tasks[0], "**物流履约**\n因为发货延迟")["score"]["quality_state"] == "fail"
     assert rows[3]["score"]["predicted_label"] is None
     assert rows[3]["score"]["quality_state"] == "fail"
     metrics = summarize_quality(tasks, rows, complete=True)

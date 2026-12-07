@@ -19,6 +19,7 @@ REVISION_VERSION = "phase2.v2"
 _TYPE_MAP = {"string": str, "integer": int, "boolean": bool, "null": type(None)}
 _CJK = r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]"
 _QUOTE_PAIRS = (('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’"), ("《", "》"), ("「", "」"), ("『", "』"))
+_MD_WRAPPERS = ("**", "__", "`")
 _TRAILING_PUNCT = "。.!！?？;；"
 _NUM_PATTERN = r"([+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]*)?|[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)"
 
@@ -58,10 +59,24 @@ def typed_equal(left, right, *, unordered_arrays=False):
     return left == right
 
 
+def _strip_outer_md(text):
+    s = text.strip()
+    for _ in range(2):
+        prev = s
+        for w in _MD_WRAPPERS:
+            n = len(w)
+            if len(s) > 2 * n and s.startswith(w) and s.endswith(w) and w not in s[n:-n]:
+                s = s[n:-n].strip()
+        if s == prev:
+            break
+    return s
+
+
 def _normalize_zh_strict(text):
     s = unicodedata.normalize("NFKC", text).strip()
     for _ in range(3):
         prev = s
+        s = _strip_outer_md(s)
         s = s.rstrip(_TRAILING_PUNCT).strip()
         for left, right in _QUOTE_PAIRS:
             if len(s) >= 2 and s[0] == left and s[-1] == right:
@@ -200,7 +215,8 @@ def _qa(case, answer, result):
 
 def _math(case, answer, result):
     rules = case["rules"]
-    raw = unicodedata.normalize("NFKC", answer).strip().rstrip("。").strip()
+    raw = _strip_outer_md(unicodedata.normalize("NFKC", answer)).rstrip("。").strip()
+    raw = _strip_outer_md(raw)
     primary_unit = unicodedata.normalize("NFKC", rules["unit"])
     if primary_unit and not primary_unit.endswith(".") and raw.endswith("."):
         raw = raw[:-1].strip()
@@ -227,11 +243,12 @@ def _math(case, answer, result):
 
 def _classification(case, answer, result):
     rules = case["rules"]
-    cand = unicodedata.normalize("NFKC", answer).strip().rstrip("。").strip()
+    cand = _strip_outer_md(unicodedata.normalize("NFKC", answer)).rstrip("。").strip()
+    cand = _strip_outer_md(cand)
     if cand not in rules["labels"]:
         for left, right in _QUOTE_PAIRS:
             if len(cand) >= 2 and cand[0] == left and cand[-1] == right:
-                inner = cand[1:-1].strip().rstrip("。").strip()
+                inner = _strip_outer_md(cand[1:-1]).rstrip("。").strip()
                 if inner in rules["labels"]:
                     cand = inner
                     break
