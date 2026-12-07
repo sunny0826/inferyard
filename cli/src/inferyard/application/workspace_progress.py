@@ -1,12 +1,20 @@
 """Discover onboarding artifacts; reuse authoritative offline evidence readers."""
 
+from __future__ import annotations
+
 import re
 import shlex
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from inferyard.bundles.registry import effective_metadata, is_context_speed_bundle
+from inferyard.bundles.registry import (
+    default_bundles, effective_metadata, is_context_speed_bundle, workspace_bundles,
+)
 from inferyard.config.community_workspace import latest, latest_preflight, preflight_files
 from inferyard.provisioning.preparation_io import PreparationError, read_json
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 _VALID_BUNDLE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _CANDIDATE_KINDS = frozenset({"config_candidate.v1", "local-engine-candidate.v1"})
@@ -285,53 +293,90 @@ def device_command(workspace):
     return command("device-check", "--json", "--out", new_output(workspace / "preflight", "device"))
 
 
-def inspect_workspace(path, *, results_root=None, reports_root=None):
-    workspace = path.resolve(strict=True)
-    results = results_root.resolve() if results_root is not None else workspace / "results"
-    reports = reports_root.resolve() if reports_root is not None else workspace / "reports"
-    initialized = preparation(workspace / "preparation.json", "community_init.v1")
+def _validate_workspace_preflights(workspace: Path) -> None:
     for preflight in preflight_files(workspace):
         report = read_json(preflight)
-        if (
+        bad = (
             type(report) is not dict
             or report.get("kind") != "device_preflight.v1"
             or type(report.get("hardware")) is not dict
             or type(report.get("recommendation")) is not dict
-        ):
+        )
+        if bad:
             raise PreparationError("workspace_artifact_unreadable")
+
+
+def _initialized_bundle_names(initialized: JSONRecord) -> list[str]:
+    names = initialized.get("bundles")
+    if type(names) is not list or not names:
+        raise PreparationError("workspace_artifact_unreadable")
+    parsed: list[str] = []
+    for item in names:
+        if type(item) is not dict:
+            raise PreparationError("workspace_artifact_unreadable")
+        bundle_name = item.get("bundle")
+        if type(bundle_name) is not str or not _VALID_BUNDLE_NAME.fullmatch(bundle_name):
+            raise PreparationError("workspace_artifact_unreadable")
+        parsed.append(bundle_name)
+    if len(set(parsed)) != len(parsed):
+        raise PreparationError("workspace_artifact_unreadable")
+    return parsed
+
+
+def _scope_bundle_names(initialized: JSONRecord, bundle_names: list[str]) -> set[str]:
+    if "default_bundles" in initialized:
+        raw = initialized["default_bundles"]
+        if type(raw) is not list or not raw:
+            raise PreparationError("workspace_artifact_unreadable")
+        parsed: set[str] = set()
+        for name in raw:
+            if type(name) is not str or name not in bundle_names or name in parsed:
+                raise PreparationError("workspace_artifact_unreadable")
+            parsed.add(name)
+        return parsed
+    if tuple(bundle_names) == workspace_bundles():
+        return set(default_bundles())
+    return set(bundle_names)
+
+
+def _next_workspace_action(
+    scope_bundles: list[JSONRecord], report: JSONRecord, completed: list[str], reports: Path
+) -> tuple[str, str | None]:
+    pending = next((b for b in scope_bundles if b["next_action"] != "none"), None)
+    if pending:
+        action = "run" if pending["next_action"] == "resume" else str(pending["next_action"])
+        next_cmd = pending["next_command"]
+        return action, next_cmd if isinstance(next_cmd, str) else None
+    if report["status"] == "missing":
+        return "report", command("report", "--runs", *completed, "--out", new_output(reports, "summary"))
+    return "done", None
+
+
+def inspect_workspace(
+    path: Path, *, results_root: Path | None = None, reports_root: Path | None = None
+) -> JSONRecord:
+    workspace = path.resolve(strict=True)
+    results = results_root.resolve() if results_root is not None else workspace / "results"
+    reports = reports_root.resolve() if reports_root is not None else workspace / "reports"
+    initialized = preparation(workspace / "preparation.json", "community_init.v1")
+    _validate_workspace_preflights(workspace)
     preflight = latest_preflight(workspace)
     candidate_records, bound_records, runs = candidates(workspace), bindings(workspace), run_records(workspace, results)
-    names = initialized["bundles"]
-    if (
-        type(names) is not list
-        or not names
-        or any(
-            type(item) is not dict or type(item.get("bundle")) is not str or not _VALID_BUNDLE_NAME.fullmatch(item["bundle"])
-            for item in names
-        )
-        or len({item["bundle"] for item in names}) != len(names)
-    ):
-        raise PreparationError("workspace_artifact_unreadable")
+    bundle_names = _initialized_bundle_names(initialized)
+    scope_names = _scope_bundle_names(initialized, bundle_names)
     bundles, report_sources = [], []
-    for item in names:
-        name = item["bundle"]
+    for name in bundle_names:
         bundle_path = (workspace / "bundles" / (name + ".json")).resolve(strict=True)
         state, report_runs = bundle_state(
             workspace, name, bundle_path, preflight, candidate_records, bound_records, runs, results
         )
         bundles.append(state)
-        report_sources.extend(report_runs or ())
-    completed = report_sources if all(b["phase"] == "run_complete" for b in bundles) else []
+        if report_runs:
+            report_sources.extend(report_runs)
+    scope_bundles = [b for b in bundles if b["bundle"] in scope_names]
+    completed = report_sources if all(b["phase"] == "run_complete" for b in scope_bundles) else []
     report = report_state(workspace, completed, reports)
-    pending = next((b for b in bundles if b["next_action"] != "none"), None)
-    if pending:
-        action = "run" if pending["next_action"] == "resume" else pending["next_action"]
-        next_command = pending["next_command"]
-    elif report["status"] == "missing":
-        action = "report"
-        next_command = command("report", "--runs", *completed, "--out", new_output(reports, "summary"))
-    else:
-        action, next_command = "done", None
+    action, next_command = _next_workspace_action(scope_bundles, report, completed, reports)
     return {
         "kind": "progress",
         "progress_version": 2,
@@ -341,7 +386,7 @@ def inspect_workspace(path, *, results_root=None, reports_root=None):
         "report": report,
         "next_action": action,
         "next_command": next_command,
-        "default_scope_complete": bool(bundles) and action == "done",
+        "default_scope_complete": bool(scope_bundles) and action == "done",
     }
 
 

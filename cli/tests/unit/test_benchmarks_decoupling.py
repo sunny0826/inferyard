@@ -77,6 +77,62 @@ def test_registered_benchmarks_catalog_and_verify() -> None:
     assert len(verified["items"]) == len(names)
 
 
+def test_default_init_progress_completes_on_zh_core_without_pelican(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
+
+    ws = tmp_path / "default-ws"
+    assert main(["init", "--out", str(ws)]) == 0
+    init_out = json.loads(capsys.readouterr().out)
+    assert [item["bundle"] for item in init_out["details"]["bundles"]] == ["zh-core", "zh-svg-pelican"]
+    assert init_out["details"]["default_bundles"] == ["zh-core"]
+    assert (ws / "bundles" / "zh-core.json").is_file()
+    assert (ws / "bundles" / "zh-svg-pelican.json").is_file()
+
+    from inferyard.application import workspace_progress as wp
+
+    def _fake_bundle_state(workspace, name, bundle_path, *args, **kwargs):
+        if name == "zh-core":
+            return (
+                {"bundle": "zh-core", "phase": "run_complete", "next_action": "none", "next_command": None, "runs": []},
+                [str(workspace / "results" / "core-run")],
+            )
+        return (
+            {"bundle": name, "phase": "candidate_missing", "next_action": "prepare_candidate", "next_command": "cmd", "runs": []},
+            None,
+        )
+
+    monkeypatch.setattr(wp, "bundle_state", _fake_bundle_state)
+    monkeypatch.setattr(wp, "latest_preflight", lambda _ws: ws / "preflight" / "device-1" / "device.json")
+    monkeypatch.setattr(wp, "candidates", lambda _ws: [])
+    monkeypatch.setattr(wp, "bindings", lambda _ws: [])
+    monkeypatch.setattr(wp, "run_records", lambda _ws, _res: [])
+
+    # Before report exists, progress asks to generate the report for zh-core (not pelican).
+    monkeypatch.setattr(wp, "report_state", lambda _ws, completed, _rep: {"status": "missing", "path": None, "runs": []})
+    before = inspect_workspace(ws)
+    assert [b["bundle"] for b in before["bundles"]] == ["zh-core", "zh-svg-pelican"]
+    assert before["next_action"] == "report"
+    assert before["default_scope_complete"] is False
+
+    # Once zh-core report exists, progress marks default scope complete even though pelican wasn't run.
+    monkeypatch.setattr(
+        wp,
+        "report_state",
+        lambda _ws, completed, _rep: {
+            "status": "present" if completed == [str(ws / "results" / "core-run")] else "missing",
+            "path": str(ws / "reports" / "summary-1"),
+            "runs": list(completed),
+        },
+    )
+    after = inspect_workspace(ws)
+    assert after["next_action"] == "done"
+    assert after["report"]["status"] == "present"
+    assert after["default_scope_complete"] is True
+
+
 def test_init_and_progress_accept_custom_local_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

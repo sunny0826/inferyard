@@ -1,5 +1,5 @@
 import asyncio
-import time
+import threading
 
 import pytest
 
@@ -46,11 +46,15 @@ def test_thermal_samples_recorded_without_stopping_and_environment_changes_stop(
 
 
 def test_async_monitor_offloads_slow_collect_without_blocking_event_loop():
+    started = threading.Event()
+    release = threading.Event()
+
     class _SlowSensors:
         sources = [{"metric_name": "temperature"}]
 
         def collect(self, *args):
-            time.sleep(0.05)
+            started.set()
+            assert release.wait(timeout=2.0)
             return [{"value": 45}]
 
         def metadata(self):
@@ -69,17 +73,12 @@ def test_async_monitor_offloads_slow_collect_without_blocking_event_loop():
     policy = {"check_environment": False, "max_external_cpu_percent": None}
     guard = SafetyGuard(policy, {"conditions": {}}, lambda: {}, sensors=_SlowSensors())
     store = _FakeStore()
-    trace = SafetyTrace(store, 0.01)
+    trace = SafetyTrace(store, 0.005)
+    stop_event = asyncio.Event()
 
     async def _run():
-        ticks = 0
+        ticks_while_blocked = 0
         stop_reasons = []
-
-        async def _ticker():
-            nonlocal ticks
-            for _ in range(4):
-                await asyncio.sleep(0.01)
-                ticks += 1
 
         async def _check():
             await trace.check_async(
@@ -89,15 +88,20 @@ def test_async_monitor_offloads_slow_collect_without_blocking_event_loop():
                 periodic=True,
             )
 
-        mon = asyncio.create_task(monitor(0.01, _check, stop_reasons.append))
-        await _ticker()
-        await asyncio.sleep(0.06)
-        mon.cancel()
-        await asyncio.gather(mon, return_exceptions=True)
-        return ticks, stop_reasons
+        mon = asyncio.create_task(monitor(0.005, _check, stop_reasons.append, stop_event=stop_event))
+        while not started.is_set():
+            await asyncio.sleep(0.002)
+        for _ in range(3):
+            await asyncio.sleep(0.005)
+            ticks_while_blocked += 1
+        assert not release.is_set()
+        stop_event.set()
+        release.set()
+        await mon
+        return ticks_while_blocked, stop_reasons
 
     ticks, stop_reasons = asyncio.run(_run())
-    assert ticks == 4
+    assert ticks == 3
     assert stop_reasons == []
     assert any(row["outcome"] == "passed" and row["observation"]["temperature_samples"] == [{"value": 45}] for _, row in store.rows)
 
@@ -129,4 +133,5 @@ def test_safety_trace_check_async_collect_error_records_none_observation():
     assert row["outcome"] == "error"
     assert row["error"]["reason"] == "disk_safety_budget_reached"
     assert row["observation"] is None
+    assert guard.last is None
 

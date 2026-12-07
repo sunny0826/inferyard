@@ -180,10 +180,19 @@ async def monitor(
     interval: float,
     check: Callable[[], Awaitable[None] | None],
     stop: Callable[[str], None],
+    *,
+    stop_event: asyncio.Event | None = None,
 ) -> None:
     """Run in the trial event loop; one stop callback, no automatic retry."""
     while True:
-        await asyncio.sleep(interval)
+        if stop_event is None:
+            await asyncio.sleep(interval)
+        else:
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=interval)
+                return
+            except TimeoutError:
+                pass
         try:
             result = check()
             if inspect.isawaitable(result):
@@ -261,8 +270,10 @@ class SafetyTrace:
             recorded = True
             raise
         except BaseException as exc:
+            if not evaluated:
+                safety.last = None
             error = {"type": type(exc).__name__, "reason": str(exc) if isinstance(exc, PreflightError) else None}
             raise
         finally:
             if not recorded:
-                self._record(started, utc, gap, periodic, error, safety.last if evaluated else None)
+                self._record(started, utc, gap, periodic, error, safety.last)

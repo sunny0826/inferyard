@@ -57,9 +57,7 @@ if TYPE_CHECKING:
     from inferyard.runtime.safety import _SafetyReadings
 
     class SafetyFactory(Protocol):
-        def __call__(
-            self, policy: JSONRecord, config: JSONRecord, environment: EnvironmentFn
-        ) -> SafetyGuard: ...
+        def __call__(self, policy: JSONRecord, config: JSONRecord, environment: EnvironmentFn) -> SafetyGuard: ...
 
     class _TrialKwargs(TypedDict, total=False):
         parent: JSONRecord | None
@@ -108,10 +106,7 @@ def _open_batch_store(
 ) -> tuple[TrialJournal, float, float, str | None, JSONRecord]:
     config, bundle = loaded.config.to_dict(), loaded.bundle.to_dict()
     trial = trial_for(plan, trial_id)
-    allowed_seconds = (
-        min(trial["total_budget_seconds"], opts.wall_budget_seconds)
-        if opts.wall_budget_seconds is not None else trial["total_budget_seconds"]
-    )
+    allowed_seconds = min(trial["total_budget_seconds"], opts.wall_budget_seconds) if opts.wall_budget_seconds is not None else trial["total_budget_seconds"]
     if allowed_seconds <= 0:
         raise PreflightError("experiment_wall_budget_exhausted")
     started_at, secret = time.monotonic(), resolve_secret(config)
@@ -119,10 +114,7 @@ def _open_batch_store(
     _, workload = trial_inputs(plan, trial_id, config, bundle, resume_case_ids=opts.resume_case_ids, parent=opts.parent)
     validate_workload_inputs(workload, config, bundle, experiment_profile=plan["experiment"].get("profile"))
     journal_cls = getattr(deps, "journal", TrialJournal)
-    journal_extra = (
-        {"pre_encoded_config": loaded.config.to_bytes(), "pre_encoded_bundle": loaded.bundle.to_bytes()}
-        if journal_cls is TrialJournal else {}
-    )
+    journal_extra = {"pre_encoded_config": loaded.config.to_bytes(), "pre_encoded_bundle": loaded.bundle.to_bytes()} if journal_cls is TrialJournal else {}
     store = journal_cls(
         output_root, plan, trial_id, config, bundle,
         redactor=Redactor([secret] if secret else []), parent=opts.parent,
@@ -147,17 +139,15 @@ class _TrialRun:
         if self.single:
             assert self.profile is not None
             self.store, self.trial = self.profile.store, None
-            self.started_at, self.allowed_seconds, self.secret = (
-                self.profile.started_at, self.profile.allowed_seconds, self.profile.secret,
-            )
+            self.started_at, self.allowed_seconds, self.secret = self.profile.started_at, self.profile.allowed_seconds, self.profile.secret
         else:
             self.store, self.started_at, self.allowed_seconds, self.secret, self.trial = _open_batch_store(
                 plan, trial_id, loaded, output_root, self.deps, opts,
             )
         self.lock, self.locked = opts.host_lock or self.deps.lock(), False
         self.adapter = self.sampler = self.sampler_task = self.execution = None
-        self.safety = self.safety_task = self.safety_reason = self.safety_trace = None
-        self.identity, self.files, self.reason, self.code = {}, (), "plan_finished", 0
+        self.safety = self.safety_task = self.safety_stop_event = self.safety_reason = self.safety_trace = None
+        self.identity, self.files, self.reason, self.code, self.finalizing = {}, (), "plan_finished", 0, False
         self.preflight_local_bound = self.preflight_prism_bound = False
         self.deadline = TrialDeadline(self.started_at, self.allowed_seconds, profile=self.profile)
         self.idle_state = InitialIdle() if self.single else None
@@ -230,7 +220,8 @@ class _TrialRun:
         self.safety_reason = value
         if self.execution is not None:
             self.execution.cancellation_reason = value
-        self.deadline.current.cancel()
+        if not self.finalizing:
+            self.deadline.current.cancel()
 
     async def _periodic_guard(self) -> None:
         if not isinstance(self.safety, SafetyGuard) or self.safety_trace is None:
@@ -296,7 +287,8 @@ class _TrialRun:
         if not self.single or local_engine:
             self._guard_bound()
         if policy is not None:
-            self.safety_task = asyncio.create_task(monitor(policy["interval_seconds"], self._periodic_guard, self._safety_stop))
+            self.safety_stop_event = asyncio.Event()
+            self.safety_task = asyncio.create_task(monitor(policy["interval_seconds"], self._periodic_guard, self._safety_stop, stop_event=self.safety_stop_event))
 
     def _record_environment_and_admit(self, local_engine: bool) -> None:
         self.identity["files"] = [asdict(f) for f in self.files]
@@ -318,8 +310,7 @@ class _TrialRun:
         env_policy = self.plan["experiment"].get("environment_admission")
         self.identity, self.files = (
             self.deps.preflight(self.config, diagnostic=diag, environment_policy=env_policy)
-            if self.deps.preflight is static_preflight
-            else self.deps.preflight(self.config)
+            if self.deps.preflight is static_preflight else self.deps.preflight(self.config)
         )
         local_engine = is_local(self.config)
         default_preflight = self.deps.preflight is static_preflight and self.deps.guard is _default_guard
@@ -332,7 +323,7 @@ class _TrialRun:
     def _check_batch_workload(self, budgets: JSONRecord) -> JSONRecord:
         workload = next(w for w in self.plan["experiment"]["workloads"] if w["workload_id"] == self.trial["workload_id"])
         if not isinstance(workload, dict):
-            raise EvidenceError("invalid_workload")
+            raise TypeError("invalid_workload")
         source = "/lab/v1/token-budget" if self.config["engine"]["adapter"] in ("kvmem", "ninfer") else "apply-template+tokenize:add_special,parse_special"
         counts = bind_token_counts(self.store.selected, budgets, workload["output_budget_tokens"], source=source)
         target_check = check_input_target(workload, self.store.selected, counts)
@@ -455,11 +446,18 @@ class _TrialRun:
         return self.code, data, self.store.path
 
     async def _finalize(self, budget_task: asyncio.Task[None]) -> None:
+        self.finalizing = True
         budget_task.cancel()
+        tasks: list[asyncio.Task[None]] = [budget_task]
         if self.safety_task is not None:
-            self.safety_task.cancel()
-        tasks = [budget_task, *([self.safety_task] if self.safety_task else [])]
+            if self.code == 0 and self.safety_stop_event is not None:
+                self.safety_stop_event.set()
+            else:
+                self.safety_task.cancel()
+            tasks.append(self.safety_task)
         await asyncio.gather(*tasks, return_exceptions=True)
+        if self.code == 0 and self.safety_reason is not None:
+            self.code, self.reason = 3, self.safety_reason
         self.code, self.reason = await finish_trial(
             self.store, self.adapter, self.sampler, self.sampler_task, self.identity, self.deps.environment,
             self.code, self.reason, lock=self.lock, locked=self.locked, safety=self.safety,
