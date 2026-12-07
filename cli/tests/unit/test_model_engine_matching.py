@@ -120,6 +120,18 @@ def test_auxiliary_mtp_gguf_marked_unavailable_and_blocked_in_serve(tmp_path: Pa
     assert hf_scan["models"][0]["available"] is False
     assert hf_scan["models"][0]["reason"] == "auxiliary_gguf_not_standalone"
 
+    # Reverse symlink (plain draft.gguf -> download/mtp-helper.gguf) also marks the target auxiliary.
+    rev_root = tmp_path / "rev_models"
+    rev_target = write_gguf(
+        rev_root / "download" / "mtp-helper.gguf",
+        {"general.architecture": "qwen4exp", "qwen4exp.context_length": 32768, "tokenizer.chat_template": "{{ messages }}"},
+    )
+    (rev_root / "draft.gguf").symlink_to(rev_target)
+    rev_scan = scan_assets([rev_root])
+    assert len(rev_scan["models"]) == 1
+    assert rev_scan["models"][0]["available"] is False
+    assert rev_scan["models"][0]["reason"] == "auxiliary_gguf_not_standalone"
+
 
 def test_scan_emits_gguf_file_type_and_directory_quant_format(tmp_path: Path) -> None:
     models = tmp_path / "models"
@@ -204,6 +216,13 @@ def test_serve_prepare_checks_directory_quant_and_ensures_mlx_cache(
 
     with pytest.raises(PreparationError, match="directory_quant_incompatible"):
         serve_plan.prepare(_serve_req(model_path=mlx_dir, out=tmp_path / "out-vllm-mac-cpu", installation=inst_vllm_cpu))
+
+    from inferyard.platforms.engine_scan_meta import extract_installation_engine_meta
+
+    metal_meta = extract_installation_engine_meta(inst_vllm, json.loads(inst_vllm.read_text(encoding="utf-8")))
+    cpu_meta = extract_installation_engine_meta(inst_vllm_cpu, json.loads(inst_vllm_cpu.read_text(encoding="utf-8")))
+    assert str(metal_meta.get("distribution") or "").endswith("metal")
+    assert str(cpu_meta.get("distribution") or "").endswith("cpu")
 
     patch_platform(monkeypatch, "Linux")
     with pytest.raises(PreparationError, match="directory_quant_incompatible"):

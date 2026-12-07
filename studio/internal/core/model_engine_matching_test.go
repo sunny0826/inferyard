@@ -153,9 +153,20 @@ func TestDiscoverSelfContainedVenvWithoutReceiptAndDedupeExternalExec(t *testing
 	if got := detectVLLMVenvBackendForPlatform(vllmInst, "darwin/arm64"); got != "cpu" {
 		t.Fatalf("CPU-only vLLM venv on darwin/arm64 must detect cpu backend, got %q", got)
 	}
+	wizardVLLM := filepath.Join(t.TempDir(), "vllm-custom.json")
+	mustWriteJSON(t, wizardVLLM, map[string]any{
+		"schema_version": 3, "definition": "local-engine-installation.v1", "family": "vllm",
+		"executable": vllmPy, "working_directory": vllmDir, "runtime_roots": []string{filepath.Join(vllmDir, "venv")}, "environment": map[string]string{},
+	}, 0o600)
+	if got := detectVLLMVenvBackendForPlatform(wizardVLLM, "darwin/arm64"); got != "cpu" {
+		t.Fatalf("wizard-named vllm-*.json CPU-only venv must detect cpu backend, got %q", got)
+	}
 	mustWriteFile(t, filepath.Join(vllmDir, "venv", "lib", "python3.12", "site-packages", "vllm_metal-0.31.0.dist-info", "METADATA"), []byte("Name: vllm-metal\nVersion: 0.31.0\n"), 0o600)
 	if got := detectVLLMVenvBackendForPlatform(vllmInst, "darwin/arm64"); got != "metal" {
 		t.Fatalf("vLLM venv with vllm_metal plugin must detect metal backend, got %q", got)
+	}
+	if got := detectVLLMVenvBackendForPlatform(wizardVLLM, "darwin/arm64"); got != "metal" {
+		t.Fatalf("wizard-named vllm-*.json with vllm_metal plugin must detect metal backend, got %q", got)
 	}
 }
 

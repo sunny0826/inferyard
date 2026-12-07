@@ -88,7 +88,10 @@ def inspect_gguf_file(
             "context_length": context,
             "file_type": file_type,
         }
-        if is_auxiliary_gguf(candidate, metadata, tensor_count=tensor_count):
+        resolved_path = Path(resolved)
+        if is_auxiliary_gguf(candidate, metadata, tensor_count=tensor_count) or (
+            resolved_path != candidate and is_auxiliary_gguf(resolved_path, metadata, tensor_count=tensor_count)
+        ):
             return {**base_info, "status": "unavailable", "reason": "auxiliary_gguf_not_standalone"}
         chat_ok = bool(metadata.get("tokenizer.chat_template") or metadata.get("tokenizer.chat_template.default"))
         return {**base_info, "status": "available", "chat_template_available": chat_ok}

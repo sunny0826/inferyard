@@ -159,7 +159,7 @@ func venvRootFromExecutablePath(enginePath string) string {
 	if exe == "" {
 		return ""
 	}
-	if strings.EqualFold(filepath.Base(exe), "installation.json") {
+	if strings.EqualFold(filepath.Ext(exe), ".json") {
 		decl, ok := readInstallationDecl(exe)
 		if !ok || strings.TrimSpace(decl.Executable) == "" {
 			return ""

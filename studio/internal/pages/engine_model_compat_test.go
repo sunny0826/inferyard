@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -269,5 +270,13 @@ func TestStrataAndNInferCommandPreviewDefaultsAndStarterSourceURLMatch(t *testin
 	wrongOnly := newRegistryState("downloads", []core.EngineAsset{mlxEng}, []core.ModelAsset{ggufLookalike, otherOrgDir})
 	if wrongOnly.hasStarterModelInstalled(opt) {
 		t.Fatal("directory starter must not match GGUF file or different-org directory SourceURL")
+	}
+	if _, ok := wrongOnly.matchStarterInstalledModel(opt); ok {
+		t.Fatal("directory starter launch match must not fall back to fuzzy title on GGUF or different-org directory")
+	}
+	if wrongOnly.isRemoteStarterOptionReady(inferyard.AssetScan{
+		Models: []inferyard.ScannedModel{{Name: ggufLookalike.Name, Path: ggufLookalike.Path, Format: "gguf", Available: true}},
+	}, opt, "Qwen3.5-9B-MLX-4bit", "") {
+		t.Fatal("remote directory starter ready check must not match GGUF file")
 	}
 }

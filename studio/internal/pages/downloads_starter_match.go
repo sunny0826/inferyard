@@ -225,12 +225,8 @@ func matchCatalogStarterModel(reg core.Registry, opt starterOption, allowFuzzyTi
 		return core.ModelAsset{}, false, !allowFuzzyTitle && isDirOpt
 	}
 	if isDirOpt {
-		if m, matched := matchDirectoryStarterByRepo(reg, u); matched {
-			return m, true, true
-		}
-		if !allowFuzzyTitle {
-			return core.ModelAsset{}, false, true
-		}
+		m, matched := matchDirectoryStarterByRepo(reg, u)
+		return m, matched, true
 	}
 	if m, matched := matchSingleFileStarterByBase(reg, u); matched {
 		return m, true, true
