@@ -6,8 +6,14 @@ import asyncio
 import json
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from inferyard.contracts.json_digest import JSONRecord, JSONRows, JSONValue
 
 from inferyard.adapters.http_stream import (
     GENERATION_NUMERIC_KEYS, ResponseState, SSEDecoder as _BaseSSEDecoder, loopback_client,
@@ -171,21 +177,89 @@ def _cli_option(args, *names):
     return val
 
 
-class PrismAdapter:
+def _verify_startup_options(config: JSONRecord, args: list[str], cache_protocol: str | None) -> None:
+    check_gpu_offload(config["engine"]["backend"], _cli_option(args, "-ngl", "--gpu-layers", "--n-gpu-layers"))
+    for actual, expected in (
+        (_cli_option(args, "-t", "--threads"), str(config["conditions"]["threads"])),
+        (_cli_option(args, "-tb", "--threads-batch"), str(config["conditions"]["threads_batch"])),
+        (_cli_option(args, "--reasoning"), config["generation"]["reasoning_mode"]),
+    ):
+        if actual != expected:
+            raise PreflightError("required_startup_option_unverified")
+    cache_ok = config["conditions"]["cache_policy"] == "disabled" or (
+        config["conditions"]["cache_policy"] == "enabled"
+        and cache_protocol == "prism_prefix_reuse.v1"
+    )
+    if not cache_ok or not disabled_startup(args):
+        raise PreflightError("cache_policy_unverified")
+
+
+async def _consume_sse_stream(
+    response: httpx.Response, protocol: StreamProtocol, state: ResponseState,
+) -> int:
+    decoder = SSEDecoder()
+    terminal_time: int | None = None
+    async for raw in response.aiter_bytes():
+        now = time.monotonic_ns()
+        for event in decoder.feed(raw):
+            protocol.accept(event, now)
+            if state.done:
+                terminal_time = now
+        if state.done:
+            break
+    if not state.done or terminal_time is None:
+        decoder.finish()
+        raise ProtocolError("missing_protocol_end")
+    return terminal_time
+
+
+async def _consume_ordinary_response(response: httpx.Response, protocol: StreamProtocol) -> int:
+    raw_body = await read_bounded_bytes(
+        response, MAX_RESPONSE_BYTES,
+        too_large_error=ProtocolError("response_too_large"),
+    )
+    ev = strict_json_loads(raw_body.decode("utf-8"))
+    choices = ev.get("choices") if isinstance(ev, dict) else None
+    if not isinstance(choices, list) or len(choices) != 1:
+        raise ProtocolError("invalid_ordinary_response")
+    if not isinstance((choice := choices[0]), dict):
+        raise ProtocolError("invalid_ordinary_choice")
+    if not isinstance((msg := choice.get("message")), dict) or not isinstance(msg.get("content"), str):
+        raise ProtocolError("invalid_ordinary_message")
+    now = time.monotonic_ns()
+    synthetic = {
+        "choices": [{"index": 0, "delta": msg, "finish_reason": choice.get("finish_reason")}],
+        "usage": ev.get("usage"),
+        **({"timings": ev["timings"]} if "timings" in ev else {}),
+    }
+    protocol.accept(json.dumps(synthetic), now)
+    protocol.accept("[DONE]", now)
+    return now
+
+
+class PrismTransportBase:
     build_info = BUILD
     idle_source = "/slots:is_processing"
     request_body = staticmethod(request_body)
 
-    def __init__(self, origin: str, *, secret: str | None = None, transport=None):
+    def __init__(
+        self,
+        origin: str,
+        *,
+        secret: str | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         self.origin, self.client = loopback_client(origin, secret=secret, transport=transport)
         self.redactor = Redactor([secret] if secret else [])
         self.last_state = None
         self.capture_arrivals = False
 
-    async def close(self):
+    async def close(self) -> None:
         await self.client.aclose()
 
-    async def management(self, path: str, body=None, *, timeout=5):
+    async def management(
+        self, path: str, body: JSONRecord | None = None, *, timeout: float = 5,
+    ) -> JSONValue:
         try:
             async with asyncio.timeout(timeout):
                 resp = await self.client.request("GET" if body is None else "POST", path, json=body if body is not None else None)
@@ -195,7 +269,40 @@ class PrismAdapter:
         except (httpx.HTTPError, TimeoutError, ContractError) as exc:
             raise PreflightError("management_unavailable") from exc
 
-    async def slots(self):
+    async def token_budget(self, config: JSONRecord, prompt: str) -> JSONRecord:
+        from inferyard.runtime.length_prepare import count_template
+
+        record = await count_template(self, config, prompt)
+        if record["input_tokens"] + config["generation"]["max_tokens"] > config["conditions"]["context_size"]:
+            raise PreflightError("context_budget_exceeded")
+        return record
+
+    async def verify_properties(self, config: JSONRecord) -> JSONRecord:
+        props = await self.management("/props")
+        valid_build = isinstance(props, dict) and (
+            props.get("build_info") == self.build_info
+            if self.build_info != BUILD
+            else matches_prism_build(config["engine"]["release"], props.get("build_info"))
+        )
+        if not valid_build:
+            raise PreflightError("unsupported_engine_build")
+        self._verified_build_info = props["build_info"]
+        if (
+            props.get("total_slots") != getattr(self, "expected_slots", 1)
+            or props.get("default_generation_settings", {}).get("n_ctx") != config["conditions"]["context_size"]
+            or props.get("model_path") != config["model"]["local_path"]
+        ):
+            raise PreflightError("service_properties_mismatch")
+        binding = _template_binding(config["model"]) if self.build_info == BUILD else None
+        if not matches_template(config["model"], props, binding):
+            raise PreflightError("service_template_mismatch")
+        _verify_startup_options(config, config["engine"]["startup_args"], getattr(self, "cache_protocol", None))
+        self.template_identity = binding
+        return props
+
+
+class PrismAdapter(PrismTransportBase):
+    async def slots(self) -> JSONRows:
         slots = await self.management("/slots")
         if (
             not isinstance(slots, list) or len(slots) != 1 or not isinstance(slots[0], dict)
@@ -204,7 +311,11 @@ class PrismAdapter:
             raise PreflightError("unverified_slot_schema")
         return slots
 
-    async def wait_idle(self, seconds=5, observe=None):
+    async def wait_idle(
+        self,
+        seconds: float = 5,
+        observe: Callable[[str, JSONRows | None], None] | None = None,
+    ) -> bool:
         deadline = asyncio.get_running_loop().time() + seconds
         backoff, attempt = (0.01, 0.02, 0.05, 0.1, 0.25), 0
         while (remaining := deadline - asyncio.get_running_loop().time()) > 0:
@@ -224,52 +335,9 @@ class PrismAdapter:
             await asyncio.sleep(min(delay, max(0, deadline - asyncio.get_running_loop().time())))
         return False
 
-    async def token_budget(self, config: dict, prompt: str) -> dict:
-        from inferyard.runtime.length_prepare import count_template
-
-        record = await count_template(self, config, prompt)
-        if record["input_tokens"] + config["generation"]["max_tokens"] > config["conditions"]["context_size"]:
-            raise PreflightError("context_budget_exceeded")
-        return record
-
-    async def verify_properties(self, config: dict) -> dict:
-        props = await self.management("/props")
-        valid_build = isinstance(props, dict) and (
-            props.get("build_info") == self.build_info
-            if self.build_info != BUILD
-            else matches_prism_build(config["engine"]["release"], props.get("build_info"))
-        )
-        if not valid_build:
-            raise PreflightError("unsupported_engine_build")
-        self._verified_build_info = props["build_info"]
-        if (
-            props.get("total_slots") != getattr(self, "expected_slots", 1)
-            or props.get("default_generation_settings", {}).get("n_ctx") != config["conditions"]["context_size"]
-            or props.get("model_path") != config["model"]["local_path"]
-        ):
-            raise PreflightError("service_properties_mismatch")
-        binding = _template_binding(config["model"]) if self.build_info == BUILD else None
-        if not matches_template(config["model"], props, binding):
-            raise PreflightError("service_template_mismatch")
-        args = config["engine"]["startup_args"]
-        check_gpu_offload(config["engine"]["backend"], _cli_option(args, "-ngl", "--gpu-layers", "--n-gpu-layers"))
-        for actual, expected in (
-            (_cli_option(args, "-t", "--threads"), str(config["conditions"]["threads"])),
-            (_cli_option(args, "-tb", "--threads-batch"), str(config["conditions"]["threads_batch"])),
-            (_cli_option(args, "--reasoning"), config["generation"]["reasoning_mode"]),
-        ):
-            if actual != expected:
-                raise PreflightError("required_startup_option_unverified")
-        cache_ok = config["conditions"]["cache_policy"] == "disabled" or (
-            config["conditions"]["cache_policy"] == "enabled"
-            and getattr(self, "cache_protocol", None) == "prism_prefix_reuse.v1"
-        )
-        if not cache_ok or not disabled_startup(args):
-            raise PreflightError("cache_policy_unverified")
-        self.template_identity = binding
-        return props
-
-    async def verify_effective(self, config: dict, expected_input_tokens: int, state: ResponseState) -> dict:
+    async def verify_effective(
+        self, config: JSONRecord, expected_input_tokens: int, state: ResponseState,
+    ) -> JSONRecord:
         slots = await self.slots()
         observed = verify_numeric_params(
             slots[0].get("params", {}), config["generation"], (*GENERATION_NUMERIC_KEYS, "max_tokens"),
@@ -295,7 +363,30 @@ class PrismAdapter:
             ),
         }
 
-    async def generate(self, body: dict, timeout: float, emit=lambda *args: None, *, before_send=None) -> dict | None:
+    async def _send_chat_completion(
+        self,
+        body: JSONRecord,
+        emit: Callable[[str, JSONRecord, int], None],
+        protocol: StreamProtocol,
+        state: ResponseState,
+    ) -> int:
+        async with self.client.stream("POST", "/v1/chat/completions", json=body) as response:
+            if self.capture_arrivals:
+                emit("http_response", {"status_code": response.status_code}, time.monotonic_ns())
+            if response.status_code != 200:
+                raise ProtocolError("http_error")
+            if body["stream"]:
+                return await _consume_sse_stream(response, protocol, state)
+            return await _consume_ordinary_response(response, protocol)
+
+    async def generate(
+        self,
+        body: JSONRecord,
+        timeout: float,
+        emit: Callable[[str, JSONRecord, int], None] = lambda *args: None,
+        *,
+        before_send: Callable[[int], bool] | None = None,
+    ) -> JSONRecord | None:
         self.last_state = None
         send_ns = time.monotonic_ns()
         if before_send is not None and not before_send(send_ns):
@@ -305,46 +396,7 @@ class PrismAdapter:
         error = terminal_time = None
         try:
             async with asyncio.timeout(timeout):
-                async with self.client.stream("POST", "/v1/chat/completions", json=body) as response:
-                    if self.capture_arrivals:
-                        emit("http_response", {"status_code": response.status_code}, time.monotonic_ns())
-                    if response.status_code != 200:
-                        raise ProtocolError("http_error")
-                    if body["stream"]:
-                        decoder = SSEDecoder()
-                        async for raw in response.aiter_bytes():
-                            now = time.monotonic_ns()
-                            for event in decoder.feed(raw):
-                                protocol.accept(event, now)
-                                if state.done:
-                                    terminal_time = now
-                            if state.done:
-                                break
-                        if not state.done:
-                            decoder.finish()
-                            raise ProtocolError("missing_protocol_end")
-                    else:
-                        raw_body = await read_bounded_bytes(
-                            response, MAX_RESPONSE_BYTES,
-                            too_large_error=ProtocolError("response_too_large"),
-                        )
-                        ev = strict_json_loads(raw_body.decode("utf-8"))
-                        choices = ev.get("choices") if isinstance(ev, dict) else None
-                        if not isinstance(choices, list) or len(choices) != 1:
-                            raise ProtocolError("invalid_ordinary_response")
-                        if not isinstance((choice := choices[0]), dict):
-                            raise ProtocolError("invalid_ordinary_choice")
-                        if not isinstance((msg := choice.get("message")), dict) or not isinstance(msg.get("content"), str):
-                            raise ProtocolError("invalid_ordinary_message")
-                        now = time.monotonic_ns()
-                        synthetic = {
-                            "choices": [{"index": 0, "delta": msg, "finish_reason": choice.get("finish_reason")}],
-                            "usage": ev.get("usage"),
-                            **({"timings": ev["timings"]} if "timings" in ev else {}),
-                        }
-                        protocol.accept(json.dumps(synthetic), now)
-                        protocol.accept("[DONE]", now)
-                        terminal_time = now
+                terminal_time = await self._send_chat_completion(body, emit, protocol, state)
         except TimeoutError:
             error = "total_timeout"
         except httpx.HTTPError:
