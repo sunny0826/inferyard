@@ -1,11 +1,29 @@
 # Windows 8GB 独立显卡笔记本本地推理测评报告
 
 **测试硬件**：Intel Core i9-12900HX · NVIDIA GeForce RTX 4060 Laptop（8 GB 专用显存）· 16 GB DDR5 系统内存  
-**测试基准**：InferYard `0.0.31` · `zh-core`（思考模式关闭，`reasoning_mode=off`）及 `32K` / `64K` 长文本测试  
+**测试基准**：InferYard `0.0.43` · **`zh-core-v3`**（120 题，2026-12-07 批测，思考模式关闭 `reasoning_mode=off`）；历史章节保留 InferYard `0.0.31` · `zh-core` v2 及 `32K` / `64K` 长文本专项参考数据（两版题库不可跨版本直接比较得分）  
 **术语标准**：参见 [InferYard 中英对照术语表](glossary.md)
 
+---
+
+## 零、`zh-core-v3`（`InferYard 0.0.43`，2026-12-07）重测结果
+
+固定思考模式关闭（`reasoning_mode=off`），在 RTX 4060 Laptop（8 GB 专用显存）+ 16 GB 系统内存上完成 3 项完整 120 题测评（官方 `llama.cpp b10743 CUDA`，`-fa on -ctk q8_0 -ctv q8_0 --no-mmap`）：
+
+| 模型 | 推理引擎与参数 | 上下文长度 | `zh-core-v3` 得分 | 六类分项得分 *(指令/提取/问答/数学/分类/结构化)* | 解码速度 (`tok/s`) | 输出吞吐 (`tok/s`) | 进程内存 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`Qwen3-14B-Q4_K_M`** *(CPU+GPU 混合)* | 官方 `llama.cpp` (`-ngl auto`) | `4K` | **74/120** (61.7%) | `12/14/15/3/17/13` | `8.34` | `7.14` | `5.95 GiB` |
+| **`Qwen3-8B-Q4_K_M`** *(全显存 CUDA)* | 官方 `llama.cpp` (`-ngl 99`) | `8K` | **67/120** (55.8%) | `12/14/13/0/17/11` | **`49.05`** | `42.11` | `2.98 GiB` |
+| **`LFM2-8B-A1B-UD-Q4_K_XL`** *(`MoE`, 全显存 CUDA)* | 官方 `llama.cpp` (`-ngl 99`) | `8K` | **47/120** (39.2%) | `7/10/11/0/11/8` | **`190.29`** | `132.76` | `0.95 GiB` |
+
+> 注（本轮阻塞与未测项说明）：
+> - `Qwen3.5-9B-UD-Q4_K_XL` 与 `Qwen3.5-4B-Q4_K_M` 在 16 GB 系统内存桌面负载下运行途中触发 `1.0 GiB` 可用内存安全门槛（`memory_safety_budget_reached`）中止；`NInfer 0.19.1`（`Qwen3.5-4B-MTP`）在 `0.0.43` `matrix` 链路触发 `unsupported_platform`；`PolyStrata CUDA`（`LFM2-8B-A1B`）模型就绪后触发 `local_engine_listener_mismatch`。上述模型暂保留原有 `models/evidence/` 或记为待补测。
+> - `model-qwen3-8b-q4km` 与 `model-lfm2-8b-a1b-ud-q4kxl` 的 `zh-core-v3` CUDA 实测证据已同步写入 `models/evidence/*.json`（`0.0.43` 生成的 `studio.json` 元数据在未显式声明 `backend` 的旧 `installation.json` 下将 `backend` 记为 `cpu`，实际已通过 `-ngl 99` 全显存运行并经 `49.05` / `190.29 tok/s` 解码速度核实为 CUDA）。
+
+---
+
 > [!IMPORTANT]
-> **核心结论**：在 8 GB 专用显存 + 16 GB 系统内存的 Windows 笔记本上：
+> **历史 `zh-core` v2 核心结论（`InferYard 0.0.31` 参考）**：在 8 GB 专用显存 + 16 GB 系统内存的 Windows 笔记本上：
 > 1. **32K 以内通用主力**：选 **`Qwen3-8B-Q4_K_M` + 官方 `llama.cpp`**（`-fa on -ctk q8_0 -ctv q8_0 --no-mmap`），`zh-core` 得分达本批最高的 **98/120 (81.7%)**，`8K–32K` 上下文长度下解码速度稳定在 **48.0–48.4 tok/s**；追求高速生成可选混合专家模型 **`LFM2-8B-A1B`**（解码速度 `186–285 tok/s`）。
 > 2. **3 GB 低显存与 64K 快速处理**：选 **`NInfer` + `Qwen3.5-4B-MTP`**，开启 `MTP4` 多词并行预测实现 **1.60 倍无损加速**，专用显存占 **`2.97 GiB`** 即达到 **`94/120 (78.3%)` / 解码速度 `131.60 tok/s`**；配合 `KVMem` 缓存分层与 `INT8` KV 缓存精度处理 `57,239 token` 输入时，首字延迟 **`18.44 s`**、解码速度 **`75.24 tok/s`**，可用内存保持 `6.03 GiB`。
 > 3. **64K 高准确率长文本与 KV 缓存分层**：兼顾高准确率与 64K 长输入优先选混合注意力模型 **`Qwen3.5-9B` + `llama.cpp`（PrismML 分支）**（8K 得分 `97/120`，`57,239 token` 输入下解码速度 **`32.18 tok/s`**）；传统注意力模型 `Qwen3-8B` 在 `f16` KV 缓存精度下超出专用显存时，启用 **`KVMem`** 可将解码速度从 `1.55 tok/s` 提升至 **`39.28 tok/s`（25.3 倍）**。
