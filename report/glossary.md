@@ -13,7 +13,7 @@
 | 中文标准术语 | English Standard Term | 定义与口径说明 |
 | :--- | :--- | :--- |
 | **测评** | **Benchmark** | 对本地模型服务执行确定性质量、速度或资源测量的统称（全仓统一用“测评”，不混用“评测”或“基准测试”）。 |
-| **常规测评** | **Standard Benchmark** | 按固定测评题集执行的常规质量与性能测评（默认包含 `zh-core` 与 `zh-svg-pelican`）。 |
+| **常规测评** | **Standard Benchmark** | 按固定测评题集执行的常规质量与性能测评（默认运行 `zh-core`，可选附加 `zh-svg-pelican`）。 |
 | **测评题集** | **Task Set** | 人工审核并冻结的测试题目集合（仅 CLI 命令、文件名与 Schema 字段名保留 `bundle`；不称“题库”“题包”“套题”）。 |
 | **测评配置** | **Benchmark Config** | 声明目标引擎、模型、启动参数与生成条件的配置文件（`config.toml`）。 |
 | **长上下文速度** | **Long-Context Speed** | 固定 `64K / 128K / 256K` 档位测量预填充速度、解码速度与输入耗时的测试模式（题集标识 `zh-context-speed`；界面不简称“专项”或“专项测评”）。 |

@@ -115,6 +115,15 @@ def default_bundles() -> tuple[str, ...]:
     return tuple(e["name"] for e in catalog_entries() if e.get("default") is True) or bundle_names()[:1]
 
 
+def workspace_bundles() -> tuple[str, ...]:
+    """Return default plus optional visual bundles staged into a new workspace."""
+    return tuple(
+        e["name"]
+        for e in catalog_entries()
+        if e.get("default") is True or "visual" in e.get("tags", ())
+    ) or default_bundles()
+
+
 def catalog_entry(name_or_id: str) -> dict | None:
     for entry in catalog_entries():
         if entry["name"] == name_or_id:

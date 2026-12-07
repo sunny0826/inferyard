@@ -56,7 +56,7 @@ func (s *viewState) ensureRemoteDefaultBundles() {
 	if s.selectedBundles == nil {
 		s.selectedBundles = map[string]bool{
 			inferyard.DefaultBundleCore:    true,
-			inferyard.DefaultBundlePelican: true,
+			inferyard.DefaultBundlePelican: false,
 		}
 	}
 }

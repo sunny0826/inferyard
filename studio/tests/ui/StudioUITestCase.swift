@@ -400,6 +400,15 @@ class StudioUITestCase: XCTestCase {
             }
             zhCore.click()
         }
+        if String(describing: zhPelican.value ?? "") == "0" {
+            wait("zh-svg-pelican checkbox becomes hittable", timeout: 10) {
+                self.revealIfNeeded(zhPelican)
+                if zhPelican.isHittable { return true }
+                self.dismissFloatingNotificationsIfPresent()
+                return zhPelican.isHittable
+            }
+            zhPelican.click()
+        }
         wait("Only zh-svg-pelican remains selected", timeout: 5) {
             String(describing: zhCore.value ?? "") == "0" && String(describing: zhPelican.value ?? "") == "1"
         }

@@ -22,7 +22,7 @@
     {
       "name": "zh-svg-pelican",
       "file": "bundles/zh-svg-pelican.json",
-      "default": true,
+      "default": false,
       "display_name": {
         "zh-Hans": "SVG 鹈鹕骑车",
         "en": "SVG Pelican"
@@ -31,7 +31,7 @@
         "zh-Hans": "生成骑自行车的鹈鹕动态 SVG（仅展示结果，不计质量分）",
         "en": "Generate an animated SVG of a pelican riding a bicycle (visual preview, unscored)"
       },
-      "tags": ["visual", "svg", "default"],
+      "tags": ["visual", "svg"],
       "execution_hints": {
         "default_max_tokens": 8192,
         "reasoning_max_tokens": 32768
