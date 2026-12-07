@@ -8,7 +8,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
-	"inferyard/studio/internal/icons/remixicon"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 func envStepIndex(steps []core.SetupStep) (current, total int) {

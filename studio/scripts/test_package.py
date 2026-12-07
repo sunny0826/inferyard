@@ -115,9 +115,12 @@ class SingleTargetPackageTests(unittest.TestCase):
             self.assertTrue(
                 (dist / "InferYard Studio.app/Contents/Resources/LICENSE").is_file()
             )
-            self.assertTrue(
-                (dist / "InferYard Studio.app/Contents/Resources/THIRD_PARTY_NOTICES.txt").is_file()
-            )
+            notices = (
+                dist / "InferYard Studio.app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+            ).read_text(encoding="utf-8")
+            self.assertIn("Dots Engine", notices)
+            self.assertIn("Kubai Icons", notices)
+            self.assertIn("Copyright (c) 2026 Kubai087", notices)
             import plistlib
             plist = plistlib.loads(
                 (dist / "InferYard Studio.app/Contents/Info.plist").read_bytes()
@@ -182,7 +185,9 @@ class SingleTargetPackageTests(unittest.TestCase):
             output_dir = str(out.resolve()).replace("/", "\\")
             distribution = out / common.distribution_name(common.studio_version(), "windows-amd64")
             self.assertTrue((distribution / "icon.ico").is_file())
-            self.assertTrue((distribution / "THIRD_PARTY_NOTICES.txt").is_file())
+            win_notices = (distribution / "THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
+            self.assertIn("Dots Engine", win_notices)
+            self.assertIn("Kubai Icons", win_notices)
             readme = (distribution / "README.txt").read_text(encoding="utf-8")
             self.assertIn("automatically prepares the local runtime environment", readme)
             self.assertIn("Workspace Directory", readme)
@@ -200,7 +205,9 @@ class SingleTargetPackageTests(unittest.TestCase):
             _, out, _ = self.make_build(directory, "linux-amd64")
             name = common.distribution_name(common.studio_version(), "linux-amd64")
             self.assertTrue((out / name / "icon.png").is_file())
-            self.assertTrue((out / name / "THIRD_PARTY_NOTICES.txt").is_file())
+            linux_notices = (out / name / "THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
+            self.assertIn("Dots Engine", linux_notices)
+            self.assertIn("Kubai Icons", linux_notices)
             readme = (out / name / "README.txt").read_text(encoding="utf-8")
             self.assertIn("automatically prepares the local runtime environment", readme)
             self.assertIn("Workspace Directory", readme)

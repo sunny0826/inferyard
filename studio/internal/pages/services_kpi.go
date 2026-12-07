@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
-	"inferyard/studio/internal/icons/remixicon"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 func (s *viewState) deviceSnapshotMemoryStrings(c *ui.Context) (avail, total string, ok bool) {
