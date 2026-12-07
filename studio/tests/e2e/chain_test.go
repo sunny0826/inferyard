@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -93,8 +94,12 @@ func TestChainBindRunReport(t *testing.T) {
 		t.Fatalf("default scope not complete: %+v", final)
 	}
 	for _, b := range final.Progress.Bundles {
-		if b.Phase != "run_complete" {
-			t.Errorf("bundle %s phase %q, want run_complete", b.Bundle, b.Phase)
+		wantPhase := "run_missing"
+		if slices.Contains(inferyard.DefaultBundles, b.Bundle) {
+			wantPhase = "run_complete"
+		}
+		if b.Phase != wantPhase {
+			t.Errorf("bundle %s phase %q, want %s", b.Bundle, b.Phase, wantPhase)
 		}
 	}
 	assertReportExists(t, final.Progress.Workspace)

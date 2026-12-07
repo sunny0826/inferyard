@@ -254,6 +254,34 @@ def test_strict_json_attempt_dir_autostart_signals_timeouts_and_adapters(
         memory_worker._collect_streaming(stubborn, time.monotonic() + 2.0)
     assert stubborn.kills == 1
 
+    orig_os_name = memory_worker.os.name
+    stubborn_nt = StubbornProc()
+    monkeypatch.setattr(memory_worker.os, "name", "nt")
+    try:
+        with pytest.raises(OSError, match="memory_collector_failed"):
+            memory_worker._collect_streaming(stubborn_nt, time.monotonic() + 2.0)
+    finally:
+        monkeypatch.setattr(memory_worker.os, "name", orig_os_name)
+    assert stubborn_nt.kills == 1
+
+    import ctypes
+
+    from inferyard.platforms import macos_native
+
+    orig_cdll = ctypes.CDLL
+
+    def _win_cdll_none_reject(name: str | None, **_kw: object) -> object:
+        if name is None:
+            raise TypeError("LoadLibrary() argument 1 must be str, not None")
+        raise OSError("missing library")
+
+    monkeypatch.setattr(ctypes, "CDLL", _win_cdll_none_reject)
+    try:
+        assert macos_native.sysctl_int("hw.optional.arm64") is None
+        assert macos_native.vm_available_bytes() is None
+    finally:
+        monkeypatch.setattr(ctypes, "CDLL", orig_cdll)
+
     stubborn2 = StubbornProc()
     monkeypatch.setattr(engine_fit_windows.subprocess, "Popen", lambda *a, **k: stubborn2)
     with pytest.raises(PreflightError, match="nvidia_temperature_query_timeout"):

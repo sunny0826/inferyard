@@ -137,7 +137,8 @@ def test_autostart_manifests_render_all_platforms_without_host_side_effects(tmp_
     assert plistlib.loads(encoded)["Label"] == "io.inferyard.agent"
 
     unit = systemd_unit(state_dir)
-    assert "ExecStart=" in unit and str(state_dir) in unit
+    systemd_state_dir = str(state_dir).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    assert "ExecStart=" in unit and systemd_state_dir in unit
 
     script = fallback_script(state_dir)
     assert script.startswith("#!/bin/sh\n") and str(state_dir) in script

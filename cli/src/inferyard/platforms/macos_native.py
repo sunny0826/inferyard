@@ -1,8 +1,14 @@
 """Small, bounded macOS native queries shared by identity and resource collectors."""
 
+from __future__ import annotations
+
 import math
 import subprocess
 import uuid
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 SWAP_IN_SOURCE = "host_statistics64:swapins"
 SWAP_OUT_SOURCE = "host_statistics64:swapouts"
@@ -102,7 +108,10 @@ def _sysctl_raw(key: str, buf_size: int) -> bytes | None:
 
     if not isinstance(key, str) or not key or "\0" in key:
         return None
-    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError, TypeError:
+        return None
     call = libc.sysctlbyname
     call.argtypes = [
         ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p,
@@ -216,21 +225,21 @@ def vm_available_bytes() -> int | None:
     """Estimate reclaimable memory (free + inactive; Darwin free_count includes speculative)."""
     try:
         page_size, _, _, reclaimable = _host_vm_swap()
-    except AttributeError, OSError, ValueError:
+    except AttributeError, OSError, TypeError, ValueError:
         return None
     if type(page_size) is not int or page_size <= 0 or type(reclaimable) is not int or reclaimable < 0:
         return None
     return reclaimable
 
 
-def swap_snapshot():
-    result = {
+def swap_snapshot() -> JSONRecord:
+    result: JSONRecord = {
         "pswpin": None, "pswpout": None, "page_size_bytes": None,
         "source": {"pswpin": SWAP_IN_SOURCE, "pswpout": SWAP_OUT_SOURCE},
     }
     try:
         page_size, swapins, swapouts, _ = _host_vm_swap()
-    except AttributeError, OSError, ValueError:
+    except AttributeError, OSError, TypeError, ValueError:
         return result
     if type(page_size) is not int or page_size <= 0:
         return result
