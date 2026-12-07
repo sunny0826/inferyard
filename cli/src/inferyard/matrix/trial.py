@@ -7,8 +7,12 @@ import json
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard._io import atomic_write_json
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +38,28 @@ def metrics_from_report(document: dict) -> dict:
         "output_tokens_per_second": throughput.get("output_tokens_per_second"),
         "peak_rss_bytes": dashboard.get("sampled_peak_rss_bytes"),
     }
+
+
+def _resolve_engine_family(params: JSONRecord) -> str:
+    family = str(params.get("engine_family") or "").strip().lower()
+    if family:
+        return family
+    raw_path = params.get("engine_path")
+    if isinstance(raw_path, str) and raw_path.strip():
+        p = Path(raw_path)
+        inst = p / "installation.json" if p.is_dir() else p
+        if inst.name == "installation.json" and inst.is_file():
+            try:
+                doc = json.loads(inst.read_text(encoding="utf-8"))
+                return str(doc.get("family") or "").strip().lower() if isinstance(doc, dict) else ""
+            except (OSError, ValueError):
+                return ""
+    return ""
+
+
+def _uses_managed_mlx_server(params: JSONRecord) -> bool:
+    """Use InferYard's official mlx_server.py wrapper via run_candidate_job for mlx-lm."""
+    return _resolve_engine_family(params) == "mlx-lm" and not params.get("extra_args")
 
 
 class NodeTrialExecutor:
@@ -103,25 +129,30 @@ class NodeTrialExecutor:
             else:
                 await asyncio.sleep(0.2)
 
-    async def __call__(self, job_dir: Path, params: dict) -> TrialOutcome:
+    async def __call__(self, job_dir: Path, params: JSONRecord) -> TrialOutcome:
         from inferyard.application.execution import execute_async
         from inferyard.node.job_orchestrator import (
             build_initial_candidate_record, run_candidate_job, validate_candidate_run_params,
         )
 
         job_dir.mkdir(parents=True, exist_ok=False)
-        service_id, failure = await self._start_service(params)
-        if failure is not None:
-            return TrialOutcome("failed", failure)
+        service_id: str | None = None
+        if not _uses_managed_mlx_server(params):
+            service_id, failure = await self._start_service(params)
+            if failure is not None:
+                return TrialOutcome("failed", failure)
         try:
-            spec = validate_candidate_run_params({**params, "reuse_service_id": service_id})
+            spec_params = (
+                {**params, "reuse_service_id": service_id} if service_id is not None else dict(params)
+            )
+            spec = validate_candidate_run_params(spec_params)
             job_id = f"{job_dir.parent.name}-{uuid.uuid4().hex[:8]}"
             record = build_initial_candidate_record(job_id, spec, queued=False)
 
-            def save(current: dict) -> None:
+            def save(current: JSONRecord) -> None:
                 atomic_write_json(job_dir / "job.json", current, mode=None, sync_parent=False)
 
-            async def event(_name: str, _payload: dict) -> None:
+            async def event(_name: str, _payload: JSONRecord) -> None:
                 return None
 
             await run_candidate_job(
@@ -130,7 +161,10 @@ class NodeTrialExecutor:
                 save_fn=save, event_fn=event,
             )
         finally:
-            await self._stop(service_id)
+            if service_id is not None:
+                await self._stop(service_id)
+            else:
+                await self._stop_owned()
         state = record.get("state")
         if state == "cancelled":
             raise KeyboardInterrupt

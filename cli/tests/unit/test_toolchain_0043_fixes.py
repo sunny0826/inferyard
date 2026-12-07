@@ -131,3 +131,87 @@ def test_windows_listener_accepts_same_user_descendant_and_rejects_foreign_pid(
 
     with pytest.raises(PreflightError, match="local_engine_listener_mismatch"):
         local_service._psutil_listener_identity(ForeignPsutil(), root, 1001, "127.0.0.1", 48857)
+
+    # Windows fallback with proc=None and minimal psutil stub lacking Process must not raise AttributeError.
+    minimal_psutil = SimpleNamespace(
+        Error=RuntimeError,
+        net_connections=lambda kind="tcp": [
+            SimpleNamespace(status="LISTEN", laddr=SimpleNamespace(ip="127.0.0.1", port=8080), pid=42)
+        ],
+    )
+    assert local_service._psutil_listener_identity(minimal_psutil, None, 42, "127.0.0.1", 8080) == (
+        "tcp://127.0.0.1:8080/pid:42"
+    )
+
+
+def test_matrix_trial_uses_managed_mlx_server_and_nvidia_smi_fallback_is_shared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import json
+
+    from inferyard.matrix.trial import NodeTrialExecutor
+    from inferyard.node import service_probe
+    from inferyard.platforms import gpu_memory_nvidia
+
+    inst_dir = tmp_path / "mlx-inst"
+    inst_dir.mkdir()
+    (inst_dir / "installation.json").write_text(json.dumps({"family": "mlx-lm"}), encoding="utf-8")
+    report_dir = tmp_path / "state" / "reports" / "rep-1"
+    report_dir.mkdir(parents=True)
+    (report_dir / "studio.json").write_text(
+        json.dumps({"runs": [{"dashboard": {"quality": {"numerator": 2, "denominator": 2}, "throughput": {"output_tokens_per_second": 50.0}}}]}),
+        encoding="utf-8",
+    )
+
+    executor = NodeTrialExecutor(tmp_path / "state")
+    started_standalone = False
+    stopped_owned = False
+    captured_specs: list[dict] = []
+
+    async def fake_start_service(_params: dict):
+        nonlocal started_standalone
+        started_standalone = True
+        return "svc-bad", None
+
+    async def fake_stop_owned() -> None:
+        nonlocal stopped_owned
+        stopped_owned = True
+
+    async def fake_run_candidate_job(**kwargs) -> None:
+        captured_specs.append(kwargs["spec"])
+        kwargs["record"].update({"state": "done", "run_path": str(tmp_path / "run"), "remote_report_id": "rep-1"})
+
+    monkeypatch.setattr(executor, "_start_service", fake_start_service)
+    monkeypatch.setattr(executor, "_stop_owned", fake_stop_owned)
+    monkeypatch.setattr(job_orchestrator, "run_candidate_job", fake_run_candidate_job)
+
+    outcome = asyncio.run(
+        executor(
+            tmp_path / "job",
+            {"model_path": str(tmp_path / "m"), "engine_path": str(inst_dir), "bundles": ["zh-smoke"], "context_size": 8192},
+        )
+    )
+    assert outcome.state == "done"
+    assert started_standalone is False
+    assert stopped_owned is True
+    assert captured_specs and captured_specs[0]["reuse_service_id"] is None
+
+    # Shared find_nvidia_smi() fallback reaches both NvidiaGpuMemory and service_probe.
+    fake_smi = str(tmp_path / "nvidia-smi.exe")
+    monkeypatch.setattr(gpu_memory_nvidia, "find_nvidia_smi", lambda: fake_smi)
+    mem = gpu_memory_nvidia.NvidiaGpuMemory()
+    try:
+        assert mem.executable == fake_smi
+    finally:
+        mem.close()
+
+    seen_cmd: list[list[str]] = []
+    monkeypatch.setattr(service_probe, "find_nvidia_smi", lambda: fake_smi)
+    monkeypatch.setattr(
+        service_probe.subprocess,
+        "run",
+        lambda cmd, **_kw: (seen_cmd.append(cmd), SimpleNamespace(returncode=0, stdout="123, 512\n"))[1],
+    )
+    assert service_probe._sample_nvidia_vram_bytes({123}) == 512 * 1024 * 1024
+    assert seen_cmd == [[fake_smi, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"]]

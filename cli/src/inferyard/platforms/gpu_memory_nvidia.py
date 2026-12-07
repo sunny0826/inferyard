@@ -8,15 +8,14 @@ tick. The sampling loop never blocks on the subprocess.
 from __future__ import annotations
 
 import math
-import shutil
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from inferyard.errors import PreflightError
-from inferyard.platforms.device_gpu import _no_window_flags
+from inferyard.platforms.device_gpu import _no_window_flags, find_nvidia_smi
 from inferyard.platforms.identity import process_start_ticks
 
 if TYPE_CHECKING:
@@ -72,9 +71,28 @@ def attributed_pids(pid: int, ticks: int, workers) -> set[int]:
     return pids
 
 
+class _SubprocessRun(Protocol):
+    def __call__(
+        self,
+        args: Sequence[str],
+        *,
+        capture_output: bool = False,
+        text: bool = False,
+        timeout: float | None = None,
+        check: bool = False,
+        creationflags: int = 0,
+    ) -> subprocess.CompletedProcess[str]: ...
+
+
 class NvidiaGpuMemory:
-    def __init__(self, *, executable=None, clock=time.monotonic_ns, run=subprocess.run):
-        self.executable = shutil.which("nvidia-smi") if executable is None else executable
+    def __init__(
+        self,
+        *,
+        executable: str | None = None,
+        clock: Callable[[], int] = time.monotonic_ns,
+        run: _SubprocessRun = subprocess.run,
+    ) -> None:
+        self.executable: str | None = find_nvidia_smi() if executable is None else executable
         self.clock, self.run, self.pending = clock, run, None
         self.executor: ThreadPoolExecutor | None = (
             ThreadPoolExecutor(1, thread_name_prefix="inferyard-gpu-memory") if self.executable else None

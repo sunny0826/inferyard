@@ -145,7 +145,13 @@ def _allowed_listener_pids(psutil: ModuleType, proc: _ProcLike | None, pid: int)
     allowed = {pid}
     if platform.system() != "Windows":
         return allowed
-    root = proc if proc is not None else psutil.Process(pid)
+    if proc is None:
+        proc_cls = getattr(psutil, "Process", None)
+        if not callable(proc_cls):
+            return allowed
+        root = proc_cls(pid)
+    else:
+        root = proc
     children_fn = getattr(root, "children", None)
     if not callable(children_fn):
         return allowed

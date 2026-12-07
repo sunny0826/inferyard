@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 from jsonschema import Draft202012Validator
 
+from inferyard.bundles.registry import bundle_names
 from inferyard.contracts.schemas_model_catalog import MODEL_CATALOG, MODEL_EVIDENCE
 
 if TYPE_CHECKING:
@@ -135,18 +136,16 @@ def _load_cached_bundle(cache_root: Path) -> tuple[JSONRecord, EvidenceMap] | No
         if isinstance(raw_ev, dict)
         else {}
     )
-    return None if validate_catalog(catalog, evidence_map=ev_map) else (catalog, ev_map)
+    if validate_catalog(catalog, evidence_map=ev_map) or any(
+        not e.get("inferyard_version") for entries in ev_map.values() for e in entries
+    ):
+        return None
+    return catalog, ev_map
 
 
 def _is_valid_evidence_entry(entry: JSONRecord) -> bool:
-    passed, total, speed = entry.get("passed"), entry.get("total"), entry.get("speed_tps")
-    return (
-        isinstance(passed, int)
-        and isinstance(total, int)
-        and total > 0
-        and isinstance(speed, (int, float))
-        and speed > 0
-    )
+    p, t, s = entry.get("passed"), entry.get("total"), entry.get("speed_tps")
+    return isinstance(p, int) and isinstance(t, int) and t > 0 and isinstance(s, (int, float)) and s > 0
 
 
 def _attach_evidence(catalog: JSONRecord, evidence_map: EvidenceMap, *, source_kind: str) -> JSONRecord:
@@ -260,6 +259,7 @@ def _validate_families(stripped: JSONRecord) -> tuple[set[str], list[str]]:
 def _validate_evidence_map(evidence_map: EvidenceMap, seen_artifacts: set[str]) -> list[str]:
     errors: list[str] = []
     ev_validator = Draft202012Validator(MODEL_EVIDENCE)
+    valid_suites = frozenset(bundle_names())
     for art_id, entries in sorted(evidence_map.items()):
         if art_id not in seen_artifacts:
             errors.append(f"evidence references unknown artifact_id: {art_id}")
@@ -268,6 +268,11 @@ def _validate_evidence_map(evidence_map: EvidenceMap, seen_artifacts: set[str]) 
             "artifact_id": art_id, "entries": entries,
         }
         errors.extend(_collect_schema_errors(ev_validator, doc, f"evidence[{art_id}]"))
+        errors.extend(
+            f"evidence[{art_id}].entries.{i}.suite: unsupported suite {e['suite']!r}"
+            for i, e in enumerate(entries)
+            if isinstance(e.get("suite"), str) and e["suite"] not in valid_suites
+        )
     return errors
 
 
@@ -484,9 +489,6 @@ def refresh_catalog(
     meta_path.write_text(json.dumps({"etag": new_etag, "sha256": actual_sha, "url": url}, indent=2), encoding="utf-8")
     clear_catalog_cache()
     return {
-        "status": "updated",
-        "etag": new_etag,
-        "sha256": actual_sha,
-        "cache_path": str(bundle_path),
-        "family_count": len(_dict_items(catalog_doc.get("models"))),
+        "status": "updated", "etag": new_etag, "sha256": actual_sha,
+        "cache_path": str(bundle_path), "family_count": len(_dict_items(catalog_doc.get("models"))),
     }
