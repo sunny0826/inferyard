@@ -144,6 +144,8 @@ class TrialRequests:
             else:
                 score = self.scorer(case, terminal["content"], self.bundle["answer_policy"])
                 validate_document("score", score)
+        except EvidenceError:
+            raise
         except _SCORER_RUNTIME_ERRORS:
             return self.scoring.missing(case["category"], "scorer_exception")
         if score["category"] != case["category"] or score["scorer_sha256"] != self.store.scorer_sha256:

@@ -31,6 +31,8 @@ def _rescore_completed(
             row["case_id"], row["content"], policy, version,
             finish_reason=row.get("raw_finish_reason"),
         )
+    except EvidenceError:
+        raise
     except _SCORER_RUNTIME_ERRORS:
         return context.missing(row["category"], "scorer_exception", version)
     if new["category"] != row["category"] or new["scorer_sha256"] != identity_val:

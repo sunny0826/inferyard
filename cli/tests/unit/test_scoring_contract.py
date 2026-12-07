@@ -333,6 +333,9 @@ def test_zh_core_instruction_line_binding_and_exact_rounded_math():
         "感谢贵司近期高效配合，此致敬礼"
     )
     assert score_case(by_id["instruction-11"], moved_line1, CORE_POLICY)["quality_state"] == "fail"
+    ref_lines = by_id["instruction-11"]["reference_answer"].split("\n")
+    with_fullwidth_blank = f"{ref_lines[0]}\n\u3000\n{ref_lines[1]}\n{ref_lines[2]}"
+    assert score_case(by_id["instruction-11"], with_fullwidth_blank, CORE_POLICY)["quality_state"] == "pass"
     assert score_case(by_id["math-10"], "18.18%", CORE_POLICY)["quality_state"] == "pass"
     assert score_case(by_id["math-10"], "18.17%", CORE_POLICY)["quality_state"] == "fail"
     assert score_case(by_id["math-10"], "18.19%", CORE_POLICY)["quality_state"] == "fail"
