@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/core/proctree"
+	"inferyard/studio/internal/core/sysproxy"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -296,7 +299,7 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 	} else {
 		targetSpec := pkg
 		if ver := strings.TrimPrefix(strings.TrimSpace(info.LatestVersion), "v"); ver != "" {
-			if _, ok := parseSemverVersion(ver); ok {
+			if _, ok := version.ParseSemverVersion(ver); ok {
 				targetSpec = pkg + "==" + ver
 			}
 		}
@@ -360,7 +363,7 @@ func (s *Service) venvHasPip(ctx context.Context, venvPython string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(probeCtx, venvPython, "-m", "pip", "--version")
-	configureSubprocessGroup(cmd)
+	proctree.ConfigureSubprocessGroup(cmd)
 	return cmd.Run() == nil
 }
 
@@ -372,7 +375,7 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 	hasMockExec := s.engineUpdater != nil && s.engineUpdater.opts.ExecUpgrade != nil
 	uvPath := FindUV(toolsDir)
 	if uvPath == "" && !hasMockExec && toolsDir != "" && !s.venvHasPip(ctx, venvPython) {
-		if dlUV, failure := managedEngineDownloadUV(withInstallProxy(ctx, s.downloadProxy()), toolsDir); failure == nil {
+		if dlUV, failure := managedEngineDownloadUV(sysproxy.WithInstallProxy(ctx, s.downloadProxy()), toolsDir); failure == nil {
 			uvPath = dlUV
 		}
 	}
@@ -388,8 +391,8 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 		return s.engineUpdater.opts.ExecUpgrade(ctx, cmdName, args...)
 	}
 	cmd := exec.CommandContext(ctx, cmdName, args...)
-	configureSubprocessGroup(cmd)
-	cmd.Env = applyInstallProxyConfigEnv(os.Environ(), effectiveSubprocessProxyConfig(s.downloadProxy()))
+	proctree.ConfigureSubprocessGroup(cmd)
+	cmd.Env = sysproxy.ApplyInstallProxyConfigEnv(os.Environ(), sysproxy.EffectiveSubprocessConfig(s.downloadProxy()))
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

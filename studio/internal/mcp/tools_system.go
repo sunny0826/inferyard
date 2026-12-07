@@ -71,8 +71,8 @@ func systemTools() []Tool {
 				Name:        "studio_settings_update",
 				Description: "Update Studio settings via patch keys (download_source, download_proxy, theme, accent, font_size, language, reasoning_mode, minimize_to_tray, keep_services_on_quit, workspace_root, inferyard_path, extra_models_roots) or add/remove an extra models root.",
 				InputSchema: objSchema(map[string]any{
-					"patch":                   objProp("Partial settings object passed to UpdateSettings."),
-					"add_extra_models_root":   strProp("Optional absolute directory path to add as an extra models root."),
+					"patch":                    objProp("Partial settings object passed to UpdateSettings."),
+					"add_extra_models_root":    strProp("Optional absolute directory path to add as an extra models root."),
 					"remove_extra_models_root": strProp("Optional directory path to remove from extra models roots."),
 				}),
 				Annotations: writeAnnotations("Update Studio Settings", true, false),
@@ -125,26 +125,23 @@ func handleStudioDevice(ctx context.Context, svc *core.Service, raw json.RawMess
 	if err != nil {
 		return nil, err
 	}
-	if isLocalNode(args.NodeID) {
+	return routeNodeResult(args.NodeID, func() (any, error) {
 		if args.Refresh {
 			if apiE := svc.RefreshDevice(); apiE != nil {
 				return nil, apiErr(apiE)
 			}
 		}
 		return svc.Device(), nil
-	}
-	if args.Refresh {
-		dev, apiE := svc.RefreshNodeDevice(ctx, args.NodeID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
+	}, func(nodeID string) (any, error) {
+		if args.Refresh {
+			return apiResult(svc.RefreshNodeDevice(ctx, nodeID))
 		}
-		return dev, nil
-	}
-	snap, apiE := svc.Node(args.NodeID)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return snap.DeviceSnapshot, nil
+		snap, err := fetchRemoteNode(svc, nodeID)
+		if err != nil {
+			return nil, err
+		}
+		return snap.DeviceSnapshot, nil
+	})
 }
 
 func handleStudioEvents(_ context.Context, svc *core.Service, raw json.RawMessage) (any, error) {

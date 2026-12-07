@@ -2,7 +2,6 @@ package core
 
 import (
 	"cmp"
-	"math"
 	"strings"
 )
 
@@ -266,37 +265,4 @@ func normalizeRemoteModelEvidenceKey(model string) string {
 		val = val[idx+1:]
 	}
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(val)), ".gguf")
-}
-
-func (s *Service) remoteModelBenchmarkEvidence(nodeID string) map[string]ModelEvidenceSummary {
-	summaries, apiErr := s.remoteReportSummaries(nodeID)
-	if apiErr != nil {
-		return map[string]ModelEvidenceSummary{}
-	}
-	buckets := map[string]*modelEvidenceBucket{}
-	for _, summary := range summaries {
-		report, reportErr := s.RemoteReportIndex(nodeID, summary.RemoteReportID)
-		if reportErr != nil || report == nil {
-			continue
-		}
-		for _, run := range report.Runs {
-			if run.Dashboard.Throughput == nil || run.Dashboard.Throughput.OutputTokensPerSecond == nil {
-				continue
-			}
-			tps := *run.Dashboard.Throughput.OutputTokensPerSecond
-			if tps <= 0 || math.IsNaN(tps) || math.IsInf(tps, 0) {
-				continue
-			}
-			modelKey := normalizeRemoteModelEvidenceKey(run.Model)
-			engineKey, engineDisplay := engineFromReportProfile(run.Profile.Engine)
-			if modelKey == "" || engineKey == "" {
-				continue
-			}
-			recordModelEvidence(buckets, modelKey, run.Model, engineKey, EngineSpeedRecord{
-				Engine: engineDisplay, TokensPerSecond: tps, ReportRef: summary.ReportRef,
-				Exclusivity: ExclusivityUnknown, CreatedAt: str(summary.ModifiedAt),
-			})
-		}
-	}
-	return finalizeModelEvidenceBuckets(buckets)
 }

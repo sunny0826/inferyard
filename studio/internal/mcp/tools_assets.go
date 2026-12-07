@@ -128,7 +128,7 @@ func handleAssetsList(ctx context.Context, svc *core.Service, raw json.RawMessag
 	if err != nil {
 		return nil, err
 	}
-	if isLocalNode(args.NodeID) {
+	return routeNodeResult(args.NodeID, func() (any, error) {
 		if args.Refresh {
 			if apiE := svc.RefreshAssets(); apiE != nil {
 				return nil, apiErr(apiE)
@@ -139,20 +139,16 @@ func handleAssetsList(ctx context.Context, svc *core.Service, raw json.RawMessag
 			"registry": svc.Registry(),
 			"assets":   svc.Assets(),
 		}, nil
-	}
-	if args.Refresh {
-		if _, apiE := svc.RefreshNodeAssets(ctx, args.NodeID); apiE != nil {
-			return nil, apiErr(apiE)
+	}, func(nodeID string) (any, error) {
+		if args.Refresh {
+			if _, apiE := svc.RefreshNodeAssets(ctx, nodeID); apiE != nil {
+				return nil, apiErr(apiE)
+			}
 		}
-	}
-	reg, apiE := svc.NodeRegistry(args.NodeID)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return map[string]any{
-		"node_id":  args.NodeID,
-		"registry": reg,
-	}, nil
+		return apiNodeEnvelope(nodeID, "registry", func() (core.Registry, *core.ApiError) {
+			return svc.NodeRegistry(nodeID)
+		})
+	})
 }
 
 func handleModelEvidence(_ context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -208,32 +204,21 @@ func handleEnginesCatalog(ctx context.Context, svc *core.Service, raw json.RawMe
 	if apiE != nil {
 		return nil, apiErr(apiE)
 	}
-	out := map[string]any{
-		"node_id": nodeID,
-		"catalog": catalog,
-	}
-	if isLocalNode(nodeID) {
+	updates, err := routeNodeResult(nodeID, func() (any, error) {
 		if args.CheckUpdates {
-			status, checkErr := svc.CheckEngineUpdates(ctx)
-			if checkErr != nil {
-				return nil, apiErr(checkErr)
-			}
-			out["updates"] = status
-		} else {
-			out["updates"] = svc.EngineUpdates()
+			return apiResult(svc.CheckEngineUpdates(ctx))
 		}
-		return out, nil
-	}
-	if args.CheckUpdates {
-		status, checkErr := svc.CheckNodeEngineUpdates(ctx, nodeID)
-		if checkErr != nil {
-			return nil, apiErr(checkErr)
+		return svc.EngineUpdates(), nil
+	}, func(id string) (any, error) {
+		if args.CheckUpdates {
+			return apiResult(svc.CheckNodeEngineUpdates(ctx, id))
 		}
-		out["updates"] = status
-	} else {
-		out["updates"] = svc.NodeEngineUpdates(nodeID)
+		return svc.NodeEngineUpdates(id), nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	return map[string]any{"node_id": nodeID, "catalog": catalog, "updates": updates}, nil
 }
 
 func handleEngineRegister(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -255,20 +240,12 @@ func handleEngineRegister(ctx context.Context, svc *core.Service, raw json.RawMe
 		if err := requireNonEmpty(args.Path, "path"); err != nil {
 			return nil, err
 		}
-		res, apiE := svc.RegisterEngineInstallation(ctx, args.Path)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return res, nil
+		return apiResult(svc.RegisterEngineInstallation(ctx, args.Path))
 	case "unregister":
 		if err := requireNonEmpty(args.Path, "path"); err != nil {
 			return nil, err
 		}
-		res, apiE := svc.RemoveEngineInstallation(args.Path)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return res, nil
+		return apiResult(svc.RemoveEngineInstallation(args.Path))
 	case "init_and_register":
 		if err := requireNonEmpty(args.Family, "family"); err != nil {
 			return nil, err
@@ -276,18 +253,14 @@ func handleEngineRegister(ctx context.Context, svc *core.Service, raw json.RawMe
 		if err := requireNonEmpty(args.Executable, "executable"); err != nil {
 			return nil, err
 		}
-		res, apiE := svc.InitAndRegisterLocalEngine(ctx, core.InitLocalEngineRequest{
+		return apiResult(svc.InitAndRegisterLocalEngine(ctx, core.InitLocalEngineRequest{
 			Family:           args.Family,
 			Executable:       args.Executable,
 			WorkingDirectory: args.WorkingDirectory,
 			RuntimeRoots:     args.RuntimeRoots,
 			ModelsRoot:       args.ModelsRoot,
 			DataDir:          args.DataDir,
-		})
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return res, nil
+		}))
 	default:
 		return nil, newToolError("invalid_request", "action must be register, init_and_register, or unregister")
 	}
@@ -304,22 +277,16 @@ func handleEngineUpdate(ctx context.Context, svc *core.Service, raw json.RawMess
 	if err := requireNonEmpty(args.EngineName, "engine_name"); err != nil {
 		return nil, err
 	}
-	if isLocalNode(args.NodeID) {
-		task, apiE := svc.UpdateEngine(args.EngineName)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
-	}
-	req, apiE := svc.BuildNodeEngineUpdateRequest(args.NodeID, args.EngineName)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	task, apiE := svc.StartNodeDownload(ctx, args.NodeID, req)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return task, nil
+	return routeNodeResult(args.NodeID,
+		func() (any, error) { return apiResult(svc.UpdateEngine(args.EngineName)) },
+		func(nodeID string) (any, error) {
+			req, apiE := svc.BuildNodeEngineUpdateRequest(nodeID, args.EngineName)
+			if apiE != nil {
+				return nil, apiErr(apiE)
+			}
+			return apiResult(svc.StartNodeDownload(ctx, nodeID, req))
+		},
+	)
 }
 
 func handleAssetInspectDelete(_ context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -372,7 +339,7 @@ func handleAssetDelete(ctx context.Context, svc *core.Service, raw json.RawMessa
 	if err := requireNonEmpty(args.Kind, "kind"); err != nil {
 		return nil, err
 	}
-	if isLocalNode(args.NodeID) {
+	return routeNodeResult(args.NodeID, func() (any, error) {
 		if err := requireNonEmpty(args.Name, "name"); err != nil {
 			return nil, err
 		}
@@ -386,12 +353,13 @@ func handleAssetDelete(ctx context.Context, svc *core.Service, raw json.RawMessa
 			return nil, apiErr(apiE)
 		}
 		return map[string]any{"deleted": true, "node_id": core.LocalNodeID, "kind": args.Kind, "name": args.Name}, nil
-	}
-	if err := requireNonEmpty(args.TargetPath, "target_path"); err != nil {
-		return nil, err
-	}
-	if apiE := svc.DeleteNodeAsset(ctx, args.NodeID, args.TargetPath, args.Kind); apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return map[string]any{"deleted": true, "node_id": args.NodeID, "kind": args.Kind, "target_path": args.TargetPath}, nil
+	}, func(nodeID string) (any, error) {
+		if err := requireNonEmpty(args.TargetPath, "target_path"); err != nil {
+			return nil, err
+		}
+		if apiE := svc.DeleteNodeAsset(ctx, nodeID, args.TargetPath, args.Kind); apiE != nil {
+			return nil, apiErr(apiE)
+		}
+		return map[string]any{"deleted": true, "node_id": nodeID, "kind": args.Kind, "target_path": args.TargetPath}, nil
+	})
 }

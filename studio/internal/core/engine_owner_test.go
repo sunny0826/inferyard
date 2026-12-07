@@ -65,7 +65,7 @@ func ownerService(t *testing.T, f *ownerFixture) (*Service, string) {
 	s := newTestService(t, Options{
 		SettingsPath: settings, ProcessStartTicks: f.read, SignalProcess: f.signal, OrphanStopTimeout: time.Millisecond,
 		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if v, ok := version(args); ok {
+			if v, ok := cliVersionReply(args); ok {
 				return v, nil
 			}
 			return inferyard.Execution{}, errors.New("unexpected CLI request")
@@ -192,18 +192,18 @@ func TestRefreshEngineTreeTracksPPIDWorkersWithoutProcessGroup(t *testing.T) {
 	groupCalls := 0
 	engineProcessGroupReader = func(int64) (int64, error) { groupCalls++; return 0, os.ErrInvalid }
 	engineProcessTableFunc = func() ([]engineProcessRow, error) {
-		return []engineProcessRow{{pid: 100, parent: 1}, {pid: 200, parent: 100}, {pid: 300, parent: 200}, {pid: 400, parent: 1}}, nil
+		return []engineProcessRow{{PID: 100, Parent: 1}, {PID: 200, Parent: 100}, {PID: 300, Parent: 200}, {PID: 400, Parent: 1}}, nil
 	}
 	engineProcessParentReader = func(pid int64) (int64, error) {
 		return map[int64]int64{200: 100, 300: 200}[pid], nil
 	}
 	ticks := map[int64]int64{100: 10, 200: 20, 300: 30, 400: 40}
-	s := &Service{identityReader: func(pid int64) (int64, error) {
+	s := &Service{engineRuntime: engineRuntime{identityReader: func(pid int64) (int64, error) {
 		if v, ok := ticks[pid]; ok {
 			return v, nil
 		}
 		return 0, os.ErrNotExist
-	}}
+	}}}
 	owner := engineOwner{Local: true, PID: 100, StartTicks: 10, ProcessGroup: 100}
 	must(t, s.refreshEngineTree(&owner, ""))
 	want := []engineProcessIdentity{{PID: 200, StartTicks: 20}, {PID: 300, StartTicks: 30}}

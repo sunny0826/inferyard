@@ -97,27 +97,27 @@ func TestDeleteAndPruneServicePresetsNodeAndNamedIsolation(t *testing.T) {
 
 func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 	s, workspace, engine := setupMultiServiceTestEnv(t, map[string]int64{"model-local.gguf": 4, "model-lan.gguf": 4}, nil)
-	if _, err := s.StartStandaloneEngine(StandaloneStartRequest{
+	if _, err := s.StartStandalone(context.Background(), StandaloneStartRequest{
 		Model: "model-local.gguf", Engine: engine, ContextSize: 4096, ExtraArgs: []string{"--host", "0.0.0.0"},
 	}); err == nil || err.Code != "engine_host_not_loopback" {
 		t.Fatalf("expected engine_host_not_loopback when LANAccess=false, got %+v", err)
 	}
 
-	stLocal, apiErr := s.StartStandaloneEngine(StandaloneStartRequest{Model: "model-local.gguf", Engine: engine, ContextSize: 4096})
+	stLocal, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{Model: "model-local.gguf", Engine: engine, ContextSize: 4096})
 	mustAPI(t, apiErr)
 	stLocal = waitManagedServiceState(t, s, stLocal.ServiceID, "running")
 	if stLocal.LANAccess || !strings.HasPrefix(stLocal.Endpoint, "http://127.0.0.1:") {
 		t.Fatalf("expected loopback endpoint for LANAccess=false, got %+v", stLocal)
 	}
 
-	stLAN, apiErr := s.StartStandaloneEngine(StandaloneStartRequest{Model: "model-lan.gguf", Engine: engine, ContextSize: 4096, LANAccess: true})
+	stLAN, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{Model: "model-lan.gguf", Engine: engine, ContextSize: 4096, LANAccess: true})
 	mustAPI(t, apiErr)
 	stLAN = waitManagedServiceState(t, s, stLAN.ServiceID, "running")
 	if !stLAN.LANAccess || !strings.HasPrefix(stLAN.Endpoint, "http://0.0.0.0:") {
 		t.Fatalf("expected 0.0.0.0 endpoint for LANAccess=true, got %+v", stLAN)
 	}
-	if preset, ok := s.NodeServicePresetFor(LocalNodeID, "model-lan.gguf", engine); !ok || !preset.LANAccess {
-		t.Fatalf("expected LANAccess=true persisted in ServicePreset, got %+v ok=%v", preset, ok)
+	if presets := s.NodeServicePresetsFor(LocalNodeID, "model-lan.gguf", engine); len(presets) == 0 || !presets[0].LANAccess {
+		t.Fatalf("expected LANAccess=true persisted in ServicePreset, got %+v", presets)
 	}
 	rawOwner, err := os.ReadFile(serviceOwnerPath(workspace, stLAN.ServiceID))
 	must(t, err)
@@ -144,8 +144,8 @@ func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 }
 
 func TestProcessPortReservationPreventsCrossServiceCollision(t *testing.T) {
-	svcA := &Service{reservedPorts: map[int]bool{}, services: map[string]*engineEntry{}}
-	svcB := &Service{reservedPorts: map[int]bool{}, services: map[string]*engineEntry{}}
+	svcA := &Service{engineRuntime: engineRuntime{reservedPorts: map[int]bool{}, services: map[string]*engineEntry{}}}
+	svcB := &Service{engineRuntime: engineRuntime{reservedPorts: map[int]bool{}, services: map[string]*engineEntry{}}}
 	portA, apiErr := svcA.reserveStandalonePort("127.0.0.1", 0)
 	if apiErr != nil || portA <= 0 {
 		t.Fatalf("svcA reserveStandalonePort failed: port=%d err=%+v", portA, apiErr)

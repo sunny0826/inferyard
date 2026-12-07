@@ -9,6 +9,10 @@ import (
 	"sync"
 )
 
+// serviceCaches caches parsed reports, run inputs/scans, speed results,
+// candidate descriptions, and workspace progress snapshots.
+// Invariant: cached payloads are deep-cloned before insertion and treated as
+// strictly immutable while stored, allowing readers to clone outside mu.
 type serviceCaches struct {
 	mu           sync.Mutex
 	reports      map[string]cachedStudioReport
@@ -49,13 +53,13 @@ type cachedSpeedResult struct {
 }
 
 type cachedCandidateDesc struct {
-	size, modTime            int64
-	cliKey, installsKey      string
-	enginePath               string
-	engineSize, engineMTime  int64
-	modelPath                string
-	modelSize, modelMTime    int64
-	desc                     inferyard.CandidateDescription
+	size, modTime           int64
+	cliKey, installsKey     string
+	enginePath              string
+	engineSize, engineMTime int64
+	modelPath               string
+	modelSize, modelMTime   int64
+	desc                    inferyard.CandidateDescription
 }
 
 type fileStatSig struct {
@@ -99,12 +103,11 @@ func (s *Service) loadStudioReport(studioJSONPath string) (inferyard.StudioRepor
 	}
 	size, modTime := st.Size(), st.ModTime().UnixNano()
 	s.caches.mu.Lock()
-	if entry, ok := s.caches.reports[cleanPath]; ok && entry.size == size && entry.modTime == modTime {
-		copied := clone(entry.report)
-		s.caches.mu.Unlock()
-		return copied, st, nil
-	}
+	entry, hit := s.caches.reports[cleanPath]
 	s.caches.mu.Unlock()
+	if hit && entry.size == size && entry.modTime == modTime {
+		return cloneStudioReport(entry.report), st, nil
+	}
 
 	raw, err := os.ReadFile(cleanPath)
 	if err != nil {
@@ -117,13 +120,14 @@ func (s *Service) loadStudioReport(studioJSONPath string) (inferyard.StudioRepor
 		return inferyard.StudioReport{}, st, err
 	}
 	s.enrichStudioReportFromInputs(&report, filepath.Dir(cleanPath))
+	stored := cachedStudioReport{size: size, modTime: modTime, report: cloneStudioReport(report)}
 	s.caches.mu.Lock()
 	if s.caches.reports == nil {
 		s.caches.reports = map[string]cachedStudioReport{}
 	} else if len(s.caches.reports) >= 512 {
 		clear(s.caches.reports)
 	}
-	s.caches.reports[cleanPath] = cachedStudioReport{size: size, modTime: modTime, report: clone(report)}
+	s.caches.reports[cleanPath] = stored
 	s.caches.mu.Unlock()
 	return report, st, nil
 }
@@ -146,12 +150,12 @@ func (s *Service) CachedReportIndex(reference string) (*ReportIndex, bool) {
 		return nil, false
 	}
 	s.caches.mu.Lock()
-	defer s.caches.mu.Unlock()
 	entry, ok := s.caches.reports[cleanPath]
+	s.caches.mu.Unlock()
 	if !ok || entry.size != st.Size() || entry.modTime != st.ModTime().UnixNano() {
 		return nil, false
 	}
-	copied := clone(entry.report)
+	copied := cloneStudioReport(entry.report)
 	return &copied, true
 }
 
@@ -215,18 +219,21 @@ func (s *Service) cachedSpeedResultGet(batchPath, cliPath, planSHA string) (infe
 		return inferyard.ContextSpeedResult{}, false
 	}
 	s.caches.mu.Lock()
-	defer s.caches.mu.Unlock()
 	entry, ok := s.caches.speedResults[batchPath]
+	s.caches.mu.Unlock()
 	if !ok || entry.size != st.Size() || entry.modTime != st.ModTime().UnixNano() || entry.cliPath != cliPath || entry.planSHA != planSHA {
 		return inferyard.ContextSpeedResult{}, false
 	}
-	return clone(entry.result), true
+	return cloneContextSpeedResult(entry.result), true
 }
 
 func (s *Service) cachedSpeedResultPut(batchPath, cliPath, planSHA string, result inferyard.ContextSpeedResult) {
 	st, err := os.Stat(filepath.Join(batchPath, "batch.json"))
 	if err != nil || !st.Mode().IsRegular() {
 		return
+	}
+	stored := cachedSpeedResult{
+		size: st.Size(), modTime: st.ModTime().UnixNano(), cliPath: cliPath, planSHA: planSHA, result: cloneContextSpeedResult(result),
 	}
 	s.caches.mu.Lock()
 	defer s.caches.mu.Unlock()
@@ -235,9 +242,7 @@ func (s *Service) cachedSpeedResultPut(batchPath, cliPath, planSHA string, resul
 	} else if len(s.caches.speedResults) >= 256 {
 		clear(s.caches.speedResults)
 	}
-	s.caches.speedResults[batchPath] = cachedSpeedResult{
-		size: st.Size(), modTime: st.ModTime().UnixNano(), cliPath: cliPath, planSHA: planSHA, result: clone(result),
-	}
+	s.caches.speedResults[batchPath] = stored
 }
 
 func lstatSig(path string) (fileStatSig, error) {
@@ -267,13 +272,11 @@ func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
 		return cachedRunScan{}, false
 	}
 	s.caches.mu.Lock()
-	if entry, ok := s.caches.runs[dir]; ok && entry.batchPath == batch && entry.inputsSig == inSig && entry.manifestSig == manSig && entry.eventsSig == evSig {
-		copied := entry
-		copied.baseSummary = clone(entry.baseSummary)
-		s.caches.mu.Unlock()
-		return copied, true
-	}
+	entry, hit := s.caches.runs[dir]
 	s.caches.mu.Unlock()
+	if hit && entry.batchPath == batch && entry.inputsSig == inSig && entry.manifestSig == manSig && entry.eventsSig == evSig {
+		return cloneCachedRunScan(entry), true
+	}
 
 	r, err := evidence.ReadRun(dir, batch)
 	if err != nil {
@@ -338,16 +341,17 @@ func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
 	if score, ok := runScore(a.Progress.Cases, caseCategories(r.Inputs), str(v.Completeness) == "complete"); ok {
 		v.Score = &score
 	}
-	entry := cachedRunScan{
+	entry = cachedRunScan{
 		batchPath: batch, inputsSig: inSig, manifestSig: manSig, eventsSig: evSig, id: r.ID, path: r.Path, sealed: v.Sealed,
 		trialID: str(text(runDoc["trial_id"])), relation: str(text(runDoc["relation"])), parentRunID: str(text(runDoc["parent_run_id"])),
-		planTrialIDs: planTrials, baseSummary: clone(v), resumableByEvents: resumableByEvents,
+		planTrialIDs: planTrials, baseSummary: v, resumableByEvents: resumableByEvents,
 	}
 	s.storeCachedRunScan(dir, entry)
 	return entry, true
 }
 
 func (s *Service) storeCachedRunScan(dir string, entry cachedRunScan) {
+	copied := cloneCachedRunScan(entry)
 	s.caches.mu.Lock()
 	defer s.caches.mu.Unlock()
 	if s.caches.runs == nil {
@@ -355,7 +359,5 @@ func (s *Service) storeCachedRunScan(dir string, entry cachedRunScan) {
 	} else if len(s.caches.runs) >= 2048 {
 		clear(s.caches.runs)
 	}
-	copied := entry
-	copied.baseSummary = clone(entry.baseSummary)
 	s.caches.runs[dir] = copied
 }

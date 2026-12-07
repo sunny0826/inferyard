@@ -3,9 +3,9 @@ package core
 import (
 	"cmp"
 	"encoding/json"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/l10n"
 	"os"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -246,15 +246,7 @@ func (s *Service) signalOwnedPID(pid int64, sig os.Signal) error {
 	if s.processSignal != nil {
 		return s.processSignal(pid, sig)
 	}
-	process, err := os.FindProcess(int(pid))
-	if err != nil {
-		return err
-	}
-	defer process.Release()
-	if runtime.GOOS == "windows" || sig == os.Kill {
-		return process.Kill()
-	}
-	return process.Signal(sig)
+	return proctree.SignalPID(pid, sig)
 }
 
 func (s *Service) detachOrphanEntryLocked(e *orphanEngine, clearStoppedEngine bool) {

@@ -55,10 +55,6 @@ func (s *Service) forEachActiveEntryLocked(fn func(*engineEntry)) {
 	visit(s.engine)
 }
 
-func (s *Service) StartStandaloneEngine(req StandaloneStartRequest) (EngineState, *ApiError) {
-	return s.StartStandalone(s.ctx, req)
-}
-
 func (s *Service) ManagedServices() []EngineState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -144,27 +140,6 @@ func (s *Service) DiscardOrphanService(serviceID string) (EngineState, *ApiError
 		return EngineState{}, Err("invalid_request")
 	}
 	return s.discardOrphanByID(serviceID, Err("not_found"))
-}
-
-func (s *Service) StopAllManagedServices() {
-	s.mu.Lock()
-	var targets []*engineEntry
-	stopTarget := func(e *engineEntry) {
-		if e != nil && isActiveServiceState(e.state.State) {
-			s.stopEngineLocked(e)
-			targets = append(targets, e)
-		}
-	}
-	for _, entry := range s.services {
-		stopTarget(entry)
-	}
-	if s.engine != nil && normalizeEngineOrigin(s.engine.state.Origin) == EngineOriginStandalone {
-		stopTarget(s.engine)
-	}
-	s.mu.Unlock()
-	for _, entry := range targets {
-		<-entry.done
-	}
 }
 
 func (s *Service) ServiceLogTail(serviceID string, lines int) ([]string, *ApiError) {

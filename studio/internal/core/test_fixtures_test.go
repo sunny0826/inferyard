@@ -163,7 +163,7 @@ func mockAssetScanExec(models []inferyard.ScannedModel, engines []inferyard.Scan
 
 func assetTestExecFor(models *[]inferyard.ScannedModel) Executor {
 	return func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
@@ -322,7 +322,7 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 			if cfg.totalCLICalls != nil {
 				cfg.totalCLICalls.Add(1)
 			}
-			if out, ok := version(args); ok {
+			if out, ok := cliVersionReply(args); ok {
 				return out, nil
 			}
 			if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {

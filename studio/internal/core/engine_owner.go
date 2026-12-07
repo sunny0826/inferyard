@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"encoding/json"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/l10n"
 	"net/url"
 	"os"
@@ -64,11 +65,11 @@ func lockEngineOwner(path string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := lockOwnerFile(f); err != nil {
+	if err := proctree.LockFile(f); err != nil {
 		f.Close()
 		return nil, err
 	}
-	return func() { unlockOwnerFile(f); f.Close() }, nil
+	return func() { proctree.UnlockFile(f); f.Close() }, nil
 }
 
 func ownerToEngineState(owner engineOwner, state, origin, serviceID, logPath string, port int, adopted bool, failure *ApiError) EngineState {
@@ -304,5 +305,5 @@ func (s *Service) processTicks(pid int64) (int64, error) {
 	if s.identityReader != nil {
 		return s.identityReader(pid)
 	}
-	return processStartTicks(pid)
+	return proctree.StartTicks(pid)
 }

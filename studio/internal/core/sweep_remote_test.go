@@ -232,7 +232,7 @@ func TestRemoteJobKeepsRecordedCompleteness(t *testing.T) {
 	rt := &RemoteNodeRuntime{}
 	upsertRemoteJob(rt, RemoteNodeJob{Task: RunTask{TaskId: "j", State: "running"}})
 	upsertRemoteJob(rt, RemoteNodeJob{Task: RunTask{TaskId: "j", State: "done"}, Completeness: "partial", RemoteReportID: "r"})
-	if job := cloneRemoteJob(rt.Jobs[0]); job.Completeness != "partial" || remoteJobComplete(job) {
+	if job := clone(rt.Jobs[0]); job.Completeness != "partial" || remoteJobComplete(job) {
 		t.Fatalf("partial run treated as complete: %+v", job)
 	}
 }

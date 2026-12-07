@@ -109,7 +109,7 @@ func engineServiceCtx(t *testing.T, ctx context.Context, workspace string) *Serv
 	settings := filepath.Join(t.TempDir(), "settings.json")
 	mustWriteFile(t, settings, []byte(`{"workspace_root": `+strconv.Quote(workspace)+`}`), 0o600)
 	s, err := New(ctx, Options{SettingsPath: settings, EngineStartTimeout: 3 * time.Second, Execute: func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		if out, ok := version(args); ok {
+		if out, ok := cliVersionReply(args); ok {
 			return out, nil
 		}
 		if out, ok := engineFixtureDescription(args); ok {

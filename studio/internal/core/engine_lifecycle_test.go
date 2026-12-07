@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/inferyard"
 	"net/http"
 	"os"
@@ -48,7 +49,7 @@ func TestOrderedShutdownDrainsRealRunBeforeEngine(t *testing.T) {
 	s.mu.Unlock()
 	s.clearProbeCache()
 	s.setExec(func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if out, ok := engineFixtureDescription(args); ok {
@@ -77,7 +78,7 @@ func TestOrderedShutdownDrainsRealRunBeforeEngine(t *testing.T) {
 	if s.Engine().State != "stopped" || s.engine.cmd.ProcessState == nil {
 		t.Fatal("shutdown returned before engine reaped")
 	}
-	if _, e := processStartTicks(engine.Pid); !os.IsNotExist(e) {
+	if _, e := proctree.StartTicks(engine.Pid); !os.IsNotExist(e) {
 		t.Fatalf("process survived: %v", e)
 	}
 	if _, e := s.StartRuns(StartRunsRequest{ConfigPaths: []string{cfg}, AllowSingleBundle: ptr(true)}); e == nil {
@@ -96,7 +97,7 @@ func TestBindingRecoveryAcrossRestartAndCrash(t *testing.T) {
 	_, apiErr := s.StartEngine(candidate)
 	mustAPI(t, apiErr)
 	engine := pollEngine(t, s, "running")
-	ticks, err := processStartTicks(engine.Pid)
+	ticks, err := proctree.StartTicks(engine.Pid)
 	must(t, err)
 	bound := filepath.Join(workspace, "bound", "zh-core-1")
 	content := []byte(fmt.Sprintf("[endpoint]\nserver_pid = %d\nprocess_start_ticks = %d\n", engine.Pid, ticks))

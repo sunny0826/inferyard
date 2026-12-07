@@ -34,7 +34,7 @@ func TestPrepareSweepAvoidsDoubleDeviceCheckAndReusesRecentSnapshot(t *testing.T
 
 	var deviceCalls atomic.Int32
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
@@ -102,7 +102,7 @@ func TestAsyncExclusivityNonBlockingAndNoCrossRunContamination(t *testing.T) {
 	t.Cleanup(unblockExec1)
 	var execCalls atomic.Int32
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if execCalls.Add(1) == 1 {

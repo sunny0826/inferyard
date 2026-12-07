@@ -211,8 +211,6 @@ func validOpaqueRemotePath(value string) bool {
 	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0)
 }
 
-func cloneRemoteJob(job RemoteNodeJob) RemoteNodeJob { return clone(job) }
-
 func snapshotRemoteRuntime(runtime *RemoteNodeRuntime) NodeSnapshot {
 	runtime.mu.RLock()
 	defer runtime.mu.RUnlock()

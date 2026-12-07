@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"inferyard/studio/internal/core/proctree"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -369,13 +370,13 @@ func descendantPIDsOf(rootPID int) []int {
 	if runtime.GOOS == "windows" || rootPID <= 0 {
 		return nil
 	}
-	rows, err := engineProcessTable()
+	rows, err := proctree.Table()
 	if err != nil {
 		return nil
 	}
 	children := map[int64][]int64{}
 	for _, r := range rows {
-		children[r.parent] = append(children[r.parent], r.pid)
+		children[r.Parent] = append(children[r.Parent], r.PID)
 	}
 	var out []int
 	queue := []int64{int64(rootPID)}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/inferyard"
 	"net"
 	"net/url"
@@ -232,7 +233,7 @@ func validateEngineArgsCredentials(args []string) *ApiError {
 		case "--api-key", "--api-key-file", "--password", "--token", "-hft", "--hf-token":
 			return Err("engine_credentials_forbidden")
 		}
-		if strings.HasPrefix(option, "sk-") || strings.HasPrefix(val, "sk-") || hasEmbeddedURLCredentials(arg) {
+		if strings.HasPrefix(option, "sk-") || strings.HasPrefix(val, "sk-") || proctree.HasEmbeddedURLCredentials(arg) {
 			return Err("engine_credentials_forbidden")
 		}
 	}
@@ -398,8 +399,8 @@ func (s *Service) Readiness() Readiness {
 	}
 }
 
-func (s *Service) FirstRun() bool    { return firstRun(s.userSettings()) }
-func firstRun(u UserSettings) bool   { return u.WorkspaceRoot == nil }
+func (s *Service) FirstRun() bool  { return firstRun(s.userSettings()) }
+func firstRun(u UserSettings) bool { return u.WorkspaceRoot == nil }
 
 func (s *Service) Provision() (SettingsResponse, *ApiError) {
 	s.settingsMu.Lock()

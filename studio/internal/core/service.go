@@ -38,87 +38,26 @@ type preparingService struct {
 	gpuLayers         *int
 }
 
+// Service coordinates Studio's local and remote runtime state.
+// Mutable domain state and lock discipline are partitioned into single-owner
+// components defined in service_state.go.
 type Service struct {
-	paths                                                                    *BoundPaths
-	orphan                                                                   *orphanEngine
-	identityReader                                                           func(int64) (int64, error)
-	processSignal                                                            func(int64, os.Signal) error
-	orphanStopTimeout                                                        time.Duration
-	execMu                                                                   sync.RWMutex
-	registryRootsFn                                                          func(string) []string
-	ctx                                                                      context.Context
-	cancel                                                                   context.CancelFunc
-	closing, execClosed, updateApplying                                      bool
-	shutdownOnce                                                             sync.Once
-	shutdownDone, queueDone                                                  chan struct{}
-	speedPreparing, execWG, postSetupWG                                      sync.WaitGroup
-	activeSweep, activeSweepNode                                             string
-	sweepCancel                                                              context.CancelFunc
-	sweepUserCancelled                                                       bool
-	sweepDone                                                                chan struct{}
-	sweepTarget                                                              sweepTarget
-	mu, settingsMu, presetsMu, exclusivityMu                                 sync.Mutex
-	reportSem                                                                chan struct{}
-	sweepIOMu                                                                sync.RWMutex
-	settings                                                                 UserSettings
-	keepServicesOnShutdown                                                   *bool
-	exitNotices                                                              []ServiceExitNotice
-	exitNoticesLoaded                                                        bool
-	adoptPollInterval, runtimeMemInterval                                    time.Duration
-	settingsPath                                                             string
-	execFn                                                                   Executor
-	execStreamFn                                                             func(context.Context, func(string), string, ...string) (inferyard.Execution, error)
-	Bus                                                                      *EventBus
-	device                                                                   DeviceResponse
-	deviceGeneration                                                         uint64
-	assets                                                                   AssetsState
-	assetsGen                                                                uint64
-	history                                                                  RunHistoryResponse
-	rebuilding                                                               bool
-	runs                                                                     []*runEntry
-	downloads                                                                []*downloadEntry
-	deletingAssets                                                           int
-	engine                                                                   *engineEntry
-	services                                                                 map[string]*engineEntry
-	orphanedServices                                                         map[string]*orphanEngine
-	reservedPorts                                                            map[int]bool
-	preparingServices                                                        map[string]preparingService
-	engineTimeout                                                            time.Duration
-	wake                                                                     chan struct{}
-	hostStatePath                                                            string
-	checkMu                                                                  sync.Mutex
-	checks                                                                   map[string]engineCheckEntry
-	checkInflight                                                            map[string]bool
-	checkNames                                                               []engineCheckTarget
-	checkCLI                                                                 string
-	checkGeneration                                                          uint64
-	checkSupported                                                           bool
-	checkSem                                                                 chan struct{}
-	checkRetry                                                               time.Duration
-	probeMu, probeExecMu, serveProbeExecMu, probeCacheDiskMu, progressExecMu sync.Mutex
-	workerPool                                                               *inferyard.WorkerPool
-	probeCachePath                                                           string
-	probeGen                                                                 uint64
-	probePath, probeVersion, lastProbeVersion                                string
-	probeSize, probeModTime                                                  int64
-	probeCheckedAt                                                           time.Time
-	probeResult                                                              InferyardProbe
-	serveProbePath, serveProbeVersion                                        string
-	serveProbeSize, serveProbeModTime                                        int64
-	serveProbeChecked                                                        time.Time
-	serveSupported                                                           bool
-	updater                                                                  *updateManager
-	engineUpdater                                                            *engineUpdateManager
-	cliInstallMu, envMu                                                      sync.Mutex
-	envState                                                                 EnvironmentState
-	envCancel                                                                context.CancelFunc
-	envDone                                                                  chan struct{}
-	envRunID                                                                 uint64
-	envWaitHook                                                              func(uint64)
-	envAutoOnce                                                              sync.Once
-	envAutoEnabled                                                           bool
-	caches                                                                   serviceCaches
-	nodes                                                                    *NodeManager
+	paths            *BoundPaths
+	Bus              *EventBus
+	mu               sync.Mutex
+	serviceLifecycle // Lifecycle context, closing flag, shutdown/queue coordination.
+	settingsState    // User settings, settingsMu, and settings file path.
+	engineRuntime    // Local primary engine, managed services, orphans, and process hooks.
+	engineCheckState // Engine eligibility verification cache and concurrency gate.
+	cliProbeState    // InferYard CLI version and serve-capability probe cache.
+	envSetupState    // Environment provisioning and CLI installation orchestration.
+	sweepRuntime     // Active Config Sweep coordination and sweep store I/O lock.
+	workspaceRuntime // Local device, assets, history, runs, downloads, presets, exclusivity.
+	execRuntime      // CLI executor hooks, worker pool, and shutdown waitgroups.
+	caches           serviceCaches
+	updater          *updateManager
+	engineUpdater    *engineUpdateManager
+	nodes            *NodeManager
 }
 
 func New(ctx context.Context, o Options) (*Service, error) {
@@ -166,14 +105,23 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	execBase, execStreamBase := o.Execute, o.ExecStream
 	serviceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &Service{
-		ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{}),
-		reportSem: make(chan struct{}, 1), settingsPath: o.SettingsPath, workerPool: workerPool,
-		execFn: execBase, execStreamFn: execStreamBase,
-		probeCachePath: probeCachePath, Bus: NewEventBus(), wake: make(chan struct{}, 1), hostStatePath: o.HostStatePath,
-		engineTimeout: o.EngineStartTimeout, services: map[string]*engineEntry{}, orphanedServices: map[string]*orphanEngine{},
-		reservedPorts: map[int]bool{}, preparingServices: map[string]preparingService{},
-		checks: map[string]engineCheckEntry{}, checkInflight: map[string]bool{}, checkSupported: true,
-		checkSem: make(chan struct{}, 2), checkRetry: time.Minute,
+		Bus: NewEventBus(),
+		serviceLifecycle: serviceLifecycle{
+			ctx:          serviceCtx,
+			cancel:       cancel,
+			shutdownDone: make(chan struct{}),
+			queueDone:    make(chan struct{}),
+		},
+		settingsState:    settingsState{settingsPath: o.SettingsPath},
+		engineRuntime:    newEngineRuntime(o),
+		engineCheckState: newEngineCheckState(),
+		cliProbeState:    cliProbeState{probeCachePath: probeCachePath},
+		workspaceRuntime: newWorkspaceRuntime(o.HostStatePath),
+		execRuntime: execRuntime{
+			execFn:       execBase,
+			execStreamFn: execStreamBase,
+			workerPool:   workerPool,
+		},
 	}
 	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
 	if raw, err := os.ReadFile(o.SettingsPath); err == nil {
@@ -193,7 +141,6 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		s.settings = s.paths.bind(s.settings)
 		s.registryRootsFn = func(string) []string { return []string{s.paths.Engines} }
 	}
-	s.identityReader, s.processSignal, s.orphanStopTimeout = o.ProcessStartTicks, o.SignalProcess, o.OrphanStopTimeout
 	nodes, err := newNodeManager(s, o.RemoteHub)
 	if err != nil {
 		cancel()
@@ -205,7 +152,6 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	s.nodes = nodes
 	s.loadPersistedProbeCache()
 	s.detectEngineOwner()
-	s.history = RunHistoryResponse{ScannedAt: now(), Batches: []BatchSummary{}, StandaloneRuns: []RunSummary{}}
 	go s.runQueue()
 	go func() {
 		select {

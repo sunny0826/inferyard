@@ -162,7 +162,7 @@ func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
 	_, err := s.CheckForUpdate(context.Background())
 	must(t, err)
 
-	st, err := s.DownloadUpdate(context.Background())
+	st, err := s.updater.downloadUpdate(context.Background(), true)
 	if err == nil || st.State != UpdateError || st.ErrorCode != "update_checksum_mismatch" || st.FallbackPath != "" {
 		t.Fatalf("expected checksum mismatch with empty fallback, got state=%+v err=%v", st, err)
 	}
@@ -173,7 +173,7 @@ func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
 	m.serveCorrupted.Store(false)
 	m.slowDownload.Store(true)
 	dlDone := make(chan struct{})
-	go func() { _, _ = s.DownloadUpdate(context.Background()); close(dlDone) }()
+	go func() { _, _ = s.updater.downloadUpdate(context.Background(), true); close(dlDone) }()
 	wait(t, func() bool { return s.UpdateStatus().State == UpdateDownloading })
 	cancelled := s.CancelUpdate()
 	<-dlDone
@@ -185,7 +185,7 @@ func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
 	}
 
 	m.slowDownload.Store(false)
-	st, err = s.DownloadUpdate(context.Background())
+	st, err = s.updater.downloadUpdate(context.Background(), true)
 	if err != nil || st.State != UpdateReadyToApply || st.DownloadedBytes != int64(len(goodPayload)) {
 		t.Fatalf("retry download failed: state=%+v err=%v", st, err)
 	}

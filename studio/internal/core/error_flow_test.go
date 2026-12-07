@@ -158,7 +158,7 @@ func TestInstallAndUpgradeSanitizeUTF8MultiByteANSIAndCredentials(t *testing.T) 
 		s := installService(t, func(context.Context, string, ...string) (inferyard.Execution, error) {
 			return inferyard.Execution{}, errors.New("not found")
 		})
-		_, apiErr := s.InstallCLI(context.Background(), nil)
+		_, apiErr := installCLIForTest(s, context.Background(), nil)
 		assertCleanTail(t, "InstallCLI", apiErr)
 	})
 

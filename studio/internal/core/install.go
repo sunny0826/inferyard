@@ -2,6 +2,9 @@ package core
 
 import (
 	"context"
+	"inferyard/studio/internal/core/proctree"
+	"inferyard/studio/internal/core/sysproxy"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/l10n"
 	"os"
 	"os/exec"
@@ -53,14 +56,14 @@ func applyInstallMirrorEnv(environ []string, source, explicitProxy string) []str
 }
 
 var (
-	installHTTPDo        = defaultInstallHTTPDo
+	installHTTPDo        = sysproxy.DefaultInstallHTTPDo
 	installLookPath      = exec.LookPath
 	installStat          = os.Stat
 	installCommandOutput = func(ctx context.Context, path string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
-		configureSubprocessGroup(cmd)
-		proxy := installProxyFromContext(ctx)
-		env := stripInstallColorEnv(applyInstallProxyConfigEnv(os.Environ(), effectiveSubprocessProxyConfig(proxy)))
+		proctree.ConfigureSubprocessGroup(cmd)
+		proxy := sysproxy.InstallProxyFromContext(ctx)
+		env := sysproxy.StripInstallColorEnv(sysproxy.ApplyInstallProxyConfigEnv(os.Environ(), sysproxy.EffectiveSubprocessConfig(proxy)))
 		cmd.Env = applyInstallMirrorEnv(env, installDownloadSourceFromContext(ctx), proxy)
 		return cmd.CombinedOutput()
 	}
@@ -165,36 +168,36 @@ func FindUV(toolsDir string) string {
 	return ""
 }
 
-func parseUVVersion(raw string) (semver, bool) {
+func parseUVVersion(raw string) (version.Semver, bool) {
 	fields := strings.Fields(strings.TrimSpace(raw))
 	if len(fields) < 2 {
-		return semver{}, false
+		return version.Semver{}, false
 	}
 	if exe := strings.ToLower(fields[0]); exe != "uv" && exe != "uv.exe" {
-		return semver{}, false
+		return version.Semver{}, false
 	}
 	verToken, _, _ := strings.Cut(fields[1], "+")
-	return parseSemver(verToken)
+	return version.ParseSemver(verToken)
 }
 
-func probeUVVersion(ctx context.Context, path string) (semver, bool) {
+func probeUVVersion(ctx context.Context, path string) (version.Semver, bool) {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := installCommandOutput(probeCtx, path, "--version")
 	if err != nil {
-		return semver{}, false
+		return version.Semver{}, false
 	}
 	return parseUVVersion(string(out))
 }
 
 func findCompatibleUV(ctx context.Context, toolsDir string) (string, bool) {
-	minVer, hasMin := parseSemver(uvRelease)
+	minVer, hasMin := version.ParseSemver(uvRelease)
 	sawIncompatible := false
 	for _, cand := range uvCandidatePaths(toolsDir) {
 		if !hasMin {
 			return cand, false
 		}
-		if ver, ok := probeUVVersion(ctx, cand); ok && compareSemver(ver, minVer) >= 0 {
+		if ver, ok := probeUVVersion(ctx, cand); ok && version.CompareSemver(ver, minVer) >= 0 {
 			return cand, sawIncompatible
 		}
 		sawIncompatible = true
@@ -215,24 +218,6 @@ func (s *Service) inspectCLIForInstall(u UserSettings) (string, *InferyardProbe)
 		}
 	}
 	return "", outdated
-}
-
-func (s *Service) InstallCLI(ctx context.Context, onStatus func(string)) (string, *ApiError) {
-	s.cliInstallMu.Lock()
-	defer s.cliInstallMu.Unlock()
-	var onProgress func(installProgress)
-	if onStatus != nil {
-		onProgress = func(p installProgress) {
-			if p.Message != "" {
-				onStatus(p.Message)
-			}
-		}
-	}
-	path, apiErr := s.installCLILocked(ctx, onProgress)
-	if apiErr == nil {
-		s.finishDirectCLIInstall(ctx)
-	}
-	return path, apiErr
 }
 
 func (s *Service) installCLILocked(ctx context.Context, onProgress func(installProgress)) (string, *ApiError) {
@@ -260,7 +245,7 @@ func (s *Service) installCLILocked(ctx context.Context, onProgress func(installP
 	reportMsg := func(message string) { report(message, nil) }
 	toolsDir := filepath.Join(filepath.Dir(s.settingsPath), "tools")
 	initialSettings := s.userSettings()
-	ctx = withInstallProxy(ctx, str(initialSettings.DownloadProxy))
+	ctx = sysproxy.WithInstallProxy(ctx, str(initialSettings.DownloadProxy))
 	ctx = withInstallDownloadSource(ctx, initialSettings.DownloadSource)
 	initialCLIPath := str(initialSettings.InferyardPath)
 	reusable, outdated := s.inspectCLIForInstall(initialSettings)
@@ -268,7 +253,7 @@ func (s *Service) installCLILocked(ctx context.Context, onProgress func(installP
 		return s.finishInstall(ctx, initialCLIPath, reusable, reportMsg)
 	}
 	targetVersion := strings.TrimPrefix(strings.TrimSpace(Version), "v")
-	if _, ok := parseSemver(targetVersion); !ok {
+	if _, ok := version.ParseSemver(targetVersion); !ok {
 		return "", &ApiError{Code: "install_version_unknown", Message: l10n.TR("core.install.err.version_unknown")}
 	}
 	if !s.beginExec() {

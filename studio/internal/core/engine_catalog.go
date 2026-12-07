@@ -2,6 +2,7 @@ package core
 
 import (
 	"cmp"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/l10n"
 	"sort"
 	"strings"
@@ -275,14 +276,14 @@ func EngineFamilyHomepageURL(family, name, version, distribution string) string 
 	return engineHomepageURL(DefaultEngineCatalog(), family, name, version, distribution)
 }
 
-func engineHomepageURL(catalog *EngineCatalogRegistry, family, name, version, distribution string) string {
+func engineHomepageURL(catalog *EngineCatalogRegistry, family, name, ver, distribution string) string {
 	if catalog == nil {
 		return ""
 	}
 	familyID := strings.ToLower(strings.TrimSpace(family))
 	fam, ok := catalog.FamilyByID(familyID)
 	if !ok {
-		if familyID = normalizeCatalogFamilyID(family, name); familyID == "" {
+		if familyID = version.NormalizeCatalogFamilyID(family, name); familyID == "" {
 			return ""
 		}
 		if fam, ok = catalog.FamilyByID(familyID); !ok {
@@ -290,7 +291,7 @@ func engineHomepageURL(catalog *EngineCatalogRegistry, family, name, version, di
 		}
 	}
 	if familyID == "llama-cpp" {
-		if IsPrismLlamaEngine(name, version, distribution) {
+		if IsPrismLlamaEngine(name, ver, distribution) {
 			return "https://github.com/PrismML-Eng/llama.cpp"
 		}
 		return "https://github.com/ggml-org/llama.cpp"

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"inferyard/studio/internal/core/sysproxy"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/l10n"
 	"io"
 	"net/http"
@@ -84,7 +86,7 @@ func validateUpdateURL(raw string, allowInsecureHTTP bool) bool {
 }
 
 func newProxyHTTPClient(proxyRaw string, timeout time.Duration) (*http.Client, error) {
-	tr := &http.Transport{Proxy: systemFallbackProxyFunc}
+	tr := &http.Transport{Proxy: sysproxy.FallbackProxyFunc}
 	if trimmed := strings.TrimSpace(proxyRaw); trimmed != "" {
 		if !ValidateDownloadProxy(trimmed) {
 			return nil, errors.New("invalid proxy")
@@ -263,7 +265,7 @@ func (m *updateManager) checkForUpdate(ctx context.Context, manual bool) (Update
 }
 
 func (m *updateManager) fetchLatestRelease(ctx context.Context, currentVerRaw, proxyRaw string) (UpdateRelease, bool, error) {
-	currentVer, ok := parseSemver(currentVerRaw)
+	currentVer, ok := version.ParseSemver(currentVerRaw)
 	if !ok {
 		return UpdateRelease{}, false, &updateCheckError{
 			code:    "update_version_invalid",
@@ -305,7 +307,7 @@ func acceptHeaderForUpdateURL(raw string) string {
 	return "application/json"
 }
 
-func (m *updateManager) fetchReleaseFromURL(ctx context.Context, client *http.Client, targetURL string, currentVer semver) (UpdateRelease, bool, bool, error) {
+func (m *updateManager) fetchReleaseFromURL(ctx context.Context, client *http.Client, targetURL string, currentVer version.Semver) (UpdateRelease, bool, bool, error) {
 	if !validateUpdateURL(targetURL, m.opts.AllowInsecureHTTP) {
 		return UpdateRelease{}, false, false, newUpdateErr("update_invalid_url", "core.update.err.invalid_url")
 	}
@@ -314,7 +316,7 @@ func (m *updateManager) fetchReleaseFromURL(ctx context.Context, client *http.Cl
 		return UpdateRelease{}, false, false, newUpdateErr("update_check_failed", "core.update.err.check_request_failed", err)
 	}
 	req.Header.Set("Accept", acceptHeaderForUpdateURL(targetURL))
-	req.Header.Set("User-Agent", "InferYard-Studio/"+currentVer.string())
+	req.Header.Set("User-Agent", "InferYard-Studio/"+currentVer.String())
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -350,14 +352,14 @@ func (m *updateManager) fetchReleaseFromURL(ctx context.Context, client *http.Cl
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return UpdateRelease{}, false, false, newUpdateErr("update_parse_failed", "core.update.err.parse_failed", err)
 	}
-	latestVer, ok := parseSemver(payload.TagName)
-	if payload.Draft || payload.Prerelease || !ok || compareSemver(latestVer, currentVer) <= 0 {
+	latestVer, ok := version.ParseSemver(payload.TagName)
+	if payload.Draft || payload.Prerelease || !ok || version.CompareSemver(latestVer, currentVer) <= 0 {
 		return UpdateRelease{}, false, false, nil
 	}
 
 	rel := UpdateRelease{
-		Version: latestVer.string(), TagName: payload.TagName,
-		Name: cmp.Or(strings.TrimSpace(payload.Name), "v"+latestVer.string()),
+		Version: latestVer.String(), TagName: payload.TagName,
+		Name:  cmp.Or(strings.TrimSpace(payload.Name), "v"+latestVer.String()),
 		Notes: strings.TrimSpace(payload.Body), PublishedAt: payload.PublishedAt,
 	}
 	if validateUpdateURL(payload.HTMLURL, m.opts.AllowInsecureHTTP) {

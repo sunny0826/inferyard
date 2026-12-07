@@ -120,7 +120,7 @@ func (f *localQueueFixture) description() inferyard.Execution {
 }
 
 func (f *localQueueFixture) execute(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
-	if out, ok := version(args); ok {
+	if out, ok := cliVersionReply(args); ok {
 		return out, nil
 	}
 	if len(args) > 1 && args[0] == "config" && args[1] == "describe" {

@@ -91,17 +91,8 @@ func TestRemoteReportsIsolationComparisonAndOfflineRouting(t *testing.T) {
 	if all, err := svc.AllReports(); err != nil || len(all) != 3 {
 		t.Fatalf("unified reports mismatch: reports=%+v err=%v", all, err)
 	}
-	if best, ok := svc.BestSpeedForNode("node-a", model, "llama.cpp"); !ok || best.TokensPerSecond != 60 || best.TTFTMs != nil {
-		t.Fatalf("node A evidence polluted or TTFT fabricated: best=%+v ok=%v", best, ok)
-	}
-	if best, ok := svc.BestSpeedForNode("node-b", model, "llama.cpp"); !ok || best.TokensPerSecond != 80 {
-		t.Fatalf("node B evidence polluted: best=%+v ok=%v", best, ok)
-	}
-	if best, ok := svc.BestSpeedForNode(LocalNodeID, "Qwen3.gguf", "llama.cpp"); !ok || best.TokensPerSecond != 999 {
-		t.Fatalf("local evidence polluted: best=%+v ok=%v", best, ok)
-	}
 	if best, ok := svc.BestSpeedFor("Qwen3.gguf", "llama.cpp"); !ok || best.TokensPerSecond != 999 {
-		t.Fatalf("legacy local evidence changed: best=%+v ok=%v", best, ok)
+		t.Fatalf("local evidence polluted by imported remote reports: best=%+v ok=%v", best, ok)
 	}
 
 	cmp, apiErr := svc.CompareReports(summaryA.ReportRef, RemoteReportReference("node-b", "report-shared"))

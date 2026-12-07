@@ -151,19 +151,19 @@ func TestSweepRound3Regressions(t *testing.T) {
 		t.Fatalf("run-A borrowed run-B QualityComplete: err=%v metrics=%+v", err, loaded.Items[0].Metrics)
 	}
 	saveLegacy("legacy-list", "run-B")
-	listRecs, apiErr := env.s.ListSweeps()
+	listRecs, _, apiErr := env.s.ListSweepsStatus()
 	mustAPI(t, apiErr)
 	foundExact := false
 	for _, r := range listRecs {
 		if r.ID == "legacy-list" {
 			foundExact = true
 			if r.Items[0].Metrics.QualityComplete != nil {
-				t.Fatal("ListSweeps unexpectedly read reports to backfill QualityComplete")
+				t.Fatal("ListSweepsStatus unexpectedly read reports to backfill QualityComplete")
 			}
 		}
 	}
 	if !foundExact {
-		t.Fatal("legacy-list missing from ListSweeps")
+		t.Fatal("legacy-list missing from ListSweepsStatus")
 	}
 	if loaded, err := env.s.LoadSweep("legacy-list"); err != nil || loaded.Items[0].Metrics.QualityComplete == nil || !*loaded.Items[0].Metrics.QualityComplete {
 		t.Fatalf("LoadSweep did not backfill exact match: err=%v metrics=%+v", err, loaded.Items[0].Metrics)

@@ -230,9 +230,10 @@ func (s *Service) workspaceProgressSignature(u UserSettings, p InferyardProbe) (
 
 func (s *Service) cachedProgressHit(sig string) (ProgressResponse, bool) {
 	s.caches.mu.Lock()
-	defer s.caches.mu.Unlock()
-	if s.caches.progress != nil && s.caches.progress.signature == sig {
-		return clone(s.caches.progress.response), true
+	entry := s.caches.progress
+	s.caches.mu.Unlock()
+	if entry != nil && entry.signature == sig {
+		return cloneProgressResponse(entry.response), true
 	}
 	return ProgressResponse{}, false
 }
@@ -261,8 +262,9 @@ func (s *Service) ProgressCached(ctx context.Context) (ProgressResponse, *ApiErr
 		return resp, apiErr
 	}
 	if postSig, postOK := s.workspaceProgressSignature(u, p); preOK && postOK && preSig == postSig {
+		entry := &cachedProgressEntry{signature: postSig, response: cloneProgressResponse(resp)}
 		s.caches.mu.Lock()
-		s.caches.progress = &cachedProgressEntry{signature: postSig, response: clone(resp)}
+		s.caches.progress = entry
 		s.caches.mu.Unlock()
 	}
 	return resp, nil

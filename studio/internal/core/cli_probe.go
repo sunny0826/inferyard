@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -25,84 +26,6 @@ type persistedCLIProbeCache struct {
 	ServeSupported bool   `json:"serve_supported,omitempty"`
 }
 
-func parseCLISemver(raw string) (ver semver, prerelease bool, ok bool) {
-	trimmed := strings.TrimPrefix(strings.TrimSpace(raw), "v")
-	if trimmed == "" {
-		return semver{}, false, false
-	}
-	if base, build, hasBuild := strings.Cut(trimmed, "+"); hasBuild {
-		if !validBuildMetadata(build) {
-			return semver{}, false, false
-		}
-		trimmed = base
-	}
-	if base, pre, hasPre := strings.Cut(trimmed, "-"); hasPre {
-		if pre == "" {
-			return semver{}, false, false
-		}
-		prerelease, trimmed = true, base
-	} else {
-		parts := strings.Split(trimmed, ".")
-		if len(parts) == 4 && strings.HasPrefix(parts[3], "dev") && allDigits(parts[3][3:]) {
-			prerelease, trimmed = true, strings.Join(parts[:3], ".")
-		} else if len(parts) == 3 {
-			if corePatch, okSuffix := splitPEP440Prerelease(parts[2]); okSuffix {
-				prerelease, parts[2] = true, corePatch
-				trimmed = strings.Join(parts, ".")
-			}
-		}
-	}
-	ver, ok = parseSemver(trimmed)
-	return ver, prerelease, ok
-}
-
-func validBuildMetadata(s string) bool {
-	if s == "" {
-		return false
-	}
-	for seg := range strings.SplitSeq(s, ".") {
-		if seg == "" {
-			return false
-		}
-		for i := range len(seg) {
-			c := seg[i]
-			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-') {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func allDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func splitPEP440Prerelease(patch string) (string, bool) {
-	idx := 0
-	for idx < len(patch) && patch[idx] >= '0' && patch[idx] <= '9' {
-		idx++
-	}
-	if idx == 0 || idx == len(patch) {
-		return "", false
-	}
-	suffix := patch[idx:]
-	for _, tag := range []string{"rc", "a", "b"} {
-		if strings.HasPrefix(suffix, tag) && allDigits(suffix[len(tag):]) {
-			return patch[:idx], true
-		}
-	}
-	return "", false
-}
-
 func cliOutdatedError(cliVersion *string) *ApiError {
 	details := map[string]any{}
 	cur := strings.TrimSpace(str(cliVersion))
@@ -110,7 +33,7 @@ func cliOutdatedError(cliVersion *string) *ApiError {
 	if cur != "" {
 		details["cli_version"] = cur
 	}
-	if _, ok := parseSemver(req); ok {
+	if _, ok := version.ParseSemver(req); ok {
 		details["required_version"] = req
 	} else {
 		req = ""
@@ -187,12 +110,12 @@ func (s *Service) probeCLI(path string) InferyardProbe {
 	if e != nil {
 		return InferyardProbe{Path: &p, Status: "version_failed"}
 	}
-	if studioVer, ok := parseSemver(Version); ok {
-		cliVer, pre, ok := parseCLISemver(v)
+	if studioVer, ok := version.ParseSemver(Version); ok {
+		cliVer, pre, ok := version.ParseCLISemver(v)
 		if !ok {
 			return InferyardProbe{Path: &p, Version: &v, Source: source, Status: "version_failed"}
 		}
-		if c := compareSemver(cliVer, studioVer); c < 0 || (c == 0 && pre) {
+		if c := version.CompareSemver(cliVer, studioVer); c < 0 || (c == 0 && pre) {
 			return InferyardProbe{Path: &p, Version: &v, Source: source, Status: "outdated"}
 		}
 	}

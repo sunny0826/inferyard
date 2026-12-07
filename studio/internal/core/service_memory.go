@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"inferyard/studio/internal/core/proctree"
 	"math"
 	"os/exec"
 	"runtime"
@@ -374,7 +375,7 @@ func defaultSampleProcessTreeRSSGB(pids []int) *float64 {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
-	clean := uniquePositivePIDs(pids)
+	clean := proctree.UniquePositivePIDs(pids)
 	if len(clean) == 0 {
 		return nil
 	}
@@ -409,21 +410,6 @@ func parsePSRSSOutputGB(output []byte) *float64 {
 	}
 	rounded := max(math.Round((float64(totalKB)/kibPerGiB)*100)/100, 0.01)
 	return &rounded
-}
-
-func uniquePositivePIDs(pids []int) []int {
-	if len(pids) == 0 {
-		return nil
-	}
-	seen := make(map[int]bool, len(pids))
-	out := make([]int, 0, len(pids))
-	for _, pid := range pids {
-		if pid > 0 && !seen[pid] {
-			seen[pid] = true
-			out = append(out, pid)
-		}
-	}
-	return out
 }
 
 func entryProcessPIDsLocked(e *engineEntry) []int {
@@ -462,4 +448,6 @@ func (s *Service) maybeSampleRuntimeMemory(e *engineEntry, lastSample *time.Time
 	s.Bus.Publish("services.memory", map[string]any{"services": s.managedServicesLocked(), "engine": clone(e.state)})
 }
 
-func equalFloatPtr(a, b *float64) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func equalFloatPtr(a, b *float64) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}

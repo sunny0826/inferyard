@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"reflect"
@@ -44,7 +45,7 @@ func TestLocalQueueReusesOwnedEngineWithinGroupAndHandoffsAcrossGroups(t *testin
 			if len(allPIDs) != 3 || allPIDs[2] == pids[0] || f.s.Engine().Pid != allPIDs[2] {
 				t.Fatalf("expected fresh engine pid for new group, got %v eng=%+v", allPIDs, f.s.Engine())
 			}
-			if _, err := processStartTicks(pids[0]); !os.IsNotExist(err) {
+			if _, err := proctree.StartTicks(pids[0]); !os.IsNotExist(err) {
 				t.Fatal("first group service survived cross-group handoff", err)
 			}
 		})

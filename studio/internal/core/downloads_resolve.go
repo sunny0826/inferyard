@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"net/url"
@@ -10,7 +11,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -148,7 +148,9 @@ func ResolveDownloadDisplayName(kind, sourceURL string) string {
 	return l10n.TR("core.download.kind.model")
 }
 
-func resolveAutoDownloadName(kind, sourceURL string) string { return SuggestDownloadSlug(kind, sourceURL) }
+func resolveAutoDownloadName(kind, sourceURL string) string {
+	return SuggestDownloadSlug(kind, sourceURL)
+}
 
 func ValidDownloadName(name string) bool {
 	return outputName.MatchString(name) && strings.Trim(name, ".") != ""
@@ -203,34 +205,7 @@ func (s *Service) downloadOutputLocked(root, explicit, base string) (string, str
 }
 
 func ValidateDownloadProxy(raw string) bool {
-	if raw == "" {
-		return true
-	}
-	if !isPrintableASCII(raw) || strings.ContainsAny(raw, "?#") {
-		return false
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if (scheme != "http" && scheme != "https") || u.User != nil || strings.Contains(u.Host, "@") || strings.HasSuffix(u.Host, ":") {
-		return false
-	}
-	if u.Hostname() == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return false
-	}
-	if port := u.Port(); port != "" {
-		for _, r := range port {
-			if r < '0' || r > '9' {
-				return false
-			}
-		}
-		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-			return false
-		}
-	}
-	return true
+	return sysproxy.Validate(raw)
 }
 
 func IsResolvableModelURL(raw string) bool {

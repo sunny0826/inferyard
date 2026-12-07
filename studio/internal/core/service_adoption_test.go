@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ func newOwnerReopenService(t *testing.T, ws string, rec engineOwner, ticks func(
 	return newTestService(t, Options{
 		SettingsPath: settingsPath, ProcessStartTicks: ticks,
 		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if v, ok := version(args); ok {
+			if v, ok := cliVersionReply(args); ok {
 				return v, nil
 			}
 			return inferyard.Execution{}, errors.New("unexpected CLI call")
@@ -46,7 +47,7 @@ func TestShutdownKeepsStandaloneAndReopenAdoptsThenStops(t *testing.T) {
 	defer cancel()
 	must(t, s1.Shutdown(shutdownCtx))
 	mustExist(t, ownerPath(workspace))
-	if _, err := processStartTicks(st1.Pid); err != nil {
+	if _, err := proctree.StartTicks(st1.Pid); err != nil {
 		t.Fatalf("expected standalone process %d still alive after shutdown: %v", st1.Pid, err)
 	}
 
@@ -64,7 +65,7 @@ func TestShutdownKeepsStandaloneAndReopenAdoptsThenStops(t *testing.T) {
 	mustAPI(t, stopErr)
 	pollEngine(t, s2, "stopped")
 	assertOwnerGone(t, ownerPath(workspace))
-	wait(t, func() bool { _, err := processStartTicks(st1.Pid); return errors.Is(err, os.ErrNotExist) })
+	wait(t, func() bool { _, err := proctree.StartTicks(st1.Pid); return errors.Is(err, os.ErrNotExist) })
 }
 
 func TestAdoptionRefusedWhenIdentityUnreadable(t *testing.T) {

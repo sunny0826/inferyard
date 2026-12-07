@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
+	"inferyard/studio/internal/core/version"
 	"strings"
 	"time"
 )
@@ -63,7 +64,7 @@ var (
 
 func envTargetVersion() string {
 	v := strings.TrimPrefix(strings.TrimSpace(Version), "v")
-	if _, ok := parseSemver(v); ok {
+	if _, ok := version.ParseSemver(v); ok {
 		return v
 	}
 	return ""

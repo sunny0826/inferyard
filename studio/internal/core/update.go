@@ -111,17 +111,17 @@ type UpdateOptions struct {
 }
 
 type updateManager struct {
-	service                                           *Service
-	opts                                              UpdateOptions
-	mu                                                sync.Mutex
-	state                                             UpdateState
-	opSeq, checkSeq                                   uint64
-	cancel                                            context.CancelFunc
-	startupOnce                                       sync.Once
-	stagedDir, stagedArtifact, stagedSHA256           string
-	applyInFlight, preserveStagingOnExit              bool
-	userCancelledVersion                              string
-	requestQuit                                       func()
+	service                                 *Service
+	opts                                    UpdateOptions
+	mu                                      sync.Mutex
+	state                                   UpdateState
+	opSeq, checkSeq                         uint64
+	cancel                                  context.CancelFunc
+	startupOnce                             sync.Once
+	stagedDir, stagedArtifact, stagedSHA256 string
+	applyInFlight, preserveStagingOnExit    bool
+	userCancelledVersion                    string
+	requestQuit                             func()
 }
 
 func newUpdateErr(code, l10nKey string, cause ...error) *updateCheckError {
@@ -346,13 +346,6 @@ func (s *Service) CheckForUpdate(ctx context.Context) (UpdateState, error) {
 		s.updater.maybeAutoDownload(s.ctx, st, true)
 	}
 	return st, err
-}
-
-func (s *Service) DownloadUpdate(ctx context.Context) (UpdateState, error) {
-	if s == nil || s.updater == nil {
-		return UpdateState{State: UpdateIdle, CurrentVersion: Version}, errUpdateUnavailable
-	}
-	return s.updater.downloadUpdate(ctx, true)
 }
 
 func (s *Service) CancelUpdate() UpdateState {

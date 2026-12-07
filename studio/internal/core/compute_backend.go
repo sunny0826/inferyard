@@ -2,6 +2,7 @@ package core
 
 import (
 	"cmp"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -15,8 +16,8 @@ import (
 const qwen4MinLlamaBuild = 12969
 
 var (
-	llamaReportedBuildPattern  = regexp.MustCompile(`(?i)\bbuild\s+(\d{4,})\b`)
-	embeddedSemverTokenPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])v?(\d+\.\d+(?:\.\d+)?)(?:[^0-9]|$)`)
+	llamaReportedBuildPattern    = regexp.MustCompile(`(?i)\bbuild\s+(\d{4,})\b`)
+	embeddedSemverTokenPattern   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])v?(\d+\.\d+(?:\.\d+)?)(?:[^0-9]|$)`)
 	polystrataSupportedGGUFArchs = []string{
 		"qwen35moe", "gemma4", "lfm2moe", "flint", "glm5-next", "glm5next", "deepseek4", "kolibri1", "clover_moe",
 	}
@@ -271,7 +272,7 @@ func llamaVersionSupportsQwen4(raw string) (supported bool, known bool) {
 	if s == "" {
 		return false, false
 	}
-	if n, ok := parseBuildVersion(s); ok {
+	if n, ok := version.ParseBuildVersion(s); ok {
 		return n >= qwen4MinLlamaBuild, true
 	}
 	if m := llamaReportedBuildPattern.FindStringSubmatch(s); len(m) == 2 {
@@ -279,12 +280,12 @@ func llamaVersionSupportsQwen4(raw string) (supported bool, known bool) {
 			return n >= qwen4MinLlamaBuild, true
 		}
 	}
-	if sv, ok := parseSemverVersion(s); ok {
-		return sv.major > 1 || (sv.major == 1 && sv.minor >= 2), true
+	if sv, ok := version.ParseSemverVersion(s); ok {
+		return sv.Major > 1 || (sv.Major == 1 && sv.Minor >= 2), true
 	}
 	if m := embeddedSemverTokenPattern.FindStringSubmatch(s); len(m) == 2 {
-		if sv, ok := parseSemverVersion(m[1]); ok {
-			return sv.major > 1 || (sv.major == 1 && sv.minor >= 2), true
+		if sv, ok := version.ParseSemverVersion(m[1]); ok {
+			return sv.Major > 1 || (sv.Major == 1 && sv.Minor >= 2), true
 		}
 	}
 	return false, false

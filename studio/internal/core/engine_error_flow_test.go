@@ -27,7 +27,7 @@ func TestEngineMonitorPreservesLogTailOnStartupTimeoutAndPostHealthCrash(t *test
 		s := newTestService(t, Options{
 			SettingsPath: settingsPath, EngineStartTimeout: 180 * time.Millisecond,
 			Execute: func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-				if out, ok := version(args); ok {
+				if out, ok := cliVersionReply(args); ok {
 					return out, nil
 				}
 				if out, ok := engineFixtureDescription(args); ok {

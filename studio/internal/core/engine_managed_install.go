@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"inferyard/studio/internal/core/sysproxy"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -208,7 +210,7 @@ func (s *Service) initManagedEngineInstallation(ctx context.Context, cliPath, fa
 
 func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d *downloadEntry, family EngineFamilyCatalog, release EngineRelease, build EnginePlatformBuild) {
 	defer d.cancel()
-	ctx = withInstallProxy(ctx, s.downloadProxy())
+	ctx = sysproxy.WithInstallProxy(ctx, s.downloadProxy())
 	toolsDir := filepath.Join(filepath.Dir(s.settingsPath), "tools")
 	if !s.beginExec() {
 		s.finishManagedEngineInstall(ctx, d, "", Err("cancelled"))
@@ -362,10 +364,8 @@ func managedBinaryReceipt(sourceURL string) managedEngineReceipt {
 			}
 		}
 	}
-	if tag := extractTagFromReleaseURL(sourceURL); tag != "" {
+	if tag := cmp.Or(version.ExtractTagFromReleaseURL(sourceURL), version.ExtractRawTagFromReleaseURL(sourceURL)); tag != "" {
 		receipt.Version = tag
-	} else if m := urlReleaseTagPattern.FindStringSubmatch(strings.TrimSpace(sourceURL)); len(m) >= 2 && strings.TrimSpace(m[1]) != "" {
-		receipt.Version = strings.TrimSpace(m[1])
 	}
 	lowerURL := strings.ToLower(sourceURL)
 	if strings.Contains(lowerURL, "prismml-eng/llama.cpp") || strings.Contains(lowerURL, "ggml-org/llama.cpp") {

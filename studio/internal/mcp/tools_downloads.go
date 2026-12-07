@@ -80,11 +80,7 @@ func handleModelResolveURL(ctx context.Context, svc *core.Service, raw json.RawM
 	if err := requireNonEmpty(args.URL, "url"); err != nil {
 		return nil, err
 	}
-	resolved, apiE := svc.ResolveModelURL(ctx, args.URL, args.TokenEnv)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return resolved, nil
+	return apiResult(svc.ResolveModelURL(ctx, args.URL, args.TokenEnv))
 }
 
 func handleDownloadsList(_ context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -94,20 +90,15 @@ func handleDownloadsList(_ context.Context, svc *core.Service, raw json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	if isLocalNode(args.NodeID) {
-		return map[string]any{
-			"node_id":   core.LocalNodeID,
-			"downloads": svc.Downloads(),
-		}, nil
-	}
-	snap, apiE := svc.Node(args.NodeID)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return map[string]any{
-		"node_id":   args.NodeID,
-		"downloads": snap.Downloads,
-	}, nil
+	return routeNodeResult(args.NodeID, func() (any, error) {
+		return map[string]any{"node_id": core.LocalNodeID, "downloads": svc.Downloads()}, nil
+	}, func(nodeID string) (any, error) {
+		snap, err := fetchRemoteNode(svc, nodeID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"node_id": nodeID, "downloads": snap.Downloads}, nil
+	})
 }
 
 func handleDownloadStart(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -128,17 +119,13 @@ func handleDownloadStart(ctx context.Context, svc *core.Service, raw json.RawMes
 		return nil, err
 	}
 	if !isLocalNode(args.NodeID) || args.Mode == "node" {
-		if isLocalNode(args.NodeID) {
-			return nil, newToolError("invalid_request", "node_id must specify a remote node for mode='node'")
+		if err := requireRemoteNode(args.NodeID, "node_id must specify a remote node for mode='node'"); err != nil {
+			return nil, err
 		}
 		if args.NodeRequest == nil {
 			return nil, newToolError("invalid_request", "node_request is required for remote node downloads")
 		}
-		task, apiE := svc.StartNodeDownload(ctx, args.NodeID, *args.NodeRequest)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
+		return apiResult(svc.StartNodeDownload(ctx, normalizeNodeID(args.NodeID), *args.NodeRequest))
 	}
 	switch args.Mode {
 	case "model":
@@ -146,64 +133,35 @@ func handleDownloadStart(ctx context.Context, svc *core.Service, raw json.RawMes
 			return nil, err
 		}
 		req := core.CreateDownloadRequest{SourceUrl: args.SourceURL, OutName: args.OutName}
-		var (
-			task core.DownloadTask
-			apiE *core.ApiError
-		)
 		if args.Resolve == nil || *args.Resolve {
-			task, apiE = svc.CreateOrResolveModelDownload(ctx, req, args.TokenEnv)
-		} else {
-			task, apiE = svc.CreateModelDownload(req, args.TokenEnv)
+			return apiResult(svc.CreateOrResolveModelDownload(ctx, req, args.TokenEnv))
 		}
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
+		return apiResult(svc.CreateModelDownload(req, args.TokenEnv))
 	case "engine":
 		if err := requireNonEmpty(args.SourceURL, "source_url"); err != nil {
 			return nil, err
 		}
-		task, apiE := svc.CreateEngineDownload(args.SourceURL, args.OutName)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
+		return apiResult(svc.CreateEngineDownload(args.SourceURL, args.OutName))
 	case "managed_engine":
 		if args.ManagedEngine == nil {
 			return nil, newToolError("invalid_request", "managed_engine payload is required")
 		}
-		task, apiE := svc.CreateManagedEngineInstall(ctx, *args.ManagedEngine)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
+		return apiResult(svc.CreateManagedEngineInstall(ctx, *args.ManagedEngine))
 	case "polystrata_setup":
 		if args.PolystrataSetup == nil {
 			return nil, newToolError("invalid_request", "polystrata_setup payload is required")
 		}
-		task, apiE := svc.CreatePolystrataSetup(*args.PolystrataSetup)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
+		return apiResult(svc.CreatePolystrataSetup(*args.PolystrataSetup))
 	case "polystrata_model":
 		if args.PolystrataModel == nil {
 			return nil, newToolError("invalid_request", "polystrata_model payload is required")
 		}
-		task, apiE := svc.CreatePolystrataModelAcquire(*args.PolystrataModel)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
+		return apiResult(svc.CreatePolystrataModelAcquire(*args.PolystrataModel))
 	case "strata_setup":
 		if args.StrataSetup == nil {
 			return nil, newToolError("invalid_request", "strata_setup payload is required")
 		}
-		task, apiE := svc.CreateStrataSetup(*args.StrataSetup, nil)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
+		return apiResult(svc.CreateStrataSetup(*args.StrataSetup, nil))
 	default:
 		return nil, newToolError("invalid_request", "unsupported download mode")
 	}
@@ -221,30 +179,19 @@ func handleDownloadControl(ctx context.Context, svc *core.Service, raw json.RawM
 	if err := requireNonEmpty(args.TaskID, "task_id"); err != nil {
 		return nil, err
 	}
-	if !isLocalNode(args.NodeID) {
+	return routeNodeResult(args.NodeID, func() (any, error) {
+		switch args.Action {
+		case "cancel":
+			return apiResult(svc.CancelDownload(args.TaskID))
+		case "retry":
+			return apiResult(svc.RetryDownload(args.TaskID))
+		default:
+			return nil, newToolError("invalid_request", "action must be cancel or retry")
+		}
+	}, func(nodeID string) (any, error) {
 		if args.Action != "cancel" {
 			return nil, newToolError("invalid_request", "remote node downloads only support action='cancel'")
 		}
-		task, apiE := svc.CancelNodeDownload(ctx, args.NodeID, args.TaskID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
-	}
-	switch args.Action {
-	case "cancel":
-		task, apiE := svc.CancelDownload(args.TaskID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
-	case "retry":
-		task, apiE := svc.RetryDownload(args.TaskID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
-	default:
-		return nil, newToolError("invalid_request", "action must be cancel or retry")
-	}
+		return apiResult(svc.CancelNodeDownload(ctx, nodeID, args.TaskID))
+	})
 }

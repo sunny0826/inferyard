@@ -121,11 +121,7 @@ func handleNodesList(_ context.Context, svc *core.Service, raw json.RawMessage) 
 		return nil, err
 	}
 	if strings.TrimSpace(args.NodeID) != "" {
-		snap, apiE := svc.Node(args.NodeID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return snap, nil
+		return fetchRemoteNode(svc, args.NodeID)
 	}
 	return map[string]any{"nodes": svc.Nodes()}, nil
 }
@@ -138,17 +134,11 @@ func handleNodesProbe(ctx context.Context, svc *core.Service, raw json.RawMessag
 		return nil, err
 	}
 	if strings.TrimSpace(args.NodeID) != "" {
-		res, apiE := svc.ProbeNode(ctx, args.NodeID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return res, nil
+		return apiResult(svc.ProbeNode(ctx, args.NodeID))
 	}
-	results, apiE := svc.ProbeAllNodes(ctx)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return map[string]any{"results": results}, nil
+	return apiEnvelope("results", func() ([]core.NodeProbeResult, *core.ApiError) {
+		return svc.ProbeAllNodes(ctx)
+	})
 }
 
 func handleNodeManage(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -169,50 +159,26 @@ func handleNodeManage(ctx context.Context, svc *core.Service, raw json.RawMessag
 		if err := requireNonEmpty(args.DisplayName, "display_name"); err != nil {
 			return nil, err
 		}
-		rec, apiE := svc.RenameNode(args.NodeID, args.DisplayName)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return rec, nil
+		return apiResult(svc.RenameNode(args.NodeID, args.DisplayName))
 	case "upgrade_cli":
-		rec, apiE := svc.UpgradeNode(ctx, args.NodeID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return rec, nil
+		return apiResult(svc.UpgradeNode(ctx, args.NodeID))
 	case "get_roots":
-		roots, apiE := svc.GetNodeModelRoots(ctx, args.NodeID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return roots, nil
+		return apiResult(svc.GetNodeModelRoots(ctx, args.NodeID))
 	case "add_model_root":
 		if err := requireNonEmpty(args.DirPath, "dir_path"); err != nil {
 			return nil, err
 		}
-		roots, apiE := svc.AddNodeModelRoot(ctx, args.NodeID, args.DirPath)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return roots, nil
+		return apiResult(svc.AddNodeModelRoot(ctx, args.NodeID, args.DirPath))
 	case "remove_model_root":
 		if err := requireNonEmpty(args.DirPath, "dir_path"); err != nil {
 			return nil, err
 		}
-		roots, apiE := svc.RemoveNodeModelRoot(ctx, args.NodeID, args.DirPath)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return roots, nil
+		return apiResult(svc.RemoveNodeModelRoot(ctx, args.NodeID, args.DirPath))
 	case "set_workspace":
 		if err := requireNonEmpty(args.DirPath, "dir_path"); err != nil {
 			return nil, err
 		}
-		roots, apiE := svc.SetNodeWorkspace(ctx, args.NodeID, args.DirPath)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return roots, nil
+		return apiResult(svc.SetNodeWorkspace(ctx, args.NodeID, args.DirPath))
 	default:
 		return nil, newToolError("invalid_request", "unsupported node_manage action")
 	}
@@ -264,11 +230,7 @@ func handleNodePairing(ctx context.Context, svc *core.Service, raw json.RawMessa
 		if args.TTLSeconds > 0 {
 			opts.TTL = time.Duration(args.TTLSeconds) * time.Second
 		}
-		session, apiE := svc.StartNodePairing(ctx, opts)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return session, nil
+		return apiResult(svc.StartNodePairing(ctx, opts))
 	case "status":
 		session, active := svc.ActiveNodePairing()
 		out := map[string]any{
@@ -295,15 +257,11 @@ func handleNodePairing(ctx context.Context, svc *core.Service, raw json.RawMessa
 		if opt != remote.PairingApprove && opt != remote.PairingReject {
 			return nil, newToolError("invalid_request", "option must be approve_pair or reject_pair")
 		}
-		rec, apiE := svc.DecideNodePairing(remote.PairingDecision{
+		return apiResult(svc.DecideNodePairing(remote.PairingDecision{
 			RequestID:   args.RequestID,
 			Option:      opt,
 			DisplayName: args.DisplayName,
-		})
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return rec, nil
+		}))
 	default:
 		return nil, newToolError("invalid_request", "action must be start, status, cancel, or decide")
 	}
@@ -335,7 +293,7 @@ func handleTunnelManage(ctx context.Context, svc *core.Service, raw json.RawMess
 		if args.RemotePort <= 0 {
 			return nil, newToolError("invalid_request", "remote_port must be positive")
 		}
-		info, apiE := svc.OpenNodeTunnel(ctx, remote.OpenTunnelRequest{
+		return apiResult(svc.OpenNodeTunnel(ctx, remote.OpenTunnelRequest{
 			NodeID:     args.NodeID,
 			NodeName:   args.NodeName,
 			ServiceID:  args.ServiceID,
@@ -343,11 +301,7 @@ func handleTunnelManage(ctx context.Context, svc *core.Service, raw json.RawMess
 			EngineName: args.EngineName,
 			RemotePort: args.RemotePort,
 			LocalPort:  args.LocalPort,
-		})
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return info, nil
+		}))
 	case "close":
 		if err := requireNonEmpty(args.TunnelID, "tunnel_id"); err != nil {
 			return nil, err

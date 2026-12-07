@@ -134,41 +134,40 @@ func handleServicesList(ctx context.Context, svc *core.Service, raw json.RawMess
 	if err != nil {
 		return nil, err
 	}
-	if !isLocalNode(args.NodeID) {
-		snap, apiE := svc.Node(args.NodeID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
+	return routeNodeResult(args.NodeID, func() (any, error) {
+		out := map[string]any{
+			"node_id":        core.LocalNodeID,
+			"services":       svc.ManagedServices(),
+			"primary_engine": svc.Engine(),
+			"exit_notices":   svc.ExitedServiceNotices(),
+			"memory_summary": svc.CurrentServiceMemorySummary(),
+		}
+		if args.IncludeDiscovery {
+			if discovered, apiE := svc.Discover(ctx); apiE != nil {
+				out["discovery_error"] = apiE
+			} else {
+				out["discovered"] = discovered
+			}
+			if procs, procErr := svc.Processes(ctx); procErr != nil {
+				out["processes_error"] = procErr
+			} else {
+				out["processes"] = procs
+			}
+		}
+		return out, nil
+	}, func(nodeID string) (any, error) {
+		snap, err := fetchRemoteNode(svc, nodeID)
+		if err != nil {
+			return nil, err
 		}
 		return map[string]any{
-			"node_id":      args.NodeID,
+			"node_id":      nodeID,
 			"online":       snap.Online,
 			"services":     snap.Services,
 			"exit_notices": snap.ExitNotices,
 			"tunnels":      snap.Tunnels,
 		}, nil
-	}
-	out := map[string]any{
-		"node_id":        core.LocalNodeID,
-		"services":       svc.ManagedServices(),
-		"primary_engine": svc.Engine(),
-		"exit_notices":   svc.ExitedServiceNotices(),
-		"memory_summary": svc.CurrentServiceMemorySummary(),
-	}
-	if args.IncludeDiscovery {
-		discovered, apiE := svc.Discover(ctx)
-		if apiE != nil {
-			out["discovery_error"] = apiE
-		} else {
-			out["discovered"] = discovered
-		}
-		procs, procErr := svc.Processes(ctx)
-		if procErr != nil {
-			out["processes_error"] = procErr
-		} else {
-			out["processes"] = procs
-		}
-	}
-	return out, nil
+	})
 }
 
 func handleServiceGet(_ context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -220,14 +219,10 @@ func handleServiceStart(ctx context.Context, svc *core.Service, raw json.RawMess
 		return nil, err
 	}
 	if strings.TrimSpace(args.Candidate) != "" {
-		if !isLocalNode(args.NodeID) {
-			return nil, newToolError("invalid_request", "candidate primary engine start is only supported on local node")
+		if err := requireLocalNode(args.NodeID, "candidate primary engine start is only supported on local node"); err != nil {
+			return nil, err
 		}
-		state, apiE := svc.StartEngine(args.Candidate)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return state, nil
+		return apiResult(svc.StartEngine(args.Candidate))
 	}
 	if err := requireNonEmpty(args.Model, "model"); err != nil {
 		return nil, err
@@ -246,11 +241,7 @@ func handleServiceStart(ctx context.Context, svc *core.Service, raw json.RawMess
 		Threads:     args.Threads,
 		ExtraArgs:   args.ExtraArgs,
 	}
-	state, apiE := svc.StartTargetService(ctx, normalizeNodeID(args.NodeID), req)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return state, nil
+	return apiResult(svc.StartTargetService(ctx, normalizeNodeID(args.NodeID), req))
 }
 
 func handleServiceStop(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -266,28 +257,16 @@ func handleServiceStop(ctx context.Context, svc *core.Service, raw json.RawMessa
 		return nil, err
 	}
 	if args.PrimaryEngine {
-		if !isLocalNode(args.NodeID) {
-			return nil, newToolError("invalid_request", "primary_engine stop is only supported on local node")
+		if err := requireLocalNode(args.NodeID, "primary_engine stop is only supported on local node"); err != nil {
+			return nil, err
 		}
 		switch {
 		case args.DiscardOrphan:
-			st, apiE := svc.DiscardOrphanRecord()
-			if apiE != nil {
-				return nil, apiErr(apiE)
-			}
-			return st, nil
+			return apiResult(svc.DiscardOrphanRecord())
 		case args.Orphan:
-			st, apiE := svc.StopOrphanEngine()
-			if apiE != nil {
-				return nil, apiErr(apiE)
-			}
-			return st, nil
+			return apiResult(svc.StopOrphanEngine())
 		default:
-			st, apiE := svc.StopEngine()
-			if apiE != nil {
-				return nil, apiErr(apiE)
-			}
-			return st, nil
+			return apiResult(svc.StopEngine())
 		}
 	}
 	if err := requireNonEmpty(args.ServiceID, "service_id"); err != nil {
@@ -296,18 +275,10 @@ func handleServiceStop(ctx context.Context, svc *core.Service, raw json.RawMessa
 	nodeID := normalizeNodeID(args.NodeID)
 	if isLocalNode(nodeID) {
 		if args.DiscardOrphan {
-			st, apiE := svc.DiscardOrphanService(args.ServiceID)
-			if apiE != nil {
-				return nil, apiErr(apiE)
-			}
-			return st, nil
+			return apiResult(svc.DiscardOrphanService(args.ServiceID))
 		}
 		if args.Orphan {
-			st, apiE := svc.StopOrphanService(args.ServiceID)
-			if apiE != nil {
-				return nil, apiErr(apiE)
-			}
-			return st, nil
+			return apiResult(svc.StopOrphanService(args.ServiceID))
 		}
 	}
 	if args.Wait {
@@ -316,11 +287,7 @@ func handleServiceStop(ctx context.Context, svc *core.Service, raw json.RawMessa
 		}
 		return map[string]any{"stopped": true, "node_id": nodeID, "service_id": args.ServiceID}, nil
 	}
-	st, apiE := svc.StopTargetService(ctx, nodeID, args.ServiceID)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return st, nil
+	return apiResult(svc.StopTargetService(ctx, nodeID, args.ServiceID))
 }
 
 func handleServicesStopAll(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -357,8 +324,8 @@ func handleServiceLogs(ctx context.Context, svc *core.Service, raw json.RawMessa
 		lines = 1000
 	}
 	if args.PrimaryEngine {
-		if !isLocalNode(args.NodeID) {
-			return nil, newToolError("invalid_request", "primary_engine logs are only supported on local node")
+		if err := requireLocalNode(args.NodeID, "primary_engine logs are only supported on local node"); err != nil {
+			return nil, err
 		}
 		eng := svc.Engine()
 		if strings.TrimSpace(eng.LogPath) == "" {
