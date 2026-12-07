@@ -96,9 +96,13 @@ func (s *viewState) renderRemoteCatalogVariantCTA(c *ui.Context, entry core.Cata
 	}
 }
 
+func isPolystrataCatalogEntry(entry core.CatalogEntry) bool {
+	return entry.Format == "strata_pack" || strings.TrimSpace(entry.PolystrataFamily) != ""
+}
+
 func (s *viewState) triggerLocalCatalogDownload(entry core.CatalogEntry, sourcePref, activeURL string) {
 	s.modelCatalog.drawerOpen = false
-	if entry.Format == "strata_pack" {
+	if isPolystrataCatalogEntry(entry) {
 		s.acquirePolystrataModelEntry(entry, sourcePref)
 	} else if activeURL != "" {
 		s.acquireModelSource(activeURL, "")
@@ -157,7 +161,7 @@ func (s *viewState) renderLocalCatalogVariantCTA(c *ui.Context, entry core.Catal
 	activeURL := catalogPreferredURL(entry, sourcePref)
 	btn := catalogDownloadButton(c, compact, downloading)
 	btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
-	btn.Disabled(downloading || s.busy || (activeURL == "" && entry.Format != "strata_pack"))
+	btn.Disabled(downloading || s.busy || (activeURL == "" && !isPolystrataCatalogEntry(entry)))
 	if !downloading && btn.Clicked() {
 		s.triggerLocalCatalogDownload(entry, sourcePref, activeURL)
 	}
@@ -176,9 +180,6 @@ func (s *viewState) renderCatalogVariantCTA(c *ui.Context, fam inferyard.ModelCa
 func (s *viewState) isCatalogModelInstalled(entry core.CatalogEntry) bool {
 	for _, m := range s.registry.Models {
 		if entry.URL != "" && (m.SourceURL == entry.URL || (entry.MirrorURL != "" && m.SourceURL == entry.MirrorURL)) {
-			return true
-		}
-		if entry.Format == "strata_pack" && m.Format == "strata_pack" && m.PackFamily == entry.PolystrataFamily {
 			return true
 		}
 	}

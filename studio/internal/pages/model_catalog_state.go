@@ -1,7 +1,10 @@
 package pages
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"runtime"
@@ -14,7 +17,8 @@ import (
 
 type modelCatalogUIState struct {
 	snapshots       map[string]inferyard.ModelCatalogSnapshot
-	loading         map[string]bool
+	snapshotHashes  map[string]string
+	loadingHashes   map[string]string
 	curationFilter  string // "all", "verified", "pending"
 	intentFilter    string // "all", "balanced", "coding", "fast", "quality", "long_context"
 	engineFilter    string // "all", "mlx-lm", "llama-cpp", "strata", "ninfer", "vllm"
@@ -31,8 +35,11 @@ func (s *viewState) ensureModelCatalogUI() *modelCatalogUIState {
 	if st.snapshots == nil {
 		st.snapshots = map[string]inferyard.ModelCatalogSnapshot{}
 	}
-	if st.loading == nil {
-		st.loading = map[string]bool{}
+	if st.snapshotHashes == nil {
+		st.snapshotHashes = map[string]string{}
+	}
+	if st.loadingHashes == nil {
+		st.loadingHashes = map[string]string{}
 	}
 	if st.curationFilter == "" {
 		st.curationFilter = "all"
@@ -111,15 +118,20 @@ func detectGPUFromHardwareMap(hw map[string]any, platform, defaultBackend string
 func hardwareProfileFromDeviceJSON(raw json.RawMessage) (platform, backend string, vramBytes, ramBytes, diskFree int64, gpuLabel string) {
 	platform = defaultPlatformName()
 	backend = "cpu"
-	if platform == "Darwin" && runtime.GOARCH == "arm64" {
-		backend = "metal"
-	}
 	hw := parseDeviceHardwareMap(raw)
 	if hw == nil {
+		if platform == "Darwin" && runtime.GOARCH == "arm64" {
+			backend = "metal"
+		}
 		return
 	}
 	if p, ok := hw["platform"].(string); ok && strings.TrimSpace(p) != "" {
 		platform = p
+	}
+	if platform == "Darwin" {
+		if arch := strings.ToLower(stringFromAny(hw["architecture"])); arch == "" || arch == "arm64" || arch == "aarch64" {
+			backend = "metal"
+		}
 	}
 	ramBytes = int64FromAny(hw["memory_total_bytes"])
 	diskFree = int64FromAny(hw["models_disk_free_bytes"])
@@ -163,38 +175,61 @@ func stringFromAny(v any) string {
 	return ""
 }
 
+func hardwareSnapshotHash(trimmed []byte) string {
+	if len(trimmed) == 0 {
+		return "empty"
+	}
+	sum := sha256.Sum256(trimmed)
+	return hex.EncodeToString(sum[:8])
+}
+
+func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, hwHash string, trimmed []byte) {
+	if s.service == nil || s.preview != nil || s.ready.CLI.Status != "ok" || st.loadingHashes[nodeKey] == hwHash {
+		return
+	}
+	st.loadingHashes[nodeKey] = hwHash
+	hwArg := append(json.RawMessage(nil), trimmed...)
+	svc := s.service
+	go func() {
+		ctx := s.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		snap, err := svc.ModelCatalogForHardware(ctx, hwArg)
+		s.runOnUI(func() {
+			cur := s.ensureModelCatalogUI()
+			if cur.loadingHashes[nodeKey] != hwHash {
+				return
+			}
+			delete(cur.loadingHashes, nodeKey)
+			if err == nil && len(snap.Families) > 0 {
+				cur.snapshots[nodeKey] = snap
+				cur.snapshotHashes[nodeKey] = hwHash
+			}
+		})
+	}()
+}
+
 func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.RawMessage) inferyard.ModelCatalogSnapshot {
 	st := s.ensureModelCatalogUI()
+	trimmed := bytes.TrimSpace(rawDeviceJSON)
+	isRemoteNode := nodeKey != "" && nodeKey != "local"
+	hwHash := hardwareSnapshotHash(trimmed)
+
 	if snap, ok := st.snapshots[nodeKey]; ok && len(snap.Families) > 0 {
-		return snap
-	}
-	// Kick off async CLI evaluation when real service & CLI are ready.
-	if s.service != nil && s.preview == nil && !st.loading[nodeKey] && s.ready.CLI.Status == "ok" {
-		st.loading[nodeKey] = true
-		hwArg := append(json.RawMessage(nil), rawDeviceJSON...)
-		svc := s.service
-		go func() {
-			ctx := s.ctx
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			snap, err := svc.ModelCatalogForHardware(ctx, hwArg)
-			s.runOnUI(func() {
-				cur := s.ensureModelCatalogUI()
-				cur.loading[nodeKey] = false
-				if err == nil && len(snap.Families) > 0 {
-					cur.snapshots[nodeKey] = snap
-				}
-			})
-		}()
-	}
-	plat, backend, vram, ram, disk, gpuLabel := hardwareProfileFromDeviceJSON(rawDeviceJSON)
-	if ram == 0 {
-		ram = 32 * (1 << 30)
-		if backend == "metal" {
-			vram = 24 * (1 << 30)
+		if st.snapshotHashes[nodeKey] == hwHash || (st.snapshotHashes[nodeKey] == "" && (s.service == nil || s.preview != nil)) {
+			return snap
 		}
 	}
+	// Never probe local host hardware to evaluate a remote node whose snapshot is missing.
+	if isRemoteNode && len(trimmed) == 0 {
+		return inferyard.ModelCatalogSnapshot{}
+	}
+	s.requestAsyncModelCatalog(st, nodeKey, hwHash, trimmed)
+	if len(trimmed) == 0 {
+		return inferyard.ModelCatalogSnapshot{}
+	}
+	plat, backend, vram, ram, disk, gpuLabel := hardwareProfileFromDeviceJSON(trimmed)
 	return core.BuildFallbackModelCatalogSnapshot(plat, backend, vram, ram, disk, gpuLabel)
 }
 

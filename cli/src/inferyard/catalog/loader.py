@@ -181,11 +181,18 @@ def artifact_urls(artifact: JSONRecord) -> dict[str, str]:
     seg = "/tree/" if artifact.get("format", "gguf") == "directory" else "/blob/"
     hf_url, hf_home = _build_source_url(sources.get("hf"), host="huggingface.co", seg=seg, homepage_prefix="")
     ms_url, ms_home = _build_source_url(sources.get("modelscope"), host="modelscope.cn", seg=seg, homepage_prefix="models/")
+    homepage = hf_home or ms_home
+    if not homepage:
+        gguf = _as_dict(_as_dict(sources.get("polystrata")).get("gguf_sources"))
+        if hf_repo := str(gguf.get("huggingface_repo") or ""):
+            homepage = f"https://huggingface.co/{hf_repo}"
+        elif ms_repo := str(gguf.get("modelscope_repo") or ""):
+            homepage = f"https://modelscope.cn/models/{ms_repo}"
     return {
         "url": hf_url,
         "mirror_label": "ModelScope" if ms_url else "",
         "mirror_url": ms_url,
-        "homepage_url": hf_home or ms_home,
+        "homepage_url": homepage,
     }
 
 

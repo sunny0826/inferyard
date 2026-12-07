@@ -183,10 +183,18 @@ def _build_fit_context(artifact: JSONRecord, profile: JSONRecord, hw: JSONRecord
     )
 
 
-def _apply_platform_gate(profile: JSONRecord, ctx: _FitContext) -> _FitContext | JSONRecord:
+def _apply_platform_gate(artifact: JSONRecord, profile: JSONRecord, ctx: _FitContext) -> _FitContext | JSONRecord:
     platforms = profile.get("platforms")
     if not isinstance(platforms, dict) or not platforms:
-        return ctx
+        art_plat = str(artifact.get("platform") or "").strip().lower()
+        if art_plat.startswith("darwin"):
+            platforms = {"Darwin": ["metal"]}
+        elif art_plat.startswith("linux"):
+            platforms = {"Linux": ["cuda", "rocm", "cpu"]}
+        elif art_plat.startswith("windows"):
+            platforms = {"Windows": ["cuda", "rocm", "cpu"]}
+        else:
+            return ctx
     allowed = _str_items(platforms.get(ctx.system))
     if not allowed:
         return ctx.result("incompatible", "platform_unsupported", reason_text="/".join(sorted(platforms)))
@@ -239,7 +247,7 @@ def _evaluate_standard_fit(ctx: _FitContext) -> JSONRecord:
 def evaluate_artifact_fit(artifact: JSONRecord, profile: JSONRecord, hw: JSONRecord) -> JSONRecord:
     """Compute unified 5-tier fit_level + memory bar metrics for one artifact run profile."""
     ctx = _build_fit_context(artifact, profile, hw)
-    gated = _apply_platform_gate(profile, ctx)
+    gated = _apply_platform_gate(artifact, profile, ctx)
     if isinstance(gated, dict):
         return gated
     if gated.disk_free > 0 and gated.disk_free < gated.min_disk:

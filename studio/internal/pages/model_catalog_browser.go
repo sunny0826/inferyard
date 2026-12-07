@@ -57,31 +57,60 @@ func (s *viewState) renderUnifiedModelCatalog(c *ui.Context, opts unifiedCatalog
 	})
 }
 
-func familyMatchesFilters(fam inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) bool {
+func variantMatchesEngine(v inferyard.ModelCatalogVariant, want string) bool {
+	if want == "" || want == "all" {
+		return true
+	}
+	if want == "strata" {
+		return v.Engine == "strata" || v.Engine == "strata-poly"
+	}
+	return v.Engine == want
+}
+
+func bestVariantForEngine(fam inferyard.ModelCatalogFamily, engineFilter string) (inferyard.ModelCatalogVariant, bool) {
+	if engineFilter == "" || engineFilter == "all" {
+		return fam.BestVariant, true
+	}
+	if variantMatchesEngine(fam.BestVariant, engineFilter) {
+		return fam.BestVariant, true
+	}
+	for _, v := range fam.Variants {
+		if variantMatchesEngine(v, engineFilter) {
+			return v, true
+		}
+	}
+	return inferyard.ModelCatalogVariant{}, false
+}
+
+func familyMatchesFilters(fam inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) (inferyard.ModelCatalogVariant, bool) {
 	if st.curationFilter != "all" && fam.CurationTier != st.curationFilter {
-		return false
+		return inferyard.ModelCatalogVariant{}, false
 	}
 	if st.intentFilter != "all" && !sliceContainsString(fam.Intents, st.intentFilter) {
-		return false
+		return inferyard.ModelCatalogVariant{}, false
 	}
-	if st.engineFilter != "all" && !familySupportsEngine(fam, st.engineFilter) {
-		return false
+	best, ok := bestVariantForEngine(fam, st.engineFilter)
+	if !ok {
+		return inferyard.ModelCatalogVariant{}, false
 	}
 	if query != "" && !familyMatchesQuery(fam, query, locale) {
-		return false
+		return inferyard.ModelCatalogVariant{}, false
 	}
-	return true
+	return best, true
 }
 
 func filterCatalogFamilies(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) (compat, incompat []inferyard.ModelCatalogFamily) {
 	for _, fam := range families {
-		if !familyMatchesFilters(fam, st, query, locale) {
+		best, ok := familyMatchesFilters(fam, st, query, locale)
+		if !ok {
 			continue
 		}
-		if fam.BestVariant.Fit.Level == "incompatible" {
-			incompat = append(incompat, fam)
+		projected := fam
+		projected.BestVariant = best
+		if best.Fit.Level == "incompatible" {
+			incompat = append(incompat, projected)
 		} else {
-			compat = append(compat, fam)
+			compat = append(compat, projected)
 		}
 	}
 	if st.intentFilter == "fast" {
@@ -342,15 +371,8 @@ func sliceContainsString(list []string, want string) bool {
 }
 
 func familySupportsEngine(fam inferyard.ModelCatalogFamily, want string) bool {
-	for _, v := range fam.Variants {
-		if want == "strata" && (v.Engine == "strata" || v.Engine == "strata-poly") {
-			return true
-		}
-		if v.Engine == want {
-			return true
-		}
-	}
-	return false
+	_, ok := bestVariantForEngine(fam, want)
+	return ok
 }
 
 func familyMatchesQuery(fam inferyard.ModelCatalogFamily, q, locale string) bool {

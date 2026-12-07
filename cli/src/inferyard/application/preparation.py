@@ -117,10 +117,20 @@ def _resolve_acquire_source(raw: str, mirror: str | None) -> str:
     found = find_artifact(load_catalog(), raw)
     if found is None:
         return raw
-    urls = artifact_urls(found[1])
+    artifact = found[1]
+    urls = artifact_urls(artifact)
     if mirror == "modelscope" and urls["mirror_url"]:
         return urls["mirror_url"]
-    return urls["url"] or urls["mirror_url"] or raw
+    if resolved := (urls["url"] or urls["mirror_url"]):
+        return resolved
+    ps = artifact.get("sources", {}).get("polystrata") if isinstance(artifact.get("sources"), dict) else None
+    if isinstance(ps, dict) and ps.get("family") and ps.get("size"):
+        raise ContractError(
+            "model_source",
+            f"catalog artifact {raw!r} uses PolyStrata acquisition; run "
+            f"`inferyard model acquire-polystrata --family {ps['family']} --size {ps['size']} --installation <path>`",
+        )
+    return raw
 
 
 def execute_model_source(request: CommandRequest) -> tuple[int, CommandResult]:

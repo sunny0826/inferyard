@@ -109,9 +109,43 @@ def test_import_evidence_promotes_l1_and_rejects_unranked(tmp_path: Path) -> Non
             "node": "Win RTX 5090",
             "suite": "zh-core",
             "trials": [
-                {"model": target_id, "engine_family": "llama-cpp", "backend": "cuda", "status": "done", "passed": 102, "total": 120, "decode_tps": 94.5},
-                {"model": "model-smollm2-135m", "engine_family": "llama-cpp", "backend": "cuda", "status": "done", "passed": 10, "total": 120, "below_speed_floor": True},
-                {"model": "model-qwen3-4b-q4km", "engine_family": "llama-cpp", "backend": "cuda", "status": "done", "passed": None, "total": 120, "decode_tps": 50.0},
+                {
+                    "model": target_id,
+                    "engine_family": "llama-cpp",
+                    "backend": "cuda",
+                    "status": "done",
+                    "passed": 102,
+                    "total": 120,
+                    "decode_tokens_per_second": 94.5,
+                    "output_tokens_per_second": 88.2,
+                    "peak_rss_bytes": 8 * (1 << 30),
+                },
+                {
+                    "model": "model-smollm2-135m",
+                    "engine_family": "llama-cpp",
+                    "backend": "cuda",
+                    "status": "done",
+                    "passed": 10,
+                    "total": 120,
+                    "below_speed_floor": True,
+                },
+                {
+                    "model": "model-qwen3-4b-q4km",
+                    "engine_family": "llama-cpp",
+                    "backend": "cuda",
+                    "status": "done",
+                    "passed": None,
+                    "total": 120,
+                    "decode_tokens_per_second": 50.0,
+                },
+                {
+                    "model": "model-qwen3-4b-q4km",
+                    "engine_family": "llama-cpp",
+                    "status": "done",
+                    "passed": 80,
+                    "total": 120,
+                    "decode_tokens_per_second": 55.0,
+                },
             ],
         }),
         encoding="utf-8",
@@ -119,7 +153,8 @@ def test_import_evidence_promotes_l1_and_rejects_unranked(tmp_path: Path) -> Non
 
     res = import_evidence(summary_path, models_dir=models_dir)
     assert res["imported"] == [target_id]
-    assert len(res["rejected"]) == 2
+    assert len(res["rejected"]) == 3
+    assert any(r["reason"] == "missing_backend" for r in res["rejected"])
 
     reloaded = load_catalog(models_dir=models_dir, use_cache=False)
     promoted = next(
@@ -127,7 +162,133 @@ def test_import_evidence_promotes_l1_and_rejects_unranked(tmp_path: Path) -> Non
     )
     assert promoted["curation_tier"] == "verified"
     assert promoted["evidence"][0]["passed"] == 102
-    assert promoted["evidence"][0]["peak_mem_bytes"] is None
+    assert promoted["evidence"][0]["speed_tps"] == 94.5
+    assert promoted["evidence"][0]["speed_metric"] == "decode_tps"
+    assert promoted["evidence"][0]["peak_mem_bytes"] == 8 * (1 << 30)
+
+
+def test_import_evidence_reads_real_studio_v3_report(tmp_path: Path) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    clean_cat = json.loads((Path(__file__).resolve().parents[3] / "models" / "catalog.json").read_text(encoding="utf-8"))
+    (models_dir / "catalog.json").write_text(json.dumps(clean_cat, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    studio_report = tmp_path / "studio.json"
+    studio_report.write_text(
+        json.dumps({
+            "kind": "studio-report.v1",
+            "runs": [
+                {
+                    "source": {"run_id": "run-studio-01", "path": "/tmp/run"},
+                    "model": "Qwen3-4B-Q4_K_M.gguf",
+                    "facets": {"bundle_label": "zh-core"},
+                    "profile": {
+                        "title": "Win RTX 5090",
+                        "engine": {"family": "llama-cpp", "adapter": "llama-cpp", "backend": "cuda"},
+                        "machine": {"cpu": "AMD Ryzen 9"},
+                    },
+                    "dashboard": {
+                        "quality": {"numerator": 96, "denominator": 120, "excluded": 0, "complete": True, "reason": None},
+                        "throughput": {
+                            "output_tokens_per_second": 112.4,
+                            "decode_tokens_per_second": 128.6,
+                        },
+                        "sampled_peak_rss_bytes": 4 * (1 << 30),
+                    },
+                }
+            ],
+        }),
+        encoding="utf-8",
+    )
+    res = import_evidence(studio_report, models_dir=models_dir, artifact_id="model-qwen3-4b-q4km")
+    assert res["imported"] == ["model-qwen3-4b-q4km"]
+    ev = json.loads((models_dir / "evidence" / "model-qwen3-4b-q4km.json").read_text(encoding="utf-8"))
+    assert ev["entries"][0]["backends"] == ["cuda"]
+    assert ev["entries"][0]["speed_tps"] == 128.6
+    assert ev["entries"][0]["peak_mem_bytes"] == 4 * (1 << 30)
+
+
+def test_plan_matrix_suite_parity_empty_out_assets_scan_and_zero_budget(tmp_path: Path, capsys) -> None:
+    import pytest
+
+    from inferyard.catalog.curation import CatalogAddOptions, _build_new_artifact
+    from inferyard.catalog.fit import _extract_hardware_profile, evaluate_artifact_fit
+    from inferyard.errors import ContractError
+
+    cat = load_catalog(use_cache=False)
+
+    # 1. lfm25-24b-a2b is separated from lfm2-8b-a1b and PolyStrata GGUF raises actionable ContractError.
+    lfm25 = next((f for f in cat["models"] if f["id"] == "lfm25-24b-a2b"), None)
+    lfm8 = next((f for f in cat["models"] if f["id"] == "lfm2-8b-a1b"), None)
+    assert lfm25 is not None and lfm8 is not None
+    assert {a["id"] for a in lfm25["artifacts"]} == {"polystrata-lfm25-ud-q4-k-xl", "polystrata-lfm25-ud-q3-k-xl"}
+    assert all("lfm25" not in a["id"] for a in lfm8["artifacts"])
+    with pytest.raises(ContractError, match="acquire-polystrata"):
+        _resolve_acquire_source("polystrata-lfm25-ud-q4-k-xl", "huggingface")
+
+    # 2. pending --suite zh-smoke and plan-matrix --suite zh-smoke share suite-specific evidence check.
+    smoke_pending_ids = {p["artifact_id"] for p in list_pending(cat, suite="zh-smoke")}
+    assert "model-qwen3-4b-q4km" in smoke_pending_ids
+    win_hw = {
+        "platform": "Windows",
+        "architecture": "amd64",
+        "memory_total_bytes": 64 * (1 << 30),
+        "disk_free_bytes": 200 * (1 << 30),
+        "gpus": [{"vendor": "NVIDIA", "name": "RTX 5090", "memory_total_bytes": 32 * (1 << 30)}],
+    }
+    # Real assets scan format (only path, name, format, size_bytes — no sha256 or source_url).
+    qwen4b = next(a for f in cat["models"] for a in f["artifacts"] if a["id"] == "model-qwen3-4b-q4km")
+    qwen4b_name = Path(qwen4b["sources"]["hf"]["path"]).name
+    qwen4b_local_path = f"C:/models/{qwen4b_name}"
+    assets_scan = {
+        "models": [
+            {
+                "path": qwen4b_local_path,
+                "name": qwen4b_name,
+                "format": "gguf",
+                "size_bytes": qwen4b["download_bytes"],
+            }
+        ],
+        "engines": [],
+    }
+    smoke_plan = plan_pending_matrix(
+        cat,
+        hardware=win_hw,
+        node_name="win-5090",
+        assets_scan=assets_scan,
+        options=MatrixPlanOptions(suite="zh-smoke", max_models=30),
+    )
+    planned_models = {m["name"]: m["path"] for g in smoke_plan["matrix_plan"]["groups"] for m in g["models"]}
+    assert planned_models.get("model-qwen3-4b-q4km") == qwen4b_local_path
+
+    # 3. Zero remaining disk budget (exactly 10 GiB free -> budget == 0) must block downloads.
+    tight_hw = {**win_hw, "disk_free_bytes": 10 * (1 << 30)}
+    zero_plan = plan_pending_matrix(cat, hardware=tight_hw, node_name="tight-node")
+    assert zero_plan["acquire_list"] == []
+
+    # 4. CLI plan-matrix --out must NOT write an invalid empty matrix_plan file when no groups fit.
+    hw_file = tmp_path / "tiny-hw.json"
+    hw_file.write_text(
+        json.dumps({**win_hw, "memory_total_bytes": 128 * (1 << 20), "disk_free_bytes": 1 << 20, "gpus": []}),
+        encoding="utf-8",
+    )
+    out_file = tmp_path / "empty-plan.json"
+    code = main(["catalog", "plan-matrix", "--hardware-json", str(hw_file), "--out", str(out_file)])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "empty"
+    assert not out_file.exists()
+
+    # 5. catalog add --engine mlx-lm must enforce Darwin/Metal constraint and be incompatible on Windows.
+    mlx_art = _build_new_artifact(
+        {"platform": "huggingface", "repository": "mlx-community/Test-4bit", "revision": "a" * 40, "kind": "directory", "bytes": 4 * (1 << 30)},
+        "test-mlx",
+        CatalogAddOptions(engine="mlx-lm", quantization="4-bit"),
+    )
+    assert mlx_art["profiles"][0]["platforms"] == {"Darwin": ["metal"]}
+    win_fit = evaluate_artifact_fit(mlx_art, mlx_art["profiles"][0], _extract_hardware_profile(win_hw))
+    assert win_fit["level"] == "incompatible"
+    assert win_fit["reason_code"] == "platform_unsupported"
 
 
 def test_cli_catalog_verify_and_acquire_id_resolution(capsys) -> None:

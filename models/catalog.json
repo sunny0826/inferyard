@@ -1472,25 +1472,25 @@
       ]
     },
     {
-      "id": "lfm2-8b-a1b",
-      "title": "LFM2-8B-A1B",
+      "id": "lfm25-24b-a2b",
+      "title": "LFM2.5-24B-A2B",
       "publisher": "LiquidAI",
-      "architecture": "LFM2-MoE",
-      "params": "8B-A1B",
+      "architecture": "LFM2.5-MoE",
+      "params": "24B-A2B",
       "max_context": 32768,
       "intents": [
-        "fast",
-        "balanced"
+        "balanced",
+        "fast"
       ],
       "capabilities": [
         "moe",
         "polystrata"
       ],
-      "featured_rank": 85,
+      "featured_rank": 78,
       "status": "active",
       "summary": {
-        "en": "LFM2-8B-A1B (UD-Q4_K_XL) for local inference.",
-        "zh-Hans": "LFM2-8B-A1B（UD-Q4_K_XL）本地推理模型变体。"
+        "en": "24B-A2B sparse MoE model with PolyStrata hybrid offload support across CUDA and Apple Silicon.",
+        "zh-Hans": "24B-A2B 稀疏 MoE 模型，支持 PolyStrata 跨 CUDA 与 Apple Silicon 混合卸载推理。"
       },
       "artifacts": [
         {
@@ -1501,8 +1501,8 @@
             "zh-Hans": "LFM2.5-24B-A2B (UD-Q4_K_XL)"
           },
           "summary": {
-            "en": "LFM2-8B-A1B (UD-Q4_K_XL) for local inference.",
-            "zh-Hans": "LFM2-8B-A1B（UD-Q4_K_XL）本地推理模型变体。"
+            "en": "LFM2.5-24B-A2B (UD-Q4_K_XL) for PolyStrata hybrid local inference.",
+            "zh-Hans": "LFM2.5-24B-A2B（UD-Q4_K_XL）PolyStrata 混合本地推理变体。"
           },
           "format": "gguf",
           "quantization": "UD-Q4_K_XL",
@@ -1559,8 +1559,8 @@
             "zh-Hans": "LFM2.5-24B-A2B (UD-Q3_K_XL)"
           },
           "summary": {
-            "en": "LFM2-8B-A1B (UD-Q3_K_XL) for local inference.",
-            "zh-Hans": "LFM2-8B-A1B（UD-Q3_K_XL）本地推理模型变体。"
+            "en": "LFM2.5-24B-A2B (UD-Q3_K_XL) for PolyStrata hybrid local inference.",
+            "zh-Hans": "LFM2.5-24B-A2B（UD-Q3_K_XL）PolyStrata 混合本地推理变体。"
           },
           "format": "gguf",
           "quantization": "UD-Q3_K_XL",
@@ -1608,7 +1608,30 @@
             }
           ],
           "sha256": "d54834c785c7e265f1cb7375e47aa6f55a0b7cfab75816254c4d2e0c82fd5efc"
-        },
+        }
+      ]
+    },
+    {
+      "id": "lfm2-8b-a1b",
+      "title": "LFM2-8B-A1B",
+      "publisher": "LiquidAI",
+      "architecture": "LFM2-MoE",
+      "params": "8B-A1B",
+      "max_context": 32768,
+      "intents": [
+        "fast",
+        "balanced"
+      ],
+      "capabilities": [
+        "moe"
+      ],
+      "featured_rank": 85,
+      "status": "active",
+      "summary": {
+        "en": "Ultra-fast 8B-A1B sparse MoE model suited for high-throughput local inference.",
+        "zh-Hans": "高速 8B-A1B 稀疏 MoE 模型，适合高吞吐本地推理。"
+      },
+      "artifacts": [
         {
           "id": "model-lfm2-8b-a1b-ud-q4kxl",
           "legacy_pool": "fallback_models",

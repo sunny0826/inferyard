@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from inferyard import __version__
-from inferyard.catalog.fit import _as_int, _extract_hardware_profile, _opt_int, evaluate_artifact_fit
+from inferyard.catalog.evidence_import import import_evidence
+from inferyard.catalog.fit import _as_int, _extract_hardware_profile, evaluate_artifact_fit
 from inferyard.catalog.loader import (
     _as_dict,
     _dict_items,
@@ -22,11 +23,19 @@ from inferyard.catalog.loader import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from inferyard.contracts.json_digest import JSONRecord, JSONValue
+    from inferyard.contracts.json_digest import JSONRecord
+
+__all__ = [
+    "CatalogAddOptions",
+    "MatrixPlanOptions",
+    "add_catalog_entry",
+    "import_evidence",
+    "list_pending",
+    "plan_pending_matrix",
+]
 
 _SLUG_RE = re.compile(r"[^a-z0-9._-]+")
 GIB = 1 << 30
-_VALID_BACKENDS = frozenset({"metal", "cuda", "hip", "cpu"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,26 +64,11 @@ class CatalogAddOptions:
 
 @dataclass(slots=True)
 class _PlanState:
-    budget: int
+    budget: int | None
     planned_download_bytes: int = 0
     groups: list[JSONRecord] = field(default_factory=list)
     acquire_list: list[JSONRecord] = field(default_factory=list)
     skipped: list[JSONRecord] = field(default_factory=list)
-
-
-@dataclass(frozen=True, slots=True)
-class _ReportMeta:
-    suite: str
-    run_id: str
-    hw_label: str
-    version: str
-
-
-def _first_str(*values: JSONValue, default: str = "") -> str:
-    for value in values:
-        if value:
-            return str(value)
-    return default
 
 
 def _first_profile(art: JSONRecord) -> JSONRecord:
@@ -110,6 +104,20 @@ def _build_pending_item(fam: JSONRecord, art: JSONRecord, profile: JSONRecord) -
     }
 
 
+def _platform_allowed_for_artifact(art: JSONRecord, profile: JSONRecord, platform: str) -> bool:
+    platforms = profile.get("platforms")
+    if isinstance(platforms, dict) and platforms:
+        return platform in platforms
+    art_plat = str(art.get("platform") or "").strip().lower()
+    if art_plat.startswith("darwin"):
+        return platform == "Darwin"
+    if art_plat.startswith("linux"):
+        return platform == "Linux"
+    if art_plat.startswith("windows"):
+        return platform == "Windows"
+    return True
+
+
 def list_pending(
     catalog: JSONRecord, *, platform: str | None = None, suite: str = "zh-core",
 ) -> list[JSONRecord]:
@@ -119,20 +127,51 @@ def list_pending(
         if _has_suite_evidence(art, suite):
             continue
         profile = _first_profile(art)
-        platforms = profile.get("platforms")
-        if platform and isinstance(platforms, dict) and platform not in platforms:
+        if platform and not _platform_allowed_for_artifact(art, profile, platform):
             continue
         items.append(_build_pending_item(fam, art, profile))
     items.sort(key=lambda item: _as_int(item.get("quality_rank")), reverse=True)
     return items
 
 
-def _scanned_model_matches(model: JSONRecord, sha: str, wanted_urls: set[str]) -> bool:
-    if not model.get("path"):
+def _expected_filenames(art: JSONRecord) -> set[str]:
+    names: set[str] = set()
+    sources = _as_dict(art.get("sources"))
+    for key in ("hf", "modelscope"):
+        rel = str(_as_dict(sources.get(key)).get("path") or "").strip()
+        if rel:
+            names.add(Path(rel).name.lower())
+    gguf_name = str(_as_dict(_as_dict(sources.get("polystrata")).get("gguf_sources")).get("filename") or "").strip()
+    if gguf_name:
+        names.add(Path(gguf_name).name.lower())
+    return names
+
+
+def _matches_filename_and_size(
+    model: JSONRecord, raw_path: str, wanted_names: set[str], expected_bytes: int,
+) -> bool:
+    if not wanted_names:
+        return False
+    cand_names = {Path(raw_path).name.lower()}
+    if model_name := str(model.get("name") or "").strip():
+        cand_names.add(Path(model_name).name.lower())
+    if not (cand_names & wanted_names):
+        return False
+    scanned_bytes = _as_int(model.get("size_bytes"))
+    return expected_bytes <= 0 or scanned_bytes <= 0 or scanned_bytes == expected_bytes
+
+
+def _scanned_model_matches(
+    model: JSONRecord, sha: str, wanted_urls: set[str], wanted_names: set[str], expected_bytes: int,
+) -> bool:
+    raw_path = str(model.get("path") or "")
+    if not raw_path:
         return False
     if sha and str(model.get("sha256") or "").lower() == sha:
         return True
-    return bool(wanted_urls and str(model.get("source_url") or "") in wanted_urls)
+    if wanted_urls and str(model.get("source_url") or "") in wanted_urls:
+        return True
+    return _matches_filename_and_size(model, raw_path, wanted_names, expected_bytes)
 
 
 def _match_scanned_model(art: JSONRecord, assets_scan: JSONRecord | None) -> str | None:
@@ -141,8 +180,10 @@ def _match_scanned_model(art: JSONRecord, assets_scan: JSONRecord | None) -> str
     sha = str(art.get("sha256") or "").lower()
     urls = artifact_urls(art)
     wanted_urls = {u for u in (urls["url"], urls["mirror_url"]) if u}
+    wanted_names = _expected_filenames(art)
+    expected_bytes = _as_int(art.get("download_bytes"))
     for model in _dict_items(assets_scan.get("models")):
-        if _scanned_model_matches(model, sha, wanted_urls):
+        if _scanned_model_matches(model, sha, wanted_urls, wanted_names, expected_bytes):
             return str(model["path"])
     return None
 
@@ -165,7 +206,7 @@ def _resolve_plan_model_path(
     if (local_path := _match_scanned_model(art, assets_scan)) is not None:
         return local_path
     art_id, dl_bytes = str(art["id"]), _as_int(art.get("download_bytes"))
-    if state.budget > 0 and state.planned_download_bytes + dl_bytes > state.budget:
+    if state.budget is not None and state.planned_download_bytes + dl_bytes > state.budget:
         state.skipped.append({"artifact_id": art_id, "reason": "disk_budget_exceeded"})
         return None
     state.planned_download_bytes += dl_bytes
@@ -178,9 +219,9 @@ def _resolve_plan_model_path(
 
 
 def _plan_single_artifact(
-    art: JSONRecord, hw: JSONRecord, assets_scan: JSONRecord | None, state: _PlanState,
+    art: JSONRecord, hw: JSONRecord, assets_scan: JSONRecord | None, suite: str, state: _PlanState,
 ) -> None:
-    if art.get("curation_tier") == "verified":
+    if _has_suite_evidence(art, suite):
         return
     profile = _first_profile(art)
     engine = str(profile.get("engine") or "llama-cpp")
@@ -213,13 +254,18 @@ def plan_pending_matrix(
     hw = _extract_hardware_profile(hardware)
     run_tag = opts.run_id or f"catalog-pending-{datetime.now(UTC).strftime('%Y%m%d-%H%M')}"
     disk_free = _as_int(hw.get("disk_free_bytes"))
-    budget = opts.disk_budget_bytes if opts.disk_budget_bytes is not None else max(0, disk_free - 10 * GIB)
+    if opts.disk_budget_bytes is not None:
+        budget: int | None = max(0, opts.disk_budget_bytes)
+    elif disk_free > 0:
+        budget = max(0, disk_free - 10 * GIB)
+    else:
+        budget = None
     state = _PlanState(budget=budget)
 
     for _, art in _iter_active_artifacts(catalog):
         if len(state.groups) >= opts.max_models:
             break
-        _plan_single_artifact(art, hw, assets_scan, state)
+        _plan_single_artifact(art, hw, assets_scan, opts.suite, state)
 
     matrix_plan: JSONRecord = {
         "schema_version": 3, "run_id": run_tag, "node": node_name,
@@ -233,160 +279,6 @@ def plan_pending_matrix(
         "planned_download_bytes": state.planned_download_bytes,
         "skipped": state.skipped, "hardware": hw,
     }
-
-
-def _normalize_backend(raw: JSONValue) -> str:
-    backend = str(raw or "metal")
-    return backend if backend in _VALID_BACKENDS else "metal"
-
-
-def _valid_metrics(passed: JSONValue, total: JSONValue, speed: JSONValue) -> tuple[int, int, float] | None:
-    p_int, t_int = _opt_int(passed), _opt_int(total)
-    if p_int is None or t_int is None or t_int <= 0:
-        return None
-    if isinstance(speed, (int, float)) and not isinstance(speed, bool) and speed > 0:
-        return p_int, t_int, float(speed)
-    return None
-
-
-def _pick_speed_metric(trial: JSONRecord) -> str:
-    raw = str(trial.get("speed_metric") or ("decode_tps" if trial.get("decode_tps") else "output_tps"))
-    return raw if raw in ("decode_tps", "output_tps") else "output_tps"
-
-
-def _build_evidence_record(
-    artifact_id: str, metrics: tuple[int, int, float], fields: JSONRecord,
-) -> JSONRecord:
-    passed, total, speed = metrics
-    return {
-        "artifact_id": artifact_id,
-        "entry": {
-            **fields,
-            "passed": passed,
-            "total": total,
-            "pass_rate": round(passed / total, 4),
-            "speed_tps": round(speed, 2),
-            "measured_at": datetime.now(UTC).isoformat(),
-        },
-    }
-
-
-def _extract_matrix_trial(
-    trial: JSONRecord, meta: _ReportMeta, artifact_id: str | None,
-) -> tuple[JSONRecord | None, JSONRecord | None]:
-    tid = _first_str(artifact_id, trial.get("model"))
-    status = str(trial.get("status") or "")
-    if status != "done" or trial.get("below_speed_floor") is True:
-        return None, {"artifact_id": tid, "reason": f"status={status}"}
-    speed_raw = trial.get("speed_tps") or trial.get("decode_tps") or trial.get("output_tps")
-    metrics = _valid_metrics(trial.get("passed"), trial.get("total"), speed_raw)
-    if metrics is None:
-        return None, {"artifact_id": tid, "reason": "incomplete_metrics_unranked"}
-    fields: JSONRecord = {
-        "engine": _first_str(trial.get("engine_family"), trial.get("engine"), default="llama-cpp"),
-        "backends": [_normalize_backend(trial.get("backend"))],
-        "suite": meta.suite,
-        "speed_metric": _pick_speed_metric(trial),
-        "peak_mem_bytes": _opt_int(trial.get("peak_mem_bytes")),
-        "hardware_label": _first_str(trial.get("hardware_label"), meta.hw_label),
-        "inferyard_version": meta.version,
-        "source_run_id": meta.run_id or "matrix-import",
-    }
-    return _build_evidence_record(tid, metrics, fields), None
-
-
-def _extract_matrix_trials(
-    report: JSONRecord, artifact_id: str | None,
-) -> tuple[list[JSONRecord], list[JSONRecord]]:
-    meta = _ReportMeta(
-        suite=str(report.get("suite") or "zh-core"),
-        run_id=str(report.get("run_id") or ""),
-        hw_label=str(report.get("node") or ""),
-        version=str(report.get("inferyard_version") or __version__),
-    )
-    accepted: list[JSONRecord] = []
-    rejected: list[JSONRecord] = []
-    for trial in _dict_items(report.get("trials")):
-        ok, err = _extract_matrix_trial(trial, meta, artifact_id)
-        if ok is not None:
-            accepted.append(ok)
-        elif err is not None:
-            rejected.append(err)
-    return accepted, rejected
-
-
-def _extract_studio_trial(
-    report: JSONRecord, artifact_id: str,
-) -> tuple[list[JSONRecord], list[JSONRecord]]:
-    meta, summary = _as_dict(report.get("metadata")), _as_dict(report.get("summary"))
-    speed_raw = summary.get("decode_tokens_per_second") or summary.get("tokens_per_second")
-    metrics = _valid_metrics(summary.get("passed"), summary.get("total"), speed_raw)
-    if metrics is None:
-        return [], [{"artifact_id": artifact_id, "reason": "incomplete_metrics_unranked"}]
-    fields: JSONRecord = {
-        "engine": str(meta.get("engine_family") or "llama-cpp"),
-        "backends": [_normalize_backend(meta.get("backend"))],
-        "suite": str(meta.get("suite") or "zh-core"),
-        "speed_metric": "decode_tps" if summary.get("decode_tokens_per_second") else "output_tps",
-        "peak_mem_bytes": _opt_int(summary.get("peak_memory_bytes")),
-        "hardware_label": str(meta.get("hardware_label") or ""),
-        "inferyard_version": str(meta.get("inferyard_version") or __version__),
-        "source_run_id": str(meta.get("run_id") or "studio-import"),
-    }
-    return [_build_evidence_record(artifact_id, metrics, fields)], []
-
-
-def _extract_trials_from_report(
-    report: JSONRecord, artifact_id: str | None,
-) -> tuple[list[JSONRecord], list[JSONRecord]]:
-    if isinstance(report.get("trials"), list):
-        return _extract_matrix_trials(report, artifact_id)
-    if _as_dict(report.get("summary")) and artifact_id:
-        return _extract_studio_trial(report, artifact_id)
-    return [], [{"artifact_id": artifact_id or "<unknown>", "reason": "unrecognized_report_format"}]
-
-
-def _upsert_evidence_entry(entries: list[JSONRecord], new_entry: JSONRecord) -> None:
-    for idx, existing in enumerate(entries):
-        if (
-            existing.get("engine") == new_entry["engine"]
-            and existing.get("backends") == new_entry["backends"]
-            and existing.get("suite") == new_entry["suite"]
-        ):
-            entries[idx] = new_entry
-            return
-    entries.append(new_entry)
-
-
-def import_evidence(
-    report_path: Path, *, models_dir: Path, artifact_id: str | None = None,
-) -> JSONRecord:
-    """Verify and import benchmark evidence from matrix-summary.json or studio.json into models/evidence/."""
-    report = json.loads(report_path.read_text(encoding="utf-8"))
-    catalog_doc = json.loads((models_dir / "catalog.json").read_text(encoding="utf-8"))
-    accepted, rejected = _extract_trials_from_report(report, artifact_id)
-
-    ev_dir = models_dir / "evidence"
-    ev_dir.mkdir(parents=True, exist_ok=True)
-    imported: list[str] = []
-
-    for item in accepted:
-        aid = str(item["artifact_id"])
-        if find_artifact(catalog_doc, aid) is None:
-            rejected.append({"artifact_id": aid, "reason": "unknown_artifact_id"})
-            continue
-        ev_file = ev_dir / f"{aid}.json"
-        entries = _dict_items(json.loads(ev_file.read_text(encoding="utf-8")).get("entries")) if ev_file.is_file() else []
-        _upsert_evidence_entry(entries, _as_dict(item["entry"]))
-        ev_doc: JSONRecord = {
-            "schema_version": 1, "definition": "model-evidence.v1",
-            "artifact_id": aid, "entries": entries,
-        }
-        ev_file.write_text(json.dumps(ev_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        imported.append(aid)
-
-    clear_catalog_cache()
-    return {"imported": imported, "rejected": rejected, "evidence_dir": str(ev_dir)}
 
 
 def _build_source_map(resolved: JSONRecord) -> tuple[str, dict[str, dict[str, str]]]:
@@ -413,6 +305,17 @@ def _build_new_artifact(resolved: JSONRecord, model_id: str, opts: CatalogAddOpt
     size_bytes = _as_int(resolved.get("bytes"))
     disp = opts.title or model_id
     est_mem = int(size_bytes * 1.2) + GIB if size_bytes > 0 else 4 * GIB
+    is_apple_only = opts.engine in ("mlx-lm", "vllm-metal")
+    profile: JSONRecord = {
+        "engine": opts.engine,
+        "min_ram_bytes": max(est_mem, 2 * GIB),
+        "min_disk_bytes": int(size_bytes * 1.15) + GIB,
+        "estimated_mem_bytes": est_mem,
+        "recommended_context": 8192,
+        "quality_rank": 50,
+    }
+    if is_apple_only:
+        profile["platforms"] = {"Darwin": ["metal"]}
     return {
         "id": _default_artifact_id(model_id, opts),
         "title": {"en": disp, "zh-Hans": disp},
@@ -423,17 +326,10 @@ def _build_new_artifact(resolved: JSONRecord, model_id: str, opts: CatalogAddOpt
         "format": kind if kind in ("gguf", "directory", "ninfer") else "gguf",
         "quantization": opts.quantization or "default",
         "publisher": repo.split("/")[0] if "/" in repo else "community",
-        "platform": "darwin/arm64" if opts.engine == "mlx-lm" else "any",
+        "platform": "darwin/arm64" if is_apple_only else "any",
         "download_bytes": size_bytes,
         "sources": sources,
-        "profiles": [{
-            "engine": opts.engine,
-            "min_ram_bytes": max(est_mem, 2 * GIB),
-            "min_disk_bytes": int(size_bytes * 1.15) + GIB,
-            "estimated_mem_bytes": est_mem,
-            "recommended_context": 8192,
-            "quality_rank": 50,
-        }],
+        "profiles": [profile],
     }
 
 

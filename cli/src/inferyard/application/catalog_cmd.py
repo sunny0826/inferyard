@@ -149,7 +149,9 @@ def _handle_plan_matrix(request: CommandRequest) -> tuple[int, CommandResult]:
             reasoning_mode=request.reasoning_mode or "off",
         ),
     )
-    if request.out is not None:
+    groups = plan_bundle["matrix_plan"].get("groups")
+    has_groups = isinstance(groups, list) and len(groups) > 0
+    if request.out is not None and has_groups:
         out_path = request.out
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(
@@ -157,7 +159,8 @@ def _handle_plan_matrix(request: CommandRequest) -> tuple[int, CommandResult]:
             encoding="utf-8",
         )
         plan_bundle["written_plan_path"] = str(out_path)
-    return 0, CommandResult(request.command, "planned", "complete", details=plan_bundle)
+    status = "planned" if has_groups else "empty"
+    return 0, CommandResult(request.command, status, "complete", details=plan_bundle)
 
 
 def _handle_import_evidence(request: CommandRequest) -> tuple[int, CommandResult]:
