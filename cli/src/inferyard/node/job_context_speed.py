@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import platform
+import subprocess
 from contextlib import suppress
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TypedDict
 
 from inferyard.application import device, context_speed as context_speed_app
 from inferyard.application.preparation import execute_community
@@ -32,7 +34,7 @@ from inferyard.node.service_probe import (
 )
 from inferyard.platforms.identity import environment_snapshot, process_start_ticks
 from inferyard.provisioning.preparation_io import (
-    NewDirectory, asset_identity, base_details, finish, read_json, sha256, stat_identity,
+    NewDirectory, PreparationError, asset_identity, base_details, finish, read_json, sha256, stat_identity,
 )
 from inferyard.provisioning.runtime_profiles import (
     LLAMA_SERVER_VERSION_PATTERN, RELEASE, resolve_llama_server_release,
@@ -119,38 +121,59 @@ def _resolve_binary_or_receipt(spec: dict) -> tuple[Path | None, Path | None]:
     raise RuntimeError("engine_binary_not_found")
 
 
-def _create_fallback_prism_candidate(
-    *, ops_dir: Path, preflight_json: Path, bundle_json: Path, results_dir: Path, cand_dir: Path,
-    engine_bin: Path, context_size: int, port: int,
-) -> Path:
+class _SpeedSpec(TypedDict):
+    model_path: str
+    model_name: str
+    engine_path: str
+    engine_name: str
+    runtime_receipt: str | None
+    context_size: int
+
+
+@dataclass(frozen=True)
+class _FallbackCandidateInputs:
+    preflight_json: Path
+    bundle_json: Path
+    results_dir: Path
+    cand_dir: Path
+    engine_bin: Path
+    context_size: int
+    port: int
+
+
+def _create_fallback_prism_candidate(inputs: _FallbackCandidateInputs) -> Path:
     system = platform.system()
-    selected, bundle = selected_preflight(preflight_json, system), read_json(bundle_json)
-    engine_id = asset_identity(engine_bin.resolve(strict=True))
+    selected, bundle = selected_preflight(inputs.preflight_json, system), read_json(inputs.bundle_json)
+    engine_id = asset_identity(inputs.engine_bin.resolve(strict=True))
     model_id = stat_identity(Path(selected["model_path"]))
     metadata, template_raw = model_template(model_id.path)
     patterns = ("*.dylib",) if system == "Darwin" else ("*.dll",) if system == "Windows" else ("*.so*",)
     lib_map = libraries(Path(engine_id.path), patterns)
     try:
         release = resolve_llama_server_release(query_version(Path(engine_id.path), LLAMA_SERVER_VERSION_PATTERN))
-    except Exception:
+    except (PreparationError, OSError, subprocess.SubprocessError):
         release = RELEASE
-    manifest_path, template_path = cand_dir / "engine-sha256.json", cand_dir / "chat-template.jinja"
+    manifest_path = inputs.cand_dir / "engine-sha256.json"
+    template_path = inputs.cand_dir / "chat-template.jinja"
     max_tokens = resolve_max_tokens(bundle, selected["context_size"], reasoning_mode="off")
     env_snap = environment_snapshot()
     config = build_community_config(
         selected, model_id, metadata, template_raw.decode(), template_path, manifest_path,
-        engine_id, release, bundle_json.resolve(), bundle["version"], results_dir.resolve(),
-        env_snap, repo="local", revision=None, port=port, max_tokens=max_tokens, reasoning_mode="off",
+        engine_id, release, inputs.bundle_json.resolve(), bundle["version"], inputs.results_dir.resolve(),
+        env_snap, repo="local", revision=None, port=inputs.port, max_tokens=max_tokens, reasoning_mode="off",
     )
     if system == "Linux":
         config["device"]["id"] = "LAB-LINUX-001"
         _apply_linux_fallback_conditions(config, env_snap)
     elif system == "Windows":
         config["device"]["id"] = "LAB-WINDOWS-001"
-    apply_recipe(config, metadata, context_size)
+    apply_recipe(config, metadata, inputs.context_size)
     experiment_for(config, bundle)
     validate_document("config", config)
-    output = NewDirectory(cand_dir, (preflight_json, bundle_json, Path(engine_id.path), Path(model_id.path)))
+    output = NewDirectory(
+        inputs.cand_dir,
+        (inputs.preflight_json, inputs.bundle_json, Path(engine_id.path), Path(model_id.path)),
+    )
     output.write("chat-template.jinja", template_raw)
     if asset_identity(template_path).sha256 != sha256(template_raw):
         raise RuntimeError("serialization_mismatch")
@@ -160,7 +183,43 @@ def _create_fallback_prism_candidate(
     return candidate
 
 
-def _prepare_speed_candidate_sync(spec: dict, ops_dir: Path, batch_dir: Path) -> tuple[Path, int]:
+def _community_speed_extra_kwargs(
+    system: str, engine_bin: Path | None, receipt: Path | None,
+) -> dict[str, Path] | None:
+    if system == "Windows" and receipt is not None:
+        return {"runtime_receipt": receipt}
+    if system == "Darwin" and engine_bin is not None and receipt is None:
+        return {"engine_path": engine_bin}
+    return None
+
+
+def _try_create_community_speed_candidate(
+    spec: _SpeedSpec,
+    *,
+    ops_dir: Path,
+    batch_dir: Path,
+    preflight_json: Path,
+    cand_dir: Path,
+    port: int,
+) -> tuple[Path | None, Path | None]:
+    engine_bin, receipt = _resolve_binary_or_receipt(spec)
+    system = platform.system()
+    extra_kw = _community_speed_extra_kwargs(system, engine_bin, receipt)
+    if extra_kw is None:
+        return None, engine_bin
+    c_code, c_res = execute_community(CommandRequest(
+        "config create", workspace=ops_dir, bundle_path=Path(BUNDLE_ID),
+        benchmark_profile="context-speed", context_size=spec["context_size"],
+        preflight=preflight_json, output_root=batch_dir, port=port, out=cand_dir, **extra_kw,
+    ))
+    if c_code == 0:
+        return cand_dir / "candidate.toml", engine_bin
+    if system == "Windows" and engine_bin is None:
+        raise RuntimeError(c_res.limitations[0] if c_res.limitations else "candidate_create_failed")
+    return None, engine_bin
+
+
+def _prepare_speed_candidate_sync(spec: _SpeedSpec, ops_dir: Path, batch_dir: Path) -> tuple[Path, int]:
     code, res = execute_community(CommandRequest("init", community_bundle=BUNDLE_ID, out=ops_dir))
     if code != 0:
         raise RuntimeError(res.limitations[0] if res.limitations else "workspace_init_failed")
@@ -171,30 +230,24 @@ def _prepare_speed_candidate_sync(spec: dict, ops_dir: Path, batch_dir: Path) ->
     preflight_json = preflight_dir / "device-preflight.json"
 
     port, cand_dir = allocate_port(), ops_dir / "candidates" / "selected"
-    engine_bin, receipt = _resolve_binary_or_receipt(spec)
-    system = platform.system()
-    extra_kw = (
-        {"runtime_receipt": receipt} if system == "Windows" and receipt is not None
-        else {"engine_path": engine_bin} if system == "Darwin" and engine_bin is not None and receipt is None
-        else None
+    community_candidate, engine_bin = _try_create_community_speed_candidate(
+        spec, ops_dir=ops_dir, batch_dir=batch_dir, preflight_json=preflight_json, cand_dir=cand_dir, port=port,
     )
-    if extra_kw is not None:
-        c_code, c_res = execute_community(CommandRequest(
-            "config create", workspace=ops_dir, bundle_path=Path(BUNDLE_ID),
-            benchmark_profile="context-speed", context_size=spec["context_size"],
-            preflight=preflight_json, output_root=batch_dir, port=port, out=cand_dir, **extra_kw,
-        ))
-        if c_code == 0:
-            return cand_dir / "candidate.toml", port
-        if system == "Windows" and engine_bin is None:
-            raise RuntimeError(c_res.limitations[0] if c_res.limitations else "candidate_create_failed")
+    if community_candidate is not None:
+        return community_candidate, port
 
     if engine_bin is None:
         raise RuntimeError("engine_binary_not_found")
     candidate = _create_fallback_prism_candidate(
-        ops_dir=ops_dir, preflight_json=preflight_json, bundle_json=ops_dir / "bundles" / f"{BUNDLE_ID}.json",
-        results_dir=batch_dir, cand_dir=cand_dir, engine_bin=engine_bin,
-        context_size=spec["context_size"], port=port,
+        _FallbackCandidateInputs(
+            preflight_json=preflight_json,
+            bundle_json=ops_dir / "bundles" / f"{BUNDLE_ID}.json",
+            results_dir=batch_dir,
+            cand_dir=cand_dir,
+            engine_bin=engine_bin,
+            context_size=spec["context_size"],
+            port=port,
+        )
     )
     return candidate, port
 

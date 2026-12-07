@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "include": [
+    "cli/src/*"
+  ],
+  "exclude": [],
+  "third_party_modules": [],
+  "checkers": {
+    "structure.guarded_projection": {"enabled": false},
+    "function_size": {"enabled": false},
+    "test.integrity": {"enabled": false},
+    "test.deletion": {"enabled": false},
+    "flow.handling": {"enabled": false},
+    "type.contract": {"enabled": false},
+    "type.broad": {"enabled": false},
+    "type.boundary": {"enabled": false},
+    "unused.parameter": {"enabled": false},
+    "unused.function": {"enabled": false},
+    "unused.field": {"enabled": false},
+    "unused.return": {"enabled": false},
+    "type.assertion": {"enabled": false},
+    "type.suppression": {"enabled": false},
+    "imports.wildcard": {"enabled": false},
+    "architecture.owner": {"enabled": false},
+    "architecture.structure": {"enabled": false},
+    "architecture.import": {"enabled": false},
+    "architecture.dispatch": {"enabled": false},
+    "architecture.object_model": {"enabled": false}
+  }
+}

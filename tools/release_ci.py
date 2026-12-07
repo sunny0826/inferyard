@@ -9,6 +9,7 @@ import json
 import os
 import re
 import tomllib
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -112,7 +113,7 @@ def select_darwin_runner(
                 reason = (
                     "self-hosted macOS ARM64 runner is offline (API check); falling back to macos-15"
                 )
-        except Exception as exc:
+        except (OSError, urllib.error.URLError, ValueError, KeyError, TypeError, AttributeError) as exc:
             reason = f"runner API check failed ({exc}); falling back to macos-15"
     elif self_hosted_var.strip().lower() == "true":
         use_self_hosted = True

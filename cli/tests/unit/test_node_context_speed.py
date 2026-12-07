@@ -166,10 +166,15 @@ def test_linux_fallback_candidate_admits_observed_environment(
         patch.object(platform, "system", lambda: "Linux"),
     ):
         candidate = job_context_speed._create_fallback_prism_candidate(
-            ops_dir=ops_dir, preflight_json=preflight,
-            bundle_json=ops_dir / "bundles" / "zh-context-speed.json",
-            results_dir=tmp_path / "results", cand_dir=ops_dir / "candidates" / "selected",
-            engine_bin=engine, context_size=262144, port=48857,
+            job_context_speed._FallbackCandidateInputs(
+                preflight_json=preflight,
+                bundle_json=ops_dir / "bundles" / "zh-context-speed.json",
+                results_dir=tmp_path / "results",
+                cand_dir=ops_dir / "candidates" / "selected",
+                engine_bin=engine,
+                context_size=262144,
+                port=48857,
+            )
         )
     conditions = tomllib.loads(candidate.read_text(encoding="utf-8"))["conditions"]
     for field, value in expected.items():
