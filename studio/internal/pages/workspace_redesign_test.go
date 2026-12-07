@@ -135,7 +135,31 @@ func TestOverviewInstalledRecommendationAndBenchmarkBridges(t *testing.T) {
 	svc.Model = "/models/Qwen3-8B-Q4_K_M.gguf"
 	s.managedServices = []core.EngineState{svc}
 	tt.Frame()
-	requireTexts(t, tt, l10n.TR("overview.rec.action.view_service"), l10n.TR("overview.live.manage_services"))
+	settleMotion(tt)
+	requireTexts(t, tt,
+		l10n.TR("overview.rec.action.view_service"),
+		l10n.TR("overview.live.manage_services"),
+		l10n.TR("services.section.managed"),
+		l10n.TR("common.stop"),
+		l10n.TR("common.params"),
+		l10n.TR("services.card.action.usage_short"),
+	)
+	// Quick action directly on Overview's live service card opens Params drawer without leaving Overview.
+	click(t, tt, l10n.TR("services.card.action.params"))
+	tt.Frame()
+	if s.selected != "overview" || !s.serviceParams.open || s.serviceParams.mode != serviceParamsModeRunning || s.serviceParams.serviceID != "svc-qwen" {
+		t.Fatalf("expected Overview live service card params drawer, page=%q params=%+v", s.selected, s.serviceParams)
+	}
+	s.serviceParams.open = false
+	tt.Frame()
+	// Quick Stop on Overview's live service card opens stop confirmation dialog.
+	click(t, tt, l10n.TR("common.stop"))
+	tt.Frame()
+	if s.pendingDestructive.kind != string(destructiveStopService) || s.pendingDestructive.id != "svc-qwen" {
+		t.Fatalf("expected Overview live service card stop confirmation, got %+v", s.pendingDestructive)
+	}
+	s.pendingDestructive = destructiveRequest{}
+	tt.Frame()
 	click(t, tt, l10n.TR("overview.rec.action.view_service"))
 	tt.Frame()
 	if s.selected != "services" {
