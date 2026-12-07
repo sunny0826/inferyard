@@ -1,7 +1,7 @@
 # Windows 8GB 独立显卡笔记本本地推理测评报告
 
 **测试硬件**：Intel Core i9-12900HX · NVIDIA GeForce RTX 4060 Laptop（8 GB 专用显存）· 16 GB DDR5 系统内存  
-**测试基准**：InferYard `0.0.43` · **`zh-core-v3`**（120 题，2026-12-07 批测，思考模式关闭 `reasoning_mode=off`）；历史章节保留 InferYard `0.0.31` · `zh-core` v2 及 `32K` / `64K` 长文本专项参考数据（两版题库不可跨版本直接比较得分）  
+**测试基准**：InferYard `0.0.43` · **`zh-core-v3`**（120 题，2026-12-07 批测，思考模式关闭 `reasoning_mode=off`）；历史章节保留 InferYard `0.0.31` · `zh-core` v2 及 `32K` / `64K` 长文本专项参考数据（两版测评题集不可跨版本直接比较得分）  
 **术语标准**：参见 [InferYard 中英对照术语表](glossary.md)
 
 ---
@@ -13,12 +13,12 @@
 | 模型 | 推理引擎与参数 | 上下文长度 | `zh-core-v3` 得分 | 六类分项得分 *(指令/提取/问答/数学/分类/结构化)* | 解码速度 (`tok/s`) | 输出吞吐 (`tok/s`) | 进程内存 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`Qwen3-14B-Q4_K_M`** *(CPU+GPU 混合)* | 官方 `llama.cpp` (`-ngl auto`) | `4K` | **74/120** (61.7%) | `12/14/15/3/17/13` | `8.34` | `7.14` | `5.95 GiB` |
-| **`Qwen3-8B-Q4_K_M`** *(全显存 CUDA)* | 官方 `llama.cpp` (`-ngl 99`) | `8K` | **67/120** (55.8%) | `12/14/13/0/17/11` | **`49.05`** | `42.11` | `2.98 GiB` |
-| **`LFM2-8B-A1B-UD-Q4_K_XL`** *(`MoE`, 全显存 CUDA)* | 官方 `llama.cpp` (`-ngl 99`) | `8K` | **47/120** (39.2%) | `7/10/11/0/11/8` | **`190.29`** | `132.76` | `0.95 GiB` |
+| **`Qwen3-8B-Q4_K_M`** *(CUDA `-ngl 99`)* | 官方 `llama.cpp` (`-ngl 99`) | `8K` | **67/120** (55.8%) | `12/14/13/0/17/11` | **`49.05`** | `42.11` | `2.98 GiB` |
+| **`LFM2-8B-A1B-UD-Q4_K_XL`** *(`MoE`, CUDA `-ngl 99`)* | 官方 `llama.cpp` (`-ngl 99`) | `8K` | **47/120** (39.2%) | `7/10/11/0/11/8` | **`190.29`** | `132.76` | `0.95 GiB` |
 
 > 注（本轮阻塞与未测项说明）：
-> - `Qwen3.5-9B-UD-Q4_K_XL` 与 `Qwen3.5-4B-Q4_K_M` 在 16 GB 系统内存桌面负载下运行途中触发 `1.0 GiB` 可用内存安全门槛（`memory_safety_budget_reached`）中止；`NInfer 0.19.1`（`Qwen3.5-4B-MTP`）在 `0.0.43` `matrix` 链路触发 `unsupported_platform`；`PolyStrata CUDA`（`LFM2-8B-A1B`）模型就绪后触发 `local_engine_listener_mismatch`。上述模型暂保留原有 `models/evidence/` 或记为待补测。
-> - `model-qwen3-8b-q4km` 与 `model-lfm2-8b-a1b-ud-q4kxl` 的 `zh-core-v3` CUDA 实测证据已同步写入 `models/evidence/*.json`（`0.0.43` 生成的 `studio.json` 元数据在未显式声明 `backend` 的旧 `installation.json` 下将 `backend` 记为 `cpu`，实际已通过 `-ngl 99` 全显存运行并经 `49.05` / `190.29 tok/s` 解码速度核实为 CUDA）。
+> - `Qwen3.5-9B-UD-Q4_K_XL` 与 `Qwen3.5-4B-Q4_K_M` 在 16 GB 系统内存桌面负载下运行途中触发 `1.0 GiB` 可用内存安全门槛（`memory_safety_budget_reached`）中止；`NInfer 0.19.1`（`Qwen3.5-4B-MTP`）在 `0.0.43` `matrix` 链路触发 `unsupported_platform`；`PolyStrata CUDA`（`LFM2-8B-A1B`）模型就绪后触发 `local_engine_listener_mismatch`。上述模型暂保留原有 `models/evidence/`（标为 `zh-core-v2`）或记为待补测。
+> - `model-qwen3-8b-q4km` 与 `model-lfm2-8b-a1b-ud-q4kxl` 的 `zh-core-v3` CUDA 实测证据已同步写入 `models/evidence/*.json`（`0.0.43` 生成的 `studio.json` 元数据在未显式声明 `backend` 的旧 `installation.json` 下将 `backend` 记为 `cpu`，实际启动参数为 `-ngl 99`，解码速度分别达 `49.05` 与 `190.29 tok/s`，远高于同机 CPU 对照 `31.54 tok/s`）。
 
 ---
 

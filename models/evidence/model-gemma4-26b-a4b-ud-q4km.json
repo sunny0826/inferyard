@@ -10,7 +10,7 @@
         "cuda",
         "hip"
       ],
-      "suite": "zh-core",
+      "suite": "zh-core-v2",
       "passed": 103,
       "total": 120,
       "pass_rate": 0.858,
@@ -24,7 +24,7 @@
       "backends": [
         "cpu"
       ],
-      "suite": "zh-core",
+      "suite": "zh-core-v2",
       "passed": 104,
       "total": 120,
       "pass_rate": 0.867,

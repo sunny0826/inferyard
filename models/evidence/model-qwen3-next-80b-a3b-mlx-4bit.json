@@ -8,7 +8,7 @@
       "backends": [
         "metal"
       ],
-      "suite": "zh-core",
+      "suite": "zh-core-v2",
       "passed": 103,
       "total": 120,
       "pass_rate": 0.858,

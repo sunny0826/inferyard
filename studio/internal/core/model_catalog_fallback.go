@@ -54,13 +54,46 @@ func BuildFallbackModelCatalogSnapshot(platform, backend string, vramBytes, ramB
 	return snap
 }
 
-func firstValidEvidence(evs []inferyard.ModelCatalogEvidence) (*inferyard.ModelCatalogEvidence, string) {
+func evidenceSuiteRank(suite string) int {
+	if suite == "zh-core" {
+		return 2
+	}
+	if suite != "" {
+		return 1
+	}
+	return 0
+}
+
+func evidenceMatchesBackend(ev inferyard.ModelCatalogEvidence, backend string) bool {
+	for _, b := range ev.Backends {
+		if b == backend {
+			return true
+		}
+	}
+	return false
+}
+
+func firstValidEvidence(evs []inferyard.ModelCatalogEvidence, backend string) (*inferyard.ModelCatalogEvidence, string) {
+	hasAnyValid := false
+	var best *inferyard.ModelCatalogEvidence
+	bestRank := -1
 	for i := range evs {
 		ev := evs[i]
-		if ev.Passed != nil && ev.Total != nil && *ev.Total > 0 && ev.SpeedTPS != nil && *ev.SpeedTPS > 0 {
-			cp := ev
-			return &cp, "verified"
+		if ev.Passed == nil || ev.Total == nil || *ev.Total <= 0 || ev.SpeedTPS == nil || *ev.SpeedTPS <= 0 {
+			continue
 		}
+		hasAnyValid = true
+		if backend != "" && !evidenceMatchesBackend(ev, backend) {
+			continue
+		}
+		rank := evidenceSuiteRank(ev.Suite)
+		if rank > bestRank {
+			cp := ev
+			best, bestRank = &cp, rank
+		}
+	}
+	if hasAnyValid {
+		return best, "verified"
 	}
 	return nil, "pending"
 }
@@ -71,7 +104,7 @@ func buildFallbackVariant(art rawRepoArtifact, evs []inferyard.ModelCatalogEvide
 	if len(art.Profiles) > 0 {
 		prof = art.Profiles[0]
 	}
-	evPtr, tier := firstValidEvidence(evs)
+	evPtr, tier := firstValidEvidence(evs, hw.backend)
 	fit := evalFallbackFit(art, prof, hw)
 	psFam, psModel := "", ""
 	if art.Sources.Polystrata != nil {
@@ -281,6 +314,16 @@ func populateFallbackSpotlight(snap *inferyard.ModelCatalogSnapshot) {
 		ti, tj := min(fitRankScore(eligible[i].BestVariant.Fit.Level), 3), min(fitRankScore(eligible[j].BestVariant.Fit.Level), 3)
 		if ti != tj {
 			return ti > tj
+		}
+		si, sj := 0, 0
+		if eligible[i].BestVariant.Evidence != nil {
+			si = evidenceSuiteRank(eligible[i].BestVariant.Evidence.Suite)
+		}
+		if eligible[j].BestVariant.Evidence != nil {
+			sj = evidenceSuiteRank(eligible[j].BestVariant.Evidence.Suite)
+		}
+		if si != sj {
+			return si > sj
 		}
 		return eligible[i].FeaturedRank > eligible[j].FeaturedRank
 	})
