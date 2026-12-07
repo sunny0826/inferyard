@@ -11,6 +11,8 @@ from inferyard.bundles.registry import bundle_bytes
 
 BUNDLE = json.loads(bundle_bytes("zh-smoke").decode("utf-8"))
 POLICY = BUNDLE["answer_policy"]
+CORE_BUNDLE = json.loads(bundle_bytes("zh-core").decode("utf-8"))
+CORE_POLICY = CORE_BUNDLE["answer_policy"]
 
 
 def case(category, rules, case_id="new-01"):
@@ -255,9 +257,13 @@ def test_structured_unordered_array_matching():
     unordered_task = case("structured", dict(json_schema=schema, expected=expected, fields=["/items"], array_matching="unordered"), "s-unord")
     ordered_task = case("structured", dict(json_schema=schema, expected=expected, fields=["/items"], array_matching="ordered"), "s-ord")
     reordered = '{"items":[{"id":2,"flag":false},{"id":1,"flag":true}]}'
+    from inferyard.analysis.scoring import typed_equal
+
     assert score_case(unordered_task, reordered, POLICY)["quality_state"] == "pass"
     assert score_case(ordered_task, reordered, POLICY)["quality_state"] == "fail"
     assert score_case(unordered_task, '{"items":[{"id":1,"flag":1},{"id":2,"flag":false}]}', POLICY)["quality_state"] == "fail"
+    assert not typed_equal([10**30 + 1, 2], [2, 10**30 + 2], unordered_arrays=True)
+    assert typed_equal([10**30 + 1, 2], [2, 10**30 + 1], unordered_arrays=True)
 
 
 def test_rescoring_changes_only_scores_and_keeps_failed_attempts():
@@ -277,3 +283,59 @@ def test_rescoring_changes_only_scores_and_keeps_failed_attempts():
     assert all(row["score"] is None for row in updated[1:])
     assert [r["execution_state"] for r in updated] == [r["execution_state"] for r in before]
     assert len(changes) == len(source)
+
+
+def test_rescore_phase2_v2_preserves_truncation_failure_and_q02_denominator():
+    from inferyard.analysis.quality import summarize_quality
+    from inferyard.analysis.scoring import resolve
+    from inferyard.reporting.rescore import rescore_rows
+
+    first_v2, second_v2 = resolve("phase2.v2")[0], resolve("phase2.v2")[0]
+    assert first_v2 is second_v2
+    task = CORE_BUNDLE["cases"][0]
+    online_score = score_case(task, task["reference_answer"], CORE_POLICY, finish_reason="length")
+    assert online_score["quality_state"] == "fail"
+    assert online_score["explanation"] == "output_truncated"
+
+    req = {
+        "case_id": task["case_id"], "category": task["category"], "request_id": "req-trunc-1",
+        "execution_state": "completed", "content": task["reference_answer"],
+        "raw_finish_reason": "length", "score": online_score,
+    }
+    online_summary = summarize_quality([task], [req], complete=True)
+    for ver in ("phase2.v1", "phase2.v2"):
+        updated, _ = rescore_rows([task], [req], CORE_POLICY, version=ver)
+        assert updated[0]["score"]["quality_state"] == "fail"
+        assert updated[0]["score"]["explanation"] == "output_truncated"
+        rescore_summary = summarize_quality([task], updated, complete=True)
+        assert rescore_summary["Q02"]["denominator"] == online_summary["Q02"]["denominator"]
+
+
+def test_markdown_wrapper_strips_single_layer_only_and_preserves_fullwidth_labels():
+    qa_task = case("qa", dict(answers=["三层"], normalization="zh_strict"), "qa-md-nested")
+    math_task = case("math", dict(expected=260, absolute_tolerance=0, relative_tolerance=0, unit="箱"), "math-md-nested")
+    cls_task = case("classification", dict(labels=["技术故障", "账号权限"], expected="技术故障"), "cls-md-nested")
+    assert score_case(qa_task, "**`三层`**", POLICY)["quality_state"] == "fail"
+    assert score_case(math_task, "**`260箱`**", POLICY)["quality_state"] == "fail"
+    assert score_case(cls_task, "**`技术故障`**", POLICY)["quality_state"] == "fail"
+
+    fw_cls = case("classification", dict(labels=["Ａ类", "Ｂ类"], expected="Ａ类"), "cls-fullwidth")
+    assert score_case(fw_cls, "Ａ类", POLICY)["quality_state"] == "pass"
+    assert score_case(fw_cls, "**Ａ类**", POLICY)["quality_state"] == "pass"
+
+
+def test_zh_core_instruction_line_binding_and_exact_rounded_math():
+    by_id = {c["case_id"]: c for c in CORE_BUNDLE["cases"]}
+    assert score_case(by_id["instruction-01"], "青岚班车07:30准点发车，请候车。", CORE_POLICY)["quality_state"] == "pass"
+    moved_line1 = (
+        "尊敬的锦川仪器团队：我方已于2026-11-18签署正式验收单。\n"
+        "经工程部连续四十八小时烤机复测，各项温漂与噪声指标均符合协议要求。\n"
+        "感谢贵司近期高效配合，此致敬礼"
+    )
+    assert score_case(by_id["instruction-11"], moved_line1, CORE_POLICY)["quality_state"] == "fail"
+    assert score_case(by_id["math-10"], "18.18%", CORE_POLICY)["quality_state"] == "pass"
+    assert score_case(by_id["math-10"], "18.17%", CORE_POLICY)["quality_state"] == "fail"
+    assert score_case(by_id["math-10"], "18.19%", CORE_POLICY)["quality_state"] == "fail"
+    assert score_case(by_id["math-13"], "57.38%", CORE_POLICY)["quality_state"] == "pass"
+    assert score_case(by_id["math-13"], "57.37%", CORE_POLICY)["quality_state"] == "fail"
+    assert score_case(by_id["math-13"], "57.39%", CORE_POLICY)["quality_state"] == "fail"

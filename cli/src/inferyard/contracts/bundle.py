@@ -1,12 +1,14 @@
 """Pure corpus structure, semantics and content hashing."""
 
+from __future__ import annotations
+
 import math
 import re
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
-from inferyard.contracts.json_digest import digest, require_contract
+from inferyard.contracts.json_digest import JSONRecord, digest, require_contract
 from inferyard.contracts.schemas_tasks import BUNDLE, CASE
 from inferyard.contracts.validation import bundle_invariants, json_bytes, validate_value
 from inferyard.errors import ContractError
@@ -57,7 +59,30 @@ def validate_case(case):
     _validate_case_semantics(case)
 
 
-def _validate_case_semantics(case):
+def _validate_structured_rules(rules: JSONRecord) -> None:
+    _json_tree(rules["json_schema"], schema=True)
+    _json_tree(rules["expected"])
+    rule_key = (json_bytes(rules["json_schema"]), json_bytes(rules["expected"]))
+    if rule_key not in _STRUCTURED_RULE_CACHE:
+        try:
+            Draft202012Validator.check_schema(rules["json_schema"])
+        except SchemaError as exc:
+            raise ContractError("case.rules.json_schema", "invalid JSON Schema") from exc
+        require_contract(Draft202012Validator(rules["json_schema"]).is_valid(rules["expected"]), "case.rules.expected", "reference violates schema")
+        _STRUCTURED_RULE_CACHE[rule_key] = None
+        while len(_STRUCTURED_RULE_CACHE) > 256:
+            _STRUCTURED_RULE_CACHE.pop(next(iter(_STRUCTURED_RULE_CACHE)))
+    fields = rules["fields"]
+    require_contract(len(fields) == len(set(fields)), "case.rules.fields", "duplicate scored path")
+    for path in fields:
+        try:
+            pointer(rules["expected"], path)
+        except (KeyError, IndexError) as exc:
+            raise ContractError("case.rules.fields", "reference path absent") from exc
+        require_contract(not any(other != path and other.startswith(path + "/") for other in fields), "case.rules.fields", "overlapping scored paths")
+
+
+def _validate_case_semantics(case: JSONRecord) -> None:
     cat, rules = case["category"], case["rules"]
     if cat == "svg":
         return
@@ -72,35 +97,16 @@ def _validate_case_semantics(case):
         require_contract(len(set(labels)) == len(labels) and rules["expected"] in labels, "case.rules.labels", "duplicate label or unknown reference")
         require_contract(all(lbl == lbl.strip() for lbl in labels), "case.rules.labels", "labels must not have edge whitespace")
     elif cat == "structured":
-        _json_tree(rules["json_schema"], schema=True)
-        _json_tree(rules["expected"])
-        rule_key = (json_bytes(rules["json_schema"]), json_bytes(rules["expected"]))
-        if rule_key not in _STRUCTURED_RULE_CACHE:
-            try:
-                Draft202012Validator.check_schema(rules["json_schema"])
-            except SchemaError as exc:
-                raise ContractError("case.rules.json_schema", "invalid JSON Schema") from exc
-            require_contract(Draft202012Validator(rules["json_schema"]).is_valid(rules["expected"]), "case.rules.expected", "reference violates schema")
-            _STRUCTURED_RULE_CACHE[rule_key] = None
-            while len(_STRUCTURED_RULE_CACHE) > 256:
-                _STRUCTURED_RULE_CACHE.pop(next(iter(_STRUCTURED_RULE_CACHE)))
-        fields = rules["fields"]
-        require_contract(len(fields) == len(set(fields)), "case.rules.fields", "duplicate scored path")
-        for path in fields:
-            try:
-                pointer(rules["expected"], path)
-            except (KeyError, IndexError) as exc:
-                raise ContractError("case.rules.fields", "reference path absent") from exc
-            require_contract(not any(other != path and other.startswith(path + "/") for other in fields), "case.rules.fields", "overlapping scored paths")
+        _validate_structured_rules(rules)
 
 
-def validate_bundle(bundle):
+def validate_bundle(bundle: JSONRecord) -> list[str]:
     validate_value(bundle, BUNDLE, "bundle")
     return validate_bundle_semantics(bundle)
 
 
-def validate_bundle_semantics(bundle):
-    seen = set()
+def validate_bundle_semantics(bundle: JSONRecord) -> list[str]:
+    seen: set[str] = set()
     for case in bundle["cases"]:
         _validate_case_semantics(case)
         require_contract(case["case_id"] not in seen, "bundle.cases", "duplicate case_id")

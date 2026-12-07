@@ -1,18 +1,45 @@
 """Objective scoring & offline scoring revision without execution, repair, network, or judges."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import math
 import re
 import unicodedata
+from collections.abc import Callable
 from copy import deepcopy
 from decimal import MAX_EMAX, MIN_EMIN, Decimal, DecimalException, localcontext
+from typing import Protocol
 
 from inferyard import SCHEMA_VERSION
 from inferyard.contracts.bundle import pointer, validate_case
-from inferyard.contracts.json_digest import SCORER_VERSION
+from inferyard.contracts.json_digest import JSONRecord, JSONRows, JSONValue, SCORER_VERSION
 from inferyard.contracts.validation import strict_json_loads, validate_document
 from inferyard.errors import ContractError, EvidenceError
+
+type _CanonicalKey = (
+    tuple[str, bool]
+    | tuple[str, Decimal]
+    | tuple[str, int]
+    | tuple[str, str]
+    | tuple[str, tuple[_CanonicalKey, ...]]
+    | tuple[str, tuple[tuple[str, _CanonicalKey], ...]]
+)
+
+
+class _SchemaValidator(Protocol):
+    def is_valid(self, instance: JSONValue) -> bool: ...
+
+
+class _ScoreFn(Protocol):
+    def __call__(
+        self, case: JSONRecord, answer: str, policy: JSONRecord, *, finish_reason: str | None = None,
+    ) -> JSONRecord: ...
+
+
+class _IdentityFn(Protocol):
+    def __call__(self) -> str: ...
 
 CATEGORIES = ("instruction", "extraction", "qa", "math", "classification", "structured", "performance", "svg")
 REVISION_VERSION = "phase2.v2"
@@ -28,11 +55,11 @@ def scorer_hash(version=SCORER_VERSION):
     return hashlib.sha256(f"inferyard.scorer:{version}".encode("utf-8")).hexdigest()
 
 
-def _canonical_key(value, *, unordered_arrays=False):
+def _canonical_key(value: JSONValue, *, unordered_arrays: bool = False) -> _CanonicalKey:
     if type(value) is bool:
         return ("bool", value)
     if type(value) in (int, float):
-        return ("num", Decimal(0) if value == 0 else Decimal(str(value)).normalize())
+        return ("num", Decimal(0) if value == 0 else Decimal(str(value)))
     if value is None:
         return ("null", 0)
     if type(value) is str:
@@ -45,7 +72,7 @@ def _canonical_key(value, *, unordered_arrays=False):
     return ("other", repr(value))
 
 
-def typed_equal(left, right, *, unordered_arrays=False):
+def typed_equal(left: JSONValue, right: JSONValue, *, unordered_arrays: bool = False) -> bool:
     if unordered_arrays:
         return _canonical_key(left, unordered_arrays=True) == _canonical_key(right, unordered_arrays=True)
     if type(left) in (int, float) and type(right) in (int, float):
@@ -59,24 +86,19 @@ def typed_equal(left, right, *, unordered_arrays=False):
     return left == right
 
 
-def _strip_outer_md(text):
+def _strip_outer_md(text: str) -> str:
     s = text.strip()
-    for _ in range(2):
-        prev = s
-        for w in _MD_WRAPPERS:
-            n = len(w)
-            if len(s) > 2 * n and s.startswith(w) and s.endswith(w) and w not in s[n:-n]:
-                s = s[n:-n].strip()
-        if s == prev:
-            break
+    for w in _MD_WRAPPERS:
+        n = len(w)
+        if len(s) > 2 * n and s.startswith(w) and s.endswith(w) and w not in s[n:-n]:
+            return s[n:-n].strip()
     return s
 
 
-def _normalize_zh_strict(text):
-    s = unicodedata.normalize("NFKC", text).strip()
-    for _ in range(3):
+def _normalize_zh_strict(text: str) -> str:
+    s = _strip_outer_md(unicodedata.normalize("NFKC", text).strip().rstrip(_TRAILING_PUNCT).strip())
+    for _ in range(2):
         prev = s
-        s = _strip_outer_md(s)
         s = s.rstrip(_TRAILING_PUNCT).strip()
         for left, right in _QUOTE_PAIRS:
             if len(s) >= 2 and s[0] == left and s[-1] == right:
@@ -85,11 +107,10 @@ def _normalize_zh_strict(text):
             break
     s = re.sub(r"\s+", " ", s)
     s = re.sub(rf"(?<={_CJK})\s+", "", s)
-    s = re.sub(rf"\s+(?={_CJK})", "", s)
-    return s
+    return re.sub(rf"\s+(?={_CJK})", "", s)
 
 
-def _instruction_lines(norm, policy):
+def _instruction_lines(norm: str, policy: JSONRecord) -> list[str]:
     lines = norm.split("\n")
     if policy["strip_line_edges"]:
         lines = [line.strip() for line in lines]
@@ -133,78 +154,116 @@ def _empty(category, identity):
     }
 
 
-def _score_rules(case, answer, policy, result):
+def _line_edge_rules(lines: list[str], edges: list[str], kind: str) -> list[JSONRecord]:
+    out: list[JSONRecord] = []
+    for idx, edge in enumerate(edges, 1):
+        present = idx - 1 < len(lines)
+        line = lines[idx - 1] if present else ""
+        matched = present and (line.startswith(edge) if kind == "prefix" else line.endswith(edge))
+        out.append(_rule(f"line_{kind}:{idx}", edge, line, matched))
+    return out
+
+
+def _instruction_line_rules(norm: str, spec: JSONRecord, policy: JSONRecord) -> list[JSONRecord]:
+    line_count = spec["nonempty_line_count"]
+    prefixes, suffixes = spec.get("line_prefixes") or [], spec.get("line_suffixes") or []
+    if line_count is None and not prefixes and not suffixes:
+        return []
+    lines = _instruction_lines(norm, policy)
+    out = [_rule("nonempty_line_count", line_count, len(lines), len(lines) == line_count)] if line_count is not None else []
+    out.extend(_line_edge_rules(lines, prefixes, "prefix"))
+    out.extend(_line_edge_rules(lines, suffixes, "suffix"))
+    return out
+
+
+def _instruction_pattern_rules(norm: str, stripped: str, spec: JSONRecord) -> list[JSONRecord]:
+    out: list[JSONRecord] = []
+    if (min_chars := spec.get("min_chars")) is not None:
+        out.append(_rule("min_chars", min_chars, len(stripped), len(stripped) >= min_chars))
+    if (max_chars := spec.get("max_chars")) is not None:
+        out.append(_rule("max_chars", max_chars, len(stripped), len(stripped) <= max_chars))
+    for pat in spec.get("regex_matches") or ():
+        matched = re.search(pat, norm, re.MULTILINE) is not None
+        out.append(_rule("regex_matches", pat, matched, matched))
+    for pat in spec.get("regex_forbidden") or ():
+        matched = re.search(pat, norm, re.MULTILINE) is not None
+        out.append(_rule("regex_forbidden", pat, matched, not matched))
+    return out
+
+
+def _score_instruction_rules(spec: JSONRecord, answer: str, policy: JSONRecord) -> list[JSONRecord]:
+    norm = answer.replace("\r\n", "\n")
+    stripped = norm.strip()
+    rules = [_rule("nonempty_final_answer", True, bool(stripped), bool(stripped))]
+    for lit in spec["literal_contains"]:
+        rules.append(_rule("literal_contains", lit, lit in norm, lit in norm))
+    for lit in spec["literal_forbidden"]:
+        rules.append(_rule("literal_forbidden", lit, lit in norm, lit not in norm))
+    line_rules = _instruction_line_rules(norm, spec, policy)
+    if line_rules and line_rules[0]["rule"] == "nonempty_line_count":
+        rules.append(line_rules[0])
+        line_rules = line_rules[1:]
+    rules.extend(_instruction_pattern_rules(norm, stripped, spec))
+    rules.extend(line_rules)
+    return rules
+
+
+def _extraction_field_rules(spec: JSONRecord, value: JSONRecord) -> tuple[bool, list[JSONRecord]]:
+    keys, expected = set(value), set(spec["fields"])
+    fields_ok = expected <= keys and (spec["allow_extra_fields"] or keys == expected)
+    out = [_rule("field_set", sorted(expected), sorted(keys), fields_ok)]
+    types_ok = True
+    for k, f in spec["fields"].items():
+        type_ok = k in value and _typed(value[k], f["type"])
+        types_ok = types_ok and type_ok
+        out.append(_rule(f"type:{k}", f["type"], type(value.get(k)).__name__, type_ok))
+        out.append(_rule(f"value:{k}", f["value"], value.get(k), type_ok and value[k] == f["value"]))
+    return bool(fields_ok and types_ok), out
+
+
+def _extraction_field_results(spec: JSONRecord, parsed: bool, value: JSONValue) -> list[JSONRecord]:
+    is_obj = parsed and type(value) is dict
+    results: list[JSONRecord] = []
+    for name, field in spec["fields"].items():
+        ok = is_obj and name in value and _typed(value[name], field["type"]) and value[name] == field["value"]
+        results.append({"path": "/" + name.replace("~", "~0").replace("/", "~1"), "passed": bool(ok)})
+    return results
+
+
+def _score_extraction_rules(spec: JSONRecord, answer: str) -> tuple[bool, bool, list[JSONRecord], list[JSONRecord]]:
     rules = [_rule("nonempty_final_answer", True, bool(answer.strip()), bool(answer.strip()))]
-    format_ok = None
+    parsed, value = _parse(answer)
+    format_ok = parsed and type(value) is dict
+    rules.append(_rule("json_object", True, format_ok, format_ok))
+    if format_ok:
+        format_ok, field_rules = _extraction_field_rules(spec, value)
+        rules.extend(field_rules)
+    return parsed, format_ok, rules, _extraction_field_results(spec, parsed, value)
+
+
+def _score_rules(case: JSONRecord, answer: str, policy: JSONRecord, result: JSONRecord) -> None:
     spec = case["rules"]
     if case["category"] == "instruction":
-        norm = answer.replace("\r\n", "\n")
-        stripped = norm.strip()
-        lines = None
-        for lit in spec["literal_contains"]:
-            rules.append(_rule("literal_contains", lit, lit in norm, lit in norm))
-        for lit in spec["literal_forbidden"]:
-            rules.append(_rule("literal_forbidden", lit, lit in norm, lit not in norm))
-        if spec["nonempty_line_count"] is not None:
-            lines = _instruction_lines(norm, policy)
-            rules.append(_rule("nonempty_line_count", spec["nonempty_line_count"], len(lines), len(lines) == spec["nonempty_line_count"]))
-        if (min_chars := spec.get("min_chars")) is not None:
-            rules.append(_rule("min_chars", min_chars, len(stripped), len(stripped) >= min_chars))
-        if (max_chars := spec.get("max_chars")) is not None:
-            rules.append(_rule("max_chars", max_chars, len(stripped), len(stripped) <= max_chars))
-        for pat in spec.get("regex_matches") or ():
-            matched = re.search(pat, norm, re.MULTILINE) is not None
-            rules.append(_rule("regex_matches", pat, matched, matched))
-        for pat in spec.get("regex_forbidden") or ():
-            matched = re.search(pat, norm, re.MULTILINE) is not None
-            rules.append(_rule("regex_forbidden", pat, matched, not matched))
-        if prefixes := spec.get("line_prefixes"):
-            lines = _instruction_lines(norm, policy) if lines is None else lines
-            for idx, prefix in enumerate(prefixes, 1):
-                line = lines[idx - 1] if idx - 1 < len(lines) else ""
-                rules.append(_rule(f"line_prefix:{idx}", prefix, line, idx - 1 < len(lines) and line.startswith(prefix)))
-        if suffixes := spec.get("line_suffixes"):
-            lines = _instruction_lines(norm, policy) if lines is None else lines
-            for idx, suffix in enumerate(suffixes, 1):
-                line = lines[idx - 1] if idx - 1 < len(lines) else ""
-                rules.append(_rule(f"line_suffix:{idx}", suffix, line, idx - 1 < len(lines) and line.endswith(suffix)))
-        content_ok = all(r["passed"] for r in rules)
+        rules = _score_instruction_rules(spec, answer, policy)
+        format_ok, content_ok = None, all(r["passed"] for r in rules)
+        result["constraint_results"] = [{"rule": r["rule"], "passed": r["passed"]} for r in rules if r["rule"] != "nonempty_final_answer"]
     else:
-        parsed, value = _parse(answer)
-        format_ok = parsed and type(value) is dict
-        rules.append(_rule("json_object", True, format_ok, format_ok))
-        content_ok = False
-        if format_ok:
-            keys, expected = set(value), set(spec["fields"])
-            fields_ok = expected <= keys and (spec["allow_extra_fields"] or keys == expected)
-            rules.append(_rule("field_set", sorted(expected), sorted(keys), fields_ok))
-            types_ok = all(k in value and _typed(value[k], f["type"]) for k, f in spec["fields"].items())
-            format_ok = bool(fields_ok and types_ok)
-            for k, f in spec["fields"].items():
-                type_ok = k in value and _typed(value[k], f["type"])
-                rules.append(_rule(f"type:{k}", f["type"], type(value.get(k)).__name__, type_ok))
-                rules.append(_rule(f"value:{k}", f["value"], value.get(k), type_ok and value[k] == f["value"]))
-            content_ok = all(r["passed"] for r in rules)
+        parsed, format_ok, rules, field_results = _score_extraction_rules(spec, answer)
+        content_ok = bool(format_ok and all(r["passed"] for r in rules))
+        result["json_parse_ok"], result["schema_ok"], result["field_results"] = parsed, format_ok, field_results
     passed = all(r["passed"] for r in rules)
     result.update(
         quality_state="pass" if passed else "fail", format_ok=format_ok, content_ok=content_ok,
         rule_results=rules,
         explanation="all_required_rules_matched" if passed else "required_rule_failed", reason=None,
     )
-    if case["category"] == "instruction":
-        result["constraint_results"] = [{"rule": r["rule"], "passed": r["passed"]} for r in rules if r["rule"] != "nonempty_final_answer"]
-    else:
-        result["json_parse_ok"], result["schema_ok"] = parsed, format_ok
-        for name, field in spec["fields"].items():
-            ok = parsed and type(value) is dict and name in value and _typed(value[name], field["type"]) and value[name] == field["value"]
-            result["field_results"].append({"path": "/" + name.replace("~", "~0").replace("/", "~1"), "passed": bool(ok)})
 
 
-def _qa(case, answer, result):
+def _qa(case: JSONRecord, answer: str, result: JSONRecord) -> None:
     rules = case["rules"]
     mode = rules["normalization"]
 
-    def norm(text):
+    def norm(text: str) -> str:
         if mode == "zh_strict":
             return _normalize_zh_strict(text)
         return (unicodedata.normalize("NFKC", text) if mode == "nfkc_strip" else text).strip()
@@ -213,10 +272,9 @@ def _qa(case, answer, result):
     result["rule_results"] = [_rule("exact_match", rules["answers"], obs, obs in [norm(v) for v in rules["answers"]])]
 
 
-def _math(case, answer, result):
+def _math(case: JSONRecord, answer: str, result: JSONRecord) -> None:
     rules = case["rules"]
-    raw = _strip_outer_md(unicodedata.normalize("NFKC", answer)).rstrip("。").strip()
-    raw = _strip_outer_md(raw)
+    raw = _strip_outer_md(unicodedata.normalize("NFKC", answer).strip().rstrip("。").strip()).rstrip("。").strip()
     primary_unit = unicodedata.normalize("NFKC", rules["unit"])
     if primary_unit and not primary_unit.endswith(".") and raw.endswith("."):
         raw = raw[:-1].strip()
@@ -241,23 +299,36 @@ def _math(case, answer, result):
     result["rule_results"] = [_rule("numeric_with_unit", rules["expected"], observed, passed)]
 
 
-def _classification(case, answer, result):
+def _strip_single_quotes(text: str, labels: list[str]) -> str | None:
+    for left, right in _QUOTE_PAIRS:
+        if len(text) >= 2 and text[0] == left and text[-1] == right:
+            inner = text[1:-1].strip().rstrip("。").strip()
+            if inner in labels:
+                return inner
+    return None
+
+
+def _match_classification_label(answer: str, labels: list[str]) -> str | None:
+    raw = answer.strip()
+    if raw in labels:
+        return raw
+    for text in (raw, unicodedata.normalize("NFKC", raw)):
+        cand = _strip_outer_md(text.rstrip("。").strip()).rstrip("。").strip()
+        if cand in labels:
+            return cand
+        if (quoted := _strip_single_quotes(cand, labels)) is not None:
+            return quoted
+    return None
+
+
+def _classification(case: JSONRecord, answer: str, result: JSONRecord) -> None:
     rules = case["rules"]
-    cand = _strip_outer_md(unicodedata.normalize("NFKC", answer)).rstrip("。").strip()
-    cand = _strip_outer_md(cand)
-    if cand not in rules["labels"]:
-        for left, right in _QUOTE_PAIRS:
-            if len(cand) >= 2 and cand[0] == left and cand[-1] == right:
-                inner = _strip_outer_md(cand[1:-1]).rstrip("。").strip()
-                if inner in rules["labels"]:
-                    cand = inner
-                    break
-    pred = cand if cand in rules["labels"] else None
+    pred = _match_classification_label(answer, rules["labels"])
     result.update(expected_label=rules["expected"], predicted_label=pred, format_ok=pred is not None)
     result["rule_results"] = [_rule("label", rules["expected"], pred, pred == rules["expected"])]
 
 
-def _structured(case, answer, result, validator):
+def _structured(case: JSONRecord, answer: str, result: JSONRecord, validator: _SchemaValidator) -> None:
     rules = case["rules"]
     unordered = rules["array_matching"] == "unordered"
     parsed, value = _parse(answer)
@@ -279,12 +350,12 @@ def _structured(case, answer, result, validator):
 SCORERS = {"qa": _qa, "math": _math, "classification": _classification}
 
 
-def _identify(result, identity, version):
+def _identify(result: JSONRecord, identity: str, version: str) -> JSONRecord:
     result.update(scorer_id=f"{result['category']}.{version}", scorer_version=version, scorer_sha256=identity)
     return result
 
 
-def _revise(result, identity):
+def _revise(result: JSONRecord, identity: str) -> JSONRecord:
     if result["category"] == "math":
         numeric = result["rule_results"][0]
         result["rule_results"] = [
@@ -295,7 +366,10 @@ def _revise(result, identity):
     return _identify(result, identity, REVISION_VERSION)
 
 
-def _score_prepared(case, answer, policy, identity, validator, finish_reason=None):
+def _score_prepared(
+    case: JSONRecord, answer: str, policy: JSONRecord, identity: str,
+    validator: _SchemaValidator | None, finish_reason: str | None = None,
+) -> JSONRecord:
     cat = case["category"]
     result = _empty(cat, identity)
     if cat in ("instruction", "extraction"):
@@ -318,17 +392,18 @@ def _score_prepared(case, answer, policy, identity, validator, finish_reason=Non
 class ScoringContext:
     """One command's identities and detached rules; never a path/global cache."""
 
-    def __init__(self):
-        self._identities, self._cases = {}, {}
+    def __init__(self) -> None:
+        self._identities: dict[str, str] = {}
+        self._cases: dict[str, tuple[JSONRecord, _SchemaValidator | None]] = {}
 
-    def identity(self, version=SCORER_VERSION):
+    def identity(self, version: str = SCORER_VERSION) -> str:
         if version not in self._identities:
             if version not in (SCORER_VERSION, REVISION_VERSION):
                 raise EvidenceError("unsupported_rescore_version")
             self._identities[version] = scorer_hash(version)
         return self._identities[version]
 
-    def prepare(self, cases):
+    def prepare(self, cases: JSONRows) -> None:
         for case in cases:
             cid = case["case_id"]
             if (prev := self._cases.get(cid)) is not None and prev[0] == case:
@@ -342,12 +417,15 @@ class ScoringContext:
                 validator = Draft202012Validator(frozen["rules"]["json_schema"])
             self._cases[cid] = frozen, validator
 
-    def score(self, case_id, answer, policy, version=SCORER_VERSION, *, finish_reason=None):
+    def score(
+        self, case_id: str, answer: str, policy: JSONRecord,
+        version: str = SCORER_VERSION, *, finish_reason: str | None = None,
+    ) -> JSONRecord:
         case, validator = self._cases[case_id]
         result = _score_prepared(case, answer, policy, self.identity(), validator, finish_reason=finish_reason)
         return _revise(result, self.identity(version)) if version != SCORER_VERSION else result
 
-    def missing(self, category, reason, version=SCORER_VERSION):
+    def missing(self, category: str, reason: str, version: str = SCORER_VERSION) -> JSONRecord:
         result = _empty(category, self.identity())
         result.update(
             quality_state="not_applicable" if category in ("performance", "svg") else "unscorable",
@@ -356,7 +434,10 @@ class ScoringContext:
         return _identify(result, self.identity(version), version) if version != SCORER_VERSION else result
 
 
-def score_case(case, answer, policy, *, version=SCORER_VERSION, finish_reason=None):
+def score_case(
+    case: JSONRecord, answer: str, policy: JSONRecord, *,
+    version: str = SCORER_VERSION, finish_reason: str | None = None,
+) -> JSONRecord:
     ctx = ScoringContext()
     ctx.prepare([case])
     result = ctx.score(case["case_id"], answer, policy, version, finish_reason=finish_reason)
@@ -364,19 +445,32 @@ def score_case(case, answer, policy, *, version=SCORER_VERSION, finish_reason=No
     return result
 
 
-def unscorable(category, reason, *, version=SCORER_VERSION):
+def unscorable(category: str, reason: str, *, version: str = SCORER_VERSION) -> JSONRecord:
     result = ScoringContext().missing(category, reason, version)
     validate_document("score", result)
     return result
 
 
-def resolve(version):
+def _score_revision(
+    case: JSONRecord, answer: str, policy: JSONRecord, *, finish_reason: str | None = None,
+) -> JSONRecord:
+    return score_case(case, answer, policy, version=REVISION_VERSION, finish_reason=finish_reason)
+
+
+def _hash_revision(*, original_hash: str | None = None) -> str:
+    del original_hash
+    return scorer_hash(REVISION_VERSION)
+
+
+def _unscorable_revision(category: str, reason: str) -> JSONRecord:
+    return unscorable(category, reason, version=REVISION_VERSION)
+
+
+def resolve(
+    version: str,
+) -> tuple[_ScoreFn, _IdentityFn, Callable[[str, str], JSONRecord]]:
     if version == SCORER_VERSION:
         return score_case, scorer_hash, unscorable
     if version == REVISION_VERSION:
-        return (
-            lambda case, answer, policy: score_case(case, answer, policy, version=REVISION_VERSION),
-            lambda *, original_hash=None: scorer_hash(REVISION_VERSION),
-            lambda category, reason: unscorable(category, reason, version=REVISION_VERSION),
-        )
+        return _score_revision, _hash_revision, _unscorable_revision
     raise EvidenceError("unsupported_rescore_version")
