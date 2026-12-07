@@ -163,6 +163,41 @@ func TestChainedDisabledTriggerDoesNotAnimate(t *testing.T) {
 	}
 }
 
+func TestPlayingDrawIconBecomingDisabledMatchesStaticDisabledFrame(t *testing.T) {
+	col := ui.RGB(20, 24, 30)
+	// Reference: Download button disabled from the very first frame (renders static *ui.SVG).
+	ttRef := ui.NewTester(func(c *ui.Context) {
+		btn := ui.ButtonBase(c).Size(64, 64).AlignItems(ui.Center).Justify(ui.Center).Label("Download")
+		btn.Children(func() {
+			Icon(c, Download, 28, col, btn)
+		})
+		btn.Disabled(true)
+	}, 80, 80)
+	ttRef.Frame()
+	refDisabled := cloneRGBA(ttRef.Image())
+
+	// Live: start enabled, hover so Download's draw animation is playing, then chain Disabled(true)
+	// mid-flight (mirrors clicking Download and setting s.busy). The first disabled frame must match
+	// the static disabled glyph pixel-for-pixel instead of dropping the arrow layers at t=0.
+	disabled := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		btn := ui.ButtonBase(c).Size(64, 64).AlignItems(ui.Center).Justify(ui.Center).Label("Download")
+		btn.Children(func() {
+			Icon(c, Download, 28, col, btn)
+		})
+		btn.Disabled(disabled)
+	}, 80, 80)
+	tt.Frame()
+	tt.Move(20, 20)
+	tt.Advance(120 * time.Millisecond)
+
+	disabled = true
+	tt.Frame()
+	if d := diffPixels(refDisabled, tt.Image()); d != 0 {
+		t.Fatalf("first disabled frame mid-draw differed from static disabled glyph by %d pixels", d)
+	}
+}
+
 func TestHoverTriggerPlaysAnimatesPixelsAndSettles(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		btn := ui.ButtonBase(c).Size(64, 64).AlignItems(ui.Center).Justify(ui.Center).Label("Refresh")
@@ -208,8 +243,21 @@ func TestReduceMotionDisablesIconMotion(t *testing.T) {
 }
 
 func TestLoopingIconStopsWhenFrameStepsPastCycleBoundary(t *testing.T) {
-	// Globe has a 900ms period; simulate leaving hover at 500ms, landing at 880ms,
-	// then stepping straight across the 900ms boundary to 913ms (must stop instead of spinning to 1800ms).
+	// Direct boundary test: leaving at 500ms locks stopAtMs=900ms, so a frame jump
+	// from 880ms straight to 913ms (skipping [884, 900]) still stops instead of rolling to 1800ms.
+	globe := SpecByName("globe")
+	var st iconMotionState
+	if motionFinished(globe, &st, false, 500) {
+		t.Fatal("globe should not stop at 500ms")
+	}
+	if motionFinished(globe, &st, false, 880) {
+		t.Fatal("globe should not stop at 880ms")
+	}
+	if !motionFinished(globe, &st, false, 913) {
+		t.Fatal("globe must stop on first frame stepping past locked 900ms boundary (913ms)")
+	}
+
+	// End-to-end visual verification in Tester.
 	tt := ui.NewTester(func(c *ui.Context) {
 		btn := ui.ButtonBase(c).Size(64, 64).AlignItems(ui.Center).Justify(ui.Center).Label("Globe")
 		btn.Children(func() {

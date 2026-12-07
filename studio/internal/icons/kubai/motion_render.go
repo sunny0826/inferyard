@@ -64,7 +64,7 @@ func Icon(c *ui.Context, fn func() *ui.SVG, size float32, color ui.Color, trigge
 			st.wasDisabled = true
 			st.playing = false
 			st.stopAtMs = 0
-			spec.Paint(p, r, 0, drawColor)
+			p.Icon(svg, r, drawColor)
 			return
 		}
 		st.wasDisabled = false
