@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
+	"inferyard/studio/internal/icons/kubai"
 )
 
 func cardDivider(c *ui.Context) ui.Element { return design.Divider(c) }
@@ -159,7 +160,7 @@ func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui
 	b.Label(text).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
 			if icon != nil {
-				components.Icon(c, icon).Size(m.IconSize, m.IconSize).TextColor(fg).Role(ui.RoleNone)
+				kubai.Icon(c, icon, m.IconSize, fg, b)
 			}
 			ui.Text(c, text).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).SingleLine().Role(ui.RoleNone)
 		})

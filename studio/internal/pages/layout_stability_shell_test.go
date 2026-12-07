@@ -192,7 +192,7 @@ func TestLayoutStabilityModalsSettingsRowsSidebarAndSkeletons(t *testing.T) {
 	countTxt := "1"
 	ttNav := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Width(220).Children(func() {
-			sNav.sidebarNavRow(c, "services", "Services", kubai.Cpu, countTxt, true, nil)
+			sNav.sidebarNavRow(c, sidebarNavRowSpec{id: "services", label: "Services", icon: kubai.Cpu, countText: countTxt, countLive: true})
 		})
 	}, 260, 80)
 	ttNav.Frame()

@@ -1,7 +1,9 @@
 Third-Party License Notice — Kubai Icons (`studio/internal/icons/kubai`)
 
-The static Line-style SVG icons in `studio/internal/icons/kubai/svg` are sourced
-from Kubai Icons (https://icons.kubai.design/, https://github.com/kubai087/kubai-icons)
+The static Line-style SVG icons (`studio/internal/icons/kubai/svg`), Line motion
+recipes (`studio/internal/icons/kubai/spec`), and Go port of the Kubai Line
+motion engine are sourced from Kubai Icons
+(https://icons.kubai.design/, https://github.com/kubai087/kubai-icons)
 and are governed by the MIT License (upstream `LICENSE-ICONS`):
 
 --------------------------------------------------------------------------------

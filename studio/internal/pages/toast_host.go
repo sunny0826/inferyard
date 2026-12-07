@@ -281,7 +281,7 @@ func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data to
 					closeBtn := parts.CloseButton().Size(t.Control.SM, t.Control.SM).Radius(innerRadius).
 						AlignItems(ui.Center).Justify(ui.Center).Label(closeLabel)
 					applyHoverPressBg(closeBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-					closeBtn.Children(func() { components.Icon(c, remixicon.X).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone) })
+					closeBtn.Children(func() { remixicon.Icon(c, remixicon.X, 14, t.Color.FgSecondary, closeBtn) })
 					studioTooltip(c, closeBtn, closeLabel)
 				}
 			})

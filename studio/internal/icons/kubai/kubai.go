@@ -13,8 +13,9 @@ import (
 var svgFS embed.FS
 
 var (
-	cacheMu sync.Mutex
-	cache   = map[string]*ui.SVG{}
+	cacheMu   sync.Mutex
+	cache     = map[string]*ui.SVG{}
+	svgToName = map[*ui.SVG]string{}
 )
 
 func load(name string) *ui.SVG {
@@ -29,7 +30,19 @@ func load(name string) *ui.SVG {
 	}
 	svg := ui.MustParseSVG(data)
 	cache[name] = svg
+	svgToName[svg] = name
 	return svg
+}
+
+// NameOf returns the Kubai icon slug for an embedded *ui.SVG, if registered.
+func NameOf(svg *ui.SVG) (string, bool) {
+	if svg == nil {
+		return "", false
+	}
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	name, ok := svgToName[svg]
+	return name, ok
 }
 
 func Activity() *ui.SVG          { return load("activity") }

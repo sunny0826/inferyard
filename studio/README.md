@@ -4,7 +4,7 @@
 
 # InferYard Studio
 
-InferYard Studio is a native Go (`1.27.3`) desktop app built on [onevra](https://github.com/oneo-me/onevra) UI components and MyGo `v0.10.0`, with bundled **Geist** typography and **Kubai Icons** (Line style) icons (see [DESIGN.md](../DESIGN.md)). Pages call `core.Service` in-process and invoke the [CLI subproject](../cli/README.md) (`inferyard`) for benchmark execution and `studio.json` report generation.
+InferYard Studio is a native Go (`1.27.3`) desktop app built on [onevra](https://github.com/oneo-me/onevra) UI components and MyGo `v0.11.1`, with bundled **Geist** typography and **Kubai Icons** (Line style) icons (see [DESIGN.md](../DESIGN.md)). Pages call `core.Service` in-process and invoke the [CLI subproject](../cli/README.md) (`inferyard`) for benchmark execution and `studio.json` report generation.
 
 ## Pages and first launch
 

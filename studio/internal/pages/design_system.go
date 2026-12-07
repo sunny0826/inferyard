@@ -9,6 +9,7 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
+	"inferyard/studio/internal/icons/kubai"
 )
 
 func heading(c *ui.Context, title string, level int) ui.Element {
@@ -47,15 +48,17 @@ func sizedIconLabelButton(c *ui.Context, variant components.ButtonVariant, size 
 		b := styleButtonSize(c, ui.ButtonBase(c).Role(ui.RoleButton).Cursor(ui.CursorPointer), size).
 			Padding(0, m.ArrowNudgeX+2*m.U, 0, 2*m.U).Label(label)
 		labelColor, underlineColor, hovered, pressed := applyTactileButtonMaterial(c, b, vt, m)
-		renderTactileTextButtonContent(c, b, m, label, pick(side == buttonIconLeading, icon, nil), labelColor, underlineColor, hovered, pressed)
+		renderTactileTextButtonContent(c, b, m, tactileTextButtonSpec{
+			label: label, leadingIcon: pick(side == buttonIconLeading, icon, nil),
+			labelColor: labelColor, underlineColor: underlineColor, hovered: hovered, pressed: pressed,
+		})
 		return b
 	}
-	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", variant), size), variant, size).Label(label)
+	b := styleButtonSize(c, components.Button(c, "", variant), size).Label(label)
+	fg, _, _, _ := applyTactileButtonMaterial(c, b, tactileButtonTokensFor(variant, c.Theme().Dark), m)
 	applyButtonOpticalPaddingWithMetrics(b, m, side)
 	iconSlot := func() {
-		ui.Box(c).Size(m.IconSize, m.IconSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			components.Icon(c, icon).Size(m.IconSize, m.IconSize).Role(ui.RoleNone)
-		})
+		kubai.Icon(c, icon, m.IconSize, fg, b)
 	}
 	b.Children(func() {
 		hCenter(c, m.IconGap, func() {
