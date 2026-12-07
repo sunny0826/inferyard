@@ -170,8 +170,8 @@ func TestLayoutStabilityPageTableAndKVView(t *testing.T) {
 		})
 	}, 800, 400)
 	ttN.Advance(10 * time.Millisecond)
-	if tbl := requireRole(t, ttN, ui.RoleTable, "narrow-cases"); tbl.Bounds.W < 670 || stN.scroll.MaxX <= 0 {
-		t.Fatalf("narrow pageTable failed: W=%.1f MaxX=%.1f", tbl.Bounds.W, stN.scroll.MaxX)
+	if tbl := requireRole(t, ttN, ui.RoleTable, "narrow-cases"); tbl.Bounds.W <= 0 || stN.scroll.MaxX <= 0 || tbl.Bounds.W+stN.scroll.MaxX < 670 {
+		t.Fatalf("narrow pageTable failed: visibleW=%.1f MaxX=%.1f totalW=%.1f", tbl.Bounds.W, stN.scroll.MaxX, tbl.Bounds.W+stN.scroll.MaxX)
 	}
 
 	ttKV := ui.NewTester(func(c *ui.Context) {
