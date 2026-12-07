@@ -101,13 +101,20 @@ def _force_kill_worker(process: subprocess.Popen[bytes]) -> None:
             process.wait(timeout=0.2)
 
 
-def _terminate_worker_process(process: subprocess.Popen[bytes]) -> None:
-    if process.stdout is not None:
-        process.stdout.close()
+def _terminate_worker_process(
+    process: subprocess.Popen[bytes], reader: threading.Thread | None = None
+) -> None:
     try:
-        process.wait(timeout=0.1)
-    except subprocess.TimeoutExpired:
-        _force_kill_worker(process)
+        try:
+            process.wait(timeout=0.1)
+        except subprocess.TimeoutExpired:
+            _force_kill_worker(process)
+    finally:
+        if reader is not None:
+            reader.join(timeout=0.2)
+        if process.stdout is not None:
+            with suppress(OSError):
+                process.stdout.close()
 
 
 def _drain_worker_lines(buffer: bytes, state: JSONRecord) -> bytes:
@@ -134,7 +141,9 @@ def _stream_pipe_selector(stdout: IO[bytes], deadline: float, state: JSONRecord)
             buffer = _drain_worker_lines(buffer + chunk, state)
 
 
-def _stream_pipe_threaded(stdout: IO[bytes], deadline: float, state: JSONRecord) -> None:
+def _stream_pipe_threaded(
+    stdout: IO[bytes], deadline: float, state: JSONRecord
+) -> threading.Thread:
     chunks: queue.Queue[bytes | None] = queue.Queue()
 
     def _reader() -> None:
@@ -143,7 +152,8 @@ def _stream_pipe_threaded(stdout: IO[bytes], deadline: float, state: JSONRecord)
                 chunks.put(chunk)
         chunks.put(None)
 
-    threading.Thread(target=_reader, daemon=True).start()
+    reader = threading.Thread(target=_reader, daemon=True)
+    reader.start()
     buffer = b""
     while not state["done"]:
         if (remaining := deadline - time.monotonic()) <= 0:
@@ -156,18 +166,20 @@ def _stream_pipe_threaded(stdout: IO[bytes], deadline: float, state: JSONRecord)
         if chunk is None:
             raise OSError("memory_collector_failed")
         buffer = _drain_worker_lines(buffer + chunk, state)
+    return reader
 
 
 def _collect_streaming(process: subprocess.Popen[bytes], deadline: float) -> tuple[JSONValue, JSONValue, JSONValue]:
     state: JSONRecord = {"host": None, "rows": [], "done": False, "truncation": None}
+    reader: threading.Thread | None = None
     try:
         assert process.stdout is not None
         if os.name == "nt":
-            _stream_pipe_threaded(process.stdout, deadline, state)
+            reader = _stream_pipe_threaded(process.stdout, deadline, state)
         else:
             _stream_pipe_selector(process.stdout, deadline, state)
     finally:
-        _terminate_worker_process(process)
+        _terminate_worker_process(process, reader)
     return state["host"], state["rows"], state["truncation"]
 
 

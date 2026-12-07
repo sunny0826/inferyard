@@ -322,3 +322,19 @@ def test_strict_json_attempt_dir_autostart_signals_timeouts_and_adapters(
 
     res = asyncio.run(run_prism())
     assert res is not None and res["error_category"] == "response_too_large"
+
+
+def test_threaded_streaming_silent_worker_deadline_reaps_before_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(memory_worker.os, "name", "nt")
+    silent_proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    t0 = time.monotonic()
+    host, rows, trunc = memory_worker._collect_streaming(silent_proc, t0 + 0.15)
+    elapsed = time.monotonic() - t0
+    assert host is None and rows == [] and trunc == "deadline"
+    assert elapsed < 3.0 and silent_proc.poll() is not None
+    assert silent_proc.stdout is not None and silent_proc.stdout.closed

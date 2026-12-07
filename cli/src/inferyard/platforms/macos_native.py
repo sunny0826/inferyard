@@ -178,7 +178,7 @@ def microseconds(value):
     return round(value * 1_000_000)
 
 
-def _host_vm_swap():
+def _host_vm_swap() -> tuple[int | None, int | None, int | None, int | None]:
     """One host_statistics64 read of Swapins/Swapouts. Pageins are not swap."""
     import ctypes
 
@@ -196,8 +196,12 @@ def _host_vm_swap():
             ("internal_page_count", c_u32), ("total_uncompressed_pages_in_compressor", c_u64),
         ]
 
+    try:
+        raw_libc = ctypes.CDLL(None)
+    except OSError, TypeError:
+        return None, None, None, None
     libc = bind_signatures(
-        ctypes.CDLL(None),
+        raw_libc,
         {
             "mach_host_self": ([], c_u32),
             "host_statistics64": ([c_u32, ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(c_u32)], ctypes.c_int),
@@ -225,7 +229,7 @@ def vm_available_bytes() -> int | None:
     """Estimate reclaimable memory (free + inactive; Darwin free_count includes speculative)."""
     try:
         page_size, _, _, reclaimable = _host_vm_swap()
-    except AttributeError, OSError, TypeError, ValueError:
+    except AttributeError, OSError, ValueError:
         return None
     if type(page_size) is not int or page_size <= 0 or type(reclaimable) is not int or reclaimable < 0:
         return None
@@ -239,7 +243,7 @@ def swap_snapshot() -> JSONRecord:
     }
     try:
         page_size, swapins, swapouts, _ = _host_vm_swap()
-    except AttributeError, OSError, TypeError, ValueError:
+    except AttributeError, OSError, ValueError:
         return result
     if type(page_size) is not int or page_size <= 0:
         return result
