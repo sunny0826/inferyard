@@ -124,7 +124,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 
 	click(t, tt, l10n.TR("nav.models"))
 	tt.Frame()
-	assertHasTexts(t, tt, "remote-models", l10n.TR("nodes.lib.fit.vram"))
+	assertHasTexts(t, tt, "remote-models", l10n.TR("models.catalog.fit.optimal"))
 	click(t, tt, l10n.TR("nodes.lib.add_model_dir"))
 	tt.Frame()
 	p.state.nodes.addDirDraft = `E:\LLM-Models`

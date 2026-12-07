@@ -23,6 +23,11 @@ _ROUTES = {
     "model acquire": "preparation:execute_model_source",
     "model acquire-polystrata": "preparation:execute_polystrata_model",
     "model resolve": "preparation:execute_model_resolve",
+    **dict.fromkeys(
+        ("catalog list", "catalog recommend", "catalog verify", "catalog refresh",
+         "catalog pending", "catalog plan-matrix", "catalog import-evidence", "catalog add"),
+        "catalog_cmd:execute",
+    ),
     "engine acquire": "preparation:execute_engine_source",
     "engine prepare": "preparation:execute_engine_prepare",
     "engine prepare-polystrata": "preparation:execute_polystrata_prepare",

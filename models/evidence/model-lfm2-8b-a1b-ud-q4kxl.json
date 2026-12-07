@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-lfm2-8b-a1b-ud-q4kxl",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "metal",
+        "cuda",
+        "hip"
+      ],
+      "suite": "zh-core",
+      "passed": 95,
+      "total": 120,
+      "pass_rate": 0.792,
+      "speed_tps": 186.26,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 5454608466,
+      "hardware_label": "RTX 4060 8GB"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-bonsai-2.5-27b-pq2",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "metal",
+        "cuda",
+        "hip"
+      ],
+      "suite": "zh-core",
+      "passed": 103,
+      "total": 120,
+      "pass_rate": 0.858,
+      "speed_tps": 14.3,
+      "speed_metric": "output_tps",
+      "peak_mem_bytes": 19091129958,
+      "hardware_label": "Apple M5 Pro 64GB"
+    }
+  ]
+}

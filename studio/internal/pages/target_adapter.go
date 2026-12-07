@@ -127,12 +127,14 @@ func (s *viewState) renderActiveLibraryDrawers(c *ui.Context) {
 		node := s.activeNode()
 		s.remoteModelDrawer(c, node, nodeAssetScan(node))
 		s.remoteEngineDrawer(c, node)
+		s.renderModelFamilyDrawer(c)
 		return
 	}
 	s.standaloneDrawer(c)
 	s.standaloneStopDialog(c)
 	s.downloadsEngineDrawer(c)
 	s.downloadsModelDrawer(c)
+	s.renderModelFamilyDrawer(c)
 }
 
 func (s *viewState) activeEngineUpdateTaskActive(eng core.EngineAsset, upd core.EngineUpdateInfo) bool {

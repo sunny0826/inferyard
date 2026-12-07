@@ -65,9 +65,11 @@ func TestPreviewLibraryEdgeStatesAndPolystrataDecoupled(t *testing.T) {
 	if !ok {
 		t.Fatal("missing catalog entry polystrata-qwen38-q2-0")
 	}
-	click(t, tt, l10n.TRf("downloads.models.details_label", "id", entry.ID))
+	click(t, tt, l10n.TRf("models.catalog.variants_aria", "model", "Qwen3.8-Flash-Next", "count", 3))
 	tt.Frame()
 	settleMotion(tt)
+	click(t, tt, "Q2_0 strata")
+	tt.Frame()
 	click(t, tt, l10n.TRf("downloads.model_drawer.download_this_label", "id", entry.ID))
 	p.advance(4 * time.Second)
 	tt.Frame()

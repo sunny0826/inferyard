@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from inferyard.application.types import CommandResult
+from inferyard.application.types import CommandRequest, CommandResult
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
 from inferyard.provisioning.preparation_io import PreparationError
 
@@ -109,14 +109,29 @@ def execute_engine_source(request) -> tuple[int, CommandResult]:
     )
 
 
-def execute_model_source(request) -> tuple[int, CommandResult]:
+def _resolve_acquire_source(raw: str, mirror: str | None) -> str:
+    if raw.startswith(("http://", "https://")):
+        return raw
+    from inferyard.catalog.loader import artifact_urls, find_artifact, load_catalog
+
+    found = find_artifact(load_catalog(), raw)
+    if found is None:
+        return raw
+    urls = artifact_urls(found[1])
+    if mirror == "modelscope" and urls["mirror_url"]:
+        return urls["mirror_url"]
+    return urls["url"] or urls["mirror_url"] or raw
+
+
+def execute_model_source(request: CommandRequest) -> tuple[int, CommandResult]:
     from inferyard.provisioning.model_source_download import acquire
 
+    source_url = _resolve_acquire_source(request.model_source_url, getattr(request, "model_mirror", None))
     return _run_prepared(
         request,
         "model acquisition failed",
         lambda: acquire(
-            request.model_source_url, request.out, request.model_token_env,
+            source_url, request.out, request.model_token_env,
             kind=getattr(request, "model_kind", "auto"),
             **_transfer_kw(request, timeout_attr="model_timeout_seconds"),
         ),

@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-qwen3-0.6b-q8",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cuda"
+      ],
+      "suite": "zh-core",
+      "passed": 57,
+      "total": 120,
+      "pass_rate": 0.475,
+      "speed_tps": 26.8,
+      "speed_metric": "output_tps",
+      "peak_mem_bytes": 1717986918,
+      "hardware_label": "MX550 2GB + 39GB RAM"
+    },
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cpu"
+      ],
+      "suite": "zh-core",
+      "passed": 56,
+      "total": 120,
+      "pass_rate": 0.467,
+      "speed_tps": 33.2,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 2254857830,
+      "hardware_label": "Linux CPU 39GB RAM"
+    }
+  ]
+}

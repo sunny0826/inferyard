@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-qwen4-35b-a3b-ud-q6kxl",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "metal",
+        "cuda",
+        "hip"
+      ],
+      "suite": "zh-core",
+      "passed": 103,
+      "total": 120,
+      "pass_rate": 0.858,
+      "speed_tps": 53.27,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 41550069760,
+      "hardware_label": "Apple M5 Pro 64GB"
+    }
+  ]
+}

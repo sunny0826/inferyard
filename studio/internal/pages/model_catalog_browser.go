@@ -1,0 +1,369 @@
+package pages
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
+)
+
+type unifiedCatalogOpts struct {
+	nodeKey        string
+	targetLabel    string
+	rawDeviceJSON  json.RawMessage
+	source         *string
+	onSourceChange func(string)
+	isRemote       bool
+	remoteNode     core.NodeSnapshot
+	remoteAssets   inferyard.AssetScan
+}
+
+func (s *viewState) renderLocalUnifiedModelCatalog(c *ui.Context, st *downloadsUIState) {
+	s.renderUnifiedModelCatalog(c, unifiedCatalogOpts{
+		nodeKey:        "local",
+		targetLabel:    tr(c, "models.catalog.local_target"),
+		rawDeviceJSON:  s.device.Snapshot,
+		source:         &st.modelSource,
+		onSourceChange: st.setDirectModelSource,
+	})
+}
+
+func (s *viewState) renderRemoteUnifiedModelCatalog(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
+	s.renderUnifiedModelCatalog(c, unifiedCatalogOpts{
+		nodeKey:       node.Record.NodeID,
+		targetLabel:   s.nodeName(c, node),
+		rawDeviceJSON: node.DeviceSnapshot.Snapshot,
+		source:        &s.nodes.remoteModelSource,
+		isRemote:      true,
+		remoteNode:    node,
+		remoteAssets:  assets,
+	})
+}
+
+func (s *viewState) renderUnifiedModelCatalog(c *ui.Context, opts unifiedCatalogOpts) {
+	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
+	if len(snap.Families) == 0 {
+		return
+	}
+	st := s.ensureModelCatalogUI()
+	t := tokens(c)
+
+	vStack(c.Key("unified-catalog-"+opts.nodeKey), t.Density.Section, func() {
+		s.renderCatalogSpotlight(c, snap, opts)
+		s.renderCatalogDirectory(c, st, snap, opts)
+	})
+}
+
+func familyMatchesFilters(fam inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) bool {
+	if st.curationFilter != "all" && fam.CurationTier != st.curationFilter {
+		return false
+	}
+	if st.intentFilter != "all" && !sliceContainsString(fam.Intents, st.intentFilter) {
+		return false
+	}
+	if st.engineFilter != "all" && !familySupportsEngine(fam, st.engineFilter) {
+		return false
+	}
+	if query != "" && !familyMatchesQuery(fam, query, locale) {
+		return false
+	}
+	return true
+}
+
+func filterCatalogFamilies(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) (compat, incompat []inferyard.ModelCatalogFamily) {
+	for _, fam := range families {
+		if !familyMatchesFilters(fam, st, query, locale) {
+			continue
+		}
+		if fam.BestVariant.Fit.Level == "incompatible" {
+			incompat = append(incompat, fam)
+		} else {
+			compat = append(compat, fam)
+		}
+	}
+	if st.intentFilter == "fast" {
+		sort.SliceStable(compat, func(i, j int) bool {
+			return variantSpeedTPS(compat[i].BestVariant) > variantSpeedTPS(compat[j].BestVariant)
+		})
+	}
+	return compat, incompat
+}
+
+func (s *viewState) renderCatalogDirectoryHeader(c *ui.Context, st *modelCatalogUIState, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
+	t := tokens(c)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
+		heading(c, tr(c, "library.section.catalog_models"), 2)
+		s.renderCatalogCurationPills(c, st)
+		ui.Box(c).Grow(1)
+		if len(snap.PendingForHardware) > 0 {
+			if inlineButton(c, components.ButtonOutline, trf(c, "models.catalog.batch.action", "count", len(snap.PendingForHardware))).Clicked() {
+				st.batchPlanOpen = !st.batchPlanOpen
+			}
+		}
+		s.renderCatalogEngineSelect(c, st)
+		modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
+	})
+	if st.batchPlanOpen {
+		s.renderCatalogPendingBatchPanel(c, snap, opts)
+	}
+}
+
+func (s *viewState) renderCatalogFilterBar(c *ui.Context, st *modelCatalogUIState) {
+	t := tokens(c)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
+		ui.Box(c).MinWidth(160).MaxWidth(200).Children(func() {
+			modelCardSearchControl(c, "catalog-models-search", &s.modelLibrary.catalogQuery, tr(c, "models.search.catalog_placeholder"))
+		})
+		s.renderCatalogIntentChips(c, st)
+		ui.Box(c).Grow(1)
+		sweepOptionChip(c, "catalog-only-compat", tr(c, "models.catalog.only_compatible"), &st.onlyCompatible)
+	})
+}
+
+func (s *viewState) renderCatalogDirectoryGrid(c *ui.Context, st *modelCatalogUIState, shown []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
+	t := tokens(c)
+	if len(shown) == 0 {
+		modelCardSearchNoMatch(c, func() {
+			s.modelLibrary.catalogQuery = ""
+			st.curationFilter, st.intentFilter, st.engineFilter, st.onlyCompatible = "all", "all", "all", false
+		})
+		return
+	}
+	cols := modelCardGridColumns(c, len(shown))
+	pageItems, _, totalPages := paginateModelSlice(shown, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
+	ui.Grid(c.Key("unified-catalog-grid-" + opts.nodeKey)).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+		for _, fam := range pageItems {
+			s.renderCatalogFamilyCard(c, fam, opts)
+		}
+	})
+	modelCardPaginationBar(c, "unified-catalog-pager-"+opts.nodeKey, &s.modelLibrary.catalogPage, totalPages, len(shown))
+}
+
+func (s *viewState) renderCatalogUnsupportedFold(c *ui.Context, incompat []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
+	t := tokens(c)
+	componentFoldKeyed(c, "catalog-unsupported-fold-"+opts.nodeKey, trf(c, "models.catalog.fold.unsupported", "count", len(incompat)), func() {
+		vStack(c, t.Density.Tight, func() {
+			for _, fam := range incompat {
+				s.renderCatalogUnsupportedRow(c, fam, opts)
+			}
+		})
+	})
+}
+
+func (s *viewState) renderCatalogDirectory(c *ui.Context, st *modelCatalogUIState, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
+	t := tokens(c)
+	s.modelLibrary.syncCatalogQuery()
+	query := strings.ToLower(strings.TrimSpace(s.modelLibrary.catalogQuery))
+	compat, incompat := filterCatalogFamilies(snap.Families, st, query, contextLocale(c))
+
+	// When searching explicitly, show matching families even if incompatible so search always finds them.
+	hideIncompat := st.onlyCompatible && query == ""
+	shown := compat
+	if !hideIncompat {
+		shown = append(append([]inferyard.ModelCatalogFamily{}, compat...), incompat...)
+	}
+
+	vStack(c, t.Density.Row, func() {
+		s.renderCatalogDirectoryHeader(c, st, snap, opts)
+		s.renderCatalogFilterBar(c, st)
+		s.renderCatalogDirectoryGrid(c, st, shown, opts)
+		if hideIncompat && len(incompat) > 0 {
+			s.renderCatalogUnsupportedFold(c, incompat, opts)
+		}
+	})
+}
+
+func (s *viewState) renderCatalogCurationPills(c *ui.Context, st *modelCatalogUIState) {
+	t := tokens(c)
+	items := []struct{ id, key string }{
+		{"all", "models.catalog.curation.all"},
+		{"verified", "models.catalog.curation.verified"},
+		{"pending", "models.catalog.curation.pending"},
+	}
+	hWrap(c, t.Density.Tight, func() {
+		for _, it := range items {
+			active := st.curationFilter == it.id
+			lbl := tr(c, it.key)
+			chip := ui.Row(c.Key("cat-cur-"+it.id)).AlignItems(ui.Center).MinHeight(t.Control.XS).
+				Padding(2, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable().Label(lbl)
+			if active {
+				chip.Background(t.Color.AccentSelection).Border(1, t.Color.Accent)
+			} else {
+				chip.Background(t.Color.Surface).Border(1, t.Color.BorderDefault)
+			}
+			if chip.Clicked() {
+				st.curationFilter = it.id
+				s.modelLibrary.catalogPage = 0
+			}
+			chip.Children(func() {
+				fg := pick(active, t.Color.Accent, t.Color.FgSecondary)
+				truncText(c, lbl, t.Type.Caption, pick(active, 600, 500), fg, false)
+			})
+		}
+	})
+}
+
+func (s *viewState) renderCatalogIntentChips(c *ui.Context, st *modelCatalogUIState) {
+	t := tokens(c)
+	intents := []struct{ id, key string }{
+		{"all", "models.catalog.intent.all"},
+		{"balanced", "models.catalog.intent.balanced"},
+		{"coding", "models.catalog.intent.coding"},
+		{"fast", "models.catalog.intent.fast"},
+		{"quality", "models.catalog.intent.quality"},
+		{"long_context", "models.catalog.intent.long_context"},
+	}
+	hWrap(c, t.Density.Tight, func() {
+		for _, it := range intents {
+			active := st.intentFilter == it.id
+			lbl := tr(c, it.key)
+			chip := ui.Row(c.Key("cat-intent-"+it.id)).AlignItems(ui.Center).MinHeight(t.Control.XS).
+				Padding(2, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable().Label(lbl)
+			if active {
+				chip.Background(t.Color.AccentSelection).Border(1, t.Color.Accent)
+			} else {
+				chip.Background(t.Color.Surface).Border(1, t.Color.BorderDefault)
+			}
+			if chip.Clicked() {
+				st.intentFilter = it.id
+				s.modelLibrary.catalogPage = 0
+			}
+			chip.Children(func() {
+				fg := pick(active, t.Color.Accent, t.Color.FgSecondary)
+				truncText(c, lbl, t.Type.Caption, pick(active, 600, 500), fg, false)
+			})
+		}
+	})
+}
+
+func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIState) {
+	opts := []components.NativeSelectOption[string]{
+		{Value: "all", Label: tr(c, "models.catalog.engine.all")},
+		{Value: "mlx-lm", Label: "mlx-lm"},
+		{Value: "llama-cpp", Label: "llama-cpp"},
+		{Value: "strata", Label: "PolyStrata"},
+		{Value: "ninfer", Label: "ninfer"},
+		{Value: "vllm", Label: "vllm"},
+	}
+	cur := opts[0].Label
+	for _, o := range opts {
+		if o.Value == st.engineFilter {
+			cur = o.Label
+		}
+	}
+	sel := studioSelect(c, &st.engineFilter)
+	sel.Trigger.MinWidth(116).Label(tr(c, "models.catalog.engine.label")).Value(cur).Children(func() {
+		ui.Text(c, cur).SingleLine()
+	})
+	sel.Popup(func(ui.Element) {
+		for _, o := range opts {
+			sel.Item(o.Value).Label(o.Label).Children(func() { ui.Text(c, o.Label).SingleLine() })
+		}
+	})
+}
+
+func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
+	t := tokens(c)
+	locale := contextLocale(c)
+	v := fam.BestVariant
+	bestEntry := core.CatalogEntryFromVariant(fam, v, locale)
+	sourcePref := "huggingface"
+	if opts.source != nil && strings.TrimSpace(*opts.source) != "" {
+		sourcePref = *opts.source
+	}
+	links := modelCatalogHomepages(bestEntry, sourcePref)
+	isSelected := s.modelCatalog.drawerOpen && s.modelCatalog.drawerFamilyID == fam.ID
+
+	modelCardShellLabeled(c, "cat-fam-"+opts.nodeKey+"-"+fam.ID, fam.Title, isSelected, func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			modelIconBox(c, fam.Title, 32, t.Radius.Control)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				truncText(c, fam.Title, t.Type.Body, 600, t.Color.FgPrimary, false)
+				truncText(c, fmt.Sprintf("%s · %s · %s", fam.Publisher, fam.Params, fam.Architecture), t.Type.ShellDetail, 400, t.Color.FgTertiary, true)
+			})
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				s.modelCardHomepageButtons(c, modelCatalogTitle(bestEntry), links)
+				renderCatalogCurationBadge(c, fam.CurationTier)
+				inlineBadge(c, catalogFitLabel(c, v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
+			})
+		})
+
+		secondaryCaption(c, fam.Summary.ForLocale(locale))
+		renderCatalogMemoryBar(c, v.Fit)
+
+		sunkenColumn(c, t.Density.Tight+2, t.Density.Row+2, 2, func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+					truncText(c, trf(c, "models.catalog.rec_variant", "label", v.Quantization), t.Type.Caption, 600, t.Color.FgPrimary, false)
+					truncText(c, fmt.Sprintf("%s · %s · %s", v.Engine, catalogHumanSize(v.DownloadBytes), catalogFitReasonText(c, v.Fit)), t.Type.ShellDetail, 400, t.Color.FgSecondary, true)
+				})
+				ui.Column(c).AlignItems(ui.End).Shrink(0).Gap(1).Children(func() {
+					if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
+						truncText(c, fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total), t.Type.Caption, 600, t.Color.FgPrimary, true)
+						if v.Evidence.SpeedTPS != nil {
+							mutedNum(c, fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)).FontSize(t.Type.ShellDetail)
+						}
+					} else {
+						secondaryCaption(c, tr(c, "models.catalog.unmeasured")).SingleLine()
+						tertiaryCaption(c, "—").SingleLine()
+					}
+				})
+			})
+		})
+
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			varBtn := inlineButton(c, components.ButtonGhost, trf(c, "models.catalog.variants_count", "count", len(fam.Variants)))
+			varBtn.Label(trf(c, "models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants)))
+			if varBtn.Clicked() {
+				s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)
+			}
+			ui.Box(c).Grow(1)
+			s.renderCatalogVariantCTA(c, fam, v, opts, true)
+		})
+	})
+}
+
+func sliceContainsString(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+func familySupportsEngine(fam inferyard.ModelCatalogFamily, want string) bool {
+	for _, v := range fam.Variants {
+		if want == "strata" && (v.Engine == "strata" || v.Engine == "strata-poly") {
+			return true
+		}
+		if v.Engine == want {
+			return true
+		}
+	}
+	return false
+}
+
+func familyMatchesQuery(fam inferyard.ModelCatalogFamily, q, locale string) bool {
+	if strings.Contains(strings.ToLower(fam.Title+" "+fam.Publisher+" "+fam.Architecture+" "+fam.Params+" "+fam.Summary.ForLocale(locale)), q) {
+		return true
+	}
+	for _, v := range fam.Variants {
+		if strings.Contains(strings.ToLower(v.ID+" "+v.Title.ForLocale(locale)+" "+v.Engine+" "+v.Quantization), q) {
+			return true
+		}
+	}
+	return false
+}
+
+func variantSpeedTPS(v inferyard.ModelCatalogVariant) float64 {
+	if v.Evidence != nil && v.Evidence.SpeedTPS != nil {
+		return *v.Evidence.SpeedTPS
+	}
+	return 0
+}
