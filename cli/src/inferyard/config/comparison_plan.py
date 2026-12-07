@@ -102,9 +102,10 @@ def comparison_slots(plan: JSONRecord) -> tuple[Slot, ...]:
     )
 
 
-def _profile_key(config: JSONRecord) -> tuple[str, str]:
+def _profile_key(config: JSONRecord) -> tuple[str, str | None]:
     engine = config["engine"]
-    return ("local" if is_local(config) else "external", engine.get("family") or engine["adapter"])
+    name = engine.get("family") or engine["adapter"]
+    return ("local" if is_local(config) else "external", None if name is None else str(name))
 
 
 def _validate_config_profiles(left: dict[str, JSONRecord], right: dict[str, JSONRecord], *, prefix: str) -> None:
@@ -248,7 +249,7 @@ def require_bundle_content(
 def _side_workloads(
     side: str, configs: dict[str, tuple[LoadedConfig, bytes, JSONRecord]], files: dict[str, bytes]
 ) -> list[JSONRecord]:
-    workloads = []
+    workloads: list[JSONRecord] = []
     for key, (loaded, raw, bundle) in configs.items():
         config = loaded.config.to_dict()
         config["bundle"]["path"], config["execution"]["require_fresh_process"] = f"bundle-{key}.json", True

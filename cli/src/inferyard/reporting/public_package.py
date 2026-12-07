@@ -13,8 +13,10 @@ from inferyard.evidence.storage import local_file, read_json, sha256_file
 from inferyard.registry import catalogue
 from inferyard.reporting.export import require_only_files, write_files
 
+from collections.abc import Mapping, Sequence
+
 type JsonScalar = str | int | float | bool | None
-type JsonNode = JsonScalar | list[JsonNode] | dict[str, JsonNode]
+type JsonNode = JsonScalar | Sequence[JsonNode] | Mapping[str, JsonNode]
 type JsonObject = dict[str, JsonNode]
 type Number = Callable[[int | float | None], int | float | None]
 

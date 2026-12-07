@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
+from typing import TypeGuard
 
 from inferyard._io import sha256_bytes
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
 
-type JSONValue = str | int | float | bool | None | list[JSONValue] | dict[str, JSONValue]
+type JSONValue = str | int | float | bool | None | Sequence[JSONValue] | Mapping[str, JSONValue]
 type JSONRecord = dict[str, JSONValue]
 type JSONRows = list[JSONRecord]
 
@@ -54,7 +56,7 @@ def is_finite(value) -> bool:
         return False
 
 
-def is_nonneg_int(value, *, maximum: int | None = None) -> bool:
+def is_nonneg_int(value: JSONValue, *, maximum: int | None = None) -> TypeGuard[int]:
     return type(value) is int and value >= 0 and (maximum is None or value <= maximum)
 
 

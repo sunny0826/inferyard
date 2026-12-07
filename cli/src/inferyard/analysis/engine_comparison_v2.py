@@ -43,7 +43,7 @@ def _stop(slot: Slot, entry: JSONRecord | None, reason: str, detail: str, eviden
 
 
 def _later_run_ids(slots: tuple[Slot, ...], pos: int, by_trial: dict[str, list[JSONRecord]]) -> list[str]:
-    return [later["run"]["run_id"] for s in slots[pos + 1 :] for later in by_trial.get(s.trial_id, [])]
+    return [str(later["run"]["run_id"]) for s in slots[pos + 1 :] for later in by_trial.get(s.trial_id, [])]
 
 
 def _batch_rejection_stop(plan: JSONRecord, rejections) -> JSONRecord | None:
@@ -154,7 +154,7 @@ def bundle_comparisons(document: JSONRecord, data_by_run_id: dict[str, JSONRecor
             "overall_diagnostics": document["diagnostics"], "blocks": [],
             "verdicts": {m: {"metric_id": METRIC_IDS[m], "higher_is_better": hi, "verdict": "not_eligible"} for m, hi in METRICS.items()},
         }
-        return {key: dict(blocked) for key in document["bundles"]}
+        return {str(key): dict(blocked) for key in document["bundles"]}
     results = {}
     for key, group in document["bundles"].items():
         ordered = []

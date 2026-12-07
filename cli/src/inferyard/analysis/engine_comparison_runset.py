@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from inferyard.analysis.engine_comparison_v2 import (
     DUPLICATE_ATTEMPT, HISTORY_IDENTITY_ERROR, REJECTION_CLASSIFICATIONS, RUN_PLAN_MISMATCH,
     UNPLANNED_TRIAL, comparison_history_stop,
@@ -37,9 +39,15 @@ def _service_identity(entry: JSONRecord) -> tuple[int, int] | None:
         svc = entry["identity"]["local_engine"]["binding"]["service"]
     except (KeyError, TypeError):
         return None
-    if type(svc.get("pid")) is not int or type(svc.get("start_ticks")) is not int:
+    if not isinstance(svc, Mapping):
         return None
-    return svc["pid"], svc["start_ticks"]
+    pid, start_ticks = svc.get("pid"), svc.get("start_ticks")
+    if (
+        isinstance(pid, bool) or not isinstance(pid, int)
+        or isinstance(start_ticks, bool) or not isinstance(start_ticks, int)
+    ):
+        return None
+    return pid, start_ticks
 
 
 def _service_diagnostics(

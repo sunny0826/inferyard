@@ -304,12 +304,11 @@ class PrismTransportBase:
 class PrismAdapter(PrismTransportBase):
     async def slots(self) -> JSONRows:
         slots = await self.management("/slots")
-        if (
-            not isinstance(slots, list) or len(slots) != 1 or not isinstance(slots[0], dict)
-            or type(slots[0].get("is_processing")) is not bool or slots[0].get("id") != 0
-        ):
+        if not isinstance(slots, list) or len(slots) != 1 or not isinstance(slot := slots[0], dict):
             raise PreflightError("unverified_slot_schema")
-        return slots
+        if type(slot.get("is_processing")) is not bool or slot.get("id") != 0:
+            raise PreflightError("unverified_slot_schema")
+        return [slot]
 
     async def wait_idle(
         self,
