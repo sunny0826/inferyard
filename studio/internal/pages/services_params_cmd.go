@@ -101,8 +101,8 @@ func (s *viewState) resolvePreviewServedModelName(modelArg, family string) strin
 		return "model"
 	}
 	base := remotePathBase(modelArg)
-	if strings.EqualFold(filepath.Ext(base), ".gguf") {
-		base = base[:len(base)-len(".gguf")]
+	if ext := filepath.Ext(base); strings.EqualFold(ext, ".gguf") || strings.EqualFold(ext, ".ninfer") {
+		base = base[:len(base)-len(ext)]
 	}
 	if base == "" || base == "." || base == "/" || base == string(filepath.Separator) {
 		return "model"

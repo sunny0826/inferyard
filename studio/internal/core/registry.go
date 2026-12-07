@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -273,6 +274,9 @@ func (e registryEntry) publicEngine() EngineAsset {
 		if eng.Backend == "" && eng.Path != "" {
 			eng.Backend = NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(eng.Path)))
 		}
+	}
+	if eng.Backend == "" && eng.Family == "vllm" {
+		eng.Backend = detectVLLMVenvBackendForPlatform(cmp.Or(e.installation, eng.Path), runtime.GOOS+"/"+runtime.GOARCH)
 	}
 	if eng.Backend == "" {
 		eng.Backend = DetectEngineBackend(eng.Family, eng.Path, eng.Name, eng.Distribution, "", "", true)

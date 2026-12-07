@@ -103,7 +103,7 @@ def read_metadata(path, *, extra_keys=()):
 
 def is_prism_gguf_file_type(file_type: JSONValue) -> bool:
     """Return True for PrismML-specific quantized GGUF file types (e.g. PQ2_0=141, PTQ1_0=143)."""
-    return type(file_type) is int and (file_type in PRISM_GGUF_FILE_TYPES or file_type >= 140)
+    return type(file_type) is int and file_type in PRISM_GGUF_FILE_TYPES
 
 
 def read_gguf_tensor_count(path: Path | str) -> int | None:

@@ -267,7 +267,8 @@ def _populate_derived_fields(
     set_arg_value = options.get("set_arg_value", _default_set_arg_value)
     if rewritten_args is not None:
         new_args = set_arg_value(rewritten_args, model_flag, str(model_asset)) if model_flag and model_flag.startswith("--") else list(rewritten_args)
-        derived["args"] = set_arg_value(new_args, "--max-ctx" if "--max-ctx" in new_args else "--max-context", str(resolved_context))
+        ctx_flag = "--max-ctx" if any(a == "--max-ctx" or a.startswith("--max-ctx=") for a in new_args) else "--max-context"
+        derived["args"] = set_arg_value(new_args, ctx_flag, str(resolved_context))
     else:
         derived["context"] = resolved_context
     if model_flag and model_flag.startswith("key:"):
@@ -294,17 +295,13 @@ def _build_derived_payload(
 
 
 def _apply_derived_libs(
-    derived: JSONRecord, payload: JSONRecord, installation: JSONRecord, target_exe: Path,
-    *, exe_rebound: bool, system: str,
+    derived: JSONRecord, payload: JSONRecord, ctx: _RebindCtx, target_exe: Path,
+    discovered: list[str], *, exe_rebound: bool,
 ) -> None:
-    inst_root = Path(str(installation["working_directory"])).resolve(strict=True)
-    discovered = discover_polystrata_lib_dirs(
-        installation, target_exe, system=system, backend=_effective_config_backend(payload, inst_root, target_exe)
-    )
     has_build_meta = any((target_exe.parent / n).is_file() for n in POLYSTRATA_BUILD_JSON_NAMES)
-    win_missing = system == "Windows" and not payload.get("lib_dirs") and bool(discovered)
+    win_missing = ctx.system == "Windows" and not payload.get("lib_dirs") and bool(discovered)
     if (exe_rebound and ("lib_dirs" in derived or has_build_meta or bool(discovered))) or win_missing:
-        if (new_libs := _rebind_lib_dirs(payload, discovered, inst_root)) or "lib_dirs" in derived:
+        if (new_libs := _rebind_lib_dirs(payload, discovered, ctx.inst_root)) or "lib_dirs" in derived:
             derived["lib_dirs"] = new_libs
 
 
@@ -355,6 +352,6 @@ def rebind_or_keep_polystrata_config(
     if not _needs_derived_config(payload, ctx, flags, discovered_libs, options):
         return None, None, target_exe
     derived = _build_derived_payload(payload, installation, ctx, target_exe, rebound_vision, options)
-    _apply_derived_libs(derived, payload, installation, target_exe, exe_rebound=exe_rebound, system=ctx.system)
+    _apply_derived_libs(derived, payload, ctx, target_exe, discovered_libs, exe_rebound=exe_rebound)
     _populate_derived_fields(derived, payload, ctx, rewritten_args, options)
     return out_dir / "strata-candidate.json", derived, target_exe

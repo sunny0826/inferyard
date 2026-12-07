@@ -295,7 +295,7 @@ def _collect_dir_entries(
             continue
         lower = entry.name.lower()
         if lower.endswith(".gguf"):
-            _handle_gguf_candidate(acc, resolved, counted)
+            _handle_gguf_candidate(acc, current_dir / entry.name, resolved, counted)
         elif lower.endswith(".ninfer"):
             acc.ninfer_files.append(resolved)
         elif not entry.name.startswith("."):
@@ -307,9 +307,11 @@ def _collect_dir_entries(
     return acc
 
 
-def _handle_gguf_candidate(acc: _DirScanAcc, resolved: Path, counted: set[str]) -> None:
-    if not is_polystrata_auxiliary_gguf(resolved):
-        acc.gguf_files.append(resolved)
+def _handle_gguf_candidate(
+    acc: _DirScanAcc, entry_path: Path, resolved: Path, counted: set[str]
+) -> None:
+    if not (is_polystrata_auxiliary_gguf(entry_path) or is_polystrata_auxiliary_gguf(resolved)):
+        acc.gguf_files.append(entry_path)
         return
     if (rkey := _safe_resolve_text(resolved)) not in counted:
         try:

@@ -158,17 +158,43 @@ func (s *viewState) matchPolystrataDownloadStarterModel(availableStrata map[stri
 	return core.ModelAsset{}, false
 }
 
-func matchDirectoryStarterByRepo(reg core.Registry, u *url.URL) (core.ModelAsset, bool) {
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 2 {
-		return core.ModelAsset{}, false
+func starterRepoParts(u *url.URL) (string, string) {
+	if u == nil {
+		return "", ""
 	}
-	repoToken := normalizeMatchToken(parts[1])
-	if repoToken == "" {
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if strings.Contains(strings.ToLower(u.Host), "modelscope") && len(parts) >= 3 && strings.EqualFold(parts[0], "models") {
+		parts = parts[1:]
+	}
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return "", ""
+	}
+	return strings.ToLower(parts[0] + "/" + parts[1]), normalizeMatchToken(parts[1])
+}
+
+func starterSourceRepoID(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	repoID, _ := starterRepoParts(u)
+	return repoID
+}
+
+func matchDirectoryStarterByRepo(reg core.Registry, u *url.URL) (core.ModelAsset, bool) {
+	wantRepoID, repoToken := starterRepoParts(u)
+	if wantRepoID == "" || repoToken == "" {
 		return core.ModelAsset{}, false
 	}
 	for _, m := range reg.Models {
-		if m.Available && strings.Contains(normalizeMatchToken(m.Name+" "+m.Path+" "+m.SourceURL), repoToken) {
+		if !m.Available || m.Format != "directory" {
+			continue
+		}
+		if gotRepoID := starterSourceRepoID(m.SourceURL); gotRepoID != "" {
+			if gotRepoID == wantRepoID {
+				return m, true
+			}
+		} else if strings.Contains(normalizeMatchToken(m.Name+" "+m.Path), repoToken) {
 			return m, true
 		}
 	}

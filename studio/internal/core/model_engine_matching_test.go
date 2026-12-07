@@ -2,6 +2,7 @@ package core
 
 import (
 	"inferyard/studio/internal/inferyard"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -52,6 +53,11 @@ func TestPrismFileTypeAndDirectoryQuantCompatibility(t *testing.T) {
 	prism := EngineAsset{Name: "llama.cpp · PrismML · b12232", Family: "llama-cpp", Version: "prism-b12232-f702476", Distribution: "PrismML"}
 	if !IsPrismOnlyGGUF(renamedPrism) || CompatibleStandaloneEngine(renamedPrism, upstream) || !CompatibleStandaloneEngine(renamedPrism, prism) {
 		t.Fatal("file_type=141 GGUF must require PrismML even when renamed")
+	}
+	standardInPrismDir := ModelAsset{Name: "model.gguf", Path: "/models/pq2_0-compare/model.gguf", Format: "gguf", FileType: ptr(int64(15)), Available: true}
+	unknownHighType := ModelAsset{Name: "model.gguf", Path: "/models/model.gguf", Format: "gguf", FileType: ptr(int64(140)), Available: true}
+	if IsPrismOnlyGGUF(standardInPrismDir) || IsPrismOnlyGGUF(unknownHighType) {
+		t.Fatal("known non-Prism file_type must not fall back to filename or broad >=140 range")
 	}
 
 	mlxDir := ModelAsset{Name: "qwen-4bit", Format: "directory", QuantFormat: "mlx", Available: true}
@@ -143,5 +149,53 @@ func TestDiscoverSelfContainedVenvWithoutReceiptAndDedupeExternalExec(t *testing
 	entries := installationEntries([]string{vllmInst})
 	if len(entries) != 1 || entries[0].displayName != "vLLM · 0.31.0" {
 		t.Fatalf("expected displayName 'vLLM · 0.31.0', got %+v", entries)
+	}
+	if got := detectVLLMVenvBackendForPlatform(vllmInst, "darwin/arm64"); got != "cpu" {
+		t.Fatalf("CPU-only vLLM venv on darwin/arm64 must detect cpu backend, got %q", got)
+	}
+	mustWriteFile(t, filepath.Join(vllmDir, "venv", "lib", "python3.12", "site-packages", "vllm_metal-0.31.0.dist-info", "METADATA"), []byte("Name: vllm-metal\nVersion: 0.31.0\n"), 0o600)
+	if got := detectVLLMVenvBackendForPlatform(vllmInst, "darwin/arm64"); got != "metal" {
+		t.Fatalf("vLLM venv with vllm_metal plugin must detect metal backend, got %q", got)
+	}
+}
+
+func TestPythonVenvDedupePreservesDistinctVenvsSharingBasePython(t *testing.T) {
+	baseRoot := t.TempDir()
+	basePython := filepath.Join(baseRoot, "python3.12")
+	mustWriteFile(t, basePython, []byte("#!/bin/sh\n"), 0o700)
+	wsEngines := filepath.Join(baseRoot, "engines")
+
+	mkVenv := func(name string) string {
+		dir := filepath.Join(wsEngines, name)
+		binDir := filepath.Join(dir, "venv", "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pyLink := filepath.Join(binDir, "python3")
+		if err := os.Symlink(basePython, pyLink); err != nil {
+			t.Fatal(err)
+		}
+		return writeTestInstallation(t, dir, "mlx-lm", map[string]any{
+			"executable": pyLink, "runtime_roots": []string{filepath.Join(dir, "venv")}, "environment": map[string]string{},
+		})
+	}
+	venvA := mkVenv("mlx-lm-0.31.0")
+	venvB := mkVenv("mlx-lm-0.32.2")
+
+	// Auto-discovered duplicate of venvA (via explicit registration pointing at same venv/bin/python3) must dedupe,
+	// while distinct venvB sharing the same basePython symlink target must be kept.
+	dupOfA := filepath.Join(baseRoot, "explicit-mlx-a.json")
+	mustWriteJSON(t, dupOfA, map[string]any{
+		"schema_version": 3, "definition": "local-engine-installation.v1", "family": "mlx-lm",
+		"executable": filepath.Join(filepath.Dir(venvA), "venv", "bin", "python3"),
+		"working_directory": filepath.Dir(venvA), "runtime_roots": []string{filepath.Join(filepath.Dir(venvA), "venv")}, "environment": map[string]string{},
+	}, 0o600)
+
+	all := allKnownEngineInstallations(UserSettings{EngineInstallations: []string{dupOfA}}, wsEngines)
+	if len(all) != 2 {
+		t.Fatalf("expected explicit venvA (deduping auto-discovered venvA) + distinct venvB, got %d: %+v", len(all), all)
+	}
+	if !sameFileOrPath(all[0], dupOfA) || !sameFileOrPath(all[1], venvB) {
+		t.Fatalf("unexpected installation list: %+v", all)
 	}
 }

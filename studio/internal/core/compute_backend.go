@@ -242,8 +242,8 @@ func IsPrismOnlyGGUF(model ModelAsset) bool {
 	if model.Format == "directory" || model.Format == "strata_pack" || model.Format == "ninfer" {
 		return false
 	}
-	if model.FileType != nil && (*model.FileType == 141 || *model.FileType == 143 || *model.FileType >= 140) {
-		return true
+	if model.FileType != nil {
+		return *model.FileType == 141 || *model.FileType == 143
 	}
 	hay := strings.ToLower(model.Name + " " + model.Path)
 	return strings.Contains(hay, "ptq1_0") || strings.Contains(hay, "pq2_0")

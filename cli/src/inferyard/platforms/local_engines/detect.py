@@ -230,6 +230,19 @@ def _env_root_for_python(path: Path) -> Path:
     return path.parent.parent if path.parent.name in ("bin", "Scripts") else path.parent
 
 
+def vllm_venv_supports_metal(executable: Path | str) -> bool | None:
+    """Return True if a vLLM venv has vllm_metal, False if CPU-only vLLM, None if unknown."""
+    sites = _site_packages_dirs(_env_root_for_python(Path(executable)))
+    if not sites:
+        return None
+    if any(
+        (site / "vllm_metal").is_dir() or any(site.glob("vllm_metal-*.dist-info"))
+        for site in sites
+    ):
+        return True
+    return False if any(_has_package_in_site(site, "vllm") for site in sites) else None
+
+
 def _probe_python_venv(
     venv_dir: Path, seen: set[tuple[str, str]], out: list[dict], *, preferred_python: Path | None = None
 ) -> None:

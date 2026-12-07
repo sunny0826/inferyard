@@ -253,7 +253,7 @@ func TestStrataAndNInferCommandPreviewDefaultsAndStarterSourceURLMatch(t *testin
 		t.Fatalf("unexpected Strata command preview: %q", cmd)
 	}
 	s.serviceParams.engine = ninferEng.Name
-	if cmd := s.buildServiceParamsCommandPreview(ninferModel, true, core.StandaloneStartRequest{ContextSize: 8192}); !strings.Contains(cmd, "ninfer-kvmem-server") || strings.Contains(cmd, "llama-server") {
+	if cmd := s.buildServiceParamsCommandPreview(ninferModel, true, core.StandaloneStartRequest{ContextSize: 8192}); !strings.Contains(cmd, "ninfer-kvmem-server") || !strings.Contains(cmd, "--model-id bonsai ") || strings.Contains(cmd, "llama-server") {
 		t.Fatalf("unexpected NInfer command preview: %q", cmd)
 	}
 	if got := serviceParamsFormatKeyForFamily("ninfer"); got != "services.params.format.ninfer" {
@@ -263,5 +263,11 @@ func TestStrataAndNInferCommandPreviewDefaultsAndStarterSourceURLMatch(t *testin
 	opt := starterOption{Engine: "mlx-lm", ModelID: "model-qwen3.5-9b-mlx-4bit", ModelFormat: "directory"}
 	if !s.hasStarterModelInstalled(opt) {
 		t.Fatal("expected qwen3.5-9b-mlx matched as installed via SourceURL")
+	}
+	ggufLookalike := core.ModelAsset{Name: "Qwen3.5-9B-MLX-4bit.gguf", Format: "gguf", Path: "/models/Qwen3.5-9B-MLX-4bit.gguf", Available: true}
+	otherOrgDir := core.ModelAsset{Name: "Qwen3.5-9B-MLX-4bit", Format: "directory", Path: "/models/other-org-qwen", SourceURL: "https://huggingface.co/other-org/Qwen3.5-9B-MLX-4bit", Available: true}
+	wrongOnly := newRegistryState("downloads", []core.EngineAsset{mlxEng}, []core.ModelAsset{ggufLookalike, otherOrgDir})
+	if wrongOnly.hasStarterModelInstalled(opt) {
+		t.Fatal("directory starter must not match GGUF file or different-org directory SourceURL")
 	}
 }

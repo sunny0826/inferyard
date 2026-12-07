@@ -106,6 +106,20 @@ def test_auxiliary_mtp_gguf_marked_unavailable_and_blocked_in_serve(tmp_path: Pa
     with pytest.raises(PreparationError, match="auxiliary_gguf_not_standalone"):
         serve_plan.prepare(_serve_req(model_path=mtp, out=tmp_path / "out", engine_path=llama_bin))
 
+    # HF cache snapshot symlink (snapshots/<rev>/mtp-*.gguf -> ../../blobs/<sha>) preserves filename for auxiliary detection.
+    hf_repo = tmp_path / "hf_models" / "models--org--demo"
+    blob = write_gguf(
+        hf_repo / "blobs" / "deadbeef01",
+        {"general.architecture": "qwen4exp", "qwen4exp.context_length": 32768, "tokenizer.chat_template": "{{ messages }}"},
+    )
+    snap_dir = hf_repo / "snapshots" / "rev1"
+    snap_dir.mkdir(parents=True)
+    (snap_dir / "mtp-Qwen4-draft.gguf").symlink_to(blob)
+    hf_scan = scan_assets([hf_repo / "snapshots"])
+    assert len(hf_scan["models"]) == 1
+    assert hf_scan["models"][0]["available"] is False
+    assert hf_scan["models"][0]["reason"] == "auxiliary_gguf_not_standalone"
+
 
 def test_scan_emits_gguf_file_type_and_directory_quant_format(tmp_path: Path) -> None:
     models = tmp_path / "models"
@@ -139,6 +153,12 @@ def test_scan_emits_gguf_file_type_and_directory_quant_format(tmp_path: Path) ->
     assert by_path[str(mlx_dir.resolve())]["quant_format"] == "mlx"
     assert by_path[str(awq_dir.resolve())]["quant_format"] == "hf_quant"
     assert by_path[str(bin_dir.resolve())]["quant_format"] == "pytorch_bin"
+    from inferyard.platforms.gguf_metadata import is_prism_gguf_file_type
+
+    assert is_prism_gguf_file_type(141) is True
+    assert is_prism_gguf_file_type(143) is True
+    assert is_prism_gguf_file_type(140) is False
+    assert is_prism_gguf_file_type(15) is False
 
 
 def test_serve_prepare_checks_directory_quant_and_ensures_mlx_cache(
@@ -154,8 +174,18 @@ def test_serve_prepare_checks_directory_quant_and_ensures_mlx_cache(
     )
     py_mlx = write_executable(tmp_path / "engines" / "mlx" / "venv" / "bin" / "python3", b"py")
     inst_mlx = write_installation(tmp_path / "engines" / "mlx", "mlx-lm", py_mlx)
-    py_vllm = write_executable(tmp_path / "engines" / "vllm" / "venv" / "bin" / "python3", b"py")
-    inst_vllm = write_installation(tmp_path / "engines" / "vllm", "vllm", py_vllm)
+    py_vllm_metal = write_executable(tmp_path / "engines" / "vllm-metal" / "venv" / "bin" / "python3", b"py")
+    metal_site = tmp_path / "engines" / "vllm-metal" / "venv" / "lib" / "python3.12" / "site-packages"
+    (metal_site / "vllm").mkdir(parents=True)
+    (metal_site / "vllm" / "__init__.py").write_text("", encoding="utf-8")
+    (metal_site / "vllm_metal-0.31.0.dist-info").mkdir()
+    inst_vllm = write_installation(tmp_path / "engines" / "vllm-metal", "vllm", py_vllm_metal)
+
+    py_vllm_cpu = write_executable(tmp_path / "engines" / "vllm-cpu" / "venv" / "bin" / "python3", b"py")
+    cpu_site = tmp_path / "engines" / "vllm-cpu" / "venv" / "lib" / "python3.12" / "site-packages"
+    (cpu_site / "vllm").mkdir(parents=True)
+    (cpu_site / "vllm" / "__init__.py").write_text("", encoding="utf-8")
+    inst_vllm_cpu = write_installation(tmp_path / "engines" / "vllm-cpu", "vllm", py_vllm_cpu)
 
     monkeypatch.delenv("HF_HUB_CACHE", raising=False)
     monkeypatch.delenv("HF_HOME", raising=False)
@@ -171,6 +201,9 @@ def test_serve_prepare_checks_directory_quant_and_ensures_mlx_cache(
 
     vllm_mac = serve_plan.prepare(_serve_req(model_path=mlx_dir, out=tmp_path / "out-vllm-mac", installation=inst_vllm))
     assert vllm_mac["family"] == "vllm"
+
+    with pytest.raises(PreparationError, match="directory_quant_incompatible"):
+        serve_plan.prepare(_serve_req(model_path=mlx_dir, out=tmp_path / "out-vllm-mac-cpu", installation=inst_vllm_cpu))
 
     patch_platform(monkeypatch, "Linux")
     with pytest.raises(PreparationError, match="directory_quant_incompatible"):
@@ -285,7 +318,7 @@ def test_strata_polystrata_isolation_and_poly9_upgrade_rebind(
                 "--native-dense-gguf", str(compact_gguf),
                 "--ple-gguf", str(ple),
                 "--expert-profile", str(tmp_path / "engines" / "strata-v0.2.25" / "terminal" / "0.1.73" / "data" / "expert-profile.bin"),
-                "--max-context", "32768",
+                "--max-ctx=32768",
             ],
             "cwd": str(tmp_path / "engines" / "strata-v0.2.25" / "terminal" / "0.1.73"),
             "tokenizer": str(strata_pack / "tokenizer"),
@@ -304,3 +337,5 @@ def test_strata_polystrata_isolation_and_poly9_upgrade_rebind(
     assert strata_derived is not None
     s_args = strata_derived["args"]
     assert s_args[s_args.index("--expert-profile") + 1] == str(strata_ep.resolve())
+    assert "--max-ctx=8192" in s_args
+    assert "--max-context" not in s_args

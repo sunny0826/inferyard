@@ -26,6 +26,7 @@ from inferyard.platforms.gguf_metadata import (
     is_auxiliary_gguf, read_gguf_tensor_count, read_metadata,
 )
 from inferyard.platforms.local_engines.installation import read_installation
+from inferyard.platforms.local_engines.detect import vllm_venv_supports_metal
 from inferyard.platforms.model_assets import read_directory_config_details
 from inferyard.platforms.ninfer_metadata import inspect_ninfer_file
 from inferyard.provisioning.preparation_io import PreparationError, read_json
@@ -97,7 +98,9 @@ def _scan_directory_weight_flags(model_dir: Path) -> tuple[bool, bool, bool] | N
     return has_st, has_bin, has_qcfg
 
 
-def _check_directory_engine_compat(model_dir: Path, family: str, system: str) -> None:
+def _check_directory_engine_compat(
+    model_dir: Path, family: str, system: str, *, executable: str | None = None
+) -> None:
     if (flags := _scan_directory_weight_flags(model_dir)) is None:
         return
     has_st, has_bin, has_qcfg = flags
@@ -110,8 +113,9 @@ def _check_directory_engine_compat(model_dir: Path, family: str, system: str) ->
     )
     if family == "mlx-lm" and quant in ("hf_quant", "pytorch_bin"):
         raise PreparationError("directory_quant_incompatible")
-    if family == "vllm" and quant == "mlx" and system != "Darwin":
-        raise PreparationError("directory_quant_incompatible")
+    if family == "vllm" and quant == "mlx":
+        if system != "Darwin" or (executable and vllm_venv_supports_metal(executable) is False):
+            raise PreparationError("directory_quant_incompatible")
 
 
 def _ensure_mlx_hf_cache_env(env: dict[str, str], out: Path) -> dict[str, str]:
@@ -181,23 +185,35 @@ def _resolve_existing_file(path: Path) -> Path:
     return resolved
 
 
-def _prepare_community(request, model: Path, out: Path, port: int) -> dict:
+def _reject_logical_auxiliary_gguf(raw_path: Path | None, resolved: Path) -> None:
+    if raw_path is not None and raw_path != resolved and is_auxiliary_gguf(raw_path):
+        raise PreparationError("auxiliary_gguf_not_standalone")
+
+
+def _prepare_community_ninfer(request: _ServePrepareRequest, model: Path, port: int) -> JSONRecord:
+    if request.engine_path is None:
+        raise PreparationError("invalid_input")
+    executable = _resolve_existing_file(request.engine_path)
+    if executable.name.lower() not in NINFER_BINARIES:
+        raise PreparationError("invalid_input")
+    info = _check_ninfer_context(model, request.context_size)
+    args, cwd = startup(
+        {"family": "ninfer", "working_directory": str(executable.parent)},
+        model, info.get("name") or model.stem, request.context_size, port, standalone=True,
+    )
+    return _serve_plan_doc(
+        argv=[str(executable), *args], environment={}, working_directory=cwd, port=port,
+        model=model, model_kind="ninfer", context_size=request.context_size,
+        family="ninfer", adapter=LOCAL_ADAPTER, local=False,
+    )
+
+
+def _prepare_community(request: _ServePrepareRequest, model: Path, out: Path, port: int) -> JSONRecord:
     if request.runtime_receipt is None and model.is_file() and model.suffix.lower() == ".ninfer":
-        executable = _resolve_existing_file(request.engine_path)
-        if executable.name.lower() not in NINFER_BINARIES:
-            raise PreparationError("invalid_input")
-        info = _check_ninfer_context(model, request.context_size)
-        args, cwd = startup(
-            {"family": "ninfer", "working_directory": str(executable.parent)},
-            model, info.get("name") or model.stem, request.context_size, port, standalone=True,
-        )
-        return _serve_plan_doc(
-            argv=[str(executable), *args], environment={}, working_directory=cwd, port=port,
-            model=model, model_kind="ninfer", context_size=request.context_size,
-            family="ninfer", adapter=LOCAL_ADAPTER, local=False,
-        )
+        return _prepare_community_ninfer(request, model, port)
     if not model.is_file() or model.suffix.lower() != ".gguf":
         raise PreparationError("invalid_input")
+    _reject_logical_auxiliary_gguf(request.model_path, model)
     metadata = _check_gguf_context(model, request.context_size)
     if request.runtime_receipt is not None:
         executable, mode = _resolve_receipt_engine(request.runtime_receipt)
@@ -246,10 +262,12 @@ def _prepare_strata_model(
     return asset, cfg_path, served, model_kind
 
 
-def _prepare_directory_model(family: str, model: Path, context_size: int) -> tuple[str, str, str | None]:
+def _prepare_directory_model(
+    family: str, model: Path, context_size: int, *, executable: str | None = None
+) -> tuple[str, str, str | None]:
     if not model.is_dir():
         raise PreparationError("invalid_input")
-    _check_directory_engine_compat(model, family, platform.system())
+    _check_directory_engine_compat(model, family, platform.system(), executable=executable)
     maximum = _directory_context_limit(model)
     if maximum is None or context_size > maximum:
         raise _context_unsupported(context_size, maximum)
@@ -258,10 +276,12 @@ def _prepare_directory_model(family: str, model: Path, context_size: int) -> tup
 
 def _prepare_family_model(
     family: str, installation: JSONRecord, model: Path, context_size: int,
+    *, logical_path: Path | None = None,
 ) -> tuple[str, str, str | None]:
     if family == "llama-cpp":
         if not model.is_file() or model.suffix.lower() != ".gguf":
             raise PreparationError("invalid_input")
+        _reject_logical_auxiliary_gguf(logical_path, model)
         served = str(_check_gguf_context(model, context_size).get("general.name") or model.stem)
         backend = default_llama_cpp_backend(Path(str(installation["executable"])), "Darwin") if platform.system() == "Darwin" else None
         return served, "gguf", backend
@@ -270,7 +290,10 @@ def _prepare_family_model(
             raise PreparationError("invalid_input")
         return str(_check_ninfer_context(model, context_size).get("name") or model.stem), "ninfer", None
     if family in DIRECTORY_FAMILIES:
-        return _prepare_directory_model(family, model, context_size)
+        raw_exec = installation.get("executable")
+        return _prepare_directory_model(
+            family, model, context_size, executable=raw_exec if isinstance(raw_exec, str) else None
+        )
     raise PreparationError("serve_family_unsupported")
 
 
@@ -295,7 +318,9 @@ def _prepare_installation(request: _ServePrepareRequest, model: Path, out: Path,
             installation, model, out, request.context_size, port
         )
     else:
-        served, model_kind, backend = _prepare_family_model(family, installation, model, request.context_size)
+        served, model_kind, backend = _prepare_family_model(
+            family, installation, model, request.context_size, logical_path=request.model_path
+        )
 
     args, cwd = startup(
         installation, resolved_model, served, request.context_size, port,
