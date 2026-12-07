@@ -336,7 +336,11 @@ def _run_setup(
 
             for t in threads:
                 t.join(timeout=2.0)
-            rc = proc.wait(timeout=5.0)
+            try:
+                rc = proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                terminate_process_group(proc, pgid)
+                raise _setup_err("polystrata_setup_timeout", current_stage, "timeout", log_path=log_path) from None
         except (KeyboardInterrupt, _SetupCancelled):
             if proc is not None:
                 terminate_process_group(proc, pgid)

@@ -65,11 +65,14 @@ func (s *viewState) selectPageNow(id string) {
 	if (resolved != "overview" && resolved != "models" && resolved != "engines") || s.service == nil {
 		return
 	}
+	svc, ctx := s.service, s.nodeContext()
 	go func() {
-		s.service.VerifyEngines()
-		if s.win != nil {
-			s.win.Update(func() { s.checks = s.service.EngineChecks() })
+		svc.VerifyEngines()
+		if ctx.Err() != nil {
+			return
 		}
+		checks := svc.EngineChecks()
+		s.updateViewIfActive(func() { s.checks = checks })
 	}()
 }
 

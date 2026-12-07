@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
-	"inferyard/studio/internal/l10n"
 )
 
 func apiErrorSummary(e *core.ApiError) string {
@@ -65,7 +64,7 @@ func (s *viewState) copyToClipboard(c *ui.Context, text, previewMsg, copiedMsg, 
 }
 
 func (s *viewState) copyToClipboardKeys(c *ui.Context, text, previewKey, copiedKey, failedKey string) {
-	s.copyToClipboard(c, text, tr(c, previewKey), l10n.TR(copiedKey), l10n.TR(failedKey), nil)
+	s.copyToClipboard(c, text, tr(c, previewKey), tr(c, copiedKey), tr(c, failedKey), nil)
 }
 
 type emptyGuideOptions = emptyStateOptions

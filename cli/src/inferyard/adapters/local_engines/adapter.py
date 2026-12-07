@@ -3,7 +3,6 @@
 import asyncio
 import json
 import sys
-import time
 from copy import deepcopy
 
 from inferyard.adapters.engine_fit import FitTransportError, parse_json_body
@@ -76,7 +75,7 @@ class LocalEngineAdapter(LabAdapter):
         self._verified = self._seeded_from_preflight = True
 
     async def verify_service(self, seconds):
-        await self._bound(time.monotonic() + seconds)
+        await self._bound(asyncio.get_running_loop().time() + seconds)
 
     @staticmethod
     def _record_body(path, record, matrix):
@@ -108,7 +107,7 @@ class LocalEngineAdapter(LabAdapter):
         family = config["engine"]["family"]
         served = config["engine"]["served_model"]
         self.timing_definition = {"llama-cpp": SERVER_DEFINITION, "polystrata": STRATA_DEFINITION, "strata": STRATA_DEFINITION}.get(family)
-        deadline = time.monotonic() + config["execution"]["idle_wait_seconds"]
+        deadline = asyncio.get_running_loop().time() + config["execution"]["idle_wait_seconds"]
         matrix, verify_step = {}, (self._confirm_bound if self._seeded_from_preflight else self._bound)
         try:
             binding = await verify_step(deadline)
@@ -166,7 +165,7 @@ class LocalEngineAdapter(LabAdapter):
         if self.capability_evidence is None:
             await self.discover(config)
         else:
-            await self._bound(time.monotonic() + config["execution"]["idle_wait_seconds"])
+            await self._bound(asyncio.get_running_loop().time() + config["execution"]["idle_wait_seconds"])
         return {"service": self._properties, "observation": self.capability_evidence}
 
     async def token_budget(self, config, prompt):
@@ -193,7 +192,8 @@ class LocalEngineAdapter(LabAdapter):
         if self._config is None:
             raise PreflightError("local_engine_discovery_required")
         family, served = self._config["engine"]["family"], self._config["engine"]["served_model"]
-        deadline = time.monotonic() + seconds
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + seconds
         default_src = "lms:ps" if family == "lmstudio" else "/metrics/prometheus" if family in STRATA_SERVER_FAMILIES else "/metrics"
         while True:
             signals = {}
@@ -242,6 +242,6 @@ class LocalEngineAdapter(LabAdapter):
                 observe("unknown", {"signals": signals, "scope": "native_endpoints", "missing_reason": "native_lifecycle_unavailable", "cancellation": getattr(self, "native_cancellation", None)})
             if self.queue_ready:
                 return True
-            if self.native_uncertain or time.monotonic() >= deadline:
+            if self.native_uncertain or loop.time() >= deadline:
                 return False
-            await asyncio.sleep(min(0.02, max(0, deadline - time.monotonic())))
+            await asyncio.sleep(min(0.02, max(0, deadline - loop.time())))

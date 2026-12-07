@@ -91,7 +91,7 @@ func (s *viewState) openReportAtRun(reference string, runIndex int) {
 	s.nodes.compareOpen, s.nodes.comparePickerOpen, s.reportReturnSweepID, s.historyDetailPath = false, false, "", ""
 	s.closeOpenedReport()
 	s.selected = "reports"
-	_, _, remoteRef := remoteReportReferenceParts(reference)
+	nodeID, remoteReportID, remoteRef := remoteReportReferenceParts(reference)
 
 	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
 		index, e := s.readReport(reference)
@@ -108,7 +108,7 @@ func (s *viewState) openReportAtRun(reference string, runIndex int) {
 				svc := s.service
 				go func() {
 					excl := svc.ReportExclusivity(reference)
-					s.updateView(func() { s.storeReportExclusivity(reference, excl) })
+					s.updateViewIfActive(func() { s.storeReportExclusivity(reference, excl) })
 				}()
 			}
 			return
@@ -117,16 +117,22 @@ func (s *viewState) openReportAtRun(reference string, runIndex int) {
 	s.reportLoadSeq++
 	seq := s.reportLoadSeq
 	s.openedReport = &reportViewState{reference: reference, loading: true, loadSeq: seq, run: max(0, runIndex)}
-	needExcl, svc := s.service != nil && !remoteRef && reference != "" && !s.hasCachedReportExclusivity(reference), s.service
+	needExcl := s.service != nil && !remoteRef && reference != "" && !s.hasCachedReportExclusivity(reference)
+	_, hasRemoteExcl := s.nodes.remoteReportExclusivities[reference]
+	needRemoteExcl, svc := s.service != nil && remoteRef && !hasRemoteExcl, s.service
 	go func() {
 		index, e := s.readReport(reference)
-		var excl string
+		var excl, remoteExcl string
 		if needExcl && svc != nil {
 			excl = svc.ReportExclusivity(reference)
+		} else if needRemoteExcl && svc != nil {
+			remoteExcl = fetchRemoteReportExclusivity(svc, nodeID, remoteReportID)
 		}
-		s.updateView(func() {
+		s.updateViewIfActive(func() {
 			if excl != "" {
 				s.storeReportExclusivity(reference, excl)
+			} else if needRemoteExcl {
+				setMap(&s.nodes.remoteReportExclusivities, reference, remoteExcl)
 			}
 			if s.openedReport == nil || s.openedReport.loadSeq != seq {
 				return

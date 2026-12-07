@@ -422,10 +422,7 @@ func (s *viewState) triggerModelResolve(st *modelResolveState, source, tokenEnv 
 	}
 	reqCtx, cancel := context.WithCancel(parent)
 	st.cancel, st.resolving = cancel, true
-	reqID, mailbox, update := st.reqID, st.mailbox, s.updateWindow
-	if update == nil && s.win != nil {
-		update = s.win.Update
-	}
+	reqID, mailbox := st.reqID, st.mailbox
 	go func() {
 		defer cancel()
 		res, apiErr := s.service.ResolveModelURL(reqCtx, source, tokenEnv)
@@ -445,8 +442,8 @@ func (s *viewState) triggerModelResolve(st *modelResolveState, source, tokenEnv 
 			mailbox.pending = outcome
 		}
 		mailbox.mu.Unlock()
-		if !stale && update != nil {
-			update(func() {})
+		if !stale && reqCtx.Err() == nil {
+			s.updateViewIfActive(func() {})
 		}
 	}()
 }

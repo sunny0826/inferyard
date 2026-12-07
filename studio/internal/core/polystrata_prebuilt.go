@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"inferyard/studio/internal/core/version"
 	"os"
 	"path"
 	"path/filepath"
@@ -314,7 +315,7 @@ func readPolystrataReceiptVersion(dir string) string {
 		return polystrataLegacyPinnedTag
 	}
 	if m := polystrataArchiveTagPattern.FindStringSubmatch(src); len(m) >= 2 {
-		if tag := strings.TrimSpace(m[1]); func() bool { _, ok := parseSemverVersion(tag); return ok }() {
+		if tag := strings.TrimSpace(m[1]); func() bool { _, ok := version.ParseSemverVersion(tag); return ok }() {
 			return tag
 		}
 	}

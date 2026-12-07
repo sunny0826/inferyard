@@ -1,8 +1,10 @@
-package core
+// Package sysproxy resolves OS-level and environment HTTP download proxies,
+// validates proxy origins, evaluates NO_PROXY/bypass rules, and injects clean
+// proxy configuration into install HTTP requests and subprocess environments.
+package sysproxy
 
 import (
 	"cmp"
-	"context"
 	"net"
 	"net/http"
 	"net/url"
@@ -11,114 +13,20 @@ import (
 	"time"
 )
 
-type osDownloadProxyConfig struct {
+// Config holds a normalized HTTP proxy origin and its OS-level bypass rules.
+type Config struct {
 	Origin string
 	Bypass []string
 }
 
-type installProxyCtxKey struct{}
-
 var (
 	envProxyKeys           = [...]string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"}
 	osDownloadProxyReader  = readOSDownloadProxy
-	proxyReachabilityProbe = func(origin string) bool { return isLoopbackProxyReachable(origin, 150*time.Millisecond) }
+	proxyReachabilityProbe = func(origin string) bool { return IsLoopbackProxyReachable(origin, 150*time.Millisecond) }
 )
 
-func withInstallProxy(ctx context.Context, proxy string) context.Context {
-	if trimmed := strings.TrimSpace(proxy); trimmed != "" && ValidateDownloadProxy(trimmed) {
-		return context.WithValue(ctx, installProxyCtxKey{}, trimmed)
-	}
-	return ctx
-}
-
-func installProxyFromContext(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	proxy, _ := ctx.Value(installProxyCtxKey{}).(string)
-	return proxy
-}
-
-func filterEnvKeys(environ []string, drop ...string) []string {
-	dropSet := make(map[string]bool, len(drop))
-	for _, k := range drop {
-		dropSet[strings.ToUpper(k)] = true
-	}
-	filtered := make([]string, 0, len(environ)+6)
-	for _, entry := range environ {
-		if k, _, ok := strings.Cut(entry, "="); ok && dropSet[strings.ToUpper(k)] {
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-	return filtered
-}
-
-func applyInstallProxyEnv(environ []string, proxy string) []string {
-	trimmed := strings.TrimSpace(proxy)
-	filtered := filterEnvKeys(environ, "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
-	if trimmed == "" {
-		return filtered
-	}
-	return append(filtered,
-		"HTTP_PROXY="+trimmed, "HTTPS_PROXY="+trimmed, "ALL_PROXY="+trimmed,
-		"http_proxy="+trimmed, "https_proxy="+trimmed, "all_proxy="+trimmed,
-	)
-}
-
-func applyInstallProxyConfigEnv(environ []string, cfg osDownloadProxyConfig) []string {
-	env := applyInstallProxyEnv(environ, cfg.Origin)
-	extra := sanitizeSubprocessNoProxy(cfg.Bypass)
-	if strings.TrimSpace(cfg.Origin) == "" || len(extra) == 0 {
-		return env
-	}
-	var merged []string
-	seen := map[string]bool{}
-	addRule := func(raw string) {
-		if rule := strings.TrimSpace(raw); rule != "" {
-			if key := strings.ToLower(rule); !seen[key] {
-				seen[key] = true
-				merged = append(merged, rule)
-			}
-		}
-	}
-	filtered := make([]string, 0, len(env)+2)
-	for _, entry := range env {
-		if k, v, ok := strings.Cut(entry, "="); ok && strings.EqualFold(k, "NO_PROXY") {
-			for part := range strings.SplitSeq(v, ",") {
-				addRule(part)
-			}
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-	for _, rule := range extra {
-		addRule(rule)
-	}
-	if len(merged) == 0 {
-		return filtered
-	}
-	joined := strings.Join(merged, ",")
-	return append(filtered, "NO_PROXY="+joined, "no_proxy="+joined)
-}
-
-func stripInstallColorEnv(environ []string) []string {
-	return append(filterEnvKeys(environ, "FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR", "UV_COLOR", "NO_COLOR"), "NO_COLOR=1")
-}
-
-func defaultInstallHTTPDo(req *http.Request) (*http.Response, error) {
-	proxyFn := systemFallbackProxyFunc
-	if proxy := installProxyFromContext(req.Context()); proxy != "" {
-		if proxyURL, err := url.Parse(proxy); err == nil {
-			proxyFn = http.ProxyURL(proxyURL)
-		}
-	}
-	tr := &http.Transport{Proxy: proxyFn}
-	defer tr.CloseIdleConnections()
-	return (&http.Client{Transport: tr}).Do(req)
-}
-
-func normalizeCandidateProxyOrigin(raw string) string {
+// NormalizeCandidateProxyOrigin trims and validates a proxy origin, defaulting missing schemes to http://.
+func NormalizeCandidateProxyOrigin(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
@@ -127,7 +35,7 @@ func normalizeCandidateProxyOrigin(raw string) string {
 		trimmed = "http://" + trimmed
 	}
 	trimmed = strings.TrimRight(trimmed, "/")
-	if !ValidateDownloadProxy(trimmed) {
+	if !Validate(trimmed) {
 		return ""
 	}
 	u, err := url.Parse(trimmed)
@@ -147,7 +55,8 @@ func normalizeCandidateProxyOrigin(raw string) string {
 	return scheme + "://" + host
 }
 
-func parseWindowsProxyServer(raw string) string {
+// ParseWindowsProxyServer extracts an HTTP/HTTPS proxy origin from a Windows Internet Settings ProxyServer value.
+func ParseWindowsProxyServer(raw string) string {
 	txt := strings.TrimSpace(raw)
 	if txt == "" {
 		return ""
@@ -170,7 +79,7 @@ func parseWindowsProxyServer(raw string) string {
 			bare = entry
 		}
 	}
-	return normalizeCandidateProxyOrigin(cmp.Or(byProto["https"], byProto["http"], bare))
+	return NormalizeCandidateProxyOrigin(cmp.Or(byProto["https"], byProto["http"], bare))
 }
 
 func formatProxyHostPort(host, port string) string {
@@ -179,18 +88,19 @@ func formatProxyHostPort(host, port string) string {
 		return ""
 	}
 	if strings.Contains(h, "://") {
-		return normalizeCandidateProxyOrigin(h)
+		return NormalizeCandidateProxyOrigin(h)
 	}
 	if p != "" && p != "0" {
-		return normalizeCandidateProxyOrigin(net.JoinHostPort(strings.Trim(h, "[]"), p))
+		return NormalizeCandidateProxyOrigin(net.JoinHostPort(strings.Trim(h, "[]"), p))
 	}
 	if strings.Contains(h, ":") && !strings.HasPrefix(h, "[") {
 		h = "[" + h + "]"
 	}
-	return normalizeCandidateProxyOrigin(h)
+	return NormalizeCandidateProxyOrigin(h)
 }
 
-func parseDarwinScutilProxy(raw string) osDownloadProxyConfig {
+// ParseDarwinScutilProxy parses `scutil --proxy` output into a Config.
+func ParseDarwinScutilProxy(raw string) Config {
 	fields := map[string]string{}
 	var bypass []string
 	depth, exceptionsDepth, inExceptions := 0, 0, false
@@ -232,15 +142,16 @@ func parseDarwinScutilProxy(raw string) osDownloadProxyConfig {
 		origin = formatProxyHostPort(fields["HTTPProxy"], fields["HTTPPort"])
 	}
 	if origin == "" {
-		return osDownloadProxyConfig{}
+		return Config{}
 	}
-	return osDownloadProxyConfig{Origin: origin, Bypass: bypass}
+	return Config{Origin: origin, Bypass: bypass}
 }
 
-func detectEnvDownloadProxy(getenv func(string) string) string {
+// DetectEnvDownloadProxy reads the first valid proxy origin from standard proxy environment variables.
+func DetectEnvDownloadProxy(getenv func(string) string) string {
 	for _, key := range envProxyKeys {
 		if raw := getenv(key); raw != "" {
-			if normalized := normalizeCandidateProxyOrigin(raw); normalized != "" {
+			if normalized := NormalizeCandidateProxyOrigin(raw); normalized != "" {
 				return normalized
 			}
 		}
@@ -248,18 +159,20 @@ func detectEnvDownloadProxy(getenv func(string) string) string {
 	return ""
 }
 
-func isLoopbackHost(host string) bool {
+// IsLoopbackHost reports whether host refers to a local loopback address.
+func IsLoopbackHost(host string) bool {
 	lower := strings.ToLower(strings.TrimSpace(host))
 	return lower == "127.0.0.1" || lower == "localhost" || lower == "::1"
 }
 
-func isLoopbackProxyReachable(proxyOrigin string, timeout time.Duration) bool {
+// IsLoopbackProxyReachable verifies non-loopback proxies pass immediately and loopback proxies accept TCP connections.
+func IsLoopbackProxyReachable(proxyOrigin string, timeout time.Duration) bool {
 	u, err := url.Parse(proxyOrigin)
 	if err != nil {
 		return false
 	}
 	host := u.Hostname()
-	if !isLoopbackHost(host) {
+	if !IsLoopbackHost(host) {
 		return true
 	}
 	port := u.Port()
@@ -278,15 +191,17 @@ func isLoopbackProxyReachable(proxyOrigin string, timeout time.Duration) bool {
 	return true
 }
 
-func shouldBypassAutoProxy(target *url.URL) bool {
+// ShouldBypassAutoProxy reports whether target should bypass automatic system proxies.
+func ShouldBypassAutoProxy(target *url.URL) bool {
 	if target == nil {
 		return true
 	}
 	host := strings.ToLower(target.Hostname())
-	return host == "" || isLoopbackHost(host) || strings.HasSuffix(host, ".test") || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".invalid")
+	return host == "" || IsLoopbackHost(host) || strings.HasSuffix(host, ".test") || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".invalid")
 }
 
-func hasWildcardNoProxy(getenv func(string) string) bool {
+// HasWildcardNoProxy reports whether NO_PROXY/no_proxy contains "*".
+func HasWildcardNoProxy(getenv func(string) string) bool {
 	for token := range strings.SplitSeq(cmp.Or(strings.TrimSpace(getenv("NO_PROXY")), strings.TrimSpace(getenv("no_proxy"))), ",") {
 		if strings.TrimSpace(token) == "*" {
 			return true
@@ -295,31 +210,34 @@ func hasWildcardNoProxy(getenv func(string) string) bool {
 	return false
 }
 
-func detectSystemDownloadProxyConfig() osDownloadProxyConfig {
+// DetectSystemConfig resolves the active reachable environment or OS-level proxy configuration.
+func DetectSystemConfig() Config {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("INFERYARD_NO_SYSTEM_PROXY"))) {
 	case "1", "true", "yes":
-		return osDownloadProxyConfig{}
+		return Config{}
 	}
-	if hasWildcardNoProxy(os.Getenv) {
-		return osDownloadProxyConfig{}
+	if HasWildcardNoProxy(os.Getenv) {
+		return Config{}
 	}
-	if envProxy := detectEnvDownloadProxy(os.Getenv); envProxy != "" && proxyReachabilityProbe(envProxy) {
-		return osDownloadProxyConfig{Origin: envProxy}
+	if envProxy := DetectEnvDownloadProxy(os.Getenv); envProxy != "" && proxyReachabilityProbe(envProxy) {
+		return Config{Origin: envProxy}
 	}
 	if osCfg := osDownloadProxyReader(); osCfg.Origin != "" && proxyReachabilityProbe(osCfg.Origin) {
 		return osCfg
 	}
-	return osDownloadProxyConfig{}
+	return Config{}
 }
 
-func effectiveSubprocessProxyConfig(explicit string) osDownloadProxyConfig {
-	if trimmed := strings.TrimSpace(explicit); trimmed != "" && ValidateDownloadProxy(trimmed) {
-		return osDownloadProxyConfig{Origin: trimmed}
+// EffectiveSubprocessConfig returns explicit when valid, otherwise falls back to DetectSystemConfig.
+func EffectiveSubprocessConfig(explicit string) Config {
+	if trimmed := strings.TrimSpace(explicit); trimmed != "" && Validate(trimmed) {
+		return Config{Origin: trimmed}
 	}
-	return detectSystemDownloadProxyConfig()
+	return DetectSystemConfig()
 }
 
-func sanitizeSubprocessNoProxy(rules []string) []string {
+// SanitizeSubprocessNoProxy translates OS bypass entries into standard NO_PROXY tokens safe for subprocesses.
+func SanitizeSubprocessNoProxy(rules []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, raw := range rules {
@@ -341,15 +259,17 @@ func sanitizeSubprocessNoProxy(rules []string) []string {
 	return out
 }
 
-func matchesNoProxy(target *url.URL, getenv func(string) string) bool {
+// MatchesNoProxy checks target against NO_PROXY / no_proxy from getenv.
+func MatchesNoProxy(target *url.URL, getenv func(string) string) bool {
 	if target == nil {
 		return true
 	}
 	raw := cmp.Or(strings.TrimSpace(getenv("NO_PROXY")), strings.TrimSpace(getenv("no_proxy")))
-	return raw != "" && matchesNoProxyList(target, strings.Split(raw, ","), false)
+	return raw != "" && MatchesNoProxyList(target, strings.Split(raw, ","), false)
 }
 
-func matchesNoProxyList(target *url.URL, rules []string, exactBareHost bool) bool {
+// MatchesNoProxyList evaluates whether target matches any rule in rules.
+func MatchesNoProxyList(target *url.URL, rules []string, exactBareHost bool) bool {
 	if target == nil {
 		return true
 	}
@@ -409,12 +329,13 @@ func matchesNoProxyList(target *url.URL, rules []string, exactBareHost bool) boo
 	return false
 }
 
-func systemFallbackProxyFunc(req *http.Request) (*url.URL, error) {
-	if req == nil || shouldBypassAutoProxy(req.URL) || matchesNoProxy(req.URL, os.Getenv) {
+// FallbackProxyFunc is an http.Transport.Proxy function that resolves reachable system proxies while honoring bypass rules.
+func FallbackProxyFunc(req *http.Request) (*url.URL, error) {
+	if req == nil || ShouldBypassAutoProxy(req.URL) || MatchesNoProxy(req.URL, os.Getenv) {
 		return nil, nil
 	}
-	cfg := detectSystemDownloadProxyConfig()
-	if cfg.Origin == "" || matchesNoProxyList(req.URL, cfg.Bypass, true) {
+	cfg := DetectSystemConfig()
+	if cfg.Origin == "" || MatchesNoProxyList(req.URL, cfg.Bypass, true) {
 		return nil, nil
 	}
 	return url.Parse(cfg.Origin)

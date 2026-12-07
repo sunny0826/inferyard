@@ -21,7 +21,26 @@ const (
 	LanguageZhHans = "zh-Hans"
 )
 
-//go:embed locales/*/*.json
+//go:embed locales/common/*.json
+//go:embed locales/core/*.json
+//go:embed locales/core_catalog/*.json
+//go:embed locales/core_update/*.json
+//go:embed locales/dashboard/*.json
+//go:embed locales/device/*.json
+//go:embed locales/downloads/*.json
+//go:embed locales/engines/*.json
+//go:embed locales/errors/*.json
+//go:embed locales/errors_engines/*.json
+//go:embed locales/models/*.json
+//go:embed locales/nodes/*.json
+//go:embed locales/notifications/*.json
+//go:embed locales/reports/*.json
+//go:embed locales/services/*.json
+//go:embed locales/services_recent/*.json
+//go:embed locales/settings/*.json
+//go:embed locales/share_card/*.json
+//go:embed locales/speed/*.json
+//go:embed locales/sweep/*.json
 var localeFiles embed.FS
 
 var (
@@ -32,7 +51,11 @@ var (
 )
 
 func init() {
-	cat, data, err := loadCatalog(localeFiles)
+	fsList := []fs.FS{localeFiles}
+	if previewLocaleFiles != nil {
+		fsList = append(fsList, previewLocaleFiles)
+	}
+	cat, data, err := loadCatalog(fsList...)
 	if err != nil {
 		panic(fmt.Sprintf("l10n: failed to load embedded catalogs: %v", err))
 	}
@@ -41,40 +64,45 @@ func init() {
 	mygoi18n.Register(catalog)
 }
 
-func loadCatalog(fsys fs.FS) (*mygoi18n.Catalog, map[string]map[string]string, error) {
-	entries, err := fs.Glob(fsys, "locales/*/*.json")
-	if err != nil {
-		return nil, nil, err
-	}
-	sort.Strings(entries)
-
+func loadCatalog(fsList ...fs.FS) (*mygoi18n.Catalog, map[string]map[string]string, error) {
 	byLang := map[string]map[string]string{}
 	seenSource := map[string]map[string]string{}
 
-	for _, file := range entries {
-		base := path.Base(file)
-		lang := strings.TrimSuffix(base, ".json")
-		raw, err := fs.ReadFile(fsys, file)
+	for _, fsys := range fsList {
+		if fsys == nil {
+			continue
+		}
+		entries, err := fs.Glob(fsys, "locales/*/*.json")
 		if err != nil {
-			return nil, nil, fmt.Errorf("read %s: %w", file, err)
+			return nil, nil, err
 		}
-		var doc map[string]string
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			return nil, nil, fmt.Errorf("parse %s: %w", file, err)
-		}
-		if byLang[lang] == nil {
-			byLang[lang] = map[string]string{}
-			seenSource[lang] = map[string]string{}
-		}
-		for k, v := range doc {
-			if strings.HasPrefix(k, "@") {
-				continue
+		sort.Strings(entries)
+
+		for _, file := range entries {
+			base := path.Base(file)
+			lang := strings.TrimSuffix(base, ".json")
+			raw, err := fs.ReadFile(fsys, file)
+			if err != nil {
+				return nil, nil, fmt.Errorf("read %s: %w", file, err)
 			}
-			if prev, exists := seenSource[lang][k]; exists {
-				return nil, nil, fmt.Errorf("duplicate key %q for %s in %s and %s", k, lang, prev, file)
+			var doc map[string]string
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				return nil, nil, fmt.Errorf("parse %s: %w", file, err)
 			}
-			seenSource[lang][k] = file
-			byLang[lang][k] = v
+			if byLang[lang] == nil {
+				byLang[lang] = map[string]string{}
+				seenSource[lang] = map[string]string{}
+			}
+			for k, v := range doc {
+				if strings.HasPrefix(k, "@") {
+					continue
+				}
+				if prev, exists := seenSource[lang][k]; exists {
+					return nil, nil, fmt.Errorf("duplicate key %q for %s in %s and %s", k, lang, prev, file)
+				}
+				seenSource[lang][k] = file
+				byLang[lang][k] = v
+			}
 		}
 	}
 

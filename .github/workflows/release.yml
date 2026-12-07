@@ -31,13 +31,14 @@ jobs:
       darwin_runner_json: ${{ steps.darwin_runner.outputs.runner_json }}
       darwin_is_self_hosted: ${{ steps.darwin_runner.outputs.is_self_hosted }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           sparse-checkout: |
             cli/pyproject.toml
             cli/src/inferyard/__init__.py
             studio/mygo.config.ts
+            tools/release_ci.py
           sparse-checkout-cone-mode: false
       - name: Read and validate CLI and Studio versions
         id: version
@@ -47,44 +48,7 @@ jobs:
           REF: ${{ github.ref }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
-        run: |
-          python3 -c '
-          import os, re, tomllib
-          from pathlib import Path
-          cli_version = tomllib.loads(Path("cli/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-          if not re.fullmatch(r"\d+\.\d+\.\d+", cli_version):
-              raise SystemExit(f"invalid cli version (expected X.Y.Z): {cli_version}")
-          init_match = re.search(r"^__version__\s*=\s*[\x27\"]([^\x27\"]+)[\x27\"]", Path("cli/src/inferyard/__init__.py").read_text(encoding="utf-8"), re.M)
-          if not init_match:
-              raise SystemExit("__version__ missing in cli/src/inferyard/__init__.py")
-          init_version = init_match.group(1)
-          match = re.search(r"^\s*version:\s*[\x27\"]([^\x27\"]+)[\x27\"]", Path("studio/mygo.config.ts").read_text(encoding="utf-8"), re.M)
-          if not match:
-              raise SystemExit("studio version missing in studio/mygo.config.ts")
-          studio_version = match.group(1)
-          if len({cli_version, init_version, studio_version}) != 1:
-              raise SystemExit(f"version mismatch: cli={cli_version} init={init_version} studio={studio_version}")
-          expected_tag = f"v{cli_version}"
-          event_name = os.environ.get("EVENT_NAME", "")
-          ref = os.environ.get("REF", "")
-          ref_type = os.environ.get("REF_TYPE", "")
-          ref_name = os.environ.get("REF_NAME", "")
-          if ref_type == "tag" and ref_name != expected_tag:
-              raise SystemExit(f"tag mismatch: ref={ref_name} expected={expected_tag}")
-          is_release_tag = ref == f"refs/tags/{expected_tag}"
-          is_main_branch = ref == "refs/heads/main"
-          is_tag_push = event_name == "push" and is_release_tag
-          allow_release = is_tag_push or (
-              event_name == "workflow_dispatch" and (is_main_branch or is_release_tag)
-          )
-          if event_name == "push" and not is_tag_push:
-              raise SystemExit(f"unexpected push ref: {ref} expected=refs/tags/{expected_tag}")
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
-              out.write(f"version={cli_version}\n")
-              out.write(f"tag={expected_tag}\n")
-              out.write(f"allow_release={str(allow_release).lower()}\n")
-              out.write(f"is_tag_push={str(is_tag_push).lower()}\n")
-          '
+        run: python3 tools/release_ci.py validate-version
       - name: Select macOS Studio runner
         id: darwin_runner
         shell: bash
@@ -92,55 +56,7 @@ jobs:
           RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
           MACOS_SELF_HOSTED_RUNNER: ${{ vars.MACOS_SELF_HOSTED_RUNNER }}
           REPOSITORY: ${{ github.repository }}
-        run: |
-          python3 -c '
-          import json, os, urllib.request
-          from pathlib import Path
-
-          use_self_hosted = False
-          reason = "default macos-15"
-          token = os.environ.get("RUNNER_STATUS_TOKEN", "").strip()
-          if token:
-              repo = os.environ["REPOSITORY"]
-              url = f"https://api.github.com/repos/{repo}/actions/runners"
-              req = urllib.request.Request(
-                  url,
-                  headers={
-                      "Authorization": f"Bearer {token}",
-                      "Accept": "application/vnd.github+json",
-                      "X-GitHub-Api-Version": "2022-11-28",
-                      "User-Agent": "inferyard-release-workflow",
-                  },
-              )
-              try:
-                  with urllib.request.urlopen(req, timeout=10) as resp:
-                      payload = json.loads(resp.read().decode("utf-8"))
-                  runners = payload.get("runners") or []
-                  required_labels = {"self-hosted", "macOS", "ARM64"}
-                  online = any(
-                      r.get("status") == "online"
-                      and required_labels.issubset(
-                          {lbl.get("name") for lbl in (r.get("labels") or [])}
-                      )
-                      for r in runners
-                  )
-                  if online:
-                      use_self_hosted = True
-                      reason = "self-hosted macOS ARM64 runner is online (API check)"
-                  else:
-                      reason = "self-hosted macOS ARM64 runner is offline (API check); falling back to macos-15"
-              except Exception as exc:
-                  reason = f"runner API check failed ({exc}); falling back to macos-15"
-          elif os.environ.get("MACOS_SELF_HOSTED_RUNNER", "").strip().lower() == "true":
-              use_self_hosted = True
-              reason = "vars.MACOS_SELF_HOSTED_RUNNER=true"
-
-          runner_json = json.dumps(["self-hosted", "macOS", "ARM64"] if use_self_hosted else "macos-15")
-          print(f"Selected darwin-arm64 runner: {runner_json} ({reason})")
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
-              out.write(f"runner_json={runner_json}\n")
-              out.write(f"is_self_hosted={str(use_self_hosted).lower()}\n")
-          '
+        run: python3 tools/release_ci.py select-darwin-runner
 
   cli:
     needs: metadata
@@ -154,19 +70,19 @@ jobs:
       run:
         working-directory: cli
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@v5.2.4
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
       - name: Cache uv
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-${{ hashFiles('cli/uv.lock') }}
           restore-keys: |
             uv-${{ runner.os }}-
       - run: mise exec -- uv sync --frozen
-      - run: mise exec -- uv run --frozen ruff check src tests scripts
+      - run: mise exec -- uv run --frozen ruff check src tests scripts hatch_build.py
       - run: mise exec -- uv run --frozen python scripts/export_schemas.py --check
       - run: mise exec -- uv run --frozen pytest -n auto -q
       - name: Build CLI wheel and sdist
@@ -182,16 +98,8 @@ jobs:
           "$smoke_venv/bin/inferyard" --help > /dev/null
           "$smoke_venv/bin/inferyard" --versions > "$RUNNER_TEMP/versions.json"
           "$smoke_venv/bin/inferyard" --schema studio_report > "$RUNNER_TEMP/studio_report.schema.json"
-          mise exec -- python -c '
-          import json, os
-          from pathlib import Path
-          tmp = Path(os.environ["RUNNER_TEMP"])
-          versions = json.loads((tmp / "versions.json").read_text(encoding="utf-8"))
-          schema = json.loads((tmp / "studio_report.schema.json").read_text(encoding="utf-8"))
-          assert versions["tool_version"] == os.environ["EXPECTED_VERSION"], versions
-          assert schema.get("$id"), schema
-          '
-      - uses: actions/upload-artifact@v7
+          mise exec -- python ../tools/release_ci.py verify-cli-smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cli-dist
           path: |
@@ -224,13 +132,13 @@ jobs:
           - os: ubuntu-24.04
             target: linux-amd64
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@v5.2.4
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
       - name: Cache Go modules and build cache
         if: ${{ !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/go/pkg/mod
@@ -244,7 +152,6 @@ jobs:
         shell: bash
         run: |
           mise exec -- go test -tags ui_debug . ./internal/... -count=1
-          mise exec -- go test . -count=1
           mise exec -- go test -tags ui_debug,release . -count=1
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
       - name: Build native release binary
@@ -308,12 +215,7 @@ jobs:
           test "$(readlink "$MOUNT_POINT/Applications")" = "/Applications"
           test -f "$MOUNT_POINT/InferYard Studio.app/Contents/Resources/AppIcon.icns"
           test -f "$MOUNT_POINT/InferYard Studio.app/Contents/Resources/LICENSE"
-          mise exec -- python -c '
-          import os
-          from pathlib import Path
-          entries = sorted(p.name for p in Path(os.environ["MOUNT_POINT"]).iterdir() if not p.name.startswith("."))
-          assert entries == ["Applications", "InferYard Studio.app"], entries
-          '
+          mise exec -- python ../tools/release_ci.py verify-dmg-entries
           binary="$MOUNT_POINT/InferYard Studio.app/Contents/MacOS/inferyard-studio"
           "$binary" --help > /dev/null
           set +e
@@ -362,7 +264,7 @@ jobs:
           }
           if (Test-Path -LiteralPath $install) { throw 'Uninstall did not remove the application directory within 30 seconds' }
           exit 0
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: studio-dist-${{ matrix.target }}
           path: |
@@ -386,12 +288,12 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: cli-dist
           path: pypi-packages
       - name: Publish CLI wheel and sdist using Trusted Publishing
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: pypi-packages/
           attestations: true
@@ -411,38 +313,29 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           sparse-checkout: |
             cli/CHANGELOG.md
+            tools/release_ci.py
             tools/release_manifest.py
             tools/release_notes.py
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: cli-dist
           path: release-assets
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: studio-dist-*
           path: release-assets
           merge-multiple: true
       - name: Generate SHA256SUMS and verify artifact set
         shell: bash
-        run: |
-          python3 -c '
-          import hashlib
-          from pathlib import Path
-          root = Path("release-assets")
-          files = sorted(p for p in root.iterdir() if p.is_file() and p.name != "SHA256SUMS")
-          if len(files) != 5:
-              raise SystemExit(f"expected 5 release assets, got {[p.name for p in files]}")
-          lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files]
-          (root / "SHA256SUMS").write_text("".join(lines), encoding="utf-8")
-          '
+        run: python3 tools/release_ci.py generate-sha256sums release-assets
       - name: Refuse a release tag pointing at another source commit
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           TAG: ${{ needs.metadata.outputs.tag }}
           SOURCE_COMMIT: ${{ github.sha }}

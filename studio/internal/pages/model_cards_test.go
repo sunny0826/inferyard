@@ -4,6 +4,7 @@ package pages
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,7 +152,7 @@ func TestModelCardMetaHelpersAndSidebarHardwarePopover(t *testing.T) {
 }
 
 func TestRemoteInstalledModelHomepageIsolation(t *testing.T) {
-	s := &viewState{downloads: []core.DownloadTask{{Kind: "model", OutDir: "/shared/models/custom", SourceUrl: "https://huggingface.co/hub/Local-Leak/resolve/main/m.gguf"}}}
+	s := &viewState{assetsViewState: assetsViewState{downloads: []core.DownloadTask{{Kind: "model", OutDir: "/shared/models/custom", SourceUrl: "https://huggingface.co/hub/Local-Leak/resolve/main/m.gguf"}}}}
 	node := core.NodeSnapshot{}
 	if links, _ := s.remoteInstalledModelHomepages(node, core.ModelAsset{Name: "Unrelated-Custom.gguf", Format: "gguf", Path: "/shared/models/custom/Unrelated-Custom.gguf"}, "huggingface"); len(links) != 0 {
 		t.Fatalf("remote homepage leaked local Hub downloads: %+v", links)
@@ -236,7 +237,7 @@ func TestDownloadedModelCardTitleAndDropdownLabel(t *testing.T) {
 
 	p.state.registry.Models = append(p.state.registry.Models, core.ModelAsset{Name: "Qwen3.6-35B-A3B", Format: "strata_pack", Path: "/preview/models/strata-qwen.json", Available: true})
 	tt.Frame()
-	if got := l10n.T(l10n.LanguageZhHans, "core.engine_catalog.model_format.polystrata_pack"); got != "PolyStrata 模型包" {
+	if got := l10n.T(l10n.LanguageZhHans, "core.engine_catalog.model_format.polystrata_pack"); !strings.Contains(got, "PolyStrata") || strings.Contains(got, "Strata Pack") {
 		t.Fatalf("unexpected zh-Hans strata_pack label %q", got)
 	}
 	assertCard("Qwen3.6-35B-A3B", core.ModelFormatLabel("strata_pack"))

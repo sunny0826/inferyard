@@ -463,10 +463,10 @@ func popoverBody(c *ui.Context, panel ui.Element, fn func()) {
 	}
 	side := attachedSide(panel)
 	var x, y float32
-	if kind == motionSubmenu && side.dx != 0 {
-		x = -side.dx * 8
+	if kind == motionSubmenu && side.DX != 0 {
+		x = -side.DX * 8
 	} else {
-		y = -side.dy * 6
+		y = -side.DY * 6
 	}
 	panel.Children(func() {
 		body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.Stack)

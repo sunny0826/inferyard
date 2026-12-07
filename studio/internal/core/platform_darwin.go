@@ -19,22 +19,22 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/l10n"
 )
 
 const (
-	darwinProcPIDListFDs      = 1
-	darwinProcPIDTaskInfo     = 4
-	darwinProcPIDFDSocketInfo = 3
-	darwinProxFDTypeSocket    = 2
-	darwinSockInfoTCP         = 2
-	darwinTCPStateListen      = 1
-	darwinTCPStateEstablished = 4
-	darwinSocketFDInfoSize    = 792
-	darwinProcTaskInfoSize    = 96
-	darwinGiBBytes            = 1024.0 * 1024.0 * 1024.0
-	darwinScutilProxyCacheTTL = 5 * time.Second
-	darwinRenameSwap   uint32 = 0x00000002
+	darwinProcPIDListFDs             = 1
+	darwinProcPIDTaskInfo            = 4
+	darwinProcPIDFDSocketInfo        = 3
+	darwinProxFDTypeSocket           = 2
+	darwinSockInfoTCP                = 2
+	darwinTCPStateListen             = 1
+	darwinTCPStateEstablished        = 4
+	darwinSocketFDInfoSize           = 792
+	darwinProcTaskInfoSize           = 96
+	darwinGiBBytes                   = 1024.0 * 1024.0 * 1024.0
+	darwinRenameSwap          uint32 = 0x00000002
 )
 
 type darwinLibprocFuncs struct {
@@ -53,64 +53,6 @@ var loadDarwinLibproc = sync.OnceValues(func() (darwinLibprocFuncs, error) {
 	return fn, nil
 })
 
-func classifyDarwinPSState(raw string) (deadOrZombie bool, exiting bool) {
-	state := strings.TrimSpace(raw)
-	if state == "" || strings.HasPrefix(state, "Z") {
-		return true, false
-	}
-	return false, strings.Contains(state, "E")
-}
-
-func isZombieOrExitedDarwinPID(pid int64) bool {
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		out, err := exec.CommandContext(ctx, "/bin/ps", "-p", strconv.FormatInt(pid, 10), "-o", "state=").Output()
-		cancel()
-		if err != nil {
-			return syscall.Kill(int(pid), 0) == syscall.ESRCH
-		}
-		dead, exiting := classifyDarwinPSState(string(out))
-		if dead {
-			return true
-		}
-		if !exiting || time.Now().After(deadline) {
-			return exiting
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-}
-
-func processStartTicks(pid int64) (int64, error) {
-	if pid <= 0 || pid > math.MaxInt32 {
-		return 0, os.ErrNotExist
-	}
-	fn, err := loadDarwinLibproc()
-	if err != nil {
-		return 0, err
-	}
-	var info struct {
-		Flags, Status, ExitStatus, PID, PPID, UID, GID, RUID, RGID, SVUID, SVGID, Reserved uint32
-		Comm                                                                               [16]byte
-		Name                                                                               [32]byte
-		Files, PGID, JobCount, Device, TPGID                                               uint32
-		Nice                                                                               int32
-		Seconds, Microseconds                                                              uint64
-	}
-	size := int32(unsafe.Sizeof(info))
-	if fn.pidinfo(int32(pid), 3, 0, unsafe.Pointer(&info), size) != size {
-		killErr := syscall.Kill(int(pid), 0)
-		if killErr == syscall.ESRCH || (killErr == nil && isZombieOrExitedDarwinPID(pid)) {
-			return 0, os.ErrNotExist
-		}
-		return 0, os.ErrPermission
-	}
-	if info.Status == 5 {
-		return 0, os.ErrNotExist
-	}
-	return int64(math.RoundToEven((float64(info.Seconds) + float64(info.Microseconds)/1e6) * 1e6)), nil
-}
-
 type darwinProcFDInfo struct {
 	FD     int32
 	FDType uint32
@@ -126,7 +68,7 @@ func probeServerPortIdleNative(port int, excludePIDs []int) (ExternalConnProbe, 
 	}
 	sawListen := false
 	var sockBuf [darwinSocketFDInfoSize]byte
-	for _, pid := range uniquePositivePIDs(excludePIDs) {
+	for _, pid := range proctree.UniquePositivePIDs(excludePIDs) {
 		if pid <= 0 || pid > math.MaxInt32 {
 			continue
 		}
@@ -191,33 +133,6 @@ func sampleProcessTreeRSSNativeGB(pids []int) (*float64, bool) {
 	}
 	rounded := max(math.Round((float64(totalBytes)/darwinGiBBytes)*100)/100, 0.01)
 	return &rounded, true
-}
-
-var (
-	darwinScutilProxyMu    sync.Mutex
-	darwinScutilProxyValue osDownloadProxyConfig
-	darwinScutilProxyUntil time.Time
-)
-
-func readOSDownloadProxy() osDownloadProxyConfig {
-	nowTime := time.Now()
-	darwinScutilProxyMu.Lock()
-	if !darwinScutilProxyUntil.IsZero() && nowTime.Before(darwinScutilProxyUntil) {
-		cached := darwinScutilProxyValue
-		darwinScutilProxyMu.Unlock()
-		return cached
-	}
-	darwinScutilProxyMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	var val osDownloadProxyConfig
-	if out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--proxy").Output(); err == nil {
-		val = parseDarwinScutilProxy(string(out))
-	}
-	darwinScutilProxyMu.Lock()
-	darwinScutilProxyValue, darwinScutilProxyUntil = val, time.Now().Add(darwinScutilProxyCacheTTL)
-	darwinScutilProxyMu.Unlock()
-	return val
 }
 
 type darwinSwapFunc func(appDir, stageApp string) error

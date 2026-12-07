@@ -228,11 +228,20 @@ func TestCancelEnvironmentSetupCancelsInFlightInstall(t *testing.T) {
 
 	svc.StartEnvironmentSetup()
 	<-started
+	svc.envMu.Lock()
+	envDone := svc.envDone
+	svc.envMu.Unlock()
 	st := svc.CancelEnvironmentSetup()
 	if st.Phase != EnvPhaseCancelled {
 		t.Fatalf("expected cancelled phase, got %+v", st)
 	}
-	time.Sleep(25 * time.Millisecond)
+	if envDone != nil {
+		select {
+		case <-envDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("cancelled environment setup goroutine did not exit")
+		}
+	}
 	if after := svc.EnvironmentStatus(); after.Phase != EnvPhaseCancelled {
 		t.Fatalf("expected phase to remain cancelled after old goroutine exits, got %+v", after)
 	}

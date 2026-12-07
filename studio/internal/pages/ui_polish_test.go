@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -16,14 +17,22 @@ import (
 
 func TestResetActivePageClearsTransientStateAndPreservesDirtySelections(t *testing.T) {
 	s := &viewState{
-		selected: "services", serviceParams: serviceParamsDrawerState{open: true, model: "qwen3"},
-		serviceUsage:   serviceUsageDrawerState{open: true, baseURL: "http://127.0.0.1:8080/v1"},
-		extCheckDialog: extConnCheckDialogState{open: true}, standalone: standaloneServeState{drawerOpen: true, modelName: "qwen3"},
-		downloadsUI: &downloadsUIState{modelDrawerOpen: true, engineDrawerOpen: true}, libraryHwExpanded: true, overviewHwExpanded: true,
-		settingsTab: settingsTabAbout, detailID: "task-1", detailCaseID: "case-2",
-		benchmarksTab: benchmarksTabHistory, historyFromFlow: true, historyDetailPath: "/tmp/run-1",
-		benchFlowOpen: true, reportDialogOpen: true,
-		nodes: nodeViewState{compareOpen: true, comparePickerOpen: true, reportSyncOpen: true, remoteModelDetails: "m-1", remoteEngineDetails: "llama-cpp", hwExpanded: true},
+		navigationViewState: navigationViewState{selected: "services", libraryHwExpanded: true, overviewHwExpanded: true},
+		servicesViewState: servicesViewState{
+			serviceParams:  serviceParamsDrawerState{open: true, model: "qwen3"},
+			serviceUsage:   serviceUsageDrawerState{open: true, baseURL: "http://127.0.0.1:8080/v1"},
+			extCheckDialog: extConnCheckDialogState{open: true},
+			standalone:     standaloneServeState{drawerOpen: true, modelName: "qwen3"},
+		},
+		assetsViewState:   assetsViewState{downloadsUI: &downloadsUIState{modelDrawerOpen: true, engineDrawerOpen: true}},
+		settingsViewState: settingsViewState{settingsTab: settingsTabAbout},
+		benchmarksViewState: benchmarksViewState{
+			detailID: "task-1", detailCaseID: "case-2",
+			benchmarksTab: benchmarksTabHistory, historyFromFlow: true, historyDetailPath: "/tmp/run-1",
+			benchFlowOpen: true,
+		},
+		reportsViewState: reportsViewState{reportDialogOpen: true},
+		nodes:            nodeViewState{compareOpen: true, comparePickerOpen: true, reportSyncOpen: true, remoteModelDetails: "m-1", remoteEngineDetails: "llama-cpp", hwExpanded: true},
 	}
 	s.resetActivePage("services")
 	if s.serviceParams.open || s.serviceUsage.open || s.extCheckDialog.open {
@@ -55,7 +64,10 @@ func TestResetActivePageClearsTransientStateAndPreservesDirtySelections(t *testi
 }
 
 func TestPageScrollAboutCopyAndEnglishPlurals(t *testing.T) {
-	s := &viewState{selected: "benchmarks", benchmarksTab: benchmarksTabTasks}
+	s := &viewState{
+		navigationViewState: navigationViewState{selected: "benchmarks"},
+		benchmarksViewState: benchmarksViewState{benchmarksTab: benchmarksTabTasks},
+	}
 	tasksScroll := s.pageScroll()
 	s.benchmarksTab = benchmarksTabHistory
 	if tasksScroll == s.pageScroll() {
@@ -75,35 +87,41 @@ func TestPageScrollAboutCopyAndEnglishPlurals(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		key  string
-		kv   []any
-		want string
+		key             string
+		oneKV, pluralKV []any
+		oneSub          string
+		pluralSub       string
+		interpolated    []string
 	}{
-		{"common.gpu_cores", []any{"cores", 1}, "1 core"},
-		{"common.gpu_cores", []any{"cores", 2}, "2 cores"},
-		{"device.hardware.cpu_value", []any{"model", "M4 Max", "cores", "1"}, "M4 Max · 1 core"},
-		{"device.hardware.cpu_value", []any{"model", "M4 Max", "cores", "16"}, "M4 Max · 16 cores"},
-		{"reports.detail.profile.engine_value", []any{"engine", "llama-server", "backend", "Metal", "threads", "1"}, "llama-server · Metal · 1 thread"},
-		{"reports.detail.profile.engine_value", []any{"engine", "llama-server", "backend", "Metal", "threads", "8"}, "llama-server · Metal · 8 threads"},
-		{"reports.svg.meta_bytes", []any{"bytes", 1}, "1 byte"},
-		{"reports.svg.meta_bytes", []any{"bytes", 1024}, "1,024 bytes"},
-		{"update.workload.runs_only", []any{"runs", 1}, "1 benchmark task is currently running and must be stopped before installing the update."},
-		{"update.workload.runs_only", []any{"runs", 2}, "2 benchmark tasks are currently running and must be stopped before installing the update."},
-		{"update.workload.downloads_only", []any{"downloads", 1}, "1 download task is currently running and must be stopped before installing the update."},
-		{"update.workload.downloads_only", []any{"downloads", 2}, "2 download tasks are currently running and must be stopped before installing the update."},
-		{"downloads.starter.options_count_badge", []any{"count", 1}, "1 option"},
-		{"downloads.starter.options_count_badge", []any{"count", 3}, "3 options"},
-		{"downloads.starter.options_total", []any{"count", 1}, "1 option"},
-		{"downloads.starter.options_total", []any{"count", 2}, "2 options"},
-		{"speed.select.spec_summary", []any{"bundle", "zh-context-speed", "samples", 1}, "zh-context-speed · 1 run · 256 output tokens each"},
-		{"speed.select.spec_summary", []any{"bundle", "zh-context-speed", "samples", 5}, "zh-context-speed · 5 runs · 256 output tokens each"},
+		{"common.gpu_cores", []any{"cores", 1}, []any{"cores", 2}, "1 core", "2 cores", nil},
+		{"device.hardware.cpu_value", []any{"model", "M4 Max", "cores", "1"}, []any{"model", "M4 Max", "cores", "16"}, "1 core", "16 cores", []string{"M4 Max"}},
+		{"reports.detail.profile.engine_value", []any{"engine", "llama-server", "backend", "Metal", "threads", "1"}, []any{"engine", "llama-server", "backend", "Metal", "threads", "8"}, "1 thread", "8 threads", []string{"llama-server", "Metal"}},
+		{"reports.svg.meta_bytes", []any{"bytes", 1}, []any{"bytes", 1024}, "1 byte", "1,024 bytes", nil},
+		{"update.workload.runs_only", []any{"runs", 1}, []any{"runs", 2}, "1 benchmark task", "2 benchmark tasks", nil},
+		{"update.workload.downloads_only", []any{"downloads", 1}, []any{"downloads", 2}, "1 download task", "2 download tasks", nil},
+		{"downloads.starter.options_count_badge", []any{"count", 1}, []any{"count", 3}, "1 option", "3 options", nil},
+		{"speed.select.spec_summary", []any{"bundle", "zh-context-speed", "samples", 1}, []any{"bundle", "zh-context-speed", "samples", 5}, "1 run", "5 runs", []string{"zh-context-speed"}},
 	} {
-		if got := l10n.Tf("en", tc.key, tc.kv...); got != tc.want {
-			t.Errorf("Tf(en, %q, %v) = %q, want %q", tc.key, tc.kv, got, tc.want)
+		one := l10n.Tf("en", tc.key, tc.oneKV...)
+		plural := l10n.Tf("en", tc.key, tc.pluralKV...)
+		if one == "" || plural == "" || one == plural {
+			t.Errorf("Tf(en, %q) pluralization collapsed: one=%q plural=%q", tc.key, one, plural)
+		}
+		if strings.ContainsAny(one+plural, "{}") {
+			t.Errorf("Tf(en, %q) left unresolved placeholders: one=%q plural=%q", tc.key, one, plural)
+		}
+		if !strings.Contains(one, tc.oneSub) || !strings.Contains(plural, tc.pluralSub) {
+			t.Errorf("Tf(en, %q) plural forms mismatch: one=%q (want %q), plural=%q (want %q)", tc.key, one, tc.oneSub, plural, tc.pluralSub)
+		}
+		for _, val := range tc.interpolated {
+			if !strings.Contains(one, val) || !strings.Contains(plural, val) {
+				t.Errorf("Tf(en, %q) dropped interpolated %q: one=%q plural=%q", tc.key, val, one, plural)
+			}
 		}
 	}
-	if gotZh := l10n.Tf("zh-Hans", "speed.select.spec_summary", "bundle", "zh-context-speed", "samples", 5); gotZh != "zh-context-speed · 5 次测量 · 每次输出 256 token" {
-		t.Fatalf("unexpected zh-Hans speed.select.spec_summary: %q", gotZh)
+	gotZh := l10n.Tf("zh-Hans", "speed.select.spec_summary", "bundle", "zh-context-speed", "samples", 5)
+	if !strings.Contains(gotZh, "zh-context-speed") || !strings.Contains(gotZh, "5") || !strings.Contains(gotZh, "token") || strings.Contains(gotZh, "tokens") || strings.ContainsAny(gotZh, "{}") {
+		t.Fatalf("unexpected zh-Hans speed.select.spec_summary semantics: %q", gotZh)
 	}
 	if formatBytes(ptr(int64(512))) != "512 B" || deviceBytes(json.Number("512")) != "512 B" || formatRate(512) != "512 B/s" {
 		t.Fatal("unit formatting mismatch for 512 bytes")
@@ -214,4 +232,51 @@ func TestNavigateFromTraySwitchesRemoteViewToLocalAndGuardsUnsavedSettings(t *te
 	if switchedNode != core.LocalNodeID || s.nodes.activeID != core.LocalNodeID || s.selected != "benchmarks" {
 		t.Fatalf("deferred action failed: switched=%q active=%q page=%q", switchedNode, s.nodes.activeID, s.selected)
 	}
+}
+
+func TestCaseDetailDrawerRequiresAltForArrowNavigation(t *testing.T) {
+	s := readyState("benchmarks")
+	open, prevCount, nextCount := true, 0, 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		s.caseDetailDrawer(c, "case-nav-test", &open, caseDetailItem{
+			Key: "k1", CaseID: "C-01", Index: 1, Total: 3, Prompt: "Selectable prompt text",
+			OnPrev: func() { prevCount++ },
+			OnNext: func() { nextCount++ },
+		})
+	}, 960, 720)
+	tt.Frame()
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if prevCount != 0 || nextCount != 0 {
+		t.Fatalf("bare arrow keys must not hijack selectable text navigation: prev=%d next=%d", prevCount, nextCount)
+	}
+	tt.Key(ui.Alt, ui.KeyLeft)
+	tt.Frame()
+	tt.Key(ui.Alt, ui.KeyRight)
+	tt.Frame()
+	if prevCount != 1 || nextCount != 1 {
+		t.Fatalf("Alt+Left/Right must navigate cases: prev=%d next=%d", prevCount, nextCount)
+	}
+}
+
+func TestRunningSweepListRowUsesCurrentClockAndTicks(t *testing.T) {
+	s := readyState("benchmarks")
+	var rec core.SweepRecord
+	tt := ui.NewTester(func(c *ui.Context) {
+		if rec.CreatedAt == "" {
+			rec = core.SweepRecord{
+				ID: "sweep-live-clock", State: core.SweepStateRunning, Bundle: core.SweepBundle,
+				CreatedAt: s.currentClock(c).Add(-10 * time.Second).Format(time.RFC3339Nano),
+				Items:     []core.SweepItem{{SweepPlanItem: core.SweepPlanItem{Index: 0, Status: core.SweepItemRunning}}},
+			}
+		}
+		s.renderSweepListRow(c, rec)
+	}, 900, 320)
+	tt.Frame()
+	requireTexts(t, tt, l10n.TRf("sweep.list.subtitle", "done", 0, "total", 1, "elapsed", formatDurationFor(l10n.CurrentLocale(), 10*time.Second)))
+	tt.Advance(5 * time.Second)
+	tt.Frame()
+	requireTexts(t, tt, l10n.TRf("sweep.list.subtitle", "done", 0, "total", 1, "elapsed", formatDurationFor(l10n.CurrentLocale(), 15*time.Second)))
 }

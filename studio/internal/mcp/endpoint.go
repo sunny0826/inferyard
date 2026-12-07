@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,7 +136,23 @@ func ReadEndpointRecord(path string) (EndpointRecord, error) {
 	if strings.TrimSpace(rec.URL) == "" || strings.TrimSpace(rec.Token) == "" {
 		return rec, errors.New("incomplete MCP endpoint record")
 	}
+	if err := validateEndpointURL(rec.URL); err != nil {
+		return rec, err
+	}
 	return rec, nil
+}
+
+func validateEndpointURL(rawURL string) error {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Scheme != "http" || parsed.User != nil || parsed.Host == "" {
+		return errors.New("MCP endpoint URL must use http on loopback")
+	}
+	switch strings.ToLower(parsed.Hostname()) {
+	case "127.0.0.1", "localhost", "::1":
+		return nil
+	default:
+		return fmt.Errorf("refusing non-loopback MCP endpoint host: %s", parsed.Hostname())
+	}
 }
 
 // RemoveEndpointIfOwned deletes path only if it still matches this process's PID and token.

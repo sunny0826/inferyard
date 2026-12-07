@@ -17,7 +17,10 @@ import psutil
 
 from inferyard.contracts.node_protocol import EVENT_SERVICE_EXITED, EVENT_SERVICE_UPDATED
 from inferyard.errors import PreflightError
-from inferyard.node._common import now_iso as _timestamp, set_status as _set_status, write_atomic_json
+from inferyard.node._common import now_iso as _timestamp, set_status as _set_status
+from inferyard.node._service_records import (
+    build_service_record as _build_service_record, save_receipt as _save_receipt,
+)
 from inferyard.node.diagnostics import sanitized_log_lines
 from inferyard.node.service_probe import (
     DEFAULT_MEMORY_INTERVAL, DEFAULT_PROBE_INTERVAL, DEFAULT_READY_TIMEOUT,
@@ -29,41 +32,6 @@ from inferyard.platforms.identity import process_start_ticks
 
 _SERVICE_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _DEFAULT_SAMPLE_MEMORY = sample_process_tree_memory
-
-
-def _save_receipt(root: Path, record: dict) -> None:
-    write_atomic_json(root / record["service_id"] / "receipt.json", record)
-
-
-def _build_service_record(
-    *, service_id: str, pid: int, start_ticks: int | None, port: int, log_path: Path,
-    endpoint_url: str, plan: dict, params: dict, argv: list[str], lan_access: bool,
-    gpu_layers, threads, extra_args: list[str], command_text: str, timeout_sec: float,
-) -> dict:
-    engine = plan.get("family") or params.get("engine") or params.get("engine_path") or ""
-    engine_path = (
-        params.get("installation") or params.get("runtime_receipt")
-        or params.get("engine_path") or params.get("engine") or (argv[0] if argv else "")
-    )
-    req_port = params.get("port")
-    record = {
-        "service_id": service_id, "pid": pid, "start_ticks": start_ticks, "port": port,
-        "requested_port": req_port if type(req_port) is int and req_port > 0 else 0,
-        "log_path": str(log_path), "started_at": _timestamp(), "finished_at": None,
-        "endpoint_url": endpoint_url, "endpoint": endpoint_url,
-        "model": plan.get("model_path") or params.get("model_path") or params.get("model") or "",
-        "model_name": str(params.get("model_name") or ""), "engine": engine,
-        "engine_name": str(params.get("engine_name") or ""),
-        "engine_path": str(engine_path) if engine_path else "",
-        "family": plan.get("family") or engine, "adapter": plan.get("adapter"),
-        "context_size": plan.get("context_size") or params.get("context_size"),
-        "lan_access": lan_access, "gpu_layers": gpu_layers, "threads": threads,
-        "extra_args": list(extra_args), "command": command_text, "ready_timeout": timeout_sec,
-        "served_model": "", "memory_bytes": None, "exit_code": None, "crashed": False,
-        "forced_termination_reason": None,
-    }
-    _set_status(record, "starting" if start_ticks is not None else "exited")
-    return record
 
 
 def _process_matches(record: dict) -> bool:
@@ -271,9 +239,12 @@ class ServiceSupervisor:
                     raise
                 start_ticks = None
         except BaseException:
-            if process is not None and process.returncode is None:
-                with suppress(ProcessLookupError):
-                    process.kill()
+            if process is not None:
+                if process.returncode is None:
+                    with suppress(ProcessLookupError):
+                        process.kill()
+                with suppress(OSError, TimeoutError, asyncio.CancelledError):
+                    await asyncio.wait_for(process.wait(), timeout=5)
             self._reserved_ports.discard(port)
             shutil.rmtree(service_dir, ignore_errors=True)
             raise

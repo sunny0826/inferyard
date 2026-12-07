@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import contextmanager
+import errno
 import gzip
 import hashlib
 import os
@@ -11,12 +13,14 @@ import re
 import shutil
 import stat
 import tarfile
+import tempfile
 from typing import Any
 import zipfile
 import zlib
 
+from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning.engine_source import EngineSource, parse_engine_source
-from inferyard.provisioning.preparation_io import NewDirectory, PreparationError
+from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, new_path
 
 NINFER_BINARIES = (
     "ninfer-kvmem-server", "ninfer-kvmem-server.exe", "ninfer-serve", "ninfer-serve.exe",
@@ -267,6 +271,33 @@ def _scan_tar(
     return files, set(symlinks), prefix
 
 
+def publish_staged_directory(staged: Path, target: Path) -> None:
+    """Sync a staged output directory and atomically publish it to target on the same filesystem."""
+    sync_directory(staged)
+    if os.path.lexists(target):
+        raise PreparationError("output_exists")
+    try:
+        os.rename(staged, target)
+    except OSError as exc:
+        if isinstance(exc, FileExistsError) or exc.errno in (errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR):
+            raise PreparationError("output_exists") from None
+        raise
+    sync_directory(target.parent)
+
+
+@contextmanager
+def _staged_output(out: Path | str):
+    final_out = new_path(out)
+    stage_root = Path(tempfile.mkdtemp(prefix=".archive-stage-", dir=final_out.parent))
+    try:
+        output = NewDirectory(stage_root / final_out.name)
+        yield output
+        publish_staged_directory(output.path, final_out)
+        output.path = final_out
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
+
+
 def extract_safe_tar(
     archive_path: Path | str, out: Path | str, *,
     strip_prefix_fn: Callable[[list[str]], str | None] | None = None,
@@ -276,46 +307,46 @@ def extract_safe_tar(
 ) -> tuple[NewDirectory, Any]:
     files, symlinks, prefix = _scan_tar(archive_path, strip_prefix_fn=strip_prefix_fn, is_reserved=is_reserved)
     validated = validate_files(files) if validate_files is not None else None
-    output = NewDirectory(out)
-    try:
-        with tarfile.open(archive_path, "r:gz") as package:
-            for member in package:
-                safe_name = _strip_prefix(normalize_tar_name(member.name, is_dir=member.isdir()), prefix)
-                if safe_name is None:
-                    continue
-                if member.isdir():
-                    output.directory(safe_name)
-                elif member.isreg():
-                    reader = package.extractfile(member)
-                    if reader is None:
-                        raise PreparationError("engine_unpack_failed")
-                    with reader, output.stream(safe_name) as stream:
-                        shutil.copyfileobj(reader, stream, 1024 * 1024)
-                    if os.name != "nt" and ((member.mode & 0o111) or PurePosixPath(safe_name).name.lower() in force_exec_names):
-                        os.chmod(output.path / safe_name, 0o755)
-                elif member.islnk():
-                    target = _strip_prefix(normalize_tar_name(member.linkname, is_dir=False), prefix)
-                    assert target is not None
-                    with (output.path / target).open("rb") as src, output.stream(safe_name) as dst:
-                        shutil.copyfileobj(src, dst, 1024 * 1024)
-                    if os.name != "nt" and os.access(output.path / target, os.X_OK):
-                        os.chmod(output.path / safe_name, 0o755)
-                elif member.issym():
-                    rel = PurePosixPath(safe_name)
-                    if rel.parent != PurePosixPath("."):
-                        output.directory(str(rel.parent))
-                    os.symlink(member.linkname, output.path / safe_name)
-    except TAR_ERRORS:
-        raise PreparationError("engine_unpack_failed") from None
-    output.check()
-    root_resolved = output.path.resolve(strict=True)
-    for rel_name in symlinks:
+    with _staged_output(out) as output:
         try:
-            resolved = (output.path / rel_name).resolve(strict=False)
-        except OSError, RuntimeError:
-            raise PreparationError("unsafe_archive_entry") from None
-        if not resolved.is_relative_to(root_resolved):
-            raise PreparationError("unsafe_archive_entry")
+            with tarfile.open(archive_path, "r:gz") as package:
+                for member in package:
+                    safe_name = _strip_prefix(normalize_tar_name(member.name, is_dir=member.isdir()), prefix)
+                    if safe_name is None:
+                        continue
+                    if member.isdir():
+                        output.directory(safe_name)
+                    elif member.isreg():
+                        reader = package.extractfile(member)
+                        if reader is None:
+                            raise PreparationError("engine_unpack_failed")
+                        with reader, output.stream(safe_name) as stream:
+                            shutil.copyfileobj(reader, stream, 1024 * 1024)
+                        if os.name != "nt" and ((member.mode & 0o111) or PurePosixPath(safe_name).name.lower() in force_exec_names):
+                            os.chmod(output.path / safe_name, 0o755)
+                    elif member.islnk():
+                        target = _strip_prefix(normalize_tar_name(member.linkname, is_dir=False), prefix)
+                        assert target is not None
+                        with (output.path / target).open("rb") as src, output.stream(safe_name) as dst:
+                            shutil.copyfileobj(src, dst, 1024 * 1024)
+                        if os.name != "nt" and os.access(output.path / target, os.X_OK):
+                            os.chmod(output.path / safe_name, 0o755)
+                    elif member.issym():
+                        rel = PurePosixPath(safe_name)
+                        if rel.parent != PurePosixPath("."):
+                            output.directory(str(rel.parent))
+                        os.symlink(member.linkname, output.path / safe_name)
+        except TAR_ERRORS:
+            raise PreparationError("engine_unpack_failed") from None
+        output.check()
+        root_resolved = output.path.resolve(strict=True)
+        for rel_name in symlinks:
+            try:
+                resolved = (output.path / rel_name).resolve(strict=False)
+            except OSError, RuntimeError:
+                raise PreparationError("unsafe_archive_entry") from None
+            if not resolved.is_relative_to(root_resolved):
+                raise PreparationError("unsafe_archive_entry")
     return output, validated
 
 
@@ -337,12 +368,12 @@ def extract_safe_zip(
                     raise PreparationError("unsafe_archive_entry")
                 mapped[rel] = info
             validated = validate_entries(mapped) if validate_entries is not None else None
-            output = NewDirectory(out)
-            for rel, info in sorted(mapped.items()):
-                with package.open(info) as src, output.stream(rel) as dst:
-                    shutil.copyfileobj(src, dst, 1024 * 1024)
-                if os.name != "nt" and (((info.external_attr >> 16) & 0o111) or PurePosixPath(rel).name.lower() in force_exec_names):
-                    os.chmod(output.path / rel, 0o755)
+            with _staged_output(out) as output:
+                for rel, info in sorted(mapped.items()):
+                    with package.open(info) as src, output.stream(rel) as dst:
+                        shutil.copyfileobj(src, dst, 1024 * 1024)
+                    if os.name != "nt" and (((info.external_attr >> 16) & 0o111) or PurePosixPath(rel).name.lower() in force_exec_names):
+                        os.chmod(output.path / rel, 0o755)
     except zipfile.BadZipFile:
         raise PreparationError("engine_unpack_failed") from None
     return output, validated
@@ -350,11 +381,6 @@ def extract_safe_zip(
 
 def _is_engine_reserved(safe_name: str) -> bool:
     return PurePosixPath(safe_name).name.casefold() in _ENGINE_RESERVED_BASENAMES
-
-
-def scan_tar_members(archive_path):
-    files, symlinks, _ = _scan_tar(archive_path, is_reserved=_is_engine_reserved)
-    return select_engine_binary(files), symlinks
 
 
 def extract_tar(archive_path, out) -> tuple[NewDirectory, str]:
@@ -366,7 +392,7 @@ def extract_zip(archive_path, out) -> tuple[NewDirectory, str]:
 
 
 def install_binary(binary_path, filename, out) -> tuple[NewDirectory, str]:
-    output = NewDirectory(out)
-    with binary_path.open("rb") as src, output.stream(filename) as dst:
-        shutil.copyfileobj(src, dst, 1024 * 1024)
+    with _staged_output(out) as output:
+        with binary_path.open("rb") as src, output.stream(filename) as dst:
+            shutil.copyfileobj(src, dst, 1024 * 1024)
     return output, filename

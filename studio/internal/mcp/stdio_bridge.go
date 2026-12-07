@@ -22,6 +22,8 @@ const (
 	cancelWaitTimeout      = 2 * time.Second
 )
 
+var errStdinLineTooLarge = errors.New("stdin JSON-RPC message exceeds maximum size")
+
 // BridgeOptions configures the stdio MCP bridge (`inferyard-studio mcp`).
 type BridgeOptions struct {
 	EndpointPath string
@@ -62,8 +64,13 @@ func NewStdioBridge(opts BridgeOptions) (*StdioBridge, error) {
 		IdleConnTimeout: 60 * time.Second,
 	}
 	return &StdioBridge{
-		endpointPath:    path,
-		client:          &http.Client{Transport: transport},
+		endpointPath: path,
+		client: &http.Client{
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		maxRespBytes:    maxBridgeResponseBytes,
 		eofDrainTimeout: defaultEOFDrainTimeout,
 	}, nil
@@ -83,6 +90,24 @@ type readChunk struct {
 	err     error
 }
 
+func readBoundedLine(r *bufio.Reader, maxBytes int) ([]byte, error) {
+	var buf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(buf)+len(frag) > maxBytes {
+			return nil, errStdinLineTooLarge
+		}
+		buf = append(buf, frag...)
+		if err == nil {
+			return buf, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return buf, err
+	}
+}
+
 // Serve reads lines from stdin and dispatches requests concurrently so long-running calls
 // (such as remote node actions or pairing) never block follow-up requests on the same stdio stream.
 // On ctx cancellation (SIGTERM/SIGINT), Serve cancels in-flight calls without waiting on blocked stdin reads.
@@ -94,9 +119,9 @@ func (b *StdioBridge) Serve(ctx context.Context, stdin io.Reader, stdout, stderr
 	lines := make(chan readChunk, 1)
 	go func() {
 		defer close(lines)
-		reader := bufio.NewReaderSize(stdin, 1<<20)
+		reader := bufio.NewReaderSize(stdin, 64*1024)
 		for {
-			line, err := reader.ReadBytes('\n')
+			line, err := readBoundedLine(reader, maxRPCBodyBytes)
 			var payload []byte
 			if len(line) > 0 {
 				if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
@@ -197,6 +222,12 @@ func (b *StdioBridge) Serve(ctx context.Context, stdin io.Reader, stdout, stderr
 				if errors.Is(chunk.err, io.EOF) {
 					b.drainAndCancel(&wg, reqCancel)
 					return drainWriteErr()
+				}
+				if errors.Is(chunk.err, errStdinLineTooLarge) {
+					errLine, _ := json.Marshal(rpcErrorResponse(nil, -32600, chunk.err.Error()))
+					b.writeMu.Lock()
+					_, _ = stdout.Write(append(errLine, '\n'))
+					b.writeMu.Unlock()
 				}
 				reqCancel()
 				waitDone(cancelWaitTimeout)

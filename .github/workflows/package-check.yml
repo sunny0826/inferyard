@@ -14,6 +14,7 @@ on:
       - "cli/src/**"
       - "cli/tests/**"
       - "cli/scripts/**"
+      - "cli/hatch_build.py"
       - "cli/configs/**"
       - "cli/schemas/**"
       - "cli/pyproject.toml"
@@ -23,10 +24,12 @@ on:
       - "studio/internal/l10n/**"
       - "studio/scripts/**"
       - "studio/tests/ui/**"
+      - "studio/tests/e2e/*.py"
       - "LICENSE"
       - "mise.toml"
       - ".github/workflows/package-check.yml"
       - ".github/workflows/nightly.yml"
+      - ".github/workflows/nightly-macos.yml"
       - ".github/workflows/release.yml"
   pull_request:
     paths:
@@ -41,6 +44,7 @@ on:
       - "cli/src/**"
       - "cli/tests/**"
       - "cli/scripts/**"
+      - "cli/hatch_build.py"
       - "cli/configs/**"
       - "cli/schemas/**"
       - "cli/pyproject.toml"
@@ -50,10 +54,12 @@ on:
       - "studio/internal/l10n/**"
       - "studio/scripts/**"
       - "studio/tests/ui/**"
+      - "studio/tests/e2e/*.py"
       - "LICENSE"
       - "mise.toml"
       - ".github/workflows/package-check.yml"
       - ".github/workflows/nightly.yml"
+      - ".github/workflows/nightly-macos.yml"
       - ".github/workflows/release.yml"
   workflow_dispatch:
 permissions:
@@ -69,9 +75,9 @@ defaults:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
@@ -98,9 +104,11 @@ jobs:
         run: |
           python3 tools/check_terminology.py
           python3 -m unittest discover -s tools -p 'test_*.py'
-      - uses: jdx/mise-action@v5.2.4
+          python3 -m unittest discover -s studio/scripts -p 'test_*.py'
+          python3 -m unittest discover -s studio/tests/ui -p 'test_*.py'
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
       - name: Cache uv
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-${{ hashFiles('cli/uv.lock') }}
@@ -110,8 +118,10 @@ jobs:
       - run: mise exec -- uv sync --frozen
       - name: Lint and fatal type/import checks
         run: |
-          mise exec -- uv run --frozen ruff check src tests scripts ../tools ../studio/scripts ../studio/tests/ui
+          mise exec -- uv run --frozen ruff check src tests scripts hatch_build.py ../tools ../studio/scripts ../studio/tests/ui ../studio/tests/e2e
           mise exec -- uv run --frozen ty check
+      - name: Run fast CLI unit tests
+        run: mise exec -- uv run --frozen pytest tests/unit -q
       - name: Verify exported schemas
         run: mise exec -- uv run --frozen python scripts/export_schemas.py --check
       - name: Verify benchmark bundles

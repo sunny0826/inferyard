@@ -29,17 +29,21 @@ func TestRemoteSpeedCurrentDoesNotLeakIntoLocalViewOrQueue(t *testing.T) {
 
 func TestResetTargetTransientSelectionsClosesDrawersAndConfirmations(t *testing.T) {
 	s := &viewState{
-		serviceParams:         serviceParamsDrawerState{open: true},
-		serviceUsage:          serviceUsageDrawerState{open: true},
-		extCheckDialog:        extConnCheckDialogState{open: true},
-		standalone:            standaloneServeState{drawerOpen: true},
-		pendingDeletePreset:   &core.ServicePreset{Model: "m", Engine: "e", PresetName: "fast"},
-		pendingDestructive:    destructiveRequest{kind: string(destructiveDeletePreset), id: "x"},
-		resumeSource:          &core.RunSummary{RunId: "r1"},
-		cleanArtifactsConfirm: true,
-		probingReuse:          true,
-		sweep:                 &sweepLauncher{confirmServices: []string{"svc-1"}},
-		nodes:                 nodeViewState{cleanNodeConfirm: true, logOpen: true},
+		servicesViewState: servicesViewState{
+			serviceParams:       serviceParamsDrawerState{open: true},
+			serviceUsage:        serviceUsageDrawerState{open: true},
+			extCheckDialog:      extConnCheckDialogState{open: true},
+			standalone:          standaloneServeState{drawerOpen: true},
+			pendingDeletePreset: &core.ServicePreset{Model: "m", Engine: "e", PresetName: "fast"},
+			probingReuse:        true,
+		},
+		overlaysViewState: overlaysViewState{
+			pendingDestructive: destructiveRequest{kind: string(destructiveDeletePreset), id: "x"},
+			resumeSource:       &core.RunSummary{RunId: "r1"},
+		},
+		settingsViewState: settingsViewState{cleanArtifactsConfirm: true},
+		sweepsViewState:   sweepsViewState{sweep: &sweepLauncher{confirmServices: []string{"svc-1"}}},
+		nodes:             nodeViewState{cleanNodeConfirm: true, logOpen: true},
 	}
 	s.resetTargetTransientSelections()
 	if s.serviceParams.open || s.serviceUsage.open || s.extCheckDialog.open || s.standalone.drawerOpen ||
@@ -132,7 +136,7 @@ func TestBuildSweepShareCardUsesStrictWeakOrdering(t *testing.T) {
 }
 
 func TestWorkAsForNodeSuppressesErrorAndToastAfterNodeSwitch(t *testing.T) {
-	s := &viewState{selected: "benchmarks"}
+	s := &viewState{navigationViewState: navigationViewState{selected: "benchmarks"}}
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{Record: core.NodeRecord{NodeID: "node-a"}, Online: true},
 		{Record: core.NodeRecord{NodeID: "node-b"}, Online: true},

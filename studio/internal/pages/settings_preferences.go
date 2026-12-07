@@ -10,32 +10,18 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
 
 const (
-	mainFontSizeFactor = float32(0.96)
-	fontSizeStepScale  = (14.0/(13.0*mainFontSizeFactor) - 1.0) / 2.0
+	mainFontSizeFactor = design.MainFontSizeFactor
+	fontSizeStepScale  = design.FontSizeStepScale
 )
 
-type studioFontSizeSpec struct {
-	id       string
-	labelKey string
-	scale    float32
-}
+type studioFontSizeSpec = design.FontSizeSpec
 
 var (
-	studioFontSizeSpecs = []studioFontSizeSpec{
-		{id: core.FontSizeSmaller, labelKey: "settings.appearance.font_size.smaller", scale: 1 - 2*fontSizeStepScale},
-		{id: core.FontSizeSmall, labelKey: "settings.appearance.font_size.small", scale: 1 - fontSizeStepScale},
-		{id: core.FontSizeDefault, labelKey: "common.default", scale: 1},
-		{id: core.FontSizeLarge, labelKey: "settings.appearance.font_size.large", scale: 1 + fontSizeStepScale},
-		{id: core.FontSizeLarger, labelKey: "settings.appearance.font_size.larger", scale: 1 + 2*fontSizeStepScale},
-	}
-
-	activeFontSizeMu sync.RWMutex
-	activeFontSizeID = core.FontSizeDefault
-
 	languageOptions = []struct{ value, labelKey string }{
 		{core.LanguageSystem, "common.follow_system"},
 		{core.LanguageEn, "settings.language.en"},
@@ -48,32 +34,12 @@ var (
 	}
 )
 
-func setActiveFontSize(size string) {
-	normalized := core.NormalizeFontSize(size)
-	activeFontSizeMu.Lock()
-	activeFontSizeID = normalized
-	activeFontSizeMu.Unlock()
-}
-
-func activeFontSize() string {
-	activeFontSizeMu.RLock()
-	id := activeFontSizeID
-	activeFontSizeMu.RUnlock()
-	return core.NormalizeFontSize(id)
-}
-
-func studioFontSizeSpecFor(id string) studioFontSizeSpec {
-	normalized := core.NormalizeFontSize(id)
-	for _, spec := range studioFontSizeSpecs {
-		if spec.id == normalized {
-			return spec
-		}
-	}
-	return studioFontSizeSpecs[2]
-}
-
+func setActiveFontSize(size string)                     { design.SetDefaultFontSize(size) }
+func activeFontSize() string                            { return design.DefaultFontSize() }
+func studioFontSizeSpecs() []studioFontSizeSpec         { return design.AllFontSizeSpecs() }
+func studioFontSizeSpecFor(id string) studioFontSizeSpec { return design.FontSizeSpecFor(id) }
 func applyStudioFontSize(paletteFontSize float32) float32 {
-	return paletteFontSize * mainFontSizeFactor * studioFontSizeSpecFor(activeFontSize()).scale
+	return design.ApplyFontSize(paletteFontSize)
 }
 
 func fontSizeFromSettings(v core.SettingsResponse) string {
@@ -91,9 +57,10 @@ func (s *viewState) fontSizeRow(c *ui.Context) {
 	t := tokens(c)
 	selected := core.NormalizeFontSize(s.fontSizeMode)
 	chosen, fieldLabel := selected, tr(c, "settings.appearance.font_size_label")
-	options := make([]components.NativeSelectOption[string], len(studioFontSizeSpecs))
-	for i, spec := range studioFontSizeSpecs {
-		options[i] = components.NativeSelectOption[string]{Value: spec.id, Label: tr(c, spec.labelKey)}
+	specs := studioFontSizeSpecs()
+	options := make([]components.NativeSelectOption[string], len(specs))
+	for i, spec := range specs {
+		options[i] = components.NativeSelectOption[string]{Value: spec.ID, Label: tr(c, spec.LabelKey)}
 	}
 	hWrap(c, t.Density.Row, func() {
 		ui.Text(c, fieldLabel).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(120).SingleLine()
@@ -412,6 +379,10 @@ func effectiveSettingValue(effective, configured string, normalize func(string) 
 }
 
 type settingsViewState struct {
+	settings                              core.SettingsResponse
+	settingsLoaded                        bool
+	workspace                             string
+	keepServicesOnQuit                    bool
 	cleanArtifactsConfirm                 bool
 	cleanArtifactsSeq                     atomic.Uint64
 	cleanWorkspaceArtifactsFn             func() (core.WorkspaceCleanupResult, *core.ApiError)

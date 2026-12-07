@@ -54,7 +54,7 @@ func (s *viewState) openShareCard(c *ui.Context, spec shareCardSpec) {
 		open: true, spec: spec,
 		opts: shareCardOptions{
 			Template: spec.DefaultTemplate, Ratio: shareCardDefaultRatio, ThemeMode: core.ThemeSystem,
-			Accent: activeAccent(), StudioDark: dark, Locale: loc,
+			Accent: activeAccentFor(c), StudioDark: dark, Locale: loc,
 		},
 	}
 	s.triggerShareCardRender()
@@ -179,7 +179,7 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 		studioDialog(c.Key("share-card-dialog"), &open, components.DialogOptions{Label: title}, nil)
 		return
 	}
-	curAccent, curDark, curLoc := activeAccent(), c.Theme().Dark, contextLocale(c)
+	curAccent, curDark, curLoc := activeAccentFor(c), c.Theme().Dark, contextLocale(c)
 	if st.opts.Accent != curAccent || st.opts.StudioDark != curDark || st.opts.Locale != curLoc {
 		st.opts.Accent, st.opts.StudioDark, st.opts.Locale = curAccent, curDark, curLoc
 		s.triggerShareCardRender()

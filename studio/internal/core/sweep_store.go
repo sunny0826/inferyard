@@ -376,11 +376,6 @@ func (s *Service) backfillSweepQualityComplete(rec *SweepRecord) {
 	}
 }
 
-func (s *Service) ListSweeps() ([]SweepRecord, *ApiError) {
-	out, _, apiErr := s.ListSweepsStatus()
-	return out, apiErr
-}
-
 func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 	_, root, apiErr := s.sweepsRootDir()
 	if apiErr != nil {

@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from inferyard.errors import PreflightError
@@ -104,12 +105,15 @@ def _collect_streaming(process, deadline):
             process.wait(timeout=0.1)
         except subprocess.TimeoutExpired:
             if process.poll() is None:
-                process.terminate()
+                with suppress(OSError):
+                    process.terminate()
             try:
                 process.wait(timeout=0.2)
             except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=0.2)
+                with suppress(OSError):
+                    process.kill()
+                with suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=0.2)
     return state["host"], state["rows"], state["truncation"]
 
 
@@ -121,12 +125,18 @@ def _collect_buffered(process, started, deadline_seconds, max_processes):
             output, _ = process.communicate(timeout=remaining)
         except subprocess.TimeoutExpired:
             timed_out = True
-            process.kill()
-            output, _ = process.communicate(timeout=0.5)
+            with suppress(OSError):
+                process.kill()
+            try:
+                output, _ = process.communicate(timeout=0.5)
+            except subprocess.TimeoutExpired as exc:
+                output = exc.output or b""
     finally:
         if process.poll() is None:
-            process.kill()
-            process.wait(timeout=0.5)
+            with suppress(OSError):
+                process.kill()
+            with suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=0.5)
         process.stdout.close()
     state = {"host": None, "rows": [], "done": False, "truncation": "deadline" if timed_out else None}
     for line in output.splitlines(keepends=True):

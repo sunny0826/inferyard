@@ -50,13 +50,6 @@ func (s *Service) NodeServicePresetsFor(nodeID, model, engine string) []ServiceP
 	return out
 }
 
-func (s *Service) NodeServicePresetFor(nodeID, model, engine string) (ServicePreset, bool) {
-	if list := s.NodeServicePresetsFor(nodeID, model, engine); len(list) > 0 {
-		return list[0], true
-	}
-	return ServicePreset{}, false
-}
-
 func (s *Service) SaveNodeServicePreset(nodeID string, preset ServicePreset) error {
 	preset.NodeID = normalizePresetNodeID(nodeID)
 	return s.SaveServicePreset(preset)

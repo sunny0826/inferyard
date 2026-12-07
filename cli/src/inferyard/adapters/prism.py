@@ -11,7 +11,7 @@ import httpx
 
 from inferyard.adapters.http_stream import (
     GENERATION_NUMERIC_KEYS, ResponseState, SSEDecoder as _BaseSSEDecoder, loopback_client,
-    safe_emitter, usage_payload, verify_numeric_params,
+    read_bounded_bytes, safe_emitter, usage_payload, verify_numeric_params,
 )
 from inferyard.contracts.engine_profiles import (
     disabled_startup, PRISM_BUILD, PRISM_TEMPLATE_PROFILE, matches_prism_build, matches_template,
@@ -23,6 +23,7 @@ from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, PreflightError
 
 BUILD = PRISM_BUILD
+MAX_RESPONSE_BYTES = 8 * 1024**2
 
 
 def _template_binding(model):
@@ -323,7 +324,11 @@ class PrismAdapter:
                             decoder.finish()
                             raise ProtocolError("missing_protocol_end")
                     else:
-                        ev = strict_json_loads((await response.aread()).decode("utf-8"))
+                        raw_body = await read_bounded_bytes(
+                            response, MAX_RESPONSE_BYTES,
+                            too_large_error=ProtocolError("response_too_large"),
+                        )
+                        ev = strict_json_loads(raw_body.decode("utf-8"))
                         choices = ev.get("choices") if isinstance(ev, dict) else None
                         if not isinstance(choices, list) or len(choices) != 1:
                             raise ProtocolError("invalid_ordinary_response")

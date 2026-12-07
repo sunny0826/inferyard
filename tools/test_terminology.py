@@ -73,11 +73,17 @@ class CheckTerminologyTests(unittest.TestCase):
                         'var d = "%.1fG"\n'
                     ),
                     "studio/internal/pages/sample_test.go": 'package pages\nvar x = "MLX-LM"\n',
+                    "studio/internal/mcp/sample.go": 'package mcp\nvar y = "MLX-LM"\n',
+                    "studio/internal/l10n/sample.go": 'package l10n\nvar z = "MLX-LM"\n',
+                    "studio/internal/dots/sample.go": 'package dots\nvar w = "MLX-LM"\n',
                 },
             )
             violations = ct.check_repo(root)
             joined = "\n".join(violations)
             self.assertNotIn("sample_test.go", joined)
+            self.assertNotIn("internal/l10n/", joined)
+            self.assertNotIn("internal/dots/", joined)
+            self.assertIn("internal/mcp/sample.go", joined)
             self.assertIn("mlx-lm-lowercase", joined)
             self.assertIn("go-no-unlocalized-prismml", joined)
             self.assertIn("go-no-sweep-filename", joined)
@@ -89,6 +95,8 @@ class CheckTerminologyTests(unittest.TestCase):
                 Path(td),
                 {
                     "README.md": "Open Studio Tasks page for Strata Pack.\n",
+                    "tools/README.md": "Start from the Studio Services page.\n",
+                    "AGENTS.md": "Use 评测 everywhere.\n",
                     "report/sample-report.md": "侧车 MTP 掉 2 题，速度 10 token/s，共 192 tokens。\n",
                     "report/glossary.md": "64k / 128k 逐题基准测试 输出内部推理过程\n",
                     "cli/src/inferyard/data/metrics.json": json.dumps(
@@ -105,6 +113,8 @@ class CheckTerminologyTests(unittest.TestCase):
             violations = ct.check_repo(root)
             joined = "\n".join(violations)
             self.assertIn("no-stale-nav", joined)
+            self.assertIn("tools/README.md:1: [no-stale-nav] matched 'Studio Services page'", joined)
+            self.assertIn("AGENTS.md:1: [no-pingce]", joined)
             self.assertIn("polystrata-pack-name", joined)
             self.assertIn("no-colloquial-slang", joined)
             self.assertIn("sample_probe.py:1: [no-colloquial-slang] matched '夹具'", joined)

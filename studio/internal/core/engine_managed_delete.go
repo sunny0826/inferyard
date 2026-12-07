@@ -72,26 +72,29 @@ func (s *Service) beginAssetDelete(busyFn func() bool) (UserSettings, *BoundPath
 	}, nil
 }
 
-func (s *Service) stageUninstallManagedDir(
-	u UserSettings, installDir, engPath string, removeRaw map[string]bool, checkWritable, pruneModels bool,
-) (bool, *ApiError) {
+func (s *Service) stageUninstallManagedDirLocked(
+	u UserSettings, installDir string, removeRaw map[string]bool, checkWritable bool,
+) (string, *ApiError) {
 	stagedDir := filepath.Join(filepath.Dir(installDir), ".inferyard-uninstall-"+filepath.Base(installDir)+"-"+uuid())
 	if os.Rename(installDir, stagedDir) != nil {
-		return false, Err("internal_error")
+		return "", Err("internal_error")
 	}
 	if checkWritable && checkDirTreeWritable(stagedDir) != nil {
 		_ = os.Rename(stagedDir, installDir)
-		return false, Err("internal_error")
+		return "", Err("internal_error")
 	}
 	if len(removeRaw) > 0 {
 		nextU := clone(u)
 		nextU.EngineInstallations = slices.DeleteFunc(slices.Clone(nextU.EngineInstallations), func(raw string) bool { return removeRaw[raw] })
 		if _, saveErr := s.saveSettings(nextU); saveErr != nil {
 			_ = os.Rename(stagedDir, installDir)
-			return false, saveErr
+			return "", saveErr
 		}
 	}
+	return stagedDir, nil
+}
 
+func (s *Service) finishUninstallManagedDir(stagedDir, installDir, engPath string, pruneModels bool) (bool, *ApiError) {
 	rmErr := removeStagedManagedEngineDir(stagedDir)
 	s.mu.Lock()
 	s.pruneAssetSnapshotLocked("engine", installDir)
@@ -289,18 +292,20 @@ func (s *Service) runDeleteManagedDirEngine(
 ) *ApiError {
 	rawPath := s.findAssetRawPath("engine", eng.Name, eng.Path)
 	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
 	u, paths, done, busyErr := s.beginAssetDelete(nil)
 	if busyErr != nil {
+		s.settingsMu.Unlock()
 		return busyErr
 	}
 	defer done()
 
 	installDir, ok := resolve(u, paths, rawPath, eng.Path)
 	if !ok || managedVenvHasExternalDependents(installDir, eng.Path, s.registry().engines) || verifyManagedVenvTreeSafe(installDir) != nil {
+		s.settingsMu.Unlock()
 		return errAssetNotDeletable()
 	}
 	if expectedTarget != "" && (!sameFileOrPath(installDir, expectedTarget) || (expectedFP != "" && standardAssetDeleteFingerprint(scope, installDir) != expectedFP)) {
+		s.settingsMu.Unlock()
 		return deleteTargetChangedError()
 	}
 	removeRaw := map[string]bool{}
@@ -309,6 +314,11 @@ func (s *Service) runDeleteManagedDirEngine(
 			removeRaw[rawInst] = true
 		}
 	}
-	_, apiErr := s.stageUninstallManagedDir(u, installDir, "", removeRaw, false, false)
+	stagedDir, stageErr := s.stageUninstallManagedDirLocked(u, installDir, removeRaw, false)
+	s.settingsMu.Unlock()
+	if stageErr != nil {
+		return stageErr
+	}
+	_, apiErr := s.finishUninstallManagedDir(stagedDir, installDir, "", false)
 	return apiErr
 }

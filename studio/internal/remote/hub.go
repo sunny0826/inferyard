@@ -38,6 +38,7 @@ type hub struct {
 	pendingStreams map[string]*pendingTunnelStream
 
 	certMu       sync.Mutex
+	startMu      sync.Mutex
 	certHostsKey string
 	serverCert   tls.Certificate
 	discoveryMu  sync.Mutex
@@ -51,12 +52,15 @@ func (h *hub) handshakeTimeout() time.Duration {
 	return 15 * time.Second
 }
 
+const serverCertRefreshMargin = 24 * time.Hour
+
 func (h *hub) currentServerCertificate() (*tls.Certificate, error) {
 	hosts := h.candidateHosts()
 	key := strings.Join(hosts, "\x00")
 	h.certMu.Lock()
 	defer h.certMu.Unlock()
-	if key == h.certHostsKey && len(h.serverCert.Certificate) > 0 {
+	if key == h.certHostsKey && len(h.serverCert.Certificate) > 0 &&
+		h.serverCert.Leaf != nil && time.Until(h.serverCert.Leaf.NotAfter) > serverCertRefreshMargin {
 		cert := h.serverCert
 		return &cert, nil
 	}
@@ -73,6 +77,8 @@ func (h *hub) Start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	h.startMu.Lock()
+	defer h.startMu.Unlock()
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -82,18 +88,26 @@ func (h *hub) Start(ctx context.Context) error {
 		h.mu.Unlock()
 		return nil
 	}
-	h.ctx, h.cancel = context.WithCancel(ctx)
+	startCtx, cancel := context.WithCancel(ctx)
+	h.ctx, h.cancel = startCtx, cancel
 	h.mu.Unlock()
 	if _, err := h.currentServerCertificate(); err != nil {
-		h.mu.Lock()
-		h.cancel()
-		h.mu.Unlock()
+		cancel()
 		return err
 	}
 	h.mu.Lock()
+	if h.closed {
+		cancel()
+		h.mu.Unlock()
+		return fmt.Errorf("remote hub is closed")
+	}
+	if h.started {
+		h.mu.Unlock()
+		return nil
+	}
 	baseListener, err := listenHub(h.cfg.ListenAddr)
 	if err != nil {
-		h.cancel()
+		cancel()
 		h.mu.Unlock()
 		return fmt.Errorf("listen for remote hub: %w", err)
 	}
@@ -284,7 +298,7 @@ func (h *hub) handleConnection(conn net.Conn) {
 	}
 	defer h.untrackPendingConn(tlsConn)
 	timeout := h.handshakeTimeout()
-	handshakeCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	handshakeCtx, cancel := context.WithTimeout(h.context(), timeout)
 	defer cancel()
 	_ = tlsConn.SetDeadline(time.Now().Add(timeout))
 	if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {

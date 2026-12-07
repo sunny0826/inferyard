@@ -133,7 +133,7 @@ def test_candidate_run_temp_and_reused_service_exports_verified_report(tmp_path:
         with (
             patch("inferyard.node.job_orchestrator._prepare_candidates_sync", side_effect=fake_prepare),
             patch("inferyard.node.job_orchestrator._build_temp_service_plan", side_effect=lambda _c: fake_service_plan()),
-            patch("inferyard.node.job_orchestrator.community.execute", side_effect=fake_bind),
+            patch("inferyard.node.job_orchestrator.execute_community", side_effect=fake_bind),
             patch("inferyard.node.job_orchestrator.load_config", return_value=object()),
         ):
             started = await runner.start_request(

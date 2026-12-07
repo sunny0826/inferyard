@@ -55,6 +55,5 @@
   "share_card.category.qa": "Grounded Q&A",
   "share_card.category.math": "Math & Logic",
   "share_card.category.classification": "Text Classification",
-  "share_card.category.structured": "Structured Output",
-  "preview.scene.share_card": "Export Benchmark Image"
+  "share_card.category.structured": "Structured Output"
 }

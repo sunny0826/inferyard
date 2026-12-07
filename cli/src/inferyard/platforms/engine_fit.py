@@ -102,13 +102,15 @@ def model_manifest(path: Path, *, definition=None) -> dict:
         root = Path(path).resolve(strict=True)
         if not root.is_dir():
             raise PreflightError("engine_fit_model_directory_required")
-        inventory = _inventory
+        asset_inventory = None
         if definition is not None:
-            from inferyard.platforms.model_assets import DEFINITION, inventory
+            from inferyard.platforms.model_assets import DEFINITION, inventory as asset_inventory
 
             if definition != DEFINITION:
                 raise PreflightError("engine_fit_model_definition_unknown")
-        before = inventory(root)
+            before = asset_inventory(root)
+        else:
+            before = _inventory(root)
         files = [
             {"path": rel, "size": target[3], "mtime_ns": target[4]}
             for rel, (_, target) in sorted(before.items())
@@ -116,7 +118,11 @@ def model_manifest(path: Path, *, definition=None) -> dict:
         ]
         if not files:
             raise PreflightError("engine_fit_model_directory_empty")
-        after = inventory(root, frozen_paths=before) if definition else inventory(root)
+        after = (
+            asset_inventory(root, frozen_paths=before)
+            if asset_inventory is not None
+            else _inventory(root)
+        )
         if before != after:
             raise PreflightError("engine_fit_model_changed_during_stat")
         return {**({"definition": definition} if definition else {}), "path": str(root), "files": files}

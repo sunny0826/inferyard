@@ -77,6 +77,11 @@ type bufferedConn struct {
 func (c *bufferedConn) Read(data []byte) (int, error) { return c.reader.Read(data) }
 
 func (h *hub) OpenTunnel(ctx context.Context, req OpenTunnelRequest) (TunnelInfo, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return TunnelInfo{}, err
+		}
+	}
 	if req.RemotePort < 1 || req.RemotePort > 65535 || req.ServiceID == "" {
 		return TunnelInfo{}, fmt.Errorf("invalid tunnel request")
 	}
@@ -94,7 +99,12 @@ func (h *hub) OpenTunnel(ctx context.Context, req OpenTunnelRequest) (TunnelInfo
 		_ = listener.Close()
 		return TunnelInfo{}, err
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
+	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = listener.Close()
+		return TunnelInfo{}, fmt.Errorf("tunnel listener did not return a TCP address")
+	}
+	port := tcpAddr.Port
 	tunnel := &nodeTunnel{
 		hub: h, listener: listener, done: make(chan struct{}), conns: make(map[net.Conn]struct{}),
 		info: TunnelInfo{
@@ -218,7 +228,12 @@ func (t *nodeTunnel) handleLocal(local net.Conn) {
 	data, _ := json.Marshal(map[string]any{
 		"stream_id": streamID, "target_port": t.info.RemotePort, "service_id": t.info.ServiceID,
 	})
-	if err := peer.(*nodePeer).writeFrame(wireFrame{Event: EventOpenTunnel, Data: data}); err != nil {
+	writer, ok := peer.(interface{ writeFrame(wireFrame) error })
+	if !ok {
+		_ = local.Close()
+		return
+	}
+	if err := writer.writeFrame(wireFrame{Event: EventOpenTunnel, Data: data}); err != nil {
 		_ = local.Close()
 		return
 	}
@@ -230,6 +245,7 @@ func (t *nodeTunnel) handleLocal(local net.Conn) {
 		remote = attachment.conn
 	case <-pending.done:
 	case <-t.done:
+	case <-t.hub.context().Done():
 	case <-timer.C:
 	}
 	if remote == nil {

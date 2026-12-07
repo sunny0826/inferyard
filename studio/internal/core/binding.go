@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"os/exec"
@@ -81,7 +82,7 @@ func (s *Service) BindingAlive(bound string) (bool, *ApiError) {
 	if json.Unmarshal(fields["endpoint.server_pid"], &pid) != nil || json.Unmarshal(fields["endpoint.process_start_ticks"], &wantTicks) != nil || pid <= 0 || wantTicks <= 0 {
 		return false, Err("cli_error")
 	}
-	ticks, err := processStartTicks(pid)
+	ticks, err := proctree.StartTicks(pid)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}

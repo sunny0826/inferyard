@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/remote"
 	"slices"
 	"strings"
@@ -381,9 +382,9 @@ var (
 )
 
 func NodeCLIOutdated(nodeVersion, hubVersion string) bool {
-	node, okNode := parseSemver(strings.TrimSpace(nodeVersion))
-	hub, okHub := parseSemver(strings.TrimSpace(hubVersion))
-	return okNode && okHub && compareSemver(node, hub) < 0
+	node, okNode := version.ParseSemver(strings.TrimSpace(nodeVersion))
+	hub, okHub := version.ParseSemver(strings.TrimSpace(hubVersion))
+	return okNode && okHub && version.CompareSemver(node, hub) < 0
 }
 
 func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *ApiError) {

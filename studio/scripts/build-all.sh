@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
 build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+git_commit=$(git rev-parse HEAD 2>/dev/null || true)
 ldflags="-X inferyard/studio/internal/core.BuildTime=$build_time"
+if [ -n "$git_commit" ]; then
+  ldflags="$ldflags -X inferyard/studio/internal/core.GitCommit=$git_commit"
+fi
 for target in darwin/arm64 windows/amd64 linux/amd64; do
   os=${target%/*}
   arch=${target#*/}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/inferyard"
 	"net/http"
 	"os"
@@ -43,21 +44,24 @@ func TestOrderedShutdownDrainsRealRunBeforeEngine(t *testing.T) {
 	t.Setenv("RUN_DRAINED", drained)
 	t.Setenv("RUN_READY", ready)
 	s := engineService(t, workspace)
+	s.mu.Lock()
 	s.settings.InferyardPath = ptr(os.Args[0])
-	s.exec = func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+	s.mu.Unlock()
+	s.clearProbeCache()
+	s.setExec(func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if out, ok := engineFixtureDescription(args); ok {
 			return out, nil
 		}
 		return (inferyard.Client{Path: path}).Exec(ctx, args...)
-	}
+	})
 	_, apiErr := s.StartEngine(candidate)
 	mustAPI(t, apiErr)
 	engine := pollEngine(t, s, "running")
 	t.Setenv("RUN_ENGINE", engine.Endpoint)
-	cfg := config(t, *s.resultsRoot(s.settings), "zh-core")
+	cfg := config(t, *s.resultsRoot(s.userSettings()), "zh-core")
 	tasks, apiErr := s.StartRuns(StartRunsRequest{ConfigPaths: []string{cfg}, AllowSingleBundle: ptr(true)})
 	mustAPI(t, apiErr)
 	wait(t, func() bool { _, e := os.Stat(ready); return e == nil })
@@ -74,7 +78,7 @@ func TestOrderedShutdownDrainsRealRunBeforeEngine(t *testing.T) {
 	if s.Engine().State != "stopped" || s.engine.cmd.ProcessState == nil {
 		t.Fatal("shutdown returned before engine reaped")
 	}
-	if _, e := processStartTicks(engine.Pid); !os.IsNotExist(e) {
+	if _, e := proctree.StartTicks(engine.Pid); !os.IsNotExist(e) {
 		t.Fatalf("process survived: %v", e)
 	}
 	if _, e := s.StartRuns(StartRunsRequest{ConfigPaths: []string{cfg}, AllowSingleBundle: ptr(true)}); e == nil {
@@ -93,7 +97,7 @@ func TestBindingRecoveryAcrossRestartAndCrash(t *testing.T) {
 	_, apiErr := s.StartEngine(candidate)
 	mustAPI(t, apiErr)
 	engine := pollEngine(t, s, "running")
-	ticks, err := processStartTicks(engine.Pid)
+	ticks, err := proctree.StartTicks(engine.Pid)
 	must(t, err)
 	bound := filepath.Join(workspace, "bound", "zh-core-1")
 	content := []byte(fmt.Sprintf("[endpoint]\nserver_pid = %d\nprocess_start_ticks = %d\n", engine.Pid, ticks))
@@ -264,5 +268,232 @@ func TestShutdownAllowsBoundedPostCancelQueueDrainExec(t *testing.T) {
 
 	if !<-readSucceeded {
 		t.Fatal("bounded post-cancel drain exec must succeed before queueDone/execClosed")
+	}
+}
+
+func TestEngineLaunchDoesNotHoldServiceMuAndCleansUpOnConcurrentShutdown(t *testing.T) {
+	t.Setenv("ENGINE_HELPER", "1")
+	ws, candidate := engineWorkspace(t, freePort(t))
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var blockedOnce atomic.Bool
+	s := engineService(t, ws)
+	s.identityReader = func(pid int64) (int64, error) {
+		if blockedOnce.CompareAndSwap(false, true) {
+			entered <- struct{}{}
+			<-release
+		}
+		return proctree.StartTicks(pid)
+	}
+	startErrCh := make(chan *ApiError, 1)
+	go func() {
+		_, apiErr := s.StartEngine(candidate)
+		startErrCh <- apiErr
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("engine launch did not reach identityReader")
+	}
+
+	// ManagedServices() must acquire Service.mu immediately while launch I/O is blocked.
+	servicesDone := make(chan struct{})
+	go func() {
+		_ = s.ManagedServices()
+		close(servicesDone)
+	}()
+	select {
+	case <-servicesDone:
+	case <-time.After(1 * time.Second):
+		close(release)
+		t.Fatal("ManagedServices() blocked on Service.mu while launchEngineProcess was in flight")
+	}
+
+	// Concurrent Shutdown() must enter closing immediately and wait for the in-flight launch to clean up.
+	shutDone := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		shutDone <- s.Shutdown(ctx)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		closing := s.closing
+		s.mu.Unlock()
+		if closing {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(release)
+
+	apiErr := <-startErrCh
+	if apiErr == nil || apiErr.Code != "service_closing" {
+		t.Fatalf("expected service_closing abort error, got %v", apiErr)
+	}
+	if err := <-shutDone; err != nil {
+		t.Fatalf("Shutdown returned error: %v", err)
+	}
+	if st := s.Engine(); st.State != "" && st.State != "stopped" {
+		t.Fatalf("expected no committed engine after aborted launch, got %+v", st)
+	}
+	if _, err := os.Stat(ownerPath(ws)); !os.IsNotExist(err) {
+		t.Fatalf("expected owner file removed after aborted launch, stat err = %v", err)
+	}
+}
+
+func TestStopActiveServicesAndWaitWaitsForInFlightLaunchAndStopsEngine(t *testing.T) {
+	t.Setenv("ENGINE_HELPER", "1")
+	ws, candidate := engineWorkspace(t, freePort(t))
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var blockedOnce atomic.Bool
+	s := engineService(t, ws)
+	s.identityReader = func(pid int64) (int64, error) {
+		if blockedOnce.CompareAndSwap(false, true) {
+			entered <- struct{}{}
+			<-release
+		}
+		return proctree.StartTicks(pid)
+	}
+
+	startErrCh := make(chan *ApiError, 1)
+	go func() {
+		_, apiErr := s.StartEngine(candidate)
+		startErrCh <- apiErr
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("engine launch did not reach identityReader")
+	}
+
+	stopErrCh := make(chan *ApiError, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		stopErrCh <- s.StopActiveServicesAndWait(ctx)
+	}()
+
+	// StopActiveServicesAndWait must wait for the in-flight launch instead of returning early.
+	select {
+	case err := <-stopErrCh:
+		close(release)
+		t.Fatalf("StopActiveServicesAndWait returned prematurely while launch was in flight: %v", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	close(release)
+	if apiErr := <-startErrCh; apiErr != nil {
+		t.Fatalf("StartEngine returned unexpected error: %v", apiErr)
+	}
+	if apiErr := <-stopErrCh; apiErr != nil {
+		t.Fatalf("StopActiveServicesAndWait returned error: %v", apiErr)
+	}
+	if st := s.Engine(); isActiveServiceState(st.State) {
+		t.Fatalf("expected engine stopped after StopActiveServicesAndWait, got %+v", st)
+	}
+}
+
+func TestStopPrimaryEngineWaitsForInFlightLaunchInsteadOfStoppingManagedService(t *testing.T) {
+	t.Setenv("ENGINE_HELPER", "1")
+	binary, err := os.Executable()
+	must(t, err)
+	for _, tc := range []struct {
+		name string
+		wait bool
+	}{
+		{name: "StopEngine", wait: false},
+		{name: "StopPrimaryEngineAndWait", wait: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			portA, portB := freePort(t), freePort(t)
+			for portB == portA {
+				portB = freePort(t)
+			}
+			ws, candidate := engineWorkspace(t, portB)
+			s := engineService(t, ws)
+			s.SetKeepServicesOnShutdown(false)
+			stA, apiErr := s.startManagedServiceLocked(Startup{
+				Path:     binary,
+				Args:     []string{"--port", fmt.Sprintf("%d", portA), "--host", "127.0.0.1"},
+				Endpoint: fmt.Sprintf("http://127.0.0.1:%d/v1", portA),
+			}, "svc-a", "svc-a", 0, "")
+			if apiErr != nil {
+				t.Fatalf("startManagedServiceLocked(svc-a) failed: %+v", apiErr)
+			}
+			waitManagedServiceState(t, s, stA.ServiceID, "running")
+			entered := make(chan struct{}, 1)
+			release := make(chan struct{})
+			var blockedOnce atomic.Bool
+			s.identityReader = func(pid int64) (int64, error) {
+				if blockedOnce.CompareAndSwap(false, true) {
+					entered <- struct{}{}
+					<-release
+				}
+				return proctree.StartTicks(pid)
+			}
+
+			startErrCh := make(chan *ApiError, 1)
+			go func() {
+				_, e := s.StartEngine(candidate)
+				startErrCh <- e
+			}()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("primary engine launch did not reach identityReader")
+			}
+
+			type stopOutcome struct {
+				state EngineState
+				err   *ApiError
+			}
+			stopCh := make(chan stopOutcome, 1)
+			go func() {
+				if tc.wait {
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					stopCh <- stopOutcome{err: s.StopPrimaryEngineAndWait(ctx)}
+					return
+				}
+				st, e := s.StopEngine()
+				stopCh <- stopOutcome{state: st, err: e}
+			}()
+
+			select {
+			case out := <-stopCh:
+				close(release)
+				t.Fatalf("%s returned prematurely while primary launch was in flight: %+v", tc.name, out)
+			case <-time.After(80 * time.Millisecond):
+			}
+			if curA, ok := s.ManagedService(stA.ServiceID); !ok || curA.State != "running" {
+				close(release)
+				t.Fatalf("expected managed service A to stay running while %s waited, got ok=%v %+v", tc.name, ok, curA)
+			}
+
+			close(release)
+			if apiErr := <-startErrCh; apiErr != nil {
+				t.Fatalf("StartEngine returned unexpected error: %+v", apiErr)
+			}
+			out := <-stopCh
+			if out.err != nil {
+				t.Fatalf("%s returned error: %+v", tc.name, out.err)
+			}
+			if tc.wait {
+				if st := s.Engine(); isActiveServiceState(st.State) {
+					t.Fatalf("expected primary engine stopped after %s, got %+v", tc.name, st)
+				}
+			} else {
+				if out.state.ServiceID != "" || out.state.State != "stopping" {
+					t.Fatalf("expected StopEngine to stop primary engine, got %+v", out.state)
+				}
+				wait(t, func() bool { return !isActiveServiceState(s.Engine().State) })
+			}
+			if curA, ok := s.ManagedService(stA.ServiceID); !ok || curA.State != "running" {
+				t.Fatalf("expected managed service A to remain running after %s, got ok=%v %+v", tc.name, ok, curA)
+			}
+		})
 	}
 }

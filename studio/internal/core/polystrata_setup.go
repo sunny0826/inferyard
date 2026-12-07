@@ -315,16 +315,18 @@ func (s *Service) runPolystrataSetup(ctx context.Context, binary string, d *down
 			LogPath          string `json:"log_path"`
 		}
 		if parseErr == nil && json.Unmarshal(cr.Details, &details) == nil && details.InstallationPath != "" {
-			followUp := d.followUpModel
 			s.finishInstalledEngineSetup(ctx, d, details.InstallationPath, details.ModelConfigPath, details.LogPath,
 				func(instPath string) {
 					s.cleanupReplacedManagedPolystrataEngine(d.replacedEngine, instPath)
 					s.VerifyEngines()
 				},
-				func(instPath string) {
+				func(asyncCtx context.Context, instPath string, followUp *PolystrataModelRequest) {
+					if asyncCtx.Err() != nil {
+						return
+					}
 					_ = s.RefreshAssets()
 					s.publishEngineUpdatesEvent(false)
-					if followUp != nil {
+					if followUp != nil && asyncCtx.Err() == nil {
 						nextReq := *followUp
 						nextReq.Installation = instPath
 						if _, err := s.CreatePolystrataModelAcquire(nextReq); err != nil {
@@ -339,7 +341,10 @@ func (s *Service) runPolystrataSetup(ctx context.Context, binary string, d *down
 	s.finishSetupFailure(ctx, d, out, execErr, ".inferyard-setup.log", true)
 }
 
-func (s *Service) finishInstalledEngineSetup(ctx context.Context, d *downloadEntry, rawInstPath, rawModelCfgPath, logPath string, onRegistered func(string), onDoneAsync func(string)) {
+func (s *Service) finishInstalledEngineSetup(
+	ctx context.Context, d *downloadEntry, rawInstPath, rawModelCfgPath, logPath string,
+	onRegistered func(string), onDoneAsync func(context.Context, string, *PolystrataModelRequest),
+) {
 	s.applyTransferProgress(d, transferProgressLine{
 		Stage: "verifying_installation", Step: ptr(4), StepTotal: ptr(4),
 		Detail: ptr(l10n.TR("core.polystrata.setup.verifying_installation")),
@@ -365,11 +370,13 @@ func (s *Service) finishInstalledEngineSetup(ctx context.Context, d *downloadEnt
 	default:
 		d.Task.State, d.Task.Error = "failed", regErr
 	}
-	doneOK, taskSnap := d.Task.State == "done", clone(d.Task)
+	doneOK, taskSnap, followUp := d.Task.State == "done", clone(d.Task), clone(d.followUpModel)
 	s.mu.Unlock()
 	s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
 	if doneOK && onDoneAsync != nil {
-		go onDoneAsync(instPath)
+		s.goPostSetup(func(asyncCtx context.Context) {
+			onDoneAsync(asyncCtx, instPath, followUp)
+		})
 	}
 }
 

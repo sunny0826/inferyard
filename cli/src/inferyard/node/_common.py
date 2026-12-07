@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from pathlib import Path
 
 from inferyard._io import atomic_write_json, now_iso as now_iso, read_json_dict as read_json_dict
@@ -17,7 +18,7 @@ def set_status(record: dict, status: str) -> None:
 
 
 def write_atomic_json(path: Path, value: dict, *, ensure_ascii: bool = True) -> None:
-    atomic_write_json(path, value, ensure_ascii=ensure_ascii, allow_nan=True, mode=None, sync_parent=False)
+    atomic_write_json(path, value, ensure_ascii=ensure_ascii, mode=None, sync_parent=False)
 
 
 def check_no_symlink_ancestors(target: Path, root: Path, error_msg: str) -> None:
@@ -89,15 +90,32 @@ async def start_temp_service(
         raise
 
 
-async def stop_temp_service(supervisor, service_id: str | None) -> None:
+async def stop_temp_service(
+    supervisor, service_id: str | None, *, record: dict | None = None
+) -> str | None:
     if service_id is None:
-        return
+        return None
     svc_state = (supervisor.services.get(service_id) or {}).get("status")
-    if svc_state not in ("exited", "stopped"):
+    if svc_state in ("exited", "stopped"):
+        return None
+    stop_task = asyncio.ensure_future(supervisor.stop(service_id))
+    while not stop_task.done():
         try:
-            await supervisor.stop(service_id)
+            await asyncio.shield(stop_task)
+        except asyncio.CancelledError:
+            continue
         except Exception:
-            pass
+            break
+    reason: str | None = None
+    if stop_task.cancelled():
+        reason = "service_stop_cancelled"
+    elif (exc := stop_task.exception()) is not None:
+        reason = str(exc) or type(exc).__name__
+    if reason is not None:
+        print(f"node job: failed to stop temp service {service_id}: {reason}", file=sys.stderr)
+        if record is not None:
+            record["temp_service_stop_error"] = reason
+    return reason
 
 
 def format_job_error(exc: Exception) -> dict:

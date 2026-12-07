@@ -11,12 +11,31 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/inferyard"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
+
+func installCLIForTest(s *Service, ctx context.Context, onStatus func(string)) (string, *ApiError) {
+	s.cliInstallMu.Lock()
+	defer s.cliInstallMu.Unlock()
+	var onProgress func(installProgress)
+	if onStatus != nil {
+		onProgress = func(p installProgress) {
+			if p.Message != "" {
+				onStatus(p.Message)
+			}
+		}
+	}
+	path, apiErr := s.installCLILocked(ctx, onProgress)
+	if apiErr == nil {
+		s.finishDirectCLIInstall(ctx)
+	}
+	return path, apiErr
+}
 
 func fakeCLIFile(t *testing.T) string {
 	t.Helper()
@@ -104,7 +123,7 @@ func TestInstallCLIReusesCompatibleAndUpgradesOutdated(t *testing.T) {
 		withHubVersion(t, "0.0.9")
 		s := installService(t, cliVerExec(map[string]string{compatible: "0.0.9"}, 0, errors.New("unexpected")))
 		s.settings.InferyardPath = ptr(compatible)
-		got, e := s.InstallCLI(context.Background(), nil)
+		got, e := installCLIForTest(s, context.Background(), nil)
 		mustAPI(t, e)
 		if got != compatible {
 			t.Fatalf("got %q, want %q", got, compatible)
@@ -131,7 +150,7 @@ func TestInstallCLIReusesCompatibleAndUpgradesOutdated(t *testing.T) {
 		s.settings.InferyardPath = ptr(oldCLI)
 
 		var statuses []string
-		got, e := s.InstallCLI(context.Background(), func(msg string) { statuses = append(statuses, msg) })
+		got, e := installCLIForTest(s, context.Background(), func(msg string) { statuses = append(statuses, msg) })
 		mustAPI(t, e)
 		if got != installed {
 			t.Fatalf("got %q, want %q", got, installed)
@@ -181,7 +200,7 @@ func TestInstallCLIReusesCompatibleAndUpgradesOutdated(t *testing.T) {
 				mustWriteFile(t, broken, []byte("broken"), 0o644)
 				s.settings.InferyardPath = ptr(broken)
 			}
-			got, e := s.InstallCLI(context.Background(), nil)
+			got, e := installCLIForTest(s, context.Background(), nil)
 			if tc.wantErr != "" {
 				if e == nil || e.Code != tc.wantErr {
 					t.Fatalf("expected %s, got %+v", tc.wantErr, e)
@@ -210,7 +229,7 @@ func TestDownloadUVChecksumMismatch(t *testing.T) {
 }
 
 func TestStripInstallColorEnv(t *testing.T) {
-	got := stripInstallColorEnv([]string{
+	got := sysproxy.StripInstallColorEnv([]string{
 		"PATH=/usr/bin", "FORCE_COLOR=1", "CLICOLOR_FORCE=1", "CLICOLOR=1", "UV_COLOR=always", "NO_COLOR=0", "HOME=/tmp/test",
 	})
 	env := map[string]string{}

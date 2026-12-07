@@ -6,82 +6,27 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 )
 
-func collapseTransition(c *ui.Context) ui.ElementTransition {
-	if c.Preferences().ReduceMotion {
-		return ui.ElementTransition{Duration: -1, ExitDuration: -1}
-	}
-	k := motionAccordion
-	tk := k.tokens()
-	return ui.ElementTransition{
-		Duration:     k.dur(tk.Duration),
-		Ease:         motionEaseOut,
-		ExitDuration: k.dur(tk.Exit),
-		ExitEase:     motionEaseIn,
-		Enter:        &ui.Motion{Collapse: true, Opacity: 0},
-		Exit:         &ui.Motion{Collapse: true, Opacity: 0},
-	}
-}
-
+func collapseTransition(c *ui.Context) ui.ElementTransition { return design.CollapseTransition(c) }
 func sizeHeightTransition(c *ui.Context) ui.ElementTransition {
-	if c.Preferences().ReduceMotion {
-		return ui.ElementTransition{Duration: -1, ExitDuration: -1}
-	}
-	k := motionAccordion
-	tk := k.tokens()
-	return ui.ElementTransition{
-		Duration: k.dur(tk.Duration),
-		Ease:     motionEaseOut,
-		Height:   true,
-	}
+	return design.SizeHeightTransition(c)
 }
-
 func collapseReveal(c *ui.Context, key string, visible bool, gap float32, fn func()) {
-	if !visible {
-		return
-	}
-	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(gap).
-		Transition(collapseTransition(c)).Children(fn)
+	design.CollapseReveal(c, key, visible, gap, fn)
 }
-
-func captionLineHeight(c *ui.Context) float32 {
-	t := tokens(c)
-	_, h := c.MeasureText(0, ui.Span{Text: "Ag", Size: t.Type.Caption})
-	return max(float32(16), float32(math.Ceil(float64(h))))
-}
-
-func badgeRowMinHeight(c *ui.Context) float32 {
-	t := tokens(c)
-	return max(float32(28), captionLineHeight(c)+t.Density.Tight*2+2)
-}
-
-func shellLabelLineHeight(c *ui.Context) float32 {
-	t := tokens(c)
-	_, h := c.MeasureText(0, ui.Span{Text: "Ag", Size: t.Type.ShellLabel})
-	return max(float32(13), float32(math.Ceil(float64(h))))
-}
-
+func captionLineHeight(c *ui.Context) float32    { return design.CaptionLineHeight(c) }
+func badgeRowMinHeight(c *ui.Context) float32    { return design.BadgeRowMinHeight(c) }
+func shellLabelLineHeight(c *ui.Context) float32 { return design.ShellLabelLineHeight(c) }
 func boldStableWidth(c *ui.Context, label string, size float32) float32 {
-	w, _ := c.MeasureText(0, ui.Span{Text: label, Size: size, Weight: 700})
-	return float32(math.Ceil(float64(w)))
+	return design.BoldStableWidth(c, label, size)
 }
-
 func tabularSampleWidth(c *ui.Context, sample string, size float32, weight int) float32 {
-	span := ui.Span{Text: sample, Size: size, Weight: weight, Features: "tnum"}
-	w, _ := c.MeasureText(0, span)
-	return float32(math.Ceil(float64(w))) + 2
+	return design.TabularSampleWidth(c, sample, size, weight)
 }
-
-func kvLabelWidth(c *ui.Context) float32 {
-	w, _ := c.Size()
-	base := max(float32(140), float32(math.Ceil(float64(c.Theme().Rem(12)))))
-	if w > 0 && w < 720 {
-		return min(base, 148)
-	}
-	return min(base, 200)
-}
+func kvLabelWidth(c *ui.Context) float32 { return design.KVLabelWidth(c) }
 
 type busyHoldButtonState struct {
 	idleWidth float32
@@ -145,9 +90,9 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 	}
 
 	k := motionPage
-	tk := k.tokens()
-	morphDur := max(k.dur(tk.Duration), time.Millisecond)
-	fadeDur := max(k.dur(tk.Fade), time.Millisecond)
+	tk := k.Tokens(c)
+	morphDur := max(k.Dur(c, tk.Duration), time.Millisecond)
+	fadeDur := max(k.Dur(c, tk.Fade), time.Millisecond)
 
 	reduced := c.Preferences().ReduceMotion
 	w := targetW

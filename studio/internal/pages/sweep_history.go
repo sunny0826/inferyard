@@ -253,10 +253,6 @@ func (s *viewState) renderHistoryMetadataFooter(c *ui.Context) {
 	}).MinHeight(captionLineHeight(c)).Transition(sizeHeightTransition(c))
 }
 
-func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) {
-	s.renderRecentHistoryRunRowWithLookup(c, r, s.buildSweepRunLookup())
-}
-
 func (s *viewState) renderRecentHistoryRunRowWithLookup(c *ui.Context, r core.RunSummary, lookup sweepRunLookup) {
 	t, loc := tokens(c), contextLocale(c)
 	modelTitle := historyModel(r)
@@ -293,10 +289,6 @@ func (s *viewState) renderRecentHistoryRunRowWithLookup(c *ui.Context, r core.Ru
 			},
 		}
 	}, nil)
-}
-
-func (s *viewState) renderRecentReportRow(c *ui.Context, rep core.ReportSummary) {
-	s.renderRecentReportRowWithLookup(c, rep, s.buildSweepRunLookup())
 }
 
 func (s *viewState) renderRecentReportRowWithLookup(c *ui.Context, rep core.ReportSummary, lookup sweepRunLookup) {

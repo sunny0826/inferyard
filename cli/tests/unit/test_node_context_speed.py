@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from inferyard.application import community
+from inferyard.application.preparation import execute_community
 from inferyard.application.types import CommandRequest, CommandResult
 from inferyard.contracts.environment_admission import admission
 from inferyard.contracts.node_protocol import EVENT_JOB_UPDATED, METHOD_JOB_SPEED_RESULT
@@ -141,7 +141,7 @@ def test_linux_fallback_candidate_admits_observed_environment(
     tmp_path: Path, env_snap: dict, expected: dict
 ) -> None:
     ops_dir = tmp_path / "ops"
-    assert community.execute(CommandRequest("init", community_bundle="zh-context-speed", out=ops_dir))[0] == 0
+    assert execute_community(CommandRequest("init", community_bundle="zh-context-speed", out=ops_dir))[0] == 0
     model = write_gguf(
         tmp_path / "Fake.gguf", name="Fake", arch="llama", context_length=262144, chat_template="{{ messages }}", payload=b""
     )

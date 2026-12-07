@@ -1,353 +1,82 @@
 package pages
 
 import (
-	"fmt"
-	"math"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 )
 
-type motionKind int
+type (
+	motionKind     = design.MotionKind
+	motionTokenSet = design.MotionTokenSet
+	viewSwap       = design.ViewSwap
+)
+
+type staggerList struct{ inner *design.StaggerList }
+
+func (l *staggerList) item(key string, fn func()) { l.inner.Item(key, fn) }
+func (l *staggerList) end()                       { l.inner.End() }
 
 const (
-	motionMenu motionKind = iota
-	motionSubmenu
-	motionPanel
-	motionPreview
-	motionTooltip
-	motionAccordion
-	motionList
-	motionToast
-	motionPage
-	motionSheet
-	motionKindCount
+	motionMenu      = design.MotionMenu
+	motionSubmenu   = design.MotionSubmenu
+	motionPanel     = design.MotionPanel
+	motionPreview   = design.MotionPreview
+	motionTooltip   = design.MotionTooltip
+	motionAccordion = design.MotionAccordion
+	motionList      = design.MotionList
+	motionToast     = design.MotionToast
+	motionPage      = design.MotionPage
+	motionSheet     = design.MotionSheet
+	motionKindCount = design.MotionKindCount
+
+	buttonTransformDuration   = design.ButtonTransformDuration
+	buttonShadowDuration      = design.ButtonShadowDuration
+	buttonColorDuration       = design.ButtonColorDuration
+	notifStackCardDuration    = design.NotifStackCardDuration
+	toastResizeDuration       = design.ToastResizeDuration
+	toastReducedDuration      = design.ToastReducedDuration
+	toastContentDuration      = design.ToastContentDuration
+	toastIconExitDuration     = design.ToastIconExitDuration
+	tabIndicatorDuration      = design.TabIndicatorDuration
+	statusDotPulseDuration    = design.StatusDotPulseDuration
+	installBadgePulseDuration = design.InstallBadgePulseDuration
 )
-
-type motionTokenSet struct {
-	Speed        float64
-	Squash       float64
-	Offset       float64
-	BounceY1     float64
-	StartScale   float64
-	DampingRatio float64
-	Stiffness    float64
-	Damping      float64
-	Duration     time.Duration
-	Fade         time.Duration
-	Exit         time.Duration
-	Lag          time.Duration
-	Stagger      time.Duration
-}
-
-func defaultMotionTokens() [motionKindCount]motionTokenSet {
-	ms := func(v int) time.Duration { return time.Duration(v) * time.Millisecond }
-	return [motionKindCount]motionTokenSet{
-		motionMenu:      {Speed: 1, Squash: 0.86, Offset: 6, BounceY1: 1.45, Duration: ms(360), Fade: ms(170), Exit: ms(150), Lag: ms(25)},
-		motionSubmenu:   {Speed: 1, Squash: 0.88, Offset: 8, BounceY1: 1.45, Duration: ms(360), Fade: ms(170), Exit: ms(150), Lag: ms(25)},
-		motionPanel:     {Speed: 1, StartScale: 0.94, Offset: 8, DampingRatio: 0.68, Duration: ms(180), Fade: ms(80), Exit: ms(150), Lag: ms(25)},
-		motionPreview:   {Speed: 1, StartScale: 0.78, Stiffness: 600, Damping: 26, Fade: ms(110), Exit: ms(160), Lag: ms(60)},
-		motionTooltip:   {Speed: 1, Offset: 4, StartScale: 0.97, Duration: ms(140), Fade: ms(100), Exit: ms(80)},
-		motionAccordion: {Speed: 1, Offset: 6, Duration: ms(280), Fade: ms(160), Exit: ms(200), Lag: ms(40)},
-		motionList:      {Speed: 1, Offset: 8, Duration: ms(280), Fade: ms(160), Exit: ms(160), Stagger: ms(30)},
-		motionToast:     {Speed: 1, Offset: 12, StartScale: 0.96, Stiffness: 600, Damping: 30, Fade: ms(120), Exit: ms(160), Lag: ms(30)},
-		motionPage:      {Speed: 1, Offset: 8, Duration: ms(240), Fade: ms(160), Exit: ms(120)},
-		motionSheet:     {Speed: 1, Duration: ms(240), Fade: ms(120), Exit: ms(160), Lag: ms(30)},
-	}
-}
 
 var (
-	motionTokens   = defaultMotionTokens()
-	motionPlayback = 1.0
-	motionInstant  bool
-	motionEpochs   [motionKindCount]int
-
-	motionEaseOut    = ui.CubicBezier(0.22, 1, 0.36, 1)
-	motionEaseIn     = ui.CubicBezier(0.4, 0, 1, 1)
-	motionEaseRecede = ui.CubicBezier(0.2, 0.9, 0.1, 1)
-
-	buttonTransformDuration = 120 * time.Millisecond
-	buttonShadowDuration    = 140 * time.Millisecond
-	buttonColorDuration     = 160 * time.Millisecond
+	motionEaseOut    = design.MotionEaseOut
+	motionEaseIn     = design.MotionEaseIn
+	motionEaseRecede = design.MotionEaseRecede
 )
 
-func (k motionKind) tokens() motionTokenSet { return motionTokens[k] }
-
-func (k motionKind) timeScale() float64 {
-	if s := motionTokens[k].Speed * motionPlayback; s > 0 {
-		return 1 / s
-	}
-	return 1
+func motionDuration(c *ui.Context, d time.Duration) time.Duration {
+	return design.MotionDuration(c, d)
 }
-
-func (k motionKind) dur(d time.Duration) time.Duration {
-	return time.Duration(float64(d) * k.timeScale())
-}
-
-func (k motionKind) curve(d time.Duration, ease ui.Easing) ui.Animation {
-	return ui.Animation{Duration: max(k.dur(d), time.Millisecond), Ease: ease}
-}
-
-func (k motionKind) spring(stiffness, damping float64) ui.Animation {
-	m := k.timeScale()
-	return ui.Animation{Spring: ui.SpringOptions{Stiffness: stiffness / (m * m), Damping: damping / m}}
-}
-
-func motionBounceEase(y1 float64) ui.Easing { return ui.CubicBezier(0.2, float32(y1), 0.35, 1) }
-
+func motionAnimated(c *ui.Context) bool                { return design.MotionAnimated(c) }
+func motionBounceEase(y1 float64) ui.Easing            { return design.MotionBounceEase(y1) }
 func springFromRatio(ratio float64, land time.Duration) (stiffness, damping float64) {
-	ratio = min(max(ratio, 0.05), 0.999)
-	root := math.Sqrt(1 - ratio*ratio)
-	wd := (math.Pi - math.Atan(root/ratio)) / land.Seconds()
-	w := wd / root
-	return w * w, 2 * ratio * w
+	return design.SpringFromRatio(ratio, land)
 }
-
-func bezierPeak(x1, y1, x2 float64) (peak, at float64) {
-	peak, at = 1, 1
-	for i := 0; i <= 400; i++ {
-		s := float64(i) / 400
-		u := 1 - s
-		x := 3*u*u*s*x1 + 3*u*s*s*x2 + s*s*s
-		y := 3*u*u*s*y1 + 3*u*s*s + s*s*s
-		if y > peak {
-			peak, at = y, x
-		}
-	}
-	return peak, at
-}
-
+func bezierPeak(x1, y1, x2 float64) (peak, at float64) { return design.BezierPeak(x1, y1, x2) }
 func springPeak(stiffness, damping float64) (peak float64, at time.Duration) {
-	o := ui.SpringOptions{Stiffness: stiffness, Damping: damping}
-	peak = 1
-	for t := time.Duration(0); t <= 1500*time.Millisecond; t += 2 * time.Millisecond {
-		if v := o.Progress(t); v > peak {
-			peak, at = v, t
-		}
-	}
-	return peak, at
+	return design.SpringPeak(stiffness, damping)
 }
-
-func panelSpring() ui.Animation {
-	tk := motionPanel.tokens()
-	k, c := springFromRatio(tk.DampingRatio, tk.Duration)
-	return motionPanel.spring(k, c)
+func panelSpring(c *ui.Context) ui.Animation { return design.PanelSpring(c) }
+func beginViewSwap(c *ui.Context, host ui.Element, key string, order int, horizontal bool) viewSwap {
+	return design.BeginViewSwap(c, host, key, order, horizontal)
 }
-
-type viewSwap struct {
-	dir        float32
-	horizontal bool
-	animate    bool
-}
-
-type viewSwapState struct {
-	key     string
-	order   int
-	dir     float32
-	animate string
-	epoch   int
-}
-
-func beginViewSwap(host ui.Element, key string, order int, horizontal bool) viewSwap {
-	fresh := host.Bounds() == (ui.Rect{})
-	st := ui.Local(host, "motion.swap", func() viewSwapState {
-		return viewSwapState{key: key, order: order, dir: 1, epoch: motionEpochs[motionPage]}
-	})
-	if st == nil {
-		return viewSwap{dir: 1, horizontal: horizontal}
-	}
-	if st.key != key {
-		st.dir = 1
-		if order < st.order {
-			st.dir = -1
-		}
-		st.key, st.order = key, order
-		if !fresh {
-			st.animate = key
-		}
-	}
-	if st.epoch != motionEpochs[motionPage] {
-		st.epoch = motionEpochs[motionPage]
-		st.animate = key
-	}
-	off := float32(motionPage.tokens().Offset)
-	m := ui.Motion{Opacity: 0}
-	if horizontal {
-		m.X = -st.dir * off
-	} else {
-		m.Y = -st.dir * off
-	}
-	host.ChildExit(m)
-	return viewSwap{dir: st.dir, horizontal: horizontal, animate: st.animate == key}
-}
-
-func (s viewSwap) enter(c *ui.Context, el ui.Element) ui.Element {
-	k := motionPage
-	tk := k.tokens()
-	el.Transition(exitTransition(k, ui.Motion{Opacity: 0}))
-	if !s.animate {
-		return el
-	}
-	e := entrance{kind: k, move: k.curve(tk.Duration, motionEaseOut), fade: k.curve(tk.Fade, ui.EaseOut)}
-	off := s.dir * float32(tk.Offset)
-	if s.horizontal {
-		e.x = off
-	} else {
-		e.y = off
-	}
-	return e.play(c, el)
-}
-
 func tabPanel(c *ui.Context, key string, index int, gap float32, fn func()) {
-	host := ui.Column(c.Key(key + "-panels")).FillWidth()
-	swap := beginViewSwap(host, fmt.Sprint(index), index, true)
-	host.Children(func() {
-		panel := ui.Column(c.Key(fmt.Sprintf("%s-panel-%d", key, index))).FillWidth().Gap(gap)
-		swap.enter(c, panel)
-		panel.Children(fn)
-	})
+	design.TabPanel(c, key, index, gap, fn)
 }
-
-type staggerList struct {
-	c     *ui.Context
-	count *int
-	fresh bool
-	gap   float32
-	n     int
-}
-
 func beginStaggerList(c *ui.Context, host ui.Element, gap float32) *staggerList {
-	count := ui.Local(host, "motion.list.count", func() int { return 0 })
-	fresh := host.Bounds() == (ui.Rect{}) || count == nil || *count == 0
-	return &staggerList{c: c, count: count, fresh: fresh, gap: gap}
+	return &staggerList{inner: design.BeginStaggerList(c, host, gap)}
 }
-
-func (l *staggerList) item(key string, fn func()) {
-	if motionInstant {
-		el := ui.Column(l.c.Key(key)).FillWidth().Gap(l.gap)
-		el.Children(fn)
-		l.n++
-		return
-	}
-	k := motionList
-	tk := k.tokens()
-	tr := ui.ElementTransition{
-		Duration: k.dur(tk.Duration), Ease: motionEaseOut, Position: true,
-		ExitDuration: k.dur(tk.Exit), ExitEase: motionEaseIn,
-		Exit: &ui.Motion{Collapse: true},
-	}
-	e := entrance{kind: k, move: k.curve(tk.Duration, motionEaseOut), fade: k.curve(tk.Fade, ui.EaseOut)}
-	if l.fresh {
-		e.y = float32(tk.Offset)
-		e.delay = time.Duration(min(l.n, 8)) * tk.Stagger
-	} else {
-		tr.Enter = &ui.Motion{Collapse: true}
-		e.delay = tk.Duration / 2
-	}
-	el := ui.Column(l.c.Key(key)).FillWidth().Gap(l.gap).Transition(tr)
-	e.play(l.c, el)
-	el.Children(fn)
-	l.n++
-}
-
-func (l *staggerList) end() {
-	if l.count != nil {
-		*l.count = l.n
-	}
-}
-
 func componentFoldKeyed(c *ui.Context, key, title string, fn func()) {
-	foldKeyedWith(c, key, title, false, false, fn)
+	design.FoldKeyed(c, key, title, fn)
 }
-
 func foldKeyedWith(c *ui.Context, key, title string, compact, withDivider bool, fn func()) {
-	theme := c.Theme()
-	t := tokens(c)
-	k := motionAccordion
-	tk := k.tokens()
-	container := ui.Column(c.Key(key)).Shrink(0)
-	if compact {
-		container.FillWidth()
-	}
-	open := ui.Local(container, "open", func() bool { return false })
-	container.Children(func() {
-		p := ui.CollapsibleBase(c, open)
-		trigger := p.Trigger.AlignSelf(ui.Start).AlignItems(ui.Center)
-		if compact {
-			trigger.Gap(t.Density.Tight).Padding(3, 6, 3, 2).Radius(t.Radius.SM)
-			if trigger.Hovered() {
-				trigger.Background(t.Color.SurfaceHover)
-			}
-		} else {
-			trigger.Gap(theme.Space(1)).Padding(theme.Space(1), theme.Space(2), theme.Space(1), theme.Space(0.5)).Radius(theme.Radius)
-		}
-		turn := float32(0)
-		if *open {
-			turn = 1
-		}
-		if !motionInstant {
-			turn = trigger.AnimateTo("motion.chevron", turn, k.curve(tk.Duration, motionEaseOut))
-		}
-		trigger.Children(func() {
-			if compact {
-				fg := t.Color.FgSecondary
-				if trigger.Hovered() || *open {
-					fg = t.Color.FgPrimary
-				}
-				ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).TextColor(fg).SingleLine()
-			} else {
-				components.Text(c, title).SingleLine()
-			}
-			foldArrow(c, 90*turn)
-		})
-		if !*open {
-			return
-		}
-		panel := ui.Column(c.Key("fold-panel")).FillWidth()
-		if compact {
-			panel.Padding(t.Density.Tight, 0, 0, 0).Gap(t.Density.Tight + 2)
-		} else {
-			panel.Padding(theme.Space(1), 0, theme.Space(1), theme.Space(0.5)).Gap(theme.Space(2))
-		}
-		if !motionInstant {
-			panel.Transition(ui.ElementTransition{
-				Duration: k.dur(tk.Duration), Ease: motionEaseOut,
-				ExitDuration: k.dur(tk.Exit), ExitEase: motionEaseOut,
-				Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true, Opacity: 0},
-			})
-		}
-		panel.Children(func() {
-			if withDivider {
-				cardDivider(c)
-			}
-			body := ui.Column(c).FillWidth()
-			if compact {
-				body.Gap(t.Density.Tight + 2).Padding(2, 0, 0, 0)
-			} else {
-				body.Gap(theme.Space(2))
-			}
-			entrance{kind: k, y: -float32(tk.Offset), delay: tk.Lag,
-				move: k.curve(tk.Duration-tk.Lag, motionEaseOut), fade: k.curve(tk.Fade, ui.EaseOut)}.play(c, body)
-			body.Children(fn)
-		})
-	})
+	design.FoldKeyedWith(c, key, title, compact, withDivider, fn)
 }
-
-func componentFold(c *ui.Context, title string, fn func()) {
-	componentFoldKeyed(c, title, title, fn)
-}
-
-func foldArrow(c *ui.Context, degrees float32) ui.Element {
-	t := c.Theme()
-	return ui.Box(c).Size(t.Space(4), t.Space(4)).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-		sin, cos := math.Sincos(float64(degrees) * math.Pi / 180)
-		at := func(x, y float32) (float32, float32) {
-			return r.X + r.W/2 + x*float32(cos) - y*float32(sin), r.Y + r.H/2 + x*float32(sin) + y*float32(cos)
-		}
-		d := r.W / 8
-		var path ui.Path
-		path.MoveTo(at(-d, -2*d)).LineTo(at(d, 0)).LineTo(at(-d, 2*d))
-		p.StrokePath(&path, 1.5, t.TextMuted)
-	})
-}
+func componentFold(c *ui.Context, title string, fn func()) { design.Fold(c, title, fn) }
+func foldArrow(c *ui.Context, degrees float32) ui.Element  { return design.FoldArrow(c, degrees) }

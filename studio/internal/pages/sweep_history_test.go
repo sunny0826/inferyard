@@ -116,12 +116,13 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 
 	s.benchmarksTab = benchmarksTabHistory
 	tt := testUI(func(c *ui.Context) {
+		lookup := s.buildSweepRunLookup()
 		s.historyView(c)
 		s.historyOverlays(c)
-		s.renderBenchmarkTaskRow(c, core.RunTask{TaskId: "task-sweep-0", State: "done", RunPath: &runPath, RunId: &runID})
-		s.renderRecentReportRow(c, core.ReportSummary{ReportId: "rep-0", Path: rec.Items[0].ReportPath, RunPaths: []*string{&runPath}})
-		s.renderRecentHistoryRunRow(c, sweepRun)
-		s.renderRecentHistoryRunRow(c, plainRun)
+		s.renderBenchmarkTaskRowWithLookup(c, core.RunTask{TaskId: "task-sweep-0", State: "done", RunPath: &runPath, RunId: &runID}, lookup)
+		s.renderRecentReportRowWithLookup(c, core.ReportSummary{ReportId: "rep-0", Path: rec.Items[0].ReportPath, RunPaths: []*string{&runPath}}, lookup)
+		s.renderRecentHistoryRunRowWithLookup(c, sweepRun, lookup)
+		s.renderRecentHistoryRunRowWithLookup(c, plainRun, lookup)
 	}, 1280, 1200)
 	tt.Frame()
 	s.historyDetailPath = sweepRun.Path
@@ -162,7 +163,7 @@ func TestSweepHistoryBadgeEnterActivatesSweepNotDrawer(t *testing.T) {
 	s.nodes.snapshots = twoNodeSnapshots("", "remote-1", "", true)
 	s.nodes.activeID = "remote-1"
 	ttRemote := testUI(func(c *ui.Context) {
-		s.renderBenchmarkTaskRow(c, core.RunTask{TaskId: "remote-task-1", State: "done", Kind: "run"})
+		s.renderBenchmarkTaskRowWithLookup(c, core.RunTask{TaskId: "remote-task-1", State: "done", Kind: "run"}, s.buildSweepRunLookup())
 	}, 1000, 300)
 	ttRemote.Frame()
 	ttRemote.ClickAt(120, 40)

@@ -398,10 +398,14 @@ func (s *Service) deleteManagedAssetInternal(kind, name, expectedTargetPath, exp
 		return workspaceBusyError()
 	}
 	s.deletingAssets++
+	s.mu.Unlock()
+
 	err := os.Remove(canonDelete)
 	if targetInfo.IsDir() {
 		err = os.RemoveAll(canonDelete)
 	}
+
+	s.mu.Lock()
 	if err == nil {
 		s.pruneAssetSnapshotLocked(kind, canonDelete)
 	}

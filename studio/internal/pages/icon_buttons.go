@@ -138,7 +138,7 @@ func cardActiveDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string
 	t, theme := tokens(c), c.Theme()
 	danger := t.State.Danger
 	pressedBg := danger.Mix(theme.Text, .14)
-	return cardSquareIconButton(c, icon, label, 13, theme.Surface.Mix(danger, .10), danger, pressedBg, danger.Alpha(.34), danger, pressedBg, danger, t.Color.FgOnAccent)
+	return cardSquareIconButton(c, icon, label, 13, theme.Surface.Mix(danger, .10), danger, pressedBg, danger.Alpha(.34), danger, pressedBg, danger, solidContrastFg(danger))
 }
 
 func compactPaginationIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {

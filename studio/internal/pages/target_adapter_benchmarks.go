@@ -313,8 +313,9 @@ func (s *viewState) startRemoteCandidateBenchmark() {
 			})
 			return "", err
 		}
+		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
-			s.syncNodeState()
+			s.applyNodeStateSnapshot(nodeSnap)
 			if s.activeNodeID() != nodeID {
 				return
 			}
@@ -346,8 +347,9 @@ func (s *viewState) startRemoteContextSpeed() {
 		if err != nil {
 			return "", err
 		}
+		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
-			s.syncNodeState()
+			s.applyNodeStateSnapshot(nodeSnap)
 			if s.activeNodeID() != nodeID {
 				return
 			}

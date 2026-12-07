@@ -56,16 +56,27 @@ type workerFrame struct {
 }
 
 type warmWorker struct {
-	key       workerBinKey
-	gen       uint64
-	pid       int
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	writeMu   sync.Mutex
-	lines     chan []byte
-	stopRead  chan struct{}
-	doneCh    chan struct{}
-	closeOnce sync.Once
+	key        workerBinKey
+	gen        uint64
+	pid        int
+	cmd        *exec.Cmd
+	proc       *processHandle
+	stdin      io.WriteCloser
+	stdout     io.ReadCloser
+	stdoutOnce sync.Once
+	writeMu    sync.Mutex
+	lines      chan []byte
+	stopRead   chan struct{}
+	doneCh     chan struct{}
+	closeOnce  sync.Once
+}
+
+func (w *warmWorker) closeStdout() {
+	w.stdoutOnce.Do(func() {
+		if w.stdout != nil {
+			_ = w.stdout.Close()
+		}
+	})
 }
 
 func (w *warmWorker) writeLine(payload any) error {
@@ -80,6 +91,18 @@ func (w *warmWorker) writeLine(payload any) error {
 	return err
 }
 
+func (w *warmWorker) forceKillAndDrain() {
+	w.proc.kill(w.cmd)
+	timer := time.NewTimer(workerCloseGrace)
+	defer timer.Stop()
+	select {
+	case <-w.doneCh:
+	case <-timer.C:
+		w.closeStdout()
+		<-w.doneCh
+	}
+}
+
 func (w *warmWorker) closeGracefully() {
 	w.closeOnce.Do(func() {
 		close(w.stopRead)
@@ -91,8 +114,7 @@ func (w *warmWorker) closeGracefully() {
 		select {
 		case <-w.doneCh:
 		case <-timer.C:
-			killProcess(w.cmd)
-			<-w.doneCh
+			w.forceKillAndDrain()
 		}
 	})
 }
@@ -103,8 +125,7 @@ func (w *warmWorker) killAndWait() {
 		w.writeMu.Lock()
 		_ = w.stdin.Close()
 		w.writeMu.Unlock()
-		killProcess(w.cmd)
-		<-w.doneCh
+		w.forceKillAndDrain()
 	})
 }
 
@@ -150,16 +171,20 @@ func (p *WorkerPool) spawnWorker(ctx context.Context, key workerBinKey, gen uint
 		_ = stdoutPipe.Close()
 		return nil, true, err
 	}
+	proc := attachProcess(cmd)
 	w := &warmWorker{
 		key:      key,
 		gen:      gen,
 		cmd:      cmd,
+		proc:     proc,
 		stdin:    stdinPipe,
+		stdout:   stdoutPipe,
 		lines:    make(chan []byte, 128),
 		stopRead: make(chan struct{}),
 		doneCh:   make(chan struct{}),
 	}
 	go func() {
+		defer w.proc.close()
 		defer close(w.doneCh)
 		defer close(w.lines)
 		reader := bufio.NewReaderSize(stdoutPipe, 64*1024)
@@ -170,7 +195,7 @@ func (p *WorkerPool) spawnWorker(ctx context.Context, key workerBinKey, gen uint
 				select {
 				case w.lines <- cp:
 				case <-w.stopRead:
-					_ = stdoutPipe.Close()
+					w.closeStdout()
 					_ = cmd.Wait()
 					return
 				}
@@ -179,6 +204,7 @@ func (p *WorkerPool) spawnWorker(ctx context.Context, key workerBinKey, gen uint
 				break
 			}
 		}
+		w.closeStdout()
 		_ = cmd.Wait()
 	}()
 

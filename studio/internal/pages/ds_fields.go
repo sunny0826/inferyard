@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type validatedFieldOptions struct {
@@ -130,9 +129,10 @@ func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick 
 			}
 			in, h := theme.Space(1.5), theme.Space(0.5)
 			x, w := lastBounds.X-r.X+in, max(0, lastBounds.W-2*in)
-			if tabs.List.Valid() && !c.Preferences().ReduceMotion {
-				x = tabs.List.Animate("indicator-x", x, 180*time.Millisecond)
-				w = tabs.List.Animate("indicator-width", w, 180*time.Millisecond)
+			if tabs.List.Valid() && motionAnimated(c) {
+				dur := motionDuration(c, tabIndicatorDuration)
+				x = tabs.List.Animate("indicator-x", x, dur)
+				w = tabs.List.Animate("indicator-width", w, dur)
 			}
 			p.Fill(ui.Rect{X: r.X + x, Y: lastBounds.Y + lastBounds.H - h, W: w, H: h}, t.Color.Accent, h/2)
 		})
@@ -409,14 +409,14 @@ func (s *viewState) browsePath(value *string, spec browseSpec) {
 		Directory: spec.folder, CreateDirectories: spec.folder,
 		Filters: spec.filters(),
 	}
-	if win == nil {
+	if win == nil && s.updateWindow == nil {
 		paths, err := open(options)
 		apply(paths, err)
 		return
 	}
 	go func() {
 		paths, err := open(options)
-		win.Update(func() { apply(paths, err) })
+		s.updateViewIfActive(func() { apply(paths, err) })
 	}()
 }
 

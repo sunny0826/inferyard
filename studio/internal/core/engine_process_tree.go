@@ -1,17 +1,15 @@
 package core
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
-	"errors"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/l10n"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -19,37 +17,25 @@ import (
 	"time"
 )
 
-type engineProcessIdentity struct {
-	PID        int64 `json:"pid"`
-	StartTicks int64 `json:"start_ticks"`
-}
-
-type engineProcessRow struct{ pid, parent, group int64 }
-
-var (
-	engineProcessTableFunc    = engineProcessTable
-	engineProcessParentReader = readEngineProcessParent
-	engineProcessGroupReader  = readEngineProcessGroup
-	blockedEngineLoaderEnv    = map[string]bool{
-		"DYLD_INSERT_LIBRARIES": true, "DYLD_LIBRARY_PATH": true, "DYLD_FRAMEWORK_PATH": true,
-		"LD_PRELOAD": true, "PYTHONINSPECT": true, "PYTHONSTARTUP": true,
-	}
-	secretEngineEnvPattern = regexp.MustCompile(`(?:PASSWORD|PASSWD|SECRET|API_?KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|BEARER|MYSQL_PWD)|(?:^|_)TOKEN(?:$|_)`)
-	urlAuthorityPattern    = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#"]+)`)
+type (
+	engineProcessIdentity = proctree.Identity
+	engineProcessRow      = proctree.Row
+	boundedProcessOutput  = proctree.BoundedOutput
 )
 
-func hasEmbeddedURLCredentials(value string) bool {
-	for _, match := range urlAuthorityPattern.FindAllStringSubmatch(value, -1) {
-		if len(match) > 1 && strings.Contains(match[1], "@") {
-			return true
-		}
-	}
-	return false
-}
+var (
+	engineProcessTableFunc    = proctree.Table
+	engineProcessParentReader = proctree.ReadParent
+	engineProcessGroupReader  = proctree.ReadGroup
+)
 
-func isBlockedEngineEnv(key, value string) bool {
-	upper := strings.ToUpper(key)
-	return blockedEngineLoaderEnv[upper] || (secretEngineEnvPattern.MatchString(upper) && strings.TrimSpace(value) != "") || hasEmbeddedURLCredentials(value)
+func (s *Service) procOps() proctree.Ops {
+	return proctree.Ops{
+		Table:      engineProcessTableFunc,
+		ReadParent: engineProcessParentReader,
+		ReadGroup:  engineProcessGroupReader,
+		ReadTicks:  s.processTicks,
+	}
 }
 
 func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
@@ -62,7 +48,7 @@ func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
 	cmd.Dir = startup.WorkingDirectory
 	environment := map[string]string{}
 	for _, pair := range os.Environ() {
-		if key, value, ok := strings.Cut(pair, "="); ok && key != "" && !isBlockedEngineEnv(key, value) {
+		if key, value, ok := strings.Cut(pair, "="); ok && key != "" && !proctree.IsBlockedEnv(key, value) {
 			environment[key] = value
 		}
 	}
@@ -72,7 +58,7 @@ func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
 		}
 	}
 	for key, value := range startup.Environment {
-		if !isBlockedEngineEnv(key, value) {
+		if !proctree.IsBlockedEnv(key, value) {
 			environment[key] = value
 		}
 	}
@@ -98,69 +84,15 @@ func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
 	for _, key := range keys {
 		cmd.Env = append(cmd.Env, key+"="+environment[key])
 	}
-	return isolateEngineProcess(cmd)
-}
-
-type boundedProcessOutput struct{ bytes.Buffer }
-
-func (b *boundedProcessOutput) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > 4<<20 {
-		return 0, os.ErrInvalid
-	}
-	return b.Buffer.Write(p)
-}
-
-func (s *Service) confirmEngineParentMember(child, parent engineProcessIdentity) error {
-	actualParent, err := engineProcessParentReader(child.PID)
-	if err != nil {
-		return err
-	}
-	if actualParent != parent.PID {
-		return os.ErrInvalid
-	}
-	for _, p := range []engineProcessIdentity{parent, child} {
-		same, err := s.sameEngineProcess(p)
-		if err != nil {
-			return err
-		}
-		if !same {
-			return os.ErrInvalid
-		}
-	}
-	return nil
-}
-
-func (s *Service) confirmEngineGroupMember(p engineProcessIdentity, group int64) error {
-	actual, err := engineProcessGroupReader(p.PID)
-	if err != nil {
-		return err
-	}
-	if actual != group {
-		return os.ErrInvalid
-	}
-	same, err := s.sameEngineProcess(p)
-	if err != nil {
-		return err
-	}
-	if !same {
-		return os.ErrInvalid
-	}
-	return nil
+	return proctree.IsolateProcess(cmd)
 }
 
 func (s *Service) sameEngineProcess(p engineProcessIdentity) (bool, error) {
-	ticks, err := s.processTicks(p.PID)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil || ticks <= 0 {
-		return false, cmp.Or(err, os.ErrInvalid)
-	}
-	return ticks == p.StartTicks, nil
+	return s.procOps().SameProcess(p)
 }
 
 func ownerProcesses(owner engineOwner) []engineProcessIdentity {
-	return append([]engineProcessIdentity{{owner.PID, owner.StartTicks}}, owner.Workers...)
+	return append([]engineProcessIdentity{{PID: owner.PID, StartTicks: owner.StartTicks}}, owner.Workers...)
 }
 
 func (s *Service) refreshEngineTree(owner *engineOwner, path string) error {
@@ -171,111 +103,15 @@ func (s *Service) refreshEngineTreeMode(owner *engineOwner, path string, allowEx
 	if !owner.Local {
 		return nil
 	}
-	if owner.StartTicks <= 0 {
-		return os.ErrInvalid
-	}
-	rows, err := engineProcessTableFunc()
+	workers, err := s.procOps().DiscoverWorkers(
+		proctree.Identity{PID: owner.PID, StartTicks: owner.StartTicks},
+		owner.ProcessGroup, owner.Workers, allowExitedRootGroup,
+	)
 	if err != nil {
 		return err
 	}
-	rootTicks, rootErr := s.processTicks(owner.PID)
-	if rootErr != nil && !errors.Is(rootErr, os.ErrNotExist) {
-		return rootErr
-	}
-	known := map[int64]int64{}
-	for _, p := range ownerProcesses(*owner) {
-		known[p.PID] = p.StartTicks
-	}
-	anchored := (rootErr == nil && rootTicks == owner.StartTicks) ||
-		(allowExitedRootGroup && owner.ProcessGroup > 0 && errors.Is(rootErr, os.ErrNotExist))
-	if !anchored {
-		for _, row := range rows {
-			if expected, ok := known[row.pid]; ok {
-				if ticks, err := s.processTicks(row.pid); err == nil && ticks == expected {
-					anchored = true
-					break
-				}
-			}
-		}
-	}
 	next := *owner
-	var liveWorkers []engineProcessIdentity
-	liveKnown := map[int64]int64{owner.PID: owner.StartTicks}
-	liveParents := map[int64]int64{}
-	if rootErr == nil && rootTicks == owner.StartTicks {
-		liveParents[owner.PID] = owner.StartTicks
-	}
-	for _, w := range owner.Workers {
-		same, err := s.sameEngineProcess(w)
-		if err != nil {
-			return err
-		}
-		if same {
-			liveWorkers = append(liveWorkers, w)
-			liveKnown[w.PID], liveParents[w.PID] = w.StartTicks, w.StartTicks
-		}
-	}
-	next.Workers = liveWorkers
-	for progress := true; progress; {
-		progress = false
-		for _, row := range rows {
-			if row.pid == owner.PID {
-				continue
-			}
-			sameGroup := row.group > 0 && row.group == owner.ProcessGroup
-			parentTicks, childOfLive := liveParents[row.parent]
-			if !sameGroup && !childOfLive {
-				continue
-			}
-			ticks, err := s.processTicks(row.pid)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil || ticks <= 0 {
-				return os.ErrPermission
-			}
-			if expected, exists := liveKnown[row.pid]; exists {
-				if expected != ticks {
-					return os.ErrInvalid
-				}
-				continue
-			}
-			minTicks := owner.StartTicks
-			if !sameGroup && parentTicks > minTicks {
-				minTicks = parentTicks
-			}
-			if !anchored || (sameGroup && rootErr == nil && rootTicks != owner.StartTicks) || ticks < minTicks {
-				if !sameGroup {
-					continue
-				}
-				return os.ErrInvalid
-			}
-			if len(next.Workers) >= 128 {
-				return os.ErrInvalid
-			}
-			identity := engineProcessIdentity{row.pid, ticks}
-			var confirmErr error
-			if sameGroup {
-				confirmErr = s.confirmEngineGroupMember(identity, owner.ProcessGroup)
-			} else {
-				confirmErr = s.confirmEngineParentMember(identity, engineProcessIdentity{row.parent, parentTicks})
-			}
-			if confirmErr != nil {
-				if same, checkErr := s.sameEngineProcess(identity); checkErr == nil && !same {
-					continue
-				}
-				if !sameGroup {
-					if parentSame, pErr := s.sameEngineProcess(engineProcessIdentity{row.parent, parentTicks}); pErr == nil && !parentSame {
-						continue
-					}
-				}
-				return confirmErr
-			}
-			next.Workers = append(next.Workers, identity)
-			liveKnown[identity.PID], liveParents[identity.PID] = identity.StartTicks, identity.StartTicks
-			progress = true
-		}
-	}
+	next.Workers = workers
 	if reflect.DeepEqual(next, *owner) {
 		return nil
 	}
@@ -396,7 +232,7 @@ func buildOwnerPIDSnapshot(statePID int64, owner engineOwner) []int {
 			raw = append(raw, int(w.PID))
 		}
 	}
-	return uniquePositivePIDs(raw)
+	return proctree.UniquePositivePIDs(raw)
 }
 
 func (s *Service) syncEntryPIDSnapshot(e *engineEntry) {

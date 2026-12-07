@@ -76,7 +76,10 @@ func NormalizeModelEvidenceKey(model string) string {
 	return strings.TrimSpace(strings.TrimSuffix(strings.ToLower(s), ".gguf"))
 }
 
-func NormalizeEvidenceEngineKey(raw string) string { key, _ := normalizeEvidenceEngine(raw); return key }
+func NormalizeEvidenceEngineKey(raw string) string {
+	key, _ := normalizeEvidenceEngine(raw)
+	return key
+}
 
 var evidenceEngineRules = []struct {
 	key, display                 string
@@ -367,16 +370,6 @@ func bestSpeedFromEvidence(ev map[string]ModelEvidenceSummary, modelKey, engine 
 func (s *Service) BestSpeedFor(model, engine string) (*EngineSpeedRecord, bool) {
 	if modelKey := NormalizeModelEvidenceKey(model); modelKey != "" {
 		return bestSpeedFromEvidence(s.ModelBenchmarkEvidence(), modelKey, engine)
-	}
-	return nil, false
-}
-
-func (s *Service) BestSpeedForNode(nodeID, model, engine string) (*EngineSpeedRecord, bool) {
-	if nodeID == "" || nodeID == LocalNodeID {
-		return s.BestSpeedFor(model, engine)
-	}
-	if modelKey := normalizeRemoteModelEvidenceKey(model); validNodeID(nodeID) && modelKey != "" {
-		return bestSpeedFromEvidence(s.remoteModelBenchmarkEvidence(nodeID), modelKey, engine)
 	}
 	return nil, false
 }

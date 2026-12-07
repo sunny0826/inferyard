@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,19 +36,20 @@ func TestEnvSetupRefusesNonEmptyDirWithoutCreatingSubdirs(t *testing.T) {
 
 func TestEnvSetupSwitchBetweenReadyWorkspacesUpdatesSummary(t *testing.T) {
 	svc, _, wsA, _ := setupEnvTestService(t, "0.20.0", true)
-	origExec := svc.exec
 	blockDevice := make(chan struct{})
 	t.Cleanup(func() { close(blockDevice) })
-	svc.exec = func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		if len(args) > 0 && args[0] == "device-check" {
-			select {
-			case <-blockDevice:
-			case <-ctx.Done():
-				return inferyard.Execution{}, ctx.Err()
+	svc.wrapExec(func(origExec Executor) Executor {
+		return func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
+			if len(args) > 0 && args[0] == "device-check" {
+				select {
+				case <-blockDevice:
+				case <-ctx.Done():
+					return inferyard.Execution{}, ctx.Err()
+				}
 			}
+			return origExec(ctx, path, args...)
 		}
-		return origExec(ctx, path, args...)
-	}
+	})
 	wsB := filepath.Join(t.TempDir(), "workspace-b")
 	for _, ws := range []string{wsA, wsB} {
 		for _, sub := range []string{"results", "models", "engines", "reports"} {
@@ -151,13 +153,14 @@ func TestEnvStepDeviceScanFailureWithPriorSnapshotMarksSkipped(t *testing.T) {
 		t.Fatalf("expected initial device_scan done, got %+v", st1.Steps[3])
 	}
 
-	origExec := svc.exec
-	svc.exec = func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		if len(args) > 0 && args[0] == "device-check" {
-			return inferyard.Execution{ExitCode: 1}, errors.New("sensor error")
+	svc.wrapExec(func(origExec Executor) Executor {
+		return func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
+			if len(args) > 0 && args[0] == "device-check" {
+				return inferyard.Execution{ExitCode: 1}, errors.New("sensor error")
+			}
+			return origExec(ctx, path, args...)
 		}
-		return origExec(ctx, path, args...)
-	}
+	})
 	st2, err := svc.EnsureEnvironment(context.Background())
 	mustAPI(t, err)
 	if st2.Phase != EnvPhaseReady || st2.Steps[3].Status != StepSkipped {
@@ -171,6 +174,10 @@ func TestEnsureEnvironmentReplacedBySettingsChangeReturnsCancelled(t *testing.T)
 	started1 := make(chan struct{})
 	started2 := make(chan struct{})
 	release2 := make(chan struct{})
+	var closeRelease2 sync.Once
+	releaseSecond := func() { closeRelease2.Do(func() { close(release2) }) }
+	t.Cleanup(releaseSecond)
+
 	var attempt atomic.Int32
 	stubUVEnvCmd(binDir, func(ctx context.Context) ([]byte, error) {
 		if attempt.Add(1) == 1 {
@@ -179,30 +186,58 @@ func TestEnsureEnvironmentReplacedBySettingsChangeReturnsCancelled(t *testing.T)
 			return nil, ctx.Err()
 		}
 		close(started2)
-		<-release2
-		mustWriteFile(t, cliPath, []byte("fake-cli"), 0o755)
-		currentVer.Store("0.20.0")
-		return []byte("installed"), nil
+		select {
+		case <-release2:
+			mustWriteFile(t, cliPath, []byte("fake-cli"), 0o755)
+			currentVer.Store("0.20.0")
+			return []byte("installed"), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	})
 
 	svc.StartAutoEnvironmentSetup()
 	<-started1
+
+	waiting := make(chan struct{})
+	var waitOnce sync.Once
+	svc.envMu.Lock()
+	svc.envWaitHook = func(uint64) { waitOnce.Do(func() { close(waiting) }) }
+	svc.envMu.Unlock()
+	t.Cleanup(func() {
+		svc.envMu.Lock()
+		svc.envWaitHook = nil
+		svc.envMu.Unlock()
+	})
 
 	waitErrCh := make(chan *ApiError, 1)
 	go func() {
 		_, err := svc.EnsureEnvironment(context.Background())
 		waitErrCh <- err
 	}()
-	time.Sleep(15 * time.Millisecond)
+	select {
+	case <-waiting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("EnsureEnvironment did not attach to initial auto setup run")
+	}
 
 	rawSource, _ := json.Marshal(DownloadSourceHuggingFace)
 	_, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"download_source": rawSource})
 	mustAPI(t, apiErr)
-	<-started2
-
-	if waitErr := <-waitErrCh; waitErr == nil || waitErr.Code != "cancelled" {
-		t.Fatalf("expected replaced waiter to receive cancelled instead of internal_error, got %+v", waitErr)
+	select {
+	case <-started2:
+	case <-time.After(3 * time.Second):
+		t.Fatal("replacement environment setup did not start")
 	}
-	close(release2)
+
+	select {
+	case waitErr := <-waitErrCh:
+		if waitErr == nil || waitErr.Code != "cancelled" {
+			t.Fatalf("expected replaced waiter to receive cancelled instead of internal_error, got %+v", waitErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for replaced EnsureEnvironment waiter")
+	}
+	releaseSecond()
 	waitEnvPhase(t, svc, EnvPhaseReady)
 }

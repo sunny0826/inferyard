@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import shutil
@@ -28,6 +29,9 @@ from inferyard.provisioning.model_source_download import acquire
 from inferyard.provisioning.preparation_io import PreparationError, linked
 
 _WORKER = "from inferyard.node.download_manager import _worker; _worker()"
+_WORKER_FRAME_PREFIX = "\x1eINFERYARD_DOWNLOAD:"
+_WORKER_FRAME_PREFIX_BYTES = _WORKER_FRAME_PREFIX.encode("ascii")
+_WORKER_STREAM_LIMIT = 1024 * 1024
 _SOURCE_NAMES = ("huggingface", "modelscope", "github", "")
 
 
@@ -80,11 +84,49 @@ def _download_model(url: str, destination: Path, params: dict) -> dict:
     )
 
 
+class _FramedProgressWriter(io.TextIOBase):
+    """Forward only valid transfer.progress JSON lines framed with _WORKER_FRAME_PREFIX."""
+
+    def __init__(self, target) -> None:
+        self._target = target
+        self._pending = ""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        if not text:
+            return 0
+        self._pending += text
+        while "\n" in self._pending:
+            line, self._pending = self._pending.split("\n", 1)
+            self._emit(line.removesuffix("\r"))
+        return len(text)
+
+    def flush(self) -> None:
+        if self._pending:
+            line, self._pending = self._pending, ""
+            self._emit(line.removesuffix("\r"))
+        self._target.flush()
+
+    def _emit(self, line: str) -> None:
+        if not line.startswith("{"):
+            return
+        try:
+            payload = json.loads(line)
+        except ValueError:
+            return
+        if isinstance(payload, dict) and payload.get("event") == "transfer.progress":
+            self._target.write(f"{_WORKER_FRAME_PREFIX}{json.dumps(payload, separators=(',', ':'))}\n")
+            self._target.flush()
+
+
 def _worker() -> None:
     request = json.load(sys.stdin.buffer)
     params, destination = request["params"], Path(request["destination"])
     try:
-        with redirect_stderr(sys.stdout):
+        progress_writer = _FramedProgressWriter(sys.stdout)
+        with redirect_stderr(progress_writer):
             if params["kind"] == "model":
                 details = _download_model(params["source_url"], destination, params)
                 expected_sha = str(params.get("expected_sha256") or "").strip().lower()
@@ -92,6 +134,7 @@ def _worker() -> None:
                     raise PreparationError("checksum_mismatch")
             else:
                 details = NodeRPC._install_engine(destination, params, progress_stream=True).get("details") or {}
+        progress_writer.flush()
         response = {"result": {"bytes": details.get("bytes")}}
     except PreparationError as exc:
         response = {"error": {"code": exc.reason, "message": exc.reason}}
@@ -99,7 +142,7 @@ def _worker() -> None:
         response = {"error": {"code": exc.code, "message": exc.message}}
     except (OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError) as exc:
         response = {"error": {"code": "download_failed", "message": f"{type(exc).__name__}: {exc}"}}
-    print(json.dumps(response), flush=True)
+    print(f"{_WORKER_FRAME_PREFIX}{json.dumps(response)}", flush=True)
 
 
 async def _stop_worker(process: asyncio.subprocess.Process) -> None:
@@ -312,7 +355,7 @@ class NodeDownloadManager:
         process = await asyncio.create_subprocess_exec(
             sys.executable, "-P", "-u", "-c", _WORKER,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-            cwd=self.state_dir, start_new_session=os.name != "nt",
+            cwd=self.state_dir, start_new_session=os.name != "nt", limit=_WORKER_STREAM_LIMIT,
         )
         reader, cancel = asyncio.create_task(self._read_worker(process, download, params)), asyncio.create_task(download.stop.wait())
         try:
@@ -340,11 +383,16 @@ class NodeDownloadManager:
             await self._emit(download)
         response = None
         while line := await process.stdout.readline():
-            if not line.startswith(b"{"):
+            if not line.startswith(_WORKER_FRAME_PREFIX_BYTES):
                 continue
-            payload = json.loads(line)
+            try:
+                payload = json.loads(line[len(_WORKER_FRAME_PREFIX_BYTES) :])
+            except ValueError:
+                continue
+            if not isinstance(payload, dict):
+                continue
             if payload.get("event") == "transfer.progress":
-                if not download.stop.is_set():
+                if not download.stop.is_set() and isinstance(payload.get("stage"), str) and isinstance(payload.get("downloaded_bytes"), int):
                     self._progress(download.record, payload)
                     await self._emit(download)
             elif "result" in payload or "error" in payload:

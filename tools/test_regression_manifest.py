@@ -28,7 +28,19 @@ WORKFLOW_JOB_RE = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$")
 
 
 def _load_manifest() -> dict:
-    return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    invariants = list(data.get("invariants", []))
+    for rel in data.get("includes", []):
+        part_path = (TOOLS_DIR / rel).resolve()
+        if not part_path.is_relative_to(TOOLS_DIR.resolve()) or not part_path.is_file():
+            raise AssertionError(f"invalid regression manifest include: {rel!r}")
+        part = json.loads(part_path.read_text(encoding="utf-8"))
+        part_invariants = part.get("invariants")
+        if not isinstance(part_invariants, list) or not part_invariants:
+            raise AssertionError(f"manifest include {rel!r} missing non-empty invariants list")
+        invariants.extend(part_invariants)
+    data["invariants"] = invariants
+    return data
 
 
 def _load_mise_tasks() -> set[str]:

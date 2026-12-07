@@ -96,7 +96,7 @@ func (s *viewState) resume() {
 	}
 	s.workAs("resume-run", func() (string, *core.ApiError) {
 		task, e := s.service.Resume(req)
-		s.win.Update(func() {
+		s.updateViewIfActive(func() {
 			if e != nil {
 				if e.Details["reason"] == "not_resumable" {
 					s.denied[req.FromRun] = true
@@ -267,17 +267,6 @@ func prismBackendLabel(w *viewState) string {
 	return "CPU"
 }
 
-func polystrataBackendLabel(w *viewState) string {
-	if w != nil {
-		if el, ok := w.checks.Engines[w.engine]; ok {
-			if label, found := l10nLookupPrefix("", "dashboard.exec.polystrata_", el.Mode); found {
-				return label
-			}
-		}
-	}
-	return "PolyStrata"
-}
-
 func launchSummaryLine(w *viewState) string {
 	if w == nil || w.engine == "" || w.model == "" {
 		return ""
@@ -288,7 +277,7 @@ func launchSummaryLine(w *viewState) string {
 			return l10n.TRf("dashboard.exec.summary_lmstudio", "backend", localBackendLabel(e.Family), "thinking", thinking)
 		}
 		if inferyard.IsStrataServerFamily(e.Family) {
-			return l10n.TRf("dashboard.exec.summary_polystrata_thinking", "backend", polystrataBackendLabel(w), "thinking", thinking)
+			return l10n.TRf("dashboard.exec.summary_polystrata_thinking", "backend", "PolyStrata", "thinking", thinking)
 		}
 		backend = localBackendLabel(e.Family)
 	}

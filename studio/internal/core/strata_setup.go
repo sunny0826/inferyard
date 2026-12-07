@@ -197,7 +197,10 @@ func (s *Service) runStrataSetup(ctx context.Context, binary string, d *download
 			InstallationPath string `json:"installation_path"`
 		}
 		if parseErr == nil && json.Unmarshal(cr.Details, &details) == nil && strings.TrimSpace(details.InstallationPath) != "" {
-			s.finishInstalledEngineSetup(ctx, d, details.InstallationPath, "", "", nil, func(instPath string) {
+			s.finishInstalledEngineSetup(ctx, d, details.InstallationPath, "", "", nil, func(asyncCtx context.Context, instPath string, _ *PolystrataModelRequest) {
+				if asyncCtx.Err() != nil {
+					return
+				}
 				s.cleanupReplacedManagedStrataEngine(d.replacedEngine, instPath)
 				s.VerifyEngines()
 				_ = s.RefreshAssets()
@@ -433,7 +436,11 @@ func (s *Service) runPolystrataModelAcquire(ctx context.Context, binary string, 
 			taskSnap := clone(d.Task)
 			s.mu.Unlock()
 			s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
-			go func() { _ = s.RefreshAssets() }()
+			s.goPostSetup(func(asyncCtx context.Context) {
+				if asyncCtx.Err() == nil {
+					_ = s.RefreshAssets()
+				}
+			})
 			return
 		}
 	}

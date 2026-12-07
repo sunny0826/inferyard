@@ -11,64 +11,23 @@ import (
 )
 
 func (s *viewState) syncNodeState() {
-	if s.service == nil || s.preview != nil {
-		return
-	}
-	s.nodes.snapshots = s.service.Nodes()
-	s.syncCachedRemoteReportStates()
-	s.syncRemoteSpeedHistory()
-	s.syncRemoteRecentServicesCache()
-	s.nodes.activeID = s.service.ActiveViewNodeID()
-	s.nodes.tunnels = s.service.Tunnels()
-	s.nodes.pairingRequests = s.service.PendingPairingRequests()
-	if session, ok := s.service.ActiveNodePairing(); ok {
-		s.nodes.pairing = &session
-	} else {
-		s.nodes.pairing = nil
-	}
-	node := s.activeNode()
-	if node.Record.NodeID != core.LocalNodeID && s.nodes.catalogNodeID != node.Record.NodeID {
-		if catalog, err := s.service.EngineCatalogForNode(node.Record.NodeID); err == nil {
-			s.nodes.catalog = catalog
-			s.nodes.catalogNodeID = node.Record.NodeID
-		}
-	}
-}
-
-func (s *viewState) syncRemoteRecentServicesCache() {
-	if s.service == nil || s.preview != nil {
-		return
-	}
-	cache := make(map[string][]core.ServicePreset, len(s.nodes.snapshots))
-	for _, snap := range s.nodes.snapshots {
-		if id := snap.Record.NodeID; id != "" && id != core.LocalNodeID {
-			cache[id] = s.service.RecentNodeServices(id)
-		}
-	}
-	s.nodes.recentServices = cache
+	s.applyNodeStateSnapshot(s.captureNodeStateSnapshot(false))
 }
 
 func (s *viewState) ingestNodeEvents(events []core.Event) {
 	if s.service == nil || s.preview != nil {
 		return
 	}
-	sync, syncReports := false, false
-	for _, event := range events {
-		switch event.Type {
-		case "node.pairing_requested":
-			s.nodes.addOpen, sync = true, true
-		case "node.download.updated":
-			sync = true
-		case "remote_report.imported":
-			sync, syncReports = true, true
-		default:
-			if strings.HasPrefix(event.Type, "node.") {
-				sync, syncReports = true, true
-			}
-		}
+	syncNodes, syncReports, openAdd, clearRemoteExcl := nodeEventsPlan(events)
+	if openAdd {
+		s.nodes.addOpen = true
 	}
-	if sync {
-		s.syncNodeState()
+	if clearRemoteExcl {
+		s.nodes.remoteReportExclusivities = nil
+	}
+	if syncNodes {
+		s.applyNodeStateSnapshot(s.captureNodeStateSnapshot(syncReports))
+		return
 	}
 	if syncReports {
 		s.refreshUnifiedReports()
@@ -76,13 +35,7 @@ func (s *viewState) ingestNodeEvents(events []core.Event) {
 }
 
 func (s *viewState) refreshUnifiedReports() {
-	if s.service == nil || s.preview != nil {
-		return
-	}
-	if reports, err := s.service.AllReports(); err == nil {
-		s.nodes.unifiedReports = reports
-		s.nodes.reportsLoaded = true
-	}
+	s.applyNodeStateSnapshot(s.captureUnifiedReportsSnapshot())
 }
 
 func (s *viewState) selectViewNode(nodeID string) {
@@ -102,12 +55,23 @@ func (s *viewState) selectViewNode(nodeID string) {
 	}
 	s.nodes.activeID = nodeID
 	s.resetTargetTransientSelections()
-	if s.preview == nil {
-		s.syncNodeState()
+	if s.preview != nil || s.service == nil {
+		return
 	}
+	if s.win == nil && s.updateWindow == nil {
+		s.syncNodeState()
+		return
+	}
+	go func() {
+		snap := s.captureNodeStateSnapshot(false)
+		s.updateViewIfActive(func() { s.applyNodeStateSnapshot(snap) })
+	}()
 }
 
 func (s *viewState) nodeDownloadOptions() (string, string) {
+	if s.settingsLoaded || s.settings.Effective.DownloadSource != "" {
+		return s.settings.Effective.DownloadSource, emptyText(s.settings.Effective.DownloadProxy)
+	}
 	if s.service == nil {
 		return "", ""
 	}
@@ -145,14 +109,43 @@ func (s *viewState) refreshNodePairing() {
 	if start == nil {
 		return
 	}
-	source, proxy := s.nodeDownloadOptions()
-	session, err := start(s.nodeContext(), remote.PairingSessionOptions{DownloadSource: source, DownloadProxy: proxy})
-	if err != nil {
-		s.nodes.pairingErr = err
+	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
+		source, proxy := s.nodeDownloadOptions()
+		session, err := start(s.nodeContext(), remote.PairingSessionOptions{DownloadSource: source, DownloadProxy: proxy})
+		if err != nil {
+			s.nodes.pairingErr = err
+			return
+		}
+		s.nodes.pairing = &session
+		s.nodes.pairCandidateIdx = 0
 		return
 	}
-	s.nodes.pairing = &session
-	s.nodes.pairCandidateIdx = 0
+	ctx := s.nodeContext()
+	svc := s.service
+	hasCachedSettings := s.settingsLoaded || s.settings.Effective.DownloadSource != ""
+	source, proxy := s.settings.Effective.DownloadSource, emptyText(s.settings.Effective.DownloadProxy)
+	s.nodes.pairingSeq++
+	seq := s.nodes.pairingSeq
+	s.nodes.pairingLoading = true
+	go func() {
+		if !hasCachedSettings && svc != nil {
+			eff := svc.Settings().Effective
+			source, proxy = eff.DownloadSource, emptyText(eff.DownloadProxy)
+		}
+		session, err := start(ctx, remote.PairingSessionOptions{DownloadSource: source, DownloadProxy: proxy})
+		s.updateViewIfActive(func() {
+			if s.nodes.pairingSeq != seq {
+				return
+			}
+			s.nodes.pairingLoading = false
+			if err != nil {
+				s.nodes.pairingErr = err
+				return
+			}
+			s.nodes.pairing = &session
+			s.nodes.pairCandidateIdx = 0
+		})
+	}()
 }
 
 func (s *viewState) submitPairingDecision(request remote.PairingRequest, option remote.PairingOption) {
@@ -169,17 +162,48 @@ func (s *viewState) submitPairingDecision(request remote.PairingRequest, option 
 			displayName = custom
 		}
 	}
-	record, err := decide(remote.PairingDecision{RequestID: request.RequestID, Option: option, DisplayName: displayName})
-	if option != remote.PairingReject && err != nil {
-		s.nodes.pairingErr = err
+	decision := remote.PairingDecision{RequestID: request.RequestID, Option: option, DisplayName: displayName}
+	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
+		record, err := decide(decision)
+		if option != remote.PairingReject && err != nil {
+			s.nodes.pairingErr = err
+			return
+		}
+		s.nodes.pairingRequests = nil
+		s.nodes.approveRequestID, s.nodes.approveDisplayName = "", ""
+		s.nodes.addOpen = false
+		if option != remote.PairingReject {
+			s.selectViewNode(record.NodeID)
+		}
 		return
 	}
-	s.nodes.pairingRequests = nil
-	s.nodes.approveRequestID, s.nodes.approveDisplayName = "", ""
-	s.nodes.addOpen = false
-	if option != remote.PairingReject {
-		s.selectViewNode(record.NodeID)
+	setActive := s.nodes.setActiveNodeFn
+	if setActive == nil && s.service != nil {
+		setActive = s.service.SetActiveViewNodeID
 	}
+	s.workAs("decide-node-pairing", func() (string, *core.ApiError) {
+		record, err := decide(decision)
+		if option != remote.PairingReject && err != nil {
+			s.updateViewIfActive(func() { s.nodes.pairingErr = err })
+			return "", nil
+		}
+		var switchErr *core.ApiError
+		if option != remote.PairingReject && record.NodeID != "" && setActive != nil {
+			switchErr = setActive(record.NodeID)
+		}
+		nodeSnap := s.captureNodeStateSnapshot(false)
+		s.updateViewIfActive(func() {
+			s.nodes.pairingRequests = nil
+			s.nodes.approveRequestID, s.nodes.approveDisplayName = "", ""
+			s.nodes.addOpen = false
+			if option != remote.PairingReject && record.NodeID != "" && switchErr == nil {
+				s.nodes.activeID = record.NodeID
+				s.resetTargetTransientSelections()
+			}
+			s.applyNodeStateSnapshot(nodeSnap)
+		})
+		return "", switchErr
+	})
 }
 
 func (s *viewState) openServiceTunnel(node core.NodeSnapshot, service core.EngineState) {
@@ -198,13 +222,25 @@ func (s *viewState) openServiceTunnel(node core.NodeSnapshot, service core.Engin
 		ServiceID: service.ServiceID, ModelName: s.serviceModelTitle(nil, service),
 		EngineName: serviceEngineTitle(service), RemotePort: service.Port,
 	}
-	if _, err := open(s.ctx, req); err != nil {
-		s.failure, s.failurePage = err, s.selected
+	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
+		if _, err := open(s.ctx, req); err != nil {
+			s.failure, s.failurePage = err, s.selected
+			return
+		}
+		if s.preview == nil {
+			s.syncNodeState()
+		}
 		return
 	}
-	if s.preview == nil {
-		s.syncNodeState()
-	}
+	ctx := s.nodeContext()
+	s.workAs("open-node-tunnel", func() (string, *core.ApiError) {
+		if _, err := open(ctx, req); err != nil {
+			return "", err
+		}
+		nodeSnap := s.captureNodeStateSnapshot(false)
+		s.updateViewIfActive(func() { s.applyNodeStateSnapshot(nodeSnap) })
+		return "", nil
+	})
 }
 
 func (s *viewState) closeTunnel(tunnelID string) {
@@ -215,13 +251,24 @@ func (s *viewState) closeTunnel(tunnelID string) {
 	if closeFn == nil {
 		return
 	}
-	if err := closeFn(tunnelID); err != nil {
-		s.failure, s.failurePage = err, s.selected
+	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
+		if err := closeFn(tunnelID); err != nil {
+			s.failure, s.failurePage = err, s.selected
+			return
+		}
+		if s.preview == nil {
+			s.syncNodeState()
+		}
 		return
 	}
-	if s.preview == nil {
-		s.syncNodeState()
-	}
+	s.workAs("close-node-tunnel", func() (string, *core.ApiError) {
+		if err := closeFn(tunnelID); err != nil {
+			return "", err
+		}
+		nodeSnap := s.captureNodeStateSnapshot(false)
+		s.updateViewIfActive(func() { s.applyNodeStateSnapshot(nodeSnap) })
+		return "", nil
+	})
 }
 
 func (s *viewState) nodeContext() context.Context {
@@ -264,9 +311,9 @@ func (s *viewState) saveNodeName(nodeID string) {
 		if err != nil {
 			return "", err
 		}
+		nodeSnap := s.captureNodeStateSnapshot(true)
 		s.updateView(func() {
-			s.syncNodeState()
-			s.refreshUnifiedReports()
+			s.applyNodeStateSnapshot(nodeSnap)
 			for i := range s.nodes.snapshots {
 				if s.nodes.snapshots[i].Record.NodeID == nodeID {
 					s.nodes.snapshots[i].Record.DisplayName = record.DisplayName
@@ -317,12 +364,15 @@ func (s *viewState) probeNodes(nodeID string, rescan bool) {
 	}
 	node, _ := s.findNode(nodeID)
 	run := func() (string, *core.ApiError) {
-		defer s.updateView(func() {
-			s.nodes.checkAllBusy = false
-			delete(s.nodes.checking, nodeID)
-			s.syncNodeState()
-			s.syncCachedRemoteReportStates()
-		})
+		defer func() {
+			nodeSnap := s.captureNodeStateSnapshot(false)
+			s.updateView(func() {
+				s.nodes.checkAllBusy = false
+				delete(s.nodes.checking, nodeID)
+				s.applyNodeStateSnapshot(nodeSnap)
+				s.syncCachedRemoteReportStates()
+			})
+		}()
 		if nodeID == "" {
 			results, err := probeAll(s.nodeContext())
 			if err != nil {
@@ -397,10 +447,19 @@ func (s *viewState) confirmRemoveNode(nodeID string, cleanCache bool) {
 		return
 	}
 	opts := core.NodeRemoveOptions{CleanCachedReports: cleanCache}
+	wasActive := s.nodes.activeID == nodeID
+	setActive := s.nodes.setActiveNodeFn
+	if setActive == nil && s.service != nil {
+		setActive = s.service.SetActiveViewNodeID
+	}
 	s.performRemoteAction("remove-node", func() (string, *core.ApiError) {
 		if err := remove(nodeID, opts); err != nil {
 			return "", err
 		}
+		if wasActive && setActive != nil {
+			_ = setActive(core.LocalNodeID)
+		}
+		nodeSnap := s.captureNodeStateSnapshot(true)
 		s.updateView(func() {
 			s.nodes.removeOpen, s.nodes.removeTargetID = false, ""
 			if s.nodes.configNodeID == nodeID {
@@ -408,11 +467,12 @@ func (s *viewState) confirmRemoveNode(nodeID string, cleanCache bool) {
 			}
 			delete(s.nodes.downloadRequests, nodeID)
 			delete(s.nodes.remoteStarterSelected, nodeID)
+			s.nodes.remoteReportExclusivities = nil
 			if s.nodes.activeID == nodeID {
-				s.selectViewNode(core.LocalNodeID)
+				s.nodes.activeID = core.LocalNodeID
+				s.resetTargetTransientSelections()
 			}
-			s.syncNodeState()
-			s.refreshUnifiedReports()
+			s.applyNodeStateSnapshot(nodeSnap)
 		})
 		return l10n.TRf("nodes.toast.removed", "node", nodeDisplayName(node)), nil
 	})

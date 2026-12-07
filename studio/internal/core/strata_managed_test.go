@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"net/http"
 	"net/http/httptest"
@@ -195,8 +196,8 @@ func TestStrataDisplayAndEvidenceStaySeparateFromPolystrata(t *testing.T) {
 }
 
 func TestStrataUpdateTargetsAndEvaluation(t *testing.T) {
-	if got := normalizeCatalogFamilyID("strata"); got != "strata" {
-		t.Fatalf("normalizeCatalogFamilyID(strata) = %q", got)
+	if got := version.NormalizeCatalogFamilyID("strata"); got != "strata" {
+		t.Fatalf("NormalizeCatalogFamilyID(strata) = %q", got)
 	}
 	entry := registryEntry{path: "/opt/strata/installation.json", engine: EngineAsset{Name: "Strata", Family: "strata", Version: "v0.2.25"}}
 	if targets := collectNodeUpstreamTargets([]registryEntry{entry}, map[string]string{"Strata": "v0.2.25"}, "darwin/arm64"); len(targets) != 1 || targets[0].family != "strata" || targets[0].distribution != "Niko1221" {

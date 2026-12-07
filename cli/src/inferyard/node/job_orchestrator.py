@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from inferyard.application import community, engine_detect
+from inferyard.application import engine_detect
+from inferyard.application.preparation import execute_community
 from inferyard.application.types import CommandRequest
 from inferyard.config.loader import load_config
 from inferyard.contracts.engine_profiles import backend_from_loaded_config
@@ -145,7 +147,7 @@ def _prepare_candidates_sync(
 
     bundle_paths = [Path(b) for b in spec["bundles"]]
     out_paths = [ops_dir / "candidates" / b for b in spec["bundles"]]
-    c_code, c_res = community.execute(CommandRequest(
+    c_code, c_res = execute_community(CommandRequest(
         "config create", installation=installation_path, model_path=Path(spec["model_path"]),
         bundle_path=bundle_paths[0], bundle_paths=bundle_paths, output_root=results_root,
         port=port, context_size=spec["context_size"], reasoning_mode=spec["reasoning_mode"],
@@ -158,7 +160,7 @@ def _prepare_candidates_sync(
 
 def _bind_and_load_sync(candidate_toml: Path, active_ep: dict, bound_dir: Path):
     bound_toml = bind_candidate_sync(
-        candidate_toml, int(active_ep["server_pid"]), str(active_ep["url"]), bound_dir, execute_fn=community.execute
+        candidate_toml, int(active_ep["server_pid"]), str(active_ep["url"]), bound_dir, execute_fn=execute_community
     )
     return bound_toml, load_config(bound_toml)
 
@@ -302,4 +304,7 @@ async def run_candidate_job(
         stop_watch.set()
         if watch_task is not None:
             await asyncio.gather(watch_task, return_exceptions=True)
-        await stop_temp_service(supervisor, temp_service_id)
+        if await stop_temp_service(supervisor, temp_service_id, record=record) is not None:
+            save_fn(record)
+            with suppress(asyncio.CancelledError):
+                await event_fn(EVENT_JOB_UPDATED, dict(record))

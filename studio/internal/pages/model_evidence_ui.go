@@ -24,6 +24,37 @@ func (s *viewState) modelEvidenceFor(modelName string) (core.ModelEvidenceSummar
 	return summary, ok && summary.Best != nil
 }
 
+func (s *viewState) ensureModelEvidenceLoaded() {
+	if s.modelEvidence != nil || s.service == nil || s.preview != nil || s.modelEvidenceLoading {
+		return
+	}
+	if s.win == nil && s.updateWindow == nil {
+		ev := s.service.ModelBenchmarkEvidence()
+		if ev == nil {
+			ev = map[string]core.ModelEvidenceSummary{}
+		}
+		s.modelEvidence = ev
+		return
+	}
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return
+	}
+	svc := s.service
+	s.modelEvidenceLoading = true
+	go func() {
+		ev := svc.ModelBenchmarkEvidence()
+		if ev == nil {
+			ev = map[string]core.ModelEvidenceSummary{}
+		}
+		s.updateViewIfActive(func() {
+			s.modelEvidenceLoading = false
+			if s.modelEvidence == nil {
+				s.modelEvidence = ev
+			}
+		})
+	}()
+}
+
 func (s *viewState) bestSpeedForService(svc core.EngineState) (*core.EngineSpeedRecord, bool) {
 	candidates := appendNonEmpty(nil, strings.TrimSpace(svc.ModelName), strings.TrimSpace(svc.Model))
 	if len(candidates) == 0 {
@@ -31,6 +62,9 @@ func (s *viewState) bestSpeedForService(svc core.EngineState) (*core.EngineSpeed
 	}
 	engine := cmp.Or(strings.TrimSpace(svc.Family), strings.TrimSpace(svc.EngineName), strings.TrimSpace(svc.Adapter))
 	wantEngine := core.NormalizeEvidenceEngineKey(engine)
+	if s.modelEvidence == nil && s.service != nil && s.preview == nil {
+		s.ensureModelEvidenceLoaded()
+	}
 	for _, model := range candidates {
 		if summary, ok := s.modelEvidenceFor(model); ok {
 			if wantEngine != "" {
@@ -45,13 +79,6 @@ func (s *viewState) bestSpeedForService(svc core.EngineState) (*core.EngineSpeed
 			if summary.Best != nil {
 				cp := *summary.Best
 				return &cp, true
-			}
-		}
-	}
-	if s.service != nil && s.preview == nil && s.modelEvidence == nil {
-		for _, model := range candidates {
-			if rec, ok := s.service.BestSpeedFor(model, engine); ok {
-				return rec, true
 			}
 		}
 	}
@@ -112,6 +139,18 @@ func exclusivityBadge(c *ui.Context, status string) {
 	}
 }
 
+func fetchRemoteReportExclusivity(svc *core.Service, nodeID, reportID string) string {
+	if svc == nil {
+		return core.ExclusivityUnknown
+	}
+	if meta, err := svc.RemoteReportMetadata(nodeID, reportID); err == nil {
+		if excl := strings.TrimSpace(meta.Exclusivity); excl != "" {
+			return excl
+		}
+	}
+	return core.ExclusivityUnknown
+}
+
 func (s *viewState) reportExclusivity(ref string) string {
 	ref = strings.TrimSpace(ref)
 	if nodeID, reportID, remote := remoteReportReferenceParts(ref); remote {
@@ -120,10 +159,27 @@ func (s *viewState) reportExclusivity(ref string) string {
 				return rep.Exclusivity
 			}
 		}
-		if s.service != nil {
-			if meta, err := s.service.RemoteReportMetadata(nodeID, reportID); err == nil && strings.TrimSpace(meta.Exclusivity) != "" {
-				return meta.Exclusivity
-			}
+		if cached, ok := s.nodes.remoteReportExclusivities[ref]; ok {
+			return cached
+		}
+		if s.service == nil || s.preview != nil {
+			return core.ExclusivityUnknown
+		}
+		if s.win == nil && s.updateWindow == nil {
+			status := fetchRemoteReportExclusivity(s.service, nodeID, reportID)
+			setMap(&s.nodes.remoteReportExclusivities, ref, status)
+			return status
+		}
+		if !s.nodes.remoteReportExclLoading[ref] && (s.ctx == nil || s.ctx.Err() == nil) {
+			svc := s.service
+			setMap(&s.nodes.remoteReportExclLoading, ref, true)
+			go func() {
+				status := fetchRemoteReportExclusivity(svc, nodeID, reportID)
+				s.updateViewIfActive(func() {
+					delete(s.nodes.remoteReportExclLoading, ref)
+					setMap(&s.nodes.remoteReportExclusivities, ref, status)
+				})
+			}()
 		}
 		return core.ExclusivityUnknown
 	}

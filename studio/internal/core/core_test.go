@@ -21,7 +21,7 @@ func testService(t *testing.T, execute Executor) *Service {
 	return s
 }
 
-func version(args []string) (inferyard.Execution, bool) {
+func cliVersionReply(args []string) (inferyard.Execution, bool) {
 	if len(args) > 0 && args[0] == "--version" {
 		return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, true
 	}
@@ -70,7 +70,7 @@ func mustResolve(t *testing.T, root, path string) string {
 func TestQueueCancellationAndExitMapping(t *testing.T) {
 	started := make(chan struct{}, 1)
 	s := testService(t, func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		started <- struct{}{}
@@ -104,7 +104,7 @@ func TestQueueCancellationAndExitMapping(t *testing.T) {
 	for _, code := range []int{0, 2, 3, 4, 130} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-				if v, ok := version(args); ok {
+				if v, ok := cliVersionReply(args); ok {
 					return v, nil
 				}
 				return result(code), nil
@@ -145,7 +145,7 @@ func TestContainmentAndSourceValidation(t *testing.T) {
 
 func TestReportCreationAndResumeValidation(t *testing.T) {
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		dir := args[len(args)-1]

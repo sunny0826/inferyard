@@ -185,8 +185,8 @@ func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath s
 		Label(trf(c, "models.card.dir_popover_label", "name", name))
 	st := ui.Local(anchor, "dir-hover-popover", func() dirHoverPopoverState { return dirHoverPopoverState{} })
 
-	inAnchor := anchor.Hovered() || (coord.inWin && pointInRect(coord.px, coord.py, expandRect(anchor.Bounds(), 6)))
-	inPanel := st.open && coord.inWin && pointInRect(coord.px, coord.py, expandRect(st.panelBounds, 12))
+	inAnchor := anchor.Hovered() || coord.PointerInRect(expandRect(anchor.Bounds(), 6))
+	inPanel := st.open && coord.PointerInRect(expandRect(st.panelBounds, 12))
 	switch {
 	case anchor.Clicked():
 		st.open, st.pinned, st.leaveAt = !(st.open && st.pinned), !(st.open && st.pinned), time.Time{}
@@ -244,7 +244,7 @@ func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath s
 		side := attachedSide(panel)
 		panel.Children(func() {
 			body := ui.Column(c).FillWidth().Gap(8)
-			contentEntrance(c, body, motionMenu, 0, -side.dy*6)
+			contentEntrance(c, body, motionMenu, 0, -side.DY*6)
 			body.Children(func() {
 				vStack(c, 5, func() {
 					ui.Text(c, tr(c, "models.card.path_title")).FontSize(t.Type.ShellDetail).Bold().TextColor(t.Color.FgTertiary).SingleLine()
@@ -265,7 +265,7 @@ func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath s
 						studioTooltipVisual(c, copyBtn, tr(c, "models.card.copy_path"))
 						if copyBtn.Clicked() {
 							s.copyDownloadTextThen(c, tr(c, "models.card.path_title"), fullPath, func() {
-								st.copiedUntil = time.Now().Add(1600 * time.Millisecond)
+								st.copiedUntil = frameNow(c).Add(1600 * time.Millisecond)
 							})
 						}
 					})
@@ -274,8 +274,8 @@ func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath s
 					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle.Alpha(0.75))
 					openRow := ui.Row(c).FillWidth().Height(30).Padding(0, 8).AlignItems(ui.Center).Gap(t.Density.Row).Radius(innerR).
 						Role(ui.RoleButton).Focusable().Label(trf(c, "models.action.open_dir_label", "name", name)).Disabled(s.busy)
-					hovered := openRow.Hovered()
-					applyHoverPressBg(openRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
+					hovered := !s.busy && openRow.Hovered()
+					applyHoverPressBg(openRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, s.busy).Children(func() {
 						components.Icon(c, remixicon.FolderOpen).Size(14, 14).TextColor(t.Color.Accent)
 						ui.Text(c, tr(c, "models.card.open_dir_action")).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).Grow(1).SingleLine()
 						arrow := components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).TextColor(t.Color.FgTertiary)

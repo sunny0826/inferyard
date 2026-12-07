@@ -94,22 +94,34 @@ func (s *Service) Status() StatusResponse {
 
 func (s *Service) Device() DeviceResponse { s.mu.Lock(); defer s.mu.Unlock(); return clone(s.device) }
 
-func (s *Service) RefreshDevice() *ApiError {
-	s.mu.Lock()
-	if s.device.Refreshing {
-		s.mu.Unlock()
-		return Conflict("refresh_in_progress")
+func (s *Service) beginRefreshLocked(flag *bool) (UserSettings, []string, bool, *ApiError) {
+	if s.closing || (s.ctx != nil && s.ctx.Err() != nil) {
+		return UserSettings{}, nil, false, nil
+	}
+	if *flag {
+		return UserSettings{}, nil, false, Conflict("refresh_in_progress")
 	}
 	u := clone(s.settings)
 	roots := s.allModelsRoots(u)
 	if len(roots) == 0 {
-		s.mu.Unlock()
-		return Conflict("settings_incomplete")
+		return UserSettings{}, nil, false, Conflict("settings_incomplete")
 	}
-	s.device.Refreshing = true
+	*flag = true
+	s.postSetupWG.Add(1)
+	return u, roots, true, nil
+}
+
+func (s *Service) RefreshDevice() *ApiError {
+	s.mu.Lock()
+	u, roots, ok, apiErr := s.beginRefreshLocked(&s.device.Refreshing)
+	if !ok {
+		s.mu.Unlock()
+		return apiErr
+	}
 	gen, capturedAt := s.deviceGeneration, now()
 	s.mu.Unlock()
 	go func() {
+		defer s.postSetupWG.Done()
 		p := s.probe(u)
 		var failure *ApiError
 		var snapshot json.RawMessage

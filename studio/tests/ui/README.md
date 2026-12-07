@@ -21,7 +21,7 @@ mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
 
 ## Production package smoke
 
-[release.yml](../../../.github/workflows/release.yml) mounts the packaged macOS DMG and verifies `InferYard Studio.app` (`--help` exits 0 and `--debug-ui` exits 2). [nightly.yml](../../../.github/workflows/nightly.yml) also runs `tests/ui/run_release.py` (`ReleaseUITests`) against a locally built `-tags release` `InferYard Studio.app` (without `--debug-ui`) reading a `studio.json` produced by `TestChainBindRunReport` in an isolated `HOME`. To avoid recompiling `PreviewUI.xcodeproj` across multiple suites, run `python tests/ui/run.py --build-only` once and pass `--test-without-building` to `run.py`, `run_engines.py`, and `run_release.py`.
+[release.yml](../../../.github/workflows/release.yml) mounts the packaged macOS DMG and verifies `InferYard Studio.app` (`--help` exits 0 and `--debug-ui` exits 2). [nightly.yml](../../../.github/workflows/nightly.yml) runs on a daily schedule (`0 20 * * *` UTC when `main` has recent commits, plus weekly full sweeps and `workflow_dispatch`) and executes `tests/ui/run_release.py` (`ReleaseUITests`) against a locally built `-tags release` `InferYard Studio.app` (without `--debug-ui`) reading a `studio.json` produced by `TestChainBindRunReport` in an isolated `HOME`. To avoid recompiling `PreviewUI.xcodeproj` across multiple suites, run `python tests/ui/run.py --build-only` once and pass `--test-without-building` to `run.py`, `run_engines.py`, and `run_release.py`.
 
 ## Local real-machine PolyStrata UI E2E (not in CI)
 

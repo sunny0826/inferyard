@@ -69,6 +69,8 @@ func (s *Service) beginShutdown() {
 			s.speedPreparing.Wait()
 			<-s.queueDone
 			s.waitSweepDone()
+			s.waitEnvironmentDone()
+			s.postSetupWG.Wait()
 			s.mu.Lock()
 			s.execClosed = true
 			s.mu.Unlock()
@@ -190,7 +192,9 @@ func stopContextError(ctx context.Context) *ApiError {
 
 func (s *Service) stopEntriesAndWait(
 	ctx context.Context, sweepID string,
-	selectLocked func() ([]*engineEntry, *ApiError), hasOrphanLocked func([]*engineEntry) bool, repeat bool,
+	selectLocked func() ([]*engineEntry, *ApiError),
+	pendingLaunchLocked func() <-chan struct{},
+	hasOrphanLocked func([]*engineEntry) bool, repeat bool,
 ) *ApiError {
 	for {
 		if apiErr := stopContextError(ctx); apiErr != nil {
@@ -206,9 +210,30 @@ func (s *Service) stopEntriesAndWait(
 			return apiErr
 		}
 		targets, apiErr := selectLocked()
-		if apiErr != nil || len(targets) == 0 {
+		if apiErr != nil {
 			s.mu.Unlock()
 			return apiErr
+		}
+		if len(targets) == 0 {
+			var waitLaunch <-chan struct{}
+			if pendingLaunchLocked != nil {
+				waitLaunch = pendingLaunchLocked()
+			}
+			if waitLaunch == nil {
+				s.mu.Unlock()
+				return nil
+			}
+			if s.runsActiveLocked() {
+				s.mu.Unlock()
+				return Err("run_active")
+			}
+			s.mu.Unlock()
+			select {
+			case <-waitLaunch:
+				continue
+			case <-ctx.Done():
+				return stopContextError(ctx)
+			}
 		}
 		if s.runsActiveLocked() {
 			s.mu.Unlock()
@@ -248,6 +273,59 @@ func (s *Service) stopEntriesAndWait(
 	}
 }
 
+func (s *Service) anyPendingLaunchLocked() <-chan struct{} {
+	if s.startingEngineDone != nil {
+		return s.startingEngineDone
+	}
+	for _, ch := range s.startingServices {
+		if ch != nil {
+			return ch
+		}
+	}
+	return nil
+}
+
+func (s *Service) StopEngine() (EngineState, *ApiError) {
+	for {
+		s.mu.Lock()
+		if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
+			s.mu.Unlock()
+			return EngineState{}, apiErr
+		}
+		if s.runsActiveLocked() {
+			s.mu.Unlock()
+			return EngineState{}, Err("run_active")
+		}
+		if s.engine != nil && isActiveServiceState(s.engine.state.State) {
+			s.stopEngineLocked(s.engine)
+			st := clone(s.engine.state)
+			s.mu.Unlock()
+			return st, nil
+		}
+		if waitLaunch := s.startingEngineDone; waitLaunch != nil {
+			s.mu.Unlock()
+			<-waitLaunch
+			continue
+		}
+		if s.engine != nil {
+			st := clone(s.engine.state)
+			s.mu.Unlock()
+			return st, nil
+		}
+		if st, ok := s.stopPrimaryManagedServiceLocked(); ok {
+			s.mu.Unlock()
+			return st, nil
+		}
+		if waitLaunch := s.anyPendingLaunchLocked(); waitLaunch != nil {
+			s.mu.Unlock()
+			<-waitLaunch
+			continue
+		}
+		s.mu.Unlock()
+		return EngineState{State: "stopped"}, nil
+	}
+}
+
 func (s *Service) StopManagedServiceAndWait(ctx context.Context, serviceID string) *ApiError {
 	return s.stopManagedServiceAndWait(ctx, serviceID, "")
 }
@@ -267,6 +345,7 @@ func (s *Service) stopManagedServiceAndWait(ctx context.Context, serviceID, swee
 			}
 			return nil, nil
 		},
+		func() <-chan struct{} { return s.startingServices[id] },
 		func([]*engineEntry) bool { return s.orphanedServices[id] != nil }, false,
 	)
 }
@@ -282,7 +361,7 @@ func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
 				if isActiveServiceState(s.engine.state.State) {
 					entry = s.engine
 				}
-			} else {
+			} else if s.startingEngineDone == nil {
 				for _, st := range s.managedServicesLocked() {
 					if st.ServiceID != "" {
 						if e := s.services[st.ServiceID]; e != nil && isActiveServiceState(e.state.State) {
@@ -296,6 +375,15 @@ func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
 				return nil, nil
 			}
 			return []*engineEntry{entry}, nil
+		},
+		func() <-chan struct{} {
+			if s.startingEngineDone != nil {
+				return s.startingEngineDone
+			}
+			if s.engine != nil {
+				return nil
+			}
+			return s.anyPendingLaunchLocked()
 		},
 		func(targets []*engineEntry) bool {
 			return s.orphan != nil || (len(targets) > 0 && targets[0].state.ServiceID != "" && s.orphanedServices[targets[0].state.ServiceID] != nil)
@@ -317,6 +405,7 @@ func (s *Service) stopActiveServicesAndWait(ctx context.Context, sweepID string)
 			s.forEachActiveEntryLocked(func(entry *engineEntry) { targets = append(targets, entry) })
 			return targets, nil
 		},
+		s.anyPendingLaunchLocked,
 		func([]*engineEntry) bool { return s.orphan != nil || len(s.orphanedServices) > 0 }, true,
 	)
 }

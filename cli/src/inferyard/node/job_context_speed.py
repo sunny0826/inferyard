@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import platform
+from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
 
-from inferyard.application import community, device, context_speed as context_speed_app
+from inferyard.application import device, context_speed as context_speed_app
+from inferyard.application.preparation import execute_community
 from inferyard.application.types import CommandRequest
 from inferyard.config.community_workspace import libraries, model_template
 from inferyard.config.community_candidates import (
@@ -159,7 +161,7 @@ def _create_fallback_prism_candidate(
 
 
 def _prepare_speed_candidate_sync(spec: dict, ops_dir: Path, batch_dir: Path) -> tuple[Path, int]:
-    code, res = community.execute(CommandRequest("init", community_bundle=BUNDLE_ID, out=ops_dir))
+    code, res = execute_community(CommandRequest("init", community_bundle=BUNDLE_ID, out=ops_dir))
     if code != 0:
         raise RuntimeError(res.limitations[0] if res.limitations else "workspace_init_failed")
     preflight_dir = ops_dir / "preflight" / "selected"
@@ -177,7 +179,7 @@ def _prepare_speed_candidate_sync(spec: dict, ops_dir: Path, batch_dir: Path) ->
         else None
     )
     if extra_kw is not None:
-        c_code, c_res = community.execute(CommandRequest(
+        c_code, c_res = execute_community(CommandRequest(
             "config create", workspace=ops_dir, bundle_path=Path(BUNDLE_ID),
             benchmark_profile="context-speed", context_size=spec["context_size"],
             preflight=preflight_json, output_root=batch_dir, port=port, out=cand_dir, **extra_kw,
@@ -203,7 +205,7 @@ def _build_speed_service_plan(candidate_toml: Path) -> dict:
 
 def _bind_and_plan_speed_sync(candidate_toml: Path, ops_dir: Path, server_pid: int, endpoint_url: str) -> Path:
     bound_toml = bind_candidate_sync(
-        candidate_toml, server_pid, endpoint_url, ops_dir / "bound" / "selected", execute_fn=community.execute
+        candidate_toml, server_pid, endpoint_url, ops_dir / "bound" / "selected", execute_fn=execute_community
     )
     plan_dir = ops_dir / "plans" / "selected"
     p_code, p_res = context_speed_app.execute(
@@ -308,4 +310,7 @@ async def run_context_speed_job(
     except Exception as exc:
         await set_speed_stage("failed", state="failed", code=4, finished_at=now_iso(), error=format_job_error(exc))
     finally:
-        await stop_temp_service(supervisor, temp_service_id)
+        if await stop_temp_service(supervisor, temp_service_id, record=record) is not None:
+            save_fn(record)
+            with suppress(asyncio.CancelledError):
+                await event_fn(EVENT_JOB_UPDATED, dict(record))

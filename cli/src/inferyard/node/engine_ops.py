@@ -10,7 +10,6 @@ from typing import Any
 
 import psutil
 
-from inferyard._io import find_uv_executable
 from inferyard.errors import PreflightError
 from inferyard.node._common import check_no_symlink_ancestors, read_json_dict
 from inferyard.node.workspace_root import replace_target_workspace
@@ -18,11 +17,8 @@ from inferyard.platforms.asset_cleanup import SEALED_EVIDENCE_MARKERS
 from inferyard.platforms.identity import process_start_ticks
 from inferyard.provisioning.linux_cuda_runtime import normalize_runtime_specs
 from inferyard.provisioning.managed_engine_receipt import read_managed_engine_receipt
+from inferyard.provisioning.managed_venv import find_uv, validate_managed_venv_target
 from inferyard.provisioning.preparation_io import PreparationError, linked
-
-
-def find_uv() -> str | None:
-    return find_uv_executable(include_user_bins=True, verify=False)
 
 
 def _is_plain_file(path: Path) -> bool:
@@ -100,26 +96,6 @@ def read_managed_engine_family(unit: Path) -> str:
             if _is_plain_file((unit / sub / exe) if sub else (unit / exe)):
                 return "llama-cpp"
     return ""
-
-
-def validate_managed_venv_target(unit: Path, expected_family: str) -> None:
-    """Ensure unit is a non-symlink managed venv directory matching expected_family."""
-    if not expected_family:
-        raise ValueError("family is required for managed_venv upgrade")
-    if not os.path.lexists(unit) or linked(unit) or not unit.is_dir():
-        raise ValueError("managed_venv directory is missing or symlinked")
-    doc = _read_json_dict(unit / "installation.json")
-    if doc is None:
-        raise ValueError("managed_venv installation.json not found or invalid")
-    if str(doc.get("family") or "").strip() != expected_family:
-        raise ValueError("managed_venv family mismatch")
-    venv_dir = unit / "venv"
-    if not venv_dir.is_dir() or venv_dir.is_symlink():
-        raise ValueError("managed_venv directory is missing or symlinked")
-    unit_real = unit.resolve(strict=True)
-    venv_py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
-    if not venv_py.is_file() or not venv_py.parent.resolve(strict=True).is_relative_to(unit_real):
-        raise ValueError("managed_venv python is missing or outside engine directory")
 
 
 def _path_inside_dir(raw: Any, raw_dir: Path, resolved_dir: Path) -> bool:

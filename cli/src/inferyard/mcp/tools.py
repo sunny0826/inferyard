@@ -9,6 +9,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
 from inferyard import __version__
 from inferyard._io import read_json_dict
@@ -17,7 +18,22 @@ from inferyard.matrix.plan import check_plan, expand, load_plan
 from inferyard.matrix.runner import MATRIX_LOG, MAX_REPORT_TRIALS, START_TOKEN_ENV, STARTED_MARKER, output_running
 
 LOG_TAIL_LINES, START_TIMEOUT = 20, 20.0
+LOG_TAIL_BYTES, LOG_SCAN_MAX_BYTES = 256 * 1024, 4 * 1024 * 1024
+_STARTED_MARKER_BYTES = STARTED_MARKER.encode("utf-8")
 TRIAL_STATES = ("done", "failed", "smoke_blocked", "running", "pending")
+_SPAWNED_CHILDREN: list[Any] = []
+
+
+def _reap_children() -> None:
+    """Reap exited matrix children spawned by this MCP server to prevent zombie buildup."""
+    still_running: list[Any] = []
+    for child in _SPAWNED_CHILDREN:
+        try:
+            if child.poll() is None:
+                still_running.append(child)
+        except OSError:
+            continue
+    _SPAWNED_CHILDREN[:] = still_running
 
 
 class ToolError(Exception):
@@ -78,6 +94,7 @@ def _await_start(process: subprocess.Popen, log_path: Path, offset: int, token: 
 
 
 def _start(arguments: dict) -> dict:
+    _reap_children()
     plan_path, out = _path(arguments, "plan_path"), _path(arguments, "out")
     if not (report := _validate({"plan_path": str(plan_path)}))["valid"]:
         raise ToolError(", ".join(report["problems"]))
@@ -89,7 +106,11 @@ def _start(arguments: dict) -> dict:
     with log_path.open("ab") as log:
         offset, token = log.tell(), uuid.uuid4().hex
         process = _spawn(argv, log, token)
-    _await_start(process, log_path, offset, token)
+    _SPAWNED_CHILDREN.append(process)
+    try:
+        _await_start(process, log_path, offset, token)
+    finally:
+        _reap_children()
     return {"started": True, "pid": process.pid, "out": str(out), "log": str(log_path), "trial_count": report["trial_count"]}
 
 
@@ -100,6 +121,43 @@ def _log_lines(path: Path, offset: int = 0) -> list[str]:
             return handle.read().decode("utf-8", errors="replace").splitlines()
     except OSError:
         return []
+
+
+def _has_started_before(handle, end_offset: int, *, max_scan_bytes: int = LOG_SCAN_MAX_BYTES) -> bool:
+    """Scan backwards in bounded chunks for a STARTED_MARKER line without buffering the file."""
+    needle_nl = b"\n" + _STARTED_MARKER_BYTES
+    overlap = len(needle_nl)
+    floor = max(0, end_offset - max_scan_bytes)
+    pos, tail = end_offset, b""
+    while pos > floor:
+        read_start = max(floor, pos - 65536)
+        handle.seek(read_start)
+        window = handle.read(pos - read_start) + tail
+        if needle_nl in window or (read_start == 0 and window.startswith(_STARTED_MARKER_BYTES)):
+            return True
+        tail, pos = window[:overlap], read_start
+    return False
+
+
+def _tail_status_log(path: Path, *, max_bytes: int = LOG_TAIL_BYTES) -> tuple[list[str], list[str] | None]:
+    """Read only a bounded tail window of matrix.log and resolve the latest attempt lines."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            start = max(0, size - max_bytes)
+            handle.seek(start)
+            raw = handle.read(size - start)
+            if start > 0:
+                nl = raw.find(b"\n")
+                raw = raw[nl + 1 :] if nl != -1 else b""
+            lines = raw.decode("utf-8", errors="replace").splitlines()
+            if (attempt := _current_attempt(lines)) is not None or start == 0:
+                return lines, attempt
+            scan_end = min(size, start + len(_STARTED_MARKER_BYTES) + 1)
+            return (lines, lines) if _has_started_before(handle, scan_end) else (lines, None)
+    except OSError:
+        return [], None
 
 
 def _last_result(lines: list[str]) -> dict | None:
@@ -124,15 +182,16 @@ def _current_attempt(lines: list[str]) -> list[str] | None:
 
 
 def _status(arguments: dict) -> dict:
+    _reap_children()
     out = _path(arguments, "out")
     running, state = output_running(out), read_json_dict(out / "state.json")
-    progress = (
-        {name: statuses.count(name) for name in TRIAL_STATES}
-        if state is not None and (statuses := [t.get("status") for t in state.get("trials", {}).values()]) is not None
-        else None
-    )
-    lines = _log_lines(out / MATRIX_LOG)
-    attempt = _current_attempt(lines)
+    trials = state.get("trials") if state is not None else None
+    if isinstance(trials, dict):
+        statuses = [t.get("status") for t in trials.values() if isinstance(t, dict)]
+        progress: dict[str, int] | None = {name: statuses.count(name) for name in TRIAL_STATES}
+    else:
+        progress = None
+    lines, attempt = _tail_status_log(out / MATRIX_LOG)
     result = None if running or attempt is None else _last_result(attempt)
     outcome = "running" if running else (result.get("status") if result is not None else (None if attempt is None else "stopped_without_result"))
     has_summary = bool(((result or {}).get("details") or {}).get("summary"))

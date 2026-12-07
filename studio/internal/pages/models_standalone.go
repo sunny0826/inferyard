@@ -310,7 +310,7 @@ func (s *viewState) stopStandaloneService() {
 	s.work(func() (string, *core.ApiError) {
 		state, apiErr := s.service.StopEngine()
 		if apiErr == nil {
-			s.win.Update(func() { s.engineState = state })
+			s.updateViewIfActive(func() { s.engineState = state })
 		}
 		return "", apiErr
 	})

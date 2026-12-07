@@ -1,0 +1,130 @@
+package design
+
+import (
+	"math"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func CollapseTransition(c *ui.Context) ui.ElementTransition {
+	if c.Preferences().ReduceMotion {
+		return ui.ElementTransition{Duration: -1, ExitDuration: -1}
+	}
+	k := MotionAccordion
+	tk := k.Tokens(c)
+	return ui.ElementTransition{
+		Duration:     k.Dur(c, tk.Duration),
+		Ease:         MotionEaseOut,
+		ExitDuration: k.Dur(c, tk.Exit),
+		ExitEase:     MotionEaseIn,
+		Enter:        &ui.Motion{Collapse: true, Opacity: 0},
+		Exit:         &ui.Motion{Collapse: true, Opacity: 0},
+	}
+}
+
+func SizeHeightTransition(c *ui.Context) ui.ElementTransition {
+	if c.Preferences().ReduceMotion {
+		return ui.ElementTransition{Duration: -1, ExitDuration: -1}
+	}
+	k := MotionAccordion
+	tk := k.Tokens(c)
+	return ui.ElementTransition{
+		Duration: k.Dur(c, tk.Duration),
+		Ease:     MotionEaseOut,
+		Height:   true,
+	}
+}
+
+func CollapseReveal(c *ui.Context, key string, visible bool, gap float32, fn func()) {
+	if !visible {
+		return
+	}
+	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(gap).
+		Transition(CollapseTransition(c)).Children(fn)
+}
+
+func CaptionLineHeight(c *ui.Context) float32 {
+	t := TokensOf(c)
+	_, h := c.MeasureText(0, ui.Span{Text: "Ag", Size: t.Type.Caption})
+	return max(float32(16), float32(math.Ceil(float64(h))))
+}
+
+func BadgeRowMinHeight(c *ui.Context) float32 {
+	t := TokensOf(c)
+	return max(float32(28), CaptionLineHeight(c)+t.Density.Tight*2+2)
+}
+
+func ShellLabelLineHeight(c *ui.Context) float32 {
+	t := TokensOf(c)
+	_, h := c.MeasureText(0, ui.Span{Text: "Ag", Size: t.Type.ShellLabel})
+	return max(float32(13), float32(math.Ceil(float64(h))))
+}
+
+func BoldStableWidth(c *ui.Context, label string, size float32) float32 {
+	w, _ := c.MeasureText(0, ui.Span{Text: label, Size: size, Weight: 700})
+	return float32(math.Ceil(float64(w)))
+}
+
+func TabularSampleWidth(c *ui.Context, sample string, size float32, weight int) float32 {
+	span := ui.Span{Text: sample, Size: size, Weight: weight, Features: "tnum"}
+	w, _ := c.MeasureText(0, span)
+	return float32(math.Ceil(float64(w))) + 2
+}
+
+func KVLabelWidth(c *ui.Context) float32 {
+	w, _ := c.Size()
+	base := max(float32(140), float32(math.Ceil(float64(c.Theme().Rem(12)))))
+	if w > 0 && w < 720 {
+		return min(base, 148)
+	}
+	return min(base, 200)
+}
+
+const (
+	LoadingDelay         = 300 * time.Millisecond
+	LoadingMinShow       = 500 * time.Millisecond
+	LoadingSlowThreshold = 10 * time.Second
+)
+
+type delayedLoadingState struct {
+	startedAt time.Time
+	shownAt   time.Time
+	showing   bool
+}
+
+func DelayedElapsed(c *ui.Context, host ui.Element, key string, active bool) (bool, time.Duration) {
+	state := ui.Local(host, "delayed-"+key, func() delayedLoadingState { return delayedLoadingState{} })
+	now := c.Now()
+	if active {
+		if state.startedAt.IsZero() {
+			state.startedAt = now
+		}
+		elapsed := now.Sub(state.startedAt)
+		if elapsed >= LoadingDelay {
+			if !state.showing {
+				state.showing, state.shownAt = true, now
+			}
+		} else {
+			c.After(LoadingDelay - elapsed)
+		}
+		if elapsed < LoadingSlowThreshold {
+			c.After(LoadingSlowThreshold - elapsed)
+		}
+		return state.showing, elapsed
+	}
+	state.startedAt = time.Time{}
+	if state.showing {
+		if shownFor := now.Sub(state.shownAt); shownFor < LoadingMinShow {
+			c.After(LoadingMinShow - shownFor)
+			return true, 0
+		}
+		state.showing, state.shownAt = false, time.Time{}
+	}
+	return false, 0
+}
+
+func DelayedVisible(c *ui.Context, host ui.Element, key string, active bool) bool {
+	visible, _ := DelayedElapsed(c, host, key, active)
+	return visible
+}

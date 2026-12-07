@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -57,8 +56,8 @@ func polystrataInstallStatusButton(c *ui.Context, confirmOpen, disabled bool) ui
 		}
 	} else {
 		active, pulse := t.Color.Active, float32(0.5)
-		if !disabled && !c.Preferences().ReduceMotion {
-			phase := b.Loop("polystrata-install-pulse", 1800*time.Millisecond, ui.Linear)
+		if !disabled && motionAnimated(c) {
+			phase := b.Loop("polystrata-install-pulse", motionDuration(c, installBadgePulseDuration), ui.Linear)
 			pulse = float32((math.Sin(float64(phase)*2*math.Pi) + 1) / 2)
 		}
 		fg, bg, border = active.Fg, t.Color.Surface.Mix(active.Solid, 0.08+0.07*pulse), active.Solid.Alpha(0.20+0.24*pulse)
@@ -130,7 +129,13 @@ func (s *viewState) readDownloadLogSnippet(taskID, logPath string) string {
 	if s.preview != nil {
 		return s.preview.downloadLogTail(taskID)
 	}
-	return readLogTail(logPath, 4096)
+	if strings.TrimSpace(logPath) == "" {
+		return ""
+	}
+	snippet, _, _ := s.cachedLogTail("download:"+taskID+"\x00"+logPath, func() (string, error) {
+		return readLogTail(logPath, 4096), nil
+	})
+	return snippet
 }
 
 func polystrataRuntimeNetworkFailure(task core.DownloadTask) bool {

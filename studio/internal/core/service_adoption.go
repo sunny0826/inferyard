@@ -45,7 +45,7 @@ type ServiceExitNotice struct {
 
 func (s *Service) adoptPollPeriod() time.Duration { return cmp.Or(s.adoptPollInterval, defaultAdoptPollInterval) }
 
-func (s *Service) adoptStandaloneServiceLocked(workspace, path string, owner engineOwner, migrateLegacy bool) {
+func prepareAdoptedStandaloneService(workspace, path string, owner engineOwner, migrateLegacy bool) *engineEntry {
 	serviceID := owner.ServiceID
 	if serviceID == "" {
 		modelKey, engineKey := cmp.Or(owner.ModelName, owner.Model), cmp.Or(owner.Engine, owner.Family)
@@ -72,15 +72,22 @@ func (s *Service) adoptStandaloneServiceLocked(workspace, path string, owner eng
 	if healthy {
 		initialState = "running"
 	}
-	entry := &engineEntry{
+	return &engineEntry{
 		ownerPath: path, owner: owner, pidSnapshot: buildOwnerPIDSnapshot(owner.PID, owner),
 		family: owner.Family, wasHealthy: healthy, adopted: true,
 		stop: make(chan struct{}), detach: make(chan struct{}), done: make(chan struct{}),
 		state: ownerToEngineState(owner, initialState, EngineOriginStandalone, serviceID, logPath, port, true, nil),
 	}
-	s.services[serviceID] = entry
+}
+
+func (s *Service) installAdoptedStandaloneServiceLocked(entry *engineEntry) bool {
+	if entry == nil || entry.state.ServiceID == "" || s.services[entry.state.ServiceID] != nil || s.orphanedServices[entry.state.ServiceID] != nil {
+		return false
+	}
+	s.services[entry.state.ServiceID] = entry
 	s.publishEngineLocked(entry)
 	go s.monitorAdoptedEngine(entry)
+	return true
 }
 
 func (s *Service) monitorAdoptedEngine(e *engineEntry) {
@@ -97,10 +104,10 @@ func (s *Service) monitorAdoptedEngine(e *engineEntry) {
 				_ = unloadPolystrata(e.state.Endpoint)
 			}
 			failure := s.terminateOwnerProcess(&e.owner, e.ownerPath)
-			s.mu.Lock()
 			if failure == nil && removeEngineOwner(e.ownerPath, e.owner) != nil {
 				failure = &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.owner_remove_failed")}
 			}
+			s.mu.Lock()
 			if failure != nil {
 				e.state.State, e.state.Error = "failed", failure
 				s.recordOrphanFromEntryLocked(e, failure)
@@ -130,9 +137,10 @@ func (s *Service) monitorAdoptedEngine(e *engineEntry) {
 			}
 			if !alive {
 				_ = s.recordUnexpectedStandaloneExit(e, nil)
+				removeErr := removeEngineOwner(e.ownerPath, e.owner)
 				s.mu.Lock()
 				var failure *ApiError
-				if removeEngineOwner(e.ownerPath, e.owner) != nil {
+				if removeErr != nil {
 					failure = &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.exited_owner_remove_failed")}
 					s.recordOrphanFromEntryLocked(e, failure)
 				} else {
@@ -306,7 +314,7 @@ func newServiceExitNotice(n ServiceExitNotice, fallbackModel, fallbackEngine, en
 	return n
 }
 
-func (s *Service) recordExitedWhileAwayLocked(workspace string, owner engineOwner) error {
+func (s *Service) recordExitedWhileAway(workspace string, owner engineOwner) error {
 	logPath := ""
 	if owner.LogFile != "" {
 		logPath = filepath.Join(workspace, "logs", owner.LogFile)
@@ -317,11 +325,13 @@ func (s *Service) recordExitedWhileAwayLocked(workspace string, owner engineOwne
 		ContextSize: owner.ContextSize, GPULayers: owner.GPULayers, Threads: owner.Threads,
 		ExtraArgs: owner.ExtraArgs, LogPath: logPath, DetectedAt: now(), WhileAway: true,
 	}, owner.Model, owner.Family, owner.Endpoint)
-	if err := s.appendExitNoticeLocked(workspace, notice); err != nil {
-		return err
+	s.mu.Lock()
+	err := s.appendExitNoticeLocked(workspace, notice)
+	if err == nil {
+		s.Bus.Publish("service.exited", map[string]any{"notice": clone(notice)})
 	}
-	s.Bus.Publish("service.exited", map[string]any{"notice": clone(notice)})
-	return nil
+	s.mu.Unlock()
+	return err
 }
 
 func (s *Service) recordUnexpectedStandaloneExit(e *engineEntry, exitCode *int) error {

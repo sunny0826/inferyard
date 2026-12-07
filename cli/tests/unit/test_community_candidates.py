@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from inferyard.application.community import execute as execute_community
+from inferyard.application.preparation import execute_community
 from inferyard.application.types import CommandRequest
 from inferyard.config import community_candidates as cc
 from inferyard.config import service_binding

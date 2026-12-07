@@ -1,4 +1,5 @@
 import hashlib
+import os
 import shutil
 import ssl
 import subprocess
@@ -10,7 +11,10 @@ from inferyard.node.tls import der_from_pem, spki_sha256, verify_spki_pin
 
 def _certificate(tmp_path):
     if shutil.which("openssl") is None:
-        pytest.skip("openssl is required for the certificate fixture")
+        msg = "openssl is required for the certificate fixture"
+        if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+            pytest.fail(msg)
+        pytest.skip(msg)
     key = tmp_path / "ca.key"
     cert = tmp_path / "ca.pem"
     subprocess.run(
@@ -54,3 +58,15 @@ def test_spki_fingerprint_matches_openssl_and_pinning(tmp_path):
     with pytest.raises(ssl.SSLError):
         verify_spki_pin([der], "0" * 64)
     assert hashlib.sha256(der).hexdigest() != fingerprint
+
+
+def test_missing_openssl_fails_fast_in_ci_and_skips_locally(tmp_path, monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        _certificate(tmp_path)
+
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(pytest.fail.Exception):
+        _certificate(tmp_path)

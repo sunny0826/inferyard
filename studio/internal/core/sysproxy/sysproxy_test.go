@@ -1,4 +1,4 @@
-package core
+package sysproxy
 
 import (
 	"net"
@@ -8,6 +8,19 @@ import (
 	"testing"
 	"time"
 )
+
+func TestValidate(t *testing.T) {
+	for _, valid := range []string{"", "http://127.0.0.1:7890", "https://proxy.example.com:8443/", "http://[::1]:7890"} {
+		if !Validate(valid) {
+			t.Errorf("Validate(%q) = false, want true", valid)
+		}
+	}
+	for _, invalid := range []string{"socks5://127.0.0.1:1080", "http://user:pass@127.0.0.1:7890", "http://127.0.0.1:7890/pac", "http://127.0.0.1:99999", "http://127.0.0.1:7890?a=1"} {
+		if Validate(invalid) {
+			t.Errorf("Validate(%q) = true, want false", invalid)
+		}
+	}
+}
 
 func TestParseWindowsProxyServer(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
@@ -20,8 +33,8 @@ func TestParseWindowsProxyServer(t *testing.T) {
 		{"http://127.0.0.1:7890/pac.js", ""},
 		{"", ""},
 	} {
-		if got := parseWindowsProxyServer(tc.raw); got != tc.want {
-			t.Errorf("parseWindowsProxyServer(%q) = %q, want %q", tc.raw, got, tc.want)
+		if got := ParseWindowsProxyServer(tc.raw); got != tc.want {
+			t.Errorf("ParseWindowsProxyServer(%q) = %q, want %q", tc.raw, got, tc.want)
 		}
 	}
 }
@@ -58,28 +71,30 @@ func TestParseDarwinScutilProxy(t *testing.T) {
 		},
 		{name: "empty output"},
 	} {
-		got := parseDarwinScutilProxy(tc.raw)
+		got := ParseDarwinScutilProxy(tc.raw)
 		if got.Origin != tc.wantOrigin || !slices.Equal(got.Bypass, tc.wantBypass) {
 			t.Errorf("%s: got %+v, want origin=%q bypass=%v", tc.name, got, tc.wantOrigin, tc.wantBypass)
 		}
 	}
 }
 
-func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
+func TestFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	must(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = ln.Close() })
 	liveOrigin := "http://" + ln.Addr().String()
 
-	if !isLoopbackProxyReachable(liveOrigin, 200*time.Millisecond) {
+	if !IsLoopbackProxyReachable(liveOrigin, 200*time.Millisecond) {
 		t.Fatalf("expected %s to be reachable", liveOrigin)
 	}
 
 	origReader := osDownloadProxyReader
 	t.Cleanup(func() { osDownloadProxyReader = origReader })
 	setOSProxy := func(bypass ...string) {
-		osDownloadProxyReader = func() osDownloadProxyConfig {
-			return osDownloadProxyConfig{Origin: liveOrigin, Bypass: bypass}
+		osDownloadProxyReader = func() Config {
+			return Config{Origin: liveOrigin, Bypass: bypass}
 		}
 	}
 	setOSProxy("*.local", "direct.example.org", "<local>", "192.168.*")
@@ -92,13 +107,13 @@ func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 	assertProxy := func(rawURL, want string) {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodGet, rawURL, nil)
-		p, err := systemFallbackProxyFunc(req)
+		p, err := FallbackProxyFunc(req)
 		got := ""
 		if p != nil {
 			got = p.String()
 		}
 		if err != nil || got != want {
-			t.Fatalf("systemFallbackProxyFunc(%q) = (%q, %v), want %q", rawURL, got, err, want)
+			t.Fatalf("FallbackProxyFunc(%q) = (%q, %v), want %q", rawURL, got, err, want)
 		}
 	}
 
@@ -133,7 +148,7 @@ func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 	t.Setenv("NO_PROXY", ".github.com,modelscope.cn:443,10.0.0.0/8")
 
 	gotNoProxy := ""
-	for _, item := range applyInstallProxyConfigEnv([]string{"PATH=/usr/bin", "NO_PROXY=existing.internal"}, effectiveSubprocessProxyConfig("")) {
+	for _, item := range ApplyInstallProxyConfigEnv([]string{"PATH=/usr/bin", "NO_PROXY=existing.internal"}, EffectiveSubprocessConfig("")) {
 		if v, ok := strings.CutPrefix(item, "NO_PROXY="); ok {
 			gotNoProxy = v
 		}
@@ -148,12 +163,12 @@ func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 	t.Setenv("INFERYARD_NO_SYSTEM_PROXY", "")
 
 	_ = ln.Close()
-	if isLoopbackProxyReachable(liveOrigin, 100*time.Millisecond) {
+	if IsLoopbackProxyReachable(liveOrigin, 100*time.Millisecond) {
 		t.Fatalf("expected closed loopback listener %s to report unreachable", liveOrigin)
 	}
 	assertProxy(ghURL, "")
 
-	for _, item := range applyInstallProxyEnv([]string{
+	for _, item := range ApplyInstallProxyEnv([]string{
 		"PATH=/usr/bin", "HTTPS_PROXY=" + liveOrigin, "http_proxy=" + liveOrigin, "ALL_PROXY=socks5://127.0.0.1:1080",
 	}, "") {
 		if strings.Contains(strings.ToUpper(item), "PROXY=") {

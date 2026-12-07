@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"inferyard/studio/internal/core/version"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,17 +59,17 @@ func latestComparableCatalogVersion(family EngineFamilyCatalog, installed, dist,
 		if ver == "" || installed == "" {
 			continue
 		}
-		if _, ok := compareEngineVersions(installed, ver); !ok {
+		if _, ok := version.CompareEngineVersions(installed, ver); !ok {
 			continue
 		}
 		if bestVer == "" {
 			bestVer, bestID = ver, rel.ID
-		} else if c, ok2 := compareEngineVersions(bestVer, ver); ok2 && c < 0 {
+		} else if c, ok2 := version.CompareEngineVersions(bestVer, ver); ok2 && c < 0 {
 			bestVer, bestID = ver, rel.ID
 		}
 	}
 	if bestVer != "" {
-		c, ok := compareEngineVersions(installed, bestVer)
+		c, ok := version.CompareEngineVersions(installed, bestVer)
 		return bestVer, bestID, ok && c < 0, true
 	}
 	for _, rel := range releases {
@@ -103,7 +104,7 @@ func installedVersionFromRegistryEntry(entry registryEntry) string {
 	}
 	for _, candidate := range []string{entry.displayName, entry.engine.Name} {
 		for _, part := range strings.Split(candidate, "·") {
-			if seg := strings.TrimSpace(part); isKnownEngineVersion(seg) {
+			if seg := strings.TrimSpace(part); version.IsKnownEngineVersion(seg) {
 				return seg
 			}
 		}
@@ -171,9 +172,10 @@ func catalogDirectArtifactFor(family EngineFamilyCatalog, releaseID, platform st
 func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 	checks, reg := s.EngineChecks(), s.registry()
 	versionByName := make(map[string]string, len(reg.engines))
+	probeCtx := cmp.Or[context.Context](s.ctx, context.Background())
 	for _, entry := range reg.engines {
-		fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
-		if ver := s.extractInstalledVersion(context.Background(), entry, fam, false); ver != "" {
+		fam := version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
+		if ver := s.extractInstalledVersion(probeCtx, entry, fam, false); ver != "" {
 			versionByName[entry.engine.Name] = ver
 		}
 	}
@@ -187,9 +189,9 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 }
 
 func resolveVLLMRemoteRelease(remote map[string]remoteEngineRelease, platform, pyMinor string) (remoteEngineRelease, bool) {
-	canonRem, hasCanon := remote[vllmCacheKey(platform, pyMinor)]
+	canonRem, hasCanon := remote[version.VLLMCacheKey(platform, pyMinor)]
 	legacyRem, hasLegacy := remote["vllm"]
-	legacyOK := hasLegacy && ((platform == "darwin/arm64" && len(legacyRem.WheelURLs) > 0 && wheelsMatchPythonMinor(legacyRem.WheelURLs, pyMinor)) || (platform != "darwin/arm64" && len(legacyRem.WheelURLs) == 0))
+	legacyOK := hasLegacy && ((platform == "darwin/arm64" && len(legacyRem.WheelURLs) > 0 && version.WheelsMatchPythonMinor(legacyRem.WheelURLs, pyMinor)) || (platform != "darwin/arm64" && len(legacyRem.WheelURLs) == 0))
 	switch {
 	case hasCanon && legacyOK && legacyRem.FetchedAt.After(canonRem.FetchedAt):
 		return legacyRem, true
@@ -211,13 +213,13 @@ func evaluateEngineUpdates(
 	familyByName := make(map[string]string, len(engines))
 	for _, entry := range engines {
 		entryByName[entry.engine.Name] = entry
-		if fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path); fam != "" {
+		if fam := version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path); fam != "" {
 			familyByName[entry.engine.Name] = fam
 		}
 	}
 	catalog := DefaultEngineCatalog()
 	evaluate := func(name string, elig EngineEligibility) {
-		familyID := normalizeCatalogFamilyID(elig.Family, familyByName[name], name)
+		familyID := version.NormalizeCatalogFamilyID(elig.Family, familyByName[name], name)
 		family, ok := catalog.FamilyByID(familyID)
 		if familyID == "" || !ok {
 			return
@@ -271,7 +273,7 @@ func evaluateEngineUpdates(
 				variant = "cuda"
 			}
 		}
-		pyMinor := cmp.Or(parsePythonMinor(entry.engine.Python), strings.TrimSpace(defaultVLLMPyMinor), "12")
+		pyMinor := cmp.Or(version.ParsePythonMinor(entry.engine.Python), strings.TrimSpace(defaultVLLMPyMinor), "12")
 		downloadURL, assetName, assetBytes, releaseURL := catalogDirectArtifactFor(family, releaseID, platform, wantCUDA)
 		archiveSHA256, prebuiltURL, prebuiltSHA256, installedBackend := "", "", "", ""
 		if familyID == "strata" {
@@ -309,13 +311,13 @@ func evaluateEngineUpdates(
 					if cand == "" {
 						continue
 					}
-					c, comparable := compareEngineVersions(cand, remVer)
+					c, comparable := version.CompareEngineVersions(cand, remVer)
 					if !comparable {
 						continue
 					}
 					preferRemote := !matched
 					if !preferRemote && latest != "" {
-						if rCmp, ok2 := compareEngineVersions(latest, remVer); ok2 && rCmp <= 0 {
+						if rCmp, ok2 := version.CompareEngineVersions(latest, remVer); ok2 && rCmp <= 0 {
 							preferRemote = true
 						}
 					}

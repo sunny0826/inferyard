@@ -166,7 +166,7 @@ func (s *Service) describeCandidate(ctx context.Context, candidate string, useCa
 				engSz, engMT, engOK := statPair(entry.enginePath)
 				modSz, modMT, modOK := statPair(entry.modelPath)
 				if engOK && modOK && engSz == entry.engineSize && engMT == entry.engineMTime && modSz == entry.modelSize && modMT == entry.modelMTime {
-					return clone(entry.desc), nil
+					return cloneCandidateDescription(entry.desc), nil
 				}
 			}
 		}
@@ -220,6 +220,12 @@ func (s *Service) cacheCandidateDescription(path string, probe InferyardProbe, u
 	if !engOK || !modOK {
 		return
 	}
+	stored := cachedCandidateDesc{
+		size: st.Size(), modTime: st.ModTime().UnixNano(),
+		cliKey: *probe.Path + "|" + str(probe.Version), installsKey: installationsFingerprint(u.EngineInstallations),
+		enginePath: engPath, engineSize: engSz, engineMTime: engMT,
+		modelPath: modPath, modelSize: modSz, modelMTime: modMT, desc: cloneCandidateDescription(result),
+	}
 	s.caches.mu.Lock()
 	if s.caches.candidates == nil {
 		s.caches.candidates = map[string]cachedCandidateDesc{}
@@ -227,12 +233,7 @@ func (s *Service) cacheCandidateDescription(path string, probe InferyardProbe, u
 	if len(s.caches.candidates) >= 256 {
 		clear(s.caches.candidates)
 	}
-	s.caches.candidates[path] = cachedCandidateDesc{
-		size: st.Size(), modTime: st.ModTime().UnixNano(),
-		cliKey: *probe.Path + "|" + str(probe.Version), installsKey: installationsFingerprint(u.EngineInstallations),
-		enginePath: engPath, engineSize: engSz, engineMTime: engMT,
-		modelPath: modPath, modelSize: modSz, modelMTime: modMT, desc: clone(result),
-	}
+	s.caches.candidates[path] = stored
 	s.caches.mu.Unlock()
 }
 

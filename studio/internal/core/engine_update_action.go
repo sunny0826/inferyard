@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/core/proctree"
+	"inferyard/studio/internal/core/sysproxy"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -296,7 +299,7 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 	} else {
 		targetSpec := pkg
 		if ver := strings.TrimPrefix(strings.TrimSpace(info.LatestVersion), "v"); ver != "" {
-			if _, ok := parseSemverVersion(ver); ok {
+			if _, ok := version.ParseSemverVersion(ver); ok {
 				targetSpec = pkg + "==" + ver
 			}
 		}
@@ -352,10 +355,16 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 	s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
 }
 
-func venvHasPip(ctx context.Context, venvPython string) bool {
+func (s *Service) venvHasPip(ctx context.Context, venvPython string) bool {
+	if !s.beginExec() {
+		return false
+	}
+	defer s.execWG.Done()
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return exec.CommandContext(probeCtx, venvPython, "-m", "pip", "--version").Run() == nil
+	cmd := exec.CommandContext(probeCtx, venvPython, "-m", "pip", "--version")
+	proctree.ConfigureSubprocessGroup(cmd)
+	return cmd.Run() == nil
 }
 
 func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, targetSpecs ...string) (inferyard.Execution, error) {
@@ -365,8 +374,8 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 	}
 	hasMockExec := s.engineUpdater != nil && s.engineUpdater.opts.ExecUpgrade != nil
 	uvPath := FindUV(toolsDir)
-	if uvPath == "" && !hasMockExec && toolsDir != "" && !venvHasPip(ctx, venvPython) {
-		if dlUV, failure := managedEngineDownloadUV(withInstallProxy(ctx, s.downloadProxy()), toolsDir); failure == nil {
+	if uvPath == "" && !hasMockExec && toolsDir != "" && !s.venvHasPip(ctx, venvPython) {
+		if dlUV, failure := managedEngineDownloadUV(sysproxy.WithInstallProxy(ctx, s.downloadProxy()), toolsDir); failure == nil {
 			uvPath = dlUV
 		}
 	}
@@ -374,11 +383,16 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 	if uvPath != "" {
 		cmdName, args = uvPath, append([]string{"pip", "install", "--python", venvPython, "--upgrade"}, targetSpecs...)
 	}
+	if !s.beginExec() {
+		return inferyard.Execution{ExitCode: inferyard.ExitCancelled}, context.Canceled
+	}
+	defer s.execWG.Done()
 	if hasMockExec {
 		return s.engineUpdater.opts.ExecUpgrade(ctx, cmdName, args...)
 	}
 	cmd := exec.CommandContext(ctx, cmdName, args...)
-	cmd.Env = applyInstallProxyConfigEnv(os.Environ(), effectiveSubprocessProxyConfig(s.downloadProxy()))
+	proctree.ConfigureSubprocessGroup(cmd)
+	cmd.Env = sysproxy.ApplyInstallProxyConfigEnv(os.Environ(), sysproxy.EffectiveSubprocessConfig(s.downloadProxy()))
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

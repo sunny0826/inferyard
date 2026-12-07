@@ -55,10 +55,6 @@ func (s *Service) forEachActiveEntryLocked(fn func(*engineEntry)) {
 	visit(s.engine)
 }
 
-func (s *Service) StartStandaloneEngine(req StandaloneStartRequest) (EngineState, *ApiError) {
-	return s.StartStandalone(s.ctx, req)
-}
-
 func (s *Service) ManagedServices() []EngineState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,55 +112,50 @@ func (s *Service) StopManagedService(serviceID string) (EngineState, *ApiError) 
 	if id == "" {
 		return EngineState{}, Err("invalid_request")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
-		return EngineState{}, apiErr
-	}
-	if s.runsActiveLocked() {
-		return EngineState{}, Err("run_active")
-	}
-	entry := s.findManagedEntryLocked(id)
-	if entry == nil {
+	for {
+		s.mu.Lock()
+		if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
+			s.mu.Unlock()
+			return EngineState{}, apiErr
+		}
+		if s.runsActiveLocked() {
+			s.mu.Unlock()
+			return EngineState{}, Err("run_active")
+		}
+		entry := s.findManagedEntryLocked(id)
+		if entry != nil && isActiveServiceState(entry.state.State) {
+			s.stopEngineLocked(entry)
+			st := clone(entry.state)
+			s.mu.Unlock()
+			return st, nil
+		}
+		if waitLaunch := s.startingServices[id]; waitLaunch != nil {
+			s.mu.Unlock()
+			<-waitLaunch
+			continue
+		}
+		if entry != nil {
+			st := clone(entry.state)
+			s.mu.Unlock()
+			return st, nil
+		}
+		s.mu.Unlock()
 		return EngineState{}, Err("not_found")
 	}
-	s.stopEngineLocked(entry)
-	return clone(entry.state), nil
 }
 
 func (s *Service) StopOrphanService(serviceID string) (EngineState, *ApiError) {
 	if strings.TrimSpace(serviceID) == "" {
 		return EngineState{}, Err("invalid_request")
 	}
-	return s.actOnOrphan(serviceID, Err("not_found"), s.stopOrphanEntryLocked)
+	return s.stopOrphanByID(serviceID, Err("not_found"))
 }
 
 func (s *Service) DiscardOrphanService(serviceID string) (EngineState, *ApiError) {
 	if strings.TrimSpace(serviceID) == "" {
 		return EngineState{}, Err("invalid_request")
 	}
-	return s.actOnOrphan(serviceID, Err("not_found"), s.discardOrphanEntryLocked)
-}
-
-func (s *Service) StopAllManagedServices() {
-	s.mu.Lock()
-	var targets []*engineEntry
-	stopTarget := func(e *engineEntry) {
-		if e != nil && isActiveServiceState(e.state.State) {
-			s.stopEngineLocked(e)
-			targets = append(targets, e)
-		}
-	}
-	for _, entry := range s.services {
-		stopTarget(entry)
-	}
-	if s.engine != nil && normalizeEngineOrigin(s.engine.state.Origin) == EngineOriginStandalone {
-		stopTarget(s.engine)
-	}
-	s.mu.Unlock()
-	for _, entry := range targets {
-		<-entry.done
-	}
+	return s.discardOrphanByID(serviceID, Err("not_found"))
 }
 
 func (s *Service) ServiceLogTail(serviceID string, lines int) ([]string, *ApiError) {
@@ -229,16 +220,16 @@ func (s *Service) primaryManagedServiceLocked() EngineState {
 	return EngineState{State: "stopped"}
 }
 
-func (s *Service) stopPrimaryManagedServiceLocked() EngineState {
+func (s *Service) stopPrimaryManagedServiceLocked() (EngineState, bool) {
 	for _, st := range s.managedServicesLocked() {
 		if st.ServiceID != "" {
 			if e := s.services[st.ServiceID]; e != nil && (e.state.State == "starting" || e.state.State == "running") {
 				s.stopEngineLocked(e)
-				return clone(e.state)
+				return clone(e.state), true
 			}
 		}
 	}
-	return EngineState{State: "stopped"}
+	return EngineState{State: "stopped"}, false
 }
 
 func (s *Service) recordOrphanFromEntryLocked(e *engineEntry, err *ApiError) {
@@ -291,29 +282,42 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if apiErr := s.checkStartGuardsLocked(startup.EngineName, startup.Path, false); apiErr != nil {
+		s.mu.Unlock()
 		return EngineState{}, apiErr
 	}
 	if s.runsActiveLocked() {
+		s.mu.Unlock()
 		return EngineState{}, Err("run_active")
 	}
 	w := workspaceRoot(s.settings)
 	if w == nil {
+		s.mu.Unlock()
 		return EngineState{}, Conflict("settings_incomplete")
 	}
 	if expectedWorkspace != "" && *w != expectedWorkspace {
+		s.mu.Unlock()
 		return EngineState{}, workspaceBusyError()
 	}
 	orphanErr := &ApiError{Code: "engine_orphaned", Message: l10n.TR("core.engine.err.handle_orphan_first")}
 	if s.orphan != nil {
-		return clone(s.orphan.state), orphanErr
+		st := clone(s.orphan.state)
+		s.mu.Unlock()
+		return st, orphanErr
 	}
 	if orphan := s.orphanedServices[serviceID]; orphan != nil {
-		return clone(orphan.state), orphanErr
+		st := clone(orphan.state)
+		s.mu.Unlock()
+		return st, orphanErr
 	}
 	if existing := s.services[serviceID]; existing != nil && isActiveServiceState(existing.state.State) {
-		return clone(existing.state), Err("engine_candidate_mismatch")
+		st := clone(existing.state)
+		s.mu.Unlock()
+		return st, Err("engine_candidate_mismatch")
+	}
+	if s.startingServices[serviceID] != nil {
+		s.mu.Unlock()
+		return EngineState{}, Err("engine_candidate_mismatch")
 	}
 	bindHost := host
 	if startup.LANAccess {
@@ -321,31 +325,101 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 	}
 	if argPort, hasArgPort, argPortValid := explicitPortArg(startup.Args); hasArgPort {
 		if !argPortValid {
+			s.mu.Unlock()
 			return EngineState{}, Err("invalid_input")
 		}
 		if argPort != port {
-			if (argPort != reservedPort && s.reservedPorts[argPort]) || s.activePortInUseLocked(argPort) || checkBindPortAvailable(bindHost, argPort) != nil {
+			portBusy := (argPort != reservedPort && s.reservedPorts[argPort]) || s.activePortInUseLocked(argPort)
+			s.mu.Unlock()
+			if portBusy || checkBindPortAvailable(bindHost, argPort) != nil {
 				return EngineState{}, portInUseError(argPort)
 			}
 			return EngineState{}, Err("invalid_input")
 		}
 	}
 	if (port != reservedPort && s.reservedPorts[port]) || s.activePortInUseLocked(port) {
+		s.mu.Unlock()
 		return EngineState{}, portInUseError(port)
 	}
 	ownedProcessPort, releasePort, portErr := acquireProcessPortForStart(port, reservedPort)
 	if portErr != nil {
+		s.mu.Unlock()
 		return EngineState{}, portErr
 	}
-	defer func() { releasePort() }()
+	tempReservedPort := port != reservedPort
+	if tempReservedPort {
+		s.reservedPorts[port] = true
+	}
+	if s.startingServices == nil {
+		s.startingServices = map[string]chan struct{}{}
+	}
+	launchDone := make(chan struct{})
+	s.startingServices[serviceID] = launchDone
+	s.postSetupWG.Add(1)
+	ws := *w
+	s.mu.Unlock()
+	defer s.postSetupWG.Done()
+
+	clearLaunchDone := func() {
+		s.mu.Lock()
+		if s.startingServices[serviceID] == launchDone {
+			delete(s.startingServices, serviceID)
+		}
+		s.mu.Unlock()
+		close(launchDone)
+	}
 
 	logName := fmt.Sprintf("engine-%s-%d.log", sanitizeSlugPart(serviceID, 32), time.Now().UnixNano())
-	entry, failure := s.launchEngineProcessLocked(*w, startup, EngineOriginStandalone, slug, serviceID, bindHost, port, ownedProcessPort, serviceOwnerPath(*w, serviceID), logName, portInUseError(port))
+	entry, launchCleanup, failure := s.launchEngineProcess(ws, startup, EngineOriginStandalone, slug, serviceID, bindHost, port, ownedProcessPort, serviceOwnerPath(ws, serviceID), logName, portInUseError(port))
+
+	s.mu.Lock()
+	if tempReservedPort {
+		delete(s.reservedPorts, port)
+	}
 	if failure != nil {
+		if launchCleanup == nil {
+			s.mu.Unlock()
+			releasePort()
+			clearLaunchDone()
+			return EngineState{}, failure
+		}
+		s.mu.Unlock()
+		launchCleanup()
+		releasePort()
+		clearLaunchDone()
 		return EngineState{}, failure
 	}
-	s.services[serviceID], releasePort = entry, func() {}
+	var commitErr *ApiError
+	var commitState EngineState
+	switch {
+	case s.checkStartGuardsLocked(startup.EngineName, startup.Path, false) != nil:
+		commitErr = s.checkStartGuardsLocked(startup.EngineName, startup.Path, false)
+	case s.runsActiveLocked():
+		commitErr = Err("run_active")
+	case workspaceRoot(s.settings) == nil || *workspaceRoot(s.settings) != ws:
+		commitErr = workspaceBusyError()
+	case s.orphan != nil:
+		commitState, commitErr = clone(s.orphan.state), orphanErr
+	case s.orphanedServices[serviceID] != nil:
+		commitState, commitErr = clone(s.orphanedServices[serviceID].state), orphanErr
+	case s.services[serviceID] != nil && isActiveServiceState(s.services[serviceID].state.State):
+		commitState, commitErr = clone(s.services[serviceID].state), Err("engine_candidate_mismatch")
+	}
+	if commitErr != nil {
+		s.mu.Unlock()
+		s.cleanupEngineLaunch(entry, true)
+		releasePort()
+		clearLaunchDone()
+		return commitState, commitErr
+	}
+	s.services[serviceID] = entry
 	s.publishEngineLocked(entry)
+	state := clone(entry.state)
+	if s.startingServices[serviceID] == launchDone {
+		delete(s.startingServices, serviceID)
+	}
+	s.mu.Unlock()
+	close(launchDone)
 	go s.monitorEngine(entry, entry.state.Endpoint)
-	return clone(entry.state), nil
+	return state, nil
 }

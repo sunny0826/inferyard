@@ -1,0 +1,187 @@
+package design
+
+import "github.com/egoist/mygo/ui"
+
+type DialogFrameOptions struct {
+	Label                string
+	Inset                float32
+	WindowDragHeight     float32
+	DisableWindowDrag    bool
+	DisableBackdropClose bool
+	DisableEscapeClose   bool
+}
+
+type DrawerFrameOptions struct {
+	Label          string
+	Width          float32
+	GuardClose     bool
+	SuspendDismiss bool
+	OnCloseAttempt func()
+}
+
+func dialogDepthSlot(c *ui.Context) *int {
+	if c == nil {
+		return nil
+	}
+	root := c.Root()
+	if !root.Valid() {
+		return nil
+	}
+	return ui.Local(root, "design.dialog.depth", func() int { return 0 })
+}
+
+func DialogDepth(c *ui.Context) int {
+	if slot := dialogDepthSlot(c); slot != nil {
+		return *slot
+	}
+	return 0
+}
+
+func DialogFrame(c *ui.Context, open *bool, options DialogFrameOptions, build func(panel ui.Element)) ui.Element {
+	var panel ui.Element
+	if open == nil || !*open {
+		ui.Overlay(c, func() {})
+		return panel
+	}
+	t := TokensOf(c)
+	theme := c.Theme()
+	w, h := c.Size()
+	inset := options.Inset
+	if inset <= 0 {
+		inset = 20
+	}
+	drag := options.WindowDragHeight
+	if options.DisableWindowDrag {
+		drag = 0
+	}
+	drag = min(max(0, drag), max(0, h))
+	inset = max(inset, drag)
+
+	depth := dialogDepthSlot(c)
+	nested := depth != nil && *depth > 0
+	RequestRecede(c)
+
+	k := MotionPanel
+	tk := k.Tokens(c)
+	scrimTr := ui.ElementTransition{
+		Duration: k.Dur(c, 2*tk.Fade), ExitDuration: k.Dur(c, tk.Exit), ExitEase: MotionEaseIn, Colors: true,
+		Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
+	}
+	panelTr := ExitTransition(c, k, ui.Motion{Opacity: 0, Scale: 0.97, Y: 4})
+	if nested {
+		scrimTr.Exit, panelTr.Exit = nil, nil
+	}
+	ui.Overlay(c, func() {
+		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			Background(t.Color.Backdrop).Transition(scrimTr)
+		back := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			AlignItems(ui.Center).Padding(inset).Modal()
+		clicked := back.Clicked()
+		escape := back.OverlayShortcut(0, ui.KeyEscape)
+		if clicked && !options.DisableBackdropClose || escape && !options.DisableEscapeClose {
+			*open = false
+		}
+		back.Children(func() {
+			ui.Box(c).Grow(1).MinHeight(0)
+			panel = ApplyShadow(
+				ui.Column(c).Lang(ContextLocale(c)).Role(ui.RoleDialog).Label(options.Label).
+					Width(theme.Space(110)).MaxWidth(max(0, w-2*inset)).MaxHeight(max(0, h-2*inset)).Shrink(0).
+					Padding(t.Density.Section).Gap(t.Density.Stack).Radius(t.Radius.Modal).
+					Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
+					TextColor(t.Color.FgPrimary),
+				t.Elevation.LG,
+			)
+			panel.Clicked()
+			panel.Children(func() {
+				if build != nil {
+					if depth != nil {
+						*depth++
+						defer func() { *depth-- }()
+					}
+					build(panel)
+				}
+			})
+			s := float32(tk.StartScale)
+			panel.Transition(panelTr)
+			Entrance{
+				Kind: k, Y: float32(tk.Offset), SX: s, SY: s,
+				Move: PanelSpring(c), Fade: k.Curve(c, tk.Fade, ui.EaseOut),
+			}.Play(c, panel)
+			ui.Box(c).Grow(2).MinHeight(0)
+			if drag > 0 {
+				ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(drag).DragWindow()
+			}
+		})
+	})
+	return panel
+}
+
+func DrawerFrame(c *ui.Context, open *bool, options DrawerFrameOptions, build func(panel ui.Element, requestClose func())) ui.Element {
+	var panel ui.Element
+	if open == nil || !*open {
+		ui.Overlay(c, func() {})
+		return panel
+	}
+	t := TokensOf(c)
+	w, _ := c.Size()
+	panelWidth := options.Width
+	if panelWidth <= 0 {
+		panelWidth = c.Theme().Space(130)
+	}
+	if w > 0 {
+		panelWidth = min(panelWidth, max(320, w-48))
+	}
+	requestClose := func() {
+		if options.GuardClose && options.OnCloseAttempt != nil {
+			options.OnCloseAttempt()
+			return
+		}
+		*open = false
+	}
+
+	RequestRecede(c)
+	ui.Overlay(c, func() {
+		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			Background(t.Color.Backdrop).
+			Transition(ScrimTransition(c, MotionSheet))
+		back := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Justify(ui.End).Modal()
+		clicked := back.Clicked()
+		escape := back.OverlayShortcut(0, ui.KeyEscape)
+		if !options.SuspendDismiss && (clicked || escape) {
+			requestClose()
+		}
+		back.Children(func() {
+			panel = ApplyShadow(
+				ui.Column(c).Lang(ContextLocale(c)).Role(ui.RoleDialog).Label(options.Label).
+					Width(panelWidth).MaxWidthPercent(92).FillHeight().Shrink(0).
+					Padding(t.Card.Padding).Gap(t.Density.CardGap).
+					Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
+					TextColor(t.Color.FgPrimary),
+				t.Elevation.LG,
+			)
+			SheetEntrance(c, panel, panelWidth)
+			panel.Clicked()
+			panel.Children(func() {
+				body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.CardGap)
+				ContentEntrance(c, body, MotionSheet, 8, 0)
+				body.Children(func() {
+					if build != nil {
+						build(panel, requestClose)
+					}
+				})
+			})
+		})
+	})
+	return panel
+}
+
+func DrawerScrollScaffold(c *ui.Context, scrollKey string, body func(), footer func()) {
+	t := TokensOf(c)
+	ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(body)
+	})
+	if footer != nil {
+		Divider(c)
+		TooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row), footer)
+	}
+}

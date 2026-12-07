@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -30,9 +31,7 @@ func ptr[T any](v T) *T { return &v }
 
 func testUI(view func(*ui.Context), width, height int) *ui.Tester {
 	return ui.NewTesterWith(func(c *ui.Context) {
-		prev := motionInstant
-		motionInstant = true
-		defer func() { motionInstant = prev }()
+		design.SetMotionInstant(c, true)
 		view(c)
 	}, width, height, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
@@ -56,18 +55,25 @@ func click(t *testing.T, tt *ui.Tester, label string) {
 
 func testState() viewState {
 	return viewState{
-		selected: "dashboard", loaded: true, settingsLoaded: true, denied: map[string]bool{},
-		ready: core.Readiness{
-			CLI:       core.InferyardProbe{Status: "ok", Version: ptr("1.0")},
-			Workspace: core.DirectoryReadiness{Initialized: true},
-			Results:   core.DirectoryReadiness{Exists: true},
-			Models:    core.DirectoryReadiness{Exists: true},
+		navigationViewState: navigationViewState{selected: "dashboard"},
+		settingsViewState:   settingsViewState{settingsLoaded: true},
+		refreshRuntimeState: refreshRuntimeState{
+			loaded: true,
+			ready: core.Readiness{
+				CLI:       core.InferyardProbe{Status: "ok", Version: ptr("1.0")},
+				Workspace: core.DirectoryReadiness{Initialized: true},
+				Results:   core.DirectoryReadiness{Exists: true},
+				Models:    core.DirectoryReadiness{Exists: true},
+			},
 		},
-		progress: &inferyard.WorkspaceProgress{
-			NextAction: "bind",
-			Bundles: []inferyard.BundleProgress{
-				{Bundle: "zh-core", Phase: "run_complete", BoundPath: ptr("/w/bound/zh-core-1")},
-				{Bundle: "zh-svg-pelican", Phase: "bound_missing"},
+		benchmarksViewState: benchmarksViewState{
+			denied: map[string]bool{},
+			progress: &inferyard.WorkspaceProgress{
+				NextAction: "bind",
+				Bundles: []inferyard.BundleProgress{
+					{Bundle: "zh-core", Phase: "run_complete", BoundPath: ptr("/w/bound/zh-core-1")},
+					{Bundle: "zh-svg-pelican", Phase: "bound_missing"},
+				},
 			},
 		},
 	}
@@ -75,12 +81,16 @@ func testState() viewState {
 
 func readyState(selected string) *viewState {
 	return &viewState{
-		selected: selected, loaded: true, denied: map[string]bool{},
-		ready: core.Readiness{
-			CLI:       core.InferyardProbe{Status: "ok"},
-			Workspace: core.DirectoryReadiness{Initialized: true},
-			Results:   core.DirectoryReadiness{Exists: true},
-			Models:    core.DirectoryReadiness{Exists: true},
+		navigationViewState: navigationViewState{selected: selected},
+		benchmarksViewState: benchmarksViewState{denied: map[string]bool{}},
+		refreshRuntimeState: refreshRuntimeState{
+			loaded: true,
+			ready: core.Readiness{
+				CLI:       core.InferyardProbe{Status: "ok"},
+				Workspace: core.DirectoryReadiness{Initialized: true},
+				Results:   core.DirectoryReadiness{Exists: true},
+				Models:    core.DirectoryReadiness{Exists: true},
+			},
 		},
 	}
 }

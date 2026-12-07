@@ -123,10 +123,6 @@ func (s *viewState) applyEnvironmentState(next core.EnvironmentState) {
 	}
 }
 
-func (s *viewState) localCLIAvailable() bool {
-	return s.ready.CLI.Status == "ok"
-}
-
 func (s *viewState) localEnvReady() bool {
 	return s.ready.CLI.Status == "ok" && s.ready.Workspace.Initialized && s.ready.Results.Exists && s.ready.Models.Exists
 }

@@ -55,7 +55,7 @@ def _canonical(value) -> str:
 
 
 def _write_json(path: Path, value) -> None:
-    atomic_write_json(path, value, allow_nan=True, mode=None, sync_parent=False)
+    atomic_write_json(path, value, mode=None, sync_parent=False)
 
 
 def acquire_output_lock(out: Path, *, wait: float = 0.0) -> int:
@@ -134,7 +134,12 @@ def _params(plan: dict, trial: Trial, suite: str) -> dict:
 
 def _attempt_dir(root: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True)
-    return root / f"attempt-{sum(1 for _ in root.iterdir()) + 1}"
+    highest = 0
+    for entry in root.iterdir():
+        name = entry.name
+        if name.startswith("attempt-") and (suffix := name.removeprefix("attempt-")).isascii() and suffix.isdigit():
+            highest = max(highest, int(suffix))
+    return root / f"attempt-{highest + 1}"
 
 
 def _speed(trial: Trial, metrics: dict) -> tuple[str | None, bool | None]:

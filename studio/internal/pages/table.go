@@ -14,16 +14,19 @@ import (
 )
 
 type pageTableState struct {
-	layout        components.TableState
-	scroll        ui.ScrollState
-	lastViewportW float32
-	Selected      *int
-	Key           func(int) any
-	Label         func(int) string
-	selectedKey   any
-	focus         ui.Handle
-	clicked       bool
-	submitted     bool
+	layout          components.TableState
+	scroll          ui.ScrollState
+	lastViewportW   float32
+	lastWinW        float32
+	lastWinH        float32
+	zeroWidthProbed bool
+	Selected        *int
+	Key             func(int) any
+	Label           func(int) string
+	selectedKey     any
+	focus           ui.Handle
+	clicked         bool
+	submitted       bool
 }
 
 func pageTableLeastWidth(c *ui.Context, s *pageTableState, columns []ui.TableColumn) float32 {
@@ -65,9 +68,9 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 		}
 	}
 	least := pageTableLeastWidth(c, s, columns)
+	winW, winH := c.Size()
 	effectiveW := s.lastViewportW
 	if effectiveW <= 0 {
-		winW, _ := c.Size()
 		effectiveW = winW
 	}
 	axes := components.ScrollVertical
@@ -79,11 +82,17 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 		prevNeedsH := s.lastViewportW > 0 && s.lastViewportW < least
 		nextNeedsH := w < least
 		s.lastViewportW = w
+		s.lastWinW, s.lastWinH = winW, winH
+		s.zeroWidthProbed = false
 		if nextNeedsH != (axes == components.ScrollBoth) || prevNeedsH != nextNeedsH {
 			c.After(time.Millisecond)
 		}
 	} else if s.lastViewportW == 0 {
-		c.After(time.Millisecond)
+		if !s.zeroWidthProbed || winW != s.lastWinW || winH != s.lastWinH {
+			s.zeroWidthProbed = true
+			s.lastWinW, s.lastWinH = winW, winH
+			c.After(time.Millisecond)
+		}
 	}
 	return viewport.Children(func() {
 		rows := make([]ui.Element, count)
@@ -347,13 +356,13 @@ func kvNode(c *ui.Context, tree ui.TreeParts, label string, value any, parent st
 			*exp = !*exp
 		}
 		k := motionAccordion
-		tk := k.tokens()
+		tk := k.Tokens(c)
 		turn := float32(0)
 		if *exp {
 			turn = 1
 		}
 		if !c.Preferences().ReduceMotion {
-			turn = row.AnimateTo("kv-chevron", turn, k.curve(tk.Duration, motionEaseOut))
+			turn = row.AnimateTo("kv-chevron", turn, k.Curve(c, tk.Duration, motionEaseOut))
 		}
 		row.Children(func() {
 			foldArrow(c, 90*turn)

@@ -156,7 +156,7 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 					Radius(t.Radius.Modal).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault),
 				t.Elevation.LG,
 			)
-			card.TransformOrigin(1, 1).Transition(exitTransition(motionToast, ui.Motion{Y: 8, Scale: .96, Opacity: 0}))
+			card.TransformOrigin(1, 1).Transition(exitTransition(c, motionToast, ui.Motion{Y: 8, Scale: .96, Opacity: 0}))
 			edgeEntrance(c, card, 1)
 			if card.OverlayShortcut(0, ui.KeyEscape) {
 				s.dismissUpdateReadyPrompt(st)
@@ -178,8 +178,7 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 					notesBtn.OnClick(func() { s.openUpdateURL(c, releaseURL) })
 				}
 				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, 0, 0, 0).Children(func() {
-					laterLabel := tr(c, "update.action.later")
-					ghostButton(c, laterLabel).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
+					ghostButton(c, tr(c, "update.action.later")).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
 					primaryButton(c, tr(c, "update.action.update_and_restart")).
 						Disabled(s.updateRPCBusy).OnClick(func() {
 						if s.effectiveUpdateWorkloads().Any() {

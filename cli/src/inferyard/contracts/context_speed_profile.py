@@ -5,7 +5,7 @@ from inferyard.contracts.json_digest import check_contracts, require_contract
 PROFILE = "context-speed.v1"
 BUNDLE_ID = "zh-context-speed"
 BUNDLE_VERSION = "2026.10.1"
-BUNDLE_CONTENT_SHA256 = "a92e8b9f9e108071d979efc598c3ed55a047220a893b9a8c85525357e6d31407"
+BUNDLE_CONTENT_SHA256 = "30a0d908dcad346823a72f647435033d6f9dc31c31a7e6f0a73bfa7cb854d1d0"
 CASES = {65536: "context-speed-64k", 131072: "context-speed-128k", 262144: "context-speed-256k"}
 GENERATION = {
     "temperature": 0, "top_p": 1, "top_k": 1, "min_p": 0, "presence_penalty": 0,

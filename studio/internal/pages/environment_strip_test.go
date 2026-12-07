@@ -106,7 +106,16 @@ func TestEnvironmentStripFailedAndBoundBlockedStates(t *testing.T) {
 	}
 	tt := testUI(s.view, 1200, 900)
 	tt.Frame()
-	requireTexts(t, tt, l10n.TR("env.strip.failed_title"), l10n.TR("common.retry"), "timeout downloading wheel")
+	requireTexts(t, tt,
+		l10n.TR("env.strip.failed_title"),
+		l10n.TR("common.retry"),
+		l10n.TR("services.exited.log_tail"),
+		l10n.TR("common.error.details"),
+		"timeout downloading wheel",
+	)
+	click(t, tt, l10n.TR("common.error.details"))
+	tt.Frame()
+	requireTexts(t, tt, "cli_upgrade_failed")
 
 	s.envState = core.EnvironmentState{
 		Seq:   3,

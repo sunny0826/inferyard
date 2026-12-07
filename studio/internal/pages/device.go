@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -125,11 +127,24 @@ func (s *viewState) refreshDevice() {
 
 func (s *viewState) deviceCollectionBlocked() bool { return s.busy || s.device.Refreshing }
 
-func parseDeviceSnapshot(raw json.RawMessage) (deviceObject, error) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil, nil
-	}
+const (
+	deviceSnapshotCacheLimit    = 32
+	deviceSnapshotCacheMaxBytes = 512 << 10
+)
+
+type deviceSnapshotCacheEntry struct {
+	snapshot deviceObject
+	err      error
+}
+
+var (
+	deviceSnapshotCacheMu    sync.RWMutex
+	deviceSnapshotCache      = map[string]deviceSnapshotCacheEntry{}
+	deviceSnapshotOrder      []string
+	deviceSnapshotParseCount atomic.Int64
+)
+
+func decodeDeviceSnapshot(raw json.RawMessage) (deviceObject, error) {
 	if !json.Valid(raw) {
 		return nil, fmt.Errorf("invalid snapshot")
 	}
@@ -137,6 +152,41 @@ func parseDeviceSnapshot(raw json.RawMessage) (deviceObject, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	return snapshot, decoder.Decode(&snapshot)
+}
+
+// parseDeviceSnapshot returns a read-only decoded device snapshot map memoized
+// by raw JSON content; callers must never mutate the returned map or nested values.
+func parseDeviceSnapshot(raw json.RawMessage) (deviceObject, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil, nil
+	}
+	if len(raw) > deviceSnapshotCacheMaxBytes {
+		deviceSnapshotParseCount.Add(1)
+		return decodeDeviceSnapshot(raw)
+	}
+	deviceSnapshotCacheMu.RLock()
+	entry, ok := deviceSnapshotCache[string(raw)]
+	deviceSnapshotCacheMu.RUnlock()
+	if ok {
+		return entry.snapshot, entry.err
+	}
+	snapshot, err := decodeDeviceSnapshot(raw)
+	deviceSnapshotParseCount.Add(1)
+	key := string(raw)
+	deviceSnapshotCacheMu.Lock()
+	if existing, found := deviceSnapshotCache[key]; found {
+		deviceSnapshotCacheMu.Unlock()
+		return existing.snapshot, existing.err
+	}
+	if len(deviceSnapshotOrder) >= deviceSnapshotCacheLimit {
+		delete(deviceSnapshotCache, deviceSnapshotOrder[0])
+		deviceSnapshotOrder = deviceSnapshotOrder[1:]
+	}
+	deviceSnapshotCache[key] = deviceSnapshotCacheEntry{snapshot: snapshot, err: err}
+	deviceSnapshotOrder = append(deviceSnapshotOrder, key)
+	deviceSnapshotCacheMu.Unlock()
+	return snapshot, err
 }
 
 type hardwareSpecItem struct {

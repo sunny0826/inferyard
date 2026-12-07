@@ -113,36 +113,37 @@ func handleRunsList(ctx context.Context, svc *core.Service, raw json.RawMessage)
 	if err != nil {
 		return nil, err
 	}
-	if !isLocalNode(args.NodeID) {
-		snap, apiE := svc.Node(args.NodeID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
+	return routeNodeResult(args.NodeID, func() (any, error) {
+		out := map[string]any{
+			"node_id": core.LocalNodeID,
+			"tasks":   svc.RunTasks(),
+		}
+		if args.IncludeHistory {
+			hist, apiE := svc.History()
+			if apiE != nil {
+				return nil, apiErr(apiE)
+			}
+			out["history"] = hist
+		}
+		if args.IncludeProgress {
+			prog, apiE := svc.Progress(ctx)
+			if apiE != nil {
+				return nil, apiErr(apiE)
+			}
+			out["progress"] = prog
+		}
+		return out, nil
+	}, func(nodeID string) (any, error) {
+		snap, err := fetchRemoteNode(svc, nodeID)
+		if err != nil {
+			return nil, err
 		}
 		return map[string]any{
-			"node_id": args.NodeID,
+			"node_id": nodeID,
 			"online":  snap.Online,
 			"jobs":    snap.Jobs,
 		}, nil
-	}
-	out := map[string]any{
-		"node_id": core.LocalNodeID,
-		"tasks":   svc.RunTasks(),
-	}
-	if args.IncludeHistory {
-		hist, apiE := svc.History()
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		out["history"] = hist
-	}
-	if args.IncludeProgress {
-		prog, apiE := svc.Progress(ctx)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		out["progress"] = prog
-	}
-	return out, nil
+	})
 }
 
 func handleRunDetail(_ context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -156,18 +157,12 @@ func handleRunDetail(_ context.Context, svc *core.Service, raw json.RawMessage) 
 	if err := requireNonEmpty(args.TaskID, "task_id"); err != nil {
 		return nil, err
 	}
-	if isLocalNode(args.NodeID) {
-		detail, apiE := svc.RunDetail(args.TaskID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return detail, nil
-	}
-	detail, apiE := svc.NodeRunDetail(args.NodeID, args.TaskID)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return detail, nil
+	return routeNode(args.NodeID,
+		func() (core.RunTaskDetail, *core.ApiError) { return svc.RunDetail(args.TaskID) },
+		func(nodeID string) (core.RunTaskDetail, *core.ApiError) {
+			return svc.NodeRunDetail(nodeID, args.TaskID)
+		},
+	)
 }
 
 func handleBenchmarkStart(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -194,18 +189,10 @@ func handleBenchmarkStart(ctx context.Context, svc *core.Service, raw json.RawMe
 			AllowSingleBundle:  args.AllowSingleBundle,
 			InitialExclusivity: args.InitialExclusivity,
 		}
-		if isLocalNode(args.NodeID) {
-			tasks, apiE := svc.StartRuns(req)
-			if apiE != nil {
-				return nil, apiErr(apiE)
-			}
-			return map[string]any{"node_id": core.LocalNodeID, "tasks": tasks}, nil
-		}
-		tasks, apiE := svc.StartNodeBenchmark(ctx, args.NodeID, req)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return map[string]any{"node_id": args.NodeID, "tasks": tasks}, nil
+		return routeNodeEnvelope(args.NodeID, "tasks",
+			func() ([]core.RunTask, *core.ApiError) { return svc.StartRuns(req) },
+			func(nodeID string) ([]core.RunTask, *core.ApiError) { return svc.StartNodeBenchmark(ctx, nodeID, req) },
+		)
 	}
 	if err := requireNonEmpty(args.ModelName, "model_name"); err != nil {
 		return nil, err
@@ -213,8 +200,44 @@ func handleBenchmarkStart(ctx context.Context, svc *core.Service, raw json.RawMe
 	if err := requireNonEmpty(args.EngineName, "engine_name"); err != nil {
 		return nil, err
 	}
-	if !isLocalNode(args.NodeID) {
-		task, apiE := svc.StartNodeCandidateBenchmark(ctx, args.NodeID, core.RemoteCandidateBenchmarkRequest{
+	return routeNodeResult(args.NodeID, func() (any, error) {
+		endpoint, pid := args.Endpoint, args.ServicePID
+		var existing *core.EngineState
+		if strings.TrimSpace(args.ServiceID) != "" {
+			st, ok := svc.ManagedService(args.ServiceID)
+			if !ok {
+				return nil, newToolError("not_found", "specified service_id not found")
+			}
+			existing = &st
+			if endpoint == "" && st.Endpoint != "" {
+				endpoint = st.Endpoint
+			}
+			if pid == 0 && st.Pid != 0 {
+				pid = st.Pid
+			}
+		}
+		candidates, apiE := svc.PrepareLocalCandidates(ctx, core.LocalCandidateRequest{
+			ModelName:     args.ModelName,
+			EngineName:    args.EngineName,
+			Bundles:       args.Bundles,
+			ServicePID:    pid,
+			Endpoint:      endpoint,
+			ReasoningMode: args.ReasoningMode,
+		})
+		if apiE != nil {
+			return nil, apiErr(apiE)
+		}
+		allowSingle := args.AllowSingleBundle != nil && *args.AllowSingleBundle
+		return apiNodeEnvelope(core.LocalNodeID, "tasks", func() ([]core.RunTask, *core.ApiError) {
+			return svc.StartCandidateRuns(core.CandidateRunsRequest{
+				Candidates:         candidates,
+				AllowSingleBundle:  allowSingle,
+				ExistingService:    existing,
+				InitialExclusivity: args.InitialExclusivity,
+			})
+		})
+	}, func(nodeID string) (any, error) {
+		return apiResult(svc.StartNodeCandidateBenchmark(ctx, nodeID, core.RemoteCandidateBenchmarkRequest{
 			ModelName:          args.ModelName,
 			EngineName:         args.EngineName,
 			Bundles:            args.Bundles,
@@ -222,50 +245,8 @@ func handleBenchmarkStart(ctx context.Context, svc *core.Service, raw json.RawMe
 			ReasoningMode:      args.ReasoningMode,
 			ReuseServiceID:     args.ServiceID,
 			InitialExclusivity: args.InitialExclusivity,
-		})
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
-	}
-	endpoint := args.Endpoint
-	pid := args.ServicePID
-	var existing *core.EngineState
-	if strings.TrimSpace(args.ServiceID) != "" {
-		st, ok := svc.ManagedService(args.ServiceID)
-		if !ok {
-			return nil, newToolError("not_found", "specified service_id not found")
-		}
-		existing = &st
-		if endpoint == "" && st.Endpoint != "" {
-			endpoint = st.Endpoint
-		}
-		if pid == 0 && st.Pid != 0 {
-			pid = st.Pid
-		}
-	}
-	candidates, apiE := svc.PrepareLocalCandidates(ctx, core.LocalCandidateRequest{
-		ModelName:     args.ModelName,
-		EngineName:    args.EngineName,
-		Bundles:       args.Bundles,
-		ServicePID:    pid,
-		Endpoint:      endpoint,
-		ReasoningMode: args.ReasoningMode,
+		}))
 	})
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	allowSingle := args.AllowSingleBundle != nil && *args.AllowSingleBundle
-	tasks, apiE := svc.StartCandidateRuns(core.CandidateRunsRequest{
-		Candidates:         candidates,
-		AllowSingleBundle:  allowSingle,
-		ExistingService:    existing,
-		InitialExclusivity: args.InitialExclusivity,
-	})
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return map[string]any{"node_id": core.LocalNodeID, "tasks": tasks}, nil
 }
 
 func handleBenchmarkControl(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -287,18 +268,12 @@ func handleBenchmarkControl(ctx context.Context, svc *core.Service, raw json.Raw
 		if err := requireNonEmpty(args.TaskID, "task_id"); err != nil {
 			return nil, err
 		}
-		if isLocalNode(args.NodeID) {
-			task, apiE := svc.CancelRun(args.TaskID)
-			if apiE != nil {
-				return nil, apiErr(apiE)
-			}
-			return task, nil
-		}
-		task, apiE := svc.CancelNodeBenchmark(ctx, args.NodeID, args.TaskID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
+		return routeNode(args.NodeID,
+			func() (core.RunTask, *core.ApiError) { return svc.CancelRun(args.TaskID) },
+			func(nodeID string) (core.RunTask, *core.ApiError) {
+				return svc.CancelNodeBenchmark(ctx, nodeID, args.TaskID)
+			},
+		)
 	case "resume":
 		if err := requireNonEmpty(args.FromRun, "from_run"); err != nil {
 			return nil, err
@@ -308,30 +283,25 @@ func handleBenchmarkControl(ctx context.Context, svc *core.Service, raw json.Raw
 			EndpointUrl: args.EndpointURL,
 			ServerPid:   args.ServerPID,
 		}
-		if isLocalNode(args.NodeID) {
-			task, apiE := svc.Resume(req)
-			if apiE != nil {
-				return nil, apiErr(apiE)
-			}
-			return task, nil
-		}
-		tasks, apiE := svc.ResumeNodeBenchmark(ctx, args.NodeID, req)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return map[string]any{"node_id": args.NodeID, "tasks": tasks}, nil
+		return routeNodeResult(args.NodeID,
+			func() (any, error) { return apiResult(svc.Resume(req)) },
+			func(nodeID string) (any, error) {
+				return apiNodeEnvelope(nodeID, "tasks", func() ([]core.RunTask, *core.ApiError) {
+					return svc.ResumeNodeBenchmark(ctx, nodeID, req)
+				})
+			},
+		)
 	case "rerun":
-		if isLocalNode(args.NodeID) {
-			return nil, newToolError("invalid_request", "use benchmark_start for local reruns; action='rerun' is for remote nodes")
+		if err := requireRemoteNode(args.NodeID, "use benchmark_start for local reruns; action='rerun' is for remote nodes"); err != nil {
+			return nil, err
 		}
-		tasks, apiE := svc.RerunNodeBenchmark(ctx, args.NodeID, core.NodeBenchmarkStartRequest{
-			ConfigPaths:       args.ConfigPaths,
-			AllowSingleBundle: args.AllowSingleBundle,
+		nodeID := normalizeNodeID(args.NodeID)
+		return apiNodeEnvelope(nodeID, "tasks", func() ([]core.RunTask, *core.ApiError) {
+			return svc.RerunNodeBenchmark(ctx, nodeID, core.NodeBenchmarkStartRequest{
+				ConfigPaths:       args.ConfigPaths,
+				AllowSingleBundle: args.AllowSingleBundle,
+			})
 		})
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return map[string]any{"node_id": args.NodeID, "tasks": tasks}, nil
 	default:
 		return nil, newToolError("invalid_request", "action must be cancel, resume, or rerun")
 	}
@@ -357,18 +327,10 @@ func handleContextSpeedStart(ctx context.Context, svc *core.Service, raw json.Ra
 		return nil, newToolError("invalid_request", "context must be positive")
 	}
 	req := core.StartContextSpeedRequest{Model: args.Model, Engine: args.Engine, Context: args.Context}
-	if isLocalNode(args.NodeID) {
-		task, apiE := svc.StartContextSpeed(req)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return task, nil
-	}
-	task, apiE := svc.StartNodeContextSpeed(ctx, args.NodeID, req)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return task, nil
+	return routeNode(args.NodeID,
+		func() (core.RunTask, *core.ApiError) { return svc.StartContextSpeed(req) },
+		func(nodeID string) (core.RunTask, *core.ApiError) { return svc.StartNodeContextSpeed(ctx, nodeID, req) },
+	)
 }
 
 func handleContextSpeedGet(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -380,25 +342,13 @@ func handleContextSpeedGet(ctx context.Context, svc *core.Service, raw json.RawM
 		return nil, err
 	}
 	if strings.TrimSpace(args.TaskID) == "" {
-		if !isLocalNode(args.NodeID) {
-			return nil, newToolError("invalid_request", "task_id is required for remote nodes")
+		if err := requireLocalNode(args.NodeID, "task_id is required for remote nodes"); err != nil {
+			return nil, err
 		}
-		tasks, apiE := svc.ContextSpeedHistory()
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return map[string]any{"node_id": core.LocalNodeID, "tasks": tasks}, nil
+		return apiNodeEnvelope(core.LocalNodeID, "tasks", svc.ContextSpeedHistory)
 	}
-	if isLocalNode(args.NodeID) {
-		res, apiE := svc.ReadContextSpeed(ctx, args.TaskID)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return res, nil
-	}
-	res, apiE := svc.ReadNodeContextSpeed(ctx, args.NodeID, args.TaskID)
-	if apiE != nil {
-		return nil, apiErr(apiE)
-	}
-	return res, nil
+	return routeNodeResult(args.NodeID,
+		func() (any, error) { return apiResult(svc.ReadContextSpeed(ctx, args.TaskID)) },
+		func(nodeID string) (any, error) { return apiResult(svc.ReadNodeContextSpeed(ctx, nodeID, args.TaskID)) },
+	)
 }

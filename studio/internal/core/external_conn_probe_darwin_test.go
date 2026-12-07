@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"inferyard/studio/internal/core/proctree"
 	"io"
 	"net"
 	"os"
@@ -176,15 +177,15 @@ func TestProcessStartTicksTreatsZombieAndExitingStatesAsNotExistOnDarwin(t *test
 		{"UE", false, true}, {"RE+", false, true}, {"?E", false, true},
 		{"S+", false, false}, {"R", false, false},
 	} {
-		if dead, exiting := classifyDarwinPSState(tc.raw); dead != tc.wantDead || exiting != tc.wantExit {
-			t.Fatalf("classifyDarwinPSState(%q) = (%v, %v), want (%v, %v)", tc.raw, dead, exiting, tc.wantDead, tc.wantExit)
+		if dead, exiting := proctree.ClassifyDarwinPSState(tc.raw); dead != tc.wantDead || exiting != tc.wantExit {
+			t.Fatalf("ClassifyDarwinPSState(%q) = (%v, %v), want (%v, %v)", tc.raw, dead, exiting, tc.wantDead, tc.wantExit)
 		}
 	}
 	cmd := exec.Command("/usr/bin/true")
 	must(t, cmd.Start())
 	defer func() { _ = cmd.Wait() }()
-	wait(t, func() bool { return isZombieOrExitedDarwinPID(int64(cmd.Process.Pid)) })
-	if _, err := processStartTicks(int64(cmd.Process.Pid)); !errors.Is(err, os.ErrNotExist) {
+	wait(t, func() bool { return proctree.IsZombieOrExitedDarwinPID(int64(cmd.Process.Pid)) })
+	if _, err := proctree.StartTicks(int64(cmd.Process.Pid)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected os.ErrNotExist for unreaped zombie PID %d, got %v", cmd.Process.Pid, err)
 	}
 }

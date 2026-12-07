@@ -210,7 +210,7 @@ func (s *viewState) renderNodeConfigCleanupDialog(c *ui.Context) {
 		if _, err := clean(s.nodeContext(), node.Record.NodeID); err != nil {
 			return "", err
 		}
-		s.updateView(s.syncNodeState)
+		s.syncNodeStateFromBG(false)
 		return l10n.TR("nodes.settings.clean_done"), nil
 	})
 }
@@ -296,7 +296,7 @@ func (s *viewState) upgradeRemoteNode(node core.NodeSnapshot) {
 		if err != nil {
 			return "", nodeUpgradeError(err)
 		}
-		s.updateView(s.syncNodeState)
+		s.syncNodeStateFromBG(false)
 		return l10n.TRf("nodes.upgrade.done", "node", nodeDisplayName(node), "version", strings.TrimPrefix(record.CLIVersion, "v")), nil
 	})
 }

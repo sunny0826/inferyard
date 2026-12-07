@@ -162,7 +162,7 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 	if apiErr := s.lockReports(ctx); apiErr != nil {
 		return ReportSummary{}, apiErr
 	}
-	defer s.reportMu.Unlock()
+	defer s.unlockReports()
 	root := *s.reportsRoot(u)
 	if os.MkdirAll(root, 0700) != nil {
 		return ReportSummary{}, Err("internal_error")
@@ -201,14 +201,21 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 }
 
 func (s *Service) lockReports(ctx context.Context) *ApiError {
-	for !s.reportMu.TryLock() {
-		select {
-		case <-ctx.Done():
-			return Err("cancelled")
-		case <-time.After(100 * time.Millisecond):
-		}
+	select {
+	case <-ctx.Done():
+		return Err("cancelled")
+	default:
 	}
-	return nil
+	select {
+	case s.reportSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return Err("cancelled")
+	}
+}
+
+func (s *Service) unlockReports() {
+	<-s.reportSem
 }
 
 func (s *Service) ReportFile(relative string) (string, *ApiError) {

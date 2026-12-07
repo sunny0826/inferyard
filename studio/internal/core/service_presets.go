@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/url"
 	"os"
@@ -348,14 +347,17 @@ func readServicePresetsFile(path string) []ServicePreset {
 
 func writeServicePresetsFile(path string, presets []ServicePreset) error {
 	if path == "" {
-		return errors.New("presets path unavailable")
+		return Err("io_error")
 	}
 	sort.SliceStable(presets, func(i, j int) bool { return presets[i].LastStartedAt > presets[j].LastStartedAt })
 	raw, err := json.MarshalIndent(servicePresetStore{Version: 1, Presets: presets}, "", "  ")
 	if err != nil {
-		return err
+		return Err("io_error")
 	}
-	return writeFileAtomicPath(path, raw, 0o700, 0)
+	if err := writeFileAtomicPath(path, raw, 0o700, 0); err != nil {
+		return Err("io_error")
+	}
+	return nil
 }
 
 func (s *Service) RecentServices() []ServicePreset { return s.RecentNodeServices(LocalNodeID) }
@@ -367,7 +369,7 @@ func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
 	}
 	preset.Model, preset.Engine = strings.TrimSpace(preset.Model), strings.TrimSpace(preset.Engine)
 	if preset.Model == "" || preset.Engine == "" {
-		return ServicePreset{}, errors.New("model and engine are required")
+		return ServicePreset{}, Err("invalid_input")
 	}
 	cleaned, apiErr := validateServiceLaunchParams(preset.Port, preset.GPULayers, preset.Threads, preset.ExtraArgs)
 	if apiErr != nil {

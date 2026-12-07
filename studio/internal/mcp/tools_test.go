@@ -229,4 +229,23 @@ func TestReadOnlyDomainsAndExplicitOptionContracts(t *testing.T) {
 	}); !isErr || res["code"] != "invalid_request" {
 		t.Fatalf("expected invalid_request for non-enum pairing option, got isErr=%v res=%v", isErr, res)
 	}
+
+	// Local-only vs remote-only routing guards remain intact across tools.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"service_start", map[string]any{"node_id": "node-1", "candidate": "/tmp/c.toml"}},
+		{"service_stop", map[string]any{"node_id": "node-1", "primary_engine": true}},
+		{"service_logs", map[string]any{"node_id": "node-1", "primary_engine": true}},
+		{"benchmark_control", map[string]any{"node_id": "local", "action": "rerun"}},
+		{"context_speed_get", map[string]any{"node_id": "node-1"}},
+		{"download_start", map[string]any{"node_id": "local", "mode": "node"}},
+		{"download_control", map[string]any{"node_id": "node-1", "action": "retry", "task_id": "t1"}},
+	} {
+		res, isErr := callTool(t, h, tc.name, tc.args)
+		if !isErr || res["code"] != "invalid_request" {
+			t.Fatalf("%s(%v) expected invalid_request, got isErr=%v res=%v", tc.name, tc.args, isErr, res)
+		}
+	}
 }

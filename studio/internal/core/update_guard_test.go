@@ -24,7 +24,7 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 	})
 	_, err := tamperSvc.CheckForUpdate(context.Background())
 	must(t, err)
-	_, err = tamperSvc.DownloadUpdate(context.Background())
+	_, err = tamperSvc.updater.downloadUpdate(context.Background(), true)
 	must(t, err)
 	tamperSvc.updater.mu.Lock()
 	artifactPath := tamperSvc.updater.stagedArtifact
@@ -51,15 +51,15 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 		}
 	})
 	configureTestService(applySvc, t.TempDir(), os.Args[0])
-	applySvc.exec = func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if out, ok := version(args); ok {
+	applySvc.setExec(func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
+		if out, ok := cliVersionReply(args); ok {
 			return out, nil
 		}
 		return inferyard.Execution{}, nil
-	}
+	})
 	_, err = applySvc.CheckForUpdate(context.Background())
 	must(t, err)
-	_, err = applySvc.DownloadUpdate(context.Background())
+	_, err = applySvc.updater.downloadUpdate(context.Background(), true)
 	must(t, err)
 	applyDone := make(chan error, 1)
 	go func() { _, applyErr := applySvc.ApplyUpdate(context.Background(), false); applyDone <- applyErr }()
@@ -119,7 +119,7 @@ func TestUpdateActiveWorkloadGuardAndUnwritableFallback(t *testing.T) {
 
 	_, err := s.CheckForUpdate(context.Background())
 	must(t, err)
-	_, err = s.DownloadUpdate(context.Background())
+	_, err = s.updater.downloadUpdate(context.Background(), true)
 	must(t, err)
 
 	s.mu.Lock()
@@ -139,7 +139,7 @@ func TestUpdateActiveWorkloadGuardAndUnwritableFallback(t *testing.T) {
 	mustExist(t, st.FallbackPath)
 
 	allowWrite.Store(true)
-	_, err = s.DownloadUpdate(context.Background())
+	_, err = s.updater.downloadUpdate(context.Background(), true)
 	must(t, err)
 	st, err = s.ApplyUpdate(context.Background(), true)
 	if err != nil || st.State != UpdateApplying || !applied.Load() {

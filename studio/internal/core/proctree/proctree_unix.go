@@ -1,9 +1,10 @@
 //go:build darwin || linux
 
-package core
+package proctree
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"strconv"
@@ -12,7 +13,8 @@ import (
 	"time"
 )
 
-func lockOwnerFile(f *os.File) error {
+// LockFile acquires an exclusive advisory lock on f, retrying across EINTR.
+func LockFile(f *os.File) error {
 	for {
 		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != syscall.EINTR {
 			return err
@@ -20,18 +22,35 @@ func lockOwnerFile(f *os.File) error {
 	}
 }
 
-func unlockOwnerFile(f *os.File) { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }
+// UnlockFile releases the advisory lock on f.
+func UnlockFile(f *os.File) { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }
 
-func isolateEngineProcess(cmd *exec.Cmd) error {
+// IsolateProcess places cmd into its own session so it survives parent signal groups cleanly.
+func IsolateProcess(cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return nil
+}
+
+// ConfigureSubprocessGroup puts cmd in its own process group and configures cancellation to SIGKILL the group.
+func ConfigureSubprocessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = 3 * time.Second
 }
 
 func runPSBounded(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/ps", args...)
-	var output boundedProcessOutput
+	var output BoundedOutput
 	cmd.Stdout = &output
 	if err := cmd.Run(); err != nil {
 		return "", err
@@ -39,12 +58,13 @@ func runPSBounded(args ...string) (string, error) {
 	return output.String(), nil
 }
 
-func engineProcessTable() ([]engineProcessRow, error) {
+// Table returns a snapshot of all processes with PID, PPID, and PGID.
+func Table() ([]Row, error) {
 	out, err := runPSBounded("-axo", "pid=,ppid=,pgid=")
 	if err != nil {
 		return nil, err
 	}
-	var rows []engineProcessRow
+	var rows []Row
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
@@ -61,12 +81,13 @@ func engineProcessTable() ([]engineProcessRow, error) {
 			}
 			vals[i] = n
 		}
-		rows = append(rows, engineProcessRow{vals[0], vals[1], vals[2]})
+		rows = append(rows, Row{PID: vals[0], Parent: vals[1], Group: vals[2]})
 	}
 	return rows, nil
 }
 
-func readEngineProcessGroup(pid int64) (int64, error) {
+// ReadGroup returns the OS process group ID for pid.
+func ReadGroup(pid int64) (int64, error) {
 	out, err := runPSBounded("-p", strconv.FormatInt(pid, 10), "-o", "pgid=")
 	if err != nil {
 		return 0, err
@@ -74,7 +95,8 @@ func readEngineProcessGroup(pid int64) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(out), 10, 64)
 }
 
-func readEngineProcessParent(pid int64) (int64, error) {
+// ReadParent returns the OS parent PID for pid.
+func ReadParent(pid int64) (int64, error) {
 	out, err := runPSBounded("-p", strconv.FormatInt(pid, 10), "-o", "ppid=")
 	if err != nil {
 		return 0, err

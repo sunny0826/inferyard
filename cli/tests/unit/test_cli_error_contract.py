@@ -13,7 +13,7 @@ import pytest
 
 from inferyard import cli
 from inferyard.application import engine_check as engine_check_app
-from inferyard.application import serve as serve_app
+from inferyard.application.preparation import execute_serve
 from inferyard.application.types import CommandRequest
 from inferyard.contracts.redaction import redact_argv_secrets, redact_sensitive_text
 from inferyard.contracts.schemas import export_schema
@@ -110,7 +110,7 @@ def test_serve_prepare_forwards_context_limit_details(tmp_path: Path) -> None:
         (CommandRequest("serve prepare", model_path=dir_model, installation=inst, context_size=32768, out=tmp_path / "out-dir"), {"requested_context_size": 32768, "max_context_size": 8192}),
     ]
     for req, want_details in cases:
-        code, res = serve_app.execute(req)
+        code, res = execute_serve(req)
         assert code == 2 and res.limitations == ("model_context_unsupported",) and res.details == want_details
 
 

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 )
 
@@ -88,12 +89,12 @@ func primaryButton(c *ui.Context, label string) ui.Element {
 func dangerButton(c *ui.Context, label string) ui.Element { return dangerButtonSized(c, sizeMD, label) }
 
 func dangerButtonSized(c *ui.Context, size controlSize, label string) ui.Element {
-	theme, danger, bp := c.Theme(), tokens(c).State.Danger, paletteFor(c.Theme().Dark).buttons
+	theme, danger, bp := c.Theme(), tokens(c).State.Danger, paletteFor(c, c.Theme().Dark).Buttons
 	b := styleButtonSize(c, components.Button(c, label, components.ButtonOutline), size)
 	restBg, hovBg, prsBg := theme.Surface.Mix(danger, .10), theme.Surface.Mix(danger, .18), theme.Surface.Mix(danger, .28)
 	bdr, fg := danger.Alpha(.7), danger.Mix(theme.Text, .2)
-	if bp.dangerBg.A > 0 && !c.Preferences().HighContrast {
-		restBg, hovBg, prsBg, bdr, fg = bp.dangerBg, bp.dangerHover, bp.dangerPressed, bp.dangerBorder, bp.dangerFg
+	if bp.DangerBg.A > 0 && !c.Preferences().HighContrast {
+		restBg, hovBg, prsBg, bdr, fg = bp.DangerBg, bp.DangerHover, bp.DangerPressed, bp.DangerBorder, bp.DangerFg
 	}
 	applyTactileButtonMaterial(c, b, tactileLightTintedTokens(restBg, hovBg, prsBg, bdr, bdr, bdr, fg, theme.Dark), tactileButtonMetricsFor(c, size))
 	return b
@@ -101,26 +102,26 @@ func dangerButtonSized(c *ui.Context, size controlSize, label string) ui.Element
 
 func solidDangerButton(c *ui.Context, label string) ui.Element {
 	t, dark := tokens(c), c.Theme().Dark
-	bp := paletteFor(dark).buttons
+	bp := paletteFor(c, dark).Buttons
 	b := styleButtonSize(c, components.Button(c, label, components.ButtonPrimary), sizeMD)
-	bg := firstColor(bp.dangerSolid, t.Color.Danger.Solid)
-	applyTactileButtonMaterial(c, b, tactileSolidVariantTokens(bg, firstColor(bp.dangerSolidHover, bg), firstColor(bp.dangerSolidPressed, bg), ui.Hex("#ffffff"), dark), tactileButtonMetricsFor(c, sizeMD))
+	bg := firstColor(bp.DangerSolid, t.Color.Danger.Solid)
+	applyTactileButtonMaterial(c, b, tactileSolidVariantTokens(bg, firstColor(bp.DangerSolidHover, bg), firstColor(bp.DangerSolidPressed, bg), ui.Hex("#ffffff"), dark), tactileButtonMetricsFor(c, sizeMD))
 	return b
 }
 
 func quietDangerButtonTokens(c *ui.Context, hovMix, prsMix, hovBdrA, prsBdrA float32) tactileVariantTokens {
 	theme, danger := c.Theme(), tokens(c).State.Danger
-	bp, baseSec := paletteFor(theme.Dark).buttons, tactileSecondaryTokens(theme.Dark)
+	bp, baseSec := paletteFor(c, theme.Dark).Buttons, tactileSecondaryTokens(theme.Dark)
 	fg := danger.Mix(theme.Text, .18)
 	hovBg, prsBg := theme.Surface.Mix(danger, hovMix), theme.Surface.Mix(danger, prsMix)
 	hovBorder, prsBorder := danger.Alpha(hovBdrA), danger.Alpha(prsBdrA)
 	if !c.Preferences().HighContrast {
-		fg = firstColor(bp.dangerFg, fg)
-		if bp.dangerBg.A > 0 {
-			hovBg, hovBorder = bp.dangerBg, bp.dangerBorder
+		fg = firstColor(bp.DangerFg, fg)
+		if bp.DangerBg.A > 0 {
+			hovBg, hovBorder = bp.DangerBg, bp.DangerBorder
 		}
-		if bp.dangerPressed.A > 0 {
-			prsBg, prsBorder = bp.dangerPressed, bp.dangerBorder
+		if bp.DangerPressed.A > 0 {
+			prsBg, prsBorder = bp.DangerPressed, bp.DangerBorder
 		}
 	}
 	vt := tactileLightTintedTokens(baseSec.Rest.FaceTo, hovBg, prsBg, baseSec.Rest.Edge, hovBorder, prsBorder, fg, theme.Dark)
@@ -143,10 +144,7 @@ func activitySpinner(c *ui.Context, label string) ui.Element {
 	return dotLoader(c, dots.PatternOrbit, 16, tokens(c).Color.Active.Solid, label)
 }
 
-func compactLayout(c *ui.Context) bool {
-	width, _ := c.Size()
-	return width < 1050 || c.Preferences().TextScale > 1
-}
+func compactLayout(c *ui.Context) bool { return design.CompactLayout(c) }
 
 func progressValue(done int64, total *int64) float64 {
 	if total == nil || *total <= 0 || done < 0 || done > *total {

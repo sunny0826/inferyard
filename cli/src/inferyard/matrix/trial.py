@@ -8,6 +8,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from inferyard._io import atomic_write_json
+
 
 @dataclass(frozen=True, slots=True)
 class TrialOutcome:
@@ -117,9 +119,7 @@ class NodeTrialExecutor:
             record = build_initial_candidate_record(job_id, spec, queued=False)
 
             def save(current: dict) -> None:
-                (job_dir / "job.json").write_text(
-                    json.dumps(current, indent=2, default=str) + "\n", encoding="utf-8"
-                )
+                atomic_write_json(job_dir / "job.json", current, mode=None, sync_parent=False)
 
             async def event(_name: str, _payload: dict) -> None:
                 return None

@@ -2,7 +2,6 @@ package pages
 
 import (
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -14,26 +13,33 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-var (
-	frameViewMu    sync.RWMutex
-	frameViewOwner *viewState
-)
-
-func activeFrameViewState() *viewState {
-	frameViewMu.RLock()
-	defer frameViewMu.RUnlock()
-	return frameViewOwner
+func frameViewOwnerSlot(c *ui.Context) **viewState {
+	if c == nil {
+		return nil
+	}
+	root := c.Root()
+	if !root.Valid() {
+		return nil
+	}
+	return ui.Local(root, "pages.frame_view_owner", func() *viewState { return nil })
 }
 
-func (s *viewState) bindFrameViewState() func() {
-	frameViewMu.Lock()
-	prev := frameViewOwner
-	frameViewOwner = s
-	frameViewMu.Unlock()
+func activeFrameViewState(c *ui.Context) *viewState {
+	if slot := frameViewOwnerSlot(c); slot != nil {
+		return *slot
+	}
+	return nil
+}
+
+func (s *viewState) bindFrameViewState(c *ui.Context) func() {
+	slot := frameViewOwnerSlot(c)
+	if slot == nil {
+		return func() {}
+	}
+	prev := *slot
+	*slot = s
 	return func() {
-		frameViewMu.Lock()
-		frameViewOwner = prev
-		frameViewMu.Unlock()
+		*slot = prev
 	}
 }
 
@@ -151,7 +157,7 @@ func (s *viewState) openLocalEngineWizard(family string) {
 }
 
 func (s *viewState) contentView(c *ui.Context) {
-	defer s.bindFrameViewState()()
+	defer s.bindFrameViewState(c)()
 	page := canonicalPageID(s.selected)
 	if page != "reports" && s.openedReport != nil && s.openedReport.svgStage != nil {
 		s.openedReport.releaseSVGStage()
@@ -161,10 +167,10 @@ func (s *viewState) contentView(c *ui.Context) {
 	s.clearPromptOnNavigation()
 	t := tokens(c)
 	root := ui.Column(c).Lang(uiLang(c)).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0)
-	swap := beginViewSwap(root, page, pageOrder(page), false)
+	swap := beginViewSwap(c, root, page, pageOrder(page), false)
 	root.Children(func() {
 		scroll := ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page)
-		swap.enter(c, scroll)
+		swap.Enter(c, scroll)
 		scroll.Children(func() {
 			ui.Column(c).Gap(t.Density.Section).Children(func() {
 				s.feedback(c)
@@ -181,10 +187,10 @@ func (s *viewState) contentView(c *ui.Context) {
 					s.enginesPageView(c)
 				case "benchmarks":
 					host := ui.Column(c).FillWidth().Gap(t.Density.Section)
-					detail := beginViewSwap(host, s.detailID, pick(s.detailID != "", 1, 0), true)
+					detail := beginViewSwap(c, host, s.detailID, pick(s.detailID != "", 1, 0), true)
 					host.Children(func() {
 						view := ui.Column(c.Key("benchmarks-view-" + s.detailID)).FillWidth().Gap(t.Density.Section)
-						detail.enter(c, view)
+						detail.Enter(c, view)
 						view.Children(func() {
 							if s.detailID != "" {
 								s.detailView(c)

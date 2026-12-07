@@ -144,25 +144,6 @@ BUNDLE = obj(
         "task_protocol",
     ],
 )
-
-
-BUNDLE["properties"]["case_review_records"] = array(
-    obj(
-        {
-            "definition": enum("case-review.v1"),
-            "case_id": IDENTIFIER,
-            "content_sha256": HASH,
-            "reviewer": LABEL,
-            "reviewed_at": LABEL,
-            "conclusion": enum("approved", "rejected"),
-        }
-    )
-)
-
-
-BUNDLE["properties"]["review_provenance"] = array(
-    obj({"source_json": LABEL, "source_sha256": HASH, "source_content_sha256": HASH}), 1
-)
 SCORE = obj(
     {
         "scorer_version": LABEL,

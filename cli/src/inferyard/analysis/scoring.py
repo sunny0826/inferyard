@@ -175,7 +175,7 @@ def _structured(case, answer, result, validator):
         result["rule_results"].append(_rule(f"field:{path}", pointer(rules["expected"], path), observed, passed))
 
 
-SCORERS = {"qa": _qa, "math": _math, "classification": _classification, "structured": _structured}
+SCORERS = {"qa": _qa, "math": _math, "classification": _classification}
 
 
 def _identify(result, identity, version):

@@ -76,30 +76,6 @@ func (s *viewState) renderServicesKPIStrip(c *ui.Context) {
 	})
 }
 
-func (s *viewState) servicesSummaryLine(c *ui.Context) string {
-	isRemote, active, preparing := s.remoteView(), s.activeManagedServices(), s.pendingStandalonePreparations()
-	status := tr(c, "services.page.summary_idle")
-	switch {
-	case len(active) > 1:
-		status = trf(c, "services.page.summary_running_count", "count", len(active))
-	case len(active) == 1:
-		status = tr(c, "services.page.summary_running")
-	case len(preparing) > 0:
-		status = tr(c, "sidebar.status.service_starting")
-	case !isRemote && (s.hasOrphanService("") || s.engineState.State == "orphaned"):
-		status = tr(c, "services.page.summary_orphaned")
-	case !isRemote && s.engineState.State == "failed":
-		status = tr(c, "services.page.summary_failed")
-	}
-	parts := []string{status}
-	if mem := s.currentMemorySummary(); mem.Known {
-		parts = append(parts, trf(c, "services.page.summary_memory_budget", "used", fmt.Sprintf("%.1f", mem.UsedGB), "remaining", fmt.Sprintf("%.1f", mem.RemainingGB)))
-	} else if avail, total, ok := s.deviceSnapshotMemoryStrings(c); ok && avail != "" && total != "" {
-		parts = append(parts, trf(c, "services.page.summary_memory", "available", avail, "total", total))
-	}
-	return joinParts(parts)
-}
-
 type pendingServicePrep struct {
 	model       string
 	engine      string

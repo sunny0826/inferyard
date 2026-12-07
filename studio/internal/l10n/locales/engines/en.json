@@ -49,7 +49,7 @@
   "engine.local.lmstudio_pid": "LM Studio Background PID",
   "engine.local.lmstudio_prompt": "Start the LM Studio server and load the selected model first, then enter its PID and service endpoint.",
   "engine.local.remove_registration": "Unregister",
-  "engine.local.schema_desc": "Set definition to local-engine-installation.v1 and provide absolute paths for family, executable, working_directory, runtime_roots, and environment.",
+  "engine.local.schema_desc": "Provide the engine family, executable path, working directory, runtime directories, and environment variables as absolute paths in the JSON file.",
   "engine.local.schema_fold": "installation.json Field Reference",
   "engine.local.service_choice": "PID {pid} · {endpoint} · {count, plural, one {{count} model} other {{count} models}}",
   "engine.local.toast.recheck_started": "Started re-verifying engines",

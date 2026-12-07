@@ -353,7 +353,7 @@ class NodeRPC:
 
     @classmethod
     def _install_engine(cls, destination: Path, params: dict, *, progress_stream: bool) -> dict:
-        from inferyard.application.engine_prepare import execute
+        from inferyard.application.preparation import execute_engine_prepare
         from inferyard.application.types import CommandRequest
 
         if _uses_managed_venv(params):
@@ -362,7 +362,7 @@ class NodeRPC:
         if not isinstance(source, str) or not source:
             raise ValueError("engine source URL is required")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        code, result = execute(CommandRequest(
+        code, result = execute_engine_prepare(CommandRequest(
             "engine prepare", engine_source_url=source, out=destination,
             expected_sha256=params.get("expected_sha256"),
             runtime_profile=params.get("runtime_profile"),
@@ -406,10 +406,23 @@ class NodeRPC:
     def _clean(self, params: dict) -> dict:
         if not params.get("target"):
             return self._managed_clean()
+        self._require_no_active_jobs()
+        raw = params["target"]
+        if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+            raise ValueError("asset_delete_not_found")
+        target = Path(raw).absolute()
+        check_targets = [target]
+        if (workspace := owning_workspace(target, self._workspaces())) is not None and ".." not in target.parts:
+            with suppress(OSError, ValueError):
+                check_no_symlink_ancestors(target, workspace, "asset_delete_symlink_refused")
+                if (unit := managed_delete_unit(target, workspace)) != target:
+                    check_targets.append(unit)
+        if any(not cand.is_symlink() and cand.exists() and is_engine_dir_in_use(cand, self.supervisor) for cand in check_targets):
+            raise RPCError("service_active", "asset is in use by an active service")
         from inferyard.platforms.asset_cleanup import delete_asset_safely
 
         return delete_asset_safely(
-            Path(params["target"]).absolute(),
+            target,
             allowed_roots=[self.workspace / name for name in MANAGED_SUBDIRS],
             protected_roots=[self.state_dir / "jobs", self.state_dir / "services"],
         )

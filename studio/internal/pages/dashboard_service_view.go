@@ -43,12 +43,19 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 				secondaryCaption(c, tr(c, "dashboard.engine_log.preview_none"))
 				return
 			}
-			var tail string
-			var err error
-			if w.service != nil {
-				tail, err = w.service.EngineLogTail(logPath, 20)
-			} else {
-				tail, err = core.ReadLogTail(logPath, 20)
+			if strings.TrimSpace(logPath) == "" {
+				secondaryCaption(c, tr(c, "dashboard.engine_log.empty"))
+				return
+			}
+			svc := w.service
+			tail, err, loaded := w.cachedLogTail("engine:"+logPath, func() (string, error) {
+				if svc != nil {
+					return svc.EngineLogTail(logPath, 20)
+				}
+				return core.ReadLogTail(logPath, 20)
+			})
+			if !loaded {
+				return
 			}
 			if err != nil {
 				ui.Text(c, trf(c, "dashboard.engine_log.read_failed", "error", err.Error())).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
@@ -67,8 +74,6 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 		})
 	})
 }
-
-func (w *viewState) serviceView(c *ui.Context) { w.serviceViewWithBar(c, true) }
 
 func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 	t := tokens(c)
@@ -266,7 +271,7 @@ func runBindingChain(ctx context.Context, workspace string, jobs []bindingJob, p
 				}
 				one := *p
 				one.Bundles = []inferyard.BundleProgress{b}
-				view := viewState{progress: &one, candidate: job.candidate}
+				view := viewState{benchmarksViewState: benchmarksViewState{progress: &one, candidate: job.candidate}}
 				if command, e = view.bindCommand(strconv.FormatInt(pid, 10), endpoint); e != nil {
 					return job.bundle, e
 				}

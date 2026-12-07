@@ -168,8 +168,8 @@ func TestReportsCardsAndHeaderGeometryAcrossAllFontSizes(t *testing.T) {
 	setTestFontSize(t, "")
 	rawIdx, _ := coreReportFromFixture(t)
 
-	for _, spec := range studioFontSizeSpecs {
-		setActiveFontSize(spec.id)
+	for _, spec := range studioFontSizeSpecs() {
+		setActiveFontSize(spec.ID)
 		for _, width := range []int{800, 1120} {
 			s := sweepLauncherState()
 			rec := sweepResultFixture()
@@ -192,7 +192,7 @@ func TestReportsCardsAndHeaderGeometryAcrossAllFontSizes(t *testing.T) {
 			batchRect := requireFind(t, tt, l10n.Tf(l10n.LanguageZhHans, "reports.list.open_batch_aria", "id", "rep-geom-0"))
 			openRect := requireFind(t, tt, l10n.Tf(l10n.LanguageZhHans, "reports.list.open_aria", "id", "rep-geom-0"))
 			if batchRect.W != batchRect.H || batchRect.W != openRect.W || batchRect.Y != openRect.Y || batchRect.X+batchRect.W > openRect.X {
-				t.Fatalf("font=%s width=%d: misaligned card buttons batch=%+v open=%+v", spec.id, width, batchRect, openRect)
+				t.Fatalf("font=%s width=%d: misaligned card buttons batch=%+v open=%+v", spec.ID, width, batchRect, openRect)
 			}
 
 			idxCopy := rawIdx
@@ -204,11 +204,11 @@ func TestReportsCardsAndHeaderGeometryAcrossAllFontSizes(t *testing.T) {
 			hdrBatchRect := requireFind(t, tt, l10n.TR("sweep.history.open_batch"))
 			titleRect := requireFind(t, tt, longModel)
 			if hdrBatchRect.Y < 0 || hdrBatchRect.Y+hdrBatchRect.H > headerHeight || hdrBatchRect.X+hdrBatchRect.W > float32(width) || hdrBatchRect.X < titleRect.X+titleRect.W {
-				t.Fatalf("font=%s width=%d: header batch button %+v clipped or overlaps title %+v (h=%.1f)", spec.id, width, hdrBatchRect, titleRect, headerHeight)
+				t.Fatalf("font=%s width=%d: header batch button %+v clipped or overlaps title %+v (h=%.1f)", spec.ID, width, hdrBatchRect, titleRect, headerHeight)
 			}
 			srcBatchRect := requireFind(t, tt, l10n.Tf(l10n.LanguageZhHans, "reports.list.open_batch_aria", "id", sweepShortID(rec.ID)))
 			if srcBatchRect.W != srcBatchRect.H || srcBatchRect.W != openRect.W {
-				t.Fatalf("font=%s width=%d: source card batch button %+v != %+v", spec.id, width, srcBatchRect, openRect)
+				t.Fatalf("font=%s width=%d: source card batch button %+v != %+v", spec.ID, width, srcBatchRect, openRect)
 			}
 		}
 	}

@@ -104,16 +104,6 @@ def _lsof_subprocess_records(pid, selectors):
         raise PreflightError("listener_identity_unavailable") from exc
 
 
-def lsof_records(pid, selectors):
-    if (
-        subprocess.run is _DEFAULT_SUBPROCESS_RUN
-        and selectors
-        and all(s.startswith(("-iTCP", "-sTCP:")) for s in selectors)
-    ):
-        return tcp_listener_records(pid)
-    return _lsof_subprocess_records(pid, selectors)
-
-
 def matching_listener(row, address, port):
     try:
         target = ipaddress.ip_address(address)

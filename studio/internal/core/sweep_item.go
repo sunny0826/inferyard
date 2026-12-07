@@ -5,8 +5,11 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
+
+const sweepShutdownStopTimeout = 6 * time.Second
 
 type sweepItemOutcome int
 
@@ -228,8 +231,32 @@ func (s *Service) awaitSweepRunTerminal(t sweepTarget, taskID string) (RunTask, 
 }
 
 func (s *Service) stopSweepService(t sweepTarget, rec *SweepRecord, it *SweepItem, serviceID string) bool {
-	stopCtx, cancel := context.WithTimeout(context.Background(), sweepStopTimeout)
+	timeout := sweepStopTimeout
+	closing := s.Closing()
+	if closing {
+		timeout = sweepShutdownStopTimeout
+	}
+	stopCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	if !closing && s.ctx != nil {
+		var timerMu sync.Mutex
+		var shutdownTimer *time.Timer
+		stopWatch := context.AfterFunc(s.ctx, func() {
+			timerMu.Lock()
+			if stopCtx.Err() == nil {
+				shutdownTimer = time.AfterFunc(sweepShutdownStopTimeout, cancel)
+			}
+			timerMu.Unlock()
+		})
+		defer func() {
+			stopWatch()
+			timerMu.Lock()
+			if shutdownTimer != nil {
+				shutdownTimer.Stop()
+			}
+			timerMu.Unlock()
+		}()
+	}
 	apiErr := t.StopService(stopCtx, rec.ID, serviceID)
 	if apiErr == nil {
 		return true

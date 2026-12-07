@@ -19,7 +19,7 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 	if s.openedReport == nil || s.openedReport.index == nil || len(s.openedReport.index.Runs) != 7 {
 		t.Fatalf("expected 7 runs in compare-report scene, got %+v", s.openedReport)
 	}
-	assertHasTexts(t, tt, "compare-report", "批次运行总览", "7 次运行", "Preview-Model-Q4.gguf", "Qwen3.6-35B-A3B-8bit", "Qwen3.8-Flash-Next-Q2_0", "PolyStrata · 8K", "vLLM · 32K")
+	assertHasTexts(t, tt, "compare-report", l10n.TR("reports.batch.title"), l10n.TRf("reports.list.run_count", "count", 7), "Preview-Model-Q4.gguf", "Qwen3.6-35B-A3B-8bit", "Qwen3.8-Flash-Next-Q2_0", "PolyStrata · 8K", "vLLM · 32K")
 	if tt.HasText("local_openai_v1") || tt.HasText("9bc1426d6ed44958aa101cc76faee991") {
 		t.Fatalf("raw adapter or UUID leaked: %v", tt.Texts())
 	}
@@ -60,11 +60,11 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 	click(t, tt, l10n.TR("reports.detail.back"))
 	tt.Frame()
 	expandToggle := l10n.TRf("reports.list.expand_runs", "count", 7)
-	assertHasTexts(t, tt, "reports-list", "Preview-Model-Q4.gguf 等 7 个模型", expandToggle)
+	assertHasTexts(t, tt, "reports-list", l10n.TRf("reports.list.multi_model_heading", "model", "Preview-Model-Q4.gguf", "count", 7), expandToggle)
 	click(t, tt, expandToggle)
 	tt.Frame()
 	settleMotion(tt)
-	click(t, tt, "Qwen3.6-35B-A3B-8bit · vLLM · 32K · 答案通过 12 / 13")
+	click(t, tt, "Qwen3.6-35B-A3B-8bit · vLLM · 32K · "+l10n.TRf("reports.list.pass_rate", "rate", "12 / 13"))
 	tt.Frame()
 	if s.openedReport == nil || s.openedReport.run != 5 {
 		t.Fatalf("expected run 5 opened, got %+v", s.openedReport)
@@ -133,7 +133,7 @@ func TestPreviewReportSpecialtyScenesInteractive(t *testing.T) {
 	// Broken report read failure + retry recovery.
 	p.state.openReport("broken-report")
 	tt.Frame()
-	if p.state.openedReport == nil || p.state.openedReport.failure == nil || !tt.HasText("模拟读取失败，可重新读取。") {
+	if p.state.openedReport == nil || p.state.openedReport.failure == nil || !tt.HasText(l10n.TR("preview.report.read_failed")) {
 		t.Fatalf("expected read failure banner on broken-report: %v", tt.Texts())
 	}
 	click(t, tt, l10n.TR("reports.detail.retry_read"))

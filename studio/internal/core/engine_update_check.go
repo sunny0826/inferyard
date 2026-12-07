@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"net/http"
@@ -192,7 +193,7 @@ func addEngineUpstreamTarget(seen map[string]engineCheckUpstreamTarget, family, 
 	case "mlx-lm":
 		seen["mlx-lm"] = engineCheckUpstreamTarget{key: "mlx-lm", family: "mlx-lm", distribution: "PyPI", platform: platform}
 	case "vllm":
-		key := vllmCacheKey(platform, pyMinor)
+		key := version.VLLMCacheKey(platform, pyMinor)
 		seen[key] = engineCheckUpstreamTarget{key: key, family: "vllm", distribution: "PyPI", platform: platform, pyMinor: pyMinor}
 	}
 }
@@ -251,7 +252,7 @@ func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBina
 	localVLLMPyMinor := s.detectInstalledVenvPythonMinor("vllm")
 
 	for _, entry := range reg.engines {
-		fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
+		fam := version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
 		if fam == "" {
 			continue
 		}
@@ -268,7 +269,7 @@ func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBina
 		addEngineUpstreamTarget(seen, fam, dist, platform, localVLLMPyMinor)
 	}
 	for name, elig := range checks.Engines {
-		fam := normalizeCatalogFamilyID(elig.Family, name)
+		fam := version.NormalizeCatalogFamilyID(elig.Family, name)
 		if fam == "" {
 			continue
 		}

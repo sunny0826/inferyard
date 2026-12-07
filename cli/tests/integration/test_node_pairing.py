@@ -19,7 +19,10 @@ from inferyard.node.tls import der_from_pem, spki_sha256
 
 def certificates(tmp_path, signed_by_ca=True):
     if shutil.which("openssl") is None:
-        pytest.skip("openssl is required for mTLS loopback tests")
+        msg = "openssl is required for mTLS loopback tests"
+        if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+            pytest.fail(msg)
+        pytest.skip(msg)
     ca_key, ca = tmp_path / "ca.key", tmp_path / "ca.pem"
     key, csr, cert = tmp_path / "node.key", tmp_path / "node.csr", tmp_path / "node.pem"
     subprocess.run(

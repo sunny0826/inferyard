@@ -124,11 +124,11 @@ func TestPreviewClockScaleParsingAndClamping(t *testing.T) {
 func TestPreviewOutOfBandActionsStayInMemory(t *testing.T) {
 	home := isolatePreviewHome(t)
 	p := newPreviewSession(context.Background())
-	p.loadScene(previewSceneIndex(t, "测评 · 待运行"))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.task_ready")))
 	s := p.state
 	s.work(func() (string, *core.ApiError) { t.Fatal("preview executed closure"); return "", nil })
 	s.startEngine()
-	s.executeBinding("unused", nil)
+	s.executeBindingFor(s.bindTargetBundle(), "unused", nil)
 	s.bindDiscovered(42, "http://127.0.0.1:48857")
 	s.retryBenchmark()
 	s.refresh(true)
@@ -149,13 +149,13 @@ func TestPreviewOutOfBandActionsStayInMemory(t *testing.T) {
 
 func TestPreviewScenesAllLoadAndSaveSettingsPreservesProxy(t *testing.T) {
 	home, p, tt := newPreviewEnv(t, 1120, 2200)
-	if len(previewScenes) == 0 || previewSceneZhLabel(previewScenes[0].labelKey) != "测评 · 环境未就绪" {
-		t.Fatalf("previewScenes[0] must be 测评 · 环境未就绪, got %+v", previewScenes)
+	if len(previewScenes) == 0 || previewScenes[0].labelKey != "preview.scene.task_preparation" {
+		t.Fatalf("previewScenes[0] must be preview.scene.task_preparation, got %+v", previewScenes)
 	}
 	for i, scene := range previewScenes {
 		p.loadScene(i)
 		label := previewSceneZhLabel(scene.labelKey)
-		if label != "模型库 · 卡片视图" && len(p.state.downloads) != 0 {
+		if scene.labelKey != "preview.scene.library_model_cards" && len(p.state.downloads) != 0 {
 			t.Fatalf("scene %q unexpectedly seeded %d downloads", label, len(p.state.downloads))
 		}
 		p.themeMode = 1

@@ -19,7 +19,7 @@ func TestExecuteRunLiveEventsImmediateRunningAndNoExitSleep(t *testing.T) {
 	must(t, err)
 	var runningObservedAt atomic.Int64
 	s := testService(t, func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		onEvent := inferyard.EventHandlerFrom(ctx)
@@ -80,7 +80,7 @@ func TestExecuteContextSpeedLiveBatchTrialSealed(t *testing.T) {
 	observedCompleted := make(chan int, 8)
 	release := make(chan struct{})
 	s := testService(t, func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if onEvent := inferyard.EventHandlerFrom(ctx); onEvent != nil {
@@ -152,7 +152,7 @@ done:
 
 func TestResumeSingleDirDirectCheckParityAndSpeed(t *testing.T) {
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		return result(0), nil

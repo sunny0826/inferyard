@@ -248,6 +248,17 @@ func (s *viewState) renderEnvErrorDetail(c *ui.Context, apiErr *core.ApiError) {
 	headline := resolveErrorHeadlineText(apiErr)
 	logTail := strings.TrimSpace(stringDetail(apiErr.Details, "log_tail"))
 	detailText := strings.TrimSpace(stringDetail(apiErr.Details, "detail"))
+	var restDetails map[string]any
+	if len(apiErr.Details) > 0 {
+		restDetails = make(map[string]any, len(apiErr.Details))
+		for k, v := range apiErr.Details {
+			if k == "detail" || k == "log_tail" || k == internalErrorScopeKey {
+				continue
+			}
+			restDetails[k] = v
+		}
+	}
+	hasDiagMeta := apiErr.Code != "" || len(apiErr.Limitations) > 0 || len(restDetails) > 0
 	cardInsetWell(c, ui.Column(c.Key("env-error-well")).FillWidth().Padding(t.Density.Row, t.Density.Stack).Gap(t.Density.Tight)).Children(func() {
 		hRow(c, t.Density.Row, func() {
 			ui.Text(c, headline).FontSize(t.Type.Caption).FontWeight(500).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0)
@@ -257,10 +268,18 @@ func (s *viewState) renderEnvErrorDetail(c *ui.Context, apiErr *core.ApiError) {
 				})
 			}
 		})
+		if detailText != "" && detailText != headline {
+			if strings.Contains(detailText, "\n") {
+				diagnosticLogBlock(c, "env-error-detail-"+apiErr.Code, "", detailText, true)
+			} else {
+				diagnosticCalloutLine(c, detailText, stateDanger)
+			}
+		}
 		if logTail != "" {
-			ui.Text(c, logTail).FontSize(t.Type.ShellDetail).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-		} else if detailText != "" && detailText != headline {
-			ui.Text(c, detailText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			diagnosticLogBlock(c, "env-error-log-"+apiErr.Code, tr(c, "services.exited.log_tail"), logTail, true)
+		}
+		if hasDiagMeta {
+			diagnosticDetailsFold(c, apiErr, restDetails)
 		}
 	})
 }

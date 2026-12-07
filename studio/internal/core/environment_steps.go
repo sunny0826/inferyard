@@ -10,6 +10,29 @@ import (
 	"time"
 )
 
+func (s *Service) waitExistingEnvRun(ctx context.Context, waitedRunID uint64, done <-chan struct{}) (EnvironmentState, *ApiError) {
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return s.EnvironmentStatus(), Err("cancelled")
+		}
+	}
+	s.envMu.Lock()
+	curRunID, st := s.envRunID, cloneEnvState(s.envState)
+	s.envMu.Unlock()
+	if curRunID != waitedRunID || st.Phase == EnvPhaseRunning || st.Phase == EnvPhaseCancelled {
+		return st, Err("cancelled")
+	}
+	if st.Phase == EnvPhaseReady {
+		return st, nil
+	}
+	if st.Error != nil {
+		return st, st.Error
+	}
+	return st, Err("internal_error")
+}
+
 func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, retryDelays []time.Duration, cancelExisting bool) (EnvironmentState, *ApiError) {
 	if ctx == nil {
 		ctx = cmp.Or[context.Context](s.ctx, context.Background())
@@ -17,41 +40,40 @@ func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, retry
 	if s.ctx != nil && s.ctx.Err() != nil {
 		return s.EnvironmentStatus(), Err("service_closing")
 	}
-	s.envMu.Lock()
-	prevCancel := s.envCancel
-	if !cancelExisting && s.envState.Phase == EnvPhaseRunning {
-		waitedRunID, done := s.envRunID, s.envDone
-		s.envMu.Unlock()
-		if done != nil {
-			select {
-			case <-done:
-			case <-ctx.Done():
-				return s.EnvironmentStatus(), Err("cancelled")
-			}
-		}
+	if !cancelExisting {
 		s.envMu.Lock()
-		curRunID, st := s.envRunID, cloneEnvState(s.envState)
-		s.envMu.Unlock()
-		if curRunID != waitedRunID || st.Phase == EnvPhaseRunning || st.Phase == EnvPhaseCancelled {
-			return st, Err("cancelled")
-		}
-		switch st.Phase {
-		case EnvPhaseReady:
-			return st, nil
-		default:
-			if st.Error != nil {
-				return st, st.Error
+		if s.envState.Phase == EnvPhaseRunning {
+			waitedRunID, done, hook := s.envRunID, s.envDone, s.envWaitHook
+			if hook != nil {
+				hook(waitedRunID)
 			}
-			return st, Err("internal_error")
+			s.envMu.Unlock()
+			return s.waitExistingEnvRun(ctx, waitedRunID, done)
 		}
+		s.envMu.Unlock()
 	}
+	r := s.Readiness()
+	s.envMu.Lock()
+	if s.ctx != nil && s.ctx.Err() != nil {
+		st := cloneEnvState(s.envState)
+		s.envMu.Unlock()
+		return st, Err("service_closing")
+	}
+	if !cancelExisting && s.envState.Phase == EnvPhaseRunning {
+		waitedRunID, done, hook := s.envRunID, s.envDone, s.envWaitHook
+		if hook != nil {
+			hook(waitedRunID)
+		}
+		s.envMu.Unlock()
+		return s.waitExistingEnvRun(ctx, waitedRunID, done)
+	}
+	prevCancel := s.envCancel
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	s.envRunID++
 	runID := s.envRunID
 	s.envCancel = cancel
 	s.envDone = done
-	r := s.Readiness()
 	s.envState = EnvironmentState{
 		Seq:           s.envState.Seq,
 		Phase:         EnvPhaseRunning,

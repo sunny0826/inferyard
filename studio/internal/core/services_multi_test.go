@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 	_, unsub, cursor := s.Bus.Subscribe()
 	defer unsub()
 
-	stA, apiErr := s.StartStandaloneEngine(StandaloneStartRequest{
+	stA, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{
 		Model: "model-a.gguf", Engine: engine, ContextSize: 4096,
 	})
 	if apiErr != nil {
@@ -27,7 +28,7 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 	}
 	stA = waitManagedServiceState(t, s, stA.ServiceID, "running")
 
-	stB, apiErr := s.StartStandaloneEngine(StandaloneStartRequest{
+	stB, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{
 		Model: "model-b.gguf", Engine: engine, ContextSize: 4096,
 	})
 	if apiErr != nil {
@@ -80,9 +81,9 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 		t.Fatalf("expected owner file for B still present: %v", err)
 	}
 
-	s.StopAllManagedServices()
+	mustAPI(t, s.StopActiveServicesAndWait(context.Background()))
 	if curB, ok := s.ManagedService(stB.ServiceID); !ok || curB.State != "stopped" {
-		t.Fatalf("expected service B stopped after StopAllManagedServices, got %+v", curB)
+		t.Fatalf("expected service B stopped after StopActiveServicesAndWait, got %+v", curB)
 	}
 	assertOwnerGone(t, serviceOwnerPath(workspace, stB.ServiceID))
 }
@@ -93,7 +94,7 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 		"model-away.gguf":  4,
 	}, nil)
 
-	stAlive, err := s1.StartStandaloneEngine(StandaloneStartRequest{
+	stAlive, err := s1.StartStandalone(context.Background(), StandaloneStartRequest{
 		Model: "model-alive.gguf", Engine: engine, ContextSize: 4096, LANAccess: true,
 	})
 	if err != nil {
@@ -101,7 +102,7 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 	}
 	stAlive = waitManagedServiceState(t, s1, stAlive.ServiceID, "running")
 
-	stAway, err := s1.StartStandaloneEngine(StandaloneStartRequest{
+	stAway, err := s1.StartStandalone(context.Background(), StandaloneStartRequest{
 		Model: "model-away.gguf", Engine: engine, ContextSize: 4096,
 	})
 	if err != nil {
@@ -125,7 +126,7 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 	if proc, findErr := os.FindProcess(int(stAway.Pid)); findErr == nil {
 		_ = proc.Kill()
 		wait(t, func() bool {
-			_, tickErr := processStartTicks(stAway.Pid)
+			_, tickErr := proctree.StartTicks(stAway.Pid)
 			return errors.Is(tickErr, os.ErrNotExist)
 		})
 	}
@@ -135,7 +136,7 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 	s2, newErr := New(context.Background(), Options{
 		SettingsPath: settingsPath,
 		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if out, ok := version(args); ok {
+			if out, ok := cliVersionReply(args); ok {
 				return out, nil
 			}
 			return inferyard.Execution{}, errors.New("unexpected CLI call")

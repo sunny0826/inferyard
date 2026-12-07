@@ -106,19 +106,26 @@ func (h *hub) acceptRawLoop(base net.Listener, tlsConfig *tls.Config, httpSink *
 }
 
 func (h *hub) routeIncomingConn(raw net.Conn, tlsConfig *tls.Config, httpSink *chanListener) {
+	if !h.trackPendingConn(raw) {
+		_ = raw.Close()
+		return
+	}
 	reader := bufio.NewReaderSize(raw, 4096)
 	_ = raw.SetReadDeadline(time.Now().Add(10 * time.Second))
 	first, err := reader.Peek(1)
 	if err != nil {
+		h.untrackPendingConn(raw)
 		_ = raw.Close()
 		return
 	}
 	_ = raw.SetReadDeadline(time.Time{})
 	wrapped := &peekConn{Conn: raw, reader: reader}
 	if first[0] == 0x16 {
+		defer h.untrackPendingConn(raw)
 		h.handleConnection(tls.Server(wrapped, tlsConfig))
 		return
 	}
+	h.untrackPendingConn(raw)
 	if httpSink == nil {
 		_ = wrapped.Close()
 		return

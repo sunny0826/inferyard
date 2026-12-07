@@ -25,7 +25,7 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 		},
 	})
 	mockExec := func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if len(args) >= 2 && args[0] == "engine" && args[1] == "prepare" {
@@ -50,7 +50,7 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 			},
 		})
 		if len(extraRoots) > 0 {
-			svc.registryRoots = func(ws string) []string { return append([]string{filepath.Join(ws, "engines")}, extraRoots...) }
+			svc.setRegistryRoots(func(ws string) []string { return append([]string{filepath.Join(ws, "engines")}, extraRoots...) })
 		}
 		configureTestService(svc, wsDir, cliPath)
 		return svc

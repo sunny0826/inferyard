@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"strings"
@@ -117,7 +118,7 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 	seenNames := map[string]int{}
 	for _, e := range scanned.Engines {
 		name := remoteEngineDisplayName(e, seenNames)
-		family := cmp.Or(normalizeCatalogFamilyID(e.Family, name, e.Path), strings.TrimSpace(e.Family))
+		family := cmp.Or(version.NormalizeCatalogFamilyID(e.Family, name, e.Path), strings.TrimSpace(e.Family))
 		isInstallJSON := strings.EqualFold(remotePathBase(e.Path), "installation.json")
 		installMode := strings.TrimSpace(e.InstallMode)
 		if installMode == "" {
@@ -139,8 +140,8 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 		asset := EngineAsset{
 			Name: name, Family: family, Kind: kind, Source: source, Managed: managed, InstallMode: installMode,
 			Python: strings.TrimSpace(e.Python), Version: strings.TrimSpace(e.Version), Distribution: strings.TrimSpace(e.Distribution),
-			Backend:    DetectEngineBackend(family, e.Path, name, strings.TrimSpace(e.Distribution), "", strings.TrimSpace(snap.Record.Platform), false),
-			Path:       e.Path, DeletePath: strings.TrimSpace(e.DeletePath), Deletable: deletable,
+			Backend: DetectEngineBackend(family, e.Path, name, strings.TrimSpace(e.Distribution), "", strings.TrimSpace(snap.Record.Platform), false),
+			Path:    e.Path, DeletePath: strings.TrimSpace(e.DeletePath), Deletable: deletable,
 		}
 		reg.Engines = append(reg.Engines, asset)
 		if asset.Version != "" {
@@ -178,13 +179,13 @@ func (s *Service) NodeRegistry(nodeID string) (Registry, *ApiError) {
 func collectNodeUpstreamTargets(entries []registryEntry, versionByName map[string]string, platform string) []engineCheckUpstreamTarget {
 	seen := map[string]engineCheckUpstreamTarget{}
 	for _, entry := range entries {
-		fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
+		fam := version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
 		dist, pyMinor := "", ""
 		switch fam {
 		case "llama-cpp":
 			dist = remoteLlamaDistribution(entry, cmp.Or(strings.TrimSpace(versionByName[entry.engine.Name]), strings.TrimSpace(entry.engine.Version)))
 		case "vllm":
-			pyMinor = cmp.Or(parsePythonMinor(entry.engine.Python), "12")
+			pyMinor = cmp.Or(version.ParsePythonMinor(entry.engine.Python), "12")
 		}
 		addEngineUpstreamTarget(seen, fam, dist, platform, pyMinor)
 	}

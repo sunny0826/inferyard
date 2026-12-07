@@ -20,7 +20,7 @@ from inferyard.extensions.extension_transport import ExtensionTransport
 from inferyard.extensions.native_tools import run_tool_case, score_tool_case, validate_spec as validate_tools
 from inferyard.extensions.total_control_runtime import execute_total, read_trial_plan
 from inferyard.extensions.total_observer_control import validate_spec as validate_total
-from inferyard.platforms.external_cpu import native_macos, read_boot_id
+from inferyard.platforms.external_cpu import read_boot_id
 from inferyard.platforms.identity import check_resources, environment_snapshot, process_start_ticks, static_preflight
 from inferyard.platforms.platform_io import open_nofollow
 from inferyard.platforms.resources import ResourceSampler
@@ -73,7 +73,7 @@ class IndependentGuard:
     def __init__(self, path, config, *, policy=None):
         self.path, self.config, self.policy = Path(path), config, dict(policy or POLICY)
         self.clock_id = read_boot_id() + ":CLOCK_MONOTONIC"
-        ctx = mp.get_context("spawn" if native_macos() else "fork")
+        ctx = mp.get_context("spawn")
         self.shutdown, self.unsafe, self.ready = (ctx.Event() for _ in range(3))
         self.process = ctx.Process(target=_capture, args=(str(self.path), config, self.policy, self.shutdown, self.unsafe, self.ready))
 
@@ -96,6 +96,9 @@ class IndependentGuard:
         if self.process.is_alive():
             self.process.terminate()
             self.process.join(5)
+            if self.process.is_alive():
+                self.process.kill()
+                self.process.join(2)
             raise EvidenceError("independent_guard_did_not_stop_cleanly")
 
     def evidence(self):

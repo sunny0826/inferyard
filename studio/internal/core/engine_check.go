@@ -170,11 +170,6 @@ func (s *Service) checkEngineArgsWithCLI(ctx context.Context, cliPath string, ar
 func (s *Service) VerifyEngines() {
 	data, p := s.registry(), s.probe(s.userSettings())
 	cliKey := str(p.Path) + "|" + str(p.Version) + "|" + p.Status
-	var todo []engineCheckTarget
-	s.checkMu.Lock()
-	if cliKey != s.checkCLI {
-		s.resetEngineCheckCacheLocked(cliKey)
-	}
 	targets := make([]engineCheckTarget, 0, len(data.engines))
 	for _, e := range data.engines {
 		key := engineCheckKey(e.path, e.receipt, e.modified)
@@ -183,8 +178,16 @@ func (s *Service) VerifyEngines() {
 		}
 		targets = append(targets, engineCheckTarget{
 			name: e.engine.Name, path: e.path, receipt: e.receipt, installation: e.installation,
-			cliPath: str(p.Path), generation: s.checkGeneration, key: key,
+			cliPath: str(p.Path), key: key,
 		})
+	}
+	var todo []engineCheckTarget
+	s.checkMu.Lock()
+	if cliKey != s.checkCLI {
+		s.resetEngineCheckCacheLocked(cliKey)
+	}
+	for i := range targets {
+		targets[i].generation = s.checkGeneration
 	}
 	s.checkNames = targets
 	if p.Status != "ok" {

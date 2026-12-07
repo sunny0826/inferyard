@@ -183,6 +183,10 @@ class SingleTargetPackageTests(unittest.TestCase):
             distribution = out / common.distribution_name(common.studio_version(), "windows-amd64")
             self.assertTrue((distribution / "icon.ico").is_file())
             self.assertTrue((distribution / "THIRD_PARTY_NOTICES.txt").is_file())
+            readme = (distribution / "README.txt").read_text(encoding="utf-8")
+            self.assertIn("automatically prepares the local runtime environment", readme)
+            self.assertIn("Workspace Directory", readme)
+            self.assertNotIn("separately installed inferyard CLI", readme)
             license_path = str((distribution / "LICENSE").resolve()).replace("/", "\\")
             icon_path = str((distribution / "icon.ico").resolve()).replace("/", "\\")
             self.assertIn(f"OutputDir={output_dir}", script)
@@ -197,6 +201,9 @@ class SingleTargetPackageTests(unittest.TestCase):
             name = common.distribution_name(common.studio_version(), "linux-amd64")
             self.assertTrue((out / name / "icon.png").is_file())
             self.assertTrue((out / name / "THIRD_PARTY_NOTICES.txt").is_file())
+            readme = (out / name / "README.txt").read_text(encoding="utf-8")
+            self.assertIn("automatically prepares the local runtime environment", readme)
+            self.assertIn("Workspace Directory", readme)
 
     def test_rejects_non_release_dirty_or_mismatched_build(self) -> None:
         for info in [dict(tags="ui_debug"), dict(modified="true"), dict(revision=OTHER_SHA)]:

@@ -31,7 +31,7 @@ func newSweepStoreEnv(t *testing.T, deviceOut string, deviceCode int, deviceDela
 	}, 0o644)
 	runs := &atomic.Int32{}
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
@@ -113,7 +113,7 @@ func TestSweepRecordRoundTripAndList(t *testing.T) {
 	root := filepath.Join(env.ws, "sweeps")
 	mustWriteFile(t, filepath.Join(root, "broken", "sweep.json"), []byte("{"), 0o644)
 	mustWriteFile(t, filepath.Join(root, "bare", "sweep.json"), []byte(`{"schema_version":1,"id":"bare"}`), 0o644)
-	if list, err := s.ListSweeps(); err != nil || len(list) != 2 || list[0].ID != "b2" || list[1].ID != "a1" {
+	if list, _, err := s.ListSweepsStatus(); err != nil || len(list) != 2 || list[0].ID != "b2" || list[1].ID != "a1" {
 		t.Fatalf("list %+v err %v", list, err)
 	}
 	for _, id := range []string{"broken", "bare"} {
@@ -149,7 +149,7 @@ func TestSweepStoreRejectsSymlinkedSweepsDir(t *testing.T) {
 	if env.s.saveSweep(&rec) == nil {
 		t.Fatal("saved through symlink outside workspace")
 	}
-	if _, err := env.s.ListSweeps(); err == nil {
+	if _, _, err := env.s.ListSweepsStatus(); err == nil {
 		t.Fatal("listed symlinked directory")
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {

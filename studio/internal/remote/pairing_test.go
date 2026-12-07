@@ -208,9 +208,11 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 
 func TestPairingApprovalAfterHandshakeDeadlineSucceeds(t *testing.T) {
 	h := startTestHub(t)
-	h.hub.handshakeTTL = 30 * time.Millisecond
-	_, _, reader, request := h.beginPairingWithTTL(t, 5*time.Second)
-	time.Sleep(60 * time.Millisecond)
+	h.hub.handshakeTTL = 250 * time.Millisecond
+	_, _, reader, request := h.beginPairingWithTTL(t, 10*time.Second)
+	if wait := time.Until(request.RequestedAt.Add(h.hub.handshakeTTL)) + 50*time.Millisecond; wait > 0 {
+		time.Sleep(wait)
+	}
 	creds, err := h.hub.DecidePairing(PairingDecision{RequestID: request.RequestID, Option: PairingApprove})
 	must(t, err)
 	if resp := decodePairingResponse(t, reader); !resp.OK || resp.NodeID != creds.NodeID {

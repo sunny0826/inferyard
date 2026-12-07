@@ -123,7 +123,7 @@ func TestDeleteManagedAssetInternalAndEscapingSymlinks(t *testing.T) {
 	must(t, os.Symlink(outsideSecret, filepath.Join(escapeEngineDir, "bin", "escape.dylib")))
 
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {

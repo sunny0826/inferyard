@@ -285,7 +285,6 @@ func (s *Service) deleteManagedPolystrataEngine(name string, eng EngineAsset, ex
 
 func (s *Service) deleteManagedPolystrataInstall(name, engPath, rawFallback, expectedTarget, expectedFP string, replaced *replacedEngineTarget) (bool, *ApiError) {
 	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
 
 	var busyFn func() bool
 	if replaced != nil {
@@ -296,6 +295,7 @@ func (s *Service) deleteManagedPolystrataInstall(name, engPath, rawFallback, exp
 	}
 	u, paths, done, busyErr := s.beginAssetDelete(busyFn)
 	if busyErr != nil {
+		s.settingsMu.Unlock()
 		return false, busyErr
 	}
 	defer done()
@@ -309,14 +309,17 @@ func (s *Service) deleteManagedPolystrataInstall(name, engPath, rawFallback, exp
 	}
 	rawPath = cmp.Or(rawPath, rawFallback, s.findAssetRawPath("engine", name, engPath))
 	if rawPath == "" {
+		s.settingsMu.Unlock()
 		return false, Err("not_found")
 	}
 
 	installDir, verifyErr := s.verifyPolystrataEngineDeleteTarget(u, paths, rawPath, engPath)
 	if verifyErr != nil {
+		s.settingsMu.Unlock()
 		return false, verifyErr
 	}
 	if expectedTarget != "" && (!sameFileOrPath(installDir, expectedTarget) || (expectedFP != "" && polystrataEngineDeleteFingerprint(installDir, engPath) != expectedFP)) {
+		s.settingsMu.Unlock()
 		return false, deleteTargetChangedError()
 	}
 
@@ -330,5 +333,10 @@ func (s *Service) deleteManagedPolystrataInstall(name, engPath, rawFallback, exp
 			removeRaw[rawInst] = true
 		}
 	}
-	return s.stageUninstallManagedDir(u, installDir, engPath, removeRaw, true, true)
+	stagedDir, stageErr := s.stageUninstallManagedDirLocked(u, installDir, removeRaw, true)
+	s.settingsMu.Unlock()
+	if stageErr != nil {
+		return false, stageErr
+	}
+	return s.finishUninstallManagedDir(stagedDir, installDir, engPath, true)
 }

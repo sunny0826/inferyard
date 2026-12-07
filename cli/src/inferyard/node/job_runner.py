@@ -20,6 +20,7 @@ from inferyard.contracts.validation import Document
 from inferyard.node._common import SAFE_ID_CHARS, now_iso, set_status, write_atomic_json
 
 _LEGACY_STATES = {"finished": "done", "error": "failed", "blocked": "failed", "interrupted": "failed"}
+_FORCE_CANCEL_CLEANUP_TIMEOUT = 5.0
 
 
 def _validate_loopback(url: str) -> None:
@@ -249,8 +250,13 @@ class JobRunner:
             await self._emit_event(EVENT_JOB_UPDATED, record)
             return dict(record)
         except BaseException:
-            if cleanup_dir is not None:
+            if (task := self.tasks.pop(job_id, None)) is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await asyncio.gather(task, return_exceptions=True)
+            if self.jobs.get(job_id) is record:
                 self.jobs.pop(job_id, None)
+            if cleanup_dir is not None:
                 shutil.rmtree(cleanup_dir, ignore_errors=True)
             raise
 
@@ -290,14 +296,16 @@ class JobRunner:
             cleanup_dir=job_dir,
         )
 
-    async def _launch(self, job_id: str, request: CommandRequest) -> dict:
+    async def _launch(self, job_id: str, job_dir: Path, request: CommandRequest) -> dict:
         record = {
             "job_id": job_id, "task_id": job_id, "status": "running", "state": "running",
             "code": None, "created_at": now_iso(), "finished_at": None,
             "evidence_dir": None, "run_path": None, "worker_pid": None,
             "worker_start_ticks": None, "forced_termination_reason": None,
         }
-        return await self._register_task(job_id, record, lambda: self._execute(request, record))
+        return await self._register_task(
+            job_id, record, lambda: self._execute(request, record), cleanup_dir=job_dir
+        )
 
     async def _start_many(self, items: list[dict]) -> list[dict]:
         prepared: list[tuple[str, Path, CommandRequest]] = []
@@ -311,11 +319,19 @@ class JobRunner:
             for _, job_dir, _ in prepared:
                 shutil.rmtree(job_dir, ignore_errors=True)
             raise
-        return [await self._launch(job_id, request) for job_id, _, request in prepared]
+        launched: list[dict] = []
+        for idx, (job_id, job_dir, request) in enumerate(prepared):
+            try:
+                launched.append(await self._launch(job_id, job_dir, request))
+            except BaseException:
+                for _, remaining_dir, _ in prepared[idx + 1 :]:
+                    shutil.rmtree(remaining_dir, ignore_errors=True)
+                raise
+        return launched
 
     async def start(self, params: dict) -> dict:
-        job_id, _, request = self._prepare(params)
-        return await self._launch(job_id, request)
+        job_id, job_dir, request = self._prepare(params)
+        return await self._launch(job_id, job_dir, request)
 
     async def _execute(self, request: CommandRequest, record: dict) -> None:
         executor = self._resolved_executor()
@@ -352,20 +368,23 @@ class JobRunner:
             self._save(record)
             return dict(record)
         task.cancel()
-        timed_out = force
-        if not force:
-            try:
-                await asyncio.wait_for(asyncio.shield(task), timeout=drain_timeout)
-            except TimeoutError:
-                timed_out = True
-            except asyncio.CancelledError:
-                pass
-        if timed_out or (task.done() and record["state"] == "running"):
-            if timed_out:
-                task.cancel()
-                record["forced_termination_reason"] = "cooperative_drain_timeout"
+        wait_timeout = min(max(float(drain_timeout), 0.0), _FORCE_CANCEL_CLEANUP_TIMEOUT) if force else drain_timeout
+        timed_out = False
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=wait_timeout)
+        except TimeoutError:
+            timed_out = True
+        except asyncio.CancelledError:
+            pass
+        if timed_out:
+            task.cancel()
+        if force:
+            record["forced_termination_reason"] = "forced_cancel"
+        elif timed_out:
+            record["forced_termination_reason"] = "cooperative_drain_timeout"
+        if force or timed_out or (task.done() and record["state"] in ("running", "starting", "queued")):
             set_status(record, "cancelled")
-            record.update(code=130, finished_at=now_iso())
+            record.update(code=130, finished_at=record.get("finished_at") or now_iso())
         record.update(cancel_requested=True, cancel_completed_at=time.time())
         self._save(record)
         await self._emit_event(EVENT_JOB_UPDATED, record)

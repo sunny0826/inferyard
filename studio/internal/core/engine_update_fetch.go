@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/l10n"
 	"net/http"
 	"net/url"
@@ -177,7 +178,7 @@ func probeGitHubReleaseAssetHEAD(ctx context.Context, baseClient *http.Client, a
 
 func candidateGitHubAssetNames(repo, tag, platform, pyMinor string) []string {
 	ver := strings.TrimPrefix(tag, "v")
-	minorStr, _ := defaultPyMinor(pyMinor)
+	minorStr, _ := version.DefaultPyMinor(pyMinor)
 	switch repo {
 	case "PrismML-Eng/llama.cpp", "ggml-org/llama.cpp":
 		switch platform {
@@ -215,7 +216,7 @@ func (m *engineUpdateManager) fallbackGitHubReleaseViaWeb(ctx context.Context, c
 	if err != nil {
 		return remoteEngineRelease{}, err
 	}
-	minorStr, _ := defaultPyMinor(pyMinor)
+	minorStr, _ := version.DefaultPyMinor(pyMinor)
 	platform = cmp.Or(strings.TrimSpace(platform), strings.TrimSpace(m.opts.Platform), CurrentPlatform())
 	var assets []remoteReleaseAsset
 	for _, name := range candidateGitHubAssetNames(repo, tag, platform, minorStr) {

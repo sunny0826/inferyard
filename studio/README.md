@@ -72,14 +72,14 @@ mise run dev
 To build Studio directly from `studio/`:
 
 ```sh
-mise exec -- env GOTOOLCHAIN=go1.27.3 GOPROXY=https://goproxy.cn,direct CGO_ENABLED=0 go build -o build/inferyard-studio .
+mise exec -- go build -o build/inferyard-studio .
 ./build/inferyard-studio
 ```
 
 To cross-build unsigned distributions (`darwin-arm64`, `windows-amd64`, `linux-amd64`) into `dist/`:
 
 ```sh
-mise exec -- env GOTOOLCHAIN=go1.27.3 GOPROXY=https://goproxy.cn,direct sh scripts/build-all.sh
+mise exec -- sh scripts/build-all.sh
 ```
 
 Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`) are built natively with `-tags release` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [mygo.config.ts](mygo.config.ts). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
@@ -92,7 +92,7 @@ Open simulated native pages without touching `core.Service`, user settings, or m
 mise exec -- go run -tags ui_debug . --debug-ui
 ```
 
-Use the sidebar scenario selector to jump to a starting state (including **Design System · Color Audit**, **Best Config** scenes covering parameter-grid configuration, pick-combo configuration, and recommended results, and seven in-memory multi-machine scenarios covering zero-IP pairing, first-time & cross-subnet pairing, pairing confirmation, remote services with active port mappings, remote library recommendations/downloads, machine specs & offline snapshots, and side-by-side report comparison—sharing the production UI with zero network listeners or disk writes), switch accent color themes and UI languages live, or drive workflows end-to-end through normal page controls.
+Use the sidebar scenario selector to jump to a starting state (including **Design System · Color Audit**, **Models · Cards**, **Models · Edge States**, **Best Config** scenes covering parameter-grid configuration, pick-combo configuration, and recommended results, and seven in-memory multi-machine scenarios covering zero-IP pairing, first-time & cross-subnet pairing, pairing confirmation, remote services with active port mappings, **Remote · Models & Engines** recommendations/downloads, machine specs & offline snapshots, and side-by-side report comparison—sharing the production UI with zero network listeners or disk writes), switch accent color themes and UI languages live, or drive workflows end-to-end through normal page controls.
 
 ## Verification
 
@@ -101,9 +101,12 @@ Preferred root-level `mise` tasks (run from the repository root):
 ```sh
 mise run check:fast                  # Fast PR gate: CLI/Studio lint, compile, schemas, 500-line cap
 mise run lint:studio                 # Studio Go vet (default + ui_debug) and i18n/release gates
-mise run test:studio                 # Studio Go unit tests (macOS)
-mise run test:studio:preview         # UI debug preview Go tests (macOS)
+mise run test:studio:all             # Recommended: Studio Go unit + ui_debug preview in one pass
+mise run test:studio:race            # Studio Go race-detector unit tests (core/design/mcp/remote/evidence/inferyard/desktop)
+mise run test:studio                 # Studio Go unit tests across all packages
+mise run test:studio:preview         # UI debug preview Go tests
 mise run test:studio:e2e             # Boundary E2E with synced CLI (cross-platform)
+mise run test:tools                  # Repo tools, studio/scripts, and studio/tests/ui Python unittests
 mise run test:studio:e2e:polystrata  # Real-machine PolyStrata lifecycle E2E (opt-in, uses local assets)
 mise run test:studio:e2e:bonsai      # Real-machine Bonsai 2.5 27B lifecycle E2E (opt-in, uses local assets)
 mise run test:studio-ui              # macOS native UI E2E: daily 8 workflows
@@ -117,7 +120,7 @@ mise run test:studio-ui:engines:ci   # Lightweight 3-engine real-window UI E2E (
 Additional direct checks from `studio/`:
 
 ```sh
-mise exec -- env GOTOOLCHAIN=go1.27.3 GOPROXY=https://goproxy.cn,direct CGO_ENABLED=0 go test -tags ui_debug,release . -count=1
+mise exec -- go test -tags ui_debug,release . -count=1
 mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
 mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
 ```

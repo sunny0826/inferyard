@@ -22,6 +22,7 @@ const (
 	MCPHTTPPath       = "/mcp"
 	maxRPCBodyBytes   = 4 << 20 // 4 MiB
 	readHeaderTimeout = 10 * time.Second
+	idleTimeout       = 60 * time.Second
 )
 
 // ServerOptions configures the Studio-embedded local MCP HTTP server.
@@ -93,6 +94,7 @@ func StartLocalServer(svc *core.Service, opts ServerOptions) (*LocalServer, erro
 	srv.httpServer = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 	if err := WriteEndpointRecord(endpointPath, rec); err != nil {
 		_ = ln.Close()

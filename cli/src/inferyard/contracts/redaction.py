@@ -2,6 +2,21 @@
 
 from collections.abc import Sequence
 import re
+import unicodedata
+
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_UV_CHATTER_PREFIXES = (
+    "resolving",
+    "resolved ",
+    "using cpython ",
+    "using python ",
+    "creating virtual environment",
+    "prepared ",
+    "downloaded ",
+    "installed ",
+    "audited ",
+)
+_ERROR_ANCHORS = ("error:", "× ", "x ", "traceback (most recent call last):")
 
 _REDACT_SUBS = (
     (
@@ -27,6 +42,65 @@ def redact_sensitive_text(text: str) -> str:
     for pat, repl in _REDACT_SUBS:
         text = pat.sub(repl, text)
     return text
+
+
+def sanitize_text(raw: str | bytes | None, *, limit: int = 512, single_line: bool = False) -> str:
+    if raw is None:
+        return ""
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    text = _ANSI_ESCAPE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    cleaned = "".join(ch for ch in text if ch in ("\n", "\t") or unicodedata.category(ch) != "Cc")
+    cleaned = redact_sensitive_text(cleaned)
+    if single_line:
+        cleaned = " ".join(cleaned.split())
+        return cleaned[:limit] if len(cleaned) > limit else cleaned
+    cleaned = cleaned.strip()
+    return cleaned[-limit:] if len(cleaned) > limit else cleaned
+
+
+def extract_subprocess_error(
+    stderr: str | bytes | None, returncode: int, *, max_lines: int = 5, max_chars: int = 512,
+) -> str:
+    cleaned = sanitize_text(stderr, limit=8192)
+    if not cleaned:
+        return f"exit {returncode}"
+    raw_lines = [line.rstrip() for line in cleaned.splitlines() if line.strip()]
+    if not raw_lines:
+        return f"exit {returncode}"
+
+    kept: list[str] = []
+    in_help = False
+    for line in raw_lines:
+        stripped = line.lstrip()
+        lower = stripped.lower()
+        indented = len(line) > len(stripped) and len(line) - len(stripped) >= 4
+        if lower.startswith("help:"):
+            in_help = True
+            continue
+        if in_help:
+            if indented and not lower.startswith(_ERROR_ANCHORS):
+                continue
+            in_help = False
+        kept.append(stripped)
+
+    candidates = kept or [line.lstrip() for line in raw_lines]
+    anchor_idx: int | None = None
+    for idx, line in enumerate(candidates):
+        if line.lower().startswith(_ERROR_ANCHORS):
+            anchor_idx = idx
+    if anchor_idx is not None:
+        selected = candidates[anchor_idx : anchor_idx + max_lines]
+    else:
+        non_chatter = [
+            line for line in candidates if not line.lower().startswith(_UV_CHATTER_PREFIXES)
+        ]
+        pool = non_chatter or candidates
+        selected = pool[-max_lines:]
+
+    summary = "\n".join(selected).strip()
+    if not summary:
+        return f"exit {returncode}"
+    return summary[:max_chars] if len(summary) > max_chars else summary
 
 
 def redact_argv_secrets(text: str, argv: Sequence[str] = ()) -> str:

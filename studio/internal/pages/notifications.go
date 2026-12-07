@@ -320,13 +320,13 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 			components.Icon(c, remixicon.Bell).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
 			if unread > 0 {
 				countText := pick(unread > 99, "99+", fmt.Sprintf("%d", unread))
-				badgeBg := paletteFor(theme.Dark).buttons.dangerSolid
+				badgeBg := paletteFor(c, theme.Dark).Buttons.DangerSolid
 				if badgeBg.A == 0 {
 					badgeBg = t.Color.Danger.Solid
 				}
 				ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).Height(14).Padding(0, 3).Radius(t.Radius.Full).
 					Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					ui.Text(c, countText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(ui.Hex("#ffffff")).SingleLine()
+					ui.Text(c, countText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(solidContrastFg(badgeBg)).SingleLine()
 				})
 			}
 		})

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func TestPrepareSweepAvoidsDoubleDeviceCheckAndReusesRecentSnapshot(t *testing.T
 
 	var deviceCalls atomic.Int32
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
@@ -76,9 +77,17 @@ func TestAsyncExclusivityNonBlockingAndNoCrossRunContamination(t *testing.T) {
 	var probeCalls atomic.Int32
 	var extConnected atomic.Bool
 	extConnected.Store(true)
+	probe1Entered := make(chan struct{})
+	releaseProbe1 := make(chan struct{})
+	probe1Done := make(chan struct{})
+	var closeProbe1 sync.Once
+	unblockProbe1 := func() { closeProbe1.Do(func() { close(releaseProbe1) }) }
+	t.Cleanup(unblockProbe1)
 	probePortFunc = func(_ context.Context, port int, _ []int) ExternalConnProbe {
 		if probeCalls.Add(1) == 1 {
-			time.Sleep(120 * time.Millisecond)
+			close(probe1Entered)
+			<-releaseProbe1
+			defer close(probe1Done)
 		}
 		if extConnected.Load() {
 			return ExternalConnProbe{Status: ExclusivityExternal, Clients: []string{"ext (PID 9999)"}, Count: 1, Port: port}
@@ -86,27 +95,49 @@ func TestAsyncExclusivityNonBlockingAndNoCrossRunContamination(t *testing.T) {
 		return ExternalConnProbe{Status: ExclusivityExclusive, Port: port}
 	}
 
-	var execStartedAt atomic.Int64
+	exec1Started := make(chan struct{})
+	releaseExec1 := make(chan struct{})
+	var closeExec1 sync.Once
+	unblockExec1 := func() { closeExec1.Do(func() { close(releaseExec1) }) }
+	t.Cleanup(unblockExec1)
+	var execCalls atomic.Int32
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := version(args); ok {
+		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
-		execStartedAt.CompareAndSwap(0, time.Now().UnixNano())
+		if execCalls.Add(1) == 1 {
+			close(exec1Started)
+			<-releaseExec1
+		}
 		return result(0), nil
 	})
 	ws := t.TempDir()
+	s.mu.Lock()
 	s.settings.WorkspaceRoot = &ws
+	s.mu.Unlock()
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
 	mustWriteJSON(t, filepath.Join(filepath.Dir(cfgPath), "a.json"), map[string]string{"bundle_id": "a"}, 0o600)
 	mustWriteFile(t, cfgPath, []byte(fmt.Sprintf("[output]\nroot = %q\n[bundle]\npath = \"a.json\"\n[endpoint]\nurl = \"http://127.0.0.1:49123\"\nserver_pid = 1\nprocess_start_ticks = 1\n", filepath.Join(ws, "results"))), 0o600)
 
-	launchAt := time.Now()
 	tasks, apiErr := s.StartRuns(StartRunsRequest{ConfigPaths: []string{cfgPath}, AllowSingleBundle: ptr(true)})
 	mustAPI(t, apiErr)
-	wait(t, func() bool { return execStartedAt.Load() != 0 })
-	if delay := time.Unix(0, execStartedAt.Load()).Sub(launchAt); delay >= 80*time.Millisecond {
-		t.Fatalf("expected s.exec to start without waiting for 120ms exclusivity probe, took %v", delay)
+	select {
+	case <-probe1Entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("exclusivity probe did not start")
 	}
+	select {
+	case <-exec1Started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected s.exec to start while exclusivity probe is still blocked")
+	}
+	unblockProbe1()
+	select {
+	case <-probe1Done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("exclusivity probe did not finish after release")
+	}
+	unblockExec1()
 	wait(t, func() bool { d, _ := s.RunDetail(tasks[0].TaskId); return terminal(d.Task.State) })
 	if d1, _ := s.RunDetail(tasks[0].TaskId); d1.Task.Exclusivity != ExclusivityExternal || probeCalls.Load() != 1 {
 		t.Fatalf("expected async probe result recorded at finish: excl=%q calls=%d", d1.Task.Exclusivity, probeCalls.Load())

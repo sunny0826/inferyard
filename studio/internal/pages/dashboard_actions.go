@@ -221,10 +221,6 @@ func commandOf(args []string) string {
 	return "inferyard " + strings.Join(out, " ")
 }
 
-func (w *viewState) executeBinding(command string, e *core.ApiError) {
-	w.executeBindingFor(w.bindTargetBundle(), command, e)
-}
-
 func (w *viewState) bindTargetBundle() string {
 	if b := w.bindTarget(); b != nil {
 		return b.Bundle
@@ -270,6 +266,21 @@ func (w *viewState) updateView(fn func()) {
 		return
 	}
 	w.win.Update(fn)
+}
+
+func (w *viewState) updateViewIfActive(fn func()) {
+	if w.ctx != nil && w.ctx.Err() != nil {
+		return
+	}
+	if w.updateWindow == nil && w.win == nil {
+		return
+	}
+	w.updateView(func() {
+		if w.ctx != nil && w.ctx.Err() != nil {
+			return
+		}
+		fn()
+	})
 }
 
 func (w *viewState) stepConnection() { w.bindFailure, w.failedBundle = nil, "" }

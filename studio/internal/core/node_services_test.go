@@ -6,14 +6,21 @@ import (
 	"testing"
 )
 
+func firstNodeServicePreset(svc *Service, nodeID, model, engine string) (ServicePreset, bool) {
+	if list := svc.NodeServicePresetsFor(nodeID, model, engine); len(list) > 0 {
+		return list[0], true
+	}
+	return ServicePreset{}, false
+}
+
 func TestServicePresetsScopedByNodeIDAndBackwardCompatible(t *testing.T) {
 	svc, _ := newNodeTestService(t, newMockRemoteHub())
 	mustWriteFile(t, svc.presetsPath(), []byte(`{"version":1,"presets":[{"model":"Qwen3-8B","engine":"llama-cpp (b8000)","context_size":8192,"last_started_at":"2026-01-01T00:00:00Z"}]}`), 0o600)
 
-	if p, ok := svc.NodeServicePresetFor(LocalNodeID, "Qwen3-8B", "llama-cpp (b8000)"); !ok || p.ContextSize != 8192 || p.NodeID != "" {
+	if p, ok := firstNodeServicePreset(svc, LocalNodeID, "Qwen3-8B", "llama-cpp (b8000)"); !ok || p.ContextSize != 8192 || p.NodeID != "" {
 		t.Fatalf("legacy local preset not loaded: ok=%v preset=%+v", ok, p)
 	}
-	if _, ok := svc.NodeServicePresetFor("node-a", "Qwen3-8B", "llama-cpp (b8000)"); ok {
+	if _, ok := firstNodeServicePreset(svc, "node-a", "Qwen3-8B", "llama-cpp (b8000)"); ok {
 		t.Fatal("local preset leaked into node-a")
 	}
 	must(t, svc.SaveNodeServicePreset("node-a", ServicePreset{
@@ -24,13 +31,13 @@ func TestServicePresetsScopedByNodeIDAndBackwardCompatible(t *testing.T) {
 		Model: "Qwen3-8B", Engine: "llama-cpp (b8000)", ContextSize: 32768, LastStartedAt: "2026-01-03T00:00:00Z",
 	}))
 
-	if p, ok := svc.NodeServicePresetFor(LocalNodeID, "Qwen3-8B", "llama-cpp (b8000)"); !ok || p.ContextSize != 8192 {
+	if p, ok := firstNodeServicePreset(svc, LocalNodeID, "Qwen3-8B", "llama-cpp (b8000)"); !ok || p.ContextSize != 8192 {
 		t.Fatalf("local preset overwritten: ok=%v preset=%+v", ok, p)
 	}
-	if p, ok := svc.NodeServicePresetFor("node-a", "Qwen3-8B", "llama-cpp (b8000)"); !ok || p.ContextSize != 16384 || !p.LANAccess || p.Port != 18080 || p.GPULayers == nil || *p.GPULayers != 32 {
+	if p, ok := firstNodeServicePreset(svc, "node-a", "Qwen3-8B", "llama-cpp (b8000)"); !ok || p.ContextSize != 16384 || !p.LANAccess || p.Port != 18080 || p.GPULayers == nil || *p.GPULayers != 32 {
 		t.Fatalf("unexpected node-a preset: ok=%v preset=%+v", ok, p)
 	}
-	if p, ok := svc.NodeServicePresetFor("node-b", "Qwen3-8B", "llama-cpp (b8000)"); !ok || p.ContextSize != 32768 {
+	if p, ok := firstNodeServicePreset(svc, "node-b", "Qwen3-8B", "llama-cpp (b8000)"); !ok || p.ContextSize != 32768 {
 		t.Fatalf("unexpected node-b preset: ok=%v preset=%+v", ok, p)
 	}
 	if len(svc.RecentServices()) != 1 || len(svc.RecentNodeServices("node-a")) != 1 || len(svc.RecentNodeServices("node-b")) != 1 {
@@ -78,7 +85,7 @@ func TestStartTargetServiceLifecycleLogsAndExitNotices(t *testing.T) {
 		sent["runtime_receipt"] != "/srv/engines/llama-cpp-b8000/runtime-receipt.json" || sent["lan_access"] != true {
 		t.Fatalf("unexpected service.start payload: %+v", sent)
 	}
-	if preset, ok := svc.NodeServicePresetFor("node-svc", "Qwen3-8B", engineLabel); !ok || preset.ContextSize != 16384 || !preset.LANAccess {
+	if preset, ok := firstNodeServicePreset(svc, "node-svc", "Qwen3-8B", engineLabel); !ok || preset.ContextSize != 16384 || !preset.LANAccess {
 		t.Fatalf("node preset not saved: ok=%v preset=%+v", ok, preset)
 	}
 

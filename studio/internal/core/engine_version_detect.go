@@ -5,19 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/core/version"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
-)
-
-var (
-	llamaServerVersionLinePattern = regexp.MustCompile(`(?i)\bversion:\s*(\d{3,})\b`)
-	llamaServerBuildNumberPattern = regexp.MustCompile(`(?i)\bbuild\s+(\d{3,})\b`)
-	urlReleaseTagPattern          = regexp.MustCompile(`/releases/download/([^/]+)/`)
 )
 
 type binaryVersionCacheEntry struct {
@@ -27,7 +21,7 @@ type binaryVersionCacheEntry struct {
 
 func (s *Service) extractInstalledVersion(ctx context.Context, entry registryEntry, familyID string, allowProbe bool) string {
 	if familyID == "" {
-		familyID = normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
+		familyID = version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
 	}
 	if familyID == "llama-cpp" {
 		if ver := readLlamaPrepareSourceVersion(entry); ver != "" {
@@ -82,18 +76,9 @@ func readLlamaPrepareSourceVersion(entry registryEntry) string {
 			SourceURL string `json:"source_url"`
 		}
 		if json.Unmarshal(raw, &doc) == nil && strings.TrimSpace(doc.SourceURL) != "" {
-			if tag := extractTagFromReleaseURL(doc.SourceURL); tag != "" {
+			if tag := version.ExtractTagFromReleaseURL(doc.SourceURL); tag != "" {
 				return tag
 			}
-		}
-	}
-	return ""
-}
-
-func extractTagFromReleaseURL(rawURL string) string {
-	if m := urlReleaseTagPattern.FindStringSubmatch(strings.TrimSpace(rawURL)); len(m) >= 2 {
-		if tag := strings.TrimSpace(m[1]); isKnownEngineVersion(tag) {
-			return tag
 		}
 	}
 	return ""
@@ -251,42 +236,13 @@ func (s *Service) probeLlamaServerVersion(ctx context.Context, binPath string) s
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	raw, _ := exec.CommandContext(probeCtx, binPath, "--version").CombinedOutput()
-	ver := parseLlamaServerVersionOutput(string(raw))
+	ver := version.ParseLlamaServerVersionOutput(string(raw))
 	if s != nil && s.engineUpdater != nil {
 		s.engineUpdater.mu.Lock()
 		s.engineUpdater.binaryVersions[binPath] = binaryVersionCacheEntry{key: fp, version: ver}
 		s.engineUpdater.mu.Unlock()
 	}
 	return ver
-}
-
-func parseLlamaServerVersionOutput(output string) string {
-	for _, line := range strings.Split(output, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if strings.Contains(strings.ToLower(trimmed), "prism") {
-			if _, ok := parseBuildVersion(trimmed); ok {
-				for _, field := range strings.Fields(trimmed) {
-					if _, ok2 := parseBuildVersion(field); ok2 {
-						return strings.Trim(field, "(),;:")
-					}
-				}
-			}
-		}
-		for _, re := range []*regexp.Regexp{llamaServerVersionLinePattern, llamaServerBuildNumberPattern} {
-			if m := re.FindStringSubmatch(trimmed); len(m) >= 2 {
-				return "b" + m[1]
-			}
-		}
-		for _, field := range strings.Fields(trimmed) {
-			if clean := strings.Trim(field, "(),;:"); isKnownEngineVersion(clean) {
-				return clean
-			}
-		}
-	}
-	return ""
 }
 
 func isHomebrewEnginePath(binPath string) bool {

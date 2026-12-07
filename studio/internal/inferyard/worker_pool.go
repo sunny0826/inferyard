@@ -24,10 +24,11 @@ type WorkerPool struct {
 	active      map[*warmWorker]struct{}
 	unsupported map[workerBinKey]bool
 	prewarming  map[workerBinKey]bool
-	lifecycle   context.Context
-	cancelLife  context.CancelFunc
-	prewarmWG   sync.WaitGroup
-	nextID      atomic.Uint64
+	lifecycle  context.Context
+	cancelLife context.CancelFunc
+	prewarmWG  sync.WaitGroup
+	evictWG    sync.WaitGroup
+	nextID     atomic.Uint64
 }
 
 func NewWorkerPool() *WorkerPool {
@@ -94,7 +95,9 @@ func (p *WorkerPool) Prewarm(path string) {
 		defer p.prewarmWG.Done()
 		defer func() {
 			p.mu.Lock()
-			delete(p.prewarming, key)
+			if p.gen == gen {
+				delete(p.prewarming, key)
+			}
 			p.mu.Unlock()
 		}()
 		w, supported, err := p.spawnWorker(lifeCtx, key, gen)
@@ -124,13 +127,17 @@ func (p *WorkerPool) Reset() {
 	p.idle = nil
 	clear(p.unsupported)
 	clear(p.prewarming)
+	p.evictWG.Add(len(evicted))
 	p.mu.Unlock()
 
 	if oldCancel != nil {
 		oldCancel()
 	}
 	for _, w := range evicted {
-		go w.closeGracefully()
+		go func(worker *warmWorker) {
+			defer p.evictWG.Done()
+			worker.closeGracefully()
+		}(w)
 	}
 }
 
@@ -142,6 +149,7 @@ func (p *WorkerPool) Close() {
 	if p.closed {
 		p.mu.Unlock()
 		p.prewarmWG.Wait()
+		p.evictWG.Wait()
 		return
 	}
 	p.closed = true
@@ -176,6 +184,7 @@ func (p *WorkerPool) Close() {
 	}
 	wg.Wait()
 	p.prewarmWG.Wait()
+	p.evictWG.Wait()
 }
 
 func (p *WorkerPool) fallback(ctx context.Context, path, dir string, onStderrLine func(string), args ...string) (Execution, error) {
@@ -226,10 +235,14 @@ func (p *WorkerPool) checkoutIdle(key workerBinKey) (*warmWorker, uint64, bool, 
 	if chosen != nil {
 		p.active[chosen] = struct{}{}
 	}
+	p.evictWG.Add(len(stale))
 	p.mu.Unlock()
 
 	for _, w := range stale {
-		go w.closeGracefully()
+		go func(worker *warmWorker) {
+			defer p.evictWG.Done()
+			worker.closeGracefully()
+		}(w)
 	}
 	return chosen, gen, false, false
 }
@@ -253,9 +266,18 @@ func (p *WorkerPool) unregisterActive(w *warmWorker) {
 func (p *WorkerPool) returnIdle(w *warmWorker) {
 	p.mu.Lock()
 	delete(p.active, w)
-	if p.closed || w.gen != p.gen || p.unsupported[w.key] || len(p.idle) >= p.maxIdle() {
+	if p.closed {
 		p.mu.Unlock()
-		go w.closeGracefully()
+		w.closeGracefully()
+		return
+	}
+	if w.gen != p.gen || p.unsupported[w.key] || len(p.idle) >= p.maxIdle() {
+		p.evictWG.Add(1)
+		p.mu.Unlock()
+		go func() {
+			defer p.evictWG.Done()
+			w.closeGracefully()
+		}()
 		return
 	}
 	select {

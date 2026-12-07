@@ -195,11 +195,11 @@ func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
 		})
 		modeIdx := pick(l.mode == sweepModeCombo, 0, 1)
 		host := ui.Column(c.Key("sweep-mode-panels")).FillWidth().Transition(sizeHeightTransition(c))
-		swap := beginViewSwap(host, fmt.Sprint(modeIdx), modeIdx, true)
+		swap := beginViewSwap(c, host, fmt.Sprint(modeIdx), modeIdx, true)
 		host.Children(func() {
 			if l.mode == sweepModeCombo {
 				panel := ui.Column(c.Key("sweep-mode-panel-0")).FillWidth().Gap(t.Density.CardGap).Padding(t.Density.CardGap, 0, 0, 0)
-				swap.enter(c, panel)
+				swap.Enter(c, panel)
 				panel.Children(func() { s.sweepComboSelection(c) })
 			}
 		})

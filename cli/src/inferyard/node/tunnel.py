@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from pathlib import Path
 
 from inferyard.contracts.node_protocol import MAX_CONTROL_LINE_BYTES, format_tunnel_handshake
 from inferyard.node.join import parse_hub
 from inferyard.node.run_exclusivity import tunnel_stream
 from inferyard.node.tls import control_context
+
+TUNNEL_CONNECT_TIMEOUT = 15.0
 
 
 class TunnelRejected(PermissionError):
@@ -40,15 +43,21 @@ async def open_tunnel(
         raise TunnelRejected("target port is not a managed or explicitly allowed loopback port")
     handshake = format_tunnel_handshake(stream_id)
     host, port = parse_hub(hub)
-    local_reader, local_writer = await asyncio.open_connection("127.0.0.1", target_port)
+    local_reader, local_writer = await asyncio.wait_for(
+        asyncio.open_connection("127.0.0.1", target_port), timeout=TUNNEL_CONNECT_TIMEOUT
+    )
     try:
-        hub_reader, hub_writer = await asyncio.open_connection(
-            host, port, ssl=control_context(state_dir), server_hostname=host,
-            limit=MAX_CONTROL_LINE_BYTES + 1,
+        hub_reader, hub_writer = await asyncio.wait_for(
+            asyncio.open_connection(
+                host, port, ssl=control_context(state_dir), server_hostname=host,
+                limit=MAX_CONTROL_LINE_BYTES + 1,
+            ),
+            timeout=TUNNEL_CONNECT_TIMEOUT,
         )
     except BaseException:
         local_writer.close()
-        await local_writer.wait_closed()
+        with suppress(OSError, TimeoutError):
+            await asyncio.wait_for(local_writer.wait_closed(), timeout=2)
         raise
     try:
         with tunnel_stream(target_port):

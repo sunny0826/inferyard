@@ -130,12 +130,12 @@ func TestPreviewNotificationsCenterAndDesignSystem(t *testing.T) {
 	if p.state.selected != "design_system" || !tt.HasText(l10n.TR("preview.ds.section.buttons")) {
 		t.Fatalf("expected design_system audit view: page=%q", p.state.selected)
 	}
-	if len(studioAccentSpecs) > 1 {
-		nextSpec := studioAccentSpecs[1]
-		click(t, tt, l10n.TR(nextSpec.labelKey))
+	if specs := studioAccentSpecs(); len(specs) > 1 {
+		nextSpec := specs[1]
+		click(t, tt, l10n.TR(nextSpec.LabelKey))
 		tt.Frame()
-		if p.accentMode != nextSpec.id {
-			t.Fatalf("expected accent switched to %q, got %q", nextSpec.id, p.accentMode)
+		if p.accentMode != nextSpec.ID {
+			t.Fatalf("expected accent switched to %q, got %q", nextSpec.ID, p.accentMode)
 		}
 	}
 	click(t, tt, l10n.TR("nav.services"))
