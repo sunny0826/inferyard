@@ -9,7 +9,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cache, lru_cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 from inferyard import SCHEMA_VERSION
 from inferyard._io import sha256_bytes
@@ -213,16 +216,51 @@ def validate_value(value: Any, spec: dict | Callable, path: str) -> None:
     (_compiled_nodes().get(id(spec)) or _compile(spec, {}))(value, path)
 
 
-def bundle_invariants(data: dict) -> None:
-    ids = set()
+def _validate_regex_list(path: str, patterns: list[str]) -> None:
+    for pat in patterns:
+        try:
+            re.compile(pat)
+        except re.error as exc:
+            raise ContractError(path, "invalid regex pattern") from exc
+
+
+_INSTRUCTION_RULE_KEYS = (
+    "literal_contains",
+    "literal_forbidden",
+    "nonempty_line_count",
+    "min_chars",
+    "max_chars",
+    "regex_matches",
+    "regex_forbidden",
+    "line_prefixes",
+    "line_suffixes",
+)
+
+
+def _validate_instruction_case(path: str, rules: JSONRecord) -> None:
+    if not any(rules.get(k) not in (None, [], ()) for k in _INSTRUCTION_RULE_KEYS):
+        raise ContractError(path + ".rules", "at least one rule required")
+    lo, hi = rules.get("min_chars"), rules.get("max_chars")
+    if lo is not None and hi is not None and lo > hi:
+        raise ContractError(path + ".rules", "min_chars must not exceed max_chars")
+    for key in ("regex_matches", "regex_forbidden"):
+        _validate_regex_list(path + ".rules." + key, rules.get(key) or [])
+    line_count = rules["nonempty_line_count"]
+    for key in ("line_prefixes", "line_suffixes"):
+        items = rules.get(key)
+        if line_count is not None and items and len(items) != line_count:
+            raise ContractError(path + ".rules." + key, "line rule count differs from nonempty_line_count")
+
+
+def bundle_invariants(data: JSONRecord) -> None:
+    ids: set[str] = set()
     for index, case in enumerate(data["cases"]):
         path, rules = f"bundle.cases[{index}]", case["rules"]
         if case["case_id"] in ids:
             raise ContractError(path + ".case_id", "duplicate case_id")
         ids.add(case["case_id"])
         if case["category"] == "instruction":
-            if not (rules["literal_contains"] or rules["literal_forbidden"] or rules["nonempty_line_count"] is not None):
-                raise ContractError(path + ".rules", "at least one rule required")
+            _validate_instruction_case(path, rules)
         else:
             for key, field in rules["fields"].items():
                 if not _is_type(field["value"], field["type"]):

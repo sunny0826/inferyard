@@ -29,7 +29,7 @@ func IsStrataServerFamily(family string) bool {
 
 func CanonicalBundleName(id string) string {
 	switch id {
-	case "zh-core-v2":
+	case "zh-core-v2", "zh-core-v3":
 		return DefaultBundleCore
 	default:
 		return id

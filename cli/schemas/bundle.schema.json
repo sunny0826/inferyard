@@ -166,6 +166,24 @@
                   },
                   "nonempty_line_count": {
                     "$ref": "#/$defs/nullable_non_negative_integer"
+                  },
+                  "min_chars": {
+                    "$ref": "#/$defs/nullable_non_negative_integer"
+                  },
+                  "max_chars": {
+                    "$ref": "#/$defs/nullable_non_negative_integer"
+                  },
+                  "regex_matches": {
+                    "$ref": "#/$defs/non_empty_string_list"
+                  },
+                  "regex_forbidden": {
+                    "$ref": "#/$defs/non_empty_string_list"
+                  },
+                  "line_prefixes": {
+                    "$ref": "#/$defs/non_empty_string_list"
+                  },
+                  "line_suffixes": {
+                    "$ref": "#/$defs/non_empty_string_list"
                   }
                 },
                 "required": [
@@ -296,7 +314,8 @@
                     "type": "string",
                     "enum": [
                       "strip",
-                      "nfkc_strip"
+                      "nfkc_strip",
+                      "zh_strict"
                     ]
                   }
                 },
@@ -352,6 +371,13 @@
                   },
                   "unit": {
                     "type": "string"
+                  },
+                  "unit_aliases": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 0
                   }
                 },
                 "required": [
@@ -470,7 +496,8 @@
                   "array_matching": {
                     "type": "string",
                     "enum": [
-                      "ordered"
+                      "ordered",
+                      "unordered"
                     ]
                   }
                 },

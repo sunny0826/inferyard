@@ -5,8 +5,8 @@ The script is the single entry used by both local pre-flight and CI: it never
 downloads anything itself (assets arrive as arguments), starts the service the
 way the operator guide prescribes (external process, exact frozen arguments),
 then drives init -> device-check -> platform preparation -> bind -> run ->
-report for two bundles against the same service: zh-smoke (40 quality-scored
-instruction/extraction cases) and zh-svg-pelican (the SVG gallery case). It
+report for two bundles against the same service: zh-smoke (24 quality-scored
+cases spanning all 6 categories) and zh-svg-pelican (the SVG gallery case). It
 asserts the two-directory layout (bench-ops preparation, bench-work holding only
 the runs and one studio.json), validates that Studio document against the CLI's
 exported schema, verifies the real scoring pipeline end to end (pass/fail
@@ -278,7 +278,7 @@ def main():
         "--smoke-cases",
         type=int,
         default=DEFAULT_SMOKE_CASES,
-        help="number of balanced zh-smoke cases to execute (default: 6; pass 40 for full bundle)",
+        help="number of balanced zh-smoke cases to execute (default: 6; pass 24 for full bundle)",
     )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()

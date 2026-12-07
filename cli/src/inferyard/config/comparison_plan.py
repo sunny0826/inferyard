@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 DEFINITION = "engine-comparison-plan.v1"
 BLOCKS = 6
-BUNDLE_KEYS = {"zh-core": "core", "zh-core-v2": "core", "zh-svg-pelican": "pelican"}
+BUNDLE_KEYS = {"zh-core": "core", "zh-core-v2": "core", "zh-core-v3": "core", "zh-svg-pelican": "pelican"}
 _SLOT = re.compile(r"^block-(\d{2})-([ab])-(.+)$")
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 

@@ -21,7 +21,14 @@ INSTRUCTION_RULES = obj(
         "literal_contains": array(LABEL),
         "literal_forbidden": array(LABEL),
         "nonempty_line_count": nullable(NAT),
-    }
+        "min_chars": nullable(NAT),
+        "max_chars": nullable(NAT),
+        "regex_matches": array(LABEL),
+        "regex_forbidden": array(LABEL),
+        "line_prefixes": array(LABEL),
+        "line_suffixes": array(LABEL),
+    },
+    required=["literal_contains", "literal_forbidden", "nonempty_line_count"],
 )
 JSON_SCALAR = {"type": ["string", "integer", "number", "boolean", "null"]}
 FIELD = obj(
@@ -43,14 +50,16 @@ CASE_BASE = {
 }
 NONNEGATIVE = {"type": "number", "minimum": 0}
 JSON_VALUE = {"type": ["object", "array", "string", "number", "boolean", "null"]}
-QA = obj({"answers": array(LABEL, 1), "normalization": enum("strip", "nfkc_strip")})
+QA = obj({"answers": array(LABEL, 1), "normalization": enum("strip", "nfkc_strip", "zh_strict")})
 MATH = obj(
     {
         "expected": NUMBER,
         "absolute_tolerance": NONNEGATIVE,
         "relative_tolerance": NONNEGATIVE,
         "unit": TEXT,
-    }
+        "unit_aliases": array(TEXT),
+    },
+    required=["expected", "absolute_tolerance", "relative_tolerance", "unit"],
 )
 CLASSIFICATION = obj({"labels": array(LABEL, 2), "expected": LABEL})
 STRUCTURED = obj(
@@ -58,7 +67,7 @@ STRUCTURED = obj(
         "json_schema": {"type": "object"},
         "expected": JSON_VALUE,
         "fields": array(TEXT, 1),
-        "array_matching": enum("ordered"),
+        "array_matching": enum("ordered", "unordered"),
     }
 )
 PERFORMANCE = obj({"output_target_tokens": nullable(NAT)})

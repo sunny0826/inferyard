@@ -122,4 +122,4 @@ def test_config_create_with_explicit_preflight_resolves_registered_bundle_name(t
         ["config", "create", "--preflight", str(pf_path), "--engine", str(engine), "--bundle", "zh-core", "--results", str(tmp_path / "results"), "--out", str(cand_out)],
     )
     assert code == 0, res
-    assert (cand_out / "zh-core-v2.json").is_file() and (cand_out / "candidate.toml").is_file()
+    assert (cand_out / "zh-core-v3.json").is_file() and (cand_out / "candidate.toml").is_file()

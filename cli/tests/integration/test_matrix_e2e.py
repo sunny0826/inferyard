@@ -190,7 +190,7 @@ def test_matrix_real_executor_smoke_gate_decode_floor_and_resume(
     assert code == 3 and summary["status"] == "partial", summary
     smoke_by_engine = {entry["engine"]: entry for entry in summary["smoke"]}
     assert len(smoke_by_engine) == 2
-    assert (smoke_by_engine["Good"]["status"], smoke_by_engine["Good"]["passed"], smoke_by_engine["Good"]["total"]) == ("passed", 40, 40)
+    assert (smoke_by_engine["Good"]["status"], smoke_by_engine["Good"]["passed"], smoke_by_engine["Good"]["total"]) == ("passed", 24, 24)
     assert (smoke_by_engine["Bad"]["status"], smoke_by_engine["Bad"]["reason"]) == ("failed", "smoke_below_threshold")
 
     smoke_dirs = sorted(p.name for p in (out_dir / "smoke").iterdir() if p.is_dir())

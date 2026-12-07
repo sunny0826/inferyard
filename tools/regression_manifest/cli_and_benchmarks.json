@@ -20,7 +20,8 @@
         {
           "file": "cli/tests/unit/test_scoring_contract.py",
           "symbols": [
-            "test_zh_smoke_all_40_reference_answers_pass_and_blank_answers_fail"
+            "test_zh_smoke_all_reference_answers_pass_and_blank_answers_fail",
+            "test_zh_core_all_120_reference_answers_pass_and_blank_answers_fail"
           ]
         }
       ]
@@ -43,7 +44,13 @@
             "test_parse_failure_and_partial_correct_fields_keep_denominators",
             "test_failed_partial_answer_never_passes_quality",
             "test_classification_macro_f1_includes_invalid_and_failed_answers",
-            "test_zh_smoke_all_40_reference_answers_pass_and_blank_answers_fail"
+            "test_zh_smoke_all_reference_answers_pass_and_blank_answers_fail",
+            "test_zh_core_all_120_reference_answers_pass_and_blank_answers_fail",
+            "test_instruction_extended_rules_and_truncation_guard",
+            "test_qa_zh_strict_normalization",
+            "test_math_thousands_separator_and_unit_aliases",
+            "test_classification_multi_label_sets_and_punctuation",
+            "test_structured_unordered_array_matching"
           ]
         },
         {
