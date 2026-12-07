@@ -1,8 +1,14 @@
 """Small, bounded macOS native queries shared by identity and resource collectors."""
 
+from __future__ import annotations
+
 import math
 import subprocess
 import uuid
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 SWAP_IN_SOURCE = "host_statistics64:swapins"
 SWAP_OUT_SOURCE = "host_statistics64:swapouts"
@@ -102,7 +108,10 @@ def _sysctl_raw(key: str, buf_size: int) -> bytes | None:
 
     if not isinstance(key, str) or not key or "\0" in key:
         return None
-    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError, TypeError:
+        return None
     call = libc.sysctlbyname
     call.argtypes = [
         ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p,
@@ -169,7 +178,7 @@ def microseconds(value):
     return round(value * 1_000_000)
 
 
-def _host_vm_swap():
+def _host_vm_swap() -> tuple[int | None, int | None, int | None, int | None]:
     """One host_statistics64 read of Swapins/Swapouts. Pageins are not swap."""
     import ctypes
 
@@ -187,8 +196,12 @@ def _host_vm_swap():
             ("internal_page_count", c_u32), ("total_uncompressed_pages_in_compressor", c_u64),
         ]
 
+    try:
+        raw_libc = ctypes.CDLL(None)
+    except OSError, TypeError:
+        return None, None, None, None
     libc = bind_signatures(
-        ctypes.CDLL(None),
+        raw_libc,
         {
             "mach_host_self": ([], c_u32),
             "host_statistics64": ([c_u32, ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(c_u32)], ctypes.c_int),
@@ -223,8 +236,8 @@ def vm_available_bytes() -> int | None:
     return reclaimable
 
 
-def swap_snapshot():
-    result = {
+def swap_snapshot() -> JSONRecord:
+    result: JSONRecord = {
         "pswpin": None, "pswpout": None, "page_size_bytes": None,
         "source": {"pswpin": SWAP_IN_SOURCE, "pswpout": SWAP_OUT_SOURCE},
     }

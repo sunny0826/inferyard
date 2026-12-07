@@ -77,6 +77,22 @@ func TestPreviewLibraryEdgeStatesAndPolystrataDecoupled(t *testing.T) {
 		t.Fatalf("expected strata_pack model registered: %+v", s.registry.Models)
 	}
 
+	s.modelLibrary.catalogQuery = "Qwen3-0.6B"
+	tt.Frame()
+	qwen06, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")
+	if !ok {
+		t.Fatal("missing catalog entry model-qwen3-0.6b-q8")
+	}
+	click(t, tt, l10n.TRf("models.catalog.variants_aria", "model", "Qwen3-0.6B", "count", 2))
+	tt.Frame()
+	settleMotion(tt)
+	click(t, tt, "Q8_0 llama-cpp")
+	tt.Frame()
+	click(t, tt, l10n.TRf("downloads.model_drawer.download_this_label", "id", qwen06.ID))
+	p.advance(4 * time.Second)
+	tt.Frame()
+	assertHasTexts(t, tt, "models", "Qwen3-0.6B-Q8_0 · Qwen3-0.6B-Q8_0.gguf")
+
 	s.downloads, s.registry.Engines, s.registry.Models, s.selected = nil, nil, nil, "engines"
 	tt.Frame()
 	click(t, tt, l10n.TRf("downloads.engines.install_label", "id", "polystrata"))

@@ -83,7 +83,13 @@ final class PreviewUITests: StudioUITestCase {
         keepScreenshot("Benchmark setup with single stage heading")
         switchWorkspace("推理工作区")
         click("模型")
-        click("下载模型 · model-qwen3-0.6b-q8")
+        let catalogSearch = app.textFields["搜索可下载模型、架构或引擎…"].firstMatch
+        expectExists(catalogSearch, timeout: 5)
+        catalogSearch.click()
+        catalogSearch.typeText("Qwen3-0.6B")
+        click("对比 Qwen3-0.6B 的 2 个变体")
+        click("Q8_0 llama-cpp")
+        click("下载此模型 · model-qwen3-0.6b-q8")
         expectText("已结束")
         let downloadedModel = "Qwen3-0.6B-Q8_0 · Qwen3-0.6B-Q8_0.gguf"
         let downloadedModelLabel = downloadedModel + " · GGUF"
