@@ -254,8 +254,9 @@ class JobRunner:
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await asyncio.gather(task, return_exceptions=True)
-            if cleanup_dir is not None:
+            if self.jobs.get(job_id) is record:
                 self.jobs.pop(job_id, None)
+            if cleanup_dir is not None:
                 shutil.rmtree(cleanup_dir, ignore_errors=True)
             raise
 
@@ -295,14 +296,16 @@ class JobRunner:
             cleanup_dir=job_dir,
         )
 
-    async def _launch(self, job_id: str, request: CommandRequest) -> dict:
+    async def _launch(self, job_id: str, job_dir: Path, request: CommandRequest) -> dict:
         record = {
             "job_id": job_id, "task_id": job_id, "status": "running", "state": "running",
             "code": None, "created_at": now_iso(), "finished_at": None,
             "evidence_dir": None, "run_path": None, "worker_pid": None,
             "worker_start_ticks": None, "forced_termination_reason": None,
         }
-        return await self._register_task(job_id, record, lambda: self._execute(request, record))
+        return await self._register_task(
+            job_id, record, lambda: self._execute(request, record), cleanup_dir=job_dir
+        )
 
     async def _start_many(self, items: list[dict]) -> list[dict]:
         prepared: list[tuple[str, Path, CommandRequest]] = []
@@ -316,11 +319,19 @@ class JobRunner:
             for _, job_dir, _ in prepared:
                 shutil.rmtree(job_dir, ignore_errors=True)
             raise
-        return [await self._launch(job_id, request) for job_id, _, request in prepared]
+        launched: list[dict] = []
+        for idx, (job_id, job_dir, request) in enumerate(prepared):
+            try:
+                launched.append(await self._launch(job_id, job_dir, request))
+            except BaseException:
+                for _, remaining_dir, _ in prepared[idx + 1 :]:
+                    shutil.rmtree(remaining_dir, ignore_errors=True)
+                raise
+        return launched
 
     async def start(self, params: dict) -> dict:
-        job_id, _, request = self._prepare(params)
-        return await self._launch(job_id, request)
+        job_id, job_dir, request = self._prepare(params)
+        return await self._launch(job_id, job_dir, request)
 
     async def _execute(self, request: CommandRequest, record: dict) -> None:
         executor = self._resolved_executor()

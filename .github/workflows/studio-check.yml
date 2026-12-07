@@ -29,7 +29,7 @@ jobs:
   unit:
     name: studio lint & build (ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       MISE_DISABLE_TOOLS: uv
     steps:
@@ -79,7 +79,7 @@ jobs:
         working-directory: studio
         run: >-
           mise exec -- go test
-          ./internal/core/... ./internal/design ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
+          ./internal/core/... ./internal/design ./internal/pages ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
           -count=1
       - name: Studio Go race-detector tests
         working-directory: studio
@@ -87,8 +87,8 @@ jobs:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          ./internal/core/... ./internal/design ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop
-          -count=1 -timeout 5m
+          ./internal/core/... ./internal/design ./internal/pages ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop
+          -count=1 -timeout 10m
       - name: Cross-compile all release targets
         working-directory: studio
         shell: bash

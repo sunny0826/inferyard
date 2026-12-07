@@ -270,3 +270,74 @@ func TestShutdownAllowsBoundedPostCancelQueueDrainExec(t *testing.T) {
 		t.Fatal("bounded post-cancel drain exec must succeed before queueDone/execClosed")
 	}
 }
+
+func TestEngineLaunchDoesNotHoldServiceMuAndCleansUpOnConcurrentShutdown(t *testing.T) {
+	ws, candidate := engineWorkspace(t, freePort(t))
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var blockedOnce atomic.Bool
+	s := engineService(t, ws)
+	s.identityReader = func(pid int64) (int64, error) {
+		if blockedOnce.CompareAndSwap(false, true) {
+			entered <- struct{}{}
+			<-release
+		}
+		return proctree.StartTicks(pid)
+	}
+	startErrCh := make(chan *ApiError, 1)
+	go func() {
+		_, apiErr := s.StartEngine(candidate)
+		startErrCh <- apiErr
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("engine launch did not reach identityReader")
+	}
+
+	// ManagedServices() must acquire Service.mu immediately while launch I/O is blocked.
+	servicesDone := make(chan struct{})
+	go func() {
+		_ = s.ManagedServices()
+		close(servicesDone)
+	}()
+	select {
+	case <-servicesDone:
+	case <-time.After(1 * time.Second):
+		close(release)
+		t.Fatal("ManagedServices() blocked on Service.mu while launchEngineProcess was in flight")
+	}
+
+	// Concurrent Shutdown() must enter closing immediately and wait for the in-flight launch to clean up.
+	shutDone := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		shutDone <- s.Shutdown(ctx)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		closing := s.closing
+		s.mu.Unlock()
+		if closing {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(release)
+
+	apiErr := <-startErrCh
+	if apiErr == nil || apiErr.Code != "service_closing" {
+		t.Fatalf("expected service_closing abort error, got %v", apiErr)
+	}
+	if err := <-shutDone; err != nil {
+		t.Fatalf("Shutdown returned error: %v", err)
+	}
+	if st := s.Engine(); st.State != "" && st.State != "stopped" {
+		t.Fatalf("expected no committed engine after aborted launch, got %+v", st)
+	}
+	if _, err := os.Stat(ownerPath(ws)); !os.IsNotExist(err) {
+		t.Fatalf("expected owner file removed after aborted launch, stat err = %v", err)
+	}
+}

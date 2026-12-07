@@ -299,6 +299,10 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 		s.mu.Unlock()
 		return st, Err("engine_candidate_mismatch")
 	}
+	if s.startingServices[serviceID] {
+		s.mu.Unlock()
+		return EngineState{}, Err("engine_candidate_mismatch")
+	}
 	bindHost := host
 	if startup.LANAccess {
 		bindHost = "0.0.0.0"
@@ -309,11 +313,11 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 			return EngineState{}, Err("invalid_input")
 		}
 		if argPort != port {
-			if (argPort != reservedPort && s.reservedPorts[argPort]) || s.activePortInUseLocked(argPort) || checkBindPortAvailable(bindHost, argPort) != nil {
-				s.mu.Unlock()
+			portBusy := (argPort != reservedPort && s.reservedPorts[argPort]) || s.activePortInUseLocked(argPort)
+			s.mu.Unlock()
+			if portBusy || checkBindPortAvailable(bindHost, argPort) != nil {
 				return EngineState{}, portInUseError(argPort)
 			}
-			s.mu.Unlock()
 			return EngineState{}, Err("invalid_input")
 		}
 	}
@@ -326,9 +330,27 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 		s.mu.Unlock()
 		return EngineState{}, portErr
 	}
+	tempReservedPort := port != reservedPort
+	if tempReservedPort {
+		s.reservedPorts[port] = true
+	}
+	if s.startingServices == nil {
+		s.startingServices = map[string]bool{}
+	}
+	s.startingServices[serviceID] = true
+	s.postSetupWG.Add(1)
+	ws := *w
+	s.mu.Unlock()
+	defer s.postSetupWG.Done()
 
 	logName := fmt.Sprintf("engine-%s-%d.log", sanitizeSlugPart(serviceID, 32), time.Now().UnixNano())
-	entry, launchCleanup, failure := s.launchEngineProcessLocked(*w, startup, EngineOriginStandalone, slug, serviceID, bindHost, port, ownedProcessPort, serviceOwnerPath(*w, serviceID), logName, portInUseError(port))
+	entry, launchCleanup, failure := s.launchEngineProcess(ws, startup, EngineOriginStandalone, slug, serviceID, bindHost, port, ownedProcessPort, serviceOwnerPath(ws, serviceID), logName, portInUseError(port))
+
+	s.mu.Lock()
+	delete(s.startingServices, serviceID)
+	if tempReservedPort {
+		delete(s.reservedPorts, port)
+	}
 	if failure != nil {
 		s.mu.Unlock()
 		if launchCleanup != nil {
@@ -336,6 +358,28 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 		}
 		releasePort()
 		return EngineState{}, failure
+	}
+	var commitErr *ApiError
+	var commitState EngineState
+	switch {
+	case s.checkStartGuardsLocked(startup.EngineName, startup.Path, false) != nil:
+		commitErr = s.checkStartGuardsLocked(startup.EngineName, startup.Path, false)
+	case s.runsActiveLocked():
+		commitErr = Err("run_active")
+	case workspaceRoot(s.settings) == nil || *workspaceRoot(s.settings) != ws:
+		commitErr = workspaceBusyError()
+	case s.orphan != nil:
+		commitState, commitErr = clone(s.orphan.state), orphanErr
+	case s.orphanedServices[serviceID] != nil:
+		commitState, commitErr = clone(s.orphanedServices[serviceID].state), orphanErr
+	case s.services[serviceID] != nil && isActiveServiceState(s.services[serviceID].state.State):
+		commitState, commitErr = clone(s.services[serviceID].state), Err("engine_candidate_mismatch")
+	}
+	if commitErr != nil {
+		s.mu.Unlock()
+		s.cleanupEngineLaunch(entry, true)
+		releasePort()
+		return commitState, commitErr
 	}
 	s.services[serviceID] = entry
 	s.publishEngineLocked(entry)
