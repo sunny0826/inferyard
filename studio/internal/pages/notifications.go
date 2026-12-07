@@ -320,7 +320,7 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 			components.Icon(c, remixicon.Bell).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
 			if unread > 0 {
 				countText := pick(unread > 99, "99+", fmt.Sprintf("%d", unread))
-				badgeBg := paletteFor(theme.Dark).buttons.dangerSolid
+				badgeBg := paletteFor(c, theme.Dark).Buttons.DangerSolid
 				if badgeBg.A == 0 {
 					badgeBg = t.Color.Danger.Solid
 				}

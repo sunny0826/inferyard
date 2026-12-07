@@ -66,7 +66,7 @@ func inlineHexChip(c *ui.Context, col ui.Color) {
 func (p *previewSession) designSystemView(c *ui.Context) {
 	t := tokens(c)
 	spec := studioAccentSpecFor(p.accentMode)
-	pal := paletteFor(c.Theme().Dark)
+	pal := paletteFor(c, c.Theme().Dark)
 	ui.Column(c).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0).Children(func() {
 		ui.Scroll(c.Key("design-system")).Grow(1).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Section).Children(func() {
@@ -85,8 +85,8 @@ func (p *previewSession) dsHeaderCard(c *ui.Context, spec studioAccentSpec) {
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Stack).Padding(t.Card.Padding), materialCard).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(220).Gap(t.Density.Hairline).Children(func() {
-				heading(c, tr(c, spec.labelKey), 2)
-				ui.Text(c, tr(c, spec.descKey)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				heading(c, tr(c, spec.LabelKey), 2)
+				ui.Text(c, tr(c, spec.DescKey)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			})
 			prevTheme := p.themeMode
 			ui.Box(c).MinWidth(184).Children(func() {
@@ -98,11 +98,11 @@ func (p *previewSession) dsHeaderCard(c *ui.Context, spec studioAccentSpec) {
 			}
 		})
 		ui.Row(c).FillWidth().Wrap().Gap(t.Density.Row).Children(func() {
-			for _, cand := range studioAccentSpecs {
-				active := selected == cand.id
-				chip := ui.Row(c.Key(cand.id)).AlignItems(ui.Center).MinHeight(32).Gap(t.Density.Row).
+			for _, cand := range studioAccentSpecs() {
+				active := selected == cand.ID
+				chip := ui.Row(c.Key(cand.ID)).AlignItems(ui.Center).MinHeight(32).Gap(t.Density.Row).
 					Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Inset).
-					Role(ui.RoleButton).Focusable().Label(tr(c, cand.labelKey))
+					Role(ui.RoleButton).Focusable().Label(tr(c, cand.LabelKey))
 				if active {
 					chip.Background(t.Color.AccentSelection).Border(1, t.Color.Accent)
 				} else if chip.Hovered() {
@@ -111,11 +111,11 @@ func (p *previewSession) dsHeaderCard(c *ui.Context, spec studioAccentSpec) {
 					chip.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
 				}
 				if chip.Clicked() {
-					p.selectAccent(cand.id)
+					p.selectAccent(cand.ID)
 				}
 				chip.Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
-						for _, col := range []ui.Color{cand.light.background, cand.light.accent, cand.dark.background, cand.dark.accent} {
+						for _, col := range []ui.Color{cand.Light.Background, cand.Light.Accent, cand.Dark.Background, cand.Dark.Accent} {
 							ui.Box(c).Size(10, 10).Radius(t.Radius.Full).Background(col).Border(1, rim)
 						}
 					})
@@ -123,7 +123,7 @@ func (p *previewSession) dsHeaderCard(c *ui.Context, spec studioAccentSpec) {
 					if active {
 						fg = t.Color.FgPrimary
 					}
-					ui.Text(c, tr(c, cand.labelKey)).FontSize(t.Type.Caption).TextColor(fg).SingleLine()
+					ui.Text(c, tr(c, cand.LabelKey)).FontSize(t.Type.Caption).TextColor(fg).SingleLine()
 				})
 			}
 		})
@@ -266,7 +266,7 @@ func (p *previewSession) dsTokensAndContrastCard(c *ui.Context, pal paletteColor
 		{"preview.ds.contrast.muted", t.Color.FgSecondary, t.Color.Surface},
 		{"preview.ds.contrast.primary_btn", priTok.Rest.Label, priTok.Rest.FaceFrom},
 		{"preview.ds.contrast.secondary_btn", secTok.Rest.Label, secTok.Rest.FaceTo},
-		{"preview.ds.contrast.danger_btn", pal.buttons.dangerFg, pal.buttons.dangerBg},
+		{"preview.ds.contrast.danger_btn", pal.Buttons.DangerFg, pal.Buttons.DangerBg},
 		{"preview.ds.contrast.success_badge", t.Color.Success.Fg, t.Color.Success.SubtleBg},
 	}
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Stack).Padding(t.Card.Padding), materialCard).Children(func() {

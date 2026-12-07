@@ -55,7 +55,7 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 			},
 		})
 	}
-	owner := activeFrameViewState()
+	owner := activeFrameViewState(c)
 
 	var restDetails map[string]any
 	if len(e.Details) > 0 {

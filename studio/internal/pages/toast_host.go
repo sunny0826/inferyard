@@ -87,10 +87,6 @@ func (s *viewState) enqueueErrorToast(title string) {
 	s.enqueueSimpleToast("studio-error-toast", toastKindDanger, title, 5*time.Second)
 }
 
-func (s *viewState) enqueueWarningToast(title string) {
-	s.enqueueSimpleToast("studio-warning-toast", toastKindWarning, title, 4500*time.Millisecond)
-}
-
 func (s *viewState) enqueueActionToast(id, title, actionLabel, restoredTitle string, duration time.Duration, onAction func()) {
 	if duration < 5*time.Second {
 		duration = 6 * time.Second
@@ -172,8 +168,8 @@ func (s *viewState) flushToasts(c *ui.Context) {
 func studioToasts(c *ui.Context) {
 	t, reduced := tokens(c), c.Preferences().ReduceMotion
 	exitMotion := pick(reduced, &ui.Motion{Opacity: 0}, &ui.Motion{Y: -6, Scale: .96, Opacity: 0})
-	exitDuration := motionDuration(motionToast.tokens().Exit)
-	resizeDuration := motionDuration(pick(reduced, toastReducedDuration, toastResizeDuration))
+	exitDuration := motionDuration(c, motionToast.Tokens(c).Exit)
+	resizeDuration := motionDuration(c, pick(reduced, toastReducedDuration, toastResizeDuration))
 
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		viewport.AlignItems(ui.Center).Justify(ui.Start).Padding(8, 16, 16, 16)
@@ -221,12 +217,12 @@ func toastIconColorsAndGlyph(t designTokens, kind toastKind) (bg, fg ui.Color, i
 func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, paused, reduced bool) {
 	t := tokens(c)
 	iconTransition := ui.ElementTransition{
-		Duration: motionDuration(toastContentDuration), Ease: toastResizeEase, ExitDuration: motionDuration(toastIconExitDuration), ExitEase: ui.EaseIn,
+		Duration: motionDuration(c, toastContentDuration), Ease: toastResizeEase, ExitDuration: motionDuration(c, toastIconExitDuration), ExitEase: ui.EaseIn,
 		Enter: &ui.Motion{Scale: .5, Rotate: -40, Blur: 4, Opacity: 0}, Exit: &ui.Motion{Scale: .5, Blur: 4, Opacity: 0},
 	}
 	if reduced {
 		iconTransition = ui.ElementTransition{
-			Duration: motionDuration(toastReducedDuration), ExitDuration: motionDuration(toastReducedDuration),
+			Duration: motionDuration(c, toastReducedDuration), ExitDuration: motionDuration(c, toastReducedDuration),
 			Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
 		}
 	}
@@ -261,8 +257,8 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data toastRenderData, reduced bool) {
 	t := tokens(c)
 	contentTransition := ui.ElementTransition{
-		Duration: motionDuration(toastContentDuration), Ease: toastResizeEase,
-		ExitDuration: motionDuration(motionToast.tokens().Exit), ExitEase: motionEaseIn,
+		Duration: motionDuration(c, toastContentDuration), Ease: toastResizeEase,
+		ExitDuration: motionDuration(c, motionToast.Tokens(c).Exit), ExitEase: motionEaseIn,
 		Exit: pick(reduced, &ui.Motion{Opacity: 0}, &ui.Motion{Y: -5, Blur: 4, Opacity: 0}),
 	}
 	innerRadius := concentricRadius(t.Radius.Floating, t.Density.Row)

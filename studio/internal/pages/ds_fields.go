@@ -130,7 +130,7 @@ func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick 
 			in, h := theme.Space(1.5), theme.Space(0.5)
 			x, w := lastBounds.X-r.X+in, max(0, lastBounds.W-2*in)
 			if tabs.List.Valid() && motionAnimated(c) {
-				dur := motionDuration(tabIndicatorDuration)
+				dur := motionDuration(c, tabIndicatorDuration)
 				x = tabs.List.Animate("indicator-x", x, dur)
 				w = tabs.List.Animate("indicator-width", w, dur)
 			}

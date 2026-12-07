@@ -40,24 +40,24 @@ type shareCardPalette struct {
 func deriveShareCardPalette(accent string, dark bool) shareCardPalette {
 	norm := core.NormalizeAccent(accent)
 	p := paletteForAccent(norm, dark)
-	bg, hero, grid, logoBg := p.surface, p.accent, ui.RGBA(17, 24, 39, 0.06), ui.Hex("#ffffff")
+	bg, hero, grid, logoBg := p.Surface, p.Accent, ui.RGBA(17, 24, 39, 0.06), ui.Hex("#ffffff")
 	bars := [4][2]ui.Color{
 		{hero, hero.Mix(bg, 0.56)}, {hero.Mix(bg, 0.44), hero.Mix(bg, 0.82)},
-		{hero.Mix(bg, 0.68), hero.Mix(bg, 0.91)}, {p.tertiary.Mix(p.muted, 0.28), p.tertiary.Mix(bg, 0.76)},
+		{hero.Mix(bg, 0.68), hero.Mix(bg, 0.91)}, {p.Tertiary.Mix(p.Muted, 0.28), p.Tertiary.Mix(bg, 0.76)},
 	}
 	if dark {
-		bg, grid, logoBg = p.background, ui.RGBA(255, 255, 255, 0.07), ui.Hex("#f8fafc")
+		bg, grid, logoBg = p.Background, ui.RGBA(255, 255, 255, 0.07), ui.Hex("#f8fafc")
 		if norm != core.AccentMono {
-			hero = p.chart[0]
+			hero = p.Chart[0]
 		}
 		bars = [4][2]ui.Color{
 			{hero, hero.Mix(bg, 0.72)}, {hero.Mix(bg, 0.34), hero.Mix(bg, 0.82)},
-			{p.muted.Mix(bg, 0.25), p.muted.Mix(bg, 0.80)}, {p.tertiary.Mix(bg, 0.10), p.tertiary.Mix(bg, 0.78)},
+			{p.Muted.Mix(bg, 0.25), p.Muted.Mix(bg, 0.80)}, {p.Tertiary.Mix(bg, 0.10), p.Tertiary.Mix(bg, 0.78)},
 		}
 	}
 	return shareCardPalette{
-		dark: dark, bg: bg, ink: p.text, muted: p.muted, faint: p.tertiary,
-		rule: p.borderSubtle, grid: grid, soft: p.sunken, logoBg: logoBg, accent: hero,
+		dark: dark, bg: bg, ink: p.Text, muted: p.Muted, faint: p.Tertiary,
+		rule: p.BorderSubtle, grid: grid, soft: p.Sunken, logoBg: logoBg, accent: hero,
 		bars: bars, swatches: [4]ui.Color{bars[0][0], bars[1][0], bars[2][0], bars[3][0]}, singleGrad: bars[0],
 	}
 }

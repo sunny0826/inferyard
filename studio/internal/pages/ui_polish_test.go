@@ -17,14 +17,22 @@ import (
 
 func TestResetActivePageClearsTransientStateAndPreservesDirtySelections(t *testing.T) {
 	s := &viewState{
-		selected: "services", serviceParams: serviceParamsDrawerState{open: true, model: "qwen3"},
-		serviceUsage:   serviceUsageDrawerState{open: true, baseURL: "http://127.0.0.1:8080/v1"},
-		extCheckDialog: extConnCheckDialogState{open: true}, standalone: standaloneServeState{drawerOpen: true, modelName: "qwen3"},
-		downloadsUI: &downloadsUIState{modelDrawerOpen: true, engineDrawerOpen: true}, libraryHwExpanded: true, overviewHwExpanded: true,
-		settingsTab: settingsTabAbout, detailID: "task-1", detailCaseID: "case-2",
-		benchmarksTab: benchmarksTabHistory, historyFromFlow: true, historyDetailPath: "/tmp/run-1",
-		benchFlowOpen: true, reportDialogOpen: true,
-		nodes: nodeViewState{compareOpen: true, comparePickerOpen: true, reportSyncOpen: true, remoteModelDetails: "m-1", remoteEngineDetails: "llama-cpp", hwExpanded: true},
+		navigationViewState: navigationViewState{selected: "services", libraryHwExpanded: true, overviewHwExpanded: true},
+		servicesViewState: servicesViewState{
+			serviceParams:  serviceParamsDrawerState{open: true, model: "qwen3"},
+			serviceUsage:   serviceUsageDrawerState{open: true, baseURL: "http://127.0.0.1:8080/v1"},
+			extCheckDialog: extConnCheckDialogState{open: true},
+			standalone:     standaloneServeState{drawerOpen: true, modelName: "qwen3"},
+		},
+		assetsViewState:   assetsViewState{downloadsUI: &downloadsUIState{modelDrawerOpen: true, engineDrawerOpen: true}},
+		settingsViewState: settingsViewState{settingsTab: settingsTabAbout},
+		benchmarksViewState: benchmarksViewState{
+			detailID: "task-1", detailCaseID: "case-2",
+			benchmarksTab: benchmarksTabHistory, historyFromFlow: true, historyDetailPath: "/tmp/run-1",
+			benchFlowOpen: true,
+		},
+		reportsViewState: reportsViewState{reportDialogOpen: true},
+		nodes:            nodeViewState{compareOpen: true, comparePickerOpen: true, reportSyncOpen: true, remoteModelDetails: "m-1", remoteEngineDetails: "llama-cpp", hwExpanded: true},
 	}
 	s.resetActivePage("services")
 	if s.serviceParams.open || s.serviceUsage.open || s.extCheckDialog.open {
@@ -56,7 +64,10 @@ func TestResetActivePageClearsTransientStateAndPreservesDirtySelections(t *testi
 }
 
 func TestPageScrollAboutCopyAndEnglishPlurals(t *testing.T) {
-	s := &viewState{selected: "benchmarks", benchmarksTab: benchmarksTabTasks}
+	s := &viewState{
+		navigationViewState: navigationViewState{selected: "benchmarks"},
+		benchmarksViewState: benchmarksViewState{benchmarksTab: benchmarksTabTasks},
+	}
 	tasksScroll := s.pageScroll()
 	s.benchmarksTab = benchmarksTabHistory
 	if tasksScroll == s.pageScroll() {

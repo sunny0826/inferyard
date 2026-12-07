@@ -7,14 +7,6 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
-type controlSize int
-
-const (
-	sizeMD controlSize = iota
-	sizeSM
-	sizeLG
-)
-
 type badgeStyle int
 
 const (
@@ -98,7 +90,7 @@ func renderTactileTextButtonContent(
 		nudgeTarget = m.ArrowNudgeX
 	}
 	nudgeX := b.AnimateTo("tactile-arrow-x", nudgeTarget, ui.Animation{
-		Duration: scaledButtonDuration(buttonTransformDuration),
+		Duration: scaledButtonDuration(c, buttonTransformDuration),
 		Ease:     motionEaseOut,
 	})
 	ulThick := m.UnderlineThickness

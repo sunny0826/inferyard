@@ -272,9 +272,9 @@ func (s *viewState) updateDialog(c *ui.Context) {
 func applyUpdateDangerFace(c *ui.Context, b ui.Element) {
 	theme, t := c.Theme(), tokens(c)
 	danger := t.State.Danger
-	if bp := paletteFor(theme.Dark).buttons; bp.dangerBg.A > 0 && !c.Preferences().HighContrast {
-		b.Background(bp.dangerBg).TextColor(bp.dangerFg).Border(1, bp.dangerBorder)
-		applyDeferredButtonFace(b, t.Radius.Control, bp.dangerHover, bp.dangerPressed, bp.dangerBorder, bp.dangerBorder)
+	if bp := paletteFor(c, theme.Dark).Buttons; bp.DangerBg.A > 0 && !c.Preferences().HighContrast {
+		b.Background(bp.DangerBg).TextColor(bp.DangerFg).Border(1, bp.DangerBorder)
+		applyDeferredButtonFace(b, t.Radius.Control, bp.DangerHover, bp.DangerPressed, bp.DangerBorder, bp.DangerBorder)
 		return
 	}
 	bdr := danger.Alpha(.7)

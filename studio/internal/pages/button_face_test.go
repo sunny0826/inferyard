@@ -45,7 +45,7 @@ func TestTactileButtonMetricsScaleWithLabelSize(t *testing.T) {
 		!almostEq(lg.Border, wantU, 1e-4) || !almostEq(lg.PressOffsetY, wantU, 1e-4) {
 		t.Fatalf("unexpected lg metrics: %+v", lg)
 	}
-	if liftLG := tactilePrimaryTokens(false).Rest.Drop[1].scaled(lg.U); !almostEq(liftLG.Y, 4.571, 0.06) || !almostEq(liftLG.Blur, 11.429, 0.06) || !almostEq(liftLG.Spread, -3.429, 0.06) {
+	if liftLG := tactilePrimaryTokens(false).Rest.Drop[1].Scaled(lg.U); !almostEq(liftLG.Y, 4.571, 0.06) || !almostEq(liftLG.Blur, 11.429, 0.06) || !almostEq(liftLG.Spread, -3.429, 0.06) {
 		t.Fatalf("lg rest lift shadow = %+v", liftLG)
 	}
 }
@@ -72,7 +72,7 @@ func TestTactileButtonScalesAcrossFiveFontSizeSteps(t *testing.T) {
 			primaryButton(c, "Action")
 		}, 320, 120)
 		tt.Frame()
-		wantLabel := tactileButtonBaseLabelSize * studioFontSizeSpecFor(step).scale
+		wantLabel := tactileButtonBaseLabelSize * studioFontSizeSpecFor(step).Scale
 		if !almostEq(labelSize, wantLabel, 1e-4) {
 			t.Fatalf("step %q labelSize = %.4f, want %.4f", step, labelSize, wantLabel)
 		}
@@ -87,8 +87,8 @@ func TestDarkModeCountBadgeContrastPassesWCAG(t *testing.T) {
 	prevAccent := activeAccent()
 	t.Cleanup(func() { setActiveAccent(prevAccent) })
 
-	for _, spec := range studioAccentSpecs {
-		setActiveAccent(spec.id)
+	for _, spec := range studioAccentSpecs() {
+		setActiveAccent(spec.ID)
 		tt := ui.NewTester(func(c *ui.Context) {
 			c.SetTheme(studioThemeFor(c, true))
 			tok := tokens(c)
@@ -99,11 +99,11 @@ func TestDarkModeCountBadgeContrastPassesWCAG(t *testing.T) {
 				{"success", tok.Color.Success.Solid},
 				{"warning", tok.Color.Warning.Solid},
 				{"info", tok.Color.Info.Solid},
-				{"dangerSolid", firstColor(paletteFor(true).buttons.dangerSolid, tok.Color.Danger.Solid)},
+				{"dangerSolid", firstColor(paletteFor(c, true).Buttons.DangerSolid, tok.Color.Danger.Solid)},
 			} {
 				fg := solidContrastFg(tc.bg)
 				if ratio := testContrastRatio(fg, tc.bg); ratio < 4.5 {
-					t.Errorf("accent=%s dark %s badge contrast %.2f < 4.5 (fg=%+v bg=%+v)", spec.id, tc.name, ratio, fg, tc.bg)
+					t.Errorf("accent=%s dark %s badge contrast %.2f < 4.5 (fg=%+v bg=%+v)", spec.ID, tc.name, ratio, fg, tc.bg)
 				}
 			}
 			ui.Box(c).Fill()

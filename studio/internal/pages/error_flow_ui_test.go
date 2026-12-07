@@ -93,7 +93,7 @@ func TestToastDangerAndWarningStylesInsteadOfSuccessCheckmark(t *testing.T) {
 	if len(s.pendingToasts) != 1 || s.pendingToasts[0].Kind != toastKindDanger || s.pendingToasts[0].Duration != 5*time.Second {
 		t.Fatalf("unexpected danger toast: %+v", s.pendingToasts)
 	}
-	s.enqueueWarningToast("Near memory limit")
+	s.enqueueSimpleToast("studio-warning-toast", toastKindWarning, "Near memory limit", 4500*time.Millisecond)
 	if last := s.pendingToasts[len(s.pendingToasts)-1]; last.Kind != toastKindWarning || last.Duration != 4500*time.Millisecond {
 		t.Fatalf("unexpected warning toast: %+v", last)
 	}

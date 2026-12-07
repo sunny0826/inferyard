@@ -7,24 +7,16 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 )
 
-func cardDivider(c *ui.Context) ui.Element {
-	return ui.Box(c).FillWidth().Height(1).Background(tokens(c).Color.BorderSubtle)
-}
+func cardDivider(c *ui.Context) ui.Element { return design.Divider(c) }
 
 func cardVerticalDivider(c *ui.Context) ui.Element {
 	return ui.Box(c).Width(1).FillHeight().Shrink(0).Background(tokens(c).Color.BorderSubtle)
 }
 
-func cardInsetWell(c *ui.Context, el ui.Element) ui.Element {
-	t := tokens(c)
-	el.Background(t.Color.Sunken).Radius(t.Radius.Inset).NoShadow()
-	if c.Preferences().HighContrast {
-		el.Border(1, t.Color.BorderSubtle)
-	}
-	return el
-}
+func cardInsetWell(c *ui.Context, el ui.Element) ui.Element { return design.InsetWell(c, el) }
 
 func cardSettingRow(c *ui.Context, title, description string, control func()) {
 	t := tokens(c)

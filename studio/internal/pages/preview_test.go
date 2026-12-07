@@ -128,7 +128,7 @@ func TestPreviewOutOfBandActionsStayInMemory(t *testing.T) {
 	s := p.state
 	s.work(func() (string, *core.ApiError) { t.Fatal("preview executed closure"); return "", nil })
 	s.startEngine()
-	s.executeBinding("unused", nil)
+	s.executeBindingFor(s.bindTargetBundle(), "unused", nil)
 	s.bindDiscovered(42, "http://127.0.0.1:48857")
 	s.retryBenchmark()
 	s.refresh(true)

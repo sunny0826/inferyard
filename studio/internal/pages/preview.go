@@ -12,6 +12,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -202,6 +203,8 @@ func (p *previewSession) syncStateFontSize() {
 func (p *previewSession) themeFor(c *ui.Context) *ui.Theme {
 	p.syncStateAccent()
 	p.syncStateFontSize()
+	design.SetWindowAccent(c, p.accentMode)
+	design.SetWindowFontSize(c, p.fontSizeMode)
 	p.syncStateTheme()
 	p.syncNativeTheme()
 	p.syncStateLanguage()
@@ -300,15 +303,16 @@ func (p *previewSession) left(c *ui.Context) {
 					components.Checkbox(c, &p.speedMissingTiming, tr(c, "preview.toggle.speed_missing_timing"))
 				}
 				accentIdx := 0
-				accentOpts := make([]components.NativeSelectOption[int], len(studioAccentSpecs))
-				for i, spec := range studioAccentSpecs {
-					accentOpts[i] = components.NativeSelectOption[int]{Value: i, Label: tr(c, spec.labelKey)}
-					if spec.id == core.NormalizeAccent(p.accentMode) {
+				accSpecs := studioAccentSpecs()
+				accentOpts := make([]components.NativeSelectOption[int], len(accSpecs))
+				for i, spec := range accSpecs {
+					accentOpts[i] = components.NativeSelectOption[int]{Value: i, Label: tr(c, spec.LabelKey)}
+					if spec.ID == core.NormalizeAccent(p.accentMode) {
 						accentIdx = i
 					}
 				}
-				if previewSelectField(c, tr(c, "settings.appearance.accent_label"), tr(c, "preview.palette.list_aria"), 220, &accentIdx, accentOpts[accentIdx].Label, accentOpts) && accentIdx >= 0 && accentIdx < len(studioAccentSpecs) {
-					p.selectAccent(studioAccentSpecs[accentIdx].id)
+				if previewSelectField(c, tr(c, "settings.appearance.accent_label"), tr(c, "preview.palette.list_aria"), 220, &accentIdx, accentOpts[accentIdx].Label, accentOpts) && accentIdx >= 0 && accentIdx < len(accSpecs) {
+					p.selectAccent(accSpecs[accentIdx].ID)
 				}
 				if button(c, tr(c, "preview.ds.open_button")).Clicked() {
 					p.openDesignSystemScene()
@@ -320,11 +324,12 @@ func (p *previewSession) left(c *ui.Context) {
 					p.syncNativeTheme()
 				}
 				chosenFont := core.NormalizeFontSize(p.fontSizeMode)
-				fontOpts := make([]components.NativeSelectOption[string], len(studioFontSizeSpecs))
-				for i, spec := range studioFontSizeSpecs {
-					fontOpts[i] = components.NativeSelectOption[string]{Value: spec.id, Label: tr(c, spec.labelKey)}
+				fontSpecs := studioFontSizeSpecs()
+				fontOpts := make([]components.NativeSelectOption[string], len(fontSpecs))
+				for i, spec := range fontSpecs {
+					fontOpts[i] = components.NativeSelectOption[string]{Value: spec.ID, Label: tr(c, spec.LabelKey)}
 				}
-				if previewSelectField(c, tr(c, "settings.appearance.font_size_label"), "", 0, &chosenFont, tr(c, studioFontSizeSpecFor(chosenFont).labelKey), fontOpts) && chosenFont != p.fontSizeMode {
+				if previewSelectField(c, tr(c, "settings.appearance.font_size_label"), "", 0, &chosenFont, tr(c, studioFontSizeSpecFor(chosenFont).LabelKey), fontOpts) && chosenFont != p.fontSizeMode {
 					p.fontSizeMode = chosenFont
 					p.syncStateFontSize()
 					if p.win != nil {

@@ -188,7 +188,7 @@ func TestProgressToastFailureMorphAndAnimationStopGuards(t *testing.T) {
 		}
 		st.nodes.snapshots, st.nodes.activeID = []core.NodeSnapshot{node}, "node-1"
 		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).FillWidth().Gap(8).Children(func() { st.renderRemoteDownloadsCard(c, node, node.Downloads); st.sidebarRemoteQueueRow(c) })
+			ui.Column(c).FillWidth().Gap(8).Children(func() { st.renderRemoteDownloadsCard(c, node, node.Downloads); st.sidebarQueueRow(c) })
 		}, 720, 320)
 		tt.Frame()
 		tt.Advance(time.Second)

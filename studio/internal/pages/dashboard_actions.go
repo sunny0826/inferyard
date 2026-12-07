@@ -221,10 +221,6 @@ func commandOf(args []string) string {
 	return "inferyard " + strings.Join(out, " ")
 }
 
-func (w *viewState) executeBinding(command string, e *core.ApiError) {
-	w.executeBindingFor(w.bindTargetBundle(), command, e)
-}
-
 func (w *viewState) bindTargetBundle() string {
 	if b := w.bindTarget(); b != nil {
 		return b.Bundle

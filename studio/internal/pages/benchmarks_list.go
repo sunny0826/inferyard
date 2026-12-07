@@ -209,10 +209,6 @@ func (s *viewState) renderActiveFlowRow(c *ui.Context) {
 	}, nil)
 }
 
-func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
-	s.renderBenchmarkTaskRowWithLookup(c, task, s.buildSweepRunLookup())
-}
-
 func (s *viewState) effectiveLiveTask(task core.RunTask) core.RunTask {
 	if !terminal(task.State) && !task.Queued && task.State == "starting" && task.PreparationStage == "" {
 		if prog := s.activeTaskProgress(task); prog != nil && (prog.Done > 0 || prog.CurrentCaseId != nil) {

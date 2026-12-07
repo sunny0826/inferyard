@@ -75,8 +75,6 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 	})
 }
 
-func (w *viewState) serviceView(c *ui.Context) { w.serviceViewWithBar(c, true) }
-
 func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 	t := tokens(c)
 	showLogIcon := (w.stepFailed() || w.engineState.State == "failed") && w.engineState.LogPath != ""
@@ -273,7 +271,7 @@ func runBindingChain(ctx context.Context, workspace string, jobs []bindingJob, p
 				}
 				one := *p
 				one.Bundles = []inferyard.BundleProgress{b}
-				view := viewState{progress: &one, candidate: job.candidate}
+				view := viewState{benchmarksViewState: benchmarksViewState{progress: &one, candidate: job.candidate}}
 				if command, e = view.bindCommand(strconv.FormatInt(pid, 10), endpoint); e != nil {
 					return job.bundle, e
 				}

@@ -105,20 +105,20 @@ func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
 }
 
 func enginePillSolidColors(c *ui.Context, kind stateKind) (rest, hover, pressed, fg ui.Color) {
-	t, bp := tokens(c), paletteFor(c.Theme().Dark).buttons
+	t, bp := tokens(c), paletteFor(c, c.Theme().Dark).Buttons
 	switch kind {
 	case stateDanger:
-		rest = firstColor(bp.dangerSolid, t.Color.Danger.Solid)
-		hover = firstColor(bp.dangerSolidHover, rest)
-		pressed = firstColor(bp.dangerSolidPressed, rest)
+		rest = firstColor(bp.DangerSolid, t.Color.Danger.Solid)
+		hover = firstColor(bp.DangerSolidHover, rest)
+		pressed = firstColor(bp.DangerSolidPressed, rest)
 	case stateActive:
 		rest = t.Color.Active.Solid
 		hover = rest.Mix(t.Color.FgPrimary, .08)
 		pressed = rest.Mix(ui.RGB(0, 0, 0), .12)
 	default:
-		rest = firstColor(bp.engineRunning, t.Color.Success.Solid)
+		rest = firstColor(bp.EngineRunning, t.Color.Success.Solid)
 		hover = rest
-		pressed = firstColor(bp.engineRunningPressed, rest.Mix(ui.RGB(0, 0, 0), .14))
+		pressed = firstColor(bp.EngineRunningPressed, rest.Mix(ui.RGB(0, 0, 0), .14))
 	}
 	return rest, hover, pressed, solidContrastFg(rest)
 }

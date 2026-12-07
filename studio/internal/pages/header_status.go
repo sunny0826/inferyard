@@ -368,7 +368,7 @@ func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 		} else if sp.dot {
 			dotBox := ui.Box(c).Absolute().Top(4).Right(4).Size(7, 7).Radius(t.Radius.Full).Background(stateColor(c, sp.kind))
 			if sp.dotPulse && motionAnimated(c) {
-				phase := dotBox.Loop(sp.key+"-pulse", motionDuration(statusDotPulseDuration), ui.Linear)
+				phase := dotBox.Loop(sp.key+"-pulse", motionDuration(c, statusDotPulseDuration), ui.Linear)
 				dotBox.Opacity(.55 + .45*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
 			}
 		}

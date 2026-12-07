@@ -152,7 +152,7 @@ func TestModelCardMetaHelpersAndSidebarHardwarePopover(t *testing.T) {
 }
 
 func TestRemoteInstalledModelHomepageIsolation(t *testing.T) {
-	s := &viewState{downloads: []core.DownloadTask{{Kind: "model", OutDir: "/shared/models/custom", SourceUrl: "https://huggingface.co/hub/Local-Leak/resolve/main/m.gguf"}}}
+	s := &viewState{assetsViewState: assetsViewState{downloads: []core.DownloadTask{{Kind: "model", OutDir: "/shared/models/custom", SourceUrl: "https://huggingface.co/hub/Local-Leak/resolve/main/m.gguf"}}}}
 	node := core.NodeSnapshot{}
 	if links, _ := s.remoteInstalledModelHomepages(node, core.ModelAsset{Name: "Unrelated-Custom.gguf", Format: "gguf", Path: "/shared/models/custom/Unrelated-Custom.gguf"}, "huggingface"); len(links) != 0 {
 		t.Fatalf("remote homepage leaked local Hub downloads: %+v", links)

@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -69,7 +70,7 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 					if stackHovered {
 						if wait := cardOpenDelay - now.Sub(nc.hoverEnteredAt); wait > 0 {
 							c.After(wait)
-						} else if !coord.isFast(c, now) {
+						} else if !coord.IsFast(c, now) {
 							nc.hoverExpanded = true
 						}
 					}
@@ -138,7 +139,7 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 				}
 			})
 
-			anim := toastSpring()
+			anim := toastSpring(c)
 			front := heights[0]
 			if front <= 0 && len(visible) > 0 {
 				front = estimateNotificationCardHeight(visible[0])
@@ -191,14 +192,14 @@ func estimateNotificationCardHeight(item *studioNotification) float32 {
 func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotification, depth int, canExpand, expanded, reduced bool, recordHeight func(float32)) ui.Element {
 	t := tokens(c)
 	var cardTr ui.ElementTransition
-	if !motionInstant {
+	if !design.MotionInstant(c) {
 		cardTr = ui.ElementTransition{
-			Duration: motionDuration(notifStackCardDuration), Ease: notifStackEase, ExitDuration: motionToast.dur(motionToast.tokens().Exit),
+			Duration: motionDuration(c, notifStackCardDuration), Ease: notifStackEase, ExitDuration: motionToast.Dur(c, motionToast.Tokens(c).Exit),
 			ExitEase: motionEaseIn, Height: true, Shadows: true, Exit: &ui.Motion{X: 48, Opacity: 0},
 		}
 		if reduced {
 			cardTr = ui.ElementTransition{
-				Duration: motionDuration(cardEnterDuration), ExitDuration: motionDuration(cardExitDuration), Colors: true, Exit: &ui.Motion{Opacity: 0},
+				Duration: motionDuration(c, cardEnterDuration), ExitDuration: motionDuration(c, cardExitDuration), Colors: true, Exit: &ui.Motion{Opacity: 0},
 			}
 		}
 	}

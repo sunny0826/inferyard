@@ -356,13 +356,13 @@ func kvNode(c *ui.Context, tree ui.TreeParts, label string, value any, parent st
 			*exp = !*exp
 		}
 		k := motionAccordion
-		tk := k.tokens()
+		tk := k.Tokens(c)
 		turn := float32(0)
 		if *exp {
 			turn = 1
 		}
 		if !c.Preferences().ReduceMotion {
-			turn = row.AnimateTo("kv-chevron", turn, k.curve(tk.Duration, motionEaseOut))
+			turn = row.AnimateTo("kv-chevron", turn, k.Curve(c, tk.Duration, motionEaseOut))
 		}
 		row.Children(func() {
 			foldArrow(c, 90*turn)

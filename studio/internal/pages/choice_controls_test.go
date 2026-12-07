@@ -162,8 +162,8 @@ func TestMotionCurvesAndEntranceTransitions(t *testing.T) {
 					return
 				}
 				el := ui.Box(c.Key("motion-box")).Size(200, 100).Label("motion-box").
-					Transition(exitTransition(motionMenu, ui.Motion{Opacity: 0, Scale: 0.96}))
-				entrance{kind: motionMenu, y: -6, sx: 0.96, sy: 0.86, move: motionMenu.curve(360*time.Millisecond, motionBounceEase(1.45))}.play(c, el)
+					Transition(exitTransition(c, motionMenu, ui.Motion{Opacity: 0, Scale: 0.96}))
+				entrance{Kind: motionMenu, Y: -6, SX: 0.96, SY: 0.86, Move: motionMenu.Curve(c, 360*time.Millisecond, motionBounceEase(1.45))}.Play(c, el)
 			})
 		}
 	}

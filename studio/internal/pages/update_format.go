@@ -156,7 +156,7 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 					Radius(t.Radius.Modal).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault),
 				t.Elevation.LG,
 			)
-			card.TransformOrigin(1, 1).Transition(exitTransition(motionToast, ui.Motion{Y: 8, Scale: .96, Opacity: 0}))
+			card.TransformOrigin(1, 1).Transition(exitTransition(c, motionToast, ui.Motion{Y: 8, Scale: .96, Opacity: 0}))
 			edgeEntrance(c, card, 1)
 			if card.OverlayShortcut(0, ui.KeyEscape) {
 				s.dismissUpdateReadyPrompt(st)

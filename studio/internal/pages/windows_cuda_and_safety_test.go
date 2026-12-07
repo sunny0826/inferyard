@@ -65,11 +65,11 @@ func TestLocalCatalogBuildInstalledDistinguishesWindowsCPUAndCUDA(t *testing.T) 
 	}
 	st := &downloadsUIState{selectedBuild: map[string]string{}}
 	s := &viewState{
-		device: core.DeviceResponse{Snapshot: json.RawMessage(`{"hardware":{"gpu":{"devices":[{"vendor":"nvidia","name":"RTX 4060"}]}}}`)},
-		registry: core.Registry{Engines: []core.EngineAsset{{
+		refreshRuntimeState: refreshRuntimeState{device: core.DeviceResponse{Snapshot: json.RawMessage(`{"hardware":{"gpu":{"devices":[{"vendor":"nvidia","name":"RTX 4060"}]}}}`)}},
+		assetsViewState: assetsViewState{registry: core.Registry{Engines: []core.EngineAsset{{
 			Name: "llama-cpp · " + rel.Version, Family: "llama-cpp", Version: rel.Version,
 			Distribution: rel.Version + "-cpu", Path: `C:\engines\llama-cpu\llama-server.exe`,
-		}}},
+		}}}},
 	}
 	if !s.isCatalogEngineBuildInstalled(fam.ID, rel, cpuBuild, "windows/amd64") || s.isCatalogEngineBuildInstalled(fam.ID, rel, cudaBuild, "windows/amd64") {
 		t.Fatal("CPU/CUDA build installation detection mismatch")

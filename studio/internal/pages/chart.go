@@ -169,7 +169,7 @@ func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, sample
 			subLineH := shellLabelLineHeight(c)
 			grid := ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Stack)
 			grp := ui.Local(grid, "resource-hover-group", func() resourceHoverGroupState { return resourceHoverGroupState{} })
-			grp.anyOverInPass = false
+			grp.AnyOverInPass = false
 			grid.Children(func() {
 				for _, metric := range visibleMetrics {
 					c.Key(metric.id)
@@ -202,9 +202,9 @@ func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, sample
 							}
 						})
 						resourceLinePlot(c, grp, &state.chart, data, resourcePlotOptions{
-							id: metric.id, label: trf(c, "chart.resource.curve_label", "metric", metric.label),
-							description: tr(c, "chart.resource.curve_description"), height: 140,
-							detail: func(c *ui.Context, index int) {
+							ID: metric.id, Label: trf(c, "chart.resource.curve_label", "metric", metric.label),
+							Description: tr(c, "chart.resource.curve_description"), Height: 140,
+							Detail: func(c *ui.Context, index int) {
 								ui.Column(c).Children(func() {
 									if index >= 0 && index < len(chosen.points) {
 										ui.Text(c, formatResourceDetail(c, chosen.points[index])).FontSize(t.Type.Caption).FontFeatures("tnum").Selectable()
@@ -215,8 +215,8 @@ func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, sample
 					})
 				}
 			})
-			if !grp.anyOverInPass {
-				grp.hoverChartID, grp.pointerActive = 0, false
+			if !grp.AnyOverInPass {
+				grp.HoverChartID, grp.PointerActive = 0, false
 			}
 			collapseReveal(c, "resource-sample-fold", len(selected) > 0, 0, func() { s.resourceSampleFold(c, selected) })
 		})
@@ -274,7 +274,7 @@ type resourceMetric struct {
 }
 
 func resourceMetrics(c *ui.Context, theme *ui.Theme) []resourceMetric {
-	colors := colorTokensFor(theme, false).Chart
+	colors := colorTokensFor(c, theme, false).Chart
 	return []resourceMetric{
 		{"system_mem_available", tr(c, "chart.metric.system_mem_available"), colors[0]},
 		{"service_rss", tr(c, "chart.metric.service_rss"), colors[1]},

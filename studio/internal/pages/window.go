@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"context"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -27,17 +25,24 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 	setActiveFontSize(initFont)
 	syncStartupNativeLocale(initLang)
 	s := &viewState{
-		ctx: ctx, service: service, selected: firstOpen(page, service.FirstRun()), windowTitle: title,
-		denied: map[string]bool{}, speed: &speedWorkspace{context: inferyard.ContextSpeed64K},
+		ctx:     ctx,
+		service: service,
+		navigationViewState: navigationViewState{
+			selected:    firstOpen(page, service.FirstRun()),
+			windowTitle: title,
+		},
+		benchmarksViewState: benchmarksViewState{
+			denied: map[string]bool{},
+			speed:  &speedWorkspace{context: inferyard.ContextSpeed64K},
+		},
 		settingsViewState: settingsViewState{
 			downloadSource: initSource, themeMode: initTheme, appliedThemeMode: initTheme,
 			accentMode: initAccent, fontSizeMode: initFont, languageMode: initLang, appliedLanguageMode: initLang,
-			reasoningMode: initReason, minimizeToTray: initTray,
-		},
-		keepServicesOnQuit: initKeep,
-		settings: core.SettingsResponse{
-			Settings:  core.UserSettings{DownloadSource: initSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray},
-			Effective: core.EffectiveSettings{DownloadSource: initSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep},
+			reasoningMode: initReason, minimizeToTray: initTray, keepServicesOnQuit: initKeep,
+			settings: core.SettingsResponse{
+				Settings:  core.UserSettings{DownloadSource: initSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray},
+				Effective: core.EffectiveSettings{DownloadSource: initSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep},
+			},
 		},
 	}
 	shell := sidebar.NewShell(s.shellOptions(title))
@@ -145,172 +150,22 @@ func canonicalPageID(page string) string {
 func pageID(page string) string { return canonicalPageID(page) }
 
 type viewState struct {
+	ctx     context.Context
+	service *core.Service
+	shell   *sidebar.Shell
+	win     *mygo.Window
+	preview previewMode
+
+	navigationViewState
 	settingsViewState
-	nodes                                                                                                   nodeViewState
-	speed                                                                                                   *speedWorkspace
-	sweep                                                                                                   *sweepLauncher
-	sweeps                                                                                                  []core.SweepRecord
-	sweepsError                                                                                             *core.ApiError
-	sweepsPartial                                                                                           bool
-	sweepResult                                                                                             *sweepResultState
-	reportReturnSweepID                                                                                     string
-	preview                                                                                                 previewMode
-	lastEngineVerification                                                                                  time.Time
-	engineVerifyPending, skipAutoModelAdopt                                                                 bool
-	discoveryCLI                                                                                            string
-	binding                                                                                                 bool
-	bindingBundle                                                                                           string
-	discovery                                                                                               inferyard.ServiceDiscovery
-	discoveryError                                                                                          *core.ApiError
-	discovering, discoveryLoaded                                                                            bool
-	registry                                                                                                core.Registry
-	checks                                                                                                  core.EngineCheckOverview
-	serveSupported, serveProbing                                                                            bool
-	standalone                                                                                              standaloneServeState
-	recentServices                                                                                          []core.ServicePreset
-	recentServicesExpanded                                                                                  map[string]bool
-	pendingDeletePreset                                                                                     *core.ServicePreset
-	exitedNotice                                                                                            *core.ServiceExitNotice
-	managedServices                                                                                         []core.EngineState
-	exitedNotices                                                                                           []core.ServiceExitNotice
-	dismissingNoticeIDs                                                                                     map[string]bool
-	dismissingAllNotices                                                                                    bool
-	memorySummary                                                                                           core.ServiceMemoryBudget
-	hwMemoryCache                                                                                           uiHardwareMemoryCache
-	expandedServices                                                                                        map[string]bool
-	serviceLogTargetID                                                                                      string
-	serviceUsage                                                                                            serviceUsageDrawerState
-	serviceParams                                                                                           serviceParamsDrawerState
-	quitDialog                                                                                              quitServiceDialogState
-	extCheckDialog                                                                                          extConnCheckDialogState
-	pendingExclusivity                                                                                      string
-	pendingExclusivityModel                                                                                 string
-	pendingExclusivityEngine                                                                                string
-	pendingExclusivityMode                                                                                  string
-	modelEvidence                                                                                           map[string]core.ModelEvidenceSummary
-	modelEvidenceLoading                                                                                    bool
-	logTails                                                                                                logTailCache
-	modelLibrary                                                                                            modelLibraryUIState
-	engineUpdates                                                                                           map[string]core.EngineUpdateInfo
-	engineUpdateStatus                                                                                      core.EngineUpdatesStatus
-	engineUpdateNotifiedSig                                                                                 string
-	engineUpdateCheckFn                                                                                     func(context.Context) (core.EngineUpdatesStatus, *core.ApiError)
-	engineUpdateRunFn                                                                                       func(string) (core.DownloadTask, *core.ApiError)
-	reportExclusivities                                                                                     map[string]string
-	expandedReportCards                                                                                     map[string]bool
-	probeServiceConnFunc                                                                                    func(context.Context, string) core.ExternalConnProbe
-	probeEndpointConnFunc                                                                                   func(context.Context, string) core.ExternalConnProbe
-	installationPath, localPID, localEndpoint, localBindingTask                                             string
-	wizardOpenRequested                                                                                     bool
-	wizardPresetFamily                                                                                      string
-	model                                                                                                   string
-	lastCandidateEngine                                                                                     string
-	lastCandidateInit                                                                                       bool
-	announcedPage, promptPage                                                                               string
-	announcedErrors                                                                                         map[string]bool
-	refreshing                                                                                              bool
-	initDir, engine, process, bindEndpoint, candidate, refreshFailure, refreshFailureCode string
-	openDialog                                                                                              func(mygo.OpenDialogOptions) ([]string, error)
-	cancelRun                                                                                               func(string) (core.RunTask, *core.ApiError)
-	stopEngineAPI                                                                                           func() (core.EngineState, *core.ApiError)
-	cancelRound                                                                                             func(string) (core.RunTask, *core.ApiError)
-	runTasks                                                                                                func() []core.RunTask
-	updateWindow                                                                                            func(func())
-	browseFailures                                                                                          map[string]string
-	engineState                                                                                             core.EngineState
-	startup                                                                                                 core.Startup
-	processes                                                                                               []core.ProcessCandidate
-	runProgress                                                                                             *core.RunProgress
-	activeRunDetail                                                                                         *core.RunTaskDetail
-	ctx                                                                                                     context.Context
-	service                                                                                                 *core.Service
-	shell                                                                                                   *sidebar.Shell
-	win                                                                                                     *mygo.Window
-	openedReport                                                                                            *reportViewState
-	shareCard                                                                                               *shareCardDialogState
-	shareCardSink                                                                                           shareCardSink
-	newSVGStage                                                                                             func() (svgStageView, error)
-	benchmarksTab                                                                                           int
-	historyFromFlow                                                                                         bool
-	reportsTab                                                                                              int
-	reportsUI                                                                                               reportsListUIState
-	refreshMu                                                                                               sync.Mutex
-	bgRefresh                                                                                               bgRefreshCache
-	detailMu                                                                                                sync.Mutex
-	snapshotMu                                                                                              sync.Mutex
-	snapshotSeq                                                                                             uint64
-	appliedSnapshotSeq                                                                                      uint64
-	appliedCLIGen                                                                                           uint64
-	requestedDetail                                                                                         string
-	requestedSweepID                                                                                        string
-	selected, detailID                                                                                      string
-	uiWorkspace, lastInferencePage, lastBenchmarkPage                                                       string
-	libraryHwExpanded                                                                                       bool
-	overviewHwExpanded                                                                                      bool
-	benchFlowOpen                                                                                           bool
-	sidebarServiceOpen, sidebarQueueOpen, sidebarDownloadOpen                                               bool
-	settings                                                                                                core.SettingsResponse
-	ready                                                                                                   core.Readiness
-	progress                                                                                                *inferyard.WorkspaceProgress
-	device                                                                                                  core.DeviceResponse
-	history                                                                                                 core.RunHistoryResponse
-	tasks                                                                                                   []core.RunTask
-	downloads                                                                                               []core.DownloadTask
-	reports                                                                                                 []core.ReportSummary
-	detail                                                                                                  *core.RunTaskDetail
-	historyError, reportsError, detailError                                                                 *core.ApiError
-	loaded, hydrating, busy, settingsLoaded                                                                 bool
-	probingReuse, stoppingForHandoff                                                                        bool
-	probeReuseSeq                                                                                           uint64
-	busyAction                                                                                              string
-	windowTitle                                                                                             string
-	pendingToast                                                                                            string
-	pendingToasts                                                                                           []toastSpec
-	activeToastID                                                                                           string
-	toastPhase                                                                                              int
-	notifs                                                                                                  *notificationCenter
-	lastManualReportID                                                                                      string
-	engineStartToastID                                                                                      string
-	failure                                                                                                 *core.ApiError
-	failurePage                                                                                             string
-	workspace                                                                                               string
-	bindingStale                                                                                            bool
-	task                                                                                                    benchmarkTask
-	selectedBundles                                                                                         map[string]bool
-	focusedRun                                                                                              string
-	taskCancel                                                                                              context.CancelFunc
-	deviceChecked                                                                                           string
-	newTaskPending                                                                                          bool
-	pendingDestructive                                                                                      destructiveRequest
-	resumeSource                                                                                            *core.RunSummary
-	resumeDiscardConfirm                                                                                    bool
-	reportDialogOpen, reportDiscardConfirm                                                                  bool
-	pendingNavAction                                                                                        func()
-	endpoint, pid                                                                                           string
-	denied                                                                                                  map[string]bool
-	bindFailure                                                                                             *core.ApiError
-	failedBundle                                                                                            string
-	handoffFailure                                                                                          *core.ApiError
-	engineFailureCleared                                                                                    string
-	localUsedPIDs                                                                                           map[int64]bool
-	localPendingPIDs                                                                                        map[string]int64
-	keepServicesOnQuit                                                                                      bool
-	historyTable                                                                                            pageTableState
-	historyQuery, historyStatusFilter, historyDetailPath                                                    string
-	downloadsUI                                                                                             *downloadsUIState
-	dismissedDownloadIDs                                                                                    map[string]string
-	engineCatalog                                                                                           *core.EngineCatalogRegistry
-	pendingPolystrataSelection                                                                              *polystrataSelectionTarget
-	reportChoices                                                                                           ui.Selection[any]
-	scrolls                                                                                                 map[string]*ui.ScrollState
-	casesTable, samplesTable                                                                                pageTableState
-	casesTablePage, resourceTablePage                                                                       int
-	detailCaseID                                                                                            string
-	viewedDetailTaskID                                                                                      string
-	resourceCache                                                                                           resourceViewCache
-	reportLoadSeq                                                                                           uint64
-	processesLoading                                                                                        bool
-	processesLoadedAt                                                                                       time.Time
+	nodes nodeViewState
+	servicesViewState
+	assetsViewState
+	benchmarksViewState
+	sweepsViewState
+	reportsViewState
+	overlaysViewState
+	refreshRuntimeState
 }
 
 func (s *viewState) work(fn func() (string, *core.ApiError)) { s.startWork("", "", false, fn) }

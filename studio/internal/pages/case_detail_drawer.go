@@ -85,10 +85,10 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 
 	ariaTitle := tr(c, "detail.case_drawer.title")
 	headerTitle := cmp.Or(item.CaseID, ariaTitle)
-	requestRecede()
+	requestRecede(c)
 
 	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(t.Color.Backdrop).Transition(scrimTransition(motionPreview))
+		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(t.Color.Backdrop).Transition(scrimTransition(c, motionPreview))
 		back := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.Page).Modal()
 		if back.Clicked() || back.OverlayShortcut(0, ui.KeyEscape) {
 			*open = false

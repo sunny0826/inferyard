@@ -185,8 +185,8 @@ func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath s
 		Label(trf(c, "models.card.dir_popover_label", "name", name))
 	st := ui.Local(anchor, "dir-hover-popover", func() dirHoverPopoverState { return dirHoverPopoverState{} })
 
-	inAnchor := anchor.Hovered() || (coord.inWin && pointInRect(coord.px, coord.py, expandRect(anchor.Bounds(), 6)))
-	inPanel := st.open && coord.inWin && pointInRect(coord.px, coord.py, expandRect(st.panelBounds, 12))
+	inAnchor := anchor.Hovered() || coord.PointerInRect(expandRect(anchor.Bounds(), 6))
+	inPanel := st.open && coord.PointerInRect(expandRect(st.panelBounds, 12))
 	switch {
 	case anchor.Clicked():
 		st.open, st.pinned, st.leaveAt = !(st.open && st.pinned), !(st.open && st.pinned), time.Time{}
@@ -244,7 +244,7 @@ func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath s
 		side := attachedSide(panel)
 		panel.Children(func() {
 			body := ui.Column(c).FillWidth().Gap(8)
-			contentEntrance(c, body, motionMenu, 0, -side.dy*6)
+			contentEntrance(c, body, motionMenu, 0, -side.DY*6)
 			body.Children(func() {
 				vStack(c, 5, func() {
 					ui.Text(c, tr(c, "models.card.path_title")).FontSize(t.Type.ShellDetail).Bold().TextColor(t.Color.FgTertiary).SingleLine()

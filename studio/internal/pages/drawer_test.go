@@ -102,8 +102,8 @@ func TestMainHeaderIconButtonsTriggerActions(t *testing.T) {
 
 func TestMainHeaderFitsAllFontSizesAndNarrowWidth(t *testing.T) {
 	setTestFontSize(t, "")
-	for _, spec := range studioFontSizeSpecs {
-		setActiveFontSize(spec.id)
+	for _, spec := range studioFontSizeSpecs() {
+		setActiveFontSize(spec.ID)
 		for _, width := range []int{800, 1120} {
 			s := sweepLauncherState()
 			rec := sweepResultFixture()
@@ -117,10 +117,10 @@ func TestMainHeaderFitsAllFontSizesAndNarrowWidth(t *testing.T) {
 			titleRect := requireFind(t, tt, sweepRecordTitle(rec))
 			btnRect := requireFind(t, tt, l10n.TR("sweep.action.cancel"))
 			if titleRect.Y < 0 || titleRect.Y+titleRect.H > headerHeight {
-				t.Fatalf("font=%s width=%d: title %+v clipped outside [0, %.1f]", spec.id, width, titleRect, headerHeight)
+				t.Fatalf("font=%s width=%d: title %+v clipped outside [0, %.1f]", spec.ID, width, titleRect, headerHeight)
 			}
 			if btnRect.Y < 0 || btnRect.Y+btnRect.H > headerHeight || btnRect.X+btnRect.W > float32(width) || btnRect.X < titleRect.X+titleRect.W {
-				t.Fatalf("font=%s width=%d: cancel %+v clipped or overlaps title %+v", spec.id, width, btnRect, titleRect)
+				t.Fatalf("font=%s width=%d: cancel %+v clipped or overlaps title %+v", spec.ID, width, btnRect, titleRect)
 			}
 		}
 	}

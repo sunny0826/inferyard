@@ -357,8 +357,6 @@ func (s *viewState) sidebarRemoteServiceRow(c *ui.Context) {
 	})
 }
 
-func (s *viewState) sidebarRemoteQueueRow(c *ui.Context) { s.sidebarQueueRowFor(c, true) }
-
 func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
 	entry, ok := core.CatalogEntryByID(s.nodes.remoteModelDetails)
 	open := ok && entry.Kind == core.CatalogModel
