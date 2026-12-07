@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/remixicon"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 func apiErrorSummary(e *core.ApiError) string {

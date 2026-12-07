@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/icons/remixicon"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 func hoverPressColor(el ui.Element, rest, hover, pressed ui.Color, disabled bool) ui.Color {

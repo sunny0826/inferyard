@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/icons/remixicon"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 func TestTactileButtonRenderedPixelsAndSpecimen(t *testing.T) {

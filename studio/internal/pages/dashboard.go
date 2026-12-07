@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
-	"inferyard/studio/internal/icons/remixicon"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 func (w *viewState) step() int {

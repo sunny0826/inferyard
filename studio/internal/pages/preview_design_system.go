@@ -11,7 +11,7 @@ import (
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
-	"inferyard/studio/internal/icons/remixicon"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 func previewDesignSystemScene(s *viewState) {
