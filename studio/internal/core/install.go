@@ -20,6 +20,7 @@ const (
 	uvRelease          = "0.13.6"
 	maxFetchBytes      = 64 << 20
 	cnPyPIDefaultIndex = "https://mirrors.aliyun.com/pypi/simple/"
+	cnPyPIIndexStrategy = "unsafe-first-match"
 )
 
 type installProgress struct {
@@ -62,6 +63,10 @@ func stripEmptyEnvKeys(environ []string, keys ...string) []string {
 }
 
 func applyInstallMirrorEnv(environ []string, source, explicitProxy string) []string {
+	return applyInstallMirrorEnvWithIndex(environ, source, explicitProxy, cnPyPIDefaultIndex)
+}
+
+func applyInstallMirrorEnvWithIndex(environ []string, source, explicitProxy, mirrorIndex string) []string {
 	if NormalizeDownloadSource(source) != DownloadSourceModelScope || strings.TrimSpace(explicitProxy) != "" {
 		return environ
 	}
@@ -69,9 +74,9 @@ func applyInstallMirrorEnv(environ []string, source, explicitProxy string) []str
 		return environ
 	}
 	out := stripEmptyEnvKeys(environ, "UV_INDEX", "UV_INDEX_STRATEGY")
-	out = append(out, "UV_INDEX="+cnPyPIDefaultIndex)
+	out = append(out, "UV_INDEX="+mirrorIndex)
 	if !hasNonEmptyEnv(environ, "UV_INDEX_STRATEGY") {
-		out = append(out, "UV_INDEX_STRATEGY=unsafe-first-match")
+		out = append(out, "UV_INDEX_STRATEGY="+cnPyPIIndexStrategy)
 	}
 	return out
 }
