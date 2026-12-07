@@ -33,21 +33,23 @@ def _init_groups_and_labels(cases: JSONRows) -> tuple[dict[str, JSONRecord], lis
     all_labels: list[str] = []
     seen_labels: set[str] = set()
     for case in cases:
-        cat = case["category"]
+        cat = str(case["category"])
         if cat in _NON_QUALITY:
             continue
         groups.setdefault(cat, {"valid": 0, "passed": 0, "unscorable": 0, "excluded": 0})
         if cat != "classification":
             continue
         for label in case["rules"]["labels"]:
-            if label not in seen_labels:
-                seen_labels.add(label)
-                all_labels.append(label)
+            label_str = str(label)
+            if label_str not in seen_labels:
+                seen_labels.add(label_str)
+                all_labels.append(label_str)
     return groups, all_labels
 
 
 def _extract_valid_score(req: JSONRecord, cat: str, group: JSONRecord) -> tuple[JSONRecord | None, bool]:
-    score = req.get("score") if req["execution_state"] == "completed" else None
+    raw_score = req.get("score") if req["execution_state"] == "completed" else None
+    score: JSONRecord | None = raw_score if isinstance(raw_score, dict) else None
     if score is not None:
         validate_document("score", score)
         require_contract(score["category"] == cat, "quality.score", "score category differs from frozen task")
@@ -71,8 +73,8 @@ def _accumulate_score_details(
             len(score["constraint_results"]) == n_con and len(score["field_results"]) == n_fld,
             "quality.score", "scored denominator differs from frozen task",
         )
-        counts["constraints_passed"] += sum(r["passed"] for r in score["constraint_results"])
-        counts["fields_passed"] += sum(r["passed"] for r in score["field_results"])
+        counts["constraints_passed"] += sum(bool(r["passed"]) for r in score["constraint_results"])
+        counts["fields_passed"] += sum(bool(r["passed"]) for r in score["field_results"])
     if cat in ("structured", "extraction"):
         counts["structured"] += 1
         counts["parsed"] += bool(score and score["json_parse_ok"])
@@ -99,7 +101,7 @@ def _classification_summary(
     total = sum(confusion.values())
     has_samples = bool(classes and total)
     return {
-        "value": sum(c["f1"] for c in classes) / len(classes) if has_samples and quality_complete else None,
+        "value": sum(float(c["f1"]) for c in classes) / len(classes) if has_samples and quality_complete else None,
         "reason": reason or (None if has_samples else "no_classification_samples"),
         "sample_count": total,
         "classes": classes,

@@ -65,7 +65,8 @@ def _canonical_key(value: JSONValue, *, unordered_arrays: bool = False) -> _Cano
     if type(value) is str:
         return ("str", value)
     if type(value) is dict:
-        return ("dict", tuple(sorted((k, _canonical_key(v, unordered_arrays=unordered_arrays)) for k, v in value.items())))
+        pairs = sorted((str(k), _canonical_key(v, unordered_arrays=unordered_arrays)) for k, v in value.items())
+        return ("dict", tuple(pairs))
     if type(value) is list:
         items = [_canonical_key(v, unordered_arrays=unordered_arrays) for v in value]
         return ("bag", tuple(sorted(items))) if unordered_arrays else ("list", tuple(items))
@@ -183,10 +184,10 @@ def _instruction_pattern_rules(norm: str, stripped: str, spec: JSONRecord) -> li
     if (max_chars := spec.get("max_chars")) is not None:
         out.append(_rule("max_chars", max_chars, len(stripped), len(stripped) <= max_chars))
     for pat in spec.get("regex_matches") or ():
-        matched = re.search(pat, norm, re.MULTILINE) is not None
+        matched = re.search(str(pat), norm, re.MULTILINE) is not None
         out.append(_rule("regex_matches", pat, matched, matched))
     for pat in spec.get("regex_forbidden") or ():
-        matched = re.search(pat, norm, re.MULTILINE) is not None
+        matched = re.search(str(pat), norm, re.MULTILINE) is not None
         out.append(_rule("regex_forbidden", pat, matched, not matched))
     return out
 
@@ -405,7 +406,7 @@ class ScoringContext:
 
     def prepare(self, cases: JSONRows) -> None:
         for case in cases:
-            cid = case["case_id"]
+            cid = str(case["case_id"])
             if (prev := self._cases.get(cid)) is not None and prev[0] == case:
                 continue
             validate_case(case)
