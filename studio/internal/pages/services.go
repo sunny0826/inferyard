@@ -23,9 +23,6 @@ func (s *viewState) servicesView(c *ui.Context) {
 	s.renderServicesKPIStrip(c)
 	s.renderExitedServiceCard(c)
 	section(c, tr(c, "services.section.managed"), func() { s.managedServiceSection(c) })
-	collapseReveal(c, "services-recent-section", s.hasVisibleRecentServices(), t.Density.CardGap, func() {
-		s.renderRecentServicesBlock(c)
-	})
 
 	if !isRemote {
 		vStack(c, t.Density.Row, func() {

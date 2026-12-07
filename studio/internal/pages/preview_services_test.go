@@ -210,6 +210,7 @@ func TestPreviewRecentServicesRemoveConfirmAndPrune(t *testing.T) {
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.service_params_drawer")))
 	s := p.state
 	s.serviceParams.open = false
+	s.navigateTo("overview", "")
 	s.recentServices = append(s.recentServices, core.ServicePreset{Model: "Deleted-Preview-Model.gguf", Engine: s.engine, ContextSize: 8192, LastStartedAt: "2026-11-20T08:00:00Z"})
 	tt.Frame()
 	settleMotion(tt)

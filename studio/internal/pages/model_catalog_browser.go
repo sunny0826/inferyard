@@ -52,10 +52,7 @@ func (s *viewState) renderUnifiedModelCatalog(c *ui.Context, opts unifiedCatalog
 		return
 	}
 	st := s.ensureModelCatalogUI()
-	t := tokens(c)
-
-	vStack(c.Key("unified-catalog-"+opts.nodeKey), t.Density.Section, func() {
-		s.renderCatalogSpotlight(c, snap, opts)
+	vStack(c.Key("unified-catalog-"+opts.nodeKey), tokens(c).Density.Section, func() {
 		s.renderCatalogDirectory(c, st, snap, opts)
 	})
 }
