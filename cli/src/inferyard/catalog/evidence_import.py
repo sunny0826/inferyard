@@ -10,6 +10,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 from inferyard import __version__
+from inferyard.bundles.registry import catalog_entry
 from inferyard.catalog.loader import clear_catalog_cache, find_artifact
 from inferyard.contracts.json_digest import JSONRecord, JSONValue
 from inferyard.contracts.schemas_model_catalog import MODEL_EVIDENCE
@@ -25,6 +26,7 @@ _ENGINE_ALIASES = {
     "llama_cpp": "llama-cpp",
     "llama_server_v1": "llama-cpp",
     "prism_llama_server_v1": "llama-cpp",
+    "llama_cpp_b11146_v1": "llama-cpp",
     "ik-llama": "llama-cpp",
     "mlx-lm": "mlx-lm",
     "mlx_lm": "mlx-lm",
@@ -84,7 +86,12 @@ def _first_str(*values: JSONValue, default: str = "") -> str:
 def _normalize_suite(raw: JSONValue, default: str = "zh-core") -> str:
     text = _first_str(raw, default=default)
     base = text.split("·", 1)[0].strip()
-    return base or default
+    if not base:
+        return default
+    entry = catalog_entry(base)
+    if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"].strip():
+        return entry["name"].strip()
+    return base
 
 
 def _normalize_engine(*candidates: JSONValue) -> str | None:
@@ -187,7 +194,11 @@ def _read_run_inputs_meta(run_path_raw: JSONValue, base_dir: Path) -> JSONRecord
         raw = json.loads(inputs_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return _as_dict(raw)
+    doc = _as_dict(raw)
+    documents = _as_dict(doc.get("documents"))
+    cfg = _as_dict(_as_dict(documents.get("config")).get("payload")) or _as_dict(doc.get("config"))
+    bnd = _as_dict(_as_dict(documents.get("bundle")).get("payload")) or _as_dict(doc.get("bundle"))
+    return {"config": cfg, "bundle": bnd}
 
 
 def _trial_companion_context(trial: JSONRecord, meta: _ReportMeta) -> tuple[JSONRecord, JSONRecord]:

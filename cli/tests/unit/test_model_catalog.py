@@ -173,7 +173,7 @@ def test_import_evidence_reads_real_studio_v3_report(tmp_path: Path) -> None:
     clean_cat = json.loads((Path(__file__).resolve().parents[3] / "models" / "catalog.json").read_text(encoding="utf-8"))
     (models_dir / "catalog.json").write_text(json.dumps(clean_cat, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # 1. Real Studio v3 report with versioned bundle_label ("zh-core · 1.0"), hip backend, and adapter-only engine.
+    # 1. Real Studio v3 report with real bundle_label ("zh-core-v3 · 3.0.0"), hip backend, and llama_cpp_b11146_v1 adapter.
     studio_report = tmp_path / "studio.json"
     studio_report.write_text(
         json.dumps({
@@ -182,10 +182,10 @@ def test_import_evidence_reads_real_studio_v3_report(tmp_path: Path) -> None:
                 {
                     "source": {"run_id": "run-studio-01", "path": str(tmp_path / "trials" / "t1")},
                     "model": "Qwen3-4B-Q4_K_M.gguf",
-                    "facets": {"bundle_label": "zh-core · 1.0"},
+                    "facets": {"bundle_label": "zh-core-v3 · 3.0.0"},
                     "profile": {
                         "title": "AMD ROCm Node",
-                        "engine": {"adapter": "prism_llama_server_v1", "backend": "hip"},
+                        "engine": {"adapter": "llama_cpp_b11146_v1", "backend": "hip"},
                         "machine": {"cpu": "AMD Ryzen 9"},
                     },
                     "dashboard": {
@@ -209,26 +209,46 @@ def test_import_evidence_reads_real_studio_v3_report(tmp_path: Path) -> None:
     assert ev["entries"][0]["suite"] == "zh-core"
     assert ev["entries"][0]["speed_tps"] == 128.6
     assert ev["entries"][0]["peak_mem_bytes"] == 4 * (1 << 30)
-    reloaded = load_catalog(models_dir=models_dir, use_cache=False)
-    assert validate_catalog(reloaded) == []
+    assert main(["catalog", "verify", "--models-dir", str(models_dir)]) == 0
     # Imported artifact must no longer be listed as pending for zh-core.
+    reloaded = load_catalog(models_dir=models_dir, use_cache=False)
     assert "model-qwen3-4b-q4km" not in {p["artifact_id"] for p in list_pending(reloaded, suite="zh-core")}
 
-    # 2. Real matrix-summary.json (trials lack backend/engine_family) resolves them from companion studio_report.
+    # 2. Real matrix-summary.json when studio_report export failed (None) resolves engine/backend/suite from inputs.json envelope.
+    run_dir = tmp_path / "trials" / "t2"
+    run_dir.mkdir(parents=True)
+    (run_dir / "inputs.json").write_text(
+        json.dumps({
+            "layout_version": 2,
+            "documents": {
+                "config": {
+                    "payload": {
+                        "engine": {"adapter": "prism_llama_server_v1", "backend": "cuda"},
+                    }
+                },
+                "bundle": {
+                    "payload": {
+                        "bundle_id": "zh-core-v3",
+                    }
+                },
+            },
+        }),
+        encoding="utf-8",
+    )
     matrix_summary = tmp_path / "matrix-summary.json"
     matrix_summary.write_text(
         json.dumps({
             "schema_version": 3,
             "run_id": "matrix-01",
-            "node": "AMD ROCm Node",
-            "studio_report": "studio.json",
+            "node": "Win RTX 5090",
+            "studio_report": None,
             "trials": [
                 {
-                    "trial_id": "t1",
+                    "trial_id": "t2",
                     "engine": "llama.cpp",
                     "model": "model-smollm2-135m",
                     "status": "done",
-                    "run_path": str(tmp_path / "trials" / "t1"),
+                    "run_path": str(run_dir),
                     "passed": 88,
                     "total": 120,
                     "decode_tokens_per_second": 210.0,
@@ -240,7 +260,10 @@ def test_import_evidence_reads_real_studio_v3_report(tmp_path: Path) -> None:
     )
     mres = import_evidence(matrix_summary, models_dir=models_dir)
     assert mres["imported"] == ["model-smollm2-135m"]
-    assert validate_catalog(load_catalog(models_dir=models_dir, use_cache=False)) == []
+    smol_ev = json.loads((models_dir / "evidence" / "model-smollm2-135m.json").read_text(encoding="utf-8"))
+    assert smol_ev["entries"][0]["backends"] == ["cuda"]
+    assert smol_ev["entries"][0]["suite"] == "zh-core"
+    assert main(["catalog", "verify", "--models-dir", str(models_dir)]) == 0
 
 
 def test_plan_matrix_suite_parity_empty_out_assets_scan_and_zero_budget(tmp_path: Path, capsys) -> None:
