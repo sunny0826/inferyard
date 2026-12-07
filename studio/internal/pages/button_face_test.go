@@ -101,6 +101,7 @@ func TestTactileButtonMetricsAlignWithDesktopControlTokens(t *testing.T) {
 				headerPrimaryCTAButton(c, remixicon.Plus, "Scaled Header CTA", "")
 				headerPlainIconButton(c, remixicon.RefreshCw, "Scaled Header Icon")
 				outlineIconButton(c, remixicon.RefreshCw, "Scaled Square Icon")
+				cardGhostIconButton(c, remixicon.SlidersHorizontal, "Scaled Card Icon")
 			})
 		})
 	}, 640, 120, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1.5, ReduceMotion: true}})
@@ -112,10 +113,16 @@ func TestTactileButtonMetricsAlignWithDesktopControlTokens(t *testing.T) {
 	if !almostEq(scaledSlot, scaled.Height, 1e-4) || !almostEq(scaledHeader, scaled.Height, 1e-4) {
 		t.Fatalf("TextScale=1.5 slot=%.2f header=%.2f want=%.2f", scaledSlot, scaledHeader, scaled.Height)
 	}
-	for _, label := range []string{"Scaled Primary", "Scaled Header CTA", "Scaled Header Icon", "Scaled Square Icon"} {
+	for _, label := range []string{"Scaled Primary", "Scaled Header CTA"} {
 		info := requireRole(t, scaleTT, ui.RoleButton, label)
 		if !almostEq(info.Bounds.H, scaled.Height, 1.0) {
 			t.Fatalf("TextScale=1.5 %q height=%.2f, want ~%.2f", label, info.Bounds.H, scaled.Height)
+		}
+	}
+	for _, label := range []string{"Scaled Header Icon", "Scaled Square Icon", "Scaled Card Icon"} {
+		info := requireRole(t, scaleTT, ui.RoleButton, label)
+		if !almostEq(info.Bounds.W, scaled.Height, 1.0) || !almostEq(info.Bounds.H, scaled.Height, 1.0) {
+			t.Fatalf("TextScale=1.5 %q bounds=%+v, want ~%.2fx%.2f", label, info.Bounds, scaled.Height, scaled.Height)
 		}
 	}
 }

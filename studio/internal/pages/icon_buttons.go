@@ -95,10 +95,10 @@ func cardSquareIconButton(
 	c *ui.Context,
 	icon func() *ui.SVG,
 	label string,
-	size, iconSize float32,
+	iconSize float32,
 	bg, hoverBg, pressedBg, border, hoverBorder, pressedBorder, fg, hoverFg ui.Color,
 ) ui.Element {
-	return cardSquareIconButtonR(c, icon, label, size, tokens(c).Radius.SM, iconSize, bg, hoverBg, pressedBg, border, hoverBorder, pressedBorder, fg, hoverFg)
+	return cardSquareIconButtonR(c, icon, label, squareIconButtonSize(c), tokens(c).Radius.SM, iconSize, bg, hoverBg, pressedBg, border, hoverBorder, pressedBorder, fg, hoverFg)
 }
 
 func cardPrimaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
@@ -110,7 +110,7 @@ func cardPrimaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.
 	if c.Preferences().HighContrast {
 		border, fg = t.Color.Accent, t.Color.FgPrimary
 	}
-	return cardSquareIconButton(c, icon, label, t.Control.SM, 14, bg, t.Color.Accent, t.Color.AccentPressed, border, t.Color.Accent, t.Color.AccentPressed, fg, t.Color.FgOnAccent)
+	return cardSquareIconButton(c, icon, label, 14, bg, t.Color.Accent, t.Color.AccentPressed, border, t.Color.Accent, t.Color.AccentPressed, fg, t.Color.FgOnAccent)
 }
 
 func cardGhostIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
@@ -120,7 +120,7 @@ func cardGhostIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.El
 	if c.Preferences().HighContrast {
 		border = t.Color.BorderDefault
 	}
-	return cardSquareIconButton(c, icon, label, t.Control.SM, 14, transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, border, t.Color.BorderDefault, t.Color.BorderStrong, t.Color.FgSecondary, t.Color.FgPrimary)
+	return cardSquareIconButton(c, icon, label, 14, transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, border, t.Color.BorderDefault, t.Color.BorderStrong, t.Color.FgSecondary, t.Color.FgPrimary)
 }
 
 func cardDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
@@ -131,19 +131,19 @@ func cardDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.E
 	if c.Preferences().HighContrast {
 		fg, border, hoverBorder = danger, danger, danger
 	}
-	return cardSquareIconButton(c, icon, label, t.Control.SM, 14, transparent, theme.Surface.Mix(danger, .14), theme.Surface.Mix(danger, .24), border, hoverBorder, danger.Alpha(.65), fg, danger)
+	return cardSquareIconButton(c, icon, label, 14, transparent, theme.Surface.Mix(danger, .14), theme.Surface.Mix(danger, .24), border, hoverBorder, danger.Alpha(.65), fg, danger)
 }
 
 func cardActiveDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t, theme := tokens(c), c.Theme()
 	danger := t.State.Danger
 	pressedBg := danger.Mix(theme.Text, .14)
-	return cardSquareIconButton(c, icon, label, t.Control.SM, 13, theme.Surface.Mix(danger, .10), danger, pressedBg, danger.Alpha(.34), danger, pressedBg, danger, t.Color.FgOnAccent)
+	return cardSquareIconButton(c, icon, label, 13, theme.Surface.Mix(danger, .10), danger, pressedBg, danger.Alpha(.34), danger, pressedBg, danger, t.Color.FgOnAccent)
 }
 
 func compactPaginationIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
-	return cardSquareIconButton(c, icon, label, t.Control.SM, 14, t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed, t.Color.BorderDefault, t.Color.BorderStrong, t.Color.BorderStrong, t.Color.FgPrimary, t.Color.FgPrimary)
+	return cardSquareIconButton(c, icon, label, 14, t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed, t.Color.BorderDefault, t.Color.BorderStrong, t.Color.BorderStrong, t.Color.FgPrimary, t.Color.FgPrimary)
 }
 
 func spinRefreshAngle(c *ui.Context, b ui.Element, active bool) float32 {

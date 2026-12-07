@@ -268,14 +268,14 @@ func recentEmphasizedParamsButton(c *ui.Context, label string, selected bool) ui
 	border := pick(selected, t.Color.Accent.Alpha(.38), t.Color.BorderStrong)
 	fg := pick(selected, t.Color.Accent, t.Color.FgPrimary)
 	bg := pick(selected, t.Color.AccentSubtleBg, t.Color.Surface)
-	return cardSquareIconButton(c, remixicon.SlidersHorizontal, label, t.Control.SM, 14,
+	return cardSquareIconButton(c, remixicon.SlidersHorizontal, label, 14,
 		bg, t.Color.SurfaceHover, t.Color.SurfacePressed, border, t.Color.BorderStrong, t.Color.BorderStrong, fg, fg)
 }
 
 func recentVisibleDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t, theme := tokens(c), c.Theme()
 	danger := t.State.Danger
-	return cardSquareIconButton(c, icon, label, t.Control.SM, 14,
+	return cardSquareIconButton(c, icon, label, 14,
 		t.Color.Surface, theme.Surface.Mix(danger, .14), theme.Surface.Mix(danger, .24),
 		t.Color.BorderDefault, danger.Alpha(.48), danger.Alpha(.68), t.Color.FgSecondary, danger)
 }
