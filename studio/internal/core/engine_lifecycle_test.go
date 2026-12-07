@@ -414,6 +414,7 @@ func TestStopPrimaryEngineWaitsForInFlightLaunchInsteadOfStoppingManagedService(
 			}
 			ws, candidate := engineWorkspace(t, portB)
 			s := engineService(t, ws)
+			s.SetKeepServicesOnShutdown(false)
 			stA, apiErr := s.startManagedServiceLocked(Startup{
 				Path:     binary,
 				Args:     []string{"--port", fmt.Sprintf("%d", portA), "--host", "127.0.0.1"},
@@ -423,7 +424,6 @@ func TestStopPrimaryEngineWaitsForInFlightLaunchInsteadOfStoppingManagedService(
 				t.Fatalf("startManagedServiceLocked(svc-a) failed: %+v", apiErr)
 			}
 			waitManagedServiceState(t, s, stA.ServiceID, "running")
-
 			entered := make(chan struct{}, 1)
 			release := make(chan struct{})
 			var blockedOnce atomic.Bool
