@@ -27,20 +27,15 @@ func (s *Service) Assets() AssetsState { s.mu.Lock(); defer s.mu.Unlock(); retur
 
 func (s *Service) RefreshAssets() *ApiError {
 	s.mu.Lock()
-	if s.assets.AssetsRefreshing {
+	u, roots, ok, apiErr := s.beginRefreshLocked(&s.assets.AssetsRefreshing)
+	if !ok {
 		s.mu.Unlock()
-		return Conflict("refresh_in_progress")
+		return apiErr
 	}
-	u := clone(s.settings)
-	roots := s.allModelsRoots(u)
-	if len(roots) == 0 {
-		s.mu.Unlock()
-		return Conflict("settings_incomplete")
-	}
-	s.assets.AssetsRefreshing = true
 	gen := s.assetsGen
 	s.mu.Unlock()
 	go func() {
+		defer s.postSetupWG.Done()
 		p := s.probe(u)
 		var failure *ApiError
 		var snapshot json.RawMessage
