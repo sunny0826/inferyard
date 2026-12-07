@@ -11,6 +11,27 @@ import (
 )
 
 func TestStudioIconButtonsPlayKubaiMotionOnHover(t *testing.T) {
+	// First verify a static-icon control using identical tactile material produces 0 pixel diffs
+	// between 200ms and 340ms (after the 160ms button hover color transition finishes).
+	var ctrlBounds ui.Rect
+	ttCtrl := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Padding(12).Children(func() {
+			b := studioSquareIconButtonRender(c, "Static", neutralTactileIconFace(c), func(b ui.Element, fg ui.Color) {
+				b.Children(func() { components.Icon(c, kubai.Settings).Size(14, 14).TextColor(fg).Role(ui.RoleNone) })
+			})
+			ctrlBounds = b.LayoutBounds()
+		})
+	}, 220, 80)
+	ttCtrl.Frame()
+	ttCtrl.Frame()
+	ttCtrl.Move(ctrlBounds.X+ctrlBounds.W/2, ctrlBounds.Y+ctrlBounds.H/2)
+	ttCtrl.Advance(200 * time.Millisecond)
+	ctrlEarly := copyRGBA(ttCtrl.Image())
+	ttCtrl.Advance(140 * time.Millisecond)
+	if d := countPixelDiffs(ctrlEarly, ttCtrl.Image()); d != 0 {
+		t.Fatalf("static-icon control should be settled by 200ms, got %d diff pixels", d)
+	}
+
 	cases := []struct {
 		name  string
 		build func(c *ui.Context) ui.Element
@@ -48,16 +69,16 @@ func TestStudioIconButtonsPlayKubaiMotionOnHover(t *testing.T) {
 				t.Fatalf("empty button bounds: %+v", bounds)
 			}
 
-			// Hover inside the button, wait for button hover face to stabilize,
-			// then sample two points during Kubai icon motion to verify active animation.
+			// Hover inside the button and sample strictly after the 160ms button face transition
+			// so pixel changes prove Kubai icon motion itself is running.
 			hx, hy := bounds.X+bounds.W-4, bounds.Y+bounds.H/2
 			tt.Move(hx, hy)
-			tt.Advance(40 * time.Millisecond)
-			early := copyRGBA(tt.Image())
+			tt.Advance(200 * time.Millisecond)
+			afterFace := copyRGBA(tt.Image())
 			tt.Advance(140 * time.Millisecond)
-			mid := copyRGBA(tt.Image())
-			if countPixelDiffs(early, mid) == 0 {
-				t.Fatalf("%s: expected Kubai icon pixels to animate while hovered", tc.name)
+			later := copyRGBA(tt.Image())
+			if countPixelDiffs(afterFace, later) == 0 {
+				t.Fatalf("%s: expected Kubai icon pixels to animate after button face settled", tc.name)
 			}
 
 			// Move out and settle: button and icon must stop animating cleanly.
@@ -65,11 +86,29 @@ func TestStudioIconButtonsPlayKubaiMotionOnHover(t *testing.T) {
 			tt.Advance(1400 * time.Millisecond)
 			settled1 := copyRGBA(tt.Image())
 			tt.Advance(200 * time.Millisecond)
-			settled2 := copyRGBA(tt.Image())
-			if d := countPixelDiffs(settled1, settled2); d != 0 {
+			if d := countPixelDiffs(settled1, tt.Image()); d != 0 {
 				t.Fatalf("%s: expected settled icon to stay still, got %d diff pixels", tc.name, d)
 			}
 		})
+	}
+}
+
+func TestDisabledOutlineIconButtonStaysStillOnHover(t *testing.T) {
+	var bounds ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Padding(12).Children(func() {
+			b := outlineIconButton(c, kubai.ArrowLeft, "Prev").Disabled(true)
+			bounds = b.LayoutBounds()
+		})
+	}, 120, 80)
+	tt.Frame()
+	tt.Frame()
+	tt.Move(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+	tt.Advance(200 * time.Millisecond)
+	early := copyRGBA(tt.Image())
+	tt.Advance(140 * time.Millisecond)
+	if d := countPixelDiffs(early, tt.Image()); d != 0 {
+		t.Fatalf("disabled outlineIconButton should not animate icon on hover, got %d diff pixels", d)
 	}
 }
 

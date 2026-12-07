@@ -14,16 +14,19 @@ const (
 )
 
 type iconMotionState struct {
-	iconName   string
-	wasHovered bool
-	playing    bool
-	startedAt  time.Time
+	iconName    string
+	wasHovered  bool
+	wasDisabled bool
+	playing     bool
+	startedAt   time.Time
+	stopAtMs    float64
 }
 
 // Icon renders a Kubai icon that plays its Line motion recipe on hover.
 // When trigger is provided, hover state is read from trigger (e.g. an enclosing
 // button or nav row) so hovering anywhere on the control animates the icon.
-// At rest, under ReduceMotion, or for non-Kubai SVGs, it renders the static *ui.SVG.
+// At rest, under ReduceMotion, or for non-Kubai SVGs, it renders the static *ui.SVG
+// without decoding or compiling motion specs.
 func Icon(c *ui.Context, fn func() *ui.SVG, size float32, color ui.Color, trigger ...ui.Element) ui.Element {
 	box := ui.Box(c).Size(size, size).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Role(ui.RoleNone)
 	if fn == nil {
@@ -33,14 +36,21 @@ func Icon(c *ui.Context, fn func() *ui.SVG, size float32, color ui.Color, trigge
 	if svg == nil {
 		return box
 	}
-	spec := SpecFor(svg)
-	if spec == nil || !spec.HasMotion() {
+	if c.Preferences().ReduceMotion {
+		return renderStaticIcon(c, box, svg, size, color)
+	}
+	name, ok := NameOf(svg)
+	if !ok {
 		return renderStaticIcon(c, box, svg, size, color)
 	}
 
+	trig := resolveTrigger(box, trigger)
 	st := ui.Local(box, "kubai-motion", func() iconMotionState { return iconMotionState{} })
-	elapsedMs, playing := advanceMotionState(c, spec, st, resolveTrigger(box, trigger))
+	spec, elapsedMs, playing := advanceMotionState(c, name, st, trig)
 	if !playing {
+		box.Draw(func(_ *ui.Painter, _ ui.Rect) {
+			st.wasDisabled = trig.IsDisabled()
+		})
 		return renderStaticIcon(c, box, svg, size, color)
 	}
 
@@ -50,6 +60,14 @@ func Icon(c *ui.Context, fn func() *ui.SVG, size float32, color ui.Color, trigge
 		drawColor = c.Theme().Text
 	}
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		if trig.IsDisabled() {
+			st.wasDisabled = true
+			st.playing = false
+			st.stopAtMs = 0
+			spec.Paint(p, r, 0, drawColor)
+			return
+		}
+		st.wasDisabled = false
 		spec.Paint(p, r, elapsedMs, drawColor)
 	})
 	return box
@@ -62,37 +80,63 @@ func resolveTrigger(box ui.Element, trigger []ui.Element) ui.Element {
 	return box
 }
 
-func advanceMotionState(c *ui.Context, spec *MotionSpec, st *iconMotionState, trig ui.Element) (float64, bool) {
-	if st.iconName != spec.Name {
-		st.iconName = spec.Name
+func (st *iconMotionState) syncIcon(name string) {
+	if st.iconName != name {
+		st.iconName = name
 		st.playing = false
+		st.stopAtMs = 0
 	}
-	hovered := !trig.IsDisabled() && trig.Hovered()
-	now := c.Now()
-	if c.Preferences().ReduceMotion {
-		st.playing = false
-	} else if hovered && !st.wasHovered && !(st.playing && spec.Loops()) {
-		st.playing = true
-		st.startedAt = now
-	}
-	st.wasHovered = hovered
-	if !st.playing {
-		return 0, false
-	}
-	elapsedMs := max(0, float64(now.Sub(st.startedAt).Microseconds())/1000.0)
-	span := spec.DurationMs()
-	if motionFinished(spec, hovered, elapsedMs, span) {
-		st.playing = false
-		return 0, false
-	}
-	return elapsedMs, true
 }
 
-func motionFinished(spec *MotionSpec, hovered bool, elapsedMs, span float64) bool {
-	if spec.Loops() {
-		return !hovered && elapsedMs >= math.Ceil(max(elapsedMs, 1)/span)*span-16
+func (st *iconMotionState) startPlayback(spec *MotionSpec, now time.Time) {
+	if st.playing && spec.Loops() {
+		return
 	}
-	return elapsedMs >= span
+	st.playing = true
+	st.startedAt = now
+	st.stopAtMs = 0
+}
+
+func advanceMotionState(c *ui.Context, name string, st *iconMotionState, trig ui.Element) (*MotionSpec, float64, bool) {
+	st.syncIcon(name)
+	hovered := !trig.IsDisabled() && !st.wasDisabled && trig.Hovered()
+	rising := hovered && !st.wasHovered
+	st.wasHovered = hovered
+
+	if !st.playing && !rising {
+		return nil, 0, false
+	}
+	spec := SpecByName(name)
+	if spec == nil || !spec.HasMotion() {
+		st.playing = false
+		return nil, 0, false
+	}
+	now := c.Now()
+	if rising {
+		st.startPlayback(spec, now)
+	}
+	elapsedMs := max(0, float64(now.Sub(st.startedAt).Microseconds())/1000.0)
+	if motionFinished(spec, st, hovered, elapsedMs) {
+		st.playing = false
+		st.stopAtMs = 0
+		return nil, 0, false
+	}
+	return spec, elapsedMs, true
+}
+
+func motionFinished(spec *MotionSpec, st *iconMotionState, hovered bool, elapsedMs float64) bool {
+	span := spec.DurationMs()
+	if !spec.Loops() {
+		return elapsedMs >= span
+	}
+	if hovered {
+		st.stopAtMs = 0
+		return false
+	}
+	if st.stopAtMs == 0 {
+		st.stopAtMs = math.Ceil(max(elapsedMs, 1)/span) * span
+	}
+	return elapsedMs >= st.stopAtMs-16
 }
 
 func renderStaticIcon(c *ui.Context, box ui.Element, svg *ui.SVG, size float32, color ui.Color) ui.Element {
