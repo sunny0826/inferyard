@@ -35,6 +35,12 @@ def _shebang_python(script: Path) -> str:
                 return shutil.which(tokens[1]) or sys.executable
             if Path(tokens[0]).name.startswith("python"):
                 return tokens[0]
+            if Path(tokens[0]).name == "sh" and len(lines) > 1 and lines[1].startswith("'''exec' "):
+                import shlex
+
+                exec_tokens = shlex.split(lines[1].removeprefix("'''exec' "))
+                if exec_tokens and Path(exec_tokens[0]).name.startswith("python"):
+                    return exec_tokens[0]
     return sys.executable
 
 

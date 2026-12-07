@@ -2,10 +2,9 @@
 
 import os
 import platform
-import re
 from pathlib import Path
 
-from inferyard.contracts.json_digest import LEGACY_SOURCE, SOURCE as POWER_SOURCE, valid_power_policy
+from inferyard.contracts.json_digest import SOURCE as POWER_SOURCE, valid_power_policy
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.identity import stat_file
@@ -26,29 +25,6 @@ def _power_record(source: str, ac_online: bool, low_power_mode: int, power_mode)
         "power_mode": "unsupported" if power_mode is None else power_mode,
         "power_mode_supported": power_mode is not None,
     }
-
-
-def parse_power_policy(text, ac_online):
-    if type(ac_online) is not bool or not isinstance(text, str):
-        return None
-    sections, active = {}, None
-    for line in text.splitlines():
-        if line in ("Battery Power:", "AC Power:"):
-            if (active := line[:-1]) in sections:
-                return None
-            sections[active] = {}
-        elif active:
-            if match := re.fullmatch(r"\s+(lowpowermode|powermode)\s+([0-2])\s*", line):
-                key, value = match.groups()
-                if key in sections[active]:
-                    return None
-                sections[active][key] = int(value)
-            elif re.match(r"\s+(lowpowermode|powermode)\b", line):
-                return None
-    values = sections.get("AC Power" if ac_online else "Battery Power", {})
-    if values.get("lowpowermode") not in (0, 1):
-        return None
-    return _power_record(LEGACY_SOURCE, ac_online, values["lowpowermode"], values.get("powermode"))
 
 
 def native_power_policy(ac_online, low_power_mode, power_mode):

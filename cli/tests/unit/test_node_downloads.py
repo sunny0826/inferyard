@@ -237,21 +237,26 @@ def test_failing_transfer_has_terminal_error_and_can_be_listed(tmp_path, monkeyp
 
 def test_managed_venv_download_emits_installation_stages(tmp_path, monkeypatch):
     monkeypatch.setattr(download_manager, "_WORKER", """
-import subprocess
+import os, subprocess
 from pathlib import Path
-from inferyard.application import engine_detect
 from inferyard.node import download_manager as downloads
 downloads.NodeRPC._find_uv = staticmethod(lambda: "uv")
 def run(argv, **options):
-    assert argv[0] == "uv" and options["check"]
-    if argv[1] == "pip":
+    assert argv[0] == "uv" and options["check"] and options["stdin"] == subprocess.DEVNULL and options["timeout"] > 0
+    if argv[1] == "venv":
+        venv_dir = Path(argv[-1])
+        py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
+        py.parent.mkdir(parents=True, exist_ok=True)
+        py.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        if os.name != "nt":
+            py.chmod(0o755)
+    elif argv[1] == "pip":
         assert argv[-1] == "mlx-lm==1.0"
         py = Path(argv[argv.index("--python") + 1])
         dist = py.parent.parent / "lib" / "python3.12" / "site-packages" / "mlx_lm-1.0.dist-info"
         dist.mkdir(parents=True, exist_ok=True)
         (dist / "METADATA").write_text("Metadata-Version: 2.1\\nName: mlx-lm\\nVersion: 1.0\\n", encoding="utf-8")
 subprocess.run = run
-engine_detect.execute = lambda req: (req.out.write_text("installation") and False) or (0, None)
 downloads._worker()
 """)
 

@@ -134,6 +134,22 @@ def test_schema_names_command_map_and_lightweight_daemon_client() -> None:
     assert json.loads(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout) == []
 
 
+def test_contracts_schema_names_import_does_not_eagerly_load_schemas() -> None:
+    code = (
+        "import json, sys; import inferyard.contracts.schema_names; "
+        "print(json.dumps([m for m in ('inferyard.contracts.schemas', 'inferyard.contracts.validation', 'jsonschema') if m in sys.modules]))"
+    )
+    loaded = json.loads(
+        subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    )
+    assert loaded == []
+    import inferyard.contracts as contracts_pkg
+
+    assert callable(contracts_pkg.validate_document)
+    with pytest.raises(AttributeError):
+        getattr(contracts_pkg, "nonexistent_contract_symbol")
+
+
 def test_live_events_default_silent_stderr_mode_and_worker_sink(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from inferyard.application import asset_scan as asset_scan_app
-from inferyard.application import engine_prepare_venv as prepare_venv_app
+from inferyard.application.preparation import execute_engine_prepare_venv
 from inferyard.application.types import CommandRequest
 from inferyard.cli import main as cli_main
 from inferyard.node.engine_venv import install_managed_venv
@@ -33,23 +33,12 @@ from tests.factories import (
 )
 
 
-def _fake_init_installation(request: CommandRequest):
-    write_installation(
-        Path(request.out),
-        request.family,
-        Path(request.executable),
-        working_directory=Path(request.working_directory),
-        runtime_roots=list(request.runtime_roots or ()),
-    )
-    return 0, CommandRequest("engine init-installation")
-
-
 def test_prepare_venv_fresh_and_upgrade_writes_unified_receipt(tmp_path: Path, monkeypatch):
     dest = tmp_path / "engines" / "vllm-0.31.0"
-    calls: list[list[str]] = []
+    calls: list[tuple[list[str], dict]] = []
 
-    def fake_run(cmd, **_kwargs):
-        calls.append(list(cmd))
+    def fake_run(cmd, **kwargs):
+        calls.append((list(cmd), dict(kwargs)))
         if cmd[1] == "venv":
             write_executable(venv_python(dest))
         elif cmd[1:3] == ["pip", "install"]:
@@ -62,12 +51,11 @@ def test_prepare_venv_fresh_and_upgrade_writes_unified_receipt(tmp_path: Path, m
             write_dist_metadata(dest / "venv", "vllm", "vllm", ver)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr("inferyard.node.engine_ops.find_uv", lambda: "/usr/bin/uv")
+    monkeypatch.setattr("inferyard.provisioning.managed_venv.find_uv", lambda: "/usr/bin/uv")
     monkeypatch.setattr("inferyard.provisioning.managed_venv.subprocess.run", fake_run)
-    monkeypatch.setattr("inferyard.application.engine_detect.execute", _fake_init_installation)
 
     raw_wheel = "https://user:secret@example.invalid/wheels/vllm_metal-0.31.0-cp312-macosx_arm64.whl?token=topsecret#frag"
-    code, res = prepare_venv_app.execute(
+    code, res = execute_engine_prepare_venv(
         CommandRequest(
             "engine prepare-venv", family="vllm", out=dest, venv_packages=["vllm==0.31.0"],
             venv_wheel_urls=[raw_wheel], venv_python="3.12",
@@ -75,7 +63,8 @@ def test_prepare_venv_fresh_and_upgrade_writes_unified_receipt(tmp_path: Path, m
         )
     )
     assert code == 0 and res.status == "prepared" and res.details["version"] == "0.31.0+cpu"
-    assert any(raw_wheel in cmd for cmd in calls)
+    assert any(raw_wheel in cmd for cmd, _ in calls)
+    assert all(kw.get("stdin") == subprocess.DEVNULL and (kw.get("timeout") or 0) > 0 for _, kw in calls)
 
     receipt = read_managed_engine_receipt(dest)
     assert receipt is not None
@@ -89,7 +78,7 @@ def test_prepare_venv_fresh_and_upgrade_writes_unified_receipt(tmp_path: Path, m
     assert json.loads((dest / "installation.json").read_text(encoding="utf-8"))["version"] == "0.31.0+cpu"
     original_installed_at = receipt["installed_at"]
 
-    code_up, res_up = prepare_venv_app.execute(
+    code_up, res_up = execute_engine_prepare_venv(
         CommandRequest("engine prepare-venv", family="vllm", out=dest, venv_packages=["vllm"], upgrade_venv=True)
     )
     assert code_up == 0 and res_up.details["version"] == "0.32.0"
@@ -99,7 +88,7 @@ def test_prepare_venv_fresh_and_upgrade_writes_unified_receipt(tmp_path: Path, m
         "0.32.0", "vllm-0.31.0", "engine-vllm-macos-arm64", original_installed_at,
     )
     assert json.loads((dest / "installation.json").read_text(encoding="utf-8"))["version"] == "0.32.0"
-    assert any(cmd[1] == "venv" for cmd in calls) and any("--upgrade" in cmd for cmd in calls)
+    assert any(cmd[1] == "venv" for cmd, _ in calls) and any("--upgrade" in cmd for cmd, _ in calls)
 
 
 def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch):
@@ -108,7 +97,7 @@ def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch
         CommandRequest("engine prepare-venv", family="mlx-lm", out=dest),
         CommandRequest("engine prepare-venv", family="mlx-lm", out=dest, venv_packages=["--extra-index-url=http://evil"]),
     ):
-        code, res = prepare_venv_app.execute(req)
+        code, res = execute_engine_prepare_venv(req)
         assert code == 2 and res.limitations == ("invalid_input",) and not dest.exists()
 
     def failing_run(cmd, **_kwargs):
@@ -117,12 +106,25 @@ def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch
             return subprocess.CompletedProcess(cmd, 0, "", "")
         raise subprocess.CalledProcessError(1, cmd, stderr="No matching distribution")
 
-    monkeypatch.setattr("inferyard.node.engine_ops.find_uv", lambda: "/usr/bin/uv")
+    monkeypatch.setattr("inferyard.provisioning.managed_venv.find_uv", lambda: "/usr/bin/uv")
     monkeypatch.setattr("inferyard.provisioning.managed_venv.subprocess.run", failing_run)
-    code_err, res_err = prepare_venv_app.execute(
+    code_err, res_err = execute_engine_prepare_venv(
         CommandRequest("engine prepare-venv", family="mlx-lm", out=dest, venv_packages=["mlx-lm==99.0.0"])
     )
     assert code_err == 2 and res_err.limitations == ("engine_install_failed",) and not dest.exists()
+
+    timed_out = tmp_path / "engines" / "mlx-timeout"
+
+    def timeout_run(cmd, **kwargs):
+        assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["timeout"] > 0
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr("inferyard.provisioning.managed_venv.subprocess.run", timeout_run)
+    code_to, res_to = execute_engine_prepare_venv(
+        CommandRequest("engine prepare-venv", family="mlx-lm", out=timed_out, venv_packages=["mlx-lm"])
+    )
+    assert code_to == 2 and res_to.limitations == ("engine_install_failed",)
+    assert res_to.details == {"failure_cause": "uv_timeout"} and not timed_out.exists()
 
     dep_only = tmp_path / "engines" / "mlx-dep-only"
 
@@ -134,7 +136,7 @@ def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr("inferyard.provisioning.managed_venv.subprocess.run", dep_only_run)
-    code_dep, res_dep = prepare_venv_app.execute(
+    code_dep, res_dep = execute_engine_prepare_venv(
         CommandRequest("engine prepare-venv", family="mlx-lm", out=dep_only, venv_wheel_urls=["https://example.invalid/mlx-0.25.0-cp312-macosx_arm64.whl"])
     )
     assert code_dep == 2 and res_dep.limitations == ("engine_install_failed",)
@@ -154,7 +156,7 @@ def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         monkeypatch.setattr("inferyard.provisioning.managed_venv.subprocess.run", unexpected_run)
-        code_sym, res_sym = prepare_venv_app.execute(
+        code_sym, res_sym = execute_engine_prepare_venv(
             CommandRequest("engine prepare-venv", family="mlx-lm", out=link_dir, venv_packages=["mlx-lm"], upgrade_venv=True)
         )
         assert code_sym == 2 and res_sym.limitations == ("invalid_input",) and called is False

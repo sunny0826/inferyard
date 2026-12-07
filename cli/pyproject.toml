@@ -95,14 +95,3 @@ parameter-already-assigned = "error"
 duplicate-base = "error"
 division-by-zero = "error"
 index-out-of-bounds = "error"
-
-[[tool.ty.overrides]]
-include = [
-  "src/inferyard/analysis/scoring.py",
-  "src/inferyard/application/memory_check.py",
-  "src/inferyard/platforms/engine_fit.py",
-]
-[tool.ty.overrides.rules]
-missing-argument = "ignore"
-unknown-argument = "ignore"
-too-many-positional-arguments = "ignore"

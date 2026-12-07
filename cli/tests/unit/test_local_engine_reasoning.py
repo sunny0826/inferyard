@@ -10,7 +10,7 @@ import pytest
 from inferyard.adapters.lab_generation import GenerationDecoder, SIZE_REASON
 from inferyard.adapters.local_engines.adapter import LocalEngineAdapter
 from inferyard.adapters.native_observation import OpenAIGenerationDecoder
-from inferyard.application.community import execute as execute_community
+from inferyard.application.preparation import execute_community
 from inferyard.application.types import CommandRequest
 from inferyard.cli.arguments import parser
 from inferyard.cli.request import ArgumentError, build_request

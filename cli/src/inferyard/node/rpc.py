@@ -353,7 +353,7 @@ class NodeRPC:
 
     @classmethod
     def _install_engine(cls, destination: Path, params: dict, *, progress_stream: bool) -> dict:
-        from inferyard.application.engine_prepare import execute
+        from inferyard.application.preparation import execute_engine_prepare
         from inferyard.application.types import CommandRequest
 
         if _uses_managed_venv(params):
@@ -362,7 +362,7 @@ class NodeRPC:
         if not isinstance(source, str) or not source:
             raise ValueError("engine source URL is required")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        code, result = execute(CommandRequest(
+        code, result = execute_engine_prepare(CommandRequest(
             "engine prepare", engine_source_url=source, out=destination,
             expected_sha256=params.get("expected_sha256"),
             runtime_profile=params.get("runtime_profile"),

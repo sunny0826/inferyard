@@ -383,11 +383,6 @@ def _is_engine_reserved(safe_name: str) -> bool:
     return PurePosixPath(safe_name).name.casefold() in _ENGINE_RESERVED_BASENAMES
 
 
-def scan_tar_members(archive_path):
-    files, symlinks, _ = _scan_tar(archive_path, is_reserved=_is_engine_reserved)
-    return select_engine_binary(files), symlinks
-
-
 def extract_tar(archive_path, out) -> tuple[NewDirectory, str]:
     return extract_safe_tar(archive_path, out, is_reserved=_is_engine_reserved, validate_files=select_engine_binary)
 

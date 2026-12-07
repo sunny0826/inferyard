@@ -35,14 +35,22 @@
             "cli/src/inferyard/application/*",
             "cli/src/inferyard/contracts/*",
             "cli/src/inferyard/config/*",
+            "cli/src/inferyard/config/local_engines/*",
             "cli/src/inferyard/runtime/*",
             "cli/src/inferyard/adapters/*",
+            "cli/src/inferyard/adapters/local_engines/*",
             "cli/src/inferyard/evidence/*",
             "cli/src/inferyard/analysis/*",
             "cli/src/inferyard/reporting/*",
             "cli/src/inferyard/platforms/*",
+            "cli/src/inferyard/platforms/local_engines/*",
             "cli/src/inferyard/extensions/*",
-            "cli/src/inferyard/provisioning/*"
+            "cli/src/inferyard/provisioning/*",
+            "cli/src/inferyard/bundles/*",
+            "cli/src/inferyard/data/*",
+            "cli/src/inferyard/matrix/*",
+            "cli/src/inferyard/mcp/*",
+            "cli/src/inferyard/node/*"
           ],
           "forbidden_imports": ["inferyard.cli", "inferyard.cli.*"]
         }

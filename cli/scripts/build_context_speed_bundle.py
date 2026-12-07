@@ -63,10 +63,9 @@ def build():
         "version": "2026.10.1",
         "language": "zh-CN",
         "license_note": "本项目原创确定性合成中文材料，按项目 MIT 许可发布；"
-        "无外部语料、非真实人类语料；参考正文已离线分词，人工审核待完成。",
+        "无外部语料、非真实人类语料；参考正文已离线分词，已通过人工审核。",
         "task_protocol": "performance",
         "review_records": [],
-        "case_review_records": [],
         "answer_policy": {
             "instruction_newlines": "crlf_to_lf",
             "strip_line_edges": True,

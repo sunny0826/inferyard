@@ -5,7 +5,7 @@ import stat
 import httpx
 import pytest
 
-from inferyard.application import polystrata_prepare as polystrata_app
+from inferyard.application.preparation import execute_polystrata_prepare
 from inferyard.provisioning import engine_prepare, polystrata_archive, polystrata_prepare
 from inferyard.provisioning.preparation_io import PreparationError
 from tests.factories import FakeHTTPClient, FakeHTTPResponse, tar_gz_bytes, write_tar_gz, zip_bytes
@@ -60,7 +60,7 @@ def test_prepare_rejects_invalid_urls_existing_output_and_http_errors(tmp_path):
 
 
 def test_polystrata_archive_extract_validates_symlinks_and_entrypoint_imports(tmp_path):
-    assert callable(polystrata_app.execute) and callable(polystrata_prepare.prepare_polystrata)
+    assert callable(execute_polystrata_prepare) and callable(polystrata_prepare.prepare_polystrata)
 
     def _extract(tar_path, out_dir):
         polystrata_archive.acquire_runtime_tree(

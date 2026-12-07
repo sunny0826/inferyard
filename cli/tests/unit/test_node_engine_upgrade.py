@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from inferyard.application import engine_prepare
+from inferyard.application import preparation
 from inferyard.application.types import CommandResult
 from inferyard.config.serve_plan import read_installation
 from inferyard.node import download_manager
@@ -195,7 +195,7 @@ def test_engine_prepare_failure_forwards_specific_cause(tmp_path: Path, monkeypa
         "engine prepare", "error", limitations=("engine_acquire_incomplete",),
         details={"failure_stage": "download", "failure_cause": "rate_limited"},
     )
-    monkeypatch.setattr(engine_prepare, "execute", lambda _request: (1, failed))
+    monkeypatch.setattr(preparation, "execute_engine_prepare", lambda _request: (1, failed))
     params = {"source_url": "https://github.com/o/r/releases/download/v1/llama.tar.gz"}
     with pytest.raises(RPCError) as failure:
         NodeRPC._install_engine(tmp_path / "engines" / "x", params, progress_stream=True)
