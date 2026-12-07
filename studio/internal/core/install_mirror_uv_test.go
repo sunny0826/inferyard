@@ -117,7 +117,19 @@ func cleanUVTestEnv(t *testing.T) []string {
 	return append(env, "UV_CACHE_DIR="+cacheDir, "NO_PROXY=127.0.0.1,localhost")
 }
 
+func miseDisablesTool(tool string) bool {
+	for item := range strings.SplitSeq(os.Getenv("MISE_DISABLE_TOOLS"), ",") {
+		if strings.EqualFold(strings.TrimSpace(item), tool) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestInstallMirrorRealUVFallsBackToPyPIWhenMirrorLags(t *testing.T) {
+	if miseDisablesTool("uv") {
+		t.Skip("uv disabled via MISE_DISABLE_TOOLS")
+	}
 	uvPath, err := exec.LookPath("uv")
 	if err != nil {
 		if os.Getenv("CI") != "" {
