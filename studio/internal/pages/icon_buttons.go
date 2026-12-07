@@ -27,25 +27,21 @@ func applyHoverPressBg(el ui.Element, rest, hover, pressed ui.Color, disabled bo
 	return el
 }
 
-func studioSquareIconMetrics(t designTokens) tactileButtonMetrics {
-	return tactileButtonMetricsForLabel(t.Control.MD * tactileButtonBaseLabelSize / 40)
-}
-
 func studioSquareIconButtonRender(c *ui.Context, label string, vt tactileVariantTokens, renderIcon func(b ui.Element, fg ui.Color)) ui.Element {
-	t := tokens(c)
-	b := ui.ButtonBase(c).Size(t.Control.MD, t.Control.MD).Shrink(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center)
+	m := tactileButtonMetricsFor(c, sizeMD)
+	b := ui.ButtonBase(c).Size(m.Height, m.Height).Shrink(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center)
 	if label != "" {
 		b.Label(label)
 		studioTooltip(c, b, label)
 	}
-	fg, _, _, _ := applyTactileButtonMaterial(c, b, vt, studioSquareIconMetrics(t))
+	fg, _, _, _ := applyTactileButtonMaterial(c, b, vt, m)
 	renderIcon(b, fg)
 	return b
 }
 
 func studioSquareIconButton(c *ui.Context, icon func() *ui.SVG, label string, vt tactileVariantTokens) ui.Element {
 	return studioSquareIconButtonRender(c, label, vt, func(b ui.Element, fg ui.Color) {
-		b.Children(func() { components.Icon(c, icon).Size(15, 15).TextColor(fg).Role(ui.RoleNone) })
+		b.Children(func() { components.Icon(c, icon).Size(14, 14).TextColor(fg).Role(ui.RoleNone) })
 	})
 }
 
@@ -120,7 +116,7 @@ func cardGhostIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.El
 	if c.Preferences().HighContrast {
 		border = t.Color.BorderDefault
 	}
-	return cardSquareIconButton(c, icon, label, 28, 14, transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, border, t.Color.BorderDefault, t.Color.BorderStrong, t.Color.FgSecondary, t.Color.FgPrimary)
+	return cardSquareIconButton(c, icon, label, t.Control.SM, 14, transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, border, t.Color.BorderDefault, t.Color.BorderStrong, t.Color.FgSecondary, t.Color.FgPrimary)
 }
 
 func cardDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
@@ -131,14 +127,14 @@ func cardDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.E
 	if c.Preferences().HighContrast {
 		fg, border, hoverBorder = danger, danger, danger
 	}
-	return cardSquareIconButton(c, icon, label, 28, 14, transparent, theme.Surface.Mix(danger, .14), theme.Surface.Mix(danger, .24), border, hoverBorder, danger.Alpha(.65), fg, danger)
+	return cardSquareIconButton(c, icon, label, t.Control.SM, 14, transparent, theme.Surface.Mix(danger, .14), theme.Surface.Mix(danger, .24), border, hoverBorder, danger.Alpha(.65), fg, danger)
 }
 
 func cardActiveDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t, theme := tokens(c), c.Theme()
 	danger := t.State.Danger
 	pressedBg := danger.Mix(theme.Text, .14)
-	return cardSquareIconButton(c, icon, label, 28, 13, theme.Surface.Mix(danger, .10), danger, pressedBg, danger.Alpha(.34), danger, pressedBg, danger, t.Color.FgOnAccent)
+	return cardSquareIconButton(c, icon, label, t.Control.SM, 13, theme.Surface.Mix(danger, .10), danger, pressedBg, danger.Alpha(.34), danger, pressedBg, danger, t.Color.FgOnAccent)
 }
 
 func compactPaginationIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
@@ -184,7 +180,7 @@ func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
 	return studioSquareIconButtonRender(c, label, neutralTactileIconFace(c), func(b ui.Element, fg ui.Color) {
 		angle := spinRefreshAngle(c, b, active)
 		b.Children(func() {
-			icon := components.Icon(c, remixicon.RefreshCw).Size(15, 15).TextColor(fg)
+			icon := components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(fg)
 			if angle != 0 {
 				icon.Rotate(angle)
 			}
@@ -254,26 +250,24 @@ func headerDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui
 }
 
 func headerPrimaryCTAButton(c *ui.Context, icon func() *ui.SVG, visibleLabel, accessibleLabel string) ui.Element {
-	t := tokens(c)
-	sz := headerControlSize(c)
-	m := tactileButtonMetricsForLabel(sz * tactileButtonBaseLabelSize / 40)
-	padLeft := float32(10)
-	if icon != nil {
-		padLeft = 8
-	}
+	m := tactileButtonMetricsFor(c, sizeMD)
+	sz := max(headerControlSize(c), m.Height)
+	m.Height = sz
+	m.U = sz / tactileButtonMaterialRefHeight
 	a11y := accessibleLabel
 	if a11y == "" {
 		a11y = visibleLabel
 	}
-	b := ui.ButtonBase(c).Height(sz).Shrink(0).Padding(0, 10, 0, padLeft).
+	b := ui.ButtonBase(c).Height(sz).Shrink(0).
 		AlignSelf(ui.Center).AlignItems(ui.Center).Justify(ui.Center).Label(a11y)
+	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
 	fg, _, _, _ := applyTactileButtonMaterial(c, b, tactilePrimaryTokens(c.Theme().Dark), m)
 	b.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
 			if icon != nil {
-				components.Icon(c, icon).Size(14, 14).TextColor(fg).Role(ui.RoleNone)
+				components.Icon(c, icon).Size(m.IconSize, m.IconSize).TextColor(fg).Role(ui.RoleNone)
 			}
-			ui.Text(c, visibleLabel).FontSize(t.Type.Caption).FontWeight(600).SingleLine().TextColor(fg)
+			ui.Text(c, visibleLabel).FontSize(m.LabelSize).FontWeight(600).SingleLine().TextColor(fg)
 		})
 	})
 	if accessibleLabel != "" && accessibleLabel != visibleLabel {

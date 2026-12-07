@@ -132,8 +132,12 @@ func quietDangerButtonTokens(c *ui.Context, hovMix, prsMix, hovBdrA, prsBdrA flo
 }
 
 func quietDangerButton(c *ui.Context, label string) ui.Element {
-	b := styleButtonSize(c, components.Button(c, label, components.ButtonOutline), sizeMD)
-	applyTactileButtonMaterial(c, b, quietDangerButtonTokens(c, .08, .16, .42, .58), tactileButtonMetricsFor(c, sizeMD))
+	return quietDangerButtonSized(c, sizeMD, label)
+}
+
+func quietDangerButtonSized(c *ui.Context, size controlSize, label string) ui.Element {
+	b := styleButtonSize(c, components.Button(c, label, components.ButtonOutline), size)
+	applyTactileButtonMaterial(c, b, quietDangerButtonTokens(c, .08, .16, .42, .58), tactileButtonMetricsFor(c, size))
 	return b
 }
 

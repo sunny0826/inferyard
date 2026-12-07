@@ -462,7 +462,7 @@ func (s *viewState) installedRemoteEngineRow(c *ui.Context, node core.NodeSnapsh
 			truncText(c, eng.Path, t.Type.Caption, 400, t.Color.FgSecondary, true).TruncateMiddle()
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			ui.Box(c.Key("remote-eng-update-slot-" + eng.Path)).MinWidth(t.Control.MD).MinHeight(t.Control.MD).
+			ui.Box(c.Key("remote-eng-update-slot-" + eng.Path)).MinWidth(t.Control.SM).MinHeight(t.Control.SM).
 				AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, eng) })
 			s.engineHomepageButton(c, eng)
 			if eng.Deletable {

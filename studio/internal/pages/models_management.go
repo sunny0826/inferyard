@@ -473,12 +473,12 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 			secondaryCaption(c, s.engineStateLine(eng))
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			ui.Box(c.Key("eng-update-slot-" + eng.Name)).MinWidth(t.Control.MD).MinHeight(t.Control.MD).
+			ui.Box(c.Key("eng-update-slot-" + eng.Name)).MinWidth(t.Control.SM).MinHeight(t.Control.SM).
 				AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, eng) })
 			s.engineHomepageButton(c, eng)
 			if eng.Kind == "local_installation" && !eng.Managed {
 				outlineIconButton(c, remixicon.Unlink, trf(c, "models.action.unlink_engine_label", "name", eng.Name)).
-					Size(t.Control.MD, t.Control.MD).Disabled(s.busy).OnClick(func() { s.removeInstallationWithUndo(eng.Path) })
+					Disabled(s.busy).OnClick(func() { s.removeInstallationWithUndo(eng.Path) })
 			}
 			s.assetRowActions(c, "engine", eng.Name, eng.Path, "", eng.Family, nil, eng.Deletable, pending)
 		})
@@ -486,14 +486,13 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 }
 
 func (s *viewState) assetRowActions(c *ui.Context, kind, name, path, format, family string, sizeBytes *int64, deletable bool, pending *pendingAssetDelete) {
-	t := tokens(c)
 	if path != "" || s.preview != nil {
 		outlineIconButton(c, remixicon.FolderOpen, trf(c, "models.action.open_dir_label", "name", name)).
-			Size(t.Control.MD, t.Control.MD).Disabled(s.busy).OnClick(func() { s.revealAsset(kind, name) })
+			Disabled(s.busy).OnClick(func() { s.revealAsset(kind, name) })
 	}
 	if deletable {
 		dangerIconButton(c, remixicon.Trash, trf(c, "models.action.delete_label", "name", name)).
-			Size(t.Control.MD, t.Control.MD).Disabled(s.busy || pending.inspecting).OnClick(func() {
+			Disabled(s.busy || pending.inspecting).OnClick(func() {
 			s.openDeleteConfirm(pending, kind, name, path, format, family, sizeBytes)
 		})
 	}

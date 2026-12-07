@@ -183,7 +183,7 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 					outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).AlignSelf(ui.Center).
 						Disabled(s.busy || s.activeSweepID() != "").OnClick(func() { s.continueSweep(rec.ID, false) })
 				} else {
-					ui.Box(c).Size(t.Control.MD, t.Control.MD).Shrink(0)
+					ui.Box(c).Size(t.Control.SM, t.Control.SM).Shrink(0)
 				}
 				outlineIconButton(c, remixicon.Eye, tr(c, "sweep.history.open_batch")).AlignSelf(ui.Center).
 					Label(trf(c, "reports.list.open_batch_aria", "id", sweepShortID(rec.ID))).OnClick(openBatch)

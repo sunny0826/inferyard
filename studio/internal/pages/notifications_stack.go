@@ -29,7 +29,7 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 	s.announceNotifications(c)
 	nc := s.notifications()
 	screen, coord := nc.screenItems(), syncHoverCoordinator(c)
-	t, reduced := tokens(c), c.Preferences().ReduceMotion
+	reduced := c.Preferences().ReduceMotion
 	topInset := sidebar.HeaderHeight(c) + 12
 	width, _ := c.Size()
 	cardWidth := min(float32(344), max(240, width-32))
@@ -130,8 +130,7 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 							Enter: clearMotion, Exit: clearMotion,
 						})
 					clearRow.Children(func() {
-						components.Button(c, tr(c, "notif.clear_all"), components.ButtonGhost).
-							Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control).FontSize(t.Type.Caption).
+						inlineButton(c, components.ButtonGhost, tr(c, "notif.clear_all")).
 							OnClick(func() { s.clearNotifications(true) })
 					})
 					roots = append(roots, clearRow)

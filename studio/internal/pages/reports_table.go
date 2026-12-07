@@ -384,7 +384,7 @@ func (s *viewState) computeReportTableLayout(c *ui.Context, reports []core.Unifi
 		n := 1 + pick(!rep.Unreadable && len(rep.RunSummaries) > 1, 1, 0) + pick(sweepByRef[rep.ReportRef] != "", 1, 0) + pick(rep.IsRemote && rep.SourceOnline, 2, 0)
 		maxActions = max(maxActions, n)
 	}
-	actionsW := max(float32(44), float32(maxActions)*t.Control.MD+float32(max(0, maxActions-1))*6)
+	actionsW := max(float32(44), float32(maxActions)*t.Control.SM+float32(max(0, maxActions-1))*6)
 	availW, _ := c.Size()
 	if availW > 0 {
 		if s.shell != nil && s.shell.LeftExpanded() {
