@@ -15,6 +15,8 @@ type ScannedModel struct {
 	SizeBytes     *int64  `json:"size_bytes" strict:"opt"`
 	Architecture  *string `json:"architecture" strict:"opt,empty"`
 	ContextLength *int64  `json:"context_length" strict:"opt,pos"`
+	FileType      *int64  `json:"file_type,omitempty" strict:"opt"`
+	QuantFormat   string  `json:"quant_format,omitempty" strict:"empty"`
 	Available     bool    `json:"available"`
 	Reason        *string `json:"reason" strict:"opt,empty"`
 	Deletable     *bool   `json:"deletable,omitempty" strict:"nonnull"`

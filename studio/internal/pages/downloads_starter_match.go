@@ -120,67 +120,104 @@ func (s *viewState) isStarterEngineInstalled(opt starterOption) bool {
 	return ok
 }
 
-func (s *viewState) matchStarterModelIn(reg core.Registry, opt starterOption, checkDownloads, allowFuzzyTitle bool) (core.ModelAsset, bool) {
-	if opt.Engine == "polystrata" {
-		fam, size := strings.ToLower(strings.TrimSpace(emptyText(opt.Family))), strings.ToLower(strings.TrimSpace(emptyText(opt.Size)))
-		availableStrata := map[string]core.ModelAsset{}
-		for _, m := range reg.Models {
-			if !m.Available || m.Format != "strata_pack" {
-				continue
-			}
-			if cleaned := cleanMatchPath(m.Path); cleaned != "" {
-				availableStrata[cleaned] = m
-			}
-			if strataAssetMatches(strataAssetPrimaryText(m), fam, size) {
-				return m, true
-			}
+func (s *viewState) matchPolystrataStarterModel(reg core.Registry, opt starterOption, checkDownloads bool) (core.ModelAsset, bool) {
+	fam, size := strings.ToLower(strings.TrimSpace(emptyText(opt.Family))), strings.ToLower(strings.TrimSpace(emptyText(opt.Size)))
+	availableStrata := map[string]core.ModelAsset{}
+	for _, m := range reg.Models {
+		if !m.Available || m.Format != "strata_pack" {
+			continue
 		}
-		if !checkDownloads || len(availableStrata) == 0 {
-			return core.ModelAsset{}, false
+		if cleaned := cleanMatchPath(m.Path); cleaned != "" {
+			availableStrata[cleaned] = m
 		}
-		seenCfg := map[string]bool{}
-		for _, task := range s.downloads {
-			if (task.Kind != "polystrata" && task.Kind != "polystrata_model") || task.State != "done" || task.ModelConfigPath == nil {
-				continue
-			}
-			cfgPath := cleanMatchPath(*task.ModelConfigPath)
-			if cfgPath == "" || seenCfg[cfgPath] {
-				continue
-			}
-			seenCfg[cfgPath] = true
-			if asset, ok := availableStrata[cfgPath]; ok && (size == "" || !strataAssetConflictsWithSize(asset, size)) && strataAssetMatches(strings.ToLower(task.DisplayName), fam, size) {
-				return asset, true
-			}
+		if strataAssetMatches(strataAssetPrimaryText(m), fam, size) {
+			return m, true
 		}
+	}
+	if !checkDownloads || len(availableStrata) == 0 {
 		return core.ModelAsset{}, false
 	}
+	return s.matchPolystrataDownloadStarterModel(availableStrata, fam, size)
+}
 
-	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
-		if u, err := url.Parse(strings.TrimSpace(entry.URL)); err == nil {
-			if opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm" {
-				if parts := strings.Split(strings.Trim(u.Path, "/"), "/"); len(parts) >= 2 {
-					if repoToken := normalizeMatchToken(parts[1]); repoToken != "" {
-						for _, m := range reg.Models {
-							if m.Available && strings.Contains(normalizeMatchToken(m.Name+" "+m.Path), repoToken) {
-								return m, true
-							}
-						}
-					}
-				}
-				if !allowFuzzyTitle {
-					return core.ModelAsset{}, false
-				}
-			}
-			if base := strings.ToLower(strings.TrimSpace(path.Base(u.Path))); strings.HasSuffix(base, ".gguf") || strings.HasSuffix(base, ".ninfer") {
-				for _, m := range reg.Models {
-					if m.Available && (strings.EqualFold(strings.TrimSpace(m.Name), base) || strings.EqualFold(filepath.Base(strings.TrimSpace(m.Path)), base)) {
-						return m, true
-					}
-				}
-			}
-		} else if !allowFuzzyTitle && (opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm") {
-			return core.ModelAsset{}, false
+func (s *viewState) matchPolystrataDownloadStarterModel(availableStrata map[string]core.ModelAsset, fam, size string) (core.ModelAsset, bool) {
+	seenCfg := map[string]bool{}
+	for _, task := range s.downloads {
+		if (task.Kind != "polystrata" && task.Kind != "polystrata_model") || task.State != "done" || task.ModelConfigPath == nil {
+			continue
 		}
+		cfgPath := cleanMatchPath(*task.ModelConfigPath)
+		if cfgPath == "" || seenCfg[cfgPath] {
+			continue
+		}
+		seenCfg[cfgPath] = true
+		if asset, ok := availableStrata[cfgPath]; ok && (size == "" || !strataAssetConflictsWithSize(asset, size)) && strataAssetMatches(strings.ToLower(task.DisplayName), fam, size) {
+			return asset, true
+		}
+	}
+	return core.ModelAsset{}, false
+}
+
+func matchDirectoryStarterByRepo(reg core.Registry, u *url.URL) (core.ModelAsset, bool) {
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 2 {
+		return core.ModelAsset{}, false
+	}
+	repoToken := normalizeMatchToken(parts[1])
+	if repoToken == "" {
+		return core.ModelAsset{}, false
+	}
+	for _, m := range reg.Models {
+		if m.Available && strings.Contains(normalizeMatchToken(m.Name+" "+m.Path+" "+m.SourceURL), repoToken) {
+			return m, true
+		}
+	}
+	return core.ModelAsset{}, false
+}
+
+func matchSingleFileStarterByBase(reg core.Registry, u *url.URL) (core.ModelAsset, bool) {
+	base := strings.ToLower(strings.TrimSpace(path.Base(u.Path)))
+	if !strings.HasSuffix(base, ".gguf") && !strings.HasSuffix(base, ".ninfer") {
+		return core.ModelAsset{}, false
+	}
+	for _, m := range reg.Models {
+		if m.Available && (strings.EqualFold(strings.TrimSpace(m.Name), base) || strings.EqualFold(filepath.Base(strings.TrimSpace(m.Path)), base)) {
+			return m, true
+		}
+	}
+	return core.ModelAsset{}, false
+}
+
+func matchCatalogStarterModel(reg core.Registry, opt starterOption, allowFuzzyTitle bool) (core.ModelAsset, bool, bool) {
+	entry, ok := core.CatalogEntryByID(opt.ModelID)
+	if !ok {
+		return core.ModelAsset{}, false, false
+	}
+	isDirOpt := opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm"
+	u, err := url.Parse(strings.TrimSpace(entry.URL))
+	if err != nil {
+		return core.ModelAsset{}, false, !allowFuzzyTitle && isDirOpt
+	}
+	if isDirOpt {
+		if m, matched := matchDirectoryStarterByRepo(reg, u); matched {
+			return m, true, true
+		}
+		if !allowFuzzyTitle {
+			return core.ModelAsset{}, false, true
+		}
+	}
+	if m, matched := matchSingleFileStarterByBase(reg, u); matched {
+		return m, true, true
+	}
+	return core.ModelAsset{}, false, false
+}
+
+func (s *viewState) matchStarterModelIn(reg core.Registry, opt starterOption, checkDownloads, allowFuzzyTitle bool) (core.ModelAsset, bool) {
+	if opt.Engine == "polystrata" {
+		return s.matchPolystrataStarterModel(reg, opt, checkDownloads)
+	}
+	if m, matched, stop := matchCatalogStarterModel(reg, opt, allowFuzzyTitle); stop {
+		return m, matched
 	}
 	if !allowFuzzyTitle {
 		return core.ModelAsset{}, false

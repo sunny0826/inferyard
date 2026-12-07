@@ -343,14 +343,45 @@ func winningRefBase(ref string, bases []string) []string {
 	return bases
 }
 
+func installationExecKey(instPath string) string {
+	decl, ok := readInstallationDecl(instPath)
+	if !ok || strings.TrimSpace(decl.Family) == "" || strings.TrimSpace(decl.Executable) == "" {
+		return ""
+	}
+	exe := strings.TrimSpace(decl.Executable)
+	if !filepath.IsAbs(exe) {
+		exe = filepath.Join(filepath.Dir(instPath), exe)
+	}
+	if resolved, err := canonical(exe); err == nil {
+		exe = resolved
+	} else {
+		exe = filepath.Clean(exe)
+	}
+	return strings.ToLower(strings.TrimSpace(decl.Family)) + "|" + exe
+}
+
 func allKnownEngineInstallations(u UserSettings, wsEnginesRoot string) []string {
 	out := make([]string, 0, len(u.EngineInstallations)+4)
-	for _, list := range [][]string{u.EngineInstallations, discoverManagedEngineInstallations(wsEnginesRoot)} {
-		for _, rawInst := range list {
-			if strings.TrimSpace(rawInst) != "" && !containsSameDirEntry(out, rawInst) {
-				out = append(out, rawInst)
-			}
+	seenExec := map[string]bool{}
+	appendInst := func(rawInst string, dedupeExec bool) {
+		trimmed := strings.TrimSpace(rawInst)
+		if trimmed == "" || containsSameDirEntry(out, trimmed) {
+			return
 		}
+		execKey := installationExecKey(trimmed)
+		if dedupeExec && execKey != "" && seenExec[execKey] {
+			return
+		}
+		out = append(out, trimmed)
+		if execKey != "" {
+			seenExec[execKey] = true
+		}
+	}
+	for _, rawInst := range u.EngineInstallations {
+		appendInst(rawInst, false)
+	}
+	for _, rawInst := range discoverManagedEngineInstallations(wsEnginesRoot) {
+		appendInst(rawInst, true)
 	}
 	return out
 }

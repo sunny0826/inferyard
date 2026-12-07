@@ -150,5 +150,7 @@
   "err.residual_process": "Residual model service process detected on the machine. Stop lingering processes before running.",
   "err.available_ram_below_threshold": "Available system memory is below the safety admission threshold.",
   "err.vram_unobservable": "Unable to query available VRAM on the machine. Check GPU driver status.",
-  "err.free_vram_below_threshold": "Available VRAM is below the safety threshold."
+  "err.free_vram_below_threshold": "Available VRAM is below the safety threshold.",
+  "err.auxiliary_gguf_not_standalone": "Selected GGUF is an auxiliary MTP weight file and cannot run as a standalone model.",
+  "err.directory_quant_incompatible": "Selected directory model quantization format is not compatible with this engine."
 }

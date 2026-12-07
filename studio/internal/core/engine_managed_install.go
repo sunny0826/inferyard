@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -324,6 +325,49 @@ func readManagedEngineReceipt(installDir string) (managedEngineReceipt, bool) {
 	return receipt, true
 }
 
+func isSelfContainedEngineInstallation(dir, instPath string) bool {
+	decl, ok := readInstallationDecl(instPath)
+	if !ok || !slices.Contains(validLocalEngineFamilies, decl.Family) || strings.TrimSpace(decl.Executable) == "" {
+		return false
+	}
+	exe := strings.TrimSpace(decl.Executable)
+	if !filepath.IsAbs(exe) {
+		exe = filepath.Join(dir, exe)
+	}
+	if _, err := os.Stat(exe); err != nil {
+		return false
+	}
+	canonDir, err := canonical(dir)
+	if err != nil {
+		return false
+	}
+	canonExeParent, err := canonical(filepath.Dir(exe))
+	return err == nil && (sameFileOrPath(canonDir, canonExeParent) || withinCanonicalDir(canonDir, canonExeParent))
+}
+
+func populateFallbackVenvMetadata(entry *registryEntry, insideWS bool) {
+	if entry.installation == "" || (entry.family != "vllm" && entry.family != "mlx-lm") {
+		return
+	}
+	if entry.engine.Version == "" {
+		entry.engine.Version = readVenvPackageVersion(*entry, entry.family)
+	}
+	if insideWS && isSelfContainedEngineInstallation(filepath.Dir(entry.path), entry.path) {
+		entry.engine.Managed, entry.engine.InstallMode = true, managedEngineVenvInstallMode
+	}
+}
+
+func shouldDiscoverEngineInstallation(dir, path string) bool {
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	receipt, managed := readManagedEngineReceipt(dir)
+	if managed && (receipt.InstallMode == managedEngineVenvInstallMode || receipt.Family == "ninfer") {
+		return true
+	}
+	return hasPolystrataRuntimeReceipt(dir) || hasStrataRuntimeReceipt(dir) || isSelfContainedEngineInstallation(dir, path)
+}
+
 func discoverManagedEngineInstallations(root string) []string {
 	if strings.TrimSpace(root) == "" {
 		return nil
@@ -339,11 +383,7 @@ func discoverManagedEngineInstallations(root string) []string {
 		}
 		dir := filepath.Join(root, entry.Name())
 		path := filepath.Join(dir, "installation.json")
-		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
-		receipt, managed := readManagedEngineReceipt(dir)
-		if (managed && (receipt.InstallMode == managedEngineVenvInstallMode || receipt.Family == "ninfer")) || hasPolystrataRuntimeReceipt(dir) || hasStrataRuntimeReceipt(dir) {
+		if shouldDiscoverEngineInstallation(dir, path) {
 			out = append(out, path)
 		}
 	}

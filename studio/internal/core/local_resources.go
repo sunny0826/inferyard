@@ -148,18 +148,28 @@ func installationFamilyDisplayName(family string) string {
 	}
 }
 
-func localInstallationDisplayName(instPath, family, declVersion, workingDir string) string {
-	title := installationFamilyDisplayName(family)
+func localInstallationVersionLabel(instPath, family, declVersion, workingDir string) string {
 	for _, root := range uniqueCleanPaths([]string{filepath.Dir(instPath), strings.TrimSpace(workingDir)}) {
 		if receipt, ok := readManagedEngineReceipt(root); ok && strings.TrimSpace(receipt.Version) != "" {
 			ver := strings.TrimSpace(receipt.Version)
 			if receipt.InstallMode == managedEngineVenvInstallMode {
-				ver = cmp.Or(readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: family}, family), ver)
+				return cmp.Or(readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: family}, family), ver)
 			}
-			return title + " · " + ver
+			return ver
 		}
 	}
 	if ver := strings.TrimSpace(declVersion); ver != "" {
+		return ver
+	}
+	if family == "vllm" || family == "mlx-lm" {
+		return readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: family}, family)
+	}
+	return ""
+}
+
+func localInstallationDisplayName(instPath, family, declVersion, workingDir string) string {
+	title := installationFamilyDisplayName(family)
+	if ver := localInstallationVersionLabel(instPath, family, declVersion, workingDir); ver != "" {
 		return title + " · " + ver
 	}
 	slug := filepath.Base(filepath.Clean(cmp.Or(strings.TrimSpace(workingDir), filepath.Dir(instPath))))

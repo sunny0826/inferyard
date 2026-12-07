@@ -221,3 +221,47 @@ func TestStrataWizardServiceSelectionAndBrandIcons(t *testing.T) {
 		t.Fatalf("engineFamilyTitle(strata) = %q, want Strata", got)
 	}
 }
+
+func TestStrataAndNInferCommandPreviewDefaultsAndStarterSourceURLMatch(t *testing.T) {
+	strataEng := core.EngineAsset{Name: "Strata · v0.2.26", Family: "strata", Kind: "local_installation", Path: "/ws/engines/strata-v0.2.26/installation.json"}
+	polyEng := core.EngineAsset{Name: "PolyStrata · v0.2.20-poly.9", Family: "polystrata", Kind: "local_installation", Path: "/ws/engines/polystrata/installation.json"}
+	llamaEng := core.EngineAsset{Name: "llama.cpp · b12977", Family: "llama-cpp", Version: "b12977", Distribution: "ggml-org", Path: "/ws/engines/llama-cpp-b12977/llama-server"}
+	mlxEng := core.EngineAsset{Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Kind: "local_installation", Backend: "metal", Path: "/ws/engines/mlx-lm/installation.json"}
+	vllmEng := core.EngineAsset{Name: "vLLM · 0.31.0", Family: "vllm", Kind: "local_installation", Backend: "metal", Path: "/ws/engines/vllm/installation.json"}
+	ninferEng := core.EngineAsset{Name: "NInfer · 0.19", Family: "ninfer", Kind: "local_installation", Path: "/ws/engines/ninfer/installation.json"}
+
+	qwen4GGUF := core.ModelAsset{Name: "Qwen4-35B-A3B-Q4_K_M.gguf", Format: "gguf", Architecture: "qwen4exp", Path: "/models/qwen4/Qwen4-35B-A3B-Q4_K_M.gguf", Available: true}
+	gemmaGGUF := core.ModelAsset{Name: "Gemma-4-26B.gguf", Format: "gguf", Architecture: "gemma4", Path: "/models/gemma4/Gemma-4-26B.gguf", Available: true}
+	mlxDir := core.ModelAsset{Name: "qwen3.5-9b-mlx", Format: "directory", QuantFormat: "mlx", Path: "/models/qwen3.5-9b-mlx", SourceURL: "https://modelscope.cn/models/mlx-community/Qwen3.5-9B-MLX-4bit", Available: true}
+	strataPack := core.ModelAsset{Name: "qwen4-35b-a3b-balanced", Format: "strata_pack", PackFamily: "strata", Path: "/models/Strata-data/strata-qwen4.json", Available: true}
+	ninferModel := core.ModelAsset{Name: "bonsai.ninfer", Format: "ninfer", Path: "/models/bonsai.ninfer", Available: true}
+
+	// Put Strata & PolyStrata first (simulating newest mtime); default choice must still prefer llama.cpp.
+	s := newRegistryState("services", []core.EngineAsset{strataEng, polyEng, vllmEng, mlxEng, llamaEng, ninferEng}, []core.ModelAsset{qwen4GGUF, gemmaGGUF, mlxDir, strataPack, ninferModel})
+	if got := s.defaultServiceEngineChoice(); got != llamaEng.Name {
+		t.Fatalf("defaultServiceEngineChoice() = %q, want %q", got, llamaEng.Name)
+	}
+	if got := s.defaultStandaloneEngine(gemmaGGUF, s.standaloneEngineOptions(gemmaGGUF)); got != llamaEng.Name {
+		t.Fatalf("defaultStandaloneEngine(gemma4) = %q, want %q", got, llamaEng.Name)
+	}
+	if got := s.defaultStandaloneEngine(mlxDir, s.standaloneEngineOptions(mlxDir)); got != mlxEng.Name {
+		t.Fatalf("defaultStandaloneEngine(mlxDir) = %q, want %q", got, mlxEng.Name)
+	}
+
+	s.serviceParams.engine = strataEng.Name
+	if cmd := s.buildServiceParamsCommandPreview(strataPack, true, core.StandaloneStartRequest{ContextSize: 8192}); !strings.Contains(cmd, "serve/server.py --engine strata") || strings.Contains(cmd, "llama-server") {
+		t.Fatalf("unexpected Strata command preview: %q", cmd)
+	}
+	s.serviceParams.engine = ninferEng.Name
+	if cmd := s.buildServiceParamsCommandPreview(ninferModel, true, core.StandaloneStartRequest{ContextSize: 8192}); !strings.Contains(cmd, "ninfer-kvmem-server") || strings.Contains(cmd, "llama-server") {
+		t.Fatalf("unexpected NInfer command preview: %q", cmd)
+	}
+	if got := serviceParamsFormatKeyForFamily("ninfer"); got != "services.params.format.ninfer" {
+		t.Fatalf("serviceParamsFormatKeyForFamily(ninfer) = %q", got)
+	}
+
+	opt := starterOption{Engine: "mlx-lm", ModelID: "model-qwen3.5-9b-mlx-4bit", ModelFormat: "directory"}
+	if !s.hasStarterModelInstalled(opt) {
+		t.Fatal("expected qwen3.5-9b-mlx matched as installed via SourceURL")
+	}
+}

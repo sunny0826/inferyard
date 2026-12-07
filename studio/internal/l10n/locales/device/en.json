@@ -23,6 +23,7 @@
   "device.label.amd_arch_unsupported": "AMD GPU architecture is not supported",
   "device.label.amd_vram_unverified": "AMD VRAM capacity not detected",
   "device.label.apple_silicon_required": "Apple Silicon required",
+  "device.label.auxiliary_gguf_not_standalone": "Auxiliary MTP GGUF weight cannot run standalone",
   "device.label.benchmark_hardware_fit": "Hardware matched to measured benchmark profile",
   "device.label.blocked": "Unavailable",
   "device.label.chat_template_unavailable": "Model is missing a chat template",

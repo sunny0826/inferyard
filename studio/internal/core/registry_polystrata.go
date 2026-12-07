@@ -150,117 +150,204 @@ func uniqueCleanPaths(raw []string) []string {
 	return out
 }
 
+type polystrataConfigDoc struct {
+	Exe         string   `json:"exe"`
+	Args        []string `json:"args"`
+	Cwd         string   `json:"cwd"`
+	ModelName   string   `json:"model_name"`
+	DisplayName string   `json:"display_name"`
+	Context     *int64   `json:"context"`
+}
+
+type polystrataDirScanSpec struct {
+	dir, declFamily, declWorkDir, declDataDir string
+}
+
+func readPolystrataConfigEntry(full string) (polystrataConfigDoc, map[string]any, string, bool) {
+	info, err := os.Lstat(full)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxStrataConfigBytes {
+		return polystrataConfigDoc{}, nil, "", false
+	}
+	cfgRaw, err := os.ReadFile(full)
+	if err != nil {
+		return polystrataConfigDoc{}, nil, "", false
+	}
+	var cfg polystrataConfigDoc
+	if json.Unmarshal(cfgRaw, &cfg) != nil || strings.TrimSpace(cfg.Exe) == "" || cfg.Args == nil {
+		return polystrataConfigDoc{}, nil, "", false
+	}
+	var rawMap map[string]any
+	_ = json.Unmarshal(cfgRaw, &rawMap)
+	resolved, err := canonical(full)
+	if err != nil {
+		return polystrataConfigDoc{}, nil, "", false
+	}
+	return cfg, rawMap, resolved, true
+}
+
+func buildPolystrataConfigEntry(full, resolved string, cfg polystrataConfigDoc, rawMap map[string]any, spec polystrataDirScanSpec, scope *polystrataDedupeScope) registryEntry {
+	bases := polystrataConfigBases(cfg.Cwd, spec.declWorkDir, filepath.Dir(full), spec.declDataDir)
+	assetFiles, resolvedDirs, assetOK := validatePolystrataAssets(extractPolystrataAssetRefs(cfg.Args, rawMap), filepath.Dir(full), bases)
+	available, reason := false, "polystrata_config_model_missing"
+	var sizeBytes, residentBytes *int64
+	var coveredPaths []string
+	if assetOK {
+		available, reason = true, ""
+		var totalSize int64
+		for _, f := range assetFiles {
+			totalSize += f.size
+			scope.coveredFiles[f.path] = true
+			coveredPaths = append(coveredPaths, f.path)
+		}
+		scope.coveredDirs = append(scope.coveredDirs, resolvedDirs...)
+		if totalSize > 0 {
+			sizeBytes = ptr(totalSize)
+			if res := estimatePolystrataResidentBytes(cfg.Args, bases, assetFiles, totalSize); res > 0 && res < totalSize {
+				residentBytes = ptr(res)
+			}
+		}
+	} else {
+		assetFiles = nil
+	}
+	displayName := polystrataConfigDisplayName(cfg.DisplayName, cfg.ModelName, resolved)
+	return registryEntry{
+		path: resolved, rawPath: full, source: l10n.TR("core.registry.source.polystrata_config"),
+		displayName: displayName, assetFiles: assetFiles,
+		model: ModelAsset{
+			Name: displayName, Format: "strata_pack", PackFamily: inferStrataPackFamily(spec.declFamily, resolved, rawMap),
+			SizeBytes: sizeBytes, ResidentBytes: residentBytes, ContextLength: parsePolystrataContextLength(cfg.Args, cfg.Context),
+			Available: available, Reason: reason, CoveredPaths: coveredPaths,
+		},
+	}
+}
+
+func scanPolystrataConfigDir(spec polystrataDirScanSpec, seen *[]string, scope *polystrataDedupeScope, entries *[]registryEntry) {
+	dirEntries, err := os.ReadDir(spec.dir)
+	if err != nil {
+		return
+	}
+	for _, item := range dirEntries {
+		name := item.Name()
+		if item.IsDir() || !strings.HasPrefix(name, "strata-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		full := filepath.Join(spec.dir, name)
+		cfg, rawMap, resolved, ok := readPolystrataConfigEntry(full)
+		if !ok || containsSameDirEntry(*seen, resolved) {
+			continue
+		}
+		*seen = append(*seen, resolved)
+		*entries = append(*entries, buildPolystrataConfigEntry(full, resolved, cfg, rawMap, spec, scope))
+	}
+}
+
+func addPolystrataScopeDataDir(scope *polystrataDedupeScope, dd string) string {
+	canonDD, ok := canonicalNonSymlinkDir(dd)
+	if !ok {
+		return ""
+	}
+	for _, prev := range scope.dataDirs {
+		if sameFileOrPath(prev, canonDD) {
+			return prev
+		}
+	}
+	scope.dataDirs = append(scope.dataDirs, canonDD)
+	return canonDD
+}
+
 func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registryEntry, polystrataDedupeScope) {
 	entries, scope := []registryEntry{}, polystrataDedupeScope{coveredFiles: map[string]bool{}}
 	var seen []string
-
-	addDataDir := func(dd string) string {
-		canonDD, ok := canonicalNonSymlinkDir(dd)
-		if !ok {
-			return ""
-		}
-		for _, prev := range scope.dataDirs {
-			if sameFileOrPath(prev, canonDD) {
-				return prev
-			}
-		}
-		scope.dataDirs = append(scope.dataDirs, canonDD)
-		return canonDD
-	}
-
-	scanConfigDir := func(dir, declWorkDir, declDataDir string) {
-		dirEntries, err := os.ReadDir(dir)
-		if err != nil {
-			return
-		}
-		for _, item := range dirEntries {
-			name := item.Name()
-			if item.IsDir() || !strings.HasPrefix(name, "strata-") || !strings.HasSuffix(name, ".json") {
-				continue
-			}
-			full := filepath.Join(dir, name)
-			info, err := os.Lstat(full)
-			if err != nil || !info.Mode().IsRegular() || info.Size() > maxStrataConfigBytes {
-				continue
-			}
-			cfgRaw, err := os.ReadFile(full)
-			if err != nil {
-				continue
-			}
-			var cfg struct {
-				Exe         string   `json:"exe"`
-				Args        []string `json:"args"`
-				Cwd         string   `json:"cwd"`
-				ModelName   string   `json:"model_name"`
-				DisplayName string   `json:"display_name"`
-				Context     *int64   `json:"context"`
-			}
-			if json.Unmarshal(cfgRaw, &cfg) != nil || strings.TrimSpace(cfg.Exe) == "" || cfg.Args == nil {
-				continue
-			}
-			var rawMap map[string]any
-			_ = json.Unmarshal(cfgRaw, &rawMap)
-			resolved, err := canonical(full)
-			if err != nil || containsSameDirEntry(seen, resolved) {
-				continue
-			}
-			seen = append(seen, resolved)
-
-			bases := polystrataConfigBases(cfg.Cwd, declWorkDir, filepath.Dir(full), declDataDir)
-			assetFiles, resolvedDirs, assetOK := validatePolystrataAssets(extractPolystrataAssetRefs(cfg.Args, rawMap), filepath.Dir(full), bases)
-
-			available, reason := false, "polystrata_config_model_missing"
-			var sizeBytes, residentBytes *int64
-			var coveredPaths []string
-			if assetOK {
-				available, reason = true, ""
-				var totalSize int64
-				for _, f := range assetFiles {
-					totalSize += f.size
-					scope.coveredFiles[f.path] = true
-					coveredPaths = append(coveredPaths, f.path)
-				}
-				scope.coveredDirs = append(scope.coveredDirs, resolvedDirs...)
-				if totalSize > 0 {
-					sizeBytes = ptr(totalSize)
-					if res := estimatePolystrataResidentBytes(cfg.Args, bases, assetFiles, totalSize); res > 0 && res < totalSize {
-						residentBytes = ptr(res)
-					}
-				}
-			} else {
-				assetFiles = nil
-			}
-			displayName := polystrataConfigDisplayName(cfg.DisplayName, cfg.ModelName, resolved)
-			entries = append(entries, registryEntry{
-				path: resolved, rawPath: full, source: l10n.TR("core.registry.source.polystrata_config"),
-				displayName: displayName, assetFiles: assetFiles,
-				model: ModelAsset{
-					Name: displayName, Format: "strata_pack", SizeBytes: sizeBytes, ResidentBytes: residentBytes,
-					ContextLength: parsePolystrataContextLength(cfg.Args, cfg.Context),
-					Available: available, Reason: reason, CoveredPaths: coveredPaths,
-				},
-			})
-		}
-	}
-
 	for _, instPath := range installPaths {
 		decl, ok := readInstallationDecl(instPath)
 		if !ok || !inferyard.IsStrataServerFamily(decl.Family) {
 			continue
 		}
-		addDataDir(decl.DataDir)
+		addPolystrataScopeDataDir(&scope, decl.DataDir)
 		for _, dir := range polystrataConfigSearchDirs(decl.WorkingDirectory, decl.DataDir) {
-			scanConfigDir(dir, decl.WorkingDirectory, decl.DataDir)
+			scanPolystrataConfigDir(polystrataDirScanSpec{dir, decl.Family, decl.WorkingDirectory, decl.DataDir}, &seen, &scope, &entries)
 		}
 	}
 	for _, dd := range extraDataDirs {
-		if canonDD := addDataDir(dd); canonDD != "" {
+		if canonDD := addPolystrataScopeDataDir(&scope, dd); canonDD != "" {
+			dirFamily := strataFamilyFromPath(canonDD)
 			for _, dir := range polystrataConfigSearchDirs("", canonDD) {
-				scanConfigDir(dir, "", canonDD)
+				scanPolystrataConfigDir(polystrataDirScanSpec{dir, dirFamily, "", canonDD}, &seen, &scope, &entries)
 			}
 		}
 	}
 	return entries, scope
+}
+
+func strataFamilyFromPath(raw string) string {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return ""
+	}
+	parts := strings.Split(strings.ToLower(filepath.ToSlash(cleaned)), "/")
+	for _, seg := range parts {
+		if seg == "polystrata" || seg == "polystrata-data" || strings.HasPrefix(seg, "polystrata-") || seg == "engine-poly" {
+			return inferyard.PolystrataFamily
+		}
+		if seg == "strata-data" || strings.HasPrefix(seg, "strata-v") {
+			return inferyard.StrataFamily
+		}
+	}
+	if slices.Contains(parts, "components") && slices.Contains(parts, "q4_lite") {
+		return inferyard.StrataFamily
+	}
+	return ""
+}
+
+func strataPackPathCandidates(resolvedPath string, rawMap map[string]any) []string {
+	exe, _ := rawMap["exe"].(string)
+	cwd, _ := rawMap["cwd"].(string)
+	candidates := []string{strings.TrimSpace(exe), strings.TrimSpace(cwd), resolvedPath}
+	rawArgs, ok := rawMap["args"].([]any)
+	if !ok {
+		return candidates
+	}
+	args := make([]string, 0, len(rawArgs))
+	for _, item := range rawArgs {
+		if s, ok := item.(string); ok {
+			args = append(args, s)
+		}
+	}
+	for _, flag := range []string{"--pack", "--native", "--model"} {
+		if v, found := extractStrataArgValue(args, flag); found {
+			candidates = append(candidates, v)
+		}
+	}
+	return candidates
+}
+
+func inferStrataPackFamily(declFamily, resolvedPath string, rawMap map[string]any) string {
+	arch, _ := rawMap["arch"].(string)
+	modelName, _ := rawMap["model_name"].(string)
+	exe, _ := rawMap["exe"].(string)
+	engine, _ := rawMap["engine"].(string)
+	if strings.TrimSpace(arch) == "qwen4exp_q4_lite" ||
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(modelName)), "qwen4-35b-a3b-") ||
+		strings.HasPrefix(strings.TrimSpace(exe), "component:strata-q4-lite") {
+		return inferyard.StrataFamily
+	}
+	exeStem := strings.ToLower(strings.TrimSuffix(filepath.Base(strings.TrimSpace(exe)), filepath.Ext(strings.TrimSpace(exe))))
+	if strings.TrimSpace(engine) == "strata-poly" || exeStem == "strata-poly" || exeStem == "strata-glm" {
+		return inferyard.PolystrataFamily
+	}
+	for _, cand := range strataPackPathCandidates(resolvedPath, rawMap) {
+		if fam := strataFamilyFromPath(cand); fam != "" {
+			return fam
+		}
+	}
+	return pickStrataFamily(declFamily)
+}
+
+func pickStrataFamily(family string) string {
+	if inferyard.IsStrataServerFamily(family) {
+		return family
+	}
+	return ""
 }
 
 func polystrataConfigSearchDirs(workingDir, dataDir string) []string {
@@ -286,9 +373,11 @@ func polystrataConfigSearchDirs(workingDir, dataDir string) []string {
 }
 
 func parsePolystrataContextLength(args []string, cfgContext *int64) *int64 {
-	if rawCtx, ok := extractStrataArgValue(args, "--max-context"); ok {
-		if parsed, err := strconv.ParseInt(rawCtx, 10, 64); err == nil && parsed > 0 {
-			return ptr(parsed)
+	for _, flag := range []string{"--max-context", "--max-ctx"} {
+		if rawCtx, ok := extractStrataArgValue(args, flag); ok {
+			if parsed, err := strconv.ParseInt(rawCtx, 10, 64); err == nil && parsed > 0 {
+				return ptr(parsed)
+			}
 		}
 	}
 	if cfgContext != nil && *cfgContext > 0 {

@@ -87,6 +87,32 @@ func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.
 	return options
 }
 
+func directoryEnginePriority(quant, family string) int {
+	switch quant {
+	case "mlx":
+		return pick(family == "mlx-lm", 0, 1)
+	case "hf_quant", "pytorch_bin":
+		return pick(family == "vllm", 0, 1)
+	default:
+		return 0
+	}
+}
+
+func standaloneEnginePriorityForModel(model core.ModelAsset, family string) int {
+	switch model.Format {
+	case "gguf":
+		return pick(family == "" || family == "llama-cpp", 0, pick(family == "polystrata", 1, 2))
+	case "directory":
+		return directoryEnginePriority(model.QuantFormat, family)
+	case "strata_pack":
+		return pick(model.PackFamily != "" && family == model.PackFamily, 0, 1)
+	case "ninfer":
+		return pick(family == "ninfer", 0, 1)
+	default:
+		return standaloneEngineFamilyPriority(family)
+	}
+}
+
 func (s *viewState) defaultStandaloneEngine(model core.ModelAsset, options []components.NativeSelectOption[string]) string {
 	if len(options) == 0 {
 		return ""
@@ -94,7 +120,14 @@ func (s *viewState) defaultStandaloneEngine(model core.ModelAsset, options []com
 	if s.engine != "" && hasSelectOption(options, s.engine) {
 		return s.engine
 	}
-	return options[0].Value
+	bestName, bestRank := options[0].Value, 999
+	for _, opt := range options {
+		rank := standaloneEnginePriorityForModel(model, s.serviceParamsEngineFamily(opt.Value))
+		if rank < bestRank {
+			bestName, bestRank = opt.Value, rank
+		}
+	}
+	return bestName
 }
 
 func snapshotInt64(raw any) (int64, bool) {

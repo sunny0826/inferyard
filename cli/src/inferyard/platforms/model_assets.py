@@ -4,6 +4,7 @@ import json
 import stat
 from pathlib import Path, PurePosixPath
 
+from inferyard.contracts.json_digest import JSONRecord, JSONValue
 from inferyard.errors import PreflightError
 
 DEFINITION = "model-assets.v3"
@@ -12,6 +13,11 @@ DIRECTORY_CONFIG_FILES = frozenset({
     "config.json", "generation_config.json", "special_tokens_map.json", "added_tokens.json",
     "preprocessor_config.json", "processor_config.json", "video_preprocessor_config.json",
     "audio_tokenizer_config.json", "quantize_config.json", "quantization_config.json",
+})
+_HF_QUANT_METHODS = frozenset({
+    "awq", "awq_marlin", "bitsandbytes", "compressed-tensors", "eetq", "exl2",
+    "fbgemm_fp8", "fp8", "gptq", "gptq_marlin", "hqq", "marlin", "modelopt",
+    "quark", "smoothquant",
 })
 
 
@@ -22,18 +28,24 @@ def safe_resolve_text(path: Path) -> str:
         return str(path.absolute())
 
 
-def model_asset_from_info(info: dict, stem: str, *, fmt: str) -> dict:
+def model_asset_from_info(info: JSONRecord, stem: str, *, fmt: str) -> JSONRecord:
+    file_type = info.get("file_type")
+    extra: JSONRecord = (
+        {"file_type": file_type} if type(file_type) is int and file_type >= 0 else {}
+    )
     if info["status"] == "available":
         chat_ok = bool(info.get("chat_template_available"))
         return {
-            "path": info["path"], "name": info["name"], "format": fmt, "size_bytes": info["size_bytes"],
-            "architecture": info["architecture"], "context_length": info["context_length"],
-            "available": chat_ok, "reason": None if chat_ok else "chat_template_unavailable",
+            "path": info["path"], "name": info["name"], "format": fmt,
+            "size_bytes": info["size_bytes"], "architecture": info["architecture"],
+            "context_length": info["context_length"], "available": chat_ok,
+            "reason": None if chat_ok else "chat_template_unavailable", **extra,
         }
     return {
         "path": info["path"], "name": info.get("name") or stem, "format": fmt,
-        "size_bytes": info.get("size_bytes"), "architecture": None, "context_length": None,
-        "available": False, "reason": info.get("reason") or f"invalid_or_unreadable_{fmt}",
+        "size_bytes": info.get("size_bytes"), "architecture": info.get("architecture"),
+        "context_length": info.get("context_length"), "available": False,
+        "reason": info.get("reason") or f"invalid_or_unreadable_{fmt}", **extra,
     }
 
 
@@ -49,6 +61,41 @@ def extract_config_summary(data: object) -> tuple[str | None, int | None]:
     if isinstance(text_cfg := data.get("text_config"), dict):
         candidates.append(text_cfg.get("max_position_embeddings"))
     return architecture, next((v for v in candidates if type(v) is int and v > 0), None)
+
+
+def _quant_method_of(section: JSONValue) -> str:
+    if isinstance(section, dict) and isinstance(qm := section.get("quant_method"), str):
+        return qm.strip().lower()
+    return ""
+
+
+def _is_mlx_quant_section(section: JSONValue) -> bool:
+    if not isinstance(section, dict) or _quant_method_of(section):
+        return False
+    return type(section.get("bits")) is int and type(section.get("group_size")) is int
+
+
+def classify_directory_quant(
+    data: JSONValue,
+    *,
+    has_safetensors: bool,
+    has_pytorch_bin: bool,
+    has_quantize_config: bool = False,
+) -> str | None:
+    """Classify directory model weight quantization as 'mlx', 'hf_quant', 'pytorch_bin', or None."""
+    if isinstance(data, dict):
+        qc, q = data.get("quantization_config"), data.get("quantization")
+        if _quant_method_of(qc) in _HF_QUANT_METHODS or _quant_method_of(q) in _HF_QUANT_METHODS:
+            return "hf_quant"
+        if has_quantize_config:
+            return "hf_quant"
+        if has_safetensors and (_is_mlx_quant_section(q) or _is_mlx_quant_section(qc)):
+            return "mlx"
+    elif has_quantize_config:
+        return "hf_quant"
+    if has_pytorch_bin and not has_safetensors:
+        return "pytorch_bin"
+    return None
 
 
 def is_asset(path):
@@ -67,8 +114,32 @@ def read_directory_config_summary(config_path: Path | None) -> tuple[str | None,
         return None, None
     try:
         return extract_config_summary(json.loads(config_path.read_text(encoding="utf-8")))
-    except OSError, UnicodeError, ValueError:
+    except (OSError, UnicodeError, ValueError):
         return None, None
+
+
+def read_directory_config_details(
+    config_path: Path | None,
+    *,
+    has_safetensors: bool,
+    has_pytorch_bin: bool,
+    has_quantize_config: bool = False,
+) -> tuple[str | None, int | None, str | None]:
+    """Read (architecture, context_length, quant_format) from a directory model config."""
+    data: JSONValue = None
+    if config_path is not None:
+        try:
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            data = None
+    arch, ctx = extract_config_summary(data)
+    quant = classify_directory_quant(
+        data,
+        has_safetensors=has_safetensors,
+        has_pytorch_bin=has_pytorch_bin,
+        has_quantize_config=has_quantize_config,
+    )
+    return arch, ctx, quant
 
 
 def has_directory_chat_template(

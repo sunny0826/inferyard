@@ -7,13 +7,15 @@ import os
 import re
 import shutil
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from inferyard.contracts.json_digest import JSONRecord, JSONValue
 from inferyard.platforms.engine_scan_meta import ENGINE_BINARY_NAMES, ENGINE_SCAN_DEPTH, scan_engine_root
-from inferyard.platforms.gguf_metadata import read_metadata
+from inferyard.platforms.gguf_metadata import is_auxiliary_gguf, read_gguf_tensor_count, read_metadata
 from inferyard.platforms.model_assets import (
-    has_directory_chat_template, model_asset_from_info, read_directory_config_summary,
+    has_directory_chat_template, model_asset_from_info, read_directory_config_details,
     safe_resolve_text as _safe_resolve_text,
 )
 from inferyard.platforms.ninfer_metadata import inspect_ninfer_file, ninfer_asset_from_info
@@ -37,9 +39,38 @@ def parse_gguf_shard_filename(name: str) -> tuple[str, int, int] | None:
     return (match.group("prefix"), index, total) if total >= 2 and 1 <= index <= total else None
 
 
+type _MetadataReader = Callable[[Path], JSONRecord]
+type _PathTuple = tuple[Path, ...]
+
+
+_GGUF_STR_KEYS = (
+    "general.name", "general.architecture", "tokenizer.chat_template", "tokenizer.chat_template.default"
+)
+
+
+def _optional_int_field(raw: JSONValue, *, min_value: int, error: str) -> int | None:
+    if raw is None:
+        return None
+    if type(raw) is not int or raw < min_value:
+        raise ValueError(error)
+    return raw
+
+
+def _parse_gguf_metadata_fields(metadata: JSONRecord) -> tuple[str | None, int | None, int | None]:
+    for key in _GGUF_STR_KEYS:
+        if (val := metadata.get(key)) is not None and not isinstance(val, str):
+            raise ValueError("invalid_gguf_metadata_type")
+    raw_arch = metadata.get("general.architecture")
+    arch_str = raw_arch if isinstance(raw_arch, str) else None
+    raw_ctx = metadata.get(f"{arch_str}.context_length") if arch_str else None
+    context = _optional_int_field(raw_ctx, min_value=1, error="invalid_gguf_context_length")
+    file_type = _optional_int_field(metadata.get("general.file_type"), min_value=0, error="invalid_gguf_file_type")
+    return arch_str, context, file_type
+
+
 def inspect_gguf_file(
-    path: Path | str, *, metadata_reader=read_metadata, fallback_name: str | None = None
-) -> dict:
+    path: Path | str, *, metadata_reader: _MetadataReader = read_metadata, fallback_name: str | None = None
+) -> JSONRecord:
     """Inspect one GGUF file without loading tensors or running templates."""
     candidate, resolved = Path(path), _safe_resolve_text(Path(path))
     try:
@@ -47,31 +78,21 @@ def inspect_gguf_file(
         if not stat.S_ISREG(file_stat.st_mode):
             raise ValueError("non_regular_gguf")
         metadata = metadata_reader(candidate)
-        arch = metadata.get("general.architecture")
-        if any(
-            metadata.get(k) is not None and not isinstance(metadata[k], str)
-            for k in ("general.name", "general.architecture", "tokenizer.chat_template", "tokenizer.chat_template.default")
-        ):
-            raise ValueError("invalid_gguf_metadata_type")
-        context = metadata.get(f"{arch}.context_length")
-        if context is not None and (type(context) is not int or context <= 0):
-            raise ValueError("invalid_gguf_context_length")
-        file_type = metadata.get("general.file_type")
-        if file_type is not None and (type(file_type) is not int or file_type < 0):
-            raise ValueError("invalid_gguf_file_type")
-        return {
+        arch, context, file_type = _parse_gguf_metadata_fields(metadata)
+        tensor_count = read_gguf_tensor_count(candidate) if metadata_reader is read_metadata else None
+        base_info: JSONRecord = {
             "path": resolved,
             "name": metadata.get("general.name") or fallback_name or candidate.stem,
             "size_bytes": file_stat.st_size,
             "architecture": arch,
             "context_length": context,
             "file_type": file_type,
-            "status": "available",
-            "chat_template_available": bool(
-                metadata.get("tokenizer.chat_template") or metadata.get("tokenizer.chat_template.default")
-            ),
         }
-    except OSError, ValueError, UnicodeError:
+        if is_auxiliary_gguf(candidate, metadata, tensor_count=tensor_count):
+            return {**base_info, "status": "unavailable", "reason": "auxiliary_gguf_not_standalone"}
+        chat_ok = bool(metadata.get("tokenizer.chat_template") or metadata.get("tokenizer.chat_template.default"))
+        return {**base_info, "status": "available", "chat_template_available": chat_ok}
+    except (OSError, ValueError, UnicodeError):
         return {"path": resolved, "status": "unavailable", "reason": "invalid_or_unreadable_gguf"}
 
 
@@ -232,78 +253,123 @@ def _unique_roots(raw_roots) -> list[tuple[Path, str]]:
     return items
 
 
+@dataclass
+class _DirScanAcc:
+    has_config: bool = False
+    has_tokenizer: bool = False
+    has_safetensors: bool = False
+    has_pytorch_bin: bool = False
+    has_quantize_config: bool = False
+    config_path: Path | None = None
+    tokenizer_config_path: Path | None = None
+    chat_template_path: Path | None = None
+    dir_size: int = 0
+    aux_bytes: int = 0
+    gguf_files: list[Path] = field(default_factory=list)
+    ninfer_files: list[Path] = field(default_factory=list)
+
+
+def _classify_dir_file(acc: _DirScanAcc, lower: str, resolved: Path) -> None:
+    if lower == "config.json":
+        acc.has_config, acc.config_path = True, resolved
+    elif lower in ("quantize_config.json", "quantization_config.json"):
+        acc.has_quantize_config = True
+    elif lower in ("tokenizer.json", "tokenizer.model", "tokenizer_config.json"):
+        acc.has_tokenizer = True
+        if lower == "tokenizer_config.json":
+            acc.tokenizer_config_path = resolved
+    elif lower == "chat_template.jinja":
+        acc.chat_template_path = resolved
+    elif lower.endswith(".safetensors"):
+        acc.has_safetensors = True
+    elif lower.startswith("pytorch_model") and lower.endswith(".bin"):
+        acc.has_pytorch_bin = True
+
+
+def _collect_dir_entries(
+    current_dir: Path, entries: list[os.DirEntry[str]], allowed_roots: _PathTuple, counted: set[str]
+) -> _DirScanAcc:
+    acc = _DirScanAcc()
+    for entry in entries:
+        if (resolved := _resolve_controlled_file(current_dir / entry.name, allowed_roots)) is None:
+            continue
+        lower = entry.name.lower()
+        if lower.endswith(".gguf"):
+            _handle_gguf_candidate(acc, resolved, counted)
+        elif lower.endswith(".ninfer"):
+            acc.ninfer_files.append(resolved)
+        elif not entry.name.startswith("."):
+            try:
+                acc.dir_size += resolved.stat().st_size
+            except OSError:
+                continue
+            _classify_dir_file(acc, lower, resolved)
+    return acc
+
+
+def _handle_gguf_candidate(acc: _DirScanAcc, resolved: Path, counted: set[str]) -> None:
+    if not is_polystrata_auxiliary_gguf(resolved):
+        acc.gguf_files.append(resolved)
+        return
+    if (rkey := _safe_resolve_text(resolved)) not in counted:
+        try:
+            acc.aux_bytes += int(resolved.stat().st_size)
+            counted.add(rkey)
+        except OSError:
+            return
+
+
+def _build_directory_asset(
+    current_dir: Path, acc: _DirScanAcc, seen_paths: set[str], model_sizes: dict[str, int]
+) -> JSONRecord:
+    dir_key = str(current_dir)
+    if dir_key in seen_paths:
+        return {"path": dir_key, "size_bytes": model_sizes.get(dir_key, 0)}
+    arch, ctx, quant_format = read_directory_config_details(
+        acc.config_path,
+        has_safetensors=acc.has_safetensors,
+        has_pytorch_bin=acc.has_pytorch_bin,
+        has_quantize_config=acc.has_quantize_config,
+    )
+    chat_ok = has_directory_chat_template(acc.tokenizer_config_path, acc.chat_template_path)
+    asset: JSONRecord = {
+        "path": dir_key, "name": current_dir.name, "format": "directory", "size_bytes": acc.dir_size,
+        "architecture": arch, "context_length": ctx, "available": chat_ok,
+        "reason": None if chat_ok else "chat_template_unavailable",
+    }
+    if quant_format is not None:
+        asset["quant_format"] = quant_format
+    return asset
+
+
 def _scan_models_root(
-    root: Path, hub_roots: tuple[Path, ...], seen_paths: set[str], models: list[dict], model_sizes: dict[str, int]
+    root: Path, hub_roots: _PathTuple, seen_paths: set[str], models: list[JSONRecord], model_sizes: dict[str, int]
 ) -> int:
     usage, counted = 0, set()
 
-    def _record(asset: dict) -> None:
+    def _record(asset: JSONRecord) -> None:
         nonlocal usage
-        key = asset["path"]
+        key = str(asset["path"])
+        raw_size = asset.get("size_bytes")
+        size_val = raw_size if type(raw_size) is int else 0
         if key not in seen_paths:
             seen_paths.add(key)
             models.append(asset)
-            model_sizes[key] = asset["size_bytes"] or 0
+            model_sizes[key] = size_val
         if key not in counted:
             counted.add(key)
             usage += model_sizes.get(key, 0)
 
     for root_real, current_dir, entries in _walk_bounded(root, MODEL_SCAN_DEPTH):
         allowed_roots = _allowed_roots_for_dir(current_dir, root_real, hub_roots)
-        has_config = has_tokenizer = has_weights = False
-        config_path = tokenizer_config_path = chat_template_path = None
-        dir_size, gguf_files, ninfer_files = 0, [], []
-        for entry in entries:
-            if (resolved := _resolve_controlled_file(current_dir / entry.name, allowed_roots)) is None:
-                continue
-            lower = entry.name.lower()
-            if lower.endswith(".gguf"):
-                if is_polystrata_auxiliary_gguf(resolved):
-                    if (rkey := _safe_resolve_text(resolved)) not in counted:
-                        try:
-                            usage += int(resolved.stat().st_size)
-                            counted.add(rkey)
-                        except OSError:
-                            pass
-                else:
-                    gguf_files.append(resolved)
-                continue
-            if lower.endswith(".ninfer"):
-                ninfer_files.append(resolved)
-                continue
-            if entry.name.startswith("."):
-                continue
-            try:
-                dir_size += resolved.stat().st_size
-            except OSError:
-                continue
-            if lower == "config.json":
-                has_config, config_path = True, resolved
-            elif lower in ("tokenizer.json", "tokenizer.model", "tokenizer_config.json"):
-                has_tokenizer = True
-                if lower == "tokenizer_config.json":
-                    tokenizer_config_path = resolved
-            elif lower == "chat_template.jinja":
-                chat_template_path = resolved
-            elif lower.endswith(".safetensors") or (lower.startswith("pytorch_model") and lower.endswith(".bin")):
-                has_weights = True
-        for info in inspect_gguf_entries(gguf_files):
-            _record(_gguf_asset_from_info(info, Path(info["path"]).stem))
-        for nf_path in ninfer_files:
+        acc = _collect_dir_entries(current_dir, entries, allowed_roots, counted)
+        usage += acc.aux_bytes
+        for info in inspect_gguf_entries(acc.gguf_files):
+            _record(_gguf_asset_from_info(info, Path(str(info["path"])).stem))
+        for nf_path in acc.ninfer_files:
             _record(ninfer_asset_from_info(inspect_ninfer_file(nf_path, fallback_name=nf_path.stem), nf_path.stem))
-        if has_config and has_tokenizer and has_weights:
-            dir_key = str(current_dir)
-            if dir_key not in seen_paths:
-                arch, ctx = read_directory_config_summary(config_path)
-                chat_ok = has_directory_chat_template(tokenizer_config_path, chat_template_path)
-                asset = {
-                    "path": dir_key, "name": current_dir.name, "format": "directory", "size_bytes": dir_size,
-                    "architecture": arch, "context_length": ctx, "available": chat_ok,
-                    "reason": None if chat_ok else "chat_template_unavailable",
-                }
-            else:
-                asset = {"path": dir_key, "size_bytes": model_sizes.get(dir_key, 0)}
-            _record(asset)
+        if acc.has_config and acc.has_tokenizer and (acc.has_safetensors or acc.has_pytorch_bin):
+            _record(_build_directory_asset(current_dir, acc, seen_paths, model_sizes))
     return usage
 
 

@@ -3,19 +3,35 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict, Unpack
 
+from inferyard.contracts.json_digest import JSONRecord, JSONValue
 from inferyard.platforms.local_engines.detect_polystrata import (
     POLYSTRATA_BUILD_JSON_NAMES, _is_usable_binary, find_polystrata_engine_binaries,
     read_build_backend,
 )
-from inferyard.platforms.local_engines.strata_layout import resolve_q4_lite_reference
+from inferyard.platforms.local_engines.strata_layout import resolve_q4_lite_reference, versioned_terminal
 from inferyard.provisioning.preparation_io import PreparationError
 
 from .polystrata_assets import (
     LEGACY_MODEL_PATH_KEYS, SAFE_DERIVED_KEYS, TOKENIZER_PATH_KEYS, discover_polystrata_lib_dirs,
     is_real_dir, resolve_ref as _default_resolve_ref, set_arg_value as _default_set_arg_value,
 )
+
+type _PathTuple = tuple[Path, ...]
+type _RefResolver = Callable[[str, _PathTuple], Path | None]
+
+
+@dataclass(frozen=True)
+class _RebindCtx:
+    inst_root: Path
+    data_dir: Path | None
+    runtime_roots: _PathTuple
+    orig_bases: _PathTuple
+    resolve_ref: _RefResolver
+    system: str
 
 _PATH_FLAGS = frozenset({
     "--model", "--native", "--native-dense-gguf", "--loop-adapter", "--pack",
@@ -43,24 +59,26 @@ def _runtime_roots(installation: dict) -> tuple[Path, ...]:
     )
 
 
-def _resolve_target_exe(
-    payload: dict, inst_root: Path, runtime_roots: tuple[Path, ...], orig_bases: tuple[Path, ...],
-    *, is_poly: bool, resolve_ref: Callable[[str, tuple[Path, ...]], Path | None], system: str,
-) -> tuple[Path, bool]:
+def _resolve_q4_lite_target(payload: JSONRecord, trimmed: str, ctx: _RebindCtx) -> Path:
+    backend = payload.get("backend")
+    norm = backend.strip().lower() if isinstance(backend, str) and backend.strip() else None
+    component = resolve_q4_lite_reference(ctx.inst_root, trimmed, ctx.system, norm)
+    if component is not None and _in_roots(component, ctx.runtime_roots):
+        return component
+    raise PreparationError("local_engine_polystrata_engine_missing")
+
+
+def _resolve_target_exe(payload: JSONRecord, ctx: _RebindCtx, *, is_poly: bool) -> tuple[Path, bool]:
     if isinstance(exe_raw := payload.get("exe"), str) and (trimmed := exe_raw.strip()):
         if trimmed.startswith("component:strata-q4-lite"):
-            backend = payload.get("backend")
-            component = resolve_q4_lite_reference(
-                inst_root, trimmed, system,
-                backend.strip().lower() if isinstance(backend, str) and backend.strip() else None,
-            )
-            if component is not None and _in_roots(component, runtime_roots):
-                return component, True
-            raise PreparationError("local_engine_polystrata_engine_missing")
-        if (resolved_exe := resolve_ref(trimmed, orig_bases)) is not None and _in_roots(resolved_exe, runtime_roots):
+            return _resolve_q4_lite_target(payload, trimmed, ctx), True
+        if (resolved_exe := ctx.resolve_ref(trimmed, ctx.orig_bases)) is not None and _in_roots(resolved_exe, ctx.runtime_roots):
             return resolved_exe, False
-    candidate = find_polystrata_engine_binaries(inst_root, platform_system=system).get("poly" if is_poly else "strata")
-    if candidate is None or not _in_roots(candidate, runtime_roots):
+    binaries = find_polystrata_engine_binaries(ctx.inst_root, platform_system=ctx.system)
+    candidate = binaries.get("poly" if is_poly else "strata")
+    if candidate is None and not is_poly:
+        candidate = binaries.get("poly")
+    if candidate is None or not _in_roots(candidate, ctx.runtime_roots):
         raise PreparationError("local_engine_polystrata_engine_missing")
     return candidate, True
 
@@ -91,26 +109,32 @@ def _rebind_vision(
     raise PreparationError("local_engine_polystrata_engine_missing")
 
 
+def _find_inst_expert_profile(inst_root: Path, ep_name: str) -> Path | None:
+    term_dir = versioned_terminal(inst_root)
+    cand_dirs = (
+        *((term_dir / "data",) if term_dir is not None else ()),
+        inst_root / "terminal" / "data",
+        inst_root / "data",
+    )
+    for cand_dir in cand_dirs:
+        if not cand_dir.is_symlink() and (cand := cand_dir / ep_name).is_file() and not cand.is_symlink():
+            return cand.resolve(strict=True)
+    return None
+
+
 def _resolve_expert_profile(
-    raw_val: str, orig_bases: tuple[Path, ...], inst_root: Path, data_dir: Path | None,
-    *, exe_rebound: bool, resolve_ref: Callable[[str, tuple[Path, ...]], Path | None],
+    raw_val: str, orig_bases: _PathTuple, inst_root: Path, data_dir: Path | None,
+    *, exe_rebound: bool, resolve_ref: _RefResolver,
 ) -> tuple[str, bool]:
     if not (trimmed := raw_val.strip()):
         return raw_val, False
     resolved_ep = resolve_ref(trimmed, orig_bases)
-    ep_name = Path(trimmed).name
-    inst_ep = next(
-        (
-            cand for cand_dir in (inst_root / "terminal" / "data", inst_root / "data")
-            if not cand_dir.is_symlink() and (cand := cand_dir / ep_name).is_file() and not cand.is_symlink()
-        ),
-        None,
-    )
+    inst_ep = _find_inst_expert_profile(inst_root, Path(trimmed).name)
     if resolved_ep is None:
-        return (str(inst_ep.resolve(strict=True)), True) if inst_ep is not None else (raw_val, False)
+        return (str(inst_ep), True) if inst_ep is not None else (raw_val, False)
     in_known = resolved_ep.is_relative_to(inst_root) or (data_dir is not None and resolved_ep.is_relative_to(data_dir))
     if not in_known and exe_rebound and resolved_ep.parent.name == "data" and inst_ep is not None:
-        return str(inst_ep.resolve(strict=True)), True
+        return str(inst_ep), True
     return str(resolved_ep), False
 
 
@@ -171,79 +195,76 @@ def _rebind_lib_dirs(payload: dict, discovered_libs: list[str], inst_root: Path)
     return result
 
 
-def rebind_or_keep_polystrata_config(
-    payload: dict, installation: dict, out_dir: Path, orig_bases: tuple[Path, ...], *,
-    model_asset: Path, model_flag: str | None, existing_ctx: int | None,
-    resolved_context: int, context_size: int | None, json_model_name: str | None,
-    resolved_served: str, served_model: str | None, is_poly: bool, system: str,
-    safe_keys: tuple[str, ...] = SAFE_DERIVED_KEYS,
-    legacy_model_keys: tuple[str, ...] = LEGACY_MODEL_PATH_KEYS,
-    tokenizer_keys: tuple[str, ...] = TOKENIZER_PATH_KEYS,
-    resolve_ref: Callable[[str, tuple[Path, ...]], Path | None] = _default_resolve_ref,
-    set_arg_value: Callable[[list[str], str, str], list[str]] = _default_set_arg_value,
-    include_vision: bool = True, managed_log_path: Path | None = None,
-) -> tuple[Path | None, dict | None, Path]:
-    """Return (derived_config_path_or_None, derived_payload_or_None, target_exe)."""
-    inst_root = Path(installation["working_directory"]).resolve(strict=True)
-    data_dir = dd.resolve(strict=True) if installation.get("data_dir") and is_real_dir(dd := Path(installation["data_dir"])) else None
-    runtime_roots = _runtime_roots(installation)
-    target_exe, exe_rebound = _resolve_target_exe(
-        payload, inst_root, runtime_roots, orig_bases, is_poly=is_poly, resolve_ref=resolve_ref, system=system
-    )
-    if exe_rebound and isinstance(payload.get("backend"), str) and payload["backend"].strip():
+type _ArgSetter = Callable[[list[str], str, str], list[str]]
+type _StrTuple = tuple[str, ...]
+
+
+class _RebindOptions(TypedDict, total=False):
+    model_asset: Path
+    model_flag: str | None
+    existing_ctx: int | None
+    resolved_context: int
+    context_size: int | None
+    json_model_name: str | None
+    resolved_served: str
+    served_model: str | None
+    is_poly: bool
+    system: str
+    safe_keys: _StrTuple
+    legacy_model_keys: _StrTuple
+    tokenizer_keys: _StrTuple
+    resolve_ref: _RefResolver
+    set_arg_value: _ArgSetter
+    include_vision: bool
+    managed_log_path: Path | None
+
+
+def _check_rebound_backend(payload: JSONRecord, ctx: _RebindCtx, target_exe: Path) -> None:
+    if isinstance(payload.get("backend"), str) and payload["backend"].strip():
         src_backend = "hip" if (b := payload["backend"].strip().lower()) == "rocm" else b
-        expected_backend = "metal" if system == "Darwin" else read_build_backend(inst_root, engine_dir=target_exe.parent)
+        expected_backend = "metal" if ctx.system == "Darwin" else read_build_backend(ctx.inst_root, engine_dir=target_exe.parent)
         if expected_backend is not None and src_backend != expected_backend:
             raise PreparationError("polystrata_backend_unsupported")
-    rebound_vision, vision_rebound = (
-        _rebind_vision(payload, target_exe, runtime_roots, orig_bases, resolve_ref=resolve_ref, system=system)
-        if include_vision
-        else (None, False)
+
+
+def _rewrite_config_args(
+    payload: JSONRecord, ctx: _RebindCtx, *, exe_rebound: bool, include_vision: bool
+) -> tuple[list[str] | None, bool, bool]:
+    if not isinstance(raw_args := payload.get("args"), list):
+        return None, False, False
+    rewritten, ep_rebound = _rewrite_args(
+        raw_args, ctx.orig_bases, ctx.inst_root, ctx.data_dir, exe_rebound=exe_rebound, resolve_ref=ctx.resolve_ref
     )
-    cwd_mismatch = (
-        isinstance(raw_cwd := payload.get("cwd"), str) and bool(raw_cwd.strip())
-        and (not is_real_dir(cwd_p := Path(raw_cwd.strip())) or not cwd_p.resolve(strict=True).is_relative_to(inst_root))
-    )
+    if include_vision:
+        return rewritten, ep_rebound, False
+    filtered = [a for a in rewritten if a != "--vision" and not a.startswith("--vision=")]
+    return filtered, ep_rebound, len(filtered) != len(rewritten)
 
-    rewritten_args: list[str] | None = None
-    ep_rebound = arg_vision_stripped = False
-    if isinstance(payload.get("args"), list):
-        rewritten_args, ep_rebound = _rewrite_args(
-            payload["args"], orig_bases, inst_root, data_dir, exe_rebound=exe_rebound, resolve_ref=resolve_ref
-        )
-        if not include_vision:
-            filtered = [a for a in rewritten_args if a != "--vision" and not a.startswith("--vision=")]
-            arg_vision_stripped = len(filtered) != len(rewritten_args)
-            rewritten_args = filtered
 
-    vision_stripped = not include_vision and ("vision" in payload or arg_vision_stripped)
-    log_rebound = managed_log_path is not None and payload.get("log") != str(managed_log_path)
-    discovered_libs = discover_polystrata_lib_dirs(
-        installation, target_exe, system=system, backend=_effective_config_backend(payload, inst_root, target_exe)
-    )
-    win_missing_libs = system == "Windows" and not payload.get("lib_dirs") and bool(discovered_libs)
+def _cwd_outside_install(payload: JSONRecord, inst_root: Path) -> bool:
+    if not (isinstance(raw_cwd := payload.get("cwd"), str) and raw_cwd.strip()):
+        return False
+    cwd_p = Path(raw_cwd.strip())
+    return not is_real_dir(cwd_p) or not cwd_p.resolve(strict=True).is_relative_to(inst_root)
 
-    if not any((
-        context_size is not None and existing_ctx != context_size,
-        served_model is not None and served_model != json_model_name,
-        exe_rebound, vision_rebound, vision_stripped, log_rebound, cwd_mismatch, ep_rebound, win_missing_libs,
-    )):
-        return None, None, target_exe
 
-    derived = {k: payload[k] for k in safe_keys if k in payload}
-    logical_exe = payload.get("exe")
-    derived["exe"] = logical_exe if isinstance(logical_exe, str) and logical_exe.startswith("component:strata-q4-lite") else str(target_exe)
-    derived["cwd"], derived["model_name"] = str(inst_root), resolved_served
-    if not include_vision:
-        derived.pop("vision", None)
-    elif rebound_vision is not None:
-        derived["vision"] = rebound_vision
-    if managed_log_path is not None:
-        derived["log"] = str(managed_log_path)
-    has_build_meta = any((target_exe.parent / n).is_file() for n in POLYSTRATA_BUILD_JSON_NAMES)
-    if (exe_rebound and ("lib_dirs" in derived or has_build_meta or bool(discovered_libs))) or win_missing_libs:
-        if (new_libs := _rebind_lib_dirs(payload, discovered_libs, inst_root)) or "lib_dirs" in derived:
-            derived["lib_dirs"] = new_libs
+def _copy_payload_paths(derived: JSONRecord, payload: JSONRecord, ctx: _RebindCtx, options: _RebindOptions) -> None:
+    legacy_keys = options.get("legacy_model_keys", LEGACY_MODEL_PATH_KEYS)
+    tok_keys = options.get("tokenizer_keys", TOKENIZER_PATH_KEYS)
+    for key in ("qwen4_mtp", "qwen4_loop", *legacy_keys, *tok_keys):
+        if isinstance(val := payload.get(key), str) and val.strip() and (resolved := ctx.resolve_ref(val.strip(), ctx.orig_bases)):
+            derived[key] = str(resolved)
+            if key in tok_keys and "tokenizer" not in derived:
+                derived["tokenizer"] = str(resolved)
+
+
+def _populate_derived_fields(
+    derived: JSONRecord, payload: JSONRecord, ctx: _RebindCtx, rewritten_args: list[str] | None,
+    options: _RebindOptions,
+) -> None:
+    model_asset, model_flag = options["model_asset"], options.get("model_flag")
+    resolved_context = options["resolved_context"]
+    set_arg_value = options.get("set_arg_value", _default_set_arg_value)
     if rewritten_args is not None:
         new_args = set_arg_value(rewritten_args, model_flag, str(model_asset)) if model_flag and model_flag.startswith("--") else list(rewritten_args)
         derived["args"] = set_arg_value(new_args, "--max-ctx" if "--max-ctx" in new_args else "--max-context", str(resolved_context))
@@ -251,9 +272,89 @@ def rebind_or_keep_polystrata_config(
         derived["context"] = resolved_context
     if model_flag and model_flag.startswith("key:"):
         derived[model_flag[4:]] = str(model_asset)
-    for key in ("qwen4_mtp", "qwen4_loop", *legacy_model_keys, *tokenizer_keys):
-        if isinstance(val := payload.get(key), str) and val.strip() and (resolved := resolve_ref(val.strip(), orig_bases)):
-            derived[key] = str(resolved)
-            if key in tokenizer_keys and "tokenizer" not in derived:
-                derived["tokenizer"] = str(resolved)
+    _copy_payload_paths(derived, payload, ctx, options)
+
+
+def _build_derived_payload(
+    payload: JSONRecord, installation: JSONRecord, ctx: _RebindCtx, target_exe: Path,
+    rebound_vision: JSONRecord | None, options: _RebindOptions,
+) -> JSONRecord:
+    safe_keys = options.get("safe_keys", SAFE_DERIVED_KEYS)
+    derived: JSONRecord = {k: payload[k] for k in safe_keys if k in payload}
+    logical_exe = payload.get("exe")
+    derived["exe"] = logical_exe if isinstance(logical_exe, str) and logical_exe.startswith("component:strata-q4-lite") else str(target_exe)
+    derived["cwd"], derived["model_name"] = str(ctx.inst_root), options["resolved_served"]
+    if not options.get("include_vision", True):
+        derived.pop("vision", None)
+    elif rebound_vision is not None:
+        derived["vision"] = rebound_vision
+    if (managed_log_path := options.get("managed_log_path")) is not None:
+        derived["log"] = str(managed_log_path)
+    return derived
+
+
+def _apply_derived_libs(
+    derived: JSONRecord, payload: JSONRecord, installation: JSONRecord, target_exe: Path,
+    *, exe_rebound: bool, system: str,
+) -> None:
+    inst_root = Path(str(installation["working_directory"])).resolve(strict=True)
+    discovered = discover_polystrata_lib_dirs(
+        installation, target_exe, system=system, backend=_effective_config_backend(payload, inst_root, target_exe)
+    )
+    has_build_meta = any((target_exe.parent / n).is_file() for n in POLYSTRATA_BUILD_JSON_NAMES)
+    win_missing = system == "Windows" and not payload.get("lib_dirs") and bool(discovered)
+    if (exe_rebound and ("lib_dirs" in derived or has_build_meta or bool(discovered))) or win_missing:
+        if (new_libs := _rebind_lib_dirs(payload, discovered, inst_root)) or "lib_dirs" in derived:
+            derived["lib_dirs"] = new_libs
+
+
+def _needs_derived_config(
+    payload: JSONRecord, ctx: _RebindCtx, flags: tuple[bool, bool, bool, bool],
+    discovered_libs: list[str], options: _RebindOptions,
+) -> bool:
+    exe_rebound, vision_rebound, arg_vision_stripped, ep_rebound = flags
+    include_vision = options.get("include_vision", True)
+    managed_log_path = options.get("managed_log_path")
+    return any((
+        options.get("context_size") is not None and options.get("existing_ctx") != options.get("context_size"),
+        options.get("served_model") is not None and options.get("served_model") != options.get("json_model_name"),
+        exe_rebound, vision_rebound, not include_vision and ("vision" in payload or arg_vision_stripped),
+        managed_log_path is not None and payload.get("log") != str(managed_log_path),
+        _cwd_outside_install(payload, ctx.inst_root), ep_rebound,
+        ctx.system == "Windows" and not payload.get("lib_dirs") and bool(discovered_libs),
+    ))
+
+
+def rebind_or_keep_polystrata_config(
+    payload: JSONRecord, installation: JSONRecord, out_dir: Path, orig_bases: _PathTuple,
+    **options: Unpack[_RebindOptions],
+) -> tuple[Path | None, JSONRecord | None, Path]:
+    """Return (derived_config_path_or_None, derived_payload_or_None, target_exe)."""
+    inst_root = Path(str(installation["working_directory"])).resolve(strict=True)
+    raw_dd = installation.get("data_dir")
+    data_dir = dd.resolve(strict=True) if isinstance(raw_dd, str) and raw_dd and is_real_dir(dd := Path(raw_dd)) else None
+    ctx = _RebindCtx(
+        inst_root, data_dir, _runtime_roots(installation), orig_bases,
+        options.get("resolve_ref", _default_resolve_ref), options["system"],
+    )
+    target_exe, exe_rebound = _resolve_target_exe(payload, ctx, is_poly=options["is_poly"])
+    if exe_rebound:
+        _check_rebound_backend(payload, ctx, target_exe)
+    include_vision = options.get("include_vision", True)
+    rebound_vision, vision_rebound = (
+        _rebind_vision(payload, target_exe, ctx.runtime_roots, orig_bases, resolve_ref=ctx.resolve_ref, system=ctx.system)
+        if include_vision else (None, False)
+    )
+    rewritten_args, ep_rebound, arg_vision_stripped = _rewrite_config_args(
+        payload, ctx, exe_rebound=exe_rebound, include_vision=include_vision
+    )
+    discovered_libs = discover_polystrata_lib_dirs(
+        installation, target_exe, system=ctx.system, backend=_effective_config_backend(payload, inst_root, target_exe)
+    )
+    flags = (exe_rebound, vision_rebound, arg_vision_stripped, ep_rebound)
+    if not _needs_derived_config(payload, ctx, flags, discovered_libs, options):
+        return None, None, target_exe
+    derived = _build_derived_payload(payload, installation, ctx, target_exe, rebound_vision, options)
+    _apply_derived_libs(derived, payload, installation, target_exe, exe_rebound=exe_rebound, system=ctx.system)
+    _populate_derived_fields(derived, payload, ctx, rewritten_args, options)
     return out_dir / "strata-candidate.json", derived, target_exe
