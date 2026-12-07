@@ -208,9 +208,9 @@
           ]
         },
         {
-          "file": "studio/internal/core/system_proxy_test.go",
+          "file": "studio/internal/core/sysproxy/sysproxy_test.go",
           "symbols": [
-            "TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup"
+            "TestFallbackProxyFuncNoProxyAndSubprocessCleanup"
           ]
         }
       ]

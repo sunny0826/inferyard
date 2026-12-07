@@ -72,13 +72,14 @@ jobs:
         working-directory: studio
         run: |
           mise exec -- go vet ./...
-          mise exec -- go vet -tags ui_debug . ./internal/pages
+          mise exec -- go vet -tags ui_debug . ./internal/design ./internal/pages
+          mise exec -- go test -tags ui_debug ./internal/l10n -count=1
           mise exec -- go test -tags ui_debug,release . -count=1
       - name: Fast Studio Go unit tests
         working-directory: studio
         run: >-
           mise exec -- go test
-          ./internal/core ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
+          ./internal/core/... ./internal/design ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
           -count=1
       - name: Studio Go race-detector tests
         working-directory: studio
@@ -86,7 +87,7 @@ jobs:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          ./internal/core ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop
+          ./internal/core/... ./internal/design ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop
           -count=1 -timeout 5m
       - name: Cross-compile all release targets
         working-directory: studio

@@ -102,7 +102,7 @@ Preferred root-level `mise` tasks (run from the repository root):
 mise run check:fast                  # Fast PR gate: CLI/Studio lint, compile, schemas, 500-line cap
 mise run lint:studio                 # Studio Go vet (default + ui_debug) and i18n/release gates
 mise run test:studio:all             # Recommended: Studio Go unit + ui_debug preview in one pass
-mise run test:studio:race            # Studio Go race-detector unit tests (core/mcp/remote/evidence/inferyard/desktop)
+mise run test:studio:race            # Studio Go race-detector unit tests (core/design/mcp/remote/evidence/inferyard/desktop)
 mise run test:studio                 # Studio Go unit tests across all packages
 mise run test:studio:preview         # UI debug preview Go tests
 mise run test:studio:e2e             # Boundary E2E with synced CLI (cross-platform)

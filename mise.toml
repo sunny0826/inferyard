@@ -50,10 +50,10 @@ dir = "studio"
 run = "go test -tags ui_debug . ./internal/... -count=1 -timeout 10m"
 
 [tasks."test:studio:race"]
-description = "Run Studio Go race-detector unit tests across core/backend packages"
+description = "Run Studio Go race-detector unit tests across core, design, and backend packages"
 dir = "studio"
 env = { CGO_ENABLED = "1" }
-run = "go test -race ./internal/core ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop -count=1 -timeout 5m"
+run = "go test -race ./internal/core/... ./internal/design ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop -count=1 -timeout 5m"
 
 [tasks."test:studio:e2e"]
 description = "Run Studio Go e2e tests (ensures CLI environment is synced first)"
@@ -90,7 +90,7 @@ run = "uv run --frozen ruff check src tests scripts hatch_build.py ../tools ../s
 [tasks."lint:studio"]
 description = "Run fast Studio Go vet (default + ui_debug) and i18n/release gates"
 dir = "studio"
-run = "go vet ./... && go vet -tags ui_debug . ./internal/pages && go test ./internal/l10n -count=1 && go test -tags ui_debug,release . -count=1"
+run = "go vet ./... && go vet -tags ui_debug . ./internal/design ./internal/pages && go test ./internal/l10n -count=1 && go test -tags ui_debug ./internal/l10n -count=1 && go test -tags ui_debug,release . -count=1"
 
 [tasks."lint:copy"]
 description = "Run repository-wide terminology, bilingual copy, and jargon lint"

@@ -14,7 +14,7 @@ Every PR must check whether user-facing copy or documentation needs to be update
 ### 1. Studio Copy (i18n) & Terminology Rules
 
 - Follow the repository-wide bilingual terminology standard in [report/glossary.md](report/glossary.md) across Studio locales, CLI output, documentation, and benchmark reports. Do not invent competing synonyms or use colloquial hardware/LLM slang.
-- Never hardcode user-facing Chinese or English strings in `studio/` production Go files (`studio/*.go`, `studio/internal/{core,desktop,evidence,inferyard,mcp,pages,remote}/*.go`).
+- Never hardcode user-facing Chinese or English strings in `studio/` production Go files (`studio/*.go`, `studio/internal/{core,design,desktop,evidence,inferyard,mcp,pages,remote}/*.go`).
 - Add or update keys in the matching domain pair under `studio/internal/l10n/locales/<domain>/{en,zh-Hans}.json` (`common`, `core`, `core_catalog`, `core_update`, `dashboard`, `device`, `downloads`, `engines`, `errors`, `errors_engines`, `models`, `nodes`, `notifications`, `preview`, `reports`, `services`, `services_recent`, `settings`, `share_card`, `speed`, `sweep`).
 - Follow Studio's copy conventions:
   - **Title Case** for short UI labels (buttons, nav items, tabs, card headings, table headers, badges); **Sentence case** for full sentences, descriptions, tooltips, errors, and notifications.
