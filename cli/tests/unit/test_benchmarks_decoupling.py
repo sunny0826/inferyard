@@ -132,6 +132,46 @@ def test_default_init_progress_completes_on_zh_core_without_pelican(
     assert after["report"]["status"] == "present"
     assert after["default_scope_complete"] is True
 
+    # Running optional zh-svg-pelican later must NOT invalidate the existing zh-core report.
+    def _both_complete(workspace, name, bundle_path, *args, **kwargs):
+        return (
+            {"bundle": name, "phase": "run_complete", "next_action": "none", "next_command": None, "runs": []},
+            [str(workspace / "results" / f"{name}-run")],
+        )
+
+    monkeypatch.setattr(wp, "bundle_state", _both_complete)
+    monkeypatch.setattr(
+        wp,
+        "report_state",
+        lambda _ws, completed, _rep: {
+            "status": "present" if set(completed).issubset({str(ws / "results" / "zh-core-run")}) else "missing",
+            "path": str(ws / "reports" / "summary-1"),
+            "runs": list(completed),
+        },
+    )
+    after_optional = inspect_workspace(ws)
+    assert after_optional["next_action"] == "done"
+    assert after_optional["report"]["status"] == "present"
+    assert after_optional["default_scope_complete"] is True
+
+    # Explicit two-bundle init still requires both bundles in the report.
+    ws_explicit = tmp_path / "explicit-ws"
+    assert main(["init", "--out", str(ws_explicit), "--bundle", "zh-core", "--bundle", "zh-svg-pelican"]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(
+        wp,
+        "report_state",
+        lambda _ws, completed, _rep: {
+            "status": "present" if set(completed).issubset({str(ws_explicit / "results" / "zh-core-run")}) else "missing",
+            "path": None,
+            "runs": [],
+        },
+    )
+    explicit_state = inspect_workspace(ws_explicit)
+    assert explicit_state["report"]["status"] == "missing"
+    assert explicit_state["next_action"] == "report"
+    assert explicit_state["default_scope_complete"] is False
+
 
 def test_init_and_progress_accept_custom_local_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

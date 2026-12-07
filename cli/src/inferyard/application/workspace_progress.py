@@ -352,6 +352,12 @@ def _next_workspace_action(
     return "done", None
 
 
+def _completed_scope_sources(
+    scope_bundles: list[JSONRecord], scope_sources: list[str]
+) -> list[str]:
+    return scope_sources if all(b["phase"] == "run_complete" for b in scope_bundles) else []
+
+
 def inspect_workspace(
     path: Path, *, results_root: Path | None = None, reports_root: Path | None = None
 ) -> JSONRecord:
@@ -364,17 +370,17 @@ def inspect_workspace(
     candidate_records, bound_records, runs = candidates(workspace), bindings(workspace), run_records(workspace, results)
     bundle_names = _initialized_bundle_names(initialized)
     scope_names = _scope_bundle_names(initialized, bundle_names)
-    bundles, report_sources = [], []
+    bundles, scope_sources = [], []
     for name in bundle_names:
         bundle_path = (workspace / "bundles" / (name + ".json")).resolve(strict=True)
         state, report_runs = bundle_state(
             workspace, name, bundle_path, preflight, candidate_records, bound_records, runs, results
         )
         bundles.append(state)
-        if report_runs:
-            report_sources.extend(report_runs)
+        if report_runs and name in scope_names:
+            scope_sources.extend(report_runs)
     scope_bundles = [b for b in bundles if b["bundle"] in scope_names]
-    completed = report_sources if all(b["phase"] == "run_complete" for b in scope_bundles) else []
+    completed = _completed_scope_sources(scope_bundles, scope_sources)
     report = report_state(workspace, completed, reports)
     action, next_command = _next_workspace_action(scope_bundles, report, completed, reports)
     return {
