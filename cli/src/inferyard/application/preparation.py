@@ -128,7 +128,7 @@ def _resolve_acquire_source(raw: str, mirror: str | None) -> str:
         raise ContractError(
             "model_source",
             f"catalog artifact {raw!r} uses PolyStrata acquisition; run "
-            f"`inferyard model acquire-polystrata --family {ps['family']} --size {ps['size']} --installation <path>`",
+            f"`inferyard model acquire-polystrata --family {ps['family']} --model {ps['size']} --installation <path>`",
         )
     return raw
 

@@ -61,8 +61,13 @@ func TestPolystrataCatalogEntryInstalledAndDownloadRouting(t *testing.T) {
 	psGGUF := core.CatalogEntry{
 		ID: "polystrata-lfm25-ud-q4-k-xl", Format: "gguf",
 		PolystrataFamily: "lfm25", PolystrataModel: "UD-Q4_K_XL",
+		SHA256: "a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8",
 	}
 	if !isPolystrataCatalogEntry(psGGUF) {
 		t.Fatal("expected PolyStrata GGUF entry to route through PolyStrata acquisition")
+	}
+	remoteReq := remoteCatalogModelRequest(psGGUF, core.DownloadSourceHuggingFace)
+	if remoteReq.SourceURL == "" || remoteReq.ExpectedSHA256 != psGGUF.SHA256 {
+		t.Fatalf("expected non-empty remote download URL and SHA256 for PolyStrata GGUF, got %+v", remoteReq)
 	}
 }

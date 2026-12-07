@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from inferyard import __version__
 from inferyard.catalog.evidence_import import import_evidence
-from inferyard.catalog.fit import _as_int, _extract_hardware_profile, evaluate_artifact_fit
+from inferyard.catalog.fit import _as_int, _extract_hardware_profile, _opt_int, evaluate_artifact_fit
 from inferyard.catalog.loader import (
     _as_dict,
     _dict_items,
@@ -150,20 +150,22 @@ def _expected_filenames(art: JSONRecord) -> set[str]:
 def _matches_filename_and_size(
     model: JSONRecord, raw_path: str, wanted_names: set[str], expected_bytes: int,
 ) -> bool:
-    if not wanted_names:
+    if not wanted_names or expected_bytes <= 0:
         return False
     cand_names = {Path(raw_path).name.lower()}
     if model_name := str(model.get("name") or "").strip():
         cand_names.add(Path(model_name).name.lower())
     if not (cand_names & wanted_names):
         return False
-    scanned_bytes = _as_int(model.get("size_bytes"))
-    return expected_bytes <= 0 or scanned_bytes <= 0 or scanned_bytes == expected_bytes
+    scanned_bytes = _opt_int(model.get("size_bytes"))
+    return scanned_bytes is not None and scanned_bytes == expected_bytes
 
 
 def _scanned_model_matches(
     model: JSONRecord, sha: str, wanted_urls: set[str], wanted_names: set[str], expected_bytes: int,
 ) -> bool:
+    if model.get("available") is False:
+        return False
     raw_path = str(model.get("path") or "")
     if not raw_path:
         return False
@@ -253,10 +255,10 @@ def plan_pending_matrix(
     opts = options or MatrixPlanOptions()
     hw = _extract_hardware_profile(hardware)
     run_tag = opts.run_id or f"catalog-pending-{datetime.now(UTC).strftime('%Y%m%d-%H%M')}"
-    disk_free = _as_int(hw.get("disk_free_bytes"))
+    disk_free = _opt_int(hw.get("disk_free_bytes"))
     if opts.disk_budget_bytes is not None:
         budget: int | None = max(0, opts.disk_budget_bytes)
-    elif disk_free > 0:
+    elif disk_free is not None:
         budget = max(0, disk_free - 10 * GIB)
     else:
         budget = None

@@ -7,17 +7,37 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from jsonschema import Draft202012Validator
+
 from inferyard import __version__
-from inferyard.catalog.loader import (
-    clear_catalog_cache,
-    find_artifact,
-)
+from inferyard.catalog.loader import clear_catalog_cache, find_artifact
 from inferyard.contracts.json_digest import JSONRecord, JSONValue
+from inferyard.contracts.schemas_model_catalog import MODEL_EVIDENCE
 
 __all__ = ["import_evidence"]
 
-_VALID_BACKENDS = frozenset({"metal", "cuda", "rocm", "cpu"})
-_BACKEND_ALIASES = {"hip": "rocm"}
+_VALID_BACKENDS = frozenset({"metal", "cuda", "hip", "cpu"})
+_BACKEND_ALIASES = {"rocm": "hip"}
+_VALID_ENGINES = frozenset({"llama-cpp", "mlx-lm", "vllm", "ninfer", "strata", "strata-poly"})
+_ENGINE_ALIASES = {
+    "llama-cpp": "llama-cpp",
+    "llama.cpp": "llama-cpp",
+    "llama_cpp": "llama-cpp",
+    "llama_server_v1": "llama-cpp",
+    "prism_llama_server_v1": "llama-cpp",
+    "ik-llama": "llama-cpp",
+    "mlx-lm": "mlx-lm",
+    "mlx_lm": "mlx-lm",
+    "mlx_lm_v1": "mlx-lm",
+    "vllm": "vllm",
+    "vllm-metal": "vllm",
+    "vllm_v1": "vllm",
+    "ninfer": "ninfer",
+    "strata": "strata",
+    "polystrata": "strata",
+    "strata-poly": "strata-poly",
+}
+_EVIDENCE_VALIDATOR = Draft202012Validator(MODEL_EVIDENCE)
 
 
 @dataclass(frozen=True)
@@ -26,6 +46,8 @@ class _ReportMeta:
     run_id: str
     hw_label: str
     version: str
+    base_dir: Path
+    companion_runs: dict[str, JSONRecord]
 
 
 def _as_dict(value: JSONValue) -> JSONRecord:
@@ -59,12 +81,30 @@ def _first_str(*values: JSONValue, default: str = "") -> str:
     return default
 
 
+def _normalize_suite(raw: JSONValue, default: str = "zh-core") -> str:
+    text = _first_str(raw, default=default)
+    base = text.split("·", 1)[0].strip()
+    return base or default
+
+
+def _normalize_engine(*candidates: JSONValue) -> str | None:
+    for raw in candidates:
+        key = str(raw or "").strip().lower()
+        if not key:
+            continue
+        if mapped := _ENGINE_ALIASES.get(key):
+            return mapped
+        if key in _VALID_ENGINES:
+            return key
+    return None
+
+
 def _resolve_backend(raw: JSONValue, engine: str) -> str | None:
     text = str(raw or "").strip().lower()
     text = _BACKEND_ALIASES.get(text, text)
     if text in _VALID_BACKENDS:
         return text
-    if engine in ("mlx-lm", "vllm-metal"):
+    if engine == "mlx-lm":
         return "metal"
     return None
 
@@ -109,6 +149,81 @@ def _build_evidence_record(
     }
 
 
+def _resolve_companion_path(raw: JSONValue, base_dir: Path) -> Path | None:
+    text = _first_str(raw)
+    if not text:
+        return None
+    cand = Path(text)
+    if not cand.is_absolute():
+        cand = base_dir / cand
+    return cand if cand.exists() else None
+
+
+def _load_companion_studio_runs(report: JSONRecord, base_dir: Path) -> dict[str, JSONRecord]:
+    studio_path = _resolve_companion_path(report.get("studio_report"), base_dir)
+    if studio_path is None or not studio_path.is_file():
+        return {}
+    try:
+        doc = json.loads(studio_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    indexed: dict[str, JSONRecord] = {}
+    for run in _dict_items(_as_dict(doc).get("runs")):
+        src_path = _first_str(_as_dict(run.get("source")).get("path"))
+        if src_path:
+            indexed[src_path] = run
+            indexed[str(Path(src_path).resolve())] = run
+    return indexed
+
+
+def _read_run_inputs_meta(run_path_raw: JSONValue, base_dir: Path) -> JSONRecord:
+    run_dir = _resolve_companion_path(run_path_raw, base_dir)
+    if run_dir is None:
+        return {}
+    inputs_file = run_dir / "inputs.json" if run_dir.is_dir() else run_dir
+    if not inputs_file.is_file():
+        return {}
+    try:
+        raw = json.loads(inputs_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return _as_dict(raw)
+
+
+def _trial_companion_context(trial: JSONRecord, meta: _ReportMeta) -> tuple[JSONRecord, JSONRecord]:
+    run_path = _first_str(trial.get("run_path"))
+    run_view = meta.companion_runs.get(run_path, {})
+    if not run_view and run_path:
+        resolved = _resolve_companion_path(run_path, meta.base_dir)
+        if resolved is not None:
+            run_view = meta.companion_runs.get(str(resolved.resolve()), {})
+    inputs_doc = _read_run_inputs_meta(trial.get("run_path"), meta.base_dir) if not run_view else {}
+    return run_view, inputs_doc
+
+
+def _resolve_trial_engine_and_backend(
+    trial: JSONRecord, run_view: JSONRecord, inputs_doc: JSONRecord,
+) -> tuple[str | None, str | None, str]:
+    rv_eng = _as_dict(_as_dict(run_view.get("profile")).get("engine"))
+    in_eng = _as_dict(_as_dict(inputs_doc.get("config")).get("engine"))
+    engine = _normalize_engine(
+        trial.get("engine_family"), rv_eng.get("family"), rv_eng.get("adapter"),
+        in_eng.get("family"), in_eng.get("adapter"), trial.get("engine"),
+    )
+    if engine is None:
+        return None, None, ""
+    backend = _resolve_backend(
+        trial.get("backend") or rv_eng.get("backend") or in_eng.get("backend"), engine,
+    )
+    suite = _normalize_suite(
+        trial.get("suite")
+        or _as_dict(run_view.get("facets")).get("bundle_label")
+        or _as_dict(inputs_doc.get("bundle")).get("bundle_id"),
+        default="",
+    )
+    return engine, backend, suite
+
+
 def _extract_matrix_trial(
     trial: JSONRecord, meta: _ReportMeta, artifact_id: str | None,
 ) -> tuple[JSONRecord | None, JSONRecord | None]:
@@ -120,14 +235,16 @@ def _extract_matrix_trial(
     metrics = _valid_metrics(trial.get("passed"), trial.get("total"), speed_val)
     if metrics is None:
         return None, {"artifact_id": tid, "reason": "incomplete_metrics_unranked"}
-    engine = _first_str(trial.get("engine_family"), trial.get("engine"), default="llama-cpp")
-    backend = _resolve_backend(trial.get("backend"), engine)
+    run_view, inputs_doc = _trial_companion_context(trial, meta)
+    engine, backend, suite = _resolve_trial_engine_and_backend(trial, run_view, inputs_doc)
+    if engine is None:
+        return None, {"artifact_id": tid, "reason": "unknown_engine"}
     if backend is None:
         return None, {"artifact_id": tid, "reason": "missing_backend"}
     fields: JSONRecord = {
         "engine": engine,
         "backends": [backend],
-        "suite": _first_str(trial.get("suite"), meta.suite, default="zh-core"),
+        "suite": suite or meta.suite,
         "speed_metric": speed_metric,
         "peak_mem_bytes": _opt_int(trial.get("peak_rss_bytes")) or _opt_int(trial.get("peak_mem_bytes")),
         "hardware_label": _first_str(trial.get("hardware_label"), meta.hw_label),
@@ -138,13 +255,15 @@ def _extract_matrix_trial(
 
 
 def _extract_matrix_trials(
-    report: JSONRecord, artifact_id: str | None,
+    report: JSONRecord, base_dir: Path, artifact_id: str | None,
 ) -> tuple[list[JSONRecord], list[JSONRecord]]:
     meta = _ReportMeta(
-        suite=str(report.get("suite") or "zh-core"),
+        suite=_normalize_suite(report.get("suite"), default="zh-core"),
         run_id=str(report.get("run_id") or ""),
         hw_label=str(report.get("node") or ""),
         version=str(report.get("inferyard_version") or __version__),
+        base_dir=base_dir,
+        companion_runs=_load_companion_studio_runs(report, base_dir),
     )
     accepted: list[JSONRecord] = []
     rejected: list[JSONRecord] = []
@@ -165,14 +284,15 @@ def _extract_studio_run(
     quality = _as_dict(dashboard.get("quality"))
     if quality.get("complete") is False:
         return None, {"artifact_id": tid, "reason": "incomplete_metrics_unranked"}
-    throughput = _as_dict(dashboard.get("throughput"))
-    speed_val, speed_metric = _extract_speed(throughput)
+    speed_val, speed_metric = _extract_speed(_as_dict(dashboard.get("throughput")))
     metrics = _valid_metrics(quality.get("numerator"), quality.get("denominator"), speed_val)
     if metrics is None:
         return None, {"artifact_id": tid, "reason": "incomplete_metrics_unranked"}
     profile = _as_dict(run.get("profile"))
     eng_obj = _as_dict(profile.get("engine"))
-    engine = _first_str(eng_obj.get("family"), eng_obj.get("adapter"), default="llama-cpp")
+    engine = _normalize_engine(eng_obj.get("family"), eng_obj.get("adapter"))
+    if engine is None:
+        return None, {"artifact_id": tid, "reason": "unknown_engine"}
     backend = _resolve_backend(eng_obj.get("backend"), engine)
     if backend is None:
         return None, {"artifact_id": tid, "reason": "missing_backend"}
@@ -181,7 +301,7 @@ def _extract_studio_run(
     fields: JSONRecord = {
         "engine": engine,
         "backends": [backend],
-        "suite": _first_str(facets.get("bundle_label"), default="zh-core"),
+        "suite": _normalize_suite(facets.get("bundle_label"), default="zh-core"),
         "speed_metric": speed_metric,
         "peak_mem_bytes": _opt_int(dashboard.get("sampled_peak_rss_bytes")),
         "hardware_label": _first_str(profile.get("title"), machine.get("cpu")),
@@ -210,10 +330,10 @@ def _extract_studio_runs(
 
 
 def _extract_trials_from_report(
-    report: JSONRecord, artifact_id: str | None,
+    report: JSONRecord, base_dir: Path, artifact_id: str | None,
 ) -> tuple[list[JSONRecord], list[JSONRecord]]:
     if isinstance(report.get("trials"), list):
-        return _extract_matrix_trials(report, artifact_id)
+        return _extract_matrix_trials(report, base_dir, artifact_id)
     if isinstance(report.get("runs"), list):
         return _extract_studio_runs(report, artifact_id)
     return [], [{"artifact_id": artifact_id or "<unknown>", "reason": "unrecognized_report_format"}]
@@ -237,7 +357,7 @@ def import_evidence(
     """Verify and import benchmark evidence from matrix-summary.json or studio.json into models/evidence/."""
     report = json.loads(report_path.read_text(encoding="utf-8"))
     catalog_doc = json.loads((models_dir / "catalog.json").read_text(encoding="utf-8"))
-    accepted, rejected = _extract_trials_from_report(report, artifact_id)
+    accepted, rejected = _extract_trials_from_report(report, report_path.parent, artifact_id)
 
     ev_dir = models_dir / "evidence"
     ev_dir.mkdir(parents=True, exist_ok=True)
@@ -255,6 +375,9 @@ def import_evidence(
             "schema_version": 1, "definition": "model-evidence.v1",
             "artifact_id": aid, "entries": entries,
         }
+        if any(_EVIDENCE_VALIDATOR.iter_errors(ev_doc)):
+            rejected.append({"artifact_id": aid, "reason": "invalid_evidence_schema"})
+            continue
         ev_file.write_text(json.dumps(ev_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         imported.append(aid)
 

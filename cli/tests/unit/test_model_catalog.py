@@ -173,18 +173,19 @@ def test_import_evidence_reads_real_studio_v3_report(tmp_path: Path) -> None:
     clean_cat = json.loads((Path(__file__).resolve().parents[3] / "models" / "catalog.json").read_text(encoding="utf-8"))
     (models_dir / "catalog.json").write_text(json.dumps(clean_cat, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    # 1. Real Studio v3 report with versioned bundle_label ("zh-core · 1.0"), hip backend, and adapter-only engine.
     studio_report = tmp_path / "studio.json"
     studio_report.write_text(
         json.dumps({
             "kind": "studio-report.v1",
             "runs": [
                 {
-                    "source": {"run_id": "run-studio-01", "path": "/tmp/run"},
+                    "source": {"run_id": "run-studio-01", "path": str(tmp_path / "trials" / "t1")},
                     "model": "Qwen3-4B-Q4_K_M.gguf",
-                    "facets": {"bundle_label": "zh-core"},
+                    "facets": {"bundle_label": "zh-core · 1.0"},
                     "profile": {
-                        "title": "Win RTX 5090",
-                        "engine": {"family": "llama-cpp", "adapter": "llama-cpp", "backend": "cuda"},
+                        "title": "AMD ROCm Node",
+                        "engine": {"adapter": "prism_llama_server_v1", "backend": "hip"},
                         "machine": {"cpu": "AMD Ryzen 9"},
                     },
                     "dashboard": {
@@ -203,9 +204,43 @@ def test_import_evidence_reads_real_studio_v3_report(tmp_path: Path) -> None:
     res = import_evidence(studio_report, models_dir=models_dir, artifact_id="model-qwen3-4b-q4km")
     assert res["imported"] == ["model-qwen3-4b-q4km"]
     ev = json.loads((models_dir / "evidence" / "model-qwen3-4b-q4km.json").read_text(encoding="utf-8"))
-    assert ev["entries"][0]["backends"] == ["cuda"]
+    assert ev["entries"][0]["engine"] == "llama-cpp"
+    assert ev["entries"][0]["backends"] == ["hip"]
+    assert ev["entries"][0]["suite"] == "zh-core"
     assert ev["entries"][0]["speed_tps"] == 128.6
     assert ev["entries"][0]["peak_mem_bytes"] == 4 * (1 << 30)
+    reloaded = load_catalog(models_dir=models_dir, use_cache=False)
+    assert validate_catalog(reloaded) == []
+    # Imported artifact must no longer be listed as pending for zh-core.
+    assert "model-qwen3-4b-q4km" not in {p["artifact_id"] for p in list_pending(reloaded, suite="zh-core")}
+
+    # 2. Real matrix-summary.json (trials lack backend/engine_family) resolves them from companion studio_report.
+    matrix_summary = tmp_path / "matrix-summary.json"
+    matrix_summary.write_text(
+        json.dumps({
+            "schema_version": 3,
+            "run_id": "matrix-01",
+            "node": "AMD ROCm Node",
+            "studio_report": "studio.json",
+            "trials": [
+                {
+                    "trial_id": "t1",
+                    "engine": "llama.cpp",
+                    "model": "model-smollm2-135m",
+                    "status": "done",
+                    "run_path": str(tmp_path / "trials" / "t1"),
+                    "passed": 88,
+                    "total": 120,
+                    "decode_tokens_per_second": 210.0,
+                    "peak_rss_bytes": 512 * (1 << 20),
+                }
+            ],
+        }),
+        encoding="utf-8",
+    )
+    mres = import_evidence(matrix_summary, models_dir=models_dir)
+    assert mres["imported"] == ["model-smollm2-135m"]
+    assert validate_catalog(load_catalog(models_dir=models_dir, use_cache=False)) == []
 
 
 def test_plan_matrix_suite_parity_empty_out_assets_scan_and_zero_budget(tmp_path: Path, capsys) -> None:
@@ -223,7 +258,7 @@ def test_plan_matrix_suite_parity_empty_out_assets_scan_and_zero_budget(tmp_path
     assert lfm25 is not None and lfm8 is not None
     assert {a["id"] for a in lfm25["artifacts"]} == {"polystrata-lfm25-ud-q4-k-xl", "polystrata-lfm25-ud-q3-k-xl"}
     assert all("lfm25" not in a["id"] for a in lfm8["artifacts"])
-    with pytest.raises(ContractError, match="acquire-polystrata"):
+    with pytest.raises(ContractError, match="acquire-polystrata.*--model"):
         _resolve_acquire_source("polystrata-lfm25-ud-q4-k-xl", "huggingface")
 
     # 2. pending --suite zh-smoke and plan-matrix --suite zh-smoke share suite-specific evidence check.
@@ -236,16 +271,31 @@ def test_plan_matrix_suite_parity_empty_out_assets_scan_and_zero_budget(tmp_path
         "disk_free_bytes": 200 * (1 << 30),
         "gpus": [{"vendor": "NVIDIA", "name": "RTX 5090", "memory_total_bytes": 32 * (1 << 30)}],
     }
-    # Real assets scan format (only path, name, format, size_bytes — no sha256 or source_url).
+    # Real assets scan format: unavailable or unknown-size GGUFs must NOT match; valid available GGUF matches.
     qwen4b = next(a for f in cat["models"] for a in f["artifacts"] if a["id"] == "model-qwen3-4b-q4km")
     qwen4b_name = Path(qwen4b["sources"]["hf"]["path"]).name
     qwen4b_local_path = f"C:/models/{qwen4b_name}"
+    broken_scan = {
+        "models": [
+            {"path": qwen4b_local_path, "name": qwen4b_name, "format": "gguf", "available": False, "size_bytes": qwen4b["download_bytes"]},
+            {"path": "C:/models/unknown-size/" + qwen4b_name, "name": qwen4b_name, "format": "gguf", "available": True, "size_bytes": None},
+        ],
+        "engines": [],
+    }
+    broken_plan = plan_pending_matrix(
+        cat, hardware=win_hw, node_name="win-5090", assets_scan=broken_scan,
+        options=MatrixPlanOptions(suite="zh-smoke", max_models=30),
+    )
+    broken_models = {m["name"]: m["path"] for g in broken_plan["matrix_plan"]["groups"] for m in g["models"]}
+    assert broken_models.get("model-qwen3-4b-q4km") == "<acquire:model-qwen3-4b-q4km>"
+
     assets_scan = {
         "models": [
             {
                 "path": qwen4b_local_path,
                 "name": qwen4b_name,
                 "format": "gguf",
+                "available": True,
                 "size_bytes": qwen4b["download_bytes"],
             }
         ],
@@ -261,10 +311,11 @@ def test_plan_matrix_suite_parity_empty_out_assets_scan_and_zero_budget(tmp_path
     planned_models = {m["name"]: m["path"] for g in smoke_plan["matrix_plan"]["groups"] for m in g["models"]}
     assert planned_models.get("model-qwen3-4b-q4km") == qwen4b_local_path
 
-    # 3. Zero remaining disk budget (exactly 10 GiB free -> budget == 0) must block downloads.
-    tight_hw = {**win_hw, "disk_free_bytes": 10 * (1 << 30)}
-    zero_plan = plan_pending_matrix(cat, hardware=tight_hw, node_name="tight-node")
-    assert zero_plan["acquire_list"] == []
+    # 3. Zero remaining disk budget (10 GiB free OR explicit 0 bytes free) must block downloads.
+    for free_bytes in (10 * (1 << 30), 0):
+        tight_hw = {**win_hw, "models_disk_free_bytes": free_bytes, "disk_free_bytes": 200 * (1 << 30)}
+        zero_plan = plan_pending_matrix(cat, hardware=tight_hw, node_name="tight-node")
+        assert zero_plan["acquire_list"] == []
 
     # 4. CLI plan-matrix --out must NOT write an invalid empty matrix_plan file when no groups fit.
     hw_file = tmp_path / "tiny-hw.json"

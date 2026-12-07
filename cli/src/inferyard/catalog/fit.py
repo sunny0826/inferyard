@@ -83,30 +83,29 @@ def _detect_discrete_gpu(devices: list[JSONRecord]) -> tuple[str, int, str]:
     return backend, vram_bytes, gpu_label
 
 
+def _first_nonneg_int(*values: JSONValue) -> int | None:
+    for val in values:
+        if not isinstance(val, bool) and isinstance(val, (int, float)) and val >= 0:
+            return int(val)
+    return None
+
+
 def _extract_hardware_profile(hardware: JSONRecord) -> JSONRecord:
     system = str(hardware.get("platform") or "")
-    mem = _as_dict(hardware.get("memory"))
-    storage = _as_dict(hardware.get("storage"))
+    mem, storage = _as_dict(hardware.get("memory")), _as_dict(hardware.get("storage"))
     ram_total = valid_bytes(hardware.get("memory_total_bytes")) or valid_bytes(mem.get("total_bytes")) or 0
     ram_avail = valid_bytes(hardware.get("memory_available_bytes")) or valid_bytes(mem.get("available_bytes"))
-    disk_free = (
-        valid_bytes(hardware.get("models_disk_free_bytes"))
-        or valid_bytes(hardware.get("disk_free_bytes"))
-        or valid_bytes(storage.get("models_disk_free_bytes"))
-        or valid_bytes(storage.get("disk_free_bytes"))
-        or 0
+    disk_free = _first_nonneg_int(
+        hardware.get("models_disk_free_bytes"), hardware.get("disk_free_bytes"),
+        storage.get("models_disk_free_bytes"), storage.get("disk_free_bytes"),
     )
     devices = _dict_items(_as_dict(hardware.get("gpu")).get("devices"))
     apple = _detect_apple_metal(hardware, devices, system, ram_total)
     backend, vram_bytes, gpu_label = apple if apple is not None else _detect_discrete_gpu(devices)
     return {
-        "platform": system or "Unknown",
-        "backend": backend,
-        "ram_total_bytes": ram_total,
-        "ram_available_bytes": ram_avail,
-        "vram_bytes": vram_bytes,
-        "disk_free_bytes": disk_free,
-        "gpu_label": gpu_label,
+        "platform": system or "Unknown", "backend": backend,
+        "ram_total_bytes": ram_total, "ram_available_bytes": ram_avail,
+        "vram_bytes": vram_bytes, "disk_free_bytes": disk_free, "gpu_label": gpu_label,
     }
 
 
@@ -116,7 +115,7 @@ class _FitContext:
     backend: str
     ram_total: int
     vram_bytes: int
-    disk_free: int
+    disk_free: int | None
     est_mem: int
     min_ram: int
     min_disk: int
@@ -158,7 +157,7 @@ def _build_fit_context(artifact: JSONRecord, profile: JSONRecord, hw: JSONRecord
     backend = str(hw.get("backend") or "cpu")
     ram_total = _as_int(hw.get("ram_total_bytes"))
     vram_bytes = _as_int(hw.get("vram_bytes"))
-    disk_free = _as_int(hw.get("disk_free_bytes"))
+    disk_free = _opt_int(hw.get("disk_free_bytes"))
     engine = str(profile.get("engine") or "llama-cpp")
     is_hybrid = engine in ("strata", "strata-poly")
     dl_bytes = _as_int(artifact.get("download_bytes"))
@@ -250,7 +249,7 @@ def evaluate_artifact_fit(artifact: JSONRecord, profile: JSONRecord, hw: JSONRec
     gated = _apply_platform_gate(artifact, profile, ctx)
     if isinstance(gated, dict):
         return gated
-    if gated.disk_free > 0 and gated.disk_free < gated.min_disk:
+    if gated.disk_free is not None and gated.disk_free < gated.min_disk:
         return gated.result("incompatible", "insufficient_disk", reason_bytes=gated.min_disk)
     return _evaluate_hybrid_fit(profile, gated) if gated.is_hybrid else _evaluate_standard_fit(gated)
 
