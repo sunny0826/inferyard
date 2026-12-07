@@ -79,8 +79,9 @@ func TestTactileButtonMetricsAlignWithDesktopControlTokens(t *testing.T) {
 		if prevLabel > 0 && cur.LabelSize <= prevLabel {
 			t.Fatalf("font=%s: md label %.2f did not increase above %.2f", spec.ID, cur.LabelSize, prevLabel)
 		}
-		if !almostEq(cur.Height, 28, 1e-4) {
-			t.Fatalf("font=%s: md height = %.2f, want 28", spec.ID, cur.Height)
+		wantHeight := max(ctrl.SM, float32(math.Ceil(float64(cur.LabelSize+14))))
+		if !almostEq(cur.Height, wantHeight, 1e-4) {
+			t.Fatalf("font=%s: md height = %.2f, want %.2f (label=%.2f)", spec.ID, cur.Height, wantHeight, cur.LabelSize)
 		}
 		prevLabel = cur.LabelSize
 	}
