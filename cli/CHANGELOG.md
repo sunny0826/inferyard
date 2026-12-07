@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.42
+
+- feat(studio): update MyGo to v0.11.1 and add local Kubai Line icon hover motion (#440)
+- fix: tighten model-engine compatibility, Strata/PolyStrata routing, and engine discovery (#439)
+- style(studio): replace UI icons with Kubai Icons line style (#438)
+- fix(cli,ty): narrow JSONRecord types in scoring, quality, and rescore after #435/#436 (#437)
+- feat(benchmarks): overhaul zh-core v3, zh-smoke v2, and objective scoring rules (#435)
+- refactor(cli,ty): enable five additional ty rules across CLI (#436)
+- chore(pluvy,ty,ci): upgrade to v0.0.5, enable default-on ty, and wire incremental gates (#434)
+- refactor(cli,studio,ci): harden concurrency, MCP security, UI perf, gates, and package architecture (#433)
+- style(studio): unify tactile button sizes to 28px desktop standard (#432)
+
 ## 0.0.41
 
 - fix(studio): widen preview benchmark tick windows for 2x UI clock (#430)
