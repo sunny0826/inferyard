@@ -314,9 +314,13 @@ func TestIconInExitingSubtreeDoesNotPanicAcrossPasses(t *testing.T) {
 			}, 120, 120)
 
 			tt.Frame()
+			restImg := cloneRGBA(tt.Image())
 			if playing {
 				tt.Move(20, 20)
 				tt.Advance(60 * time.Millisecond)
+				if diffPixels(restImg, tt.Image()) == 0 {
+					t.Fatal("expected hovered icon to be playing before page exit")
+				}
 			}
 			// Switch pages so page-0 becomes a leaving ghost painted in subsequent passes.
 			page = 1
