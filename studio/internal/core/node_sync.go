@@ -244,7 +244,8 @@ func (m *NodeManager) syncPeerRuntime(nodeID string) *ApiError {
 						}
 					}
 					for _, repID := range reportsToSync {
-						go m.autoSyncJobReport(nodeID, repID)
+						repID := repID
+						m.goBackground(func() { m.autoSyncJobReport(nodeID, repID) })
 					}
 					m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "jobs": listed})
 				}

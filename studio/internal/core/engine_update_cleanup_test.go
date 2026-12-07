@@ -50,7 +50,7 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 			},
 		})
 		if len(extraRoots) > 0 {
-			svc.registryRoots = func(ws string) []string { return append([]string{filepath.Join(ws, "engines")}, extraRoots...) }
+			svc.setRegistryRoots(func(ws string) []string { return append([]string{filepath.Join(ws, "engines")}, extraRoots...) })
 		}
 		configureTestService(svc, wsDir, cliPath)
 		return svc

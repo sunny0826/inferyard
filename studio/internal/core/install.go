@@ -58,12 +58,25 @@ var (
 	installStat          = os.Stat
 	installCommandOutput = func(ctx context.Context, path string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
+		configureSubprocessGroup(cmd)
 		proxy := installProxyFromContext(ctx)
 		env := stripInstallColorEnv(applyInstallProxyConfigEnv(os.Environ(), effectiveSubprocessProxyConfig(proxy)))
 		cmd.Env = applyInstallMirrorEnv(env, installDownloadSourceFromContext(ctx), proxy)
 		return cmd.CombinedOutput()
 	}
 )
+
+func (s *Service) runTrackedCommandOutput(
+	ctx context.Context, fn func(context.Context, string, ...string) ([]byte, error), path string, args ...string,
+) ([]byte, error) {
+	if s != nil {
+		if !s.beginExec() {
+			return nil, context.Canceled
+		}
+		defer s.execWG.Done()
+	}
+	return fn(ctx, path, args...)
+}
 
 func exeName(base string) string {
 	if runtime.GOOS == "windows" {
@@ -258,7 +271,11 @@ func (s *Service) installCLILocked(ctx context.Context, onProgress func(installP
 	if _, ok := parseSemver(targetVersion); !ok {
 		return "", &ApiError{Code: "install_version_unknown", Message: l10n.TR("core.install.err.version_unknown")}
 	}
+	if !s.beginExec() {
+		return "", Err("cancelled")
+	}
 	uv, sawIncompatibleUV := findCompatibleUV(ctx, toolsDir)
+	s.execWG.Done()
 	if ctx.Err() != nil {
 		return "", Err("cancelled")
 	}
@@ -288,7 +305,7 @@ func (s *Service) installCLILocked(ctx context.Context, onProgress func(installP
 	}
 	installCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	out, err := installCommandOutput(installCtx, uv, "tool", "install", "--color", "never", "--upgrade", "--force", "--managed-python", "--python", installPython, "inferyard=="+targetVersion)
+	out, err := s.runTrackedCommandOutput(installCtx, installCommandOutput, uv, "tool", "install", "--color", "never", "--upgrade", "--force", "--managed-python", "--python", installPython, "inferyard=="+targetVersion)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", Err("cancelled")
@@ -305,7 +322,7 @@ func (s *Service) installCLILocked(ctx context.Context, onProgress func(installP
 		}
 		return "", &ApiError{Code: code, Message: errMsg, Details: details}
 	}
-	binOut, err := installCommandOutput(ctx, uv, "tool", "dir", "--color", "never", "--bin")
+	binOut, err := s.runTrackedCommandOutput(ctx, installCommandOutput, uv, "tool", "dir", "--color", "never", "--bin")
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", Err("cancelled")

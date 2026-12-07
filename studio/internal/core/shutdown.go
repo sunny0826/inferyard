@@ -69,6 +69,8 @@ func (s *Service) beginShutdown() {
 			s.speedPreparing.Wait()
 			<-s.queueDone
 			s.waitSweepDone()
+			s.waitEnvironmentDone()
+			s.postSetupWG.Wait()
 			s.mu.Lock()
 			s.execClosed = true
 			s.mu.Unlock()

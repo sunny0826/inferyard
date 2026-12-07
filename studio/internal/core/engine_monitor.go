@@ -183,12 +183,16 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 	s.mu.Unlock()
 	finish := func(state string, err *ApiError) {
 		treeErr := s.finishEngineTree(e)
+		var removeErr error
+		if treeErr == nil {
+			removeErr = removeEngineOwner(e.ownerPath, e.owner)
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if treeErr != nil {
 			state, err = "failed", treeErr
 			s.recordOrphanFromEntryLocked(e, err)
-		} else if removeEngineOwner(e.ownerPath, e.owner) != nil {
+		} else if removeErr != nil {
 			state, err = "failed", &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.exited_owner_remove_failed")}
 			s.recordOrphanFromEntryLocked(e, err)
 		}

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"inferyard/studio/internal/core"
@@ -118,7 +119,11 @@ func handleServicePresetManage(_ context.Context, svc *core.Service, raw json.Ra
 			return nil, newToolError("invalid_request", "preset object is required")
 		}
 		if err := svc.SaveNodeServicePresetChecked(nodeID, *args.Preset, args.AllowOverwrite); err != nil {
-			return nil, goErr("conflict", err)
+			var ae *core.ApiError
+			if errors.As(err, &ae) {
+				return nil, apiErr(ae)
+			}
+			return nil, goErr("internal_error", err)
 		}
 		return map[string]any{"saved": true, "node_id": nodeID, "preset": args.Preset}, nil
 	case "delete":

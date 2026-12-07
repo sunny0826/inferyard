@@ -20,6 +20,11 @@ func newTestCoreService(t *testing.T) *core.Service {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := t.TempDir()
+	wsDir := filepath.Join(dir, "workspace")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		cancel()
+		t.Fatalf("mkdir workspace: %v", err)
+	}
 	svc, err := core.New(ctx, core.Options{
 		SettingsPath:  filepath.Join(dir, "settings.json"),
 		HostStatePath: filepath.Join(dir, "host.json"),
@@ -33,6 +38,11 @@ func newTestCoreService(t *testing.T) *core.Service {
 	if err != nil {
 		cancel()
 		t.Fatalf("core.New failed: %v", err)
+	}
+	wsRaw, _ := json.Marshal(wsDir)
+	if _, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"workspace_root": wsRaw}); apiErr != nil {
+		cancel()
+		t.Fatalf("configure workspace_root failed: %+v", apiErr)
 	}
 	t.Cleanup(func() {
 		cancel()

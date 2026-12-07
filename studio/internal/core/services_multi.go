@@ -136,14 +136,14 @@ func (s *Service) StopOrphanService(serviceID string) (EngineState, *ApiError) {
 	if strings.TrimSpace(serviceID) == "" {
 		return EngineState{}, Err("invalid_request")
 	}
-	return s.actOnOrphan(serviceID, Err("not_found"), s.stopOrphanEntryLocked)
+	return s.stopOrphanByID(serviceID, Err("not_found"))
 }
 
 func (s *Service) DiscardOrphanService(serviceID string) (EngineState, *ApiError) {
 	if strings.TrimSpace(serviceID) == "" {
 		return EngineState{}, Err("invalid_request")
 	}
-	return s.actOnOrphan(serviceID, Err("not_found"), s.discardOrphanEntryLocked)
+	return s.discardOrphanByID(serviceID, Err("not_found"))
 }
 
 func (s *Service) StopAllManagedServices() {
@@ -291,29 +291,38 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if apiErr := s.checkStartGuardsLocked(startup.EngineName, startup.Path, false); apiErr != nil {
+		s.mu.Unlock()
 		return EngineState{}, apiErr
 	}
 	if s.runsActiveLocked() {
+		s.mu.Unlock()
 		return EngineState{}, Err("run_active")
 	}
 	w := workspaceRoot(s.settings)
 	if w == nil {
+		s.mu.Unlock()
 		return EngineState{}, Conflict("settings_incomplete")
 	}
 	if expectedWorkspace != "" && *w != expectedWorkspace {
+		s.mu.Unlock()
 		return EngineState{}, workspaceBusyError()
 	}
 	orphanErr := &ApiError{Code: "engine_orphaned", Message: l10n.TR("core.engine.err.handle_orphan_first")}
 	if s.orphan != nil {
-		return clone(s.orphan.state), orphanErr
+		st := clone(s.orphan.state)
+		s.mu.Unlock()
+		return st, orphanErr
 	}
 	if orphan := s.orphanedServices[serviceID]; orphan != nil {
-		return clone(orphan.state), orphanErr
+		st := clone(orphan.state)
+		s.mu.Unlock()
+		return st, orphanErr
 	}
 	if existing := s.services[serviceID]; existing != nil && isActiveServiceState(existing.state.State) {
-		return clone(existing.state), Err("engine_candidate_mismatch")
+		st := clone(existing.state)
+		s.mu.Unlock()
+		return st, Err("engine_candidate_mismatch")
 	}
 	bindHost := host
 	if startup.LANAccess {
@@ -321,31 +330,42 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 	}
 	if argPort, hasArgPort, argPortValid := explicitPortArg(startup.Args); hasArgPort {
 		if !argPortValid {
+			s.mu.Unlock()
 			return EngineState{}, Err("invalid_input")
 		}
 		if argPort != port {
 			if (argPort != reservedPort && s.reservedPorts[argPort]) || s.activePortInUseLocked(argPort) || checkBindPortAvailable(bindHost, argPort) != nil {
+				s.mu.Unlock()
 				return EngineState{}, portInUseError(argPort)
 			}
+			s.mu.Unlock()
 			return EngineState{}, Err("invalid_input")
 		}
 	}
 	if (port != reservedPort && s.reservedPorts[port]) || s.activePortInUseLocked(port) {
+		s.mu.Unlock()
 		return EngineState{}, portInUseError(port)
 	}
 	ownedProcessPort, releasePort, portErr := acquireProcessPortForStart(port, reservedPort)
 	if portErr != nil {
+		s.mu.Unlock()
 		return EngineState{}, portErr
 	}
-	defer func() { releasePort() }()
 
 	logName := fmt.Sprintf("engine-%s-%d.log", sanitizeSlugPart(serviceID, 32), time.Now().UnixNano())
-	entry, failure := s.launchEngineProcessLocked(*w, startup, EngineOriginStandalone, slug, serviceID, bindHost, port, ownedProcessPort, serviceOwnerPath(*w, serviceID), logName, portInUseError(port))
+	entry, launchCleanup, failure := s.launchEngineProcessLocked(*w, startup, EngineOriginStandalone, slug, serviceID, bindHost, port, ownedProcessPort, serviceOwnerPath(*w, serviceID), logName, portInUseError(port))
 	if failure != nil {
+		s.mu.Unlock()
+		if launchCleanup != nil {
+			launchCleanup()
+		}
+		releasePort()
 		return EngineState{}, failure
 	}
-	s.services[serviceID], releasePort = entry, func() {}
+	s.services[serviceID] = entry
 	s.publishEngineLocked(entry)
+	state := clone(entry.state)
+	s.mu.Unlock()
 	go s.monitorEngine(entry, entry.state.Endpoint)
-	return clone(entry.state), nil
+	return state, nil
 }

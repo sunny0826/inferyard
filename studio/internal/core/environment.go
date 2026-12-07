@@ -264,6 +264,9 @@ func (s *Service) StartAutoEnvironmentSetup() {
 				return
 			}
 			r := s.Readiness()
+			if s.ctx != nil && s.ctx.Err() != nil {
+				return
+			}
 			if isReadinessComplete(r) {
 				s.markReadyFromReadiness(r)
 				return
@@ -346,6 +349,18 @@ func (s *Service) CancelEnvironmentSetup() EnvironmentState {
 		cancel()
 	}
 	return out
+}
+
+func (s *Service) waitEnvironmentDone() {
+	if s == nil {
+		return
+	}
+	s.envMu.Lock()
+	done := s.envDone
+	s.envMu.Unlock()
+	if done != nil {
+		<-done
+	}
 }
 
 func (s *Service) onEnvironmentSettingsChanged(workspaceChanged, cliChanged, networkChanged bool) {

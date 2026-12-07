@@ -160,6 +160,8 @@ func (c Client) run(ctx context.Context, onStderrLine func(string), args ...stri
 		}
 		return out, err
 	}
+	proc := attachProcess(cmd)
+	defer proc.close()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	var waitErr, cancelErr error
@@ -175,7 +177,7 @@ func (c Client) run(ctx context.Context, onStderrLine func(string), args ...stri
 			select {
 			case waitErr = <-done:
 			case <-timer.C:
-				killProcess(cmd)
+				proc.kill(cmd)
 				waitErr = <-done
 			}
 			timer.Stop()

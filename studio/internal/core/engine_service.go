@@ -102,27 +102,38 @@ func (s *Service) StartEngine(candidate string) (EngineState, *ApiError) {
 
 func (s *Service) startCandidateEngine(candidate, origin string) (EngineState, *ApiError) {
 	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
 	s.mu.Lock()
 	closing, deleting := s.closing, s.deletingAssets > 0
 	s.mu.Unlock()
 	if closing {
+		s.settingsMu.Unlock()
 		return EngineState{}, Err("service_closing")
 	}
 	if deleting {
+		s.settingsMu.Unlock()
 		return EngineState{}, workspaceBusyError()
 	}
 	startup, e := s.Startup(candidate)
 	if e != nil {
+		s.settingsMu.Unlock()
 		return EngineState{}, e
 	}
-	return s.startFromStartupLocked(startup, origin, candidate)
+	state, cleanup, failure := s.startFromStartupLocked(startup, origin, candidate)
+	s.settingsMu.Unlock()
+	if cleanup != nil {
+		cleanup()
+	}
+	return state, failure
 }
 
 func (s *Service) startFromStartup(startup Startup, origin, ref string) (EngineState, *ApiError) {
 	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
-	return s.startFromStartupLocked(startup, origin, ref)
+	state, cleanup, failure := s.startFromStartupLocked(startup, origin, ref)
+	s.settingsMu.Unlock()
+	if cleanup != nil {
+		cleanup()
+	}
+	return state, failure
 }
 
 func (s *Service) checkStartGuardsLocked(engineName, enginePath string, checkSweep bool) *ApiError {
@@ -143,26 +154,26 @@ func (s *Service) checkStartGuardsLocked(engineName, enginePath string, checkSwe
 	return nil
 }
 
-func (s *Service) launchEngineProcessLocked(workspace string, startup Startup, origin, ref, serviceID, bindHost string, port, ownedProcessPort int, ownerFilePath, logName string, portErr *ApiError) (*engineEntry, *ApiError) {
+func (s *Service) launchEngineProcessLocked(workspace string, startup Startup, origin, ref, serviceID, bindHost string, port, ownedProcessPort int, ownerFilePath, logName string, portErr *ApiError) (*engineEntry, func(), *ApiError) {
 	addr := net.JoinHostPort(bindHost, strconv.Itoa(port))
 	listen, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, portErr
+		return nil, nil, portErr
 	}
 	_ = listen.Close()
 	logDir := filepath.Join(workspace, "logs")
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
-		return nil, Err("internal_error")
+		return nil, nil, Err("internal_error")
 	}
 	logPath := filepath.Join(logDir, logName)
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, Err("internal_error")
+		return nil, nil, Err("internal_error")
 	}
 	cmd := exec.Command(startup.Path, startup.Args...)
 	if err := configureEngineProcess(cmd, startup); err != nil {
 		_ = logFile.Close()
-		return nil, Err("engine_process_isolation_failed")
+		return nil, nil, Err("engine_process_isolation_failed")
 	}
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := cmd.Start(); err != nil {
@@ -171,7 +182,7 @@ func (s *Service) launchEngineProcessLocked(workspace string, startup Startup, o
 		if detail := sanitizeErrorDetail(err.Error()); detail != "" {
 			apiErr.Details = map[string]any{"detail": detail}
 		}
-		return nil, apiErr
+		return nil, nil, apiErr
 	}
 	executable := ""
 	if startup.Path != "" {
@@ -194,44 +205,53 @@ func (s *Service) launchEngineProcessLocked(workspace string, startup Startup, o
 		},
 	}
 	if failure := s.persistEngineOwnerAt(entry, ownerFilePath); failure != nil {
-		if entry.state.Local {
-			if cleanupErr := s.terminateOwnedTree(&entry.owner, ""); cleanupErr != nil {
-				_ = writeEngineOwner(entry.ownerPath, entry.owner)
-				s.recordOrphanFromEntryLocked(entry, cleanupErr)
+		cleanup := func() {
+			var orphanErr *ApiError
+			if entry.state.Local {
+				if cleanupErr := s.terminateOwnedTree(&entry.owner, ""); cleanupErr != nil {
+					_ = writeEngineOwner(entry.ownerPath, entry.owner)
+					orphanErr = cleanupErr
+				}
+			}
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			_ = logFile.Close()
+			if orphanErr != nil {
+				s.mu.Lock()
+				s.recordOrphanFromEntryLocked(entry, orphanErr)
+				s.mu.Unlock()
 			}
 		}
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		_ = logFile.Close()
-		return nil, failure
+		return nil, cleanup, failure
 	}
-	return entry, nil
+	return entry, nil, nil
 }
 
-func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (EngineState, *ApiError) {
+func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (EngineState, func(), *ApiError) {
 	origin = normalizeEngineOrigin(origin)
 	baseRef := filepath.Base(ref)
 	if ref == "" || baseRef == "." || baseRef == ".." || baseRef == string(filepath.Separator) || (origin == EngineOriginStandalone && ref != baseRef) {
-		return EngineState{}, Err("invalid_input")
+		return EngineState{}, nil, Err("invalid_input")
 	}
 	s.mu.Lock()
 	preErr := s.checkStartGuardsLocked("", "", true)
 	s.mu.Unlock()
 	if preErr != nil {
-		return EngineState{}, preErr
+		return EngineState{}, nil, preErr
 	}
 	host, port, e := validateStartup(startup)
 	if e != nil {
-		return EngineState{}, e
+		return EngineState{}, nil, e
 	}
 	w := workspaceRoot(s.userSettings())
 	if w == nil {
-		return EngineState{}, Conflict("settings_incomplete")
+		return EngineState{}, nil, Conflict("settings_incomplete")
 	}
+	s.detectEngineOwner()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if apiErr := s.checkStartGuardsLocked(startup.EngineName, startup.Path, true); apiErr != nil {
-		return EngineState{}, apiErr
+		return EngineState{}, nil, apiErr
 	}
 	checkExisting := func(orphanErr *ApiError) (EngineState, *ApiError, bool) {
 		if s.orphan != nil {
@@ -246,15 +266,11 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 		return EngineState{}, nil, false
 	}
 	if st, err, hit := checkExisting(&ApiError{Code: "engine_orphaned", Message: l10n.TR("core.engine.err.handle_orphan_first")}); hit {
-		return st, err
-	}
-	s.detectEngineOwnerLocked()
-	if st, err, hit := checkExisting(Err("engine_orphaned")); hit {
-		return st, err
+		return st, nil, err
 	}
 	portErr := &ApiError{Code: "engine_port_in_use", Message: l10n.TR("core.engine.err.port_in_use")}
 	if s.reservedPorts[port] || !claimProcessPort(port) {
-		return EngineState{}, portErr
+		return EngineState{}, nil, portErr
 	}
 	claimedPort := port
 	defer func() {
@@ -263,14 +279,24 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 		}
 	}()
 	logName := fmt.Sprintf("engine-%d.log", time.Now().UnixNano())
-	entry, failure := s.launchEngineProcessLocked(*w, startup, origin, ref, "", host, port, claimedPort, ownerPath(*w), logName, portErr)
+	entry, launchCleanup, failure := s.launchEngineProcessLocked(*w, startup, origin, ref, "", host, port, claimedPort, ownerPath(*w), logName, portErr)
 	if failure != nil {
-		return EngineState{}, failure
+		if launchCleanup != nil {
+			portToRelease := claimedPort
+			claimedPort = 0
+			return EngineState{}, func() {
+				launchCleanup()
+				if portToRelease > 0 {
+					releaseProcessPort(portToRelease)
+				}
+			}, failure
+		}
+		return EngineState{}, nil, failure
 	}
 	s.engine, claimedPort = entry, 0
 	s.publishEngineLocked(entry)
 	go s.monitorEngine(entry, entry.state.Endpoint)
-	return clone(entry.state), nil
+	return clone(entry.state), nil, nil
 }
 
 func (s *Service) StopEngine() (EngineState, *ApiError) {

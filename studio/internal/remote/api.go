@@ -237,6 +237,7 @@ const (
 	HubEventPeerEvent        HubEventType = "peer.event"
 	HubEventTunnelOpened     HubEventType = "tunnel.opened"
 	HubEventTunnelClosed     HubEventType = "tunnel.closed"
+	HubEventResyncRequired   HubEventType = "events.resync_required"
 )
 
 type HubEvent struct {

@@ -369,7 +369,7 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 		_ = s.ShutdownWithOptions(ctx, true)
 	})
 	if cfg.seedDirect {
-		s.registryRoots = func(w string) []string { return []string{filepath.Join(w, "engines")} }
+		s.setRegistryRoots(func(w string) []string { return []string{filepath.Join(w, "engines")} })
 		s.mu.Lock()
 		s.assets.Snapshot, s.assets.Parsed = scanDetails, &scanPayload
 		s.mu.Unlock()

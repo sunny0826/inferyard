@@ -247,8 +247,8 @@ func (s *Service) registry() registryData {
 		}
 	}
 	rootsFor := EngineRoots
-	if s.registryRoots != nil {
-		rootsFor = s.registryRoots
+	if customRoots := s.getRegistryRoots(); customRoots != nil {
+		rootsFor = customRoots
 	}
 	roots := rootsFor(str(u.WorkspaceRoot))
 	data.engines = scanEngineBinaries(roots...)

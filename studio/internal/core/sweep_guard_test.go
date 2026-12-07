@@ -121,8 +121,8 @@ func TestSweepHelpersFreezeAndRedact(t *testing.T) {
 
 func TestReportLockWaitHonorsCancel(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
-	env.s.reportMu.Lock()
-	defer env.s.reportMu.Unlock()
+	mustAPI(t, env.s.lockReports(context.Background()))
+	defer env.s.unlockReports()
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	if err := env.s.lockReports(ctx); err == nil || err.Code != "cancelled" {

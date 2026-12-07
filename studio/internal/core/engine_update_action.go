@@ -352,10 +352,16 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 	s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
 }
 
-func venvHasPip(ctx context.Context, venvPython string) bool {
+func (s *Service) venvHasPip(ctx context.Context, venvPython string) bool {
+	if !s.beginExec() {
+		return false
+	}
+	defer s.execWG.Done()
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return exec.CommandContext(probeCtx, venvPython, "-m", "pip", "--version").Run() == nil
+	cmd := exec.CommandContext(probeCtx, venvPython, "-m", "pip", "--version")
+	configureSubprocessGroup(cmd)
+	return cmd.Run() == nil
 }
 
 func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, targetSpecs ...string) (inferyard.Execution, error) {
@@ -365,7 +371,7 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 	}
 	hasMockExec := s.engineUpdater != nil && s.engineUpdater.opts.ExecUpgrade != nil
 	uvPath := FindUV(toolsDir)
-	if uvPath == "" && !hasMockExec && toolsDir != "" && !venvHasPip(ctx, venvPython) {
+	if uvPath == "" && !hasMockExec && toolsDir != "" && !s.venvHasPip(ctx, venvPython) {
 		if dlUV, failure := managedEngineDownloadUV(withInstallProxy(ctx, s.downloadProxy()), toolsDir); failure == nil {
 			uvPath = dlUV
 		}
@@ -374,10 +380,15 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 	if uvPath != "" {
 		cmdName, args = uvPath, append([]string{"pip", "install", "--python", venvPython, "--upgrade"}, targetSpecs...)
 	}
+	if !s.beginExec() {
+		return inferyard.Execution{ExitCode: inferyard.ExitCancelled}, context.Canceled
+	}
+	defer s.execWG.Done()
 	if hasMockExec {
 		return s.engineUpdater.opts.ExecUpgrade(ctx, cmdName, args...)
 	}
 	cmd := exec.CommandContext(ctx, cmdName, args...)
+	configureSubprocessGroup(cmd)
 	cmd.Env = applyInstallProxyConfigEnv(os.Environ(), effectiveSubprocessProxyConfig(s.downloadProxy()))
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

@@ -70,18 +70,19 @@ func TestPrepareCandidateRunPreservesPrimaryFailureOnCleanupError(t *testing.T) 
 		t.Skip("local process isolation is unavailable on Windows")
 	}
 	f := newLocalQueueFixture(t, "llama-cpp")
-	origExec := f.s.exec
 	var liveEntry *engineEntry
-	f.s.exec = func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		if len(args) >= 2 && args[0] == "config" && args[1] == "bind" {
-			f.s.mu.Lock()
-			liveEntry = f.s.engine
-			f.s.orphan = &orphanEngine{}
-			f.s.mu.Unlock()
-			return cliJSONExec(2, "config bind", "blocked", "none", []string{"invalid_input"}, map[string]any{"field": "endpoint.url", "reason": "bind target mismatch"}), nil
+	f.s.wrapExec(func(origExec Executor) Executor {
+		return func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
+			if len(args) >= 2 && args[0] == "config" && args[1] == "bind" {
+				f.s.mu.Lock()
+				liveEntry = f.s.engine
+				f.s.orphan = &orphanEngine{}
+				f.s.mu.Unlock()
+				return cliJSONExec(2, "config bind", "blocked", "none", []string{"invalid_input"}, map[string]any{"field": "endpoint.url", "reason": "bind target mismatch"}), nil
+			}
+			return origExec(ctx, path, args...)
 		}
-		return origExec(ctx, path, args...)
-	}
+	})
 	t.Cleanup(func() {
 		f.s.mu.Lock()
 		f.s.orphan = nil
@@ -105,13 +106,13 @@ func TestPrepareCandidateRunPreservesPrimaryFailureOnCleanupError(t *testing.T) 
 
 func TestCheckEngineArgsWithCLIPreservesErrorDetailsAndFiltersBoilerplate(t *testing.T) {
 	svc := newTestService(t, Options{})
-	svc.exec = func(_ context.Context, _ string, _ ...string) (inferyard.Execution, error) {
+	svc.setExec(func(_ context.Context, _ string, _ ...string) (inferyard.Execution, error) {
 		ex := cliJSONExec(4, "engine check", "error", "incomplete", []string{"engine_version_query_failed"}, map[string]any{
 			"exit_code": 127, "timed_out": false, "stderr_tail": "dyld: Library not loaded: @rpath/libllama.dylib (Bearer sk-secret99999999)",
 		})
 		ex.Stderr = []byte("engine check failed: engine_version_query_failed\n")
 		return ex, nil
-	}
+	})
 	_, apiErr := svc.checkEngineArgsWithCLI(context.Background(), "/usr/bin/inferyard", []string{"engine", "check", "--engine", "/tmp/llama"})
 	detail, _ := apiErr.Details["detail"].(string)
 	if apiErr == nil || apiErr.Code != "engine_check_error" || len(apiErr.Limitations) != 1 || apiErr.Limitations[0] != "engine_version_query_failed" ||
@@ -120,11 +121,11 @@ func TestCheckEngineArgsWithCLIPreservesErrorDetailsAndFiltersBoilerplate(t *tes
 		t.Fatalf("unexpected engine_check_error: %+v", apiErr)
 	}
 
-	svc.exec = func(_ context.Context, _ string, _ ...string) (inferyard.Execution, error) {
+	svc.setExec(func(_ context.Context, _ string, _ ...string) (inferyard.Execution, error) {
 		ex := cliJSONExec(2, "engine check", "blocked", "incomplete", []string{"invalid_input"}, nil)
 		ex.Stderr = []byte("engine check failed: invalid_input\n")
 		return ex, nil
-	}
+	})
 	if _, blockedErr := svc.checkEngineArgsWithCLI(context.Background(), "/usr/bin/inferyard", []string{"engine", "check", "--engine", "/tmp/missing"}); blockedErr == nil || blockedErr.Code != "cli_blocked" || blockedErr.Details != nil {
 		t.Fatalf("expected boilerplate stderr filtered on blocked engine check, got %+v", blockedErr)
 	}
@@ -134,17 +135,18 @@ func TestVerifyEnginesSurfacesSanitizedErrorDetailInEligibility(t *testing.T) {
 	var calls atomic.Int32
 	s, _, _, engine := setupStandaloneTestService(t, true, &calls, nil)
 	wait(t, func() bool { return !s.Assets().AssetsRefreshing && !s.Device().Refreshing })
-	origExec := s.exec
-	s.exec = func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		if len(args) >= 2 && args[0] == "engine" && args[1] == "check" {
-			ex := cliJSONExec(4, "engine check", "error", "incomplete", []string{"engine_version_query_failed"}, map[string]any{
-				"exit_code": 127, "stderr_tail": "dyld: Library not loaded: libggml-metal.dylib\n  Reason: image not found (Bearer sk-secret99999)",
-			})
-			ex.Stderr = []byte("engine check failed: engine_version_query_failed\n")
-			return ex, nil
+	s.wrapExec(func(origExec Executor) Executor {
+		return func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
+			if len(args) >= 2 && args[0] == "engine" && args[1] == "check" {
+				ex := cliJSONExec(4, "engine check", "error", "incomplete", []string{"engine_version_query_failed"}, map[string]any{
+					"exit_code": 127, "stderr_tail": "dyld: Library not loaded: libggml-metal.dylib\n  Reason: image not found (Bearer sk-secret99999)",
+				})
+				ex.Stderr = []byte("engine check failed: engine_version_query_failed\n")
+				return ex, nil
+			}
+			return origExec(ctx, path, args...)
 		}
-		return origExec(ctx, path, args...)
-	}
+	})
 	s.resetEngineChecks()
 	s.VerifyEngines()
 	wait(t, func() bool {

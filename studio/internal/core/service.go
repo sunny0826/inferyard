@@ -44,19 +44,21 @@ type Service struct {
 	identityReader                                                           func(int64) (int64, error)
 	processSignal                                                            func(int64, os.Signal) error
 	orphanStopTimeout                                                        time.Duration
-	registryRoots                                                            func(string) []string
+	execMu                                                                   sync.RWMutex
+	registryRootsFn                                                          func(string) []string
 	ctx                                                                      context.Context
 	cancel                                                                   context.CancelFunc
 	closing, execClosed, updateApplying                                      bool
 	shutdownOnce                                                             sync.Once
 	shutdownDone, queueDone                                                  chan struct{}
-	speedPreparing, execWG                                                   sync.WaitGroup
+	speedPreparing, execWG, postSetupWG                                      sync.WaitGroup
 	activeSweep, activeSweepNode                                             string
 	sweepCancel                                                              context.CancelFunc
 	sweepUserCancelled                                                       bool
 	sweepDone                                                                chan struct{}
 	sweepTarget                                                              sweepTarget
-	mu, settingsMu, reportMu, presetsMu, exclusivityMu                       sync.Mutex
+	mu, settingsMu, presetsMu, exclusivityMu                                 sync.Mutex
+	reportSem                                                                chan struct{}
 	sweepIOMu                                                                sync.RWMutex
 	settings                                                                 UserSettings
 	keepServicesOnShutdown                                                   *bool
@@ -64,8 +66,8 @@ type Service struct {
 	exitNoticesLoaded                                                        bool
 	adoptPollInterval, runtimeMemInterval                                    time.Duration
 	settingsPath                                                             string
-	exec                                                                     Executor
-	execStream                                                               func(context.Context, func(string), string, ...string) (inferyard.Execution, error)
+	execFn                                                                   Executor
+	execStreamFn                                                             func(context.Context, func(string), string, ...string) (inferyard.Execution, error)
 	Bus                                                                      *EventBus
 	device                                                                   DeviceResponse
 	deviceGeneration                                                         uint64
@@ -112,6 +114,7 @@ type Service struct {
 	envCancel                                                                context.CancelFunc
 	envDone                                                                  chan struct{}
 	envRunID                                                                 uint64
+	envWaitHook                                                              func(uint64)
 	envAutoOnce                                                              sync.Once
 	envAutoEnabled                                                           bool
 	caches                                                                   serviceCaches
@@ -164,32 +167,13 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	serviceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &Service{
 		ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{}),
-		settingsPath: o.SettingsPath, workerPool: workerPool,
+		reportSem: make(chan struct{}, 1), settingsPath: o.SettingsPath, workerPool: workerPool,
+		execFn: execBase, execStreamFn: execStreamBase,
 		probeCachePath: probeCachePath, Bus: NewEventBus(), wake: make(chan struct{}, 1), hostStatePath: o.HostStatePath,
 		engineTimeout: o.EngineStartTimeout, services: map[string]*engineEntry{}, orphanedServices: map[string]*orphanEngine{},
 		reservedPorts: map[int]bool{}, preparingServices: map[string]preparingService{},
 		checks: map[string]engineCheckEntry{}, checkInflight: map[string]bool{}, checkSupported: true,
 		checkSem: make(chan struct{}, 2), checkRetry: time.Minute,
-	}
-	s.exec = func(execCtx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		if !s.beginExec() {
-			return inferyard.Execution{}, context.Canceled
-		}
-		defer s.execWG.Done()
-		if execCtx == nil {
-			execCtx = s.ctx
-		}
-		return execBase(execCtx, path, args...)
-	}
-	s.execStream = func(execCtx context.Context, onLine func(string), path string, args ...string) (inferyard.Execution, error) {
-		if !s.beginExec() {
-			return inferyard.Execution{}, context.Canceled
-		}
-		defer s.execWG.Done()
-		if execCtx == nil {
-			execCtx = s.ctx
-		}
-		return execStreamBase(execCtx, onLine, path, args...)
 	}
 	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
 	if raw, err := os.ReadFile(o.SettingsPath); err == nil {
@@ -198,6 +182,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 			log.Print("settings: invalid JSON or field types; using defaults")
 		}
 	} else if !os.IsNotExist(err) {
+		cancel()
 		if workerPool != nil {
 			workerPool.Close()
 		}
@@ -206,7 +191,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	s.paths = o.Paths
 	if s.paths != nil {
 		s.settings = s.paths.bind(s.settings)
-		s.registryRoots = func(string) []string { return []string{s.paths.Engines} }
+		s.registryRootsFn = func(string) []string { return []string{s.paths.Engines} }
 	}
 	s.identityReader, s.processSignal, s.orphanStopTimeout = o.ProcessStartTicks, o.SignalProcess, o.OrphanStopTimeout
 	nodes, err := newNodeManager(s, o.RemoteHub)
@@ -234,6 +219,79 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		s.RefreshDevice()
 	}
 	return s, nil
+}
+
+func (s *Service) exec(execCtx context.Context, path string, args ...string) (inferyard.Execution, error) {
+	if !s.beginExec() {
+		return inferyard.Execution{}, context.Canceled
+	}
+	defer s.execWG.Done()
+	if execCtx == nil {
+		execCtx = s.ctx
+	}
+	s.execMu.RLock()
+	fn := s.execFn
+	s.execMu.RUnlock()
+	return fn(execCtx, path, args...)
+}
+
+func (s *Service) execStream(execCtx context.Context, onLine func(string), path string, args ...string) (inferyard.Execution, error) {
+	if !s.beginExec() {
+		return inferyard.Execution{}, context.Canceled
+	}
+	defer s.execWG.Done()
+	if execCtx == nil {
+		execCtx = s.ctx
+	}
+	s.execMu.RLock()
+	fn := s.execStreamFn
+	s.execMu.RUnlock()
+	return fn(execCtx, onLine, path, args...)
+}
+
+func (s *Service) setExec(fn Executor) Executor {
+	s.execMu.Lock()
+	prev := s.execFn
+	s.execFn = fn
+	s.execMu.Unlock()
+	return prev
+}
+
+func (s *Service) wrapExec(wrap func(Executor) Executor) {
+	s.execMu.Lock()
+	s.execFn = wrap(s.execFn)
+	s.execMu.Unlock()
+}
+
+func (s *Service) getRegistryRoots() func(string) []string {
+	s.execMu.RLock()
+	fn := s.registryRootsFn
+	s.execMu.RUnlock()
+	return fn
+}
+
+func (s *Service) setRegistryRoots(fn func(string) []string) {
+	s.execMu.Lock()
+	s.registryRootsFn = fn
+	s.execMu.Unlock()
+}
+
+func (s *Service) goPostSetup(fn func(context.Context)) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.closing || (s.ctx != nil && s.ctx.Err() != nil) {
+		s.mu.Unlock()
+		return
+	}
+	s.postSetupWG.Add(1)
+	ctx := s.ctx
+	s.mu.Unlock()
+	go func() {
+		defer s.postSetupWG.Done()
+		fn(ctx)
+	}()
 }
 
 func (s *Service) userSettings() UserSettings {

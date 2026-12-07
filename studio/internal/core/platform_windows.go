@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -68,6 +69,11 @@ const (
 func isolateEngineProcess(cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windowsDetachedFlags}
 	return nil
+}
+
+func configureSubprocessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.WaitDelay = 3 * time.Second
 }
 
 func engineProcessTable() ([]engineProcessRow, error) {

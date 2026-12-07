@@ -43,8 +43,11 @@ func TestOrderedShutdownDrainsRealRunBeforeEngine(t *testing.T) {
 	t.Setenv("RUN_DRAINED", drained)
 	t.Setenv("RUN_READY", ready)
 	s := engineService(t, workspace)
+	s.mu.Lock()
 	s.settings.InferyardPath = ptr(os.Args[0])
-	s.exec = func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
+	s.mu.Unlock()
+	s.clearProbeCache()
+	s.setExec(func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
 		if v, ok := version(args); ok {
 			return v, nil
 		}
@@ -52,12 +55,12 @@ func TestOrderedShutdownDrainsRealRunBeforeEngine(t *testing.T) {
 			return out, nil
 		}
 		return (inferyard.Client{Path: path}).Exec(ctx, args...)
-	}
+	})
 	_, apiErr := s.StartEngine(candidate)
 	mustAPI(t, apiErr)
 	engine := pollEngine(t, s, "running")
 	t.Setenv("RUN_ENGINE", engine.Endpoint)
-	cfg := config(t, *s.resultsRoot(s.settings), "zh-core")
+	cfg := config(t, *s.resultsRoot(s.userSettings()), "zh-core")
 	tasks, apiErr := s.StartRuns(StartRunsRequest{ConfigPaths: []string{cfg}, AllowSingleBundle: ptr(true)})
 	mustAPI(t, apiErr)
 	wait(t, func() bool { _, e := os.Stat(ready); return e == nil })

@@ -272,7 +272,7 @@ func (t remoteSweepTarget) WaitReady(ctx context.Context, serviceID string) (Eng
 }
 
 func (t remoteSweepTarget) LogTail(serviceID string) []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(cmp.Or[context.Context](t.s.ctx, context.Background()), 10*time.Second)
 	defer cancel()
 	text, apiErr := t.s.GetNodeServiceLogs(ctx, t.nodeID, serviceID, 40)
 	if apiErr != nil || strings.TrimSpace(text) == "" {
@@ -323,7 +323,7 @@ func withRemoteExit(j RemoteNodeJob) RunTask {
 }
 
 func (t remoteSweepTarget) CancelRun(taskID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(cmp.Or[context.Context](t.s.ctx, context.Background()), 10*time.Second)
 	defer cancel()
 	_, _ = t.s.CancelNodeBenchmark(ctx, t.nodeID, taskID)
 }

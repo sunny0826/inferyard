@@ -97,7 +97,7 @@ func TestRegistryDropsBareBinaryAlreadyCoveredByInstallation(t *testing.T) {
 	}
 
 	must(t, os.RemoveAll(filepath.Dir(other)))
-	s.registryRoots = func(string) []string { return []string{filepath.Join(ws, "engines")} }
+	s.setRegistryRoots(func(string) []string { return []string{filepath.Join(ws, "engines")} })
 	configureTestService(s, ws, "", instPath)
 	s.mu.Lock()
 	s.assets = AssetsState{Parsed: &inferyard.AssetScan{}}
@@ -118,7 +118,7 @@ func TestSweepPlannersUseVerifiedEngineCheckVersionForQwen4(t *testing.T) {
 	canonModel, err := canonical(modelPath)
 	must(t, err)
 
-	s.registryRoots = func(string) []string { return []string{filepath.Join(ws, "engines")} }
+	s.setRegistryRoots(func(string) []string { return []string{filepath.Join(ws, "engines")} })
 	configureTestService(s, ws, "")
 	s.mu.Lock()
 	s.assets = AssetsState{Parsed: &inferyard.AssetScan{Models: []inferyard.ScannedModel{{

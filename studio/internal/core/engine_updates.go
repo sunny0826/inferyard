@@ -171,9 +171,10 @@ func catalogDirectArtifactFor(family EngineFamilyCatalog, releaseID, platform st
 func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 	checks, reg := s.EngineChecks(), s.registry()
 	versionByName := make(map[string]string, len(reg.engines))
+	probeCtx := cmp.Or[context.Context](s.ctx, context.Background())
 	for _, entry := range reg.engines {
 		fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
-		if ver := s.extractInstalledVersion(context.Background(), entry, fam, false); ver != "" {
+		if ver := s.extractInstalledVersion(probeCtx, entry, fam, false); ver != "" {
 			versionByName[entry.engine.Name] = ver
 		}
 	}

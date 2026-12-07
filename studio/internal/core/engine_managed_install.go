@@ -102,6 +102,9 @@ func (s *Service) CreateManagedEngineInstall(ctx context.Context, req ManagedEng
 }
 
 func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req ManagedEngineInstallRequest, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
+	if ctx != nil && ctx.Err() != nil {
+		return DownloadTask{}, Err("cancelled")
+	}
 	if managedEngineTargetPlatform(req) != runtime.GOOS+"/"+runtime.GOARCH {
 		return DownloadTask{}, Err("invalid_request")
 	}
@@ -116,6 +119,9 @@ func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req M
 	sourceURL, identity := managedEngineSourceURL(release, build), family.ID+":"+release.ID+":"+build.ID
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if ctx != nil && ctx.Err() != nil {
+		return DownloadTask{}, Err("cancelled")
+	}
 	if failure := s.admitDownloadLocked(); failure != nil {
 		return DownloadTask{}, failure
 	}
@@ -130,7 +136,7 @@ func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req M
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
-	taskCtx, cancel := context.WithCancel(cmp.Or[context.Context](ctx, context.Background()))
+	taskCtx, cancel := context.WithCancel(cmp.Or[context.Context](s.ctx, context.Background()))
 	d := &downloadEntry{Task: DownloadTask{
 		Kind: "engine", DisplayName: family.Name + " · " + release.Version, TaskId: uuid(),
 		State: "downloading", Stage: "preparing_uv", SourceUrl: sourceURL, RequestedSourceUrl: identity,
@@ -155,8 +161,8 @@ func managedEnginePython(venvDir string) string {
 	return filepath.Join(venvDir, "bin", "python3")
 }
 
-func runManagedEngineCommand(ctx context.Context, path string, args ...string) *ApiError {
-	out, err := managedEngineCommandOutput(ctx, path, args...)
+func (s *Service) runManagedEngineCommand(ctx context.Context, path string, args ...string) *ApiError {
+	out, err := s.runTrackedCommandOutput(ctx, managedEngineCommandOutput, path, args...)
 	if err == nil {
 		return nil
 	}
@@ -204,7 +210,12 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 	defer d.cancel()
 	ctx = withInstallProxy(ctx, s.downloadProxy())
 	toolsDir := filepath.Join(filepath.Dir(s.settingsPath), "tools")
+	if !s.beginExec() {
+		s.finishManagedEngineInstall(ctx, d, "", Err("cancelled"))
+		return
+	}
 	uvPath, _ := managedEngineFindUV(ctx, toolsDir)
+	s.execWG.Done()
 	if uvPath == "" {
 		var failure *ApiError
 		if uvPath, failure = managedEngineDownloadUV(ctx, toolsDir); failure != nil {
@@ -229,7 +240,7 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 	}
 	s.setManagedEngineStage(d, "creating_venv", 2, 25)
 	venvDir := filepath.Join(d.Task.OutDir, "venv")
-	if failure := runManagedEngineCommand(ctx, uvPath, "venv", "--python", cmp.Or(strings.TrimSpace(build.ManagedSpec.Python), "3.12"), venvDir); failure != nil {
+	if failure := s.runManagedEngineCommand(ctx, uvPath, "venv", "--python", cmp.Or(strings.TrimSpace(build.ManagedSpec.Python), "3.12"), venvDir); failure != nil {
 		cleanupPartial()
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
@@ -238,7 +249,7 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 	args := append([]string{"pip", "install", "--python", managedEnginePython(venvDir)}, build.ManagedSpec.WheelURLs...)
 	args = append(args, build.ManagedSpec.Packages...)
 	installCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	failure := runManagedEngineCommand(installCtx, uvPath, args...)
+	failure := s.runManagedEngineCommand(installCtx, uvPath, args...)
 	cancel()
 	if failure != nil {
 		cleanupPartial()

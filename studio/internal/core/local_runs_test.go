@@ -145,18 +145,19 @@ func TestLocalQueueAutoRecoversDirtyHostOnce(t *testing.T) {
 	writeDirtyHostMarker(t, f.s.hostStatePath, true, "tok-polystrata-cancel", 999991, 888881, 999992, 888882)
 
 	var recordedRunArgs [][]string
-	origExec := f.s.exec
-	f.s.exec = func(ctx context.Context, bin string, args ...string) (inferyard.Execution, error) {
-		if len(args) > 0 && args[0] == "run" {
-			f.mu.Lock()
-			recordedRunArgs = append(recordedRunArgs, slices.Clone(args))
-			f.mu.Unlock()
-			if slices.Contains(args, "--recovery-confirm") {
-				writeDirtyHostMarker(t, f.s.hostStatePath, false, "tok-polystrata-cancel", 999991, 888881, 0, 0)
+	f.s.wrapExec(func(origExec Executor) Executor {
+		return func(ctx context.Context, bin string, args ...string) (inferyard.Execution, error) {
+			if len(args) > 0 && args[0] == "run" {
+				f.mu.Lock()
+				recordedRunArgs = append(recordedRunArgs, slices.Clone(args))
+				f.mu.Unlock()
+				if slices.Contains(args, "--recovery-confirm") {
+					writeDirtyHostMarker(t, f.s.hostStatePath, false, "tok-polystrata-cancel", 999991, 888881, 0, 0)
+				}
 			}
+			return origExec(ctx, bin, args...)
 		}
-		return origExec(ctx, bin, args...)
-	}
+	})
 
 	tasks, failure := f.s.StartCandidateRuns(CandidateRunsRequest{Candidates: f.candidates})
 	mustAPI(t, failure)

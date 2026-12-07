@@ -24,6 +24,11 @@ type NodeManager struct {
 	hub              remote.Hub
 	storePath        string
 	mu               sync.RWMutex
+	persistMu        sync.Mutex
+	persistGen       uint64
+	writtenGen       uint64
+	persistDirty     bool
+	persistWake      chan struct{}
 	records          map[string]NodeRecord
 	runtimes         map[string]*RemoteNodeRuntime
 	localDisplayName string
@@ -84,23 +89,12 @@ func restoreNodeRuntime(record NodeRecord) *RemoteNodeRuntime {
 }
 
 func (m *NodeManager) persistLocked() error {
-	records := make([]NodeRecord, 0, len(m.records))
-	for _, r := range m.records {
-		records = append(records, r)
-	}
-	sort.Slice(records, func(i, j int) bool { return records[i].NodeID < records[j].NodeID })
-	raw, err := json.MarshalIndent(nodeStoreFile{Version: 1, Nodes: records, LocalDisplayName: m.localDisplayName}, "", "  ")
+	gen, raw, err := m.snapshotStoreLocked()
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(m.storePath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return err
-	}
-	return writeFileAtomic(dir, m.storePath, append(raw, '\n'), 0o600)
+	m.persistDirty = false
+	return m.writeStoreBytes(gen, raw)
 }
 
 func (m *NodeManager) updateRecord(nodeID string, mutate func(*NodeRecord)) (NodeRecord, *ApiError) {
@@ -145,7 +139,8 @@ func newNodeManager(s *Service, hub remote.Hub) (*NodeManager, error) {
 	}
 	m := &NodeManager{
 		service: s, hub: hub, storePath: storePath, localDisplayName: localDisplayName,
-		records: records, runtimes: map[string]*RemoteNodeRuntime{}, activeViewNode: LocalNodeID, done: make(chan struct{}),
+		persistWake: make(chan struct{}, 1), records: records, runtimes: map[string]*RemoteNodeRuntime{},
+		activeViewNode: LocalNodeID, done: make(chan struct{}),
 	}
 	for nodeID, record := range m.records {
 		if !record.Revoked {
@@ -165,6 +160,7 @@ func newNodeManager(s *Service, hub remote.Hub) (*NodeManager, error) {
 	}
 	events, unsubscribe := m.hub.SubscribeEvents()
 	m.unsubscribe = unsubscribe
+	m.goBackground(m.runPersistLoop)
 	m.goBackground(func() { m.listen(events) })
 	for _, peer := range m.hub.Peers() {
 		if peer != nil && peer.Connected() {

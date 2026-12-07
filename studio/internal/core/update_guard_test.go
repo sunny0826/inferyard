@@ -51,12 +51,12 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 		}
 	})
 	configureTestService(applySvc, t.TempDir(), os.Args[0])
-	applySvc.exec = func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
+	applySvc.setExec(func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if out, ok := version(args); ok {
 			return out, nil
 		}
 		return inferyard.Execution{}, nil
-	}
+	})
 	_, err = applySvc.CheckForUpdate(context.Background())
 	must(t, err)
 	_, err = applySvc.DownloadUpdate(context.Background())

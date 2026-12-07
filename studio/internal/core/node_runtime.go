@@ -41,6 +41,63 @@ func (m *NodeManager) handleEvent(event remote.HubEvent) {
 		m.handlePeerEvent(event)
 	case remote.HubEventTunnelOpened, remote.HubEventTunnelClosed:
 		m.refreshTunnels(event.NodeID, event.Tunnel)
+	case remote.HubEventResyncRequired:
+		m.scheduleResync(event.NodeID)
+	}
+}
+
+func (m *NodeManager) scheduleResync(nodeID string) {
+	m.goBackground(func() {
+		m.resyncNodes(nodeID)
+	})
+}
+
+func (m *NodeManager) resyncNodes(targetNodeID string) {
+	connected := map[string]remote.NodePeerInfo{}
+	for _, peer := range m.hub.Peers() {
+		if peer != nil && peer.Connected() {
+			info := peer.Info()
+			if targetNodeID == "" || info.NodeID == targetNodeID {
+				connected[info.NodeID] = info
+			}
+		}
+	}
+	m.mu.RLock()
+	var offlineIDs []string
+	for id, rt := range m.runtimes {
+		if targetNodeID != "" && id != targetNodeID {
+			continue
+		}
+		if _, isOnline := connected[id]; !isOnline && rt != nil {
+			rt.mu.RLock()
+			wasOnline := rt.Online
+			rt.mu.RUnlock()
+			if wasOnline {
+				offlineIDs = append(offlineIDs, id)
+			}
+		}
+	}
+	m.mu.RUnlock()
+	for _, id := range offlineIDs {
+		m.peerDisconnected(id)
+	}
+	for id, info := range connected {
+		if rt := m.runtime(id); rt == nil {
+			m.peerConnected(info)
+		} else {
+			rt.mu.Lock()
+			wasOnline := rt.Online
+			if wasOnline {
+				rt.librarySyncPending++
+			}
+			rt.mu.Unlock()
+			if !wasOnline {
+				m.peerConnected(info)
+			} else {
+				m.syncPeerRuntimeWithHandle(id, rt)
+			}
+		}
+		m.refreshTunnels(id, nil)
 	}
 }
 
@@ -82,14 +139,12 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 	}
 	rt.mu.Unlock()
 	m.records[info.NodeID] = record
-	err := m.persistLocked()
+	m.schedulePersistLocked()
 	if startSync {
 		m.bg.Add(1)
 	}
 	m.mu.Unlock()
-	if err == nil {
-		m.service.Bus.Publish("node.updated", map[string]any{"node_id": info.NodeID, "record": record})
-	}
+	m.service.Bus.Publish("node.updated", map[string]any{"node_id": info.NodeID, "record": record})
 	if startSync {
 		go func() {
 			defer m.bg.Done()
@@ -128,23 +183,29 @@ func setNodeDeviceSnapshot(record *NodeRecord, rt *RemoteNodeRuntime, snapshot j
 
 func (m *NodeManager) cacheNodeDevice(nodeID string, snapshot json.RawMessage, startedAt time.Time, refreshSeq uint64) *ApiError {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	rt := m.runtimes[nodeID]
 	if rt == nil {
+		m.mu.Unlock()
 		return Err("not_found")
 	}
 	record := m.records[nodeID]
 	rt.mu.Lock()
 	if (refreshSeq > 0 && refreshSeq < rt.appliedDeviceSeq) || newerNodeSnapshot(rt.DeviceSnapshot.CapturedAt, startedAt) {
 		rt.mu.Unlock()
+		m.mu.Unlock()
 		return nil
 	}
 	rt.appliedDeviceSeq = max(rt.appliedDeviceSeq, refreshSeq)
 	setNodeDeviceSnapshot(&record, rt, snapshot, startedAt.Format(time.RFC3339Nano))
 	rt.mu.Unlock()
 	m.records[nodeID] = record
-	if m.persistLocked() != nil {
-		return Err("internal_error")
+	gen, raw, err := m.snapshotStoreLocked()
+	if err == nil {
+		m.persistDirty = false
+	}
+	m.mu.Unlock()
+	if err == nil {
+		_ = m.writeStoreBytes(gen, raw)
 	}
 	return nil
 }
@@ -225,7 +286,8 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 		rt.mu.Unlock()
 		m.service.Bus.Publish("node.job.updated", map[string]any{"node_id": event.NodeID, "job": job.Task})
 		if job.Task.State == "done" && reportID != "" && prevState != "done" {
-			go m.autoSyncJobReport(event.NodeID, reportID)
+			nodeID, repID := event.NodeID, reportID
+			m.goBackground(func() { m.autoSyncJobReport(nodeID, repID) })
 		}
 	case remote.EventJobProgress:
 		m.updateRemoteJobProgress(rt, event)

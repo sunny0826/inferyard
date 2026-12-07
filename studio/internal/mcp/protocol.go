@@ -16,6 +16,7 @@ const (
 	ServerName = "inferyard-studio"
 	// DefaultProtocolVersion is the newest MCP protocol version supported.
 	DefaultProtocolVersion = "2025-06-18"
+	maxRPCBatchSize        = 64
 )
 
 var supportedProtocolVersions = []string{
@@ -109,10 +110,17 @@ func (h *Handler) HandlePayload(ctx context.Context, payload []byte) ([]byte, bo
 			raw, _ := json.Marshal(rpcErrorResponse(nil, -32600, "invalid request"))
 			return raw, false, DefaultProtocolVersion
 		}
+		if len(batch) > maxRPCBatchSize {
+			raw, _ := json.Marshal(rpcErrorResponse(nil, -32600, fmt.Sprintf("batch size exceeds maximum (%d)", maxRPCBatchSize)))
+			return raw, false, DefaultProtocolVersion
+		}
 		replies := make([]rpcResponse, 0, len(batch))
 		isInit := false
 		version := DefaultProtocolVersion
 		for _, item := range batch {
+			if ctx != nil && ctx.Err() != nil {
+				break
+			}
 			resp, itemInit, itemVer := h.handleOneRaw(ctx, item)
 			if itemInit {
 				isInit = true
