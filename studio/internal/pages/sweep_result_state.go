@@ -71,6 +71,12 @@ func (r *sweepResultState) clearSave() {
 	r.saveItemIndex, r.saveNameDraft, r.saveConfirmOverwrite, r.saveError = -1, "", false, ""
 }
 
+func (s *viewState) setRequestedSweepID(id string) {
+	s.detailMu.Lock()
+	s.requestedSweepID = id
+	s.detailMu.Unlock()
+}
+
 func (s *viewState) openSweep(id string) {
 	if id = strings.TrimSpace(id); id == "" {
 		return
@@ -78,6 +84,7 @@ func (s *viewState) openSweep(id string) {
 	r := s.sweepResultUI()
 	if r.openedID != id {
 		r.openedID, r.loadError = id, nil
+		s.setRequestedSweepID(id)
 		r.clearReturn()
 		r.clearSave()
 		r.table, r.table2 = pageTableState{}, pageTableState{}
@@ -150,6 +157,7 @@ func (s *viewState) closeSweep() {
 	r.clearReturn()
 	r.clearSave()
 	r.openedID, r.loadError, s.historyDetailPath = "", nil, ""
+	s.setRequestedSweepID("")
 	if returnToReports {
 		s.reportsTab = returnReportsTab
 		if returnReportRef != "" {

@@ -48,8 +48,9 @@ func (s *viewState) changeNodeModelRoot(node core.NodeSnapshot, dir string, remo
 		if err != nil {
 			return "", err
 		}
+		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
-			s.syncNodeState()
+			s.applyNodeStateSnapshot(nodeSnap)
 			for i := range s.nodes.snapshots {
 				if rec := &s.nodes.snapshots[i].Record; rec.NodeID == nodeID {
 					rec.ModelsRoot, rec.ExtraModelsRoots = roots.PrimaryRoot, roots.ExtraRoots
@@ -94,6 +95,7 @@ func (s *viewState) requestNodeDownloadWithTarget(node core.NodeSnapshot, req co
 		if err != nil {
 			return "", err
 		}
+		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
 			if task.TaskID != "" {
 				setNestedMap(&s.nodes.downloadRequests, nodeID, task.TaskID, req)
@@ -104,7 +106,7 @@ func (s *viewState) requestNodeDownloadWithTarget(node core.NodeSnapshot, req co
 			if done != nil && task.State != "failed" {
 				done()
 			}
-			s.syncNodeState()
+			s.applyNodeStateSnapshot(nodeSnap)
 		})
 		if task.State == "failed" {
 			return "", nil
@@ -163,7 +165,7 @@ func (s *viewState) cancelRemoteDownload(node core.NodeSnapshot, taskID string) 
 		if _, err := cancel(s.nodeContext(), node.Record.NodeID, taskID); err != nil {
 			return "", err
 		}
-		s.updateView(s.syncNodeState)
+		s.syncNodeStateFromBG(false)
 		return l10n.TRf("nodes.lib.toast.dl_cancelled", "node", nodeDisplayName(node)), nil
 	})
 }
@@ -183,7 +185,7 @@ func (s *viewState) deleteRemoteAsset(node core.NodeSnapshot, target, kind, name
 		if err := remove(s.nodeContext(), node.Record.NodeID, target, kind); err != nil {
 			return "", err
 		}
-		s.updateView(s.syncNodeState)
+		s.syncNodeStateFromBG(false)
 		return l10n.TRf("nodes.lib.toast.asset_deleted", "node", nodeDisplayName(node), "name", name), nil
 	})
 }

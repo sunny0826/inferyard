@@ -232,11 +232,12 @@ func (s *viewState) startRemoteEngineUpdateByName(node core.NodeSnapshot, engNam
 		if err != nil {
 			return "", err
 		}
+		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
 			if task.TaskID != "" {
 				setNestedMap(&s.nodes.engineUpdateTargets, nodeID, task.TaskID, engName)
 			}
-			s.syncNodeState()
+			s.applyNodeStateSnapshot(nodeSnap)
 		})
 		return l10n.TRf("models.engine.toast.update_started", "name", engName), nil
 	})
@@ -400,8 +401,9 @@ func (s *viewState) cancelRemoteBenchmarkJob(actionKey, nodeID, jobID, toastKey 
 		if _, err := cancelFn(s.nodeContext(), nodeID, jobID); err != nil {
 			return "", err
 		}
+		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
-			s.syncNodeState()
+			s.applyNodeStateSnapshot(nodeSnap)
 			if afterSync != nil {
 				afterSync()
 			}

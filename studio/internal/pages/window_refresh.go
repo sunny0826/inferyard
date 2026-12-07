@@ -55,6 +55,7 @@ func (s *viewState) bootstrap() {
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
 	updateState, engineUpdateStatus := s.service.UpdateStatus(), s.service.EngineUpdateStatus()
 	registry, checks, svcSnap := s.service.Registry(), s.service.EngineChecks(), s.captureServiceStateSnapshot()
+	nodeSnap := s.captureNodeStateSnapshot(false)
 	if s.ctx.Err() != nil {
 		return
 	}
@@ -67,7 +68,7 @@ func (s *viewState) bootstrap() {
 		}
 		s.appliedCLIGen = max(s.appliedCLIGen, cliGen)
 		s.ready = ready
-		s.syncNodeState()
+		s.applyNodeStateSnapshot(nodeSnap)
 		s.applySettings(settings)
 		s.device, s.tasks, s.downloads = device, tasks, downloads
 		s.sweepsError, s.sweepsPartial = sweepsErr, sweepsErr == nil && sweepsSkipped > 0
@@ -126,8 +127,18 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	device, tasks, downloads := s.service.Device(), s.service.RunTasks(), s.service.Downloads()
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
 	s.detailMu.Lock()
-	id := s.requestedDetail
+	id, oid := s.requestedDetail, s.requestedSweepID
 	s.detailMu.Unlock()
+	var openedSweep core.SweepRecord
+	var openedSweepErr *core.ApiError
+	openedSweepFetched := false
+	if sweepsErr == nil && oid != "" {
+		foundIdx := slices.IndexFunc(sweeps, func(rec core.SweepRecord) bool { return rec.ID == oid })
+		if foundIdx < 0 || sweepNeedsQualityBackfill(sweeps[foundIdx]) {
+			openedSweep, openedSweepErr = s.service.LoadSweep(oid)
+			openedSweepFetched = true
+		}
+	}
 	var detail *core.RunTaskDetail
 	var de *core.ApiError
 	if id != "" {
@@ -203,6 +214,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	dashboard := s.readDashboard(progress.Progress)
 
 	serveSupported, svcSnap := s.service.ServeSupported(s.ctx), s.captureServiceStateSnapshot()
+	nodeSnap, checks := s.captureNodeStateSnapshot(false), s.service.EngineChecks()
 	if s.ctx.Err() != nil {
 		return
 	}
@@ -215,10 +227,12 @@ func (s *viewState) refreshMask(mask refreshMask) {
 		batch := refreshBatch{
 			epoch: settingsEpoch, cliGen: cliGen, mask: mask, device: device, tasks: tasks, downloads: downloads,
 			sweeps: sweeps, sweepsPartial: sweepsErr == nil && sweepsSkipped > 0, sweepsError: sweepsErr,
+			openedSweepID: oid, openedSweep: openedSweep, openedSweepErr: openedSweepErr, openedSweepFetched: openedSweepFetched,
 			speedTasks: speedTasks, speedHistoryError: speedHistoryError, runProgress: runProgress, activeRunDetail: activeRunDetail,
 			id: id, detail: detail, detailError: de, settings: settings,
 			history: history, reports: reports, unifiedReports: unifiedReports, historyError: he, reportsError: re,
 			ready: ready, progress: progress, progressError: pe, dashboard: dashboard, registry: registry,
+			checks: checks, hasChecks: true, nodeSnap: nodeSnap,
 			updateState: updateState, envState: envState, serveSupported: serveSupported,
 			serviceSnap: svcSnap, hasEvidence: hasEvidence, modelEvidence: modelEvidence,
 			reportExclusivities: reportExclusivities, engineUpdates: engineUpdateStatus.Updates, engineUpdateStatus: engineUpdateStatus,
@@ -258,6 +272,10 @@ type refreshBatch struct {
 	sweeps                     []core.SweepRecord
 	sweepsPartial              bool
 	sweepsError                *core.ApiError
+	openedSweepID              string
+	openedSweep                core.SweepRecord
+	openedSweepErr             *core.ApiError
+	openedSweepFetched         bool
 	speedTasks                 []core.RunTask
 	speedHistoryError          *core.ApiError
 	runProgress                *core.RunProgress
@@ -275,6 +293,9 @@ type refreshBatch struct {
 	progressError              *core.ApiError
 	dashboard                  dashboardSnapshot
 	registry                   core.Registry
+	checks                     core.EngineCheckOverview
+	hasChecks                  bool
+	nodeSnap                   nodeStateSnapshot
 	updateState                core.UpdateState
 	envState                   core.EnvironmentState
 	serveSupported             bool
@@ -286,25 +307,53 @@ type refreshBatch struct {
 	engineUpdateStatus         core.EngineUpdatesStatus
 }
 
-func (s *viewState) reconcileOpenedSweeps(sweeps []core.SweepRecord) {
+func (s *viewState) reconcileOpenedSweeps(b refreshBatch) {
 	prevOpened, hadPrevOpened := core.SweepRecord{}, false
 	prevLoadErr := s.sweepResult != nil && s.sweepResult.loadError != nil
 	oid := s.openedSweepID()
 	if oid != "" {
 		prevOpened, hadPrevOpened = s.findSweepRecord(oid)
 	}
-	s.sweeps = sweeps
+	s.sweeps = b.sweeps
 	if oid == "" || s.service == nil || s.preview != nil {
 		return
 	}
+	applyLoaded := func(loaded core.SweepRecord, loadErr *core.ApiError, setError bool) {
+		if loadErr != nil {
+			if setError {
+				s.sweepResultUI().loadError = loadErr
+			}
+			return
+		}
+		if setError {
+			s.sweepResultUI().loadError = nil
+		}
+		s.upsertSweepRecord(loaded)
+	}
+	loadOpened := func(setError bool) {
+		if b.openedSweepFetched && b.openedSweepID == oid {
+			applyLoaded(b.openedSweep, b.openedSweepErr, setError)
+			return
+		}
+		if s.win == nil && s.updateWindow == nil {
+			loaded, loadErr := s.service.LoadSweep(oid)
+			applyLoaded(loaded, loadErr, setError)
+			return
+		}
+		svc, targetID := s.service, oid
+		go func() {
+			loaded, loadErr := svc.LoadSweep(targetID)
+			s.updateViewIfActive(func() {
+				if s.openedSweepID() != targetID {
+					return
+				}
+				applyLoaded(loaded, loadErr, setError)
+			})
+		}()
+	}
 	rec, found := s.findSweepRecord(oid)
 	if !found {
-		if loaded, loadErr := s.service.LoadSweep(oid); loadErr != nil {
-			s.sweepResultUI().loadError = loadErr
-		} else {
-			s.sweepResultUI().loadError = nil
-			s.upsertSweepRecord(loaded)
-		}
+		loadOpened(true)
 		return
 	}
 	s.sweepResultUI().loadError = nil
@@ -313,9 +362,7 @@ func (s *viewState) reconcileOpenedSweeps(sweeps []core.SweepRecord) {
 		s.upsertSweepRecord(rec)
 	}
 	if (prevLoadErr || !hadPrevOpened) && sweepNeedsQualityBackfill(rec) {
-		if loaded, loadErr := s.service.LoadSweep(oid); loadErr == nil {
-			s.upsertSweepRecord(loaded)
-		}
+		loadOpened(false)
 	}
 }
 
@@ -328,7 +375,7 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	s.device, s.tasks, s.downloads = b.device, b.tasks, b.downloads
 	s.sweepsError, s.sweepsPartial = b.sweepsError, b.sweepsPartial
 	if b.sweepsError == nil {
-		s.reconcileOpenedSweeps(b.sweeps)
+		s.reconcileOpenedSweeps(b)
 	} else {
 		s.sweeps = nil
 	}
@@ -392,14 +439,20 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	}
 	s.applyEngineUpdateStatus(b.engineUpdates, b.engineUpdateStatus)
 	s.ready = b.ready
-	s.syncNodeState()
+	if b.nodeSnap.valid {
+		s.applyNodeStateSnapshot(b.nodeSnap)
+	} else if s.win == nil && s.updateWindow == nil {
+		s.syncNodeState()
+	}
 	if mask&refreshProgress != 0 {
 		s.progress = b.progress.Progress
 		s.applyDashboard(b.dashboard, b.progressError)
 	} else if s.progress != nil && b.dashboard.failure == nil {
 		s.startup, s.bindingStale = b.dashboard.startup, b.dashboard.stale
 	}
-	if s.service != nil {
+	if b.hasChecks {
+		s.checks = b.checks
+	} else if s.service != nil && s.win == nil && s.updateWindow == nil {
 		s.checks = s.service.EngineChecks()
 	}
 	s.serveSupported, s.serveProbing = b.serveSupported, false

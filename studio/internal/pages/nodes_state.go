@@ -70,6 +70,10 @@ type nodeViewState struct {
 	pairing                   *remote.PairingSession
 	pairingRequests           []remote.PairingRequest
 	pairingErr                *core.ApiError
+	pairingSeq                uint64
+	pairingLoading            bool
+	remoteReportExclusivities map[string]string
+	remoteReportExclLoading   map[string]bool
 	copiedCommand             string
 	copiedUntil               time.Time
 	approveRequestID          string
@@ -324,8 +328,9 @@ func (s *viewState) saveNodeWorkspace(node core.NodeSnapshot, dir string) {
 		if err != nil {
 			return "", err
 		}
+		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
-			s.syncNodeState()
+			s.applyNodeStateSnapshot(nodeSnap)
 			for i := range s.nodes.snapshots {
 				if rec := &s.nodes.snapshots[i].Record; rec.NodeID == nodeID {
 					rec.ModelsRoot, rec.ExtraModelsRoots, rec.WorkspaceRoot = roots.PrimaryRoot, roots.ExtraRoots, roots.WorkspaceRoot

@@ -329,7 +329,7 @@ func (s *viewState) removeInstallationWithUndo(path string) {
 	s.workAs("install-remove-"+path, func() (string, *core.ApiError) {
 		_, err := s.service.RemoveEngineInstallation(path)
 		if err == nil {
-			notifyUndo()
+			s.updateViewIfActive(notifyUndo)
 		}
 		return "", err
 	})

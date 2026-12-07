@@ -130,7 +130,13 @@ func (s *viewState) readDownloadLogSnippet(taskID, logPath string) string {
 	if s.preview != nil {
 		return s.preview.downloadLogTail(taskID)
 	}
-	return readLogTail(logPath, 4096)
+	if strings.TrimSpace(logPath) == "" {
+		return ""
+	}
+	snippet, _, _ := s.cachedLogTail("download:"+taskID+"\x00"+logPath, func() (string, error) {
+		return readLogTail(logPath, 4096), nil
+	})
+	return snippet
 }
 
 func polystrataRuntimeNetworkFailure(task core.DownloadTask) bool {

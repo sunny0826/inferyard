@@ -409,14 +409,14 @@ func (s *viewState) browsePath(value *string, spec browseSpec) {
 		Directory: spec.folder, CreateDirectories: spec.folder,
 		Filters: spec.filters(),
 	}
-	if win == nil {
+	if win == nil && s.updateWindow == nil {
 		paths, err := open(options)
 		apply(paths, err)
 		return
 	}
 	go func() {
 		paths, err := open(options)
-		win.Update(func() { apply(paths, err) })
+		s.updateViewIfActive(func() { apply(paths, err) })
 	}()
 }
 

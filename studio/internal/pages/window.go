@@ -85,16 +85,35 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 				if eventsMayRecoverCLI(events, reset) {
 					cliSnap = s.captureCLIRecoverySnapshot()
 				}
-				if len(events) > 0 || cliSnap.valid {
-					batch, snap := events, cliSnap
-					s.win.Update(func() {
+				syncNodes, syncReports, openAdd, clearRemoteExcl := nodeEventsPlan(events)
+				var nodeSnap nodeStateSnapshot
+				if syncNodes {
+					nodeSnap = s.captureNodeStateSnapshot(syncReports)
+				} else if syncReports {
+					nodeSnap = s.captureUnifiedReportsSnapshot()
+				}
+				if len(events) > 0 || cliSnap.valid || nodeSnap.valid || openAdd || clearRemoteExcl {
+					batch, snap, nSnap := events, cliSnap, nodeSnap
+					if ctx.Err() != nil {
+						return
+					}
+					s.updateView(func() {
+						if ctx.Err() != nil {
+							return
+						}
 						if snap.valid {
 							s.applyCLIRecoverySnapshot(snap)
 						}
 						if len(batch) > 0 {
 							s.ingestCoreEvents(batch)
-							s.ingestNodeEvents(batch)
 						}
+						if openAdd {
+							s.nodes.addOpen = true
+						}
+						if clearRemoteExcl {
+							s.nodes.remoteReportExclusivities = nil
+						}
+						s.applyNodeStateSnapshot(nSnap)
 					})
 				}
 				if mask := refreshMaskFor(events, reset); mask != refreshNone {
@@ -169,6 +188,8 @@ type viewState struct {
 	pendingExclusivityEngine                                                                                string
 	pendingExclusivityMode                                                                                  string
 	modelEvidence                                                                                           map[string]core.ModelEvidenceSummary
+	modelEvidenceLoading                                                                                    bool
+	logTails                                                                                                logTailCache
 	modelLibrary                                                                                            modelLibraryUIState
 	engineUpdates                                                                                           map[string]core.EngineUpdateInfo
 	engineUpdateStatus                                                                                      core.EngineUpdatesStatus
@@ -221,6 +242,7 @@ type viewState struct {
 	appliedSnapshotSeq                                                                                      uint64
 	appliedCLIGen                                                                                           uint64
 	requestedDetail                                                                                         string
+	requestedSweepID                                                                                        string
 	selected, detailID                                                                                      string
 	uiWorkspace, lastInferencePage, lastBenchmarkPage                                                       string
 	libraryHwExpanded                                                                                       bool

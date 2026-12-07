@@ -239,11 +239,19 @@ func previewEntrance(c *ui.Context, panel ui.Element) ui.Element {
 	}
 	panel.Transition(exitTransition(k, ui.Motion{Opacity: 0, Scale: 0.96}))
 	s := float32(tk.StartScale)
+	probed := ui.Local(panel, "motion.zero_bounds_probed", func() [2]float32 { return [2]float32{-1, -1} })
 	b := panel.LayoutBounds()
 	if b.W <= 0 || b.H <= 0 {
 		panel.Opacity(0)
-		c.Invalidate()
+		w, h := c.Size()
+		if probed != nil && ((*probed)[0] != w || (*probed)[1] != h) {
+			*probed = [2]float32{w, h}
+			c.Invalidate()
+		}
 		return panel
+	}
+	if probed != nil {
+		*probed = [2]float32{-1, -1}
 	}
 	if click != nil && (*click)[2] == 1 {
 		panel.TransformOrigin(((*click)[0]-b.X)/b.W, ((*click)[1]-b.Y)/b.H)

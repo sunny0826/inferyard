@@ -96,7 +96,7 @@ func (s *viewState) resume() {
 	}
 	s.workAs("resume-run", func() (string, *core.ApiError) {
 		task, e := s.service.Resume(req)
-		s.win.Update(func() {
+		s.updateViewIfActive(func() {
 			if e != nil {
 				if e.Details["reason"] == "not_resumable" {
 					s.denied[req.FromRun] = true

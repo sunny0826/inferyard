@@ -216,9 +216,10 @@ func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID strin
 	}
 	go func() {
 		state, apiErr := startFn(s.nodeContext(), nodeID, req)
+		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
 			s.standalone.setPreparing(req.Model, false)
-			s.syncNodeState()
+			s.applyNodeStateSnapshot(nodeSnap)
 			if apiErr != nil {
 				s.standalone.setLastError(req.Model, apiErr)
 				s.failure, s.failurePage = apiErr, originPage
@@ -247,7 +248,7 @@ func (s *viewState) stopRemoteManagedServiceByID(serviceID string) {
 		if _, err := stopFn(s.nodeContext(), nodeID, serviceID); err != nil {
 			return "", err
 		}
-		s.updateView(s.syncNodeState)
+		s.syncNodeStateFromBG(false)
 		return l10n.TR("models.serve.toast.stopping"), nil
 	})
 }
@@ -278,8 +279,9 @@ func (s *viewState) stopRemoteServiceOnPageThen(originPage, nodeID, serviceID st
 		stopCtx, cancel := context.WithTimeout(s.nodeContext(), 15*time.Second)
 		defer cancel()
 		_, apiErr := stopFn(stopCtx, nodeID, serviceID)
+		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
-			s.syncNodeState()
+			s.applyNodeStateSnapshot(nodeSnap)
 			if apiErr != nil {
 				s.standalone.preparing = nil
 				s.failure, s.failurePage = apiErr, originPage
@@ -315,7 +317,7 @@ func (s *viewState) dismissRemoteExitNotice(nodeID, noticeID string) {
 	}
 	go func() {
 		_ = s.service.DismissTargetExitedServiceNotice(nodeID, noticeID)
-		s.updateView(s.syncNodeState)
+		s.syncNodeStateFromBG(false)
 	}()
 }
 

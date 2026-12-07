@@ -82,7 +82,7 @@ func (s *viewState) startSpeed() {
 	s.work(func() (string, *core.ApiError) {
 		task, e := startSpeedFlow(s.service, req)
 		if e == nil {
-			s.win.Update(func() { s.speed.current, s.speed.opened, s.benchFlowOpen = task, nil, true })
+			s.updateViewIfActive(func() { s.speed.current, s.speed.opened, s.benchFlowOpen = task, nil, true })
 		}
 		return "", e
 	})

@@ -272,6 +272,21 @@ func (w *viewState) updateView(fn func()) {
 	w.win.Update(fn)
 }
 
+func (w *viewState) updateViewIfActive(fn func()) {
+	if w.ctx != nil && w.ctx.Err() != nil {
+		return
+	}
+	if w.updateWindow == nil && w.win == nil {
+		return
+	}
+	w.updateView(func() {
+		if w.ctx != nil && w.ctx.Err() != nil {
+			return
+		}
+		fn()
+	})
+}
+
 func (w *viewState) stepConnection() { w.bindFailure, w.failedBundle = nil, "" }
 
 func (w *viewState) beginStart() bool {

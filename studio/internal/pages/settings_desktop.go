@@ -226,7 +226,7 @@ func (s *viewState) cleanCurrentRemoteNode() {
 		}
 		_, err := clean(s.nodeContext(), nodeID)
 		if err == nil {
-			s.updateView(s.syncNodeState)
+			s.syncNodeStateFromBG(false)
 		}
 		return l10n.TR("nodes.settings.clean_done"), err
 	})
@@ -247,7 +247,11 @@ func (s *viewState) cleanRemoteReportCache() {
 	s.workAs("clean-remote-report-cache", func() (string, *core.ApiError) {
 		_, err := clean()
 		if err == nil {
-			s.updateView(s.refreshUnifiedReports)
+			repSnap := s.captureUnifiedReportsSnapshot()
+			s.updateViewIfActive(func() {
+				s.nodes.remoteReportExclusivities = nil
+				s.applyNodeStateSnapshot(repSnap)
+			})
 		}
 		return l10n.TR("nodes.settings.cache_clean_done"), err
 	})

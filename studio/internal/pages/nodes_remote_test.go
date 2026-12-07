@@ -71,14 +71,16 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 	s.nodes.startCandidateBenchmarkFn = func(_ context.Context, nodeID string, req core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError) {
 		gotCandNode, gotCandReq = nodeID, req
 		task := core.RunTask{TaskId: "job-rem-1", Kind: "run", State: "running", Bundle: ptr(inferyard.DefaultBundleCore)}
-		s.nodes.snapshots[0].Jobs = []core.RemoteNodeJob{{
-			Task:     task,
-			Progress: &core.RunProgress{Done: 2, Total: ptr(int64(4))},
-			Resources: []core.ResourceSample{{
-				Source: core.ResourceSource{Metric: "service_rss", Unit: "bytes"},
-				Seq:    1, ReadStartedNs: 10, ReadFinishedNs: 11, Value: ptr(4294967296.0),
-			}},
-		}}
+		s.updateView(func() {
+			s.nodes.snapshots[0].Jobs = []core.RemoteNodeJob{{
+				Task:     task,
+				Progress: &core.RunProgress{Done: 2, Total: ptr(int64(4))},
+				Resources: []core.ResourceSample{{
+					Source: core.ResourceSource{Metric: "service_rss", Unit: "bytes"},
+					Seq:    1, ReadStartedNs: 10, ReadFinishedNs: 11, Value: ptr(4294967296.0),
+				}},
+			}}
+		})
 		return task, nil
 	}
 	var gotSpeedReq core.StartContextSpeedRequest
@@ -102,7 +104,7 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 		t.Fatalf("unified remote benchmark wizard did not open: %v", tt.Texts())
 	}
 	click(t, tt, l10n.TR("dashboard.candidate.start"))
-	drain(t, 2)
+	drain(t, 3)
 	tt.Frame()
 	if gotCandNode != "node-a" || gotCandReq.ModelName != "Qwen3-8B" || s.detailID != "job-rem-1" || !tt.HasText("job-rem-1") {
 		t.Fatalf("remote candidate_run did not enter unified detailView: node=%q req=%+v detailID=%q", gotCandNode, gotCandReq, s.detailID)

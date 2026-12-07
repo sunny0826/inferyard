@@ -20,13 +20,13 @@ func (s *viewState) refreshDiscovery() {
 		return
 	}
 	s.engineState, s.discovering = s.service.Engine(), true
-	cliKey := s.discoveryCLI
+	cliKey, ctx := s.discoveryCLI, s.nodeContext()
 	go func() {
-		result, e := s.service.Discover(s.ctx)
-		if s.ctx.Err() != nil {
+		result, e := s.service.Discover(ctx)
+		if ctx.Err() != nil {
 			return
 		}
-		s.win.Update(func() {
+		s.updateViewIfActive(func() {
 			if cliKey != s.discoveryCLI {
 				s.discovering = false
 				s.refreshDiscovery()
