@@ -6,9 +6,7 @@
     {
       "engine": "llama-cpp",
       "backends": [
-        "metal",
-        "cuda",
-        "hip"
+        "metal"
       ],
       "suite": "zh-core-v2",
       "passed": 102,

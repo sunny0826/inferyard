@@ -418,4 +418,3 @@ def test_evidence_isolation_across_suite_versions_and_backends() -> None:
     assert q06_cpu_v["evidence"] is not None
     assert "cpu" in q06_cpu_v["evidence"]["backends"]
     assert q06_cpu_v["evidence"]["speed_tps"] < 100.0
-

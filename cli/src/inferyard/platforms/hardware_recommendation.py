@@ -6,6 +6,7 @@ from collections.abc import Callable
 from copy import deepcopy
 
 from inferyard._io import parse_version as _parse_version
+from inferyard.contracts.json_digest import JSONRecord
 from inferyard.platforms.polystrata_accelerators import (
     MIN_MACOS_METAL as _MIN_MACOS_METAL,
     MIN_NVIDIA_COMPUTE as _MIN_NVIDIA_COMPUTE,
@@ -38,17 +39,31 @@ _BLOCKED_NULL_FIELDS = (
 _load_catalog = load_starter_catalog
 
 
-def _optional_evidence(model: dict, *, backend: str | None = None) -> dict:
+def _select_benchmark(model: JSONRecord, backend: str | None) -> JSONRecord | None:
+    by_backend = model.get("benchmarks_by_backend")
+    if isinstance(by_backend, dict) and backend:
+        picked = by_backend.get(backend)
+        return picked if isinstance(picked, dict) else None
     if backend == "cpu":
-        bench, args = model.get("cpu_benchmark"), model.get("cpu_recommended_args")
-    else:
-        bb, ab = model.get("benchmark_backends"), model.get("recommended_args_backends")
-        bench = None if isinstance(bb, list) and backend not in bb else model.get("benchmark")
-        args = None if isinstance(ab, list) and backend not in ab else model.get("recommended_args")
-    return {
-        **({"benchmark": deepcopy(bench)} if isinstance(bench, dict) else {}),
-        **({"recommended_args": [str(a) for a in args]} if isinstance(args, list) and args else {}),
-    }
+        picked = model.get("cpu_benchmark")
+        return picked if isinstance(picked, dict) else None
+    bb = model.get("benchmark_backends")
+    picked = None if isinstance(bb, list) and backend not in bb else model.get("benchmark")
+    return picked if isinstance(picked, dict) else None
+
+
+def _optional_evidence(model: JSONRecord, *, backend: str | None = None) -> JSONRecord:
+    bench = _select_benchmark(model, backend)
+    ab = model.get("recommended_args_backends")
+    args = model.get("cpu_recommended_args") if backend == "cpu" else (
+        None if isinstance(ab, list) and backend not in ab else model.get("recommended_args")
+    )
+    out: JSONRecord = {}
+    if bench is not None:
+        out["benchmark"] = deepcopy(bench)
+    if isinstance(args, list) and args:
+        out["recommended_args"] = [str(a) for a in args]
+    return out
 
 
 def _evaluate_catalog_models(
