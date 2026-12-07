@@ -107,7 +107,8 @@ def _merge_preserved_config(src: Path, dst: Path) -> bytes:
         return raw_new
     merged = {**old_obj, **new_obj}
     if isinstance(old_env := old_obj.get("env"), dict):
-        new_env = dict(merged.get("env")) if isinstance(merged.get("env"), dict) else {}
+        merged_env = merged.get("env")
+        new_env = dict(merged_env) if isinstance(merged_env, dict) else {}
         merged["env"] = {**old_env, **new_env}
     if merged == new_obj:
         return raw_new

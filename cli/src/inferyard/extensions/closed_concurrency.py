@@ -1,9 +1,12 @@
 """Separate closed-load protocol; the existing serial v1/v2 contract stays fixed."""
 
+from __future__ import annotations
+
 import asyncio
 import os
 import time
 from collections import Counter, deque
+from typing import TYPE_CHECKING
 
 from inferyard.contracts.json_digest import is_nonneg_int
 from inferyard.contracts.schemas_extensions import CLOSED_CONCURRENCY as SPEC
@@ -11,6 +14,9 @@ from inferyard.contracts.validation import validate_value
 from inferyard.errors import ContractError, EvidenceError
 from inferyard.platforms.external_cpu import read_boot_id
 from inferyard.platforms.identity import process_start_ticks
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 _CAPACITY_INT_KEYS = (
     "begin_ns", "end_ns", "client_pid", "process_start_ticks",
@@ -34,9 +40,10 @@ class ClientCapacity:
     def start(self):
         self.task = asyncio.create_task(self.monitor())
 
-    async def close(self):
-        self.task.cancel()
-        await asyncio.gather(self.task, return_exceptions=True)
+    async def close(self) -> JSONRecord:
+        if self.task is not None:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
         return {
             "begin_ns": self.begin, "end_ns": time.monotonic_ns(), "client_pid": os.getpid(),
             "process_start_ticks": process_start_ticks(os.getpid()),

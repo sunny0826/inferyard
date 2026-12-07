@@ -1,99 +1,141 @@
 """Frozen repeat groups & cross-run S03/S04 analysis records."""
 
+from __future__ import annotations
+
 import math
 from statistics import median
 
 from inferyard import SCHEMA_VERSION
-from inferyard.contracts.json_digest import digest
+from inferyard.contracts.json_digest import JSONRecord, digest
 from inferyard.contracts.validation import validate_document
 from inferyard.errors import EvidenceError
 from inferyard.evidence.storage import sha256_file
 from inferyard.provenance import tool_source_hash
 
 
-def repetition_metrics(plan, runs):
+def _validate_repeat_runs(plan: JSONRecord, runs: list[JSONRecord]) -> None:
     trial_ids, seen = {t["trial_id"] for t in plan["trials"]}, set()
     for data in runs:
         run = data["run"]
         if run["run_id"] in seen or run["trial_id"] not in trial_ids or run["plan_sha256"] != plan["plan_sha256"]:
             raise EvidenceError("invalid_repetition_run_binding")
         seen.add(run["run_id"])
-    groups = []
+
+
+def _select_repeat_trials(
+    trials: list[JSONRecord], runs: list[JSONRecord]
+) -> tuple[list[JSONRecord | None], list[str]]:
+    selected: list[JSONRecord | None] = []
+    reasons: list[str] = []
+    for trial in trials:
+        cands = [d for d in runs if d["run"]["trial_id"] == trial["trial_id"] and d["run"]["relation"] != "resume"]
+        if len(cands) != 1:
+            reasons.append("missing_or_ambiguous_repeat")
+            selected.append(None)
+            continue
+        data = cands[0]
+        selected.append(data)
+        if data["summary"]["completeness"] != "complete":
+            reasons.append("incomplete_repeat")
+        if [r["case_id"] for r in data["requests"]] != trial["case_order"]:
+            raise EvidenceError("repetition_case_order_mismatch")
+    return selected, reasons
+
+
+def _case_latency_ms(row: JSONRecord | None) -> float | None:
+    if not row or row["execution_state"] != "completed":
+        return None
+    start, end = row.get("t_send_ns"), row.get("t_terminal_ns")
+    if start is None or end is None or end < start:
+        return None
+    return (end - start) / 1e6
+
+
+def _paired_latency_diffs(latency: list[float | None], reasons: list[str]) -> list[float | None]:
+    baseline = latency[0] if latency and not reasons else None
+    if baseline is None:
+        return [None for _ in latency]
+    return [None if val is None else val - baseline for val in latency]
+
+
+def _repeat_case_row(cid: str, selected: list[JSONRecord | None], reasons: list[str]) -> JSONRecord:
+    rows = [next((r for r in d["requests"] if r["case_id"] == cid), None) if d else None for d in selected]
+    quality = [r["quality_state"] if r else "missing" for r in rows]
+    latency = [_case_latency_ms(row) for row in rows]
+    first_row = next((row for row in rows if row), None)
+    return {
+        "case_id": cid,
+        "quality_applicable": None if first_row is None else first_row["category"] not in ("performance", "svg"),
+        "quality_by_repeat": quality,
+        "all_repeats_passed": all(q == "pass" for q in quality),
+        "latency_ms_by_repeat": latency,
+        "paired_latency_difference_ms": _paired_latency_diffs(latency, reasons),
+    }
+
+
+def _s03_summary(cases: list[JSONRecord], reasons: list[str]) -> JSONRecord:
+    q_cases = [c for c in cases if c["quality_applicable"] is not False]
+    q_ready = (
+        bool(q_cases) and not reasons
+        and all(all(q in ("pass", "fail") for q in c["quality_by_repeat"]) for c in q_cases)
+    )
+    num = sum(1 for c in q_cases if c["all_repeats_passed"])
+    return {
+        "numerator": num if q_ready else None, "denominator": len(q_cases),
+        "value": num / len(q_cases) if q_ready else None,
+        "reason": None if q_ready else "incomplete_or_unscorable_repeat_group",
+    }
+
+
+def _trial_median_ms(cases: list[JSONRecord], index: int) -> float | None:
+    vals = [c["latency_ms_by_repeat"][index] for c in cases]
+    if not vals or any(v is None for v in vals):
+        return None
+    return median(vals)
+
+
+def _s04_summary(cases: list[JSONRecord], trial_count: int, reasons: list[str]) -> JSONRecord:
+    medians = [_trial_median_ms(cases, i) for i in range(trial_count)]
+    ordered = sorted(medians) if not reasons and all(v is not None for v in medians) else []
+    iqr = (
+        ordered[max(0, math.ceil(len(ordered) * 0.75) - 1)]
+        - ordered[max(0, math.ceil(len(ordered) * 0.25) - 1)]
+        if ordered
+        else None
+    )
+    return {
+        "trial_medians_ms": medians,
+        "range_ms": max(ordered) - min(ordered) if ordered else None, "iqr_ms": iqr,
+        "reason": None if ordered else "incomplete_or_unmatched_completed_cases",
+        "quantile_definition": "nearest_rank", "comparison_eligible": False,
+    }
+
+
+def _repeat_group(workload: JSONRecord, trials: list[JSONRecord], runs: list[JSONRecord]) -> JSONRecord:
+    selected, reasons = _select_repeat_trials(trials, runs)
+    cases = [_repeat_case_row(cid, selected, reasons) for cid in workload["protocol"]["case_ids"]]
+    return {
+        "workload_id": workload["workload_id"],
+        "expected_repeats": workload["repeats"],
+        "run_ids": [d["run"]["run_id"] if d else None for d in selected],
+        "cases": cases,
+        "S03": _s03_summary(cases, reasons),
+        "S04": _s04_summary(cases, len(trials), reasons),
+        "limitations": sorted(set(reasons + [
+            "repeats_are_not_independent_cases", "observed_variation_not_population_confidence",
+            "environment_comparison_gate_pending",
+        ])),
+    }
+
+
+def repetition_metrics(plan: JSONRecord, runs: list[JSONRecord]) -> list[JSONRecord]:
+    _validate_repeat_runs(plan, runs)
+    groups: list[JSONRecord] = []
     for workload in plan["experiment"]["workloads"]:
         if workload["protocol"]["kind"] != "fixed" or workload["repeats"] < 2:
             continue
         trials = [t for t in plan["trials"] if t["workload_id"] == workload["workload_id"]]
-        selected, reasons = [], []
-        for trial in trials:
-            cands = [d for d in runs if d["run"]["trial_id"] == trial["trial_id"] and d["run"]["relation"] != "resume"]
-            if len(cands) != 1:
-                reasons.append("missing_or_ambiguous_repeat")
-                selected.append(None)
-                continue
-            data = cands[0]
-            selected.append(data)
-            if data["summary"]["completeness"] != "complete":
-                reasons.append("incomplete_repeat")
-            if [r["case_id"] for r in data["requests"]] != trial["case_order"]:
-                raise EvidenceError("repetition_case_order_mismatch")
-        cases = []
-        for cid in workload["protocol"]["case_ids"]:
-            rows = [next((r for r in d["requests"] if r["case_id"] == cid), None) if d else None for d in selected]
-            quality = [r["quality_state"] if r else "missing" for r in rows]
-            latency = [
-                (r["t_terminal_ns"] - r["t_send_ns"]) / 1e6
-                if r and r["execution_state"] == "completed"
-                and r.get("t_terminal_ns") is not None and r.get("t_send_ns") is not None
-                and r["t_terminal_ns"] >= r["t_send_ns"]
-                else None
-                for r in rows
-            ]
-            cases.append({
-                "case_id": cid,
-                "quality_applicable": next((r["category"] not in ("performance", "svg") for r in rows if r), None),
-                "quality_by_repeat": quality,
-                "all_repeats_passed": all(q == "pass" for q in quality),
-                "latency_ms_by_repeat": latency,
-                "paired_latency_difference_ms": [
-                    v - latency[0] if v is not None and latency[0] is not None and not reasons else None
-                    for v in latency
-                ],
-            })
-        q_cases = [c for c in cases if c["quality_applicable"] is not False]
-        q_ready = bool(q_cases) and not reasons and all(all(q in ("pass", "fail") for q in c["quality_by_repeat"]) for c in q_cases)
-        num = sum(c["all_repeats_passed"] for c in q_cases)
-        medians = [
-            median(vals) if (vals := [c["latency_ms_by_repeat"][i] for c in cases]) and all(v is not None for v in vals) else None
-            for i in range(len(trials))
-        ]
-        ordered = sorted(medians) if not reasons and all(v is not None for v in medians) else []
-        iqr = (
-            ordered[max(0, math.ceil(len(ordered) * 0.75) - 1)]
-            - ordered[max(0, math.ceil(len(ordered) * 0.25) - 1)]
-            if ordered
-            else None
-        )
-        groups.append({
-            "workload_id": workload["workload_id"],
-            "expected_repeats": workload["repeats"],
-            "run_ids": [d["run"]["run_id"] if d else None for d in selected],
-            "cases": cases,
-            "S03": {
-                "numerator": num if q_ready else None, "denominator": len(q_cases),
-                "value": num / len(q_cases) if q_ready else None,
-                "reason": None if q_ready else "incomplete_or_unscorable_repeat_group",
-            },
-            "S04": {
-                "trial_medians_ms": medians,
-                "range_ms": max(ordered) - min(ordered) if ordered else None, "iqr_ms": iqr,
-                "reason": None if ordered else "incomplete_or_unmatched_completed_cases",
-                "quantile_definition": "nearest_rank", "comparison_eligible": False,
-            },
-            "limitations": sorted(set(reasons + [
-                "repeats_are_not_independent_cases", "observed_variation_not_population_confidence",
-                "environment_comparison_gate_pending",
-            ])),
-        })
+        groups.append(_repeat_group(workload, trials, runs))
     return groups
 
 

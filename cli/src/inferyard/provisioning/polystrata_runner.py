@@ -5,14 +5,19 @@ from __future__ import annotations
 import codecs
 from collections.abc import Callable
 from contextlib import contextmanager
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import queue
 import signal
 import subprocess
+import sys
 import threading
 import time
-from typing import Literal
+from typing import IO, TYPE_CHECKING, Literal, TypedDict, Unpack
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 from inferyard._io import taskkill_tree
 from inferyard.platforms.local_engines.detect_polystrata import resolve_polystrata_setup_script
@@ -195,180 +200,264 @@ def _split_buffer(buf: str) -> tuple[list[str], str]:
         buf = buf[cut + 1 :]
 
 
-def _run_setup(
-    root: Path, venv_python: Path, data_dir: Path, log_path: Path, *,
-    mode: Literal["text", "jsonl"], system: str, family: str | None, model: str | None,
-    context: int | None, backend: str | None, model_source: str | None, gguf_path: Path | None,
-    proxy_origin: str | None, timeout_seconds: float, emitter: ProgressEmitter,
-) -> str | None:
+class _SetupKwargs(TypedDict):
+    system: str
+    family: str | None
+    model: str | None
+    context: int | None
+    backend: str | None
+    model_source: str | None
+    gguf_path: Path | None
+    proxy_origin: str | None
+    timeout_seconds: float
+    emitter: ProgressEmitter
+
+
+@dataclass(frozen=True)
+class _SetupRequest:
+    root: Path
+    venv_python: Path
+    data_dir: Path
+    log_path: Path
+    mode: Literal["text", "jsonl"]
+    system: str
+    family: str | None
+    model: str | None
+    context: int | None
+    backend: str | None
+    model_source: str | None
+    gguf_path: Path | None
+    proxy_origin: str | None
+    timeout_seconds: float
+    emitter: ProgressEmitter
+
+
+@dataclass
+class _SetupState:
+    mode: Literal["text", "jsonl"]
+    emitter: ProgressEmitter
+    stage: str
+    step: int | None
+    last_error: str | None = None
+    last_error_meta: JSONRecord | None = None
+    human_error: str | None = None
+    last_stderr: str | None = None
+    reported_run_config: str | None = None
+
+
+@dataclass
+class _LogWriter:
+    log_file: IO[str]
+    log_bytes: int = 0
+    truncated: bool = False
+
+    def write(self, text: str) -> str:
+        cleaned = sanitize_log_line(text)
+        if not cleaned:
+            return ""
+        size = len(cleaned.encode("utf-8")) + 1
+        if self.log_bytes + size + _TRUNCATED_NOTICE_BYTES <= _MAX_LOG_BYTES:
+            self.log_file.write(cleaned + "\n")
+            self.log_file.flush()
+            self.log_bytes += size
+        elif not self.truncated:
+            self.log_file.write(_TRUNCATED_NOTICE)
+            self.log_file.flush()
+            self.log_bytes += _TRUNCATED_NOTICE_BYTES
+            self.truncated = True
+        return cleaned
+
+
+def _spawn_setup_process(
+    cmd: list[str], root: Path, env: dict[str, str], mode: Literal["text", "jsonl"]
+) -> subprocess.Popen[bytes]:
+    stderr = subprocess.PIPE if mode == "jsonl" else subprocess.STDOUT
+    if sys.platform == "win32":
+        return subprocess.Popen(
+            cmd, cwd=str(root), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=stderr, bufsize=0, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    return subprocess.Popen(
+        cmd, cwd=str(root), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=stderr, bufsize=0, start_new_session=True,
+    )
+
+
+def _start_stream_pumps(
+    proc: subprocess.Popen[bytes], mode: Literal["text", "jsonl"]
+) -> tuple[list[tuple[str, int]], queue.Queue[tuple[str, bytes | None]], list[threading.Thread]]:
+    assert proc.stdout is not None
+    stream_fds = [("out", proc.stdout.fileno())]
+    if mode == "jsonl":
+        assert proc.stderr is not None
+        stream_fds.append(("err", proc.stderr.fileno()))
+    events: queue.Queue[tuple[str, bytes | None]] = queue.Queue()
+
+    def _pump(stream_name: str, fd: int) -> None:
+        try:
+            while data := os.read(fd, 4096):
+                events.put((stream_name, data))
+        except OSError:
+            pass
+        finally:
+            events.put((stream_name, None))
+
+    threads = [threading.Thread(target=_pump, args=item, daemon=True) for item in stream_fds]
+    for thread in threads:
+        thread.start()
+    return stream_fds, events, threads
+
+
+def _handle_setup_line(state: _SetupState, writer: _LogWriter, stream_name: str, raw_line: str) -> None:
+    if state.mode == "text":
+        state.stage, state.step = parse_setup_line(writer.write(raw_line), state.stage, state.step, state.emitter)
+        return
+    if stream_name != "out":
+        if cleaned := writer.write(raw_line):
+            if err_line := _extract_human_error(cleaned):
+                state.human_error = err_line
+            else:
+                state.last_stderr = cleaned
+        return
+    parsed = parse_setup_jsonl_line(raw_line, state.stage, state.step, state.emitter, step_total=3)
+    state.stage, state.step = parsed.stage, parsed.step
+    if parsed.run_config:
+        state.reported_run_config = parsed.run_config
+    if parsed.error_detail:
+        state.last_error = sanitize_log_line(parsed.error_detail)
+        state.last_error_meta = parsed.error_meta
+        writer.write(f"[error] {state.last_error}")
+    elif not parsed.matched:
+        cleaned = writer.write(raw_line)
+        if err_line := _extract_human_error(cleaned):
+            state.human_error = err_line
+        state.stage, state.step = parse_setup_line(cleaned, state.stage, state.step, state.emitter)
+
+
+def _flush_stream_chunk(
+    decoder: codecs.IncrementalDecoder, buffers: dict[str, str], stream_name: str,
+    chunk: bytes | None, state: _SetupState, writer: _LogWriter,
+) -> None:
+    text = decoder.decode(b"" if chunk is None else chunk, final=chunk is None)
+    if text:
+        lines, buffers[stream_name] = _split_buffer(buffers[stream_name] + text)
+        for line in lines:
+            _handle_setup_line(state, writer, stream_name, line)
+    if chunk is None and buffers[stream_name]:
+        _handle_setup_line(state, writer, stream_name, buffers[stream_name])
+        buffers[stream_name] = ""
+
+
+def _drain_setup_streams(
+    proc: subprocess.Popen[bytes], pgid: int | None, req: _SetupRequest, state: _SetupState
+) -> None:
+    stream_fds, events, threads = _start_stream_pumps(proc, req.mode)
+    decoders = {name: codecs.getincrementaldecoder("utf-8")("replace") for name, _ in stream_fds}
+    buffers = {name: "" for name, _ in stream_fds}
+    open_streams = len(stream_fds)
+    deadline = time.monotonic() + float(req.timeout_seconds)
+    with req.log_path.open("w", encoding="utf-8", errors="replace", newline="\n") as log_file:
+        writer = _LogWriter(log_file)
+        while open_streams > 0:
+            if time.monotonic() > deadline:
+                terminate_process_group(proc, pgid)
+                raise _setup_err("polystrata_setup_timeout", state.stage, "timeout", log_path=req.log_path)
+            try:
+                stream_name, chunk = events.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if chunk is None:
+                open_streams -= 1
+            _flush_stream_chunk(decoders[stream_name], buffers, stream_name, chunk, state, writer)
+    for thread in threads:
+        thread.join(timeout=2.0)
+
+
+def _raise_setup_failure(rc: int, req: _SetupRequest, state: _SetupState) -> None:
+    extra: JSONRecord = {"exit_code": rc}
+    if req.mode == "jsonl":
+        if detail_msg := (state.last_error or state.human_error or state.last_stderr):
+            extra["detail"] = detail_msg[:300]
+        if state.last_error_meta:
+            extra.update(
+                {k: sanitize_log_line(v) if isinstance(v, str) else v for k, v in state.last_error_meta.items()}
+            )
+    raise _setup_err("polystrata_setup_failed", state.stage, "polystrata_setup_failed", log_path=req.log_path, **extra)
+
+
+def _prepare_setup_launch(req: _SetupRequest) -> tuple[list[str], dict[str, str], _SetupState]:
     cmd = build_setup_command(
-        root, venv_python, data_dir, system=system, family=family, model=model,
-        context=context, backend=backend, model_source=model_source, gguf_path=gguf_path,
+        req.root, req.venv_python, req.data_dir, system=req.system, family=req.family, model=req.model,
+        context=req.context, backend=req.backend, model_source=req.model_source, gguf_path=req.gguf_path,
     )
-    if mode == "jsonl" and system != "Darwin":
+    if req.mode == "jsonl" and req.system != "Darwin":
         cmd.extend(["--output", "jsonl"])
-    env = _prepare_setup_env(root, model_source=model_source, proxy_origin=proxy_origin)
-    if os.path.lexists(log_path) and (linked(log_path) or log_path.is_dir()):
+    env = _prepare_setup_env(req.root, model_source=req.model_source, proxy_origin=req.proxy_origin)
+    if os.path.lexists(req.log_path) and (linked(req.log_path) or req.log_path.is_dir()):
         raise PreparationError("output_exists")
-
-    current_stage = "downloading_model" if mode == "jsonl" else "setup_engine"
-    current_step: int | None = 2 if mode == "jsonl" else 3
-    step_total = 3 if mode == "jsonl" else 4
-    emitter.update(
-        current_stage, 0, None, step=current_step, step_total=step_total, force=True,
-        detail=f"acquiring PolyStrata model {family}/{model}" if mode == "jsonl" else "running PolyStrata setup.py",
+    is_jsonl = req.mode == "jsonl"
+    state = _SetupState(
+        mode=req.mode, emitter=req.emitter,
+        stage="downloading_model" if is_jsonl else "setup_engine",
+        step=2 if is_jsonl else 3,
     )
+    req.emitter.update(
+        state.stage, 0, None, step=state.step, step_total=3 if is_jsonl else 4, force=True,
+        detail=f"acquiring PolyStrata model {req.family}/{req.model}" if is_jsonl else "running PolyStrata setup.py",
+    )
+    return cmd, env, state
 
-    popen_kwargs: dict[str, object] = {
-        "cwd": str(root), "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
-        "stderr": subprocess.PIPE if mode == "jsonl" else subprocess.STDOUT, "bufsize": 0,
-        **({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}),
-    }
 
-    proc: subprocess.Popen | None = None
+def _cleanup_setup_process(proc: subprocess.Popen[bytes] | None, pgid: int | None) -> None:
+    if proc is None:
+        return
+    if proc.poll() is None or (pgid is not None and _pgid_alive(pgid)):
+        terminate_process_group(proc, pgid)
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            _ignore_oserror(pipe.close)
+
+
+def _wait_setup_process(proc: subprocess.Popen[bytes], pgid: int | None, req: _SetupRequest, state: _SetupState) -> int:
+    try:
+        return proc.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        terminate_process_group(proc, pgid)
+        raise _setup_err("polystrata_setup_timeout", state.stage, "timeout", log_path=req.log_path) from None
+
+
+def _run_setup(req: _SetupRequest) -> str | None:
+    cmd, env, state = _prepare_setup_launch(req)
+    proc: subprocess.Popen[bytes] | None = None
     pgid: int | None = None
-    last_error = human_error = last_stderr = reported_run_config = None
-    last_error_meta: dict[str, object] | None = None
-    log_bytes, truncated = 0, False
-
     with _sigterm_cancel_guard():
         try:
             try:
-                proc = subprocess.Popen(cmd, **popen_kwargs)
+                proc = _spawn_setup_process(cmd, req.root, env, req.mode)
             except OSError as exc:
-                raise _setup_err("polystrata_setup_failed", current_stage, classify_os_error(exc)) from None
-            if os.name != "nt":
-                pgid = proc.pid
-            assert proc.stdout is not None
-            stream_fds = [("out", proc.stdout.fileno())]
-            if mode == "jsonl":
-                assert proc.stderr is not None
-                stream_fds.append(("err", proc.stderr.fileno()))
-
-            events: queue.Queue[tuple[str, bytes | None]] = queue.Queue()
-
-            def _pump(stream_name: str, fd: int) -> None:
-                try:
-                    while data := os.read(fd, 4096):
-                        events.put((stream_name, data))
-                except OSError:
-                    pass
-                finally:
-                    events.put((stream_name, None))
-
-            threads = [threading.Thread(target=_pump, args=item, daemon=True) for item in stream_fds]
-            for t in threads:
-                t.start()
-
-            decoders = {n: codecs.getincrementaldecoder("utf-8")("replace") for n, _ in stream_fds}
-            buffers = {n: "" for n, _ in stream_fds}
-            open_streams = len(stream_fds)
-            deadline = time.monotonic() + float(timeout_seconds)
-
-            with log_path.open("w", encoding="utf-8", errors="replace", newline="\n") as log_file:
-                def _write_log(text: str) -> str:
-                    nonlocal log_bytes, truncated
-                    cleaned = sanitize_log_line(text)
-                    if not cleaned:
-                        return ""
-                    size = len(cleaned.encode("utf-8")) + 1
-                    if log_bytes + size + _TRUNCATED_NOTICE_BYTES <= _MAX_LOG_BYTES:
-                        log_file.write(cleaned + "\n")
-                        log_file.flush()
-                        log_bytes += size
-                    elif not truncated:
-                        log_file.write(_TRUNCATED_NOTICE)
-                        log_file.flush()
-                        log_bytes += _TRUNCATED_NOTICE_BYTES
-                        truncated = True
-                    return cleaned
-
-                def _handle_line(stream_name: str, raw_line: str) -> None:
-                    nonlocal current_stage, current_step, last_error, last_error_meta
-                    nonlocal human_error, last_stderr, reported_run_config
-                    if mode == "text":
-                        current_stage, current_step = parse_setup_line(
-                            _write_log(raw_line), current_stage, current_step, emitter
-                        )
-                        return
-                    if stream_name == "out":
-                        parsed = parse_setup_jsonl_line(
-                            raw_line, current_stage, current_step, emitter, step_total=3
-                        )
-                        current_stage, current_step = parsed.stage, parsed.step
-                        if parsed.run_config:
-                            reported_run_config = parsed.run_config
-                        if parsed.error_detail:
-                            last_error = sanitize_log_line(parsed.error_detail)
-                            last_error_meta = parsed.error_meta
-                            _write_log(f"[error] {last_error}")
-                        elif not parsed.matched:
-                            cleaned = _write_log(raw_line)
-                            if err_line := _extract_human_error(cleaned):
-                                human_error = err_line
-                            current_stage, current_step = parse_setup_line(
-                                cleaned, current_stage, current_step, emitter
-                            )
-                    elif cleaned := _write_log(raw_line):
-                        if err_line := _extract_human_error(cleaned):
-                            human_error = err_line
-                        else:
-                            last_stderr = cleaned
-
-                while open_streams > 0:
-                    if time.monotonic() > deadline:
-                        terminate_process_group(proc, pgid)
-                        raise _setup_err("polystrata_setup_timeout", current_stage, "timeout", log_path=log_path)
-                    try:
-                        stream_name, chunk = events.get(timeout=0.2)
-                    except queue.Empty:
-                        continue
-                    if chunk is None:
-                        open_streams -= 1
-                    text = decoders[stream_name].decode(b"" if chunk is None else chunk, final=chunk is None)
-                    if text:
-                        lines, buffers[stream_name] = _split_buffer(buffers[stream_name] + text)
-                        for line in lines:
-                            _handle_line(stream_name, line)
-                    if chunk is None and buffers[stream_name]:
-                        _handle_line(stream_name, buffers[stream_name])
-                        buffers[stream_name] = ""
-
-            for t in threads:
-                t.join(timeout=2.0)
-            try:
-                rc = proc.wait(timeout=5.0)
-            except subprocess.TimeoutExpired:
-                terminate_process_group(proc, pgid)
-                raise _setup_err("polystrata_setup_timeout", current_stage, "timeout", log_path=log_path) from None
+                raise _setup_err("polystrata_setup_failed", state.stage, classify_os_error(exc)) from None
+            pgid = proc.pid if os.name != "nt" else None
+            _drain_setup_streams(proc, pgid, req, state)
+            rc = _wait_setup_process(proc, pgid, req, state)
         except (KeyboardInterrupt, _SetupCancelled):
             if proc is not None:
                 terminate_process_group(proc, pgid)
-            raise _setup_err("polystrata_setup_cancelled", current_stage, "cancelled", log_path=log_path, code=130) from None
+            raise _setup_err("polystrata_setup_cancelled", state.stage, "cancelled", log_path=req.log_path, code=130) from None
         finally:
-            if proc is not None and (proc.poll() is None or (pgid is not None and _pgid_alive(pgid))):
-                terminate_process_group(proc, pgid)
-            for pipe in (proc.stdout, proc.stderr) if proc is not None else ():
-                if pipe is not None:
-                    _ignore_oserror(pipe.close)
-
+            _cleanup_setup_process(proc, pgid)
     if rc != 0:
-        extra: dict[str, object] = {"exit_code": rc}
-        if mode == "jsonl":
-            if detail_msg := (last_error or human_error or last_stderr):
-                extra["detail"] = detail_msg[:300]
-            if last_error_meta:
-                extra.update({k: sanitize_log_line(v) if isinstance(v, str) else v for k, v in last_error_meta.items()})
-        raise _setup_err("polystrata_setup_failed", current_stage, "polystrata_setup_failed", log_path=log_path, **extra)
-    return reported_run_config
+        _raise_setup_failure(rc, req, state)
+    return state.reported_run_config
 
 
-def run_setup_process(out: Path, venv_python: Path, data_dir: Path, **kw) -> Path:
+def run_setup_process(out: Path, venv_python: Path, data_dir: Path, **kw: Unpack[_SetupKwargs]) -> Path:
     log_path = out / SETUP_LOG_NAME
-    _run_setup(out, venv_python, data_dir, log_path, mode="text", **kw)
+    _run_setup(_SetupRequest(root=out, venv_python=venv_python, data_dir=data_dir, log_path=log_path, mode="text", **kw))
     return log_path
 
 
-def run_jsonl_setup(inst_root: Path, venv_py: Path, data_path: Path, log_path: Path, **kw) -> str | None:
+def run_jsonl_setup(
+    inst_root: Path, venv_py: Path, data_path: Path, log_path: Path, **kw: Unpack[_SetupKwargs]
+) -> str | None:
     """Execute PolyStrata setup.py (JSONL on Linux/Windows, human on macOS) and return run_config."""
-    return _run_setup(inst_root, venv_py, data_path, log_path, mode="jsonl", **kw)
+    return _run_setup(_SetupRequest(root=inst_root, venv_python=venv_py, data_dir=data_path, log_path=log_path, mode="jsonl", **kw))

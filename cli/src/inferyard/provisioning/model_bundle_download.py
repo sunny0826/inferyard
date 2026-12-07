@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 import httpx
 
-from inferyard.contracts.json_digest import digest as canonical_digest
+from inferyard.contracts.json_digest import JSONRecord, digest as canonical_digest
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError
 from inferyard.platforms.model_assets import DEFINITION as MODEL_ASSETS_DEFINITION, is_asset
@@ -76,12 +76,12 @@ def _ensure_parent_dirs(output, rel_dir: PurePosixPath) -> None:
 
 
 def _download_staged_files(
-    client: httpx.Client, output, items: list[tuple[str, str, str, int | None, str | None]],
+    client: httpx.Client, output: ResumeDirectory, items: list[tuple[str, str, str, int | None, str | None]],
     token: str | None, *, emitter: ProgressEmitter, resume: bool,
-) -> tuple[list[dict], int]:
+) -> tuple[list[JSONRecord], int]:
     headers = {"Accept-Encoding": "identity", **({"Authorization": f"Bearer {token}"} if token is not None else {})}
-    known_sizes = [item[3] for item in items]
-    combined_total = sum(known_sizes) if known_sizes and all(isinstance(s, int) and s > 0 for s in known_sizes) else None
+    known_sizes = [item[3] for item in items if isinstance(item[3], int) and item[3] > 0]
+    combined_total = sum(known_sizes) if known_sizes and len(known_sizes) == len(items) else None
     offset, downloaded = 0, []
     for rel_path, url, part_name, expected_size, expected_sha256 in items:
         size, digest = download_resumable_part(
@@ -95,14 +95,14 @@ def _download_staged_files(
         downloaded.append((rel_path, part_name, size, digest))
 
     emitter.update("preparing", offset, combined_total or offset)
-    entries: list[dict] = []
+    entries: list[JSONRecord] = []
     for rel_path, part_name, size, digest in downloaded:
         rel_posix = PurePosixPath(rel_path)
         _ensure_parent_dirs(output, rel_posix.parent)
         os.rename(output.path / part_name, output.path.joinpath(*rel_posix.parts))
         entries.append({"path": rel_path, "sha256": digest, "size": size})
     sync_directory(output.path)
-    entries.sort(key=lambda item: item["path"])
+    entries.sort(key=lambda item: str(item["path"]))
     return entries, offset
 
 

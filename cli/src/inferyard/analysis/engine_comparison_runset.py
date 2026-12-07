@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 
 from inferyard.analysis.engine_comparison_v2 import (
     DUPLICATE_ATTEMPT, HISTORY_IDENTITY_ERROR, REJECTION_CLASSIFICATIONS, RUN_PLAN_MISMATCH,
@@ -133,7 +134,7 @@ def _bundle_groups(
                 continue
             run_id = entry["run"]["run_id"]
             groups[slot.bundle_key]["left" if slot.side == "a" else "right"].append(run_id)
-            by_key_block.setdefault((slot.bundle_key, block), run_id)
+            by_key_block.setdefault((slot.bundle_key, block), str(run_id))
     for key, group in groups.items():
         for pair in range(1, block_count // 2 + 1):
             left_block, right_block = pair * 2 - 1, pair * 2
@@ -147,55 +148,47 @@ def _bundle_groups(
     return groups
 
 
+@dataclass
+class _RunSetState:
+    run_set: JSONRecord
+    seen: dict[str, JSONRecord] = field(default_factory=dict)
+    rejected: set[str] = field(default_factory=set)
+    duplicate_paths: set[tuple[str | None, str]] = field(default_factory=set)
+
+
 def _record_duplicate(
-    run_set: JSONRecord, reported: set[tuple[str | None, str]], trial_id, run_id, path, detail
+    state: _RunSetState, trial_id: JSONValue, run_id: JSONValue, path: JSONValue, detail: str
 ) -> None:
-    key = (run_id, str(path))
-    if key not in reported:
-        reported.add(key)
-        run_set["duplicates"].append(
+    key = (run_id if isinstance(run_id, str) else None, str(path))
+    if key not in state.duplicate_paths:
+        state.duplicate_paths.add(key)
+        state.run_set["duplicates"].append(
             {"trial_id": trial_id, "run_id": run_id, "path": str(path), "detail": detail}
         )
 
 
-def _register_identity(entry: JSONRecord, state: JSONRecord) -> None:
+def _register_identity(entry: JSONRecord, state: _RunSetState) -> None:
     run = entry["run"]
-    if (run_id := run["run_id"]) is None:
+    if not isinstance(run_id := run["run_id"], str):
         return
-    seen, rejected, reported, run_set = (
-        state["seen"], state["rejected"], state["duplicate_paths"], state["run_set"],
-    )
-    if run_id in seen:
-        for item in (seen[run_id], entry):
-            _record_duplicate(
-                run_set, reported, item["run"]["trial_id"], run_id, item.get("path"),
-                "duplicate_run_id",
-            )
-            rejected.add(item["run"]["trial_id"])
+    if run_id in state.seen:
+        for item in (state.seen[run_id], entry):
+            _record_duplicate(state, item["run"]["trial_id"], run_id, item.get("path"), "duplicate_run_id")
+            state.rejected.add(str(item["run"]["trial_id"]))
         return
-    seen[run_id] = entry
+    state.seen[run_id] = entry
 
 
-def build_run_set(
-    plan: JSONRecord, slots: tuple[Slot, ...], runs: list[JSONRecord],
-    rejections: tuple[JSONRecord, ...] | list[JSONRecord], *, plan_hash_ok: bool,
-) -> JSONRecord:
-    diagnostics: list[JSONRecord] = []
-    if not plan_hash_ok:
-        append_diagnostic(diagnostics, PLAN_HASH_MISMATCH, detail="batch_plan_mismatch")
-    run_set: JSONRecord = {
-        "expected_trials": [s.trial_id for s in slots], "observed_runs": [], "missing": [],
-        "unplanned": [], "mismatched": [], "duplicates": [],
-    }
-    by_slot = {s.trial_id: s for s in slots}
+def _classify_runs(
+    plan: JSONRecord, by_slot: dict[str, Slot], runs: list[JSONRecord], state: _RunSetState
+) -> dict[str, list[JSONRecord]]:
     by_trial: dict[str, list[JSONRecord]] = {}
-    rejected: set[str] = set()
-    state = {"run_set": run_set, "seen": {}, "rejected": rejected, "duplicate_paths": set()}
-    experiment = plan["experiment"]
+    experiment, run_set = plan["experiment"], state.run_set
     for entry in runs:
         run = entry["run"]
-        slot = by_slot.get(run["trial_id"])
-        label = {
+        trial_id = str(run["trial_id"])
+        slot = by_slot.get(trial_id)
+        label: JSONRecord = {
             "trial_id": run["trial_id"], "run_id": run["run_id"], "path": str(entry.get("path")),
             "workload_id": None if slot is None else slot.workload_id,
             "block": None if slot is None else slot.block,
@@ -207,7 +200,7 @@ def build_run_set(
             run_set["mismatched"].append(
                 {**label, "detail": entry["identity_error"], "error": entry.get("identity_error_detail")}
             )
-            rejected.add(run["trial_id"])
+            state.rejected.add(trial_id)
             _register_identity(entry, state)
             continue
         if slot is None:
@@ -221,7 +214,7 @@ def build_run_set(
             or run["experiment_id"] != experiment["experiment_id"]
             or run["definition_versions"] != experiment["definition_versions"]
         )
-        duplicate = run["run_id"] in state["seen"]
+        duplicate = run["run_id"] in state.seen
         _register_identity(entry, state)
         if plan_mismatch:
             run_set["mismatched"].append(
@@ -230,12 +223,19 @@ def build_run_set(
                     "path": str(entry.get("path")), "detail": RUN_PLAN_MISMATCH,
                 }
             )
-            rejected.add(run["trial_id"])
+            state.rejected.add(trial_id)
         elif not duplicate:
-            by_trial.setdefault(run["trial_id"], []).append(entry)
+            by_trial.setdefault(trial_id, []).append(entry)
+    return by_trial
+
+
+def _classify_rejections(
+    by_slot: dict[str, Slot], rejections: Sequence[JSONRecord], state: _RunSetState, diagnostics: list[JSONRecord]
+) -> None:
+    run_set = state.run_set
     for rej in rejections:
         trial_id, reason = rej.get("trial_id"), rej.get("reason")
-        slot = by_slot.get(trial_id)
+        slot = by_slot.get(trial_id) if isinstance(trial_id, str) else None
         _register_identity(
             {"run": {"trial_id": trial_id, "run_id": rej.get("run_id")}, "path": rej.get("path")},
             state,
@@ -249,20 +249,21 @@ def build_run_set(
             )
             continue
         if slot is None:
-            canonical = reason if reason in REJECTION_CLASSIFICATIONS else HISTORY_IDENTITY_ERROR
+            canonical = reason if isinstance(reason, str) and reason in REJECTION_CLASSIFICATIONS else HISTORY_IDENTITY_ERROR
             append_diagnostic(
                 diagnostics, canonical, trial_id=trial_id, run_id=rej.get("run_id"),
                 path=rej.get("path"), detail=rej.get("detail"), error=rej.get("error"),
             )
             continue
-        rejected.add(slot.trial_id)
+        state.rejected.add(slot.trial_id)
         run_set["observed_runs"].append(
             {**slot_label(slot), "run_id": rej.get("run_id"), "path": rej.get("path")}
         )
         if reason == DUPLICATE_ATTEMPT:
+            detail = rej.get("detail")
             _record_duplicate(
-                run_set, state["duplicate_paths"], slot.trial_id, rej.get("run_id"),
-                rej.get("path"), rej.get("detail") or "duplicate_trial_attempt",
+                state, slot.trial_id, rej.get("run_id"), rej.get("path"),
+                detail if isinstance(detail, str) and detail else "duplicate_trial_attempt",
             )
         else:
             run_set["mismatched"].append(
@@ -276,23 +277,30 @@ def build_run_set(
                     "error": rej.get("error"),
                 }
             )
-    extra_rejections = [
-        {
-            "reason": RUN_PLAN_MISMATCH if r["detail"] == RUN_PLAN_MISMATCH else HISTORY_IDENTITY_ERROR,
-            **r,
-        }
+
+
+def _extra_rejections(run_set: JSONRecord) -> list[JSONRecord]:
+    rows: list[JSONRecord] = [
+        {"reason": RUN_PLAN_MISMATCH if r["detail"] == RUN_PLAN_MISMATCH else HISTORY_IDENTITY_ERROR, **r}
         for r in run_set["mismatched"]
     ]
-    extra_rejections += [{"reason": UNPLANNED_TRIAL, **r} for r in run_set["unplanned"]]
-    extra_rejections += [
+    rows += [{"reason": UNPLANNED_TRIAL, **r} for r in run_set["unplanned"]]
+    rows += [
         {"reason": DUPLICATE_ATTEMPT, **r}
         for r in run_set["duplicates"]
         if r["detail"] == "duplicate_run_id"
     ]
-    history_stop = comparison_history_stop(plan, runs, [*rejections, *extra_rejections])
+    return rows
+
+
+def _select_slot_attempts(
+    slots: tuple[Slot, ...], by_trial: dict[str, list[JSONRecord]],
+    state: _RunSetState, history_stop: JSONRecord | None,
+) -> dict[str, JSONRecord]:
     selected: dict[str, JSONRecord] = {}
+    run_set = state.run_set
     for slot in slots:
-        if slot.trial_id in rejected:
+        if slot.trial_id in state.rejected:
             continue
         attempts = by_trial.get(slot.trial_id, [])
         if not attempts:
@@ -311,6 +319,13 @@ def build_run_set(
         pos = {tid: i for i, tid in enumerate(run_set["expected_trials"])}
         if (stop_index := pos.get(stop_trial_id)) is not None:
             run_set["missing"] = [r for r in run_set["missing"] if pos.get(r["trial_id"], -1) <= stop_index]
+    return selected
+
+
+def _collect_run_set_diagnostics(
+    slots: tuple[Slot, ...], run_set: JSONRecord, selected: dict[str, JSONRecord],
+    history_stop: JSONRecord | None, diagnostics: list[JSONRecord],
+) -> list[JSONRecord]:
     for row in run_set["missing"]:
         append_diagnostic(diagnostics, PLANNED_RUN_MISSING, trial_id=row["trial_id"], workload_id=row["workload_id"])
     for row in run_set["unplanned"]:
@@ -333,10 +348,31 @@ def build_run_set(
     handoff = _handoff_rows(slots, selected, diagnostics)
     if history_stop is not None:
         append_diagnostic(
-            diagnostics, history_stop["reason"], trial_id=history_stop.get("trial_id"),
+            diagnostics, str(history_stop["reason"]), trial_id=history_stop.get("trial_id"),
             run_id=history_stop.get("run_id"), detail=history_stop.get("detail"),
             error=history_stop.get("error"),
         )
+    return handoff
+
+
+def build_run_set(
+    plan: JSONRecord, slots: tuple[Slot, ...], runs: list[JSONRecord],
+    rejections: tuple[JSONRecord, ...] | list[JSONRecord], *, plan_hash_ok: bool,
+) -> JSONRecord:
+    diagnostics: list[JSONRecord] = []
+    if not plan_hash_ok:
+        append_diagnostic(diagnostics, PLAN_HASH_MISMATCH, detail="batch_plan_mismatch")
+    run_set: JSONRecord = {
+        "expected_trials": [s.trial_id for s in slots], "observed_runs": [], "missing": [],
+        "unplanned": [], "mismatched": [], "duplicates": [],
+    }
+    by_slot = {s.trial_id: s for s in slots}
+    state = _RunSetState(run_set=run_set)
+    by_trial = _classify_runs(plan, by_slot, runs, state)
+    _classify_rejections(by_slot, rejections, state, diagnostics)
+    history_stop = comparison_history_stop(plan, runs, [*rejections, *_extra_rejections(run_set)])
+    selected = _select_slot_attempts(slots, by_trial, state, history_stop)
+    handoff = _collect_run_set_diagnostics(slots, run_set, selected, history_stop, diagnostics)
     return {
         "run_set": run_set,
         "handoff": {

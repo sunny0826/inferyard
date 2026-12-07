@@ -55,13 +55,17 @@ class ExtensionTransport(PrismTransportBase):
 
     async def slots(self) -> JSONRows:
         rows = await self.management("/slots")
-        if (
-            not isinstance(rows, list) or len(rows) != self.concurrency
-            or any(not isinstance(r, dict) or type(r.get("id")) is not int or type(r.get("is_processing")) is not bool for r in rows)
-            or sorted(r["id"] for r in rows) != list(range(self.concurrency))
-        ):
+        if not isinstance(rows, list) or len(rows) != self.concurrency:
             raise PreflightError("extension_slot_identity_unverified")
-        return sorted(rows, key=lambda r: r["id"])
+        verified: JSONRows = []
+        for row in rows:
+            if not isinstance(row, dict) or type(row.get("id")) is not int or type(row.get("is_processing")) is not bool:
+                raise PreflightError("extension_slot_identity_unverified")
+            verified.append(row)
+        ordered = sorted(verified, key=lambda r: int(r["id"]))
+        if [r["id"] for r in ordered] != list(range(self.concurrency)):
+            raise PreflightError("extension_slot_identity_unverified")
+        return ordered
 
     async def verify(self, *, tools: bool = False) -> JSONRecord:
         cfg = self.config

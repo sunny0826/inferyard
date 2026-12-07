@@ -11,11 +11,16 @@ import math
 import shutil
 import subprocess
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING
 
 from inferyard.errors import PreflightError
 from inferyard.platforms.device_gpu import _no_window_flags
 from inferyard.platforms.identity import process_start_ticks
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 COLLECTOR = "nvidia-gpu-memory.v1"
 METRIC = "service_gpu_memory"
@@ -92,28 +97,34 @@ class NvidiaGpuMemory:
             self.executor.shutdown(wait=False, cancel_futures=True)
             self.executor = None
 
-    def read(self, pid, ticks, workers, phase, request_id) -> dict:
+    def read(
+        self, pid: int, ticks: int, workers: Sequence[tuple[int, int]], phase: str, request_id: str | None
+    ) -> JSONRecord:
         import psutil
 
         started, value, reason = self.clock(), None, None
-        try:
-            pids = attributed_pids(pid, ticks, workers)
-            proc = self.run(
-                [self.executable, *QUERY_ARGS], capture_output=True, text=True,
-                timeout=QUERY_TIMEOUT_S, check=False, creationflags=_no_window_flags(),
-            )
-            if proc.returncode != 0:
-                reason = "source_unavailable"
-            else:
-                value, reason = parse_compute_apps(proc.stdout, pids)
-            if process_start_ticks(pid) != ticks:
-                value, reason = None, "source_changed"
-        except subprocess.TimeoutExpired:
-            reason = "source_timeout"
-        except PreflightError, psutil.NoSuchProcess:
-            reason = "source_changed"
-        except OSError, psutil.Error, subprocess.SubprocessError:
+        executable = self.executable
+        if executable is None:
             reason = "source_unavailable"
+        else:
+            try:
+                pids = attributed_pids(pid, ticks, workers)
+                proc = self.run(
+                    [executable, *QUERY_ARGS], capture_output=True, text=True,
+                    timeout=QUERY_TIMEOUT_S, check=False, creationflags=_no_window_flags(),
+                )
+                if proc.returncode != 0:
+                    reason = "source_unavailable"
+                else:
+                    value, reason = parse_compute_apps(proc.stdout, pids)
+                if process_start_ticks(pid) != ticks:
+                    value, reason = None, "source_changed"
+            except subprocess.TimeoutExpired:
+                reason = "source_timeout"
+            except PreflightError, psutil.NoSuchProcess:
+                reason = "source_changed"
+            except OSError, psutil.Error, subprocess.SubprocessError:
+                reason = "source_unavailable"
         return {
             "phase": phase, "request_id": request_id, "metric_name": METRIC,
             "value": None if reason else value, "unit": "bytes", "source": SOURCE,

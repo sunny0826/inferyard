@@ -176,7 +176,7 @@ def _validate_categories(run: JsonObject, dashboard: JsonObject, path: str) -> N
         raise ContractError(path + ".categories", "duplicate category")
     quality = dashboard["quality"]
     for key in ("numerator", "denominator", "excluded"):
-        if quality[key] != sum(category["rate"][key] for category in categories):
+        if quality[key] != sum(v for category in categories if isinstance(v := category["rate"][key], int)):
             raise ContractError(f"{path}.quality.{key}", "must equal the sum of category counts")
     if quality["numerator"] > quality["denominator"]:
         raise ContractError(path + ".quality.numerator", "exceeds denominator")

@@ -59,7 +59,8 @@ def bundle_key(bundle: JSONRecord) -> str:
 def _parsed_workloads(workloads: list[JSONRecord]) -> list[tuple[int, str, str, JSONRecord]]:
     parsed = []
     for workload in workloads:
-        if (match := _SLOT.fullmatch(workload.get("workload_id", ""))) is None:
+        workload_id = workload.get("workload_id", "")
+        if not isinstance(workload_id, str) or (match := _SLOT.fullmatch(workload_id)) is None:
             raise ContractError("plan.workloads.workload_id", "workload id must be block-NN-[ab]-<bundle>")
         parsed.append((int(match[1]), match[2], match[3], workload))
     return parsed
@@ -198,7 +199,7 @@ def _experiment_id(left: str | None, right: str | None, override: str | None) ->
         if not _IDENTIFIER.fullmatch(override):
             raise ContractError("compare_plan.experiment_id", "invalid experiment id")
         return override
-    parts = [re.sub(r"[^A-Za-z0-9_.:-]+", "-", side).strip("-") or "engine" for side in (left, right)]
+    parts = [re.sub(r"[^A-Za-z0-9_.:-]+", "-", side or "").strip("-") or "engine" for side in (left, right)]
     return ("engine-compare-" + "-vs-".join(parts))[:128]
 
 
