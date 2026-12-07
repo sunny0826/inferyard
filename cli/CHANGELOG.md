@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.43
+
+- fix(studio): allow uv fallback on lagging CN mirror and guard expired Draw elements (#442)
+
 ## 0.0.42
 
 - feat(studio): update MyGo to v0.11.1 and add local Kubai Line icon hover motion (#440)
