@@ -378,12 +378,9 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 	}
 	if failure != nil {
 		if launchCleanup == nil {
-			if s.startingServices[serviceID] == launchDone {
-				delete(s.startingServices, serviceID)
-			}
 			s.mu.Unlock()
-			close(launchDone)
 			releasePort()
+			clearLaunchDone()
 			return EngineState{}, failure
 		}
 		s.mu.Unlock()

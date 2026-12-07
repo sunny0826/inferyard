@@ -296,18 +296,18 @@ func (s *Service) StopEngine() (EngineState, *ApiError) {
 			s.mu.Unlock()
 			return EngineState{}, Err("run_active")
 		}
+		if s.engine != nil && isActiveServiceState(s.engine.state.State) {
+			s.stopEngineLocked(s.engine)
+			st := clone(s.engine.state)
+			s.mu.Unlock()
+			return st, nil
+		}
+		if waitLaunch := s.startingEngineDone; waitLaunch != nil {
+			s.mu.Unlock()
+			<-waitLaunch
+			continue
+		}
 		if s.engine != nil {
-			if isActiveServiceState(s.engine.state.State) {
-				s.stopEngineLocked(s.engine)
-				st := clone(s.engine.state)
-				s.mu.Unlock()
-				return st, nil
-			}
-			if waitLaunch := s.startingEngineDone; waitLaunch != nil {
-				s.mu.Unlock()
-				<-waitLaunch
-				continue
-			}
 			st := clone(s.engine.state)
 			s.mu.Unlock()
 			return st, nil
@@ -361,7 +361,7 @@ func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
 				if isActiveServiceState(s.engine.state.State) {
 					entry = s.engine
 				}
-			} else {
+			} else if s.startingEngineDone == nil {
 				for _, st := range s.managedServicesLocked() {
 					if st.ServiceID != "" {
 						if e := s.services[st.ServiceID]; e != nil && isActiveServiceState(e.state.State) {
@@ -377,8 +377,11 @@ func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
 			return []*engineEntry{entry}, nil
 		},
 		func() <-chan struct{} {
-			if s.engine != nil {
+			if s.startingEngineDone != nil {
 				return s.startingEngineDone
+			}
+			if s.engine != nil {
+				return nil
 			}
 			return s.anyPendingLaunchLocked()
 		},

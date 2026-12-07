@@ -313,12 +313,9 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 	delete(s.reservedPorts, port)
 	if failure != nil {
 		if launchCleanup == nil {
-			if s.startingEngineDone == launchDone {
-				s.startingEngineDone = nil
-			}
 			s.mu.Unlock()
-			close(launchDone)
 			releaseProcessPort(port)
+			clearLaunchDone()
 			s.postSetupWG.Done()
 			return EngineState{}, nil, failure
 		}
