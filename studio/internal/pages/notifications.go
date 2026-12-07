@@ -326,7 +326,7 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 				}
 				ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).Height(14).Padding(0, 3).Radius(t.Radius.Full).
 					Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					ui.Text(c, countText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(ui.Hex("#ffffff")).SingleLine()
+					ui.Text(c, countText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(solidContrastFg(badgeBg)).SingleLine()
 				})
 			}
 		})

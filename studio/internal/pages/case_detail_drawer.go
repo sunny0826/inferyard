@@ -93,10 +93,10 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 		if back.Clicked() || back.OverlayShortcut(0, ui.KeyEscape) {
 			*open = false
 		}
-		if item.OnPrev != nil && back.OverlayShortcut(0, ui.KeyLeft) {
+		if item.OnPrev != nil && back.OverlayShortcut(ui.Alt, ui.KeyLeft) {
 			item.OnPrev()
 		}
-		if item.OnNext != nil && back.OverlayShortcut(0, ui.KeyRight) {
+		if item.OnNext != nil && back.OverlayShortcut(ui.Alt, ui.KeyRight) {
 			item.OnNext()
 		}
 		back.Children(func() {

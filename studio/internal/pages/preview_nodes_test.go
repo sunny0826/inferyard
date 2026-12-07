@@ -30,7 +30,7 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing_install")))
 	tt.Frame()
 	settleMotion(tt)
-	assertHasTexts(t, tt, "nodes_pairing_install", "curl -fsSL http://192.168.1.25:48860/839204 | sh", "局域网 · 192.168.1.25")
+	assertHasTexts(t, tt, "nodes_pairing_install", "curl -fsSL http://192.168.1.25:48860/839204 | sh", l10n.TR("common.lan")+" · 192.168.1.25")
 	click(t, tt, "Windows")
 	tt.Frame()
 	if p.state.nodes.pairOS != 1 || !tt.HasText("irm http://192.168.1.25:48860/839204 | iex") {
@@ -39,7 +39,7 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing_confirm")))
 	tt.Frame()
-	click(t, tt, "确认接入并进入该机器")
+	click(t, tt, l10n.TR("nodes.pairing.approve"))
 	if p.state.nodes.activeID != previewWinNodeID || p.state.nodes.addOpen {
 		t.Fatalf("pairing approval failed: active=%q open=%v", p.state.nodes.activeID, p.state.nodes.addOpen)
 	}
@@ -49,7 +49,7 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 	if !tt.HasText("http://127.0.0.1:18001/v1") || len(p.state.nodes.tunnels) != 2 {
 		t.Fatalf("remote tunnels missing")
 	}
-	click(t, tt, "日志")
+	click(t, tt, l10n.TR("services.card.action.log"))
 	tt.Frame()
 	if !tt.HasText("preview logs for qwen-win") || p.state.service != nil {
 		t.Fatalf("remote logs did not use preview data")
@@ -61,7 +61,7 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 		t.Fatal("preview close tunnel did not stay in memory")
 	}
 
-	p.loadScene(previewSceneIndex(t, "报告 · 跨机同屏并排对比"))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_report_compare")))
 	tt.Frame()
 	assertHasTexts(t, tt, "nodes_report_compare", compareMissing, "980.0 ms", "31.2 tok/s", "Qwen3-32B-Q8_0")
 	for _, dead := range []string{"峰值工作集", "峰值温度", "TTFT"} {
@@ -111,7 +111,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_library")))
 	tt.Frame()
-	if _, dupNav := tt.AccessByRole(ui.RoleButton, "机器"); dupNav {
+	if _, dupNav := tt.AccessByRole(ui.RoleButton, l10n.TR("reports.detail.profile.machine")); dupNav {
 		t.Fatal("primary navigation must not duplicate machine switcher")
 	}
 	assertHasTexts(t, tt, "remote_library", "Qwen3.8-Flash-Next Coder (IQ1_M)", "Qwen3-14B-Q4_K_M.gguf")
@@ -122,64 +122,65 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 		t.Fatalf("expected seeded remote download completed: tasks=%+v", win.Downloads)
 	}
 
-	click(t, tt, "模型")
+	click(t, tt, l10n.TR("nav.models"))
 	tt.Frame()
 	assertHasTexts(t, tt, "remote-models", l10n.TR("nodes.lib.fit.vram"))
-	click(t, tt, "添加远端模型目录")
+	click(t, tt, l10n.TR("nodes.lib.add_model_dir"))
 	tt.Frame()
 	p.state.nodes.addDirDraft = `E:\LLM-Models`
 	tt.Frame()
-	click(t, tt, "添加目录")
+	click(t, tt, l10n.TR("nodes.lib.add_dir_confirm"))
 	tt.Frame()
 	win, _ = p.state.findNode(previewWinNodeID)
 	if len(win.Record.ExtraModelsRoots) != 1 || !tt.HasText(`E:\LLM-Models`) {
 		t.Fatalf("expected added remote model root: %+v", win.Record.ExtraModelsRoots)
 	}
 
-	click(t, tt, "可用机器")
+	click(t, tt, l10n.TR("nodes.switcher.list_aria"))
 	tt.Frame()
-	if !p.state.nodes.switcherOpen || !tt.HasText("3/4 在线") {
+	if !p.state.nodes.switcherOpen || !tt.HasText(l10n.TRf("nodes.popover.summary", "online", 3, "total", 4)) {
 		t.Fatalf("expected switcher popover open with 4 machines")
 	}
+	requireRole(t, tt, ui.RoleButton, l10n.TR("nodes.switcher.add"))
 	if _, hasLocalDel := tt.AccessByRole(ui.RoleButton, l10n.TR("nodes.action.remove")+" · Mac M3 Max"); hasLocalDel {
 		t.Fatal("local machine must not expose delete button")
 	}
-	click(t, tt, "查看机器配置 · Lab-H100")
+	click(t, tt, l10n.TR("nodes.action.config")+" · Lab-H100")
 	tt.Frame()
 	assertHasTexts(t, tt, "h100-config", "2× NVIDIA H100 PCIe", "inferyard agent run")
 	p.state.nodes.configNameDraft = "Cluster-H100"
 	tt.Frame()
 	settleMotion(tt)
-	click(t, tt, "保存名称")
+	click(t, tt, l10n.TR("nodes.config.rename_save"))
 	tt.Frame()
-	assertHasTexts(t, tt, "h100-renamed", "Cluster-H100 · 机器配置")
+	assertHasTexts(t, tt, "h100-renamed", l10n.TRf("nodes.config.title", "node", "Cluster-H100"))
 	p.state.nodes.configOpen = false
 	tt.Frame()
 
-	click(t, tt, "可用机器")
+	click(t, tt, l10n.TR("nodes.switcher.list_aria"))
 	tt.Frame()
-	click(t, tt, "检查在线状态 · Cluster-H100")
+	click(t, tt, l10n.TR("nodes.action.check")+" · Cluster-H100")
 	p.advance(500 * time.Millisecond)
 	tt.Frame()
-	if h100, ok := p.state.findNode(previewCloudNodeID); !ok || !h100.Online || !tt.HasText("4/4 在线") {
+	if h100, ok := p.state.findNode(previewCloudNodeID); !ok || !h100.Online || !tt.HasText(l10n.TRf("nodes.popover.summary", "online", 4, "total", 4)) {
 		t.Fatalf("expected Cluster-H100 online: %+v", h100)
 	}
 	click(t, tt, l10n.TR("nodes.action.remove")+" · Win-RTX4090")
 	tt.Frame()
-	assertHasTexts(t, tt, "remove-dialog", "将立即断开 1 个活跃的本地映射端口。")
+	assertHasTexts(t, tt, "remove-dialog", l10n.TRf("nodes.remove.impact_tunnels", "count", 1))
 	click(t, tt, l10n.TR("nodes.remove.confirm"))
 	tt.Frame()
 	if p.state.nodes.activeID != core.LocalNodeID || len(p.state.nodes.tunnels) != 0 || len(p.state.nodes.snapshots) != 3 {
 		t.Fatalf("expected fallback to local after removing active node")
 	}
-	click(t, tt, "当前机器配置")
+	click(t, tt, l10n.TR("nodes.action.config_current"))
 	tt.Frame()
 	p.state.nodes.configNameDraft = "Office-Mac"
 	tt.Frame()
 	settleMotion(tt)
-	click(t, tt, "保存名称")
+	click(t, tt, l10n.TR("nodes.config.rename_save"))
 	tt.Frame()
-	assertHasTexts(t, tt, "local-renamed", "Office-Mac · 机器配置")
+	assertHasTexts(t, tt, "local-renamed", l10n.TRf("nodes.config.title", "node", "Office-Mac"))
 	assertPreviewHomeClean(t, home)
 }
 

@@ -153,23 +153,17 @@ const (
 )
 
 func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui.SVG, text string) ui.Element {
-	t := tokens(c)
-	dark := c.Theme().Dark
-	var b ui.Element
-	var fg ui.Color
+	m := tactileButtonMetricsFor(c, sizeSM)
+	variant, vt := components.ButtonSecondary, tactileSecondaryTokens(c.Theme().Dark)
 	switch tone {
 	case labeledActionPrimary:
-		b = sizedButton(c, components.ButtonPrimary, sizeSM, "")
-		fg = tactilePrimaryTokens(dark).Rest.Label
+		variant, vt = components.ButtonPrimary, tactilePrimaryTokens(c.Theme().Dark)
 	case labeledActionQuietDanger:
-		b = quietDangerButton(c, "")
-		fg = t.Color.Danger.Fg
-	default:
-		b = sizedButton(c, components.ButtonSecondary, sizeSM, "")
-		fg = tactileSecondaryTokens(dark).Rest.Label
+		variant, vt = components.ButtonOutline, quietDangerButtonTokens(c, .08, .16, .42, .58)
 	}
-	m := tactileButtonMetricsFor(c, sizeSM)
-	b.MinHeight(m.Height).Padding(0, m.IconPaddingX).Label(text).Children(func() {
+	b := styleButtonSize(c, components.Button(c, "", variant), sizeSM).Padding(0, m.IconPaddingX).Label(text)
+	fg, _, _, _ := applyTactileButtonMaterial(c, b, vt, m)
+	b.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
 			if icon != nil {
 				components.Icon(c, icon).Size(m.IconSize, m.IconSize).TextColor(fg).Role(ui.RoleNone)

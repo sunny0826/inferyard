@@ -135,7 +135,7 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 		IsRemote: true, SourceOnline: false, CanResume: true, CanRerun: true,
 	}}
 	tt.Frame()
-	requireNoRole(t, tt, ui.RoleButton, l10n.TR("nodes.reports.sync"))
+	requireNoRole(t, tt, ui.RoleButton, l10n.TR("nodes.reports.resume"))
 	requireNoRole(t, tt, ui.RoleButton, l10n.TR("nodes.reports.rerun"))
 }
 

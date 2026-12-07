@@ -55,6 +55,5 @@
   "share_card.category.qa": "知识问答",
   "share_card.category.math": "数学计算",
   "share_card.category.classification": "文本分类",
-  "share_card.category.structured": "结构化输出",
-  "preview.scene.share_card": "导出测评图"
+  "share_card.category.structured": "结构化输出"
 }

@@ -58,7 +58,7 @@ final class PreviewUITests: StudioUITestCase {
             ("CLIOutdatedUpgradeAndLongReportPagination", "测评 · CLI 版本过旧与升级", false, cliOutdatedUpgradeAndLongReportPagination),
             ("SweepConfigComboAndRecommendedPreset", "最佳配置 · 调参数", true, sweepConfigComboAndRecommendedPreset),
             ("ServiceParamsPresetsAndOrphanRecovery", "服务 · 启动模型服务弹窗（先引擎后模型）", false, serviceParamsPresetsAndOrphanRecovery),
-            ("LibraryExtraRootsEdgeStatesAndEngineUpdate", "模型库 · 失效资产与引擎校验异常", false, libraryExtraRootsEdgeStatesAndEngineUpdate),
+            ("LibraryExtraRootsEdgeStatesAndEngineUpdate", "模型 · 边界状态", false, libraryExtraRootsEdgeStatesAndEngineUpdate),
             ("ReportCompareCreateSVGAndShareCard", "报告 · 跨机同屏并排对比", true, reportCompareCreateSVGAndShareCard),
             ("RemoteNodesPairingServicesLibraryAndConfig", "机器 · 免 IP 快速配对", true, remoteNodesPairingServicesLibraryAndConfig),
             ("SettingsAppearanceLiveLanguageAndAbout", "测评 · 待运行", false, settingsAppearanceLiveLanguageAndAbout),

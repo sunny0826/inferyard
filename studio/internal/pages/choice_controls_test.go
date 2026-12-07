@@ -18,7 +18,7 @@ func TestChoiceControlsSwitchVsCheckboxSemantics(t *testing.T) {
 	tt.Frame()
 	settleMotion(tt)
 	requireRole(t, tt, ui.RoleCheckBox, l10n.TR("services.params.lan_label"))
-	requireNoRole(t, tt, ui.RoleSwitch, l10n.TR("services.params.lan_switch_label"))
+	requireNoRole(t, tt, ui.RoleSwitch, l10n.TR("services.params.lan_label"))
 	requireRole(t, tt, ui.RoleCheckBox, l10n.TR("common.flash_attn"))
 
 	sBench := readyState("benchmarks")

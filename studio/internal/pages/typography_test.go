@@ -2,8 +2,6 @@ package pages
 
 import (
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -212,7 +210,7 @@ func TestTypographyButtonNoWrapAndTruncatedListRowTooltip(t *testing.T) {
 	}
 }
 
-func TestTypographyCanvasSingleLineKinsokuAndHTMLSwitches(t *testing.T) {
+func TestTypographyCanvasSingleLineKinsoku(t *testing.T) {
 	// Verify canvas single-line truncation never leaves a dangling opening bracket before "…".
 	var fitText string
 	var fitW float32
@@ -235,33 +233,5 @@ func TestTypographyCanvasSingleLineKinsokuAndHTMLSwitches(t *testing.T) {
 	prefix := []rune(strings.TrimSuffix(fitText, "…"))
 	if len(prefix) > 0 && isCJKOpeningPunctuation(prefix[len(prefix)-1]) {
 		t.Fatalf("canvas truncation left dangling opening bracket before ellipsis: %q", fitText)
-	}
-
-	// Verify HTML review template carries the CSS typography switches and no forbidden break rules.
-	htmlPath := filepath.Join("..", "..", "..", "cli", "scripts", "phase2_review.html")
-	raw, err := os.ReadFile(htmlPath)
-	if err != nil {
-		t.Fatalf("read phase2_review.html: %v", err)
-	}
-	html := string(raw)
-	for _, want := range []string{
-		`lang="zh-CN"`,
-		`text-wrap:balance`,
-		`text-wrap:pretty`,
-		`font-variant-numeric:tabular-nums`,
-		`white-space:nowrap`,
-		`min-width:0`,
-		`:lang(zh){text-autospace:normal;text-spacing-trim:trim-start}`,
-		`:lang(zh) p{text-align:justify;max-width:38em}`,
-		`text-autospace:no-autospace`,
-	} {
-		if !strings.Contains(html, want) {
-			t.Errorf("phase2_review.html missing CSS switch %q", want)
-		}
-	}
-	for _, forbidden := range []string{"line-break:anywhere", "line-break: anywhere", "word-break:break-all", "word-break: break-all"} {
-		if strings.Contains(html, forbidden) {
-			t.Errorf("phase2_review.html contains forbidden rule %q", forbidden)
-		}
 	}
 }

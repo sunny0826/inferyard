@@ -39,7 +39,6 @@
   "tray.tooltip.benchmarks": "Benchmarks: {summary}",
   "tray.tooltip.downloads": "Downloads: {count} active",
   "tray.tooltip.downloads_pct": "Downloads: {count} active ({pct}%)",
-  "preview.language.label": "Language Preview",
   "browse.button": "Browse…",
   "browse.button_label": "Browse… · {label}",
   "browse.failure": "Could not open the file picker. You can enter the path manually.",

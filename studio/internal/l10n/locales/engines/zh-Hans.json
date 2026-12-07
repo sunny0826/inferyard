@@ -49,7 +49,7 @@
   "engine.local.lmstudio_pid": "LM Studio 后台 PID",
   "engine.local.lmstudio_prompt": "请先在 LM Studio 启动后台服务并加载所选模型，再填写后台 PID 与地址。",
   "engine.local.remove_registration": "移除注册",
-  "engine.local.schema_desc": "声明 definition 为 local-engine-installation.v1，填写 family、executable、working_directory、runtime_roots 与 environment 绝对路径。",
+  "engine.local.schema_desc": "在 JSON 文件中填写引擎类型、可执行文件、工作目录、运行依赖目录与环境变量的绝对路径。",
   "engine.local.schema_fold": "installation.json 字段说明",
   "engine.local.service_choice": "PID {pid} · {endpoint} · {count} 个模型",
   "engine.local.toast.recheck_started": "已开始重新核验引擎",

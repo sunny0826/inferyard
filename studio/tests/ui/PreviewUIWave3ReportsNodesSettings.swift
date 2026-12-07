@@ -74,7 +74,7 @@ extension PreviewUITests {
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         wait("remote log drawer closes", timeout: 5) { !logEntry.exists }
 
-        selectScene("机器 · 远端模型库（推荐与下载）")
+        selectScene("远端 · 模型与引擎")
         expectExists(app.radioButtons["选择推荐方案 · polystrata-qwen38-coder-iq1-m"], timeout: 5)
         expectExists(app.buttons["一键安装并下载到 Win-RTX4090"], timeout: 5)
         click("模型")

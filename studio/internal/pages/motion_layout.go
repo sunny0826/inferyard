@@ -67,10 +67,32 @@ var (
 	motionEaseIn     = ui.CubicBezier(0.4, 0, 1, 1)
 	motionEaseRecede = ui.CubicBezier(0.2, 0.9, 0.1, 1)
 
-	buttonTransformDuration = 120 * time.Millisecond
-	buttonShadowDuration    = 140 * time.Millisecond
-	buttonColorDuration     = 160 * time.Millisecond
+	buttonTransformDuration   = 120 * time.Millisecond
+	buttonShadowDuration      = 140 * time.Millisecond
+	buttonColorDuration       = 160 * time.Millisecond
+	notifStackCardDuration    = 560 * time.Millisecond
+	toastResizeDuration       = 380 * time.Millisecond
+	toastReducedDuration      = 150 * time.Millisecond
+	toastContentDuration      = 300 * time.Millisecond
+	toastIconExitDuration     = 180 * time.Millisecond
+	tabIndicatorDuration      = 180 * time.Millisecond
+	statusDotPulseDuration    = 1400 * time.Millisecond
+	installBadgePulseDuration = 1800 * time.Millisecond
 )
+
+func motionDuration(d time.Duration) time.Duration {
+	if motionInstant {
+		return time.Millisecond
+	}
+	if motionPlayback > 0 {
+		return max(time.Duration(float64(d)/motionPlayback), time.Millisecond)
+	}
+	return max(d, time.Millisecond)
+}
+
+func motionAnimated(c *ui.Context) bool {
+	return !motionInstant && !c.Preferences().ReduceMotion
+}
 
 func (k motionKind) tokens() motionTokenSet { return motionTokens[k] }
 
@@ -323,7 +345,7 @@ func foldKeyedWith(c *ui.Context, key, title string, compact, withDivider bool, 
 			}
 			body := ui.Column(c).FillWidth()
 			if compact {
-				body.Gap(t.Density.Tight + 2).Padding(2, 0, 0, 0)
+				body.Gap(t.Density.Tight+2).Padding(2, 0, 0, 0)
 			} else {
 				body.Gap(theme.Space(2))
 			}

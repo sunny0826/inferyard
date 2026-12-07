@@ -29,20 +29,6 @@ func (s *viewState) renderPreparingSweepRow(c *ui.Context, activeID string) {
 	}, nil)
 }
 
-func (s *viewState) renderReadOnlySweepsFallback(c *ui.Context) {
-	if s.sweepsError != nil {
-		errorView(c, s.sweepsError)
-	}
-	if len(s.sweeps) == 0 {
-		return
-	}
-	section(c, tr(c, "sweep.list.saved_group"), func() {
-		for _, rec := range s.sweeps {
-			s.renderSweepListRow(c, rec)
-		}
-	})
-}
-
 func (s *viewState) renderSweepListRow(c *ui.Context, rec core.SweepRecord) {
 	s.renderSweepListRowWithTask(c, rec, nil)
 }
@@ -74,7 +60,16 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 	done, failed, excluded, skipped, _ := sweepProgressCounts(rec)
 	total, finished := len(rec.Items), done+failed+excluded+skipped
 	title := sweepRecordTitleFor(c, rec)
-	sub := trf(c, "sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedTextFor(contextLocale(c), rec, time.Now))
+	nowFn := func() time.Time {
+		if now := s.currentClock(c); !now.IsZero() {
+			return now
+		}
+		return time.Now()
+	}
+	if rec.State == core.SweepStateRunning {
+		c.After(time.Second)
+	}
+	sub := trf(c, "sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedTextFor(contextLocale(c), rec, nowFn))
 	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(rec)
 	compactListRowCard(c, "bench-sweep-"+rec.ID, func(iconR float32) listRowOptions {
 		return listRowOptions{

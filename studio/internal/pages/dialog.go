@@ -144,7 +144,7 @@ func studioDialog(c *ui.Context, open *bool, options components.DialogOptions, b
 	}
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Background(ui.RGBA(0, 0, 0, .18)).Transition(scrimTr)
+			Background(t.Color.Backdrop).Transition(scrimTr)
 		back := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			AlignItems(ui.Center).Padding(inset).Modal()
 		clicked := back.Clicked()

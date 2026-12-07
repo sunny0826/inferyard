@@ -131,7 +131,7 @@ func (s *viewState) flushToasts(c *ui.Context) {
 	}
 	queue := s.pendingToasts
 	s.pendingToasts = nil
-	now := time.Now()
+	now := frameNow(c)
 	for _, spec := range queue {
 		if spec.CloseOnly {
 			c.CloseToast(spec.ID)
@@ -172,8 +172,8 @@ func (s *viewState) flushToasts(c *ui.Context) {
 func studioToasts(c *ui.Context) {
 	t, reduced := tokens(c), c.Preferences().ReduceMotion
 	exitMotion := pick(reduced, &ui.Motion{Opacity: 0}, &ui.Motion{Y: -6, Scale: .96, Opacity: 0})
-	exitDuration := motionToast.dur(motionToast.tokens().Exit)
-	resizeDuration := pick(reduced, 150*time.Millisecond, 380*time.Millisecond)
+	exitDuration := motionDuration(motionToast.tokens().Exit)
+	resizeDuration := motionDuration(pick(reduced, toastReducedDuration, toastResizeDuration))
 
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		viewport.AlignItems(ui.Center).Justify(ui.Start).Padding(8, 16, 16, 16)
@@ -221,12 +221,12 @@ func toastIconColorsAndGlyph(t designTokens, kind toastKind) (bg, fg ui.Color, i
 func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, paused, reduced bool) {
 	t := tokens(c)
 	iconTransition := ui.ElementTransition{
-		Duration: 300 * time.Millisecond, Ease: toastResizeEase, ExitDuration: 180 * time.Millisecond, ExitEase: ui.EaseIn,
+		Duration: motionDuration(toastContentDuration), Ease: toastResizeEase, ExitDuration: motionDuration(toastIconExitDuration), ExitEase: ui.EaseIn,
 		Enter: &ui.Motion{Scale: .5, Rotate: -40, Blur: 4, Opacity: 0}, Exit: &ui.Motion{Scale: .5, Blur: 4, Opacity: 0},
 	}
 	if reduced {
 		iconTransition = ui.ElementTransition{
-			Duration: 150 * time.Millisecond, ExitDuration: 150 * time.Millisecond,
+			Duration: motionDuration(toastReducedDuration), ExitDuration: motionDuration(toastReducedDuration),
 			Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
 		}
 	}
@@ -261,8 +261,8 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data toastRenderData, reduced bool) {
 	t := tokens(c)
 	contentTransition := ui.ElementTransition{
-		Duration: 300 * time.Millisecond, Ease: toastResizeEase,
-		ExitDuration: motionToast.dur(motionToast.tokens().Exit), ExitEase: motionEaseIn,
+		Duration: motionDuration(toastContentDuration), Ease: toastResizeEase,
+		ExitDuration: motionDuration(motionToast.tokens().Exit), ExitEase: motionEaseIn,
 		Exit: pick(reduced, &ui.Motion{Opacity: 0}, &ui.Motion{Y: -5, Blur: 4, Opacity: 0}),
 	}
 	innerRadius := concentricRadius(t.Radius.Floating, t.Density.Row)
@@ -294,7 +294,7 @@ func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data to
 }
 
 func studioCountdownRing(c *ui.Context, host ui.Element, data toastRenderData, paused, reduced bool) {
-	t, now := tokens(c), time.Now()
+	t, now := tokens(c), frameNow(c)
 	cd := ui.Local(host, "countdown", func() toastCountdownState {
 		return toastCountdownState{phase: data.Phase, startedAt: now, lastFrame: now}
 	})

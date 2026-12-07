@@ -1,0 +1,209 @@
+package pages
+
+import (
+	"math"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
+	"inferyard/studio/internal/icons/remixicon"
+)
+
+type engineHeaderOptions struct {
+	statusText string
+	kind       stateKind
+	action     *engineHeaderActionOptions
+	onClick    func()
+}
+
+type engineHeaderActionOptions struct {
+	statusText, actionLabel, action, tooltip string
+	kind                                     stateKind
+	busy, disabled                           bool
+}
+
+func engineCardHeader(c *ui.Context, opts engineHeaderOptions) {
+	t, scale := tokens(c), stateScale(c, opts.kind)
+	hCenter(c, t.Density.Row, func() {
+		ui.Box(c).Size(30, 30).Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Background(scale.SubtleBg).
+			Border(1, pick(c.Preferences().HighContrast, scale.Border, scale.Solid.Alpha(.16))).Children(func() {
+			components.Icon(c, remixicon.Server).Size(15, 15).TextColor(scale.Fg)
+		})
+		heading(c, tr(c, "engine.card.title"), 3).Grow(1).MinWidth(0)
+		if opts.action != nil {
+			if engineHeaderActionButton(c, *opts.action).Clicked() && opts.onClick != nil {
+				opts.onClick()
+			}
+		} else {
+			engineStatusBadge(c, opts.statusText, opts.kind)
+		}
+	}).FillWidth()
+}
+
+func engineStatusBadge(c *ui.Context, text string, kind stateKind) {
+	t, scale := tokens(c), stateScale(c, kind)
+	ui.Row(c).MinWidth(86).MinHeight(t.Control.SM).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Tight+2).
+		Padding(0, 9).Radius(t.Radius.Full).Background(scale.SubtleBg).Label(text).
+		Border(1, pick(c.Preferences().HighContrast, scale.Border, scale.Solid.Alpha(.18))).Children(func() {
+		ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(scale.Solid)
+		ui.Text(c, text).FontSize(t.Type.Caption).TextColor(scale.Fg).SingleLine()
+	})
+}
+
+func engineInfoKVRow(c *ui.Context, key, value string, tabular bool) {
+	t := tokens(c)
+	hCenter(c, t.Density.Row, func() {
+		ui.Box(c).Width(40).Shrink(0).Children(func() { secondaryCaption(c, key).SingleLine() })
+		val := ui.Text(c, value).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+		if tabular {
+			val.FontFeatures("tnum")
+		}
+	}).FillWidth()
+}
+
+func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
+	if state.Endpoint == "" {
+		return
+	}
+	t, theme := tokens(c), c.Theme()
+	uiURL, canOpen, disabledReason := engineWebUIInfo(state)
+	validURL, hasLoopback := validLoopbackURL(state.Endpoint)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(theme.Space(1), theme.Space(1.5)).
+		Radius(t.Radius.Inset).Background(t.Color.Surface).Border(1, t.Color.BorderDefault).Children(func() {
+		if canOpen {
+			linkBtn := ui.ButtonBase(c).Grow(1).MinWidth(0).Padding(theme.Space(1.25), theme.Space(1.5)).
+				Radius(concentricRadius(t.Radius.Inset, theme.Space(1))).Cursor(ui.CursorPointer).Label(tr(c, "common.action.open_web_ui"))
+			applyHoverPressBg(linkBtn, ui.Color{}, t.Color.Info.SubtleBg, t.Color.SurfacePressed, false).Children(func() {
+				hCenter(c, t.Density.Tight+2, func() {
+					components.Icon(c, remixicon.Globe).Size(14, 14).TextColor(t.Color.Info.Fg)
+					ui.Text(c, uiURL).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.Info.Fg).Grow(1).MinWidth(0).SingleLine()
+					ui.Row(c).AlignItems(ui.Center).Gap(3).Padding(2, 7).Radius(t.Radius.XS).Background(t.Color.Info.SubtleBg).Shrink(0).Children(func() {
+						ui.Text(c, tr(c, "common.action.open_web_ui")).FontSize(t.Type.ShellLabel).Bold().TextColor(t.Color.Info.Fg).SingleLine()
+						components.Icon(c, remixicon.ArrowUpRight).Size(12, 12).TextColor(t.Color.Info.Fg)
+					})
+				}).FillWidth()
+			})
+			studioTooltip(c, linkBtn, tr(c, "engine.tooltip.open_webui"))
+			if linkBtn.Clicked() {
+				s.openEngineWebUI(c, uiURL)
+			}
+		} else {
+			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight+2).Padding(theme.Space(1.25), theme.Space(1.5)).Children(func() {
+				components.Icon(c, remixicon.Globe).Size(14, 14).TextColor(t.Color.FgTertiary)
+				captionNum(c, loopbackEndpoint(state.Endpoint)).Grow(1).MinWidth(0).SingleLine()
+				if disabledReason != "" {
+					ui.Text(c, disabledReason).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine().Shrink(0)
+				}
+			})
+		}
+		if hasLoopback {
+			ui.Box(c).Width(1).Height(16).Background(t.Color.BorderSubtle)
+			iconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint"), components.IconButtonCompact).OnClick(func() { s.copyEngineEndpoint(c, validURL) })
+		}
+	})
+}
+
+func enginePillSolidColors(c *ui.Context, kind stateKind) (rest, hover, pressed, fg ui.Color) {
+	t, bp := tokens(c), paletteFor(c.Theme().Dark).buttons
+	switch kind {
+	case stateDanger:
+		rest = firstColor(bp.dangerSolid, t.Color.Danger.Solid)
+		hover = firstColor(bp.dangerSolidHover, rest)
+		pressed = firstColor(bp.dangerSolidPressed, rest)
+	case stateActive:
+		rest = t.Color.Active.Solid
+		hover = rest.Mix(t.Color.FgPrimary, .08)
+		pressed = rest.Mix(ui.RGB(0, 0, 0), .12)
+	default:
+		rest = firstColor(bp.engineRunning, t.Color.Success.Solid)
+		hover = rest
+		pressed = firstColor(bp.engineRunningPressed, rest.Mix(ui.RGB(0, 0, 0), .14))
+	}
+	return rest, hover, pressed, solidContrastFg(rest)
+}
+
+func engineHeaderActionButton(c *ui.Context, opts engineHeaderActionOptions) ui.Element {
+	return withDisabledTooltip(c, opts.tooltip, func() ui.Element {
+		t, theme, scale := tokens(c), c.Theme(), stateScale(c, opts.kind)
+		actionText := tr(c, pick(opts.action == "stop", "common.stop", pick(opts.kind == stateDanger, "common.retry", "common.start")))
+		wStatus, _ := c.MeasureText(0, ui.Span{Text: opts.statusText, Size: t.Type.Caption, Weight: 700})
+		wAction, _ := c.MeasureText(0, ui.Span{Text: actionText, Size: t.Type.Caption, Weight: 700})
+		pillMinW := max(float32(86), float32(math.Ceil(float64(max(wStatus, wAction)+12+theme.Space(1.5)+theme.Space(5.25)+4))))
+		b := ui.ButtonBase(c).MinWidth(pillMinW).MinHeight(t.Control.SM).Padding(0, theme.Space(3), 0, theme.Space(2.25)).Radius(t.Radius.Full).Label(opts.actionLabel).Disabled(opts.disabled)
+
+		showSpinner := opts.busy
+		if opts.action == "start" {
+			showSpinner = delayedVisible(c, b, "engine-start-spinner", opts.busy)
+		}
+		hovered := !b.IsDisabled() && (b.Hovered() || b.Pressed() || b.FocusVisible())
+		labelText := pick(hovered, actionText, opts.statusText)
+
+		var fg, iconFg ui.Color
+		if b.IsDisabled() {
+			borderWidth := pick(c.Preferences().HighContrast, float32(1.5), float32(1))
+			if opts.action == "stop" && !c.Preferences().HighContrast {
+				fg, iconFg = scale.Fg.Alpha(.58), scale.Solid.Alpha(.55)
+				b.Background(scale.SubtleBg).Border(borderWidth, scale.Solid.Alpha(.16)).TextColor(fg)
+			} else {
+				fg, iconFg = t.Color.FgDisabled, t.Color.FgDisabled
+				b.Background(t.Color.Sunken).Border(borderWidth, t.Color.BorderSubtle).TextColor(fg)
+			}
+		} else {
+			dark := theme.Dark
+			m := tactileButtonMetricsForLabel(t.Control.SM * tactileButtonBaseLabelSize / 40)
+			var vt tactileVariantTokens
+			switch {
+			case opts.action == "stop":
+				rBg, rHov, rPrs, rFg := enginePillSolidColors(c, opts.kind)
+				dBg, dHov, dPrs, dFg := enginePillSolidColors(c, stateDanger)
+				vt = tactileSolidVariantTokens(rBg, rHov, rPrs, rFg, dark)
+				dTok := tactileSolidVariantTokens(dBg, dHov, dPrs, dFg, dark)
+				vt.Hover, vt.Pressed = dTok.Hover, dTok.Pressed
+				if hovered && !b.Hovered() && !b.Pressed() {
+					vt.Rest = dTok.Hover
+				}
+			case opts.kind == stateDanger:
+				sBg, sHov, sPrs, sFg := enginePillSolidColors(c, stateSuccess)
+				sTok := tactileSolidVariantTokens(sBg, sHov, sPrs, sFg, dark)
+				vt = tactileLightTintedTokens(scale.SubtleBg, scale.SubtleBg, scale.SubtleBg, scale.Border, scale.Border, scale.Border, scale.Fg, dark)
+				vt.Hover, vt.Pressed = sTok.Hover, sTok.Pressed
+				if hovered && !b.Hovered() && !b.Pressed() {
+					vt.Rest = sTok.Hover
+				}
+			default:
+				sBg, sHov, sPrs, sFg := enginePillSolidColors(c, stateSuccess)
+				sTok := tactileSolidVariantTokens(sBg, sHov, sPrs, sFg, dark)
+				vt = tactileSecondaryTokens(dark)
+				vt.Hover, vt.Pressed = sTok.Hover, sTok.Pressed
+				if hovered && !b.Hovered() && !b.Pressed() {
+					vt.Rest = sTok.Hover
+				}
+			}
+			fg, _, _, _ = applyTactileButtonMaterial(c, b, vt, m)
+			b.Radius(t.Radius.Full)
+			iconFg = fg
+			if opts.action != "stop" && !hovered && opts.kind != stateDanger {
+				iconFg = t.Color.Success.Fg
+			}
+		}
+		b.Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(theme.Space(1.5)).Children(func() {
+				ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					switch {
+					case showSpinner:
+						dotLoader(c, dots.PatternSpinner, 12, iconFg, trf(c, "engine.action.in_progress", "action", opts.actionLabel))
+					case opts.action == "stop" && b.IsDisabled():
+						ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(iconFg)
+					case opts.action == "stop":
+						ui.Box(c).Size(8, 8).Radius(2).Background(iconFg)
+					default:
+						components.Icon(c, remixicon.Play).Size(11, 11).TextColor(iconFg)
+					}
+				})
+				ui.Text(c, labelText).Bold().FontSize(t.Type.Caption).TextColor(fg).SingleLine()
+			})
+		})
+		return b
+	})
+}

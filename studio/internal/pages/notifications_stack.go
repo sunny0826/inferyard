@@ -190,13 +190,16 @@ func estimateNotificationCardHeight(item *studioNotification) float32 {
 
 func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotification, depth int, canExpand, expanded, reduced bool, recordHeight func(float32)) ui.Element {
 	t := tokens(c)
-	cardTr := ui.ElementTransition{
-		Duration: 560 * time.Millisecond, Ease: notifStackEase, ExitDuration: motionToast.dur(motionToast.tokens().Exit),
-		ExitEase: motionEaseIn, Height: true, Shadows: true, Exit: &ui.Motion{X: 48, Opacity: 0},
-	}
-	if reduced {
+	var cardTr ui.ElementTransition
+	if !motionInstant {
 		cardTr = ui.ElementTransition{
-			Duration: cardEnterDuration, ExitDuration: cardExitDuration, Colors: true, Exit: &ui.Motion{Opacity: 0},
+			Duration: motionDuration(notifStackCardDuration), Ease: notifStackEase, ExitDuration: motionToast.dur(motionToast.tokens().Exit),
+			ExitEase: motionEaseIn, Height: true, Shadows: true, Exit: &ui.Motion{X: 48, Opacity: 0},
+		}
+		if reduced {
+			cardTr = ui.ElementTransition{
+				Duration: motionDuration(cardEnterDuration), ExitDuration: motionDuration(cardExitDuration), Colors: true, Exit: &ui.Motion{Opacity: 0},
+			}
 		}
 	}
 

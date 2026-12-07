@@ -282,15 +282,15 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 		}
 
 		cardDivider(c)
+		addLabel := tr(c, "nodes.switcher.add")
 		addRow := ui.Row(c.Key("popover-add-node")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable()
+			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable().Label(addLabel)
 		applyHoverPressBg(addRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 		addRow.OnClick(func() { s.nodes.switcherOpen = false; s.openAddNodeDialog() })
 		addRow.Children(func() {
 			ui.Box(c).Size(34, 20).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				components.Icon(c, remixicon.Plus).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
 			})
-			addLabel := tr(c, "nodes.switcher.add")
 			addTxt := ui.Text(c, addLabel).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 			tooltipOnParentIfTruncated(c, addRow, addTxt, addLabel, addLabel, t.Type.Body, 400)
 		})

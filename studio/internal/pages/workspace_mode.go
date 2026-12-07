@@ -179,8 +179,8 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 				}).Justify(ui.Center)
 				if mode.showDot {
 					dot := ui.Box(c).Absolute().Top(4).Right(5).Size(6, 6).Radius(t.Radius.Full).Background(stateColor(c, mode.dotKind)).PassThrough()
-					if mode.dotPulse && !c.Preferences().ReduceMotion {
-						phase := dot.Loop("ws-dot-"+mode.id, 1400*time.Millisecond, ui.Linear)
+					if mode.dotPulse && motionAnimated(c) {
+						phase := dot.Loop("ws-dot-"+mode.id, motionDuration(statusDotPulseDuration), ui.Linear)
 						dot.Opacity(.5 + .5*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
 					}
 				}

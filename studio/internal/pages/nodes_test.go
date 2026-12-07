@@ -148,16 +148,16 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 		t.Fatalf("expected latency adjacent to remote name: remoteName=%+v latency=%+v", remoteName, latencyRect)
 	}
 	addLabel := l10n.TR("nodes.switcher.add")
-	requireRole(t, tt, ui.RoleButton, addLabel)
-	addText := requireFind(t, tt, addLabel)
+	addBtn := requireRole(t, tt, ui.RoleButton, addLabel).Bounds
+	selectBtn := requireRole(t, tt, ui.RoleButton, l10n.TR("nodes.action.switch")+" · "+localName).Bounds
 
 	s.nodes.activeID = "node-linux"
 	tt.Frame()
 	localHW := requireFind(t, tt, "Apple M4 · 16GB RAM")
 	localTitle := requireFind(t, tt, localName)
-	if localTitle.X != localHW.X || localTitle.X != remoteName.X || localTitle.X != addText.X {
-		t.Fatalf("popover text left edges misaligned: localTitle=%+v localHW=%+v remoteName=%+v addText=%+v",
-			localTitle, localHW, remoteName, addText)
+	if localTitle.X != localHW.X || localTitle.X != remoteName.X || addBtn.X != selectBtn.X {
+		t.Fatalf("popover columns misaligned: localTitle=%+v localHW=%+v remoteName=%+v addBtn=%+v selectBtn=%+v",
+			localTitle, localHW, remoteName, addBtn, selectBtn)
 	}
 
 	s.nodes.activeID = core.LocalNodeID
@@ -184,9 +184,10 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 	}
 	singleTitle := requireFind(t, singleTT, localName)
 	singleHW := requireFind(t, singleTT, "Apple M4 · 16GB RAM")
-	singleAdd := requireFind(t, singleTT, addLabel)
-	if singleTitle.X != singleHW.X || singleTitle.X != singleAdd.X {
-		t.Fatalf("single-node popover misaligned: title=%+v hw=%+v add=%+v", singleTitle, singleHW, singleAdd)
+	singleAdd := requireRole(t, singleTT, ui.RoleButton, addLabel).Bounds
+	singleSelect := requireRole(t, singleTT, ui.RoleButton, l10n.TR("nodes.action.switch")+" · "+localName).Bounds
+	if singleTitle.X != singleHW.X || singleAdd.X != singleSelect.X {
+		t.Fatalf("single-node popover misaligned: title=%+v hw=%+v add=%+v select=%+v", singleTitle, singleHW, singleAdd, singleSelect)
 	}
 }
 

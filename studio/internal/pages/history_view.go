@@ -146,17 +146,18 @@ func (s *viewState) createReportFromPaths(c *ui.Context, paths []string) {
 		return
 	}
 	const toastID = "create-report-toast"
+	loc := contextLocale(c)
 	s.enqueueProgressToast(toastID, tr(c, "reports.toast.creating"))
 	s.workAs("create-report", func() (string, *core.ApiError) {
 		report, e := s.service.CreateReport(core.CreateReportRequest{RunPaths: paths})
 		if e != nil {
-			s.updateView(func() { s.failProgressToast(toastID, l10n.TR("reports.toast.create_failed")) })
+			s.updateView(func() { s.failProgressToast(toastID, l10n.T(loc, "reports.toast.create_failed")) })
 			return "", e
 		}
 		reportID := report.ReportId
 		s.updateView(func() {
 			s.lastManualReportID = reportID
-			s.resolveProgressToast(toastID, l10n.TR("common.report_ready"), l10n.TR("common.action.view_report"), func() {
+			s.resolveProgressToast(toastID, l10n.T(loc, "common.report_ready"), l10n.T(loc, "common.action.view_report"), func() {
 				s.openReport(reportID)
 			})
 		})

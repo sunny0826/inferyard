@@ -8,7 +8,6 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
-	"inferyard/studio/internal/l10n"
 )
 
 func resolveErrorBannerCopy(e *core.ApiError) (string, []string) {
@@ -51,7 +50,7 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 			Data: toastRenderData{
 				Kind:      spec.Kind,
 				Phase:     1,
-				CreatedAt: time.Now(),
+				CreatedAt: frameNow(c),
 				Duration:  timeout,
 			},
 		})
@@ -112,30 +111,31 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 						if owner != nil && owner.preview != nil {
 							owner.enqueueStatusToast(tr(c, "common.error.diagnostics_copied_preview"))
 						} else {
+							copyFailedMsg := tr(c, "common.error.diagnostics_copy_failed")
+							copiedMsg := tr(c, "common.error.diagnostics_copied")
 							c.WriteClipboardThen(diagText, func(err error) {
 								if owner != nil {
 									if err != nil {
-										owner.enqueueErrorToast(l10n.TR("common.error.diagnostics_copy_failed"))
+										owner.enqueueErrorToast(copyFailedMsg)
 										return
 									}
-									owner.enqueueStatusToast(l10n.TR("common.error.diagnostics_copied"))
+									owner.enqueueStatusToast(copiedMsg)
 									return
 								}
 								if err != nil {
 									*pendingToast = &toastSpec{
 										ID:       "studio-error-toast",
 										Kind:     toastKindDanger,
-										Title:    l10n.TR("common.error.diagnostics_copy_failed"),
+										Title:    copyFailedMsg,
 										Duration: 5 * time.Second,
 									}
 									return
 								}
-								copiedTitle := l10n.TR("common.error.diagnostics_copied")
 								*pendingToast = &toastSpec{
 									ID:       "studio-status-toast",
 									Kind:     toastKindStatus,
-									Title:    copiedTitle,
-									Duration: statusToastDuration(copiedTitle),
+									Title:    copiedMsg,
+									Duration: statusToastDuration(copiedMsg),
 								}
 							})
 						}
@@ -187,7 +187,7 @@ func diagnosticLogBlock(c *ui.Context, key, title, body string, onSunken bool) {
 		Border(1, border)
 	box.Children(func() {
 		if title != "" {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight + 2).
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight+2).
 				Padding(t.Density.Tight+2, t.Density.Stack).Children(func() {
 				components.Icon(c, remixicon.Code).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 				ui.Text(c, title).FontSize(t.Type.ShellLabel).FontWeight(500).TextColor(t.Color.FgSecondary).SingleLine()

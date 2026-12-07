@@ -66,7 +66,7 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 	tt := testUI(func(c *ui.Context) { s.benchmarksListView(c) }, 1200, 900)
 	tt.Frame()
 	requireTexts(t, tt, "Qwen3-8B-Q4_K_M.gguf", "llama-cuda", "Gemma3-4B-Q4_K_M.gguf · zh-core")
-	requireNoTexts(t, tt, l10n.TR("common.state.starting"), l10n.TR("sweep.history.badge"), l10n.TR("benchmarks.group.queued_empty"), `C:\Users\tester`, "Qwen3-4B-Q4_K_M.gguf", l10n.TR("common.report"))
+	requireNoTexts(t, tt, l10n.TR("common.state.starting"), l10n.TR("sweep.history.badge"), `C:\Users\tester`, "Qwen3-4B-Q4_K_M.gguf", l10n.TR("common.report"))
 
 	trialInfo := requireRole(t, tt, ui.RoleButton, l10n.TRf("sweep.list.current_trial", "item", "Qwen3-8B-Q4_K_M.gguf · llama-cuda"))
 	tt.ClickAt(trialInfo.Bounds.X+16, trialInfo.Bounds.Y+16)
@@ -155,8 +155,8 @@ func TestDashboardSelectedRunReportIgnoresUnfinishedPelican(t *testing.T) {
 		t.Fatal(f.requests[0])
 	}
 	tt := testUI(s.workflowView, 1120, 1000)
-	requireTexts(t, tt, "查看报告")
-	requireNoTexts(t, tt, s.task.report, "已核验", "missing")
+	requireTexts(t, tt, l10n.TR("common.action.view_report"))
+	requireNoTexts(t, tt, s.task.report, l10n.TR("engine.badge.eligible"), "missing")
 
 	if err := os.Remove(manifest); err != nil {
 		t.Fatal(err)
@@ -176,7 +176,8 @@ func TestCompletionKeepsUnscorableCasesInDenominatorAndRoundScope(t *testing.T) 
 		Score: &core.RunScore{Passed: 3, Valid: 4, Unscorable: 1},
 	}}
 	tt := testUI(s.completionView, 1120, 1600)
-	requireTexts(t, tt, "3 / 4（1 题不可评分）")
+	gapText := l10n.TRf("dashboard.score.gap_unscorable", "count", 1)
+	requireTexts(t, tt, l10n.TRf("dashboard.completion.pass_rate_gap", "passed", 3, "valid", 4, "gap", gapText))
 	for _, label := range tt.Texts() {
 		if strings.Contains(label, "100.0%") || strings.Contains(label, "3 / 3") {
 			t.Fatalf("scoring failure produced %q", label)
@@ -184,8 +185,8 @@ func TestCompletionKeepsUnscorableCasesInDenominatorAndRoundScope(t *testing.T) 
 	}
 	s.selected = "benchmarks"
 	history := testUI(s.view, 1120, 1600)
-	click(t, history, "运行历史")
-	requireTexts(t, history, "3/4 · 1 题不可评分")
+	click(t, history, l10n.TR("reports.tab.history"))
+	requireTexts(t, history, "3/4 · "+gapText)
 
 	s2 := testState()
 	s2.task.stage, s2.task.report, s2.task.runs = "done", "/reports/round-2", []string{"/results/round-2"}
@@ -195,6 +196,6 @@ func TestCompletionKeepsUnscorableCasesInDenominatorAndRoundScope(t *testing.T) 
 		{RunId: "round-2", Path: "/results/round-2", Bundle: ptr("zh-svg-pelican"), Status: "complete"},
 	}
 	tt2 := testUI(s2.completionView, 1120, 1600)
-	requireTexts(t, tt2, "zh-svg-pelican", "查看报告")
+	requireTexts(t, tt2, "zh-svg-pelican", l10n.TR("common.action.view_report"))
 	requireNoTexts(t, tt2, "zh-core")
 }

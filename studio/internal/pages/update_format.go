@@ -178,11 +178,8 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 					notesBtn.OnClick(func() { s.openUpdateURL(c, releaseURL) })
 				}
 				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, 0, 0, 0).Children(func() {
-					laterLabel := tr(c, "update.action.later")
-					laterBtn := styleButtonSize(c, components.Button(c, "", components.ButtonGhost), sizeMD).Radius(promptBtnRadius).Label(laterLabel)
-					laterBtn.Children(func() { ui.Text(c, laterLabel).SingleLine().TextColor(t.Color.FgSecondary) })
-					laterBtn.OnClick(func() { s.dismissUpdateReadyPrompt(st) })
-					styleButtonSize(c, components.Button(c, tr(c, "update.action.update_and_restart"), components.ButtonPrimary), sizeMD).
+					ghostButton(c, tr(c, "update.action.later")).Radius(promptBtnRadius).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
+					primaryButton(c, tr(c, "update.action.update_and_restart")).
 						Radius(promptBtnRadius).Disabled(s.updateRPCBusy).OnClick(func() {
 						if s.effectiveUpdateWorkloads().Any() {
 							s.updateDialogOpen = true

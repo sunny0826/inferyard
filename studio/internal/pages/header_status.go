@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"math"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -364,12 +363,12 @@ func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 			}
 			ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).Height(14).Padding(0, 3).Radius(t.Radius.Full).
 				Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, sp.badgeText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(ui.Hex("#ffffff")).SingleLine()
+				ui.Text(c, sp.badgeText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(solidContrastFg(badgeBg)).SingleLine()
 			})
 		} else if sp.dot {
 			dotBox := ui.Box(c).Absolute().Top(4).Right(4).Size(7, 7).Radius(t.Radius.Full).Background(stateColor(c, sp.kind))
-			if sp.dotPulse && !c.Preferences().ReduceMotion {
-				phase := dotBox.Loop(sp.key+"-pulse", 1400*time.Millisecond, ui.Linear)
+			if sp.dotPulse && motionAnimated(c) {
+				phase := dotBox.Loop(sp.key+"-pulse", motionDuration(statusDotPulseDuration), ui.Linear)
 				dotBox.Opacity(.55 + .45*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
 			}
 		}

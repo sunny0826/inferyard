@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -46,6 +47,68 @@ func TestTactileButtonMetricsScaleWithLabelSize(t *testing.T) {
 	}
 	if liftLG := tactilePrimaryTokens(false).Rest.Drop[1].scaled(lg.U); !almostEq(liftLG.Y, 4.571, 0.06) || !almostEq(liftLG.Blur, 11.429, 0.06) || !almostEq(liftLG.Spread, -3.429, 0.06) {
 		t.Fatalf("lg rest lift shadow = %+v", liftLG)
+	}
+}
+
+func TestTactileButtonScalesAcrossFiveFontSizeSteps(t *testing.T) {
+	prev := activeFontSize()
+	t.Cleanup(func() { setActiveFontSize(prev) })
+
+	steps := []string{
+		core.FontSizeSmaller,
+		core.FontSizeSmall,
+		core.FontSizeDefault,
+		core.FontSizeLarge,
+		core.FontSizeLarger,
+	}
+	var prevLabel, prevHeight float32
+	for _, step := range steps {
+		setActiveFontSize(step)
+		var labelSize, height float32
+		tt := ui.NewTester(func(c *ui.Context) {
+			labelSize = tactileButtonLabelSize(c, sizeMD)
+			m := tactileButtonMetricsFor(c, sizeMD)
+			height = m.Height
+			primaryButton(c, "Action")
+		}, 320, 120)
+		tt.Frame()
+		wantLabel := tactileButtonBaseLabelSize * studioFontSizeSpecFor(step).scale
+		if !almostEq(labelSize, wantLabel, 1e-4) {
+			t.Fatalf("step %q labelSize = %.4f, want %.4f", step, labelSize, wantLabel)
+		}
+		if prevLabel > 0 && (labelSize <= prevLabel || height <= prevHeight) {
+			t.Fatalf("step %q did not increase button metrics: label %.3f<=%.3f height %.3f<=%.3f", step, labelSize, prevLabel, height, prevHeight)
+		}
+		prevLabel, prevHeight = labelSize, height
+	}
+}
+
+func TestDarkModeCountBadgeContrastPassesWCAG(t *testing.T) {
+	prevAccent := activeAccent()
+	t.Cleanup(func() { setActiveAccent(prevAccent) })
+
+	for _, spec := range studioAccentSpecs {
+		setActiveAccent(spec.id)
+		tt := ui.NewTester(func(c *ui.Context) {
+			c.SetTheme(studioThemeFor(c, true))
+			tok := tokens(c)
+			for _, tc := range []struct {
+				name string
+				bg   ui.Color
+			}{
+				{"success", tok.Color.Success.Solid},
+				{"warning", tok.Color.Warning.Solid},
+				{"info", tok.Color.Info.Solid},
+				{"dangerSolid", firstColor(paletteFor(true).buttons.dangerSolid, tok.Color.Danger.Solid)},
+			} {
+				fg := solidContrastFg(tc.bg)
+				if ratio := testContrastRatio(fg, tc.bg); ratio < 4.5 {
+					t.Errorf("accent=%s dark %s badge contrast %.2f < 4.5 (fg=%+v bg=%+v)", spec.id, tc.name, ratio, fg, tc.bg)
+				}
+			}
+			ui.Box(c).Fill()
+		}, 200, 100)
+		tt.Frame()
 	}
 }
 
