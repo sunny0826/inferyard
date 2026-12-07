@@ -112,7 +112,7 @@ def _prepare_rescore_parent(
     validate_document("analysis", parent)
     if parent["source_runs"] != original["source_runs"]:
         raise EvidenceError("rescore_parent_source_mismatch")
-    requests = deepcopy(data["requests"])
+    requests: JSONRows = [r for r in deepcopy(data["requests"]) if isinstance(r, dict)]
     if opts.parent_evidence is None:
         if parent != original:
             raise EvidenceError("rescore_parent_evidence_required")
@@ -142,8 +142,9 @@ def _assemble_rescore_files(
     evidence = [{"path": n, "sha256": digest(v)} for n, v in (("rescore.json", record), ("parent-analysis.json", parent))]
     if parent_evidence is not None:
         evidence.append({"path": "parent-lineage.json", "sha256": record["parent_lineage_sha256"]})
-    run = deepcopy(data["run"])
-    run["definition_versions"]["scoring"] = record["scorer_id"]
+    run_raw = deepcopy(data["run"])
+    run: JSONRecord = run_raw if isinstance(run_raw, dict) else {}
+    run["definition_versions"] = {**run["definition_versions"], "scoring": record["scorer_id"]}
     trial = next(t for t in data["plan"]["trials"] if t["trial_id"] == run["trial_id"])
     repeated = "duration" in data["summary"]
     observations = Observations(run, trial["workload_id"], evidence, complete=data["summary"]["completeness"] == "complete")
@@ -161,16 +162,17 @@ def _assemble_rescore_files(
     validate_document("analysis", analysis)
     files: dict[str, JSONRecord] = {"analysis.json": analysis, "rescore.json": record, "parent-analysis.json": parent}
     if parent_evidence is not None:
-        files["parent-lineage.json"] = parent_evidence
+        lineage_doc: JSONRecord = {k: v for k, v in parent_evidence.items()}
+        files["parent-lineage.json"] = lineage_doc
     return files
 
 
 def _resolve_scorer_digest(saved_record: JSONRecord | None, context: ScoringContext, scorer_id: str) -> tuple[str, str | None]:
     if saved_record is None:
         return context.identity(scorer_id), None
-    if not is_hex(saved_record.get("scorer_sha256")):
+    digest_val = saved_record.get("scorer_sha256")
+    if not isinstance(digest_val, str) or not is_hex(digest_val):
         raise EvidenceError("rescore_scorer_identity_changed")
-    digest_val = saved_record["scorer_sha256"]
     return digest_val, digest_val
 
 
