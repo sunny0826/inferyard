@@ -13,6 +13,7 @@ from inferyard.bundles.registry import (
     default_bundles,
     list_bundles,
     verify_bundles,
+    workspace_bundles,
 )
 from inferyard.cli import main
 from inferyard.errors import ContractError
@@ -64,10 +65,11 @@ def test_registered_benchmarks_catalog_and_verify() -> None:
     assert "zh-svg-pelican" in names
     assert "zh-context-speed" in names
     assert "zh-smoke" in names
-    assert default_bundles() == ("zh-core", "zh-svg-pelican")
+    assert default_bundles() == ("zh-core",)
+    assert workspace_bundles() == ("zh-core", "zh-svg-pelican")
 
     listed = list_bundles()
-    assert listed["default_bundles"] == ["zh-core", "zh-svg-pelican"]
+    assert listed["default_bundles"] == ["zh-core"]
     assert len(listed["items"]) == len(names)
 
     verified = verify_bundles()

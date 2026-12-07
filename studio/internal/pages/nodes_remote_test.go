@@ -105,14 +105,14 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 	tt.Frame()
 	click(t, tt, l10n.TR("benchmarks.action.new"))
 	tt.Frame()
-	if !s.benchFlowOpen || !tt.HasText(inferyard.DefaultBundleCore) {
+	if !s.benchFlowOpen || !tt.HasText(inferyard.DefaultBundleCore) || !tt.HasText(inferyard.DefaultBundlePelican) {
 		t.Fatalf("unified remote benchmark wizard did not open: %v", tt.Texts())
 	}
 	click(t, tt, l10n.TR("dashboard.candidate.start"))
 	drain(t, 3)
 	tt.Frame()
-	if gotCandNode != "node-a" || gotCandReq.ModelName != "Qwen3-8B" || s.detailID != "job-rem-1" || !tt.HasText("job-rem-1") {
-		t.Fatalf("remote candidate_run did not enter unified detailView: node=%q req=%+v detailID=%q", gotCandNode, gotCandReq, s.detailID)
+	if gotCandNode != "node-a" || gotCandReq.ModelName != "Qwen3-8B" || len(gotCandReq.Bundles) != 1 || gotCandReq.Bundles[0] != inferyard.DefaultBundleCore || s.detailID != "job-rem-1" || !tt.HasText("job-rem-1") {
+		t.Fatalf("remote candidate_run did not enter unified detailView with default zh-core only: node=%q req=%+v detailID=%q", gotCandNode, gotCandReq, s.detailID)
 	}
 
 	s.nodes.snapshots[0].Jobs = nil

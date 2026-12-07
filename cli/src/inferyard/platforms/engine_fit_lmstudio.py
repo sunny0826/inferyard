@@ -1,9 +1,17 @@
 """Bound, read-only LM Studio CLI observations; never discover or wake services."""
 
+from __future__ import annotations
+
 import asyncio
 import os
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, PreflightError
@@ -12,6 +20,9 @@ from inferyard.platforms.engine_fit_observer_io import TOTAL_TIMEOUT, read_proce
 _LIMIT = 1024 * 1024
 _TIMEOUT = 2.0
 _STATES = {"idle", "processingPrompt", "generating", "computingEmbedding"}
+_CLI_HASH_CACHE: dict[tuple[str, int, int, int, int, int], str] = {}
+_CLI_HASH_LOCK = threading.Lock()
+_CLI_HASH_MAX = 32
 
 
 def _run(command, *, deadline=None):
@@ -26,12 +37,33 @@ def _run(command, *, deadline=None):
         raise PreflightError("engine_fit_lms_observer_unreadable") from exc
 
 
-def _cli_hash(path):
+def _cli_hash(path: Path) -> str:
     from inferyard.platforms.engine_fit import stable_file_digest
 
     if not path.is_file() or not os.access(path, os.X_OK):
         raise PreflightError("engine_fit_lms_cli_unavailable")
-    return stable_file_digest(path)[0]
+    try:
+        resolved, st = str(path.resolve()), path.stat()
+    except OSError as exc:
+        raise PreflightError("engine_fit_lms_cli_unavailable") from exc
+    key = (resolved, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) if st.st_ino != 0 else None
+    if key is not None:
+        with _CLI_HASH_LOCK:
+            if (cached := _CLI_HASH_CACHE.get(key)) is not None:
+                return cached
+    digest = stable_file_digest(path)[0]
+    if key is not None:
+        try:
+            after = path.stat()
+            after_key = (resolved, after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+        except OSError:
+            after_key = None
+        if after_key == key:
+            with _CLI_HASH_LOCK:
+                if len(_CLI_HASH_CACHE) >= _CLI_HASH_MAX:
+                    _CLI_HASH_CACHE.pop(next(iter(_CLI_HASH_CACHE)))
+                _CLI_HASH_CACHE[key] = digest
+    return digest
 
 
 def _query(observer, command, address, port, deadline):
@@ -84,15 +116,21 @@ def _model_row(value, observer, model_path):
     return {"status": row["status"], "queued": row["queued"]}
 
 
-def observe(observer, address, port, model_path, *, deadline=None):
+def observe(
+    observer: JSONRecord, address: str, port: int, model_path: Path | str, *, deadline: float | None = None
+) -> dict[str, str | int]:
     """Validate local asset and disabled LM Link before returning only needed state."""
     try:
         deadline = deadline if deadline is not None else time.monotonic() + TOTAL_TIMEOUT
-        link = _query(observer, ["link", "status"], address, port, deadline)
-        issues = link.get("issues") if isinstance(link, dict) else None
-        if not isinstance(issues, list) or not all(isinstance(i, str) for i in issues) or "deviceDisabled" not in issues:
-            raise PreflightError("engine_fit_lms_link_not_disabled")
-        result = _model_row(_query(observer, ["ps"], address, port, deadline), observer, model_path)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            link_fut = pool.submit(_query, observer, ["link", "status"], address, port, deadline)
+            ps_fut = pool.submit(_query, observer, ["ps"], address, port, deadline)
+            link = link_fut.result()
+            issues = link.get("issues") if isinstance(link, dict) else None
+            if not isinstance(issues, list) or not all(isinstance(i, str) for i in issues) or "deviceDisabled" not in issues:
+                raise PreflightError("engine_fit_lms_link_not_disabled")
+            ps_value = ps_fut.result()
+        result = _model_row(ps_value, observer, model_path)
         remaining(deadline)
         return result
     except PreflightError:

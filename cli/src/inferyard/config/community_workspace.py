@@ -1,12 +1,19 @@
 """Export a reviewed corpus, workspace defaults, and local model/engine asset hashing."""
 
+from __future__ import annotations
+
 from dataclasses import replace
 import errno
 import os
 import stat
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from inferyard.bundles.registry import default_bundles, resolve_bundle_spec
+if TYPE_CHECKING:
+    from inferyard.application.types import CommandRequest
+    from inferyard.contracts.json_digest import JSONRecord
+
+from inferyard.bundles.registry import resolve_bundle_spec, workspace_bundles
 from inferyard.config.bundle import require_review
 from inferyard.errors import ContractError
 from inferyard.platforms.gguf_metadata import read_metadata
@@ -149,10 +156,10 @@ def _load_bundles(specs):
     return bundles
 
 
-def initialize(request):
+def initialize(request: CommandRequest) -> JSONRecord:
     require_platform(("Linux", "x64"), ("Windows", "x64"), ("Darwin", "arm64"))
     multi, single = getattr(request, "community_bundles", None), getattr(request, "community_bundle", None)
-    specs = tuple(multi) if multi else ((single,) if single else default_bundles())
+    specs = tuple(multi) if multi else ((single,) if single else workspace_bundles())
     bundles = _load_bundles(specs)
     templates = {p: resource_bytes(f"configs/{p}.example.toml") for p in ("linux", "macos", "windows")}
     output = _prepare_workspace_output(request.out)

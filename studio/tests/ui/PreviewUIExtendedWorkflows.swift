@@ -144,6 +144,12 @@ extension PreviewUITests {
     }
 
     func lmStudioBindingFailureKeepsCompletedScope() {
+        let pelican = app.checkBoxes["zh-svg-pelican"].firstMatch
+        expectExists(pelican, timeout: 5)
+        if String(describing: pelican.value ?? "") == "0" {
+            revealInContent(pelican)
+            pelican.click()
+        }
         revealInContent(app.buttons["开始测评"])
         click("开始测评")
         expectText("zh-svg-pelican · 等待连接 LM Studio", timeout: 15)

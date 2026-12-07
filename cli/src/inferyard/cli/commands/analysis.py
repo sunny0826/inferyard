@@ -1,11 +1,19 @@
 """Discovery, bundles, verification, reporting, comparison, export and public command registration."""
 
+from __future__ import annotations
+
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.cli.commands import add_dry_run_or_out, add_out, add_sub
 
+if TYPE_CHECKING:
+    import argparse
 
-def add_commands(commands) -> None:
+    type _SubParsers = argparse._SubParsersAction[argparse.ArgumentParser]
+
+
+def _add_discovery_commands(commands: _SubParsers) -> None:
     bundle_actions = commands.add_parser("bundles", help="list or verify benchmark bundles").add_subparsers(required=True)
     add_sub(bundle_actions, "list", "bundles list", "list registered benchmark bundles and metadata")
     add_sub(
@@ -37,6 +45,8 @@ def add_commands(commands) -> None:
         "--kind", dest="catalogue_kind", choices=("methods", "metrics", "components"), required=True
     )
 
+
+def _add_reporting_commands(commands: _SubParsers) -> None:
     plan = commands.add_parser("plan", help="preview or freeze an offline experiment plan")
     source = plan.add_mutually_exclusive_group(required=True)
     source.add_argument("--experiment", type=Path)
@@ -76,6 +86,8 @@ def add_commands(commands) -> None:
     exp_source.add_argument("--analysis", dest="analysis_path", type=Path)
     add_out(export)
 
+
+def _add_comparison_commands(commands: _SubParsers) -> None:
     pub_actions = commands.add_parser("public", help="package or plan a public candidate offline").add_subparsers(
         dest="public_action", required=True
     )
@@ -105,10 +117,16 @@ def add_commands(commands) -> None:
     comp_plan = commands.add_parser("compare-plan", help="freeze one six-block engine comparison plan offline")
     comp_plan.add_argument("--left-config", dest="left_configs", type=Path, action="append", required=True)
     comp_plan.add_argument("--right-config", dest="right_configs", type=Path, action="append", required=True)
-    comp_plan.add_argument("--bundle", dest="bundles", action="append", help="bundle name or path per side; defaults to zh-core and zh-svg-pelican")
+    comp_plan.add_argument("--bundle", dest="bundles", action="append", help="bundle name or path per side; defaults to zh-core")
     comp_plan.add_argument("--experiment-id", dest="comparison_experiment_id")
     add_dry_run_or_out(comp_plan)
 
     candidates = commands.add_parser("filter-candidates", help="filter saved trials by explicit metric thresholds")
     candidates.add_argument("--spec", dest="filter_spec", type=Path, required=True)
     add_out(candidates)
+
+
+def add_commands(commands: _SubParsers) -> None:
+    _add_discovery_commands(commands)
+    _add_reporting_commands(commands)
+    _add_comparison_commands(commands)

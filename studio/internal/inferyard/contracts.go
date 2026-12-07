@@ -21,7 +21,7 @@ const (
 	DefaultBundlePelican = "zh-svg-pelican"
 )
 
-var DefaultBundles = []string{DefaultBundleCore, DefaultBundlePelican}
+var DefaultBundles = []string{DefaultBundleCore}
 
 func IsStrataServerFamily(family string) bool {
 	return family == PolystrataFamily || family == StrataFamily

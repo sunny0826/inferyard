@@ -275,8 +275,10 @@ final class PreviewUITests: StudioUITestCase {
             self.app.buttons["开始测评"].exists && self.app.buttons["开始测评"].isEnabled
         }
         XCTAssertEqual(String(describing: app.checkBoxes["zh-core"].value ?? ""), "1")
-        XCTAssertEqual(String(describing: app.checkBoxes["zh-svg-pelican"].value ?? ""), "1")
+        XCTAssertEqual(String(describing: app.checkBoxes["zh-svg-pelican"].value ?? ""), "0")
         expectBundleLabels()
+        app.checkBoxes["zh-svg-pelican"].click()
+        XCTAssertEqual(String(describing: app.checkBoxes["zh-svg-pelican"].value ?? ""), "1")
         revealInContent(app.buttons["开始测评"])
         keepScreenshot("First use ready to benchmark")
         click("开始测评")
