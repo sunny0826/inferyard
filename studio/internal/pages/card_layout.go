@@ -162,7 +162,7 @@ func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui
 		b = sizedButton(c, components.ButtonPrimary, sizeMD, "")
 		fg = tactilePrimaryTokens(dark).Rest.Label
 	case labeledActionQuietDanger:
-		b = quietDangerButtonSized(c, sizeMD, "")
+		b = quietDangerButton(c, "")
 		fg = t.Color.Danger.Fg
 	default:
 		b = sizedButton(c, components.ButtonSecondary, sizeMD, "")

@@ -179,9 +179,9 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 				}
 				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, 0, 0, 0).Children(func() {
 					laterLabel := tr(c, "update.action.later")
-					ghostButton(c, laterLabel).Radius(promptBtnRadius).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
+					ghostButton(c, laterLabel).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
 					primaryButton(c, tr(c, "update.action.update_and_restart")).
-						Radius(promptBtnRadius).Disabled(s.updateRPCBusy).OnClick(func() {
+						Disabled(s.updateRPCBusy).OnClick(func() {
 						if s.effectiveUpdateWorkloads().Any() {
 							s.updateDialogOpen = true
 						} else {

@@ -90,14 +90,33 @@ func TestTactileButtonMetricsAlignWithDesktopControlTokens(t *testing.T) {
 
 	setActiveFontSize(core.FontSizeDefault)
 	var scaled tactileButtonMetrics
+	var scaledSlot, scaledHeader float32
 	scaleTT := ui.NewTesterWith(func(c *ui.Context) {
 		ui.Themed(c, studioTheme(c)).Fill().Children(func() {
 			scaled = tactileButtonMetricsFor(c, sizeMD)
+			scaledSlot = squareIconButtonSize(c)
+			scaledHeader = headerControlSize(c)
+			ui.Row(c).Gap(8).Children(func() {
+				primaryButton(c, "Scaled Primary")
+				headerPrimaryCTAButton(c, remixicon.Plus, "Scaled Header CTA", "")
+				headerPlainIconButton(c, remixicon.RefreshCw, "Scaled Header Icon")
+				outlineIconButton(c, remixicon.RefreshCw, "Scaled Square Icon")
+			})
 		})
-	}, 400, 120, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1.5, ReduceMotion: true}})
+	}, 640, 120, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1.5, ReduceMotion: true}})
+	scaleTT.Frame()
 	scaleTT.Frame()
 	if scaled.Height <= 28 || scaled.Height < scaled.LabelSize+14 {
 		t.Fatalf("expected TextScale=1.5 button height to grow cleanly with label: %+v", scaled)
+	}
+	if !almostEq(scaledSlot, scaled.Height, 1e-4) || !almostEq(scaledHeader, scaled.Height, 1e-4) {
+		t.Fatalf("TextScale=1.5 slot=%.2f header=%.2f want=%.2f", scaledSlot, scaledHeader, scaled.Height)
+	}
+	for _, label := range []string{"Scaled Primary", "Scaled Header CTA", "Scaled Header Icon", "Scaled Square Icon"} {
+		info := requireRole(t, scaleTT, ui.RoleButton, label)
+		if !almostEq(info.Bounds.H, scaled.Height, 1.0) {
+			t.Fatalf("TextScale=1.5 %q height=%.2f, want ~%.2f", label, info.Bounds.H, scaled.Height)
+		}
 	}
 }
 

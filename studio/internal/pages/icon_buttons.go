@@ -27,6 +27,10 @@ func applyHoverPressBg(el ui.Element, rest, hover, pressed ui.Color, disabled bo
 	return el
 }
 
+func squareIconButtonSize(c *ui.Context) float32 {
+	return tactileButtonMetricsFor(c, sizeMD).Height
+}
+
 func studioSquareIconButtonRender(c *ui.Context, label string, vt tactileVariantTokens, renderIcon func(b ui.Element, fg ui.Color)) ui.Element {
 	m := tactileButtonMetricsFor(c, sizeMD)
 	b := ui.ButtonBase(c).Size(m.Height, m.Height).Shrink(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center)
@@ -192,7 +196,7 @@ func iconButtonWithTooltip(c *ui.Context, tip string, render func() ui.Element) 
 	return withDisabledTooltip(c, tip, render)
 }
 
-func headerControlSize(c *ui.Context) float32 { return max(float32(28), c.Theme().Rem(2)) }
+func headerControlSize(c *ui.Context) float32 { return squareIconButtonSize(c) }
 func headerIconSize(c *ui.Context) float32    { return max(float32(15), c.Theme().Rem(1.25)) }
 
 func headerHeading(c *ui.Context, title string) ui.Element {
@@ -251,14 +255,11 @@ func headerDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui
 
 func headerPrimaryCTAButton(c *ui.Context, icon func() *ui.SVG, visibleLabel, accessibleLabel string) ui.Element {
 	m := tactileButtonMetricsFor(c, sizeMD)
-	sz := max(headerControlSize(c), m.Height)
-	m.Height = sz
-	m.U = sz / tactileButtonMaterialRefHeight
 	a11y := accessibleLabel
 	if a11y == "" {
 		a11y = visibleLabel
 	}
-	b := ui.ButtonBase(c).Height(sz).Shrink(0).
+	b := ui.ButtonBase(c).Height(m.Height).Shrink(0).
 		AlignSelf(ui.Center).AlignItems(ui.Center).Justify(ui.Center).Label(a11y)
 	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
 	fg, _, _, _ := applyTactileButtonMaterial(c, b, tactilePrimaryTokens(c.Theme().Dark), m)

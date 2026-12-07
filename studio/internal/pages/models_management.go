@@ -473,7 +473,8 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 			secondaryCaption(c, s.engineStateLine(eng))
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			ui.Box(c.Key("eng-update-slot-" + eng.Name)).MinWidth(t.Control.SM).MinHeight(t.Control.SM).
+			slotSz := squareIconButtonSize(c)
+			ui.Box(c.Key("eng-update-slot-" + eng.Name)).MinWidth(slotSz).MinHeight(slotSz).
 				AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, eng) })
 			s.engineHomepageButton(c, eng)
 			if eng.Kind == "local_installation" && !eng.Managed {
