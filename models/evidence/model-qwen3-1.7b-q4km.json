@@ -8,7 +8,7 @@
       "backends": [
         "cuda"
       ],
-      "suite": "zh-core",
+      "suite": "zh-core-v2",
       "passed": 61,
       "total": 120,
       "pass_rate": 0.508,

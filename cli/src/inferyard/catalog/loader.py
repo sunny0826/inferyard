@@ -322,26 +322,35 @@ def _project_polystrata_entry(
         entry["gguf_sources"] = deepcopy(ps["gguf_sources"])
 
 
+def _legacy_bench_obj(ev: JSONRecord) -> tuple[str, int, JSONRecord]:
+    suite = str(ev.get("suite") or "zh-core")
+    return suite, (2 if suite == "zh-core" else 1), {
+        "suite": suite, "passed": ev.get("passed"), "total": ev.get("total"),
+        "pass_rate": ev.get("pass_rate"), "speed_tps": ev.get("speed_tps"),
+        "speed_metric": ev.get("speed_metric"), "peak_mem_bytes": ev.get("peak_mem_bytes"),
+        "hardware_label": ev.get("hardware_label", ""),
+    }
+
+
 def _attach_legacy_benchmarks(entry: JSONRecord, art: JSONRecord, pool: str) -> None:
+    by_backend: dict[str, JSONRecord] = {}
+    ranks: dict[str, int] = {}
+    primary_rank = -1
     for ev in _dict_items(art.get("evidence")):
         raw_backends = ev.get("backends")
         backends = [str(b) for b in raw_backends] if isinstance(raw_backends, list) else []
-        bench_obj: JSONRecord = {
-            "suite": ev.get("suite", "zh-core"),
-            "passed": ev.get("passed"),
-            "total": ev.get("total"),
-            "pass_rate": ev.get("pass_rate"),
-            "speed_tps": ev.get("speed_tps"),
-            "speed_metric": ev.get("speed_metric"),
-            "peak_mem_bytes": ev.get("peak_mem_bytes"),
-            "hardware_label": ev.get("hardware_label", ""),
-        }
+        _, srank, bench_obj = _legacy_bench_obj(ev)
+        for b in backends:
+            if srank > ranks.get(b, -1):
+                by_backend[b], ranks[b] = bench_obj, srank
         if backends == ["cpu"]:
             entry["cpu_benchmark"] = bench_obj
-            continue
-        entry["benchmark"] = bench_obj
-        if pool == "fallback_models" and backends != ["metal", "cuda", "hip"]:
-            entry["benchmark_backends"] = backends
+        elif srank > primary_rank:
+            entry["benchmark"], primary_rank = bench_obj, srank
+            if pool == "fallback_models" and backends != ["metal", "cuda", "hip"]:
+                entry["benchmark_backends"] = backends
+    if by_backend:
+        entry["benchmarks_by_backend"] = by_backend
 
 
 def _project_legacy_entry(art: JSONRecord, pool_names: set[str]) -> tuple[str, JSONRecord]:

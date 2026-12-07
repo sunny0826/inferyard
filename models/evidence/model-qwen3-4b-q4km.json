@@ -6,9 +6,26 @@
     {
       "engine": "llama-cpp",
       "backends": [
-        "cuda"
+        "metal"
       ],
       "suite": "zh-core",
+      "passed": 63,
+      "total": 120,
+      "pass_rate": 0.525,
+      "speed_tps": 84.56,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 8354004992,
+      "hardware_label": "Apple M5 Pro 64GB",
+      "measured_at": "2026-12-07T15:39:28.304197+00:00",
+      "inferyard_version": "0.0.43",
+      "source_run_id": "20261207T150652Z-81d7cc441f0b458ea7d4a78f24f9f520"
+    },
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cuda"
+      ],
+      "suite": "zh-core-v2",
       "passed": 81,
       "total": 120,
       "pass_rate": 0.675,

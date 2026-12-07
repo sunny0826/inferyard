@@ -6,11 +6,9 @@
     {
       "engine": "llama-cpp",
       "backends": [
-        "metal",
-        "cuda",
-        "hip"
+        "cuda"
       ],
-      "suite": "zh-core",
+      "suite": "zh-core-v2",
       "passed": 95,
       "total": 120,
       "pass_rate": 0.792,
@@ -24,7 +22,7 @@
       "backends": [
         "cpu"
       ],
-      "suite": "zh-core",
+      "suite": "zh-core-v2",
       "passed": 93,
       "total": 120,
       "pass_rate": 0.775,
