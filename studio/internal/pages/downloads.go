@@ -259,15 +259,8 @@ func (s *viewState) renderCatalogModelsBrowser(c *ui.Context, spec catalogModels
 
 func (s *viewState) downloadsModelsTab(c *ui.Context) {
 	st, t := s.ensureDownloadsUI(), tokens(c)
-	supported, otherPlatform := splitDownloadableCatalogModels(s.downloadsHostPlatform())
 	vStack(c.Key("downloads-models-tab"), t.Density.Section, func() {
-		s.renderCatalogModelsBrowser(c, catalogModelsBrowserSpec{
-			keyPrefix: "catalog-models", resultsKey: "catalog-models-results", headingText: tr(c, "library.section.catalog_models"),
-			supported: supported, otherPlatform: otherPlatform, source: &st.modelSource, onSourceChange: st.setDirectModelSource,
-			emptyPresetText: tr(c, "downloads.models.none_preset"),
-			renderCard:      func(e core.CatalogEntry) { s.catalogModelCard(c, st, e) },
-			renderOtherCard: func(e core.CatalogEntry) { s.otherPlatformModelCard(c, st, e) },
-		})
+		s.renderLocalUnifiedModelCatalog(c, st)
 		s.customModelURLFold(c, st)
 	})
 }

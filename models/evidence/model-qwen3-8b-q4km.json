@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-qwen3-8b-q4km",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "metal",
+        "cuda",
+        "hip"
+      ],
+      "suite": "zh-core",
+      "passed": 98,
+      "total": 120,
+      "pass_rate": 0.817,
+      "speed_tps": 48.3,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 6012954214,
+      "hardware_label": "RTX 4060 8GB"
+    }
+  ]
+}

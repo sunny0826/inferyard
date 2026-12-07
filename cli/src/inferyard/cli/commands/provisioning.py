@@ -1,11 +1,19 @@
 """Provisioning, local engine, model, asset, serve and community command registration."""
 
+from __future__ import annotations
+
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.cli.commands import (
     add_engine_source, add_json_flag, add_out, add_polystrata_options, add_sub, add_transfer_options,
 )
 from inferyard.contracts.engine_profiles import LOCAL_FAMILIES
+
+if TYPE_CHECKING:
+    import argparse
+
+    type _SubParsers = argparse._SubParsersAction[argparse.ArgumentParser]
 
 
 def _add_engine(commands) -> None:
@@ -93,7 +101,7 @@ def _add_engine(commands) -> None:
     init.add_argument("--data-dir", type=Path)
 
 
-def _add_model(commands) -> None:
+def _add_model(commands: _SubParsers) -> None:
     actions = commands.add_parser(
         "model", help="resolve or acquire pinned remote GGUF, .ninfer, or directory models"
     ).add_subparsers(required=True)
@@ -106,6 +114,7 @@ def _add_model(commands) -> None:
         sub.add_argument("--source", dest="model_source_url", required=True)
         if has_out:
             add_out(sub)
+            sub.add_argument("--mirror", dest="model_mirror", choices=("huggingface", "modelscope"), help="preferred mirror when --source is a catalog artifact id")
         sub.add_argument("--token-env", dest="model_token_env", help="environment variable name only")
         add_transfer_options(sub, timeout_dest="model_timeout_seconds", timeout_default=timeout, resume=has_out, progress=has_out)
         sub.add_argument("--kind", dest="model_kind", choices=("auto", "gguf", "ninfer", "directory"), default="auto", help=f"model format to {verb} (default: auto)")
@@ -190,7 +199,66 @@ def _add_community_assets_serve(commands) -> None:
     add_sub(cfg_actions, "describe", "config describe", "describe a frozen local engine candidate").add_argument("--candidate", type=Path, required=True)
 
 
-def add_commands(commands) -> None:
+def _add_catalog(commands: _SubParsers) -> None:
+    actions = commands.add_parser(
+        "catalog", help="query, recommend, verify, refresh, and curate the unified model catalog"
+    ).add_subparsers(required=True)
+
+    for sub_name, help_text in (
+        ("list", "list curated model families evaluated against hardware"),
+        ("recommend", "compute hardware-aware spotlight and 5-tier model recommendations"),
+    ):
+        sub = add_sub(actions, sub_name, f"catalog {sub_name}", help_text)
+        sub.add_argument("--intent", dest="catalog_intent", choices=("all", "balanced", "coding", "fast", "quality", "long_context"), default="all")
+        sub.add_argument("--curation", dest="catalog_curation", choices=("all", "verified", "pending"), default="all")
+        sub.add_argument("--engine", dest="catalog_engine", default="all")
+        sub.add_argument("--only-compatible", dest="catalog_only_compatible", action="store_true")
+        sub.add_argument("--hardware-json", dest="catalog_hardware_json", type=Path)
+        sub.add_argument("--models-dir", dest="catalog_models_dir", type=Path)
+
+    verify = add_sub(actions, "verify", "catalog verify", "validate root models/ catalog schema, pinned revisions, and evidence refs")
+    verify.add_argument("--models-dir", dest="catalog_models_dir", type=Path)
+
+    refresh = add_sub(actions, "refresh", "catalog refresh", "fetch and validate remote catalog.bundle.json into local cache")
+    refresh.add_argument("--url", dest="catalog_url", required=True)
+    refresh.add_argument("--expected-sha256", dest="expected_sha256")
+    refresh.add_argument("--proxy-origin", dest="proxy_origin")
+
+    pending = add_sub(actions, "pending", "catalog pending", "list L1 pending artifacts missing verified benchmark evidence")
+    pending.add_argument("--platform", dest="catalog_platform", choices=("Darwin", "Windows", "Linux"))
+    pending.add_argument("--suite", dest="catalog_suite", default="zh-core")
+    pending.add_argument("--models-dir", dest="catalog_models_dir", type=Path)
+
+    plan_m = add_sub(actions, "plan-matrix", "catalog plan-matrix", "generate a matrix_plan JSON and acquire list for compatible L1 pending models")
+    plan_m.add_argument("--node", dest="catalog_node")
+    plan_m.add_argument("--hardware-json", dest="catalog_hardware_json", type=Path)
+    plan_m.add_argument("--assets-json", dest="catalog_assets_json", type=Path)
+    plan_m.add_argument("--suite", dest="catalog_suite", default="zh-core")
+    plan_m.add_argument("--reasoning-mode", choices=("off", "on"), default="off")
+    plan_m.add_argument("--out", type=Path)
+    plan_m.add_argument("--models-dir", dest="catalog_models_dir", type=Path)
+
+    imp = add_sub(actions, "import-evidence", "catalog import-evidence", "import verified benchmark results from matrix-summary.json or studio.json")
+    imp.add_argument("--report", dest="catalog_report", type=Path, required=True)
+    imp.add_argument("--artifact-id", dest="catalog_artifact_id")
+    imp.add_argument("--models-dir", dest="catalog_models_dir", type=Path)
+
+    add_e = add_sub(actions, "add", "catalog add", "resolve an HF/ModelScope URL and append an L1 pending model entry")
+    add_e.add_argument("--source", dest="model_source_url", required=True)
+    add_e.add_argument("--model", dest="catalog_model_id", required=True)
+    add_e.add_argument("--artifact-id", dest="catalog_artifact_id")
+    add_e.add_argument("--title", dest="catalog_title")
+    add_e.add_argument("--engine", dest="catalog_engine", default="llama-cpp")
+    add_e.add_argument("--quantization", dest="catalog_quantization", default="")
+    add_e.add_argument("--summary-en", dest="catalog_summary_en", default="")
+    add_e.add_argument("--summary-zh", dest="catalog_summary_zh", default="")
+    add_e.add_argument("--token-env", dest="model_token_env")
+    add_e.add_argument("--proxy-origin", dest="proxy_origin")
+    add_e.add_argument("--models-dir", dest="catalog_models_dir", type=Path)
+
+
+def add_commands(commands: _SubParsers) -> None:
     _add_engine(commands)
     _add_model(commands)
+    _add_catalog(commands)
     _add_community_assets_serve(commands)

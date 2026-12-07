@@ -88,6 +88,7 @@ type assetsViewState struct {
 	downloadsUI                *downloadsUIState
 	dismissedDownloadIDs       map[string]string
 	modelLibrary               modelLibraryUIState
+	modelCatalog               modelCatalogUIState
 	modelEvidence              map[string]core.ModelEvidenceSummary
 	modelEvidenceLoading       bool
 	pendingPolystrataSelection *polystrataSelectionTarget

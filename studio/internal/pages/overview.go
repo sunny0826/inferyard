@@ -19,21 +19,18 @@ func (s *viewState) overviewView(c *ui.Context) {
 		collapseReveal(c, "overview-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() {
 			s.libraryRemoteOfflineStrip(c, node)
 		})
-		active := s.activeManagedServices()
+		active := s.effectiveManagedServices()
+		preparing := s.pendingStandalonePreparations()
 		ui.Column(c.Key("overview-top-strip-" + nodeID)).FillWidth().MinHeight(64).Transition(sizeHeightTransition(c)).Children(func() {
-			if len(active) > 0 {
-				s.overviewLiveServicesBanner(c, active)
+			if len(active) > 0 || len(preparing) > 0 {
+				s.overviewLiveServicesSection(c, active, preparing)
 			} else {
 				s.overviewHardwareStrip(c, isRemote, node)
 			}
 		})
 		s.renderExitedServiceCard(c)
 		s.renderActiveDownloadsCard(c)
-		if isRemote {
-			s.renderRemoteRecommendedTab(c, node, nodeAssetScan(node), starterOptions(s.activeStarterRecommendation()))
-		} else {
-			s.renderStarterRecommendationPanel(c, "overview")
-		}
+		s.renderOverviewModelSpotlight(c, isRemote, node)
 		collapseReveal(c, "overview-recent-section", s.hasVisibleRecentServices(), t.Density.CardGap, func() {
 			s.renderRecentServicesBlock(c)
 		})
@@ -42,72 +39,42 @@ func (s *viewState) overviewView(c *ui.Context) {
 	s.renderActiveLibraryDrawers(c)
 }
 
-func (s *viewState) overviewLiveServicesBanner(c *ui.Context, active []core.EngineState) {
-	t, primary := tokens(c), active[0]
-	modelName, engineTitle := s.serviceModelTitle(c, primary), serviceEngineTitle(primary)
-	uiURL, canOpenWebUI, _ := serviceWebUIInfo(primary)
-	usageURL, hasUsageURL := serviceLocalURL(primary)
-	displayURL, hasEndpoint := serviceEndpointDisplay(primary)
-	if s.remoteView() {
-		if tunnel := s.tunnelForService(s.activeNodeID(), primary.ServiceID); tunnel != nil {
-			usageURL, hasUsageURL, displayURL, hasEndpoint = tunnel.LocalURL, true, tunnel.LocalURL, true
-		} else {
-			hasUsageURL = false
-		}
-	}
-
-	metaParts := appendNonEmpty(nil, engineTitle, strings.TrimSpace(core.ComputeBackendLabel(s.serviceComputeBackend(primary))), formatContextTokens(primary.ContextSize))
-	if bestSpeed, _ := s.bestSpeedForService(primary); bestSpeed != nil {
-		metaParts = append(metaParts, trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", bestSpeed.TokensPerSecond)))
-	}
-	if hasEndpoint {
-		metaParts = append(metaParts, strings.TrimPrefix(strings.TrimPrefix(displayURL, "http://"), "https://"))
-	}
-
-	okScale := stateScale(c, stateSuccess)
-	hc := c.Preferences().HighContrast
-	banner := ui.Row(c.Key("overview-live-banner")).FillWidth().Wrap().AlignItems(ui.Center).
-		Gap(t.Density.Stack).Padding(12, t.Card.PaddingX).Radius(t.Radius.Surface).
-		Background(t.Color.Surface).Border(pick(hc, float32(1.5), t.Card.Edge), pick(hc, okScale.Solid, okScale.Border))
-	applyShadow(banner, t.Elevation.XS)
-
-	banner.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
-			modelIconBox(c, s.modelIconHint(modelName)+" "+primary.Model, 34, t.Radius.Control)
-			vGrow(c, 3, func() {
-				hWrap(c, t.Density.Row, func() {
-					truncText(c, modelName, t.Type.Body, 700, t.Color.FgPrimary, false).TruncateMiddle()
-					transitioning := primary.State == "starting" || primary.State == "stopping"
-					inlineBadge(c, stateLabelFor(contextLocale(c), primary.State), engineStateKind(primary.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning}).
-						MinWidth(serviceStateBadgeMinWidth(c))
-					if len(active) > 1 {
-						smBadge(c, trf(c, "overview.live.more_count", "count", len(active)-1), stateNeutral, badgeSoft)
-					}
-				}).MinWidth(0)
-				ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
-					if len(metaParts) > 0 {
-						truncText(c, strings.Join(metaParts, " · "), t.Type.Caption, 400, t.Color.FgSecondary, true)
+func (s *viewState) overviewLiveServicesSection(c *ui.Context, active []core.EngineState, preparing []pendingServicePrep) {
+	t := tokens(c)
+	total := len(active) + len(preparing)
+	multi := total > 1
+	vStack(c.Key("overview-live-section"), t.Density.CardGap, func() {
+		hRow(c, t.Density.Row, func() {
+			hRow(c, t.Density.Row, func() {
+				heading(c, tr(c, "services.section.managed"), 3)
+				if total > 1 {
+					smBadge(c, fmt.Sprintf("%d", total), stateNeutral, badgeSoft)
+				}
+			}).Grow(1).MinWidth(0)
+			if trailingIconButton(c, components.ButtonGhost, tr(c, "overview.live.manage_services"), remixicon.ArrowRight).Clicked() {
+				s.navigateTo("services", "")
+			}
+		}).MinHeight(badgeRowMinHeight(c))
+		staggerColumn(c, "overview-live-service-list", t.Density.CardGap, func(items *staggerList) {
+			for idx, svc := range active {
+				key := pick(svc.ServiceID != "", "overview-svc-"+svc.ServiceID, fmt.Sprintf("overview-svc-at-%d", idx))
+				items.item(key, func() {
+					if svc.State == "orphaned" {
+						s.renderOrphanedServiceCard(c, svc)
+					} else {
+						s.renderRunningServiceCard(c, svc, idx, multi)
 					}
 				})
-			})
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-			if !s.remoteView() && canOpenWebUI {
-				tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "common.web_ui")).OnClick(func() { s.openEngineWebUI(c, uiURL) })
 			}
-			if !s.remoteView() || hasUsageURL {
-				if tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "common.usage_examples")).Disabled(!hasUsageURL).Clicked() && hasUsageURL {
-					s.openServiceUsageDrawer(usageURL, modelName, engineTitle)
-				}
+			for _, prep := range preparing {
+				items.item("overview-prep-"+prep.engine+"|"+prep.model, func() { s.renderPreparingServiceCard(c, prep) })
 			}
-			tactileLabeledButton(c, labeledActionSecondary, remixicon.ArrowRight, tr(c, "overview.live.manage_services")).
-				OnClick(func() { s.navigateTo("services", "") })
 		})
 	})
 }
 
 func (s *viewState) openOverviewHardwareDetails() {
-	if len(s.activeManagedServices()) == 0 {
+	if len(s.effectiveManagedServices()) == 0 && len(s.pendingStandalonePreparations()) == 0 {
 		s.overviewHwExpanded = true
 		return
 	}

@@ -379,7 +379,7 @@ func installationExecKey(instPath string) string {
 	return family + "|" + exe
 }
 
-func allKnownEngineInstallations(u UserSettings, wsEnginesRoot string) []string {
+func allKnownEngineInstallations(u UserSettings, wsEnginesRoot string, extraEngineRoots ...string) []string {
 	out := make([]string, 0, len(u.EngineInstallations)+4)
 	seenExec := map[string]bool{}
 	appendInst := func(rawInst string, dedupeExec bool) {
@@ -401,6 +401,11 @@ func allKnownEngineInstallations(u UserSettings, wsEnginesRoot string) []string 
 	}
 	for _, rawInst := range discoverManagedEngineInstallations(wsEnginesRoot) {
 		appendInst(rawInst, true)
+	}
+	for _, extraRoot := range extraEngineRoots {
+		for _, rawInst := range discoverManagedEngineInstallations(extraRoot) {
+			appendInst(rawInst, true)
+		}
 	}
 	return out
 }

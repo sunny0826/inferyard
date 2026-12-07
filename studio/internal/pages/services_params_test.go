@@ -152,7 +152,7 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 
 func newRecentServicesTestState() *viewState {
 	size6G, size20G, maxCtx := ptr(int64(6<<30)), ptr(int64(20<<30)), ptr(int64(131072))
-	s := newRegistryState("services",
+	s := newRegistryState("overview",
 		[]core.EngineAsset{
 			{Name: "llama.cpp · Metal", Family: "llama-cpp", Path: "/engines/llama-server"},
 			{Name: "mlx-lm · 0.32", Family: "mlx-lm", Path: "/engines/mlx.json"},
@@ -255,4 +255,14 @@ func TestRecentServicesCollapseThresholdRule(t *testing.T) {
 	click(t, tt, expandLabel)
 	tt.Frame()
 	requireTexts(t, tt, "DeepSeek-R1-32B-Q4_K_M", l10n.TR("services.recent.action.collapse"))
+
+	// Recent services must not be duplicated on the Services page.
+	s.navigateTo("services", "")
+	tt.Frame()
+	requireNoTexts(t, tt, l10n.TR("services.section.recent"))
+
+	// Model spotlight recommendation must not be duplicated on the Models page.
+	s.navigateTo("models", "")
+	tt.Frame()
+	requireNoTexts(t, tt, l10n.TRf("models.catalog.spot.heading", "target", l10n.TR("models.catalog.local_target")))
 }

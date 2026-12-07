@@ -152,6 +152,25 @@ class CommandRequest:
     state_dir: Path | None = None
     no_autostart: bool = False
     source_hint: str | None = None
+    model_mirror: str | None = None
+    catalog_intent: str | None = None
+    catalog_curation: str | None = None
+    catalog_engine: str | None = None
+    catalog_only_compatible: bool = False
+    catalog_hardware_json: Path | None = None
+    catalog_assets_json: Path | None = None
+    catalog_models_dir: Path | None = None
+    catalog_url: str | None = None
+    catalog_platform: str | None = None
+    catalog_suite: str | None = None
+    catalog_node: str | None = None
+    catalog_report: Path | None = None
+    catalog_artifact_id: str | None = None
+    catalog_model_id: str | None = None
+    catalog_title: str | None = None
+    catalog_quantization: str | None = None
+    catalog_summary_en: str | None = None
+    catalog_summary_zh: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

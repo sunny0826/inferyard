@@ -14,6 +14,7 @@ EXPORTED_SCHEMAS = (
     "manifest",
     "matrix_plan",
     "matrix_summary",
+    "model_catalog",
     "serve_plan",
     "studio_report",
 )

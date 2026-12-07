@@ -195,18 +195,8 @@ func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnap
 
 func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
 	t := tokens(c)
-	nodeID, name, platform := node.Record.NodeID, s.nodeName(c, node), nodeTargetPlatform(node)
-	hwSnapshot, _ := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
-	hw := nodeHardware(hwSnapshot)
-	supported, otherPlatform := splitCatalogModelsByPlatform(platform, true)
-
-	s.renderCatalogModelsBrowser(c, catalogModelsBrowserSpec{
-		keyPrefix: "remote-catalog-models", resultsKey: "remote-catalog-models-results-" + nodeID,
-		headingText: trf(c, "nodes.lib.catalog_models_title", "node", name),
-		supported:   supported, otherPlatform: otherPlatform, source: &s.nodes.remoteModelSource,
-		renderCard:      func(e core.CatalogEntry) { s.remoteCatalogModelCard(c, node, assets, hw, e) },
-		renderOtherCard: func(e core.CatalogEntry) { s.remoteOtherPlatformModelCard(c, e) },
-	})
+	nodeID, name := node.Record.NodeID, s.nodeName(c, node)
+	s.renderRemoteUnifiedModelCatalog(c, node, assets)
 
 	componentFoldKeyed(c, "remote-custom-model-url-"+nodeID, trf(c, "nodes.lib.custom_url_fold", "node", name), func() {
 		trimmed := strings.TrimSpace(s.nodes.remoteCustomURL)

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-lfm2-8b-a1b-q4km",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "metal",
+        "cuda",
+        "hip"
+      ],
+      "suite": "zh-core",
+      "passed": 95,
+      "total": 120,
+      "pass_rate": 0.792,
+      "speed_tps": 28.75,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 5808943923,
+      "hardware_label": "MX550 2GB + 39GB RAM"
+    },
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cpu"
+      ],
+      "suite": "zh-core",
+      "passed": 93,
+      "total": 120,
+      "pass_rate": 0.775,
+      "speed_tps": 20.87,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 9159017759,
+      "hardware_label": "Linux CPU 39GB RAM"
+    }
+  ]
+}

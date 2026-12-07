@@ -35,6 +35,9 @@ func activeModelRoots(u UserSettings, paths *BoundPaths) []string {
 	for _, extra := range u.ExtraModelsRoots {
 		add(extra)
 	}
+	for _, ro := range readOnlyModelRoots(paths) {
+		add(ro)
+	}
 	return roots
 }
 
@@ -306,6 +309,91 @@ func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, exp
 	return s.deleteManagedAssetInternal(kind, name, expectedTargetPath, expectedFingerprint)
 }
 
+func (s *Service) resolveDeletableAssetPath(reg Registry, kind, name, expectedTargetPath, expectedFingerprint string) (string, bool, *ApiError) {
+	if kind == "engine" {
+		for _, eng := range reg.Engines {
+			if eng.Name != name {
+				continue
+			}
+			if !eng.Deletable {
+				return "", true, errAssetNotDeletable()
+			}
+			if eng.Kind == "local_installation" {
+				return "", true, s.deleteManagedLocalInstallationEngine(name, eng, expectedTargetPath, expectedFingerprint)
+			}
+			return eng.Path, false, nil
+		}
+		return "", true, Err("not_found")
+	}
+	for _, mod := range reg.Models {
+		if mod.Name != name {
+			continue
+		}
+		if !mod.Deletable {
+			return "", true, errAssetNotDeletable()
+		}
+		if mod.Format == "strata_pack" {
+			return "", true, s.deleteManagedPolystrataModel(s.findAssetRawPath("model", name, mod.Path), mod.Path, expectedTargetPath, expectedFingerprint)
+		}
+		return mod.Path, false, nil
+	}
+	return "", true, Err("not_found")
+}
+
+func resolveVerifiedStandardDeleteTarget(
+	u UserSettings, paths *BoundPaths, reg Registry, kind, name, assetPath string,
+) (os.FileInfo, string, *ApiError) {
+	assetInfo, canonAsset, statErr := statNonSymlinkCanonical(assetPath)
+	if statErr != nil {
+		return nil, "", statErr
+	}
+	allowedRoots, protectedDataDirs, prot, roErr := resolveStandardDeleteScope(u, paths, kind, assetPath, canonAsset)
+	if roErr != nil {
+		return nil, "", roErr
+	}
+	matchedRoot, ok := strictlyInsideAnyRoot(canonAsset, allowedRoots)
+	if !ok {
+		return nil, "", errAssetNotDeletable()
+	}
+	deleteTarget := resolveEngineDeleteTarget(canonAsset, matchedRoot, name, reg.Engines)
+	if kind == "model" {
+		deleteTarget = resolveStandardModelDeleteTarget(canonAsset, matchedRoot, assetInfo.IsDir(), protectedDataDirs)
+	}
+	targetInfo, canonDelete, statErr := statNonSymlinkCanonical(deleteTarget)
+	if statErr != nil {
+		return nil, "", statErr
+	}
+	if _, ok := strictlyInsideAnyRoot(canonDelete, allowedRoots); !ok ||
+		overlapsResultsRoot(canonDelete, derivedResultsRoot(u, paths)) ||
+		verifyAssetTreeSafe(canonDelete, targetInfo.IsDir()) != nil ||
+		(kind == "model" && isStandardModelProtectedByPolystrata(canonAsset, canonDelete, targetInfo.IsDir(), protectedDataDirs, prot)) {
+		return nil, "", errAssetNotDeletable()
+	}
+	return targetInfo, canonDelete, nil
+}
+
+func resolveStandardDeleteScope(
+	u UserSettings, paths *BoundPaths, kind, assetPath, canonAsset string,
+) ([]string, []string, protectedPolystrataRefs, *ApiError) {
+	wsEngines := workspaceEnginesRoot(u, paths)
+	if kind == "model" {
+		if isReadOnlyModelPath(assetPath, canonAsset, paths) {
+			return nil, nil, protectedPolystrataRefs{}, errAssetNotDeletable()
+		}
+		return deletableModelRoots(u, paths),
+			protectedPolystrataDataDirs(u, paths, wsEngines),
+			collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""),
+			nil
+	}
+	if isReadOnlyEnginePath(assetPath, canonAsset, paths) {
+		return nil, nil, protectedPolystrataRefs{}, errAssetNotDeletable()
+	}
+	if wsEngines == "" {
+		return nil, nil, protectedPolystrataRefs{}, nil
+	}
+	return []string{wsEngines}, nil, protectedPolystrataRefs{}, nil
+}
+
 func (s *Service) deleteManagedAssetInternal(kind, name, expectedTargetPath, expectedFingerprint string) *ApiError {
 	if (kind != "model" && kind != "engine") || strings.TrimSpace(name) == "" {
 		return Err("invalid_request")
@@ -319,79 +407,22 @@ func (s *Service) deleteManagedAssetInternal(kind, name, expectedTargetPath, exp
 	s.mu.Unlock()
 
 	reg := s.Registry()
-	var assetPath string
-	if kind == "engine" {
-		for _, eng := range reg.Engines {
-			if eng.Name != name {
-				continue
-			}
-			if !eng.Deletable {
-				return errAssetNotDeletable()
-			}
-			if eng.Kind == "local_installation" {
-				return s.deleteManagedLocalInstallationEngine(name, eng, expectedTargetPath, expectedFingerprint)
-			}
-			assetPath = eng.Path
-			break
-		}
-	} else {
-		for _, mod := range reg.Models {
-			if mod.Name != name {
-				continue
-			}
-			if !mod.Deletable {
-				return errAssetNotDeletable()
-			}
-			if mod.Format == "strata_pack" {
-				return s.deleteManagedPolystrataModel(s.findAssetRawPath("model", name, mod.Path), mod.Path, expectedTargetPath, expectedFingerprint)
-			}
-			assetPath = mod.Path
-			break
-		}
+	assetPath, handled, apiErr := s.resolveDeletableAssetPath(reg, kind, name, expectedTargetPath, expectedFingerprint)
+	if handled {
+		return apiErr
 	}
-	if assetPath == "" {
-		return Err("not_found")
-	}
-
-	assetInfo, canonAsset, statErr := statNonSymlinkCanonical(assetPath)
-	if statErr != nil {
-		return statErr
-	}
-
-	var allowedRoots, protectedDataDirs []string
-	var prot protectedPolystrataRefs
-	wsEngines := workspaceEnginesRoot(u, paths)
-	if kind == "model" {
-		allowedRoots = activeModelRoots(u, paths)
-		protectedDataDirs = protectedPolystrataDataDirs(u, paths, wsEngines)
-		prot = collectOtherPolystrataProtectedRefs(u, paths, wsEngines, "")
-	} else if wsEngines != "" {
-		allowedRoots = []string{wsEngines}
-	}
-	matchedRoot, ok := strictlyInsideAnyRoot(canonAsset, allowedRoots)
-	if !ok {
-		return errAssetNotDeletable()
-	}
-
-	deleteTarget := resolveEngineDeleteTarget(canonAsset, matchedRoot, name, reg.Engines)
-	if kind == "model" {
-		deleteTarget = resolveStandardModelDeleteTarget(canonAsset, matchedRoot, assetInfo.IsDir(), protectedDataDirs)
-	}
-	targetInfo, canonDelete, statErr := statNonSymlinkCanonical(deleteTarget)
-	if statErr != nil {
-		return statErr
-	}
-	if _, ok := strictlyInsideAnyRoot(canonDelete, allowedRoots); !ok ||
-		overlapsResultsRoot(canonDelete, derivedResultsRoot(u, paths)) ||
-		verifyAssetTreeSafe(canonDelete, targetInfo.IsDir()) != nil ||
-		(kind == "model" && isStandardModelProtectedByPolystrata(canonAsset, canonDelete, targetInfo.IsDir(), protectedDataDirs, prot)) {
-		return errAssetNotDeletable()
+	targetInfo, canonDelete, apiErr := resolveVerifiedStandardDeleteTarget(u, paths, reg, kind, name, assetPath)
+	if apiErr != nil {
+		return apiErr
 	}
 	if expectedTargetPath != "" && (!sameFileOrPath(canonDelete, expectedTargetPath) ||
 		(expectedFingerprint != "" && standardAssetDeleteFingerprint(kind, canonDelete) != expectedFingerprint)) {
 		return deleteTargetChangedError()
 	}
+	return s.executeVerifiedAssetDelete(kind, canonDelete, targetInfo.IsDir())
+}
 
+func (s *Service) executeVerifiedAssetDelete(kind, canonDelete string, isDir bool) *ApiError {
 	s.mu.Lock()
 	if s.assetWorkspaceBusyLocked() {
 		s.mu.Unlock()
@@ -401,7 +432,7 @@ func (s *Service) deleteManagedAssetInternal(kind, name, expectedTargetPath, exp
 	s.mu.Unlock()
 
 	err := os.Remove(canonDelete)
-	if targetInfo.IsDir() {
+	if isDir {
 		err = os.RemoveAll(canonDelete)
 	}
 

@@ -18,20 +18,22 @@ mise run dev:stop
 - **`mise run dev:stop`**: sends a graceful shutdown signal to the recorded dev Studio process (which drains active work and stops its owned engine).
 - **`mise run dev -- --prepare-only`**: syncs the CLI, builds Studio, verifies `--help`, and initializes the workspace without opening a window.
 
-Development flags (`--dev-profile`, `--dev-assets`, `--dev-cli`, `--dev-label`, `--dev-status`) are excluded from `-tags release` builds.
+Development flags (`--dev-profile`, `--dev-assets`, `--dev-ro-models`, `--dev-ro-engines`, `--dev-cli`, `--dev-label`, `--dev-status`) are excluded from `-tags release` builds.
 
 ## Shared dev assets
 
-Downloaded models and engines are resolved in this order:
+Writable downloaded models and engines are resolved in this order:
 
 1. `mise run dev -- --assets <dir>` or a non-empty `INFERYARD_DEV_ASSETS=<dir>`, with the flag winning.
 2. When running from a linked `git worktree`, the main checkout's `.inferyard-dev/assets`
    is reused automatically if it already exists as a real directory.
 3. Otherwise this worktree's own `.inferyard-dev/assets`.
 
+By default, `mise run dev` also mounts existing production Studio models (`models/` and configured `extra_models_roots`) and `engines/` **read-only** via `--dev-ro-models` and `--dev-ro-engines` (reading production `settings.json`, falling back to `~/.inferyard/workspace`). Dev Studio can load and run those models and engines immediately without re-downloading, while new downloads write to `.inferyard-dev/assets/` and deletion or in-place venv upgrades against read-only production directories are blocked. Pass `mise run dev -- --isolated` (or set `INFERYARD_DEV_ISOLATED=1`) to start without production assets.
+
 Symlinked assets roots, or symlinked `models` / `engines` subdirectories, are rejected.
 Profiles, `launcher.lock`, and `session.json` always stay inside the current worktree's
-`.inferyard-dev/`, so parallel worktrees keep isolated state. `--assets` cannot be
+`.inferyard-dev/`, so parallel worktrees keep isolated state. `--assets` and `--isolated` cannot be
 combined with `stop`.
 
 ## Fast release

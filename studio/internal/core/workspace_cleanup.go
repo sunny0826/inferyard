@@ -195,6 +195,7 @@ func canonicalProtectedRoots(u UserSettings, paths *BoundPaths) []string {
 	if wsEngines != "" {
 		raw = append(raw, wsEngines)
 	}
+	raw = append(raw, readOnlyEngineRoots(paths)...)
 	raw = append(raw, registeredInstallationProtectedPaths(u, paths, wsEngines)...)
 	roots := make([]string, 0, len(raw))
 	for _, r := range raw {

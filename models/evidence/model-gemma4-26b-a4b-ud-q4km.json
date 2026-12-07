@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-gemma4-26b-a4b-ud-q4km",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "metal",
+        "cuda",
+        "hip"
+      ],
+      "suite": "zh-core",
+      "passed": 103,
+      "total": 120,
+      "pass_rate": 0.858,
+      "speed_tps": 6.41,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 20959440077,
+      "hardware_label": "MX550 2GB + 39GB RAM"
+    },
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cpu"
+      ],
+      "suite": "zh-core",
+      "passed": 104,
+      "total": 120,
+      "pass_rate": 0.867,
+      "speed_tps": 6.24,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 28959150244,
+      "hardware_label": "Linux CPU 39GB RAM"
+    }
+  ]
+}

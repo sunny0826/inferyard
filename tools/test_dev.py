@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import signal
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -237,6 +239,77 @@ class DevStopRecordedTests(unittest.TestCase):
                 run_mock.assert_called_once()
             else:
                 kill_mock.assert_called_once_with(9001, signal.SIGTERM)
+
+
+class DevProdReadOnlyAssetsTests(unittest.TestCase):
+    def test_discovers_prod_workspace_and_extra_model_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            writable = root / "dev-assets"
+            (writable / "models").mkdir(parents=True)
+            (writable / "engines").mkdir(parents=True)
+
+            prod_ws = root / "prod-ws"
+            prod_models = prod_ws / "models"
+            prod_engines = prod_ws / "engines"
+            extra_models = root / "lmstudio-models"
+            for d in (prod_models, prod_engines, extra_models):
+                d.mkdir(parents=True)
+
+            settings = root / "settings.json"
+            settings.write_text(
+                json.dumps(
+                    {
+                        "workspace_root": str(prod_ws),
+                        "extra_models_roots": [str(extra_models), str(prod_models), str(root / "missing")],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ro_models, ro_engines = dev.discover_prod_readonly_assets(
+                writable, settings_path=settings, default_workspace=root / "unused"
+            )
+            self.assertEqual(ro_models, [prod_models.resolve(), extra_models.resolve()])
+            self.assertEqual(ro_engines, [prod_engines.resolve()])
+
+            # When writable_assets points directly to prod_ws, prod models/engines are excluded
+            # from read-only while extra_models_roots stays read-only.
+            ro_models_same, ro_engines_same = dev.discover_prod_readonly_assets(
+                prod_ws, settings_path=settings, default_workspace=root / "unused"
+            )
+            self.assertEqual(ro_models_same, [extra_models.resolve()])
+            self.assertEqual(ro_engines_same, [])
+
+    def test_falls_back_to_default_workspace_and_rejects_symlinks(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            writable = root / "dev-assets"
+            (writable / "models").mkdir(parents=True)
+            (writable / "engines").mkdir(parents=True)
+
+            default_ws = root / "default-ws"
+            default_models = default_ws / "models"
+            default_models.mkdir(parents=True)
+            outside = root / "outside"
+            outside.mkdir()
+            _make_symlink(default_ws / "engines", outside)
+
+            ro_models, ro_engines = dev.discover_prod_readonly_assets(
+                writable,
+                settings_path=root / "missing-settings.json",
+                default_workspace=default_ws,
+            )
+            self.assertEqual(ro_models, [default_models.resolve()])
+            self.assertEqual(ro_engines, [])
+
+    def test_isolated_flag_and_env_toggle(self) -> None:
+        with patch.dict(os.environ, {"INFERYARD_DEV_ISOLATED": "1"}, clear=False):
+            self.assertTrue(dev._is_isolated_mode(False))
+        with patch.dict(os.environ, {"INFERYARD_DEV_ISOLATED": ""}, clear=False):
+            self.assertFalse(dev._is_isolated_mode(False))
+            self.assertTrue(dev._is_isolated_mode(True))
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            dev.main(["stop", "--isolated"])
 
 
 if __name__ == "__main__":

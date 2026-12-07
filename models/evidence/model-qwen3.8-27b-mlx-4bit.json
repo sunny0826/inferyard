@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-qwen3.8-27b-mlx-4bit",
+  "entries": [
+    {
+      "engine": "mlx-lm",
+      "backends": [
+        "metal"
+      ],
+      "suite": "zh-core",
+      "passed": 105,
+      "total": 120,
+      "pass_rate": 0.875,
+      "speed_tps": 13.5,
+      "speed_metric": "output_tps",
+      "peak_mem_bytes": 15547781939,
+      "hardware_label": "Apple M5 Pro 64GB"
+    }
+  ]
+}
