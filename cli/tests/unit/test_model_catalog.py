@@ -377,11 +377,16 @@ def test_cli_catalog_verify_and_acquire_id_resolution(capsys) -> None:
     assert ms_url.startswith("https://modelscope.cn/")
 
 
-def test_evidence_isolation_across_suite_versions_and_backends() -> None:
+def test_v3_only_evidence_and_strict_backend_isolation() -> None:
     cat = load_catalog(use_cache=False)
 
-    # 1. On Windows CUDA 16 GiB VRAM, current zh-core (v3) Qwen3-8B (67/120) must outrank
-    #    legacy zh-core-v2 Qwen3.5-9B (97/120) in spotlight ranking instead of mixing v2/v3 pass_rate.
+    # 1. Single benchmark standard: no legacy zh-core-v2 evidence entries remain in root models/evidence/.
+    for fam in cat["models"]:
+        for art in fam["artifacts"]:
+            for ev in art.get("evidence", []):
+                assert ev.get("suite") == "zh-core"
+
+    # 2. On Windows CUDA 16 GiB VRAM, spotlight picks verified v3 CUDA Qwen3-8B (67/120).
     win_16g_vram = {
         "platform": "Windows",
         "os_version": "11",
@@ -393,28 +398,19 @@ def test_evidence_isolation_across_suite_versions_and_backends() -> None:
     assert win_snap["spotlight"]["primary"] is not None
     assert win_snap["spotlight"]["primary"]["artifact_id"] == "model-qwen3-8b-q4km"
 
-    # 2. Backend mismatch must return None instead of leaking Apple Metal speed to CUDA/CPU users.
+    # 3. Backend mismatch returns None instead of leaking Apple Metal speed onto CUDA/CPU users.
     qwen4_fam = next(f for f in win_snap["families"] if f["id"] == "qwen4-35b-a3b")
     q4km = next(v for v in qwen4_fam["variants"] if v["id"] == "model-qwen4-35b-a3b-q4km")
     assert q4km["evidence"] is None
 
-    # 3. Historical CUDA/CPU measurements on Qwen3-0.6B remain matched to their own backends (never Metal 229 tok/s).
     q06_win = next(f for f in win_snap["families"] if f["id"] == "qwen3-0.6b")
     q06_win_v = next(v for v in q06_win["variants"] if v["id"] == "model-qwen3-0.6b-q8")
-    assert q06_win_v["evidence"] is not None
-    assert "cuda" in q06_win_v["evidence"]["backends"]
-    assert q06_win_v["evidence"]["suite"] == "zh-core-v2"
+    assert q06_win_v["evidence"] is None
 
-    linux_cpu = {
-        "platform": "Linux",
-        "os_version": "6.12",
-        "memory": {"total_bytes": 32 * GIB, "available_bytes": 24 * GIB},
-        "storage": {"models_disk_free_bytes": 200 * GIB},
-        "gpu": {"devices": []},
-    }
-    cpu_snap = recommend_catalog(cat, linux_cpu)
-    q06_cpu = next(f for f in cpu_snap["families"] if f["id"] == "qwen3-0.6b")
-    q06_cpu_v = next(v for v in q06_cpu["variants"] if v["id"] == "model-qwen3-0.6b-q8")
-    assert q06_cpu_v["evidence"] is not None
-    assert "cpu" in q06_cpu_v["evidence"]["backends"]
-    assert q06_cpu_v["evidence"]["speed_tps"] < 100.0
+    # 4. On macOS Metal, Metal-measured v3 evidence attaches cleanly.
+    mac_snap = recommend_catalog(cat, MAC_64G)
+    q06_mac = next(f for f in mac_snap["families"] if f["id"] == "qwen3-0.6b")
+    q06_mac_v = next(v for v in q06_mac["variants"] if v["id"] == "model-qwen3-0.6b-q8")
+    assert q06_mac_v["evidence"] is not None
+    assert q06_mac_v["evidence"]["backends"] == ["metal"]
+    assert q06_mac_v["evidence"]["passed"] == 26

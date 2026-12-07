@@ -254,14 +254,11 @@ def evaluate_artifact_fit(artifact: JSONRecord, profile: JSONRecord, hw: JSONRec
     return _evaluate_hybrid_fit(profile, gated) if gated.is_hybrid else _evaluate_standard_fit(gated)
 
 
-def _evidence_suite_rank(ev: JSONRecord) -> int:
-    suite = str(ev.get("suite") or "")
-    return 2 if suite == "zh-core" else (1 if suite else 0)
-
-
 def _best_evidence_for_backend(artifact: JSONRecord, backend: str) -> JSONRecord | None:
-    matched = [ev for ev in _dict_items(artifact.get("evidence")) if backend in _str_items(ev.get("backends"))]
-    return deepcopy(max(matched, key=_evidence_suite_rank)) if matched else None
+    for ev in _dict_items(artifact.get("evidence")):
+        if backend in _str_items(ev.get("backends")):
+            return deepcopy(ev)
+    return None
 
 
 def _profile_args_for_backend(profile: JSONRecord, backend: str) -> list[str]:
@@ -325,7 +322,7 @@ def _spotlight_sort_key(fam: JSONRecord) -> tuple[int, int, float, int]:
     ev = _as_dict(_as_dict(fam.get("best_variant")).get("evidence"))
     return (
         min(_FIT_RANK.get(_best_fit_level(fam), 0), 3),
-        _evidence_suite_rank(ev),
+        1 if ev else 0,
         _as_float(ev.get("pass_rate")),
         _as_int(fam.get("featured_rank")),
     )

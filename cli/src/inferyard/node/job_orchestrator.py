@@ -15,6 +15,7 @@ from inferyard.application.preparation import execute_community
 from inferyard.application.types import CommandRequest
 from inferyard.config.loader import load_config
 from inferyard.contracts.engine_profiles import backend_from_loaded_config
+from inferyard.contracts.json_digest import JSONRecord
 from inferyard.contracts.node_protocol import (
     CANCEL_MARKER_FILENAME, EVENT_JOB_PROGRESS, EVENT_JOB_UPDATED,
 )
@@ -132,30 +133,39 @@ def _resolve_installation_for_candidate(spec: dict, ops_dir: Path) -> tuple[Path
     return inst_file, family
 
 
+def _reused_endpoint_target(reused_ep: JSONRecord | None) -> tuple[int, int | None, str | None]:
+    if reused_ep is None:
+        return service_probe.allocate_port(), None, None
+    if not (port := urlsplit(str(reused_ep["url"])).port):
+        raise RuntimeError("invalid_reused_service_endpoint")
+    served = str(reused_ep.get("served_model") or "").strip() or None
+    return port, int(str(reused_ep["server_pid"])), served
+
+
 def _prepare_candidates_sync(
-    spec: dict, ops_dir: Path, results_root: Path, reused_ep: dict | None
+    spec: JSONRecord, ops_dir: Path, results_root: Path, reused_ep: JSONRecord | None
 ) -> tuple[list[tuple[str, Path]], int, str]:
     (ops_dir / "candidates").mkdir(parents=True, exist_ok=True)
     (ops_dir / "bound").mkdir(parents=True, exist_ok=True)
     installation_path, family = _resolve_installation_for_candidate(spec, ops_dir)
-    if reused_ep is not None:
-        if not (port := urlsplit(reused_ep["url"]).port):
-            raise RuntimeError("invalid_reused_service_endpoint")
-        server_pid = int(reused_ep["server_pid"])
-    else:
-        port, server_pid = service_probe.allocate_port(), None
+    port, server_pid, reused_served = _reused_endpoint_target(reused_ep)
 
-    bundle_paths = [Path(b) for b in spec["bundles"]]
-    out_paths = [ops_dir / "candidates" / b for b in spec["bundles"]]
+    raw_bundles = spec.get("bundles")
+    bundle_names = [str(b) for b in raw_bundles] if isinstance(raw_bundles, list) else []
+    bundle_paths = [Path(b) for b in bundle_names]
+    out_paths = [ops_dir / "candidates" / b for b in bundle_names]
+    ctx_raw, rm_raw = spec.get("context_size"), spec.get("reasoning_mode")
     c_code, c_res = execute_community(CommandRequest(
-        "config create", installation=installation_path, model_path=Path(spec["model_path"]),
+        "config create", installation=installation_path, model_path=Path(str(spec["model_path"])),
         bundle_path=bundle_paths[0], bundle_paths=bundle_paths, output_root=results_root,
-        port=port, context_size=spec["context_size"], reasoning_mode=spec["reasoning_mode"],
+        port=port, context_size=ctx_raw if isinstance(ctx_raw, int) else None,
+        reasoning_mode=str(rm_raw) if isinstance(rm_raw, str) else None,
+        served_model=reused_served,
         server_pid=server_pid, out=out_paths[0], out_paths=out_paths,
     ))
     if c_code != 0:
         raise RuntimeError(c_res.limitations[0] if c_res.limitations else "candidate_create_failed")
-    return [(b, d / "candidate.toml") for b, d in zip(spec["bundles"], out_paths, strict=True)], port, family
+    return [(b, d / "candidate.toml") for b, d in zip(bundle_names, out_paths, strict=True)], port, family
 
 
 def _bind_and_load_sync(candidate_toml: Path, active_ep: dict, bound_dir: Path):

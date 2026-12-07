@@ -54,16 +54,6 @@ func BuildFallbackModelCatalogSnapshot(platform, backend string, vramBytes, ramB
 	return snap
 }
 
-func evidenceSuiteRank(suite string) int {
-	if suite == "zh-core" {
-		return 2
-	}
-	if suite != "" {
-		return 1
-	}
-	return 0
-}
-
 func evidenceMatchesBackend(ev inferyard.ModelCatalogEvidence, backend string) bool {
 	for _, b := range ev.Backends {
 		if b == backend {
@@ -75,25 +65,19 @@ func evidenceMatchesBackend(ev inferyard.ModelCatalogEvidence, backend string) b
 
 func firstValidEvidence(evs []inferyard.ModelCatalogEvidence, backend string) (*inferyard.ModelCatalogEvidence, string) {
 	hasAnyValid := false
-	var best *inferyard.ModelCatalogEvidence
-	bestRank := -1
 	for i := range evs {
 		ev := evs[i]
 		if ev.Passed == nil || ev.Total == nil || *ev.Total <= 0 || ev.SpeedTPS == nil || *ev.SpeedTPS <= 0 {
 			continue
 		}
 		hasAnyValid = true
-		if backend != "" && !evidenceMatchesBackend(ev, backend) {
-			continue
-		}
-		rank := evidenceSuiteRank(ev.Suite)
-		if rank > bestRank {
+		if backend == "" || evidenceMatchesBackend(ev, backend) {
 			cp := ev
-			best, bestRank = &cp, rank
+			return &cp, "verified"
 		}
 	}
 	if hasAnyValid {
-		return best, "verified"
+		return nil, "verified"
 	}
 	return nil, "pending"
 }
@@ -315,15 +299,9 @@ func populateFallbackSpotlight(snap *inferyard.ModelCatalogSnapshot) {
 		if ti != tj {
 			return ti > tj
 		}
-		si, sj := 0, 0
-		if eligible[i].BestVariant.Evidence != nil {
-			si = evidenceSuiteRank(eligible[i].BestVariant.Evidence.Suite)
-		}
-		if eligible[j].BestVariant.Evidence != nil {
-			sj = evidenceSuiteRank(eligible[j].BestVariant.Evidence.Suite)
-		}
-		if si != sj {
-			return si > sj
+		hi, hj := eligible[i].BestVariant.Evidence != nil, eligible[j].BestVariant.Evidence != nil
+		if hi != hj {
+			return hi
 		}
 		return eligible[i].FeaturedRank > eligible[j].FeaturedRank
 	})

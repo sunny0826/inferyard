@@ -322,10 +322,9 @@ def _project_polystrata_entry(
         entry["gguf_sources"] = deepcopy(ps["gguf_sources"])
 
 
-def _legacy_bench_obj(ev: JSONRecord) -> tuple[str, int, JSONRecord]:
-    suite = str(ev.get("suite") or "zh-core")
-    return suite, (2 if suite == "zh-core" else 1), {
-        "suite": suite, "passed": ev.get("passed"), "total": ev.get("total"),
+def _legacy_bench_obj(ev: JSONRecord) -> JSONRecord:
+    return {
+        "suite": str(ev.get("suite") or "zh-core"), "passed": ev.get("passed"), "total": ev.get("total"),
         "pass_rate": ev.get("pass_rate"), "speed_tps": ev.get("speed_tps"),
         "speed_metric": ev.get("speed_metric"), "peak_mem_bytes": ev.get("peak_mem_bytes"),
         "hardware_label": ev.get("hardware_label", ""),
@@ -334,19 +333,16 @@ def _legacy_bench_obj(ev: JSONRecord) -> tuple[str, int, JSONRecord]:
 
 def _attach_legacy_benchmarks(entry: JSONRecord, art: JSONRecord, pool: str) -> None:
     by_backend: dict[str, JSONRecord] = {}
-    ranks: dict[str, int] = {}
-    primary_rank = -1
     for ev in _dict_items(art.get("evidence")):
         raw_backends = ev.get("backends")
         backends = [str(b) for b in raw_backends] if isinstance(raw_backends, list) else []
-        _, srank, bench_obj = _legacy_bench_obj(ev)
+        bench_obj = _legacy_bench_obj(ev)
         for b in backends:
-            if srank > ranks.get(b, -1):
-                by_backend[b], ranks[b] = bench_obj, srank
+            by_backend.setdefault(b, bench_obj)
         if backends == ["cpu"]:
-            entry["cpu_benchmark"] = bench_obj
-        elif srank > primary_rank:
-            entry["benchmark"], primary_rank = bench_obj, srank
+            entry.setdefault("cpu_benchmark", bench_obj)
+        elif "benchmark" not in entry:
+            entry["benchmark"] = bench_obj
             if pool == "fallback_models" and backends != ["metal", "cuda", "hip"]:
                 entry["benchmark_backends"] = backends
     if by_backend:
