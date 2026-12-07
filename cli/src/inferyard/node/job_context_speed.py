@@ -15,7 +15,7 @@ from inferyard.application.preparation import execute_community
 from inferyard.application.types import CommandRequest
 from inferyard.config.community_workspace import libraries, model_template
 from inferyard.config.community_candidates import (
-    apply_recipe, build_macos_config as build_community_config, resolve_max_tokens, selected_preflight,
+    PlatformCandidateInputs, apply_recipe, build_macos_config, resolve_max_tokens, selected_preflight,
 )
 from inferyard.config.context_speed_plan import experiment_for
 from inferyard.config.loader import load_config
@@ -157,16 +157,34 @@ def _create_fallback_prism_candidate(inputs: _FallbackCandidateInputs) -> Path:
     template_path = inputs.cand_dir / "chat-template.jinja"
     max_tokens = resolve_max_tokens(bundle, selected["context_size"], reasoning_mode="off")
     env_snap = environment_snapshot()
-    config = build_community_config(
-        selected, model_id, metadata, template_raw.decode(), template_path, manifest_path,
-        engine_id, release, inputs.bundle_json.resolve(), bundle["version"], inputs.results_dir.resolve(),
-        env_snap, repo="local", revision=None, port=inputs.port, max_tokens=max_tokens, reasoning_mode="off",
+    config = build_macos_config(
+        PlatformCandidateInputs(
+            selected=selected,
+            model=model_id,
+            metadata=metadata,
+            template=template_raw.decode(),
+            template_path=template_path,
+            engine=engine_id,
+            bundle_path=inputs.bundle_json.resolve(),
+            bundle_version=str(bundle["version"]),
+            results=inputs.results_dir.resolve(),
+            repo="local",
+            revision=None,
+            port=inputs.port,
+            max_tokens=max_tokens,
+            reasoning_mode="off",
+        ),
+        manifest_path=manifest_path,
+        release=release,
+        environment=env_snap,
     )
+    device = config["device"]
+    assert isinstance(device, dict)
     if system == "Linux":
-        config["device"]["id"] = "LAB-LINUX-001"
+        device["id"] = "LAB-LINUX-001"
         _apply_linux_fallback_conditions(config, env_snap)
     elif system == "Windows":
-        config["device"]["id"] = "LAB-WINDOWS-001"
+        device["id"] = "LAB-WINDOWS-001"
     apply_recipe(config, metadata, inputs.context_size)
     experiment_for(config, bundle)
     validate_document("config", config)

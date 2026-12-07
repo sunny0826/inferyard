@@ -35,9 +35,9 @@ def _asset_key(config: JsonObject) -> AssetKey:
     engine, model = config["engine"], config["model"]
     env = engine.get("environment") or {}
     return (
-        engine["family"], engine["installation_path"], engine["installation_sha256"],
+        str(engine["family"]), str(engine["installation_path"]), str(engine["installation_sha256"]),
         str(engine.get("polystrata_config_path") or ""), str(engine.get("polystrata_config_sha256") or ""),
-        model["local_path"], model["kind"], model["template_path"], model["template_sha256"],
+        str(model["local_path"]), str(model["kind"]), str(model["template_path"]), str(model["template_sha256"]),
         int(config.get("conditions", {}).get("context_size") or 0),
         tuple(sorted((str(k), str(v)) for k, v in env.items())),
     )
@@ -265,4 +265,7 @@ def verify_bound_service(config: JsonObject, *, bound_files: Sequence[FileIdenti
     current = _bind(config, runtime, runtime_files)
     if current != binding:
         raise PreflightError("local_engine_bound_service_changed")
-    return current["service"]
+    service = current["service"]
+    if not isinstance(service, dict):
+        raise PreflightError("local_engine_bound_service_changed")
+    return service

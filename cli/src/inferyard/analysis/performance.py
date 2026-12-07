@@ -1,10 +1,12 @@
 """Client timing reductions; each request remains one observation, never one token."""
 
+from __future__ import annotations
+
 import math
 from collections import Counter
 
 from inferyard.contracts.engine_timing import engine_rates
-from inferyard.contracts.json_digest import is_nonneg_int
+from inferyard.contracts.json_digest import JSONRecord, is_nonneg_int
 
 
 def distribution(values, excluded=0):
@@ -63,36 +65,48 @@ def request_timing(row):
     return result
 
 
-def summarize_performance(requests):
+def _metric_summary(code: str, timings: list[JSONRecord], total_rows: int) -> JSONRecord:
+    vals = [t[code]["value"] for t in timings if t[code]["value"] is not None]
+    reasons = Counter(str(t[code]["reason"]) for t in timings if t[code]["reason"])
+    return {
+        **distribution(vals, total_rows - len(vals)),
+        "unit": "token/s" if code in ("L04", "L06", "L07") else "ms",
+        "missing_reasons": dict(reasons),
+    }
+
+
+def _failed_first_events(failed: list[JSONRecord]) -> list[JSONRecord]:
+    events: list[JSONRecord] = []
+    for row in failed:
+        timing = request_timing(row)
+        events.append({"request_id": row["request_id"], "L01": timing["L01"], "L02": timing["L02"]})
+    return events
+
+
+def _category_performance(rows: list[JSONRecord]) -> JSONRecord:
+    completed = [r for r in rows if r["execution_state"] == "completed"]
+    failed = [r for r in rows if r["execution_state"] == "failed"]
+    timings = [request_timing(r) for r in completed]
+    metrics: JSONRecord = {
+        code: _metric_summary(code, timings, len(rows))
+        for code in ("L01", "L02", "L03", "L04", "L06", "L07")
+    }
+    metrics["L05"] = [{"request_id": r["request_id"], **t["L05"]} for r, t in zip(completed, timings, strict=True)]
+    return {
+        "metrics": metrics,
+        "planned": len(rows),
+        "completed": len(completed),
+        "failed": len(failed),
+        "timeout_count": sum(1 for r in failed if r.get("error_category") == "total_timeout"),
+        "failure_categories": dict(Counter(str(r.get("error_category")) for r in failed)),
+        "failed_first_events": _failed_first_events(failed),
+    }
+
+
+def summarize_performance(requests: list[JSONRecord]) -> JSONRecord:
     """Separate categories within this trial; do not pool failed requests into latency."""
-    groups = {}
-    for category in sorted({r["category"] for r in requests}):
+    groups: JSONRecord = {}
+    for category in sorted({str(r["category"]) for r in requests}):
         rows = [r for r in requests if r["category"] == category]
-        completed = [r for r in rows if r["execution_state"] == "completed"]
-        failed = [r for r in rows if r["execution_state"] == "failed"]
-        timings = [request_timing(r) for r in completed]
-        metrics = {
-            code: {
-                **distribution(
-                    (vals := [t[code]["value"] for t in timings if t[code]["value"] is not None]),
-                    len(rows) - len(vals),
-                ),
-                "unit": "token/s" if code in ("L04", "L06", "L07") else "ms",
-                "missing_reasons": dict(Counter(t[code]["reason"] for t in timings if t[code]["reason"])),
-            }
-            for code in ("L01", "L02", "L03", "L04", "L06", "L07")
-        }
-        metrics["L05"] = [{"request_id": r["request_id"], **t["L05"]} for r, t in zip(completed, timings, strict=True)]
-        groups[category] = {
-            "metrics": metrics,
-            "planned": len(rows),
-            "completed": len(completed),
-            "failed": len(failed),
-            "timeout_count": sum(r.get("error_category") == "total_timeout" for r in failed),
-            "failure_categories": dict(Counter(r.get("error_category") for r in failed)),
-            "failed_first_events": [
-                {"request_id": r["request_id"], **{k: v for k, v in request_timing(r).items() if k in ("L01", "L02")}}
-                for r in failed
-            ],
-        }
+        groups[category] = _category_performance(rows)
     return groups

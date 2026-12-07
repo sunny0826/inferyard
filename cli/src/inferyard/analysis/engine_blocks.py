@@ -171,7 +171,7 @@ def compare_blocks(blocks: list[JSONRecord]) -> JSONRecord:
         blockers.append("block_start_time_unknown")
         ordered = list(blocks)
     else:
-        ordered = sorted(blocks, key=lambda d: d["first_event_utc"])
+        ordered = sorted(blocks, key=lambda d: str(d["first_event_utc"]))
     return _compare_ordered(ordered, blockers)
 
 

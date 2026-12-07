@@ -6,6 +6,14 @@ from collections.abc import Callable
 from copy import deepcopy
 
 from inferyard._io import parse_version as _parse_version
+from inferyard.platforms.polystrata_accelerators import (
+    MIN_MACOS_METAL as _MIN_MACOS_METAL,
+    MIN_NVIDIA_COMPUTE as _MIN_NVIDIA_COMPUTE,
+    apple_metal_gpu_summary as _apple_metal_gpu_summary,
+    collect_polystrata_accelerators as _collect_polystrata_accelerators,
+    nvidia_gpu_summary as _nvidia_gpu_summary,
+    valid_bytes as _valid_bytes,
+)
 from inferyard.platforms.polystrata_sizing import (
     DEFAULT_RUNTIME_DISK_BYTES, GIB, load_starter_catalog, polystrata_total_disk_bytes,
 )
@@ -14,9 +22,6 @@ from inferyard.platforms.starter_ranking import (
 )
 
 STARTER_DEFINITION = "starter-recommendation.v1"
-_MIN_NVIDIA_COMPUTE = (7, 5)
-_MIN_NVIDIA_DRIVER_MAJOR = 580
-_MIN_MACOS_METAL = (15, 0)
 _PC_RAM_TOLERANCE = int(1.5 * GIB)
 _VRAM_TIER_TOLERANCE = 512 * 1024**2
 _POLY_RAM_BESIDE_GB = 10.0
@@ -26,35 +31,11 @@ _MAC_GPU_SHARE = 0.75
 _MAC_RESIDENT_LEAVE_SHARE = 0.30
 _MAC_BIG_RAM_BYTES = 64 * GIB
 _NINFER_NAME_TAGS = ("rtx 20", "rtx 30", "rtx 40", "rtx 50", "gtx 16")
-_SUPPORTED_AMD_ARCH = frozenset({"gfx1030", "gfx1100", "gfx1101", "gfx1151", "gfx1200", "gfx1201"})
 _BLOCKED_NULL_FIELDS = (
     "engine", "backend", "model_id", "model_title", "family", "size", "engine_core", "model_format",
     "fit_level", "recommended_context", "estimated_download_bytes", "estimated_ram_bytes", "gpu",
 )
 _load_catalog = load_starter_catalog
-
-
-def _valid_bytes(value) -> int | None:
-    return value if type(value) is int and value >= 0 else None
-
-
-def _nvidia_gpu_summary(dev: dict, vram: int | None) -> dict:
-    return {
-        "vendor": "nvidia", "name": dev.get("name"), "vram_bytes": vram,
-        **{k: v.strip() for k in ("driver_version", "compute_capability") if isinstance(v := dev.get(k), str) and v.strip()},
-    }
-
-
-def _apple_metal_gpu_summary(hardware: dict) -> dict | None:
-    if hardware.get("platform") != "Darwin" or hardware.get("apple_silicon") is not True:
-        return None
-    devices = (hardware.get("gpu") or {}).get("devices") or []
-    if (metal_dev := next((d for d in devices if d.get("metal_supported") is True), None)) is None:
-        return None
-    return {
-        "vendor": "apple", "name": metal_dev.get("name"), "vram_bytes": None,
-        "unified_memory_bytes": _valid_bytes(hardware.get("memory_total_bytes")),
-    }
 
 
 def _optional_evidence(model: dict, *, backend: str | None = None) -> dict:
@@ -161,55 +142,6 @@ def _effective_disk(hardware: dict) -> tuple[int | None, list[str]]:
 def _mac_metal_budget_bytes(ram_total_bytes: int) -> int:
     ws = int(ram_total_bytes * _MAC_GPU_SHARE)
     return min(ws, int(ram_total_bytes * (1.0 - _MAC_RESIDENT_LEAVE_SHARE))) if ram_total_bytes >= _MAC_BIG_RAM_BYTES else ws
-
-
-def _collect_polystrata_accelerators(hardware: dict) -> tuple[list[tuple[str, dict]], list[str]]:
-    system, devices = hardware.get("platform"), (hardware.get("gpu") or {}).get("devices") or []
-    if system == "Darwin":
-        if hardware.get("apple_silicon") is not True:
-            return [], ["apple_silicon_required"]
-        if (gpu := _apple_metal_gpu_summary(hardware)) is None:
-            return [], ["metal_not_supported"]
-        if (os_ver := _parse_version(hardware.get("os_version"))) is None:
-            return [], ["macos_version_unverified"]
-        return ([], ["macos_version_below_15"]) if os_ver < _MIN_MACOS_METAL else ([("metal", gpu)], [])
-    if system not in ("Linux", "Windows"):
-        return [], ["unsupported_platform"]
-
-    best_by_backend: dict[str, tuple[int, dict]] = {}
-    notes: list[str] = []
-    for dev in devices:
-        vendor, vram = dev.get("vendor"), _valid_bytes(dev.get("memory_total_bytes"))
-        if vendor in (None, "nvidia"):
-            cap, drv = _parse_version(dev.get("compute_capability")), _parse_version(dev.get("driver_version"))
-            err = (
-                "nvidia_vram_unverified" if not vram
-                else "nvidia_compute_capability_unverified" if cap is None
-                else "nvidia_compute_capability_unsupported" if len(cap) < 2 or (cap[0], cap[1]) < _MIN_NVIDIA_COMPUTE
-                else "nvidia_driver_version_unverified" if drv is None
-                else "nvidia_driver_too_old" if drv[0] < _MIN_NVIDIA_DRIVER_MAJOR
-                else None
-            )
-            if err:
-                notes.append(err)
-                continue
-            backend, summary = "cuda", _nvidia_gpu_summary(dev, vram)
-        elif vendor == "amd":
-            arch = dev.get("arch_family")
-            if not vram or arch not in _SUPPORTED_AMD_ARCH:
-                notes.append("amd_vram_unverified" if not vram else "amd_arch_unsupported")
-                continue
-            backend, summary = "hip", {"vendor": "amd", "name": dev.get("name"), "vram_bytes": vram, "arch_family": arch}
-        else:
-            continue
-        prev = best_by_backend.get(backend)
-        if prev is None or vram > prev[0]:
-            best_by_backend[backend] = (vram, summary)
-
-    if not best_by_backend:
-        return [], list(dict.fromkeys(notes))
-    ordered = sorted(best_by_backend.items(), key=lambda i: (i[1][0], 1 if i[0] == "cuda" else 0), reverse=True)
-    return [(b, entry[1]) for b, entry in ordered], []
 
 
 def _poly_ram_need_gb(model: dict, vram_bytes: int | None) -> float:

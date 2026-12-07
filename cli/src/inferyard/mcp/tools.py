@@ -9,7 +9,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from inferyard import __version__
 from inferyard._io import read_json_dict
@@ -69,12 +69,17 @@ def _validate(arguments: dict) -> dict:
     }
 
 
-def _spawn(argv: list[str], log, token: str) -> subprocess.Popen:
+def _spawn(argv: list[str], log: IO[str] | IO[bytes] | int | None, token: str) -> subprocess.Popen[bytes]:
     """Detach so the run outlives this server; the output lock still prevents duplicates."""
-    options = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    env = {**os.environ, START_TOKEN_ENV: token, "INFERYARD_NO_DAEMON": "1"}
+    if sys.platform == "win32":
+        return subprocess.Popen(
+            argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True,
+            env=env, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
     return subprocess.Popen(
         argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True,
-        env={**os.environ, START_TOKEN_ENV: token, "INFERYARD_NO_DAEMON": "1"}, **options,
+        env=env, start_new_session=True,
     )
 
 

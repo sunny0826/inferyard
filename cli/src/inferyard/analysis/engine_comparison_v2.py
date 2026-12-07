@@ -43,7 +43,7 @@ def _stop(slot: Slot, entry: JSONRecord | None, reason: str, detail: str, eviden
 
 
 def _later_run_ids(slots: tuple[Slot, ...], pos: int, by_trial: dict[str, list[JSONRecord]]) -> list[str]:
-    return [later["run"]["run_id"] for s in slots[pos + 1 :] for later in by_trial.get(s.trial_id, [])]
+    return [str(later["run"]["run_id"]) for s in slots[pos + 1 :] for later in by_trial.get(s.trial_id, [])]
 
 
 def _batch_rejection_stop(plan: JSONRecord, rejections) -> JSONRecord | None:
@@ -79,18 +79,25 @@ def _terminal_stop(slot: Slot, entry: JSONRecord) -> JSONRecord | None:
     return None
 
 
+def _group_by_trial(
+    runs: list[JSONRecord], rejections: tuple[JSONRecord, ...] | list[JSONRecord]
+) -> tuple[dict[str, list[JSONRecord]], dict[str, list[JSONRecord]]]:
+    by_trial: dict[str, list[JSONRecord]] = {}
+    for entry in runs:
+        by_trial.setdefault(str(entry["run"]["trial_id"]), []).append(entry)
+    rejected_by_trial: dict[str, list[JSONRecord]] = {}
+    for rej in rejections:
+        if (trial_id := rej.get("trial_id")) is not None:
+            rejected_by_trial.setdefault(str(trial_id), []).append(rej)
+    return by_trial, rejected_by_trial
+
+
 def comparison_history_stop(
     plan: JSONRecord, runs: list[JSONRecord], rejections: tuple[JSONRecord, ...] | list[JSONRecord] = ()
 ) -> JSONRecord | None:
     """Return the earliest comparison-specific stop in frozen slot order."""
     slots = comparison_slots(plan)
-    by_trial: dict[str, list[JSONRecord]] = {}
-    for entry in runs:
-        by_trial.setdefault(entry["run"]["trial_id"], []).append(entry)
-    rejected_by_trial: dict[str, list[JSONRecord]] = {}
-    for rej in rejections:
-        if rej.get("trial_id") is not None:
-            rejected_by_trial.setdefault(rej["trial_id"], []).append(rej)
+    by_trial, rejected_by_trial = _group_by_trial(runs, rejections)
     for pos, slot in enumerate(slots):
         if rejected := rejected_by_trial.get(slot.trial_id):
             chosen = min(rejected, key=_rejection_priority)
@@ -154,7 +161,7 @@ def bundle_comparisons(document: JSONRecord, data_by_run_id: dict[str, JSONRecor
             "overall_diagnostics": document["diagnostics"], "blocks": [],
             "verdicts": {m: {"metric_id": METRIC_IDS[m], "higher_is_better": hi, "verdict": "not_eligible"} for m, hi in METRICS.items()},
         }
-        return {key: dict(blocked) for key in document["bundles"]}
+        return {str(key): dict(blocked) for key in document["bundles"]}
     results = {}
     for key, group in document["bundles"].items():
         ordered = []

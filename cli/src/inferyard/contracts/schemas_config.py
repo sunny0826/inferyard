@@ -1,6 +1,12 @@
 """Frozen configuration and user input defaults."""
 
+from __future__ import annotations
+
 from copy import deepcopy
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 from inferyard.contracts.schemas_common import (
     BOOL,
@@ -186,7 +192,7 @@ LAB_CONFIG["properties"]["model"]["required"] = list(
     dict.fromkeys([*LAB_CONFIG["properties"]["model"]["required"], "kind", "bytes", "sha256"])
 )
 
-CONFIG_DEFAULTS = {
+CONFIG_DEFAULTS: dict[str, JSONRecord] = {
     "execution": {
         "concurrency": 1,
         "repeats": 1,

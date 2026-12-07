@@ -59,7 +59,8 @@ def bundle_key(bundle: JSONRecord) -> str:
 def _parsed_workloads(workloads: list[JSONRecord]) -> list[tuple[int, str, str, JSONRecord]]:
     parsed = []
     for workload in workloads:
-        if (match := _SLOT.fullmatch(workload.get("workload_id", ""))) is None:
+        workload_id = workload.get("workload_id", "")
+        if not isinstance(workload_id, str) or (match := _SLOT.fullmatch(workload_id)) is None:
             raise ContractError("plan.workloads.workload_id", "workload id must be block-NN-[ab]-<bundle>")
         parsed.append((int(match[1]), match[2], match[3], workload))
     return parsed
@@ -102,9 +103,10 @@ def comparison_slots(plan: JSONRecord) -> tuple[Slot, ...]:
     )
 
 
-def _profile_key(config: JSONRecord) -> tuple[str, str]:
+def _profile_key(config: JSONRecord) -> tuple[str, str | None]:
     engine = config["engine"]
-    return ("local" if is_local(config) else "external", engine.get("family") or engine["adapter"])
+    name = engine.get("family") or engine["adapter"]
+    return ("local" if is_local(config) else "external", None if name is None else str(name))
 
 
 def _validate_config_profiles(left: dict[str, JSONRecord], right: dict[str, JSONRecord], *, prefix: str) -> None:
@@ -197,7 +199,7 @@ def _experiment_id(left: str | None, right: str | None, override: str | None) ->
         if not _IDENTIFIER.fullmatch(override):
             raise ContractError("compare_plan.experiment_id", "invalid experiment id")
         return override
-    parts = [re.sub(r"[^A-Za-z0-9_.:-]+", "-", side).strip("-") or "engine" for side in (left, right)]
+    parts = [re.sub(r"[^A-Za-z0-9_.:-]+", "-", side or "").strip("-") or "engine" for side in (left, right)]
     return ("engine-compare-" + "-vs-".join(parts))[:128]
 
 
@@ -248,7 +250,7 @@ def require_bundle_content(
 def _side_workloads(
     side: str, configs: dict[str, tuple[LoadedConfig, bytes, JSONRecord]], files: dict[str, bytes]
 ) -> list[JSONRecord]:
-    workloads = []
+    workloads: list[JSONRecord] = []
     for key, (loaded, raw, bundle) in configs.items():
         config = loaded.config.to_dict()
         config["bundle"]["path"], config["execution"]["require_fresh_process"] = f"bundle-{key}.json", True

@@ -10,8 +10,10 @@ from inferyard.errors import PreflightError
 from inferyard.platforms.identity import FileIdentity, cached_hash_file
 from inferyard.platforms.local_engines.installation import verify_installation
 
+from collections.abc import Mapping, Sequence
+
 type JsonScalar = str | int | float | bool | None
-type JsonTree = JsonScalar | list[JsonTree] | dict[str, JsonTree]
+type JsonTree = JsonScalar | Sequence[JsonTree] | Mapping[str, JsonTree]
 type JsonObject = dict[str, JsonTree]
 
 _BOUND_JSON_CACHE: dict[tuple[int, int, int, int, str], str] = {}

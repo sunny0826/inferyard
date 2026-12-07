@@ -1,15 +1,25 @@
 """CLI freeze/run/replay for versioned extensions; live use is never implicit."""
 
+from __future__ import annotations
+
 import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
 import multiprocessing as mp
 import os
 import shutil
 import time
 from copy import deepcopy
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.analysis.environment import fields as _env_fields
 from inferyard.contracts.json_digest import digest
+
+if TYPE_CHECKING:
+    from inferyard.config.loader import LoadedConfig
+    from inferyard.contracts.json_digest import JSONRecord, JSONRows
+    from inferyard.platforms.telemetry import Sampler
 from inferyard.contracts.redaction import Redactor
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import EvidenceError, PreflightError
@@ -219,7 +229,161 @@ def read_plan(path, loaded, *, source_identity=None):
     return plan
 
 
-async def live(plan, loaded, out):
+@dataclass
+class _LiveSession:
+    store: ExtensionJournal
+    lock: HostLock
+    stopped: asyncio.Event
+    adapter: ExtensionTransport | None = None
+    guard: IndependentGuard | None = None
+    guard_task: asyncio.Task[None] | None = None
+    resource_task: asyncio.Task[None] | None = None
+    resource_sampler: Sampler | None = None
+    capacity: ClientCapacity | None = None
+    unknown: bool = True
+
+
+class _GuardedTotalAdapter:
+    def __init__(self, adapter: ExtensionTransport, stopped: asyncio.Event) -> None:
+        self._adapter = adapter
+        self._stopped = stopped
+
+    @property
+    def record(self) -> Callable[[str, JSONRecord], None]:
+        return self._adapter.record
+
+    @record.setter
+    def record(self, value: Callable[[str, JSONRecord], None]) -> None:
+        self._adapter.record = value
+
+    async def infer(self, case: str, slot: int) -> JSONRecord:
+        return await guarded(self._adapter.infer(case, slot), self._stopped)
+
+    async def wait_idle(self, slot: int, timeout: float) -> bool:
+        return await self._adapter.wait_idle(slot, timeout)
+
+
+async def _run_closed_mode(
+    session: _LiveSession, spec: JSONRecord, config: JSONRecord, emit: Callable[[str, JSONRecord], None]
+) -> tuple[JSONRows, JSONRecord]:
+    assert session.adapter is not None
+    sampler = ResourceSampler(session.store, config)
+    sampler.set_phase("formal", None)
+    session.resource_sampler = sampler
+
+    async def resources() -> None:
+        try:
+            await sampler.run()
+        except Exception:
+            session.stopped.set()
+            raise
+
+    session.resource_task = asyncio.create_task(resources())
+    capacity = ClientCapacity()
+    session.capacity = capacity
+    capacity.start()
+    try:
+        rows = await run_closed(spec, session.adapter, emit, stop=session.stopped)
+    finally:
+        capacity_proof = await capacity.close()
+        session.capacity = None
+    return rows, capacity_proof
+
+
+async def _run_tools_mode(
+    session: _LiveSession, spec: JSONRecord, emit: Callable[[str, JSONRecord], None]
+) -> JSONRows:
+    assert session.adapter is not None
+    adapter = session.adapter
+    rows: JSONRows = []
+    for case in spec["cases"]:
+        if session.stopped.is_set():
+            row: JSONRecord = {
+                "case_id": case["case_id"], "state": "not_executed", "error": "guardian_stopped",
+                "replies": [], "executions": [],
+            }
+            row["checks"] = score_tool_case(case, row)
+        else:
+            async def chat(messages: JSONRows, tools: JSONRows) -> JSONRecord:
+                return await guarded(adapter.completion(messages, tools=tools, stream=True), session.stopped)
+
+            row = await run_tool_case(spec, case, chat, emit)
+            if not await adapter.wait_idle(0, 5) or row["state"] == "cancelled":
+                session.stopped.set()
+        rows.append(row)
+    return rows
+
+
+async def _finish_live_resources(session: _LiveSession) -> None:
+    if session.resource_task is None:
+        return
+    if session.resource_sampler is not None:
+        session.resource_sampler.stopped = True
+    session.resource_task.cancel()
+    if isinstance((await asyncio.gather(session.resource_task, return_exceptions=True))[0], Exception):
+        session.stopped.set()
+
+
+async def _cleanup_live(session: _LiveSession) -> None:
+    if session.capacity is not None:
+        await session.capacity.close()
+    if session.resource_task is not None:
+        if session.resource_sampler is not None:
+            session.resource_sampler.stopped = True
+        await cancel_task(session.resource_task)
+    await cancel_task(session.guard_task)
+    if session.guard is not None and session.guard.process.is_alive():
+        session.guard.close()
+    if session.adapter is not None:
+        if not session.store.sealed:
+            try:
+                session.unknown = not all(
+                    [await session.adapter.wait_idle(i, 5) for i in range(session.adapter.concurrency)]
+                )
+            except (PreflightError, EvidenceError, OSError, TimeoutError, LookupError, ValueError):
+                session.unknown = True
+        await session.adapter.close()
+    if not session.store.sealed:
+        write_stop_snapshot(session.store, not session.unknown)
+        if not session.unknown:
+            session.lock.clean()
+    session.store.close()
+
+
+async def _start_live_guard(session: _LiveSession, config: JSONRecord) -> IndependentGuard:
+    guard = IndependentGuard(session.store.path / "guardian.jsonl", config).start()
+    session.guard = guard
+
+    async def watch_guard() -> None:
+        while not guard.stopped():
+            await asyncio.sleep(0.02)
+        session.stopped.set()
+
+    session.guard_task = asyncio.create_task(watch_guard())
+    if guard.stopped():
+        raise EvidenceError("extension_independent_guard_stopped")
+    return guard
+
+
+async def _execute_live_mode(
+    session: _LiveSession, spec: JSONRecord, config: JSONRecord, bundle: JSONRecord,
+    emit: Callable[[str, JSONRecord], None],
+) -> tuple[JSONRows, JSONRecord | None]:
+    definition = spec["definition"]
+    if definition == "closed_concurrency.v1":
+        return await _run_closed_mode(session, spec, config, emit)
+    if definition == "native_tools.v1":
+        return await _run_tools_mode(session, spec, emit), None
+    assert session.adapter is not None and session.guard is not None
+    guarded_adapter = _GuardedTotalAdapter(session.adapter, session.stopped)
+    rows = await execute_total(
+        spec, guarded_adapter, session.store.path, config, bundle, session.guard,
+        lambda arms: emit("control_checkpoint", {"arms": arms}),
+    )
+    return rows, None
+
+
+async def live(plan: JSONRecord, loaded: LoadedConfig, out: Path) -> JSONRecord:
     source_identity = tool_source_hash()
     if os.name == "nt":
         raise PreflightError("windows_phase2_live_not_supported")
@@ -234,118 +398,38 @@ async def live(plan, loaded, out):
             raise EvidenceError("extension_host_dirty_requires_existing_recovery_flow")
         identity, _ = static_preflight(config)
         store = ExtensionJournal(out, redactor)
-        adapter = guard = guard_task = resource_task = resource_sampler = capacity = None
-        stopped, unknown = asyncio.Event(), True
+        session = _LiveSession(store=store, lock=lock, stopped=asyncio.Event())
 
-        def emit(kind, data):
+        def emit(kind: str, data: JSONRecord) -> None:
             store.event(kind, "formal", data.get("request_id"), data)
 
         try:
             write_live_snapshots(store, source_identity, plan, config, bundle, identity)
-            concurrency = spec.get("server_slots", 1)
-            adapter = ExtensionTransport(config, bundle["cases"], answer_policy=bundle["answer_policy"], secret=secret, concurrency=concurrency, emit=emit)
+            concurrency = int(spec.get("server_slots", 1))
+            adapter = ExtensionTransport(
+                config, bundle["cases"], answer_policy=bundle["answer_policy"],
+                secret=secret, concurrency=concurrency, emit=emit,
+            )
+            session.adapter = adapter
             await adapter.verify(tools=spec["definition"] == "native_tools.v1")
-            guard = IndependentGuard(store.path / "guardian.jsonl", config).start()
-
-            async def watch_guard():
-                while not guard.stopped():
-                    await asyncio.sleep(0.02)
-                stopped.set()
-
-            guard_task = asyncio.create_task(watch_guard())
-            if guard.stopped():
-                raise EvidenceError("extension_independent_guard_stopped")
+            guard = await _start_live_guard(session, config)
             lock.dirty(store.run_id, config["endpoint"], "extension", kind="extension")
-            await guarded(adapter.probe_cancellation(), stopped)
-            definition = spec["definition"]
-            if definition == "closed_concurrency.v1":
-                resource_sampler = ResourceSampler(store, config)
-                resource_sampler.set_phase("formal", None)
-
-                async def resources():
-                    try:
-                        await resource_sampler.run()
-                    except Exception:
-                        stopped.set()
-                        raise
-
-                resource_task = asyncio.create_task(resources())
-                capacity = ClientCapacity()
-                capacity.start()
-                try:
-                    rows = await run_closed(spec, adapter, emit, stop=stopped)
-                finally:
-                    capacity_proof = await capacity.close()
-                    capacity = None
-            elif definition == "native_tools.v1":
-                rows = []
-                for case in spec["cases"]:
-                    if stopped.is_set():
-                        row = {"case_id": case["case_id"], "state": "not_executed", "error": "guardian_stopped", "replies": [], "executions": []}
-                        row["checks"] = score_tool_case(case, row)
-                    else:
-
-                        async def chat(messages, tools):
-                            return await guarded(adapter.completion(messages, tools=tools, stream=True), stopped)
-
-                        row = await run_tool_case(spec, case, chat, emit)
-                        if not await adapter.wait_idle(0, 5) or row["state"] == "cancelled":
-                            stopped.set()
-                    rows.append(row)
-            else:
-
-                class GuardedAdapter:
-                    def __getattr__(self, name):
-                        return getattr(adapter, name)
-
-                    @property
-                    def record(self):
-                        return adapter.record
-
-                    @record.setter
-                    def record(self, value):
-                        adapter.record = value
-
-                    async def infer(self, case, slot):
-                        return await guarded(adapter.infer(case, slot), stopped)
-
-                rows = await execute_total(spec, GuardedAdapter(), store.path, config, bundle, guard, lambda arms: emit("control_checkpoint", {"arms": arms}))
-            unknown = not all([await adapter.wait_idle(i, 5) for i in range(concurrency)])
-            await cancel_task(guard_task)
+            await guarded(adapter.probe_cancellation(), session.stopped)
+            rows, capacity_proof = await _execute_live_mode(session, spec, config, bundle, emit)
+            session.unknown = not all([await adapter.wait_idle(i, 5) for i in range(concurrency)])
+            await cancel_task(session.guard_task)
             guard.close()
             if guard.unsafe.is_set() or guard.process.exitcode != 0:
-                stopped.set()
-            if resource_task:
-                resource_sampler.stopped = True
-                resource_task.cancel()
-                if isinstance((await asyncio.gather(resource_task, return_exceptions=True))[0], Exception):
-                    stopped.set()
-            packet = {
+                session.stopped.set()
+            await _finish_live_resources(session)
+            definition = spec["definition"]
+            packet: JSONRecord = {
                 "spec": spec, "rows": rows, "evidence_kind": "live",
-                **({"client_capacity": capacity_proof} if definition == "closed_concurrency.v1" else {}),
+                **({"client_capacity": capacity_proof} if capacity_proof is not None else {}),
                 **({"guard": guard.evidence()} if definition == "total_observer_control.v1" else {}),
             }
-            if stopped.is_set() or unknown:
+            if session.stopped.is_set() or session.unknown:
                 raise EvidenceError("extension_safety_stop_or_drain_incomplete")
             return finalize_live_packet(store, lock, packet)
         finally:
-            if capacity:
-                await capacity.close()
-            if resource_task:
-                resource_sampler.stopped = True
-                await cancel_task(resource_task)
-            await cancel_task(guard_task)
-            if guard and guard.process.is_alive():
-                guard.close()
-            if adapter:
-                if not store.sealed:
-                    try:
-                        unknown = not all([await adapter.wait_idle(i, 5) for i in range(adapter.concurrency)])
-                    except Exception:
-                        unknown = True
-                await adapter.close()
-            if not store.sealed:
-                write_stop_snapshot(store, not unknown)
-                if not unknown:
-                    lock.clean()
-            store.close()
+            await _cleanup_live(session)

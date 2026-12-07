@@ -6,8 +6,12 @@ from dataclasses import dataclass
 import json
 import math
 import re
+from typing import TYPE_CHECKING
 
 from inferyard.provisioning.transfer_progress import ProgressEmitter
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 _STEP_RE = re.compile(r"^===\s*Step\s+(\d+)\s*:\s*(.+?)\s*===$", re.IGNORECASE)
 _DOWNLOAD_LINE_RE = re.compile(
@@ -119,7 +123,7 @@ class JsonlParseResult:
     step: int | None
     matched: bool
     error_detail: str | None = None
-    error_meta: dict[str, object] | None = None
+    error_meta: JSONRecord | None = None
     run_config: str | None = None
 
 
