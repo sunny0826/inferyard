@@ -283,6 +283,12 @@
             "TestStartAutoEnvironmentSetupRecoversMidRetry",
             "TestCancelEnvironmentSetupCancelsInFlightInstall"
           ]
+        },
+        {
+          "file": "studio/internal/core/install_mirror_uv_test.go",
+          "symbols": [
+            "TestInstallMirrorRealUVFallsBackToPyPIWhenMirrorLags"
+          ]
         }
       ]
     },

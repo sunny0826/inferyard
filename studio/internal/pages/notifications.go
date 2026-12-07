@@ -303,11 +303,11 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 			if !resolved {
 				resolved = true
 				switch {
-				case anchor.Pressed():
+				case anchor.Valid() && anchor.Pressed():
 					face = theme.Text.Alpha(0.14)
 				case nc.bellOpen:
 					face = theme.Text.Alpha(0.10)
-				case anchor.Hovered():
+				case anchor.Valid() && anchor.Hovered():
 					face = theme.Text.Alpha(0.08)
 				}
 			}

@@ -321,8 +321,25 @@ func TestUpdateSettingsRestartsFailedEnvironmentSetup(t *testing.T) {
 func TestApplyInstallMirrorEnv(t *testing.T) {
 	base := []string{"PATH=/usr/bin"}
 	got := applyInstallMirrorEnv(base, DownloadSourceModelScope, "")
-	if !slices.Contains(got, "UV_EXTRA_INDEX_URL="+cnPyPIDefaultIndex) || slices.Contains(got, "UV_DEFAULT_INDEX="+cnPyPIDefaultIndex) {
-		t.Fatalf("expected UV_EXTRA_INDEX_URL CN mirror prioritizing over PyPI default, got %v", got)
+	if !slices.Contains(got, "UV_INDEX="+cnPyPIDefaultIndex) ||
+		!slices.Contains(got, "UV_INDEX_STRATEGY=unsafe-first-match") ||
+		slices.Contains(got, "UV_DEFAULT_INDEX="+cnPyPIDefaultIndex) {
+		t.Fatalf("expected UV_INDEX CN mirror with unsafe-first-match fallback to PyPI, got %v", got)
+	}
+	withStrategy := append(slices.Clone(base), "UV_INDEX_STRATEGY=unsafe-best-match")
+	gotWithStrategy := applyInstallMirrorEnv(withStrategy, DownloadSourceModelScope, "")
+	if !slices.Contains(gotWithStrategy, "UV_INDEX="+cnPyPIDefaultIndex) ||
+		!slices.Contains(gotWithStrategy, "UV_INDEX_STRATEGY=unsafe-best-match") ||
+		slices.Contains(gotWithStrategy, "UV_INDEX_STRATEGY=unsafe-first-match") {
+		t.Fatalf("expected explicit UV_INDEX_STRATEGY preserved, got %v", gotWithStrategy)
+	}
+	withEmpty := append(slices.Clone(base), "UV_INDEX=", "UV_INDEX_STRATEGY= ")
+	gotWithEmpty := applyInstallMirrorEnv(withEmpty, DownloadSourceModelScope, "")
+	if !slices.Contains(gotWithEmpty, "UV_INDEX="+cnPyPIDefaultIndex) ||
+		!slices.Contains(gotWithEmpty, "UV_INDEX_STRATEGY=unsafe-first-match") ||
+		slices.Contains(gotWithEmpty, "UV_INDEX=") ||
+		slices.Contains(gotWithEmpty, "UV_INDEX_STRATEGY= ") {
+		t.Fatalf("expected empty UV_INDEX/UV_INDEX_STRATEGY replaced cleanly, got %v", gotWithEmpty)
 	}
 	if withProxy := applyInstallMirrorEnv(base, DownloadSourceModelScope, "http://127.0.0.1:7890"); len(withProxy) != len(base) {
 		t.Fatalf("expected no mirror override when explicit proxy set, got %v", withProxy)
@@ -330,7 +347,11 @@ func TestApplyInstallMirrorEnv(t *testing.T) {
 	if hf := applyInstallMirrorEnv(base, DownloadSourceHuggingFace, ""); len(hf) != len(base) {
 		t.Fatalf("expected no mirror override for huggingface, got %v", hf)
 	}
-	for _, existing := range []string{"UV_DEFAULT_INDEX=https://custom.invalid/simple", "UV_EXTRA_INDEX_URL=https://extra.invalid/simple"} {
+	for _, existing := range []string{
+		"UV_DEFAULT_INDEX=https://custom.invalid/simple",
+		"UV_INDEX=https://custom.invalid/simple",
+		"UV_EXTRA_INDEX_URL=https://extra.invalid/simple",
+	} {
 		custom := append(slices.Clone(base), existing)
 		if preserved := applyInstallMirrorEnv(custom, DownloadSourceModelScope, ""); len(preserved) != len(custom) {
 			t.Fatalf("expected %s preserved, got %v", existing, preserved)

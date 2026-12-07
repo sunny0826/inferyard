@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,6 +20,7 @@ const (
 	uvRelease          = "0.13.6"
 	maxFetchBytes      = 64 << 20
 	cnPyPIDefaultIndex = "https://mirrors.aliyun.com/pypi/simple/"
+	cnPyPIIndexStrategy = "unsafe-first-match"
 )
 
 type installProgress struct {
@@ -40,19 +42,43 @@ func installDownloadSourceFromContext(ctx context.Context) string {
 	return v
 }
 
+func hasNonEmptyEnv(environ []string, keys ...string) bool {
+	for _, entry := range environ {
+		if k, v, ok := strings.Cut(entry, "="); ok && strings.TrimSpace(v) != "" && slices.ContainsFunc(keys, func(w string) bool { return strings.EqualFold(k, w) }) {
+			return true
+		}
+	}
+	return false
+}
+
+func stripEmptyEnvKeys(environ []string, keys ...string) []string {
+	out := make([]string, 0, len(environ))
+	for _, entry := range environ {
+		if k, v, ok := strings.Cut(entry, "="); ok && strings.TrimSpace(v) == "" && slices.ContainsFunc(keys, func(w string) bool { return strings.EqualFold(k, w) }) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 func applyInstallMirrorEnv(environ []string, source, explicitProxy string) []string {
+	return applyInstallMirrorEnvWithIndex(environ, source, explicitProxy, cnPyPIDefaultIndex)
+}
+
+func applyInstallMirrorEnvWithIndex(environ []string, source, explicitProxy, mirrorIndex string) []string {
 	if NormalizeDownloadSource(source) != DownloadSourceModelScope || strings.TrimSpace(explicitProxy) != "" {
 		return environ
 	}
-	for _, entry := range environ {
-		if k, v, ok := strings.Cut(entry, "="); ok && strings.TrimSpace(v) != "" {
-			switch strings.ToUpper(k) {
-			case "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX", "UV_EXTRA_INDEX_URL":
-				return environ
-			}
-		}
+	if hasNonEmptyEnv(environ, "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX", "UV_EXTRA_INDEX_URL") {
+		return environ
 	}
-	return append(environ, "UV_EXTRA_INDEX_URL="+cnPyPIDefaultIndex)
+	out := stripEmptyEnvKeys(environ, "UV_INDEX", "UV_INDEX_STRATEGY")
+	out = append(out, "UV_INDEX="+mirrorIndex)
+	if !hasNonEmptyEnv(environ, "UV_INDEX_STRATEGY") {
+		out = append(out, "UV_INDEX_STRATEGY="+cnPyPIIndexStrategy)
+	}
+	return out
 }
 
 var (
