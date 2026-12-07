@@ -210,3 +210,27 @@ func TestPythonVenvDedupePreservesDistinctVenvsSharingBasePython(t *testing.T) {
 		t.Fatalf("unexpected installation list: %+v", all)
 	}
 }
+
+func TestRemoteVLLMBackendPreservesPresetEngineNameAcrossUpgrade(t *testing.T) {
+	base := inferyard.ScannedEngine{
+		Path: "/remote/engines/vllm-0.31.0/installation.json", Family: "vllm", Version: "0.31.0", Distribution: "0.31.0",
+	}
+	legacy, _ := projectScannedEngine(base, "darwin/arm64", map[string]int{})
+	withCPU := base
+	withCPU.Backend = "cpu"
+	cpuEng, _ := projectScannedEngine(withCPU, "darwin/arm64", map[string]int{})
+	withMetal := base
+	withMetal.Backend = "metal"
+	metalEng, _ := projectScannedEngine(withMetal, "darwin/arm64", map[string]int{})
+
+	if cpuEng.Name != legacy.Name || metalEng.Name != legacy.Name {
+		t.Fatalf("remote vllm display name must stay %q across upgrade, got cpu=%q metal=%q", legacy.Name, cpuEng.Name, metalEng.Name)
+	}
+	if cpuEng.Backend != "cpu" || metalEng.Backend != "metal" {
+		t.Fatalf("expected distinct remote backends cpu/metal, got cpu=%q metal=%q", cpuEng.Backend, metalEng.Backend)
+	}
+	mlxDir := ModelAsset{Name: "gpt-oss-20b-mxfp4-q8", Format: "directory", QuantFormat: "mlx", Available: true}
+	if CompatibleStandaloneEngine(mlxDir, cpuEng) || !CompatibleStandaloneEngine(mlxDir, metalEng) {
+		t.Fatalf("remote MLX directory must reject cpu vllm and accept metal vllm")
+	}
+}

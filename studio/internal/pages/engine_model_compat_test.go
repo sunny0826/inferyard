@@ -279,4 +279,15 @@ func TestStrataAndNInferCommandPreviewDefaultsAndStarterSourceURLMatch(t *testin
 	}, opt, "Qwen3.5-9B-MLX-4bit", "") {
 		t.Fatal("remote directory starter ready check must not match GGUF file")
 	}
+
+	vllmCPU := core.EngineAsset{Name: "vLLM · 0.31.0 (CPU)", Family: "vllm", Kind: "local_installation", Backend: "cpu", Path: "/ws/engines/vllm-cpu/installation.json"}
+	vllmMetalOpt := starterOption{Engine: "vllm", Backend: "metal", ModelID: "model-gpt-oss-20b-mxfp4-q8", ModelFormat: "directory"}
+	cpuOnlyState := newRegistryState("downloads", []core.EngineAsset{vllmCPU}, nil)
+	if _, ok := cpuOnlyState.matchStarterInstalledEngine(vllmMetalOpt); ok {
+		t.Fatal("vllm-metal starter must not match CPU-only vLLM")
+	}
+	mixedState := newRegistryState("downloads", []core.EngineAsset{vllmCPU, vllmEng}, nil)
+	if got, ok := mixedState.matchStarterInstalledEngine(vllmMetalOpt); !ok || got.Name != vllmEng.Name {
+		t.Fatalf("vllm-metal starter must skip CPU vLLM and pick Metal vLLM, got ok=%v eng=%+v", ok, got)
+	}
 }

@@ -219,10 +219,23 @@ def test_serve_prepare_checks_directory_quant_and_ensures_mlx_cache(
 
     from inferyard.platforms.engine_scan_meta import extract_installation_engine_meta
 
-    metal_meta = extract_installation_engine_meta(inst_vllm, json.loads(inst_vllm.read_text(encoding="utf-8")))
-    cpu_meta = extract_installation_engine_meta(inst_vllm_cpu, json.loads(inst_vllm_cpu.read_text(encoding="utf-8")))
-    assert str(metal_meta.get("distribution") or "").endswith("metal")
-    assert str(cpu_meta.get("distribution") or "").endswith("cpu")
+    plain_vllm_dir = tmp_path / "engines" / "vllm-0.31.0"
+    plain_py = write_executable(plain_vllm_dir / "venv" / "bin" / "python3", b"py")
+    plain_site = plain_vllm_dir / "venv" / "lib" / "python3.12" / "site-packages"
+    (plain_site / "vllm").mkdir(parents=True)
+    (plain_site / "vllm" / "__init__.py").write_text("", encoding="utf-8")
+    (plain_site / "vllm-0.31.0.dist-info").mkdir()
+    (plain_site / "vllm-0.31.0.dist-info" / "METADATA").write_text("Name: vllm\nVersion: 0.31.0\n", encoding="utf-8")
+    plain_inst = write_installation(plain_vllm_dir, "vllm", plain_py)
+    plain_doc = json.loads(plain_inst.read_text(encoding="utf-8"))
+    cpu_meta = extract_installation_engine_meta(plain_inst, plain_doc)
+    assert cpu_meta.get("distribution") == "0.31.0"
+    assert cpu_meta.get("backend") == "cpu"
+
+    (plain_site / "vllm_metal-0.31.0.dist-info").mkdir()
+    metal_meta = extract_installation_engine_meta(plain_inst, plain_doc)
+    assert metal_meta.get("distribution") == "0.31.0"
+    assert metal_meta.get("backend") == "metal"
 
     patch_platform(monkeypatch, "Linux")
     with pytest.raises(PreparationError, match="directory_quant_incompatible"):

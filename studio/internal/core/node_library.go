@@ -94,7 +94,7 @@ func projectScannedEngine(e inferyard.ScannedEngine, platform string, seenNames 
 	asset := EngineAsset{
 		Name: name, Family: family, Kind: kind, Source: source, Managed: managed, InstallMode: installMode,
 		Python: strings.TrimSpace(e.Python), Version: strings.TrimSpace(e.Version), Distribution: strings.TrimSpace(e.Distribution),
-		Backend: DetectEngineBackend(family, e.Path, name, strings.TrimSpace(e.Distribution), "", platform, false),
+		Backend: cmp.Or(NormalizeComputeBackend(e.Backend), DetectEngineBackend(family, e.Path, name, strings.TrimSpace(e.Distribution), "", platform, false)),
 		Path:    e.Path, DeletePath: strings.TrimSpace(e.DeletePath), Deletable: deletable,
 	}
 	entry := registryEntry{path: e.Path, rawPath: e.Path, family: family, receipt: str(e.Receipt), displayName: name, engine: asset}

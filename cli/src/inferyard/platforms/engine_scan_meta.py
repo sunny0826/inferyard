@@ -223,19 +223,19 @@ def extract_binary_engine_meta(
     )
 
 
-def _vllm_installation_variant(
-    inst_dir: Path, installation_doc: JSONRecord, family: str, base_variant: str | None
+def _vllm_installation_backend(
+    inst_dir: Path, installation_doc: JSONRecord, family: str
 ) -> str | None:
     if family != "vllm" or platform.system() != "Darwin":
-        return base_variant
+        return None
     raw_exe = installation_doc.get("executable")
     if not isinstance(raw_exe, str) or not raw_exe.strip():
-        return base_variant
+        return None
     exe_path = Path(raw_exe.strip())
     if not exe_path.is_absolute():
         exe_path = inst_dir / exe_path
     metal = vllm_venv_supports_metal(exe_path)
-    return "metal" if metal is True else "cpu" if metal is False else base_variant
+    return "metal" if metal is True else "cpu" if metal is False else None
 
 
 def _resolve_installation_version(
@@ -261,12 +261,14 @@ def extract_installation_engine_meta(
     has_venv = venv_dir.is_dir() and not venv_dir.is_symlink()
     install_mode = "managed_venv" if has_venv else (str(managed_doc.get("install_mode") or "").strip() or "binary")
     version = _resolve_installation_version(inst_dir, installation_doc, managed_doc, venv_dir, family, has_venv=has_venv)
-    variant = _vllm_installation_variant(inst_dir, installation_doc, family, extract_variant_from_text(inst_dir.name))
-    return _build_engine_meta(
+    meta = _build_engine_meta(
         install_mode=install_mode, managed=True, deletable=is_path_within_roots(inst_path, deletable_roots),
-        family=family, version=version, variant=variant,
+        family=family, version=version, variant=extract_variant_from_text(inst_dir.name),
         python_ver=_read_venv_python_minor(venv_dir) if has_venv else None,
     )
+    if backend := _vllm_installation_backend(inst_dir, installation_doc, family):
+        meta["backend"] = backend
+    return meta
 
 
 def scan_engine_root(

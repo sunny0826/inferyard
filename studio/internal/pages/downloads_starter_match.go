@@ -58,55 +58,62 @@ func strataAssetConflictsWithSize(asset core.ModelAsset, wantSize string) bool {
 	return false
 }
 
+func starterDirectEngineMatch(eng core.EngineAsset, opt starterOption, wantBackend string, matchNamePath bool) bool {
+	matched := eng.Family == opt.Engine || (matchNamePath && strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), opt.Engine))
+	return matched && !(opt.Engine == "vllm" && wantBackend == "metal" && core.NormalizeComputeBackend(eng.Backend) == "cpu")
+}
+
+func starterEligibleBackendMatch(check core.EngineEligibility, wantBackend string) (bool, bool) {
+	if check.State != core.EngineCheckEligible {
+		return false, false
+	}
+	if strings.EqualFold(strings.TrimSpace(check.Mode), wantBackend) || check.Modes[wantBackend] {
+		return true, true
+	}
+	return false, strings.TrimSpace(check.Mode) != "" || len(check.Modes) > 0
+}
+
+func (s *viewState) starterLlamaCheckAllows(eng core.EngineAsset, wantBackend string, requiresQwen4 bool) (matched, decided bool) {
+	check, checked := s.checks.Engines[eng.Name]
+	if checked && check.State == core.EngineCheckIneligible {
+		return false, true
+	}
+	if requiresQwen4 && !core.SupportsQwen4LlamaEngine(pick(checked, core.EngineWithVerifiedVersion(eng, check), eng)) {
+		return false, true
+	}
+	if wantBackend == "" || wantBackend == "cpu" {
+		return true, true
+	}
+	if checked {
+		return starterEligibleBackendMatch(check, wantBackend)
+	}
+	return false, false
+}
+
+func (s *viewState) starterLlamaEngineMatch(eng core.EngineAsset, opt starterOption, checkLocal, matchNamePath bool) bool {
+	wantBackend, modelHay := strings.ToLower(strings.TrimSpace(opt.Backend)), strings.ToLower(opt.ModelID+" "+opt.ModelTitle)
+	nameHay := strings.ToLower(pick(matchNamePath, eng.Name+" "+eng.Path, eng.Name))
+	if eng.Family != "llama-cpp" && !(eng.Family == "" && strings.Contains(nameHay, "llama")) {
+		return false
+	}
+	if hasAnySubstring(modelHay, "ptq1_0", "pq2_0", "ptq1", "pq2") && core.IsNonPrismLlamaEngine(eng) {
+		return false
+	}
+	if checkLocal {
+		if matched, decided := s.starterLlamaCheckAllows(eng, wantBackend, strings.Contains(modelHay, "qwen4")); decided {
+			return matched
+		}
+	}
+	return wantBackend != "cuda" || strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), "cuda")
+}
+
 func (s *viewState) matchStarterEngineIn(reg core.Registry, opt starterOption, checkLocal, matchNamePath bool) (core.EngineAsset, bool) {
 	wantBackend := strings.ToLower(strings.TrimSpace(opt.Backend))
-	modelHay := strings.ToLower(opt.ModelID + " " + opt.ModelTitle)
-	requiresPrism := hasAnySubstring(modelHay, "ptq1_0", "pq2_0", "ptq1", "pq2")
-	requiresQwen4 := strings.Contains(modelHay, "qwen4")
-
+	direct := opt.Engine == "polystrata" || opt.Engine == "mlx-lm" || opt.Engine == "vllm" || opt.Engine == "ninfer"
 	for _, eng := range reg.Engines {
-		switch opt.Engine {
-		case "polystrata", "mlx-lm", "vllm", "ninfer":
-			if eng.Family == opt.Engine || (matchNamePath && strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), opt.Engine)) {
-				return eng, true
-			}
-			continue
+		if (direct && starterDirectEngineMatch(eng, opt, wantBackend, matchNamePath)) || (!direct && s.starterLlamaEngineMatch(eng, opt, checkLocal, matchNamePath)) {
+			return eng, true
 		}
-		nameHay := strings.ToLower(pick(matchNamePath, eng.Name+" "+eng.Path, eng.Name))
-		if eng.Family != "llama-cpp" && !(eng.Family == "" && strings.Contains(nameHay, "llama")) {
-			continue
-		}
-		if requiresPrism && core.IsNonPrismLlamaEngine(eng) {
-			continue
-		}
-		if checkLocal {
-			check, checked := s.checks.Engines[eng.Name]
-			if checked && check.State == core.EngineCheckIneligible {
-				continue
-			}
-			engForCheck := eng
-			if checked {
-				engForCheck = core.EngineWithVerifiedVersion(eng, check)
-			}
-			if requiresQwen4 && !core.SupportsQwen4LlamaEngine(engForCheck) {
-				continue
-			}
-			if wantBackend == "" || wantBackend == "cpu" {
-				return eng, true
-			}
-			if checked && check.State == core.EngineCheckEligible {
-				if strings.EqualFold(strings.TrimSpace(check.Mode), wantBackend) || check.Modes[wantBackend] {
-					return eng, true
-				}
-				if strings.TrimSpace(check.Mode) != "" || len(check.Modes) > 0 {
-					continue
-				}
-			}
-		}
-		if wantBackend == "cuda" && !strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), "cuda") {
-			continue
-		}
-		return eng, true
 	}
 	return core.EngineAsset{}, false
 }
@@ -173,12 +180,11 @@ func starterRepoParts(u *url.URL) (string, string) {
 }
 
 func starterSourceRepoID(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return ""
+	if u, err := url.Parse(strings.TrimSpace(raw)); err == nil {
+		repoID, _ := starterRepoParts(u)
+		return repoID
 	}
-	repoID, _ := starterRepoParts(u)
-	return repoID
+	return ""
 }
 
 func matchDirectoryStarterByRepo(reg core.Registry, u *url.URL) (core.ModelAsset, bool) {
