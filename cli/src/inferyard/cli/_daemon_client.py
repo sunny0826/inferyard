@@ -112,8 +112,7 @@ def _resolve_socket_path(fingerprint: str) -> str | None:
         daemon_dir = f"/tmp/inferyard-d-{uid}"
         sock_path = f"{daemon_dir}/w-{fingerprint}.sock"
     try:
-        if not os.path.exists(daemon_dir):
-            os.mkdir(daemon_dir, 0o700)
+        os.makedirs(daemon_dir, mode=0o700, exist_ok=True)
         st = os.lstat(daemon_dir)
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
             return None
@@ -122,6 +121,21 @@ def _resolve_socket_path(fingerprint: str) -> str | None:
     except OSError:
         return None
     return sock_path
+
+
+def _probe_socket_listening(sock_path: str) -> bool:
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.settimeout(0.005)
+        probe.connect(sock_path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            probe.close()
+        except OSError:
+            pass
 
 
 def _spawn_daemon_background(sock_path: str) -> None:
@@ -139,7 +153,10 @@ def _spawn_daemon_background(sock_path: str) -> None:
         if lock_fd >= 0:
             os.close(lock_fd)
         return
+    handed_off = False
     try:
+        if _probe_socket_listening(sock_path):
+            return
         try:
             with os.scandir(daemon_dir) as it:
                 for entry in it:
@@ -150,6 +167,8 @@ def _spawn_daemon_background(sock_path: str) -> None:
                             pass
         except OSError:
             pass
+        child_env = {k: v for k, v in os.environ.items() if k in _CLEAN_ENV_KEYS}
+        child_env["INFERYARD_DAEMON_LOCK_FD"] = str(lock_fd)
         subprocess.Popen(
             [
                 sys.executable, "-c",
@@ -157,16 +176,17 @@ def _spawn_daemon_background(sock_path: str) -> None:
                 sock_path, os.environ.get("INFERYARD_DAEMON_IDLE_SECONDS", "180"),
             ],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            env={k: v for k, v in os.environ.items() if k in _CLEAN_ENV_KEYS},
-            start_new_session=True, close_fds=True,
+            env=child_env, start_new_session=True, close_fds=True, pass_fds=(lock_fd,),
         )
+        handed_off = True
     except OSError:
         pass
     finally:
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        except OSError:
-            pass
+        if not handed_off:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
         os.close(lock_fd)
 
 

@@ -26,26 +26,32 @@ def bound_workers(config: dict | None) -> tuple[tuple[int, int], ...]:
     if not isinstance(endpoint, dict):
         return ()
     binding_path, binding_sha = endpoint.get("binding_path"), endpoint.get("binding_sha256")
+    if not binding_path and not binding_sha:
+        return ()
     if not binding_path or not binding_sha:
-        return ()
-    try:
-        from inferyard.platforms.local_engines.assets import bound_json
+        raise PreflightError("local_engine_binding_invalid")
+    from inferyard.platforms.local_engines.assets import bound_json
 
+    try:
         binding, _ = bound_json(binding_path, binding_sha)
-    except Exception:
-        return ()
+    except PreflightError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise PreflightError("local_engine_json_unreadable") from exc
     service = binding.get("service") if isinstance(binding, dict) else None
     raw_workers = service.get("workers") if isinstance(service, dict) else None
     if not isinstance(raw_workers, list):
-        return ()
+        raise PreflightError("local_engine_binding_invalid")
     root_pid = endpoint.get("server_pid")
     seen: set[int] = {root_pid} if type(root_pid) is int else set()
     workers: list[tuple[int, int]] = []
     for item in raw_workers:
         if not isinstance(item, dict):
-            continue
+            raise PreflightError("local_engine_binding_invalid")
         wpid, wticks = item.get("pid"), item.get("start_ticks")
-        if type(wpid) is int and wpid > 0 and type(wticks) is int and wticks > 0 and wpid not in seen:
+        if type(wpid) is not int or wpid <= 0 or type(wticks) is not int or wticks <= 0:
+            raise PreflightError("local_engine_binding_invalid")
+        if wpid not in seen:
             seen.add(wpid)
             workers.append((wpid, wticks))
     return tuple(workers)

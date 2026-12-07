@@ -9,7 +9,7 @@ from pathlib import Path
 
 from inferyard.contracts import node_protocol as protocol
 from inferyard.node.credentials import load_config
-from inferyard.node.diagnostics import format_connect_failure
+from inferyard.node.diagnostics import format_connect_failure, sanitize_text
 from inferyard.node.download_manager import NodeDownloadManager
 from inferyard.node.job_runner import JobRunner
 from inferyard.node.join import node_hello, normalize_hubs, parse_hub
@@ -56,7 +56,18 @@ class NodeAgent:
         task = asyncio.create_task(coroutine)
         target = self.tunnels if tunnel else self.tasks
         target.add(task)
-        task.add_done_callback(target.discard)
+
+        def _on_done(done: asyncio.Task) -> None:
+            target.discard(done)
+            if done.cancelled():
+                return
+            if (exc := done.exception()) is not None:
+                kind = "tunnel" if tunnel else "task"
+                detail = sanitize_text(str(exc), limit=256, single_line=True)
+                msg = f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+                print(f"node agent: background {kind} failed ({msg})", file=sys.stderr)
+
+        task.add_done_callback(_on_done)
         return task
 
     async def queue_event(self, event: str, data: dict) -> None:
@@ -219,7 +230,7 @@ class NodeAgent:
         await self.jobs.close()
         if stop_services:
             for record in self.supervisor.list():
-                if record.get("status") == "running":
+                if record.get("status") in ("starting", "running"):
                     await self.supervisor.stop(record["service_id"])
         await self.supervisor.close()
 

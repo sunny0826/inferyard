@@ -1,12 +1,21 @@
 """Task cancellation on POSIX loops and the Windows Proactor loop."""
 
+from __future__ import annotations
+
 import asyncio
+from dataclasses import dataclass
 import signal
+from typing import Any
 from weakref import WeakKeyDictionary
 
-_LOOP_STACKS: WeakKeyDictionary[asyncio.AbstractEventLoop, list[tuple[object, object]]] = (
-    WeakKeyDictionary()
-)
+
+@dataclass
+class _LoopSignals:
+    original: Any
+    entries: list[tuple[object, Any]]
+
+
+_LOOP_STACKS: WeakKeyDictionary[asyncio.AbstractEventLoop, _LoopSignals] = WeakKeyDictionary()
 
 
 def install_termination_handler():
@@ -15,8 +24,8 @@ def install_termination_handler():
         return lambda: None
     previous = signal.getsignal(signal.SIGTERM)
     try:
-        stack = _LOOP_STACKS.setdefault(loop, [])
-        entry = (task.cancel, previous)
+        state = _LOOP_STACKS.get(loop)
+        entry = (object(), task.cancel)
         loop.add_signal_handler(signal.SIGTERM, task.cancel)
     except NotImplementedError:
         signal.signal(signal.SIGTERM, lambda *_: loop.call_soon_threadsafe(task.cancel))
@@ -25,16 +34,22 @@ def install_termination_handler():
             signal.signal(signal.SIGTERM, previous)
 
     else:
-        stack.append(entry)
+        if state is None:
+            state = _LoopSignals(original=previous, entries=[])
+            _LOOP_STACKS[loop] = state
+        state.entries.append(entry)
 
         def restore():
-            if entry in stack:
-                stack.remove(entry)
-            if stack:
-                loop.add_signal_handler(signal.SIGTERM, stack[-1][0])
+            current = _LOOP_STACKS.get(loop)
+            if current is None or entry not in current.entries:
+                return
+            current.entries.remove(entry)
+            if current.entries:
+                loop.add_signal_handler(signal.SIGTERM, current.entries[-1][1])
             else:
+                _LOOP_STACKS.pop(loop, None)
                 loop.remove_signal_handler(signal.SIGTERM)
-                orig = entry[1]
+                orig = current.original
                 if getattr(orig, "__name__", None) != "_sighandler_noop":
                     signal.signal(signal.SIGTERM, orig)
 

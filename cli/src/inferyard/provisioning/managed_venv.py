@@ -50,7 +50,7 @@ def _refresh_installation_version(
         return None
     if (doc := read_json_dict(inst_path)) is not None:
         doc["version"] = resolved
-        atomic_write_json(inst_path, doc, ensure_ascii=True, allow_nan=True, mode=None, sync_parent=False)
+        atomic_write_json(inst_path, doc, ensure_ascii=True, mode=None, sync_parent=False)
     return resolved
 
 

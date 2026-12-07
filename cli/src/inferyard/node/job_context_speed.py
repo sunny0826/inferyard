@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import platform
+from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
 
@@ -308,4 +309,7 @@ async def run_context_speed_job(
     except Exception as exc:
         await set_speed_stage("failed", state="failed", code=4, finished_at=now_iso(), error=format_job_error(exc))
     finally:
-        await stop_temp_service(supervisor, temp_service_id)
+        if await stop_temp_service(supervisor, temp_service_id, record=record) is not None:
+            save_fn(record)
+            with suppress(asyncio.CancelledError):
+                await event_fn(EVENT_JOB_UPDATED, dict(record))

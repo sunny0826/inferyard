@@ -32,6 +32,7 @@ from tests.factories import (
 BINARY_UPGRADE_WORKER = """
 import json, os, sys
 from pathlib import Path
+from inferyard.node.download_manager import _WORKER_FRAME_PREFIX
 req = json.load(sys.stdin)
 dest = Path(req["destination"])
 dest.mkdir(parents=True, exist_ok=True)
@@ -43,7 +44,7 @@ if os.name != "nt":
     json.dumps({"engine": str(exe), "source_url": req["params"]["source_url"], "engine_release": req["params"]["release_id"]}),
     encoding="utf-8",
 )
-print(json.dumps({"result": {"bytes": 12}}), flush=True)
+print(_WORKER_FRAME_PREFIX + json.dumps({"result": {"bytes": 12}}), flush=True)
 """
 
 

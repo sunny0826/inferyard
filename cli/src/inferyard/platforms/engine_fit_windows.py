@@ -11,6 +11,7 @@ import stat
 import subprocess
 import threading
 import time
+from contextlib import suppress
 from ctypes import wintypes
 from pathlib import Path
 
@@ -262,8 +263,15 @@ def _read_temp_query(executable):
         raise PreflightError("nvidia_temperature_query_timeout") from exc
     finally:
         if process.poll() is None:
-            process.kill()
-        process.wait(timeout=1.0)
+            with suppress(OSError):
+                process.kill()
+        try:
+            process.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            with suppress(OSError):
+                process.kill()
+            with suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=0.5)
         reader.join(timeout=1.0)
         if not reader.is_alive():
             process.stdout.close()

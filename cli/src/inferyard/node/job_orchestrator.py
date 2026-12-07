@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -302,4 +303,7 @@ async def run_candidate_job(
         stop_watch.set()
         if watch_task is not None:
             await asyncio.gather(watch_task, return_exceptions=True)
-        await stop_temp_service(supervisor, temp_service_id)
+        if await stop_temp_service(supervisor, temp_service_id, record=record) is not None:
+            save_fn(record)
+            with suppress(asyncio.CancelledError):
+                await event_fn(EVENT_JOB_UPDATED, dict(record))

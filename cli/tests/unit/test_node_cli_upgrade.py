@@ -29,8 +29,11 @@ def _runner(tool_dir: Path, calls: list, *, fail: str | None = None):
     return run
 
 
-def _blocking_upgrade(monkeypatch, release: threading.Event):
+def _blocking_upgrade(monkeypatch, release: threading.Event, started: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None):
     def upgrade(params, **_kwargs):
+        if started is not None:
+            loop, ev = started
+            loop.call_soon_threadsafe(ev.set)
         release.wait(5)
         return {"state": "restarting", "version": params["version"]}
 
@@ -150,12 +153,13 @@ def test_agent_run_reexecs_itself_only_after_upgrade(tmp_path, monkeypatch, rest
 @pytest.mark.parametrize("method", ["node.download_start", "job.start", "service.start", "node.cli_upgrade"])
 def test_upgrade_in_progress_blocks_new_work(tmp_path, monkeypatch, method):
     release = threading.Event()
-    _blocking_upgrade(monkeypatch, release)
 
     async def run():
+        started = asyncio.Event()
+        _blocking_upgrade(monkeypatch, release, (asyncio.get_running_loop(), started))
         rpc = NodeRPC(tmp_path, FakeSupervisor(), FakeJobs())
         upgrade = asyncio.ensure_future(rpc.call("node.cli_upgrade", {"version": "0.0.28"}))
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(started.wait(), 5)
         try:
             with pytest.raises(RPCError) as blocked:
                 await rpc.call(method, {"version": "0.0.28"})
@@ -171,13 +175,14 @@ def test_upgrade_in_progress_blocks_new_work(tmp_path, monkeypatch, method):
 def test_agent_restarts_when_upgrade_finishes_after_disconnect(tmp_path, monkeypatch):
     _patch_agent_hub(monkeypatch)
     release = threading.Event()
-    _blocking_upgrade(monkeypatch, release)
 
     async def run():
+        started = asyncio.Event()
+        _blocking_upgrade(monkeypatch, release, (asyncio.get_running_loop(), started))
         agent = NodeAgent(tmp_path)
         try:
             answer = asyncio.ensure_future(agent._answer(_UPG_REQ))
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(started.wait(), 5)
             answer.cancel()
             await asyncio.gather(answer, return_exceptions=True)
             assert not agent.stopping
@@ -226,7 +231,7 @@ def test_agent_restarts_when_upgrade_reply_fails_or_stalls(tmp_path, monkeypatch
         async def send(_frame):
             if mode == "broken_send":
                 raise ConnectionError("gone")
-            await asyncio.sleep(60)
+            await asyncio.Event().wait()
 
         agent._send = send
         try:
@@ -253,8 +258,17 @@ def test_agent_waits_for_a_pending_upgrade_before_reconnecting(tmp_path, monkeyp
         agent.rpc.upgrade_task = upgrade
         upgrade.add_done_callback(agent.rpc._upgrade_finished)
         upgrade.add_done_callback(agent._restart_if_upgraded)
+        waiting = asyncio.Event()
+        real_wait = asyncio.wait
+
+        async def spy_wait(fs, *a, **kw):
+            if upgrade in fs:
+                waiting.set()
+            return await real_wait(fs, *a, **kw)
+
+        monkeypatch.setattr(asyncio, "wait", spy_wait)
         runner = asyncio.ensure_future(agent.run())
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(waiting.wait(), 5)
         assert connects == []
         upgrade.set_result({"state": "restarting"})
         await asyncio.wait_for(runner, 5)
@@ -267,9 +281,10 @@ def test_agent_waits_for_a_pending_upgrade_before_reconnecting(tmp_path, monkeyp
 def test_only_the_request_that_started_the_upgrade_restarts_the_agent(tmp_path, monkeypatch):
     _patch_agent_hub(monkeypatch)
     release = threading.Event()
-    _blocking_upgrade(monkeypatch, release)
 
     async def run():
+        started = asyncio.Event()
+        _blocking_upgrade(monkeypatch, release, (asyncio.get_running_loop(), started))
         agent = NodeAgent(tmp_path)
         sent = []
 
@@ -280,7 +295,7 @@ def test_only_the_request_that_started_the_upgrade_restarts_the_agent(tmp_path, 
         agent._send = send
         try:
             first = asyncio.ensure_future(agent._answer(_UPG_REQ))
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(started.wait(), 5)
             await agent._answer({**_UPG_REQ, "id": "2"})
             assert sent[-1]["error"]["code"] == "upgrade_in_progress" and not agent.stopping
             release.set()
@@ -297,15 +312,18 @@ def test_failed_request_does_not_restart_for_a_later_successful_retry(tmp_path, 
     outcomes = iter(["fail", "ok"])
     release_retry = threading.Event()
 
-    def upgrade(params, **_k):
-        if next(outcomes) == "fail":
-            raise RPCError("cli_upgrade_failed", "boom")
-        release_retry.wait(5)
-        return {"state": "restarting", "version": params["version"]}
-
-    monkeypatch.setattr(cli_upgrade, "upgrade_cli", upgrade)
-
     async def run():
+        loop = asyncio.get_running_loop()
+        retry_started = asyncio.Event()
+
+        def upgrade(params, **_k):
+            if next(outcomes) == "fail":
+                raise RPCError("cli_upgrade_failed", "boom")
+            loop.call_soon_threadsafe(retry_started.set)
+            release_retry.wait(5)
+            return {"state": "restarting", "version": params["version"]}
+
+        monkeypatch.setattr(cli_upgrade, "upgrade_cli", upgrade)
         agent = NodeAgent(tmp_path)
         sent, first_reply_blocked, unblock_first = [], asyncio.Event(), asyncio.Event()
 
@@ -321,7 +339,7 @@ def test_failed_request_does_not_restart_for_a_later_successful_retry(tmp_path, 
             first = asyncio.ensure_future(agent._answer(_UPG_REQ))
             await first_reply_blocked.wait()
             retry = asyncio.ensure_future(agent._answer({**_UPG_REQ, "id": "2"}))
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(retry_started.wait(), 5)
             unblock_first.set()
             await first
             assert not agent.stopping

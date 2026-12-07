@@ -8,7 +8,6 @@ from contextlib import ExitStack, suppress
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
-from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning import runtime_profiles
 from inferyard.provisioning.engine_source import (
     DEFINITION, PARSER, _timeout, download_to_stream, parse_engine_source, run_with_client,
@@ -27,7 +26,8 @@ from inferyard.provisioning.preparation_io import (
     require_platform, resolve_output_path, utc_now_iso,
 )
 from inferyard.provisioning.runtime_archive import (
-    ENGINE_BINARIES, NINFER_BINARIES, extract_tar, extract_zip, install_binary, zip_entries,
+    ENGINE_BINARIES, NINFER_BINARIES, extract_tar, extract_zip, install_binary,
+    publish_staged_directory, zip_entries,
 )
 from inferyard.provisioning.runtime_verification import query_version, verify_files
 from inferyard.provisioning.transfer_progress import (
@@ -35,57 +35,64 @@ from inferyard.provisioning.transfer_progress import (
 )
 
 
-def prepare_windows_runtime(request):
+def prepare_windows_runtime(request, *, _on_staged=None):
     """Prepare caller-supplied pinned Windows archives; never download or start a service."""
     require_platform(("Windows", "x64"))
-    new_path(request.out, (request.archive, request.runtime_archive))
+    final_out = new_path(request.out, (request.archive, request.runtime_archive))
     profile, digest = runtime_profiles.load_profile(request.runtime_profile)
     if profile["mode"] == "cuda" and request.runtime_archive is None:
         raise PreparationError("runtime_archive_required")
     if profile["mode"] == "cpu" and request.runtime_archive is not None:
         raise PreparationError("runtime_archive_forbidden")
     sources = {"engine": request.archive, "runtime": request.runtime_archive}
-    with ExitStack() as stack:
-        packages = {}
-        for archive in profile["archives"]:
-            source = sources[archive["role"]]
-            record = file_record(source)
-            if (record["bytes"], record["sha256"]) != (archive["bytes"], archive["sha256"]):
-                raise PreparationError("archive_identity_mismatch")
-            try:
-                package = stack.enter_context(zipfile.ZipFile(source))
-                entries = zip_entries(package)
-            except zipfile.BadZipFile:
-                raise PreparationError("unsafe_archive_entry") from None
-            expected = {m["path"]: m for m in profile["members"] if m["role"] == archive["role"]}
-            if set(entries) != set(expected) or any(entries[n].file_size != m["bytes"] for n, m in expected.items()):
-                raise PreparationError("runtime_asset_mismatch")
-            packages[archive["role"]] = package
-        output = NewDirectory(request.out, tuple(sources.values()))
-        _, manifest, libraries, final_files = runtime_profiles.output_files(profile["members"])
-        for relative, member in sorted(final_files.items()):
-            with packages[member["role"]].open(member["path"]) as stream:
-                output.copy(relative, stream, member)
-    verify_files(output.path, profile)
-    output.json(manifest, libraries)
-    engine = output.path / profile["engine_binary"]
-    version = query_version(engine, profile["version_pattern"], timeout=profile["version_timeout_seconds"])
-    verify_files(output.path, profile, metadata=True)
-    receipt = {
-        "kind": "community_runtime_receipt.v1", "schema_version": 3, "profile_sha256": digest,
-        "engine_sha256": libraries[PurePosixPath(profile["engine_binary"]).name],
-        "version": version, "model_requests_sent": 0, "ready_to_run": False,
-        **{k: profile[k] for k in (
-            "profile", "platform", "architecture", "mode", "engine_release",
-            "archives", "engine_binary", "runtime_library_manifest", "libraries",
-        )},
-    }
-    output.json("runtime-receipt.json", receipt)
+    stage_root = Path(tempfile.mkdtemp(prefix=".engine-prepare-", dir=final_out.parent))
+    try:
+        with ExitStack() as stack:
+            packages = {}
+            for archive in profile["archives"]:
+                source = sources[archive["role"]]
+                record = file_record(source)
+                if (record["bytes"], record["sha256"]) != (archive["bytes"], archive["sha256"]):
+                    raise PreparationError("archive_identity_mismatch")
+                try:
+                    package = stack.enter_context(zipfile.ZipFile(source))
+                    entries = zip_entries(package)
+                except zipfile.BadZipFile:
+                    raise PreparationError("unsafe_archive_entry") from None
+                expected = {m["path"]: m for m in profile["members"] if m["role"] == archive["role"]}
+                if set(entries) != set(expected) or any(entries[n].file_size != m["bytes"] for n, m in expected.items()):
+                    raise PreparationError("runtime_asset_mismatch")
+                packages[archive["role"]] = package
+            output = NewDirectory(stage_root / final_out.name, tuple(sources.values()))
+            _, manifest, libraries, final_files = runtime_profiles.output_files(profile["members"])
+            for relative, member in sorted(final_files.items()):
+                with packages[member["role"]].open(member["path"]) as stream:
+                    output.copy(relative, stream, member)
+        verify_files(output.path, profile)
+        output.json(manifest, libraries)
+        staged_engine = output.path / profile["engine_binary"]
+        version = query_version(staged_engine, profile["version_pattern"], timeout=profile["version_timeout_seconds"])
+        verify_files(output.path, profile, metadata=True)
+        receipt = {
+            "kind": "community_runtime_receipt.v1", "schema_version": 3, "profile_sha256": digest,
+            "engine_sha256": libraries[PurePosixPath(profile["engine_binary"]).name],
+            "version": version, "model_requests_sent": 0, "ready_to_run": False,
+            **{k: profile[k] for k in (
+                "profile", "platform", "architecture", "mode", "engine_release",
+                "archives", "engine_binary", "runtime_library_manifest", "libraries",
+            )},
+        }
+        output.json("runtime-receipt.json", receipt)
+        if _on_staged is not None:
+            _on_staged(output.path, final_out)
+        publish_staged_directory(output.path, final_out)
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
     return {
-        **base_details(output.path), "profile": profile["profile"], "mode": profile["mode"],
-        "engine": str(engine), "engine_sha256": receipt["engine_sha256"],
-        "runtime_library_manifest": str(output.path / manifest),
-        "receipt": str(output.path / "runtime-receipt.json"),
+        **base_details(final_out), "profile": profile["profile"], "mode": profile["mode"],
+        "engine": str(final_out / profile["engine_binary"]), "engine_sha256": receipt["engine_sha256"],
+        "runtime_library_manifest": str(final_out / manifest),
+        "receipt": str(final_out / "runtime-receipt.json"),
     }
 
 
@@ -238,61 +245,70 @@ def _prepare_loaded(
         total_bytes = engine_bytes + sum(rec["bytes"] for rec in runtime_records)
         if runtime_profile is not None:
             emitter.update("extracting", total_bytes, total_bytes)
-            win_details = prepare_windows_runtime(SimpleNamespace(
-                out=out, runtime_profile=runtime_profile, archive=archive_path,
-                runtime_archive=runtime_archive_paths[0] if runtime_archive_paths else None,
-            ))
-            emitter.update("preparing", total_bytes, total_bytes)
-            win_out = Path(win_details["out"])
-            write_managed_engine_receipt(
-                win_out, family="llama-cpp", install_mode=MANAGED_BINARY_INSTALL_MODE,
-                version=infer_managed_version(explicit=(profile_info or {}).get("engine_release"), source_url=source.url, fallback_name=win_out.name),
-                source_url=source.url,
+
+            def _write_win_receipt(staged_out: Path, final_out: Path) -> None:
+                emitter.update("preparing", total_bytes, total_bytes)
+                write_managed_engine_receipt(
+                    staged_out, family="llama-cpp", install_mode=MANAGED_BINARY_INSTALL_MODE,
+                    version=infer_managed_version(explicit=(profile_info or {}).get("engine_release"), source_url=source.url, fallback_name=final_out.name),
+                    source_url=source.url,
+                )
+
+            win_details = prepare_windows_runtime(
+                SimpleNamespace(
+                    out=out, runtime_profile=runtime_profile, archive=archive_path,
+                    runtime_archive=runtime_archive_paths[0] if runtime_archive_paths else None,
+                ),
+                _on_staged=_write_win_receipt,
             )
-            sync_directory(win_out)
             return {**win_details, "bytes": engine_bytes, "sha256": engine_sha256, "runtime_receipt": win_details["receipt"], "source_record": None}
         planned_libs = scan_runtime_shared_libs(runtime_archive_paths) if runtime_archive_paths else []
         if kind in ("tar_gz", "zip") or planned_libs:
             emitter.update("extracting", total_bytes, total_bytes)
+        staged_out = staging / "output"
         output, engine_rel = (
-            extract_tar(archive_path, out) if kind == "tar_gz"
-            else extract_zip(archive_path, out) if kind == "zip"
-            else install_binary(archive_path, source.filename, out)
+            extract_tar(archive_path, staged_out) if kind == "tar_gz"
+            else extract_zip(archive_path, staged_out) if kind == "zip"
+            else install_binary(archive_path, source.filename, staged_out)
         )
-        try:
-            if planned_libs:
-                install_runtime_shared_libs(planned_libs, output, engine_rel)
-        except BaseException:
-            shutil.rmtree(output.path, ignore_errors=True)
-            raise
-        engine_path = output.path / engine_rel
+        if planned_libs:
+            install_runtime_shared_libs(planned_libs, output, engine_rel)
+        staged_engine = output.path / engine_rel
         emitter.update("preparing", total_bytes, total_bytes)
+        if os.name != "nt":
+            os.chmod(staged_engine, 0o755)
+        is_ninfer = staged_engine.name.lower() in NINFER_BINARIES
+        if is_ninfer:
+            _finalize_ninfer_bundle(output, staged_engine, final_out=out)
+        final_engine = out / engine_rel
+        details = {
+            "out": str(out), "engine": str(final_engine), "source_record": str(out / "engine-prepare.json"),
+            "bytes": engine_bytes, "sha256": engine_sha256, "runtime_receipt": None, "ready_to_run": False, "model_requests_sent": 0,
+        }
+        output.json("engine-prepare.json", {
+            "kind": "engine_prepare.v1", "schema_version": 3, "definition": DEFINITION, "parser": PARSER,
+            "source_url": source.url, "retrieved_at": utc_now_iso(), **details,
+            **({"family": "ninfer"} if is_ninfer else {}),
+            **({"runtime_archives": runtime_records} if runtime_records else {}),
+        })
+        write_managed_engine_receipt(
+            output.path, family="ninfer" if is_ninfer else "llama-cpp", install_mode=MANAGED_BINARY_INSTALL_MODE,
+            version=infer_managed_version(source_url=source.url, fallback_name=out.name), source_url=source.url,
+        )
+        publish_staged_directory(output.path, out)
+        return details
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    if os.name != "nt":
-        os.chmod(engine_path, 0o755)
-    is_ninfer = engine_path.name.lower() in NINFER_BINARIES
-    if is_ninfer:
-        _finalize_ninfer_bundle(output, engine_path)
-    details = {
-        "out": str(output.path), "engine": str(engine_path), "source_record": str(output.path / "engine-prepare.json"),
-        "bytes": engine_bytes, "sha256": engine_sha256, "runtime_receipt": None, "ready_to_run": False, "model_requests_sent": 0,
-    }
-    output.json("engine-prepare.json", {
-        "kind": "engine_prepare.v1", "schema_version": 3, "definition": DEFINITION, "parser": PARSER,
-        "source_url": source.url, "retrieved_at": utc_now_iso(), **details,
-        **({"family": "ninfer"} if is_ninfer else {}),
-        **({"runtime_archives": runtime_records} if runtime_records else {}),
-    })
-    write_managed_engine_receipt(
-        output.path, family="ninfer" if is_ninfer else "llama-cpp", install_mode=MANAGED_BINARY_INSTALL_MODE,
-        version=infer_managed_version(source_url=source.url, fallback_name=output.path.name), source_url=source.url,
-    )
-    sync_directory(output.path)
-    return details
 
 
-def _finalize_ninfer_bundle(output, engine_path: Path) -> None:
+def _remap_staged_path(raw: str, staged_root: Path, final_out: Path) -> str:
+    candidate = Path(raw)
+    if candidate.is_relative_to(staged_root):
+        return str(final_out / candidate.relative_to(staged_root))
+    return raw
+
+
+def _finalize_ninfer_bundle(output, engine_path: Path, *, final_out: Path | None = None) -> None:
     from inferyard.platforms.local_engines.detect import build_installation
 
     cuda_dirs = [output.path / "runtime" / "cuda"] + [
@@ -307,7 +323,15 @@ def _finalize_ninfer_bundle(output, engine_path: Path) -> None:
             if lib.is_file() and not lib.is_symlink() and (low.endswith(".dll") or ".so" in low):
                 if not (dest := engine_path.parent / lib.name).exists():
                     shutil.copy2(lib, dest)
-    output.json("installation.json", build_installation("ninfer", engine_path))
+    installation = build_installation("ninfer", engine_path)
+    if final_out is not None:
+        staged_root = output.path.resolve(strict=True)
+        installation["executable"] = _remap_staged_path(installation["executable"], staged_root, final_out)
+        installation["working_directory"] = _remap_staged_path(installation["working_directory"], staged_root, final_out)
+        installation["runtime_roots"] = [
+            _remap_staged_path(item, staged_root, final_out) for item in installation["runtime_roots"]
+        ]
+    output.json("installation.json", installation)
 
 
 def prepare(

@@ -54,11 +54,12 @@ with httpx.Client(transport=httpx.MockTransport(upstream)) as client:
 BLOCKING_WORKER = """
 import json, sys, time
 from pathlib import Path
+from inferyard.node.download_manager import _WORKER_FRAME_PREFIX
 req = json.load(sys.stdin)
 out = Path(req["destination"])
 out.mkdir(parents=True, exist_ok=True)
 (out / "tiny.gguf.part").write_bytes(b"GGUF")
-print(json.dumps({"event": "transfer.progress", "stage": "downloading", "downloaded_bytes": 4, "total_bytes": 8, "bytes_per_second": 12.5}), flush=True)
+print(_WORKER_FRAME_PREFIX + json.dumps({"event": "transfer.progress", "stage": "downloading", "downloaded_bytes": 4, "total_bytes": 8, "bytes_per_second": 12.5}), flush=True)
 time.sleep(60)
 """
 
@@ -334,7 +335,9 @@ def test_model_worker_enforces_expected_sha256(tmp_path, monkeypatch):
         buf = io.StringIO()
         monkeypatch.setattr(download_manager.sys, "stdout", buf)
         download_manager._worker()
-        return json.loads(buf.getvalue().strip())
+        raw = buf.getvalue().rstrip("\r\n")
+        assert raw.startswith(download_manager._WORKER_FRAME_PREFIX)
+        return json.loads(raw.removeprefix(download_manager._WORKER_FRAME_PREFIX))
 
     assert run_worker("b" * 64) == {"error": {"code": "checksum_mismatch", "message": "checksum_mismatch"}}
     assert run_worker("A" * 64) == {"result": {"bytes": 42}}

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import platform
 import plistlib
@@ -13,6 +12,7 @@ import sys
 from contextlib import suppress
 from pathlib import Path
 
+from inferyard._io import atomic_write_json
 from inferyard.node._common import read_json_dict
 
 WINDOWS_RUN_KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
@@ -39,12 +39,21 @@ def launch_agent(state_dir: Path) -> dict:
     }
 
 
+def _systemd_quote(value: str, label: str) -> str:
+    if "\r" in value or "\n" in value or "\x00" in value:
+        raise ValueError(f"invalid systemd {label}")
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'"{escaped}"'
+
+
 def systemd_unit(state_dir: Path) -> str:
+    cmd = " ".join(_systemd_quote(arg, "ExecStart argument") for arg in agent_command(state_dir))
+    work_dir = _systemd_quote(str(state_dir), "WorkingDirectory")
     return (
         "[Unit]\nDescription=InferYard Node Agent\nAfter=network-online.target\n\n"
         "[Service]\nType=simple\n"
-        f"ExecStart={shlex.join(agent_command(state_dir))}\nRestart=on-failure\nRestartSec=5\n"
-        f"WorkingDirectory={state_dir}\n\n"
+        f"ExecStart={cmd}\nRestart=on-failure\nRestartSec=5\n"
+        f"WorkingDirectory={work_dir}\n\n"
         "[Install]\nWantedBy=default.target\n"
     )
 
@@ -111,7 +120,7 @@ def _start_windows_background(state_dir: Path) -> int | None:
         ticks = process_start_ticks(process.pid)
     except (OSError, PreflightError):
         ticks = None
-    pid_path.write_text(json.dumps({"pid": process.pid, "start_ticks": ticks}) + "\n", encoding="utf-8")
+    atomic_write_json(pid_path, {"pid": process.pid, "start_ticks": ticks}, mode=0o600)
     return process.pid
 
 
@@ -122,6 +131,29 @@ def _stop_windows_background(state_dir: Path) -> None:
             from inferyard.node.service_supervisor import terminate_tree
 
             terminate_tree(pair[0], pair[1], graceful_timeout=2)
+    pid_path.unlink(missing_ok=True)
+
+
+def _stop_linux_background(state_dir: Path) -> None:
+    pid_path = state_dir / "agent.pid"
+    if not os.path.lexists(pid_path):
+        return
+    if not pid_path.is_symlink():
+        pair = _read_pid_pair(pid_path)
+        if pair is None:
+            with suppress(OSError, ValueError):
+                pid = int(pid_path.read_text(encoding="utf-8").strip())
+                if pid > 1 and pid != os.getpid():
+                    from inferyard.errors import PreflightError
+                    from inferyard.platforms.identity import process_start_ticks
+
+                    with suppress(OSError, PreflightError):
+                        pair = (pid, process_start_ticks(pid))
+        if pair is not None and pair[0] > 1 and pair[0] != os.getpid():
+            with suppress(OSError, ValueError):
+                from inferyard.node.service_supervisor import terminate_tree
+
+                terminate_tree(pair[0], pair[1], graceful_timeout=2)
     pid_path.unlink(missing_ok=True)
 
 
@@ -215,6 +247,8 @@ class AutostartManager:
             service, script = self._linux_paths()
             if activate and service.exists():
                 self.runner(["systemctl", "--user", "disable", "--now", service.name], check=False)
+            if activate:
+                _stop_linux_background(self.state_dir)
             service.unlink(missing_ok=True)
             script.unlink(missing_ok=True)
             path = service
@@ -225,7 +259,4 @@ class AutostartManager:
 
 
 def installation_marker(state_dir: Path, result: dict) -> None:
-    path = state_dir / "autostart.json"
-    path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    if os.name != "nt":
-        path.chmod(0o600)
+    atomic_write_json(state_dir / "autostart.json", result, mode=0o600)

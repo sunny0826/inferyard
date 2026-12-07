@@ -267,22 +267,48 @@ def _iter_socket_messages(conn: socket.socket, buf: bytearray, chunk_size: int) 
         buf.extend(chunk)
 
 
+def _take_spawn_lock_fd() -> int | None:
+    raw = os.environ.pop("INFERYARD_DAEMON_LOCK_FD", None)
+    if raw is None:
+        return None
+    try:
+        fd = int(raw)
+        if fd < 0:
+            return None
+        os.set_inheritable(fd, False)
+        return fd
+    except (ValueError, OSError):
+        return None
+
+
 def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
+    spawn_lock_fd = _take_spawn_lock_fd()
+
+    def _release_spawn_lock() -> None:
+        nonlocal spawn_lock_fd
+        if spawn_lock_fd is not None:
+            fd, spawn_lock_fd = spawn_lock_fd, None
+            with suppress(OSError):
+                os.close(fd)
+
     if not hasattr(socket, "AF_UNIX"):
+        _release_spawn_lock()
         return 2
     signal.signal(signal.SIGINT, signal.default_int_handler)
-    sock_dir = sock_path.parent
-    sock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    st = sock_dir.lstat()
-    if not stat.S_ISDIR(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
-        return 2
-    os.chmod(sock_dir, 0o700)
-    _warmup_runtime()
-
-    tmp_sock = sock_dir / f".bind-{os.getpid()}-{uuid.uuid4().hex[:8]}.sock"
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server: socket.socket | None = None
+    tmp_sock: Path | None = None
     bound_ino: int | None = None
     try:
+        sock_dir = sock_path.parent
+        sock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        st = sock_dir.lstat()
+        if not stat.S_ISDIR(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
+            return 2
+        os.chmod(sock_dir, 0o700)
+        _warmup_runtime()
+
+        tmp_sock = sock_dir / f".bind-{os.getpid()}-{uuid.uuid4().hex[:8]}.sock"
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old_umask = os.umask(0o177)
         try:
             server.bind(str(tmp_sock))
@@ -292,6 +318,7 @@ def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
         server.listen(2)
         os.replace(tmp_sock, sock_path)
         bound_ino = sock_path.lstat().st_ino
+        _release_spawn_lock()
         server.settimeout(1.0)
         real_stdout, real_stderr, last_active = sys.stdout, sys.stderr, time.monotonic()
 
@@ -348,15 +375,24 @@ def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
                         finally:
                             _tracker.cancel_active()
 
-                    threading.Thread(
+                    cancel_thread = threading.Thread(
                         target=_cancel_reader, name="inferyard-daemon-cancel", daemon=True
-                    ).start()
-                    _execute_one_request(req, send_conn_frame, tracker, real_stdout, real_stderr)
+                    )
+                    cancel_thread.start()
+                    try:
+                        _execute_one_request(req, send_conn_frame, tracker, real_stdout, real_stderr)
+                    finally:
+                        with suppress(OSError):
+                            conn.shutdown(socket.SHUT_RDWR)
+                        cancel_thread.join(timeout=1.0)
                 last_active = time.monotonic()
     finally:
-        server.close()
-        with suppress(OSError):
-            tmp_sock.unlink(missing_ok=True)
+        _release_spawn_lock()
+        if server is not None:
+            server.close()
+        if tmp_sock is not None:
+            with suppress(OSError):
+                tmp_sock.unlink(missing_ok=True)
         if bound_ino is not None:
             with suppress(OSError):
                 if sock_path.lstat().st_ino == bound_ino:
