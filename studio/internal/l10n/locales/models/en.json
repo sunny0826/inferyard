@@ -106,6 +106,7 @@
   "models.search.no_match_title": "No matching models",
   "models.engine.toast.update_started_preview": "Simulated updating {name}",
   "models.catalog.local_target": "This Machine",
+  "models.catalog.browse_all": "Browse All Models",
   "models.catalog.spot.heading": "Recommended for {target}",
   "models.catalog.spot.primary_badge": "#1 Recommended",
   "models.catalog.spot.primary_why": "Best verified balance of quality, decode speed, and memory headroom on this hardware.",

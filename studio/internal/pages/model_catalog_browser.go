@@ -18,6 +18,7 @@ type unifiedCatalogOpts struct {
 	rawDeviceJSON  json.RawMessage
 	source         *string
 	onSourceChange func(string)
+	showBrowseAll  bool
 	isRemote       bool
 	remoteNode     core.NodeSnapshot
 	remoteAssets   inferyard.AssetScan
@@ -96,17 +97,20 @@ func filterCatalogFamilies(families []inferyard.ModelCatalogFamily, st *modelCat
 
 func (s *viewState) renderCatalogDirectoryHeader(c *ui.Context, st *modelCatalogUIState, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
-		heading(c, tr(c, "library.section.catalog_models"), 2)
-		s.renderCatalogCurationPills(c, st)
-		ui.Box(c).Grow(1)
-		if len(snap.PendingForHardware) > 0 {
-			if inlineButton(c, components.ButtonOutline, trf(c, "models.catalog.batch.action", "count", len(snap.PendingForHardware))).Clicked() {
-				st.batchPlanOpen = !st.batchPlanOpen
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Gap(t.Density.Row).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
+			heading(c, tr(c, "library.section.catalog_models"), 2)
+			s.renderCatalogCurationPills(c, st)
+		})
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
+			if len(snap.PendingForHardware) > 0 {
+				if inlineButton(c, components.ButtonOutline, trf(c, "models.catalog.batch.action", "count", len(snap.PendingForHardware))).Clicked() {
+					st.batchPlanOpen = !st.batchPlanOpen
+				}
 			}
-		}
-		s.renderCatalogEngineSelect(c, st)
-		modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
+			s.renderCatalogEngineSelect(c, st)
+			modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
+		})
 	})
 	if st.batchPlanOpen {
 		s.renderCatalogPendingBatchPanel(c, snap, opts)
@@ -115,12 +119,11 @@ func (s *viewState) renderCatalogDirectoryHeader(c *ui.Context, st *modelCatalog
 
 func (s *viewState) renderCatalogFilterBar(c *ui.Context, st *modelCatalogUIState) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
-		ui.Box(c).MinWidth(160).MaxWidth(200).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Gap(t.Density.Row).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
 			modelCardSearchControl(c, "catalog-models-search", &s.modelLibrary.catalogQuery, tr(c, "models.search.catalog_placeholder"))
+			s.renderCatalogIntentChips(c, st)
 		})
-		s.renderCatalogIntentChips(c, st)
-		ui.Box(c).Grow(1)
 		sweepOptionChip(c, "catalog-only-compat", tr(c, "models.catalog.only_compatible"), &st.onlyCompatible)
 	})
 }
@@ -293,7 +296,11 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 			})
 		})
 
-		secondaryCaption(c, fam.Summary.ForLocale(locale))
+		summaryText := v.Summary.ForLocale(locale)
+		if strings.TrimSpace(summaryText) == "" {
+			summaryText = fam.Summary.ForLocale(locale)
+		}
+		secondaryCaption(c, summaryText)
 		renderCatalogMemoryBar(c, v.Fit)
 
 		sunkenColumn(c, t.Density.Tight+2, t.Density.Row+2, 2, func() {

@@ -103,7 +103,21 @@ func TestOverviewInstalledRecommendationAndBenchmarkBridges(t *testing.T) {
 	engines := []core.EngineAsset{{Name: "llama-cpp · Metal", Family: "llama-cpp", Backend: "metal", Path: "/engines/llama-server"}}
 	models := []core.ModelAsset{{Name: "Qwen3-8B-Q4_K_M.gguf", Path: "/models/Qwen3-8B-Q4_K_M.gguf", Format: "gguf", Available: true}}
 	s := newRegistryState("overview", engines, models)
-	s.device.Snapshot = json.RawMessage(`{"hardware":{"platform":"macOS","architecture":"arm64","memory_total_bytes":34359738368},"starter_recommendation":{"definition":"starter-recommendation.v1","status":"recommended","engine":"llama-cpp","backend":"metal","model_id":"model-qwen3-8b-q4km","model_title":"Qwen3-8B-Q4_K_M (GGUF)","model_format":"gguf","fit_level":"fits","tier":"best","recommended_context":16384,"recommended_args":["-fa","on","-ctk","q8_0"]}}`)
+	s.device.Snapshot = json.RawMessage(`{"hardware":{"platform":"macOS","architecture":"arm64","memory_total_bytes":34359738368}}`)
+	qwenVar := inferyard.ModelCatalogVariant{
+		ID: "model-qwen3-8b-q4km", Title: inferyard.LocalizedText{En: "Qwen3-8B-Q4_K_M (GGUF)", ZhHans: "Qwen3-8B-Q4_K_M (GGUF)"},
+		Format: "gguf", Quantization: "Q4_K_M", Engine: "llama-cpp", RecommendedContext: 16384,
+		RecommendedArgs: []string{"-fa", "on", "-ctk", "q8_0"}, CurationTier: "verified",
+		Fit: inferyard.ModelCatalogFit{Level: "fits", Backend: "metal", ReasonCode: "fits_recommended_context", MemUsedBytes: 6 * (1 << 30), MemCapBytes: 24 * (1 << 30), MemRatio: 0.25},
+	}
+	s.ensureModelCatalogUI().snapshots["local"] = inferyard.ModelCatalogSnapshot{
+		SchemaVersion: 1, Definition: inferyard.ModelCatalogRecommendationDefinition,
+		Spotlight: inferyard.ModelCatalogSpotlight{Primary: &inferyard.ModelCatalogSpotlightPick{Role: "primary", FamilyID: "qwen3-8b", ArtifactID: qwenVar.ID}},
+		Families: []inferyard.ModelCatalogFamily{{
+			ID: "qwen3-8b", Title: "Qwen3-8B", Publisher: "Qwen", Params: "8B", Architecture: "Qwen3",
+			CurationTier: "verified", BestVariant: qwenVar, Variants: []inferyard.ModelCatalogVariant{qwenVar},
+		}},
+	}
 
 	tt := testUI(s.view, 1280, 1100)
 	tt.Frame()

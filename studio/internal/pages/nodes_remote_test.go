@@ -40,10 +40,15 @@ func TestRemoteLibraryReadsSnapshotsAcrossThreePages(t *testing.T) {
 
 	tt := testUI(s.view, 1280, 1800)
 	tt.Frame()
-	requireTexts(t, tt, "Remote recommendation", "Remote transfer")
-	click(t, tt, l10n.TRf("nodes.lib.rec_cta", "node", node.Record.DisplayName))
+	snap := s.modelCatalogSnapshotFor(node.Record.NodeID, node.DeviceSnapshot.Snapshot)
+	if snap.Spotlight.Primary == nil {
+		t.Fatal("expected remote spotlight primary pick")
+	}
+	primaryArtID := snap.Spotlight.Primary.ArtifactID
+	requireTexts(t, tt, l10n.TR("models.catalog.spot.primary_badge"), "Remote transfer")
+	click(t, tt, l10n.TRf("downloads.model_drawer.download_this_label", "id", primaryArtID))
 	drain(t, 2)
-	if target != node.Record.NodeID || requested.Kind != "model" || requested.SourceURL == "" || requested.Title != "Remote recommendation" {
+	if target != node.Record.NodeID || requested.Kind != "model" || requested.SourceURL == "" {
 		t.Fatalf("recommended download routed incorrectly: node=%q request=%+v", target, requested)
 	}
 	click(t, tt, l10n.TR("nav.models"))

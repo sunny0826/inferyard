@@ -106,6 +106,7 @@
   "models.search.no_match_title": "未找到匹配的模型",
   "models.engine.toast.update_started_preview": "已模拟开始更新 {name}",
   "models.catalog.local_target": "本机",
+  "models.catalog.browse_all": "浏览全部模型",
   "models.catalog.spot.heading": "为你推荐 · {target}",
   "models.catalog.spot.primary_badge": "本机 #1 首选推荐",
   "models.catalog.spot.primary_why": "结合当前硬件显存余量、zh-core 实测质量与解码速度综合选出。",

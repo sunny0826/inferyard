@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -17,6 +18,32 @@ func findCatalogFamily(families []inferyard.ModelCatalogFamily, id string) (infe
 	return inferyard.ModelCatalogFamily{}, false
 }
 
+func (s *viewState) renderOverviewModelSpotlight(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
+	st := s.ensureDownloadsUI()
+	opts := unifiedCatalogOpts{
+		nodeKey:        "local",
+		targetLabel:    tr(c, "models.catalog.local_target"),
+		rawDeviceJSON:  s.device.Snapshot,
+		source:         &st.modelSource,
+		onSourceChange: st.setDirectModelSource,
+		showBrowseAll:  true,
+	}
+	if isRemote {
+		opts = unifiedCatalogOpts{
+			nodeKey:       node.Record.NodeID,
+			targetLabel:   s.nodeName(c, node),
+			rawDeviceJSON: node.DeviceSnapshot.Snapshot,
+			source:        &s.nodes.remoteModelSource,
+			showBrowseAll: true,
+			isRemote:      true,
+			remoteNode:    node,
+			remoteAssets:  nodeAssetScan(node),
+		}
+	}
+	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
+	s.renderCatalogSpotlight(c, snap, opts)
+}
+
 func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
 	if snap.Spotlight.Primary == nil {
 		return
@@ -27,7 +54,14 @@ func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCa
 	}
 	t := tokens(c)
 	vStack(c, t.Density.Row, func() {
-		heading(c, trf(c, "models.catalog.spot.heading", "target", opts.targetLabel), 2)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
+			heading(c, trf(c, "models.catalog.spot.heading", "target", opts.targetLabel), 2)
+			if opts.showBrowseAll {
+				if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Clicked() {
+					s.navigateTo("models", "")
+				}
+			}
+		})
 		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Wrap().Gap(t.Density.Stack).Children(func() {
 			s.renderCatalogSpotlightPrimary(c, primaryFam, opts)
 			if len(snap.Spotlight.SidePicks) > 0 {

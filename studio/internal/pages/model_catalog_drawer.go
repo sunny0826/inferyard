@@ -88,8 +88,10 @@ func (s *viewState) renderRemoteCatalogVariantCTA(c *ui.Context, entry core.Cata
 	req := remoteCatalogModelRequest(entry, sourcePref)
 	downloading := remoteDownloadInFlight(opts.remoteNode, req.Title, req.SourceURL)
 	btn := catalogDownloadButton(c, compact, downloading)
+	btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
 	btn.Disabled(downloading || !opts.remoteNode.Online || s.busy || req.SourceURL == "")
 	if !downloading && btn.Clicked() {
+		s.modelCatalog.drawerOpen = false
 		s.requestNodeDownload(opts.remoteNode, req, nil)
 	}
 }
@@ -103,16 +105,56 @@ func (s *viewState) triggerLocalCatalogDownload(entry core.CatalogEntry, sourceP
 	}
 }
 
-func (s *viewState) renderLocalCatalogVariantCTA(c *ui.Context, entry core.CatalogEntry, sourcePref string, compact bool) {
+func starterOptionFromVariant(v inferyard.ModelCatalogVariant, locale string) starterOption {
+	engine := v.Engine
+	if engine == "strata" || engine == "strata-poly" {
+		engine = "polystrata"
+	}
+	var famPtr, sizePtr *string
+	if v.PolystrataFamily != "" {
+		f := v.PolystrataFamily
+		famPtr = &f
+	}
+	if v.PolystrataModel != "" {
+		sz := v.PolystrataModel
+		sizePtr = &sz
+	}
+	return starterOption{
+		Engine:             engine,
+		Backend:            v.Fit.Backend,
+		ModelID:            v.ID,
+		ModelTitle:         v.Title.ForLocale(locale),
+		Family:             famPtr,
+		Size:               sizePtr,
+		ModelFormat:        v.Format,
+		RecommendedContext: v.RecommendedContext,
+		RecommendedArgs:    append([]string(nil), v.RecommendedArgs...),
+	}
+}
+
+func catalogPreferredURL(entry core.CatalogEntry, sourcePref string) string {
+	if sourcePref == "modelscope" && entry.MirrorURL != "" {
+		return entry.MirrorURL
+	}
+	return entry.URL
+}
+
+func (s *viewState) renderLocalCatalogVariantCTA(c *ui.Context, entry core.CatalogEntry, v inferyard.ModelCatalogVariant, sourcePref string, compact bool) {
 	downloading := s.isModelEntryDownloading(entry)
+	opt := starterOptionFromVariant(v, contextLocale(c))
+	if !downloading && s.isStarterOptionInstalled(opt) {
+		if !compact {
+			s.renderStarterInstalledCTAs(c, opt)
+			return
+		}
+		smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
+		return
+	}
 	if s.isCatalogModelInstalled(entry) && !downloading {
 		smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
 		return
 	}
-	activeURL := entry.URL
-	if sourcePref == "modelscope" && entry.MirrorURL != "" {
-		activeURL = entry.MirrorURL
-	}
+	activeURL := catalogPreferredURL(entry, sourcePref)
 	btn := catalogDownloadButton(c, compact, downloading)
 	btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
 	btn.Disabled(downloading || s.busy || (activeURL == "" && entry.Format != "strata_pack"))
@@ -128,7 +170,7 @@ func (s *viewState) renderCatalogVariantCTA(c *ui.Context, fam inferyard.ModelCa
 		s.renderRemoteCatalogVariantCTA(c, entry, sourcePref, opts, compact)
 		return
 	}
-	s.renderLocalCatalogVariantCTA(c, entry, sourcePref, compact)
+	s.renderLocalCatalogVariantCTA(c, entry, v, sourcePref, compact)
 }
 
 func (s *viewState) isCatalogModelInstalled(entry core.CatalogEntry) bool {

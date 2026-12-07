@@ -29,11 +29,7 @@ func (s *viewState) overviewView(c *ui.Context) {
 		})
 		s.renderExitedServiceCard(c)
 		s.renderActiveDownloadsCard(c)
-		if isRemote {
-			s.renderRemoteRecommendedTab(c, node, nodeAssetScan(node), starterOptions(s.activeStarterRecommendation()))
-		} else {
-			s.renderStarterRecommendationPanel(c, "overview")
-		}
+		s.renderOverviewModelSpotlight(c, isRemote, node)
 		collapseReveal(c, "overview-recent-section", s.hasVisibleRecentServices(), t.Density.CardGap, func() {
 			s.renderRecentServicesBlock(c)
 		})
