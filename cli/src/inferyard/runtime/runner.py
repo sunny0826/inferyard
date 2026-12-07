@@ -56,14 +56,14 @@ def transport_config(config, adapter):
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from inferyard.adapters.prism import LlamaCppAdapter
     from inferyard.contracts.json_digest import JSONRecord
     from inferyard.platforms.identity import FileIdentity
 
-    class RuntimeAdapter(Protocol):
+    class BindingAdapter(Protocol):
         origin: str
         cache_protocol: str | None
 
-        # Optional LocalEngineAdapter hooks guarded by hasattr() in trial_runner.run_trial.
         def seed_verified_binding(self, config: JSONRecord, service_binding: JSONRecord) -> None: ...
         async def verify_service(self, seconds: float) -> None: ...
 
@@ -74,10 +74,12 @@ if TYPE_CHECKING:
             *,
             diagnostic: bool = False,
             environment_policy: JSONRecord | None = None,
-        ) -> tuple[JSONRecord, tuple[FileIdentity, ...]]: ...
+        ) -> tuple[JSONRecord, Sequence[FileIdentity]]: ...
 
     class AdapterFactory(Protocol):
-        def __call__(self, origin: str, *, secret: str | None = None) -> RuntimeAdapter: ...
+        def __call__(
+            self, origin: str, *, secret: str | None = None
+        ) -> PrismAdapter | LlamaCppAdapter | BindingAdapter: ...
 
     class LockFactory(Protocol):
         def __call__(self) -> HostLock: ...
@@ -89,7 +91,7 @@ if TYPE_CHECKING:
         def __call__(self, config: JSONRecord, files: Sequence[FileIdentity]) -> None: ...
 
     class ScorerFn(Protocol):
-        def __call__(self, case: JSONRecord, content: str, policy: JSONRecord) -> JSONRecord: ...
+        def __call__(self, case: JSONRecord, answer: str, policy: JSONRecord, /) -> JSONRecord: ...
 
     class EnvironmentFn(Protocol):
         def __call__(self) -> JSONRecord: ...

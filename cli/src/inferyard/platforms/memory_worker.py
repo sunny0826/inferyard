@@ -1,5 +1,7 @@
 """Bounded, isolated macOS & Windows memory inventory worker and parent-race checks."""
 
+from __future__ import annotations
+
 import json
 import os
 import plistlib
@@ -10,8 +12,12 @@ import sys
 import time
 from contextlib import suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.errors import PreflightError
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord, JSONValue
 
 MACOS_IDENTITY_SOURCE = "psutil:macos:raw_kernel_starttime:microseconds"
 MACOS_RSS_SOURCE = "psutil:Process.memory_info:rss_bytes"
@@ -80,9 +86,42 @@ def _apply_message(line, state, *, max_processes=None, timed_out=False):
         raise OSError("memory_collector_failed")
 
 
-def _collect_streaming(process, deadline):
-    state, buffer = {"host": None, "rows": [], "done": False, "truncation": None}, b""
+def _force_kill_worker(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is None:
+        with suppress(OSError):
+            process.terminate()
     try:
+        process.wait(timeout=0.2)
+    except subprocess.TimeoutExpired:
+        with suppress(OSError):
+            process.kill()
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=0.2)
+
+
+def _terminate_worker_process(process: subprocess.Popen[bytes]) -> None:
+    if process.stdout is not None:
+        process.stdout.close()
+    try:
+        process.wait(timeout=0.1)
+    except subprocess.TimeoutExpired:
+        _force_kill_worker(process)
+
+
+def _drain_worker_lines(buffer: bytes, state: JSONRecord) -> bytes:
+    while b"\n" in buffer:
+        line, buffer = buffer.split(b"\n", 1)
+        _apply_message(line, state)
+        if state["done"]:
+            break
+    return buffer
+
+
+def _collect_streaming(process: subprocess.Popen[bytes], deadline: float) -> tuple[JSONValue, JSONValue, JSONValue]:
+    state: JSONRecord = {"host": None, "rows": [], "done": False, "truncation": None}
+    buffer = b""
+    try:
+        assert process.stdout is not None
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
             while not state["done"]:
@@ -93,27 +132,9 @@ def _collect_streaming(process, deadline):
                     continue
                 if not (chunk := os.read(process.stdout.fileno(), 65536)):
                     raise OSError("memory_collector_failed")
-                buffer += chunk
-                while b"\n" in buffer:
-                    line, buffer = buffer.split(b"\n", 1)
-                    _apply_message(line, state)
-                    if state["done"]:
-                        break
+                buffer = _drain_worker_lines(buffer + chunk, state)
     finally:
-        process.stdout.close()
-        try:
-            process.wait(timeout=0.1)
-        except subprocess.TimeoutExpired:
-            if process.poll() is None:
-                with suppress(OSError):
-                    process.terminate()
-            try:
-                process.wait(timeout=0.2)
-            except subprocess.TimeoutExpired:
-                with suppress(OSError):
-                    process.kill()
-                with suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=0.2)
+        _terminate_worker_process(process)
     return state["host"], state["rows"], state["truncation"]
 
 

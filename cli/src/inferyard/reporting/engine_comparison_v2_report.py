@@ -154,15 +154,16 @@ def _reject_legacy(saved: JSONRecord) -> None:
 
 def _restore_paths(expected: JSONValue, saved: JSONValue) -> None:
     """Keep saved path strings when only the source root moved."""
-    if type(expected) is dict and type(saved) is dict:
+    if isinstance(expected, dict) and isinstance(saved, dict):
         for key, value in expected.items():
             if key not in saved:
                 continue
-            if key == "path" and type(value) is str and type(saved[key]) is str:
-                expected[key] = saved[key]
+            saved_value = saved[key]
+            if key == "path" and isinstance(value, str) and isinstance(saved_value, str):
+                expected[key] = saved_value
             else:
-                _restore_paths(value, saved[key])
-    elif type(expected) is list and type(saved) is list and len(expected) == len(saved):
+                _restore_paths(value, saved_value)
+    elif isinstance(expected, list) and isinstance(saved, list) and len(expected) == len(saved):
         for item, original in zip(expected, saved, strict=True):
             _restore_paths(item, original)
 

@@ -204,7 +204,9 @@ def _build_platform_config(
     else:
         from inferyard.config.local_engines.candidate_batch import default_bundle_timeout_seconds
 
-        config["execution"]["timeout_seconds"] = default_bundle_timeout_seconds(bundle_res.bundle, inputs.reasoning_mode)
+        execution = config["execution"]
+        assert isinstance(execution, dict)
+        execution["timeout_seconds"] = default_bundle_timeout_seconds(bundle_res.bundle, inputs.reasoning_mode)
     return config
 
 

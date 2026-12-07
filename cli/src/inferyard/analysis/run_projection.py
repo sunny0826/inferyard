@@ -5,9 +5,14 @@ from __future__ import annotations
 import hashlib
 import os
 from collections import Counter
+from collections.abc import Sequence
 from statistics import median
+from typing import TYPE_CHECKING
 
 from inferyard.contracts.schemas_common import EXECUTION_STATES
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 from inferyard.contracts.validation import strict_json_loads, validate_document
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
 from inferyard.evidence.event_ledger import (
@@ -27,24 +32,50 @@ def rate(numerator, denominator, excluded=0, reason=None):
     return {"numerator": numerator, "denominator": denominator, "excluded": excluded, "value": numerator / denominator if reason is None else None, "reason": reason}
 
 
-def trial_summary(run, requests, stopped, limits, window, duration):
+def _trial_counts(requests: list[JSONRecord]) -> tuple[JSONRecord, int]:
     raw = Counter(r["execution_state"] for r in requests)
-    counts = {s: raw[s] for s in STATES}
     valid_states = ("completed", "failed")
-    counts.update(
-        planned=len(requests), executed=len(requests) - counts["not_executed"],
-        valid_executed=counts["completed"] + counts["failed"],
-        budget_exhausted=sum(bool(r.get("budget_exhausted")) for r in requests if r["execution_state"] in valid_states),
-        budget_exhausted_completed=sum(bool(r.get("budget_exhausted")) for r in requests if r["execution_state"] == "completed"),
-        budget_exhausted_other_diagnostic=sum(bool(r.get("budget_exhausted")) for r in requests if r["execution_state"] not in valid_states),
-    )
-    scope_complete = stopped == "plan_finished" and counts["valid_executed"] == len(requests) and not any("truncated" in item for item in limits)
-    if window is not None:
-        scope_complete &= window["window_completed"] and window.get("probe_coverage_complete", False)
-        counts["planned"], counts["request_limit"] = None, duration["max_requests"]
+    valid_executed = raw["completed"] + raw["failed"]
+    counts: JSONRecord = {
+        **{s: raw[s] for s in STATES},
+        "planned": len(requests),
+        "executed": len(requests) - raw["not_executed"],
+        "valid_executed": valid_executed,
+        "budget_exhausted": sum(1 for r in requests if r["execution_state"] in valid_states and r.get("budget_exhausted")),
+        "budget_exhausted_completed": sum(1 for r in requests if r["execution_state"] == "completed" and r.get("budget_exhausted")),
+        "budget_exhausted_other_diagnostic": sum(1 for r in requests if r["execution_state"] not in valid_states and r.get("budget_exhausted")),
+    }
+    return counts, valid_executed
+
+
+def _scope_complete(
+    stopped: str | None, valid_executed: int, total: int, limits: Sequence[str], window: JSONRecord | None
+) -> bool:
+    if stopped != "plan_finished" or valid_executed != total or any("truncated" in item for item in limits):
+        return False
+    if window is None:
+        return True
+    return bool(window["window_completed"] and window.get("probe_coverage_complete", False))
+
+
+def _trial_complete(run: JSONRecord, requests: list[JSONRecord], scope_ok: bool, evidence_ok: bool) -> bool:
+    if not (scope_ok and evidence_ok):
+        return False
     quality_ready = all(r["quality_state"] in ("pass", "fail", "not_applicable") for r in requests)
+    return bool(quality_ready and run["relation"] != "resume" and not run["diagnostic"] and run["kind"] == "run")
+
+
+def trial_summary(
+    run: JSONRecord, requests: list[JSONRecord], stopped: str | None,
+    limits: Sequence[str], window: JSONRecord | None, duration: JSONRecord | None,
+) -> JSONRecord:
+    counts, valid_executed = _trial_counts(requests)
+    scope_complete = _scope_complete(stopped, valid_executed, len(requests), limits, window)
+    if window is not None:
+        counts["planned"] = None
+        counts["request_limit"] = None if duration is None else duration["max_requests"]
     evidence_complete = not any("truncated" in item or "manifest_missing" in item for item in limits)
-    complete = scope_complete and quality_ready and evidence_complete and run["relation"] != "resume" and not run["diagnostic"] and run["kind"] == "run"
+    complete = _trial_complete(run, requests, scope_complete, evidence_complete)
     return {
         "stop_reason": stopped or "run_stop_record_missing", "counts": counts,
         "completeness": "complete" if complete else "incomplete",

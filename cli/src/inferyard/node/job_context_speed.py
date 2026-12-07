@@ -178,11 +178,13 @@ def _create_fallback_prism_candidate(inputs: _FallbackCandidateInputs) -> Path:
         release=release,
         environment=env_snap,
     )
+    device = config["device"]
+    assert isinstance(device, dict)
     if system == "Linux":
-        config["device"]["id"] = "LAB-LINUX-001"
+        device["id"] = "LAB-LINUX-001"
         _apply_linux_fallback_conditions(config, env_snap)
     elif system == "Windows":
-        config["device"]["id"] = "LAB-WINDOWS-001"
+        device["id"] = "LAB-WINDOWS-001"
     apply_recipe(config, metadata, inputs.context_size)
     experiment_for(config, bundle)
     validate_document("config", config)

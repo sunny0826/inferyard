@@ -6,7 +6,7 @@ import asyncio
 import json
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, final
 
 import httpx
 
@@ -253,6 +253,7 @@ class PrismTransportBase:
         self.redactor = Redactor([secret] if secret else [])
         self.last_state = None
         self.capture_arrivals = False
+        self.cache_protocol: str | None = None
 
     async def close(self) -> None:
         await self.client.aclose()
@@ -301,7 +302,7 @@ class PrismTransportBase:
         return props
 
 
-class PrismAdapter(PrismTransportBase):
+class _PrismServerAdapter(PrismTransportBase):
     async def slots(self) -> JSONRows:
         slots = await self.management("/slots")
         if not isinstance(slots, list) or len(slots) != 1 or not isinstance(slot := slots[0], dict):
@@ -412,14 +413,20 @@ class PrismAdapter(PrismTransportBase):
         return state.terminal(now, error)
 
 
+@final
+class PrismAdapter(_PrismServerAdapter):
+    """Verified llama-server adapter for Prism builds."""
+
+
 LLAMA_CPP_BUILD = "b11146-7fe450e19"
 LLAMA_CPP_COMPONENT = "llama_cpp_b11146_v1"
 
 
-class LlamaCppAdapter(PrismAdapter):
+@final
+class LlamaCppAdapter(_PrismServerAdapter):
     build_info = LLAMA_CPP_BUILD
 
-    async def verify_properties(self, config):
+    async def verify_properties(self, config: JSONRecord) -> JSONRecord:
         if config["engine"]["adapter"] != LLAMA_CPP_COMPONENT or config["engine"]["release"] != LLAMA_CPP_BUILD:
             raise PreflightError("unsupported_engine_release")
         if config["engine"]["backend"] != "cpu":
@@ -433,7 +440,9 @@ class LlamaCppAdapter(PrismAdapter):
             raise PreflightError("upstream_slots_endpoint_unverified")
         return props
 
-    async def verify_effective(self, config, expected_input_tokens, state):
+    async def verify_effective(
+        self, config: JSONRecord, expected_input_tokens: int, state: ResponseState
+    ) -> JSONRecord:
         result = await super().verify_effective(config, expected_input_tokens, state)
         params = result["slots"][0].get("params", {})
         if params.get("n_predict") != config["generation"]["max_tokens"]:

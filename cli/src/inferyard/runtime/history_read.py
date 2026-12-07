@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -36,10 +38,15 @@ def _args_without_endpoint(args: list[str]) -> list[str]:
     return result
 
 
+type RunRecord = dict[str, JSONValue | os.PathLike[str]]
+
+
 def immutable_config(config: JSONRecord) -> JSONRecord:
     value = deepcopy(config)
     value.pop("endpoint")
-    value["engine"]["startup_args"] = _args_without_endpoint(value["engine"]["startup_args"])
+    engine = value["engine"]
+    assert isinstance(engine, dict)
+    engine["startup_args"] = _args_without_endpoint(engine["startup_args"])
     value["bundle"].pop("path")
     return value
 
@@ -63,7 +70,7 @@ class HistoryOptions:
 @dataclass(frozen=True, slots=True)
 class RunRead:
     path: Path
-    data: JSONRecord | None = None
+    data: RunRecord | None = None
     code: str | None = None
     error: Exception | None = None
     trial_id: str | None = None
@@ -75,7 +82,7 @@ class RunRead:
 class HistoryLoader(Protocol):
     def __call__(
         self, root: Path, plan: JSONRecord, loaded: dict[str, LoadedConfig], **options: JSONValue
-    ) -> list[JSONRecord]: ...
+    ) -> list[RunRecord]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +181,12 @@ def _binding(
     return binding, sealed, None
 
 
+def _matches_frozen_inputs(data: JSONRecord, run: JSONRecord, context: HistoryContext) -> bool:
+    trial = next(t for t in context.plan["trials"] if t["trial_id"] == run["trial_id"])
+    base = context.loaded[trial["workload_id"]]
+    return immutable_config(data["config"]) == immutable_config(base.config.to_dict()) and data["bundle"] == base.bundle.to_dict()
+
+
 def _read_run(path: Path, context: HistoryContext) -> RunRead:
     if not path.is_dir() or path.is_symlink():
         return _rejected(path, "unexpected_batch_entry")
@@ -185,17 +198,15 @@ def _read_run(path: Path, context: HistoryContext) -> RunRead:
     binding, sealed, code = _binding(path, data, trial_metadata, context)
     if code is not None:
         return _rejected(path, code, run)
-    trial = next(t for t in context.plan["trials"] if t["trial_id"] == run["trial_id"])
-    base = context.loaded[trial["workload_id"]]
-    if immutable_config(data["config"]) != immutable_config(base.config.to_dict()) or data["bundle"] != base.bundle.to_dict():
+    if not _matches_frozen_inputs(data, run, context):
         return _rejected(path, "batch_frozen_inputs_changed", run)
-    data["path"] = path
+    record: RunRecord = {**data, "path": path}
     if context.retain_binding:
-        data.update(service_binding=binding if sealed else None, service_binding_sealed=sealed)
-    return RunRead(path, data=data)
+        record.update(service_binding=binding if sealed else None, service_binding_sealed=sealed)
+    return RunRead(path, data=record)
 
 
-def _resume_parent_code(tid: str, current: JSONRecord, by_id: dict[str, JSONRecord]) -> str | None:
+def _resume_parent_code(tid: str, current: RunRecord, by_id: dict[str, RunRecord]) -> str | None:
     run = current["run"]
     if run["parent_run_id"] is None:
         return None
@@ -211,8 +222,8 @@ def _resume_parent_code(tid: str, current: JSONRecord, by_id: dict[str, JSONReco
 
 
 def _ordered_group(
-    tid: str, group: list[JSONRecord], by_id: dict[str, JSONRecord]
-) -> tuple[list[JSONRecord], str | None]:
+    tid: str, group: list[RunRecord], by_id: dict[str, RunRecord]
+) -> tuple[list[RunRecord], str | None]:
     roots = [d for d in group if d["run"]["relation"] != "resume"]
     if len(roots) != 1:
         return [], "trial_history_has_multiple_or_missing_roots"
@@ -241,8 +252,8 @@ class _RunIdentity:
 
 @dataclass(slots=True)
 class _CollectState:
-    by_id: dict[str, JSONRecord]
-    groups: dict[str, list[JSONRecord]]
+    by_id: dict[str, RunRecord]
+    groups: dict[str, list[RunRecord]]
     on_error: Callable[[RunRead], None]
     reported_duplicates: set[str]
     seen: dict[str, _RunIdentity]
@@ -288,12 +299,13 @@ def _collect_run(path: Path, context: HistoryContext, state: _CollectState) -> N
         state.on_error(RunRead(path, error=EvidenceError("invalid_run_projection")))
         return
     run = outcome.data["run"]
-    if not _register_identity(state, _RunIdentity(path, run["run_id"], run["trial_id"])):
-        state.by_id[run["run_id"]] = outcome.data
-        state.groups[run["trial_id"]].append(outcome.data)
+    run_id, trial_id = str(run["run_id"]), str(run["trial_id"])
+    if not _register_identity(state, _RunIdentity(path, run_id, trial_id)):
+        state.by_id[run_id] = outcome.data
+        state.groups[trial_id].append(outcome.data)
 
 
-def _collect_history(context: HistoryContext, on_error: Callable[[RunRead], None]) -> list[JSONRecord]:
+def _collect_history(context: HistoryContext, on_error: Callable[[RunRead], None]) -> list[RunRecord]:
     state = _CollectState({}, {t["trial_id"]: [] for t in context.plan["trials"]}, on_error, set(), {})
     for path in sorted((context.root / "runs").iterdir()):
         _collect_run(path, context, state)
@@ -326,14 +338,14 @@ def _raise_history_error(outcome: RunRead) -> None:
 def history(
     root: Path, plan: JSONRecord, loaded: dict[str, LoadedConfig], *,
     allow_tool_change: bool = False, source_identity: str | None = None, full_verification: bool = False,
-) -> list[JSONRecord]:
+) -> list[RunRecord]:
     del allow_tool_change, source_identity
     return _collect_history(HistoryContext(root, plan, loaded, _history_scope(root), full_verification, False), _raise_history_error)
 
 
 def history_diagnostics(
     root: Path, plan: JSONRecord, loaded: dict[str, LoadedConfig], options: HistoryOptions | None = None,
-) -> tuple[list[JSONRecord], list[JSONRecord]]:
+) -> tuple[list[RunRecord], list[JSONRecord]]:
     """Collect per-run rejection reasons for comparison readers (fail-fast stays in history)."""
     opts = options or HistoryOptions()
     ctx = HistoryContext(root, plan, loaded, _history_scope(root), opts.full_verification, True)
@@ -354,7 +366,7 @@ def history_diagnostics(
 
 def load_plan_history(
     root: Path, plan: JSONRecord, loaded: dict[str, LoadedConfig], *, options: HistoryLoadOptions,
-) -> tuple[list[JSONRecord], JSONRecord | None]:
+) -> tuple[list[RunRecord], JSONRecord | None]:
     from inferyard.analysis.engine_comparison_v2 import is_comparison_plan
 
     if not is_comparison_plan(plan):
@@ -382,7 +394,7 @@ def _v2_fail(
     return empty_comparison_document(plan, plan_path, payload, **kw)
 
 
-def derive_comparison_v2(plan_path: Path | str, batch_root: Path | str) -> tuple[JSONRecord, list[JSONRecord]]:
+def derive_comparison_v2(plan_path: Path | str, batch_root: Path | str) -> tuple[JSONRecord, list[RunRecord]]:
     """Read one batch and retain the verified run data used for v2 metrics."""
     from inferyard.analysis.engine_comparison_v2 import PLAN_REQUIRED, evaluate_comparison
     from inferyard.config.comparison_plan import validate_comparison_plan

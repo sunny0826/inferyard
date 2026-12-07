@@ -127,8 +127,10 @@ def apply_recipe(config: JSONRecord, metadata: JSONRecord, context: int) -> None
     config["conditions"].update(context_size=context, slots=1, cache_policy="disabled")
     config["generation"] = deepcopy(_CS_GENERATION)
     config["execution"].update(repeats=1, concurrency=1, warmup_count=0, order="fixed", require_fresh_process=False)
-    config["engine"]["startup_args"] = replace_arguments(
-        config["engine"]["startup_args"], {"-c": str(context), "--ctx-size": str(context)}
+    engine = config["engine"]
+    assert isinstance(engine, dict)
+    engine["startup_args"] = replace_arguments(
+        engine["startup_args"], {"-c": str(context), "--ctx-size": str(context)}
     )
 
 
@@ -149,18 +151,22 @@ def _apply_optional_config_overrides(config: JSONRecord, spec: CommunityConfigSp
     if spec.evidence_override is not None:
         config["evidence"] = spec.evidence_override
     if spec.service_rss_required:
-        config["telemetry"]["service_rss_required"] = True
+        telemetry = config["telemetry"]
+        assert isinstance(telemetry, dict)
+        telemetry["service_rss_required"] = True
     if spec.environment is not None:
+        conditions = config["conditions"]
+        assert isinstance(conditions, dict)
         for key in ("profile", "macos_power_policy"):
             if spec.environment.get(key) is not None:
-                config["conditions"][key] = spec.environment[key]
+                conditions[key] = spec.environment[key]
 
 
 def build_community_config(spec: CommunityConfigSpec) -> JSONRecord:
     inp = spec.inputs
     port = validate_port(inp.port)
     threads, context = inp.selected["threads"], inp.selected["context_size"]
-    config: JSONRecord = deepcopy(CONFIG_DEFAULTS)
+    config: JSONRecord = {**deepcopy(CONFIG_DEFAULTS)}
     config.update(
         schema_version=3,
         bundle={"path": str(inp.bundle_path), "version": inp.bundle_version},
