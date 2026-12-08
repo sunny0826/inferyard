@@ -1,0 +1,293 @@
+package catalog
+
+import "strings"
+
+const (
+	RecommendationDefinition  = "model-catalog-recommendation.v1"
+	GiB                       = int64(1 << 30)
+	VRAMTolerance             = int64(512 * 1024 * 1024)
+	HybridPCExtraRAMTolerance = int64(3 << 29) // 1.5 GiB
+	MinNVIDIAComputeMajor     = 7
+	MinNVIDIAComputeMinor     = 5
+	MinMacOSMetalMajor        = 15
+	MinMacOSMetalMinor        = 0
+	defaultRecommendedContext = int64(8192)
+)
+
+// FitTier represents the 5-tier hardware fit classification from fit.py.
+type FitTier string
+
+const (
+	FitOptimal      FitTier = "optimal"
+	FitFits         FitTier = "fits"
+	FitTight        FitTier = "tight"
+	FitHybrid       FitTier = "hybrid"
+	FitIncompatible FitTier = "incompatible"
+)
+
+// LocalizedText stores bilingual English and Simplified Chinese copy.
+type LocalizedText struct {
+	En     string `json:"en"`
+	ZhHans string `json:"zh-Hans"`
+}
+
+// ForLocale selects the best matching localized text for a locale tag.
+func (lt LocalizedText) ForLocale(locale string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(locale)), "zh") && strings.TrimSpace(lt.ZhHans) != "" {
+		return lt.ZhHans
+	}
+	if strings.TrimSpace(lt.En) != "" {
+		return lt.En
+	}
+	return lt.ZhHans
+}
+
+// HardwareProfile is the normalized hardware snapshot consumed by fit evaluation.
+type HardwareProfile struct {
+	Platform          string `json:"platform"`
+	Backend           string `json:"backend"`
+	RAMTotalBytes     int64  `json:"ram_total_bytes"`
+	RAMAvailableBytes *int64 `json:"ram_available_bytes"`
+	VRAMBytes         int64  `json:"vram_bytes"`
+	DiskFreeBytes     *int64 `json:"disk_free_bytes"`
+	GPULabel          string `json:"gpu_label"`
+}
+
+// RawCatalog mirrors models/catalog.json.
+type RawCatalog struct {
+	SchemaVersion int        `json:"schema_version"`
+	Definition    string     `json:"definition"`
+	SourceKind    string     `json:"-"`
+	Models        []RawModel `json:"models"`
+}
+
+// RawModel mirrors one model family entry in models/catalog.json.
+type RawModel struct {
+	ID           string        `json:"id"`
+	Title        string        `json:"title"`
+	Publisher    string        `json:"publisher"`
+	Architecture string        `json:"architecture"`
+	Params       string        `json:"params"`
+	License      string        `json:"license"`
+	MaxContext   int64         `json:"max_context"`
+	Intents      []string      `json:"intents"`
+	Capabilities []string      `json:"capabilities"`
+	FeaturedRank int           `json:"featured_rank"`
+	Status       string        `json:"status"`
+	Summary      LocalizedText `json:"summary"`
+	Artifacts    []RawArtifact `json:"artifacts"`
+}
+
+// RawSource pins a HuggingFace or ModelScope source file or directory.
+type RawSource struct {
+	Repo     string `json:"repo"`
+	Revision string `json:"revision"`
+	Path     string `json:"path"`
+}
+
+// RawPolystrataGGUF stores optional upstream GGUF homepage repositories.
+type RawPolystrataGGUF struct {
+	HuggingFaceRepo string `json:"huggingface_repo"`
+	ModelScopeRepo  string `json:"modelscope_repo"`
+}
+
+// RawPolystrata stores PolyStrata pack family metadata.
+type RawPolystrata struct {
+	Family      string             `json:"family"`
+	Size        string             `json:"size"`
+	EngineCore  string             `json:"engine_core"`
+	GGUFSources *RawPolystrataGGUF `json:"gguf_sources"`
+}
+
+// RawSources holds pinned download sources for an artifact.
+type RawSources struct {
+	HF         *RawSource     `json:"hf"`
+	ModelScope *RawSource     `json:"modelscope"`
+	Polystrata *RawPolystrata `json:"polystrata"`
+}
+
+// PolystrataSizing holds hybrid memory sizing overrides for PolyStrata artifacts.
+type PolystrataSizing struct {
+	ArenaBytes            int64    `json:"arena_bytes"`
+	RAMNeededBytes        int64    `json:"ram_needed_bytes"`
+	MacResidentBytes      int64    `json:"mac_resident_bytes"`
+	MacPackBytes          int64    `json:"mac_pack_bytes"`
+	AVX512ConversionBytes int64    `json:"avx512_conversion_bytes"`
+	VRAMBesideGiB         *float64 `json:"vram_beside_gib,omitempty"`
+}
+
+// RawProfile mirrors one run profile attached to an artifact.
+type RawProfile struct {
+	Engine                  string              `json:"engine"`
+	Platforms               map[string][]string `json:"platforms"`
+	MinRAMBytes             int64               `json:"min_ram_bytes"`
+	MinDiskBytes            int64               `json:"min_disk_bytes"`
+	MinVRAMBytes            *int64              `json:"min_vram_bytes"`
+	MaxVRAMBytes            *int64              `json:"max_vram_bytes"`
+	EstimatedMemBytes       int64               `json:"estimated_mem_bytes"`
+	RecommendedContext      *int64              `json:"recommended_context"`
+	RecommendedArgs         []string            `json:"recommended_args"`
+	CPURecommendedArgs      []string            `json:"cpu_recommended_args"`
+	RecommendedArgsBackends []string            `json:"recommended_args_backends"`
+	QualityRank             int                 `json:"quality_rank"`
+	PolystrataSizing        *PolystrataSizing   `json:"polystrata_sizing"`
+}
+
+// EffectiveRecommendedContext returns the profile context or the 8192 default.
+func (p RawProfile) EffectiveRecommendedContext() int64 {
+	if p.RecommendedContext != nil {
+		return *p.RecommendedContext
+	}
+	return defaultRecommendedContext
+}
+
+// RawArtifact mirrors one downloadable artifact in models/catalog.json.
+type RawArtifact struct {
+	ID            string         `json:"id"`
+	Title         LocalizedText  `json:"title"`
+	Summary       LocalizedText  `json:"summary"`
+	Note          *LocalizedText `json:"note"`
+	Format        string         `json:"format"`
+	Quantization  string         `json:"quantization"`
+	Publisher     string         `json:"publisher"`
+	Platform      string         `json:"platform"`
+	DownloadBytes int64          `json:"download_bytes"`
+	SHA256        string         `json:"sha256"`
+	Sources       RawSources     `json:"sources"`
+	Profiles      []RawProfile   `json:"profiles"`
+}
+
+// RawEvidenceDoc mirrors one models/evidence/<artifact_id>.json file.
+type RawEvidenceDoc struct {
+	ArtifactID string        `json:"artifact_id"`
+	Entries    []RawEvidence `json:"entries"`
+}
+
+// RawEvidence mirrors one benchmark evidence entry.
+type RawEvidence struct {
+	Engine        string   `json:"engine"`
+	Backends      []string `json:"backends"`
+	Suite         string   `json:"suite"`
+	BundleVersion string   `json:"bundle_version,omitempty"`
+	ScorerVersion string   `json:"scorer_version,omitempty"`
+	Passed        *int     `json:"passed"`
+	Total         *int     `json:"total"`
+	PassRate      *float64 `json:"pass_rate"`
+	SpeedTPS      *float64 `json:"speed_tps"`
+	SpeedMetric   *string  `json:"speed_metric"`
+	PeakMemBytes  *int64   `json:"peak_mem_bytes"`
+	HardwareLabel string   `json:"hardware_label"`
+	SourceRunID   string   `json:"source_run_id,omitempty"`
+	MeasuredAt    string   `json:"measured_at,omitempty"`
+}
+
+// FitResult is the per-artifact hardware fit verdict and memory bar payload.
+type FitResult struct {
+	Level        FitTier `json:"level"`
+	Backend      string  `json:"backend"`
+	ReasonCode   string  `json:"reason_code"`
+	ReasonBytes  *int64  `json:"reason_bytes,omitempty"`
+	ReasonText   string  `json:"reason_text,omitempty"`
+	MemUsedBytes int64   `json:"mem_used_bytes"`
+	MemCapBytes  int64   `json:"mem_cap_bytes"`
+	MemRatio     float64 `json:"mem_ratio"`
+}
+
+// RecommendedVariant is one evaluated artifact variant in a recommendation snapshot.
+type RecommendedVariant struct {
+	ID                 string         `json:"id"`
+	Title              LocalizedText  `json:"title"`
+	Summary            LocalizedText  `json:"summary"`
+	Note               *LocalizedText `json:"note"`
+	Format             string         `json:"format"`
+	Quantization       string         `json:"quantization"`
+	Publisher          string         `json:"publisher"`
+	Platform           string         `json:"platform"`
+	DownloadBytes      int64          `json:"download_bytes"`
+	SHA256             string         `json:"sha256"`
+	Engine             string         `json:"engine"`
+	RecommendedContext int64          `json:"recommended_context"`
+	RecommendedArgs    []string       `json:"recommended_args"`
+	QualityRank        int            `json:"quality_rank"`
+	CurationTier       string         `json:"curation_tier"`
+	URL                string         `json:"url"`
+	MirrorLabel        string         `json:"mirror_label"`
+	MirrorURL          string         `json:"mirror_url"`
+	HomepageURL        string         `json:"homepage_url"`
+	PolystrataFamily   string         `json:"polystrata_family"`
+	PolystrataModel    string         `json:"polystrata_model"`
+	Fit                FitResult      `json:"fit"`
+	Evidence           *RawEvidence   `json:"evidence"`
+}
+
+// RecommendedModel is one evaluated model family in a recommendation snapshot.
+type RecommendedModel struct {
+	ID           string               `json:"id"`
+	Title        string               `json:"title"`
+	Publisher    string               `json:"publisher"`
+	Architecture string               `json:"architecture"`
+	Params       string               `json:"params"`
+	License      string               `json:"license"`
+	MaxContext   int64                `json:"max_context"`
+	Intents      []string             `json:"intents"`
+	Capabilities []string             `json:"capabilities"`
+	FeaturedRank int                  `json:"featured_rank"`
+	CurationTier string               `json:"curation_tier"`
+	Summary      LocalizedText        `json:"summary"`
+	BestVariant  RecommendedVariant   `json:"best_variant"`
+	Variants     []RecommendedVariant `json:"variants"`
+}
+
+// SpotlightPick identifies one spotlight role selection.
+type SpotlightPick struct {
+	Role       string `json:"role"`
+	FamilyID   string `json:"family_id"`
+	ArtifactID string `json:"artifact_id"`
+}
+
+// Spotlight holds the primary pick and up to three side picks.
+type Spotlight struct {
+	Primary   *SpotlightPick  `json:"primary"`
+	SidePicks []SpotlightPick `json:"side_picks"`
+}
+
+// PendingItem records a compatible artifact lacking verified benchmark evidence.
+type PendingItem struct {
+	FamilyID      string    `json:"family_id"`
+	FamilyTitle   string    `json:"family_title"`
+	ArtifactID    string    `json:"artifact_id"`
+	Quantization  string    `json:"quantization"`
+	Engine        string    `json:"engine"`
+	DownloadBytes int64     `json:"download_bytes"`
+	Fit           FitResult `json:"fit"`
+}
+
+// CatalogStats holds summary counts for a recommendation snapshot.
+type CatalogStats struct {
+	FamilyCount     int `json:"family_count"`
+	ArtifactCount   int `json:"artifact_count"`
+	VerifiedCount   int `json:"verified_count"`
+	PendingCount    int `json:"pending_count"`
+	CompatibleCount int `json:"compatible_count"`
+}
+
+// RecommendationSnapshot mirrors model-catalog-recommendation.v1 produced by fit.py.
+type RecommendationSnapshot struct {
+	SchemaVersion      int                `json:"schema_version"`
+	Definition         string             `json:"definition"`
+	SourceKind         string             `json:"source_kind"`
+	Hardware           HardwareProfile    `json:"hardware"`
+	Spotlight          Spotlight          `json:"spotlight"`
+	Families           []RecommendedModel `json:"families"`
+	PendingForHardware []PendingItem      `json:"pending_for_hardware"`
+	Stats              CatalogStats       `json:"stats"`
+}
+
+// RecommendOptions filters and configures RecommendCatalog.
+type RecommendOptions struct {
+	Intent         string
+	Curation       string
+	Engine         string
+	OnlyCompatible bool
+	SourceKind     string
+}

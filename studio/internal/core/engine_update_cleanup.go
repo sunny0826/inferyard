@@ -174,44 +174,27 @@ func (s *Service) isEngineDirInUseLocked(canonDir string) bool {
 	return false
 }
 
-func (s *Service) cleanupReplacedManagedBinaryEngine(replaced *replacedEngineTarget, newOutDir string) {
+func (s *Service) canCleanupReplacedManagedBinary(replaced *replacedEngineTarget, newOutDir string) (string, bool) {
 	if replaced == nil || strings.TrimSpace(replaced.dir) == "" || isSymlinkPath(replaced.dir) {
-		return
+		return "", false
 	}
 	_, canonOld, ok := s.validateManagedEngineDir(replaced.dir, s.userSettings())
 	if !ok {
-		return
+		return "", false
 	}
 	canonNew, err := canonical(newOutDir)
 	if err != nil || pathSameOrWithin(canonOld, canonNew) || withinCanonicalDir(canonNew, canonOld) {
-		return
+		return "", false
 	}
 	if verifyAssetTreeSafe(canonOld, true) != nil {
-		return
+		return "", false
 	}
+	return canonOld, true
+}
 
-	s.mu.Lock()
-	if s.isEngineActiveLocked(replaced.name, replaced.entry) || s.isEngineDirInUseLocked(canonOld) {
-		s.mu.Unlock()
-		return
-	}
-	s.deletingAssets++
-	s.mu.Unlock()
-
-	removeErr := os.RemoveAll(canonOld)
-
-	s.mu.Lock()
-	if removeErr == nil {
-		s.pruneAssetSnapshotLocked("engine", canonOld)
-	}
-	s.deletingAssets--
-	s.mu.Unlock()
-
-	if removeErr != nil {
-		return
-	}
-	if s.engineUpdater != nil && replaced.exePath != "" {
-		s.engineUpdater.clearBinaryVersion(replaced.exePath)
+func (s *Service) clearReplacedEngineCheckCache(canonOld, exePath string) {
+	if s.engineUpdater != nil && exePath != "" {
+		s.engineUpdater.clearBinaryVersion(exePath)
 	}
 	s.checkMu.Lock()
 	for path := range s.checks {
@@ -226,6 +209,38 @@ func (s *Service) cleanupReplacedManagedBinaryEngine(replaced *replacedEngineTar
 	}
 	s.checkNames = slices.DeleteFunc(s.checkNames, func(t engineCheckTarget) bool { return pathSameOrWithin(canonOld, t.path) })
 	s.checkMu.Unlock()
+}
+
+func (s *Service) cleanupReplacedManagedBinaryEngine(replaced *replacedEngineTarget, newOutDir string) {
+	canonOld, ok := s.canCleanupReplacedManagedBinary(replaced, newOutDir)
+	if !ok {
+		return
+	}
+
+	s.mu.Lock()
+	if s.isEngineActiveLocked(replaced.name, replaced.entry) || s.isEngineDirInUseLocked(canonOld) {
+		s.mu.Unlock()
+		return
+	}
+	s.deletingAssets++
+	s.mu.Unlock()
+
+	removeErr := os.RemoveAll(canonOld)
+	if removeErr == nil {
+		_ = removeEngineManifestEntry(canonOld)
+	}
+
+	s.mu.Lock()
+	if removeErr == nil {
+		s.pruneAssetSnapshotLocked("engine", canonOld)
+	}
+	s.deletingAssets--
+	s.mu.Unlock()
+
+	if removeErr != nil {
+		return
+	}
+	s.clearReplacedEngineCheckCache(canonOld, replaced.exePath)
 }
 
 func (s *Service) resolveReplacedManagedInstallTarget(name string, entry registryEntry, resolveDir func(rawPath, canonPath, wsEngines string, resultsRoot *string) (string, bool)) *replacedEngineTarget {

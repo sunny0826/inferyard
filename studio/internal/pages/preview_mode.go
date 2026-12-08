@@ -28,18 +28,6 @@ type previewExclusivityMode interface {
 	reportExclusivity(ref string) string
 }
 
-type previewChatMode interface {
-	chatSend(sessionID, prompt string, target chatTarget)
-	chatEditAndResend(sessionID, msgID, prompt string, target chatTarget)
-	chatRegenerate(sessionID string, target chatTarget)
-	chatStop()
-	chatNewSession()
-	chatDeleteSession(sessionID string)
-	chatClearSession(sessionID string)
-	chatOpenTunnel(target chatTarget)
-	chatMarkCopied(key string)
-}
-
 func (s *viewState) simulate(intent previewIntent) bool {
 	if s.preview == nil {
 		return false

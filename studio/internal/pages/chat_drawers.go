@@ -92,7 +92,7 @@ func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, t
 				metaParts = append(metaParts, targetModel)
 			}
 			metaParts = append(metaParts, trf(c, "chat.history.turns", "count", len(sess.Messages)))
-			if rel := formatChatRelativeTime(c, s.chatNow(), sess.UpdatedAt); rel != "" {
+			if rel := formatChatRelativeTime(c, time.Now(), sess.UpdatedAt); rel != "" {
 				metaParts = append(metaParts, rel)
 			}
 			ui.Text(c, strings.Join(metaParts, " · ")).FontSize(t.Type.ShellLabel).FontFeatures("tnum").

@@ -33,8 +33,19 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 	if err != nil {
 		return nil, err
 	}
-	clientID := "studio-" + uuid()
-	if _, err := client.RegisterClient(ctx, clientID, localnode.ClientKindStudio); err != nil {
+	clientKind := strings.TrimSpace(cfg.ClientKind)
+	if clientKind == "" {
+		clientKind = localnode.ClientKindStudio
+	}
+	clientID := strings.TrimSpace(cfg.ClientID)
+	if clientID == "" {
+		prefix := "studio-"
+		if clientKind == localnode.ClientKindCLI {
+			prefix = "cli-"
+		}
+		clientID = prefix + uuid()
+	}
+	if _, err := client.RegisterClient(ctx, clientID, clientKind); err != nil {
 		_ = client.Close()
 		return nil, err
 	}
@@ -204,11 +215,26 @@ func (s *Service) StartLocalOwnedService(ctx context.Context, req localnode.Star
 	return rec, nil
 }
 
+func (s *Service) checkLocalServiceStopAllowed() *ApiError {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
+		return apiErr
+	}
+	if s.runsActiveLocked() {
+		return Err("run_active")
+	}
+	return nil
+}
+
 // StopLocalOwnedService delegates verified service stop to inferyardd and publishes updated services.state.
 func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (localnode.ServiceRecord, *ApiError) {
 	id := strings.TrimSpace(serviceID)
 	if id == "" {
 		return localnode.ServiceRecord{}, Err("invalid_request")
+	}
+	if apiErr := s.checkLocalServiceStopAllowed(); apiErr != nil {
+		return localnode.ServiceRecord{}, apiErr
 	}
 	client, _, apiErr := s.activeLocalOwner(ctx)
 	if apiErr != nil {
@@ -220,6 +246,26 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 	}
 	s.publishLocalOwnedServicesState(ctx)
 	return rec, nil
+}
+
+// StopAllLocalOwnedServices stops every running or starting service owned by inferyardd.
+func (s *Service) StopAllLocalOwnedServices(ctx context.Context) *ApiError {
+	if apiErr := s.checkLocalServiceStopAllowed(); apiErr != nil {
+		return apiErr
+	}
+	services, apiErr := s.ListLocalOwnedServices(ctx)
+	if apiErr != nil {
+		return apiErr
+	}
+	for _, rec := range services {
+		if rec.State != localnode.ServiceStateRunning && rec.State != localnode.ServiceStateStarting {
+			continue
+		}
+		if _, stopErr := s.StopLocalOwnedService(ctx, rec.ServiceID); stopErr != nil {
+			return stopErr
+		}
+	}
+	return nil
 }
 
 // ListLocalOwnedServices fetches all persisted and live services tracked by inferyardd.

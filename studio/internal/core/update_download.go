@@ -5,16 +5,18 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"inferyard/studio/internal/l10n"
+	"inferyard/studio/internal/transfer"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,6 +25,14 @@ const (
 	updateDownloadTimeout  = 15 * time.Minute
 	updateVerifyTimeout    = 30 * time.Second
 )
+
+type updateDownloadSession struct {
+	seq                                     uint64
+	opCtx                                   context.Context
+	cancel                                  context.CancelFunc
+	rel                                     UpdateRelease
+	currentVer, stagingDir, partPath, final string
+}
 
 func parseSHA256Sums(content, targetName string) (string, bool) {
 	scanner := bufio.NewScanner(strings.NewReader(content))
@@ -55,47 +65,48 @@ func (m *updateManager) downloadUpdate(ctx context.Context, manual bool) (Update
 
 func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, expectedSeq uint64) (UpdateState, error) {
 	ctx = m.defaultCtx(ctx)
-	m.mu.Lock()
-	if m.applyInFlight {
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		return snap, newUpdateErr("update_busy", "core.update.err.busy")
+	sess, earlySnap, earlyErr, ok := m.beginDownload(ctx, manual, expectedSeq)
+	if !ok {
+		return earlySnap, earlyErr
 	}
-	if expectedSeq != 0 && (m.state.Seq != expectedSeq || m.state.State != UpdateAvailable) {
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		return snap, nil
-	}
-	if m.state.State == UpdateReadyToApply && m.stagedArtifact != "" {
-		if st, err := os.Stat(m.stagedArtifact); err == nil && st.Mode().IsRegular() {
-			snap := m.cloneStateLocked()
-			m.mu.Unlock()
-			return snap, nil
+	defer sess.cancel()
+
+	if err := m.prepareUpdateStagingDir(&sess); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return m.currentStateSnapshot(), context.Canceled
 		}
-	}
-	switch m.state.State {
-	case UpdateChecking, UpdateDownloading, UpdateVerifying, UpdateApplying:
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		return snap, newUpdateErr("update_busy", "core.update.err.busy")
-	}
-	if m.state.Release == nil {
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		return snap, newUpdateErr("update_not_available", "core.update.err.not_available")
-	}
-	rel := *m.state.Release
-	if rel.AssetName == "" || !validateUpdateURL(rel.AssetURL, m.opts.AllowInsecureHTTP) {
-		snap, err := m.setErrorLocked("update_asset_missing", l10n.TR("core.update.err.asset_missing"))
-		m.mu.Unlock()
-		return snap, err
-	}
-	if !validateUpdateURL(rel.ChecksumsURL, m.opts.AllowInsecureHTTP) {
-		snap, err := m.setErrorLocked("update_checksums_missing", l10n.TR("core.update.err.checksums_missing"))
-		m.mu.Unlock()
-		return snap, err
+		return m.failDownload(sess, manual, err)
 	}
 
+	proxy := m.proxy()
+	expectedHex, err := m.fetchExpectedChecksum(sess.opCtx, sess.rel, sess.currentVer, proxy)
+	if err != nil {
+		return m.failDownload(sess, manual, err)
+	}
+
+	res, dlErr := m.transferUpdateArtifact(sess, proxy, expectedHex)
+	if dlErr != nil {
+		return m.failDownload(sess, manual, dlErr)
+	}
+	return m.finishDownload(sess, res.TotalBytes, expectedHex)
+}
+
+func (m *updateManager) currentStateSnapshot() UpdateState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cloneStateLocked()
+}
+
+func (m *updateManager) beginDownload(ctx context.Context, manual bool, expectedSeq uint64) (updateDownloadSession, UpdateState, error, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if snap, err, stop := m.checkDownloadPreconditionsLocked(expectedSeq); stop {
+		return updateDownloadSession{}, snap, err, false
+	}
+	rel := *m.state.Release
+	if snap, err, bad := m.validateReleaseURLsLocked(rel); bad {
+		return updateDownloadSession{}, snap, err, false
+	}
 	if manual {
 		m.userCancelledVersion = ""
 	}
@@ -103,187 +114,127 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 		m.cancel()
 		m.cancel = nil
 	}
-	m.removeStagedLocked()
+	targetDir := updateStagingDirPath(m.stagingRootDir(), rel.Version)
+	if m.stagedDir != "" && m.stagedDir != targetDir {
+		m.removeStagedLocked()
+	} else {
+		m.stagedArtifact, m.stagedSHA256, m.preserveStagingOnExit, m.state.FallbackPath = "", "", false, ""
+	}
 	m.opSeq++
 	m.checkSeq = 0
-	seq := m.opSeq
 	opCtx, cancel := context.WithCancel(ctx)
 	m.cancel = cancel
 	currentVer := m.currentVersionLocked()
 	m.state.State, m.state.DownloadedBytes, m.state.TotalBytes = UpdateDownloading, 0, optPositiveInt64(rel.AssetSize)
 	m.state.BytesPerSecond, m.state.ErrorCode, m.state.ErrorMessage = nil, "", ""
 	m.publishLocked()
-	m.mu.Unlock()
-	defer cancel()
+	return updateDownloadSession{
+		seq: m.opSeq, opCtx: opCtx, cancel: cancel, rel: rel, currentVer: currentVer,
+	}, UpdateState{}, nil, true
+}
 
-	proxy := m.proxy()
+func (m *updateManager) checkDownloadPreconditionsLocked(expectedSeq uint64) (UpdateState, error, bool) {
+	if m.applyInFlight {
+		return m.cloneStateLocked(), newUpdateErr("update_busy", "core.update.err.busy"), true
+	}
+	if expectedSeq != 0 && (m.state.Seq != expectedSeq || m.state.State != UpdateAvailable) {
+		return m.cloneStateLocked(), nil, true
+	}
+	if m.state.State == UpdateReadyToApply && m.stagedArtifact != "" {
+		if st, err := os.Stat(m.stagedArtifact); err == nil && st.Mode().IsRegular() {
+			return m.cloneStateLocked(), nil, true
+		}
+	}
+	switch m.state.State {
+	case UpdateChecking, UpdateDownloading, UpdateVerifying, UpdateApplying:
+		return m.cloneStateLocked(), newUpdateErr("update_busy", "core.update.err.busy"), true
+	}
+	if m.state.Release == nil {
+		return m.cloneStateLocked(), newUpdateErr("update_not_available", "core.update.err.not_available"), true
+	}
+	return UpdateState{}, nil, false
+}
+
+func (m *updateManager) validateReleaseURLsLocked(rel UpdateRelease) (UpdateState, error, bool) {
+	if rel.AssetName == "" || !validateUpdateURL(rel.AssetURL, m.opts.AllowInsecureHTTP) {
+		snap, err := m.setErrorLocked("update_asset_missing", l10n.TR("core.update.err.asset_missing"))
+		return snap, err, true
+	}
+	if !validateUpdateURL(rel.ChecksumsURL, m.opts.AllowInsecureHTTP) {
+		snap, err := m.setErrorLocked("update_checksums_missing", l10n.TR("core.update.err.checksums_missing"))
+		return snap, err, true
+	}
+	return UpdateState{}, nil, false
+}
+
+func updateStagingDirPath(baseDir, ver string) string {
+	cleanVer := strings.Map(func(r rune) rune {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '.' || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, strings.TrimSpace(ver))
+	if cleanVer == "" {
+		cleanVer = "unknown"
+	}
+	return filepath.Join(baseDir, "update-v"+cleanVer)
+}
+
+func (m *updateManager) prepareUpdateStagingDir(sess *updateDownloadSession) error {
 	baseDir, err := m.stagingBaseDir()
 	if err != nil {
-		return m.failDownload(seq, opCtx, "", manual, newUpdateErr("update_staging_failed", "core.update.err.staging_dir_failed", err))
+		return newUpdateErr("update_staging_failed", "core.update.err.staging_dir_failed", err)
 	}
-	stagingDir, err := os.MkdirTemp(baseDir, "update-v"+rel.Version+"-*")
-	if err != nil {
-		return m.failDownload(seq, opCtx, "", manual, newUpdateErr("update_staging_failed", "core.update.err.staging_dir_failed", err))
+	stagingDir := updateStagingDirPath(baseDir, sess.rel.Version)
+	if err := os.MkdirAll(stagingDir, 0o700); err != nil {
+		return newUpdateErr("update_staging_failed", "core.update.err.staging_dir_failed", err)
 	}
+	sess.stagingDir = stagingDir
+	sess.partPath = filepath.Join(stagingDir, sess.rel.AssetName+".part")
+	sess.final = filepath.Join(stagingDir, sess.rel.AssetName)
+	_ = os.Remove(sess.final)
 
-	m.mu.Lock()
-	if seq != m.opSeq {
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		_ = os.RemoveAll(stagingDir)
-		return snap, context.Canceled
-	}
-	m.stagedDir = stagingDir
-	m.mu.Unlock()
-
-	partPath, finalPath := filepath.Join(stagingDir, rel.AssetName+".part"), filepath.Join(stagingDir, rel.AssetName)
-	downloaded, actualSum, dlErr := m.streamDownloadArtifact(opCtx, seq, rel, currentVer, proxy, partPath)
-	if dlErr != nil {
-		return m.failDownload(seq, opCtx, stagingDir, manual, dlErr)
-	}
-
-	m.mu.Lock()
-	if seq != m.opSeq {
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		_ = os.RemoveAll(stagingDir)
-		return snap, context.Canceled
-	}
-	m.state.State, m.state.DownloadedBytes, m.state.BytesPerSecond = UpdateVerifying, downloaded, nil
-	if downloaded > 0 {
-		m.state.TotalBytes = ptr(downloaded)
-	}
-	m.publishLocked()
-	m.mu.Unlock()
-
-	expectedHex, err := m.verifyArtifactChecksum(opCtx, rel, currentVer, proxy, actualSum)
-	if err != nil {
-		return m.failDownload(seq, opCtx, stagingDir, manual, err)
-	}
-	if err := os.Rename(partPath, finalPath); err != nil {
-		return m.failDownload(seq, opCtx, stagingDir, manual, newUpdateErr("update_staging_failed", "core.update.err.staging_finalize_failed", err))
-	}
-
-	var workloads UpdateActiveWorkloads
-	if m.service != nil {
-		workloads = m.service.ActiveUpdateWorkloads()
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if seq != m.opSeq {
+	if sess.seq != m.opSeq {
 		_ = os.RemoveAll(stagingDir)
-		return m.cloneStateLocked(), context.Canceled
+		return context.Canceled
 	}
-	m.cancel, m.stagedArtifact, m.stagedSHA256 = nil, finalPath, expectedHex
-	m.state.State, m.state.DownloadedBytes, m.state.TotalBytes = UpdateReadyToApply, downloaded, ptr(downloaded)
-	m.state.BytesPerSecond, m.state.ErrorCode, m.state.ErrorMessage, m.state.Workloads = nil, "", "", workloads
-	m.publishLocked()
-	return m.cloneStateLocked(), nil
+	m.stagedDir = stagingDir
+	return nil
 }
 
-func (m *updateManager) doUpdateGET(ctx context.Context, rawURL, currentVer, proxy string, timeout time.Duration, errCode, reqKey, netKey, statusKey string) (*http.Response, error) {
-	client, err := m.httpClient(proxy, timeout)
-	if err != nil {
-		return nil, err
+func (m *updateManager) validateDownloadURL(raw string) error {
+	if !validateUpdateURL(raw, m.opts.AllowInsecureHTTP) {
+		return fmt.Errorf("untrusted update url: %s", raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, newUpdateErr(errCode, reqKey, err)
-	}
-	req.Header.Set("User-Agent", "InferYard-Studio/"+strings.TrimPrefix(currentVer, "v"))
-	resp, err := client.Do(req)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return nil, context.Canceled
-		}
-		return nil, newUpdateErr(errCode, netKey, err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		_ = resp.Body.Close()
-		return nil, &updateCheckError{code: errCode, message: l10n.TRf(statusKey, "status", strconv.Itoa(resp.StatusCode))}
-	}
-	return resp, nil
+	return nil
 }
 
-func (m *updateManager) streamDownloadArtifact(ctx context.Context, seq uint64, rel UpdateRelease, currentVer, proxy, partPath string) (int64, string, error) {
-	resp, err := m.doUpdateGET(ctx, rel.AssetURL, currentVer, proxy, updateDownloadTimeout,
-		"update_download_failed", "core.update.err.download_request_failed", "core.update.err.download_network_failed", "core.update.err.download_http_status")
-	if err != nil {
-		return 0, "", err
-	}
-	defer resp.Body.Close()
-
-	totalBytes := optPositiveInt64(cmp.Or(max(resp.ContentLength, 0), rel.AssetSize))
-	if totalBytes != nil {
-		m.mu.Lock()
-		if seq == m.opSeq {
-			m.state.TotalBytes = totalBytes
-			m.publishLocked()
-		}
-		m.mu.Unlock()
-	}
-
-	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return 0, "", newUpdateErr("update_staging_failed", "core.update.err.temp_file_open_failed", err)
-	}
-	defer f.Close()
-
-	hasher, buf := sha256.New(), make([]byte, 32*1024)
-	var downloaded int64
-	started := time.Now()
-	lastEmit := started
-	for {
-		if ctx.Err() != nil {
-			return downloaded, "", context.Canceled
-		}
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, writeErr := f.Write(buf[:n]); writeErr != nil {
-				return downloaded, "", newUpdateErr("update_staging_failed", "core.update.err.temp_file_write_failed", writeErr)
-			}
-			_, _ = hasher.Write(buf[:n])
-			downloaded += int64(n)
-			if nowTime := time.Now(); nowTime.Sub(lastEmit) >= updateProgressInterval {
-				var rate *float64
-				if elapsed := nowTime.Sub(started).Seconds(); elapsed > 0.05 {
-					rate = ptr(float64(downloaded) / elapsed)
-				}
-				m.mu.Lock()
-				if seq == m.opSeq {
-					m.state.DownloadedBytes, m.state.BytesPerSecond = downloaded, rate
-					if totalBytes != nil {
-						m.state.TotalBytes = ptr(*totalBytes)
-					}
-					m.publishLocked()
-				}
-				m.mu.Unlock()
-				lastEmit = nowTime
-			}
-		}
-		if readErr != nil {
-			if readErr == io.EOF {
-				break
-			}
-			if errors.Is(readErr, context.Canceled) || ctx.Err() != nil {
-				return downloaded, "", context.Canceled
-			}
-			return downloaded, "", newUpdateErr("update_download_failed", "core.update.err.download_interrupted", readErr)
-		}
-	}
-	if err := f.Sync(); err != nil {
-		return downloaded, "", newUpdateErr("update_staging_failed", "core.update.err.temp_file_sync_failed", err)
-	}
-	return downloaded, hex.EncodeToString(hasher.Sum(nil)), nil
-}
-
-func (m *updateManager) verifyArtifactChecksum(ctx context.Context, rel UpdateRelease, currentVer, proxy, actualHex string) (string, error) {
-	resp, err := m.doUpdateGET(ctx, rel.ChecksumsURL, currentVer, proxy, updateVerifyTimeout,
-		"update_verify_failed", "core.update.err.verify_request_failed", "core.update.err.verify_download_failed", "core.update.err.verify_http_status")
+func (m *updateManager) fetchExpectedChecksum(ctx context.Context, rel UpdateRelease, currentVer, proxy string) (string, error) {
+	client, err := m.httpClient(proxy, updateVerifyTimeout)
 	if err != nil {
 		return "", err
 	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rel.ChecksumsURL, nil)
+	if err != nil {
+		return "", newUpdateErr("update_verify_failed", "core.update.err.verify_request_failed", err)
+	}
+	req.Header.Set("User-Agent", "InferYard-Studio/"+strings.TrimPrefix(currentVer, "v"))
+	resp, err := m.wrapUpdateRedirectClient(client).Do(req)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return "", context.Canceled
+		}
+		if errors.Is(err, transfer.ErrInvalidURL) {
+			return "", newUpdateErr("update_invalid_url", "core.update.err.invalid_url", err)
+		}
+		return "", newUpdateErr("update_verify_failed", "core.update.err.verify_download_failed", err)
+	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", &updateCheckError{code: "update_verify_failed", message: l10n.TRf("core.update.err.verify_http_status", "status", strconv.Itoa(resp.StatusCode))}
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
@@ -295,10 +246,141 @@ func (m *updateManager) verifyArtifactChecksum(ctx context.Context, rel UpdateRe
 	if !ok {
 		return "", newUpdateErr("update_checksum_missing", "core.update.err.checksum_missing")
 	}
-	if subtle.ConstantTimeCompare([]byte(strings.ToLower(actualHex)), []byte(expectedHex)) != 1 {
-		return "", newUpdateErr("update_checksum_mismatch", "core.update.err.download_checksum_mismatch")
-	}
 	return expectedHex, nil
+}
+
+func (m *updateManager) wrapUpdateRedirectClient(base *http.Client) *http.Client {
+	copied := *base
+	prev := copied.CheckRedirect
+	copied.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if prev != nil {
+			if err := prev(req, via); err != nil {
+				return err
+			}
+		} else if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if err := m.validateDownloadURL(req.URL.String()); err != nil {
+			return fmt.Errorf("%w: %w", transfer.ErrInvalidURL, err)
+		}
+		return nil
+	}
+	return &copied
+}
+
+func (m *updateManager) transferUpdateArtifact(sess updateDownloadSession, proxy, expectedHex string) (transfer.DownloadResult, error) {
+	client, err := m.httpClient(proxy, updateDownloadTimeout)
+	if err != nil {
+		return transfer.DownloadResult{}, err
+	}
+	headers := make(http.Header)
+	headers.Set("User-Agent", "InferYard-Studio/"+strings.TrimPrefix(sess.currentVer, "v"))
+
+	var emitMu sync.Mutex
+	var lastEmit time.Time
+	onProgress := func(p transfer.Progress) {
+		emitMu.Lock()
+		nowTime := time.Now()
+		isDone := p.Total > 0 && p.Downloaded >= p.Total
+		if !isDone && !lastEmit.IsZero() && nowTime.Sub(lastEmit) < updateProgressInterval {
+			emitMu.Unlock()
+			return
+		}
+		lastEmit = nowTime
+		emitMu.Unlock()
+		m.publishDownloadProgress(sess.seq, sess.rel.AssetSize, p)
+	}
+
+	res, err := transfer.Download(sess.opCtx, transfer.DownloadRequest{
+		URL:            sess.rel.AssetURL,
+		DestPath:       sess.final,
+		PartPath:       sess.partPath,
+		ExpectedSHA256: expectedHex,
+		Resume:         true,
+		Client:         client,
+		Headers:        headers,
+		ValidateURL:    m.validateDownloadURL,
+		OnProgress:     onProgress,
+	})
+	if err != nil {
+		return transfer.DownloadResult{}, mapTransferError(sess.opCtx, err)
+	}
+	return res, nil
+}
+
+func (m *updateManager) publishDownloadProgress(seq uint64, fallbackSize int64, p transfer.Progress) {
+	total := optPositiveInt64(cmp.Or(p.Total, fallbackSize))
+	var rate *float64
+	if p.BytesPerSecond > 0 {
+		rate = ptr(p.BytesPerSecond)
+	}
+	m.mu.Lock()
+	if seq == m.opSeq {
+		m.state.DownloadedBytes, m.state.BytesPerSecond = p.Downloaded, rate
+		if total != nil {
+			m.state.TotalBytes = total
+		}
+		m.publishLocked()
+	}
+	m.mu.Unlock()
+}
+
+func mapTransferError(ctx context.Context, err error) error {
+	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+		return context.Canceled
+	}
+	if errors.Is(err, transfer.ErrChecksumMismatch) {
+		return newUpdateErr("update_checksum_mismatch", "core.update.err.download_checksum_mismatch", err)
+	}
+	if errors.Is(err, transfer.ErrInvalidURL) {
+		return newUpdateErr("update_invalid_url", "core.update.err.invalid_url", err)
+	}
+	var httpErr *transfer.HTTPStatusError
+	if errors.As(err, &httpErr) {
+		return &updateCheckError{
+			code:    "update_download_failed",
+			message: l10n.TRf("core.update.err.download_http_status", "status", strconv.Itoa(httpErr.StatusCode)),
+			cause:   err,
+		}
+	}
+	var fioErr *transfer.FileIOError
+	if errors.As(err, &fioErr) {
+		return newUpdateErr("update_staging_failed", updateFileIOErrorKey(fioErr.Op), err)
+	}
+	return newUpdateErr("update_download_failed", "core.update.err.download_interrupted", err)
+}
+
+func updateFileIOErrorKey(op string) string {
+	switch op {
+	case "open", "mkdir", "stat", "truncate":
+		return "core.update.err.temp_file_open_failed"
+	case "write":
+		return "core.update.err.temp_file_write_failed"
+	case "sync", "close":
+		return "core.update.err.temp_file_sync_failed"
+	case "rename":
+		return "core.update.err.staging_finalize_failed"
+	default:
+		return "core.update.err.staging_dir_failed"
+	}
+}
+
+func (m *updateManager) finishDownload(sess updateDownloadSession, downloaded int64, expectedHex string) (UpdateState, error) {
+	var workloads UpdateActiveWorkloads
+	if m.service != nil {
+		workloads = m.service.ActiveUpdateWorkloads()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if sess.seq != m.opSeq {
+		_ = os.RemoveAll(sess.stagingDir)
+		return m.cloneStateLocked(), context.Canceled
+	}
+	m.cancel, m.stagedArtifact, m.stagedSHA256 = nil, sess.final, expectedHex
+	m.state.State, m.state.DownloadedBytes, m.state.TotalBytes = UpdateReadyToApply, downloaded, ptr(downloaded)
+	m.state.BytesPerSecond, m.state.ErrorCode, m.state.ErrorMessage, m.state.Workloads = nil, "", "", workloads
+	m.publishLocked()
+	return m.cloneStateLocked(), nil
 }
 
 func sha256File(path string) (string, error) {
@@ -326,18 +408,35 @@ func (m *updateManager) resetToAvailableOrIdleLocked(recordCancel bool) {
 	m.state.State, m.state.TotalBytes = UpdateIdle, nil
 }
 
-func (m *updateManager) failDownload(seq uint64, ctx context.Context, stagingDir string, manual bool, err error) (UpdateState, error) {
-	if stagingDir != "" {
-		_ = os.RemoveAll(stagingDir)
+func shouldPreserveUpdatePart(sess updateDownloadSession, err error) bool {
+	if sess.stagingDir == "" || sess.partPath == "" || sess.opCtx.Err() != nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var ce *updateCheckError
+	if !errors.As(err, &ce) || ce.code != "update_download_failed" {
+		return false
+	}
+	st, statErr := os.Stat(sess.partPath)
+	return statErr == nil && st.Mode().IsRegular() && st.Size() > 0
+}
+
+func (m *updateManager) failDownload(sess updateDownloadSession, manual bool, err error) (UpdateState, error) {
+	keepPartial := shouldPreserveUpdatePart(sess, err)
+	if !keepPartial && sess.stagingDir != "" {
+		_ = os.RemoveAll(sess.stagingDir)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if seq != m.opSeq {
+	if sess.seq != m.opSeq {
 		return m.cloneStateLocked(), err
 	}
 	m.cancel = nil
-	m.removeStagedLocked()
-	if !manual || errors.Is(err, context.Canceled) || ctx.Err() != nil {
+	if keepPartial {
+		m.stagedDir, m.stagedArtifact, m.stagedSHA256 = sess.stagingDir, "", ""
+	} else {
+		m.removeStagedLocked()
+	}
+	if !manual || errors.Is(err, context.Canceled) || sess.opCtx.Err() != nil {
 		m.resetToAvailableOrIdleLocked(false)
 		m.publishLocked()
 		return m.cloneStateLocked(), err

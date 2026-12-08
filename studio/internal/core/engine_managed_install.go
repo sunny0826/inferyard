@@ -209,6 +209,25 @@ func (s *Service) initManagedEngineInstallation(ctx context.Context, cliPath, fa
 	return installationPath, nil
 }
 
+func (s *Service) cleanupPartialManagedInstall(outDir string) {
+	info, err := os.Lstat(outDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	enginesRoot := workspaceEnginesRoot(s.userSettings(), s.paths)
+	if enginesRoot == "" {
+		return
+	}
+	canonOut, err := canonical(outDir)
+	if err != nil {
+		return
+	}
+	if _, ok := strictlyInsideAnyRoot(canonOut, []string{enginesRoot}); ok {
+		_ = os.RemoveAll(canonOut)
+		_ = removeEngineManifestEntry(canonOut)
+	}
+}
+
 func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d *downloadEntry, family EngineFamilyCatalog, release EngineRelease, build EnginePlatformBuild) {
 	defer d.cancel()
 	ctx = sysproxy.WithInstallProxy(ctx, s.downloadProxy())
@@ -230,21 +249,10 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 		s.finishManagedEngineInstall(ctx, d, "", Err("internal_error"))
 		return
 	}
-	cleanupPartial := func() {
-		if info, err := os.Lstat(d.Task.OutDir); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-			if enginesRoot := workspaceEnginesRoot(s.userSettings(), s.paths); enginesRoot != "" {
-				if canonOut, err := canonical(d.Task.OutDir); err == nil {
-					if _, ok := strictlyInsideAnyRoot(canonOut, []string{enginesRoot}); ok {
-						_ = os.RemoveAll(canonOut)
-					}
-				}
-			}
-		}
-	}
 	s.setManagedEngineStage(d, "creating_venv", 2, 25)
 	venvDir := filepath.Join(d.Task.OutDir, "venv")
 	if failure := s.runManagedEngineCommand(ctx, uvPath, "venv", "--python", cmp.Or(strings.TrimSpace(build.ManagedSpec.Python), "3.12"), venvDir); failure != nil {
-		cleanupPartial()
+		s.cleanupPartialManagedInstall(d.Task.OutDir)
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
 	}
@@ -255,7 +263,7 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 	failure := s.runManagedEngineCommand(installCtx, uvPath, args...)
 	cancel()
 	if failure != nil {
-		cleanupPartial()
+		s.cleanupPartialManagedInstall(d.Task.OutDir)
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
 	}
@@ -264,14 +272,14 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 		BuildID: build.ID, InstallMode: managedEngineVenvInstallMode, SourceURL: managedEngineSourceURL(release, build), InstalledAt: now(),
 	}
 	if failure := writeManagedEngineReceipt(d.Task.OutDir, receipt); failure != nil {
-		cleanupPartial()
+		s.cleanupPartialManagedInstall(d.Task.OutDir)
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
 	}
 	s.setManagedEngineStage(d, "registering_engine", 4, 85)
 	installationPath, failure := s.initManagedEngineInstallation(ctx, cliPath, family.ID, d.Task.OutDir, venvDir)
 	if failure != nil && installationPath == "" {
-		cleanupPartial()
+		s.cleanupPartialManagedInstall(d.Task.OutDir)
 	}
 	s.finishManagedEngineInstall(ctx, d, installationPath, failure)
 	if failure == nil {
@@ -297,32 +305,37 @@ func (s *Service) finishManagedEngineInstall(ctx context.Context, d *downloadEnt
 }
 
 func writeManagedEngineReceipt(installDir string, receipt managedEngineReceipt) *ApiError {
-	raw, err := json.MarshalIndent(receipt, "", "  ")
+	receiptPath := filepath.Join(installDir, managedEngineReceiptName)
+	if isSymlinkPath(installDir) || isSymlinkPath(receiptPath) {
+		return Err("internal_error")
+	}
+	clean, err := sanitizeManagedReceiptForWrite(receipt)
 	if err != nil {
 		return Err("internal_error")
 	}
-	if writeFileAtomicPath(filepath.Join(installDir, managedEngineReceiptName), append(raw, '\n'), 0o700, 0o600) != nil {
+	raw, err := json.MarshalIndent(clean, "", "  ")
+	if err != nil {
+		return Err("internal_error")
+	}
+	if writeFileAtomicPath(receiptPath, append(raw, '\n'), 0o700, 0o600) != nil {
+		return Err("internal_error")
+	}
+	if upsertEngineManifestEntry(installDir, clean) != nil {
 		return Err("internal_error")
 	}
 	return nil
 }
 
 func readManagedEngineReceipt(installDir string) (managedEngineReceipt, bool) {
-	path := filepath.Join(installDir, managedEngineReceiptName)
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() > maxInstallationBytes {
-		return managedEngineReceipt{}, false
+	if entry, ok := readEngineManifestEntry(installDir); ok {
+		if managedReceiptHasMissingFields(entry) {
+			if legacy, ok := readLegacyEngineFallback(installDir); ok && (legacy.Family == "" || legacy.Family == entry.Family) {
+				entry = mergeManagedReceiptMissing(entry, legacy)
+			}
+		}
+		return entry, true
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return managedEngineReceipt{}, false
-	}
-	var receipt managedEngineReceipt
-	if json.Unmarshal(raw, &receipt) != nil || receipt.Definition != managedEngineDefinition ||
-		strings.TrimSpace(receipt.Family) == "" || strings.TrimSpace(receipt.InstallMode) == "" {
-		return managedEngineReceipt{}, false
-	}
-	return receipt, true
+	return readLegacyEngineFallback(installDir)
 }
 
 func isSelfContainedEngineInstallation(dir, instPath string) bool {
@@ -391,6 +404,7 @@ func discoverManagedEngineInstallations(root string) []string {
 }
 
 func managedBinaryReceipt(sourceURL string) managedEngineReceipt {
+	sourceURL = sanitizeReceiptSourceURL(sourceURL)
 	receipt := managedEngineReceipt{
 		Definition: managedEngineDefinition, Family: "llama-cpp", InstallMode: "binary", SourceURL: sourceURL, InstalledAt: now(),
 	}

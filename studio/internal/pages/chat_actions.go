@@ -61,10 +61,6 @@ func (s *viewState) chatCommitEdit() {
 	}
 	s.chat.editingMsgID, s.chat.editingDraft = "", ""
 	s.chat.autoFollow = true
-	if pm, ok := s.preview.(previewChatMode); ok {
-		pm.chatEditAndResend(sess.ID, editID, text, *target)
-		return
-	}
 	if s.service == nil {
 		return
 	}
@@ -84,7 +80,7 @@ func (s *viewState) chatSelectTarget(targetID string) {
 		return
 	}
 	sess.TargetID = targetID
-	if s.preview == nil && s.service != nil && sess.ID != "" {
+	if s.service != nil && sess.ID != "" {
 		_, _ = s.service.UpdateChatSessionTarget(sess.ID, targetID)
 	}
 }
@@ -102,10 +98,6 @@ func (s *viewState) chatSelectSession(sessionID string) {
 
 func (s *viewState) chatNewSession() {
 	s.chat.editingMsgID, s.chat.editingDraft = "", ""
-	if pm, ok := s.preview.(previewChatMode); ok {
-		pm.chatNewSession()
-		return
-	}
 	params := core.DefaultChatParams()
 	if cur := s.activeChatSession(); cur != nil {
 		params = cur.Params
@@ -127,10 +119,6 @@ func (s *viewState) chatNewSession() {
 }
 
 func (s *viewState) chatDeleteSession(sessionID string) {
-	if pm, ok := s.preview.(previewChatMode); ok {
-		pm.chatDeleteSession(sessionID)
-		return
-	}
 	if s.service == nil {
 		return
 	}
@@ -146,10 +134,6 @@ func (s *viewState) chatClearActiveSession() {
 	if sess == nil {
 		return
 	}
-	if pm, ok := s.preview.(previewChatMode); ok {
-		pm.chatClearSession(sess.ID)
-		return
-	}
 	if s.service == nil || sess.ID == "" {
 		sess.Messages = nil
 		sess.Title = ""
@@ -162,7 +146,7 @@ func (s *viewState) chatClearActiveSession() {
 
 func (s *viewState) chatSaveParams() {
 	sess := s.activeChatSession()
-	if sess == nil || s.preview != nil || s.service == nil || sess.ID == "" {
+	if sess == nil || s.service == nil || sess.ID == "" {
 		return
 	}
 	_, _ = s.service.UpdateChatSessionParams(sess.ID, sess.Params)
@@ -171,10 +155,6 @@ func (s *viewState) chatSaveParams() {
 func (s *viewState) chatOpenRemoteTunnel() {
 	target := s.activeChatTarget()
 	if target == nil || !target.IsRemote || target.TunnelOpened {
-		return
-	}
-	if pm, ok := s.preview.(previewChatMode); ok {
-		pm.chatOpenTunnel(*target)
 		return
 	}
 	node, ok := s.findNode(target.NodeID)
@@ -198,10 +178,6 @@ func (s *viewState) chatSendPrompt(prompt string) {
 	sess := s.activeChatSession()
 	s.chat.draft = ""
 	s.chat.autoFollow = true
-	if pm, ok := s.preview.(previewChatMode); ok {
-		pm.chatSend(sess.ID, text, *target)
-		return
-	}
 	if s.service == nil {
 		return
 	}
@@ -223,10 +199,6 @@ func (s *viewState) chatRegenerateLast() {
 		return
 	}
 	s.chat.autoFollow = true
-	if pm, ok := s.preview.(previewChatMode); ok {
-		pm.chatRegenerate(sess.ID, *target)
-		return
-	}
 	if s.service == nil || sess.ID == "" {
 		return
 	}
@@ -241,10 +213,6 @@ func (s *viewState) chatRegenerateLast() {
 
 func (s *viewState) chatStopStream() {
 	if !s.chatIsStreaming() {
-		return
-	}
-	if pm, ok := s.preview.(previewChatMode); ok {
-		pm.chatStop()
 		return
 	}
 	if s.service != nil && s.service.StopChatStream() {

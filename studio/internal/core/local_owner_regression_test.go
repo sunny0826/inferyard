@@ -282,3 +282,39 @@ func TestStageBStatusDeadlinePreservesStudioOwnerAndService(t *testing.T) {
 	}
 	mustWaitStageBGone(t, started.PID, started.StartTicks)
 }
+
+func TestStageDLocalOwnerStopsBlockedDuringActiveSweep(t *testing.T) {
+	stateDir, ctx := stageBShortTempDir(t), context.Background()
+	d, err := localnode.Start(localnode.Config{StateDir: stateDir})
+	must(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+
+	svc := newStageBService(t, localnode.DialConfig{StateDir: stateDir, SocketPath: d.SocketPath()})
+	started := mustStartStageBService(t, svc, "svc-sweep-protected", localnode.RetentionKeepOnExit)
+	assertStageBAlive(t, started.PID, started.StartTicks)
+
+	svc.mu.Lock()
+	svc.activeSweep = "sweep-active-guard"
+	svc.activeSweepNode = LocalNodeID
+	svc.mu.Unlock()
+
+	if _, apiErr := svc.StopLocalOwnedService(ctx, started.ServiceID); apiErr == nil || apiErr.Code != "conflict" || apiErr.Details["reason"] != "sweep_active" {
+		t.Fatalf("expected conflict/sweep_active on StopLocalOwnedService, got %+v", apiErr)
+	}
+	assertStageBAlive(t, started.PID, started.StartTicks)
+
+	if apiErr := svc.StopAllLocalOwnedServices(ctx); apiErr == nil || apiErr.Code != "conflict" || apiErr.Details["reason"] != "sweep_active" {
+		t.Fatalf("expected conflict/sweep_active on StopAllLocalOwnedServices, got %+v", apiErr)
+	}
+	assertStageBAlive(t, started.PID, started.StartTicks)
+
+	svc.mu.Lock()
+	svc.activeSweep = ""
+	svc.activeSweepNode = ""
+	svc.mu.Unlock()
+
+	if apiErr := svc.StopAllLocalOwnedServices(ctx); apiErr != nil {
+		t.Fatalf("expected StopAllLocalOwnedServices to succeed once sweep finishes, got %+v", apiErr)
+	}
+	mustWaitStageBGone(t, started.PID, started.StartTicks)
+}
