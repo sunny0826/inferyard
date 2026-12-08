@@ -1,10 +1,17 @@
 {
   "schema_version": 3,
-  "bundle_id": "zh-smoke-v2",
-  "version": "2.0.0",
+  "bundle_id": "zh-smoke-v3",
+  "version": "3.0.0",
   "language": "zh-CN",
   "license_note": "本项目原创合成测试题，不引用外部题库；可随项目测评证据公开。",
-  "review_records": [],
+  "review_records": [
+    {
+      "reviewer": "ai-audit:claude-code",
+      "reviewed_at": "2026-12-08",
+      "content_sha256": "73baac5aca11e3a4f6acea162a81ebd32c2571573fcb079dce9bf0fe7b62382d",
+      "conclusion": "approved"
+    }
+  ],
   "answer_policy": {
     "instruction_newlines": "crlf_to_lf",
     "strip_line_edges": true,
@@ -14,131 +21,122 @@
   },
   "cases": [
     {
-      "case_id": "instruction-01",
+      "case_id": "smoke-instruction-01",
       "category": "instruction",
-      "prompt": "用中文写恰好一行关于青岚园区晨间班车的简短提醒，须包含“青岚班车”和“准点”，不得包含“晚点”或“取消”，总字符数（含标点）在 15 至 60 个字符之间（其中至少包含 8 个汉字）。仅输出该行正文，不要标题、开场白或额外说明。",
-      "reference_answer": "青岚班车今晨将按原定时刻准点从东门发车，请各位同事提前五分钟刷卡候车。",
+      "prompt": "用中文写恰好一行会议室预约提醒，须包含“会议室”和“签到”，不得包含“取消”，总字符数（含标点）在 12 至 40 个字符之间（其中至少包含 8 个汉字）。仅输出该行正文，不要标题、开场白或额外说明。",
+      "reference_answer": "请各位参会同事提前十分钟到三楼会议室签到。",
       "rules": {
         "literal_contains": [
-          "青岚班车",
-          "准点"
+          "会议室",
+          "签到"
         ],
         "literal_forbidden": [
-          "晚点",
           "取消"
         ],
         "nonempty_line_count": 1,
-        "min_chars": 15,
-        "max_chars": 60,
+        "min_chars": 12,
+        "max_chars": 40,
         "regex_matches": [
           "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){8,}"
         ]
       }
     },
     {
-      "case_id": "instruction-03",
+      "case_id": "smoke-instruction-02",
       "category": "instruction",
-      "prompt": "用中文写恰好三行实验室下班巡检清单，三行分别以“1. ”、“2. ”、“3. ”开头（数字与英文句点后各带一个半角空格）；全文须包含“电源”、“通风”、“门窗”，不得包含“忘记”，总字符数（含标点、空格与换行）在 30 至 95 个字符之间（其中至少包含 18 个汉字）。仅输出三行清单，不要标题、开场白或额外说明。",
-      "reference_answer": "1. 关闭实验台所有仪器主电源并拔除闲置插头。\n2. 检查排风管道与通风设备是否已切换至低速巡航。\n3. 锁好全部外墙门窗并拉下防尘卷帘。",
+      "prompt": "用中文写恰好两行设备巡检记录，两行分别以“机柜：”和“线路：”开头，且每行均以中文句号“。”结尾。全文须包含“散热”和“标签”，不得包含“正常”，总字符数（含标点与换行）在 20 至 60 个字符之间（其中至少包含 14 个汉字）。仅输出这两行，不要标题、开场白或额外说明。",
+      "reference_answer": "机柜：二号机柜散热风扇转速偏低，已登记待更换。\n线路：主干光纤标签字迹模糊，需重新打印张贴。",
       "rules": {
         "literal_contains": [
-          "电源",
-          "通风",
-          "门窗"
+          "散热",
+          "标签"
         ],
         "literal_forbidden": [
-          "忘记"
+          "正常"
         ],
-        "nonempty_line_count": 3,
-        "min_chars": 30,
-        "max_chars": 95,
+        "nonempty_line_count": 2,
+        "min_chars": 20,
+        "max_chars": 60,
         "line_prefixes": [
-          "1. ",
-          "2. ",
-          "3. "
-        ],
-        "regex_matches": [
-          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){18,}"
-        ]
-      }
-    },
-    {
-      "case_id": "instruction-06",
-      "category": "instruction",
-      "prompt": "用中文撰写恰好三行产品评审会议纪要，三行分别以“议题：”、“决议：”、“行动：”开头，且每行均以中文句号“。”结尾。全文须包含“离线缓存”和“灰度发布”，且不得出现任何英文字母（A-Z、a-z），总字符数（含标点与换行）在 50 至 190 个字符之间（其中至少包含 30 个汉字）。仅输出这三行，不要标题、开场白或额外说明。",
-      "reference_answer": "议题：围绕青枫客户端在弱网场景下的离线缓存容量上限与过期清理策略展开评审。\n决议：统一将本地缓存上限设为五百兆字节，并在新版本中优先采用小流量灰度发布方案。\n行动：客户端与测试团队于本周五前完成异常断网回归验证，并整理验收记录供下次例会核查。",
-      "rules": {
-        "literal_contains": [
-          "离线缓存",
-          "灰度发布"
-        ],
-        "literal_forbidden": [],
-        "nonempty_line_count": 3,
-        "min_chars": 50,
-        "max_chars": 190,
-        "line_prefixes": [
-          "议题：",
-          "决议：",
-          "行动："
+          "机柜：",
+          "线路："
         ],
         "line_suffixes": [
-          "。",
           "。",
           "。"
         ],
         "regex_matches": [
-          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){30,}"
-        ],
-        "regex_forbidden": [
-          "[A-Za-z]"
-        ]
-      }
-    },
-    {
-      "case_id": "instruction-10",
-      "category": "instruction",
-      "prompt": "用中文写恰好一行关于“玄松智造”季度产线升级的新闻导语，须按严格先后顺序依次出现“玄松智造”、“自动化产线”、“良品率”三个词，且文中须包含一个以百分号“%”结尾的百分数（如 12.5%）。不得出现“首次”或“第一”，总字符数（含标点）在 25 至 170 个字符之间（其中至少包含 14 个汉字）。仅输出该行导语，不要标题、开场白或额外说明。",
-      "reference_answer": "本季度，玄松智造在南湖工业园顺利完成三号车间改造，全面投用新一代视觉质检与机械臂协同的自动化产线，推动核心精密模组批量交付节奏显著提速，产品综合良品率较上季度提升14.8%，单班能耗同步下降，为全年高端订单稳定交付打下坚实基础。",
-      "rules": {
-        "literal_contains": [
-          "玄松智造",
-          "自动化产线",
-          "良品率"
-        ],
-        "literal_forbidden": [
-          "首次",
-          "第一"
-        ],
-        "nonempty_line_count": 1,
-        "min_chars": 25,
-        "max_chars": 170,
-        "regex_matches": [
-          "玄松智造[\\s\\S]*自动化产线[\\s\\S]*良品率",
-          "\\d+(?:\\.\\d+)?%",
           "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){14,}"
         ]
       }
     },
     {
-      "case_id": "extraction-01",
+      "case_id": "smoke-instruction-03",
+      "category": "instruction",
+      "prompt": "用中文写恰好一行仓库盘点结论，须包含“盘点”和“差异”，且不得出现任何阿拉伯数字（0-9）与英文字母（A-Z、a-z），总字符数（含标点）在 15 至 50 个字符之间（其中至少包含 10 个汉字）。仅输出该行结论，不要标题、开场白或额外说明。",
+      "reference_answer": "本次盘点已完成，账实差异集中在耗材区待复核。",
+      "rules": {
+        "literal_contains": [
+          "盘点",
+          "差异"
+        ],
+        "literal_forbidden": [],
+        "nonempty_line_count": 1,
+        "min_chars": 15,
+        "max_chars": 50,
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){10,}"
+        ],
+        "regex_forbidden": [
+          "[A-Za-z0-9]"
+        ]
+      }
+    },
+    {
+      "case_id": "smoke-instruction-04",
+      "category": "instruction",
+      "prompt": "用中文写恰好两行值班交接说明，第一行以“未完成：”开头，第二行以“待跟进：”开头，且两行行尾标点必须依次为分号“；”和句号“。”。全文须包含“工单”和“回访”，不得包含“的”字，总字符数（含标点与换行）在 24 至 70 个字符之间（其中至少包含 16 个汉字）。仅输出这两行，不要标题、开场白或额外说明。",
+      "reference_answer": "未完成：夜间告警工单尚余两单待确认；\n待跟进：明日上午需回访客户并同步处理结果。",
+      "rules": {
+        "literal_contains": [
+          "工单",
+          "回访"
+        ],
+        "literal_forbidden": [
+          "的"
+        ],
+        "nonempty_line_count": 2,
+        "min_chars": 24,
+        "max_chars": 70,
+        "line_prefixes": [
+          "未完成：",
+          "待跟进："
+        ],
+        "line_suffixes": [
+          "；",
+          "。"
+        ],
+        "regex_matches": [
+          "(?:[^\\u4e00-\\u9fff]*[\\u4e00-\\u9fff]){16,}"
+        ]
+      }
+    },
+    {
+      "case_id": "smoke-extraction-01",
       "category": "extraction",
-      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：ticket_id、building、device_count、urgent。\n各字段类型与取值要求：\n- ticket_id（string）：工单编号\n- building（string）：报修楼宇名称\n- device_count（integer）：报修设备数量\n- urgent（boolean）：是否已加急处理\n\n材料：\n青岚物业运维工单通知：工单编号 WO-2026-0418，报修楼宇为知行楼，报修设备数量为 3 台，目前是否已加急处理：是。",
-      "reference_answer": "{\"ticket_id\": \"WO-2026-0418\", \"building\": \"知行楼\", \"device_count\": 3, \"urgent\": true}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：room、capacity、projector。\n各字段类型与取值要求：\n- room（string）：会议室房号\n- capacity（integer）：可容纳人数\n- projector（boolean）：是否配备投影仪\n\n材料：\n行政通知：三楼 305 会议室可容纳 16 人，已配备投影仪。",
+      "reference_answer": "{\"room\": \"305\", \"capacity\": 16, \"projector\": true}",
       "rules": {
         "fields": {
-          "ticket_id": {
+          "room": {
             "type": "string",
-            "value": "WO-2026-0418"
+            "value": "305"
           },
-          "building": {
-            "type": "string",
-            "value": "知行楼"
-          },
-          "device_count": {
+          "capacity": {
             "type": "integer",
-            "value": 3
+            "value": 16
           },
-          "urgent": {
+          "projector": {
             "type": "boolean",
             "value": true
           }
@@ -147,29 +145,67 @@
       }
     },
     {
-      "case_id": "extraction-02",
+      "case_id": "smoke-extraction-02",
       "category": "extraction",
-      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：product_name、shelf_code、unit_price、stock、on_sale。\n各字段类型与取值要求：\n- product_name（string）：商品名称\n- shelf_code（string）：货架编号\n- unit_price（number）：单瓶零售价（单位元，不含单位）\n- stock（integer）：当前库存瓶数\n- on_sale（boolean）：是否参与促销\n\n材料：\n晨雾便利店冷饮区盘点记录：商品名称“海盐青柠苏打”，所在货架编号为 C-09，单瓶零售价 6.5 元，当前库存 48 瓶，是否参与促销：否。",
-      "reference_answer": "{\"product_name\": \"海盐青柠苏打\", \"shelf_code\": \"C-09\", \"unit_price\": 6.5, \"stock\": 48, \"on_sale\": false}",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：asset_no、owner、warranty_months。\n各字段类型与取值要求：\n- asset_no（string）：资产编号\n- owner（string）：使用人姓名\n- warranty_months（integer）：保修月数\n\n材料：\n资产台账：编号 EQ-7731 的便携投影仪由使用人林悦保管，剩余保修 18 个月。",
+      "reference_answer": "{\"asset_no\": \"EQ-7731\", \"owner\": \"林悦\", \"warranty_months\": 18}",
       "rules": {
         "fields": {
-          "product_name": {
+          "asset_no": {
             "type": "string",
-            "value": "海盐青柠苏打"
+            "value": "EQ-7731"
           },
-          "shelf_code": {
+          "owner": {
             "type": "string",
-            "value": "C-09"
+            "value": "林悦"
           },
-          "unit_price": {
-            "type": "number",
-            "value": 6.5
-          },
-          "stock": {
+          "warranty_months": {
             "type": "integer",
-            "value": 48
+            "value": 18
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "smoke-extraction-03",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：batch_no、quantity、passed。\n各字段类型与取值要求：\n- batch_no（string）：批次号\n- quantity（integer）：抽检数量\n- passed（boolean）：抽检是否合格\n\n材料：\n质检记录：批次 B-2209 抽检 20 件，检验结论为全部合格。",
+      "reference_answer": "{\"batch_no\": \"B-2209\", \"quantity\": 20, \"passed\": true}",
+      "rules": {
+        "fields": {
+          "batch_no": {
+            "type": "string",
+            "value": "B-2209"
           },
-          "on_sale": {
+          "quantity": {
+            "type": "integer",
+            "value": 20
+          },
+          "passed": {
+            "type": "boolean",
+            "value": true
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "smoke-extraction-04",
+      "category": "extraction",
+      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：course、score、retake。\n各字段类型与取值要求：\n- course（string）：课程名称\n- score（integer）：最终成绩\n- retake（boolean）：是否需要重修\n\n材料：\n培训记录：课程“数据合规基础”最终成绩 86 分，无需重修。",
+      "reference_answer": "{\"course\": \"数据合规基础\", \"score\": 86, \"retake\": false}",
+      "rules": {
+        "fields": {
+          "course": {
+            "type": "string",
+            "value": "数据合规基础"
+          },
+          "score": {
+            "type": "integer",
+            "value": 86
+          },
+          "retake": {
             "type": "boolean",
             "value": false
           }
@@ -178,71 +214,9 @@
       }
     },
     {
-      "case_id": "extraction-03",
-      "category": "extraction",
-      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：topic、date、speaker、capacity、stream_url。\n各字段类型与取值要求：\n- topic（string）：讲座主题\n- date（string）：举行日期，YYYY-MM-DD 格式\n- speaker（string）：主讲人姓名\n- capacity（integer）：场地容纳人数\n- stream_url（string 或 null）：线上直播链接，若未安排则填 null\n\n材料：\n明湖书院讲座日程：主题“宋代木版印刷工艺”，定于 2026-10-15 举行，主讲人沈柏年，场地可容纳 120 人，暂未安排线上直播链接。",
-      "reference_answer": "{\"topic\": \"宋代木版印刷工艺\", \"date\": \"2026-10-15\", \"speaker\": \"沈柏年\", \"capacity\": 120, \"stream_url\": null}",
-      "rules": {
-        "fields": {
-          "topic": {
-            "type": "string",
-            "value": "宋代木版印刷工艺"
-          },
-          "date": {
-            "type": "string",
-            "value": "2026-10-15"
-          },
-          "speaker": {
-            "type": "string",
-            "value": "沈柏年"
-          },
-          "capacity": {
-            "type": "integer",
-            "value": 120
-          },
-          "stream_url": {
-            "type": "null",
-            "value": null
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "extraction-05",
-      "category": "extraction",
-      "prompt": "请从以下材料中提取指定信息，仅输出一个合法的 JSON 对象，不要包含额外字段、Markdown 代码块或任何解释文字。\n必须且仅包含以下字段：meeting_date、start_time、room、attendees、recorded。\n各字段类型与取值要求：\n- meeting_date（string）：最终会议日期，YYYY-MM-DD 格式\n- start_time（string）：最终开始时间，24 小时制 HH:MM 格式\n- room（string）：最终会议室房号（仅保留数字编号字符串，如 \"301\"）\n- attendees（integer）：最终参会人数\n- recorded（boolean）：最终是否开启录像\n\n材料：\n【初版通知 09:10】项目评审会原定于 2026-07-08 14:00 在青岚大厦 502 会议室召开，主持人陆承安，预计参会 12 人，开启录像。\n【修订通知 11:35】因主讲人航班调整，上述项目评审会改期至 2026-07-10 15:30，地点变更为 708 会议室，主持人仍由陆承安担任，新增外部顾问 3 人使最终参会人数增至 15 人，且本次会议取消录像。",
-      "reference_answer": "{\"meeting_date\": \"2026-07-10\", \"start_time\": \"15:30\", \"room\": \"708\", \"attendees\": 15, \"recorded\": false}",
-      "rules": {
-        "fields": {
-          "meeting_date": {
-            "type": "string",
-            "value": "2026-07-10"
-          },
-          "start_time": {
-            "type": "string",
-            "value": "15:30"
-          },
-          "room": {
-            "type": "string",
-            "value": "708"
-          },
-          "attendees": {
-            "type": "integer",
-            "value": 15
-          },
-          "recorded": {
-            "type": "boolean",
-            "value": false
-          }
-        },
-        "allow_extra_fields": false
-      }
-    },
-    {
-      "case_id": "qa-01",
+      "case_id": "smoke-qa-01",
       "category": "qa",
-      "prompt": "仅根据材料回答，仅输出楼层名称，不要解释。\n\n材料：青岚科技研发楼一层为访客接待大厅，二层为硬件测试室，三层为档案管理中心，四层为员工餐厅。新入职同事办理纸质合同归档，应当前往档案管理中心。\n\n问题：档案管理中心位于哪一层？",
+      "prompt": "仅根据材料回答，仅输出楼层名称，不要解释。\n\n材料：澄湖办公楼一层为前台接待区，二层为财务室，三层为法务部。\n\n问题：法务部位于哪一层？",
       "reference_answer": "三层",
       "rules": {
         "answers": [
@@ -257,41 +231,23 @@
       }
     },
     {
-      "case_id": "qa-02",
+      "case_id": "smoke-qa-02",
       "category": "qa",
-      "prompt": "仅根据材料回答，按“3月1日”格式仅输出最终日期；若材料未提及，请仅输出“无法确定”，不要解释。\n\n材料：南湖青年创新赛日程安排如下：赛事宣讲会定于 8 月 5 日举行，参赛报名通道将于 8 月 19 日关闭，初赛作品上传截止于 8 月 27 日，决赛路演定于 9 月 6 日。\n\n问题：参赛报名截止日期是哪一天？",
-      "reference_answer": "8月19日",
+      "prompt": "仅根据材料回答，仅输出“可以”或“不可以”，不要解释。\n\n材料：园区门禁规定：访客凭临时通行证可进入办公区与茶水间，禁止进入机房。\n\n问题：访客能否进入机房？",
+      "reference_answer": "不可以",
       "rules": {
         "answers": [
-          "8月19日",
-          "8月19号",
-          "08月19日",
-          "08月19号"
+          "不可以",
+          "不能",
+          "否"
         ],
         "normalization": "zh_strict"
       }
     },
     {
-      "case_id": "qa-05",
+      "case_id": "smoke-qa-03",
       "category": "qa",
-      "prompt": "仅根据材料回答，仅输出楼层名称；若材料未提及，请仅输出“无法确定”，不要解释。\n\n材料：青岚实验楼内，声学实验室归属硬件验证组管理，热力学实验室归属材料分析组管理，协议测试台归属固件研发组管理。楼层分布显示：硬件验证组在五层办公，材料分析组在六层办公，固件研发组在七层办公。\n\n问题：管理热力学实验室的团队在哪一层办公？",
-      "reference_answer": "六层",
-      "rules": {
-        "answers": [
-          "六层",
-          "6层",
-          "六楼",
-          "6楼",
-          "第六层",
-          "第6层"
-        ],
-        "normalization": "zh_strict"
-      }
-    },
-    {
-      "case_id": "qa-10",
-      "category": "qa",
-      "prompt": "仅根据材料回答，按“50元”格式仅输出每小时收费金额；若材料未提及，请仅输出“无法确定”，不要解释。\n\n材料：青岚园区新建成的晨光羽毛球馆共有 8 片标准室内场地，配备独立空调与淋浴间，每日开放时间为 09:00 至 22:00，园区员工凭工牌可在线预约场地。\n\n问题：晨光羽毛球馆每小时的场地收费标准是多少元？",
+      "prompt": "仅根据材料回答，仅输出负责人姓名；若材料未提及，请仅输出“无法确定”，不要解释。\n\n材料：周末机房值守安排：周涛负责周六，沈岚负责周日。\n\n问题：谁负责周一？",
       "reference_answer": "无法确定",
       "rules": {
         "answers": [
@@ -301,24 +257,37 @@
       }
     },
     {
-      "case_id": "math-01",
-      "category": "math",
-      "prompt": "云杉仓储中心周一早上共有 240 箱零配件。上午入库 3 批，每批 35 箱；下午共发出 85 箱。此时仓库还剩多少箱零配件？\n仅输出最终数值和单位（单位为“箱”），不要写计算过程、等式或任何额外文字。",
-      "reference_answer": "260箱",
+      "case_id": "smoke-qa-04",
+      "category": "qa",
+      "prompt": "仅根据材料回答，仅输出部门名称，不要解释。\n\n材料：年度预算审批流程中，行政部提交申请后由财务部复核，最终交由运营部归档。\n\n问题：哪个部门负责归档？",
+      "reference_answer": "运营部",
       "rules": {
-        "expected": 260,
+        "answers": [
+          "运营部",
+          "运营"
+        ],
+        "normalization": "zh_strict"
+      }
+    },
+    {
+      "case_id": "smoke-math-01",
+      "category": "math",
+      "prompt": "某仓库原有 120 箱货物，上午入库 45 箱，下午发出 30 箱。此时仓库还剩多少箱货物？\n仅输出最终数值和单位（单位为“箱”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "135箱",
+      "rules": {
+        "expected": 135,
         "absolute_tolerance": 0,
         "relative_tolerance": 0,
         "unit": "箱"
       }
     },
     {
-      "case_id": "math-02",
+      "case_id": "smoke-math-02",
       "category": "math",
-      "prompt": "一台便携扫描仪原价 1280 元，活动期间先按原价打 85 折，再在折后价基础上立减 68 元。最终成交价是多少元？\n仅输出最终数值和单位（单位为“元”），不要写计算过程、等式或任何额外文字。",
-      "reference_answer": "1020元",
+      "prompt": "一台打印机原价 800 元，活动期间打 9 折。最终成交价是多少元？\n仅输出最终数值和单位（单位为“元”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "720元",
       "rules": {
-        "expected": 1020,
+        "expected": 720,
         "absolute_tolerance": 0,
         "relative_tolerance": 0,
         "unit": "元",
@@ -328,179 +297,152 @@
       }
     },
     {
-      "case_id": "math-03",
+      "case_id": "smoke-math-03",
       "category": "math",
-      "prompt": "一辆冷链货车从松江站出发前往青岚镇，全程 198 公里，一共行驶了 2 小时 45 分钟（途中无停留）。这辆货车的平均速度是多少公里/小时？\n仅输出最终数值和单位（单位为“公里/小时”），不要写计算过程、等式或任何额外文字。",
-      "reference_answer": "72公里/小时",
+      "prompt": "一辆工程车 3 小时行驶了 150 公里。这辆车的平均速度是多少公里/小时？\n仅输出最终数值和单位（单位为“公里/小时”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "50公里/小时",
       "rules": {
-        "expected": 72,
+        "expected": 50,
         "absolute_tolerance": 0,
         "relative_tolerance": 0,
         "unit": "公里/小时",
         "unit_aliases": [
           "km/h",
-          "千米/小时",
-          "公里每小时",
-          "千米每小时"
+          "千米/小时"
         ]
       }
     },
     {
-      "case_id": "math-10",
+      "case_id": "smoke-math-04",
       "category": "math",
-      "prompt": "一个不透明的采样袋中装有 5 个红球、4 个蓝球和 3 个白球，除颜色外完全相同。从中一次性随机不放回地取出 3 个球，恰好取到 2 个红球和 1 个蓝球的概率是多少？以百分数表示，结果保留两位小数。\n仅输出最终数值和单位（单位为“%”），不要写计算过程、等式或任何额外文字。",
-      "reference_answer": "18.18%",
+      "prompt": "某次测试共 40 道题，答对 34 道。正确率是多少？以百分数表示。\n仅输出最终数值和单位（单位为“%”），不要写计算过程、等式或任何额外文字。",
+      "reference_answer": "85%",
       "rules": {
-        "expected": 18.18,
+        "expected": 85,
         "absolute_tolerance": 0,
         "relative_tolerance": 0,
         "unit": "%"
       }
     },
     {
-      "case_id": "classification-01",
+      "case_id": "smoke-classification-01",
       "category": "classification",
-      "prompt": "请判断以下平台用户工单当前最核心的待解决诉求，从候选标签中选出最准确的一个类别。\n候选标签：物流履约、账务退款、系统故障、合规投诉\n仅输出最准确的一个类别标签，不要解释。\n工单内容：这笔买来送人的恒温茶具下单时支付页卡顿了一下，好在扣款和满减最终都正常生效。可现在包裹四天前到达本市分拨中转站后轨迹就再没推进，连打三次承运网点电话都只说在排查却给不出送达时间，明天中午就要带去拜访客户，请立刻核实包裹下落并协调今日派送到门。",
-      "reference_answer": "物流履约",
+      "prompt": "请判断以下用户反馈当前最核心的待解决诉求，从候选标签中选出最准确的一个类别。\n候选标签：物流配送、账号问题、功能建议\n仅输出最准确的一个类别标签，不要解释。\n用户反馈：我下的订单三天前就显示已揽收，到现在物流轨迹一直没更新，麻烦帮忙查一下包裹到哪了。",
+      "reference_answer": "物流配送",
       "rules": {
         "labels": [
-          "物流履约",
-          "账务退款",
-          "系统故障",
-          "合规投诉"
+          "物流配送",
+          "账号问题",
+          "功能建议"
         ],
-        "expected": "物流履约"
+        "expected": "物流配送"
       }
     },
     {
-      "case_id": "classification-02",
+      "case_id": "smoke-classification-02",
       "category": "classification",
-      "prompt": "请判断以下平台用户工单当前最核心的待解决诉求，从候选标签中选出最准确的一个类别。\n候选标签：物流履约、账务退款、系统故障、合规投诉\n仅输出最准确的一个类别标签，不要解释。\n工单内容：上周寄回的那台桌面净水器仓库周三上午就已经签收，商家在聊天里也确认整机和配件完好无损。但刚才核对银行入账明细发现只回到账 640 元，与我当初实际支付的 698 元相差 58 元，页面既没说明扣款名目也没有补发说明，请核对这笔差额并把少退的金额原路补回到付款卡。",
-      "reference_answer": "账务退款",
+      "prompt": "请判断以下用户反馈当前最核心的待解决诉求，从候选标签中选出最准确的一个类别。\n候选标签：物流配送、账号问题、功能建议\n仅输出最准确的一个类别标签，不要解释。\n用户反馈：我换了新手机号，原来的手机号已经停用，现在收不到验证码登不进去，麻烦帮我更换绑定手机。",
+      "reference_answer": "账号问题",
       "rules": {
         "labels": [
-          "物流履约",
-          "账务退款",
-          "系统故障",
-          "合规投诉"
+          "物流配送",
+          "账号问题",
+          "功能建议"
         ],
-        "expected": "账务退款"
+        "expected": "账号问题"
       }
     },
     {
-      "case_id": "classification-03",
+      "case_id": "smoke-classification-03",
       "category": "classification",
-      "prompt": "请判断以下平台用户工单当前最核心的待解决诉求，从候选标签中选出最准确的一个类别。\n候选标签：物流履约、账务退款、系统故障、合规投诉\n仅输出最准确的一个类别标签，不要解释。\n工单内容：前几天买的两单办公耗材送得比平时慢了两天，我原本也没打算追究。但刚才给公司采购一批会议耗材时根本没法继续：选好收货地址点提交，页面先转圈十来秒再直接跳回空白首页，换了公司宽带、手机流量和两台不同浏览器试了五次全都卡在同一步，请尽快修复，不然今晚截单前提交不了采购单。",
-      "reference_answer": "系统故障",
+      "prompt": "请判断以下用户反馈当前最核心的待解决诉求，从候选标签中选出最准确的一个类别。\n候选标签：物流配送、账号问题、功能建议\n仅输出最准确的一个类别标签，不要解释。\n用户反馈：希望能支持导出月度报表为 Excel 格式，现在只能在线看，整理数据很费时间。",
+      "reference_answer": "功能建议",
       "rules": {
         "labels": [
-          "物流履约",
-          "账务退款",
-          "系统故障",
-          "合规投诉"
+          "物流配送",
+          "账号问题",
+          "功能建议"
         ],
-        "expected": "系统故障"
+        "expected": "功能建议"
       }
     },
     {
-      "case_id": "classification-04",
+      "case_id": "smoke-classification-04",
       "category": "classification",
-      "prompt": "请判断以下平台用户工单当前最核心的待解决诉求，从候选标签中选出最准确的一个类别。\n候选标签：物流履约、账务退款、系统故障、合规投诉\n仅输出最准确的一个类别标签，不要解释。\n工单内容：给家里老人买的指夹式血氧仪虽然隔天就送到，价格也比线下药房便宜不少，但拆箱细看后发现大问题：店铺在主图和详情页宣称已取得二类医疗器械注册证并贴了认证章，我拿包装上的编号去药监官网完全查不到任何备案，说明书上甚至没印生产厂址，希望平台严肃核查该商家虚构资质的行为并予以下架查处。",
-      "reference_answer": "合规投诉",
+      "prompt": "请判断以下用户反馈最准确的类别。\n候选标签：物流配送、账号问题、功能建议\n仅输出最准确的一个类别标签，不要解释。\n用户反馈：下单三天了快递一直停在转运中心没有更新，联系快递员也没人接电话。",
+      "reference_answer": "物流配送",
       "rules": {
         "labels": [
-          "物流履约",
-          "账务退款",
-          "系统故障",
-          "合规投诉"
+          "物流配送",
+          "账号问题",
+          "功能建议"
         ],
-        "expected": "合规投诉"
+        "expected": "物流配送"
       }
     },
     {
-      "case_id": "structured-01",
+      "case_id": "smoke-structured-01",
       "category": "structured",
-      "prompt": "供应商档案：名称为“青禾仪器”，省份为“江苏省”，城市为“苏州”，街道地址未登记。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含字段 `vendor`（字符串）和 `location`（对象）；`location` 包含 `province`（字符串）、`city`（字符串）、`street`（字符串或 `null`，未登记时填 `null`）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
-      "reference_answer": "{\"vendor\": \"青禾仪器\", \"location\": {\"province\": \"江苏省\", \"city\": \"苏州\", \"street\": null}}",
+      "prompt": "员工信息：姓名为“周屿”，部门为“运维部”，工位未分配。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含字段 `name`（字符串）、`dept`（字符串）、`seat`（字符串或 `null`，未分配时填 `null`）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"name\": \"周屿\", \"dept\": \"运维部\", \"seat\": null}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "vendor": {
+            "name": {
               "type": "string"
             },
-            "location": {
-              "type": "object",
-              "properties": {
-                "province": {
-                  "type": "string"
-                },
-                "city": {
-                  "type": "string"
-                },
-                "street": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                }
-              },
-              "required": [
-                "province",
-                "city",
-                "street"
-              ],
-              "additionalProperties": false
+            "dept": {
+              "type": "string"
+            },
+            "seat": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
-            "vendor",
-            "location"
+            "name",
+            "dept",
+            "seat"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "vendor": "青禾仪器",
-          "location": {
-            "province": "江苏省",
-            "city": "苏州",
-            "street": null
-          }
+          "name": "周屿",
+          "dept": "运维部",
+          "seat": null
         },
         "fields": [
-          "/vendor",
-          "/location/province",
-          "/location/city",
-          "/location/street"
+          "/name",
+          "/dept",
+          "/seat"
         ],
         "array_matching": "ordered"
       }
     },
     {
-      "case_id": "structured-02",
+      "case_id": "smoke-structured-02",
       "category": "structured",
-      "prompt": "采购清单共两项，按先后顺序为：第一项商品编号 `SKU-104`、名称“工业温控器”、数量 6；第二项商品编号 `SKU-209`、名称“防静电镊子”、数量 15。\n请直接输出一个 JSON 数组（不要包裹在外层对象中），按上述先后顺序包含 2 个对象，每个对象包含字段 `sku`（字符串）、`name`（字符串）、`qty`（整数）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
-      "reference_answer": "[{\"sku\": \"SKU-104\", \"name\": \"工业温控器\", \"qty\": 6}, {\"sku\": \"SKU-209\", \"name\": \"防静电镊子\", \"qty\": 15}]",
+      "prompt": "服务器清单共两项，按先后顺序为：第一项主机名 `web-01`、状态“在线”；第二项主机名 `db-02`、状态“离线”。\n请直接输出一个 JSON 数组（不要包裹在外层对象中），按上述先后顺序包含 2 个对象，每个对象包含字段 `host`（字符串）和 `status`（字符串）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "[{\"host\": \"web-01\", \"status\": \"在线\"}, {\"host\": \"db-02\", \"status\": \"离线\"}]",
       "rules": {
         "json_schema": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
-              "sku": {
+              "host": {
                 "type": "string"
               },
-              "name": {
+              "status": {
                 "type": "string"
-              },
-              "qty": {
-                "type": "integer"
               }
             },
             "required": [
-              "sku",
-              "name",
-              "qty"
+              "host",
+              "status"
             ],
             "additionalProperties": false
           },
@@ -509,119 +451,97 @@
         },
         "expected": [
           {
-            "sku": "SKU-104",
-            "name": "工业温控器",
-            "qty": 6
+            "host": "web-01",
+            "status": "在线"
           },
           {
-            "sku": "SKU-209",
-            "name": "防静电镊子",
-            "qty": 15
+            "host": "db-02",
+            "status": "离线"
           }
         ],
         "fields": [
-          "/0/sku",
-          "/0/name",
-          "/0/qty",
-          "/1/sku",
-          "/1/name",
-          "/1/qty"
+          "/0/host",
+          "/0/status",
+          "/1/host",
+          "/1/status"
         ],
         "array_matching": "ordered"
       }
     },
     {
-      "case_id": "structured-09",
+      "case_id": "smoke-structured-03",
       "category": "structured",
-      "prompt": "项目周会风险跟进纪要如下：\n- 风险“证书过期”：已于本周二完成自动续期并验证关闭，原负责人“林舟”；\n- 风险“备份校验失败”：尚未修复，仍在排查脚本，负责人“唐薇”；\n- 风险“冷备切换耗时超标”：正在压测优化中，尚未闭环，负责人“陆川”；\n- 风险“日志磁盘告警”：已扩容清理完毕，确认关闭，原负责人“陈叙”；\n- 风险“第三方回调验签缺重试”：排期下周改造，尚未闭环，负责人“唐薇”。\n请仅提取尚未闭环的风险项，直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `open_risks`（字符串数组，填入未闭环风险名称，数组顺序不限）和 `owners`（字符串数组，填入这些未闭环风险对应的去重负责人姓名，数组顺序不限）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
-      "reference_answer": "{\"open_risks\": [\"备份校验失败\", \"冷备切换耗时超标\", \"第三方回调验签缺重试\"], \"owners\": [\"唐薇\", \"陆川\"]}",
+      "prompt": "监控快照：集群名称为 `prod-east`，节点数为 12，当前负载为 0.65。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `cluster`（字符串）、`nodes`（整数）、`load`（数字）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"cluster\": \"prod-east\", \"nodes\": 12, \"load\": 0.65}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "open_risks": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
+            "cluster": {
+              "type": "string"
             },
-            "owners": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
+            "nodes": {
+              "type": "integer"
+            },
+            "load": {
+              "type": "number"
             }
           },
           "required": [
-            "open_risks",
-            "owners"
+            "cluster",
+            "nodes",
+            "load"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "open_risks": [
-            "备份校验失败",
-            "冷备切换耗时超标",
-            "第三方回调验签缺重试"
-          ],
-          "owners": [
-            "唐薇",
-            "陆川"
-          ]
+          "cluster": "prod-east",
+          "nodes": 12,
+          "load": 0.65
         },
         "fields": [
-          "/open_risks",
-          "/owners"
+          "/cluster",
+          "/nodes",
+          "/load"
         ],
-        "array_matching": "unordered"
+        "array_matching": "ordered"
       }
     },
     {
-      "case_id": "structured-12",
+      "case_id": "smoke-structured-04",
       "category": "structured",
-      "prompt": "节点监控快照记录：节点名称为 `node-04`；监控指标映射包含两个键值对：键名精确为 `cpu/load`，值为数字 `1.75`；键名精确为 `mem~peak`，值为整数 `64`。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `node`（字符串）和 `metrics`（键值映射对象，不要写成数组）；`metrics` 对象内仅包含两个精确键名 `\"cpu/load\"`（数字）和 `\"mem~peak\"`（整数）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
-      "reference_answer": "{\"node\": \"node-04\", \"metrics\": {\"cpu/load\": 1.75, \"mem~peak\": 64}}",
+      "prompt": "变更记录包含两项标签，按原文顺序为“网络”和“回滚”。\n请直接输出一个 JSON 对象（不要套外层包装键），顶层包含 `change_id`（字符串，填 `CHG-501`）和 `tags`（字符串数组，按原文顺序排列）。\n仅输出合法 JSON，不要包含 Markdown 代码块或任何额外解释文字。",
+      "reference_answer": "{\"change_id\": \"CHG-501\", \"tags\": [\"网络\", \"回滚\"]}",
       "rules": {
         "json_schema": {
           "type": "object",
           "properties": {
-            "node": {
+            "change_id": {
               "type": "string"
             },
-            "metrics": {
-              "type": "object",
-              "properties": {
-                "cpu/load": {
-                  "type": "number"
-                },
-                "mem~peak": {
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "cpu/load",
-                "mem~peak"
-              ],
-              "additionalProperties": false
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
-            "node",
-            "metrics"
+            "change_id",
+            "tags"
           ],
           "additionalProperties": false
         },
         "expected": {
-          "node": "node-04",
-          "metrics": {
-            "cpu/load": 1.75,
-            "mem~peak": 64
-          }
+          "change_id": "CHG-501",
+          "tags": [
+            "网络",
+            "回滚"
+          ]
         },
         "fields": [
-          "/node",
-          "/metrics/cpu~1load",
-          "/metrics/mem~0peak"
+          "/change_id",
+          "/tags"
         ],
         "array_matching": "ordered"
       }

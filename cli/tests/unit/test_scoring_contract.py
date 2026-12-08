@@ -342,3 +342,37 @@ def test_zh_core_instruction_line_binding_and_exact_rounded_math():
     assert score_case(by_id["math-13"], "57.38%", CORE_POLICY)["quality_state"] == "pass"
     assert score_case(by_id["math-13"], "57.37%", CORE_POLICY)["quality_state"] == "fail"
     assert score_case(by_id["math-13"], "57.39%", CORE_POLICY)["quality_state"] == "fail"
+
+
+def _core_case(case_id):
+    return next(c for c in CORE_BUNDLE["cases"] if c["case_id"] == case_id)
+
+
+@pytest.mark.parametrize("case_id", ["instruction-17", "instruction-18", "instruction-20"])
+def test_indented_reference_passes_only_under_declared_line_policy(case_id):
+    task = _core_case(case_id)
+    indented = "\n".join(f"  {line}" for line in task["reference_answer"].split("\n"))
+    states = {
+        version: score_case(task, indented, CORE_POLICY, version=version)["quality_state"]
+        for version in ("phase2.v3", "phase2.v2", "phase2.v1")
+    }
+    assert states == {"phase2.v3": "pass", "phase2.v2": "fail", "phase2.v1": "fail"}
+
+
+@pytest.mark.parametrize(
+    "case_id,filler",
+    [
+        (
+            "instruction-13",
+            "边缘节点本地存储高频访问数据，一致性靠版本号校验保障。\n第二行随便写一点内容凑够长度。\n第三行也随便写一点内容。",
+        ),
+        (
+            "instruction-18",
+            "项目=云杉风控路由网关压测\n版本=v3.2.0\n状态=全部核心指标通过验收\n耗时=42ms\n结论=" + "好" * 42,
+        ),
+    ],
+)
+def test_filler_answers_no_longer_pass_content_constrained_cases(case_id, filler):
+    task = _core_case(case_id)
+    assert score_case(task, task["reference_answer"], CORE_POLICY)["quality_state"] == "pass"
+    assert score_case(task, filler, CORE_POLICY)["quality_state"] == "fail"

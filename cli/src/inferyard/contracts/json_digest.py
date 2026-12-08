@@ -15,7 +15,7 @@ type JSONRecord = dict[str, JSONValue]
 type JSONRows = list[JSONRecord]
 
 HEX_DIGITS = frozenset("0123456789abcdef")
-SCORER_VERSION = "phase2.v1"
+SCORER_VERSION = "phase2.v3"
 
 SOURCE = "macos.iokit.power-policy.v1"
 LEGACY_SOURCE = "macos.pmset.power-policy.v1"
