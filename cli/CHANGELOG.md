@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.45
+
+- chore(models,catalog,report): refresh macOS/Windows/Linux zh-core v3.1.0 evidence and key on benchmark versions (#453)
+- feat(catalog,skills): add ModelScope mirror probing to catalog add and model-curation skill (#454)
+- feat(studio): add built-in model chat with SSE streaming and persistence (#452)
+
 ## 0.0.44
 
 - fix(benchmarks,cli): apply declared line policy in scorer v3 and tighten zh-core v3 content checks (#450)
