@@ -52,7 +52,7 @@ class MLXBackend(legacy.MLXBackend):
     def __init__(self, model_path, max_model_len):
         super().__init__(model_path, max_model_len=validate_context(max_model_len))
 
-    def prepare_prompt(self, prompt, max_tokens, *, enable_thinking=None):
+    def prepare_prompt(self, prompt: str | list[int], max_tokens: int, *, enable_thinking: bool | None = None) -> list[int]:
         if type(prompt) is list or enable_thinking is None:
             return super().prepare_prompt(prompt, max_tokens)
         try:
@@ -61,6 +61,7 @@ class MLXBackend(legacy.MLXBackend):
             )
         except TypeError:
             return super().prepare_prompt(prompt, max_tokens)
+        tokens = legacy._normalize_tokens(tokens)
         if type(tokens) is not list:
             raise ValueError("prompt_tokens_out_of_bounds")
         return super().prepare_prompt(tokens, max_tokens)

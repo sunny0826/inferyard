@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-qwen4-35b-a3b-uncensored-abiray-i1-q4km",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "metal"
+      ],
+      "suite": "zh-core",
+      "bundle_version": "3.1.0",
+      "scorer_version": "phase2.v3",
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 35641655296,
+      "hardware_label": "Apple M5 Pro 64GB",
+      "source_run_id": "qwen4-cur-20261208-w2-mac",
+      "passed": 76,
+      "total": 120,
+      "pass_rate": 0.6333,
+      "speed_tps": 67.5,
+      "measured_at": "2026-12-08T10:25:25.664373+00:00"
+    }
+  ]
+}

@@ -472,8 +472,8 @@
       "featured_rank": 97,
       "status": "active",
       "summary": {
-        "en": "Qwen4-35B-A3B flagship MoE: 84/120 at 75.4 tok/s on Strata Balanced+MTP, and 83/120 on llama.cpp UD-Q6_K_XL.",
-        "zh-Hans": "Qwen4-35B-A3B 旗舰 MoE：Strata Balanced+MTP 达 84/120（75.4 tok/s），官方 llama.cpp UD-Q6_K_XL 达 83/120。"
+        "en": "Qwen4-35B-A3B flagship MoE: 84/120 on Strata Balanced+MTP (75.4 tok/s) and llama.cpp UD-IQ4_XS (60.9 tok/s) / Q8_0 (49.4 tok/s), plus 80/120 at 18.9 GiB RSS on MLX-4bit.",
+        "zh-Hans": "Qwen4-35B-A3B 旗舰 MoE：Strata Balanced+MTP（75.4 tok/s）与 llama.cpp UD-IQ4_XS（60.9 tok/s）/ Q8_0（49.4 tok/s）同达 84/120，MLX-4bit 以 18.9 GiB 内存取得 80/120。"
       },
       "artifacts": [
         {
@@ -575,6 +575,257 @@
           "note": {
             "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
             "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-ud-q4kxl",
+          "title": {
+            "en": "Qwen4-35B-A3B-UD-Q4_K_XL (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-UD-Q4_K_XL（GGUF）"
+          },
+          "summary": {
+            "en": "Unsloth Dynamic 4-bit XL 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 82/120 at 55.4 tok/s decode and 36.4 GiB RSS on 64 GiB Apple Silicon.",
+            "zh-Hans": "Unsloth 动态 4-bit XL 双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：在 64 GiB Apple Silicon 上取得 82/120、55.4 tok/s 解码与 36.4 GiB 内存。"
+          },
+          "format": "gguf",
+          "quantization": "UD-Q4_K_XL",
+          "publisher": "Unsloth",
+          "platform": "any",
+          "download_bytes": 36239364384,
+          "sources": {
+            "hf": {
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+              "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+            },
+            "modelscope": {
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
+              "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 51539607552,
+              "min_disk_bytes": 42949672960,
+              "estimated_mem_bytes": 39051182080,
+              "recommended_context": 8192,
+              "quality_rank": 91,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on"
+              ]
+            }
+          ],
+          "sha256": "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading for the 2nd PLE shard).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载第 2 分片词表）。"
+          },
+          "legacy_pool": "fallback_models"
+        },
+        {
+          "id": "model-qwen4-35b-a3b-ud-iq4xs",
+          "title": {
+            "en": "Qwen4-35B-A3B-UD-IQ4_XS (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-UD-IQ4_XS（GGUF）"
+          },
+          "summary": {
+            "en": "Unsloth Dynamic IQ4_XS 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 84/120 at 60.9 tok/s decode and 32.3 GiB RSS on 64 GiB Apple Silicon.",
+            "zh-Hans": "Unsloth 动态 IQ4_XS 双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：在 64 GiB Apple Silicon 上取得 84/120、60.9 tok/s 解码与 32.3 GiB 内存。"
+          },
+          "format": "gguf",
+          "quantization": "UD-IQ4_XS",
+          "publisher": "Unsloth",
+          "platform": "any",
+          "download_bytes": 32036540704,
+          "sources": {
+            "hf": {
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+              "path": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+            },
+            "modelscope": {
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
+              "path": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 45097156608,
+              "min_disk_bytes": 38654705664,
+              "estimated_mem_bytes": 34711633920,
+              "recommended_context": 8192,
+              "quality_rank": 94,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on"
+              ]
+            }
+          ],
+          "sha256": "513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading for the 2nd PLE shard).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载第 2 分片词表）。"
+          },
+          "legacy_pool": "fallback_models"
+        },
+        {
+          "id": "model-qwen4-35b-a3b-q8-0",
+          "title": {
+            "en": "Qwen4-35B-A3B-Q8_0 (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-Q8_0（GGUF）"
+          },
+          "summary": {
+            "en": "Near-lossless 8-bit 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 84/120 at 49.4 tok/s decode and 47.1 GiB RSS on 64 GiB Apple Silicon.",
+            "zh-Hans": "近无损 8 位双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：在 64 GiB Apple Silicon 上取得 84/120、49.4 tok/s 解码与 47.1 GiB 内存。"
+          },
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "publisher": "Unsloth",
+          "platform": "any",
+          "download_bytes": 59993231392,
+          "sources": {
+            "hf": {
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+              "path": "Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf"
+            },
+            "modelscope": {
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "6b94cc330b7c7dad0baf05766125191a48269cd8",
+              "path": "Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 64424509440,
+              "min_disk_bytes": 68719476736,
+              "estimated_mem_bytes": 50561859584,
+              "recommended_context": 8192,
+              "quality_rank": 92,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on",
+                "-ctk",
+                "q8_0",
+                "-ctv",
+                "q8_0"
+              ]
+            }
+          ],
+          "sha256": "f39d36937454185d1b29cd90efba3a00ab83ff99e21dccd63df153948a8909f8",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on -ctk q8_0 -ctv q8_0; keep default mmap so the 20 GiB n-gram table streams on demand.",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on -ctk q8_0 -ctv q8_0，保持默认 mmap 按需读取 20 GiB n-gram 词表。"
+          },
+          "legacy_pool": "fallback_models"
+        },
+        {
+          "id": "model-qwen4-35b-a3b-gsq-rco-iq3xxs-strata",
+          "title": {
+            "en": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata（GGUF）"
+          },
+          "summary": {
+            "en": "All-in-one 26.8 GiB 2-shard GSQ-RCO IQ3_XXS GGUF (Strata-patched, IQ4_NL PLE): 77/120 at 62.3 tok/s decode and 28.9 GiB RSS on llama.cpp.",
+            "zh-Hans": "26.8 GiB 二合一双分片 GSQ-RCO IQ3_XXS GGUF（Strata 补丁 + IQ4_NL 词表）：在 llama.cpp 上取得 77/120、62.3 tok/s 解码与 28.9 GiB 内存。"
+          },
+          "format": "gguf",
+          "quantization": "GSQ-RCO-IQ3_XXS",
+          "publisher": "lethalbeats",
+          "platform": "any",
+          "download_bytes": 28731699680,
+          "sources": {
+            "hf": {
+              "repo": "lethalbeats/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata-GGUF",
+              "revision": "3c9e62334ef0df87d00e0b7859d89f54e4af3faa",
+              "path": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata-00001-of-00002.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 38654705664,
+              "min_disk_bytes": 34359738368,
+              "estimated_mem_bytes": 31061999616,
+              "recommended_context": 8192,
+              "quality_rank": 87,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on"
+              ]
+            }
+          ],
+          "sha256": "b77d0fb606930a7749d54c8670eb5e44c2d59ef97da982da87a4d4c2aa7ecd94",
+          "note": {
+            "en": "Runs natively on official llama.cpp b12969+ with -fa on and is patched for Strata compatibility.",
+            "zh-Hans": "可直接运行于官方 llama.cpp b12969+（推荐 -fa on），并已针对 Strata 引擎做兼容修补。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-mlx-4bit",
+          "title": {
+            "en": "Qwen4-35B-A3B-MLX-4bit (Unsloth MLX)",
+            "zh-Hans": "Qwen4-35B-A3B-MLX-4bit（Unsloth MLX）"
+          },
+          "summary": {
+            "en": "Unsloth 4-bit MLX Qwen4-35B-A3B with SSD-offloaded n-gram table: 80/120 at 42.2 tok/s output and only 18.9 GiB RSS via mlx-lm + mlx-vlm 0.8.4.",
+            "zh-Hans": "Unsloth 4-bit MLX Qwen4-35B-A3B（支持 n-gram 词表按需卸载）：经 mlx-lm + mlx-vlm 0.8.4 仅占 18.9 GiB 内存即取得 80/120 与 42.2 tok/s 输出吞吐。"
+          },
+          "format": "directory",
+          "quantization": "4-bit",
+          "publisher": "Unsloth",
+          "platform": "darwin/arm64",
+          "download_bytes": 35463045802,
+          "sources": {
+            "hf": {
+              "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+              "revision": "ee9d210744422f9c29214c69ad16ac2f13e0b115"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 30064771072,
+              "min_disk_bytes": 40802189312,
+              "estimated_mem_bytes": 20251213824,
+              "recommended_context": 8192,
+              "quality_rank": 90,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Directory model · mlx-lm (requires Apple Silicon mlx-lm venv with mlx-vlm>=0.8.4 for qwen4_moe architecture).",
+            "zh-Hans": "目录模型 · mlx-lm（需在 Apple Silicon 的 mlx-lm 虚拟环境中安装 mlx-vlm>=0.8.4 以支持 qwen4_moe 架构）。"
           }
         }
       ]
@@ -2776,6 +3027,420 @@
             }
           ],
           "sha256": "ed5fa30c487b282ec156c29062f1222e5c20875a944ac98289dbd242e947f747"
+        }
+      ]
+    },
+    {
+      "id": "qwen4-35b-a3b-uncensored",
+      "title": "Qwen4-35B-A3B-Uncensored",
+      "publisher": "Community",
+      "architecture": "Qwen4-MoE",
+      "params": "35B-A3B",
+      "max_context": 131072,
+      "intents": [
+        "balanced",
+        "coding",
+        "quality"
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "coding",
+        "tool_use"
+      ],
+      "featured_rank": 75,
+      "status": "active",
+      "summary": {
+        "en": "Community refusal-ablated Qwen4-35B-A3B MoE builds: AtomicChat MLX-AD-6bit leads at 82/120 (41.0 tok/s), AtomicChat GGUF AD-Q4_K_M scores 79/120, and Kitani Q4_K_M reaches 68.9 tok/s.",
+        "zh-Hans": "社区去拒答版 Qwen4-35B-A3B MoE 合集：AtomicChat MLX-AD-6bit 以 82/120（41.0 tok/s）领跑，GGUF 组 AtomicChat AD-Q4_K_M 达 79/120，Kitani Q4_K_M 解码达 68.9 tok/s。"
+      },
+      "artifacts": [
+        {
+          "id": "model-qwen4-35b-a3b-uncensored-atomicchat-ad-q4km",
+          "title": {
+            "en": "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M (AtomicChat GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M（AtomicChat GGUF）"
+          },
+          "summary": {
+            "en": "AtomicChat single-file AD-Q4_K_M GGUF uncensored Qwen4-35B-A3B: 79/120 (15/20 instruction) at 54.9 tok/s decode and 35.4 GiB RSS.",
+            "zh-Hans": "AtomicChat 单文件 AD-Q4_K_M GGUF 去拒答版 Qwen4-35B-A3B：取得 79/120（指令遵循 15/20）、54.9 tok/s 解码与 35.4 GiB 内存。"
+          },
+          "format": "gguf",
+          "quantization": "AD-Q4_K_M",
+          "publisher": "AtomicChat",
+          "platform": "any",
+          "download_bytes": 38576714432,
+          "sources": {
+            "hf": {
+              "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+              "revision": "ee8ecdc2c786205fc3e46bb1ed9057225c36febf",
+              "path": "recompute-20261205/gguf/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 51539607552,
+              "min_disk_bytes": 45097156608,
+              "estimated_mem_bytes": 38004703232,
+              "recommended_context": 8192,
+              "quality_rank": 84,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on"
+              ]
+            }
+          ],
+          "sha256": "d690cfa5e90615c02eea9a72c58ab7fccbbf087a94f710f15adc2f05fbf97ed0",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-uncensored-abiray-i1-q4km",
+          "title": {
+            "en": "Qwen4-35B-A3B-Uncensored-i1-Q4_K_M (Abiray GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-Uncensored-i1-Q4_K_M（Abiray GGUF）"
+          },
+          "summary": {
+            "en": "Abiray imatrix Q4_K_M GGUF uncensored Qwen4-35B-A3B: 76/120 at 67.5 tok/s decode and 33.2 GiB RSS.",
+            "zh-Hans": "Abiray imatrix Q4_K_M GGUF 去拒答版 Qwen4-35B-A3B：取得 76/120、67.5 tok/s 解码与 33.2 GiB 内存。"
+          },
+          "format": "gguf",
+          "quantization": "i1-Q4_K_M",
+          "publisher": "Abiray",
+          "platform": "any",
+          "download_bytes": 36010059616,
+          "sources": {
+            "hf": {
+              "repo": "Abiray/Qwen4-35B-A3B-Uncensored-abliterated-i1-GGUF",
+              "revision": "f9ebb3e9b658c49927a4b7b45891cf0bc307ef2c",
+              "path": "Qwen4-35B-A3B-Uncensored-i1-Q4_K_M.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 47244640256,
+              "min_disk_bytes": 42949672960,
+              "estimated_mem_bytes": 35641655296,
+              "recommended_context": 8192,
+              "quality_rank": 80,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on"
+              ]
+            }
+          ],
+          "sha256": "a44ba6d6eeadc48a0f8f6d01e2ab7ab9ac2cc1abc3f727bda67fffa63bbf5922",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-uncensored-kitani-q4km",
+          "title": {
+            "en": "Qwen4-35B-A3B-Uncensored-Q4_K_M (Kitani Heretic GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-Uncensored-Q4_K_M（Kitani Heretic GGUF）"
+          },
+          "summary": {
+            "en": "Kitani Heretic Q4_K_M GGUF uncensored Qwen4-35B-A3B: fastest uncensored GGUF at 68.9 tok/s decode with 77/120 and 33.5 GiB RSS.",
+            "zh-Hans": "Kitani Heretic Q4_K_M GGUF 去拒答版 Qwen4-35B-A3B：无审查 GGUF 解码最快达 68.9 tok/s，得分 77/120，进程内存 33.5 GiB。"
+          },
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "publisher": "Kitani",
+          "platform": "any",
+          "download_bytes": 36078191808,
+          "sources": {
+            "hf": {
+              "repo": "kitaniai/Qwen4-35B-A3B-Uncensored-GGUF",
+              "revision": "4701ec8c1c1ed131546f1d7614e46fdf4d8f3a76",
+              "path": "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 47244640256,
+              "min_disk_bytes": 42949672960,
+              "estimated_mem_bytes": 35974397952,
+              "recommended_context": 8192,
+              "quality_rank": 81,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on"
+              ]
+            }
+          ],
+          "sha256": "0cc53fa2c69aee9fbcc70d182060684374156da5d91274f915ddb0189ecb2ded",
+          "note": {
+            "en": "Companion GGUF edition of kitaniai/Qwen4-35B-A3B-Uncensored; requires official llama.cpp b12969+ with -fa on.",
+            "zh-Hans": "对应 kitaniai/Qwen4-35B-A3B-Uncensored 的配套 GGUF 版；需官方 llama.cpp b12969+ 并推荐 -fa on。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-uncensored-mlx-ad-2bit",
+          "title": {
+            "en": "Qwen4-35B-A3B-Uncensored-MLX-AD-2bit (AtomicChat MLX)",
+            "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-2bit（AtomicChat MLX）"
+          },
+          "summary": {
+            "en": "AtomicChat 2-bit MLX uncensored Qwen4-35B-A3B: 19.0 GiB download reaching 52.4 tok/s output, but heavy quantization drops zh-core to 39/120.",
+            "zh-Hans": "AtomicChat 2-bit MLX 去拒答版 Qwen4-35B-A3B：19.0 GiB 极小体积、输出 52.4 tok/s，但极低比特量化导致 zh-core 降至 39/120。"
+          },
+          "format": "directory",
+          "quantization": "AD-2bit",
+          "publisher": "AtomicChat",
+          "platform": "darwin/arm64",
+          "download_bytes": 20384585721,
+          "sources": {
+            "hf": {
+              "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-2bit",
+              "revision": "b7da3072ea300a5d8fe256d7e7735523779e232a"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 25769803776,
+              "min_disk_bytes": 25769803776,
+              "estimated_mem_bytes": 20791721984,
+              "recommended_context": 8192,
+              "quality_rank": 40,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Directory model · mlx-lm (requires Apple Silicon mlx-lm venv with mlx-vlm>=0.8.4 for qwen4_moe architecture).",
+            "zh-Hans": "目录模型 · mlx-lm（需在 Apple Silicon 的 mlx-lm 虚拟环境中安装 mlx-vlm>=0.8.4 以支持 qwen4_moe 架构）。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-uncensored-mlx-ad-3bit",
+          "title": {
+            "en": "Qwen4-35B-A3B-Uncensored-MLX-AD-3bit (AtomicChat MLX)",
+            "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-3bit（AtomicChat MLX）"
+          },
+          "summary": {
+            "en": "AtomicChat 3-bit MLX uncensored Qwen4-35B-A3B: compact 25.1 GiB download scoring 70/120 at 45.9 tok/s output and 19.6 GiB RSS.",
+            "zh-Hans": "AtomicChat 3-bit MLX 去拒答版 Qwen4-35B-A3B：25.1 GiB 轻量下载，取得 70/120、45.9 tok/s 输出吞吐与 19.6 GiB 内存。"
+          },
+          "format": "directory",
+          "quantization": "AD-3bit",
+          "publisher": "AtomicChat",
+          "platform": "darwin/arm64",
+          "download_bytes": 26971174768,
+          "sources": {
+            "hf": {
+              "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-3bit",
+              "revision": "2b0061e56a8c382724a0bd681b47ff2903dea741"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 30064771072,
+              "min_disk_bytes": 32212254720,
+              "estimated_mem_bytes": 21030813696,
+              "recommended_context": 8192,
+              "quality_rank": 72,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Directory model · mlx-lm (requires Apple Silicon mlx-lm venv with mlx-vlm>=0.8.4 for qwen4_moe architecture).",
+            "zh-Hans": "目录模型 · mlx-lm（需在 Apple Silicon 的 mlx-lm 虚拟环境中安装 mlx-vlm>=0.8.4 以支持 qwen4_moe 架构）。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-uncensored-mlx-ad-4bit",
+          "title": {
+            "en": "Qwen4-35B-A3B-Uncensored-MLX-AD-4bit (AtomicChat MLX)",
+            "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-4bit（AtomicChat MLX）"
+          },
+          "summary": {
+            "en": "AtomicChat 4-bit MLX uncensored Qwen4-35B-A3B: 78/120 (15/20 instruction) at 42.6 tok/s output with only 16.2 GiB RSS.",
+            "zh-Hans": "AtomicChat 4-bit MLX 去拒答版 Qwen4-35B-A3B：仅占 16.2 GiB 内存即取得 78/120（指令遵循 15/20）与 42.6 tok/s 输出吞吐。"
+          },
+          "format": "directory",
+          "quantization": "AD-4bit",
+          "publisher": "AtomicChat",
+          "platform": "darwin/arm64",
+          "download_bytes": 35571129503,
+          "sources": {
+            "hf": {
+              "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit",
+              "revision": "eb5bbd49cd6fdd1474395e621c7ef3856ee22d3d"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 25769803776,
+              "min_disk_bytes": 40802189312,
+              "estimated_mem_bytes": 17412702208,
+              "recommended_context": 8192,
+              "quality_rank": 83,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Directory model · mlx-lm (requires Apple Silicon mlx-lm venv with mlx-vlm>=0.8.4 for qwen4_moe architecture).",
+            "zh-Hans": "目录模型 · mlx-lm（需在 Apple Silicon 的 mlx-lm 虚拟环境中安装 mlx-vlm>=0.8.4 以支持 qwen4_moe 架构）。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-uncensored-mlx-ad-5bit",
+          "title": {
+            "en": "Qwen4-35B-A3B-Uncensored-MLX-AD-5bit (AtomicChat MLX)",
+            "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-5bit（AtomicChat MLX）"
+          },
+          "summary": {
+            "en": "AtomicChat 5-bit MLX uncensored Qwen4-35B-A3B: 78/120 at 41.3 tok/s output via mlx-lm + mlx-vlm 0.8.4.",
+            "zh-Hans": "AtomicChat 5-bit MLX 去拒答版 Qwen4-35B-A3B：经 mlx-lm + mlx-vlm 0.8.4 取得 78/120 与 41.3 tok/s 输出吞吐。"
+          },
+          "format": "directory",
+          "quantization": "AD-5bit",
+          "publisher": "AtomicChat",
+          "platform": "darwin/arm64",
+          "download_bytes": 40144353364,
+          "sources": {
+            "hf": {
+              "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-5bit",
+              "revision": "01507c8259d111bcab0be61f8583bf32f19e4e67"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 51539607552,
+              "min_disk_bytes": 45097156608,
+              "estimated_mem_bytes": 42949672960,
+              "recommended_context": 8192,
+              "quality_rank": 82,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Directory model · mlx-lm (requires Apple Silicon mlx-lm venv with mlx-vlm>=0.8.4 for qwen4_moe architecture).",
+            "zh-Hans": "目录模型 · mlx-lm（需在 Apple Silicon 的 mlx-lm 虚拟环境中安装 mlx-vlm>=0.8.4 以支持 qwen4_moe 架构）。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-uncensored-mlx-ad-6bit",
+          "title": {
+            "en": "Qwen4-35B-A3B-Uncensored-MLX-AD-6bit (AtomicChat MLX)",
+            "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-6bit（AtomicChat MLX）"
+          },
+          "summary": {
+            "en": "AtomicChat 6-bit MLX uncensored Qwen4-35B-A3B: top uncensored score at 82/120 with 41.0 tok/s output via mlx-lm + mlx-vlm 0.8.4.",
+            "zh-Hans": "AtomicChat 6-bit MLX 去拒答版 Qwen4-35B-A3B：无审查组最高分 82/120，经 mlx-lm + mlx-vlm 0.8.4 取得 41.0 tok/s 输出吞吐。"
+          },
+          "format": "directory",
+          "quantization": "AD-6bit",
+          "publisher": "AtomicChat",
+          "platform": "darwin/arm64",
+          "download_bytes": 46730942672,
+          "sources": {
+            "hf": {
+              "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-6bit",
+              "revision": "e1f36b96757562752ee4e2367ff3472fa4478d76"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 60129542144,
+              "min_disk_bytes": 51539607552,
+              "estimated_mem_bytes": 49392123904,
+              "recommended_context": 8192,
+              "quality_rank": 86,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Directory model · mlx-lm (requires Apple Silicon mlx-lm venv with mlx-vlm>=0.8.4 for qwen4_moe architecture).",
+            "zh-Hans": "目录模型 · mlx-lm（需在 Apple Silicon 的 mlx-lm 虚拟环境中安装 mlx-vlm>=0.8.4 以支持 qwen4_moe 架构）。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-uncensored-mlx-ad-8bit",
+          "title": {
+            "en": "Qwen4-35B-A3B-Uncensored-MLX-AD-8bit (AtomicChat MLX)",
+            "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-8bit（AtomicChat MLX）"
+          },
+          "summary": {
+            "en": "AtomicChat 8-bit MLX uncensored Qwen4-35B-A3B (55.8 GiB): exceeds default 64 GiB macOS Metal wired limit (51.84 GiB); requires 96 GiB+ Apple Silicon or raised iogpu.wired_limit_mb.",
+            "zh-Hans": "AtomicChat 8-bit MLX 去拒答版 Qwen4-35B-A3B（55.8 GiB）：超出 64 GiB macOS 默认 Metal 推荐上限（51.84 GiB），建议 96 GiB+ Apple Silicon 或调高 iogpu.wired_limit_mb 后运行。"
+          },
+          "format": "directory",
+          "quantization": "AD-8bit",
+          "publisher": "AtomicChat",
+          "platform": "darwin/arm64",
+          "download_bytes": 59904120696,
+          "sources": {
+            "hf": {
+              "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-8bit",
+              "revision": "3001b59220d0f2d1f72adc9a33bec9e36e64d8a4"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 103079215104,
+              "min_disk_bytes": 68719476736,
+              "estimated_mem_bytes": 68719476736,
+              "recommended_context": 8192,
+              "quality_rank": 85,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Requires mlx-lm venv with mlx-vlm>=0.8.4. Blocked during zh-smoke on 64 GiB macOS at default iogpu.wired_limit_mb=0 (available RAM dropped to 2.31 GiB); use 96 GiB+ or raise wired limit.",
+            "zh-Hans": "需在 mlx-lm 虚拟环境中安装 mlx-vlm>=0.8.4。64 GiB macOS 默认 iogpu.wired_limit_mb=0 下冒烟首题耗尽可用内存（跌至 2.31 GiB）受阻，需 96 GiB+ 或调高 wired limit。"
+          }
         }
       ]
     }

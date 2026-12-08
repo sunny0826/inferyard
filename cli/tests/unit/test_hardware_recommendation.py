@@ -59,7 +59,7 @@ def test_recommend_starter_macos_m5_pro_64g_picks_benchmarked_mlx_and_vllm():
     assert (rec["status"], rec["engine"], rec["model_id"], rec["reason"]) == ("recommended", "mlx-lm", "model-gemma4-31b-mlx-4bit", "benchmark_hardware_fit")
     assert (rec["benchmark"]["passed"], rec["benchmark"]["total"], rec["benchmark"]["speed_tps"]) == (89, 120, 11.68)
     assert "xcode_clt_missing" not in rec["notes"] and rec["polystrata_models"]
-    assert [a["model_id"] for a in rec["alternatives"]] == ["model-gemma4-26b-a4b-mlx-4bit", "model-qwen4-35b-a3b-ud-q6kxl", "model-qwen3.5-9b-mlx-4bit"]
+    assert [a["model_id"] for a in rec["alternatives"]] == ["model-gemma4-26b-a4b-mlx-4bit", "model-qwen4-35b-a3b-ud-iq4xs", "model-qwen3.5-9b-mlx-4bit"]
     rec_32g = recommend_starter({**_darwin_m5_pro_64g(), "memory_total_bytes": 32 * GIB, "memory_available_bytes": 24 * GIB})
     assert any(a["engine"] == "vllm" and a["model_id"] == "model-gpt-oss-20b-mxfp4-q8" for a in rec_32g["alternatives"])
 
