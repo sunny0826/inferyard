@@ -30,4 +30,4 @@
 - **工具链说明**：
   - `NInfer 0.19.1`（`Qwen3.5-4B-MTP`）在 `0.0.44` `matrix` 链路仍触发 `unsupported_platform`；
   - `0.0.44` 已修复此前 `0.0.43` 的 CUDA 后端误记问题，本次三条通过记录在 `studio.json` 中均正确归属 `backend=cuda`。
-- **目录证据同步**：`model-qwen3-14b-q4km`、`model-qwen3-8b-q4km` 与 `model-lfm2-8b-a1b-ud-q4kxl` 的 `zh-core` `v3.1.0` CUDA 实测证据已写入 `models/evidence/*.json`；未完成实测的模型保持待测状态。同期 macOS 实测参见 [macOS 64GB 统一内存本地推理测评报告](macos-batch-report.md)。
+- **目录证据同步**：`model-qwen3-14b-q4km`、`model-qwen3-8b-q4km` 与 `model-lfm2-8b-a1b-ud-q4kxl` 的 `zh-core` `v3.1.0` CUDA 实测证据已写入 `models/evidence/*.json`；未完成实测的模型保持待测状态。同期跨端实测参见 [macOS 64GB 统一内存本地推理测评报告](macos-batch-report.md) 与 [Linux 39GB 系统内存纯 CPU 本地推理测评报告](linux-batch-report.md)。

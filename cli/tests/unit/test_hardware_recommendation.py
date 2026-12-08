@@ -91,12 +91,14 @@ def test_recommend_starter_linux_mx550_2g_39g_picks_hybrid_offload_and_resident_
 def test_recommend_starter_cpu_high_vram_and_low_ram_hosts():
     rec = recommend_starter(_hw("Linux", 16, 80))
     assert (rec["backend"], rec["model_id"], rec["reason"]) == (
-        "cpu", "model-lfm2-8b-a1b-q4km", "fallback_llama_cpp_no_compatible_polystrata_gpu",
+        "cpu", "model-lfm2-8b-a1b-q4km", "benchmark_hardware_fit",
     )
-    assert "benchmark" not in rec
+    assert (rec["benchmark"]["passed"], rec["benchmark"]["total"], rec["benchmark"]["speed_tps"]) == (49, 120, 18.9)
     assert "-ngl" not in rec.get("recommended_args", [])
     by_id = {alt["model_id"]: alt for alt in rec["alternatives"]}
-    assert "benchmark" not in by_id["model-qwen3-4b-q4km"] and "recommended_args" not in by_id["model-qwen3-1.7b-q4km"]
+    assert (by_id["model-qwen3-4b-q4km"]["benchmark"]["passed"], by_id["model-qwen3-4b-q4km"]["benchmark"]["speed_tps"]) == (61, 7.05)
+    assert (by_id["model-qwen3-1.7b-q4km"]["benchmark"]["passed"], by_id["model-qwen3-1.7b-q4km"]["benchmark"]["speed_tps"]) == (39, 15.7)
+    assert "recommended_args" not in by_id["model-qwen3-1.7b-q4km"]
 
     pc = recommend_starter(_windows_rtx5090_32g_128g())
     assert (pc["status"], pc["engine"], pc["model_id"], pc["reason"]) == ("recommended", "polystrata", "polystrata-qwen38-iq3-s", "polystrata_hardware_fit")

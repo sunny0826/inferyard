@@ -294,6 +294,9 @@ def test_stale_v2_cache_falls_back_to_bundled_and_import_rejects_v2(tmp_path: Pa
 
     # 1. Stale cache with zh-core-v2 suite, missing bundle/scorer version, incompatible bundle major,
     #    or tool-version field (inferyard_version) must be ignored.
+    bundled_lfm = next(
+        a for f in load_catalog(use_cache=False)["models"] for a in f["artifacts"] if a["id"] == "model-lfm2-8b-a1b-q4km"
+    )
     for case_name, entry in (
         ("v2-suite", legacy_entry),
         ("missing-benchmark-versions", {**legacy_entry, "suite": "zh-core"}),
@@ -309,7 +312,8 @@ def test_stale_v2_cache_falls_back_to_bundled_and_import_rejects_v2(tmp_path: Pa
         loaded = load_catalog(use_cache=True, cache_dir=cache_dir)
         assert loaded["_source_kind"] == "bundled"
         lfm = next(a for f in loaded["models"] for a in f["artifacts"] if a["id"] == "model-lfm2-8b-a1b-q4km")
-        assert lfm["evidence"] == []
+        assert lfm["evidence"] == bundled_lfm["evidence"]
+        assert all("cuda" not in e["backends"] and e.get("hardware_label") != "MX550 2GB" for e in lfm["evidence"])
 
     # 2. import_evidence rejects zh-core-v2 and missing bundle_label on both Studio and matrix reports.
     models_dir = tmp_path / "models"

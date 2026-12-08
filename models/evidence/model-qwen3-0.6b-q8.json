@@ -20,6 +20,24 @@
       "pass_rate": 0.2083,
       "speed_tps": 232.11,
       "measured_at": "2026-12-08T06:16:34.626095+00:00"
+    },
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cpu"
+      ],
+      "suite": "zh-core",
+      "bundle_version": "3.1.0",
+      "scorer_version": "phase2.v3",
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 2868133888,
+      "hardware_label": "Intel Core i7-1255U + 38.8 GiB RAM",
+      "source_run_id": "zhcore-v31-20261208-linux",
+      "passed": 25,
+      "total": 120,
+      "pass_rate": 0.2083,
+      "speed_tps": 29.61,
+      "measured_at": "2026-12-08T08:48:29.270164+00:00"
     }
   ]
 }
