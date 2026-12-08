@@ -30,12 +30,16 @@ type hub struct {
 	wg       sync.WaitGroup
 	events   eventBus
 
-	pairing        *activePairing
-	pairRequests   map[string]*pendingPairing
-	pendingConns   map[net.Conn]struct{}
-	peers          map[string]*nodePeer
-	tunnels        map[string]*nodeTunnel
-	pendingStreams map[string]*pendingTunnelStream
+	pairing          *activePairing
+	pairRequests     map[string]*pendingPairing
+	pendingConns     map[net.Conn]struct{}
+	peers            map[string]controlPeer
+	candidates       map[string]*candidatePeer
+	migrationResults map[string]MigrationResult
+	migrationOrder   []string
+	v2Fenced         map[string]struct{}
+	tunnels          map[string]*nodeTunnel
+	pendingStreams   map[string]*pendingTunnelStream
 
 	certMu       sync.Mutex
 	startMu      sync.Mutex
@@ -43,6 +47,7 @@ type hub struct {
 	serverCert   tls.Certificate
 	discoveryMu  sync.Mutex
 	handshakeTTL time.Duration
+	candidateTTL time.Duration
 }
 
 func (h *hub) handshakeTimeout() time.Duration {
@@ -79,64 +84,85 @@ func (h *hub) Start(ctx context.Context) error {
 	}
 	h.startMu.Lock()
 	defer h.startMu.Unlock()
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
-		return fmt.Errorf("remote hub is closed")
+	startCtx, cancel, alreadyStarted, err := h.beginStart(ctx)
+	if err != nil || alreadyStarted {
+		return err
 	}
-	if h.started {
-		h.mu.Unlock()
-		return nil
-	}
-	startCtx, cancel := context.WithCancel(ctx)
-	h.ctx, h.cancel = startCtx, cancel
-	h.mu.Unlock()
 	if _, err := h.currentServerCertificate(); err != nil {
 		cancel()
 		return err
 	}
+	return h.finishStart(startCtx, cancel)
+}
+
+func (h *hub) beginStart(ctx context.Context) (context.Context, context.CancelFunc, bool, error) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return nil, nil, false, fmt.Errorf("remote hub is closed")
+	}
+	if h.started {
+		return nil, nil, true, nil
+	}
+	startCtx, cancel := context.WithCancel(ctx)
+	h.ctx, h.cancel = startCtx, cancel
+	return startCtx, cancel, false, nil
+}
+
+func (h *hub) finishStart(_ context.Context, cancel context.CancelFunc) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.closed {
 		cancel()
-		h.mu.Unlock()
 		return fmt.Errorf("remote hub is closed")
 	}
 	if h.started {
-		h.mu.Unlock()
 		return nil
 	}
 	baseListener, err := listenHub(h.cfg.ListenAddr)
 	if err != nil {
 		cancel()
-		h.mu.Unlock()
 		return fmt.Errorf("listen for remote hub: %w", err)
 	}
+	muxHTTP := newChanListener(baseListener.Addr())
+	httpLn, err := h.listenOptionalHTTPJoin()
+	if err != nil {
+		_ = muxHTTP.Close()
+		_ = baseListener.Close()
+		cancel()
+		return err
+	}
+	h.listener = baseListener
+	h.muxHTTP = muxHTTP
+	h.httpLn = httpLn
+	h.httpSrv = &http.Server{Handler: h.joinHTTPHandler(), ReadHeaderTimeout: 10 * time.Second}
+	h.udpConn = listenDiscoveryUDP(h.cfg.UDPJoinAddr, baseListener.Addr().String())
+	h.started = true
+	h.launchAcceptLoopsLocked(baseListener, muxHTTP, httpLn)
+	return nil
+}
+
+func (h *hub) listenOptionalHTTPJoin() (net.Listener, error) {
+	if h.cfg.HTTPJoinAddr == "" {
+		return nil, nil
+	}
+	httpLn, err := net.Listen("tcp", h.cfg.HTTPJoinAddr)
+	if err != nil {
+		return nil, fmt.Errorf("listen for pairing HTTP: %w", err)
+	}
+	return httpLn, nil
+}
+
+func (h *hub) launchAcceptLoopsLocked(baseListener net.Listener, muxHTTP *chanListener, httpLn net.Listener) {
 	tlsConfig := &tls.Config{
 		MinVersion:     tls.VersionTLS13,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return h.currentServerCertificate() },
 		ClientAuth:     tls.RequestClientCert,
 	}
-	h.listener = baseListener
-	h.muxHTTP = newChanListener(baseListener.Addr())
-	if h.cfg.HTTPJoinAddr != "" {
-		httpLn, err := net.Listen("tcp", h.cfg.HTTPJoinAddr)
-		if err != nil {
-			_ = h.muxHTTP.Close()
-			_ = baseListener.Close()
-			h.cancel()
-			h.mu.Unlock()
-			return fmt.Errorf("listen for pairing HTTP: %w", err)
-		}
-		h.httpLn = httpLn
-	}
-	h.httpSrv = &http.Server{Handler: h.joinHTTPHandler(), ReadHeaderTimeout: 10 * time.Second}
-	h.udpConn = listenDiscoveryUDP(h.cfg.UDPJoinAddr, baseListener.Addr().String())
-	h.started = true
 	h.wg.Add(1)
-	go h.acceptRawLoop(baseListener, tlsConfig, h.muxHTTP)
-	h.wg.Go(func() { _ = h.httpSrv.Serve(h.muxHTTP) })
-	if h.httpLn != nil {
-		httpLn := h.httpLn
+	go h.acceptRawLoop(baseListener, tlsConfig, muxHTTP)
+	h.wg.Go(func() { _ = h.httpSrv.Serve(muxHTTP) })
+	if httpLn != nil {
 		h.wg.Go(func() { _ = h.httpSrv.Serve(httpLn) })
 	}
 	if h.udpConn != nil {
@@ -144,8 +170,6 @@ func (h *hub) Start(ctx context.Context) error {
 		h.wg.Add(1)
 		go h.serveDiscoveryUDP(udpConn)
 	}
-	h.mu.Unlock()
-	return nil
 }
 
 func listenHub(addr string) (net.Listener, error) {
@@ -163,6 +187,62 @@ func listenHub(addr string) (net.Listener, error) {
 	return listener, nil
 }
 
+type hubCloseSnapshot struct {
+	listener     net.Listener
+	muxHTTP      *chanListener
+	httpLn       net.Listener
+	httpSrv      *http.Server
+	udpConn      net.PacketConn
+	peers        []controlPeer
+	candidates   []*candidatePeer
+	tunnels      []*nodeTunnel
+	streams      []*pendingTunnelStream
+	pairings     []*pendingPairing
+	pendingConns []net.Conn
+}
+
+func (h *hub) snapshotCloseLocked() hubCloseSnapshot {
+	snap := hubCloseSnapshot{
+		listener:     h.listener,
+		muxHTTP:      h.muxHTTP,
+		httpLn:       h.httpLn,
+		httpSrv:      h.httpSrv,
+		udpConn:      h.udpConn,
+		peers:        make([]controlPeer, 0, len(h.peers)),
+		candidates:   make([]*candidatePeer, 0, len(h.candidates)),
+		tunnels:      make([]*nodeTunnel, 0, len(h.tunnels)),
+		streams:      make([]*pendingTunnelStream, 0, len(h.pendingStreams)),
+		pairings:     make([]*pendingPairing, 0, len(h.pairRequests)),
+		pendingConns: make([]net.Conn, 0, len(h.pendingConns)),
+	}
+	for _, peer := range h.peers {
+		snap.peers = append(snap.peers, peer)
+	}
+	for id, candidate := range h.candidates {
+		if candidate.timer != nil {
+			candidate.timer.Stop()
+		}
+		snap.candidates = append(snap.candidates, candidate)
+		delete(h.candidates, id)
+	}
+	for _, tunnel := range h.tunnels {
+		snap.tunnels = append(snap.tunnels, tunnel)
+	}
+	for _, stream := range h.pendingStreams {
+		snap.streams = append(snap.streams, stream)
+	}
+	h.pendingStreams = make(map[string]*pendingTunnelStream)
+	for _, request := range h.pairRequests {
+		snap.pairings = append(snap.pairings, request)
+	}
+	for conn := range h.pendingConns {
+		snap.pendingConns = append(snap.pendingConns, conn)
+	}
+	h.pendingConns = nil
+	h.v2Fenced = nil
+	return snap
+}
+
 func (h *hub) Close() error {
 	h.mu.Lock()
 	if h.closed {
@@ -173,64 +253,53 @@ func (h *hub) Close() error {
 	if h.cancel != nil {
 		h.cancel()
 	}
-	listener, muxHTTP, httpLn, httpSrv, udpConn := h.listener, h.muxHTTP, h.httpLn, h.httpSrv, h.udpConn
-	peers := make([]*nodePeer, 0, len(h.peers))
-	for _, peer := range h.peers {
-		peers = append(peers, peer)
-	}
-	tunnels := make([]*nodeTunnel, 0, len(h.tunnels))
-	for _, tunnel := range h.tunnels {
-		tunnels = append(tunnels, tunnel)
-	}
-	streams := make([]*pendingTunnelStream, 0, len(h.pendingStreams))
-	for _, stream := range h.pendingStreams {
-		streams = append(streams, stream)
-	}
-	h.pendingStreams = make(map[string]*pendingTunnelStream)
-	pairings := make([]*pendingPairing, 0, len(h.pairRequests))
-	for _, request := range h.pairRequests {
-		pairings = append(pairings, request)
-	}
-	pendingConns := make([]net.Conn, 0, len(h.pendingConns))
-	for conn := range h.pendingConns {
-		pendingConns = append(pendingConns, conn)
-	}
-	h.pendingConns = nil
+	snap := h.snapshotCloseLocked()
 	h.mu.Unlock()
 
-	for _, conn := range pendingConns {
-		_ = conn.Close()
-	}
-	if listener != nil {
-		_ = listener.Close()
-	}
-	if muxHTTP != nil {
-		_ = muxHTTP.Close()
-	}
-	if udpConn != nil {
-		_ = udpConn.Close()
-	}
-	if httpSrv != nil {
-		_ = httpSrv.Close()
-	}
-	if httpLn != nil {
-		_ = httpLn.Close()
-	}
-	for _, stream := range streams {
-		stream.close()
-	}
-	for _, request := range pairings {
-		request.finish(pairingResult{err: ErrPairingExpired})
-	}
-	for _, peer := range peers {
-		_ = peer.Close()
-	}
-	for _, tunnel := range tunnels {
-		_ = tunnel.close()
-	}
+	closeHubListeners(snap)
+	closeHubSessions(snap)
 	h.events.close()
 	h.wg.Wait()
 	return nil
+}
+
+func closeHubListeners(snap hubCloseSnapshot) {
+	for _, conn := range snap.pendingConns {
+		_ = conn.Close()
+	}
+	if snap.listener != nil {
+		_ = snap.listener.Close()
+	}
+	if snap.muxHTTP != nil {
+		_ = snap.muxHTTP.Close()
+	}
+	if snap.udpConn != nil {
+		_ = snap.udpConn.Close()
+	}
+	if snap.httpSrv != nil {
+		_ = snap.httpSrv.Close()
+	}
+	if snap.httpLn != nil {
+		_ = snap.httpLn.Close()
+	}
+}
+
+func closeHubSessions(snap hubCloseSnapshot) {
+	for _, stream := range snap.streams {
+		stream.close()
+	}
+	for _, request := range snap.pairings {
+		request.finish(pairingResult{err: ErrPairingExpired})
+	}
+	for _, peer := range snap.peers {
+		_ = peer.Close()
+	}
+	for _, candidate := range snap.candidates {
+		_ = candidate.peer.Close()
+	}
+	for _, tunnel := range snap.tunnels {
+		_ = tunnel.close()
+	}
 }
 
 func (h *hub) Addr() string {
@@ -316,6 +385,8 @@ func (h *hub) handleConnection(conn net.Conn) {
 		h.handlePairing(tlsConn, reader)
 	case HandshakeControlPrefix:
 		h.handleControl(tlsConn, reader)
+	case HandshakeControlV2Prefix:
+		h.handleControlV2(tlsConn, reader)
 	default:
 		if strings.HasPrefix(string(line), HandshakeTunnelPrefix) {
 			streamID := strings.TrimSpace(strings.TrimPrefix(string(line), HandshakeTunnelPrefix))

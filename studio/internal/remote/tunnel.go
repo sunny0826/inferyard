@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -195,59 +194,17 @@ func (t *nodeTunnel) acceptLoop() {
 }
 
 func (t *nodeTunnel) handleLocal(local net.Conn) {
-	streamID, err := randomID("stream-")
-	if err != nil {
-		_ = local.Close()
-		return
-	}
-	pending := &pendingTunnelStream{
-		id: streamID, nodeID: t.info.NodeID, tunnel: t,
-		ready: make(chan tunnelAttachment, 1), done: make(chan struct{}),
-	}
-	t.hub.mu.Lock()
-	if t.hub.closed {
-		t.hub.mu.Unlock()
-		_ = local.Close()
-		return
-	}
-	t.hub.pendingStreams[streamID] = pending
-	t.hub.mu.Unlock()
-	defer func() {
-		t.hub.mu.Lock()
-		if t.hub.pendingStreams[streamID] == pending {
-			delete(t.hub.pendingStreams, streamID)
-		}
-		t.hub.mu.Unlock()
-		pending.close()
-	}()
-	peer, ok := t.hub.Peer(t.info.NodeID)
+	streamID, pending, ok := t.registerPendingStream()
 	if !ok {
 		_ = local.Close()
 		return
 	}
-	data, _ := json.Marshal(map[string]any{
-		"stream_id": streamID, "target_port": t.info.RemotePort, "service_id": t.info.ServiceID,
-	})
-	writer, ok := peer.(interface{ writeFrame(wireFrame) error })
-	if !ok {
+	defer t.cleanupPendingStream(streamID, pending)
+	if !t.requestRemoteStream(streamID) {
 		_ = local.Close()
 		return
 	}
-	if err := writer.writeFrame(wireFrame{Event: EventOpenTunnel, Data: data}); err != nil {
-		_ = local.Close()
-		return
-	}
-	timer := time.NewTimer(15 * time.Second)
-	defer timer.Stop()
-	var remote net.Conn
-	select {
-	case attachment := <-pending.ready:
-		remote = attachment.conn
-	case <-pending.done:
-	case <-t.done:
-	case <-t.hub.context().Done():
-	case <-timer.C:
-	}
+	remote := t.awaitTunnelStream(pending)
 	if remote == nil {
 		pending.close()
 		_ = local.Close()
@@ -257,6 +214,63 @@ func (t *nodeTunnel) handleLocal(local net.Conn) {
 		return
 	}
 	defer t.untrack(local, remote)
+	proxyTunnelBidirectional(local, remote)
+}
+
+func (t *nodeTunnel) registerPendingStream() (string, *pendingTunnelStream, bool) {
+	streamID, err := randomID("stream-")
+	if err != nil {
+		return "", nil, false
+	}
+	pending := &pendingTunnelStream{
+		id: streamID, nodeID: t.info.NodeID, tunnel: t,
+		ready: make(chan tunnelAttachment, 1), done: make(chan struct{}),
+	}
+	t.hub.mu.Lock()
+	defer t.hub.mu.Unlock()
+	if t.hub.closed {
+		return "", nil, false
+	}
+	t.hub.pendingStreams[streamID] = pending
+	return streamID, pending, true
+}
+
+func (t *nodeTunnel) cleanupPendingStream(streamID string, pending *pendingTunnelStream) {
+	t.hub.mu.Lock()
+	if t.hub.pendingStreams[streamID] == pending {
+		delete(t.hub.pendingStreams, streamID)
+	}
+	t.hub.mu.Unlock()
+	pending.close()
+}
+
+func (t *nodeTunnel) requestRemoteStream(streamID string) bool {
+	peer, ok := t.hub.Peer(t.info.NodeID)
+	if !ok {
+		return false
+	}
+	opener, ok := peer.(controlPeer)
+	if !ok {
+		return false
+	}
+	return opener.openTunnel(streamID, t.info.RemotePort, t.info.ServiceID) == nil
+}
+
+func (t *nodeTunnel) awaitTunnelStream(pending *pendingTunnelStream) net.Conn {
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+	select {
+	case attachment := <-pending.ready:
+		return attachment.conn
+	case <-pending.done:
+	case <-t.done:
+	case <-t.hub.context().Done():
+	case <-timer.C:
+	}
+	return nil
+}
+
+func proxyTunnelBidirectional(local, remote net.Conn) {
 	copyDone := make(chan struct{}, 2)
 	go func() {
 		_, _ = io.Copy(remote, local)
