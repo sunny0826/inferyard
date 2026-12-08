@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -139,5 +140,17 @@ func TestNodeReadAPICleanWorkspaceArtifactsPublishesRunCleanedDelta(t *testing.T
 	must(t, err)
 	if noop.Changed || noop.Snapshot != nil {
 		t.Fatalf("expected no-op delta when no terminal runs were removed, got %+v", noop)
+	}
+}
+
+func TestServeSupportedMissingCLIDoesNotBumpCLIGeneration(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	svc, _ := newNodeTestService(t, newMockRemoteHub())
+	gen0 := svc.CLIGeneration()
+	if svc.ServeSupported(context.Background()) {
+		t.Fatal("expected ServeSupported=false when CLI is missing from PATH")
+	}
+	if gen1 := svc.CLIGeneration(); gen1 != gen0 {
+		t.Fatalf("ServeSupported on already-clear cache bumped CLIGeneration: %d -> %d", gen0, gen1)
 	}
 }
