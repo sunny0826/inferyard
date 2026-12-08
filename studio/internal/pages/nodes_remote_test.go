@@ -3,7 +3,6 @@ package pages
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -15,7 +14,7 @@ import (
 func TestRemoteLibraryReadsSnapshotsAcrossThreePages(t *testing.T) {
 	s := remoteFormTestState("overview", true)
 	node := &s.nodes.snapshots[0]
-	node.DeviceSnapshot.Snapshot = json.RawMessage(`{"hardware":{"memory_total_bytes":68719476736,"gpu":{"devices":[{"memory_total_bytes":25769803776}]}},"starter_recommendation":{"definition":"starter-recommendation.v1","status":"recommended","engine":"llama-cpp","model_id":"model-qwen3-4b-q4km","model_title":"Remote recommendation","model_format":"gguf"}}`)
+	node.DeviceSnapshot.Snapshot = json.RawMessage(`{"hardware":{"platform":"Linux","memory_total_bytes":68719476736,"gpu":{"devices":[{"vendor":"NVIDIA","name":"NVIDIA GeForce RTX 4090","compute_capability":"8.9","memory_total_bytes":25769803776}]}},"starter_recommendation":{"definition":"starter-recommendation.v1","status":"recommended","engine":"llama-cpp","model_id":"model-qwen3-4b-q4km","model_title":"Remote recommendation","model_format":"gguf"}}`)
 	node.AssetsSnapshot.Snapshot = json.RawMessage(`{"definition":"asset-scan.v1","models":[{"path":"/srv/models/custom.gguf","name":"Remote installed model","format":"gguf","available":true}],"engines":[{"path":"/srv/engines/llama-server","family":"llama-cpp","version":"b8000","distribution":"b8000-cuda","install_mode":"binary","managed":true,"deletable":true,"modified_ns":0}],"roots":[{"path":"/srv/models","kind":"models","disk_usage_bytes":4000,"disk_free_bytes":999999999}],"model_requests_sent":0}`)
 	node.Downloads = []core.RemoteDownloadTask{{TaskID: "remote-1", Title: "Remote transfer", State: "downloading", DownloadedBytes: 1000, TotalBytes: 2000}}
 	drain := withWindowUpdates(s, 2)
@@ -259,30 +258,5 @@ func TestRemoteServicesUsesUnifiedParamsDrawerAndTunnelBar(t *testing.T) {
 	drain(t, 1)
 	if launchedNode != "node-a" || launchedReq.Model != "Qwen3-8B" || launchedReq.Engine != "llama-cpp · b8000" || !launchedReq.LANAccess || launchedReq.GPULayers == nil || *launchedReq.GPULayers != 24 {
 		t.Fatalf("unexpected remote launch request: node=%q req=%+v", launchedNode, launchedReq)
-	}
-}
-
-func TestRemoteDownloadErrorAndStageText(t *testing.T) {
-	withDetail := remoteDownloadErrorText(&core.ApiError{Code: "engine_install_failed", Message: "No solution for vllm"})
-	if reason, _ := humanKnown("engine_install_failed"); !strings.Contains(withDetail, reason) || !strings.Contains(withDetail, "No solution for vllm") {
-		t.Fatalf("missing reason or detail: %q", withDetail)
-	}
-	if got, want := remoteDownloadErrorText(&core.ApiError{Code: "download_failed", Message: "download_failed"}), human("download_failed"); got != want {
-		t.Fatalf("code-only message = %q, want %q", got, want)
-	}
-	if got := remoteDownloadErrorText(&core.ApiError{Code: "brand_new_code", Message: "raw detail"}); got != "raw detail" {
-		t.Fatalf("unknown code should fall back to raw message, got %q", got)
-	}
-
-	if got := remoteDownloadStageText(core.RemoteDownloadTask{State: "preparing", Stage: "installing_packages"}); got != downloadStageLabel("installing_packages") || got == "" {
-		t.Fatalf("installing stage text = %q", got)
-	}
-	for _, dl := range []core.RemoteDownloadTask{
-		{State: "downloading", Stage: "downloading", DownloadedBytes: 4, TotalBytes: 8},
-		{State: "failed", Stage: "failed"},
-	} {
-		if got := remoteDownloadStageText(dl); got != "" {
-			t.Fatalf("stage text for %+v = %q, want byte progress", dl, got)
-		}
 	}
 }

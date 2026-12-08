@@ -92,23 +92,9 @@ type chatViewState struct {
 	maxTokensInput       string
 	scroll               ui.ScrollState
 	autoFollow           bool
-	copiedKey            string
-	copiedUntil          time.Time
-	copyTimerSeq         uint64
-	previewTargets       []chatTarget
-	previewTargetsActive bool
-}
-
-func (s *viewState) chatNow() time.Time {
-	if clk, ok := s.preview.(previewClockMode); ok {
-		return clk.now()
-	}
-	return time.Now()
-}
-
-func (s *viewState) chatResetState() {
-	s.chat = chatViewState{autoFollow: true}
-	s.chat.ensureBlankSession()
+	copiedKey          string
+	copiedUntil        time.Time
+	copyTimerSeq       uint64
 }
 
 func (s *viewState) chatResetTransientUI() {
@@ -136,9 +122,6 @@ func chatSupportsDecodeTiming(family string) bool {
 }
 
 func (s *viewState) chatTargets() []chatTarget {
-	if s.chat.previewTargetsActive {
-		return s.chat.previewTargets
-	}
 	localName := l10n.TR("chat.machine.local")
 	seen := map[string]bool{}
 	var out []chatTarget
@@ -420,7 +403,7 @@ func (s *viewState) chatIsCopied(key string) bool {
 	if s.chat.copiedKey != key || s.chat.copiedUntil.IsZero() {
 		return false
 	}
-	return s.chatNow().Before(s.chat.copiedUntil)
+	return time.Now().Before(s.chat.copiedUntil)
 }
 
 func (s *viewState) chatMarkCopiedLocal(key string) {
@@ -439,10 +422,6 @@ func (s *viewState) chatMarkCopiedLocal(key string) {
 }
 
 func (s *viewState) chatCopyText(c *ui.Context, key, text string) {
-	if pm, ok := s.preview.(previewChatMode); ok {
-		pm.chatMarkCopied(key)
-		return
-	}
 	s.copyToClipboard(c, text, tr(c, "chat.toast.copied"), tr(c, "chat.toast.copied"), tr(c, "chat.toast.copy_failed"), func() {
 		s.chatMarkCopiedLocal(key)
 	})
@@ -450,14 +429,6 @@ func (s *viewState) chatCopyText(c *ui.Context, key, text string) {
 
 func formatChatCodeBody(raw string) string {
 	return strings.ReplaceAll(raw, "\t", "    ")
-}
-
-func truncateRunes(s string, maxLen int) string {
-	r := []rune(strings.TrimSpace(s))
-	if len(r) <= maxLen {
-		return string(r)
-	}
-	return string(r[:maxLen]) + "…"
 }
 
 func formatContextK(tokens int) string {
