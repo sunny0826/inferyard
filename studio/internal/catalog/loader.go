@@ -8,16 +8,23 @@ import (
 	"strings"
 )
 
-// FindRepoModelsDir walks up from the current working directory looking for models/catalog.json.
-func FindRepoModelsDir() string {
-	dir, err := os.Getwd()
-	if err != nil {
+func hasCatalogFile(modelsDir string) bool {
+	if modelsDir == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(modelsDir, "catalog.json"))
+	return err == nil && !info.IsDir()
+}
+
+func walkUpForModelsDir(startDir string, maxDepth int) string {
+	dir := filepath.Clean(startDir)
+	if dir == "" || dir == "." {
 		return ""
 	}
-	for i := 0; i < 8; i++ {
-		cand := filepath.Join(dir, "models", "catalog.json")
-		if info, statErr := os.Stat(cand); statErr == nil && !info.IsDir() {
-			return filepath.Join(dir, "models")
+	for range maxDepth {
+		cand := filepath.Join(dir, "models")
+		if hasCatalogFile(cand) {
+			return cand
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -26,6 +33,45 @@ func FindRepoModelsDir() string {
 		dir = parent
 	}
 	return ""
+}
+
+func findModelsDirFrom(cwd, exePath string) string {
+	if cwd != "" {
+		if found := walkUpForModelsDir(cwd, 12); found != "" {
+			return found
+		}
+	}
+	if exePath == "" {
+		return ""
+	}
+	exeDirs := []string{filepath.Dir(exePath)}
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil && resolved != "" {
+		if rDir := filepath.Dir(resolved); rDir != exeDirs[0] {
+			exeDirs = append([]string{rDir}, exeDirs...)
+		}
+	}
+	for _, exeDir := range exeDirs {
+		for _, cand := range []string{
+			filepath.Join(exeDir, "..", "Resources", "models"),
+			filepath.Join(exeDir, "models"),
+		} {
+			if clean := filepath.Clean(cand); hasCatalogFile(clean) {
+				return clean
+			}
+		}
+		if found := walkUpForModelsDir(exeDir, 12); found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
+// FindRepoModelsDir locates models/catalog.json from working directory ancestors,
+// app bundle Resources, distribution directories, or executable ancestors.
+func FindRepoModelsDir() string {
+	cwd, _ := os.Getwd()
+	exe, _ := os.Executable()
+	return findModelsDirFrom(cwd, exe)
 }
 
 // LoadFromDir loads catalog.json and evidence/*.json from modelsDir.

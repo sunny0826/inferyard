@@ -1,6 +1,7 @@
 package remotenode
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,8 +63,10 @@ func readExistingJSONMap(path string) (map[string]any, error) {
 	if len(strings.TrimSpace(string(raw))) == 0 {
 		return make(map[string]any), nil
 	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+	if err := dec.Decode(&doc); err != nil || doc == nil {
 		return nil, fmt.Errorf("decode %s: %w", filepath.Base(path), err)
 	}
 	return doc, nil

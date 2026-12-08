@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"inferyard/studio/internal/core/version"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -192,6 +194,173 @@ func matchMacOSVLLMWheel(assets []remoteReleaseAsset, wantMetal bool, pyMinor st
 	return remoteReleaseAsset{}, false
 }
 
+type darwinVLLMTarget struct {
+	key, repo, minorStr string
+}
+
+func normalizedTagVersion(tag string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(tag), "v"))
+}
+
+func alternateTagForm(tag string) string {
+	if strings.HasPrefix(tag, "v") || strings.HasPrefix(tag, "V") {
+		return tag[1:]
+	}
+	return "v" + tag
+}
+
+func buildMatchedDarwinVLLMRelease(vllmRel, metalRel remoteEngineRelease, minorStr string) (remoteEngineRelease, bool) {
+	vVer := normalizedTagVersion(vllmRel.Version)
+	if vVer == "" || vVer != normalizedTagVersion(metalRel.Version) {
+		return remoteEngineRelease{}, false
+	}
+	coreWheel, okCore := matchMacOSVLLMWheel(vllmRel.Assets, false, minorStr)
+	metalWheel, okMetal := matchMacOSVLLMWheel(metalRel.Assets, true, minorStr)
+	if !okCore || !okMetal {
+		return remoteEngineRelease{}, false
+	}
+	vllmRel.Distribution = "GitHub"
+	vllmRel.WheelURLs = []string{coreWheel.URL, metalWheel.URL}
+	return vllmRel, true
+}
+
+func (m *engineUpdateManager) releaseFromGitHubPayload(key, family, dist string, p githubReleasePayload) remoteEngineRelease {
+	assets := make([]remoteReleaseAsset, 0, len(p.Assets))
+	for _, a := range p.Assets {
+		dl := strings.TrimSpace(a.BrowserDownloadURL)
+		if dl == "" || (!validEngineSource(dl) && !m.opts.AllowInsecureHTTP) {
+			continue
+		}
+		assets = append(assets, remoteReleaseAsset{
+			Name: strings.TrimSpace(a.Name), URL: dl, Bytes: a.Size, SHA256: parseGitHubAssetSHA256(a.Digest),
+		})
+	}
+	return remoteEngineRelease{
+		Key: key, Family: family, Distribution: dist,
+		Version: strings.TrimSpace(p.TagName), ReleaseURL: strings.TrimSpace(p.HTMLURL), Assets: assets,
+	}
+}
+
+func (m *engineUpdateManager) probeDarwinVLLMTagViaWeb(ctx context.Context, client *http.Client, tgt darwinVLLMTarget, tag string) (remoteEngineRelease, bool) {
+	for _, name := range candidateGitHubAssetNames(tgt.repo, tag, "darwin/arm64", tgt.minorStr) {
+		dlURL := "https://github.com/" + tgt.repo + "/releases/download/" + tag + "/" + (&url.URL{Path: name}).EscapedPath()
+		if size, ok := probeGitHubReleaseAssetHEAD(ctx, client, dlURL); ok {
+			return remoteEngineRelease{
+				Key: tgt.key, Family: "vllm", Distribution: "GitHub", Version: tag,
+				ReleaseURL: "https://github.com/" + tgt.repo + "/releases/tag/" + tag,
+				Assets:     []remoteReleaseAsset{{Name: name, URL: dlURL, Bytes: size}},
+			}, true
+		}
+	}
+	return remoteEngineRelease{}, false
+}
+
+func (m *engineUpdateManager) fetchDarwinVLLMTagOnce(ctx context.Context, client *http.Client, tgt darwinVLLMTarget, cand string) (remoteEngineRelease, int, error) {
+	base := strings.TrimRight(m.opts.GitHubAPIBase, "/")
+	payload, status, err := m.getGitHubReleasePayload(ctx, client, base+"/repos/"+tgt.repo+"/releases/tags/"+url.PathEscape(cand))
+	if err == nil {
+		if rel := m.releaseFromGitHubPayload(tgt.key, "vllm", "GitHub", payload); rel.Version != "" {
+			return rel, status, nil
+		}
+		return remoteEngineRelease{}, status, fmt.Errorf("empty tag_name for %s", tgt.repo)
+	}
+	if isGitHubRateLimitStatus(status) && m.isDefaultGitHubAPI() {
+		if rel, ok := m.probeDarwinVLLMTagViaWeb(ctx, client, tgt, cand); ok {
+			return rel, http.StatusOK, nil
+		}
+	}
+	return remoteEngineRelease{}, status, err
+}
+
+func (m *engineUpdateManager) fetchDarwinVLLMReleaseAtTag(ctx context.Context, client *http.Client, tgt darwinVLLMTarget, tag string) (remoteEngineRelease, error) {
+	trimmed := strings.TrimSpace(tag)
+	if trimmed == "" {
+		return remoteEngineRelease{}, fmt.Errorf("empty release tag for %s", tgt.repo)
+	}
+	rel, status, err := m.fetchDarwinVLLMTagOnce(ctx, client, tgt, trimmed)
+	if err == nil || status != http.StatusNotFound {
+		return rel, err
+	}
+	alt := alternateTagForm(trimmed)
+	if alt == "" {
+		return remoteEngineRelease{}, err
+	}
+	rel, _, altErr := m.fetchDarwinVLLMTagOnce(ctx, client, tgt, alt)
+	return rel, altErr
+}
+
+func (m *engineUpdateManager) listStableDarwinVLLMReleases(ctx context.Context, client *http.Client, tgt darwinVLLMTarget) ([]remoteEngineRelease, error) {
+	base := strings.TrimRight(m.opts.GitHubAPIBase, "/")
+	var payloads []githubReleasePayload
+	if _, err := httpGetJSON(ctx, client, base+"/repos/"+tgt.repo+"/releases?per_page=10", "application/vnd.github+json", "InferYard-Studio/"+Version, maxEngineUpdateResponseBytes, &payloads); err != nil {
+		return nil, err
+	}
+	out := make([]remoteEngineRelease, 0, len(payloads))
+	for _, p := range payloads {
+		if !p.Draft && !p.Prerelease && strings.TrimSpace(p.TagName) != "" {
+			out = append(out, m.releaseFromGitHubPayload(tgt.key, "vllm", "GitHub", p))
+		}
+	}
+	return out, nil
+}
+
+func (m *engineUpdateManager) alignDarwinVLLMByLaggingTag(ctx context.Context, client *http.Client, key, minorStr string, pair [2]remoteEngineRelease) (remoteEngineRelease, bool) {
+	vllmRel, metalRel := pair[0], pair[1]
+	c, ok := version.CompareEngineVersions(vllmRel.Version, metalRel.Version)
+	if !ok || c == 0 {
+		return remoteEngineRelease{}, false
+	}
+	if c > 0 {
+		tgt := darwinVLLMTarget{key: key, repo: "vllm-project/vllm", minorStr: minorStr}
+		aligned, err := m.fetchDarwinVLLMReleaseAtTag(ctx, client, tgt, metalRel.Version)
+		if err != nil {
+			return remoteEngineRelease{}, false
+		}
+		return buildMatchedDarwinVLLMRelease(aligned, metalRel, minorStr)
+	}
+	tgt := darwinVLLMTarget{key: key + ":metal", repo: "vllm-project/vllm-metal", minorStr: minorStr}
+	aligned, err := m.fetchDarwinVLLMReleaseAtTag(ctx, client, tgt, vllmRel.Version)
+	if err != nil {
+		return remoteEngineRelease{}, false
+	}
+	return buildMatchedDarwinVLLMRelease(vllmRel, aligned, minorStr)
+}
+
+func indexReleasesByVersion(list []remoteEngineRelease) map[string]remoteEngineRelease {
+	byVer := make(map[string]remoteEngineRelease, len(list))
+	for _, rel := range list {
+		if norm := normalizedTagVersion(rel.Version); norm != "" {
+			if _, exists := byVer[norm]; !exists {
+				byVer[norm] = rel
+			}
+		}
+	}
+	return byVer
+}
+
+func (m *engineUpdateManager) alignDarwinVLLMFromHistory(ctx context.Context, client *http.Client, key, minorStr string) (remoteEngineRelease, bool) {
+	vllmList, vErr := m.listStableDarwinVLLMReleases(ctx, client, darwinVLLMTarget{key: key, repo: "vllm-project/vllm", minorStr: minorStr})
+	metalList, mErr := m.listStableDarwinVLLMReleases(ctx, client, darwinVLLMTarget{key: key + ":metal", repo: "vllm-project/vllm-metal", minorStr: minorStr})
+	if vErr != nil || mErr != nil || len(vllmList) == 0 || len(metalList) == 0 {
+		return remoteEngineRelease{}, false
+	}
+	metalByVer := indexReleasesByVersion(metalList)
+	sort.SliceStable(vllmList, func(i, j int) bool {
+		c, ok := version.CompareEngineVersions(vllmList[i].Version, vllmList[j].Version)
+		return ok && c > 0
+	})
+	for _, vr := range vllmList {
+		mr, ok := metalByVer[normalizedTagVersion(vr.Version)]
+		if !ok {
+			continue
+		}
+		if rel, matched := buildMatchedDarwinVLLMRelease(vr, mr, minorStr); matched {
+			return rel, true
+		}
+	}
+	return remoteEngineRelease{}, false
+}
+
 func (m *engineUpdateManager) fetchDarwinVLLMRelease(ctx context.Context, client *http.Client, key, pyMinor string) (remoteEngineRelease, error) {
 	minorStr, _ := version.DefaultPyMinor(pyMinor)
 	vllmRel, err := m.fetchGitHubRelease(ctx, client, key, "vllm", "GitHub", "vllm-project/vllm", false, "darwin/arm64", minorStr)
@@ -202,17 +371,17 @@ func (m *engineUpdateManager) fetchDarwinVLLMRelease(ctx context.Context, client
 	if err != nil {
 		return remoteEngineRelease{}, err
 	}
-	vVer := strings.TrimPrefix(strings.TrimSpace(vllmRel.Version), "v")
-	mVer := strings.TrimPrefix(strings.TrimSpace(metalRel.Version), "v")
-	if vVer == "" || !strings.EqualFold(vVer, mVer) {
+	if rel, ok := buildMatchedDarwinVLLMRelease(vllmRel, metalRel, minorStr); ok {
+		return rel, nil
+	}
+	if rel, ok := m.alignDarwinVLLMByLaggingTag(ctx, client, key, minorStr, [2]remoteEngineRelease{vllmRel, metalRel}); ok {
+		return rel, nil
+	}
+	if rel, ok := m.alignDarwinVLLMFromHistory(ctx, client, key, minorStr); ok {
+		return rel, nil
+	}
+	if normalizedTagVersion(vllmRel.Version) == "" || normalizedTagVersion(vllmRel.Version) != normalizedTagVersion(metalRel.Version) {
 		return remoteEngineRelease{}, fmt.Errorf("vllm (%s) and vllm-metal (%s) tag mismatch", vllmRel.Version, metalRel.Version)
 	}
-	coreWheel, okCore := matchMacOSVLLMWheel(vllmRel.Assets, false, minorStr)
-	metalWheel, okMetal := matchMacOSVLLMWheel(metalRel.Assets, true, minorStr)
-	if !okCore || !okMetal {
-		return remoteEngineRelease{}, fmt.Errorf("missing macOS arm64 wheels for vllm %s (cp3%s)", vllmRel.Version, minorStr)
-	}
-	vllmRel.Distribution = "GitHub"
-	vllmRel.WheelURLs = []string{coreWheel.URL, metalWheel.URL}
-	return vllmRel, nil
+	return remoteEngineRelease{}, fmt.Errorf("missing macOS arm64 wheels for vllm %s (cp3%s)", vllmRel.Version, minorStr)
 }

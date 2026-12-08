@@ -111,6 +111,10 @@ func TestStageCRealUpgradeEntryDeviceRefreshAndManagedHandoff(t *testing.T) {
 	if upgraded.NodeID != h.nodeID {
 		t.Fatalf("unexpected upgraded record: %+v", upgraded)
 	}
+	candPeer, ok := h.hub.Peer(h.nodeID)
+	if !ok || candPeer == nil {
+		t.Fatal("expected committed candidate peer on Hub after UpgradeNode")
+	}
 
 	// Verify active stream stays alive until caller closes it, while new stream routes through Go v2.
 	assertStageCEcho(t, preConn, []byte("upgrade-entry-still-alive-after-commit"))
@@ -147,7 +151,11 @@ func TestStageCRealUpgradeEntryDeviceRefreshAndManagedHandoff(t *testing.T) {
 	if supervisedPID == candPID {
 		t.Fatalf("expected managed start-agent.sh to launch a fresh supervised inferyardd, got same candidate pid=%d", candPID)
 	}
-	waitUntil(t, 8*time.Second, 50*time.Millisecond, "supervised Go v2 peer online", func() bool {
+	waitUntil(t, 8*time.Second, 50*time.Millisecond, "supervised Go v2 peer superseded candidate on Hub", func() bool {
+		curPeer, ok := h.hub.Peer(h.nodeID)
+		if !ok || curPeer == nil || curPeer == candPeer || !curPeer.Connected() {
+			return false
+		}
 		snap, err := h.svc.Node(h.nodeID)
 		return err == nil && snap.Online && snap.ProtocolVersion == remote.ProtocolVersionV2 && !snap.NeedsRuntimeMigration
 	})

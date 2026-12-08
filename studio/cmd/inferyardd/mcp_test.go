@@ -158,8 +158,10 @@ func TestInferyarddMCPHeadlessRealBinaryE2E(t *testing.T) {
 			if r.err != nil {
 				t.Fatalf("read stdout RPC: %v (stderr=%s)", r.err, mcpStderr.String())
 			}
+			dec := json.NewDecoder(strings.NewReader(strings.TrimSpace(r.line)))
+			dec.UseNumber()
 			var parsed map[string]any
-			if err := json.Unmarshal([]byte(strings.TrimSpace(r.line)), &parsed); err != nil {
+			if err := dec.Decode(&parsed); err != nil {
 				t.Fatalf("decode stdout JSON-RPC %q: %v", r.line, err)
 			}
 			return parsed
@@ -207,7 +209,7 @@ func TestInferyarddMCPHeadlessRealBinaryE2E(t *testing.T) {
 		item, _ := rawItem.(map[string]any)
 		if item["service_id"] == "svc-standalone-live" {
 			foundService = true
-			if int64(item["pid"].(float64)) != svcRec.PID || int64(item["start_ticks"].(float64)) != svcRec.StartTicks || item["state"] != localnode.ServiceStateRunning {
+			if mustMCPInt64(t, item["pid"]) != svcRec.PID || mustMCPInt64(t, item["start_ticks"]) != svcRec.StartTicks || item["state"] != localnode.ServiceStateRunning {
 				t.Fatalf("daemon service mismatch in services_list: got=%+v want pid=%d ticks=%d", item, svcRec.PID, svcRec.StartTicks)
 			}
 		}
@@ -220,7 +222,7 @@ func TestInferyarddMCPHeadlessRealBinaryE2E(t *testing.T) {
 	sendRPC(`{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"service_get","arguments":{"service_id":"svc-standalone-live"}}}`)
 	getSvcResp := readRPC()
 	getSvcStructured := mustStructuredToolResult(t, getSvcResp)
-	if getSvcStructured["service_id"] != "svc-standalone-live" || int64(getSvcStructured["pid"].(float64)) != svcRec.PID {
+	if getSvcStructured["service_id"] != "svc-standalone-live" || mustMCPInt64(t, getSvcStructured["pid"]) != svcRec.PID {
 		t.Fatalf("unexpected service_get payload: %+v", getSvcStructured)
 	}
 
@@ -284,12 +286,30 @@ func TestInferyarddMCPHeadlessRealBinaryE2E(t *testing.T) {
 	}
 }
 
+func mustMCPInt64(t *testing.T, v any) int64 {
+	t.Helper()
+	switch n := v.(type) {
+	case json.Number:
+		i, err := n.Int64()
+		if err != nil {
+			t.Fatalf("parse json.Number %q: %v", n, err)
+		}
+		return i
+	case float64:
+		return int64(n)
+	default:
+		t.Fatalf("expected JSON integer, got %T (%v)", v, v)
+		return 0
+	}
+}
+
 func shortMCPTempDir(t *testing.T) string {
 	t.Helper()
+	base := "/tmp"
 	if runtime.GOOS == "windows" {
-		return t.TempDir()
+		base = ""
 	}
-	dir, err := os.MkdirTemp("/tmp", "iyd-mcp-*")
+	dir, err := os.MkdirTemp(base, "iyd-mcp-*")
 	if err != nil {
 		t.Fatalf("mkdir short temp dir: %v", err)
 	}

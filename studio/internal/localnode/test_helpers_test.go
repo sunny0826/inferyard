@@ -40,10 +40,11 @@ func runHelperChild() {
 
 func shortTempDir(t *testing.T) string {
 	t.Helper()
+	base := "/tmp"
 	if runtime.GOOS == "windows" {
-		return t.TempDir()
+		base = ""
 	}
-	dir, err := os.MkdirTemp("/tmp", "iyd-*")
+	dir, err := os.MkdirTemp(base, "iyd-*")
 	if err != nil {
 		t.Fatalf("create short temp dir: %v", err)
 	}
