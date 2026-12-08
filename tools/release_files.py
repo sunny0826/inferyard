@@ -10,10 +10,10 @@ CLI_PYPROJECT = Path("cli/pyproject.toml")
 CLI_INIT = Path("cli/src/inferyard/__init__.py")
 CLI_LOCK = Path("cli/uv.lock")
 CLI_CHANGELOG = Path("cli/CHANGELOG.md")
-STUDIO_CONFIG = Path("studio/mygo.config.ts")
+STUDIO_VERSION = Path("studio/VERSION")
+STUDIO_CONFIG = STUDIO_VERSION
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _INIT_VERSION_RE = re.compile(r'^(__version__\s*=\s*)(["\'])([^"\']+)\2(\s*(?:#.*)?)$', re.M)
-_STUDIO_VERSION_RE = re.compile(r'^(\s*version:\s*)(["\'])([^"\']+)\2(\s*,?\s*(?://.*)?)$', re.M)
 _PROJECT_SECTION_RE = re.compile(r"^\[project\]\s*$", re.M)
 _NEXT_TABLE_RE = re.compile(r"^\[[^\]]+\]\s*$", re.M)
 _RELEASE_CHORE_RE = re.compile(r"^chore\(release\):", re.I)
@@ -51,7 +51,7 @@ def compute_next_version(current: str, target: str) -> str:
 
 def read_versions(root: Path) -> dict[str, str]:
     """Read CLI and Studio version sources from ``root``."""
-    for rel in (CLI_PYPROJECT, CLI_INIT, STUDIO_CONFIG):
+    for rel in (CLI_PYPROJECT, CLI_INIT, STUDIO_VERSION):
         if not (root / rel).is_file():
             raise ReleaseError(f"Missing version file: {rel}")
 
@@ -67,14 +67,19 @@ def read_versions(root: Path) -> dict[str, str]:
     if not init_m:
         raise ReleaseError(f"Missing __version__ in {CLI_INIT}")
 
-    studio_m = _STUDIO_VERSION_RE.search((root / STUDIO_CONFIG).read_text(encoding="utf-8"))
-    if not studio_m:
-        raise ReleaseError(f"Missing version in {STUDIO_CONFIG}")
+    studio_ver = (root / STUDIO_VERSION).read_text(encoding="utf-8").strip()
+    if not studio_ver:
+        raise ReleaseError(f"Missing version in {STUDIO_VERSION}")
+    if not SEMVER_RE.fullmatch(studio_ver):
+        raise ReleaseError(
+            f"Invalid version {studio_ver!r} in {STUDIO_VERSION}: "
+            "expected strict numeric X.Y.Z (for example 0.0.8)."
+        )
 
     return {
         str(CLI_PYPROJECT): cli_ver,
         str(CLI_INIT): init_m.group(3),
-        str(STUDIO_CONFIG): studio_m.group(3),
+        str(STUDIO_VERSION): studio_ver,
     }
 
 
@@ -115,10 +120,18 @@ def update_init_version(text: str, old: str, new: str) -> str:
     return _replace_exact_once(text, pattern, new, f"__version__ = {old!r} in {CLI_INIT}")
 
 
+def update_studio_version(text: str, old: str, new: str) -> str:
+    """Update the single-line semver string in ``studio/VERSION``."""
+    parse_semver(new)
+    current = text.strip()
+    if current != old or "\n" in current or "\r" in current:
+        raise ReleaseError(f"Expected {STUDIO_VERSION} to contain {old!r}, found {current!r}.")
+    return f"{new}\n"
+
+
 def update_studio_config_version(text: str, old: str, new: str) -> str:
-    """Update ``version:`` in ``studio/mygo.config.ts``."""
-    pattern = re.compile(rf'^(\s*version:\s*)(["\']){re.escape(old)}\2(\s*,?\s*(?://.*)?)$', re.M)
-    return _replace_exact_once(text, pattern, new, f"version: {old!r} in {STUDIO_CONFIG}")
+    """Compatibility alias for ``update_studio_version``."""
+    return update_studio_version(text, old, new)
 
 
 def format_changelog_bullets(

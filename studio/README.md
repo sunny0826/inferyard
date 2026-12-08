@@ -83,7 +83,7 @@ To cross-build unsigned distributions (`darwin-arm64`, `windows-amd64`, `linux-a
 mise exec -- sh scripts/build-all.sh
 ```
 
-Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`) are built natively with `-tags release` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [mygo.config.ts](mygo.config.ts). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
+Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`) are built natively with `-tags release` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
 
 ## UI debug preview
 

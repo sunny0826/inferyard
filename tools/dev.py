@@ -172,13 +172,11 @@ def branch_key(branch: str) -> str:
 
 
 def studio_version(root: Path) -> str:
-    config = root / "studio" / "mygo.config.ts"
-    if config.is_file():
-        match = re.search(
-            r"^\s*version:\s*['\"]([^'\"]+)['\"]", config.read_text(encoding="utf-8"), re.M
-        )
-        if match:
-            return match.group(1)
+    version_file = root / "studio" / "VERSION"
+    if version_file.is_file():
+        version = version_file.read_text(encoding="utf-8").strip()
+        if re.fullmatch(r"\d+\.\d+\.\d+", version):
+            return version
     return "0.0.0-dev"
 
 

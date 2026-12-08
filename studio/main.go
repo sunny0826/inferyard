@@ -8,7 +8,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,8 +20,8 @@ import (
 	"inferyard/studio/internal/pages"
 )
 
-//go:embed mygo.config.ts
-var desktopConfig string
+//go:embed VERSION
+var studioVersionRaw string
 
 //go:embed resources/icon.png
 var appIconPNG []byte
@@ -39,12 +39,12 @@ func runMain() (exitCode int) {
 		log.Print(err)
 		return 2
 	}
-	version := regexp.MustCompile(`(?m)^\s*version:\s*['"]([^'"]+)['"],?\s*$`).FindAllStringSubmatch(desktopConfig, -1)
-	if len(version) != 1 {
-		log.Print("desktop configuration must contain one version")
+	version := strings.TrimSpace(studioVersionRaw)
+	if version == "" || strings.ContainsAny(version, "\r\n") {
+		log.Print("studio/VERSION must contain one version")
 		return 1
 	}
-	core.Version = version[0][1]
+	core.Version = version
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if options.mcpMode {
