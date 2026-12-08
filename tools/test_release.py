@@ -43,9 +43,7 @@ def _init_repo_with_remote(root: Path) -> tuple[Path, Path]:
     (work / "cli/src/inferyard/__init__.py").write_text('__version__ = "0.0.7"\n', encoding="utf-8")
     (work / "cli/uv.lock").write_text('version = 1\nname = "inferyard"\nver = "0.0.7"\n', encoding="utf-8")
     (work / "cli/CHANGELOG.md").write_text("# Changelog\n\n## 0.0.7\n\n- Initial\n", encoding="utf-8")
-    (work / "studio/mygo.config.ts").write_text(
-        "export default defineConfig({\n  version: '0.0.7',\n});\n", encoding="utf-8"
-    )
+    (work / "studio/VERSION").write_text("0.0.7\n", encoding="utf-8")
 
     _git(work, "add", ".")
     _git(work, "commit", "-m", "chore(release): prepare v0.0.7")
@@ -77,13 +75,26 @@ class SemverAndFileUpdateTests(unittest.TestCase):
             (root / "studio").mkdir(parents=True)
             (root / "cli/pyproject.toml").write_text('[project]\nversion = "0.0.7"\n', encoding="utf-8")
             (root / "cli/src/inferyard/__init__.py").write_text('__version__ = "0.0.6"\n', encoding="utf-8")
-            (root / "studio/mygo.config.ts").write_text("version: '0.0.7',\n", encoding="utf-8")
+            (root / "studio/VERSION").write_text("0.0.7\n", encoding="utf-8")
             with self.assertRaises(release.ReleaseError) as ctx:
                 release.resolve_current_version(root)
             msg = str(ctx.exception)
             self.assertIn("pyproject.toml=0.0.7", msg)
             self.assertIn("__init__.py=0.0.6", msg)
-            self.assertIn("mygo.config.ts=0.0.7", msg)
+            self.assertIn("studio/VERSION=0.0.7", msg)
+
+    def test_read_versions_rejects_invalid_studio_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cli/src/inferyard").mkdir(parents=True)
+            (root / "studio").mkdir(parents=True)
+            (root / "cli/pyproject.toml").write_text('[project]\nversion = "0.0.7"\n', encoding="utf-8")
+            (root / "cli/src/inferyard/__init__.py").write_text('__version__ = "0.0.7"\n', encoding="utf-8")
+            for bad in ("", "\n", "v0.0.7\n", "0.0.7\n0.0.8\n"):
+                (root / "studio/VERSION").write_text(bad, encoding="utf-8")
+                with self.subTest(bad=bad), self.assertRaises(release.ReleaseError) as ctx:
+                    release.read_versions(root)
+                self.assertIn("studio/VERSION", str(ctx.exception))
 
     def test_update_pyproject_scoped_to_project_table(self) -> None:
         raw = (
@@ -95,19 +106,24 @@ class SemverAndFileUpdateTests(unittest.TestCase):
         self.assertIn('[project]\nname = "inferyard"\nversion = "0.0.8"', updated)
         self.assertIn('[tool.custom]\nversion = "0.0.7"', updated)
 
-    def test_update_init_and_studio_preserve_quotes(self) -> None:
+    def test_update_init_and_studio_version(self) -> None:
         self.assertEqual(
             release.update_init_version('__version__ = "0.0.7"  # ver\n', "0.0.7", "0.0.8"),
             '__version__ = "0.0.8"  # ver\n',
         )
         self.assertEqual(
-            release.update_studio_config_version("  version: '0.0.7',\n", "0.0.7", "0.0.8"),
-            "  version: '0.0.8',\n",
+            release.update_studio_config_version("0.0.7\n", "0.0.7", "0.0.8"),
+            "0.0.8\n",
         )
         self.assertEqual(
-            release.update_studio_config_version('  version: "0.0.7",\n', "0.0.7", "0.0.8"),
-            '  version: "0.0.8",\n',
+            release.update_studio_config_version("0.0.7", "0.0.7", "0.0.8"),
+            "0.0.8\n",
         )
+        for bad in ("", "0.0.6\n", "0.0.7\n0.0.7\n", "version: '0.0.7',\n"):
+            with self.subTest(bad=bad), self.assertRaises(release.ReleaseError):
+                release.update_studio_config_version(bad, "0.0.7", "0.0.8")
+        with self.assertRaises(release.ReleaseError):
+            release.update_studio_config_version("0.0.7\n", "0.0.7", "v0.0.8")
 
     def test_changelog_formatting_and_prepending(self) -> None:
         bullets = release.format_changelog_bullets(
@@ -235,6 +251,7 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
             self.assertEqual(_git(work, "rev-parse", "--abbrev-ref", "HEAD"), "chore/release-v0.0.8")
             self.assertEqual(_git(work, "log", "-1", "--pretty=format:%s"), "chore(release): prepare v0.0.8")
             self.assertEqual(release.resolve_current_version(work), "0.0.8")
+            self.assertEqual((work / "studio/VERSION").read_text(encoding="utf-8"), "0.0.8\n")
             self.assertIn("## 0.0.8", (work / "cli/CHANGELOG.md").read_text(encoding="utf-8"))
             self.assertEqual(_git(work, "rev-parse", "main"), main_head)
             self.assertEqual(_git(origin, "ls-remote", "--heads", ".", "chore/release-v0.0.8"), "")
@@ -292,6 +309,7 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
             self.assertEqual(_git(work, "rev-parse", "HEAD"), state["merge_sha"])
             self.assertEqual(_git(origin, "rev-parse", "v0.0.8^{commit}"), state["merge_sha"])
             self.assertEqual(release.resolve_current_version(work), "0.0.8")
+            self.assertEqual((work / "studio/VERSION").read_text(encoding="utf-8"), "0.0.8\n")
             self.assertEqual(_git(work, "branch", "--list", "chore/release-v0.0.8"), "")
 
     def test_guardrails_reject_dirty_non_main_existing_tag_and_merge_mismatch(self) -> None:

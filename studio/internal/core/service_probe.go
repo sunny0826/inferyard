@@ -191,6 +191,12 @@ func (s *Service) configuredCLIPath(u UserSettings) string {
 
 func (s *Service) clearServeSupport() {
 	s.probeMu.Lock()
+	alreadyClear := s.serveProbePath == "" && s.serveProbeVersion == "" && s.serveProbeSize == 0 &&
+		s.serveProbeModTime == 0 && s.serveProbeChecked.IsZero() && !s.serveSupported
+	if alreadyClear {
+		s.probeMu.Unlock()
+		return
+	}
 	s.probeGen++
 	s.serveProbePath, s.serveProbeVersion, s.serveProbeSize, s.serveProbeModTime, s.serveProbeChecked, s.serveSupported = "", "", 0, 0, time.Time{}, false
 	s.probeMu.Unlock()

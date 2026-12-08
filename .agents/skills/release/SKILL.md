@@ -44,7 +44,7 @@ mise run release <target>
 - `--wait-pr-checks`：开 PR 后等待 PR 检查通过再执行 squash 合并
 - `--no-watch`：推送 tag 后立即返回，不阻塞等待 `release.yml`
 
-该命令使用本地仓库所有者 `gh` 账号自动完成：切出 `chore/release-vX.Y.Z` → 同步 4 处版本号与 `cli/CHANGELOG.md`（`cli/pyproject.toml`、`cli/src/inferyard/__init__.py`、`cli/uv.lock`、`cli/CHANGELOG.md`、`studio/mygo.config.ts`）→ 运行本地快检（`uv lock --check`、`ruff`、schema、`studio/scripts` 与 `tools` 单测）→ 提交并开 PR → `--squash --delete-branch` 合并回 `main` → 核对 `HEAD == mergeCommit.oid` → 推送 `vX.Y.Z` tag 并监听 `.github/workflows/release.yml`。
+该命令使用本地仓库所有者 `gh` 账号自动完成：切出 `chore/release-vX.Y.Z` → 同步 4 处版本号与 `cli/CHANGELOG.md`（`cli/pyproject.toml`、`cli/src/inferyard/__init__.py`、`cli/uv.lock`、`cli/CHANGELOG.md`、`studio/VERSION`）→ 运行本地快检（`uv lock --check`、`ruff`、schema、`studio/scripts` 与 `tools` 单测）→ 提交并开 PR → `--squash --delete-branch` 合并回 `main` → 核对 `HEAD == mergeCommit.oid` → 推送 `vX.Y.Z` tag 并监听 `.github/workflows/release.yml`。
 
 ### 3. 前置阻塞项处理
 

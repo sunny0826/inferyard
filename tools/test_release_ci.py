@@ -31,9 +31,7 @@ class ReleaseCITests(unittest.TestCase):
         (root / "cli/src/inferyard/__init__.py").write_text(
             f'__version__ = "{init}"\n', encoding="utf-8"
         )
-        (root / "studio/mygo.config.ts").write_text(
-            f'export default {{\n  version: "{studio}",\n}}\n', encoding="utf-8"
-        )
+        (root / "studio/VERSION").write_text(f"{studio}\n", encoding="utf-8")
 
     def test_validate_version_tag_push_and_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -64,6 +62,16 @@ class ReleaseCITests(unittest.TestCase):
                     ref_type="tag",
                     ref_name="v0.0.41",
                 )
+            for bad_studio in ("", "v0.0.41", "0.0.41\n0.0.42", "0.0.40"):
+                self._seed_versions(root, "0.0.41", "0.0.41", bad_studio)
+                with self.subTest(bad_studio=bad_studio), self.assertRaises(SystemExit):
+                    release_ci.validate_version(
+                        root,
+                        event_name="push",
+                        ref="refs/tags/v0.0.41",
+                        ref_type="tag",
+                        ref_name="v0.0.41",
+                    )
 
     def test_select_darwin_runner_api_and_fallback(self) -> None:
         payload = json.dumps(

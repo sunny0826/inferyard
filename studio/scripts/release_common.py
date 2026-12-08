@@ -22,16 +22,16 @@ BUILD_INFO_KEYS = {
     "vcs_time",
 }
 COMMIT = re.compile(r"[0-9a-f]{40}")
+SEMVER = re.compile(r"\d+\.\d+\.\d+")
 JsonData = str | int | float | bool | None | list["JsonData"] | dict[str, "JsonData"]
 
 
 def studio_version() -> str:
-    """Read the single version source (mygo.config.ts) of this checkout."""
-    text = (STUDIO_ROOT / "mygo.config.ts").read_text(encoding="utf-8")
-    match = re.search(r"^\s*version:\s*['\"]([^'\"]+)['\"]", text, re.M)
-    if not match:
+    """Read the single version source (studio/VERSION) of this checkout."""
+    version = (STUDIO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    if SEMVER.fullmatch(version) is None:
         raise ValueError("studio_version_missing")
-    return match.group(1)
+    return version
 
 
 def executable_name(target: str) -> str:

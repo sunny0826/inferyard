@@ -12,21 +12,47 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
+func (s *viewState) localExitedNotices() []core.ServiceExitNotice {
+	if len(s.exitedNotices) > 0 {
+		return s.exitedNotices
+	}
+	if s.exitedNotice != nil {
+		return []core.ServiceExitNotice{*s.exitedNotice}
+	}
+	return nil
+}
+
+func (s *viewState) activeRuntimeSlice() core.NodeRuntimeSlice {
+	targetID := s.requestedNodeID()
+	if s.preview == nil && s.nodeReadAPI() != nil {
+		if snap, ok := s.runtimeRead.guard.CurrentFor(targetID); ok {
+			return snap
+		}
+		return core.NodeRuntimeSlice{NodeID: targetID, DisplayName: targetID, IsRemote: targetID != core.LocalNodeID, Online: targetID == core.LocalNodeID}
+	}
+	active := s.activeNode()
+	if active.Record.NodeID != core.LocalNodeID {
+		return core.ProjectRemoteRuntimeSlice(active)
+	}
+	return core.ProjectLocalRuntimeSlice(active.Record.DisplayName, s.managedServices, s.engineState, s.localExitedNotices(), s.tasks)
+}
+
+func (s *viewState) runtimeNodeSnapshot(rt core.NodeRuntimeSlice) core.NodeSnapshot {
+	if node, ok := s.findNode(rt.NodeID); ok {
+		node.Online = rt.Online
+		if rt.DisplayName != "" && node.Record.DisplayName == "" {
+			node.Record.DisplayName = rt.DisplayName
+		}
+		return node
+	}
+	return core.NodeSnapshot{
+		Record: core.NodeRecord{NodeID: rt.NodeID, DisplayName: cmp.Or(rt.DisplayName, rt.NodeID)},
+		Online: rt.Online,
+	}
+}
+
 func (s *viewState) activeQueueActivity() queueActivity {
-	if !s.remoteView() {
-		return s.queueActivity()
-	}
-	q := queueActivity{}
-	for _, job := range s.activeNode().Jobs {
-		if terminal(job.Task.State) {
-			continue
-		}
-		if job.Task.Queued || job.Task.State == "queued" {
-			q.waiting++
-		} else {
-			q.running++
-		}
-	}
+	q, _ := s.runtimeQueueState(s.activeRuntimeSlice())
 	return q
 }
 
@@ -149,39 +175,6 @@ func (s *viewState) openServiceParamsDrawerForModel(model core.ModelAsset) {
 		open: true, mode: serviceParamsModeNew, engine: engineName, model: modelName,
 	}
 	s.applyPresetForSelection(modelName, engineName)
-}
-
-func (s *viewState) remoteEffectiveManagedServices() []core.EngineState {
-	node := s.activeNode()
-	if len(node.Services) == 0 {
-		return nil
-	}
-	out := make([]core.EngineState, 0, len(node.Services))
-	for _, svc := range node.Services {
-		switch svc.State {
-		case "starting", "running", "stopping", "orphaned":
-			if svc.Origin == "" {
-				svc.Origin = core.EngineOriginStandalone
-			}
-			out = append(out, svc)
-		}
-	}
-	return out
-}
-
-func (s *viewState) remoteEffectiveExitedNotices() []core.ServiceExitNotice {
-	node := s.activeNode()
-	if len(node.ExitNotices) == 0 {
-		return nil
-	}
-	out := make([]core.ServiceExitNotice, 0, len(node.ExitNotices))
-	for _, n := range node.ExitNotices {
-		if n.Dismissed || s.dismissingAllNotices || (n.ID != "" && s.dismissingNoticeIDs[n.ID]) {
-			continue
-		}
-		out = append(out, n)
-	}
-	return out
 }
 
 func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID string, req core.StandaloneStartRequest) {
@@ -321,80 +314,132 @@ func (s *viewState) dismissRemoteExitNotice(nodeID, noticeID string) {
 	}()
 }
 
-func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.EngineState, modelName, engineTitle string, multi bool) {
-	t := tokens(c)
-	isRemote, node := s.remoteView(), s.activeNode()
-	nodeID, q := node.Record.NodeID, s.activeQueueActivity()
-	tunnel := s.tunnelForService(nodeID, state.ServiceID)
+type serviceCardEndpointInfo struct {
+	uiURL             string
+	canOpenWebUI      bool
+	webDisabledReason string
+	localURL          string
+	hasLocal          bool
+	hasTunnel         bool
+}
 
+type serviceCardActionContext struct {
+	rt          core.NodeRuntimeSlice
+	state       core.EngineState
+	modelName   string
+	engineTitle string
+	multi       bool
+	endpoints   serviceCardEndpointInfo
+}
+
+func (a serviceCardActionContext) aria(base string) string {
+	return pick(a.multi, base+" · "+a.modelName, base)
+}
+
+func remoteServiceWebUIStatus(c *ui.Context, state core.EngineState) (bool, string) {
+	if state.State != "running" {
+		return false, ""
+	}
+	if state.WebUIDisabled {
+		return false, tr(c, "engine.webui.disabled")
+	}
+	if state.Family == "mlx-lm" {
+		return false, tr(c, "engine.webui.api_only")
+	}
+	return true, ""
+}
+
+func (s *viewState) resolveServiceCardEndpoints(c *ui.Context, rt core.NodeRuntimeSlice, state core.EngineState) serviceCardEndpointInfo {
 	uiURL, canOpen, webDisabledReason := serviceWebUIInfo(state)
 	localURL, hasLocal := serviceLocalURL(state)
-	if isRemote {
-		hasLocal, canOpen, webDisabledReason = tunnel != nil, false, ""
-		if tunnel != nil {
-			localURL, uiURL = tunnel.LocalURL, strings.TrimSuffix(tunnel.LocalURL, "/v1")
-			canOpen = !state.WebUIDisabled && state.Family != "mlx-lm" && state.State == "running"
-			if !canOpen && state.State == "running" {
-				if state.WebUIDisabled {
-					webDisabledReason = tr(c, "engine.webui.disabled")
-				} else if state.Family == "mlx-lm" {
-					webDisabledReason = tr(c, "engine.webui.api_only")
-				}
-			}
-		} else {
-			webDisabledReason = tr(c, "nodes.remote.usage_requires_tunnel")
+	if !rt.IsRemote {
+		return serviceCardEndpointInfo{
+			uiURL: uiURL, canOpenWebUI: canOpen, webDisabledReason: webDisabledReason,
+			localURL: localURL, hasLocal: hasLocal,
 		}
 	}
+	tunnel := s.tunnelForService(rt.NodeID, state.ServiceID)
+	if tunnel == nil {
+		return serviceCardEndpointInfo{webDisabledReason: tr(c, "nodes.remote.usage_requires_tunnel")}
+	}
+	canOpenWebUI, disabledReason := remoteServiceWebUIStatus(c, state)
+	return serviceCardEndpointInfo{
+		uiURL: strings.TrimSuffix(tunnel.LocalURL, "/v1"), canOpenWebUI: canOpenWebUI,
+		webDisabledReason: disabledReason, localURL: tunnel.LocalURL, hasLocal: true, hasTunnel: true,
+	}
+}
 
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		actionAria := func(base string) string { return pick(multi, base+" · "+modelName, base) }
-		tactileLabeledButton(c, labeledActionPrimary, remixicon.Gauge, tr(c, "workspace.benchmark")).
-			Label(actionAria(tr(c, "services.card.action.benchmark"))).
-			Disabled((isRemote && !node.Online) || s.probingReuse || s.busy).
-			OnClick(func() { s.startBenchmarkForManagedService(state) })
-		webBtn := iconButtonWithTooltip(c, webDisabledReason, func() ui.Element {
-			return tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "common.web_ui")).
-				Label(actionAria(tr(c, "common.action.open_web_ui"))).Disabled(!canOpen)
-		})
-		if canOpen && webBtn.Clicked() {
-			s.openEngineWebUI(c, uiURL)
-		}
-		usageTip := pick(isRemote && tunnel == nil, tr(c, "nodes.remote.usage_requires_tunnel"), "")
-		usageBtn := iconButtonWithTooltip(c, usageTip, func() ui.Element {
-			return tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "services.card.action.usage_short")).
-				Label(actionAria(tr(c, "common.usage_examples"))).Disabled(!hasLocal)
-		})
-		if hasLocal && usageBtn.Clicked() {
-			s.openServiceUsageDrawer(localURL, cmp.Or(strings.TrimSpace(state.ServedModel), modelName), engineTitle)
-		}
-		if isRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported || s.preview != nil {
-			tactileLabeledButton(c, labeledActionSecondary, remixicon.SlidersHorizontal, tr(c, "common.params")).
-				Label(actionAria(tr(c, "services.card.action.params"))).Disabled(isRemote && !node.Online).
-				OnClick(func() { s.openServiceParamsDrawerForService(state) })
-		}
-		canShowLogs := (!isRemote && state.LogPath != "") || (isRemote && node.Online && state.ServiceID != "")
-		logLabel := tr(c, "services.card.action.log")
-		if tactileLabeledButton(c, labeledActionSecondary, remixicon.FileText, logLabel).
-			Label(actionAria(logLabel)).Disabled(!canShowLogs).Clicked() && canShowLogs {
-			s.openServiceLog(state)
-		}
-		ui.Box(c).Grow(1)
-		stopDisabled := !s.serviceStopEnabled(state, q.active())
-		stopLabel := tr(c, "common.stop")
-		stopReason := pick(stopDisabled && q.active(), tr(c, "engine.tooltip.stop_busy_run"), "")
-		iconButtonWithTooltip(c, stopReason, func() ui.Element {
-			return tactileLabeledButton(c, labeledActionQuietDanger, remixicon.Square, stopLabel).
-				Label(actionAria(stopLabel)).Disabled(stopDisabled)
-		}).OnClick(func() {
-			if state.ServiceID != "" {
-				s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: state.ServiceID})
-			} else {
-				s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
-			}
-		})
+func (s *viewState) renderServiceCardPrimaryActions(c *ui.Context, act serviceCardActionContext) {
+	tactileLabeledButton(c, labeledActionPrimary, remixicon.Gauge, tr(c, "workspace.benchmark")).
+		Label(act.aria(tr(c, "services.card.action.benchmark"))).
+		Disabled((act.rt.IsRemote && !act.rt.Online) || s.probingReuse || s.busy).
+		OnClick(func() { s.startBenchmarkForManagedService(act.state) })
+	webBtn := iconButtonWithTooltip(c, act.endpoints.webDisabledReason, func() ui.Element {
+		return tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "common.web_ui")).
+			Label(act.aria(tr(c, "common.action.open_web_ui"))).Disabled(!act.endpoints.canOpenWebUI)
 	})
+	if act.endpoints.canOpenWebUI && webBtn.Clicked() {
+		s.openEngineWebUI(c, act.endpoints.uiURL)
+	}
+	usageTip := pick(act.rt.IsRemote && !act.endpoints.hasTunnel, tr(c, "nodes.remote.usage_requires_tunnel"), "")
+	usageBtn := iconButtonWithTooltip(c, usageTip, func() ui.Element {
+		return tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "services.card.action.usage_short")).
+			Label(act.aria(tr(c, "common.usage_examples"))).Disabled(!act.endpoints.hasLocal)
+	})
+	if act.endpoints.hasLocal && usageBtn.Clicked() {
+		s.openServiceUsageDrawer(act.endpoints.localURL, cmp.Or(strings.TrimSpace(act.state.ServedModel), act.modelName), act.engineTitle)
+	}
+}
 
-	collapseReveal(c, "remote-tunnel-bar-"+state.ServiceID, isRemote && state.Port > 0, t.Density.Tight, func() {
-		s.remoteTunnelBar(c, nodeID, state.ServiceID, state.Port)
+func (s *viewState) canEditServiceParams(rt core.NodeRuntimeSlice, state core.EngineState) bool {
+	return rt.IsRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported || s.preview != nil
+}
+
+func canShowServiceLogs(rt core.NodeRuntimeSlice, state core.EngineState) bool {
+	return (!rt.IsRemote && state.LogPath != "") || (rt.IsRemote && rt.Online && state.ServiceID != "")
+}
+
+func (s *viewState) renderServiceCardManageActions(c *ui.Context, act serviceCardActionContext) {
+	if s.canEditServiceParams(act.rt, act.state) {
+		tactileLabeledButton(c, labeledActionSecondary, remixicon.SlidersHorizontal, tr(c, "common.params")).
+			Label(act.aria(tr(c, "services.card.action.params"))).Disabled(act.rt.IsRemote && !act.rt.Online).
+			OnClick(func() { s.openServiceParamsDrawerForService(act.state) })
+	}
+	canShowLogs := canShowServiceLogs(act.rt, act.state)
+	logLabel := tr(c, "services.card.action.log")
+	if tactileLabeledButton(c, labeledActionSecondary, remixicon.FileText, logLabel).
+		Label(act.aria(logLabel)).Disabled(!canShowLogs).Clicked() && canShowLogs {
+		s.openServiceLog(act.state)
+	}
+	ui.Box(c).Grow(1)
+	q := s.activeQueueActivity()
+	stopDisabled := !s.serviceStopEnabled(act.state, q.active())
+	stopLabel := tr(c, "common.stop")
+	stopReason := pick(stopDisabled && q.active(), tr(c, "engine.tooltip.stop_busy_run"), "")
+	iconButtonWithTooltip(c, stopReason, func() ui.Element {
+		return tactileLabeledButton(c, labeledActionQuietDanger, remixicon.Square, stopLabel).
+			Label(act.aria(stopLabel)).Disabled(stopDisabled)
+	}).OnClick(func() {
+		if act.state.ServiceID != "" {
+			s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: act.state.ServiceID})
+		} else {
+			s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
+		}
+	})
+}
+
+func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.EngineState, modelName, engineTitle string, multi bool) {
+	t := tokens(c)
+	rt := s.activeRuntimeSlice()
+	act := serviceCardActionContext{
+		rt: rt, state: state, modelName: modelName, engineTitle: engineTitle, multi: multi,
+		endpoints: s.resolveServiceCardEndpoints(c, rt, state),
+	}
+	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+		s.renderServiceCardPrimaryActions(c, act)
+		s.renderServiceCardManageActions(c, act)
+	})
+	collapseReveal(c, "remote-tunnel-bar-"+state.ServiceID, rt.IsRemote && state.Port > 0, t.Density.Tight, func() {
+		s.remoteTunnelBar(c, rt.NodeID, state.ServiceID, state.Port)
 	})
 }

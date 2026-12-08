@@ -37,7 +37,7 @@ jobs:
           sparse-checkout: |
             cli/pyproject.toml
             cli/src/inferyard/__init__.py
-            studio/mygo.config.ts
+            studio/VERSION
             tools/release_ci.py
           sparse-checkout-cone-mode: false
       - name: Read and validate CLI and Studio versions

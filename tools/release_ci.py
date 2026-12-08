@@ -44,14 +44,16 @@ def validate_version(
     if not init_match:
         raise SystemExit("__version__ missing in cli/src/inferyard/__init__.py")
     init_version = init_match.group(1)
-    studio_match = re.search(
-        r"^\s*version:\s*['\"]([^'\"]+)['\"]",
-        (root / "studio/mygo.config.ts").read_text(encoding="utf-8"),
-        re.M,
-    )
-    if not studio_match:
-        raise SystemExit("studio version missing in studio/mygo.config.ts")
-    studio_version = studio_match.group(1)
+    studio_version_path = root / "studio/VERSION"
+    if not studio_version_path.is_file():
+        raise SystemExit("studio version missing in studio/VERSION")
+    studio_version = studio_version_path.read_text(encoding="utf-8").strip()
+    if not studio_version:
+        raise SystemExit("studio version missing in studio/VERSION")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", studio_version):
+        raise SystemExit(
+            f"invalid studio version in studio/VERSION (expected X.Y.Z): {studio_version}"
+        )
     if len({cli_version, init_version, studio_version}) != 1:
         raise SystemExit(
             f"version mismatch: cli={cli_version} init={init_version} studio={studio_version}"
