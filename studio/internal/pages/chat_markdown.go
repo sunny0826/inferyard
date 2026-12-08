@@ -91,13 +91,30 @@ func isTableStart(lines []string, i int, trimmed string) bool {
 	return strings.Contains(trimmed, "|") && i+1 < len(lines) && isTableSeparatorLine(lines[i+1])
 }
 
+func isTableRowBoundary(trimmed string) bool {
+	if trimmed == "" || !strings.Contains(trimmed, "|") {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "```") || trimmed == "---" || trimmed == "***" || strings.HasPrefix(trimmed, ">") {
+		return true
+	}
+	if _, _, ok := parseHeadingLine(trimmed); ok {
+		return true
+	}
+	if _, ok := parseBulletLine(trimmed); ok {
+		return true
+	}
+	_, ok := parseOrderedLine(trimmed)
+	return ok
+}
+
 func scanTableBlock(lines []string, i int) (mdBlock, int) {
 	headers := splitTableRow(lines[i])
 	i += 2
 	var rows [][]string
 	for i < len(lines) {
 		trimmed := strings.TrimSpace(lines[i])
-		if trimmed == "" || !strings.Contains(trimmed, "|") {
+		if isTableRowBoundary(trimmed) {
 			break
 		}
 		rows = append(rows, splitTableRow(lines[i]))

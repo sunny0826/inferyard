@@ -255,16 +255,32 @@ func (s *viewState) hasRunningChatTargets() bool {
 	return len(s.chatTargets()) > 0
 }
 
+func findChatTargetByID(targets []chatTarget, id string) (*chatTarget, bool) {
+	if id == "" {
+		return nil, false
+	}
+	for i := range targets {
+		if targets[i].ID == id {
+			cp := targets[i]
+			return &cp, true
+		}
+	}
+	return nil, false
+}
+
 func (s *viewState) activeChatTarget() *chatTarget {
 	targets := s.chatTargets()
 	if len(targets) == 0 {
 		return nil
 	}
-	for i := range targets {
-		if targets[i].ID == s.chat.selectedTargetID {
-			cp := targets[i]
-			return &cp
+	if sess := s.activeChatSession(); sess != nil {
+		if tgt, ok := findChatTargetByID(targets, sess.TargetID); ok {
+			s.chat.selectedTargetID = tgt.ID
+			return tgt
 		}
+	}
+	if tgt, ok := findChatTargetByID(targets, s.chat.selectedTargetID); ok {
+		return tgt
 	}
 	s.chat.selectedTargetID = targets[0].ID
 	cp := targets[0]
