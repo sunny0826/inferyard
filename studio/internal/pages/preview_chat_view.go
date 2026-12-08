@@ -5,7 +5,6 @@ package pages
 import (
 	"fmt"
 	"math"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -53,25 +52,23 @@ func (p *previewSession) renderPreviewChatNavRow(c *ui.Context) {
 
 func (p *previewSession) chatHeaderSpec(c *ui.Context) pageHeaderSpec {
 	st := p.ensureChatState()
-	sess, target := st.activeSession(), st.activeTarget()
+	target := st.activeTarget()
 	return pageHeaderSpec{
 		title: tr(c, "preview.chat.nav.label"),
 		badges: func() {
-			// Avoid duplicating the active model name right above the model selector;
-			// surface only live/warning state or the active conversation title.
+			// Single unified top chrome: compact model selector right inside header — eliminates second toolbar!
+			p.renderChatHeaderModelPicker(c, st, target)
 			switch {
 			case st.activeSessionStreaming():
 				smBadge(c, tr(c, "preview.chat.status.streaming"), stateActive, badgeDot)
 			case target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened:
 				smBadge(c, tr(c, "preview.chat.badge.unmapped"), stateWarning, badgeDot)
-			case sess != nil && strings.TrimSpace(sess.Title) != "" && sess.Title != tr(c, "preview.chat.new_session_title"):
-				ui.Text(c, "·").FontSize(tokens(c).Type.Caption).TextColor(tokens(c).Color.FgTertiary).SingleLine()
-				el := ui.Text(c, sess.Title).FontSize(tokens(c).Type.Caption).TextColor(tokens(c).Color.FgSecondary).
-					MaxWidth(260).SingleLine()
-				studioTooltipIfTruncated(c, el, sess.Title, sess.Title, tokens(c).Type.Caption, false)
 			}
 		},
 		actions: func() {
+			if target != nil && target.ContextLength > 0 {
+				p.renderChatContextPill(c, st, target.ContextLength)
+			}
 			headerPlainIconButton(c, remixicon.History, tr(c, "preview.chat.action.history")).
 				OnClick(func() { st.historyOpen = true })
 			headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "preview.chat.action.params")).
@@ -84,6 +81,54 @@ func (p *previewSession) chatHeaderSpec(c *ui.Context) pageHeaderSpec {
 				OnClick(p.chatNewSession)
 		},
 	}
+}
+
+func (p *previewSession) renderChatHeaderModelPicker(c *ui.Context, st *previewChatState, target *chatTarget) {
+	if len(st.targets) == 0 || target == nil {
+		return
+	}
+	t := tokens(c)
+	chosen := st.selectedTargetID
+	currentLabel := target.displayLabel(c)
+	sel := studioSelect(c.Key("chat-target-select"), &chosen)
+	sel.Trigger.Height(t.Control.SM).MinHeight(t.Control.SM).MaxWidth(300).MinWidth(140).
+		Padding(0, 26, 0, 10).Radius(t.Radius.Control).
+		Label(tr(c, "preview.chat.target.label")).Value(currentLabel).Children(func() {
+		ui.Text(c, currentLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+	})
+	sel.Popup(func(ui.Element) {
+		for _, cand := range st.targets {
+			lbl := cand.displayLabel(c)
+			sel.Item(cand.ID).Label(lbl).Children(func() {
+				ui.Text(c, lbl).FontSize(t.Type.Caption).SingleLine()
+			})
+		}
+	})
+	if sel.Trigger.Changed() && chosen != st.selectedTargetID {
+		p.chatSelectTarget(chosen)
+	}
+}
+
+func (p *previewSession) renderChatContextPill(c *ui.Context, st *previewChatState, limit int) {
+	t := tokens(c)
+	used := st.estimatedContextTokens()
+	ratio := min(1.0, float64(used)/float64(max(1, limit)))
+	bg, border, fg := t.Color.Sunken, t.Color.BorderSubtle, t.Color.FgSecondary
+	switch {
+	case ratio >= 0.9:
+		sc := stateScale(c, stateDanger)
+		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
+	case ratio >= 0.75:
+		sc := stateScale(c, stateWarning)
+		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
+	}
+	text := fmt.Sprintf("%s / %s", formatContextK(used), formatContextK(limit))
+	meter := ui.Row(c.Key("chat-context-meter")).Shrink(0).Height(24).AlignItems(ui.Center).
+		Padding(0, 8).Radius(t.Radius.Full).Background(bg).Border(1, border)
+	meter.Children(func() {
+		ui.Text(c, text).FontSize(t.Type.ShellDetail).FontFeatures("tnum").TextColor(fg).SingleLine()
+	})
+	studioTooltip(c, meter, fmt.Sprintf("%s · %s (%.0f%%)", tr(c, "preview.chat.context.label"), text, ratio*100))
 }
 
 func (p *previewSession) chatView(c *ui.Context) {
@@ -102,104 +147,12 @@ func (p *previewSession) chatView(c *ui.Context) {
 	root := ui.Column(c.Key("chat-preview-root")).Lang(uiLang(c)).Grow(1).MinWidth(0).Fill().
 		Padding(sidebar.HeaderHeight(c), 0, 0, 0)
 	root.Children(func() {
-		p.renderChatTopStrip(c, st)
 		p.renderChatMessagesStage(c, st)
 		p.renderChatComposer(c, st)
 	})
 	p.renderChatDrawers(c, st)
 	studioToasts(c)
 	applyRecede(c, root)
-}
-
-func (p *previewSession) renderChatTopStrip(c *ui.Context, st *previewChatState) {
-	if len(st.targets) == 0 {
-		return
-	}
-	t := tokens(c)
-	sess, target := st.activeSession(), st.activeTarget()
-	ui.Column(c).FillWidth().Shrink(0).Children(func() {
-		row := ui.Row(c.Key("chat-top-strip")).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Section).
-			Padding(t.Density.Tight, t.Density.Page, t.Density.Row, t.Density.Page)
-		studioTooltipGroup(c, row, func() {
-			ui.Box(c).Grow(1).MinWidth(220).MaxWidth(420).Children(func() {
-				chosen := st.selectedTargetID
-				currentLabel := ""
-				if target != nil {
-					currentLabel = target.displayLabel(c)
-				}
-				sel := studioSelect(c.Key("chat-target-select"), &chosen)
-				sel.Trigger.FillWidth().MinWidth(0).Label(tr(c, "preview.chat.target.label")).Value(currentLabel).Children(func() {
-					ui.Text(c, currentLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-				})
-				sel.Popup(func(ui.Element) {
-					for _, cand := range st.targets {
-						lbl := cand.displayLabel(c)
-						sel.Item(cand.ID).Label(lbl).Children(func() {
-							ui.Text(c, lbl).FontSize(t.Type.Caption).SingleLine()
-						})
-					}
-				})
-				if sel.Trigger.Changed() && chosen != st.selectedTargetID {
-					p.chatSelectTarget(chosen)
-				}
-			})
-
-			ui.Spacer(c)
-
-			hShrink(c, t.Density.CardGap, func() {
-				if sess != nil {
-					p.renderChatThinkingSwitch(c, sess)
-				}
-				if target != nil && target.ContextLength > 0 {
-					p.renderChatContextMeter(c, st, target.ContextLength)
-				}
-			})
-		})
-		cardDivider(c)
-	})
-}
-
-func (p *previewSession) renderChatThinkingSwitch(c *ui.Context, sess *chatSession) {
-	t := tokens(c)
-	label := tr(c, "preview.chat.thinking.label")
-	// interactivity-3: native Switch with integrated label gives one generous hit target and RoleSwitch semantics.
-	ui.Row(c.Key("chat-thinking-control")).Shrink(0).MinHeight(t.Control.SM).AlignItems(ui.Center).Children(func() {
-		components.Switch(c.Key("chat-thinking-switch"), &sess.Params.ThinkingMode, label)
-	})
-}
-
-func (p *previewSession) renderChatContextMeter(c *ui.Context, st *previewChatState, limit int) {
-	t := tokens(c)
-	used := st.estimatedContextTokens()
-	ratio := min(1.0, float64(used)/float64(max(1, limit)))
-	bg, border, fg := t.Color.Sunken, t.Color.BorderSubtle, t.Color.FgSecondary
-	switch {
-	case ratio >= 0.9:
-		sc := stateScale(c, stateDanger)
-		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
-	case ratio >= 0.75:
-		sc := stateScale(c, stateWarning)
-		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
-	}
-	text := fmt.Sprintf("%s / %s", formatContextK(used), formatContextK(limit))
-	meter := ui.Row(c.Key("chat-context-meter")).Shrink(0).Height(t.Control.SM).AlignItems(ui.Center).
-		Gap(6).Padding(0, 10).Radius(t.Radius.Control).Background(bg).Border(1, border)
-	meter.Children(func() {
-		ui.Text(c, text).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(fg).SingleLine()
-		// Only display the bar once usage is visually meaningful (>= 8%) to avoid a stray dot artifact.
-		if ratio >= 0.08 {
-			barCol := t.Color.Accent
-			if ratio >= 0.9 {
-				barCol = stateScale(c, stateDanger).Solid
-			} else if ratio >= 0.75 {
-				barCol = stateScale(c, stateWarning).Solid
-			}
-			ui.Box(c).Width(36).Shrink(0).Children(func() {
-				miniProgressBar(c, ratio, barCol, 36)
-			})
-		}
-	})
-	studioTooltip(c, meter, fmt.Sprintf("%s · %s (%.0f%%)", tr(c, "preview.chat.context.label"), text, ratio*100))
 }
 
 func (p *previewSession) renderChatMessagesStage(c *ui.Context, st *previewChatState) {
@@ -211,9 +164,8 @@ func (p *previewSession) renderChatMessagesStage(c *ui.Context, st *previewChatS
 	}
 	ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		ui.Scroll(c.Key("chat-messages-scroll-"+st.activeSessionID)).Fill().TrackScroll(&st.scroll).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(820).AlignSelf(ui.Center).
-				Padding(t.Density.Section, t.Density.Page, t.Density.Section+8, t.Density.Page).Gap(12).Children(func() {
-				// motion-12: choreograph contextual notices instead of snapping layout.
+			ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
+				Padding(t.Density.Section, t.Density.Page, t.Density.Section+12, t.Density.Page).Gap(12).Children(func() {
 				needTunnel := target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened
 				collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Density.Tight, func() {
 					if target != nil {
@@ -234,32 +186,30 @@ func (p *previewSession) renderChatMessagesStage(c *ui.Context, st *previewChatS
 			})
 		})
 
-		// design-7: soft top scroll edge fade inset from the scrollbar track when scrolled down.
+		// design-7: subtle top fade inset from scrollbar when scrolled down.
 		if st.scroll.Y > 4 {
-			ui.Box(c).Absolute().Top(0).Left(0).Right(14).Height(16).PassThrough().
+			ui.Box(c).Absolute().Top(0).Left(0).Right(14).Height(18).PassThrough().
 				Gradient(t.Color.Canvas, t.Color.Canvas.Alpha(0), 180)
 		}
 
-		// interactivity-16: floating scroll-to-latest landmark when scrolled away from bottom.
+		// assistant-ui ThreadScrollToBottom: compact 32x32 floating circle above composer.
 		awayFromBottom := st.scroll.MaxY > 72 && (st.scroll.MaxY-st.scroll.Y) > 72
 		if awayFromBottom {
 			ui.Row(c).Absolute().Left(0).Right(0).Bottom(10).Justify(ui.Center).PassThrough().Children(func() {
-				pill := ui.Row(c.Key("chat-scroll-bottom")).AlignItems(ui.Center).Gap(5).
-					Height(t.Control.SM).Padding(0, 12).Radius(t.Radius.Full).
-					Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
-					Role(ui.RoleButton).Focusable().Label(tr(c, "preview.chat.action.scroll_bottom"))
-				applyShadow(pill, t.Elevation.XS)
-				if pill.Hovered() {
-					pill.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
+				btn := ui.ButtonBase(c.Key("chat-scroll-bottom")).Size(32, 32).AlignItems(ui.Center).Justify(ui.Center).
+					Radius(t.Radius.Full).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
+					Label(tr(c, "preview.chat.action.scroll_bottom"))
+				applyShadow(btn, t.Elevation.XS)
+				if btn.Hovered() {
+					btn.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
 				}
-				if pill.Clicked() {
+				if btn.Clicked() {
 					p.chatScrollToBottom()
 				}
-				pill.Children(func() {
-					components.Icon(c, remixicon.ChevronDown).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-					ui.Text(c, tr(c, "preview.chat.action.scroll_bottom")).FontWeight(500).FontSize(t.Type.ShellLabel).
-						TextColor(t.Color.FgPrimary).SingleLine()
+				btn.Children(func() {
+					components.Icon(c, remixicon.ChevronDown).Size(15, 15).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
 				})
+				studioTooltip(c, btn, tr(c, "preview.chat.action.scroll_bottom"))
 			})
 		}
 	})
@@ -269,7 +219,7 @@ func (p *previewSession) renderChatRemoteTunnelNotice(c *ui.Context, target *cha
 	t := tokens(c)
 	sc := stateScale(c, stateWarning)
 	ui.Row(c.Key("chat-remote-tunnel-banner")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Floating).
+		Padding(t.Density.Row, t.Density.Stack).Radius(12).
 		Background(sc.SubtleBg).Border(1, sc.Border).Children(func() {
 		components.Icon(c, remixicon.Link).Size(15, 15).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 		prettyText(c, trf(c, "preview.chat.notice.remote_unmapped", "machine", target.MachineName)).
@@ -281,43 +231,46 @@ func (p *previewSession) renderChatRemoteTunnelNotice(c *ui.Context, target *cha
 
 func (p *previewSession) renderChatReadyEmpty(c *ui.Context, target *chatTarget) {
 	t := tokens(c)
-	ui.Column(c.Key("chat-empty-ready")).FillWidth().Gap(t.Density.Section).Padding(t.Density.Section, 0, 0, 0).Children(func() {
+	// assistant-ui ThreadWelcome: spacious greeting + 2x2 suggestion cards.
+	ui.Column(c.Key("chat-empty-ready")).FillWidth().Gap(24).Padding(48, 0, 0, 0).Children(func() {
 		if target != nil {
 			headingKey := pick(target.ready(), "preview.chat.empty.ready_heading", "preview.chat.empty.pending_heading")
-			vStack(c, t.Density.Tight, func() {
-				heading(c, trf(c, headingKey, "model", target.ModelName), 2)
+			vStack(c, 6, func() {
+				ui.Text(c, trf(c, headingKey, "model", target.ModelName)).FontWeight(600).
+					FontSize(t.Type.PageTitle).TextColor(t.Color.FgPrimary)
 				ui.Text(c, trf(c, "preview.chat.empty.ready_meta", "engine", target.EngineName, "ctx", formatContextK(target.ContextLength))).
-					FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+					FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 			})
 		}
 		starters := []struct{ titleKey, promptKey string }{
 			{"preview.chat.starter.code_title", "preview.chat.starter.code_prompt"},
+			{"preview.chat.starter.table_title", "preview.chat.starter.table_prompt"},
 			{"preview.chat.starter.json_title", "preview.chat.starter.json_prompt"},
 			{"preview.chat.starter.summary_title", "preview.chat.starter.summary_prompt"},
 		}
-		cols := 3
-		if w, _ := c.Size(); w > 0 && w < 720 {
+		cols := 2
+		if w, _ := c.Size(); w > 0 && w < 620 {
 			cols = 1
 		}
 		disabled := target == nil || !target.ready() || p.chat.isStreaming()
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(10).Children(func() {
 			for i, item := range starters {
 				prompt := tr(c, item.promptKey)
 				card := ui.Column(c.Key(fmt.Sprintf("chat-starter-%d", i))).FillWidth().MinWidth(0).
-					Gap(t.Density.Tight).Padding(12, 14).Radius(t.Radius.Floating).
+					Gap(4).Padding(13, 15).Radius(14).
 					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).
 					Role(ui.RoleButton).Focusable().Disabled(disabled).Label(tr(c, item.titleKey))
 				if !disabled && card.Pressed() {
 					card.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
 				} else if !disabled && card.Hovered() {
-					card.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
+					card.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderDefault)
 				}
 				if !disabled && card.Clicked() {
 					p.chatSendPrompt(prompt)
 				}
 				card.Children(func() {
 					ui.Text(c, tr(c, item.titleKey)).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
-					ui.Text(c, prompt).FontSize(t.Type.Caption).LineHeight(1.5).TextColor(t.Color.FgSecondary)
+					ui.Text(c, prompt).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(t.Color.FgSecondary)
 				})
 			}
 		})

@@ -204,6 +204,8 @@ type previewChatState struct {
 	seqCounter         int
 	copiedKey          string
 	copiedUntil        time.Time
+	editingMsgID       string
+	editingDraft       string
 }
 
 func ptrInt64(v int64) *int64       { return &v }
@@ -262,9 +264,9 @@ func (p *previewSession) initChatForScene(sceneKey string) {
 }
 
 const (
-	previewChatSeedGoSnippet = "```go\nfunc (s *ChatStream) Append(chunk string) {\n\ts.mu.Lock()\n\ts.buf.WriteString(chunk)\n\ts.mu.Unlock()\n\ts.notify()\n}\n```"
-	previewChatSeedJSON      = "```json\n{\n  \"engine\": \"mlx-lm\",\n  \"memory_mode\": \"unified_memory\",\n  \"kv_cache\": \"q8_0\"\n}\n```"
-	previewChatSimGoSnippet  = "```go\ntype StreamMetrics struct {\n\tTTFTMs          int64\n\tDecodeTokPerSec float64\n}\n```\n\n"
+	previewChatSeedGoSnippet = "```go\n// Coalesce stream appends so the UI repaints at frame rate.\nfunc (s *ChatStream) Append(chunk string) {\n\ts.mu.Lock()\n\ts.buf.WriteString(chunk)\n\ts.mu.Unlock()\n\ts.notify()\n}\n```"
+	previewChatSeedJSON      = "```json\n{\n  \"engine\": \"mlx-lm\",\n  \"memory_mode\": \"unified_memory\",\n  \"kv_cache\": \"q8_0\",\n  \"context_length\": 65536\n}\n```"
+	previewChatSimGoSnippet  = "```go\ntype StreamMetrics struct {\n\tTTFTMs          int64   // Time to first token\n\tDecodeTokPerSec float64 // Engine decode speed\n}\n```\n\n"
 )
 
 func (p *previewSession) newWorkspaceChatState() *previewChatState {

@@ -20,12 +20,12 @@ func (p *previewSession) renderChatComposer(c *ui.Context, st *previewChatState)
 	canSend := target != nil && target.ready() && strings.TrimSpace(st.draft) != "" && !st.isStreaming()
 	inputDisabled := target == nil || !target.ready()
 
-	ui.Box(c).FillWidth().Shrink(0).Padding(t.Density.Tight, t.Density.Page, t.Density.Stack, t.Density.Page).Children(func() {
-		// design-1 + design-2: unified outer composer surface with focus-within accent ring and concentric inner controls.
-		composer := ui.Column(c.Key("chat-composer")).FillWidth().MaxWidth(820).AlignSelf(ui.Center).
-			Gap(6).Padding(8, 10, 8, 12).Radius(t.Radius.Surface).Background(t.Color.Surface)
+	// assistant-ui floating rounded-3xl pill composer with native Switch + circular 32x32 Send/Stop trigger.
+	ui.Box(c).FillWidth().Shrink(0).Padding(4, t.Density.Page, 16, t.Density.Page).Children(func() {
+		composer := ui.Column(c.Key("chat-composer")).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
+			Gap(8).Padding(12, 12, 10, 16).Radius(20).Background(t.Color.Surface)
 		focused := !inputDisabled && composer.FocusWithin()
-		borderCol := pick(focused, t.Color.Accent.Alpha(.65), t.Color.BorderDefault)
+		borderCol := pick(focused, t.Color.Accent.Alpha(.58), t.Color.BorderDefault)
 		if c.Preferences().HighContrast {
 			borderCol = pick(focused, t.Color.Accent, t.Color.BorderStrong)
 		}
@@ -35,8 +35,8 @@ func (p *previewSession) renderChatComposer(c *ui.Context, st *previewChatState)
 		composer.Children(func() {
 			box := studioTextBox(c.Key("chat-composer-input"), &st.draft, components.TextBoxOptions{
 				Multiline: true,
-			}).FillWidth().MinHeight(38).MaxHeight(140).Disabled(inputDisabled).
-				Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).Padding(2, 2).
+			}).FillWidth().MinHeight(36).MaxHeight(160).Disabled(inputDisabled).
+				Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).Padding(0, 2).
 				Placeholder(tr(c, "preview.chat.composer.placeholder")).
 				Label(tr(c, "preview.chat.composer.placeholder"))
 			box.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
@@ -45,16 +45,16 @@ func (p *previewSession) renderChatComposer(c *ui.Context, st *previewChatState)
 				}
 			})
 
-			toolbar := ui.Row(c.Key("chat-composer-toolbar")).FillWidth().AlignItems(ui.Center).Gap(6)
-			// motion-19: share one tooltip surface across adjacent composer controls.
+			toolbar := ui.Row(c.Key("chat-composer-toolbar")).FillWidth().AlignItems(ui.Center).Gap(8)
 			studioTooltipGroup(c, toolbar, func() {
 				if sess != nil {
+					components.Switch(c.Key("chat-thinking-switch"), &sess.Params.ThinkingMode, tr(c, "preview.chat.thinking.label"))
+					ui.Box(c).Width(1).Height(14).Shrink(0).Background(t.Color.BorderSubtle)
 					summary := trf(c, "preview.chat.composer.params_chip",
 						"temp", fmt.Sprintf("%.2g", sess.Params.Temperature),
 						"max", sess.Params.MaxTokens)
-					// Quiet secondary chip (regular weight, FgSecondary) so it doesn't compete with Send CTA.
 					chip := ui.Row(c.Key("chat-composer-params")).Height(26).AlignItems(ui.Center).Gap(5).
-						Padding(0, 8).Radius(concentricRadius(t.Radius.Surface, 4)).
+						Padding(0, 8).Radius(t.Radius.Full).
 						Role(ui.RoleButton).Focusable().Label(tr(c, "preview.chat.action.params"))
 					if chip.Pressed() {
 						chip.Background(t.Color.SurfacePressed)
@@ -75,7 +75,7 @@ func (p *previewSession) renderChatComposer(c *ui.Context, st *previewChatState)
 					if len(sess.Messages) > 0 && !st.isStreaming() {
 						transparent := ui.RGBA(0, 0, 0, 0)
 						if cardSquareIconButtonR(c, remixicon.Trash, tr(c, "preview.chat.action.clear"), cardSquareButtonStyle{
-							size: 26, rad: concentricRadius(t.Radius.Surface, 4), iconSize: 13,
+							size: 26, rad: t.Radius.Full, iconSize: 13,
 							bg: transparent, hoverBg: t.Color.SurfaceHover, pressedBg: t.Color.SurfacePressed,
 							border: transparent, hoverBorder: transparent, pressedBorder: transparent,
 							fg: t.Color.FgTertiary, hoverFg: t.Color.FgPrimary,
@@ -87,26 +87,36 @@ func (p *previewSession) renderChatComposer(c *ui.Context, st *previewChatState)
 				ui.Spacer(c)
 				if !st.isStreaming() {
 					sendTip := tr(c, "preview.chat.action.send") + " (" + ui.ShortcutText(ui.Cmd, ui.KeyEnter) + ")"
-					if canSend {
-						ui.Text(c, ui.ShortcutText(ui.Cmd, ui.KeyEnter)).FontSize(t.Type.ShellDetail).
-							TextColor(t.Color.FgTertiary).SingleLine()
-						primaryIconButton(c, remixicon.ArrowUp, sendTip).
-							Label(tr(c, "preview.chat.action.send")).
-							OnClick(func() { p.chatSendPrompt(st.draft) })
-					} else {
-						// Quiet recessed disabled send icon — avoids bulky dull gray slab.
-						dis := ui.ButtonBase(c.Key("chat-send-disabled")).Size(28, 28).Shrink(0).
-							Radius(concentricRadius(t.Radius.Surface, 4)).AlignItems(ui.Center).Justify(ui.Center).
-							Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-							Disabled(true).Label(tr(c, "preview.chat.action.send"))
-						dis.Children(func() {
-							components.Icon(c, remixicon.ArrowUp).Size(14, 14).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-						})
-						studioTooltip(c, dis, sendTip)
+					bg := pick(canSend, t.Color.FgPrimary, t.Color.Sunken)
+					fg := pick(canSend, t.Color.Surface, t.Color.FgTertiary)
+					btn := ui.ButtonBase(c.Key("chat-send-circle")).Size(32, 32).Shrink(0).
+						Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).
+						Background(bg).Disabled(!canSend).Label(tr(c, "preview.chat.action.send"))
+					if canSend && btn.Hovered() {
+						btn.Opacity(0.86)
 					}
+					if canSend && btn.Clicked() {
+						p.chatSendPrompt(st.draft)
+					}
+					btn.Children(func() {
+						components.Icon(c, remixicon.ArrowUp).Size(15, 15).TextColor(fg).Role(ui.RoleNone)
+					})
+					studioTooltip(c, btn, sendTip)
 				} else {
-					tactileLabeledButton(c, labeledActionQuietDanger, remixicon.Square, tr(c, "preview.chat.action.stop")).
-						OnClick(p.chatStopStream)
+					stopTip := tr(c, "preview.chat.action.stop")
+					btn := ui.ButtonBase(c.Key("chat-stop-circle")).Size(32, 32).Shrink(0).
+						Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).
+						Background(t.Color.FgPrimary).Label(stopTip)
+					if btn.Hovered() {
+						btn.Opacity(0.86)
+					}
+					if btn.Clicked() {
+						p.chatStopStream()
+					}
+					btn.Children(func() {
+						components.Icon(c, remixicon.Square).Size(12, 12).TextColor(t.Color.Surface).Role(ui.RoleNone)
+					})
+					studioTooltip(c, btn, stopTip)
 				}
 			})
 		})
