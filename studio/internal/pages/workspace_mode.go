@@ -78,6 +78,11 @@ func (s *viewState) defaultPageForWorkspace(ws string) string {
 		return "benchmarks"
 	}
 	switch p := canonicalPageID(s.lastInferencePage); p {
+	case "chat":
+		if s.hasRunningChatTargets() {
+			return p
+		}
+		return "overview"
 	case "overview", "services", "models", "engines":
 		return p
 	default:
@@ -97,7 +102,7 @@ func (s *viewState) switchWorkspace(ws string) {
 }
 
 func (s *viewState) inferenceWorkspaceActive() bool {
-	return len(s.activeManagedServices()) > 0 || len(s.pendingStandalonePreparations()) > 0 || s.activeDownloadCount() > 0
+	return len(s.activeManagedServices()) > 0 || len(s.pendingStandalonePreparations()) > 0 || s.activeDownloadCount() > 0 || s.chatIsStreaming()
 }
 
 func (s *viewState) benchmarkWorkspaceActive() bool {
@@ -247,6 +252,7 @@ func (s *viewState) resetWorkspace() {
 	s.nodes.unifiedReports, s.nodes.reportsLoaded = nil, false
 	s.resetReportCompare()
 	s.closeOpenedReport()
+	s.chatResetTransientUI()
 	s.denied = map[string]bool{}
 }
 

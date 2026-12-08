@@ -159,56 +159,79 @@ func (s *viewState) openLocalEngineWizard(family string) {
 func (s *viewState) contentView(c *ui.Context) {
 	defer s.bindFrameViewState(c)()
 	page := canonicalPageID(s.selected)
+	if page == "chat" && s.loaded && !s.hasRunningChatTargets() {
+		s.selected, page = "services", "services"
+	}
 	if page != "reports" && s.openedReport != nil && s.openedReport.svgStage != nil {
 		s.openedReport.releaseSVGStage()
 	}
 	s.consumeFeedback(c)
 	s.dropStaleStopPrompt()
 	s.clearPromptOnNavigation()
-	t := tokens(c)
 	root := ui.Column(c).Lang(uiLang(c)).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0)
 	swap := beginViewSwap(c, root, page, pageOrder(page), false)
 	root.Children(func() {
-		scroll := ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page)
-		swap.Enter(c, scroll)
-		scroll.Children(func() {
-			ui.Column(c).Gap(t.Density.Section).Children(func() {
-				s.feedback(c)
-				if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
-					s.loadingView(c)
-					return
-				}
-				switch page {
-				case "services":
-					s.servicesView(c)
-				case "models":
-					s.modelsPageView(c)
-				case "engines":
-					s.enginesPageView(c)
-				case "benchmarks":
-					host := ui.Column(c).FillWidth().Gap(t.Density.Section)
-					detail := beginViewSwap(c, host, s.detailID, pick(s.detailID != "", 1, 0), true)
-					host.Children(func() {
-						view := ui.Column(c.Key("benchmarks-view-" + s.detailID)).FillWidth().Gap(t.Density.Section)
-						detail.Enter(c, view)
-						view.Children(func() {
-							if s.detailID != "" {
-								s.detailView(c)
-							} else {
-								s.benchmarksView(c)
-							}
-						})
-					})
-				case "reports":
-					s.reportsView(c)
-				case "settings":
-					s.settingsView(c)
-				default:
-					s.overviewView(c)
+		s.renderContentPageContainer(c, page, swap)
+	})
+	s.renderContentOverlays(c, page)
+	applyRecede(c, root)
+}
+
+func (s *viewState) renderContentPageContainer(c *ui.Context, page string, swap viewSwap) {
+	if page == "chat" && s.loaded {
+		stage := ui.Column(c.Key("chat")).Grow(1).MinHeight(0).FillWidth()
+		swap.Enter(c, stage)
+		stage.Children(func() { s.chatView(c) })
+		return
+	}
+	t := tokens(c)
+	scroll := ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page)
+	swap.Enter(c, scroll)
+	scroll.Children(func() {
+		ui.Column(c).Gap(t.Density.Section).Children(func() {
+			s.feedback(c)
+			if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
+				s.loadingView(c)
+				return
+			}
+			s.renderScrolledPageBody(c, page)
+		})
+	})
+}
+
+func (s *viewState) renderScrolledPageBody(c *ui.Context, page string) {
+	t := tokens(c)
+	switch page {
+	case "services":
+		s.servicesView(c)
+	case "models":
+		s.modelsPageView(c)
+	case "engines":
+		s.enginesPageView(c)
+	case "benchmarks":
+		host := ui.Column(c).FillWidth().Gap(t.Density.Section)
+		detail := beginViewSwap(c, host, s.detailID, pick(s.detailID != "", 1, 0), true)
+		host.Children(func() {
+			view := ui.Column(c.Key("benchmarks-view-" + s.detailID)).FillWidth().Gap(t.Density.Section)
+			detail.Enter(c, view)
+			view.Children(func() {
+				if s.detailID != "" {
+					s.detailView(c)
+				} else {
+					s.benchmarksView(c)
 				}
 			})
 		})
-	})
+	case "reports":
+		s.reportsView(c)
+	case "settings":
+		s.settingsView(c)
+	default:
+		s.overviewView(c)
+	}
+}
+
+func (s *viewState) renderContentOverlays(c *ui.Context, page string) {
 	q, activeQ := s.queueActivity(), s.activeQueueActivity()
 	if s.destructiveDialogModal(c, destructiveOption{
 		kind: destructiveStopEngine, id: "header", label: tr(c, "shell.header.stop_engine.label"), confirmLabel: tr(c, "shell.header.stop_engine.confirm"),
@@ -232,20 +255,28 @@ func (s *viewState) contentView(c *ui.Context) {
 	s.cleanWorkspaceArtifactsDialog(c)
 	s.standaloneDialogs(c)
 	s.serviceDrawersAndDialogs(c)
+	if page == "chat" {
+		s.renderChatDrawers(c)
+	}
 	s.shareCardDialog(c)
 	s.updateDialog(c)
 	s.updateReadyPrompt(c)
 	s.nodesDialogs(c)
 	s.studioNotifications(c)
 	studioToasts(c)
-	applyRecede(c, root)
 }
 
 func pageOrder(page string) int {
-	if idx := slices.IndexFunc(navigation, func(n navItem) bool { return n.id == page }); idx >= 0 {
-		return idx
+	switch page {
+	case "overview":
+		return 0
+	case "chat":
+		return 1
 	}
-	return len(navigation)
+	if idx := slices.IndexFunc(navigation, func(n navItem) bool { return n.id == page }); idx >= 0 {
+		return idx + 1
+	}
+	return len(navigation) + 1
 }
 
 type WindowHooks struct {

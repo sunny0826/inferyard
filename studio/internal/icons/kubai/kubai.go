@@ -80,6 +80,7 @@ func Info() *ui.SVG              { return load("info") }
 func Layers() *ui.SVG            { return load("layers") }
 func Link() *ui.SVG              { return load("link") }
 func List() *ui.SVG              { return load("list") }
+func MessageSquare() *ui.SVG     { return load("message-square") }
 func Monitor() *ui.SVG           { return load("monitor") }
 func Moon() *ui.SVG              { return load("moon") }
 func Play() *ui.SVG              { return load("play") }

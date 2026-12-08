@@ -49,6 +49,7 @@ var allIcons = []struct {
 		{"Layers", "layers", Layers},
 		{"Link", "link", Link},
 		{"List", "list", List},
+		{"MessageSquare", "message-square", MessageSquare},
 		{"Monitor", "monitor", Monitor},
 		{"Moon", "moon", Moon},
 		{"Play", "play", Play},

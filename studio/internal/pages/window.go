@@ -136,7 +136,7 @@ func firstOpen(page string, _ bool) string {
 
 func canonicalPageID(page string) string {
 	switch page = strings.TrimPrefix(strings.TrimSpace(page), "/"); page {
-	case "overview", "services", "models", "engines", "benchmarks", "reports", "settings":
+	case "overview", "chat", "services", "models", "engines", "benchmarks", "reports", "settings":
 		return page
 	case "dashboard":
 		return "benchmarks"
@@ -159,6 +159,7 @@ type viewState struct {
 	navigationViewState
 	settingsViewState
 	nodes nodeViewState
+	chat  chatViewState
 	servicesViewState
 	assetsViewState
 	benchmarksViewState

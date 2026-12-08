@@ -297,37 +297,61 @@ func eventTaskState(data json.RawMessage) (string, bool) {
 	return payload.Task.State, true
 }
 
+var staticEventRefreshMasks = map[string]refreshMask{
+	"update.state":              refreshNone,
+	"env.state":                 refreshNone,
+	"services.memory":           refreshNone,
+	"engine.updates":            refreshNone,
+	"run.progress":              refreshNone,
+	"run.resources":             refreshNone,
+	"download.progress":         refreshNone,
+	"engine.check":              refreshNone,
+	"chat.updated":              refreshNone,
+	"settings.updated":          refreshCore,
+	"services.state":            refreshCore,
+	"engine.state":              refreshCore,
+	"service.exited":            refreshCore,
+	"service.exit_notice_cleared": refreshCore,
+	"device.updated":            refreshCore | refreshRegistry | refreshEngineVfy,
+	"assets.updated":            refreshCore | refreshRegistry | refreshEngineVfy,
+	"report.created":            refreshCore | refreshReports | refreshProgress,
+	"sweep.updated":             refreshCore | refreshHistory | refreshReports,
+}
+
+func refreshMaskForEvent(event core.Event) (refreshMask, bool) {
+	if event.Type == "sync.reset" {
+		return refreshAll, true
+	}
+	if m, ok := staticEventRefreshMasks[event.Type]; ok {
+		return m, false
+	}
+	switch event.Type {
+	case "download.state":
+		if state, ok := eventTaskState(event.Data); ok && state == "done" {
+			return refreshCore | refreshRegistry | refreshEngineVfy, false
+		}
+		return refreshNone, false
+	case "run.state":
+		if state, ok := eventTaskState(event.Data); ok && state != "" && !terminal(state) {
+			return refreshCore, false
+		}
+		return refreshCore | refreshHistory | refreshProgress, false
+	default:
+		return refreshCore | refreshProgress, false
+	}
+}
+
 func refreshMaskFor(events []core.Event, reset bool) refreshMask {
 	if reset {
 		return refreshAll
 	}
 	var mask refreshMask
 	for _, event := range events {
-		switch event.Type {
-		case "sync.reset":
+		m, all := refreshMaskForEvent(event)
+		if all {
 			return refreshAll
-		case "update.state", "env.state", "services.memory", "engine.updates", "run.progress", "run.resources", "download.progress", "engine.check":
-		case "settings.updated", "services.state", "engine.state", "service.exited", "service.exit_notice_cleared":
-			mask |= refreshCore
-		case "device.updated", "assets.updated":
-			mask |= refreshCore | refreshRegistry | refreshEngineVfy
-		case "download.state":
-			if state, ok := eventTaskState(event.Data); ok && state == "done" {
-				mask |= refreshCore | refreshRegistry | refreshEngineVfy
-			}
-		case "report.created":
-			mask |= refreshCore | refreshReports | refreshProgress
-		case "sweep.updated":
-			mask |= refreshCore | refreshHistory | refreshReports
-		case "run.state":
-			if state, ok := eventTaskState(event.Data); ok && state != "" && !terminal(state) {
-				mask |= refreshCore
-			} else {
-				mask |= refreshCore | refreshHistory | refreshProgress
-			}
-		default:
-			mask |= refreshCore | refreshProgress
 		}
+		mask |= m
 	}
 	return mask
 }

@@ -76,55 +76,75 @@ func (s *viewState) selectPageNow(id string) {
 	}()
 }
 
+func (s *viewState) resetBenchmarksPage() {
+	s.detailID, s.detailCaseID = "", ""
+	if s.sweepResult != nil {
+		s.sweepResult.returnToReports, s.sweepResult.returnReportRef = false, ""
+	}
+	s.closeSweep()
+	s.benchmarksTab, s.historyFromFlow, s.historyDetailPath = benchmarksTabTasks, false, ""
+	if !s.newTaskPending {
+		s.benchFlowOpen = false
+	}
+	if s.speed != nil {
+		s.speed.opened = nil
+	}
+	if s.reportDialogOpen && s.reportChoices.Len() == 0 {
+		s.reportDialogOpen = false
+	}
+}
+
+func (s *viewState) resetReportsPage() {
+	s.historyDetailPath = ""
+	s.nodes.compareOpen, s.nodes.comparePickerOpen, s.nodes.reportSyncOpen = false, false, false
+	if s.openedReport != nil {
+		s.closeOpenedReport()
+		s.reportsTab = reportsTabList
+	}
+	if s.speed != nil {
+		s.speed.opened = nil
+	}
+	if s.reportDialogOpen && s.reportChoices.Len() == 0 {
+		s.reportDialogOpen = false
+	}
+}
+
+func (s *viewState) resetInferenceAssetPage() {
+	s.standalone.drawerOpen, s.serviceParams.open, s.serviceUsage.open = false, false, false
+	if s.downloadsUI != nil {
+		s.downloadsUI.modelDrawerOpen, s.downloadsUI.engineDrawerOpen = false, false
+	}
+	s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails = "", ""
+	s.libraryHwExpanded, s.overviewHwExpanded, s.nodes.hwExpanded = false, false, false
+}
+
 func (s *viewState) resetActivePage(resolved string) {
 	switch resolved {
 	case "benchmarks":
-		s.detailID, s.detailCaseID = "", ""
-		if s.sweepResult != nil {
-			s.sweepResult.returnToReports, s.sweepResult.returnReportRef = false, ""
-		}
-		s.closeSweep()
-		s.benchmarksTab, s.historyFromFlow, s.historyDetailPath = benchmarksTabTasks, false, ""
-		if !s.newTaskPending {
-			s.benchFlowOpen = false
-		}
-		if s.speed != nil {
-			s.speed.opened = nil
-		}
-		if s.reportDialogOpen && s.reportChoices.Len() == 0 {
-			s.reportDialogOpen = false
-		}
+		s.resetBenchmarksPage()
 	case "reports":
-		s.historyDetailPath = ""
-		s.nodes.compareOpen, s.nodes.comparePickerOpen, s.nodes.reportSyncOpen = false, false, false
-		if s.openedReport != nil {
-			s.closeOpenedReport()
-			s.reportsTab = reportsTabList
-		}
-		if s.speed != nil {
-			s.speed.opened = nil
-		}
-		if s.reportDialogOpen && s.reportChoices.Len() == 0 {
-			s.reportDialogOpen = false
-		}
+		s.resetReportsPage()
 	case "services":
 		s.serviceParams.open, s.serviceUsage.open, s.extCheckDialog.open = false, false, false
+	case "chat":
+		s.chat.historyOpen, s.chat.paramsOpen = false, false
+		s.chat.autoFollow = true
+		return
 	case "overview", "models", "engines":
-		s.standalone.drawerOpen, s.serviceParams.open, s.serviceUsage.open = false, false, false
-		if s.downloadsUI != nil {
-			s.downloadsUI.modelDrawerOpen, s.downloadsUI.engineDrawerOpen = false, false
-		}
-		s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails = "", ""
-		s.libraryHwExpanded, s.overviewHwExpanded, s.nodes.hwExpanded = false, false, false
+		s.resetInferenceAssetPage()
 	case "settings":
 		s.settingsTab = settingsTabGeneral
 	}
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 }
 
+func (s *viewState) previewSubViewActive() bool {
+	return s.selected == "design_system"
+}
+
 func (s *viewState) selectPage(id string) {
 	resolved := canonicalPageID(id)
-	if s.selected != "design_system" && canonicalPageID(s.selected) == resolved && id == resolved {
+	if !s.previewSubViewActive() && canonicalPageID(s.selected) == resolved && id == resolved {
 		s.resetActivePage(resolved)
 		return
 	}
@@ -162,6 +182,9 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 						id: n.id, label: tr(c, n.labelKey), icon: n.icon,
 						countText: countText, countLive: countLive, trailing: trailing,
 					})
+					if n.id == "overview" && activeWS == workspaceInference {
+						s.renderChatNavRow(c)
+					}
 				}
 			})
 		}).Padding(t.Density.Tight, t.Density.Row)
@@ -250,7 +273,7 @@ func renderSidebarCountPill(c *ui.Context, countText string, countLive bool) {
 func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 	id, label, icon, countText, countLive, trailing := spec.id, spec.label, spec.icon, spec.countText, spec.countLive, spec.trailing
 	t := tokens(c)
-	active := s.selected != "design_system" && canonicalPageID(s.selected) == id
+	active := !s.previewSubViewActive() && canonicalPageID(s.selected) == id
 	fg, iconFg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary), pick(active, t.Color.Accent, t.Color.FgSecondary)
 	renderButton := func(btn, bgTarget ui.Element) {
 		if active {

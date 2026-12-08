@@ -21,6 +21,7 @@ const (
 	LanguageZhHans = "zh-Hans"
 )
 
+//go:embed locales/chat/*.json
 //go:embed locales/common/*.json
 //go:embed locales/core/*.json
 //go:embed locales/core_catalog/*.json

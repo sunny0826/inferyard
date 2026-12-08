@@ -48,6 +48,8 @@ type previewSession struct {
 	dsInput             string
 	dsSwitch            bool
 	dsCheck             bool
+	chatSeq             int
+	chatStreamSeq       uint64
 }
 
 func NewPreview(ctx context.Context) {
@@ -244,10 +246,12 @@ func (p *previewSession) loadScene(index int) {
 	p.speedFailureStage, p.speedFailure, p.local = "", nil, nil
 	p.details, p.indexes = map[string]*core.RunTaskDetail{}, map[string]*core.ReportIndex{}
 	p.polystrataReqs, p.polystrataModelReqs = nil, nil
+	p.chatSeq, p.chatStreamSeq = 0, 0
 	s := previewBase(p.ctx)
 	s.preview, s.shell, s.win, s.shareCardSink = p, p.shell, p.win, previewNoopShareCardSink{}
 	p.state = s
 	previewScenes[index].apply(s)
+	p.initChatForScene(previewScenes[index].labelKey)
 	p.seedNodeActions()
 	p.syncStateAccent()
 	p.syncStateFontSize()

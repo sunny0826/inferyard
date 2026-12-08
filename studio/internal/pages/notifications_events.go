@@ -26,10 +26,31 @@ func (s *viewState) pushNavNotification(key, title, body string, kind stateKind,
 	s.pushActionNotification(key, title, body, kind, needsDecision, actionLabel, func() { s.navigateTo(page, "") })
 }
 
+func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat bool) {
+	if syncRuns {
+		s.syncLiveRunState()
+	}
+	if s.preview != nil || s.service == nil {
+		return
+	}
+	if syncChat {
+		s.applyChatSnapshot(s.service.ChatSnapshot())
+	}
+	if syncDownloads {
+		s.downloads = s.service.Downloads()
+	}
+	if syncChecks {
+		s.checks = s.service.EngineChecks()
+	}
+}
+
 func (s *viewState) ingestCoreEvents(events []core.Event) {
-	syncRuns, syncDownloads, syncChecks := false, false, false
+	syncRuns, syncDownloads, syncChecks, syncChat := false, false, false, false
 	for _, event := range events {
 		switch event.Type {
+		case "chat.updated":
+			syncChat = true
+			continue
 		case "run.progress", "run.resources", "run.state":
 			syncRuns = true
 		case "download.progress", "download.state":
@@ -39,15 +60,7 @@ func (s *viewState) ingestCoreEvents(events []core.Event) {
 		}
 		s.ingestCoreEvent(event)
 	}
-	if syncRuns {
-		s.syncLiveRunState()
-	}
-	if syncDownloads && s.preview == nil && s.service != nil {
-		s.downloads = s.service.Downloads()
-	}
-	if syncChecks && s.preview == nil && s.service != nil {
-		s.checks = s.service.EngineChecks()
-	}
+	s.syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat)
 }
 
 func (s *viewState) syncLiveRunState() {

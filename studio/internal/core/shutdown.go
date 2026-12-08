@@ -64,64 +64,74 @@ func (s *Service) beginShutdown() {
 		s.cancel()
 		s.mu.Unlock()
 		s.CancelEnvironmentSetup()
+		if s.chat != nil {
+			s.chat.close()
+		}
 		s.closeNodesOnShutdown()
-		go func() {
-			s.speedPreparing.Wait()
-			<-s.queueDone
-			s.waitSweepDone()
-			s.waitEnvironmentDone()
-			s.postSetupWG.Wait()
-			s.mu.Lock()
-			s.execClosed = true
-			s.mu.Unlock()
-			s.execWG.Wait()
-			if s.workerPool != nil {
-				s.workerPool.Close()
-			}
-			s.mu.Lock()
-			keepStandalone := EffectiveKeepServicesOnQuitValue(s.settings)
-			if s.keepServicesOnShutdown != nil {
-				keepStandalone = *s.keepServicesOnShutdown
-			}
-			var waitEntries []*engineEntry
-			seenEntries := map[*engineEntry]bool{}
-			handleEntry := func(e *engineEntry) {
-				if e == nil || seenEntries[e] {
-					return
-				}
-				seenEntries[e] = true
-				if normalizeEngineOrigin(e.state.Origin) == EngineOriginStandalone && keepStandalone && (e.state.State == "starting" || e.state.State == "running") {
-					s.detachEngineLocked(e)
-				} else {
-					s.stopEngineLocked(e)
-				}
-				waitEntries = append(waitEntries, e)
-			}
-			handleEntry(s.engine)
-			for _, svc := range s.services {
-				handleEntry(svc)
-			}
-			var orphanDones []<-chan struct{}
-			collectOrphan := func(o *orphanEngine) {
-				if o != nil && o.state.State == "stopping" && o.done != nil {
-					orphanDones = append(orphanDones, o.done)
-				}
-			}
-			collectOrphan(s.orphan)
-			for _, orphan := range s.orphanedServices {
-				collectOrphan(orphan)
-			}
-			s.mu.Unlock()
-			for _, e := range waitEntries {
-				<-e.done
-			}
-			for _, done := range orphanDones {
-				<-done
-			}
-			s.cleanupUpdateStagingOnShutdown()
-			close(s.shutdownDone)
-		}()
+		go s.drainAndStopEnginesOnShutdown()
 	})
+}
+
+func (s *Service) drainAndStopEnginesOnShutdown() {
+	s.speedPreparing.Wait()
+	<-s.queueDone
+	s.waitSweepDone()
+	s.waitEnvironmentDone()
+	s.postSetupWG.Wait()
+	s.mu.Lock()
+	s.execClosed = true
+	s.mu.Unlock()
+	s.execWG.Wait()
+	if s.workerPool != nil {
+		s.workerPool.Close()
+	}
+	waitEntries, orphanDones := s.stopManagedEnginesForShutdown()
+	for _, e := range waitEntries {
+		<-e.done
+	}
+	for _, done := range orphanDones {
+		<-done
+	}
+	s.cleanupUpdateStagingOnShutdown()
+	close(s.shutdownDone)
+}
+
+func (s *Service) stopManagedEnginesForShutdown() ([]*engineEntry, []<-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keepStandalone := EffectiveKeepServicesOnQuitValue(s.settings)
+	if s.keepServicesOnShutdown != nil {
+		keepStandalone = *s.keepServicesOnShutdown
+	}
+	var waitEntries []*engineEntry
+	seenEntries := map[*engineEntry]bool{}
+	handleEntry := func(e *engineEntry) {
+		if e == nil || seenEntries[e] {
+			return
+		}
+		seenEntries[e] = true
+		if normalizeEngineOrigin(e.state.Origin) == EngineOriginStandalone && keepStandalone && (e.state.State == "starting" || e.state.State == "running") {
+			s.detachEngineLocked(e)
+		} else {
+			s.stopEngineLocked(e)
+		}
+		waitEntries = append(waitEntries, e)
+	}
+	handleEntry(s.engine)
+	for _, svc := range s.services {
+		handleEntry(svc)
+	}
+	var orphanDones []<-chan struct{}
+	collectOrphan := func(o *orphanEngine) {
+		if o != nil && o.state.State == "stopping" && o.done != nil {
+			orphanDones = append(orphanDones, o.done)
+		}
+	}
+	collectOrphan(s.orphan)
+	for _, orphan := range s.orphanedServices {
+		collectOrphan(orphan)
+	}
+	return waitEntries, orphanDones
 }
 
 func (s *Service) admitRunLocked() *ApiError { return s.admitRunForLocked("") }

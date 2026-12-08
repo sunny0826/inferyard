@@ -56,12 +56,12 @@ func (s *viewState) bootstrap() {
 	updateState, engineUpdateStatus := s.service.UpdateStatus(), s.service.EngineUpdateStatus()
 	registry, checks, svcSnap := s.service.Registry(), s.service.EngineChecks(), s.captureServiceStateSnapshot()
 	nodeSnap := s.captureNodeStateSnapshot(false)
+	chatSnap := s.service.ChatSnapshot()
 	if s.ctx.Err() != nil {
 		return
 	}
 	probingServe := ready.CLI.Status == "ok"
 	eagerVerify := probingServe && s.win != nil && hasUnverifiedLocalEngine(registry, checks)
-	svc, ctx := s.service, s.ctx
 	s.updateView(func() {
 		if (s.ctx != nil && s.ctx.Err() != nil) || !s.refreshBatchCurrent(settingsEpoch) || s.loaded {
 			return
@@ -76,6 +76,7 @@ func (s *viewState) bootstrap() {
 		s.reconcileLocalPIDs(tasks)
 		s.registry, s.checks = registry, checks
 		s.applyServiceStateSnapshot(svcSnap)
+		s.applyChatSnapshot(chatSnap)
 		s.applyUpdateState(updateState)
 		s.applyEnvironmentState(envState)
 		s.applyEngineUpdateStatus(engineUpdateStatus.Updates, engineUpdateStatus)
@@ -88,24 +89,29 @@ func (s *viewState) bootstrap() {
 		s.serveProbing, s.hydrating, s.refreshing, s.loaded = probingServe, true, true, true
 	})
 	if probingServe && s.win != nil {
-		if eagerVerify {
-			go svc.VerifyEngines()
-		}
-		go func() {
-			if ctx.Err() != nil {
-				return
-			}
-			supported := svc.ServeSupported(ctx)
-			if ctx.Err() != nil {
-				return
-			}
-			s.updateView(func() {
-				if s.refreshBatchCurrent(settingsEpoch) {
-					s.serveSupported, s.serveProbing = supported, false
-				}
-			})
-		}()
+		s.startBootstrapProbes(settingsEpoch, eagerVerify)
 	}
+}
+
+func (s *viewState) startBootstrapProbes(settingsEpoch uint64, eagerVerify bool) {
+	svc, ctx := s.service, s.ctx
+	if eagerVerify {
+		go svc.VerifyEngines()
+	}
+	go func() {
+		if ctx.Err() != nil {
+			return
+		}
+		supported := svc.ServeSupported(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		s.updateView(func() {
+			if s.refreshBatchCurrent(settingsEpoch) {
+				s.serveSupported, s.serveProbing = supported, false
+			}
+		})
+	}()
 }
 
 func (s *viewState) refresh(full bool) {
