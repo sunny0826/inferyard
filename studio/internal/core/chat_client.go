@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -180,6 +181,7 @@ type chatStreamAcc struct {
 	startedAt          time.Time
 	thinkStartedAt     time.Time
 	firstTokenRecorded bool
+	sawFinish          bool
 	metrics            ChatTurnMetrics
 	splitter           thinkTagSplitter
 	onDelta            func(ChatStreamDelta)
@@ -204,14 +206,19 @@ func (a *chatStreamAcc) emit(thinkChunk, contentChunk string) {
 			status = ChatStatusThinking
 		}
 	}
-	if a.onDelta != nil {
-		a.onDelta(ChatStreamDelta{
-			Thinking: thinkChunk,
-			Content:  contentChunk,
-			Status:   status,
-			Metrics:  a.metrics.Clone(),
-		})
+	a.deliverDelta(thinkChunk, contentChunk, status)
+}
+
+func (a *chatStreamAcc) deliverDelta(thinkChunk, contentChunk string, status ChatMessageStatus) {
+	if (thinkChunk == "" && contentChunk == "") || a.onDelta == nil {
+		return
 	}
+	a.onDelta(ChatStreamDelta{
+		Thinking: thinkChunk,
+		Content:  contentChunk,
+		Status:   status,
+		Metrics:  a.metrics.Clone(),
+	})
 }
 
 func (a *chatStreamAcc) applyUsageAndTimings(ev sseChatChunk) {
@@ -270,7 +277,8 @@ func (a *chatStreamAcc) readJSONFallback(body io.Reader) error {
 		rc := cmp.Or(msg.ReasoningContent, msg.Reasoning)
 		tPart, cPart := a.splitter.Feed(msg.Content)
 		ft, fc := a.splitter.Flush()
-		a.emit(rc+tPart+ft, cPart+fc)
+		// Non-streaming JSON responses arrive atomically; omit unmeasurable TTFT and thinking duration.
+		a.deliverDelta(rc+tPart+ft, cPart+fc, ChatStatusStreaming)
 	}
 	return nil
 }
@@ -285,7 +293,11 @@ func (a *chatStreamAcc) handleSSEData(data string) error {
 	}
 	a.applyUsageAndTimings(ev)
 	if len(ev.Choices) > 0 {
-		d := ev.Choices[0].Delta
+		ch := ev.Choices[0]
+		if strings.TrimSpace(ch.FinishReason) != "" {
+			a.sawFinish = true
+		}
+		d := ch.Delta
 		rc := cmp.Or(d.ReasoningContent, d.Reasoning)
 		tPart, cPart := a.splitter.Feed(d.Content)
 		a.emit(rc+tPart, cPart)
@@ -306,6 +318,7 @@ func (a *chatStreamAcc) readSSEStream(ctx context.Context, body io.Reader) error
 			continue
 		}
 		if data == "[DONE]" {
+			a.sawFinish = true
 			break
 		}
 		if err := a.handleSSEData(data); err != nil {
@@ -320,6 +333,12 @@ func (a *chatStreamAcc) readSSEStream(ctx context.Context, body io.Reader) error
 	}
 	ft, fc := a.splitter.Flush()
 	a.emit(ft, fc)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !a.sawFinish {
+		return errors.New("stream ended unexpectedly before completion")
+	}
 	return nil
 }
 

@@ -144,6 +144,7 @@ func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 		ui.Scroll(c.Key("chat-messages-scroll-"+s.chat.activeSessionID)).Fill().TrackScroll(&s.chat.scroll).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
 				Padding(t.Density.Section, t.Density.Page, t.Density.Section+12, t.Density.Page).Gap(12).Children(func() {
+				s.feedback(c)
 				needTunnel := target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened
 				collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Density.Tight, func() {
 					if target != nil {

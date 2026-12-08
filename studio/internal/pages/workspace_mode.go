@@ -252,7 +252,7 @@ func (s *viewState) resetWorkspace() {
 	s.nodes.unifiedReports, s.nodes.reportsLoaded = nil, false
 	s.resetReportCompare()
 	s.closeOpenedReport()
-	s.chatResetState()
+	s.chatResetTransientUI()
 	s.denied = map[string]bool{}
 }
 

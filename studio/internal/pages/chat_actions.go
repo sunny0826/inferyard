@@ -94,14 +94,7 @@ func (s *viewState) chatSelectSession(sessionID string) {
 	s.chat.historyOpen = false
 	s.chat.editingMsgID, s.chat.editingDraft = "", ""
 	if sess := s.activeChatSession(); sess != nil {
-		if sess.TargetID != "" {
-			for _, t := range s.chatTargets() {
-				if t.ID == sess.TargetID {
-					s.chat.selectedTargetID = sess.TargetID
-					break
-				}
-			}
-		}
+		s.syncChatTargetForSession(sess)
 		s.syncChatParamInputs()
 	}
 	s.chat.autoFollow = true

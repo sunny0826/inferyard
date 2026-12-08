@@ -98,8 +98,10 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 				Background(sc.SubtleBg).Border(1, sc.Border).Children(func() {
 				components.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 				ui.Text(c, msg.ErrorText).FontSize(t.Type.Caption).LineHeight(1.5).TextColor(sc.Fg).Grow(1).MinWidth(160).Selectable()
-				inlineButton(c, components.ButtonSecondary, tr(c, "chat.action.retry")).
-					OnClick(s.chatRegenerateLast)
+				if isLast && !s.chatIsStreaming() {
+					inlineButton(c, components.ButtonSecondary, tr(c, "chat.action.retry")).
+						OnClick(s.chatRegenerateLast)
+				}
 			})
 		}
 

@@ -111,6 +111,13 @@ func (s *viewState) chatResetState() {
 	s.chat.ensureBlankSession()
 }
 
+func (s *viewState) chatResetTransientUI() {
+	s.chat.historyOpen, s.chat.paramsOpen = false, false
+	s.chat.historyQuery = ""
+	s.chat.editingMsgID, s.chat.editingDraft = "", ""
+	s.chat.autoFollow = true
+}
+
 func (st *chatViewState) ensureBlankSession() {
 	if st.blankSession.Params.MaxTokens <= 0 {
 		st.blankSession.Params = core.DefaultChatParams()
@@ -172,7 +179,7 @@ func (s *viewState) appendManagedChatTargets(out []chatTarget, seen map[string]b
 func (s *viewState) appendDiscoveredChatTargets(out []chatTarget, seen map[string]bool, localName string) []chatTarget {
 	for _, disc := range s.discovery.Services {
 		for _, ep := range disc.Endpoints {
-			if strings.TrimSpace(ep.URL) == "" || s.managedEndpoint(disc, ep) {
+			if strings.TrimSpace(ep.URL) == "" || len(ep.Models) == 0 || s.managedEndpoint(disc, ep) {
 				continue
 			}
 			id := "disc-" + ep.URL
@@ -180,14 +187,23 @@ func (s *viewState) appendDiscoveredChatTargets(out []chatTarget, seen map[strin
 				continue
 			}
 			seen[id] = true
-			model := disc.ProcessName
-			if len(ep.Models) > 0 && strings.TrimSpace(ep.Models[0]) != "" {
-				model = ep.Models[0]
+			model := strings.TrimSpace(ep.Models[0])
+			if model == "" {
+				continue
+			}
+			family := strings.TrimSpace(emptyText(ep.EngineFamily))
+			ctxLen := 32768
+			if ep.MaxContext != nil && *ep.MaxContext > 0 {
+				ctxLen = int(*ep.MaxContext)
 			}
 			out = append(out, chatTarget{
 				ID: id, Kind: chatTargetDiscovered, MachineName: localName,
-				ModelName: model, ServedModel: model, EngineName: cmp.Or(disc.ProcessName, "OpenAI API"),
-				ContextLength: 32768, Endpoint: normalizeOpenAIBaseURL(ep.URL),
+				ModelName: model, ServedModel: model,
+				EngineName:           cmp.Or(disc.ProcessName, family, "OpenAI API"),
+				EngineFamily:         family,
+				ContextLength:        ctxLen,
+				Endpoint:             normalizeOpenAIBaseURL(ep.URL),
+				SupportsDecodeTiming: chatSupportsDecodeTiming(family),
 			})
 		}
 	}
@@ -356,6 +372,18 @@ func (s *viewState) applyChatSnapshot(snap core.ChatSnapshot) {
 	}
 }
 
+func (s *viewState) syncChatTargetForSession(sess *core.ChatSession) {
+	if sess == nil || sess.TargetID == "" {
+		return
+	}
+	for _, t := range s.chatTargets() {
+		if t.ID == sess.TargetID {
+			s.chat.selectedTargetID = sess.TargetID
+			return
+		}
+	}
+}
+
 func (s *viewState) reconcileActiveChatSession() {
 	if len(s.chat.sessions) == 0 {
 		s.chat.activeSessionID = ""
@@ -366,6 +394,7 @@ func (s *viewState) reconcileActiveChatSession() {
 		return
 	}
 	s.chat.activeSessionID = s.chat.sessions[0].ID
+	s.syncChatTargetForSession(&s.chat.sessions[0])
 	if !s.chat.paramsOpen {
 		s.syncChatParamInputs()
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -40,9 +41,11 @@ func (s *viewState) applyServiceStateSnapshot(snap serviceStateSnapshot) {
 		return
 	}
 	s.appliedSnapshotSeq = snap.seq
+	prev := s.managedServices
 	s.recentServices = snap.presets
 	s.syncExitedNotices(snap.notices)
 	s.managedServices = snap.managed
+	s.pruneStoppedManagedDiscovery(prev, snap.managed)
 	s.memorySummary = snap.summary
 	s.engineState = snap.engine
 }
@@ -161,7 +164,9 @@ func (s *viewState) removeExitedNotice(id string) {
 }
 
 func (s *viewState) applyServicesStateEvent(services []core.EngineState) {
+	prev := s.managedServices
 	s.managedServices = services
+	s.pruneStoppedManagedDiscovery(prev, services)
 	if len(services) > 0 {
 		s.engineState = services[0]
 	} else if s.service != nil {
@@ -170,6 +175,68 @@ func (s *viewState) applyServicesStateEvent(services []core.EngineState) {
 	if s.service != nil && s.preview == nil {
 		s.memorySummary = s.service.CurrentServiceMemorySummary()
 	}
+}
+
+func collectRunningServiceKeys(list []core.EngineState) (map[int64]bool, map[string]bool) {
+	pids, urls := map[int64]bool{}, map[string]bool{}
+	for _, st := range list {
+		if st.State != "running" {
+			continue
+		}
+		if st.Pid > 0 {
+			pids[st.Pid] = true
+		}
+		if raw := strings.TrimSpace(st.Endpoint); raw != "" {
+			urls[raw] = true
+		}
+		if u, ok := serviceLocalURL(st); ok {
+			urls[u] = true
+		}
+	}
+	return pids, urls
+}
+
+func (s *viewState) pruneStoppedManagedDiscovery(prev, next []core.EngineState) {
+	if len(s.discovery.Services) == 0 || len(prev) == 0 {
+		return
+	}
+	prevPIDs, prevURLs := collectRunningServiceKeys(prev)
+	nextPIDs, nextURLs := collectRunningServiceKeys(next)
+	stoppedPIDs, stoppedURLs := map[int64]bool{}, map[string]bool{}
+	for pid := range prevPIDs {
+		if !nextPIDs[pid] {
+			stoppedPIDs[pid] = true
+		}
+	}
+	for u := range prevURLs {
+		if !nextURLs[u] {
+			stoppedURLs[u] = true
+		}
+	}
+	if len(stoppedPIDs) == 0 && len(stoppedURLs) == 0 {
+		return
+	}
+	s.discovery.Services = filterDiscoveredServices(s.discovery.Services, stoppedPIDs, stoppedURLs)
+}
+
+func filterDiscoveredServices(services []inferyard.DiscoveredService, stoppedPIDs map[int64]bool, stoppedURLs map[string]bool) []inferyard.DiscoveredService {
+	kept := make([]inferyard.DiscoveredService, 0, len(services))
+	for _, disc := range services {
+		if disc.PID > 0 && stoppedPIDs[disc.PID] {
+			continue
+		}
+		eps := make([]inferyard.DiscoveredEndpoint, 0, len(disc.Endpoints))
+		for _, ep := range disc.Endpoints {
+			if !stoppedURLs[strings.TrimSpace(ep.URL)] {
+				eps = append(eps, ep)
+			}
+		}
+		if len(eps) > 0 {
+			disc.Endpoints = eps
+			kept = append(kept, disc)
+		}
+	}
+	return kept
 }
 
 func serviceKey(st core.EngineState) string {

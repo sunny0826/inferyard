@@ -54,13 +54,32 @@ func newChatStore(s *Service, settingsPath string) *chatStore {
 	}
 }
 
-func (c *chatStore) close() {
-	c.mu.Lock()
+func (c *chatStore) stopActiveStreamLocked() (context.CancelFunc, uint64, bool) {
+	if c.streamingMessageID == "" {
+		return nil, 0, false
+	}
 	cancel := c.streamCancel
 	c.streamCancel = nil
 	c.streamSeq++
-	c.streamingSessionID = ""
-	c.streamingMessageID = ""
+	sessID, msgID := c.streamingSessionID, c.streamingMessageID
+	c.streamingSessionID, c.streamingMessageID = "", ""
+	if idx := c.findSessionIdxLocked(sessID); idx >= 0 {
+		for j := range c.sessions[idx].Messages {
+			if c.sessions[idx].Messages[j].ID == msgID {
+				c.sessions[idx].Messages[j].Status = ChatStatusStopped
+				break
+			}
+		}
+		c.sessions[idx].UpdatedAt = time.Now().UTC()
+	}
+	c.seq++
+	c.persistLocked()
+	return cancel, c.seq, true
+}
+
+func (c *chatStore) close() {
+	c.mu.Lock()
+	cancel, _, _ := c.stopActiveStreamLocked()
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -130,9 +149,9 @@ func (c *chatStore) snapshotLocked() ChatSnapshot {
 	}
 }
 
-func (c *chatStore) publish(snap ChatSnapshot) {
+func (c *chatStore) publish(seq uint64) {
 	if c.service != nil && c.service.Bus != nil {
-		_ = c.service.Bus.Publish("chat.updated", map[string]any{"chat": snap})
+		_ = c.service.Bus.Publish("chat.updated", map[string]any{"seq": seq})
 	}
 }
 
@@ -184,10 +203,10 @@ func (s *Service) CreateChatSession(targetID string, params ChatParams) ChatSess
 	}
 	s.chat.sessions = append([]ChatSession{sess}, s.chat.sessions...)
 	s.chat.seq++
+	seq := s.chat.seq
 	s.chat.persistLocked()
-	snap := s.chat.snapshotLocked()
 	s.chat.mu.Unlock()
-	s.chat.publish(snap)
+	s.chat.publish(seq)
 	return sess.Clone()
 }
 
@@ -204,11 +223,11 @@ func (s *Service) UpdateChatSessionParams(sessionID string, params ChatParams) (
 	}
 	s.chat.sessions[idx].Params = normalizeChatParams(params)
 	s.chat.seq++
+	seq := s.chat.seq
 	s.chat.persistLocked()
 	updated := s.chat.sessions[idx].Clone()
-	snap := s.chat.snapshotLocked()
 	s.chat.mu.Unlock()
-	s.chat.publish(snap)
+	s.chat.publish(seq)
 	return updated, true
 }
 
@@ -225,11 +244,11 @@ func (s *Service) UpdateChatSessionTarget(sessionID, targetID string) (ChatSessi
 	}
 	s.chat.sessions[idx].TargetID = strings.TrimSpace(targetID)
 	s.chat.seq++
+	seq := s.chat.seq
 	s.chat.persistLocked()
 	updated := s.chat.sessions[idx].Clone()
-	snap := s.chat.snapshotLocked()
 	s.chat.mu.Unlock()
-	s.chat.publish(snap)
+	s.chat.publish(seq)
 	return updated, true
 }
 
@@ -253,13 +272,13 @@ func (s *Service) DeleteChatSession(sessionID string) bool {
 	}
 	s.chat.sessions = append(s.chat.sessions[:idx], s.chat.sessions[idx+1:]...)
 	s.chat.seq++
+	seq := s.chat.seq
 	s.chat.persistLocked()
-	snap := s.chat.snapshotLocked()
 	s.chat.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	s.chat.publish(snap)
+	s.chat.publish(seq)
 	return true
 }
 
@@ -285,13 +304,13 @@ func (s *Service) ClearChatSession(sessionID string) bool {
 	s.chat.sessions[idx].Title = ""
 	s.chat.sessions[idx].UpdatedAt = time.Now().UTC()
 	s.chat.seq++
+	seq := s.chat.seq
 	s.chat.persistLocked()
-	snap := s.chat.snapshotLocked()
 	s.chat.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	s.chat.publish(snap)
+	s.chat.publish(seq)
 	return true
 }
 
@@ -300,30 +319,14 @@ func (s *Service) StopChatStream() bool {
 		return false
 	}
 	s.chat.mu.Lock()
-	if s.chat.streamingMessageID == "" {
-		s.chat.mu.Unlock()
+	cancel, seq, ok := s.chat.stopActiveStreamLocked()
+	s.chat.mu.Unlock()
+	if !ok {
 		return false
 	}
-	cancel := s.chat.streamCancel
-	s.chat.streamCancel = nil
-	s.chat.streamSeq++
-	sessID, msgID := s.chat.streamingSessionID, s.chat.streamingMessageID
-	s.chat.streamingSessionID, s.chat.streamingMessageID = "", ""
-	if idx := s.chat.findSessionIdxLocked(sessID); idx >= 0 {
-		for j := range s.chat.sessions[idx].Messages {
-			if s.chat.sessions[idx].Messages[j].ID == msgID {
-				s.chat.sessions[idx].Messages[j].Status = ChatStatusStopped
-				break
-			}
-		}
-	}
-	s.chat.seq++
-	s.chat.persistLocked()
-	snap := s.chat.snapshotLocked()
-	s.chat.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	s.chat.publish(snap)
+	s.chat.publish(seq)
 	return true
 }

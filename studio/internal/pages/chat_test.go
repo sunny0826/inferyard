@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
@@ -194,5 +195,108 @@ func TestChatRemoteTargetMappingReadiness(t *testing.T) {
 	target = s.activeChatTarget()
 	if target == nil || !target.ready() || target.Endpoint != "http://127.0.0.1:48861/v1" {
 		t.Fatalf("expected mapped remote target ready, got %+v", target)
+	}
+}
+
+func TestChatReviewRegressions(t *testing.T) {
+	// 1. Restoring a saved session bound to svc-b selects svc-b even when svc-a is listed first.
+	s := readyState("chat")
+	s.managedServices = []core.EngineState{
+		{ServiceID: "a", State: "running", ModelName: "Model-A", Endpoint: "http://127.0.0.1:8081"},
+		{ServiceID: "b", State: "running", ModelName: "Model-B", Endpoint: "http://127.0.0.1:8082"},
+	}
+	s.applyChatSnapshot(core.ChatSnapshot{
+		Seq: 1,
+		Sessions: []core.ChatSession{{
+			ID: "sess-b", Title: "Bound to B", TargetID: "svc-b", Params: core.DefaultChatParams(),
+		}},
+	})
+	if tgt := s.activeChatTarget(); tgt == nil || tgt.ID != "svc-b" {
+		t.Fatalf("expected restored target svc-b, got %+v", tgt)
+	}
+
+	// 2. Incompatible discovered endpoints (Models == nil) are ignored, and stopping a managed service prunes stale discovery.
+	s2 := readyState("chat")
+	s2.discovery = inferyard.ServiceDiscovery{
+		Services: []inferyard.DiscoveredService{{
+			PID: 4242, ProcessName: "mystery",
+			Endpoints: []inferyard.DiscoveredEndpoint{{URL: "http://127.0.0.1:9999", Models: nil}},
+		}},
+	}
+	if s2.hasRunningChatTargets() {
+		t.Fatal("expected 4xx/nil-models discovered listener not to enable Chat")
+	}
+	s2.managedServices = []core.EngineState{{
+		ServiceID: "solo", State: "running", Pid: 7777, ModelName: "Qwen3", Endpoint: "http://127.0.0.1:9020",
+	}}
+	strataFam := "strata"
+	maxCtx := int64(65536)
+	s2.discovery = inferyard.ServiceDiscovery{
+		Services: []inferyard.DiscoveredService{
+			{
+				PID: 7777, ProcessName: "llama-server",
+				Endpoints: []inferyard.DiscoveredEndpoint{{URL: "http://127.0.0.1:9020", Models: []string{"Qwen3"}}},
+			},
+			{
+				PID: 8888, ProcessName: "strata-server",
+				Endpoints: []inferyard.DiscoveredEndpoint{{
+					URL: "http://127.0.0.1:9030", Models: []string{"Qwen3-Strata"},
+					EngineFamily: &strataFam, MaxContext: &maxCtx,
+				}},
+			},
+		},
+	}
+	// Discovered strata endpoint preserves EngineFamily and MaxContext.
+	foundStrata := false
+	for _, tgt := range s2.chatTargets() {
+		if tgt.ID == "disc-http://127.0.0.1:9030" {
+			foundStrata = true
+			if tgt.EngineFamily != "strata" || tgt.ContextLength != 65536 {
+				t.Fatalf("expected strata family + 65536 ctx, got %+v", tgt)
+			}
+		}
+	}
+	if !foundStrata {
+		t.Fatal("expected compatible discovered strata endpoint in chat targets")
+	}
+	// Remove strata discovery, then stop solo managed service -> stale PID 7777 discovery is pruned cleanly.
+	s2.discovery.Services = s2.discovery.Services[:1]
+	s2.applyServicesStateEvent(nil)
+	if s2.hasRunningChatTargets() {
+		t.Fatalf("expected stopped managed service pruned from stale discovery, got %+v", s2.chatTargets())
+	}
+
+	// 3. Historical failed turn must NOT show Retry when a newer turn exists; workspace reset preserves sessions; feedback visible on chat.
+	s3 := readyState("chat")
+	s3.managedServices = []core.EngineState{{ServiceID: "m1", State: "running", ModelName: "Qwen3", Endpoint: "http://127.0.0.1:8080"}}
+	s3.chat.sessions = []core.ChatSession{{
+		ID: "s1", TargetID: "svc-m1", Params: core.DefaultChatParams(),
+		Messages: []core.ChatMessage{
+			{ID: "u1", Role: "user", Content: "q1", Status: core.ChatStatusDone},
+			{ID: "a1", Role: "assistant", Status: core.ChatStatusError, ErrorText: "old err"},
+			{ID: "u2", Role: "user", Content: "q2", Status: core.ChatStatusDone},
+			{ID: "a2", Role: "assistant", Content: "good latest", Status: core.ChatStatusDone},
+		},
+	}}
+	s3.chat.activeSessionID = "s1"
+	s3.failure, s3.failurePage = core.Err("node_offline"), "chat"
+	tt := testUI(s3.view, 1280, 900)
+	tt.Frame()
+	if _, ok := tt.Access(l10n.TR("chat.action.retry")); ok {
+		t.Fatal("expected Retry hidden on non-last historical error message")
+	}
+	if _, ok := tt.Access(l10n.TR("dashboard.feedback.close")); !ok {
+		t.Fatal("expected failure feedback banner visible on chat page")
+	}
+	s3.chat.historyOpen = true
+	s3.resetWorkspace()
+	if len(s3.chat.sessions) != 1 || s3.chat.historyOpen {
+		t.Fatalf("expected resetWorkspace to keep chat sessions and close overlays, sessions=%d open=%v", len(s3.chat.sessions), s3.chat.historyOpen)
+	}
+
+	// 4. Pipeless GFM table parses as mdTable.
+	blocks := parseMarkdownBlocks("Model | Speed\n--- | ---\nQwen3 | 68 tok/s")
+	if len(blocks) != 1 || blocks[0].kind != mdTable || len(blocks[0].headers) != 2 || len(blocks[0].rows) != 1 {
+		t.Fatalf("expected pipeless GFM table parsed as mdTable, got %+v", blocks)
 	}
 }

@@ -26,20 +26,15 @@ func (s *viewState) pushNavNotification(key, title, body string, kind stateKind,
 	s.pushActionNotification(key, title, body, kind, needsDecision, actionLabel, func() { s.navigateTo(page, "") })
 }
 
-func (s *viewState) ingestChatUpdatedEvent(raw json.RawMessage) {
-	if p, ok := decodeEventData[struct {
-		Chat core.ChatSnapshot `json:"chat"`
-	}](raw); ok {
-		s.applyChatSnapshot(p.Chat)
-	}
-}
-
-func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks bool) {
+func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat bool) {
 	if syncRuns {
 		s.syncLiveRunState()
 	}
 	if s.preview != nil || s.service == nil {
 		return
+	}
+	if syncChat {
+		s.applyChatSnapshot(s.service.ChatSnapshot())
 	}
 	if syncDownloads {
 		s.downloads = s.service.Downloads()
@@ -50,11 +45,11 @@ func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks bool
 }
 
 func (s *viewState) ingestCoreEvents(events []core.Event) {
-	syncRuns, syncDownloads, syncChecks := false, false, false
+	syncRuns, syncDownloads, syncChecks, syncChat := false, false, false, false
 	for _, event := range events {
 		switch event.Type {
 		case "chat.updated":
-			s.ingestChatUpdatedEvent(event.Data)
+			syncChat = true
 			continue
 		case "run.progress", "run.resources", "run.state":
 			syncRuns = true
@@ -65,7 +60,7 @@ func (s *viewState) ingestCoreEvents(events []core.Event) {
 		}
 		s.ingestCoreEvent(event)
 	}
-	s.syncPostEventCaches(syncRuns, syncDownloads, syncChecks)
+	s.syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat)
 }
 
 func (s *viewState) syncLiveRunState() {

@@ -147,7 +147,7 @@ func (s *Service) startChatTurn(req ChatSendRequest, editMsgID string, regenerat
 	sessID, params := c.sessions[0].ID, c.sessions[0].Params
 	streamCtx, seq, snap := s.activateChatStreamLocked(sessID, msgID)
 	c.mu.Unlock()
-	c.publish(snap)
+	c.publish(snap.Seq)
 
 	reqCopy := req
 	reqCopy.SessionID, reqCopy.Prompt, reqCopy.Params = sessID, prompt, params
@@ -186,7 +186,7 @@ func (c *chatStore) findMessageLocked(sessID, msgID string) (*ChatSession, *Chat
 }
 
 func (c *chatStore) applyDelta(seq uint64, sessID, msgID string, delta ChatStreamDelta) {
-	var snap ChatSnapshot
+	var emitSeq uint64
 	shouldEmit := false
 	c.mu.Lock()
 	if c.streamSeq == seq {
@@ -202,14 +202,14 @@ func (c *chatStore) applyDelta(seq uint64, sessID, msgID string, delta ChatStrea
 			now := time.Now()
 			if prevStatus != m.Status || now.Sub(c.lastEmit) >= chatEmitThrottle {
 				c.lastEmit = now
-				snap = c.snapshotLocked()
+				emitSeq = c.seq
 				shouldEmit = true
 			}
 		}
 	}
 	c.mu.Unlock()
 	if shouldEmit {
-		c.publish(snap)
+		c.publish(emitSeq)
 	}
 }
 
@@ -238,13 +238,13 @@ func (c *chatStore) finishStream(seq uint64, sessID, msgID string, metrics ChatT
 		sess.UpdatedAt = time.Now().UTC()
 	}
 	c.seq++
+	emitSeq := c.seq
 	c.persistLocked()
-	snap := c.snapshotLocked()
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	c.publish(snap)
+	c.publish(emitSeq)
 }
 
 func applyChatFinalStatus(m *ChatMessage, err error) {

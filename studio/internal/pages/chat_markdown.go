@@ -88,14 +88,18 @@ func scanCodeBlock(lines []string, i int, trimmed string) (mdBlock, int) {
 }
 
 func isTableStart(lines []string, i int, trimmed string) bool {
-	return strings.HasPrefix(trimmed, "|") && i+1 < len(lines) && isTableSeparatorLine(lines[i+1])
+	return strings.Contains(trimmed, "|") && i+1 < len(lines) && isTableSeparatorLine(lines[i+1])
 }
 
 func scanTableBlock(lines []string, i int) (mdBlock, int) {
 	headers := splitTableRow(lines[i])
 	i += 2
 	var rows [][]string
-	for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), "|") {
+	for i < len(lines) {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" || !strings.Contains(trimmed, "|") {
+			break
+		}
 		rows = append(rows, splitTableRow(lines[i]))
 		i++
 	}
@@ -186,6 +190,15 @@ func isTableSeparatorLine(line string) bool {
 	}
 	for _, r := range trimmed {
 		if r != '|' && r != '-' && r != ':' && r != ' ' && r != '\t' {
+			return false
+		}
+	}
+	cells := splitTableRow(trimmed)
+	if len(cells) == 0 {
+		return false
+	}
+	for _, cell := range cells {
+		if !strings.Contains(cell, "-") {
 			return false
 		}
 	}
