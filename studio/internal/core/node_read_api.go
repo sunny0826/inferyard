@@ -112,7 +112,13 @@ func (s *Service) readNodeRuntimeWithHook(nodeID string, beforeSnapshot func()) 
 	if targetID != LocalNodeID {
 		return ProjectRemoteRuntimeSlice(snap), cursor, nil
 	}
-	return ProjectLocalRuntimeSlice(snap.Record.DisplayName, snap.Services, s.Engine(), snap.ExitNotices, extractJobTasks(snap.Jobs)), cursor, nil
+	slice := ProjectLocalRuntimeSlice(snap.Record.DisplayName, snap.Services, s.Engine(), snap.ExitNotices, extractJobTasks(snap.Jobs))
+	if s.localOwner != nil {
+		if err := s.mergeLocalOwnerIntoSlice(&slice); err != nil {
+			return NodeRuntimeSlice{}, cursor, err
+		}
+	}
+	return slice, cursor, nil
 }
 
 func (s *Service) SubscribeRuntime() (<-chan struct{}, func(), uint64) {

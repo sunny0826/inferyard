@@ -85,18 +85,19 @@ func (s *Service) drainAndStopEnginesOnShutdown() {
 	if s.workerPool != nil {
 		s.workerPool.Close()
 	}
-	waitEntries, orphanDones := s.stopManagedEnginesForShutdown()
+	waitEntries, orphanDones, keepStandalone := s.stopManagedEnginesForShutdown()
 	for _, e := range waitEntries {
 		<-e.done
 	}
 	for _, done := range orphanDones {
 		<-done
 	}
+	s.localOwner.disconnect(!keepStandalone)
 	s.cleanupUpdateStagingOnShutdown()
 	close(s.shutdownDone)
 }
 
-func (s *Service) stopManagedEnginesForShutdown() ([]*engineEntry, []<-chan struct{}) {
+func (s *Service) stopManagedEnginesForShutdown() ([]*engineEntry, []<-chan struct{}, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	keepStandalone := EffectiveKeepServicesOnQuitValue(s.settings)
@@ -131,7 +132,7 @@ func (s *Service) stopManagedEnginesForShutdown() ([]*engineEntry, []<-chan stru
 	for _, orphan := range s.orphanedServices {
 		collectOrphan(orphan)
 	}
-	return waitEntries, orphanDones
+	return waitEntries, orphanDones, keepStandalone
 }
 
 func (s *Service) admitRunLocked() *ApiError { return s.admitRunForLocked("") }

@@ -1,0 +1,344 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"inferyard/studio/internal/localnode"
+	"strings"
+	"sync"
+)
+
+// localOwnerBridge owns Studio's isolated connection to the single local inferyardd daemon.
+// Its mutex is strictly a leaf lock guarding only local bridge state and never nests with Service.mu.
+type localOwnerBridge struct {
+	mu       sync.Mutex
+	clientID string
+	client   *localnode.Client
+	closed   bool
+}
+
+func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOwnerBridge, error) {
+	if cfg == nil {
+		return nil, nil
+	}
+	client, err := localnode.EnsureDaemon(ctx, *cfg)
+	if err != nil {
+		return nil, err
+	}
+	clientID := "studio-" + uuid()
+	if _, err := client.RegisterClient(clientID, localnode.ClientKindStudio); err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	return &localOwnerBridge{clientID: clientID, client: client}, nil
+}
+
+func (b *localOwnerBridge) activeClient(ctx context.Context) (*localnode.Client, string, *ApiError) {
+	if b == nil {
+		return nil, "", apiErrorWithDetail("not_found", "local node owner is not configured")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, "", Err("cancelled")
+	}
+	b.mu.Lock()
+	closed := b.closed
+	client := b.client
+	clientID := b.clientID
+	b.mu.Unlock()
+	if closed || client == nil {
+		return nil, "", Err("service_closing")
+	}
+	return client, clientID, nil
+}
+
+func (b *localOwnerBridge) disconnect(stopOwned bool) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	b.closed = true
+	client := b.client
+	clientID := b.clientID
+	b.client = nil
+	b.mu.Unlock()
+
+	if client != nil {
+		_, _ = client.ClientDisconnect(clientID, stopOwned)
+		_ = client.Close()
+	}
+}
+
+func (s *Service) activeLocalOwner(ctx context.Context) (*localnode.Client, string, *ApiError) {
+	if s == nil || s.localOwner == nil {
+		return nil, "", apiErrorWithDetail("not_found", "local node owner is not configured")
+	}
+	return s.localOwner.activeClient(ctx)
+}
+
+// HasLocalOwner reports whether Studio is wired to a single local inferyardd owner daemon.
+func (s *Service) HasLocalOwner() bool {
+	return s != nil && s.localOwner != nil
+}
+
+// LocalOwnerStatus queries live ownership, SQLite integrity, counts, and host-lock admission from inferyardd.
+func (s *Service) LocalOwnerStatus(ctx context.Context) (localnode.StatusResult, *ApiError) {
+	client, _, apiErr := s.activeLocalOwner(ctx)
+	if apiErr != nil {
+		return localnode.StatusResult{}, apiErr
+	}
+	status, err := client.Status()
+	if err != nil {
+		return localnode.StatusResult{}, localOwnerRPCError(err)
+	}
+	return status, nil
+}
+
+// StartLocalOwnedService delegates service startup to inferyardd and publishes updated services.state.
+func (s *Service) StartLocalOwnedService(ctx context.Context, req localnode.StartServiceParams) (localnode.ServiceRecord, *ApiError) {
+	client, _, apiErr := s.activeLocalOwner(ctx)
+	if apiErr != nil {
+		return localnode.ServiceRecord{}, apiErr
+	}
+	rec, err := client.StartService(req)
+	if err != nil {
+		return localnode.ServiceRecord{}, localOwnerRPCError(err)
+	}
+	s.publishLocalOwnedServicesState(ctx)
+	return rec, nil
+}
+
+// StopLocalOwnedService delegates verified service stop to inferyardd and publishes updated services.state.
+func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (localnode.ServiceRecord, *ApiError) {
+	id := strings.TrimSpace(serviceID)
+	if id == "" {
+		return localnode.ServiceRecord{}, Err("invalid_request")
+	}
+	client, _, apiErr := s.activeLocalOwner(ctx)
+	if apiErr != nil {
+		return localnode.ServiceRecord{}, apiErr
+	}
+	rec, err := client.StopService(id)
+	if err != nil {
+		return rec, localOwnerRPCError(err)
+	}
+	s.publishLocalOwnedServicesState(ctx)
+	return rec, nil
+}
+
+// ListLocalOwnedServices fetches all persisted and live services tracked by inferyardd.
+func (s *Service) ListLocalOwnedServices(ctx context.Context) ([]localnode.ServiceRecord, *ApiError) {
+	client, _, apiErr := s.activeLocalOwner(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	services, err := client.ListServices()
+	if err != nil {
+		return nil, localOwnerRPCError(err)
+	}
+	if services == nil {
+		return []localnode.ServiceRecord{}, nil
+	}
+	return services, nil
+}
+
+// EnqueueLocalOwnedJob enqueues a durable job owned by Studio's registered client_id and publishes run.state.
+func (s *Service) EnqueueLocalOwnedJob(ctx context.Context, jobID string) (localnode.JobRecord, *ApiError) {
+	id := strings.TrimSpace(jobID)
+	if id == "" {
+		return localnode.JobRecord{}, Err("invalid_request")
+	}
+	client, clientID, apiErr := s.activeLocalOwner(ctx)
+	if apiErr != nil {
+		return localnode.JobRecord{}, apiErr
+	}
+	job, err := client.EnqueueJob(id, clientID)
+	if err != nil {
+		return localnode.JobRecord{}, localOwnerRPCError(err)
+	}
+	s.publishLocalOwnedJobState(job)
+	return job, nil
+}
+
+// CancelLocalOwnedJob cancels a job tracked by inferyardd and publishes run.state.
+func (s *Service) CancelLocalOwnedJob(ctx context.Context, jobID string) (localnode.JobRecord, *ApiError) {
+	id := strings.TrimSpace(jobID)
+	if id == "" {
+		return localnode.JobRecord{}, Err("invalid_request")
+	}
+	client, _, apiErr := s.activeLocalOwner(ctx)
+	if apiErr != nil {
+		return localnode.JobRecord{}, apiErr
+	}
+	job, err := client.CancelJob(id)
+	if err != nil {
+		return localnode.JobRecord{}, localOwnerRPCError(err)
+	}
+	s.publishLocalOwnedJobState(job)
+	return job, nil
+}
+
+// ListLocalOwnedJobs fetches all persisted jobs tracked by inferyardd.
+func (s *Service) ListLocalOwnedJobs(ctx context.Context) ([]localnode.JobRecord, *ApiError) {
+	client, _, apiErr := s.activeLocalOwner(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	jobs, err := client.ListJobs()
+	if err != nil {
+		return nil, localOwnerRPCError(err)
+	}
+	if jobs == nil {
+		return []localnode.JobRecord{}, nil
+	}
+	return jobs, nil
+}
+
+// CheckLocalHostLock checks benchmark host-lock admission via inferyardd before launching runs.
+func (s *Service) CheckLocalHostLock(ctx context.Context) (localnode.HostLockCheckResult, *ApiError) {
+	client, _, apiErr := s.activeLocalOwner(ctx)
+	if apiErr != nil {
+		return localnode.HostLockCheckResult{}, apiErr
+	}
+	res, err := client.CheckHostLock()
+	if err != nil {
+		return localnode.HostLockCheckResult{}, localOwnerRPCError(err)
+	}
+	return res, nil
+}
+
+func (s *Service) publishLocalOwnedServicesState(ctx context.Context) {
+	if s.Bus == nil {
+		return
+	}
+	services := s.ManagedServices()
+	if owned, apiErr := s.ListLocalOwnedServices(ctx); apiErr == nil {
+		services = mergeLocalOwnedServices(services, owned)
+	}
+	_ = s.Bus.Publish("services.state", map[string]any{"services": services})
+}
+
+func (s *Service) publishLocalOwnedJobState(job localnode.JobRecord) {
+	if s.Bus == nil {
+		return
+	}
+	_ = s.Bus.Publish("run.state", map[string]any{"task": projectLocalOwnedJob(job)})
+}
+
+func (s *Service) mergeLocalOwnerIntoSlice(slice *NodeRuntimeSlice) error {
+	services, apiErr := s.ListLocalOwnedServices(s.ctx)
+	if apiErr != nil {
+		return apiErr
+	}
+	jobs, apiErr := s.ListLocalOwnedJobs(s.ctx)
+	if apiErr != nil {
+		return apiErr
+	}
+	slice.Services = mergeLocalOwnedServices(slice.Services, services)
+	slice.Tasks = mergeLocalOwnedTasks(slice.Tasks, jobs)
+	return nil
+}
+
+func mergeLocalOwnedServices(existing []EngineState, owned []localnode.ServiceRecord) []EngineState {
+	if len(owned) == 0 {
+		return existing
+	}
+	ownedIDs := make(map[string]struct{}, len(owned))
+	out := make([]EngineState, 0, len(owned)+len(existing))
+	for _, rec := range owned {
+		ownedIDs[rec.ServiceID] = struct{}{}
+		if rec.State == localnode.ServiceStateRunning || rec.State == localnode.ServiceStateStarting {
+			out = append(out, projectLocalOwnedService(rec))
+		}
+	}
+	for _, svc := range existing {
+		if _, dup := ownedIDs[svc.ServiceID]; !dup {
+			out = append(out, svc)
+		}
+	}
+	return out
+}
+
+func mergeLocalOwnedTasks(existing []RunTask, owned []localnode.JobRecord) []RunTask {
+	if len(owned) == 0 {
+		return existing
+	}
+	ownedIDs := make(map[string]struct{}, len(owned))
+	out := make([]RunTask, 0, len(owned)+len(existing))
+	for _, job := range owned {
+		task := projectLocalOwnedJob(job)
+		ownedIDs[task.TaskId] = struct{}{}
+		out = append(out, task)
+	}
+	for _, task := range existing {
+		if _, dup := ownedIDs[task.TaskId]; !dup {
+			out = append(out, task)
+		}
+	}
+	return out
+}
+
+func projectLocalOwnedService(rec localnode.ServiceRecord) EngineState {
+	var cmd []string
+	if rec.Cmd != "" {
+		cmd = make([]string, 0, 1+len(rec.Args))
+		cmd = append(cmd, rec.Cmd)
+		cmd = append(cmd, rec.Args...)
+	}
+	return EngineState{
+		ServiceID:  rec.ServiceID,
+		StartTicks: rec.StartTicks,
+		Local:      true,
+		Adopted:    rec.Adopted,
+		Origin:     EngineOriginStandalone,
+		Executable: rec.Cmd,
+		Command:    cmd,
+		StartedAt:  rec.CreatedAt,
+		State:      rec.State,
+		Pid:        rec.PID,
+	}
+}
+
+func projectLocalOwnedJob(job localnode.JobRecord) RunTask {
+	task := RunTask{
+		TaskId:    job.JobID,
+		Kind:      "run",
+		State:     job.State,
+		Queued:    job.State == localnode.JobStateQueued,
+		CreatedAt: job.CreatedAt,
+	}
+	if job.UpdatedAt != "" && (job.State == localnode.JobStateCompleted || job.State == localnode.JobStateCancelled) {
+		task.FinishedAt = ptr(job.UpdatedAt)
+	}
+	return task
+}
+
+func localOwnerRPCError(err error) *ApiError {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return Err("cancelled")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, localnode.ErrIdentityUnverified.Error()) {
+		return apiErrorWithDetail(localnode.ErrIdentityUnverified.Error(), msg)
+	}
+	for _, reason := range []string{
+		localnode.ErrServiceAlreadyRunning.Error(),
+		localnode.ErrServiceStarting.Error(),
+		localnode.ErrServiceNotRunning.Error(),
+		localnode.ErrJobAlreadyExists.Error(),
+	} {
+		if strings.Contains(msg, reason) {
+			return Conflict(reason)
+		}
+	}
+	if strings.Contains(msg, localnode.ErrServiceNotFound.Error()) || strings.Contains(msg, localnode.ErrJobNotFound.Error()) {
+		return apiErrorWithDetail("not_found", msg)
+	}
+	return apiErrorWithDetail("internal_error", msg)
+}
