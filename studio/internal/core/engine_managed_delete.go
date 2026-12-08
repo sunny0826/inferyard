@@ -96,6 +96,7 @@ func (s *Service) stageUninstallManagedDirLocked(
 
 func (s *Service) finishUninstallManagedDir(stagedDir, installDir, engPath string, pruneModels bool) (bool, *ApiError) {
 	rmErr := removeStagedManagedEngineDir(stagedDir)
+	_ = removeEngineManifestEntry(installDir)
 	s.mu.Lock()
 	s.pruneAssetSnapshotLocked("engine", installDir)
 	if pruneModels {
