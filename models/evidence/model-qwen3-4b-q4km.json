@@ -9,16 +9,35 @@
         "metal"
       ],
       "suite": "zh-core",
+      "bundle_version": "3.1.0",
+      "scorer_version": "phase2.v3",
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 8372994048,
+      "hardware_label": "Apple M5 Pro 64GB",
+      "source_run_id": "zhcore-v31-20261208-mac",
       "passed": 63,
       "total": 120,
       "pass_rate": 0.525,
-      "speed_tps": 84.56,
+      "speed_tps": 86.03,
+      "measured_at": "2026-12-08T06:16:34.633781+00:00"
+    },
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cpu"
+      ],
+      "suite": "zh-core",
+      "bundle_version": "3.1.0",
+      "scorer_version": "phase2.v3",
       "speed_metric": "decode_tps",
-      "peak_mem_bytes": 8354004992,
-      "hardware_label": "Apple M5 Pro 64GB",
-      "measured_at": "2026-12-07T15:39:28.304197+00:00",
-      "inferyard_version": "0.0.43",
-      "source_run_id": "20261207T150652Z-81d7cc441f0b458ea7d4a78f24f9f520"
+      "peak_mem_bytes": 7119769600,
+      "hardware_label": "Intel Core i7-1255U + 38.8 GiB RAM",
+      "source_run_id": "zhcore-v31-20261208-linux",
+      "passed": 61,
+      "total": 120,
+      "pass_rate": 0.5083,
+      "speed_tps": 7.05,
+      "measured_at": "2026-12-08T08:48:29.328388+00:00"
     }
   ]
 }

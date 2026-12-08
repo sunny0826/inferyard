@@ -182,6 +182,8 @@ EVIDENCE_ENTRY = obj(
         "engine": enum("llama-cpp", "mlx-lm", "vllm", "ninfer", "strata", "strata-poly"),
         "backends": array(enum("metal", "cuda", "hip", "cpu"), minimum=1),
         "suite": LABEL,
+        "bundle_version": LABEL,
+        "scorer_version": LABEL,
         "passed": nullable(NAT),
         "total": nullable(POS),
         "pass_rate": nullable({"type": "number", "minimum": 0, "maximum": 1}),
@@ -190,10 +192,13 @@ EVIDENCE_ENTRY = obj(
         "peak_mem_bytes": nullable(NAT),
         "hardware_label": TEXT,
         "measured_at": LABEL,
-        "inferyard_version": LABEL,
         "source_run_id": LABEL,
     },
-    required=["engine", "backends", "suite", "passed", "total", "pass_rate", "speed_tps", "speed_metric", "peak_mem_bytes", "hardware_label"],
+    required=[
+        "engine", "backends", "suite", "bundle_version", "scorer_version",
+        "passed", "total", "pass_rate", "speed_tps", "speed_metric",
+        "peak_mem_bytes", "hardware_label",
+    ],
 )
 
 MODEL_EVIDENCE = obj(

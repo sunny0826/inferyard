@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-gemma4-26b-a4b-ud-q4km",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cpu"
+      ],
+      "suite": "zh-core",
+      "bundle_version": "3.1.0",
+      "scorer_version": "phase2.v3",
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 31676276736,
+      "hardware_label": "Intel Core i7-1255U + 38.8 GiB RAM",
+      "source_run_id": "zhcore-v31-20261208-linux",
+      "passed": 86,
+      "total": 120,
+      "pass_rate": 0.7167,
+      "speed_tps": 5.28,
+      "measured_at": "2026-12-08T08:48:29.378035+00:00"
+    }
+  ]
+}

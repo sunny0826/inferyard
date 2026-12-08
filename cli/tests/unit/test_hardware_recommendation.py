@@ -56,11 +56,12 @@ def _windows_rtx5090_32g_128g() -> dict:
 
 def test_recommend_starter_macos_m5_pro_64g_picks_benchmarked_mlx_and_vllm():
     rec = recommend_starter(_darwin_m5_pro_64g())
-    assert (rec["status"], rec["engine"], rec["model_id"], rec["reason"]) == ("recommended", "mlx-lm", "model-qwen3.6-35b-a3b-mlx-8bit", "benchmark_hardware_fit")
-    assert (rec["benchmark"]["passed"], rec["benchmark"]["total"], rec["benchmark"]["speed_tps"]) == (82, 120, 48.47)
+    assert (rec["status"], rec["engine"], rec["model_id"], rec["reason"]) == ("recommended", "mlx-lm", "model-gemma4-31b-mlx-4bit", "benchmark_hardware_fit")
+    assert (rec["benchmark"]["passed"], rec["benchmark"]["total"], rec["benchmark"]["speed_tps"]) == (89, 120, 11.68)
     assert "xcode_clt_missing" not in rec["notes"] and rec["polystrata_models"]
-    assert [a["model_id"] for a in rec["alternatives"]] == ["model-qwen3.8-27b-mlx-4bit", "model-gpt-oss-20b-mxfp4-q8", "model-qwen3.5-9b-mlx-4bit"]
-    assert rec["alternatives"][1]["engine"] == "vllm"
+    assert [a["model_id"] for a in rec["alternatives"]] == ["model-gemma4-26b-a4b-mlx-4bit", "model-qwen4-35b-a3b-ud-q6kxl", "model-qwen3.5-9b-mlx-4bit"]
+    rec_32g = recommend_starter({**_darwin_m5_pro_64g(), "memory_total_bytes": 32 * GIB, "memory_available_bytes": 24 * GIB})
+    assert any(a["engine"] == "vllm" and a["model_id"] == "model-gpt-oss-20b-mxfp4-q8" for a in rec_32g["alternatives"])
 
 
 def test_recommend_starter_windows_rtx4060_8g_includes_llama_cpp_and_ninfer():
@@ -68,7 +69,7 @@ def test_recommend_starter_windows_rtx4060_8g_includes_llama_cpp_and_ninfer():
     assert (rec["status"], rec["engine"], rec["backend"], rec["model_id"], rec["recommended_context"], rec["reason"]) == (
         "recommended", "llama-cpp", "cuda", "model-qwen3-8b-q4km", 8192, "benchmark_hardware_fit",
     )
-    assert rec["benchmark"]["speed_tps"] == 49.05
+    assert rec["benchmark"]["speed_tps"] == 48.96
     assert (rec["gpu"]["compute_capability"], rec["gpu"]["driver_version"]) == ("8.9", "595.79")
     assert rec["recommended_args"] == ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"]
     assert "windows_page_file_low" not in rec["notes"]
@@ -90,12 +91,14 @@ def test_recommend_starter_linux_mx550_2g_39g_picks_hybrid_offload_and_resident_
 def test_recommend_starter_cpu_high_vram_and_low_ram_hosts():
     rec = recommend_starter(_hw("Linux", 16, 80))
     assert (rec["backend"], rec["model_id"], rec["reason"]) == (
-        "cpu", "model-lfm2-8b-a1b-q4km", "fallback_llama_cpp_no_compatible_polystrata_gpu",
+        "cpu", "model-lfm2-8b-a1b-q4km", "benchmark_hardware_fit",
     )
-    assert "benchmark" not in rec
+    assert (rec["benchmark"]["passed"], rec["benchmark"]["total"], rec["benchmark"]["speed_tps"]) == (49, 120, 18.9)
     assert "-ngl" not in rec.get("recommended_args", [])
     by_id = {alt["model_id"]: alt for alt in rec["alternatives"]}
-    assert "benchmark" not in by_id["model-qwen3-4b-q4km"] and "recommended_args" not in by_id["model-qwen3-1.7b-q4km"]
+    assert (by_id["model-qwen3-4b-q4km"]["benchmark"]["passed"], by_id["model-qwen3-4b-q4km"]["benchmark"]["speed_tps"]) == (61, 7.05)
+    assert (by_id["model-qwen3-1.7b-q4km"]["benchmark"]["passed"], by_id["model-qwen3-1.7b-q4km"]["benchmark"]["speed_tps"]) == (39, 15.7)
+    assert "recommended_args" not in by_id["model-qwen3-1.7b-q4km"]
 
     pc = recommend_starter(_windows_rtx5090_32g_128g())
     assert (pc["status"], pc["engine"], pc["model_id"], pc["reason"]) == ("recommended", "polystrata", "polystrata-qwen38-iq3-s", "polystrata_hardware_fit")
@@ -115,11 +118,12 @@ def test_device_output_human_formats_vllm_metal_and_benchmark_metrics():
             "human",
         )
 
-    hw = _darwin_m5_pro_64g()
+    hw = {**_darwin_m5_pro_64g(), "memory_total_bytes": 32 * GIB, "memory_available_bytes": 24 * GIB}
     starter = recommend_starter(hw)
-    text = _render(hw, {**starter, **starter["alternatives"][1], "status": "recommended", "reason": "benchmark_hardware_fit"})
+    vllm_alt = next(a for a in starter["alternatives"] if a["engine"] == "vllm")
+    text = _render(hw, {**starter, **vllm_alt, "status": "recommended", "reason": "benchmark_hardware_fit"})
     assert "默认推荐：vllm-metal（GPU · Metal）· GPT-OSS-20B-MXFP4-Q8" in text
-    assert "zh-core 得分 80/120（66.7%），输出吞吐 77.1 tok/s" in text
+    assert "zh-core 得分 81/120（67.5%），输出吞吐 80.5 tok/s" in text
     assert "按硬件实测表现匹配推荐组合" in text
 
     win_hw = _windows_rtx4060_8g_16g()
@@ -131,6 +135,6 @@ def test_starter_catalog_includes_benchmarked_qwen4_models_with_safe_args():
     q4, q6 = fallback["model-qwen4-35b-a3b-q4km"], fallback["model-qwen4-35b-a3b-ud-q6kxl"]
     assert q4["recommended_args"] == q6["recommended_args"] == ["-fa", "on"]
     assert "--no-mmap" not in q4["recommended_args"] and "-ctk" not in q4["recommended_args"]
-    assert (q4["benchmark"]["passed"], q4["benchmark"]["speed_metric"], q4["benchmark"]["speed_tps"]) == (78, "decode_tps", 61.94)
-    assert (q6["benchmark"]["passed"], q6["benchmark"]["speed_tps"]) == (83, 52.55)
-    assert q4["quality_rank"] > q6["quality_rank"]
+    assert (q4["benchmark"]["passed"], q4["benchmark"]["speed_metric"], q4["benchmark"]["speed_tps"]) == (78, "decode_tps", 63.27)
+    assert (q6["benchmark"]["passed"], q6["benchmark"]["speed_tps"]) == (83, 53.51)
+    assert q6["quality_rank"] > q4["quality_rank"]

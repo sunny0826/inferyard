@@ -9,11 +9,11 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-from inferyard import __version__
-from inferyard.bundles.registry import catalog_entry
+from inferyard.bundles.registry import catalog_entry, resolve_bundle_spec
 from inferyard.catalog.loader import clear_catalog_cache, find_artifact
-from inferyard.contracts.json_digest import JSONRecord, JSONValue
+from inferyard.contracts.json_digest import JSONRecord, JSONValue, SCORER_VERSION
 from inferyard.contracts.schemas_model_catalog import MODEL_EVIDENCE
+from inferyard.provisioning.preparation_io import PreparationError
 
 __all__ = ["import_evidence"]
 
@@ -45,9 +45,10 @@ _EVIDENCE_VALIDATOR = Draft202012Validator(MODEL_EVIDENCE)
 @dataclass(frozen=True)
 class _ReportMeta:
     suite: str
+    bundle_version: str
+    scorer_version: str
     run_id: str
     hw_label: str
-    version: str
     base_dir: Path
     companion_runs: dict[str, JSONRecord]
 
@@ -83,15 +84,53 @@ def _first_str(*values: JSONValue, default: str = "") -> str:
     return default
 
 
-def _normalize_suite(raw: JSONValue) -> str | None:
+def _split_bundle_label(raw: JSONValue) -> tuple[str, str]:
     text = _first_str(raw)
-    base = text.split("·", 1)[0].strip()
+    if "·" not in text:
+        return text, ""
+    base, ver = text.split("·", 1)
+    return base.strip(), ver.strip()
+
+
+def _normalize_suite(raw: JSONValue) -> str | None:
+    base, _ = _split_bundle_label(raw)
     if not base:
         return None
     entry = catalog_entry(base)
     if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"].strip():
         return entry["name"].strip()
     return None
+
+
+def _default_bundle_version(suite: str) -> str:
+    try:
+        return _first_str(resolve_bundle_spec(suite)[2].get("version"))
+    except (OSError, ValueError, PreparationError):
+        return ""
+
+
+def _scorer_version_from_event_line(line: str) -> str:
+    if '"request_scored"' not in line:
+        return ""
+    row = _as_dict(json.loads(line))
+    if row.get("event_type") != "request_scored":
+        return ""
+    return _first_str(_as_dict(row.get("data")).get("scorer_version"))
+
+
+def _read_run_scorer_version(run_path_raw: JSONValue, base_dir: Path) -> str:
+    run_dir = _resolve_companion_path(run_path_raw, base_dir)
+    events_file = (run_dir / "events.jsonl") if run_dir is not None and run_dir.is_dir() else None
+    if events_file is None or not events_file.is_file():
+        return ""
+    try:
+        with events_file.open("r", encoding="utf-8") as stream:
+            for line in stream:
+                if ver := _scorer_version_from_event_line(line):
+                    return ver
+    except (OSError, ValueError):
+        return ""
+    return ""
 
 
 def _normalize_engine(*candidates: JSONValue) -> str | None:
@@ -216,8 +255,8 @@ def _trial_companion_context(trial: JSONRecord, meta: _ReportMeta) -> tuple[JSON
 
 
 def _resolve_trial_engine_and_backend(
-    trial: JSONRecord, run_view: JSONRecord, inputs_doc: JSONRecord, fallback_suite: str,
-) -> tuple[str | None, str | None, str | None]:
+    trial: JSONRecord, run_view: JSONRecord, inputs_doc: JSONRecord, meta: _ReportMeta,
+) -> tuple[str | None, str | None, str | None, str, str]:
     rv_eng = _as_dict(_as_dict(run_view.get("profile")).get("engine"))
     in_eng = _as_dict(_as_dict(inputs_doc.get("config")).get("engine"))
     engine = _normalize_engine(
@@ -225,17 +264,27 @@ def _resolve_trial_engine_and_backend(
         in_eng.get("family"), in_eng.get("adapter"), trial.get("engine"),
     )
     if engine is None:
-        return None, None, None
+        return None, None, None, "", ""
     backend = _resolve_backend(
         trial.get("backend") or rv_eng.get("backend") or in_eng.get("backend"), engine,
     )
-    suite = _normalize_suite(
-        _as_dict(run_view.get("facets")).get("bundle_label")
-        or _as_dict(inputs_doc.get("bundle")).get("bundle_id")
-        or trial.get("suite")
-        or fallback_suite,
+    facets = _as_dict(run_view.get("facets"))
+    label_raw = facets.get("bundle_label")
+    _, label_ver = _split_bundle_label(label_raw)
+    in_bnd = _as_dict(inputs_doc.get("bundle"))
+    suite = _normalize_suite(label_raw or in_bnd.get("bundle_id") or trial.get("suite") or meta.suite)
+    if suite is None:
+        return engine, backend, None, "", ""
+    bundle_version = _first_str(
+        trial.get("bundle_version"), in_bnd.get("version"), label_ver,
+        meta.bundle_version, _default_bundle_version(suite),
     )
-    return engine, backend, suite
+    scorer_version = _first_str(
+        trial.get("scorer_version"), facets.get("scorer_version"),
+        _read_run_scorer_version(trial.get("run_path"), meta.base_dir),
+        meta.scorer_version, SCORER_VERSION,
+    )
+    return engine, backend, suite, bundle_version, scorer_version
 
 
 def _extract_matrix_trial(
@@ -250,7 +299,9 @@ def _extract_matrix_trial(
     if metrics is None:
         return None, {"artifact_id": tid, "reason": "incomplete_metrics_unranked"}
     run_view, inputs_doc = _trial_companion_context(trial, meta)
-    engine, backend, suite = _resolve_trial_engine_and_backend(trial, run_view, inputs_doc, meta.suite)
+    engine, backend, suite, bundle_ver, scorer_ver = _resolve_trial_engine_and_backend(
+        trial, run_view, inputs_doc, meta,
+    )
     if engine is None:
         return None, {"artifact_id": tid, "reason": "unknown_engine"}
     if backend is None:
@@ -261,10 +312,11 @@ def _extract_matrix_trial(
         "engine": engine,
         "backends": [backend],
         "suite": suite,
+        "bundle_version": bundle_ver,
+        "scorer_version": scorer_ver,
         "speed_metric": speed_metric,
         "peak_mem_bytes": _opt_int(trial.get("peak_rss_bytes")) or _opt_int(trial.get("peak_mem_bytes")),
         "hardware_label": _first_str(trial.get("hardware_label"), meta.hw_label),
-        "inferyard_version": meta.version,
         "source_run_id": meta.run_id or "matrix-import",
     }
     return _build_evidence_record(tid, metrics, fields), None
@@ -275,9 +327,10 @@ def _extract_matrix_trials(
 ) -> tuple[list[JSONRecord], list[JSONRecord]]:
     meta = _ReportMeta(
         suite=_first_str(report.get("suite")),
+        bundle_version=_first_str(report.get("bundle_version")),
+        scorer_version=_first_str(report.get("scorer_version")),
         run_id=str(report.get("run_id") or ""),
         hw_label=str(report.get("node") or ""),
-        version=str(report.get("inferyard_version") or __version__),
         base_dir=base_dir,
         companion_runs=_load_companion_studio_runs(report, base_dir),
     )
@@ -293,7 +346,7 @@ def _extract_matrix_trials(
 
 
 def _extract_studio_run(
-    run: JSONRecord, artifact_id: str | None,
+    run: JSONRecord, base_dir: Path, artifact_id: str | None,
 ) -> tuple[JSONRecord | None, JSONRecord | None]:
     tid = _first_str(artifact_id, run.get("model"))
     dashboard = _as_dict(run.get("dashboard"))
@@ -313,25 +366,34 @@ def _extract_studio_run(
     if backend is None:
         return None, {"artifact_id": tid, "reason": "missing_backend"}
     facets, source = _as_dict(run.get("facets")), _as_dict(run.get("source"))
-    suite = _normalize_suite(facets.get("bundle_label"))
+    label_raw = facets.get("bundle_label")
+    suite = _normalize_suite(label_raw)
     if suite is None:
         return None, {"artifact_id": tid, "reason": "unsupported_suite"}
+    _, label_ver = _split_bundle_label(label_raw)
+    bundle_ver = _first_str(facets.get("bundle_version"), label_ver, _default_bundle_version(suite))
+    scorer_ver = _first_str(
+        facets.get("scorer_version"),
+        _read_run_scorer_version(source.get("path"), base_dir),
+        SCORER_VERSION,
+    )
     machine = _as_dict(profile.get("machine"))
     fields: JSONRecord = {
         "engine": engine,
         "backends": [backend],
         "suite": suite,
+        "bundle_version": bundle_ver,
+        "scorer_version": scorer_ver,
         "speed_metric": speed_metric,
         "peak_mem_bytes": _opt_int(dashboard.get("sampled_peak_rss_bytes")),
         "hardware_label": _first_str(profile.get("title"), machine.get("cpu")),
-        "inferyard_version": __version__,
         "source_run_id": _first_str(source.get("run_id"), default="studio-import"),
     }
     return _build_evidence_record(tid, metrics, fields), None
 
 
 def _extract_studio_runs(
-    report: JSONRecord, artifact_id: str | None,
+    report: JSONRecord, base_dir: Path, artifact_id: str | None,
 ) -> tuple[list[JSONRecord], list[JSONRecord]]:
     runs = _dict_items(report.get("runs"))
     if not runs:
@@ -340,7 +402,7 @@ def _extract_studio_runs(
     rejected: list[JSONRecord] = []
     use_explicit = artifact_id if len(runs) == 1 else None
     for run in runs:
-        ok, err = _extract_studio_run(run, use_explicit)
+        ok, err = _extract_studio_run(run, base_dir, use_explicit)
         if ok is not None:
             accepted.append(ok)
         elif err is not None:
@@ -354,7 +416,7 @@ def _extract_trials_from_report(
     if isinstance(report.get("trials"), list):
         return _extract_matrix_trials(report, base_dir, artifact_id)
     if isinstance(report.get("runs"), list):
-        return _extract_studio_runs(report, artifact_id)
+        return _extract_studio_runs(report, base_dir, artifact_id)
     return [], [{"artifact_id": artifact_id or "<unknown>", "reason": "unrecognized_report_format"}]
 
 

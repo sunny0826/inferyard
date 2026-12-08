@@ -16,10 +16,14 @@ from typing import TYPE_CHECKING, TypedDict
 
 from jsonschema import Draft202012Validator
 
-from inferyard.bundles.registry import bundle_names
+from inferyard.bundles.registry import bundle_names, resolve_bundle_spec
+from inferyard.contracts.json_digest import SCORER_VERSION
 from inferyard.contracts.schemas_model_catalog import MODEL_CATALOG, MODEL_EVIDENCE
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from importlib.resources.abc import Traversable
+
     from jsonschema.protocols import Validator
 
     from inferyard.contracts.json_digest import JSONRecord, JSONValue
@@ -90,19 +94,21 @@ def _cache_dir(explicit: Path | None = None) -> Path:
     return (Path(xdg) if xdg else Path.home() / ".cache") / "inferyard" / "catalog"
 
 
+def _load_evidence_entries(entries_iter: Iterable[Path | Traversable]) -> EvidenceMap:
+    evidence_map: EvidenceMap = {}
+    for item in entries_iter:
+        if item.name.endswith(".json") and (parsed := _parse_evidence_doc(item.read_text(encoding="utf-8"))):
+            evidence_map[parsed[0]] = parsed[1]
+    return evidence_map
+
+
 def _load_packaged_raw() -> tuple[JSONRecord, EvidenceMap]:
-    repo = _repo_models_dir()
-    if repo is not None:
+    if (repo := _repo_models_dir()) is not None:
         return _load_from_dir(repo)
     pkg_models = files("inferyard").joinpath("data", "models")
     catalog = json.loads(pkg_models.joinpath("catalog.json").read_text(encoding="utf-8"))
-    evidence_map: EvidenceMap = {}
     ev_root = pkg_models.joinpath("evidence")
-    if ev_root.is_dir():
-        for entry in ev_root.iterdir():
-            if entry.name.endswith(".json") and (parsed := _parse_evidence_doc(entry.read_text(encoding="utf-8"))):
-                evidence_map[parsed[0]] = parsed[1]
-    return catalog, evidence_map
+    return catalog, _load_evidence_entries(ev_root.iterdir()) if ev_root.is_dir() else {}
 
 
 def _load_from_dir(models_dir: Path) -> tuple[JSONRecord, EvidenceMap]:
@@ -110,17 +116,16 @@ def _load_from_dir(models_dir: Path) -> tuple[JSONRecord, EvidenceMap]:
     if not catalog_path.is_file():
         raise FileNotFoundError(f"model catalog not found at {catalog_path}")
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    evidence_map: EvidenceMap = {}
     ev_dir = models_dir / "evidence"
-    if ev_dir.is_dir():
-        for ev_path in sorted(ev_dir.glob("*.json")):
-            if parsed := _parse_evidence_doc(ev_path.read_text(encoding="utf-8")):
-                evidence_map[parsed[0]] = parsed[1]
-    return catalog, evidence_map
+    return catalog, _load_evidence_entries(sorted(ev_dir.glob("*.json"))) if ev_dir.is_dir() else {}
 
 
-def _has_unversioned_evidence(evidence_map: EvidenceMap) -> bool:
-    return any(not e.get("inferyard_version") for entries in evidence_map.values() for e in entries)
+@lru_cache(maxsize=1)
+def _suite_major_versions() -> dict[str, str]:
+    return {n: str(resolve_bundle_spec(n)[2].get("version") or "").split(".", 1)[0] for n in bundle_names()}
+
+
+_SUPPORTED_SCORERS = frozenset({SCORER_VERSION, "phase2.v2", "phase2.v1"})
 
 
 def _load_cached_bundle(cache_root: Path) -> tuple[JSONRecord, EvidenceMap] | None:
@@ -133,16 +138,9 @@ def _load_cached_bundle(cache_root: Path) -> tuple[JSONRecord, EvidenceMap] | No
         return None
     if not isinstance(doc, dict) or not isinstance(doc.get("catalog"), dict):
         return None
-    catalog: JSONRecord = doc["catalog"]
     raw_ev = doc.get("evidence")
-    ev_map: EvidenceMap = (
-        {str(k): _dict_items(v) for k, v in raw_ev.items() if isinstance(v, list)}
-        if isinstance(raw_ev, dict)
-        else {}
-    )
-    if validate_catalog(catalog, evidence_map=ev_map) or _has_unversioned_evidence(ev_map):
-        return None
-    return catalog, ev_map
+    ev_map: EvidenceMap = {str(k): _dict_items(v) for k, v in raw_ev.items() if isinstance(v, list)} if isinstance(raw_ev, dict) else {}
+    return None if validate_catalog(doc["catalog"], evidence_map=ev_map) else (doc["catalog"], ev_map)
 
 
 def _is_valid_evidence_entry(entry: JSONRecord) -> bool:
@@ -261,7 +259,7 @@ def _validate_families(stripped: JSONRecord) -> tuple[set[str], list[str]]:
 def _validate_evidence_map(evidence_map: EvidenceMap, seen_artifacts: set[str]) -> list[str]:
     errors: list[str] = []
     ev_validator = Draft202012Validator(MODEL_EVIDENCE)
-    valid_suites = frozenset(bundle_names())
+    suite_majors = _suite_major_versions()
     for art_id, entries in sorted(evidence_map.items()):
         if art_id not in seen_artifacts:
             errors.append(f"evidence references unknown artifact_id: {art_id}")
@@ -270,11 +268,14 @@ def _validate_evidence_map(evidence_map: EvidenceMap, seen_artifacts: set[str]) 
             "artifact_id": art_id, "entries": entries,
         }
         errors.extend(_collect_schema_errors(ev_validator, doc, f"evidence[{art_id}]"))
-        errors.extend(
-            f"evidence[{art_id}].entries.{i}.suite: unsupported suite {e['suite']!r}"
-            for i, e in enumerate(entries)
-            if isinstance(e.get("suite"), str) and e["suite"] not in valid_suites
-        )
+        for i, e in enumerate(entries):
+            suite, bver, sver = e.get("suite"), e.get("bundle_version"), e.get("scorer_version")
+            if isinstance(suite, str) and suite not in suite_majors:
+                errors.append(f"evidence[{art_id}].entries.{i}.suite: unsupported suite {suite!r}")
+            elif isinstance(suite, str) and isinstance(bver, str) and bver.split(".", 1)[0] != suite_majors[suite]:
+                errors.append(f"evidence[{art_id}].entries.{i}.bundle_version: incompatible version {bver!r}")
+            if isinstance(sver, str) and sver not in _SUPPORTED_SCORERS:
+                errors.append(f"evidence[{art_id}].entries.{i}.scorer_version: unsupported scorer {sver!r}")
     return errors
 
 
@@ -331,7 +332,10 @@ def _project_polystrata_entry(
 
 def _legacy_bench_obj(ev: JSONRecord) -> JSONRecord:
     return {
-        "suite": str(ev.get("suite") or "zh-core"), "passed": ev.get("passed"), "total": ev.get("total"),
+        "suite": str(ev.get("suite") or "zh-core"),
+        "bundle_version": str(ev.get("bundle_version") or ""),
+        "scorer_version": str(ev.get("scorer_version") or ""),
+        "passed": ev.get("passed"), "total": ev.get("total"),
         "pass_rate": ev.get("pass_rate"), "speed_tps": ev.get("speed_tps"),
         "speed_metric": ev.get("speed_metric"), "peak_mem_bytes": ev.get("peak_mem_bytes"),
         "hardware_label": ev.get("hardware_label", ""),
@@ -454,38 +458,28 @@ def _validate_remote_bundle(
     raw_ev = doc.get("evidence")
     ev_map: EvidenceMap = {str(k): _dict_items(v) for k, v in raw_ev.items()} if isinstance(raw_ev, dict) else {}
     errors = validate_catalog(doc["catalog"], evidence_map=ev_map)
-    if _has_unversioned_evidence(ev_map):
-        errors.append("evidence: missing inferyard_version")
     if errors:
         return {"status": "rejected", "error": "validation_failed", "details": errors[:5]}
     return actual_sha, doc["catalog"]
 
 
 def refresh_catalog(
-    url: str,
-    *,
-    cache_dir: Path | None = None,
-    proxy_origin: str | None = None,
-    expected_sha256: str | None = None,
-    timeout: float = 15.0,
+    url: str, *, cache_dir: Path | None = None, proxy_origin: str | None = None,
+    expected_sha256: str | None = None, timeout: float = 15.0,
 ) -> JSONRecord:
     """Fetch a remote catalog.bundle.json with ETag, validate schema & SHA-256, and cache atomically."""
     root = _cache_dir(cache_dir)
     meta_path, bundle_path = root / _CACHE_META_NAME, root / _CACHE_BUNDLE_NAME
-    etag = _read_cached_etag(meta_path)
-
     fetched = _fetch_remote_bundle(
-        url, etag=etag, proxy_origin=proxy_origin, timeout=timeout, bundle_path=bundle_path
+        url, etag=_read_cached_etag(meta_path), proxy_origin=proxy_origin, timeout=timeout, bundle_path=bundle_path,
     )
     if isinstance(fetched, dict):
         return fetched
     raw, new_etag = fetched
-
     validated = _validate_remote_bundle(raw, expected_sha256=expected_sha256)
     if isinstance(validated, dict):
         return validated
     actual_sha, catalog_doc = validated
-
     root.mkdir(parents=True, exist_ok=True)
     tmp_path = root / f"{_CACHE_BUNDLE_NAME}.tmp"
     tmp_path.write_bytes(raw)

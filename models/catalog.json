@@ -191,6 +191,395 @@
       ]
     },
     {
+      "id": "gemma-4-31b",
+      "title": "Gemma-4-31B",
+      "publisher": "Google",
+      "architecture": "Gemma4",
+      "params": "31B",
+      "max_context": 131072,
+      "intents": [
+        "quality",
+        "balanced",
+        "long_context"
+      ],
+      "capabilities": [
+        "multilingual",
+        "reasoning"
+      ],
+      "featured_rank": 99,
+      "status": "active",
+      "summary": {
+        "en": "Gemma-4-31B dense flagship leading zh-core-v3 accuracy (89/120) on 32 GiB+ Apple Silicon.",
+        "zh-Hans": "Gemma-4-31B 全参数旗舰模型，在 32 GiB+ Apple Silicon 上领跑 zh-core-v3 综合准确率（89/120）。"
+      },
+      "artifacts": [
+        {
+          "id": "model-gemma4-31b-mlx-4bit",
+          "legacy_pool": "mlx_models",
+          "title": {
+            "en": "Gemma-4-31B-4bit (MLX Directory Model)",
+            "zh-Hans": "Gemma-4-31B-4bit（MLX 目录模型）"
+          },
+          "summary": {
+            "en": "4-bit MLX Gemma-4-31B achieving top zh-core-v3 accuracy (89/120) within 17 GiB RSS.",
+            "zh-Hans": "4 位 MLX Gemma-4-31B，在 17 GiB 内存内取得 zh-core-v3 最高分（89/120）。"
+          },
+          "format": "directory",
+          "quantization": "4-bit",
+          "publisher": "mlx-community",
+          "platform": "darwin/arm64",
+          "download_bytes": 18444419448,
+          "sources": {
+            "modelscope": {
+              "repo": "mlx-community/gemma-4-31b-it-4bit",
+              "revision": "f8f361091dab094c904d4a8524b31b50486c9d95"
+            },
+            "hf": {
+              "repo": "mlx-community/gemma-4-31b-it-4bit",
+              "revision": "696d436c404745a59f30e4939a658162b0a9e57f"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 30064771072,
+              "min_disk_bytes": 25769803776,
+              "estimated_mem_bytes": 20401094656,
+              "recommended_context": 8192,
+              "quality_rank": 99,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Directory model · mlx-lm (includes config, tokenizer, and weights; asset manifest generated automatically after download).",
+            "zh-Hans": "目录模型 · mlx-lm（含配置、分词器与权重，下载后自动生成资产清单）。"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gemma-4-26b-a4b",
+      "title": "Gemma-4-26B-A4B",
+      "publisher": "Google",
+      "architecture": "Gemma4-MoE",
+      "params": "26B-A4B",
+      "max_context": 131072,
+      "intents": [
+        "balanced",
+        "quality",
+        "fast",
+        "long_context"
+      ],
+      "capabilities": [
+        "moe",
+        "multilingual",
+        "polystrata"
+      ],
+      "featured_rank": 98,
+      "status": "active",
+      "summary": {
+        "en": "Gemma-4-26B-A4B sparse MoE combining high zh-core-v3 accuracy (84/120) and 65 tok/s throughput in 14 GiB RSS.",
+        "zh-Hans": "Gemma-4-26B-A4B 稀疏 MoE，在 14 GiB 内存下兼顾高 zh-core-v3 得分（84/120）与 65 tok/s 高速输出。"
+      },
+      "artifacts": [
+        {
+          "id": "model-gemma4-26b-a4b-mlx-4bit",
+          "legacy_pool": "mlx_models",
+          "title": {
+            "en": "Gemma-4-26B-A4B-4bit (MLX Directory Model)",
+            "zh-Hans": "Gemma-4-26B-A4B-4bit（MLX 目录模型）"
+          },
+          "summary": {
+            "en": "4-bit MLX 26B-A4B MoE delivering 84/120 on zh-core-v3 at 65.1 tok/s within 14 GiB RSS.",
+            "zh-Hans": "4 位 MLX 26B-A4B MoE，在 14 GiB 内存内实现 zh-core-v3 84/120 与 65.1 tok/s 输出吞吐。"
+          },
+          "format": "directory",
+          "quantization": "4-bit",
+          "publisher": "mlx-community",
+          "platform": "darwin/arm64",
+          "download_bytes": 15373586252,
+          "sources": {
+            "modelscope": {
+              "repo": "mlx-community/gemma-4-26b-a4b-it-4bit",
+              "revision": "0aadafd4dd9d8e6d22e2856b51fe6f6d6edba5fb"
+            },
+            "hf": {
+              "repo": "mlx-community/gemma-4-26b-a4b-it-4bit",
+              "revision": "0d77464eeb233a2da68ebf9d7dc4edaac7db956d"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 25769803776,
+              "min_disk_bytes": 21474836480,
+              "estimated_mem_bytes": 16500000000,
+              "recommended_context": 8192,
+              "quality_rank": 98,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Directory model · mlx-lm (includes config, tokenizer, and weights; asset manifest generated automatically after download).",
+            "zh-Hans": "目录模型 · mlx-lm（含配置、分词器与权重，下载后自动生成资产清单）。"
+          }
+        },
+        {
+          "id": "polystrata-gemma4-ud-q3-k-m",
+          "legacy_pool": "polystrata_models",
+          "title": {
+            "en": "Gemma 4 26B-A4B (UD-Q3_K_M)",
+            "zh-Hans": "Gemma 4 26B-A4B (UD-Q3_K_M)"
+          },
+          "summary": {
+            "en": "Gemma-4-26B-A4B (UD-Q3_K_M) for local inference.",
+            "zh-Hans": "Gemma-4-26B-A4B（UD-Q3_K_M）本地推理模型变体。"
+          },
+          "format": "gguf",
+          "quantization": "UD-Q3_K_M",
+          "publisher": "Google",
+          "platform": "any",
+          "download_bytes": 13190264704,
+          "sources": {
+            "polystrata": {
+              "family": "gemma4",
+              "size": "UD-Q3_K_M",
+              "engine_core": "strata-poly",
+              "gguf_sources": {
+                "huggingface_repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+                "modelscope_repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+                "filename": "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf",
+                "sha256": "811882f6df81c8ea204a5d382f196d6bd601245091786912d4c70df41cdfa052",
+                "draft_filename": "MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf",
+                "draft_bytes": 461766816,
+                "draft_sha256": "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b"
+              }
+            }
+          },
+          "profiles": [
+            {
+              "engine": "strata-poly",
+              "min_ram_bytes": 16487830880,
+              "min_disk_bytes": 16242546233,
+              "estimated_mem_bytes": 19200000000,
+              "recommended_context": 8192,
+              "quality_rank": 74,
+              "platforms": {
+                "Windows": [
+                  "cuda",
+                  "hip"
+                ],
+                "Linux": [
+                  "cuda",
+                  "hip"
+                ]
+              },
+              "min_vram_bytes": 8589934592,
+              "polystrata_sizing": {
+                "arena_bytes": 10300000000,
+                "vram_beside_gib": 5.8,
+                "mac_resident_bytes": 19200000000
+              }
+            }
+          ],
+          "sha256": "811882f6df81c8ea204a5d382f196d6bd601245091786912d4c70df41cdfa052"
+        },
+        {
+          "id": "model-gemma4-26b-a4b-ud-q4km",
+          "legacy_pool": "fallback_models",
+          "title": {
+            "en": "Gemma 4 26B-A4B-it-UD-Q4_K_M (GGUF)",
+            "zh-Hans": "Gemma 4 26B-A4B-it-UD-Q4_K_M（GGUF）"
+          },
+          "summary": {
+            "en": "26B-A4B sparse MoE GGUF delivering strong bilingual quality on CPU+GPU hybrid setups.",
+            "zh-Hans": "26B-A4B 稀疏 MoE GGUF 模型，在 CPU+GPU 混合运行下具备优异回答质量。"
+          },
+          "format": "gguf",
+          "quantization": "UD-Q4_K_M",
+          "publisher": "Unsloth",
+          "platform": "any",
+          "download_bytes": 16947541728,
+          "sources": {
+            "hf": {
+              "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+              "revision": "c099eb48e663fd284577b04978a94ffccb261841",
+              "path": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"
+            },
+            "modelscope": {
+              "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+              "revision": "be9a5cf3f885eea0a44addf7ec49ba82737c6292",
+              "path": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 25769803776,
+              "min_disk_bytes": 21474836480,
+              "estimated_mem_bytes": 21410791897,
+              "recommended_context": 4096,
+              "quality_rank": 76,
+              "platforms": {
+                "Windows": [
+                  "cuda",
+                  "cpu"
+                ],
+                "Linux": [
+                  "cuda",
+                  "cpu"
+                ]
+              },
+              "max_vram_bytes": 6442450943,
+              "recommended_args": [
+                "-ngl",
+                "auto"
+              ],
+              "cpu_recommended_args": []
+            }
+          ],
+          "sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"
+        }
+      ]
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "title": "Qwen4-35B-A3B",
+      "publisher": "Qwen",
+      "architecture": "Qwen4-MoE",
+      "params": "35B-A3B",
+      "max_context": 131072,
+      "intents": [
+        "balanced",
+        "coding",
+        "quality",
+        "long_context"
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "coding",
+        "tool_use"
+      ],
+      "featured_rank": 97,
+      "status": "active",
+      "summary": {
+        "en": "Qwen4-35B-A3B flagship MoE: 84/120 at 75.4 tok/s on Strata Balanced+MTP, and 83/120 on llama.cpp UD-Q6_K_XL.",
+        "zh-Hans": "Qwen4-35B-A3B 旗舰 MoE：Strata Balanced+MTP 达 84/120（75.4 tok/s），官方 llama.cpp UD-Q6_K_XL 达 83/120。"
+      },
+      "artifacts": [
+        {
+          "id": "model-qwen4-35b-a3b-q4km",
+          "legacy_pool": "fallback_models",
+          "title": {
+            "en": "Qwen4-35B-A3B-Q4_K_M (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-Q4_K_M（GGUF）"
+          },
+          "summary": {
+            "en": "Single-file Q4_K_M 35B-A3B hybrid-attention MoE GGUF with 1M context, leading structured output, and ~63 tok/s decode speed on 64 GiB Apple Silicon.",
+            "zh-Hans": "单文件 Q4_K_M 35B-A3B 混合注意力 MoE GGUF 模型，支持 1M 上下文长度，结构化输出领先，在 64 GiB Apple Silicon 上解码速度约 63 tok/s。"
+          },
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "publisher": "ggml-org",
+          "platform": "any",
+          "download_bytes": 36007915136,
+          "sources": {
+            "hf": {
+              "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
+              "revision": "139730111990ae9f6dee8c4660d15a3b7a127c95",
+              "path": "Qwen4-35B-A3B-Q4_K_M.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 47244640256,
+              "min_disk_bytes": 42949672960,
+              "estimated_mem_bytes": 44283239987,
+              "recommended_context": 8192,
+              "quality_rank": 90,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on"
+              ]
+            }
+          ],
+          "sha256": "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
+          }
+        },
+        {
+          "id": "model-qwen4-35b-a3b-ud-q6kxl",
+          "legacy_pool": "fallback_models",
+          "title": {
+            "en": "Qwen4-35B-A3B-UD-Q6_K_XL (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-UD-Q6_K_XL（GGUF）"
+          },
+          "summary": {
+            "en": "Dynamic 6-bit 2-shard 35B-A3B hybrid-attention MoE GGUF with built-in MTP head and ModelScope mirror for 64 GiB+ machines.",
+            "zh-Hans": "动态 6 位双分片 35B-A3B 混合注意力 MoE GGUF 模型，内置 MTP 预测头并提供 ModelScope 镜像，适合 64 GiB+ 系统内存机器。"
+          },
+          "format": "gguf",
+          "quantization": "UD-Q6_K_XL",
+          "publisher": "Unsloth",
+          "platform": "any",
+          "download_bytes": 52211487008,
+          "sources": {
+            "hf": {
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+              "path": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf"
+            },
+            "modelscope": {
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
+              "path": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 55834574848,
+              "min_disk_bytes": 57982058496,
+              "estimated_mem_bytes": 63727526233,
+              "recommended_context": 8192,
+              "quality_rank": 93,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on"
+              ]
+            }
+          ],
+          "sha256": "a118df0d15e0aa29a5d436b2e3e5c457e89a6193ac5f5d5dae2c6b12ec1bafc4",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
+          }
+        }
+      ]
+    },
+    {
       "id": "qwen3.6-35b-a3b",
       "title": "Qwen3.6-35B-A3B",
       "publisher": "Qwen",
@@ -570,6 +959,48 @@
       },
       "artifacts": [
         {
+          "id": "model-qwen3.8-27b-mlx-6bit",
+          "legacy_pool": "mlx_models",
+          "title": {
+            "en": "Qwen3.8-27B-6bit (MLX Directory Model)",
+            "zh-Hans": "Qwen3.8-27B-6bit（MLX 目录模型）"
+          },
+          "summary": {
+            "en": "6-bit MLX Qwen3.8-27B reaching 82/120 on zh-core-v3 for 32 GiB+ Apple Silicon.",
+            "zh-Hans": "6 位 MLX Qwen3.8-27B，面向 32 GiB+ Apple Silicon，zh-core-v3 得分 82/120。"
+          },
+          "format": "directory",
+          "quantization": "6-bit",
+          "publisher": "lmstudio-community",
+          "platform": "darwin/arm64",
+          "download_bytes": 22804834620,
+          "sources": {
+            "hf": {
+              "repo": "lmstudio-community/Qwen3.8-27B-MLX-6bit",
+              "revision": "05f38c1f39e2f39619653616fe8e96a5d676358e"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 34359738368,
+              "min_disk_bytes": 30064771072,
+              "estimated_mem_bytes": 24500000000,
+              "recommended_context": 8192,
+              "quality_rank": 95,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Directory model · mlx-lm (includes config, tokenizer, and weights; asset manifest generated automatically after download).",
+            "zh-Hans": "目录模型 · mlx-lm（含配置、分词器与权重，下载后自动生成资产清单）。"
+          }
+        },
+        {
           "id": "model-qwen3.8-27b-mlx-4bit",
           "legacy_pool": "mlx_models",
           "title": {
@@ -602,7 +1033,7 @@
               "min_disk_bytes": 21474836480,
               "estimated_mem_bytes": 20362914937,
               "recommended_context": 8192,
-              "quality_rank": 95,
+              "quality_rank": 93,
               "platforms": {
                 "Darwin": [
                   "metal"
@@ -614,6 +1045,64 @@
             "en": "Directory model · mlx-lm (includes config, tokenizer, and weights; asset manifest generated automatically after download).",
             "zh-Hans": "目录模型 · mlx-lm（含配置、分词器与权重，下载后自动生成资产清单）。"
           }
+        },
+        {
+          "id": "model-qwen3.8-27b-ud-q4kxl",
+          "legacy_pool": "fallback_models",
+          "title": {
+            "en": "Qwen3.8-27B-UD-Q4_K_XL (GGUF)",
+            "zh-Hans": "Qwen3.8-27B-UD-Q4_K_XL（GGUF）"
+          },
+          "summary": {
+            "en": "Dynamic 4-bit Qwen3.8-27B GGUF scoring 81/120 on zh-core-v3 via official llama.cpp.",
+            "zh-Hans": "动态 4 位 Qwen3.8-27B GGUF，在官方 llama.cpp 上取得 zh-core-v3 81/120。"
+          },
+          "format": "gguf",
+          "quantization": "UD-Q4_K_XL",
+          "publisher": "Unsloth",
+          "platform": "any",
+          "download_bytes": 17659407264,
+          "sha256": "2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211",
+          "sources": {
+            "modelscope": {
+              "repo": "unsloth/Qwen3.8-27B-GGUF",
+              "revision": "035cd4b52d5c0dd62e017e83f2cc93d212bb02b5",
+              "path": "Qwen3.8-27B-UD-Q4_K_XL.gguf"
+            },
+            "hf": {
+              "repo": "unsloth/Qwen3.8-27B-GGUF",
+              "revision": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
+              "path": "Qwen3.8-27B-UD-Q4_K_XL.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 34359738368,
+              "min_disk_bytes": 23622320128,
+              "estimated_mem_bytes": 29807072000,
+              "min_vram_bytes": 21474836480,
+              "recommended_context": 8192,
+              "quality_rank": 91,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ],
+                "Windows": [
+                  "cuda",
+                  "hip"
+                ],
+                "Linux": [
+                  "cuda",
+                  "hip"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on"
+              ]
+            }
+          ]
         }
       ]
     },
@@ -759,6 +1248,137 @@
       ]
     },
     {
+      "id": "qwen3-14b",
+      "title": "Qwen3-14B",
+      "publisher": "Qwen",
+      "architecture": "Qwen3",
+      "params": "14B",
+      "max_context": 40960,
+      "intents": [
+        "balanced",
+        "quality",
+        "coding"
+      ],
+      "capabilities": [
+        "reasoning",
+        "coding",
+        "tool_use"
+      ],
+      "featured_rank": 91,
+      "status": "active",
+      "summary": {
+        "en": "Qwen3-14B dense mid-tier model scoring 74/120 identically across macOS Metal and Windows CUDA.",
+        "zh-Hans": "Qwen3-14B 中型全参数模型，在 macOS Metal 与 Windows CUDA 上均稳定取得 zh-core-v3 74/120。"
+      },
+      "artifacts": [
+        {
+          "id": "model-qwen3-14b-q4km",
+          "legacy_pool": "fallback_models",
+          "title": {
+            "en": "Qwen3-14B-Q4_K_M (GGUF)",
+            "zh-Hans": "Qwen3-14B-Q4_K_M（GGUF）"
+          },
+          "summary": {
+            "en": "4-bit Qwen3-14B GGUF verified at 74/120 on zh-core-v3 across macOS Metal and Windows CUDA.",
+            "zh-Hans": "4 位 Qwen3-14B GGUF，在 macOS Metal 与 Windows CUDA 上均通过 zh-core-v3 实测（74/120）。"
+          },
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "publisher": "Qwen",
+          "platform": "any",
+          "download_bytes": 9001752960,
+          "sha256": "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0",
+          "sources": {
+            "modelscope": {
+              "repo": "Qwen/Qwen3-14B-GGUF",
+              "revision": "4195fe4e5e948e7d4c63e2eaa672a3a8338b4b8b",
+              "path": "Qwen3-14B-Q4_K_M.gguf"
+            },
+            "hf": {
+              "repo": "Qwen/Qwen3-14B-GGUF",
+              "revision": "530227a7d994db8eca5ab5ced2fb692b614357fd",
+              "path": "Qwen3-14B-Q4_K_M.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "min_ram_bytes": 17179869184,
+              "min_disk_bytes": 12884901888,
+              "estimated_mem_bytes": 15354508083,
+              "min_vram_bytes": 10737418240,
+              "recommended_context": 8192,
+              "quality_rank": 89,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ],
+                "Windows": [
+                  "cuda",
+                  "hip"
+                ],
+                "Linux": [
+                  "cuda",
+                  "hip"
+                ]
+              },
+              "recommended_args": [
+                "-fa",
+                "on",
+                "-ctk",
+                "q8_0",
+                "-ctv",
+                "q8_0",
+                "--no-mmap"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "model-qwen3-14b-mlx-4bit",
+          "legacy_pool": "mlx_models",
+          "title": {
+            "en": "Qwen3-14B-4bit (MLX Directory Model)",
+            "zh-Hans": "Qwen3-14B-4bit（MLX 目录模型）"
+          },
+          "summary": {
+            "en": "4-bit MLX Qwen3-14B scoring 71/120 on zh-core-v3 within 8.1 GiB RSS on 16 GiB+ Macs.",
+            "zh-Hans": "4 位 MLX Qwen3-14B，在 16 GiB+ Mac 上以 8.1 GiB 内存取得 zh-core-v3 71/120。"
+          },
+          "format": "directory",
+          "quantization": "4-bit",
+          "publisher": "mlx-community",
+          "platform": "darwin/arm64",
+          "download_bytes": 8323868085,
+          "sources": {
+            "hf": {
+              "repo": "mlx-community/Qwen3-14B-4bit",
+              "revision": "a4d9b2df59d2c150bef02fcbe0d91046b7ca33a4"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "min_ram_bytes": 15032385536,
+              "min_disk_bytes": 11811160064,
+              "estimated_mem_bytes": 9500000000,
+              "recommended_context": 8192,
+              "quality_rank": 84,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              }
+            }
+          ],
+          "note": {
+            "en": "Directory model · mlx-lm (includes config, tokenizer, and weights; asset manifest generated automatically after download).",
+            "zh-Hans": "目录模型 · mlx-lm（含配置、分词器与权重，下载后自动生成资产清单）。"
+          }
+        }
+      ]
+    },
+    {
       "id": "qwen3.8-flash-next-coder",
       "title": "Qwen3.8-Flash-Next Coder",
       "publisher": "Qwen",
@@ -834,135 +1454,6 @@
               }
             }
           ]
-        }
-      ]
-    },
-    {
-      "id": "qwen4-35b-a3b",
-      "title": "Qwen4-35B-A3B",
-      "publisher": "Qwen",
-      "architecture": "Qwen4-MoE",
-      "params": "35B-A3B",
-      "max_context": 131072,
-      "intents": [
-        "balanced",
-        "coding",
-        "quality",
-        "long_context"
-      ],
-      "capabilities": [
-        "moe",
-        "reasoning",
-        "coding",
-        "tool_use"
-      ],
-      "featured_rank": 90,
-      "status": "active",
-      "summary": {
-        "en": "Single-file Q4_K_M 35B-A3B hybrid-attention MoE GGUF with 1M context, leading structured output, and ~64 tok/s decode speed on 64 GiB Apple Silicon.",
-        "zh-Hans": "单文件 Q4_K_M 35B-A3B 混合注意力 MoE GGUF 模型，支持 1M 上下文长度，结构化输出领先，在 64 GiB Apple Silicon 上解码速度约 64 tok/s。"
-      },
-      "artifacts": [
-        {
-          "id": "model-qwen4-35b-a3b-q4km",
-          "legacy_pool": "fallback_models",
-          "title": {
-            "en": "Qwen4-35B-A3B-Q4_K_M (GGUF)",
-            "zh-Hans": "Qwen4-35B-A3B-Q4_K_M（GGUF）"
-          },
-          "summary": {
-            "en": "Single-file Q4_K_M 35B-A3B hybrid-attention MoE GGUF with 1M context, leading structured output, and ~64 tok/s decode speed on 64 GiB Apple Silicon.",
-            "zh-Hans": "单文件 Q4_K_M 35B-A3B 混合注意力 MoE GGUF 模型，支持 1M 上下文长度，结构化输出领先，在 64 GiB Apple Silicon 上解码速度约 64 tok/s。"
-          },
-          "format": "gguf",
-          "quantization": "Q4_K_M",
-          "publisher": "ggml-org",
-          "platform": "any",
-          "download_bytes": 36007915136,
-          "sources": {
-            "hf": {
-              "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
-              "revision": "139730111990ae9f6dee8c4660d15a3b7a127c95",
-              "path": "Qwen4-35B-A3B-Q4_K_M.gguf"
-            }
-          },
-          "profiles": [
-            {
-              "engine": "llama-cpp",
-              "min_ram_bytes": 47244640256,
-              "min_disk_bytes": 42949672960,
-              "estimated_mem_bytes": 44283239987,
-              "recommended_context": 8192,
-              "quality_rank": 90,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
-              "recommended_args": [
-                "-fa",
-                "on"
-              ]
-            }
-          ],
-          "sha256": "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea",
-          "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
-            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
-          }
-        },
-        {
-          "id": "model-qwen4-35b-a3b-ud-q6kxl",
-          "legacy_pool": "fallback_models",
-          "title": {
-            "en": "Qwen4-35B-A3B-UD-Q6_K_XL (GGUF)",
-            "zh-Hans": "Qwen4-35B-A3B-UD-Q6_K_XL（GGUF）"
-          },
-          "summary": {
-            "en": "Dynamic 6-bit 2-shard 35B-A3B hybrid-attention MoE GGUF with built-in MTP head and ModelScope mirror for 64 GiB+ machines.",
-            "zh-Hans": "动态 6 位双分片 35B-A3B 混合注意力 MoE GGUF 模型，内置 MTP 预测头并提供 ModelScope 镜像，适合 64 GiB+ 系统内存机器。"
-          },
-          "format": "gguf",
-          "quantization": "UD-Q6_K_XL",
-          "publisher": "Unsloth",
-          "platform": "any",
-          "download_bytes": 52211487008,
-          "sources": {
-            "hf": {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
-              "path": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf"
-            },
-            "modelscope": {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
-              "path": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf"
-            }
-          },
-          "profiles": [
-            {
-              "engine": "llama-cpp",
-              "min_ram_bytes": 55834574848,
-              "min_disk_bytes": 57982058496,
-              "estimated_mem_bytes": 63727526233,
-              "recommended_context": 8192,
-              "quality_rank": 88,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
-              "recommended_args": [
-                "-fa",
-                "on"
-              ]
-            }
-          ],
-          "sha256": "a118df0d15e0aa29a5d436b2e3e5c457e89a6193ac5f5d5dae2c6b12ec1bafc4",
-          "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
-            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
-          }
         }
       ]
     },
@@ -1472,146 +1963,6 @@
       ]
     },
     {
-      "id": "lfm25-24b-a2b",
-      "title": "LFM2.5-24B-A2B",
-      "publisher": "LiquidAI",
-      "architecture": "LFM2.5-MoE",
-      "params": "24B-A2B",
-      "max_context": 32768,
-      "intents": [
-        "balanced",
-        "fast"
-      ],
-      "capabilities": [
-        "moe",
-        "polystrata"
-      ],
-      "featured_rank": 78,
-      "status": "active",
-      "summary": {
-        "en": "24B-A2B sparse MoE model with PolyStrata hybrid offload support across CUDA and Apple Silicon.",
-        "zh-Hans": "24B-A2B 稀疏 MoE 模型，支持 PolyStrata 跨 CUDA 与 Apple Silicon 混合卸载推理。"
-      },
-      "artifacts": [
-        {
-          "id": "polystrata-lfm25-ud-q4-k-xl",
-          "legacy_pool": "polystrata_models",
-          "title": {
-            "en": "LFM2.5-24B-A2B (UD-Q4_K_XL)",
-            "zh-Hans": "LFM2.5-24B-A2B (UD-Q4_K_XL)"
-          },
-          "summary": {
-            "en": "LFM2.5-24B-A2B (UD-Q4_K_XL) for PolyStrata hybrid local inference.",
-            "zh-Hans": "LFM2.5-24B-A2B（UD-Q4_K_XL）PolyStrata 混合本地推理变体。"
-          },
-          "format": "gguf",
-          "quantization": "UD-Q4_K_XL",
-          "publisher": "LiquidAI",
-          "platform": "any",
-          "download_bytes": 14876901632,
-          "sources": {
-            "polystrata": {
-              "family": "lfm25",
-              "size": "UD-Q4_K_XL",
-              "engine_core": "strata-poly",
-              "gguf_sources": {
-                "huggingface_repo": "unsloth/LFM2.5-24B-A2B-GGUF",
-                "modelscope_repo": "unsloth/LFM2.5-24B-A2B-GGUF",
-                "filename": "LFM2.5-24B-A2B-UD-Q4_K_XL.gguf",
-                "sha256": "a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8"
-              }
-            }
-          },
-          "profiles": [
-            {
-              "engine": "strata-poly",
-              "min_ram_bytes": 18596127040,
-              "min_disk_bytes": 18182178700,
-              "estimated_mem_bytes": 20900000000,
-              "recommended_context": 8192,
-              "quality_rank": 70,
-              "platforms": {
-                "Windows": [
-                  "cuda"
-                ],
-                "Linux": [
-                  "cuda"
-                ],
-                "Darwin": [
-                  "metal"
-                ]
-              },
-              "min_vram_bytes": 8589934592,
-              "polystrata_sizing": {
-                "arena_bytes": 14000000000,
-                "vram_beside_gib": 4.1,
-                "mac_resident_bytes": 20900000000
-              }
-            }
-          ],
-          "sha256": "a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8"
-        },
-        {
-          "id": "polystrata-lfm25-ud-q3-k-xl",
-          "legacy_pool": "polystrata_models",
-          "title": {
-            "en": "LFM2.5-24B-A2B (UD-Q3_K_XL)",
-            "zh-Hans": "LFM2.5-24B-A2B (UD-Q3_K_XL)"
-          },
-          "summary": {
-            "en": "LFM2.5-24B-A2B (UD-Q3_K_XL) for PolyStrata hybrid local inference.",
-            "zh-Hans": "LFM2.5-24B-A2B（UD-Q3_K_XL）PolyStrata 混合本地推理变体。"
-          },
-          "format": "gguf",
-          "quantization": "UD-Q3_K_XL",
-          "publisher": "LiquidAI",
-          "platform": "any",
-          "download_bytes": 10947100928,
-          "sources": {
-            "polystrata": {
-              "family": "lfm25",
-              "size": "UD-Q3_K_XL",
-              "engine_core": "strata-poly",
-              "gguf_sources": {
-                "huggingface_repo": "unsloth/LFM2.5-24B-A2B-GGUF",
-                "modelscope_repo": "unsloth/LFM2.5-24B-A2B-GGUF",
-                "filename": "LFM2.5-24B-A2B-UD-Q3_K_XL.gguf",
-                "sha256": "d54834c785c7e265f1cb7375e47aa6f55a0b7cfab75816254c4d2e0c82fd5efc"
-              }
-            }
-          },
-          "profiles": [
-            {
-              "engine": "strata-poly",
-              "min_ram_bytes": 13683876160,
-              "min_disk_bytes": 13662907891,
-              "estimated_mem_bytes": 17000000000,
-              "recommended_context": 8192,
-              "quality_rank": 66,
-              "platforms": {
-                "Windows": [
-                  "cuda"
-                ],
-                "Linux": [
-                  "cuda"
-                ],
-                "Darwin": [
-                  "metal"
-                ]
-              },
-              "min_vram_bytes": 8589934592,
-              "polystrata_sizing": {
-                "arena_bytes": 10200000000,
-                "vram_beside_gib": 3.9,
-                "mac_resident_bytes": 17000000000
-              }
-            }
-          ],
-          "sha256": "d54834c785c7e265f1cb7375e47aa6f55a0b7cfab75816254c4d2e0c82fd5efc"
-        }
-      ]
-    },
-    {
       "id": "lfm2-8b-a1b",
       "title": "LFM2-8B-A1B",
       "publisher": "LiquidAI",
@@ -1839,6 +2190,146 @@
       ]
     },
     {
+      "id": "lfm25-24b-a2b",
+      "title": "LFM2.5-24B-A2B",
+      "publisher": "LiquidAI",
+      "architecture": "LFM2.5-MoE",
+      "params": "24B-A2B",
+      "max_context": 32768,
+      "intents": [
+        "balanced",
+        "fast"
+      ],
+      "capabilities": [
+        "moe",
+        "polystrata"
+      ],
+      "featured_rank": 78,
+      "status": "active",
+      "summary": {
+        "en": "24B-A2B sparse MoE model with PolyStrata hybrid offload support across CUDA and Apple Silicon.",
+        "zh-Hans": "24B-A2B 稀疏 MoE 模型，支持 PolyStrata 跨 CUDA 与 Apple Silicon 混合卸载推理。"
+      },
+      "artifacts": [
+        {
+          "id": "polystrata-lfm25-ud-q4-k-xl",
+          "legacy_pool": "polystrata_models",
+          "title": {
+            "en": "LFM2.5-24B-A2B (UD-Q4_K_XL)",
+            "zh-Hans": "LFM2.5-24B-A2B (UD-Q4_K_XL)"
+          },
+          "summary": {
+            "en": "LFM2.5-24B-A2B (UD-Q4_K_XL) for PolyStrata hybrid local inference.",
+            "zh-Hans": "LFM2.5-24B-A2B（UD-Q4_K_XL）PolyStrata 混合本地推理变体。"
+          },
+          "format": "gguf",
+          "quantization": "UD-Q4_K_XL",
+          "publisher": "LiquidAI",
+          "platform": "any",
+          "download_bytes": 14876901632,
+          "sources": {
+            "polystrata": {
+              "family": "lfm25",
+              "size": "UD-Q4_K_XL",
+              "engine_core": "strata-poly",
+              "gguf_sources": {
+                "huggingface_repo": "unsloth/LFM2.5-24B-A2B-GGUF",
+                "modelscope_repo": "unsloth/LFM2.5-24B-A2B-GGUF",
+                "filename": "LFM2.5-24B-A2B-UD-Q4_K_XL.gguf",
+                "sha256": "a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8"
+              }
+            }
+          },
+          "profiles": [
+            {
+              "engine": "strata-poly",
+              "min_ram_bytes": 18596127040,
+              "min_disk_bytes": 18182178700,
+              "estimated_mem_bytes": 20900000000,
+              "recommended_context": 8192,
+              "quality_rank": 70,
+              "platforms": {
+                "Windows": [
+                  "cuda"
+                ],
+                "Linux": [
+                  "cuda"
+                ],
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "min_vram_bytes": 8589934592,
+              "polystrata_sizing": {
+                "arena_bytes": 14000000000,
+                "vram_beside_gib": 4.1,
+                "mac_resident_bytes": 20900000000
+              }
+            }
+          ],
+          "sha256": "a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8"
+        },
+        {
+          "id": "polystrata-lfm25-ud-q3-k-xl",
+          "legacy_pool": "polystrata_models",
+          "title": {
+            "en": "LFM2.5-24B-A2B (UD-Q3_K_XL)",
+            "zh-Hans": "LFM2.5-24B-A2B (UD-Q3_K_XL)"
+          },
+          "summary": {
+            "en": "LFM2.5-24B-A2B (UD-Q3_K_XL) for PolyStrata hybrid local inference.",
+            "zh-Hans": "LFM2.5-24B-A2B（UD-Q3_K_XL）PolyStrata 混合本地推理变体。"
+          },
+          "format": "gguf",
+          "quantization": "UD-Q3_K_XL",
+          "publisher": "LiquidAI",
+          "platform": "any",
+          "download_bytes": 10947100928,
+          "sources": {
+            "polystrata": {
+              "family": "lfm25",
+              "size": "UD-Q3_K_XL",
+              "engine_core": "strata-poly",
+              "gguf_sources": {
+                "huggingface_repo": "unsloth/LFM2.5-24B-A2B-GGUF",
+                "modelscope_repo": "unsloth/LFM2.5-24B-A2B-GGUF",
+                "filename": "LFM2.5-24B-A2B-UD-Q3_K_XL.gguf",
+                "sha256": "d54834c785c7e265f1cb7375e47aa6f55a0b7cfab75816254c4d2e0c82fd5efc"
+              }
+            }
+          },
+          "profiles": [
+            {
+              "engine": "strata-poly",
+              "min_ram_bytes": 13683876160,
+              "min_disk_bytes": 13662907891,
+              "estimated_mem_bytes": 17000000000,
+              "recommended_context": 8192,
+              "quality_rank": 66,
+              "platforms": {
+                "Windows": [
+                  "cuda"
+                ],
+                "Linux": [
+                  "cuda"
+                ],
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "min_vram_bytes": 8589934592,
+              "polystrata_sizing": {
+                "arena_bytes": 10200000000,
+                "vram_beside_gib": 3.9,
+                "mac_resident_bytes": 17000000000
+              }
+            }
+          ],
+          "sha256": "d54834c785c7e265f1cb7375e47aa6f55a0b7cfab75816254c4d2e0c82fd5efc"
+        }
+      ]
+    },
+    {
       "id": "flint-poly",
       "title": "Flint (PolyStrata)",
       "publisher": "PolyStrata",
@@ -1969,148 +2460,6 @@
             }
           ],
           "sha256": "91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c"
-        }
-      ]
-    },
-    {
-      "id": "gemma-4-26b-a4b",
-      "title": "Gemma-4-26B-A4B",
-      "publisher": "Google",
-      "architecture": "Gemma4-MoE",
-      "params": "26B-A4B",
-      "max_context": 131072,
-      "intents": [
-        "balanced",
-        "quality",
-        "long_context"
-      ],
-      "capabilities": [
-        "moe",
-        "multilingual",
-        "polystrata"
-      ],
-      "featured_rank": 76,
-      "status": "active",
-      "summary": {
-        "en": "Gemma-4-26B-A4B (UD-Q3_K_M) for local inference.",
-        "zh-Hans": "Gemma-4-26B-A4B（UD-Q3_K_M）本地推理模型变体。"
-      },
-      "artifacts": [
-        {
-          "id": "polystrata-gemma4-ud-q3-k-m",
-          "legacy_pool": "polystrata_models",
-          "title": {
-            "en": "Gemma 4 26B-A4B (UD-Q3_K_M)",
-            "zh-Hans": "Gemma 4 26B-A4B (UD-Q3_K_M)"
-          },
-          "summary": {
-            "en": "Gemma-4-26B-A4B (UD-Q3_K_M) for local inference.",
-            "zh-Hans": "Gemma-4-26B-A4B（UD-Q3_K_M）本地推理模型变体。"
-          },
-          "format": "gguf",
-          "quantization": "UD-Q3_K_M",
-          "publisher": "Google",
-          "platform": "any",
-          "download_bytes": 13190264704,
-          "sources": {
-            "polystrata": {
-              "family": "gemma4",
-              "size": "UD-Q3_K_M",
-              "engine_core": "strata-poly",
-              "gguf_sources": {
-                "huggingface_repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
-                "modelscope_repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
-                "filename": "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf",
-                "sha256": "811882f6df81c8ea204a5d382f196d6bd601245091786912d4c70df41cdfa052",
-                "draft_filename": "MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf",
-                "draft_bytes": 461766816,
-                "draft_sha256": "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b"
-              }
-            }
-          },
-          "profiles": [
-            {
-              "engine": "strata-poly",
-              "min_ram_bytes": 16487830880,
-              "min_disk_bytes": 16242546233,
-              "estimated_mem_bytes": 19200000000,
-              "recommended_context": 8192,
-              "quality_rank": 74,
-              "platforms": {
-                "Windows": [
-                  "cuda",
-                  "hip"
-                ],
-                "Linux": [
-                  "cuda",
-                  "hip"
-                ]
-              },
-              "min_vram_bytes": 8589934592,
-              "polystrata_sizing": {
-                "arena_bytes": 10300000000,
-                "vram_beside_gib": 5.8,
-                "mac_resident_bytes": 19200000000
-              }
-            }
-          ],
-          "sha256": "811882f6df81c8ea204a5d382f196d6bd601245091786912d4c70df41cdfa052"
-        },
-        {
-          "id": "model-gemma4-26b-a4b-ud-q4km",
-          "legacy_pool": "fallback_models",
-          "title": {
-            "en": "Gemma 4 26B-A4B-it-UD-Q4_K_M (GGUF)",
-            "zh-Hans": "Gemma 4 26B-A4B-it-UD-Q4_K_M（GGUF）"
-          },
-          "summary": {
-            "en": "26B-A4B sparse MoE GGUF delivering strong bilingual quality on CPU+GPU hybrid setups.",
-            "zh-Hans": "26B-A4B 稀疏 MoE GGUF 模型，在 CPU+GPU 混合运行下具备优异回答质量。"
-          },
-          "format": "gguf",
-          "quantization": "UD-Q4_K_M",
-          "publisher": "Unsloth",
-          "platform": "any",
-          "download_bytes": 16947541728,
-          "sources": {
-            "hf": {
-              "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
-              "revision": "c099eb48e663fd284577b04978a94ffccb261841",
-              "path": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"
-            },
-            "modelscope": {
-              "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
-              "revision": "be9a5cf3f885eea0a44addf7ec49ba82737c6292",
-              "path": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"
-            }
-          },
-          "profiles": [
-            {
-              "engine": "llama-cpp",
-              "min_ram_bytes": 25769803776,
-              "min_disk_bytes": 21474836480,
-              "estimated_mem_bytes": 21410791897,
-              "recommended_context": 4096,
-              "quality_rank": 76,
-              "platforms": {
-                "Windows": [
-                  "cuda",
-                  "cpu"
-                ],
-                "Linux": [
-                  "cuda",
-                  "cpu"
-                ]
-              },
-              "max_vram_bytes": 6442450943,
-              "recommended_args": [
-                "-ngl",
-                "auto"
-              ],
-              "cpu_recommended_args": []
-            }
-          ],
-          "sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"
         }
       ]
     },

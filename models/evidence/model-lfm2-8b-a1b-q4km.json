@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-lfm2-8b-a1b-q4km",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cpu"
+      ],
+      "suite": "zh-core",
+      "bundle_version": "3.1.0",
+      "scorer_version": "phase2.v3",
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 9433456640,
+      "hardware_label": "Intel Core i7-1255U + 38.8 GiB RAM",
+      "source_run_id": "zhcore-v31-20261208-linux",
+      "passed": 49,
+      "total": 120,
+      "pass_rate": 0.4083,
+      "speed_tps": 18.9,
+      "measured_at": "2026-12-08T08:48:29.353158+00:00"
+    }
+  ]
+}
