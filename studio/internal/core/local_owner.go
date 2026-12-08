@@ -215,11 +215,26 @@ func (s *Service) StartLocalOwnedService(ctx context.Context, req localnode.Star
 	return rec, nil
 }
 
+func (s *Service) checkLocalServiceStopAllowed() *ApiError {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
+		return apiErr
+	}
+	if s.runsActiveLocked() {
+		return Err("run_active")
+	}
+	return nil
+}
+
 // StopLocalOwnedService delegates verified service stop to inferyardd and publishes updated services.state.
 func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (localnode.ServiceRecord, *ApiError) {
 	id := strings.TrimSpace(serviceID)
 	if id == "" {
 		return localnode.ServiceRecord{}, Err("invalid_request")
+	}
+	if apiErr := s.checkLocalServiceStopAllowed(); apiErr != nil {
+		return localnode.ServiceRecord{}, apiErr
 	}
 	client, _, apiErr := s.activeLocalOwner(ctx)
 	if apiErr != nil {
@@ -235,6 +250,9 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 
 // StopAllLocalOwnedServices stops every running or starting service owned by inferyardd.
 func (s *Service) StopAllLocalOwnedServices(ctx context.Context) *ApiError {
+	if apiErr := s.checkLocalServiceStopAllowed(); apiErr != nil {
+		return apiErr
+	}
 	services, apiErr := s.ListLocalOwnedServices(ctx)
 	if apiErr != nil {
 		return apiErr

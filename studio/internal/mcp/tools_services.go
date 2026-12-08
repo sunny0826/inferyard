@@ -353,13 +353,13 @@ func handleServicesStopAll(ctx context.Context, svc *core.Service, raw json.RawM
 	if err := requireConfirm(args.Confirm, "services_stop_all"); err != nil {
 		return nil, err
 	}
+	if apiE := svc.StopActiveServicesAndWait(ctx); apiE != nil {
+		return nil, apiErr(apiE)
+	}
 	if svc.HasLocalOwner() {
 		if apiE := svc.StopAllLocalOwnedServices(ctx); apiE != nil {
 			return nil, apiErr(apiE)
 		}
-	}
-	if apiE := svc.StopActiveServicesAndWait(ctx); apiE != nil {
-		return nil, apiErr(apiE)
 	}
 	return map[string]any{"stopped": true}, nil
 }
