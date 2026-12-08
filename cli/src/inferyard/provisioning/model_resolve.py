@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, quote, urlsplit
+from pathlib import Path
+from urllib.parse import SplitResult, parse_qsl, quote, urlsplit
 
 import httpx
 
+from inferyard.contracts.json_digest import JSONRecord, JSONValue
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError
+from inferyard.platforms.model_assets import is_asset
 from inferyard.provisioning.preparation_io import (
     classify_http_status, failure_details, PreparationError,
 )
@@ -80,53 +83,75 @@ def _extract_directory_segments(host: str, decoded: list[str]) -> tuple[str, str
     raise ValueError
 
 
+def _has_control_chars(text: str) -> bool:
+    return any(ord(c) < 33 or ord(c) == 127 for c in text)
+
+
+def _validate_url_origin(raw_url: str) -> tuple[SplitResult, str]:
+    if not isinstance(raw_url, str) or not raw_url.isascii() or "#" in raw_url or _has_control_chars(raw_url):
+        raise ValueError
+    parsed = urlsplit(raw_url)
+    host = parsed.netloc.lower()
+    if parsed.scheme != "https" or "@" in parsed.netloc or host not in PLATFORMS:
+        raise ValueError
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError
+    return parsed, host
+
+
+def _split_validated_url(raw_url: str) -> tuple[str, list[str]]:
+    parsed, host = _validate_url_origin(raw_url)
+    if "?" in raw_url and parse_qsl(parsed.query, keep_blank_values=True) not in (
+        [("download", "true")], [("download", "1")],
+    ):
+        raise ValueError
+    return host, decode_validated_path_parts(parsed.path.split("/"), min_len=3)
+
+
+def _is_directory_url(host: str, decoded: list[str], kind: str) -> bool:
+    if kind == "directory":
+        return True
+    if kind != "auto" or decoded[-1].lower().endswith((".gguf", ".ninfer")):
+        return False
+    if "tree" in decoded[2:4] or len(decoded) == 2:
+        return True
+    if host != "modelscope.cn" or decoded[0] != "models":
+        return False
+    return len(decoded) == 3 or (len(decoded) == 4 and decoded[3] in ("files", "summary"))
+
+
+def _validate_ref(ref: str) -> None:
+    if not ref or ".." in ref or _has_control_chars(ref) or any(c in "/\\:" for c in ref):
+        raise ValueError
+
+
+def _validate_source_parts(
+    owner: str, repo: str, ref: str, sub_parts: list[str], target_kind: str,
+) -> str:
+    if not OWNER_REPO.fullmatch(owner) or not OWNER_REPO.fullmatch(repo):
+        raise ValueError
+    _validate_ref(ref)
+    rel_path = "/".join(sub_parts)
+    if target_kind in ("gguf", "ninfer"):
+        ext = f".{target_kind}"
+        if not sub_parts or not rel_path.endswith(ext) or len(sub_parts[-1]) <= len(ext):
+            raise ValueError
+    return rel_path
+
+
 def parse_resolvable_source(raw_url: str, *, kind: str = "auto") -> ResolvableModelSource:
     """Parse one HuggingFace or ModelScope GGUF, NInfer, or directory URL."""
     if kind not in ("auto", "gguf", "ninfer", "directory"):
         raise PreparationError("invalid_model_source")
     try:
-        if (
-            not isinstance(raw_url, str)
-            or not raw_url.isascii()
-            or any(ord(c) < 33 or ord(c) == 127 for c in raw_url)
-            or "#" in raw_url
-        ):
-            raise ValueError
-        parsed = urlsplit(raw_url)
-        host = parsed.netloc.lower()
-        if (
-            parsed.scheme != "https"
-            or parsed.username is not None
-            or parsed.password is not None
-            or "@" in parsed.netloc
-            or host not in PLATFORMS
-        ):
-            raise ValueError
-        if "?" in raw_url and parse_qsl(parsed.query, keep_blank_values=True) not in (
-            [("download", "true")], [("download", "1")],
-        ):
-            raise ValueError
-        decoded = decode_validated_path_parts(parsed.path.split("/"), min_len=3)
-        want_directory = kind == "directory" or (
-            kind == "auto"
-            and not decoded[-1].lower().endswith((".gguf", ".ninfer"))
-            and ("tree" in decoded[2:4] or len(decoded) == 2)
-        )
-        if want_directory:
+        host, decoded = _split_validated_url(raw_url)
+        if _is_directory_url(host, decoded, kind):
             owner, repo, ref, sub_parts = _extract_directory_segments(host, decoded)
             target_kind = "directory"
         else:
             owner, repo, ref, sub_parts = _extract_segments(host, decoded)
             target_kind = "ninfer" if kind == "ninfer" or (kind == "auto" and decoded[-1].endswith(".ninfer")) else "gguf"
-        if not OWNER_REPO.fullmatch(owner) or not OWNER_REPO.fullmatch(repo):
-            raise ValueError
-        if not ref or ".." in ref or any(ord(c) < 33 or ord(c) == 127 or c in "/\\:" for c in ref):
-            raise ValueError
-        rel_path = "/".join(sub_parts)
-        if target_kind in ("gguf", "ninfer"):
-            ext = f".{target_kind}"
-            if not sub_parts or not rel_path.endswith(ext) or len(sub_parts[-1]) <= len(ext):
-                raise ValueError
+        rel_path = _validate_source_parts(owner, repo, ref, sub_parts, target_kind)
         return ResolvableModelSource(PLATFORMS[host], f"{owner}/{repo}", ref, rel_path, target_kind)
     except ValueError, UnicodeError:
         raise PreparationError("invalid_model_source") from None
@@ -197,30 +222,75 @@ def _resolve_modelscope_revision(
     )
 
 
-def _probe_directory_bytes(
+def _extract_tree_items(payload: JSONValue, platform: str) -> list[JSONRecord] | None:
+    if platform == "huggingface" and isinstance(payload, list):
+        return [i for i in payload if isinstance(i, dict) and i.get("type") == "file"]
+    if platform == "modelscope" and isinstance(payload, dict):
+        if (files := extract_modelscope_files(payload)) is not None:
+            return [i for i in files if isinstance(i, dict) and i.get("Type") in (None, "blob", "file")]
+    return None
+
+
+def _rel_tree_path(item: JSONRecord, platform: str, subpath: str) -> str | None:
+    raw = item.get("path") if platform == "huggingface" else item.get("Path")
+    if not isinstance(raw, str) or not raw:
+        return None
+    if not subpath:
+        return raw
+    prefix = f"{subpath}/"
+    return raw[len(prefix) :] if raw.startswith(prefix) else None
+
+
+def _asset_entry_size(item: JSONRecord, platform: str) -> int | None:
+    if (sz := extract_tree_item_size(item, platform)) is not None:
+        return sz
+    raw = item.get("size") if platform == "huggingface" else item.get("Size")
+    return 0 if type(raw) is int and raw == 0 else None
+
+
+def _has_next_page(resp: httpx.Response) -> bool:
+    link = str(resp.headers.get("link") or "").lower()
+    return 'rel="next"' in link or "rel='next'" in link or "rel=next" in link
+
+
+def _summarize_tree_items(
+    items: list[JSONRecord], platform: str, subpath: str,
+) -> tuple[int | None, dict[str, int] | None]:
+    total = 0
+    assets: dict[str, int] = {}
+    assets_complete = True
+    for item in items:
+        rel = _rel_tree_path(item, platform, subpath)
+        if rel is None:
+            continue
+        sz = _asset_entry_size(item, platform)
+        if sz is not None:
+            total += sz
+        if is_asset(Path(rel)):
+            if sz is None:
+                assets_complete = False
+            else:
+                assets[rel] = sz
+    return (total if total > 0 else None), (assets if assets_complete and assets else None)
+
+
+def _probe_directory_summary(
     client: httpx.Client, parsed: ResolvableModelSource, revision: str, headers: dict[str, str]
-) -> int | None:
+) -> tuple[int | None, dict[str, int] | None]:
     resp = client.get(build_tree_api_url(parsed.platform, parsed.repository, revision, parsed.path), headers=headers)
-    if resp.status_code in (401, 403, 404, 429):
+    if resp.status_code >= 400:
         raise _resolve_err("probe", classify_http_status(resp.status_code))
     if resp.status_code != 200:
-        return None
+        return None, None
     try:
         payload = strict_json_loads(resp.text)
     except ContractError, ValueError:
-        return None
-    if parsed.platform == "huggingface" and isinstance(payload, list):
-        items = [i for i in payload if isinstance(i, dict) and i.get("type") == "file"]
-    elif parsed.platform == "modelscope" and isinstance(payload, dict) and (files := extract_modelscope_files(payload)) is not None:
-        prefix = f"{parsed.path}/" if parsed.path else ""
-        items = [
-            i for i in files
-            if isinstance(i, dict) and (not prefix or (isinstance(i.get("Path"), str) and i["Path"].startswith(prefix)))
-        ]
-    else:
-        return None
-    total = sum(sz for item in items if (sz := extract_tree_item_size(item, parsed.platform)) is not None)
-    return total if total > 0 else None
+        return None, None
+    items = _extract_tree_items(payload, parsed.platform)
+    if items is None:
+        return None, None
+    total, assets = _summarize_tree_items(items, parsed.platform, parsed.path)
+    return total, (None if _has_next_page(resp) else assets)
 
 
 def _probe_download_bytes(client: httpx.Client, download_url: str, headers: dict[str, str]) -> int | None:
@@ -232,7 +302,7 @@ def _probe_download_bytes(client: httpx.Client, download_url: str, headers: dict
     return parse_content_length(resp.headers)
 
 
-def _resolve_with_client(client: httpx.Client, parsed: ResolvableModelSource, token: str | None) -> dict:
+def _resolve_with_client(client: httpx.Client, parsed: ResolvableModelSource, token: str | None) -> JSONRecord:
     already_pinned = bool(REVISION.fullmatch(parsed.ref))
     auth = {"Authorization": f"Bearer {token}"} if token is not None else {}
     api_headers = {"Accept": "application/json", **auth}
@@ -248,12 +318,13 @@ def _resolve_with_client(client: httpx.Client, parsed: ResolvableModelSource, to
     if parsed.kind == "directory":
         suffix = f"/{quote(parsed.path, safe='/')}" if parsed.path else ""
         src = parse_directory_source(f"https://{parsed.host}/{parsed.repository}/tree/{revision}{suffix}")
+        total_bytes, directory_assets = _probe_directory_summary(client, parsed, revision, api_headers)
         return {
             "definition": "model-resolve.v1", "kind": "directory", "platform": src.platform,
             "repository": src.repository, "revision": src.revision, "path": src.subpath,
             "pinned_url": src.pinned_url, "download_url": src.pinned_url,
             "filename": (src.subpath or src.repository).rsplit("/", 1)[-1],
-            "bytes": _probe_directory_bytes(client, parsed, revision, api_headers),
+            "bytes": total_bytes, "directory_assets": directory_assets,
             "already_pinned": already_pinned, "model_requests_sent": 0,
         }
 

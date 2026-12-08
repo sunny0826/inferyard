@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from inferyard.application.preparation import _run_prepared
 from inferyard.application.types import CommandRequest, CommandResult
 from inferyard.catalog.curation import (
     CatalogAddOptions,
@@ -181,22 +182,30 @@ def _handle_add(request: CommandRequest) -> tuple[int, CommandResult]:
     if not request.model_source_url or not request.catalog_model_id:
         raise ContractError("catalog_add", "add requires --source and --model")
     target = request.catalog_models_dir or default_models_dir()
-    res = add_catalog_entry(
-        source_url=request.model_source_url,
-        model_id=request.catalog_model_id,
-        models_dir=target,
-        options=CatalogAddOptions(
-            artifact_id=request.catalog_artifact_id,
-            title=request.catalog_title,
-            engine=request.catalog_engine or "llama-cpp",
-            quantization=request.catalog_quantization or "",
-            summary_en=request.catalog_summary_en or "",
-            summary_zh=request.catalog_summary_zh or "",
-            token_env=request.model_token_env,
-            proxy_origin=request.proxy_origin,
-        ),
-    )
-    return 0, CommandResult(request.command, "added", "complete", details=res)
+
+    def _run() -> JSONRecord:
+        try:
+            return add_catalog_entry(
+                source_url=request.model_source_url or "",
+                model_id=request.catalog_model_id or "",
+                models_dir=target,
+                options=CatalogAddOptions(
+                    artifact_id=request.catalog_artifact_id,
+                    title=request.catalog_title,
+                    engine=request.catalog_engine or "llama-cpp",
+                    quantization=request.catalog_quantization or "",
+                    summary_en=request.catalog_summary_en or "",
+                    summary_zh=request.catalog_summary_zh or "",
+                    token_env=request.model_token_env,
+                    proxy_origin=request.proxy_origin,
+                    mirror_source_url=request.catalog_mirror_source_url,
+                    probe_modelscope_mirror=not request.catalog_no_mirror_probe,
+                ),
+            )
+        except ValueError as exc:
+            raise ContractError("catalog_add", str(exc)) from None
+
+    return _run_prepared(request, "catalog add failed", _run, success_status="added")
 
 
 _HANDLERS: dict[str, _CommandHandler] = {

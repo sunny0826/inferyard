@@ -169,6 +169,9 @@ def _resolve_companion_path(raw: JSONValue, base_dir: Path) -> Path | None:
 def _load_companion_studio_runs(report: JSONRecord, base_dir: Path) -> dict[str, JSONRecord]:
     studio_path = _resolve_companion_path(report.get("studio_report"), base_dir)
     if studio_path is None or not studio_path.is_file():
+        local_fallback = base_dir / "report" / "studio.json"
+        studio_path = local_fallback if local_fallback.is_file() else None
+    if studio_path is None:
         return {}
     try:
         doc = json.loads(studio_path.read_text(encoding="utf-8"))

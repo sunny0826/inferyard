@@ -243,8 +243,10 @@ def _add_catalog(commands: _SubParsers) -> None:
     imp.add_argument("--artifact-id", dest="catalog_artifact_id")
     imp.add_argument("--models-dir", dest="catalog_models_dir", type=Path)
 
-    add_e = add_sub(actions, "add", "catalog add", "resolve an HF/ModelScope URL and append an L1 pending model entry")
+    add_e = add_sub(actions, "add", "catalog add", "resolve an HF/ModelScope URL (auto-probing ModelScope mirrors) and append an L1 pending model entry")
     add_e.add_argument("--source", dest="model_source_url", required=True)
+    add_e.add_argument("--mirror-source", dest="catalog_mirror_source_url", help="optional complementary HuggingFace/ModelScope mirror URL to pin alongside --source")
+    add_e.add_argument("--no-mirror-probe", dest="catalog_no_mirror_probe", action="store_true", help="skip automatic ModelScope mirror probing when --source is a HuggingFace URL")
     add_e.add_argument("--model", dest="catalog_model_id", required=True)
     add_e.add_argument("--artifact-id", dest="catalog_artifact_id")
     add_e.add_argument("--title", dest="catalog_title")
