@@ -6,7 +6,7 @@
   "license_note": "本项目原创合成测试题，不引用外部题库；可随项目测评证据公开。",
   "review_records": [
     {
-      "reviewer": "ai-audit:claude-code",
+      "reviewer": "sunny0826",
       "reviewed_at": "2026-12-08",
       "content_sha256": "73baac5aca11e3a4f6acea162a81ebd32c2571573fcb079dce9bf0fe7b62382d",
       "conclusion": "approved"
