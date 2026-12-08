@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -204,27 +202,39 @@ type previewChatState struct {
 	streamingMsgID     string
 	streamSeq          uint64
 	seqCounter         int
+	copiedKey          string
+	copiedUntil        time.Time
 }
 
 func ptrInt64(v int64) *int64       { return &v }
 func ptrFloat64(v float64) *float64 { return &v }
 
+func (p *previewSession) hasRunningChatTargets() bool {
+	return p.chat != nil && len(p.chat.targets) > 0
+}
+
 func (p *previewSession) ensureChatState() *previewChatState {
 	if p.chat == nil {
-		p.chat = p.newWorkspaceChatState()
+		p.chat = p.newDerivedChatState()
 	}
 	return p.chat
 }
 
 func (p *previewSession) previewChatSelected() bool {
-	return p.state != nil && p.state.selected == previewChatPageID
+	return p.state != nil && p.state.selected == previewChatPageID && p.hasRunningChatTargets()
 }
 
 func (p *previewSession) openChatPreview() {
-	if p.state == nil {
+	if p.state == nil || !p.hasRunningChatTargets() {
 		return
 	}
-	p.ensureChatState()
+	st := p.ensureChatState()
+	if p.state.selected == previewChatPageID {
+		// interactivity-13: re-tapping active nav item resets drawers and returns to latest message.
+		st.historyOpen, st.paramsOpen = false, false
+		st.autoFollow = true
+		return
+	}
 	p.state.selected = previewChatPageID
 	p.state.detailID = ""
 	p.state.uiWorkspace = workspaceInference
@@ -240,22 +250,14 @@ func previewChatRemoteScene(s *viewState) {
 	s.selected, s.detailID, s.uiWorkspace = previewChatPageID, "", workspaceInference
 }
 
-func previewChatEmptyScene(s *viewState) {
-	s.managedServices, s.discovery = nil, inferyard.ServiceDiscovery{}
-	s.engineState = core.EngineState{State: "stopped"}
-	s.selected, s.detailID, s.uiWorkspace = previewChatPageID, "", workspaceInference
-}
-
 func (p *previewSession) initChatForScene(sceneKey string) {
 	switch sceneKey {
 	case "preview.scene.chat_workspace":
 		p.chat = p.newWorkspaceChatState()
 	case "preview.scene.chat_remote":
 		p.chat = p.newRemoteChatState()
-	case "preview.scene.chat_empty":
-		p.chat = p.newEmptyChatState()
 	default:
-		p.chat = p.newWorkspaceChatState()
+		p.chat = p.newDerivedChatState()
 	}
 }
 
@@ -372,18 +374,6 @@ func (p *previewSession) newRemoteChatState() *previewChatState {
 	st := &previewChatState{
 		sessions: sessions, activeSessionID: "sess-remote-1", targets: targets,
 		selectedTargetID: "svc-remote-unmapped", autoFollow: true, seqCounter: 20,
-	}
-	st.syncParamInputs()
-	return st
-}
-
-func (p *previewSession) newEmptyChatState() *previewChatState {
-	st := &previewChatState{
-		sessions: []chatSession{{
-			ID: "sess-empty", Title: l10n.TR("preview.chat.new_session_title"),
-			Params: defaultChatParams(), UpdatedAt: p.now(),
-		}},
-		activeSessionID: "sess-empty", autoFollow: true, seqCounter: 30,
 	}
 	st.syncParamInputs()
 	return st

@@ -12,7 +12,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
-	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
@@ -20,7 +19,21 @@ import (
 func TestPreviewChatScenesInteractive(t *testing.T) {
 	home, p, tt := newPreviewEnv(t, 1280, 900)
 
-	// 1. Multi-turn workspace scene: thinking toggle, history/params drawers, streaming, stop, failure retry.
+	// 0. When no model service is running, Chat entry must stay completely hidden from Inference sidebar.
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.first_use_empty")))
+	p.state.selectPage("overview")
+	tt.Frame()
+	if p.hasRunningChatTargets() {
+		t.Fatal("expected zero chat targets when no model service is running")
+	}
+	if _, ok := tt.Access(l10n.TR("nav.services")); !ok {
+		t.Fatal("expected Inference workspace sidebar visible")
+	}
+	if _, ok := tt.Access(l10n.TR("preview.chat.nav.label")); ok {
+		t.Fatal("expected Chat nav row hidden when no model service is running")
+	}
+
+	// 1. Multi-turn workspace scene: native Switch thinking toggle, thinking reveal, copy check feedback, drawers, streaming.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.chat_workspace")))
 	tt.Frame()
 	settleMotion(tt)
@@ -30,18 +43,40 @@ func TestPreviewChatScenesInteractive(t *testing.T) {
 	assertHasTexts(t, tt, "chat_workspace",
 		l10n.TR("preview.chat.nav.label"),
 		l10n.TR("preview.chat.seed.sess1.user1"),
-		l10n.TR("preview.chat.thinking.on"),
+		l10n.TR("preview.chat.thinking.label"),
 	)
 
-	// Expand thinking block on the seeded assistant message.
+	// Toggle thinking mode via native Switch control in top bar.
 	sess := p.chat.activeSession()
-	if sess == nil || len(sess.Messages) < 2 {
-		t.Fatalf("expected seeded conversation, got %+v", sess)
+	if sess == nil || len(sess.Messages) < 2 || !sess.Params.ThinkingMode {
+		t.Fatalf("expected seeded conversation with thinking on, got %+v", sess)
 	}
+	click(t, tt, l10n.TR("preview.chat.thinking.label"))
+	tt.Frame()
+	if sess.Params.ThinkingMode {
+		t.Fatal("expected native thinking Switch click to toggle thinking mode off")
+	}
+	click(t, tt, l10n.TR("preview.chat.thinking.label"))
+	tt.Frame()
+	if !sess.Params.ThinkingMode {
+		t.Fatal("expected second Switch click to restore thinking mode on")
+	}
+
+	// Expand thinking block (collapseReveal) and test Copy -> Check confirmation (motion-1).
 	click(t, tt, l10n.TRf("preview.chat.thinking.header_timed", "sec", "1.2"))
 	tt.Frame()
 	if !sess.Messages[1].ThinkingExpanded {
 		t.Fatal("expected clicking thinking header to expand thinking block")
+	}
+	click(t, tt, l10n.TR("preview.chat.action.copy_code"))
+	tt.Frame()
+	if !p.chatIsCopied("code-m-2-1") {
+		t.Fatal("expected code copy button to enter temporary copied check state")
+	}
+	p.advance(1600 * time.Millisecond)
+	tt.Frame()
+	if p.chatIsCopied("code-m-2-1") {
+		t.Fatal("expected copied check state to revert after confirmation window")
 	}
 
 	// Open history drawer and switch to the mlx-lm session (no decode timing -> output throughput only).
@@ -58,7 +93,7 @@ func TestPreviewChatScenesInteractive(t *testing.T) {
 	}
 	assertHasTexts(t, tt, "chat_mlx_metrics", l10n.TRf("preview.chat.metric.throughput", "rate", "54.2"))
 
-	// Open params drawer, switch preset, reset defaults, and close.
+	// Open flat params drawer, switch sampling preset via segmented control, reset defaults, and close.
 	click(t, tt, l10n.TR("preview.chat.action.params"))
 	tt.Frame()
 	settleMotion(tt)
@@ -79,6 +114,13 @@ func TestPreviewChatScenesInteractive(t *testing.T) {
 	tt.Frame()
 	if p.chat.paramsOpen {
 		t.Fatal("expected params drawer closed")
+	}
+	// interactivity-13: re-tapping active Chat nav resets scroll to latest cleanly.
+	p.chat.autoFollow = false
+	click(t, tt, l10n.TR("preview.chat.nav.label"))
+	tt.Frame()
+	if !p.previewChatSelected() {
+		t.Fatal("expected re-tapping active Chat nav to stay on Chat")
 	}
 
 	// Start a new chat and stream via starter chip -> advance through thinking + streaming -> done.
@@ -136,16 +178,14 @@ func TestPreviewChatScenesInteractive(t *testing.T) {
 		t.Fatalf("expected retry to recover and finish, got %q", lastMsg.Status)
 	}
 
-	// Sidebar navigation round-trip: switch to Services and click back to Chat.
-	click(t, tt, l10n.TR("nav.services"))
+	// When all running model services stop, Chat automatically leaves and disappears from sidebar.
+	p.chatRemoveAllTargets()
 	tt.Frame()
-	if p.state.selected != "services" {
-		t.Fatalf("expected services selected, got %q", p.state.selected)
+	if p.previewChatSelected() || p.state.selected != "services" {
+		t.Fatalf("expected stopping all services to exit Chat to services, got %q", p.state.selected)
 	}
-	click(t, tt, l10n.TR("preview.chat.nav.label"))
-	tt.Frame()
-	if !p.previewChatSelected() {
-		t.Fatalf("expected chat_preview re-selected from sidebar, got %q", p.state.selected)
+	if _, ok := tt.Access(l10n.TR("preview.chat.nav.label")); ok {
+		t.Fatal("expected Chat nav row removed after all running services stopped")
 	}
 
 	// 2. Remote machine scene: open local port mapping inline then chat.
@@ -160,20 +200,6 @@ func TestPreviewChatScenesInteractive(t *testing.T) {
 	tt.Frame()
 	if !p.chat.activeTarget().ready() || !p.chat.activeTarget().TunnelOpened {
 		t.Fatalf("expected local port mapping opened, got %+v", p.chat.activeTarget())
-	}
-
-	// 3. Empty no-service scene: recovery guide rendered, action navigates to Services, HOME untouched.
-	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.chat_empty")))
-	tt.Frame()
-	settleMotion(tt)
-	assertHasTexts(t, tt, "chat_empty",
-		l10n.TR("preview.chat.empty.no_service_title"),
-		l10n.TR("preview.chat.action.go_services"),
-	)
-	click(t, tt, l10n.TR("preview.chat.action.go_services"))
-	tt.Frame()
-	if p.state.selected != "services" {
-		t.Fatalf("expected go_services recovery action to open services page, got %q", p.state.selected)
 	}
 	assertPreviewHomeClean(t, home)
 }
@@ -229,36 +255,38 @@ func TestPreviewChatVisualAudit(t *testing.T) {
 		}
 	}
 
-	p.themeMode = 1 // Light
+	// 1. Light mode workspace: Switch thinking toggle, left-rail thinking block, unified composer.
+	p.themeMode = 1
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.chat_workspace")))
 	renderShot("01-chat-workspace-light")
 
-	// Dark mode with thinking block expanded + live streaming active turn.
-	p.themeMode = 2 // Dark
+	// 2. Dark mode: expanded thinking + live streaming + Copy Check confirmation.
+	p.themeMode = 2
 	p.chat.activeSession().Messages[1].ThinkingExpanded = true
+	p.chatMarkCopied("code-m-2-1")
 	p.chatSendPrompt("对比 llama.cpp 与 mlx-lm 的内存占用")
 	p.advance(950 * time.Millisecond)
 	renderShot("02-chat-workspace-dark-streaming")
 
-	// Light mode with History Drawer open.
+	// 3. Light mode with flat History Drawer open.
 	p.themeMode = 1
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.chat_workspace")))
 	p.chat.historyOpen = true
 	renderShot("03-chat-history-drawer")
 
-	// Light mode with Params Drawer open.
+	// 4. Light mode with flat Params Drawer open (zero box-in-box, segmented presets).
 	p.chat.historyOpen = false
 	p.chat.paramsOpen = true
 	renderShot("04-chat-params-drawer")
 
-	// Remote unmapped scene.
+	// 5. Remote unmapped scene.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.chat_remote")))
 	renderShot("05-chat-remote-unmapped")
 
-	// Empty no-service scene + larger font size audit.
-	p.fontSizeMode = core.FontSizeLarger
-	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.chat_empty")))
-	renderShot("06-chat-empty-noservice-larger")
+	// 6. Zero running models scene in Inference workspace: Chat completely absent from sidebar.
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.first_use_empty")))
+	p.state.selectPage("overview")
+	renderShot("06-no-running-model-hidden")
 
 	assertPreviewHomeClean(t, home)
 }

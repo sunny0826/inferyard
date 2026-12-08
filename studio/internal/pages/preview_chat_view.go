@@ -15,6 +15,9 @@ import (
 )
 
 func (p *previewSession) renderPreviewChatNavRow(c *ui.Context) {
+	if !p.hasRunningChatTargets() {
+		return
+	}
 	t := tokens(c)
 	active := p.previewChatSelected()
 	label := tr(c, "preview.chat.nav.label")
@@ -57,11 +60,9 @@ func (p *previewSession) chatHeaderSpec(c *ui.Context) pageHeaderSpec {
 			switch {
 			case st.activeSessionStreaming():
 				smBadge(c, tr(c, "preview.chat.status.streaming"), stateActive, badgeDot)
-			case target == nil:
-				smBadge(c, tr(c, "preview.chat.badge.disconnected"), stateNeutral, badgeSoft)
-			case target.IsRemote && target.NeedsTunnel && !target.TunnelOpened:
+			case target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened:
 				smBadge(c, tr(c, "preview.chat.badge.unmapped"), stateWarning, badgeDot)
-			default:
+			case target != nil:
 				smBadge(c, target.ModelName, stateSuccess, badgeDot)
 			}
 		},
@@ -81,6 +82,13 @@ func (p *previewSession) chatHeaderSpec(c *ui.Context) pageHeaderSpec {
 }
 
 func (p *previewSession) chatView(c *ui.Context) {
+	if !p.hasRunningChatTargets() {
+		if p.state != nil {
+			p.state.selected = "services"
+			p.state.contentView(c)
+		}
+		return
+	}
 	st := p.ensureChatState()
 	if p.state != nil {
 		defer p.state.bindFrameViewState(c)()
@@ -105,8 +113,9 @@ func (p *previewSession) renderChatTopStrip(c *ui.Context, st *previewChatState)
 	t := tokens(c)
 	sess, target := st.activeSession(), st.activeTarget()
 	ui.Column(c).FillWidth().Shrink(0).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).
-			Padding(t.Density.Tight, t.Density.Page, t.Density.Row, t.Density.Page).Children(func() {
+		row := ui.Row(c.Key("chat-top-strip")).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Section).
+			Padding(t.Density.Tight, t.Density.Page, t.Density.Row, t.Density.Page)
+		studioTooltipGroup(c, row, func() {
 			ui.Box(c).Grow(1).MinWidth(220).MaxWidth(440).Children(func() {
 				chosen := st.selectedTargetID
 				currentLabel := ""
@@ -132,41 +141,25 @@ func (p *previewSession) renderChatTopStrip(c *ui.Context, st *previewChatState)
 
 			ui.Spacer(c)
 
-			if sess != nil {
-				p.renderChatThinkingToggle(c, sess)
-			}
-			if target != nil && target.ContextLength > 0 {
-				p.renderChatContextMeter(c, st, target.ContextLength)
-			}
+			hShrink(c, t.Density.CardGap, func() {
+				if sess != nil {
+					p.renderChatThinkingSwitch(c, sess)
+				}
+				if target != nil && target.ContextLength > 0 {
+					p.renderChatContextMeter(c, st, target.ContextLength)
+				}
+			})
 		})
 		cardDivider(c)
 	})
 }
 
-func (p *previewSession) renderChatThinkingToggle(c *ui.Context, sess *chatSession) {
+func (p *previewSession) renderChatThinkingSwitch(c *ui.Context, sess *chatSession) {
 	t := tokens(c)
-	on := sess.Params.ThinkingMode
-	label := tr(c, pick(on, "preview.chat.thinking.on", "preview.chat.thinking.off"))
-	btn := ui.Row(c.Key("chat-thinking-toggle")).Shrink(0).Height(t.Control.SM).AlignItems(ui.Center).
-		Gap(6).Padding(0, 10).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable().AccessSelected(on).Label(label)
-	if on {
-		btn.Background(t.Color.AccentSelection).Border(1, t.Color.Accent.Alpha(.38))
-	} else {
-		btn.Background(t.Color.Surface).Border(1, t.Color.BorderDefault)
-		if btn.Hovered() {
-			btn.Background(t.Color.SurfaceHover)
-		}
-	}
-	if btn.Clicked() {
-		sess.Params.ThinkingMode = !sess.Params.ThinkingMode
-	}
-	btn.Children(func() {
-		dotCol := pick(on, t.Color.Accent, t.Color.FgTertiary)
-		ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(dotCol)
-		txt := ui.Text(c, label).FontSize(t.Type.Caption).SingleLine().TextColor(pick(on, t.Color.FgPrimary, t.Color.FgSecondary))
-		if on {
-			txt.FontWeight(600)
-		}
+	label := tr(c, "preview.chat.thinking.label")
+	// interactivity-3: native Switch with integrated label gives one generous hit target and RoleSwitch semantics.
+	ui.Row(c.Key("chat-thinking-control")).Shrink(0).MinHeight(t.Control.SM).AlignItems(ui.Center).Children(func() {
+		components.Switch(c.Key("chat-thinking-switch"), &sess.Params.ThinkingMode, label)
 	})
 }
 
@@ -200,28 +193,53 @@ func (p *previewSession) renderChatMessagesStage(c *ui.Context, st *previewChatS
 		st.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{})
 		st.autoFollow = false
 	}
-	ui.Scroll(c.Key("chat-messages-scroll-"+st.activeSessionID)).Grow(1).MinHeight(0).FillWidth().TrackScroll(&st.scroll).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(820).AlignSelf(ui.Center).
-			Padding(t.Density.Section, t.Density.Page, t.Density.Section, t.Density.Page).Gap(t.Density.Section).Children(func() {
-			if target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened {
-				p.renderChatRemoteTunnelNotice(c, target)
-			}
-			if target != nil && target.BusyBenchmark {
-				compactNotice(c, stateWarning, tr(c, "preview.chat.notice.benchmark_busy"))
-			}
+	ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+		ui.Scroll(c.Key("chat-messages-scroll-"+st.activeSessionID)).Fill().TrackScroll(&st.scroll).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(820).AlignSelf(ui.Center).
+				Padding(t.Density.Section, t.Density.Page, t.Density.Section+8, t.Density.Page).Gap(t.Density.Section).Children(func() {
+				// motion-12: choreograph contextual notices instead of snapping layout.
+				needTunnel := target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened
+				collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Density.Tight, func() {
+					if target != nil {
+						p.renderChatRemoteTunnelNotice(c, target)
+					}
+				})
+				compactNoticeReveal(c, "chat-bench-busy-reveal", target != nil && target.BusyBenchmark,
+					t.Density.Tight, stateWarning, tr(c, "preview.chat.notice.benchmark_busy"))
 
-			switch {
-			case len(st.targets) == 0:
-				p.renderChatNoServiceEmpty(c)
-			case sess == nil || len(sess.Messages) == 0:
-				p.renderChatReadyEmpty(c, target)
-			default:
+				if sess == nil || len(sess.Messages) == 0 {
+					p.renderChatReadyEmpty(c, target)
+					return
+				}
 				for idx := range sess.Messages {
 					isLast := idx == len(sess.Messages)-1
 					p.renderChatMessage(c, st, &sess.Messages[idx], isLast)
 				}
-			}
+			})
 		})
+
+		// interactivity-16: floating scroll-to-latest landmark when scrolled away from bottom.
+		awayFromBottom := st.scroll.MaxY > 72 && (st.scroll.MaxY-st.scroll.Y) > 72
+		if awayFromBottom {
+			ui.Row(c).Absolute().Left(0).Right(0).Bottom(10).Justify(ui.Center).PassThrough().Children(func() {
+				pill := ui.Row(c.Key("chat-scroll-bottom")).AlignItems(ui.Center).Gap(5).
+					Height(t.Control.SM).Padding(0, 12).Radius(t.Radius.Full).
+					Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
+					Role(ui.RoleButton).Focusable().Label(tr(c, "preview.chat.action.scroll_bottom"))
+				applyShadow(pill, t.Elevation.XS)
+				if pill.Hovered() {
+					pill.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
+				}
+				if pill.Clicked() {
+					p.chatScrollToBottom()
+				}
+				pill.Children(func() {
+					components.Icon(c, remixicon.ChevronDown).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+					ui.Text(c, tr(c, "preview.chat.action.scroll_bottom")).FontWeight(500).FontSize(t.Type.ShellLabel).
+						TextColor(t.Color.FgPrimary).SingleLine()
+				})
+			})
+		}
 	})
 }
 
@@ -236,27 +254,6 @@ func (p *previewSession) renderChatRemoteTunnelNotice(c *ui.Context, target *cha
 			FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(180)
 		tactileLabeledButton(c, labeledActionPrimary, remixicon.Link, tr(c, "preview.chat.action.open_tunnel")).
 			OnClick(p.chatOpenRemoteTunnel)
-	})
-}
-
-func (p *previewSession) renderChatNoServiceEmpty(c *ui.Context) {
-	t := tokens(c)
-	applyMaterial(c, ui.Column(c.Key("chat-empty-no-service")).FillWidth().MaxWidth(480).AlignSelf(ui.Center).
-		Gap(t.Density.Stack).Padding(t.Density.Page), materialCard).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Box(c).Size(32, 32).Radius(t.Radius.Control).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-				AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-				components.Icon(c, remixicon.Server).Size(16, 16).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-			})
-			heading(c, tr(c, "preview.chat.empty.no_service_title"), 2)
-		})
-		prettyText(c, tr(c, "preview.chat.empty.no_service_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		ui.Row(c).FillWidth().Wrap().Gap(t.Density.Row).Children(func() {
-			tactileLabeledButton(c, labeledActionPrimary, remixicon.Server, tr(c, "preview.chat.action.go_services")).
-				OnClick(func() { p.state.selectPage("services") })
-			tactileLabeledButton(c, labeledActionSecondary, remixicon.Star, tr(c, "preview.chat.action.go_overview")).
-				OnClick(func() { p.state.selectPage("overview") })
-		})
 	})
 }
 
@@ -280,7 +277,7 @@ func (p *previewSession) renderChatReadyEmpty(c *ui.Context, target *chatTarget)
 		if w, _ := c.Size(); w > 0 && w < 720 {
 			cols = 1
 		}
-		disabled := target == nil || !target.ready()
+		disabled := target == nil || !target.ready() || p.chat.isStreaming()
 		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
 			for i, item := range starters {
 				prompt := tr(c, item.promptKey)
@@ -288,7 +285,9 @@ func (p *previewSession) renderChatReadyEmpty(c *ui.Context, target *chatTarget)
 					Gap(t.Density.Tight).Padding(12, 14).Radius(t.Radius.Floating).
 					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).
 					Role(ui.RoleButton).Focusable().Disabled(disabled).Label(tr(c, item.titleKey))
-				if !disabled && card.Hovered() {
+				if !disabled && card.Pressed() {
+					card.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
+				} else if !disabled && card.Hovered() {
 					card.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
 				}
 				if !disabled && card.Clicked() {
@@ -313,13 +312,22 @@ func (p *previewSession) renderChatComposer(c *ui.Context, st *previewChatState)
 	inputDisabled := target == nil || !target.ready()
 
 	ui.Box(c).FillWidth().Shrink(0).Padding(t.Density.Tight, t.Density.Page, t.Density.Stack, t.Density.Page).Children(func() {
-		composer := applyMaterial(c, ui.Column(c.Key("chat-composer")).FillWidth().MaxWidth(820).AlignSelf(ui.Center).
-			Gap(t.Density.Tight).Padding(10, 12), materialCard)
+		// design-1 + design-2: unified outer composer surface with focus-within accent ring and concentric inner controls.
+		composer := ui.Column(c.Key("chat-composer")).FillWidth().MaxWidth(820).AlignSelf(ui.Center).
+			Gap(t.Density.Tight).Padding(10, 12, 8, 12).Radius(t.Radius.Surface).Background(t.Color.Surface)
+		focused := !inputDisabled && composer.FocusWithin()
+		borderCol := pick(focused, t.Color.Accent.Alpha(.65), t.Color.BorderDefault)
+		if c.Preferences().HighContrast {
+			borderCol = pick(focused, t.Color.Accent, t.Color.BorderStrong)
+		}
+		composer.Border(1, borderCol)
+		applyShadow(composer, t.Elevation.XS)
+
 		composer.Children(func() {
 			box := studioTextBox(c.Key("chat-composer-input"), &st.draft, components.TextBoxOptions{
 				Multiline: true,
-			}).FillWidth().MinHeight(50).MaxHeight(140).Disabled(inputDisabled).
-				Background(ui.Transparent).Border(0, ui.Transparent).Padding(4, 2).
+			}).FillWidth().MinHeight(46).MaxHeight(140).Disabled(inputDisabled).
+				Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).Padding(2, 2).
 				Placeholder(tr(c, "preview.chat.composer.placeholder")).
 				Label(tr(c, "preview.chat.composer.placeholder"))
 			box.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
@@ -328,12 +336,16 @@ func (p *previewSession) renderChatComposer(c *ui.Context, st *previewChatState)
 				}
 			})
 
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			toolbar := ui.Row(c.Key("chat-composer-toolbar")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row)
+			// motion-19: share one tooltip surface across adjacent composer controls.
+			studioTooltipGroup(c, toolbar, func() {
 				if sess != nil {
 					summary := trf(c, "preview.chat.composer.params_chip",
 						"temp", fmt.Sprintf("%.2g", sess.Params.Temperature),
 						"max", sess.Params.MaxTokens)
-					if inlineButton(c, components.ButtonGhost, summary).Clicked() {
+					chip := inlineButton(c, components.ButtonGhost, summary)
+					chip.Radius(concentricRadius(t.Radius.Surface, 4))
+					if chip.Clicked() {
 						st.syncParamInputs()
 						st.paramsOpen = true
 					}
