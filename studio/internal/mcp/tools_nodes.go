@@ -12,104 +12,137 @@ import (
 
 func nodeTools() []Tool {
 	return []Tool{
-		{
-			Meta: ToolMeta{
-				Name:        "nodes_list",
-				Description: "List all paired remote nodes with live status, services, jobs, downloads, and tunnels, or inspect one node by node_id.",
-				InputSchema: objSchema(map[string]any{
-					"node_id": strProp("Optional remote node ID to fetch a single NodeSnapshot."),
-				}),
-				Annotations: readOnlyAnnotations("List Remote Nodes", false),
-			},
-			Handler: handleNodesList,
+		nodeListTool(),
+		nodeProbeTool(),
+		nodeManageTool(),
+		nodeRemoveTool(),
+		nodePairingTool(),
+		tunnelsListTool(),
+		tunnelManageTool(),
+	}
+}
+
+func nodeListTool() Tool {
+	return Tool{
+		Meta: ToolMeta{
+			Name:        "nodes_list",
+			Description: "List all paired remote nodes with live status, services, jobs, downloads, and tunnels, or inspect one node by node_id.",
+			InputSchema: objSchema(map[string]any{
+				"node_id": strProp("Optional remote node ID to fetch a single NodeSnapshot."),
+			}),
+			Annotations: readOnlyAnnotations("List Remote Nodes", false),
 		},
-		{
-			Meta: ToolMeta{
-				Name:        "nodes_probe",
-				Description: "Actively probe one remote node or all paired remote nodes for online status and latency.",
-				InputSchema: objSchema(map[string]any{
-					"node_id": strProp("Optional remote node ID; omit to probe all nodes."),
-				}),
-				Annotations: readOnlyAnnotations("Probe Remote Nodes", true),
-			},
-			Handler: handleNodesProbe,
+		Handler: handleNodesList,
+	}
+}
+
+func nodeProbeTool() Tool {
+	return Tool{
+		Meta: ToolMeta{
+			Name:        "nodes_probe",
+			Description: "Actively probe one remote node or all paired remote nodes for online status and latency.",
+			InputSchema: objSchema(map[string]any{
+				"node_id": strProp("Optional remote node ID; omit to probe all nodes."),
+			}),
+			Annotations: readOnlyAnnotations("Probe Remote Nodes", true),
 		},
-		{
-			Meta: ToolMeta{
-				Name:        "node_manage",
-				Description: "Rename a remote node, upgrade its InferYard CLI, or inspect/update its workspace and model root directories.",
-				InputSchema: objSchema(map[string]any{
-					"node_id":      strProp("Remote node ID."),
-					"action":       enumProp("Management action.", "rename", "upgrade_cli", "get_roots", "add_model_root", "remove_model_root", "set_workspace"),
-					"display_name": strProp("New display name (for action='rename')."),
-					"dir_path":     strProp("Directory path on the remote node (for add_model_root, remove_model_root, set_workspace)."),
-				}, "node_id", "action"),
-				Annotations: writeAnnotations("Manage Remote Node", false, false),
-			},
-			Handler: handleNodeManage,
+		Handler: handleNodesProbe,
+	}
+}
+
+func nodeManageTool() Tool {
+	return Tool{
+		Meta: ToolMeta{
+			Name:        "node_manage",
+			Description: "Rename a remote node, upgrade its InferYard CLI, migrate its runtime to control protocol v2, or inspect/update its workspace and model root directories.",
+			InputSchema: objSchema(map[string]any{
+				"node_id":          strProp("Remote node ID."),
+				"action":           enumProp("Management action.", "rename", "upgrade_cli", "migrate_runtime", "get_roots", "add_model_root", "remove_model_root", "set_workspace"),
+				"display_name":     strProp("New display name (for action='rename')."),
+				"dir_path":         strProp("Directory path on the remote node (for add_model_root, remove_model_root, set_workspace)."),
+				"target_version":   strProp("Optional target runtime version (for action='migrate_runtime'; defaults to Hub version)."),
+				"migration_id":     strProp("Optional migration ID (for action='migrate_runtime')."),
+				"proxy":            strProp("Optional download proxy URL (for action='migrate_runtime'; defaults to Studio settings)."),
+				"probe_timeout_s":  intProp("Optional candidate probe timeout in seconds (for action='migrate_runtime')."),
+				"enable_autostart": boolProp("When true, ensure autostart is enabled on the migrated runtime (for action='migrate_runtime')."),
+			}, "node_id", "action"),
+			Annotations: writeAnnotations("Manage Remote Node", false, false),
 		},
-		{
-			Meta: ToolMeta{
-				Name:        "node_remove",
-				Description: "Unpair and remove a remote node from Studio. Destructive: requires confirm=true.",
-				InputSchema: objSchema(map[string]any{
-					"node_id":              strProp("Remote node ID to remove."),
-					"clean_cached_reports": boolProp("When true, also remove locally cached reports imported from this node."),
-					"confirm":              boolProp("Must be true to remove the node."),
-				}, "node_id", "confirm"),
-				Annotations: destructiveAnnotations("Remove Remote Node", false),
-			},
-			Handler: handleNodeRemove,
+		Handler: handleNodeManage,
+	}
+}
+
+func nodeRemoveTool() Tool {
+	return Tool{
+		Meta: ToolMeta{
+			Name:        "node_remove",
+			Description: "Unpair and remove a remote node from Studio. Destructive: requires confirm=true.",
+			InputSchema: objSchema(map[string]any{
+				"node_id":              strProp("Remote node ID to remove."),
+				"clean_cached_reports": boolProp("When true, also remove locally cached reports imported from this node."),
+				"confirm":              boolProp("Must be true to remove the node."),
+			}, "node_id", "confirm"),
+			Annotations: destructiveAnnotations("Remove Remote Node", false),
 		},
-		{
-			Meta: ToolMeta{
-				Name:        "node_pairing",
-				Description: "Manage zero-IP remote node pairing sessions: start a session, inspect active session and pending requests, cancel, or decide with explicit option ('approve_pair' or 'reject_pair').",
-				InputSchema: objSchema(map[string]any{
-					"action":          enumProp("Pairing action.", "start", "status", "cancel", "decide"),
-					"ttl_seconds":     intProp("For action='start': optional pairing TTL in seconds."),
-					"cli_version":     strProp("For action='start': optional target CLI version."),
-					"download_source": strProp("For action='start': optional download source."),
-					"download_proxy":  strProp("For action='start': optional download proxy URL."),
-					"code":            strProp("For action='cancel': pairing code to cancel."),
-					"request_id":      strProp("For action='decide': pending pairing request_id."),
-					"option":          enumProp("For action='decide': explicit pairing decision.", "approve_pair", "reject_pair"),
-					"display_name":    strProp("For action='decide': optional custom node display name."),
-				}, "action"),
-				Annotations: writeAnnotations("Manage Node Pairing", false, true),
-			},
-			Handler: handleNodePairing,
+		Handler: handleNodeRemove,
+	}
+}
+
+func nodePairingTool() Tool {
+	return Tool{
+		Meta: ToolMeta{
+			Name:        "node_pairing",
+			Description: "Manage zero-IP remote node pairing sessions: start a session, inspect active session and pending requests, cancel, or decide with explicit option ('approve_pair' or 'reject_pair').",
+			InputSchema: objSchema(map[string]any{
+				"action":          enumProp("Pairing action.", "start", "status", "cancel", "decide"),
+				"ttl_seconds":     intProp("For action='start': optional pairing TTL in seconds."),
+				"cli_version":     strProp("For action='start': optional target CLI version."),
+				"download_source": strProp("For action='start': optional download source."),
+				"download_proxy":  strProp("For action='start': optional download proxy URL."),
+				"code":            strProp("For action='cancel': pairing code to cancel."),
+				"request_id":      strProp("For action='decide': pending pairing request_id."),
+				"option":          enumProp("For action='decide': explicit pairing decision.", "approve_pair", "reject_pair"),
+				"display_name":    strProp("For action='decide': optional custom node display name."),
+			}, "action"),
+			Annotations: writeAnnotations("Manage Node Pairing", false, true),
 		},
-		{
-			Meta: ToolMeta{
-				Name:        "tunnels_list",
-				Description: "List active local port-mapping tunnels to remote node services.",
-				InputSchema: objSchema(nil),
-				Annotations: readOnlyAnnotations("List Local Tunnels", false),
-			},
-			Handler: func(_ context.Context, svc *core.Service, _ json.RawMessage) (any, error) {
-				return map[string]any{"tunnels": svc.Tunnels()}, nil
-			},
+		Handler: handleNodePairing,
+	}
+}
+
+func tunnelsListTool() Tool {
+	return Tool{
+		Meta: ToolMeta{
+			Name:        "tunnels_list",
+			Description: "List active local port-mapping tunnels to remote node services.",
+			InputSchema: objSchema(nil),
+			Annotations: readOnlyAnnotations("List Local Tunnels", false),
 		},
-		{
-			Meta: ToolMeta{
-				Name:        "tunnel_manage",
-				Description: "Open or close a local loopback port-mapping tunnel to a remote node service.",
-				InputSchema: objSchema(map[string]any{
-					"action":      enumProp("Tunnel action.", "open", "close"),
-					"tunnel_id":   strProp("Tunnel ID (required for action='close')."),
-					"node_id":     strProp("Remote node ID (required for action='open')."),
-					"node_name":   strProp("Optional display node name."),
-					"service_id":  strProp("Remote service ID (required for action='open')."),
-					"model_name":  strProp("Optional model name label."),
-					"engine_name": strProp("Optional engine name label."),
-					"remote_port": intProp("Remote service port (required for action='open')."),
-					"local_port":  intProp("Optional preferred local port (0 for auto)."),
-				}, "action"),
-				Annotations: writeAnnotations("Manage Local Tunnel", false, false),
-			},
-			Handler: handleTunnelManage,
+		Handler: func(_ context.Context, svc *core.Service, _ json.RawMessage) (any, error) {
+			return map[string]any{"tunnels": svc.Tunnels()}, nil
 		},
+	}
+}
+
+func tunnelManageTool() Tool {
+	return Tool{
+		Meta: ToolMeta{
+			Name:        "tunnel_manage",
+			Description: "Open or close a local loopback port-mapping tunnel to a remote node service.",
+			InputSchema: objSchema(map[string]any{
+				"action":      enumProp("Tunnel action.", "open", "close"),
+				"tunnel_id":   strProp("Tunnel ID (required for action='close')."),
+				"node_id":     strProp("Remote node ID (required for action='open')."),
+				"node_name":   strProp("Optional display node name."),
+				"service_id":  strProp("Remote service ID (required for action='open')."),
+				"model_name":  strProp("Optional model name label."),
+				"engine_name": strProp("Optional engine name label."),
+				"remote_port": intProp("Remote service port (required for action='open')."),
+				"local_port":  intProp("Optional preferred local port (0 for auto)."),
+			}, "action"),
+			Annotations: writeAnnotations("Manage Local Tunnel", false, false),
+		},
+		Handler: handleTunnelManage,
 	}
 }
 
@@ -141,13 +174,20 @@ func handleNodesProbe(ctx context.Context, svc *core.Service, raw json.RawMessag
 	})
 }
 
+type nodeManageArgs struct {
+	NodeID              string `json:"node_id"`
+	Action              string `json:"action"`
+	DisplayName         string `json:"display_name"`
+	DirPath             string `json:"dir_path"`
+	TargetVersion       string `json:"target_version"`
+	MigrationID         string `json:"migration_id"`
+	Proxy               string `json:"proxy"`
+	ProbeTimeoutSeconds int    `json:"probe_timeout_s"`
+	EnableAutostart     bool   `json:"enable_autostart"`
+}
+
 func handleNodeManage(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
-	args, err := decodeArgs[struct {
-		NodeID      string `json:"node_id"`
-		Action      string `json:"action"`
-		DisplayName string `json:"display_name"`
-		DirPath     string `json:"dir_path"`
-	}](raw)
+	args, err := decodeArgs[nodeManageArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -156,31 +196,57 @@ func handleNodeManage(ctx context.Context, svc *core.Service, raw json.RawMessag
 	}
 	switch args.Action {
 	case "rename":
-		if err := requireNonEmpty(args.DisplayName, "display_name"); err != nil {
-			return nil, err
-		}
-		return apiResult(svc.RenameNode(args.NodeID, args.DisplayName))
+		return handleNodeRename(svc, args.NodeID, args.DisplayName)
 	case "upgrade_cli":
 		return apiResult(svc.UpgradeNode(ctx, args.NodeID))
+	case "migrate_runtime":
+		return handleNodeMigrateRuntime(ctx, svc, args)
 	case "get_roots":
 		return apiResult(svc.GetNodeModelRoots(ctx, args.NodeID))
-	case "add_model_root":
-		if err := requireNonEmpty(args.DirPath, "dir_path"); err != nil {
-			return nil, err
-		}
-		return apiResult(svc.AddNodeModelRoot(ctx, args.NodeID, args.DirPath))
-	case "remove_model_root":
-		if err := requireNonEmpty(args.DirPath, "dir_path"); err != nil {
-			return nil, err
-		}
-		return apiResult(svc.RemoveNodeModelRoot(ctx, args.NodeID, args.DirPath))
-	case "set_workspace":
-		if err := requireNonEmpty(args.DirPath, "dir_path"); err != nil {
-			return nil, err
-		}
-		return apiResult(svc.SetNodeWorkspace(ctx, args.NodeID, args.DirPath))
+	case "add_model_root", "remove_model_root", "set_workspace":
+		return handleNodePathAction(ctx, svc, args.NodeID, args.Action, args.DirPath)
 	default:
 		return nil, newToolError("invalid_request", "unsupported node_manage action")
+	}
+}
+
+func handleNodeRename(svc *core.Service, nodeID, displayName string) (any, error) {
+	if err := requireNonEmpty(displayName, "display_name"); err != nil {
+		return nil, err
+	}
+	return apiResult(svc.RenameNode(nodeID, displayName))
+}
+
+func handleNodeMigrateRuntime(ctx context.Context, svc *core.Service, args nodeManageArgs) (any, error) {
+	proxy := strings.TrimSpace(args.Proxy)
+	if proxy == "" && svc != nil {
+		if p := svc.Settings().Effective.DownloadProxy; p != nil {
+			proxy = strings.TrimSpace(*p)
+		}
+	}
+	req := core.NodeRuntimeMigrationRequest{
+		TargetVersion:   args.TargetVersion,
+		MigrationID:     args.MigrationID,
+		Proxy:           proxy,
+		EnableAutostart: args.EnableAutostart,
+	}
+	if args.ProbeTimeoutSeconds > 0 {
+		req.ProbeTimeout = time.Duration(args.ProbeTimeoutSeconds) * time.Second
+	}
+	return apiResult(svc.MigrateNodeRuntime(ctx, args.NodeID, req))
+}
+
+func handleNodePathAction(ctx context.Context, svc *core.Service, nodeID, action, dirPath string) (any, error) {
+	if err := requireNonEmpty(dirPath, "dir_path"); err != nil {
+		return nil, err
+	}
+	switch action {
+	case "add_model_root":
+		return apiResult(svc.AddNodeModelRoot(ctx, nodeID, dirPath))
+	case "remove_model_root":
+		return apiResult(svc.RemoveNodeModelRoot(ctx, nodeID, dirPath))
+	default:
+		return apiResult(svc.SetNodeWorkspace(ctx, nodeID, dirPath))
 	}
 }
 

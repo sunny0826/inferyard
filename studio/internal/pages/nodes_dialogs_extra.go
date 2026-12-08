@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"maps"
 	"path"
 	"strings"
@@ -216,13 +217,17 @@ func (s *viewState) renderNodeConfigCleanupDialog(c *ui.Context) {
 }
 
 var nodeUpgradeErrorKeys = map[string]string{
-	"method_not_found":              "nodes.upgrade.err.manual",
-	"run_active":                    "nodes.upgrade.err.busy",
-	"upgrade_in_progress":           "nodes.upgrade.err.in_progress",
-	"cli_upgrade_failed":            "nodes.upgrade.err.failed",
-	"cli_upgrade_unsupported":       "nodes.upgrade.err.unsupported",
-	"node_upgrade_timeout":          "nodes.upgrade.err.timeout",
-	"node_upgrade_version_mismatch": "nodes.upgrade.err.mismatch",
+	"method_not_found":                "nodes.upgrade.err.manual",
+	"run_active":                      "nodes.upgrade.err.busy",
+	"upgrade_in_progress":             "nodes.upgrade.err.in_progress",
+	"cli_upgrade_failed":              "nodes.upgrade.err.failed",
+	"node_upgrade_timeout":            "nodes.upgrade.err.timeout",
+	"node_upgrade_version_mismatch":   "nodes.upgrade.err.mismatch",
+	"autostart_switch_failed":         "nodes.upgrade.err.autostart_switch",
+	"node_migration_probe_timeout":    "nodes.upgrade.err.migration_timeout",
+	"node_migration_service_mismatch": "nodes.upgrade.err.service_mismatch",
+	"runtime_checksum_mismatch":       "nodes.upgrade.err.checksum_mismatch",
+	"untrusted_download_host":         "nodes.upgrade.err.untrusted_host",
 }
 
 func nodeUpgradeAction(nodeID string) string { return "upgrade-node-" + nodeID }
@@ -231,9 +236,13 @@ func (s *viewState) nodeUpgrading(node core.NodeSnapshot) bool {
 	return s.actionBusy(nodeUpgradeAction(node.Record.NodeID))
 }
 
+func (s *viewState) nodeNeedsUpgrade(node core.NodeSnapshot) bool {
+	return s.nodeCLIOutdated(node) || node.NeedsRuntimeMigration
+}
+
 func (s *viewState) nodeUpgradeVisible(node core.NodeSnapshot) (visible bool, running bool) {
 	running = s.nodeUpgrading(node)
-	if node.Record.NodeID == core.LocalNodeID || !running && (!node.Online || !s.nodeCLIOutdated(node)) {
+	if node.Record.NodeID == core.LocalNodeID || !running && (!node.Online || !s.nodeNeedsUpgrade(node)) {
 		return false, false
 	}
 	return true, running
@@ -280,7 +289,7 @@ func (s *viewState) nodeSwitcherUpgradeButton(c *ui.Context, node core.NodeSnaps
 }
 
 func (s *viewState) upgradeRemoteNode(node core.NodeSnapshot) {
-	if node.Record.NodeID == core.LocalNodeID || !node.Online || s.busy || !s.nodeCLIOutdated(node) {
+	if node.Record.NodeID == core.LocalNodeID || !node.Online || s.busy || !s.nodeNeedsUpgrade(node) {
 		return
 	}
 	upgrade := s.nodes.upgradeNodeFn
@@ -308,52 +317,87 @@ func cloneErrorDetails(src map[string]any) map[string]any {
 	return maps.Clone(src)
 }
 
+func nodeUpgradeUnsupportedError(e *core.ApiError) *core.ApiError {
+	unknownDir, _ := e.Details["state_dir_unknown"].(bool)
+	manualCmd := strings.TrimSpace(stringDetail(e.Details, "manual_command"))
+	if unknownDir || manualCmd == "" {
+		cmd := cmp.Or(manualCmd, core.NodeManualInstallOnlyCommand(core.Version))
+		out := *e
+		out.Message = l10n.TRf("nodes.upgrade.err.unsupported_legacy", "command", cmd)
+		out.Details = cloneErrorDetails(e.Details)
+		out.Details["manual_command"] = cmd
+		out.Details["state_dir_unknown"] = true
+		return &out
+	}
+	out := *e
+	out.Message = l10n.TRf("nodes.upgrade.err.unsupported", "command", manualCmd)
+	out.Details = cloneErrorDetails(e.Details)
+	return &out
+}
+
+func nodeUpgradeConflictError(e *core.ApiError) (*core.ApiError, bool) {
+	reason := strings.TrimSpace(stringDetail(e.Details, "reason"))
+	if reason == "" {
+		return nil, false
+	}
+	if key, ok := nodeUpgradeErrorKeys[reason]; ok {
+		out := *e
+		out.Code = reason
+		out.Message = l10n.TRf(key, "version", strings.TrimPrefix(core.Version, "v"))
+		out.Details = cloneErrorDetails(e.Details)
+		out.Details[internalErrorScopeKey] = "node_upgrade"
+		return &out, true
+	}
+	if label := conflictReasonLabel(reason); label != "" {
+		out := *e
+		out.Message = label
+		return &out, true
+	}
+	return nil, false
+}
+
+func nodeUpgradeFallbackError(e *core.ApiError) *core.ApiError {
+	msg, known := humanKnown(e.Code)
+	if !known || e.Message == "" || e.Message == msg {
+		return e
+	}
+	out := *e
+	if strings.TrimSpace(stringDetail(e.Details, "detail")) == "" && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details) {
+		out.Details = cloneErrorDetails(e.Details)
+		out.Details["detail"] = strings.TrimSpace(e.Message)
+	}
+	out.Message = msg
+	return &out
+}
+
 func nodeUpgradeError(e *core.ApiError) *core.ApiError {
 	if e == nil {
 		return nil
 	}
+	if e.Code == "cli_upgrade_unsupported" {
+		return nodeUpgradeUnsupportedError(e)
+	}
 	if e.Code == "conflict" {
-		if reason := strings.TrimSpace(stringDetail(e.Details, "reason")); reason != "" {
-			if key, ok := nodeUpgradeErrorKeys[reason]; ok {
-				out := *e
-				out.Code = reason
-				out.Message = l10n.TRf(key, "version", strings.TrimPrefix(core.Version, "v"))
-				out.Details = cloneErrorDetails(e.Details)
-				out.Details[internalErrorScopeKey] = "node_upgrade"
-				return &out
-			}
-			if label := conflictReasonLabel(reason); label != "" {
-				out := *e
-				out.Message = label
-				return &out
-			}
+		if resolved, ok := nodeUpgradeConflictError(e); ok {
+			return resolved
 		}
 	}
 	key, ok := nodeUpgradeErrorKeys[e.Code]
 	if !ok {
-		if msg, known := humanKnown(e.Code); known && e.Message != "" && e.Message != msg {
-			out := *e
-			if strings.TrimSpace(stringDetail(e.Details, "detail")) == "" && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details) {
-				out.Details = cloneErrorDetails(e.Details)
-				out.Details["detail"] = strings.TrimSpace(e.Message)
-			}
-			out.Message = msg
-			return &out
-		}
-		return e
+		return nodeUpgradeFallbackError(e)
 	}
 	out := *e
 	reason := l10n.TRf(key, "version", strings.TrimPrefix(core.Version, "v"))
 	out.Message = reason
 	detail := strings.TrimSpace(e.Message)
 	hasDistinct := e.Code == "cli_upgrade_failed" && detail != "" && !isBoilerplateErrorMessage(e.Code, detail, e.Details)
-	if hasDistinct {
-		out.Message = l10n.TRf("nodes.lib.dl_error_detail", "reason", reason, "detail", detail)
-	}
 	out.Details = cloneErrorDetails(e.Details)
 	out.Details[internalErrorScopeKey] = "node_upgrade"
-	if hasDistinct && strings.TrimSpace(stringDetail(out.Details, "detail")) == "" {
-		out.Details["detail"] = detail
+	if hasDistinct {
+		out.Message = l10n.TRf("nodes.lib.dl_error_detail", "reason", reason, "detail", detail)
+		if strings.TrimSpace(stringDetail(out.Details, "detail")) == "" {
+			out.Details["detail"] = detail
+		}
 	}
 	return &out
 }

@@ -173,6 +173,8 @@ type RemoteNodeRuntime struct {
 type NodeSnapshot struct {
 	Record                NodeRecord           `json:"record"`
 	Online                bool                 `json:"online"`
+	ProtocolVersion       int                  `json:"protocol_version,omitempty"`
+	NeedsRuntimeMigration bool                 `json:"needs_runtime_migration,omitempty"`
 	Refreshing            bool                 `json:"refreshing"`
 	LatencyMS             *int                 `json:"latency_ms,omitempty"`
 	LastChecked           *time.Time           `json:"last_checked,omitempty"`

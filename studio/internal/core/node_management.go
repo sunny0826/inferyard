@@ -397,20 +397,32 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 	}
 	target := strings.TrimPrefix(strings.TrimSpace(Version), "v")
 	if !NodeCLIOutdated(snap.Record.CLIVersion, target) {
+		if snap.NeedsRuntimeMigration {
+			return s.migrateNodeRuntimeForUpgrade(ctx, nodeID, target)
+		}
 		return NodeRecord{}, Conflict("node_upgrade_not_needed")
 	}
+	if failure := s.dispatchNodeUpgrade(ctx, nodeID, target); failure != nil {
+		return NodeRecord{}, failure
+	}
+	return s.waitForNodeUpgrade(ctx, nodeID, target)
+}
+
+func (s *Service) dispatchNodeUpgrade(ctx context.Context, nodeID, target string) *ApiError {
 	params := map[string]string{"version": target}
 	if proxy := str(s.Settings().Effective.DownloadProxy); proxy != "" {
 		params["proxy_origin"] = proxy
 	}
 	callCtx, cancel := context.WithTimeout(ctx, nodeUpgradeCallTimeout)
 	defer cancel()
-	if failure := s.nodes.call(callCtx, nodeID, remote.MethodNodeCLIUpgrade, params, nil); failure != nil && failure.Code != "node_offline" {
-		if failure.Code == "cancelled" && ctx.Err() == nil {
-			return NodeRecord{}, Err("node_upgrade_timeout")
-		}
-		return NodeRecord{}, failure
+	failure := s.nodes.call(callCtx, nodeID, remote.MethodNodeCLIUpgrade, params, nil)
+	if failure == nil || failure.Code == "node_offline" {
+		return nil
 	}
+	return formatNodeUpgradeCallError(ctx, failure, target)
+}
+
+func (s *Service) waitForNodeUpgrade(ctx context.Context, nodeID, target string) (NodeRecord, *ApiError) {
 	answered, confirmed := "", ""
 	var confirmedPeer remote.NodePeer
 	deadline := time.Now().Add(nodeUpgradeReconnectTimeout)
@@ -430,6 +442,10 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 			confirmed, confirmedPeer = answered, peer
 		}
 	}
+	return s.finishTimedOutUpgrade(ctx, nodeID, answered, confirmed, confirmedPeer)
+}
+
+func (s *Service) finishTimedOutUpgrade(ctx context.Context, nodeID, answered, confirmed string, confirmedPeer remote.NodePeer) (NodeRecord, *ApiError) {
 	if ctx.Err() != nil {
 		return NodeRecord{}, Err("cancelled")
 	}

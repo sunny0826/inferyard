@@ -3,25 +3,35 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import sys
 from contextlib import suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from inferyard._io import atomic_write_json
 from inferyard.contracts import node_protocol as protocol
+from inferyard.node._common import read_json_dict
+from inferyard.node.autostart import AutostartManager
 from inferyard.node.credentials import load_config
 from inferyard.node.diagnostics import format_connect_failure, sanitize_text
 from inferyard.node.download_manager import NodeDownloadManager
 from inferyard.node.job_runner import JobRunner
 from inferyard.node.join import node_hello, normalize_hubs, parse_hub
 from inferyard.node.rpc import OWNED_UPGRADE, NodeRPC, RPCError
+from inferyard.node.runtime_migrate import MIGRATION_FILENAME, is_migration_committed
 from inferyard.node.service_supervisor import ServiceSupervisor
 from inferyard.node.tls import control_context
 from inferyard.node.tunnel import open_tunnel
 from inferyard.node.workspace_root import load_workspaces
 
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
+
 UPGRADE_REPLY_TIMEOUT = 10.0
 CONNECT_TIMEOUT = 15.0
 READ_TIMEOUT = 90.0
+MIGRATION_TUNNEL_DRAIN_TIMEOUT: float | None = None
 
 
 def _err_response(request_id, code: str, message: str) -> dict:
@@ -29,27 +39,44 @@ def _err_response(request_id, code: str, message: str) -> dict:
 
 
 class NodeAgent:
-    def __init__(self, state_dir: Path, *, hubs=None):
-        self.state_dir = state_dir
-        self.config = load_config(state_dir)
+    def __init__(
+        self,
+        state_dir: Path,
+        *,
+        hubs: list[str] | tuple[str, ...] | str | None = None,
+        autostart: AutostartManager | None = None,
+    ) -> None:
+        resolved_dir = state_dir.expanduser().resolve()
+        self.state_dir = resolved_dir
+        self.autostart = autostart
+        self.config = load_config(resolved_dir)
         self.hubs = normalize_hubs(hubs or self.config["hub_addrs"])
         self.writer: asyncio.StreamWriter | None = None
         self.write_lock = asyncio.Lock()
-        self.pending_events: asyncio.Queue[dict] = asyncio.Queue(maxsize=1024)
-        self._unsent_event: dict | None = None
+        self.pending_events: asyncio.Queue[JSONRecord] = asyncio.Queue(maxsize=1024)
+        self._unsent_event: JSONRecord | None = None
         self.connect_timeout = CONNECT_TIMEOUT
         self.read_timeout = READ_TIMEOUT
         self.supervisor = ServiceSupervisor(
-            state_dir, allowed_ports=self.config.get("allowed_tunnel_ports", ()), event_sink=self.queue_event
+            resolved_dir,
+            allowed_ports=self.config.get("allowed_tunnel_ports", ()),
+            event_sink=self.queue_event,
         )
-        self.jobs = JobRunner(state_dir, self.supervisor, event_sink=self.queue_event)
+        self.jobs = JobRunner(resolved_dir, self.supervisor, event_sink=self.queue_event)
         self.downloads = NodeDownloadManager(
-            state_dir, load_workspaces(state_dir)[0], self.queue_event, supervisor=self.supervisor, jobs=self.jobs
+            resolved_dir,
+            load_workspaces(resolved_dir)[0],
+            self.queue_event,
+            supervisor=self.supervisor,
+            jobs=self.jobs,
         )
-        self.rpc = NodeRPC(state_dir, self.supervisor, self.jobs, downloads=self.downloads)
-        self.tasks: set[asyncio.Task] = set()
-        self.tunnels: set[asyncio.Task] = set()
+        self.rpc = NodeRPC(resolved_dir, self.supervisor, self.jobs, downloads=self.downloads)
+        self.tasks: set[asyncio.Task[None]] = set()
+        self.tunnels: set[asyncio.Task[None]] = set()
         self.stopping = False
+        self.migration_committed = False
+        self.tunnel_drain_timeout: float | None = MIGRATION_TUNNEL_DRAIN_TIMEOUT
+        self._handoff_finalized = False
         self.wake = asyncio.Event()
 
     def _track(self, coroutine, *, tunnel: bool = False) -> asyncio.Task:
@@ -191,32 +218,103 @@ class NodeAgent:
             tunnel=True,
         )
 
+    def _stop_if_migration_committed(self) -> bool:
+        if not is_migration_committed(self.state_dir):
+            return False
+        self.migration_committed = True
+        self.stopping = True
+        print("node agent: runtime migration committed; exiting cleanly", file=sys.stderr)
+        return True
+
+    async def _connect_hub(
+        self, hub: str, last_warning: tuple[str, str] | None
+    ) -> tuple[bool, tuple[str, str] | None]:
+        try:
+            await self.run_once(hub)
+            return True, None
+        except (ConnectionError, OSError, TimeoutError, ValueError) as exc:
+            if self._stop_if_migration_committed() or self.stopping:
+                return False, last_warning
+            reason = format_connect_failure(exc)
+            if (hub, reason) != last_warning:
+                last_warning = (hub, reason)
+                print(f"node agent: connection to {hub} failed ({reason}); retrying", file=sys.stderr)
+            return False, last_warning
+
+    async def _run_hub_pass(
+        self, last_warning: tuple[str, str] | None
+    ) -> tuple[bool, tuple[str, str] | None]:
+        connected_any = False
+        for hub in self.hubs:
+            if (upgrade := self.rpc.upgrade_task) is not None and not upgrade.done():
+                await asyncio.wait([upgrade])
+            if self.stopping or self._stop_if_migration_committed():
+                break
+            connected, last_warning = await self._connect_hub(hub, last_warning)
+            if connected:
+                connected_any = True
+            if self.stopping or self._stop_if_migration_committed():
+                break
+        return connected_any, last_warning
+
     async def run(self) -> None:
         attempt, last_warning = 0, None
-        while not self.stopping:
-            connected_any = False
-            for hub in self.hubs:
-                if (upgrade := self.rpc.upgrade_task) is not None and not upgrade.done():
-                    await asyncio.wait([upgrade])
-                if self.stopping:
-                    break
-                try:
-                    await self.run_once(hub)
-                    connected_any, attempt, last_warning = True, 0, None
-                except (ConnectionError, OSError, TimeoutError, ValueError) as exc:
-                    if not self.stopping:
-                        reason = format_connect_failure(exc)
-                        if (hub, reason) != last_warning:
-                            last_warning = (hub, reason)
-                            print(f"node agent: connection to {hub} failed ({reason}); retrying", file=sys.stderr)
-                if self.stopping:
-                    break
+        while not self.stopping and not self._stop_if_migration_committed():
+            connected_any, last_warning = await self._run_hub_pass(last_warning)
             if self.stopping:
                 break
-            if not connected_any:
-                attempt += 1
+            attempt = 0 if connected_any else attempt + 1
             with suppress(TimeoutError):
                 await asyncio.wait_for(self.wake.wait(), min(60.0, 0.25 * (2 ** min(attempt, 8))))
+
+    async def _drain_tunnels(self) -> None:
+        tunnels = tuple(self.tunnels)
+        if not tunnels:
+            return
+        if self.migration_committed:
+            if self.tunnel_drain_timeout is None:
+                await asyncio.gather(*tunnels, return_exceptions=True)
+                return
+            await asyncio.wait(tunnels, timeout=self.tunnel_drain_timeout)
+        remaining = tuple(task for task in tuple(self.tunnels) if not task.done())
+        for task in remaining:
+            task.cancel()
+        if remaining:
+            await asyncio.gather(*remaining, return_exceptions=True)
+
+    def _autostart_manager(self) -> AutostartManager:
+        if self.autostart is not None:
+            return self.autostart
+        if self.rpc.migrator is not None:
+            return self.rpc.migrator.autostart
+        return AutostartManager(self.state_dir)
+
+    def _should_finalize_autostart(self, doc: JSONRecord | None) -> bool:
+        if doc is None or doc.get("state") != "committed":
+            return False
+        if doc.get("autostart_activate") is not True or doc.get("autostart_handed_off") is True:
+            return False
+        switched = doc.get("autostart_switched")
+        return isinstance(switched, dict) and switched.get("mode") not in (None, "", "none")
+
+    def _finalize_migration_autostart(self) -> None:
+        if not self.migration_committed or self._handoff_finalized:
+            return
+        self._handoff_finalized = True
+        migration_path = self.state_dir / MIGRATION_FILENAME
+        if not self._should_finalize_autostart(read_json_dict(migration_path, allow_symlink=False)):
+            return
+        try:
+            self._autostart_manager().finalize_handoff(activate=True)
+        except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
+            detail = sanitize_text(str(exc), limit=256, single_line=True) or type(exc).__name__
+            print(f"node agent: autostart handoff failed ({detail})", file=sys.stderr)
+            return
+        with suppress(OSError):
+            latest = read_json_dict(migration_path, allow_symlink=False)
+            if latest is not None and latest.get("state") == "committed":
+                latest["autostart_handed_off"] = True
+                atomic_write_json(migration_path, latest, mode=0o600)
 
     async def close(self, *, stop_services: bool = False) -> None:
         self.stopping = True
@@ -224,19 +322,27 @@ class NodeAgent:
         if self.writer is not None:
             self.writer.close()
             self.writer = None
-        for task in (*tuple(self.tasks), *tuple(self.tunnels)):
+        for task in tuple(self.tasks):
             task.cancel()
-        await asyncio.gather(*self.tasks, *self.tunnels, return_exceptions=True)
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+        await self._drain_tunnels()
         await self.jobs.close()
         if stop_services:
             for record in self.supervisor.list():
                 if record.get("status") in ("starting", "running"):
                     await self.supervisor.stop(record["service_id"])
         await self.supervisor.close()
+        if self.migration_committed:
+            await asyncio.to_thread(self._finalize_migration_autostart)
 
 
-async def run_agent(state_dir: Path, hubs=None) -> bool:
-    agent = NodeAgent(state_dir, hubs=hubs)
+async def run_agent(
+    state_dir: Path,
+    hubs: list[str] | tuple[str, ...] | str | None = None,
+    *,
+    autostart: AutostartManager | None = None,
+) -> bool:
+    agent = NodeAgent(state_dir, hubs=hubs, autostart=autostart)
     try:
         await agent.run()
     finally:

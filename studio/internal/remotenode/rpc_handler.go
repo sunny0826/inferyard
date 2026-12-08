@@ -1,0 +1,300 @@
+package remotenode
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"inferyard/studio/internal/remote"
+)
+
+// RPCHandlerFunc handles custom or extended RPC methods not implemented by the
+// built-in core methods (node.ping, service.list, service.stop).
+type RPCHandlerFunc func(ctx context.Context, method string, params json.RawMessage) (any, *remote.RPCError)
+
+type inflightRPC struct {
+	cancel    context.CancelFunc
+	cancelled atomic.Bool
+}
+
+type rpcDispatcher struct {
+	agent   *Agent
+	writer  *connWriter
+	baseCtx context.Context
+
+	mu       sync.Mutex
+	closed   bool
+	inflight map[string]*inflightRPC
+	wg       sync.WaitGroup
+}
+
+func newRPCDispatcher(baseCtx context.Context, agent *Agent, writer *connWriter) *rpcDispatcher {
+	return &rpcDispatcher{
+		agent:    agent,
+		writer:   writer,
+		baseCtx:  baseCtx,
+		inflight: make(map[string]*inflightRPC),
+	}
+}
+
+func (d *rpcDispatcher) dispatch(frame remote.ControlV2Frame) {
+	if frame.RequestID == "" {
+		return
+	}
+	if frame.Method == "" {
+		d.sendError(frame.RequestID, remote.RPCStateFailed, &remote.RPCError{
+			Code:    "invalid_request",
+			Message: "RPC method is required",
+		})
+		return
+	}
+	rpcCtx, cancel := context.WithCancel(d.baseCtx)
+	entry := &inflightRPC{cancel: cancel}
+	if !d.register(frame.RequestID, entry) {
+		cancel()
+		d.sendError(frame.RequestID, remote.RPCStateFailed, &remote.RPCError{
+			Code:    "duplicate_request_id",
+			Message: "request_id already active",
+		})
+		return
+	}
+	d.wg.Add(1)
+	go d.execute(rpcCtx, entry, frame)
+}
+
+func (d *rpcDispatcher) cancel(requestID string) {
+	if requestID == "" {
+		return
+	}
+	d.mu.Lock()
+	entry := d.inflight[requestID]
+	d.mu.Unlock()
+	if entry != nil {
+		entry.cancelled.Store(true)
+		entry.cancel()
+	}
+}
+
+func (d *rpcDispatcher) closeAll() {
+	d.mu.Lock()
+	d.closed = true
+	for _, entry := range d.inflight {
+		entry.cancel()
+	}
+	d.mu.Unlock()
+	d.wg.Wait()
+}
+
+func (d *rpcDispatcher) register(requestID string, entry *inflightRPC) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return false
+	}
+	if _, exists := d.inflight[requestID]; exists {
+		return false
+	}
+	d.inflight[requestID] = entry
+	return true
+}
+
+func (d *rpcDispatcher) unregister(requestID string, entry *inflightRPC) {
+	d.mu.Lock()
+	if d.inflight[requestID] == entry {
+		delete(d.inflight, requestID)
+	}
+	d.mu.Unlock()
+	entry.cancel()
+}
+
+func (d *rpcDispatcher) execute(rpcCtx context.Context, entry *inflightRPC, frame remote.ControlV2Frame) {
+	defer d.wg.Done()
+	defer d.unregister(frame.RequestID, entry)
+
+	result, rpcErr := d.agent.invokeRPC(rpcCtx, frame.RequestID, frame.Method, frame.Params)
+	if entry.cancelled.Load() || errors.Is(rpcCtx.Err(), context.Canceled) {
+		d.sendError(frame.RequestID, remote.RPCStateCancelled, &remote.RPCError{
+			Code:    "cancelled",
+			Message: "request cancelled",
+		})
+		return
+	}
+	if rpcErr != nil {
+		state := remote.RPCStateFailed
+		if rpcErr.Code == "cancelled" {
+			state = remote.RPCStateCancelled
+		}
+		d.sendError(frame.RequestID, state, rpcErr)
+		return
+	}
+	rawResult, err := json.Marshal(result)
+	if err != nil {
+		d.sendError(frame.RequestID, remote.RPCStateFailed, &remote.RPCError{
+			Code:    "internal_error",
+			Message: fmt.Sprintf("marshal RPC result: %v", err),
+		})
+		return
+	}
+	_ = d.writer.writeFrame(remote.ControlV2Frame{
+		Type:          remote.ControlV2FrameRPCResp,
+		RequestID:     frame.RequestID,
+		TerminalState: remote.RPCStateCompleted,
+		Result:        rawResult,
+	})
+}
+
+func (d *rpcDispatcher) sendError(requestID string, state remote.RPCTerminalState, rpcErr *remote.RPCError) {
+	_ = d.writer.writeFrame(remote.ControlV2Frame{
+		Type:          remote.ControlV2FrameRPCResp,
+		RequestID:     requestID,
+		TerminalState: state,
+		Error:         rpcErr,
+	})
+}
+
+var bridgedRPCMethods = map[string]struct{}{
+	remote.MethodNodeDeviceCheck:    {},
+	remote.MethodNodeAssetsScan:     {},
+	remote.MethodNodeModelRootsGet:  {},
+	remote.MethodNodeModelRootsSet:  {},
+	remote.MethodNodeWorkspaceSet:   {},
+	remote.MethodNodeDownloadStart:  {},
+	remote.MethodNodeDownloadList:   {},
+	remote.MethodNodeDownloadCancel: {},
+	remote.MethodNodeAssetDelete:    {},
+	remote.MethodServiceStart:       {},
+	remote.MethodServiceLogs:        {},
+	remote.MethodJobList:            {},
+	remote.MethodJobStart:           {},
+	remote.MethodJobCancel:          {},
+	remote.MethodJobProgress:        {},
+	remote.MethodJobSpeedResult:     {},
+	remote.MethodReportList:         {},
+	remote.MethodReportExport:       {},
+	remote.MethodWorkspaceClean:     {},
+}
+
+func (a *Agent) invokeRPC(ctx context.Context, requestID, method string, params json.RawMessage) (any, *remote.RPCError) {
+	switch method {
+	case remote.MethodNodePing:
+		return a.handleNodePing(), nil
+	case remote.MethodServiceList:
+		return map[string]any{"services": a.receipts.Refresh()}, nil
+	case remote.MethodServiceStop:
+		return a.handleServiceStop(ctx, requestID, params)
+	default:
+		if a.opts.CustomRPCHandler != nil {
+			return a.opts.CustomRPCHandler(ctx, method, params)
+		}
+		if _, bridged := bridgedRPCMethods[method]; bridged {
+			if a.bridge == nil {
+				return nil, &remote.RPCError{
+					Code:    "python_runtime_unavailable",
+					Message: "python RPC bridge is not configured",
+				}
+			}
+			return a.bridge.Call(ctx, requestID, method, params)
+		}
+		return nil, &remote.RPCError{
+			Code:    "method_not_found",
+			Message: "unsupported RPC method: " + method,
+		}
+	}
+}
+
+func (a *Agent) enqueueEvent(frame remote.ControlV2Frame) {
+	if a.eventCh == nil {
+		return
+	}
+	select {
+	case a.eventCh <- frame:
+		return
+	default:
+	}
+	select {
+	case <-a.eventCh:
+	default:
+	}
+	select {
+	case a.eventCh <- frame:
+	default:
+	}
+}
+
+func (a *Agent) startEventWriter(ctx context.Context, writer *connWriter) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case frame := <-a.eventCh:
+				if ctx.Err() != nil {
+					return
+				}
+				if err := writer.writeFrame(frame); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	return done
+}
+
+func (a *Agent) handleNodePing() map[string]any {
+	return map[string]any{
+		"ok":                  true,
+		"node_id":             a.creds.Config.NodeID,
+		"cli_version":         a.cliVersion(),
+		"protocol_version":    remote.ProtocolVersionV2,
+		"autostart_installed": a.autostartInstalled(),
+		"adopted_services":    a.receipts.AdoptedServices(),
+	}
+}
+
+type serviceStopParams struct {
+	ServiceID      string  `json:"service_id"`
+	TimeoutSeconds float64 `json:"timeout_seconds"`
+}
+
+func (a *Agent) handleServiceStop(ctx context.Context, requestID string, raw json.RawMessage) (any, *remote.RPCError) {
+	var params serviceStopParams
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &params); err != nil {
+			return nil, &remote.RPCError{Code: "invalid_params", Message: "invalid service.stop params"}
+		}
+	}
+	if params.ServiceID == "" {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: "service_id is required"}
+	}
+	var timeout time.Duration
+	if params.TimeoutSeconds > 0 {
+		timeout = time.Duration(params.TimeoutSeconds * float64(time.Second))
+	}
+	rec, err := a.receipts.StopService(ctx, params.ServiceID, timeout)
+	if err == nil {
+		return rec, nil
+	}
+	if errors.Is(err, ErrServiceNotFound) && a.bridge != nil && a.bridge.IsRunning() {
+		return a.bridge.Call(ctx, requestID, remote.MethodServiceStop, raw)
+	}
+	return nil, classifyStopError(err)
+}
+
+func classifyStopError(err error) *remote.RPCError {
+	switch {
+	case errors.Is(err, ErrServiceNotFound):
+		return &remote.RPCError{Code: "not_found", Message: err.Error()}
+	case errors.Is(err, ErrProcessIdentityMismatch):
+		return &remote.RPCError{Code: "process_identity_mismatch", Message: err.Error()}
+	case errors.Is(err, context.Canceled):
+		return &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
+	default:
+		return &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+	}
+}

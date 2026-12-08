@@ -5,18 +5,38 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
+from contextlib import suppress
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
 from inferyard._io import atomic_write_bytes
 from inferyard.node.tls import der_from_pem, normalize_fingerprint, spki_sha256
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 CONFIG_NAME = "agent_config.json"
 _SECRET_NAMES = ("ca.pem", "client.pem", "client.key", CONFIG_NAME)
 
 
+class _SubprocessRunner(Protocol):
+    def __call__(
+        self,
+        args: list[str],
+        /,
+        *,
+        check: bool = False,
+        capture_output: bool = False,
+        text: bool = False,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[bytes] | subprocess.CompletedProcess[str]: ...
+
+
 def default_state_dir() -> Path:
     configured = os.environ.get("INFERYARD_NODE_STATE_DIR")
-    return Path(configured).expanduser() if configured else Path.home() / ".inferyard" / "node"
+    base = Path(configured) if configured else Path.home() / ".inferyard" / "node"
+    return base.expanduser().resolve()
 
 
 def windows_acl_command(path: Path, sid: str, *, is_dir: bool | None = None) -> list[str]:
@@ -59,36 +79,52 @@ def _restrict_windows(paths: list[Path], *, runner=subprocess.run, sid: str | No
         runner(windows_acl_command(path, sid), check=True, capture_output=True, timeout=15)
 
 
-def save_pairing(
-    state_dir: Path, response: dict, *, ca_sha256: str, autostart_mode: str, runner=subprocess.run,
-) -> dict:
+def _validate_pairing_response(
+    response: JSONRecord, ca_sha256: str
+) -> tuple[str, str, str, str, list[str]]:
     required = ("node_id", "ca_cert_pem", "client_cert_pem", "client_key_pem")
     if any(not isinstance(response.get(key), str) or not response[key] for key in required):
         raise ValueError("approved pairing response is missing credentials")
+    ca_pem = str(response["ca_cert_pem"])
     pinned = normalize_fingerprint(ca_sha256)
-    if spki_sha256(der_from_pem(response["ca_cert_pem"])) != pinned:
+    if spki_sha256(der_from_pem(ca_pem)) != pinned:
         raise ValueError("returned CA certificate does not match pinned SPKI")
     hubs = response.get("hub_addrs")
     if not isinstance(hubs, list) or not hubs or any(not isinstance(item, str) for item in hubs):
         raise ValueError("approved pairing response is missing hub_addrs")
+    return ca_pem, str(response["client_cert_pem"]), str(response["client_key_pem"]), pinned, [str(h) for h in hubs]
+
+
+def save_pairing(
+    state_dir: Path,
+    response: JSONRecord,
+    *,
+    ca_sha256: str,
+    autostart_mode: str,
+    runner: _SubprocessRunner = subprocess.run,
+) -> JSONRecord:
+    ca_pem, client_cert_pem, client_key_pem, pinned, hubs = _validate_pairing_response(
+        response, ca_sha256
+    )
     root = secure_directory(state_dir)
     paths = [root / name for name in _SECRET_NAMES]
     if any(path.exists() or path.is_symlink() for path in paths):
         raise FileExistsError("node credentials already exist")
-    config = {
+    config: JSONRecord = {
         "schema_version": 1, "node_id": response["node_id"],
         "display_name": response.get("display_name"), "hub_addrs": hubs, "ca_sha256": pinned,
         "ca_file": "ca.pem", "client_cert_file": "client.pem", "client_key_file": "client.key",
         "autostart_mode": autostart_mode, "allowed_tunnel_ports": [],
+        "python_executable": sys.executable,
     }
     uv_path = os.environ.get("INFERYARD_UV", "")
     if os.path.isabs(uv_path):
         config["uv_path"] = uv_path
     try:
-        _write_private(root / "ca.pem", response["ca_cert_pem"].encode("utf-8"))
-        _write_private(root / "client.pem", response["client_cert_pem"].encode("utf-8"))
-        _write_private(root / "client.key", response["client_key_pem"].encode("utf-8"))
-        _write_private(root / CONFIG_NAME, (json.dumps(config, indent=2) + "\n").encode())
+        _write_private(root / "ca.pem", ca_pem.encode("utf-8"))
+        _write_private(root / "client.pem", client_cert_pem.encode("utf-8"))
+        _write_private(root / "client.key", client_key_pem.encode("utf-8"))
+        _write_private(root / CONFIG_NAME, (json.dumps(config, indent=2) + "\n").encode("utf-8"))
         if os.name == "nt":
             _restrict_windows([root, *paths], runner=runner)
     except BaseException:
@@ -96,6 +132,22 @@ def save_pairing(
             path.unlink(missing_ok=True)
         raise
     return config
+
+
+def ensure_python_executable(state_dir: Path) -> str:
+    """Persist sys.executable in agent_config.json when missing so Go can invoke rpc_bridge."""
+    root = state_dir.expanduser().resolve()
+    path = root / CONFIG_NAME
+    if not path.is_file() or path.is_symlink():
+        return sys.executable
+    with suppress(OSError, ValueError):
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            existing = raw.get("python_executable")
+            if not isinstance(existing, str) or not existing.strip():
+                raw["python_executable"] = sys.executable
+                _write_private(path, (json.dumps(raw, indent=2) + "\n").encode("utf-8"))
+    return sys.executable
 
 
 def load_config(state_dir: Path) -> dict:

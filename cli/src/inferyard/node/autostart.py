@@ -9,11 +9,25 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard._io import atomic_write_json
 from inferyard.node._common import read_json_dict
+from inferyard.node.autostart_handoff import (
+    AutostartRunner,
+    finalize_autostart_handoff,
+    restore_autostart,
+    restore_linux,
+    snapshot_autostart,
+    switch_autostart_command,
+    switch_linux,
+)
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 WINDOWS_RUN_KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 WINDOWS_RUN_VALUE = "InferYardAgent"
@@ -30,10 +44,21 @@ def agent_command(state_dir: Path, *, windows: bool = False) -> list[str]:
     return [executable, "-m", "inferyard", "agent", "run", "--state-dir", str(state_dir)]
 
 
-def launch_agent(state_dir: Path) -> dict:
+def _resolve_command(
+    state_dir: Path, command: list[str] | None, *, windows: bool = False
+) -> list[str]:
+    if command is None:
+        return agent_command(state_dir, windows=windows)
+    argv = list(command)
+    if not argv or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in argv):
+        raise ValueError("invalid autostart command")
+    return argv
+
+
+def launch_agent(state_dir: Path, command: list[str] | None = None) -> dict[str, str | bool | list[str]]:
     log = str(state_dir / "agent.log")
     return {
-        "Label": "io.inferyard.agent", "ProgramArguments": agent_command(state_dir),
+        "Label": "io.inferyard.agent", "ProgramArguments": _resolve_command(state_dir, command),
         "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Background", "StandardOutPath": log,
         "StandardErrorPath": log,
     }
@@ -46,24 +71,26 @@ def _systemd_quote(value: str, label: str) -> str:
     return f'"{escaped}"'
 
 
-def systemd_unit(state_dir: Path) -> str:
-    cmd = " ".join(_systemd_quote(arg, "ExecStart argument") for arg in agent_command(state_dir))
+def systemd_unit(state_dir: Path, command: list[str] | None = None) -> str:
+    argv = _resolve_command(state_dir, command)
+    cmd = " ".join(_systemd_quote(arg, "ExecStart argument") for arg in argv)
     work_dir = _systemd_quote(str(state_dir), "WorkingDirectory")
     return (
         "[Unit]\nDescription=InferYard Node Agent\nAfter=network-online.target\n\n"
-        "[Service]\nType=simple\n"
+        "[Service]\nType=simple\nKillMode=process\n"
         f"ExecStart={cmd}\nRestart=on-failure\nRestartSec=5\n"
         f"WorkingDirectory={work_dir}\n\n"
         "[Install]\nWantedBy=default.target\n"
     )
 
 
-def fallback_script(state_dir: Path) -> str:
+def fallback_script(state_dir: Path, command: list[str] | None = None) -> str:
+    argv = _resolve_command(state_dir, command)
     log, pid = shlex.quote(str(state_dir / "agent.log")), shlex.quote(str(state_dir / "agent.pid"))
     return (
         "#!/bin/sh\nset -eu\n"
         f'if [ -f {pid} ] && kill -0 "$(cat {pid})" 2>/dev/null; then exit 0; fi\n'
-        f"nohup {shlex.join(agent_command(state_dir))} >> {log} 2>&1 &\n"
+        f"nohup {shlex.join(argv)} >> {log} 2>&1 &\n"
         f"echo $! > {pid}\n"
     )
 
@@ -77,9 +104,11 @@ def windows_run_key(override: str | None = None) -> str:
     return override or os.environ.get("INFERYARD_WINDOWS_RUN_KEY") or WINDOWS_RUN_KEY
 
 
-def windows_run_command(state_dir: Path, *, registry_key: str | None = None) -> list[str]:
-    command = subprocess.list2cmdline(agent_command(state_dir, windows=True))
-    return ["reg", "add", windows_run_key(registry_key), "/v", WINDOWS_RUN_VALUE, "/t", "REG_SZ", "/d", command, "/f"]
+def windows_run_command(
+    state_dir: Path, *, registry_key: str | None = None, command: list[str] | None = None
+) -> list[str]:
+    cmdline = subprocess.list2cmdline(_resolve_command(state_dir, command, windows=True))
+    return ["reg", "add", windows_run_key(registry_key), "/v", WINDOWS_RUN_VALUE, "/t", "REG_SZ", "/d", cmdline, "/f"]
 
 
 def _is_windows() -> bool:
@@ -159,10 +188,16 @@ def _stop_linux_background(state_dir: Path) -> None:
 
 class AutostartManager:
     def __init__(
-        self, state_dir: Path, *, system: str | None = None, runner=subprocess.run,
-        directories: dict[str, Path] | None = None, registry_key: str | None = None, spawner=None,
-    ):
-        self.state_dir = state_dir
+        self,
+        state_dir: Path,
+        *,
+        system: str | None = None,
+        runner: AutostartRunner = subprocess.run,
+        directories: dict[str, Path] | None = None,
+        registry_key: str | None = None,
+        spawner: Callable[[Path], int | None] | None = None,
+    ) -> None:
+        self.state_dir = state_dir.expanduser().resolve()
         self.system = system or platform.system()
         self.runner = runner
         self._explicit_directories = directories is not None
@@ -181,6 +216,32 @@ class AutostartManager:
             self._directory("systemd", _xdg_systemd_dir()) / "inferyard-agent.service",
             self._directory("fallback", self.state_dir) / "start-agent.sh",
         )
+
+    def _has_systemd(self) -> bool:
+        return "systemd" in self.directories or (
+            not self._explicit_directories
+            and "fallback" not in self.directories
+            and Path("/run/systemd/system").is_dir()
+            and shutil.which("systemctl") is not None
+        )
+
+    def snapshot(self) -> JSONRecord:
+        return snapshot_autostart(self)
+
+    def _switch_linux(self, argv: list[str], *, activate: bool) -> JSONRecord:
+        return switch_linux(self, argv, activate=activate)
+
+    def switch_command(self, command: list[str], *, activate: bool = False) -> JSONRecord:
+        return switch_autostart_command(self, command, activate=activate)
+
+    def _restore_linux(self, snapshot: JSONRecord, *, activate: bool) -> JSONRecord:
+        return restore_linux(self, snapshot, activate=activate)
+
+    def restore(self, snapshot: JSONRecord, *, activate: bool = False) -> JSONRecord:
+        return restore_autostart(self, snapshot, activate=activate)
+
+    def finalize_handoff(self, *, activate: bool = True) -> JSONRecord:
+        return finalize_autostart_handoff(self, activate=activate)
 
     def install(self, *, activate: bool = True) -> dict:
         self.state_dir.mkdir(parents=True, exist_ok=True)

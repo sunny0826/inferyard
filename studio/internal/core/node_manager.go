@@ -193,6 +193,9 @@ func (m *NodeManager) nodes() []NodeSnapshot {
 		out = append(out, snapshot)
 	}
 	m.mu.RUnlock()
+	for i := 1; i < len(out); i++ {
+		m.enrichNodeSnapshot(&out[i])
+	}
 	return out
 }
 
@@ -263,6 +266,7 @@ func (s *Service) Node(nodeID string) (NodeSnapshot, *ApiError) {
 	}
 	snapshot := snapshotRemoteRuntime(rt)
 	snapshot.Record = record
+	s.nodes.enrichNodeSnapshot(&snapshot)
 	return snapshot, nil
 }
 

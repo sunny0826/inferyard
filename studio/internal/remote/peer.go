@@ -40,6 +40,8 @@ func newNodePeer(h *hub, nodeID string, conn *tls.Conn, reader *bufio.Reader) *n
 
 func (p *nodePeer) NodeID() string { return p.nodeID }
 
+func (p *nodePeer) ProtocolVersion() int { return ProtocolVersion }
+
 func (p *nodePeer) Info() NodePeerInfo {
 	p.infoMu.RLock()
 	defer p.infoMu.RUnlock()
@@ -66,54 +68,83 @@ func (p *nodePeer) Call(ctx context.Context, method string, params any, result a
 	if method == "" {
 		return fmt.Errorf("RPC method is required")
 	}
-	if !p.Connected() {
-		return ErrPeerOffline
-	}
-	requestID, err := randomID("rpc-")
+	rawParams, err := marshalRPCParams(params)
 	if err != nil {
 		return err
 	}
-	var rawParams json.RawMessage
-	if params != nil {
-		rawParams, err = json.Marshal(params)
-		if err != nil {
-			return err
-		}
+	requestID, responseCh, err := p.registerPendingCall()
+	if err != nil {
+		return err
 	}
-	responseCh := make(chan rpcResponse, 1)
-	p.pendingMu.Lock()
-	if !p.Connected() {
-		p.pendingMu.Unlock()
-		return ErrPeerOffline
-	}
-	p.pending[requestID] = responseCh
-	p.pendingMu.Unlock()
 	defer p.removePending(requestID)
 	if err := p.writeFrame(wireFrame{ID: requestID, Method: method, Params: rawParams}); err != nil {
 		return err
 	}
+	return p.waitCallResponse(ctx, responseCh, result)
+}
+
+func (p *nodePeer) registerPendingCall() (string, chan rpcResponse, error) {
+	if !p.Connected() {
+		return "", nil, ErrPeerOffline
+	}
+	requestID, err := randomID("rpc-")
+	if err != nil {
+		return "", nil, err
+	}
+	responseCh := make(chan rpcResponse, 1)
+	p.pendingMu.Lock()
+	defer p.pendingMu.Unlock()
+	if !p.Connected() {
+		return "", nil, ErrPeerOffline
+	}
+	p.pending[requestID] = responseCh
+	return requestID, responseCh, nil
+}
+
+func (p *nodePeer) waitCallResponse(ctx context.Context, responseCh <-chan rpcResponse, result any) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-p.done:
 		return ErrPeerOffline
 	case response := <-responseCh:
-		if response.err != nil {
-			return response.err
-		}
-		if result != nil && len(response.result) > 0 {
-			if err := json.Unmarshal(response.result, result); err != nil {
-				return fmt.Errorf("decode RPC result: %w", err)
-			}
-		}
-		return nil
+		return decodeRPCResponse(response, result)
 	}
+}
+
+func marshalRPCParams(params any) (json.RawMessage, error) {
+	if params == nil {
+		return nil, nil
+	}
+	return json.Marshal(params)
+}
+
+func decodeRPCResponse(response rpcResponse, result any) error {
+	if response.err != nil {
+		return response.err
+	}
+	if result != nil && len(response.result) > 0 {
+		if err := json.Unmarshal(response.result, result); err != nil {
+			return fmt.Errorf("decode RPC result: %w", err)
+		}
+	}
+	return nil
 }
 
 func (p *nodePeer) Close() error {
 	err := p.conn.Close()
 	p.shutdown("closed")
 	return err
+}
+
+func (p *nodePeer) openTunnel(streamID string, targetPort int, serviceID string) error {
+	data, err := json.Marshal(map[string]any{
+		"stream_id": streamID, "target_port": targetPort, "service_id": serviceID,
+	})
+	if err != nil {
+		return err
+	}
+	return p.writeFrame(wireFrame{Event: EventOpenTunnel, Data: data})
 }
 
 const (

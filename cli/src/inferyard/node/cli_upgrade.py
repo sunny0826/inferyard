@@ -6,20 +6,56 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal, Protocol
 
+from inferyard.node.credentials import default_state_dir
 from inferyard.node.diagnostics import extract_subprocess_error
 from inferyard.node.engine_ops import find_uv
 from inferyard.provisioning.http_client import resolve_effective_proxy_origin, validate_proxy_origin
 from inferyard.provisioning.preparation_io import PreparationError
 from inferyard.provisioning.system_proxy import apply_subprocess_proxy_env
 
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
+
 _VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,63}\Z")
 
 
+class _UpgradeRunner(Protocol):
+    def __call__(
+        self,
+        cmd: list[str],
+        /,
+        *,
+        check: bool = False,
+        env: dict[str, str] | None = None,
+        capture_output: bool = False,
+        text: Literal[True],
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]: ...
+
+
+def _unsupported_details(state_dir: Path | None) -> JSONRecord:
+    resolved_dir = (
+        state_dir.expanduser().resolve() if state_dir is not None else default_state_dir()
+    )
+    default_dir = (Path.home() / ".inferyard" / "node").resolve()
+    return {
+        "state_dir": str(resolved_dir),
+        "default_state_dir": resolved_dir == default_dir,
+    }
+
+
 def upgrade_cli(
-    params: dict, *, uv_path: str | None = None, runner=subprocess.run, uv_finder=find_uv
-) -> dict:
+    params: JSONRecord,
+    *,
+    uv_path: str | None = None,
+    state_dir: Path | None = None,
+    runner: _UpgradeRunner = subprocess.run,
+    uv_finder: Callable[[], str | None] = find_uv,
+) -> dict[str, str]:
     from inferyard.node.rpc import RPCError
 
     version = params.get("version")
@@ -45,7 +81,11 @@ def upgrade_cli(
     apply_subprocess_proxy_env(env, proxy)
     tool_dir = Path(_run(runner, [uv, "tool", "dir", "--color", "never"], env).strip())
     if Path(sys.prefix).resolve() != (tool_dir / "inferyard").resolve():
-        raise RPCError("cli_upgrade_unsupported", "agent is not running from a uv tool install")
+        raise RPCError(
+            "cli_upgrade_unsupported",
+            "agent is not running from a uv tool install",
+            details=_unsupported_details(state_dir),
+        )
     _run(
         runner,
         [uv, "tool", "install", "--color", "never", "--python", "3.15", "--upgrade", f"inferyard=={version}"],
@@ -54,7 +94,7 @@ def upgrade_cli(
     return {"state": "restarting", "version": version}
 
 
-def _run(runner, cmd: list[str], env: dict) -> str:
+def _run(runner: _UpgradeRunner, cmd: list[str], env: dict[str, str]) -> str:
     from inferyard.node.rpc import RPCError
 
     try:

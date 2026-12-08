@@ -200,6 +200,23 @@ jobs:
           --target "$TARGET"
           --source-commit "$SOURCE_COMMIT"
           --out "dist/studio-$TARGET"
+      - name: Build and smoke-test standalone inferyardd binary
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          binary="dist/studio-${TARGET}/inferyardd-v${VERSION}-${TARGET}"
+          if [ "$TARGET" = windows-amd64 ]; then binary="${binary}.exe"; fi
+          mkdir -p "$(dirname "$binary")"
+          mise exec -- go build -ldflags "-X main.version=${VERSION}" -o "$binary" ./cmd/inferyardd
+          output="$("$binary" --version | tr -d '\r')"
+          expected="inferyardd ${VERSION}"
+          if [ "$output" != "$expected" ]; then
+            echo "Expected inferyardd --version '$expected', got '$output'" >&2
+            exit 1
+          fi
       - name: Mount and check macOS DMG
         if: matrix.target == 'darwin-arm64'
         shell: bash
@@ -271,6 +288,8 @@ jobs:
             studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.dmg
             studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.exe
             studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.tar.gz
+            studio/dist/studio-${{ matrix.target }}/inferyardd-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}
+            studio/dist/studio-${{ matrix.target }}/inferyardd-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.exe
           retention-days: 1
           if-no-files-found: error
 
