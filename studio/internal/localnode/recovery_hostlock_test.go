@@ -3,6 +3,7 @@ package localnode
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -28,6 +29,7 @@ func TestHostLockBooleanPrecheck(t *testing.T) {
 		t.Fatalf("start daemon: %v", err)
 	}
 	defer func() { _ = d.Close() }()
+	ctx := context.Background()
 	c := mustDial(t, d.SocketPath())
 
 	// 1. Clean state file retaining lingering dirty_token (exact HostLock.clean() state) -> ALLOWED.
@@ -35,7 +37,7 @@ func TestHostLockBooleanPrecheck(t *testing.T) {
 	if err := os.WriteFile(statePath, []byte(cleanPayload), 0o600); err != nil {
 		t.Fatalf("write clean state: %v", err)
 	}
-	res, err := c.CheckHostLock()
+	res, err := c.CheckHostLock(ctx)
 	if err != nil || !res.Allowed || res.Dirty || res.DirtyToken != "prior-token-123" {
 		t.Fatalf("expected clean state with lingering dirty_token to be ALLOWED, got %+v err=%v", res, err)
 	}
@@ -45,7 +47,7 @@ func TestHostLockBooleanPrecheck(t *testing.T) {
 	if err := os.WriteFile(statePath, []byte(dirtyPayload), 0o600); err != nil {
 		t.Fatalf("write dirty state: %v", err)
 	}
-	res, err = c.CheckHostLock()
+	res, err = c.CheckHostLock(ctx)
 	if err != nil || res.Allowed || !res.Dirty || res.Reason != "host_state_dirty" {
 		t.Fatalf("expected dirty=true to be BLOCKED (host_state_dirty), got %+v err=%v", res, err)
 	}
@@ -58,7 +60,7 @@ func TestHostLockBooleanPrecheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire external host lock: %v", err)
 	}
-	res, err = c.CheckHostLock()
+	res, err = c.CheckHostLock(ctx)
 	if err != nil || res.Allowed || res.Reason != "host_lock_held" {
 		_ = extLock.Close()
 		t.Fatalf("expected held external lock to be BLOCKED (host_lock_held), got %+v err=%v", res, err)
@@ -66,7 +68,7 @@ func TestHostLockBooleanPrecheck(t *testing.T) {
 	if err := extLock.Close(); err != nil {
 		t.Fatalf("release external host lock: %v", err)
 	}
-	res, err = c.CheckHostLock()
+	res, err = c.CheckHostLock(ctx)
 	if err != nil || !res.Allowed {
 		t.Fatalf("expected admission ALLOWED after lock release, got %+v err=%v", res, err)
 	}
@@ -81,7 +83,7 @@ func TestHostLockBooleanPrecheck(t *testing.T) {
 		if err := os.WriteFile(statePath, []byte(raw), 0o600); err != nil {
 			t.Fatalf("write %s state: %v", name, err)
 		}
-		res, err = c.CheckHostLock()
+		res, err = c.CheckHostLock(ctx)
 		if err != nil || res.Allowed {
 			t.Fatalf("%s: expected fail-closed BLOCKED, got %+v err=%v", name, res, err)
 		}

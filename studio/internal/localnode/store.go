@@ -173,19 +173,34 @@ func (s *Store) UpsertService(ctx context.Context, rec ServiceRecord) error {
 			start_ticks = excluded.start_ticks,
 			retention = excluded.retention,
 			state = excluded.state,
+			created_at = excluded.created_at,
 			updated_at = excluded.updated_at;
 	`, rec.ServiceID, rec.OwnerClientID, rec.OwnerKind, rec.Cmd, string(argsJSON),
 		rec.PID, rec.StartTicks, rec.Retention, rec.State, rec.CreatedAt, rec.UpdatedAt)
 	return err
 }
 
-// UpdateServiceState updates a service row's state and updated_at timestamp.
-func (s *Store) UpdateServiceState(ctx context.Context, serviceID, state, updatedAt string) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE services SET state = ?, updated_at = ? WHERE service_id = ?;`,
-		state, updatedAt, serviceID,
+// UpdateServiceStateIfMatch updates a service row's state and updated_at ONLY when the
+// persisted row still matches the exact (service_id, pid, start_ticks) identity.
+// Returns true if a row was updated, or false when the row belongs to a different process.
+func (s *Store) UpdateServiceStateIfMatch(
+	ctx context.Context,
+	serviceID string,
+	pid, startTicks int64,
+	state, updatedAt string,
+) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE services SET state = ?, updated_at = ? WHERE service_id = ? AND pid = ? AND start_ticks = ?;`,
+		state, updatedAt, serviceID, pid, startTicks,
 	)
-	return err
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
 }
 
 // GetService returns one service record from SQLite.

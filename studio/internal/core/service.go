@@ -169,7 +169,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	}
 	nodes, err := newNodeManager(s, o.RemoteHub)
 	if err != nil {
-		localOwner.disconnect(false)
+		_ = localOwner.disconnect(ctx, false)
 		cleanupOnErr(cancel)
 		return nil, err
 	}

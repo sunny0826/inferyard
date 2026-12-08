@@ -12,6 +12,7 @@ import (
 )
 
 type connSession struct {
+	connID               uint64
 	clientID             string
 	clientKind           string
 	gracefulDisconnected bool
@@ -47,13 +48,14 @@ func (d *Daemon) acceptLoop() {
 			}
 			continue
 		}
-		cc := &clientConn{conn: conn}
 		d.mu.Lock()
 		if d.closing {
 			d.mu.Unlock()
 			_ = conn.Close()
 			return
 		}
+		d.nextConnID++
+		cc := &clientConn{id: d.nextConnID, conn: conn}
 		d.conns[cc] = struct{}{}
 		d.wg.Add(1)
 		d.mu.Unlock()
@@ -62,16 +64,21 @@ func (d *Daemon) acceptLoop() {
 }
 
 func (d *Daemon) serveConn(cc *clientConn) {
-	sess := &connSession{}
+	sess := &connSession{connID: cc.id}
 	defer func() {
 		_ = cc.conn.Close()
 		d.mu.Lock()
 		delete(d.conns, cc)
 		closing := d.closing
+		if closing && sess.clientID != "" {
+			if ownerConnID, ok := d.activeClients[sess.clientID]; ok && ownerConnID == sess.connID {
+				delete(d.activeClients, sess.clientID)
+			}
+		}
 		d.mu.Unlock()
 
 		if sess.clientID != "" && !sess.gracefulDisconnected && !closing {
-			_, _ = d.handleDisconnect(sess.clientID, sess.clientKind, false, true)
+			_, _ = d.handleDisconnect(sess.connID, sess.clientID, sess.clientKind, false, true)
 		}
 		d.wg.Done()
 	}()
@@ -112,7 +119,7 @@ func (d *Daemon) handlePing(_ *connSession, _ json.RawMessage) (any, error) {
 	}
 	pid := int64(os.Getpid())
 	ticks, _ := d.ops.readTicks(pid)
-	return PingResult{PID: pid, StartTicks: ticks, DBIntegrity: integrity}, nil
+	return PingResult{PID: pid, StartTicks: ticks, Revision: d.currentRevision(), DBIntegrity: integrity}, nil
 }
 
 func (d *Daemon) handleStatus(_ *connSession, _ json.RawMessage) (any, error) {
@@ -127,8 +134,18 @@ func (d *Daemon) handleRegisterClient(sess *connSession, raw json.RawMessage) (a
 	if params.ClientID == "" || (params.ClientKind != ClientKindStudio && params.ClientKind != ClientKindCLI) {
 		return nil, fmt.Errorf("invalid register params")
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if sess.clientID != "" && sess.clientID != params.ClientID && !sess.gracefulDisconnected {
+		return nil, fmt.Errorf("connection already registered as %s", sess.clientID)
+	}
+	if ownerConnID, exists := d.activeClients[params.ClientID]; exists && ownerConnID != sess.connID {
+		return nil, fmt.Errorf("%w: %s", ErrClientIDInUse, params.ClientID)
+	}
+	d.activeClients[params.ClientID] = sess.connID
 	sess.clientID = params.ClientID
 	sess.clientKind = params.ClientKind
+	sess.gracefulDisconnected = false
 	return RegisterClientResult(params), nil
 }
 
@@ -211,6 +228,7 @@ func (d *Daemon) handleEnqueueJob(sess *connSession, raw json.RawMessage) (any, 
 	if err != nil {
 		return nil, err
 	}
+	d.bumpRevision()
 	return job, nil
 }
 
@@ -225,7 +243,11 @@ func (d *Daemon) handleCancelJob(_ *connSession, raw json.RawMessage) (any, erro
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	job, err := d.store.CancelJob(ctx, params.JobID, nowRFC3339())
 	cancel()
-	return job, err
+	if err != nil {
+		return nil, err
+	}
+	d.bumpRevision()
+	return job, nil
 }
 
 func (d *Daemon) handleListJobs(_ *connSession, _ json.RawMessage) (any, error) {
@@ -243,18 +265,18 @@ func (d *Daemon) handleClientDisconnect(sess *connSession, raw json.RawMessage) 
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return nil, err
 	}
+	if sess.clientID == "" {
+		return nil, fmt.Errorf("client not registered")
+	}
 	clientID := params.ClientID
 	if clientID == "" {
 		clientID = sess.clientID
 	}
-	if clientID == "" {
-		return nil, fmt.Errorf("client_id is required")
-	}
-	if sess.clientID != "" && clientID != sess.clientID {
+	if clientID != sess.clientID {
 		return nil, fmt.Errorf("client_id mismatch")
 	}
 	sess.gracefulDisconnected = true
-	return d.handleDisconnect(clientID, sess.clientKind, params.StopOwnedServices, false)
+	return d.handleDisconnect(sess.connID, clientID, sess.clientKind, params.StopOwnedServices, false)
 }
 
 func (d *Daemon) handleCheckHostLock(_ *connSession, _ json.RawMessage) (any, error) {

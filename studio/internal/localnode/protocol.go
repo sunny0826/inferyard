@@ -61,6 +61,10 @@ var (
 	ErrJobAlreadyExists = errors.New("job_already_exists")
 	// ErrSocketPathTooLong indicates a Unix domain socket path exceeds sun_path limits.
 	ErrSocketPathTooLong = errors.New("socket_path_too_long")
+	// ErrCredentialArgumentForbidden indicates a service start attempted to pass credentials via CLI arguments.
+	ErrCredentialArgumentForbidden = errors.New("credential_argument_forbidden")
+	// ErrClientIDInUse indicates another live connection already owns the requested client_id.
+	ErrClientIDInUse = errors.New("client_id_in_use")
 )
 
 // RPCRequest is a length-prefixed JSON envelope sent from client to daemon.
@@ -126,8 +130,9 @@ type ClientDisconnectParams struct {
 }
 
 type ClientDisconnectResult struct {
-	StoppedServiceIDs []string `json:"stopped_service_ids"`
-	CancelledJobIDs   []string `json:"cancelled_job_ids"`
+	StoppedServiceIDs []string          `json:"stopped_service_ids"`
+	FailedServices    map[string]string `json:"failed_services,omitempty"`
+	CancelledJobIDs   []string          `json:"cancelled_job_ids"`
 }
 
 type ServiceRecord struct {
@@ -166,6 +171,7 @@ type ListJobsResult struct {
 type PingResult struct {
 	PID         int64  `json:"pid"`
 	StartTicks  int64  `json:"start_ticks"`
+	Revision    uint64 `json:"revision"`
 	DBIntegrity string `json:"db_integrity"`
 }
 
@@ -173,6 +179,7 @@ type PingResult struct {
 type StatusResult struct {
 	PID                 int64               `json:"pid"`
 	StartTicks          int64               `json:"start_ticks"`
+	Revision            uint64              `json:"revision"`
 	StateDir            string              `json:"state_dir"`
 	SocketPath          string              `json:"socket_path"`
 	DBIntegrity         string              `json:"db_integrity"`

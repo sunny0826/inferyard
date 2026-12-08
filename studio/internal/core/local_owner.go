@@ -3,18 +3,24 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"inferyard/studio/internal/localnode"
 	"strings"
 	"sync"
+	"time"
 )
 
 // localOwnerBridge owns Studio's isolated connection to the single local inferyardd daemon.
 // Its mutex is strictly a leaf lock guarding only local bridge state and never nests with Service.mu.
 type localOwnerBridge struct {
-	mu       sync.Mutex
-	clientID string
-	client   *localnode.Client
-	closed   bool
+	mu           sync.Mutex
+	clientID     string
+	client       *localnode.Client
+	closed       bool
+	hasObserved  bool
+	lastPID      int64
+	lastTicks    int64
+	lastRevision uint64
 }
 
 func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOwnerBridge, error) {
@@ -26,7 +32,7 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 		return nil, err
 	}
 	clientID := "studio-" + uuid()
-	if _, err := client.RegisterClient(clientID, localnode.ClientKindStudio); err != nil {
+	if _, err := client.RegisterClient(ctx, clientID, localnode.ClientKindStudio); err != nil {
 		_ = client.Close()
 		return nil, err
 	}
@@ -51,14 +57,53 @@ func (b *localOwnerBridge) activeClient(ctx context.Context) (*localnode.Client,
 	return client, clientID, nil
 }
 
-func (b *localOwnerBridge) disconnect(stopOwned bool) {
+func (b *localOwnerBridge) observePing(ping localnode.PingResult) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.hasObserved || b.lastPID != ping.PID || b.lastTicks != ping.StartTicks {
+		b.hasObserved = true
+		b.lastPID = ping.PID
+		b.lastTicks = ping.StartTicks
+		b.lastRevision = ping.Revision
+		return true
+	}
+	if ping.Revision > b.lastRevision {
+		b.lastRevision = ping.Revision
+		return true
+	}
+	return false
+}
+
+func (b *localOwnerBridge) syncBusIfChanged(ctx context.Context, bus *EventBus) error {
 	if b == nil {
-		return
+		return nil
+	}
+	client, _, apiErr := b.activeClient(ctx)
+	if apiErr != nil {
+		return apiErr
+	}
+	ping, err := client.Ping(ctx)
+	if err != nil {
+		return localOwnerRPCError(err)
+	}
+	if b.observePing(ping) && bus != nil {
+		_ = bus.Publish("services.state", map[string]any{
+			"source":     "local_owner",
+			"daemon_pid": ping.PID,
+			"revision":   ping.Revision,
+		})
+	}
+	return nil
+}
+
+func (b *localOwnerBridge) disconnect(ctx context.Context, stopOwned bool) error {
+	if b == nil {
+		return nil
 	}
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
-		return
+		return nil
 	}
 	b.closed = true
 	client := b.client
@@ -66,10 +111,23 @@ func (b *localOwnerBridge) disconnect(stopOwned bool) {
 	b.client = nil
 	b.mu.Unlock()
 
-	if client != nil {
-		_, _ = client.ClientDisconnect(clientID, stopOwned)
-		_ = client.Close()
+	if client == nil {
+		return nil
 	}
+	defer func() { _ = client.Close() }()
+	if ctx == nil || ctx.Err() != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+	}
+	res, err := client.ClientDisconnect(ctx, clientID, stopOwned)
+	if err != nil {
+		return fmt.Errorf("local owner disconnect: %w", err)
+	}
+	if len(res.FailedServices) > 0 {
+		return fmt.Errorf("local owner disconnect failed to stop %d service(s): %v", len(res.FailedServices), res.FailedServices)
+	}
+	return nil
 }
 
 func (s *Service) activeLocalOwner(ctx context.Context) (*localnode.Client, string, *ApiError) {
@@ -90,7 +148,7 @@ func (s *Service) LocalOwnerStatus(ctx context.Context) (localnode.StatusResult,
 	if apiErr != nil {
 		return localnode.StatusResult{}, apiErr
 	}
-	status, err := client.Status()
+	status, err := client.Status(ctx)
 	if err != nil {
 		return localnode.StatusResult{}, localOwnerRPCError(err)
 	}
@@ -103,7 +161,7 @@ func (s *Service) StartLocalOwnedService(ctx context.Context, req localnode.Star
 	if apiErr != nil {
 		return localnode.ServiceRecord{}, apiErr
 	}
-	rec, err := client.StartService(req)
+	rec, err := client.StartService(ctx, req)
 	if err != nil {
 		return localnode.ServiceRecord{}, localOwnerRPCError(err)
 	}
@@ -121,7 +179,7 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 	if apiErr != nil {
 		return localnode.ServiceRecord{}, apiErr
 	}
-	rec, err := client.StopService(id)
+	rec, err := client.StopService(ctx, id)
 	if err != nil {
 		return rec, localOwnerRPCError(err)
 	}
@@ -135,7 +193,7 @@ func (s *Service) ListLocalOwnedServices(ctx context.Context) ([]localnode.Servi
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	services, err := client.ListServices()
+	services, err := client.ListServices(ctx)
 	if err != nil {
 		return nil, localOwnerRPCError(err)
 	}
@@ -155,7 +213,7 @@ func (s *Service) EnqueueLocalOwnedJob(ctx context.Context, jobID string) (local
 	if apiErr != nil {
 		return localnode.JobRecord{}, apiErr
 	}
-	job, err := client.EnqueueJob(id, clientID)
+	job, err := client.EnqueueJob(ctx, id, clientID)
 	if err != nil {
 		return localnode.JobRecord{}, localOwnerRPCError(err)
 	}
@@ -173,7 +231,7 @@ func (s *Service) CancelLocalOwnedJob(ctx context.Context, jobID string) (localn
 	if apiErr != nil {
 		return localnode.JobRecord{}, apiErr
 	}
-	job, err := client.CancelJob(id)
+	job, err := client.CancelJob(ctx, id)
 	if err != nil {
 		return localnode.JobRecord{}, localOwnerRPCError(err)
 	}
@@ -187,7 +245,7 @@ func (s *Service) ListLocalOwnedJobs(ctx context.Context) ([]localnode.JobRecord
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	jobs, err := client.ListJobs()
+	jobs, err := client.ListJobs(ctx)
 	if err != nil {
 		return nil, localOwnerRPCError(err)
 	}
@@ -203,7 +261,7 @@ func (s *Service) CheckLocalHostLock(ctx context.Context) (localnode.HostLockChe
 	if apiErr != nil {
 		return localnode.HostLockCheckResult{}, apiErr
 	}
-	res, err := client.CheckHostLock()
+	res, err := client.CheckHostLock(ctx)
 	if err != nil {
 		return localnode.HostLockCheckResult{}, localOwnerRPCError(err)
 	}
@@ -229,6 +287,16 @@ func (s *Service) publishLocalOwnedJobState(job localnode.JobRecord) {
 }
 
 func (s *Service) mergeLocalOwnerIntoSlice(slice *NodeRuntimeSlice) error {
+	client, _, apiErr := s.activeLocalOwner(s.ctx)
+	if apiErr != nil {
+		return apiErr
+	}
+	ping, err := client.Ping(s.ctx)
+	if err != nil {
+		return localOwnerRPCError(err)
+	}
+	s.localOwner.observePing(ping)
+
 	services, apiErr := s.ListLocalOwnedServices(s.ctx)
 	if apiErr != nil {
 		return apiErr
@@ -246,16 +314,16 @@ func mergeLocalOwnedServices(existing []EngineState, owned []localnode.ServiceRe
 	if len(owned) == 0 {
 		return existing
 	}
-	ownedIDs := make(map[string]struct{}, len(owned))
+	activeOwnedIDs := make(map[string]struct{}, len(owned))
 	out := make([]EngineState, 0, len(owned)+len(existing))
 	for _, rec := range owned {
-		ownedIDs[rec.ServiceID] = struct{}{}
 		if rec.State == localnode.ServiceStateRunning || rec.State == localnode.ServiceStateStarting {
+			activeOwnedIDs[rec.ServiceID] = struct{}{}
 			out = append(out, projectLocalOwnedService(rec))
 		}
 	}
 	for _, svc := range existing {
-		if _, dup := ownedIDs[svc.ServiceID]; !dup {
+		if _, dup := activeOwnedIDs[svc.ServiceID]; !dup {
 			out = append(out, svc)
 		}
 	}
@@ -324,14 +392,20 @@ func localOwnerRPCError(err error) *ApiError {
 		return Err("cancelled")
 	}
 	msg := err.Error()
-	if strings.Contains(msg, localnode.ErrIdentityUnverified.Error()) {
-		return apiErrorWithDetail(localnode.ErrIdentityUnverified.Error(), msg)
+	for _, code := range []string{
+		localnode.ErrIdentityUnverified.Error(),
+		localnode.ErrCredentialArgumentForbidden.Error(),
+	} {
+		if strings.Contains(msg, code) {
+			return apiErrorWithDetail(code, msg)
+		}
 	}
 	for _, reason := range []string{
 		localnode.ErrServiceAlreadyRunning.Error(),
 		localnode.ErrServiceStarting.Error(),
 		localnode.ErrServiceNotRunning.Error(),
 		localnode.ErrJobAlreadyExists.Error(),
+		localnode.ErrClientIDInUse.Error(),
 	} {
 		if strings.Contains(msg, reason) {
 			return Conflict(reason)

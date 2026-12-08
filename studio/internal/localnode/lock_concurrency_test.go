@@ -35,12 +35,13 @@ func TestConcurrentStartSameServiceIDSingleProcess(t *testing.T) {
 	}
 	defer func() { _ = d.Close() }()
 
+	bg := context.Background()
 	c1 := mustDial(t, d.SocketPath())
 	c2 := mustDial(t, d.SocketPath())
-	if _, err := c1.RegisterClient("client-a", ClientKindStudio); err != nil {
+	if _, err := c1.RegisterClient(bg, "client-a", ClientKindStudio); err != nil {
 		t.Fatalf("register client-a: %v", err)
 	}
-	if _, err := c2.RegisterClient("client-b", ClientKindCLI); err != nil {
+	if _, err := c2.RegisterClient(bg, "client-b", ClientKindCLI); err != nil {
 		t.Fatalf("register client-b: %v", err)
 	}
 
@@ -61,7 +62,7 @@ func TestConcurrentStartSameServiceIDSingleProcess(t *testing.T) {
 			go func(i int, cl *Client) {
 				defer wg.Done()
 				<-ready
-				rec, startErr := cl.StartService(params)
+				rec, startErr := cl.StartService(bg, params)
 				outcomes[i] = startOutcome{rec: rec, err: startErr}
 			}(idx, client)
 		}
@@ -105,7 +106,7 @@ func TestConcurrentStartSameServiceIDSingleProcess(t *testing.T) {
 			t.Fatalf("iter %d: SQLite row mismatch want pid=%d ticks=%d running, got %+v", iter, winner.PID, winner.StartTicks, stored)
 		}
 
-		stopped, err := c1.StopService(serviceID)
+		stopped, err := c1.StopService(bg, serviceID)
 		if err != nil || stopped.State != ServiceStateStopped {
 			t.Fatalf("iter %d: stop service failed rec=%+v err=%v", iter, stopped, err)
 		}
@@ -136,13 +137,13 @@ func TestConcurrentStartSameServiceIDSingleProcess(t *testing.T) {
 		defer func() { _ = dFail.Close() }()
 
 		cl := mustDial(t, dFail.SocketPath())
-		if _, err := cl.RegisterClient("client-fail", ClientKindCLI); err != nil {
+		if _, err := cl.RegisterClient(bg, "client-fail", ClientKindCLI); err != nil {
 			t.Fatalf("register: %v", err)
 		}
 		if err := dFail.Store().Close(); err != nil {
 			t.Fatalf("close store to force persist error: %v", err)
 		}
-		if _, err := cl.StartService(helperStartParams(t, "svc-persist-fail", RetentionKeepOnExit, false)); err == nil {
+		if _, err := cl.StartService(bg, helperStartParams(t, "svc-persist-fail", RetentionKeepOnExit, false)); err == nil {
 			t.Fatal("expected StartService to fail when SQLite store is closed")
 		}
 		pid := lastSpawnPID.Load()
@@ -183,7 +184,7 @@ func TestSingleInstanceLockAndSocketPermissions(t *testing.T) {
 	}
 
 	c := mustDial(t, d1.SocketPath())
-	ping, err := c.Ping()
+	ping, err := c.Ping(context.Background())
 	if err != nil || ping.DBIntegrity != "ok" {
 		t.Fatalf("primary daemon disrupted by competing attempt: ping=%+v err=%v", ping, err)
 	}
@@ -271,7 +272,7 @@ func TestEnsureDaemonConcurrentAutoStart(t *testing.T) {
 				outcomes[idx] = dialOutcome{err: err}
 				return
 			}
-			ping, err := c.Ping()
+			ping, err := c.Ping(ctx)
 			outcomes[idx] = dialOutcome{client: c, ping: ping, err: err}
 		}(i)
 	}

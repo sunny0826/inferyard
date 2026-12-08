@@ -54,7 +54,7 @@ func dialAndPing(ctx context.Context, sockPath string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := c.Ping(); err != nil {
+	if _, err := c.Ping(ctx); err != nil {
 		_ = c.Close()
 		return nil, err
 	}

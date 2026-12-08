@@ -141,6 +141,11 @@ func (s *Service) PollRuntimeDelta(nodeID string, afterCursor uint64) (RuntimeDe
 	if s.Bus == nil {
 		return s.reprojectRuntimeDelta(targetID, true, "no_bus", 0)
 	}
+	if targetID == LocalNodeID && s.localOwner != nil {
+		if err := s.localOwner.syncBusIfChanged(s.ctx, s.Bus); err != nil {
+			return RuntimeDelta{NodeID: targetID, NextCursor: afterCursor}, err
+		}
+	}
 	events, overflow, latest := s.Bus.After(afterCursor)
 	if overflow {
 		return s.reprojectRuntimeDelta(targetID, true, "cursor_expired", latest)

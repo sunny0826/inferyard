@@ -3,9 +3,11 @@ package localnode
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
+	"strings"
 	"time"
+
+	"inferyard/studio/internal/core/proctree"
 )
 
 type spawnedProcess struct {
@@ -44,7 +46,7 @@ func (d *Daemon) startService(clientID, clientKind string, params StartServicePa
 
 	ms, snapshot, err := d.commitStartedService(params, clientID, rec)
 	if err != nil {
-		d.markServiceAborted(params.ServiceID)
+		d.markServiceAborted(params.ServiceID, spawned.pid, spawned.ticks)
 		return ServiceRecord{}, err
 	}
 	committed = true
@@ -59,6 +61,23 @@ func validateStartParams(params StartServiceParams) error {
 	if params.Retention != RetentionKeepOnExit && params.Retention != RetentionStopWithOwner {
 		return fmt.Errorf("invalid retention: %q", params.Retention)
 	}
+	if proctree.HasEmbeddedURLCredentials(params.Cmd) {
+		return fmt.Errorf("%w: credential value in command", ErrCredentialArgumentForbidden)
+	}
+	return validateServiceArgsCredentials(params.Args)
+}
+
+func validateServiceArgsCredentials(args []string) error {
+	for _, arg := range args {
+		option, val, _ := strings.Cut(strings.ToLower(strings.TrimSpace(arg)), "=")
+		switch option {
+		case "--api-key", "--api-key-file", "--password", "--token", "-hft", "--hf-token":
+			return fmt.Errorf("%w: forbidden argument %q", ErrCredentialArgumentForbidden, option)
+		}
+		if strings.HasPrefix(option, "sk-") || strings.HasPrefix(val, "sk-") || proctree.HasEmbeddedURLCredentials(arg) {
+			return fmt.Errorf("%w: credential value in arguments", ErrCredentialArgumentForbidden)
+		}
+	}
 	return nil
 }
 
@@ -71,8 +90,13 @@ func (d *Daemon) reserveServiceStart(serviceID string) error {
 	if _, reserved := d.starting[serviceID]; reserved {
 		return fmt.Errorf("%w: %s", ErrServiceStarting, serviceID)
 	}
-	if _, exists := d.services[serviceID]; exists {
-		return fmt.Errorf("%w: %s", ErrServiceAlreadyRunning, serviceID)
+	if ms, exists := d.services[serviceID]; exists {
+		if ms.rec.State == ServiceStateIdentityUnverified {
+			return fmt.Errorf("%w: %s", ErrIdentityUnverified, serviceID)
+		}
+		if ms.rec.State == ServiceStateStarting || ms.rec.State == ServiceStateRunning {
+			return fmt.Errorf("%w: %s", ErrServiceAlreadyRunning, serviceID)
+		}
 	}
 	d.starting[serviceID] = struct{}{}
 	return nil
@@ -86,9 +110,7 @@ func (d *Daemon) releaseServiceStart(serviceID string) {
 
 func (d *Daemon) spawnChildProcess(params StartServiceParams) (*spawnedProcess, error) {
 	cmd := exec.Command(params.Cmd, params.Args...)
-	if len(params.Env) > 0 {
-		cmd.Env = append(os.Environ(), params.Env...)
-	}
+	cmd.Env = scrubbedChildEnv(params.Env)
 	if err := d.ops.isolate(cmd); err != nil {
 		return nil, fmt.Errorf("isolate child process: %w", err)
 	}
@@ -150,13 +172,15 @@ func (d *Daemon) commitStartedService(params StartServiceParams, clientID string
 	}
 	d.services[params.ServiceID] = ms
 	delete(d.starting, params.ServiceID)
+	d.bumpRevisionLocked()
 	return ms, snapshotService(ms), nil
 }
 
-func (d *Daemon) markServiceAborted(serviceID string) {
+func (d *Daemon) markServiceAborted(serviceID string, pid, ticks int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = d.store.UpdateServiceState(ctx, serviceID, ServiceStateStopped, nowRFC3339())
+	_, _ = d.store.UpdateServiceStateIfMatch(ctx, serviceID, pid, ticks, ServiceStateStopped, nowRFC3339())
 	cancel()
+	d.bumpRevision()
 }
 
 func (d *Daemon) watchChildProcess(spawned *spawnedProcess, serviceID string, reaped chan struct{}) {
@@ -187,6 +211,7 @@ func (d *Daemon) onChildReaped(serviceID string, pid, ticks int64) {
 	defer d.dbUpdateWG.Done()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = d.store.UpdateServiceState(ctx, serviceID, ServiceStateExited, updatedAt)
+	_, _ = d.store.UpdateServiceStateIfMatch(ctx, serviceID, pid, ticks, ServiceStateExited, updatedAt)
 	cancel()
+	d.bumpRevision()
 }

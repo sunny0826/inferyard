@@ -1,6 +1,7 @@
 package localnode
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -14,39 +15,40 @@ func TestCLIServiceAndJobSurviveStudioDisconnect(t *testing.T) {
 	}
 	defer func() { _ = d.Close() }()
 
+	ctx := context.Background()
 	cli := mustDial(t, d.SocketPath())
-	if _, err := cli.RegisterClient("cli-1", ClientKindCLI); err != nil {
+	if _, err := cli.RegisterClient(ctx, "cli-1", ClientKindCLI); err != nil {
 		t.Fatalf("register cli: %v", err)
 	}
-	cliSvc, err := cli.StartService(helperStartParams(t, "svc-cli", RetentionKeepOnExit, false))
+	cliSvc, err := cli.StartService(ctx, helperStartParams(t, "svc-cli", RetentionKeepOnExit, false))
 	if err != nil {
 		t.Fatalf("start cli service: %v", err)
 	}
 	cleanupProcess(t, cliSvc.PID, cliSvc.StartTicks)
 
-	if _, err := cli.EnqueueJob("job-cli", ""); err != nil {
+	if _, err := cli.EnqueueJob(ctx, "job-cli", ""); err != nil {
 		t.Fatalf("enqueue cli job: %v", err)
 	}
-	if _, err := cli.ClientDisconnect("cli-1", false); err != nil {
+	if _, err := cli.ClientDisconnect(ctx, "cli-1", false); err != nil {
 		t.Fatalf("cli disconnect: %v", err)
 	}
 	_ = cli.Close()
 
 	studio := mustDial(t, d.SocketPath())
-	if _, err := studio.RegisterClient("studio-1", ClientKindStudio); err != nil {
+	if _, err := studio.RegisterClient(ctx, "studio-1", ClientKindStudio); err != nil {
 		t.Fatalf("register studio: %v", err)
 	}
-	studioSvc, err := studio.StartService(helperStartParams(t, "svc-studio", RetentionStopWithOwner, true))
+	studioSvc, err := studio.StartService(ctx, helperStartParams(t, "svc-studio", RetentionStopWithOwner, true))
 	if err != nil {
 		t.Fatalf("start studio service: %v", err)
 	}
 	cleanupProcess(t, studioSvc.PID, studioSvc.StartTicks)
 
-	if _, err := studio.EnqueueJob("job-studio", ""); err != nil {
+	if _, err := studio.EnqueueJob(ctx, "job-studio", ""); err != nil {
 		t.Fatalf("enqueue studio job: %v", err)
 	}
 
-	disc, err := studio.ClientDisconnect("studio-1", true)
+	disc, err := studio.ClientDisconnect(ctx, "studio-1", true)
 	if err != nil {
 		t.Fatalf("studio disconnect: %v", err)
 	}
@@ -60,7 +62,7 @@ func TestCLIServiceAndJobSurviveStudioDisconnect(t *testing.T) {
 
 	// CLI service MUST retain exact PID and CLI job MUST remain queued.
 	assertProcessAlive(t, cliSvc.PID, cliSvc.StartTicks)
-	services, err := studio.ListServices()
+	services, err := studio.ListServices(ctx)
 	if err != nil {
 		t.Fatalf("list services: %v", err)
 	}
@@ -74,7 +76,7 @@ func TestCLIServiceAndJobSurviveStudioDisconnect(t *testing.T) {
 		t.Fatalf("cli service altered after studio disconnect: %+v", gotCLI)
 	}
 
-	jobs, err := studio.ListJobs()
+	jobs, err := studio.ListJobs(ctx)
 	if err != nil {
 		t.Fatalf("list jobs: %v", err)
 	}
@@ -86,7 +88,7 @@ func TestCLIServiceAndJobSurviveStudioDisconnect(t *testing.T) {
 		t.Fatalf("unexpected job states: %+v", jobStates)
 	}
 
-	if _, err := studio.StopService("svc-cli"); err != nil {
+	if _, err := studio.StopService(ctx, "svc-cli"); err != nil {
 		t.Fatalf("cleanup stop svc-cli: %v", err)
 	}
 	waitProcessGone(t, cliSvc.PID, cliSvc.StartTicks, 3*time.Second)
@@ -101,25 +103,26 @@ func TestSharedLeaseGracefulEOFAndConcurrentRace(t *testing.T) {
 		}
 		defer func() { _ = d.Close() }()
 
+		ctx := context.Background()
 		owner := mustDial(t, d.SocketPath())
 		peer := mustDial(t, d.SocketPath())
-		if _, err := owner.RegisterClient("studio-1", ClientKindStudio); err != nil {
+		if _, err := owner.RegisterClient(ctx, "studio-1", ClientKindStudio); err != nil {
 			t.Fatalf("register owner: %v", err)
 		}
-		if _, err := peer.RegisterClient("cli-1", ClientKindCLI); err != nil {
+		if _, err := peer.RegisterClient(ctx, "cli-1", ClientKindCLI); err != nil {
 			t.Fatalf("register peer: %v", err)
 		}
 
-		svc, err := owner.StartService(helperStartParams(t, "svc-shared", RetentionStopWithOwner, true))
+		svc, err := owner.StartService(ctx, helperStartParams(t, "svc-shared", RetentionStopWithOwner, true))
 		if err != nil {
 			t.Fatalf("start shared service: %v", err)
 		}
 		cleanupProcess(t, svc.PID, svc.StartTicks)
 
-		if _, err := peer.AcquireLease("svc-shared"); err != nil {
+		if _, err := peer.AcquireLease(ctx, "svc-shared"); err != nil {
 			t.Fatalf("acquire peer lease: %v", err)
 		}
-		disc, err := owner.ClientDisconnect("studio-1", true)
+		disc, err := owner.ClientDisconnect(ctx, "studio-1", true)
 		if err != nil {
 			t.Fatalf("owner disconnect: %v", err)
 		}
@@ -128,7 +131,7 @@ func TestSharedLeaseGracefulEOFAndConcurrentRace(t *testing.T) {
 		}
 		assertProcessAlive(t, svc.PID, svc.StartTicks)
 
-		rel, err := peer.ReleaseLease("svc-shared")
+		rel, err := peer.ReleaseLease(ctx, "svc-shared")
 		if err != nil || !rel.Stopped {
 			t.Fatalf("expected last lease release to stop service, got rel=%+v err=%v", rel, err)
 		}
@@ -143,22 +146,23 @@ func TestSharedLeaseGracefulEOFAndConcurrentRace(t *testing.T) {
 		}
 		defer func() { _ = d.Close() }()
 
+		ctx := context.Background()
 		owner := mustDial(t, d.SocketPath())
 		peer := mustDial(t, d.SocketPath())
-		if _, err := owner.RegisterClient("studio-eof", ClientKindStudio); err != nil {
+		if _, err := owner.RegisterClient(ctx, "studio-eof", ClientKindStudio); err != nil {
 			t.Fatalf("register owner: %v", err)
 		}
-		if _, err := peer.RegisterClient("cli-eof", ClientKindCLI); err != nil {
+		if _, err := peer.RegisterClient(ctx, "cli-eof", ClientKindCLI); err != nil {
 			t.Fatalf("register peer: %v", err)
 		}
 
-		svc, err := owner.StartService(helperStartParams(t, "svc-eof", RetentionStopWithOwner, true))
+		svc, err := owner.StartService(ctx, helperStartParams(t, "svc-eof", RetentionStopWithOwner, true))
 		if err != nil {
 			t.Fatalf("start service: %v", err)
 		}
 		cleanupProcess(t, svc.PID, svc.StartTicks)
 
-		if _, err := peer.AcquireLease("svc-eof"); err != nil {
+		if _, err := peer.AcquireLease(ctx, "svc-eof"); err != nil {
 			t.Fatalf("acquire peer lease: %v", err)
 		}
 		// Abruptly close owner socket without ClientDisconnect.
@@ -179,21 +183,22 @@ func TestSharedLeaseGracefulEOFAndConcurrentRace(t *testing.T) {
 		}
 		defer func() { _ = d.Close() }()
 
+		ctx := context.Background()
 		owner := mustDial(t, d.SocketPath())
 		peer := mustDial(t, d.SocketPath())
-		if _, err := owner.RegisterClient("studio-race", ClientKindStudio); err != nil {
+		if _, err := owner.RegisterClient(ctx, "studio-race", ClientKindStudio); err != nil {
 			t.Fatalf("register owner: %v", err)
 		}
-		if _, err := peer.RegisterClient("cli-race", ClientKindCLI); err != nil {
+		if _, err := peer.RegisterClient(ctx, "cli-race", ClientKindCLI); err != nil {
 			t.Fatalf("register peer: %v", err)
 		}
 
-		svc, err := owner.StartService(helperStartParams(t, "svc-race-lease", RetentionStopWithOwner, true))
+		svc, err := owner.StartService(ctx, helperStartParams(t, "svc-race-lease", RetentionStopWithOwner, true))
 		if err != nil {
 			t.Fatalf("start service: %v", err)
 		}
 		cleanupProcess(t, svc.PID, svc.StartTicks)
-		if _, err := peer.AcquireLease("svc-race-lease"); err != nil {
+		if _, err := peer.AcquireLease(ctx, "svc-race-lease"); err != nil {
 			t.Fatalf("acquire peer lease: %v", err)
 		}
 
@@ -203,12 +208,12 @@ func TestSharedLeaseGracefulEOFAndConcurrentRace(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-goCh
-			_, _ = owner.ClientDisconnect("studio-race", true)
+			_, _ = owner.ClientDisconnect(ctx, "studio-race", true)
 		}()
 		go func() {
 			defer wg.Done()
 			<-goCh
-			_, _ = peer.ReleaseLease("svc-race-lease")
+			_, _ = peer.ReleaseLease(ctx, "svc-race-lease")
 		}()
 		close(goCh)
 		wg.Wait()

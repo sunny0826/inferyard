@@ -17,6 +17,7 @@ func (d *Daemon) acquireLease(clientID, serviceID string) (LeaseResult, error) {
 		return LeaseResult{}, fmt.Errorf("%w: %s", ErrServiceNotRunning, serviceID)
 	}
 	ms.leases[clientID] = struct{}{}
+	d.bumpRevisionLocked()
 	return LeaseResult{
 		ServiceID:    serviceID,
 		LeaseHolders: sortedLeaseKeys(ms.leases),
@@ -33,7 +34,10 @@ func (d *Daemon) releaseLease(clientID, serviceID string) (LeaseResult, error) {
 		d.mu.Unlock()
 		return LeaseResult{}, fmt.Errorf("%w: %s", ErrServiceNotRunning, serviceID)
 	}
-	delete(ms.leases, clientID)
+	if _, held := ms.leases[clientID]; held {
+		delete(ms.leases, clientID)
+		d.bumpRevisionLocked()
+	}
 	holders = sortedLeaseKeys(ms.leases)
 	if ms.pendingStop && len(ms.leases) == 0 && !ms.stopping {
 		ms.stopping = true
@@ -71,7 +75,7 @@ func (d *Daemon) stopService(serviceID string) (ServiceRecord, error) {
 	if !found {
 		return ServiceRecord{}, fmt.Errorf("%w: %s", ErrServiceNotFound, serviceID)
 	}
-	if rec.State != ServiceStateRunning {
+	if rec.State != ServiceStateRunning && rec.State != ServiceStateIdentityUnverified {
 		return rec, nil
 	}
 	return d.executeStop(stopTarget{
@@ -103,13 +107,24 @@ func (d *Daemon) claimStopTarget(serviceID string) (stopTarget, bool, error) {
 	}, true, nil
 }
 
-func (d *Daemon) handleDisconnect(clientID, clientKind string, stopOwned, unexpectedEOF bool) (ClientDisconnectResult, error) {
-	targets := d.collectDisconnectStops(clientID, stopOwned, unexpectedEOF)
+func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, stopOwned, unexpectedEOF bool) (ClientDisconnectResult, error) {
+	targets, owned, leasesChanged := d.collectDisconnectStops(connID, clientID, stopOwned, unexpectedEOF)
 	res := ClientDisconnectResult{}
+	if !owned {
+		return res, nil
+	}
 	for _, target := range targets {
 		if _, err := d.executeStop(target); err == nil {
 			res.StoppedServiceIDs = append(res.StoppedServiceIDs, target.serviceID)
+		} else {
+			if res.FailedServices == nil {
+				res.FailedServices = make(map[string]string)
+			}
+			res.FailedServices[target.serviceID] = err.Error()
 		}
+	}
+	if leasesChanged && len(targets) == 0 {
+		d.bumpRevision()
 	}
 
 	if stopOwned && clientKind == ClientKindStudio {
@@ -120,16 +135,29 @@ func (d *Daemon) handleDisconnect(clientID, clientKind string, stopOwned, unexpe
 			return res, err
 		}
 		res.CancelledJobIDs = cancelled
+		if len(cancelled) > 0 {
+			d.bumpRevision()
+		}
 	}
 	return res, nil
 }
 
-func (d *Daemon) collectDisconnectStops(clientID string, stopOwned, unexpectedEOF bool) []stopTarget {
+func (d *Daemon) collectDisconnectStops(connID uint64, clientID string, stopOwned, unexpectedEOF bool) ([]stopTarget, bool, bool) {
 	var targets []stopTarget
-	// Evaluate lease release + owner retention stop conditions in ONE critical section.
+	leasesChanged := false
+	// Verify active client ownership, remove active client slot, and evaluate lease/retention stops in ONE critical section.
 	d.mu.Lock()
+	ownerConnID, exists := d.activeClients[clientID]
+	if !exists || ownerConnID != connID {
+		d.mu.Unlock()
+		return nil, false, false
+	}
+	delete(d.activeClients, clientID)
 	for _, ms := range d.services {
-		delete(ms.leases, clientID)
+		if _, held := ms.leases[clientID]; held {
+			delete(ms.leases, clientID)
+			leasesChanged = true
+		}
 		if ms.rec.OwnerClientID == clientID && ms.rec.Retention == RetentionStopWithOwner && (stopOwned || unexpectedEOF) {
 			ms.pendingStop = true
 		}
@@ -146,31 +174,28 @@ func (d *Daemon) collectDisconnectStops(clientID string, stopOwned, unexpectedEO
 	d.mu.Unlock()
 
 	sort.Slice(targets, func(i, j int) bool { return targets[i].serviceID < targets[j].serviceID })
-	return targets
+	return targets, true, leasesChanged
 }
 
 func (d *Daemon) executeStop(target stopTarget) (ServiceRecord, error) {
 	err := VerifyAndStop(d.ops, target.pid, target.startTicks, target.reaped)
-	newState := ServiceStateStopped
-	if errors.Is(err, ErrIdentityUnverified) {
-		newState = ServiceStateIdentityUnverified
-	} else if err != nil {
-		d.mu.Lock()
-		if ms, ok := d.services[target.serviceID]; ok {
-			ms.stopping = false
-		}
-		d.mu.Unlock()
+	unverified := errors.Is(err, ErrIdentityUnverified)
+	if err != nil && !unverified {
+		d.clearStoppingFlag(target)
 		return ServiceRecord{}, err
 	}
+	newState := ServiceStateStopped
+	if unverified {
+		newState = ServiceStateIdentityUnverified
+	}
+	updatedAt := nowRFC3339()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	storeErr := d.store.UpdateServiceState(ctx, target.serviceID, newState, nowRFC3339())
+	_, storeErr := d.store.UpdateServiceStateIfMatch(ctx, target.serviceID, target.pid, target.startTicks, newState, updatedAt)
 	rec, _, getErr := d.store.GetService(ctx, target.serviceID)
 	cancel()
 
-	d.mu.Lock()
-	delete(d.services, target.serviceID)
-	d.mu.Unlock()
+	d.finalizeStopState(target, rec, newState, updatedAt, unverified)
 
 	if err != nil {
 		return rec, err
@@ -179,6 +204,41 @@ func (d *Daemon) executeStop(target stopTarget) (ServiceRecord, error) {
 		return rec, storeErr
 	}
 	return rec, getErr
+}
+
+func (d *Daemon) clearStoppingFlag(target stopTarget) {
+	d.mu.Lock()
+	if ms, ok := d.services[target.serviceID]; ok && ms.rec.PID == target.pid && ms.rec.StartTicks == target.startTicks {
+		ms.stopping = false
+	}
+	d.mu.Unlock()
+}
+
+func (d *Daemon) finalizeStopState(target stopTarget, persisted ServiceRecord, newState, updatedAt string, unverified bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ms, ok := d.services[target.serviceID]
+	sameEntry := ok && ms.rec.PID == target.pid && ms.rec.StartTicks == target.startTicks
+	if unverified {
+		if sameEntry {
+			ms.stopping = false
+			ms.rec.State = newState
+			ms.rec.UpdatedAt = updatedAt
+		} else if !ok {
+			persisted.ServiceID = target.serviceID
+			persisted.PID = target.pid
+			persisted.StartTicks = target.startTicks
+			persisted.State = newState
+			persisted.UpdatedAt = updatedAt
+			d.services[target.serviceID] = &managedService{
+				rec:    persisted,
+				leases: make(map[string]struct{}),
+			}
+		}
+	} else if sameEntry {
+		delete(d.services, target.serviceID)
+	}
+	d.bumpRevisionLocked()
 }
 
 func (d *Daemon) listServices() ([]ServiceRecord, error) {

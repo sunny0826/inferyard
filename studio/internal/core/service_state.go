@@ -25,13 +25,14 @@ import (
 //   - sweepIOMu serializes on-disk sweep.json reads/writes independently of mu.
 
 // serviceLifecycle owns Service context cancellation and ordered shutdown coordination.
-// closing and updateApplying are guarded by Service.mu; shutdownOnce/shutdownDone/queueDone
-// coordinate single-execution teardown.
+// closing, updateApplying, and shutdownErr are guarded by Service.mu;
+// shutdownOnce/shutdownDone/queueDone coordinate single-execution teardown.
 type serviceLifecycle struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
 	closing        bool
 	updateApplying bool
+	shutdownErr    error
 	shutdownOnce   sync.Once
 	shutdownDone   chan struct{}
 	queueDone      chan struct{}

@@ -82,3 +82,45 @@ func ResolveHostLockPaths(hostLockDir, hostLockPath, hostStatePath string) (stri
 func nowRFC3339() string {
 	return time.Now().UTC().Format(time.RFC3339Nano)
 }
+
+func canonicalExistingDir(dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = filepath.Clean(dir)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(abs)
+}
+
+func sameDir(a, b string) bool {
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+		return false
+	}
+	if infoA, errA := os.Stat(a); errA == nil {
+		if infoB, errB := os.Stat(b); errB == nil {
+			return os.SameFile(infoA, infoB)
+		}
+	}
+	return canonicalExistingDir(a) == canonicalExistingDir(b)
+}
+
+func isPathInsideDir(path, dir string) bool {
+	if strings.TrimSpace(path) == "" || strings.TrimSpace(dir) == "" {
+		return false
+	}
+	base := canonicalExistingDir(dir)
+	targetDir := canonicalExistingDir(filepath.Dir(path))
+	rel, err := filepath.Rel(base, targetDir)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}

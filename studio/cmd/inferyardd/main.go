@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -138,14 +139,16 @@ func runStatusCommand(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	client, err := dialTarget(*stateDir, *socketPath)
+	ctx, cancel := context.WithTimeout(context.Background(), cliRPCTimeout)
+	defer cancel()
+	client, err := dialTarget(ctx, *stateDir, *socketPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "dial inferyardd: %v\n", err)
 		return 1
 	}
 	defer func() { _ = client.Close() }()
 
-	status, err := client.Status()
+	status, err := client.Status(ctx)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "status: %v\n", err)
 		return 1
@@ -157,6 +160,8 @@ func runStatusCommand(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+const cliRPCTimeout = 10 * time.Second
+
 func resolveStateDir(explicit string) (string, error) {
 	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
 		return trimmed, nil
@@ -165,26 +170,25 @@ func resolveStateDir(explicit string) (string, error) {
 }
 
 func resolveClientSocket(stateDir, socketPath string) (string, error) {
-	if trimmed := strings.TrimSpace(socketPath); trimmed != "" {
-		return localnode.ResolveSocketPath(stateDir, trimmed), nil
+	rawSocket := strings.TrimSpace(socketPath)
+	if rawSocket == "" {
+		rawSocket = strings.TrimSpace(os.Getenv("INFERYARD_NODE_SOCKET"))
 	}
-	if env := strings.TrimSpace(os.Getenv("INFERYARD_NODE_SOCKET")); env != "" {
-		return localnode.ResolveSocketPath(stateDir, env), nil
+	if rawSocket != "" && filepath.IsAbs(rawSocket) {
+		return filepath.Clean(rawSocket), nil
 	}
 	dir, err := resolveStateDir(stateDir)
 	if err != nil {
 		return "", err
 	}
-	return localnode.ResolveSocketPath(dir, ""), nil
+	return localnode.ResolveSocketPath(dir, rawSocket), nil
 }
 
-func dialTarget(stateDir, socketPath string) (*localnode.Client, error) {
+func dialTarget(ctx context.Context, stateDir, socketPath string) (*localnode.Client, error) {
 	addr, err := resolveClientSocket(stateDir, socketPath)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	return localnode.Dial(ctx, addr)
 }
 

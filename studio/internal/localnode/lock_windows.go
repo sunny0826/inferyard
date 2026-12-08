@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -181,20 +182,50 @@ func ValidateSocketPath(sockPath string) error {
 
 // ListenTransport binds an AF_UNIX socket on Windows 10+ (supported natively under CGO_ENABLED=0).
 func ListenTransport(sockPath string) (net.Listener, string, error) {
+	return listenTransport("", sockPath)
+}
+
+func listenTransport(stateDir, sockPath string) (net.Listener, string, error) {
 	if err := ValidateSocketPath(sockPath); err != nil {
 		return nil, "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(sockPath), 0o700); err != nil {
 		return nil, "", fmt.Errorf("mkdir %s: %w", filepath.Dir(sockPath), err)
 	}
-	if err := os.Remove(sockPath); err != nil && !os.IsNotExist(err) {
-		return nil, "", fmt.Errorf("remove stale socket: %w", err)
+	if err := removeStaleSocket(stateDir, sockPath); err != nil {
+		return nil, "", err
 	}
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
 		return nil, "", fmt.Errorf("listen unix socket: %w", err)
 	}
 	return ln, sockPath, nil
+}
+
+func removeStaleSocket(stateDir, sockPath string) error {
+	info, err := os.Lstat(sockPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat socket path: %w", err)
+	}
+	if info.IsDir() || info.Mode().IsRegular() || info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("refusing to unlink non-socket path: %s", sockPath)
+	}
+	if !isPathInsideDir(sockPath, stateDir) {
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		conn, dialErr := DialTransport(ctx, sockPath)
+		cancel()
+		if dialErr == nil {
+			_ = conn.Close()
+			return fmt.Errorf("%w: live listener already bound at %s", ErrAlreadyRunning, sockPath)
+		}
+	}
+	if err := os.Remove(sockPath); err != nil {
+		return fmt.Errorf("remove stale socket: %w", err)
+	}
+	return nil
 }
 
 // DialTransport connects to a daemon AF_UNIX socket on Windows.

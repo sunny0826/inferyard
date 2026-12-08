@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -45,14 +46,16 @@ func runServiceList(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
-	client, err := dialTarget(*stateDir, *socketPath)
+	ctx, cancel := context.WithTimeout(context.Background(), cliRPCTimeout)
+	defer cancel()
+	client, err := dialTarget(ctx, *stateDir, *socketPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "dial inferyardd: %v\n", err)
 		return 1
 	}
 	defer func() { _ = client.Close() }()
 
-	services, err := client.ListServices()
+	services, err := client.ListServices(ctx)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "list services: %v\n", err)
 		return 1
@@ -113,18 +116,20 @@ func runServiceStart(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "--id and --cmd are required")
 		return 1
 	}
-	client, err := dialTarget(cfg.stateDir, cfg.socketPath)
+	ctx, cancel := context.WithTimeout(context.Background(), cliRPCTimeout)
+	defer cancel()
+	client, err := dialTarget(ctx, cfg.stateDir, cfg.socketPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "dial inferyardd: %v\n", err)
 		return 1
 	}
 	defer func() { _ = client.Close() }()
 
-	if _, err := client.RegisterClient(cfg.clientID, cfg.clientKind); err != nil {
+	if _, err := client.RegisterClient(ctx, cfg.clientID, cfg.clientKind); err != nil {
 		_, _ = fmt.Fprintf(stderr, "register client: %v\n", err)
 		return 1
 	}
-	rec, err := client.StartService(localnode.StartServiceParams{
+	rec, err := client.StartService(ctx, localnode.StartServiceParams{
 		ServiceID:    cfg.serviceID,
 		Cmd:          cfg.cmdPath,
 		Args:         []string(cfg.args),
@@ -136,7 +141,7 @@ func runServiceStart(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "start service: %v\n", err)
 		return 1
 	}
-	_, _ = client.ClientDisconnect(cfg.clientID, false)
+	_, _ = client.ClientDisconnect(ctx, cfg.clientID, false)
 	if err := writeJSON(stdout, rec); err != nil {
 		_, _ = fmt.Fprintf(stderr, "encode service: %v\n", err)
 		return 1
@@ -158,14 +163,16 @@ func runServiceStop(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "--id is required")
 		return 1
 	}
-	client, err := dialTarget(*stateDir, *socketPath)
+	ctx, cancel := context.WithTimeout(context.Background(), cliRPCTimeout)
+	defer cancel()
+	client, err := dialTarget(ctx, *stateDir, *socketPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "dial inferyardd: %v\n", err)
 		return 1
 	}
 	defer func() { _ = client.Close() }()
 
-	rec, err := client.StopService(id)
+	rec, err := client.StopService(ctx, id)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "stop service: %v\n", err)
 		return 1
@@ -203,14 +210,16 @@ func runJobList(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
-	client, err := dialTarget(*stateDir, *socketPath)
+	ctx, cancel := context.WithTimeout(context.Background(), cliRPCTimeout)
+	defer cancel()
+	client, err := dialTarget(ctx, *stateDir, *socketPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "dial inferyardd: %v\n", err)
 		return 1
 	}
 	defer func() { _ = client.Close() }()
 
-	jobs, err := client.ListJobs()
+	jobs, err := client.ListJobs(ctx)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "list jobs: %v\n", err)
 		return 1
@@ -246,23 +255,25 @@ func runJobEnqueue(args []string, stdout, stderr io.Writer) int {
 	if resolvedClientID == "" {
 		resolvedClientID = fmt.Sprintf("cli-%d", os.Getpid())
 	}
-	client, err := dialTarget(*stateDir, *socketPath)
+	ctx, cancel := context.WithTimeout(context.Background(), cliRPCTimeout)
+	defer cancel()
+	client, err := dialTarget(ctx, *stateDir, *socketPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "dial inferyardd: %v\n", err)
 		return 1
 	}
 	defer func() { _ = client.Close() }()
 
-	if _, err := client.RegisterClient(resolvedClientID, *clientKind); err != nil {
+	if _, err := client.RegisterClient(ctx, resolvedClientID, *clientKind); err != nil {
 		_, _ = fmt.Fprintf(stderr, "register client: %v\n", err)
 		return 1
 	}
-	job, err := client.EnqueueJob(id, *ownerClientID)
+	job, err := client.EnqueueJob(ctx, id, *ownerClientID)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "enqueue job: %v\n", err)
 		return 1
 	}
-	_, _ = client.ClientDisconnect(resolvedClientID, false)
+	_, _ = client.ClientDisconnect(ctx, resolvedClientID, false)
 	if err := writeJSON(stdout, job); err != nil {
 		_, _ = fmt.Fprintf(stderr, "encode job: %v\n", err)
 		return 1
@@ -284,14 +295,16 @@ func runJobCancel(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "--id is required")
 		return 1
 	}
-	client, err := dialTarget(*stateDir, *socketPath)
+	ctx, cancel := context.WithTimeout(context.Background(), cliRPCTimeout)
+	defer cancel()
+	client, err := dialTarget(ctx, *stateDir, *socketPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "dial inferyardd: %v\n", err)
 		return 1
 	}
 	defer func() { _ = client.Close() }()
 
-	job, err := client.CancelJob(id)
+	job, err := client.CancelJob(ctx, id)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "cancel job: %v\n", err)
 		return 1

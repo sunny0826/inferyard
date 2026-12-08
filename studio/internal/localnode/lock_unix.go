@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 const unixMaxSunPath = 104
@@ -102,17 +103,21 @@ func ValidateSocketPath(sockPath string) error {
 	return nil
 }
 
-// ListenTransport binds a 0600 Unix domain socket inside a 0700 directory.
+// ListenTransport binds a 0600 Unix domain socket without mutating unrelated parent dirs.
 // Callers MUST hold InstanceLock before calling ListenTransport so stale sockets are only
 // unlinked by the single elected daemon owner.
 func ListenTransport(sockPath string) (net.Listener, string, error) {
+	return listenTransport("", sockPath)
+}
+
+func listenTransport(stateDir, sockPath string) (net.Listener, string, error) {
 	if err := ValidateSocketPath(sockPath); err != nil {
 		return nil, "", err
 	}
-	if err := ensurePrivateDir(filepath.Dir(sockPath)); err != nil {
+	if err := ensureSocketDir(stateDir, filepath.Dir(sockPath)); err != nil {
 		return nil, "", err
 	}
-	if err := removeStaleSocket(sockPath); err != nil {
+	if err := removeStaleSocket(stateDir, sockPath); err != nil {
 		return nil, "", err
 	}
 	ln, err := net.Listen("unix", sockPath)
@@ -127,7 +132,7 @@ func ListenTransport(sockPath string) (net.Listener, string, error) {
 	return ln, sockPath, nil
 }
 
-func removeStaleSocket(sockPath string) error {
+func removeStaleSocket(stateDir, sockPath string) error {
 	info, err := os.Lstat(sockPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -138,8 +143,27 @@ func removeStaleSocket(sockPath string) error {
 	if info.Mode()&os.ModeSocket == 0 {
 		return fmt.Errorf("refusing to unlink non-socket path: %s", sockPath)
 	}
+	if !isPathInsideDir(sockPath, stateDir) {
+		if err := probeLiveSocket(sockPath); err != nil {
+			return err
+		}
+	}
 	if err := os.Remove(sockPath); err != nil {
 		return fmt.Errorf("remove stale socket: %w", err)
+	}
+	return nil
+}
+
+func probeLiveSocket(sockPath string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	conn, err := DialTransport(ctx, sockPath)
+	cancel()
+	if err == nil {
+		_ = conn.Close()
+		return fmt.Errorf("%w: live listener already bound at %s", ErrAlreadyRunning, sockPath)
+	}
+	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
+		return fmt.Errorf("refusing to unlink inaccessible socket %s: %w", sockPath, err)
 	}
 	return nil
 }
@@ -156,6 +180,34 @@ func openNoFollowReadOnly(path string) (*os.File, error) {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
 	return os.NewFile(uintptr(fd), path), nil
+}
+
+func ensureSocketDir(stateDir, sockDir string) error {
+	if sameDir(sockDir, stateDir) {
+		return ensurePrivateDir(sockDir)
+	}
+	info, err := os.Lstat(sockDir)
+	if os.IsNotExist(err) {
+		return mkdirPrivate(sockDir)
+	}
+	if err != nil {
+		return fmt.Errorf("lstat %s: %w", sockDir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		targetInfo, statErr := os.Stat(sockDir)
+		if statErr != nil || !targetInfo.IsDir() {
+			return fmt.Errorf("unsafe socket dir: %s", sockDir)
+		}
+		return nil
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("socket parent is not a directory: %s", sockDir)
+	}
+	return nil
+}
+
+func mkdirPrivate(dir string) error {
+	return ensurePrivateDir(dir)
 }
 
 func ensurePrivateDir(dir string) error {

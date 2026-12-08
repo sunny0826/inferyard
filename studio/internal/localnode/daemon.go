@@ -46,6 +46,7 @@ type adoptedCandidate struct {
 }
 
 type clientConn struct {
+	id   uint64
 	conn net.Conn
 }
 
@@ -62,15 +63,18 @@ type Daemon struct {
 	ops           ProcessOps
 	handlers      map[string]rpcHandler
 
-	stopCh     chan struct{}
-	mu         sync.Mutex
-	closing    bool
-	closed     bool
-	services   map[string]*managedService
-	starting   map[string]struct{}
-	conns      map[*clientConn]struct{}
-	wg         sync.WaitGroup
-	dbUpdateWG sync.WaitGroup
+	stopCh        chan struct{}
+	mu            sync.Mutex
+	closing       bool
+	closed        bool
+	revision      uint64
+	nextConnID    uint64
+	activeClients map[string]uint64
+	services      map[string]*managedService
+	starting      map[string]struct{}
+	conns         map[*clientConn]struct{}
+	wg            sync.WaitGroup
+	dbUpdateWG    sync.WaitGroup
 }
 
 // Start acquires node.lock FIRST, validates the socket path, opens SQLite WAL node.db
@@ -99,7 +103,7 @@ func Start(cfg Config) (*Daemon, error) {
 		d.cleanupStartFailure()
 		return nil, err
 	}
-	ln, boundPath, err := ListenTransport(sockPath)
+	ln, boundPath, err := listenTransport(cfg.StateDir, sockPath)
 	if err != nil {
 		d.cleanupStartFailure()
 		return nil, err
@@ -143,6 +147,7 @@ func newDaemonInstance(cfg Config, lock *InstanceLock, store *Store) *Daemon {
 		store:         store,
 		ops:           cfg.ProcessOps,
 		stopCh:        make(chan struct{}),
+		activeClients: make(map[string]uint64),
 		services:      make(map[string]*managedService),
 		starting:      make(map[string]struct{}),
 		conns:         make(map[*clientConn]struct{}),
@@ -212,6 +217,25 @@ func (d *Daemon) isClosing() bool {
 	return d.closing
 }
 
+func (d *Daemon) bumpRevisionLocked() uint64 {
+	d.revision++
+	return d.revision
+}
+
+func (d *Daemon) bumpRevision() uint64 {
+	d.mu.Lock()
+	rev := d.bumpRevisionLocked()
+	d.mu.Unlock()
+	return rev
+}
+
+func (d *Daemon) currentRevision() uint64 {
+	d.mu.Lock()
+	rev := d.revision
+	d.mu.Unlock()
+	return rev
+}
+
 func (d *Daemon) adoptPersistedServices() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -222,27 +246,39 @@ func (d *Daemon) adoptPersistedServices() error {
 	}
 	now := nowRFC3339()
 	for _, rec := range records {
-		if rec.State != ServiceStateRunning {
+		if rec.State != ServiceStateRunning && rec.State != ServiceStateIdentityUnverified {
 			continue
 		}
-		d.reconcilePersistedRunning(ctx, rec, now)
+		d.reconcilePersistedService(ctx, rec, now)
 	}
 	return nil
 }
 
-func (d *Daemon) reconcilePersistedRunning(ctx context.Context, rec ServiceRecord, now string) {
+func (d *Daemon) reconcilePersistedService(ctx context.Context, rec ServiceRecord, now string) {
 	ticks, err := d.ops.readTicks(rec.PID)
 	switch {
 	case err == nil && ticks > 0 && ticks == rec.StartTicks:
+		if rec.State != ServiceStateRunning {
+			_, _ = d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, ServiceStateRunning, now)
+			rec.State = ServiceStateRunning
+			rec.UpdatedAt = now
+		}
 		rec.Adopted = true
 		d.services[rec.ServiceID] = &managedService{
 			rec:    rec,
 			leases: make(map[string]struct{}),
 		}
 	case errors.Is(err, os.ErrNotExist):
-		_ = d.store.UpdateServiceState(ctx, rec.ServiceID, ServiceStateExited, now)
+		_, _ = d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, ServiceStateExited, now)
 	default:
-		_ = d.store.UpdateServiceState(ctx, rec.ServiceID, ServiceStateIdentityUnverified, now)
+		_, _ = d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, ServiceStateIdentityUnverified, now)
+		rec.State = ServiceStateIdentityUnverified
+		rec.UpdatedAt = now
+		rec.Adopted = true
+		d.services[rec.ServiceID] = &managedService{
+			rec:    rec,
+			leases: make(map[string]struct{}),
+		}
 	}
 }
 
@@ -295,6 +331,7 @@ func (d *Daemon) snapshotAdoptedCandidates() []adoptedCandidate {
 }
 
 func (d *Daemon) transitionAdoptedState(cand adoptedCandidate, newState string) {
+	updatedAt := nowRFC3339()
 	d.mu.Lock()
 	if d.closing || d.closed {
 		d.mu.Unlock()
@@ -305,14 +342,20 @@ func (d *Daemon) transitionAdoptedState(cand adoptedCandidate, newState string) 
 		d.mu.Unlock()
 		return
 	}
-	delete(d.services, cand.serviceID)
+	if newState == ServiceStateIdentityUnverified {
+		ms.rec.State = ServiceStateIdentityUnverified
+		ms.rec.UpdatedAt = updatedAt
+	} else {
+		delete(d.services, cand.serviceID)
+	}
 	d.dbUpdateWG.Add(1)
 	d.mu.Unlock()
 	defer d.dbUpdateWG.Done()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = d.store.UpdateServiceState(ctx, cand.serviceID, newState, nowRFC3339())
+	_, _ = d.store.UpdateServiceStateIfMatch(ctx, cand.serviceID, cand.pid, cand.startTicks, newState, updatedAt)
 	cancel()
+	d.bumpRevision()
 }
 
 func (d *Daemon) statusSummary() (StatusResult, error) {
@@ -348,6 +391,7 @@ func (d *Daemon) statusSummary() (StatusResult, error) {
 	return StatusResult{
 		PID:                 pid,
 		StartTicks:          ticks,
+		Revision:            d.currentRevision(),
 		StateDir:            d.cfg.StateDir,
 		SocketPath:          d.sockPath,
 		DBIntegrity:         integrity,

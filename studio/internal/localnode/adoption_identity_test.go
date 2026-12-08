@@ -19,17 +19,18 @@ func TestRestartReadoptSamePIDAndStop(t *testing.T) {
 		t.Fatalf("start daemon #1: %v", err)
 	}
 
+	ctx := context.Background()
 	c1 := mustDial(t, d1.SocketPath())
-	if _, err := c1.RegisterClient("studio-1", ClientKindStudio); err != nil {
+	if _, err := c1.RegisterClient(ctx, "studio-1", ClientKindStudio); err != nil {
 		t.Fatalf("register studio: %v", err)
 	}
-	svc, err := c1.StartService(helperStartParams(t, "svc-keep", RetentionKeepOnExit, false))
+	svc, err := c1.StartService(ctx, helperStartParams(t, "svc-keep", RetentionKeepOnExit, false))
 	if err != nil {
 		t.Fatalf("start keep service: %v", err)
 	}
 	cleanupProcess(t, svc.PID, svc.StartTicks)
 
-	if _, err := c1.ClientDisconnect("studio-1", false); err != nil {
+	if _, err := c1.ClientDisconnect(ctx, "studio-1", false); err != nil {
 		t.Fatalf("studio keep-on-quit disconnect: %v", err)
 	}
 	_ = c1.Close()
@@ -46,7 +47,7 @@ func TestRestartReadoptSamePIDAndStop(t *testing.T) {
 	defer func() { _ = d2.Close() }()
 
 	c2 := mustDial(t, d2.SocketPath())
-	services, err := c2.ListServices()
+	services, err := c2.ListServices(ctx)
 	if err != nil || len(services) != 1 {
 		t.Fatalf("expected 1 persisted service after restart, got %+v err=%v", services, err)
 	}
@@ -55,7 +56,7 @@ func TestRestartReadoptSamePIDAndStop(t *testing.T) {
 		t.Fatalf("adoption mismatch: want pid=%d ticks=%d running adopted=true, got %+v", svc.PID, svc.StartTicks, got)
 	}
 
-	stopped, err := c2.StopService("svc-keep")
+	stopped, err := c2.StopService(ctx, "svc-keep")
 	if err != nil || stopped.State != ServiceStateStopped {
 		t.Fatalf("stop re-adopted service failed: rec=%+v err=%v", stopped, err)
 	}
@@ -69,11 +70,12 @@ func TestAdoptedServiceExternalExitDetectedBySweep(t *testing.T) {
 		t.Fatalf("start daemon #1: %v", err)
 	}
 
+	ctx := context.Background()
 	c1 := mustDial(t, d1.SocketPath())
-	if _, err := c1.RegisterClient("cli-1", ClientKindCLI); err != nil {
+	if _, err := c1.RegisterClient(ctx, "cli-1", ClientKindCLI); err != nil {
 		t.Fatalf("register cli: %v", err)
 	}
-	svc, err := c1.StartService(helperStartParams(t, "svc-sweep", RetentionKeepOnExit, false))
+	svc, err := c1.StartService(ctx, helperStartParams(t, "svc-sweep", RetentionKeepOnExit, false))
 	if err != nil {
 		t.Fatalf("start service: %v", err)
 	}
@@ -90,7 +92,7 @@ func TestAdoptedServiceExternalExitDetectedBySweep(t *testing.T) {
 	defer func() { _ = d2.Close() }()
 
 	c2 := mustDial(t, d2.SocketPath())
-	services, err := c2.ListServices()
+	services, err := c2.ListServices(ctx)
 	if err != nil || len(services) != 1 || !services[0].Adopted || services[0].State != ServiceStateRunning {
 		t.Fatalf("expected adopted running service, got %+v err=%v", services, err)
 	}
@@ -166,18 +168,19 @@ func TestIdentityMismatchAndUnreadableRefusesSignal(t *testing.T) {
 			}
 			defer func() { _ = d.Close() }()
 
+			ctx := context.Background()
 			c := mustDial(t, d.SocketPath())
-			if _, err := c.RegisterClient("studio-1", ClientKindStudio); err != nil {
+			if _, err := c.RegisterClient(ctx, "studio-1", ClientKindStudio); err != nil {
 				t.Fatalf("register: %v", err)
 			}
-			svc, err := c.StartService(helperStartParams(t, "svc-id", RetentionKeepOnExit, false))
+			svc, err := c.StartService(ctx, helperStartParams(t, "svc-id", RetentionKeepOnExit, false))
 			if err != nil {
 				t.Fatalf("start service: %v", err)
 			}
 			cleanupProcess(t, svc.PID, svc.StartTicks)
 
 			corruptReads.Store(true)
-			_, err = c.StopService("svc-id")
+			_, err = c.StopService(ctx, "svc-id")
 			if err == nil || !strings.Contains(err.Error(), ErrIdentityUnverified.Error()) {
 				t.Fatalf("expected ErrIdentityUnverified, got %v", err)
 			}
@@ -186,7 +189,7 @@ func TestIdentityMismatchAndUnreadableRefusesSignal(t *testing.T) {
 			}
 			assertProcessAlive(t, svc.PID, svc.StartTicks)
 
-			services, err := c.ListServices()
+			services, err := c.ListServices(ctx)
 			if err != nil || len(services) != 1 || services[0].State != ServiceStateIdentityUnverified {
 				t.Fatalf("expected SQLite state=identity_unverified, got %+v err=%v", services, err)
 			}
