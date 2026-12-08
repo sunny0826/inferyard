@@ -20,7 +20,12 @@
         {
           "file": "cli/tests/unit/test_scoring_contract.py",
           "symbols": [
-            "test_zh_smoke_all_reference_answers_pass_and_blank_answers_fail",
+            "test_zh_smoke_all_reference_answers_pass_and_blank_answers_fail"
+          ]
+        },
+        {
+          "file": "cli/tests/unit/test_zh_core_bundle.py",
+          "symbols": [
             "test_zh_core_all_120_reference_answers_pass_and_blank_answers_fail"
           ]
         }
@@ -45,12 +50,20 @@
             "test_failed_partial_answer_never_passes_quality",
             "test_classification_macro_f1_includes_invalid_and_failed_answers",
             "test_zh_smoke_all_reference_answers_pass_and_blank_answers_fail",
-            "test_zh_core_all_120_reference_answers_pass_and_blank_answers_fail",
             "test_instruction_extended_rules_and_truncation_guard",
             "test_qa_zh_strict_normalization",
             "test_math_thousands_separator_and_unit_aliases",
             "test_classification_multi_label_sets_and_punctuation",
             "test_structured_unordered_array_matching"
+          ]
+        },
+        {
+          "file": "cli/tests/unit/test_zh_core_bundle.py",
+          "symbols": [
+            "test_zh_core_all_120_reference_answers_pass_and_blank_answers_fail",
+            "test_filler_answers_no_longer_pass_content_constrained_cases",
+            "test_content_rules_accept_wording_the_prompt_allows",
+            "test_instruction_13_keeps_each_topic_on_its_own_line"
           ]
         },
         {
