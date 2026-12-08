@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import SplitResult, parse_qsl, quote, urlsplit
 
 import httpx
 
+from inferyard.contracts.json_digest import JSONRecord, JSONValue
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError
 from inferyard.provisioning.preparation_io import (
@@ -80,53 +81,75 @@ def _extract_directory_segments(host: str, decoded: list[str]) -> tuple[str, str
     raise ValueError
 
 
+def _has_control_chars(text: str) -> bool:
+    return any(ord(c) < 33 or ord(c) == 127 for c in text)
+
+
+def _validate_url_origin(raw_url: str) -> tuple[SplitResult, str]:
+    if not isinstance(raw_url, str) or not raw_url.isascii() or "#" in raw_url or _has_control_chars(raw_url):
+        raise ValueError
+    parsed = urlsplit(raw_url)
+    host = parsed.netloc.lower()
+    if parsed.scheme != "https" or "@" in parsed.netloc or host not in PLATFORMS:
+        raise ValueError
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError
+    return parsed, host
+
+
+def _split_validated_url(raw_url: str) -> tuple[str, list[str]]:
+    parsed, host = _validate_url_origin(raw_url)
+    if "?" in raw_url and parse_qsl(parsed.query, keep_blank_values=True) not in (
+        [("download", "true")], [("download", "1")],
+    ):
+        raise ValueError
+    return host, decode_validated_path_parts(parsed.path.split("/"), min_len=3)
+
+
+def _is_directory_url(host: str, decoded: list[str], kind: str) -> bool:
+    if kind == "directory":
+        return True
+    if kind != "auto" or decoded[-1].lower().endswith((".gguf", ".ninfer")):
+        return False
+    if "tree" in decoded[2:4] or len(decoded) == 2:
+        return True
+    if host != "modelscope.cn" or decoded[0] != "models":
+        return False
+    return len(decoded) == 3 or (len(decoded) == 4 and decoded[3] in ("files", "summary"))
+
+
+def _validate_ref(ref: str) -> None:
+    if not ref or ".." in ref or _has_control_chars(ref) or any(c in "/\\:" for c in ref):
+        raise ValueError
+
+
+def _validate_source_parts(
+    owner: str, repo: str, ref: str, sub_parts: list[str], target_kind: str,
+) -> str:
+    if not OWNER_REPO.fullmatch(owner) or not OWNER_REPO.fullmatch(repo):
+        raise ValueError
+    _validate_ref(ref)
+    rel_path = "/".join(sub_parts)
+    if target_kind in ("gguf", "ninfer"):
+        ext = f".{target_kind}"
+        if not sub_parts or not rel_path.endswith(ext) or len(sub_parts[-1]) <= len(ext):
+            raise ValueError
+    return rel_path
+
+
 def parse_resolvable_source(raw_url: str, *, kind: str = "auto") -> ResolvableModelSource:
     """Parse one HuggingFace or ModelScope GGUF, NInfer, or directory URL."""
     if kind not in ("auto", "gguf", "ninfer", "directory"):
         raise PreparationError("invalid_model_source")
     try:
-        if (
-            not isinstance(raw_url, str)
-            or not raw_url.isascii()
-            or any(ord(c) < 33 or ord(c) == 127 for c in raw_url)
-            or "#" in raw_url
-        ):
-            raise ValueError
-        parsed = urlsplit(raw_url)
-        host = parsed.netloc.lower()
-        if (
-            parsed.scheme != "https"
-            or parsed.username is not None
-            or parsed.password is not None
-            or "@" in parsed.netloc
-            or host not in PLATFORMS
-        ):
-            raise ValueError
-        if "?" in raw_url and parse_qsl(parsed.query, keep_blank_values=True) not in (
-            [("download", "true")], [("download", "1")],
-        ):
-            raise ValueError
-        decoded = decode_validated_path_parts(parsed.path.split("/"), min_len=3)
-        want_directory = kind == "directory" or (
-            kind == "auto"
-            and not decoded[-1].lower().endswith((".gguf", ".ninfer"))
-            and ("tree" in decoded[2:4] or len(decoded) == 2)
-        )
-        if want_directory:
+        host, decoded = _split_validated_url(raw_url)
+        if _is_directory_url(host, decoded, kind):
             owner, repo, ref, sub_parts = _extract_directory_segments(host, decoded)
             target_kind = "directory"
         else:
             owner, repo, ref, sub_parts = _extract_segments(host, decoded)
             target_kind = "ninfer" if kind == "ninfer" or (kind == "auto" and decoded[-1].endswith(".ninfer")) else "gguf"
-        if not OWNER_REPO.fullmatch(owner) or not OWNER_REPO.fullmatch(repo):
-            raise ValueError
-        if not ref or ".." in ref or any(ord(c) < 33 or ord(c) == 127 or c in "/\\:" for c in ref):
-            raise ValueError
-        rel_path = "/".join(sub_parts)
-        if target_kind in ("gguf", "ninfer"):
-            ext = f".{target_kind}"
-            if not sub_parts or not rel_path.endswith(ext) or len(sub_parts[-1]) <= len(ext):
-                raise ValueError
+        rel_path = _validate_source_parts(owner, repo, ref, sub_parts, target_kind)
         return ResolvableModelSource(PLATFORMS[host], f"{owner}/{repo}", ref, rel_path, target_kind)
     except ValueError, UnicodeError:
         raise PreparationError("invalid_model_source") from None
@@ -285,3 +308,117 @@ def resolve_model_url(
         timeout_factory=_timeout, http_error_reason=_RESOLVE_FAILED,
         http_error_stage="resolve", handle_os_error=False,
     )
+
+
+_DIR_MIRROR_TOLERANCE_BYTES = 1 << 20  # 1 MiB for ModelScope metadata/README sync diffs
+
+
+def resolved_kind(resolved: JSONRecord) -> str:
+    """Infer normalized artifact kind ('directory', 'gguf', or 'ninfer') from a resolve payload."""
+    raw = str(resolved.get("kind") or "").strip().lower()
+    if raw in ("directory", "gguf", "ninfer"):
+        return raw
+    path = str(resolved.get("path") or "").lower()
+    if path.endswith(".ninfer"):
+        return "ninfer"
+    return "gguf" if path.endswith(".gguf") else "directory"
+
+
+def mirror_sizes_compatible(kind: str, primary_bytes: int | None, mirror_bytes: int | None) -> bool:
+    """Verify primary and mirror sizes match (exact for files, tight metadata tolerance for dirs)."""
+    if not isinstance(primary_bytes, int) or isinstance(primary_bytes, bool) or primary_bytes <= 0:
+        return True
+    if not isinstance(mirror_bytes, int) or isinstance(mirror_bytes, bool) or mirror_bytes <= 0:
+        return False
+    if kind == "directory":
+        tolerance = max(_DIR_MIRROR_TOLERANCE_BYTES, int(primary_bytes * 0.001))
+        return abs(mirror_bytes - primary_bytes) <= tolerance
+    return mirror_bytes == primary_bytes
+
+
+def build_modelscope_mirror_url(resolved: JSONRecord) -> str | None:
+    """Build the same-repo ModelScope mirror candidate URL for a resolved HuggingFace source."""
+    if str(resolved.get("platform") or "") != "huggingface":
+        return None
+    repo = str(resolved.get("repository") or "").strip("/")
+    if not repo or "/" not in repo:
+        return None
+    kind = resolved_kind(resolved)
+    rel_path = str(resolved.get("path") or "").strip("/")
+    if kind == "directory":
+        suffix = f"/tree/master/{quote(rel_path, safe='/')}" if rel_path else ""
+        return f"https://modelscope.cn/models/{repo}{suffix}"
+    if not rel_path:
+        return None
+    return f"https://modelscope.cn/models/{repo}/resolve/master/{quote(rel_path, safe='/')}"
+
+
+def _positive_int(value: JSONValue) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _check_mirror_equivalence(
+    resolved: JSONRecord, mirror: JSONRecord, kind: str, checked_url: str,
+) -> JSONRecord | None:
+    if resolved_kind(mirror) != kind:
+        return {"status": "kind_mismatch", "checked_url": checked_url}
+    primary_bytes = _positive_int(resolved.get("bytes"))
+    if primary_bytes is None:
+        return None
+    mirror_bytes = _positive_int(mirror.get("bytes"))
+    if mirror_bytes is None:
+        return {
+            "status": "size_unverified",
+            "checked_url": checked_url,
+            "primary_bytes": primary_bytes,
+            "mirror_bytes": mirror.get("bytes"),
+        }
+    if not mirror_sizes_compatible(kind, primary_bytes, mirror_bytes):
+        return {
+            "status": "size_mismatch",
+            "checked_url": checked_url,
+            "primary_bytes": primary_bytes,
+            "mirror_bytes": mirror_bytes,
+        }
+    return None
+
+
+def probe_modelscope_mirror(
+    resolved: JSONRecord,
+    *,
+    timeout_seconds: int | float = 30,
+    proxy_origin: str | None = None,
+    client: httpx.Client | None = None,
+) -> tuple[JSONRecord | None, JSONRecord]:
+    """Probe the canonical same-repo ModelScope mirror for a resolved HuggingFace model."""
+    if str(resolved.get("platform") or "") != "huggingface":
+        return None, {"status": "skipped", "reason": "primary_not_huggingface"}
+    candidate_url = build_modelscope_mirror_url(resolved)
+    if candidate_url is None:
+        return None, {"status": "skipped", "reason": "unmappable_source"}
+    kind = resolved_kind(resolved)
+    try:
+        mirror = resolve_model_url(
+            candidate_url,
+            kind=kind,
+            token_env=None,
+            timeout_seconds=timeout_seconds,
+            proxy_origin=proxy_origin,
+            client=client,
+        )
+    except PreparationError as exc:
+        return None, {
+            "status": "not_found",
+            "checked_url": candidate_url,
+            "reason": exc.reason,
+            "details": exc.details,
+        }
+    if mismatch := _check_mirror_equivalence(resolved, mirror, kind, candidate_url):
+        return None, mismatch
+    return mirror, {
+        "status": "matched",
+        "checked_url": candidate_url,
+        "pinned_url": mirror["pinned_url"],
+    }

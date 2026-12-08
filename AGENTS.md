@@ -47,6 +47,9 @@ first read `.agents/skills/pluvy/SKILL.md` and follow it.
 <!-- multi-node-benchmark skill pointer -->
 执行跨平台多端批量测评时，先读取并遵循 `.agents/skills/multi-node-benchmark/SKILL.md`。
 
+<!-- model-curation skill pointer -->
+执行模型收录（HF 链接优先探测 ModelScope 镜像）、多端测评、证据入库与报告/推荐更新时，先读取并遵循 `.agents/skills/model-curation/SKILL.md`。
+
 ## 发布流程
 
 发版或预演先读取并遵循 `.agents/skills/release/SKILL.md`：在干净且已同步 `origin/main` 的 `main` 分支运行 `mise run release <target>`（`patch` / `minor` / `major` / `X.Y.Z`，支持 `--notes`、`--prepare-only`、`--dry-run`）。收到明确发版指令直接执行，无需先 `--dry-run`（仅在存在阻塞或要求预演时停下）。流程通过仓库所有者 `gh` 账号自动同步版本号与 `cli/CHANGELOG.md`、合并发布 PR 并推送 tag，触发 `.github/workflows/release.yml` 发布 GitHub Release 与 PyPI。

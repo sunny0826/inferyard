@@ -60,6 +60,8 @@ class CatalogAddOptions:
     summary_zh: str = ""
     token_env: str | None = None
     proxy_origin: str | None = None
+    mirror_source_url: str | None = None
+    probe_modelscope_mirror: bool = True
 
 
 @dataclass(slots=True)
@@ -283,14 +285,29 @@ def plan_pending_matrix(
     }
 
 
-def _build_source_map(resolved: JSONRecord) -> tuple[str, dict[str, dict[str, str]]]:
+def _source_entry(resolved: JSONRecord) -> tuple[str, str, dict[str, str]]:
     repo = str(resolved.get("repository") or "")
     rev = str(resolved.get("revision") or "")
     src_key = "modelscope" if str(resolved.get("platform") or "") == "modelscope" else "hf"
     src_obj: dict[str, str] = {"repo": repo, "revision": rev}
     if rel_path := str(resolved.get("path") or ""):
         src_obj["path"] = rel_path
-    return repo, {src_key: src_obj}
+    return src_key, repo, src_obj
+
+
+def _build_source_map(
+    resolved: JSONRecord, mirror_resolved: JSONRecord | None = None,
+) -> tuple[str, dict[str, dict[str, str]]]:
+    primary_key, primary_repo, primary_obj = _source_entry(resolved)
+    sources: dict[str, dict[str, str]] = {primary_key: primary_obj}
+    if mirror_resolved is not None:
+        mirror_key, _, mirror_obj = _source_entry(mirror_resolved)
+        if mirror_key == primary_key:
+            raise ValueError("mirror source must use the complementary platform (hf vs modelscope)")
+        sources[mirror_key] = mirror_obj
+    ordered = {key: sources[key] for key in ("hf", "modelscope") if key in sources}
+    hf_repo = str(ordered.get("hf", {}).get("repo") or "")
+    return hf_repo or primary_repo, ordered
 
 
 def _default_artifact_id(model_id: str, opts: CatalogAddOptions) -> str:
@@ -301,10 +318,20 @@ def _default_artifact_id(model_id: str, opts: CatalogAddOptions) -> str:
     return f"model-{slug_model}-{slug_tail}"
 
 
-def _build_new_artifact(resolved: JSONRecord, model_id: str, opts: CatalogAddOptions) -> JSONRecord:
-    repo, sources = _build_source_map(resolved)
-    kind = str(resolved.get("kind") or "gguf")
-    size_bytes = _as_int(resolved.get("bytes"))
+def _build_new_artifact(
+    resolved: JSONRecord,
+    model_id: str,
+    opts: CatalogAddOptions,
+    *,
+    mirror_resolved: JSONRecord | None = None,
+) -> JSONRecord:
+    from inferyard.provisioning.model_resolve import resolved_kind
+
+    repo, sources = _build_source_map(resolved, mirror_resolved)
+    kind = resolved_kind(resolved)
+    size_bytes = _as_int(resolved.get("bytes")) or (
+        _as_int(mirror_resolved.get("bytes")) if mirror_resolved is not None else 0
+    )
     disp = opts.title or model_id
     est_mem = int(size_bytes * 1.2) + GIB if size_bytes > 0 else 4 * GIB
     is_apple_only = opts.engine in ("mlx-lm", "vllm-metal")
@@ -335,6 +362,50 @@ def _build_new_artifact(resolved: JSONRecord, model_id: str, opts: CatalogAddOpt
     }
 
 
+def _resolve_mirror_for_add(
+    resolved: JSONRecord, opts: CatalogAddOptions,
+) -> tuple[JSONRecord | None, JSONRecord]:
+    from inferyard.provisioning.model_resolve import (
+        mirror_sizes_compatible,
+        probe_modelscope_mirror,
+        resolve_model_url,
+        resolved_kind,
+    )
+
+    if opts.mirror_source_url:
+        mirror = resolve_model_url(opts.mirror_source_url, proxy_origin=opts.proxy_origin)
+        if str(mirror.get("platform") or "") == str(resolved.get("platform") or ""):
+            raise ValueError("mirror source must use the complementary platform (hf vs modelscope)")
+        kind = resolved_kind(resolved)
+        if resolved_kind(mirror) != kind:
+            raise ValueError(f"mirror format mismatch: primary={kind}, mirror={resolved_kind(mirror)}")
+        primary_bytes, mirror_bytes = _opt_int(resolved.get("bytes")), _opt_int(mirror.get("bytes"))
+        if (
+            primary_bytes is not None
+            and primary_bytes > 0
+            and mirror_bytes is not None
+            and mirror_bytes > 0
+            and not mirror_sizes_compatible(kind, primary_bytes, mirror_bytes)
+        ):
+            raise ValueError(f"mirror byte size mismatch: primary={primary_bytes}, mirror={mirror_bytes}")
+        return mirror, {
+            "status": "explicit",
+            "checked_url": opts.mirror_source_url,
+            "pinned_url": mirror["pinned_url"],
+        }
+    if not opts.probe_modelscope_mirror:
+        return None, {"status": "disabled"}
+    return probe_modelscope_mirror(resolved, proxy_origin=opts.proxy_origin)
+
+
+def _select_preferred_source(resolved: JSONRecord, mirror_resolved: JSONRecord | None) -> JSONRecord:
+    if str(resolved.get("platform") or "") == "modelscope":
+        return resolved
+    if mirror_resolved is not None and str(mirror_resolved.get("platform") or "") == "modelscope":
+        return mirror_resolved
+    return resolved
+
+
 def _append_artifact_to_catalog(
     doc: JSONRecord, model_id: str, new_artifact: JSONRecord, opts: CatalogAddOptions,
 ) -> None:
@@ -360,15 +431,16 @@ def _append_artifact_to_catalog(
 def add_catalog_entry(
     *, source_url: str, model_id: str, models_dir: Path, options: CatalogAddOptions | None = None,
 ) -> JSONRecord:
-    """Resolve an unpinned/pinned HF or ModelScope URL and append an L1 pending entry to models/catalog.json."""
+    """Resolve an HF/ModelScope URL (probing ModelScope mirror first) and append an L1 entry."""
     from inferyard.provisioning.model_resolve import resolve_model_url
 
     opts = options or CatalogAddOptions()
     resolved = resolve_model_url(source_url, token_env=opts.token_env, proxy_origin=opts.proxy_origin)
+    mirror_resolved, mirror_probe = _resolve_mirror_for_add(resolved, opts)
     cat_path = models_dir / "catalog.json"
     doc = json.loads(cat_path.read_text(encoding="utf-8"))
 
-    new_artifact = _build_new_artifact(resolved, model_id, opts)
+    new_artifact = _build_new_artifact(resolved, model_id, opts, mirror_resolved=mirror_resolved)
     aid = str(new_artifact["id"])
     if find_artifact(doc, aid) is not None:
         raise ValueError(f"artifact already exists in catalog: {aid}")
@@ -376,4 +448,17 @@ def add_catalog_entry(
     _append_artifact_to_catalog(doc, model_id, new_artifact, opts)
     cat_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     clear_catalog_cache()
-    return {"status": "added", "family_id": model_id, "artifact_id": aid, "resolved": resolved}
+    preferred = _select_preferred_source(resolved, mirror_resolved)
+    return {
+        "status": "added",
+        "family_id": model_id,
+        "artifact_id": aid,
+        "resolved": resolved,
+        "mirror_resolved": mirror_resolved,
+        "mirror_probe": mirror_probe,
+        "preferred_source": {
+            "platform": preferred["platform"],
+            "pinned_url": preferred["pinned_url"],
+            "download_url": preferred["download_url"],
+        },
+    }

@@ -167,6 +167,8 @@ class CommandRequest:
     catalog_report: Path | None = None
     catalog_artifact_id: str | None = None
     catalog_model_id: str | None = None
+    catalog_mirror_source_url: str | None = None
+    catalog_no_mirror_probe: bool = False
     catalog_title: str | None = None
     catalog_quantization: str | None = None
     catalog_summary_en: str | None = None
