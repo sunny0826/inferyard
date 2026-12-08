@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-qwen3-14b-q4km",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "metal"
+      ],
+      "suite": "zh-core",
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 15369224192,
+      "hardware_label": "Apple M5 Pro 64GB",
+      "inferyard_version": "0.0.44",
+      "source_run_id": "zhcore-v31-20261208-mac",
+      "passed": 74,
+      "total": 120,
+      "pass_rate": 0.6167,
+      "speed_tps": 29.69,
+      "measured_at": "2026-12-08T04:50:44.666885+00:00"
+    },
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cuda"
+      ],
+      "suite": "zh-core",
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 6385750016,
+      "hardware_label": "RTX 4060 Laptop 8GB + 16GB RAM",
+      "inferyard_version": "0.0.44",
+      "source_run_id": "zhcore-v31-20261208-win-r3",
+      "passed": 74,
+      "total": 120,
+      "pass_rate": 0.6167,
+      "speed_tps": 8.01,
+      "measured_at": "2026-12-08T04:50:44.672115+00:00"
+    }
+  ]
+}

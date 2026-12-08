@@ -386,7 +386,7 @@ def test_v3_only_evidence_and_strict_backend_isolation() -> None:
             for ev in art.get("evidence", []):
                 assert ev.get("suite") == "zh-core"
 
-    # 2. On Windows CUDA 16 GiB VRAM, spotlight picks verified v3 CUDA Qwen3-8B (67/120).
+    # 2. On Windows CUDA 16 GiB VRAM, spotlight picks verified v3 CUDA Qwen3-14B (74/120).
     win_16g_vram = {
         "platform": "Windows",
         "os_version": "11",
@@ -396,7 +396,7 @@ def test_v3_only_evidence_and_strict_backend_isolation() -> None:
     }
     win_snap = recommend_catalog(cat, win_16g_vram)
     assert win_snap["spotlight"]["primary"] is not None
-    assert win_snap["spotlight"]["primary"]["artifact_id"] == "model-qwen3-8b-q4km"
+    assert win_snap["spotlight"]["primary"]["artifact_id"] == "model-qwen3-14b-q4km"
 
     # 3. Backend mismatch returns None instead of leaking Apple Metal speed onto CUDA/CPU users.
     qwen4_fam = next(f for f in win_snap["families"] if f["id"] == "qwen4-35b-a3b")
@@ -413,4 +413,4 @@ def test_v3_only_evidence_and_strict_backend_isolation() -> None:
     q06_mac_v = next(v for v in q06_mac["variants"] if v["id"] == "model-qwen3-0.6b-q8")
     assert q06_mac_v["evidence"] is not None
     assert q06_mac_v["evidence"]["backends"] == ["metal"]
-    assert q06_mac_v["evidence"]["passed"] == 26
+    assert q06_mac_v["evidence"]["passed"] == 25

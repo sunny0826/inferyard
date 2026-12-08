@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-qwen3.8-27b-ud-q4kxl",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "metal"
+      ],
+      "suite": "zh-core",
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 30000087040,
+      "hardware_label": "Apple M5 Pro 64GB",
+      "inferyard_version": "0.0.44",
+      "source_run_id": "zhcore-v31-20261208-mac",
+      "passed": 81,
+      "total": 120,
+      "pass_rate": 0.675,
+      "speed_tps": 15.4,
+      "measured_at": "2026-12-08T04:50:44.666978+00:00"
+    }
+  ]
+}
