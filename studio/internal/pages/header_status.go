@@ -15,12 +15,17 @@ type queueActivity struct{ running, waiting int }
 
 func (q queueActivity) active() bool { return q.running+q.waiting > 0 }
 
-func (s *viewState) queueActivity() queueActivity {
-	q, speedListed, localSpeed := queueActivity{}, false, s.localSpeedCurrent()
-	for _, task := range s.tasks {
+func (s *viewState) runtimeQueueState(rt core.NodeRuntimeSlice) (q queueActivity, activeTasks []core.RunTask) {
+	var localSpeed *speedTask
+	if !rt.IsRemote {
+		localSpeed = s.localSpeedCurrent()
+	}
+	speedListed := false
+	for _, task := range rt.Tasks {
 		if terminal(task.State) {
 			continue
 		}
+		activeTasks = append(activeTasks, task)
 		if task.Queued || task.State == "queued" {
 			q.waiting++
 		} else {
@@ -35,6 +40,17 @@ func (s *viewState) queueActivity() queueActivity {
 			q.running++
 		}
 	}
+	return q, activeTasks
+}
+
+func (s *viewState) queueActivity() queueActivity {
+	if s.preview == nil && s.nodeReadAPI() != nil {
+		if snap, ok := s.runtimeRead.guard.CurrentFor(core.LocalNodeID); ok {
+			q, _ := s.runtimeQueueState(snap)
+			return q
+		}
+	}
+	q, _ := s.runtimeQueueState(core.ProjectLocalRuntimeSlice(core.LocalNodeID, s.managedServices, s.engineState, s.localExitedNotices(), s.tasks))
 	return q
 }
 
@@ -197,54 +213,26 @@ func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.E
 	})
 }
 
-func (s *viewState) sidebarQueueRow(c *ui.Context) { s.sidebarQueueRowFor(c, s.remoteView()) }
-
-func (s *viewState) sidebarQueueRowFor(c *ui.Context, remote bool) {
-	var running, waiting int
-	var activeTasks []core.RunTask
-	online := true
-	if remote {
-		node := s.activeNode()
-		online = node.Online
-		for _, job := range node.Jobs {
-			if terminal(job.Task.State) {
-				continue
-			}
-			activeTasks = append(activeTasks, job.Task)
-			if job.Task.Queued || job.Task.State == "queued" {
-				waiting++
-			} else {
-				running++
-			}
-		}
-		if len(activeTasks) == 0 {
-			return
-		}
-	} else {
-		q := s.queueActivity()
-		if !q.active() && !s.busy {
-			return
-		}
-		running, waiting = q.running, q.waiting
-		for _, task := range s.tasks {
-			if !terminal(task.State) {
-				activeTasks = append(activeTasks, task)
-			}
-		}
+func (s *viewState) sidebarQueueRow(c *ui.Context) {
+	rt := s.activeRuntimeSlice()
+	q, activeTasks := s.runtimeQueueState(rt)
+	preparing := !rt.IsRemote && s.busy
+	if !q.active() && !preparing {
+		return
 	}
 	label := tr(c, "sidebar.status.queue_preparing")
-	if total := running + waiting; total > 0 {
-		if waiting > 0 {
-			label = trf(c, "sidebar.status.queue_running_waiting", "running", running, "waiting", waiting)
+	if total := q.running + q.waiting; total > 0 {
+		if q.waiting > 0 {
+			label = trf(c, "sidebar.status.queue_running_waiting", "running", q.running, "waiting", q.waiting)
 		} else {
-			label = trf(c, "sidebar.status.queue_running", "running", running)
+			label = trf(c, "sidebar.status.queue_running", "running", q.running)
 		}
 	}
-	badgeText := pick(running+waiting > 0, fmt.Sprintf("%d", running+waiting), "")
+	badgeText := pick(q.running+q.waiting > 0, fmt.Sprintf("%d", q.running+q.waiting), "")
 	s.sidebarStatusRow(c, sidebarStatusSpec{
-		key: pick(remote, "sidebar-remote-queue-status", "sidebar-queue-status"), label: label, ariaLabel: label,
+		key: pick(rt.IsRemote, "sidebar-remote-queue-status", "sidebar-queue-status"), label: label, ariaLabel: label,
 		badgeText: badgeText, kind: stateActive, progress: -1,
-		leading: func() { sidebarQueueLeading(c, (online && running > 0) || (!remote && s.busy)) },
+		leading: func() { sidebarQueueLeading(c, (rt.Online && q.running > 0) || preparing) },
 		open:    &s.sidebarQueueOpen,
 		pop: func(close func()) {
 			t := tokens(c)
@@ -259,9 +247,9 @@ func (s *viewState) sidebarQueueRowFor(c *ui.Context, remote bool) {
 					for _, raw := range activeTasks {
 						task := raw
 						qItems.item("sidebar-queue-"+task.TaskId, func() {
-							isRunning := online && !task.Queued && task.State != "queued"
+							isRunning := rt.Online && !task.Queued && task.State != "queued"
 							title := ""
-							if remote {
+							if rt.IsRemote {
 								task = s.effectiveLiveTask(s.enrichTaskForDisplay(task))
 								title = benchmarkTaskTitle(c, task)
 							} else if task.Bundle != nil {

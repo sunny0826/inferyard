@@ -13,10 +13,10 @@ import (
 
 func (s *viewState) servicesView(c *ui.Context) {
 	t := tokens(c)
-	isRemote := s.remoteView()
-	node := s.activeNode()
+	rt := s.activeRuntimeSlice()
+	node := s.runtimeNodeSnapshot(rt)
 
-	collapseReveal(c, "services-remote-offline-"+node.Record.NodeID, isRemote && !node.Online, 0, func() {
+	collapseReveal(c, "services-remote-offline-"+rt.NodeID, rt.IsRemote && !rt.Online, 0, func() {
 		s.libraryRemoteOfflineStrip(c, node)
 	})
 
@@ -24,7 +24,7 @@ func (s *viewState) servicesView(c *ui.Context) {
 	s.renderExitedServiceCard(c)
 	section(c, tr(c, "services.section.managed"), func() { s.managedServiceSection(c) })
 
-	if !isRemote {
+	if !rt.IsRemote {
 		vStack(c, t.Density.Row, func() {
 			hRow(c, t.Density.Row, func() {
 				heading(c, tr(c, "services.section.discovered"), 3).Grow(1).MinWidth(0)
@@ -36,7 +36,8 @@ func (s *viewState) servicesView(c *ui.Context) {
 }
 
 func (s *viewState) managedServiceSection(c *ui.Context) {
-	services := s.effectiveManagedServices()
+	rt := s.activeRuntimeSlice()
+	services := rt.Services
 	preparing := s.pendingStandalonePreparations()
 	gap := tokens(c).Density.CardGap
 	vStack(c.Key("managed-service-section-body"), gap, func() {
@@ -59,8 +60,8 @@ func (s *viewState) managedServiceSection(c *ui.Context) {
 			})
 			return
 		}
-		if !s.remoteView() && s.engineState.State == "failed" {
-			s.renderFailedManagedCard(c)
+		if rt.PrimaryState.State == "failed" {
+			s.renderFailedManagedCard(c, rt.PrimaryState)
 			return
 		}
 		s.renderIdleManagedCard(c)
@@ -69,19 +70,20 @@ func (s *viewState) managedServiceSection(c *ui.Context) {
 
 func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineState, idx int, multi bool) {
 	t := tokens(c)
+	rt := s.activeRuntimeSlice()
 	outerR, innerR := t.Radius.Surface, concentricRadius(t.Radius.Surface, t.Card.Padding)
 	svcKey := serviceKey(state)
 	expanded := s.isServiceExpanded(svcKey, idx)
 	modelName, engineTitle := s.serviceModelTitle(c, state), serviceEngineTitle(state)
 	ctxStr := formatContextTokens(state.ContextSize)
-	if ctxStr == "" && !multi && !s.remoteView() && s.startup.ContextSize > 0 {
+	if ctxStr == "" && !multi && !rt.IsRemote && s.startup.ContextSize > 0 {
 		ctxStr = formatContextTokens(s.startup.ContextSize)
 	}
 
 	displayURL, hasEndpoint := serviceEndpointDisplay(state)
 	usageURL, hasUsageURL := serviceLocalURL(state)
-	if s.remoteView() {
-		if tunnel := s.tunnelForService(s.activeNodeID(), state.ServiceID); tunnel != nil {
+	if rt.IsRemote {
+		if tunnel := s.tunnelForService(rt.NodeID, state.ServiceID); tunnel != nil {
 			usageURL, hasUsageURL = tunnel.LocalURL, true
 		} else {
 			hasUsageURL = false
@@ -184,7 +186,8 @@ func (s *viewState) renderRunningServiceMetricsWell(c *ui.Context, state core.En
 		ctxStr,
 	)
 	portCtxVal := nonEmptyOrMissing(c, joinParts(portCtxParts))
-	sourceSub := pick(s.remoteView(), s.nodeName(c, s.activeNode()),
+	rt := s.activeRuntimeSlice()
+	sourceSub := pick(rt.IsRemote, s.nodeName(c, s.runtimeNodeSnapshot(rt)),
 		pick(state.Adopted, tr(c, "services.card.source.adopted"), tr(c, "services.card.source.managed")))
 	if state.Pid > 0 {
 		sourceSub = fmt.Sprintf("PID %d · %s", state.Pid, sourceSub)
@@ -279,8 +282,7 @@ func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineSt
 	})
 }
 
-func (s *viewState) renderFailedManagedCard(c *ui.Context) {
-	state := s.engineState
+func (s *viewState) renderFailedManagedCard(c *ui.Context, state core.EngineState) {
 	actions := func() {
 		if state.LogPath != "" {
 			outlineIconButton(c, remixicon.FileText, tr(c, "services.card.action.log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
@@ -297,13 +299,14 @@ func (s *viewState) renderFailedManagedCard(c *ui.Context) {
 }
 
 func (s *viewState) renderIdleManagedCard(c *ui.Context) {
+	rt := s.activeRuntimeSlice()
 	emptyGuideCard(c, emptyGuideOptions{
 		Icon: remixicon.Server, Title: tr(c, "services.empty.title"), Description: tr(c, "services.empty.desc"), Surface: emptySunken,
 		Action: func() {
 			hWrapCenter(c, tokens(c).Density.Row, func() {
-				if s.remoteView() {
+				if rt.IsRemote {
 					leadingIconButton(c, components.ButtonPrimary, remixicon.Plus, tr(c, "common.action.start_model")).
-						Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.openServiceParamsDrawerForNew)
+						Disabled(!rt.Online || s.busy).OnClick(s.openServiceParamsDrawerForNew)
 				} else if s.canStartManagedEngine() {
 					primaryActionButton(c, tr(c, "common.action.start_service"), s.actionBusy("start-engine")).
 						Disabled(s.busy).OnClick(s.startManagedEngine)

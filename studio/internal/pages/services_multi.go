@@ -55,22 +55,11 @@ func (s *viewState) bumpServiceSnapshotSeq() {
 }
 
 func (s *viewState) localManagedServices() []core.EngineState {
-	if len(s.managedServices) > 0 {
-		return s.managedServices
-	}
-	switch s.engineState.State {
-	case "starting", "running", "stopping", "orphaned":
-		return []core.EngineState{s.engineState}
-	default:
-		return nil
-	}
+	return core.LocalRuntimeServices(s.managedServices, s.engineState)
 }
 
 func (s *viewState) effectiveManagedServices() []core.EngineState {
-	if s.remoteView() {
-		return s.remoteEffectiveManagedServices()
-	}
-	return s.localManagedServices()
+	return s.activeRuntimeSlice().Services
 }
 
 func filterServices(all []core.EngineState, match func(core.EngineState) bool) []core.EngineState {
@@ -101,22 +90,17 @@ func (s *viewState) activeStandaloneServices() []core.EngineState {
 }
 
 func (s *viewState) effectiveExitedNotices() []core.ServiceExitNotice {
-	if s.remoteView() {
-		return s.remoteEffectiveExitedNotices()
+	notices := s.activeRuntimeSlice().ExitNotices
+	if len(notices) == 0 {
+		return nil
 	}
-	if len(s.exitedNotices) > 0 {
-		out := make([]core.ServiceExitNotice, 0, len(s.exitedNotices))
-		for _, n := range s.exitedNotices {
-			if !n.Dismissed {
-				out = append(out, n)
-			}
+	out := make([]core.ServiceExitNotice, 0, len(notices))
+	for _, n := range notices {
+		if !n.Dismissed && !s.dismissingAllNotices && (n.ID == "" || !s.dismissingNoticeIDs[n.ID]) {
+			out = append(out, n)
 		}
-		return out
 	}
-	if s.exitedNotice != nil && !s.exitedNotice.Dismissed {
-		return []core.ServiceExitNotice{*s.exitedNotice}
-	}
-	return nil
+	return out
 }
 
 func (s *viewState) syncExitedNotices(notices []core.ServiceExitNotice) {
@@ -361,7 +345,7 @@ func (s *viewState) findRunningServiceByModelEngine(model, engine string) (core.
 }
 
 func (s *viewState) serviceStopEnabled(st core.EngineState, runActive bool) bool {
-	if (s.remoteView() && !s.activeNodeOnline()) || runActive || s.busy || s.newTaskPending {
+	if !s.activeRuntimeSlice().Online || runActive || s.busy || s.newTaskPending {
 		return false
 	}
 	return st.State == "starting" || st.State == "running"

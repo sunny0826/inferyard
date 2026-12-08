@@ -12,21 +12,86 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
+func (s *viewState) switchRuntimeNode(nodeID string) uint64 {
+	target := core.CanonicalNodeID(nodeID)
+	s.nodes.activeID = target
+	s.resetTargetTransientSelections()
+	return s.runtimeRead.guard.Switch(target)
+}
+
+func (s *viewState) refreshRuntimeSlice(nodeID string) error {
+	api := s.nodeReadAPI()
+	if api == nil {
+		return nil
+	}
+	target := core.CanonicalNodeID(nodeID)
+	gen := s.runtimeRead.guard.Switch(target)
+	s.nodes.activeID = target
+	snap, cursor, err := api.ReadNodeRuntime(target)
+	if err != nil {
+		return err
+	}
+	s.runtimeRead.guard.CommitSnapshot(target, gen, snap, cursor)
+	return nil
+}
+
+func (s *viewState) pollRuntimeSlice() (core.RuntimeDelta, bool, error) {
+	api := s.nodeReadAPI()
+	if api == nil {
+		return core.RuntimeDelta{}, false, nil
+	}
+	return s.runtimeRead.guard.Poll(api, s.requestedNodeID())
+}
+
+func (s *viewState) commitRuntimeSnapshot(nodeID string, gen uint64, snap core.NodeRuntimeSlice, cursor uint64) bool {
+	return s.runtimeRead.guard.CommitSnapshot(nodeID, gen, snap, cursor)
+}
+
+func (s *viewState) commitRuntimeDelta(nodeID string, gen uint64, delta core.RuntimeDelta) bool {
+	return s.runtimeRead.guard.CommitDelta(nodeID, gen, delta)
+}
+
+func (s *viewState) localExitedNotices() []core.ServiceExitNotice {
+	if len(s.exitedNotices) > 0 {
+		return s.exitedNotices
+	}
+	if s.exitedNotice != nil {
+		return []core.ServiceExitNotice{*s.exitedNotice}
+	}
+	return nil
+}
+
+func (s *viewState) activeRuntimeSlice() core.NodeRuntimeSlice {
+	targetID := s.requestedNodeID()
+	if s.preview == nil && s.nodeReadAPI() != nil {
+		if snap, ok := s.runtimeRead.guard.CurrentFor(targetID); ok {
+			return snap
+		}
+		return core.NodeRuntimeSlice{NodeID: targetID, DisplayName: targetID, IsRemote: targetID != core.LocalNodeID, Online: targetID == core.LocalNodeID}
+	}
+	active := s.activeNode()
+	if active.Record.NodeID != core.LocalNodeID {
+		return core.ProjectRemoteRuntimeSlice(active)
+	}
+	return core.ProjectLocalRuntimeSlice(active.Record.DisplayName, s.managedServices, s.engineState, s.localExitedNotices(), s.tasks)
+}
+
+func (s *viewState) runtimeNodeSnapshot(rt core.NodeRuntimeSlice) core.NodeSnapshot {
+	if node, ok := s.findNode(rt.NodeID); ok {
+		node.Online = rt.Online
+		if rt.DisplayName != "" && node.Record.DisplayName == "" {
+			node.Record.DisplayName = rt.DisplayName
+		}
+		return node
+	}
+	return core.NodeSnapshot{
+		Record: core.NodeRecord{NodeID: rt.NodeID, DisplayName: cmp.Or(rt.DisplayName, rt.NodeID)},
+		Online: rt.Online,
+	}
+}
+
 func (s *viewState) activeQueueActivity() queueActivity {
-	if !s.remoteView() {
-		return s.queueActivity()
-	}
-	q := queueActivity{}
-	for _, job := range s.activeNode().Jobs {
-		if terminal(job.Task.State) {
-			continue
-		}
-		if job.Task.Queued || job.Task.State == "queued" {
-			q.waiting++
-		} else {
-			q.running++
-		}
-	}
+	q, _ := s.runtimeQueueState(s.activeRuntimeSlice())
 	return q
 }
 
@@ -149,39 +214,6 @@ func (s *viewState) openServiceParamsDrawerForModel(model core.ModelAsset) {
 		open: true, mode: serviceParamsModeNew, engine: engineName, model: modelName,
 	}
 	s.applyPresetForSelection(modelName, engineName)
-}
-
-func (s *viewState) remoteEffectiveManagedServices() []core.EngineState {
-	node := s.activeNode()
-	if len(node.Services) == 0 {
-		return nil
-	}
-	out := make([]core.EngineState, 0, len(node.Services))
-	for _, svc := range node.Services {
-		switch svc.State {
-		case "starting", "running", "stopping", "orphaned":
-			if svc.Origin == "" {
-				svc.Origin = core.EngineOriginStandalone
-			}
-			out = append(out, svc)
-		}
-	}
-	return out
-}
-
-func (s *viewState) remoteEffectiveExitedNotices() []core.ServiceExitNotice {
-	node := s.activeNode()
-	if len(node.ExitNotices) == 0 {
-		return nil
-	}
-	out := make([]core.ServiceExitNotice, 0, len(node.ExitNotices))
-	for _, n := range node.ExitNotices {
-		if n.Dismissed || s.dismissingAllNotices || (n.ID != "" && s.dismissingNoticeIDs[n.ID]) {
-			continue
-		}
-		out = append(out, n)
-	}
-	return out
 }
 
 func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID string, req core.StandaloneStartRequest) {
@@ -323,8 +355,8 @@ func (s *viewState) dismissRemoteExitNotice(nodeID, noticeID string) {
 
 func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.EngineState, modelName, engineTitle string, multi bool) {
 	t := tokens(c)
-	isRemote, node := s.remoteView(), s.activeNode()
-	nodeID, q := node.Record.NodeID, s.activeQueueActivity()
+	rt := s.activeRuntimeSlice()
+	isRemote, nodeID, nodeOnline, q := rt.IsRemote, rt.NodeID, rt.Online, s.activeQueueActivity()
 	tunnel := s.tunnelForService(nodeID, state.ServiceID)
 
 	uiURL, canOpen, webDisabledReason := serviceWebUIInfo(state)
@@ -350,7 +382,7 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		actionAria := func(base string) string { return pick(multi, base+" · "+modelName, base) }
 		tactileLabeledButton(c, labeledActionPrimary, remixicon.Gauge, tr(c, "workspace.benchmark")).
 			Label(actionAria(tr(c, "services.card.action.benchmark"))).
-			Disabled((isRemote && !node.Online) || s.probingReuse || s.busy).
+			Disabled((isRemote && !nodeOnline) || s.probingReuse || s.busy).
 			OnClick(func() { s.startBenchmarkForManagedService(state) })
 		webBtn := iconButtonWithTooltip(c, webDisabledReason, func() ui.Element {
 			return tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "common.web_ui")).
@@ -369,10 +401,10 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		}
 		if isRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported || s.preview != nil {
 			tactileLabeledButton(c, labeledActionSecondary, remixicon.SlidersHorizontal, tr(c, "common.params")).
-				Label(actionAria(tr(c, "services.card.action.params"))).Disabled(isRemote && !node.Online).
+				Label(actionAria(tr(c, "services.card.action.params"))).Disabled(isRemote && !nodeOnline).
 				OnClick(func() { s.openServiceParamsDrawerForService(state) })
 		}
-		canShowLogs := (!isRemote && state.LogPath != "") || (isRemote && node.Online && state.ServiceID != "")
+		canShowLogs := (!isRemote && state.LogPath != "") || (isRemote && nodeOnline && state.ServiceID != "")
 		logLabel := tr(c, "services.card.action.log")
 		if tactileLabeledButton(c, labeledActionSecondary, remixicon.FileText, logLabel).
 			Label(actionAria(logLabel)).Disabled(!canShowLogs).Clicked() && canShowLogs {

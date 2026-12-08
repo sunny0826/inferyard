@@ -45,6 +45,9 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 			},
 		},
 	}
+	if service != nil {
+		s.bindNodeReadAPI(service)
+	}
 	shell := sidebar.NewShell(s.shellOptions(title))
 	w := shell.Window()
 	s.shell, s.win = shell, w
@@ -123,6 +126,8 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 				}
 				if mask := refreshMaskFor(events, reset); mask != refreshNone {
 					s.refreshMask(mask)
+				} else if len(events) > 0 {
+					s.pollRuntimeSliceSerialized()
 				}
 			}
 		}

@@ -56,6 +56,7 @@ func (s *viewState) bootstrap() {
 	updateState, engineUpdateStatus := s.service.UpdateStatus(), s.service.EngineUpdateStatus()
 	registry, checks, svcSnap := s.service.Registry(), s.service.EngineChecks(), s.captureServiceStateSnapshot()
 	nodeSnap := s.captureNodeStateSnapshot(false)
+	rtSync := s.captureRuntimeReadLocked(nodeSnap.activeID)
 	chatSnap := s.service.ChatSnapshot()
 	if s.ctx.Err() != nil {
 		return
@@ -69,6 +70,8 @@ func (s *viewState) bootstrap() {
 		s.appliedCLIGen = max(s.appliedCLIGen, cliGen)
 		s.ready = ready
 		s.applyNodeStateSnapshot(nodeSnap)
+		s.ensureNodeSwitchRuntimeHook()
+		s.applyRuntimeReadCommit(rtSync)
 		s.applySettings(settings)
 		s.device, s.tasks, s.downloads = device, tasks, downloads
 		s.sweepsError, s.sweepsPartial = sweepsErr, sweepsErr == nil && sweepsSkipped > 0
@@ -221,6 +224,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 
 	serveSupported, svcSnap := s.service.ServeSupported(s.ctx), s.captureServiceStateSnapshot()
 	nodeSnap, checks := s.captureNodeStateSnapshot(false), s.service.EngineChecks()
+	rtSync := s.captureRuntimeReadLocked(nodeSnap.activeID)
 	if s.ctx.Err() != nil {
 		return
 	}
@@ -238,7 +242,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 			id: id, detail: detail, detailError: de, settings: settings,
 			history: history, reports: reports, unifiedReports: unifiedReports, historyError: he, reportsError: re,
 			ready: ready, progress: progress, progressError: pe, dashboard: dashboard, registry: registry,
-			checks: checks, hasChecks: true, nodeSnap: nodeSnap,
+			checks: checks, hasChecks: true, nodeSnap: nodeSnap, runtimeRead: rtSync,
 			updateState: updateState, envState: envState, serveSupported: serveSupported,
 			serviceSnap: svcSnap, hasEvidence: hasEvidence, modelEvidence: modelEvidence,
 			reportExclusivities: reportExclusivities, engineUpdates: engineUpdateStatus.Updates, engineUpdateStatus: engineUpdateStatus,
@@ -302,6 +306,7 @@ type refreshBatch struct {
 	checks                     core.EngineCheckOverview
 	hasChecks                  bool
 	nodeSnap                   nodeStateSnapshot
+	runtimeRead                runtimeReadCommit
 	updateState                core.UpdateState
 	envState                   core.EnvironmentState
 	serveSupported             bool
@@ -450,6 +455,8 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	} else if s.win == nil && s.updateWindow == nil {
 		s.syncNodeState()
 	}
+	s.ensureNodeSwitchRuntimeHook()
+	s.applyRuntimeReadCommit(b.runtimeRead)
 	if mask&refreshProgress != 0 {
 		s.progress = b.progress.Progress
 		s.applyDashboard(b.dashboard, b.progressError)

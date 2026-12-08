@@ -12,16 +12,16 @@ import (
 )
 
 type navigationViewState struct {
-	windowTitle                                           string
-	selected                                              string
-	uiWorkspace, lastInferencePage, lastBenchmarkPage     string
-	announcedPage, promptPage                             string
-	announcedErrors                                       map[string]bool
-	scrolls                                               map[string]*ui.ScrollState
+	windowTitle                                               string
+	selected                                                  string
+	uiWorkspace, lastInferencePage, lastBenchmarkPage         string
+	announcedPage, promptPage                                 string
+	announcedErrors                                           map[string]bool
+	scrolls                                                   map[string]*ui.ScrollState
 	sidebarServiceOpen, sidebarQueueOpen, sidebarDownloadOpen bool
-	pendingNavAction                                      func()
-	libraryHwExpanded                                     bool
-	overviewHwExpanded                                    bool
+	pendingNavAction                                          func()
+	libraryHwExpanded                                         bool
+	overviewHwExpanded                                        bool
 }
 
 type servicesViewState struct {
@@ -95,49 +95,49 @@ type assetsViewState struct {
 }
 
 type benchmarksViewState struct {
-	speed                                                     *speedWorkspace
-	benchmarksTab                                             int
-	benchFlowOpen                                             bool
-	historyFromFlow                                           bool
-	newTaskPending                                            bool
-	binding                                                   bool
-	bindingBundle                                             string
-	bindingStale                                              bool
-	bindFailure                                               *core.ApiError
-	failedBundle                                              string
+	speed                                                       *speedWorkspace
+	benchmarksTab                                               int
+	benchFlowOpen                                               bool
+	historyFromFlow                                             bool
+	newTaskPending                                              bool
+	binding                                                     bool
+	bindingBundle                                               string
+	bindingStale                                                bool
+	bindFailure                                                 *core.ApiError
+	failedBundle                                                string
 	installationPath, localPID, localEndpoint, localBindingTask string
-	initDir, engine, process, bindEndpoint, candidate         string
-	endpoint, pid                                             string
-	model                                                     string
-	lastCandidateEngine                                       string
-	lastCandidateInit                                         bool
-	task                                                      benchmarkTask
-	selectedBundles                                           map[string]bool
-	focusedRun                                                string
-	taskCancel                                                context.CancelFunc
-	deviceChecked                                             string
-	denied                                                    map[string]bool
-	progress                                                  *inferyard.WorkspaceProgress
-	runProgress                                               *core.RunProgress
-	activeRunDetail                                           *core.RunTaskDetail
-	tasks                                                     []core.RunTask
-	history                                                   core.RunHistoryResponse
-	historyError                                              *core.ApiError
-	historyTable                                              pageTableState
-	historyQuery, historyStatusFilter, historyDetailPath      string
-	detailID                                                  string
-	detail                                                    *core.RunTaskDetail
-	detailError                                               *core.ApiError
-	detailMu                                                  sync.Mutex
-	requestedDetail                                           string
-	casesTable, samplesTable                                  pageTableState
-	casesTablePage, resourceTablePage                         int
-	detailCaseID                                              string
-	viewedDetailTaskID                                        string
-	resourceCache                                             resourceViewCache
-	cancelRun                                                 func(string) (core.RunTask, *core.ApiError)
-	cancelRound                                               func(string) (core.RunTask, *core.ApiError)
-	runTasks                                                  func() []core.RunTask
+	initDir, engine, process, bindEndpoint, candidate           string
+	endpoint, pid                                               string
+	model                                                       string
+	lastCandidateEngine                                         string
+	lastCandidateInit                                           bool
+	task                                                        benchmarkTask
+	selectedBundles                                             map[string]bool
+	focusedRun                                                  string
+	taskCancel                                                  context.CancelFunc
+	deviceChecked                                               string
+	denied                                                      map[string]bool
+	progress                                                    *inferyard.WorkspaceProgress
+	runProgress                                                 *core.RunProgress
+	activeRunDetail                                             *core.RunTaskDetail
+	tasks                                                       []core.RunTask
+	history                                                     core.RunHistoryResponse
+	historyError                                                *core.ApiError
+	historyTable                                                pageTableState
+	historyQuery, historyStatusFilter, historyDetailPath        string
+	detailID                                                    string
+	detail                                                      *core.RunTaskDetail
+	detailError                                                 *core.ApiError
+	detailMu                                                    sync.Mutex
+	requestedDetail                                             string
+	casesTable, samplesTable                                    pageTableState
+	casesTablePage, resourceTablePage                           int
+	detailCaseID                                                string
+	viewedDetailTaskID                                          string
+	resourceCache                                               resourceViewCache
+	cancelRun                                                   func(string) (core.RunTask, *core.ApiError)
+	cancelRound                                                 func(string) (core.RunTask, *core.ApiError)
+	runTasks                                                    func() []core.RunTask
 }
 
 type sweepsViewState struct {
@@ -184,6 +184,165 @@ type overlaysViewState struct {
 	browseFailures       map[string]string
 }
 
+type runtimeReadState struct {
+	mu    sync.RWMutex
+	api   core.NodeReadAPI
+	guard core.NodeRuntimeGuard
+}
+
+type runtimeReadCommit struct {
+	valid  bool
+	nodeID string
+	gen    uint64
+	delta  core.RuntimeDelta
+}
+
+func (s *viewState) requestedNodeID() string { return core.CanonicalNodeID(s.nodes.activeID) }
+
+func (s *viewState) nodeReadAPI() core.NodeReadAPI {
+	s.runtimeRead.mu.RLock()
+	defer s.runtimeRead.mu.RUnlock()
+	return s.runtimeRead.api
+}
+
+func (s *viewState) bindNodeReadAPI(api core.NodeReadAPI) {
+	s.runtimeRead.mu.Lock()
+	s.runtimeRead.api = api
+	s.runtimeRead.mu.Unlock()
+	if api == nil {
+		return
+	}
+	s.runtimeRead.guard.Switch(s.requestedNodeID())
+	s.ensureNodeSwitchRuntimeHook()
+}
+
+func (s *viewState) ensureNodeSwitchRuntimeHook() {
+	if s.preview != nil || s.service == nil || s.nodes.setActiveNodeFn != nil {
+		return
+	}
+	if api := s.nodeReadAPI(); api != nil {
+		if svc, ok := api.(*core.Service); ok && svc == s.service {
+			s.nodes.setActiveNodeFn = s.setActiveNodeWithRuntimeSync
+		}
+	}
+}
+
+func (s *viewState) ensureNodeReadAPI() core.NodeReadAPI {
+	if s.preview != nil {
+		return nil
+	}
+	if api := s.nodeReadAPI(); api != nil {
+		return api
+	}
+	if s.service == nil {
+		return nil
+	}
+	s.runtimeRead.mu.Lock()
+	if s.runtimeRead.api == nil {
+		s.runtimeRead.api = s.service
+	}
+	api := s.runtimeRead.api
+	s.runtimeRead.mu.Unlock()
+	s.runtimeRead.guard.Switch(core.CanonicalNodeID(s.service.ActiveViewNodeID()))
+	return api
+}
+
+func (s *viewState) setActiveNodeWithRuntimeSync(nodeID string) *core.ApiError {
+	if s.service == nil {
+		return nil
+	}
+	if err := s.service.SetActiveViewNodeID(nodeID); err != nil {
+		return err
+	}
+	target := core.CanonicalNodeID(nodeID)
+	gen := s.runtimeRead.guard.Switch(target)
+	api := s.nodeReadAPI()
+	if api == nil || s.preview != nil {
+		return nil
+	}
+	if s.win == nil && s.updateWindow == nil {
+		if snap, cur, err := api.ReadNodeRuntime(target); err == nil {
+			s.runtimeRead.guard.CommitSnapshot(target, gen, snap, cur)
+		}
+		return nil
+	}
+	go s.refreshRuntimeForNodeSerialized(target, gen)
+	return nil
+}
+
+func (s *viewState) captureRuntimeReadLocked(activeID string) runtimeReadCommit {
+	api := s.ensureNodeReadAPI()
+	if api == nil {
+		return runtimeReadCommit{}
+	}
+	target := core.CanonicalNodeID(activeID)
+	gen, cursor, hasSnap := s.runtimeRead.guard.BeginRead(target)
+	if !hasSnap {
+		snap, snapCursor, err := api.ReadNodeRuntime(target)
+		if err != nil {
+			return runtimeReadCommit{}
+		}
+		cp := snap
+		return runtimeReadCommit{
+			valid: true, nodeID: target, gen: gen,
+			delta: core.RuntimeDelta{NodeID: cp.NodeID, Changed: true, ResyncRequired: true, ResyncReason: "initial_sync", NextCursor: snapCursor, Snapshot: &cp},
+		}
+	}
+	delta, err := api.PollRuntimeDelta(target, cursor)
+	if err != nil {
+		return runtimeReadCommit{}
+	}
+	return runtimeReadCommit{valid: true, nodeID: target, gen: gen, delta: delta}
+}
+
+func (s *viewState) applyRuntimeReadCommit(commit runtimeReadCommit) bool {
+	if !commit.valid {
+		return false
+	}
+	return s.runtimeRead.guard.CommitDelta(commit.nodeID, commit.gen, commit.delta)
+}
+
+func (s *viewState) refreshRuntimeForNodeSerialized(nodeID string, gen uint64) {
+	api := s.nodeReadAPI()
+	if s.preview != nil || api == nil {
+		return
+	}
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	if (s.ctx != nil && s.ctx.Err() != nil) || !s.runtimeRead.guard.Matches(nodeID, gen) {
+		return
+	}
+	snap, cur, err := api.ReadNodeRuntime(nodeID)
+	if err != nil || (s.ctx != nil && s.ctx.Err() != nil) {
+		return
+	}
+	s.updateViewIfActive(func() { s.runtimeRead.guard.CommitSnapshot(nodeID, gen, snap, cur) })
+}
+
+func (s *viewState) pollRuntimeSliceSerialized() {
+	if s.preview != nil || s.service == nil {
+		return
+	}
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return
+	}
+	commit := s.captureRuntimeReadLocked(s.service.ActiveViewNodeID())
+	if !commit.valid {
+		return
+	}
+	if !commit.delta.Changed && !commit.delta.ResyncRequired {
+		s.applyRuntimeReadCommit(commit)
+		return
+	}
+	s.updateView(func() {
+		if s.ctx == nil || s.ctx.Err() == nil {
+			s.applyRuntimeReadCommit(commit)
+		}
+	})
+}
+
 type refreshRuntimeState struct {
 	startup            core.Startup
 	ready              core.Readiness
@@ -202,4 +361,5 @@ type refreshRuntimeState struct {
 	appliedSnapshotSeq uint64
 	appliedCLIGen      uint64
 	updateWindow       func(func())
+	runtimeRead        runtimeReadState
 }
