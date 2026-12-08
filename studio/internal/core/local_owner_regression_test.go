@@ -259,8 +259,8 @@ func TestStageBStatusDeadlinePreservesStudioOwnerAndService(t *testing.T) {
 	cancel()
 	slowStatus.Store(false)
 
-	if statusErr == nil || shortCtx.Err() != context.DeadlineExceeded {
-		t.Fatalf("expected deadline error from slow LocalOwnerStatus, got err=%v ctxErr=%v", statusErr, shortCtx.Err())
+	if statusErr == nil || statusErr.Code != "cancelled" {
+		t.Fatalf("expected cancelled error from slow LocalOwnerStatus, got err=%v", statusErr)
 	}
 	if elapsed >= 150*time.Millisecond {
 		t.Fatalf("expected LocalOwnerStatus to abort near 30ms deadline, took %v", elapsed)
