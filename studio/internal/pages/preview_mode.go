@@ -3,6 +3,7 @@ package pages
 import (
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
@@ -26,6 +27,11 @@ type previewExclusivityMode interface {
 	probeServiceConnections(svc core.EngineState) core.ExternalConnProbe
 	probeEndpointConnections(endpoint string) core.ExternalConnProbe
 	reportExclusivity(ref string) string
+}
+
+type previewChatNavMode interface {
+	renderPreviewChatNavRow(c *ui.Context)
+	previewChatSelected() bool
 }
 
 func (s *viewState) simulate(intent previewIntent) bool {

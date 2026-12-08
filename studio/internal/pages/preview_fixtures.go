@@ -65,6 +65,9 @@ var previewScenes = []struct {
 	{"preview.scene.sweep_config", previewSweepConfigScene},
 	{"preview.scene.sweep_combo_config", previewSweepComboConfigScene},
 	{"preview.scene.sweep_combo_recommended", previewSweepComboRecommendedScene},
+	{"preview.scene.chat_workspace", previewChatWorkspaceScene},
+	{"preview.scene.chat_remote", previewChatRemoteScene},
+	{"preview.scene.chat_empty", previewChatEmptyScene},
 }
 
 func previewValue[T any](value T) *T { return &value }

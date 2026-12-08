@@ -122,9 +122,19 @@ func (s *viewState) resetActivePage(resolved string) {
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 }
 
+func (s *viewState) previewSubViewActive() bool {
+	if s.selected == "design_system" {
+		return true
+	}
+	if chatNav, ok := s.preview.(previewChatNavMode); ok && chatNav.previewChatSelected() {
+		return true
+	}
+	return false
+}
+
 func (s *viewState) selectPage(id string) {
 	resolved := canonicalPageID(id)
-	if s.selected != "design_system" && canonicalPageID(s.selected) == resolved && id == resolved {
+	if !s.previewSubViewActive() && canonicalPageID(s.selected) == resolved && id == resolved {
 		s.resetActivePage(resolved)
 		return
 	}
@@ -162,6 +172,11 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 						id: n.id, label: tr(c, n.labelKey), icon: n.icon,
 						countText: countText, countLive: countLive, trailing: trailing,
 					})
+					if n.id == "overview" && activeWS == workspaceInference {
+						if chatNav, ok := s.preview.(previewChatNavMode); ok {
+							chatNav.renderPreviewChatNavRow(c)
+						}
+					}
 				}
 			})
 		}).Padding(t.Density.Tight, t.Density.Row)
@@ -250,7 +265,7 @@ func renderSidebarCountPill(c *ui.Context, countText string, countLive bool) {
 func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 	id, label, icon, countText, countLive, trailing := spec.id, spec.label, spec.icon, spec.countText, spec.countLive, spec.trailing
 	t := tokens(c)
-	active := s.selected != "design_system" && canonicalPageID(s.selected) == id
+	active := !s.previewSubViewActive() && canonicalPageID(s.selected) == id
 	fg, iconFg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary), pick(active, t.Color.Accent, t.Color.FgSecondary)
 	renderButton := func(btn, bgTarget ui.Element) {
 		if active {

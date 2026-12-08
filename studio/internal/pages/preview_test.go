@@ -211,6 +211,9 @@ func TestPreviewSceneCoverageRegistry(t *testing.T) {
 		"preview.scene.sweep_config":            {"preview_sweep_test.go", "TestPreviewSweepScenesRenderAndStayInMemory"},
 		"preview.scene.sweep_combo_config":      {"preview_sweep_test.go", "TestPreviewSweepScenesRenderAndStayInMemory"},
 		"preview.scene.sweep_combo_recommended": {"preview_sweep_test.go", "TestPreviewSweepScenesRenderAndStayInMemory"},
+		"preview.scene.chat_workspace":          {"preview_chat_test.go", "TestPreviewChatScenesInteractive"},
+		"preview.scene.chat_remote":             {"preview_chat_test.go", "TestPreviewChatScenesInteractive"},
+		"preview.scene.chat_empty":              {"preview_chat_test.go", "TestPreviewChatScenesInteractive"},
 	}
 	goBodies, swiftRaw := map[string]map[string]string{}, ""
 	for i, scene := range previewScenes {
