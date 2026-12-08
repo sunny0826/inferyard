@@ -46,7 +46,7 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
      3. 确认一致后，直接向 `models/catalog.json` 中刚创建的条目补全 `sources.modelscope`（同一 `artifact_id` 不可重复跑 `catalog add`），重跑 `inferyard catalog verify`，并在 Phase 1 使用该候选镜像解析出的 `pinned_url` 下载。
    - **确实无一致镜像 / `size_mismatch` / `size_unverified` / `assets_mismatch` / `assets_unverified`**：明确向用户汇报「ModelScope 未命中一致镜像，降级走 HuggingFace」，仅保留 `sources.hf`。
 3. **补齐目录元数据**：检查 `models/catalog.json` 新条目的 `intents`、`capabilities`、`platforms`、中英 `summary` 与估算内存；运行 `inferyard catalog verify --models-dir models/` 确认通过。
-4. **锁定本轮下载源**：记录 `preferred_source.pinned_url`——有已核验 ModelScope 镜像时**一律走 ModelScope**，仅无镜像时走 HF。
+4. **锁定本轮下载源**：记录最终选定的下载链接（自动/显式命中时取 `preferred_source.pinned_url`，跨组织补录时取候选镜像 `model resolve` 返回的 `pinned_url`）——有已核验 ModelScope 镜像时**一律走 ModelScope**，仅无镜像时走 HF。
 
 ## Phase 1：节点备货与资产盘点（Lody 探索通道）
 

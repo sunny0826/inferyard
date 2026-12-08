@@ -68,12 +68,18 @@ def build_modelscope_mirror_url(resolved: JSONRecord) -> str | None:
     return f"https://modelscope.cn/models/{repo}/resolve/master/{quote(rel_path, safe='/')}"
 
 
+def _non_negative_int(value: JSONValue) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
 def _asset_size_map(value: JSONValue) -> dict[str, int] | None:
     if not isinstance(value, dict) or not value:
         return None
     parsed: dict[str, int] = {}
     for key, raw_sz in value.items():
-        sz = _positive_int(raw_sz)
+        sz = _non_negative_int(raw_sz)
         if not isinstance(key, str) or sz is None:
             return None
         parsed[key] = sz

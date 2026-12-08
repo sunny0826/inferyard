@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import httpx
 import pytest
 
 from inferyard.catalog.curation import CatalogAddOptions, add_catalog_entry
@@ -378,3 +379,56 @@ def test_import_evidence_uses_sibling_companion_studio_report_across_machines(tm
     ev_doc = json.loads((models_dir / "evidence" / "model-demo-cuda.json").read_text(encoding="utf-8"))
     assert ev_doc["entries"][0]["backends"] == ["cuda"]
     assert ev_doc["entries"][0]["speed_tps"] == 48.5
+
+
+def test_http_directory_probe_handles_pagination_503_and_zero_byte_assets() -> None:
+    hf_files = [
+        {"type": "file", "path": "config.json", "size": 120},
+        {"type": "file", "path": "tokenizer.model", "size": 5000},
+        {"type": "file", "path": "__init__.py", "size": 0},
+        {"type": "file", "path": "model-00001.safetensors", "size": 10000},
+    ]
+    ms_files = [
+        {"Type": "blob", "Path": "config.json", "Size": 120, "Revision": _MS_REV},
+        {"Type": "blob", "Path": "tokenizer.model", "Size": 5000, "Revision": _MS_REV},
+        {"Type": "blob", "Path": "__init__.py", "Size": 0, "Revision": _MS_REV},
+        {"Type": "blob", "Path": "model-00001.safetensors", "Size": 10000, "Revision": _MS_REV},
+        {"Type": "blob", "Path": "configuration.json", "Size": 72, "Revision": _MS_REV},
+    ]
+    state = {"hf_paginated": False, "ms_503_on_pinned": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.url.host == "huggingface.co" and "/api/models/" in url and "/revision/" in url:
+            return httpx.Response(200, json={"sha": _HF_REV})
+        if request.url.host == "huggingface.co" and "/tree/" in url:
+            headers = {"Link": '<https://huggingface.co/api/models/org/repo/tree/next>; rel="next"'} if state["hf_paginated"] else {}
+            return httpx.Response(200, json=hf_files, headers=headers)
+        if request.url.host == "modelscope.cn" and "Revision=master" in url:
+            return httpx.Response(200, json={"Code": 200, "Success": True, "Data": {"Files": ms_files}})
+        if request.url.host == "modelscope.cn" and f"Revision={_MS_REV}" in url:
+            if state["ms_503_on_pinned"]:
+                return httpx.Response(503, text="service unavailable")
+            return httpx.Response(200, json={"Code": 200, "Success": True, "Data": {"Files": ms_files}})
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        # 1. Zero-byte __init__.py on both sides matches cleanly.
+        hf_ok = model_resolve.resolve_model_url("https://huggingface.co/org/repo", kind="directory", client=client)
+        assert hf_ok["directory_assets"]["__init__.py"] == 0
+        mirror, rep = probe_modelscope_mirror(hf_ok, client=client)
+        assert mirror is not None and rep["status"] == "matched"
+
+        # 2. Paginated HF tree must NOT claim mirror match -> assets_unverified.
+        state["hf_paginated"] = True
+        hf_paged = model_resolve.resolve_model_url("https://huggingface.co/org/repo", kind="directory", client=client)
+        assert hf_paged["directory_assets"] is None
+        mirror, rep = probe_modelscope_mirror(hf_paged, client=client)
+        assert mirror is None and rep["status"] == "assets_unverified"
+
+        # 3. ModelScope pinned tree 503 must surface as probe_failed (not assets_unverified).
+        state["hf_paginated"] = False
+        state["ms_503_on_pinned"] = True
+        mirror, rep = probe_modelscope_mirror(hf_ok, client=client)
+        assert mirror is None and rep["status"] == "probe_failed"
+

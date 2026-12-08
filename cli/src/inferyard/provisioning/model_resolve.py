@@ -241,6 +241,18 @@ def _rel_tree_path(item: JSONRecord, platform: str, subpath: str) -> str | None:
     return raw[len(prefix) :] if raw.startswith(prefix) else None
 
 
+def _asset_entry_size(item: JSONRecord, platform: str) -> int | None:
+    if (sz := extract_tree_item_size(item, platform)) is not None:
+        return sz
+    raw = item.get("size") if platform == "huggingface" else item.get("Size")
+    return 0 if type(raw) is int and raw == 0 else None
+
+
+def _has_next_page(resp: httpx.Response) -> bool:
+    link = str(resp.headers.get("link") or "").lower()
+    return 'rel="next"' in link or "rel='next'" in link or "rel=next" in link
+
+
 def _summarize_tree_items(
     items: list[JSONRecord], platform: str, subpath: str,
 ) -> tuple[int | None, dict[str, int] | None]:
@@ -251,11 +263,11 @@ def _summarize_tree_items(
         rel = _rel_tree_path(item, platform, subpath)
         if rel is None:
             continue
-        sz = extract_tree_item_size(item, platform)
+        sz = _asset_entry_size(item, platform)
         if sz is not None:
             total += sz
         if is_asset(Path(rel)):
-            if sz is None or sz <= 0:
+            if sz is None:
                 assets_complete = False
             else:
                 assets[rel] = sz
@@ -266,7 +278,7 @@ def _probe_directory_summary(
     client: httpx.Client, parsed: ResolvableModelSource, revision: str, headers: dict[str, str]
 ) -> tuple[int | None, dict[str, int] | None]:
     resp = client.get(build_tree_api_url(parsed.platform, parsed.repository, revision, parsed.path), headers=headers)
-    if resp.status_code in (401, 403, 404, 429):
+    if resp.status_code >= 400:
         raise _resolve_err("probe", classify_http_status(resp.status_code))
     if resp.status_code != 200:
         return None, None
@@ -277,7 +289,8 @@ def _probe_directory_summary(
     items = _extract_tree_items(payload, parsed.platform)
     if items is None:
         return None, None
-    return _summarize_tree_items(items, parsed.platform, parsed.path)
+    total, assets = _summarize_tree_items(items, parsed.platform, parsed.path)
+    return total, (None if _has_next_page(resp) else assets)
 
 
 def _probe_download_bytes(client: httpx.Client, download_url: str, headers: dict[str, str]) -> int | None:
