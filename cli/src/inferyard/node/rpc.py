@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import os
-import shutil
 import time
 from contextlib import suppress
 from contextvars import ContextVar
@@ -15,22 +13,30 @@ from typing import TYPE_CHECKING
 
 from inferyard import __version__
 from inferyard.contracts import node_protocol as protocol
-from inferyard.node._common import SAFE_ID_CHARS, check_no_symlink_ancestors, read_json_dict
+from inferyard.node._common import SAFE_ID_CHARS, read_json_dict
 from inferyard.node.diagnostics import sanitize_text
-from inferyard.node.engine_ops import (
-    delete_managed_engine_dir, find_uv, is_engine_dir_in_use, managed_delete_unit,
-)
+from inferyard.node.engine_ops import find_uv
 from inferyard.node.engine_venv import install_managed_venv
 from inferyard.node.model_roots import ModelRoots
 from inferyard.node.report_export import (
     export_report, iter_job_run_dirs, list_reports, valid_report_id,
 )
-from inferyard.node.workspace_root import (
-    MANAGED_SUBDIRS, default_workspace, load_workspaces, owning_workspace, save_workspace,
+from inferyard.node.rpc_helpers import (
+    annotate_scanned_assets,
+    clean_workspace_target,
+    delete_node_asset,
+    managed_clean,
 )
+from inferyard.node.workspace_root import load_workspaces, save_workspace
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from inferyard.contracts.json_digest import JSONRecord, JSONValue
     from inferyard.node.download_manager import NodeDownloadManager
+    from inferyard.node.job_runner import JobRunner
+    from inferyard.node.runtime_migrate import RuntimeMigrator
+    from inferyard.node.service_supervisor import ServiceSupervisor
 
 
 class RPCError(RuntimeError):
@@ -40,23 +46,6 @@ class RPCError(RuntimeError):
 
     def as_dict(self) -> dict:
         return {"code": self.code, "message": self.message, **({"details": self.details} if self.details else {})}
-
-
-def _check_cleanup_tree(path: Path) -> None:
-    if path.is_symlink():
-        raise ValueError("workspace_cleanup_symlink_refused")
-    if not path.exists() or not path.is_dir():
-        return
-    for root, directories, files in os.walk(path, followlinks=False):
-        if any((Path(root) / name).is_symlink() for name in (*directories, *files)):
-            raise ValueError("workspace_cleanup_symlink_refused")
-
-
-def _remove_managed(path: Path) -> str | None:
-    if not path.exists() and not path.is_symlink():
-        return None
-    shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
-    return str(path)
 
 
 def _engine_destination(workspace: Path, params: dict) -> Path:
@@ -78,18 +67,28 @@ def _uses_managed_venv(params: dict) -> bool:
 
 OWNED_UPGRADE: ContextVar[asyncio.Future | None] = ContextVar("owned_upgrade", default=None)
 _BLOCKED_DURING_UPGRADE = frozenset({
-    protocol.METHOD_NODE_CLI_UPGRADE, protocol.METHOD_NODE_DOWNLOAD_START,
-    protocol.METHOD_JOB_START, protocol.METHOD_SERVICE_START, protocol.METHOD_NODE_ASSET_DELETE,
-    protocol.METHOD_WORKSPACE_CLEAN, protocol.METHOD_NODE_WORKSPACE_SET,
+    protocol.METHOD_NODE_CLI_UPGRADE, protocol.METHOD_NODE_MIGRATE_RUNTIME,
+    protocol.METHOD_NODE_DOWNLOAD_START, protocol.METHOD_JOB_START, protocol.METHOD_SERVICE_START,
+    protocol.METHOD_NODE_ASSET_DELETE, protocol.METHOD_WORKSPACE_CLEAN,
+    protocol.METHOD_NODE_WORKSPACE_SET,
 })
 
 
 class NodeRPC:
-    def __init__(self, state_dir: Path, supervisor, jobs, downloads: NodeDownloadManager | None = None):
+    def __init__(
+        self,
+        state_dir: Path,
+        supervisor: ServiceSupervisor | None,
+        jobs: JobRunner | None,
+        downloads: NodeDownloadManager | None = None,
+        *,
+        migrator: RuntimeMigrator | None = None,
+    ) -> None:
         self.state_dir = state_dir
         self.supervisor = supervisor
         self.jobs = jobs
         self.downloads = downloads
+        self.migrator = migrator
         self.model_roots = ModelRoots(state_dir, state_dir / "workspace")
         self._apply_workspace(*load_workspaces(state_dir))
         self.restart_requested = False
@@ -166,7 +165,38 @@ class NodeRPC:
         self._require_no_active_jobs()
         return await asyncio.to_thread(self._asset_delete, params)
 
-    async def _call(self, method: str, params: dict):
+    def _has_active_downloads(self) -> bool:
+        mgr = self._download_manager()
+        has_active = getattr(mgr, "has_active", None)
+        if callable(has_active):
+            return bool(has_active())
+        return any(d.get("finished_at") is None for d in mgr.list())
+
+    def _require_migration_safe(self) -> None:
+        if (self.upgrade_task is not None and not self.upgrade_task.done()) or self.restart_requested:
+            raise RPCError("upgrade_in_progress", "CLI upgrade is in progress on this node")
+        if getattr(self, "active_run", None) is not None:
+            raise RPCError("run_active", "benchmark run is active on this node")
+        self._require_no_active_jobs()
+        if self._has_active_downloads():
+            raise RPCError("run_active", "download is active on this node")
+
+    async def _migrate_runtime(self, params: JSONRecord) -> JSONRecord:
+        from inferyard.node.runtime_migrate import RuntimeMigrator, reject_forbidden_params
+
+        reject_forbidden_params(params)
+        if (params.get("action") or "stage_and_probe") != "rollback":
+            self._require_migration_safe()
+        if self.migrator is None:
+            self.migrator = RuntimeMigrator(self.state_dir)
+        records = self.supervisor.list() if self.supervisor is not None else ()
+        running = [
+            str(rec["service_id"]) for rec in records
+            if rec.get("status") in ("starting", "running") and isinstance(rec.get("service_id"), str)
+        ]
+        return await asyncio.to_thread(self.migrator.dispatch, params, running_service_ids=running)
+
+    async def _call(self, method: str, params: JSONRecord) -> Mapping[str, JSONValue]:
         upgrading = self.upgrade_task is not None and not self.upgrade_task.done()
         if method in _BLOCKED_DURING_UPGRADE and (upgrading or self.restart_requested):
             raise RPCError("upgrade_in_progress", "CLI upgrade is in progress on this node")
@@ -186,6 +216,7 @@ class NodeRPC:
             protocol.METHOD_NODE_DEVICE_CHECK: self._device_check,
             protocol.METHOD_NODE_ASSETS_SCAN: self._assets_scan,
             protocol.METHOD_NODE_CLI_UPGRADE: self._cli_upgrade,
+            protocol.METHOD_NODE_MIGRATE_RUNTIME: self._migrate_runtime,
             protocol.METHOD_SERVICE_LIST: lambda p: {"services": self.supervisor.list()},
             protocol.METHOD_SERVICE_START: self._service_start,
             protocol.METHOD_SERVICE_STOP: self._service_stop,
@@ -247,12 +278,16 @@ class NodeRPC:
             inspect_device, self._model_scan_roots(params), model_path=model, disk_path=self.workspace
         )
 
-    async def _assets_scan(self, params: dict) -> dict:
+    async def _assets_scan(self, params: JSONRecord) -> JSONRecord:
         from inferyard.platforms.asset_scan import scan_assets
         from inferyard.platforms.engine_scan_meta import merge_managed_engine_installations
 
         default_roots = self._engine_roots()
-        engine_roots = [Path(item) for item in params.get("engine_roots", default_roots)]
+        engine_roots = (
+            [Path(item) for item in params["engine_roots"]]
+            if "engine_roots" in params
+            else default_roots
+        )
         include_meta = params.get("include_engine_meta") is True
         result = await asyncio.to_thread(
             scan_assets, self._model_scan_roots(params), engine_roots,
@@ -263,22 +298,7 @@ class NodeRPC:
             include_engine_meta=include_meta, deletable_roots=default_roots,
         )
         if include_meta:
-            workspaces = [ws.resolve() for ws in self._workspaces()]
-            for bucket in ("models", "engines"):
-                for item in merged.get(bucket) or ():
-                    raw_path = item.get("path") if isinstance(item, dict) else None
-                    if not isinstance(raw_path, str) or not raw_path.strip():
-                        continue
-                    target = Path(raw_path)
-                    try:
-                        resolved = target.resolve()
-                    except OSError:
-                        resolved = target
-                    owner = owning_workspace(resolved, workspaces)
-                    if bucket == "models":
-                        item["deletable"] = owner is not None
-                    if owner is not None and (unit := managed_delete_unit(resolved, owner)) != resolved:
-                        item["delete_path"] = str(unit)
+            annotate_scanned_assets(merged, self._workspaces())
         return merged
 
     def _upgrade_finished(self, task: asyncio.Future) -> None:
@@ -302,29 +322,13 @@ class NodeRPC:
         old = [p / "models" for p in self.previous_workspaces if (p / "models").is_dir()]
         return list(dict.fromkeys([*self.model_roots.paths(), *old]))
 
-    def _asset_delete(self, params: dict) -> dict:
-        from inferyard.platforms.asset_cleanup import delete_asset_safely
-
-        if "kind" in params and params["kind"] not in ("model", "engine"):
-            raise ValueError("kind must be model or engine")
-        raw = params["target"]
-        if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
-            raise ValueError("asset_delete_not_found")
-        target = Path(raw)
-        workspace = owning_workspace(target, self._workspaces())
-        if workspace is None or ".." in target.parts:
-            raise ValueError("asset_delete_outside_allowed_roots")
-        check_no_symlink_ancestors(target, workspace, "asset_delete_symlink_refused")
-        target = managed_delete_unit(target, workspace)
-        if target.exists() and is_engine_dir_in_use(target, self.supervisor):
-            raise RPCError("service_active", "asset is in use by an active service")
-        if (managed_result := delete_managed_engine_dir(target, workspace)) is not None:
-            return managed_result
-        result = delete_asset_safely(
-            target, allowed_roots=[workspace / name for name in MANAGED_SUBDIRS],
-            protected_roots=[(self.state_dir / name).absolute() for name in ("jobs", "services")],
+    def _asset_delete(self, params: JSONRecord) -> JSONRecord:
+        return delete_node_asset(
+            params,
+            state_dir=self.state_dir,
+            workspaces=self._workspaces(),
+            supervisor=self.supervisor,
         )
-        return {"deleted": True, "removed": result["deleted"]}
 
     def _resolve_job_run_paths(self, report_id: str) -> list[str]:
         if record := self.jobs.jobs.get(report_id):
@@ -379,50 +383,17 @@ class NodeRPC:
             raise RPCError(cause or "engine_install_failed", reason)
         return asdict(result)
 
-    def _managed_clean(self) -> dict:
-        targets: list[Path] = []
-        for record in self.jobs.list():
-            state, job_id = record.get("state") or record.get("status"), record.get("job_id") or record.get("task_id")
-            if state not in ("running", "starting") and isinstance(job_id, str):
-                if not job_id or set(job_id) - SAFE_ID_CHARS:
-                    raise ValueError("invalid job_id")
-                targets.append(self.state_dir / "jobs" / job_id / "results")
-        reports = self.state_dir / "reports"
-        _check_cleanup_tree(reports)
-        if reports.is_dir():
-            targets.extend(reports.glob("export-*"))
-        for name in ("candidates", "bound", "results", "reports"):
-            root = default_workspace(self.state_dir) / name
-            _check_cleanup_tree(root)
-            if root.exists() and not root.is_dir():
-                raise ValueError("workspace_cleanup_invalid_root")
-            if root.is_dir():
-                targets.extend(root.iterdir())
-        unique = list(dict.fromkeys(targets))
-        for target in unique:
-            _check_cleanup_tree(target)
-        return {"removed": [v for target in unique if (v := _remove_managed(target)) is not None]}
+    def _managed_clean(self) -> JSONRecord:
+        return managed_clean(self.state_dir, self.jobs)
 
-    def _clean(self, params: dict) -> dict:
+    def _clean(self, params: JSONRecord) -> Mapping[str, JSONValue]:
         if not params.get("target"):
             return self._managed_clean()
         self._require_no_active_jobs()
-        raw = params["target"]
-        if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
-            raise ValueError("asset_delete_not_found")
-        target = Path(raw).absolute()
-        check_targets = [target]
-        if (workspace := owning_workspace(target, self._workspaces())) is not None and ".." not in target.parts:
-            with suppress(OSError, ValueError):
-                check_no_symlink_ancestors(target, workspace, "asset_delete_symlink_refused")
-                if (unit := managed_delete_unit(target, workspace)) != target:
-                    check_targets.append(unit)
-        if any(not cand.is_symlink() and cand.exists() and is_engine_dir_in_use(cand, self.supervisor) for cand in check_targets):
-            raise RPCError("service_active", "asset is in use by an active service")
-        from inferyard.platforms.asset_cleanup import delete_asset_safely
-
-        return delete_asset_safely(
-            target,
-            allowed_roots=[self.workspace / name for name in MANAGED_SUBDIRS],
-            protected_roots=[self.state_dir / "jobs", self.state_dir / "services"],
+        return clean_workspace_target(
+            params,
+            state_dir=self.state_dir,
+            workspace=self.workspace,
+            workspaces=self._workspaces(),
+            supervisor=self.supervisor,
         )

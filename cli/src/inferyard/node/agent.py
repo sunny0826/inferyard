@@ -14,6 +14,7 @@ from inferyard.node.download_manager import NodeDownloadManager
 from inferyard.node.job_runner import JobRunner
 from inferyard.node.join import node_hello, normalize_hubs, parse_hub
 from inferyard.node.rpc import OWNED_UPGRADE, NodeRPC, RPCError
+from inferyard.node.runtime_migrate import is_migration_committed
 from inferyard.node.service_supervisor import ServiceSupervisor
 from inferyard.node.tls import control_context
 from inferyard.node.tunnel import open_tunnel
@@ -191,30 +192,51 @@ class NodeAgent:
             tunnel=True,
         )
 
+    def _stop_if_migration_committed(self) -> bool:
+        if not is_migration_committed(self.state_dir):
+            return False
+        self.stopping = True
+        print("node agent: runtime migration committed; exiting cleanly", file=sys.stderr)
+        return True
+
+    async def _connect_hub(
+        self, hub: str, last_warning: tuple[str, str] | None
+    ) -> tuple[bool, tuple[str, str] | None]:
+        try:
+            await self.run_once(hub)
+            return True, None
+        except (ConnectionError, OSError, TimeoutError, ValueError) as exc:
+            if self._stop_if_migration_committed() or self.stopping:
+                return False, last_warning
+            reason = format_connect_failure(exc)
+            if (hub, reason) != last_warning:
+                last_warning = (hub, reason)
+                print(f"node agent: connection to {hub} failed ({reason}); retrying", file=sys.stderr)
+            return False, last_warning
+
+    async def _run_hub_pass(
+        self, last_warning: tuple[str, str] | None
+    ) -> tuple[bool, tuple[str, str] | None]:
+        connected_any = False
+        for hub in self.hubs:
+            if (upgrade := self.rpc.upgrade_task) is not None and not upgrade.done():
+                await asyncio.wait([upgrade])
+            if self.stopping or self._stop_if_migration_committed():
+                break
+            connected, last_warning = await self._connect_hub(hub, last_warning)
+            if connected:
+                connected_any = True
+            if self.stopping or self._stop_if_migration_committed():
+                break
+        return connected_any, last_warning
+
     async def run(self) -> None:
         attempt, last_warning = 0, None
-        while not self.stopping:
-            connected_any = False
-            for hub in self.hubs:
-                if (upgrade := self.rpc.upgrade_task) is not None and not upgrade.done():
-                    await asyncio.wait([upgrade])
-                if self.stopping:
-                    break
-                try:
-                    await self.run_once(hub)
-                    connected_any, attempt, last_warning = True, 0, None
-                except (ConnectionError, OSError, TimeoutError, ValueError) as exc:
-                    if not self.stopping:
-                        reason = format_connect_failure(exc)
-                        if (hub, reason) != last_warning:
-                            last_warning = (hub, reason)
-                            print(f"node agent: connection to {hub} failed ({reason}); retrying", file=sys.stderr)
-                if self.stopping:
-                    break
+        while not self.stopping and not self._stop_if_migration_committed():
+            connected_any, last_warning = await self._run_hub_pass(last_warning)
             if self.stopping:
                 break
-            if not connected_any:
-                attempt += 1
+            attempt = 0 if connected_any else attempt + 1
             with suppress(TimeoutError):
                 await asyncio.wait_for(self.wake.wait(), min(60.0, 0.25 * (2 ** min(attempt, 8))))
 
