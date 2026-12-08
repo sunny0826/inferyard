@@ -1,0 +1,329 @@
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	chatStoreVersion      = 1
+	maxChatSessions       = 100
+	chatEmitThrottle      = 45 * time.Millisecond
+	chatTitleMaxRunes     = 24
+	chatDefaultClientIdle = 30 * time.Second
+)
+
+type chatStoreFile struct {
+	Version  int           `json:"version"`
+	Sessions []ChatSession `json:"sessions"`
+}
+
+type chatStore struct {
+	service   *Service
+	storePath string
+	client    *http.Client
+
+	mu                 sync.Mutex
+	sessions           []ChatSession
+	streamingSessionID string
+	streamingMessageID string
+	streamSeq          uint64
+	streamCancel       context.CancelFunc
+	seq                uint64
+	lastEmit           time.Time
+	loaded             bool
+}
+
+func newChatStore(s *Service, settingsPath string) *chatStore {
+	path := ""
+	if strings.TrimSpace(settingsPath) != "" {
+		path = filepath.Join(filepath.Dir(settingsPath), "chat-sessions.json")
+	}
+	return &chatStore{
+		service:   s,
+		storePath: path,
+		client:    &http.Client{Transport: &http.Transport{IdleConnTimeout: chatDefaultClientIdle}},
+	}
+}
+
+func (c *chatStore) close() {
+	c.mu.Lock()
+	cancel := c.streamCancel
+	c.streamCancel = nil
+	c.streamSeq++
+	c.streamingSessionID = ""
+	c.streamingMessageID = ""
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (c *chatStore) ensureLoadedLocked() {
+	if c.loaded {
+		return
+	}
+	c.loaded = true
+	if c.storePath == "" {
+		return
+	}
+	raw, err := os.ReadFile(c.storePath)
+	if err != nil {
+		return
+	}
+	var doc chatStoreFile
+	if json.Unmarshal(raw, &doc) != nil || len(doc.Sessions) == 0 {
+		return
+	}
+	sessions := make([]ChatSession, 0, min(len(doc.Sessions), maxChatSessions))
+	for _, sess := range doc.Sessions {
+		if strings.TrimSpace(sess.ID) == "" {
+			continue
+		}
+		sess.Params = normalizeChatParams(sess.Params)
+		for i := range sess.Messages {
+			if sess.Messages[i].Status == ChatStatusThinking || sess.Messages[i].Status == ChatStatusStreaming {
+				sess.Messages[i].Status = ChatStatusStopped
+			}
+		}
+		sessions = append(sessions, sess)
+		if len(sessions) >= maxChatSessions {
+			break
+		}
+	}
+	c.sessions = sessions
+}
+
+func (c *chatStore) persistLocked() {
+	if c.storePath == "" {
+		return
+	}
+	if len(c.sessions) > maxChatSessions {
+		c.sessions = c.sessions[:maxChatSessions]
+	}
+	doc := chatStoreFile{Version: chatStoreVersion, Sessions: c.sessions}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = writeFileAtomic(filepath.Dir(c.storePath), c.storePath, raw, 0o600)
+}
+
+func (c *chatStore) snapshotLocked() ChatSnapshot {
+	out := make([]ChatSession, len(c.sessions))
+	for i := range c.sessions {
+		out[i] = c.sessions[i].Clone()
+	}
+	return ChatSnapshot{
+		Sessions:           out,
+		StreamingSessionID: c.streamingSessionID,
+		StreamingMessageID: c.streamingMessageID,
+		Seq:                c.seq,
+	}
+}
+
+func (c *chatStore) publish(snap ChatSnapshot) {
+	if c.service != nil && c.service.Bus != nil {
+		_ = c.service.Bus.Publish("chat.updated", map[string]any{"chat": snap})
+	}
+}
+
+func (c *chatStore) findSessionIdxLocked(id string) int {
+	for i := range c.sessions {
+		if c.sessions[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func newChatRandomID(prefix string) string {
+	var buf [6]byte
+	_, _ = rand.Read(buf[:])
+	return prefix + "-" + hex.EncodeToString(buf[:])
+}
+
+func deriveChatSessionTitle(prompt string) string {
+	runes := []rune(strings.TrimSpace(prompt))
+	if len(runes) <= chatTitleMaxRunes {
+		return string(runes)
+	}
+	return string(runes[:chatTitleMaxRunes]) + "…"
+}
+
+func (s *Service) ChatSnapshot() ChatSnapshot {
+	if s == nil || s.chat == nil {
+		return ChatSnapshot{}
+	}
+	s.chat.mu.Lock()
+	defer s.chat.mu.Unlock()
+	s.chat.ensureLoadedLocked()
+	return s.chat.snapshotLocked()
+}
+
+func (s *Service) CreateChatSession(targetID string, params ChatParams) ChatSession {
+	if s == nil || s.chat == nil {
+		return ChatSession{}
+	}
+	s.chat.mu.Lock()
+	s.chat.ensureLoadedLocked()
+	sess := ChatSession{
+		ID:        newChatRandomID("chat"),
+		Title:     "",
+		TargetID:  strings.TrimSpace(targetID),
+		Params:    normalizeChatParams(params),
+		UpdatedAt: time.Now().UTC(),
+	}
+	s.chat.sessions = append([]ChatSession{sess}, s.chat.sessions...)
+	s.chat.seq++
+	s.chat.persistLocked()
+	snap := s.chat.snapshotLocked()
+	s.chat.mu.Unlock()
+	s.chat.publish(snap)
+	return sess.Clone()
+}
+
+func (s *Service) UpdateChatSessionParams(sessionID string, params ChatParams) (ChatSession, bool) {
+	if s == nil || s.chat == nil {
+		return ChatSession{}, false
+	}
+	s.chat.mu.Lock()
+	s.chat.ensureLoadedLocked()
+	idx := s.chat.findSessionIdxLocked(sessionID)
+	if idx < 0 {
+		s.chat.mu.Unlock()
+		return ChatSession{}, false
+	}
+	s.chat.sessions[idx].Params = normalizeChatParams(params)
+	s.chat.seq++
+	s.chat.persistLocked()
+	updated := s.chat.sessions[idx].Clone()
+	snap := s.chat.snapshotLocked()
+	s.chat.mu.Unlock()
+	s.chat.publish(snap)
+	return updated, true
+}
+
+func (s *Service) UpdateChatSessionTarget(sessionID, targetID string) (ChatSession, bool) {
+	if s == nil || s.chat == nil {
+		return ChatSession{}, false
+	}
+	s.chat.mu.Lock()
+	s.chat.ensureLoadedLocked()
+	idx := s.chat.findSessionIdxLocked(sessionID)
+	if idx < 0 {
+		s.chat.mu.Unlock()
+		return ChatSession{}, false
+	}
+	s.chat.sessions[idx].TargetID = strings.TrimSpace(targetID)
+	s.chat.seq++
+	s.chat.persistLocked()
+	updated := s.chat.sessions[idx].Clone()
+	snap := s.chat.snapshotLocked()
+	s.chat.mu.Unlock()
+	s.chat.publish(snap)
+	return updated, true
+}
+
+func (s *Service) DeleteChatSession(sessionID string) bool {
+	if s == nil || s.chat == nil {
+		return false
+	}
+	var cancel context.CancelFunc
+	s.chat.mu.Lock()
+	s.chat.ensureLoadedLocked()
+	idx := s.chat.findSessionIdxLocked(sessionID)
+	if idx < 0 {
+		s.chat.mu.Unlock()
+		return false
+	}
+	if s.chat.streamingSessionID == sessionID {
+		cancel = s.chat.streamCancel
+		s.chat.streamCancel = nil
+		s.chat.streamSeq++
+		s.chat.streamingSessionID, s.chat.streamingMessageID = "", ""
+	}
+	s.chat.sessions = append(s.chat.sessions[:idx], s.chat.sessions[idx+1:]...)
+	s.chat.seq++
+	s.chat.persistLocked()
+	snap := s.chat.snapshotLocked()
+	s.chat.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.chat.publish(snap)
+	return true
+}
+
+func (s *Service) ClearChatSession(sessionID string) bool {
+	if s == nil || s.chat == nil {
+		return false
+	}
+	var cancel context.CancelFunc
+	s.chat.mu.Lock()
+	s.chat.ensureLoadedLocked()
+	idx := s.chat.findSessionIdxLocked(sessionID)
+	if idx < 0 {
+		s.chat.mu.Unlock()
+		return false
+	}
+	if s.chat.streamingSessionID == sessionID {
+		cancel = s.chat.streamCancel
+		s.chat.streamCancel = nil
+		s.chat.streamSeq++
+		s.chat.streamingSessionID, s.chat.streamingMessageID = "", ""
+	}
+	s.chat.sessions[idx].Messages = nil
+	s.chat.sessions[idx].Title = ""
+	s.chat.sessions[idx].UpdatedAt = time.Now().UTC()
+	s.chat.seq++
+	s.chat.persistLocked()
+	snap := s.chat.snapshotLocked()
+	s.chat.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.chat.publish(snap)
+	return true
+}
+
+func (s *Service) StopChatStream() bool {
+	if s == nil || s.chat == nil {
+		return false
+	}
+	s.chat.mu.Lock()
+	if s.chat.streamingMessageID == "" {
+		s.chat.mu.Unlock()
+		return false
+	}
+	cancel := s.chat.streamCancel
+	s.chat.streamCancel = nil
+	s.chat.streamSeq++
+	sessID, msgID := s.chat.streamingSessionID, s.chat.streamingMessageID
+	s.chat.streamingSessionID, s.chat.streamingMessageID = "", ""
+	if idx := s.chat.findSessionIdxLocked(sessID); idx >= 0 {
+		for j := range s.chat.sessions[idx].Messages {
+			if s.chat.sessions[idx].Messages[j].ID == msgID {
+				s.chat.sessions[idx].Messages[j].Status = ChatStatusStopped
+				break
+			}
+		}
+	}
+	s.chat.seq++
+	s.chat.persistLocked()
+	snap := s.chat.snapshotLocked()
+	s.chat.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.chat.publish(snap)
+	return true
+}

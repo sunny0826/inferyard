@@ -76,46 +76,62 @@ func (s *viewState) selectPageNow(id string) {
 	}()
 }
 
+func (s *viewState) resetBenchmarksPage() {
+	s.detailID, s.detailCaseID = "", ""
+	if s.sweepResult != nil {
+		s.sweepResult.returnToReports, s.sweepResult.returnReportRef = false, ""
+	}
+	s.closeSweep()
+	s.benchmarksTab, s.historyFromFlow, s.historyDetailPath = benchmarksTabTasks, false, ""
+	if !s.newTaskPending {
+		s.benchFlowOpen = false
+	}
+	if s.speed != nil {
+		s.speed.opened = nil
+	}
+	if s.reportDialogOpen && s.reportChoices.Len() == 0 {
+		s.reportDialogOpen = false
+	}
+}
+
+func (s *viewState) resetReportsPage() {
+	s.historyDetailPath = ""
+	s.nodes.compareOpen, s.nodes.comparePickerOpen, s.nodes.reportSyncOpen = false, false, false
+	if s.openedReport != nil {
+		s.closeOpenedReport()
+		s.reportsTab = reportsTabList
+	}
+	if s.speed != nil {
+		s.speed.opened = nil
+	}
+	if s.reportDialogOpen && s.reportChoices.Len() == 0 {
+		s.reportDialogOpen = false
+	}
+}
+
+func (s *viewState) resetInferenceAssetPage() {
+	s.standalone.drawerOpen, s.serviceParams.open, s.serviceUsage.open = false, false, false
+	if s.downloadsUI != nil {
+		s.downloadsUI.modelDrawerOpen, s.downloadsUI.engineDrawerOpen = false, false
+	}
+	s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails = "", ""
+	s.libraryHwExpanded, s.overviewHwExpanded, s.nodes.hwExpanded = false, false, false
+}
+
 func (s *viewState) resetActivePage(resolved string) {
 	switch resolved {
 	case "benchmarks":
-		s.detailID, s.detailCaseID = "", ""
-		if s.sweepResult != nil {
-			s.sweepResult.returnToReports, s.sweepResult.returnReportRef = false, ""
-		}
-		s.closeSweep()
-		s.benchmarksTab, s.historyFromFlow, s.historyDetailPath = benchmarksTabTasks, false, ""
-		if !s.newTaskPending {
-			s.benchFlowOpen = false
-		}
-		if s.speed != nil {
-			s.speed.opened = nil
-		}
-		if s.reportDialogOpen && s.reportChoices.Len() == 0 {
-			s.reportDialogOpen = false
-		}
+		s.resetBenchmarksPage()
 	case "reports":
-		s.historyDetailPath = ""
-		s.nodes.compareOpen, s.nodes.comparePickerOpen, s.nodes.reportSyncOpen = false, false, false
-		if s.openedReport != nil {
-			s.closeOpenedReport()
-			s.reportsTab = reportsTabList
-		}
-		if s.speed != nil {
-			s.speed.opened = nil
-		}
-		if s.reportDialogOpen && s.reportChoices.Len() == 0 {
-			s.reportDialogOpen = false
-		}
+		s.resetReportsPage()
 	case "services":
 		s.serviceParams.open, s.serviceUsage.open, s.extCheckDialog.open = false, false, false
+	case "chat":
+		s.chat.historyOpen, s.chat.paramsOpen = false, false
+		s.chat.autoFollow = true
+		return
 	case "overview", "models", "engines":
-		s.standalone.drawerOpen, s.serviceParams.open, s.serviceUsage.open = false, false, false
-		if s.downloadsUI != nil {
-			s.downloadsUI.modelDrawerOpen, s.downloadsUI.engineDrawerOpen = false, false
-		}
-		s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails = "", ""
-		s.libraryHwExpanded, s.overviewHwExpanded, s.nodes.hwExpanded = false, false, false
+		s.resetInferenceAssetPage()
 	case "settings":
 		s.settingsTab = settingsTabGeneral
 	}
@@ -123,13 +139,7 @@ func (s *viewState) resetActivePage(resolved string) {
 }
 
 func (s *viewState) previewSubViewActive() bool {
-	if s.selected == "design_system" {
-		return true
-	}
-	if chatNav, ok := s.preview.(previewChatNavMode); ok && chatNav.previewChatSelected() {
-		return true
-	}
-	return false
+	return s.selected == "design_system"
 }
 
 func (s *viewState) selectPage(id string) {
@@ -173,9 +183,7 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 						countText: countText, countLive: countLive, trailing: trailing,
 					})
 					if n.id == "overview" && activeWS == workspaceInference {
-						if chatNav, ok := s.preview.(previewChatNavMode); ok {
-							chatNav.renderPreviewChatNavRow(c)
-						}
+						s.renderChatNavRow(c)
 					}
 				}
 			})

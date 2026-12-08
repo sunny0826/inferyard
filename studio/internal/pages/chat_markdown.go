@@ -1,5 +1,3 @@
-//go:build ui_debug && !release
-
 package pages
 
 import (
@@ -35,111 +33,121 @@ type mdBlock struct {
 func parseMarkdownBlocks(raw string) []mdBlock {
 	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
 	var out []mdBlock
-	i := 0
-	for i < len(lines) {
+	for i := 0; i < len(lines); {
 		trimmed := strings.TrimSpace(lines[i])
 		if trimmed == "" {
 			i++
 			continue
 		}
-		if strings.HasPrefix(trimmed, "```") {
-			lang := strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
-			i++
-			var buf []string
-			for i < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[i]), "```") {
-				buf = append(buf, lines[i])
-				i++
-			}
-			if i < len(lines) {
-				i++
-			}
-			out = append(out, mdBlock{kind: mdCode, lang: lang, text: strings.TrimRight(strings.Join(buf, "\n"), "\n")})
-			continue
+		blk, next := scanMarkdownBlock(lines, i, trimmed)
+		if blk.kind != mdParagraph || blk.text != "" {
+			out = append(out, blk)
 		}
-		if trimmed == "---" || trimmed == "***" {
-			out = append(out, mdBlock{kind: mdRule})
-			i++
-			continue
-		}
-		if lvl, text, ok := parseHeadingLine(trimmed); ok {
-			out = append(out, mdBlock{kind: mdHeading, level: lvl, text: text})
-			i++
-			continue
-		}
-		if strings.HasPrefix(trimmed, "|") && i+1 < len(lines) && isTableSeparatorLine(lines[i+1]) {
-			headers := splitTableRow(lines[i])
-			i += 2
-			var rows [][]string
-			for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), "|") {
-				rows = append(rows, splitTableRow(lines[i]))
-				i++
-			}
-			out = append(out, mdBlock{kind: mdTable, headers: headers, rows: rows})
-			continue
-		}
-		if strings.HasPrefix(trimmed, ">") {
-			var q []string
-			for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), ">") {
-				q = append(q, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[i]), ">")))
-				i++
-			}
-			out = append(out, mdBlock{kind: mdQuote, text: strings.Join(q, "\n")})
-			continue
-		}
-		if item, ok := parseBulletLine(trimmed); ok {
-			items := []string{item}
-			i++
-			for i < len(lines) {
-				if next, ok := parseBulletLine(strings.TrimSpace(lines[i])); ok {
-					items = append(items, next)
-					i++
-					continue
-				}
-				break
-			}
-			out = append(out, mdBlock{kind: mdBulletList, items: items})
-			continue
-		}
-		if item, ok := parseOrderedLine(trimmed); ok {
-			items := []string{item}
-			i++
-			for i < len(lines) {
-				if next, ok := parseOrderedLine(strings.TrimSpace(lines[i])); ok {
-					items = append(items, next)
-					i++
-					continue
-				}
-				break
-			}
-			out = append(out, mdBlock{kind: mdOrderedList, items: items})
-			continue
-		}
-		var para []string
-		for i < len(lines) {
-			t := strings.TrimSpace(lines[i])
-			if t == "" || strings.HasPrefix(t, "```") || t == "---" || strings.HasPrefix(t, ">") {
-				break
-			}
-			if _, _, ok := parseHeadingLine(t); ok {
-				break
-			}
-			if _, ok := parseBulletLine(t); ok {
-				break
-			}
-			if _, ok := parseOrderedLine(t); ok {
-				break
-			}
-			if strings.HasPrefix(t, "|") && i+1 < len(lines) && isTableSeparatorLine(lines[i+1]) {
-				break
-			}
-			para = append(para, lines[i])
-			i++
-		}
-		if text := strings.TrimSpace(strings.Join(para, "\n")); text != "" {
-			out = append(out, mdBlock{kind: mdParagraph, text: text})
-		}
+		i = next
 	}
 	return out
+}
+
+func scanMarkdownBlock(lines []string, i int, trimmed string) (mdBlock, int) {
+	if strings.HasPrefix(trimmed, "```") {
+		return scanCodeBlock(lines, i, trimmed)
+	}
+	if trimmed == "---" || trimmed == "***" {
+		return mdBlock{kind: mdRule}, i + 1
+	}
+	if lvl, text, ok := parseHeadingLine(trimmed); ok {
+		return mdBlock{kind: mdHeading, level: lvl, text: text}, i + 1
+	}
+	if isTableStart(lines, i, trimmed) {
+		return scanTableBlock(lines, i)
+	}
+	if strings.HasPrefix(trimmed, ">") {
+		return scanQuoteBlock(lines, i)
+	}
+	if _, ok := parseBulletLine(trimmed); ok {
+		return scanListBlock(lines, i, mdBulletList, parseBulletLine)
+	}
+	if _, ok := parseOrderedLine(trimmed); ok {
+		return scanListBlock(lines, i, mdOrderedList, parseOrderedLine)
+	}
+	return scanParagraphBlock(lines, i)
+}
+
+func scanCodeBlock(lines []string, i int, trimmed string) (mdBlock, int) {
+	lang := strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
+	i++
+	var buf []string
+	for i < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[i]), "```") {
+		buf = append(buf, lines[i])
+		i++
+	}
+	if i < len(lines) {
+		i++
+	}
+	return mdBlock{kind: mdCode, lang: lang, text: strings.TrimRight(strings.Join(buf, "\n"), "\n")}, i
+}
+
+func isTableStart(lines []string, i int, trimmed string) bool {
+	return strings.HasPrefix(trimmed, "|") && i+1 < len(lines) && isTableSeparatorLine(lines[i+1])
+}
+
+func scanTableBlock(lines []string, i int) (mdBlock, int) {
+	headers := splitTableRow(lines[i])
+	i += 2
+	var rows [][]string
+	for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), "|") {
+		rows = append(rows, splitTableRow(lines[i]))
+		i++
+	}
+	return mdBlock{kind: mdTable, headers: headers, rows: rows}, i
+}
+
+func scanQuoteBlock(lines []string, i int) (mdBlock, int) {
+	var q []string
+	for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), ">") {
+		q = append(q, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[i]), ">")))
+		i++
+	}
+	return mdBlock{kind: mdQuote, text: strings.Join(q, "\n")}, i
+}
+
+func scanListBlock(lines []string, i int, kind mdBlockKind, parse func(string) (string, bool)) (mdBlock, int) {
+	var items []string
+	for i < len(lines) {
+		item, ok := parse(strings.TrimSpace(lines[i]))
+		if !ok {
+			break
+		}
+		items = append(items, item)
+		i++
+	}
+	return mdBlock{kind: kind, items: items}, i
+}
+
+func isParagraphStop(lines []string, i int) bool {
+	t := strings.TrimSpace(lines[i])
+	if t == "" || strings.HasPrefix(t, "```") || t == "---" || strings.HasPrefix(t, ">") {
+		return true
+	}
+	if _, _, ok := parseHeadingLine(t); ok {
+		return true
+	}
+	if _, ok := parseBulletLine(t); ok {
+		return true
+	}
+	if _, ok := parseOrderedLine(t); ok {
+		return true
+	}
+	return isTableStart(lines, i, t)
+}
+
+func scanParagraphBlock(lines []string, i int) (mdBlock, int) {
+	var para []string
+	for i < len(lines) && !isParagraphStop(lines, i) {
+		para = append(para, lines[i])
+		i++
+	}
+	return mdBlock{kind: mdParagraph, text: strings.TrimSpace(strings.Join(para, "\n"))}, i
 }
 
 func parseHeadingLine(trimmed string) (int, string, bool) {
@@ -193,7 +201,7 @@ func splitTableRow(line string) []string {
 	return parts
 }
 
-func (p *previewSession) renderMarkdownBlocks(c *ui.Context, msgID, raw string) {
+func (s *viewState) renderChatMarkdownBlocks(c *ui.Context, msgID, raw string) {
 	t := tokens(c)
 	blocks := parseMarkdownBlocks(raw)
 	for idx, blk := range blocks {
@@ -239,16 +247,16 @@ func (p *previewSession) renderMarkdownBlocks(c *ui.Context, msgID, raw string) 
 					FontSize(t.Type.Body).LineHeight(1.6).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).Selectable()
 			})
 		case mdTable:
-			p.renderMarkdownTable(c, key, blk.headers, blk.rows)
+			s.renderChatMarkdownTable(c, key, blk.headers, blk.rows)
 		case mdRule:
 			ui.Box(c.Key("md-hr-"+key)).FillWidth().Padding(4, 0).Children(func() { cardDivider(c) })
 		case mdCode:
-			p.renderMarkdownCodeBlock(c, key, blk.lang, blk.text)
+			s.renderChatMarkdownCodeBlock(c, key, blk.lang, blk.text)
 		}
 	}
 }
 
-func (p *previewSession) renderMarkdownTable(c *ui.Context, key string, headers []string, rows [][]string) {
+func (s *viewState) renderChatMarkdownTable(c *ui.Context, key string, headers []string, rows [][]string) {
 	t := tokens(c)
 	cols := len(headers)
 	if cols == 0 {
@@ -282,12 +290,12 @@ func (p *previewSession) renderMarkdownTable(c *ui.Context, key string, headers 
 	})
 }
 
-func (p *previewSession) renderMarkdownCodeBlock(c *ui.Context, key, rawLang, rawCode string) {
+func (s *viewState) renderChatMarkdownCodeBlock(c *ui.Context, key, rawLang, rawCode string) {
 	t := tokens(c)
 	lang := strings.TrimSpace(rawLang)
 	displayLang := lang
 	if displayLang == "" {
-		displayLang = tr(c, "preview.chat.code.plain")
+		displayLang = tr(c, "chat.code.plain")
 	}
 	codeBg := pick(c.Theme().Dark, t.Color.Sunken, t.Color.Surface)
 	headBg := pick(c.Theme().Dark, t.Color.Surface, t.Color.Sunken)
@@ -297,7 +305,7 @@ func (p *previewSession) renderMarkdownCodeBlock(c *ui.Context, key, rawLang, ra
 			Padding(0, 6, 0, 12).Gap(t.Density.Row).Children(func() {
 			ui.Text(c, displayLang).Font("monospace").FontWeight(500).FontSize(t.Type.ShellLabel).
 				TextColor(t.Color.FgSecondary).Grow(1).SingleLine()
-			p.renderChatCopyAction(c, "code-"+key, tr(c, "preview.chat.action.copy_code"), true)
+			s.renderChatCopyAction(c, "code-"+key, tr(c, "chat.action.copy_code"), rawCode, true)
 		})
 		cardDivider(c)
 		ui.Box(c).FillWidth().Padding(11, 13).Children(func() {
@@ -309,8 +317,6 @@ func (p *previewSession) renderMarkdownCodeBlock(c *ui.Context, key, rawLang, ra
 }
 
 func parseChatInlineSpans(c *ui.Context, raw string) []ui.Span {
-	t := tokens(c)
-	codeBg := pick(c.Theme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
 	var spans []ui.Span
 	var plain strings.Builder
 	flush := func() {
@@ -320,52 +326,11 @@ func parseChatInlineSpans(c *ui.Context, raw string) []ui.Span {
 		}
 	}
 	for i := 0; i < len(raw); {
-		if raw[i] == '`' {
-			if end := strings.IndexByte(raw[i+1:], '`'); end > 0 {
-				code := raw[i+1 : i+1+end]
-				if !strings.ContainsRune(code, '\n') {
-					flush()
-					spans = append(spans, ui.Span{
-						Text: code, Font: "monospace", Size: t.Type.Caption,
-						Color: t.Color.FgPrimary, Background: codeBg, Radius: 4, PaddingX: 4, PaddingY: 1,
-					})
-					i += end + 2
-					continue
-				}
-			}
-		}
-		if i+1 < len(raw) && raw[i] == '*' && raw[i+1] == '*' {
-			if end := strings.Index(raw[i+2:], "**"); end > 0 {
-				inner := raw[i+2 : i+2+end]
-				if !strings.ContainsRune(inner, '\n') {
-					flush()
-					spans = append(spans, ui.Span{Text: inner, Weight: 600})
-					i += end + 4
-					continue
-				}
-			}
-		}
-		if i+1 < len(raw) && raw[i] == '~' && raw[i+1] == '~' {
-			if end := strings.Index(raw[i+2:], "~~"); end > 0 {
-				inner := raw[i+2 : i+2+end]
-				if !strings.ContainsRune(inner, '\n') {
-					flush()
-					spans = append(spans, ui.Span{Text: inner, Strikethrough: true, Color: t.Color.FgSecondary})
-					i += end + 4
-					continue
-				}
-			}
-		}
-		if raw[i] == '*' && (i+1 >= len(raw) || raw[i+1] != '*') {
-			if end := strings.IndexByte(raw[i+1:], '*'); end > 0 {
-				inner := raw[i+1 : i+1+end]
-				if !strings.ContainsRune(inner, '\n') {
-					flush()
-					spans = append(spans, ui.Span{Text: inner, Italic: true})
-					i += end + 2
-					continue
-				}
-			}
+		if sp, next, ok := matchChatInlineSpan(c, raw, i); ok {
+			flush()
+			spans = append(spans, sp)
+			i = next
+			continue
 		}
 		plain.WriteByte(raw[i])
 		i++
@@ -375,4 +340,43 @@ func parseChatInlineSpans(c *ui.Context, raw string) []ui.Span {
 		return []ui.Span{{Text: raw}}
 	}
 	return spans
+}
+
+func matchDelimitedInline(raw string, i int, delim string) (string, int, bool) {
+	if !strings.HasPrefix(raw[i:], delim) {
+		return "", i, false
+	}
+	start := i + len(delim)
+	end := strings.Index(raw[start:], delim)
+	if end <= 0 {
+		return "", i, false
+	}
+	inner := raw[start : start+end]
+	if strings.ContainsRune(inner, '\n') {
+		return "", i, false
+	}
+	return inner, start + end + len(delim), true
+}
+
+func matchChatInlineSpan(c *ui.Context, raw string, i int) (ui.Span, int, bool) {
+	t := tokens(c)
+	if code, next, ok := matchDelimitedInline(raw, i, "`"); ok {
+		codeBg := pick(c.Theme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
+		return ui.Span{
+			Text: code, Font: "monospace", Size: t.Type.Caption,
+			Color: t.Color.FgPrimary, Background: codeBg, Radius: 4, PaddingX: 4, PaddingY: 1,
+		}, next, true
+	}
+	if inner, next, ok := matchDelimitedInline(raw, i, "**"); ok {
+		return ui.Span{Text: inner, Weight: 600}, next, true
+	}
+	if inner, next, ok := matchDelimitedInline(raw, i, "~~"); ok {
+		return ui.Span{Text: inner, Strikethrough: true, Color: t.Color.FgSecondary}, next, true
+	}
+	if raw[i] == '*' && (i+1 >= len(raw) || raw[i+1] != '*') {
+		if inner, next, ok := matchDelimitedInline(raw, i, "*"); ok {
+			return ui.Span{Text: inner, Italic: true}, next, true
+		}
+	}
+	return ui.Span{}, i, false
 }

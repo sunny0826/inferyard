@@ -58,6 +58,7 @@ type Service struct {
 	updater          *updateManager
 	engineUpdater    *engineUpdateManager
 	nodes            *NodeManager
+	chat             *chatStore
 }
 
 func prepareServiceOptions(o *Options) (*inferyard.WorkerPool, string, error) {
@@ -152,6 +153,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		paths:            o.Paths,
 	}
 	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
+	s.chat = newChatStore(s, o.SettingsPath)
 	if s.paths != nil {
 		s.settings = s.paths.bind(s.settings)
 		s.registryRootsFn = func(string) []string { return allEngineScanRoots(s.paths) }

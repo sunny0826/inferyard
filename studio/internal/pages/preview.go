@@ -48,7 +48,8 @@ type previewSession struct {
 	dsInput             string
 	dsSwitch            bool
 	dsCheck             bool
-	chat                *previewChatState
+	chatSeq             int
+	chatStreamSeq       uint64
 }
 
 func NewPreview(ctx context.Context) {
@@ -229,10 +230,6 @@ func (p *previewSession) shellOptions() sidebar.ShellOptions {
 			p.state.renderShellContentTitle(c, pageHeaderSpec{title: tr(c, "preview.ds.title")}, previewTag)
 			return
 		}
-		if p.previewChatSelected() {
-			p.state.renderShellContentTitle(c, p.chatHeaderSpec(c), previewTag)
-			return
-		}
 		p.state.shellContentTitle(c, previewTag)
 	}
 	return options
@@ -249,7 +246,7 @@ func (p *previewSession) loadScene(index int) {
 	p.speedFailureStage, p.speedFailure, p.local = "", nil, nil
 	p.details, p.indexes = map[string]*core.RunTaskDetail{}, map[string]*core.ReportIndex{}
 	p.polystrataReqs, p.polystrataModelReqs = nil, nil
-	p.chat = nil
+	p.chatSeq, p.chatStreamSeq = 0, 0
 	s := previewBase(p.ctx)
 	s.preview, s.shell, s.win, s.shareCardSink = p, p.shell, p.win, previewNoopShareCardSink{}
 	p.state = s
@@ -366,10 +363,6 @@ func (p *previewSession) left(c *ui.Context) {
 func (p *previewSession) content(c *ui.Context) {
 	if p.state != nil && p.state.selected == "design_system" {
 		ui.Column(c.Key(p.generation)).Lang(uiLang(c)).Fill().Children(func() { p.designSystemView(c) })
-		return
-	}
-	if p.previewChatSelected() {
-		ui.Column(c.Key(p.generation)).Lang(uiLang(c)).Fill().Children(func() { p.chatView(c) })
 		return
 	}
 	ui.Column(c.Key(p.generation)).Lang(uiLang(c)).Fill().Children(func() { p.state.contentView(c) })

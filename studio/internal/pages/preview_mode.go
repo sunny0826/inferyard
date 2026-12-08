@@ -3,7 +3,6 @@ package pages
 import (
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
@@ -29,9 +28,16 @@ type previewExclusivityMode interface {
 	reportExclusivity(ref string) string
 }
 
-type previewChatNavMode interface {
-	renderPreviewChatNavRow(c *ui.Context)
-	previewChatSelected() bool
+type previewChatMode interface {
+	chatSend(sessionID, prompt string, target chatTarget)
+	chatEditAndResend(sessionID, msgID, prompt string, target chatTarget)
+	chatRegenerate(sessionID string, target chatTarget)
+	chatStop()
+	chatNewSession()
+	chatDeleteSession(sessionID string)
+	chatClearSession(sessionID string)
+	chatOpenTunnel(target chatTarget)
+	chatMarkCopied(key string)
 }
 
 func (s *viewState) simulate(intent previewIntent) bool {

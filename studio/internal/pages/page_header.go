@@ -49,12 +49,21 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 	})
 }
 
+func (s *viewState) chatOrServicesPageHeader(c *ui.Context) pageHeaderSpec {
+	if !s.hasRunningChatTargets() {
+		return s.servicesPageHeader(c)
+	}
+	return s.chatPageHeader(c)
+}
+
 func (s *viewState) activePageHeader(c *ui.Context) pageHeaderSpec {
 	page := canonicalPageID(s.selected)
 	if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
 		return pageHeaderSpec{title: s.loadingPageTitle(c)}
 	}
 	switch page {
+	case "chat":
+		return s.chatOrServicesPageHeader(c)
 	case "services":
 		return s.servicesPageHeader(c)
 	case "models":
@@ -76,6 +85,8 @@ func (s *viewState) loadingPageTitle(c *ui.Context) string {
 	switch page := canonicalPageID(s.selected); page {
 	case "benchmarks":
 		return tr(c, pick(s.detailID != "", "shell.page.run_detail", "nav.benchmarks"))
+	case "chat":
+		return tr(c, "chat.nav.label")
 	case "settings":
 		return tr(c, "nav.settings")
 	default:
