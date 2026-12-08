@@ -4,90 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/catalog"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 )
-
-type rawRepoCatalog struct {
-	Models []rawRepoModelFamily `json:"models"`
-}
-
-type rawRepoModelFamily struct {
-	ID           string                  `json:"id"`
-	Title        string                  `json:"title"`
-	Publisher    string                  `json:"publisher"`
-	Architecture string                  `json:"architecture"`
-	Params       string                  `json:"params"`
-	License      string                  `json:"license"`
-	MaxContext   int64                   `json:"max_context"`
-	Intents      []string                `json:"intents"`
-	Capabilities []string                `json:"capabilities"`
-	FeaturedRank int                     `json:"featured_rank"`
-	Status       string                  `json:"status"`
-	Summary      inferyard.LocalizedText `json:"summary"`
-	Artifacts    []rawRepoArtifact       `json:"artifacts"`
-}
-
-type rawRepoSource struct {
-	Repo     string `json:"repo"`
-	Revision string `json:"revision"`
-	Path     string `json:"path"`
-}
-
-type rawRepoPolystrata struct {
-	Family     string `json:"family"`
-	Size       string `json:"size"`
-	EngineCore string `json:"engine_core"`
-}
-
-type rawRepoSources struct {
-	HF         *rawRepoSource     `json:"hf"`
-	ModelScope *rawRepoSource     `json:"modelscope"`
-	Polystrata *rawRepoPolystrata `json:"polystrata"`
-}
-
-type rawRepoProfile struct {
-	Engine             string              `json:"engine"`
-	Platforms          map[string][]string `json:"platforms"`
-	MinRAMBytes        int64               `json:"min_ram_bytes"`
-	MinDiskBytes       int64               `json:"min_disk_bytes"`
-	MinVRAMBytes       int64               `json:"min_vram_bytes"`
-	EstimatedMemBytes  int64               `json:"estimated_mem_bytes"`
-	RecommendedContext int64               `json:"recommended_context"`
-	RecommendedArgs    []string            `json:"recommended_args"`
-	QualityRank        int                 `json:"quality_rank"`
-}
-
-type rawRepoArtifact struct {
-	ID            string                   `json:"id"`
-	Title         inferyard.LocalizedText  `json:"title"`
-	Summary       inferyard.LocalizedText  `json:"summary"`
-	Note          *inferyard.LocalizedText `json:"note"`
-	Format        string                   `json:"format"`
-	Quantization  string                   `json:"quantization"`
-	Publisher     string                   `json:"publisher"`
-	Platform      string                   `json:"platform"`
-	DownloadBytes int64                    `json:"download_bytes"`
-	SHA256        string                   `json:"sha256"`
-	Sources       rawRepoSources           `json:"sources"`
-	Profiles      []rawRepoProfile         `json:"profiles"`
-}
-
-type rawRepoEvidenceDoc struct {
-	ArtifactID string                           `json:"artifact_id"`
-	Entries    []inferyard.ModelCatalogEvidence `json:"entries"`
-}
 
 var (
 	liveCatalogMu       sync.RWMutex
 	liveCatalogSnapshot *inferyard.ModelCatalogSnapshot
 	repoCatalogOnce     sync.Once
-	repoCatalogRaw      *rawRepoCatalog
-	repoEvidenceRaw     map[string][]inferyard.ModelCatalogEvidence
+	repoCatalogRaw      *catalog.RawCatalog
+	repoEvidenceRaw     map[string][]catalog.RawEvidence
 )
 
 func SetLiveModelCatalogSnapshot(snap *inferyard.ModelCatalogSnapshot) {
@@ -111,86 +41,20 @@ func LiveModelCatalogSnapshot() *inferyard.ModelCatalogSnapshot {
 	return &cp
 }
 
-func findRepoModelsDir() string {
-	dir, err := os.Getwd()
-	if err != nil {
-		return ""
-	}
-	for i := 0; i < 8; i++ {
-		cand := filepath.Join(dir, "models", "catalog.json")
-		if info, statErr := os.Stat(cand); statErr == nil && !info.IsDir() {
-			return filepath.Join(dir, "models")
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	return ""
-}
-
-func loadRepoModelsOnce() (*rawRepoCatalog, map[string][]inferyard.ModelCatalogEvidence) {
+func loadRepoModelsOnce() (*catalog.RawCatalog, map[string][]catalog.RawEvidence) {
 	repoCatalogOnce.Do(func() {
-		dir := findRepoModelsDir()
+		dir := catalog.FindRepoModelsDir()
 		if dir == "" {
 			return
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, "catalog.json"))
+		doc, evMap, err := catalog.LoadFromDir(dir)
 		if err != nil {
 			return
 		}
-		var doc rawRepoCatalog
-		if json.Unmarshal(raw, &doc) != nil {
-			return
-		}
-		evMap := map[string][]inferyard.ModelCatalogEvidence{}
-		if entries, readErr := os.ReadDir(filepath.Join(dir, "evidence")); readErr == nil {
-			for _, ent := range entries {
-				if !strings.HasSuffix(ent.Name(), ".json") {
-					continue
-				}
-				b, fErr := os.ReadFile(filepath.Join(dir, "evidence", ent.Name()))
-				if fErr != nil {
-					continue
-				}
-				var evDoc rawRepoEvidenceDoc
-				if json.Unmarshal(b, &evDoc) == nil && evDoc.ArtifactID != "" {
-					evMap[evDoc.ArtifactID] = evDoc.Entries
-				}
-			}
-		}
-		repoCatalogRaw = &doc
+		repoCatalogRaw = doc
 		repoEvidenceRaw = evMap
 	})
 	return repoCatalogRaw, repoEvidenceRaw
-}
-
-func buildRepoArtifactURLs(art rawRepoArtifact) (urlStr, mirrorLabel, mirrorURL, homepage string) {
-	seg := "/blob/"
-	if art.Format == "directory" {
-		seg = "/tree/"
-	}
-	if art.Sources.HF != nil && art.Sources.HF.Repo != "" && art.Sources.HF.Revision != "" {
-		suffix := ""
-		if art.Sources.HF.Path != "" {
-			suffix = "/" + art.Sources.HF.Path
-		}
-		urlStr = "https://huggingface.co/" + art.Sources.HF.Repo + seg + art.Sources.HF.Revision + suffix
-		homepage = "https://huggingface.co/" + art.Sources.HF.Repo
-	}
-	if art.Sources.ModelScope != nil && art.Sources.ModelScope.Repo != "" && art.Sources.ModelScope.Revision != "" {
-		suffix := ""
-		if art.Sources.ModelScope.Path != "" {
-			suffix = "/" + art.Sources.ModelScope.Path
-		}
-		mirrorLabel = "ModelScope"
-		mirrorURL = "https://modelscope.cn/" + art.Sources.ModelScope.Repo + seg + art.Sources.ModelScope.Revision + suffix
-		if homepage == "" {
-			homepage = "https://modelscope.cn/models/" + art.Sources.ModelScope.Repo
-		}
-	}
-	return
 }
 
 func CatalogEntryFromVariant(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, locale string) CatalogEntry {
@@ -236,12 +100,12 @@ func catalogEntriesFromSnapshot(snap *inferyard.ModelCatalogSnapshot, locale str
 	return out
 }
 
-func catalogEntryFromRepoArtifact(fam rawRepoModelFamily, art rawRepoArtifact, locale string) (CatalogEntry, bool) {
-	urlStr, mirrorLabel, mirrorURL, homepage := buildRepoArtifactURLs(art)
+func catalogEntryFromRepoArtifact(fam catalog.RawModel, art catalog.RawArtifact, locale string) (CatalogEntry, bool) {
+	urlStr, mirrorLabel, mirrorURL, homepage := catalog.ArtifactURLs(art)
 	if urlStr == "" && art.Format != "strata_pack" {
 		return CatalogEntry{}, false
 	}
-	var prof rawRepoProfile
+	var prof catalog.RawProfile
 	if len(art.Profiles) > 0 {
 		prof = art.Profiles[0]
 	}
@@ -266,14 +130,14 @@ func catalogEntryFromRepoArtifact(fam rawRepoModelFamily, art rawRepoArtifact, l
 	return CatalogEntry{
 		ID: art.ID, Kind: CatalogModel, Format: art.Format, Title: art.Title.ForLocale(locale),
 		Family: family, Publisher: art.Publisher, Architecture: fam.Architecture, Parameters: fam.Params,
-		Quantization: art.Quantization, RecommendedContext: prof.RecommendedContext, MinRAMBytes: prof.MinRAMBytes,
+		Quantization: art.Quantization, RecommendedContext: prof.EffectiveRecommendedContext(), MinRAMBytes: prof.MinRAMBytes,
 		Bytes: art.DownloadBytes, HomepageURL: homepage, Summary: art.Summary.ForLocale(locale),
 		URL: urlStr, MirrorLabel: mirrorLabel, MirrorURL: mirrorURL, SHA256: art.SHA256,
 		Revision: rev, Platform: art.Platform, PolystrataFamily: psFam, PolystrataModel: psModel, Note: note,
 	}, true
 }
 
-func catalogEntriesFromRepo(repo *rawRepoCatalog, locale string) []CatalogEntry {
+func catalogEntriesFromRepo(repo *catalog.RawCatalog, locale string) []CatalogEntry {
 	var out []CatalogEntry
 	for _, fam := range repo.Models {
 		for _, art := range fam.Artifacts {

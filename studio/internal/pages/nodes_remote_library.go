@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/catalog"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -281,38 +282,24 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 }
 
 func remoteModelFitBadge(c *ui.Context, hw deviceObject, bytes int64) (string, stateKind) {
-	capacity := func(v any) int64 {
-		n, _ := v.(json.Number)
-		sz, _ := n.Int64()
-		return max(0, sz)
-	}
-	var vram int64
-	for _, device := range hw.object("gpu").list("devices") {
-		gpu := deviceItem(device)
-		size := capacity(gpu["memory_total_bytes"])
-		if size == 0 {
-			size = capacity(gpu["memory_total_mib"]) << 20
-		}
-		vram += size
-	}
-	ram := capacity(hw["memory_total_bytes"])
-	if hw.flag("apple_silicon") && vram == 0 && len(hw.object("gpu").list("devices")) > 0 {
-		vram = ram
-	}
-	if bytes <= 0 || (vram == 0 && ram == 0) {
+	if bytes <= 0 || len(hw) == 0 {
 		return "", stateNeutral
 	}
-	estimate := int64(float64(bytes) * 1.15)
-	switch {
-	case estimate <= int64(float64(vram)*0.88):
+	raw, err := json.Marshal(hw)
+	if err != nil {
+		return "", stateNeutral
+	}
+	profile := catalog.ExtractHardwareProfile(raw)
+	switch catalog.ClassifyArtifactFit(profile, bytes) {
+	case catalog.FitOptimal, catalog.FitFits:
 		return tr(c, "nodes.lib.fit.vram"), stateSuccess
-	case estimate <= vram:
+	case catalog.FitTight:
 		return tr(c, "nodes.lib.fit.tight"), stateWarning
-	case estimate <= ram:
+	case catalog.FitHybrid:
 		return tr(c, "nodes.lib.fit.hybrid"), stateInfo
-	case ram == 0:
-		return "", stateNeutral
-	default:
+	case catalog.FitIncompatible:
 		return tr(c, "nodes.lib.fit.oom"), stateDanger
+	default:
+		return "", stateNeutral
 	}
 }
