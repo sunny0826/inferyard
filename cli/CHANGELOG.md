@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.44
+
+- fix(benchmarks,cli): apply declared line policy in scorer v3 and tighten zh-core v3 content checks (#450)
+- fix(cli,catalog,report): fix 0.0.43 multi-node toolchain bugs and enforce zh-core-v3 single standard (#449)
+- fix(cli): terminate worker before closing pipe stdout to avoid Windows UCRT lock deadlock
+- fix(ci,cli,studio): resolve Windows CLI regressions and Nightly Studio E2E/UI drift
+- chore(models,report): update catalog evidence and batch reports for zh-core-v3 (#447)
+- perf(cli,studio): make zh-svg-pelican opt-in by default and fix runtime guard bottlenecks (#446)
+- feat: unify model catalog, overview live cards, and read-only dev prod assets (#445)
+
 ## 0.0.43
 
 - fix(studio): allow uv fallback on lagging CN mirror and guard expired Draw elements (#442)
