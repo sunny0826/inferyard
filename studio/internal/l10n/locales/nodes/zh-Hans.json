@@ -100,7 +100,7 @@
   "nodes.upgrade.err.busy": "请先停止该机器上运行中的测评、模型服务和下载，再升级。",
   "nodes.upgrade.err.in_progress": "该机器正在升级。",
   "nodes.upgrade.err.failed": "机器 CLI 升级失败，保持当前版本。",
-  "nodes.upgrade.err.unsupported": "该机器不是通过 uv tool 安装的，请在机器上手动升级。",
+  "nodes.upgrade.err.unsupported": "该机器不是通过 uv tool 安装的，请在机器上执行单行命令手动替换并重启远端代理服务：uv tool install --python 3.15 --upgrade inferyard=={version} && inferyard agent run",
   "nodes.upgrade.err.timeout": "等待机器完成升级并重新连接超时，请检查远端代理服务。",
   "nodes.upgrade.err.mismatch": "机器重连后 CLI 版本仍未更新，请检查安装源。",
   "nodes.last_seen": "最后在线：{time}",

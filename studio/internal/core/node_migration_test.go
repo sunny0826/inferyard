@@ -1,0 +1,274 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"inferyard/studio/internal/l10n"
+	"inferyard/studio/internal/remote"
+	"net"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMigrateNodeRuntimeHappyPathPreservesRenameAndTunnel(t *testing.T) {
+	withHubVersion(t, "1.2.4")
+	var env *migTestEnv
+	v2Ready := make(chan *migTestV2Candidate, 1)
+	statusWhenSwitchCh := make(chan remote.MigrationState, 1)
+	env = newRealMigrationEnv(t, migV1Hooks{
+		onStage: func(_ map[string]any, migID string) ([]string, *remote.RPCError) {
+			go func() {
+				v2Ready <- startMigV2Candidate(t, env.hub.Addr(), env.tlsCfg, remote.ControlV2Hello{
+					NodePeerInfo: remote.NodePeerInfo{
+						NodeID: env.nodeID, Hostname: "gpu-v2-reborn", OS: "linux", Arch: "amd64",
+						Platform: "linux/amd64", CLIVersion: "1.2.4",
+					},
+					ProtocolVersion: remote.ProtocolVersionV2,
+					MigrationID:     migID,
+					AdoptedServices: []remote.AdoptedServiceInfo{{ServiceID: "svc-echo", PID: 4242, Port: env.echoPort}},
+				}, env.echoAddr)
+			}()
+			return []string{"svc-echo"}, nil
+		},
+		onSwitch: func(_ map[string]any, migID string) (string, *remote.RPCError) {
+			if st, ok := env.migHub.MigrationStatus(migID); ok {
+				statusWhenSwitchCh <- st.State
+			}
+			return "systemd", nil
+		},
+	})
+
+	_, apiErr := env.svc.RenameNode(env.nodeID, "Lab RTX 4090")
+	mustAPI(t, apiErr)
+	tun, apiErr := env.svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
+		NodeID: env.nodeID, ServiceID: "svc-echo", RemotePort: env.echoPort,
+	})
+	mustAPI(t, apiErr)
+	preConn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", tun.LocalPort), 3*time.Second)
+	must(t, err)
+	t.Cleanup(func() { _ = preConn.Close() })
+	assertMigEcho(t, preConn, []byte("pre-migration-stream"))
+
+	res, apiErr := env.svc.MigrateNodeRuntime(context.Background(), env.nodeID, NodeRuntimeMigrationRequest{
+		Proxy:              "http://proxy.test:7890",
+		EnableAutostart:    true,
+		ExpectedServiceIDs: []string{"svc-echo"},
+	})
+	mustAPI(t, apiErr)
+	v2 := <-v2Ready
+	statusWhenSwitch := <-statusWhenSwitchCh
+
+	if !strings.HasPrefix(res.MigrationID, "mig-") || res.State != remote.MigrationStateCommitted ||
+		res.TargetVersion != "1.2.4" || res.AutostartMode != "systemd" || res.PreservedDisplayName != "Lab RTX 4090" {
+		t.Fatalf("unexpected migration result: %+v", res)
+	}
+	if len(res.AdoptedServices) != 1 || res.AdoptedServices[0].ServiceID != "svc-echo" || res.AdoptedServices[0].PID != 4242 {
+		t.Fatalf("unexpected adopted services: %+v", res.AdoptedServices)
+	}
+
+	env.v1.mu.Lock()
+	actions, stageParams := slices.Clone(env.v1.actions), env.v1.stageParams
+	env.v1.mu.Unlock()
+	if !slices.Equal(actions, []string{"stage_and_probe", "switch_autostart"}) || statusWhenSwitch != remote.MigrationStatePending {
+		t.Fatalf("switch_autostart must precede commit: actions=%v state=%q", actions, statusWhenSwitch)
+	}
+	for _, forbidden := range []string{"download_url", "url", "sha256", "checksum"} {
+		if _, exists := stageParams[forbidden]; exists {
+			t.Fatalf("stage_and_probe must never send %q: %+v", forbidden, stageParams)
+		}
+	}
+	if stageParams["proxy"] != "http://proxy.test:7890" || stageParams["probe_timeout"] != float64(30) {
+		t.Fatalf("unexpected stage_and_probe params: %+v", stageParams)
+	}
+
+	activePeer, ok := env.hub.Peer(env.nodeID)
+	v2Peer, isV2 := activePeer.(remote.ControlV2Peer)
+	if !ok || !isV2 || v2Peer.ProtocolVersion() != remote.ProtocolVersionV2 {
+		t.Fatalf("expected active v2 peer after commit, got ok=%v peer=%T", ok, activePeer)
+	}
+	if st, ok := env.migHub.MigrationStatus(res.MigrationID); !ok || st.State != remote.MigrationStateCommitted {
+		t.Fatalf("expected committed hub status, got ok=%v st=%+v", ok, st)
+	}
+	must(t, env.migHub.CommitMigration(res.MigrationID))
+
+	assertMigEcho(t, preConn, []byte("existing-tunnel-survives-commit"))
+	postConn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", tun.LocalPort), 3*time.Second)
+	must(t, err)
+	defer postConn.Close()
+	assertMigEcho(t, postConn, []byte("post-commit-routed-via-v2"))
+	if v2 == nil || v2.tunnelCount.Load() < 1 {
+		t.Fatalf("expected post-commit tunnel routed to v2")
+	}
+
+	waitForRemoteNodeState(t, env.svc, env.nodeID, func(s NodeSnapshot) bool { return s.Online && s.Record.Hostname == "gpu-v2-reborn" })
+	snap, apiErr := env.svc.Node(env.nodeID)
+	mustAPI(t, apiErr)
+	if snap.Record.DisplayName != "Lab RTX 4090" {
+		t.Fatalf("DisplayName clobbered in memory: got %q", snap.Record.DisplayName)
+	}
+	env.svc.nodes.flushPendingPersist()
+	records, _, err := loadNodeStore(filepath.Join(filepath.Dir(env.svc.settingsPath), "nodes.json"))
+	must(t, err)
+	if records[env.nodeID].DisplayName != "Lab RTX 4090" {
+		t.Fatalf("DisplayName clobbered in nodes.json: got %q", records[env.nodeID].DisplayName)
+	}
+}
+
+func TestMigrateNodeRuntimeAbortsCandidateWhenAutostartSwitchFails(t *testing.T) {
+	withHubVersion(t, "1.2.4")
+	var (
+		env *migTestEnv
+		v2  *migTestV2Candidate
+	)
+	v2Ready := make(chan *migTestV2Candidate, 1)
+	env = newRealMigrationEnv(t, migV1Hooks{
+		onStage: func(_ map[string]any, migID string) ([]string, *remote.RPCError) {
+			go func() {
+				c := startMigV2Candidate(t, env.hub.Addr(), env.tlsCfg, remote.ControlV2Hello{
+					NodePeerInfo:    remote.NodePeerInfo{NodeID: env.nodeID, Hostname: "gpu-v2", Platform: "linux/amd64"},
+					ProtocolVersion: remote.ProtocolVersionV2,
+					MigrationID:     migID,
+					AdoptedServices: []remote.AdoptedServiceInfo{{ServiceID: "svc-a", PID: 9001}},
+				}, env.echoAddr)
+				v2Ready <- c
+			}()
+			return []string{"svc-a"}, nil
+		},
+		onSwitch: func(_ map[string]any, _ string) (string, *remote.RPCError) {
+			return "", &remote.RPCError{Code: "autostart_switch_failed", Message: "systemctl reload failed"}
+		},
+	})
+	_, apiErr := env.svc.RenameNode(env.nodeID, "Pinned Alias")
+	mustAPI(t, apiErr)
+
+	_, apiErr = env.svc.MigrateNodeRuntime(context.Background(), env.nodeID, NodeRuntimeMigrationRequest{
+		MigrationID: "mig-switch-fail", EnableAutostart: true,
+	})
+	if apiErr == nil || apiErr.Code != "autostart_switch_failed" {
+		t.Fatalf("expected autostart_switch_failed, got %+v", apiErr)
+	}
+	v2 = <-v2Ready
+	select {
+	case <-v2.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("candidate was not closed after switch_autostart failure")
+	}
+	if st, ok := env.migHub.MigrationStatus("mig-switch-fail"); !ok || st.State != remote.MigrationStateAborted {
+		t.Fatalf("expected aborted migration status, got ok=%v st=%+v", ok, st)
+	}
+	if active, ok := env.hub.Peer(env.nodeID); !ok || !active.Connected() {
+		t.Fatalf("v1 peer did not remain online after abort: ok=%v", ok)
+	} else if _, isV2 := active.(remote.ControlV2Peer); isV2 {
+		t.Fatal("v2 peer unexpectedly promoted after switch_autostart failure")
+	}
+	probe, probeErr := env.svc.ProbeNode(context.Background(), env.nodeID)
+	if probeErr != nil || !probe.Online {
+		t.Fatalf("v1 peer unresponsive after switch_autostart failure: probe=%+v err=%v", probe, probeErr)
+	}
+	if snap, _ := env.svc.Node(env.nodeID); snap.Record.DisplayName != "Pinned Alias" {
+		t.Fatalf("RenameNode alias changed on failure: %q", snap.Record.DisplayName)
+	}
+}
+
+func TestMigrateNodeRuntimeRollbackOnServiceMismatchAndProbeTimeout(t *testing.T) {
+	withHubVersion(t, "1.2.4")
+	var env *migTestEnv
+	spawnCandidate := true
+	candReady := make(chan *migTestV2Candidate, 1)
+	env = newRealMigrationEnv(t, migV1Hooks{
+		onStage: func(_ map[string]any, migID string) ([]string, *remote.RPCError) {
+			if spawnCandidate {
+				go func() {
+					candReady <- startMigV2Candidate(t, env.hub.Addr(), env.tlsCfg, remote.ControlV2Hello{
+						NodePeerInfo:    remote.NodePeerInfo{NodeID: env.nodeID, Hostname: "gpu-v2"},
+						ProtocolVersion: remote.ProtocolVersionV2,
+						MigrationID:     migID,
+						AdoptedServices: []remote.AdoptedServiceInfo{{ServiceID: "svc-running", PID: 0}},
+					}, "")
+				}()
+			}
+			return []string{"svc-running"}, nil
+		},
+	})
+
+	_, apiErr := env.svc.MigrateNodeRuntime(context.Background(), env.nodeID, NodeRuntimeMigrationRequest{
+		MigrationID: "mig-svc-mismatch",
+	})
+	if apiErr == nil || apiErr.Code != "node_migration_service_mismatch" {
+		t.Fatalf("expected node_migration_service_mismatch, got %+v", apiErr)
+	}
+	cand := <-candReady
+	select {
+	case <-cand.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("candidate not closed on service adoption mismatch")
+	}
+	if st, ok := env.migHub.MigrationStatus("mig-svc-mismatch"); !ok || st.State != remote.MigrationStateAborted {
+		t.Fatalf("expected aborted status on service mismatch, got ok=%v st=%+v", ok, st)
+	}
+
+	spawnCandidate = false
+	_, apiErr = env.svc.MigrateNodeRuntime(context.Background(), env.nodeID, NodeRuntimeMigrationRequest{
+		MigrationID: "mig-timeout", ProbeTimeout: 50 * time.Millisecond,
+	})
+	if apiErr == nil || apiErr.Code != "node_migration_probe_timeout" {
+		t.Fatalf("expected node_migration_probe_timeout, got %+v", apiErr)
+	}
+
+	env.v1.mu.Lock()
+	rollbacks := slices.Clone(env.v1.rollbacks)
+	stageTimeout := env.v1.stageParams["probe_timeout"]
+	env.v1.mu.Unlock()
+	if stageTimeout != float64(1) {
+		t.Fatalf("sub-second ProbeTimeout should clamp to 1s, got %v", stageTimeout)
+	}
+	if len(rollbacks) != 2 || rollbacks[0]["migration_id"] != "mig-svc-mismatch" || rollbacks[1]["migration_id"] != "mig-timeout" {
+		t.Fatalf("expected rollback RPCs for mismatch and timeout, got %+v", rollbacks)
+	}
+	if probe, err := env.svc.ProbeNode(context.Background(), env.nodeID); err != nil || !probe.Online {
+		t.Fatalf("v1 peer should remain online after rollbacks: probe=%+v err=%v", probe, err)
+	}
+}
+
+func TestMigrateNodeRuntimeValidationAndUpgradeUnsupportedRecoveryCommand(t *testing.T) {
+	withHubVersion(t, "v1.2.4")
+	svc, hub, peer, _ := newTestNodeEnv(t, "gpu", "linux/amd64", nil)
+	waitForRemoteNodeState(t, svc, "gpu", func(s NodeSnapshot) bool { return s.Online })
+
+	if _, err := svc.MigrateNodeRuntime(context.Background(), LocalNodeID, NodeRuntimeMigrationRequest{}); err == nil || err.Code != "invalid_request" {
+		t.Fatalf("local node must return invalid_request, got %+v", err)
+	}
+	if _, err := svc.MigrateNodeRuntime(context.Background(), "missing-node", NodeRuntimeMigrationRequest{}); err == nil || err.Code != "not_found" {
+		t.Fatalf("missing node must return not_found, got %+v", err)
+	}
+	if _, err := svc.MigrateNodeRuntime(context.Background(), "gpu", NodeRuntimeMigrationRequest{}); err == nil || err.Code != "node_migration_unsupported" {
+		t.Fatalf("mock hub without MigrationHub must fail cleanly, got %+v", err)
+	}
+	peer.setConnected(false)
+	if _, err := svc.MigrateNodeRuntime(context.Background(), "gpu", NodeRuntimeMigrationRequest{}); err == nil || err.Code != "node_offline" {
+		t.Fatalf("offline node must return node_offline, got %+v", err)
+	}
+	peer.setConnected(true)
+	if clampMigrationProbeTimeout(0) != 30*time.Second || clampMigrationProbeTimeout(100*time.Millisecond) != time.Second || clampMigrationProbeTimeout(900*time.Second) != 600*time.Second {
+		t.Fatal("clampMigrationProbeTimeout bounds failed")
+	}
+
+	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, &remote.RPCError{
+		Code: "cli_upgrade_unsupported", Message: "agent is not running from a uv tool install",
+	})
+	_, apiErr := svc.UpgradeNode(context.Background(), "gpu")
+	wantCmd := "uv tool install --python 3.15 --upgrade inferyard==1.2.4 && inferyard agent run"
+	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantCmd {
+		t.Fatalf("UpgradeNode cli_upgrade_unsupported = %+v, want manual_command %q", apiErr, wantCmd)
+	}
+	for _, locale := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
+		msg := l10n.Tf(locale, "nodes.upgrade.err.unsupported", "version", "1.2.4")
+		if !strings.Contains(msg, wantCmd) || strings.Contains(msg, "\n") {
+			t.Fatalf("locale %s unsupported message must include single-line recovery command %q, got %q", locale, wantCmd, msg)
+		}
+	}
+	_ = hub
+}

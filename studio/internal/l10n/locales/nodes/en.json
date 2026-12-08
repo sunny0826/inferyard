@@ -100,7 +100,7 @@
   "nodes.upgrade.err.busy": "Stop running benchmarks, model services, and downloads on this machine before upgrading.",
   "nodes.upgrade.err.in_progress": "An upgrade is already running on this machine.",
   "nodes.upgrade.err.failed": "Machine CLI upgrade failed. The machine keeps its current version.",
-  "nodes.upgrade.err.unsupported": "This machine was not installed with uv tool. Upgrade it manually on the machine.",
+  "nodes.upgrade.err.unsupported": "This machine was not installed with uv tool. Replace and reconnect manually with one command on the machine: uv tool install --python 3.15 --upgrade inferyard=={version} && inferyard agent run",
   "nodes.upgrade.err.timeout": "Timed out waiting for the machine to upgrade and reconnect. Check the remote agent service.",
   "nodes.upgrade.err.mismatch": "The machine reconnected with an older CLI version. Check the machine's package source.",
   "nodes.last_seen": "Last seen: {time}",
