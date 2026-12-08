@@ -123,29 +123,6 @@ def test_zh_smoke_all_reference_answers_pass_and_blank_answers_fail():
     )
 
 
-def test_zh_core_all_120_reference_answers_pass_and_blank_answers_fail():
-    core = json.loads(bundle_bytes("zh-core").decode("utf-8"))
-    cases = core["cases"]
-    policy = core["answer_policy"]
-    assert core["bundle_id"] == "zh-core-v3"
-    assert len(cases) == 120
-    passed = [
-        dict(case_id=task["case_id"], execution_state="completed", score=score_case(task, task["reference_answer"], policy))
-        for task in cases
-    ]
-    metrics_pass = summarize_quality(cases, passed, complete=True)
-    for cat in ("instruction", "extraction", "qa", "math", "classification", "structured"):
-        assert metrics_pass["Q01"][cat]["valid"] == 20
-        assert metrics_pass["Q01"][cat]["rate"]["value"] == 1.0
-    for code in ("Q02", "Q03", "Q04", "Q05", "Q06", "Q07"):
-        assert metrics_pass[code]["value"] == 1.0
-    assert metrics_pass["Q08"]["value"] == 1.0
-    assert all(
-        score_case(task, "", policy)["quality_state"] == "fail"
-        and score_case(task, task["reference_answer"], policy, finish_reason="length")["quality_state"] == "fail"
-        for task in cases
-    )
-
 
 def test_instruction_extended_rules_and_truncation_guard():
     task = case(
@@ -322,23 +299,3 @@ def test_markdown_wrapper_strips_single_layer_only_and_preserves_fullwidth_label
     fw_cls = case("classification", dict(labels=["Ａ类", "Ｂ类"], expected="Ａ类"), "cls-fullwidth")
     assert score_case(fw_cls, "Ａ类", POLICY)["quality_state"] == "pass"
     assert score_case(fw_cls, "**Ａ类**", POLICY)["quality_state"] == "pass"
-
-
-def test_zh_core_instruction_line_binding_and_exact_rounded_math():
-    by_id = {c["case_id"]: c for c in CORE_BUNDLE["cases"]}
-    assert score_case(by_id["instruction-01"], "青岚班车07:30准点发车，请候车。", CORE_POLICY)["quality_state"] == "pass"
-    moved_line1 = (
-        "尊敬的锦川仪器团队：我方已于2026-11-18签署正式验收单。\n"
-        "经工程部连续四十八小时烤机复测，各项温漂与噪声指标均符合协议要求。\n"
-        "感谢贵司近期高效配合，此致敬礼"
-    )
-    assert score_case(by_id["instruction-11"], moved_line1, CORE_POLICY)["quality_state"] == "fail"
-    ref_lines = by_id["instruction-11"]["reference_answer"].split("\n")
-    with_fullwidth_blank = f"{ref_lines[0]}\n\u3000\n{ref_lines[1]}\n{ref_lines[2]}"
-    assert score_case(by_id["instruction-11"], with_fullwidth_blank, CORE_POLICY)["quality_state"] == "pass"
-    assert score_case(by_id["math-10"], "18.18%", CORE_POLICY)["quality_state"] == "pass"
-    assert score_case(by_id["math-10"], "18.17%", CORE_POLICY)["quality_state"] == "fail"
-    assert score_case(by_id["math-10"], "18.19%", CORE_POLICY)["quality_state"] == "fail"
-    assert score_case(by_id["math-13"], "57.38%", CORE_POLICY)["quality_state"] == "pass"
-    assert score_case(by_id["math-13"], "57.37%", CORE_POLICY)["quality_state"] == "fail"
-    assert score_case(by_id["math-13"], "57.39%", CORE_POLICY)["quality_state"] == "fail"

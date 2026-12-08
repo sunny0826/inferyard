@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from inferyard._io import sha256_bytes
+from inferyard.contracts.json_digest import SCORER_VERSION
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import EvidenceError
 
@@ -63,7 +64,56 @@ def portable_startup(config):
     }
 
 
-def reproduction_recipe(data, numeric):
+def _workload_recipe(data: JsonObject, workload: JsonObject, trial: JsonObject, numeric: Number) -> JsonObject:
+    def fields(record: JsonObject, names: tuple[str, ...]) -> JsonObject:
+        return {k: numeric(record[k]) for k in names if k in record}
+
+    cases = {c["case_id"]: (i, fingerprint(c)) for i, c in enumerate(data["bundle"]["cases"])}
+
+    def order(case_ids: list[str]) -> list[JsonNode]:
+        return [{"bundle_index": cases[c][0], "case_sha256": cases[c][1]} for c in case_ids]
+
+    protocol = workload["protocol"]
+    recipe: JsonObject = {
+        **fields(workload, ("repeats", "timeout_seconds", "overhead_budget_seconds", "input_target_tokens", "input_tolerance_tokens", "output_budget_tokens")),
+        "protocol_kind": protocol["kind"],
+        "purpose": workload["purpose"],
+        "repeat_index": numeric(trial["repeat_index"]),
+        "case_order": order(trial["case_order"]),
+        **fields(protocol, ("duration_seconds", "max_requests", "window_seconds", "min_completed_per_case_per_window", "drain_timeout_seconds")),
+        "repeat_case_orders": [
+            order(t["case_order"]) for t in data["plan"]["trials"] if t["workload_id"] == trial["workload_id"]
+        ],
+        "position_cases": [
+            {
+                **{k: v for k, v in r.items() if k not in ("case_id", "family_id")},
+                "bundle_index": cases[r["case_id"]][0],
+                "family_id": "family-" + fingerprint(r["family_id"])[:32],
+            }
+            for r in workload.get("position_cases", [])
+        ],
+    }
+    return recipe
+
+
+def _optional_experiment_sections(experiment: JsonObject, numeric: Number) -> JsonObject:
+    out: JsonObject = {}
+    if "performance_environment" in experiment:
+        env = experiment["performance_environment"]
+        out["performance_environment"] = {
+            k: numeric(env[k]) for k in ("max_external_cpu_percent", "max_external_interval_seconds") if k in env
+        }
+    if "capacity_stop" in experiment:
+        out["capacity_stop"] = experiment["capacity_stop"]
+    if (thresholds := experiment.get("goodput_thresholds")) is not None:
+        out["goodput_thresholds"] = {
+            "quality_state": thresholds["quality_state"],
+            "e2e_latency_ms_max": numeric(thresholds["e2e_latency_ms_max"]),
+        }
+    return out
+
+
+def reproduction_recipe(data: JsonObject, numeric: Number) -> JsonObject:
     config, experiment = data["config"], data["plan"]["experiment"]
     trial = next(t for t in data["plan"]["trials"] if t["trial_id"] == data["run"]["trial_id"])
     workload = next(w for w in experiment["workloads"] if w["workload_id"] == trial["workload_id"])
@@ -75,24 +125,22 @@ def reproduction_recipe(data, numeric):
         )
     }
 
-    def choice(section, key, choices):
+    def choice(section: str, key: str, choices: tuple[str, ...]) -> JsonNode:
         value = config[section][key]
         if value in choices:
             return value
         required[f"{section}.{key}"] = fingerprint(value)
         return None
 
-    def boolean(value):
+    def boolean(value: JsonNode) -> bool:
         if type(value) is not bool:
             raise EvidenceError("invalid_public_boolean_field")
         return value
 
-    def numeric_fields(record, fields):
+    def numeric_fields(record: JsonObject, fields: tuple[str, ...]) -> JsonObject:
         return {k: numeric(record[k]) for k in fields if k in record}
 
-    cases = {c["case_id"]: (i, fingerprint(c)) for i, c in enumerate(data["bundle"]["cases"])}
-    protocol = workload["protocol"]
-    result = {
+    result: JsonObject = {
         "generation": {
             "reasoning_mode": choice("generation", "reasoning_mode", ("off", "on")),
             "seed_support": choice("generation", "seed_support", ("supported", "unsupported", "unknown")),
@@ -113,33 +161,14 @@ def reproduction_recipe(data, numeric):
             "order": experiment["execution"]["order"],
         },
         "budget": numeric_fields(experiment["budget"], ("max_requests", "max_wall_seconds", "min_disk_bytes", "min_available_memory_bytes")),
-        "workload": {
-            **numeric_fields(workload, ("repeats", "timeout_seconds", "overhead_budget_seconds", "input_target_tokens", "input_tolerance_tokens", "output_budget_tokens")),
-            "protocol_kind": protocol["kind"],
-            "purpose": workload["purpose"],
-            "repeat_index": numeric(trial["repeat_index"]),
-            "case_order": [{"bundle_index": cases[c][0], "case_sha256": cases[c][1]} for c in trial["case_order"]],
-            **numeric_fields(protocol, ("duration_seconds", "max_requests", "window_seconds", "min_completed_per_case_per_window", "drain_timeout_seconds")),
-            "repeat_case_orders": [
-                [{"bundle_index": cases[c][0], "case_sha256": cases[c][1]} for c in t["case_order"]]
-                for t in data["plan"]["trials"] if t["workload_id"] == trial["workload_id"]
-            ],
-            "position_cases": [
-                {
-                    **{k: v for k, v in r.items() if k not in ("case_id", "family_id")},
-                    "bundle_index": cases[r["case_id"]][0],
-                    "family_id": "family-" + fingerprint(r["family_id"])[:32],
-                }
-                for r in workload.get("position_cases", [])
-            ],
-        },
+        "workload": _workload_recipe(data, workload, trial, numeric),
         "locally_required_sha256": required,
         "limitations": [
             "local_artifacts_required", "hashes_do_not_reveal_redacted_values",
             "device_and_environment_equivalence_not_proven",
         ],
         "startup": portable_startup(config),
-        "definitions": {k: v for k, v in data["run"]["definition_versions"].items() if v in ("phase2.v1", "phase2.v2")},
+        "definitions": {k: v for k, v in data["run"]["definition_versions"].items() if v in ("phase2.v1", "phase2.v2", SCORER_VERSION)},
         "safety": (
             {
                 **numeric_fields(experiment["safety"], ("interval_seconds", "max_external_cpu_percent")),
@@ -149,15 +178,5 @@ def reproduction_recipe(data, numeric):
             else None
         ),
     }
-    if "performance_environment" in experiment:
-        result["performance_environment"] = numeric_fields(
-            experiment["performance_environment"], ("max_external_cpu_percent", "max_external_interval_seconds")
-        )
-    if "capacity_stop" in experiment:
-        result["capacity_stop"] = experiment["capacity_stop"]
-    if (thresholds := experiment.get("goodput_thresholds")) is not None:
-        result["goodput_thresholds"] = {
-            "quality_state": thresholds["quality_state"],
-            "e2e_latency_ms_max": numeric(thresholds["e2e_latency_ms_max"]),
-        }
+    result.update(_optional_experiment_sections(experiment, numeric))
     return result

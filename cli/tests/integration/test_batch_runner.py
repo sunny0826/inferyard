@@ -13,6 +13,7 @@ from inferyard.analysis.scoring import score_case
 from inferyard.application.types import CommandRequest
 from inferyard.cli import main
 from inferyard.config.planning import write_plan
+from inferyard.contracts.json_digest import SCORER_VERSION
 from inferyard.contracts.validation import Document, json_bytes
 from inferyard.errors import EvidenceError, PreflightError
 from inferyard.analysis.ledger import read_trial
@@ -60,9 +61,9 @@ def batch(
     config["bundle"]["path"] = "bundle.json"
     definition = experiment()
     _apply_definition_options(definition, options)
-    definition["definition_versions"] = dict.fromkeys(
-        ["measurement", "scoring", "comparison"], "phase2.v1"
-    )
+    definition["definition_versions"] = {
+        "measurement": "phase2.v1", "scoring": SCORER_VERSION, "comparison": "phase2.v1",
+    }
     definition["budget"]["max_wall_seconds"] = 100_000
     workload = definition["workloads"][0]
     workload["timeout_seconds"] = config["execution"]["timeout_seconds"]

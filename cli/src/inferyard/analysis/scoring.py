@@ -18,6 +18,8 @@ from inferyard.contracts.json_digest import JSONRecord, JSONRows, JSONValue, SCO
 from inferyard.contracts.validation import strict_json_loads, validate_document
 from inferyard.errors import ContractError, EvidenceError
 
+from inferyard.analysis.scoring_instruction import _display, _rule, _score_instruction_rules
+
 type _CanonicalKey = (
     tuple[str, bool]
     | tuple[str, Decimal]
@@ -43,6 +45,13 @@ class _IdentityFn(Protocol):
 
 CATEGORIES = ("instruction", "extraction", "qa", "math", "classification", "structured", "performance", "svg")
 REVISION_VERSION = "phase2.v2"
+LEGACY_VERSION = "phase2.v1"
+SUPPORTED_VERSIONS = (SCORER_VERSION, REVISION_VERSION, LEGACY_VERSION)
+
+
+def _declared_line_policy(version: str) -> bool:
+    """phase2.v3 onward applies answer_policy to every instruction rule, not only line edges."""
+    return version == SCORER_VERSION
 _TYPE_MAP = {"string": str, "integer": int, "boolean": bool, "null": type(None)}
 _CJK = r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]"
 _QUOTE_PAIRS = (('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’"), ("《", "》"), ("「", "」"), ("『", "』"))
@@ -111,15 +120,6 @@ def _normalize_zh_strict(text: str) -> str:
     return re.sub(rf"\s+(?={_CJK})", "", s)
 
 
-def _instruction_lines(norm: str, policy: JSONRecord) -> list[str]:
-    lines = norm.split("\n")
-    if policy["strip_line_edges"]:
-        lines = [line.strip() for line in lines]
-    if policy["ignore_empty_lines"]:
-        lines = [line for line in lines if line]
-    return lines
-
-
 def _typed(value, expected):
     if expected == "number":
         return type(value) is int or (type(value) is float and math.isfinite(value))
@@ -133,17 +133,6 @@ def _parse(answer):
         return False, None
 
 
-def _display(value):
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
-
-
-def _rule(name, expected, observed, passed):
-    return {
-        "rule": name, "expected": _display(expected), "observed": _display(observed),
-        "passed": bool(passed), "reason": "matched" if passed else "not_matched",
-    }
-
-
 def _empty(category, identity):
     return {
         "schema_version": SCHEMA_VERSION, "category": category,
@@ -153,60 +142,6 @@ def _empty(category, identity):
         "json_parse_ok": None, "schema_ok": None, "field_results": [], "constraint_results": [],
         "expected_label": None, "predicted_label": None,
     }
-
-
-def _line_edge_rules(lines: list[str], edges: list[str], kind: str) -> list[JSONRecord]:
-    out: list[JSONRecord] = []
-    for idx, edge in enumerate(edges, 1):
-        present = idx - 1 < len(lines)
-        line = lines[idx - 1] if present else ""
-        matched = present and (line.startswith(edge) if kind == "prefix" else line.endswith(edge))
-        out.append(_rule(f"line_{kind}:{idx}", edge, line, matched))
-    return out
-
-
-def _instruction_line_rules(norm: str, spec: JSONRecord, policy: JSONRecord) -> list[JSONRecord]:
-    line_count = spec["nonempty_line_count"]
-    prefixes, suffixes = spec.get("line_prefixes") or [], spec.get("line_suffixes") or []
-    if line_count is None and not prefixes and not suffixes:
-        return []
-    lines = _instruction_lines(norm, policy)
-    out = [_rule("nonempty_line_count", line_count, len(lines), len(lines) == line_count)] if line_count is not None else []
-    out.extend(_line_edge_rules(lines, prefixes, "prefix"))
-    out.extend(_line_edge_rules(lines, suffixes, "suffix"))
-    return out
-
-
-def _instruction_pattern_rules(norm: str, stripped: str, spec: JSONRecord) -> list[JSONRecord]:
-    out: list[JSONRecord] = []
-    if (min_chars := spec.get("min_chars")) is not None:
-        out.append(_rule("min_chars", min_chars, len(stripped), len(stripped) >= min_chars))
-    if (max_chars := spec.get("max_chars")) is not None:
-        out.append(_rule("max_chars", max_chars, len(stripped), len(stripped) <= max_chars))
-    for pat in spec.get("regex_matches") or ():
-        matched = re.search(str(pat), norm, re.MULTILINE) is not None
-        out.append(_rule("regex_matches", pat, matched, matched))
-    for pat in spec.get("regex_forbidden") or ():
-        matched = re.search(str(pat), norm, re.MULTILINE) is not None
-        out.append(_rule("regex_forbidden", pat, matched, not matched))
-    return out
-
-
-def _score_instruction_rules(spec: JSONRecord, answer: str, policy: JSONRecord) -> list[JSONRecord]:
-    norm = answer.replace("\r\n", "\n")
-    stripped = norm.strip()
-    rules = [_rule("nonempty_final_answer", True, bool(stripped), bool(stripped))]
-    for lit in spec["literal_contains"]:
-        rules.append(_rule("literal_contains", lit, lit in norm, lit in norm))
-    for lit in spec["literal_forbidden"]:
-        rules.append(_rule("literal_forbidden", lit, lit in norm, lit not in norm))
-    line_rules = _instruction_line_rules(norm, spec, policy)
-    if line_rules and line_rules[0]["rule"] == "nonempty_line_count":
-        rules.append(line_rules[0])
-        line_rules = line_rules[1:]
-    rules.extend(_instruction_pattern_rules(norm, stripped, spec))
-    rules.extend(line_rules)
-    return rules
 
 
 def _extraction_field_rules(spec: JSONRecord, value: JSONRecord) -> tuple[bool, list[JSONRecord]]:
@@ -242,10 +177,10 @@ def _score_extraction_rules(spec: JSONRecord, answer: str) -> tuple[bool, bool, 
     return parsed, format_ok, rules, _extraction_field_results(spec, parsed, value)
 
 
-def _score_rules(case: JSONRecord, answer: str, policy: JSONRecord, result: JSONRecord) -> None:
+def _score_rules(case: JSONRecord, answer: str, policy: JSONRecord, result: JSONRecord, *, declared_line_policy: bool) -> None:
     spec = case["rules"]
     if case["category"] == "instruction":
-        rules = _score_instruction_rules(spec, answer, policy)
+        rules = _score_instruction_rules(spec, answer, policy, declared_line_policy=declared_line_policy)
         format_ok, content_ok = None, all(r["passed"] for r in rules)
         result["constraint_results"] = [{"rule": r["rule"], "passed": r["passed"]} for r in rules if r["rule"] != "nonempty_final_answer"]
     else:
@@ -369,12 +304,12 @@ def _revise(result: JSONRecord, identity: str) -> JSONRecord:
 
 def _score_prepared(
     case: JSONRecord, answer: str, policy: JSONRecord, identity: str,
-    validator: _SchemaValidator | None, finish_reason: str | None = None,
+    validator: _SchemaValidator | None, *, declared_line_policy: bool = True,
 ) -> JSONRecord:
     cat = case["category"]
     result = _empty(cat, identity)
     if cat in ("instruction", "extraction"):
-        _score_rules(case, answer, policy, result)
+        _score_rules(case, answer, policy, result, declared_line_policy=declared_line_policy)
     elif cat in ("performance", "svg"):
         result.update(quality_state="not_applicable", content_ok=None, explanation=f"{cat}_task_without_quality_score")
     else:
@@ -384,6 +319,10 @@ def _score_prepared(
             quality_state="pass" if passed else "fail", content_ok=passed,
             explanation="all_required_rules_matched" if passed else "required_rule_failed",
         )
+    return result
+
+
+def _mark_truncated(result: JSONRecord, cat: str, finish_reason: str | None) -> JSONRecord:
     if cat not in ("performance", "svg") and finish_reason == "length":
         result["rule_results"].append(_rule("complete_output", True, False, False))
         result.update(quality_state="fail", content_ok=False, explanation="output_truncated")
@@ -399,7 +338,7 @@ class ScoringContext:
 
     def identity(self, version: str = SCORER_VERSION) -> str:
         if version not in self._identities:
-            if version not in (SCORER_VERSION, REVISION_VERSION):
+            if version not in SUPPORTED_VERSIONS:
                 raise EvidenceError("unsupported_rescore_version")
             self._identities[version] = scorer_hash(version)
         return self._identities[version]
@@ -423,7 +362,11 @@ class ScoringContext:
         version: str = SCORER_VERSION, *, finish_reason: str | None = None,
     ) -> JSONRecord:
         case, validator = self._cases[case_id]
-        result = _score_prepared(case, answer, policy, self.identity(), validator, finish_reason=finish_reason)
+        declared = _declared_line_policy(version)
+        result = _score_prepared(
+            case, answer, policy, self.identity(), validator, declared_line_policy=declared,
+        )
+        _mark_truncated(result, case["category"], finish_reason)
         return _revise(result, self.identity(version)) if version != SCORER_VERSION else result
 
     def missing(self, category: str, reason: str, version: str = SCORER_VERSION) -> JSONRecord:
@@ -467,11 +410,31 @@ def _unscorable_revision(category: str, reason: str) -> JSONRecord:
     return unscorable(category, reason, version=REVISION_VERSION)
 
 
+def _score_legacy(
+    case: JSONRecord, answer: str, policy: JSONRecord, *, finish_reason: str | None = None,
+) -> JSONRecord:
+    return score_case(case, answer, policy, version=LEGACY_VERSION, finish_reason=finish_reason)
+
+
+def _hash_legacy(*, original_hash: str | None = None) -> str:
+    del original_hash
+    return scorer_hash(LEGACY_VERSION)
+
+
+def _unscorable_legacy(category: str, reason: str) -> JSONRecord:
+    return unscorable(category, reason, version=LEGACY_VERSION)
+
+
+_RESOLVERS: dict[str, tuple[_ScoreFn, _IdentityFn, Callable[[str, str], JSONRecord]]] = {
+    SCORER_VERSION: (score_case, scorer_hash, unscorable),
+    REVISION_VERSION: (_score_revision, _hash_revision, _unscorable_revision),
+    LEGACY_VERSION: (_score_legacy, _hash_legacy, _unscorable_legacy),
+}
+
+
 def resolve(
     version: str,
 ) -> tuple[_ScoreFn, _IdentityFn, Callable[[str, str], JSONRecord]]:
-    if version == SCORER_VERSION:
-        return score_case, scorer_hash, unscorable
-    if version == REVISION_VERSION:
-        return _score_revision, _hash_revision, _unscorable_revision
-    raise EvidenceError("unsupported_rescore_version")
+    if version not in _RESOLVERS:
+        raise EvidenceError("unsupported_rescore_version")
+    return _RESOLVERS[version]
