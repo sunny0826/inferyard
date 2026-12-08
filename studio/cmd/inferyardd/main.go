@@ -27,10 +27,14 @@ type readyNotice struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runWithIO(args, os.Stdin, stdout, stderr)
+}
+
+func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)
 		return 1
@@ -50,6 +54,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runServiceCommand(args[1:], stdout, stderr)
 	case "job":
 		return runJobCommand(args[1:], stdout, stderr)
+	case "mcp":
+		return runMCPCommand(args[1:], stdin, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command: %s\n", args[0])
 		printUsage(stderr)
@@ -65,6 +71,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  inferyardd status [--socket PATH] [--state-dir DIR]")
 	_, _ = fmt.Fprintln(w, "  inferyardd service <list|start|stop> [flags]")
 	_, _ = fmt.Fprintln(w, "  inferyardd job <list|enqueue|cancel> [flags]")
+	_, _ = fmt.Fprintln(w, "  inferyardd mcp [--state-dir DIR] [--socket PATH] [--config-dir DIR] [--client-id ID]")
 }
 
 func runNodeCommand(args []string, stdout, stderr io.Writer) int {

@@ -135,9 +135,13 @@ func handleServicesList(ctx context.Context, svc *core.Service, raw json.RawMess
 		return nil, err
 	}
 	return routeNodeResult(args.NodeID, func() (any, error) {
+		services, listErr := listLocalMCPServices(svc)
+		if listErr != nil {
+			return nil, listErr
+		}
 		out := map[string]any{
 			"node_id":        core.LocalNodeID,
-			"services":       svc.ManagedServices(),
+			"services":       services,
 			"primary_engine": svc.Engine(),
 			"exit_notices":   svc.ExitedServiceNotices(),
 			"memory_summary": svc.CurrentServiceMemorySummary(),
@@ -170,6 +174,20 @@ func handleServicesList(ctx context.Context, svc *core.Service, raw json.RawMess
 	})
 }
 
+func listLocalMCPServices(svc *core.Service) ([]core.EngineState, error) {
+	if !svc.HasLocalOwner() {
+		return svc.ManagedServices(), nil
+	}
+	slice, _, err := svc.ReadNodeRuntime(core.LocalNodeID)
+	if err != nil {
+		return nil, err
+	}
+	if slice.Services == nil {
+		return []core.EngineState{}, nil
+	}
+	return slice.Services, nil
+}
+
 func handleServiceGet(_ context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
 	args, err := decodeArgs[struct {
 		ServiceID string `json:"service_id"`
@@ -180,11 +198,22 @@ func handleServiceGet(_ context.Context, svc *core.Service, raw json.RawMessage)
 	if err := requireNonEmpty(args.ServiceID, "service_id"); err != nil {
 		return nil, err
 	}
-	state, ok := svc.ManagedService(args.ServiceID)
-	if !ok {
-		return nil, newToolError("not_found", "managed service not found")
+	if state, ok := svc.ManagedService(args.ServiceID); ok {
+		return state, nil
 	}
-	return state, nil
+	if svc.HasLocalOwner() {
+		slice, _, readErr := svc.ReadNodeRuntime(core.LocalNodeID)
+		if readErr != nil {
+			return nil, readErr
+		}
+		targetID := strings.TrimSpace(args.ServiceID)
+		for _, st := range slice.Services {
+			if st.ServiceID == targetID {
+				return st, nil
+			}
+		}
+	}
+	return nil, newToolError("not_found", "managed service not found")
 }
 
 func handleServiceMemoryCheck(_ context.Context, svc *core.Service, raw json.RawMessage) (any, error) {

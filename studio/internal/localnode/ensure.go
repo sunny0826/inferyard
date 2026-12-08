@@ -22,6 +22,8 @@ type DialConfig struct {
 	SocketPath   string
 	HostLockDir  string
 	DaemonBinary string
+	ClientID     string
+	ClientKind   string
 	StartTimeout time.Duration
 	PollInterval time.Duration
 }

@@ -33,8 +33,19 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 	if err != nil {
 		return nil, err
 	}
-	clientID := "studio-" + uuid()
-	if _, err := client.RegisterClient(ctx, clientID, localnode.ClientKindStudio); err != nil {
+	clientKind := strings.TrimSpace(cfg.ClientKind)
+	if clientKind == "" {
+		clientKind = localnode.ClientKindStudio
+	}
+	clientID := strings.TrimSpace(cfg.ClientID)
+	if clientID == "" {
+		prefix := "studio-"
+		if clientKind == localnode.ClientKindCLI {
+			prefix = "cli-"
+		}
+		clientID = prefix + uuid()
+	}
+	if _, err := client.RegisterClient(ctx, clientID, clientKind); err != nil {
 		_ = client.Close()
 		return nil, err
 	}
