@@ -10,6 +10,8 @@ import (
 type nodeStateSnapshot struct {
 	valid           bool
 	hasNodeState    bool
+	selectionNode   string
+	selectionGen    uint64
 	snapshots       []core.NodeSnapshot
 	recentServices  map[string][]core.ServicePreset
 	activeID        string
@@ -45,6 +47,15 @@ func (s *viewState) captureNodeStateSnapshot(includeReports bool) nodeStateSnaps
 	if s.service == nil || s.preview != nil {
 		return nodeStateSnapshot{}
 	}
+	selNode, selGen := s.selectionForRead()
+	return s.captureNodeStateSnapshotFor(includeReports, selNode, selGen)
+}
+
+func (s *viewState) captureNodeStateSnapshotFor(includeReports bool, selNode string, selGen uint64) nodeStateSnapshot {
+	if s.service == nil || s.preview != nil {
+		return nodeStateSnapshot{}
+	}
+	targetNode := core.CanonicalNodeID(selNode)
 	snapshots := s.service.Nodes()
 	recent := make(map[string][]core.ServicePreset, len(snapshots))
 	for _, snap := range snapshots {
@@ -52,22 +63,23 @@ func (s *viewState) captureNodeStateSnapshot(includeReports bool) nodeStateSnaps
 			recent[id] = s.service.RecentNodeServices(id)
 		}
 	}
-	activeID := s.service.ActiveViewNodeID()
 	out := nodeStateSnapshot{
 		valid:           true,
 		hasNodeState:    true,
+		selectionNode:   targetNode,
+		selectionGen:    selGen,
 		snapshots:       snapshots,
 		recentServices:  recent,
-		activeID:        activeID,
+		activeID:        targetNode,
 		tunnels:         s.service.Tunnels(),
 		pairingRequests: s.service.PendingPairingRequests(),
 	}
 	if session, ok := s.service.ActiveNodePairing(); ok {
 		out.pairing = &session
 	}
-	if activeID != "" && activeID != core.LocalNodeID {
-		if catalog, err := s.service.EngineCatalogForNode(activeID); err == nil {
-			out.catalogNodeID, out.catalog, out.hasCatalog = activeID, catalog, true
+	if targetNode != core.LocalNodeID {
+		if catalog, err := s.service.EngineCatalogForNode(targetNode); err == nil {
+			out.catalogNodeID, out.catalog, out.hasCatalog = targetNode, catalog, true
 		}
 	}
 	if includeReports {
@@ -76,6 +88,84 @@ func (s *viewState) captureNodeStateSnapshot(includeReports bool) nodeStateSnaps
 		}
 	}
 	return out
+}
+
+func snapshotContainsNode(snapshots []core.NodeSnapshot, nodeID string) bool {
+	for _, item := range snapshots {
+		if item.Record.NodeID == nodeID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *viewState) activeNodeRemoved(snapshots []core.NodeSnapshot, activeID string) bool {
+	if activeID == "" || activeID == core.LocalNodeID || snapshotContainsNode(snapshots, activeID) {
+		return false
+	}
+	if s.service != nil {
+		_, err := s.service.Node(activeID)
+		return err != nil
+	}
+	return true
+}
+
+func (s *viewState) fallbackToLocalNode() {
+	if s.service != nil {
+		_ = s.service.SetActiveViewNodeID(core.LocalNodeID)
+	}
+	gen := s.runtimeRead.guard.Switch(core.LocalNodeID)
+	s.nodes.activeID = core.LocalNodeID
+	s.resetTargetTransientSelections()
+	api := s.nodeReadAPI()
+	if api == nil || s.preview != nil {
+		return
+	}
+	if s.isHeadlessView() {
+		if snap, cur, err := api.ReadNodeRuntime(core.LocalNodeID); err == nil {
+			s.runtimeRead.guard.CommitSnapshot(core.LocalNodeID, gen, snap, cur)
+		}
+		return
+	}
+	go s.refreshRuntimeForNodeSerialized(core.LocalNodeID, gen)
+}
+
+func (s *viewState) reconcileActiveNodeSnapshot(snap nodeStateSnapshot, prevActiveSnap core.NodeSnapshot, hadPrevActive bool) {
+	curActive := s.requestedNodeID()
+	if curActive == core.LocalNodeID || snapshotContainsNode(snap.snapshots, curActive) {
+		return
+	}
+	if s.activeNodeRemoved(snap.snapshots, curActive) {
+		s.fallbackToLocalNode()
+		return
+	}
+	if hadPrevActive && prevActiveSnap.Record.NodeID == curActive {
+		s.nodes.snapshots = append(append([]core.NodeSnapshot(nil), snap.snapshots...), prevActiveSnap)
+	}
+}
+
+func (s *viewState) applyNodeSnapshotFields(snap nodeStateSnapshot) {
+	prevActiveSnap, hadPrevActive := s.findNode(s.requestedNodeID())
+	s.nodes.snapshots = snap.snapshots
+	s.nodes.recentServices = snap.recentServices
+	s.nodes.tunnels = snap.tunnels
+	s.nodes.pairingRequests = snap.pairingRequests
+	s.nodes.pairing = snap.pairing
+	guardActive, guardGen := s.runtimeRead.guard.CurrentSelection()
+	if guardGen == 0 {
+		s.nodes.activeID = snap.activeID
+		if snap.hasCatalog {
+			s.nodes.catalog, s.nodes.catalogNodeID = snap.catalog, snap.catalogNodeID
+		}
+		return
+	}
+	if snap.selectionGen > 0 && s.runtimeRead.guard.Matches(snap.selectionNode, snap.selectionGen) {
+		s.nodes.activeID = guardActive
+		if snap.hasCatalog && snap.catalogNodeID == guardActive {
+			s.nodes.catalog, s.nodes.catalogNodeID = snap.catalog, snap.catalogNodeID
+		}
+	}
+	s.reconcileActiveNodeSnapshot(snap, prevActiveSnap, hadPrevActive)
 }
 
 func (s *viewState) captureUnifiedReportsSnapshot() nodeStateSnapshot {
@@ -98,16 +188,7 @@ func (s *viewState) applyNodeStateSnapshot(snap nodeStateSnapshot) {
 		return
 	}
 	if snap.hasNodeState {
-		s.nodes.snapshots = snap.snapshots
-		s.nodes.recentServices = snap.recentServices
-		s.nodes.activeID = snap.activeID
-		s.nodes.tunnels = snap.tunnels
-		s.nodes.pairingRequests = snap.pairingRequests
-		s.nodes.pairing = snap.pairing
-		if snap.hasCatalog {
-			s.nodes.catalog = snap.catalog
-			s.nodes.catalogNodeID = snap.catalogNodeID
-		}
+		s.applyNodeSnapshotFields(snap)
 	}
 	if snap.hasReports {
 		s.nodes.unifiedReports = snap.unifiedReports

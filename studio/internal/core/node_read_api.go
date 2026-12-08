@@ -246,7 +246,7 @@ func classifyRemoteRuntimeEvent(targetID string, ev Event) (relevant bool, conne
 }
 
 // NodeRuntimeGuard serializes client-side commits of authoritative NodeRuntimeSlice
-// snapshots by tracking active node ID and monotonically increasing read generation.
+// snapshots by tracking active node ID and monotonically increasing selection generation.
 type NodeRuntimeGuard struct {
 	mu                 sync.RWMutex
 	activeNode         string
@@ -255,7 +255,8 @@ type NodeRuntimeGuard struct {
 	current            NodeRuntimeSlice
 }
 
-// Switch selects nodeID. Changing nodes resets cached snapshot/cursor and advances generation.
+// Switch selects nodeID. Changing nodes (or first init) resets cached snapshot/cursor
+// and advances generation. Only explicit selection via Switch may change an active node.
 func (g *NodeRuntimeGuard) Switch(nodeID string) uint64 {
 	target := CanonicalNodeID(nodeID)
 	g.mu.Lock()
@@ -267,17 +268,44 @@ func (g *NodeRuntimeGuard) Switch(nodeID string) uint64 {
 	return g.generation
 }
 
-// BeginRead advances generation for nodeID, clearing cached state if switching nodes.
-// Preserves the last committed snapshot and cursor when reading the same node.
-func (g *NodeRuntimeGuard) BeginRead(nodeID string) (gen uint64, cursor uint64, hasSnapshot bool) {
+// EnsureInit initializes an uninitialized guard (generation == 0) to nodeID with
+// generation 1. Once initialized, it never mutates activeNode or generation.
+func (g *NodeRuntimeGuard) EnsureInit(nodeID string) (string, uint64) {
 	target := CanonicalNodeID(nodeID)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.activeNode != target {
-		g.activeNode, g.cursor, g.hasSnapshot, g.current = target, 0, false, NodeRuntimeSlice{}
+	if g.generation == 0 {
+		g.activeNode, g.generation = target, 1
 	}
-	g.generation++
-	return g.generation, g.cursor, g.hasSnapshot
+	return g.activeNode, g.generation
+}
+
+// CurrentSelection returns the selected node and generation without mutating state.
+// When uninitialized (generation == 0), it returns (LocalNodeID, 0).
+func (g *NodeRuntimeGuard) CurrentSelection() (nodeID string, generation uint64) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if g.generation == 0 {
+		return LocalNodeID, 0
+	}
+	return g.activeNode, g.generation
+}
+
+// BeginRead checks that nodeID matches the current selection without mutating an
+// already-selected node or advancing generation. If uninitialized (generation == 0),
+// it initializes to nodeID with generation 1.
+func (g *NodeRuntimeGuard) BeginRead(nodeID string) (gen uint64, cursor uint64, hasSnapshot bool, ok bool) {
+	target := CanonicalNodeID(nodeID)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.generation == 0 {
+		g.activeNode, g.generation = target, 1
+		return g.generation, 0, false, true
+	}
+	if g.activeNode != target {
+		return 0, 0, false, false
+	}
+	return g.generation, g.cursor, g.hasSnapshot, true
 }
 
 func (g *NodeRuntimeGuard) Matches(nodeID string, gen uint64) bool {
@@ -316,6 +344,10 @@ func (g *NodeRuntimeGuard) CommitSnapshot(nodeID string, gen uint64, snap NodeRu
 	})
 }
 
+func (g *NodeRuntimeGuard) commitMatchesLocked(target, deltaID string, gen uint64) bool {
+	return g.generation > 0 && gen == g.generation && target == g.activeNode && deltaID == g.activeNode
+}
+
 func (g *NodeRuntimeGuard) CommitDelta(nodeID string, gen uint64, delta RuntimeDelta) bool {
 	target, deltaID := CanonicalNodeID(nodeID), CanonicalNodeID(delta.NodeID)
 	if delta.Snapshot != nil {
@@ -323,10 +355,13 @@ func (g *NodeRuntimeGuard) CommitDelta(nodeID string, gen uint64, delta RuntimeD
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.generation == 0 || gen != g.generation || target != g.activeNode || deltaID != g.activeNode {
+	if !g.commitMatchesLocked(target, deltaID, gen) {
 		return false
 	}
 	if delta.Snapshot != nil && (delta.Changed || delta.ResyncRequired) {
+		if g.hasSnapshot && delta.NextCursor < g.cursor {
+			return false
+		}
 		g.current, g.cursor, g.hasSnapshot = clone(*delta.Snapshot), delta.NextCursor, true
 		g.current.NodeID = g.activeNode
 		return true
@@ -338,24 +373,21 @@ func (g *NodeRuntimeGuard) CommitDelta(nodeID string, gen uint64, delta RuntimeD
 	return false
 }
 
-// Poll advances the guarded slice for nodeID via ReadNodeRuntime (initial/switch) or PollRuntimeDelta.
+// Poll advances the guarded slice for nodeID via ReadNodeRuntime (initial) or PollRuntimeDelta.
+// If another node is currently selected, Poll refuses to hijack activeNode and returns committed=false.
 func (g *NodeRuntimeGuard) Poll(api NodeReadAPI, nodeID string) (RuntimeDelta, bool, error) {
 	target := CanonicalNodeID(nodeID)
-	g.mu.RLock()
-	prevActive := g.activeNode
-	g.mu.RUnlock()
-	gen, cursor, hasSnap := g.BeginRead(target)
+	gen, cursor, hasSnap, ok := g.BeginRead(target)
+	if !ok {
+		return RuntimeDelta{NodeID: target}, false, nil
+	}
 	if !hasSnap {
-		reason := "initial_sync"
-		if prevActive != "" && prevActive != target {
-			reason = "node_switched"
-		}
 		snap, snapCursor, err := api.ReadNodeRuntime(target)
 		if err != nil {
-			return RuntimeDelta{NodeID: target, ResyncRequired: true, ResyncReason: reason}, false, err
+			return RuntimeDelta{NodeID: target, ResyncRequired: true, ResyncReason: "initial_sync"}, false, err
 		}
 		cp := clone(snap)
-		delta := RuntimeDelta{NodeID: cp.NodeID, Changed: true, ResyncRequired: true, ResyncReason: reason, NextCursor: snapCursor, Snapshot: &cp}
+		delta := RuntimeDelta{NodeID: cp.NodeID, Changed: true, ResyncRequired: true, ResyncReason: "initial_sync", NextCursor: snapCursor, Snapshot: &cp}
 		return delta, g.CommitDelta(target, gen, delta), nil
 	}
 	delta, err := api.PollRuntimeDelta(target, cursor)

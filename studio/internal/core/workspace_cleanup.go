@@ -13,18 +13,186 @@ type WorkspaceCleanupResult struct {
 	Removed []string `json:"removed"`
 }
 
-func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) {
+type cleanupTarget struct {
+	path         string
+	contentsOnly bool
+}
+
+type wsTargetRule struct {
+	requireDir        bool
+	requireReg        bool
+	checkProtected    bool
+	allowContentsOnly bool
+	dedup             bool
+}
+
+type cleanupTargetCollector struct {
+	canonWS        string
+	wsPresent      bool
+	protectedRoots []string
+	seen           []string
+	targets        []cleanupTarget
+}
+
+func validCleanupEntryMode(st os.FileInfo, rule wsTargetRule) bool {
+	if st.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	if rule.requireDir && !st.IsDir() {
+		return false
+	}
+	return !rule.requireReg || st.Mode().IsRegular()
+}
+
+func (c *cleanupTargetCollector) addWSTarget(target string, rule wsTargetRule) *ApiError {
+	st, err := os.Lstat(target)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil || !validCleanupEntryMode(st, rule) {
+		return Err("io_error")
+	}
+	canonTarget, cErr := canonical(target)
+	if cErr != nil || sameFileOrPath(canonTarget, c.canonWS) || !pathWithinDirSameFS(c.canonWS, canonTarget) {
+		return Err("io_error")
+	}
+	if rule.checkProtected && overlapsAnyRoot(canonTarget, c.protectedRoots) {
+		return Err("io_error")
+	}
+	if !rule.dedup || appendUniqueSamePath(&c.seen, canonTarget) {
+		c.targets = append(c.targets, cleanupTarget{path: target, contentsOnly: rule.allowContentsOnly && st.IsDir()})
+	}
+	return nil
+}
+
+func (c *cleanupTargetCollector) collectWorkspace(wsPath string) *ApiError {
+	if isSymlinkPath(wsPath) {
+		return Err("io_error")
+	}
+	info, err := os.Lstat(wsPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil || !info.IsDir() {
+		return Err("io_error")
+	}
+	if !isInitializedWorkspace(wsPath) {
+		return Err("settings_incomplete")
+	}
+	canonWS, cErr := canonical(wsPath)
+	if cErr != nil || !filepath.IsAbs(canonWS) {
+		return Err("io_error")
+	}
+	c.canonWS, c.wsPresent = canonWS, true
+	dirRule := wsTargetRule{checkProtected: true, allowContentsOnly: true, dedup: true}
+	for _, name := range workspaceArtifactDirs {
+		if apiErr := c.addWSTarget(filepath.Join(wsPath, name), dirRule); apiErr != nil {
+			return apiErr
+		}
+	}
+	if apiErr := c.addWSTarget(filepath.Join(wsPath, "logs", "context-speed-tasks"), wsTargetRule{requireDir: true, checkProtected: true, dedup: true}); apiErr != nil {
+		return apiErr
+	}
+	return c.addWSTarget(filepath.Join(wsPath, exclusivitySidecarName), wsTargetRule{requireReg: true})
+}
+
+func (c *cleanupTargetCollector) collectExternalResults(resPath string) *ApiError {
+	if isSymlinkPath(resPath) {
+		return Err("io_error")
+	}
+	st, err := os.Lstat(resPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return Err("io_error")
+	}
+	if !st.IsDir() {
+		return nil
+	}
+	canonRes, cErr := canonical(resPath)
+	if cErr != nil || !filepath.IsAbs(canonRes) {
+		return Err("io_error")
+	}
+	if (c.wsPresent && sameFileOrPath(canonRes, c.canonWS)) || !appendUniqueSamePath(&c.seen, canonRes) {
+		return nil
+	}
+	if overlapsAnyRoot(canonRes, c.protectedRoots) {
+		return Err("io_error")
+	}
+	c.targets = append(c.targets, cleanupTarget{path: resPath, contentsOnly: true})
+	return nil
+}
+
+func removeCleanupTargets(targets []cleanupTarget) ([]string, *ApiError) {
+	removed := []string{}
+	for _, t := range targets {
+		if !t.contentsOnly {
+			if os.RemoveAll(t.path) != nil {
+				return nil, Err("io_error")
+			}
+			removed = append(removed, t.path)
+			continue
+		}
+		entries, readErr := os.ReadDir(t.path)
+		if readErr != nil {
+			return nil, Err("io_error")
+		}
+		for _, entry := range entries {
+			child := filepath.Join(t.path, entry.Name())
+			if isSymlinkPath(child) || os.RemoveAll(child) != nil {
+				return nil, Err("io_error")
+			}
+			removed = append(removed, child)
+		}
+	}
+	return removed, nil
+}
+
+func (s *Service) acquireCleanupLock() *ApiError {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closing {
-		s.mu.Unlock()
-		return WorkspaceCleanupResult{}, Err("service_closing")
+		return Err("service_closing")
 	}
 	if s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked() {
-		s.mu.Unlock()
-		return WorkspaceCleanupResult{}, Err("run_active")
+		return Err("run_active")
 	}
 	s.deletingAssets++
+	return nil
+}
+
+func (s *Service) resolveCleanupPaths(u UserSettings, paths *BoundPaths) (wsPath, extPath string, ok bool) {
+	ws := workspaceRoot(u)
+	if paths != nil && strings.TrimSpace(paths.Workspace) != "" {
+		ws = ptr(paths.Workspace)
+	}
+	if ws != nil {
+		wsPath = strings.TrimSpace(*ws)
+	}
+	if extResults := s.resultsRoot(u); extResults != nil {
+		extPath = strings.TrimSpace(*extResults)
+	}
+	return wsPath, extPath, wsPath != "" || extPath != ""
+}
+
+func (s *Service) clearTerminalRunsAndNotify() {
+	s.caches.clearAll()
+	s.mu.Lock()
+	s.history = RunHistoryResponse{}
+	beforeRuns := len(s.runs)
+	s.runs = slices.DeleteFunc(s.runs, func(r *runEntry) bool { return r == nil || terminal(r.Task.State) })
+	removedRuns := beforeRuns - len(s.runs)
 	s.mu.Unlock()
+	if removedRuns > 0 && s.Bus != nil {
+		_ = s.Bus.Publish("run.cleaned", map[string]any{"removed": removedRuns})
+	}
+}
+
+func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) {
+	if apiErr := s.acquireCleanupLock(); apiErr != nil {
+		return WorkspaceCleanupResult{}, apiErr
+	}
 	defer func() {
 		s.mu.Lock()
 		s.deletingAssets--
@@ -32,128 +200,29 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 	}()
 
 	u, paths := s.userSettings(), s.BoundPaths()
-	ws := workspaceRoot(u)
-	if paths != nil && strings.TrimSpace(paths.Workspace) != "" {
-		ws = ptr(paths.Workspace)
-	}
-	extResults := s.resultsRoot(u)
-	hasWS, hasExtResults := ws != nil && strings.TrimSpace(*ws) != "", extResults != nil && strings.TrimSpace(*extResults) != ""
-	if !hasWS && !hasExtResults {
+	wsPath, extPath, ok := s.resolveCleanupPaths(u, paths)
+	if !ok {
 		return WorkspaceCleanupResult{}, Err("settings_incomplete")
 	}
-
-	protectedRoots := canonicalProtectedRoots(u, paths)
-	type cleanupTarget struct {
-		path         string
-		contentsOnly bool
+	collector := cleanupTargetCollector{
+		protectedRoots: canonicalProtectedRoots(u, paths),
+		targets:        make([]cleanupTarget, 0, len(workspaceArtifactDirs)+3),
 	}
-	targets := make([]cleanupTarget, 0, len(workspaceArtifactDirs)+3)
-	var seen []string
-	var canonWS string
-	wsPresent := false
-
-	addWSTarget := func(target string, requireDir, requireReg, checkProtected, allowContentsOnly, dedup bool) *ApiError {
-		st, err := os.Lstat(target)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil || st.Mode()&os.ModeSymlink != 0 || (requireDir && !st.IsDir()) || (requireReg && !st.Mode().IsRegular()) {
-			return Err("io_error")
-		}
-		canonTarget, cErr := canonical(target)
-		if cErr != nil || sameFileOrPath(canonTarget, canonWS) || !pathWithinDirSameFS(canonWS, canonTarget) ||
-			(checkProtected && overlapsAnyRoot(canonTarget, protectedRoots)) {
-			return Err("io_error")
-		}
-		if !dedup || appendUniqueSamePath(&seen, canonTarget) {
-			targets = append(targets, cleanupTarget{path: target, contentsOnly: allowContentsOnly && st.IsDir()})
-		}
-		return nil
-	}
-
-	if hasWS {
-		wsPath := filepath.Clean(strings.TrimSpace(*ws))
-		if isSymlinkPath(wsPath) {
-			return WorkspaceCleanupResult{}, Err("io_error")
-		}
-		info, err := os.Lstat(wsPath)
-		if err != nil && !os.IsNotExist(err) {
-			return WorkspaceCleanupResult{}, Err("io_error")
-		}
-		if err == nil {
-			if !info.IsDir() {
-				return WorkspaceCleanupResult{}, Err("io_error")
-			}
-			if !isInitializedWorkspace(wsPath) {
-				return WorkspaceCleanupResult{}, Err("settings_incomplete")
-			}
-			var cErr error
-			if canonWS, cErr = canonical(wsPath); cErr != nil || !filepath.IsAbs(canonWS) {
-				return WorkspaceCleanupResult{}, Err("io_error")
-			}
-			wsPresent = true
-			for _, name := range workspaceArtifactDirs {
-				if apiErr := addWSTarget(filepath.Join(wsPath, name), false, false, true, true, true); apiErr != nil {
-					return WorkspaceCleanupResult{}, apiErr
-				}
-			}
-			if apiErr := addWSTarget(filepath.Join(wsPath, "logs", "context-speed-tasks"), true, false, true, false, true); apiErr != nil {
-				return WorkspaceCleanupResult{}, apiErr
-			}
-			if apiErr := addWSTarget(filepath.Join(wsPath, exclusivitySidecarName), false, true, false, false, false); apiErr != nil {
-				return WorkspaceCleanupResult{}, apiErr
-			}
+	if wsPath != "" {
+		if apiErr := collector.collectWorkspace(filepath.Clean(wsPath)); apiErr != nil {
+			return WorkspaceCleanupResult{}, apiErr
 		}
 	}
-
-	if hasExtResults {
-		resPath := filepath.Clean(strings.TrimSpace(*extResults))
-		if isSymlinkPath(resPath) {
-			return WorkspaceCleanupResult{}, Err("io_error")
-		}
-		if st, err := os.Lstat(resPath); err == nil && st.IsDir() {
-			canonRes, cErr := canonical(resPath)
-			if cErr != nil || !filepath.IsAbs(canonRes) {
-				return WorkspaceCleanupResult{}, Err("io_error")
-			}
-			if (!wsPresent || !sameFileOrPath(canonRes, canonWS)) && appendUniqueSamePath(&seen, canonRes) {
-				if overlapsAnyRoot(canonRes, protectedRoots) {
-					return WorkspaceCleanupResult{}, Err("io_error")
-				}
-				targets = append(targets, cleanupTarget{path: resPath, contentsOnly: true})
-			}
-		} else if err != nil && !os.IsNotExist(err) {
-			return WorkspaceCleanupResult{}, Err("io_error")
+	if extPath != "" {
+		if apiErr := collector.collectExternalResults(filepath.Clean(extPath)); apiErr != nil {
+			return WorkspaceCleanupResult{}, apiErr
 		}
 	}
-
-	removed := []string{}
-	for _, t := range targets {
-		if t.contentsOnly {
-			entries, readErr := os.ReadDir(t.path)
-			if readErr != nil {
-				return WorkspaceCleanupResult{}, Err("io_error")
-			}
-			for _, entry := range entries {
-				child := filepath.Join(t.path, entry.Name())
-				if isSymlinkPath(child) || os.RemoveAll(child) != nil {
-					return WorkspaceCleanupResult{}, Err("io_error")
-				}
-				removed = append(removed, child)
-			}
-			continue
-		}
-		if os.RemoveAll(t.path) != nil {
-			return WorkspaceCleanupResult{}, Err("io_error")
-		}
-		removed = append(removed, t.path)
+	removed, apiErr := removeCleanupTargets(collector.targets)
+	if apiErr != nil {
+		return WorkspaceCleanupResult{}, apiErr
 	}
-
-	s.caches.clearAll()
-	s.mu.Lock()
-	s.history = RunHistoryResponse{}
-	s.runs = slices.DeleteFunc(s.runs, func(r *runEntry) bool { return r == nil || terminal(r.Task.State) })
-	s.mu.Unlock()
+	s.clearTerminalRunsAndNotify()
 	return WorkspaceCleanupResult{Removed: removed}, nil
 }
 

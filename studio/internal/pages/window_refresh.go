@@ -55,8 +55,9 @@ func (s *viewState) bootstrap() {
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
 	updateState, engineUpdateStatus := s.service.UpdateStatus(), s.service.EngineUpdateStatus()
 	registry, checks, svcSnap := s.service.Registry(), s.service.EngineChecks(), s.captureServiceStateSnapshot()
-	nodeSnap := s.captureNodeStateSnapshot(false)
-	rtSync := s.captureRuntimeReadLocked(nodeSnap.activeID)
+	selNode, selGen := s.selectionForRead()
+	nodeSnap := s.captureNodeStateSnapshotFor(false, selNode, selGen)
+	rtSync := s.captureRuntimeReadLocked(selNode, selGen)
 	chatSnap := s.service.ChatSnapshot()
 	if s.ctx.Err() != nil {
 		return
@@ -130,11 +131,14 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	if s.ctx == nil || s.ctx.Err() != nil {
 		return
 	}
+	selNode, selGen := s.selectionForRead()
 	batch := refreshBatch{
-		epoch:     s.settingsSequence(),
-		cliGen:    s.service.CLIGeneration(),
-		mask:      mask,
-		hasChecks: true,
+		epoch:         s.settingsSequence(),
+		cliGen:        s.service.CLIGeneration(),
+		mask:          mask,
+		hasChecks:     true,
+		selectionNode: selNode,
+		selectionGen:  selGen,
 	}
 	s.updateView(func() { s.refreshing = true })
 	s.collectRefreshCoreAndDetails(&batch)
@@ -197,6 +201,8 @@ type refreshBatch struct {
 	hasChecks                  bool
 	nodeSnap                   nodeStateSnapshot
 	runtimeRead                runtimeReadCommit
+	selectionNode              string
+	selectionGen               uint64
 	updateState                core.UpdateState
 	envState                   core.EnvironmentState
 	serveSupported             bool

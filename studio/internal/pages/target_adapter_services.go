@@ -12,45 +12,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) switchRuntimeNode(nodeID string) uint64 {
-	target := core.CanonicalNodeID(nodeID)
-	s.nodes.activeID = target
-	s.resetTargetTransientSelections()
-	return s.runtimeRead.guard.Switch(target)
-}
-
-func (s *viewState) refreshRuntimeSlice(nodeID string) error {
-	api := s.nodeReadAPI()
-	if api == nil {
-		return nil
-	}
-	target := core.CanonicalNodeID(nodeID)
-	gen := s.runtimeRead.guard.Switch(target)
-	s.nodes.activeID = target
-	snap, cursor, err := api.ReadNodeRuntime(target)
-	if err != nil {
-		return err
-	}
-	s.runtimeRead.guard.CommitSnapshot(target, gen, snap, cursor)
-	return nil
-}
-
-func (s *viewState) pollRuntimeSlice() (core.RuntimeDelta, bool, error) {
-	api := s.nodeReadAPI()
-	if api == nil {
-		return core.RuntimeDelta{}, false, nil
-	}
-	return s.runtimeRead.guard.Poll(api, s.requestedNodeID())
-}
-
-func (s *viewState) commitRuntimeSnapshot(nodeID string, gen uint64, snap core.NodeRuntimeSlice, cursor uint64) bool {
-	return s.runtimeRead.guard.CommitSnapshot(nodeID, gen, snap, cursor)
-}
-
-func (s *viewState) commitRuntimeDelta(nodeID string, gen uint64, delta core.RuntimeDelta) bool {
-	return s.runtimeRead.guard.CommitDelta(nodeID, gen, delta)
-}
-
 func (s *viewState) localExitedNotices() []core.ServiceExitNotice {
 	if len(s.exitedNotices) > 0 {
 		return s.exitedNotices

@@ -243,8 +243,19 @@ func (s *viewState) ensureNodeReadAPI() core.NodeReadAPI {
 	}
 	api := s.runtimeRead.api
 	s.runtimeRead.mu.Unlock()
-	s.runtimeRead.guard.Switch(core.CanonicalNodeID(s.service.ActiveViewNodeID()))
+	s.runtimeRead.guard.EnsureInit(core.CanonicalNodeID(s.service.ActiveViewNodeID()))
 	return api
+}
+
+func (s *viewState) selectionForRead() (string, uint64) {
+	if nodeID, gen := s.runtimeRead.guard.CurrentSelection(); gen > 0 {
+		return nodeID, gen
+	}
+	fallback := core.LocalNodeID
+	if s.service != nil {
+		fallback = core.CanonicalNodeID(s.service.ActiveViewNodeID())
+	}
+	return s.runtimeRead.guard.EnsureInit(fallback)
 }
 
 func (s *viewState) setActiveNodeWithRuntimeSync(nodeID string) *core.ApiError {
@@ -270,13 +281,16 @@ func (s *viewState) setActiveNodeWithRuntimeSync(nodeID string) *core.ApiError {
 	return nil
 }
 
-func (s *viewState) captureRuntimeReadLocked(activeID string) runtimeReadCommit {
+func (s *viewState) captureRuntimeReadLocked(activeID string, expectedGen uint64) runtimeReadCommit {
 	api := s.ensureNodeReadAPI()
 	if api == nil {
 		return runtimeReadCommit{}
 	}
 	target := core.CanonicalNodeID(activeID)
-	gen, cursor, hasSnap := s.runtimeRead.guard.BeginRead(target)
+	gen, cursor, hasSnap, ok := s.runtimeRead.guard.BeginRead(target)
+	if !ok || (expectedGen > 0 && gen != expectedGen) {
+		return runtimeReadCommit{}
+	}
 	if !hasSnap {
 		snap, snapCursor, err := api.ReadNodeRuntime(target)
 		if err != nil {
@@ -313,7 +327,7 @@ func (s *viewState) refreshRuntimeForNodeSerialized(nodeID string, gen uint64) {
 		return
 	}
 	snap, cur, err := api.ReadNodeRuntime(nodeID)
-	if err != nil || (s.ctx != nil && s.ctx.Err() != nil) {
+	if err != nil || (s.ctx != nil && s.ctx.Err() != nil) || !s.runtimeRead.guard.Matches(nodeID, gen) {
 		return
 	}
 	s.updateViewIfActive(func() { s.runtimeRead.guard.CommitSnapshot(nodeID, gen, snap, cur) })
@@ -328,7 +342,8 @@ func (s *viewState) pollRuntimeSliceSerialized() {
 	if s.ctx != nil && s.ctx.Err() != nil {
 		return
 	}
-	commit := s.captureRuntimeReadLocked(s.service.ActiveViewNodeID())
+	selNode, selGen := s.selectionForRead()
+	commit := s.captureRuntimeReadLocked(selNode, selGen)
 	if !commit.valid {
 		return
 	}

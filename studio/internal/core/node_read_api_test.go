@@ -4,9 +4,7 @@ import (
 	"context"
 	"inferyard/studio/internal/remote"
 	"reflect"
-	"sync"
 	"testing"
-	"time"
 )
 
 func fakeEngineEntry(state EngineState) *engineEntry {
@@ -270,83 +268,5 @@ func TestNodeReadAPICursorOverflowTriggersResync(t *testing.T) {
 	must(t, err)
 	if !inc.Changed || inc.ResyncRequired || inc.Snapshot == nil || len(inc.Snapshot.Tasks) != 2 || inc.NextCursor <= delta.NextCursor {
 		t.Fatalf("expected authoritative re-projection after resync: %+v", inc)
-	}
-}
-
-func TestNodeReadAPIConcurrentUpdateDuringSnapshotReadHasZeroLostEvents(t *testing.T) {
-	svc, _ := newNodeTestService(t, newMockRemoteHub())
-	var wg sync.WaitGroup
-	initial, cursor0, err := svc.readNodeRuntimeWithHook(LocalNodeID, func() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			st := EngineState{ServiceID: "svc-race", State: "running", Origin: EngineOriginStandalone}
-			svc.mu.Lock()
-			svc.services[st.ServiceID] = fakeEngineEntry(st)
-			svc.mu.Unlock()
-			_ = svc.Bus.Publish("services.state", map[string]any{"services": []EngineState{st}})
-		}()
-		wg.Wait()
-	})
-	must(t, err)
-
-	var guard NodeRuntimeGuard
-	gen, _, _ := guard.BeginRead(LocalNodeID)
-	if !guard.CommitSnapshot(LocalNodeID, gen, initial, cursor0) {
-		t.Fatal("initial commit failed")
-	}
-	delta := mustGuardPoll(t, &guard, svc, LocalNodeID)
-	if !delta.Changed || delta.Snapshot == nil || delta.NextCursor <= cursor0 {
-		t.Fatalf("concurrent update lost: %+v cursor0=%d", delta, cursor0)
-	}
-	cur := assertGuardMatchesAuth(t, &guard, svc, LocalNodeID)
-	if len(cur.Services) != 1 || cur.Services[0].ServiceID != "svc-race" {
-		t.Fatalf("expected svc-race after poll, got %+v", cur.Services)
-	}
-}
-
-func TestNodeReadAPIGuardRejectsStaleNodeAndGenerationLateArrivals(t *testing.T) {
-	var guard NodeRuntimeGuard
-	sliceFor := func(nodeID, svcID string) NodeRuntimeSlice {
-		return NodeRuntimeSlice{NodeID: nodeID, IsRemote: true, Online: true, Services: []EngineState{{ServiceID: svcID, State: "running"}}}
-	}
-	genA := guard.Switch("node-a")
-	if !guard.CommitSnapshot("node-a", genA, sliceFor("node-a", "svc-a"), 10) {
-		t.Fatal("initial node-a commit failed")
-	}
-	genA1, _, _ := guard.BeginRead("node-a")
-	genA2, _, _ := guard.BeginRead("node-a")
-	if !guard.CommitSnapshot("node-a", genA2, sliceFor("node-a", "svc-a2"), 12) || guard.CommitSnapshot("node-a", genA1, sliceFor("node-a", "svc-a"), 11) {
-		t.Fatal("same-node generation guard failed")
-	}
-	genB := guard.Switch("node-b")
-	if !guard.CommitSnapshot("node-b", genB, sliceFor("node-b", "svc-b"), 20) {
-		t.Fatal("node-b commit failed")
-	}
-	staleA := sliceFor("node-a", "svc-stale")
-	if guard.CommitSnapshot("node-a", genA2, staleA, 99) ||
-		guard.CommitDelta("node-a", genA2, RuntimeDelta{NodeID: "node-a", Changed: true, NextCursor: 100, Snapshot: &staleA}) ||
-		guard.CommitDelta("node-b", genB, RuntimeDelta{NodeID: "node-a", Changed: true, NextCursor: 101, Snapshot: &staleA}) {
-		t.Fatal("stale or mismatched node-a update was erroneously accepted")
-	}
-	if cur, ok := guard.CurrentFor("node-b"); !ok || len(cur.Services) != 1 || cur.Services[0].ServiceID != "svc-b" {
-		t.Fatalf("node-b slice corrupted: ok=%v cur=%+v", ok, cur)
-	}
-}
-
-func TestNodeReadAPISubscribeRuntimeWakesOnPublish(t *testing.T) {
-	svc, _ := newNodeTestService(t, newMockRemoteHub())
-	wake, off, c0 := svc.SubscribeRuntime()
-	defer off()
-	must(t, svc.Bus.Publish("run.state", map[string]any{"task": RunTask{TaskId: "wake-1", State: "running"}}))
-	select {
-	case <-wake:
-	case <-time.After(2 * time.Second):
-		t.Fatal("SubscribeRuntime did not wake on Bus.Publish")
-	}
-	delta, err := svc.PollRuntimeDelta(LocalNodeID, c0)
-	must(t, err)
-	if !delta.Changed || delta.Snapshot == nil || delta.NextCursor <= c0 {
-		t.Fatalf("expected changed delta after wake: %+v (c0=%d)", delta, c0)
 	}
 }

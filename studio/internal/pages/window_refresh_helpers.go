@@ -107,8 +107,13 @@ func (s *viewState) collectRefreshProgressAndRuntime(b *refreshBatch) {
 	}
 	b.dashboard = s.readDashboard(b.progress.Progress)
 	b.serveSupported, b.serviceSnap = s.service.ServeSupported(s.ctx), s.captureServiceStateSnapshot()
-	b.nodeSnap, b.checks = s.captureNodeStateSnapshot(false), s.service.EngineChecks()
-	b.runtimeRead = s.captureRuntimeReadLocked(b.nodeSnap.activeID)
+	selNode, selGen := b.selectionNode, b.selectionGen
+	if selGen == 0 {
+		selNode, selGen = s.selectionForRead()
+		b.selectionNode, b.selectionGen = selNode, selGen
+	}
+	b.nodeSnap, b.checks = s.captureNodeStateSnapshotFor(false, selNode, selGen), s.service.EngineChecks()
+	b.runtimeRead = s.captureRuntimeReadLocked(selNode, selGen)
 }
 
 func (s *viewState) commitRefreshBatch(batch refreshBatch, svc *core.Service) {
@@ -222,7 +227,9 @@ func (s *viewState) applyRefreshNodeAndProgress(b refreshBatch, mask refreshMask
 		s.syncNodeState()
 	}
 	s.ensureNodeSwitchRuntimeHook()
-	s.applyRuntimeReadCommit(b.runtimeRead)
+	if b.selectionGen == 0 || s.runtimeRead.guard.Matches(b.selectionNode, b.selectionGen) {
+		s.applyRuntimeReadCommit(b.runtimeRead)
+	}
 	if mask&refreshProgress != 0 {
 		s.progress = b.progress.Progress
 		s.applyDashboard(b.dashboard, b.progressError)
