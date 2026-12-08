@@ -1,7 +1,7 @@
 # macOS 64GB 统一内存本地推理测评报告
 
 - **测试硬件**：Apple M5 Pro · 64 GB 统一内存（系统默认 Metal 推荐上限 `51.84 GiB`）
-- **测试基准**：InferYard `0.0.44` · `zh-core` `v3.1.0` / `phase2.v3`（120 题，2026-12-08 全量测评，思考模式关闭 `reasoning_mode=off`，上下文长度 `8192`）
+- **测试基准**：`zh-core` `v3.1.0`（120 题）· 评分器 `phase2.v3`（2026-12-08 全量测评，思考模式关闭 `reasoning_mode=off`，上下文长度 `8192`）
 - **术语标准**：参见 [InferYard 中英对照术语表](glossary.md)
 
 > [!IMPORTANT]

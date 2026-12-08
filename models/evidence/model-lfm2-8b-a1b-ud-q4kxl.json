@@ -9,16 +9,17 @@
         "cuda"
       ],
       "suite": "zh-core",
+      "bundle_version": "3.1.0",
+      "scorer_version": "phase2.v3",
       "speed_metric": "decode_tps",
       "peak_mem_bytes": 1027862528,
       "hardware_label": "RTX 4060 Laptop 8GB + 16GB RAM",
-      "inferyard_version": "0.0.44",
       "source_run_id": "zhcore-v31-20261208-win-r3",
       "passed": 48,
       "total": 120,
       "pass_rate": 0.4,
       "speed_tps": 191.26,
-      "measured_at": "2026-12-08T04:50:44.672062+00:00"
+      "measured_at": "2026-12-08T06:16:34.948918+00:00"
     }
   ]
 }

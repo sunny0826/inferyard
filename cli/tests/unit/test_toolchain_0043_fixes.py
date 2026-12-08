@@ -292,10 +292,13 @@ def test_stale_v2_cache_falls_back_to_bundled_and_import_rejects_v2(tmp_path: Pa
         "peak_mem_bytes": 5808943923, "hardware_label": "MX550 2GB",
     }
 
-    # 1. Stale cache with zh-core-v2 suite OR pre-v3 unversioned zh-core must be ignored.
+    # 1. Stale cache with zh-core-v2 suite, missing bundle/scorer version, incompatible bundle major,
+    #    or tool-version field (inferyard_version) must be ignored.
     for case_name, entry in (
         ("v2-suite", legacy_entry),
-        ("pre-v3-unversioned", {**legacy_entry, "suite": "zh-core"}),
+        ("missing-benchmark-versions", {**legacy_entry, "suite": "zh-core"}),
+        ("v2-bundle-major", {**legacy_entry, "suite": "zh-core", "bundle_version": "2.0.0", "scorer_version": "phase2.v2"}),
+        ("tool-version-field", {**legacy_entry, "suite": "zh-core", "bundle_version": "3.1.0", "scorer_version": "phase2.v3", "inferyard_version": "0.0.44"}),
     ):
         cache_dir = tmp_path / case_name
         cache_dir.mkdir()

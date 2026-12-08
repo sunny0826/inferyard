@@ -9,16 +9,17 @@
         "metal"
       ],
       "suite": "zh-core",
+      "bundle_version": "3.1.0",
+      "scorer_version": "phase2.v3",
       "speed_metric": "output_tps",
       "peak_mem_bytes": 5577359360,
       "hardware_label": "Apple M5 Pro 64GB",
-      "inferyard_version": "0.0.44",
       "source_run_id": "zhcore-v31-20261208-mac",
       "passed": 70,
       "total": 120,
       "pass_rate": 0.5833,
       "speed_tps": 44.64,
-      "measured_at": "2026-12-08T04:50:44.667330+00:00"
+      "measured_at": "2026-12-08T06:16:34.821640+00:00"
     }
   ]
 }

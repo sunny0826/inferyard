@@ -1,7 +1,7 @@
 # Windows 8GB 独立显卡笔记本本地推理测评报告
 
 - **测试硬件**：Intel Core i9-12900HX · NVIDIA GeForce RTX 4060 Laptop（8 GB 专用显存）· 16 GB DDR5 系统内存
-- **测试基准**：InferYard `0.0.44` · `zh-core` `v3.1.0` / `phase2.v3`（120 题，2026-12-08 批测，思考模式关闭 `reasoning_mode=off`）
+- **测试基准**：`zh-core` `v3.1.0`（120 题）· 评分器 `phase2.v3`（2026-12-08 批测，思考模式关闭 `reasoning_mode=off`）
 - **术语标准**：参见 [InferYard 中英对照术语表](glossary.md)
 
 > [!IMPORTANT]
