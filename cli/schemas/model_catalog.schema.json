@@ -1,0 +1,462 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:local-ai-bench:schema:v3:model_catalog",
+  "title": "InferYard model_catalog v3",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "definition": {
+      "type": "string",
+      "const": "model-catalog.v1"
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "publisher": {
+            "type": "string",
+            "minLength": 1
+          },
+          "architecture": {
+            "type": "string",
+            "minLength": 1
+          },
+          "params": {
+            "type": "string",
+            "minLength": 1
+          },
+          "license": {
+            "type": "string",
+            "minLength": 1
+          },
+          "homepage_url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "max_context": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "intents": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "balanced",
+                "coding",
+                "fast",
+                "quality",
+                "long_context"
+              ]
+            },
+            "minItems": 1
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "moe",
+                "reasoning",
+                "coding",
+                "tool_use",
+                "lightweight",
+                "long_context",
+                "polystrata",
+                "multilingual"
+              ]
+            },
+            "minItems": 0
+          },
+          "featured_rank": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "deprecated"
+            ]
+          },
+          "summary": {
+            "$ref": "#/$defs/summary"
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+                },
+                "legacy_pool": {
+                  "type": "string",
+                  "enum": [
+                    "polystrata_models",
+                    "mlx_models",
+                    "ninfer_models",
+                    "fallback_models"
+                  ]
+                },
+                "title": {
+                  "$ref": "#/$defs/summary"
+                },
+                "summary": {
+                  "$ref": "#/$defs/summary"
+                },
+                "note": {
+                  "$ref": "#/$defs/summary"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "gguf",
+                    "directory",
+                    "ninfer",
+                    "strata_pack"
+                  ]
+                },
+                "quantization": {
+                  "type": "string"
+                },
+                "publisher": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "platform": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "download_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "sources": {
+                  "type": "object",
+                  "properties": {
+                    "hf": {
+                      "$ref": "#/$defs/hf"
+                    },
+                    "modelscope": {
+                      "$ref": "#/$defs/hf"
+                    },
+                    "polystrata": {
+                      "type": "object",
+                      "properties": {
+                        "family": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "size": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "engine_core": {
+                          "type": "string",
+                          "enum": [
+                            "strata",
+                            "strata-poly"
+                          ]
+                        },
+                        "gguf_sources": {
+                          "type": "object",
+                          "properties": {
+                            "huggingface_repo": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "modelscope_repo": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "filename": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "sha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "draft_huggingface_repo": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "draft_modelscope_repo": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "draft_filename": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "draft_bytes": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "draft_sha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            }
+                          },
+                          "required": [
+                            "huggingface_repo",
+                            "filename"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "family",
+                        "size",
+                        "engine_core"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                },
+                "profiles": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "engine": {
+                        "type": "string",
+                        "enum": [
+                          "llama-cpp",
+                          "mlx-lm",
+                          "vllm",
+                          "ninfer",
+                          "strata",
+                          "strata-poly"
+                        ]
+                      },
+                      "platforms": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "enum": [
+                            "Darwin",
+                            "Windows",
+                            "Linux"
+                          ]
+                        },
+                        "additionalProperties": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "metal",
+                              "cuda",
+                              "hip",
+                              "cpu"
+                            ]
+                          },
+                          "minItems": 1
+                        }
+                      },
+                      "min_ram_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "min_disk_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "min_vram_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "max_vram_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "estimated_mem_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "recommended_context": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "recommended_args": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 0
+                      },
+                      "cpu_recommended_args": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 0
+                      },
+                      "recommended_args_backends": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "metal",
+                            "cuda",
+                            "hip",
+                            "cpu"
+                          ]
+                        },
+                        "minItems": 0
+                      },
+                      "quality_rank": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "polystrata_sizing": {
+                        "type": "object",
+                        "properties": {
+                          "arena_bytes": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "ram_needed_bytes": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "vram_beside_gib": {
+                            "type": "number"
+                          },
+                          "mac_resident_bytes": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "mac_pack_bytes": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "avx512_conversion_bytes": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "engine",
+                      "min_ram_bytes",
+                      "min_disk_bytes",
+                      "estimated_mem_bytes",
+                      "recommended_context",
+                      "quality_rank"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "summary",
+                "format",
+                "quantization",
+                "publisher",
+                "platform",
+                "download_bytes",
+                "sources",
+                "profiles"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "publisher",
+          "architecture",
+          "params",
+          "max_context",
+          "intents",
+          "capabilities",
+          "featured_rank",
+          "status",
+          "summary",
+          "artifacts"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "definition",
+    "models"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "hf": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "repo",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "string",
+          "minLength": 1
+        },
+        "zh-Hans": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "en",
+        "zh-Hans"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

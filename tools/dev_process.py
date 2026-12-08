@@ -339,6 +339,7 @@ def launch_studio(
     assets: Path,
     label: str,
     *,
+    readonly_assets: tuple[list[Path], list[Path]] = ([], []),
     ready_timeout: float = 15.0,
     stop_timeout: float = 30.0,
 ) -> dict[str, object]:
@@ -349,12 +350,15 @@ def launch_studio(
     log_path = logs_dir / f"studio-{stamp}-{token}.log"
     status_file = logs_dir / f"studio-{stamp}-{token}.status.json"
     session_file = state_dir / "session.json"
+    ro_models, ro_engines = readonly_assets
     args = [
         str(binary),
         "--dev-profile",
         str(profile),
         "--dev-assets",
         str(assets),
+        *(flag for d in ro_models for flag in ("--dev-ro-models", str(d))),
+        *(flag for d in ro_engines for flag in ("--dev-ro-engines", str(d))),
         "--dev-cli",
         str(cli),
         "--dev-label",
@@ -373,6 +377,8 @@ def launch_studio(
         "cli": str(cli),
         "profile": str(profile),
         "assets": str(assets),
+        "ro_models": [str(d) for d in ro_models],
+        "ro_engines": [str(d) for d in ro_engines],
         "status_file": str(status_file),
         "log": str(log_path),
     }

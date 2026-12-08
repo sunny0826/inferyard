@@ -103,7 +103,21 @@ func TestOverviewInstalledRecommendationAndBenchmarkBridges(t *testing.T) {
 	engines := []core.EngineAsset{{Name: "llama-cpp · Metal", Family: "llama-cpp", Backend: "metal", Path: "/engines/llama-server"}}
 	models := []core.ModelAsset{{Name: "Qwen3-8B-Q4_K_M.gguf", Path: "/models/Qwen3-8B-Q4_K_M.gguf", Format: "gguf", Available: true}}
 	s := newRegistryState("overview", engines, models)
-	s.device.Snapshot = json.RawMessage(`{"hardware":{"platform":"macOS","architecture":"arm64","memory_total_bytes":34359738368},"starter_recommendation":{"definition":"starter-recommendation.v1","status":"recommended","engine":"llama-cpp","backend":"metal","model_id":"model-qwen3-8b-q4km","model_title":"Qwen3-8B-Q4_K_M (GGUF)","model_format":"gguf","fit_level":"fits","tier":"best","recommended_context":16384,"recommended_args":["-fa","on","-ctk","q8_0"]}}`)
+	s.device.Snapshot = json.RawMessage(`{"hardware":{"platform":"macOS","architecture":"arm64","memory_total_bytes":34359738368}}`)
+	qwenVar := inferyard.ModelCatalogVariant{
+		ID: "model-qwen3-8b-q4km", Title: inferyard.LocalizedText{En: "Qwen3-8B-Q4_K_M (GGUF)", ZhHans: "Qwen3-8B-Q4_K_M (GGUF)"},
+		Format: "gguf", Quantization: "Q4_K_M", Engine: "llama-cpp", RecommendedContext: 16384,
+		RecommendedArgs: []string{"-fa", "on", "-ctk", "q8_0"}, CurationTier: "verified",
+		Fit: inferyard.ModelCatalogFit{Level: "fits", Backend: "metal", ReasonCode: "fits_recommended_context", MemUsedBytes: 6 * (1 << 30), MemCapBytes: 24 * (1 << 30), MemRatio: 0.25},
+	}
+	s.ensureModelCatalogUI().snapshots["local"] = inferyard.ModelCatalogSnapshot{
+		SchemaVersion: 1, Definition: inferyard.ModelCatalogRecommendationDefinition,
+		Spotlight: inferyard.ModelCatalogSpotlight{Primary: &inferyard.ModelCatalogSpotlightPick{Role: "primary", FamilyID: "qwen3-8b", ArtifactID: qwenVar.ID}},
+		Families: []inferyard.ModelCatalogFamily{{
+			ID: "qwen3-8b", Title: "Qwen3-8B", Publisher: "Qwen", Params: "8B", Architecture: "Qwen3",
+			CurationTier: "verified", BestVariant: qwenVar, Variants: []inferyard.ModelCatalogVariant{qwenVar},
+		}},
+	}
 
 	tt := testUI(s.view, 1280, 1100)
 	tt.Frame()
@@ -121,7 +135,31 @@ func TestOverviewInstalledRecommendationAndBenchmarkBridges(t *testing.T) {
 	svc.Model = "/models/Qwen3-8B-Q4_K_M.gguf"
 	s.managedServices = []core.EngineState{svc}
 	tt.Frame()
-	requireTexts(t, tt, l10n.TR("overview.rec.action.view_service"), l10n.TR("overview.live.manage_services"))
+	settleMotion(tt)
+	requireTexts(t, tt,
+		l10n.TR("overview.rec.action.view_service"),
+		l10n.TR("overview.live.manage_services"),
+		l10n.TR("services.section.managed"),
+		l10n.TR("common.stop"),
+		l10n.TR("common.params"),
+		l10n.TR("services.card.action.usage_short"),
+	)
+	// Quick action directly on Overview's live service card opens Params drawer without leaving Overview.
+	click(t, tt, l10n.TR("services.card.action.params"))
+	tt.Frame()
+	if s.selected != "overview" || !s.serviceParams.open || s.serviceParams.mode != serviceParamsModeRunning || s.serviceParams.serviceID != "svc-qwen" {
+		t.Fatalf("expected Overview live service card params drawer, page=%q params=%+v", s.selected, s.serviceParams)
+	}
+	s.serviceParams.open = false
+	tt.Frame()
+	// Quick Stop on Overview's live service card opens stop confirmation dialog.
+	click(t, tt, l10n.TR("common.stop"))
+	tt.Frame()
+	if s.pendingDestructive.kind != string(destructiveStopService) || s.pendingDestructive.id != "svc-qwen" {
+		t.Fatalf("expected Overview live service card stop confirmation, got %+v", s.pendingDestructive)
+	}
+	s.pendingDestructive = destructiveRequest{}
+	tt.Frame()
 	click(t, tt, l10n.TR("overview.rec.action.view_service"))
 	tt.Frame()
 	if s.selected != "services" {

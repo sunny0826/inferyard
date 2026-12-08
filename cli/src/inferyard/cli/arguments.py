@@ -19,7 +19,7 @@ _COMMAND_MODULE_MAP: dict[str, str] = {
         ),
         "analysis",
     ),
-    **dict.fromkeys(("assets", "init", "runtime", "config", "engine", "model", "serve"), "provisioning"),
+    **dict.fromkeys(("assets", "catalog", "init", "runtime", "config", "engine", "model", "serve"), "provisioning"),
     **dict.fromkeys(
         ("probe", "run", "resume", "overhead", "prepare-length", "extension", "engine-fit", "matrix", "service", "join", "agent", "worker", "mcp"),
         "execution",

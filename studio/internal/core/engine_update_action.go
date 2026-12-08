@@ -163,86 +163,112 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 	if !info.HasUpdate || info.LatestInstalled {
 		return DownloadTask{}, &ApiError{Code: "engine_up_to_date", Message: l10n.TR("core.engine_update.err.up_to_date")}
 	}
-
 	reg := s.registry()
-	var entry registryEntry
-	var hasEntry bool
-	for _, e := range reg.engines {
-		if e.engine.Name == name {
-			entry, hasEntry = e, true
-			break
-		}
-	}
-
+	entry, hasEntry := findRegistryEngineByName(reg.engines, name)
 	switch info.Action {
 	case EngineUpdateActionDownload:
-		if strings.TrimSpace(info.DownloadURL) == "" {
-			return DownloadTask{}, engineUpdateManualRequiredErr()
-		}
-		if existing, found := s.activeEngineDownloadForURL(info.DownloadURL); found {
-			return existing, nil
-		}
-		prefix := "llama-cpp"
-		if strings.EqualFold(info.Distribution, "PrismML") {
-			prefix = "llama-cpp-prism"
-		}
-		var replaced *replacedEngineTarget
-		if hasEntry && entry.installation == "" {
-			replaced = s.resolveReplacedManagedBinaryTarget(name, entry, reg.engines)
-		}
-		displayName := fmt.Sprintf("%s · %s", engineUpdateDisplayTitle(info.Family, name), info.LatestVersion)
-		return s.createEngineDownloadTask(info.DownloadURL, "", sanitizeEngineUpdateOutName(prefix, info.LatestVersion), displayName, info.AssetBytes, replaced)
-
+		return s.startDownloadEngineUpdate(name, info, entry, hasEntry, reg.engines)
 	case EngineUpdateActionManaged:
-		if info.Family == "strata" {
-			if strings.TrimSpace(info.DownloadURL) == "" || !isHex64(info.ArchiveSHA256) {
-				return DownloadTask{}, engineUpdateManualRequiredErr()
-			}
-			var dataDir string
-			var replaced *replacedEngineTarget
-			if hasEntry && entry.installation != "" {
-				_, declDataDir := readPolystrataInstallDirs(entry.installation)
-				dataDir = strings.TrimSpace(declDataDir)
-				replaced = s.resolveReplacedManagedStrataTarget(name, entry)
-			}
-			return s.createStrataSetup(StrataSetupRequest{
-				DisplayVersion: info.LatestVersion, TerminalURL: info.DownloadURL, TerminalSHA256: info.ArchiveSHA256,
-				FeedURL: strataFeedURL(info.DownloadURL), DataDir: dataDir,
-			}, replaced, "")
+		return s.startManagedEngineUpdate(name, info, entry, hasEntry)
+	case EngineUpdateActionVenv:
+		return s.startVenvUpdateIfWritable(name, info, entry, hasEntry)
+	default:
+		return DownloadTask{}, engineUpdateManualRequiredErr()
+	}
+}
+
+func findRegistryEngineByName(engines []registryEntry, name string) (registryEntry, bool) {
+	for _, e := range engines {
+		if e.engine.Name == name {
+			return e, true
 		}
-		if strings.TrimSpace(info.DownloadURL) == "" || strings.TrimSpace(info.PrebuiltURL) == "" {
-			return DownloadTask{}, engineUpdateManualRequiredErr()
-		}
-		var dataDir, backend string
-		var replaced *replacedEngineTarget
-		if hasEntry && entry.installation != "" {
-			declWorkDir, declDataDir := readPolystrataInstallDirs(entry.installation)
-			instDir := cmp.Or(strings.TrimSpace(declWorkDir), filepath.Dir(entry.installation))
+	}
+	return registryEntry{}, false
+}
+
+func (s *Service) startDownloadEngineUpdate(
+	name string, info EngineUpdateInfo, entry registryEntry, hasEntry bool, engines []registryEntry,
+) (DownloadTask, *ApiError) {
+	if strings.TrimSpace(info.DownloadURL) == "" {
+		return DownloadTask{}, engineUpdateManualRequiredErr()
+	}
+	if existing, found := s.activeEngineDownloadForURL(info.DownloadURL); found {
+		return existing, nil
+	}
+	prefix := "llama-cpp"
+	if strings.EqualFold(info.Distribution, "PrismML") {
+		prefix = "llama-cpp-prism"
+	}
+	var replaced *replacedEngineTarget
+	if hasEntry && entry.installation == "" {
+		replaced = s.resolveReplacedManagedBinaryTarget(name, entry, engines)
+	}
+	displayName := fmt.Sprintf("%s · %s", engineUpdateDisplayTitle(info.Family, name), info.LatestVersion)
+	return s.createEngineDownloadTask(info.DownloadURL, "", sanitizeEngineUpdateOutName(prefix, info.LatestVersion), displayName, info.AssetBytes, replaced)
+}
+
+func (s *Service) startManagedEngineUpdate(
+	name string, info EngineUpdateInfo, entry registryEntry, hasEntry bool,
+) (DownloadTask, *ApiError) {
+	if info.Family == "strata" {
+		return s.startStrataEngineUpdate(name, info, entry, hasEntry)
+	}
+	if strings.TrimSpace(info.DownloadURL) == "" || strings.TrimSpace(info.PrebuiltURL) == "" {
+		return DownloadTask{}, engineUpdateManualRequiredErr()
+	}
+	var dataDir, backend string
+	var replaced *replacedEngineTarget
+	if hasEntry && entry.installation != "" {
+		declWorkDir, declDataDir := readPolystrataInstallDirs(entry.installation)
+		instDir := cmp.Or(strings.TrimSpace(declWorkDir), filepath.Dir(entry.installation))
+		backend = readPolystrataBackend(instDir)
+		if !isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) {
 			dataDir = strings.TrimSpace(declDataDir)
 			if dataDir == "" || !filepath.IsAbs(dataDir) {
 				dataDir = existingPolystrataDataDir(instDir)
 			}
-			backend = readPolystrataBackend(instDir)
 			replaced = s.resolveReplacedManagedPolystrataTarget(name, entry)
 		}
-		return s.createPolystrataSetup(PolystrataSetupRequest{
-			EngineOnly: true, DisplayVersion: info.LatestVersion, Source: info.DownloadURL,
-			PrebuiltSource: info.PrebuiltURL, PrebuiltSHA256: info.PrebuiltSHA256, DataDir: dataDir, Backend: backend,
-		}, sanitizeEngineUpdateOutName("polystrata", info.LatestVersion), replaced, nil)
+	}
+	return s.createPolystrataSetup(PolystrataSetupRequest{
+		EngineOnly: true, DisplayVersion: info.LatestVersion, Source: info.DownloadURL,
+		PrebuiltSource: info.PrebuiltURL, PrebuiltSHA256: info.PrebuiltSHA256, DataDir: dataDir, Backend: backend,
+	}, sanitizeEngineUpdateOutName("polystrata", info.LatestVersion), replaced, nil)
+}
 
-	case EngineUpdateActionVenv:
-		if !hasEntry {
-			return DownloadTask{}, Err("not_found")
-		}
-		venvPython, pkg := venvPythonPath(entry), venvPackageInstallName(info.Family)
-		if venvPython == "" || (pkg == "" && len(info.WheelURLs) == 0) {
-			return DownloadTask{}, engineUpdateManualRequiredErr()
-		}
-		return s.startVenvEngineUpgrade(name, entry, info, venvPython, pkg)
-
-	default:
+func (s *Service) startStrataEngineUpdate(
+	name string, info EngineUpdateInfo, entry registryEntry, hasEntry bool,
+) (DownloadTask, *ApiError) {
+	if strings.TrimSpace(info.DownloadURL) == "" || !isHex64(info.ArchiveSHA256) {
 		return DownloadTask{}, engineUpdateManualRequiredErr()
 	}
+	var dataDir string
+	var replaced *replacedEngineTarget
+	if hasEntry && entry.installation != "" && !isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) {
+		_, declDataDir := readPolystrataInstallDirs(entry.installation)
+		dataDir = strings.TrimSpace(declDataDir)
+		replaced = s.resolveReplacedManagedStrataTarget(name, entry)
+	}
+	return s.createStrataSetup(StrataSetupRequest{
+		DisplayVersion: info.LatestVersion, TerminalURL: info.DownloadURL, TerminalSHA256: info.ArchiveSHA256,
+		FeedURL: strataFeedURL(info.DownloadURL), DataDir: dataDir,
+	}, replaced, "")
+}
+
+func (s *Service) startVenvUpdateIfWritable(
+	name string, info EngineUpdateInfo, entry registryEntry, hasEntry bool,
+) (DownloadTask, *ApiError) {
+	if !hasEntry {
+		return DownloadTask{}, Err("not_found")
+	}
+	if isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) {
+		return DownloadTask{}, engineUpdateManualRequiredErr()
+	}
+	venvPython, pkg := venvPythonPath(entry), venvPackageInstallName(info.Family)
+	if venvPython == "" || (pkg == "" && len(info.WheelURLs) == 0) {
+		return DownloadTask{}, engineUpdateManualRequiredErr()
+	}
+	return s.startVenvEngineUpgrade(name, entry, info, venvPython, pkg)
 }
 
 func (s *Service) activeEngineDownloadForURL(sourceURL string) (DownloadTask, bool) {

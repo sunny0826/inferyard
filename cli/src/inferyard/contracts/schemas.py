@@ -1,13 +1,21 @@
 """One active wire contract, exported as JSON Schema Draft 2020-12."""
 
+from __future__ import annotations
+
 import json
 import re
 from collections import Counter, defaultdict
 from copy import deepcopy
 from functools import cache
+from typing import TYPE_CHECKING
 
 from inferyard import SCHEMA_VERSION
 from inferyard.contracts.schemas_common import VERSION, obj
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from inferyard.contracts.json_digest import JSONValue
 from inferyard.contracts.schemas_config import (
     CONFIG,
     CONFIG_INPUT,
@@ -266,7 +274,7 @@ def _dedup_schema(root: dict) -> dict:
 
 
 @cache
-def schemas_for():
+def schemas_for() -> dict[str, Mapping[str, JSONValue]]:
     """Return the unique current registry; legacy wire revisions need migration."""
     from inferyard.contracts.schemas_context_speed import CONTEXT_SPEED_RESULT
     from inferyard.contracts.schemas_engine_check import ENGINE_CHECK
@@ -293,6 +301,7 @@ def schemas_for():
     )
     from inferyard.contracts.schemas_matrix import MATRIX_PLAN, MATRIX_SUMMARY
     from inferyard.contracts.schemas_memory_check import MEMORY_CHECK
+    from inferyard.contracts.schemas_model_catalog import MODEL_CATALOG
     from inferyard.contracts.schemas_services import SERVE_PLAN, SERVICE_DISCOVERY
     from inferyard.contracts.schemas_storage import MANIFEST, SUMMARY
     from inferyard.contracts.schemas_studio_report import STUDIO_REPORT
@@ -305,6 +314,7 @@ def schemas_for():
         "config": {"oneOf": [CONFIG, LAB_CONFIG, LOCAL_CONFIG_SCHEMA]},
         "local_engine_installation": INSTALLATION,
         "memory_check": MEMORY_CHECK,
+        "model_catalog": MODEL_CATALOG,
         "service_discovery": SERVICE_DISCOVERY,
         "engine_check": ENGINE_CHECK,
         "config_input": {"oneOf": [CONFIG_INPUT, LAB_CONFIG_INPUT, LOCAL_CONFIG_INPUT]},

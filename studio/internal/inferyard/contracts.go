@@ -21,7 +21,7 @@ const (
 	DefaultBundlePelican = "zh-svg-pelican"
 )
 
-var DefaultBundles = []string{DefaultBundleCore, DefaultBundlePelican}
+var DefaultBundles = []string{DefaultBundleCore}
 
 func IsStrataServerFamily(family string) bool {
 	return family == PolystrataFamily || family == StrataFamily
@@ -29,7 +29,7 @@ func IsStrataServerFamily(family string) bool {
 
 func CanonicalBundleName(id string) string {
 	switch id {
-	case "zh-core-v2", "zh-core-v3":
+	case "zh-core-v3":
 		return DefaultBundleCore
 	default:
 		return id

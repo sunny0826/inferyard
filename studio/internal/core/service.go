@@ -60,19 +60,18 @@ type Service struct {
 	nodes            *NodeManager
 }
 
-func New(ctx context.Context, o Options) (*Service, error) {
+func prepareServiceOptions(o *Options) (*inferyard.WorkerPool, string, error) {
 	if o.Paths != nil {
-		cp := *o.Paths
-		o.Paths = &cp
+		o.Paths = o.Paths.clone()
 		if err := o.Paths.validate(); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		o.SettingsPath = o.Paths.Settings
 	}
 	if o.SettingsPath == "" {
-		d, e := os.UserConfigDir()
-		if e != nil {
-			return nil, e
+		d, err := os.UserConfigDir()
+		if err != nil {
+			return nil, "", err
 		}
 		o.SettingsPath = filepath.Join(d, "InferYard Studio", "settings.json")
 	}
@@ -91,62 +90,75 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 	}
 	if o.ExecStream == nil {
-		execFn := o.Execute
-		o.ExecStream = func(ctx context.Context, onLine func(string), path string, args ...string) (inferyard.Execution, error) {
-			out, err := execFn(ctx, path, args...)
-			if onLine != nil && len(out.Stderr) > 0 {
-				for _, line := range strings.Split(strings.TrimRight(string(out.Stderr), "\r\n"), "\n") {
-					onLine(strings.TrimRight(line, "\r"))
-				}
+		o.ExecStream = fallbackExecStream(o.Execute)
+	}
+	return workerPool, probeCachePath, nil
+}
+
+func fallbackExecStream(execFn Executor) func(context.Context, func(string), string, ...string) (inferyard.Execution, error) {
+	return func(ctx context.Context, onLine func(string), path string, args ...string) (inferyard.Execution, error) {
+		out, err := execFn(ctx, path, args...)
+		if onLine != nil && len(out.Stderr) > 0 {
+			for _, line := range strings.Split(strings.TrimRight(string(out.Stderr), "\r\n"), "\n") {
+				onLine(strings.TrimRight(line, "\r"))
 			}
-			return out, err
+		}
+		return out, err
+	}
+}
+
+func loadInitialUserSettings(path string) (UserSettings, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return UserSettings{}, nil
+	}
+	if err != nil {
+		return UserSettings{}, err
+	}
+	var settings UserSettings
+	if json.Unmarshal(raw, &settings) != nil {
+		log.Print("settings: invalid JSON or field types; using defaults")
+		return UserSettings{}, nil
+	}
+	return settings, nil
+}
+
+func New(ctx context.Context, o Options) (*Service, error) {
+	workerPool, probeCachePath, err := prepareServiceOptions(&o)
+	if err != nil {
+		return nil, err
+	}
+	cleanupOnErr := func(cancel context.CancelFunc) {
+		cancel()
+		if workerPool != nil {
+			workerPool.Close()
 		}
 	}
-	execBase, execStreamBase := o.Execute, o.ExecStream
 	serviceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	settings, err := loadInitialUserSettings(o.SettingsPath)
+	if err != nil {
+		cleanupOnErr(cancel)
+		return nil, err
+	}
 	s := &Service{
-		Bus: NewEventBus(),
-		serviceLifecycle: serviceLifecycle{
-			ctx:          serviceCtx,
-			cancel:       cancel,
-			shutdownDone: make(chan struct{}),
-			queueDone:    make(chan struct{}),
-		},
-		settingsState:    settingsState{settingsPath: o.SettingsPath},
+		Bus:              NewEventBus(),
+		serviceLifecycle: serviceLifecycle{ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{})},
+		settingsState:    settingsState{settings: settings, settingsPath: o.SettingsPath},
 		engineRuntime:    newEngineRuntime(o),
 		engineCheckState: newEngineCheckState(),
 		cliProbeState:    cliProbeState{probeCachePath: probeCachePath},
 		workspaceRuntime: newWorkspaceRuntime(o.HostStatePath),
-		execRuntime: execRuntime{
-			execFn:       execBase,
-			execStreamFn: execStreamBase,
-			workerPool:   workerPool,
-		},
+		execRuntime:      execRuntime{execFn: o.Execute, execStreamFn: o.ExecStream, workerPool: workerPool},
+		paths:            o.Paths,
 	}
 	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
-	if raw, err := os.ReadFile(o.SettingsPath); err == nil {
-		if json.Unmarshal(raw, &s.settings) != nil {
-			s.settings = UserSettings{}
-			log.Print("settings: invalid JSON or field types; using defaults")
-		}
-	} else if !os.IsNotExist(err) {
-		cancel()
-		if workerPool != nil {
-			workerPool.Close()
-		}
-		return nil, err
-	}
-	s.paths = o.Paths
 	if s.paths != nil {
 		s.settings = s.paths.bind(s.settings)
-		s.registryRootsFn = func(string) []string { return []string{s.paths.Engines} }
+		s.registryRootsFn = func(string) []string { return allEngineScanRoots(s.paths) }
 	}
 	nodes, err := newNodeManager(s, o.RemoteHub)
 	if err != nil {
-		cancel()
-		if workerPool != nil {
-			workerPool.Close()
-		}
+		cleanupOnErr(cancel)
 		return nil, err
 	}
 	s.nodes = nodes

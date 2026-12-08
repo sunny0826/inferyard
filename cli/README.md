@@ -32,6 +32,7 @@ uv tool upgrade inferyard
 | --- | --- |
 | `inferyard init --out DIR` | Export a starter workspace and task sets (default catalog task sets, or repeatable `--bundle <name\|path>` for registered or local JSON task sets) |
 | `inferyard bundles list\|verify` | List registered task sets in `benchmarks/` or verify a local task set JSON file/directory |
+| `inferyard catalog list\|recommend\|verify\|refresh\|pending\|plan-matrix\|import-evidence\|add` | Inspect, verify, and curate the unified `models/catalog.json` model catalog, compute 5-tier hardware-fit recommendations, plan pending benchmark matrices, and import verified evidence |
 | `inferyard device-check --json` | Read-only hardware preflight and benchmark-backed starter recommendation (`mlx-lm`, `vllm-metal`, `llama.cpp`, `NInfer`, `PolyStrata`) |
 | `inferyard engine prepare-polystrata` | Automated local PolyStrata setup (supports `--engine-only --prebuilt-source` for pure engine runtime without models, or full setup) |
 | `inferyard engine prepare-strata` | Install the official Strata Terminal and q4_lite engine component with SHA-256 verification, signed-feed check, and `installation.json` (no model downloads) |
@@ -56,7 +57,7 @@ uv tool upgrade inferyard
 
 1. Install `inferyard`, initialize a workspace (`inferyard init --out DIR`), and run the device preflight (`inferyard device-check --json`).
 2. Create a benchmark config for your platform, start the declared model service in another terminal, and bind its actual PID and local endpoint.
-3. Run `zh-core` and `zh-svg-pelican` separately, verify each raw run, and generate one combined report. If the `zh-core` run is already complete, add only the missing `zh-svg-pelican` run.
+3. Run `zh-core` (and optionally `zh-svg-pelican`), verify each raw run, and generate a `studio.json` report. If the `zh-core` run is already complete, you can add an optional `zh-svg-pelican` run later.
 4. Open `studio.json` in Studio. For handoff, copy the sealed runs along with the report (or produce a redacted evidence bundle with `inferyard public package`).
 
 The desktop workflow starts on **Overview** ([Studio first-launch guide](../studio/README.md#pages-and-first-launch)). Studio automatically prepares the local runtime environment (or reuses and upgrades an existing CLI) and manages services it starts.

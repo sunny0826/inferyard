@@ -109,9 +109,14 @@ description = "Verify root benchmarks/ catalog and all bundle schemas/semantics"
 dir = "cli"
 run = "uv run --frozen inferyard bundles verify"
 
+[tasks."check:models"]
+description = "Verify root models/ catalog schema, pinned revisions, and evidence refs"
+dir = "cli"
+run = "uv run --frozen inferyard catalog verify"
+
 [tasks."check:fast"]
 description = "Run PR-equivalent fast compile, lint, copy/terminology, architecture, schema, benchmark, and file-length checks"
-depends = ["lint", "lint:copy", "lint:arch", "schemas", "check:benchmarks", "lint:studio"]
+depends = ["lint", "lint:copy", "lint:arch", "schemas", "check:benchmarks", "check:models", "lint:studio"]
 run = "python tools/check_file_length.py --base origin/main"
 
 [tasks."test:tools"]

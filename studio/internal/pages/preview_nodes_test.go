@@ -114,7 +114,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	if _, dupNav := tt.AccessByRole(ui.RoleButton, l10n.TR("reports.detail.profile.machine")); dupNav {
 		t.Fatal("primary navigation must not duplicate machine switcher")
 	}
-	assertHasTexts(t, tt, "remote_library", "Qwen3.8-Flash-Next Coder (IQ1_M)", "Qwen3-14B-Q4_K_M.gguf")
+	assertHasTexts(t, tt, "remote_library", l10n.TR("models.catalog.spot.primary_badge"), "Qwen3-14B-Q4_K_M.gguf")
 	p.advance(5 * time.Second)
 	tt.Frame()
 	win, _ := p.state.findNode(previewWinNodeID)
@@ -124,7 +124,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 
 	click(t, tt, l10n.TR("nav.models"))
 	tt.Frame()
-	assertHasTexts(t, tt, "remote-models", l10n.TR("nodes.lib.fit.vram"))
+	assertHasTexts(t, tt, "remote-models", l10n.TR("models.catalog.fit.optimal"))
 	click(t, tt, l10n.TR("nodes.lib.add_model_dir"))
 	tt.Frame()
 	p.state.nodes.addDirDraft = `E:\LLM-Models`

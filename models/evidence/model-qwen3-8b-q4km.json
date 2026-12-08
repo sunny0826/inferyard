@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-qwen3-8b-q4km",
+  "entries": [
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "cuda"
+      ],
+      "suite": "zh-core",
+      "passed": 67,
+      "total": 120,
+      "pass_rate": 0.5583,
+      "speed_tps": 49.05,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 3201323008,
+      "hardware_label": "RTX 4060 8GB",
+      "measured_at": "2026-12-07T16:51:09+00:00",
+      "inferyard_version": "0.0.43",
+      "source_run_id": "zhcore-v3-20261207-win-r3"
+    },
+    {
+      "engine": "llama-cpp",
+      "backends": [
+        "metal"
+      ],
+      "suite": "zh-core",
+      "passed": 66,
+      "total": 120,
+      "pass_rate": 0.55,
+      "speed_tps": 51.35,
+      "speed_metric": "decode_tps",
+      "peak_mem_bytes": 10775085056,
+      "hardware_label": "Apple M5 Pro 64GB",
+      "measured_at": "2026-12-07T15:39:28.304197+00:00",
+      "inferyard_version": "0.0.43",
+      "source_run_id": "20261207T150813Z-38c3533d559b405e88aff70699479a46"
+    }
+  ]
+}

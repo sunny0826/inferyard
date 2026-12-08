@@ -275,21 +275,33 @@ func (s *viewState) clearBenchmark() {
 	s.localBindingTask, s.localPID = "", ""
 }
 
+func defaultSelectedBundles(bundles []inferyard.BundleProgress) map[string]bool {
+	selected := map[string]bool{}
+	hasCore := false
+	for _, b := range bundles {
+		if b.Bundle == inferyard.DefaultBundleCore {
+			hasCore = true
+			break
+		}
+	}
+	pickedFirst := false
+	for _, b := range bundles {
+		pickDefault := b.Bundle != "" && ((hasCore && b.Bundle == inferyard.DefaultBundleCore) || (!hasCore && !pickedFirst))
+		selected[b.Bundle] = pickDefault
+		if pickDefault {
+			pickedFirst = true
+		}
+	}
+	return selected
+}
+
 func (s *viewState) checkedBundles() []string {
 	var names []string
 	if s.progress == nil {
 		return names
 	}
 	if s.selectedBundles == nil {
-		s.selectedBundles = map[string]bool{}
-		selectedCount := 0
-		for _, b := range s.progress.Bundles {
-			pickDefault := b.Bundle != "" && selectedCount < 2
-			s.selectedBundles[b.Bundle] = pickDefault
-			if pickDefault {
-				selectedCount++
-			}
-		}
+		s.selectedBundles = defaultSelectedBundles(s.progress.Bundles)
 	}
 	for _, b := range s.progress.Bundles {
 		if s.selectedBundles[b.Bundle] {

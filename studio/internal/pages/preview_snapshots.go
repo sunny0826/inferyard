@@ -111,13 +111,13 @@ var (
 		},
 		previewStarterRec{
 			previewStarterOpt: previewOpt("mlx-lm", "metal", "model-qwen3.8-27b-mlx-4bit", "Qwen3.8-27B-4bit (MLX)", "mlx-lm", "directory", "fits", "best", 8192, 16074310928, 25769803776,
-				&previewBenchStat{"zh-core", 105, 120, 0.875, 13.5, "output_tps", 15547781939, "Apple M5 Pro 64GB"}),
+				&previewBenchStat{"zh-core", 80, 120, 0.6667, 14.11, "output_tps", 15543943168, "Apple M5 Pro 64GB"}),
 			DiskFreeBytes: 171798691840, Reason: "benchmark_hardware_fit",
 			GPU: map[string]any{"vendor": "apple", "name": "Apple M4 Pro", "vram_bytes": nil, "unified_memory_bytes": int64(51539607552)},
 			Alternatives: []previewStarterOpt{
-				previewOpt("mlx-lm", "metal", "model-qwen3.6-35b-a3b-mlx-4bit", "Qwen3.6-35B-A3B-4bit (MLX)", "mlx-lm", "directory", "fits", "balanced", 8192, 20429169263, 30064771072, &previewBenchStat{Suite: "zh-core", Passed: 103, Total: 120, PassRate: 0.858, SpeedTPS: 36.8, SpeedMetric: "output_tps"}),
-				previewOpt("vllm", "metal", "model-gpt-oss-20b-mxfp4-q8", "GPT-OSS-20B-MXFP4-Q8", "vllm", "directory", "fits", "balanced", 8192, 12104215835, 25769803776, &previewBenchStat{Suite: "zh-core", Passed: 102, Total: 120, PassRate: 0.85, SpeedTPS: 69.0, SpeedMetric: "output_tps"}),
-				previewOpt("mlx-lm", "metal", "model-qwen3.5-9b-mlx-4bit", "Qwen3.5-9B-MLX-4bit", "mlx-lm", "directory", "fits", "lightweight", 8192, 5977074591, 8589934592, &previewBenchStat{Suite: "zh-core", Passed: 102, Total: 120, PassRate: 0.85, SpeedTPS: 29.9, SpeedMetric: "output_tps"}),
+				previewOpt("mlx-lm", "metal", "model-qwen3.6-35b-a3b-mlx-4bit", "Qwen3.6-35B-A3B-4bit (MLX)", "mlx-lm", "directory", "fits", "balanced", 8192, 20429169263, 30064771072, &previewBenchStat{Suite: "zh-core", Passed: 81, Total: 120, PassRate: 0.675, SpeedTPS: 72.13, SpeedMetric: "output_tps"}),
+				previewOpt("vllm", "metal", "model-gpt-oss-20b-mxfp4-q8", "GPT-OSS-20B-MXFP4-Q8", "vllm", "directory", "fits", "balanced", 8192, 12104215835, 25769803776, &previewBenchStat{Suite: "zh-core", Passed: 80, Total: 120, PassRate: 0.6667, SpeedTPS: 77.10, SpeedMetric: "output_tps"}),
+				previewOpt("mlx-lm", "metal", "model-qwen3.5-9b-mlx-4bit", "Qwen3.5-9B-MLX-4bit", "mlx-lm", "directory", "fits", "lightweight", 8192, 5977074591, 8589934592, &previewBenchStat{Suite: "zh-core", Passed: 70, Total: 120, PassRate: 0.5833, SpeedTPS: 44.40, SpeedMetric: "output_tps"}),
 			},
 			PolystrataModels: []previewStarterOpt{
 				previewPolyOpt("metal", "polystrata-qwen38-coder-iq1-m", "Qwen3.8-Flash-Next Coder (IQ1_M)", "coder", "IQ1_M", "strata", "strata_pack", "tight", "best", 32768, 58400000000, 37000000000),

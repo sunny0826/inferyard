@@ -18,10 +18,10 @@ from inferyard.provisioning.preparation_io import (
 )
 
 from .candidate_batch import (
-    DEFAULT_CONTEXT_SIZE, batch_target_max_tokens, build_candidate_description,
-    default_batch_context, default_bundle_timeout_seconds, default_llama_cpp_backend,
-    extract_bundle_targets, model_kind, read_model_template, reasoning_modes,
-    resolve_bundle_max_tokens, resolve_engine_source, validate_port,
+    DEFAULT_CONTEXT_SIZE, _llama_cpp_bundled_backends, batch_target_max_tokens,
+    build_candidate_description, default_batch_context, default_bundle_timeout_seconds,
+    default_llama_cpp_backend, extract_bundle_targets, model_kind, read_model_template,
+    reasoning_modes, resolve_bundle_max_tokens, resolve_engine_source, validate_port,
 )
 from .launch import startup
 from .polystrata import (
@@ -116,7 +116,14 @@ def _infer_llama_cpp_backend(args: list[str], system: str, exe_path: Path | None
     ngl_value = llama_arguments(args).get("gpu_layers")
     if ngl_value is not None and ngl_value.strip().lower() in ("0", "none"):
         return "cpu"
-    return default_llama_cpp_backend(exe_path, system) if (system == "Darwin" or ngl_value is not None) else "cpu"
+    if system != "Darwin" and ngl_value is None:
+        return "cpu"
+    backend = default_llama_cpp_backend(exe_path, system)
+    if backend == "cpu" and system != "Darwin" and ngl_value is not None:
+        bundled = _llama_cpp_bundled_backends(exe_path, system)
+        if bundled is not None and len(bundled) == 1:
+            return next(iter(bundled))
+    return backend
 
 
 def create(request):

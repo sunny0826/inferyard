@@ -13,7 +13,7 @@ from inferyard.contracts.schemas_tasks import BUNDLE, CASE
 from inferyard.contracts.validation import bundle_invariants, json_bytes, validate_value
 from inferyard.errors import ContractError
 
-DEFAULT_BUNDLES = ("zh-core", "zh-svg-pelican")
+DEFAULT_BUNDLES = ("zh-core",)
 _STRUCTURED_RULE_CACHE: dict[tuple[bytes, bytes], None] = {}
 _POINTER_RE = re.compile(r"(?:/(?:[^~/]|~[01])*)*")
 _INDEX_RE = re.compile(r"0|[1-9][0-9]*")

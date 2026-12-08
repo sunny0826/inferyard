@@ -12,6 +12,8 @@ type startupOptions struct {
 	mcpEndpointFile string
 	devProfile      string
 	devAssets       string
+	devROModels     []string
+	devROEngines    []string
 	devCLI          string
 	devLabel        string
 	devStatus       string
@@ -36,7 +38,7 @@ func parseOptions(args []string, output io.Writer) (startupOptions, error) {
 	emptyDevStatus := false
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "dev-profile", "dev-assets", "dev-cli", "dev-label", "dev-status":
+		case "dev-profile", "dev-assets", "dev-ro-models", "dev-ro-engines", "dev-cli", "dev-label", "dev-status":
 			devVisited = true
 			if f.Name == "dev-status" && f.Value.String() == "" {
 				emptyDevStatus = true

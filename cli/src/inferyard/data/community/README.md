@@ -61,20 +61,20 @@ inferyard run --config "{{WORKSPACE}}/bound/zh-core-1/config.toml"
 inferyard progress --workspace "{{WORKSPACE}}"
 ```
 
-## 5. 为第二个测评题集重复创建、启动、绑定与运行
+## 5. 可选：为 `zh-svg-pelican` 重复创建、启动、绑定与运行
 
 ```bash
 inferyard config create --workspace "{{WORKSPACE}}" --bundle zh-svg-pelican --engine /path/to/llama-server --out "{{WORKSPACE}}/candidates/zh-svg-pelican-1"
 ```
 
-绑定前请确认适合 SVG 输出的生成长度与上下文长度设置，在外部启动或切换服务后绑定至 `{{WORKSPACE}}/bound/zh-svg-pelican-1`，再运行其 `config.toml`。默认常规测评包含 `zh-core` 与 `zh-svg-pelican` 两个测评题集；若使用 `init --bundle NAME` 指定了单一测评题集，则只运行所选范围。
+绑定前请确认适合 SVG 输出的生成长度与上下文长度设置，在外部启动或切换服务后绑定至 `{{WORKSPACE}}/bound/zh-svg-pelican-1`，再运行其 `config.toml`。默认常规测评仅要求完成 `zh-core`，`zh-svg-pelican` 已随工作区导出供按需手选；若使用 `init --bundle NAME` 指定了特定测评题集，则按所选范围执行。
 
 ## 6. 生成报告
 
-使用 `run` 或 `progress` 返回的运行记录目录路径生成报告：
+使用 `run` 或 `progress` 返回的运行记录目录路径生成报告（若也运行了 `zh-svg-pelican`，可一并传入）：
 
 ```bash
-inferyard report --runs CORE_RUN SVG_RUN --out "{{WORKSPACE}}/reports/summary-1"
+inferyard report --runs CORE_RUN --out "{{WORKSPACE}}/reports/summary-1"
 inferyard progress --workspace "{{WORKSPACE}}"
 ```
 

@@ -65,15 +65,33 @@ func TestPreviewLibraryEdgeStatesAndPolystrataDecoupled(t *testing.T) {
 	if !ok {
 		t.Fatal("missing catalog entry polystrata-qwen38-q2-0")
 	}
-	click(t, tt, l10n.TRf("downloads.models.details_label", "id", entry.ID))
+	click(t, tt, l10n.TRf("models.catalog.variants_aria", "model", "Qwen3.8-Flash-Next", "count", 3))
 	tt.Frame()
 	settleMotion(tt)
+	click(t, tt, "Q2_0 strata")
+	tt.Frame()
 	click(t, tt, l10n.TRf("downloads.model_drawer.download_this_label", "id", entry.ID))
 	p.advance(4 * time.Second)
 	tt.Frame()
 	if len(s.registry.Models) != 1 || s.registry.Models[0].Format != "strata_pack" || !s.isModelEntryDownloaded(entry) {
 		t.Fatalf("expected strata_pack model registered: %+v", s.registry.Models)
 	}
+
+	s.modelLibrary.catalogQuery = "Qwen3-0.6B"
+	tt.Frame()
+	qwen06, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")
+	if !ok {
+		t.Fatal("missing catalog entry model-qwen3-0.6b-q8")
+	}
+	click(t, tt, l10n.TRf("models.catalog.variants_aria", "model", "Qwen3-0.6B", "count", 2))
+	tt.Frame()
+	settleMotion(tt)
+	click(t, tt, "Q8_0 llama-cpp")
+	tt.Frame()
+	click(t, tt, l10n.TRf("downloads.model_drawer.download_this_label", "id", qwen06.ID))
+	p.advance(4 * time.Second)
+	tt.Frame()
+	assertHasTexts(t, tt, "models", "Qwen3-0.6B-Q8_0 · Qwen3-0.6B-Q8_0.gguf")
 
 	s.downloads, s.registry.Engines, s.registry.Models, s.selected = nil, nil, nil, "engines"
 	tt.Frame()

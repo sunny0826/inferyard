@@ -1,12 +1,19 @@
 """Export a reviewed corpus, workspace defaults, and local model/engine asset hashing."""
 
+from __future__ import annotations
+
 from dataclasses import replace
 import errno
 import os
 import stat
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from inferyard.bundles.registry import default_bundles, resolve_bundle_spec
+if TYPE_CHECKING:
+    from inferyard.application.types import CommandRequest
+    from inferyard.contracts.json_digest import JSONRecord
+
+from inferyard.bundles.registry import default_bundles, resolve_bundle_spec, workspace_bundles
 from inferyard.config.bundle import require_review
 from inferyard.errors import ContractError
 from inferyard.platforms.gguf_metadata import read_metadata
@@ -149,10 +156,25 @@ def _load_bundles(specs):
     return bundles
 
 
-def initialize(request):
-    require_platform(("Linux", "x64"), ("Windows", "x64"), ("Darwin", "arm64"))
+def _select_init_bundles(request: CommandRequest) -> tuple[tuple[str, ...], bool]:
     multi, single = getattr(request, "community_bundles", None), getattr(request, "community_bundle", None)
-    specs = tuple(multi) if multi else ((single,) if single else default_bundles())
+    if multi:
+        return tuple(multi), True
+    if single:
+        return (single,), True
+    return workspace_bundles(), False
+
+
+def _default_scope(names: list[str], explicit: bool) -> list[str]:
+    if explicit:
+        return names
+    defaults = default_bundles()
+    return [name for name in names if name in defaults] or names
+
+
+def initialize(request: CommandRequest) -> JSONRecord:
+    require_platform(("Linux", "x64"), ("Windows", "x64"), ("Darwin", "arm64"))
+    specs, explicit = _select_init_bundles(request)
     bundles = _load_bundles(specs)
     templates = {p: resource_bytes(f"configs/{p}.example.toml") for p in ("linux", "macos", "windows")}
     output = _prepare_workspace_output(request.out)
@@ -164,12 +186,14 @@ def initialize(request):
     for name in ("assets", "results", "preflight", "candidates", "bound", "reports"):
         output.directory(name)
     selected = next(iter(bundles))
+    required = _default_scope(list(bundles), explicit)
     details = {
         **base_details(output.path),
         "bundles": [
             {"bundle": name, "bundle_path": str(output.path / f"bundles/{name}.json"), "bundle_sha256": sha256(raw)}
             for name, raw in bundles.items()
         ],
+        "default_bundles": required,
         "bundle": selected,
         "bundle_path": str(output.path / f"bundles/{selected}.json"),
         "bundle_sha256": sha256(bundles[selected]),

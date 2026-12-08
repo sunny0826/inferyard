@@ -254,6 +254,34 @@ def test_strict_json_attempt_dir_autostart_signals_timeouts_and_adapters(
         memory_worker._collect_streaming(stubborn, time.monotonic() + 2.0)
     assert stubborn.kills == 1
 
+    orig_os_name = memory_worker.os.name
+    stubborn_nt = StubbornProc()
+    monkeypatch.setattr(memory_worker.os, "name", "nt")
+    try:
+        with pytest.raises(OSError, match="memory_collector_failed"):
+            memory_worker._collect_streaming(stubborn_nt, time.monotonic() + 2.0)
+    finally:
+        monkeypatch.setattr(memory_worker.os, "name", orig_os_name)
+    assert stubborn_nt.kills == 1
+
+    import ctypes
+
+    from inferyard.platforms import macos_native
+
+    orig_cdll = ctypes.CDLL
+
+    def _win_cdll_none_reject(name: str | None, **_kw: object) -> object:
+        if name is None:
+            raise TypeError("LoadLibrary() argument 1 must be str, not None")
+        raise OSError("missing library")
+
+    monkeypatch.setattr(ctypes, "CDLL", _win_cdll_none_reject)
+    try:
+        assert macos_native.sysctl_int("hw.optional.arm64") is None
+        assert macos_native.vm_available_bytes() is None
+    finally:
+        monkeypatch.setattr(ctypes, "CDLL", orig_cdll)
+
     stubborn2 = StubbornProc()
     monkeypatch.setattr(engine_fit_windows.subprocess, "Popen", lambda *a, **k: stubborn2)
     with pytest.raises(PreflightError, match="nvidia_temperature_query_timeout"):
@@ -294,3 +322,19 @@ def test_strict_json_attempt_dir_autostart_signals_timeouts_and_adapters(
 
     res = asyncio.run(run_prism())
     assert res is not None and res["error_category"] == "response_too_large"
+
+
+def test_threaded_streaming_silent_worker_deadline_reaps_before_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(memory_worker.os, "name", "nt")
+    silent_proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    t0 = time.monotonic()
+    host, rows, trunc = memory_worker._collect_streaming(silent_proc, t0 + 0.15)
+    elapsed = time.monotonic() - t0
+    assert host is None and rows == [] and trunc == "deadline"
+    assert elapsed < 3.0 and silent_proc.poll() is not None
+    assert silent_proc.stdout is not None and silent_proc.stdout.closed

@@ -97,6 +97,12 @@ func TestPreviewBenchmarkTwoBundleInspectionWindow(t *testing.T) {
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.task_ready")))
 	tt.Frame()
 	s := p.state
+	if got := s.checkedBundles(); len(got) != 1 || got[0] != inferyard.DefaultBundleCore {
+		t.Fatalf("expected default checked bundles [%s], got %v", inferyard.DefaultBundleCore, got)
+	}
+	requireTexts(t, tt, inferyard.DefaultBundleCore, inferyard.DefaultBundlePelican)
+	click(t, tt, inferyard.DefaultBundlePelican)
+	tt.Frame()
 	click(t, tt, l10n.TR("dashboard.candidate.start"))
 	p.advance(1200 * time.Millisecond)
 	tt.Frame()

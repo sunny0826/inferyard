@@ -99,7 +99,7 @@ def test_restarted_service_is_not_attributed(identity):
 
 
 def test_without_nvidia_smi_collects_nothing(monkeypatch):
-    monkeypatch.setattr(gpu_memory_nvidia.shutil, "which", lambda name: None)
+    monkeypatch.setattr(gpu_memory_nvidia, "find_nvidia_smi", lambda: None)
     gpu = NvidiaGpuMemory()
     assert gpu.collect(100, 7, (), "formal", None) == []
     gpu.close()

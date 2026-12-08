@@ -1,5 +1,4 @@
 {
-  "overview.live.more_count": "+{count} more",
   "overview.live.manage_services": "Manage Services",
   "overview.hw.ready_to_pick": "Ready to Configure",
   "overview.hw.models_count": "{count, plural, one {{count} model installed} other {{count} models installed}}",

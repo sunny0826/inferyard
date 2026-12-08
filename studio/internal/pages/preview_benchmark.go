@@ -234,8 +234,13 @@ func (p *previewSession) finishBenchmark() {
 	s.task.stage, s.progress.NextAction = "report", "report"
 	p.after("task", 600*time.Millisecond, func() {
 		s.task.report = p.createReport(s.task.runs)
-		s.task.stage, s.progress.NextAction, s.busy, s.busyAction = "done", "done", false, ""
-		s.progress.DefaultScopeComplete = !slices.ContainsFunc(s.progress.Bundles, func(b inferyard.BundleProgress) bool { return b.Phase != "run_complete" })
+		s.task.stage, s.busy, s.busyAction = "done", false, ""
+		s.progress.DefaultScopeComplete = !slices.ContainsFunc(s.progress.Bundles, func(b inferyard.BundleProgress) bool {
+			return slices.Contains(inferyard.DefaultBundles, b.Bundle) && b.Phase != "run_complete"
+		})
+		if s.progress.DefaultScopeComplete {
+			s.progress.NextAction = "done"
+		}
 		s.progress.Report = inferyard.ProgressReport{Status: "present", Path: previewValue(s.task.report), Runs: slices.Clone(s.task.runs)}
 		p.recordPreviewEvent("report.created", map[string]any{"report": map[string]string{"report_id": s.task.report}})
 	})

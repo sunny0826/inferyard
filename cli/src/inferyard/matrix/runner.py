@@ -9,13 +9,23 @@ import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict
 
 from inferyard import SCHEMA_VERSION, __version__
 from inferyard._io import atomic_write_json, now_iso as _now
 from inferyard.contracts.validation import validate_document
 from inferyard.matrix.plan import Trial, expand, load_plan
 from inferyard.matrix.preflight import Probes, admit
-from inferyard.matrix.trial import TrialOutcome
+from inferyard.matrix.trial import TrialOutcome, unsupported_trial_reason
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
+
+
+class _MatrixState(TypedDict):
+    started_at: str
+    trials: dict[str, JSONRecord]
+    smoke: dict[str, JSONRecord]
 
 MAX_REPORT_TRIALS = 100
 NODE_STATE = ".node-state"
@@ -197,7 +207,13 @@ def _admit(trial: Trial, deps: MatrixDeps) -> None:
         raise MatrixBlocked(reason)
 
 
-async def _run_trial(plan, trial, out, state, deps, record) -> None:
+async def _run_trial(
+    plan: JSONRecord, trial: Trial, out: Path, state: _MatrixState, deps: MatrixDeps, record: JSONRecord,
+) -> None:
+    suite = str(plan["suite"])
+    if reason := unsupported_trial_reason(_params(plan, trial, suite)):
+        record.update(status="failed", reason=reason)
+        return
     _admit(trial, deps)
     if plan.get("smoke"):
         smoke = state["smoke"].get(trial.pair_key) or await _smoke(plan, trial, out, state, deps)
@@ -209,7 +225,7 @@ async def _run_trial(plan, trial, out, state, deps, record) -> None:
     _write_json(out / "state.json", state)
     _log(f"run {trial.trial_id}")
     outcome = await deps.run_trial(
-        _attempt_dir(out / "trials" / trial.trial_id), _params(plan, trial, plan["suite"])
+        _attempt_dir(out / "trials" / trial.trial_id), _params(plan, trial, suite)
     )
     if outcome.reason in BLOCKING_REASONS:
         raise MatrixBlocked(outcome.reason)

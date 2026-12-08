@@ -185,7 +185,19 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 		remote = s.engineUpdater.remoteSnapshot()
 		platform = cmp.Or(strings.TrimSpace(s.engineUpdater.opts.Platform), platform)
 	}
-	return evaluateEngineUpdates(reg.engines, versionByName, checks, remote, platform, false, s.detectInstalledVenvPythonMinor("vllm"))
+	updates := evaluateEngineUpdates(reg.engines, versionByName, checks, remote, platform, false, s.detectInstalledVenvPythonMinor("vllm"))
+	if s.paths != nil && len(s.paths.ReadOnlyEngines) > 0 {
+		for _, entry := range reg.engines {
+			if !isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) {
+				continue
+			}
+			if info, ok := updates[entry.engine.Name]; ok && info.Action == EngineUpdateActionVenv {
+				info.Action = EngineUpdateActionDrawer
+				updates[entry.engine.Name] = info
+			}
+		}
+	}
+	return updates
 }
 
 func resolveVLLMRemoteRelease(remote map[string]remoteEngineRelease, platform, pyMinor string) (remoteEngineRelease, bool) {

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
-from importlib.resources import files
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from inferyard.contracts.validation import strict_json_loads
+from inferyard.catalog.loader import load_legacy_starter_catalog
+
+if TYPE_CHECKING:
+    from inferyard.catalog.loader import StarterCatalog
 
 GIB = 1024**3
 MIB = 1024**2
@@ -19,9 +21,8 @@ GGUF_HEADROOM_BYTES = 2 * GIB
 _FALLBACK_EMPTY_CATALOG_BYTES = 24 * GIB
 
 
-@lru_cache(maxsize=1)
-def load_starter_catalog() -> dict:
-    return strict_json_loads(files("inferyard").joinpath("data", "starter_catalog.json").read_text(encoding="utf-8"))
+def load_starter_catalog() -> StarterCatalog:
+    return load_legacy_starter_catalog()
 
 
 def catalog_models_for_platform(

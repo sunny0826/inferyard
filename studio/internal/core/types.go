@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 )
 
@@ -49,16 +50,44 @@ func CurrentBuildInfo() BuildInfo {
 
 type BoundPaths struct {
 	CLI, Workspace, Results, Models, Engines, Settings string
+	ReadOnlyModels, ReadOnlyEngines                    []string
 	Source, WindowTitle, SourceLabel                   string
+}
+
+func (p *BoundPaths) clone() *BoundPaths {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.ReadOnlyModels = slices.Clone(p.ReadOnlyModels)
+	cp.ReadOnlyEngines = slices.Clone(p.ReadOnlyEngines)
+	return &cp
+}
+
+func validateCanonicalBoundPath(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return errors.New("bound paths must be absolute and clean")
+	}
+	if resolved, err := canonical(path); err != nil || resolved != path {
+		return errors.New("bound paths must be canonical")
+	}
+	return nil
 }
 
 func (p *BoundPaths) validate() error {
 	for _, path := range []string{p.CLI, p.Workspace, p.Results, p.Models, p.Engines, p.Settings} {
-		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-			return errors.New("bound paths must be absolute and clean")
+		if err := validateCanonicalBoundPath(path); err != nil {
+			return err
 		}
-		if resolved, err := canonical(path); err != nil || resolved != path {
-			return errors.New("bound paths must be canonical")
+	}
+	for _, path := range p.ReadOnlyModels {
+		if err := validateCanonicalBoundPath(path); err != nil {
+			return err
+		}
+	}
+	for _, path := range p.ReadOnlyEngines {
+		if err := validateCanonicalBoundPath(path); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -74,11 +103,7 @@ func (p *BoundPaths) matches(u UserSettings) bool {
 }
 
 func (s *Service) BoundPaths() *BoundPaths {
-	if s.paths == nil {
-		return nil
-	}
-	p := *s.paths
-	return &p
+	return s.paths.clone()
 }
 
 func validEngineSource(source string) bool {

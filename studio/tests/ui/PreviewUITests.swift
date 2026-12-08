@@ -83,7 +83,13 @@ final class PreviewUITests: StudioUITestCase {
         keepScreenshot("Benchmark setup with single stage heading")
         switchWorkspace("推理工作区")
         click("模型")
-        click("下载模型 · model-qwen3-0.6b-q8")
+        let catalogSearch = app.textFields["搜索可下载模型、架构或引擎…"].firstMatch
+        expectExists(catalogSearch, timeout: 5)
+        catalogSearch.click()
+        catalogSearch.typeText("Qwen3-0.6B")
+        click("对比 Qwen3-0.6B 的 2 个变体")
+        click("Q8_0 llama-cpp")
+        click("下载此模型 · model-qwen3-0.6b-q8")
         expectText("已结束")
         let downloadedModel = "Qwen3-0.6B-Q8_0 · Qwen3-0.6B-Q8_0.gguf"
         let downloadedModelLabel = downloadedModel + " · GGUF"
@@ -275,8 +281,10 @@ final class PreviewUITests: StudioUITestCase {
             self.app.buttons["开始测评"].exists && self.app.buttons["开始测评"].isEnabled
         }
         XCTAssertEqual(String(describing: app.checkBoxes["zh-core"].value ?? ""), "1")
-        XCTAssertEqual(String(describing: app.checkBoxes["zh-svg-pelican"].value ?? ""), "1")
+        XCTAssertEqual(String(describing: app.checkBoxes["zh-svg-pelican"].value ?? ""), "0")
         expectBundleLabels()
+        app.checkBoxes["zh-svg-pelican"].click()
+        XCTAssertEqual(String(describing: app.checkBoxes["zh-svg-pelican"].value ?? ""), "1")
         revealInContent(app.buttons["开始测评"])
         keepScreenshot("First use ready to benchmark")
         click("开始测评")

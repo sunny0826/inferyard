@@ -192,14 +192,23 @@ func (s *viewState) deleteRemoteAsset(node core.NodeSnapshot, target, kind, name
 
 func remoteCatalogModelRequest(entry core.CatalogEntry, source string) core.NodeDownloadStartRequest {
 	sourceURL, _ := modelCatalogSource(entry, source)
-	request := core.NodeDownloadStartRequest{
+	expectedSHA := ""
+	if sourceURL != "" && sourceURL == entry.URL {
+		expectedSHA = entry.SHA256
+	}
+	if sourceURL == "" && entry.Format == "gguf" && entry.PolystrataFamily != "" && entry.PolystrataModel != "" {
+		if spec, ok := remoteStarterGGUFRepos[entry.PolystrataFamily]; ok {
+			host := pick(source == core.DownloadSourceModelScope, "modelscope.cn", "huggingface.co")
+			ref := pick(source == core.DownloadSourceModelScope, "master", "main")
+			sourceURL = "https://" + host + "/unsloth/" + spec[0] + "/resolve/" + ref + "/" + spec[1] + "-" + url.PathEscape(entry.PolystrataModel) + ".gguf"
+			expectedSHA = entry.SHA256
+		}
+	}
+	return core.NodeDownloadStartRequest{
 		Kind: "model", Title: modelCatalogTitle(entry), Format: modelCatalogFormat(entry),
-		Source: remoteModelSourceFromURL(sourceURL, source), SourceURL: sourceURL, TotalBytes: entry.Bytes,
+		Source: remoteModelSourceFromURL(sourceURL, source), SourceURL: sourceURL,
+		TotalBytes: entry.Bytes, ExpectedSHA256: expectedSHA,
 	}
-	if sourceURL == entry.URL {
-		request.ExpectedSHA256 = entry.SHA256
-	}
-	return request
 }
 
 func remoteCatalogModelInstalled(assets inferyard.AssetScan, entry core.CatalogEntry) bool {
