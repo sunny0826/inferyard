@@ -7,8 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"runtime"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -51,128 +49,6 @@ func (s *viewState) ensureModelCatalogUI() *modelCatalogUIState {
 		st.engineFilter = "all"
 	}
 	return st
-}
-
-type gpuSelection struct {
-	backend   string
-	vramBytes int64
-	gpuLabel  string
-}
-
-func parseDeviceHardwareMap(raw json.RawMessage) map[string]any {
-	if len(raw) == 0 {
-		return nil
-	}
-	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
-		return nil
-	}
-	if hw, _ := doc["hardware"].(map[string]any); hw != nil {
-		return hw
-	}
-	return doc
-}
-
-func applyGPUDevice(dev map[string]any, platform string, ramBytes int64, sel *gpuSelection) bool {
-	if dev == nil {
-		return false
-	}
-	vendor := strings.ToLower(stringFromAny(dev["vendor"]))
-	name := stringFromAny(dev["name"])
-	mem := int64FromAny(dev["memory_total_bytes"])
-	if platform == "Darwin" && (vendor == "apple" || dev["metal_supported"] == true) {
-		sel.backend = "metal"
-		sel.vramBytes = int64(float64(ramBytes) * 0.75)
-		sel.gpuLabel = name
-		return true
-	}
-	if vendor == "nvidia" && mem > sel.vramBytes {
-		sel.backend = "cuda"
-		sel.vramBytes = mem
-		sel.gpuLabel = name
-	} else if vendor == "amd" && sel.backend != "cuda" && mem > sel.vramBytes {
-		sel.backend = "hip"
-		sel.vramBytes = mem
-		sel.gpuLabel = name
-	}
-	return false
-}
-
-func detectGPUFromHardwareMap(hw map[string]any, platform, defaultBackend string, ramBytes int64) gpuSelection {
-	sel := gpuSelection{backend: defaultBackend}
-	gpuMap, _ := hw["gpu"].(map[string]any)
-	if devs, ok := gpuMap["devices"].([]any); ok {
-		for _, item := range devs {
-			dev, _ := item.(map[string]any)
-			if applyGPUDevice(dev, platform, ramBytes, &sel) {
-				break
-			}
-		}
-	}
-	if platform == "Darwin" && sel.backend == "metal" && sel.vramBytes == 0 && ramBytes > 0 {
-		sel.vramBytes = int64(float64(ramBytes) * 0.75)
-	}
-	return sel
-}
-
-func hardwareProfileFromDeviceJSON(raw json.RawMessage) (platform, backend string, vramBytes, ramBytes, diskFree int64, gpuLabel string) {
-	platform = defaultPlatformName()
-	backend = "cpu"
-	hw := parseDeviceHardwareMap(raw)
-	if hw == nil {
-		if platform == "Darwin" && runtime.GOARCH == "arm64" {
-			backend = "metal"
-		}
-		return
-	}
-	if p, ok := hw["platform"].(string); ok && strings.TrimSpace(p) != "" {
-		platform = p
-	}
-	if platform == "Darwin" {
-		if arch := strings.ToLower(stringFromAny(hw["architecture"])); arch == "" || arch == "arm64" || arch == "aarch64" {
-			backend = "metal"
-		}
-	}
-	ramBytes = int64FromAny(hw["memory_total_bytes"])
-	diskFree = int64FromAny(hw["models_disk_free_bytes"])
-	if diskFree == 0 {
-		diskFree = int64FromAny(hw["disk_free_bytes"])
-	}
-	sel := detectGPUFromHardwareMap(hw, platform, backend, ramBytes)
-	backend, vramBytes, gpuLabel = sel.backend, sel.vramBytes, sel.gpuLabel
-	return
-}
-
-func defaultPlatformName() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "Darwin"
-	case "windows":
-		return "Windows"
-	default:
-		return "Linux"
-	}
-}
-
-func int64FromAny(v any) int64 {
-	switch x := v.(type) {
-	case float64:
-		if x > 0 {
-			return int64(x)
-		}
-	case int64:
-		if x > 0 {
-			return x
-		}
-	}
-	return 0
-}
-
-func stringFromAny(v any) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return ""
 }
 
 func hardwareSnapshotHash(trimmed []byte) string {
@@ -229,8 +105,7 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 	if len(trimmed) == 0 {
 		return inferyard.ModelCatalogSnapshot{}
 	}
-	plat, backend, vram, ram, disk, gpuLabel := hardwareProfileFromDeviceJSON(trimmed)
-	return core.BuildFallbackModelCatalogSnapshot(plat, backend, vram, ram, disk, gpuLabel)
+	return core.BuildFallbackModelCatalogSnapshotFromDevice(trimmed)
 }
 
 func catalogFitStateKind(level string) stateKind {

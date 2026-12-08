@@ -273,6 +273,23 @@ func handleServiceStart(ctx context.Context, svc *core.Service, raw json.RawMess
 	return apiResult(svc.StartTargetService(ctx, normalizeNodeID(args.NodeID), req))
 }
 
+func stopLocalOwnedMCPService(ctx context.Context, svc *core.Service, nodeID, serviceID string, wait bool) (any, bool, error) {
+	if !isLocalNode(nodeID) || !svc.HasLocalOwner() {
+		return nil, false, nil
+	}
+	if _, ok := svc.ManagedService(serviceID); ok {
+		return nil, false, nil
+	}
+	rec, apiE := svc.StopLocalOwnedService(ctx, serviceID)
+	if apiE != nil {
+		return nil, true, apiErr(apiE)
+	}
+	if wait {
+		return map[string]any{"stopped": true, "node_id": nodeID, "service_id": serviceID, "state": rec.State}, true, nil
+	}
+	return rec, true, nil
+}
+
 func handleServiceStop(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
 	args, err := decodeArgs[struct {
 		NodeID        string `json:"node_id"`
@@ -286,17 +303,7 @@ func handleServiceStop(ctx context.Context, svc *core.Service, raw json.RawMessa
 		return nil, err
 	}
 	if args.PrimaryEngine {
-		if err := requireLocalNode(args.NodeID, "primary_engine stop is only supported on local node"); err != nil {
-			return nil, err
-		}
-		switch {
-		case args.DiscardOrphan:
-			return apiResult(svc.DiscardOrphanRecord())
-		case args.Orphan:
-			return apiResult(svc.StopOrphanEngine())
-		default:
-			return apiResult(svc.StopEngine())
-		}
+		return handlePrimaryEngineStop(svc, args.NodeID, args.Orphan, args.DiscardOrphan)
 	}
 	if err := requireNonEmpty(args.ServiceID, "service_id"); err != nil {
 		return nil, err
@@ -310,6 +317,9 @@ func handleServiceStop(ctx context.Context, svc *core.Service, raw json.RawMessa
 			return apiResult(svc.StopOrphanService(args.ServiceID))
 		}
 	}
+	if res, handled, stopErr := stopLocalOwnedMCPService(ctx, svc, nodeID, args.ServiceID, args.Wait); handled {
+		return res, stopErr
+	}
 	if args.Wait {
 		if apiE := svc.StopTargetServiceAndWait(ctx, nodeID, args.ServiceID); apiE != nil {
 			return nil, apiErr(apiE)
@@ -317,6 +327,20 @@ func handleServiceStop(ctx context.Context, svc *core.Service, raw json.RawMessa
 		return map[string]any{"stopped": true, "node_id": nodeID, "service_id": args.ServiceID}, nil
 	}
 	return apiResult(svc.StopTargetService(ctx, nodeID, args.ServiceID))
+}
+
+func handlePrimaryEngineStop(svc *core.Service, nodeID string, orphan, discardOrphan bool) (any, error) {
+	if err := requireLocalNode(nodeID, "primary_engine stop is only supported on local node"); err != nil {
+		return nil, err
+	}
+	switch {
+	case discardOrphan:
+		return apiResult(svc.DiscardOrphanRecord())
+	case orphan:
+		return apiResult(svc.StopOrphanEngine())
+	default:
+		return apiResult(svc.StopEngine())
+	}
 }
 
 func handleServicesStopAll(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -328,6 +352,11 @@ func handleServicesStopAll(ctx context.Context, svc *core.Service, raw json.RawM
 	}
 	if err := requireConfirm(args.Confirm, "services_stop_all"); err != nil {
 		return nil, err
+	}
+	if svc.HasLocalOwner() {
+		if apiE := svc.StopAllLocalOwnedServices(ctx); apiE != nil {
+			return nil, apiErr(apiE)
+		}
 	}
 	if apiE := svc.StopActiveServicesAndWait(ctx); apiE != nil {
 		return nil, apiErr(apiE)

@@ -233,6 +233,23 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 	return rec, nil
 }
 
+// StopAllLocalOwnedServices stops every running or starting service owned by inferyardd.
+func (s *Service) StopAllLocalOwnedServices(ctx context.Context) *ApiError {
+	services, apiErr := s.ListLocalOwnedServices(ctx)
+	if apiErr != nil {
+		return apiErr
+	}
+	for _, rec := range services {
+		if rec.State != localnode.ServiceStateRunning && rec.State != localnode.ServiceStateStarting {
+			continue
+		}
+		if _, stopErr := s.StopLocalOwnedService(ctx, rec.ServiceID); stopErr != nil {
+			return stopErr
+		}
+	}
+	return nil
+}
+
 // ListLocalOwnedServices fetches all persisted and live services tracked by inferyardd.
 func (s *Service) ListLocalOwnedServices(ctx context.Context) ([]localnode.ServiceRecord, *ApiError) {
 	rc, apiErr := s.dialLocalOwnerRead(ctx)

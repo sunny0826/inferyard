@@ -75,11 +75,9 @@ func VerifyMirrorCandidate(
 	if err != nil {
 		return failProbeResult("mirror_probe_failed", err), err
 	}
-	expectedSHA := strings.ToLower(strings.TrimSpace(mirror.ExpectedSHA256))
-	if expectedSHA == "" {
-		expectedSHA = strings.ToLower(strings.TrimSpace(primary.ExpectedSHA256))
-	}
-	return compareProbeMeta(primaryMeta, mirrorMeta, expectedSHA), nil
+	primaryExpected := strings.ToLower(strings.TrimSpace(primary.ExpectedSHA256))
+	mirrorExpected := strings.ToLower(strings.TrimSpace(mirror.ExpectedSHA256))
+	return compareProbeMeta(primaryMeta, mirrorMeta, primaryExpected, mirrorExpected), nil
 }
 
 func failProbeResult(defaultReason string, err error) ProbeResult {
@@ -182,14 +180,14 @@ func extractMetaFromResponse(resp *http.Response, fallbackURL string, total int6
 	}
 }
 
-func compareProbeMeta(primary, mirror endpointMeta, expectedSHA string) ProbeResult {
+func compareProbeMeta(primary, mirror endpointMeta, primaryExpected, mirrorExpected string) ProbeResult {
 	if primary.totalBytes <= 0 || mirror.totalBytes <= 0 {
 		return ProbeResult{Equivalent: false, Reason: "size_unverified", ResolvedURL: mirror.resolvedURL}
 	}
 	if primary.totalBytes != mirror.totalBytes {
 		return ProbeResult{Equivalent: false, Reason: "size_mismatch", ResolvedURL: mirror.resolvedURL}
 	}
-	if reason := compareMetaDigests(primary, mirror, expectedSHA); reason != "" {
+	if reason := compareMetaDigests(primary, mirror, primaryExpected, mirrorExpected); reason != "" {
 		return ProbeResult{Equivalent: false, Reason: reason, ResolvedURL: mirror.resolvedURL}
 	}
 	return ProbeResult{
@@ -202,9 +200,25 @@ func compareProbeMeta(primary, mirror endpointMeta, expectedSHA string) ProbeRes
 	}
 }
 
-func compareMetaDigests(primary, mirror endpointMeta, expectedSHA string) string {
-	if expectedSHA != "" && !matchesExpectedSHA(primary.sha256, mirror.sha256, expectedSHA) {
+func resolveExpectedSHA(primaryExpected, mirrorExpected string) (string, bool) {
+	if primaryExpected != "" && mirrorExpected != "" && !hashesEqual(primaryExpected, mirrorExpected) {
+		return "", false
+	}
+	if mirrorExpected != "" {
+		return mirrorExpected, true
+	}
+	return primaryExpected, true
+}
+
+func compareMetaDigests(primary, mirror endpointMeta, primaryExpected, mirrorExpected string) string {
+	expectedSHA, ok := resolveExpectedSHA(primaryExpected, mirrorExpected)
+	if !ok {
 		return "checksum_mismatch"
+	}
+	if expectedSHA != "" {
+		if reason := verifyExpectedSHA(primary.sha256, mirror.sha256, expectedSHA); reason != "" {
+			return reason
+		}
 	}
 	if primary.sha256 != "" && mirror.sha256 != "" {
 		if !hashesEqual(primary.sha256, mirror.sha256) {
@@ -212,20 +226,23 @@ func compareMetaDigests(primary, mirror endpointMeta, expectedSHA string) string
 		}
 		return ""
 	}
-	if primary.etag != "" && mirror.etag != "" && !strings.EqualFold(primary.etag, mirror.etag) {
+	if primary.etag != "" && mirror.etag != "" && primary.etag != mirror.etag {
 		return "etag_mismatch"
 	}
 	return ""
 }
 
-func matchesExpectedSHA(primarySHA, mirrorSHA, expectedSHA string) bool {
+func verifyExpectedSHA(primarySHA, mirrorSHA, expectedSHA string) string {
+	if primarySHA == "" && mirrorSHA == "" {
+		return "checksum_unverified"
+	}
 	if mirrorSHA != "" && !hashesEqual(mirrorSHA, expectedSHA) {
-		return false
+		return "checksum_mismatch"
 	}
 	if primarySHA != "" && !hashesEqual(primarySHA, expectedSHA) {
-		return false
+		return "checksum_mismatch"
 	}
-	return true
+	return ""
 }
 
 func extractHeadSize(h http.Header) int64 {

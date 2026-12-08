@@ -87,12 +87,10 @@ func TestInferyarddMCPHeadlessRealBinaryE2E(t *testing.T) {
 	svcRec := startTestStandaloneService(t, binPath, sockPath, "svc-standalone-live")
 	assertMCPProcessAlive(t, svcRec.PID, svcRec.StartTicks)
 
-	// Check whether default Studio Hub port (:48860) was free prior to launching `inferyardd mcp`.
+	// Hold :48860 (if free) across `inferyardd mcp` startup to prove it never attempts to bind Studio's Hub port.
 	hubAddr := fmt.Sprintf(":%d", remote.DefaultHubPort)
-	hubPortWasFree := false
 	if probeLn, err := net.Listen("tcp", hubAddr); err == nil {
-		hubPortWasFree = true
-		_ = probeLn.Close()
+		t.Cleanup(func() { _ = probeLn.Close() })
 	}
 
 	mcpCmd := exec.Command(
@@ -181,13 +179,9 @@ func TestInferyarddMCPHeadlessRealBinaryE2E(t *testing.T) {
 	}
 	sendRPC(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 
-	// 2. While `inferyardd mcp` is live, verify :48860 was NOT bound by it.
-	if hubPortWasFree {
-		checkLn, err := net.Listen("tcp", hubAddr)
-		if err != nil {
-			t.Fatalf("expected :%d to remain unbound while inferyardd mcp runs, got %v", remote.DefaultHubPort, err)
-		}
-		_ = checkLn.Close()
+	// 2. While `inferyardd mcp` is live, verify it did not write Studio GUI's mcp-endpoint.json.
+	if _, statErr := os.Stat(filepath.Join(configDir, "mcp-endpoint.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected headless inferyardd mcp not to create mcp-endpoint.json, statErr=%v", statErr)
 	}
 
 	// 3. tools/list.
