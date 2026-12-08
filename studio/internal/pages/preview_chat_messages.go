@@ -12,13 +12,18 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (p *previewSession) renderChatMessage(c *ui.Context, st *previewChatState, msg *chatMessage, isLast bool) {
+func (p *previewSession) renderChatMessage(c *ui.Context, st *previewChatState, msg *chatMessage, idx int, isLast bool) {
 	t := tokens(c)
 	if msg.Role == "user" {
-		ui.Row(c.Key("chat-msg-"+msg.ID)).FillWidth().Justify(ui.End).Children(func() {
-			ui.Column(c).MaxWidth(600).Padding(10, 14).Radius(t.Radius.Surface).
-				Background(t.Color.AccentSelection).Border(1, t.Color.Accent.Alpha(.20)).Children(func() {
-				ui.Text(c, msg.Content).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
+		topPad := float32(0)
+		if idx > 0 {
+			// Gestalt proximity: separate new Q&A turn from previous assistant footer.
+			topPad = 12
+		}
+		ui.Row(c.Key("chat-msg-"+msg.ID)).FillWidth().Justify(ui.End).Padding(topPad, 0, 0, 0).Children(func() {
+			ui.Column(c).MaxWidth(580).Padding(8, 13).Radius(14).
+				Background(t.Color.AccentSelection).Border(1, t.Color.Accent.Alpha(.12)).Children(func() {
+				ui.Text(c, msg.Content).FontSize(t.Type.Body).LineHeight(1.55).TextColor(t.Color.FgPrimary).Selectable()
 			})
 		})
 		return
@@ -49,8 +54,7 @@ func (p *previewSession) renderChatMessage(c *ui.Context, st *previewChatState, 
 
 		for bIdx, blk := range parseChatBlocks(msg.Content) {
 			if !blk.IsCode {
-				ui.Text(c.Key(fmt.Sprintf("chat-p-%s-%d", msg.ID, bIdx)), blk.Text).
-					FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
+				p.renderChatProseBlock(c, fmt.Sprintf("%s-%d", msg.ID, bIdx), blk.Text)
 				continue
 			}
 			p.renderChatCodeBlock(c, fmt.Sprintf("%s-%d", msg.ID, bIdx), blk)
@@ -62,7 +66,7 @@ func (p *previewSession) renderChatMessage(c *ui.Context, st *previewChatState, 
 				Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
 				Background(sc.SubtleBg).Border(1, sc.Border).Children(func() {
 				components.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
-				ui.Text(c, msg.ErrorText).FontSize(t.Type.Caption).TextColor(sc.Fg).Grow(1).MinWidth(160).Selectable()
+				ui.Text(c, msg.ErrorText).FontSize(t.Type.Caption).LineHeight(1.5).TextColor(sc.Fg).Grow(1).MinWidth(160).Selectable()
 				inlineButton(c, components.ButtonSecondary, tr(c, "preview.chat.action.retry")).
 					OnClick(p.chatRegenerateLast)
 			})
@@ -74,6 +78,72 @@ func (p *previewSession) renderChatMessage(c *ui.Context, st *previewChatState, 
 	})
 }
 
+func (p *previewSession) renderChatProseBlock(c *ui.Context, key, raw string) {
+	t := tokens(c)
+	spans := parseChatInlineSpans(c, raw)
+	ui.RichText(c.Key("chat-p-"+key), spans...).
+		FontSize(t.Type.Body).LineHeight(1.6).TextColor(t.Color.FgPrimary).Selectable()
+}
+
+func parseChatInlineSpans(c *ui.Context, raw string) []ui.Span {
+	t := tokens(c)
+	codeBg := t.Color.Sunken
+	if c.Theme().Dark {
+		codeBg = t.Color.SurfaceHover
+	}
+	var spans []ui.Span
+	var plain strings.Builder
+	flushPlain := func() {
+		if plain.Len() > 0 {
+			spans = append(spans, ui.Span{Text: plain.String()})
+			plain.Reset()
+		}
+	}
+	i := 0
+	for i < len(raw) {
+		if raw[i] == '`' {
+			end := strings.IndexByte(raw[i+1:], '`')
+			if end > 0 {
+				code := raw[i+1 : i+1+end]
+				if !strings.ContainsRune(code, '\n') {
+					flushPlain()
+					spans = append(spans, ui.Span{
+						Text:       code,
+						Font:       "monospace",
+						Size:       t.Type.Caption,
+						Color:      t.Color.FgPrimary,
+						Background: codeBg,
+						Radius:     4,
+						PaddingX:   4,
+						PaddingY:   1,
+					})
+					i += end + 2
+					continue
+				}
+			}
+		}
+		if i+1 < len(raw) && raw[i] == '*' && raw[i+1] == '*' {
+			end := strings.Index(raw[i+2:], "**")
+			if end > 0 {
+				bold := raw[i+2 : i+2+end]
+				if !strings.ContainsRune(bold, '\n') {
+					flushPlain()
+					spans = append(spans, ui.Span{Text: bold, Weight: 600})
+					i += end + 4
+					continue
+				}
+			}
+		}
+		plain.WriteByte(raw[i])
+		i++
+	}
+	flushPlain()
+	if len(spans) == 0 {
+		return []ui.Span{{Text: raw}}
+	}
+	return spans
+}
+
 func (p *previewSession) renderChatThinkingBlock(c *ui.Context, msg *chatMessage) {
 	t := tokens(c)
 	expanded := msg.ThinkingExpanded || msg.Status == chatStatusThinking
@@ -81,58 +151,68 @@ func (p *previewSession) renderChatThinkingBlock(c *ui.Context, msg *chatMessage
 	if msg.Metrics.ThinkingMs > 0 {
 		title = trf(c, "preview.chat.thinking.header_timed", "sec", fmt.Sprintf("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0))
 	}
-	railCol := pick(msg.Status == chatStatusThinking, t.Color.Accent, t.Color.BorderStrong)
-	ui.Row(c.Key("chat-think-"+msg.ID)).FillWidth().Radius(t.Radius.Control).Clip().
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-		ui.Box(c).Width(2.5).FillHeight().Shrink(0).Background(railCol)
-		ui.Column(c).Grow(1).MinWidth(0).Padding(4, 10, 4, 10).Children(func() {
-			// interactivity-3: keep clickable toggle hit height >= 28px while glyph stays refined.
-			toggle := ui.Row(c.Key("chat-think-toggle-"+msg.ID)).FillWidth().MinHeight(28).AlignItems(ui.Center).Gap(6).
-				Radius(concentricRadius(t.Radius.Control, 4)).Padding(0, 4).
-				Role(ui.RoleButton).Focusable().Label(title)
-			if msg.Status != chatStatusThinking && toggle.Hovered() {
-				toggle.Background(t.Color.SurfaceHover.Alpha(.7))
+	// Compact hugging trigger eliminates the 650px empty bar when collapsed; expanded body uses a clean left quote rail.
+	ui.Column(c.Key("chat-think-"+msg.ID)).FillWidth().Gap(t.Density.Tight).Children(func() {
+		toggle := ui.Row(c.Key("chat-think-toggle-"+msg.ID)).AlignSelf(ui.Start).MinHeight(28).AlignItems(ui.Center).
+			Gap(6).Padding(0, 10).Radius(t.Radius.Control).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
+			Role(ui.RoleButton).Focusable().Label(title)
+		if msg.Status != chatStatusThinking && toggle.Hovered() {
+			toggle.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderDefault)
+		}
+		if toggle.Clicked() && msg.Status != chatStatusThinking {
+			msg.ThinkingExpanded = !msg.ThinkingExpanded
+		}
+		toggle.Children(func() {
+			if msg.Status == chatStatusThinking {
+				dotStatusMorph(c, "chat-think-dot-"+msg.ID, dots.PatternOrbit, 12, t.Color.Accent, "")
+			} else {
+				icon := pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)
+				components.Icon(c, icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 			}
-			if toggle.Clicked() && msg.Status != chatStatusThinking {
-				msg.ThinkingExpanded = !msg.ThinkingExpanded
-			}
-			toggle.Children(func() {
-				if msg.Status == chatStatusThinking {
-					dotStatusMorph(c, "chat-think-dot-"+msg.ID, dots.PatternOrbit, 12, t.Color.Accent, "")
-				} else {
-					icon := pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)
-					components.Icon(c, icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-				}
-				ui.Text(c, title).FontWeight(500).FontSize(t.Type.Caption).FontFeatures("tnum").
-					TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-				if msg.Status != chatStatusThinking {
-					hint := tr(c, pick(expanded, "preview.chat.thinking.collapse", "preview.chat.thinking.expand"))
-					ui.Text(c, hint).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-				}
-			})
-			// motion-12: choreographed expand/collapse so neighbors slide instead of snapping.
-			collapseReveal(c, "chat-think-body-"+msg.ID, expanded && strings.TrimSpace(msg.Thinking) != "", t.Density.Tight, func() {
-				cardDivider(c)
-				ui.Box(c).FillWidth().Padding(t.Density.Tight, 4, t.Density.Tight, 4).Children(func() {
-					ui.Text(c, msg.Thinking).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Selectable()
-				})
+			ui.Text(c, title).FontWeight(500).FontSize(t.Type.Caption).FontFeatures("tnum").
+				TextColor(t.Color.FgSecondary).SingleLine()
+		})
+
+		// motion-12: choreographed expand/collapse with subtle blockquote rail.
+		collapseReveal(c, "chat-think-body-"+msg.ID, expanded && strings.TrimSpace(msg.Thinking) != "", 4, func() {
+			railCol := pick(msg.Status == chatStatusThinking, t.Color.Accent, t.Color.BorderStrong)
+			ui.Row(c).FillWidth().Gap(10).Padding(2, 4, 4, 6).Children(func() {
+				ui.Box(c).Width(2).FillHeight().Shrink(0).Radius(1).Background(railCol)
+				ui.Text(c, msg.Thinking).FontSize(t.Type.Caption).LineHeight(1.55).
+					TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).Selectable()
 			})
 		})
 	})
 }
 
-func (p *previewSession) renderChatCopyAction(c *ui.Context, copyKey, label string) {
+func (p *previewSession) renderChatCopyAction(c *ui.Context, copyKey, label string, compact bool) {
+	t := tokens(c)
 	copied := p.chatIsCopied(copyKey)
 	icon := pick(copied, remixicon.Check, remixicon.Copy)
 	tip := pick(copied, tr(c, "preview.chat.action.copied"), label)
-	btn := cardGhostIconButton(c, icon, tip)
-	if copied {
-		// motion-1: immediate spatial confirmation on the clicked copy trigger.
-		btn.TextColor(stateScale(c, stateSuccess).Fg)
+	fg := pick(copied, stateScale(c, stateSuccess).Fg, t.Color.FgSecondary)
+	var btn ui.Element
+	if compact {
+		transparent := ui.RGBA(0, 0, 0, 0)
+		btn = cardSquareIconButtonR(c, icon, tip, cardSquareButtonStyle{
+			size: 24, rad: t.Radius.SM, iconSize: 13,
+			bg: transparent, hoverBg: t.Color.SurfaceHover, pressedBg: t.Color.SurfacePressed,
+			border: transparent, hoverBorder: transparent, pressedBorder: transparent,
+			fg: fg, hoverFg: pick(copied, fg, t.Color.FgPrimary),
+		})
+	} else {
+		btn = cardGhostIconButton(c, icon, tip)
+		if copied {
+			btn.TextColor(fg)
+		}
 	}
 	if btn.Clicked() {
 		p.chatMarkCopied(copyKey)
 	}
+}
+
+func formatChatCodeBody(raw string) string {
+	return strings.ReplaceAll(raw, "\t", "    ")
 }
 
 func (p *previewSession) renderChatCodeBlock(c *ui.Context, key string, blk chatContentBlock) {
@@ -143,13 +223,16 @@ func (p *previewSession) renderChatCodeBlock(c *ui.Context, key string, blk chat
 	}
 	ui.Column(c.Key("chat-code-"+key)).FillWidth().Radius(t.Radius.Control).Clip().
 		Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Background(t.Color.Sunken).Padding(4, 8, 4, 12).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, lang).FontWeight(600).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).Grow(1).SingleLine()
-			p.renderChatCopyAction(c, "code-"+key, tr(c, "preview.chat.action.copy_code"))
+		ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Background(t.Color.Sunken).
+			Padding(0, 6, 0, 12).Gap(t.Density.Row).Children(func() {
+			ui.Text(c, lang).Font("monospace").FontWeight(500).FontSize(t.Type.ShellLabel).
+				TextColor(t.Color.FgSecondary).Grow(1).SingleLine()
+			p.renderChatCopyAction(c, "code-"+key, tr(c, "preview.chat.action.copy_code"), true)
 		})
 		cardDivider(c)
 		ui.Box(c).FillWidth().Padding(10, 12).Children(func() {
-			ui.Text(c, blk.Text).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable()
+			ui.Text(c, formatChatCodeBody(blk.Text)).Font("monospace").FontSize(t.Type.Caption).
+				LineHeight(1.55).TextColor(t.Color.FgPrimary).Selectable()
 		})
 	})
 }
@@ -171,7 +254,7 @@ func (p *previewSession) renderChatMessageFooter(c *ui.Context, st *previewChatS
 	if len(parts) == 0 && msg.Status != chatStatusDone && msg.Status != chatStatusStopped {
 		return
 	}
-	footer := ui.Row(c.Key("chat-footer-"+msg.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row)
+	footer := ui.Row(c.Key("chat-footer-"+msg.ID)).FillWidth().AlignItems(ui.Center).Gap(4)
 	// motion-19: shared tooltip group across footer actions eliminates tooltip blink.
 	studioTooltipGroup(c, footer, func() {
 		if len(parts) > 0 {
@@ -181,10 +264,18 @@ func (p *previewSession) renderChatMessageFooter(c *ui.Context, st *previewChatS
 			ui.Spacer(c)
 		}
 		if msg.Content != "" {
-			p.renderChatCopyAction(c, "msg-"+msg.ID, tr(c, "preview.chat.action.copy"))
+			p.renderChatCopyAction(c, "msg-"+msg.ID, tr(c, "preview.chat.action.copy"), true)
 		}
-		if isLast && !st.isStreaming() && cardGhostIconButton(c, remixicon.RotateCw, tr(c, "preview.chat.action.regenerate")).Clicked() {
-			p.chatRegenerateLast()
+		if isLast && !st.isStreaming() {
+			transparent := ui.RGBA(0, 0, 0, 0)
+			if cardSquareIconButtonR(c, remixicon.RotateCw, tr(c, "preview.chat.action.regenerate"), cardSquareButtonStyle{
+				size: 24, rad: t.Radius.SM, iconSize: 13,
+				bg: transparent, hoverBg: t.Color.SurfaceHover, pressedBg: t.Color.SurfacePressed,
+				border: transparent, hoverBorder: transparent, pressedBorder: transparent,
+				fg: t.Color.FgSecondary, hoverFg: t.Color.FgPrimary,
+			}).Clicked() {
+				p.chatRegenerateLast()
+			}
 		}
 	})
 }

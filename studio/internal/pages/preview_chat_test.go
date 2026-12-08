@@ -255,10 +255,14 @@ func TestPreviewChatVisualAudit(t *testing.T) {
 		}
 	}
 
-	// 1. Light mode workspace: Switch thinking toggle, left-rail thinking block, unified composer.
+	// 1. Light mode multi-turn workspace scrolled to bottom (verifies aligned monospace struct, inline `nil`/`0` pills, top scroll fade, compact thinking chip, quiet composer).
 	p.themeMode = 1
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.chat_workspace")))
-	renderShot("01-chat-workspace-light")
+	p.chatSendPrompt("1231")
+	p.advance(2500 * time.Millisecond)
+	p.chat.autoFollow = false
+	p.chat.scroll.Y = 360
+	renderShot("01-chat-workspace-light-multiturn")
 
 	// 2. Dark mode: expanded thinking + live streaming + Copy Check confirmation.
 	p.themeMode = 2

@@ -53,17 +53,22 @@ func (p *previewSession) renderPreviewChatNavRow(c *ui.Context) {
 
 func (p *previewSession) chatHeaderSpec(c *ui.Context) pageHeaderSpec {
 	st := p.ensureChatState()
-	target := st.activeTarget()
+	sess, target := st.activeSession(), st.activeTarget()
 	return pageHeaderSpec{
 		title: tr(c, "preview.chat.nav.label"),
 		badges: func() {
+			// Avoid duplicating the active model name right above the model selector;
+			// surface only live/warning state or the active conversation title.
 			switch {
 			case st.activeSessionStreaming():
 				smBadge(c, tr(c, "preview.chat.status.streaming"), stateActive, badgeDot)
 			case target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened:
 				smBadge(c, tr(c, "preview.chat.badge.unmapped"), stateWarning, badgeDot)
-			case target != nil:
-				smBadge(c, target.ModelName, stateSuccess, badgeDot)
+			case sess != nil && strings.TrimSpace(sess.Title) != "" && sess.Title != tr(c, "preview.chat.new_session_title"):
+				ui.Text(c, "·").FontSize(tokens(c).Type.Caption).TextColor(tokens(c).Color.FgTertiary).SingleLine()
+				el := ui.Text(c, sess.Title).FontSize(tokens(c).Type.Caption).TextColor(tokens(c).Color.FgSecondary).
+					MaxWidth(260).SingleLine()
+				studioTooltipIfTruncated(c, el, sess.Title, sess.Title, tokens(c).Type.Caption, false)
 			}
 		},
 		actions: func() {
@@ -116,7 +121,7 @@ func (p *previewSession) renderChatTopStrip(c *ui.Context, st *previewChatState)
 		row := ui.Row(c.Key("chat-top-strip")).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Section).
 			Padding(t.Density.Tight, t.Density.Page, t.Density.Row, t.Density.Page)
 		studioTooltipGroup(c, row, func() {
-			ui.Box(c).Grow(1).MinWidth(220).MaxWidth(440).Children(func() {
+			ui.Box(c).Grow(1).MinWidth(220).MaxWidth(420).Children(func() {
 				chosen := st.selectedTargetID
 				currentLabel := ""
 				if target != nil {
@@ -167,23 +172,34 @@ func (p *previewSession) renderChatContextMeter(c *ui.Context, st *previewChatSt
 	t := tokens(c)
 	used := st.estimatedContextTokens()
 	ratio := min(1.0, float64(used)/float64(max(1, limit)))
-	barCol := t.Color.Accent
+	bg, border, fg := t.Color.Sunken, t.Color.BorderSubtle, t.Color.FgSecondary
 	switch {
 	case ratio >= 0.9:
-		barCol = stateScale(c, stateDanger).Solid
+		sc := stateScale(c, stateDanger)
+		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
 	case ratio >= 0.75:
-		barCol = stateScale(c, stateWarning).Solid
+		sc := stateScale(c, stateWarning)
+		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
 	}
 	text := fmt.Sprintf("%s / %s", formatContextK(used), formatContextK(limit))
 	meter := ui.Row(c.Key("chat-context-meter")).Shrink(0).Height(t.Control.SM).AlignItems(ui.Center).
-		Gap(8).Padding(0, 10).Radius(t.Radius.Control).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+		Gap(6).Padding(0, 10).Radius(t.Radius.Control).Background(bg).Border(1, border)
 	meter.Children(func() {
-		ui.Text(c, text).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-		ui.Box(c).Width(44).Shrink(0).Children(func() {
-			miniProgressBar(c, ratio, barCol, 44)
-		})
+		ui.Text(c, text).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(fg).SingleLine()
+		// Only display the bar once usage is visually meaningful (>= 8%) to avoid a stray dot artifact.
+		if ratio >= 0.08 {
+			barCol := t.Color.Accent
+			if ratio >= 0.9 {
+				barCol = stateScale(c, stateDanger).Solid
+			} else if ratio >= 0.75 {
+				barCol = stateScale(c, stateWarning).Solid
+			}
+			ui.Box(c).Width(36).Shrink(0).Children(func() {
+				miniProgressBar(c, ratio, barCol, 36)
+			})
+		}
 	})
-	studioTooltip(c, meter, tr(c, "preview.chat.context.label")+" · "+text)
+	studioTooltip(c, meter, fmt.Sprintf("%s · %s (%.0f%%)", tr(c, "preview.chat.context.label"), text, ratio*100))
 }
 
 func (p *previewSession) renderChatMessagesStage(c *ui.Context, st *previewChatState) {
@@ -196,7 +212,7 @@ func (p *previewSession) renderChatMessagesStage(c *ui.Context, st *previewChatS
 	ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		ui.Scroll(c.Key("chat-messages-scroll-"+st.activeSessionID)).Fill().TrackScroll(&st.scroll).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(820).AlignSelf(ui.Center).
-				Padding(t.Density.Section, t.Density.Page, t.Density.Section+8, t.Density.Page).Gap(t.Density.Section).Children(func() {
+				Padding(t.Density.Section, t.Density.Page, t.Density.Section+8, t.Density.Page).Gap(12).Children(func() {
 				// motion-12: choreograph contextual notices instead of snapping layout.
 				needTunnel := target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened
 				collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Density.Tight, func() {
@@ -213,10 +229,16 @@ func (p *previewSession) renderChatMessagesStage(c *ui.Context, st *previewChatS
 				}
 				for idx := range sess.Messages {
 					isLast := idx == len(sess.Messages)-1
-					p.renderChatMessage(c, st, &sess.Messages[idx], isLast)
+					p.renderChatMessage(c, st, &sess.Messages[idx], idx, isLast)
 				}
 			})
 		})
+
+		// design-7: soft top scroll edge fade inset from the scrollbar track when scrolled down.
+		if st.scroll.Y > 4 {
+			ui.Box(c).Absolute().Top(0).Left(0).Right(14).Height(16).PassThrough().
+				Gradient(t.Color.Canvas, t.Color.Canvas.Alpha(0), 180)
+		}
 
 		// interactivity-16: floating scroll-to-latest landmark when scrolled away from bottom.
 		awayFromBottom := st.scroll.MaxY > 72 && (st.scroll.MaxY-st.scroll.Y) > 72
@@ -295,77 +317,9 @@ func (p *previewSession) renderChatReadyEmpty(c *ui.Context, target *chatTarget)
 				}
 				card.Children(func() {
 					ui.Text(c, tr(c, item.titleKey)).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
-					ui.Text(c, prompt).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					ui.Text(c, prompt).FontSize(t.Type.Caption).LineHeight(1.5).TextColor(t.Color.FgSecondary)
 				})
 			}
-		})
-	})
-}
-
-func (p *previewSession) renderChatComposer(c *ui.Context, st *previewChatState) {
-	if len(st.targets) == 0 {
-		return
-	}
-	t := tokens(c)
-	sess, target := st.activeSession(), st.activeTarget()
-	canSend := target != nil && target.ready() && strings.TrimSpace(st.draft) != "" && !st.isStreaming()
-	inputDisabled := target == nil || !target.ready()
-
-	ui.Box(c).FillWidth().Shrink(0).Padding(t.Density.Tight, t.Density.Page, t.Density.Stack, t.Density.Page).Children(func() {
-		// design-1 + design-2: unified outer composer surface with focus-within accent ring and concentric inner controls.
-		composer := ui.Column(c.Key("chat-composer")).FillWidth().MaxWidth(820).AlignSelf(ui.Center).
-			Gap(t.Density.Tight).Padding(10, 12, 8, 12).Radius(t.Radius.Surface).Background(t.Color.Surface)
-		focused := !inputDisabled && composer.FocusWithin()
-		borderCol := pick(focused, t.Color.Accent.Alpha(.65), t.Color.BorderDefault)
-		if c.Preferences().HighContrast {
-			borderCol = pick(focused, t.Color.Accent, t.Color.BorderStrong)
-		}
-		composer.Border(1, borderCol)
-		applyShadow(composer, t.Elevation.XS)
-
-		composer.Children(func() {
-			box := studioTextBox(c.Key("chat-composer-input"), &st.draft, components.TextBoxOptions{
-				Multiline: true,
-			}).FillWidth().MinHeight(46).MaxHeight(140).Disabled(inputDisabled).
-				Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).Padding(2, 2).
-				Placeholder(tr(c, "preview.chat.composer.placeholder")).
-				Label(tr(c, "preview.chat.composer.placeholder"))
-			box.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
-				if canSend {
-					p.chatSendPrompt(st.draft)
-				}
-			})
-
-			toolbar := ui.Row(c.Key("chat-composer-toolbar")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row)
-			// motion-19: share one tooltip surface across adjacent composer controls.
-			studioTooltipGroup(c, toolbar, func() {
-				if sess != nil {
-					summary := trf(c, "preview.chat.composer.params_chip",
-						"temp", fmt.Sprintf("%.2g", sess.Params.Temperature),
-						"max", sess.Params.MaxTokens)
-					chip := inlineButton(c, components.ButtonGhost, summary)
-					chip.Radius(concentricRadius(t.Radius.Surface, 4))
-					if chip.Clicked() {
-						st.syncParamInputs()
-						st.paramsOpen = true
-					}
-					if len(sess.Messages) > 0 && !st.isStreaming() {
-						if cardGhostIconButton(c, remixicon.Trash, tr(c, "preview.chat.action.clear")).Clicked() {
-							p.chatClearActiveSession()
-						}
-					}
-				}
-				ui.Spacer(c)
-				if !st.isStreaming() {
-					ui.Text(c, ui.ShortcutText(ui.Cmd, ui.KeyEnter)).FontSize(t.Type.ShellDetail).
-						TextColor(t.Color.FgTertiary).SingleLine()
-					tactileLabeledButton(c, labeledActionPrimary, remixicon.ArrowUp, tr(c, "preview.chat.action.send")).
-						Disabled(!canSend).OnClick(func() { p.chatSendPrompt(st.draft) })
-				} else {
-					tactileLabeledButton(c, labeledActionQuietDanger, remixicon.Square, tr(c, "preview.chat.action.stop")).
-						OnClick(p.chatStopStream)
-				}
-			})
 		})
 	})
 }
