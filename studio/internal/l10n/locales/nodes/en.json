@@ -101,6 +101,7 @@
   "nodes.upgrade.err.in_progress": "An upgrade is already running on this machine.",
   "nodes.upgrade.err.failed": "Machine CLI upgrade failed. The machine keeps its current version.",
   "nodes.upgrade.err.unsupported": "This machine was not installed with uv tool. Replace and reconnect manually with one command on the machine: {command}",
+  "nodes.upgrade.err.unsupported_legacy": "This machine was not installed with uv tool. Run: {command}, then restart the remote agent with its original launch arguments (including --state-dir if used).",
   "nodes.upgrade.err.timeout": "Timed out waiting for the machine to upgrade and reconnect. Check the remote agent service.",
   "nodes.upgrade.err.mismatch": "The machine reconnected with an older CLI version. Check the machine's package source.",
   "nodes.upgrade.err.autostart_switch": "Failed to switch the remote machine's autostart service. The existing connection remains active.",

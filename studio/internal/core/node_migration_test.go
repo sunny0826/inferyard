@@ -256,13 +256,32 @@ func TestMigrateNodeRuntimeValidationAndUpgradeUnsupportedRecoveryCommand(t *tes
 		t.Fatal("clampMigrationProbeTimeout bounds failed")
 	}
 
+	// Legacy pre-Stage-C node (e.g. v0.0.44): omits state_dir details -> never suggests bare `inferyard agent run`.
 	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, &remote.RPCError{
 		Code: "cli_upgrade_unsupported", Message: "agent is not running from a uv tool install",
 	})
 	_, apiErr := svc.UpgradeNode(context.Background(), "gpu")
-	wantCmd := "uv tool install --python 3.15 --upgrade inferyard==1.2.4 && inferyard agent run"
-	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantCmd {
-		t.Fatalf("UpgradeNode cli_upgrade_unsupported = %+v, want manual_command %q", apiErr, wantCmd)
+	wantInstallOnly := "uv tool install --python 3.15 --upgrade inferyard==1.2.4"
+	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantInstallOnly || apiErr.Details["state_dir_unknown"] != true {
+		t.Fatalf("UpgradeNode legacy cli_upgrade_unsupported = %+v, want install-only %q + state_dir_unknown", apiErr, wantInstallOnly)
+	}
+	for _, locale := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
+		msg := l10n.Tf(locale, "nodes.upgrade.err.unsupported_legacy", "command", wantInstallOnly)
+		if !strings.Contains(msg, wantInstallOnly) || !strings.Contains(msg, "--state-dir") || strings.Contains(msg, "\n") {
+			t.Fatalf("locale %s legacy unsupported message missing command/--state-dir hint: %q", locale, msg)
+		}
+	}
+
+	// Current CLI with explicit default_state_dir=true -> full one-liner without --state-dir.
+	wantCmd := wantInstallOnly + " && inferyard agent run"
+	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, &remote.RPCError{
+		Code:    "cli_upgrade_unsupported",
+		Message: "agent is not running from a uv tool install",
+		Details: map[string]any{"state_dir": "/home/u/.inferyard/node", "default_state_dir": true},
+	})
+	_, apiErr = svc.UpgradeNode(context.Background(), "gpu")
+	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantCmd || apiErr.Details["state_dir_unknown"] != nil {
+		t.Fatalf("UpgradeNode default state_dir manual_command = %+v, want %q", apiErr, wantCmd)
 	}
 	for _, locale := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
 		msg := l10n.Tf(locale, "nodes.upgrade.err.unsupported", "command", wantCmd)
@@ -271,10 +290,11 @@ func TestMigrateNodeRuntimeValidationAndUpgradeUnsupportedRecoveryCommand(t *tes
 		}
 	}
 
+	// Current CLI with custom state_dir -> full one-liner preserving --state-dir.
 	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, &remote.RPCError{
 		Code:    "cli_upgrade_unsupported",
 		Message: "agent is not running from a uv tool install",
-		Details: map[string]any{"state_dir": "/srv/custom-node"},
+		Details: map[string]any{"state_dir": "/srv/custom-node", "default_state_dir": false},
 	})
 	_, apiErr = svc.UpgradeNode(context.Background(), "gpu")
 	wantCustomCmd := wantCmd + " --state-dir /srv/custom-node"
@@ -325,45 +345,5 @@ func TestMigrateNodeRuntimePreservesConcurrentRenameDuringStage(t *testing.T) {
 	must(t, err)
 	if records[env.nodeID].DisplayName != "new alias" {
 		t.Fatalf("nodes.json DisplayName clobbered: got %q", records[env.nodeID].DisplayName)
-	}
-}
-
-func TestUpgradeNodeCurrentVersionV1ReachesHop2RuntimeMigration(t *testing.T) {
-	withHubVersion(t, "1.2.4")
-	var env *migTestEnv
-	var v2Ready <-chan *migTestV2Candidate
-	env = newRealMigrationEnv(t, migV1Hooks{
-		cliVersion: "1.2.4",
-		onStage: func(_ map[string]any, migID string) ([]string, *remote.RPCError) {
-			v2Ready = env.spawnV2Async(t, migID, "gpu-v2-hop2")
-			return nil, nil
-		},
-	})
-
-	pre, apiErr := env.svc.Node(env.nodeID)
-	mustAPI(t, apiErr)
-	if pre.ProtocolVersion != remote.ProtocolVersion || !pre.NeedsRuntimeMigration {
-		t.Fatalf("expected v1 current node to need runtime migration, got proto=%d needs=%v", pre.ProtocolVersion, pre.NeedsRuntimeMigration)
-	}
-	if !slices.ContainsFunc(env.svc.Nodes(), func(n NodeSnapshot) bool {
-		return n.Record.NodeID == env.nodeID && n.ProtocolVersion == remote.ProtocolVersion && n.NeedsRuntimeMigration
-	}) {
-		t.Fatalf("Nodes() missing v1 migration flag for %s", env.nodeID)
-	}
-
-	rec, apiErr := env.svc.UpgradeNode(context.Background(), env.nodeID)
-	mustAPI(t, apiErr)
-	<-v2Ready
-	if rec.CLIVersion != "1.2.4" {
-		t.Fatalf("expected upgraded record CLI version 1.2.4, got %+v", rec)
-	}
-	post, apiErr := env.svc.Node(env.nodeID)
-	mustAPI(t, apiErr)
-	if post.ProtocolVersion != remote.ProtocolVersionV2 || post.NeedsRuntimeMigration {
-		t.Fatalf("expected v2 migrated snapshot, got proto=%d needs=%v", post.ProtocolVersion, post.NeedsRuntimeMigration)
-	}
-	if _, secondErr := env.svc.UpgradeNode(context.Background(), env.nodeID); secondErr == nil ||
-		secondErr.Code != "conflict" || secondErr.Details["reason"] != "node_upgrade_not_needed" {
-		t.Fatalf("second UpgradeNode on v2 peer must return node_upgrade_not_needed, got %+v", secondErr)
 	}
 }

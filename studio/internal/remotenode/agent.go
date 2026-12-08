@@ -137,7 +137,13 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	a.superseded.Store(false)
 	defer func() { _ = a.bridge.Close() }()
-	defer a.tunnels.closeAll()
+	defer func() {
+		if a.superseded.Load() {
+			a.tunnels.drain(ctx)
+			return
+		}
+		a.tunnels.closeAll()
+	}()
 
 	if a.migrationID != "" {
 		conn, reader, hubAddr, err := a.runCandidateMigration(ctx)

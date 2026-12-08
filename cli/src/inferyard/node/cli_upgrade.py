@@ -37,12 +37,15 @@ class _UpgradeRunner(Protocol):
     ) -> subprocess.CompletedProcess[str]: ...
 
 
-def _unsupported_details(state_dir: Path | None) -> JSONRecord | None:
+def _unsupported_details(state_dir: Path | None) -> JSONRecord:
     resolved_dir = (
         state_dir.expanduser().resolve() if state_dir is not None else default_state_dir()
     )
     default_dir = (Path.home() / ".inferyard" / "node").resolve()
-    return {"state_dir": str(resolved_dir)} if resolved_dir != default_dir else None
+    return {
+        "state_dir": str(resolved_dir),
+        "default_state_dir": resolved_dir == default_dir,
+    }
 
 
 def upgrade_cli(

@@ -91,6 +91,13 @@ def _make_isolated_runner(autostart_dir: Path):
             return subprocess.CompletedProcess(command, 0, "", "")
         if command[:2] == ["plutil", "-lint"]:
             return subprocess.run(command, check=check, capture_output=True, text=True, timeout=timeout)
+        if (
+            command[:2] == ["/bin/sh", "-c"]
+            and len(command) == 3
+            and "launchctl bootout" in command[2]
+            and "launchctl bootstrap" in command[2]
+        ):
+            return subprocess.CompletedProcess(command, 0, "", "")
         if command[:2] in (["launchctl", "bootout"], ["launchctl", "bootstrap"]) or command[:2] == [
             "systemctl",
             "--user",

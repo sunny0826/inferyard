@@ -318,16 +318,20 @@ func cloneErrorDetails(src map[string]any) map[string]any {
 }
 
 func nodeUpgradeUnsupportedError(e *core.ApiError) *core.ApiError {
-	cmd := cmp.Or(
-		strings.TrimSpace(stringDetail(e.Details, "manual_command")),
-		core.NodeManualUpgradeCommand(core.Version, ""),
-	)
-	out := *e
-	out.Message = l10n.TRf("nodes.upgrade.err.unsupported", "command", cmd)
-	out.Details = cloneErrorDetails(e.Details)
-	if strings.TrimSpace(stringDetail(out.Details, "manual_command")) == "" {
+	unknownDir, _ := e.Details["state_dir_unknown"].(bool)
+	manualCmd := strings.TrimSpace(stringDetail(e.Details, "manual_command"))
+	if unknownDir || manualCmd == "" {
+		cmd := cmp.Or(manualCmd, core.NodeManualInstallOnlyCommand(core.Version))
+		out := *e
+		out.Message = l10n.TRf("nodes.upgrade.err.unsupported_legacy", "command", cmd)
+		out.Details = cloneErrorDetails(e.Details)
 		out.Details["manual_command"] = cmd
+		out.Details["state_dir_unknown"] = true
+		return &out
 	}
+	out := *e
+	out.Message = l10n.TRf("nodes.upgrade.err.unsupported", "command", manualCmd)
+	out.Details = cloneErrorDetails(e.Details)
 	return &out
 }
 

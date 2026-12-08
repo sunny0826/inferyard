@@ -101,6 +101,7 @@
   "nodes.upgrade.err.in_progress": "该机器正在升级。",
   "nodes.upgrade.err.failed": "机器 CLI 升级失败，保持当前版本。",
   "nodes.upgrade.err.unsupported": "该机器不是通过 uv tool 安装的，请在机器上执行单行命令手动替换并重启远端代理服务：{command}",
+  "nodes.upgrade.err.unsupported_legacy": "该机器不是通过 uv tool 安装的。请先在机器上执行：{command}，然后按原启动参数（若指定过 --state-dir 请保留）重启远端代理服务。",
   "nodes.upgrade.err.timeout": "等待机器完成升级并重新连接超时，请检查远端代理服务。",
   "nodes.upgrade.err.mismatch": "机器重连后 CLI 版本仍未更新，请检查安装源。",
   "nodes.upgrade.err.autostart_switch": "切换该机器的后台自启服务失败，现有连接保持不变。",

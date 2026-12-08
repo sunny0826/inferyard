@@ -130,7 +130,7 @@ func TestStageCRealCrossProcessMigrationLoop(t *testing.T) {
 		t.Fatalf("RefreshNodeDevice on migrated Go v2 peer failed: dev=%+v err=%+v", dev, devErr)
 	}
 	if runtime.GOOS == "darwin" {
-		assertRecordedAutostartCommands(t, h.autostartDir, "plutil", "launchctl bootout", "launchctl bootstrap")
+		assertRecordedAutostartCommands(t, h.autostartDir, "plutil", "/bin/sh -c trap '' TERM HUP; launchctl bootout")
 	}
 	snap, snapErr := h.svc.Node(h.nodeID)
 	if snapErr != nil || snap.Record.DisplayName != "Real Stage C Node" {

@@ -11,16 +11,20 @@ import (
 
 func TestNodeUpgradeUnsupportedErrorRendersSingleLineRecoveryCommand(t *testing.T) {
 	setTestCoreVersion(t, "v0.0.45")
-	defaultCmd := "uv tool install --python 3.15 --upgrade inferyard==0.0.45 && inferyard agent run"
+	installOnlyCmd := "uv tool install --python 3.15 --upgrade inferyard==0.0.45"
+	defaultCmd := installOnlyCmd + " && inferyard agent run"
 	stateDirCmd := defaultCmd + " --state-dir /srv/custom-node"
 
 	for _, tc := range []struct {
-		name    string
-		details map[string]any
-		wantCmd string
+		name            string
+		details         map[string]any
+		wantCmd         string
+		wantStateDirTip bool
 	}{
-		{"explicit_state_dir", map[string]any{"manual_command": stateDirCmd}, stateDirCmd},
-		{"default_fallback", nil, defaultCmd},
+		{"explicit_state_dir", map[string]any{"manual_command": stateDirCmd}, stateDirCmd, false},
+		{"default_known", map[string]any{"manual_command": defaultCmd}, defaultCmd, false},
+		{"legacy_unknown_dir", map[string]any{"manual_command": installOnlyCmd, "state_dir_unknown": true}, installOnlyCmd, true},
+		{"raw_fallback_unknown_dir", nil, installOnlyCmd, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, locale := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
@@ -38,6 +42,9 @@ func TestNodeUpgradeUnsupportedErrorRendersSingleLineRecoveryCommand(t *testing.
 				}
 				if !strings.Contains(formatted.Message, tc.wantCmd) || strings.Contains(formatted.Message, "\n") {
 					t.Fatalf("locale %s message missing single-line command %q: %q", locale, tc.wantCmd, formatted.Message)
+				}
+				if tc.wantStateDirTip && (!strings.Contains(formatted.Message, "--state-dir") || strings.Contains(formatted.Message, "&& inferyard agent run")) {
+					t.Fatalf("locale %s legacy message should remind --state-dir without bare agent run: %q", locale, formatted.Message)
 				}
 				if !strings.Contains(headline, tc.wantCmd) || strings.Contains(headline, "{command}") {
 					t.Fatalf("locale %s headline dropped command %q: %q", locale, tc.wantCmd, headline)

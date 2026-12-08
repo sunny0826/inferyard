@@ -6,6 +6,7 @@ import base64
 import os
 import plistlib
 import re
+import shlex
 import stat
 import subprocess
 from pathlib import Path
@@ -294,6 +295,16 @@ def restore_autostart(
     raise ValueError("unsupported autostart platform")
 
 
+def _darwin_handoff_command(domain: str, plist_path: Path) -> list[str]:
+    q_domain, q_path = shlex.quote(domain), shlex.quote(str(plist_path))
+    script = (
+        "trap '' TERM HUP; "
+        f"launchctl bootout {q_domain} {q_path} >/dev/null 2>&1 || true; "
+        f"launchctl bootstrap {q_domain} {q_path}"
+    )
+    return ["/bin/sh", "-c", script]
+
+
 def finalize_autostart_handoff(
     manager: AutostartManager, *, activate: bool = True
 ) -> JSONRecord:
@@ -303,11 +314,20 @@ def finalize_autostart_handoff(
         path = manager._darwin_path()
         if not path.is_file():
             return {"handed_off": False, "mode": "launch_agent", "path": str(path)}
+        cmd = _darwin_handoff_command(f"gui/{_uid()}", path)
         if activate:
-            domain = f"gui/{_uid()}"
-            manager.runner(["launchctl", "bootout", domain, str(path)], check=False)
-            manager.runner(["launchctl", "bootstrap", domain, str(path)], check=True)
-        return {"handed_off": activate, "mode": "launch_agent", "path": str(path)}
+            if manager.runner is subprocess.run:
+                subprocess.Popen(
+                    cmd,
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                )
+            else:
+                manager.runner(cmd, check=True)
+        return {"handed_off": activate, "mode": "launch_agent", "path": str(path), "detached": True}
 
     if manager.system == "Windows":
         key = windows_run_key(manager.registry_key)

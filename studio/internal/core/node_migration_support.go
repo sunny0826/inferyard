@@ -2,10 +2,17 @@ package core
 
 import (
 	"context"
+	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/remote"
 	"maps"
 	"strings"
 )
+
+func NodeCLIVersionMatches(nodeVersion, hubVersion string) bool {
+	node, okNode := version.ParseSemver(strings.TrimSpace(nodeVersion))
+	hub, okHub := version.ParseSemver(strings.TrimSpace(hubVersion))
+	return okNode && okHub && version.CompareSemver(node, hub) == 0
+}
 
 func (m *NodeManager) enrichNodeSnapshot(snapshot *NodeSnapshot) {
 	if !snapshot.Online || m.hub == nil {
@@ -27,7 +34,7 @@ func (m *NodeManager) enrichNodeSnapshot(snapshot *NodeSnapshot) {
 	if _, err := normalizeMigrationTargetVersion(target); err != nil {
 		return
 	}
-	snapshot.NeedsRuntimeMigration = !NodeCLIOutdated(snapshot.Record.CLIVersion, target)
+	snapshot.NeedsRuntimeMigration = NodeCLIVersionMatches(snapshot.Record.CLIVersion, target)
 }
 
 func (s *Service) migrateNodeRuntimeForUpgrade(ctx context.Context, nodeID, target string) (NodeRecord, *ApiError) {
@@ -45,9 +52,13 @@ func (s *Service) migrateNodeRuntimeForUpgrade(ctx context.Context, nodeID, targ
 	return updated.Record, nil
 }
 
-func NodeManualUpgradeCommand(target, stateDir string) string {
+func NodeManualInstallOnlyCommand(target string) string {
 	ver := strings.TrimPrefix(strings.TrimSpace(target), "v")
-	cmd := "uv tool install --python 3.15 --upgrade inferyard==" + ver + " && inferyard agent run"
+	return "uv tool install --python 3.15 --upgrade inferyard==" + ver
+}
+
+func NodeManualUpgradeCommand(target, stateDir string) string {
+	cmd := NodeManualInstallOnlyCommand(target) + " && inferyard agent run"
 	dir := strings.TrimSpace(stateDir)
 	if dir != "" && !strings.ContainsAny(dir, "\r\n") {
 		cmd += " --state-dir " + shellQuoteArg(dir)
@@ -80,6 +91,14 @@ func detailString(details map[string]any, key string) string {
 	return strings.TrimSpace(v)
 }
 
+func detailBool(details map[string]any, key string) (bool, bool) {
+	if details == nil {
+		return false, false
+	}
+	v, ok := details[key].(bool)
+	return v, ok
+}
+
 func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target string) *ApiError {
 	if failure.Code == "cancelled" && ctx.Err() == nil {
 		return Err("node_upgrade_timeout")
@@ -92,6 +111,16 @@ func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target s
 	if out.Details == nil {
 		out.Details = map[string]any{}
 	}
-	out.Details["manual_command"] = NodeManualUpgradeCommand(target, detailString(failure.Details, "state_dir"))
+	stateDir := detailString(failure.Details, "state_dir")
+	isDefault, hasDefault := detailBool(failure.Details, "default_state_dir")
+	switch {
+	case stateDir != "" && !(hasDefault && isDefault):
+		out.Details["manual_command"] = NodeManualUpgradeCommand(target, stateDir)
+	case hasDefault && isDefault:
+		out.Details["manual_command"] = NodeManualUpgradeCommand(target, "")
+	default:
+		out.Details["manual_command"] = NodeManualInstallOnlyCommand(target)
+		out.Details["state_dir_unknown"] = true
+	}
 	return &out
 }

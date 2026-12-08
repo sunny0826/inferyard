@@ -147,13 +147,26 @@ func TestStageCRealUpgradeEntryDeviceRefreshAndManagedHandoff(t *testing.T) {
 	if supervisedPID == candPID {
 		t.Fatalf("expected managed start-agent.sh to launch a fresh supervised inferyardd, got same candidate pid=%d", candPID)
 	}
-	waitUntil(t, 8*time.Second, 50*time.Millisecond, "candidate inferyardd superseded and exited", func() bool {
-		same, err := (proctree.Ops{}).SameProcess(proctree.Identity{PID: candPID, StartTicks: candTicks})
-		return err != nil || !same
-	})
 	waitUntil(t, 8*time.Second, 50*time.Millisecond, "supervised Go v2 peer online", func() bool {
 		snap, err := h.svc.Node(h.nodeID)
 		return err == nil && snap.Online && snap.ProtocolVersion == remote.ProtocolVersionV2 && !snap.NeedsRuntimeMigration
+	})
+
+	// Regression check (Round 2 #1): postConn opened through the candidate MUST continue streaming
+	// after the managed Go inferyardd supersedes the candidate, while new streams route to managed v2.
+	assertStageCEcho(t, postConn, []byte("same-v2-stream-after-managed-handoff"))
+	managedConn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", tun.LocalPort), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial managedConn after handoff: %v", err)
+	}
+	defer func() { _ = managedConn.Close() }()
+	assertStageCEcho(t, managedConn, []byte("new-stream-via-managed-v2"))
+
+	// Once the pre-handoff candidate stream closes naturally, the superseded candidate exits cleanly.
+	_ = postConn.Close()
+	waitUntil(t, 8*time.Second, 50*time.Millisecond, "candidate inferyardd superseded and exited", func() bool {
+		same, err := (proctree.Ops{}).SameProcess(proctree.Identity{PID: candPID, StartTicks: candTicks})
+		return err != nil || !same
 	})
 
 	// Existing Studio node operations (RefreshNodeDevice) must succeed on the supervised Go v2 peer,

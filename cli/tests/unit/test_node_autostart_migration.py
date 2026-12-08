@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import plistlib
+import shlex
 import subprocess
 import sys
 import time
@@ -360,10 +361,37 @@ def test_autostart_switch_restore_and_finalize_handoff_all_platforms(tmp_path: P
     handoff_mac = mac_mgr.finalize_handoff(activate=True)
     domain = f"gui/{autostart._uid()}"
     assert handoff_mac["handed_off"] is True and handoff_mac["mode"] == "launch_agent"
-    assert mac_calls == [
-        (["launchctl", "bootout", domain, str(plist_path)], False),
-        (["launchctl", "bootstrap", domain, str(plist_path)], True),
-    ]
+    assert handoff_mac["detached"] is True
+    assert len(mac_calls) == 1 and mac_calls[0][1] is True and mac_calls[0][0][:2] == ["/bin/sh", "-c"]
+    mac_script = mac_calls[0][0][2]
+    assert "trap '' TERM HUP" in mac_script
+    assert f"launchctl bootout {domain}" in mac_script
+    assert f"launchctl bootstrap {domain}" in mac_script
+    assert str(plist_path) in mac_script
+
+    # Real POSIX subprocess proof: fake launchctl bootout sends SIGTERM to old job & handoff,
+    # yet the detached trap-protected handoff still completes launchctl bootstrap.
+    if os.name != "nt":
+        fake_bin, log_file = tmp_path / "fake-bin", tmp_path / "launchctl.log"
+        fake_bin.mkdir()
+        fake_launchctl = fake_bin / "launchctl"
+        fake_launchctl.write_text(
+            "#!/bin/sh\n"
+            f'echo "$@" >> {shlex.quote(str(log_file))}\n'
+            'if [ "$1" = "bootout" ]; then kill -TERM "$PPID" 2>/dev/null || true; fi\n'
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        fake_launchctl.chmod(0o700)
+        env = os.environ.copy()
+        env["PATH"] = f"{fake_bin}{os.pathsep}{env.get('PATH', '')}"
+        proc = subprocess.Popen(
+            mac_calls[0][0], start_new_session=True, env=env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        assert proc.wait(timeout=5) == 0
+        lines = log_file.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 2 and lines[0].startswith("bootout ") and lines[1].startswith("bootstrap ")
 
     # 4. Windows registry_run: finalize_handoff returns cleanly.
     win_mgr2 = autostart.AutostartManager(
@@ -413,7 +441,8 @@ def test_agent_triggers_autostart_finalize_handoff_once_after_commit(
             await agent.close(stop_services=False)
 
     asyncio.run(run_once())
-    assert len(calls) == 2 and calls[0][:2] == ["launchctl", "bootout"] and calls[1][:2] == ["launchctl", "bootstrap"]
+    assert len(calls) == 1 and calls[0][:2] == ["/bin/sh", "-c"]
+    assert "launchctl bootout" in calls[0][2] and "launchctl bootstrap" in calls[0][2]
     doc = json.loads((state_dir / "migration.json").read_text(encoding="utf-8"))
     assert doc["autostart_handed_off"] is True
 

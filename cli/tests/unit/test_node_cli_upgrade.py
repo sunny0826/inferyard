@@ -90,7 +90,10 @@ def test_upgrade_unsupported_reports_non_default_state_dir_and_omits_default(tmp
             uv_finder=lambda: "uv",
         )
     assert custom_err.value.code == "cli_upgrade_unsupported"
-    assert custom_err.value.details == {"state_dir": str(custom_dir.resolve())}
+    assert custom_err.value.details == {
+        "state_dir": str(custom_dir.resolve()),
+        "default_state_dir": False,
+    }
 
     # NodeRPC forwards its resolved state_dir to upgrade_cli.
     monkeypatch.setattr(cli_upgrade, "find_uv", lambda: "uv")
@@ -99,9 +102,12 @@ def test_upgrade_unsupported_reports_non_default_state_dir_and_omits_default(tmp
     with pytest.raises(RPCError) as rpc_err:
         asyncio.run(rpc.call("node.cli_upgrade", {"version": "0.0.28"}))
     assert rpc_err.value.code == "cli_upgrade_unsupported"
-    assert rpc_err.value.details == {"state_dir": str(custom_dir.resolve())}
+    assert rpc_err.value.details == {
+        "state_dir": str(custom_dir.resolve()),
+        "default_state_dir": False,
+    }
 
-    # Default ~/.inferyard/node omits details["state_dir"].
+    # Default ~/.inferyard/node explicitly flags default_state_dir=True so Hub distinguishes it from legacy CLIs.
     default_dir = (Path.home() / ".inferyard" / "node").resolve()
     with pytest.raises(RPCError) as default_err:
         cli_upgrade.upgrade_cli(
@@ -111,8 +117,10 @@ def test_upgrade_unsupported_reports_non_default_state_dir_and_omits_default(tmp
             uv_finder=lambda: "uv",
         )
     assert default_err.value.code == "cli_upgrade_unsupported"
-    assert default_err.value.details is None
-    assert "details" not in default_err.value.as_dict()
+    assert default_err.value.details == {
+        "state_dir": str(default_dir),
+        "default_state_dir": True,
+    }
 
 
 def test_upgrade_failure_reports_uv_error_and_rejects_bad_input(tmp_path, monkeypatch):

@@ -113,6 +113,24 @@ func (t *tunnelTracker) closeAll() {
 	t.wg.Wait()
 }
 
+// drain stops accepting new tunnels and lets already-established data streams
+// finish naturally unless ctx is cancelled, in which case remaining streams close.
+func (t *tunnelTracker) drain(ctx context.Context) {
+	t.mu.Lock()
+	t.closed = true
+	t.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		t.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.closeAll()
+	}
+}
+
 func bridgeBidirectional(local, hub net.Conn) {
 	done := make(chan struct{}, 2)
 	go func() {
