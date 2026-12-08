@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 )
 
 func (s *Service) beginExec() bool {
@@ -40,10 +41,27 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	s.beginShutdown()
 	select {
 	case <-s.shutdownDone:
-		return nil
+		return s.shutdownError()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (s *Service) recordShutdownError(err error) {
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.shutdownErr == nil {
+		s.shutdownErr = err
+	}
+	s.mu.Unlock()
+}
+
+func (s *Service) shutdownError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shutdownErr
 }
 
 func (s *Service) beginShutdown() {
@@ -85,18 +103,22 @@ func (s *Service) drainAndStopEnginesOnShutdown() {
 	if s.workerPool != nil {
 		s.workerPool.Close()
 	}
-	waitEntries, orphanDones := s.stopManagedEnginesForShutdown()
+	waitEntries, orphanDones, keepStandalone := s.stopManagedEnginesForShutdown()
 	for _, e := range waitEntries {
 		<-e.done
 	}
 	for _, done := range orphanDones {
 		<-done
 	}
+	discCtx, discCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	discErr := s.localOwner.disconnect(discCtx, !keepStandalone)
+	discCancel()
+	s.recordShutdownError(discErr)
 	s.cleanupUpdateStagingOnShutdown()
 	close(s.shutdownDone)
 }
 
-func (s *Service) stopManagedEnginesForShutdown() ([]*engineEntry, []<-chan struct{}) {
+func (s *Service) stopManagedEnginesForShutdown() ([]*engineEntry, []<-chan struct{}, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	keepStandalone := EffectiveKeepServicesOnQuitValue(s.settings)
@@ -131,7 +153,7 @@ func (s *Service) stopManagedEnginesForShutdown() ([]*engineEntry, []<-chan stru
 	for _, orphan := range s.orphanedServices {
 		collectOrphan(orphan)
 	}
-	return waitEntries, orphanDones
+	return waitEntries, orphanDones, keepStandalone
 }
 
 func (s *Service) admitRunLocked() *ApiError { return s.admitRunForLocked("") }

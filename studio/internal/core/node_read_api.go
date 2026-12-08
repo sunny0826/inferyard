@@ -97,6 +97,11 @@ func (s *Service) ReadNodeRuntime(nodeID string) (NodeRuntimeSlice, uint64, erro
 
 func (s *Service) readNodeRuntimeWithHook(nodeID string, beforeSnapshot func()) (NodeRuntimeSlice, uint64, error) {
 	targetID, cursor := CanonicalNodeID(nodeID), uint64(0)
+	if targetID == LocalNodeID && s.localOwner != nil {
+		if err := s.localOwner.syncBusIfChanged(s.ctx, s.Bus); err != nil {
+			return NodeRuntimeSlice{}, 0, err
+		}
+	}
 	// Capture cursor before reading state so any concurrent event landing during
 	// the snapshot read has ID > cursor and is guaranteed to be seen on the next poll.
 	if s.Bus != nil {
@@ -112,7 +117,13 @@ func (s *Service) readNodeRuntimeWithHook(nodeID string, beforeSnapshot func()) 
 	if targetID != LocalNodeID {
 		return ProjectRemoteRuntimeSlice(snap), cursor, nil
 	}
-	return ProjectLocalRuntimeSlice(snap.Record.DisplayName, snap.Services, s.Engine(), snap.ExitNotices, extractJobTasks(snap.Jobs)), cursor, nil
+	slice := ProjectLocalRuntimeSlice(snap.Record.DisplayName, snap.Services, s.Engine(), snap.ExitNotices, extractJobTasks(snap.Jobs))
+	if s.localOwner != nil {
+		if err := s.mergeLocalOwnerIntoSlice(&slice); err != nil {
+			return NodeRuntimeSlice{}, cursor, err
+		}
+	}
+	return slice, cursor, nil
 }
 
 func (s *Service) SubscribeRuntime() (<-chan struct{}, func(), uint64) {
@@ -134,6 +145,11 @@ func (s *Service) PollRuntimeDelta(nodeID string, afterCursor uint64) (RuntimeDe
 	targetID := CanonicalNodeID(nodeID)
 	if s.Bus == nil {
 		return s.reprojectRuntimeDelta(targetID, true, "no_bus", 0)
+	}
+	if targetID == LocalNodeID && s.localOwner != nil {
+		if err := s.localOwner.syncBusIfChanged(s.ctx, s.Bus); err != nil {
+			return RuntimeDelta{NodeID: targetID, NextCursor: afterCursor}, err
+		}
 	}
 	events, overflow, latest := s.Bus.After(afterCursor)
 	if overflow {

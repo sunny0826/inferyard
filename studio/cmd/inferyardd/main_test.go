@@ -1,0 +1,151 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"inferyard/studio/internal/localnode"
+)
+
+func TestInferyarddVersionAndUsage(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--version"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("--version exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.HasPrefix(strings.TrimSpace(stdout.String()), "inferyardd ") {
+		t.Fatalf("unexpected version output: %q", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"unknown-subcmd"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("expected exit 1 for unknown subcommand, got %d", code)
+	}
+	if !strings.Contains(stderr.String(), "unknown command") {
+		t.Fatalf("expected unknown command error, got %q", stderr.String())
+	}
+}
+
+func TestInferyarddRejectsTestOnlyFlagsAndMissingRequiredArgs(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"node", "serve", "--sleep-helper"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("expected exit 1 for unsupported --sleep-helper flag, got %d", code)
+	}
+
+	stderr.Reset()
+	if code := run([]string{"service", "start", "--id", "svc-1"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("expected exit 1 when --cmd missing, got %d", code)
+	}
+	if !strings.Contains(stderr.String(), "--id and --cmd are required") {
+		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+
+	stderr.Reset()
+	if code := run([]string{"job", "enqueue"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("expected exit 1 when job --id missing, got %d", code)
+	}
+	if !strings.Contains(stderr.String(), "--id is required") {
+		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}
+
+func TestBareSocketFlagConsistentUnderStateDirEnv(t *testing.T) {
+	var stateDir string
+	if runtime.GOOS == "windows" {
+		stateDir = t.TempDir()
+	} else {
+		var err error
+		stateDir, err = os.MkdirTemp("/tmp", "iyd-cli-*")
+		if err != nil {
+			t.Fatalf("mkdir short temp dir: %v", err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+	}
+	t.Setenv("INFERYARD_NODE_STATE_DIR", stateDir)
+	t.Setenv("INFERYARD_NODE_SOCKET", "")
+
+	wantSock := filepath.Join(stateDir, "custom.sock")
+	gotSock, err := resolveClientSocket("", "custom.sock")
+	if err != nil || gotSock != wantSock {
+		t.Fatalf("resolveClientSocket(\"\", \"custom.sock\") = %q (err=%v), want %q", gotSock, err, wantSock)
+	}
+
+	binName := "inferyardd"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	binPath := filepath.Join(t.TempDir(), binName)
+	buildCmd := exec.Command("go", "build", "-o", binPath, ".")
+	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build inferyardd: %v\n%s", err, string(out))
+	}
+
+	serveCmd := exec.Command(binPath, "node", "serve", "--socket", "custom.sock", "--host-lock-dir", t.TempDir())
+	stdoutPipe, err := serveCmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("stdout pipe: %v", err)
+	}
+	var serveStderr bytes.Buffer
+	serveCmd.Stderr = &serveStderr
+	if err := serveCmd.Start(); err != nil {
+		t.Fatalf("start inferyardd node serve: %v", err)
+	}
+	t.Cleanup(func() {
+		if serveCmd.Process != nil {
+			_ = serveCmd.Process.Signal(syscall.SIGTERM)
+			done := make(chan error, 1)
+			go func() { done <- serveCmd.Wait() }()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				_ = serveCmd.Process.Kill()
+				<-done
+			}
+		}
+	})
+
+	readyLineCh := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(stdoutPipe)
+		if sc.Scan() {
+			readyLineCh <- sc.Text()
+		}
+	}()
+	var ready readyNotice
+	select {
+	case line := <-readyLineCh:
+		if err := json.Unmarshal([]byte(line), &ready); err != nil || !ready.Ready {
+			t.Fatalf("invalid ready notice %q: err=%v stderr=%s", line, err, serveStderr.String())
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatalf("timed out waiting for inferyardd ready; stderr=%s", serveStderr.String())
+	}
+	if ready.Socket != wantSock {
+		t.Fatalf("node serve bound %q, want %q", ready.Socket, wantSock)
+	}
+
+	// Run `inferyardd status --socket custom.sock` using ONLY INFERYARD_NODE_STATE_DIR (no --state-dir).
+	statusCmd := exec.Command(binPath, "status", "--socket", "custom.sock")
+	var statusOut, statusErr bytes.Buffer
+	statusCmd.Stdout, statusCmd.Stderr = &statusOut, &statusErr
+	if err := statusCmd.Run(); err != nil {
+		t.Fatalf("inferyardd status --socket custom.sock failed: %v\nstderr=%s", err, statusErr.String())
+	}
+	var status localnode.StatusResult
+	if err := json.Unmarshal(statusOut.Bytes(), &status); err != nil {
+		t.Fatalf("decode status JSON: %v\nraw=%s", err, statusOut.String())
+	}
+	if status.PID != int64(ready.PID) || status.SocketPath != wantSock || status.DBIntegrity != "ok" {
+		t.Fatalf("unexpected status for bare --socket: %+v (want pid=%d sock=%q)", status, ready.PID, wantSock)
+	}
+}

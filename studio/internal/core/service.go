@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
+	"inferyard/studio/internal/localnode"
 	"inferyard/studio/internal/remote"
 	"log"
 	"os"
@@ -31,6 +32,7 @@ type Options struct {
 	Update             UpdateOptions
 	EngineUpdate       EngineUpdateOptions
 	RemoteHub          remote.Hub
+	LocalNode          *localnode.DialConfig
 }
 
 type preparingService struct {
@@ -58,6 +60,7 @@ type Service struct {
 	updater          *updateManager
 	engineUpdater    *engineUpdateManager
 	nodes            *NodeManager
+	localOwner       *localOwnerBridge
 	chat             *chatStore
 }
 
@@ -141,6 +144,11 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		cleanupOnErr(cancel)
 		return nil, err
 	}
+	localOwner, err := connectLocalOwner(ctx, o.LocalNode)
+	if err != nil {
+		cleanupOnErr(cancel)
+		return nil, err
+	}
 	s := &Service{
 		Bus:              NewEventBus(),
 		serviceLifecycle: serviceLifecycle{ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{})},
@@ -151,6 +159,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		workspaceRuntime: newWorkspaceRuntime(o.HostStatePath),
 		execRuntime:      execRuntime{execFn: o.Execute, execStreamFn: o.ExecStream, workerPool: workerPool},
 		paths:            o.Paths,
+		localOwner:       localOwner,
 	}
 	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
 	s.chat = newChatStore(s, o.SettingsPath)
@@ -160,6 +169,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	}
 	nodes, err := newNodeManager(s, o.RemoteHub)
 	if err != nil {
+		_ = localOwner.disconnect(ctx, false)
 		cleanupOnErr(cancel)
 		return nil, err
 	}
