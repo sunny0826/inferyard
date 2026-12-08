@@ -7,6 +7,7 @@ import hmac
 import os
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
@@ -96,8 +97,20 @@ def _default_spawn(command: list[str], log_path: Path, cwd: Path) -> int:
     return int(proc.pid)
 
 
+def _reap_child(pid: int) -> None:
+    if os.name == "nt":
+        return
+    with suppress(ChildProcessError, OSError):
+        for _ in range(10):
+            if os.waitpid(pid, os.WNOHANG)[0] != 0:
+                return
+            time.sleep(0.01)
+
+
 def _default_terminate(pid: int, start_ticks: int) -> str | None:
-    return terminate_tree(pid, start_ticks, graceful_timeout=2)
+    reason = terminate_tree(pid, start_ticks, graceful_timeout=2)
+    _reap_child(pid)
+    return reason
 
 
 class RuntimeMigrator:

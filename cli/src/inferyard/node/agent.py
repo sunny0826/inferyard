@@ -6,6 +6,7 @@ import asyncio
 import sys
 from contextlib import suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.contracts import node_protocol as protocol
 from inferyard.node.credentials import load_config
@@ -20,9 +21,13 @@ from inferyard.node.tls import control_context
 from inferyard.node.tunnel import open_tunnel
 from inferyard.node.workspace_root import load_workspaces
 
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
+
 UPGRADE_REPLY_TIMEOUT = 10.0
 CONNECT_TIMEOUT = 15.0
 READ_TIMEOUT = 90.0
+MIGRATION_TUNNEL_DRAIN_TIMEOUT = 30.0
 
 
 def _err_response(request_id, code: str, message: str) -> dict:
@@ -30,14 +35,16 @@ def _err_response(request_id, code: str, message: str) -> dict:
 
 
 class NodeAgent:
-    def __init__(self, state_dir: Path, *, hubs=None):
+    def __init__(
+        self, state_dir: Path, *, hubs: list[str] | tuple[str, ...] | str | None = None
+    ) -> None:
         self.state_dir = state_dir
         self.config = load_config(state_dir)
         self.hubs = normalize_hubs(hubs or self.config["hub_addrs"])
         self.writer: asyncio.StreamWriter | None = None
         self.write_lock = asyncio.Lock()
-        self.pending_events: asyncio.Queue[dict] = asyncio.Queue(maxsize=1024)
-        self._unsent_event: dict | None = None
+        self.pending_events: asyncio.Queue[JSONRecord] = asyncio.Queue(maxsize=1024)
+        self._unsent_event: JSONRecord | None = None
         self.connect_timeout = CONNECT_TIMEOUT
         self.read_timeout = READ_TIMEOUT
         self.supervisor = ServiceSupervisor(
@@ -51,6 +58,8 @@ class NodeAgent:
         self.tasks: set[asyncio.Task] = set()
         self.tunnels: set[asyncio.Task] = set()
         self.stopping = False
+        self.migration_committed = False
+        self.tunnel_drain_timeout = MIGRATION_TUNNEL_DRAIN_TIMEOUT
         self.wake = asyncio.Event()
 
     def _track(self, coroutine, *, tunnel: bool = False) -> asyncio.Task:
@@ -195,6 +204,7 @@ class NodeAgent:
     def _stop_if_migration_committed(self) -> bool:
         if not is_migration_committed(self.state_dir):
             return False
+        self.migration_committed = True
         self.stopping = True
         print("node agent: runtime migration committed; exiting cleanly", file=sys.stderr)
         return True
@@ -246,9 +256,14 @@ class NodeAgent:
         if self.writer is not None:
             self.writer.close()
             self.writer = None
-        for task in (*tuple(self.tasks), *tuple(self.tunnels)):
+        for task in tuple(self.tasks):
             task.cancel()
-        await asyncio.gather(*self.tasks, *self.tunnels, return_exceptions=True)
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+        if self.migration_committed and self.tunnels:
+            await asyncio.wait(tuple(self.tunnels), timeout=self.tunnel_drain_timeout)
+        for task in tuple(self.tunnels):
+            task.cancel()
+        await asyncio.gather(*self.tunnels, return_exceptions=True)
         await self.jobs.close()
         if stop_services:
             for record in self.supervisor.list():
