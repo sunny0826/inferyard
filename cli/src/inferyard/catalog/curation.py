@@ -318,6 +318,12 @@ def _default_artifact_id(model_id: str, opts: CatalogAddOptions) -> str:
     return f"model-{slug_model}-{slug_tail}"
 
 
+def _normalize_catalog_engine(engine: str) -> tuple[str, bool]:
+    if engine == "vllm-metal":
+        return "vllm", True
+    return engine, engine == "mlx-lm"
+
+
 def _build_new_artifact(
     resolved: JSONRecord,
     model_id: str,
@@ -325,7 +331,7 @@ def _build_new_artifact(
     *,
     mirror_resolved: JSONRecord | None = None,
 ) -> JSONRecord:
-    from inferyard.provisioning.model_resolve import resolved_kind
+    from inferyard.provisioning.model_mirror import resolved_kind
 
     repo, sources = _build_source_map(resolved, mirror_resolved)
     kind = resolved_kind(resolved)
@@ -334,9 +340,9 @@ def _build_new_artifact(
     )
     disp = opts.title or model_id
     est_mem = int(size_bytes * 1.2) + GIB if size_bytes > 0 else 4 * GIB
-    is_apple_only = opts.engine in ("mlx-lm", "vllm-metal")
+    catalog_engine, is_apple_only = _normalize_catalog_engine(opts.engine)
     profile: JSONRecord = {
-        "engine": opts.engine,
+        "engine": catalog_engine,
         "min_ram_bytes": max(est_mem, 2 * GIB),
         "min_disk_bytes": int(size_bytes * 1.15) + GIB,
         "estimated_mem_bytes": est_mem,
@@ -365,29 +371,18 @@ def _build_new_artifact(
 def _resolve_mirror_for_add(
     resolved: JSONRecord, opts: CatalogAddOptions,
 ) -> tuple[JSONRecord | None, JSONRecord]:
-    from inferyard.provisioning.model_resolve import (
-        mirror_sizes_compatible,
+    from inferyard.provisioning.model_mirror import (
         probe_modelscope_mirror,
-        resolve_model_url,
-        resolved_kind,
+        verify_mirror_equivalence,
     )
+    from inferyard.provisioning.model_resolve import resolve_model_url
 
     if opts.mirror_source_url:
         mirror = resolve_model_url(opts.mirror_source_url, proxy_origin=opts.proxy_origin)
         if str(mirror.get("platform") or "") == str(resolved.get("platform") or ""):
             raise ValueError("mirror source must use the complementary platform (hf vs modelscope)")
-        kind = resolved_kind(resolved)
-        if resolved_kind(mirror) != kind:
-            raise ValueError(f"mirror format mismatch: primary={kind}, mirror={resolved_kind(mirror)}")
-        primary_bytes, mirror_bytes = _opt_int(resolved.get("bytes")), _opt_int(mirror.get("bytes"))
-        if (
-            primary_bytes is not None
-            and primary_bytes > 0
-            and mirror_bytes is not None
-            and mirror_bytes > 0
-            and not mirror_sizes_compatible(kind, primary_bytes, mirror_bytes)
-        ):
-            raise ValueError(f"mirror byte size mismatch: primary={primary_bytes}, mirror={mirror_bytes}")
+        if mismatch := verify_mirror_equivalence(resolved, mirror, checked_url=opts.mirror_source_url):
+            raise ValueError(f"mirror verification failed ({mismatch['status']}): {mismatch}")
         return mirror, {
             "status": "explicit",
             "checked_url": opts.mirror_source_url,

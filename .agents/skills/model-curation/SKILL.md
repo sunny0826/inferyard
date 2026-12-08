@@ -14,7 +14,7 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
 用户给出任务时，先核对以下最小输入（缺省按默认值推进，不反复打断）：
 
 - **模型来源**：HuggingFace URL（最常见）、ModelScope URL，或 `models/catalog.json` 中已有 `artifact_id`
-- **目标引擎与节点**：`llama-cpp`（跨三端）、`mlx-lm` / `vllm-metal`（macOS Apple Silicon）、`strata`（PolyStrata）；未指定节点时按硬件适配矩阵自动选择
+- **目标引擎与节点**：`llama-cpp`（跨三端）、`mlx-lm`（macOS Apple Silicon）、`vllm`（目录引擎 ID 为 `vllm`，Apple Silicon 专用版传 `--engine vllm-metal` 或手动补 `platforms: {"Darwin": ["metal"]}`）、`strata`（PolyStrata）；未指定节点时按硬件适配矩阵自动选择
 - **测评口径（默认）**：`zh-smoke` 门禁 + `zh-core` 主测、`reasoning_mode=off`、上下文 `8192`（Windows 8 GiB VRAM 混合模型可按需降为 `4096`）
 
 ## Phase 0：切分支与 HF → ModelScope 镜像优先入册（本机）
@@ -30,18 +30,21 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
      --source "<hf_url>" \
      --model "<family_id>" \
      --artifact-id "<artifact_id>" \
-     --engine "<llama-cpp|mlx-lm|vllm|strata>" \
+     --engine "<llama-cpp|mlx-lm|vllm|vllm-metal|strata>" \
      --quantization "<Q4_K_M|4bit|...>" \
      --models-dir models/
    ```
 
+   （若已提前知道跨组织 ModelScope 镜像链接，首次即可附带 `--mirror-source "<ms_url>"`。）
+
    查看返回 JSON 中的 `mirror_probe` 与 `preferred_source`：
-   - **`mirror_probe.status == "matched"`**：已自动写入 `sources.hf` + `sources.modelscope`（各自 pin `revision`），且 `preferred_source.platform == "modelscope"`。
+   - **`mirror_probe.status == "matched"` / `"explicit"`**：已自动写入 `sources.hf` + `sources.modelscope`（各自 pin `revision`），且 `preferred_source.platform == "modelscope"`。
+   - **`mirror_probe.status == "probe_failed"`**（429 限流或网络/服务端瞬态故障）：先排查或重试探测，不要误判为无镜像。
    - **`mirror_probe.status == "not_found"`**（常见于 ModelScope 挂在不同组织名下，如 `LLM-Research/...`、原厂组织或搬运仓库）：
      1. 主动检索 `modelscope.cn` 查找同模型镜像；
-     2. 用 `inferyard model resolve --source "<candidate_ms_url>"` 核对文件/目录名与字节数一致性（单文件 GGUF/NInfer 必须字节严格相等；目录仓库允许 ModelScope 同步元数据带来的极小字节差）；
-     3. 确认一致后，用 `--mirror-source "<candidate_ms_url>"` 重新执行 `catalog add`（或在 `models/catalog.json` 补全 `sources.modelscope`），保证双源同时落盘。
-   - **确实无一致镜像 / `size_mismatch` / `size_unverified`**：明确向用户汇报「ModelScope 未命中一致镜像，降级走 HuggingFace」，仅保留 `sources.hf`。
+     2. 用 `inferyard model resolve --source "<candidate_ms_url>"` 核对文件/目录运行必需文件与字节数一致性（单文件须两侧字节已知且严格相等；目录须所有运行必需文件相对路径与大小完全一致）；
+     3. 确认一致后，直接向 `models/catalog.json` 中刚创建的条目补全 `sources.modelscope`（同一 `artifact_id` 不可重复跑 `catalog add`），重跑 `inferyard catalog verify`，并在 Phase 1 使用该候选镜像解析出的 `pinned_url` 下载。
+   - **确实无一致镜像 / `size_mismatch` / `size_unverified` / `assets_mismatch` / `assets_unverified`**：明确向用户汇报「ModelScope 未命中一致镜像，降级走 HuggingFace」，仅保留 `sources.hf`。
 3. **补齐目录元数据**：检查 `models/catalog.json` 新条目的 `intents`、`capabilities`、`platforms`、中英 `summary` 与估算内存；运行 `inferyard catalog verify --models-dir models/` 确认通过。
 4. **锁定本轮下载源**：记录 `preferred_source.pinned_url`——有已核验 ModelScope 镜像时**一律走 ModelScope**，仅无镜像时走 HF。
 
@@ -56,11 +59,11 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
    - 缺模型时**直接传 Phase 0 锁定的 pinned URL**（远端节点已装 CLI 尚不含本地未发版的新 `artifact_id`）：
 
      ```bash
-     inferyard model acquire --source "<preferred_pinned_url>" --out <models_dir> --resume
+     inferyard model acquire --source "<preferred_pinned_url>" --out <models_dir>/<artifact_id> --resume
      ```
 
      PolyStrata 模型走 `inferyard model acquire-polystrata --model-source modelscope ...`（无 MS 镜像时改用 `huggingface`）；
-   - 执行 `inferyard assets scan --engine-root <engines_dir> --models-root <models_dir> --include-engine-meta` 回传真实引擎与模型绝对路径。
+   - 执行 `inferyard assets scan --engine-root <engines_dir> --models-root <models_dir> --include-engine-meta` 回传真实引擎与模型绝对路径（`--models-root` 指向父目录 `<models_dir>`）。
 
 ## Phase 2：生成计划与三端并发正式批测
 
@@ -76,12 +79,12 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
    - Windows 16 GB RAM 节点带 `--no-mmap`，在可观测 `nvidia-smi` 的壳环境启动，遇旧 `HostLock` 先核验无残留进程再清理；
    - 退出码 `2`（预检或环境阻塞）修复后用**同一计划、同一 `--out`** 续跑，不要清空目录；
    - 若慢节点（如 Linux CPU 跑大模型）耗时远长于其他端，可在用户同意下**先收割已完成节点提 PR**，慢节点完成后再补交。
-4. **回收产物**：各端回传 `matrix-summary.json` 以及伴随的 `report/studio.json`（用于读取六类分项得分与真实进程内存）。
+4. **回收产物**：各端回传 `matrix-summary.json` 以及伴随的 `report/studio.json`，在本机保持同节点相对布局存放（`<run_root>/<run_id>/<node>/matrix-summary.json` 与 `<run_root>/<run_id>/<node>/report/studio.json`），不修改节点原始证据。
 
 ## Phase 3：证据入库、校准推荐与更新报告（本机）
 
 1. **导入实测证据**：
-   对每端回收的 `matrix-summary.json`（或伴随 `studio.json`）运行：
+   多端批测结果**一律通过 `matrix-summary.json` 导入**（`import-evidence` 会自动读取同目录下的伴随 `report/studio.json` 补齐后端信息；**禁止跳过 `matrix-summary.json` 直接把伴随 `studio.json` 传给 `import-evidence`**，否则会绕过 `below_speed_floor` 速度门槛）：
 
    ```bash
    inferyard catalog import-evidence --report <node>/matrix-summary.json --models-dir models/

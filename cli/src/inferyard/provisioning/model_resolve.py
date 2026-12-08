@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import SplitResult, parse_qsl, quote, urlsplit
 
 import httpx
@@ -10,6 +11,7 @@ import httpx
 from inferyard.contracts.json_digest import JSONRecord, JSONValue
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError
+from inferyard.platforms.model_assets import is_asset
 from inferyard.provisioning.preparation_io import (
     classify_http_status, failure_details, PreparationError,
 )
@@ -220,30 +222,62 @@ def _resolve_modelscope_revision(
     )
 
 
-def _probe_directory_bytes(
+def _extract_tree_items(payload: JSONValue, platform: str) -> list[JSONRecord] | None:
+    if platform == "huggingface" and isinstance(payload, list):
+        return [i for i in payload if isinstance(i, dict) and i.get("type") == "file"]
+    if platform == "modelscope" and isinstance(payload, dict):
+        if (files := extract_modelscope_files(payload)) is not None:
+            return [i for i in files if isinstance(i, dict) and i.get("Type") in (None, "blob", "file")]
+    return None
+
+
+def _rel_tree_path(item: JSONRecord, platform: str, subpath: str) -> str | None:
+    raw = item.get("path") if platform == "huggingface" else item.get("Path")
+    if not isinstance(raw, str) or not raw:
+        return None
+    if not subpath:
+        return raw
+    prefix = f"{subpath}/"
+    return raw[len(prefix) :] if raw.startswith(prefix) else None
+
+
+def _summarize_tree_items(
+    items: list[JSONRecord], platform: str, subpath: str,
+) -> tuple[int | None, dict[str, int] | None]:
+    total = 0
+    assets: dict[str, int] = {}
+    assets_complete = True
+    for item in items:
+        rel = _rel_tree_path(item, platform, subpath)
+        if rel is None:
+            continue
+        sz = extract_tree_item_size(item, platform)
+        if sz is not None:
+            total += sz
+        if is_asset(Path(rel)):
+            if sz is None or sz <= 0:
+                assets_complete = False
+            else:
+                assets[rel] = sz
+    return (total if total > 0 else None), (assets if assets_complete and assets else None)
+
+
+def _probe_directory_summary(
     client: httpx.Client, parsed: ResolvableModelSource, revision: str, headers: dict[str, str]
-) -> int | None:
+) -> tuple[int | None, dict[str, int] | None]:
     resp = client.get(build_tree_api_url(parsed.platform, parsed.repository, revision, parsed.path), headers=headers)
     if resp.status_code in (401, 403, 404, 429):
         raise _resolve_err("probe", classify_http_status(resp.status_code))
     if resp.status_code != 200:
-        return None
+        return None, None
     try:
         payload = strict_json_loads(resp.text)
     except ContractError, ValueError:
-        return None
-    if parsed.platform == "huggingface" and isinstance(payload, list):
-        items = [i for i in payload if isinstance(i, dict) and i.get("type") == "file"]
-    elif parsed.platform == "modelscope" and isinstance(payload, dict) and (files := extract_modelscope_files(payload)) is not None:
-        prefix = f"{parsed.path}/" if parsed.path else ""
-        items = [
-            i for i in files
-            if isinstance(i, dict) and (not prefix or (isinstance(i.get("Path"), str) and i["Path"].startswith(prefix)))
-        ]
-    else:
-        return None
-    total = sum(sz for item in items if (sz := extract_tree_item_size(item, parsed.platform)) is not None)
-    return total if total > 0 else None
+        return None, None
+    items = _extract_tree_items(payload, parsed.platform)
+    if items is None:
+        return None, None
+    return _summarize_tree_items(items, parsed.platform, parsed.path)
 
 
 def _probe_download_bytes(client: httpx.Client, download_url: str, headers: dict[str, str]) -> int | None:
@@ -255,7 +289,7 @@ def _probe_download_bytes(client: httpx.Client, download_url: str, headers: dict
     return parse_content_length(resp.headers)
 
 
-def _resolve_with_client(client: httpx.Client, parsed: ResolvableModelSource, token: str | None) -> dict:
+def _resolve_with_client(client: httpx.Client, parsed: ResolvableModelSource, token: str | None) -> JSONRecord:
     already_pinned = bool(REVISION.fullmatch(parsed.ref))
     auth = {"Authorization": f"Bearer {token}"} if token is not None else {}
     api_headers = {"Accept": "application/json", **auth}
@@ -271,12 +305,13 @@ def _resolve_with_client(client: httpx.Client, parsed: ResolvableModelSource, to
     if parsed.kind == "directory":
         suffix = f"/{quote(parsed.path, safe='/')}" if parsed.path else ""
         src = parse_directory_source(f"https://{parsed.host}/{parsed.repository}/tree/{revision}{suffix}")
+        total_bytes, directory_assets = _probe_directory_summary(client, parsed, revision, api_headers)
         return {
             "definition": "model-resolve.v1", "kind": "directory", "platform": src.platform,
             "repository": src.repository, "revision": src.revision, "path": src.subpath,
             "pinned_url": src.pinned_url, "download_url": src.pinned_url,
             "filename": (src.subpath or src.repository).rsplit("/", 1)[-1],
-            "bytes": _probe_directory_bytes(client, parsed, revision, api_headers),
+            "bytes": total_bytes, "directory_assets": directory_assets,
             "already_pinned": already_pinned, "model_requests_sent": 0,
         }
 
@@ -308,117 +343,3 @@ def resolve_model_url(
         timeout_factory=_timeout, http_error_reason=_RESOLVE_FAILED,
         http_error_stage="resolve", handle_os_error=False,
     )
-
-
-_DIR_MIRROR_TOLERANCE_BYTES = 1 << 20  # 1 MiB for ModelScope metadata/README sync diffs
-
-
-def resolved_kind(resolved: JSONRecord) -> str:
-    """Infer normalized artifact kind ('directory', 'gguf', or 'ninfer') from a resolve payload."""
-    raw = str(resolved.get("kind") or "").strip().lower()
-    if raw in ("directory", "gguf", "ninfer"):
-        return raw
-    path = str(resolved.get("path") or "").lower()
-    if path.endswith(".ninfer"):
-        return "ninfer"
-    return "gguf" if path.endswith(".gguf") else "directory"
-
-
-def mirror_sizes_compatible(kind: str, primary_bytes: int | None, mirror_bytes: int | None) -> bool:
-    """Verify primary and mirror sizes match (exact for files, tight metadata tolerance for dirs)."""
-    if not isinstance(primary_bytes, int) or isinstance(primary_bytes, bool) or primary_bytes <= 0:
-        return True
-    if not isinstance(mirror_bytes, int) or isinstance(mirror_bytes, bool) or mirror_bytes <= 0:
-        return False
-    if kind == "directory":
-        tolerance = max(_DIR_MIRROR_TOLERANCE_BYTES, int(primary_bytes * 0.001))
-        return abs(mirror_bytes - primary_bytes) <= tolerance
-    return mirror_bytes == primary_bytes
-
-
-def build_modelscope_mirror_url(resolved: JSONRecord) -> str | None:
-    """Build the same-repo ModelScope mirror candidate URL for a resolved HuggingFace source."""
-    if str(resolved.get("platform") or "") != "huggingface":
-        return None
-    repo = str(resolved.get("repository") or "").strip("/")
-    if not repo or "/" not in repo:
-        return None
-    kind = resolved_kind(resolved)
-    rel_path = str(resolved.get("path") or "").strip("/")
-    if kind == "directory":
-        suffix = f"/tree/master/{quote(rel_path, safe='/')}" if rel_path else ""
-        return f"https://modelscope.cn/models/{repo}{suffix}"
-    if not rel_path:
-        return None
-    return f"https://modelscope.cn/models/{repo}/resolve/master/{quote(rel_path, safe='/')}"
-
-
-def _positive_int(value: JSONValue) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return None
-
-
-def _check_mirror_equivalence(
-    resolved: JSONRecord, mirror: JSONRecord, kind: str, checked_url: str,
-) -> JSONRecord | None:
-    if resolved_kind(mirror) != kind:
-        return {"status": "kind_mismatch", "checked_url": checked_url}
-    primary_bytes = _positive_int(resolved.get("bytes"))
-    if primary_bytes is None:
-        return None
-    mirror_bytes = _positive_int(mirror.get("bytes"))
-    if mirror_bytes is None:
-        return {
-            "status": "size_unverified",
-            "checked_url": checked_url,
-            "primary_bytes": primary_bytes,
-            "mirror_bytes": mirror.get("bytes"),
-        }
-    if not mirror_sizes_compatible(kind, primary_bytes, mirror_bytes):
-        return {
-            "status": "size_mismatch",
-            "checked_url": checked_url,
-            "primary_bytes": primary_bytes,
-            "mirror_bytes": mirror_bytes,
-        }
-    return None
-
-
-def probe_modelscope_mirror(
-    resolved: JSONRecord,
-    *,
-    timeout_seconds: int | float = 30,
-    proxy_origin: str | None = None,
-    client: httpx.Client | None = None,
-) -> tuple[JSONRecord | None, JSONRecord]:
-    """Probe the canonical same-repo ModelScope mirror for a resolved HuggingFace model."""
-    if str(resolved.get("platform") or "") != "huggingface":
-        return None, {"status": "skipped", "reason": "primary_not_huggingface"}
-    candidate_url = build_modelscope_mirror_url(resolved)
-    if candidate_url is None:
-        return None, {"status": "skipped", "reason": "unmappable_source"}
-    kind = resolved_kind(resolved)
-    try:
-        mirror = resolve_model_url(
-            candidate_url,
-            kind=kind,
-            token_env=None,
-            timeout_seconds=timeout_seconds,
-            proxy_origin=proxy_origin,
-            client=client,
-        )
-    except PreparationError as exc:
-        return None, {
-            "status": "not_found",
-            "checked_url": candidate_url,
-            "reason": exc.reason,
-            "details": exc.details,
-        }
-    if mismatch := _check_mirror_equivalence(resolved, mirror, kind, candidate_url):
-        return None, mismatch
-    return mirror, {
-        "status": "matched",
-        "checked_url": candidate_url,
-        "pinned_url": mirror["pinned_url"],
-    }
