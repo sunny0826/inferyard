@@ -61,17 +61,32 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage:")
 	_, _ = fmt.Fprintln(w, "  inferyardd --version")
 	_, _ = fmt.Fprintln(w, "  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]")
+	_, _ = fmt.Fprintln(w, "  inferyardd node connect [--state-dir DIR] [--migration-id ID] [--probe-timeout DUR]")
 	_, _ = fmt.Fprintln(w, "  inferyardd status [--socket PATH] [--state-dir DIR]")
 	_, _ = fmt.Fprintln(w, "  inferyardd service <list|start|stop> [flags]")
 	_, _ = fmt.Fprintln(w, "  inferyardd job <list|enqueue|cancel> [flags]")
 }
 
 func runNodeCommand(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "serve" {
-		_, _ = fmt.Fprintln(stderr, "usage: inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]")
+	if len(args) == 0 {
+		printNodeUsage(stderr)
 		return 1
 	}
-	return runNodeServe(args[1:], stdout, stderr)
+	switch args[0] {
+	case "serve":
+		return runNodeServe(args[1:], stdout, stderr)
+	case "connect":
+		return runNodeConnect(args[1:], stdout, stderr)
+	default:
+		printNodeUsage(stderr)
+		return 1
+	}
+}
+
+func printNodeUsage(w io.Writer) {
+	_, _ = fmt.Fprintln(w, "usage:")
+	_, _ = fmt.Fprintln(w, "  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]")
+	_, _ = fmt.Fprintln(w, "  inferyardd node connect [--state-dir DIR] [--migration-id ID] [--probe-timeout DUR]")
 }
 
 func runNodeServe(args []string, stdout, stderr io.Writer) int {

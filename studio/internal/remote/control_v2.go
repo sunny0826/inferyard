@@ -187,7 +187,7 @@ func buildControlV2Attach(nodeID string, conn *tls.Conn, reader *bufio.Reader, p
 	info.NodeID = nodeID
 	info.RemoteAddr = conn.RemoteAddr().String()
 	if info.Transport == "" {
-		info.Transport = "mtls-v2"
+		info.Transport = "mtls"
 	}
 	now := time.Now()
 	info.ConnectedAt = now
