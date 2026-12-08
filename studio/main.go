@@ -30,6 +30,99 @@ func main() {
 	os.Exit(runMain())
 }
 
+func resolveStudioVersion() (string, bool) {
+	version := strings.TrimSpace(studioVersionRaw)
+	if version == "" || strings.ContainsAny(version, "\r\n") {
+		log.Print("studio/VERSION must contain one version")
+		return "", false
+	}
+	return version, true
+}
+
+func runMCPStdioBridge(ctx context.Context, options startupOptions) int {
+	if err := mcp.RunStdioBridge(ctx, mcp.BridgeOptions{EndpointPath: options.mcpEndpointFile}, os.Stdin, os.Stdout, os.Stderr); err != nil {
+		log.Print(err)
+		return 1
+	}
+	return 0
+}
+
+func shutdownStudio(service *core.Service, mcpServer *mcp.LocalServer, status devStatusReporter) bool {
+	if mcpServer != nil {
+		mcpCloseCtx, mcpStop := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := mcpServer.Close(mcpCloseCtx); err != nil {
+			log.Printf("Studio MCP shutdown: %v", err)
+		}
+		mcpStop()
+	}
+	shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+	if err := service.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Studio shutdown: %v", err)
+		status.report("shutdown_failed", err.Error())
+		return false
+	}
+	status.report("stopped", "")
+	return true
+}
+
+func startDesktopUI(ctx context.Context, service *core.Service, status devStatusReporter) {
+	var (
+		tray        *desktop.TrayController
+		navigate    func(string)
+		requestQuit func()
+	)
+	suppress := pages.New(ctx, service, "", pages.WindowHooks{
+		BindTray: func(win *mygo.Window) func(bool) error {
+			tray = desktop.NewTrayController(desktop.TrayConfig{
+				Window:  win,
+				ToolTip: win.Title(),
+				OnQuit: func() {
+					if requestQuit != nil {
+						requestQuit()
+						return
+					}
+					mygo.App.Quit()
+				},
+				Logf: log.Printf,
+			})
+			return tray.SetEnabled
+		},
+		MinimizeToTray: func() error { return tray.MinimizeToTray() },
+		RestoreFromTray: func() {
+			if tray != nil {
+				tray.RestoreWindow()
+			}
+		},
+		OnLocaleChanged: func(string) {
+			if tray != nil {
+				tray.RefreshLocale()
+			}
+		},
+		BindTrayControls: func(nav func(string), quit func()) {
+			navigate = nav
+			requestQuit = quit
+		},
+	})
+	desktop.StartTrayStatusBridgeWithOptions(ctx, service, tray, desktop.TrayBridgeOptions{
+		OnNavigate: func(page string) {
+			if tray != nil {
+				tray.RestoreWindow()
+			}
+			if navigate != nil {
+				navigate(page)
+			}
+		},
+	})
+	service.SetUpdateQuitHook(func() { mygo.App.Quit() })
+	service.StartBackgroundUpdateCheck()
+	service.StartBackgroundEngineUpdateCheck()
+	desktop.SubscribeWithFilter(ctx, service.Bus, suppress, func(message desktop.Message) error {
+		return mygo.NewNotification(mygo.NotificationOptions{Title: message.Title, Body: message.Body}).Show()
+	}, log.Printf)
+	status.report("ready", "")
+}
+
 func runMain() (exitCode int) {
 	options, err := parseOptions(os.Args[1:], os.Stderr)
 	if err != nil {
@@ -39,20 +132,15 @@ func runMain() (exitCode int) {
 		log.Print(err)
 		return 2
 	}
-	version := strings.TrimSpace(studioVersionRaw)
-	if version == "" || strings.ContainsAny(version, "\r\n") {
-		log.Print("studio/VERSION must contain one version")
+	version, ok := resolveStudioVersion()
+	if !ok {
 		return 1
 	}
 	core.Version = version
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if options.mcpMode {
-		if err := mcp.RunStdioBridge(ctx, mcp.BridgeOptions{EndpointPath: options.mcpEndpointFile}, os.Stdin, os.Stdout, os.Stderr); err != nil {
-			log.Print(err)
-			return 1
-		}
-		return 0
+		return runMCPStdioBridge(ctx, options)
 	}
 	mygo.App.SetLanguages(l10n.SupportedLanguages()...)
 	if runDebugUI(ctx, options) {
@@ -74,82 +162,14 @@ func runMain() (exitCode int) {
 	}
 	service.StartAutoEnvironmentSetup()
 	defer func() {
-		if mcpServer != nil {
-			mcpCloseCtx, mcpStop := context.WithTimeout(context.Background(), 5*time.Second)
-			if err := mcpServer.Close(mcpCloseCtx); err != nil {
-				log.Printf("Studio MCP shutdown: %v", err)
-			}
-			mcpStop()
-		}
-		shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		defer stop()
-		if err := service.Shutdown(shutdownCtx); err != nil {
-			log.Printf("Studio shutdown: %v", err)
-			status.report("shutdown_failed", err.Error())
+		if !shutdownStudio(service, mcpServer, status) {
 			exitCode = 1
-			return
 		}
-		status.report("stopped", "")
 	}()
 	if windowStates != nil {
 		mygo.App.SetWindowStateStore(windowStates)
 	}
-	runApp(ctx, func() {
-		var (
-			tray        *desktop.TrayController
-			navigate    func(string)
-			requestQuit func()
-		)
-		suppress := pages.New(ctx, service, "", pages.WindowHooks{
-			BindTray: func(win *mygo.Window) func(bool) error {
-				tray = desktop.NewTrayController(desktop.TrayConfig{
-					Window:  win,
-					ToolTip: win.Title(),
-					OnQuit: func() {
-						if requestQuit != nil {
-							requestQuit()
-							return
-						}
-						mygo.App.Quit()
-					},
-					Logf: log.Printf,
-				})
-				return tray.SetEnabled
-			},
-			MinimizeToTray: func() error { return tray.MinimizeToTray() },
-			RestoreFromTray: func() {
-				if tray != nil {
-					tray.RestoreWindow()
-				}
-			},
-			OnLocaleChanged: func(string) {
-				if tray != nil {
-					tray.RefreshLocale()
-				}
-			},
-			BindTrayControls: func(nav func(string), quit func()) {
-				navigate = nav
-				requestQuit = quit
-			},
-		})
-		desktop.StartTrayStatusBridgeWithOptions(ctx, service, tray, desktop.TrayBridgeOptions{
-			OnNavigate: func(page string) {
-				if tray != nil {
-					tray.RestoreWindow()
-				}
-				if navigate != nil {
-					navigate(page)
-				}
-			},
-		})
-		service.SetUpdateQuitHook(func() { mygo.App.Quit() })
-		service.StartBackgroundUpdateCheck()
-		service.StartBackgroundEngineUpdateCheck()
-		desktop.SubscribeWithFilter(ctx, service.Bus, suppress, func(message desktop.Message) error {
-			return mygo.NewNotification(mygo.NotificationOptions{Title: message.Title, Body: message.Body}).Show()
-		}, log.Printf)
-		status.report("ready", "")
-	})
+	runApp(ctx, func() { startDesktopUI(ctx, service, status) })
 	return exitCode
 }
 

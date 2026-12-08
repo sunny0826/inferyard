@@ -202,38 +202,47 @@ func isLocalRuntimeEvent(ev Event) bool {
 		strings.HasPrefix(ev.Type, "job.")
 }
 
+func hasAnyField(fields map[string]json.RawMessage, keys ...string) bool {
+	for _, key := range keys {
+		if _, ok := fields[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyRemoteNodeUpdated(targetID string, raw json.RawMessage) (relevant bool, connectivityResync bool) {
+	nodeID, fields, ok := decodeEventFields(raw)
+	if !ok || nodeID == "" {
+		return true, true
+	}
+	if nodeID != targetID {
+		return false, false
+	}
+	if hasAnyField(fields, "online", "record") {
+		return true, true
+	}
+	if hasAnyField(fields, "services", "jobs") {
+		return true, false
+	}
+	return !hasAnyField(fields, "device", "assets"), false
+}
+
+func isRemoteRuntimeEventPrefix(eventType string) bool {
+	return strings.HasPrefix(eventType, "node.service.") ||
+		strings.HasPrefix(eventType, "node.job.") ||
+		strings.HasPrefix(eventType, "job.")
+}
+
 func classifyRemoteRuntimeEvent(targetID string, ev Event) (relevant bool, connectivityResync bool) {
 	if ev.Type == "node.updated" {
-		nodeID, fields, ok := decodeEventFields(ev.Data)
-		if !ok || nodeID == "" {
-			return true, true
-		}
-		if nodeID != targetID {
-			return false, false
-		}
-		if _, hasOnline := fields["online"]; hasOnline {
-			return true, true
-		}
-		if _, hasRecord := fields["record"]; hasRecord {
-			return true, true
-		}
-		if _, hasServices := fields["services"]; hasServices {
-			return true, false
-		}
-		if _, hasJobs := fields["jobs"]; hasJobs {
-			return true, false
-		}
-		_, hasDevice := fields["device"]
-		_, hasAssets := fields["assets"]
-		return !hasDevice && !hasAssets, false
+		return classifyRemoteNodeUpdated(targetID, ev.Data)
 	}
-	if strings.HasPrefix(ev.Type, "node.service.") || strings.HasPrefix(ev.Type, "node.job.") || strings.HasPrefix(ev.Type, "job.") {
-		nodeID, _, ok := decodeEventFields(ev.Data)
-		if !ok || nodeID == "" || nodeID == targetID {
-			return true, false
-		}
+	if !isRemoteRuntimeEventPrefix(ev.Type) {
+		return false, false
 	}
-	return false, false
+	nodeID, _, ok := decodeEventFields(ev.Data)
+	return !ok || nodeID == "" || nodeID == targetID, false
 }
 
 // NodeRuntimeGuard serializes client-side commits of authoritative NodeRuntimeSlice

@@ -12,8 +12,19 @@ import (
 	"inferyard/studio/internal/inferyard"
 )
 
-func New(ctx context.Context, service *core.Service, page string, hooks ...WindowHooks) func(core.Event) bool {
-	ctx, cancel := context.WithCancel(ctx)
+type busWakeUpdate struct {
+	events          []core.Event
+	cliSnap         cliRecoverySnapshot
+	nodeSnap        nodeStateSnapshot
+	openAdd         bool
+	clearRemoteExcl bool
+}
+
+func (u busWakeUpdate) hasWork() bool {
+	return len(u.events) > 0 || u.cliSnap.valid || u.nodeSnap.valid || u.openAdd || u.clearRemoteExcl
+}
+
+func newViewState(ctx context.Context, service *core.Service, page string) (*viewState, string, bool) {
 	title := "InferYard Studio"
 	if paths := service.BoundPaths(); paths != nil {
 		title = paths.WindowTitle
@@ -48,6 +59,10 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 	if service != nil {
 		s.bindNodeReadAPI(service)
 	}
+	return s, title, initTray
+}
+
+func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initTray bool, cancel context.CancelFunc) {
 	shell := sidebar.NewShell(s.shellOptions(title))
 	w := shell.Window()
 	s.shell, s.win = shell, w
@@ -77,7 +92,64 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 		s.waitMinimizeToTrayPersist()
 		s.waitKeepServicesPersist()
 	})
-	wake, off, cursor := service.Bus.Subscribe()
+}
+
+func (s *viewState) captureBusWakeUpdate(events []core.Event, reset bool) busWakeUpdate {
+	var cliSnap cliRecoverySnapshot
+	if eventsMayRecoverCLI(events, reset) {
+		cliSnap = s.captureCLIRecoverySnapshot()
+	}
+	syncNodes, syncReports, openAdd, clearRemoteExcl := nodeEventsPlan(events)
+	var nodeSnap nodeStateSnapshot
+	if syncNodes {
+		nodeSnap = s.captureNodeStateSnapshot(syncReports)
+	} else if syncReports {
+		nodeSnap = s.captureUnifiedReportsSnapshot()
+	}
+	return busWakeUpdate{
+		events: events, cliSnap: cliSnap, nodeSnap: nodeSnap,
+		openAdd: openAdd, clearRemoteExcl: clearRemoteExcl,
+	}
+}
+
+func (s *viewState) applyBusWakeUpdate(ctx context.Context, u busWakeUpdate) {
+	if ctx.Err() != nil {
+		return
+	}
+	if u.cliSnap.valid {
+		s.applyCLIRecoverySnapshot(u.cliSnap)
+	}
+	if len(u.events) > 0 {
+		s.ingestCoreEvents(u.events)
+	}
+	if u.openAdd {
+		s.nodes.addOpen = true
+	}
+	if u.clearRemoteExcl {
+		s.nodes.remoteReportExclusivities = nil
+	}
+	s.applyNodeStateSnapshot(u.nodeSnap)
+}
+
+func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint64, bool) {
+	events, reset, next := s.service.Bus.After(cursor)
+	update := s.captureBusWakeUpdate(events, reset)
+	if update.hasWork() {
+		if ctx.Err() != nil {
+			return next, false
+		}
+		s.updateView(func() { s.applyBusWakeUpdate(ctx, update) })
+	}
+	if mask := refreshMaskFor(events, reset); mask != refreshNone {
+		s.refreshMask(mask)
+	} else if len(events) > 0 {
+		s.pollRuntimeSliceSerialized()
+	}
+	return next, true
+}
+
+func (s *viewState) startEventBusLoop(ctx context.Context) {
+	wake, off, cursor := s.service.Bus.Subscribe()
 	go func() {
 		defer off()
 		s.bootstrap()
@@ -87,51 +159,21 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 			case <-ctx.Done():
 				return
 			case <-wake:
-				events, reset, next := service.Bus.After(cursor)
-				cursor = next
-				var cliSnap cliRecoverySnapshot
-				if eventsMayRecoverCLI(events, reset) {
-					cliSnap = s.captureCLIRecoverySnapshot()
-				}
-				syncNodes, syncReports, openAdd, clearRemoteExcl := nodeEventsPlan(events)
-				var nodeSnap nodeStateSnapshot
-				if syncNodes {
-					nodeSnap = s.captureNodeStateSnapshot(syncReports)
-				} else if syncReports {
-					nodeSnap = s.captureUnifiedReportsSnapshot()
-				}
-				if len(events) > 0 || cliSnap.valid || nodeSnap.valid || openAdd || clearRemoteExcl {
-					batch, snap, nSnap := events, cliSnap, nodeSnap
-					if ctx.Err() != nil {
-						return
-					}
-					s.updateView(func() {
-						if ctx.Err() != nil {
-							return
-						}
-						if snap.valid {
-							s.applyCLIRecoverySnapshot(snap)
-						}
-						if len(batch) > 0 {
-							s.ingestCoreEvents(batch)
-						}
-						if openAdd {
-							s.nodes.addOpen = true
-						}
-						if clearRemoteExcl {
-							s.nodes.remoteReportExclusivities = nil
-						}
-						s.applyNodeStateSnapshot(nSnap)
-					})
-				}
-				if mask := refreshMaskFor(events, reset); mask != refreshNone {
-					s.refreshMask(mask)
-				} else if len(events) > 0 {
-					s.pollRuntimeSliceSerialized()
+				var ok bool
+				cursor, ok = s.handleEventBusWake(ctx, cursor)
+				if !ok {
+					return
 				}
 			}
 		}
 	}()
+}
+
+func New(ctx context.Context, service *core.Service, page string, hooks ...WindowHooks) func(core.Event) bool {
+	ctx, cancel := context.WithCancel(ctx)
+	s, title, initTray := newViewState(ctx, service, page)
+	s.bindWindowLifecycle(title, hooks, initTray, cancel)
+	s.startEventBusLoop(ctx)
 	return s.shouldSuppressOSNotification
 }
 
