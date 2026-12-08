@@ -68,6 +68,7 @@ const (
 	EventJobProgress     = "job.progress"
 	EventDeviceUpdated   = "device.updated"
 	EventDownloadUpdated = "download.updated"
+	EventPeerSuperseded  = "peer.superseded"
 )
 
 type PairingOption string

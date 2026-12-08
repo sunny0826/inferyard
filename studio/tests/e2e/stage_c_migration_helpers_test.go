@@ -293,6 +293,11 @@ func pairStageCNodeIntoStateDir(t *testing.T, svc *core.Service, hub remote.Hub,
 
 func setupStageCHarness(t *testing.T, targetVersion string, failSwitch bool) *stageCHarness {
 	t.Helper()
+	return setupStageCHarnessWithMode(t, targetVersion, failSwitch, "default")
+}
+
+func setupStageCHarnessWithMode(t *testing.T, targetVersion string, failSwitch bool, autostartMode string) *stageCHarness {
+	t.Helper()
 	env, svc, hub, _, agentHostDir := setupLoopbackHub(t, targetVersion)
 	migHub, ok := hub.(remote.MigrationHub)
 	if !ok {
@@ -311,10 +316,14 @@ func setupStageCHarness(t *testing.T, targetVersion string, failSwitch bool) *st
 	nodeID := pairStageCNodeIntoStateDir(t, svc, hub, stateDir)
 	writeStageCServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
 
-	t.Cleanup(func() { cleanupCandidateFromMigrationFile(stateDir) })
+	t.Cleanup(func() {
+		cleanupCandidateFromMigrationFile(stateDir)
+		cleanupAgentPIDFile(stateDir)
+	})
 	argv := append(append([]string{pyExe}, pyPrefix...), runnerPath,
 		"--mode", "agent", "--state-dir", stateDir, "--hub", hub.Addr(),
 		"--autostart-dir", autostartDir, "--binary-path", builtBin, "--target-version", targetVersion,
+		"--autostart-mode", autostartMode,
 	)
 	if failSwitch {
 		argv = append(argv, "--fail-switch-autostart")
@@ -332,6 +341,20 @@ func setupStageCHarness(t *testing.T, targetVersion string, failSwitch bool) *st
 	return &stageCHarness{
 		stateDir: stateDir, autostartDir: autostartDir, settingsPath: env.Settings,
 		svc: svc, hub: hub, migHub: migHub, nodeID: nodeID, echo: echo, pyAgent: pyAgent,
+	}
+}
+
+func cleanupAgentPIDFile(stateDir string) {
+	raw, err := os.ReadFile(filepath.Join(stateDir, "agent.pid"))
+	if err != nil {
+		return
+	}
+	var pid int64
+	if _, scanErr := fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &pid); scanErr != nil || pid <= 1 {
+		return
+	}
+	if ticks, err := proctree.StartTicks(pid); err == nil && ticks > 0 {
+		terminateVerifiedPID(pid, ticks, 2*time.Second)
 	}
 }
 

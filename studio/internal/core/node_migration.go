@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/remote"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -83,14 +82,13 @@ type migrateRollbackParams struct {
 }
 
 type resolvedMigrationPlan struct {
-	migHub               remote.MigrationHub
-	migrationID          string
-	targetVersion        string
-	proxy                string
-	probeTimeout         time.Duration
-	enableAutostart      bool
-	expectedServiceIDs   []string
-	preservedDisplayName string
+	migHub             remote.MigrationHub
+	migrationID        string
+	targetVersion      string
+	proxy              string
+	probeTimeout       time.Duration
+	enableAutostart    bool
+	expectedServiceIDs []string
 }
 
 func (s *Service) MigrateNodeRuntime(ctx context.Context, nodeID string, req NodeRuntimeMigrationRequest) (NodeRuntimeMigrationResult, *ApiError) {
@@ -154,18 +152,14 @@ func (m *NodeManager) prepareNodeMigration(nodeID string, req NodeRuntimeMigrati
 	if apiErr != nil {
 		return resolvedMigrationPlan{}, apiErr
 	}
-	m.mu.RLock()
-	preservedName := m.records[nodeID].DisplayName
-	m.mu.RUnlock()
 	return resolvedMigrationPlan{
-		migHub:               migHub,
-		migrationID:          migrationID,
-		targetVersion:        targetVersion,
-		proxy:                strings.TrimSpace(req.Proxy),
-		probeTimeout:         clampMigrationProbeTimeout(req.ProbeTimeout),
-		enableAutostart:      req.EnableAutostart,
-		expectedServiceIDs:   slices.Clone(req.ExpectedServiceIDs),
-		preservedDisplayName: preservedName,
+		migHub:             migHub,
+		migrationID:        migrationID,
+		targetVersion:      targetVersion,
+		proxy:              strings.TrimSpace(req.Proxy),
+		probeTimeout:       clampMigrationProbeTimeout(req.ProbeTimeout),
+		enableAutostart:    req.EnableAutostart,
+		expectedServiceIDs: slices.Clone(req.ExpectedServiceIDs),
 	}, nil
 }
 
@@ -365,7 +359,7 @@ func (m *NodeManager) commitNodeMigration(
 		)
 	}
 	autostartMode := strings.TrimSpace(switchResp.Autostart.Mode)
-	finalName := m.preserveNodeAfterMigration(nodeID, plan.preservedDisplayName, autostartMode)
+	finalName := m.preserveNodeAfterMigration(nodeID, autostartMode)
 	adopted := status.AdoptedServices
 	if len(adopted) == 0 {
 		adopted = candidate.AdoptedServices
@@ -381,21 +375,18 @@ func (m *NodeManager) commitNodeMigration(
 	}, nil
 }
 
-func (m *NodeManager) preserveNodeAfterMigration(nodeID, preservedDisplayName, autostartMode string) string {
+func (m *NodeManager) preserveNodeAfterMigration(nodeID, autostartMode string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.records[nodeID]
 	if !ok || rec.Revoked {
-		return preservedDisplayName
-	}
-	if preservedDisplayName != "" {
-		rec.DisplayName = preservedDisplayName
+		return ""
 	}
 	if autostartMode != "" {
 		installed := autostartMode != "none"
 		rec.AutostartInstalled = &installed
+		m.records[nodeID] = rec
 	}
-	m.records[nodeID] = rec
 	_ = m.persistLocked()
 	return rec.DisplayName
 }
@@ -459,24 +450,4 @@ func migrationHubError(migrationID string, err error) *ApiError {
 	}
 	apiErr.Details["migration_id"] = migrationID
 	return apiErr
-}
-
-func nodeManualUpgradeCommand(target string) string {
-	return "uv tool install --python 3.15 --upgrade inferyard==" + strings.TrimPrefix(strings.TrimSpace(target), "v") + " && inferyard agent run"
-}
-
-func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target string) *ApiError {
-	if failure.Code == "cancelled" && ctx.Err() == nil {
-		return Err("node_upgrade_timeout")
-	}
-	if failure.Code != "cli_upgrade_unsupported" {
-		return failure
-	}
-	out := *failure
-	out.Details = maps.Clone(failure.Details)
-	if out.Details == nil {
-		out.Details = map[string]any{}
-	}
-	out.Details["manual_command"] = nodeManualUpgradeCommand(target)
-	return &out
 }

@@ -23,11 +23,18 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
-const echoHelperEnv = "INFERYARD_REMOTENODE_ECHO_HELPER"
+const (
+	echoHelperEnv   = "INFERYARD_REMOTENODE_ECHO_HELPER"
+	bridgeHelperEnv = "INFERYARD_REMOTENODE_BRIDGE_HELPER"
+)
 
 func TestMain(m *testing.M) {
 	if os.Getenv(echoHelperEnv) == "1" {
 		runEchoHelperProcess()
+		os.Exit(0)
+	}
+	if os.Getenv(bridgeHelperEnv) == "1" {
+		runBridgeHelperProcess()
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -180,6 +187,8 @@ func startPairedHubHarness(t *testing.T) *pairedHubHarness {
 	hub, err := remote.NewHub(remote.HubConfig{
 		DataDir:        t.TempDir(),
 		ListenAddr:     "127.0.0.1:0",
+		TunnelPortMin:  18200,
+		TunnelPortMax:  18299,
 		CandidateHosts: []string{"127.0.0.1"},
 	})
 	if err != nil {

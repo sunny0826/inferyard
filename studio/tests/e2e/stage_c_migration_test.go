@@ -28,6 +28,9 @@ func TestStageCRealCrossProcessMigrationLoop(t *testing.T) {
 	if _, apiErr := h.svc.RenameNode(h.nodeID, "Real Stage C Node"); apiErr != nil {
 		t.Fatalf("RenameNode: %+v", apiErr)
 	}
+	if _, devErr := h.svc.RefreshNodeDevice(context.Background(), h.nodeID); devErr != nil {
+		t.Fatalf("RefreshNodeDevice before migration: %+v", devErr)
+	}
 
 	tun, apiErr := h.svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
 		NodeID: h.nodeID, ServiceID: "svc-llama", RemotePort: h.echo.port,
@@ -122,6 +125,12 @@ func TestStageCRealCrossProcessMigrationLoop(t *testing.T) {
 	})
 	if probe, probeErr := h.svc.ProbeNode(context.Background(), h.nodeID); probeErr != nil || !probe.Online {
 		t.Fatalf("ProbeNode on migrated v2 node failed: probe=%+v err=%+v", probe, probeErr)
+	}
+	if dev, devErr := h.svc.RefreshNodeDevice(context.Background(), h.nodeID); devErr != nil || len(dev.Snapshot) == 0 {
+		t.Fatalf("RefreshNodeDevice on migrated Go v2 peer failed: dev=%+v err=%+v", dev, devErr)
+	}
+	if runtime.GOOS == "darwin" {
+		assertRecordedAutostartCommands(t, h.autostartDir, "plutil", "launchctl bootout", "launchctl bootstrap")
 	}
 	snap, snapErr := h.svc.Node(h.nodeID)
 	if snapErr != nil || snap.Record.DisplayName != "Real Stage C Node" {

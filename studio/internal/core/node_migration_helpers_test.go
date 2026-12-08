@@ -40,8 +40,9 @@ type migTestEnv struct {
 }
 
 type migV1Hooks struct {
-	onStage  func(raw map[string]any, migID string) (runningIDs []string, rpcErr *remote.RPCError)
-	onSwitch func(raw map[string]any, migID string) (mode string, rpcErr *remote.RPCError)
+	cliVersion string
+	onStage    func(raw map[string]any, migID string) (runningIDs []string, rpcErr *remote.RPCError)
+	onSwitch   func(raw map[string]any, migID string) (mode string, rpcErr *remote.RPCError)
 }
 
 type migTestV1Node struct {
@@ -124,8 +125,11 @@ func assertMigEcho(t *testing.T, conn net.Conn, payload []byte) {
 	}
 }
 
-func pairRealTestNode(t *testing.T, svc *Service, hub remote.Hub) (string, *tls.Config) {
+func pairRealTestNode(t *testing.T, svc *Service, hub remote.Hub, cliVersion string) (string, *tls.Config) {
 	t.Helper()
+	if cliVersion == "" {
+		cliVersion = "1.2.3"
+	}
 	session, apiErr := svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{})
 	mustAPI(t, apiErr)
 
@@ -136,7 +140,7 @@ func pairRealTestNode(t *testing.T, svc *Service, hub remote.Hub) (string, *tls.
 	must(t, err)
 	hello, _ := json.Marshal(map[string]any{
 		"code": session.Code, "hostname": "gpu-v1", "os": "linux", "arch": "amd64",
-		"platform": "linux/amd64", "cli_version": "1.2.3",
+		"platform": "linux/amd64", "cli_version": cliVersion,
 	})
 	_, err = conn.Write(append(hello, '\n'))
 	must(t, err)
@@ -187,6 +191,10 @@ func pairRealTestNode(t *testing.T, svc *Service, hub remote.Hub) (string, *tls.
 
 func startMigV1Node(t *testing.T, hub remote.Hub, tlsCfg *tls.Config, nodeID, echoAddr string, hooks migV1Hooks) *migTestV1Node {
 	t.Helper()
+	cliVer := hooks.cliVersion
+	if cliVer == "" {
+		cliVer = "1.2.3"
+	}
 	conn, err := tls.Dial("tcp", hub.Addr(), tlsCfg)
 	must(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
@@ -195,8 +203,8 @@ func startMigV1Node(t *testing.T, hub remote.Hub, tlsCfg *tls.Config, nodeID, ec
 	hello, _ := json.Marshal(migTestWireFrame{
 		Event: remote.EventHello,
 		Data: json.RawMessage(fmt.Sprintf(
-			`{"node_id":%q,"hostname":"gpu-v1","os":"linux","arch":"amd64","platform":"linux/amd64","cli_version":"1.2.3"}`,
-			nodeID,
+			`{"node_id":%q,"hostname":"gpu-v1","os":"linux","arch":"amd64","platform":"linux/amd64","cli_version":%q}`,
+			nodeID, cliVer,
 		)),
 	})
 	_, err = conn.Write(append(hello, '\n'))
@@ -248,7 +256,11 @@ func (n *migTestV1Node) handleFrame(hubAddr string, tlsCfg *tls.Config, echoAddr
 	}
 	switch frame.Method {
 	case remote.MethodNodePing:
-		n.writeFrame(migTestWireFrame{ID: frame.ID, Result: json.RawMessage(`{"ok":true,"cli_version":"1.2.3"}`)})
+		cliVer := hooks.cliVersion
+		if cliVer == "" {
+			cliVer = "1.2.3"
+		}
+		n.writeFrame(migTestWireFrame{ID: frame.ID, Result: json.RawMessage(fmt.Sprintf(`{"ok":true,"cli_version":%q}`, cliVer))})
 	case remote.MethodNodeDeviceCheck:
 		n.writeFrame(migTestWireFrame{ID: frame.ID, Result: json.RawMessage(`{"snapshot":{"cpu_model":"Test CPU"}}`)})
 	case remote.MethodNodeAssetsScan:
@@ -411,11 +423,26 @@ func newRealMigrationEnv(t *testing.T, hooks migV1Hooks) *migTestEnv {
 	t.Cleanup(func() { _ = svc.Shutdown(context.Background()) })
 
 	echoAddr, echoPort := startMigEchoServer(t)
-	nodeID, tlsCfg := pairRealTestNode(t, svc, hub)
+	nodeID, tlsCfg := pairRealTestNode(t, svc, hub, hooks.cliVersion)
 	v1 := startMigV1Node(t, hub, tlsCfg, nodeID, echoAddr, hooks)
 	waitForRemoteNodeState(t, svc, nodeID, func(s NodeSnapshot) bool { return s.Online })
 	return &migTestEnv{
 		svc: svc, hub: hub, migHub: hub.(remote.MigrationHub), nodeID: nodeID,
 		tlsCfg: tlsCfg, echoAddr: echoAddr, echoPort: echoPort, v1: v1,
 	}
+}
+
+func (e *migTestEnv) spawnV2Async(t *testing.T, migID, hostname string) <-chan *migTestV2Candidate {
+	ch := make(chan *migTestV2Candidate, 1)
+	go func() {
+		ch <- startMigV2Candidate(t, e.hub.Addr(), e.tlsCfg, remote.ControlV2Hello{
+			NodePeerInfo: remote.NodePeerInfo{
+				NodeID: e.nodeID, Hostname: hostname, OS: "linux", Arch: "amd64",
+				Platform: "linux/amd64", CLIVersion: "1.2.4",
+			},
+			ProtocolVersion: remote.ProtocolVersionV2,
+			MigrationID:     migID,
+		}, "")
+	}()
+	return ch
 }

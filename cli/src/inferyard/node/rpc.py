@@ -84,15 +84,16 @@ class NodeRPC:
         *,
         migrator: RuntimeMigrator | None = None,
     ) -> None:
-        self.state_dir = state_dir
+        resolved = state_dir.expanduser().resolve()
+        self.state_dir = resolved
         self.supervisor = supervisor
         self.jobs = jobs
         self.downloads = downloads
         self.migrator = migrator
-        self.model_roots = ModelRoots(state_dir, state_dir / "workspace")
-        self._apply_workspace(*load_workspaces(state_dir))
+        self.model_roots = ModelRoots(resolved, resolved / "workspace")
+        self._apply_workspace(*load_workspaces(resolved))
         self.restart_requested = False
-        self.upgrade_task: asyncio.Future | None = None
+        self.upgrade_task: asyncio.Future[dict[str, str]] | None = None
 
     def _apply_workspace(self, current: Path, previous: list[Path]) -> None:
         self.workspace, self.previous_workspaces = current, previous
@@ -142,11 +143,15 @@ class NodeRPC:
         except (OSError, RuntimeError) as exc:
             raise RPCError("operation_failed", sanitize_text(str(exc), limit=512, single_line=True) or type(exc).__name__) from exc
 
-    async def _cli_upgrade(self, params: dict):
+    async def _cli_upgrade(self, params: JSONRecord) -> dict[str, str]:
         from inferyard.node.cli_upgrade import upgrade_cli
 
         self._require_idle()
-        task = asyncio.ensure_future(asyncio.to_thread(upgrade_cli, params, uv_path=self._joined_uv()))
+        task = asyncio.ensure_future(
+            asyncio.to_thread(
+                upgrade_cli, params, uv_path=self._joined_uv(), state_dir=self.state_dir
+            )
+        )
         task.add_done_callback(self._upgrade_finished)
         self.upgrade_task = task
         OWNED_UPGRADE.set(task)

@@ -53,7 +53,11 @@ type ServiceRecord struct {
 	EnginePath              string  `json:"engine_path,omitempty"`
 	Family                  string  `json:"family,omitempty"`
 	Adapter                 string  `json:"adapter,omitempty"`
+	ContextSize             *int    `json:"context_size,omitempty"`
+	LanAccess               bool    `json:"lan_access,omitempty"`
+	Command                 string  `json:"command,omitempty"`
 	ServedModel             string  `json:"served_model,omitempty"`
+	MemoryBytes             *int64  `json:"memory_bytes,omitempty"`
 	ExitCode                *int    `json:"exit_code,omitempty"`
 	Crashed                 bool    `json:"crashed"`
 	ForcedTerminationReason *string `json:"forced_termination_reason,omitempty"`
@@ -132,6 +136,12 @@ func (s *ReceiptStore) ListServices() []ServiceRecord {
 		out = append(out, s.reconcileLiveStatus(rec))
 	}
 	return out
+}
+
+// Refresh re-scans <state_dir>/services/*/receipt.json from disk and returns
+// the latest live-reconciled service records.
+func (s *ReceiptStore) Refresh() []ServiceRecord {
+	return s.ListServices()
 }
 
 // AllowsTunnelPort reports whether port may be dialed over a reverse tunnel:

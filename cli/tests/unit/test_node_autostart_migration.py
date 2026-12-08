@@ -226,7 +226,7 @@ def test_autostart_custom_command_killmode_and_roundtrip_all_platforms(tmp_path:
     fb_mgr.restore(snap, activate=False)
     assert (fb_state / "start-agent.sh").read_bytes() == orig_script
 
-    # Linux systemd switch activates ONLY daemon-reload (never stop/restart).
+    # Linux systemd switch activates daemon-reload AND enable (never stop/restart).
     sd_state, sd_dir = tmp_path / "linux-sd", tmp_path / "sd-units"
     sd_calls: list[list[str]] = []
     sd_mgr = autostart.AutostartManager(
@@ -241,10 +241,14 @@ def test_autostart_custom_command_killmode_and_roundtrip_all_platforms(tmp_path:
     autostart.installation_marker(sd_state, sd_mgr.install(activate=False))
     sd_snap = sd_mgr.snapshot()
     sd_mgr.switch_command(custom_cmd, activate=True)
-    assert sd_calls == [["systemctl", "--user", "daemon-reload"]]
+    assert sd_calls == [
+        ["systemctl", "--user", "daemon-reload"],
+        ["systemctl", "--user", "enable", "inferyard-agent.service"],
+    ]
     sd_mgr.restore(sd_snap, activate=True)
     assert sd_calls == [
         ["systemctl", "--user", "daemon-reload"],
+        ["systemctl", "--user", "enable", "inferyard-agent.service"],
         ["systemctl", "--user", "daemon-reload"],
     ]
 
@@ -282,3 +286,138 @@ def test_autostart_custom_command_killmode_and_roundtrip_all_platforms(tmp_path:
     assert "inferyardd" in reg_store[autostart.WINDOWS_RUN_VALUE]
     win_mgr.restore(win_snap, activate=True)
     assert reg_store[autostart.WINDOWS_RUN_VALUE] == orig_reg_val
+
+
+def test_autostart_switch_restore_and_finalize_handoff_all_platforms(tmp_path: Path) -> None:
+    custom_cmd = [str(tmp_path / "bin" / "inferyardd"), "node", "connect", "--state-dir", str(tmp_path)]
+
+    # 1. Linux systemd previously uninstalled: enable on switch, disable before daemon-reload on restore,
+    #    and restart --no-block on finalize_handoff.
+    sd_state, sd_dir = tmp_path / "sd-fresh", tmp_path / "sd-units"
+    sd_calls: list[tuple[list[str], bool]] = []
+
+    def sd_runner(cmd: list[str], *, check: bool = False, **_k) -> subprocess.CompletedProcess[str]:
+        sd_calls.append((list(cmd), check))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    sd_mgr = autostart.AutostartManager(
+        sd_state, system="Linux", directories={"systemd": sd_dir}, runner=sd_runner
+    )
+    fresh_snap = sd_mgr.snapshot()
+    assert fresh_snap["installed"] is False
+    sd_mgr.switch_command(custom_cmd, activate=True)
+    assert sd_calls == [
+        (["systemctl", "--user", "daemon-reload"], True),
+        (["systemctl", "--user", "enable", "inferyard-agent.service"], True),
+    ]
+    sd_calls.clear()
+    sd_mgr.restore(fresh_snap, activate=True)
+    assert sd_calls == [
+        (["systemctl", "--user", "disable", "inferyard-agent.service"], False),
+        (["systemctl", "--user", "daemon-reload"], False),
+    ]
+    assert not (sd_dir / "inferyard-agent.service").exists()
+
+    sd_calls.clear()
+    sd_mgr.switch_command(custom_cmd, activate=True)
+    sd_calls.clear()
+    handoff_sd = sd_mgr.finalize_handoff(activate=True)
+    assert handoff_sd["handed_off"] is True and handoff_sd["mode"] == "systemd_user"
+    assert sd_calls == [(["systemctl", "--user", "restart", "--no-block", "inferyard-agent.service"], True)]
+
+    # 2. Linux background_script: finalize_handoff removes stale agent.pid before invoking start-agent.sh.
+    fb_state = tmp_path / "fb-handoff"
+    fb_calls: list[tuple[list[str], bool, bool]] = []
+
+    def fb_runner(cmd: list[str], *, check: bool = False, **_k) -> subprocess.CompletedProcess[str]:
+        fb_calls.append((list(cmd), check, (fb_state / "agent.pid").exists()))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    fb_mgr = autostart.AutostartManager(
+        fb_state, system="Linux", directories={"fallback": fb_state}, runner=fb_runner
+    )
+    fb_mgr.switch_command(custom_cmd, activate=True)
+    (fb_state / "agent.pid").write_text("99999\n", encoding="utf-8")
+    handoff_fb = fb_mgr.finalize_handoff(activate=True)
+    assert handoff_fb["handed_off"] is True and handoff_fb["mode"] == "background_script"
+    assert fb_calls == [([str(fb_state / "start-agent.sh")], True, False)]
+
+    # 3. Darwin launch_agent: plutil -lint during switch, bootout + bootstrap during finalize_handoff.
+    mac_state, launch_dir = tmp_path / "mac-handoff", tmp_path / "LaunchAgents"
+    mac_calls: list[tuple[list[str], bool]] = []
+
+    def mac_runner(cmd: list[str], *, check: bool = False, **_k) -> subprocess.CompletedProcess[str]:
+        mac_calls.append((list(cmd), check))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    mac_mgr = autostart.AutostartManager(
+        mac_state, system="Darwin", directories={"launch_agents": launch_dir}, runner=mac_runner
+    )
+    plist_path = launch_dir / "io.inferyard.agent.plist"
+    mac_mgr.switch_command(custom_cmd, activate=True)
+    assert mac_calls == [(["plutil", "-lint", str(plist_path)], True)]
+    mac_calls.clear()
+    handoff_mac = mac_mgr.finalize_handoff(activate=True)
+    domain = f"gui/{autostart._uid()}"
+    assert handoff_mac["handed_off"] is True and handoff_mac["mode"] == "launch_agent"
+    assert mac_calls == [
+        (["launchctl", "bootout", domain, str(plist_path)], False),
+        (["launchctl", "bootstrap", domain, str(plist_path)], True),
+    ]
+
+    # 4. Windows registry_run: finalize_handoff returns cleanly.
+    win_mgr2 = autostart.AutostartManager(
+        tmp_path / "win-handoff", system="Windows", registry_key=r"HKCU\Software\TestRun"
+    )
+    handoff_win = win_mgr2.finalize_handoff(activate=True)
+    assert handoff_win["handed_off"] is True and handoff_win["mode"] == "registry_run"
+
+
+def test_agent_triggers_autostart_finalize_handoff_once_after_commit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from inferyard.node.agent import NodeAgent
+
+    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    state_dir = tmp_path / "agent-handoff"
+    state_dir.mkdir()
+    launch_dir = tmp_path / "LaunchAgents"
+    calls: list[list[str]] = []
+
+    def fake_runner(cmd: list[str], **_k) -> subprocess.CompletedProcess[str]:
+        calls.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    mgr = autostart.AutostartManager(
+        state_dir, system="Darwin", directories={"launch_agents": launch_dir}, runner=fake_runner
+    )
+    switched = mgr.switch_command(
+        [str(state_dir / "runtime" / "1.0.0" / "inferyardd"), "node", "connect", "--state-dir", str(state_dir)],
+        activate=False,
+    )
+    (state_dir / "migration.json").write_text(
+        json.dumps({
+            "migration_id": "mig-handoff",
+            "state": "committed",
+            "autostart_activate": True,
+            "autostart_switched": switched,
+        }),
+        encoding="utf-8",
+    )
+
+    async def run_once() -> None:
+        agent = NodeAgent(state_dir, autostart=mgr)
+        try:
+            await agent.run()
+        finally:
+            await agent.close(stop_services=False)
+
+    asyncio.run(run_once())
+    assert len(calls) == 2 and calls[0][:2] == ["launchctl", "bootout"] and calls[1][:2] == ["launchctl", "bootstrap"]
+    doc = json.loads((state_dir / "migration.json").read_text(encoding="utf-8"))
+    assert doc["autostart_handed_off"] is True
+
+    # Running again after handoff does NOT re-kick launchctl.
+    calls.clear()
+    asyncio.run(run_once())
+    assert calls == []

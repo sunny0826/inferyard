@@ -19,6 +19,7 @@ from inferyard._io import atomic_write_json, sync_directory
 from inferyard.errors import PreflightError
 from inferyard.node._common import check_no_symlink_ancestors, now_iso, read_json_dict
 from inferyard.node.autostart import AutostartManager
+from inferyard.node.credentials import ensure_python_executable
 from inferyard.node.diagnostics import sanitize_text
 from inferyard.node.rpc import RPCError
 from inferyard.node.runtime_artifact import (
@@ -61,7 +62,8 @@ type TicksFn = Callable[[int], int]
 
 
 def is_migration_committed(state_dir: Path, migration_id: str | None = None) -> bool:
-    doc = read_json_dict(state_dir / MIGRATION_FILENAME, allow_symlink=False)
+    resolved = state_dir.expanduser().resolve()
+    doc = read_json_dict(resolved / MIGRATION_FILENAME, allow_symlink=False)
     if doc is None or doc.get("state") != "committed":
         return False
     return migration_id is None or doc.get("migration_id") == migration_id
@@ -124,8 +126,8 @@ class RuntimeMigrator:
         terminator: TerminatorFn | None = None,
         ticks_fn: TicksFn | None = None,
     ) -> None:
-        self.state_dir = state_dir
-        self.autostart = autostart or AutostartManager(state_dir)
+        self.state_dir = state_dir.expanduser().resolve()
+        self.autostart = autostart or AutostartManager(self.state_dir)
         self._fetcher = fetcher
         self._spawner = spawner
         self._terminator = terminator or _default_terminate
@@ -214,31 +216,9 @@ class RuntimeMigrator:
         ):
             raise RPCError("migration_in_progress", "another runtime migration is already active")
 
-    def stage_and_probe(
-        self, params: JSONRecord, *, running_service_ids: list[str]
-    ) -> JSONRecord:
-        reject_forbidden_params(params)
-        migration_id = validate_migration_id(params.get("migration_id"))
-        target_version = normalize_target_version(params.get("target_version"))
-        raw_proxy = params.get("proxy") if "proxy" in params else params.get("proxy_origin")
-        proxy = validate_proxy(raw_proxy)
-        probe_timeout = validate_probe_timeout(params.get("probe_timeout"))
-        self._ensure_stage_allowed(migration_id)
-
-        target_os, target_arch = resolve_platform_target()
-        staged_binary = self._stage_verified_binary(target_version, target_os, target_arch, proxy)
-        autostart_snapshot = self.autostart.snapshot()
-        doc: JSONRecord = {
-            "migration_id": migration_id,
-            "state": "staged",
-            "target_version": target_version,
-            "staged_binary": str(staged_binary),
-            "state_dir": str(self.state_dir),
-            "autostart_snapshot": autostart_snapshot,
-            "updated_at": now_iso(),
-        }
-        self._write_state(doc)
-
+    def _spawn_candidate(
+        self, staged_binary: Path, migration_id: str, probe_timeout: str, doc: JSONRecord
+    ) -> tuple[int, int, Path]:
         log_path = self.state_dir / "runtime" / f"candidate-{migration_id}.log"
         command = [
             str(staged_binary),
@@ -263,7 +243,35 @@ class RuntimeMigrator:
             self._write_state(doc)
             detail = sanitize_text(str(exc), limit=256, single_line=True) or type(exc).__name__
             raise RPCError("candidate_start_failed", detail) from exc
+        return pid, ticks, log_path
 
+    def stage_and_probe(
+        self, params: JSONRecord, *, running_service_ids: list[str]
+    ) -> JSONRecord:
+        reject_forbidden_params(params)
+        migration_id = validate_migration_id(params.get("migration_id"))
+        target_version = normalize_target_version(params.get("target_version"))
+        raw_proxy = params.get("proxy") if "proxy" in params else params.get("proxy_origin")
+        proxy = validate_proxy(raw_proxy)
+        probe_timeout = validate_probe_timeout(params.get("probe_timeout"))
+        self._ensure_stage_allowed(migration_id)
+
+        target_os, target_arch = resolve_platform_target()
+        staged_binary = self._stage_verified_binary(target_version, target_os, target_arch, proxy)
+        python_executable = ensure_python_executable(self.state_dir)
+        autostart_snapshot = self.autostart.snapshot()
+        doc: JSONRecord = {
+            "migration_id": migration_id,
+            "state": "staged",
+            "target_version": target_version,
+            "staged_binary": str(staged_binary),
+            "state_dir": str(self.state_dir),
+            "python_executable": python_executable,
+            "autostart_snapshot": autostart_snapshot,
+            "updated_at": now_iso(),
+        }
+        self._write_state(doc)
+        pid, ticks, log_path = self._spawn_candidate(staged_binary, migration_id, probe_timeout, doc)
         doc.update(
             state="candidate_started",
             candidate_pid=pid,
@@ -331,7 +339,12 @@ class RuntimeMigrator:
                 detail = sanitize_text(str(exc), limit=512, single_line=True) or type(exc).__name__
                 raise RPCError("autostart_switch_failed", detail) from exc
 
-        doc.update(state="autostart_switched", autostart_switched=switched, updated_at=now_iso())
+        doc.update(
+            state="autostart_switched",
+            autostart_switched=switched,
+            autostart_activate=activate,
+            updated_at=now_iso(),
+        )
         self._write_state(doc)
         return {"migration_id": migration_id, "state": "autostart_switched", "autostart": switched}
 

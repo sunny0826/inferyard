@@ -78,6 +78,43 @@ def test_upgrade_refuses_outside_uv_tool_env_and_prefers_joined_uv(tmp_path, mon
     assert {cmd[0] for cmd, _ in calls2} == {str(joined)}
 
 
+def test_upgrade_unsupported_reports_non_default_state_dir_and_omits_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    calls = []
+    custom_dir = tmp_path / "custom-node"
+    with pytest.raises(RPCError) as custom_err:
+        cli_upgrade.upgrade_cli(
+            {"version": "0.0.28"},
+            state_dir=custom_dir,
+            runner=_runner(tmp_path, calls),
+            uv_finder=lambda: "uv",
+        )
+    assert custom_err.value.code == "cli_upgrade_unsupported"
+    assert custom_err.value.details == {"state_dir": str(custom_dir.resolve())}
+
+    # NodeRPC forwards its resolved state_dir to upgrade_cli.
+    monkeypatch.setattr(cli_upgrade, "find_uv", lambda: "uv")
+    monkeypatch.setattr(cli_upgrade.subprocess, "run", _runner(tmp_path, calls))
+    rpc = NodeRPC(custom_dir, FakeSupervisor(), FakeJobs())
+    with pytest.raises(RPCError) as rpc_err:
+        asyncio.run(rpc.call("node.cli_upgrade", {"version": "0.0.28"}))
+    assert rpc_err.value.code == "cli_upgrade_unsupported"
+    assert rpc_err.value.details == {"state_dir": str(custom_dir.resolve())}
+
+    # Default ~/.inferyard/node omits details["state_dir"].
+    default_dir = (Path.home() / ".inferyard" / "node").resolve()
+    with pytest.raises(RPCError) as default_err:
+        cli_upgrade.upgrade_cli(
+            {"version": "0.0.28"},
+            state_dir=default_dir,
+            runner=_runner(tmp_path, calls),
+            uv_finder=lambda: "uv",
+        )
+    assert default_err.value.code == "cli_upgrade_unsupported"
+    assert default_err.value.details is None
+    assert "details" not in default_err.value.as_dict()
+
+
 def test_upgrade_failure_reports_uv_error_and_rejects_bad_input(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "inferyard"))
     with pytest.raises(RPCError) as failure:

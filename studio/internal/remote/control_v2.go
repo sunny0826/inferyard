@@ -2,6 +2,7 @@ package remote
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
@@ -226,9 +227,35 @@ func (h *hub) attachDirectControlV2(attach controlV2Attach) {
 		return
 	}
 	if previous != nil {
-		_ = previous.Close()
+		notifyAndCloseSupersededPeer(previous)
 	}
 	peer.run()
+}
+
+const supersededFlushTimeout = 250 * time.Millisecond
+
+func notifyAndCloseSupersededPeer(previous controlPeer) {
+	prevV2, ok := previous.(*controlV2Peer)
+	if !ok {
+		_ = previous.Close()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), supersededFlushTimeout)
+	defer cancel()
+	err := prevV2.enqueueHigh(ctx, ControlV2Frame{
+		Type:   ControlV2FrameEvent,
+		Event:  EventPeerSuperseded,
+		Reason: "superseded",
+	})
+	if err == nil {
+		timer := time.NewTimer(supersededFlushTimeout)
+		select {
+		case <-prevV2.done:
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+	_ = prevV2.Close()
 }
 
 func (h *hub) installDirectControlV2Peer(nodeID string, peerCerts []*x509.Certificate, peer *controlV2Peer) (controlPeer, bool) {

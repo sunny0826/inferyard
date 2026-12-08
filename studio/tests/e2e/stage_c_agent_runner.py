@@ -50,8 +50,19 @@ def _run_echo_server() -> int:
     return 0
 
 
+def _record_command(commands_file: Path, command: list[str]) -> None:
+    commands_file.parent.mkdir(parents=True, exist_ok=True)
+    recorded: list[list[str]] = []
+    if commands_file.is_file():
+        recorded = json.loads(commands_file.read_text(encoding="utf-8"))
+    recorded.append(list(command))
+    commands_file.write_text(json.dumps(recorded), encoding="utf-8")
+
+
 def _make_isolated_runner(autostart_dir: Path):
     reg_file = autostart_dir / "windows_run.json"
+    commands_file = autostart_dir / "commands.json"
+    fallback_script = (autostart_dir / "start-agent.sh").resolve()
 
     def _runner(
         command: list[str],
@@ -62,6 +73,7 @@ def _make_isolated_runner(autostart_dir: Path):
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         _ = (capture_output, text, timeout)
+        _record_command(commands_file, command)
         if command[:2] == ["reg", "add"]:
             val = command[command.index("/d") + 1] if "/d" in command else ""
             autostart_dir.mkdir(parents=True, exist_ok=True)
@@ -77,6 +89,15 @@ def _make_isolated_runner(autostart_dir: Path):
         if command[:2] == ["reg", "delete"]:
             reg_file.unlink(missing_ok=True)
             return subprocess.CompletedProcess(command, 0, "", "")
+        if command[:2] == ["plutil", "-lint"]:
+            return subprocess.run(command, check=check, capture_output=True, text=True, timeout=timeout)
+        if command[:2] in (["launchctl", "bootout"], ["launchctl", "bootstrap"]) or command[:2] == [
+            "systemctl",
+            "--user",
+        ]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if len(command) == 1 and Path(command[0]).resolve() == fallback_script:
+            return subprocess.run(command, check=check, capture_output=True, text=True, timeout=timeout)
         if check:
             raise RuntimeError(f"unexpected system autostart command in E2E: {command!r}")
         return subprocess.CompletedProcess(command, 0, "", "")
@@ -84,12 +105,16 @@ def _make_isolated_runner(autostart_dir: Path):
     return _runner
 
 
-def _build_autostart(state_dir: Path, autostart_dir: Path, *, fail_switch: bool):
+def _build_autostart(
+    state_dir: Path, autostart_dir: Path, *, fail_switch: bool, autostart_mode: str = "default"
+):
     from inferyard.node.autostart import AutostartManager, installation_marker
 
-    system = platform.system()
+    system = "Linux" if autostart_mode == "background_script" else platform.system()
     directories: dict[str, Path] = {}
-    if system == "Darwin":
+    if autostart_mode == "background_script":
+        directories["fallback"] = autostart_dir
+    elif system == "Darwin":
         directories["launch_agents"] = autostart_dir
     elif system == "Linux":
         directories["fallback"] = autostart_dir
@@ -151,7 +176,10 @@ async def _run_agent_async(args: argparse.Namespace) -> int:
     state_dir = Path(args.state_dir)
     autostart_dir = Path(args.autostart_dir)
     autostart_mgr = _build_autostart(
-        state_dir, autostart_dir, fail_switch=bool(args.fail_switch_autostart)
+        state_dir,
+        autostart_dir,
+        fail_switch=bool(args.fail_switch_autostart),
+        autostart_mode=str(args.autostart_mode),
     )
     fetcher = _make_binary_fetcher(Path(args.binary_path), args.target_version)
 
@@ -185,6 +213,7 @@ def main() -> int:
     parser.add_argument("--autostart-dir")
     parser.add_argument("--binary-path")
     parser.add_argument("--target-version", default="1.2.4")
+    parser.add_argument("--autostart-mode", choices=("default", "background_script"), default="default")
     parser.add_argument("--fail-switch-autostart", action="store_true")
     args = parser.parse_args()
     if args.mode == "echo":

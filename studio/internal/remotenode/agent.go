@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"inferyard/studio/internal/core/proctree"
@@ -42,6 +43,7 @@ type AgentOptions struct {
 	WriteTimeout      time.Duration
 	TunnelDialTimeout time.Duration
 	Ops               proctree.Ops
+	PythonExecutable  string
 	CustomRPCHandler  RPCHandlerFunc
 	OnConnected       func(hubAddr string)
 	OnCommitted       func(migrationID string)
@@ -56,6 +58,9 @@ type Agent struct {
 	hubAddrs    []string
 	receipts    *ReceiptStore
 	tunnels     *tunnelTracker
+	bridge      *PythonRPCBridge
+	eventCh     chan remote.ControlV2Frame
+	superseded  atomic.Bool
 	migrationID string
 }
 
@@ -83,14 +88,23 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		AllowedPorts: creds.Config.AllowedTunnelPorts,
 		Ops:          opts.Ops,
 	})
-	return &Agent{
+	agent := &Agent{
 		opts:        opts,
 		creds:       creds,
 		hubAddrs:    hubAddrs,
 		receipts:    receipts,
 		tunnels:     newTunnelTracker(receipts, creds.TLSConfig, opts.TunnelDialTimeout),
+		eventCh:     make(chan remote.ControlV2Frame, 256),
 		migrationID: migID,
-	}, nil
+	}
+	agent.bridge = NewPythonRPCBridge(PythonRPCBridgeOptions{
+		StateDir:               creds.StateDir,
+		PythonExecutable:       opts.PythonExecutable,
+		ConfigPythonExecutable: creds.Config.PythonExecutable,
+		UVPath:                 creds.Config.UVPath,
+		OnEvent:                agent.enqueueEvent,
+	})
+	return agent, nil
 }
 
 // NodeID returns the node identifier loaded from agent_config.json.
@@ -121,6 +135,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	a.superseded.Store(false)
+	defer func() { _ = a.bridge.Close() }()
 	defer a.tunnels.closeAll()
 
 	if a.migrationID != "" {
@@ -129,7 +145,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			return err
 		}
 		a.serveActiveConn(ctx, conn, reader, hubAddr)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || a.superseded.Load() {
 			return nil
 		}
 	}
@@ -228,11 +244,11 @@ func (a *Agent) evaluateMigrationAck(ack remote.ControlV2MigrationAck) (bool, er
 func (a *Agent) runDirectLoop(ctx context.Context) error {
 	backoff := a.initialBackoff()
 	maxBackoff := a.maxBackoff()
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && !a.superseded.Load() {
 		if a.connectAndServeDirect(ctx) {
 			backoff = a.initialBackoff()
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || a.superseded.Load() {
 			return nil
 		}
 		if !sleepWithContext(ctx, backoff) {
@@ -266,17 +282,19 @@ func (a *Agent) serveActiveConn(ctx context.Context, conn *tls.Conn, reader *buf
 	stopWatch := watchContextCloseConn(sessionCtx, conn)
 	writer := newConnWriter(conn, a.writeTimeout())
 	dispatcher := newRPCDispatcher(sessionCtx, a, writer)
+	eventDone := a.startEventWriter(sessionCtx, writer)
 	defer func() {
 		cancelSession()
 		stopWatch()
 		_ = conn.Close()
+		<-eventDone
 		dispatcher.closeAll()
 	}()
 
 	if a.opts.OnConnected != nil {
 		a.opts.OnConnected(hubAddr)
 	}
-	for sessionCtx.Err() == nil {
+	for sessionCtx.Err() == nil && !a.superseded.Load() {
 		_ = conn.SetReadDeadline(time.Now().Add(a.readTimeout()))
 		frame, err := remote.ReadControlV2Frame(reader)
 		if err != nil {
@@ -302,6 +320,10 @@ func (a *Agent) handleActiveFrame(
 		dispatcher.cancel(frame.RequestID)
 	case remote.ControlV2FrameOpenTunnel:
 		a.tunnels.handleOpen(ctx, hubAddr, frame)
+	case remote.ControlV2FrameEvent:
+		if frame.Event == remote.EventPeerSuperseded {
+			a.superseded.Store(true)
+		}
 	}
 }
 

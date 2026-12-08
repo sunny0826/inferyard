@@ -265,10 +265,105 @@ func TestMigrateNodeRuntimeValidationAndUpgradeUnsupportedRecoveryCommand(t *tes
 		t.Fatalf("UpgradeNode cli_upgrade_unsupported = %+v, want manual_command %q", apiErr, wantCmd)
 	}
 	for _, locale := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
-		msg := l10n.Tf(locale, "nodes.upgrade.err.unsupported", "version", "1.2.4")
+		msg := l10n.Tf(locale, "nodes.upgrade.err.unsupported", "command", wantCmd)
 		if !strings.Contains(msg, wantCmd) || strings.Contains(msg, "\n") {
 			t.Fatalf("locale %s unsupported message must include single-line recovery command %q, got %q", locale, wantCmd, msg)
 		}
 	}
+
+	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, &remote.RPCError{
+		Code:    "cli_upgrade_unsupported",
+		Message: "agent is not running from a uv tool install",
+		Details: map[string]any{"state_dir": "/srv/custom-node"},
+	})
+	_, apiErr = svc.UpgradeNode(context.Background(), "gpu")
+	wantCustomCmd := wantCmd + " --state-dir /srv/custom-node"
+	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantCustomCmd {
+		t.Fatalf("UpgradeNode state_dir manual_command = %+v, want %q", apiErr, wantCustomCmd)
+	}
+	if quoted := NodeManualUpgradeCommand("v1.2.4", "/srv/my node"); quoted != wantCmd+" --state-dir '/srv/my node'" {
+		t.Fatalf("quoted state_dir command = %q", quoted)
+	}
+	if quoted := NodeManualUpgradeCommand("1.2.4", "/tmp/o'b"); quoted != wantCmd+` --state-dir '/tmp/o'\''b'` {
+		t.Fatalf("single-quote escaped command = %q", quoted)
+	}
 	_ = hub
+}
+
+func TestMigrateNodeRuntimePreservesConcurrentRenameDuringStage(t *testing.T) {
+	withHubVersion(t, "1.2.4")
+	var env *migTestEnv
+	var v2Ready <-chan *migTestV2Candidate
+	renameErrCh := make(chan *ApiError, 1)
+	env = newRealMigrationEnv(t, migV1Hooks{
+		onStage: func(_ map[string]any, migID string) ([]string, *remote.RPCError) {
+			_, rErr := env.svc.RenameNode(env.nodeID, "new alias")
+			renameErrCh <- rErr
+			v2Ready = env.spawnV2Async(t, migID, "gpu-v2-concurrent")
+			return nil, nil
+		},
+	})
+
+	_, apiErr := env.svc.RenameNode(env.nodeID, "old alias")
+	mustAPI(t, apiErr)
+	res, apiErr := env.svc.MigrateNodeRuntime(context.Background(), env.nodeID, NodeRuntimeMigrationRequest{EnableAutostart: true})
+	mustAPI(t, apiErr)
+	<-v2Ready
+	mustAPI(t, <-renameErrCh)
+
+	if res.PreservedDisplayName != "new alias" {
+		t.Fatalf("expected concurrent rename preserved in result, got %q", res.PreservedDisplayName)
+	}
+	waitForRemoteNodeState(t, env.svc, env.nodeID, func(s NodeSnapshot) bool { return s.Online && s.Record.Hostname == "gpu-v2-concurrent" })
+	snap, apiErr := env.svc.Node(env.nodeID)
+	mustAPI(t, apiErr)
+	if snap.Record.DisplayName != "new alias" {
+		t.Fatalf("in-memory DisplayName clobbered: got %q", snap.Record.DisplayName)
+	}
+	env.svc.nodes.flushPendingPersist()
+	records, _, err := loadNodeStore(filepath.Join(filepath.Dir(env.svc.settingsPath), "nodes.json"))
+	must(t, err)
+	if records[env.nodeID].DisplayName != "new alias" {
+		t.Fatalf("nodes.json DisplayName clobbered: got %q", records[env.nodeID].DisplayName)
+	}
+}
+
+func TestUpgradeNodeCurrentVersionV1ReachesHop2RuntimeMigration(t *testing.T) {
+	withHubVersion(t, "1.2.4")
+	var env *migTestEnv
+	var v2Ready <-chan *migTestV2Candidate
+	env = newRealMigrationEnv(t, migV1Hooks{
+		cliVersion: "1.2.4",
+		onStage: func(_ map[string]any, migID string) ([]string, *remote.RPCError) {
+			v2Ready = env.spawnV2Async(t, migID, "gpu-v2-hop2")
+			return nil, nil
+		},
+	})
+
+	pre, apiErr := env.svc.Node(env.nodeID)
+	mustAPI(t, apiErr)
+	if pre.ProtocolVersion != remote.ProtocolVersion || !pre.NeedsRuntimeMigration {
+		t.Fatalf("expected v1 current node to need runtime migration, got proto=%d needs=%v", pre.ProtocolVersion, pre.NeedsRuntimeMigration)
+	}
+	if !slices.ContainsFunc(env.svc.Nodes(), func(n NodeSnapshot) bool {
+		return n.Record.NodeID == env.nodeID && n.ProtocolVersion == remote.ProtocolVersion && n.NeedsRuntimeMigration
+	}) {
+		t.Fatalf("Nodes() missing v1 migration flag for %s", env.nodeID)
+	}
+
+	rec, apiErr := env.svc.UpgradeNode(context.Background(), env.nodeID)
+	mustAPI(t, apiErr)
+	<-v2Ready
+	if rec.CLIVersion != "1.2.4" {
+		t.Fatalf("expected upgraded record CLI version 1.2.4, got %+v", rec)
+	}
+	post, apiErr := env.svc.Node(env.nodeID)
+	mustAPI(t, apiErr)
+	if post.ProtocolVersion != remote.ProtocolVersionV2 || post.NeedsRuntimeMigration {
+		t.Fatalf("expected v2 migrated snapshot, got proto=%d needs=%v", post.ProtocolVersion, post.NeedsRuntimeMigration)
+	}
+	if _, secondErr := env.svc.UpgradeNode(context.Background(), env.nodeID); secondErr == nil ||
+		secondErr.Code != "conflict" || secondErr.Details["reason"] != "node_upgrade_not_needed" {
+		t.Fatalf("second UpgradeNode on v2 peer must return node_upgrade_not_needed, got %+v", secondErr)
+	}
 }

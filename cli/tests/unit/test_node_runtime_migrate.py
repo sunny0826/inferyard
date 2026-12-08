@@ -7,6 +7,7 @@ import io
 import json
 import os
 import stat
+import sys
 import urllib.request
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import pytest
 from inferyard.contracts import node_protocol as protocol
 from inferyard.node import autostart, cli_upgrade, runtime_migrate
 from inferyard.node.agent import NodeAgent, run_agent
+from inferyard.node.credentials import default_state_dir
 from inferyard.node.rpc import NodeRPC, RPCError
 from inferyard.node.runtime_migrate import (
     RuntimeMigrator,
@@ -279,3 +281,89 @@ def test_agent_exits_cleanly_on_committed_migration_without_stopping_services(
     assert asyncio.run(scenario()) is False and connects == ["localhost:1"] and stopped_services == []
     monkeypatch.setattr(NodeAgent, "run_once", lambda *_a, **_k: pytest.fail("must not connect after commit"))
     assert asyncio.run(run_agent(tmp_path)) is False
+
+
+def test_relative_state_dir_env_resolves_and_spawns_candidate_without_enoent(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("INFERYARD_NODE_STATE_DIR", "node")
+    resolved = default_state_dir()
+    assert resolved.is_absolute() and resolved == (tmp_path / "node").resolve()
+
+    resolved.mkdir(parents=True, exist_ok=True)
+    cfg_path = resolved / "agent_config.json"
+    cfg_path.write_text(json.dumps({"schema_version": 1, "node_id": "n-rel", "hub_addrs": ["127.0.0.1:1"]}), encoding="utf-8")
+
+    target_os = "windows" if os.name == "nt" else ("darwin" if sys.platform == "darwin" else "linux")
+    monkeypatch.setattr(runtime_migrate, "resolve_platform_target", lambda: (target_os, "amd64"))
+    payload = b"#!/bin/sh\nsleep 2\n"
+    fetch, _, _, _ = _make_fetcher("0.6.0", target_os, "amd64", payload)
+
+    rel_dir = Path("node")
+    mgr = autostart.AutostartManager(rel_dir, system="Linux", directories={"fallback": resolved})
+    assert mgr.state_dir == resolved
+
+    migrator = RuntimeMigrator(
+        rel_dir,
+        autostart=mgr,
+        fetcher=fetch,
+        spawner=(lambda cmd, _log: os.getpid()) if os.name == "nt" else None,
+    )
+    assert migrator.state_dir == resolved
+    res = migrator.stage_and_probe(
+        {"migration_id": "mig-rel", "target_version": "0.6.0"}, running_service_ids=[]
+    )
+    try:
+        assert res["state"] == "candidate_started"
+        assert Path(str(res["staged_binary"])).is_absolute()
+        mig_doc = json.loads((resolved / "migration.json").read_text(encoding="utf-8"))
+        assert mig_doc["state_dir"] == str(resolved)
+        assert mig_doc["python_executable"] == sys.executable
+        cfg_doc = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert cfg_doc["python_executable"] == sys.executable
+        switched = migrator.switch_autostart({"migration_id": "mig-rel", "enable_autostart": True, "activate": False})
+        assert switched["state"] == "autostart_switched"
+        mig_doc2 = json.loads((resolved / "migration.json").read_text(encoding="utf-8"))
+        assert mig_doc2["autostart_activate"] is False
+    finally:
+        if os.name != "nt":
+            migrator.rollback({"migration_id": "mig-rel", "activate": False})
+
+
+def test_agent_committed_migration_waits_for_active_tunnel_without_truncation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+
+    async def scenario() -> None:
+        agent = NodeAgent(tmp_path)
+        assert agent.tunnel_drain_timeout is None
+        agent.migration_committed = True
+
+        release = asyncio.Event()
+        completed = False
+
+        async def long_stream() -> None:
+            nonlocal completed
+            await release.wait()
+            completed = True
+
+        tunnel_task = agent._track(long_stream(), tunnel=True)
+        close_task = asyncio.create_task(agent.close(stop_services=False))
+        await asyncio.sleep(0.05)
+        assert not close_task.done() and not tunnel_task.cancelled() and not completed
+
+        release.set()
+        await asyncio.wait_for(close_task, timeout=5)
+        assert completed is True and not tunnel_task.cancelled()
+
+        # Explicit numeric tunnel_drain_timeout is still honored.
+        agent2 = NodeAgent(tmp_path)
+        agent2.migration_committed = True
+        agent2.tunnel_drain_timeout = 0.02
+        stuck = agent2._track(asyncio.Event().wait(), tunnel=True)
+        await asyncio.wait_for(agent2.close(stop_services=False), timeout=5)
+        assert stuck.cancelled()
+
+    asyncio.run(scenario())

@@ -115,7 +115,7 @@ func (d *rpcDispatcher) execute(rpcCtx context.Context, entry *inflightRPC, fram
 	defer d.wg.Done()
 	defer d.unregister(frame.RequestID, entry)
 
-	result, rpcErr := d.agent.invokeRPC(rpcCtx, frame.Method, frame.Params)
+	result, rpcErr := d.agent.invokeRPC(rpcCtx, frame.RequestID, frame.Method, frame.Params)
 	if entry.cancelled.Load() || errors.Is(rpcCtx.Err(), context.Canceled) {
 		d.sendError(frame.RequestID, remote.RPCStateCancelled, &remote.RPCError{
 			Code:    "cancelled",
@@ -156,23 +156,94 @@ func (d *rpcDispatcher) sendError(requestID string, state remote.RPCTerminalStat
 	})
 }
 
-func (a *Agent) invokeRPC(ctx context.Context, method string, params json.RawMessage) (any, *remote.RPCError) {
+var bridgedRPCMethods = map[string]struct{}{
+	remote.MethodNodeDeviceCheck:    {},
+	remote.MethodNodeAssetsScan:     {},
+	remote.MethodNodeModelRootsGet:  {},
+	remote.MethodNodeModelRootsSet:  {},
+	remote.MethodNodeWorkspaceSet:   {},
+	remote.MethodNodeDownloadStart:  {},
+	remote.MethodNodeDownloadList:   {},
+	remote.MethodNodeDownloadCancel: {},
+	remote.MethodNodeAssetDelete:    {},
+	remote.MethodServiceStart:       {},
+	remote.MethodServiceLogs:        {},
+	remote.MethodJobList:            {},
+	remote.MethodJobStart:           {},
+	remote.MethodJobCancel:          {},
+	remote.MethodJobProgress:        {},
+	remote.MethodJobSpeedResult:     {},
+	remote.MethodReportList:         {},
+	remote.MethodReportExport:       {},
+	remote.MethodWorkspaceClean:     {},
+}
+
+func (a *Agent) invokeRPC(ctx context.Context, requestID, method string, params json.RawMessage) (any, *remote.RPCError) {
 	switch method {
 	case remote.MethodNodePing:
 		return a.handleNodePing(), nil
 	case remote.MethodServiceList:
-		return map[string]any{"services": a.receipts.ListServices()}, nil
+		return map[string]any{"services": a.receipts.Refresh()}, nil
 	case remote.MethodServiceStop:
-		return a.handleServiceStop(ctx, params)
+		return a.handleServiceStop(ctx, requestID, params)
 	default:
 		if a.opts.CustomRPCHandler != nil {
 			return a.opts.CustomRPCHandler(ctx, method, params)
+		}
+		if _, bridged := bridgedRPCMethods[method]; bridged {
+			if a.bridge == nil {
+				return nil, &remote.RPCError{
+					Code:    "python_runtime_unavailable",
+					Message: "python RPC bridge is not configured",
+				}
+			}
+			return a.bridge.Call(ctx, requestID, method, params)
 		}
 		return nil, &remote.RPCError{
 			Code:    "method_not_found",
 			Message: "unsupported RPC method: " + method,
 		}
 	}
+}
+
+func (a *Agent) enqueueEvent(frame remote.ControlV2Frame) {
+	if a.eventCh == nil {
+		return
+	}
+	select {
+	case a.eventCh <- frame:
+		return
+	default:
+	}
+	select {
+	case <-a.eventCh:
+	default:
+	}
+	select {
+	case a.eventCh <- frame:
+	default:
+	}
+}
+
+func (a *Agent) startEventWriter(ctx context.Context, writer *connWriter) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case frame := <-a.eventCh:
+				if ctx.Err() != nil {
+					return
+				}
+				if err := writer.writeFrame(frame); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	return done
 }
 
 func (a *Agent) handleNodePing() map[string]any {
@@ -191,7 +262,7 @@ type serviceStopParams struct {
 	TimeoutSeconds float64 `json:"timeout_seconds"`
 }
 
-func (a *Agent) handleServiceStop(ctx context.Context, raw json.RawMessage) (any, *remote.RPCError) {
+func (a *Agent) handleServiceStop(ctx context.Context, requestID string, raw json.RawMessage) (any, *remote.RPCError) {
 	var params serviceStopParams
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &params); err != nil {
@@ -206,10 +277,13 @@ func (a *Agent) handleServiceStop(ctx context.Context, raw json.RawMessage) (any
 		timeout = time.Duration(params.TimeoutSeconds * float64(time.Second))
 	}
 	rec, err := a.receipts.StopService(ctx, params.ServiceID, timeout)
-	if err != nil {
-		return nil, classifyStopError(err)
+	if err == nil {
+		return rec, nil
 	}
-	return rec, nil
+	if errors.Is(err, ErrServiceNotFound) && a.bridge != nil && a.bridge.IsRunning() {
+		return a.bridge.Call(ctx, requestID, remote.MethodServiceStop, raw)
+	}
+	return nil, classifyStopError(err)
 }
 
 func classifyStopError(err error) *remote.RPCError {

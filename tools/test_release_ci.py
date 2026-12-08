@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import sys
@@ -97,6 +98,22 @@ class ReleaseCITests(unittest.TestCase):
         self.assertEqual(fallback["is_self_hosted"], "false")
         self.assertEqual(json.loads(fallback["runner_json"]), "macos-15")
 
+    def _seed_release_assets(self, assets: Path, version: str = "0.0.45") -> dict[str, bytes]:
+        assets.mkdir(parents=True, exist_ok=True)
+        payloads = {
+            f"inferyard-{version}-py3-none-any.whl": b"cli-wheel",
+            f"inferyard-{version}.tar.gz": b"cli-sdist",
+            f"inferyard-studio-v{version}-darwin-arm64.dmg": b"studio-darwin",
+            f"inferyard-studio-v{version}-linux-amd64.tar.gz": b"studio-linux",
+            f"inferyard-studio-v{version}-windows-amd64.exe": b"studio-windows",
+            f"inferyardd-v{version}-darwin-arm64": b"inferyardd-darwin",
+            f"inferyardd-v{version}-linux-amd64": b"inferyardd-linux",
+            f"inferyardd-v{version}-windows-amd64.exe": b"inferyardd-windows",
+        }
+        for name, data in payloads.items():
+            (assets / name).write_bytes(data)
+        return payloads
+
     def test_verify_smoke_dmg_and_sha256sums(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -112,11 +129,70 @@ class ReleaseCITests(unittest.TestCase):
             release_ci.verify_dmg_entries(mnt)
 
             assets = root / "assets"
-            assets.mkdir()
-            for idx in range(5):
-                (assets / f"asset-{idx}.bin").write_bytes(f"data-{idx}".encode())
+            payloads = self._seed_release_assets(assets, version="0.0.45")
             sums = release_ci.generate_sha256sums(assets)
-            self.assertEqual(len(sums.read_text(encoding="utf-8").splitlines()), 5)
+            expected_lines = [
+                f"{hashlib.sha256(payloads[name]).hexdigest()}  {name}"
+                for name in sorted(payloads)
+            ]
+            self.assertEqual(sums.read_text(encoding="utf-8").splitlines(), expected_lines)
+            # Re-running ignores the generated SHA256SUMS file itself.
+            self.assertEqual(
+                release_ci.generate_sha256sums(assets).read_text(encoding="utf-8").splitlines(),
+                expected_lines,
+            )
+
+    def test_generate_sha256sums_rejects_missing_or_invalid_inferyardd(self) -> None:
+        required_daemons = (
+            "inferyardd-v0.0.45-darwin-arm64",
+            "inferyardd-v0.0.45-linux-amd64",
+            "inferyardd-v0.0.45-windows-amd64.exe",
+        )
+        for missing_name in required_daemons:
+            with self.subTest(missing=missing_name), tempfile.TemporaryDirectory() as td:
+                assets = Path(td) / "assets"
+                self._seed_release_assets(assets, version="0.0.45")
+                (assets / missing_name).unlink()
+                with self.assertRaisesRegex(SystemExit, "missing required inferyardd"):
+                    release_ci.generate_sha256sums(assets)
+
+                # Even with 8 files total, a wrongly named replacement must be rejected.
+                (assets / "unexpected-extra.bin").write_bytes(b"extra")
+                with self.assertRaisesRegex(SystemExit, "missing required inferyardd"):
+                    release_ci.generate_sha256sums(assets)
+
+        with tempfile.TemporaryDirectory() as td:
+            assets = Path(td) / "assets"
+            self._seed_release_assets(assets, version="0.0.45")
+            (assets / "inferyardd-v0.0.45-windows-amd64.exe").rename(
+                assets / "inferyardd-v0.0.45-windows-amd64"
+            )
+            with self.assertRaisesRegex(SystemExit, r"inferyardd-v\*-windows-amd64\.exe"):
+                release_ci.generate_sha256sums(assets)
+
+        with tempfile.TemporaryDirectory() as td:
+            assets = Path(td) / "assets"
+            self._seed_release_assets(assets, version="0.0.45")
+            (assets / "inferyardd-v0.0.45-linux-amd64").rename(
+                assets / "inferyardd-v0.0.44-linux-amd64"
+            )
+            with self.assertRaisesRegex(SystemExit, "mismatched inferyardd release versions"):
+                release_ci.generate_sha256sums(assets)
+
+    def test_generate_sha256sums_rejects_wrong_asset_count(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            assets = Path(td) / "assets"
+            self._seed_release_assets(assets, version="0.0.45")
+            (assets / "inferyard-studio-v0.0.45-darwin-arm64.dmg").unlink()
+            with self.assertRaisesRegex(SystemExit, "expected 8 release assets"):
+                release_ci.generate_sha256sums(assets)
+
+        with tempfile.TemporaryDirectory() as td:
+            assets = Path(td) / "assets"
+            self._seed_release_assets(assets, version="0.0.45")
+            (assets / "extra.bin").write_bytes(b"extra")
+            with self.assertRaisesRegex(SystemExit, "expected 8 release assets"):
+                release_ci.generate_sha256sums(assets)
 
 
 if __name__ == "__main__":

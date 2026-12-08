@@ -42,6 +42,7 @@ type AgentConfig struct {
 	AutostartMode      string   `json:"autostart_mode,omitempty"`
 	AllowedTunnelPorts []int    `json:"allowed_tunnel_ports,omitempty"`
 	UVPath             string   `json:"uv_path,omitempty"`
+	PythonExecutable   string   `json:"python_executable,omitempty"`
 }
 
 // Credentials bundles the resolved node state directory, parsed agent config,
@@ -63,7 +64,7 @@ func DefaultStateDir() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve user home dir: %w", err)
 	}
-	return filepath.Join(home, ".inferyard", "node"), nil
+	return expandUserPath(filepath.Join(home, ".inferyard", "node"))
 }
 
 // ResolveStateDir resolves an explicit --state-dir flag, falling back to DefaultStateDir.
@@ -89,7 +90,7 @@ func expandUserPath(raw string) (string, error) {
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return filepath.Clean(path), nil
+		return "", fmt.Errorf("resolve absolute state dir: %w", err)
 	}
 	return filepath.Clean(abs), nil
 }
@@ -157,6 +158,8 @@ func loadAgentConfig(path string) (AgentConfig, error) {
 	cfg.HubAddrs = hubs
 	cfg.NodeID = strings.TrimSpace(cfg.NodeID)
 	cfg.CASha256 = strings.TrimSpace(cfg.CASha256)
+	cfg.UVPath = strings.TrimSpace(cfg.UVPath)
+	cfg.PythonExecutable = strings.TrimSpace(cfg.PythonExecutable)
 	return cfg, nil
 }
 
