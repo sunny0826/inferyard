@@ -97,6 +97,11 @@ func (s *Service) ReadNodeRuntime(nodeID string) (NodeRuntimeSlice, uint64, erro
 
 func (s *Service) readNodeRuntimeWithHook(nodeID string, beforeSnapshot func()) (NodeRuntimeSlice, uint64, error) {
 	targetID, cursor := CanonicalNodeID(nodeID), uint64(0)
+	if targetID == LocalNodeID && s.localOwner != nil {
+		if err := s.localOwner.syncBusIfChanged(s.ctx, s.Bus); err != nil {
+			return NodeRuntimeSlice{}, 0, err
+		}
+	}
 	// Capture cursor before reading state so any concurrent event landing during
 	// the snapshot read has ID > cursor and is guaranteed to be seen on the next poll.
 	if s.Bus != nil {

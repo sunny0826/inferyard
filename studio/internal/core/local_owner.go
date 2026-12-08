@@ -14,6 +14,7 @@ import (
 // Its mutex is strictly a leaf lock guarding only local bridge state and never nests with Service.mu.
 type localOwnerBridge struct {
 	mu           sync.Mutex
+	socketPath   string
 	clientID     string
 	client       *localnode.Client
 	closed       bool
@@ -27,6 +28,7 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 	if cfg == nil {
 		return nil, nil
 	}
+	sockPath := localnode.ResolveSocketPath(cfg.StateDir, cfg.SocketPath)
 	client, err := localnode.EnsureDaemon(ctx, *cfg)
 	if err != nil {
 		return nil, err
@@ -36,7 +38,31 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 		_ = client.Close()
 		return nil, err
 	}
-	return &localOwnerBridge{clientID: clientID, client: client}, nil
+	return &localOwnerBridge{socketPath: sockPath, clientID: clientID, client: client}, nil
+}
+
+func (b *localOwnerBridge) dialReadClient(ctx context.Context) (*localnode.Client, *ApiError) {
+	if b == nil {
+		return nil, apiErrorWithDetail("not_found", "local node owner is not configured")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, Err("cancelled")
+	}
+	b.mu.Lock()
+	closed := b.closed
+	sockPath := b.socketPath
+	b.mu.Unlock()
+	if closed {
+		return nil, Err("service_closing")
+	}
+	if sockPath == "" {
+		return nil, apiErrorWithDetail("not_found", "local node owner socket is not configured")
+	}
+	rc, err := localnode.Dial(ctx, sockPath)
+	if err != nil {
+		return nil, localOwnerRPCError(err)
+	}
+	return rc, nil
 }
 
 func (b *localOwnerBridge) activeClient(ctx context.Context) (*localnode.Client, string, *ApiError) {
@@ -78,11 +104,12 @@ func (b *localOwnerBridge) syncBusIfChanged(ctx context.Context, bus *EventBus) 
 	if b == nil {
 		return nil
 	}
-	client, _, apiErr := b.activeClient(ctx)
+	rc, apiErr := b.dialReadClient(ctx)
 	if apiErr != nil {
 		return apiErr
 	}
-	ping, err := client.Ping(ctx)
+	defer func() { _ = rc.Close() }()
+	ping, err := rc.Ping(ctx)
 	if err != nil {
 		return localOwnerRPCError(err)
 	}
@@ -144,15 +171,23 @@ func (s *Service) HasLocalOwner() bool {
 
 // LocalOwnerStatus queries live ownership, SQLite integrity, counts, and host-lock admission from inferyardd.
 func (s *Service) LocalOwnerStatus(ctx context.Context) (localnode.StatusResult, *ApiError) {
-	client, _, apiErr := s.activeLocalOwner(ctx)
+	rc, apiErr := s.dialLocalOwnerRead(ctx)
 	if apiErr != nil {
 		return localnode.StatusResult{}, apiErr
 	}
-	status, err := client.Status(ctx)
+	defer func() { _ = rc.Close() }()
+	status, err := rc.Status(ctx)
 	if err != nil {
 		return localnode.StatusResult{}, localOwnerRPCError(err)
 	}
 	return status, nil
+}
+
+func (s *Service) dialLocalOwnerRead(ctx context.Context) (*localnode.Client, *ApiError) {
+	if s == nil || s.localOwner == nil {
+		return nil, apiErrorWithDetail("not_found", "local node owner is not configured")
+	}
+	return s.localOwner.dialReadClient(ctx)
 }
 
 // StartLocalOwnedService delegates service startup to inferyardd and publishes updated services.state.
@@ -189,11 +224,12 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 
 // ListLocalOwnedServices fetches all persisted and live services tracked by inferyardd.
 func (s *Service) ListLocalOwnedServices(ctx context.Context) ([]localnode.ServiceRecord, *ApiError) {
-	client, _, apiErr := s.activeLocalOwner(ctx)
+	rc, apiErr := s.dialLocalOwnerRead(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	services, err := client.ListServices(ctx)
+	defer func() { _ = rc.Close() }()
+	services, err := rc.ListServices(ctx)
 	if err != nil {
 		return nil, localOwnerRPCError(err)
 	}
@@ -241,11 +277,12 @@ func (s *Service) CancelLocalOwnedJob(ctx context.Context, jobID string) (localn
 
 // ListLocalOwnedJobs fetches all persisted jobs tracked by inferyardd.
 func (s *Service) ListLocalOwnedJobs(ctx context.Context) ([]localnode.JobRecord, *ApiError) {
-	client, _, apiErr := s.activeLocalOwner(ctx)
+	rc, apiErr := s.dialLocalOwnerRead(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	jobs, err := client.ListJobs(ctx)
+	defer func() { _ = rc.Close() }()
+	jobs, err := rc.ListJobs(ctx)
 	if err != nil {
 		return nil, localOwnerRPCError(err)
 	}
@@ -257,11 +294,12 @@ func (s *Service) ListLocalOwnedJobs(ctx context.Context) ([]localnode.JobRecord
 
 // CheckLocalHostLock checks benchmark host-lock admission via inferyardd before launching runs.
 func (s *Service) CheckLocalHostLock(ctx context.Context) (localnode.HostLockCheckResult, *ApiError) {
-	client, _, apiErr := s.activeLocalOwner(ctx)
+	rc, apiErr := s.dialLocalOwnerRead(ctx)
 	if apiErr != nil {
 		return localnode.HostLockCheckResult{}, apiErr
 	}
-	res, err := client.CheckHostLock(ctx)
+	defer func() { _ = rc.Close() }()
+	res, err := rc.CheckHostLock(ctx)
 	if err != nil {
 		return localnode.HostLockCheckResult{}, localOwnerRPCError(err)
 	}
@@ -287,16 +325,6 @@ func (s *Service) publishLocalOwnedJobState(job localnode.JobRecord) {
 }
 
 func (s *Service) mergeLocalOwnerIntoSlice(slice *NodeRuntimeSlice) error {
-	client, _, apiErr := s.activeLocalOwner(s.ctx)
-	if apiErr != nil {
-		return apiErr
-	}
-	ping, err := client.Ping(s.ctx)
-	if err != nil {
-		return localOwnerRPCError(err)
-	}
-	s.localOwner.observePing(ping)
-
 	services, apiErr := s.ListLocalOwnedServices(s.ctx)
 	if apiErr != nil {
 		return apiErr

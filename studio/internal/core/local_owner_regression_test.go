@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestStageBCLIWriteVisibleToPollRuntimeDelta(t *testing.T) {
@@ -185,4 +186,99 @@ func TestStageBStoppedDaemonRecordDoesNotShadowActiveCoreService(t *testing.T) {
 	if count != 1 || got.State != "running" || got.Pid != 9876 {
 		t.Fatalf("expected active in-process core service svc-x (count=1, pid=9876), got count=%d svc=%+v all=%+v", count, got, slice.Services)
 	}
+}
+
+func TestStageBIndependentReadersBothSeeCLIWrite(t *testing.T) {
+	bin, stateDir, lockDir := buildStageBInferyardd(t), stageBShortTempDir(t), t.TempDir()
+	sockPath := filepath.Join(stateDir, localnode.DefaultSocketName)
+	svc, _ := newStageBDaemonService(t, localnode.DialConfig{
+		StateDir: stateDir, SocketPath: sockPath, HostLockDir: lockDir, DaemonBinary: bin,
+	})
+
+	// Reader A obtains initial snapshot and cursor before any CLI mutation.
+	sliceA0, cursorA0, err := svc.ReadNodeRuntime(LocalNodeID)
+	must(t, err)
+	if _, ok := findSliceTask(sliceA0, "job-two-readers"); ok {
+		t.Fatalf("unexpected job before CLI write: %+v", sliceA0.Tasks)
+	}
+
+	// External CLI writes a new job directly to inferyardd.
+	mustRunInferyarddJSON(t, bin, nil, "job", "enqueue", "--socket", sockPath, "--id", "job-two-readers")
+
+	// Reader B performs a full ReadNodeRuntime first and must observe the CLI write.
+	sliceB, cursorB, err := svc.ReadNodeRuntime(LocalNodeID)
+	must(t, err)
+	if tk, ok := findSliceTask(sliceB, "job-two-readers"); !ok || tk.State != localnode.JobStateQueued {
+		t.Fatalf("reader B full read missed job-two-readers: %+v", sliceB.Tasks)
+	}
+
+	// Reader A polling with its older cursor MUST still observe the CLI write via EventBus.
+	deltaA, err := svc.PollRuntimeDelta(LocalNodeID, cursorA0)
+	must(t, err)
+	if !deltaA.Changed || deltaA.NextCursor <= cursorA0 || deltaA.Snapshot == nil {
+		t.Fatalf("reader A missed CLI write after reader B full read: cursorA0=%d deltaA=%+v", cursorA0, deltaA)
+	}
+	if tk, ok := findSliceTask(*deltaA.Snapshot, "job-two-readers"); !ok || tk.State != localnode.JobStateQueued {
+		t.Fatalf("reader A delta snapshot missing job-two-readers: %+v", deltaA.Snapshot.Tasks)
+	}
+
+	// Reader B polling with its own cursor sees no redundant change.
+	idleB, err := svc.PollRuntimeDelta(LocalNodeID, cursorB)
+	must(t, err)
+	if idleB.Changed {
+		t.Fatalf("expected reader B cursorB=%d to be up-to-date, got %+v", cursorB, idleB)
+	}
+}
+
+func TestStageBStatusDeadlinePreservesStudioOwnerAndService(t *testing.T) {
+	stateDir, ctx := stageBShortTempDir(t), context.Background()
+	var slowStatus atomic.Bool
+	d, err := localnode.Start(localnode.Config{
+		StateDir: stateDir,
+		ProcessOps: localnode.ProcessOps{
+			ReadTicks: func(pid int64) (int64, error) {
+				if slowStatus.Load() && pid == int64(os.Getpid()) {
+					time.Sleep(200 * time.Millisecond)
+				}
+				return proctree.StartTicks(pid)
+			},
+		},
+	})
+	must(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+
+	svc := newStageBService(t, localnode.DialConfig{StateDir: stateDir, SocketPath: d.SocketPath()})
+	started := mustStartStageBService(t, svc, "svc-timeout-survives", localnode.RetentionStopWithOwner)
+
+	// Read-only status query hits a tight 30ms deadline and must NOT kill Studio's owner socket/service.
+	slowStatus.Store(true)
+	shortCtx, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	start := time.Now()
+	_, statusErr := svc.LocalOwnerStatus(shortCtx)
+	elapsed := time.Since(start)
+	cancel()
+	slowStatus.Store(false)
+
+	if statusErr == nil || shortCtx.Err() != context.DeadlineExceeded {
+		t.Fatalf("expected deadline error from slow LocalOwnerStatus, got err=%v ctxErr=%v", statusErr, shortCtx.Err())
+	}
+	if elapsed >= 150*time.Millisecond {
+		t.Fatalf("expected LocalOwnerStatus to abort near 30ms deadline, took %v", elapsed)
+	}
+	if svc.Closing() {
+		t.Fatal("expected Studio service not closing after read-only query timeout")
+	}
+
+	// Wait briefly beyond the 200ms sleep to ensure daemon did not tear down Studio's owned service on EOF.
+	time.Sleep(220 * time.Millisecond)
+	assertStageBAlive(t, started.PID, started.StartTicks)
+
+	nextStatus, nextErr := svc.LocalOwnerStatus(ctx)
+	if nextErr != nil || nextStatus.DBIntegrity != "ok" || nextStatus.RunningServiceCount != 1 {
+		t.Fatalf("expected subsequent LocalOwnerStatus to succeed with 1 running service, got status=%+v err=%v", nextStatus, nextErr)
+	}
+	if err := svc.ShutdownWithOptions(ctx, true); err != nil {
+		t.Fatalf("expected clean Studio shutdown after earlier read timeout, got %v", err)
+	}
+	mustWaitStageBGone(t, started.PID, started.StartTicks)
 }
