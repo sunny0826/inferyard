@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "definition": "model-evidence.v1",
+  "artifact_id": "model-qwen4-35b-a3b-uncensored-mlx-ad-6bit",
+  "entries": [
+    {
+      "engine": "mlx-lm",
+      "backends": [
+        "metal"
+      ],
+      "suite": "zh-core",
+      "bundle_version": "3.1.0",
+      "scorer_version": "phase2.v3",
+      "speed_metric": "output_tps",
+      "peak_mem_bytes": 12118392832,
+      "hardware_label": "Apple M5 Pro 64GB",
+      "source_run_id": "qwen4-cur-20261208-w6-mlx-mac",
+      "passed": 82,
+      "total": 120,
+      "pass_rate": 0.6833,
+      "speed_tps": 41.01,
+      "measured_at": "2026-12-08T17:14:58.005048+00:00"
+    }
+  ]
+}

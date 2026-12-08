@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import UserDict
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -192,3 +193,172 @@ def test_mlx_backend_prefers_cross_thread_stream_for_worker_queue(monkeypatch, t
     legacy_backend = formal.MLXBackend(model_dir, 2048)
     assert legacy_backend.stream == "tls:gpu0"
     assert [row[0] for row in events] == ["ctx", "load", "sync"]
+
+
+class _FakeArray:
+    def __init__(self, data, dtype=None):
+        self.data = data
+        self.dtype = dtype
+        self.shape = (len(data), len(data[0])) if data and isinstance(data[0], list) else (len(data),)
+
+
+def _install_vlm_fakes(monkeypatch, *, vlm_stream_gen, include_vlm=True, offline=False):
+    events = []
+
+    class FakeStreamContext:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    fake_mx = SimpleNamespace(
+        gpu="gpu0",
+        int32="int32",
+        new_thread_unsafe_stream=lambda dev: f"unsafe:{dev}",
+        new_thread_local_stream=lambda dev: f"tls:{dev}",
+        stream=FakeStreamContext,
+        array=lambda data: _FakeArray(data),
+        ones=lambda shape, dtype=None: _FakeArray([[1] * shape[1]] * shape[0], dtype=dtype),
+        synchronize=lambda stream: events.append(("sync", stream)),
+    )
+
+    def failing_mlx_lm_load(*_a, **_kw):
+        raise ValueError("Model type qwen4_moe not supported.")
+
+    monkeypatch.setitem(sys.modules, "mlx", SimpleNamespace(core=fake_mx))
+    monkeypatch.setitem(sys.modules, "mlx.core", fake_mx)
+    monkeypatch.setitem(
+        sys.modules,
+        "mlx_lm",
+        SimpleNamespace(load=failing_mlx_lm_load, stream_generate=lambda *_a, **_kw: iter(())),
+    )
+    monkeypatch.setitem(
+        sys.modules, "mlx_lm.sample_utils", SimpleNamespace(make_sampler=lambda **_kw: "lm-greedy")
+    )
+    monkeypatch.setattr(formal.legacy, "version", lambda _pkg: "0.32.2")
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1" if offline else "0")
+
+    if not include_vlm:
+        for mod in (
+            "mlx_vlm",
+            "mlx_vlm.generate",
+            "mlx_vlm.generate.common",
+            "mlx_vlm.sample_utils",
+        ):
+            monkeypatch.setitem(sys.modules, mod, None)
+        return events
+
+    def fake_apply_chat_template(_msgs, **kw):
+        events.append(("template", kw))
+        return UserDict({"input_ids": [[11, 22, 33]]})
+
+    fake_processor = SimpleNamespace(
+        tokenizer=SimpleNamespace(apply_chat_template=fake_apply_chat_template)
+    )
+
+    def fake_vlm_load(path, **kw):
+        events.append(("vlm_load", path, kw))
+        return ("vlm-model", fake_processor)
+
+    def fake_vlm_stream_generate(model, processor, **kw):
+        events.append(("vlm_generate", model, processor, kw))
+        return vlm_stream_gen(kw)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "mlx_vlm",
+        SimpleNamespace(load=fake_vlm_load, stream_generate=fake_vlm_stream_generate),
+    )
+    monkeypatch.setitem(sys.modules, "mlx_vlm.generate", SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules,
+        "mlx_vlm.generate.common",
+        SimpleNamespace(generation_stream="vlm-stream"),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "mlx_vlm.sample_utils",
+        SimpleNamespace(make_sampler=lambda **_kw: "vlm-greedy"),
+    )
+    return events
+
+
+def test_mlx_backend_falls_back_to_mlx_vlm_for_qwen4_moe(monkeypatch, tmp_path):
+    model_dir = tmp_path / "qwen4"
+    model_dir.mkdir()
+    def one_chunk(_kw):
+        yield response("42", finish="stop", count=1)
+
+    events = _install_vlm_fakes(monkeypatch, vlm_stream_gen=one_chunk, offline=True)
+
+    backend = formal.MLXBackend(model_dir, 2048)
+    assert backend.version == "0.32.2"
+    assert backend.sampler == "vlm-greedy"
+    assert events[0] == (
+        "vlm_load",
+        str(model_dir.resolve()),
+        {"lazy": False, "trust_remote_code": False, "local_files_only": True},
+    )
+    assert events[1] == ("sync", "vlm-stream")
+
+    queue = formal.GenerationQueue(backend)
+    try:
+        job = queue.submit("1+1=?", 8, enable_thinking=False)
+        assert job.output.get(timeout=3) == ("text", "42")
+        assert job.output.get(timeout=3) == ("done", ("stop", 7, 1))
+        assert queue.poisoned is False
+    finally:
+        queue.close()
+
+    template_calls = [e[1] for e in events if e[0] == "template"]
+    assert template_calls == [
+        {"tokenize": True, "add_generation_prompt": True, "enable_thinking": False}
+    ]
+    gen_call = next(e for e in events if e[0] == "vlm_generate")
+    assert gen_call[1] == "vlm-model"
+    assert gen_call[3]["prompt"] == ""
+    assert gen_call[3]["input_ids"].data == [[11, 22, 33]]
+    assert gen_call[3]["mask"].data == [[1, 1, 1]]
+    assert gen_call[3]["mask"].dtype == "int32"
+    assert gen_call[3]["sampler"] == "vlm-greedy"
+    assert events[-1] == ("sync", "vlm-stream")
+
+
+def test_mlx_vlm_coalesces_duplicate_final_length_chunk(monkeypatch, tmp_path):
+    model_dir = tmp_path / "qwen4"
+    model_dir.mkdir()
+    closed = []
+
+    def vlm_stream(_kw):
+        try:
+            yield response("hel", finish=None, count=1)
+            yield response("lo", finish=None, count=2)
+            yield response("!", finish="length", count=2)
+        finally:
+            closed.append(True)
+
+    _install_vlm_fakes(monkeypatch, vlm_stream_gen=vlm_stream)
+    backend = formal.MLXBackend(model_dir, 2048)
+    queue = formal.GenerationQueue(backend)
+    try:
+        job = queue.submit("say hi", 2, enable_thinking=False)
+        assert job.output.get(timeout=3) == ("text", "hel")
+        assert job.output.get(timeout=3) == ("text", "lo!")
+        assert job.output.get(timeout=3) == ("done", ("length", 7, 2))
+        assert queue.poisoned is False
+    finally:
+        queue.close()
+    assert closed == [True]
+
+
+def test_mlx_backend_propagates_original_value_error_when_mlx_vlm_absent(monkeypatch, tmp_path):
+    model_dir = tmp_path / "qwen4"
+    model_dir.mkdir()
+    _install_vlm_fakes(monkeypatch, vlm_stream_gen=lambda _kw: iter(()), include_vlm=False)
+
+    with pytest.raises(ValueError, match="Model type qwen4_moe not supported"):
+        formal.MLXBackend(model_dir, 2048)
