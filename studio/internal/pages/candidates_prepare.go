@@ -163,21 +163,23 @@ type benchmarkBackend interface {
 }
 
 func (s *viewState) runBenchmark(ctx context.Context, result startChainResult, names []string, announce func(string)) *core.ApiError {
-	return runBenchmarkFlow(ctx, s.service, result, names, s.task.bindings, announce,
-		func([]string) {},
-		func(paths []string, out string) {
+	return runBenchmarkFlow(ctx, benchmarkFlowRequest{
+		backend: s.service, result: result, names: names, bindings: s.task.bindings,
+		announce: announce, queued: func([]string) {},
+		report: func(paths []string, out string) {
 			s.runOnUI(func() { s.task.runs, s.task.report, s.task.stage = paths, out, "done" })
-		})
+		},
+	})
 }
 
-func runBenchmarkFlow(ctx context.Context, backend benchmarkBackend, result startChainResult, names []string, bindings *benchmarkBindings, announce func(string), queued func([]string), report func([]string, string)) *core.ApiError {
+func runBenchmarkFlow(ctx context.Context, flow benchmarkFlowRequest) *core.ApiError {
 	if ctx.Err() != nil {
 		return core.Err("cancelled")
 	}
-	if bindings != nil {
-		bindings.failedBundle = ""
+	if flow.bindings != nil {
+		flow.bindings.failedBundle = ""
 	}
-	return runLocalBenchmarkFlow(ctx, backend, result, names, bindings, announce, queued, report)
+	return runLocalBenchmarkFlow(ctx, flow)
 }
 
 func isSealedRunDir(runPath string) bool {
@@ -256,8 +258,7 @@ func (s *viewState) refreshReusableServiceForRetry() bool {
 	if !s.task.bindings.reuseMode || s.task.start.localRequest == nil {
 		return false
 	}
-	e := s.selectedEngineAsset()
-	if e == nil || e.Family == "lmstudio" {
+	if s.selectedEngineAsset() == nil {
 		return false
 	}
 	if svc, ok := s.reusableStandaloneService(s.model, s.engine); ok {

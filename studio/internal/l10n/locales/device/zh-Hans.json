@@ -56,6 +56,7 @@
   "device.label.memory_estimates_require_live_preflight": "内存容量为估算值",
   "device.label.metal_not_supported": "当前设备不支持 Metal",
   "device.label.mlx_lm": "mlx-lm",
+  "device.label.omlx": "oMLX",
   "device.label.multiple_models_roots_unselected": "检测到多个模型目录，待确认目标目录",
   "device.label.ninfer": "NInfer",
   "device.label.no_local_model": "未发现本地 GGUF 模型",

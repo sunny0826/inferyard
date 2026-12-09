@@ -384,7 +384,7 @@
         "llama-cpp",
         "mlx-lm",
         "vllm",
-        "lmstudio",
+        "omlx",
         "polystrata",
         "strata",
         "ninfer"

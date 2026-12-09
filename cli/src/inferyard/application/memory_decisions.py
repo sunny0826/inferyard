@@ -5,10 +5,10 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 PROTECTED_APPS = frozenset({
     "lody", "cursor", "visual studio code", "terminal", "iterm", "iterm2", "warp", "lm studio",
-    "raycast", "clash verge", "uuremote", "rustdesk", "anydesk", "teamviewer", "magpie", "kimi",
-    "kimicu", "grok bot",
+    "omlx", "raycast", "clash verge", "uuremote", "rustdesk", "anydesk", "teamviewer", "magpie",
+    "kimi", "kimicu", "grok bot",
 })
-PROTECTED_BINARIES = frozenset({"codex", "claude", "lody", "llama-server", "ollama", "sshd", "ssh", "mosh"})
+PROTECTED_BINARIES = frozenset({"codex", "claude", "lody", "llama-server", "ollama", "omlx", "sshd", "ssh", "mosh"})
 WINDOWS_PROTECTED_NAMES = frozenset({
     "system", "registry", "secure system", "memory compression", "smss.exe", "csrss.exe",
     "wininit.exe", "winlogon.exe", "services.exe", "svchost.exe", "lsass.exe", "lsaiso.exe",

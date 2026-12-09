@@ -354,10 +354,9 @@ func (spec browseSpec) dialogTitle() string {
 }
 
 var (
-	browseInstallation  = browseSpec{key: "installation", titleKey: "browse.title.installation", extensions: []string{"json"}}
-	browseExecutable    = browseSpec{key: "engine-exec", titleKey: "browse.title.executable"}
-	browseModelsRootDir = browseSpec{key: "engine-models-root", titleKey: "browse.title.models_root_dir", folder: true}
-	browseWorkspace     = browseSpec{key: "workspace", titleKey: "browse.title.workspace", folder: true}
+	browseInstallation = browseSpec{key: "installation", titleKey: "browse.title.installation", extensions: []string{"json"}}
+	browseExecutable   = browseSpec{key: "engine-exec", titleKey: "browse.title.executable"}
+	browseWorkspace    = browseSpec{key: "workspace", titleKey: "browse.title.workspace", folder: true}
 )
 
 func (s *viewState) canBrowse() bool {

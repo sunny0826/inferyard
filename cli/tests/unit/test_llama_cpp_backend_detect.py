@@ -154,7 +154,14 @@ def test_standalone_startup_uses_auto_only_for_discrete_gpus(monkeypatch):
 
     def ngl(system, backend, standalone=True):
         monkeypatch.setattr(launch.platform, "system", lambda: system)
-        args, _ = launch.startup(inst, "/tmp/m.gguf", "m", 2048, 48857, backend=backend, standalone=standalone)
+        args, _ = launch.startup(
+            inst,
+            "/tmp/m.gguf",
+            "m",
+            2048,
+            48857,
+            options=launch.StartupOptions(backend=backend, standalone=standalone),
+        )
         assert standalone != ("-np" in args or "--no-context-shift" in args)
         return args[args.index("-ngl") + 1]
 

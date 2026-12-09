@@ -63,6 +63,25 @@ func TestFamilyWheelAndLlamaOutputHelpers(t *testing.T) {
 	if got := NormalizeCatalogFamilyID("strata"); got != "strata" {
 		t.Fatalf("NormalizeCatalogFamilyID strata = %q", got)
 	}
+	for _, sample := range []string{"omlx", "oMLX", "oMLX · 0.8.5", "/Users/dev/.venvs/omlx/bin/omlx"} {
+		if got := NormalizeCatalogFamilyID(sample); got != "omlx" {
+			t.Fatalf("NormalizeCatalogFamilyID(%q) = %q, want omlx", sample, got)
+		}
+	}
+	if got := NormalizeCatalogFamilyID("mlx-lm · 0.32.2"); got != "mlx-lm" {
+		t.Fatalf("NormalizeCatalogFamilyID mlx-lm = %q", got)
+	}
+	for _, removed := range []string{"lmstudio", "LM Studio", "lm-studio"} {
+		if got := NormalizeCatalogFamilyID(removed); got != "" {
+			t.Fatalf("NormalizeCatalogFamilyID(%q) = %q, want empty", removed, got)
+		}
+	}
+	if got := OMLXCacheKey("darwin/arm64", "12"); got != "omlx:darwin/arm64:cp312" {
+		t.Fatalf("OMLXCacheKey(darwin/arm64, 12) = %q", got)
+	}
+	if got := OMLXCacheKey("linux/amd64", "12"); got != "" {
+		t.Fatalf("OMLXCacheKey(linux/amd64, 12) = %q, want empty", got)
+	}
 	if got := ParsePythonMinor("3.12.7"); got != "12" {
 		t.Fatalf("ParsePythonMinor = %q", got)
 	}

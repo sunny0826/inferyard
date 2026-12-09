@@ -39,7 +39,6 @@ INSTALLATION = obj(
         "environment",
     ],
 )
-INSTALLATION["properties"]["models_root"] = LABEL
 INSTALLATION["properties"]["data_dir"] = LABEL
 INSTALLATION["properties"]["worker_environment"] = WORKER_ENVIRONMENT
 INSTALLATION["properties"]["version"] = LABEL

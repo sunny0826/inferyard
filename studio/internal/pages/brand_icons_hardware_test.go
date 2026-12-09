@@ -43,6 +43,30 @@ func TestResolveBrandIcons(t *testing.T) {
 		{"hip", svgBrandAMD, true}, {"rocm", svgBrandAMD, true},
 		{"sycl", svgBrandIntel, false}, {"vulkan", svgBrandVulkan, false}, {"cpu", nil, false},
 	})
+	for _, tc := range []struct {
+		name  string
+		want  *ui.SVG
+		color bool
+	}{
+		{"oMLX", svgBrandOMLX, false},
+		{"omlx · 0.8.5", svgBrandOMLX, false},
+		{"mlx-lm", svgBrandMLX, false},
+		{"LM Studio", nil, false},
+		{"lmstudio", nil, false},
+	} {
+		if got, color := resolveBrandEngineIcon(tc.name, false); got != tc.want || color != tc.color {
+			t.Errorf("resolveBrandEngineIcon(%q) = (%v, %v), want (%v, %v)", tc.name, got, color, tc.want, tc.color)
+		}
+	}
+	if engineIconKind("oMLX · 0.8.5") != stateActive || engineIconKind("mlx-lm") != stateActive {
+		t.Fatal("expected oMLX and mlx-lm to use stateActive icon kind")
+	}
+	if unsupported := svgBrandOMLX.Unsupported(); len(unsupported) > 0 {
+		t.Fatalf("svgBrandOMLX has unsupported SVG features: %v", unsupported)
+	}
+	if w, h := svgBrandOMLX.Size(); w != 160 || h != 160 {
+		t.Fatalf("svgBrandOMLX.Size() = (%v, %v), want (160, 160)", w, h)
+	}
 }
 
 func TestDistinctNodeGPUHintSkipsDuplicateOSBrand(t *testing.T) {

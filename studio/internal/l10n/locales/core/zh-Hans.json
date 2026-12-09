@@ -70,8 +70,6 @@
   "core.local_engine.err.detect_failed": "本地引擎探测失败，请检查环境或 CLI 状态后重试。",
   "core.local_engine.err.detect_invalid_response": "CLI 本地引擎探测结果格式无效，请升级 CLI 后重试。",
   "core.local_engine.err.init_invalid_response": "CLI 生成引擎配置的结果格式无效，请升级 CLI 后重试。",
-  "core.local_engine.err.lmstudio_models_root_required": "LM Studio 需要填写模型目录的绝对路径。",
-  "core.local_engine.err.models_root_lmstudio_only": "仅 LM Studio 引擎配置支持指定模型目录。",
   "core.polystrata.setup.verifying_installation": "注册并核验引擎安装",
   "core.registry.err.asset_snapshot_unreadable": "模型资产快照无法读取，请点击刷新重试。",
   "core.registry.err.device_snapshot_unreadable": "设备快照无法读取，请到总览页刷新。",

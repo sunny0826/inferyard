@@ -28,9 +28,9 @@ var (
 	svgBrandStrataLight = mustBrandSVG("strata-light.svg")
 	svgBrandStrataDark  = mustBrandSVG("strata-dark.svg")
 	svgBrandMLX         = mustBrandSVG("mlx.svg")
+	svgBrandOMLX        = mustBrandSVG("omlx.svg")
 	svgBrandVLLM        = mustBrandSVG("vllm-color.svg")
 	svgBrandOllama      = mustBrandSVG("ollama.svg")
-	svgBrandLMStudio    = mustBrandSVG("lmstudio.svg")
 
 	svgBrandQwen        = mustBrandSVG("qwen-color.svg")
 	svgBrandGemma       = mustBrandSVG("gemma-color.svg")
@@ -208,10 +208,10 @@ func resolveBrandEngineIcon(engineName string, dark bool) (*ui.SVG, bool) {
 		return svgBrandStrataLight, true
 	case strings.Contains(lower, "vllm"):
 		return svgBrandVLLM, true
-	case hasAnySubstring(lower, "lm studio", "lmstudio") || hasBrandToken(lower, "lms"):
-		return svgBrandLMStudio, false
 	case strings.Contains(lower, "ollama"):
 		return svgBrandOllama, false
+	case strings.Contains(lower, "omlx"):
+		return svgBrandOMLX, false
 	case strings.Contains(lower, "mlx"):
 		return svgBrandMLX, false
 	case strings.Contains(lower, "llama"):

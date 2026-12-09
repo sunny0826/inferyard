@@ -347,6 +347,28 @@ func (s *Service) NodeRunDetail(nodeID, taskID string) (RunTaskDetail, *ApiError
 	return RunTaskDetail{}, Err("not_found")
 }
 
+func normalizeRemoteBenchmarkBundles(raw []string) ([]string, *ApiError) {
+	seen := map[string]bool{}
+	bundles := make([]string, 0, len(raw))
+	for _, b := range raw {
+		trimmed := strings.TrimSpace(b)
+		if !ValidDownloadName(trimmed) || seen[trimmed] {
+			return nil, Err("invalid_request")
+		}
+		seen[trimmed] = true
+		bundles = append(bundles, trimmed)
+	}
+	return bundles, nil
+}
+
+func setOptionalParams(params map[string]any, optional map[string]string) {
+	for k, v := range optional {
+		if v != "" {
+			params[k] = v
+		}
+	}
+}
+
 func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string, req RemoteCandidateBenchmarkRequest) (RunTask, *ApiError) {
 	if s.nodes == nil || !validNodeID(nodeID) || len(req.Bundles) < 1 {
 		return RunTask{}, Err("invalid_request")
@@ -354,15 +376,9 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
 		return RunTask{}, apiErr
 	}
-	seen := map[string]bool{}
-	bundles := make([]string, 0, len(req.Bundles))
-	for _, b := range req.Bundles {
-		trimmed := strings.TrimSpace(b)
-		if !ValidDownloadName(trimmed) || seen[trimmed] {
-			return RunTask{}, Err("invalid_request")
-		}
-		seen[trimmed] = true
-		bundles = append(bundles, trimmed)
+	bundles, apiErr := normalizeRemoteBenchmarkBundles(req.Bundles)
+	if apiErr != nil {
+		return RunTask{}, apiErr
 	}
 	snap, apiErr := s.Node(nodeID)
 	if apiErr != nil {
@@ -374,7 +390,6 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	if apiErr != nil {
 		return RunTask{}, apiErr
 	}
-	mode := cmp.Or(strings.TrimSpace(req.ReasoningMode), strings.TrimSpace(s.userSettings().ReasoningMode))
 	params := map[string]any{
 		"action": "candidate_run", "model_path": modelPath, "model_name": modelName,
 		"engine_path": enginePath, "engine_name": engineName, "bundles": bundles,
@@ -382,22 +397,16 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	if req.ContextSize > 0 {
 		params["context_size"] = req.ContextSize
 	}
-	if family != "" {
-		params["engine_family"] = family
-	}
+	backend := ""
 	if strings.TrimSpace(req.ReuseServiceID) == "" {
-		if backend := DetectEngineBackend(family, enginePath, engineName, "", "", strings.TrimSpace(snap.Record.Platform), false); backend != "" {
-			params["backend"] = backend
-		}
+		backend = DetectEngineBackend(EngineBackendQuery{Family: family, EnginePath: enginePath, Name: engineName, Platform: strings.TrimSpace(snap.Record.Platform)})
 	}
-	for k, v := range map[string]string{
-		"installation": installation, "runtime_receipt": receipt, "reasoning_mode": mode,
-		"reuse_service_id": strings.TrimSpace(req.ReuseServiceID), "initial_exclusivity": strings.TrimSpace(req.InitialExclusivity),
-	} {
-		if v != "" {
-			params[k] = v
-		}
-	}
+	mode := cmp.Or(strings.TrimSpace(req.ReasoningMode), strings.TrimSpace(s.userSettings().ReasoningMode))
+	setOptionalParams(params, map[string]string{
+		"engine_family": family, "backend": backend, "installation": installation, "runtime_receipt": receipt,
+		"reasoning_mode": mode, "reuse_service_id": strings.TrimSpace(req.ReuseServiceID),
+		"initial_exclusivity": strings.TrimSpace(req.InitialExclusivity),
+	})
 	return s.startRemoteJob(ctx, nodeID, params)
 }
 

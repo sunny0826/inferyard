@@ -1,6 +1,11 @@
 """Offline reconstruction of release-binary responses, clean receipts, and shared wire checks."""
 
+from __future__ import annotations
+
 import hashlib
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.adapters.lab_parameters import values_equal
 from inferyard.adapters.native_observation import OpenAIGenerationDecoder
@@ -12,6 +17,9 @@ from inferyard.contracts.schemas_observation import OBSERVATION
 from inferyard.contracts.validation import validate_value
 from inferyard.errors import ContractError, EvidenceError
 from inferyard.evidence.trial_evidence import observation_sealed, TrialEvidence
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 _USAGE_FIELDS = (
     "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens",
@@ -91,7 +99,57 @@ def verify_completed_wire(
         raise EvidenceError(usage_reason)
 
 
-def observation_evidence(root, config, *, reads=None):
+def _validate_observation_identity(value: JSONRecord, config: JSONRecord) -> None:
+    try:
+        validate_value(value, OBSERVATION, "engine_observation")
+    except ContractError as exc:
+        raise EvidenceError("engine_observation_invalid") from exc
+    if value.get("engine") != config["engine"]["adapter"] or value.get("mode") not in (
+        "lab", "native",
+    ):
+        raise EvidenceError("engine_observation_binding_mismatch")
+    if is_local(config) and (
+        value.get("definition") != LOCAL_OBSERVATION
+        or value.get("family") != config["engine"]["family"]
+    ):
+        raise EvidenceError("engine_observation_binding_mismatch")
+
+
+def _validate_observation_manifest_and_mode(
+    value: JSONRecord, config: JSONRecord, reads: TrialEvidence
+) -> None:
+    if reads.manifest is not None:
+        manifest = reads.manifest
+        if (
+            not observation_sealed(reads, "engine_capabilities", manifest["files"])
+            or manifest.get("engine_observation") != value
+        ):
+            raise EvidenceError("engine_observation_manifest_mismatch")
+    if value["mode"] != "native":
+        return
+    if value["request_id_scope"] != "client_only" or value["native_cancel"]["value"] is not None:
+        raise EvidenceError("native_evidence_cannot_prove_engine_drain")
+    if config["engine"].get("observation_mode") == "lab_required":
+        raise EvidenceError("required_lab_observation_missing")
+
+
+def _validate_observation_endpoints(endpoints: Mapping[str, JSONRecord]) -> None:
+    for record in endpoints.values():
+        if record["available"] is True:
+            invalid_ok = (
+                record["status_code"] != 200
+                or record["missing_reason"] is not None
+                or type(record["body"]) is not str
+            )
+            if invalid_ok:
+                raise EvidenceError("native_endpoint_evidence_invalid")
+        elif record["available"] is not None or not record["missing_reason"]:
+            raise EvidenceError("native_missing_reason_required")
+
+
+def observation_evidence(
+    root: str | Path, config: JSONRecord, *, reads: TrialEvidence | None = None
+) -> JSONRecord | None:
     reads = reads if reads is not None else TrialEvidence(root)
     try:
         value = reads.observation("engine_capabilities")
@@ -106,49 +164,9 @@ def observation_evidence(root, config, *, reads=None):
         ):
             raise EvidenceError("engine_observation_manifest_mismatch")
         return None
-    try:
-        validate_value(value, OBSERVATION, "engine_observation")
-    except ContractError as exc:
-        raise EvidenceError("engine_observation_invalid") from exc
-    if value.get("engine") != config["engine"]["adapter"] or value.get("mode") not in (
-        "lab", "native",
-    ):
-        raise EvidenceError("engine_observation_binding_mismatch")
-    if is_local(config) and (
-        value.get("definition") != LOCAL_OBSERVATION
-        or value.get("family") != config["engine"]["family"]
-    ):
-        raise EvidenceError("engine_observation_binding_mismatch")
-    if reads.manifest is not None:
-        manifest = reads.manifest
-        if (
-            not observation_sealed(reads, "engine_capabilities", manifest["files"])
-            or manifest.get("engine_observation") != value
-        ):
-            raise EvidenceError("engine_observation_manifest_mismatch")
-    if value["mode"] == "native":
-        if (
-            value["request_id_scope"] != "client_only"
-            or value["native_cancel"]["value"] is not None
-        ):
-            raise EvidenceError("native_evidence_cannot_prove_engine_drain")
-        if config["engine"].get("observation_mode") == "lab_required":
-            raise EvidenceError("required_lab_observation_missing")
-    for path, record in value["endpoints"].items():
-        expected_status = (
-            None
-            if is_local(config) and config["engine"]["family"] == "lmstudio" and path == "lms:ps"
-            else 200
-        )
-        if record["available"] is True:
-            if (
-                record["status_code"] != expected_status
-                or record["missing_reason"] is not None
-                or type(record["body"]) is not str
-            ):
-                raise EvidenceError("native_endpoint_evidence_invalid")
-        elif record["available"] is not None or not record["missing_reason"]:
-            raise EvidenceError("native_missing_reason_required")
+    _validate_observation_identity(value, config)
+    _validate_observation_manifest_and_mode(value, config, reads)
+    _validate_observation_endpoints(value["endpoints"])
     return value
 
 

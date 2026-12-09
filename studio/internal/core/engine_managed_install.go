@@ -359,7 +359,7 @@ func isSelfContainedEngineInstallation(dir, instPath string) bool {
 }
 
 func populateFallbackVenvMetadata(entry *registryEntry, insideWS bool) {
-	if entry.installation == "" || (entry.family != "vllm" && entry.family != "mlx-lm") {
+	if entry.installation == "" || (entry.family != "vllm" && entry.family != "mlx-lm" && entry.family != "omlx") {
 		return
 	}
 	if entry.engine.Version == "" {

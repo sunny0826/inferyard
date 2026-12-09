@@ -167,10 +167,26 @@ func trayServiceCopyEndpoint(st core.EngineState) string {
 	return ""
 }
 
-func trayServiceWebUIURL(st core.EngineState) string {
-	if st.State != "running" || st.WebUIDisabled || st.Family == "mlx-lm" {
+func resolveWildcardEndpointBase(raw string, fallbackPort int) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
 		return ""
 	}
+	ip := net.ParseIP(u.Hostname())
+	if ip == nil || !ip.IsUnspecified() {
+		return ""
+	}
+	port := u.Port()
+	if port == "" && fallbackPort > 0 {
+		port = strconv.Itoa(fallbackPort)
+	}
+	if port == "" {
+		return ""
+	}
+	return u.Scheme + "://" + net.JoinHostPort("127.0.0.1", port)
+}
+
+func trayServiceWebUIBaseURL(st core.EngineState) string {
 	raw := strings.TrimSpace(st.Endpoint)
 	if raw == "" {
 		if st.Port > 0 {
@@ -181,20 +197,21 @@ func trayServiceWebUIURL(st core.EngineState) string {
 	if isLoopbackHTTPURL(raw) {
 		return raw
 	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+	return resolveWildcardEndpointBase(raw, st.Port)
+}
+
+func trayServiceWebUIURL(st core.EngineState) string {
+	if st.State != "running" || st.WebUIDisabled || st.Family == "mlx-lm" {
 		return ""
 	}
-	if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsUnspecified() {
-		port := u.Port()
-		if port == "" && st.Port > 0 {
-			port = strconv.Itoa(st.Port)
-		}
-		if port != "" {
-			return u.Scheme + "://" + net.JoinHostPort("127.0.0.1", port)
-		}
+	base := trayServiceWebUIBaseURL(st)
+	if base == "" {
+		return ""
 	}
-	return ""
+	if st.Family == "omlx" {
+		return strings.TrimRight(base, "/") + "/admin"
+	}
+	return base
 }
 
 func isLoopbackHTTPURL(raw string) bool {

@@ -43,6 +43,11 @@ type serviceParamsDrawerState struct {
 	vllmKVDtype       string
 	vllmMaxSeqs       string
 	mlxMaxTokens      string
+	omlxMaxConc       string
+	omlxMemGuard      string
+	omlxHotCache      string
+	omlxSSDCache      string
+	omlxNoCache       bool
 	extraArgsText     string
 	saveError         string
 }

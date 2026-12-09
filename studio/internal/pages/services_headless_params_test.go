@@ -17,7 +17,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndLMStudio(t *testing.T) {
+func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing.T) {
 	setTestCoreVersion(t, "0.0.46")
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "preparation.json"), []byte(`{"kind":"community_init.v1","schema_version":3}`))
@@ -151,30 +151,36 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndLMStudio(t *tes
 		t.Fatalf("expected engine_port_in_use for port %d, got %+v", busyPort, s.failure)
 	}
 
-	// LM Studio discovery binding display and local candidate request validation.
-	const lmsEng = "LM Studio · local"
+	// oMLX tuning drawer, command preview (bare --no-cache), and local candidate request validation.
+	const omlxEng = "oMLX · 0.8.5"
+	const mlxModel = "Qwen3-4B-MLX"
+	s.registry.Engines = append(s.registry.Engines, core.EngineAsset{Name: omlxEng, Family: "omlx", Kind: "local_installation", Backend: "metal", Path: "/engines/omlx/installation.json"})
+	s.checks.Engines[omlxEng] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "omlx"}
+	s.registry.Models = append(s.registry.Models, core.ModelAsset{Name: mlxModel, Format: "directory", QuantFormat: "mlx", Available: true, SizeBytes: ptr(int64(3 << 30)), ContextLength: ptr(int64(32768)), Path: "/models/Qwen3-4B-MLX"})
+	s.serviceParams.engine, s.serviceParams.model, s.serviceParams.open = omlxEng, mlxModel, true
+	tt.Frame()
+	settleMotion(tt)
+	s.serviceParams.portText = "8000"
+	s.serviceParams.omlxMaxConc, s.serviceParams.omlxMemGuard, s.serviceParams.omlxHotCache, s.serviceParams.omlxSSDCache, s.serviceParams.omlxNoCache = "4", "balanced", "8GB", "20GB", true
+	tt.Frame()
+	requireTexts(t, tt, l10n.TR("services.params.tuning.omlx_title"))
+	cmdPreview := s.buildServiceParamsCommandPreview(s.registry.Models[len(s.registry.Models)-1], true, core.StandaloneStartRequest{ContextSize: 8192, Port: 8000})
+	if cmdPreview != "omlx serve --model-dir /models/Qwen3-4B-MLX --host 127.0.0.1 --port 8000 --max-concurrent-requests 4 --memory-guard balanced --hot-cache-max-size 8GB --paged-ssd-cache-max-size 20GB --no-cache" {
+		t.Fatalf("unexpected oMLX command preview: %q", cmdPreview)
+	}
 	s.serviceParams.open, s.selected, s.benchFlowOpen = false, "benchmarks", true
 	s.progress = &inferyard.WorkspaceProgress{
 		NextAction: "prepare_candidate",
 		Bundles:    []inferyard.BundleProgress{{Bundle: inferyard.DefaultBundleCore, Phase: "candidate_missing", NextAction: "prepare_candidate"}},
 	}
-	s.registry.Engines = append(s.registry.Engines, core.EngineAsset{Name: lmsEng, Family: "lmstudio", Kind: "local_installation", Path: "/engines/lms.json"})
-	s.checks.Engines[lmsEng] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "lmstudio"}
-	s.engine, s.model = lmsEng, "Qwen3-14B-Q4_K_M.gguf"
-	s.localPID, s.localEndpoint = "4001", "http://127.0.0.1:1234"
-	s.discoveryLoaded = true
-	s.discovery = inferyard.ServiceDiscovery{Status: "complete", Services: []inferyard.DiscoveredService{{
-		PID: 4001, ProcessName: "LM Studio",
-		Endpoints: []inferyard.DiscoveredEndpoint{{URL: "http://127.0.0.1:1234", Models: []string{"qwen3-14b"}}},
-	}}}
+	s.engine, s.model = omlxEng, mlxModel
 	tt.Frame()
-	requireTexts(t, tt, "LM Studio")
 	if msg := s.localSelectionError(); msg != "" {
-		t.Fatalf("unexpected LM Studio selection error: %q", msg)
+		t.Fatalf("unexpected oMLX selection error: %q", msg)
 	}
-	req := s.localCandidateRequest([]string{inferyard.DefaultBundleCore}, nil)
-	if req == nil || req.ServicePID != 4001 || req.Endpoint != "http://127.0.0.1:1234" {
-		t.Fatalf("unexpected LM Studio candidate request: %+v", req)
+	req := s.localCandidateRequest([]string{inferyard.DefaultBundleCore}, &core.EngineState{Pid: 4001, Endpoint: "http://127.0.0.1:8000"})
+	if req == nil || req.EngineName != omlxEng || req.ServicePID != 4001 || req.Endpoint != "http://127.0.0.1:8000" {
+		t.Fatalf("unexpected oMLX candidate request: %+v", req)
 	}
 }
 

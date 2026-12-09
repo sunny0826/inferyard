@@ -414,7 +414,8 @@
                                 "enum": [
                                   "prism.adfffbe41.timings.v1",
                                   "llama_cpp.server.timings.v1",
-                                  "strata.server.timings.v1"
+                                  "strata.server.timings.v1",
+                                  "omlx.server.timings.v1"
                                 ]
                               },
                               "final": {
@@ -449,6 +450,9 @@
                                 "$ref": "#/$defs/nullable_non_negative_number"
                               },
                               "predicted_ms": {
+                                "$ref": "#/$defs/nullable_non_negative_number"
+                              },
+                              "prompt_per_second": {
                                 "$ref": "#/$defs/nullable_non_negative_number"
                               },
                               "predicted_per_second": {

@@ -42,8 +42,6 @@ def _add_engine_fit(commands: _SubParsers) -> None:
     run.add_argument("--server-pid", type=int, required=True)
     run.add_argument("--served-model", dest="fit_served_model", required=True)
     run.add_argument("--api-key-env")
-    run.add_argument("--lms-path", dest="fit_lms_path", type=Path)
-    run.add_argument("--models-root", dest="fit_models_root", type=Path)
     run.add_argument("--recovery-confirm")
     run.add_argument("--recovery-note")
     add_out(run)

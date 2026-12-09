@@ -19,6 +19,26 @@ type binaryVersionCacheEntry struct {
 	version string
 }
 
+func (s *Service) probeInstalledBinaryVersion(ctx context.Context, entry registryEntry, familyID string, allowProbe bool) string {
+	if familyID != "llama-cpp" && familyID != "omlx" {
+		return ""
+	}
+	binPath := resolveEngineExecutablePath(entry)
+	if binPath == "" {
+		return ""
+	}
+	if cached, ok := s.cachedBinaryVersion(binPath); ok {
+		return cached
+	}
+	if !allowProbe {
+		return ""
+	}
+	if familyID == "omlx" {
+		return s.probeOMLXVersion(ctx, binPath)
+	}
+	return s.probeLlamaServerVersion(ctx, binPath)
+}
+
 func (s *Service) extractInstalledVersion(ctx context.Context, entry registryEntry, familyID string, allowProbe bool) string {
 	if familyID == "" {
 		familyID = version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
@@ -28,7 +48,7 @@ func (s *Service) extractInstalledVersion(ctx context.Context, entry registryEnt
 			return ver
 		}
 	}
-	if familyID == "mlx-lm" || familyID == "vllm" {
+	if familyID == "mlx-lm" || familyID == "vllm" || familyID == "omlx" {
 		if ver := readVenvPackageVersion(entry, familyID); ver != "" {
 			return ver
 		}
@@ -36,17 +56,7 @@ func (s *Service) extractInstalledVersion(ctx context.Context, entry registryEnt
 	if ver := installedVersionFromRegistryEntry(entry); ver != "" {
 		return ver
 	}
-	if familyID == "llama-cpp" {
-		if binPath := resolveEngineExecutablePath(entry); binPath != "" {
-			if cached, ok := s.cachedBinaryVersion(binPath); ok {
-				return cached
-			}
-			if allowProbe {
-				return s.probeLlamaServerVersion(ctx, binPath)
-			}
-		}
-	}
-	return ""
+	return s.probeInstalledBinaryVersion(ctx, entry, familyID, allowProbe)
 }
 
 func resolveEngineExecutablePath(entry registryEntry) string {
@@ -111,6 +121,8 @@ func venvDistributionNames(familyID string) []string {
 	switch familyID {
 	case "mlx-lm":
 		return []string{"mlx_lm", "mlx-lm"}
+	case "omlx":
+		return []string{"omlx"}
 	case "vllm":
 		return []string{"vllm"}
 	default:
@@ -119,7 +131,7 @@ func venvDistributionNames(familyID string) []string {
 }
 
 func venvPackageInstallName(familyID string) string {
-	if familyID == "mlx-lm" || familyID == "vllm" {
+	if familyID == "mlx-lm" || familyID == "omlx" || familyID == "vllm" {
 		return familyID
 	}
 	return ""
@@ -302,6 +314,45 @@ func (s *Service) probeLlamaServerVersion(ctx context.Context, binPath string) s
 	defer cancel()
 	raw, _ := exec.CommandContext(probeCtx, binPath, "--version").CombinedOutput()
 	ver := version.ParseLlamaServerVersionOutput(string(raw))
+	if s != nil && s.engineUpdater != nil {
+		s.engineUpdater.mu.Lock()
+		s.engineUpdater.binaryVersions[binPath] = binaryVersionCacheEntry{key: fp, version: ver}
+		s.engineUpdater.mu.Unlock()
+	}
+	return ver
+}
+
+func parseOMLXVersionOutput(output string) string {
+	for _, line := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.Contains(strings.ToLower(trimmed), "python") {
+			continue
+		}
+		for _, field := range strings.Fields(trimmed) {
+			clean := strings.Trim(field, "(),;:")
+			if _, ok := version.ParseSemverVersion(clean); ok {
+				return strings.TrimPrefix(clean, "v")
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Service) probeOMLXVersion(ctx context.Context, binPath string) string {
+	if strings.HasPrefix(strings.ToLower(filepath.Base(binPath)), "python") {
+		return ""
+	}
+	fp := binaryFileFingerprint(binPath)
+	if fp == "" {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	raw, _ := exec.CommandContext(probeCtx, binPath, "--version").CombinedOutput()
+	ver := parseOMLXVersionOutput(string(raw))
 	if s != nil && s.engineUpdater != nil {
 		s.engineUpdater.mu.Lock()
 		s.engineUpdater.binaryVersions[binPath] = binaryVersionCacheEntry{key: fp, version: ver}

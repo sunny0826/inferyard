@@ -25,14 +25,13 @@ const (
 	engineDetectTimeout      = 30 * time.Second
 )
 
-var validLocalEngineFamilies = []string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "strata", "ninfer"}
+var validLocalEngineFamilies = []string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}
 
 type InitLocalEngineRequest struct {
 	Family           string   `json:"family"`
 	Executable       string   `json:"executable"`
 	WorkingDirectory string   `json:"working_directory,omitempty"`
 	RuntimeRoots     []string `json:"runtime_roots,omitempty"`
-	ModelsRoot       string   `json:"models_root,omitempty"`
 	DataDir          string   `json:"data_dir,omitempty"`
 }
 
@@ -41,7 +40,7 @@ func localInstallationReason(reason string) string {
 	case "local_engine_requires_darwin_arm64", "local_engine_platform_unsupported",
 		"local_engine_json_unreadable", "local_engine_absolute_path_required", "local_engine_locator_missing",
 		"local_engine_runtime_root_invalid", "local_engine_cwd_invalid", "local_engine_executable_invalid",
-		"local_engine_models_root_required_for_lmstudio_only", "local_engine_data_dir_polystrata_only",
+		"local_engine_data_dir_polystrata_only",
 		"local_engine_data_dir_invalid", "local_engine_polystrata_server_missing",
 		"local_engine_polystrata_layout_invalid", "local_engine_polystrata_engine_missing",
 		"local_engine_installation_unreadable", "local_engine_non_regular_asset", "local_engine_directory_symlink",
@@ -131,12 +130,12 @@ func installationFamilyDisplayName(family string) string {
 	switch family {
 	case "mlx-lm":
 		return "mlx-lm"
+	case "omlx":
+		return "oMLX"
 	case "vllm":
 		return "vLLM"
 	case "llama-cpp":
 		return "llama.cpp"
-	case "lmstudio":
-		return "LM Studio"
 	case "polystrata":
 		return "PolyStrata"
 	case "strata":
@@ -161,7 +160,7 @@ func localInstallationVersionLabel(instPath, family, declVersion, workingDir str
 	if ver := strings.TrimSpace(declVersion); ver != "" {
 		return ver
 	}
-	if family == "vllm" || family == "mlx-lm" {
+	if family == "vllm" || family == "mlx-lm" || family == "omlx" {
 		return readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: family}, family)
 	}
 	return ""
@@ -367,46 +366,70 @@ func isValidAbsCleanPath(p string) bool {
 	return p != "" && filepath.IsAbs(p) && !strings.ContainsRune(p, 0)
 }
 
+type validatedInitLocalEngine struct {
+	family       string
+	executable   string
+	workingDir   string
+	dataDir      string
+	runtimeRoots []string
+}
+
+func validateInitLocalEngineRequest(req InitLocalEngineRequest) (validatedInitLocalEngine, *ApiError) {
+	v := validatedInitLocalEngine{
+		family:     strings.TrimSpace(req.Family),
+		executable: strings.TrimSpace(req.Executable),
+		workingDir: strings.TrimSpace(req.WorkingDirectory),
+		dataDir:    strings.TrimSpace(req.DataDir),
+	}
+	if !slices.Contains(validLocalEngineFamilies, v.family) || !isValidAbsCleanPath(v.executable) || (v.workingDir != "" && !isValidAbsCleanPath(v.workingDir)) {
+		return validatedInitLocalEngine{}, Err("invalid_request")
+	}
+	if v.dataDir != "" {
+		if !inferyard.IsStrataServerFamily(v.family) {
+			return validatedInitLocalEngine{}, &ApiError{Code: "local_engine_data_dir_polystrata_only", Message: l10n.TR("core.local_engine.err.data_dir_polystrata_only")}
+		}
+		if !isValidAbsCleanPath(v.dataDir) {
+			return validatedInitLocalEngine{}, Err("invalid_request")
+		}
+	}
+	for _, root := range req.RuntimeRoots {
+		trimmed := strings.TrimSpace(root)
+		if !isValidAbsCleanPath(trimmed) {
+			return validatedInitLocalEngine{}, Err("invalid_request")
+		}
+		v.runtimeRoots = append(v.runtimeRoots, trimmed)
+	}
+	return v, nil
+}
+
+func buildInitInstallationArgs(v validatedInitLocalEngine, outPath string) []string {
+	args := []string{"engine", "init-installation", "--family", v.family, "--executable", v.executable, "--out", outPath}
+	if v.workingDir != "" {
+		args = append(args, "--working-directory", v.workingDir)
+	}
+	for _, root := range v.runtimeRoots {
+		args = append(args, "--runtime-root", root)
+	}
+	if v.dataDir != "" {
+		args = append(args, "--data-dir", v.dataDir)
+	}
+	return args
+}
+
 func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalEngineRequest) (SettingsResponse, *ApiError) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	family, executable, workingDir := strings.TrimSpace(req.Family), strings.TrimSpace(req.Executable), strings.TrimSpace(req.WorkingDirectory)
-	if !slices.Contains(validLocalEngineFamilies, family) || !isValidAbsCleanPath(executable) || (workingDir != "" && !isValidAbsCleanPath(workingDir)) {
-		return SettingsResponse{}, Err("invalid_request")
+	v, failure := validateInitLocalEngineRequest(req)
+	if failure != nil {
+		return SettingsResponse{}, failure
 	}
-	modelsRoot := strings.TrimSpace(req.ModelsRoot)
-	if family == "lmstudio" {
-		if !isValidAbsCleanPath(modelsRoot) {
-			return SettingsResponse{}, &ApiError{Code: "local_engine_models_root_required_for_lmstudio_only", Message: l10n.TR("core.local_engine.err.lmstudio_models_root_required")}
-		}
-	} else if modelsRoot != "" {
-		return SettingsResponse{}, &ApiError{Code: "local_engine_models_root_required_for_lmstudio_only", Message: l10n.TR("core.local_engine.err.models_root_lmstudio_only")}
-	}
-	dataDir := strings.TrimSpace(req.DataDir)
-	if dataDir != "" {
-		if !inferyard.IsStrataServerFamily(family) {
-			return SettingsResponse{}, &ApiError{Code: "local_engine_data_dir_polystrata_only", Message: l10n.TR("core.local_engine.err.data_dir_polystrata_only")}
-		}
-		if !isValidAbsCleanPath(dataDir) {
-			return SettingsResponse{}, Err("invalid_request")
-		}
-	}
-	var runtimeRoots []string
-	for _, root := range req.RuntimeRoots {
-		trimmed := strings.TrimSpace(root)
-		if !isValidAbsCleanPath(trimmed) {
-			return SettingsResponse{}, Err("invalid_request")
-		}
-		runtimeRoots = append(runtimeRoots, trimmed)
-	}
-
 	u := s.userSettings()
 	workspace := workspaceRoot(u)
 	if workspace == nil || strings.TrimSpace(*workspace) == "" {
 		return SettingsResponse{}, Conflict("settings_incomplete")
 	}
-	outPath, failure := nextInstallationFilePath(*workspace, family, executable)
+	outPath, failure := nextInstallationFilePath(*workspace, v.family, v.executable)
 	if failure != nil {
 		return SettingsResponse{}, failure
 	}
@@ -414,19 +437,7 @@ func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalE
 	if p.Status != "ok" {
 		return SettingsResponse{}, cliProbeError(p)
 	}
-	args := []string{"engine", "init-installation", "--family", family, "--executable", executable, "--out", outPath}
-	if workingDir != "" {
-		args = append(args, "--working-directory", workingDir)
-	}
-	for _, root := range runtimeRoots {
-		args = append(args, "--runtime-root", root)
-	}
-	if modelsRoot != "" {
-		args = append(args, "--models-root", modelsRoot)
-	}
-	if dataDir != "" {
-		args = append(args, "--data-dir", dataDir)
-	}
+	args := buildInitInstallationArgs(v, outPath)
 	out, apiErr := s.execLocalEngineSubcommand(ctx, installationCheckTimeout, *p.Path, "engine init-installation", Err("internal_error"), args...)
 	if apiErr != nil {
 		return SettingsResponse{}, apiErr

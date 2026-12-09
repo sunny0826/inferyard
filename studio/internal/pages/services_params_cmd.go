@@ -138,6 +138,8 @@ func previewBaseTokens(family string, p previewTokenArgs) []string {
 		return []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", p.modelArg, "--max-model-len", p.ctxVal, "--gpu-memory-utilization", "0.40", "--served-model-name", p.servedName, "--host", p.host, "--port", p.portStr}
 	case "mlx-lm":
 		return []string{"python", "-m", "mlx_lm.server", "--model", p.modelArg, "--host", p.host, "--port", p.portStr}
+	case "omlx":
+		return []string{"omlx", "serve", "--model-dir", p.modelArg, "--host", p.host, "--port", p.portStr}
 	case "polystrata", "strata":
 		return []string{"python", "serve/server.py", "--engine", "strata", "--config", previewStrataConfigSentinel, "--host", p.host, "--port", p.portStr}
 	case "ninfer":
@@ -282,10 +284,14 @@ var serviceExtraArgConflictRules = []struct {
 	{[]string{"-t", "--threads"}, "services.params.threads_label"},
 	{[]string{"-fa", "--flash-attn"}, "common.flash_attn"},
 	{[]string{"-ctk", "-ctv", "--cache-type-k", "--cache-type-v", "--kv-cache-dtype"}, "services.params.kv_cache_label"},
-	{[]string{"-np", "--parallel", "--max-num-seqs"}, "common.max_concurrency"},
+	{[]string{"-np", "--parallel", "--max-num-seqs", "--max-concurrent-requests"}, "common.max_concurrency"},
 	{[]string{"--gpu-memory-utilization"}, "services.params.vllm_mem_label"},
 	{[]string{"-tp", "--tensor-parallel-size"}, "services.params.vllm_tp_label"},
 	{[]string{"--max-tokens"}, "services.params.mlx_max_tokens_label"},
+	{[]string{"--memory-guard"}, "services.params.omlx_mem_guard_label"},
+	{[]string{"--hot-cache-max-size"}, "services.params.omlx_hot_cache_label"},
+	{[]string{"--paged-ssd-cache-max-size"}, "services.params.omlx_ssd_cache_label"},
+	{[]string{"--no-cache"}, "services.params.omlx_no_cache_label"},
 }
 
 func (s *viewState) detectServiceExtraArgsConflicts(rawExtra string) []string {

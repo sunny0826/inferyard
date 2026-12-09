@@ -1,5 +1,7 @@
 """Read-only identities and scoped resources for diagnostic engine comparisons."""
 
+from __future__ import annotations
+
 import hashlib
 import os
 import platform
@@ -7,8 +9,12 @@ import re
 import stat
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.contracts.validation import json_bytes
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.engine_fit_observer_io import (
     build_resource_snapshot, format_service_binding,
@@ -237,20 +243,22 @@ def _listener(pid, address, port, proc_root):
 
 
 def bind_service(
-    engine, model_path, pid, url, *, proc_root=Path("/proc"), lms_path=None, models_root=None, served_model=None
-) -> dict:
+    engine: str,
+    model_path: str | Path,
+    pid: int,
+    url: str,
+    *,
+    proc_root: Path = Path("/proc"),
+    served_model: str | None = None,
+) -> JSONRecord:
     """Bind a same-user native listener to an explicit supported startup entrypoint."""
     if proc_root == Path("/proc") and platform.system() in ("Windows", "Darwin"):
         if platform.system() == "Windows":
             from inferyard.platforms.engine_fit_windows import bind_service as delegate
         else:
             from inferyard.platforms.engine_fit_macos import bind_service as delegate
-        return delegate(
-            engine, model_path, pid, url, lms_path=lms_path, models_root=models_root, served_model=served_model
-        )
+        return delegate(engine, model_path, pid, url, served_model=served_model)
     _linux(proc_root)
-    if lms_path is not None or models_root is not None:
-        raise PreflightError("engine_fit_lms_options_wrong_engine")
     if engine not in ("vllm", "llama-cpp") or type(pid) is not int or pid < 1:
         raise PreflightError("engine_fit_invalid_service")
     from inferyard.platforms.engine_fit_entrypoints import startup_binding, validate_model
@@ -280,12 +288,10 @@ def bind_service(
         raise PreflightError("engine_fit_service_identity_unavailable") from exc
 
 
-def check_service(binding, *, proc_root=Path("/proc")) -> None:
-    observer = binding.get("observer", {})
+def check_service(binding: JSONRecord, *, proc_root: Path = Path("/proc")) -> None:
     current = bind_service(
         binding["model_binding"]["engine"], binding["model_binding"]["path"], binding["pid"], binding["origin"],
-        proc_root=proc_root, lms_path=observer.get("path"), models_root=observer.get("models_root"),
-        served_model=observer.get("instance_id"),
+        proc_root=proc_root,
     )
     if current != binding:
         raise PreflightError("engine_fit_service_identity_changed")

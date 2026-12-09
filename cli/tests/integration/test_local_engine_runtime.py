@@ -244,3 +244,97 @@ def test_sealed_queue_tampering_rejected_before_report(local_run, tmp_path, caps
     assert main(["report", "--runs", str(root), "--out", str(tmp_path / "tampered-report")]) == 4
     capsys.readouterr()
     assert not (tmp_path / "tampered-report" / "index.html").exists()
+
+
+def test_formal_omlx_run_seals_verifies_and_reports_decode_tps(
+    scenario, local_config, rig, tmp_path, capsys  # noqa: F811
+):
+    import json
+
+    import httpx
+
+    command, old_deps, _, _ = scenario
+    config = deepcopy(local_config)
+    original = command.config.config.to_dict()
+    for key in ("endpoint", "output", "telemetry", "execution"):
+        config[key] = original[key]
+    config["engine"].update(family="omlx", served_model="fixture")
+    config["model"]["local_path"] = "/fixture/model"
+
+    async def omlx_completion(_request):
+        usage = {
+            "prompt_tokens": 20,
+            "completion_tokens": 20,
+            "total_tokens": 40,
+            "prompt_tokens_details": {"cached_tokens": 0},
+            "prompt_eval_duration": 0.0,
+            "prompt_tokens_per_second": 1428.57,
+            "generation_duration": 0.4,
+            "generation_tokens_per_second": 55.0,
+        }
+        chunks = [
+            {"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": None}]},
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+            {"choices": [], "usage": usage},
+        ]
+        raw = "".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, text=raw, headers={"content-type": "text/event-stream"})
+
+    state = rig("omlx", completion=omlx_completion)
+    config["endpoint"]["url"] = state.binding["origin"]
+    state.binding.update(
+        pid=config["endpoint"]["server_pid"],
+        start_ticks=config["endpoint"]["process_start_ticks"],
+    )
+    config["execution"]["warmup_count"] = 0
+    state.adapter._verify_binding = lambda _: deepcopy(state.binding)
+    old_preflight = old_deps.preflight
+    local, files = freeze(config, state, tmp_path)
+
+    def preflight(value):
+        identity, _ = old_preflight(value)
+        from inferyard.platforms.identity import hash_file
+
+        frozen = deepcopy(local)
+        frozen["binding"] = read_json(Path(value["endpoint"]["binding_path"]))
+        binding_file = hash_file(
+            Path(value["endpoint"]["binding_path"]), value["endpoint"]["binding_sha256"]
+        )
+        identity.update(origin=state.binding["origin"], local_engine=frozen)
+        return identity, [
+            *(item for item in files if item.path != config["endpoint"]["binding_path"]),
+            binding_file,
+        ]
+
+    deps = TrialDependencies(
+        preflight=preflight,
+        guard=old_deps.guard,
+        sampler=old_deps.sampler,
+        adapter=lambda origin, secret: state.adapter,
+        safety=ControlledSafety,
+    )
+    command = replace(
+        command, config=replace(command.config, config=Document.parse("config", config))
+    )
+    code, result = asyncio.run(execute_async(command, deps))
+    assert code == 0, result.limitations
+    root = Path(result.evidence_dir)
+    data = read_trial(root)
+    assert data["summary"]["counts"]["completed"] == len(command.config.bundle.to_dict()["cases"])
+    assert data["summary"]["engine_observation"]["family"] == "omlx"
+    assert "/v1/models/status" in data["summary"]["engine_observation"]["endpoints"]
+    l06_p50 = [
+        m for m in data["summary"]["metric_observations"]
+        if m["metric_id"] == "L06" and m["statistic"] == "p50"
+    ]
+    assert l06_p50 and l06_p50[0]["value"] == 1428.57
+    l06_req = [
+        m for m in data["summary"]["metric_observations"]
+        if m["metric_id"] == "L06" and m["statistic"] == "request_value"
+    ]
+    assert l06_req and all(m["value"] == 1428.57 for m in l06_req)
+    report = tmp_path / "omlx-report"
+    assert main(["report", "--runs", str(root), "--out", str(report)]) == 0
+    capsys.readouterr()
+    document = read_json(report / "studio.json")
+    assert document["runs"][0]["dashboard"]["throughput"]["decode_tokens_per_second"] == 55.0

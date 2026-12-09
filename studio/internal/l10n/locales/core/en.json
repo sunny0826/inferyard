@@ -70,8 +70,6 @@
   "core.local_engine.err.detect_failed": "Local engine detection failed. Check your environment or CLI status and try again.",
   "core.local_engine.err.detect_invalid_response": "CLI returned an invalid local engine detection response. Upgrade the CLI and try again.",
   "core.local_engine.err.init_invalid_response": "CLI returned an invalid installation manifest response. Upgrade the CLI and try again.",
-  "core.local_engine.err.lmstudio_models_root_required": "LM Studio requires an absolute path to the models directory.",
-  "core.local_engine.err.models_root_lmstudio_only": "Only LM Studio installation manifests accept a models directory.",
   "core.polystrata.setup.verifying_installation": "Registering and verifying engine installation",
   "core.registry.err.asset_snapshot_unreadable": "Unable to read the model asset snapshot. Click Refresh to try again.",
   "core.registry.err.device_snapshot_unreadable": "Unable to read the device snapshot. Refresh it in Overview.",

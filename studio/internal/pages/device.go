@@ -381,6 +381,7 @@ var deviceLabelAliases = map[string]string{
 	"hip":                     "common.accel.hip",
 	"llama-cpp":               "device.label.llama_cpp",
 	"mlx-lm":                  "device.label.mlx_lm",
+	"omlx":                    "device.label.omlx",
 	"insufficient_disk_space": "device.label.insufficient_disk",
 	"disk_usage_unavailable":  "device.label.disk_space_unavailable",
 	"unavailable":             "common.unavailable",

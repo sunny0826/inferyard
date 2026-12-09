@@ -8,7 +8,7 @@ import (
 	"inferyard/studio/internal/core"
 )
 
-func assetTools() []Tool {
+func assetReadTools() []Tool {
 	return []Tool{
 		{
 			Meta: ToolMeta{
@@ -58,6 +58,11 @@ func assetTools() []Tool {
 			},
 			Handler: handleEnginesCatalog,
 		},
+	}
+}
+
+func assetWriteTools() []Tool {
+	return []Tool{
 		{
 			Meta: ToolMeta{
 				Name:        "engine_register",
@@ -69,7 +74,6 @@ func assetTools() []Tool {
 					"executable":        strProp("Engine binary path (for init_and_register)."),
 					"working_directory": strProp("Optional working directory (for init_and_register)."),
 					"runtime_roots":     strArrayProp("Optional runtime library roots (for init_and_register)."),
-					"models_root":       strProp("Optional models root (for init_and_register)."),
 					"data_dir":          strProp("Optional engine data directory (for init_and_register)."),
 				}, "action"),
 				Annotations: writeAnnotations("Manage Engine Registration", false, false),
@@ -119,6 +123,8 @@ func assetTools() []Tool {
 		},
 	}
 }
+
+func assetTools() []Tool { return append(assetReadTools(), assetWriteTools()...) }
 
 func handleAssetsList(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
 	args, err := decodeArgs[struct {
@@ -229,7 +235,6 @@ func handleEngineRegister(ctx context.Context, svc *core.Service, raw json.RawMe
 		Executable       string   `json:"executable"`
 		WorkingDirectory string   `json:"working_directory"`
 		RuntimeRoots     []string `json:"runtime_roots"`
-		ModelsRoot       string   `json:"models_root"`
 		DataDir          string   `json:"data_dir"`
 	}](raw)
 	if err != nil {
@@ -258,7 +263,6 @@ func handleEngineRegister(ctx context.Context, svc *core.Service, raw json.RawMe
 			Executable:       args.Executable,
 			WorkingDirectory: args.WorkingDirectory,
 			RuntimeRoots:     args.RuntimeRoots,
-			ModelsRoot:       args.ModelsRoot,
 			DataDir:          args.DataDir,
 		}))
 	default:

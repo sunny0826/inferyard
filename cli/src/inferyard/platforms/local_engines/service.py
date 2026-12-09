@@ -263,18 +263,7 @@ def _bind(config: JsonObject, runtime: JsonObject, runtime_files: list[FileIdent
     psutil = native.psutil_module()
     use_darwin = platform.system() == "Darwin" or engine["family"] not in (*STRATA_SERVER_FAMILIES, "llama-cpp")
     try:
-        if engine["family"] == "lmstudio":
-            service = native.bind_service(
-                "lmstudio", config["model"]["local_path"], endpoint["server_pid"], endpoint["url"],
-                lms_path=declaration["executable"], models_root=declaration["models_root"],
-                served_model=engine["served_model"],
-            )
-            if service["start_ticks"] != endpoint["process_start_ticks"]:
-                raise PreflightError("local_engine_pid_reused")
-            state = native.service_process_state(endpoint["server_pid"], psutil)
-            if state[1] != engine["startup_args"] or str(state[4]) != engine["working_directory"]:
-                raise PreflightError("local_engine_startup_mismatch")
-        elif use_darwin:
+        if use_darwin:
             service = _direct(config, declaration, runtime_files, psutil)
         else:
             service = _direct_cross_platform(config, declaration, runtime_files, psutil)

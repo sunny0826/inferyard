@@ -48,6 +48,9 @@ func webUIInfoForURL(state core.EngineState, u string, ok bool) (url string, can
 	if state.Family == "mlx-lm" {
 		return u, false, l10n.TR("engine.webui.api_only")
 	}
+	if state.Family == "omlx" {
+		u = strings.TrimRight(u, "/") + "/admin"
+	}
 	return u, state.State == "running", ""
 }
 
@@ -58,7 +61,7 @@ func engineWebUIInfo(state core.EngineState) (string, bool, string) {
 
 var engineFamilyTitles = map[string]string{
 	"llama-cpp": "llama.cpp", "polystrata": "PolyStrata", "strata": "Strata",
-	"mlx-lm": "mlx-lm", "vllm": "vLLM", "ninfer": "NInfer", "lmstudio": "LM Studio",
+	"mlx-lm": "mlx-lm", "omlx": "oMLX", "vllm": "vLLM", "ninfer": "NInfer",
 }
 
 func engineFamilyTitle(family, adapter string) string {

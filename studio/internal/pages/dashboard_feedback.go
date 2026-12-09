@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -99,7 +98,7 @@ func (s *viewState) engineFailureBlocks() bool {
 
 func (s *viewState) stepDiagnosis() (cause *core.ApiError, failed bool) {
 	step := s.step()
-	if step < 2 || step > 4 || s.awaitingLocalService() {
+	if step < 2 || step > 4 {
 		return nil, false
 	}
 	if s.bindFailure != nil {
@@ -114,10 +113,6 @@ func (s *viewState) stepDiagnosis() (cause *core.ApiError, failed bool) {
 	return nil, false
 }
 
-func (s *viewState) awaitingLocalService() bool {
-	return slices.ContainsFunc(s.tasks, func(task core.RunTask) bool { return task.AwaitingService && !terminal(task.State) })
-}
-
 func (s *viewState) stepFailed() bool                  { _, failed := s.stepDiagnosis(); return failed }
 func (s *viewState) activeTaskFailure() *core.ApiError { cause, _ := s.stepDiagnosis(); return cause }
 
@@ -125,23 +120,13 @@ func (s *viewState) stepOwnsError(e *core.ApiError) bool {
 	if e == nil || canonicalPageID(s.selected) != "benchmarks" || s.detailID != "" {
 		return false
 	}
-	if s.awaitingLocalService() {
-		return s.handoffFailure == e
-	}
 	cause, _ := s.stepDiagnosis()
 	return cause != nil && cause.Code == e.Code && (cause.Message == e.Message || cause.Message == "" || e.Message == "")
-}
-
-func (s *viewState) handoffOwnsError(task core.RunTask) bool {
-	return task.Error != nil && s.handoffFailure != nil && task.Error.Code == s.handoffFailure.Code
 }
 
 func (s *viewState) stepOwnsTaskError(task core.RunTask) bool {
 	if task.Error == nil || canonicalPageID(s.selected) != "benchmarks" || s.detailID != "" {
 		return false
-	}
-	if s.handoffOwnsError(task) {
-		return true
 	}
 	cause, failed := s.stepDiagnosis()
 	return failed && cause != nil && cause.Code == task.Error.Code && terminal(task.State)

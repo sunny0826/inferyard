@@ -33,10 +33,10 @@ uv tool upgrade inferyard
 | `inferyard init --out DIR` | Export a starter workspace and task sets (default catalog task sets, or repeatable `--bundle <name\|path>` for registered or local JSON task sets) |
 | `inferyard bundles list\|verify` | List registered task sets in `benchmarks/` or verify a local task set JSON file/directory |
 | `inferyard catalog list\|recommend\|verify\|refresh\|pending\|plan-matrix\|import-evidence\|add` | Inspect, verify, and curate the unified `models/catalog.json` model catalog (`catalog add` auto-probes ModelScope mirrors and supports `--mirror-source` / `--no-mirror-probe`), compute 5-tier hardware-fit recommendations, plan pending benchmark matrices, and import verified evidence |
-| `inferyard device-check --json` | Read-only hardware preflight and benchmark-backed starter recommendation (`mlx-lm`, `vllm-metal`, `llama.cpp`, `NInfer`, `PolyStrata`) |
+| `inferyard device-check --json` | Read-only hardware preflight and benchmark-backed starter recommendation (`mlx-lm`, `oMLX`, `vllm-metal`, `llama.cpp`, `NInfer`, `PolyStrata`) |
 | `inferyard engine prepare-polystrata` | Automated local PolyStrata setup (supports `--engine-only --prebuilt-source` for pure engine runtime without models, or full setup) |
 | `inferyard engine prepare-strata` | Install the official Strata Terminal and q4_lite engine component with SHA-256 verification, signed-feed check, and `installation.json` (no model downloads) |
-| `inferyard engine prepare` / `engine prepare-venv` / `engine check` | Prepare a managed binary archive or Python venv engine (`mlx-lm` / `vLLM`, writing `.inferyard-managed-engine.json`), or verify a local engine / `installation.json` read-only |
+| `inferyard engine prepare` / `engine prepare-venv` / `engine check` | Prepare a managed binary archive or Python venv engine (`mlx-lm` / `vLLM` / `oMLX`, writing `.inferyard-managed-engine.json`), or verify a local engine / `installation.json` read-only |
 | `inferyard engine detect` / `engine init-installation` | Detect local engine binaries/venvs and generate a validated `installation.json` |
 | `inferyard model acquire` / `model resolve` / `model acquire-polystrata` | Resolve or download pinned HF/ModelScope models (GGUF, `.ninfer`, directory models), or acquire a PolyStrata Pack model using an installed engine (`--output jsonl`) |
 | `inferyard assets scan` | Read-only scan of local model and engine directories (including self-contained `installation.json` engines; optional `--include-engine-meta`) |

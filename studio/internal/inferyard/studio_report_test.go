@@ -272,9 +272,29 @@ func TestCandidateDescriptionAcceptsLocalStrataHighBudgetAndContext(t *testing.T
 func TestParseEngineDetectAcceptsCompleteStrataCandidate(t *testing.T) {
 	parsed, err := ParseEngineDetect([]byte(`{"definition":"local-engine-detect.v1","model_requests_sent":0,"candidates":[{` +
 		`"family":"strata","executable":"/opt/strata/terminal/0.1.74/python/bin/python","working_directory":"/opt/strata",` +
-		`"runtime_roots":["/opt/strata/terminal/0.1.74"],"models_root":null,"data_dir":"/opt/strata/Strata-data",` +
+		`"runtime_roots":["/opt/strata/terminal/0.1.74"],"data_dir":"/opt/strata/Strata-data",` +
 		`"version":"0.1.74","model_configs":["/opt/strata/install/strata-qwen4-35b-a3b-compact.json"],"label":"strata · 0.1.74"}]}`))
 	if err != nil || len(parsed.Candidates) != 1 || parsed.Candidates[0].Family != StrataFamily || len(parsed.Candidates[0].ModelConfigs) != 1 {
 		t.Fatalf("unexpected Strata detection result: %+v err=%v", parsed, err)
+	}
+}
+
+func TestParseEngineDetectAndServePlanSupportOMLXAndRejectLMStudio(t *testing.T) {
+	parsed, err := ParseEngineDetect([]byte(`{"definition":"local-engine-detect.v1","model_requests_sent":0,"candidates":[{` +
+		`"family":"omlx","executable":"/Users/dev/.venvs/omlx/bin/omlx","working_directory":"/Users/dev/.venvs/omlx",` +
+		`"runtime_roots":["/Users/dev/.venvs/omlx"],"label":"oMLX"}]}`))
+	if err != nil || len(parsed.Candidates) != 1 || parsed.Candidates[0].Family != "omlx" {
+		t.Fatalf("expected oMLX detect candidate, got %+v err=%v", parsed, err)
+	}
+	if _, err := ParseEngineDetect([]byte(`{"definition":"local-engine-detect.v1","model_requests_sent":0,"candidates":[{` +
+		`"family":"lmstudio","executable":"/usr/local/bin/lms","working_directory":"/usr/local/bin",` +
+		`"runtime_roots":["/usr/local/bin"],"label":"LM Studio"}]}`)); err == nil {
+		t.Fatal("expected lmstudio detect candidate to be rejected")
+	}
+	plan, err := ParseServePlan([]byte(`{"schema_version":3,"argv":["/Users/dev/.venvs/omlx/bin/omlx","serve","--model-dir","/models/qwen"],` +
+		`"environment":{},"working_directory":"/Users/dev/.venvs/omlx","endpoint":"http://127.0.0.1:8000",` +
+		`"model_path":"/models/qwen","model_kind":"directory","context_size":8192,"family":"omlx","adapter":"local_openai_v1","local":true}`))
+	if err != nil || plan.Family != "omlx" {
+		t.Fatalf("expected oMLX serve plan to parse, got %+v err=%v", plan, err)
 	}
 }

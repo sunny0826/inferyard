@@ -88,7 +88,7 @@ func hasForbiddenExtraArgs(args []string, blockHost, blockModel, remoteCLI bool)
 		switch normalizeLongFlagName(rawFlag) {
 		case "--port", "-p", "-c", "--ctx-size", "--context-length", "--max-model-len", "--max-context":
 			return true
-		case "--model", "-m":
+		case "--model", "-m", "--model-dir":
 			if blockModel {
 				return true
 			}
@@ -166,59 +166,95 @@ func startupSupportsLlamaFlags(family string) bool {
 	return f == "" || f == "llama-cpp"
 }
 
+func ensureBareFlag(args, names []string, flag string) []string {
+	out := make([]string, 0, len(args)+1)
+	emitted := false
+	for _, arg := range args {
+		rawFlag, _, _ := strings.Cut(arg, "=")
+		if slices.Contains(names, canonicalParamFlag(rawFlag)) {
+			if !emitted {
+				out, emitted = append(out, flag), true
+			}
+			continue
+		}
+		out = append(out, arg)
+	}
+	if !emitted {
+		out = append(out, flag)
+	}
+	return out
+}
+
+type replaceableExtraFlagSpec struct {
+	names     []string
+	canonical string
+	flagOnly  bool
+}
+
+var llamaReplaceableSpecs = []replaceableExtraFlagSpec{
+	{[]string{"--n-gpu-layers", "-ngl", "--gpu-layers"}, "--n-gpu-layers", false},
+	{[]string{"--threads", "-t"}, "--threads", false},
+	{[]string{"--flash-attn", "-fa"}, "-fa", false},
+	{[]string{"--cache-type-k", "-ctk"}, "-ctk", false},
+	{[]string{"--cache-type-v", "-ctv"}, "-ctv", false},
+	{[]string{"--parallel", "-np"}, "-np", false},
+}
+
+var replaceableSpecsByFamily = map[string][]replaceableExtraFlagSpec{
+	"":          llamaReplaceableSpecs,
+	"llama-cpp": llamaReplaceableSpecs,
+	"vllm": {
+		{[]string{"--gpu-memory-utilization", "--device-memory-utilization"}, "--gpu-memory-utilization", false},
+		{[]string{"--tensor-parallel-size", "-tp"}, "--tensor-parallel-size", false},
+		{[]string{"--kv-cache-dtype"}, "--kv-cache-dtype", false},
+		{[]string{"--max-num-seqs"}, "--max-num-seqs", false},
+	},
+	"mlx-lm": {{[]string{"--max-tokens"}, "--max-tokens", false}},
+	"omlx": {
+		{[]string{"--max-concurrent-requests"}, "--max-concurrent-requests", false},
+		{[]string{"--memory-guard"}, "--memory-guard", false},
+		{[]string{"--hot-cache-max-size"}, "--hot-cache-max-size", false},
+		{[]string{"--paged-ssd-cache-max-size"}, "--paged-ssd-cache-max-size", false},
+		{[]string{"--no-cache"}, "--no-cache", true},
+	},
+	"ninfer": {
+		{[]string{"--kv-dtype"}, "--kv-dtype", false},
+		{[]string{"--spec"}, "--spec", false},
+		{[]string{"--draft-tokens"}, "--draft-tokens", false},
+		{[]string{"--host-cache-mib"}, "--host-cache-mib", false},
+		{[]string{"--max-concurrency"}, "--max-concurrency", false},
+	},
+}
+
+func applyReplaceableExtraToken(args []string, specs []replaceableExtraFlagSpec, extra []string, idx int) ([]string, int, bool) {
+	rawFlag, eqVal, hasEq := strings.Cut(extra[idx], "=")
+	normFlag := canonicalParamFlag(rawFlag)
+	for _, sp := range specs {
+		if !slices.Contains(sp.names, normFlag) {
+			continue
+		}
+		switch {
+		case sp.flagOnly && !hasEq:
+			return ensureBareFlag(args, sp.names, sp.canonical), idx, true
+		case !sp.flagOnly && !hasEq && idx+1 < len(extra) && isExtraValueToken(extra[idx+1]):
+			return replaceOrAppendFlag(args, sp.names, sp.canonical, extra[idx+1]), idx + 1, true
+		case !sp.flagOnly && hasEq:
+			return replaceOrAppendFlag(args, sp.names, sp.canonical, eqVal), idx, true
+		}
+	}
+	return args, idx, false
+}
+
 func MergeExtraFlags(family string, args, extra []string) []string {
-	type replaceableSpec struct {
-		names     []string
-		canonical string
-	}
-	specsByFamily := map[string][]replaceableSpec{
-		"": {
-			{[]string{"--n-gpu-layers", "-ngl", "--gpu-layers"}, "--n-gpu-layers"},
-			{[]string{"--threads", "-t"}, "--threads"},
-			{[]string{"--flash-attn", "-fa"}, "-fa"},
-			{[]string{"--cache-type-k", "-ctk"}, "-ctk"},
-			{[]string{"--cache-type-v", "-ctv"}, "-ctv"},
-			{[]string{"--parallel", "-np"}, "-np"},
-		},
-		"vllm": {
-			{[]string{"--gpu-memory-utilization", "--device-memory-utilization"}, "--gpu-memory-utilization"},
-			{[]string{"--tensor-parallel-size", "-tp"}, "--tensor-parallel-size"},
-			{[]string{"--kv-cache-dtype"}, "--kv-cache-dtype"},
-			{[]string{"--max-num-seqs"}, "--max-num-seqs"},
-		},
-		"mlx-lm": {{[]string{"--max-tokens"}, "--max-tokens"}},
-		"ninfer": {
-			{[]string{"--kv-dtype"}, "--kv-dtype"},
-			{[]string{"--spec"}, "--spec"},
-			{[]string{"--draft-tokens"}, "--draft-tokens"},
-			{[]string{"--host-cache-mib"}, "--host-cache-mib"},
-			{[]string{"--max-concurrency"}, "--max-concurrency"},
-		},
-	}
-	specsByFamily["llama-cpp"] = specsByFamily[""]
-	specs := specsByFamily[strings.TrimSpace(family)]
+	specs := replaceableSpecsByFamily[strings.TrimSpace(family)]
 	var passthrough []string
 	for i := 0; i < len(extra); i++ {
-		tok := extra[i]
-		rawFlag, eqVal, hasEq := strings.Cut(tok, "=")
-		normFlag := canonicalParamFlag(rawFlag)
-		replaced := false
-		for _, sp := range specs {
-			if slices.Contains(sp.names, normFlag) {
-				if !hasEq && i+1 < len(extra) && isExtraValueToken(extra[i+1]) {
-					args, replaced = replaceOrAppendFlag(args, sp.names, sp.canonical, extra[i+1]), true
-					i++
-				} else if hasEq {
-					args, replaced = replaceOrAppendFlag(args, sp.names, sp.canonical, eqVal), true
-				}
-				if replaced {
-					break
-				}
-			}
+		nextArgs, nextIdx, replaced := applyReplaceableExtraToken(args, specs, extra, i)
+		if replaced {
+			args, i = nextArgs, nextIdx
+			continue
 		}
-		if !replaced {
-			passthrough = append(passthrough, tok)
-		}
+		passthrough = append(passthrough, extra[i])
 	}
 	return append(args, passthrough...)
 }
@@ -243,7 +279,7 @@ func applyStandaloneArgs(startup Startup, req StandaloneStartRequest) Startup {
 	if ok {
 		startup.ExtraArgs = cleaned
 	}
-	startup.ServedModel = cmp.Or(extractServedModelFromArgs(startup.Args), startup.ServedModel)
+	startup.ServedModel = cmp.Or(defaultServedModelForFamily(startup.Family, startup.ModelPath, startup.Args), startup.ServedModel)
 	return startup
 }
 

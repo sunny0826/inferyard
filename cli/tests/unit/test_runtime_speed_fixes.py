@@ -12,8 +12,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from inferyard.errors import PreflightError
-from inferyard.platforms import engine_fit_lmstudio as lms
 from inferyard.runtime import trial_runner
 
 
@@ -49,90 +47,6 @@ class _FakeSampler:
 
     def stop(self):
         pass
-
-
-def test_lmstudio_cli_hash_caches_unchanged_and_detects_tampering(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cli = tmp_path / "lms"
-    cli.write_bytes(b"#!/bin/sh\necho ok\n")
-    cli.chmod(0o755)
-
-    lms._CLI_HASH_CACHE.clear()
-    calls = 0
-    from inferyard.platforms import engine_fit
-
-    orig = engine_fit.stable_file_digest
-
-    def _counting(path: Path):
-        nonlocal calls
-        calls += 1
-        return orig(path)
-
-    monkeypatch.setattr(engine_fit, "stable_file_digest", _counting)
-    d1 = lms._cli_hash(cli)
-    d2 = lms._cli_hash(cli)
-    assert d1 == d2
-    assert calls == 1
-
-    # Tampering changes file size/mtime and must invalidate cache and return new digest.
-    cli.write_bytes(b"#!/bin/sh\necho tampered-binary-content\n")
-    d3 = lms._cli_hash(cli)
-    assert d3 != d1
-    assert calls == 2
-
-
-def test_lmstudio_observe_runs_link_and_ps_in_parallel_preserving_link_precedence(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cli = tmp_path / "lms"
-    cli.write_bytes(b"#!/bin/sh\necho ok\n")
-    cli.chmod(0o755)
-    models_root = tmp_path / "models"
-    models_root.mkdir()
-    model = models_root / "m.gguf"
-    model.write_bytes(b"gguf")
-
-    lms._CLI_HASH_CACHE.clear()
-    observer = {
-        "kind": "lms",
-        "path": str(cli.resolve()),
-        "sha256": lms._cli_hash(cli),
-        "models_root": str(models_root.resolve()),
-        "instance_id": "m",
-    }
-
-    barrier = threading.Barrier(2, timeout=2.0)
-
-    def _fake_run(cmd, *, deadline=None):
-        barrier.wait()
-        if "link" in cmd:
-            return {"issues": ["deviceDisabled"]}
-        return [
-            {
-                "type": "llm",
-                "format": "gguf",
-                "identifier": "m",
-                "deviceIdentifier": None,
-                "path": "m.gguf",
-                "status": "idle",
-                "queued": 0,
-            }
-        ]
-
-    monkeypatch.setattr(lms, "_run", _fake_run)
-    res = lms.observe(observer, "127.0.0.1", 1234, model)
-    assert res == {"status": "idle", "queued": 0}
-
-    # Link error must take precedence over malformed ps payload.
-    def _bad_link_and_bad_ps(cmd, *, deadline=None):
-        if "link" in cmd:
-            return {"issues": []}
-        return []
-
-    monkeypatch.setattr(lms, "_run", _bad_link_and_bad_ps)
-    with pytest.raises(PreflightError, match="engine_fit_lms_link_not_disabled"):
-        lms.observe(observer, "127.0.0.1", 1234, model)
 
 
 def test_single_prism_guard_fast_path_skips_full_verify_process_per_request(

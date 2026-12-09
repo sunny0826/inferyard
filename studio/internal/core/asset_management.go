@@ -117,7 +117,7 @@ func SuggestLocalModelDirs(existing []string) []SuggestedModelDir {
 		}
 	}
 	candidates := []SuggestedModelDir{
-		{Label: "LM Studio", Path: filepath.Join(home, ".lmstudio", "models")},
+		{Label: "oMLX", Path: filepath.Join(home, ".omlx", "models")},
 		{Label: "Hugging Face", Path: filepath.Join(home, ".cache", "huggingface", "hub")},
 		{Label: "Ollama", Path: filepath.Join(home, ".ollama", "models")},
 		{Label: "~/models", Path: filepath.Join(home, "models")},

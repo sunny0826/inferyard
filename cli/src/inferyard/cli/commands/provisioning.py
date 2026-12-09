@@ -16,25 +16,7 @@ if TYPE_CHECKING:
     type _SubParsers = argparse._SubParsersAction[argparse.ArgumentParser]
 
 
-def _add_engine(commands) -> None:
-    actions = commands.add_parser(
-        "engine", help="acquire one pinned engine archive or verify a local engine read-only"
-    ).add_subparsers(required=True)
-
-    acq = add_sub(actions, "acquire", "engine acquire", "download one engine file from a URL")
-    acq.add_argument("--source", dest="engine_source_url", required=True)
-    add_out(acq)
-    add_transfer_options(acq, timeout_dest="engine_timeout_seconds", resume=True, progress=True)
-
-    prep = add_sub(actions, "prepare", "engine prepare", "download, verify, and unpack one engine archive into a new directory")
-    prep.add_argument("--source", dest="engine_source_url", required=True)
-    add_out(prep)
-    prep.add_argument("--expected-sha256")
-    prep.add_argument("--profile", dest="runtime_profile")
-    prep.add_argument("--runtime-source", dest="runtime_source_url", action="append")
-    prep.add_argument("--runtime-expected-sha256", action="append")
-    add_transfer_options(prep, timeout_dest="engine_timeout_seconds", resume=True, progress=True)
-
+def _add_engine_strata(actions: _SubParsers) -> None:
     ps = add_sub(
         actions, "prepare-polystrata", "engine prepare-polystrata",
         "run managed PolyStrata setup with preflight, streaming progress, and installation.json",
@@ -71,11 +53,13 @@ def _add_engine(commands) -> None:
         resume=True, resume_help="reuse an extracted Terminal that matches the expected checksum", progress=True,
     )
 
+
+def _add_engine_venv_and_inspect(actions: _SubParsers) -> None:
     venv = add_sub(
         actions, "prepare-venv", "engine prepare-venv",
         "create or upgrade a managed Python venv engine with installation.json and receipt",
     )
-    venv.add_argument("--family", choices=("mlx-lm", "vllm"), required=True)
+    venv.add_argument("--family", choices=("mlx-lm", "vllm", "omlx"), required=True)
     add_out(venv)
     venv.add_argument("--package", action="append", dest="venv_packages", help="package requirement passed to `uv pip install` (repeatable)")
     venv.add_argument("--wheel-url", action="append", dest="venv_wheel_urls", help="wheel URL or local wheel path passed to `uv pip install` (repeatable)")
@@ -97,8 +81,30 @@ def _add_engine(commands) -> None:
     add_out(init)
     init.add_argument("--working-directory", type=Path)
     init.add_argument("--runtime-root", action="append", dest="runtime_roots", type=Path)
-    init.add_argument("--models-root", type=Path)
     init.add_argument("--data-dir", type=Path)
+
+
+def _add_engine(commands: _SubParsers) -> None:
+    actions = commands.add_parser(
+        "engine", help="acquire one pinned engine archive or verify a local engine read-only"
+    ).add_subparsers(required=True)
+
+    acq = add_sub(actions, "acquire", "engine acquire", "download one engine file from a URL")
+    acq.add_argument("--source", dest="engine_source_url", required=True)
+    add_out(acq)
+    add_transfer_options(acq, timeout_dest="engine_timeout_seconds", resume=True, progress=True)
+
+    prep = add_sub(actions, "prepare", "engine prepare", "download, verify, and unpack one engine archive into a new directory")
+    prep.add_argument("--source", dest="engine_source_url", required=True)
+    add_out(prep)
+    prep.add_argument("--expected-sha256")
+    prep.add_argument("--profile", dest="runtime_profile")
+    prep.add_argument("--runtime-source", dest="runtime_source_url", action="append")
+    prep.add_argument("--runtime-expected-sha256", action="append")
+    add_transfer_options(prep, timeout_dest="engine_timeout_seconds", resume=True, progress=True)
+
+    _add_engine_strata(actions)
+    _add_engine_venv_and_inspect(actions)
 
 
 def _add_model(commands: _SubParsers) -> None:

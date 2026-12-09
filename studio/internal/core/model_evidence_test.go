@@ -68,6 +68,7 @@ func TestModelBenchmarkEvidenceAggregation(t *testing.T) {
 	})
 	writeStudioReportFixture(t, reportsRoot, "report-new", t1.Add(24*time.Hour), []map[string]any{
 		makeReportRunFixture("run-new-llama", "Qwen3-30B-A3B-Q4_K_M.gguf", "/opt/llama-server", "prism_llama_server_v1", ptr(52.5)),
+		makeReportRunFixture("run-omlx", "Qwen3-30B-A3B-Q4_K_M", "/opt/venv/bin/omlx", "local_openai_v1", ptr(46.0)),
 		makeReportRunFixture("run-mlx", "Qwen3-30B-A3B-Q4_K_M", "/opt/venv/bin/mlx_lm.server", "local_openai_v1", ptr(41.2)),
 	})
 	writeStudioReportFixture(t, reportsRoot, "report-missing", t1.Add(48*time.Hour), []map[string]any{
@@ -76,16 +77,24 @@ func TestModelBenchmarkEvidenceAggregation(t *testing.T) {
 	svc.recordRunExclusivity("run-new-llama", ExclusivityExclusive)
 	svc.recordRunExclusivity("run-mlx", ExclusivityExternal)
 
+	if got := NormalizeEvidenceEngineKey("oMLX"); got != "omlx" {
+		t.Fatalf("NormalizeEvidenceEngineKey(oMLX) = %q, want omlx", got)
+	}
 	ev := svc.ModelBenchmarkEvidence()
 	key := NormalizeModelEvidenceKey("Qwen3-30B-A3B-Q4_K_M.gguf")
 	summary, ok := ev[key]
 	if len(ev) != 1 || !ok || summary.Best == nil || summary.Best.Engine != "llama.cpp" || summary.Best.TokensPerSecond != 52.5 ||
 		summary.Best.TTFTMs != nil || summary.Best.Exclusivity != ExclusivityExclusive ||
-		len(summary.ByEngine) != 2 || summary.ByEngine[0].Engine != "llama.cpp" || summary.ByEngine[1].Engine != "mlx-lm" || summary.ByEngine[1].Exclusivity != ExclusivityExternal {
+		len(summary.ByEngine) != 3 || summary.ByEngine[0].Engine != "llama.cpp" ||
+		summary.ByEngine[1].Engine != "oMLX" || summary.ByEngine[1].TokensPerSecond != 46.0 ||
+		summary.ByEngine[2].Engine != "mlx-lm" || summary.ByEngine[2].Exclusivity != ExclusivityExternal {
 		t.Fatalf("unexpected evidence aggregation: %+v", ev)
 	}
 	if best, ok := svc.BestSpeedFor("Qwen3-30B-A3B-Q4_K_M.gguf", ""); !ok || best == nil || best.Engine != "llama.cpp" || best.TokensPerSecond != 52.5 {
 		t.Fatalf("BestSpeedFor overall mismatch: ok=%v best=%+v", ok, best)
+	}
+	if omlxRec, ok := svc.BestSpeedFor("qwen3-30b-a3b-q4_k_m", "omlx"); !ok || omlxRec == nil || omlxRec.TokensPerSecond != 46.0 {
+		t.Fatalf("BestSpeedFor omlx mismatch: ok=%v rec=%+v", ok, omlxRec)
 	}
 	if mlxRec, ok := svc.BestSpeedFor("qwen3-30b-a3b-q4_k_m", "mlx-lm"); !ok || mlxRec == nil || mlxRec.TokensPerSecond != 41.2 {
 		t.Fatalf("BestSpeedFor mlx-lm mismatch: ok=%v rec=%+v", ok, mlxRec)

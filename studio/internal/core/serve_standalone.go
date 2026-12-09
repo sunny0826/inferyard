@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -51,15 +52,60 @@ func standaloneSlug(model, engine string, contextSize int64) string {
 	return fmt.Sprintf("%s-%s-%d-%s", sanitizeSlugPart(model, 32), sanitizeSlugPart(engine, 24), contextSize, hex.EncodeToString(sum[:4]))
 }
 
+func extractModelDirFromArgs(args []string) string {
+	var dir string
+	for i := 0; i < len(args); i++ {
+		key, val, inline := strings.Cut(args[i], "=")
+		if key != "--model-dir" {
+			continue
+		}
+		if !inline && i+1 < len(args) {
+			i++
+			val = args[i]
+		}
+		if trimmed := strings.TrimSpace(val); trimmed != "" {
+			dir = trimmed
+		}
+	}
+	return dir
+}
+
+func omlxServedModelFromPath(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/\\")
+	if trimmed == "" {
+		return ""
+	}
+	base := filepath.Base(trimmed)
+	if slices.Contains([]string{"", ".", "..", "/", `\`, string(filepath.Separator)}, base) {
+		return ""
+	}
+	return base
+}
+
+func defaultServedModelForFamily(family, modelPath string, args []string) string {
+	if served := extractServedModelFromArgs(args); served != "" {
+		return served
+	}
+	switch strings.TrimSpace(family) {
+	case "mlx-lm":
+		return "default_model"
+	case "omlx":
+		if dir := extractModelDirFromArgs(args); dir != "" {
+			if base := omlxServedModelFromPath(dir); base != "" {
+				return base
+			}
+		}
+		return omlxServedModelFromPath(modelPath)
+	}
+	return ""
+}
+
 func servePlanToStartup(plan inferyard.ServePlan) Startup {
 	var args []string
 	if len(plan.Argv) > 1 {
 		args = append(args, plan.Argv[1:]...)
 	}
-	servedModel := extractServedModelFromArgs(args)
-	if servedModel == "" && plan.Family == "mlx-lm" {
-		servedModel = "default_model"
-	}
+	servedModel := defaultServedModelForFamily(plan.Family, plan.ModelPath, args)
 	result := Startup{
 		Kind: "direct_process", Path: plan.Argv[0], Args: args, Family: plan.Family, Adapter: plan.Adapter,
 		Local: plan.Local, WorkingDirectory: plan.WorkingDirectory, Environment: plan.Environment,

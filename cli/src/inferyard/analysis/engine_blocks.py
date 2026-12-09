@@ -1,9 +1,12 @@
 """Interleaved block verdict for the engine comparison mode (ADR 056)."""
 
-import statistics
+from __future__ import annotations
 
-from inferyard.contracts.json_digest import JSONRecord
-from inferyard.contracts.engine_profiles import CROSS_FORMAT, PENDING, TUNING_KEYS, observe
+import statistics
+from collections.abc import Sequence
+
+from inferyard.contracts.json_digest import JSONRecord, JSONValue
+from inferyard.contracts.engine_profiles import CROSS_FORMAT_PAIRS, PENDING, TUNING_KEYS, observe
 from inferyard.errors import EvidenceError
 
 DEFINITION = "engine-comparison.v1"
@@ -23,7 +26,10 @@ METRIC_IDS = {
     "client_decode_interval_ms": "L08",
 }
 SIDE_SCOPE = ("model", "engine", "generation", "conditions", "execution", "safety")
-STRUCTURAL_COLD_CACHE = {"mlx-lm": "formal_server_no_prompt_cache_reuse"}
+STRUCTURAL_COLD_CACHE = {
+    "mlx-lm": "formal_server_no_prompt_cache_reuse",
+    "omlx": "formal_server_no_prompt_cache_reuse",
+}
 CROSS_FORMAT_JUDGED = ("first_body_text_ms", "client_decode_interval_ms")
 CROSS_FORMAT_DISPLAY = {
     "first_content_ms": "display_only_first_output_token_not_aligned",
@@ -180,70 +186,119 @@ def compare_paired_blocks(blocks: list[JSONRecord]) -> JSONRecord:
     return _compare_ordered(list(blocks), [])
 
 
-def _compare_ordered(ordered: list[JSONRecord], blockers: list[str]) -> JSONRecord:
+def _block_medians(
+    pairs: Sequence[tuple[dict[str, float | None], dict[str, float | None]]],
+) -> dict[str, dict[str, float | None]]:
+    medians: dict[str, dict[str, float | None]] = {}
+    for metric in METRICS:
+        joint = [
+            (p[0][metric], p[1][metric])
+            for p in pairs
+            if p[0][metric] is not None and p[1][metric] is not None
+        ]
+        pair_med = [
+            statistics.median(item[s] for item in joint) if joint else None for s in (0, 1)
+        ]
+        medians[metric] = {
+            "left": pair_med[0],
+            "right": pair_med[1],
+            "difference": pair_med[1] - pair_med[0] if None not in pair_med else None,
+        }
+    return medians
+
+
+def _evaluate_block_pairs(
+    left: Sequence[JSONRecord],
+    right: Sequence[JSONRecord],
+    blockers: list[str],
+    *,
+    cross_format: bool,
+) -> tuple[JSONValue, list[JSONRecord], list[JSONRecord], dict[str, set[str]]]:
     from inferyard.analysis.comparison import compare_trials
 
+    conditions = None
+    block_rows: list[JSONRecord] = []
     mismatches: list[JSONRecord] = []
-    left, right = _structure(ordered, blockers)
-    if not left or not right:
-        raise EvidenceError("engine_comparison_requires_two_families")
-    conditions, block_rows = None, []
-    cache_evidence = {"left": set(), "right": set()}
-    families = [left[0]["config"]["engine"]["family"], right[0]["config"]["engine"]["family"]]
-    cross_format = frozenset(families) == CROSS_FORMAT
-    judged = CROSS_FORMAT_JUDGED if cross_format else tuple(METRICS)
+    cache_evidence: dict[str, set[str]] = {"left": set(), "right": set()}
     for index, (a, b) in enumerate(zip(left, right, strict=False)):
         identity = compare_trials(a, b, mode="engine")
-        conditions = identity["conditions"] if conditions is None else conditions
+        if conditions is None:
+            conditions = identity["conditions"]
         blockers.extend(x for x in identity["blockers"] if x not in PENDING)
         unmatched = {"output_length_unmatched": 0}
         pairs, excluded = _pair_requests(
             a, b, blockers, mismatches, cache_evidence, cross_format, unmatched
         )
-        medians = {}
-        for metric in METRICS:
-            joint = [
-                (p[0][metric], p[1][metric])
-                for p in pairs
-                if p[0][metric] is not None and p[1][metric] is not None
-            ]
-            pair_med = [
-                statistics.median(item[s] for item in joint) if joint else None for s in (0, 1)
-            ]
-            medians[metric] = {
-                "left": pair_med[0],
-                "right": pair_med[1],
-                "difference": pair_med[1] - pair_med[0] if None not in pair_med else None,
-            }
-        block_rows.append(
-            {
-                "block": index + 1,
-                "run_ids": [a["run"]["run_id"], b["run"]["run_id"]],
-                "paired_requests": len(pairs),
-                **(unmatched if cross_format else {}),
-                "excluded": excluded,
-                "medians": medians,
-            }
-        )
+        row: JSONRecord = {
+            "block": index + 1,
+            "run_ids": [a["run"]["run_id"], b["run"]["run_id"]],
+            "paired_requests": len(pairs),
+            "excluded": excluded,
+            "medians": _block_medians(pairs),
+        }
+        if cross_format:
+            row.update(unmatched)
+        block_rows.append(row)
         if not pairs:
             blockers.append("block_without_paired_requests")
-    blockers = list(dict.fromkeys(blockers))
-    tuning, scope = _tuning(left[0], right[0])
-    if cross_format:
-        scope = "engine_and_model_format"
-    eligible = not blockers
-    verdicts = {
+    return conditions, block_rows, mismatches, cache_evidence
+
+
+def _build_verdicts(
+    block_rows: Sequence[JSONRecord],
+    judged: Sequence[str],
+    eligible: bool,
+    families: Sequence[str],
+) -> dict[str, JSONRecord]:
+    return {
         metric: {
             "metric_id": METRIC_IDS[metric],
             "higher_is_better": higher,
             "verdict": _verdict(
-                metric, [row["medians"][metric]["difference"] for row in block_rows], eligible, families
+                metric,
+                [row["medians"][metric]["difference"] for row in block_rows],
+                eligible,
+                families,
             )
             if metric in judged
             else CROSS_FORMAT_DISPLAY[metric],
         }
         for metric, higher in METRICS.items()
     }
+
+
+def _comparison_limitations(scope: str, *, cross_format: bool) -> list[str]:
+    limitations = [
+        "client_timings_include_measurement_overhead",
+        "effective_parameters_not_verified_native",
+        "engine_reported_timings_not_used_for_verdict",
+    ]
+    if scope != "engine_implementation":
+        limitations.append("engine_defaults_not_controlled")
+    if cross_format:
+        limitations.extend([
+            "model_format_differs_not_attributable_to_engine",
+            "decode_interval_not_matched_by_output_length",
+            "first_content_token_not_aligned_across_formats",
+        ])
+    return limitations
+
+
+def _compare_ordered(ordered: list[JSONRecord], blockers: list[str]) -> JSONRecord:
+    left, right = _structure(ordered, blockers)
+    if not left or not right:
+        raise EvidenceError("engine_comparison_requires_two_families")
+    families = [left[0]["config"]["engine"]["family"], right[0]["config"]["engine"]["family"]]
+    cross_format = frozenset(families) in CROSS_FORMAT_PAIRS
+    judged = CROSS_FORMAT_JUDGED if cross_format else tuple(METRICS)
+    conditions, block_rows, mismatches, cache_evidence = _evaluate_block_pairs(
+        left, right, blockers, cross_format=cross_format
+    )
+    blockers = list(dict.fromkeys(blockers))
+    tuning, scope = _tuning(left[0], right[0])
+    if cross_format:
+        scope = "engine_and_model_format"
+    eligible = not blockers
     return {
         "definition": DEFINITION,
         "families": families,
@@ -255,16 +310,8 @@ def _compare_ordered(ordered: list[JSONRecord], blockers: list[str]) -> JSONReco
         "cache_evidence": {side: sorted(values) for side, values in cache_evidence.items()},
         "blocks": block_rows,
         "prompt_token_mismatches": mismatches,
-        "verdicts": verdicts,
+        "verdicts": _build_verdicts(block_rows, judged, eligible, families),
         "eligible": eligible,
         "blockers": blockers,
-        "limitations": [
-            "client_timings_include_measurement_overhead",
-            "effective_parameters_not_verified_native",
-            "engine_reported_timings_not_used_for_verdict",
-            *(["engine_defaults_not_controlled"] if scope != "engine_implementation" else []),
-            *(["model_format_differs_not_attributable_to_engine"] if cross_format else []),
-            *(["decode_interval_not_matched_by_output_length"] if cross_format else []),
-            *(["first_content_token_not_aligned_across_formats"] if cross_format else []),
-        ],
+        "limitations": _comparison_limitations(scope, cross_format=cross_format),
     }

@@ -250,7 +250,7 @@ func (s *viewState) engineComputeBackend(eng core.EngineAsset) string {
 	if b := core.NormalizeComputeBackend(eng.Backend); b != "" {
 		return b
 	}
-	return core.DetectEngineBackend(eng.Family, eng.Path, eng.Name, eng.Distribution, "", "", false)
+	return core.DetectEngineBackend(core.EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution})
 }
 
 func (s *viewState) engineComputeBackendByName(name string) string {

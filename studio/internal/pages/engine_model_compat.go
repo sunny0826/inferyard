@@ -23,7 +23,7 @@ func compatibleBenchmarkEngine(model core.ModelAsset, eng core.EngineAsset) bool
 		return isGGUFLikeModel(model)
 	}
 	switch eng.Family {
-	case "", "llama-cpp", "lmstudio":
+	case "", "llama-cpp":
 		return isGGUFLikeModel(model)
 	case "ninfer":
 		return false

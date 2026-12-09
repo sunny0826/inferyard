@@ -364,6 +364,10 @@ func sweepValueSummaryFor(c *ui.Context, field core.RunParamField, value string)
 		}
 	case core.RunParamFlashAttn:
 		return l10n.T(loc, "sweep.value."+value)
+	case core.RunParamOMLXMemGuard:
+		if value == "safe" || value == "balanced" || value == "aggressive" {
+			return l10n.T(loc, "services.params.omlx_mem_guard_"+value)
+		}
 	}
 	return fmt.Sprint(value)
 }

@@ -48,7 +48,7 @@ func newModelCardsTestState(t *testing.T, extraRoots []string) (*viewState, *ui.
 	s.modelEvidence = map[string]core.ModelEvidenceSummary{
 		core.NormalizeModelEvidenceKey("Qwen3-4B-Q4_K_M.gguf"): {
 			Best:     &core.EngineSpeedRecord{Engine: "llama-cpp", TokensPerSecond: 68.4, ReportRef: "rep-1"},
-			ByEngine: []core.EngineSpeedRecord{{Engine: "llama-cpp", TokensPerSecond: 68.4, ReportRef: "rep-1"}, {Engine: "lmstudio", TokensPerSecond: 61.2, ReportRef: "rep-1"}},
+			ByEngine: []core.EngineSpeedRecord{{Engine: "llama-cpp", TokensPerSecond: 68.4, ReportRef: "rep-1"}, {Engine: "omlx", TokensPerSecond: 61.2, ReportRef: "rep-1"}},
 		},
 		core.NormalizeModelEvidenceKey("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"): {
 			Best:     &core.EngineSpeedRecord{Engine: "llama-cpp", TokensPerSecond: 34.8, ReportRef: "rep-1"},

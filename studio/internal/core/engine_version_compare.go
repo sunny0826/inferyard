@@ -150,17 +150,24 @@ func catalogManagedWheelURLs(family EngineFamilyCatalog, releaseID, platform str
 	return nil
 }
 
+func venvPythonMinorFromEntry(entry registryEntry) string {
+	if venvRoot := venvRootFromEntry(entry); venvRoot != "" {
+		for _, siteDir := range venvSitePackagesDirs(venvRoot) {
+			if m := pythonSiteVersionPattern.FindStringSubmatch(filepath.ToSlash(siteDir)); len(m) >= 2 && m[1] != "" {
+				return m[1]
+			}
+		}
+	}
+	return ""
+}
+
 func (s *Service) detectInstalledVenvPythonMinor(familyID string) string {
 	for _, entry := range s.registry().engines {
 		if version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path) != familyID {
 			continue
 		}
-		if venvRoot := venvRootFromEntry(entry); venvRoot != "" {
-			for _, siteDir := range venvSitePackagesDirs(venvRoot) {
-				if m := pythonSiteVersionPattern.FindStringSubmatch(filepath.ToSlash(siteDir)); len(m) >= 2 && m[1] != "" {
-					return m[1]
-				}
-			}
+		if minor := venvPythonMinorFromEntry(entry); minor != "" {
+			return minor
 		}
 	}
 	return "12"
@@ -363,11 +370,15 @@ func (m *engineUpdateManager) alignDarwinVLLMFromHistory(ctx context.Context, cl
 
 func (m *engineUpdateManager) fetchDarwinVLLMRelease(ctx context.Context, client *http.Client, key, pyMinor string) (remoteEngineRelease, error) {
 	minorStr, _ := version.DefaultPyMinor(pyMinor)
-	vllmRel, err := m.fetchGitHubRelease(ctx, client, key, "vllm", "GitHub", "vllm-project/vllm", false, "darwin/arm64", minorStr)
+	vllmRel, err := m.fetchGitHubRelease(ctx, client, githubReleaseTarget{
+		key: key, family: "vllm", dist: "GitHub", repo: "vllm-project/vllm", platform: "darwin/arm64", pyMinor: minorStr,
+	}, false)
 	if err != nil {
 		return remoteEngineRelease{}, err
 	}
-	metalRel, err := m.fetchGitHubRelease(ctx, client, key+":metal", "vllm", "GitHub", "vllm-project/vllm-metal", false, "darwin/arm64", minorStr)
+	metalRel, err := m.fetchGitHubRelease(ctx, client, githubReleaseTarget{
+		key: key + ":metal", family: "vllm", dist: "GitHub", repo: "vllm-project/vllm-metal", platform: "darwin/arm64", pyMinor: minorStr,
+	}, false)
 	if err != nil {
 		return remoteEngineRelease{}, err
 	}

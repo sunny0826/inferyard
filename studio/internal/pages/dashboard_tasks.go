@@ -200,6 +200,8 @@ func localBackendLabel(family string) string {
 		return pick(runtime.GOOS == "darwin", l10n.TR("dashboard.exec.backend_llamacpp_metal"), "llama.cpp")
 	case "mlx-lm":
 		return l10n.TR("dashboard.exec.backend_mlx_metal")
+	case "omlx":
+		return l10n.TR("dashboard.exec.backend_omlx_metal")
 	case "":
 		return l10n.TR("core.registry.source.local_engine")
 	default:
@@ -270,23 +272,10 @@ func launchSummaryLine(w *viewState) string {
 	}
 	thinking, backend := reasoningModeSummaryLabel(w.effectiveReasoningMode()), prismBackendLabel(w)
 	if e := w.localEngine(); e != nil {
-		if e.Family == "lmstudio" {
-			return l10n.TRf("dashboard.exec.summary_lmstudio", "backend", localBackendLabel(e.Family), "thinking", thinking)
-		}
 		if inferyard.IsStrataServerFamily(e.Family) {
 			return l10n.TRf("dashboard.exec.summary_polystrata_thinking", "backend", "PolyStrata", "thinking", thinking)
 		}
 		backend = localBackendLabel(e.Family)
 	}
 	return l10n.TRf("dashboard.exec.summary_local", "backend", backend, "context", localSummaryContextSize(w), "thinking", thinking)
-}
-
-func lmStudioHandoffNotice(w *viewState) string {
-	if w == nil {
-		return ""
-	}
-	if e := w.localEngine(); e == nil || e.Family != "lmstudio" || len(w.checkedBundles()) <= 1 {
-		return ""
-	}
-	return l10n.TR("dashboard.exec.lmstudio_handoff")
 }

@@ -274,6 +274,7 @@ func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIS
 	opts := []components.NativeSelectOption[string]{
 		{Value: "all", Label: tr(c, "models.catalog.engine.all")},
 		{Value: "mlx-lm", Label: "mlx-lm"},
+		{Value: "omlx", Label: "oMLX"},
 		{Value: "llama-cpp", Label: "llama-cpp"},
 		{Value: "strata", Label: "PolyStrata"},
 		{Value: "ninfer", Label: "ninfer"},

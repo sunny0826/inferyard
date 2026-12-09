@@ -15,40 +15,8 @@ METRICS = {
         "engine_fit:num_requests_waiting 0\nengine_fit:poisoned 0\n"
     ),
     "vllm": "vllm:num_requests_running 0\nvllm:num_requests_waiting 0\n",
-    "lmstudio": "",
+    "omlx": "",
 }
-
-
-class Observer:
-    def __init__(self):
-        self.active = self.queued = 0
-
-    async def inspect(self):
-        return {
-            "engine": "lmstudio",
-            "version": None,
-            "served_model": "fixture",
-            "version_source": "not_exposed",
-            "version_missing_reason": "lmstudio_service_version_not_exposed",
-        }
-
-    async def idle(self):
-        return {
-            "idle": self.active == self.queued == 0,
-            "source": "lms:ps",
-            "values": [
-                {
-                    "metric": "lmstudio:queued",
-                    "labels": {"instance": "fixture"},
-                    "value": self.queued,
-                },
-                {
-                    "metric": "lmstudio:active",
-                    "labels": {"instance": "fixture"},
-                    "value": self.active,
-                },
-            ],
-        }
 
 
 @pytest.fixture
@@ -91,15 +59,6 @@ def rig():
                 "source": "verified_startup_directory_identity",
             },
         }
-        observer = Observer()
-        if family == "lmstudio":
-            binding["observer"] = {
-                "kind": "lms",
-                "path": "/fixture/lms",
-                "sha256": "e" * 64,
-                "models_root": "/fixture",
-                "instance_id": "fixture",
-            }
         state = SimpleNamespace(
             config=config,
             start_ticks=lambda pid: {
@@ -108,8 +67,16 @@ def rig():
             }[pid],
             binding=binding,
             metrics=METRICS[family],
+            omlx_health=None,
+            omlx_models_status=None,
+            omlx_status={
+                "status": "ok",
+                "version": "0.2.15",
+                "active_requests": 0,
+                "waiting_requests": 0,
+                "models_loading": 0,
+            },
             posts=[],
-            observer=observer,
             version={
                 "version": "1.2.3",
                 "build_info": "b123-abcd123",
@@ -152,6 +119,29 @@ def rig():
             path = request.url.path
             if path == "/v1/models":
                 return httpx.Response(200, json={"data": [{"id": "fixture"}]})
+            if path == "/v1/models/status":
+                body = (
+                    state.omlx_models_status
+                    if state.omlx_models_status is not None
+                    else {
+                        "models": [
+                            {
+                                "id": "fixture",
+                                "model_path": state.binding["model_binding"]["path"],
+                            }
+                        ]
+                    }
+                )
+                return httpx.Response(200, json=body)
+            if path == "/health":
+                body = (
+                    state.omlx_health
+                    if state.omlx_health is not None
+                    else {"status": "healthy", "pid": state.binding["pid"]}
+                )
+                return httpx.Response(200, json=body)
+            if path == "/api/status":
+                return httpx.Response(200, json=state.omlx_status)
             if path == "/metrics":
                 return httpx.Response(200, text=state.metrics)
             return httpx.Response(200, json=state.version)
@@ -160,7 +150,6 @@ def rig():
             binding["origin"],
             transport=httpx.MockTransport(handler),
             binding_verifier=lambda _: deepcopy(state.binding),
-            observer=observer if family == "lmstudio" else None,
             start_ticks=lambda pid: state.start_ticks(pid),
         )
         return state

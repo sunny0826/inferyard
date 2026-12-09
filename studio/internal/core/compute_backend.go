@@ -106,22 +106,19 @@ func BackendFromEligibility(el EngineEligibility) string {
 	return ""
 }
 
-func DetectEngineBackend(family, enginePath, name, distribution, variant, platform string, checkLocalFS bool) string {
-	for _, candidate := range []string{variant, distribution, name, enginePath} {
-		if b := NormalizeComputeBackend(candidate); b != "" {
-			return b
-		}
-	}
-	if checkLocalFS && enginePath != "" {
-		if b := detectBackendFromLocalDir(enginePath); b != "" {
-			return b
-		}
-	}
-	if platform == "" && checkLocalFS {
-		platform = runtime.GOOS + "/" + runtime.GOARCH
-	}
+type EngineBackendQuery struct {
+	Family       string
+	EnginePath   string
+	Name         string
+	Distribution string
+	Variant      string
+	Platform     string
+	CheckLocalFS bool
+}
+
+func detectBackendFromFamily(family, enginePath, platform string, checkLocalFS bool) string {
 	switch strings.ToLower(strings.TrimSpace(family)) {
-	case "mlx-lm":
+	case "mlx-lm", "omlx":
 		return "metal"
 	case "ninfer":
 		return "cuda"
@@ -140,6 +137,24 @@ func DetectEngineBackend(family, enginePath, name, distribution, variant, platfo
 	return ""
 }
 
+func DetectEngineBackend(q EngineBackendQuery) string {
+	for _, candidate := range []string{q.Variant, q.Distribution, q.Name, q.EnginePath} {
+		if b := NormalizeComputeBackend(candidate); b != "" {
+			return b
+		}
+	}
+	if q.CheckLocalFS && q.EnginePath != "" {
+		if b := detectBackendFromLocalDir(q.EnginePath); b != "" {
+			return b
+		}
+	}
+	platform := q.Platform
+	if platform == "" && q.CheckLocalFS {
+		platform = runtime.GOOS + "/" + runtime.GOARCH
+	}
+	return detectBackendFromFamily(q.Family, q.EnginePath, platform, q.CheckLocalFS)
+}
+
 func DetectServiceBackend(state EngineState, asset *EngineAsset, el *EngineEligibility) string {
 	if state.GPULayers != nil && *state.GPULayers == 0 && (state.Family == "llama-cpp" || state.Family == "") {
 		return "cpu"
@@ -154,7 +169,7 @@ func DetectServiceBackend(state EngineState, asset *EngineAsset, el *EngineEligi
 			return b
 		}
 	}
-	return DetectEngineBackend(state.Family, state.Executable, state.EngineName, "", "", "", false)
+	return DetectEngineBackend(EngineBackendQuery{Family: state.Family, EnginePath: state.Executable, Name: state.EngineName})
 }
 
 func BackendFromConfigTOML(path string) string {
@@ -318,7 +333,7 @@ func engineUsesMetalBackend(eng EngineAsset) bool {
 	if b := NormalizeComputeBackend(eng.Backend); b != "" {
 		return b == "metal"
 	}
-	return DetectEngineBackend(eng.Family, eng.Path, eng.Name, eng.Distribution, "", "", false) == "metal"
+	return DetectEngineBackend(EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution}) == "metal"
 }
 
 func compatibleStrataServerEngine(model ModelAsset, family string) bool {
@@ -335,7 +350,7 @@ func compatibleDirectoryEngine(model ModelAsset, eng EngineAsset) bool {
 	if model.Format != "directory" {
 		return false
 	}
-	if eng.Family == "mlx-lm" {
+	if eng.Family == "mlx-lm" || eng.Family == "omlx" {
 		return model.QuantFormat != "hf_quant" && model.QuantFormat != "pytorch_bin"
 	}
 	return model.QuantFormat != "mlx" || engineUsesMetalBackend(eng)
@@ -353,7 +368,7 @@ func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 		return model.Format == "gguf"
 	case inferyard.StrataFamily, inferyard.PolystrataFamily:
 		return compatibleStrataServerEngine(model, eng.Family)
-	case "mlx-lm", "vllm":
+	case "mlx-lm", "omlx", "vllm":
 		return compatibleDirectoryEngine(model, eng)
 	case "ninfer":
 		return model.Format == "ninfer"

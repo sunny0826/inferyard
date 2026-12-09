@@ -15,7 +15,7 @@ func TestLocalQueueReusesOwnedEngineWithinGroupAndHandoffsAcrossGroups(t *testin
 	if runtime.GOOS == "windows" {
 		t.Skip("local process isolation is unavailable on Windows")
 	}
-	for _, family := range []string{"llama-cpp", "mlx-lm", "polystrata"} {
+	for _, family := range []string{"llama-cpp", "mlx-lm", "omlx", "polystrata"} {
 		t.Run(family, func(t *testing.T) {
 			f := newLocalQueueFixture(t, family)
 			tasks, failure := f.s.StartCandidateRuns(CandidateRunsRequest{Candidates: f.candidates})
@@ -50,34 +50,6 @@ func TestLocalQueueReusesOwnedEngineWithinGroupAndHandoffsAcrossGroups(t *testin
 			}
 		})
 	}
-}
-
-func TestLocalQueueLMStudioRequiresFreshExternalIdentity(t *testing.T) {
-	f := newLocalQueueFixture(t, "lmstudio")
-	tasks, failure := f.s.StartCandidateRuns(CandidateRunsRequest{
-		Candidates: f.candidates, ExistingService: &EngineState{Pid: 4001, Endpoint: f.endpoint},
-	})
-	mustAPI(t, failure)
-	wait(t, func() bool { v, _ := f.s.RunDetail(tasks[1].TaskId); return v.Task.AwaitingService })
-	if failure := f.s.BindCandidateService(tasks[1].TaskId, 4001, f.endpoint); failure == nil || failure.Code != "local_engine_service_reused" {
-		t.Fatal(failure)
-	}
-	if v, _ := f.s.RunDetail(tasks[1].TaskId); !v.Task.AwaitingService {
-		t.Fatal("invalid binding consumed waiting state")
-	}
-	mustAPI(t, f.s.BindCandidateService(tasks[1].TaskId, 4002, f.endpoint))
-	for _, task := range f.done(t, tasks) {
-		if task.State != "done" {
-			t.Fatalf("%+v", task)
-		}
-	}
-	f.mu.Lock()
-	pids := slices.Clone(f.bindPIDs)
-	f.mu.Unlock()
-	if !reflect.DeepEqual(pids, []int64{4001, 4002}) || f.s.engine != nil || f.s.orphan != nil {
-		t.Fatalf("unexpected pids=%v engine=%v orphan=%v", pids, f.s.engine, f.s.orphan)
-	}
-	mustAPI(t, f.s.stopEngineForHandoff(context.Background()))
 }
 
 func writeDirtyHostMarker(t *testing.T, path string, dirty bool, token string, pid, ticks, workerPID, workerTicks int64) {

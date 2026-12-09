@@ -215,11 +215,8 @@ func (s *viewState) bindDiscovered(pid int64, endpoint string) {
 	})
 }
 
-func (s *viewState) applyBinding(failedBundle string, e *core.ApiError, pid int64) {
+func (s *viewState) applyBinding(failedBundle string, e *core.ApiError, _ int64) {
 	s.bindingOutcome(failedBundle, e)
-	if e == nil {
-		s.markServiceUsed(pid)
-	}
 }
 
 func (s *viewState) bindingOutcome(failedBundle string, e *core.ApiError) {
@@ -230,12 +227,6 @@ func (s *viewState) bindingOutcome(failedBundle string, e *core.ApiError) {
 	}
 	s.failedBundle = ""
 	s.clearRecoveredBinding()
-}
-
-func (s *viewState) markServiceUsed(pid int64) {
-	if pid > 0 {
-		setMap(&s.localUsedPIDs, pid, true)
-	}
 }
 
 func runBindingChain(ctx context.Context, workspace string, jobs []bindingJob, pid int64, endpoint string,

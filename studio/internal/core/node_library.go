@@ -94,7 +94,7 @@ func projectScannedEngine(e inferyard.ScannedEngine, platform string, seenNames 
 	asset := EngineAsset{
 		Name: name, Family: family, Kind: kind, Source: source, Managed: managed, InstallMode: installMode,
 		Python: strings.TrimSpace(e.Python), Version: strings.TrimSpace(e.Version), Distribution: strings.TrimSpace(e.Distribution),
-		Backend: cmp.Or(NormalizeComputeBackend(e.Backend), DetectEngineBackend(family, e.Path, name, strings.TrimSpace(e.Distribution), "", platform, false)),
+		Backend: cmp.Or(NormalizeComputeBackend(e.Backend), DetectEngineBackend(EngineBackendQuery{Family: family, EnginePath: e.Path, Name: name, Distribution: strings.TrimSpace(e.Distribution), Platform: platform})),
 		Path:    e.Path, DeletePath: strings.TrimSpace(e.DeletePath), Deletable: deletable,
 	}
 	entry := registryEntry{path: e.Path, rawPath: e.Path, family: family, receipt: str(e.Receipt), displayName: name, engine: asset}
@@ -202,7 +202,7 @@ func collectNodeUpstreamTargets(entries []registryEntry, versionByName map[strin
 		switch fam {
 		case "llama-cpp":
 			dist = remoteLlamaDistribution(entry, cmp.Or(strings.TrimSpace(versionByName[entry.engine.Name]), strings.TrimSpace(entry.engine.Version)))
-		case "vllm":
+		case "vllm", "omlx":
 			pyMinor = cmp.Or(version.ParsePythonMinor(entry.engine.Python), "12")
 		}
 		addEngineUpstreamTarget(seen, fam, dist, platform, pyMinor)
@@ -229,7 +229,10 @@ func (s *Service) NodeEngineUpdates(nodeID string) EngineUpdatesStatus {
 		remoteReleases = s.engineUpdater.remoteSnapshot()
 	}
 	platform := cmp.Or(nodeRecordPlatform(snap.Record), CurrentPlatform())
-	updates := evaluateEngineUpdates(entries, versionByName, EngineCheckOverview{}, remoteReleases, platform, true, "12")
+	updates := evaluateEngineUpdates(engineUpdateEvalInput{
+		engines: entries, versionByName: versionByName, remote: remoteReleases,
+		platform: platform, remoteNode: true, defaultVLLMPyMinor: "12",
+	})
 	return EngineUpdatesStatus{
 		State: cmp.Or(snap.EngineUpdateState, EngineUpdateCheckIdle), CheckedAt: clone(snap.EngineUpdateCheckedAt),
 		UpdatableCount: countUpdatableEngineTargets(updates), Error: clone(snap.EngineUpdateErr), Updates: updates,

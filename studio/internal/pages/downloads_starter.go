@@ -250,39 +250,43 @@ func (s *viewState) collapseStarterAndOpenOverview(navigate bool) {
 	}
 }
 
+func (s *viewState) startStarterDirectOption(st *downloadsUIState, opt starterOption, navigateToDownloads bool) {
+	engineInstalled, modelInstalled := s.isStarterEngineInstalled(opt), s.isStarterModelInstalled(opt)
+	if engineInstalled && modelInstalled {
+		return
+	}
+	hostPlatform := s.downloadsHostPlatform()
+	engineURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, opt)
+	modelURL := starterModelURLForOption(opt, st.modelSource)
+	switch {
+	case engineInstalled && modelURL != "":
+		s.collapseStarterAndOpenOverview(navigateToDownloads)
+		s.acquireModelSource(modelURL, "")
+	case modelInstalled && engineURL != "":
+		s.collapseStarterAndOpenOverview(navigateToDownloads)
+		s.acquireEngine(engineURL, "")
+	case !engineInstalled && !modelInstalled && engineURL != "" && modelURL != "":
+		s.collapseStarterAndOpenOverview(navigateToDownloads)
+		s.acquireStarterBundle(engineURL, modelURL)
+	default:
+		if navigateToDownloads {
+			s.navigateTo("engines", "")
+		}
+		famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, opt)
+		st.openEngineDrawer(famID, relID, hostPlatform, buildID)
+	}
+}
+
 func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bool) {
 	st := s.ensureDownloadsUI()
 	switch opt.Engine {
 	case "polystrata":
 		s.collapseStarterAndOpenOverview(navigateToDownloads)
 		s.acquirePolystrataModel(polystrataModelRequestForOption(opt, st.polystrataModelSource))
-	case "mlx-lm", "vllm":
+	case "mlx-lm", "omlx", "vllm":
 		s.startStarterManagedVenvOption(opt, navigateToDownloads)
 	default:
-		engineInstalled, modelInstalled := s.isStarterEngineInstalled(opt), s.isStarterModelInstalled(opt)
-		if engineInstalled && modelInstalled {
-			return
-		}
-		hostPlatform := s.downloadsHostPlatform()
-		engineURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, opt)
-		modelURL := starterModelURLForOption(opt, st.modelSource)
-		switch {
-		case engineInstalled && modelURL != "":
-			s.collapseStarterAndOpenOverview(navigateToDownloads)
-			s.acquireModelSource(modelURL, "")
-		case modelInstalled && engineURL != "":
-			s.collapseStarterAndOpenOverview(navigateToDownloads)
-			s.acquireEngine(engineURL, "")
-		case !engineInstalled && !modelInstalled && engineURL != "" && modelURL != "":
-			s.collapseStarterAndOpenOverview(navigateToDownloads)
-			s.acquireStarterBundle(engineURL, modelURL)
-		default:
-			if navigateToDownloads {
-				s.navigateTo("engines", "")
-			}
-			famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, opt)
-			st.openEngineDrawer(famID, relID, hostPlatform, buildID)
-		}
+		s.startStarterDirectOption(st, opt, navigateToDownloads)
 	}
 }
 

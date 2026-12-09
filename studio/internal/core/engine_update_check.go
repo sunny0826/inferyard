@@ -192,6 +192,10 @@ func addEngineUpstreamTarget(seen map[string]engineCheckUpstreamTarget, family, 
 		seen["strata"] = engineCheckUpstreamTarget{key: "strata", family: "strata", distribution: "Niko1221", platform: platform}
 	case "mlx-lm":
 		seen["mlx-lm"] = engineCheckUpstreamTarget{key: "mlx-lm", family: "mlx-lm", distribution: "PyPI", platform: platform}
+	case "omlx":
+		if key := version.OMLXCacheKey(platform, pyMinor); key != "" {
+			seen[key] = engineCheckUpstreamTarget{key: key, family: "omlx", distribution: "GitHub", platform: platform, pyMinor: pyMinor}
+		}
 	case "vllm":
 		key := version.VLLMCacheKey(platform, pyMinor)
 		seen[key] = engineCheckUpstreamTarget{key: key, family: "vllm", distribution: "PyPI", platform: platform, pyMinor: pyMinor}
@@ -242,44 +246,74 @@ func (m *engineUpdateManager) fetchAndMergeTargets(ctx context.Context, targets 
 	return succeeded, firstErr, nil
 }
 
+type upstreamTargetCollector struct {
+	seen          map[string]engineCheckUpstreamTarget
+	checks        EngineCheckOverview
+	platform      string
+	probeBinaries bool
+	defaultMinors map[string]string
+}
+
+func (s *Service) collectUpstreamTargetFromEntry(ctx context.Context, col *upstreamTargetCollector, entry registryEntry) {
+	fam := version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
+	if fam == "" {
+		return
+	}
+	verifiedRelease, installed, dist := "", "", ""
+	if elig := col.checks.Engines[entry.engine.Name]; elig.State == EngineCheckEligible {
+		verifiedRelease = elig.Release
+	}
+	if col.probeBinaries {
+		installed = s.extractInstalledVersion(ctx, entry, fam, true)
+	}
+	if fam == "llama-cpp" {
+		dist = detectLlamaDistribution(entry, installed, verifiedRelease)
+	}
+	pyMinor := col.defaultMinors["vllm"]
+	if fam == "omlx" || fam == "vllm" {
+		pyMinor = cmp.Or(venvPythonMinorFromEntry(entry), col.defaultMinors[fam])
+	}
+	addEngineUpstreamTarget(col.seen, fam, dist, col.platform, pyMinor)
+}
+
+func collectUpstreamTargetFromCheck(col *upstreamTargetCollector, name string, elig EngineEligibility) {
+	fam := version.NormalizeCatalogFamilyID(elig.Family, name)
+	if fam == "" {
+		return
+	}
+	dist := ""
+	isPrism := (elig.State == EngineCheckEligible && strings.Contains(strings.ToLower(elig.Release), "prism")) ||
+		strings.Contains(strings.ToLower(name), "prism")
+	if fam == "llama-cpp" && isPrism {
+		dist = "PrismML"
+	}
+	pyMinor := cmp.Or(col.defaultMinors[fam], col.defaultMinors["vllm"])
+	addEngineUpstreamTarget(col.seen, fam, dist, col.platform, pyMinor)
+}
+
 func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBinaries bool) []engineCheckUpstreamTarget {
 	reg, checks := s.registry(), s.EngineChecks()
-	seen := map[string]engineCheckUpstreamTarget{}
 	platform := CurrentPlatform()
 	if s != nil && s.engineUpdater != nil && strings.TrimSpace(s.engineUpdater.opts.Platform) != "" {
 		platform = s.engineUpdater.opts.Platform
 	}
-	localVLLMPyMinor := s.detectInstalledVenvPythonMinor("vllm")
-
+	col := &upstreamTargetCollector{
+		seen: map[string]engineCheckUpstreamTarget{}, checks: checks, platform: platform, probeBinaries: probeBinaries,
+		defaultMinors: map[string]string{
+			"vllm": s.detectInstalledVenvPythonMinor("vllm"),
+			"omlx": s.detectInstalledVenvPythonMinor("omlx"),
+		},
+	}
 	for _, entry := range reg.engines {
-		fam := version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
-		if fam == "" {
-			continue
-		}
-		verifiedRelease, installed, dist := "", "", ""
-		if elig := checks.Engines[entry.engine.Name]; elig.State == EngineCheckEligible {
-			verifiedRelease = elig.Release
-		}
-		if probeBinaries {
-			installed = s.extractInstalledVersion(ctx, entry, fam, true)
-		}
-		if fam == "llama-cpp" {
-			dist = detectLlamaDistribution(entry, installed, verifiedRelease)
-		}
-		addEngineUpstreamTarget(seen, fam, dist, platform, localVLLMPyMinor)
+		s.collectUpstreamTargetFromEntry(ctx, col, entry)
 	}
 	for name, elig := range checks.Engines {
-		fam := version.NormalizeCatalogFamilyID(elig.Family, name)
-		if fam == "" {
-			continue
-		}
-		dist := ""
-		if fam == "llama-cpp" && ((elig.State == EngineCheckEligible && strings.Contains(strings.ToLower(elig.Release), "prism")) || strings.Contains(strings.ToLower(name), "prism")) {
-			dist = "PrismML"
-		}
-		addEngineUpstreamTarget(seen, fam, dist, platform, localVLLMPyMinor)
+		collectUpstreamTargetFromCheck(col, name, elig)
 	}
+	return sortedUpstreamTargets(col.seen)
+}
 
+func sortedUpstreamTargets(seen map[string]engineCheckUpstreamTarget) []engineCheckUpstreamTarget {
 	keys := make([]string, 0, len(seen))
 	for k := range seen {
 		keys = append(keys, k)

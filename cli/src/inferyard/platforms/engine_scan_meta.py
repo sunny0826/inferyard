@@ -34,7 +34,7 @@ _VARIANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("sycl", re.compile(r"(?:^|[^a-z0-9])(sycl)(?:$|[^a-z0-9])", re.IGNORECASE)),
     ("cpu", re.compile(r"(?:^|[^a-z0-9])(cpu)(?:$|[^a-z0-9])", re.IGNORECASE)),
 )
-_VENV_PACKAGE_BY_FAMILY = {"mlx-lm": "mlx-lm", "vllm": "vllm"}
+_VENV_PACKAGE_BY_FAMILY = {"mlx-lm": "mlx-lm", "vllm": "vllm", "omlx": "omlx"}
 
 
 def _read_json_dict(path: Path | None) -> dict[str, Any]:

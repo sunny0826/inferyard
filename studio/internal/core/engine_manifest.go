@@ -360,7 +360,7 @@ func readLegacyInstallationReceipt(engineDir string) (managedEngineReceipt, bool
 	}
 	mode := "binary"
 	ver := strings.TrimSpace(decl.Version)
-	if family == "vllm" || family == "mlx-lm" {
+	if family == "vllm" || family == "mlx-lm" || family == "omlx" {
 		mode = managedEngineVenvInstallMode
 		ver = cmp.Or(ver, readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: family}, family))
 	}

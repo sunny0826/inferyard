@@ -1,13 +1,21 @@
-"""Concrete family launch descriptions, with observed LM Studio daemon identity."""
+"""Concrete family launch descriptions."""
+
+from __future__ import annotations
 
 import platform
+from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.platforms.local_engines.detect_polystrata import resolve_polystrata_server_script
 from inferyard.platforms.local_engines.startup import normalize_legacy_startup_args
+from inferyard.platforms.local_engines.strata_layout import is_python_binary_name
 from inferyard.provisioning.preparation_io import PreparationError
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 
 def _has_apple_metal(gpu: dict) -> bool:
@@ -51,78 +59,117 @@ def darwin_confirmed_no_metal() -> bool:
     return gpu.get("reason") == "no_accelerator_devices"
 
 
-def startup(
-    installation, model, served_model, context, port, service_pid=None, *, polystrata_config=None,
-    standalone=False, backend=None,
-):
-    family = installation["family"]
-    network = ["--host", "127.0.0.1", "--port", str(port)]
-    cwd = installation["working_directory"]
-    if family in STRATA_SERVER_FAMILIES:
-        if polystrata_config is None:
-            raise PreparationError("polystrata_config_required")
-        server_py = resolve_polystrata_server_script(Path(cwd)) or (
-            Path(cwd) / "serve" / "server.py"
-        )
-        return [str(server_py), "--engine", "strata", "--config", str(polystrata_config), *network], cwd
-    if family == "lmstudio":
-        if standalone:
-            raise PreparationError("serve_family_unsupported")
-        if service_pid is None:
-            raise PreparationError("local_engine_lmstudio_background_pid_required")
-        from inferyard.platforms.engine_fit_macos import psutil_module, service_process_state
+@dataclass(frozen=True, slots=True)
+class StartupOptions:
+    """Optional per-family overrides for local engine startup argument generation."""
 
-        state = service_process_state(service_pid, psutil_module())
-        if service_process_state(service_pid, psutil_module()) != state:
-            raise PreparationError("service_identity_changed")
-        return state[1], str(state[4])
-    if family == "llama-cpp":
-        ngl = "0" if backend == "cpu" else ("auto" if standalone and platform.system() != "Darwin" else "99")
-        extra = ["--metrics"] if standalone else ["-np", "1", "--metrics", "--no-context-shift"]
-        return ["-m", str(model), "-ngl", ngl, "-c", str(context), *extra, "--alias", served_model, *network], cwd
-    if family == "ninfer":
-        if not standalone:
-            raise PreparationError("local_engine_family_unsupported")
-        from inferyard.platforms.ninfer_metadata import inspect_ninfer_file
+    polystrata_config: Path | None = None
+    omlx_base_path: Path | None = None
+    standalone: bool = False
+    backend: str | None = None
 
-        has_mtp = bool(inspect_ninfer_file(model).get("has_mtp"))
-        return [
-            str(model), "--max-context", str(context), "--model-id", served_model,
-            "--kv-dtype", "int8",
-            *(["--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp"] if has_mtp else []),
-            *network,
-        ], cwd
+
+def _startup_strata(cwd: str, network: list[str], options: StartupOptions) -> list[str]:
+    if options.polystrata_config is None:
+        raise PreparationError("polystrata_config_required")
+    server_py = resolve_polystrata_server_script(Path(cwd)) or (Path(cwd) / "serve" / "server.py")
+    return [str(server_py), "--engine", "strata", "--config", str(options.polystrata_config), *network]
+
+
+def _startup_omlx(
+    installation: JSONRecord, model: str | Path, network: list[str], options: StartupOptions
+) -> list[str]:
+    exe_name = Path(str(installation.get("executable") or "")).name.lower()
+    prefix = ["-m", "omlx.cli", "serve"] if is_python_binary_name(exe_name) else ["serve"]
+    base_args = ["--base-path", str(options.omlx_base_path)] if options.omlx_base_path is not None else []
+    mode_args = [] if options.standalone else ["--headless", "--max-concurrent-requests", "1", "--no-cache"]
+    return [*prefix, "--model-dir", str(model), *network, *base_args, *mode_args]
+
+
+def _startup_llama_cpp(
+    model: str | Path, served_model: str, context: int, network: list[str], options: StartupOptions
+) -> list[str]:
+    ngl = (
+        "0"
+        if options.backend == "cpu"
+        else ("auto" if options.standalone and platform.system() != "Darwin" else "99")
+    )
+    extra = ["--metrics"] if options.standalone else ["-np", "1", "--metrics", "--no-context-shift"]
+    return ["-m", str(model), "-ngl", ngl, "-c", str(context), *extra, "--alias", served_model, *network]
+
+
+def _startup_ninfer(
+    model: str | Path, served_model: str, context: int, network: list[str], options: StartupOptions
+) -> list[str]:
+    if not options.standalone:
+        raise PreparationError("local_engine_family_unsupported")
+    from inferyard.platforms.ninfer_metadata import inspect_ninfer_file
+
+    has_mtp = bool(inspect_ninfer_file(model).get("has_mtp"))
+    spec = ["--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp"] if has_mtp else []
+    return [
+        str(model), "--max-context", str(context), "--model-id", served_model,
+        "--kv-dtype", "int8", *spec, *network,
+    ]
+
+
+def _startup_python_openai(
+    family: str,
+    model: str | Path,
+    served_model: str,
+    context: int,
+    network: list[str],
+    options: StartupOptions,
+) -> list[str]:
     if family == "mlx-lm":
-        if standalone:
-            return ["-m", "mlx_lm.server", "--model", str(model), *network], cwd
+        if options.standalone:
+            return ["-m", "mlx_lm.server", "--model", str(model), *network]
         prefix = [str(files("inferyard").joinpath("data/local_engine/mlx_server.py"))]
         args = ["--model", str(model), "--max-model-len", str(context)]
-    elif family == "vllm":
-        use_eager = backend == "cpu" or (
-            standalone and backend is None and darwin_confirmed_no_metal()
+    else:
+        use_eager = options.backend == "cpu" or (
+            options.standalone and options.backend is None and darwin_confirmed_no_metal()
         )
         prefix = ["-m", "vllm.entrypoints.openai.api_server"]
         args = [
             "--model", str(model), "--max-model-len", str(context),
-            *([] if standalone else ["--max-num-seqs", "1"]),
+            *([] if options.standalone else ["--max-num-seqs", "1"]),
             *(["--enforce-eager"] if use_eager else []), "--gpu-memory-utilization", "0.40",
         ]
-    else:
-        raise PreparationError("local_engine_family_unsupported")
-    return [*prefix, *args, "--served-model-name", served_model, *network], cwd
+    return [*prefix, *args, "--served-model-name", served_model, *network]
 
 
-def description(config, installation):
+def startup(
+    installation: JSONRecord,
+    model: str | Path,
+    served_model: str,
+    context: int,
+    port: int,
+    *,
+    options: StartupOptions | None = None,
+) -> tuple[list[str], str]:
+    opts = options if options is not None else StartupOptions()
+    family = str(installation["family"])
+    network = ["--host", "127.0.0.1", "--port", str(port)]
+    cwd = str(installation["working_directory"])
+    if family in STRATA_SERVER_FAMILIES:
+        return _startup_strata(cwd, network, opts), cwd
+    if family == "omlx":
+        return _startup_omlx(installation, model, network, opts), cwd
+    if family == "llama-cpp":
+        return _startup_llama_cpp(model, served_model, context, network, opts), cwd
+    if family == "ninfer":
+        return _startup_ninfer(model, served_model, context, network, opts), cwd
+    if family in ("mlx-lm", "vllm"):
+        return _startup_python_openai(family, model, served_model, context, network, opts), cwd
+    raise PreparationError("local_engine_family_unsupported")
+
+
+def description(config: JSONRecord, installation: JSONRecord) -> JSONRecord:
     engine = config["engine"]
     common = {
         "working_directory": engine["working_directory"], "environment": engine["environment"],
         "ownership": "operator",
     }
-    if engine["family"] == "lmstudio":
-        return {
-            "kind": "lmstudio", **common, "lms_executable": installation["executable"],
-            "models_root": installation["models_root"], "background_argv": engine["startup_args"],
-            "served_model": engine["served_model"], "requires_loaded_instance": True,
-        }
     normalized_args = normalize_legacy_startup_args(engine["family"], list(engine["startup_args"]))
     return {"kind": "direct_process", **common, "argv": [installation["executable"], *normalized_args]}

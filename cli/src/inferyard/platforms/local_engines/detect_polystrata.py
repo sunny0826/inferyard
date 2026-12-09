@@ -7,8 +7,12 @@ import os
 import platform
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.errors import PreflightError
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 from .strata_layout import (
     _usable as _is_usable_binary, child_dirs, find_q4_lite_binaries, pick_venv_python,
@@ -232,22 +236,31 @@ def polystrata_installation_family(root: Path) -> str:
     )
 
 
-def probe_polystrata_root(
-    root_dir: Path, seen: set[tuple[str, str]], out: list[dict], *, preferred_python: Path | None = None
-) -> bool:
-    resolved = safe_resolve(normalize_polystrata_root(root_dir))
-    if resolved is not None:
-        resolved = safe_resolve(normalize_polystrata_root(resolved))
-    if resolved is None or not is_polystrata_root(resolved):
-        return False
-    env_candidates = [resolved / ".venv", resolved / "venv", resolved / "terminal" / ".venv", resolved / "terminal" / "venv"]
+def _resolve_polystrata_python(resolved: Path, preferred_python: Path | None) -> Path | None:
+    env_candidates = [
+        resolved / ".venv",
+        resolved / "venv",
+        resolved / "terminal" / ".venv",
+        resolved / "terminal" / "venv",
+    ]
     if terminal := versioned_terminal(resolved):
         env_candidates.insert(0, terminal / "python")
         env_candidates.append(terminal / ".venv")
     if conda_prefix := os.environ.get("CONDA_PREFIX"):
         env_candidates.append(Path(conda_prefix))
     venv_dir = next((d for d in env_candidates if _is_polystrata_python_env(d)), None)
-    python_exec = pick_venv_python(venv_dir, preferred=preferred_python) if venv_dir is not None else None
+    return pick_venv_python(venv_dir, preferred=preferred_python) if venv_dir is not None else None
+
+
+def probe_polystrata_root(
+    root_dir: Path, seen: set[tuple[str, str]], out: list[JSONRecord], *, preferred_python: Path | None = None
+) -> bool:
+    resolved = safe_resolve(normalize_polystrata_root(root_dir))
+    if resolved is not None:
+        resolved = safe_resolve(normalize_polystrata_root(resolved))
+    if resolved is None or not is_polystrata_root(resolved):
+        return False
+    python_exec = _resolve_polystrata_python(resolved, preferred_python)
     if python_exec is None:
         return False
     try:
@@ -263,7 +276,7 @@ def probe_polystrata_root(
     out.append(
         {
             "family": family, "executable": str(python_exec), "working_directory": str(resolved),
-            "runtime_roots": polystrata_runtime_roots(resolved, python_exec), "models_root": None,
+            "runtime_roots": polystrata_runtime_roots(resolved, python_exec),
             "data_dir": str(data_dir) if data_dir is not None else None, "version": version,
             "model_configs": polystrata_model_configs(resolved, data_dir),
             "label": f"{family} · {version or resolved.name} ({resolved})",

@@ -1,9 +1,17 @@
 """Local-engine scope ownership, safety-profile admission, and service reuse/replacement checks."""
 
+from __future__ import annotations
+
+from collections.abc import Callable
 from hashlib import sha256
+from typing import TYPE_CHECKING
 
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import PreflightError
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
+    from inferyard.runtime.lock import HostLock
 
 
 def require_gone(service, process_start):
@@ -22,7 +30,13 @@ def require_gone(service, process_start):
             raise PreflightError("previous_local_process_still_alive")
 
 
-def admit(lock, config, bundle, identity, process_start):
+def admit(
+    lock: HostLock,
+    config: JSONRecord,
+    bundle: JSONRecord,
+    identity: JSONRecord,
+    process_start: Callable[[int], int],
+) -> None:
     _ = process_start
     scope = {key: config[key] for key in ("model", "engine", "generation", "conditions")}
     scope["bundle"] = bundle
@@ -32,15 +46,6 @@ def admit(lock, config, bundle, identity, process_start):
         "scope_sha256": sha256(json_bytes(scope)).hexdigest(), "service": service,
     }
     state = getattr(lock, "state", None)
-    previous = lock.local_service or (state.get("local_service") if state else None)
-    if (
-        previous is not None
-        and config["engine"].get("family") == "lmstudio"
-        and previous.get("scope_sha256") != current["scope_sha256"]
-        and previous.get("service", {}).get("pid") == service["pid"]
-        and previous.get("service", {}).get("start_ticks") == service["start_ticks"]
-    ):
-        raise PreflightError("local_scope_requires_new_service_process")
     lock.local_service = current
     if state is not None and not state.get("dirty") and hasattr(lock, "write"):
         lock.write({**state, "local_service": current})

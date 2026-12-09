@@ -1,5 +1,7 @@
 """Read-only Windows single-GGUF service identity, native file stamps, and NVIDIA temperature."""
 
+from __future__ import annotations
+
 import csv
 import ctypes as c
 import io
@@ -14,12 +16,16 @@ import time
 from contextlib import suppress
 from ctypes import wintypes
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import psutil
 
 from inferyard.contracts.json_digest import (
     WINDOWS_LISTENER_SOURCE, WINDOWS_SCOPE, WINDOWS_START_SOURCE,
 )
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.engine_fit_observer_io import (
     build_resource_snapshot, collect_psutil_tree, format_service_binding, psutil_process_row,
@@ -158,14 +164,20 @@ def _state(pid, deadline):
     return start, arguments, raw, executable, cwd, owner
 
 
-def bind_service(engine, model_path, pid, url, *, lms_path=None, models_root=None, served_model=None):
+def bind_service(
+    engine: str,
+    model_path: str | Path,
+    pid: int,
+    url: str,
+    *,
+    served_model: str | None = None,
+) -> JSONRecord:
     from inferyard.platforms.engine_fit import file_stamp, stable_file_digest
     from inferyard.platforms.engine_fit_entrypoints import startup_binding, validate_model
 
+    _ = served_model
     if engine != "llama-cpp" or type(pid) is not int or pid < 1:
         raise PreflightError("engine_fit_windows_engine_unavailable")
-    if lms_path is not None or models_root is not None:
-        raise PreflightError("engine_fit_lms_options_wrong_engine")
     deadline = time.monotonic() + 10.0
     try:
         origin, address, port = service_origin(url)

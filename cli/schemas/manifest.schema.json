@@ -218,7 +218,10 @@
                 "/status": {
                   "$ref": "#/$defs/endpoint"
                 },
-                "lms:ps": {
+                "/api/status": {
+                  "$ref": "#/$defs/endpoint"
+                },
+                "/v1/models/status": {
                   "$ref": "#/$defs/endpoint"
                 }
               },
@@ -251,7 +254,7 @@
                 "llama-cpp",
                 "mlx-lm",
                 "vllm",
-                "lmstudio",
+                "omlx",
                 "polystrata",
                 "strata",
                 "ninfer"

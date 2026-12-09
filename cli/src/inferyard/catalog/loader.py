@@ -308,7 +308,7 @@ def _resolve_legacy_pool(art: JSONRecord, engine: str, pool_names: set[str]) -> 
         return explicit
     if engine in ("strata", "strata-poly"):
         return "polystrata_models"
-    if engine in ("mlx-lm", "vllm"):
+    if engine in ("mlx-lm", "vllm", "omlx"):
         return "mlx_models"
     return "ninfer_models" if engine == "ninfer" else "fallback_models"
 

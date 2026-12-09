@@ -60,14 +60,11 @@ type servicesViewState struct {
 	stopEngineAPI            func() (core.EngineState, *core.ApiError)
 	probingReuse             bool
 	stoppingForHandoff       bool
-	probeReuseSeq            uint64
-	handoffFailure           *core.ApiError
-	engineFailureCleared     string
-	processes                []core.ProcessCandidate
-	processesLoading         bool
-	processesLoadedAt        time.Time
-	localUsedPIDs            map[int64]bool
-	localPendingPIDs         map[string]int64
+	probeReuseSeq        uint64
+	engineFailureCleared string
+	processes            []core.ProcessCandidate
+	processesLoading     bool
+	processesLoadedAt    time.Time
 }
 
 type assetsViewState struct {
@@ -104,9 +101,9 @@ type benchmarksViewState struct {
 	bindingBundle                                               string
 	bindingStale                                                bool
 	bindFailure                                                 *core.ApiError
-	failedBundle                                                string
-	installationPath, localPID, localEndpoint, localBindingTask string
-	initDir, engine, process, bindEndpoint, candidate           string
+	failedBundle                                      string
+	installationPath                                  string
+	initDir, engine, process, bindEndpoint, candidate string
 	endpoint, pid                                               string
 	model                                                       string
 	lastCandidateEngine                                         string

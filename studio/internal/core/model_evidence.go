@@ -90,9 +90,9 @@ var evidenceEngineRules = []struct {
 	{"ninfer", "NInfer", []string{"ninfer"}, nil, nil},
 	{"kvmem", "KVMem", []string{"kvmem"}, nil, nil},
 	{"llama.cpp", "llama.cpp", []string{"llama-server", "llama.cpp", "llama-cpp"}, nil, []string{"llama_cpp", "prism_llama_server_v1", "llama_cpp_b11146_v1", "llama"}},
+	{"omlx", "oMLX", []string{"omlx"}, nil, nil},
 	{"mlx-lm", "mlx-lm", []string{"mlx_lm", "mlx-lm"}, nil, []string{"mlx"}},
 	{"vllm", "vLLM", []string{"vllm"}, nil, nil},
-	{"lmstudio", "LM Studio", []string{"lmstudio", "lm-studio"}, nil, []string{"lm studio"}},
 	{"ollama", "Ollama", []string{"ollama"}, nil, nil},
 }
 

@@ -19,11 +19,113 @@ type CandidateRunsRequest struct {
 
 type candidateRunState struct {
 	candidate, family, group string
-	attach                   chan EngineState
-	initial, reused, bound   *EngineState
+	reused, bound            *EngineState
 	description              inferyard.CandidateDescription
 	size, modTime            int64
 	fingerprinted            bool
+}
+
+type candidateBatchContext struct {
+	results     string
+	binary      string
+	group       string
+	existing    *EngineState
+	exclusivity string
+	seen        map[string]bool
+	family      string
+	model       string
+}
+
+func (s *Service) buildCandidateRunEntry(idx int, candidate CandidateRun, bc *candidateBatchContext) (*runEntry, *ApiError) {
+	path, failure := s.candidateFile(candidate.CandidatePath)
+	if failure != nil {
+		return nil, failure
+	}
+	desc, failure := s.resolveCandidateRunDesc(candidate, path)
+	if failure != nil {
+		return nil, failure
+	}
+	if !candidateBatchConsistent(idx, desc, candidate.Family, bc) {
+		return nil, Err("candidate_mismatch")
+	}
+	_, root, bundle, err := readConfig(path)
+	if err != nil || bundle != candidate.Bundle || bc.seen[bundle] {
+		return nil, Err("invalid_request")
+	}
+	if root, err = Resolve(bc.results, root); err != nil {
+		return nil, Conflict("output_root_outside_results")
+	}
+	bc.seen[bundle] = true
+	local, failure := newCandidateRunState(path, bc.group, desc, bc.existing)
+	if failure != nil {
+		return nil, failure
+	}
+	task := buildCandidateRunTask(path, bundle, desc, bc.existing)
+	return &runEntry{
+		Task: task, root: root, binary: bc.binary, Resources: []ResourceSample{}, local: local,
+		initialExclusivity: bc.exclusivity,
+	}, nil
+}
+
+func (s *Service) resolveCandidateRunDesc(candidate CandidateRun, path string) (inferyard.CandidateDescription, *ApiError) {
+	if candidate.Description != nil {
+		return *candidate.Description, nil
+	}
+	return s.describeCandidateCached(s.ctx, path)
+}
+
+func candidateBatchConsistent(idx int, desc inferyard.CandidateDescription, reqFamily string, bc *candidateBatchContext) bool {
+	if desc.Definition != "local-engine-description.v2" || desc.Family != reqFamily {
+		return false
+	}
+	if idx == 0 {
+		bc.family, bc.model = desc.Family, desc.Assets.Model.Path
+	}
+	return desc.Family == bc.family && desc.Assets.Model.Path == bc.model
+}
+
+func newCandidateRunState(path, group string, desc inferyard.CandidateDescription, existing *EngineState) (*candidateRunState, *ApiError) {
+	var size, modTime int64
+	var fingerprinted bool
+	if st, err := os.Stat(path); err == nil {
+		size, modTime, fingerprinted = st.Size(), st.ModTime().UnixNano(), true
+	}
+	local := &candidateRunState{
+		candidate: path, family: desc.Family, group: group,
+		description: desc, size: size, modTime: modTime, fingerprinted: fingerprinted,
+	}
+	if existing != nil {
+		if existing.Pid <= 0 || existing.Endpoint != desc.Endpoint.URL || !validBindingEndpoint(existing.Endpoint) {
+			return nil, Err("invalid_request")
+		}
+		svcCopy := *existing
+		local.reused = &svcCopy
+	}
+	return local, nil
+}
+
+func buildCandidateRunTask(path, bundle string, desc inferyard.CandidateDescription, existing *EngineState) RunTask {
+	backend := BackendFromConfigTOML(path)
+	if backend == "" {
+		var execPath string
+		if len(desc.Launch.Argv) > 0 {
+			execPath = desc.Launch.Argv[0]
+		}
+		backend = DetectEngineBackend(EngineBackendQuery{Family: desc.Family, EnginePath: execPath, Name: desc.Adapter, CheckLocalFS: true})
+	}
+	var modelName, engineName string
+	if existing != nil {
+		modelName, engineName = existing.ModelName, existing.EngineName
+	}
+	if modelName == "" && desc.Assets.Model.Path != "" {
+		modelName = filepath.Base(desc.Assets.Model.Path)
+	}
+	engineName = cmp.Or(engineName, desc.Adapter)
+	return RunTask{
+		TaskId: uuid(), Kind: "run", State: "starting", Queued: true, Bundle: &bundle, CreatedAt: now(),
+		CandidatePath: &path, ModelName: modelName, EngineName: engineName, EngineFamily: desc.Family,
+		Backend: backend, ReasoningMode: desc.Generation.ReasoningMode,
+	}
 }
 
 func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiError) {
@@ -41,89 +143,18 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 	if probe.Status != "ok" {
 		return nil, cliProbeError(probe)
 	}
-	group := uuid()
+	bc := &candidateBatchContext{
+		results: *results, binary: *probe.Path, group: uuid(),
+		existing: req.ExistingService, exclusivity: normalizeInitialExclusivity(req.InitialExclusivity),
+		seen: map[string]bool{},
+	}
 	entries := make([]*runEntry, 0, len(req.Candidates))
-	seen := map[string]bool{}
-	family, model := "", ""
 	for i, candidate := range req.Candidates {
-		path, failure := s.candidateFile(candidate.CandidatePath)
+		entry, failure := s.buildCandidateRunEntry(i, candidate, bc)
 		if failure != nil {
 			return nil, failure
 		}
-		var size, modTime int64
-		var fingerprinted bool
-		if st, err := os.Stat(path); err == nil {
-			size, modTime, fingerprinted = st.Size(), st.ModTime().UnixNano(), true
-		}
-		var desc inferyard.CandidateDescription
-		if candidate.Description != nil {
-			desc = *candidate.Description
-		} else if desc, failure = s.describeCandidateCached(s.ctx, path); failure != nil {
-			return nil, failure
-		}
-		if desc.Definition != "local-engine-description.v2" || desc.Family != candidate.Family {
-			return nil, Err("candidate_mismatch")
-		}
-		if i == 0 {
-			family, model = desc.Family, desc.Assets.Model.Path
-		}
-		if desc.Family != family || desc.Assets.Model.Path != model {
-			return nil, Err("candidate_mismatch")
-		}
-		_, root, bundle, err := readConfig(path)
-		if err != nil || bundle != candidate.Bundle || seen[bundle] {
-			return nil, Err("invalid_request")
-		}
-		if root, err = Resolve(*results, root); err != nil {
-			return nil, Conflict("output_root_outside_results")
-		}
-		seen[bundle] = true
-		local := &candidateRunState{
-			candidate: path, family: desc.Family, group: group, attach: make(chan EngineState, 1),
-			description: desc, size: size, modTime: modTime, fingerprinted: fingerprinted,
-		}
-		if req.ExistingService != nil {
-			if req.ExistingService.Pid <= 0 || req.ExistingService.Endpoint != desc.Endpoint.URL || !validBindingEndpoint(req.ExistingService.Endpoint) {
-				return nil, Err("invalid_request")
-			}
-			svcCopy := *req.ExistingService
-			if desc.Family == "lmstudio" {
-				if i == 0 {
-					local.initial = &svcCopy
-				}
-			} else {
-				local.reused = &svcCopy
-			}
-		}
-		backend := BackendFromConfigTOML(path)
-		if backend == "" {
-			var execPath string
-			if len(desc.Launch.Argv) > 0 {
-				execPath = desc.Launch.Argv[0]
-			}
-			backend = DetectEngineBackend(desc.Family, execPath, desc.Adapter, "", "", "", true)
-		}
-		var modelName, engineName string
-		if req.ExistingService != nil {
-			modelName, engineName = req.ExistingService.ModelName, req.ExistingService.EngineName
-		}
-		if modelName == "" {
-			if desc.Launch.ServedModel != "" {
-				modelName = desc.Launch.ServedModel
-			} else if desc.Assets.Model.Path != "" {
-				modelName = filepath.Base(desc.Assets.Model.Path)
-			}
-		}
-		engineName = cmp.Or(engineName, desc.Adapter)
-		task := RunTask{
-			TaskId: uuid(), Kind: "run", State: "starting", Queued: true, Bundle: &bundle, CreatedAt: now(),
-			CandidatePath: &path, ModelName: modelName, EngineName: engineName, EngineFamily: desc.Family,
-			Backend: backend, ReasoningMode: desc.Generation.ReasoningMode,
-		}
-		entries = append(entries, &runEntry{
-			Task: task, root: root, binary: *probe.Path, Resources: []ResourceSample{}, local: local,
-			initialExclusivity: normalizeInitialExclusivity(req.InitialExclusivity),
-		})
+		entries = append(entries, entry)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -136,47 +167,10 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 	return s.enqueueRunsLocked(entries), nil
 }
 
-func (s *Service) BindCandidateService(taskID string, pid int64, endpoint string) *ApiError {
-	if pid <= 0 || !validBindingEndpoint(endpoint) {
-		return Err("invalid_request")
-	}
-	ticks, err := s.processTicks(pid)
-	if err != nil || ticks <= 0 {
-		return Err("service_identity_unavailable")
-	}
+func (s *Service) candidateStage(t *runEntry, stage string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closing {
-		return Err("service_closing")
-	}
-	for _, entry := range s.runs {
-		if entry.local != nil && entry.local.bound != nil && entry.local.family == "lmstudio" && entry.local.bound.Pid == pid && entry.local.bound.StartTicks == ticks {
-			return Err("local_engine_service_reused")
-		}
-	}
-	for _, entry := range s.runs {
-		if entry.Task.TaskId != taskID {
-			continue
-		}
-		if entry.local == nil || entry.local.family != "lmstudio" || !entry.Task.AwaitingService || terminal(entry.Task.State) || entry.Task.State == "cancelling" {
-			return Conflict("invalid_state")
-		}
-		select {
-		case entry.local.attach <- EngineState{State: "running", Pid: pid, Endpoint: endpoint, Local: true}:
-			entry.Task.AwaitingService = false
-			s.state(entry)
-			return nil
-		default:
-			return Conflict("invalid_state")
-		}
-	}
-	return Err("not_found")
-}
-
-func (s *Service) candidateStage(t *runEntry, stage string, awaiting bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t.Task.PreparationStage, t.Task.AwaitingService = stage, awaiting
+	t.Task.PreparationStage = stage
 	s.state(t)
 }
 
@@ -223,135 +217,135 @@ func (s *Service) validateAttachedCandidateState(state *EngineState, endpointURL
 	return nil
 }
 
-func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure *ApiError) {
-	ownedStarted := false
-	defer func() {
-		if failure != nil && ownedStarted {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			defer cancel()
-			if cleanupFailure := s.stopEngineForHandoff(cleanup); cleanupFailure != nil {
-				cloned := clone(*failure)
-				if cloned.Details == nil {
-					cloned.Details = map[string]any{}
-				}
-				cloned.Details["cleanup_warning"] = cleanupFailure.Code
-				failure = &cloned
-			}
-		}
-	}()
-	if ctx.Err() != nil {
-		return Err("cancelled")
-	}
+func (s *Service) isCandidateGroupBlocked(t *runEntry) bool {
 	s.mu.Lock()
-	blocked := false
+	defer s.mu.Unlock()
 	for _, prev := range s.runs {
 		if prev == t {
 			break
 		}
 		if prev.local != nil && prev.local.group == t.local.group &&
 			(prev.Task.State != "done" || prev.Task.Exit == nil || prev.Task.Exit.ExitCode != 0 || str(prev.Task.Exit.Completeness) != "complete") {
-			blocked = true
+			return true
 		}
 	}
-	s.mu.Unlock()
-	if blocked {
-		return Err("previous_scope_incomplete")
+	return false
+}
+
+func (s *Service) refreshCandidateDescIfChanged(ctx context.Context, t *runEntry) (inferyard.CandidateDescription, *ApiError) {
+	if st, err := os.Stat(t.local.candidate); !t.local.fingerprinted || err != nil || st.Size() != t.local.size || st.ModTime().UnixNano() != t.local.modTime {
+		return s.DescribeCandidate(ctx, t.local.candidate)
 	}
-	desc := t.local.description
-	if st, statErr := os.Stat(t.local.candidate); !t.local.fingerprinted || statErr != nil || st.Size() != t.local.size || st.ModTime().UnixNano() != t.local.modTime {
-		if desc, failure = s.DescribeCandidate(ctx, t.local.candidate); failure != nil {
-			return failure
-		}
-	}
-	var state EngineState
-	switch {
-	case t.local.family == "lmstudio":
-		if t.local.initial != nil {
-			state = *t.local.initial
-		} else {
-			s.candidateStage(t, "awaiting_service", true)
-			select {
-			case <-ctx.Done():
-				return Err("cancelled")
-			case state = <-t.local.attach:
-			}
-		}
+	return t.local.description, nil
+}
+
+func (s *Service) acquireCandidateEngine(ctx context.Context, t *runEntry, desc inferyard.CandidateDescription) (EngineState, bool, *ApiError) {
+	if t.local.reused != nil {
+		state := *t.local.reused
 		if apiErr := s.validateAttachedCandidateState(&state, desc.Endpoint.URL); apiErr != nil {
-			return apiErr
+			return EngineState{}, false, apiErr
 		}
-		s.mu.Lock()
-		reused := false
-		for _, prev := range s.runs {
-			if prev.local != nil && prev.local.bound != nil && prev.local.family == "lmstudio" && prev != t &&
-				prev.local.bound.Pid == state.Pid && prev.local.bound.StartTicks == state.StartTicks {
-				reused = true
-			}
-		}
-		s.mu.Unlock()
-		if reused {
-			return Err("local_engine_service_reused")
-		}
-	case t.local.reused != nil:
-		state = *t.local.reused
-		if apiErr := s.validateAttachedCandidateState(&state, desc.Endpoint.URL); apiErr != nil {
-			return apiErr
-		}
-	default:
-		if groupState, ok := s.reusableGroupEngine(t, desc); ok {
-			state, ownedStarted = groupState, true
-		} else {
-			s.candidateStage(t, "switching_service", false)
-			if failure := s.stopEngineForHandoff(ctx); failure != nil {
-				return failure
-			}
-			if ctx.Err() != nil {
-				return Err("cancelled")
-			}
-			s.candidateStage(t, "starting_engine", false)
-			if state, failure = s.StartEngine(t.local.candidate); failure != nil {
-				return failure
-			}
-			ownedStarted = true
-			if state, failure = s.awaitSingleEngineReady(ctx, state, true); failure != nil {
-				return failure
-			}
-		}
+		return state, false, nil
+	}
+	if groupState, ok := s.reusableGroupEngine(t, desc); ok {
+		return groupState, true, nil
+	}
+	s.candidateStage(t, "switching_service")
+	if failure := s.stopEngineForHandoff(ctx); failure != nil {
+		return EngineState{}, false, failure
 	}
 	if ctx.Err() != nil {
-		return Err("cancelled")
+		return EngineState{}, false, Err("cancelled")
 	}
-	s.candidateStage(t, "binding", false)
+	s.candidateStage(t, "starting_engine")
+	state, failure := s.StartEngine(t.local.candidate)
+	if failure != nil {
+		return EngineState{}, false, failure
+	}
+	state, failure = s.awaitSingleEngineReady(ctx, state, true)
+	return state, true, failure
+}
+
+func (s *Service) bindCandidateRunConfig(ctx context.Context, t *runEntry, state EngineState) (string, *ApiError) {
 	workspace := workspaceRoot(s.userSettings())
 	if workspace == nil {
-		return Conflict("settings_incomplete")
+		return "", Conflict("settings_incomplete")
 	}
 	output, failure := NextOutput(*workspace, "bound", str(t.Task.Bundle))
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	args, failure := BindArgs(t.local.candidate, output, state.Pid, state.Endpoint)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	out, err := s.exec(ctx, t.binary, args...)
 	if ctx.Err() != nil {
-		return Err("cancelled")
+		return "", Err("cancelled")
 	}
 	if failure := exitError(out, err); failure != nil {
-		return failure
+		return "", failure
 	}
 	if out.ExitCode != 0 {
-		return Err("cli_error")
+		return "", Err("cli_error")
 	}
 	if ticks, identityErr := s.processTicks(state.Pid); identityErr != nil || ticks != state.StartTicks {
-		return Err("candidate_binding_invalid")
+		return "", Err("candidate_binding_invalid")
 	}
 	config := filepath.Join(output, "config.toml")
 	if _, root, bundle, err := readConfig(config); err != nil || bundle != str(t.Task.Bundle) || root != t.root {
-		return Err("candidate_binding_invalid")
+		return "", Err("candidate_binding_invalid")
+	}
+	return config, nil
+}
+
+func (s *Service) attachCleanupWarning(ctx context.Context, failure *ApiError) *ApiError {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	cleanupFailure := s.stopEngineForHandoff(cleanup)
+	if cleanupFailure == nil {
+		return failure
+	}
+	cloned := clone(*failure)
+	if cloned.Details == nil {
+		cloned.Details = map[string]any{}
+	}
+	cloned.Details["cleanup_warning"] = cleanupFailure.Code
+	return &cloned
+}
+
+func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure *ApiError) {
+	ownedStarted := false
+	defer func() {
+		if failure != nil && ownedStarted {
+			failure = s.attachCleanupWarning(ctx, failure)
+		}
+	}()
+	if ctx.Err() != nil {
+		return Err("cancelled")
+	}
+	if s.isCandidateGroupBlocked(t) {
+		return Err("previous_scope_incomplete")
+	}
+	desc, failure := s.refreshCandidateDescIfChanged(ctx, t)
+	if failure != nil {
+		return failure
+	}
+	state, started, failure := s.acquireCandidateEngine(ctx, t, desc)
+	ownedStarted = started
+	if failure != nil {
+		return failure
+	}
+	if ctx.Err() != nil {
+		return Err("cancelled")
+	}
+	s.candidateStage(t, "binding")
+	config, failure := s.bindCandidateRunConfig(ctx, t, state)
+	if failure != nil {
+		return failure
 	}
 	s.mu.Lock()
-	t.local.bound, t.Task.ConfigPath, t.Task.PreparationStage, t.Task.AwaitingService = &state, &config, "", false
+	t.local.bound, t.Task.ConfigPath, t.Task.PreparationStage = &state, &config, ""
 	t.args = []string{"run", "--config", config}
 	s.state(t)
 	s.mu.Unlock()
@@ -361,7 +355,7 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 func (s *Service) finishCandidatePreparation(t *runEntry, ctx context.Context, failure *ApiError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t.Task.State, t.Task.Error, t.Task.FinishedAt, t.Task.AwaitingService = "failed", failure, ptr(now()), false
+	t.Task.State, t.Task.Error, t.Task.FinishedAt = "failed", failure, ptr(now())
 	if ctx.Err() != nil || failure.Code == "cancelled" {
 		t.Task.State = "cancelled"
 	}
@@ -403,7 +397,7 @@ func waitEngineEventOrTick(ctx context.Context, wake <-chan struct{}, fallback t
 }
 
 func (s *Service) cleanupCancelledCandidate(ctx context.Context, t *runEntry) {
-	if ctx.Err() == nil || t.local.family == "lmstudio" || t.local.reused != nil {
+	if ctx.Err() == nil || t.local.reused != nil {
 		return
 	}
 	cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)

@@ -90,7 +90,7 @@ func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.
 func directoryEnginePriority(quant, family string) int {
 	switch quant {
 	case "mlx":
-		return pick(family == "mlx-lm", 0, 1)
+		return pick(family == "mlx-lm" || family == "omlx", 0, 1)
 	case "hf_quant", "pytorch_bin":
 		return pick(family == "vllm", 0, 1)
 	default:

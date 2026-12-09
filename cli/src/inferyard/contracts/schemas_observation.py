@@ -49,7 +49,8 @@ LOCAL_ENGINE_OBSERVATION["properties"].update(
                 "/v1/status",
                 "/metrics/prometheus",
                 "/status",
-                "lms:ps",
+                "/api/status",
+                "/v1/models/status",
             )
         },
         [],

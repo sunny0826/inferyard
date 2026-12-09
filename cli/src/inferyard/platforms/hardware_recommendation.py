@@ -6,7 +6,7 @@ from collections.abc import Callable
 from copy import deepcopy
 
 from inferyard._io import parse_version as _parse_version
-from inferyard.contracts.json_digest import JSONRecord
+from inferyard.contracts.json_digest import JSONRecord, JSONValue
 from inferyard.platforms.polystrata_accelerators import (
     MIN_MACOS_METAL as _MIN_MACOS_METAL,
     MIN_NVIDIA_COMPUTE as _MIN_NVIDIA_COMPUTE,
@@ -282,71 +282,149 @@ def _recommendation_reason(chosen: JSONRecord, poly_rejects: list[str]) -> str:
     return "fallback_llama_cpp_no_compatible_polystrata_gpu"
 
 
-def recommend_starter(
-    hardware: dict, *, catalog: dict | None = None, xcode_clt_check: Callable[[], bool] | None = None
-) -> dict:
-    """Recommend default starter engine and model from observed hardware."""
-    cat = catalog if catalog is not None else _load_catalog()
-    disk_free, notes = _effective_disk(hardware)
-    ram_total, ram_available = _valid_bytes(hardware.get("memory_total_bytes")), _valid_bytes(hardware.get("memory_available_bytes"))
-    if disk_free is None:
-        return _blocked_result("disk_space_unavailable", None, notes)
-    if (ram_capacity := ram_total if ram_total is not None else ram_available) is None:
-        return _blocked_result("host_memory_unavailable", disk_free, notes)
-
-    accelerators, accel_notes = _collect_polystrata_accelerators(hardware)
-    notes.extend(accel_notes)
-    poly_fits, poly_rejects = (
-        _evaluate_polystrata(hardware, cat, accelerators, ram_total, disk_free, ram_available=ram_available)
-        if accelerators and ram_total is not None else ([], [])
-    )
-    if accelerators and ram_total is None:
-        notes.append("total_memory_unverified")
-
-    mlx_fits, mlx_rejects, mlx_gpu = _evaluate_mlx_models(hardware, cat, ram_capacity, disk_free, ram_available=ram_available)
-    ninfer_fits, ninfer_rejects, ninfer_gpu = _evaluate_ninfer_models(hardware, cat, ram_capacity, disk_free, ram_available=ram_available)
-    fb_backend, fb_gpu = _fallback_accelerator(hardware)
-    fb_vram = (fb_gpu or {}).get("vram_bytes") if isinstance(fb_gpu, dict) else None
-    fallback_fits, fallback_rejects = _evaluate_catalog_models(
-        cat["fallback_models"], system=hardware.get("platform"), backend=fb_backend,
-        ram_capacity=ram_capacity, disk_free=disk_free, ram_available=ram_available,
-        vram=fb_vram, family_override="llama-cpp", check_platforms=True, check_vram=True,
-    )
-    if not (poly_fits or mlx_fits or ninfer_fits or fallback_fits):
-        all_rejects = (*poly_rejects, *mlx_rejects, *ninfer_rejects, *fallback_rejects)
-        return _blocked_result(
-            "insufficient_disk_space" if "insufficient_disk" in all_rejects else "insufficient_host_memory",
-            disk_free, notes,
+def _evaluate_starter_pools(
+    hardware: JSONRecord,
+    cat: JSONRecord,
+    ram_total: int | None,
+    ram_available: int | None,
+    disk_free: int,
+) -> JSONRecord:
+    ram_capacity = ram_total if ram_total is not None else ram_available
+    assert ram_capacity is not None
+    accelerators, pool_notes = _collect_polystrata_accelerators(hardware)
+    if accelerators and ram_total is not None:
+        poly_fits, poly_rejects = _evaluate_polystrata(
+            hardware, cat, accelerators, ram_total, disk_free, ram_available=ram_available
         )
-
-    chosen, alt_pairs, poly_tiers = select_benchmark_starter_cards(
-        system=hardware.get("platform"), poly_fits=poly_fits, mlx_fits=mlx_fits,
-        ninfer_fits=ninfer_fits, fallback_fits=fallback_fits, vram_bytes=fb_vram,
+    else:
+        poly_fits, poly_rejects = [], []
+        if accelerators:
+            pool_notes.append("total_memory_unverified")
+    mlx_fits, mlx_rejects, mlx_gpu = _evaluate_mlx_models(
+        hardware, cat, ram_capacity, disk_free, ram_available=ram_available
     )
+    ninfer_fits, ninfer_rejects, ninfer_gpu = _evaluate_ninfer_models(
+        hardware, cat, ram_capacity, disk_free, ram_available=ram_available
+    )
+    fb_backend, fb_gpu = _fallback_accelerator(hardware)
+    fb_vram = fb_gpu.get("vram_bytes") if isinstance(fb_gpu, dict) else None
+    fallback_fits, fallback_rejects = _evaluate_catalog_models(
+        cat["fallback_models"],
+        system=hardware.get("platform"),
+        backend=fb_backend,
+        ram_capacity=ram_capacity,
+        disk_free=disk_free,
+        ram_available=ram_available,
+        vram=fb_vram,
+        family_override="llama-cpp",
+        check_platforms=True,
+        check_vram=True,
+    )
+    return {
+        "poly_fits": poly_fits, "poly_rejects": poly_rejects,
+        "mlx_fits": mlx_fits, "mlx_rejects": mlx_rejects, "mlx_gpu": mlx_gpu,
+        "ninfer_fits": ninfer_fits, "ninfer_rejects": ninfer_rejects, "ninfer_gpu": ninfer_gpu,
+        "fallback_fits": fallback_fits, "fallback_rejects": fallback_rejects,
+        "fb_gpu": fb_gpu, "fb_vram": fb_vram, "notes": pool_notes,
+    }
+
+
+def _collect_polystrata_notes(
+    hardware: JSONRecord, notes: list[str], *, xcode_clt_check: Callable[[], bool] | None
+) -> None:
+    if hardware.get("platform") == "Darwin" and hardware.get("apple_silicon") is True:
+        clt = hardware.get("xcode_clt_installed")
+        if clt is None and xcode_clt_check is not None:
+            clt = bool(xcode_clt_check())
+        if clt is False:
+            notes.append("xcode_clt_missing")
+    if (hardware.get("cpu_features") or {}).get("avx2") is False:
+        notes.append("cpu_missing_avx2_experimental_build")
+    if hardware.get("platform") == "Windows":
+        page_file = _valid_bytes(hardware.get("page_file_total_bytes"))
+        if page_file is not None and page_file < 16 * GIB:
+            notes.append("windows_page_file_low")
+
+
+def _resolve_chosen_gpu(chosen: JSONRecord, pools: JSONRecord) -> JSONValue:
+    if chosen.get("_gpu") is not None:
+        return chosen["_gpu"]
+    if chosen["engine"] in ("mlx-lm", "vllm", "omlx"):
+        return pools["mlx_gpu"]
+    if chosen["engine"] == "ninfer":
+        return pools["ninfer_gpu"]
+    return pools["fb_gpu"]
+
+
+def _no_fit_block_reason(pools: JSONRecord) -> str | None:
+    if any((pools["poly_fits"], pools["mlx_fits"], pools["ninfer_fits"], pools["fallback_fits"])):
+        return None
+    all_rejects = (
+        *pools["poly_rejects"],
+        *pools["mlx_rejects"],
+        *pools["ninfer_rejects"],
+        *pools["fallback_rejects"],
+    )
+    return "insufficient_disk_space" if "insufficient_disk" in all_rejects else "insufficient_host_memory"
+
+
+def _append_chosen_notes(
+    hardware: JSONRecord,
+    chosen: JSONRecord,
+    ram_available: int | None,
+    notes: list[str],
+    *,
+    xcode_clt_check: Callable[[], bool] | None,
+) -> None:
     if chosen["engine"] == "polystrata":
-        if hardware.get("platform") == "Darwin" and hardware.get("apple_silicon") is True:
-            clt = hardware.get("xcode_clt_installed")
-            if clt is None and xcode_clt_check is not None:
-                clt = bool(xcode_clt_check())
-            if clt is False:
-                notes.append("xcode_clt_missing")
-        if (hardware.get("cpu_features") or {}).get("avx2") is False:
-            notes.append("cpu_missing_avx2_experimental_build")
-        if hardware.get("platform") == "Windows":
-            if (page_file := _valid_bytes(hardware.get("page_file_total_bytes"))) is not None and page_file < 16 * GIB:
-                notes.append("windows_page_file_low")
+        _collect_polystrata_notes(hardware, notes, xcode_clt_check=xcode_clt_check)
     if ram_available is not None and ram_available < int(chosen["estimated_ram_bytes"] * 0.6):
         notes.append("host_available_memory_tight")
 
-    gpu = chosen.get("_gpu") or (
-        mlx_gpu if chosen["engine"] in ("mlx-lm", "vllm") else ninfer_gpu if chosen["engine"] == "ninfer" else fb_gpu
+
+def recommend_starter(
+    hardware: JSONRecord,
+    *,
+    catalog: JSONRecord | None = None,
+    xcode_clt_check: Callable[[], bool] | None = None,
+) -> JSONRecord:
+    """Recommend default starter engine and model from observed hardware."""
+    cat = catalog if catalog is not None else _load_catalog()
+    disk_free, notes = _effective_disk(hardware)
+    ram_total = _valid_bytes(hardware.get("memory_total_bytes"))
+    ram_available = _valid_bytes(hardware.get("memory_available_bytes"))
+    if disk_free is None:
+        return _blocked_result("disk_space_unavailable", None, notes)
+    if ram_total is None and ram_available is None:
+        return _blocked_result("host_memory_unavailable", disk_free, notes)
+
+    pools = _evaluate_starter_pools(hardware, cat, ram_total, ram_available, disk_free)
+    notes.extend(pools["notes"])
+    if (block_reason := _no_fit_block_reason(pools)) is not None:
+        return _blocked_result(block_reason, disk_free, notes)
+
+    chosen, alt_pairs, poly_tiers = select_benchmark_starter_cards(
+        system=hardware.get("platform"),
+        poly_fits=pools["poly_fits"],
+        mlx_fits=pools["mlx_fits"],
+        ninfer_fits=pools["ninfer_fits"],
+        fallback_fits=pools["fallback_fits"],
+        vram_bytes=pools["fb_vram"],
     )
+    _append_chosen_notes(hardware, chosen, ram_available, notes, xcode_clt_check=xcode_clt_check)
+
     result = {
-        "definition": STARTER_DEFINITION, "status": "recommended", **_public_item(chosen, tier="best"),
-        "disk_free_bytes": disk_free, "reason": _recommendation_reason(chosen, poly_rejects),
-        "gpu": gpu, "notes": list(dict.fromkeys(notes)),
+        "definition": STARTER_DEFINITION,
+        "status": "recommended",
+        **_public_item(chosen, tier="best"),
+        "disk_free_bytes": disk_free,
+        "reason": _recommendation_reason(chosen, pools["poly_rejects"]),
+        "gpu": _resolve_chosen_gpu(chosen, pools),
+        "notes": list(dict.fromkeys(notes)),
         "alternatives": [_public_item(item, tier=tier) for item, tier in alt_pairs],
     }
-    if poly_fits:
-        result["polystrata_models"] = [_public_item(i, tier=poly_tiers.get(i["model_id"])) for i in poly_fits]
+    if pools["poly_fits"]:
+        result["polystrata_models"] = [
+            _public_item(i, tier=poly_tiers.get(i["model_id"])) for i in pools["poly_fits"]
+        ]
     return result

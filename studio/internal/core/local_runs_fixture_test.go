@@ -54,9 +54,6 @@ func newLocalQueueFixture(t *testing.T, family string) *localQueueFixture {
 	f.s = testService(t, f.execute)
 	f.s.settings.WorkspaceRoot = &f.workspace
 	f.s.engineTimeout = 3 * time.Second
-	if family == "lmstudio" {
-		f.s.identityReader = func(pid int64) (int64, error) { return pid * 10, nil }
-	}
 	for _, bundle := range []string{"zh-core", "zh-svg-pelican"} {
 		path := filepath.Join(workspace, "candidates", bundle, "candidate.toml")
 		must(t, f.writeConfig(path, bundle))
@@ -99,12 +96,8 @@ func (f *localQueueFixture) description() inferyard.Execution {
 		"working_directory": f.workspace, "environment": map[string]string{}, "ownership": "operator",
 	}
 	kind := "directory"
-	if f.family == "llama-cpp" || f.family == "lmstudio" || f.family == inferyard.PolystrataFamily {
+	if f.family == "llama-cpp" || f.family == inferyard.PolystrataFamily {
 		kind = "gguf"
-	}
-	if f.family == "lmstudio" {
-		delete(launch, "argv")
-		launch["kind"], launch["lms_executable"], launch["models_root"], launch["background_argv"], launch["served_model"], launch["requires_loaded_instance"] = "lmstudio", os.Args[0], f.workspace, []string{os.Args[0]}, "fixture", true
 	}
 	return cliJSONExec(0, "config describe", "prepared", "complete", nil, map[string]any{
 		"schema_version": 3, "definition": "local-engine-description.v2", "family": f.family, "model_requests_sent": 0, "bound": false,

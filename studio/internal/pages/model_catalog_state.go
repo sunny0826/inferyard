@@ -19,7 +19,7 @@ type modelCatalogUIState struct {
 	loadingHashes   map[string]string
 	curationFilter  string // "all", "verified", "pending"
 	intentFilter    string // "all", "balanced", "coding", "fast", "quality", "long_context"
-	engineFilter    string // "all", "mlx-lm", "llama-cpp", "strata", "ninfer", "vllm"
+	engineFilter    string // "all", "mlx-lm", "omlx", "llama-cpp", "strata", "ninfer", "vllm"
 	onlyCompatible  bool
 	batchPlanOpen   bool
 	drawerOpen      bool

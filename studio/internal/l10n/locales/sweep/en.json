@@ -21,6 +21,8 @@
   "sweep.axis.gpu_memory_utilization": "GPU Memory Cap",
   "sweep.axis.kv_cache_dtype": "KV Cache Precision",
   "sweep.axis.kv_cache_type": "KV Cache Precision",
+  "sweep.axis.omlx_max_concurrent_requests": "Max Concurrent Requests",
+  "sweep.axis.omlx_memory_guard": "Memory Guard",
   "sweep.axis.threads": "Threads",
   "sweep.base.context_label": "Base Context (optional)",
   "sweep.base.context_placeholder": "Keep preset or recommended",

@@ -78,7 +78,7 @@ PLATFORMS_MAP = {
 
 RUN_PROFILE = obj(
     {
-        "engine": enum("llama-cpp", "mlx-lm", "vllm", "ninfer", "strata", "strata-poly"),
+        "engine": enum("llama-cpp", "mlx-lm", "vllm", "omlx", "ninfer", "strata", "strata-poly"),
         "platforms": PLATFORMS_MAP,
         "min_ram_bytes": NAT,
         "min_disk_bytes": NAT,
@@ -179,7 +179,7 @@ MODEL_CATALOG = obj(
 
 EVIDENCE_ENTRY = obj(
     {
-        "engine": enum("llama-cpp", "mlx-lm", "vllm", "ninfer", "strata", "strata-poly"),
+        "engine": enum("llama-cpp", "mlx-lm", "vllm", "omlx", "ninfer", "strata", "strata-poly"),
         "backends": array(enum("metal", "cuda", "hip", "cpu"), minimum=1),
         "suite": LABEL,
         "bundle_version": LABEL,

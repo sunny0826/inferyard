@@ -29,7 +29,7 @@ var (
 		"model_path", "model_kind", "context_size", "family", "adapter", "local",
 	}
 	servePlanModelKinds = []string{"gguf", "ninfer", "directory", "strata_pack"}
-	servePlanFamilies   = []string{"llama-cpp", "mlx-lm", "vllm", "polystrata", "strata", "ninfer"}
+	servePlanFamilies   = []string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}
 	servePlanAdapters   = []string{"local_openai_v1", "prism_llama_server_v1"}
 )
 

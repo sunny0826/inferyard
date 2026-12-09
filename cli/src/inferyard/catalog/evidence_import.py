@@ -19,7 +19,7 @@ __all__ = ["import_evidence"]
 
 _VALID_BACKENDS = frozenset({"metal", "cuda", "hip", "cpu"})
 _BACKEND_ALIASES = {"rocm": "hip"}
-_VALID_ENGINES = frozenset({"llama-cpp", "mlx-lm", "vllm", "ninfer", "strata", "strata-poly"})
+_VALID_ENGINES = frozenset({"llama-cpp", "mlx-lm", "vllm", "omlx", "ninfer", "strata", "strata-poly"})
 _ENGINE_ALIASES = {
     "llama-cpp": "llama-cpp",
     "llama.cpp": "llama-cpp",
@@ -34,6 +34,8 @@ _ENGINE_ALIASES = {
     "vllm": "vllm",
     "vllm-metal": "vllm",
     "vllm_v1": "vllm",
+    "omlx": "omlx",
+    "omlx_v1": "omlx",
     "ninfer": "ninfer",
     "strata": "strata",
     "polystrata": "strata",
@@ -150,7 +152,7 @@ def _resolve_backend(raw: JSONValue, engine: str) -> str | None:
     text = _BACKEND_ALIASES.get(text, text)
     if text in _VALID_BACKENDS:
         return text
-    if engine == "mlx-lm":
+    if engine in ("mlx-lm", "omlx"):
         return "metal"
     return None
 

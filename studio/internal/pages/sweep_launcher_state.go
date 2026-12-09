@@ -353,7 +353,7 @@ type sweepAxisOption struct{ value, label string }
 var sweepContextPresets = []int64{1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072}
 
 func isNumericSweepAxis(field core.RunParamField) bool {
-	return field == core.SweepAxisContextSize || field == core.RunParamGPULayers || field == core.RunParamThreads || field == core.RunParamGPUMemoryUtil
+	return field == core.SweepAxisContextSize || field == core.RunParamGPULayers || field == core.RunParamThreads || field == core.RunParamGPUMemoryUtil || field == core.RunParamOMLXMaxConc
 }
 
 func parseSweepCustomValues(field core.RunParamField, raw string) ([]string, bool) {
@@ -378,6 +378,8 @@ func sweepCustomPlaceholder(field core.RunParamField) string {
 		return "1, 2"
 	case core.RunParamGPUMemoryUtil:
 		return "0.75, 0.80"
+	case core.RunParamOMLXMaxConc:
+		return "2, 6"
 	}
 	return ""
 }
@@ -407,6 +409,14 @@ func sweepAxisOptionsFor(loc string, field core.RunParamField, model core.ModelA
 		return []sweepAxisOption{{"0.85", "85%"}, {"0.90", "90%"}, {"0.95", "95%"}}
 	case core.RunParamKVCacheDtype:
 		return []sweepAxisOption{{"auto", "auto"}, {"fp8", "fp8"}, {"fp8_e4m3", "fp8_e4m3"}, {"fp8_e5m2", "fp8_e5m2"}}
+	case core.RunParamOMLXMaxConc:
+		return []sweepAxisOption{{"1", "1"}, {"4", "4"}, {"8", "8"}, {"16", "16"}}
+	case core.RunParamOMLXMemGuard:
+		return []sweepAxisOption{
+			{"safe", l10n.T(loc, "services.params.omlx_mem_guard_safe")},
+			{"balanced", l10n.T(loc, "services.params.omlx_mem_guard_balanced")},
+			{"aggressive", l10n.T(loc, "services.params.omlx_mem_guard_aggressive")},
+		}
 	}
 	return nil
 }

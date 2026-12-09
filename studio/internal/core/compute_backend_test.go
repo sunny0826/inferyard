@@ -44,7 +44,7 @@ func TestDetectEngineBackendFromLocalDir(t *testing.T) {
 		bin := filepath.Join(dir, "llama-server")
 		mustWriteFile(t, bin, []byte("bin"), 0o755)
 		mustWriteFile(t, filepath.Join(dir, tc.lib), []byte("so"), 0o644)
-		if got := DetectEngineBackend("llama-cpp", bin, "llama-server", "", "", "linux/amd64", true); got != tc.want {
+		if got := DetectEngineBackend(EngineBackendQuery{Family: "llama-cpp", EnginePath: bin, Name: "llama-server", Platform: "linux/amd64", CheckLocalFS: true}); got != tc.want {
 			t.Fatalf("expected %s from %s, got %q", tc.want, tc.lib, got)
 		}
 	}

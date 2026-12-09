@@ -26,16 +26,11 @@ type CandidateDescription struct {
 }
 
 type CandidateLaunch struct {
-	Kind                   string            `json:"kind"`
-	Argv                   []string          `json:"argv"`
-	WorkingDirectory       *string           `json:"working_directory"`
-	Environment            map[string]string `json:"environment"`
-	Ownership              string            `json:"ownership"`
-	LMSExecutable          string            `json:"lms_executable"`
-	ModelsRoot             string            `json:"models_root"`
-	ServedModel            string            `json:"served_model"`
-	BackgroundArgv         []string          `json:"background_argv"`
-	RequiresLoadedInstance bool              `json:"requires_loaded_instance"`
+	Kind             string            `json:"kind"`
+	Argv             []string          `json:"argv"`
+	WorkingDirectory *string           `json:"working_directory"`
+	Environment      map[string]string `json:"environment"`
+	Ownership        string            `json:"ownership"`
 }
 
 type CandidateFileAsset struct {
@@ -88,7 +83,7 @@ var (
 
 func candidateHash(value string) bool { return candidateDigest.MatchString(value) }
 func localFamily(value string) bool {
-	return slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "strata", "ninfer"}, value)
+	return slices.Contains([]string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}, value)
 }
 func candidateText(value string) bool {
 	return strings.TrimSpace(value) != "" && !strings.ContainsAny(value, "\x00\r\n")
@@ -109,6 +104,39 @@ func ParseCandidateDescription(raw []byte, exitCode int) (CandidateDescription, 
 	return ParseCandidateDescriptionDetails(r.Details)
 }
 
+func validCandidateSchemaVersionAndRequests(fields map[string]json.RawMessage) bool {
+	var version, requests *int
+	return json.Unmarshal(fields["schema_version"], &version) == nil && version != nil && *version == 3 &&
+		json.Unmarshal(fields["model_requests_sent"], &requests) == nil && requests != nil && *requests == 0
+}
+
+func validCandidateHeader(fields map[string]json.RawMessage, result CandidateDescription, local bool) bool {
+	if !validCandidateSchemaVersionAndRequests(fields) {
+		return false
+	}
+	if !local {
+		return slices.Contains([]string{ContextSpeedAdapter, "llama_cpp_b11146_v1", "kvmem", "ninfer"}, result.Adapter)
+	}
+	return localFamily(result.Family) && isJSONNull(fields["effective_parameters"]) && isJSONNull(fields["effective_template"]) &&
+		bytes.Equal(bytes.TrimSpace(fields["effective_unknown_reason"]), []byte(`"requires_live_engine_observation"`)) &&
+		isStrictBoolJSON(fields["bound"]) && validCandidateSafety(fields["safety"])
+}
+
+func candidateDescriptionKeys(local bool) []string {
+	keys := []string{"schema_version", "definition", "launch", "assets", "generation", "conditions", "endpoint", "model_requests_sent"}
+	if local {
+		return append(keys, "family", "safety", "bound", "effective_parameters", "effective_template", "effective_unknown_reason")
+	}
+	return append(keys, "adapter")
+}
+
+func validCandidateBody(fields map[string]json.RawMessage, result CandidateDescription, local bool) bool {
+	return validCandidateLaunch(fields["launch"], result.Launch, local) &&
+		validCandidateAssets(fields["assets"], result.Assets, local) &&
+		validCandidateEndpoint(fields["endpoint"], result.Endpoint, local, result.Bound) &&
+		validCandidateParameters(fields, local, result.Family)
+}
+
 func ParseCandidateDescriptionDetails(rawDetails []byte) (CandidateDescription, error) {
 	invalid := errors.New("invalid candidate description")
 	data, err := validateUniqueJSONObject(rawDetails)
@@ -123,34 +151,8 @@ func ParseCandidateDescriptionDetails(rawDetails []byte) (CandidateDescription, 
 	if !local && result.Definition != "engine-description.v1" {
 		return CandidateDescription{}, invalid
 	}
-	keys := []string{"schema_version", "definition", "launch", "assets", "generation", "conditions", "endpoint", "model_requests_sent"}
-	if local {
-		keys = append(keys, "family", "safety", "bound", "effective_parameters", "effective_template", "effective_unknown_reason")
-	} else {
-		keys = append(keys, "adapter")
-	}
-	fields, ok := strictObject(data, keys, nil, false)
-	if !ok {
-		return CandidateDescription{}, invalid
-	}
-	var version, requests *int
-	if json.Unmarshal(fields["schema_version"], &version) != nil || version == nil || *version != 3 ||
-		json.Unmarshal(fields["model_requests_sent"], &requests) != nil || requests == nil || *requests != 0 {
-		return CandidateDescription{}, invalid
-	}
-	if local {
-		if !localFamily(result.Family) || !isJSONNull(fields["effective_parameters"]) || !isJSONNull(fields["effective_template"]) ||
-			!bytes.Equal(bytes.TrimSpace(fields["effective_unknown_reason"]), []byte(`"requires_live_engine_observation"`)) ||
-			!isStrictBoolJSON(fields["bound"]) || !validCandidateSafety(fields["safety"]) {
-			return CandidateDescription{}, invalid
-		}
-	} else if !slices.Contains([]string{ContextSpeedAdapter, "llama_cpp_b11146_v1", "kvmem", "ninfer"}, result.Adapter) {
-		return CandidateDescription{}, invalid
-	}
-	if !validCandidateLaunch(fields["launch"], result.Launch, local, result.Family) ||
-		!validCandidateAssets(fields["assets"], result.Assets, local) ||
-		!validCandidateEndpoint(fields["endpoint"], result.Endpoint, local, result.Bound) ||
-		!validCandidateParameters(fields, local, result.Family) {
+	fields, ok := strictObject(data, candidateDescriptionKeys(local), nil, false)
+	if !ok || !validCandidateHeader(fields, result, local) || !validCandidateBody(fields, result, local) {
 		return CandidateDescription{}, invalid
 	}
 	if !local && result.Launch.Argv[0] != result.Assets.Engine.Path {
@@ -159,45 +161,23 @@ func ParseCandidateDescriptionDetails(rawDetails []byte) (CandidateDescription, 
 	return result, nil
 }
 
-func validCandidateLaunch(raw []byte, launch CandidateLaunch, local bool, family string) bool {
-	keys := []string{"kind", "working_directory", "environment", "ownership"}
-	lmstudio := local && family == "lmstudio"
-	argvKey := "argv"
-	if lmstudio {
-		argvKey = "background_argv"
-		keys = append(keys, "lms_executable", "models_root", "background_argv", "served_model", "requires_loaded_instance")
-	} else {
-		keys = append(keys, "argv")
-	}
-	fields, ok := strictObject(raw, keys, nil, false)
-	if !ok || launch.Ownership != "operator" {
+func validLocalLaunchEnv(rawEnv json.RawMessage, launch CandidateLaunch) bool {
+	if launch.WorkingDirectory == nil || !candidatePath(*launch.WorkingDirectory) || launch.Environment == nil {
 		return false
 	}
-	if local {
-		if launch.WorkingDirectory == nil || !candidatePath(*launch.WorkingDirectory) || launch.Environment == nil {
-			return false
-		}
-		var envRaw map[string]json.RawMessage
-		if json.Unmarshal(fields["environment"], &envRaw) != nil {
-			return false
-		}
-		for k, v := range envRaw {
-			if isJSONNull(v) || !candidateVariable.MatchString(k) || strings.ContainsRune(launch.Environment[k], 0) {
-				return false
-			}
-		}
-	} else if launch.WorkingDirectory != nil || launch.Environment != nil {
+	var envRaw map[string]json.RawMessage
+	if json.Unmarshal(rawEnv, &envRaw) != nil {
 		return false
 	}
-	argv := launch.Argv
-	if lmstudio {
-		if launch.Kind != "lmstudio" || !candidatePath(launch.LMSExecutable) || !candidatePath(launch.ModelsRoot) || !candidateText(launch.ServedModel) || !launch.RequiresLoadedInstance {
+	for k, v := range envRaw {
+		if isJSONNull(v) || !candidateVariable.MatchString(k) || strings.ContainsRune(launch.Environment[k], 0) {
 			return false
 		}
-		argv = launch.BackgroundArgv
-	} else if launch.Kind != "direct_process" {
-		return false
 	}
+	return true
+}
+
+func validLaunchArgv(rawArgv json.RawMessage, argv []string) bool {
 	if len(argv) == 0 || !candidatePath(argv[0]) {
 		return false
 	}
@@ -207,10 +187,26 @@ func validCandidateLaunch(raw []byte, launch CandidateLaunch, local bool, family
 		}
 	}
 	var rawArgs []*string
-	if json.Unmarshal(fields[argvKey], &rawArgs) != nil {
+	if json.Unmarshal(rawArgv, &rawArgs) != nil {
 		return false
 	}
 	return !slices.Contains(rawArgs, nil)
+}
+
+func validCandidateLaunch(raw []byte, launch CandidateLaunch, local bool) bool {
+	keys := []string{"kind", "argv", "working_directory", "environment", "ownership"}
+	fields, ok := strictObject(raw, keys, nil, false)
+	if !ok || launch.Ownership != "operator" || launch.Kind != "direct_process" {
+		return false
+	}
+	if local {
+		if !validLocalLaunchEnv(fields["environment"], launch) {
+			return false
+		}
+	} else if launch.WorkingDirectory != nil || launch.Environment != nil {
+		return false
+	}
+	return validLaunchArgv(fields["argv"], launch.Argv)
 }
 
 func validCandidateAssets(raw []byte, assets CandidateAssets, local bool) bool {

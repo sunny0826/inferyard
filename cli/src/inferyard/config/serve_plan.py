@@ -11,7 +11,7 @@ from typing import Protocol
 from inferyard import SCHEMA_VERSION
 from inferyard._io import atomic_write_json
 from inferyard.config.local_engines.candidate_batch import default_llama_cpp_backend, validate_port
-from inferyard.config.local_engines.launch import startup
+from inferyard.config.local_engines.launch import StartupOptions, startup
 from inferyard.config.local_engines.polystrata import (
     inspect_polystrata_payload, resolve_polystrata_model,
 )
@@ -33,8 +33,6 @@ from inferyard.provisioning.preparation_io import PreparationError, read_json
 from inferyard.provisioning.runtime_archive import NINFER_BINARIES
 from inferyard.provisioning.runtime_profiles import output_files
 from inferyard.provisioning.runtime_verification import inside_file, validate_receipt_document
-
-_UNSUPPORTED_SERVE_FAMILIES = ("lmstudio",)
 
 
 class _ServePrepareRequest(Protocol):
@@ -111,7 +109,7 @@ def _check_directory_engine_compat(
         has_pytorch_bin=has_bin,
         has_quantize_config=has_qcfg,
     )
-    if family == "mlx-lm" and quant in ("hf_quant", "pytorch_bin"):
+    if family in ("mlx-lm", "omlx") and quant in ("hf_quant", "pytorch_bin"):
         raise PreparationError("directory_quant_incompatible")
     if family == "vllm" and quant == "mlx":
         if system != "Darwin" or (executable and vllm_venv_supports_metal(executable) is False):
@@ -199,7 +197,8 @@ def _prepare_community_ninfer(request: _ServePrepareRequest, model: Path, port: 
     info = _check_ninfer_context(model, request.context_size)
     args, cwd = startup(
         {"family": "ninfer", "working_directory": str(executable.parent)},
-        model, info.get("name") or model.stem, request.context_size, port, standalone=True,
+        model, info.get("name") or model.stem, request.context_size, port,
+        options=StartupOptions(standalone=True),
     )
     return _serve_plan_doc(
         argv=[str(executable), *args], environment={}, working_directory=cwd, port=port,
@@ -307,8 +306,6 @@ def _prepare_installation(request: _ServePrepareRequest, model: Path, out: Path,
     except PreflightError as exc:
         raise PreparationError(str(exc)) from exc
     family = str(installation["family"])
-    if family in _UNSUPPORTED_SERVE_FAMILIES:
-        raise PreparationError("serve_family_unsupported")
 
     polystrata_config_path: Path | None = None
     backend: str | None = None
@@ -322,12 +319,21 @@ def _prepare_installation(request: _ServePrepareRequest, model: Path, out: Path,
             family, installation, model, request.context_size, logical_path=request.model_path
         )
 
+    omlx_base: Path | None = None
+    if family == "omlx":
+        omlx_base = out / "omlx-base"
+        omlx_base.mkdir(parents=True, exist_ok=True)
     args, cwd = startup(
         installation, resolved_model, served, request.context_size, port,
-        polystrata_config=polystrata_config_path, standalone=True, backend=backend,
+        options=StartupOptions(
+            polystrata_config=polystrata_config_path,
+            omlx_base_path=omlx_base,
+            standalone=True,
+            backend=backend,
+        ),
     )
     environment = {str(k): str(v) for k, v in dict(installation["environment"]).items()}
-    if family == "mlx-lm":
+    if family in ("mlx-lm", "omlx"):
         environment = _ensure_mlx_hf_cache_env(environment, out)
     return _serve_plan_doc(
         argv=[str(installation["executable"]), *args], environment=environment,
