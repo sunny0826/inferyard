@@ -9,16 +9,14 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func strPtr(v string) *string { return &v }
-
 func TestDetailCaseDrawerCloseButtonClosesModal(t *testing.T) {
 	s := readyState("benchmarks")
 	s.detailCaseID = "instruction-02"
 	detail := &core.RunTaskDetail{
 		Progress: &core.RunProgress{
 			Cases: []core.CaseProgress{
-				{CaseId: "instruction-01", State: "completed", Prompt: strPtr("Prompt 1"), Response: strPtr("Answer 1")},
-				{CaseId: "instruction-02", State: "completed", Prompt: strPtr("Prompt 2"), Response: strPtr("Answer 2")},
+				{CaseId: "instruction-01", State: "completed", Prompt: ptr("Prompt 1"), Response: ptr("Answer 1")},
+				{CaseId: "instruction-02", State: "completed", Prompt: ptr("Prompt 2"), Response: ptr("Answer 2")},
 			},
 		},
 	}
@@ -43,7 +41,7 @@ func TestReportCaseDrawerCloseButtonClosesModal(t *testing.T) {
 	run := core.ReportRun{
 		Source: core.ReportSource{RunID: "run-1"},
 		Requests: []core.ReportRequest{
-			{CaseID: "instruction-02", State: "completed", Prompt: strPtr("Prompt 2"), Response: strPtr("Answer 2")},
+			{CaseID: "instruction-02", State: "completed", Prompt: ptr("Prompt 2"), Response: ptr("Answer 2")},
 		},
 	}
 	tt := renderThemed(func(c *ui.Context) {
