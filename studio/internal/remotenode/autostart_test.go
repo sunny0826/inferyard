@@ -78,15 +78,16 @@ func TestAutostartManifestsRenderAllPlatformsWithoutHostSideEffects(t *testing.T
 	if !strings.Contains(pctUnit, "\nWorkingDirectory=/tmp/my state 100%% dir\n") || strings.Contains(pctUnit, `WorkingDirectory="`) {
 		t.Fatalf("WorkingDirectory with spaces and %% must be unquoted with %%%%:\n%s", pctUnit)
 	}
-	specialDir := `/tmp/dir with "quote" %pct\slash`
-	unit, err := RenderSystemdUnit(specialDir, []string{`/opt/my "bin"/inferyardd`, "node", "connect", "--state-dir", specialDir})
+	specialDir := `/tmp/dir with "quote" %pct $HOME\slash`
+	unit, err := RenderSystemdUnit(specialDir, []string{`/opt/my "bin" $v/inferyardd`, "node", "connect", "--state-dir", specialDir})
 	if err != nil {
 		t.Fatalf("RenderSystemdUnit(special): %v", err)
 	}
-	if !strings.Contains(unit, `\"quote\"`) || !strings.Contains(unit, `%%pct\\slash`) {
+	if !strings.Contains(unit, `ExecStart="/opt/my \"bin\" $v/inferyardd" `) ||
+		!strings.Contains(unit, `\"quote\"`) || !strings.Contains(unit, `%%pct $$HOME\\slash`) {
 		t.Fatalf("systemd ExecStart escaping failed:\n%s", unit)
 	}
-	if !strings.Contains(unit, "\nWorkingDirectory=/tmp/dir with \"quote\" %%pct\\slash\n") {
+	if !strings.Contains(unit, "\nWorkingDirectory=/tmp/dir with \"quote\" %%pct $HOME\\slash\n") {
 		t.Fatalf("systemd WorkingDirectory escaping failed:\n%s", unit)
 	}
 	for _, bad := range []string{"bad\nline", "bad\rline", "bad\x00nul"} {

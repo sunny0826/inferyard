@@ -69,13 +69,16 @@ func writePlistKeyString(b *bytes.Buffer, key, value string) {
 	b.WriteString("</string>\n")
 }
 
-func systemdQuote(value, label string) (string, error) {
+func systemdQuote(value, label string, escapeDollar bool) (string, error) {
 	if strings.ContainsAny(value, "\r\n\x00") {
 		return "", fmt.Errorf("invalid systemd %s", label)
 	}
 	escaped := strings.ReplaceAll(value, `\`, `\\`)
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
 	escaped = strings.ReplaceAll(escaped, `%`, `%%`)
+	if escapeDollar {
+		escaped = strings.ReplaceAll(escaped, `$`, `$$`)
+	}
 	return `"` + escaped + `"`, nil
 }
 
@@ -101,7 +104,7 @@ func RenderSystemdUnit(stateDir string, command []string) (string, error) {
 	}
 	quotedArgs := make([]string, len(argv))
 	for i, arg := range argv {
-		q, err := systemdQuote(arg, "ExecStart argument")
+		q, err := systemdQuote(arg, "ExecStart argument", i > 0)
 		if err != nil {
 			return "", err
 		}
