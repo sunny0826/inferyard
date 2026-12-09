@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -110,4 +111,42 @@ func TestOverflowResilienceReviewRegressions(t *testing.T) {
 	t.Run("active_tab_visible_on_resize", assertActiveTabStaysVisibleOnResize)
 	t.Run("no_false_tooltip_kpi_and_select", assertNoFalseTooltipOnFittingKPIAndSelect)
 	t.Run("wide_report_header_full_id", assertWideReportHeaderKeepsFullID)
+}
+
+func TestOverflowResilienceSimilarPrefixDisambiguation(t *testing.T) {
+	withResilienceEnv(t, l10n.LanguageEn, core.FontSizeDefault)
+	q4, q8 := resilModelQ4, resilModelQ8
+	var mid [2]string
+	enResilTester(func(c *ui.Context) {
+		ui.Box(c).Size(240, 60).Draw(func(p *ui.Painter, _ ui.Rect) {
+			for i, name := range []string{q4, q8} {
+				sp, _ := fitCanvasMiddleLine(p, ui.Span{Text: name, Size: 12, Weight: 600}, 200)
+				mid[i] = sp.Text
+			}
+		})
+	}, 260, 80)
+	if !strings.Contains(mid[0], "…") || !strings.Contains(mid[1], "…") || mid[0] == mid[1] ||
+		!strings.HasSuffix(mid[0], "Q4_K_M.gguf") || !strings.HasSuffix(mid[1], "Q8_0.gguf") {
+		t.Fatalf("disambiguation lost: %q vs %q", mid[0], mid[1])
+	}
+	var trunc [2]bool
+	tt := enResilTester(func(c *ui.Context) {
+		tok := tokens(c)
+		ui.Column(c).Width(240).Padding(8).Gap(8).Children(func() {
+			for i, pair := range [][2]string{{q4, resilBuildID}, {q8, resilModelStrata}} {
+				trunc[i] = truncTextMiddle(c, pair[0], tok.Type.Body, 600, tok.Color.FgPrimary, false).Truncated()
+				listRow(c, listRowOptions{Title: pair[0], Subtitle: pair[1], MiddleTruncate: true, OnClick: func() {}})
+			}
+		})
+	}, 800, 600)
+	if !trunc[0] || !trunc[1] {
+		t.Fatalf("expected narrow truncTextMiddle to truncate both: %v", trunc)
+	}
+	for _, full := range []string{q4, q8} {
+		info := requireRole(t, tt, ui.RoleButton, full)
+		if !strings.Contains(info.Description, full) {
+			t.Fatalf("Description lost full model %q: %q", full, info.Description)
+		}
+		assertRectInViewport(t, full, info.Bounds, 800, 600, true)
+	}
 }

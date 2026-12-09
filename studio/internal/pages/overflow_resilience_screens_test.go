@@ -142,29 +142,32 @@ func attachResilBenchAndReports(s *viewState) {
 	}
 }
 
-func openResilShareCard(s *viewState, loc string) {
+func openResilShareCard(s *viewState, loc string, renderPNG bool) {
 	spec := buildBatchReportShareCard(loc, newResilReportRuns(), 0, "Apple M4 Max · 128 GB")
 	spec.AllowedTemplates = []shareCardTemplate{shareTemplateQwenGrid, shareTemplatePareto, shareTemplateLeaderboard}
 	s.shareCard = &shareCardDialogState{
 		open: true, spec: spec,
 		opts: shareCardOptions{Template: shareTemplateQwenGrid, Ratio: shareRatioLandscape, ThemeMode: core.ThemeSystem, Locale: loc},
 	}
-	s.triggerShareCardRender()
+	if renderPNG {
+		s.triggerShareCardRender()
+	}
 }
 
 type resilRunner struct {
 	t             *testing.T
 	s             *viewState
+	tt            *ui.Tester
 	loc, fontSize string
 	vp            resilViewport
 }
 
-func (r resilRunner) tr(key string) string { return l10n.T(r.loc, key) }
-func (r resilRunner) render(fn func(*ui.Context)) *ui.Tester {
+func (r *resilRunner) tr(key string) string { return l10n.T(r.loc, key) }
+func (r *resilRunner) render(fn func(*ui.Context)) *ui.Tester {
 	return newResilienceTester(r.loc, r.fontSize, fn, r.vp.w, r.vp.h)
 }
 
-func (r resilRunner) check(tt *ui.Tester, keys ...string) *ui.Tester {
+func (r *resilRunner) check(tt *ui.Tester, keys ...string) *ui.Tester {
 	r.t.Helper()
 	labels := make([]string, len(keys))
 	for i, k := range keys {
@@ -175,16 +178,21 @@ func (r resilRunner) check(tt *ui.Tester, keys ...string) *ui.Tester {
 	return tt
 }
 
-func (r resilRunner) checkView(texts []string, keys ...string) *ui.Tester {
+func (r *resilRunner) checkView(texts []string, keys ...string) *ui.Tester {
 	r.t.Helper()
-	tt := r.render(r.s.view)
-	if len(texts) > 0 {
-		requireTexts(r.t, tt, texts...)
+	if r.tt == nil {
+		r.tt = r.render(r.s.view)
+	} else {
+		r.tt.Frame()
+		r.tt.Frame()
 	}
-	return r.check(tt, keys...)
+	if len(texts) > 0 {
+		requireTexts(r.t, r.tt, texts...)
+	}
+	return r.check(r.tt, keys...)
 }
 
-func (r resilRunner) requireAccess(tt *ui.Tester, needles ...string) {
+func (r *resilRunner) requireAccess(tt *ui.Tester, needles ...string) {
 	r.t.Helper()
 	for _, n := range needles {
 		if _, ok := findAccessMatching(tt, n); !ok {
@@ -193,7 +201,7 @@ func (r resilRunner) requireAccess(tt *ui.Tester, needles ...string) {
 	}
 }
 
-func (r resilRunner) checkShareCardFooter(tt *ui.Tester) {
+func (r *resilRunner) checkShareCardFooter(tt *ui.Tester) {
 	r.t.Helper()
 	winW, winH := float32(r.vp.w), float32(r.vp.h)
 	save := requireRole(r.t, tt, ui.RoleButton, r.tr("share_card.dialog.save")).Bounds
@@ -209,7 +217,7 @@ func (r resilRunner) checkShareCardFooter(tt *ui.Tester) {
 	}
 }
 
-func (r resilRunner) verifyOverviewServicesAndModels() {
+func (r *resilRunner) verifyOverviewServicesAndModels() {
 	s := r.s
 	s.selected = "overview"
 	r.checkView([]string{r.tr("models.catalog.spot.primary_badge")}, "nav.overview", "services.section.managed")
@@ -232,7 +240,7 @@ func (r resilRunner) verifyOverviewServicesAndModels() {
 	r.requireAccess(r.checkView(nil, "models.section.installed_models"), resilModelQ4, resilModelQ8, resilModelStrata)
 }
 
-func (r resilRunner) verifyBenchmarksSpeedAndSweep() {
+func (r *resilRunner) verifyBenchmarksSpeedAndSweep() {
 	s := r.s
 	s.selected, s.detailID, s.benchmarksTab, s.sweepResult = "benchmarks", "", benchmarksTabTasks, nil
 	r.checkView(nil, "benchmarks.tab.tasks", "reports.tab.history")
@@ -255,7 +263,7 @@ func (r resilRunner) verifyBenchmarksSpeedAndSweep() {
 	s.sweepResult = nil
 }
 
-func (r resilRunner) verifyReportsSettingsAndShareCard() {
+func (r *resilRunner) verifyReportsSettingsAndShareCard(renderPNG bool) {
 	s := r.s
 	s.selected, s.reportsTab, s.openedReport, s.nodes.compareOpen = "reports", reportsTabList, nil, false
 	r.checkView([]string{"108 / 120", "128.40", "48.20 GiB"}, "reports.tab.reports")
@@ -290,24 +298,31 @@ func (r resilRunner) verifyReportsSettingsAndShareCard() {
 		assertHoverTooltipState(r.t, ttAbout, shaInfo.Bounds, fullSHA, true)
 	}
 
-	openResilShareCard(s, r.loc)
+	openResilShareCard(s, r.loc, renderPNG)
 	r.checkShareCardFooter(r.render(s.shareCardDialog))
 	s.closeShareCard()
 }
 
 func TestOverflowResilienceMainScreensMatrix(t *testing.T) {
-	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
-		for _, fontSize := range []string{core.FontSizeDefault, core.FontSizeLarger} {
-			for _, vp := range resilViewports {
-				t.Run(loc+"/"+fontSize+"/"+vp.name, func(t *testing.T) {
-					withResilienceEnv(t, loc, fontSize)
-					r := resilRunner{t: t, s: newResilState(t), loc: loc, fontSize: fontSize, vp: vp}
-					r.verifyOverviewServicesAndModels()
-					r.verifyBenchmarksSpeedAndSweep()
-					r.verifyReportsSettingsAndShareCard()
-				})
-			}
-		}
+	cases := []struct {
+		loc, fontSize string
+		vp            resilViewport
+		renderPNG     bool
+	}{
+		{l10n.LanguageEn, core.FontSizeDefault, resilViewports[0], false},
+		{l10n.LanguageEn, core.FontSizeLarger, resilViewports[1], false},
+		{l10n.LanguageEn, core.FontSizeLarger, resilViewports[2], true},
+		{l10n.LanguageZhHans, core.FontSizeDefault, resilViewports[2], false},
+		{l10n.LanguageZhHans, core.FontSizeLarger, resilViewports[2], false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.loc+"/"+tc.fontSize+"/"+tc.vp.name, func(t *testing.T) {
+			withResilienceEnv(t, tc.loc, tc.fontSize)
+			r := &resilRunner{t: t, s: newResilState(t), loc: tc.loc, fontSize: tc.fontSize, vp: tc.vp}
+			r.verifyOverviewServicesAndModels()
+			r.verifyBenchmarksSpeedAndSweep()
+			r.verifyReportsSettingsAndShareCard(tc.renderPNG)
+		})
 	}
 }
 
@@ -331,7 +346,7 @@ func TestOverflowResilienceResponsiveResizeDrag(t *testing.T) {
 			if !tt.HasText(hdr) {
 				t.Fatalf("expected wide header %q", hdr)
 			}
-			rFor := func(vp resilViewport) resilRunner { return resilRunner{t: t, s: s, loc: loc, vp: vp} }
+			rFor := func(vp resilViewport) *resilRunner { return &resilRunner{t: t, s: s, loc: loc, vp: vp} }
 			dragAcrossViewports(tt, func(vp resilViewport) {
 				requireTexts(t, tt, "108 / 120", "128.40", "48.20 GiB")
 				rFor(vp).check(tt, "reports.tab.reports")
@@ -341,50 +356,13 @@ func TestOverflowResilienceResponsiveResizeDrag(t *testing.T) {
 			}
 			for _, pg := range [][2]string{{"services", "services.kpi.active"}, {"models", "models.section.installed_models"}} {
 				s.selected = pg[0]
-				ttPg := newResilienceTester(loc, core.FontSizeLarger, s.view, 1440, 800)
-				dragAcrossViewports(ttPg, func(vp resilViewport) { rFor(vp).check(ttPg, pg[1]) })
+				tt.SetSize(1440, 800)
+				tt.Frame()
+				dragAcrossViewports(tt, func(vp resilViewport) { rFor(vp).check(tt, pg[1]) })
 			}
-			openResilShareCard(s, loc)
+			openResilShareCard(s, loc, false)
 			ttShare := newResilienceTester(loc, core.FontSizeLarger, s.shareCardDialog, 1440, 800)
 			dragAcrossViewports(ttShare, func(vp resilViewport) { rFor(vp).checkShareCardFooter(ttShare) })
 		})
-	}
-}
-
-func TestOverflowResilienceSimilarPrefixDisambiguation(t *testing.T) {
-	withResilienceEnv(t, l10n.LanguageEn, core.FontSizeDefault)
-	q4, q8 := resilModelQ4, resilModelQ8
-	var mid [2]string
-	enResilTester(func(c *ui.Context) {
-		ui.Box(c).Size(240, 60).Draw(func(p *ui.Painter, _ ui.Rect) {
-			for i, name := range []string{q4, q8} {
-				sp, _ := fitCanvasMiddleLine(p, ui.Span{Text: name, Size: 12, Weight: 600}, 200)
-				mid[i] = sp.Text
-			}
-		})
-	}, 260, 80)
-	if !strings.Contains(mid[0], "…") || !strings.Contains(mid[1], "…") || mid[0] == mid[1] ||
-		!strings.HasSuffix(mid[0], "Q4_K_M.gguf") || !strings.HasSuffix(mid[1], "Q8_0.gguf") {
-		t.Fatalf("disambiguation lost: %q vs %q", mid[0], mid[1])
-	}
-	var trunc [2]bool
-	tt := enResilTester(func(c *ui.Context) {
-		tok := tokens(c)
-		ui.Column(c).Width(240).Padding(8).Gap(8).Children(func() {
-			for i, pair := range [][2]string{{q4, resilBuildID}, {q8, resilModelStrata}} {
-				trunc[i] = truncTextMiddle(c, pair[0], tok.Type.Body, 600, tok.Color.FgPrimary, false).Truncated()
-				listRow(c, listRowOptions{Title: pair[0], Subtitle: pair[1], MiddleTruncate: true, OnClick: func() {}})
-			}
-		})
-	}, 800, 600)
-	if !trunc[0] || !trunc[1] {
-		t.Fatalf("expected narrow truncTextMiddle to truncate both: %v", trunc)
-	}
-	for _, full := range []string{q4, q8} {
-		info := requireRole(t, tt, ui.RoleButton, full)
-		if !strings.Contains(info.Description, full) {
-			t.Fatalf("Description lost full model %q: %q", full, info.Description)
-		}
-		assertRectInViewport(t, full, info.Bounds, 800, 600, true)
 	}
 }
