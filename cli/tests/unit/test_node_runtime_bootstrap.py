@@ -312,8 +312,22 @@ def test_autostart_manifests_render_all_platforms_without_host_side_effects(
     assert plistlib.loads(encoded)["ProgramArguments"] == expected_argv
 
     unit = autostart.systemd_unit(state_dir)
-    systemd_state_dir = str(state_dir).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
-    assert "ExecStart=" in unit and "node" in unit and "connect" in unit and systemd_state_dir in unit
+    systemd_exec_state_dir = (
+        str(state_dir)
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("%", "%%")
+        .replace("$", "$$")
+    )
+    systemd_wd = str(state_dir).replace("%", "%%")
+    assert (
+        "ExecStart=" in unit
+        and "node" in unit
+        and "connect" in unit
+        and systemd_exec_state_dir in unit
+        and f"WorkingDirectory={systemd_wd}\n" in unit
+        and 'WorkingDirectory="' not in unit
+    )
 
     script = autostart.fallback_script(state_dir)
     assert script.startswith("#!/bin/sh\n") and "node connect --state-dir" in script and str(state_dir) in script

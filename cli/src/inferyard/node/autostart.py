@@ -83,17 +83,30 @@ def launch_agent(
     }
 
 
-def _systemd_quote(value: str, label: str) -> str:
+def _systemd_quote(value: str, label: str, *, escape_dollar: bool = True) -> str:
     if "\r" in value or "\n" in value or "\x00" in value:
         raise ValueError(f"invalid systemd {label}")
     escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    if escape_dollar:
+        escaped = escaped.replace("$", "$$")
     return f'"{escaped}"'
+
+
+def _systemd_path(value: str, label: str) -> str:
+    if not value or "\r" in value or "\n" in value or "\x00" in value:
+        raise ValueError(f"invalid systemd {label}")
+    if value[0].isspace() or value[-1].isspace():
+        raise ValueError(f"invalid systemd {label}")
+    return value.replace("%", "%%")
 
 
 def systemd_unit(state_dir: Path, command: list[str] | None = None) -> str:
     argv = _resolve_command(state_dir, command)
-    cmd = " ".join(_systemd_quote(arg, "ExecStart argument") for arg in argv)
-    work_dir = _systemd_quote(str(state_dir), "WorkingDirectory")
+    cmd = " ".join(
+        _systemd_quote(arg, "ExecStart argument", escape_dollar=(idx > 0))
+        for idx, arg in enumerate(argv)
+    )
+    work_dir = _systemd_path(str(state_dir), "WorkingDirectory")
     return (
         "[Unit]\nDescription=InferYard Node Agent\nAfter=network-online.target\n\n"
         "[Service]\nType=simple\nKillMode=process\n"
