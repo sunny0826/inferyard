@@ -96,7 +96,7 @@ func renderTactileTextButtonContent(c *ui.Context, b ui.Element, m tactileButton
 	})
 	ulThick, ulCol := m.UnderlineThickness, spec.underlineColor
 	b.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(m.ArrowGap).Children(func() {
+		ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(m.ArrowGap).Children(func() {
 			if spec.leadingIcon != nil {
 				ui.Box(c).Size(m.IconSize, m.IconSize).Shrink(0).
 					Padding(0, 0, m.UnderlineOffset, 0).
@@ -104,7 +104,7 @@ func renderTactileTextButtonContent(c *ui.Context, b ui.Element, m tactileButton
 					remixicon.Icon(c, spec.leadingIcon, m.IconSize, spec.labelColor, b)
 				})
 			}
-			labelWrap := ui.Box(c).Padding(0, 0, m.UnderlineOffset, 0)
+			labelWrap := ui.Box(c).MinWidth(0).Padding(0, 0, m.UnderlineOffset, 0)
 			labelWrap.Draw(func(p *ui.Painter, r ui.Rect) {
 				if ulCol.A > 0 && r.W > 0 {
 					y := r.Y + r.H - ulThick
@@ -112,7 +112,7 @@ func renderTactileTextButtonContent(c *ui.Context, b ui.Element, m tactileButton
 				}
 			})
 			labelWrap.Children(func() {
-				ui.Text(c, spec.label).FontSize(m.LabelSize).FontWeight(600).TextColor(spec.labelColor).SingleLine()
+				ui.Text(c, spec.label).FontSize(m.LabelSize).FontWeight(600).TextColor(spec.labelColor).MinWidth(0).SingleLine()
 			})
 			arrowSlot := ui.Box(c).Size(m.ArrowSize, m.ArrowSize).Shrink(0).
 				Margin(0, 0, m.UnderlineOffset, 0).
@@ -125,6 +125,9 @@ func renderTactileTextButtonContent(c *ui.Context, b ui.Element, m tactileButton
 			})
 		})
 	})
+	if b.Truncated() && spec.label != "" {
+		studioTooltip(c, b, spec.label)
+	}
 }
 
 func dotBadgeMinWidth(c *ui.Context, fontSize, extra float32, labels ...string) float32 {
@@ -183,7 +186,11 @@ func sizedButton(c *ui.Context, variant components.ButtonVariant, size controlSi
 		return b
 	}
 	b := styleButtonSize(c, components.Button(c, label, variant), size)
-	return applyButtonVariantStyle(c, b, variant, size)
+	b = applyButtonVariantStyle(c, b, variant, size)
+	if label != "" && b.Truncated() {
+		studioTooltip(c, b, label)
+	}
+	return b
 }
 
 func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.Element {
@@ -200,7 +207,8 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 		if opts.Size == sizeSM {
 			slotSize = 12
 		}
-		row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Label(label)
+		row := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Label(label)
+		var txtEl ui.Element
 		row.Children(func() {
 			ui.Box(c).Size(slotSize, slotSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				if opts.Live {
@@ -217,11 +225,12 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 					ui.Box(c).Size(dotSize, dotSize).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
 				}
 			})
-			ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+			txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 		})
+		tooltipOnParentIfTruncated(c, row, txtEl, label, label, fontSize, 400)
 		return row
 	}
-	el := ui.Box(c).Shrink(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center).
+	el := ui.Box(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center).
 		Padding(padY, padX).Radius(t.Radius.Full).Label(label)
 	switch {
 	case opts.Style == badgeOutline || c.Preferences().HighContrast:
@@ -229,9 +238,11 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 	default:
 		el.Background(scale.SubtleBg).Border(1, ui.Color{})
 	}
+	var txtEl ui.Element
 	el.Children(func() {
-		ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
+		txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine()
 	})
+	tooltipOnParentIfTruncated(c, el, txtEl, label, label, fontSize, 400)
 	return el
 }
 
@@ -432,11 +443,11 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 					components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 				})
 			}
-			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(140).Gap(2).Children(func() {
 				renderNoticeBodyText(c, opts, compact, false)
 			})
 			if opts.Actions != nil {
-				ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(opts.Actions)
+				ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(opts.Actions)
 			}
 		})
 		if opts.Details != nil {

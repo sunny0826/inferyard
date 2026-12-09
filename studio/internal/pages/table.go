@@ -29,9 +29,36 @@ type pageTableState struct {
 	submitted       bool
 }
 
+func pageTableMinColWidth(c *ui.Context, col ui.TableColumn, minFlex float32) float32 {
+	w := max(col.MinWidth, minFlex)
+	if col.Title != "" {
+		tw, _ := c.MeasureText(0, ui.Span{Text: col.Title, Size: tokens(c).Type.Body, Weight: 600})
+		need := tw + c.Theme().Space(5) + 8
+		if col.Sortable {
+			need += 14
+		}
+		if need > w {
+			w = need
+		}
+	}
+	return w
+}
+
+func pageTableNormalizedColumns(c *ui.Context, columns []ui.TableColumn) []ui.TableColumn {
+	minFlex := c.Theme().Rem(5.5)
+	out := make([]ui.TableColumn, len(columns))
+	for i, col := range columns {
+		if col.Width <= 0 && !col.Fixed {
+			col.MinWidth = pageTableMinColWidth(c, col, minFlex)
+		}
+		out[i] = col
+	}
+	return out
+}
+
 func pageTableLeastWidth(c *ui.Context, s *pageTableState, columns []ui.TableColumn) float32 {
 	var least float32
-	minFlex := c.Theme().Space(15)
+	minFlex := c.Theme().Rem(5.5)
 	for _, col := range columns {
 		id := col.ID
 		if id == "" {
@@ -44,7 +71,7 @@ func pageTableLeastWidth(c *ui.Context, s *pageTableState, columns []ui.TableCol
 		if w > 0 {
 			least += w
 		} else {
-			least += max(col.MinWidth, minFlex)
+			least += pageTableMinColWidth(c, col, minFlex)
 		}
 	}
 	return least
@@ -67,7 +94,8 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 			}
 		}
 	}
-	least := pageTableLeastWidth(c, s, columns)
+	normCols := pageTableNormalizedColumns(c, columns)
+	least := pageTableLeastWidth(c, s, normCols)
 	winW, winH := c.Size()
 	effectiveW := s.lastViewportW
 	if effectiveW <= 0 {
@@ -77,63 +105,94 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 	if effectiveW > 0 && effectiveW < least {
 		axes = components.ScrollBoth
 	}
-	viewport := components.ScrollView(c, components.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).TrackScroll(&s.scroll)
-	if w := viewport.LayoutBounds().W; w > 0 {
-		prevNeedsH := s.lastViewportW > 0 && s.lastViewportW < least
-		nextNeedsH := w < least
-		s.lastViewportW = w
-		s.lastWinW, s.lastWinH = winW, winH
-		s.zeroWidthProbed = false
-		if nextNeedsH != (axes == components.ScrollBoth) || prevNeedsH != nextNeedsH {
-			c.After(time.Millisecond)
-		}
-	} else if s.lastViewportW == 0 {
-		if !s.zeroWidthProbed || winW != s.lastWinW || winH != s.lastWinH {
-			s.zeroWidthProbed = true
-			s.lastWinW, s.lastWinH = winW, winH
-			c.After(time.Millisecond)
-		}
+	t := tokens(c)
+	canLeft := axes == components.ScrollBoth && s.scroll.X > 1
+	canRight := axes == components.ScrollBoth && s.scroll.MaxX > 1 && s.scroll.X < s.scroll.MaxX-1
+	fadeFrac := float32(0.06)
+	if effectiveW > 0 {
+		fadeFrac = min(0.12, max(0.03, 24/effectiveW))
 	}
-	return viewport.Children(func() {
-		rows := make([]ui.Element, count)
-		tbl := components.Table(c, &s.layout, columns, func() {
-			for i := range count {
-				key := s.Key(i)
-				rowLabel := fmt.Sprint(key)
-				if s.Label != nil {
-					rowLabel = s.Label(i)
-				}
-				selected := *s.Selected == i
-				row := components.TableRow(c, key, rowLabel, selected, func(col int) { cell(i, col) }).FocusRingOffset(-2)
-				rows[i] = row
-				clicked := row.Clicked()
-				submit := row.Shortcut(0, ui.KeyEnter) || row.DoubleClicked()
-				if clicked || row.Focused() || submit {
-					*s.Selected, s.selectedKey = i, key
-					selected = true
-					row.AccessSelected(true)
-				}
-				if selected {
-					t := tokens(c)
-					row.Background(t.Color.AccentSelection).TextColor(t.Color.FgPrimary)
-				} else if !row.Pressed() && row.Hovered() {
-					row.Background(tokens(c).Color.SurfaceHover)
-				}
-				if clicked {
-					s.clicked = true
-				}
-				if submit {
-					s.submitted = true
-				}
-			}
-		}).Shrink(0).Label(label)
-		if axes == components.ScrollBoth && effectiveW > 0 {
-			tbl.Width(max(effectiveW, least))
+	host := ui.Box(c).FillWidth().MinWidth(0)
+	var viewport ui.Element
+	host.Children(func() {
+		viewport = components.ScrollView(c, components.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).TrackScroll(&s.scroll)
+		if g, ok := horizontalFadeMask(canLeft, canRight, fadeFrac); ok {
+			viewport.MaskLinearGradient(g)
 		}
-		if i := selectedRow(s, count); i >= 0 {
-			rows[i].Bind(&s.focus)
+		if w := viewport.LayoutBounds().W; w > 0 {
+			prevNeedsH := s.lastViewportW > 0 && s.lastViewportW < least
+			nextNeedsH := w < least
+			s.lastViewportW = w
+			s.lastWinW, s.lastWinH = winW, winH
+			s.zeroWidthProbed = false
+			if nextNeedsH != (axes == components.ScrollBoth) || prevNeedsH != nextNeedsH {
+				c.After(time.Millisecond)
+			}
+		} else if s.lastViewportW == 0 {
+			if !s.zeroWidthProbed || winW != s.lastWinW || winH != s.lastWinH {
+				s.zeroWidthProbed = true
+				s.lastWinW, s.lastWinH = winW, winH
+				c.After(time.Millisecond)
+			}
+		}
+		viewport.Children(func() {
+			rows := make([]ui.Element, count)
+			tbl := components.Table(c, &s.layout, normCols, func() {
+				for i := range count {
+					key := s.Key(i)
+					rowLabel := fmt.Sprint(key)
+					if s.Label != nil {
+						rowLabel = s.Label(i)
+					}
+					selected := *s.Selected == i
+					row := components.TableRow(c, key, rowLabel, selected, func(col int) { cell(i, col) }).FocusRingOffset(-2)
+					rows[i] = row
+					clicked := row.Clicked()
+					submit := row.Shortcut(0, ui.KeyEnter) || row.DoubleClicked()
+					if clicked || row.Focused() || submit {
+						*s.Selected, s.selectedKey = i, key
+						selected = true
+						row.AccessSelected(true)
+					}
+					if selected {
+						row.Background(t.Color.AccentSelection).TextColor(t.Color.FgPrimary)
+					} else if !row.Pressed() && row.Hovered() {
+						row.Background(t.Color.SurfaceHover)
+					}
+					if clicked {
+						s.clicked = true
+					}
+					if submit {
+						s.submitted = true
+					}
+				}
+			}).Shrink(0).Label(label)
+			if axes == components.ScrollBoth && effectiveW > 0 {
+				tbl.Width(max(effectiveW, least))
+			}
+			if i := selectedRow(s, count); i >= 0 {
+				rows[i].Bind(&s.focus)
+			}
+		})
+		step := max(float32(120), effectiveW*0.6)
+		if canLeft {
+			btn := ui.ButtonBase(c.Key("tbl-left-"+label)).Absolute().Left(0).Top(0).Height(c.Theme().Space(8)).Width(20).
+				AlignItems(ui.Center).Justify(ui.Center).Label(tr(c, "common.scroll_left"))
+			btn.Children(func() { drawQuietChevron(c, true, t.Color.FgSecondary) })
+			if btn.Clicked() {
+				s.scroll.ScrollTo(max(0, s.scroll.X-step), s.scroll.Y, ui.Smooth)
+			}
+		}
+		if canRight {
+			btn := ui.ButtonBase(c.Key("tbl-right-"+label)).Absolute().Right(0).Top(0).Height(c.Theme().Space(8)).Width(20).
+				AlignItems(ui.Center).Justify(ui.Center).Label(tr(c, "common.scroll_right"))
+			btn.Children(func() { drawQuietChevron(c, false, t.Color.FgSecondary) })
+			if btn.Clicked() {
+				s.scroll.ScrollTo(min(s.scroll.MaxX, s.scroll.X+step), s.scroll.Y, ui.Smooth)
+			}
 		}
 	})
+	return viewport
 }
 
 func insetTableBox(c *ui.Context, key string, transition bool, body func()) {
@@ -222,10 +281,11 @@ func flexTableHeader(c *ui.Context, padX, colGap float32, roleRow bool, cols []f
 		row.Role(ui.RoleRow)
 	}
 	hdr := func(text string) ui.Element {
-		el := ui.Text(c, text).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()
+		el := ui.Text(c, text).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
 		if roleRow {
 			el.Role(ui.RoleColumnHeader)
 		}
+		studioTooltipIfTruncated(c, el, text, text, t.Type.ShellLabel, true)
 		return el
 	}
 	row.Children(func() {
@@ -236,7 +296,7 @@ func flexTableHeader(c *ui.Context, padX, colGap float32, roleRow bool, cols []f
 			case col.Width <= 0:
 				hdr(col.Title).Grow(1).MinWidth(0)
 			case col.Right:
-				ui.Row(c).Width(col.Width).Shrink(0).Justify(ui.End).Children(func() { hdr(col.Title) })
+				ui.Row(c).Width(col.Width).Shrink(0).Justify(ui.End).ClipX().Children(func() { hdr(col.Title) })
 			default:
 				hdr(col.Title).Width(col.Width).Shrink(0)
 			}
@@ -366,7 +426,8 @@ func kvNode(c *ui.Context, tree ui.TreeParts, label string, value any, parent st
 		}
 		row.Children(func() {
 			foldArrow(c, 90*turn)
-			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
+			lbl := ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+			tooltipOnParentIfTruncated(c, row, lbl, label, label, t.Type.Caption, 400)
 		})
 		if grp := p.Group(func() { kvChildren(c, tree, value, path, open) }); grp.Valid() {
 			grp.Transition(collapseTransition(c))
@@ -380,7 +441,8 @@ func kvNode(c *ui.Context, tree ui.TreeParts, label string, value any, parent st
 		}
 		row.Children(func() {
 			ui.Box(c).Size(theme.Space(4), theme.Space(4)).Shrink(0).Role(ui.RoleNone)
-			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
+			keyEl := ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxWidthPercent(45).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, keyEl, label, label, t.Type.Caption, false)
 			ui.Text(c, kvValue(c, label, value)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).Selectable()
 		})
 	}

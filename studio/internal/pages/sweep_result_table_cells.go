@@ -7,25 +7,12 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/icons/kubai"
 )
 
 func isElementTextTruncated(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, weight int) bool {
-	if fullText == "" || !el.Valid() {
-		return false
-	}
-	if displayedText != fullText {
-		return true
-	}
-	availW := el.LayoutBounds().W
-	if availW <= 0 {
-		availW = el.Bounds().W
-	}
-	if availW <= 0 {
-		return false
-	}
-	natW, _ := c.MeasureText(0, ui.Span{Text: displayedText, Size: fontSize, Weight: weight})
-	return natW > availW+1
+	return design.ElementTextTruncated(c, el, displayedText, fullText, fontSize, weight)
 }
 
 func appendTruncatedTip(c *ui.Context, tips *[]string, el ui.Element, text string, fontSize float32, weight int) {

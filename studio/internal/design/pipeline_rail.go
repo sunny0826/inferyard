@@ -170,14 +170,24 @@ func PipelineRail(c *ui.Context, spec PipelineCardOptions) {
 	}
 
 	host.Children(func() {
+		hostW := ContainerWidth(c, host, 0)
+		// Give way on narrow containers: fold inactive step labels to compact icons
+		// (preserving full label + summary in tooltip & accessible name) before cutting text.
+		compactSteps := hostW > 0 && hostW/float32(max(1, n)+2) < 88*FontScaleFactor(c)
 		pctMinW := TabularSampleWidth(c, "100%", t.Type.Caption, 700)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
+		TooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4), func() {
 			for i, st := range spec.Steps {
 				w := anim.weights[i]
 				if w <= 0 {
 					w = targetWeights[i]
 				}
-				ui.Row(c).Grow(w).MinWidth(0).AlignItems(ui.Center).Gap(4).Children(func() {
+				tipText := st.Label
+				if st.Summary != "" && st.Summary != st.Label {
+					tipText = st.Label + " · " + st.Summary
+				}
+				stepRow := ui.Row(c).Grow(w).MinWidth(0).AlignItems(ui.Center).Gap(4).Label(tipText)
+				var labelEl ui.Element
+				stepRow.Children(func() {
 					ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						switch {
 						case i < spec.Current:
@@ -194,9 +204,11 @@ func PipelineRail(c *ui.Context, spec PipelineCardOptions) {
 					})
 					switch {
 					case i < spec.Current:
-						ui.Text(c, st.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						if !compactSteps {
+							labelEl = ui.Text(c, st.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						}
 					case i == spec.Current:
-						ui.Text(c, st.Label).Bold().FontSize(t.Type.Caption).TextColor(activeScale.Fg).MinWidth(0).SingleLine()
+						labelEl = ui.Text(c, st.Label).Bold().FontSize(t.Type.Caption).TextColor(activeScale.Fg).MinWidth(0).SingleLine()
 						if spec.Progress.Active || spec.Progress.PercentLabel != "" {
 							ui.Row(c).MinWidth(pctMinW).Justify(ui.End).Shrink(0).Children(func() {
 								if spec.Progress.PercentLabel != "" {
@@ -205,9 +217,26 @@ func PipelineRail(c *ui.Context, spec PipelineCardOptions) {
 							})
 						}
 					default:
-						ui.Text(c, st.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+						if !compactSteps {
+							labelEl = ui.Text(c, st.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+						}
 					}
 				})
+				if compactSteps && i != spec.Current {
+					stepRow.Focusable()
+					Tooltip(c, stepRow, tipText)
+				} else if labelEl.Valid() {
+					weight := 400
+					if i == spec.Current {
+						weight = 700
+					}
+					TooltipIfTruncatedStyled(c, labelEl, st.Label, tipText, TooltipStyleOptions{
+						FontSize:   t.Type.Caption,
+						FontWeight: weight,
+						AlignStart: true,
+						ShowArrow:  true,
+					})
+				}
 			}
 		})
 

@@ -57,7 +57,8 @@ func dangerSection(c *ui.Context, title string, body func()) {
 	t := tokens(c)
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 		if title != "" {
-			ui.Text(c, title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.Danger.Fg).Padding(0, 2).SingleLine()
+			el := ui.Text(c, title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.Danger.Fg).Padding(0, 2).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, el, title, title, t.Type.Section, true)
 		}
 		box := ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).
 			Padding(t.Card.PaddingY, t.Card.PaddingX).
@@ -91,49 +92,69 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 		return
 	}
 	t := tokens(c)
-	cols := len(items)
-	if w, _ := c.Size(); w > 0 && w < 760 {
-		cols = 1
-	}
-	ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
-		for _, item := range items {
-			tile := ui.Column(c).FillWidth().MinWidth(0).Gap(6).
-				Padding(12, 16).
-				Radius(t.Radius.Floating).
-				Background(t.Color.Surface).
-				Border(t.Card.Edge, t.Color.BorderSubtle)
-			if c.Preferences().HighContrast {
-				tile.Border(1.5, t.Color.BorderDefault)
-			}
-			tile.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-					if item.Icon != nil {
-						components.Icon(c, item.Icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-					}
-					lbl := ui.Text(c, item.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, lbl, item.Label, item.Label, t.Type.Caption, false)
-				})
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-					if item.ShowDot {
-						ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(stateScale(c, item.DotKind).Solid)
-					}
-					ui.Text(c, item.Value).FontWeight(600).FontSize(t.Type.Metric).FontFeatures("tnum").
-						TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-					if item.Unit != "" {
-						ui.Text(c, item.Unit).FontSize(t.Type.Caption).FontFeatures("tnum").
-							TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
-					}
-				})
-				ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Children(func() {
-					if item.ShowBar {
-						barColor := pick(item.BarKind != stateNeutral, stateScale(c, item.BarKind).Solid, t.Color.Accent)
-						miniProgressBar(c, item.BarRatio, barColor, 0)
-					} else if item.Sub != "" {
-						truncText(c, item.Sub, t.Type.Caption, 400, t.Color.FgTertiary, true)
-					}
-				})
-			})
+	host := ui.Box(c).FillWidth().MinWidth(0)
+	hostW := containerWidth(c, host, 0)
+	cols := gridColumnsForWidth(c, hostW, 158, t.Density.CardGap, len(items))
+	perTileInner := max(float32(110), (hostW-t.Density.CardGap*float32(max(0, cols-1)))/float32(cols)-34)
+	valSamples := make([]string, 0, len(items))
+	for _, it := range items {
+		sample := it.Value
+		if it.Unit != "" {
+			sample = sample + " " + it.Unit
 		}
+		valSamples = append(valSamples, sample)
+	}
+	metricSize := fitMetricScale(c, valSamples, t.Type.Metric, 600, perTileInner)
+	host.Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+			for _, item := range items {
+				tile := ui.Column(c).FillWidth().MinWidth(0).Gap(6).
+					Padding(12, 16).
+					Radius(t.Radius.Floating).
+					Background(t.Color.Surface).
+					Border(t.Card.Edge, t.Color.BorderSubtle)
+				if c.Preferences().HighContrast {
+					tile.Border(1.5, t.Color.BorderDefault)
+				}
+				tile.Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+						if item.Icon != nil {
+							components.Icon(c, item.Icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+						}
+						lbl := ui.Text(c, item.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, lbl, item.Label, item.Label, t.Type.Caption, false)
+					})
+					fullVal := strings.TrimSpace(item.Value + " " + item.Unit)
+					valRow := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Label(fullVal)
+					var valEl ui.Element
+					valRow.Children(func() {
+						if item.ShowDot {
+							ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(stateScale(c, item.DotKind).Solid)
+						}
+						valEl = ui.Text(c, item.Value).FontWeight(600).FontSize(metricSize).FontFeatures("tnum").
+							TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+						if item.Unit != "" {
+							ui.Text(c, item.Unit).FontSize(t.Type.Caption).FontFeatures("tnum").
+								TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
+						}
+					})
+					design.TooltipIfTruncatedStyled(c, valEl, item.Value, fullVal, design.TooltipStyleOptions{
+						FontSize:   metricSize,
+						FontWeight: 600,
+						AlignStart: true,
+						ShowArrow:  true,
+					})
+					ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Children(func() {
+						if item.ShowBar {
+							barColor := pick(item.BarKind != stateNeutral, stateScale(c, item.BarKind).Solid, t.Color.Accent)
+							miniProgressBar(c, item.BarRatio, barColor, 0)
+						} else if item.Sub != "" {
+							truncText(c, item.Sub, t.Type.Caption, 400, t.Color.FgTertiary, true)
+						}
+					})
+				})
+			}
+		})
 	})
 }
 
@@ -157,14 +178,16 @@ func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui
 	b := styleButtonSize(c, components.Button(c, "", variant), sizeMD)
 	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
 	fg, _, _, _ := applyTactileButtonMaterial(c, b, vt, m)
+	var lblEl ui.Element
 	b.Label(text).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
+		ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
 			if icon != nil {
 				kubai.Icon(c, icon, m.IconSize, fg, b)
 			}
-			ui.Text(c, text).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).SingleLine().Role(ui.RoleNone)
+			lblEl = ui.Text(c, text).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).MinWidth(0).SingleLine().Role(ui.RoleNone)
 		})
 	})
+	tooltipOnParentIfTruncated(c, b, lblEl, text, text, m.LabelSize, 600)
 	return b
 }
 
@@ -204,12 +227,12 @@ func hasDigit(s string) bool {
 }
 
 func tooltipOnParentIfTruncated(c *ui.Context, parent, textEl ui.Element, displayedText, fullText string, fontSize float32, weight int) {
-	if fullText == "" || !parent.Valid() || !textEl.Valid() {
-		return
-	}
-	if isElementTextTruncated(c, textEl, displayedText, fullText, fontSize, weight) {
-		studioTooltip(c, parent, fullText)
-	}
+	design.TooltipOnParentIfTruncated(c, parent, textEl, displayedText, fullText, design.TooltipStyleOptions{
+		FontSize:   fontSize,
+		FontWeight: weight,
+		AlignStart: true,
+		ShowArrow:  true,
+	})
 }
 
 func hoverTooltipIfTruncated(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, weight int) {
@@ -225,37 +248,7 @@ func isCJKOpeningPunctuation(r rune) bool {
 }
 
 func fitCanvasSingleLine(p *ui.Painter, span ui.Span, maxW float32) (ui.Span, float32) {
-	if maxW <= 0 || span.Text == "" {
-		w, _ := p.MeasureText(0, span)
-		return span, w
-	}
-	w, _ := p.MeasureText(0, span)
-	if w <= maxW {
-		return span, w
-	}
-	runes := []rune(span.Text)
-	lo, hi := 0, len(runes)
-	best := span
-	best.Text = "…"
-	bestW, _ := p.MeasureText(0, best)
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		end := mid
-		for end > 0 && (unicode.IsSpace(runes[end-1]) || isCJKOpeningPunctuation(runes[end-1])) {
-			end--
-		}
-		cand := span
-		cand.Text = string(runes[:end]) + "…"
-		cw, _ := p.MeasureText(0, cand)
-		if cw <= maxW {
-			lo = mid
-			best = cand
-			bestW = cw
-		} else {
-			hi = mid - 1
-		}
-	}
-	return best, bestW
+	return design.FitCanvasSingleLine(p, span, maxW, false)
 }
 
 func pick[T any](cond bool, a, b T) T {

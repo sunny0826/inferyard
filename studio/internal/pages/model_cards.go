@@ -15,15 +15,8 @@ func modelCardGridColumns(c *ui.Context, count int) int {
 	if count <= 0 || compactLayout(c) {
 		return 1
 	}
-	w, _ := c.Size()
-	switch {
-	case w > 0 && w < 760:
-		return 1
-	case w >= 1380:
-		return 3
-	default:
-		return 2
-	}
+	contentW := estimatedContentWidth(c)
+	return gridColumnsForWidth(c, contentW, 360, tokens(c).Density.CardGap, 3)
 }
 
 func modelCardInnerRadius(t designTokens) float32 { return t.Radius.Inset }

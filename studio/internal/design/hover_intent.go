@@ -2,7 +2,6 @@ package design
 
 import (
 	"math"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -294,6 +293,10 @@ func Tooltip(c *ui.Context, anchor ui.Element, text string) ui.Element {
 }
 
 func TooltipVisual(c *ui.Context, anchor ui.Element, text string) ui.Element {
+	return TooltipVisualStyled(c, anchor, text, TooltipStyleOptions{})
+}
+
+func TooltipVisualStyled(c *ui.Context, anchor ui.Element, text string, style TooltipStyleOptions) ui.Element {
 	if text == "" || !anchor.Valid() {
 		return ui.Element{}
 	}
@@ -365,65 +368,9 @@ func TooltipVisual(c *ui.Context, anchor ui.Element, text string) ui.Element {
 
 	var tip ui.Element
 	ui.Overlay(c, func() {
-		tip = renderLabelTipOverlayNode(c, coord, anchor, id, text)
+		tip = renderLabelTipOverlayNodeStyled(c, coord, anchor, id, text, style)
 	})
 	return tip
-}
-
-func renderLabelTipOverlayNode(c *ui.Context, coord *HoverCoordinator, target ui.Element, anchorID uint64, text string) ui.Element {
-	t := TokensOf(c)
-	theme := c.Theme()
-	reduced := c.Preferences().ReduceMotion
-	tr := TooltipTransition(c, reduced)
-	tip := ui.Box(c.Key("studio-label-tip")).Lang(ContextLocale(c)).Absolute().PassThrough().Role(ui.RoleTooltip).
-		MaxWidth(theme.Space(80)).
-		Padding(theme.Space(1.25), theme.Space(2)).
-		Radius(t.Radius.Control).
-		Background(t.Color.FgPrimary).
-		TextColor(t.Color.Surface).
-		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, .18)).
-		AttachTo(target, ui.AnchorTop, ui.AnchorBottom).
-		AttachEdgeMargin(t.Density.Row).
-		Margin(0, 0, theme.Space(1.5), 0).
-		Transition(tr)
-	tip.Children(func() {
-		ui.Text(c, text).FontSize(t.Type.Caption).TextColor(t.Color.Surface)
-	})
-	if tip.OverlayShortcut(0, ui.KeyEscape) {
-		coord.dismissedID = anchorID
-		coord.touchID = 0
-	}
-	TooltipEntrance(c, tip)
-	return tip
-}
-
-func TooltipIfTruncated(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, bold bool) {
-	if fullText == "" || !el.Valid() {
-		return
-	}
-	cutOff := !strings.Contains(displayedText, fullText)
-	if !cutOff {
-		availW := el.LayoutBounds().W
-		if availW <= 0 {
-			availW = el.Bounds().W
-		}
-		if availW > 0 {
-			span := ui.Span{Text: displayedText, Size: fontSize}
-			if bold {
-				span.Weight = 700
-			}
-			natW, _ := c.MeasureText(0, span)
-			cutOff = natW > availW+1
-		}
-	}
-	if !cutOff {
-		return
-	}
-	el.Focusable().Label(fullText)
-	if el.LongPressed() {
-		SyncHoverCoordinator(c).touchID = el.ID()
-	}
-	Tooltip(c, el, fullText)
 }
 
 func WithDisabledTooltip(c *ui.Context, tip string, render func() ui.Element) ui.Element {

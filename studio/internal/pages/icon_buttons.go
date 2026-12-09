@@ -220,7 +220,7 @@ func headerIconSize(c *ui.Context) float32    { return max(float32(15), c.Theme(
 func headerHeading(c *ui.Context, title string) ui.Element {
 	t := tokens(c)
 	el := ui.Text(c, title).FontWeight(600).FontSize(t.Type.HeaderTitle).TextColor(t.Color.FgPrimary).
-		Role(ui.RoleHeading).Level(1).SingleLine().MinWidth(0)
+		Role(ui.RoleHeading).Level(1).SingleLine().TruncateMiddle().MinWidth(0)
 	studioTooltipIfTruncated(c, el, title, title, t.Type.HeaderTitle, true)
 	return el
 }

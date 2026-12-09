@@ -178,7 +178,23 @@ func DrawerFrame(c *ui.Context, open *bool, options DrawerFrameOptions, build fu
 func DrawerScrollScaffold(c *ui.Context, scrollKey string, body func(), footer func()) {
 	t := TokensOf(c)
 	ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(body)
+		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(body)
+	})
+	if footer != nil {
+		Divider(c)
+		TooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row), footer)
+	}
+}
+
+// DialogScrollScaffold pins header and footer while letting body scroll vertically
+// when a dialog approaches DialogFrame's MaxHeight (e.g. 800x600 at 14px font).
+func DialogScrollScaffold(c *ui.Context, scrollKey string, header func(), body func(), footer func()) {
+	t := TokensOf(c)
+	if header != nil {
+		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Gap(t.Density.Row).Children(header)
+	}
+	ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Stack).Children(body)
 	})
 	if footer != nil {
 		Divider(c)

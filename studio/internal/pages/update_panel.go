@@ -53,12 +53,35 @@ func (s *viewState) effectiveUpdateWorkloads() core.UpdateActiveWorkloads {
 }
 
 func (s *viewState) updateHeaderBadge(c *ui.Context) {
+	s.updateHeaderBadgeCompact(c, false)
+}
+
+func (s *viewState) updateHeaderBadgeCompact(c *ui.Context, compact bool) {
 	st := s.currentUpdateState()
 	label, kind, icon, animated := updateBadgePresentationFor(contextLocale(c), st)
 	if label == "" {
 		return
 	}
 	t, color, iconSlot := tokens(c), stateColor(c, kind), c.Theme().Space(4)
+	if compact {
+		sz := headerControlSize(c)
+		b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
+			Size(sz, sz).Padding(0).Radius(max(t.Radius.SM, t.Radius.Control-1)).
+			AlignItems(ui.Center).Justify(ui.Center).
+			Transition(collapseTransition(c)).Label(label)
+		b.Children(func() {
+			if animated {
+				if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
+					dotProgressMorph(c, "update-header-dots", pat, val, 14, dotCol, "")
+				}
+			} else {
+				components.Icon(c, icon).Size(iconSlot, iconSlot).TextColor(color)
+			}
+		})
+		studioTooltip(c, b, label)
+		b.OnClick(func() { s.updateDialogOpen = true })
+		return
+	}
 	var maxLabelW float32
 	for _, sample := range []string{label, trf(c, "update.badge.downloading_pct", "pct", 100), tr(c, "update.badge.verifying"), tr(c, "update.badge.ready")} {
 		maxLabelW = max(maxLabelW, tabularSampleWidth(c, sample, t.Type.Caption, 400))

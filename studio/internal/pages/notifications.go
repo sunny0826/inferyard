@@ -353,7 +353,9 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 	t, inbox := tokens(c), s.notifications().inboxItems()
 	ui.Column(c.Key("notif-inbox-panel")).FillWidth().MinHeight(140).Transition(sizeHeightTransition(c)).Children(func() {
 		hRow(c, t.Density.Row, func() {
-			ui.Text(c, tr(c, "notif.title")).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Role(ui.RoleHeading).Level(3).Grow(1).SingleLine()
+			titleText := tr(c, "notif.title")
+			titleEl := ui.Text(c, titleText).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Role(ui.RoleHeading).Level(3).Grow(1).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, titleEl, titleText, titleText, t.Type.Body, true)
 			if len(inbox) > 0 {
 				inlineButton(c, components.ButtonGhost, tr(c, "notif.mark_all_read")).OnClick(s.markAllNotificationsRead)
 			}

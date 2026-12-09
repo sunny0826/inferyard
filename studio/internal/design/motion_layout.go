@@ -336,14 +336,11 @@ func FoldKeyedWith(c *ui.Context, key, title string, compact, withDivider bool, 
 	k := MotionAccordion
 	tk := k.Tokens(c)
 	instant := MotionInstant(c)
-	container := ui.Column(c.Key(key)).Shrink(0)
-	if compact {
-		container.FillWidth()
-	}
+	container := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Shrink(0)
 	open := ui.Local(container, "open", func() bool { return false })
 	container.Children(func() {
 		p := ui.CollapsibleBase(c, open)
-		trigger := p.Trigger.AlignSelf(ui.Start).AlignItems(ui.Center)
+		trigger := p.Trigger.AlignSelf(ui.Start).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Label(title)
 		if compact {
 			trigger.Gap(t.Density.Tight).Padding(3, 6, 3, 2).Radius(t.Radius.SM)
 			if trigger.Hovered() {
@@ -359,17 +356,24 @@ func FoldKeyedWith(c *ui.Context, key, title string, compact, withDivider bool, 
 		if !instant {
 			turn = trigger.AnimateTo("motion.chevron", turn, k.Curve(c, tk.Duration, MotionEaseOut))
 		}
+		var titleEl ui.Element
+		titleSize, titleWeight := t.Type.Body, 400
 		trigger.Children(func() {
 			if compact {
 				fg := t.Color.FgSecondary
 				if trigger.Hovered() || *open {
 					fg = t.Color.FgPrimary
 				}
-				ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).TextColor(fg).SingleLine()
+				titleSize, titleWeight = t.Type.Caption, 500
+				titleEl = ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).TextColor(fg).MinWidth(0).SingleLine()
 			} else {
-				components.Text(c, title).SingleLine()
+				titleEl = components.Text(c, title).MinWidth(0).SingleLine()
 			}
 			FoldArrow(c, 90*turn)
+		})
+		TooltipOnParentIfTruncated(c, trigger, titleEl, title, title, TooltipStyleOptions{
+			FontSize:   titleSize,
+			FontWeight: titleWeight,
 		})
 		if !*open {
 			return

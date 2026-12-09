@@ -68,15 +68,18 @@ func enginePillWithHint(c *ui.Context, label, hint string) {
 		hint = label
 	}
 	scale := stateScale(c, engineIconKind(hint))
-	pill := ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(22).Gap(t.Density.Tight).
-		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Background(scale.SubtleBg)
+	fontSize := c.Theme().Rem(.86)
+	pill := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(22).Gap(t.Density.Tight).
+		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Background(scale.SubtleBg).Label(label)
 	if c.Preferences().HighContrast {
 		pill.Border(1, scale.Border)
 	}
+	var txtEl ui.Element
 	pill.Children(func() {
 		renderBrandEngineIcon(c, hint, 12, scale.Fg)
-		ui.Text(c, label).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
+		txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine().TruncateMiddle()
 	})
+	tooltipOnParentIfTruncated(c, pill, txtEl, label, label, fontSize, 400)
 }
 
 func (s *viewState) modelIconHint(name string) string {

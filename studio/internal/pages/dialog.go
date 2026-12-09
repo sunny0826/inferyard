@@ -93,26 +93,32 @@ func studioAlertDialogStyled(c *ui.Context, open *bool, options components.Alert
 	t := tokens(c)
 	studioDialog(c, open, opts, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog)
-		if options.Title != "" {
-			components.Text(c, options.Title).Bold().Balance()
-		}
-		if options.Message != "" {
-			prettyText(c, options.Message).TextColor(t.Color.FgSecondary)
-		}
-		ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(t.Density.Row).Children(func() {
-			if !options.HideCancel && button(c, options.CancelLabel).Clicked() {
-				result = components.DialogCancelled
-				*open = false
-			}
-			confirmBtn := primaryButton
-			if destructive {
-				confirmBtn = solidDangerButton
-			}
-			if confirmBtn(c, options.ConfirmLabel).Clicked() {
-				result = components.DialogConfirmed
-				*open = false
-			}
-		})
+		design.DialogScrollScaffold(c, "alert-dlg-"+opts.Label,
+			func() {
+				if options.Title != "" {
+					components.Text(c, options.Title).Bold().Balance()
+				}
+			},
+			func() {
+				if options.Message != "" {
+					prettyText(c, options.Message).TextColor(t.Color.FgSecondary).MinWidth(0)
+				}
+			},
+			func() {
+				if !options.HideCancel && button(c, options.CancelLabel).Clicked() {
+					result = components.DialogCancelled
+					*open = false
+				}
+				confirmBtn := primaryButton
+				if destructive {
+					confirmBtn = solidDangerButton
+				}
+				if confirmBtn(c, options.ConfirmLabel).Clicked() {
+					result = components.DialogConfirmed
+					*open = false
+				}
+			},
+		)
 	})
 	if wasOpen && !*open && result == components.DialogNone {
 		result = components.DialogCancelled
@@ -125,17 +131,13 @@ func alertDialogScaffold(c *ui.Context, key string, open *bool, title string, wi
 		studioDialog(c, open, components.DialogOptions{Label: title}, nil)
 		return
 	}
-	t := tokens(c)
 	studioDialog(c.Key(key), open, components.DialogOptions{Label: title}, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Width(c.Theme().Space(widthSpaces)).MaxWidthPercent(92).Children(func() {
-			vStack(c, t.Density.CardGap, func() {
-				heading(c, title, 2)
-				if body != nil {
-					body()
-				}
-				cardDivider(c)
-				dialogActionsRow(c, actions)
-			})
+			design.DialogScrollScaffold(c, "dlg-scroll-"+key,
+				func() { heading(c, title, 2) },
+				body,
+				actions,
+			)
 		})
 	})
 }

@@ -24,6 +24,8 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 	sidePad := max(float32(0), t.Density.Page-16)
 	row := ui.Row(c.Key("content-title-bar")).Lang(uiLang(c)).Fill().AlignItems(ui.Center).
 		Padding(0, sidePad, 0, pick(collapsed, float32(0), sidePad)).Gap(t.Density.Row)
+	headerW := containerWidth(c, row, 0)
+	compactHeader := compactForWidth(c, headerW, 560)
 	studioTooltipGroup(c, row, func() {
 		ui.Row(c).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Clip().Children(func() {
 			if collapsed {
@@ -41,7 +43,7 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 			if trailingMeta != nil {
 				trailingMeta(c)
 			}
-			s.updateHeaderBadge(c)
+			s.updateHeaderBadgeCompact(c, compactHeader)
 			if spec.actions != nil {
 				spec.actions()
 			}
@@ -102,8 +104,13 @@ func (s *viewState) loadingPageTitle(c *ui.Context) string {
 func (s *viewState) remoteNodeHeaderBadges(c *ui.Context, node core.NodeSnapshot) func() {
 	return func() {
 		statusText, statusKind := s.nodeStatusBadge(c, node)
-		smBadge(c, s.nodeName(c, node), stateNeutral, badgeSoft)
-		smBadge(c, statusText, statusKind, badgeDot)
+		winW, _ := c.Size()
+		tight := compactForWidth(c, max(float32(320), winW-260), 540)
+		nodeBadge := smBadge(c, s.nodeName(c, node), stateNeutral, badgeSoft)
+		if tight {
+			nodeBadge.MaxWidth(120)
+		}
+		adaptiveStatusBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot}, tight)
 	}
 }
 
@@ -235,10 +242,15 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 	return pageHeaderSpec{
 		title: sweepRecordTitleFor(c, rec),
 		badges: func() {
+			winW, _ := c.Size()
+			tight := compactForWidth(c, max(float32(320), winW-260), 540)
 			if node, ok := s.findNode(rec.NodeID); ok && rec.NodeID != core.LocalNodeID {
-				smBadge(c, s.nodeName(c, node), stateNeutral, badgeSoft)
+				b := smBadge(c, s.nodeName(c, node), stateNeutral, badgeSoft)
+				if tight {
+					b.MaxWidth(120)
+				}
 			}
-			smBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeDot)
+			adaptiveStatusBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot}, tight)
 		},
 		actions: func() {
 			hasDoneItem := slices.ContainsFunc(rec.Items, func(it core.SweepItem) bool { return it.Status == core.SweepItemDone && it.Metrics != nil })

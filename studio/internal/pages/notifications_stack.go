@@ -141,7 +141,7 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 			anim := toastSpring(c)
 			front := heights[0]
 			if front <= 0 && len(visible) > 0 {
-				front = estimateNotificationCardHeight(visible[0])
+				front = estimateNotificationCardHeight(c, visible[0], cardWidth)
 			}
 			const peek, listGap = float32(12), float32(8)
 			var offset float32
@@ -149,7 +149,7 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 				depth := float32(i)
 				h := heights[i]
 				if h <= 0 {
-					h = estimateNotificationCardHeight(visible[i])
+					h = estimateNotificationCardHeight(c, visible[i], cardWidth)
 				}
 				pose := ui.Pose{Y: offset}
 				offset += h + listGap
@@ -174,13 +174,15 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 	})
 }
 
-func estimateNotificationCardHeight(item *studioNotification) float32 {
+func estimateNotificationCardHeight(c *ui.Context, item *studioNotification, cardWidth float32) float32 {
 	if item == nil {
 		return 84
 	}
+	t := tokens(c)
+	textW := max(float32(140), cardWidth-t.Card.Padding*2-32-t.Density.Row)
 	h := float32(58)
 	if item.Body != "" {
-		h += float32(min(max(1, (len([]rune(item.Body))+38)/39), 3)) * 18
+		h += max(float32(18), measureMultiLineHeight(c, item.Body, t.Type.Caption, textW, 3))
 	}
 	if item.Primary != nil || item.Secondary != nil {
 		h += 38
@@ -247,7 +249,8 @@ func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotificatio
 		})
 		vGrow(c, t.Density.Tight, func() {
 			hRow(c, t.Density.Row, func() {
-				ui.Text(c, item.Title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+				titleEl := ui.Text(c, item.Title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, titleEl, item.Title, item.Title, t.Type.Body, true)
 				hShrink(c, t.Density.Tight, func() {
 					mutedNum(c, relativeNotificationTimeFor(contextLocale(c), item.CreatedAt)).SingleLine().Shrink(0)
 					closeBtn := components.Button(c, "", components.ButtonGhost).Size(24, 24).Padding(0).Radius(t.Radius.Full).Shrink(0).
@@ -258,7 +261,20 @@ func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotificatio
 				})
 			})
 			if item.Body != "" {
-				prettyText(c, item.Body).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxLines(3)
+				bodyHost := ui.Column(c.Key("notif-body-"+item.ID)).FillWidth().MinWidth(0).Gap(2)
+				expandedBody := ui.Local(bodyHost, "expanded", func() bool { return false })
+				bodyHost.Children(func() {
+					bodyEl := prettyText(c, item.Body).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0)
+					if !*expandedBody {
+						bodyEl.MaxLines(3)
+					}
+					if *expandedBody || bodyEl.Truncated() {
+						toggleLbl := tr(c, pick(*expandedBody, "common.show_less", "common.show_more"))
+						if inlineButton(c, components.ButtonGhost, toggleLbl).AlignSelf(ui.Start).Clicked() {
+							*expandedBody = !*expandedBody
+						}
+					}
+				})
 			}
 			if item.Secondary != nil || item.Primary != nil {
 				dialogActionsRow(c, func() {

@@ -1,0 +1,306 @@
+package design
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+)
+
+const defaultBaseFontSize float32 = 13.0 * 0.96
+
+// FontScaleFactor returns how much larger the active font size is relative to
+// Studio's default 12.48px baseline (covers in-app 5-tier FontSize and OS TextScale).
+func FontScaleFactor(c *ui.Context) float32 {
+	if c == nil || c.Theme() == nil || c.Theme().FontSize <= 0 {
+		return 1
+	}
+	scale := c.Theme().FontSize / defaultBaseFontSize
+	if scale < 1 {
+		return 1
+	}
+	return scale
+}
+
+// EstimatedContentWidth returns an approximate page content width when a container
+// has not completed its first layout pass yet.
+func EstimatedContentWidth(c *ui.Context) float32 {
+	if c == nil {
+		return 520
+	}
+	winW, _ := c.Size()
+	if winW <= 0 {
+		return 520
+	}
+	return max(float32(280), winW-232-TokensOf(c).Density.Page*2)
+}
+
+// ContainerWidth returns el's measured width from layout, falling back to fallback
+// (or EstimatedContentWidth when fallback <= 0) before the first layout pass.
+func ContainerWidth(c *ui.Context, el ui.Element, fallback float32) float32 {
+	if el.Valid() {
+		if w := el.LayoutBounds().W; w > 0 {
+			return w
+		}
+		if w := el.Bounds().W; w > 0 {
+			return w
+		}
+	}
+	if fallback > 0 {
+		return fallback
+	}
+	return EstimatedContentWidth(c)
+}
+
+// CompactForWidth evaluates a container-width breakpoint scaled by the active font size.
+func CompactForWidth(c *ui.Context, containerW, thresholdAtDefault float32) bool {
+	if c != nil && c.Preferences().TextScale > 1 && containerW <= thresholdAtDefault*1.15 {
+		return true
+	}
+	return containerW > 0 && containerW < thresholdAtDefault*FontScaleFactor(c)
+}
+
+// GridColumnsForWidth chooses between 1 and maxCols columns so each column keeps at
+// least minColWidth (scaled by FontScaleFactor) inside containerW.
+func GridColumnsForWidth(c *ui.Context, containerW, minColWidth, gap float32, maxCols int) int {
+	if maxCols <= 1 || containerW <= 0 || minColWidth <= 0 {
+		return 1
+	}
+	need := minColWidth * FontScaleFactor(c)
+	for cols := maxCols; cols >= 1; cols-- {
+		perCol := (containerW - gap*float32(cols-1)) / float32(cols)
+		if perCol >= need {
+			return cols
+		}
+	}
+	return 1
+}
+
+// FitMetricScale returns a shared font size (between 85% and 100% of baseSize) so
+// every comparable number in samples fits availW without truncating digits.
+func FitMetricScale(c *ui.Context, samples []string, baseSize float32, weight int, availW float32) float32 {
+	if c == nil || availW <= 0 || baseSize <= 0 || len(samples) == 0 {
+		return baseSize
+	}
+	var maxW float32
+	for _, s := range samples {
+		if s == "" {
+			continue
+		}
+		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: baseSize, Weight: weight, Features: "tnum"})
+		if w > maxW {
+			maxW = w
+		}
+	}
+	if maxW <= availW || maxW <= 0 {
+		return baseSize
+	}
+	ratio := availW / maxW
+	if ratio < 0.85 {
+		ratio = 0.85
+	}
+	return baseSize * ratio
+}
+
+// CompactNumber formats large numbers with k/M/B suffixes when full digits do not fit.
+func CompactNumber(v float64) string {
+	abs := math.Abs(v)
+	switch {
+	case abs >= 1e9:
+		return fmt.Sprintf("%.1fB", v/1e9)
+	case abs >= 1e6:
+		return fmt.Sprintf("%.1fM", v/1e6)
+	case abs >= 1e4:
+		return fmt.Sprintf("%.1fk", v/1e3)
+	case abs >= 1e3:
+		return fmt.Sprintf("%.2fk", v/1e3)
+	default:
+		return fmt.Sprintf("%.1f", v)
+	}
+}
+
+// CompactTimestamp shortens an ISO/Studio timestamp ("2026-12-09 14:30:22") by format
+// rather than cutting characters mid-digit.
+func CompactTimestamp(c *ui.Context, full string, fontSize float32, availW float32) string {
+	trimmed := strings.TrimSpace(full)
+	if trimmed == "" || c == nil || availW <= 0 {
+		return trimmed
+	}
+	fits := func(s string) bool {
+		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: fontSize, Features: "tnum"})
+		return w <= availW
+	}
+	if fits(trimmed) {
+		return trimmed
+	}
+	// Try dropping seconds, then year, then time.
+	candidates := make([]string, 0, 4)
+	if len(trimmed) >= 16 && (trimmed[10] == ' ' || trimmed[10] == 'T') {
+		noSec := trimmed[:10] + " " + trimmed[11:16]
+		candidates = append(candidates, noSec)
+		if len(trimmed) >= 16 {
+			candidates = append(candidates, trimmed[5:10]+" "+trimmed[11:16])
+		}
+		candidates = append(candidates, trimmed[5:10])
+	}
+	for _, cand := range candidates {
+		if fits(cand) {
+			return cand
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[len(candidates)-1]
+	}
+	return trimmed
+}
+
+// TruncateCodeGroups keeps leading and trailing whole groups of a hash, UUID, key,
+// or dashed identifier, dropping whole middle groups rather than splitting a group.
+func TruncateCodeGroups(s string, keepHead, keepTail int) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.ContainsRune(trimmed, '-') {
+		parts := strings.Split(trimmed, "-")
+		if len(parts) > keepHead+keepTail && keepHead > 0 && keepTail > 0 {
+			head := strings.Join(parts[:keepHead], "-")
+			tail := strings.Join(parts[len(parts)-keepTail:], "-")
+			return head + "…" + tail
+		}
+	}
+	runes := []rune(trimmed)
+	groupLen := 4
+	minKeep := (keepHead + keepTail) * groupLen
+	if len(runes) <= minKeep+2 {
+		return trimmed
+	}
+	return string(runes[:keepHead*groupLen]) + "…" + string(runes[len(runes)-keepTail*groupLen:])
+}
+
+// GraphemeByteOffsets returns sorted UTF-8 byte offsets of every Unicode grapheme
+// cluster boundary in s (including 0 and len(s)), using MyGo's text boundary engine.
+func GraphemeByteOffsets(s string) []int {
+	if s == "" {
+		return []int{0}
+	}
+	layout := ui.ShapeText(s, ui.Font{}, 0)
+	if layout == nil {
+		return runeByteOffsets(s)
+	}
+	// Map UTF-16 code-unit index -> UTF-8 byte offset.
+	utf16ToByte := make(map[int]int, len(s)+1)
+	u16 := 0
+	for bi, r := range s {
+		utf16ToByte[u16] = bi
+		u16 += utf16.RuneLen(r)
+	}
+	utf16ToByte[u16] = len(s)
+
+	offsets := []int{0}
+	pos := 0
+	for pos < u16 {
+		next := layout.NextBoundary(pos)
+		if next <= pos {
+			break
+		}
+		if bi, ok := utf16ToByte[next]; ok && bi > offsets[len(offsets)-1] {
+			offsets = append(offsets, bi)
+		}
+		pos = next
+	}
+	if offsets[len(offsets)-1] != len(s) {
+		offsets = append(offsets, len(s))
+	}
+	return offsets
+}
+
+func runeByteOffsets(s string) []int {
+	offsets := make([]int, 0, utf8.RuneCountInString(s)+1)
+	for bi := range s {
+		offsets = append(offsets, bi)
+	}
+	offsets = append(offsets, len(s))
+	return offsets
+}
+
+func isOpeningPunct(r rune) bool {
+	switch r {
+	case '（', '「', '『', '《', '【', '〈', '“', '‘', '(', '[', '{':
+		return true
+	}
+	return false
+}
+
+// FitCanvasSingleLine measures span with p.MeasureText and truncates on whole
+// Unicode grapheme cluster boundaries (never splitting emoji sequences).
+// When middle is true, it keeps both leading and trailing clusters (preserving
+// distinguishing suffixes such as quantization tags or engine names).
+func FitCanvasSingleLine(p *ui.Painter, span ui.Span, maxW float32, middle bool) (ui.Span, float32) {
+	if maxW <= 0 || span.Text == "" {
+		w, _ := p.MeasureText(0, span)
+		return span, w
+	}
+	w, _ := p.MeasureText(0, span)
+	if w <= maxW {
+		return span, w
+	}
+	offsets := GraphemeByteOffsets(span.Text)
+	n := len(offsets) - 1
+	best := span
+	best.Text = "…"
+	bestW, _ := p.MeasureText(0, best)
+	if n <= 0 {
+		return best, bestW
+	}
+	if !middle {
+		lo, hi := 0, n
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			end := mid
+			for end > 0 {
+				r, _ := utf8.DecodeLastRuneInString(span.Text[:offsets[end]])
+				if !unicode.IsSpace(r) && !isOpeningPunct(r) {
+					break
+				}
+				end--
+			}
+			cand := span
+			cand.Text = span.Text[:offsets[end]] + "…"
+			cw, _ := p.MeasureText(0, cand)
+			if cw <= maxW {
+				lo, best, bestW = mid, cand, cw
+			} else {
+				hi = mid - 1
+			}
+		}
+		return best, bestW
+	}
+	// Middle truncation: keep ~45% head + ~55% tail so suffixes stay clear.
+	lo, hi := 1, n-1
+	for lo <= hi {
+		keep := (lo + hi) / 2
+		tailCount := max(1, (keep*55+50)/100)
+		headCount := max(0, keep-tailCount)
+		if headCount+tailCount >= n {
+			hi = keep - 1
+			continue
+		}
+		headEnd := offsets[headCount]
+		tailStart := offsets[n-tailCount]
+		cand := span
+		cand.Text = strings.TrimRightFunc(span.Text[:headEnd], unicode.IsSpace) + "…" + strings.TrimLeftFunc(span.Text[tailStart:], unicode.IsSpace)
+		cw, _ := p.MeasureText(0, cand)
+		if cw <= maxW {
+			best, bestW = cand, cw
+			lo = keep + 1
+		} else {
+			hi = keep - 1
+		}
+	}
+	return best, bestW
+}

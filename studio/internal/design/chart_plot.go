@@ -114,27 +114,37 @@ func renderResourcePlotBody(c *ui.Context, grp *ResourceHoverGroupState, state *
 		}
 	}
 	axisSize := tok.Type.ShellLabel
-	leftAxisW, tickWidth := TabularSampleWidth(c, "9999.9", axisSize, 400), theme.Space(11)
+	yTicks := y.Ticks(4)
+	leftAxisW := TabularSampleWidth(c, "9999.9", axisSize, 400)
+	for _, tick := range yTicks {
+		if tw := TabularSampleWidth(c, tick.Label, axisSize, 400); tw > leftAxisW {
+			leftAxisW = tw
+		}
+	}
+	tickWidth := theme.Space(11)
 	for _, label := range data.Labels {
 		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: axisSize, Features: "tnum"})
-		tickWidth = max(tickWidth, min(theme.Space(21), w+theme.Space(3)))
+		tickWidth = max(tickWidth, min(theme.Space(24), w+theme.Space(3)))
 	}
 	step := max(1, int(math.Ceil(float64(len(xs))/float64(max(1, int((width-leftAxisW-16)/tickWidth))))))
 	var ticks []base.Tick
 	for i := 0; i < len(xs); i += step {
 		ticks = append(ticks, base.Tick{At: xs[i], Label: data.Labels[i]})
 	}
-	axes := base.Axes{Left: y.Ticks(4), Bottom: ticks, Label: func(side base.Side, tick base.Tick) {
+	axes := base.Axes{Left: yTicks, Bottom: ticks, Label: func(side base.Side, tick base.Tick) {
 		if side == base.Left {
 			ui.Row(c).Width(leftAxisW).Justify(ui.End).Children(func() {
 				components.Text(c, tick.Label).NoWrap().FontSize(axisSize).FontFeatures("tnum").TextColor(theme.TextMuted)
 			})
 			return
 		}
-		lbl := components.Text(c, tick.Label).NoWrap().FontSize(axisSize).FontFeatures("tnum").TextColor(theme.TextMuted)
 		if side == base.Bottom {
-			lbl.MaxWidth(max(24, tickWidth-8)).Ellipsis("…")
+			lbl := components.Text(c, tick.Label).SingleLine().MaxWidth(max(28, tickWidth-8)).Ellipsis("…").
+				FontSize(axisSize).FontFeatures("tnum").TextColor(theme.TextMuted)
+			TooltipIfTruncated(c, lbl, tick.Label, tick.Label, axisSize, false)
+			return
 		}
+		components.Text(c, tick.Label).NoWrap().FontSize(axisSize).FontFeatures("tnum").TextColor(theme.TextMuted)
 	}}
 
 	holder.Children(func() {
