@@ -186,29 +186,62 @@ func (s *Service) Discover(ctx context.Context) (inferyard.ServiceDiscovery, *Ap
 		}
 		return inferyard.ServiceDiscovery{}, Err("service_discovery_error")
 	}
-	if out.ExitCode == 2 {
-		var header struct {
-			Command string `json:"command"`
-		}
-		if json.Unmarshal(out.Stdout, &header) != nil || header.Command != "service discover" {
-			return inferyard.ServiceDiscovery{}, Err("cli_outdated")
-		}
+	if out.ExitCode == 2 && !isServiceDiscoverHeader(out.Stdout) {
+		return inferyard.ServiceDiscovery{}, Err("cli_outdated")
 	}
 	result, err := inferyard.ParseServiceDiscovery(out.Stdout, out.ExitCode)
 	if err != nil {
 		return inferyard.ServiceDiscovery{}, Err("service_discovery_invalid_response")
 	}
-	if out.ExitCode == 2 || out.ExitCode == 130 {
-		code := "cli_blocked"
-		if out.ExitCode == 130 {
-			code = "cancelled"
-		}
-		e := Err(code)
-		e.Limitations = result.Limitations
-		return result, e
-	}
-	if out.ExitCode == 4 {
-		return result, &ApiError{Code: "service_discovery_error", Limitations: result.Limitations}
+	result.Services = filterExcludedDiscoveredServices(result.Services)
+	if apiErr := discoverExitError(out.ExitCode, result.Limitations); apiErr != nil {
+		return result, apiErr
 	}
 	return result, nil
+}
+
+func isServiceDiscoverHeader(stdout []byte) bool {
+	var header struct {
+		Command string `json:"command"`
+	}
+	return json.Unmarshal(stdout, &header) == nil && header.Command == "service discover"
+}
+
+func discoverExitError(exitCode int, limitations []string) *ApiError {
+	switch exitCode {
+	case 2:
+		e := Err("cli_blocked")
+		e.Limitations = limitations
+		return e
+	case 130:
+		e := Err("cancelled")
+		e.Limitations = limitations
+		return e
+	case 4:
+		return &ApiError{Code: "service_discovery_error", Limitations: limitations}
+	default:
+		return nil
+	}
+}
+
+func isExcludedLocalServiceName(processName string) bool {
+	stem := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(processName)), ".exe")
+	return stem == "magpie" ||
+		strings.HasPrefix(stem, "magpie-") ||
+		strings.HasPrefix(stem, "magpie_") ||
+		strings.HasPrefix(stem, "magpie ")
+}
+
+func filterExcludedDiscoveredServices(services []inferyard.DiscoveredService) []inferyard.DiscoveredService {
+	if len(services) == 0 {
+		return services
+	}
+	kept := make([]inferyard.DiscoveredService, 0, len(services))
+	for _, svc := range services {
+		if isExcludedLocalServiceName(svc.ProcessName) {
+			continue
+		}
+		kept = append(kept, svc)
+	}
+	return kept
 }
