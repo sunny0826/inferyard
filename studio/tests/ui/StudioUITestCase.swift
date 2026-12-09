@@ -146,10 +146,19 @@ class StudioUITestCase: XCTestCase {
     }
 
     func typeLiteralText(_ element: XCUIElement, _ value: String) {
-        let pb = NSPasteboard.general, saved = pb.string(forType: .string)
+        let pb = NSPasteboard.general
+        let savedItems = (pb.pasteboardItems ?? []).map { item in
+            item.types.compactMap { t in item.data(forType: t).map { (t, $0) } }
+        }
         defer {
             pb.clearContents()
-            if let saved { pb.setString(saved, forType: .string) }
+            let restored: [NSPasteboardItem] = savedItems.compactMap { pairs in
+                guard !pairs.isEmpty else { return nil }
+                let item = NSPasteboardItem()
+                for (t, d) in pairs { item.setData(d, forType: t) }
+                return item
+            }
+            if !restored.isEmpty { pb.writeObjects(restored) }
         }
         pb.clearContents()
         pb.setString(value, forType: .string)
