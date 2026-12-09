@@ -106,13 +106,13 @@ jobs:
           mise exec -- go test
           ./internal/core/... ./internal/design ./internal/pages ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
           -count=1
-      - name: Studio Go race-detector tests
+      - name: Studio Go race-detector tests (core and services)
         working-directory: studio
         env:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          ./internal/core/... ./internal/design ./internal/pages ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop
+          ./internal/core/... ./internal/design ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop
           -count=1 -timeout 10m
       - name: Cross-compile all release targets
         working-directory: studio
@@ -125,3 +125,42 @@ jobs:
             GOOS="$goos" GOARCH="$goarch" mise exec -- go build -o /dev/null .
             GOOS="$goos" GOARCH="$goarch" mise exec -- go build -tags release -o /dev/null .
           done
+
+  pages-race:
+    name: studio pages race (ubuntu-24.04, shard ${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+      - name: Studio pages race-detector tests (shard ${{ matrix.shard }}/2)
+        working-directory: studio
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: "2"
+        run: |
+          set -euo pipefail
+          tests=$(mise exec -- go test -race -list '^Test' ./internal/pages | awk '/^Test/ {print $1}' | sort)
+          pattern=$(printf '%s\n' "$tests" | awk -v s="$SHARD_INDEX" -v n="$SHARD_TOTAL" '(NR-1)%n == (s-1)' | paste -sd'|' -)
+          if [ -z "$pattern" ]; then
+            echo "Empty test shard $SHARD_INDEX/$SHARD_TOTAL" >&2
+            exit 1
+          fi
+          mise exec -- go test -race ./internal/pages -run "^(${pattern})$" -count=1 -timeout 10m
