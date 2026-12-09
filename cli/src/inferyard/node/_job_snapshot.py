@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import base64
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from inferyard.contracts.validation import Document
+from inferyard.contracts.validation import Document, json_bytes
+from inferyard.evidence.storage import atomic_bytes
 from inferyard.node._common import read_json_dict, write_atomic_json
 
 if TYPE_CHECKING:
@@ -16,16 +16,33 @@ if TYPE_CHECKING:
     from inferyard.contracts.json_digest import JSONRecord, JSONValue
 
 PREPARED_REQUEST_FILE = "_prepared_request.json"
-PREPARED_FROZEN_PLAN_FILE = "_prepared_frozen_plan.json"
+PREPARED_FROZEN_PLAN_DIR = "_prepared_frozen_plan"
+
+
+def _copy_frozen_plan_bundle(source: Path, dest_dir: Path) -> Path:
+    from inferyard.config.plan_inputs import read_frozen_plan_with_artifacts, source_bytes
+
+    plan, _, artifacts = read_frozen_plan_with_artifacts(source)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    references = [w[k] for w in plan["experiment"]["workloads"] for k in ("config", "bundle")]
+    references += [b["config"] for b in plan["runtime_bindings"]]
+    for ref in references:
+        if ref["path"] not in artifacts:
+            _, artifacts[ref["path"]] = source_bytes(source.parent, ref)
+    for name, raw in artifacts.items():
+        path = dest_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_bytes(path, raw)
+    plan_file = dest_dir / "plan.json"
+    atomic_bytes(plan_file, json_bytes(plan))
+    return plan_file
 
 
 def save_prepared_command_request(job_dir: Path, request: CommandRequest) -> None:
-    """Persist validated config, bundle, and frozen plan at job submission time."""
+    """Persist validated config, bundle, and frozen plan bundle at job submission time."""
     frozen_copy: str | None = None
     if request.frozen_plan is not None:
-        dst = job_dir / PREPARED_FROZEN_PLAN_FILE
-        shutil.copyfile(request.frozen_plan, dst)
-        frozen_copy = str(dst)
+        frozen_copy = str(_copy_frozen_plan_bundle(request.frozen_plan, job_dir / PREPARED_FROZEN_PLAN_DIR))
     loaded_payload: JSONRecord | None = None
     if request.config is not None:
         cfg_src = request.config.configuration_source()
