@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import base64
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from inferyard.contracts.validation import Document, json_bytes
 from inferyard.evidence.storage import atomic_bytes
@@ -114,3 +116,64 @@ def load_prepared_command_request(job_dir: Path) -> CommandRequest | None:
         frozen_plan=_optional_path(doc.get("frozen_plan")),
         output_root=_optional_path(doc.get("output_root")),
     )
+
+
+def _validate_loopback(url: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme != "http" or parsed.hostname != "127.0.0.1":
+        raise ValueError("remote jobs require a loopback endpoint")
+
+
+def _validate_frozen_plan(plan_path: Path, expected: JSONRecord | None) -> None:
+    from inferyard.config.plan_inputs import read_frozen_plan
+
+    _, workloads = read_frozen_plan(plan_path)
+    for loaded in workloads.values():
+        endpoint = loaded.config.to_dict()["endpoint"]
+        url = endpoint.get("url", "")
+        _validate_loopback(url)
+        if expected is not None and (
+            url != expected.get("url") or endpoint.get("server_pid") != expected.get("server_pid")
+        ):
+            raise ValueError("frozen plan endpoint does not match expected service binding")
+
+
+def _prepare_rerun_binding(job_dir: Path, from_run: Path, endpoint: JSONRecord) -> Path | None:
+    if not from_run.is_dir():
+        return None
+    from inferyard.contracts.engine_profiles import is_local
+    from inferyard.errors import EvidenceError, UnsupportedFormat
+    from inferyard.evidence.trial_evidence import TrialEvidence
+    from inferyard.platforms.identity import process_start_ticks
+    from inferyard.platforms.local_engines.service import bind_service
+    from inferyard.platforms.startup_arguments import replace_arguments
+
+    try:
+        config = TrialEvidence(from_run, projection=True).input("config")
+    except (OSError, EvidenceError, UnsupportedFormat, KeyError, ValueError):
+        return None
+    if not isinstance(config, dict) or not is_local(config):
+        return None
+    raw_url = endpoint.get("url")
+    raw_pid = endpoint.get("server_pid")
+    if not isinstance(raw_url, str) or type(raw_pid) is not int:
+        return None
+    cfg = json.loads(json.dumps(config))
+    new_url, old_url = urlsplit(raw_url), urlsplit(cfg["endpoint"]["url"])
+    cfg["engine"]["startup_args"] = replace_arguments(
+        cfg["engine"]["startup_args"],
+        {
+            "--host": new_url.hostname,
+            "--port": str(new_url.port or (443 if new_url.scheme == "https" else 80)),
+        },
+        expected_values={"--host": old_url.hostname},
+    )
+    raw_ticks = endpoint.get("process_start_ticks")
+    cfg["endpoint"].update(
+        url=raw_url,
+        server_pid=raw_pid,
+        process_start_ticks=raw_ticks if isinstance(raw_ticks, int) else process_start_ticks(raw_pid),
+    )
+    binding_path = job_dir / "service-binding.json"
+    write_atomic_json(binding_path, bind_service(cfg))
+    return binding_path

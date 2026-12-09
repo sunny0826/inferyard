@@ -217,6 +217,11 @@ jobs:
             echo "Expected inferyardd --version '$expected', got '$output'" >&2
             exit 1
           fi
+          if [ "$TARGET" = darwin-arm64 ]; then
+            GOOS=darwin GOARCH=amd64 mise exec -- go build -ldflags "-X main.version=${VERSION}" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-darwin-amd64" ./cmd/inferyardd
+          elif [ "$TARGET" = linux-amd64 ]; then
+            GOOS=linux GOARCH=arm64 mise exec -- go build -ldflags "-X main.version=${VERSION}" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-linux-arm64" ./cmd/inferyardd
+          fi
       - name: Mount and check macOS DMG
         if: matrix.target == 'darwin-arm64'
         shell: bash
@@ -288,8 +293,7 @@ jobs:
             studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.dmg
             studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.exe
             studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.tar.gz
-            studio/dist/studio-${{ matrix.target }}/inferyardd-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}
-            studio/dist/studio-${{ matrix.target }}/inferyardd-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.exe
+            studio/dist/studio-${{ matrix.target }}/inferyardd-v${{ needs.metadata.outputs.version }}-*
           retention-days: 1
           if-no-files-found: error
 

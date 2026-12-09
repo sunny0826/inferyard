@@ -12,19 +12,10 @@ import sys
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from inferyard._io import atomic_write_json
 from inferyard.node._common import read_json_dict
-from inferyard.node.autostart_handoff import (
-    AutostartRunner,
-    finalize_autostart_handoff,
-    restore_autostart,
-    restore_linux,
-    snapshot_autostart,
-    switch_autostart_command,
-    switch_linux,
-)
 
 if TYPE_CHECKING:
     from inferyard.contracts.json_digest import JSONRecord
@@ -34,7 +25,29 @@ WINDOWS_RUN_VALUE = "InferYardAgent"
 WINDOWS_BACKGROUND_FLAGS = 0x00000200 | 0x08000000
 
 
-def agent_command(state_dir: Path, *, windows: bool = False) -> list[str]:
+class AutostartRunner(Protocol):
+    def __call__(
+        self,
+        cmd: list[str],
+        /,
+        *,
+        check: bool = False,
+        capture_output: bool = False,
+        text: bool = False,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[bytes] | subprocess.CompletedProcess[str]: ...
+
+
+def agent_command(
+    state_dir: Path, *, windows: bool = False, inferyardd_bin: Path | str | None = None
+) -> list[str]:
+    if inferyardd_bin is not None:
+        return [str(inferyardd_bin), "node", "connect", "--state-dir", str(state_dir)]
+    from inferyard.node.runtime_bootstrap import find_local_inferyardd
+
+    local_bin = find_local_inferyardd(state_dir)
+    if local_bin is not None:
+        return [str(local_bin), "node", "connect", "--state-dir", str(state_dir)]
     executable = sys.executable
     if windows:
         configured = os.environ.get("INFERYARD_PYTHONW")
@@ -55,11 +68,17 @@ def _resolve_command(
     return argv
 
 
-def launch_agent(state_dir: Path, command: list[str] | None = None) -> dict[str, str | bool | list[str]]:
+def launch_agent(
+    state_dir: Path, command: list[str] | None = None
+) -> dict[str, str | bool | list[str]]:
     log = str(state_dir / "agent.log")
     return {
-        "Label": "io.inferyard.agent", "ProgramArguments": _resolve_command(state_dir, command),
-        "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Background", "StandardOutPath": log,
+        "Label": "io.inferyard.agent",
+        "ProgramArguments": _resolve_command(state_dir, command),
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "ProcessType": "Background",
+        "StandardOutPath": log,
         "StandardErrorPath": log,
     }
 
@@ -97,7 +116,7 @@ def fallback_script(state_dir: Path, command: list[str] | None = None) -> str:
 
 def _uid() -> int:
     getuid = getattr(os, "getuid", None)
-    return getuid() if callable(getuid) else 0
+    return int(getuid()) if callable(getuid) else 0
 
 
 def windows_run_key(override: str | None = None) -> str:
@@ -108,7 +127,18 @@ def windows_run_command(
     state_dir: Path, *, registry_key: str | None = None, command: list[str] | None = None
 ) -> list[str]:
     cmdline = subprocess.list2cmdline(_resolve_command(state_dir, command, windows=True))
-    return ["reg", "add", windows_run_key(registry_key), "/v", WINDOWS_RUN_VALUE, "/t", "REG_SZ", "/d", cmdline, "/f"]
+    return [
+        "reg",
+        "add",
+        windows_run_key(registry_key),
+        "/v",
+        WINDOWS_RUN_VALUE,
+        "/t",
+        "REG_SZ",
+        "/d",
+        cmdline,
+        "/f",
+    ]
 
 
 def _is_windows() -> bool:
@@ -116,7 +146,11 @@ def _is_windows() -> bool:
 
 
 def _xdg_systemd_dir() -> Path:
-    xdg = Path(os.environ["XDG_CONFIG_HOME"]) if os.environ.get("XDG_CONFIG_HOME") else Path.home() / ".config"
+    xdg = (
+        Path(os.environ["XDG_CONFIG_HOME"])
+        if os.environ.get("XDG_CONFIG_HOME")
+        else Path.home() / ".config"
+    )
     return xdg / "systemd" / "user"
 
 
@@ -128,7 +162,9 @@ def _read_pid_pair(pid_path: Path) -> tuple[int, int] | None:
     return (pid, ticks) if isinstance(pid, int) and isinstance(ticks, int) else None
 
 
-def _start_windows_background(state_dir: Path) -> int | None:
+def _start_windows_background(
+    state_dir: Path, *, command: list[str] | None = None
+) -> int | None:
     if not _is_windows() or os.environ.get("INFERYARD_AUTOSTART_NO_SPAWN") == "1":
         return None
     from inferyard.errors import PreflightError
@@ -139,10 +175,15 @@ def _start_windows_background(state_dir: Path) -> int | None:
         with suppress(OSError, ValueError, PreflightError):
             if process_start_ticks(pair[0]) == pair[1]:
                 return pair[0]
+    argv = _resolve_command(state_dir, command, windows=True)
     with (state_dir / "agent.log").open("ab") as output:
         process = subprocess.Popen(
-            agent_command(state_dir, windows=True), cwd=str(state_dir), stdin=subprocess.DEVNULL,
-            stdout=output, stderr=subprocess.STDOUT, close_fds=True,
+            argv,
+            cwd=str(state_dir),
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
             creationflags=WINDOWS_BACKGROUND_FLAGS,
         )
     try:
@@ -209,7 +250,10 @@ class AutostartManager:
         return self.directories.get(key, default)
 
     def _darwin_path(self) -> Path:
-        return self._directory("launch_agents", Path.home() / "Library" / "LaunchAgents") / "io.inferyard.agent.plist"
+        return (
+            self._directory("launch_agents", Path.home() / "Library" / "LaunchAgents")
+            / "io.inferyard.agent.plist"
+        )
 
     def _linux_paths(self) -> tuple[Path, Path]:
         return (
@@ -225,56 +269,11 @@ class AutostartManager:
             and shutil.which("systemctl") is not None
         )
 
-    def snapshot(self) -> JSONRecord:
-        return snapshot_autostart(self)
-
-    def _switch_linux(self, argv: list[str], *, activate: bool) -> JSONRecord:
-        return switch_linux(self, argv, activate=activate)
-
-    def switch_command(self, command: list[str], *, activate: bool = False) -> JSONRecord:
-        return switch_autostart_command(self, command, activate=activate)
-
-    def _restore_linux(self, snapshot: JSONRecord, *, activate: bool) -> JSONRecord:
-        return restore_linux(self, snapshot, activate=activate)
-
-    def restore(self, snapshot: JSONRecord, *, activate: bool = False) -> JSONRecord:
-        return restore_autostart(self, snapshot, activate=activate)
-
-    def finalize_handoff(self, *, activate: bool = True) -> JSONRecord:
-        return finalize_autostart_handoff(self, activate=activate)
-
-    def install(self, *, activate: bool = True) -> dict:
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        if self.system == "Darwin":
-            path = self._darwin_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(plistlib.dumps(launch_agent(self.state_dir), sort_keys=False))
-            if activate:
-                self.runner(["launchctl", "bootstrap", f"gui/{_uid()}", str(path)], check=True)
-            return {"mode": "launch_agent", "path": str(path)}
-        if self.system == "Windows":
-            key = windows_run_key(self.registry_key)
-            command, pid = windows_run_command(self.state_dir, registry_key=key), None
-            if activate:
-                self.runner(command, check=True, capture_output=True, timeout=30)
-                if self.spawner is not None:
-                    pid = self.spawner(self.state_dir)
-                elif self.runner is subprocess.run:
-                    pid = _start_windows_background(self.state_dir)
-            return {"mode": "registry_run", "key": key, "value": WINDOWS_RUN_VALUE, "command": command, "pid": pid}
-        if self.system != "Linux":
-            raise ValueError("unsupported autostart platform")
-
+    def _install_linux(self, *, activate: bool, command: list[str] | None) -> JSONRecord:
         service, script = self._linux_paths()
-        has_systemd = "systemd" in self.directories or (
-            not self._explicit_directories
-            and "fallback" not in self.directories
-            and Path("/run/systemd/system").is_dir()
-            and shutil.which("systemctl") is not None
-        )
-        if has_systemd:
+        if self._has_systemd():
             service.parent.mkdir(parents=True, exist_ok=True)
-            service.write_text(systemd_unit(self.state_dir), encoding="utf-8")
+            service.write_text(systemd_unit(self.state_dir, command=command), encoding="utf-8")
             if not activate:
                 return {"mode": "systemd_user", "path": str(service)}
             try:
@@ -286,13 +285,47 @@ class AutostartManager:
                     raise
                 service.unlink(missing_ok=True)
         script.parent.mkdir(parents=True, exist_ok=True)
-        script.write_text(fallback_script(self.state_dir), encoding="utf-8")
+        script.write_text(fallback_script(self.state_dir, command=command), encoding="utf-8")
         script.chmod(0o700)
         if activate:
             self.runner([str(script)], check=True)
         return {"mode": "background_script", "path": str(script)}
 
-    def uninstall(self, *, activate: bool = True) -> dict:
+    def install(
+        self, *, activate: bool = True, command: list[str] | None = None
+    ) -> JSONRecord:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        if self.system == "Darwin":
+            path = self._darwin_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            plist = launch_agent(self.state_dir, command=command)
+            path.write_bytes(plistlib.dumps(plist, sort_keys=False))
+            if activate:
+                self.runner(["launchctl", "bootout", f"gui/{_uid()}", str(path)], check=False)
+                self.runner(["launchctl", "bootstrap", f"gui/{_uid()}", str(path)], check=True)
+            return {"mode": "launch_agent", "path": str(path)}
+        if self.system == "Windows":
+            key = windows_run_key(self.registry_key)
+            reg_cmd = windows_run_command(self.state_dir, registry_key=key, command=command)
+            pid: int | None = None
+            if activate:
+                self.runner(reg_cmd, check=True, capture_output=True, timeout=30)
+                if self.spawner is not None:
+                    pid = self.spawner(self.state_dir)
+                elif self.runner is subprocess.run:
+                    pid = _start_windows_background(self.state_dir, command=command)
+            return {
+                "mode": "registry_run",
+                "key": key,
+                "value": WINDOWS_RUN_VALUE,
+                "command": reg_cmd,
+                "pid": pid,
+            }
+        if self.system != "Linux":
+            raise ValueError("unsupported autostart platform")
+        return self._install_linux(activate=activate, command=command)
+
+    def uninstall(self, *, activate: bool = True) -> JSONRecord:
         if self.system == "Darwin":
             path: Path | None = self._darwin_path()
             if activate and path.exists():
@@ -301,13 +334,20 @@ class AutostartManager:
         elif self.system == "Windows":
             key = windows_run_key(self.registry_key)
             if activate:
-                self.runner(["reg", "delete", key, "/v", WINDOWS_RUN_VALUE, "/f"], check=False, capture_output=True, timeout=30)
+                self.runner(
+                    ["reg", "delete", key, "/v", WINDOWS_RUN_VALUE, "/f"],
+                    check=False,
+                    capture_output=True,
+                    timeout=30,
+                )
                 _stop_windows_background(self.state_dir)
             path = None
         elif self.system == "Linux":
             service, script = self._linux_paths()
             if activate and service.exists():
-                self.runner(["systemctl", "--user", "disable", "--now", service.name], check=False)
+                self.runner(
+                    ["systemctl", "--user", "disable", "--now", service.name], check=False
+                )
             if activate:
                 _stop_linux_background(self.state_dir)
             service.unlink(missing_ok=True)
@@ -319,5 +359,5 @@ class AutostartManager:
         return {"removed": True, "path": str(path) if path else None}
 
 
-def installation_marker(state_dir: Path, result: dict) -> None:
+def installation_marker(state_dir: Path, result: JSONRecord) -> None:
     atomic_write_json(state_dir / "autostart.json", result, mode=0o600)

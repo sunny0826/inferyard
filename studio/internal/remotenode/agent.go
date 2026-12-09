@@ -27,7 +27,7 @@ const (
 	defaultMaxBackoff     = 30 * time.Second
 	defaultReadTimeout    = 90 * time.Second
 	defaultWriteTimeout   = 15 * time.Second
-	defaultCLIVersion     = "0.0.45"
+	defaultCLIVersion     = "dev"
 )
 
 // AgentOptions configures a Go Control v2 remote node agent.
@@ -47,26 +47,35 @@ type AgentOptions struct {
 	CustomRPCHandler  RPCHandlerFunc
 	OnConnected       func(hubAddr string)
 	OnCommitted       func(migrationID string)
+	UpgradeFetcher         func(ctx context.Context, rawURL, proxy string) ([]byte, error)
+	UpgradeSkipUV          bool
+	AutostartHandoffRunner func(ctx context.Context, argv []string) error
 }
 
 // Agent connects to an InferYard Hub over TLS 1.3 Control v2, adopts live
 // standalone service receipts without restarting them, serves RPCs, and dials
 // on-demand Tunnel v1 streams.
 type Agent struct {
-	opts           AgentOptions
-	creds          *Credentials
-	hubAddrs       []string
-	receipts       *ReceiptStore
-	services       *ServiceManager
-	jobs           *JobManager
-	tunnels        *tunnelTracker
-	downloads      *DownloadManager
-	rootsMu        sync.Mutex
-	workspaceMu    sync.Mutex
-	eventCh        chan remote.ControlV2Frame
-	superseded     atomic.Bool
-	jobsReconciled atomic.Bool
-	migrationID    string
+	opts               AgentOptions
+	creds              *Credentials
+	hubAddrs           []string
+	receipts           *ReceiptStore
+	services           *ServiceManager
+	jobs               *JobManager
+	tunnels            *tunnelTracker
+	downloads          *DownloadManager
+	rootsMu            sync.Mutex
+	workspaceMu        sync.Mutex
+	eventCh            chan remote.ControlV2Frame
+	superseded         atomic.Bool
+	jobsReconciled     atomic.Bool
+	upgradeMu          sync.Mutex
+	upgrading          bool
+	jobsPreparing      int
+	pendingHandoff     *pendingAutostartHandoff
+	upgradedPID        atomic.Int64
+	upgradedStartTicks atomic.Int64
+	migrationID        string
 }
 
 // NewAgent loads credentials from opts.StateDir (or INFERYARD_NODE_STATE_DIR / ~/.inferyard/node)
@@ -151,6 +160,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	defer func() {
 		if a.superseded.Load() {
 			a.tunnels.drain(ctx)
+			a.finalizeUpgradeAutostartHandoff()
 			return
 		}
 		a.tunnels.closeAll()
@@ -405,40 +415,18 @@ func (a *Agent) autostartInstalled() bool {
 	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
 }
 
-func (a *Agent) probeTimeout() time.Duration {
-	if a.opts.ProbeTimeout > 0 {
-		return a.opts.ProbeTimeout
+func durationOr(v, fallback time.Duration) time.Duration {
+	if v > 0 {
+		return v
 	}
-	return DefaultProbeTimeout
+	return fallback
 }
 
-func (a *Agent) initialBackoff() time.Duration {
-	if a.opts.InitialBackoff > 0 {
-		return a.opts.InitialBackoff
-	}
-	return defaultInitialBackoff
-}
-
-func (a *Agent) maxBackoff() time.Duration {
-	if a.opts.MaxBackoff > 0 {
-		return a.opts.MaxBackoff
-	}
-	return defaultMaxBackoff
-}
-
-func (a *Agent) readTimeout() time.Duration {
-	if a.opts.ReadTimeout > 0 {
-		return a.opts.ReadTimeout
-	}
-	return defaultReadTimeout
-}
-
-func (a *Agent) writeTimeout() time.Duration {
-	if a.opts.WriteTimeout > 0 {
-		return a.opts.WriteTimeout
-	}
-	return defaultWriteTimeout
-}
+func (a *Agent) probeTimeout() time.Duration   { return durationOr(a.opts.ProbeTimeout, DefaultProbeTimeout) }
+func (a *Agent) initialBackoff() time.Duration { return durationOr(a.opts.InitialBackoff, defaultInitialBackoff) }
+func (a *Agent) maxBackoff() time.Duration     { return durationOr(a.opts.MaxBackoff, defaultMaxBackoff) }
+func (a *Agent) readTimeout() time.Duration    { return durationOr(a.opts.ReadTimeout, defaultReadTimeout) }
+func (a *Agent) writeTimeout() time.Duration   { return durationOr(a.opts.WriteTimeout, defaultWriteTimeout) }
 
 type connWriter struct {
 	mu           sync.Mutex

@@ -3,22 +3,41 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from inferyard.node.engine_ops import find_uv
-from inferyard.provisioning.managed_venv import prepare_managed_venv
+from inferyard.node._common import RPCError
+from inferyard.provisioning.managed_venv import find_uv, prepare_managed_venv
 from inferyard.provisioning.preparation_io import PreparationError
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
+
+
+def _opt_str(params: JSONRecord, key: str) -> str | None:
+    value = params.get(key)
+    return value if isinstance(value, str) else None
+
+
+def _str_list(params: JSONRecord, key: str) -> list[str]:
+    raw = params.get(key)
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [str(item) for item in raw if item]
 
 
 def install_managed_venv(
-    destination: Path, params: dict, *, progress_stream: bool, upgrade: bool = False,
-    uv_finder=None,
-) -> dict:
-    from inferyard.node.rpc import RPCError
-
+    destination: Path,
+    params: JSONRecord,
+    *,
+    progress_stream: bool,
+    upgrade: bool = False,
+    uv_finder: Callable[[], str | None] | None = None,
+) -> JSONRecord:
     family = str(params.get("family") or "").strip()
-    wheels = [str(w) for w in (params.get("wheel_urls") or []) if w]
-    pkgs = [str(p) for p in (params.get("packages") or []) if p]
+    wheels = _str_list(params, "wheel_urls")
+    pkgs = _str_list(params, "packages")
     if not wheels and not pkgs:
         raise ValueError("managed_venv requires wheel_urls or packages")
     try:
@@ -28,17 +47,11 @@ def install_managed_venv(
             packages=pkgs,
             wheel_urls=wheels,
             python=str(params.get("python") or "3.12"),
-            version=params.get("version") if isinstance(params.get("version"), str) else None,
-            release_id=(
-                params.get("release_id") if isinstance(params.get("release_id"), str) else None
-            ),
-            build_id=params.get("build_id") if isinstance(params.get("build_id"), str) else None,
-            source_url=(
-                params.get("source_url") if isinstance(params.get("source_url"), str) else None
-            ),
-            proxy_origin=(
-                params.get("proxy_origin") if isinstance(params.get("proxy_origin"), str) else None
-            ),
+            version=_opt_str(params, "version"),
+            release_id=_opt_str(params, "release_id"),
+            build_id=_opt_str(params, "build_id"),
+            source_url=_opt_str(params, "source_url"),
+            proxy_origin=_opt_str(params, "proxy_origin"),
             progress_stream=progress_stream,
             upgrade=upgrade,
             uv_finder=uv_finder or find_uv,

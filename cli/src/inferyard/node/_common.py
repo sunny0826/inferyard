@@ -7,12 +7,27 @@ import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from inferyard._io import atomic_write_json, now_iso as now_iso, read_json_dict as read_json_dict
 from inferyard.provisioning.preparation_io import linked
 
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
+
 SAFE_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+
+
+class RPCError(RuntimeError):
+    def __init__(self, code: str, message: str, details: JSONRecord | None = None) -> None:
+        super().__init__(message)
+        self.code, self.message, self.details = code, message, details
+
+    def as_dict(self) -> JSONRecord:
+        out: JSONRecord = {"code": self.code, "message": self.message}
+        if self.details:
+            out["details"] = self.details
+        return out
 
 
 def set_status(record: dict, status: str) -> None:

@@ -11,13 +11,13 @@ from typing import IO, TYPE_CHECKING
 from urllib.parse import urljoin, urlsplit
 
 from inferyard import __version__
+from inferyard.node._common import RPCError
 from inferyard.node.diagnostics import sanitize_text
-from inferyard.node.rpc import RPCError
 from inferyard.provisioning.http_client import resolve_effective_proxy_origin, validate_proxy_origin
 from inferyard.provisioning.preparation_io import PreparationError
 
 if TYPE_CHECKING:
-    from inferyard.contracts.json_digest import JSONRecord, JSONValue
+    from inferyard.contracts.json_digest import JSONValue
 
 RELEASE_BASE_URL = "https://github.com/sunny0826/inferyard/releases/download"
 TRUSTED_DOWNLOAD_HOSTS: frozenset[str] = frozenset({
@@ -27,7 +27,6 @@ TRUSTED_DOWNLOAD_HOSTS: frozenset[str] = frozenset({
     "release-assets.githubusercontent.com",
     "github-releases.githubusercontent.com",
 })
-FORBIDDEN_ARTIFACT_KEYS: frozenset[str] = frozenset({"download_url", "url", "sha256", "checksum"})
 SUPPORTED_TARGETS: frozenset[tuple[str, str]] = frozenset({
     ("darwin", "arm64"),
     ("darwin", "amd64"),
@@ -36,22 +35,9 @@ SUPPORTED_TARGETS: frozenset[tuple[str, str]] = frozenset({
     ("windows", "amd64"),
 })
 
-_MIGRATION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SEMVER_RE = re.compile(r"^v?((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))$")
 _SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(\S+)$")
 _MAX_BINARY_BYTES = 256 * 1024 * 1024
-_DEFAULT_PROBE_TIMEOUT_SECONDS = 60
-
-
-def reject_forbidden_params(params: JSONRecord) -> None:
-    if any(key in params for key in FORBIDDEN_ARTIFACT_KEYS):
-        raise RPCError("invalid_request", "caller cannot supply download_url or sha256")
-
-
-def validate_migration_id(raw: JSONValue) -> str:
-    if not isinstance(raw, str) or not _MIGRATION_ID_RE.fullmatch(raw):
-        raise RPCError("invalid_request", "invalid migration_id")
-    return raw
 
 
 def normalize_target_version(raw: JSONValue) -> str:
@@ -72,16 +58,6 @@ def validate_proxy(raw: JSONValue) -> str | None:
         return validate_proxy_origin(raw)
     except PreparationError as exc:
         raise RPCError("invalid_request", "invalid proxy") from exc
-
-
-def validate_probe_timeout(raw: JSONValue) -> str:
-    if raw is None:
-        return f"{_DEFAULT_PROBE_TIMEOUT_SECONDS}s"
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-        raise RPCError("invalid_request", "invalid probe_timeout")
-    if raw < 1 or raw > 600:
-        raise RPCError("invalid_request", "invalid probe_timeout")
-    return f"{int(raw)}s" if float(raw).is_integer() else f"{raw:g}s"
 
 
 def resolve_platform_target(

@@ -1,15 +1,13 @@
-"""Unit tests for engine metadata extraction in asset_scan, model_roots, and NodeRPC."""
+"""Unit tests for engine metadata extraction in asset_scan and engine_scan_meta."""
 
 from __future__ import annotations
 
-import asyncio
 import os
 from pathlib import Path
 
 from inferyard.contracts import node_protocol as protocol
-from inferyard.node.model_roots import merge_managed_engine_installations
-from inferyard.node.rpc import NodeRPC
 from inferyard.platforms.asset_scan import scan_assets
+from inferyard.platforms.engine_scan_meta import merge_managed_engine_installations
 from tests.factories import write_dist_metadata, write_executable, write_json
 
 
@@ -92,16 +90,6 @@ def test_merge_managed_engine_installations_handles_missing_metadata_version_and
     assert (by_path[str(llama_bin.resolve())]["version"], by_path[str(llama_bin.resolve())]["distribution"], by_path[str(llama_bin.resolve())]["managed"]) == ("b9001", "b9001-cuda", True)
     assert by_path[str(mixed_llama.resolve())]["managed"] is False
     assert (by_path[str((mixed_dir / "installation.json").resolve())]["family"], by_path[str((mixed_dir / "installation.json").resolve())]["version"]) == ("vllm", "0.8.2")
-
-
-def test_rpc_assets_scan_respects_include_engine_meta_flag(tmp_path: Path):
-    state_dir = tmp_path / "node"
-    _seed_llama_prepare(state_dir / "workspace" / "engines" / "llama-cpp-b8508", {"family": "llama-cpp", "engine_release": "b8508"})
-    rpc = NodeRPC(state_dir, supervisor=None, jobs=None)
-    legacy = asyncio.run(rpc.call(protocol.METHOD_NODE_ASSETS_SCAN, {}))
-    assert set(legacy["engines"][0].keys()) == {"path", "receipt", "modified_ns"}
-    enriched = asyncio.run(rpc.call(protocol.METHOD_NODE_ASSETS_SCAN, {"include_engine_meta": True}))
-    assert (enriched["engines"][0]["version"], enriched["engines"][0]["deletable"]) == ("b8508", True)
 
 
 def test_merge_does_not_override_receipt_version_from_empty_venv_dir_or_mark_external_deletable(tmp_path: Path):

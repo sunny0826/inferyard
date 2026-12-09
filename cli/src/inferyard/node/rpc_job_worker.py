@@ -28,7 +28,13 @@ from inferyard.node._common import (
     set_status,
     write_atomic_json,
 )
-from inferyard.node._job_snapshot import load_prepared_command_request, save_prepared_command_request
+from inferyard.node._job_snapshot import (
+    _prepare_rerun_binding,
+    _validate_frozen_plan,
+    _validate_loopback,
+    load_prepared_command_request,
+    save_prepared_command_request,
+)
 from inferyard.node.job_context_speed import (
     build_initial_speed_record,
     run_context_speed_job,
@@ -39,7 +45,6 @@ from inferyard.node.job_orchestrator import (
     run_candidate_job,
     validate_candidate_run_params,
 )
-from inferyard.node.job_runner import _prepare_rerun_binding, _validate_frozen_plan, _validate_loopback
 from inferyard.node.service_supervisor import ServiceSupervisor
 from inferyard.platforms.identity import process_start_ticks
 from inferyard.provisioning.preparation_io import PreparationError
@@ -163,6 +168,18 @@ def _build_resume_or_rerun_request(
     )
 
 
+def _apply_endpoint_override(config: JSONRecord, endpoint_override: JSONRecord | None) -> None:
+    raw_ep = config.get("endpoint")
+    if not isinstance(raw_ep, dict):
+        return
+    if endpoint_override is not None:
+        endpoint: JSONRecord = dict(endpoint_override)
+    else:
+        endpoint = dict(raw_ep)
+        _validate_loopback(str(endpoint.get("url") or ""))
+    raw_ep.update({k: v for k, v in endpoint.items() if k != "served_model" and v is not None})
+
+
 def _build_job_command_request(
     jobs_root: Path,
     job_id: str,
@@ -183,12 +200,7 @@ def _build_job_command_request(
         raise ValueError("job config path is required")
     loaded = load_config(config_path)
     config = loaded.config.to_dict()
-    if endpoint_override is not None:
-        endpoint = dict(endpoint_override)
-    else:
-        endpoint = dict(config["endpoint"])
-        _validate_loopback(str(endpoint.get("url") or ""))
-    config["endpoint"].update({k: v for k, v in endpoint.items() if v is not None})
+    _apply_endpoint_override(config, endpoint_override)
     config["output"]["root"] = str(output_root)
     loaded = type(loaded)(
         loaded.source,

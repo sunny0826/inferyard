@@ -4,18 +4,19 @@
       "id": "INV-NODE-01",
       "domain": "remote_nodes_and_tunnels",
       "tier": "L1",
-      "summary": "Go Hub <-> Python NodeAgent loopback pairing, mTLS control/RPC, bidirectional SSE tunnel, and offline remote report sync work cleanly.",
+      "summary": "Go Hub <-> remote node (Go inferyardd) loopback pairing, mTLS control/RPC, bidirectional SSE tunnel, and offline remote report sync work cleanly.",
       "entrypoints": [
         "mise:test",
+        "mise:test:studio:all",
         "mise:test:studio:e2e",
         "mise:regress:local"
       ],
       "evidence": [
         {
-          "file": "cli/tests/integration/test_node_agent.py",
+          "file": "studio/internal/remotenode/agent_test.go",
           "symbols": [
-            "test_mtls_control_ping_and_rpc",
-            "test_tunnel_bidirectional_sse_bytes_and_port_rejection"
+            "TestResolveStateDirAndStrictCAVerification",
+            "TestAgentDirectRPCsCancelAndTunnel"
           ]
         },
         {
@@ -86,17 +87,30 @@
       "id": "INV-NODE-04",
       "domain": "remote_nodes_and_tunnels",
       "tier": "L1",
-      "summary": "Remote NodeAgent refuses CLI upgrades while a job is active, reconnects after control drop, and renders platform autostart manifests without host side effects.",
+      "summary": "Go inferyardd handles v1->v2 runtime migration, rollback, superseded clean exit, and platform autostart manifests render without host side effects.",
       "entrypoints": [
         "mise:test",
+        "mise:test:studio:all",
+        "mise:test:studio:e2e",
         "mise:regress:local"
       ],
       "evidence": [
         {
-          "file": "cli/tests/integration/test_node_agent_lifecycle_e2e.py",
+          "file": "studio/tests/e2e/stage_c_migration_test.go",
           "symbols": [
-            "test_node_cli_upgrade_refuses_while_job_active_over_mtls",
-            "test_node_agent_reconnects_after_control_drop_and_flushes_rpc",
+            "TestStageCRealCrossProcessMigrationLoop",
+            "TestStageCRealAutostartSwitchFailureRollsBack"
+          ]
+        },
+        {
+          "file": "studio/internal/remotenode/superseded_test.go",
+          "symbols": [
+            "TestPeerSupersededCleanExitWithoutReconnectFight"
+          ]
+        },
+        {
+          "file": "cli/tests/unit/test_node_runtime_bootstrap.py",
+          "symbols": [
             "test_autostart_manifests_render_all_platforms_without_host_side_effects"
           ]
         }

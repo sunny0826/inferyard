@@ -60,14 +60,7 @@ type stageCHarness struct {
 	migHub       remote.MigrationHub
 	nodeID       string
 	echo         *stageCEchoProc
-	pyAgent      *stageCProc
-}
-
-func inferyarddBinName() string {
-	if runtime.GOOS == "windows" {
-		return "inferyardd.exe"
-	}
-	return "inferyardd"
+	v1Agent      *stageCV1Stub
 }
 
 func buildRealInferyardd(t *testing.T, outDir, targetVersion string) string {
@@ -81,33 +74,25 @@ func buildRealInferyardd(t *testing.T, outDir, targetVersion string) string {
 	return binPath
 }
 
-func resolveWorkspacePython(t *testing.T) (string, []string) {
+func resolveStageCPythonExecutable(t *testing.T, cliPath string) string {
 	t.Helper()
+	if pyExe := findDirectWorkspacePython(t, cliPath); pyExe != "" {
+		return pyExe
+	}
 	project := filepath.Join(repoRoot(t), "cli")
-	for _, cand := range []string{
-		filepath.Join(project, ".venv", "bin", "python"),
-		filepath.Join(project, ".venv", "Scripts", "python.exe"),
-	} {
-		if _, err := os.Stat(cand); err == nil {
-			return cand, nil
-		}
-	}
-	cliDir := filepath.Dir(ResolveCLI(t))
-	for _, name := range []string{"python", "python3", "python.exe"} {
-		if cand := filepath.Join(cliDir, name); fileExists(cand) {
-			return cand, nil
-		}
-	}
 	uv, err := resolvePath("uv")
 	if err != nil {
 		skipOrFailOnCI(t, "workspace python interpreter not available")
 	}
-	return uv, []string{"run", "--frozen", "--project", project, "python"}
-}
-
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+	out, err := exec.Command(uv, "run", "--frozen", "--project", project, "python", "-c", "import sys; print(sys.executable)").Output()
+	if err != nil {
+		skipOrFailOnCI(t, "workspace python interpreter not available")
+	}
+	resolved := strings.TrimSpace(string(out))
+	if resolved == "" {
+		skipOrFailOnCI(t, "workspace python interpreter not available")
+	}
+	return resolved
 }
 
 func startManagedSubprocess(t *testing.T, env []string, argv ...string) *stageCProc {
@@ -150,10 +135,14 @@ func startStageCManifestProc(t *testing.T, argv []string) *stageCProc {
 	return startManagedSubprocess(t, nil, argv...)
 }
 
-func startStageCEchoServer(t *testing.T, pyExe string, pyPrefix []string, runnerPath string) *stageCEchoProc {
+func startStageCEchoServer(t *testing.T) *stageCEchoProc {
 	t.Helper()
-	args := append(append([]string(nil), pyPrefix...), runnerPath, "--mode", "echo")
-	cmd := exec.Command(pyExe, args...)
+	testBin, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test binary: %v", err)
+	}
+	cmd := exec.Command(testBin)
+	cmd.Env = withEnvOverride(os.Environ(), "INFERYARD_E2E_STAGE_C_ECHO", "1")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("echo stdout pipe: %v", err)
@@ -309,10 +298,8 @@ func setupStageCHarnessWithMode(t *testing.T, targetVersion string, failSwitch b
 		t.Fatal(err)
 	}
 	builtBin := buildRealInferyardd(t, binDir, targetVersion)
-	pyExe, pyPrefix := resolveWorkspacePython(t)
-	runnerPath := filepath.Join(repoRoot(t), "studio", "tests", "e2e", "stage_c_agent_runner.py")
-
-	echo := startStageCEchoServer(t, pyExe, pyPrefix, runnerPath)
+	pyExe := resolveStageCPythonExecutable(t, env.CLIPath)
+	echo := startStageCEchoServer(t)
 	nodeID := pairStageCNodeIntoStateDir(t, svc, hub, stateDir)
 	writeStageCServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
 
@@ -320,27 +307,28 @@ func setupStageCHarnessWithMode(t *testing.T, targetVersion string, failSwitch b
 		cleanupCandidateFromMigrationFile(stateDir)
 		cleanupAgentPIDFile(stateDir)
 	})
-	argv := append(append([]string{pyExe}, pyPrefix...), runnerPath,
-		"--mode", "agent", "--state-dir", stateDir, "--hub", hub.Addr(),
-		"--autostart-dir", autostartDir, "--binary-path", builtBin, "--target-version", targetVersion,
-		"--autostart-mode", autostartMode,
-	)
-	if failSwitch {
-		argv = append(argv, "--fail-switch-autostart")
-	}
-	pyEnv := withEnvOverride(os.Environ(), "PYTHONPATH", agentHostDir+string(os.PathListSeparator)+filepath.Join(repoRoot(t), "cli", "src"))
-	pyEnv = withEnvOverride(pyEnv, "PYTHONUNBUFFERED", "1")
-	pyAgent := startManagedSubprocess(t, pyEnv, argv...)
+	v1Agent := startStageCV1Stub(t, stageCV1StubOptions{
+		stateDir:      stateDir,
+		autostartDir:  autostartDir,
+		hubAddr:       hub.Addr(),
+		builtBin:      builtBin,
+		targetVersion: targetVersion,
+		cliVersion:    readStudioVersion(t),
+		autostartMode: autostartMode,
+		failSwitch:    failSwitch,
+		pythonExe:     pyExe,
+		pythonPath:    agentHostDir + string(os.PathListSeparator) + filepath.Join(repoRoot(t), "cli", "src"),
+	})
 
-	waitNodeOnline(t, svc, nodeID, pyAgent.out)
+	waitNodeOnline(t, svc, nodeID, v1Agent.out)
 	if peer, ok := hub.Peer(nodeID); !ok {
 		t.Fatal("expected online v1 peer after startup")
 	} else if _, isV2 := peer.(remote.ControlV2Peer); isV2 {
-		t.Fatalf("expected initial peer to be Python v1, got %T", peer)
+		t.Fatalf("expected initial peer to be Control v1 stub, got %T", peer)
 	}
 	return &stageCHarness{
 		stateDir: stateDir, autostartDir: autostartDir, settingsPath: env.Settings,
-		svc: svc, hub: hub, migHub: migHub, nodeID: nodeID, echo: echo, pyAgent: pyAgent,
+		svc: svc, hub: hub, migHub: migHub, nodeID: nodeID, echo: echo, v1Agent: v1Agent,
 	}
 }
 

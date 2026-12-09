@@ -14,11 +14,9 @@ import pytest
 from inferyard.cli._daemon_client import should_use_daemon
 from inferyard.cli.arguments import parser as build_parser
 from inferyard.cli.request import build_request
-from inferyard.contracts import node_protocol as protocol
 from inferyard.extensions import complete_control_workflow as ccw
 from inferyard.extensions.closed_concurrency import run_closed
 from inferyard.matrix import preflight as matrix_preflight
-from inferyard.node import agent as agent_mod
 from inferyard.runtime.signals import install_termination_handler
 from tests.factories import write_json
 
@@ -103,56 +101,6 @@ def test_closed_concurrency_wall_budget_and_emit_error():
     with pytest.raises(OSError, match="disk full"):
         asyncio.run(run_closed(_closed_spec(concurrency=2, server_slots=2, case_ids=["c1", "c2", "c3", "c4"], timeout_seconds=5.0, max_wall_seconds=5.0), slow, failing_emit))
     assert len(slow.started_cases) <= 1 and slow.wait_idle_calls == len(slow.started_cases)
-
-
-def test_node_agent_handshake_flushes_hello_and_pending_events_before_publishing_writer(
-    monkeypatch, tmp_path: Path
-):
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
-    monkeypatch.setattr(agent_mod, "load_config", lambda _d: {"node_id": "node-1", "hub_addrs": ["127.0.0.1:48860"]})
-    monkeypatch.setattr(agent_mod, "load_workspaces", lambda _d: [tmp_path / "ws"])
-    monkeypatch.setattr(agent_mod, "control_context", lambda _d: None)
-    monkeypatch.setattr(agent_mod, "node_hello", lambda _c, _d: {"node_id": "node-1"})
-
-    written: list[bytes] = []
-    node_agent = agent_mod.NodeAgent(state_dir)
-
-    class FakeWriter:
-        drains = 0
-
-        def write(self, data: bytes):
-            written.append(data)
-
-        async def drain(self):
-            self.drains += 1
-            if self.drains == 1:
-                await node_agent.queue_event("job.progress", {"seq": 2})
-
-        def close(self):
-            pass
-
-        async def wait_closed(self):
-            pass
-
-    class FakeReader:
-        async def readline(self):
-            return b""
-
-    async def fake_open(*_a, **_kw):
-        return FakeReader(), FakeWriter()
-
-    monkeypatch.setattr(asyncio, "open_connection", fake_open)
-
-    async def scenario():
-        await node_agent.queue_event("job.progress", {"seq": 1})
-        await node_agent.run_once("127.0.0.1:48860")
-
-    asyncio.run(scenario())
-    assert written[0] == protocol.HANDSHAKE_CONTROL_LINE.encode("ascii")
-    frames = [json.loads(chunk.decode("utf-8")) for chunk in written[1:]]
-    assert [f["event"] for f in frames] == [protocol.EVENT_HELLO, "job.progress", "job.progress"]
-    assert [f["data"]["seq"] for f in frames[1:]] == [1, 2]
 
 
 @pytest.mark.parametrize(("family", "want_dirty", "want_drain"), [("vllm", True, False), ("llama-cpp", False, True)])

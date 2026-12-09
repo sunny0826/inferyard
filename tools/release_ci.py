@@ -142,7 +142,9 @@ def verify_dmg_entries(mount_point: Path) -> None:
 
 _REQUIRED_INFERYARDD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("inferyardd-v*-darwin-arm64", re.compile(r"^inferyardd-v(\d+\.\d+\.\d+)-darwin-arm64$")),
+    ("inferyardd-v*-darwin-amd64", re.compile(r"^inferyardd-v(\d+\.\d+\.\d+)-darwin-amd64$")),
     ("inferyardd-v*-linux-amd64", re.compile(r"^inferyardd-v(\d+\.\d+\.\d+)-linux-amd64$")),
+    ("inferyardd-v*-linux-arm64", re.compile(r"^inferyardd-v(\d+\.\d+\.\d+)-linux-arm64$")),
     (
         "inferyardd-v*-windows-amd64.exe",
         re.compile(r"^inferyardd-v(\d+\.\d+\.\d+)-windows-amd64\.exe$"),
@@ -169,7 +171,7 @@ def _validate_inferyardd_assets(names: list[str]) -> None:
         raise SystemExit(f"mismatched inferyardd release versions: {sorted(versions)}")
 
 
-def generate_sha256sums(assets_dir: Path, *, expected_count: int = 8) -> Path:
+def generate_sha256sums(assets_dir: Path, *, expected_count: int = 10) -> Path:
     files = sorted(p for p in assets_dir.iterdir() if p.is_file() and p.name != "SHA256SUMS")
     names = [p.name for p in files]
     _validate_inferyardd_assets(names)

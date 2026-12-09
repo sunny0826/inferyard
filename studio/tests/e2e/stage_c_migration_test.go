@@ -58,7 +58,7 @@ func TestStageCRealCrossProcessMigrationLoop(t *testing.T) {
 		ExpectedServiceIDs: []string{"svc-llama"},
 	})
 	if apiErr != nil {
-		t.Fatalf("MigrateNodeRuntime failed: %+v\npython agent:\n%s", apiErr, h.pyAgent.out.String())
+		t.Fatalf("MigrateNodeRuntime failed: %+v\nv1 agent:\n%s", apiErr, h.v1Agent.out.String())
 	}
 
 	// 1. Verify committed migration result, preserved display name, and live adopted service identity.
@@ -85,8 +85,8 @@ func TestStageCRealCrossProcessMigrationLoop(t *testing.T) {
 	waitUntil(t, 5*time.Second, 25*time.Millisecond, "migration.json committed", func() bool {
 		return readMigrationJSON(t, h.stateDir)["state"] == "committed"
 	})
-	waitUntil(t, 5*time.Second, 25*time.Millisecond, "python agent entered committed migration drain", func() bool {
-		return strings.Contains(h.pyAgent.out.String(), "runtime migration committed")
+	waitUntil(t, 5*time.Second, 25*time.Millisecond, "v1 agent entered committed migration drain", func() bool {
+		return strings.Contains(h.v1Agent.out.String(), "runtime migration committed")
 	})
 	assertStageCEcho(t, preConn, []byte("post-commit-existing-preconn-stream"))
 	postConn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", tun.LocalPort), 5*time.Second)
@@ -99,9 +99,9 @@ func TestStageCRealCrossProcessMigrationLoop(t *testing.T) {
 	// Close preConn so Python transitional agent finishes draining its pre-migration stream and exits cleanly.
 	closePre()
 
-	// 4. Real Python transitional agent exited cleanly (exit code 0, stop_services=False).
-	if exitErr := h.pyAgent.waitExited(t, 10*time.Second); exitErr != nil {
-		t.Fatalf("expected Python transitional agent exit code 0, got %v\noutput:\n%s", exitErr, h.pyAgent.out.String())
+	// 4. Transitional v1 agent exited cleanly (exit code 0, stop_services=False).
+	if exitErr := h.v1Agent.waitExited(t, 10*time.Second); exitErr != nil {
+		t.Fatalf("expected transitional v1 agent clean exit, got %v\noutput:\n%s", exitErr, h.v1Agent.out.String())
 	}
 	if !h.echo.isAlive() {
 		t.Fatal("standalone echo server died when Python transitional agent exited")
@@ -253,7 +253,7 @@ func TestStageCRealAutostartSwitchFailureRollsBack(t *testing.T) {
 
 	// 1. MigrateNodeRuntime returns autostart_switch_failed.
 	if apiErr == nil || apiErr.Code != "autostart_switch_failed" {
-		t.Fatalf("expected autostart_switch_failed, got %+v\npython agent:\n%s", apiErr, h.pyAgent.out.String())
+		t.Fatalf("expected autostart_switch_failed, got %+v\nv1 agent:\n%s", apiErr, h.v1Agent.out.String())
 	}
 
 	// 2. Isolated autostart manifest (and marker) restored byte-for-byte to original Python content.

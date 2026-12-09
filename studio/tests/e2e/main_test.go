@@ -65,6 +65,10 @@ func stageFakeEngineBinary(t *testing.T, dst, mode string) {
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv("INFERYARD_E2E_STAGE_C_ECHO") == "1" {
+		serveStageCEchoServer()
+		return
+	}
 	args := os.Args[1:]
 	sidecarMode := fakeModeBesideExecutable()
 	if sidecarMode == "node" || os.Getenv("INFERYARD_E2E_NODE_FAKE") == "1" {
@@ -81,7 +85,9 @@ func TestMain(m *testing.M) {
 			return
 		}
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	cleanupSharedInferyarddBinary()
+	os.Exit(code)
 }
 
 func serveStandaloneFakeEngine(args []string) {

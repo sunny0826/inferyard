@@ -205,6 +205,9 @@ func (a *Agent) invokeNativeNodeRPC(
 	case remote.MethodWorkspaceClean:
 		res, err := a.handleWorkspaceClean(params)
 		return res, err, true
+	case remote.MethodNodeCLIUpgrade:
+		res, err := a.handleNodeCLIUpgrade(ctx, params)
+		return res, err, true
 	default:
 		return nil, nil, false
 	}
@@ -338,6 +341,9 @@ type serviceStopParams struct {
 }
 
 func (a *Agent) handleServiceStart(ctx context.Context, raw json.RawMessage) (any, *remote.RPCError) {
+	if rpcErr := a.rejectIfUpgrading(); rpcErr != nil {
+		return nil, rpcErr
+	}
 	params, rpcErr := decodeRPCParamsObject(raw)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -377,6 +383,10 @@ func (a *Agent) handleJobList(raw json.RawMessage) (any, *remote.RPCError) {
 }
 
 func (a *Agent) handleJobStart(ctx context.Context, raw json.RawMessage) (any, *remote.RPCError) {
+	if rpcErr := a.beginJobStart(); rpcErr != nil {
+		return nil, rpcErr
+	}
+	defer a.endJobStart()
 	params, rpcErr := decodeRPCParamsObject(raw)
 	if rpcErr != nil {
 		return nil, rpcErr

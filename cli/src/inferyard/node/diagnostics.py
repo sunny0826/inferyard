@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
 from inferyard.contracts.redaction import extract_subprocess_error, sanitize_text
 from inferyard.node.service_probe import log_lines
 
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
+
+
+class _WaitableSupervisor(Protocol):
+    services: Mapping[str, JSONRecord]
+
 __all__ = [
     "ServiceStartupError",
     "extract_subprocess_error",
-    "format_connect_failure",
     "sanitize_text",
     "sanitized_log_lines",
     "wait_temp_service_ready",
@@ -62,8 +70,11 @@ class ServiceStartupError(RuntimeError):
         }
 
 
-async def wait_temp_service_ready(supervisor, service_id: str, cancel_marker: Path) -> None:
-    ready_ev = supervisor.ready_event(service_id) if hasattr(supervisor, "ready_event") else None
+async def wait_temp_service_ready(
+    supervisor: _WaitableSupervisor, service_id: str, cancel_marker: Path
+) -> None:
+    ready_fn = getattr(supervisor, "ready_event", None)
+    ready_ev = ready_fn(service_id) if callable(ready_fn) else None
     while True:
         if cancel_marker.exists():
             raise asyncio.CancelledError
@@ -72,20 +83,11 @@ async def wait_temp_service_ready(supervisor, service_id: str, cancel_marker: Pa
         if status == "running":
             return
         if status != "starting":
-            raise ServiceStartupError(svc_rec)
-        if ready_ev is not None:
+            raise ServiceStartupError(dict(svc_rec))
+        if isinstance(ready_ev, asyncio.Event):
             try:
                 await asyncio.wait_for(ready_ev.wait(), timeout=0.05)
             except TimeoutError:
                 pass
         else:
             await asyncio.sleep(0.1)
-
-
-def format_connect_failure(exc: BaseException, *, limit: int = 200) -> str:
-    detail = sanitize_text(str(exc), limit=limit, single_line=True)
-    name = type(exc).__name__
-    if not detail or detail == name:
-        return name
-    combined = f"{name}: {detail}"
-    return combined[:limit] if len(combined) > limit else combined

@@ -106,7 +106,7 @@ func TestStageCRealUpgradeEntryDeviceRefreshAndManagedHandoff(t *testing.T) {
 	// Trigger Hop 2 strictly through Studio's official UpgradeNode entry.
 	upgraded, upgradeErr := h.svc.UpgradeNode(context.Background(), h.nodeID)
 	if upgradeErr != nil {
-		t.Fatalf("UpgradeNode Hop 2 failed: %+v\npython agent:\n%s", upgradeErr, h.pyAgent.out.String())
+		t.Fatalf("UpgradeNode Hop 2 failed: %+v\nv1 agent:\n%s", upgradeErr, h.v1Agent.out.String())
 	}
 	if upgraded.NodeID != h.nodeID {
 		t.Fatalf("unexpected upgraded record: %+v", upgraded)
@@ -127,8 +127,8 @@ func TestStageCRealUpgradeEntryDeviceRefreshAndManagedHandoff(t *testing.T) {
 
 	// Close preConn so Python drains naturally and executes finalize_handoff -> start-agent.sh.
 	_ = preConn.Close()
-	if exitErr := h.pyAgent.waitExited(t, 10*time.Second); exitErr != nil {
-		t.Fatalf("Python transitional agent exited with error: %v\noutput:\n%s", exitErr, h.pyAgent.out.String())
+	if exitErr := h.v1Agent.waitExited(t, 10*time.Second); exitErr != nil {
+		t.Fatalf("transitional v1 agent exited with error: %v\noutput:\n%s", exitErr, h.v1Agent.out.String())
 	}
 
 	// Managed background_script handoff must have written agent.pid for the supervised Go inferyardd,

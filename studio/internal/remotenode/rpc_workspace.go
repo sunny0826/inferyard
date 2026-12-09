@@ -9,6 +9,9 @@ import (
 )
 
 func (a *Agent) handleWorkspaceSet(rawParams json.RawMessage) (any, *remote.RPCError) {
+	if rpcErr := a.rejectIfUpgrading(); rpcErr != nil {
+		return nil, rpcErr
+	}
 	params, rpcErr := decodeRPCParamsObject(rawParams)
 	if rpcErr != nil {
 		return nil, rpcErr

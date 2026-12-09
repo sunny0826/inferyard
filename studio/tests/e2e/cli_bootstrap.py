@@ -27,7 +27,7 @@ if importlib.util.find_spec("inferyard") is not None:
             linux_env_mod.environment_snapshot = _e2e_linux_snapshot
 
         port_start_raw = os.environ.get("INFERYARD_E2E_PORT_START", "").strip()
-        if port_start_raw:
+        if port_start_raw and importlib.util.find_spec("inferyard.node.service_probe") is not None:
             import inferyard.node.service_probe as service_probe
 
             _orig_allocate_port = service_probe.allocate_port

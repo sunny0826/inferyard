@@ -7,7 +7,9 @@ import platform
 import socket
 import ssl
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard import __version__
 from inferyard.contracts.node_protocol import (
@@ -19,6 +21,9 @@ from inferyard.node.autostart import AutostartManager, installation_marker
 from inferyard.node.credentials import load_config, remove_credentials, save_pairing
 from inferyard.node.discovery import discover_hub_lan, fetch_pair_info
 from inferyard.node.tls import control_context, pair_context, peer_certificates, pinned_ca_pem
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 
 class PairingError(RuntimeError):
@@ -158,65 +163,113 @@ def verify_paired_hub(state_dir: Path, hub: str, *, timeout: float = 15, config:
         raise PairingError("paired_hub_verification_failed", str(exc)) from exc
 
 
-def join(
-    *, hubs: list[str] | tuple[str, ...] | str | None = None, code: str,
-    ca_sha256: str | None = None, state_dir: Path, no_autostart: bool = False,
-    source_hint: str | None = None, timeout: float = 120, discover_port: int | None = None,
-    autostart_manager=None,
-) -> dict:
-    normalized_code = normalize_pair_code(code)
-    if not (hubs.strip() if isinstance(hubs, str) else hubs):
-        discovered = discover_hub_lan(normalized_code, port=discover_port or DEFAULT_HUB_PORT)
-        if discovered is None:
-            raise PairingError("hub_discovery_timeout", "no active InferYard Studio pairing session found on LAN")
-        candidates, pinned_ca = normalize_hubs(discovered[0]), ca_sha256 or discovered[1]
-        source_hint = source_hint or "LAN"
-    else:
-        assert hubs is not None
-        candidates, pinned_ca = normalize_hubs(hubs), (ca_sha256 or "").strip()
-        if not pinned_ca:
-            negotiated = fetch_pair_info(candidates, normalized_code)
-            if negotiated is None:
-                raise PairingError("pairing_connection_failed", "unable to negotiate pairing session with hub")
-            candidates, pinned_ca = normalize_hubs(negotiated[0]), negotiated[1]
+@dataclass(frozen=True, slots=True)
+class JoinOptions:
+    no_autostart: bool = False
+    source_hint: str | None = None
+    timeout: float = 120
+    discover_port: int | None = None
+    autostart_manager: AutostartManager | None = None
 
-    hello = pair_hello(normalized_code, autostart=not no_autostart, source_hint=source_hint)
-    errors, response, paired_hub = [], None, None
+
+def _resolve_candidates(
+    hubs: list[str] | tuple[str, ...] | str | None,
+    normalized_code: str,
+    ca_sha256: str | None,
+    opts: JoinOptions,
+) -> tuple[list[str], str, str | None]:
+    if not (hubs.strip() if isinstance(hubs, str) else hubs):
+        discovered = discover_hub_lan(normalized_code, port=opts.discover_port or DEFAULT_HUB_PORT)
+        if discovered is None:
+            raise PairingError(
+                "hub_discovery_timeout", "no active InferYard Studio pairing session found on LAN"
+            )
+        return normalize_hubs(discovered[0]), ca_sha256 or discovered[1], opts.source_hint or "LAN"
+    assert hubs is not None
+    candidates, pinned_ca = normalize_hubs(hubs), (ca_sha256 or "").strip()
+    if not pinned_ca:
+        negotiated = fetch_pair_info(candidates, normalized_code)
+        if negotiated is None:
+            raise PairingError("pairing_connection_failed", "unable to negotiate pairing session with hub")
+        candidates, pinned_ca = normalize_hubs(negotiated[0]), negotiated[1]
+    return candidates, pinned_ca, opts.source_hint
+
+
+def _pair_first_hub(
+    candidates: list[str], hello: JSONRecord, pinned_ca: str, *, timeout: float
+) -> tuple[JSONRecord, str]:
+    errors: list[dict[str, str]] = []
     for hub in candidates:
         try:
-            response, paired_hub = _pair_at(hub, hello, pinned_ca, timeout=timeout), hub
-            break
+            response = _pair_at(hub, hello, pinned_ca, timeout=timeout)
+            return response, hub
         except PairingError as exc:
             errors.append({"hub": hub, "reason": exc.reason})
-    if response is None:
-        raise PairingError("pairing_connection_failed", json.dumps(errors))
+    raise PairingError("pairing_connection_failed", json.dumps(errors))
+
+
+def _verify_any_hub(state_dir: Path, targets: list[str], config: JSONRecord) -> None:
+    last_error: PairingError | None = None
+    for target in targets:
+        try:
+            verify_paired_hub(state_dir, target, config=config)
+            return
+        except PairingError as exc:
+            last_error = exc
+    if last_error is not None:
+        raise last_error
+
+
+def _install_join_autostart(
+    state_dir: Path, autostart_manager: AutostartManager | None
+) -> JSONRecord:
+    if autostart_manager is not None:
+        return autostart_manager.install()
+    from inferyard.node._common import RPCError
+    from inferyard.node.runtime_bootstrap import connect_command, ensure_inferyardd
+
+    try:
+        bin_path = ensure_inferyardd(state_dir)
+    except RPCError as exc:
+        raise PairingError(exc.code, exc.message) from exc
+    return AutostartManager(state_dir).install(command=connect_command(state_dir, bin_path))
+
+
+def join(
+    *,
+    hubs: list[str] | tuple[str, ...] | str | None = None,
+    code: str,
+    ca_sha256: str | None = None,
+    state_dir: Path,
+    options: JoinOptions | None = None,
+) -> JSONRecord:
+    opts = options or JoinOptions()
+    normalized_code = normalize_pair_code(code)
+    candidates, pinned_ca, source_hint = _resolve_candidates(hubs, normalized_code, ca_sha256, opts)
+    hello = pair_hello(normalized_code, autostart=not opts.no_autostart, source_hint=source_hint)
+    response, paired_hub = _pair_first_hub(candidates, hello, pinned_ca, timeout=opts.timeout)
     if response.get("decision") == PAIRING_OPTION_REJECT or response.get("ok") is False:
         raise PairingError("pair_rejected", str(response.get("message") or "pairing rejected"))
     if response.get("ok") is not True or response.get("decision") != "approve_pair":
         raise PairingError("pairing_response_invalid")
 
     config = save_pairing(state_dir, response, ca_sha256=pinned_ca, autostart_mode=hello["autostart_mode"])
-    verify_targets = list(dict.fromkeys([*([paired_hub] if paired_hub else []), *candidates, *config["hub_addrs"]]))
+    raw_hubs = config.get("hub_addrs")
+    hub_addrs = [str(item) for item in raw_hubs] if isinstance(raw_hubs, list) else []
+    verify_targets = list(dict.fromkeys([paired_hub, *candidates, *hub_addrs]))
     try:
-        last_verify_error: PairingError | None = None
-        for target in verify_targets:
-            try:
-                verify_paired_hub(state_dir, target, config=config)
-                last_verify_error = None
-                break
-            except PairingError as exc:
-                last_verify_error = exc
-        if last_verify_error is not None:
-            raise last_verify_error
+        _verify_any_hub(state_dir, verify_targets, config)
     except BaseException:
         remove_credentials(state_dir)
         raise
 
-    result = {
-        "node_id": config["node_id"], "state_dir": str(state_dir), "hub_addrs": config["hub_addrs"],
+    result: JSONRecord = {
+        "node_id": config["node_id"],
+        "state_dir": str(state_dir),
+        "hub_addrs": hub_addrs,
         "autostart": {"mode": "none"},
     }
-    if not no_autostart:
-        result["autostart"] = (autostart_manager or AutostartManager(state_dir)).install()
+    if not opts.no_autostart:
+        result["autostart"] = _install_join_autostart(state_dir, opts.autostart_manager)
         installation_marker(state_dir, result["autostart"])
     return result
