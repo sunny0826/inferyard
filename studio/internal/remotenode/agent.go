@@ -58,6 +58,7 @@ type Agent struct {
 	hubAddrs    []string
 	receipts    *ReceiptStore
 	tunnels     *tunnelTracker
+	downloads   *DownloadManager
 	bridge      *PythonRPCBridge
 	rootsMu     sync.Mutex
 	eventCh     chan remote.ControlV2Frame
@@ -105,6 +106,7 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		UVPath:                 creds.Config.UVPath,
 		OnEvent:                agent.enqueueEvent,
 	})
+	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.enqueueEvent, agent.bridgeOpts)
 	return agent, nil
 }
 
@@ -137,7 +139,12 @@ func (a *Agent) Run(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	a.superseded.Store(false)
-	defer func() { _ = a.bridge.Close() }()
+	defer func() {
+		if a.downloads != nil {
+			a.downloads.Close()
+		}
+		_ = a.bridge.Close()
+	}()
 	defer func() {
 		if a.superseded.Load() {
 			a.tunnels.drain(ctx)

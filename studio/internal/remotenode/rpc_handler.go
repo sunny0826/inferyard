@@ -157,19 +157,14 @@ func (d *rpcDispatcher) sendError(requestID string, state remote.RPCTerminalStat
 }
 
 var bridgedRPCMethods = map[string]struct{}{
-	remote.MethodNodeWorkspaceSet:   {},
-	remote.MethodNodeDownloadStart:  {},
-	remote.MethodNodeDownloadList:   {},
-	remote.MethodNodeDownloadCancel: {},
-	remote.MethodNodeAssetDelete:    {},
-	remote.MethodServiceStart:       {},
-	remote.MethodJobList:            {},
-	remote.MethodJobStart:           {},
-	remote.MethodJobCancel:          {},
-	remote.MethodJobProgress:        {},
-	remote.MethodJobSpeedResult:     {},
-	remote.MethodReportExport:       {},
-	remote.MethodWorkspaceClean:     {},
+	remote.MethodNodeWorkspaceSet: {},
+	remote.MethodServiceStart:     {},
+	remote.MethodJobList:          {},
+	remote.MethodJobStart:         {},
+	remote.MethodJobCancel:        {},
+	remote.MethodJobProgress:      {},
+	remote.MethodJobSpeedResult:   {},
+	remote.MethodReportExport:     {},
 }
 
 func (a *Agent) invokeRPC(ctx context.Context, requestID, method string, params json.RawMessage) (any, *remote.RPCError) {
@@ -180,6 +175,9 @@ func (a *Agent) invokeRPC(ctx context.Context, requestID, method string, params 
 		return a.opts.CustomRPCHandler(ctx, method, params)
 	}
 	if _, bridged := bridgedRPCMethods[method]; bridged {
+		if method == remote.MethodNodeWorkspaceSet && a.downloads != nil && a.downloads.HasActive() {
+			return nil, &remote.RPCError{Code: "run_active", Message: "download is active on this node"}
+		}
 		if a.bridge == nil {
 			return nil, &remote.RPCError{
 				Code:    "python_runtime_unavailable",
@@ -197,6 +195,15 @@ func (a *Agent) invokeRPC(ctx context.Context, requestID, method string, params 
 func (a *Agent) invokeNativeRPC(
 	ctx context.Context, requestID, method string, params json.RawMessage,
 ) (any, *remote.RPCError, bool) {
+	if res, err, ok := a.invokeNativeNodeRPC(ctx, method, params); ok {
+		return res, err, true
+	}
+	return a.invokeNativeRuntimeRPC(ctx, requestID, method, params)
+}
+
+func (a *Agent) invokeNativeNodeRPC(
+	ctx context.Context, method string, params json.RawMessage,
+) (any, *remote.RPCError, bool) {
 	switch method {
 	case remote.MethodNodePing:
 		return a.handleNodePing(), nil, true
@@ -211,6 +218,30 @@ func (a *Agent) invokeNativeRPC(
 		return res, err, true
 	case remote.MethodNodeAssetsScan:
 		res, err := a.handleAssetsScan(ctx, params)
+		return res, err, true
+	case remote.MethodNodeAssetDelete:
+		res, err := a.handleAssetDelete(params)
+		return res, err, true
+	case remote.MethodWorkspaceClean:
+		res, err := a.handleWorkspaceClean(params)
+		return res, err, true
+	default:
+		return nil, nil, false
+	}
+}
+
+func (a *Agent) invokeNativeRuntimeRPC(
+	ctx context.Context, requestID, method string, params json.RawMessage,
+) (any, *remote.RPCError, bool) {
+	switch method {
+	case remote.MethodNodeDownloadStart:
+		res, err := a.handleDownloadStart(params)
+		return res, err, true
+	case remote.MethodNodeDownloadList:
+		res, err := a.handleDownloadList(params)
+		return res, err, true
+	case remote.MethodNodeDownloadCancel:
+		res, err := a.handleDownloadCancel(params)
 		return res, err, true
 	case remote.MethodServiceList:
 		return map[string]any{"services": a.receipts.Refresh()}, nil, true
