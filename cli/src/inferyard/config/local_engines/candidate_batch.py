@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.bundles.registry import effective_execution_hints
 from inferyard.config.bundle import require_review
-from inferyard.config.community_workspace import model_template
+from inferyard.config.community_workspace import model_template, sync_workspace_bundle_path
 from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import PreflightError
 from inferyard.platforms.gguf_metadata import read_metadata
@@ -17,6 +18,13 @@ from inferyard.provisioning.preparation_io import PreparationError, new_path, re
 from inferyard.provisioning.runtime_verification import verify_receipt
 
 from .launch import darwin_confirmed_no_metal, description as launch_description
+
+if TYPE_CHECKING:
+    from inferyard.application.types import CommandRequest
+    from inferyard.contracts.json_digest import JSONRecord
+    from inferyard.contracts.validation import Document
+
+type _BundleTarget = tuple[Path, JSONRecord, Path, bytes | None, Document]
 
 DEFAULT_CONTEXT_SIZE = 8192
 MAX_GENERATION_TOKENS = 32768
@@ -190,44 +198,59 @@ def resolve_engine_source(request) -> tuple[dict, dict, str | None, Path]:
     raise PreparationError("invalid_input")
 
 
-def extract_bundle_targets(
-    request, engine_locator: Path, model_path: Path, results: Path
-) -> list[tuple[Path, dict, Path, bytes | None, object]]:
+def _resolve_bundle_target(
+    bundle_path: Path, raw_out: Path, engine_locator: Path, model_path: Path
+) -> tuple[str, _BundleTarget]:
     from inferyard.config.loader import load_local_bundle_cached
 
-    raw_bundles, raw_outs = getattr(request, "bundle_paths", None), getattr(request, "out_paths", None)
-    bundles = list(raw_bundles) if raw_bundles else ([request.bundle_path] if request.bundle_path else [])
-    outs = list(raw_outs) if raw_outs else ([request.out] if request.out else [])
+    if not bundle_path.is_absolute() and not bundle_path.exists():
+        from inferyard.bundles.registry import resolve_bundle_spec_document
+
+        reg_name, bundle_raw, bundle_wrapper, bundle_doc = resolve_bundle_spec_document(
+            str(bundle_path)
+        )
+        out = new_path(raw_out, (engine_locator, model_path))
+        resolved_bundle = out / f"{bundle_doc['bundle_id']}.json"
+        require_review(bundle_wrapper)
+        return f"registered:{reg_name}", (resolved_bundle, bundle_doc, out, bundle_raw, bundle_wrapper)
+    out = new_path(raw_out, (engine_locator, model_path, bundle_path))
+    sync_workspace_bundle_path(bundle_path)
+    resolved_bundle = bundle_path.resolve()
+    bundle_wrapper, bundle_doc = load_local_bundle_cached(bundle_path)
+    return str(resolved_bundle), (resolved_bundle, bundle_doc, out, None, bundle_wrapper)
+
+
+def _requested_target_pairs(request: CommandRequest) -> list[tuple[Path, Path]]:
+    raw_bundles = getattr(request, "bundle_paths", None)
+    raw_outs = getattr(request, "out_paths", None)
+    bundles = list(raw_bundles or ([request.bundle_path] if request.bundle_path else []))
+    outs = list(raw_outs or ([request.out] if request.out else []))
     if not bundles or len(bundles) != len(outs):
         raise PreparationError("invalid_input")
-
-    resolved_outs: set[Path] = set()
-    seen_bundles: set[str] = set()
-    targets: list[tuple[Path, dict, Path, bytes | None, object]] = []
+    pairs: list[tuple[Path, Path]] = []
     for bundle_path, raw_out in zip(bundles, outs, strict=True):
         if bundle_path is None or raw_out is None:
             raise PreparationError("invalid_input")
-        bundle_raw: bytes | None = None
-        if not bundle_path.is_absolute() and not bundle_path.exists():
-            from inferyard.bundles.registry import resolve_bundle_spec_document
+        pairs.append((bundle_path, raw_out))
+    return pairs
 
-            reg_name, bundle_raw, bundle_wrapper, bundle_doc = resolve_bundle_spec_document(str(bundle_path))
-            bundle_key = f"registered:{reg_name}"
-            out = new_path(raw_out, (engine_locator, model_path))
-            resolved_bundle = out / f"{bundle_doc['bundle_id']}.json"
-            require_review(bundle_wrapper)
-        else:
-            out = new_path(raw_out, (engine_locator, model_path, bundle_path))
-            resolved_bundle = bundle_path.resolve()
-            bundle_key = str(resolved_bundle)
-            bundle_wrapper, bundle_doc = load_local_bundle_cached(bundle_path)
+
+def extract_bundle_targets(
+    request: CommandRequest, engine_locator: Path, model_path: Path, results: Path
+) -> list[_BundleTarget]:
+    resolved_outs: set[Path] = set()
+    seen_bundles: set[str] = set()
+    targets: list[_BundleTarget] = []
+    for bundle_path, raw_out in _requested_target_pairs(request):
+        bundle_key, target = _resolve_bundle_target(bundle_path, raw_out, engine_locator, model_path)
+        out = target[2]
         if out in resolved_outs:
             raise PreparationError("output_exists")
         if results.is_relative_to(out) or bundle_key in seen_bundles:
             raise PreparationError("invalid_input")
         resolved_outs.add(out)
         seen_bundles.add(bundle_key)
-        targets.append((resolved_bundle, bundle_doc, out, bundle_raw, bundle_wrapper))
+        targets.append(target)
     return targets
 
 

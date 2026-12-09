@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 import errno
 import os
@@ -13,18 +14,131 @@ if TYPE_CHECKING:
     from inferyard.application.types import CommandRequest
     from inferyard.contracts.json_digest import JSONRecord
 
-from inferyard.bundles.registry import default_bundles, resolve_bundle_spec, workspace_bundles
+from inferyard.bundles.registry import (
+    bundle_bytes, bundle_names, default_bundles, resolve_bundle_spec, workspace_bundles,
+)
 from inferyard.config.bundle import require_review
 from inferyard.errors import ContractError
 from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.platforms.output_tree import anchored
 from inferyard.provisioning.preparation_io import (
-    NewDirectory, PreparationError, base_details, file_record, finish, linked,
-    new_path, read_json, require_platform, sha256, stat_record,
+    NewDirectory, PreparationError, atomic_write_bytes, base_details, file_record, finish,
+    json_bytes, linked, new_path, read_json, require_platform, sha256, stat_record,
 )
 from inferyard.provisioning.runtime_profiles import resource_bytes
 
 _MANAGED_WORKSPACE_SUBDIRS = frozenset({"models", "engines", "results", "reports"})
+_READONLY_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
+
+
+def _is_regular_dir(path: Path) -> bool:
+    return os.path.lexists(path) and not linked(path) and path.is_dir()
+
+
+def _is_regular_file(path: Path) -> bool:
+    return os.path.lexists(path) and not linked(path) and path.is_file()
+
+
+def _recorded_bundle_sha(prep: JSONRecord, item: JSONRecord, name: str) -> str | None:
+    recorded = item.get("bundle_sha256")
+    if isinstance(recorded, str):
+        return recorded
+    if prep.get("bundle") == name and isinstance(top := prep.get("bundle_sha256"), str):
+        return top
+    return None
+
+
+def _load_syncable_workspace(workspace: Path) -> tuple[Path, Path, JSONRecord] | None:
+    try:
+        ws = Path(workspace).resolve(strict=True)
+        prep_path, bundles_dir = ws / "preparation.json", ws / "bundles"
+        if not (ws.is_dir() and _is_regular_file(prep_path) and _is_regular_dir(bundles_dir)):
+            return None
+        prep = read_json(prep_path)
+    except (OSError, PreparationError):
+        return None
+    valid = (
+        type(prep) is dict
+        and prep.get("kind") == "community_init.v1"
+        and type(prep.get("bundles")) is list
+    )
+    return (prep_path, bundles_dir, prep) if valid else None
+
+
+def _update_prep_sha(prep: JSONRecord, item: JSONRecord, name: str, expected_sha: str) -> bool:
+    dirty = False
+    if item.get("bundle_sha256") != expected_sha:
+        item["bundle_sha256"] = expected_sha
+        dirty = True
+    if prep.get("bundle") == name and prep.get("bundle_sha256") != expected_sha:
+        prep["bundle_sha256"] = expected_sha
+        dirty = True
+    return dirty
+
+
+def _sync_bundle_entry(
+    prep: JSONRecord, item: JSONRecord, bundles_dir: Path, name: str
+) -> tuple[bool, bool]:
+    target = bundles_dir / f"{name}.json"
+    if not _is_regular_file(target):
+        return False, False
+    expected_raw = bundle_bytes(name)
+    expected_sha = sha256(expected_raw)
+    current_sha = sha256(target.read_bytes())
+    if current_sha == expected_sha:
+        return False, _update_prep_sha(prep, item, name, expected_sha)
+    if current_sha != _recorded_bundle_sha(prep, item, name):
+        return False, False
+    atomic_write_bytes(target, expected_raw, prefix=f".{target.name}.")
+    _update_prep_sha(prep, item, name, expected_sha)
+    return True, True
+
+
+def _iter_managed_entries(
+    prep: JSONRecord, known: set[str], selected: set[str] | None
+) -> Iterable[tuple[JSONRecord, str]]:
+    for item in prep["bundles"]:
+        name = item.get("bundle") if type(item) is dict else None
+        if type(name) is str and name in known and (selected is None or name in selected):
+            yield item, name
+
+
+def sync_workspace_bundles(workspace: Path, *, names: Iterable[str] | None = None) -> bool:
+    """Refresh unmodified managed built-in bundles in an initialized workspace."""
+    loaded = _load_syncable_workspace(workspace)
+    if loaded is None:
+        return False
+    prep_path, bundles_dir, prep = loaded
+    known, selected = set(bundle_names()), (set(names) if names is not None else None)
+    updated_bundle = prep_dirty = False
+    try:
+        for item, name in _iter_managed_entries(prep, known, selected):
+            refreshed, dirty = _sync_bundle_entry(prep, item, bundles_dir, name)
+            updated_bundle |= refreshed
+            prep_dirty |= dirty
+        if prep_dirty:
+            atomic_write_bytes(prep_path, json_bytes(prep), prefix=".preparation.json.")
+    except OSError as exc:
+        if isinstance(exc, PermissionError) or exc.errno in _READONLY_ERRNOS:
+            return False
+        raise
+    return updated_bundle or prep_dirty
+
+
+def sync_workspace_bundle_path(bundle_path: Path) -> bool:
+    """Refresh a workspace built-in bundle addressed via <workspace>/bundles/<name>.json."""
+    try:
+        candidate = Path(os.path.normpath(Path(bundle_path).absolute()))
+        if candidate.suffix != ".json" or candidate.parent.name != "bundles":
+            return False
+        if not (_is_regular_file(candidate) and _is_regular_dir(candidate.parent)):
+            return False
+        ws = candidate.parent.parent.resolve(strict=True)
+        if not (ws.is_dir() and _is_regular_file(ws / "preparation.json")):
+            return False
+    except OSError:
+        return False
+    return sync_workspace_bundles(ws, names=(candidate.stem,))
 
 
 def latest(paths):
@@ -45,7 +159,13 @@ def latest_preflight(workspace):
     return latest(preflight_files(workspace))
 
 
-def resolve_candidate_inputs(request):
+def _workspace_bundle_path(workspace: Path, bundle: Path | None) -> Path | None:
+    if bundle is not None and not bundle.is_absolute() and bundle.parent == Path(".") and not bundle.suffix:
+        return workspace / "bundles" / (bundle.name + ".json")
+    return bundle
+
+
+def resolve_candidate_inputs(request: CommandRequest) -> CommandRequest:
     if request.workspace is None:
         if request.preflight is None or request.output_root is None:
             raise PreparationError("invalid_input")
@@ -54,9 +174,8 @@ def resolve_candidate_inputs(request):
         workspace = request.workspace.resolve(strict=True)
         if not workspace.is_dir():
             raise PreparationError("invalid_workspace")
-        bundle = request.bundle_path
-        if bundle is not None and not bundle.is_absolute() and bundle.parent == Path(".") and not bundle.suffix:
-            bundle = workspace / "bundles" / (bundle.name + ".json")
+        sync_workspace_bundles(workspace)
+        bundle = _workspace_bundle_path(workspace, request.bundle_path)
         preflight = request.preflight or latest_preflight(workspace)
         if preflight is None:
             raise PreparationError("device_preflight_missing")
