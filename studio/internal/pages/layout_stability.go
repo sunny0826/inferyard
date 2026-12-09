@@ -156,7 +156,7 @@ func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) ui.Element {
 }
 
 func selectFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
-	studioSelectField(c, "", name, description, selected, options, true)
+	studioSelectField(c, studioSelectFieldSpec[T]{Name: name, Description: description, Selected: selected, Options: options, StableHint: true})
 }
 
 func elapsedPillMinWidth(c *ui.Context) float32 {

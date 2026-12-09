@@ -101,7 +101,11 @@ func TestChoiceControlsShortSegmentedLongSelectAndCustomProfile(t *testing.T) {
 		},
 	}
 	ttEng := ui.NewTester(func(c *ui.Context) {
-		sEng.engineDrawerConfigSection(c, stDL, fam, fam.Releases, fam.Releases[0], []string{"windows-x64"}, "windows-x64", fam.Releases[0].Builds, fam.Releases[0].Builds[0], "windows-x64", true)
+		sEng.engineDrawerConfigSection(c, stDL, engineDrawerConfigSpec{
+			family: fam, releases: fam.Releases, rel: fam.Releases[0], platforms: []string{"windows-x64"},
+			activePlatform: "windows-x64", builds: fam.Releases[0].Builds, build: fam.Releases[0].Builds[0],
+			hostPlatform: "windows-x64", showStableToggle: true,
+		})
 	}, 580, 600)
 	ttEng.Frame()
 	requireRole(t, ttEng, ui.RoleSwitch, l10n.TR("downloads.engine_drawer.stable_only"))
@@ -113,7 +117,7 @@ func TestChoiceControlsShortSegmentedLongSelectAndCustomProfile(t *testing.T) {
 		{Value: "opt-4", Label: "Delta Model"}, {Value: "opt-5", Label: "Epsilon Model"}, {Value: "opt-6", Label: "Zeta Model"},
 	}
 	ttSel := ui.NewTester(func(c *ui.Context) {
-		studioSelectField(c, "test-long-select", "Pick Model", "", &selected, opts, false)
+		studioSelectField(c, studioSelectFieldSpec[string]{Key: "test-long-select", Name: "Pick Model", Selected: &selected, Options: opts})
 	}, 500, 480)
 	ttSel.Frame()
 	click(t, ttSel, "Pick Model")

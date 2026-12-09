@@ -128,29 +128,38 @@ func studioSelectNoMatch(c *ui.Context, query string, total int) {
 	})
 }
 
-func studioSelectField[T comparable](c *ui.Context, key, name, description string, selected *T, options []components.NativeSelectOption[T], stableHint bool) {
-	rich := make([]richSelectOption[T], len(options))
-	for i, opt := range options {
+type studioSelectFieldSpec[T comparable] struct {
+	Key         string
+	Name        string
+	Description string
+	Selected    *T
+	Options     []components.NativeSelectOption[T]
+	StableHint  bool
+}
+
+func studioSelectField[T comparable](c *ui.Context, spec studioSelectFieldSpec[T]) {
+	rich := make([]richSelectOption[T], len(spec.Options))
+	for i, opt := range spec.Options {
 		rich[i] = richSelectOption[T]{Value: opt.Value, Label: opt.Label, Disabled: opt.Disabled}
 	}
 	renderControl := func() {
 		renderStudioSelect(c, studioSelectSpec[T]{
-			Key: key, Name: name, Selected: selected, Options: rich, MinPopupW: 220,
+			Key: spec.Key, Name: spec.Name, Selected: spec.Selected, Options: rich, MinPopupW: 220,
 		})
 	}
-	if stableHint {
+	if spec.StableHint {
 		t := tokens(c)
-		ui.Field(c, name, func() {
+		ui.Field(c, spec.Name, func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 				renderControl()
-				stableFieldMessageSlot(c, description, "")
+				stableFieldMessageSlot(c, spec.Description, "")
 			})
 		})
 		return
 	}
-	f := ui.Field(c, name, renderControl)
-	if description != "" {
-		f.Description(description)
+	f := ui.Field(c, spec.Name, renderControl)
+	if spec.Description != "" {
+		f.Description(spec.Description)
 	}
 }
 

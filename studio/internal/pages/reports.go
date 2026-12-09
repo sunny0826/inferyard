@@ -259,7 +259,7 @@ func (s *viewState) reportRefSelect(c *ui.Context, key, label string, selected *
 			Disabled: excludeRef != "" && ref == excludeRef && ref != *selected,
 		})
 	}
-	studioSelectField(c, key, label, "", selected, opts, false)
+	studioSelectField(c, studioSelectFieldSpec[string]{Key: key, Name: label, Selected: selected, Options: opts})
 }
 
 func unifiedReportNodeName(c *ui.Context, report core.UnifiedReportSummary) string {

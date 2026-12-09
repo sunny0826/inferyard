@@ -245,7 +245,7 @@ func taskCard(c *ui.Context, options taskCardOptions) {
 }
 
 func selectField[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
-	studioSelectField(c, "", name, description, selected, options, false)
+	studioSelectField(c, studioSelectFieldSpec[T]{Name: name, Description: description, Selected: selected, Options: options})
 }
 
 func disabledSelectField(c *ui.Context, name, description, placeholder string) {
