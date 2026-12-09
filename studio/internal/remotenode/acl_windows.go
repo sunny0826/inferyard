@@ -4,8 +4,10 @@ package remotenode
 
 import "context"
 
-func restrictPlatformCredentialACLs(
-	ctx context.Context, root string, files []string, cfg savePairingConfig,
-) error {
-	return restrictWindowsCredentialACLs(ctx, root, files, cfg.runner, cfg.sid)
+func restrictPlatformDirACL(ctx context.Context, root string, cfg *savePairingConfig) error {
+	return restrictWindowsDirACL(ctx, root, cfg)
+}
+
+func restrictPlatformFileACLs(ctx context.Context, files []string, cfg savePairingConfig) error {
+	return restrictWindowsFileACLs(ctx, files, cfg)
 }

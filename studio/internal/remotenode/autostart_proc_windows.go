@@ -17,7 +17,7 @@ func currentUID() int {
 
 func startWindowsBackgroundAgent(stateDir string, argv []string) (int, error) {
 	pidPath := filepath.Join(stateDir, AgentPIDFilename)
-	if id, ok := readAgentPIDIdentity(pidPath, false); ok {
+	if id, ok := readAgentPIDIdentity(pidPath); ok {
 		if same, err := (proctree.Ops{}).SameProcess(id); err == nil && same {
 			return int(id.PID), nil
 		}

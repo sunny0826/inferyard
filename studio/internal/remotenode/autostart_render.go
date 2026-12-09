@@ -79,6 +79,14 @@ func systemdQuote(value, label string) (string, error) {
 	return `"` + escaped + `"`, nil
 }
 
+func systemdPathValue(value, label string) (string, error) {
+	if value == "" || strings.ContainsAny(value, "\r\n\x00") ||
+		strings.TrimSpace(value) != value || !strings.HasPrefix(value, "/") {
+		return "", fmt.Errorf("invalid systemd %s", label)
+	}
+	return strings.ReplaceAll(value, `%`, `%%`), nil
+}
+
 // RenderSystemdUnit renders the Linux systemd user service unit.
 func RenderSystemdUnit(stateDir string, command []string) (string, error) {
 	argv, err := resolveAutostartCommand(stateDir, command)
@@ -93,7 +101,7 @@ func RenderSystemdUnit(stateDir string, command []string) (string, error) {
 		}
 		quotedArgs[i] = q
 	}
-	workDir, err := systemdQuote(stateDir, "WorkingDirectory")
+	workDir, err := systemdPathValue(stateDir, "WorkingDirectory")
 	if err != nil {
 		return "", err
 	}
@@ -124,6 +132,42 @@ func posixShellQuote(s string) string {
 	return s
 }
 
+const fallbackScriptTemplate = `#!/bin/sh
+set -eu
+PID_FILE=%s
+LOG_FILE=%s
+_read_ticks() {
+  case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
+  [ -r "/proc/$1/stat" ] || return 1
+  LC_ALL=C awk '{s=(NR==1?$0:s"\n"$0)} END{i=length(s);while(i>0&&substr(s,i,1)!=")")i--;if(i<=0)exit 1;n=split(substr(s,i+1),f);if(n<20||f[1]=="Z"||f[1]=="X"||f[20]!~/^[1-9][0-9]*$/)exit 1;print f[20]}' "/proc/$1/stat" 2>/dev/null
+}
+if [ ! -L "$PID_FILE" ] && [ -f "$PID_FILE" ]; then
+  OLD_ID=$(LC_ALL=C awk '{s=s $0} END{p="";t="";if(match(s,/"pid"[ \t\r\n]*:[ \t\r\n]*[1-9][0-9]*[ \t\r\n]*[,}]/)){v=substr(s,RSTART,RLENGTH);sub(/^.*:[ \t\r\n]*/,"",v);sub(/[ \t\r\n]*[,}]$/,"",v);p=v}if(match(s,/"start_ticks"[ \t\r\n]*:[ \t\r\n]*[1-9][0-9]*[ \t\r\n]*[,}]/)){v=substr(s,RSTART,RLENGTH);sub(/^.*:[ \t\r\n]*/,"",v);sub(/[ \t\r\n]*[,}]$/,"",v);t=v}if(p!=""&&p+0>1&&t!="")print p,t}' "$PID_FILE" 2>/dev/null || true)
+  if [ -n "$OLD_ID" ]; then
+    OLD_PID=${OLD_ID%%%% *}
+    OLD_TICKS=${OLD_ID#* }
+    LIVE_TICKS=$(_read_ticks "$OLD_PID" 2>/dev/null || true)
+    if [ -n "$LIVE_TICKS" ] && [ "$LIVE_TICKS" = "$OLD_TICKS" ]; then
+      exit 0
+    fi
+  fi
+fi
+nohup %s >> "$LOG_FILE" 2>&1 </dev/null &
+CHILD_PID=$!
+CHILD_TICKS=$(_read_ticks "$CHILD_PID" 2>/dev/null || true)
+case "$CHILD_TICKS" in
+  ''|0|*[!0-9]*) ;;
+  *)
+    if [ ! -L "$PID_FILE" ]; then
+      umask 077
+      TMP_PID="${PID_FILE}.tmp.$$"
+      printf '{"pid":%%s,"start_ticks":%%s}\n' "$CHILD_PID" "$CHILD_TICKS" > "$TMP_PID"
+      if ! mv -f "$TMP_PID" "$PID_FILE"; then rm -f "$TMP_PID"; exit 1; fi
+    fi
+    ;;
+esac
+`
+
 // RenderFallbackScript renders the POSIX background startup script for non-systemd Linux hosts.
 func RenderFallbackScript(stateDir string, command []string) (string, error) {
 	argv, err := resolveAutostartCommand(stateDir, command)
@@ -136,10 +180,7 @@ func RenderFallbackScript(stateDir string, command []string) (string, error) {
 	}
 	logPath := posixShellQuote(filepath.Join(stateDir, "agent.log"))
 	pidPath := posixShellQuote(filepath.Join(stateDir, AgentPIDFilename))
-	return fmt.Sprintf(
-		"#!/bin/sh\nset -eu\nif [ -f %s ] && kill -0 \"$(cat %s)\" 2>/dev/null; then exit 0; fi\nnohup %s >> %s 2>&1 </dev/null &\necho $! > %s\n",
-		pidPath, pidPath, strings.Join(quotedArgs, " "), logPath, pidPath,
-	), nil
+	return fmt.Sprintf(fallbackScriptTemplate, pidPath, logPath, strings.Join(quotedArgs, " ")), nil
 }
 
 // WindowsRunKey resolves the HKCU Run registry key path.

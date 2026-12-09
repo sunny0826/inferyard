@@ -60,6 +60,7 @@ func (a *Agent) handleNodeCLIUpgrade(ctx context.Context, rawParams json.RawMess
 	if rpcErr := updateMigrationStagedBinaryIfExists(a.creds.StateDir, stagedBin); rpcErr != nil {
 		return nil, rpcErr
 	}
+	a.refreshUserBinEntryBestEffort(stagedBin, binBytes)
 	a.refreshAutostartManifestBestEffort(ctx, stagedBin)
 	a.recordPendingAutostartHandoff()
 	if rpcErr := a.spawnUpgradedAgent(stagedBin); rpcErr != nil {
@@ -293,6 +294,10 @@ func formatUpgradeCmdError(stderr, stdout string, err error) string {
 		return msg
 	}
 	return err.Error()
+}
+
+func (a *Agent) refreshUserBinEntryBestEffort(stagedBin string, binBytes []byte) {
+	refreshUserBinEntryBestEffort(a.creds.StateDir, stagedBin, binBytes, a.opts.UpgradeSkipUV)
 }
 
 func (a *Agent) refreshAutostartManifestBestEffort(ctx context.Context, stagedBin string) {

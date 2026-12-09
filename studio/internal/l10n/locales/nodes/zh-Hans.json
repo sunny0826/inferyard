@@ -96,7 +96,7 @@
   "nodes.upgrade.action": "升级",
   "nodes.upgrade.running": "升级中…",
   "nodes.upgrade.done": "{node} 已升级到 CLI v{version}。",
-  "nodes.upgrade.err.manual": "该机器的 CLI 版本不支持远端升级。请在机器上执行一次：uv tool install --python 3.15 --upgrade inferyard=={version}，然后按原启动方式重启远端代理服务。",
+  "nodes.upgrade.err.manual": "该机器的远端代理服务不支持远端升级。请在机器上下载并安装 inferyardd v{version}，然后按原启动方式重启远端代理服务。",
   "nodes.upgrade.err.busy": "请先停止该机器上运行中的测评、模型服务和下载，再升级。",
   "nodes.upgrade.err.in_progress": "该机器正在升级。",
   "nodes.upgrade.err.failed": "机器 CLI 升级失败，保持当前版本。",

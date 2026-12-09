@@ -7,12 +7,11 @@ import (
 	"os"
 )
 
-func restrictPlatformCredentialACLs(
-	_ context.Context, root string, files []string, _ savePairingConfig,
-) error {
-	if err := os.Chmod(root, 0o700); err != nil {
-		return err
-	}
+func restrictPlatformDirACL(_ context.Context, root string, _ *savePairingConfig) error {
+	return os.Chmod(root, 0o700)
+}
+
+func restrictPlatformFileACLs(_ context.Context, files []string, _ savePairingConfig) error {
 	for _, p := range files {
 		if err := os.Chmod(p, 0o600); err != nil {
 			return err

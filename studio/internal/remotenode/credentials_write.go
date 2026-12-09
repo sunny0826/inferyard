@@ -131,23 +131,44 @@ func CurrentWindowsSID(ctx context.Context, runner CommandRunner) (string, error
 	return ParseWindowsSIDOutput(string(out))
 }
 
-func restrictWindowsCredentialACLs(
-	ctx context.Context, root string, files []string, runner CommandRunner, sid string,
-) error {
-	if runner == nil {
-		runner = defaultCommandRunner
+func effectiveACLRunner(cfg savePairingConfig) CommandRunner {
+	if cfg.runner != nil {
+		return cfg.runner
 	}
+	return defaultCommandRunner
+}
+
+func resolveWindowsACLSID(ctx context.Context, runner CommandRunner, cfg *savePairingConfig) (string, error) {
+	if cfg.sid != "" {
+		return cfg.sid, nil
+	}
+	resolved, err := CurrentWindowsSID(ctx, runner)
+	if err != nil {
+		return "", err
+	}
+	cfg.sid = resolved
+	return resolved, nil
+}
+
+func restrictWindowsDirACL(ctx context.Context, root string, cfg *savePairingConfig) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if sid == "" {
-		resolved, err := CurrentWindowsSID(ctx, runner)
-		if err != nil {
-			return err
-		}
-		sid = resolved
+	runner := effectiveACLRunner(*cfg)
+	sid, err := resolveWindowsACLSID(ctx, runner, cfg)
+	if err != nil {
+		return err
 	}
-	if err := runWindowsACL(ctx, runner, root, sid, true); err != nil {
+	return runWindowsACL(ctx, runner, root, sid, true)
+}
+
+func restrictWindowsFileACLs(ctx context.Context, files []string, cfg savePairingConfig) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runner := effectiveACLRunner(cfg)
+	sid, err := resolveWindowsACLSID(ctx, runner, &cfg)
+	if err != nil {
 		return err
 	}
 	for _, file := range files {
@@ -340,6 +361,10 @@ func writeAndRestrictCredentials(
 		return err
 	}
 	cfgJSON = append(cfgJSON, '\n')
+	ctx := context.Background()
+	if err := applyDirACL(ctx, root, &cfgOpts); err != nil {
+		return err
+	}
 	contents := [][]byte{
 		[]byte(resp.CACertPEM),
 		[]byte(resp.ClientCertPEM),
@@ -351,17 +376,27 @@ func writeAndRestrictCredentials(
 			return err
 		}
 	}
-	return applyCredentialACLs(context.Background(), root, paths, cfgOpts)
+	return applyFileACLs(ctx, paths, cfgOpts)
 }
 
-func applyCredentialACLs(ctx context.Context, root string, files []string, cfg savePairingConfig) error {
+func applyDirACL(ctx context.Context, root string, cfg *savePairingConfig) error {
 	if cfg.goos == "windows" {
-		return restrictWindowsCredentialACLs(ctx, root, files, cfg.runner, cfg.sid)
+		return restrictWindowsDirACL(ctx, root, cfg)
 	}
 	if cfg.goos != "" {
 		return nil
 	}
-	return restrictPlatformCredentialACLs(ctx, root, files, cfg)
+	return restrictPlatformDirACL(ctx, root, cfg)
+}
+
+func applyFileACLs(ctx context.Context, files []string, cfg savePairingConfig) error {
+	if cfg.goos == "windows" {
+		return restrictWindowsFileACLs(ctx, files, cfg)
+	}
+	if cfg.goos != "" {
+		return nil
+	}
+	return restrictPlatformFileACLs(ctx, files, cfg)
 }
 
 func rollbackFiles(paths []string) {

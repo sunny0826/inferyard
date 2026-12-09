@@ -62,43 +62,66 @@ func TestAutostartManifestsRenderAllPlatformsWithoutHostSideEffects(t *testing.T
 		}
 	}
 
-	// 2. Linux systemd unit + escaping + newline rejection.
-	specialDir := filepath.Join(root, `dir with "quote" %pct\slash`)
+	// 2. Linux systemd unit + unquoted WorkingDirectory + ExecStart escaping + validation.
+	plainUnit, err := RenderSystemdUnit("/tmp/isolated-node", []string{"/opt/inferyard/inferyardd", "node", "connect", "--state-dir", "/tmp/isolated-node"})
+	if err != nil {
+		t.Fatalf("RenderSystemdUnit(plain): %v", err)
+	}
+	if !strings.Contains(plainUnit, "\nWorkingDirectory=/tmp/isolated-node\n") || strings.Contains(plainUnit, `WorkingDirectory="`) {
+		t.Fatalf("plain WorkingDirectory must be unquoted:\n%s", plainUnit)
+	}
+	pctSpaceDir := "/tmp/my state 100% dir"
+	pctUnit, err := RenderSystemdUnit(pctSpaceDir, []string{"/opt/inferyard/inferyardd", "node", "connect", "--state-dir", pctSpaceDir})
+	if err != nil {
+		t.Fatalf("RenderSystemdUnit(space+pct): %v", err)
+	}
+	if !strings.Contains(pctUnit, "\nWorkingDirectory=/tmp/my state 100%% dir\n") || strings.Contains(pctUnit, `WorkingDirectory="`) {
+		t.Fatalf("WorkingDirectory with spaces and %% must be unquoted with %%%%:\n%s", pctUnit)
+	}
+	specialDir := `/tmp/dir with "quote" %pct\slash`
 	unit, err := RenderSystemdUnit(specialDir, []string{`/opt/my "bin"/inferyardd`, "node", "connect", "--state-dir", specialDir})
 	if err != nil {
-		t.Fatalf("RenderSystemdUnit: %v", err)
+		t.Fatalf("RenderSystemdUnit(special): %v", err)
 	}
 	if !strings.Contains(unit, `\"quote\"`) || !strings.Contains(unit, `%%pct\\slash`) {
-		t.Fatalf("systemd unit escaping failed:\n%s", unit)
+		t.Fatalf("systemd ExecStart escaping failed:\n%s", unit)
+	}
+	if !strings.Contains(unit, "\nWorkingDirectory=/tmp/dir with \"quote\" %%pct\\slash\n") {
+		t.Fatalf("systemd WorkingDirectory escaping failed:\n%s", unit)
 	}
 	for _, bad := range []string{"bad\nline", "bad\rline", "bad\x00nul"} {
-		if _, err := RenderSystemdUnit(stateDir, []string{bad}); err == nil {
-			t.Fatalf("RenderSystemdUnit must reject %q", bad)
+		if _, err := RenderSystemdUnit("/tmp/isolated-node", []string{bad}); err == nil {
+			t.Fatalf("RenderSystemdUnit must reject ExecStart %q", bad)
 		}
-		if _, err := RenderSystemdUnit(bad, explicitCmd); err == nil {
-			t.Fatalf("RenderSystemdUnit must reject bad WorkingDirectory %q", bad)
+	}
+	for _, badDir := range []string{"", "relative/dir", " /tmp/leading", "/tmp/trailing ", "/tmp/bad\nline", "/tmp/bad\rline", "/tmp/bad\x00nul"} {
+		if _, err := RenderSystemdUnit(badDir, explicitCmd); err == nil {
+			t.Fatalf("RenderSystemdUnit must reject WorkingDirectory %q", badDir)
 		}
 	}
 
-	sdDir := filepath.Join(root, "systemd")
-	sdMgr := &AutostartManager{
-		StateDir:    stateDir,
-		GOOS:        "linux",
-		Directories: map[string]string{"systemd": sdDir},
-	}
-	sdRes, err := sdMgr.Install(context.Background(), AutostartInstallOptions{Activate: false, Command: explicitCmd})
-	if err != nil {
-		t.Fatalf("systemd Install(activate=false): %v", err)
-	}
-	if sdRes.Mode != "systemd_user" || sdRes.Path != filepath.Join(sdDir, SystemdUnitFilename) {
-		t.Fatalf("unexpected systemd result: %+v", sdRes)
-	}
-	sdBody, _ := os.ReadFile(sdRes.Path)
-	if !strings.Contains(string(sdBody), `"/opt/inferyard/inferyardd" "node" "connect"`) {
-		t.Fatalf("unexpected systemd unit body:\n%s", string(sdBody))
+	if runtime.GOOS != "windows" {
+		sdDir := filepath.Join(root, "systemd")
+		sdMgr := &AutostartManager{
+			StateDir:    stateDir,
+			GOOS:        "linux",
+			Directories: map[string]string{"systemd": sdDir},
+		}
+		sdRes, err := sdMgr.Install(context.Background(), AutostartInstallOptions{Activate: false, Command: explicitCmd})
+		if err != nil {
+			t.Fatalf("systemd Install(activate=false): %v", err)
+		}
+		if sdRes.Mode != "systemd_user" || sdRes.Path != filepath.Join(sdDir, SystemdUnitFilename) {
+			t.Fatalf("unexpected systemd result: %+v", sdRes)
+		}
+		sdBody, _ := os.ReadFile(sdRes.Path)
+		if !strings.Contains(string(sdBody), `"/opt/inferyard/inferyardd" "node" "connect"`) ||
+			!strings.Contains(string(sdBody), "\nWorkingDirectory="+stateDir+"\n") {
+			t.Fatalf("unexpected systemd unit body:\n%s", string(sdBody))
+		}
 	}
 
-	// 3. Linux fallback script + POSIX shell quoting.
+	// 3. Linux fallback script + POSIX shell quoting + JSON {pid,start_ticks} identity.
 	fbDir := filepath.Join(root, "fallback")
 	fbMgr := &AutostartManager{
 		StateDir:    stateDir,
@@ -113,13 +136,18 @@ func TestAutostartManifestsRenderAllPlatformsWithoutHostSideEffects(t *testing.T
 		t.Fatalf("unexpected fallback result: %+v", fbRes)
 	}
 	fbBody, _ := os.ReadFile(fbRes.Path)
-	if !strings.HasPrefix(string(fbBody), "#!/bin/sh\n") || !strings.Contains(string(fbBody), "/opt/inferyard/inferyardd node connect --state-dir") {
-		t.Fatalf("unexpected fallback script:\n%s", string(fbBody))
+	fbText := string(fbBody)
+	if !strings.HasPrefix(fbText, "#!/bin/sh\n") ||
+		!strings.Contains(fbText, "/opt/inferyard/inferyardd node connect --state-dir") ||
+		!strings.Contains(fbText, `"start_ticks"`) ||
+		strings.Contains(fbText, "echo $! >") {
+		t.Fatalf("unexpected fallback script:\n%s", fbText)
 	}
 	if runtime.GOOS != "windows" {
 		if out, err := exec.Command("sh", "-n", fbRes.Path).CombinedOutput(); err != nil {
 			t.Fatalf("sh -n fallback script failed: %v\n%s", err, string(out))
 		}
+		verifyFallbackScriptParsers(t, fbText)
 	}
 
 	// 4. Windows registry_run command + quoting + env override.
@@ -197,8 +225,11 @@ func TestAutostartActivateUninstallAndLinuxPIDCleanup(t *testing.T) {
 		}
 	})
 
-	// 2. Linux systemd fallback on non-explicit error + PID cleanup (JSON and plain int) + safety guards.
+	// 2. Linux systemd fallback on non-explicit error + verified JSON PID cleanup + no blind kill.
 	t.Run("linux_fallback_and_pid_cleanup", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("linux systemd/fallback test requires POSIX paths")
+		}
 		stateDir := filepath.Join(t.TempDir(), "state")
 		xdgDir := filepath.Join(t.TempDir(), "xdg")
 		t.Setenv("XDG_CONFIG_HOME", xdgDir)
@@ -230,25 +261,9 @@ func TestAutostartActivateUninstallAndLinuxPIDCleanup(t *testing.T) {
 			t.Fatalf("failed systemd unit must be removed before fallback, err=%v", err)
 		}
 
-		// Spawn a real helper subprocess and verify plain-integer agent.pid is terminated on Uninstall.
-		procPlain := startStandaloneEchoProc(t)
 		pidPath := filepath.Join(stateDir, AgentPIDFilename)
-		if err := os.WriteFile(pidPath, []byte(strconv.FormatInt(procPlain.pid, 10)+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := mgr.Uninstall(context.Background(), true); err != nil {
-			t.Fatalf("Uninstall(plain pid): %v", err)
-		}
-		select {
-		case <-procPlain.exited:
-		case <-time.After(4 * time.Second):
-			t.Fatalf("expected plain-int agent.pid subprocess %d to be terminated", procPlain.pid)
-		}
-		if _, err := os.Stat(pidPath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("expected agent.pid removed, err=%v", err)
-		}
 
-		// Spawn another subprocess and verify JSON {"pid":..., "start_ticks":...} agent.pid is terminated.
+		// (a) Verified JSON {"pid":..., "start_ticks":...} -> Uninstall terminates helper & removes agent.pid.
 		procJSON := startStandaloneEchoProc(t)
 		if err := writeAtomicPrivateJSON(pidPath, proctree.Identity{PID: procJSON.pid, StartTicks: procJSON.startTicks}); err != nil {
 			t.Fatal(err)
@@ -261,11 +276,47 @@ func TestAutostartActivateUninstallAndLinuxPIDCleanup(t *testing.T) {
 		case <-time.After(4 * time.Second):
 			t.Fatalf("expected JSON agent.pid subprocess %d to be terminated", procJSON.pid)
 		}
+		if _, err := os.Stat(pidPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected agent.pid removed, err=%v", err)
+		}
 
-		// Safety guard: PID <= 1 and os.Getpid() must never be targeted.
-		for _, guardContent := range []string{"1\n", "0\n", fmt.Sprintf("%d\n", os.Getpid())} {
+		// (b) Legacy plain integer agent.pid -> Uninstall deletes agent.pid WITHOUT killing unrelated process.
+		procPlain := startStandaloneEchoProc(t)
+		if err := os.WriteFile(pidPath, []byte(strconv.FormatInt(procPlain.pid, 10)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mgr.Uninstall(context.Background(), true); err != nil {
+			t.Fatalf("Uninstall(plain pid): %v", err)
+		}
+		if _, err := os.Stat(pidPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected legacy plain agent.pid removed, err=%v", err)
+		}
+		assertProcStillAlive(t, procPlain, "legacy plain-int agent.pid")
+
+		// (c) Mismatched start_ticks -> Uninstall deletes agent.pid WITHOUT killing unrelated process.
+		procMismatch := startStandaloneEchoProc(t)
+		if err := writeAtomicPrivateJSON(pidPath, proctree.Identity{PID: procMismatch.pid, StartTicks: procMismatch.startTicks + 1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mgr.Uninstall(context.Background(), true); err != nil {
+			t.Fatalf("Uninstall(mismatched ticks): %v", err)
+		}
+		if _, err := os.Stat(pidPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected mismatched agent.pid removed, err=%v", err)
+		}
+		assertProcStillAlive(t, procMismatch, "mismatched start_ticks agent.pid")
+
+		// Safety guard: plain ints, PID <= 1, os.Getpid(), and start_ticks <= 0 must be refused.
+		for _, guardContent := range []string{
+			"1\n",
+			"0\n",
+			fmt.Sprintf("%d\n", os.Getpid()),
+			`{"pid":1,"start_ticks":100}`,
+			fmt.Sprintf(`{"pid":%d,"start_ticks":100}`, os.Getpid()),
+			`{"pid":99999,"start_ticks":0}`,
+		} {
 			_ = os.WriteFile(pidPath, []byte(guardContent), 0o600)
-			if _, ok := readAgentPIDIdentity(pidPath, true); ok {
+			if _, ok := readAgentPIDIdentity(pidPath); ok {
 				t.Fatalf("readAgentPIDIdentity must refuse %q", guardContent)
 			}
 		}
@@ -374,5 +425,58 @@ func TestSupportedInferyarddTargetsCoversAllReleasePlatforms(t *testing.T) {
 	}
 	if !slices.Equal(SupportedInferyarddTargets, want) {
 		t.Fatalf("SupportedInferyarddTargets = %v, want %v", SupportedInferyarddTargets, want)
+	}
+}
+
+func assertProcStillAlive(t *testing.T, proc *standaloneEchoProc, label string) {
+	t.Helper()
+	select {
+	case <-proc.exited:
+		t.Fatalf("%s must NOT terminate unrelated subprocess %d", label, proc.pid)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if same, err := (proctree.Ops{}).SameProcess(proctree.Identity{PID: proc.pid, StartTicks: proc.startTicks}); err != nil || !same {
+		t.Fatalf("%s expected subprocess %d to stay alive, same=%v err=%v", label, proc.pid, same, err)
+	}
+}
+
+func verifyFallbackScriptParsers(t *testing.T, script string) {
+	t.Helper()
+	// Extract the two awk lines from the rendered script and exercise them on synthetic fixtures.
+	var statLine, pidLine string
+	for _, line := range strings.Split(script, "\n") {
+		if strings.Contains(line, `"/proc/$1/stat"`) && strings.Contains(line, "awk") {
+			statLine = strings.Replace(strings.TrimSpace(line), `"/proc/$1/stat"`, `"$1"`, 1)
+		}
+		if strings.Contains(line, "OLD_ID=") {
+			pidLine = strings.TrimSpace(line)
+		}
+	}
+	if statLine == "" || pidLine == "" {
+		t.Fatalf("rendered fallback script missing expected stat/pid parsers:\n%s", script)
+	}
+	dir := t.TempDir()
+	// Valid /proc/pid/stat with spaces and nested ')' in comm; field 20 after ')' is 987654.
+	validStat := filepath.Join(dir, "valid.stat")
+	_ = os.WriteFile(validStat, []byte("4321 (my (agent) 1) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 987654 20\n"), 0o600)
+	if out, err := exec.Command("sh", "-c", statLine, "sh", validStat).Output(); err != nil || strings.TrimSpace(string(out)) != "987654" {
+		t.Fatalf("stat awk parser valid = (%q, %v), want 987654", string(out), err)
+	}
+	// Zombie state 'Z' must be rejected.
+	zombieStat := filepath.Join(dir, "zombie.stat")
+	_ = os.WriteFile(zombieStat, []byte("4321 (agent) Z 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 987654 20\n"), 0o600)
+	if out, err := exec.Command("sh", "-c", statLine, "sh", zombieStat).Output(); err == nil || strings.TrimSpace(string(out)) != "" {
+		t.Fatalf("stat awk parser must reject zombie, got (%q, %v)", string(out), err)
+	}
+	// JSON agent.pid parses cleanly; plain integer returns empty.
+	jsonPID := filepath.Join(dir, "json.pid")
+	_ = os.WriteFile(jsonPID, []byte("{\n  \"pid\": 4321,\n  \"start_ticks\": 987654\n}\n"), 0o600)
+	if out, err := exec.Command("sh", "-c", "PID_FILE=\"$1\"; "+pidLine+"; printf '%s' \"$OLD_ID\"", "sh", jsonPID).Output(); err != nil || string(out) != "4321 987654" {
+		t.Fatalf("pid json awk parser = (%q, %v), want '4321 987654'", string(out), err)
+	}
+	plainPID := filepath.Join(dir, "plain.pid")
+	_ = os.WriteFile(plainPID, []byte("4321\n"), 0o600)
+	if out, err := exec.Command("sh", "-c", "PID_FILE=\"$1\"; "+pidLine+"; printf '%s' \"$OLD_ID\"", "sh", plainPID).Output(); err != nil || string(out) != "" {
+		t.Fatalf("pid json awk parser must ignore plain int, got (%q, %v)", string(out), err)
 	}
 }

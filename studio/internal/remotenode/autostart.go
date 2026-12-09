@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -390,7 +389,7 @@ func (m *AutostartManager) uninstallLinux(
 		if _, statErr := os.Lstat(servicePath); statErr == nil {
 			_ = m.runCommand(ctx, []string{"systemctl", "--user", "disable", "--now", filepath.Base(servicePath)})
 		}
-		stopBackgroundAgentPID(ctx, stateDir, true)
+		stopBackgroundAgentPID(ctx, stateDir)
 	}
 	_ = os.Remove(servicePath)
 	_ = os.Remove(scriptPath)
@@ -404,7 +403,7 @@ func (m *AutostartManager) uninstallWindows(
 	if activate {
 		_ = m.runCommand(ctx, []string{"reg", "delete", key, "/v", WindowsRunValue, "/f"})
 		if runtime.GOOS == "windows" {
-			stopBackgroundAgentPID(ctx, stateDir, false)
+			stopBackgroundAgentPID(ctx, stateDir)
 		} else {
 			_ = os.Remove(filepath.Join(stateDir, AgentPIDFilename))
 		}
@@ -412,7 +411,7 @@ func (m *AutostartManager) uninstallWindows(
 	return nil
 }
 
-func readAgentPIDIdentity(pidPath string, allowPlainInt bool) (proctree.Identity, bool) {
+func readAgentPIDIdentity(pidPath string) (proctree.Identity, bool) {
 	info, err := os.Lstat(pidPath)
 	if err != nil || isLinkOrReparse(info) || !info.Mode().IsRegular() {
 		return proctree.Identity{}, false
@@ -421,14 +420,7 @@ func readAgentPIDIdentity(pidPath string, allowPlainInt bool) (proctree.Identity
 	if err != nil {
 		return proctree.Identity{}, false
 	}
-	selfPID := int64(os.Getpid())
-	if id, ok := parseAgentPIDJSON(raw, selfPID); ok {
-		return id, true
-	}
-	if !allowPlainInt {
-		return proctree.Identity{}, false
-	}
-	return parseAgentPIDPlainInt(raw, selfPID)
+	return parseAgentPIDJSON(raw, int64(os.Getpid()))
 }
 
 func parseAgentPIDJSON(raw []byte, selfPID int64) (proctree.Identity, bool) {
@@ -445,24 +437,12 @@ func parseAgentPIDJSON(raw []byte, selfPID int64) (proctree.Identity, bool) {
 	return proctree.Identity{PID: doc.PID, StartTicks: doc.StartTicks}, true
 }
 
-func parseAgentPIDPlainInt(raw []byte, selfPID int64) (proctree.Identity, bool) {
-	pid, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
-	if err != nil || pid <= 1 || pid == selfPID {
-		return proctree.Identity{}, false
-	}
-	ticks, err := proctree.StartTicks(pid)
-	if err != nil || ticks <= 0 {
-		return proctree.Identity{}, false
-	}
-	return proctree.Identity{PID: pid, StartTicks: ticks}, true
-}
-
-func stopBackgroundAgentPID(ctx context.Context, stateDir string, allowPlainInt bool) {
+func stopBackgroundAgentPID(ctx context.Context, stateDir string) {
 	pidPath := filepath.Join(stateDir, AgentPIDFilename)
 	if _, err := os.Lstat(pidPath); errors.Is(err, os.ErrNotExist) {
 		return
 	}
-	if id, ok := readAgentPIDIdentity(pidPath, allowPlainInt); ok {
+	if id, ok := readAgentPIDIdentity(pidPath); ok {
 		store := NewReceiptStore(ReceiptStoreOptions{StateDir: stateDir})
 		_ = store.terminateVerifiedProcess(ctx, id.PID, id.StartTicks, agentPIDStopTimeout)
 	}

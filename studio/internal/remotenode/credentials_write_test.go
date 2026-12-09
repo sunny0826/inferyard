@@ -45,15 +45,31 @@ func TestSavePairingNoOverwriteWindowsACLAndRollback(t *testing.T) {
 		t.Fatal("expected newline in SID to be rejected")
 	}
 
-	// 2. SavePairing with simulated Windows ACL runner invokes whoami + 5 icacls calls.
+	// 2. SavePairing with simulated Windows ACL runner tightens directory ACL BEFORE writing private keys.
 	stateDir := filepath.Join(t.TempDir(), "win-acl")
 	var calls [][]string
+	dirACLApplied := false
 	_, err = SavePairing(stateDir, resp, bundle.caSPKIHex, "windows",
 		WithACLGOOS("windows"),
 		WithACLRunner(func(_ context.Context, argv []string) ([]byte, error) {
 			calls = append(calls, slices.Clone(argv))
 			if argv[0] == "whoami" {
 				return []byte("\"HOST\\u\",\"S-1-5-21-999\"\r\n"), nil
+			}
+			if argv[0] == "icacls" && strings.HasSuffix(argv[4], ":(OI)(CI)F") {
+				dirACLApplied = true
+				for _, name := range secretCredentialNames {
+					if _, statErr := os.Lstat(filepath.Join(stateDir, name)); !errors.Is(statErr, os.ErrNotExist) {
+						t.Errorf("directory icacls must run BEFORE %s is written (statErr=%v)", name, statErr)
+					}
+				}
+			} else if argv[0] == "icacls" && strings.HasSuffix(argv[4], ":F") {
+				if !dirACLApplied {
+					t.Errorf("file icacls for %s ran before directory icacls", argv[1])
+				}
+				if _, statErr := os.Lstat(argv[1]); statErr != nil {
+					t.Errorf("file icacls target %s must exist on disk: %v", argv[1], statErr)
+				}
 			}
 			return nil, nil
 		}),
