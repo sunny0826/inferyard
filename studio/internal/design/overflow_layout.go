@@ -159,18 +159,20 @@ func CompactTimestamp(c *ui.Context, full string, fontSize float32, availW float
 }
 
 // TruncateCodeGroups keeps leading and trailing whole groups of a hash, UUID, key,
-// or dashed identifier, dropping whole middle groups rather than splitting a group.
+// or delimited identifier, dropping whole middle groups rather than splitting a group.
 func TruncateCodeGroups(s string, keepHead, keepTail int) string {
 	trimmed := strings.TrimSpace(s)
-	if trimmed == "" {
-		return ""
+	if trimmed == "" || keepHead <= 0 || keepTail <= 0 {
+		return trimmed
 	}
-	if strings.ContainsRune(trimmed, '-') {
-		parts := strings.Split(trimmed, "-")
-		if len(parts) > keepHead+keepTail && keepHead > 0 && keepTail > 0 {
-			head := strings.Join(parts[:keepHead], "-")
-			tail := strings.Join(parts[len(parts)-keepTail:], "-")
-			return head + "…" + tail
+	for _, sep := range []string{"-", ":", " "} {
+		if strings.Contains(trimmed, sep) {
+			parts := strings.Split(trimmed, sep)
+			if len(parts) > keepHead+keepTail {
+				head := strings.Join(parts[:keepHead], sep)
+				tail := strings.Join(parts[len(parts)-keepTail:], sep)
+				return head + "…" + tail
+			}
 		}
 	}
 	runes := []rune(trimmed)
