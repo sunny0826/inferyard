@@ -73,20 +73,20 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(rec)
 	compactListRowCard(c, "bench-sweep-"+rec.ID, func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Leading: func() { s.renderSweepRecordIcon(c, rec, 32, 16, iconR) },
-			Title:   title, Subtitle: sub,
+			Leading:        func() { s.renderSweepRecordIcon(c, rec, 32, 16, iconR) },
+			Title:          title,
+			Subtitle:       sub,
+			MiddleTruncate: true,
 			Trailing: func() {
-				hCenter(c, t.Density.Tight, func() {
-					if !multiEngineCombo && singleEngine != "" {
-						computeBackendBadge(c, s.engineComputeBackendByName(singleEngine))
-					}
-					smBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOutline)
-					smBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeDot).MinWidth(sweepStateBadgeMinWidth(c))
-					if rec.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(rec) {
-						outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").
-							OnClick(func() { s.continueSweep(rec.ID, false) })
-					}
-				})
+				if !multiEngineCombo && singleEngine != "" {
+					computeBackendBadge(c, s.engineComputeBackendByName(singleEngine))
+				}
+				smBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOutline)
+				smBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeDot).MinWidth(sweepStateBadgeMinWidth(c))
+				if rec.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(rec) {
+					outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").
+						OnClick(func() { s.continueSweep(rec.ID, false) })
+				}
 			},
 			OnClick: func() { s.openSweep(rec.ID) },
 		}
@@ -165,7 +165,7 @@ func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRec
 
 	engHint, iconR := s.engineIconHint(cmp.Or(engine, family)), concentricRadius(radius, t.Density.Tight)
 	ui.Box(c).FillWidth().Padding(t.Density.Tight, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
-		strip := ui.Column(c.Key("bench-sweep-trial-"+rec.ID)).FillWidth().Gap(t.Density.Tight).
+		strip := ui.Column(c.Key("bench-sweep-trial-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.Tight).
 			Padding(t.Density.Row, t.Density.Stack).Radius(radius).Label(headingText).
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Role(ui.RoleButton).Focusable().OnClick(func() {
 			if liveTask != nil {
@@ -177,32 +177,49 @@ func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRec
 		if strip.Hovered() {
 			strip.Background(t.Color.SurfaceHover)
 		}
+		wrapTrailing := compactForWidth(c, containerWidth(c, strip, 0), 560)
+		var headEl, subEl ui.Element
 		strip.Children(func() {
-			hRow(c, t.Density.Row, func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				engineIconBox(c, engHint, 24, iconR)
-				vGrow(c, 2, func() {
-					ui.Text(c, headingText).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).SingleLine()
-					ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
-						if sub != "" {
-							captionNum(c, sub).SingleLine()
-						}
+				ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					minTitleW := pick(wrapTrailing, float32(180), float32(140))
+					ui.Column(c).Grow(1).MinWidth(minTitleW).Gap(2).Children(func() {
+						headEl = ui.Text(c, headingText).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
+						ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+							if sub != "" {
+								subEl = captionNum(c, sub).MinWidth(0).SingleLine()
+							}
+						})
 					})
-				})
-				hShrink(c, t.Density.Tight, func() {
-					computeBackendBadge(c, taskBackend)
-					if exclusivity != "" {
-						exclusivityBadge(c, exclusivity)
-					}
-					ui.Box(c).MinWidth(taskStatusBadgeMinWidth(c)).MinHeight(badgeRowMinHeight(c)).Shrink(0).
-						AlignItems(ui.End).Justify(ui.Center).Children(func() {
-						if statusLabel != "" {
-							smBadge(c, statusLabel, statusKind, badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
+					ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+						computeBackendBadge(c, taskBackend)
+						if exclusivity != "" {
+							exclusivityBadge(c, exclusivity)
 						}
+						ui.Box(c).MinWidth(taskStatusBadgeMinWidth(c)).MinHeight(badgeRowMinHeight(c)).Shrink(0).
+							AlignItems(ui.End).Justify(ui.Center).Children(func() {
+							if statusLabel != "" {
+								smBadge(c, statusLabel, statusKind, badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
+							}
+						})
 					})
 				})
 			})
 			progressBar(c, liveProgress, headingText).Height(3)
 		})
+		var tips []string
+		if isElementTextTruncated(c, headEl, headingText, headingText, t.Type.Caption, 700) {
+			tips = append(tips, headingText)
+		}
+		if sub != "" && isElementTextTruncated(c, subEl, sub, sub, t.Type.Caption, 400) {
+			tips = append(tips, sub)
+		}
+		if len(tips) > 0 {
+			fullTip := strings.Join(tips, "\n")
+			strip.Description(fullTip)
+			studioTooltip(c, strip, fullTip)
+		}
 	})
 }
 

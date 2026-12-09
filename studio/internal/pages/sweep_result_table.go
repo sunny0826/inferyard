@@ -29,7 +29,32 @@ func (s *viewState) computeSweepTableLayout(c *ui.Context) sweepTableLayout {
 	t := tokens(c)
 	padX, colGap, rem := t.Card.Padding, t.Density.Row, c.Theme().Rem(1)
 	roundW := func(floor, mult float32) float32 { return max(floor, float32(math.Round(float64(rem*mult)))) }
-	idxW, statusW, passW, speedW, memW, toggleW := roundW(42, 3.4), roundW(82, 6.6), roundW(108, 8.8), roundW(102, 8.4), roundW(72, 6.0), float32(28)
+	idxW := max(roundW(42, 3.4), tabularSampleWidth(c, "#999", t.Type.Caption, 700)+18)
+
+	badgeFont := c.Theme().Rem(.86)
+	statusExtra := max(t.Density.Row*2+6, 12+t.Density.Tight+4)
+	var maxStatusSample float32
+	for _, sample := range []string{
+		sweepItemStatusLabelFor(c, core.SweepItemRunning),
+		sweepItemStatusLabelFor(c, core.SweepItemDone),
+		sweepItemStatusLabelFor(c, core.SweepItemFailed),
+		sweepItemStatusLabelFor(c, core.SweepItemExcluded),
+		sweepItemStatusLabelFor(c, core.SweepItemSkipped),
+		sweepItemStatusLabelFor(c, core.SweepItemPending),
+		tr(c, "sweep.result.below_floor"),
+		tr(c, "sweep.result.unranked"),
+		tr(c, "sweep.result.interfered"),
+	} {
+		if w := tabularSampleWidth(c, sample, badgeFont, 400); w > maxStatusSample {
+			maxStatusSample = w
+		}
+	}
+	statusW := max(roundW(96, 7.6), maxStatusSample+statusExtra)
+	passSampleW := 6 + 5 + tabularSampleWidth(c, "100.0%", t.Type.Caption, 600) + 5 + tabularSampleWidth(c, "1000/1000", t.Type.ShellLabel, 400) + 4
+	passW := max(roundW(120, 9.6), passSampleW)
+	speedW := max(roundW(112, 9.0), tabularSampleWidth(c, "1024.00 tok/s", t.Type.Caption, 700)+4)
+	memW := max(roundW(88, 7.2), tabularSampleWidth(c, "1024.00 GiB", t.Type.Caption, 400)+4)
+	toggleW := float32(28)
 
 	availW, _ := c.Size()
 	if availW > 0 {
@@ -39,7 +64,7 @@ func (s *viewState) computeSweepTableLayout(c *ui.Context) sweepTableLayout {
 		availW -= 2*t.Density.Page + 2*padX
 	}
 	fixedW := idxW + statusW + passW + speedW + memW + toggleW + 6*colGap
-	compact := c.Preferences().TextScale > 1 || (availW > 0 && availW-fixedW < 180)
+	compact := c.Preferences().TextScale > 1 || (availW > 0 && availW-fixedW < 220*fontScaleFactor(c))
 	return sweepTableLayout{compact, padX, colGap, idxW, statusW, passW, speedW, memW, toggleW}
 }
 
@@ -116,11 +141,14 @@ func (s *viewState) renderSweepTableSection(c *ui.Context, spec sweepTableSectio
 	resolveSweepTableSelection(spec, r)
 
 	vStack(c.Key(fmt.Sprintf("sweep-section-%s-%d", spec.rec.ID, spec.kind)), t.Density.Row, func() {
-		hRow(c, t.Density.Row, func() {
-			if spec.icon != nil {
-				components.Icon(c, spec.icon).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0).Role(ui.RoleNone)
-			}
-			ui.Text(c, spec.title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
+		hWrap(c, t.Density.Row, func() {
+			ui.Row(c).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				if spec.icon != nil {
+					components.Icon(c, spec.icon).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0).Role(ui.RoleNone)
+				}
+				titleEl := ui.Text(c, spec.title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, titleEl, spec.title, spec.title, t.Type.Section, true)
+			})
 			smBadge(c, fmt.Sprintf("%d", len(spec.items)), stateNeutral, badgeSoft)
 			if spec.kind == sweepTableRound1 && len(spec.promoted) > 0 {
 				smBadge(c, trf(c, "sweep.combo.promoted_count", "count", len(spec.promoted)), stateSuccess, badgeOutline)

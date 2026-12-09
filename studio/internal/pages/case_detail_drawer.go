@@ -81,7 +81,6 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 
 	modalW := pick(winW >= 860, min(float32(940), max(float32(720), winW-80)), min(float32(640), max(float32(360), winW-80)))
 	maxModalH := min(float32(680), max(float32(340), winH-96))
-	bodyMaxH := max(float32(200), maxModalH-92)
 
 	ariaTitle := tr(c, "detail.case_drawer.title")
 	headerTitle := cmp.Or(item.CaseID, ariaTitle)
@@ -109,8 +108,8 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 			panel.Clicked()
 			panel.Children(func() {
 				s.caseModalHeader(c, headerTitle, item, func() { *open = false })
-				cardDivider(c)
-				s.caseModalBody(c, item, hasPrompt, hasResponse, showExpected, split, bodyMaxH)
+				cardDivider(c).Shrink(0)
+				s.caseModalBody(c, item, hasPrompt, hasResponse, showExpected, split, maxModalH)
 			})
 			previewEntrance(c, panel)
 		})
@@ -119,13 +118,13 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 
 func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item caseDetailItem, onClose func()) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+	ui.Row(c).FillWidth().MinWidth(0).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(t.Density.Section, t.Density.Page, t.Density.Section-2, t.Density.Page).
 		Background(t.Color.Elevated).Children(func() {
 		vGrow(c, t.Density.Tight+2, func() {
 			rowMinH := badgeRowMinHeight(c)
 			hWrap(c, t.Density.Row, func() {
-				truncText(c, headerTitle, c.Theme().Rem(1.25), 700, t.Color.FgPrimary, true).Selectable()
+				truncTextMiddle(c, headerTitle, c.Theme().Rem(1.25), 700, t.Color.FgPrimary, true).MaxWidthPercent(100).Selectable()
 				if item.StateLabel != "" {
 					smBadge(c, item.StateLabel, item.StateKind, badgeDot)
 				}
@@ -181,7 +180,7 @@ func casePromptMissingKey(isReport bool) string {
 	return pick(isReport, "detail.case_drawer.prompt_unavailable", "detail.case_drawer.prompt_missing")
 }
 
-func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt, hasResponse, showExpected, split bool, bodyMaxH float32) {
+func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt, hasResponse, showExpected, split bool, maxModalH float32) {
 	t := tokens(c)
 	if !hasPrompt && !hasResponse && !showExpected {
 		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(t.Density.Page).Children(func() {
@@ -215,13 +214,21 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 	}
 
 	if split {
-		ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(0).Children(func() {
-			ui.Column(c).Grow(42).MinWidth(0).FillHeight().Background(t.Color.Sunken).Children(func() {
+		bodyRow := ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(0)
+		bodyH := bodyRow.LayoutBounds().H
+		if bodyH <= 0 {
+			bodyH = bodyRow.Bounds().H
+		}
+		if bodyH <= 0 {
+			bodyH = max(float32(200), maxModalH*0.72)
+		}
+		bodyRow.Children(func() {
+			ui.Column(c).Grow(42).MinWidth(0).FillHeight().MinHeight(0).Background(t.Color.Sunken).Children(func() {
 				renderBody(remixicon.FileText, t.Color.FgTertiary, "detail.case_drawer.prompt_title", "detail.case_drawer.copy_prompt",
 					item.Prompt, "case-prompt-scroll-"+item.Key, t.Density.Page, t.Density.Section, t.Density.Section)
 			})
 			cardVerticalDivider(c)
-			ui.Column(c).Grow(58).MinWidth(0).FillHeight().Background(t.Color.Surface).Children(func() {
+			ui.Column(c).Grow(58).MinWidth(0).FillHeight().MinHeight(0).Background(t.Color.Surface).Children(func() {
 				if hasResponse {
 					ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 						renderBody(responseIcon, responseColor, "detail.case_drawer.response_title", "detail.case_drawer.copy_response",
@@ -234,7 +241,7 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 				if showExpected {
 					expectedBox := ui.Column(c).FillWidth().MinHeight(0).Background(t.Color.Sunken)
 					if hasResponse {
-						expectedBox.MaxHeight(max(float32(120), bodyMaxH*0.45)).Shrink(0)
+						expectedBox.MaxHeight(max(float32(96), bodyH*0.42)).Shrink(1)
 					} else {
 						expectedBox.Grow(1)
 					}

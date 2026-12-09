@@ -47,9 +47,11 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 			return
 		}
 		panel.Width(c.Theme().Space(115)).MaxWidthPercent(90).Children(func() {
-			ui.Column(c).Gap(tokens(c).Density.CardGap).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(tokens(c).Density.CardGap).Children(func() {
 				heading(c, trf(c, "dashboard.resume.heading", "id", s.resumeSource.RunId), 2)
-				ui.Text(c, displayName(s.resumeSource.Path)).Selectable().TextColor(c.Theme().TextMuted)
+				pathText := s.resumeSource.Path
+				pathEl := ui.Text(c, pathText).MinWidth(0).SingleLine().TruncateMiddle().Selectable().TextColor(c.Theme().TextMuted)
+				studioTooltipIfTruncated(c, pathEl, pathText, pathText, tokens(c).Type.Body, false)
 				endpointError, pidError := resumeErrors(s.endpoint, s.pid)
 				monoField(c, tr(c, "dashboard.resume.endpoint_label"), tr(c, "dashboard.resume.endpoint_desc"), "", endpointError, &s.endpoint)
 				monoField(c, tr(c, "dashboard.resume.pid_label"), tr(c, "dashboard.resume.pid_desc"), "", pidError, &s.pid)

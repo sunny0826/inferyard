@@ -213,12 +213,12 @@ func (w *viewState) activeRunHeader(c *ui.Context, task *core.RunTask) bool {
 				components.Icon(c, remixicon.Play).Size(15, 15).TextColor(stateColor(c, stateActive))
 			}
 			if bundleName := emptyText(task.Bundle); bundleName != "" {
-				truncText(c, bundleName, t.Type.Section, 700, t.Color.FgPrimary, false)
+				truncTextMiddle(c, bundleName, t.Type.Section, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			} else {
 				heading(c, tr(c, "dashboard.run.heading"), 3)
 			}
 			if w.model != "" {
-				truncText(c, w.model, t.Type.Caption, 400, t.Color.FgSecondary, false)
+				truncTextMiddle(c, w.model, t.Type.Caption, 400, t.Color.FgSecondary, false).MaxWidthPercent(100)
 			}
 			if w.engine != "" {
 				w.enginePill(c, w.engine)
@@ -255,14 +255,29 @@ func (w *viewState) activeRunElapsedStrip(c *ui.Context, task *core.RunTask, lab
 		if p != nil && p.Total != nil && *p.Total > 0 {
 			labelMinW = tabularSampleWidth(c, trf(c, "dashboard.run.cases_progress", "done", *p.Total, "total", *p.Total), t.Type.Body, 400)
 		}
-		ui.Box(c).MinWidth(labelMinW).Children(func() { ui.Text(c, label).FontFeatures("tnum").SingleLine() })
+		ui.Box(c).MinWidth(labelMinW).MaxWidthPercent(100).Children(func() {
+			lbl := ui.Text(c, label).FontFeatures("tnum").MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, lbl, label, label, t.Type.Body, false)
+		})
 		if elapsed != "" {
 			elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
 			captionNum(c, "· "+elapsed).MinWidth(elapsedMinW).Shrink(0).SingleLine()
 		}
 		ui.Box(c).Grow(1)
 		if p != nil && p.CurrentCaseId != nil && *p.CurrentCaseId != "" {
-			smBadge(c, trf(c, "detail.current_case", "case_id", *p.CurrentCaseId), stateActive, badgeSoft)
+			caseText := trf(c, "detail.current_case", "case_id", *p.CurrentCaseId)
+			scale := stateScale(c, stateActive)
+			pill := ui.Box(c).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Start).
+				AlignItems(ui.Center).Justify(ui.Center).
+				Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Label(caseText)
+			if c.Preferences().HighContrast {
+				pill.Background(t.Color.Surface).Border(1, scale.Border)
+			} else {
+				pill.Background(scale.SubtleBg).Border(1, ui.Color{})
+			}
+			pill.Children(func() {
+				truncTextMiddle(c, caseText, c.Theme().Rem(.86), 400, scale.Fg, true).MaxWidthPercent(100)
+			})
 		}
 		if embedBar {
 			ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Section, 700)).Shrink(0).Justify(ui.End).Children(func() {

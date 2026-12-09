@@ -27,10 +27,16 @@ func hasAnySweepAxisInput(values map[core.RunParamField]map[string]bool, custom 
 
 func (s *viewState) renderSweepBundlePill(c *ui.Context) {
 	t := tokens(c)
-	hShrink(c, t.Density.Tight, func() {
-		components.Icon(c, kubai.SlidersHorizontal).Size(13, 13).TextColor(t.Color.FgSecondary)
-		captionNum(c, trf(c, "sweep.bundle.summary", "bundle", core.SweepBundle)).SingleLine()
-	}).Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Full).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+	text := trf(c, "sweep.bundle.summary", "bundle", core.SweepBundle)
+	pill := ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+		Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Full).
+		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(text)
+	var txtEl ui.Element
+	pill.Children(func() {
+		components.Icon(c, kubai.SlidersHorizontal).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary)
+		txtEl = captionNum(c, text).MinWidth(0).SingleLine().TruncateMiddle()
+	})
+	studioTooltipIfTruncated(c, txtEl, text, text, t.Type.Caption, false)
 }
 
 func sweepCheckIndicatorSized(c *ui.Context, checked bool, boxSize, iconSize, rad float32) {
@@ -84,13 +90,15 @@ func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
 
 func sweepSectionHeader(c *ui.Context, title string, leading, trailing func()) {
 	t := tokens(c)
-	hRow(c, t.Density.Row, func() {
-		if leading != nil {
-			leading()
-		}
-		balancedText(c, title).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+	hWrap(c, t.Density.Row, func() {
+		ui.Row(c).Grow(1).MinWidth(120).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			if leading != nil {
+				leading()
+			}
+			balancedText(c, title).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+		})
 		if trailing != nil {
-			trailing()
+			ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(trailing)
 		}
 	}).Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65))
 }

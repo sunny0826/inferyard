@@ -216,12 +216,13 @@ func (s *viewState) historyView(c *ui.Context) {
 			selectableTable(&s.historyTable, func(i int) any { return filtered[i].Path }, func(i int) string { return filtered[i].RunId })
 			c.Key("history-table")
 			tableLabel := tr(c, "dashboard.history.table_label")
+			rem := c.Theme().Rem
 			pageTable(c, &s.historyTable, tableLabel, []ui.TableColumn{
-				{Title: tr(c, "common.model"), MinWidth: 210},
-				{Title: tr(c, "common.task_set"), Width: 140, MinWidth: 110},
-				{Title: tr(c, "common.status"), Width: 170, MinWidth: 130},
-				{Title: tr(c, "common.metric.score"), MinWidth: 165},
-				{Title: tr(c, "dashboard.history.col_started"), MinWidth: 155},
+				{Title: tr(c, "common.model"), MinWidth: rem(18)},
+				{Title: tr(c, "common.task_set"), MinWidth: rem(11)},
+				{Title: tr(c, "common.status"), MinWidth: rem(15)},
+				{Title: tr(c, "common.metric.score"), MinWidth: rem(13.5)},
+				{Title: tr(c, "dashboard.history.col_started"), MinWidth: rem(12.5)},
 			}, len(filtered), func(row, col int) {
 				r := filtered[row]
 				switch col {
@@ -229,27 +230,49 @@ func (s *viewState) historyView(c *ui.Context) {
 					modelTitle := historyModel(r)
 					hCenter(c, t.Density.Row, func() {
 						modelIconBox(c, s.modelIconHint(modelTitle), 22, t.Radius.XS)
-						ui.Text(c, modelTitle).Bold().SingleLine().Grow(1).MinWidth(0)
+						mdlEl := ui.Text(c, modelTitle).Bold().SingleLine().TruncateMiddle().Grow(1).MinWidth(0)
+						studioTooltipIfTruncated(c, mdlEl, modelTitle, modelTitle, t.Type.Body, true)
 						computeBackendBadge(c, emptyText(r.Backend))
-					}).MinWidth(0)
+					}).FillWidth().MinWidth(0)
 				case 1:
-					ui.Text(c, historyBundleDisplay(r)).SingleLine()
+					bundleDisp := historyBundleDisplay(r)
+					bEl := ui.Text(c, bundleDisp).MinWidth(0).SingleLine().TruncateMiddle()
+					if bundleDisp != "—" {
+						studioTooltipIfTruncated(c, bEl, bundleDisp, bundleDisp, t.Type.Body, false)
+					}
 				case 2:
-					hCenter(c, t.Density.Tight, func() {
-						smBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot)
-						if sid := lookup.sweepIDForRun(r); sid != "" && sweepHistoryBadgeClicked(c, "history-sweep-"+r.Path) {
-							openedSweepFromBadge = true
-							s.openSweepFromHistory(sid, true)
-						}
-						if s.canResumeHistoryRun(r) {
-							smBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeSoft)
-						}
-					})
+					sid, resumable := lookup.sweepIDForRun(r), s.canResumeHistoryRun(r)
+					renderBadges := func() {
+						hCenter(c, t.Density.Tight, func() {
+							smBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot)
+							if sid != "" && sweepHistoryBadgeClicked(c, "history-sweep-"+r.Path) {
+								openedSweepFromBadge = true
+								s.openSweepFromHistory(sid, true)
+							}
+							if resumable {
+								smBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeSoft)
+							}
+						}).Shrink(0)
+					}
+					if sid != "" || resumable {
+						horizontalFadeStrip(c, "hist-status-"+r.Path, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, renderBadges)
+					} else {
+						renderBadges()
+					}
 				case 3:
-					ui.Text(c, runScore(r)).FontFeatures("tnum").SingleLine()
+					scoreStr := runScore(r)
+					scoreEl := ui.Text(c, scoreStr).FontFeatures("tnum").MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, scoreEl, scoreStr, scoreStr, t.Type.Body, false)
 				case 4:
-					hRow(c, t.Density.Tight, func() {
-						ui.Text(c, historyStarted(r)).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+					fullTS := historyStarted(r)
+					tsRow := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight)
+					colAvailW := max(float32(60), containerWidth(c, tsRow, rem(12.5))-14-t.Density.Tight)
+					shownTS := compactTimestamp(c, fullTS, t.Type.Caption, colAvailW)
+					tsRow.Children(func() {
+						tsEl := ui.Text(c, shownTS).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+						if fullTS != "—" {
+							studioTooltipIfTruncated(c, tsEl, shownTS, fullTS, t.Type.Caption, false)
+						}
 						components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 					})
 				}
@@ -287,7 +310,8 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Card.Padding), materialSunken).Children(func() {
 				modelIconBox(c, s.modelIconHint(modelTitle), 36, t.Radius.SM)
 				vGrow(c, t.Density.Tight, func() {
-					ui.Text(c, modelTitle).Bold().FontSize(t.Type.CardTitle).SingleLine()
+					heroEl := ui.Text(c, modelTitle).Bold().FontSize(t.Type.CardTitle).MinWidth(0).MaxLines(2).Selectable()
+					studioTooltipIfTruncated(c, heroEl, modelTitle, modelTitle, t.Type.CardTitle, true)
 					hWrapCenter(c, t.Density.Tight, func() {
 						if bundleLabel != "—" {
 							smBadge(c, bundleLabel, stateNeutral, badgeOutline)
@@ -314,21 +338,32 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(0).Padding(t.Density.Row, t.Card.Padding), materialCard).Children(func() {
 				keyValueRow(c, tr(c, "dashboard.history.col_run_id"), run.RunId, true)
 				reportKVDivider(c)
-				modeVal := tr(c, "dashboard.history.mode_standalone")
-				switch {
-				case sweepID != "":
-					modeVal = trf(c, "sweep.history.mode", "id", sweepShortID(sweepID))
-				case s.findBatchForHistoryRun(run.Path) != nil:
-					batch := s.findBatchForHistoryRun(run.Path)
-					modeVal = trf(c, "dashboard.history.batch_header", "id", batch.BatchId, "status", aggregateStatus(batch.Runs))
-				case run.BatchId != nil && *run.BatchId != "":
-					modeVal = *run.BatchId
-				case sweepAmbiguous:
-					modeVal = tr(c, "sweep.history.mode_ambiguous")
-				case s.sweepsError != nil || s.sweepsPartial:
-					modeVal = tr(c, "sweep.history.mode_unknown")
+				if sweepID != "" {
+					modeVal := trf(c, "sweep.history.mode", "id", truncateCodeGroups(sweepID, 1, 1))
+					modeRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Start).Gap(t.Density.Section).Padding(t.Density.Tight, 0)
+					labelW := kvLabelWidthFor(c, containerWidth(c, modeRow, 0))
+					modeRow.Children(func() {
+						ui.Box(c).Width(labelW).Shrink(0).Children(func() {
+							ui.Text(c, tr(c, "dashboard.history.mode_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						})
+						valEl := ui.Text(c, modeVal).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(140).Selectable()
+						studioTooltipIfTruncated(c, valEl, modeVal, sweepID, t.Type.Body, false)
+					})
+				} else {
+					modeVal := tr(c, "dashboard.history.mode_standalone")
+					switch {
+					case s.findBatchForHistoryRun(run.Path) != nil:
+						batch := s.findBatchForHistoryRun(run.Path)
+						modeVal = trf(c, "dashboard.history.batch_header", "id", batch.BatchId, "status", aggregateStatus(batch.Runs))
+					case run.BatchId != nil && *run.BatchId != "":
+						modeVal = *run.BatchId
+					case sweepAmbiguous:
+						modeVal = tr(c, "sweep.history.mode_ambiguous")
+					case s.sweepsError != nil || s.sweepsPartial:
+						modeVal = tr(c, "sweep.history.mode_unknown")
+					}
+					keyValueRow(c, tr(c, "dashboard.history.mode_label"), modeVal, false)
 				}
-				keyValueRow(c, tr(c, "dashboard.history.mode_label"), modeVal, false)
 				reportKVDivider(c)
 				evidenceVal := sealedLabel
 				if comp := strings.TrimSpace(emptyText(run.Completeness)); comp != "" {

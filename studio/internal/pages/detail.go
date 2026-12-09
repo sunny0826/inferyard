@@ -76,7 +76,8 @@ func (s *viewState) detailTaskHeaderCard(c *ui.Context, t core.RunTask) bool {
 						ui.Text(c, locLabel).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
 					})
 				})
-				captionNum(c, t.TaskId).SingleLine().Selectable()
+				taskIDEl := captionNum(c, t.TaskId).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+				studioTooltipIfTruncated(c, taskIDEl, t.TaskId, t.TaskId, tok.Type.Caption, false)
 			})
 			wholeRound := !s.remoteView() && s.task.stage != ""
 			cancelOption := destructiveOption{
@@ -252,7 +253,7 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 				components.Icon(c, remixicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
 			}
 		})
-		truncText(c, trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId))), tok.Type.Caption, 400, tok.Color.FgPrimary, true).Grow(1)
+		truncTextMiddle(c, trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId))), tok.Type.Caption, 400, tok.Color.FgPrimary, true).Grow(1).MaxWidthPercent(100)
 		detailOutcomeBadges(c, passCount, failCount, p.Total)
 	})
 
@@ -268,13 +269,14 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRun
 			trf(c, "detail.table.page_status", "page", page+1, "totalPages", pages, "count", len(p.Cases)),
 			tr(c, "common.pagination.prev_cases"), tr(c, "common.pagination.next_cases"), tok.Control.MD)
 	})
+	rem := c.Theme().Rem
 	columns := []ui.TableColumn{
-		{Title: tr(c, "common.col.case"), MinWidth: 160},
-		{Title: tr(c, "common.status"), MinWidth: 108},
-		{Title: tr(c, "common.col.category"), MinWidth: 96},
-		{Title: tr(c, "common.col.quality"), MinWidth: 88},
-		{Title: tr(c, "common.duration"), MinWidth: 88},
-		{Title: tr(c, "detail.col.error_category"), MinWidth: 132},
+		{Title: tr(c, "common.col.case"), MinWidth: rem(14)},
+		{Title: tr(c, "common.status"), MinWidth: rem(9.5)},
+		{Title: tr(c, "common.col.category"), MinWidth: rem(11.5)},
+		{Title: tr(c, "common.col.quality"), MinWidth: rem(7.5)},
+		{Title: tr(c, "common.duration"), MinWidth: rem(6.5)},
+		{Title: tr(c, "detail.col.error_category"), MinWidth: rem(12)},
 	}
 	selectableTable(&s.casesTable, func(i int) any { return visibleCases[i].CaseId }, func(i int) string { return visibleCases[i].CaseId })
 	tableLabel, loc := tr(c, "detail.cases_table_label"), contextLocale(c)
@@ -284,7 +286,8 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRun
 			item := visibleCases[row]
 			switch col {
 			case 0:
-				ui.Text(c, item.CaseId).FontFeatures("tnum").SingleLine().Selectable()
+				caseEl := ui.Text(c, item.CaseId).FontFeatures("tnum").MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+				studioTooltipIfTruncated(c, caseEl, item.CaseId, item.CaseId, tok.Type.Body, false)
 			case 1:
 				live := taskRunning && (item.State == "running" || item.State == "starting")
 				inlineBadge(c, stateLabelFor(loc, item.State), caseStateKind(item.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: live})
@@ -293,7 +296,11 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRun
 				if item.Category != nil {
 					rawCat = categoryLabelFor(c, *item.Category)
 				}
-				ui.Text(c, pick(rawCat != "", rawCat, "—")).TextColor(pick(rawCat != "", tok.Color.FgSecondary, tok.Color.FgTertiary)).SingleLine().Selectable()
+				catDisp := pick(rawCat != "", rawCat, "—")
+				catEl := ui.Text(c, catDisp).TextColor(pick(rawCat != "", tok.Color.FgSecondary, tok.Color.FgTertiary)).MinWidth(0).SingleLine().Selectable()
+				if rawCat != "" {
+					studioTooltipIfTruncated(c, catEl, catDisp, rawCat, tok.Type.Body, false)
+				}
 			case 3:
 				qText := caseQualityFor(c, item)
 				ui.Row(c).MinHeight(rowCellMinH).AlignItems(ui.Center).Children(func() {
@@ -309,15 +316,22 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRun
 					}
 				})
 			case 4:
-				ui.Text(c, formatDurationMs(item.DurationMs)).FontFeatures("tnum").
-					TextColor(pick(item.DurationMs != nil, tok.Color.FgPrimary, tok.Color.FgTertiary)).SingleLine().Selectable()
+				durText := formatDurationMs(item.DurationMs)
+				durEl := ui.Text(c, durText).FontFeatures("tnum").
+					TextColor(pick(item.DurationMs != nil, tok.Color.FgPrimary, tok.Color.FgTertiary)).MinWidth(0).SingleLine().Selectable()
+				if item.DurationMs != nil {
+					studioTooltipIfTruncated(c, durEl, durText, durText, tok.Type.Body, false)
+				}
 			case 5:
 				errText := caseErrorCategoryFor(c, item)
 				errColor := pick(item.ErrorCategory != nil && *item.ErrorCategory != "", stateScale(c, stateDanger).Fg, tok.Color.FgTertiary)
 				hRow(c, tok.Density.Tight, func() {
-					ui.Text(c, errText).TextColor(errColor).Grow(1).MinWidth(0).SingleLine().Selectable()
+					errEl := ui.Text(c, errText).TextColor(errColor).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+					if item.ErrorCategory != nil && *item.ErrorCategory != "" {
+						studioTooltipIfTruncated(c, errEl, errText, errText, tok.Type.Body, false)
+					}
 					components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(tok.Color.FgTertiary).Role(ui.RoleNone)
-				})
+				}).MinWidth(0)
 			}
 		}).Label(tableLabel)
 		tbl.Height(pick(len(visibleCases) == 0, detailCasesTableHeight(c.Theme(), 0), detailCasesTableMaxHeight))

@@ -49,42 +49,48 @@ func bundleDescription(bundle inferyard.BundleProgress) string {
 
 func (s *viewState) renderBundlePicker(c *ui.Context, keyPrefix, requiredSlotKey string, bundles []inferyard.BundleProgress, showPhase bool, selectedCount int) {
 	t := tokens(c)
-	cols := pick(compactLayout(c), 1, min(2, max(1, len(bundles))))
 	ui.Field(c, tr(c, "common.task_set"), func() {
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
-			for _, bundle := range bundles {
-				checked := s.selectedBundles[bundle.Bundle]
-				tile := ui.Row(c.Key(keyPrefix + bundle.Bundle)).FillWidth().AlignItems(ui.Center).
-					Gap(t.Density.Row).Padding(t.Density.Stack).Radius(t.Radius.Control)
-				bg, border := t.Color.Sunken, t.Color.BorderSubtle
-				if checked {
-					bg = pick(c.Theme().Dark, t.Color.Elevated, t.Color.Surface)
-					applyAccentBorderOverlay(tile, t.Color.Accent, t.Radius.Control)
-				} else {
-					if tile.Hovered() {
-						bg, border = t.Color.SurfaceHover, t.Color.BorderStrong
+		gridHost := ui.Box(c).FillWidth().MinWidth(0)
+		cols := gridColumnsForWidth(c, containerWidth(c, gridHost, 0), 260, t.Density.Row, min(2, max(1, len(bundles))))
+		gridHost.Children(func() {
+			ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
+				for _, bundle := range bundles {
+					checked := s.selectedBundles[bundle.Bundle]
+					tile := ui.Column(c.Key(keyPrefix + bundle.Bundle)).FillWidth().MinWidth(0).
+						Gap(t.Density.Tight).Padding(t.Density.Stack).Radius(t.Radius.Control)
+					bg, border := t.Color.Sunken, t.Color.BorderSubtle
+					if checked {
+						bg = pick(c.Theme().Dark, t.Color.Elevated, t.Color.Surface)
+						applyAccentBorderOverlay(tile, t.Color.Accent, t.Radius.Control)
+					} else {
+						if tile.Hovered() {
+							bg, border = t.Color.SurfaceHover, t.Color.BorderStrong
+						}
+						tile.Border(1, border)
 					}
-					tile.Border(1, border)
+					tile.Background(bg)
+					var cbChanged bool
+					tile.Children(func() {
+						hWrap(c, t.Density.Row, func() {
+							if components.Checkbox(c, &checked, bundle.Bundle).Changed() {
+								cbChanged = true
+								s.selectedBundles[bundle.Bundle] = checked
+							}
+							if showPhase {
+								ui.Box(c).Grow(1)
+								smBadge(c, stateLabel(bundle.Phase), bundlePhaseKind(bundle.Phase), badgeSoft)
+							}
+						})
+						if desc := bundleDescription(bundle); desc != "" {
+							descEl := prettyText(c, desc).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).MaxLines(2)
+							studioTooltipIfTruncated(c, descEl, desc, desc, t.Type.Caption, false)
+						}
+					})
+					if tile.Clicked() && !cbChanged {
+						s.selectedBundles[bundle.Bundle] = !checked
+					}
 				}
-				tile.Background(bg)
-				var cbChanged bool
-				tile.Children(func() {
-					if components.Checkbox(c, &checked, bundle.Bundle).Changed() {
-						cbChanged = true
-						s.selectedBundles[bundle.Bundle] = checked
-					}
-					if desc := bundleDescription(bundle); desc != "" {
-						secondaryCaption(c, "· "+desc).MinWidth(0).SingleLine()
-					}
-					if showPhase {
-						ui.Box(c).Grow(1)
-						smBadge(c, stateLabel(bundle.Phase), bundlePhaseKind(bundle.Phase), badgeSoft)
-					}
-				})
-				if tile.Clicked() && !cbChanged {
-					s.selectedBundles[bundle.Bundle] = !checked
-				}
-			}
+			})
 		})
 	})
 	ui.Box(c.Key(requiredSlotKey)).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {

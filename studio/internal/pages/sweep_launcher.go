@@ -37,10 +37,12 @@ func (s *viewState) sweepSelection(c *ui.Context) bool {
 			func() { components.Icon(c, remixicon.Settings).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
 			func() {
 				if labelKey, fixedVal, ok := sweepFixedSlotInfoFor(contextLocale(c), family, s.sweepBaseRequest()); ok {
-					hShrink(c.Key("sweep-fixed-slot"), t.Density.Tight, func() {
-						captionNum(c, tr(c, labelKey)+": "+fixedVal).SingleLine()
+					hWrapCenter(c.Key("sweep-fixed-slot"), t.Density.Tight, func() {
+						fixedText := tr(c, labelKey) + ": " + fixedVal
+						fixedEl := captionNum(c, fixedText).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, fixedEl, fixedText, fixedText, t.Type.Caption, false)
 						smBadge(c, tr(c, "sweep.fixed.readonly_badge"), stateNeutral, badgeOutline)
-					})
+					}).MaxWidthPercent(100)
 				}
 			})
 		cardDivider(c)
@@ -115,7 +117,7 @@ func (s *viewState) sweepPreview(c *ui.Context, cache *sweepPreviewCache) {
 		for _, axis := range axes {
 			parts = append(parts, sweepAxisLabelFor(c, axis.Field)+": "+sweepValueSummaryFor(c, axis.Field, it.Values[axis.Field]))
 		}
-		ui.Text(c, strings.Join(parts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(textColor).Grow(1).MinWidth(0)
+		ui.Text(c, strings.Join(parts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(textColor).Grow(1).MinWidth(120)
 	})
 }
 
@@ -227,7 +229,7 @@ func sweepAssetCheckRow(c *ui.Context, key, a11yLabel, title string, checked *bo
 		if leading != nil {
 			leading()
 		}
-		txt = ui.Text(c, title).FontSize(t.Type.Caption).TextColor(pick(*checked, t.Color.FgPrimary, t.Color.FgSecondary)).SingleLine().Grow(1).MinWidth(0)
+		txt = ui.Text(c, title).FontSize(t.Type.Caption).TextColor(pick(*checked, t.Color.FgPrimary, t.Color.FgSecondary)).SingleLine().TruncateMiddle().Grow(1).MinWidth(0)
 		if *checked {
 			txt.Bold()
 		}
@@ -249,7 +251,11 @@ func renderSweepPreviewBlock(c *ui.Context, revealKey, previewKey, rowKeyPrefix,
 					ui.Box(c).Width(28).Shrink(0).Children(func() { mutedNum(c, fmt.Sprintf("#%d", it.Index+1)).SingleLine() })
 					bodyFn(it, pick(excluded, t.Color.FgTertiary, t.Color.FgPrimary))
 					if excluded {
-						smBadge(c, sweepPlanExcludeDetail(c, it.Status, it.Reason, it.EstimatedGB, it.AvailableGB), stateNeutral, badgeOutline)
+						detail := sweepPlanExcludeDetail(c, it.Status, it.Reason, it.EstimatedGB, it.AvailableGB)
+						ui.Box(c).MaxWidthPercent(100).MinWidth(0).Padding(t.Density.Tight, t.Density.Row).
+							Radius(t.Radius.Control).Background(t.Color.Surface).Border(1, t.Color.BorderDefault).Children(func() {
+							prettyText(c, detail).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0)
+						})
 					} else {
 						smBadge(c, tr(c, "sweep.item.status.pending"), stateActive, badgeDot)
 					}
@@ -295,7 +301,7 @@ func renderSweepAxisSection(c *ui.Context, keyPrefix, title string, leading func
 						v, placeholder := custom[field], trf(c, "sweep.axis.custom_placeholder", "example", sweepCustomPlaceholder(field))
 						components.TextBox(c.Key(keyPrefix+"sweep-custom-"+string(field)), &v, components.TextBoxOptions{}).
 							Radius(t.Radius.Control).MinHeight(28).Padding(t.Density.Tight, t.Density.Row).
-							FontSize(t.Type.Caption).Width(204).MaxWidthPercent(100).
+							FontSize(t.Type.Caption).Width(240).MaxWidthPercent(100).
 							Placeholder(placeholder).Label(axisTitle + " · " + placeholder)
 						custom[field] = v
 					}

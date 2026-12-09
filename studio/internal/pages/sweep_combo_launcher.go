@@ -183,13 +183,13 @@ func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
 	l, t := s.sweepState(), tokens(c)
 	vStack(c.Key("sweep-mode-wrap"), 0, func() {
 		hWrap(c.Key("sweep-mode-bar"), t.Density.Stack, func() {
-			hCenter(c, t.Density.Row, func() {
+			hWrapCenter(c, t.Density.Row, func() {
 				secondaryCaption(c, tr(c, "sweep.mode.label")).Bold().SingleLine()
 				segmentedControl(c, tr(c, "sweep.mode.label"), &l.mode, []components.NativeSelectOption[string]{
 					{Value: sweepModeCombo, Label: tr(c, "sweep.mode.combo")},
 					{Value: sweepModeParams, Label: tr(c, "sweep.mode.params")},
 				})
-			})
+			}).MaxWidthPercent(100)
 			ui.Box(c).Grow(1)
 			s.renderSweepBundlePill(c)
 		})
@@ -357,7 +357,7 @@ func (s *viewState) sweepComboPreview(c *ui.Context, cache *sweepComboPreviewCac
 	}
 	renderSweepPreviewBlock(c, "sweep-combo-preview-reveal", "sweep-combo-preview", "sweep-combo-row-", summary, stale, items, func(it core.SweepPlanItem, textColor ui.Color) {
 		engineIconBox(c, s.engineIconHint(it.Request.Engine), 18, t.Radius.SM)
-		ui.Text(c, it.Request.Engine+" · "+it.Request.Model).FontSize(t.Type.Caption).TextColor(textColor).Grow(1).MinWidth(0)
+		ui.Text(c, it.Request.Engine+" · "+it.Request.Model).FontSize(t.Type.Caption).TextColor(textColor).Grow(1).MinWidth(120)
 	})
 }
 

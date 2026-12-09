@@ -213,11 +213,19 @@ func renderSweepParamChipsOn(c *ui.Context, rec core.SweepRecord, it core.SweepI
 	chipBg := pick(onTinted, t.Color.Surface, t.Color.Sunken)
 	chipSz := c.Theme().Rem(.84)
 	for _, pair := range pairs {
-		ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(4).
-			Padding(2, 7).Radius(t.Radius.SM).Background(chipBg).Border(1, t.Color.BorderSubtle).Children(func() {
-			ui.Text(c, pair.label).FontSize(chipSz).TextColor(t.Color.FgTertiary).SingleLine()
-			ui.Text(c, pair.value).FontWeight(600).FontSize(chipSz).FontFeatures("tnum").TextColor(valFg).SingleLine()
+		fullText := pair.label + " " + pair.value
+		chip := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(4).
+			Padding(2, 7).Radius(t.Radius.SM).Background(chipBg).Border(1, t.Color.BorderSubtle).Label(fullText)
+		var lblEl, valEl ui.Element
+		chip.Children(func() {
+			lblEl = ui.Text(c, pair.label).FontSize(chipSz).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine().TruncateMiddle()
+			valEl = ui.Text(c, pair.value).FontWeight(600).FontSize(chipSz).FontFeatures("tnum").TextColor(valFg).MinWidth(0).SingleLine().TruncateMiddle()
 		})
+		if isElementTextTruncated(c, lblEl, pair.label, pair.label, chipSz, 400) ||
+			isElementTextTruncated(c, valEl, pair.value, pair.value, chipSz, 600) {
+			chip.Description(fullText)
+			studioTooltip(c, chip, fullText)
+		}
 	}
 }
 

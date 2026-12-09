@@ -149,7 +149,9 @@ func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, sample
 				visibleMetrics = append(visibleMetrics, metric)
 			}
 		}
-		ui.Column(c).FillWidth().MinWidth(0).MinHeight(200).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
+		chartHost := ui.Column(c).FillWidth().MinWidth(0).MinHeight(200).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c))
+		chartCols := gridColumnsForWidth(c, containerWidth(c, chartHost, 0), 300, t.Density.Stack, 2)
+		chartHost.Children(func() {
 			if len(visibleMetrics) == 0 {
 				emptyMsg := tr(c, pick(len(samples) > 0, "chart.resource.no_valid_samples", "chart.resource.waiting"))
 				applyMaterial(c, ui.Row(c).FillWidth().MinHeight(184).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Row).
@@ -167,7 +169,7 @@ func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, sample
 				return
 			}
 			subLineH := shellLabelLineHeight(c)
-			grid := ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Stack)
+			grid := ui.Grid(c).FillWidth().Columns(chartCols).Gap(t.Density.Stack)
 			grp := ui.Local(grid, "resource-hover-group", func() resourceHoverGroupState { return resourceHoverGroupState{} })
 			grp.AnyOverInPass = false
 			grid.Children(func() {
@@ -298,7 +300,7 @@ func (s *viewState) resourceTable(c *ui.Context, samples []core.ResourceSample) 
 		cols := []ui.TableColumn{
 			{Title: tr(c, "chart.table.col_time"), Width: 220}, {Title: tr(c, "common.source"), Width: 250},
 			{Title: tr(c, "chart.table.col_value"), Width: 140}, {Title: tr(c, "chart.table.col_unit"), Width: 80},
-			{Title: tr(c, "chart.table.col_missing_reason"), Width: 180},
+			{Title: tr(c, "chart.table.col_missing_reason"), Width: 240, MinWidth: 220},
 		}
 		tableLabel := tr(c, "chart.table.aria_label")
 		s.samplesTable.Key = func(i int) any { return pageSamples[i].Seq }
@@ -307,10 +309,13 @@ func (s *viewState) resourceTable(c *ui.Context, samples []core.ResourceSample) 
 				p := pageSamples[row]
 				value, unit := formatResourceSample(c, p)
 				missing := formatResourceMissingReason(c, p.MissingReason)
-				cell := ui.Text(c, []string{formatTimestamp(p.Utc), sourceLabelFor(c, p.Source), value, unit, missing}[col]).SingleLine().Selectable()
+				cellText := []string{formatTimestamp(p.Utc), sourceLabelFor(c, p.Source), value, unit, missing}[col]
+				cell := ui.Text(c, cellText).MinWidth(0).SingleLine().Selectable()
 				switch col {
 				case 0:
 					cell.FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				case 1:
+					studioTooltipIfTruncated(c, cell, cellText, cellText, t.Type.Body, false)
 				case 2:
 					cell.FontFeatures("tnum")
 					if !finite(p.Value) || p.MissingReason != nil {
@@ -320,6 +325,9 @@ func (s *viewState) resourceTable(c *ui.Context, samples []core.ResourceSample) 
 					cell.TextColor(t.Color.FgSecondary)
 				case 4:
 					cell.TextColor(pick(missing == "", t.Color.FgTertiary, stateScale(c, stateWarning).Fg))
+					if missing != "" {
+						studioTooltipIfTruncated(c, cell, cellText, cellText, t.Type.Body, false)
+					}
 				}
 			}).MaxHeight(220).Label(tableLabel)
 		})

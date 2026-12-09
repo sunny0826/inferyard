@@ -191,18 +191,17 @@ func (s *viewState) hasActiveBenchmarkFlow() bool {
 }
 
 func (s *viewState) renderActiveFlowRow(c *ui.Context) {
-	t := tokens(c)
 	title := cmp.Or(s.model, tr(c, "dashboard.title"))
 	sub := joinParts(appendNonEmpty(nil, s.engine, tr(c, "benchmarks.badge.active_flow")))
 	compactListRowCard(c, "bench-active-flow", func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Leading: func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
-			Title:   title, Subtitle: sub,
+			Leading:        func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
+			Title:          title,
+			Subtitle:       sub,
+			MiddleTruncate: true,
 			Trailing: func() {
-				hCenter(c, t.Density.Tight, func() {
-					computeBackendBadge(c, s.engineComputeBackendByName(s.engine))
-					smBadge(c, tr(c, "benchmarks.badge.active_flow"), stateActive, badgeDot)
-				})
+				computeBackendBadge(c, s.engineComputeBackendByName(s.engine))
+				smBadge(c, tr(c, "benchmarks.badge.active_flow"), stateActive, badgeDot)
 			},
 			OnClick: func() { s.benchFlowOpen = true },
 		}
@@ -242,24 +241,24 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 	sweepID, openedSweep := lookup.sweepIDForTask(task), false
 	compactListRowCard(c, "bench-task-"+task.TaskId, func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Leading: func() { engineIconBox(c, s.engineIconHint(iconEngName), 32, iconR) },
-			Title:   title, Subtitle: sub,
+			Leading:        func() { engineIconBox(c, s.engineIconHint(iconEngName), 32, iconR) },
+			Title:          title,
+			Subtitle:       sub,
+			MiddleTruncate: true,
 			Trailing: func() {
-				hCenter(c, t.Density.Tight, func() {
-					taskBackend := task.Backend
-					if taskBackend == "" && engName != "" && (!s.remoteView() || task.Kind == "context_speed") {
-						taskBackend = s.engineComputeBackendByName(engName)
-					}
-					computeBackendBadge(c, taskBackend)
-					if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId) {
-						openedSweep = true
-						s.openSweepFromHistory(sweepID, false)
-					}
-					if task.Exclusivity != "" {
-						exclusivityBadge(c, task.Exclusivity)
-					}
-					smBadge(c, taskLabelFor(contextLocale(c), task), kind, badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
-				})
+				taskBackend := task.Backend
+				if taskBackend == "" && engName != "" && (!s.remoteView() || task.Kind == "context_speed") {
+					taskBackend = s.engineComputeBackendByName(engName)
+				}
+				computeBackendBadge(c, taskBackend)
+				if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId) {
+					openedSweep = true
+					s.openSweepFromHistory(sweepID, false)
+				}
+				if task.Exclusivity != "" {
+					exclusivityBadge(c, task.Exclusivity)
+				}
+				smBadge(c, taskLabelFor(contextLocale(c), task), kind, badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
 			},
 			OnClick: func() {
 				if openedSweep || (!s.remoteView() && s.openedSweepID() != "") {

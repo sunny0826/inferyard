@@ -267,7 +267,7 @@ func (s *viewState) speedResultView(c *ui.Context) {
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 		modelIconBox(c, s.modelIconHint(r.model), 32, t.Radius.SM)
 		vGrow(c, 2, func() {
-			truncText(c, r.model+" · "+r.engine+" · "+inferyard.ContextSpeedBundleID, t.Type.Body, 700, t.Color.FgPrimary, false).Selectable()
+			truncTextMiddle(c, r.model+" · "+r.engine+" · "+inferyard.ContextSpeedBundleID, t.Type.Body, 700, t.Color.FgPrimary, false).Selectable()
 			truncText(c, metaText, t.Type.Caption, 400, t.Color.FgSecondary, true)
 		})
 		computeBackendBadge(c, s.speedTaskBackend(r))
@@ -315,12 +315,12 @@ func speedResultSummaryCard(c *ui.Context, w *speedWorkspace, r *speedTask) {
 			prettyText(c, tr(c, "speed.result.valid_median")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			if r.result != nil && r.result.Summary != nil {
 				v := r.result.Summary.Columns
-				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+				applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 					prettyText(c, trf(c, "speed.result.range",
 						"time_min", fmt.Sprintf("%.2f", v.Time.Min), "time_max", fmt.Sprintf("%.2f", v.Time.Max),
 						"prefill_min", fmt.Sprintf("%.2f", v.Prefill.Min), "prefill_max", fmt.Sprintf("%.2f", v.Prefill.Max),
 						"decode_min", fmt.Sprintf("%.2f", v.Decode.Min), "decode_max", fmt.Sprintf("%.2f", v.Decode.Max),
-					)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Selectable()
+					)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).Selectable()
 				})
 			}
 			speedTable(c.Key("speed-summary"), &w.table, tr(c, "speed.table.summary_label"), r, []speedSample{*r.summary})
@@ -365,11 +365,15 @@ func speedResultFolds(c *ui.Context, w *speedWorkspace, r *speedTask) {
 }
 
 func speedTable(c *ui.Context, state *pageTableState, label string, summaryTask *speedTask, rows []speedSample) {
-	first := pick(summaryTask != nil, ui.TableColumn{Title: tr(c, "common.col.model_engine"), MinWidth: c.Theme().Rem(14)}, ui.TableColumn{Title: tr(c, "speed.col.sample"), Width: c.Theme().Rem(6)})
+	rem := c.Theme().Rem
+	first := pick(summaryTask != nil, ui.TableColumn{Title: tr(c, "common.col.model_engine"), MinWidth: rem(18)}, ui.TableColumn{Title: tr(c, "speed.col.sample"), Width: rem(6.5)})
 	columns := []ui.TableColumn{
-		first, {Title: tr(c, "speed.col.context_tokens"), MinWidth: c.Theme().Rem(9)},
-		{Title: tr(c, "speed.col.prompt_tokens"), MinWidth: c.Theme().Rem(11)}, {Title: tr(c, "speed.col.input_time"), MinWidth: c.Theme().Rem(9)},
-		{Title: tr(c, "speed.col.prefill"), MinWidth: c.Theme().Rem(9)}, {Title: tr(c, "common.col.decode_tps"), MinWidth: c.Theme().Rem(9)},
+		first,
+		{Title: tr(c, "speed.col.context_tokens"), MinWidth: rem(11)},
+		{Title: tr(c, "speed.col.prompt_tokens"), MinWidth: rem(13.5)},
+		{Title: tr(c, "speed.col.input_time"), MinWidth: rem(10.5)},
+		{Title: tr(c, "speed.col.prefill"), MinWidth: rem(11)},
+		{Title: tr(c, "common.col.decode_tps"), MinWidth: rem(11)},
 	}
 	loc := contextLocale(c)
 	selectableTable(state, func(i int) any { return i }, func(i int) string { return l10n.Tf(loc, "speed.table.row_label", "index", i+1) })
@@ -418,15 +422,16 @@ func (s *viewState) speedHistoryView(c *ui.Context) {
 		})
 	}, func() {
 		selectableTable(&w.historyTable, func(i int) any { return w.history[i].id }, func(i int) string { return w.history[i].id })
+		t, rem := tokens(c), c.Theme().Rem
 		applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
 			pageTable(c.Key("speed-history"), &w.historyTable, tr(c, "speed.history.table_label"), []ui.TableColumn{
-				{Title: tr(c, "speed.history.col_task"), MinWidth: c.Theme().Rem(17)}, {Title: tr(c, "common.col.model_engine"), MinWidth: c.Theme().Rem(20)},
-				{Title: tr(c, "common.context"), MinWidth: c.Theme().Rem(6)}, {Title: tr(c, "common.status"), MinWidth: c.Theme().Rem(8)},
+				{Title: tr(c, "speed.history.col_task"), MinWidth: rem(15)}, {Title: tr(c, "common.col.model_engine"), MinWidth: rem(20)},
+				{Title: tr(c, "common.context"), MinWidth: rem(6.5)}, {Title: tr(c, "common.status"), MinWidth: rem(15)},
 			}, len(w.history), func(row, col int) {
 				r := w.history[row]
 				switch col {
 				case 0:
-					ui.Text(c, r.id).FontFeatures("tnum").SingleLine()
+					truncTextMiddle(c, r.id, t.Type.Body, 400, t.Color.FgPrimary, true)
 				case 1:
 					speedIdentity(c, r)
 				case 2:
@@ -434,7 +439,7 @@ func (s *viewState) speedHistoryView(c *ui.Context) {
 				case 3:
 					smBadge(c, tr(c, speedStageKeys[r.stage]), speedStageKind(r.stage), badgeDot)
 				}
-			}).MaxHeight(c.Theme().Rem(4) * 6)
+			}).MaxHeight(rem(4) * 6)
 		})
 		if i := selectedRow(&w.historyTable, len(w.history)); i >= 0 && w.historyTable.submitted {
 			s.openSpeed(w.history[i].id)

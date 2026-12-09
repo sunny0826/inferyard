@@ -75,24 +75,32 @@ func renderSweepRowStatusCell(c *ui.Context, rec core.SweepRecord, it core.Sweep
 func renderSweepPassRateValue(c *ui.Context, pass sweepPassRateDisplay) {
 	t := tokens(c)
 	ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(pass.dot)
-	ui.Text(c, pass.primary).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+	pEl := ui.Text(c, pass.primary).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+	hoverTooltipIfTruncated(c, pEl, pass.primary, pass.primary, t.Type.Caption, 600)
 	if pass.counts != "" {
-		ui.Text(c, pass.counts).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+		cEl := ui.Text(c, pass.counts).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+		hoverTooltipIfTruncated(c, cEl, pass.counts, pass.counts, t.Type.ShellLabel, 400)
 	}
 }
 
 func renderSweepSpeedText(c *ui.Context, rec core.SweepRecord, it core.SweepItem, speedStr string, winner bool, normalWeight int) {
 	t := tokens(c)
-	txt := ui.Text(c, speedStr).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine()
+	txt := ui.Text(c, speedStr).FontSize(t.Type.Caption).FontFeatures("tnum").MinWidth(0).SingleLine()
+	weight := normalWeight
 	switch {
 	case speedStr == "—":
 		txt.TextColor(t.Color.FgTertiary)
 	case winner:
+		weight = 700
 		txt.Bold().TextColor(stateScale(c, stateSuccess).Fg)
 	case sweepBelowFloor(rec, it):
+		weight = 600
 		txt.FontWeight(600).TextColor(stateScale(c, stateWarning).Fg)
 	default:
 		txt.FontWeight(normalWeight).TextColor(t.Color.FgPrimary)
+	}
+	if speedStr != "—" {
+		hoverTooltipIfTruncated(c, txt, speedStr, speedStr, t.Type.Caption, weight)
 	}
 }
 
@@ -103,23 +111,26 @@ func renderSweepRowPassCell(c *ui.Context, it core.SweepItem, width float32) {
 			tertiaryCaption(c, "—")
 			return
 		}
-		hRow(c, 5, func() { renderSweepPassRateValue(c, pass) })
+		hRow(c, 5, func() { renderSweepPassRateValue(c, pass) }).MinWidth(0)
 		if pass.complete {
-			reportRatioBar(c, pass.ratio, min(width-12, 92), 4, pass.dot)
+			miniProgressBar(c, pass.ratio, pass.dot, 92)
 		}
 	})
 }
 
 func renderSweepRowSpeedCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, winner bool, width float32) {
-	ui.Row(c).Role(ui.RoleCell).Width(width).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Role(ui.RoleCell).Width(width).Shrink(0).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		renderSweepSpeedText(c, rec, it, formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec)), winner, 500)
 	})
 }
 
 func renderSweepRowMemoryCell(c *ui.Context, it core.SweepItem, width float32) {
 	t, memStr := tokens(c), formatSweepPeakMemory(it.Metrics)
-	ui.Row(c).Role(ui.RoleCell).Width(width).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, memStr).FontSize(t.Type.Caption).FontFeatures("tnum").
-			TextColor(pick(memStr == "—", t.Color.FgTertiary, t.Color.FgSecondary)).SingleLine()
+	ui.Row(c).Role(ui.RoleCell).Width(width).Shrink(0).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+		memEl := ui.Text(c, memStr).FontSize(t.Type.Caption).FontFeatures("tnum").
+			TextColor(pick(memStr == "—", t.Color.FgTertiary, t.Color.FgSecondary)).MinWidth(0).SingleLine()
+		if memStr != "—" {
+			hoverTooltipIfTruncated(c, memEl, memStr, memStr, t.Type.Caption, 400)
+		}
 	})
 }

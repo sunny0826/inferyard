@@ -22,8 +22,10 @@ func (s *viewState) completionView(c *ui.Context) {
 		}
 		for _, r := range runs {
 			applyMaterial(c, ui.Column(c.Key("completion-run-"+r.Path)).FillWidth().Gap(t.Density.Stack).Padding(t.Density.Stack), materialSunken).Children(func() {
-				hRow(c, t.Density.Row, func() {
-					ui.Text(c, completionRunTitle(r)).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
+				hWrap(c, t.Density.Row, func() {
+					ui.Box(c).Grow(1).MinWidth(140).MaxWidthPercent(100).Children(func() {
+						truncTextMiddle(c, completionRunTitle(r), t.Type.Body, 700, t.Color.FgPrimary, false)
+					})
 					smBadge(c, stateLabel(r.Status), historyStatusKind(r.Status), badgeDot)
 				})
 				ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 3)).Gap(t.Density.Stack).Children(func() {
