@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"math"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -63,69 +62,95 @@ func phaseProgress(c *ui.Context, o phaseProgressOptions) {
 	row.Children(func() {
 		for i, label := range o.Labels {
 			if i > 0 && showConnectors {
-				lineColor := t.Color.BorderDefault
-				if i <= o.Current {
-					lineColor = t.Color.Success.Solid.Alpha(.55)
-				}
-				ui.Box(c).Height(2).MinWidth(10).MaxWidth(28).Grow(1).Radius(t.Radius.Full).Background(lineColor)
+				renderPhaseConnector(c, i <= o.Current)
 			}
-			stepNum := fmt.Sprintf("%d", i+1)
-			labelW := boldStableWidth(c, label, t.Type.Caption)
-			stepFontSize := c.Theme().Rem(.86)
-			switch {
-			case i < o.Current:
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
-					Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).Border(1, ui.Color{}).Children(func() {
-					ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
-						Background(t.Color.Success.SubtleBg).Border(1, t.Color.Success.Border).
-						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						components.Icon(c, remixicon.Check).Size(12, 12).TextColor(t.Color.Success.Fg)
-					})
-					ui.Box(c).MinWidth(labelW).Children(func() {
-						ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
-					})
-				})
-			case i == o.Current:
-				scale := t.Color.Active
-				if o.Failed {
-					scale = t.Color.Danger
-				}
-				pill := ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
-					Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).
-					Background(scale.SubtleBg).Border(1, scale.Border).
-					Description(trf(c, "common.phase.current", "label", label))
-				pill.Children(func() {
-					if o.Failed {
-						ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
-							Background(scale.Solid).Border(1, ui.Color{}).
-							AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							ui.Text(c, stepNum).Bold().FontSize(stepFontSize).FontFeatures("tnum").TextColor(solidContrastFg(scale.Solid)).SingleLine()
-						})
-					} else {
-						ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
-							Background(scale.SubtleBg).Border(1, scale.Border).
-							AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							dotLoader(c, dots.PatternSpinner, 14, scale.Fg, "")
-						})
-					}
-					ui.Box(c).MinWidth(labelW).Children(func() {
-						ui.Text(c, label).Bold().FontSize(t.Type.Caption).TextColor(scale.Fg).SingleLine()
-					})
-				})
-			default:
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
-					Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).Border(1, ui.Color{}).Children(func() {
-					ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
-						Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, stepNum).FontSize(stepFontSize).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
-					})
-					ui.Box(c).MinWidth(labelW).Children(func() {
-						ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
-					})
-				})
-			}
+			renderPhaseStep(c, o, i, label)
 		}
+	})
+}
+
+func renderPhaseConnector(c *ui.Context, completed bool) {
+	t := tokens(c)
+	lineColor := t.Color.BorderDefault
+	if completed {
+		lineColor = t.Color.Success.Solid.Alpha(.55)
+	}
+	ui.Box(c).Height(2).MinWidth(10).MaxWidth(28).Grow(1).Radius(t.Radius.Full).Background(lineColor)
+}
+
+func renderPhaseStep(c *ui.Context, o phaseProgressOptions, i int, label string) {
+	t := tokens(c)
+	stepNum := fmt.Sprintf("%d", i+1)
+	labelW := boldStableWidth(c, label, t.Type.Caption)
+	switch {
+	case i < o.Current:
+		renderCompletedPhaseStep(c, label, labelW)
+	case i == o.Current:
+		renderActivePhaseStep(c, o.Failed, stepNum, label, labelW)
+	default:
+		renderPendingPhaseStep(c, stepNum, label, labelW)
+	}
+}
+
+func renderCompletedPhaseStep(c *ui.Context, label string, labelW float32) {
+	t := tokens(c)
+	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
+		Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).Border(1, ui.Color{}).Children(func() {
+		ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
+			Background(t.Color.Success.SubtleBg).Border(1, t.Color.Success.Border).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			components.Icon(c, remixicon.Check).Size(12, 12).TextColor(t.Color.Success.Fg)
+		})
+		ui.Box(c).MinWidth(labelW).Children(func() {
+			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
+		})
+	})
+}
+
+func renderActivePhaseStep(c *ui.Context, failed bool, stepNum, label string, labelW float32) {
+	t := tokens(c)
+	stepFontSize := c.Theme().Rem(.86)
+	scale := t.Color.Active
+	if failed {
+		scale = t.Color.Danger
+	}
+	pill := ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
+		Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).
+		Background(scale.SubtleBg).Border(1, scale.Border).
+		Description(trf(c, "common.phase.current", "label", label))
+	pill.Children(func() {
+		if failed {
+			ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
+				Background(scale.Solid).Border(1, ui.Color{}).
+				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, stepNum).Bold().FontSize(stepFontSize).FontFeatures("tnum").TextColor(solidContrastFg(scale.Solid)).SingleLine()
+			})
+		} else {
+			ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
+				Background(scale.SubtleBg).Border(1, scale.Border).
+				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				dotLoader(c, dots.PatternSpinner, 14, scale.Fg, "")
+			})
+		}
+		ui.Box(c).MinWidth(labelW).Children(func() {
+			ui.Text(c, label).Bold().FontSize(t.Type.Caption).TextColor(scale.Fg).SingleLine()
+		})
+	})
+}
+
+func renderPendingPhaseStep(c *ui.Context, stepNum, label string, labelW float32) {
+	t := tokens(c)
+	stepFontSize := c.Theme().Rem(.86)
+	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
+		Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).Border(1, ui.Color{}).Children(func() {
+		ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
+			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Text(c, stepNum).FontSize(stepFontSize).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+		})
+		ui.Box(c).MinWidth(labelW).Children(func() {
+			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+		})
 	})
 }
 
@@ -328,126 +353,6 @@ func segmentedField[T comparable](c *ui.Context, name, description string, selec
 	}
 	f := ui.Field(c, name, func() {
 		segmentedControl(c, name, selected, options).AlignSelf(ui.Start)
-	})
-	if description != "" {
-		f.Description(description)
-	}
-}
-
-type searchableSelectState struct {
-	query        string
-	lastSelected string
-	wasOpen      bool
-}
-
-func filterSearchableOptions(options []string, query string) []string {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return options
-	}
-	prefix := make([]string, 0, len(options))
-	contains := make([]string, 0, len(options))
-	for _, opt := range options {
-		lower := strings.ToLower(opt)
-		if strings.HasPrefix(lower, q) {
-			prefix = append(prefix, opt)
-		} else if strings.Contains(lower, q) {
-			contains = append(contains, opt)
-		}
-	}
-	return append(prefix, contains...)
-}
-
-type searchableSelectSpec struct {
-	Name        string
-	Description string
-	Placeholder string
-	EmptyFormat string
-	Options     []string
-}
-
-func searchableSelectField(c *ui.Context, selected *string, spec searchableSelectSpec) {
-	name, description, placeholder, emptyFormat, options := spec.Name, spec.Description, spec.Placeholder, spec.EmptyFormat, spec.Options
-	f := ui.Field(c, name, func() {
-		t := tokens(c)
-		container := ui.Column(c).FillWidth().MaxWidth(420)
-		state := ui.Local(container, "searchable-select", func() searchableSelectState {
-			return searchableSelectState{query: *selected, lastSelected: *selected}
-		})
-		if state.lastSelected != *selected {
-			state.query = *selected
-			state.lastSelected = *selected
-		}
-		container.Children(func() {
-			cb := ui.ComboboxBase(c, &state.query)
-			border := t.Color.BorderDefault
-			if cb.Input.Focused() {
-				border = t.Color.BorderFocus
-			}
-			applyMaterial(c, cb.Input.FillWidth().Label(name).Placeholder(placeholder).
-				MinHeight(t.Control.MD).
-				Padding(c.Theme().Space(1.75), t.Density.Stack), materialControl).Border(1, border)
-
-			visible := options
-			if cb.Filtering() {
-				visible = filterSearchableOptions(options, state.query)
-			}
-			cb.Popup(func(panel ui.Element) {
-				popupPad := t.Density.Tight
-				itemRadius := concentricRadius(t.Radius.Floating, popupPad)
-				winW, _ := c.Size()
-				maxPopupW := max(float32(280), min(float32(520), winW-32))
-				applyMaterial(c, panel.FillWidth().MinWidth(260).MaxWidth(maxPopupW).MaxHeight(260).
-					Padding(popupPad), materialFloating).
-					Children(func() {
-						verticalFadeScroll(c, "combo-"+name, 248, name, func() {
-							ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
-								if len(visible) == 0 {
-									msg := tr(c, "common.select.empty")
-									if len(options) > 0 {
-										msg = fmt.Sprintf(emptyFormat, strings.TrimSpace(state.query))
-									}
-									prettyText(c, msg).TextColor(t.Color.FgSecondary).Padding(t.Density.Inset, t.Density.Row)
-									return
-								}
-								for _, opt := range visible {
-									item := cb.Item(opt).FillWidth().Label(opt).
-										Padding(t.Density.Inset, t.Density.Row).
-										Radius(itemRadius)
-									if item.Highlighted() {
-										item.Background(t.Color.SurfaceHover)
-									}
-									picked := opt == *selected
-									weight := pick(picked, 700, 400)
-									var overflowed bool
-									item.Children(func() {
-										ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-											ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-												if picked {
-													components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
-												}
-											})
-											_, overflowed = fadedMenuText(c, opt, t.Type.Body, weight, t.Color.FgPrimary)
-										})
-									})
-									if overflowed {
-										studioTooltip(c, item, opt)
-									}
-								}
-							})
-						})
-					})
-				attachedEntrance(c, panel, motionMenu, 260)
-			})
-			if chosen, ok := cb.Chosen(); ok {
-				*selected = chosen
-				state.query = chosen
-				state.lastSelected = chosen
-			} else if state.wasOpen && !cb.Open() {
-				state.query = *selected
-			}
-			state.wasOpen = cb.Open()
-		})
 	})
 	if description != "" {
 		f.Description(description)

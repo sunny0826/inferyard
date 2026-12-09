@@ -305,58 +305,19 @@ func TooltipVisualStyled(c *ui.Context, anchor ui.Element, text string, style To
 	id := anchor.ID()
 	groupID := coord.currentGroup()
 
-	disabled := anchor.IsDisabled()
-	hovered := anchor.Hovered()
-	if !hovered && disabled && coord.inWin && coord.suppressedCount == 0 && coord.prevSuppressedCount == 0 {
-		hovered = PointInRect(coord.px, coord.py, anchor.Bounds())
-	}
+	hovered, disabled := coord.resolveAnchorHover(anchor)
 	focused := anchor.FocusVisible()
-
-	if !disabled && anchor.LongPressed() {
-		coord.touchID = id
-	}
-	if anchor.Pressed() || anchor.Clicked() || coord.isSuppressed(id) {
-		coord.dismissedID = id
-		if coord.touchID == id {
-			coord.touchID = 0
-		}
-	}
-
+	coord.recordTooltipInput(anchor, id, disabled)
 	if hovered {
-		coord.anyHoverInPass = true
-		if coord.hoverID != id {
-			coord.hoverID = id
-			coord.hoverGroupID = groupID
-			coord.hoverSince = now
-		}
+		coord.recordTooltipHover(id, groupID, now)
 	}
 	if focused {
-		coord.anyFocusInPass = true
-		if coord.focusID != id {
-			coord.focusID = id
-			coord.focusSince = now
-		}
+		coord.recordTooltipFocus(id, now)
 	}
-
 	if coord.passShown || coord.dismissedID == id {
 		return ui.Element{}
 	}
-
-	showByTouch := coord.touchID == id
-	showByFocus := focused && (coord.lastPointerMoveAt.IsZero() || !coord.lastPointerMoveAt.After(coord.focusSince))
-	showByHover := false
-	if hovered && coord.hoverID == id {
-		warm := coord.prevShown || (!coord.lastShownAt.IsZero() && now.Sub(coord.lastShownAt) <= LabelWarmWindow)
-		if warm {
-			showByHover = true
-		} else if wait := LabelOpenDelay - now.Sub(coord.hoverSince); wait > 0 {
-			c.After(wait)
-		} else if !coord.IsFast(c, now) {
-			showByHover = true
-		}
-	}
-
-	if !showByTouch && !showByFocus && !showByHover {
+	if !coord.shouldShowTooltip(c, id, hovered, focused, now) {
 		return ui.Element{}
 	}
 
@@ -371,6 +332,66 @@ func TooltipVisualStyled(c *ui.Context, anchor ui.Element, text string, style To
 		tip = renderLabelTipOverlayNodeStyled(c, coord, anchor, id, text, style)
 	})
 	return tip
+}
+
+func (h *HoverCoordinator) resolveAnchorHover(anchor ui.Element) (hovered, disabled bool) {
+	disabled = anchor.IsDisabled()
+	hovered = anchor.Hovered()
+	if !hovered && disabled && h.inWin && h.suppressedCount == 0 && h.prevSuppressedCount == 0 {
+		hovered = PointInRect(h.px, h.py, anchor.Bounds())
+	}
+	return hovered, disabled
+}
+
+func (h *HoverCoordinator) recordTooltipInput(anchor ui.Element, id uint64, disabled bool) {
+	if !disabled && anchor.LongPressed() {
+		h.touchID = id
+	}
+	if anchor.Pressed() || anchor.Clicked() || h.isSuppressed(id) {
+		h.dismissedID = id
+		if h.touchID == id {
+			h.touchID = 0
+		}
+	}
+}
+
+func (h *HoverCoordinator) recordTooltipHover(id, groupID uint64, now time.Time) {
+	h.anyHoverInPass = true
+	if h.hoverID != id {
+		h.hoverID = id
+		h.hoverGroupID = groupID
+		h.hoverSince = now
+	}
+}
+
+func (h *HoverCoordinator) recordTooltipFocus(id uint64, now time.Time) {
+	h.anyFocusInPass = true
+	if h.focusID != id {
+		h.focusID = id
+		h.focusSince = now
+	}
+}
+
+func (h *HoverCoordinator) shouldShowTooltip(c *ui.Context, id uint64, hovered, focused bool, now time.Time) bool {
+	showByTouch := h.touchID == id
+	showByFocus := focused && (h.lastPointerMoveAt.IsZero() || !h.lastPointerMoveAt.After(h.focusSince))
+	showByHover := h.shouldShowHoverTooltip(c, id, hovered, now)
+	return showByTouch || showByFocus || showByHover
+}
+
+func (h *HoverCoordinator) shouldShowHoverTooltip(c *ui.Context, id uint64, hovered bool, now time.Time) bool {
+	if !hovered || h.hoverID != id {
+		return false
+	}
+	warm := h.prevShown || (!h.lastShownAt.IsZero() && now.Sub(h.lastShownAt) <= LabelWarmWindow)
+	if warm {
+		return true
+	}
+	if wait := LabelOpenDelay - now.Sub(h.hoverSince); wait > 0 {
+		c.After(wait)
+		return false
+	}
+	return !h.IsFast(c, now)
 }
 
 func WithDisabledTooltip(c *ui.Context, tip string, render func() ui.Element) ui.Element {

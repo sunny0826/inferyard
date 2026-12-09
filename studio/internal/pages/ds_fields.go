@@ -86,7 +86,6 @@ func (s *viewState) pageUnderlineTabs(c *ui.Context, selected *int, labels ...st
 
 func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick func(), labels ...string) ui.TabsParts {
 	theme := c.Theme()
-	t := tokens(c)
 	var tabs ui.TabsParts
 	stripKey := "tabs-" + strings.Join(labels, "|")
 	horizontalFadeStrip(c, stripKey, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
@@ -101,54 +100,67 @@ func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick 
 		var active ui.Element
 		tabs.List.Children(func() {
 			for i, label := range labels {
-				tab := tabs.Tab(i).Shrink(0).Padding(theme.Space(2), theme.Space(3)).FocusRing(false)
 				on := i == *selected
-				if on && onActiveClick != nil && tab.Clicked() {
-					onActiveClick()
-				}
-				fg := t.Color.FgSecondary
+				tab := renderUnderlineTabItem(c, tabs.Tab(i), label, on, selChanged, onActiveClick)
 				if on {
-					fg = t.Color.FgPrimary
 					active = tab
-					if selChanged {
-						tab.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollCenter, Animation: &ui.Smooth})
-					}
 				}
-				tab.TextColor(fg)
-				focus := tab.FocusVisible()
-				tab.DrawOver(func(p *ui.Painter, r ui.Rect) {
-					if focus {
-						p.FocusRing(r, [4]float32{t.Radius.Control, t.Radius.Control, t.Radius.Control, t.Radius.Control})
-					}
-				})
-				tab.AlignItems(ui.Center).Gap(theme.Space(1.5)).Children(func() {
-					components.Text(c, label).TextColor(fg).SingleLine()
-				})
 			}
 		})
 		if len(labels) > 0 {
-			var lastBounds ui.Rect
-			var hasBounds bool
-			tabs.List.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				if active.Valid() {
-					lastBounds = active.LayoutBounds()
-					hasBounds = true
-				}
-				if !hasBounds {
-					return
-				}
-				in, h := theme.Space(1.5), theme.Space(0.5)
-				x, w := lastBounds.X-r.X+in, max(0, lastBounds.W-2*in)
-				if tabs.List.Valid() && motionAnimated(c) {
-					dur := motionDuration(c, tabIndicatorDuration)
-					x = tabs.List.Animate("indicator-x", x, dur)
-					w = tabs.List.Animate("indicator-width", w, dur)
-				}
-				p.Fill(ui.Rect{X: r.X + x, Y: lastBounds.Y + lastBounds.H - h, W: w, H: h}, t.Color.Accent, h/2)
-			})
+			attachUnderlineTabIndicator(c, tabs.List, active)
 		}
 	})
 	return tabs
+}
+
+func renderUnderlineTabItem(c *ui.Context, tab ui.Element, label string, on, selChanged bool, onActiveClick func()) ui.Element {
+	theme, t := c.Theme(), tokens(c)
+	tab.Shrink(0).Padding(theme.Space(2), theme.Space(3)).FocusRing(false)
+	if on && onActiveClick != nil && tab.Clicked() {
+		onActiveClick()
+	}
+	fg := t.Color.FgSecondary
+	if on {
+		fg = t.Color.FgPrimary
+		if selChanged {
+			tab.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollCenter, Animation: &ui.Smooth})
+		}
+	}
+	tab.TextColor(fg)
+	focus := tab.FocusVisible()
+	tab.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if focus {
+			p.FocusRing(r, [4]float32{t.Radius.Control, t.Radius.Control, t.Radius.Control, t.Radius.Control})
+		}
+	})
+	tab.AlignItems(ui.Center).Gap(theme.Space(1.5)).Children(func() {
+		components.Text(c, label).TextColor(fg).SingleLine()
+	})
+	return tab
+}
+
+func attachUnderlineTabIndicator(c *ui.Context, list, active ui.Element) {
+	theme, t := c.Theme(), tokens(c)
+	var lastBounds ui.Rect
+	var hasBounds bool
+	list.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if active.Valid() {
+			lastBounds = active.LayoutBounds()
+			hasBounds = true
+		}
+		if !hasBounds {
+			return
+		}
+		in, h := theme.Space(1.5), theme.Space(0.5)
+		x, w := lastBounds.X-r.X+in, max(0, lastBounds.W-2*in)
+		if list.Valid() && motionAnimated(c) {
+			dur := motionDuration(c, tabIndicatorDuration)
+			x = list.Animate("indicator-x", x, dur)
+			w = list.Animate("indicator-width", w, dur)
+		}
+		p.Fill(ui.Rect{X: r.X + x, Y: lastBounds.Y + lastBounds.H - h, W: w, H: h}, t.Color.Accent, h/2)
+	})
 }
 
 func validatedField(c *ui.Context, opts validatedFieldOptions) ui.Element {
@@ -227,27 +239,39 @@ func listRow(c *ui.Context, opts listRowOptions) ui.Element {
 			opts.Leading()
 		}
 		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			minTitleW := pick(wrapTrailing, float32(180), float32(140))
-			ui.Column(c).Grow(1).MinWidth(minTitleW).Gap(t.Density.Hairline).Children(func() {
-				titleEl = ui.Text(c, opts.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-				if opts.MiddleTruncate {
-					titleEl.TruncateMiddle()
-				}
-				if opts.Selected || opts.BoldTitle {
-					titleEl.Bold()
-				}
-				if opts.Subtitle != "" {
-					subEl = ui.Text(c, opts.Subtitle).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-					if opts.MiddleTruncate {
-						subEl.TruncateMiddle()
-					}
-				}
-			})
+			titleEl, subEl = renderListRowTextColumn(c, opts, wrapTrailing)
 			if opts.Trailing != nil {
 				ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(opts.Trailing)
 			}
 		})
 	})
+	attachListRowTooltips(c, row, titleEl, subEl, opts)
+	return row
+}
+
+func renderListRowTextColumn(c *ui.Context, opts listRowOptions, wrapTrailing bool) (titleEl, subEl ui.Element) {
+	t := tokens(c)
+	minTitleW := pick(wrapTrailing, float32(180), float32(140))
+	ui.Column(c).Grow(1).MinWidth(minTitleW).Gap(t.Density.Hairline).Children(func() {
+		titleEl = ui.Text(c, opts.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+		if opts.MiddleTruncate {
+			titleEl.TruncateMiddle()
+		}
+		if opts.Selected || opts.BoldTitle {
+			titleEl.Bold()
+		}
+		if opts.Subtitle != "" {
+			subEl = ui.Text(c, opts.Subtitle).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			if opts.MiddleTruncate {
+				subEl.TruncateMiddle()
+			}
+		}
+	})
+	return titleEl, subEl
+}
+
+func attachListRowTooltips(c *ui.Context, row, titleEl, subEl ui.Element, opts listRowOptions) {
+	t := tokens(c)
 	titleWeight := 400
 	if opts.Selected || opts.BoldTitle {
 		titleWeight = 700
@@ -263,13 +287,12 @@ func listRow(c *ui.Context, opts listRowOptions) ui.Element {
 		if len(tips) > 0 {
 			studioTooltip(c, row, strings.Join(tips, "\n"))
 		}
-	} else {
-		studioTooltipIfTruncated(c, titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight >= 700)
-		if opts.Subtitle != "" {
-			studioTooltipIfTruncated(c, subEl, opts.Subtitle, opts.Subtitle, t.Type.Caption, false)
-		}
+		return
 	}
-	return row
+	studioTooltipIfTruncated(c, titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight >= 700)
+	if opts.Subtitle != "" {
+		studioTooltipIfTruncated(c, subEl, opts.Subtitle, opts.Subtitle, t.Type.Caption, false)
+	}
 }
 
 func renderKeyValueRow(c *ui.Context, key, value string, tabular, singleLinePath bool) {

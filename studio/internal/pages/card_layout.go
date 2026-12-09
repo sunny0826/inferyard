@@ -108,51 +108,56 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 	host.Children(func() {
 		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
 			for _, item := range items {
-				tile := ui.Column(c).FillWidth().MinWidth(0).Gap(6).
-					Padding(12, 16).
-					Radius(t.Radius.Floating).
-					Background(t.Color.Surface).
-					Border(t.Card.Edge, t.Color.BorderSubtle)
-				if c.Preferences().HighContrast {
-					tile.Border(1.5, t.Color.BorderDefault)
-				}
-				tile.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-						if item.Icon != nil {
-							components.Icon(c, item.Icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-						}
-						lbl := ui.Text(c, item.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-						studioTooltipIfTruncated(c, lbl, item.Label, item.Label, t.Type.Caption, false)
-					})
-					fullVal := strings.TrimSpace(item.Value + " " + item.Unit)
-					valRow := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Label(fullVal)
-					var valEl ui.Element
-					valRow.Children(func() {
-						if item.ShowDot {
-							ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(stateScale(c, item.DotKind).Solid)
-						}
-						valEl = ui.Text(c, item.Value).FontWeight(600).FontSize(metricSize).FontFeatures("tnum").
-							TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-						if item.Unit != "" {
-							ui.Text(c, item.Unit).FontSize(t.Type.Caption).FontFeatures("tnum").
-								TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
-						}
-					})
-					design.TooltipIfTruncatedStyled(c, valEl, item.Value, fullVal, design.TooltipStyleOptions{
-						FontSize:   metricSize,
-						FontWeight: 600,
-						AlignStart: true,
-						ShowArrow:  true,
-					})
-					ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Children(func() {
-						if item.ShowBar {
-							barColor := pick(item.BarKind != stateNeutral, stateScale(c, item.BarKind).Solid, t.Color.Accent)
-							miniProgressBar(c, item.BarRatio, barColor, 0)
-						} else if item.Sub != "" {
-							truncText(c, item.Sub, t.Type.Caption, 400, t.Color.FgTertiary, true)
-						}
-					})
-				})
+				renderKPIStripTile(c, item, metricSize)
+			}
+		})
+	})
+}
+
+func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize float32) {
+	t := tokens(c)
+	tile := ui.Column(c).FillWidth().MinWidth(0).Gap(6).
+		Padding(12, 16).
+		Radius(t.Radius.Floating).
+		Background(t.Color.Surface).
+		Border(t.Card.Edge, t.Color.BorderSubtle)
+	if c.Preferences().HighContrast {
+		tile.Border(1.5, t.Color.BorderDefault)
+	}
+	tile.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			if item.Icon != nil {
+				components.Icon(c, item.Icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+			}
+			lbl := ui.Text(c, item.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, lbl, item.Label, item.Label, t.Type.Caption, false)
+		})
+		fullVal := strings.TrimSpace(item.Value + " " + item.Unit)
+		valRow := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Label(fullVal)
+		var valEl ui.Element
+		valRow.Children(func() {
+			if item.ShowDot {
+				ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(stateScale(c, item.DotKind).Solid)
+			}
+			valEl = ui.Text(c, item.Value).FontWeight(600).FontSize(metricSize).FontFeatures("tnum").
+				TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+			if item.Unit != "" {
+				ui.Text(c, item.Unit).FontSize(t.Type.Caption).FontFeatures("tnum").
+					TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
+			}
+		})
+		design.TooltipIfTruncatedStyled(c, valEl, item.Value, fullVal, design.TooltipStyleOptions{
+			FontSize:   metricSize,
+			FontWeight: 600,
+			AlignStart: true,
+			ShowArrow:  true,
+		})
+		ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Children(func() {
+			if item.ShowBar {
+				barColor := pick(item.BarKind != stateNeutral, stateScale(c, item.BarKind).Solid, t.Color.Accent)
+				miniProgressBar(c, item.BarRatio, barColor, 0)
+			} else if item.Sub != "" {
+				truncText(c, item.Sub, t.Type.Caption, 400, t.Color.FgTertiary, true)
 			}
 		})
 	})

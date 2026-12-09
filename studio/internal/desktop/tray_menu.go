@@ -5,141 +5,10 @@ import (
 	"image/color"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf16"
 
 	"github.com/egoist/mygo"
 	"inferyard/studio/internal/l10n"
 )
-
-func trayGraphemeOffsets(s string) []int {
-	if s == "" {
-		return []int{0}
-	}
-	offsets := []int{0}
-	var prev rune
-	hasPrev, riRun := false, 0
-	for bi, r := range s {
-		if !hasPrev {
-			prev, hasPrev = r, true
-			if r >= 0x1F1E6 && r <= 0x1F1FF {
-				riRun = 1
-			}
-			continue
-		}
-		join := false
-		switch {
-		case prev == '\r' && r == '\n':
-			join = true
-		case prev == 0x200D: // ZWJ links following emoji
-			join = true
-		case r == 0x200D || r == 0x20E3 || (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0xE0100 && r <= 0xE01EF) || (r >= 0x1F3FB && r <= 0x1F3FF):
-			join = true
-		case unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Mc, r) || unicode.Is(unicode.Me, r):
-			join = true
-		case r >= 0x1F1E6 && r <= 0x1F1FF && riRun%2 == 1:
-			join = true
-			riRun++
-		default:
-			if r >= 0x1F1E6 && r <= 0x1F1FF {
-				riRun = 1
-			} else {
-				riRun = 0
-			}
-		}
-		if !join {
-			offsets = append(offsets, bi)
-		}
-		prev = r
-	}
-	offsets = append(offsets, len(s))
-	return offsets
-}
-
-const (
-	trayMenuMaxGraphemes = 36
-	trayTooltipMaxUTF16  = 124
-)
-
-func trayMiddleTruncate(s string, maxGraphemes int) string {
-	s = strings.TrimSpace(s)
-	if s == "" || maxGraphemes <= 2 {
-		return s
-	}
-	offsets := trayGraphemeOffsets(s)
-	n := len(offsets) - 1
-	if n <= maxGraphemes {
-		return s
-	}
-	keep := maxGraphemes - 1
-	tail := max(1, (keep*55+50)/100)
-	head := max(1, keep-tail)
-	if head+tail >= n {
-		return s
-	}
-	left := strings.TrimRightFunc(s[:offsets[head]], unicode.IsSpace)
-	right := strings.TrimLeftFunc(s[offsets[n-tail]:], unicode.IsSpace)
-	return left + "…" + right
-}
-
-func trayUTF16Len(s string) int {
-	n := 0
-	for _, r := range s {
-		n += utf16.RuneLen(r)
-	}
-	return n
-}
-
-func trayMiddleTruncateUTF16(s string, maxUTF16 int) string {
-	s = strings.TrimSpace(s)
-	if s == "" || trayUTF16Len(s) <= maxUTF16 {
-		return s
-	}
-	if maxUTF16 <= 2 {
-		return "…"
-	}
-	offsets := trayGraphemeOffsets(s)
-	n := len(offsets) - 1
-	best := "…"
-	lo, hi := 1, n-1
-	for lo <= hi {
-		keep := (lo + hi) / 2
-		tail := max(1, (keep*55+50)/100)
-		head := max(0, keep-tail)
-		if head+tail >= n {
-			hi = keep - 1
-			continue
-		}
-		cand := strings.TrimRightFunc(s[:offsets[head]], unicode.IsSpace) + "…" + strings.TrimLeftFunc(s[offsets[n-tail]:], unicode.IsSpace)
-		if trayUTF16Len(cand) <= maxUTF16 {
-			best = cand
-			lo = keep + 1
-		} else {
-			hi = keep - 1
-		}
-	}
-	return best
-}
-
-func trayClampTooltipUTF16(s string, maxUTF16 int) string {
-	if maxUTF16 <= 1 || trayUTF16Len(s) <= maxUTF16 {
-		return s
-	}
-	offsets := trayGraphemeOffsets(s)
-	n := len(offsets) - 1
-	best := "…"
-	lo, hi := 0, n
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		cand := strings.TrimRightFunc(s[:offsets[mid]], unicode.IsSpace) + "…"
-		if trayUTF16Len(cand) <= maxUTF16 {
-			lo, best = mid, cand
-		} else {
-			hi = mid - 1
-		}
-	}
-	return best
-}
 
 func buildTrayMenu(status TrayEngineStatus, onShow, onQuit func()) *mygo.Menu {
 	items := make([]*mygo.MenuItem, 0, 8)
@@ -197,6 +66,10 @@ func buildTrayExitedItem(status TrayEngineStatus) *mygo.MenuItem {
 	return item
 }
 
+func trayServiceHasActions(service TrayServiceSummary) bool {
+	return service.OnCopyEndpoint != nil || service.OnOpenWebUI != nil || service.OnViewService != nil || service.OnStop != nil
+}
+
 func buildTrayServiceItem(service TrayServiceSummary) *mygo.MenuItem {
 	model := trayMiddleTruncate(service.ModelName, trayMenuMaxGraphemes)
 	if model == "" {
@@ -211,11 +84,15 @@ func buildTrayServiceItem(service TrayServiceSummary) *mygo.MenuItem {
 		item.Badge = port
 		item.BadgeShape = mygo.BadgeShapePill
 	}
-	hasActions := service.OnCopyEndpoint != nil || service.OnOpenWebUI != nil || service.OnViewService != nil || service.OnStop != nil
-	if !hasActions {
+	if !trayServiceHasActions(service) {
 		item.Disabled = true
 		return item
 	}
+	item.Submenu = buildTrayServiceSubmenu(service)
+	return item
+}
+
+func buildTrayServiceSubmenu(service TrayServiceSummary) []*mygo.MenuItem {
 	sub := make([]*mygo.MenuItem, 0, 5)
 	if service.CopyEndpoint != "" && service.OnCopyEndpoint != nil {
 		copyFn := service.OnCopyEndpoint
@@ -250,9 +127,7 @@ func buildTrayServiceItem(service TrayServiceSummary) *mygo.MenuItem {
 		stopFn := service.OnStop
 		stopItem.Click = func(*mygo.MenuItem, *mygo.Window) { stopFn() }
 	}
-	sub = append(sub, stopItem)
-	item.Submenu = sub
-	return item
+	return append(sub, stopItem)
 }
 
 func appendTrayBackgroundItems(items []*mygo.MenuItem, status TrayEngineStatus) []*mygo.MenuItem {
@@ -361,72 +236,4 @@ func trayStateLabel(state TrayEngineState) string {
 	default:
 		return l10n.TR("tray.state.idle")
 	}
-}
-
-func trayToolTip(status TrayEngineStatus) string {
-	app := l10n.TR("app.name")
-	if !status.HasActive() {
-		return l10n.TRf("tray.tooltip.idle", "app", app)
-	}
-	extra := make([]string, 0, 4)
-	if status.ExitedCount > 0 && len(status.Services) > 0 {
-		extra = append(extra, l10n.TRf("tray.tooltip.exited_line", "count", status.ExitedCount))
-	}
-	if status.Benchmarks.ActiveCount() > 0 {
-		extra = append(extra, l10n.TRf("tray.tooltip.benchmarks", "summary", trayBenchmarkSubtitle(status.Benchmarks)))
-	}
-	if status.Downloads.ActiveCount > 0 {
-		if status.Downloads.ProgressPct >= 0 {
-			extra = append(extra, l10n.TRf("tray.tooltip.downloads_pct", "count", status.Downloads.ActiveCount, "pct", status.Downloads.ProgressPct))
-		} else {
-			extra = append(extra, l10n.TRf("tray.tooltip.downloads", "count", status.Downloads.ActiveCount))
-		}
-	}
-	if tunnelTip := trayTunnelTooltip(status.Tunnels); tunnelTip != "" {
-		extra = append(extra, tunnelTip)
-	}
-	extraUTF16 := 0
-	for _, line := range extra {
-		extraUTF16 += 1 + trayUTF16Len(line)
-	}
-
-	var primary string
-	switch {
-	case len(status.Services) == 1:
-		service := status.Services[0]
-		model := strings.TrimSpace(service.ModelName)
-		if model == "" {
-			model = app
-		}
-		port := trayServicePort(service)
-		formatPrimary := func(name string) string {
-			if port != "" {
-				return l10n.TRf("tray.tooltip.single", "app", app, "state", trayStateLabel(service.State), "model", name, "port", port)
-			}
-			return l10n.TRf("tray.tooltip.single_no_port", "app", app, "state", trayStateLabel(service.State), "model", name)
-		}
-		overhead := trayUTF16Len(formatPrimary(""))
-		modelBudget := trayTooltipMaxUTF16 - extraUTF16 - overhead
-		if trayUTF16Len(model) > modelBudget {
-			if modelBudget >= 8 {
-				model = trayMiddleTruncateUTF16(model, modelBudget)
-			} else {
-				model = trayMiddleTruncate(model, 16)
-			}
-		}
-		primary = formatPrimary(model)
-	case len(status.Services) > 1 || (status.State != "" && status.State != TrayEngineIdle):
-		if status.ActiveCount > 0 {
-			primary = l10n.TRf("tray.tooltip.multiple", "app", app, "state", trayStateLabel(status.State), "count", status.ActiveCount)
-		} else {
-			primary = l10n.TRf("tray.tooltip.state_only", "app", app, "state", trayStateLabel(status.State))
-		}
-	case status.ExitedCount > 0:
-		primary = l10n.TRf("tray.tooltip.exited", "app", app, "count", status.ExitedCount)
-	default:
-		primary = app
-	}
-
-	lines := append([]string{primary}, extra...)
-	return trayClampTooltipUTF16(strings.Join(lines, "\n"), trayTooltipMaxUTF16)
 }

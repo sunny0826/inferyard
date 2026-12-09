@@ -21,8 +21,7 @@ func renderLabelTipOverlayNode(c *ui.Context, coord *HoverCoordinator, target ui
 func renderLabelTipOverlayNodeStyled(c *ui.Context, coord *HoverCoordinator, target ui.Element, anchorID uint64, text string, style TooltipStyleOptions) ui.Element {
 	t := TokensOf(c)
 	theme := c.Theme()
-	reduced := c.Preferences().ReduceMotion
-	tr := TooltipTransition(c, reduced)
+	tr := TooltipTransition(c, c.Preferences().ReduceMotion)
 	atAnchor, selfAnchor := ui.AnchorTop, ui.AnchorBottom
 	if style.AlignStart {
 		atAnchor, selfAnchor = ui.AnchorTopStart, ui.AnchorBottomStart
@@ -43,42 +42,10 @@ func renderLabelTipOverlayNodeStyled(c *ui.Context, coord *HoverCoordinator, tar
 		Margin(0, 0, theme.Space(1.5), 0).
 		Transition(tr)
 	if style.ShowArrow {
-		bg := t.Color.FgPrimary
-		targetRect := target.Bounds()
-		tip.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if r.W < 16 || r.H <= 0 {
-				return
-			}
-			ax := r.X + min(float32(14), r.W/2)
-			if !style.AlignStart {
-				ax = r.X + r.W/2
-			}
-			if targetRect.W > 0 {
-				tx := targetRect.X + min(float32(14), targetRect.W/2)
-				if !style.AlignStart {
-					tx = targetRect.X + targetRect.W/2
-				}
-				ax = max(r.X+8, min(r.X+r.W-8, tx))
-			}
-			var tri ui.Path
-			if targetRect.H > 0 && r.Y >= targetRect.Y+targetRect.H-2 {
-				tri.MoveTo(ax-4, r.Y).LineTo(ax, r.Y-4).LineTo(ax+4, r.Y).Close()
-			} else {
-				tri.MoveTo(ax-4, r.Y+r.H).LineTo(ax, r.Y+r.H+4).LineTo(ax+4, r.Y+r.H).Close()
-			}
-			p.FillPath(&tri, bg)
-		})
+		attachTooltipArrow(tip, target, style.AlignStart, t.Color.FgPrimary)
 	}
 	tip.Children(func() {
-		txt := ui.Text(c, text).FontSize(fontSize).TextColor(t.Color.Surface)
-		if style.FontWeight >= 700 {
-			txt.Bold()
-		} else if style.FontWeight > 0 && style.FontWeight != 400 {
-			txt.FontWeight(style.FontWeight)
-		}
-		if style.Monospace {
-			txt.Font("monospace")
-		}
+		renderTooltipLabelText(c, text, fontSize, style, t.Color.Surface)
 	})
 	if tip.OverlayShortcut(0, ui.KeyEscape) {
 		coord.dismissedID = anchorID
@@ -86,6 +53,45 @@ func renderLabelTipOverlayNodeStyled(c *ui.Context, coord *HoverCoordinator, tar
 	}
 	TooltipEntrance(c, tip)
 	return tip
+}
+
+func attachTooltipArrow(tip, target ui.Element, alignStart bool, bg ui.Color) {
+	targetRect := target.Bounds()
+	tip.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if r.W < 16 || r.H <= 0 {
+			return
+		}
+		ax := r.X + min(float32(14), r.W/2)
+		if !alignStart {
+			ax = r.X + r.W/2
+		}
+		if targetRect.W > 0 {
+			tx := targetRect.X + min(float32(14), targetRect.W/2)
+			if !alignStart {
+				tx = targetRect.X + targetRect.W/2
+			}
+			ax = max(r.X+8, min(r.X+r.W-8, tx))
+		}
+		var tri ui.Path
+		if targetRect.H > 0 && r.Y >= targetRect.Y+targetRect.H-2 {
+			tri.MoveTo(ax-4, r.Y).LineTo(ax, r.Y-4).LineTo(ax+4, r.Y).Close()
+		} else {
+			tri.MoveTo(ax-4, r.Y+r.H).LineTo(ax, r.Y+r.H+4).LineTo(ax+4, r.Y+r.H).Close()
+		}
+		p.FillPath(&tri, bg)
+	})
+}
+
+func renderTooltipLabelText(c *ui.Context, text string, fontSize float32, style TooltipStyleOptions, fg ui.Color) {
+	txt := ui.Text(c, text).FontSize(fontSize).TextColor(fg)
+	if style.FontWeight >= 700 {
+		txt.Bold()
+	} else if style.FontWeight > 0 && style.FontWeight != 400 {
+		txt.FontWeight(style.FontWeight)
+	}
+	if style.Monospace {
+		txt.Font("monospace")
+	}
 }
 
 // ElementTextTruncated reports whether el's text was actually truncated by MyGo's

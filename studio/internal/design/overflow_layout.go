@@ -250,37 +250,49 @@ func FitCanvasSingleLine(p *ui.Painter, span ui.Span, maxW float32, middle bool)
 		return span, w
 	}
 	offsets := GraphemeByteOffsets(span.Text)
-	n := len(offsets) - 1
 	best := span
 	best.Text = "…"
 	bestW, _ := p.MeasureText(0, best)
-	if n <= 0 {
+	if len(offsets)-1 <= 0 {
 		return best, bestW
 	}
 	if !middle {
-		lo, hi := 0, n
-		for lo < hi {
-			mid := (lo + hi + 1) / 2
-			end := mid
-			for end > 0 {
-				r, _ := utf8.DecodeLastRuneInString(span.Text[:offsets[end]])
-				if !unicode.IsSpace(r) && !isOpeningPunct(r) {
-					break
-				}
-				end--
-			}
-			cand := span
-			cand.Text = span.Text[:offsets[end]] + "…"
-			cw, _ := p.MeasureText(0, cand)
-			if cw <= maxW {
-				lo, best, bestW = mid, cand, cw
-			} else {
-				hi = mid - 1
-			}
-		}
-		return best, bestW
+		return fitCanvasEndTruncated(p, span, offsets, maxW, best, bestW)
 	}
+	return fitCanvasMiddleTruncated(p, span, offsets, maxW, best, bestW)
+}
+
+func fitCanvasEndTruncated(p *ui.Painter, span ui.Span, offsets []int, maxW float32, best ui.Span, bestW float32) (ui.Span, float32) {
+	lo, hi := 0, len(offsets)-1
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		end := trimEndBeforeSpaceOrOpenPunct(span.Text, offsets, mid)
+		cand := span
+		cand.Text = span.Text[:offsets[end]] + "…"
+		cw, _ := p.MeasureText(0, cand)
+		if cw <= maxW {
+			lo, best, bestW = mid, cand, cw
+		} else {
+			hi = mid - 1
+		}
+	}
+	return best, bestW
+}
+
+func trimEndBeforeSpaceOrOpenPunct(text string, offsets []int, end int) int {
+	for end > 0 {
+		r, _ := utf8.DecodeLastRuneInString(text[:offsets[end]])
+		if !unicode.IsSpace(r) && !isOpeningPunct(r) {
+			break
+		}
+		end--
+	}
+	return end
+}
+
+func fitCanvasMiddleTruncated(p *ui.Painter, span ui.Span, offsets []int, maxW float32, best ui.Span, bestW float32) (ui.Span, float32) {
 	// Middle truncation: keep ~45% head + ~55% tail so suffixes stay clear.
+	n := len(offsets) - 1
 	lo, hi := 1, n-1
 	for lo <= hi {
 		keep := (lo + hi) / 2

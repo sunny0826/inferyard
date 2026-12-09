@@ -128,118 +128,16 @@ func studioSelectNoMatch(c *ui.Context, query string, total int) {
 	})
 }
 
-func renderStudioSelect[T comparable](c *ui.Context, key, name string, selected *T, options []richSelectOption[T], minPopupW float32, rich bool) {
-	t := tokens(c)
-	var currentOpt *richSelectOption[T]
-	for i := range options {
-		if options[i].Value == *selected {
-			currentOpt = &options[i]
-			break
-		}
-	}
-	currentValue, currentDisplay := "", ""
-	if currentOpt != nil {
-		currentValue = currentOpt.Label
-		currentDisplay = currentOpt.Display
-		if currentDisplay == "" {
-			currentDisplay = currentOpt.Label
-		}
-	}
-	ctx := c
-	if key != "" {
-		ctx = c.Key(key)
-	}
-	sel := studioSelect(ctx, selected)
-	st := ui.Local(sel.Trigger, "select-search-query", func() selectSearchState { return selectSearchState{} })
-	if !sel.Open() && st.query != "" {
-		st.query = ""
-	}
-	var triggerTxt ui.Element
-	sel.Trigger.FillWidth().MinWidth(0).Disabled(len(options) == 0).Label(name).Value(currentValue).Children(func() {
-		if !rich {
-			triggerTxt = ui.Text(c, currentDisplay).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-			return
-		}
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if currentOpt != nil && currentOpt.Leading != nil {
-				currentOpt.Leading()
-			}
-			fg := t.Color.FgPrimary
-			if currentOpt != nil && currentOpt.Leading == nil && currentOpt.Trailing == nil {
-				if zero, ok := any(*selected).(string); ok && zero == "" {
-					fg = t.Color.FgSecondary
-				}
-			}
-			triggerTxt = ui.Text(c, currentDisplay).TextColor(fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-			if currentOpt != nil && currentOpt.Trailing != nil {
-				currentOpt.Trailing()
-			}
-		})
-	})
-	tooltipOnParentIfCut(c, sel.Trigger, triggerTxt, currentDisplay, currentValue, t.Type.Body)
-	sel.Popup(func(panel ui.Element) {
-		winW, _ := c.Size()
-		triggerW := sel.Trigger.LayoutBounds().W
-		maxPopupW := max(minPopupW, min(max(triggerW, float32(420)), max(float32(280), winW-32)))
-		panel.MinWidth(minPopupW).MaxWidth(maxPopupW)
-		if len(options) >= selectSearchThreshold {
-			ph := tr(c, "common.select.search_placeholder")
-			sel.SearchField(&st.query).Placeholder(ph).Label(name + " · " + ph)
-		}
-		matched := 0
-		verticalFadeScroll(c, "sel-"+key+"-"+name, 280, name, func() {
-			for _, opt := range options {
-				opt := opt
-				display := opt.Display
-				if display == "" {
-					display = opt.Label
-				}
-				if !selectQueryMatches(st.query, opt.Label, display) {
-					continue
-				}
-				matched++
-				active := opt.Value == *selected
-				item := sel.Item(opt.Value).Label(opt.Label).Disabled(opt.Disabled)
-				var overflowed bool
-				item.Children(func() {
-					if !rich {
-						_, overflowed = studioSelectItemRowFaded(c, display, active, opt.Disabled)
-						return
-					}
-					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						if opt.Leading != nil {
-							opt.Leading()
-						}
-						fg := t.Color.FgPrimary
-						if opt.Disabled {
-							fg = t.Color.FgTertiary
-						}
-						_, overflowed = fadedMenuText(c, display, t.Type.Body, pick(active, 500, 400), fg)
-						if opt.Trailing != nil {
-							opt.Trailing()
-						}
-						if active {
-							components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
-						}
-					})
-				})
-				if overflowed || display != opt.Label {
-					studioTooltip(c, item, opt.Label)
-				}
-			}
-		})
-		if matched == 0 {
-			studioSelectNoMatch(c, st.query, len(options))
-		}
-	})
-}
-
 func studioSelectField[T comparable](c *ui.Context, key, name, description string, selected *T, options []components.NativeSelectOption[T], stableHint bool) {
 	rich := make([]richSelectOption[T], len(options))
 	for i, opt := range options {
 		rich[i] = richSelectOption[T]{Value: opt.Value, Label: opt.Label, Disabled: opt.Disabled}
 	}
-	renderControl := func() { renderStudioSelect(c, key, name, selected, rich, 220, false) }
+	renderControl := func() {
+		renderStudioSelect(c, studioSelectSpec[T]{
+			Key: key, Name: name, Selected: selected, Options: rich, MinPopupW: 220,
+		})
+	}
 	if stableHint {
 		t := tokens(c)
 		ui.Field(c, name, func() {
@@ -257,7 +155,11 @@ func studioSelectField[T comparable](c *ui.Context, key, name, description strin
 }
 
 func richSelectField[T comparable](c *ui.Context, key, name, description string, selected *T, options []richSelectOption[T]) {
-	f := ui.Field(c, name, func() { renderStudioSelect(c, key, name, selected, options, 240, true) })
+	f := ui.Field(c, name, func() {
+		renderStudioSelect(c, studioSelectSpec[T]{
+			Key: key, Name: name, Selected: selected, Options: options, MinPopupW: 240, Rich: true,
+		})
+	})
 	if description != "" {
 		f.Description(description)
 	}

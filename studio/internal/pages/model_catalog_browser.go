@@ -281,7 +281,10 @@ func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIS
 		{Value: "vllm", Label: "vllm"},
 	}
 	ui.Box(c).MinWidth(116).MaxWidth(180).MaxWidthPercent(100).Children(func() {
-		renderStudioSelect(c, "catalog-engine-select", tr(c, "models.catalog.engine.label"), &st.engineFilter, opts, 160, false)
+		renderStudioSelect(c, studioSelectSpec[string]{
+			Key: "catalog-engine-select", Name: tr(c, "models.catalog.engine.label"),
+			Selected: &st.engineFilter, Options: opts, MinPopupW: 160,
+		})
 	})
 }
 

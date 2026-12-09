@@ -91,205 +91,303 @@ func ResourceLinePlot(c *ui.Context, grp *ResourceHoverGroupState, state *chart.
 			})
 			return
 		}
-		renderResourcePlotBody(c, grp, state, data, opts, h, seriesIdx, allValues, y)
+		renderResourcePlotBody(&resourcePlotSpec{
+			c: c, grp: grp, state: state, data: data, opts: opts,
+			plotH: h, seriesIdx: seriesIdx, allValues: allValues, y: y,
+		})
 	})
 	return e
 }
 
-func renderResourcePlotBody(c *ui.Context, grp *ResourceHoverGroupState, state *chart.State, data chart.Data, opts ResourcePlotOptions, plotH float32, seriesIdx []int, allValues [][]float64, y base.Linear) {
-	theme, tok, coord, now := c.Theme(), TokensOf(c), SyncHoverCoordinator(c), FrameNow(c)
-	x := base.NewBand(data.Labels...).Padding(.3, .3)
-	xs := make([]float32, len(data.Labels))
-	for i := range xs {
-		xs[i] = x.At(i)
-	}
-	holder := ui.Column(c).FillWidth().MinWidth(0).Height(plotH).Padding(8, 8, 0, 0)
-	width := holder.LayoutBounds().W
-	if width <= 0 {
-		if winW, _ := c.Size(); winW > 0 {
-			contentW := max(float32(280), winW-320)
-			width = pick(CompactLayout(c), contentW, max(float32(240), (contentW-tok.Density.Stack)/2))
-		} else {
-			width = 360
-		}
-	}
-	axisSize := tok.Type.ShellLabel
-	yTicks := y.Ticks(4)
-	leftAxisW := TabularSampleWidth(c, "9999.9", axisSize, 400)
-	for _, tick := range yTicks {
-		if tw := TabularSampleWidth(c, tick.Label, axisSize, 400); tw > leftAxisW {
-			leftAxisW = tw
-		}
-	}
-	tickWidth := theme.Space(11)
-	for _, label := range data.Labels {
-		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: axisSize, Features: "tnum"})
-		tickWidth = max(tickWidth, min(theme.Space(24), w+theme.Space(3)))
-	}
-	step := max(1, int(math.Ceil(float64(len(xs))/float64(max(1, int((width-leftAxisW-16)/tickWidth))))))
-	var ticks []base.Tick
-	for i := 0; i < len(xs); i += step {
-		ticks = append(ticks, base.Tick{At: xs[i], Label: data.Labels[i]})
-	}
-	axes := base.Axes{Left: yTicks, Bottom: ticks, Label: func(side base.Side, tick base.Tick) {
-		if side == base.Left {
-			ui.Row(c).Width(leftAxisW).Justify(ui.End).Children(func() {
-				components.Text(c, tick.Label).NoWrap().FontSize(axisSize).FontFeatures("tnum").TextColor(theme.TextMuted)
-			})
-			return
-		}
-		if side == base.Bottom {
-			lbl := components.Text(c, tick.Label).SingleLine().MaxWidth(max(28, tickWidth-8)).Ellipsis("…").
-				FontSize(axisSize).FontFeatures("tnum").TextColor(theme.TextMuted)
-			TooltipIfTruncated(c, lbl, tick.Label, tick.Label, axisSize, false)
-			return
-		}
-		components.Text(c, tick.Label).NoWrap().FontSize(axisSize).FontFeatures("tnum").TextColor(theme.TextMuted)
-	}}
+type resourcePlotSpec struct {
+	c         *ui.Context
+	grp       *ResourceHoverGroupState
+	state     *chart.State
+	data      chart.Data
+	opts      ResourcePlotOptions
+	plotH     float32
+	seriesIdx []int
+	allValues [][]float64
+	y         base.Linear
 
+	theme     *ui.Theme
+	tok       Tokens
+	coord     *HoverCoordinator
+	now       time.Time
+	xs        []float32
+	axes      base.Axes
+	axisSize  float32
+	leftAxisW float32
+	tickWidth float32
+}
+
+type plotPointerEvent struct {
+	px, py   float32
+	clicked  bool
+	moved    bool
+	announce bool
+}
+
+func renderResourcePlotBody(rp *resourcePlotSpec) {
+	rp.theme, rp.tok, rp.coord, rp.now = rp.c.Theme(), TokensOf(rp.c), SyncHoverCoordinator(rp.c), FrameNow(rp.c)
+	x := base.NewBand(rp.data.Labels...).Padding(.3, .3)
+	rp.xs = make([]float32, len(rp.data.Labels))
+	for i := range rp.xs {
+		rp.xs[i] = x.At(i)
+	}
+	holder := ui.Column(rp.c).FillWidth().MinWidth(0).Height(rp.plotH).Padding(8, 8, 0, 0)
+	width := estimateResourcePlotWidth(rp.c, holder, rp.tok)
+	rp.axes = rp.buildAxes(width)
 	holder.Children(func() {
-		base.Plot(c, axes, func(area ui.Element) {
-			area.Role(ui.RoleGroup).Label(opts.Label).Description(opts.Description).Focusable()
-			st := ui.Local(area, "resource-plot-sel", func() resourcePlotLocal { return resourcePlotLocal{last: -1} })
-			n, positions := len(xs), xs
-			if aw, raw := area.Bounds().W, area.LayoutBounds().W; aw > 0 && raw > 0 && aw != raw {
-				positions = make([]float32, n)
-				for i, xv := range xs {
-					positions[i] = xv * raw / aw
-				}
-			}
+		base.Plot(rp.c, rp.axes, rp.renderPlotArea).Fill().MinWidth(0).Gap(10)
+	})
+}
 
-			announce := false
-			moveKey := func(i int) {
-				state.Index, st.byPointer, st.dismissed, announce = max(0, min(n-1, i)), false, false, true
-			}
-			switch {
-			case n == 0:
-			case area.Shortcut(0, ui.KeyRight):
-				moveKey(pick(state.Index < 0, 0, state.Index+1))
-			case area.Shortcut(0, ui.KeyLeft):
-				moveKey(pick(state.Index < 0, n-1, state.Index-1))
-			case area.Shortcut(0, ui.KeyHome):
-				moveKey(0)
-			case area.Shortcut(0, ui.KeyEnd):
-				moveKey(n - 1)
-			case state.Index >= 0 && area.Shortcut(0, ui.KeyEscape):
-				state.Index, st.byPointer, st.dismissed = -1, false, true
-			}
+func estimateResourcePlotWidth(c *ui.Context, holder ui.Element, tok Tokens) float32 {
+	if width := holder.LayoutBounds().W; width > 0 {
+		return width
+	}
+	if winW, _ := c.Size(); winW > 0 {
+		contentW := max(float32(280), winW-320)
+		return pick(CompactLayout(c), contentW, max(float32(240), (contentW-tok.Density.Stack)/2))
+	}
+	return 360
+}
 
-			px, py, over := area.PointerPosition()
-			clicked := !area.IsDisabled() && (area.Pressed() || area.Clicked())
-			if clicked && n > 0 {
-				aw := area.Bounds().W
-				state.Index = pick(aw > 0, base.Nearest(positions, px/max(1, aw)), 0)
-				st.byPointer, st.dismissed = false, false
-				if grp != nil {
-					grp.PointerActive, grp.LastActiveAt = true, now
-				}
-			}
-			if over && !area.IsDisabled() && n > 0 {
-				if grp != nil {
-					grp.AnyOverInPass = true
-				}
-				moved := !st.wasOver || px != st.px || py != st.py
-				if moved {
-					st.dismissed = false
-				}
-				if grp != nil && grp.HoverChartID != area.ID() {
-					grp.HoverChartID, grp.HoverSince = area.ID(), now
-				}
-				if grp != nil && !st.dismissed && !clicked {
-					warm := grp.PointerActive || (!grp.LastActiveAt.IsZero() && now.Sub(grp.LastActiveAt) <= LabelWarmWindow)
-					if warm {
-						grp.PointerActive, grp.LastActiveAt = true, now
-					} else if wait := LabelOpenDelay - now.Sub(grp.HoverSince); wait > 0 {
-						c.After(wait)
-					} else if !coord.IsFast(c, now) {
-						grp.PointerActive, grp.LastActiveAt = true, now
-					}
-					if grp.PointerActive && !announce {
-						if aw := area.Bounds().W; aw > 0 && (!st.byPointer || moved || state.Index < 0) {
-							state.Index, st.byPointer = base.Nearest(positions, px/aw), true
-						}
-						grp.LastActiveAt = now
-					}
-				}
-				st.wasOver, st.px, st.py = true, px, py
-			} else if st.wasOver {
-				st.wasOver, st.dismissed = false, false
-				if st.byPointer {
-					state.Index, st.byPointer = -1, false
-				}
-			}
+func (rp *resourcePlotSpec) buildAxes(width float32) base.Axes {
+	rp.axisSize = rp.tok.Type.ShellLabel
+	yTicks := rp.y.Ticks(4)
+	rp.leftAxisW = TabularSampleWidth(rp.c, "9999.9", rp.axisSize, 400)
+	for _, tick := range yTicks {
+		if tw := TabularSampleWidth(rp.c, tick.Label, rp.axisSize, 400); tw > rp.leftAxisW {
+			rp.leftAxisW = tw
+		}
+	}
+	rp.tickWidth = rp.theme.Space(11)
+	for _, label := range rp.data.Labels {
+		w, _ := rp.c.MeasureText(0, ui.Span{Text: label, Size: rp.axisSize, Features: "tnum"})
+		rp.tickWidth = max(rp.tickWidth, min(rp.theme.Space(24), w+rp.theme.Space(3)))
+	}
+	step := max(1, int(math.Ceil(float64(len(rp.xs))/float64(max(1, int((width-rp.leftAxisW-16)/rp.tickWidth))))))
+	var ticks []base.Tick
+	for i := 0; i < len(rp.xs); i += step {
+		ticks = append(ticks, base.Tick{At: rp.xs[i], Label: rp.data.Labels[i]})
+	}
+	return base.Axes{Left: yTicks, Bottom: ticks, Label: rp.renderAxisLabel}
+}
 
-			selected := state.Index
-			if selected >= 0 {
-				desc := ResourceDescribePoint(data, seriesIdx, selected)
-				area.Value(desc)
-				if announce && selected != st.last {
-					c.Announce(desc)
-				}
-			}
-			st.last = selected
+func (rp *resourcePlotSpec) renderAxisLabel(side base.Side, tick base.Tick) {
+	if side == base.Left {
+		ui.Row(rp.c).Width(rp.leftAxisW).Justify(ui.End).Children(func() {
+			components.Text(rp.c, tick.Label).NoWrap().FontSize(rp.axisSize).FontFeatures("tnum").TextColor(rp.theme.TextMuted)
+		})
+		return
+	}
+	if side == base.Bottom {
+		lbl := components.Text(rp.c, tick.Label).SingleLine().MaxWidth(max(28, rp.tickWidth-8)).Ellipsis("…").
+			FontSize(rp.axisSize).FontFeatures("tnum").TextColor(rp.theme.TextMuted)
+		TooltipIfTruncated(rp.c, lbl, tick.Label, tick.Label, rp.axisSize, false)
+		return
+	}
+	components.Text(rp.c, tick.Label).NoWrap().FontSize(rp.axisSize).FontFeatures("tnum").TextColor(rp.theme.TextMuted)
+}
 
-			area.Draw(func(painter *ui.Painter, r ui.Rect) {
-				for _, tick := range axes.Left {
-					painter.Line(r.X, base.Y(r, tick.At), r.X+r.W, base.Y(r, tick.At), 1, theme.Border.Alpha(pick(tick.Value == 0, float32(.8), float32(.45))))
-				}
-				if selected >= 0 {
-					w := max(12, r.W/float32(len(xs))*.8)
-					painter.Fill(ui.Rect{X: base.X(r, xs[selected]) - w/2, Y: r.Y, W: w, H: r.H}, theme.Text.Alpha(.025), 6)
-				}
-			})
+func (rp *resourcePlotSpec) renderPlotArea(area ui.Element) {
+	area.Role(ui.RoleGroup).Label(rp.opts.Label).Description(rp.opts.Description).Focusable()
+	st := ui.Local(area, "resource-plot-sel", func() resourcePlotLocal { return resourcePlotLocal{last: -1} })
+	positions := scaledResourcePlotPositions(area, rp.xs)
+	announce := rp.handlePlotKeyboard(area, st, len(rp.xs))
+	px, py, over := rp.handlePlotPointer(area, st, positions, announce)
+	selected := rp.syncPlotSelection(area, st, announce)
+	rp.drawPlotBackground(area, selected)
+	rp.renderPlotSeries(selected)
+	rp.renderPlotOverlay(area, st, selected, px, py, over)
+}
 
-			for k, j := range seriesIdx {
-				s, vals := data.Series[j], allValues[k]
-				shade := pick(s.Color != (ui.Color{}), s.Color, theme.Accent)
-				ui.Box(c).Key(s.ID).Absolute().Left(0).Right(0).Top(0).Bottom(0).Children(func() {
-					ys := make([]float32, len(vals))
-					for i, v := range vals {
-						ys[i] = y.At(v)
-					}
-					ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Draw(func(p *ui.Painter, r ui.Rect) {
-						p.StrokePath(base.Line(r, xs, ys, base.CurveMonotone), 2, shade)
-					})
-					for i, v := range vals {
-						if math.IsNaN(v) || math.IsInf(v, 0) || (len(xs) > 32 && i != selected) {
-							continue
-						}
-						if i == selected {
-							base.Point(c, xs[i], ys[i], 16, 16).Radius(8).Background(shade.Alpha(.16))
-						}
-						base.Point(c, xs[i], ys[i], 6, 6).Radius(3).Background(shade)
-					}
-				})
-			}
+func scaledResourcePlotPositions(area ui.Element, xs []float32) []float32 {
+	aw, raw := area.Bounds().W, area.LayoutBounds().W
+	if aw <= 0 || raw <= 0 || aw == raw {
+		return xs
+	}
+	positions := make([]float32, len(xs))
+	for i, xv := range xs {
+		positions[i] = xv * raw / aw
+	}
+	return positions
+}
 
-			if selected >= 0 {
-				base.RuleX(c, xs[selected], 1).Background(theme.TextMuted.Alpha(.3))
+func (rp *resourcePlotSpec) handlePlotKeyboard(area ui.Element, st *resourcePlotLocal, n int) bool {
+	if n == 0 {
+		return false
+	}
+	moveKey := func(i int) bool {
+		rp.state.Index, st.byPointer, st.dismissed = max(0, min(n-1, i)), false, false
+		return true
+	}
+	switch {
+	case area.Shortcut(0, ui.KeyRight):
+		return moveKey(pick(rp.state.Index < 0, 0, rp.state.Index+1))
+	case area.Shortcut(0, ui.KeyLeft):
+		return moveKey(pick(rp.state.Index < 0, n-1, rp.state.Index-1))
+	case area.Shortcut(0, ui.KeyHome):
+		return moveKey(0)
+	case area.Shortcut(0, ui.KeyEnd):
+		return moveKey(n - 1)
+	case rp.state.Index >= 0 && area.Shortcut(0, ui.KeyEscape):
+		rp.state.Index, st.byPointer, st.dismissed = -1, false, true
+	}
+	return false
+}
+
+func (rp *resourcePlotSpec) handlePlotPointer(area ui.Element, st *resourcePlotLocal, positions []float32, announce bool) (float32, float32, bool) {
+	px, py, over := area.PointerPosition()
+	clicked := rp.handlePlotClick(area, st, positions, px)
+	if over && !area.IsDisabled() && len(positions) > 0 {
+		rp.handlePlotHover(area, st, positions, plotPointerEvent{px: px, py: py, clicked: clicked, announce: announce})
+		return px, py, over
+	}
+	if st.wasOver {
+		st.wasOver, st.dismissed = false, false
+		if st.byPointer {
+			rp.state.Index, st.byPointer = -1, false
+		}
+	}
+	return px, py, over
+}
+
+func (rp *resourcePlotSpec) handlePlotClick(area ui.Element, st *resourcePlotLocal, positions []float32, px float32) bool {
+	clicked := !area.IsDisabled() && (area.Pressed() || area.Clicked())
+	if !clicked || len(positions) == 0 {
+		return clicked
+	}
+	aw := area.Bounds().W
+	rp.state.Index = pick(aw > 0, base.Nearest(positions, px/max(1, aw)), 0)
+	st.byPointer, st.dismissed = false, false
+	if rp.grp != nil {
+		rp.grp.PointerActive, rp.grp.LastActiveAt = true, rp.now
+	}
+	return true
+}
+
+func (rp *resourcePlotSpec) handlePlotHover(area ui.Element, st *resourcePlotLocal, positions []float32, ev plotPointerEvent) {
+	if rp.grp != nil {
+		rp.grp.AnyOverInPass = true
+		if rp.grp.HoverChartID != area.ID() {
+			rp.grp.HoverChartID, rp.grp.HoverSince = area.ID(), rp.now
+		}
+	}
+	ev.moved = !st.wasOver || ev.px != st.px || ev.py != st.py
+	if ev.moved {
+		st.dismissed = false
+	}
+	if rp.grp != nil && !st.dismissed && !ev.clicked {
+		rp.updatePlotHoverGroup(area, st, positions, ev)
+	}
+	st.wasOver, st.px, st.py = true, ev.px, ev.py
+}
+
+func (rp *resourcePlotSpec) updatePlotHoverGroup(area ui.Element, st *resourcePlotLocal, positions []float32, ev plotPointerEvent) {
+	rp.activatePlotHoverGroup()
+	if rp.grp.PointerActive && !ev.announce {
+		if aw := area.Bounds().W; aw > 0 && (!st.byPointer || ev.moved || rp.state.Index < 0) {
+			rp.state.Index, st.byPointer = base.Nearest(positions, ev.px/aw), true
+		}
+		rp.grp.LastActiveAt = rp.now
+	}
+}
+
+func (rp *resourcePlotSpec) activatePlotHoverGroup() {
+	warm := rp.grp.PointerActive || (!rp.grp.LastActiveAt.IsZero() && rp.now.Sub(rp.grp.LastActiveAt) <= LabelWarmWindow)
+	if warm {
+		rp.grp.PointerActive, rp.grp.LastActiveAt = true, rp.now
+		return
+	}
+	if wait := LabelOpenDelay - rp.now.Sub(rp.grp.HoverSince); wait > 0 {
+		rp.c.After(wait)
+	} else if !rp.coord.IsFast(rp.c, rp.now) {
+		rp.grp.PointerActive, rp.grp.LastActiveAt = true, rp.now
+	}
+}
+
+func (rp *resourcePlotSpec) syncPlotSelection(area ui.Element, st *resourcePlotLocal, announce bool) int {
+	selected := rp.state.Index
+	if selected >= 0 {
+		desc := ResourceDescribePoint(rp.data, rp.seriesIdx, selected)
+		area.Value(desc)
+		if announce && selected != st.last {
+			rp.c.Announce(desc)
+		}
+	}
+	st.last = selected
+	return selected
+}
+
+func (rp *resourcePlotSpec) drawPlotBackground(area ui.Element, selected int) {
+	area.Draw(func(painter *ui.Painter, r ui.Rect) {
+		for _, tick := range rp.axes.Left {
+			painter.Line(r.X, base.Y(r, tick.At), r.X+r.W, base.Y(r, tick.At), 1, rp.theme.Border.Alpha(pick(tick.Value == 0, float32(.8), float32(.45))))
+		}
+		if selected >= 0 {
+			w := max(12, r.W/float32(len(rp.xs))*.8)
+			painter.Fill(ui.Rect{X: base.X(r, rp.xs[selected]) - w/2, Y: r.Y, W: w, H: r.H}, rp.theme.Text.Alpha(.025), 6)
+		}
+	})
+}
+
+func (rp *resourcePlotSpec) renderPlotSeries(selected int) {
+	for k, j := range rp.seriesIdx {
+		rp.renderSingleSeries(rp.data.Series[j], rp.allValues[k], selected)
+	}
+}
+
+func (rp *resourcePlotSpec) renderSingleSeries(s chart.Series, vals []float64, selected int) {
+	shade := pick(s.Color != (ui.Color{}), s.Color, rp.theme.Accent)
+	ui.Box(rp.c).Key(s.ID).Absolute().Left(0).Right(0).Top(0).Bottom(0).Children(func() {
+		ys := make([]float32, len(vals))
+		for i, v := range vals {
+			ys[i] = rp.y.At(v)
+		}
+		ui.Box(rp.c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.StrokePath(base.Line(r, rp.xs, ys, base.CurveMonotone), 2, shade)
+		})
+		for i, v := range vals {
+			if math.IsNaN(v) || math.IsInf(v, 0) || (len(rp.xs) > 32 && i != selected) {
+				continue
 			}
-			if selected < 0 || st.dismissed || !((st.byPointer && over && grp != nil && grp.PointerActive) || (!st.byPointer && area.Focused())) {
-				return
+			if i == selected {
+				base.Point(rp.c, rp.xs[i], ys[i], 16, 16).Radius(8).Background(shade.Alpha(.16))
 			}
-			var anchor ui.Element
-			if st.byPointer && over {
-				anchor = ui.Box(c).Absolute().Left(px).Top(py).Size(0, 0).PassThrough()
-			} else {
-				anchor = base.RuleX(c, xs[selected], 0).PassThrough()
+			base.Point(rp.c, rp.xs[i], ys[i], 6, 6).Radius(3).Background(shade)
+		}
+	})
+}
+
+func (rp *resourcePlotSpec) renderPlotOverlay(area ui.Element, st *resourcePlotLocal, selected int, px, py float32, over bool) {
+	if selected >= 0 {
+		base.RuleX(rp.c, rp.xs[selected], 1).Background(rp.theme.TextMuted.Alpha(.3))
+	}
+	pointerVisible := st.byPointer && over && rp.grp != nil && rp.grp.PointerActive
+	focusVisible := !st.byPointer && area.Focused()
+	if selected < 0 || st.dismissed || (!pointerVisible && !focusVisible) {
+		return
+	}
+	var anchor ui.Element
+	if st.byPointer && over {
+		anchor = ui.Box(rp.c).Absolute().Left(px).Top(py).Size(0, 0).PassThrough()
+	} else {
+		anchor = base.RuleX(rp.c, rp.xs[selected], 0).PassThrough()
+	}
+	ui.Overlay(rp.c, func() {
+		tip := ui.Column(rp.c.Key("resource-chart-tip-"+rp.opts.ID)).Lang(ContextLocale(rp.c)).Absolute().PassThrough().Role(ui.RoleTooltip).
+			AttachTo(anchor, ui.AnchorEnd, ui.AnchorStart).AttachEdgeMargin(rp.tok.Density.Row).MarginStart(rp.theme.Space(3)).
+			MinWidth(rp.theme.Space(30)).MaxWidth(rp.theme.Space(80)).Padding(rp.theme.Space(2), rp.theme.Space(2.5)).Gap(rp.theme.Space(1)).
+			Radius(rp.tok.Radius.Floating).Background(rp.tok.Color.Elevated).Border(1, rp.tok.Color.BorderDefault).TextColor(rp.tok.Color.FgPrimary).
+			Shadow(0, rp.theme.Space(1), rp.theme.Space(4), 0, ui.RGBA(0, 0, 0, .14)).Transition(TooltipTransition(rp.c, rp.c.Preferences().ReduceMotion))
+		tip.Children(func() {
+			if rp.opts.Detail != nil {
+				rp.opts.Detail(rp.c, selected)
 			}
-			ui.Overlay(c, func() {
-				tip := ui.Column(c.Key("resource-chart-tip-"+opts.ID)).Lang(ContextLocale(c)).Absolute().PassThrough().Role(ui.RoleTooltip).
-					AttachTo(anchor, ui.AnchorEnd, ui.AnchorStart).AttachEdgeMargin(tok.Density.Row).MarginStart(theme.Space(3)).
-					MinWidth(theme.Space(30)).MaxWidth(theme.Space(80)).Padding(theme.Space(2), theme.Space(2.5)).Gap(theme.Space(1)).
-					Radius(tok.Radius.Floating).Background(tok.Color.Elevated).Border(1, tok.Color.BorderDefault).TextColor(tok.Color.FgPrimary).
-					Shadow(0, theme.Space(1), theme.Space(4), 0, ui.RGBA(0, 0, 0, .14)).Transition(TooltipTransition(c, c.Preferences().ReduceMotion))
-				tip.Children(func() {
-					if opts.Detail != nil {
-						opts.Detail(c, selected)
-					}
-				})
-				TooltipEntrance(c, tip)
-			})
-		}).Fill().MinWidth(0).Gap(10)
+		})
+		TooltipEntrance(rp.c, tip)
 	})
 }
