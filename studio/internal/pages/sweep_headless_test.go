@@ -3,11 +3,10 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
-	"image/png"
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
@@ -174,16 +173,18 @@ func TestSweepExpandedRowDetailAlignmentAndMetadata(t *testing.T) {
 
 	tt := renderThemed(s.view, 1240, 1600)
 	settleMotion(tt)
-	requireTexts(t, tt, l10n.TR("sweep.axis.context_size"), "8K", l10n.TR("common.duration"))
+	wantDur := formatDurationFor(l10n.CurrentLocale(), 90*time.Second)
+	requireTexts(t, tt, l10n.TR("sweep.axis.context_size"), "8K", l10n.TR("common.duration"), wantDur)
 
-	if out := os.Getenv("INFERYARD_SWEEP_DETAIL_PNG"); out != "" {
-		f, err := os.Create(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		if err := png.Encode(f, tt.Image()); err != nil {
-			t.Fatal(err)
-		}
+	colRect, ok := tt.Find(l10n.TR("sweep.table.col.combo_params"))
+	if !ok {
+		t.Fatal("expected round-2 identity column header")
+	}
+	ctxRect, ok := tt.Find(l10n.TR("sweep.axis.context_size"))
+	if !ok {
+		t.Fatal("expected context size label in expanded row detail")
+	}
+	if !almostEq(ctxRect.X, colRect.X, 1.0) {
+		t.Fatalf("expanded detail X=%v does not align with identity column X=%v", ctxRect.X, colRect.X)
 	}
 }

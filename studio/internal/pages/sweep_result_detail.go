@@ -172,8 +172,8 @@ func renderSweepDetailError(c *ui.Context, item core.SweepItem) string {
 	if detailText != "" {
 		if strings.Contains(detailText, "\n") {
 			diagnosticLogBlock(c, fmt.Sprintf("sweep-detail-err-%d", item.Index), "", detailText, true)
-		} else {
-			diagnosticCalloutLine(c, detailText, stateDanger)
+		} else if trimmed := strings.TrimSpace(detailText); trimmed != "" {
+			ui.Text(c, trimmed).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(t.Color.FgPrimary).Selectable()
 		}
 	}
 	return logTailText
