@@ -94,7 +94,11 @@ func TestAutostartManifestsRenderAllPlatformsWithoutHostSideEffects(t *testing.T
 			t.Fatalf("RenderSystemdUnit must reject ExecStart %q", bad)
 		}
 	}
-	for _, badDir := range []string{"", "relative/dir", " /tmp/leading", "/tmp/trailing ", "/tmp/bad\nline", "/tmp/bad\rline", "/tmp/bad\x00nul"} {
+	for _, badDir := range []string{
+		"", "relative/dir", " /tmp/leading", "/tmp/trailing ",
+		"/tmp/bad\nline", "/tmp/bad\rline", "/tmp/bad\x00nul",
+		"/tmp/a\tb", "/tmp/a\x1fb", "/tmp/a\x7fb",
+	} {
 		if _, err := RenderSystemdUnit(badDir, explicitCmd); err == nil {
 			t.Fatalf("RenderSystemdUnit must reject WorkingDirectory %q", badDir)
 		}

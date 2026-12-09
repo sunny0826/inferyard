@@ -299,7 +299,7 @@ func manualWindowsVersionAndAsset(version string) string {
 }
 
 // ManualUpgradeCommandUnix renders a single-line POSIX command that downloads,
-// SHA-256 verifies, and stages inferyardd (and optionally starts node connect).
+// SHA-256 verifies, and stages inferyardd (and optionally refreshes autostart or starts node connect).
 func ManualUpgradeCommandUnix(version, stateDir string, startConnect bool) string {
 	dir := cleanManualStateDir(stateDir)
 	sdExpr := `SD="${INFERYARD_NODE_STATE_DIR:-$HOME/.inferyard/node}"`
@@ -308,10 +308,12 @@ func ManualUpgradeCommandUnix(version, stateDir string, startConnect bool) strin
 	}
 	connectTail := ""
 	if startConnect {
-		connectTail = `; exec "$B" node connect`
+		connectCmd := `exec "$B" node connect`
 		if dir != "" {
-			connectTail += ` --state-dir "$SD"`
+			connectCmd += ` --state-dir "$SD"`
 		}
+		connectTail = `; if [ -f "$SD/autostart.json" ] && [ ! -L "$SD/autostart.json" ]; then ` +
+			`exec "$B" node autostart install --state-dir "$SD"; else ` + connectCmd + `; fi`
 	}
 	return `(set -eu; ` +
 		`case "$(uname -s)" in Darwin) O=darwin ;; Linux) O=linux ;; *) exit 1 ;; esac; ` +
@@ -332,7 +334,7 @@ func ManualUpgradeCommandUnix(version, stateDir string, startConnect bool) strin
 }
 
 // ManualUpgradeCommandWindows renders a single-line PowerShell command that downloads,
-// SHA-256 verifies, and stages inferyardd.exe (and optionally starts node connect).
+// SHA-256 verifies, and stages inferyardd.exe (and optionally refreshes autostart or starts node connect).
 func ManualUpgradeCommandWindows(version, stateDir string, startConnect bool) string {
 	dir := cleanManualStateDir(stateDir)
 	sdExpr := `$SD=if ($env:INFERYARD_NODE_STATE_DIR) { $env:INFERYARD_NODE_STATE_DIR } else { Join-Path $HOME '.inferyard\node' }`
@@ -341,10 +343,13 @@ func ManualUpgradeCommandWindows(version, stateDir string, startConnect bool) st
 	}
 	connectTail := ""
 	if startConnect {
-		connectTail = `; & $B node connect`
+		connectCmd := `& $B node connect`
 		if dir != "" {
-			connectTail += ` --state-dir $SD`
+			connectCmd += ` --state-dir $SD`
 		}
+		connectTail = `; $M=Join-Path $SD 'autostart.json'; ` +
+			`if ((Test-Path -LiteralPath $M -PathType Leaf) -and -not ((Get-Item -LiteralPath $M).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { ` +
+			`& $B node autostart install --state-dir $SD } else { ` + connectCmd + ` }`
 	}
 	return `& { $ErrorActionPreference='Stop'; ` +
 		`try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}; ` +

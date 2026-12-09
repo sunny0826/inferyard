@@ -43,8 +43,13 @@ func TestNodeUpgradeUnsupportedErrorRendersSingleLineRecoveryCommand(t *testing.
 				if !strings.Contains(formatted.Message, tc.wantCmd) || strings.Contains(formatted.Message, "\n") {
 					t.Fatalf("locale %s message missing single-line command %q: %q", locale, tc.wantCmd, formatted.Message)
 				}
-				if tc.wantStateDirTip && (!strings.Contains(formatted.Message, "--state-dir") || strings.Contains(formatted.Message, "node connect")) {
+				if tc.wantStateDirTip && (!strings.Contains(formatted.Message, "--state-dir") ||
+					strings.Contains(formatted.Message, "node connect") ||
+					strings.Contains(formatted.Message, "autostart install")) {
 					t.Fatalf("locale %s legacy message should remind --state-dir without bare agent run: %q", locale, formatted.Message)
+				}
+				if !tc.wantStateDirTip && (!strings.Contains(formatted.Message, "node autostart install") || !strings.Contains(formatted.Message, "node connect")) {
+					t.Fatalf("locale %s known-dir command should cover both autostart and foreground branches: %q", locale, formatted.Message)
 				}
 				if !strings.Contains(headline, tc.wantCmd) || strings.Contains(headline, "{command}") {
 					t.Fatalf("locale %s headline dropped command %q: %q", locale, tc.wantCmd, headline)

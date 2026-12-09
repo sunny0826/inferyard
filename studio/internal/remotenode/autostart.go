@@ -252,6 +252,7 @@ func (m *AutostartManager) installLinux(
 		return AutostartResult{}, err
 	}
 	if activate {
+		stopBackgroundAgentPID(ctx, stateDir)
 		if err := m.runCommand(ctx, []string{scriptPath}); err != nil {
 			return AutostartResult{}, err
 		}
@@ -275,10 +276,14 @@ func (m *AutostartManager) tryInstallSystemd(
 	if !activate {
 		return AutostartResult{Mode: "systemd_user", Path: servicePath}, true, nil
 	}
+	unitName := filepath.Base(servicePath)
 	if err := m.runCommand(ctx, []string{"systemctl", "--user", "daemon-reload"}); err != nil {
 		return m.handleSystemdActivateError(servicePath, err)
 	}
-	if err := m.runCommand(ctx, []string{"systemctl", "--user", "enable", "--now", filepath.Base(servicePath)}); err != nil {
+	if err := m.runCommand(ctx, []string{"systemctl", "--user", "enable", unitName}); err != nil {
+		return m.handleSystemdActivateError(servicePath, err)
+	}
+	if err := m.runCommand(ctx, []string{"systemctl", "--user", "restart", unitName}); err != nil {
 		return m.handleSystemdActivateError(servicePath, err)
 	}
 	return AutostartResult{Mode: "systemd_user", Path: servicePath}, true, nil
@@ -308,7 +313,7 @@ func (m *AutostartManager) installWindows(
 			return AutostartResult{}, err
 		}
 		if !opts.NoSpawn && os.Getenv(AutostartNoSpawnEnvVar) != "1" {
-			pid, err := m.spawnWindowsAgent(stateDir, argv)
+			pid, err := m.spawnWindowsAgent(ctx, stateDir, argv)
 			if err != nil {
 				return AutostartResult{}, err
 			}
@@ -326,11 +331,14 @@ func (m *AutostartManager) installWindows(
 	}, nil
 }
 
-func (m *AutostartManager) spawnWindowsAgent(stateDir string, argv []string) (int, error) {
+func (m *AutostartManager) spawnWindowsAgent(
+	ctx context.Context, stateDir string, argv []string,
+) (int, error) {
 	if m.Spawner != nil {
 		return m.Spawner(stateDir, argv)
 	}
 	if m.Runner == nil && runtime.GOOS == "windows" {
+		stopBackgroundAgentPID(ctx, stateDir)
 		return startWindowsBackgroundAgent(stateDir, argv)
 	}
 	return 0, nil

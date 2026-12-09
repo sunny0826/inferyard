@@ -343,13 +343,23 @@ func TestManualUpgradeCommandsUnixAndWindows(t *testing.T) {
 		!strings.Contains(winInstall, "SHA256SUMS") ||
 		!strings.Contains(winInstall, "Get-FileHash") ||
 		!strings.Contains(winInstall, "inferyardd-v1.2.4-windows-amd64.exe") ||
-		strings.Contains(winInstall, "node connect") {
+		strings.Contains(winInstall, "node connect") ||
+		strings.Contains(winInstall, "autostart install") {
 		t.Fatalf("unexpected Windows install-only command: %q", winInstall)
+	}
+	winDefault := ManualUpgradeCommandWindows("1.2.4", "", true)
+	if strings.ContainsAny(winDefault, "\r\n") ||
+		!strings.Contains(winDefault, "autostart.json") ||
+		!strings.Contains(winDefault, "ReparsePoint") ||
+		!strings.Contains(winDefault, "& $B node autostart install --state-dir $SD") ||
+		!strings.Contains(winDefault, "else { & $B node connect }") {
+		t.Fatalf("unexpected Windows default state_dir command: %q", winDefault)
 	}
 	winCustom := ManualUpgradeCommandWindows("1.2.4", `C:\Users\o'b\my state`, true)
 	if strings.ContainsAny(winCustom, "\r\n") ||
 		!strings.Contains(winCustom, `$SD='C:\Users\o''b\my state'`) ||
-		!strings.Contains(winCustom, "& $B node connect --state-dir $SD") {
+		!strings.Contains(winCustom, "& $B node autostart install --state-dir $SD") ||
+		!strings.Contains(winCustom, "else { & $B node connect --state-dir $SD }") {
 		t.Fatalf("unexpected Windows custom state_dir command: %q", winCustom)
 	}
 
@@ -428,7 +438,7 @@ cp %s/"$base" "$out"
 		t.Fatalf("symlink = %q (err=%v), want %q", link, linkErr, stagedInstall)
 	}
 
-	// (b) startConnect=true with custom stateDir containing spaces & single quote.
+	// (b) startConnect=true without autostart.json runs foreground node connect with exact custom stateDir.
 	customDir := filepath.Join(t.TempDir(), "o'b state dir")
 	outConn, homeConn, stateConn, err := runUnix(t, customDir, sumHex+"  "+asset, true)
 	if err != nil {
@@ -442,7 +452,28 @@ cp %s/"$base" "$out"
 		t.Fatalf("symlink = %q (err=%v), want %q", link, linkErr, stagedConn)
 	}
 
-	// (c) Tampered checksum must fail closed without staging binary.
+	// (c) startConnect=true with regular autostart.json refreshes autostart instead of foreground connect.
+	must(t, os.WriteFile(filepath.Join(customDir, "autostart.json"), []byte(`{"mode":"launch_agent"}`), 0o600))
+	outAuto, _, _, err := runUnix(t, customDir, sumHex+"  "+asset, true)
+	if err != nil {
+		t.Fatalf("autostart manual upgrade failed: %v\n%s", err, outAuto)
+	}
+	if !strings.Contains(outAuto, "UPG_ARGS:node autostart install --state-dir "+customDir) {
+		t.Fatalf("expected node autostart install when autostart.json exists, got %q", outAuto)
+	}
+
+	// (d) Symlinked autostart.json must be ignored (fall back to foreground node connect).
+	symDir := filepath.Join(t.TempDir(), "sym-state")
+	must(t, os.MkdirAll(symDir, 0o700))
+	outsideFile := filepath.Join(t.TempDir(), "fake.json")
+	must(t, os.WriteFile(outsideFile, []byte(`{"mode":"launch_agent"}`), 0o600))
+	must(t, os.Symlink(outsideFile, filepath.Join(symDir, "autostart.json")))
+	outSym, _, _, err := runUnix(t, symDir, sumHex+"  "+asset, true)
+	if err != nil || !strings.Contains(outSym, "UPG_ARGS:node connect --state-dir "+symDir) {
+		t.Fatalf("symlinked autostart.json must fall back to node connect: err=%v out=%q", err, outSym)
+	}
+
+	// (e) Tampered checksum must fail closed without staging binary.
 	_, _, badState, badErr := runUnix(t, "", strings.Repeat("0", 64)+"  "+asset, true)
 	if badErr == nil {
 		t.Fatal("expected tampered checksum to fail closed")

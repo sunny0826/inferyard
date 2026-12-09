@@ -79,8 +79,14 @@ func systemdQuote(value, label string) (string, error) {
 	return `"` + escaped + `"`, nil
 }
 
+func hasASCIIControl(value string) bool {
+	return strings.ContainsFunc(value, func(r rune) bool {
+		return r < 0x20 || r == 0x7f
+	})
+}
+
 func systemdPathValue(value, label string) (string, error) {
-	if value == "" || strings.ContainsAny(value, "\r\n\x00") ||
+	if value == "" || hasASCIIControl(value) ||
 		strings.TrimSpace(value) != value || !strings.HasPrefix(value, "/") {
 		return "", fmt.Errorf("invalid systemd %s", label)
 	}
