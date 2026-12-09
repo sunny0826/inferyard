@@ -252,7 +252,7 @@ func renderDiscoveredModelIDList(c *ui.Context, key string, models []string, fon
 		})
 	}
 	if len(models) > 8 {
-		verticalFadeScroll(c, key, 220, tr(c, "common.models"), renderList)
+		verticalFadeScroll(c, key, 220, tr(c, "nav.models"), renderList)
 		return
 	}
 	renderList()

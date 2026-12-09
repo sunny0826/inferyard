@@ -9,9 +9,52 @@ import (
 	"unicode/utf16"
 
 	"github.com/egoist/mygo"
-	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
+
+func trayGraphemeOffsets(s string) []int {
+	if s == "" {
+		return []int{0}
+	}
+	offsets := []int{0}
+	var prev rune
+	hasPrev, riRun := false, 0
+	for bi, r := range s {
+		if !hasPrev {
+			prev, hasPrev = r, true
+			if r >= 0x1F1E6 && r <= 0x1F1FF {
+				riRun = 1
+			}
+			continue
+		}
+		join := false
+		switch {
+		case prev == '\r' && r == '\n':
+			join = true
+		case prev == 0x200D: // ZWJ links following emoji
+			join = true
+		case r == 0x200D || r == 0x20E3 || (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0xE0100 && r <= 0xE01EF) || (r >= 0x1F3FB && r <= 0x1F3FF):
+			join = true
+		case unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Mc, r) || unicode.Is(unicode.Me, r):
+			join = true
+		case r >= 0x1F1E6 && r <= 0x1F1FF && riRun%2 == 1:
+			join = true
+			riRun++
+		default:
+			if r >= 0x1F1E6 && r <= 0x1F1FF {
+				riRun = 1
+			} else {
+				riRun = 0
+			}
+		}
+		if !join {
+			offsets = append(offsets, bi)
+		}
+		prev = r
+	}
+	offsets = append(offsets, len(s))
+	return offsets
+}
 
 const (
 	trayMenuMaxGraphemes = 36
@@ -23,7 +66,7 @@ func trayMiddleTruncate(s string, maxGraphemes int) string {
 	if s == "" || maxGraphemes <= 2 {
 		return s
 	}
-	offsets := design.GraphemeByteOffsets(s)
+	offsets := trayGraphemeOffsets(s)
 	n := len(offsets) - 1
 	if n <= maxGraphemes {
 		return s
@@ -55,7 +98,7 @@ func trayMiddleTruncateUTF16(s string, maxUTF16 int) string {
 	if maxUTF16 <= 2 {
 		return "…"
 	}
-	offsets := design.GraphemeByteOffsets(s)
+	offsets := trayGraphemeOffsets(s)
 	n := len(offsets) - 1
 	best := "…"
 	lo, hi := 1, n-1
@@ -82,7 +125,7 @@ func trayClampTooltipUTF16(s string, maxUTF16 int) string {
 	if maxUTF16 <= 1 || trayUTF16Len(s) <= maxUTF16 {
 		return s
 	}
-	offsets := design.GraphemeByteOffsets(s)
+	offsets := trayGraphemeOffsets(s)
 	n := len(offsets) - 1
 	best := "…"
 	lo, hi := 0, n
