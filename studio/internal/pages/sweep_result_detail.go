@@ -15,7 +15,7 @@ import (
 )
 
 func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ariaLabel string, active bool) ui.Element {
-	t, m := tokens(c), tactileButtonMetricsFor(c, sizeMD)
+	t, m := tokens(c), tactileButtonMetricsFor(c, sizeSM)
 	var b ui.Element
 	var fg ui.Color
 	if active {
@@ -24,7 +24,7 @@ func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ar
 		b = ui.ButtonBase(c).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).MinHeight(m.Height)
 		fg, _, _, _ = applyTactileButtonMaterial(c, b, vt, m)
 	} else {
-		b = sizedButton(c, components.ButtonSecondary, sizeMD, "")
+		b = sizedButton(c, components.ButtonSecondary, sizeSM, "")
 		fg = tactileSecondaryTokens(c.Theme().Dark).Rest.Label
 	}
 	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
@@ -76,118 +76,146 @@ func (s *viewState) renderSweepCommandBar(c *ui.Context, key, cmdLine string, on
 	})
 }
 
-func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState, table *pageTableState, layout sweepTableLayout) {
+func sweepItemDurationText(c *ui.Context, item core.SweepItem) string {
+	from, err1 := time.Parse(time.RFC3339Nano, strings.TrimSpace(item.StartedAt))
+	to, err2 := time.Parse(time.RFC3339Nano, strings.TrimSpace(item.FinishedAt))
+	if err1 != nil || err2 != nil || !to.After(from) {
+		return ""
+	}
+	return formatDurationFor(contextLocale(c), to.Sub(from))
+}
+
+func renderSweepDetailMetaPair(c *ui.Context, label, value string) {
 	t := tokens(c)
-	isWin := strings.EqualFold(rec.Hardware.OS, "windows")
+	hCenter(c, 5, func() {
+		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+		ui.Text(c, value).FontSize(t.Type.Caption).FontWeight(500).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+	})
+}
+
+func (s *viewState) renderSweepDetailHeader(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
+	t := tokens(c)
 	hasCmd, hasLog, hasReport, canSave := len(item.Command) > 0, len(item.LogTail) > 0, item.ReportPath != "", item.Status == core.SweepItemDone
 	cmdExpanded, logExpanded, saveOpen := r.expandedCmd[item.Index], r.expandedLog[item.Index], r.saveItemIndex == item.Index
+	hWrap(c, t.Density.Row, func() {
+		ui.Row(c).Grow(1).MinWidth(160).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
+			hasMeta := false
+			if item.Request.ContextSize > 0 {
+				renderSweepDetailMetaPair(c, tr(c, "sweep.axis.context_size"), formatContextTokens(item.Request.ContextSize))
+				hasMeta = true
+			}
+			if dur := sweepItemDurationText(c, item); dur != "" {
+				renderSweepDetailMetaPair(c, tr(c, "common.duration"), dur)
+				hasMeta = true
+			}
+			if item.Status == core.SweepItemExcluded {
+				if reason := sweepExcludeSummary(c, item); reason != "" {
+					prettyText(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					hasMeta = true
+				}
+			}
+			if !hasMeta {
+				secondaryCaption(c, sweepItemStatusLabelFor(c, item.Status))
+			}
+			if item.Exclusivity == core.ExclusivityExternal {
+				smBadge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeSoft)
+			}
+		})
+		if !(hasCmd || hasLog || hasReport || canSave) {
+			return
+		}
+		actionLabel := func(base string) string { return fmt.Sprintf("%s · #%d", base, item.Index+1) }
+		toggleSection := func(icon func() *ui.SVG, shortKey, showKey, hideKey string, open bool, set func(bool)) {
+			sweepCompactLabeledButton(c, icon, tr(c, shortKey), actionLabel(tr(c, pick(open, hideKey, showKey))), open).
+				Expanded(open).OnClick(func() { set(!open) })
+		}
+		ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+			if hasCmd {
+				toggleSection(remixicon.Code, "sweep.action.command_short", "sweep.action.show_command", "sweep.action.hide_command", cmdExpanded, func(v bool) { r.expandedCmd[item.Index] = v })
+			}
+			if hasLog {
+				toggleSection(remixicon.FileText, "sweep.action.log_short", "sweep.action.show_log", "sweep.action.hide_log", logExpanded, func(v bool) { r.expandedLog[item.Index] = v })
+			}
+			if hasReport {
+				repLabel := tr(c, "common.action.view_report")
+				sweepCompactLabeledButton(c, remixicon.Eye, repLabel, actionLabel(repLabel), false).
+					OnClick(func() { s.openSweepReport(rec.ID, item.ReportPath) })
+			}
+			if canSave {
+				saveLabel := tr(c, "sweep.action.save_preset")
+				sweepCompactLabeledButton(c, remixicon.FolderPlus, saveLabel, actionLabel(saveLabel), saveOpen).
+					Expanded(saveOpen).OnClick(func() {
+					if saveOpen {
+						r.saveItemIndex = -1
+					} else {
+						r.saveItemIndex, r.revealItemIndex, r.saveNameDraft, r.saveConfirmOverwrite, r.saveError = item.Index, item.Index, sweepDefaultPresetName(rec.ID), false, ""
+					}
+				})
+			}
+		})
+	})
+}
 
-	guideX, guideColor := layout.padX+12, t.Color.Accent
-	switch {
-	case sweepIsRecommendedItem(rec, item.Index):
-		guideColor = semanticAccentColor(c, stateScale(c, stateSuccess))
-	case item.Status == core.SweepItemFailed:
-		guideColor = semanticAccentColor(c, stateScale(c, stateDanger))
-	case item.Status == core.SweepItemExcluded:
-		guideColor = t.Color.BorderStrong
+func renderSweepDetailError(c *ui.Context, item core.SweepItem) string {
+	if item.Status != core.SweepItemFailed || item.Error == nil {
+		return ""
+	}
+	t := tokens(c)
+	headline, extraLines, detailText, logTailText := resolveErrorBannerParts(item.Error)
+	dangerFg := stateColor(c, stateDanger)
+	if headline != "" {
+		prettyText(c, headline).FontWeight(500).FontSize(t.Type.Caption).TextColor(dangerFg)
+	}
+	for _, line := range extraLines {
+		prettyText(c, line).FontSize(t.Type.Caption).TextColor(dangerFg)
+	}
+	if detailText != "" {
+		if strings.Contains(detailText, "\n") {
+			diagnosticLogBlock(c, fmt.Sprintf("sweep-detail-err-%d", item.Index), "", detailText, true)
+		} else if trimmed := strings.TrimSpace(detailText); trimmed != "" {
+			ui.Text(c, trimmed).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(t.Color.FgPrimary).Selectable()
+		}
+	}
+	return logTailText
+}
+
+func (s *viewState) renderSweepDetailPanels(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState, errorLogTail string) {
+	isWin := strings.EqualFold(rec.Hardware.OS, "windows")
+	hasCmd, hasLog := len(item.Command) > 0, len(item.LogTail) > 0
+	cmdExpanded, logExpanded, saveOpen := r.expandedCmd[item.Index], r.expandedLog[item.Index], r.saveItemIndex == item.Index
+	collapseReveal(c, fmt.Sprintf("sweep-cmd-wrap-%d", item.Index), hasCmd && cmdExpanded, 0, func() {
+		s.renderSweepCommandBar(c, fmt.Sprintf("sweep-cmd-%d", item.Index), formatShellCommand(item.Command, isWin), true)
+	})
+	showLogBlock := (hasLog && logExpanded) || errorLogTail != ""
+	collapseReveal(c, fmt.Sprintf("sweep-log-wrap-%d", item.Index), showLogBlock, 0, func() {
+		logTitle, logBody := "", ""
+		if hasLog && logExpanded {
+			logBody = strings.Join(item.LogTail, "\n")
+		} else if errorLogTail != "" {
+			logTitle, logBody = tr(c, "services.exited.log_tail"), errorLogTail
+		}
+		diagnosticLogBlock(c, fmt.Sprintf("sweep-log-%d", item.Index), logTitle, logBody, true)
+	})
+	collapseReveal(c, fmt.Sprintf("sweep-save-wrap-%d", item.Index), saveOpen, 0, func() {
+		s.renderSweepSavePresetForm(c, rec, item, r)
+	})
+}
+
+func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState, table *pageTableState, layout sweepTableLayout) {
+	t := tokens(c)
+	leftPad := layout.padX
+	if !layout.compact {
+		leftPad = layout.padX + layout.idxW + layout.colGap
 	}
 
 	detailEl := ui.Column(c.Key(fmt.Sprintf("sweep-detail-%s-%d", rec.ID, item.Index))).FillWidth().MinWidth(0).
 		Gap(0).Background(t.Color.Sunken).Transition(sizeHeightTransition(c))
 	detailEl.Children(func() {
-		cardDivider(c)
-		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Row).Padding(10, layout.padX, 12, layout.padX+26).
-			Draw(func(p *ui.Painter, rect ui.Rect) {
-				if rect.H > 0 {
-					p.Fill(ui.Rect{X: rect.X + guideX, Y: rect.Y, W: 2, H: rect.H}, guideColor, 0)
-				}
-			}).Children(func() {
-			hWrap(c, t.Density.Row, func() {
-				ui.Row(c).Grow(1).MinWidth(160).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-					metaParts := appendNonEmpty(nil,
-						pick(item.Request.ContextSize > 0, tr(c, "sweep.axis.context_size")+" "+formatContextTokens(item.Request.ContextSize), ""),
-						pick(item.Status == core.SweepItemExcluded, sweepExcludeSummary(c, item), ""),
-					)
-					if len(metaParts) > 0 {
-						prettyText(c, strings.Join(metaParts, " · ")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					} else {
-						secondaryCaption(c, sweepItemStatusLabelFor(c, item.Status))
-					}
-					if item.Exclusivity == core.ExclusivityExternal {
-						smBadge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeSoft)
-					}
-				})
-				if hasCmd || hasLog || hasReport || canSave {
-					actionLabel := func(base string) string { return fmt.Sprintf("%s · #%d", base, item.Index+1) }
-					toggleSection := func(icon func() *ui.SVG, shortKey, showKey, hideKey string, open bool, set func(bool)) {
-						sweepCompactLabeledButton(c, icon, tr(c, shortKey), actionLabel(tr(c, pick(open, hideKey, showKey))), open).
-							Expanded(open).OnClick(func() { set(!open) })
-					}
-					ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-						if hasCmd {
-							toggleSection(remixicon.Code, "sweep.action.command_short", "sweep.action.show_command", "sweep.action.hide_command", cmdExpanded, func(v bool) { r.expandedCmd[item.Index] = v })
-						}
-						if hasLog {
-							toggleSection(remixicon.FileText, "sweep.action.log_short", "sweep.action.show_log", "sweep.action.hide_log", logExpanded, func(v bool) { r.expandedLog[item.Index] = v })
-						}
-						if hasReport {
-							repLabel := tr(c, "common.action.view_report")
-							sweepCompactLabeledButton(c, remixicon.Eye, repLabel, actionLabel(repLabel), false).
-								OnClick(func() { s.openSweepReport(rec.ID, item.ReportPath) })
-						}
-						if canSave {
-							saveLabel := tr(c, "sweep.action.save_preset")
-							sweepCompactLabeledButton(c, remixicon.FolderPlus, saveLabel, actionLabel(saveLabel), saveOpen).
-								Expanded(saveOpen).OnClick(func() {
-								if saveOpen {
-									r.saveItemIndex = -1
-								} else {
-									r.saveItemIndex, r.revealItemIndex, r.saveNameDraft, r.saveConfirmOverwrite, r.saveError = item.Index, item.Index, sweepDefaultPresetName(rec.ID), false, ""
-								}
-							})
-						}
-					})
-				}
-			})
-
-			errorLogTail := ""
-			if item.Status == core.SweepItemFailed && item.Error != nil {
-				headline, extraLines, detailText, logTailText := resolveErrorBannerParts(item.Error)
-				errorLogTail = logTailText
-				dangerFg := stateColor(c, stateDanger)
-				if headline != "" {
-					prettyText(c, headline).FontWeight(500).FontSize(t.Type.Caption).TextColor(dangerFg)
-				}
-				for _, line := range extraLines {
-					prettyText(c, line).FontSize(t.Type.Caption).TextColor(dangerFg)
-				}
-				if detailText != "" {
-					if strings.Contains(detailText, "\n") {
-						diagnosticLogBlock(c, fmt.Sprintf("sweep-detail-err-%d", item.Index), "", detailText, true)
-					} else {
-						diagnosticCalloutLine(c, detailText, stateDanger)
-					}
-				}
-			}
-
-			collapseReveal(c, fmt.Sprintf("sweep-cmd-wrap-%d", item.Index), hasCmd && cmdExpanded, 0, func() {
-				s.renderSweepCommandBar(c, fmt.Sprintf("sweep-cmd-%d", item.Index), formatShellCommand(item.Command, isWin), true)
-			})
-			showLogBlock := (hasLog && logExpanded) || errorLogTail != ""
-			collapseReveal(c, fmt.Sprintf("sweep-log-wrap-%d", item.Index), showLogBlock, 0, func() {
-				logTitle := ""
-				logBody := ""
-				if hasLog && logExpanded {
-					logBody = strings.Join(item.LogTail, "\n")
-				} else if errorLogTail != "" {
-					logTitle = tr(c, "services.exited.log_tail")
-					logBody = errorLogTail
-				}
-				diagnosticLogBlock(c, fmt.Sprintf("sweep-log-%d", item.Index), logTitle, logBody, true)
-			})
-			collapseReveal(c, fmt.Sprintf("sweep-save-wrap-%d", item.Index), saveOpen, 0, func() {
-				s.renderSweepSavePresetForm(c, rec, item, r)
-			})
+		ui.Box(c).FillWidth().Padding(0, layout.padX, 0, leftPad).Children(func() { cardDivider(c) })
+		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Row).Padding(8, layout.padX, 10, leftPad).Children(func() {
+			s.renderSweepDetailHeader(c, rec, item, r)
+			errorLogTail := renderSweepDetailError(c, item)
+			s.renderSweepDetailPanels(c, rec, item, r, errorLogTail)
 		})
 	})
 
