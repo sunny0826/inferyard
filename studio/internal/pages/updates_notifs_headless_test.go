@@ -1,6 +1,11 @@
 package pages
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,44 +102,88 @@ func TestUpdatesHeadlessDialogLifecycleAndCLIOutdatedStrip(t *testing.T) {
 		t.Fatalf("expected retry to complete to v0.10.0: open=%v state=%+v", s.updateDialogOpen, s.updateState)
 	}
 
-	// Outdated CLI environment strip state transitions: idle -> failed -> running -> cancelled -> ready.
-	s.selected, s.benchFlowOpen, s.serveSupported = "benchmarks", true, false
-	s.ready.CLI = core.InferyardProbe{Status: "outdated", Version: ptr("0.0.12"), Source: "path"}
-	s.envState = core.EnvironmentState{
-		Seq: 1, Phase: core.EnvPhaseIdle, TargetVersion: "0.10.0",
-		Steps: []core.SetupStep{
-			{ID: core.StepDirectories, Status: core.StepDone},
-			{ID: core.StepCLI, Status: core.StepPending, Detail: "v0.0.12"},
-			{ID: core.StepWorkspace, Status: core.StepDone},
-			{ID: core.StepDeviceScan, Status: core.StepDone},
-		},
+	// Real environment setup UI click wiring: start -> fail -> retry -> running -> cancel -> resume -> ready.
+	setTestCoreVersion(t, "0.0.46")
+	cliPath := os.Args[0]
+	wsDir := filepath.Join(t.TempDir(), "workspace")
+	var initCalls atomic.Int32
+	attempt2Started := make(chan struct{})
+	svc, _ := newTestService(t, core.UserSettings{
+		InferyardPath: &cliPath,
+		WorkspaceRoot: &wsDir,
+	}, func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
+		if slices.Contains(args, "--version") {
+			return inferyard.Execution{Stdout: []byte("inferyard 0.0.46\n")}, nil
+		}
+		if len(args) >= 3 && args[0] == "init" && args[1] == "--out" {
+			switch initCalls.Add(1) {
+			case 1:
+				return inferyard.Execution{ExitCode: 1, Stderr: []byte("simulated init failure")}, nil
+			case 2:
+				close(attempt2Started)
+				<-ctx.Done()
+				return inferyard.Execution{}, ctx.Err()
+			default:
+				writeTestFile(t, filepath.Join(args[2], "preparation.json"), []byte(`{"kind":"community_init.v1","schema_version":3}`))
+				return inferyard.Execution{Stdout: []byte(`{"ok":true}`)}, nil
+			}
+		}
+		if len(args) >= 1 && args[0] == "device-check" {
+			return inferyard.Execution{Stdout: []byte(`{"command":"device-check","status":"complete","completeness":"complete","details":{"kind":"device_preflight.v1","hardware":{"cpu":"Apple M4"},"models":[],"recommendation":{},"platform_capabilities":{}}}`)}, nil
+		}
+		return inferyard.Execution{Stdout: []byte(`{"command":"assets scan","status":"scanned","completeness":"complete","details":{"definition":"` + inferyard.AssetScanDefinition + `","model_requests_sent":0,"roots":[],"models":[],"engines":[]}}`)}, nil
+	})
+
+	waitEnvPhase := func(want core.EnvironmentPhase) core.EnvironmentState {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			st := svc.EnvironmentStatus()
+			if st.Phase == want {
+				return st
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for env phase %q, got %+v", want, svc.EnvironmentStatus())
+		return core.EnvironmentState{}
 	}
+
+	s.service = svc
+	s.selected, s.benchFlowOpen, s.serveSupported = "benchmarks", true, false
+	s.ready = svc.Readiness()
+	s.applyEnvironmentState(svc.EnvironmentStatus())
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("env.strip.idle_title"), l10n.TR("env.action.start_setup"))
 
-	s.envState.Phase = core.EnvPhaseFailed
-	s.envState.Error = &core.ApiError{Code: "cli_upgrade_failed", Message: "upgrade failed"}
-	s.envState.Steps[1].Status = core.StepFailed
+	// Click Start Setup -> attempt 1 fails -> Retry button appears.
+	click(t, tt, l10n.TR("env.action.start_setup"))
+	s.applyEnvironmentState(waitEnvPhase(core.EnvPhaseFailed))
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("common.retry"))
 
-	s.envState.Phase, s.envState.Error, s.envState.Cancelable = core.EnvPhaseRunning, nil, true
-	s.envState.Steps[1].Status = core.StepRunning
+	// Click Retry -> attempt 2 runs -> click Cancel -> EnvPhaseCancelled & Resume appears.
+	click(t, tt, l10n.TR("common.retry"))
+	select {
+	case <-attempt2Started:
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for retry setup attempt to start")
+	}
+	s.applyEnvironmentState(waitEnvPhase(core.EnvPhaseRunning))
 	tt.Frame()
-	requireTexts(t, tt, l10n.TR("common.cancel"))
-
-	s.envState.Phase, s.envState.Cancelable = core.EnvPhaseCancelled, false
-	s.envState.Steps[1].Status = core.StepPending
+	click(t, tt, l10n.TR("common.cancel"))
+	if s.envState.Phase != core.EnvPhaseCancelled {
+		t.Fatalf("expected EnvPhaseCancelled after cancel click, got %+v", s.envState)
+	}
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("env.action.resume_setup"))
 
-	s.ready.CLI = core.InferyardProbe{Status: "ok", Version: ptr("0.10.0")}
-	s.serveSupported = true
-	s.envState.Phase = core.EnvPhaseReady
-	s.envState.Steps[1].Status = core.StepDone
+	// Click Resume Setup -> attempt 3 succeeds -> EnvPhaseReady hides strip.
+	click(t, tt, l10n.TR("env.action.resume_setup"))
+	s.applyEnvironmentState(waitEnvPhase(core.EnvPhaseReady))
+	s.ready = svc.Readiness()
 	tt.Frame()
-	if s.envStripVisible() {
-		t.Fatal("expected environment strip hidden once CLI is upgraded and EnvPhaseReady")
+	if s.envStripVisible() || initCalls.Load() != 3 {
+		t.Fatalf("expected strip hidden after 3 setup attempts, visible=%v calls=%d", s.envStripVisible(), initCalls.Load())
 	}
 }
 

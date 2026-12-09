@@ -265,7 +265,7 @@
       "id": "INV-RPT-01",
       "domain": "reports_compare_and_share",
       "tier": "L1",
-      "summary": "Multi-run batch reports aggregate, filter, switch, and expand rows accurately across Studio headless and native release UI.",
+      "summary": "Multi-run batch reports aggregate, filter, switch, and expand rows accurately in Studio headless tests, with native report detail and Share Card smoke in ReleaseUITests.",
       "entrypoints": [
         "mise:test:studio:all",
         "workflow:.github/workflows/nightly.yml::macos-suite"

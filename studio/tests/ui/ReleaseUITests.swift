@@ -35,7 +35,7 @@ final class ReleaseUITests: StudioUITestCase {
         expectExists(app.buttons["下载设置"], timeout: 10)
         openAndCloseHardwareStatus()
         click("引擎")
-        expectExists(app.buttons["检查更新"], timeout: 10)
+        expectExists(app.buttons["检查引擎更新"], timeout: 10)
         click("服务")
         expectText("受管服务")
         openAndEscapePairingDialog()
@@ -68,11 +68,9 @@ final class ReleaseUITests: StudioUITestCase {
     }
 
     private func openAndEscapePairingDialog() {
-        let switcher = app.buttons["可用机器"].firstMatch
-        expectExists(switcher, timeout: 10)
-        switcher.click()
         let addBtn = app.buttons["添加远端机器"].firstMatch
         expectExists(addBtn, timeout: 10)
+        wait("Add remote node button is enabled", timeout: 10) { addBtn.isEnabled && addBtn.isHittable }
         addBtn.click()
         let closeBtn = app.buttons["关闭"].firstMatch
         expectExists(closeBtn, timeout: 10)
@@ -90,7 +88,7 @@ final class ReleaseUITests: StudioUITestCase {
             click("导出测评图")
             let copyImg = app.buttons["复制图片"].firstMatch
             expectExists(copyImg, timeout: 10)
-            expectExists(app.buttons["保存图片"], timeout: 10)
+            expectExists(app.buttons["保存 PNG…"], timeout: 10)
             keepScreenshot("Production share card modal")
             app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
             wait("Share card modal closes on Escape", timeout: 10) { !copyImg.exists }
@@ -113,6 +111,7 @@ final class ReleaseUITests: StudioUITestCase {
         selectTab("关于")
         expectText("关于 InferYard Studio")
         click("复制版本信息")
+        expectText("已复制版本信息", timeout: 5)
         keepScreenshot("Production about tab")
 
         selectTab("通用")

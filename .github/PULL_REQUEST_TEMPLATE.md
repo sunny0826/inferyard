@@ -4,7 +4,7 @@
 
 ## Verification
 
-<!-- List the commands you ran (e.g. `mise run test:unit`, `mise run lint`, `mise run test:studio`, `mise run test:studio:preview`). -->
+<!-- List the commands you ran (e.g. `mise run test:unit`, `mise run lint`, `mise run test:studio:all`). -->
 
 - [ ] Relevant automated checks pass locally
 
