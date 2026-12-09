@@ -11,10 +11,19 @@ from unittest.mock import patch
 import pytest
 
 from inferyard.application.types import CommandResult
-from inferyard.contracts.node_protocol import EVENT_JOB_PROGRESS, EVENT_JOB_UPDATED
+from inferyard.contracts.node_protocol import (
+    CANCEL_MARKER_FILENAME,
+    EVENT_JOB_PROGRESS,
+    EVENT_JOB_UPDATED,
+)
+from inferyard.node._common import write_atomic_json
 from inferyard.node.job_live_tail import LiveRunTailer
-from inferyard.node.job_runner import JobRunner
-from inferyard.node.rpc import NodeRPC
+from inferyard.node.job_orchestrator import (
+    build_initial_candidate_record,
+    run_candidate_job,
+    validate_candidate_run_params,
+)
+from inferyard.node.rpc_workers import _handle_report_export
 from inferyard.platforms import device_host
 from tests.factories import FakeSupervisor, fake_service_plan, write_json
 from tests.helpers import fixture_run
@@ -127,8 +136,7 @@ def test_candidate_run_temp_and_reused_service_exports_verified_report(tmp_path:
             await asyncio.sleep(0.05)
             return 0, CommandResult("run", "finished", "complete", run_id=run_dir.name, evidence_dir=str(run_dir))
 
-        runner = JobRunner(state_dir, supervisor, event_sink=sink, executor=fake_executor)
-        rpc = NodeRPC(state_dir, supervisor, runner)
+        exec_lock = asyncio.Lock()
 
         with (
             patch("inferyard.node.job_orchestrator._prepare_candidates_sync", side_effect=fake_prepare),
@@ -136,7 +144,7 @@ def test_candidate_run_temp_and_reused_service_exports_verified_report(tmp_path:
             patch("inferyard.node.job_orchestrator.execute_community", side_effect=fake_bind),
             patch("inferyard.node.job_orchestrator.load_config", return_value=object()),
         ):
-            started = await runner.start_request(
+            spec1 = validate_candidate_run_params(
                 {
                     "action": "candidate_run", "job_id": "job-cand-1",
                     "model_path": "/srv/models/Qwen3-8B.gguf", "model_name": "Qwen3-8B",
@@ -144,33 +152,52 @@ def test_candidate_run_temp_and_reused_service_exports_verified_report(tmp_path:
                     "bundles": ["quick-check"],
                 }
             )
-            assert started["state"] == "starting"
-            await runner.tasks["job-cand-1"]
+            job1_dir = state_dir / "jobs" / "job-cand-1"
+            job1_dir.mkdir(parents=True)
+            rec1 = build_initial_candidate_record("job-cand-1", spec1, queued=False)
+            assert rec1["state"] == "starting"
+            await run_candidate_job(
+                state_dir=state_dir, job_dir=job1_dir, spec=spec1, record=rec1,
+                supervisor=supervisor, executor=fake_executor, exec_lock=exec_lock,
+                save_fn=lambda r: write_atomic_json(job1_dir / "job.json", r), event_fn=sink,
+            )
 
-            final = runner.progress("job-cand-1")
-            assert final["state"] == "done", final
-            assert (final["remote_report_id"], final["exclusivity"]) == ("report-job-cand-1", "exclusive")
+            assert rec1["state"] == "done", rec1
+            assert (rec1["remote_report_id"], rec1["exclusivity"]) == ("report-job-cand-1", "exclusive")
             assert supervisor.stopped_ids == ["temp-svc-1"]
             assert any(name == EVENT_JOB_PROGRESS for name, _ in emitted)
             assert any(name == EVENT_JOB_UPDATED and p.get("state") == "running" and p.get("preparation_stage") == "" for name, p in emitted)
             assert any(name == EVENT_JOB_UPDATED and p.get("remote_report_id") == "report-job-cand-1" for name, p in emitted)
 
-            exported = await rpc.call("report.export", {"remote_report_id": "report-job-cand-1"})
+            exported = _handle_report_export(
+                {
+                    "state_dir": str(state_dir),
+                    "workspace": str(state_dir / "workspace"),
+                    "report_path": str(state_dir / "reports" / "report-job-cand-1"),
+                }
+            )
             assert exported["verified_from_raw"] is True
             assert (exported["verification"], exported["exclusivity"]) == ("raw_evidence", "exclusive")
             assert exported["report"]["schema_version"] == 3
 
             supervisor.stopped_ids.clear()
             supervisor.seed_running("user-svc-1", port=48870)
-            await runner.start_request(
+            spec2 = validate_candidate_run_params(
                 {
                     "action": "candidate_run", "job_id": "job-cand-reused",
                     "model_path": "/srv/models/Qwen3-8B.gguf", "engine_path": "/srv/engines/llama-server",
                     "bundles": ["quick-check"], "reuse_service_id": "user-svc-1",
                 }
             )
-            await runner.tasks["job-cand-reused"]
-            assert runner.progress("job-cand-reused")["state"] == "done"
+            job2_dir = state_dir / "jobs" / "job-cand-reused"
+            job2_dir.mkdir(parents=True)
+            rec2 = build_initial_candidate_record("job-cand-reused", spec2, queued=False)
+            await run_candidate_job(
+                state_dir=state_dir, job_dir=job2_dir, spec=spec2, record=rec2,
+                supervisor=supervisor, executor=fake_executor, exec_lock=exec_lock,
+                save_fn=lambda r: write_atomic_json(job2_dir / "job.json", r), event_fn=sink,
+            )
+            assert rec2["state"] == "done"
             assert supervisor.stopped_ids == [] and supervisor.services["user-svc-1"]["status"] == "running"
 
     asyncio.run(scenario())
@@ -201,24 +228,42 @@ def test_cancel_during_temp_service_loading_stops_started_service(tmp_path: Path
         await asyncio.sleep(60)
 
     async def scenario() -> None:
-        runner = JobRunner(tmp_path / "state", supervisor=supervisor)
+        state_dir = tmp_path / "state"
+        job_dir = state_dir / "jobs" / "job-cancel-loading"
+        job_dir.mkdir(parents=True)
+        spec = validate_candidate_run_params(
+            {
+                "action": "candidate_run", "job_id": "job-cancel-loading",
+                "model_path": str(tmp_path / "m.gguf"), "model_name": "m",
+                "engine_path": str(tmp_path / "llama-server"), "engine_name": "llama",
+                "bundles": ["zh-smoke"], "context_size": 4096,
+            }
+        )
+        record = build_initial_candidate_record("job-cancel-loading", spec, queued=False)
+
+        async def noop_event(_name: str, _payload: dict) -> None:
+            return None
+
         with (
             patch("inferyard.node.job_orchestrator._prepare_candidates_sync", return_value=([("zh-smoke", tmp_path / "c.toml")], 18080, "llama-cpp")),
             patch("inferyard.node.job_orchestrator._build_temp_service_plan", return_value=fake_service_plan()),
             patch("inferyard.node.job_orchestrator.wait_temp_service_ready", side_effect=slow_wait),
         ):
-            await runner.start_request(
-                {
-                    "action": "candidate_run", "job_id": "job-cancel-loading",
-                    "model_path": str(tmp_path / "m.gguf"), "model_name": "m",
-                    "engine_path": str(tmp_path / "llama-server"), "engine_name": "llama",
-                    "bundles": ["zh-smoke"], "context_size": 4096,
-                }
+            task = asyncio.create_task(
+                run_candidate_job(
+                    state_dir=state_dir, job_dir=job_dir, spec=spec, record=record,
+                    supervisor=supervisor,
+                    executor=lambda _req: (_ for _ in ()).throw(AssertionError("unused")),
+                    exec_lock=asyncio.Lock(),
+                    save_fn=lambda r: write_atomic_json(job_dir / "job.json", r),
+                    event_fn=noop_event,
+                )
             )
             await asyncio.wait_for(waiting.wait(), timeout=5)
-            await runner.cancel("job-cancel-loading")
-            await runner.tasks["job-cancel-loading"]
-            assert runner.progress("job-cancel-loading")["state"] == "cancelled"
+            write_atomic_json(job_dir / CANCEL_MARKER_FILENAME, {"reason": "user_cancelled"})
+            task.cancel()
+            await task
+            assert record["state"] == "cancelled"
             assert len(supervisor.stopped_ids) == 1
             assert supervisor.services[supervisor.stopped_ids[0]]["status"] == "stopped"
 

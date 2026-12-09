@@ -186,6 +186,7 @@
       "summary": "Resumable HTTP Range downloads recover .part files across mid-stream disconnects, verify SHA-256 before atomic publish, and reject tampered payloads.",
       "entrypoints": [
         "mise:test",
+        "mise:test:studio:all",
         "mise:regress:local"
       ],
       "evidence": [
@@ -197,10 +198,21 @@
           ]
         },
         {
-          "file": "cli/tests/unit/test_node_downloads.py",
+          "file": "studio/internal/transfer/transfer_test.go",
           "symbols": [
-            "test_cancelling_stops_blocked_transfer_and_respects_resume",
-            "test_resume_download_removes_corrupted_output_on_checksum_mismatch"
+            "TestDownloadMidTransferCutTruncatesHolesAndResumesCleanly"
+          ]
+        },
+        {
+          "file": "studio/internal/transfer/transfer_fallback_test.go",
+          "symbols": [
+            "TestDownloadChecksumMismatchRemovesPartFile"
+          ]
+        },
+        {
+          "file": "studio/internal/remotenode/rpc_native_e2b_test.go",
+          "symbols": [
+            "TestNativeDownloadStartListCancelAndWorkspaceGuardWithoutBridge"
           ]
         }
       ]

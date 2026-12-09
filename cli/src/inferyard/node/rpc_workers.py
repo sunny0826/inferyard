@@ -10,9 +10,8 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from inferyard.contracts.redaction import sanitize_text
-from inferyard.node._common import read_json_dict
+from inferyard.node._common import RPCError, read_json_dict
 from inferyard.node.report_export import export_report
-from inferyard.node.rpc import RPCError
 from inferyard.node.rpc_job_worker import handle_job_prepare, run_job_async
 from inferyard.node.service_probe import (
     apply_service_params,

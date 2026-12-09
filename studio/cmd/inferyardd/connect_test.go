@@ -139,6 +139,58 @@ func TestInferyarddNodeConnectSubprocessSmoke(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatalf("timed out waiting for inferyardd node connect shutdown; stderr=%s", stderrBuf.String())
 	}
+
+	// 3. Explicit --hub overrides unreachable hub_addrs in agent_config.json.
+	waitConnectSmokeEvent(t, events, remote.HubEventPeerDisconnected)
+	overrideHubAddrsInConfig(t, stateDir, []string{"127.0.0.1:1"})
+	hubCmd := exec.Command(binPath, "node", "connect", "--state-dir", stateDir, "--hub", hub.Addr())
+	var hubStderr bytes.Buffer
+	hubCmd.Stderr = &hubStderr
+	if err := hubCmd.Start(); err != nil {
+		t.Fatalf("start inferyardd node connect --hub: %v", err)
+	}
+	hubDone := make(chan struct{})
+	go func() { defer close(hubDone); _ = hubCmd.Wait() }()
+	t.Cleanup(func() {
+		select {
+		case <-hubDone:
+			return
+		default:
+		}
+		_ = hubCmd.Process.Kill()
+		<-hubDone
+	})
+	waitConnectSmokeEvent(t, events, remote.HubEventPeerConnected)
+	if _, ok := hub.Peer(nodeID); !ok {
+		t.Fatalf("expected peer %s connected via --hub override; stderr=%s", nodeID, hubStderr.String())
+	}
+	_ = hubCmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-hubDone:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for --hub inferyardd shutdown; stderr=%s", hubStderr.String())
+	}
+}
+
+func overrideHubAddrsInConfig(t *testing.T, stateDir string, addrs []string) {
+	t.Helper()
+	cfgPath := filepath.Join(stateDir, "agent_config.json")
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read agent_config.json: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode agent_config.json: %v", err)
+	}
+	doc["hub_addrs"] = addrs
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal agent_config.json: %v", err)
+	}
+	if err := os.WriteFile(cfgPath, append(out, '\n'), 0o600); err != nil {
+		t.Fatalf("write agent_config.json: %v", err)
+	}
 }
 
 func pairForConnectSmoke(t *testing.T, hub remote.Hub, events <-chan remote.HubEvent, stateDir string) string {

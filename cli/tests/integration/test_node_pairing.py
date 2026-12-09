@@ -13,7 +13,7 @@ from inferyard.contracts.node_protocol import (
     discovery_offer_mac,
     discovery_probe_mac,
 )
-from inferyard.node.join import PairingError, _pair_at, join
+from inferyard.node.join import JoinOptions, PairingError, _pair_at, join
 from inferyard.node.tls import der_from_pem, spki_sha256
 
 
@@ -136,7 +136,7 @@ def test_pairing_approval_persists_restricted_credentials(tmp_path, monkeypatch)
     state = tmp_path / "state"
     result = join(
         hubs=f"127.0.0.1:{port}", code="839-204", ca_sha256=paths["fingerprint"],
-        state_dir=state, no_autostart=True,
+        state_dir=state, options=JoinOptions(no_autostart=True),
     )
     thread.join(timeout=5)
     assert result["node_id"] == "node-test"
@@ -194,7 +194,7 @@ def test_pairing_rejection_never_writes_credentials(tmp_path, monkeypatch):
     with pytest.raises(PairingError, match="rejected") as caught:
         join(
             hubs=f"127.0.0.1:{port}", code="839204", ca_sha256=paths["fingerprint"],
-            state_dir=state, no_autostart=True,
+            state_dir=state, options=JoinOptions(no_autostart=True),
         )
     thread.join(timeout=5)
     assert caught.value.reason == "pair_rejected"
@@ -310,7 +310,9 @@ def test_zero_ip_udp_discovery_joins_with_code_only(tmp_path, monkeypatch):
     )
     monkeypatch.setattr("inferyard.node.join.device_snapshot", lambda: {"cpu_model": "M3 Max"})
     state = tmp_path / "lan-state"
-    result = join(code="839-204", state_dir=state, no_autostart=True, discover_port=udp_port)
+    result = join(
+        code="839-204", state_dir=state, options=JoinOptions(no_autostart=True, discover_port=udp_port)
+    )
     udp_thread.join(timeout=5)
     tls_thread.join(timeout=5)
     assert result["node_id"] == "node-test"

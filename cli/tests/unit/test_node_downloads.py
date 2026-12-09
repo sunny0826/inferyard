@@ -1,15 +1,15 @@
-import asyncio
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from inferyard.node import download_manager
-from inferyard.node.agent import NodeAgent
-from inferyard.node.rpc import NodeRPC, RPCError
+from inferyard.provisioning import engine_prepare
 
 REVISION = "a" * 40
 MODEL = {
@@ -29,257 +29,98 @@ ENGINE = {
     "build_id": "build-1",
 }
 
-HTTP_WORKER = """
-import httpx
-from inferyard.node import download_manager as downloads
-from inferyard.provisioning import engine_prepare
 
-def upstream(request):
-    if request.url.path == "/api/models/org/repo/revision/main":
-        return httpx.Response(200, json={"sha": "a" * 40})
-    if request.url.path == "/org/repo/resolve/" + "a" * 40 + "/tiny.gguf":
-        return httpx.Response(200, headers={"Content-Length": "8"}, stream=httpx.ByteStream(b"GGUFtest"))
-    if request.url.host == "github.com" and request.url.path.endswith("/llama-server"):
-        return httpx.Response(200, headers={"Content-Length": "6"}, stream=httpx.ByteStream(b"engine"))
-    return httpx.Response(404)
-
-with httpx.Client(transport=httpx.MockTransport(upstream)) as client:
-    resolve, acquire, prepare = downloads.resolve_model_url, downloads.acquire, engine_prepare.prepare
-    downloads.resolve_model_url = lambda *a, **kw: resolve(*a, client=client, **kw)
-    downloads.acquire = lambda *a, **kw: acquire(*a, client=client, **kw)
-    engine_prepare.prepare = lambda *a, **kw: prepare(*a, client=client, **kw)
-    downloads._worker()
-"""
-
-BLOCKING_WORKER = """
-import json, sys, time
-from pathlib import Path
-from inferyard.node.download_manager import _WORKER_FRAME_PREFIX
-req = json.load(sys.stdin)
-out = Path(req["destination"])
-out.mkdir(parents=True, exist_ok=True)
-(out / "tiny.gguf.part").write_bytes(b"GGUF")
-print(_WORKER_FRAME_PREFIX + json.dumps({"event": "transfer.progress", "stage": "downloading", "downloaded_bytes": 4, "total_bytes": 8, "bytes_per_second": 12.5}), flush=True)
-time.sleep(60)
-"""
+def _invoke_worker(monkeypatch, params: dict, destination: Path) -> list[dict]:
+    payload = json.dumps({"params": params, "destination": str(destination)}).encode("utf-8")
+    monkeypatch.setattr(download_manager.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(payload)))
+    buf = io.StringIO()
+    monkeypatch.setattr(download_manager.sys, "stdout", buf)
+    download_manager._worker()
+    frames = []
+    for raw_line in buf.getvalue().split("\n"):
+        line = raw_line.rstrip("\r")
+        if not line:
+            continue
+        assert line.startswith(download_manager._WORKER_FRAME_PREFIX), line
+        frames.append(json.loads(line.removeprefix(download_manager._WORKER_FRAME_PREFIX)))
+    return frames
 
 
-def _mgr_rpc(tmp_path: Path, sink=None):
-    mgr = download_manager.NodeDownloadManager(tmp_path, tmp_path / "workspace", sink)
-    return mgr, NodeRPC(tmp_path, None, None, downloads=mgr)
+def test_worker_downloads_model_and_engine_and_frames_progress(tmp_path, monkeypatch):
+    def upstream(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/models/org/repo/revision/main":
+            return httpx.Response(200, json={"sha": REVISION})
+        if request.url.path == f"/org/repo/resolve/{REVISION}/tiny.gguf":
+            return httpx.Response(200, headers={"Content-Length": "8"}, stream=httpx.ByteStream(b"GGUFtest"))
+        if request.url.host == "github.com" and request.url.path.endswith("/llama-server"):
+            return httpx.Response(200, headers={"Content-Length": "6"}, stream=httpx.ByteStream(b"engine"))
+        return httpx.Response(404)
 
+    with httpx.Client(transport=httpx.MockTransport(upstream)) as client:
+        resolve, acquire, prepare = (
+            download_manager.resolve_model_url,
+            download_manager.acquire,
+            engine_prepare.prepare,
+        )
+        monkeypatch.setattr(download_manager, "resolve_model_url", lambda *a, **kw: resolve(*a, client=client, **kw))
+        monkeypatch.setattr(download_manager, "acquire", lambda *a, **kw: acquire(*a, client=client, **kw))
+        monkeypatch.setattr(engine_prepare, "prepare", lambda *a, **kw: prepare(*a, client=client, **kw))
 
-@pytest.mark.parametrize("resume", [False, True])
-def test_cancelling_stops_blocked_transfer_and_respects_resume(tmp_path, monkeypatch, resume):
-    monkeypatch.setattr(download_manager, "_WORKER", BLOCKING_WORKER)
-
-    async def run():
-        events, streaming = [], asyncio.Event()
-
-        async def sink(event, data):
-            assert event == "download.updated"
-            record = data["download"]
-            events.append(record)
-            if record["downloaded_bytes"] == 4:
-                streaming.set()
-
-        manager, rpc = _mgr_rpc(tmp_path, sink)
-        try:
-            task = await rpc.call("node.download_start", {**MODEL, "resume": resume})
-            assert task["state"] == "queued"
-            await asyncio.wait_for(streaming.wait(), timeout=10)
-            current = (await rpc.call("node.download_list", {}))["downloads"][0]
-            assert (current["state"], current["percent"], current["bytes_per_second"]) == ("downloading", 50.0, 12.5)
-            with pytest.raises(RPCError) as busy:
-                await rpc.call("node.download_start", MODEL)
-            assert busy.value.code == "conflict"
-
-            cancelled = await asyncio.wait_for(rpc.call("node.download_cancel", {"task_id": task["task_id"]}), timeout=8)
-            assert cancelled["state"] == "cancelled" and cancelled["finished_at"] and cancelled["bytes_per_second"] == 0
-            assert (rpc.workspace / "models" / "tiny" / "tiny.gguf.part").exists() is resume
-            assert events[-1] == cancelled and task["state"] == "queued"
-            assert await rpc.call("node.download_cancel", {"task_id": task["task_id"]}) == cancelled
-        finally:
-            await manager.close()
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize("resume", [False, True])
-def test_cancelling_engine_install_leaves_no_partial_directory(tmp_path, monkeypatch, resume):
-    monkeypatch.setattr(download_manager, "_WORKER", BLOCKING_WORKER)
-
-    async def run():
-        streaming = asyncio.Event()
-
-        async def sink(_event, data):
-            if data["download"]["downloaded_bytes"] == 4:
-                streaming.set()
-
-        manager, rpc = _mgr_rpc(tmp_path, sink)
-        try:
-            task = await rpc.call("node.download_start", {**ENGINE, "resume": resume})
-            await asyncio.wait_for(streaming.wait(), timeout=10)
-            cancelled = await rpc.call("node.download_cancel", {"task_id": task["task_id"]})
-            assert cancelled["state"] == "cancelled" and list((rpc.workspace / "engines").iterdir()) == []
-        finally:
-            await manager.close()
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize("existing", ["engine-prepare.json", "llama-server", "old.tar.gz.part"])
-def test_resumed_engine_install_refuses_a_directory_beyond_partials(tmp_path, existing):
-    rpc = NodeRPC(tmp_path, None, None)
-    done = rpc.workspace / "engines" / "llama-cpp-v1"
-    done.mkdir(parents=True)
-    (done / existing).write_text("x", encoding="utf-8")
-    (done / "llama-server.part").write_text("x", encoding="utf-8")
-    with pytest.raises(RPCError) as conflict:
-        rpc._download_manager().start({**ENGINE, "resume": True})
-    assert conflict.value.code == "conflict" and (done / existing).is_file()
-
-
-def test_resumed_engine_install_accepts_partial_only_directory(tmp_path):
-    rpc = NodeRPC(tmp_path, None, None)
-    partial = rpc.workspace / "engines" / "llama-cpp-v1"
-    partial.mkdir(parents=True)
-    (partial / "llama-server.part").write_text("x", encoding="utf-8")
-
-    async def run():
-        manager = rpc._download_manager()
-        try:
-            assert manager.start({**ENGINE, "resume": True})["state"] == "queued"
-        finally:
-            await manager.close()
-
-    asyncio.run(run())
-
-
-def test_agent_close_stops_download_and_queues_terminal_event(tmp_path, monkeypatch):
-    monkeypatch.setattr(download_manager, "_WORKER", BLOCKING_WORKER)
-    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
-
-    async def run():
-        agent = NodeAgent(tmp_path)
-        try:
-            await agent.rpc.call("node.download_start", MODEL)
-            while True:
-                frame = await asyncio.wait_for(agent.pending_events.get(), timeout=10)
-                if frame["data"]["download"]["downloaded_bytes"] == 4:
-                    break
-        finally:
-            await asyncio.wait_for(agent.close(), timeout=8)
-        frame = agent.pending_events.get_nowait()
-        assert frame["event"] == "download.updated" and frame["data"]["download"]["state"] == "cancelled"
-        assert not (agent.rpc.workspace / "models" / "tiny" / "tiny.gguf.part").exists()
-
-    asyncio.run(run())
-
-
-def test_agent_downloads_model_and_engine_and_emits_isolated_progress(tmp_path, monkeypatch):
-    monkeypatch.setattr(download_manager, "_WORKER", HTTP_WORKER)
-
-    async def run():
-        events, finished = [], asyncio.Event()
-
-        async def sink(event, data):
-            assert event == "download.updated"
-            events.append(data["download"])
-            if sum(item["finished_at"] is not None for item in events) == 2:
-                finished.set()
-
-        manager, rpc = _mgr_rpc(tmp_path, sink)
-        try:
-            queued = await rpc.call("node.download_start", {**MODEL, "task_id": "model", "source_url": MODEL["source_url"].replace(REVISION, "main"), "out_name": "named model"})
-            assert queued["task_id"] == "model"
-            await rpc.call("node.download_start", {**ENGINE, "task_id": "engine"})
-            await asyncio.wait_for(finished.wait(), timeout=10)
-            model, engine = (await rpc.call("node.download_list", {}))["downloads"]
-        finally:
-            await manager.close()
-        for record, size in ((model, 8), (engine, 6)):
-            assert record["state"] == "done", record["error"]
-            assert record["downloaded_bytes"] == record["total_bytes"] == size
-            assert record["percent"] == 100.0 and record["error"] is None
-            progress = [e for e in events if e["task_id"] == record["task_id"]]
-            assert any(i["state"] == "downloading" for i in progress)
-            assert any(i["state"] == "preparing" for i in progress) and progress[-1] == record
-        out_m = Path(model["out_path"])
-        assert out_m == rpc.workspace / "models" / "named model"
+        out_m = tmp_path / "models" / "named model"
+        out_m.parent.mkdir(parents=True, exist_ok=True)
+        model_frames = _invoke_worker(
+            monkeypatch,
+            {**MODEL, "source_url": MODEL["source_url"].replace(REVISION, "main")},
+            out_m,
+        )
+        assert model_frames[-1] == {"result": {"bytes": 8}}
+        assert any(f.get("event") == "transfer.progress" for f in model_frames[:-1])
         assert (out_m / "tiny.gguf").read_bytes() == b"GGUFtest"
         assert json.loads((out_m / "source.json").read_text())["revision"] == REVISION
-        out_e = Path(engine["out_path"])
-        assert out_e == rpc.workspace / "engines" / "llama-cpp-v1"
-        assert (out_e / "llama-server").read_bytes() == b"engine" and (out_e / "engine-prepare.json").is_file()
 
-    asyncio.run(run())
+        out_e = tmp_path / "engines" / "llama-cpp-v1"
+        engine_frames = _invoke_worker(monkeypatch, ENGINE, out_e)
+        assert engine_frames[-1] == {"result": {"bytes": 6}}
+        assert (out_e / "llama-server").read_bytes() == b"engine"
+        assert (out_e / "engine-prepare.json").is_file()
 
-
-def test_failing_transfer_has_terminal_error_and_can_be_listed(tmp_path, monkeypatch):
-    monkeypatch.setattr(download_manager, "_WORKER", HTTP_WORKER)
-
-    async def run():
-        rpc = NodeRPC(tmp_path, None, None)
-        await rpc.call("node.download_start", {**MODEL, "source_url": MODEL["source_url"].replace("tiny.gguf", "missing.gguf")})
-        manager = rpc.downloads
-        try:
-            async with asyncio.timeout(10):
-                while not (task := manager.list()[0])["finished_at"]:
-                    await asyncio.sleep(0.01)
-        finally:
-            await manager.close()
-        assert task["state"] == "failed" and task["error"]["code"] == "model_acquire_incomplete"
-        assert not (rpc.workspace / "models" / "missing").exists()
-
-    asyncio.run(run())
+        miss_frames = _invoke_worker(
+            monkeypatch,
+            {**MODEL, "source_url": MODEL["source_url"].replace("tiny.gguf", "missing.gguf")},
+            tmp_path / "models" / "missing",
+        )
+        assert miss_frames[-1]["error"]["code"] == "model_acquire_incomplete"
 
 
-def test_managed_venv_download_emits_installation_stages(tmp_path, monkeypatch):
-    monkeypatch.setattr(download_manager, "_WORKER", """
-import os, subprocess
-from pathlib import Path
-from inferyard.node import download_manager as downloads
-downloads.NodeRPC._find_uv = staticmethod(lambda: "uv")
-def run(argv, **options):
-    assert argv[0] == "uv" and options["check"] and options["stdin"] == subprocess.DEVNULL and options["timeout"] > 0
-    if argv[1] == "venv":
-        venv_dir = Path(argv[-1])
-        py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
-        py.parent.mkdir(parents=True, exist_ok=True)
-        py.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
-        if os.name != "nt":
-            py.chmod(0o755)
-    elif argv[1] == "pip":
-        assert argv[-1] == "mlx-lm==1.0"
-        py = Path(argv[argv.index("--python") + 1])
-        dist = py.parent.parent / "lib" / "python3.12" / "site-packages" / "mlx_lm-1.0.dist-info"
-        dist.mkdir(parents=True, exist_ok=True)
-        (dist / "METADATA").write_text("Metadata-Version: 2.1\\nName: mlx-lm\\nVersion: 1.0\\n", encoding="utf-8")
-subprocess.run = run
-downloads._worker()
-""")
+def test_worker_managed_venv_install_emits_progress_and_writes_installation(tmp_path, monkeypatch):
+    def fake_run(argv, **options):
+        assert argv[0] == "uv" and options["check"] and options["stdin"] == subprocess.DEVNULL and options["timeout"] > 0
+        if argv[1] == "venv":
+            venv_dir = Path(argv[-1])
+            py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
+            py.parent.mkdir(parents=True, exist_ok=True)
+            py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            if os.name != "nt":
+                py.chmod(0o755)
+        elif argv[1] == "pip":
+            assert argv[-1] == "mlx-lm==1.0"
+            py = Path(argv[argv.index("--python") + 1])
+            dist = py.parent.parent / "lib" / "python3.12" / "site-packages" / "mlx_lm-1.0.dist-info"
+            dist.mkdir(parents=True, exist_ok=True)
+            (dist / "METADATA").write_text("Metadata-Version: 2.1\nName: mlx-lm\nVersion: 1.0\n", encoding="utf-8")
 
-    async def run():
-        states, finished = [], asyncio.Event()
+    monkeypatch.setattr("inferyard.node.engine_venv.find_uv", lambda: "uv")
+    monkeypatch.setattr("inferyard.node.engine_venv.subprocess.run", fake_run)
 
-        async def sink(_event, data):
-            states.append(data["download"]["state"])
-            if data["download"]["finished_at"]:
-                finished.set()
-
-        manager, rpc = _mgr_rpc(tmp_path, sink)
-        try:
-            await rpc.call("node.download_start", {"kind": "engine", "title": "MLX", "family": "mlx-lm", "release_id": "v1", "install_mode": "managed_venv", "packages": ["mlx-lm==1.0"]})
-            await asyncio.wait_for(finished.wait(), timeout=10)
-        finally:
-            await manager.close()
-        task = manager.list()[0]
-        assert task["state"] == "done", task["error"]
-        assert states == ["downloading", "preparing", "preparing", "preparing", "done"]
-        assert (Path(task["out_path"]) / "installation.json").is_file()
-
-    asyncio.run(run())
+    dest = tmp_path / "engines" / "mlx-lm-v1"
+    frames = _invoke_worker(
+        monkeypatch,
+        {"kind": "engine", "title": "MLX", "family": "mlx-lm", "release_id": "v1", "install_mode": "managed_venv", "packages": ["mlx-lm==1.0"]},
+        dest,
+    )
+    assert frames[-1] == {"result": {"bytes": None}}
+    assert any(f.get("event") == "transfer.progress" for f in frames[:-1])
+    assert (dest / "installation.json").is_file()
 
 
 @pytest.mark.parametrize(
@@ -303,67 +144,14 @@ def test_model_worker_resolves_repositories_and_accepts_pinned_direct_links(
     assert calls == expected
 
 
-def test_download_rejects_unsafe_paths_and_unknown_cancel(tmp_path):
-    async def run():
-        rpc = NodeRPC(tmp_path, None, None)
-        invalid = [
-            {**MODEL, "out_name": "../escape"},
-            {**MODEL, "out_name": "nested\\file"},
-            {**ENGINE, "release_id": "../escape"},
-            {**MODEL, "source_url": "https://example.test/tiny.gguf"},
-        ]
-        if os.name != "nt":
-            outside = tmp_path / "external"
-            outside.mkdir()
-            (rpc.workspace / "models").symlink_to(outside, target_is_directory=True)
-            invalid.append(MODEL)
-        for params in invalid:
-            with pytest.raises(RPCError) as caught:
-                await rpc.call("node.download_start", params)
-            assert caught.value.code == "invalid_params"
-        with pytest.raises(RPCError) as caught:
-            await rpc.call("node.download_cancel", {"task_id": "unknown"})
-        assert caught.value.code == "not_found"
-        assert await rpc.call("node.download_list", {}) == {"downloads": []}
-
-    asyncio.run(run())
-
-
 def test_model_worker_enforces_expected_sha256(tmp_path, monkeypatch):
     out_dir = tmp_path / "models" / "tiny"
     out_dir.mkdir(parents=True)
     monkeypatch.setattr(download_manager, "_download_model", lambda _u, _d, _p: {"bytes": 42, "sha256": "a" * 64})
 
-    def run_worker(expected: str) -> dict:
-        payload = json.dumps({"params": {**MODEL, "expected_sha256": expected}, "destination": str(out_dir)}).encode("utf-8")
-        monkeypatch.setattr(download_manager.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(payload)))
-        buf = io.StringIO()
-        monkeypatch.setattr(download_manager.sys, "stdout", buf)
-        download_manager._worker()
-        raw = buf.getvalue().rstrip("\r\n")
-        assert raw.startswith(download_manager._WORKER_FRAME_PREFIX)
-        return json.loads(raw.removeprefix(download_manager._WORKER_FRAME_PREFIX))
-
-    assert run_worker("b" * 64) == {"error": {"code": "checksum_mismatch", "message": "checksum_mismatch"}}
-    assert run_worker("A" * 64) == {"result": {"bytes": 42}}
-
-
-def test_resume_download_removes_corrupted_output_on_checksum_mismatch(tmp_path, monkeypatch):
-    async def run():
-        mgr = download_manager.NodeDownloadManager(tmp_path / "state", tmp_path / "workspace")
-
-        async def fake_worker(download, _params):
-            download.destination.mkdir(parents=True, exist_ok=True)
-            (download.destination / "tiny.gguf").write_bytes(b"bad")
-            (download.destination / "source.json").write_text("{}")
-            return {"error": {"code": "checksum_mismatch", "message": "checksum_mismatch"}}
-
-        monkeypatch.setattr(mgr, "_run_worker", fake_worker)
-        started = mgr.start({**MODEL, "resume": True, "expected_sha256": "b" * 64})
-        dl = mgr.downloads[started["task_id"]]
-        assert dl.runner is not None
-        await dl.runner
-        assert dl.record["state"] == "failed" and dl.record["error"]["code"] == "checksum_mismatch"
-        assert not dl.destination.exists()
-
-    asyncio.run(run())
+    assert _invoke_worker(monkeypatch, {**MODEL, "expected_sha256": "b" * 64}, out_dir)[-1] == {
+        "error": {"code": "checksum_mismatch", "message": "checksum_mismatch"}
+    }
+    assert _invoke_worker(monkeypatch, {**MODEL, "expected_sha256": "A" * 64}, out_dir)[-1] == {
+        "result": {"bytes": 42}
+    }

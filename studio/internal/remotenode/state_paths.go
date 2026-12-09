@@ -97,7 +97,7 @@ func defaultWorkspaceDir(stateDir string) string {
 	return filepath.Join(abs, "workspace")
 }
 
-// loadWorkspaces mirrors cli/src/inferyard/node/workspace_root.py:load_workspaces.
+// loadWorkspaces reads the persisted workspace roots mapping under stateDir.
 func loadWorkspaces(stateDir string) (string, []string) {
 	doc, err := readExistingJSONMap(filepath.Join(stateDir, workspaceConfigFile))
 	if err != nil || doc == nil {

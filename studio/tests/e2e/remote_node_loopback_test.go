@@ -77,6 +77,9 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	waitNodeOnline(t, svc, nodeID, agentOut)
 
 	snap, _ := svc.Node(nodeID)
+	if snap.ProtocolVersion != remote.ProtocolVersionV2 {
+		t.Fatalf("expected Go inferyardd Control v2 peer, got protocol version %d", snap.ProtocolVersion)
+	}
 	if !strings.Contains(snap.Record.Platform, "/") {
 		t.Fatalf("expected normalized goos/goarch platform, got %q", snap.Record.Platform)
 	}

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -145,5 +146,65 @@ func TestBareSocketFlagConsistentUnderStateDirEnv(t *testing.T) {
 	}
 	if status.PID != int64(ready.PID) || status.SocketPath != wantSock || status.DBIntegrity != "ok" {
 		t.Fatalf("unexpected status for bare --socket: %+v (want pid=%d sock=%q)", status, ready.PID, wantSock)
+	}
+}
+
+func TestNodeConnectHubFlags(t *testing.T) {
+	validCases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "single hub",
+			args: []string{"--hub", "127.0.0.1:48860"},
+			want: []string{"127.0.0.1:48860"},
+		},
+		{
+			name: "repeated hubs",
+			args: []string{"--hub", "127.0.0.1:48860", "--hub", "[::1]:48861"},
+			want: []string{"127.0.0.1:48860", "[::1]:48861"},
+		},
+		{
+			name: "comma-separated hubs with whitespace",
+			args: []string{"--hub", " 127.0.0.1:48860 , hub.local:48862 "},
+			want: []string{"127.0.0.1:48860", "hub.local:48862"},
+		},
+		{
+			name: "repeated and comma-separated combined",
+			args: []string{"--hub", "a.local:48860,b.local:48861", "--hub", "c.local:48862"},
+			want: []string{"a.local:48860", "b.local:48861", "c.local:48862"},
+		},
+	}
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			cfg, ok := parseNodeConnectFlags(tc.args, &stderr)
+			if !ok {
+				t.Fatalf("parseNodeConnectFlags(%v) failed: %s", tc.args, stderr.String())
+			}
+			if !slices.Equal(cfg.hubs, tc.want) {
+				t.Fatalf("cfg.hubs = %v, want %v", cfg.hubs, tc.want)
+			}
+		})
+	}
+
+	invalidCases := [][]string{
+		{"--hub", ""},
+		{"--hub", "   "},
+		{"--hub", "127.0.0.1:48860,"},
+		{"--hub", ",127.0.0.1:48860"},
+		{"--hub", "127.0.0.1:48860,,10.0.0.2:48860"},
+		{"--hub", "missing-port"},
+		{"--hub", ":48860"},
+		{"--hub", "127.0.0.1:0"},
+		{"--hub", "127.0.0.1:70000"},
+		{"--hub", "127.0.0.1:notaport"},
+	}
+	for _, args := range invalidCases {
+		var stderr bytes.Buffer
+		if cfg, ok := parseNodeConnectFlags(args, &stderr); ok {
+			t.Fatalf("expected parseNodeConnectFlags(%v) to fail, got %+v", args, cfg)
+		}
 	}
 }

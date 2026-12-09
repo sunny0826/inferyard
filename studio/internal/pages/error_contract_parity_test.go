@@ -84,7 +84,9 @@ func TestCLIBoundaryErrorCodesHaveBilingualStudioTranslations(t *testing.T) {
 		filepath.Join(cliBase, "matrix", "runner.py"),
 		filepath.Join(cliBase, "matrix", "preflight.py"),
 		filepath.Join(cliBase, "config", "serve_plan.py"),
-		filepath.Join(cliBase, "node", "rpc.py"),
+		filepath.Join(cliBase, "node", "rpc_workers.py"),
+		filepath.Join(cliBase, "node", "rpc_job_worker.py"),
+		filepath.Join(cliBase, "node", "download_manager.py"),
 		filepath.Join(cliBase, "node", "service_supervisor.py"),
 		filepath.Join(cliBase, "node", "diagnostics.py"),
 	}

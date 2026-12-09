@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Sequence
 from contextlib import suppress
@@ -11,13 +10,6 @@ from pathlib import Path
 from inferyard.application.types import CommandRequest
 from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.evidence.storage import atomic_bytes, new_output
-
-_REPORT_ID_RE = re.compile(r"\A[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\Z")
-
-
-def valid_report_id(value: str) -> bool:
-    """Match Studio's remote cache/report identifier rules (no path separators or drive prefixes)."""
-    return _REPORT_ID_RE.fullmatch(value) is not None and value not in (".", "..")
 
 
 def iter_job_run_dirs(root: Path, *, markers: tuple[str, ...] = ("inputs.json",)) -> list[Path]:
@@ -36,18 +28,6 @@ def iter_job_run_dirs(root: Path, *, markers: tuple[str, ...] = ("inputs.json",)
 
     visit(root, 0)
     return found
-
-
-def list_reports(reports_root: Path) -> list[dict]:
-    from inferyard.reporting.studio_report import read_studio_report
-
-    if not reports_root.exists():
-        return []
-    result = []
-    for marker in sorted(reports_root.glob("*/studio.json")):
-        runs = read_studio_report(marker.parent)["runs"]
-        result.append({"path": str(marker), "run_ids": [r["source"]["run_id"] for r in runs], "runs": len(runs)})
-    return result
 
 
 def _read_existing(source: Path) -> tuple[dict, Path]:

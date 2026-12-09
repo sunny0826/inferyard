@@ -26,6 +26,7 @@ func l10nLookupPrefix(locale, prefix, code string) (string, bool) {
 }
 
 var knownErrorKeyAliases = map[string]string{
+	"checksum_mismatch":                                    "err.install_checksum_failed",
 	"cli_upgrade_failed":                                   "core.install.err.auto_upgrade_failed",
 	"device_check_timeout":                                 "sweep.err.device_check_timeout",
 	"device_check_unavailable":                             "sweep.err.device_check_unavailable",
@@ -40,6 +41,7 @@ var knownErrorKeyAliases = map[string]string{
 	"engine_working_directory_invalid":                     "err.engine_isolation_invalid",
 	"install_failed":                                       "core.install.err.auto_install_failed",
 	"insufficient_disk_space":                              "err.polystrata.disk_insufficient",
+	"invalid_model_source":                                 "err.invalid_request",
 	"local_engine_chat_template_unavailable":               "err.chat_template_unavailable",
 	"local_engine_external_binding_required":               "err.local.lmstudio_background_pid_required",
 	"local_engine_installation_ineligible":                 "err.local.installation_invalid",

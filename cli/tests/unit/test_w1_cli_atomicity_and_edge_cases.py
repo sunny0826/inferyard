@@ -1,4 +1,4 @@
-"""Wave 1 CLI hardening tests: atomicity, telemetry, tunnel/agent, and P2 edge cases."""
+"""Wave 1 CLI hardening tests: atomicity, telemetry, supervisor, and P2 edge cases."""
 
 from __future__ import annotations
 
@@ -20,9 +20,8 @@ from inferyard.adapters.prism import PrismAdapter
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import PreflightError
 from inferyard.matrix import runner as matrix_runner
-from inferyard.node import autostart, service_supervisor, tunnel
+from inferyard.node import autostart, service_supervisor
 from inferyard.node._common import write_atomic_json
-from inferyard.node.agent import NodeAgent
 from inferyard.platforms import engine_fit_windows, memory_worker, telemetry
 from inferyard.provisioning import engine_prepare, polystrata_runner
 from inferyard.provisioning.preparation_io import PreparationError, sha256
@@ -82,54 +81,7 @@ def test_bound_workers_fails_fast_on_corrupt_or_missing_binding(tmp_path: Path) 
         })
 
 
-def test_tunnel_timeout_agent_track_and_supervisor_reap(
-    tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(tunnel, "TUNNEL_CONNECT_TIMEOUT", 0.02)
-
-    async def slow_connect(*_a, **_kw):
-        await asyncio.sleep(60)
-
-    monkeypatch.setattr(asyncio, "open_connection", slow_connect)
-    sup = SimpleNamespace(allows_port=lambda _p, _s: True)
-    with pytest.raises(TimeoutError):
-        asyncio.run(tunnel.open_tunnel(
-            state_dir=tmp_path, hub="127.0.0.1:48860", stream_id="s1",
-            target_port=8080, service_id=None, supervisor=sup,
-        ))
-
-    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["127.0.0.1:1"]})
-
-    async def agent_scenario() -> None:
-        agent = NodeAgent(tmp_path / "agent")
-        unretrieved: list[dict] = []
-        asyncio.get_running_loop().set_exception_handler(lambda _l, ctx: unretrieved.append(ctx))
-
-        async def boom() -> None:
-            raise RuntimeError("bg_explode")
-
-        task = agent._track(boom())
-        await asyncio.gather(task, return_exceptions=True)
-        await asyncio.sleep(0)
-        assert unretrieved == []
-
-        stopped: list[str] = []
-        agent.supervisor.list = lambda: [  # type: ignore[method-assign]
-            {"service_id": "s-start", "status": "starting"},
-            {"service_id": "s-run", "status": "running"},
-        ]
-
-        async def fake_stop(sid: str):
-            stopped.append(sid)
-            return {}
-
-        agent.supervisor.stop = fake_stop  # type: ignore[method-assign]
-        await agent.close(stop_services=True)
-        assert stopped == ["s-start", "s-run"]
-
-    asyncio.run(agent_scenario())
-    assert "bg_explode" in capsys.readouterr().err
-
+def test_supervisor_reap_on_start_ticks_failure(tmp_path: Path, monkeypatch) -> None:
     waited = {"called": False, "killed": False}
 
     class FakeProc:

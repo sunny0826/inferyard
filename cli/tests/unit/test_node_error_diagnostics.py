@@ -1,4 +1,4 @@
-"""Unit tests for node download cleanup preservation, subprocess stderr, and service/agent diagnostics."""
+"""Unit tests for subprocess stderr extraction, service startup errors, and log-tail redaction."""
 
 from __future__ import annotations
 
@@ -11,44 +11,20 @@ from unittest.mock import patch
 
 import pytest
 
-from inferyard.node import cli_upgrade, download_manager
-from inferyard.node.agent import NodeAgent
-from inferyard.node.diagnostics import ServiceStartupError, format_connect_failure, sanitize_text
+from inferyard.node._common import RPCError, write_atomic_json
+from inferyard.node.diagnostics import ServiceStartupError, sanitize_text
 from inferyard.node.engine_venv import install_managed_venv
-from inferyard.node.job_runner import JobRunner
-from inferyard.node.rpc import RPCError
+from inferyard.node.job_orchestrator import (
+    build_initial_candidate_record,
+    run_candidate_job,
+    validate_candidate_run_params,
+)
 from inferyard.node.service_supervisor import ServiceSupervisor
 from tests.factories import ephemeral_port, fake_service_plan, wait_until
 from tests.unit.test_node_service_supervisor import _FAKE_SERVER_CODE
 
 
-def test_download_cleanup_oserror_preserves_primary_error(tmp_path: Path, monkeypatch) -> None:
-    model_req = {
-        "kind": "model", "title": "Tiny", "format": "gguf", "source": "huggingface",
-        "source_url": f"https://huggingface.co/org/repo/resolve/{'a' * 40}/tiny.gguf",
-    }
-
-    async def scenario():
-        mgr = download_manager.NodeDownloadManager(tmp_path / "state", tmp_path / "ws")
-
-        async def failing_worker(download, _params):
-            download.destination.mkdir(parents=True, exist_ok=True)
-            return {"error": {"code": "checksum_mismatch", "message": "checksum_mismatch"}}
-
-        monkeypatch.setattr(mgr, "_run_worker", failing_worker)
-        monkeypatch.setattr(download_manager.shutil, "rmtree", lambda _p: (_ for _ in ()).throw(PermissionError("locked")))
-        started = mgr.start(model_req)
-        dl = mgr.downloads[started["task_id"]]
-        assert dl.runner is not None
-        await dl.runner
-        assert dl.record["state"] == "failed"
-        assert dl.record["error"] == {"code": "checksum_mismatch", "message": "checksum_mismatch", "cleanup_warning": "PermissionError"}
-        await mgr.close()
-
-    asyncio.run(scenario())
-
-
-def test_venv_and_cli_upgrade_capture_multiline_non_help_stderr(tmp_path: Path, monkeypatch) -> None:
+def test_venv_install_captures_multiline_non_help_stderr(tmp_path: Path, monkeypatch) -> None:
     uv_stderr = (
         "Using CPython 3.12.8\n"
         "  × No solution found when resolving dependencies:\n"
@@ -66,30 +42,19 @@ def test_venv_and_cli_upgrade_capture_multiline_non_help_stderr(tmp_path: Path, 
     monkeypatch.setattr("inferyard.node.engine_venv.subprocess.run", fake_venv_run)
     with pytest.raises(RPCError) as venv_err:
         install_managed_venv(
-            tmp_path / "vllm-dest", {"family": "vllm", "packages": ["vllm==99.0.0"], "install_mode": "managed_venv"},
+            tmp_path / "vllm-dest",
+            {"family": "vllm", "packages": ["vllm==99.0.0"], "install_mode": "managed_venv"},
             progress_stream=False,
         )
     assert venv_err.value.code == "engine_install_failed"
     assert "No solution found when resolving dependencies:" in venv_err.value.message
     assert "unsatisfiable" in venv_err.value.message and "help:" not in venv_err.value.message
 
-    monkeypatch.setattr(sys, "prefix", str(tmp_path / "inferyard"))
-
-    def fake_upgrade_run(cmd, **_kwargs):
-        if cmd[1:3] == ["tool", "dir"]:
-            return subprocess.CompletedProcess(cmd, 0, f"{tmp_path}\n", "")
-        raise subprocess.CalledProcessError(1, cmd, stderr=uv_stderr)
-
-    with pytest.raises(RPCError) as upg_err:
-        cli_upgrade.upgrade_cli({"version": "99.0.0"}, runner=fake_upgrade_run, uv_finder=lambda: "/usr/bin/uv")
-    assert upg_err.value.code == "cli_upgrade_failed"
-    assert "No solution found when resolving dependencies:" in upg_err.value.message
-    assert "help:" not in upg_err.value.message
-
 
 def test_crashed_temp_service_sets_error_and_propagates_log_tail_to_job(tmp_path: Path) -> None:
     async def scenario():
-        supervisor = ServiceSupervisor(tmp_path / "state", probe_interval=0.05)
+        state_dir = tmp_path / "state"
+        supervisor = ServiceSupervisor(state_dir, probe_interval=0.05)
 
         def fake_prepare(spec, ops_dir: Path, _results_root: Path, _reused_ep):
             ctoml = ops_dir / "candidates" / spec["bundles"][0] / "candidate.toml"
@@ -98,7 +63,22 @@ def test_crashed_temp_service_sets_error_and_propagates_log_tail_to_job(tmp_path
             return [(spec["bundles"][0], ctoml)], 0, "llama-cpp"
 
         crash_argv = [sys.executable, "-c", "import sys; sys.stderr.write('CUDA error: out of memory\\n'); sys.exit(2)"]
-        runner = JobRunner(tmp_path / "state", supervisor)
+        job_dir = state_dir / "jobs" / "job-crash-1"
+        job_dir.mkdir(parents=True)
+        spec = validate_candidate_run_params(
+            {
+                "action": "candidate_run",
+                "job_id": "job-crash-1",
+                "model_path": "/srv/models/m.gguf",
+                "engine_path": "/srv/engines/llama-server",
+                "bundles": ["quick-check"],
+            }
+        )
+        record = build_initial_candidate_record("job-crash-1", spec, queued=False)
+
+        async def noop_event(_name: str, _payload: dict) -> None:
+            return None
+
         try:
             with (
                 patch("inferyard.node.job_orchestrator._prepare_candidates_sync", side_effect=fake_prepare),
@@ -107,60 +87,27 @@ def test_crashed_temp_service_sets_error_and_propagates_log_tail_to_job(tmp_path
                     side_effect=lambda _c: fake_service_plan(argv=crash_argv, working_directory=tmp_path),
                 ),
             ):
-                await runner.start_request(
-                    {
-                        "action": "candidate_run", "job_id": "job-crash-1",
-                        "model_path": "/srv/models/m.gguf", "engine_path": "/srv/engines/llama-server",
-                        "bundles": ["quick-check"],
-                    }
+                await run_candidate_job(
+                    state_dir=state_dir,
+                    job_dir=job_dir,
+                    spec=spec,
+                    record=record,
+                    supervisor=supervisor,
+                    executor=lambda _req: (_ for _ in ()).throw(AssertionError("unused")),
+                    exec_lock=asyncio.Lock(),
+                    save_fn=lambda rec: write_atomic_json(job_dir / "job.json", rec),
+                    event_fn=noop_event,
                 )
-                await runner.tasks["job-crash-1"]
 
             svc = next(iter(supervisor.services.values()))
             assert svc["crashed"] is True and svc["error"] == "engine_start_failed"
-            job = runner.progress("job-crash-1")
-            assert job["state"] == "failed" and job["error"]["code"] == "engine_start_failed"
-            assert job["error"]["details"]["exit_code"] == 2
-            assert "CUDA error: out of memory" in job["error"]["details"]["log_tail"]
+            assert record["state"] == "failed" and record["error"]["code"] == "engine_start_failed"
+            assert record["error"]["details"]["exit_code"] == 2
+            assert "CUDA error: out of memory" in record["error"]["details"]["log_tail"]
         finally:
-            await runner.close()
             await supervisor.close()
 
     asyncio.run(scenario())
-
-
-def test_agent_reconnect_logs_deduplicated_sanitized_warnings(tmp_path: Path, monkeypatch, capsys) -> None:
-    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["127.0.0.1:9"]})
-
-    async def scenario():
-        agent = NodeAgent(tmp_path)
-        outcomes = iter([ConnectionRefusedError("refused\x07"), ConnectionRefusedError("refused\x07"), OSError("tls handshake failed")])
-
-        async def fake_run_once(_hub: str) -> None:
-            exc = next(outcomes, None)
-            if exc is None:
-                agent.stopping = True
-                agent.wake.set()
-                return
-            agent.wake.set()
-            raise exc
-
-        async def fast_wait_for(coro, _timeout):
-            agent.wake.clear()
-            coro.close()
-
-        agent.run_once = fake_run_once
-        monkeypatch.setattr(asyncio, "wait_for", fast_wait_for)
-        try:
-            await agent.run()
-        finally:
-            await agent.close()
-
-    asyncio.run(scenario())
-    err_lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
-    assert len(err_lines) == 2
-    assert "ConnectionRefusedError: refused" in err_lines[0] and "\x07" not in err_lines[0]
-    assert "OSError: tls handshake failed" in err_lines[1]
 
 
 def test_diagnostics_redact_credentials_before_truncation_and_post_ready_crash_code(tmp_path: Path) -> None:
@@ -169,10 +116,10 @@ def test_diagnostics_redact_credentials_before_truncation_and_post_ready_crash_c
     assert all(s not in single for s in ("pass123", "mysecret999", "sk-abcdefgh1234"))
     assert "https://***@hub.local:8080" in single
 
-    startup_err = ServiceStartupError({"error": "engine_start_failed", "exit_code": 1, "log_tail": ["loading model with --hf-token hf_secret12345678"]})
+    startup_err = ServiceStartupError(
+        {"error": "engine_start_failed", "exit_code": 1, "log_tail": ["loading model with --hf-token hf_secret12345678"]}
+    )
     assert "hf_secret12345678" not in startup_err.log_tail and "--hf-token ***" in startup_err.log_tail
-    conn_msg = format_connect_failure(OSError("proxy https://u:pw@127.0.0.1:8888 refused"))
-    assert "u:pw" not in conn_msg and "https://***@127.0.0.1:8888" in conn_msg
 
     async def scenario():
         events: list[tuple[str, str | None]] = []

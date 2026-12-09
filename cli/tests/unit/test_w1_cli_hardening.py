@@ -1,8 +1,9 @@
-"""Wave 1 CLI hardening tests: process lifecycle, RPC guards, MCP, framing, and daemon."""
+"""Wave 1 CLI hardening tests: process lifecycle, MCP, download framing, and daemon."""
 
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import socket
@@ -22,9 +23,6 @@ from inferyard.extensions import workflow
 from inferyard.mcp import tools as mcp_tools
 from inferyard.node import download_manager
 from inferyard.node._common import stop_temp_service
-from inferyard.node.job_runner import JobRunner
-from inferyard.node.rpc import NodeRPC, RPCError
-from tests.factories import FakeJobs, FakeSupervisor, write_json
 
 
 def test_independent_guard_always_spawns_and_escalates_to_kill(tmp_path: Path, monkeypatch) -> None:
@@ -66,80 +64,10 @@ def test_independent_guard_always_spawns_and_escalates_to_kill(tmp_path: Path, m
     assert fake_proc.terminated and fake_proc.killed and fake_proc.joins == [5, 5, 2]
 
 
-def test_workspace_clean_target_enforces_active_jobs_and_service_in_use(tmp_path: Path) -> None:
-    state = tmp_path / "state"
-    eng_dir = state / "workspace" / "engines" / "llama-cpp-v1"
-    eng_dir.mkdir(parents=True)
-    exe = eng_dir / "llama-server"
-    exe.write_text("#!/bin/sh\n", encoding="utf-8")
-    write_json(eng_dir / "engine-prepare.json", {"engine": str(exe)})
-
-    rpc_busy = NodeRPC(state, FakeSupervisor(), FakeJobs(active=True))
-    with pytest.raises(RPCError) as err:
-        asyncio.run(rpc_busy.call("workspace.clean", {"target": str(eng_dir)}))
-    assert err.value.code == "run_active" and eng_dir.is_dir()
-
-    sup = FakeSupervisor()
-    sup.services["svc-1"] = {"service_id": "svc-1", "status": "running", "engine_path": str(exe)}
-    rpc_in_use = NodeRPC(state, sup, FakeJobs(active=False))
-    for target in (eng_dir, exe):
-        with pytest.raises(RPCError) as err2:
-            asyncio.run(rpc_in_use.call("workspace.clean", {"target": str(target)}))
-        assert err2.value.code == "service_active" and exe.is_file()
-
-
-def test_job_runner_register_cleanup_force_cancel_and_shielded_temp_stop(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_shielded_temp_service_stop_records_error(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     async def scenario() -> None:
-        dir_existed_during_cancel: list[bool] = []
-
-        async def failing_sink(_name: str, _payload: dict) -> None:
-            raise RuntimeError("sink_down")
-
-        runner = JobRunner(tmp_path / "s1", FakeSupervisor(), event_sink=failing_sink)
-        job_dir = runner.root / "job-reg"
-        job_dir.mkdir()
-
-        async def body() -> None:
-            try:
-                await asyncio.sleep(60)
-            except asyncio.CancelledError:
-                dir_existed_during_cancel.append(job_dir.exists())
-                raise
-
-        with pytest.raises(RuntimeError, match="sink_down"):
-            await runner._register_task(
-                "job-reg", {"job_id": "job-reg", "state": "starting"}, body, cleanup_dir=job_dir
-            )
-        assert "job-reg" not in runner.tasks and "job-reg" not in runner.jobs and not job_dir.exists()
-        assert (not dir_existed_during_cancel) or dir_existed_during_cancel == [True]
-
-        cleanup_done = asyncio.Event()
-
-        async def slow_cleanup_exec(_req):
-            try:
-                await asyncio.sleep(60)
-            except asyncio.CancelledError:
-                await asyncio.sleep(0.02)
-                cleanup_done.set()
-                raise
-
-        runner2 = JobRunner(tmp_path / "s2", FakeSupervisor(), executor=slow_cleanup_exec)
-        runner2.jobs["j-force"] = {
-            "job_id": "j-force", "task_id": "j-force", "state": "running", "status": "running",
-            "forced_termination_reason": None,
-        }
-        (runner2.root / "j-force").mkdir()
-        runner2.tasks["j-force"] = asyncio.create_task(
-            runner2._execute(SimpleNamespace(), runner2.jobs["j-force"])  # type: ignore[arg-type]
-        )
-        await asyncio.sleep(0)
-        res = await runner2.cancel("j-force", force=True, drain_timeout=2.0)
-        assert cleanup_done.is_set()
-        assert res["state"] == "cancelled" and res["forced_termination_reason"] == "forced_cancel"
-        await runner2.close()
-
         stop_started, allow_stop_finish = asyncio.Event(), asyncio.Event()
 
         class ShieldSup:
@@ -186,39 +114,28 @@ def test_mcp_reaps_children_tails_large_logs_and_guards_trials(tmp_path: Path, m
     assert status2["outcome"] == "stopped_without_result" and mcp_tools._SPAWNED_CHILDREN == []
 
 
-def test_download_manager_framing_ignores_noise_and_handles_large_lines(
-    tmp_path: Path, monkeypatch
-) -> None:
-    worker_code = """
-import json, sys
-from inferyard.node.download_manager import _WORKER_FRAME_PREFIX
-_ = json.load(sys.stdin)
-print('{"event":"transfer.progress","stage":"downloading","downloaded_bytes":999}', flush=True)
-print(_WORKER_FRAME_PREFIX + '{not-valid-json', flush=True)
-print(_WORKER_FRAME_PREFIX + '["not-a-dict"]', flush=True)
-print(_WORKER_FRAME_PREFIX + json.dumps({"event":"transfer.progress","stage":"downloading","downloaded_bytes":4,"total_bytes":8,"detail":"d" * (80 * 1024)}), flush=True)
-print(_WORKER_FRAME_PREFIX + json.dumps({"result":{"bytes":8}}), flush=True)
-"""
-    monkeypatch.setattr(download_manager, "_WORKER", worker_code)
+def test_download_progress_writer_filters_noise_and_frames_large_lines() -> None:
+    target = io.StringIO()
+    writer = download_manager._FramedProgressWriter(target)
+    large_payload = {
+        "event": "transfer.progress",
+        "stage": "downloading",
+        "downloaded_bytes": 4,
+        "total_bytes": 8,
+        "detail": "d" * (80 * 1024),
+    }
+    writer.write("plain stderr log line\n")
+    writer.write("{not-valid-json\n")
+    writer.write('["not-a-dict"]\n')
+    writer.write('{"event":"other"}\n')
+    writer.write(json.dumps(large_payload) + "\r\n")
+    writer.flush()
 
-    async def scenario() -> None:
-        state_dir = tmp_path / "state"
-        state_dir.mkdir()
-        mgr = download_manager.NodeDownloadManager(state_dir, tmp_path / "ws")
-        try:
-            started = mgr.start({
-                "kind": "model", "title": "T", "source": "huggingface",
-                "source_url": f"https://huggingface.co/o/r/resolve/{'a' * 40}/m.gguf",
-            })
-            dl = mgr.downloads[started["task_id"]]
-            assert dl.runner is not None
-            await asyncio.wait_for(dl.runner, 10)
-            assert dl.record["state"] == "done", dl.record["error"]
-            assert dl.record["downloaded_bytes"] == 8
-        finally:
-            await mgr.close()
-
-    asyncio.run(scenario())
+    lines = [line.rstrip("\r") for line in target.getvalue().split("\n") if line]
+    assert len(lines) == 1
+    assert lines[0].startswith(download_manager._WORKER_FRAME_PREFIX)
+    parsed = json.loads(lines[0].removeprefix(download_manager._WORKER_FRAME_PREFIX))
+    assert parsed == large_payload
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX AF_UNIX daemon tests")
@@ -301,60 +218,3 @@ def test_daemon_makedirs_cold_start_single_spawn_and_cancel_thread_join(
         for p in srv_dir.glob("*"):
             p.unlink(missing_ok=True)
         srv_dir.rmdir()
-
-
-def test_job_runner_start_and_batch_rollback_on_initial_save_failure(
-    tmp_path: Path, config_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Initial _save failure must roll back in-memory state, allow same-ID retry, and free unlaunched batch dirs."""
-    from inferyard.application.types import CommandResult
-
-    async def _noop_executor(_req):
-        return 0, CommandResult("run", "completed", evidence_dir=str(tmp_path / "ev"), run_id="r-1")
-
-    runner = JobRunner(tmp_path / "state", tmp_path / "ws", executor=_noop_executor)
-    real_save = runner._save
-    fail_once = {"armed": True}
-
-    def flaky_save(record: dict) -> None:
-        if fail_once["armed"] and record["job_id"] == "job-retry-1":
-            fail_once["armed"] = False
-            raise OSError("ENOSPC")
-        real_save(record)
-
-    monkeypatch.setattr(runner, "_save", flaky_save)
-
-    async def _run() -> None:
-        with pytest.raises(OSError, match="ENOSPC"):
-            await runner.start({"job_id": "job-retry-1", "config": str(config_path)})
-        assert "job-retry-1" not in runner.jobs
-        assert not runner.has_active_jobs()
-        assert not (runner.root / "job-retry-1").exists()
-
-        # Retrying with the same job_id succeeds cleanly and reaches done.
-        rec = await runner.start({"job_id": "job-retry-1", "config": str(config_path)})
-        assert rec["job_id"] == "job-retry-1"
-        await runner.tasks["job-retry-1"]
-        assert runner.jobs["job-retry-1"]["state"] == "done"
-
-        # Batch mid-flight failure removes failed dir and unlaunched trailing dirs.
-        def fail_second(record: dict) -> None:
-            if record["job_id"] == "batch-2":
-                raise OSError("disk full")
-            real_save(record)
-
-        monkeypatch.setattr(runner, "_save", fail_second)
-        with pytest.raises(OSError, match="disk full"):
-            await runner._start_many([
-                {"job_id": "batch-1", "config": str(config_path)},
-                {"job_id": "batch-2", "config": str(config_path)},
-                {"job_id": "batch-3", "config": str(config_path)},
-            ])
-        await runner.tasks["batch-1"]
-        assert runner.jobs["batch-1"]["state"] == "done"
-        assert "batch-2" not in runner.jobs and "batch-3" not in runner.jobs
-        assert not (runner.root / "batch-2").exists()
-        assert not (runner.root / "batch-3").exists()
-        assert not runner.has_active_jobs()
-
-    asyncio.run(_run())

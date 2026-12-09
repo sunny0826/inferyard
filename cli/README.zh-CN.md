@@ -40,7 +40,7 @@ uv tool upgrade inferyard
 | `inferyard serve prepare` | 生成回环 `serve-plan.json`（`serve_plan` schema），无需创建测评任务即可启动本地 OpenAI 兼容模型服务（`--model`、`--installation \| --engine \| --runtime-receipt`、`--context-size`、`--port`、`--out`、`--json`） |
 | `inferyard service discover` | 只读发现本机回环地址上正在运行的推理服务（`/health`、`/v1/models`） |
 | `inferyard join <CODE>` | 使用一次性 6 位配对码通过同局域网免 IP 广播自动发现并配对接入 InferYard Studio mTLS 1.3 Hub（亦支持可选 `--hub`、`--ca-sha256`、`--code`、`--state-dir`、`--no-autostart`、`--source-hint`） |
-| `inferyard agent run\|install-autostart\|uninstall-autostart` | 运行常驻 stdlib `ssl` mTLS 1.3 节点代理（控制流 RPC、协作式 `cancel.json` 远端测评、崩溃不自动重启服务监管与按需回环隧道）或安装/卸载用户态静默自启；代理可按 Studio 请求升级自身的 uv tool 安装并原地重启 |
+| `inferyard agent run\|install-autostart\|uninstall-autostart` | 引导校验并委托 Go `inferyardd node connect` 守护进程连接 Studio Hub（首次拉取官方发行包时校验 SHA-256），或安装/卸载直指 `inferyardd` 的用户态静默自启 |
 | `inferyard plan` | 预览（`--dry-run`）或冻结离线实验计划（支持 `--preset context-speed` 用于长上下文速度测试） |
 | `inferyard matrix run` | 按 `matrix_plan` JSON 在本机无人值守执行 引擎 × 模型 × 上下文长度 × 参数变体 矩阵（`--plan`、`--out`）：逐组主机预检、可选快速检查、自动起停服务、生成已核验的 `studio.json` 与 `matrix-summary.json`；使用同一 `--out` 重跑即可续测 |
 | `inferyard mcp` | 通过 MCP（stdio）向本机 agent 提供矩阵工具（`schema`、`matrix_validate`、`matrix_start`、`matrix_status`）；`matrix_start` 在后台运行，客户端退出不影响测评 |

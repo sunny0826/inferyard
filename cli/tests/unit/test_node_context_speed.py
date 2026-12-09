@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import platform
 import tomllib
 from pathlib import Path
@@ -11,11 +12,15 @@ import pytest
 from inferyard.application.preparation import execute_community
 from inferyard.application.types import CommandRequest, CommandResult
 from inferyard.contracts.environment_admission import admission
-from inferyard.contracts.node_protocol import EVENT_JOB_UPDATED, METHOD_JOB_SPEED_RESULT
+from inferyard.contracts.node_protocol import EVENT_JOB_UPDATED
 from inferyard.node import job_context_speed
-from inferyard.node.job_context_speed import validate_context_speed_params
-from inferyard.node.job_runner import JobRunner
-from inferyard.node.rpc import NodeRPC, RPCError
+from inferyard.node._common import write_atomic_json
+from inferyard.node.job_context_speed import (
+    build_initial_speed_record,
+    run_context_speed_job,
+    validate_context_speed_params,
+)
+from inferyard.node.rpc_job_worker import handle_job_prepare
 from tests.factories import (
     FakeSupervisor,
     fake_service_plan,
@@ -39,7 +44,7 @@ def test_validate_context_speed_rejects_installation_engines(tmp_path: Path) -> 
             )
 
 
-def test_context_speed_job_stages_trial_polling_and_speed_result_rpc(tmp_path: Path) -> None:
+def test_context_speed_job_stages_trial_polling_and_writes_result_file(tmp_path: Path) -> None:
     async def scenario() -> None:
         state_dir = tmp_path / "state"
         supervisor = FakeSupervisor(default_sid="speed-temp-svc", default_port=48880)
@@ -70,8 +75,26 @@ def test_context_speed_job_stages_trial_polling_and_speed_result_rpc(tmp_path: P
             "profile": "context-speed.v1",
             "samples": [{"execution_state": "completed"} for _ in range(5)],
         }
-        runner = JobRunner(state_dir, supervisor, event_sink=sink, executor=fake_executor)
-        rpc = NodeRPC(state_dir, supervisor, runner)
+        params = {
+            "action": "context_speed",
+            "job_id": "job-speed-1",
+            "model_path": "/srv/models/Qwen3-8B.gguf",
+            "model_name": "Qwen3-8B",
+            "engine_path": "/srv/engines/llama-server",
+            "engine_name": "llama-cpp · b8500",
+            "context_size": 65536,
+        }
+        prepared = handle_job_prepare({"state_dir": str(state_dir), "queued": False, "params": params})
+        assert prepared["batch"] is False
+        started = prepared["jobs"][0]["record"]
+        assert started["kind"] == "context_speed"
+        assert started["context_speed"]["display_model"] == "Qwen3-8B"
+
+        job_dir = state_dir / "jobs" / "job-speed-1"
+        spec = validate_context_speed_params(params)
+        record = build_initial_speed_record("job-speed-1", job_dir, spec, queued=False)
+        result_file = job_dir / "context_speed_result.json"
+        assert not result_file.exists()
 
         with (
             patch("inferyard.node.job_context_speed._prepare_speed_candidate_sync", side_effect=fake_prepare),
@@ -82,39 +105,35 @@ def test_context_speed_job_stages_trial_polling_and_speed_result_rpc(tmp_path: P
             patch("inferyard.node.job_context_speed._bind_and_plan_speed_sync", side_effect=fake_bind_and_plan),
             patch(
                 "inferyard.node.job_context_speed.context_speed_app.execute",
-                side_effect=lambda _req: (0, CommandResult("speed-results", "finished", "complete", details=synthetic_speed_result)),
+                side_effect=lambda _req: (
+                    0,
+                    CommandResult("speed-results", "finished", "complete", details=synthetic_speed_result),
+                ),
             ),
         ):
-            started = await rpc.call(
-                "job.start",
-                {
-                    "action": "context_speed", "job_id": "job-speed-1",
-                    "model_path": "/srv/models/Qwen3-8B.gguf", "model_name": "Qwen3-8B",
-                    "engine_path": "/srv/engines/llama-server", "engine_name": "llama-cpp · b8500",
-                    "context_size": 65536,
-                },
+            await run_context_speed_job(
+                job_dir=job_dir,
+                spec=spec,
+                record=record,
+                supervisor=supervisor,
+                executor=fake_executor,
+                exec_lock=asyncio.Lock(),
+                save_fn=lambda rec: write_atomic_json(job_dir / "job.json", rec),
+                event_fn=sink,
             )
-            assert started["kind"] == "context_speed"
-            assert started["context_speed"]["display_model"] == "Qwen3-8B"
 
-            with pytest.raises(RPCError) as exc_info:
-                await rpc.call(METHOD_JOB_SPEED_RESULT, {"job_id": "job-speed-1"})
-            assert exc_info.value.code == "invalid_params"
+        assert record["state"] == "done" and record["context_speed"]["stage"] == "done"
+        assert record["context_speed"]["completed"] == 5
+        assert supervisor.stopped_ids == ["speed-temp-svc"]
 
-            await runner.tasks["job-speed-1"]
-            final = runner.progress("job-speed-1")
-            assert final["state"] == "done" and final["context_speed"]["stage"] == "done"
-            assert final["context_speed"]["completed"] == 5
-            assert supervisor.stopped_ids == ["speed-temp-svc"]
-
-            stages = [
-                p["context_speed"]["stage"]
-                for name, p in events
-                if name == EVENT_JOB_UPDATED and isinstance(p.get("context_speed"), dict)
-            ]
-            for expected in ("preparing", "binding", "planning", "measuring", "reading", "done"):
-                assert expected in stages
-            assert await rpc.call(METHOD_JOB_SPEED_RESULT, {"job_id": "job-speed-1"}) == synthetic_speed_result
+        stages = [
+            p["context_speed"]["stage"]
+            for name, p in events
+            if name == EVENT_JOB_UPDATED and isinstance(p.get("context_speed"), dict)
+        ]
+        for expected in ("preparing", "binding", "planning", "measuring", "reading", "done"):
+            assert expected in stages
+        assert json.loads(result_file.read_text(encoding="utf-8")) == synthetic_speed_result
 
     asyncio.run(scenario())
 

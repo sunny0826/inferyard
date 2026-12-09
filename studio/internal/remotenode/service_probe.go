@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -45,8 +47,17 @@ func isServicePortAvailable(port int, lanAccess bool) bool {
 	return true
 }
 
+func servicePortStart() int {
+	if raw := strings.TrimSpace(os.Getenv("INFERYARD_SERVICE_PORT_START")); raw != "" {
+		if port, err := strconv.Atoi(raw); err == nil && port >= 1024 && port <= 65535 {
+			return port
+		}
+	}
+	return defaultServicePortStart
+}
+
 func allocateServicePort(reserved map[int]struct{}, lanAccess bool) (int, error) {
-	for port := defaultServicePortStart; port <= 65535; port++ {
+	for port := servicePortStart(); port <= 65535; port++ {
 		if _, used := reserved[port]; used {
 			continue
 		}

@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,7 +23,70 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
-var loopbackAgentPortCounter atomic.Int32
+var (
+	loopbackAgentPortCounter atomic.Int32
+	sharedInferyarddOnce     sync.Once
+	sharedInferyarddDir      string
+	sharedInferyarddPath     string
+	sharedInferyarddErr      error
+)
+
+func inferyarddBinName() string {
+	if runtime.GOOS == "windows" {
+		return "inferyardd.exe"
+	}
+	return "inferyardd"
+}
+
+func sharedInferyarddBinary(t *testing.T) string {
+	t.Helper()
+	sharedInferyarddOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "inferyard-e2e-bin-*")
+		if err != nil {
+			sharedInferyarddErr = fmt.Errorf("mkdir temp inferyardd dir: %w", err)
+			return
+		}
+		sharedInferyarddDir = dir
+		binPath := filepath.Join(dir, inferyarddBinName())
+		cmd := exec.Command("go", "build", "-o", binPath, "./cmd/inferyardd")
+		cmd.Dir = filepath.Join(repoRoot(t), "studio")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			sharedInferyarddErr = fmt.Errorf("go build inferyardd: %v\n%s", err, string(out))
+			return
+		}
+		sharedInferyarddPath = binPath
+	})
+	if sharedInferyarddErr != nil {
+		t.Fatal(sharedInferyarddErr)
+	}
+	return sharedInferyarddPath
+}
+
+func cleanupSharedInferyarddBinary() {
+	if sharedInferyarddDir != "" {
+		_ = os.RemoveAll(sharedInferyarddDir)
+	}
+}
+
+func findDirectWorkspacePython(t *testing.T, cliPath string) string {
+	t.Helper()
+	project := filepath.Join(repoRoot(t), "cli")
+	candidates := []string{
+		filepath.Join(project, ".venv", "bin", "python"),
+		filepath.Join(project, ".venv", "Scripts", "python.exe"),
+	}
+	if cliDir := filepath.Dir(cliPath); cliDir != "" {
+		for _, name := range []string{"python", "python3", "python.exe"} {
+			candidates = append(candidates, filepath.Join(cliDir, name))
+		}
+	}
+	for _, cand := range candidates {
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			return cand
+		}
+	}
+	return ""
+}
 
 func nextLoopbackAgentPortStart() int {
 	slot := int(loopbackAgentPortCounter.Add(1)-1) % 90
@@ -189,11 +254,24 @@ func pairLoopbackNode(t *testing.T, env *Env, svc *core.Service, hub remote.Hub,
 
 func startLoopbackNodeAgent(t *testing.T, cliPath, stateDir, hubAddr, agentHostDir string) (*exec.Cmd, context.CancelFunc, *syncBuffer) {
 	t.Helper()
+	inferyarddBin := sharedInferyarddBinary(t)
+	portStart := strconv.Itoa(nextLoopbackAgentPortStart())
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, cliPath, "agent", "run", "--state-dir", stateDir, "--hub", hubAddr)
+	if runtime.GOOS != "windows" {
+		cmd.Cancel = func() error {
+			return cmd.Process.Signal(syscall.SIGTERM)
+		}
+		cmd.WaitDelay = 3 * time.Second
+	}
 	cmd.Env = withEnvOverride(os.Environ(), "PYTHONPATH", agentHostDir)
+	cmd.Env = withEnvOverride(cmd.Env, "INFERYARDD_BIN", inferyarddBin)
+	if pyExe := findDirectWorkspacePython(t, cliPath); pyExe != "" {
+		cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_PYTHON", pyExe)
+	}
 	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_E2E_NODE_FAKE", "1")
-	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_E2E_PORT_START", strconv.Itoa(nextLoopbackAgentPortStart()))
+	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_E2E_PORT_START", portStart)
+	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_SERVICE_PORT_START", portStart)
 	out := &syncBuffer{}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {

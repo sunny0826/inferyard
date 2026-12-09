@@ -1,0 +1,181 @@
+"""Bootstrap, verify, and delegate node agent execution to the Go inferyardd binary."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Protocol
+
+from inferyard import __version__
+from inferyard._io import atomic_write_bytes
+from inferyard.node._common import RPCError, check_no_symlink_ancestors, read_json_dict
+from inferyard.node.credentials import ensure_python_executable
+from inferyard.node.runtime_artifact import (
+    fetch_trusted_bytes, normalize_target_version, official_asset_name, official_release_urls,
+    parse_sha256sums, resolve_platform_target, validate_proxy, validate_trusted_download_url,
+)
+
+type FetcherFn = Callable[[str, str | None], bytes]
+_SEMVER_DIR_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+
+
+class AgentRunner(Protocol):
+    def __call__(self, argv: list[str], env: Mapping[str, str]) -> int: ...
+
+
+def binary_name(target_os: str | None = None) -> str:
+    is_win = os.name == "nt" if target_os is None else target_os.strip().lower() == "windows"
+    return "inferyardd.exe" if is_win else "inferyardd"
+
+
+def _is_valid_executable(path: Path, *, allow_symlink: bool = True) -> bool:
+    try:
+        if (not allow_symlink and path.is_symlink()) or not path.is_file():
+            return False
+        return os.name == "nt" or os.access(path, os.X_OK)
+    except OSError:
+        return False
+
+
+def _semver_key(name: str) -> tuple[int, int, int] | None:
+    match = _SEMVER_DIR_RE.fullmatch(name)
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3))) if match else None
+
+
+def _scan_semver_binaries(runtime_dir: Path, bin_name: str) -> Path | None:
+    try:
+        entries = list(runtime_dir.iterdir())
+    except OSError:
+        return None
+    candidates: list[tuple[tuple[int, int, int], Path]] = []
+    for entry in entries:
+        ver_key = _semver_key(entry.name)
+        if ver_key is None or entry.is_symlink() or not entry.is_dir():
+            continue
+        candidate = entry / bin_name
+        if _is_valid_executable(candidate, allow_symlink=False):
+            candidates.append((ver_key, candidate.resolve()))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
+def _find_staged_in_runtime(
+    runtime_dir: Path, bin_name: str, target_version: str | None
+) -> Path | None:
+    if not runtime_dir.is_dir() or runtime_dir.is_symlink():
+        return None
+    if target_version is not None:
+        version_dir = runtime_dir / target_version
+        exact = version_dir / bin_name
+        if not version_dir.is_symlink() and _is_valid_executable(exact, allow_symlink=False):
+            return exact.resolve()
+    return _scan_semver_binaries(runtime_dir, bin_name)
+
+
+def _find_migration_staged(state_dir: Path) -> Path | None:
+    doc = read_json_dict(state_dir / "migration.json", allow_symlink=False)
+    raw = doc.get("staged_binary") if doc is not None else None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    candidate = Path(raw).expanduser()
+    return candidate.resolve() if _is_valid_executable(candidate, allow_symlink=False) else None
+
+
+def find_local_inferyardd(state_dir: Path, *, version: str | None = None) -> Path | None:
+    override = os.environ.get("INFERYARDD_BIN", "").strip()
+    if override:
+        candidate = Path(override).expanduser().resolve()
+        if not _is_valid_executable(candidate, allow_symlink=True):
+            raise RPCError(
+                "inferyardd_not_found",
+                f"INFERYARDD_BIN does not point to an executable file: {override}",
+            )
+        return candidate
+    resolved_state = state_dir.expanduser().resolve()
+    if (migrated := _find_migration_staged(resolved_state)) is not None:
+        return migrated
+    target_ver = normalize_target_version(version) if version is not None else None
+    staged = _find_staged_in_runtime(resolved_state / "runtime", binary_name(), target_ver)
+    if staged is not None:
+        return staged
+    if (on_path := shutil.which("inferyardd")) is not None:
+        resolved_path = Path(on_path).expanduser().resolve()
+        if _is_valid_executable(resolved_path, allow_symlink=True):
+            return resolved_path
+    return None
+
+
+def _fetch_artifact(url: str, proxy: str | None, fetcher: FetcherFn | None) -> bytes:
+    validate_trusted_download_url(url)
+    return fetcher(url, proxy) if fetcher is not None else fetch_trusted_bytes(url, proxy=proxy)
+
+
+def ensure_inferyardd(
+    state_dir: Path, *, version: str | None = None, proxy: str | None = None,
+    fetcher: FetcherFn | None = None,
+) -> Path:
+    resolved_state = state_dir.expanduser().resolve()
+    requested_version = version or os.environ.get("INFERYARDD_VERSION", "").strip() or None
+    if (local := find_local_inferyardd(resolved_state, version=requested_version)) is not None:
+        return local
+
+    effective_proxy = validate_proxy(proxy)
+    ver = normalize_target_version(requested_version or __version__)
+    target_os, target_arch = resolve_platform_target()
+    asset = official_asset_name(ver, target_os, target_arch)
+    sums_url, bin_url = official_release_urls(ver, asset)
+
+    expected = parse_sha256sums(_fetch_artifact(sums_url, effective_proxy, fetcher), asset)
+    bin_raw = _fetch_artifact(bin_url, effective_proxy, fetcher)
+    if not hmac.compare_digest(hashlib.sha256(bin_raw).hexdigest(), expected):
+        raise RPCError("runtime_checksum_mismatch", f"SHA-256 mismatch for {asset}")
+
+    dest = resolved_state / "runtime" / ver / binary_name(target_os)
+    try:
+        resolved_state.mkdir(parents=True, exist_ok=True)
+        check_no_symlink_ancestors(dest, resolved_state, "runtime_symlink_refused")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        check_no_symlink_ancestors(dest, resolved_state, "runtime_symlink_refused")
+    except ValueError as exc:
+        raise RPCError("runtime_symlink_refused", str(exc)) from exc
+    atomic_write_bytes(dest, bin_raw, prefix=".inferyardd.", suffix=".tmp", mode=0o700)
+    if os.name != "nt":
+        os.chmod(dest, 0o700)
+    return dest
+
+
+def connect_command(
+    state_dir: Path, inferyardd_bin: Path | str, *, hubs: Sequence[str] = ()
+) -> list[str]:
+    argv = [str(inferyardd_bin), "node", "connect", "--state-dir", str(state_dir)]
+    if hubs:
+        from inferyard.node.join import normalize_hubs
+
+        for hub in normalize_hubs(list(hubs)):
+            argv.extend(["--hub", hub])
+    return argv
+
+
+def run_inferyardd_agent(
+    state_dir: Path, *, hubs: Sequence[str] = (), runner: AgentRunner | None = None
+) -> int:
+    resolved_state = state_dir.expanduser().resolve()
+    ensure_python_executable(resolved_state)
+    argv = connect_command(resolved_state, ensure_inferyardd(resolved_state), hubs=hubs)
+    env = dict(os.environ)
+    if not env.get("INFERYARD_PYTHON"):
+        env["INFERYARD_PYTHON"] = sys.executable
+    if runner is not None:
+        return int(runner(argv, env))
+    if os.name == "nt":
+        return int(subprocess.run(argv, env=env, check=False).returncode)
+    os.execvpe(argv[0], argv, env)

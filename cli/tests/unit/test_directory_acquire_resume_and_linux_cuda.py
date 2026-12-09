@@ -8,8 +8,6 @@ import os
 import httpx
 import pytest
 
-from inferyard.node.download_manager import _engine_part_names
-from inferyard.node.engine_ops import can_reuse_prepared_upgrade_dest
 from inferyard.provisioning import engine_prepare
 from inferyard.provisioning.http_client import open_http_client
 from inferyard.provisioning.linux_cuda_runtime import (
@@ -17,12 +15,13 @@ from inferyard.provisioning.linux_cuda_runtime import (
     LINUX_CUDA_12_8_CUDART_URL,
     PRISM_LINUX_CUDA_12_8_URL,
     UPSTREAM_B12973_LINUX_CUDA_12_8_URL,
+    engine_part_names_from_params,
     normalize_runtime_specs,
 )
 from inferyard.provisioning.model_bundle_download import acquire_directory_model
 from inferyard.provisioning.preparation_io import PreparationError
 from inferyard.provisioning.transfer_progress import download_resumable_part, open_output_directory
-from tests.factories import sha256_hex, tar_gz_bytes, write_executable, write_json, zip_bytes
+from tests.factories import sha256_hex, tar_gz_bytes, zip_bytes
 
 
 def test_directory_acquire_resume_preserves_completed_parts_against_eof_200_zero_body(tmp_path):
@@ -165,26 +164,16 @@ def test_engine_prepare_extracts_linux_cuda_runtime_wheels_and_records_metadata(
         assert os.access(bin_dir / "libcudart.so.12", os.X_OK)
 
     assert len(json.loads((out_dir / "engine-prepare.json").read_text(encoding="utf-8"))["runtime_archives"]) == 2
-    assert can_reuse_prepared_upgrade_dest(out_dir, "llama-cpp", {"source_url": engine_url, "runtime_sources": runtime_sources})
-    assert not can_reuse_prepared_upgrade_dest(out_dir, "llama-cpp", {"source_url": engine_url, "runtime_sources": [{"source_url": "https://example.test/other.whl"}]})
 
 
-def test_prism_linux_cuda_12_8_auto_attaches_default_runtime_wheels_and_upgrade_check(tmp_path):
+def test_prism_linux_cuda_12_8_auto_attaches_default_runtime_wheels():
     expected_urls = [LINUX_CUDA_12_8_CUDART_URL, LINUX_CUDA_12_8_CUBLAS_URL]
     assert [s.source.url for s in normalize_runtime_specs(PRISM_LINUX_CUDA_12_8_URL)] == expected_urls
     assert [s.source.url for s in normalize_runtime_specs(UPSTREAM_B12973_LINUX_CUDA_12_8_URL)] == expected_urls
     explicit_specs = normalize_runtime_specs(PRISM_LINUX_CUDA_12_8_URL, runtime_url=expected_urls)
     assert all(s.known_bytes and s.known_bytes > 0 for s in explicit_specs)
-    part_names = _engine_part_names({"source_url": PRISM_LINUX_CUDA_12_8_URL})
+    part_names = engine_part_names_from_params({"source_url": PRISM_LINUX_CUDA_12_8_URL})
     assert len(part_names) == 3 and all(name.endswith(".part") for name in part_names)
-
-    legacy_dir = tmp_path / "legacy-linux-cuda"
-    exe = write_executable(legacy_dir / ("llama-server.exe" if os.name == "nt" else "llama-server"))
-    write_json(
-        legacy_dir / "engine-prepare.json",
-        {"kind": "engine_prepare.v1", "source_url": PRISM_LINUX_CUDA_12_8_URL, "sha256": "5aeef1a6c543765a488920a771c4cde0931b95f4cb52dfa9aa3c7e0e106d329f", "engine": str(exe)},
-    )
-    assert not can_reuse_prepared_upgrade_dest(legacy_dir, "llama-cpp", {"source_url": PRISM_LINUX_CUDA_12_8_URL})
 
 
 @pytest.mark.parametrize(
