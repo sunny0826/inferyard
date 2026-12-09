@@ -125,8 +125,8 @@ func (s *viewState) renderCatalogModelDrawer(c *ui.Context, open *bool, opts cat
 				if repoURL != "" && repoURL != activeURL {
 					outlineButton(c, tr(c, "downloads.model_drawer.open_repo")).OnClick(func() { s.openDownloadURL(c, title, repoURL) })
 				}
-				if opts.isRemote {
-					button(c, tr(c, "common.close")).OnClick(func() { *open = false })
+				if opts.isRemote && button(c, tr(c, "common.close")).Clicked() {
+					*open = false
 				}
 				ui.Box(c).Grow(1)
 				if opts.renderCTA != nil {

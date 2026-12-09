@@ -415,7 +415,9 @@ func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
 			s.engineDrawerArtifactsSection(c, build)
 			s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
 		}, func() {
-			button(c, tr(c, "common.close")).OnClick(func() { open = false })
+			if button(c, tr(c, "common.close")).Clicked() {
+				open = false
+			}
 			ui.Box(c).Grow(1)
 			if remoteEngineBuildInstallable(build, platform) {
 				req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)

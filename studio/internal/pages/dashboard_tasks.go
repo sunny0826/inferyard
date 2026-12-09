@@ -55,13 +55,13 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 				monoField(c, tr(c, "dashboard.resume.pid_label"), tr(c, "dashboard.resume.pid_desc"), "", pidError, &s.pid)
 				cardDivider(c)
 				dialogActionsRow(c, func() {
-					outlineButton(c, tr(c, "dashboard.resume.close_button")).OnClick(func() {
+					if outlineButton(c, tr(c, "dashboard.resume.close_button")).Clicked() {
 						if s.resumeDirty() {
 							s.resumeDiscardConfirm = true
 						} else {
 							dialogOpen = false
 						}
-					})
+					}
 					primaryActionButton(c, tr(c, "dashboard.resume.confirm_button"), s.actionBusy("resume-run")).
 						Disabled(s.busy || s.denied[s.resumeSource.Path]).OnClick(s.resume)
 				})
