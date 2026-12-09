@@ -15,7 +15,9 @@ from inferyard.config.community_recipes import (
     build_macos_config as build_macos_config,
     build_windows_config as build_windows_config,
 )
-from inferyard.config.community_workspace import libraries, model_template, resolve_candidate_inputs
+from inferyard.config.community_workspace import (
+    libraries, model_template, resolve_candidate_inputs, sync_workspace_bundle_path,
+)
 from inferyard.config.loader import cache_bundle_document, load_local_bundle_cached, verify_rendered_config
 from inferyard.config.local_engines.binding import describe_legacy
 from inferyard.config.local_engines.candidate_batch import resolve_bundle_max_tokens
@@ -266,6 +268,7 @@ def _resolve_selected_and_bundle(
     if bundle_res.bundle_wrapper is not None:
         require_review(bundle_res.bundle_wrapper)
         return selected, bundle_res
+    sync_workspace_bundle_path(bundle_res.bundle_file)
     bundle_wrapper, bundle = load_local_bundle_cached(bundle_res.bundle_file)
     return selected, _BundleResolution(bundle_res.bundle_file, None, bundle_wrapper, bundle)
 

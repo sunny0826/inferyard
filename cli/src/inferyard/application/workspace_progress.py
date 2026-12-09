@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import re
 import shlex
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from inferyard.bundles.registry import (
     default_bundles, effective_metadata, is_context_speed_bundle, workspace_bundles,
 )
-from inferyard.config.community_workspace import latest, latest_preflight, preflight_files
+from inferyard.config.community_workspace import (
+    latest, latest_preflight, pending_workspace_bundle_bytes, preflight_files,
+)
 from inferyard.provisioning.preparation_io import PreparationError, read_json
 
 if TYPE_CHECKING:
@@ -206,6 +209,40 @@ def run_belongs_to_workspace(workspace, bundle_path, data):
     return False
 
 
+def _candidate_version_matches(record: JSONRecord, expected_version: str) -> bool:
+    try:
+        parsed = tomllib.loads(Path(str(record["candidate"])).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+        return True
+    declared = parsed.get("bundle")
+    declared_version = declared.get("version") if isinstance(declared, dict) else None
+    return not isinstance(declared_version, str) or declared_version == expected_version
+
+
+def _matching_bundle_candidates(
+    candidate_records: list[tuple[Path, JSONRecord]],
+    workspace: Path,
+    name: str,
+    bundle_path: Path,
+) -> list[tuple[Path, JSONRecord]]:
+    if pending_workspace_bundle_bytes(workspace, name) is not None:
+        return [
+            (path, record)
+            for path, record in candidate_records
+            if Path(str(record["bundle"])).resolve() != bundle_path
+        ]
+    bundle = read_json(bundle_path)
+    expected_version = bundle.get("version") if type(bundle) is dict else None
+    if not isinstance(expected_version, str):
+        return candidate_records
+    return [
+        (path, record)
+        for path, record in candidate_records
+        if Path(str(record["bundle"])).resolve() != bundle_path
+        or _candidate_version_matches(record, expected_version)
+    ]
+
+
 def bundle_state(
     workspace, name, bundle_path, preflight, candidate_records, bound_records, runs, results_root=None
 ):
@@ -373,8 +410,9 @@ def inspect_workspace(
     bundles, scope_sources = [], []
     for name in bundle_names:
         bundle_path = (workspace / "bundles" / (name + ".json")).resolve(strict=True)
+        matched_candidates = _matching_bundle_candidates(candidate_records, workspace, name, bundle_path)
         state, report_runs = bundle_state(
-            workspace, name, bundle_path, preflight, candidate_records, bound_records, runs, results
+            workspace, name, bundle_path, preflight, matched_candidates, bound_records, runs, results
         )
         bundles.append(state)
         if report_runs and name in scope_names:
