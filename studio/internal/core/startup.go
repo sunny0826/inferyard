@@ -1,7 +1,6 @@
 package core
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/core/proctree"
@@ -85,15 +84,13 @@ func startupFromDescription(description inferyard.CandidateDescription) Startup 
 		Kind: launch.Kind, Family: description.Family, Adapter: description.Adapter,
 		Local: description.Definition == "local-engine-description.v2", WorkingDirectory: str(launch.WorkingDirectory),
 		Environment: launch.Environment, Endpoint: description.Endpoint.URL,
-		ModelPath: cmp.Or(description.Assets.Model.Path, launch.ServedModel), ModelKind: description.Assets.Model.Kind,
-		ServedModel: strings.TrimSpace(launch.ServedModel), ContextSize: description.Conditions.ContextSize, Args: []string{},
+		ModelPath: description.Assets.Model.Path, ModelKind: description.Assets.Model.Kind,
+		ContextSize: description.Conditions.ContextSize, Args: []string{},
 	}
 	if launch.Kind == "direct_process" {
 		result.Path, result.Args = launch.Argv[0], launch.Argv[1:]
 	}
-	if result.ServedModel == "" {
-		result.ServedModel = extractServedModelFromArgs(result.Args)
-	}
+	result.ServedModel = extractServedModelFromArgs(result.Args)
 	result.WebUIDisabled = slices.ContainsFunc(result.Args, func(arg string) bool {
 		return arg == "--no-webui" || strings.HasPrefix(arg, "--no-webui=")
 	})
@@ -250,50 +247,77 @@ func isAllowedBindHost(host string, lanAccess bool) bool {
 	return lanAccess && (host == "0.0.0.0" || host == "::")
 }
 
-func validateStartup(startup Startup) (string, int, *ApiError) {
-	if startup.Kind == "lmstudio" {
-		return "", 0, Err("local_engine_external_binding_required")
+func parseLocalStartupEndpoint(raw string, lanAccess bool) (string, int, *ApiError) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", 0, Err("engine_host_not_loopback")
 	}
+	host := u.Hostname()
+	port, _ := strconv.Atoi(u.Port())
+	if !isAllowedBindHost(host, lanAccess) {
+		return "", 0, Err("engine_host_not_loopback")
+	}
+	return host, port, nil
+}
+
+func validateStartupEnv(env map[string]string) *ApiError {
+	for k, v := range env {
+		if k == "" || strings.ContainsAny(k, "=\x00") || strings.ContainsRune(v, 0) || (k == "HOME" && v != os.Getenv("HOME")) {
+			return Err("engine_environment_invalid")
+		}
+	}
+	return nil
+}
+
+func validateLocalStartup(startup Startup) (string, int, *ApiError) {
+	if startup.Kind != "direct_process" {
+		return "", 0, Err("invalid_request")
+	}
+	host, port, apiErr := parseLocalStartupEndpoint(startup.Endpoint, startup.LANAccess)
+	if apiErr != nil {
+		return "", 0, apiErr
+	}
+	if st, statErr := os.Stat(startup.WorkingDirectory); !filepath.IsAbs(startup.WorkingDirectory) || statErr != nil || !st.IsDir() {
+		return "", 0, Err("engine_working_directory_invalid")
+	}
+	if apiErr := validateStartupEnv(startup.Environment); apiErr != nil {
+		return "", 0, apiErr
+	}
+	return host, port, nil
+}
+
+func validateStartupHostFlags(args []string, lanAccess bool) *ApiError {
+	for i, arg := range args {
+		key, val, inline := strings.Cut(arg, "=")
+		if key != "--host" {
+			continue
+		}
+		if !inline && i+1 < len(args) {
+			val = args[i+1]
+		}
+		if !isAllowedBindHost(val, lanAccess) {
+			return Err("engine_host_not_loopback")
+		}
+	}
+	return nil
+}
+
+func validateStartup(startup Startup) (string, int, *ApiError) {
 	if apiErr := validateEngineArgsCredentials(startup.Args); apiErr != nil {
 		return "", 0, apiErr
 	}
 	host, port := startupAddress(startup.Args)
 	if startup.Local {
-		if startup.Kind != "direct_process" {
-			return "", 0, Err("local_engine_external_binding_required")
-		}
-		u, err := url.Parse(startup.Endpoint)
-		if err != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			return "", 0, Err("engine_host_not_loopback")
-		}
-		host = u.Hostname()
-		port, _ = strconv.Atoi(u.Port())
-		if !isAllowedBindHost(host, startup.LANAccess) {
-			return "", 0, Err("engine_host_not_loopback")
-		}
-		if st, err := os.Stat(startup.WorkingDirectory); !filepath.IsAbs(startup.WorkingDirectory) || err != nil || !st.IsDir() {
-			return "", 0, Err("engine_working_directory_invalid")
-		}
-		for k, v := range startup.Environment {
-			if k == "" || strings.ContainsAny(k, "=\x00") || strings.ContainsRune(v, 0) || (k == "HOME" && v != os.Getenv("HOME")) {
-				return "", 0, Err("engine_environment_invalid")
-			}
+		var apiErr *ApiError
+		if host, port, apiErr = validateLocalStartup(startup); apiErr != nil {
+			return "", 0, apiErr
 		}
 	}
 	if !isAllowedBindHost(host, startup.LANAccess) {
 		return "", 0, Err("engine_host_not_loopback")
 	}
-	for i, arg := range startup.Args {
-		key, val, inline := strings.Cut(arg, "=")
-		if key != "--host" {
-			continue
-		}
-		if !inline && i+1 < len(startup.Args) {
-			val = startup.Args[i+1]
-		}
-		if !isAllowedBindHost(val, startup.LANAccess) {
-			return "", 0, Err("engine_host_not_loopback")
-		}
+	if apiErr := validateStartupHostFlags(startup.Args, startup.LANAccess); apiErr != nil {
+		return "", 0, apiErr
 	}
 	if port <= 0 || port > 65535 {
 		return "", 0, Err("invalid_request")

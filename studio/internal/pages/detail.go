@@ -194,7 +194,7 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 func (s *viewState) detailProgressCard(c *ui.Context, d *core.RunTaskDetail) {
 	tok := tokens(c)
 	elapsed := ""
-	if !terminal(d.Task.State) && d.Task.State != "cancelling" && !d.Task.AwaitingService {
+	if !terminal(d.Task.State) && d.Task.State != "cancelling" {
 		elapsed = s.formatTaskElapsed(c, emptyText(d.Task.StartedAt))
 	}
 	applyMaterial(c, ui.Column(c.Key("detail-progress-card-"+d.Task.TaskId)).FillWidth().MinWidth(0).Gap(tok.Density.CardGap).Padding(tok.Card.Padding), materialCard).Children(func() {

@@ -17,7 +17,6 @@ type installationDecl struct {
 	Version          string   `json:"version"`
 	Executable       string   `json:"executable"`
 	WorkingDirectory string   `json:"working_directory"`
-	ModelsRoot       string   `json:"models_root"`
 	DataDir          string   `json:"data_dir"`
 	RuntimeRoots     []string `json:"runtime_roots"`
 }
@@ -39,7 +38,7 @@ func readInstallationDecl(path string) (installationDecl, bool) {
 }
 
 func (d installationDecl) referencedPaths() []string {
-	return append([]string{d.Executable, d.WorkingDirectory, d.ModelsRoot, d.DataDir}, d.RuntimeRoots...)
+	return append([]string{d.Executable, d.WorkingDirectory, d.DataDir}, d.RuntimeRoots...)
 }
 
 func readPolystrataInstallDirs(canonInstPath string) (workDir, dataDir string) {
@@ -368,7 +367,7 @@ func installationExecKey(instPath string) string {
 	if !filepath.IsAbs(exe) {
 		exe = filepath.Join(filepath.Dir(instPath), exe)
 	}
-	if family == "vllm" || family == "mlx-lm" {
+	if family == "vllm" || family == "mlx-lm" || family == "omlx" {
 		return family + "|" + pythonVenvExecIdentity(exe)
 	}
 	if resolved, err := canonical(exe); err == nil {

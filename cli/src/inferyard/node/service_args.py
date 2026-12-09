@@ -15,6 +15,15 @@ _REPLACEABLE_SPECS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
         (("--kv-cache-dtype",), "--kv-cache-dtype"), (("--max-num-seqs",), "--max-num-seqs"),
     ),
     "mlx-lm": ((("--max-tokens",), "--max-tokens"),),
+    "omlx": (
+        (("--max-concurrent-requests",), "--max-concurrent-requests"),
+        (("--memory-guard",), "--memory-guard"),
+        (("--memory-guard-gb",), "--memory-guard-gb"),
+        (("--hot-cache-max-size",), "--hot-cache-max-size"),
+        (("--paged-ssd-cache-max-size",), "--paged-ssd-cache-max-size"),
+        (("--paged-ssd-cache-dir",), "--paged-ssd-cache-dir"),
+        (("--base-path",), "--base-path"),
+    ),
 }
 
 

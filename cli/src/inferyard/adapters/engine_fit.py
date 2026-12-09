@@ -7,6 +7,7 @@ import math
 import re
 import time
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 import httpx
 
@@ -15,6 +16,9 @@ from inferyard.contracts.json_digest import is_finite, is_nonneg_int
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.identity import resolve_loopback_origin
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 
 MAX_RESPONSE_BYTES = 8 * 1024**2
 INSPECTION_TIMEOUT_SECONDS = 10.0
@@ -48,42 +52,6 @@ def common_service(engine, payload, served_model, error):
     if not isinstance(version, str) or not re.fullmatch(pattern, version):
         raise error("engine_version_unverified")
     return {"engine": engine, "version": version, "served_model": served_model, "version_source": source}
-
-
-def observer_service(value, served_model, error):
-    expected = {
-        "engine": "lmstudio", "version": None, "served_model": served_model,
-        "version_source": "not_exposed", "version_missing_reason": "lmstudio_service_version_not_exposed",
-    }
-    if value != expected:
-        raise error("lmstudio_service_unverified")
-    return expected
-
-
-def observer_idle(value, served_model, error):
-    if (
-        not isinstance(value, dict) or set(value) != {"idle", "source", "values"}
-        or type(value["idle"]) is not bool or value["source"] != "lms:ps"
-        or not isinstance(value["values"], list) or len(value["values"]) != 2
-    ):
-        raise error("lmstudio_idle_unverified")
-    observed = {}
-    for sample in value["values"]:
-        if (
-            not isinstance(sample, dict) or set(sample) != {"metric", "labels", "value"}
-            or sample["metric"] not in ("lmstudio:queued", "lmstudio:active")
-            or sample["metric"] in observed or sample["labels"] != {"instance": served_model}
-            or not is_nonneg_int(sample["value"], maximum=1 if sample["metric"] == "lmstudio:active" else None)
-        ):
-            raise error("lmstudio_idle_unverified")
-        observed[sample["metric"]] = sample["value"]
-    idle = all(c == 0 for c in observed.values())
-    if value["idle"] is not idle:
-        raise error("lmstudio_idle_unverified")
-    return {
-        "idle": idle, "source": "lms:ps",
-        "values": [{"metric": n, "labels": {"instance": served_model}, "value": c} for n, c in sorted(observed.items())],
-    }
 
 
 def parse_json_body(text: str) -> dict:
@@ -247,12 +215,18 @@ async def _events(response):
 
 
 class FitClient:
-    def __init__(self, engine, origin, served_model, api_key=None, *, transport=None, observer=None):
+    def __init__(
+        self,
+        engine: str,
+        origin: str,
+        served_model: str,
+        api_key: str | None = None,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         for bad, reason in (
             (engine == "ollama", "ollama_service_idle_observation_unavailable"),
-            (engine not in (*_METRICS, "lmstudio"), "unsupported_engine"),
-            (engine == "lmstudio" and (not callable(getattr(observer, "inspect", None)) or not callable(getattr(observer, "idle", None))), "lmstudio_observer_required"),
-            (engine != "lmstudio" and observer is not None, "unexpected_engine_observer"),
+            (engine not in _METRICS, "unsupported_engine"),
             (not isinstance(served_model, str) or not served_model.strip(), "invalid_served_model"),
             (api_key is not None and (not isinstance(api_key, str) or not api_key or any(not 33 <= ord(c) <= 126 for c in api_key)), "invalid_api_key"),
         ):
@@ -262,7 +236,7 @@ class FitClient:
             resolved, _, _ = resolve_loopback_origin(origin)
         except PreflightError, ValueError, OSError, TypeError, AttributeError:
             raise FitTransportError("invalid_loopback_origin") from None
-        self.engine, self.served_model, self._observer = engine, served_model, observer
+        self.engine, self.served_model = engine, served_model
         self.origin, self._client = loopback_client(
             resolved, secret=api_key, transport=transport, extra_headers={"Accept-Encoding": "identity"}, resolve=False,
         )
@@ -304,15 +278,13 @@ class FitClient:
             raise FitTransportError("invalid_utf8") from None
         return parse_json_body(text) if as_json else text
 
-    async def inspect(self) -> dict:
+    async def inspect(self) -> JSONRecord:
         models = (await self._read("/v1/models")).get("data")
         if not isinstance(models, list) or any(not isinstance(m, dict) or not isinstance(m.get("id"), str) for m in models):
             raise FitTransportError("invalid_models_response")
         ids = [m["id"] for m in models]
-        if (ids.count(self.served_model) != 1) if self.engine == "lmstudio" else (ids != [self.served_model]):
+        if ids != [self.served_model]:
             raise FitTransportError("served_model_unverified")
-        if self.engine == "lmstudio":
-            return observer_service(await self._observe("inspect"), self.served_model, FitTransportError)
         if self.engine in COMMON_METRICS:
             return common_service(self.engine, await self._read("/props" if self.engine == "llama-cpp" else "/version"), self.served_model, FitTransportError)
         version = (await self._read("/version")).get("version")
@@ -320,19 +292,8 @@ class FitClient:
             raise FitTransportError("engine_version_unverified")
         return {"engine": self.engine, "version": version, "served_model": self.served_model, "version_source": "/version"}
 
-    async def idle(self) -> dict:
-        if self.engine == "lmstudio":
-            return observer_idle(await self._observe("idle"), self.served_model, FitTransportError)
+    async def idle(self) -> JSONRecord:
         return _idle_metrics(self.engine, await self._read("/metrics", as_json=False))
-
-    async def _observe(self, method):
-        try:
-            async with asyncio.timeout(INSPECTION_TIMEOUT_SECONDS):
-                return await getattr(self._observer, method)()
-        except TimeoutError:
-            raise FitTransportError("request_timeout") from None
-        except PreflightError, OSError, TypeError, ValueError:
-            raise FitTransportError("lmstudio_observation_unavailable") from None
 
     async def complete(self, prompt, max_tokens, timeout_seconds) -> dict:
         if not isinstance(prompt, str) or not prompt.strip():

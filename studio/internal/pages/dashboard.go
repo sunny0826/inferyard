@@ -78,7 +78,6 @@ func (s *viewState) dashboardView(c *ui.Context) {
 	}
 	t := tokens(c)
 	s.workflowView(c)
-	s.awaitingLocalServiceView(c)
 	collapseReveal(c, "dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{
 			Kind: stateWarning, Message: tr(c, "dashboard.retry.completed_kept"),

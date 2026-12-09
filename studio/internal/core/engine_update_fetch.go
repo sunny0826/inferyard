@@ -176,59 +176,98 @@ func probeGitHubReleaseAssetHEAD(ctx context.Context, baseClient *http.Client, a
 	return size, true
 }
 
+type githubReleaseTarget struct {
+	key      string
+	family   string
+	dist     string
+	repo     string
+	platform string
+	pyMinor  string
+}
+
+func llamaGitHubAssetNames(tag, platform string) []string {
+	switch platform {
+	case "darwin/arm64":
+		return []string{"llama-" + tag + "-bin-macos-arm64.tar.gz"}
+	case "darwin/amd64":
+		return []string{"llama-" + tag + "-bin-macos-x64.tar.gz"}
+	case "windows/amd64":
+		return []string{"llama-" + tag + "-bin-win-cpu-x64.zip", "llama-" + tag + "-bin-win-cuda-12.4-x64.zip"}
+	case "linux/amd64":
+		return []string{"llama-" + tag + "-bin-ubuntu-x64.tar.gz", "llama-" + tag + "-bin-ubuntu-x64-cuda.tar.gz"}
+	case "linux/arm64":
+		return []string{"llama-" + tag + "-bin-ubuntu-arm64.tar.gz"}
+	}
+	return nil
+}
+
+func darwinWheelAssetNames(repo, ver, minorStr string) []string {
+	switch repo {
+	case "vllm-project/vllm":
+		return []string{
+			fmt.Sprintf("vllm-%s+cpu-cp3%s-cp3%s-macosx_11_0_arm64.whl", ver, minorStr, minorStr),
+			fmt.Sprintf("vllm-%s+cpu-cp38-abi3-macosx_11_0_arm64.whl", ver),
+		}
+	case "vllm-project/vllm-metal":
+		return []string{
+			fmt.Sprintf("vllm_metal-%s-cp3%s-cp3%s-macosx_15_0_arm64.whl", ver, minorStr, minorStr),
+			fmt.Sprintf("vllm_metal-%s-cp38-abi3-macosx_15_0_arm64.whl", ver),
+		}
+	case omlxGitHubRepo:
+		return []string{fmt.Sprintf("omlx-%s-cp3%s-cp3%s-macosx_15_0_universal2.whl", ver, minorStr, minorStr)}
+	}
+	return nil
+}
+
 func candidateGitHubAssetNames(repo, tag, platform, pyMinor string) []string {
 	ver := strings.TrimPrefix(tag, "v")
 	minorStr, _ := version.DefaultPyMinor(pyMinor)
 	switch repo {
 	case "PrismML-Eng/llama.cpp", "ggml-org/llama.cpp":
-		switch platform {
-		case "darwin/arm64":
-			return []string{"llama-" + tag + "-bin-macos-arm64.tar.gz"}
-		case "darwin/amd64":
-			return []string{"llama-" + tag + "-bin-macos-x64.tar.gz"}
-		case "windows/amd64":
-			return []string{"llama-" + tag + "-bin-win-cpu-x64.zip", "llama-" + tag + "-bin-win-cuda-12.4-x64.zip"}
-		case "linux/amd64":
-			return []string{"llama-" + tag + "-bin-ubuntu-x64.tar.gz", "llama-" + tag + "-bin-ubuntu-x64-cuda.tar.gz"}
-		case "linux/arm64":
-			return []string{"llama-" + tag + "-bin-ubuntu-arm64.tar.gz"}
-		}
-	case "vllm-project/vllm":
+		return llamaGitHubAssetNames(tag, platform)
+	case "vllm-project/vllm", "vllm-project/vllm-metal", omlxGitHubRepo:
 		if platform == "darwin/arm64" {
-			return []string{
-				fmt.Sprintf("vllm-%s+cpu-cp3%s-cp3%s-macosx_11_0_arm64.whl", ver, minorStr, minorStr),
-				fmt.Sprintf("vllm-%s+cpu-cp38-abi3-macosx_11_0_arm64.whl", ver),
-			}
-		}
-	case "vllm-project/vllm-metal":
-		if platform == "darwin/arm64" {
-			return []string{
-				fmt.Sprintf("vllm_metal-%s-cp3%s-cp3%s-macosx_15_0_arm64.whl", ver, minorStr, minorStr),
-				fmt.Sprintf("vllm_metal-%s-cp38-abi3-macosx_15_0_arm64.whl", ver),
-			}
+			return darwinWheelAssetNames(repo, ver, minorStr)
 		}
 	}
 	return nil
 }
 
-func (m *engineUpdateManager) fallbackGitHubReleaseViaWeb(ctx context.Context, client *http.Client, key, family, dist, repo, platform, pyMinor string) (remoteEngineRelease, error) {
-	tag, htmlURL, err := m.resolveGitHubLatestTagViaWeb(ctx, client, repo)
+func (m *engineUpdateManager) fallbackGitHubReleaseViaWeb(ctx context.Context, client *http.Client, target githubReleaseTarget) (remoteEngineRelease, error) {
+	tag, htmlURL, err := m.resolveGitHubLatestTagViaWeb(ctx, client, target.repo)
 	if err != nil {
 		return remoteEngineRelease{}, err
 	}
-	minorStr, _ := version.DefaultPyMinor(pyMinor)
-	platform = cmp.Or(strings.TrimSpace(platform), strings.TrimSpace(m.opts.Platform), CurrentPlatform())
+	minorStr, _ := version.DefaultPyMinor(target.pyMinor)
+	platform := cmp.Or(strings.TrimSpace(target.platform), strings.TrimSpace(m.opts.Platform), CurrentPlatform())
 	var assets []remoteReleaseAsset
-	for _, name := range candidateGitHubAssetNames(repo, tag, platform, minorStr) {
-		dlURL := "https://github.com/" + repo + "/releases/download/" + tag + "/" + (&url.URL{Path: name}).EscapedPath()
+	for _, name := range candidateGitHubAssetNames(target.repo, tag, platform, minorStr) {
+		dlURL := "https://github.com/" + target.repo + "/releases/download/" + tag + "/" + (&url.URL{Path: name}).EscapedPath()
 		if size, ok := probeGitHubReleaseAssetHEAD(ctx, client, dlURL); ok {
 			assets = append(assets, remoteReleaseAsset{Name: name, URL: dlURL, Bytes: size})
-			if strings.HasPrefix(repo, "vllm-project/") {
+			if strings.HasPrefix(target.repo, "vllm-project/") || target.repo == omlxGitHubRepo {
 				break
 			}
 		}
 	}
-	return remoteEngineRelease{Key: key, Family: family, Distribution: dist, Version: tag, ReleaseURL: htmlURL, Assets: assets}, nil
+	return remoteEngineRelease{Key: target.key, Family: target.family, Distribution: target.dist, Version: tag, ReleaseURL: htmlURL, Assets: assets}, nil
+}
+
+func (m *engineUpdateManager) resolveTargetPlatform(raw string) string {
+	return cmp.Or(strings.TrimSpace(raw), strings.TrimSpace(m.opts.Platform), CurrentPlatform())
+}
+
+func (m *engineUpdateManager) fetchPolystrataRelease(ctx context.Context, client *http.Client, target engineCheckUpstreamTarget) (remoteEngineRelease, error) {
+	rel, err := m.fetchGitHubRelease(ctx, client, githubReleaseTarget{
+		key: target.key, family: target.family, dist: "simplexai-labs", repo: "simplexai-labs/PolyStrata", platform: target.platform, pyMinor: target.pyMinor,
+	}, true)
+	if err != nil {
+		return remoteEngineRelease{}, err
+	}
+	if tag := strings.TrimSpace(rel.Version); tag != "" && !strings.ContainsAny(tag, "/\\ \t\r\n?#") && tag != "." && tag != ".." {
+		rel.DownloadURL = "https://github.com/simplexai-labs/PolyStrata/archive/refs/tags/" + tag + ".tar.gz"
+	}
+	return rel, nil
 }
 
 func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *http.Client, target engineCheckUpstreamTarget) (remoteEngineRelease, error) {
@@ -238,64 +277,64 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 		if strings.EqualFold(target.distribution, "PrismML") {
 			repo, dist = "PrismML-Eng/llama.cpp", "PrismML"
 		}
-		return m.fetchGitHubRelease(ctx, client, target.key, target.family, dist, repo, false, target.platform, target.pyMinor)
+		return m.fetchGitHubRelease(ctx, client, githubReleaseTarget{
+			key: target.key, family: target.family, dist: dist, repo: repo, platform: target.platform, pyMinor: target.pyMinor,
+		}, false)
 	case "strata":
-		return m.fetchGitHubRelease(ctx, client, target.key, target.family, "Niko1221", "Niko1221/Strata", true, target.platform, target.pyMinor)
+		return m.fetchGitHubRelease(ctx, client, githubReleaseTarget{
+			key: target.key, family: target.family, dist: "Niko1221", repo: "Niko1221/Strata", platform: target.platform, pyMinor: target.pyMinor,
+		}, true)
 	case "polystrata":
-		rel, err := m.fetchGitHubRelease(ctx, client, target.key, target.family, "simplexai-labs", "simplexai-labs/PolyStrata", true, target.platform, target.pyMinor)
-		if err != nil {
-			return remoteEngineRelease{}, err
-		}
-		if tag := strings.TrimSpace(rel.Version); tag != "" && !strings.ContainsAny(tag, "/\\ \t\r\n?#") && tag != "." && tag != ".." {
-			rel.DownloadURL = "https://github.com/simplexai-labs/PolyStrata/archive/refs/tags/" + tag + ".tar.gz"
-		}
-		return rel, nil
+		return m.fetchPolystrataRelease(ctx, client, target)
 	case "vllm":
-		if cmp.Or(strings.TrimSpace(target.platform), strings.TrimSpace(m.opts.Platform), CurrentPlatform()) == "darwin/arm64" {
+		if m.resolveTargetPlatform(target.platform) == "darwin/arm64" {
 			return m.fetchDarwinVLLMRelease(ctx, client, target.key, target.pyMinor)
 		}
 		return m.fetchPyPIRelease(ctx, client, target.key, target.family, venvPackageInstallName(target.family))
 	case "mlx-lm":
 		return m.fetchPyPIRelease(ctx, client, target.key, target.family, venvPackageInstallName(target.family))
+	case "omlx":
+		if m.resolveTargetPlatform(target.platform) == "darwin/arm64" {
+			return m.fetchDarwinOMLXRelease(ctx, client, target.key, target.pyMinor)
+		}
+		return remoteEngineRelease{}, fmt.Errorf("unsupported platform for omlx: %s", target.platform)
 	default:
 		return remoteEngineRelease{}, fmt.Errorf("unsupported engine family: %s", target.family)
 	}
 }
 
-func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *http.Client, key, family, dist, repo string, allowPrereleaseFallback bool, platform, pyMinor string) (remoteEngineRelease, error) {
+func (m *engineUpdateManager) fallbackLlamaArchiveRelease(ctx context.Context, client *http.Client, listURL string, target githubReleaseTarget, rel remoteEngineRelease) remoteEngineRelease {
+	if target.family != "llama-cpp" || hasArchiveReleaseAsset(rel.Assets) {
+		return rel
+	}
+	alt, err := m.getFirstNonDraftGitHubRelease(ctx, client, listURL, true)
+	if err != nil {
+		return rel
+	}
+	altRel := m.releaseFromGitHubPayload(target.key, target.family, target.dist, alt)
+	if altRel.Version != "" && hasArchiveReleaseAsset(altRel.Assets) {
+		return altRel
+	}
+	return rel
+}
+
+func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *http.Client, target githubReleaseTarget, allowPrereleaseFallback bool) (remoteEngineRelease, error) {
 	base := strings.TrimRight(m.opts.GitHubAPIBase, "/")
-	listURL := base + "/repos/" + repo + "/releases?per_page=5"
-	payload, status, err := m.getGitHubReleasePayload(ctx, client, base+"/repos/"+repo+"/releases/latest")
+	listURL := base + "/repos/" + target.repo + "/releases?per_page=5"
+	payload, status, err := m.getGitHubReleasePayload(ctx, client, base+"/repos/"+target.repo+"/releases/latest")
 	if err != nil && status == http.StatusNotFound && allowPrereleaseFallback {
 		payload, err = m.getFirstNonDraftGitHubRelease(ctx, client, listURL, false)
 	}
 	if err != nil && isGitHubRateLimitStatus(status) && m.isDefaultGitHubAPI() {
-		return m.fallbackGitHubReleaseViaWeb(ctx, client, key, family, dist, repo, platform, pyMinor)
+		return m.fallbackGitHubReleaseViaWeb(ctx, client, target)
 	}
 	if err != nil {
 		return remoteEngineRelease{}, err
 	}
-	buildRelease := func(p githubReleasePayload) remoteEngineRelease {
-		assets := make([]remoteReleaseAsset, 0, len(p.Assets))
-		for _, a := range p.Assets {
-			dl := strings.TrimSpace(a.BrowserDownloadURL)
-			if dl == "" || (!validEngineSource(dl) && !m.opts.AllowInsecureHTTP) {
-				continue
-			}
-			assets = append(assets, remoteReleaseAsset{Name: strings.TrimSpace(a.Name), URL: dl, Bytes: a.Size, SHA256: parseGitHubAssetSHA256(a.Digest)})
-		}
-		return remoteEngineRelease{Key: key, Family: family, Distribution: dist, Version: strings.TrimSpace(p.TagName), ReleaseURL: strings.TrimSpace(p.HTMLURL), Assets: assets}
-	}
-	rel := buildRelease(payload)
-	if family == "llama-cpp" && !hasArchiveReleaseAsset(rel.Assets) {
-		if alt, altErr := m.getFirstNonDraftGitHubRelease(ctx, client, listURL, true); altErr == nil {
-			if altRel := buildRelease(alt); altRel.Version != "" && hasArchiveReleaseAsset(altRel.Assets) {
-				rel = altRel
-			}
-		}
-	}
+	rel := m.releaseFromGitHubPayload(target.key, target.family, target.dist, payload)
+	rel = m.fallbackLlamaArchiveRelease(ctx, client, listURL, target, rel)
 	if rel.Version == "" {
-		return remoteEngineRelease{}, fmt.Errorf("empty tag_name for %s", repo)
+		return remoteEngineRelease{}, fmt.Errorf("empty tag_name for %s", target.repo)
 	}
 	return rel, nil
 }

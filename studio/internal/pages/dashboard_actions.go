@@ -278,7 +278,7 @@ func (w *viewState) beginAttempt() {
 	if w.bindFailure != nil && w.failure != nil && w.failure.Code == w.bindFailure.Code {
 		w.failure = nil
 	}
-	w.bindFailure, w.failedBundle, w.handoffFailure = nil, "", nil
+	w.bindFailure, w.failedBundle = nil, ""
 }
 
 func (w *viewState) failBinding(e *core.ApiError) {

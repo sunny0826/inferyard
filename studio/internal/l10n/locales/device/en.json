@@ -56,6 +56,7 @@
   "device.label.memory_estimates_require_live_preflight": "Memory capacity is estimated",
   "device.label.metal_not_supported": "Metal is not supported on this device",
   "device.label.mlx_lm": "mlx-lm",
+  "device.label.omlx": "oMLX",
   "device.label.multiple_models_roots_unselected": "Multiple model directories detected; target directory not selected",
   "device.label.ninfer": "NInfer",
   "device.label.no_local_model": "No local GGUF model found",

@@ -77,7 +77,6 @@ func (s *viewState) bootstrap() {
 		s.device, s.tasks, s.downloads = device, tasks, downloads
 		s.sweepsError, s.sweepsPartial = sweepsErr, sweepsErr == nil && sweepsSkipped > 0
 		s.sweeps = pick[[]core.SweepRecord](sweepsErr == nil, sweeps, nil)
-		s.reconcileLocalPIDs(tasks)
 		s.registry, s.checks = registry, checks
 		s.applyServiceStateSnapshot(svcSnap)
 		s.applyChatSnapshot(chatSnap)

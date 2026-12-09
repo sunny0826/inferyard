@@ -49,6 +49,7 @@
         "llama-cpp",
         "mlx-lm",
         "vllm",
+        "omlx",
         "polystrata",
         "strata",
         "ninfer"

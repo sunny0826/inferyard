@@ -1,18 +1,30 @@
 """Pure validation for formal local service observations and queue samples."""
 
+from __future__ import annotations
+
 import hashlib
 import re
 from importlib.resources import files
+from typing import TYPE_CHECKING
 
 from inferyard.adapters.engine_fit import (
-    FitTransportError, _idle_metrics, common_service, observer_idle, observer_service,
-    parse_json_body,
+    FitTransportError, _idle_metrics, common_service, parse_json_body,
 )
 from inferyard.contracts.engine_profiles import LOCAL_FAMILIES, STRATA_SERVER_FAMILIES
 from inferyard.contracts.json_digest import is_nonneg_int
 
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord, JSONValue
+
 FAMILIES = LOCAL_FAMILIES
-VERSION_PATHS = {"llama-cpp": "/props", "mlx-lm": "/version", "vllm": "/version", "polystrata": "/v1/status", "strata": "/v1/status"}
+VERSION_PATHS = {
+    "llama-cpp": "/props",
+    "mlx-lm": "/version",
+    "vllm": "/version",
+    "omlx": "/api/status",
+    "polystrata": "/v1/status",
+    "strata": "/v1/status",
+}
 _STRATA_LOADED_METRIC = re.compile(r"^strata:model_loaded(?:\{[^}]*\})?\s+(\S+)(?:\s+\S+)?$")
 
 
@@ -81,12 +93,66 @@ def sanitize_polystrata_status(raw_body: str) -> dict:
     return sanitized
 
 
-def service(family, payload, config, *, sources=None, health=None):
+def sanitize_omlx_status(raw_body: str) -> JSONRecord:
+    """Validate and keep only typed status and queue fields from oMLX /api/status."""
+    payload = parse_json_body(raw_body)
+    status = payload.get("status")
+    active = payload.get("active_requests")
+    waiting = payload.get("waiting_requests")
+    loading = payload.get("models_loading")
+    if (
+        status != "ok"
+        or not is_nonneg_int(active)
+        or not is_nonneg_int(waiting)
+        or not is_nonneg_int(loading)
+    ):
+        raise FitTransportError("omlx_status_invalid")
+    sanitized: JSONRecord = {
+        "status": status,
+        "active_requests": active,
+        "waiting_requests": waiting,
+        "models_loading": loading,
+    }
+    if "version" in payload:
+        ver = payload.get("version")
+        if not isinstance(ver, str) or not ver.strip():
+            raise FitTransportError("omlx_status_invalid")
+        sanitized["version"] = ver.strip()
+    return sanitized
+
+
+def _omlx_service(
+    payload: JSONRecord, config: JSONRecord, health: JSONRecord | None
+) -> JSONRecord:
+    served = config["engine"]["served_model"]
+    if not isinstance(health, dict) or health.get("status") != "healthy":
+        raise FitTransportError("omlx_service_unverified")
+    if payload.get("status") != "ok":
+        raise FitTransportError("omlx_service_unverified")
+    version = payload.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"v?[0-9][A-Za-z0-9.+_-]{0,127}", version.strip()):
+        raise FitTransportError("engine_version_unverified")
+    return {
+        "engine": "omlx",
+        "version": version.strip(),
+        "served_model": served,
+        "version_source": VERSION_PATHS["omlx"],
+    }
+
+
+def service(
+    family: str,
+    payload: JSONRecord,
+    config: JSONRecord,
+    *,
+    sources: JSONRecord | None = None,
+    health: JSONRecord | None = None,
+) -> JSONRecord:
     served = config["engine"]["served_model"]
     if family in STRATA_SERVER_FAMILIES:
         return _strata_server_service(family, payload, config, health)
-    if family == "lmstudio":
-        return observer_service(payload, served, FitTransportError)
+    if family == "omlx":
+        return _omlx_service(payload, config, health)
     if family == "llama-cpp":
         return common_service(family, payload, served, FitTransportError)
     if family == "mlx-lm":
@@ -116,25 +182,55 @@ def _polystrata_prometheus_loaded(raw_metrics: str) -> None:
                 raise FitTransportError("polystrata_model_not_loaded")
 
 
-def queue(family, served_model, raw_metrics, observation=None):
-    if family == "lmstudio":
-        if raw_metrics is not None:
-            raise FitTransportError("lmstudio_idle_unverified")
-        return observer_idle(observation, served_model, FitTransportError)
+def _omlx_queue(raw_metrics: str | None, observation: JSONValue) -> JSONRecord:
+    if raw_metrics is not None or not isinstance(observation, dict):
+        raise FitTransportError("omlx_status_invalid")
+    status = observation.get("status")
+    active = observation.get("active_requests")
+    waiting = observation.get("waiting_requests")
+    loading = observation.get("models_loading")
+    if (
+        status != "ok"
+        or not is_nonneg_int(active)
+        or not is_nonneg_int(waiting)
+        or not is_nonneg_int(loading)
+    ):
+        raise FitTransportError("omlx_status_invalid")
+    return {
+        "idle": active == 0 and waiting == 0 and loading == 0,
+        "active_requests": active,
+        "waiting_requests": waiting,
+        "models_loading": loading,
+    }
+
+
+def _strata_queue(raw_metrics: str | None, observation: JSONValue) -> JSONRecord:
+    if raw_metrics is not None:
+        if not isinstance(raw_metrics, str):
+            raise FitTransportError("missing_idle_metrics")
+        _polystrata_prometheus_loaded(raw_metrics)
+        return _idle_metrics("llama-cpp", raw_metrics)
+    if not isinstance(observation, dict) or type(observation.get("busy")) is not bool:
+        raise FitTransportError("polystrata_status_invalid")
+    if "loaded" in observation and observation["loaded"] is not True:
+        raise FitTransportError("polystrata_model_not_loaded")
+    if "queued" not in observation or not is_nonneg_int(observation["queued"]):
+        raise FitTransportError("polystrata_status_invalid")
+    busy, queued = observation["busy"], observation["queued"]
+    return {"idle": (not busy) and queued == 0, "busy": busy, "queued": queued}
+
+
+def queue(
+    family: str,
+    served_model: str,
+    raw_metrics: str | None,
+    observation: JSONValue = None,
+) -> JSONRecord:
+    _ = served_model
+    if family == "omlx":
+        return _omlx_queue(raw_metrics, observation)
     if family in STRATA_SERVER_FAMILIES:
-        if raw_metrics is not None:
-            if not isinstance(raw_metrics, str):
-                raise FitTransportError("missing_idle_metrics")
-            _polystrata_prometheus_loaded(raw_metrics)
-            return _idle_metrics("llama-cpp", raw_metrics)
-        if not isinstance(observation, dict) or type(observation.get("busy")) is not bool:
-            raise FitTransportError("polystrata_status_invalid")
-        if "loaded" in observation and observation["loaded"] is not True:
-            raise FitTransportError("polystrata_model_not_loaded")
-        if "queued" not in observation or not is_nonneg_int(observation["queued"]):
-            raise FitTransportError("polystrata_status_invalid")
-        busy, queued = observation["busy"], observation["queued"]
-        return {"idle": (not busy) and queued == 0, "busy": busy, "queued": queued}
+        return _strata_queue(raw_metrics, observation)
     if not isinstance(raw_metrics, str):
         raise FitTransportError("missing_idle_metrics")
     return _idle_metrics(family, raw_metrics)

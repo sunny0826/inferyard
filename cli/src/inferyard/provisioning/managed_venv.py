@@ -24,7 +24,7 @@ from inferyard.provisioning.preparation_io import (
     PreparationError, linked, new_path, validate_positive_timeout,
 )
 
-MANAGED_VENV_FAMILIES = ("mlx-lm", "vllm")
+MANAGED_VENV_FAMILIES = ("mlx-lm", "vllm", "omlx")
 DEFAULT_UV_VENV_TIMEOUT_SECONDS = 300.0
 DEFAULT_UV_INSTALL_TIMEOUT_SECONDS = 1800.0
 

@@ -129,10 +129,20 @@ func TestProjectTrayServicesActionsAndBenchmarkLock(t *testing.T) {
 			Port:       8082,
 			Endpoint:   "http://127.0.0.1:8082",
 		},
+		{
+			ServiceID:  "svc-omlx",
+			ModelName:  "Qwen3-4B-4bit",
+			EngineName: "oMLX",
+			Family:     "omlx",
+			State:      "running",
+			Port:       8000,
+			Endpoint:   "http://0.0.0.0:8000",
+			LANAccess:  true,
+		},
 	}
 
 	status := projectTrayServices(core.EngineState{}, services, 0, nil, opts)
-	if len(status.Services) != 2 || status.ActiveCount != 2 || status.State != TrayEngineRunning {
+	if len(status.Services) != 3 || status.ActiveCount != 3 || status.State != TrayEngineRunning {
 		t.Fatalf("unexpected projected services: %+v", status)
 	}
 	llama := status.Services[0]
@@ -142,6 +152,10 @@ func TestProjectTrayServicesActionsAndBenchmarkLock(t *testing.T) {
 	mlx := status.Services[1]
 	if mlx.WebUIURL != "" || mlx.OnOpenWebUI != nil {
 		t.Fatalf("mlx-lm should not expose WebUIURL, got %+v", mlx)
+	}
+	omlx := status.Services[2]
+	if omlx.WebUIURL != "http://127.0.0.1:8000/admin" || omlx.OnOpenWebUI == nil {
+		t.Fatalf("omlx should expose /admin WebUIURL, got %+v", omlx)
 	}
 
 	llama.OnCopyEndpoint()

@@ -240,12 +240,12 @@ func NormalizeCatalogFamilyID(candidates ...string) string {
 			return "polystrata"
 		case strings.Contains(lower, "strata"):
 			return "strata"
+		case strings.Contains(lower, "omlx"):
+			return "omlx"
 		case strings.Contains(lower, "mlx"):
 			return "mlx-lm"
 		case strings.Contains(lower, "vllm"):
 			return "vllm"
-		case lower == "lm studio" || lower == "lm-studio" || strings.Contains(lower, "lmstudio"):
-			return "lmstudio"
 		}
 	}
 	return ""
@@ -268,6 +268,15 @@ func VLLMCacheKey(platform, pyMinor string) string {
 		return "vllm:darwin/arm64:cp3" + s
 	}
 	return "vllm:pypi"
+}
+
+// OMLXCacheKey computes the remote release cache key for oMLX on the target platform and Python minor.
+func OMLXCacheKey(platform, pyMinor string) string {
+	if platform == "darwin/arm64" {
+		s, _ := DefaultPyMinor(pyMinor)
+		return "omlx:darwin/arm64:cp3" + s
+	}
+	return ""
 }
 
 // ParsePythonMinor extracts the minor version digits from a "3.X" or "3.X.Y" Python version string.

@@ -48,7 +48,7 @@ func TestStandaloneEngineFilteringAndDefaults(t *testing.T) {
 	engines := []core.EngineAsset{
 		{Name: "llama-eligible", Family: "llama-cpp"},
 		{Name: "llama-ineligible", Family: "llama-cpp"},
-		{Name: "lms", Family: "lmstudio"},
+		{Name: "omlx", Family: "omlx"},
 		{Name: "mlx", Family: "mlx-lm"},
 		{Name: "vllm-ok", Family: "vllm"},
 		{Name: "ps-ok", Family: "polystrata"},
@@ -66,21 +66,25 @@ func TestStandaloneEngineFilteringAndDefaults(t *testing.T) {
 		t.Fatalf("default engine=%q want llama-eligible", def)
 	}
 	dirOpts := s.standaloneEngineOptions(core.ModelAsset{Name: "hf-dir", Format: "directory", Available: true})
-	if len(dirOpts) != 2 || dirOpts[0].Value != "mlx" || dirOpts[1].Value != "vllm-ok" {
-		t.Fatalf("expected [mlx, vllm-ok] for directory model, got %+v", dirOpts)
+	if len(dirOpts) != 3 || dirOpts[0].Value != "omlx" || dirOpts[1].Value != "mlx" || dirOpts[2].Value != "vllm-ok" {
+		t.Fatalf("expected [omlx, mlx, vllm-ok] for directory model, got %+v", dirOpts)
+	}
+	hfQuantOpts := s.standaloneEngineOptions(core.ModelAsset{Name: "hf-quant", Format: "directory", QuantFormat: "hf_quant", Available: true})
+	if len(hfQuantOpts) != 1 || hfQuantOpts[0].Value != "vllm-ok" {
+		t.Fatalf("expected omlx and mlx-lm to reject hf_quant directory model, got %+v", hfQuantOpts)
 	}
 }
 
-func TestPrismOnlyGGUFRejectsUpstreamAndLMStudioAndReconcilesToPrism(t *testing.T) {
+func TestPrismOnlyGGUFRejectsUpstreamAndOMLXAndReconcilesToPrism(t *testing.T) {
 	ptq1 := core.ModelAsset{Name: "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", Path: "/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", Format: "gguf", Available: true}
 	pq2 := core.ModelAsset{Name: "Ternary-Bonsai-2.5-27B-PQ2_0.gguf", Path: "/models/Ternary-Bonsai-2.5-27B-PQ2_0.gguf", Format: "gguf", Architecture: "qwen35", Available: true}
 	upstream := core.EngineAsset{Name: "llama-server · b11146", Family: "llama-cpp", Kind: "local_installation", Version: "b11146", Distribution: "ggml-org"}
-	lmstudio := core.EngineAsset{Name: "LM Studio", Family: "lmstudio", Kind: "local_installation", Version: "0.4.0"}
+	omlx := core.EngineAsset{Name: "oMLX · 0.8.5", Family: "omlx", Kind: "local_installation", Version: "0.8.5"}
 	polystrata := core.EngineAsset{Name: "PolyStrata · v0.2.20-poly.5", Family: "polystrata", Kind: "local_installation", Version: "v0.2.20-poly.5"}
 	prism := core.EngineAsset{Name: "llama-cpp-prism · llama-server", Family: "llama-cpp", Version: "prism-b12232-f702476", Distribution: "PrismML"}
 
 	for _, m := range []core.ModelAsset{ptq1, pq2} {
-		for _, rej := range []core.EngineAsset{upstream, lmstudio, polystrata} {
+		for _, rej := range []core.EngineAsset{upstream, omlx, polystrata} {
 			if core.CompatibleStandaloneEngine(m, rej) || compatibleBenchmarkEngine(m, rej) {
 				t.Fatalf("expected %s to reject %s", rej.Name, m.Name)
 			}
@@ -220,6 +224,18 @@ func TestStrataWizardServiceSelectionAndBrandIcons(t *testing.T) {
 	}
 	if got := engineFamilyTitle("strata", "polystrata_server"); got != "Strata" {
 		t.Fatalf("engineFamilyTitle(strata) = %q, want Strata", got)
+	}
+	if !hasSelectOption(localEngineFamilyOptions, "omlx") || hasSelectOption(localEngineFamilyOptions, "lmstudio") {
+		t.Fatalf("unexpected localEngineFamilyOptions: %+v", localEngineFamilyOptions)
+	}
+	if got := s.serviceParamsEngineFamily("oMLX · 0.8.5"); got != "omlx" {
+		t.Fatalf("serviceParamsEngineFamily(oMLX) = %q, want omlx", got)
+	}
+	if got := engineFamilyTitle("omlx", ""); got != "oMLX" {
+		t.Fatalf("engineFamilyTitle(omlx) = %q, want oMLX", got)
+	}
+	if u, canOpen, reason := engineWebUIInfo(core.EngineState{Family: "omlx", State: "running", Endpoint: "http://127.0.0.1:8000"}); !canOpen || reason != "" || u != "http://127.0.0.1:8000/admin" {
+		t.Fatalf("unexpected oMLX Web UI info: url=%q canOpen=%v reason=%q", u, canOpen, reason)
 	}
 }
 

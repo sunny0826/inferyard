@@ -9,10 +9,11 @@ from typing import TYPE_CHECKING
 import httpx
 
 if TYPE_CHECKING:
-    from inferyard.contracts.json_digest import JSONRecord
+    from inferyard.contracts.json_digest import JSONRecord, JSONValue
 
 from inferyard.adapters.http_stream import read_bounded_bytes
 from inferyard.adapters.lab_generation import GenerationDecoder
+from inferyard.contracts.json_digest import is_finite, is_nonneg_int
 from inferyard.contracts.lab_observation import ObservationTracker, parse_identity
 from inferyard.contracts.lab_observation_json import PROTOCOL, LabProtocolError, load_strict
 from inferyard.errors import PreflightError
@@ -113,12 +114,58 @@ class NativeObservation:
         }
 
 
-class OpenAIGenerationDecoder(GenerationDecoder):
-    timings = None
+def _omlx_cached_tokens(details: JSONValue) -> int | None:
+    if details is None:
+        return 0
+    if not isinstance(details, dict):
+        return None
+    val = details.get("cached_tokens")
+    cached = 0 if val is None else val
+    return cached if is_nonneg_int(cached) else None
 
-    def _check_ids(self, payload):
-        if isinstance(payload.get("timings"), dict):
-            self.timings = payload["timings"]
+
+def _nonneg_float(val: JSONValue, *, default: float | None = None) -> float | None:
+    if val is None:
+        return default
+    if not is_finite(val) or val < 0:
+        return None
+    return float(val)
+
+
+def _extract_omlx_timings(usage: JSONRecord) -> JSONRecord | None:
+    if not ({"generation_duration", "generation_tokens_per_second"} & usage.keys()):
+        return None
+    prompt_tokens, completion_tokens = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    if not is_nonneg_int(prompt_tokens) or not is_nonneg_int(completion_tokens):
+        return None
+    cached = _omlx_cached_tokens(usage.get("prompt_tokens_details"))
+    prompt_dur = _nonneg_float(usage.get("prompt_eval_duration"), default=0.0)
+    gen_dur = _nonneg_float(usage.get("generation_duration"), default=0.0)
+    if cached is None or prompt_dur is None or gen_dur is None:
+        return None
+    raw_tps = usage.get("generation_tokens_per_second")
+    gen_tps = _nonneg_float(raw_tps) if raw_tps is not None else None
+    if raw_tps is not None and gen_tps is None:
+        return None
+    return {
+        "cache_n": cached,
+        "prompt_n": max(prompt_tokens - cached, 0),
+        "predicted_n": completion_tokens,
+        "prompt_ms": prompt_dur * 1000.0,
+        "predicted_ms": gen_dur * 1000.0,
+        "predicted_per_second": gen_tps,
+    }
+
+
+class OpenAIGenerationDecoder(GenerationDecoder):
+    timings: JSONRecord | None = None
+
+    def _check_ids(self, payload: JSONRecord) -> None:
+        if isinstance(raw_timings := payload.get("timings"), dict):
+            self.timings = raw_timings
+        elif isinstance(usage := payload.get("usage"), dict):
+            if extracted := _extract_omlx_timings(usage):
+                self.timings = extracted
 
     def _accept_message(self, message: JSONRecord, observed_ns: int) -> None:
         if "reasoning_content" in message and message.get("reasoning") is None:

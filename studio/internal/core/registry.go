@@ -279,7 +279,7 @@ func (e registryEntry) publicEngine() EngineAsset {
 		eng.Backend = detectVLLMVenvBackendForPlatform(cmp.Or(e.installation, eng.Path), runtime.GOOS+"/"+runtime.GOARCH)
 	}
 	if eng.Backend == "" {
-		eng.Backend = DetectEngineBackend(eng.Family, eng.Path, eng.Name, eng.Distribution, "", "", true)
+		eng.Backend = DetectEngineBackend(EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution, CheckLocalFS: true})
 	}
 	return eng
 }

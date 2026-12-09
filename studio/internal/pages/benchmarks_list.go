@@ -304,7 +304,7 @@ func (s *viewState) benchmarkLiveProgressText(c *ui.Context, task core.RunTask) 
 	} else if prog := s.activeTaskProgress(task); prog != nil && prog.Total != nil && *prog.Total > 0 {
 		parts = append(parts, trf(c, "dashboard.run.cases_progress", "done", prog.Done, "total", *prog.Total))
 	}
-	if task.State != "cancelling" && !task.AwaitingService {
+	if task.State != "cancelling" {
 		if elapsed := s.formatTaskElapsed(c, emptyText(task.StartedAt)); elapsed != "" {
 			parts = append(parts, elapsed)
 		} else if ts := emptyText(task.StartedAt); ts != "" {

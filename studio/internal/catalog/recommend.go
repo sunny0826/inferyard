@@ -190,7 +190,7 @@ func sortVariants(variants []RecommendedVariant, system string) {
 		if va, vb := a.CurationTier == "verified", b.CurationTier == "verified"; va != vb {
 			return va
 		}
-		if ma, mb := system == "Darwin" && a.Engine == "mlx-lm", system == "Darwin" && b.Engine == "mlx-lm"; ma != mb {
+		if ma, mb := system == "Darwin" && (a.Engine == "mlx-lm" || a.Engine == "omlx"), system == "Darwin" && (b.Engine == "mlx-lm" || b.Engine == "omlx"); ma != mb {
 			return ma
 		}
 		if sa, sb := evidenceSpeedTPS(a.Evidence), evidenceSpeedTPS(b.Evidence); sa != sb {

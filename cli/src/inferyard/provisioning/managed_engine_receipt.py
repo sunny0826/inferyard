@@ -24,7 +24,11 @@ _BUILD_VER_RE = re.compile(r"(?:^|[^a-z0-9])(b\d{3,6})(?:$|[^a-z0-9])", re.IGNOR
 _SEMVER_RE = re.compile(r"(?:^|[^a-z0-9])v?(\d+\.\d+\.\d+(?:[.+_-][0-9A-Za-z]+)*)(?:$|[^a-z0-9])")
 _PACKAGE_PIN_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?\s*==\s*([0-9A-Za-z._+-]+)")
 _WHEEL_NAME_RE = re.compile(r"^([A-Za-z0-9_]+)-([0-9][0-9A-Za-z._+-]*?)-")
-_FAMILY_DIST_NAMES = {"mlx-lm": frozenset({"mlx_lm"}), "vllm": frozenset({"vllm"})}
+_FAMILY_DIST_NAMES = {
+    "mlx-lm": frozenset({"mlx_lm"}),
+    "vllm": frozenset({"vllm"}),
+    "omlx": frozenset({"omlx"}),
+}
 
 
 def sanitize_receipt_source_url(raw: str | None) -> str:

@@ -131,44 +131,75 @@ func (s *viewState) isRecentPresetSelected(preset core.ServicePreset) bool {
 		strings.TrimSpace(s.serviceParams.presetChoice) == strings.TrimSpace(preset.PresetName)
 }
 
-func (s *viewState) recentPresetTuningChips(c *ui.Context, family string, preset core.ServicePreset) []string {
-	p := core.ParseDrawerRunParams(family, core.StandaloneStartRequest{ExtraArgs: preset.ExtraArgs})
-	var chips []string
-	add := func(v string) {
-		if v != "" && len(chips) < 2 {
-			chips = append(chips, v)
-		}
+func appendTuningChip(chips *[]string, v string) {
+	if v != "" && len(*chips) < 2 {
+		*chips = append(*chips, v)
 	}
-	switch strings.TrimSpace(family) {
-	case "vllm":
-		if p.KVCacheDtype != "" {
-			add(trf(c, "services.recent.chip.kv", "value", p.KVCacheDtype))
-		}
-		if p.TensorParallel != "" && p.TensorParallel != "1" {
-			add(trf(c, "services.recent.chip.tp", "count", p.TensorParallel))
-		}
-		if p.MaxNumSeqs != "" {
-			add(trf(c, "services.recent.chip.parallel", "count", p.MaxNumSeqs))
-		}
-	case "mlx-lm":
-		if p.MaxTokens != "" {
-			add(trf(c, "services.recent.chip.max_tokens", "count", p.MaxTokens))
-		}
-	default:
-		if p.KVCacheType != "" && p.KVCacheType != "f16" {
-			add(trf(c, "services.recent.chip.kv", "value", p.KVCacheType))
-		}
-		if p.ParallelSlots != "" && p.ParallelSlots != "1" {
-			add(trf(c, "services.recent.chip.parallel", "count", p.ParallelSlots))
-		}
-		if preset.GPULayers != nil && *preset.GPULayers >= 0 {
-			add(pick(*preset.GPULayers == 0, tr(c, "services.recent.chip.cpu_only"), trf(c, "services.recent.chip.gpu_layers", "count", fmt.Sprintf("%d", *preset.GPULayers))))
-		}
-		if p.FlashAttn == "on" {
-			add(tr(c, "common.flash_attn"))
-		}
+}
+
+func vllmPresetTuningChips(c *ui.Context, p core.RunParams) []string {
+	var chips []string
+	if p.KVCacheDtype != "" {
+		appendTuningChip(&chips, trf(c, "services.recent.chip.kv", "value", p.KVCacheDtype))
+	}
+	if p.TensorParallel != "" && p.TensorParallel != "1" {
+		appendTuningChip(&chips, trf(c, "services.recent.chip.tp", "count", p.TensorParallel))
+	}
+	if p.MaxNumSeqs != "" {
+		appendTuningChip(&chips, trf(c, "services.recent.chip.parallel", "count", p.MaxNumSeqs))
 	}
 	return chips
+}
+
+func omlxPresetTuningChips(c *ui.Context, p core.RunParams) []string {
+	var chips []string
+	if p.OMLXMemGuard != "" {
+		appendTuningChip(&chips, trf(c, "services.recent.chip.mem_guard", "value", p.OMLXMemGuard))
+	}
+	if p.OMLXMaxConc != "" && p.OMLXMaxConc != "1" {
+		appendTuningChip(&chips, trf(c, "services.recent.chip.parallel", "count", p.OMLXMaxConc))
+	}
+	if p.OMLXHotCache != "" {
+		appendTuningChip(&chips, trf(c, "services.recent.chip.hot_cache", "value", p.OMLXHotCache))
+	}
+	if p.OMLXNoCache == "on" {
+		appendTuningChip(&chips, tr(c, "services.recent.chip.no_cache"))
+	}
+	return chips
+}
+
+func llamaPresetTuningChips(c *ui.Context, p core.RunParams, preset core.ServicePreset) []string {
+	var chips []string
+	if p.KVCacheType != "" && p.KVCacheType != "f16" {
+		appendTuningChip(&chips, trf(c, "services.recent.chip.kv", "value", p.KVCacheType))
+	}
+	if p.ParallelSlots != "" && p.ParallelSlots != "1" {
+		appendTuningChip(&chips, trf(c, "services.recent.chip.parallel", "count", p.ParallelSlots))
+	}
+	if preset.GPULayers != nil && *preset.GPULayers >= 0 {
+		appendTuningChip(&chips, pick(*preset.GPULayers == 0, tr(c, "services.recent.chip.cpu_only"), trf(c, "services.recent.chip.gpu_layers", "count", fmt.Sprintf("%d", *preset.GPULayers))))
+	}
+	if p.FlashAttn == "on" {
+		appendTuningChip(&chips, tr(c, "common.flash_attn"))
+	}
+	return chips
+}
+
+func (s *viewState) recentPresetTuningChips(c *ui.Context, family string, preset core.ServicePreset) []string {
+	p := core.ParseDrawerRunParams(family, core.StandaloneStartRequest{ExtraArgs: preset.ExtraArgs})
+	switch strings.TrimSpace(family) {
+	case "vllm":
+		return vllmPresetTuningChips(c, p)
+	case "mlx-lm":
+		if p.MaxTokens != "" {
+			return []string{trf(c, "services.recent.chip.max_tokens", "count", p.MaxTokens)}
+		}
+		return nil
+	case "omlx":
+		return omlxPresetTuningChips(c, p)
+	default:
+		return llamaPresetTuningChips(c, p, preset)
+	}
 }
 
 func (s *viewState) formatRecentStartedAgo(c *ui.Context, raw string, compact bool) (string, string) {

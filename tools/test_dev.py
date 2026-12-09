@@ -252,7 +252,7 @@ class DevProdReadOnlyAssetsTests(unittest.TestCase):
             prod_ws = root / "prod-ws"
             prod_models = prod_ws / "models"
             prod_engines = prod_ws / "engines"
-            extra_models = root / "lmstudio-models"
+            extra_models = root / "omlx-models"
             for d in (prod_models, prod_engines, extra_models):
                 d.mkdir(parents=True)
 

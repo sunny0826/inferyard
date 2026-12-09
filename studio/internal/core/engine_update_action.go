@@ -43,7 +43,7 @@ func sanitizeEngineUpdateOutName(prefix, version string) string {
 
 func engineUpdateDisplayTitle(familyID, engineName string) string {
 	if title, ok := map[string]string{
-		"llama-cpp": "llama.cpp", "polystrata": "PolyStrata", "strata": "Strata", "mlx-lm": "mlx-lm", "vllm": "vLLM",
+		"llama-cpp": "llama.cpp", "polystrata": "PolyStrata", "strata": "Strata", "mlx-lm": "mlx-lm", "omlx": "oMLX", "vllm": "vLLM",
 	}[familyID]; ok {
 		return title
 	}

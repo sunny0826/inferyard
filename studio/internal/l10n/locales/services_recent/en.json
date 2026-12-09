@@ -28,5 +28,8 @@
   "services.recent.toast.pruned_unavailable": "Cleaned {count, plural, one {{count} unavailable entry} other {{count} unavailable entries}}.",
   "services.recent.chip.kv": "KV {value}",
   "services.recent.chip.tp": "{count}-GPU TP",
-  "services.recent.chip.max_tokens": "Max {count}"
+  "services.recent.chip.max_tokens": "Max {count}",
+  "services.recent.chip.mem_guard": "Guard {value}",
+  "services.recent.chip.hot_cache": "Hot {value}",
+  "services.recent.chip.no_cache": "No cache"
 }

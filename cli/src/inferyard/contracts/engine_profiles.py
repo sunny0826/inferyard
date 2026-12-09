@@ -9,13 +9,13 @@ from inferyard.contracts.json_digest import JSONRecord, require_contract
 from inferyard.errors import ContractError
 
 LEGACY_DIAGNOSTIC_ENGINES = ("vllm",)
-DIAGNOSTIC_ENGINES = (*LEGACY_DIAGNOSTIC_ENGINES, "llama-cpp", "mlx-lm", "lmstudio", "ollama", "polystrata", "strata")
+DIAGNOSTIC_ENGINES = (*LEGACY_DIAGNOSTIC_ENGINES, "llama-cpp", "mlx-lm", "omlx", "ollama", "polystrata", "strata")
 LOCAL_ADAPTER = "local_openai_v1"
 LOCAL_CONFIG = "local-engine-config.v1"
 LOCAL_OBSERVATION = "local-engine-observation.v1"
-LOCAL_FAMILIES = ("llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "strata", "ninfer")
+LOCAL_FAMILIES = ("llama-cpp", "mlx-lm", "vllm", "omlx", "polystrata", "strata", "ninfer")
 STRATA_SERVER_FAMILIES = ("polystrata", "strata")
-DIRECTORY_FAMILIES = ("mlx-lm", "vllm")
+DIRECTORY_FAMILIES = ("mlx-lm", "vllm", "omlx")
 POLYSTRATA_SUPPORTED_GGUF_ARCHS = (
     "qwen4exp", "qwen35moe", "gemma4", "lfm2moe", "flint",
     "glm5-next", "glm5next", "deepseek4", "kolibri1", "clover_moe",
@@ -37,9 +37,10 @@ _BACKEND_LABELS = (
 )
 _BACKEND_EXACT = dict(_BACKEND_LABELS)
 
-SAME_ASSET = frozenset(("llama-cpp", "lmstudio"))
+SAME_ASSET = frozenset(("mlx-lm", "omlx"))
 CROSS_FORMAT = frozenset(("llama-cpp", "mlx-lm"))
-SUPPORTED_PAIRS = (SAME_ASSET, CROSS_FORMAT)
+CROSS_FORMAT_PAIRS = (frozenset(("llama-cpp", "mlx-lm")), frozenset(("llama-cpp", "omlx")))
+SUPPORTED_PAIRS = (SAME_ASSET, *CROSS_FORMAT_PAIRS)
 LEGACY_ENGINE_FIELDS = (
     "config.engine.release", "config.engine.binary_sha256",
     "identity.runtime_library_hashes", "config.conditions.cache_policy",
@@ -60,7 +61,7 @@ LLAMA_OPTIONS = {
     "kv_cache_type_v": ("-ctv", "--cache-type-v"),
     "gpu_layers": ("-ngl", "--gpu-layers", "--n-gpu-layers"),
 }
-OBSERVABLE = {"llama-cpp": frozenset(TUNING_KEYS), "lmstudio": frozenset()}
+OBSERVABLE = {"llama-cpp": frozenset(TUNING_KEYS)}
 
 
 def is_local(config):
@@ -169,11 +170,11 @@ def families(left, right):
     return frozenset(d["config"]["engine"].get("family") for d in (left, right))
 
 
-def allowed_differences(left, right):
-    return ENGINE_DIFFERENCES + MODEL_FORMAT_DIFFERENCES if families(left, right) == CROSS_FORMAT else ENGINE_DIFFERENCES
+def allowed_differences(left: JSONRecord, right: JSONRecord) -> tuple[str, ...]:
+    return ENGINE_DIFFERENCES + MODEL_FORMAT_DIFFERENCES if families(left, right) in CROSS_FORMAT_PAIRS else ENGINE_DIFFERENCES
 
 
-def engine_blockers(left, right):
+def engine_blockers(left: JSONRecord, right: JSONRecord) -> list[str]:
     if not all(is_local(d["config"]) for d in (left, right)):
         return ["engine_mode_requires_local_profile"]
     pair = families(left, right)
@@ -182,8 +183,8 @@ def engine_blockers(left, right):
         else ["unsupported_engine_pair"] if pair not in SUPPORTED_PAIRS
         else []
     )
-    if pair == SAME_ASSET and any(d["config"]["model"].get("kind") != "gguf" for d in (left, right)):
-        blockers.append("engine_mode_requires_single_gguf")
+    if pair == SAME_ASSET and any(d["config"]["model"].get("kind") != "directory" for d in (left, right)):
+        blockers.append("engine_mode_requires_directory_model")
     return blockers + list(PENDING)
 
 

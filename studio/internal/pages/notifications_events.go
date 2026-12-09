@@ -70,7 +70,6 @@ func (s *viewState) syncLiveRunState() {
 	tasks := s.service.RunTasks()
 	s.tasks = tasks
 	s.syncLiveSpeedCurrent(tasks)
-	s.reconcileLocalPIDs(tasks)
 	prevID := ""
 	if s.activeRunDetail != nil {
 		prevID = s.activeRunDetail.Task.TaskId

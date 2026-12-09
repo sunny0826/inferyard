@@ -203,15 +203,21 @@ func TestStrataUpdateTargetsAndEvaluation(t *testing.T) {
 	if targets := collectNodeUpstreamTargets([]registryEntry{entry}, map[string]string{"Strata": "v0.2.25"}, "darwin/arm64"); len(targets) != 1 || targets[0].family != "strata" || targets[0].distribution != "Niko1221" {
 		t.Fatalf("remote Strata update target missing: %+v", targets)
 	}
-	info := evaluateEngineUpdates([]registryEntry{entry}, map[string]string{"Strata": "v0.2.25"}, EngineCheckOverview{}, map[string]remoteEngineRelease{
-		"strata": {Version: "v0.2.26", Distribution: "Niko1221", Assets: []remoteReleaseAsset{{Name: "strata-control-0.1.74-macos-arm64.tar.gz", URL: strataCatalogDownload + "strata-control-0.1.74-macos-arm64.tar.gz", SHA256: strings.Repeat("b", 64)}}},
-	}, "darwin/arm64", false, "12")["Strata"]
+	info := evaluateEngineUpdates(engineUpdateEvalInput{
+		engines: []registryEntry{entry}, versionByName: map[string]string{"Strata": "v0.2.25"},
+		remote: map[string]remoteEngineRelease{
+			"strata": {Version: "v0.2.26", Distribution: "Niko1221", Assets: []remoteReleaseAsset{{Name: "strata-control-0.1.74-macos-arm64.tar.gz", URL: strataCatalogDownload + "strata-control-0.1.74-macos-arm64.tar.gz", SHA256: strings.Repeat("b", 64)}}},
+		},
+		platform: "darwin/arm64", defaultVLLMPyMinor: "12",
+	})["Strata"]
 	if !info.HasUpdate || info.Family != "strata" || info.LatestVersion != "v0.2.26" || info.Action != EngineUpdateActionManaged || !strings.HasSuffix(info.DownloadURL, "strata-control-0.1.74-macos-arm64.tar.gz") || !isHex64(info.ArchiveSHA256) {
 		t.Fatalf("Strata update must resolve to managed Terminal upgrade: %+v", info)
 	}
-	bare := evaluateEngineUpdates([]registryEntry{entry}, map[string]string{"Strata": "v0.2.25"}, EngineCheckOverview{}, map[string]remoteEngineRelease{
-		"strata": {Version: "v0.2.27", Distribution: "Niko1221"},
-	}, "darwin/arm64", false, "12")["Strata"]
+	bare := evaluateEngineUpdates(engineUpdateEvalInput{
+		engines: []registryEntry{entry}, versionByName: map[string]string{"Strata": "v0.2.25"},
+		remote:   map[string]remoteEngineRelease{"strata": {Version: "v0.2.27", Distribution: "Niko1221"}},
+		platform: "darwin/arm64", defaultVLLMPyMinor: "12",
+	})["Strata"]
 	if bare.HasUpdate && (bare.Action != EngineUpdateActionDrawer || isHex64(bare.ArchiveSHA256)) {
 		t.Fatalf("tag without Terminal assets must fall back to manual update: %+v", bare)
 	}

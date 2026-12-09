@@ -321,7 +321,7 @@ def _default_artifact_id(model_id: str, opts: CatalogAddOptions) -> str:
 def _normalize_catalog_engine(engine: str) -> tuple[str, bool]:
     if engine == "vllm-metal":
         return "vllm", True
-    return engine, engine == "mlx-lm"
+    return engine, engine in ("mlx-lm", "omlx")
 
 
 def _build_new_artifact(

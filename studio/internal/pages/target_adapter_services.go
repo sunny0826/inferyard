@@ -335,8 +335,12 @@ func (s *viewState) resolveServiceCardEndpoints(c *ui.Context, rt core.NodeRunti
 		return serviceCardEndpointInfo{webDisabledReason: tr(c, "nodes.remote.usage_requires_tunnel")}
 	}
 	canOpenWebUI, disabledReason := remoteServiceWebUIStatus(c, state)
+	remoteWebUI := strings.TrimSuffix(tunnel.LocalURL, "/v1")
+	if state.Family == "omlx" {
+		remoteWebUI = strings.TrimRight(remoteWebUI, "/") + "/admin"
+	}
 	return serviceCardEndpointInfo{
-		uiURL: strings.TrimSuffix(tunnel.LocalURL, "/v1"), canOpenWebUI: canOpenWebUI,
+		uiURL: remoteWebUI, canOpenWebUI: canOpenWebUI,
 		webDisabledReason: disabledReason, localURL: tunnel.LocalURL, hasLocal: true, hasTunnel: true,
 	}
 }

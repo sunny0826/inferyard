@@ -65,6 +65,18 @@ def test_serve_plan_schema_accepts_valid_documents():
     )
     _assert_valid(local_plan)
 
+    omlx_plan = _valid_plan()
+    omlx_plan.update(
+        {
+            "family": "omlx",
+            "adapter": "local_openai_v1",
+            "model_kind": "directory",
+            "local": True,
+            "argv": ["/opt/homebrew/bin/omlx", "serve", "--model-dir", "/models/qwen", "--host", "127.0.0.1", "--port", "48857"],
+        }
+    )
+    _assert_valid(omlx_plan)
+
 
 @pytest.mark.parametrize(
     ("field", "value"),
@@ -81,7 +93,7 @@ def test_serve_plan_schema_accepts_valid_documents():
         ("argv", [""]),
         ("argv", ["", "-m", "/models/qwen.gguf"]),
         ("argv", ["/usr/bin/env", ""]),
-        ("family", "lmstudio"),
+        ("family", "unknown-engine"),
         ("local", "false"),
         ("model_kind", "unknown"),
     ],

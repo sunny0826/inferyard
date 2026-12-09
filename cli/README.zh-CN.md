@@ -30,10 +30,10 @@ uv tool upgrade inferyard
 | `inferyard init --out DIR` | 初始化工作区并导出测评题集（默认导出 `benchmarks/catalog.json` 中的默认测评题集，也可重复传 `--bundle <名称\|本地JSON路径>`） |
 | `inferyard bundles list\|verify` | 列出 `benchmarks/` 已注册测评题集，或校验内置/本地自定义测评题集 JSON |
 | `inferyard catalog list\|recommend\|verify\|refresh\|pending\|plan-matrix\|import-evidence\|add` | 浏览、校验与维护统一模型目录 `models/catalog.json`（`catalog add` 自动探测 ModelScope 镜像并支持 `--mirror-source` / `--no-mirror-probe`），执行 5 级硬件适配推荐、生成待测矩阵计划并导入实测证据 |
-| `inferyard device-check --json` | 只读设备预检并输出基于实测数据的硬件感知首装推荐（`mlx-lm`、`vllm-metal`、`llama.cpp`、`NInfer`、`PolyStrata`） |
+| `inferyard device-check --json` | 只读设备预检并输出基于实测数据的硬件感知首装推荐（`mlx-lm`、`oMLX`、`vllm-metal`、`llama.cpp`、`NInfer`、`PolyStrata`） |
 | `inferyard engine prepare-polystrata` | 自动准备本地 PolyStrata（支持 `--engine-only --prebuilt-source` 仅安装纯引擎运行时，或完整引导安装） |
 | `inferyard engine prepare-strata` | 安装官方 Strata Terminal 与 q4_lite 引擎组件（校验 SHA-256 与签名 feed，生成 `installation.json`，不下载模型） |
-| `inferyard engine prepare` / `engine prepare-venv` / `engine check` | 下载校验并解包受管二进制引擎，或创建/升级受管 Python 虚拟环境引擎（`mlx-lm` / `vLLM`，自动写入 `.inferyard-managed-engine.json`），或只读核验本机引擎与 `installation.json` |
+| `inferyard engine prepare` / `engine prepare-venv` / `engine check` | 下载校验并解包受管二进制引擎，或创建/升级受管 Python 虚拟环境引擎（`mlx-lm` / `vLLM` / `oMLX`，自动写入 `.inferyard-managed-engine.json`），或只读核验本机引擎与 `installation.json` |
 | `inferyard engine detect` / `engine init-installation` | 探测本机引擎二进制或 Python 虚拟环境，并生成通过校验的 `installation.json` |
 | `inferyard model acquire` / `model resolve` / `model acquire-polystrata` | 解析或下载固定版本的 Hugging Face / ModelScope 模型（GGUF、`.ninfer`、目录模型），或基于已装 PolyStrata 引擎独立获取 PolyStrata 模型包（`--output jsonl`） |
 | `inferyard assets scan` | 只读扫描本地模型与引擎目录（同时发现二进制与自包含 `installation.json` 引擎，支持 `--include-engine-meta`） |

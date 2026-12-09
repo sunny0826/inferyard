@@ -42,23 +42,6 @@ def test_local_host_admit_reuses_clean_service_and_require_gone_guards_dirty(
     with pytest.raises(PreflightError, match="previous_local_process_still_alive"):
         require_gone(service, lambda pid: 123456)
 
-    lmstudio_cfg = {**config, "engine": {"family": "lmstudio"}}
-    lms_identity = {
-        "local_engine": {"binding": {"service": {"pid": 888, "start_ticks": 654321, "workers": []}}}
-    }
-    with lock_mod.HostLock() as lms_lock_1:
-        admit(lms_lock_1, lmstudio_cfg, {"bundle_id": "zh-core"}, lms_identity, lambda pid: 654321)
-    with lock_mod.HostLock() as lms_lock_2:
-        assert lms_lock_2.local_service is None
-        with pytest.raises(PreflightError, match="local_scope_requires_new_service_process"):
-            admit(
-                lms_lock_2,
-                lmstudio_cfg,
-                {"bundle_id": "zh-svg-pelican"},
-                lms_identity,
-                lambda pid: 654321,
-            )
-
     svc_a = {"pid": 901, "start_ticks": 111, "workers": [{"pid": 902, "start_ticks": 222}]}
     svc_b = {"pid": 903, "start_ticks": 333, "workers": []}
     id_a = {"local_engine": {"binding": {"service": svc_a}}}

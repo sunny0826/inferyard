@@ -149,7 +149,6 @@ func TestCacheCloneDeepCopyIsolation(t *testing.T) {
 				Argv:             []string{"llama-server", "--port", "8080"},
 				WorkingDirectory: ptr("/tmp/wd"),
 				Environment:      map[string]string{"A": "1"},
-				BackgroundArgv:   []string{"lms", "server"},
 			},
 			Assets: inferyard.CandidateAssets{
 				Installation: &inferyard.CandidateInstallationAsset{Path: "/inst"},
@@ -162,13 +161,12 @@ func TestCacheCloneDeepCopyIsolation(t *testing.T) {
 		*cp.Launch.WorkingDirectory = "/mut"
 		cp.Launch.Environment["A"] = "2"
 		cp.Launch.Environment["B"] = "3"
-		cp.Launch.BackgroundArgv[0] = "mut"
 		cp.Assets.Installation.Path = "/mut-inst"
 		cp.Assets.Engine.Path = "/mut-eng"
 
 		if orig.Launch.Argv[0] != "llama-server" || *orig.Launch.WorkingDirectory != "/tmp/wd" ||
 			orig.Launch.Environment["A"] != "1" || len(orig.Launch.Environment) != 1 ||
-			orig.Launch.BackgroundArgv[0] != "lms" || orig.Assets.Installation.Path != "/inst" ||
+			orig.Assets.Installation.Path != "/inst" ||
 			orig.Assets.Engine.Path != "/eng" {
 			t.Fatalf("cloneCandidateDescription mutated original: %+v", orig)
 		}

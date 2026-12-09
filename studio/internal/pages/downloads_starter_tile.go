@@ -243,74 +243,102 @@ func (s *viewState) renderStarterInstalledCTAs(c *ui.Context, chosen starterOpti
 	morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.run_now")).Disabled(!canStart).OnClick(func() { s.launchStarterOption(chosen, false) })
 }
 
-func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chosen starterOption, navigateToDownloads bool) {
-	variant, label, disabled := components.ButtonPrimary, "", s.busy
-	var onClick func()
-	var fallbackModelURL string
-	startOpt := func() { s.startStarterOption(chosen, navigateToDownloads) }
+type starterCTASpec struct {
+	installed        bool
+	variant          components.ButtonVariant
+	label            string
+	disabled         bool
+	onClick          func()
+	fallbackModelURL string
+}
 
+func (s *viewState) resolvePolystrataStarterCTA(c *ui.Context, chosen starterOption, startOpt func()) starterCTASpec {
+	if s.downloadActive("polystrata") || s.downloadActive("polystrata_model") {
+		return starterCTASpec{variant: components.ButtonSecondary, label: tr(c, "downloads.action.installing"), disabled: true}
+	}
+	if s.isStarterOptionInstalled(chosen) {
+		return starterCTASpec{installed: true}
+	}
+	key := pick(s.isEngineFamilyInstalled("polystrata"), "downloads.starter.cta.install_polystrata_model", "downloads.starter.cta.install_polystrata")
+	return starterCTASpec{variant: components.ButtonPrimary, label: tr(c, key), disabled: s.busy, onClick: startOpt}
+}
+
+func (s *viewState) resolveManagedVenvStarterCTA(c *ui.Context, chosen starterOption, startOpt func()) starterCTASpec {
+	engineInstalled, modelInstalled := s.isStarterEngineInstalled(chosen), s.isStarterModelInstalled(chosen)
+	if engineInstalled && modelInstalled {
+		return starterCTASpec{installed: true}
+	}
+	if fam, _, _, ok := s.starterManagedVenvTarget(chosen.Engine); ok && s.isEngineFamilyDownloading(fam) {
+		return starterCTASpec{variant: components.ButtonSecondary, label: tr(c, "downloads.action.installing"), disabled: true}
+	}
+	if entry, ok := core.CatalogEntryByID(chosen.ModelID); ok && s.isModelEntryDownloading(entry) {
+		return starterCTASpec{variant: components.ButtonSecondary, label: tr(c, "downloads.action.downloading"), disabled: true}
+	}
+	key := pick(engineInstalled, "downloads.starter.cta.download_model", pick(modelInstalled, "downloads.starter.cta.download_engine", "downloads.starter.cta.download_bundle"))
+	return starterCTASpec{variant: components.ButtonPrimary, label: tr(c, key), disabled: s.busy, onClick: startOpt}
+}
+
+func (s *viewState) resolveDirectStarterFallbackCTA(c *ui.Context, st *downloadsUIState, chosen starterOption, modelInstalled, navigateToDownloads bool) starterCTASpec {
+	hostPlatform := s.downloadsHostPlatform()
+	modelURL := starterModelURLForOption(chosen, st.modelSource)
+	spec := starterCTASpec{
+		variant: components.ButtonPrimary, label: tr(c, "downloads.starter.cta.view_engine_install"),
+		onClick: func() {
+			if navigateToDownloads {
+				s.navigateTo("engines", "")
+			}
+			famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, chosen)
+			st.openEngineDrawer(famID, relID, hostPlatform, buildID)
+		},
+	}
+	if !modelInstalled && modelURL != "" {
+		spec.fallbackModelURL = modelURL
+	}
+	return spec
+}
+
+func (s *viewState) resolveDirectStarterCTA(c *ui.Context, st *downloadsUIState, chosen starterOption, navigateToDownloads bool, startOpt func()) starterCTASpec {
+	engineInstalled, modelInstalled := s.isStarterEngineInstalled(chosen), s.isStarterModelInstalled(chosen)
+	if engineInstalled && modelInstalled {
+		return starterCTASpec{installed: true}
+	}
+	hostPlatform := s.downloadsHostPlatform()
+	engineURL, modelURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, chosen), starterModelURLForOption(chosen, st.modelSource)
+	switch {
+	case engineInstalled && modelURL != "":
+		return starterCTASpec{variant: components.ButtonPrimary, label: tr(c, "downloads.starter.cta.download_model"), disabled: s.busy, onClick: startOpt}
+	case modelInstalled && engineURL != "":
+		return starterCTASpec{variant: components.ButtonPrimary, label: tr(c, "downloads.starter.cta.download_engine"), disabled: s.busy, onClick: startOpt}
+	case !engineInstalled && !modelInstalled && engineURL != "" && modelURL != "":
+		return starterCTASpec{variant: components.ButtonPrimary, label: tr(c, "downloads.starter.cta.download_bundle"), disabled: s.busy, onClick: startOpt}
+	default:
+		return s.resolveDirectStarterFallbackCTA(c, st, chosen, modelInstalled, navigateToDownloads)
+	}
+}
+
+func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chosen starterOption, navigateToDownloads bool) {
+	startOpt := func() { s.startStarterOption(chosen, navigateToDownloads) }
+	var spec starterCTASpec
 	switch chosen.Engine {
 	case "polystrata":
-		if s.downloadActive("polystrata") || s.downloadActive("polystrata_model") {
-			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.installing"), true
-		} else if s.isStarterOptionInstalled(chosen) {
-			s.renderStarterInstalledCTAs(c, chosen)
-			return
-		} else {
-			label = tr(c, pick(s.isEngineFamilyInstalled("polystrata"), "downloads.starter.cta.install_polystrata_model", "downloads.starter.cta.install_polystrata"))
-			onClick = startOpt
-		}
-	case "mlx-lm", "vllm":
-		engineInstalled, modelInstalled := s.isStarterEngineInstalled(chosen), s.isStarterModelInstalled(chosen)
-		if engineInstalled && modelInstalled {
-			s.renderStarterInstalledCTAs(c, chosen)
-			return
-		} else if fam, _, _, ok := s.starterManagedVenvTarget(chosen.Engine); ok && s.isEngineFamilyDownloading(fam) {
-			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.installing"), true
-		} else if entry, ok := core.CatalogEntryByID(chosen.ModelID); ok && s.isModelEntryDownloading(entry) {
-			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.downloading"), true
-		} else {
-			label = tr(c, pick(engineInstalled, "downloads.starter.cta.download_model", pick(modelInstalled, "downloads.starter.cta.download_engine", "downloads.starter.cta.download_bundle")))
-			onClick = startOpt
-		}
+		spec = s.resolvePolystrataStarterCTA(c, chosen, startOpt)
+	case "mlx-lm", "omlx", "vllm":
+		spec = s.resolveManagedVenvStarterCTA(c, chosen, startOpt)
 	default:
-		engineInstalled, modelInstalled := s.isStarterEngineInstalled(chosen), s.isStarterModelInstalled(chosen)
-		if engineInstalled && modelInstalled {
-			s.renderStarterInstalledCTAs(c, chosen)
-			return
-		}
-		hostPlatform := s.downloadsHostPlatform()
-		engineURL, modelURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, chosen), starterModelURLForOption(chosen, st.modelSource)
-		switch {
-		case engineInstalled && modelURL != "":
-			label, onClick = tr(c, "downloads.starter.cta.download_model"), startOpt
-		case modelInstalled && engineURL != "":
-			label, onClick = tr(c, "downloads.starter.cta.download_engine"), startOpt
-		case !engineInstalled && !modelInstalled && engineURL != "" && modelURL != "":
-			label, onClick = tr(c, "downloads.starter.cta.download_bundle"), startOpt
-		default:
-			label, disabled = tr(c, "downloads.starter.cta.view_engine_install"), false
-			onClick = func() {
-				if navigateToDownloads {
-					s.navigateTo("engines", "")
-				}
-				famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, chosen)
-				st.openEngineDrawer(famID, relID, hostPlatform, buildID)
-			}
-			if !modelInstalled && modelURL != "" {
-				fallbackModelURL = modelURL
-			}
-		}
+		spec = s.resolveDirectStarterCTA(c, st, chosen, navigateToDownloads, startOpt)
 	}
-
-	btn := morphingLabelButton(c, "starter-primary-cta", variant, sizeMD, label).Disabled(disabled)
-	if onClick != nil && btn.Clicked() {
-		onClick()
+	if spec.installed {
+		s.renderStarterInstalledCTAs(c, chosen)
+		return
 	}
-	if fallbackModelURL != "" {
+	btn := morphingLabelButton(c, "starter-primary-cta", spec.variant, sizeMD, spec.label).Disabled(spec.disabled)
+	if spec.onClick != nil && btn.Clicked() {
+		spec.onClick()
+	}
+	if spec.fallbackModelURL != "" {
 		outlineButton(c, tr(c, "downloads.starter.cta.download_model")).Disabled(s.busy).OnClick(func() {
 			s.collapseStarterAndOpenOverview(navigateToDownloads)
-			s.acquireModelSource(fallbackModelURL, "")
+			s.acquireModelSource(spec.fallbackModelURL, "")
 		})
 	}
 }

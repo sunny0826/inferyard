@@ -46,18 +46,18 @@ func (w *viewState) engineChoices(c *ui.Context) ([]components.NativeSelectOptio
 	return options, revoked, len(eligible) > 0
 }
 
-func (w *viewState) candidateFields(c *ui.Context) {
-	w.verifyTaskEngines()
-	w.reconcileCandidateSelection()
-	if w.sweepModeSwitch(c) {
-		return
-	}
+func candidateHintStrip(c *ui.Context, key string, show bool, body func()) {
+	t := tokens(c)
+	collapseReveal(c, key, show, t.Density.Tight, func() {
+		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(body)
+	})
+}
 
+func (w *viewState) renderCandidateSelectionGrid(c *ui.Context) (revoked, hasEligible, engineReady bool, compatModels []core.ModelAsset) {
 	t := tokens(c)
 	engineOptions, revoked, hasEligible := w.engineChoices(c)
 	engineHint := pick(!w.checks.Supported, tr(c, "common.cli_outdated_verify_hint"), "")
-	var engineReady bool
-	var compatModels []core.ModelAsset
 	ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Stack).Children(func() {
 		prevEngine := w.engine
 		if len(engineOptions) == 0 {
@@ -72,39 +72,37 @@ func (w *viewState) candidateFields(c *ui.Context) {
 		}
 		engineReady = w.hasSelectedUsableEngine()
 		compatModels = w.compatibleModelsForSelectedEngine()
-		switch {
-		case !engineReady:
-			disabledSelectField(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.select_engine_first"))
-		case len(compatModels) == 0:
-			disabledSelectField(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.no_compatible_models"))
-		default:
-			modelOptions := make([]components.NativeSelectOption[string], 0, len(compatModels)+1)
-			if w.model == "" {
-				modelOptions = append(modelOptions, components.NativeSelectOption[string]{Value: "", Label: tr(c, "dashboard.candidate.select_model"), Disabled: true})
-			}
-			for _, m := range compatModels {
-				modelOptions = append(modelOptions, components.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
-			}
-			w.modelSelectField(c, "candidate-model-select", tr(c, "dashboard.candidate.model"), "", &w.model, modelOptions)
-		}
+		w.renderCandidateModelField(c, engineReady, compatModels)
 	})
-	w.recordCandidateSelection()
-	collapseReveal(c, "candidate-verifying-engines", w.checks.Checking > 0, t.Density.Tight, func() {
-		prettyText(c, trf(c, "dashboard.candidate.verifying_engines", "count", w.checks.Checking)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-	})
+	return revoked, hasEligible, engineReady, compatModels
+}
 
+func (w *viewState) renderCandidateModelField(c *ui.Context, engineReady bool, compatModels []core.ModelAsset) {
+	switch {
+	case !engineReady:
+		disabledSelectField(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.select_engine_first"))
+	case len(compatModels) == 0:
+		disabledSelectField(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.no_compatible_models"))
+	default:
+		modelOptions := make([]components.NativeSelectOption[string], 0, len(compatModels)+1)
+		if w.model == "" {
+			modelOptions = append(modelOptions, components.NativeSelectOption[string]{Value: "", Label: tr(c, "dashboard.candidate.select_model"), Disabled: true})
+		}
+		for _, m := range compatModels {
+			modelOptions = append(modelOptions, components.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
+		}
+		w.modelSelectField(c, "candidate-model-select", tr(c, "dashboard.candidate.model"), "", &w.model, modelOptions)
+	}
+}
+
+func (w *viewState) renderCandidateMetaStrip(c *ui.Context) {
+	t := tokens(c)
 	meta := w.modelMetadata(w.model)
 	summary := ""
 	if w.speed == nil || (!w.speed.selected && !w.speed.sweep) {
 		summary = launchSummaryLine(w)
 	}
-	hintStrip := func(key string, show bool, body func()) {
-		collapseReveal(c, key, show, t.Density.Tight, func() {
-			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(body)
-		})
-	}
-	hintStrip("candidate-meta-strip", meta != "" || summary != "", func() {
+	candidateHintStrip(c, "candidate-meta-strip", meta != "" || summary != "", func() {
 		if w.model != "" {
 			modelIconBox(c, w.modelIconHint(w.model), 28, t.Radius.SM)
 		}
@@ -118,22 +116,17 @@ func (w *viewState) candidateFields(c *ui.Context) {
 			prettyText(c, summary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		}
 	})
+}
 
-	if w.speedSelection(c) || w.sweepSelection(c) {
-		return
-	}
-	w.bundleSelection(c)
-	w.localSelectionView(c)
-	handoffNotice := lmStudioHandoffNotice(w)
-	compactNoticeReveal(c, "candidate-lmstudio-handoff", handoffNotice != "", t.Density.Tight, stateInfo, handoffNotice)
-	createDisabled := w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || len(compatModels) == 0 || revoked || !hasEligible || len(w.checkedBundles()) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
-	hintStrip("candidate-engine-revoked", revoked, func() {
+func (w *viewState) renderCandidateStatusStrips(c *ui.Context, revoked, hasEligible, engineReady bool, compatModels []core.ModelAsset) {
+	t := tokens(c)
+	candidateHintStrip(c, "candidate-engine-revoked", revoked, func() {
 		el := w.eligibility(w.engine)
 		statusBadge(c, tr(c, "dashboard.candidate.revoked_badge"), stateColor(c, stateWarning))
 		prettyText(c, trf(c, "dashboard.candidate.revoked_reason", "engine", w.engine, "reason", human(el.Reason))).Grow(1).MinWidth(160)
 		outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() { w.navigateTo("engines", "") })
 	})
-	hintStrip("candidate-no-eligible-engine", !revoked && !hasEligible && w.checks.Checking == 0 && !w.engineVerifyPending, func() {
+	candidateHintStrip(c, "candidate-no-eligible-engine", !revoked && !hasEligible && w.checks.Checking == 0 && !w.engineVerifyPending, func() {
 		if badName, badEl, ok := w.firstIneligibleEngine(); ok {
 			statusBadge(c, tr(c, "common.unavailable"), stateColor(c, stateWarning))
 			prettyText(c, badName+" · "+human(badEl.Reason)).Grow(1).MinWidth(160)
@@ -147,11 +140,40 @@ func (w *viewState) candidateFields(c *ui.Context) {
 			outlineIconButton(c, remixicon.Link, tr(c, "common.action.register_local_engine")).OnClick(func() { w.openLocalEngineWizard("") })
 		})
 	})
-	hintStrip("candidate-no-compat-models", engineReady && len(compatModels) == 0, func() {
+	candidateHintStrip(c, "candidate-no-compat-models", engineReady && len(compatModels) == 0, func() {
 		components.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary)
 		prettyText(c, tr(c, "dashboard.candidate.no_compatible_models_hint")).Grow(1).MinWidth(160)
 		outlineIconButton(c, remixicon.Download, tr(c, "common.action.download_model")).OnClick(func() { w.navigateTo("models", "") })
 	})
+}
+
+func (w *viewState) candidateCreateDisabled(revoked, hasEligible, engineReady bool, compatCount int) bool {
+	if w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || compatCount == 0 {
+		return true
+	}
+	return revoked || !hasEligible || len(w.checkedBundles()) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
+}
+
+func (w *viewState) candidateFields(c *ui.Context) {
+	w.verifyTaskEngines()
+	w.reconcileCandidateSelection()
+	if w.sweepModeSwitch(c) {
+		return
+	}
+	t := tokens(c)
+	revoked, hasEligible, engineReady, compatModels := w.renderCandidateSelectionGrid(c)
+	w.recordCandidateSelection()
+	collapseReveal(c, "candidate-verifying-engines", w.checks.Checking > 0, t.Density.Tight, func() {
+		prettyText(c, trf(c, "dashboard.candidate.verifying_engines", "count", w.checks.Checking)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+	})
+	w.renderCandidateMetaStrip(c)
+	if w.speedSelection(c) || w.sweepSelection(c) {
+		return
+	}
+	w.bundleSelection(c)
+	w.localSelectionView(c)
+	createDisabled := w.candidateCreateDisabled(revoked, hasEligible, engineReady, len(compatModels))
+	w.renderCandidateStatusStrips(c, revoked, hasEligible, engineReady, compatModels)
 	collapseReveal(c, "candidate-orphan-actions", w.engineState.State == "orphaned", t.Density.Tight, func() { w.stopOrphanButton(c) })
 	compactNoticeReveal(c, "candidate-battery-warning", macOSBatteryWarning(w.device.Snapshot), t.Density.Tight, stateWarning, tr(c, "dashboard.candidate.macos_battery_warning"))
 	cardDivider(c)
@@ -215,7 +237,7 @@ func (w *viewState) activeRunHeader(c *ui.Context, task *core.RunTask) bool {
 
 func (w *viewState) activeRunElapsedStrip(c *ui.Context, task *core.RunTask, label string, value float64, embedBar bool) {
 	t, p := tokens(c), w.runProgress
-	liveRun := task.State != "cancelling" && !task.AwaitingService
+	liveRun := task.State != "cancelling"
 	elapsed := ""
 	if liveRun {
 		elapsed = w.formatTaskElapsed(c, emptyText(task.StartedAt))

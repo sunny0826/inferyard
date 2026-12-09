@@ -25,7 +25,7 @@ var strataPinnedTerminals = map[string]EngineArtifact{
 func DefaultEngineCatalog() *EngineCatalogRegistry {
 	return NewEngineCatalogRegistry(
 		polystrataProvider(), strataProvider(), upstreamLlamaCppProvider(), prismLlamaCppProvider(),
-		mlxLMProvider(), vllmProvider(), ninferProvider(), lmStudioProvider(),
+		mlxLMProvider(), omlxProvider(), vllmProvider(), ninferProvider(),
 	)
 }
 
@@ -298,19 +298,21 @@ func ninferProvider() EngineCatalogProvider {
 	}}
 }
 
-func lmStudioProvider() EngineCatalogProvider {
-	entry, latest := catalogEntryOrPanic("engine-lmstudio"), l10n.TR("core.engine_catalog.channel.latest")
+func omlxProvider() EngineCatalogProvider {
+	entry := catalogEntryOrPanic("engine-omlx")
 	return StaticEngineProvider{Family: EngineFamilyCatalog{
-		ID: "lmstudio", Name: "LM Studio", Description: l10n.TR("core.engine_catalog.description.lmstudio"),
-		ModelFormat: "gguf", HomepageURL: "https://lmstudio.ai", ReleasesURL: entry.URL, SupportsWizard: true, ExternalApp: true,
+		ID: "omlx", Name: "oMLX", Description: l10n.TR("core.engine_catalog.description.omlx"),
+		ModelFormat: "directory", HomepageURL: "https://github.com/jundot/omlx",
+		ReleasesURL: "https://github.com/jundot/omlx/releases", SupportsWizard: true,
 		Releases: []EngineRelease{{
-			ID: "lmstudio-official", Version: latest, Revision: "official", Distribution: "LM Studio",
-			Channel: ReleaseStable, Recommended: true, ReleaseURL: entry.URL,
+			ID: "omlx-0.8.5", Version: "0.8.5", Revision: "0.8.5", Distribution: "GitHub",
+			Channel: ReleaseStable, Recommended: true, ReleaseURL: "https://github.com/jundot/omlx/releases/tag/v0.8.5",
 			Builds: []EnginePlatformBuild{{
-				ID: "engine-lmstudio-any", Platform: "any", Variant: l10n.TR("core.engine_catalog.variant.desktop_app"),
-				AcquireMode: EngineAcquireExternalPage,
-				Artifacts:   []EngineArtifact{{Role: "release_page", Label: l10n.TR("core.engine_catalog.artifact.lmstudio_download"), Version: latest, URL: entry.URL}},
-				Note:        l10n.TR("core.engine_catalog.note.lmstudio_register"),
+				ID: "engine-omlx-macos-arm64", Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv,
+				Artifacts:      []EngineArtifact{artifactFromCatalog("engine-omlx", "engine", "oMLX", "0.8.5")},
+				ManagedSpec:    &EngineManagedVenvSpec{Python: "3.12", WheelURLs: []string{entry.URL}},
+				InstallCommand: "uv venv ~/.venvs/omlx --python 3.12 && uv pip install --python ~/.venvs/omlx/bin/python " + entry.URL,
+				Note:           l10n.TR("core.engine_catalog.note.python_venv_register"),
 			}},
 		}},
 	}}

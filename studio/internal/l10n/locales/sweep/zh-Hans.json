@@ -21,6 +21,8 @@
   "sweep.axis.gpu_memory_utilization": "显存占用上限",
   "sweep.axis.kv_cache_dtype": "KV 缓存精度",
   "sweep.axis.kv_cache_type": "KV 缓存精度",
+  "sweep.axis.omlx_max_concurrent_requests": "最大并发请求",
+  "sweep.axis.omlx_memory_guard": "内存保护",
   "sweep.axis.threads": "线程数",
   "sweep.base.context_label": "基准上下文（可选）",
   "sweep.base.context_placeholder": "沿用预设或推荐值",

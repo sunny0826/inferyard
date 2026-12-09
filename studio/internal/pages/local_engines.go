@@ -2,8 +2,6 @@ package pages
 
 import (
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -61,15 +59,11 @@ func (s *viewState) skipsLegacyDevicePreflight() bool {
 }
 
 func (s *viewState) localCandidateRequest(bundles []string, reused *core.EngineState) *core.LocalCandidateRequest {
-	e := s.selectedEngineAsset()
-	if e == nil {
+	if s.selectedEngineAsset() == nil {
 		return nil
 	}
 	request := &core.LocalCandidateRequest{ModelName: s.model, EngineName: s.engine, Bundles: bundles, ReasoningMode: s.effectiveReasoningMode()}
-	if e.Family == "lmstudio" {
-		request.ServicePID, _ = strconv.ParseInt(s.localPID, 10, 64)
-		request.Endpoint = s.localEndpoint
-	} else if reused != nil && reused.Pid > 0 && reused.Endpoint != "" {
+	if reused != nil && reused.Pid > 0 && reused.Endpoint != "" {
 		request.ServicePID, request.Endpoint = reused.Pid, reused.Endpoint
 	}
 	return request
@@ -129,74 +123,8 @@ func (s *viewState) localSelectionError() string {
 		if s.eligibility(e.Name).State != core.EngineCheckEligible {
 			return l10n.TR("engine.local.error.wait_verification")
 		}
-		if e.Family == "lmstudio" {
-			if pid, err := strconv.ParseInt(s.localPID, 10, 64); err != nil || pid <= 0 || urlError(s.localEndpoint) != "" || s.localEndpoint == "" {
-				return l10n.TR("engine.local.error.lmstudio_required")
-			}
-		}
 	}
 	return ""
-}
-
-type localServiceChoice struct {
-	pid      int64
-	name     string
-	endpoint string
-	models   int
-}
-
-func (s *viewState) localExpectedEndpoint() string {
-	if s.task.start.localRequest != nil && s.task.start.localRequest.Endpoint != "" {
-		return s.task.start.localRequest.Endpoint
-	}
-	return s.startup.Endpoint
-}
-
-func (s *viewState) localServiceChoices() []localServiceChoice {
-	choices, expected := []localServiceChoice{}, ""
-	if s.awaitingLocalService() {
-		expected = s.localExpectedEndpoint()
-	}
-	for _, service := range s.discovery.Services {
-		if service.PID <= 0 || s.localPIDUsed(service.PID) {
-			continue
-		}
-		for _, endpoint := range service.Endpoints {
-			if endpoint.Models == nil || endpoint.AmbiguousListener || endpoint.URL == "" || (expected != "" && endpoint.URL != expected) {
-				continue
-			}
-			choices = append(choices, localServiceChoice{pid: service.PID, name: service.ProcessName, endpoint: endpoint.URL, models: len(endpoint.Models)})
-		}
-	}
-	return choices
-}
-
-func (s *viewState) useDiscoveredService(choice localServiceChoice) {
-	s.localPID, s.localEndpoint = strconv.FormatInt(choice.pid, 10), choice.endpoint
-}
-
-func (s *viewState) localPIDUsed(pid int64) bool {
-	if s.localUsedPIDs[pid] {
-		return true
-	}
-	for _, reserved := range s.localPendingPIDs {
-		if reserved == pid {
-			return true
-		}
-	}
-	return s.initialPIDHeld(pid)
-}
-
-func (s *viewState) initialPIDHeld(pid int64) bool {
-	request := s.task.start.localRequest
-	if request == nil || request.ServicePID != pid || len(request.Bundles) == 0 {
-		return false
-	}
-	task := s.currentRoundTask(request.Bundles[0])
-	if task == nil || task.AwaitingService {
-		return false
-	}
-	return (task.ConfigPath != nil && *task.ConfigPath != "") || (task.State != "failed" && task.State != "cancelled")
 }
 
 func (s *viewState) currentRoundTask(bundle string) *core.RunTask {
@@ -219,58 +147,9 @@ func (s *viewState) roundTaskIds() map[string]string {
 	return s.task.bindings.localTasks
 }
 
-func (s *viewState) handoffDisabledReason(c *ui.Context, pid int64, reused bool) string {
-	switch {
-	case pid <= 0:
-		return tr(c, "dashboard.handoff.select_pid")
-	case reused:
-		return human("local_engine_service_reused")
-	case s.localExpectedEndpoint() != "" && s.localEndpoint != s.localExpectedEndpoint():
-		return trf(c, "dashboard.handoff.match_endpoint", "endpoint", s.localExpectedEndpoint())
-	case s.localEndpoint == "" || urlError(s.localEndpoint) != "":
-		return tr(c, "common.validation.http_url")
-	default:
-		return ""
-	}
-}
-
-func (s *viewState) localServicePicker(c *ui.Context, pidLabel, endpointLabel string) {
-	t, choices := tokens(c), s.localServiceChoices()
-	studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		if len(choices) > 0 {
-			secondaryCaption(c, tr(c, "engine.local.discovered_hint")).Grow(1).MinWidth(0)
-		} else {
-			ui.Box(c).Grow(1)
-		}
-		refreshIconButton(c, tr(c, "engine.discovery.refresh"), s.discovering).Disabled(s.discovering).OnClick(s.refreshDiscovery)
-	})
-	collapseReveal(c, "local-service-choices", len(choices) > 0, t.Density.Row, func() {
-		hWrapCenter(c, t.Density.Row, func() {
-			for _, choice := range choices {
-				pidStr := strconv.FormatInt(choice.pid, 10)
-				label := trf(c, "engine.local.service_choice", "pid", pidStr, "endpoint", choice.endpoint, "count", choice.models)
-				if name := displayName(choice.name); name != "" {
-					label += " · " + name
-				}
-				matched := strings.TrimSpace(s.localPID) == pidStr && strings.TrimSpace(s.localEndpoint) == strings.TrimSpace(choice.endpoint)
-				pick(matched, primaryButton, outlineButton)(c, label).AccessSelected(matched).OnClick(func() { s.useDiscoveredService(choice) })
-			}
-		})
-	})
-	ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Stack).Children(func() {
-		field(c, pidLabel, &s.localPID)
-		field(c, endpointLabel, &s.localEndpoint).Description(tr(c, "engine.local.endpoint_example"))
-	})
-}
-
 func (s *viewState) localSelectionView(c *ui.Context) {
 	t := tokens(c)
 	s.benchmarkReasoningView(c)
-	e := s.localEngine()
-	collapseReveal(c, "local-lmstudio-picker", e != nil && e.Family == "lmstudio", t.Density.Row, func() {
-		ui.Text(c, tr(c, "engine.local.lmstudio_prompt"))
-		s.localServicePicker(c, tr(c, "engine.local.lmstudio_pid"), tr(c, "engine.local.lmstudio_endpoint"))
-	})
 	reason := s.localSelectionError()
 	compactNoticeReveal(c, "local-selection-error", reason != "", t.Density.Tight, stateWarning, reason)
 }
@@ -349,82 +228,6 @@ func (s *viewState) changeInstallation(action, path string) {
 		}
 		return message, err
 	})
-}
-
-func (s *viewState) awaitingLocalServiceView(c *ui.Context) {
-	var awaiting []core.RunTask
-	for _, task := range s.tasks {
-		if task.AwaitingService && !terminal(task.State) {
-			awaiting = append(awaiting, task)
-		}
-	}
-	collapseReveal(c, "awaiting-local-service", len(awaiting) > 0, tokens(c).Density.CardGap, func() {
-		for _, task := range awaiting {
-			if s.localBindingTask != task.TaskId {
-				s.localBindingTask, s.localPID, s.handoffFailure = task.TaskId, "", nil
-			}
-			card(c, tr(c, "engine.local.handoff.title"), func() {
-				t := tokens(c)
-				ui.Text(c, trf(c, "engine.local.handoff.prompt", "bundle", emptyText(task.Bundle)))
-				collapseReveal(c, "handoff-failure-"+task.TaskId, s.handoffFailure != nil, t.Density.Tight, func() {
-					failureView(c, tr(c, "engine.local.handoff.failed_title"), s.handoffFailure, tr(c, "engine.local.handoff.retry_hint"))
-				})
-				s.localServicePicker(c, tr(c, "engine.local.handoff.new_pid"), tr(c, "engine.local.handoff.endpoint"))
-				pid, err := strconv.ParseInt(s.localPID, 10, 64)
-				if err != nil {
-					pid = 0
-				}
-				reused := pid > 0 && s.localPIDUsed(pid)
-				reason := s.handoffDisabledReason(c, pid, reused)
-				ui.Column(c.Key("handoff-status-" + task.TaskId)).FillWidth().MinHeight(38).Justify(ui.Center).Transition(sizeHeightTransition(c)).Children(func() {
-					if reused {
-						compactNotice(c, stateWarning, reason)
-					} else if reason != "" {
-						secondaryCaption(c, reason)
-					}
-				})
-				cardDivider(c)
-				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-					withDisabledTooltip(c, reason, func() ui.Element {
-						return primaryButton(c, tr(c, "engine.local.handoff.connect_continue")).Disabled(reason != "").OnClick(func() {
-							s.connectHandoffService(task.TaskId, pid)
-						})
-					})
-				})
-			})
-			ui.Text(c, trf(c, "engine.local.handoff.waiting", "taskId", task.TaskId)).TextColor(c.Theme().TextMuted)
-		}
-	})
-}
-
-func (s *viewState) connectHandoffService(taskID string, pid int64) {
-	if e := s.service.BindCandidateService(taskID, pid, s.localEndpoint); e != nil {
-		s.handoffFailure, s.failure = e, e
-		return
-	}
-	s.handoffFailure, s.failure = nil, nil
-	s.reserveLocalPID(taskID, pid)
-}
-
-func (s *viewState) reserveLocalPID(taskID string, pid int64) {
-	if taskID != "" && pid > 0 {
-		setMap(&s.localPendingPIDs, taskID, pid)
-	}
-}
-
-func (s *viewState) reconcileLocalPIDs(tasks []core.RunTask) {
-	for taskID, pid := range s.localPendingPIDs {
-		task := localPendingTask(tasks, taskID)
-		switch {
-		case task == nil:
-			delete(s.localPendingPIDs, taskID)
-		case task.ConfigPath != nil && *task.ConfigPath != "":
-			s.markServiceUsed(pid)
-			delete(s.localPendingPIDs, taskID)
-		case task.Error != nil || (!task.AwaitingService && task.PreparationStage == ""):
-			delete(s.localPendingPIDs, taskID)
-		}
-	}
 }
 
 func localPendingTask(tasks []core.RunTask, taskID string) *core.RunTask {

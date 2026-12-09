@@ -110,12 +110,20 @@ func TestReusableStandaloneServiceRequires32KForThinkingPelican(t *testing.T) {
 		t.Fatal("expected 8K PolyStrata service reused for thinking-off pelican")
 	}
 
-	lmsEng := core.EngineAsset{Name: "LM Studio", Family: "lmstudio", Kind: "local_installation", Path: "/ws/engines/lmstudio/installation.json"}
-	s.registry.Engines = append(s.registry.Engines, lmsEng)
-	s.checks.Engines[lmsEng.Name] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "lmstudio"}
-	s.engine, s.model, s.reasoningMode = lmsEng.Name, bigModel.Name, core.ReasoningModeOn
-	if got := strings.ReplaceAll(launchSummaryLine(s), ",", ""); strings.Contains(got, "32768") || strings.Contains(got, "8192") {
-		t.Fatalf("expected LM Studio launch summary to omit fabricated context, got %q", got)
+	omlxEng := core.EngineAsset{Name: "oMLX · 0.8.5", Family: "omlx", Kind: "local_installation", Path: "/ws/engines/omlx/installation.json"}
+	mlxDir := core.ModelAsset{Name: "Qwen3-4B-MLX", Path: "/models/Qwen3-4B-MLX", Format: "directory", QuantFormat: "mlx", Available: true, ContextLength: ptr(int64(65536))}
+	s.registry.Engines = append(s.registry.Engines, omlxEng)
+	s.registry.Models = append(s.registry.Models, mlxDir)
+	s.checks.Engines[omlxEng.Name] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "omlx"}
+	s.engine, s.model, s.reasoningMode = omlxEng.Name, mlxDir.Name, core.ReasoningModeOn
+	omlxSvc := runningStandaloneSvc("", mlxDir.Name, omlxEng.Name, "omlx", 32768, 48863)
+	omlxSvc.Model, omlxSvc.Pid = mlxDir.Path, 6152
+	s.managedServices = []core.EngineState{omlxSvc}
+	if reused, ok := s.reusableStandaloneService(mlxDir.Name, omlxEng.Name); !ok || reused.Pid != 6152 || reused.Endpoint != "http://127.0.0.1:48863" {
+		t.Fatalf("expected oMLX standalone service to be reusable, got ok=%v reused=%+v", ok, reused)
+	}
+	if got := launchSummaryLine(s); !strings.Contains(got, "oMLX") || !strings.Contains(strings.ReplaceAll(got, ",", ""), "32768") {
+		t.Fatalf("expected oMLX launch summary with 32768 context, got %q", got)
 	}
 }
 
@@ -148,7 +156,7 @@ func TestRefreshMaskSuppressesNonTerminalRunStateAndSyncsLiveSpeed(t *testing.T)
 }
 
 func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
-	families := []string{"llama-cpp", "vllm", "polystrata", "lmstudio", "mlx-lm", "ninfer"}
+	families := []string{"llama-cpp", "vllm", "polystrata", "omlx", "mlx-lm", "ninfer"}
 	modes := []string{"", core.ReasoningModeOff, core.ReasoningModeOn}
 	knownCtxTiers := []int64{0, 512, 4096, 8192, 16384, 32768, 65536, 131072, 262144}
 
@@ -177,8 +185,11 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 			kind, engPath = "local_installation", "/ws/engines/"+family+"/installation.json"
 		}
 		modelFormat := "gguf"
-		if family == "polystrata" {
+		switch family {
+		case "polystrata":
 			modelFormat = "strata_pack"
+		case "omlx", "mlx-lm", "vllm":
+			modelFormat = "directory"
 		}
 		eng := core.EngineAsset{Name: "eng-" + family, Family: family, Kind: kind, Backend: "metal", Path: engPath}
 		model := core.ModelAsset{Name: "TestModel.gguf", Path: "/models/TestModel.gguf", Format: modelFormat, Available: true, ContextLength: modelCtxPtr}
@@ -222,7 +233,7 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 			return false
 		}
 		reused, ok := s.reusableStandaloneService(model.Name, eng.Name)
-		nonReusable := family == "lmstudio" || family == "mlx-lm" || family == "ninfer"
+		nonReusable := family == "mlx-lm" || family == "ninfer"
 		effCtx := serviceCtx
 		if family == "polystrata" && effCtx <= 0 {
 			effCtx = polystrataMinReusableContextSize
@@ -240,11 +251,7 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 			return false
 		}
 		stripped := strings.ReplaceAll(launchSummaryLine(s), ",", "")
-		if family == "lmstudio" {
-			if strings.Contains(stripped, "32768") || strings.Contains(stripped, "8192") {
-				return false
-			}
-		} else if family != "polystrata" && !strings.Contains(stripped, strconv.FormatInt(wantSummaryCtx, 10)) {
+		if family != "polystrata" && !strings.Contains(stripped, strconv.FormatInt(wantSummaryCtx, 10)) {
 			return false
 		}
 		return true

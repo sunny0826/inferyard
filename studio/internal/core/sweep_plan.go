@@ -69,6 +69,8 @@ func SweepAxesForFamily(family string) []RunParamField {
 		return []RunParamField{SweepAxisContextSize, RunParamGPULayers, RunParamThreads, RunParamFlashAttn, RunParamKVCacheType}
 	case family == "vllm":
 		return []RunParamField{SweepAxisContextSize, RunParamGPUMemoryUtil, RunParamKVCacheDtype}
+	case family == "omlx":
+		return []RunParamField{SweepAxisContextSize, RunParamOMLXMaxConc, RunParamOMLXMemGuard}
 	}
 	return nil
 }
@@ -117,31 +119,27 @@ func isDecimalFloatLiteral(v string) bool {
 	return true
 }
 
-func ValidSweepValue(field RunParamField, v string) bool {
-	switch field {
-	case SweepAxisContextSize:
-		n, err := strconv.ParseInt(v, 10, 64)
-		return err == nil && n > 0
-	case RunParamGPULayers:
-		n, err := strconv.Atoi(v)
-		return err == nil && n >= -1
-	case RunParamThreads:
-		n, err := strconv.Atoi(v)
-		return err == nil && n > 0
-	case RunParamFlashAttn:
-		return v == "on" || v == "off"
-	case RunParamKVCacheType:
-		return v == "f16" || v == "q8_0" || v == "q4_0"
-	case RunParamGPUMemoryUtil:
+var sweepValueValidators = map[RunParamField]func(string) bool{
+	SweepAxisContextSize: func(v string) bool { n, err := strconv.ParseInt(v, 10, 64); return err == nil && n > 0 },
+	RunParamGPULayers:    func(v string) bool { n, err := strconv.Atoi(v); return err == nil && n >= -1 },
+	RunParamThreads:      func(v string) bool { n, err := strconv.Atoi(v); return err == nil && n > 0 },
+	RunParamFlashAttn:    func(v string) bool { return v == "on" || v == "off" },
+	RunParamKVCacheType:  func(v string) bool { return v == "f16" || v == "q8_0" || v == "q4_0" },
+	RunParamGPUMemoryUtil: func(v string) bool {
 		if !isDecimalFloatLiteral(v) {
 			return false
 		}
 		f, err := strconv.ParseFloat(v, 64)
 		return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 && f <= 1
-	case RunParamKVCacheDtype:
-		return v == "auto" || slices.Contains(vllmFP8CacheDtypes, v)
-	}
-	return false
+	},
+	RunParamKVCacheDtype: func(v string) bool { return v == "auto" || slices.Contains(vllmFP8CacheDtypes, v) },
+	RunParamOMLXMaxConc:  func(v string) bool { n, err := strconv.Atoi(v); return err == nil && n > 0 && n <= 128 },
+	RunParamOMLXMemGuard: func(v string) bool { return v == "safe" || v == "balanced" || v == "aggressive" },
+}
+
+func ValidSweepValue(field RunParamField, v string) bool {
+	fn, ok := sweepValueValidators[field]
+	return ok && fn(v)
 }
 
 func setSweepValue(p *RunParams, field RunParamField, v string) {
@@ -162,6 +160,10 @@ func setSweepValue(p *RunParams, field RunParamField, v string) {
 		p.GPUMemoryUtil = v
 	case RunParamKVCacheDtype:
 		p.KVCacheDtype = v
+	case RunParamOMLXMaxConc:
+		p.OMLXMaxConc = v
+	case RunParamOMLXMemGuard:
+		p.OMLXMemGuard = v
 	}
 }
 

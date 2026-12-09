@@ -47,6 +47,8 @@ func engineIconKind(name string) stateKind {
 	switch {
 	case hasAnySubstring(lower, "polystrata", "strata"):
 		return stateSuccess
+	case strings.Contains(lower, "omlx"):
+		return stateActive
 	case strings.Contains(lower, "mlx"):
 		return stateActive
 	case strings.Contains(lower, "llama"):

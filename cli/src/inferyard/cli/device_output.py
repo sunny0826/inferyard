@@ -64,7 +64,14 @@ def _display(line):
 from inferyard.contracts.engine_profiles import compute_backend_label
 
 _STATUS_ZH = {"inspected": "完成", "recommended": "完成", "blocked": "阻断", "error": "错误", "interrupted": "已取消"}
-_ENGINE_NAMES = {"polystrata": "PolyStrata", "mlx-lm": "mlx-lm", "vllm": "vLLM", "ninfer": "NInfer", "llama-cpp": "llama.cpp"}
+_ENGINE_NAMES = {
+    "polystrata": "PolyStrata",
+    "mlx-lm": "mlx-lm",
+    "vllm": "vLLM",
+    "omlx": "oMLX",
+    "ninfer": "NInfer",
+    "llama-cpp": "llama.cpp",
+}
 
 
 def _human(result):

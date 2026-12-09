@@ -7,10 +7,15 @@ import json
 import os
 import shutil
 import tempfile
+from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard import SCHEMA_VERSION
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 from inferyard.contracts.engine_profiles import (
     DIRECTORY_FAMILIES, LOCAL_FAMILIES, STRATA_SERVER_FAMILIES,
 )
@@ -28,7 +33,12 @@ __all__ = ["DETECT_DEFINITION", "build_installation", "detect_local_engines", "w
 
 DETECT_DEFINITION = "local-engine-detect.v1"
 _STANDARD_LLAMA_PATHS = (Path("/opt/homebrew/bin/llama-server"), Path("/usr/local/bin/llama-server"))
-_PYTHON_PACKAGE_FAMILIES = ("mlx-lm", "vllm")
+_STANDARD_OMLX_PATHS = (
+    Path("/Applications/oMLX.app/Contents/MacOS/omlx-cli"),
+    Path("/opt/homebrew/bin/omlx"),
+    Path("/usr/local/bin/omlx"),
+)
+_PYTHON_PACKAGE_FAMILIES = ("mlx-lm", "vllm", "omlx")
 _TOOL_VENV_ROOTS = (
     (".local", "share", "uv", "tools"), (".local", "pipx", "venvs"),
     ("Library", "Application Support", "pipx", "venvs"), (".venvs",), ("venvs",),
@@ -64,11 +74,47 @@ def _write_fd_fsync(fd: int, data: bytes) -> None:
         os.fsync(stream.fileno())
 
 
+def _resolve_declared_cwd(family: str, exe_path: Path, working_directory: str | Path | None) -> str:
+    if working_directory is None:
+        inferred = infer_polystrata_root(exe_path) if family in STRATA_SERVER_FAMILIES else None
+        cwd_resolved = inferred if inferred is not None else safe_resolve(exe_path.parent)
+        if cwd_resolved is None or not cwd_resolved.is_dir():
+            raise PreflightError("local_engine_cwd_invalid")
+        return str(cwd_resolved)
+    cwd_path = _require_path(working_directory, dir_error="local_engine_cwd_invalid")
+    if family in STRATA_SERVER_FAMILIES:
+        cwd_path = safe_resolve(normalize_polystrata_root(cwd_path)) or cwd_path
+    return os.path.normpath(str(cwd_path))
+
+
+def _resolve_declared_runtime_roots(
+    family: str,
+    exe_path: Path,
+    declared_cwd: str,
+    runtime_roots: list[str | Path] | tuple[str | Path, ...] | None,
+    *,
+    is_python_dir_family: bool,
+) -> list[str]:
+    if runtime_roots is not None:
+        return [os.path.normpath(str(item)) for item in runtime_roots]
+    if is_python_dir_family:
+        is_venv = (exe_path.parent.parent / "pyvenv.cfg").is_file() or exe_path.parent.name in ("bin", "Scripts")
+        root_resolved = safe_resolve(exe_path.parent.parent if is_venv else exe_path.parent)
+        if root_resolved is None or not root_resolved.is_dir():
+            raise PreflightError("local_engine_runtime_root_invalid")
+        return [str(root_resolved)]
+    if family in STRATA_SERVER_FAMILIES:
+        return polystrata_runtime_roots(Path(declared_cwd), exe_path)
+    if (resolved_exe := safe_resolve(exe_path)) is None:
+        raise PreflightError("local_engine_locator_missing")
+    return _binary_runtime_roots(exe_path, resolved_exe)
+
+
 def build_installation(
     family: str, executable: str | Path, *, working_directory: str | Path | None = None,
     runtime_roots: list[str | Path] | tuple[str | Path, ...] | None = None,
-    models_root: str | Path | None = None, data_dir: str | Path | None = None,
-) -> dict:
+    data_dir: str | Path | None = None,
+) -> JSONRecord:
     """Build and validate a local-engine-installation.v1 declaration dict."""
     if family not in LOCAL_FAMILIES:
         raise PreflightError("local_engine_direct_family_invalid")
@@ -78,52 +124,28 @@ def build_installation(
     if not exe_path.is_file():
         raise PreflightError("local_engine_executable_invalid")
 
-    if family in DIRECTORY_FAMILIES or family in STRATA_SERVER_FAMILIES:
+    is_python_dir_family = family in DIRECTORY_FAMILIES and (
+        family != "omlx" or is_python_binary_name(exe_path.name.lower())
+    )
+    if is_python_dir_family or family in STRATA_SERVER_FAMILIES:
         if (parent_resolved := safe_resolve(exe_path.parent)) is None:
             raise PreflightError("local_engine_locator_missing")
         declared_executable = os.path.normpath(str(parent_resolved / exe_path.name))
     else:
         declared_executable = os.path.normpath(str(exe_path))
 
-    if working_directory is None:
-        inferred = infer_polystrata_root(exe_path) if family in STRATA_SERVER_FAMILIES else None
-        cwd_resolved = inferred if inferred is not None else safe_resolve(exe_path.parent)
-        if cwd_resolved is None or not cwd_resolved.is_dir():
-            raise PreflightError("local_engine_cwd_invalid")
-        declared_cwd = str(cwd_resolved)
-    else:
-        cwd_path = _require_path(working_directory, dir_error="local_engine_cwd_invalid")
-        if family in STRATA_SERVER_FAMILIES:
-            cwd_path = safe_resolve(normalize_polystrata_root(cwd_path)) or cwd_path
-        declared_cwd = os.path.normpath(str(cwd_path))
-
-    if runtime_roots is not None:
-        declared_roots = [os.path.normpath(str(item)) for item in runtime_roots]
-    elif family in DIRECTORY_FAMILIES:
-        is_venv = (exe_path.parent.parent / "pyvenv.cfg").is_file() or exe_path.parent.name in ("bin", "Scripts")
-        root_resolved = safe_resolve(exe_path.parent.parent if is_venv else exe_path.parent)
-        if root_resolved is None or not root_resolved.is_dir():
-            raise PreflightError("local_engine_runtime_root_invalid")
-        declared_roots = [str(root_resolved)]
-    elif family in STRATA_SERVER_FAMILIES:
-        declared_roots = polystrata_runtime_roots(Path(declared_cwd), exe_path)
-    else:
-        if (resolved_exe := safe_resolve(exe_path)) is None:
-            raise PreflightError("local_engine_locator_missing")
-        declared_roots = _binary_runtime_roots(exe_path, resolved_exe)
-
-    if (family == "lmstudio") != (models_root is not None):
-        raise PreflightError("local_engine_models_root_required_for_lmstudio_only")
+    declared_cwd = _resolve_declared_cwd(family, exe_path, working_directory)
+    declared_roots = _resolve_declared_runtime_roots(
+        family, exe_path, declared_cwd, runtime_roots, is_python_dir_family=is_python_dir_family
+    )
     if data_dir is not None and family not in STRATA_SERVER_FAMILIES:
         raise PreflightError("local_engine_data_dir_polystrata_only")
 
-    payload: dict = {
+    payload: JSONRecord = {
         "schema_version": SCHEMA_VERSION, "definition": "local-engine-installation.v1",
         "family": family, "executable": declared_executable,
         "working_directory": declared_cwd, "runtime_roots": declared_roots, "environment": {},
     }
-    if models_root is not None:
-        payload["models_root"] = os.path.normpath(str(_require_path(models_root, dir_error="local_engine_runtime_root_invalid")))
     if data_dir is not None:
         payload["data_dir"] = os.path.normpath(str(_require_path(data_dir, dir_error="local_engine_data_dir_invalid")))
     return description(payload)
@@ -211,6 +233,8 @@ def _has_package_in_site(site: Path, family: str) -> bool:
                 site / "vllm" / "__init__.py",
             )
         )
+    if family == "omlx":
+        return (site / "omlx" / "cli.py").is_file() or (site / "omlx" / "__init__.py").is_file()
     return False
 
 
@@ -244,7 +268,7 @@ def vllm_venv_supports_metal(executable: Path | str) -> bool | None:
 
 
 def _probe_python_venv(
-    venv_dir: Path, seen: set[tuple[str, str]], out: list[dict], *, preferred_python: Path | None = None
+    venv_dir: Path, seen: set[tuple[str, str]], out: list[JSONRecord], *, preferred_python: Path | None = None
 ) -> None:
     resolved = safe_resolve(venv_dir)
     if resolved is None or not resolved.is_dir():
@@ -259,11 +283,11 @@ def _probe_python_venv(
         seen.add(key)
         out.append({
             "family": family, "executable": str(python_exec), "working_directory": str(resolved),
-            "runtime_roots": [str(resolved)], "models_root": None, "label": f"{family} · {resolved.name} ({resolved})",
+            "runtime_roots": [str(resolved)], "label": f"{family} · {resolved.name} ({resolved})",
         })
 
 
-def _shebang_venv(script_path: Path) -> Path | None:
+def _shebang_venv_target(script_path: Path) -> tuple[Path, Path] | None:
     try:
         if not script_path.is_file():
             return None
@@ -273,48 +297,79 @@ def _shebang_venv(script_path: Path) -> Path | None:
             return None
         interp = Path(first_line[2:].decode("utf-8", errors="ignore").strip().split()[0])
         if interp.is_absolute():
-            return next((c for c in (interp.parent.parent, interp.parent) if _is_python_env_dir(c)), None)
+            venv_dir = next((c for c in (interp.parent.parent, interp.parent) if _is_python_env_dir(c)), None)
+            if venv_dir is not None:
+                return venv_dir, interp
     except (OSError, IndexError):
         return None
     return None
 
 
-def _collect_extra_targets(extra_paths: tuple | list) -> tuple[list[Path], list[Path], list[tuple[Path, Path | None]]]:
-    llama_paths, lms_paths, venv_targets = [], [], []
+def _shebang_venv(script_path: Path) -> Path | None:
+    found = _shebang_venv_target(script_path)
+    return found[0] if found is not None else None
+
+
+def _collect_extra_file(
+    path: Path, llama_paths: list[Path], omlx_paths: list[Path], venv_targets: list[tuple[Path, Path | None]]
+) -> None:
+    name = path.name.lower()
+    if name == "llama-server":
+        llama_paths.append(path)
+    elif name in ("omlx", "omlx-cli"):
+        omlx_paths.append(path)
+    elif is_python_binary_name(name):
+        venv_targets.append((_env_root_for_python(path), path))
+    elif _is_python_env_dir(path.parent.parent):
+        venv_targets.append((path.parent.parent, None))
+    elif _is_python_env_dir(path.parent):
+        venv_targets.append((path.parent, None))
+
+
+def _collect_extra_dir(
+    path: Path, llama_paths: list[Path], omlx_paths: list[Path], venv_targets: list[tuple[Path, Path | None]]
+) -> None:
+    if _is_python_env_dir(path):
+        venv_targets.append((path, None))
+        return
+    for rel, dest in (("llama-server", llama_paths), ("omlx", omlx_paths), ("omlx-cli", omlx_paths)):
+        dest.extend(p for p in (path / rel, path / "bin" / rel) if p.is_file())
+    if (app_cli := path / "Contents" / "MacOS" / "omlx-cli").is_file():
+        omlx_paths.append(app_cli)
+    for py_cand in (path / "python", path / "bin" / "python", path / "Scripts" / "python.exe", path / "python.exe"):
+        if py_cand.is_file() and _is_python_env_dir(env_root := _env_root_for_python(py_cand)):
+            venv_targets.append((env_root, py_cand))
+    venv_targets.extend((child, None) for child in child_dirs(path) if _is_python_env_dir(child))
+
+
+def _collect_extra_targets(
+    extra_paths: Sequence[str | Path],
+) -> tuple[list[Path], list[Path], list[tuple[Path, Path | None]]]:
+    llama_paths: list[Path] = []
+    omlx_paths: list[Path] = []
+    venv_targets: list[tuple[Path, Path | None]] = []
     for raw in extra_paths:
         if not raw:
             continue
         path = Path(raw)
         if path.is_file():
-            name = path.name.lower()
-            if name == "llama-server":
-                llama_paths.append(path)
-            elif name == "lms":
-                lms_paths.append(path)
-            elif is_python_binary_name(name):
-                venv_targets.append((_env_root_for_python(path), path))
-            elif _is_python_env_dir(path.parent.parent):
-                venv_targets.append((path.parent.parent, None))
-            elif _is_python_env_dir(path.parent):
-                venv_targets.append((path.parent, None))
+            _collect_extra_file(path, llama_paths, omlx_paths, venv_targets)
         elif path.is_dir():
-            if _is_python_env_dir(path):
-                venv_targets.append((path, None))
-                continue
-            for rel, dest in (("llama-server", llama_paths), ("lms", lms_paths)):
-                dest.extend(p for p in (path / rel, path / "bin" / rel) if p.is_file())
-            for py_cand in (path / "python", path / "bin" / "python", path / "Scripts" / "python.exe", path / "python.exe"):
-                if py_cand.is_file() and _is_python_env_dir(env_root := _env_root_for_python(py_cand)):
-                    venv_targets.append((env_root, py_cand))
-            venv_targets.extend((child, None) for child in child_dirs(path) if _is_python_env_dir(child))
-    return llama_paths, lms_paths, venv_targets
+            _collect_extra_dir(path, llama_paths, omlx_paths, venv_targets)
+    return llama_paths, omlx_paths, venv_targets
+
+
+def _omlx_script_venv(path: Path, resolved: Path) -> tuple[Path, Path | None] | None:
+    for cand in (path, resolved):
+        if (cand.parent.parent / "pyvenv.cfg").is_file():
+            return cand.parent.parent, None
+    return _shebang_venv_target(path) or _shebang_venv_target(resolved)
 
 
 def _scan_standalone_family(
-    family: str, paths: list[Path], which_name: str, seen: set[tuple[str, str]], out: list[dict], *,
-    models_root: str | None = None,
+    family: str, paths: list[Path], which_name: str | None, seen: set[tuple[str, str]], out: list[JSONRecord],
 ) -> None:
-    if which_path := shutil.which(which_name):
+    if which_name and (which_path := shutil.which(which_name)):
         paths = [*paths, Path(which_path)]
     for path in paths:
         if (resolved := _is_standalone_executable(path)) is None or (key := (family, str(resolved))) in seen:
@@ -322,39 +377,73 @@ def _scan_standalone_family(
         seen.add(key)
         out.append({
             "family": family, "executable": str(resolved), "working_directory": str(resolved.parent),
-            "runtime_roots": _binary_runtime_roots(path, resolved), "models_root": models_root,
+            "runtime_roots": _binary_runtime_roots(path, resolved),
             "label": f"{family} · {resolved}",
         })
 
 
-def detect_local_engines(extra_paths=()) -> dict:
+def _collect_which_venv_targets() -> list[tuple[Path, Path | None]]:
+    targets: list[tuple[Path, Path | None]] = []
+    for tool_cmd in ("mlx_lm.server", "vllm", "omlx"):
+        if not (cmd_path := shutil.which(tool_cmd)):
+            continue
+        cmd = Path(cmd_path)
+        if (cmd.parent.parent / "pyvenv.cfg").is_file():
+            targets.append((cmd.parent.parent, None))
+        elif shebang_target := _shebang_venv_target(cmd):
+            targets.append(shebang_target)
+    return targets
+
+
+def _partition_omlx_candidates(
+    home: Path, extra_omlx: list[Path], venv_targets: list[tuple[Path, Path | None]]
+) -> tuple[list[Path], list[tuple[Path, Path]]]:
+    raw_paths: list[Path] = [home / ".omlx" / "bin" / "omlx", *_STANDARD_OMLX_PATHS, *extra_omlx]
+    for cmd_name in ("omlx", "omlx-cli"):
+        if which_path := shutil.which(cmd_name):
+            raw_paths.append(Path(which_path))
+    standalone: list[Path] = []
+    deferred: list[tuple[Path, Path]] = []
+    for omlx_path in raw_paths:
+        if (resolved := _is_standalone_executable(omlx_path)) is None:
+            continue
+        if (venv_target := _omlx_script_venv(omlx_path, resolved)) is not None:
+            venv_targets.append(venv_target)
+            deferred.append((omlx_path, venv_target[0]))
+        else:
+            standalone.append(omlx_path)
+    return standalone, deferred
+
+
+def _unresolved_deferred_omlx(deferred: list[tuple[Path, Path]], seen_venvs: set[tuple[str, str]]) -> list[Path]:
+    fallback: list[Path] = []
+    for omlx_path, venv_root in deferred:
+        resolved_venv = safe_resolve(venv_root)
+        if resolved_venv is None or ("omlx", str(resolved_venv)) not in seen_venvs:
+            fallback.append(omlx_path)
+    return fallback
+
+
+def detect_local_engines(extra_paths: Sequence[str | Path] = ()) -> JSONRecord:
     """Probe common macOS/Unix local engine installations read-only."""
     home, cwd, extra_tuple = Path.home(), Path.cwd(), tuple(extra_paths or ())
-    extra_llama, extra_lms, extra_venvs = _collect_extra_targets(extra_tuple)
-    candidates: list[dict] = []
+    extra_llama, extra_omlx, extra_venvs = _collect_extra_targets(extra_tuple)
+    candidates: list[JSONRecord] = []
     seen_binaries: set[tuple[str, str]] = set()
     _scan_standalone_family("llama-cpp", [*_STANDARD_LLAMA_PATHS, *extra_llama], "llama-server", seen_binaries, candidates)
-    lmstudio_models_dir = home / ".lmstudio" / "models"
-    _scan_standalone_family(
-        "lmstudio", [home / ".lmstudio" / "bin" / "lms", *extra_lms], "lms", seen_binaries, candidates,
-        models_root=str(lmstudio_models_dir.resolve()) if lmstudio_models_dir.is_dir() else None,
-    )
     venv_targets: list[tuple[Path, Path | None]] = [
         *extra_venvs,
         *((Path(v), None) for k in ("VIRTUAL_ENV", "CONDA_PREFIX") if (v := os.environ.get(k))),
         (cwd / ".venv", None), (cwd / "venv", None),
         *((child, None) for parts in _TOOL_VENV_ROOTS for child in child_dirs(home.joinpath(*parts))),
+        *_collect_which_venv_targets(),
     ]
-    for tool_cmd in ("mlx_lm.server", "vllm"):
-        if cmd_path := shutil.which(tool_cmd):
-            cmd = Path(cmd_path)
-            if (cmd.parent.parent / "pyvenv.cfg").is_file():
-                venv_targets.append((cmd.parent.parent, None))
-            elif shebang_root := _shebang_venv(cmd):
-                venv_targets.append((shebang_root, None))
+    standalone_omlx, deferred_omlx = _partition_omlx_candidates(home, extra_omlx, venv_targets)
     seen_venvs: set[tuple[str, str]] = set()
     for venv_dir, preferred in venv_targets:
         _probe_python_venv(venv_dir, seen_venvs, candidates, preferred_python=preferred)
+    standalone_omlx.extend(_unresolved_deferred_omlx(deferred_omlx, seen_venvs))
+    _scan_standalone_family("omlx", standalone_omlx, None, seen_binaries, candidates)
     seen_polystrata: set[tuple[str, str]] = set()
     for ps_root, preferred in collect_polystrata_targets(extra_tuple, home, cwd):
         probe_polystrata_root(ps_root, seen_polystrata, candidates, preferred_python=preferred)

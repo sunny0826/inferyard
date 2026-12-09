@@ -38,6 +38,8 @@ func (s *viewState) serviceParamsEngineFamily(engineName string) string {
 	switch {
 	case strings.Contains(lower, "vllm"):
 		return "vllm"
+	case strings.Contains(lower, "omlx"):
+		return "omlx"
 	case strings.Contains(lower, "mlx"):
 		return "mlx-lm"
 	case strings.Contains(lower, "polystrata"):
@@ -53,7 +55,7 @@ func (s *viewState) serviceParamsEngineFamily(engineName string) string {
 
 func serviceParamsFormatKeyForFamily(family string) string {
 	switch strings.TrimSpace(family) {
-	case "mlx-lm":
+	case "mlx-lm", "omlx":
 		return "services.params.format.mlx"
 	case "vllm":
 		return "services.params.format.hf"
@@ -69,9 +71,6 @@ func serviceParamsFormatKeyForFamily(family string) string {
 }
 
 func (s *viewState) isStandaloneEngineUsable(eng core.EngineAsset) bool {
-	if eng.Family == "lmstudio" {
-		return false
-	}
 	return s.remoteView() || s.eligibility(eng.Name).State == core.EngineCheckEligible
 }
 
@@ -109,7 +108,7 @@ func standaloneEngineFamilyPriority(family string) int {
 	switch strings.TrimSpace(family) {
 	case "", "llama-cpp":
 		return 0
-	case "mlx-lm":
+	case "mlx-lm", "omlx":
 		return 1
 	case "vllm":
 		return 2
@@ -182,7 +181,9 @@ func drawerRunParams(st *serviceParamsDrawerState, userExtra []string) core.RunP
 	return core.RunParams{
 		FlashAttn: pick(st.flashAttn, "on", ""), KVCacheType: st.kvCacheType, ParallelSlots: st.parallelSlots,
 		GPUMemoryUtil: st.vllmMemUtil, TensorParallel: st.vllmTP, KVCacheDtype: st.vllmKVDtype, MaxNumSeqs: st.vllmMaxSeqs,
-		MaxTokens: st.mlxMaxTokens, ExtraArgs: userExtra,
+		MaxTokens: st.mlxMaxTokens, OMLXMaxConc: st.omlxMaxConc, OMLXMemGuard: st.omlxMemGuard,
+		OMLXHotCache: st.omlxHotCache, OMLXSSDCache: st.omlxSSDCache, OMLXNoCache: pick(st.omlxNoCache, "on", ""),
+		ExtraArgs: userExtra,
 	}
 }
 
@@ -190,6 +191,7 @@ func setDrawerTuning(st *serviceParamsDrawerState, p core.RunParams) {
 	st.flashAttn, st.kvCacheType, st.parallelSlots = p.FlashAttn == "on", p.KVCacheType, p.ParallelSlots
 	st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs = p.GPUMemoryUtil, p.TensorParallel, p.KVCacheDtype, p.MaxNumSeqs
 	st.mlxMaxTokens = p.MaxTokens
+	st.omlxMaxConc, st.omlxMemGuard, st.omlxHotCache, st.omlxSSDCache, st.omlxNoCache = p.OMLXMaxConc, p.OMLXMemGuard, p.OMLXHotCache, p.OMLXSSDCache, p.OMLXNoCache == "on"
 }
 
 func extractStructuredTuningFromExtraArgs(st *serviceParamsDrawerState, family string, extra []string) string {
@@ -335,12 +337,45 @@ func renderLlamaTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt
 	})
 }
 
+func renderOMLXTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt string) {
+	t := tokens(c)
+	vStack(c, t.Density.Row, func() {
+		prevConc, prevGuard, prevHot, prevSSD, prevNoCache := st.omlxMaxConc, st.omlxMemGuard, st.omlxHotCache, st.omlxSSDCache, st.omlxNoCache
+		segmentedField(c, tr(c, "common.max_concurrency"), "", &st.omlxMaxConc, []components.NativeSelectOption[string]{
+			{Value: "", Label: defOpt}, {Value: "1", Label: "1"}, {Value: "4", Label: "4"}, {Value: "8", Label: "8"}, {Value: "16", Label: "16"},
+		})
+		segmentedField(c, tr(c, "services.params.omlx_mem_guard_label"), "", &st.omlxMemGuard, []components.NativeSelectOption[string]{
+			{Value: "", Label: defOpt},
+			{Value: "safe", Label: tr(c, "services.params.omlx_mem_guard_safe")},
+			{Value: "balanced", Label: tr(c, "services.params.omlx_mem_guard_balanced")},
+			{Value: "aggressive", Label: tr(c, "services.params.omlx_mem_guard_aggressive")},
+		})
+		segmentedField(c, tr(c, "services.params.omlx_hot_cache_label"), "", &st.omlxHotCache, []components.NativeSelectOption[string]{
+			{Value: "", Label: defOpt}, {Value: "2GB", Label: "2GB"}, {Value: "4GB", Label: "4GB"}, {Value: "8GB", Label: "8GB"}, {Value: "16GB", Label: "16GB"},
+		})
+		segmentedField(c, tr(c, "services.params.omlx_ssd_cache_label"), "", &st.omlxSSDCache, []components.NativeSelectOption[string]{
+			{Value: "", Label: defOpt}, {Value: "0", Label: tr(c, "services.params.omlx_ssd_cache_off")}, {Value: "10GB", Label: "10GB"}, {Value: "20GB", Label: "20GB"}, {Value: "50GB", Label: "50GB"},
+		})
+		labeledCheckboxRow(c, tr(c, "services.params.omlx_no_cache_label"), tr(c, "services.params.omlx_no_cache_desc"), &st.omlxNoCache)
+		if st.omlxMaxConc != prevConc || st.omlxMemGuard != prevGuard || st.omlxHotCache != prevHot || st.omlxSSDCache != prevSSD || st.omlxNoCache != prevNoCache {
+			st.tier = serviceParamsTierCustom
+		}
+	})
+}
+
 func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 	t, st := tokens(c), &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
 	collapseReveal(c, "service-engine-tuning", !inferyard.IsStrataServerFamily(family) && family != "ninfer", t.Density.Row, func() {
-		sectionTitleKey := pick(family == "vllm", "services.params.tuning.vllm_title",
-			pick(family == "mlx-lm", "services.params.tuning.mlx_title", "services.params.tuning.llama_title"))
+		sectionTitleKey := "services.params.tuning.llama_title"
+		switch family {
+		case "vllm":
+			sectionTitleKey = "services.params.tuning.vllm_title"
+		case "mlx-lm":
+			sectionTitleKey = "services.params.tuning.mlx_title"
+		case "omlx":
+			sectionTitleKey = "services.params.tuning.omlx_title"
+		}
 		ui.Column(c.Key("service-engine-tuning-card")).FillWidth().
 			Padding(t.Density.Stack).Radius(t.Radius.Inset).Gap(t.Density.Row).
 			Border(1, t.Color.BorderSubtle).Transition(sizeHeightTransition(c)).Children(func() {
@@ -349,6 +384,8 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 			switch family {
 			case "vllm":
 				renderVllmTuningFields(c, st, defOpt)
+			case "omlx":
+				renderOMLXTuningFields(c, st, defOpt)
 			case "mlx-lm":
 				prevTok := st.mlxMaxTokens
 				segmentedField(c, tr(c, "services.params.mlx_max_tokens_label"), "", &st.mlxMaxTokens, []components.NativeSelectOption[string]{

@@ -81,7 +81,9 @@ def test_vllm_startup_defaults_to_040_gpu_memory_utilization() -> None:
 
     inst = {"family": "vllm", "working_directory": "/tmp"}
     for backend in ("cpu", "metal"):
-        args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857, backend=backend)
+        args, _ = launch.startup(
+            inst, "/tmp/model", "m", 8192, 48857, options=launch.StartupOptions(backend=backend)
+        )
         assert args.count("--gpu-memory-utilization") == 1, args
         assert args[args.index("--gpu-memory-utilization") + 1] == "0.40", args
     default_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857)
@@ -98,10 +100,14 @@ def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
     from inferyard.platforms import device_macos
 
     inst = {"family": "vllm", "working_directory": "/tmp"}
-    cpu_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857, backend="cpu")
+    cpu_args, _ = launch.startup(
+        inst, "/tmp/model", "m", 8192, 48857, options=launch.StartupOptions(backend="cpu")
+    )
     assert "--enforce-eager" in cpu_args
 
-    metal_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857, backend="metal")
+    metal_args, _ = launch.startup(
+        inst, "/tmp/model", "m", 8192, 48857, options=launch.StartupOptions(backend="metal")
+    )
     assert "--enforce-eager" not in metal_args
 
     def fail_probe(*_args: object, **_kwargs: object) -> tuple[str | None, str | None]:
@@ -114,7 +120,7 @@ def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setenv("PATH", "")
     linux_standalone, _ = launch.startup(
-        inst, "/tmp/model", "m", 8192, 48857, standalone=True
+        inst, "/tmp/model", "m", 8192, 48857, options=launch.StartupOptions(standalone=True)
     )
     assert "--enforce-eager" not in linux_standalone
 
@@ -127,7 +133,7 @@ def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
         else (None, "probe_timeout"),
     )
     timeout_standalone, _ = launch.startup(
-        inst, "/tmp/model", "m", 8192, 48857, standalone=True
+        inst, "/tmp/model", "m", 8192, 48857, options=launch.StartupOptions(standalone=True)
     )
     assert "--enforce-eager" not in timeout_standalone
 
@@ -149,7 +155,7 @@ def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
         else (metal_profiler, None),
     )
     darwin_metal, _ = launch.startup(
-        inst, "/tmp/model", "m", 8192, 48857, standalone=True
+        inst, "/tmp/model", "m", 8192, 48857, options=launch.StartupOptions(standalone=True)
     )
     assert "--enforce-eager" not in darwin_metal
 
@@ -164,6 +170,6 @@ def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
         else (vm_profiler, None),
     )
     darwin_vm, _ = launch.startup(
-        inst, "/tmp/model", "m", 8192, 48857, standalone=True
+        inst, "/tmp/model", "m", 8192, 48857, options=launch.StartupOptions(standalone=True)
     )
     assert "--enforce-eager" in darwin_vm

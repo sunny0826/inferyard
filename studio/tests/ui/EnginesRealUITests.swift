@@ -40,8 +40,7 @@ final class EnginesRealUITests: StudioUITestCase {
         click("引擎")
         expectText("已安装的引擎", timeout: 20)
         expectText("可下载引擎", timeout: 15)
-        expectText("外部应用", timeout: 15)
-        expectText("LM Studio", timeout: 15)
+        expectText("oMLX", timeout: 15)
 
         wait("All staged engines finish initial verification", timeout: 90) {
             self.textExists("已核验") && !self.textExists("核验中") && !self.anyTextContains("正在核验")

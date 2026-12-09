@@ -76,7 +76,7 @@ func remoteDownloadStageText(dl core.RemoteDownloadTask) string {
 }
 
 func isDirectoryStarterOption(opt starterOption) bool {
-	return opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm"
+	return opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "omlx" || opt.Engine == "vllm"
 }
 
 func (s *viewState) isRemoteStarterOptionReady(assets inferyard.AssetScan, opt starterOption, reqTitle, reqSourceURL string) bool {

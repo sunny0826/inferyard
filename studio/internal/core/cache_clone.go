@@ -268,7 +268,6 @@ func cloneCandidateDescription(d inferyard.CandidateDescription) inferyard.Candi
 	out.Launch.Argv = slices.Clone(d.Launch.Argv)
 	out.Launch.WorkingDirectory = cloneValPtr(d.Launch.WorkingDirectory)
 	out.Launch.Environment = maps.Clone(d.Launch.Environment)
-	out.Launch.BackgroundArgv = slices.Clone(d.Launch.BackgroundArgv)
 	out.Assets.Installation = cloneValPtr(d.Assets.Installation)
 	out.Assets.Engine = cloneValPtr(d.Assets.Engine)
 	return out

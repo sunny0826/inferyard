@@ -49,107 +49,140 @@ func prepareLocalCombination(ctx context.Context, service *core.Service, request
 	return result, nil
 }
 
-func runLocalBenchmarkFlow(ctx context.Context, backend benchmarkBackend, result startChainResult, names []string, bindings *benchmarkBindings, announce func(string), queued func([]string), report func([]string, string)) *core.ApiError {
-	local, ok := backend.(localBenchmarkBackend)
-	if !ok || bindings == nil {
-		return core.Err("invalid_request")
-	}
-	if bindings.completed == nil {
-		bindings.completed = map[string]string{}
-	}
+type benchmarkFlowRequest struct {
+	backend  benchmarkBackend
+	result   startChainResult
+	names    []string
+	bindings *benchmarkBindings
+	announce func(string)
+	queued   func([]string)
+	report   func([]string, string)
+}
+
+func pendingLocalCandidates(ctx context.Context, local localBenchmarkBackend, result startChainResult, bindings *benchmarkBindings) ([]core.CandidateRun, *core.ApiError) {
 	var candidates []core.CandidateRun
 	for _, candidate := range result.localCandidates {
 		if bindings.completed[candidate.Bundle] == "" {
 			candidates = append(candidates, candidate)
 		}
 	}
-	initial := result.existingService
-	if bindings.localTasks != nil && len(candidates) > 0 {
-		if result.localRequest == nil {
-			return core.Err("candidate_mismatch")
+	if bindings.localTasks == nil || len(candidates) == 0 {
+		return candidates, nil
+	}
+	if result.localRequest == nil {
+		return nil, core.Err("candidate_mismatch")
+	}
+	request := *result.localRequest
+	request.Bundles = nil
+	for _, candidate := range candidates {
+		request.Bundles = append(request.Bundles, candidate.Bundle)
+	}
+	return local.PrepareLocalCandidates(ctx, request)
+}
+
+func candidateTaskCompleted(task core.RunTask) bool {
+	return task.State == "done" && task.Error == nil && task.Exit != nil &&
+		task.Exit.ExitCode == 0 && emptyText(task.Exit.Completeness) == "complete" && emptyText(task.RunPath) != ""
+}
+
+func isHigherPriorityFailure(e, best *core.ApiError, bundleOrder, bestOrder int) bool {
+	if best == nil {
+		return true
+	}
+	rank, bestRank := causeRank(e), causeRank(best)
+	return rank > bestRank || (rank == bestRank && bundleOrder < bestOrder)
+}
+
+func inspectLocalCandidateTasks(tasks []core.RunTask, bindings *benchmarkBindings, order map[string]int) (remaining int, stopped *core.ApiError, stoppedBundle string) {
+	remaining, stoppedOrder := len(bindings.localTasks), 0
+	for _, task := range tasks {
+		bundle, found := bindings.localTasks[task.TaskId]
+		if !found || !terminal(task.State) {
+			continue
 		}
-		request := *result.localRequest
-		request.Bundles = nil
-		for _, candidate := range candidates {
-			request.Bundles = append(request.Bundles, candidate.Bundle)
+		remaining--
+		if candidateTaskCompleted(task) {
+			bindings.completed[bundle] = *task.RunPath
+			continue
 		}
-		if candidates[0].Family != "lmstudio" {
-			var failure *core.ApiError
-			if candidates, failure = local.PrepareLocalCandidates(ctx, request); failure != nil {
-				return failure
+		e := task.Error
+		if e == nil {
+			e = core.Err("run_incomplete")
+		}
+		if isHigherPriorityFailure(e, stopped, order[bundle], stoppedOrder) {
+			stopped, stoppedBundle, stoppedOrder = e, bundle, order[bundle]
+		}
+	}
+	return max(remaining, 0), stopped, stoppedBundle
+}
+
+func awaitLocalCandidateRuns(ctx context.Context, backend benchmarkBackend, names []string, bindings *benchmarkBindings) *core.ApiError {
+	order := make(map[string]int, len(names))
+	for i, name := range names {
+		order[name] = i
+	}
+	var wake <-chan struct{}
+	if svc, ok := backend.(*core.Service); ok && svc != nil && svc.Bus != nil {
+		var unsub func()
+		wake, unsub, _ = svc.Bus.Subscribe()
+		defer unsub()
+	}
+	for {
+		remaining, stopped, stoppedBundle := inspectLocalCandidateTasks(backend.RunTasks(), bindings, order)
+		if remaining == 0 {
+			if stopped != nil {
+				bindings.failedBundle = stoppedBundle
+				return stopped
 			}
-		} else {
-			initial = nil
+			return nil
 		}
+		if !waitRunEventOrTick(ctx, wake) {
+			return core.Err("cancelled")
+		}
+	}
+}
+
+func runLocalBenchmarkFlow(ctx context.Context, flow benchmarkFlowRequest) *core.ApiError {
+	local, ok := flow.backend.(localBenchmarkBackend)
+	if !ok || flow.bindings == nil {
+		return core.Err("invalid_request")
+	}
+	if flow.bindings.completed == nil {
+		flow.bindings.completed = map[string]string{}
+	}
+	candidates, failure := pendingLocalCandidates(ctx, local, flow.result, flow.bindings)
+	if failure != nil {
+		return failure
 	}
 	if len(candidates) > 0 {
-		announce("run")
-		tasks, failure := local.StartCandidateRuns(core.CandidateRunsRequest{
+		flow.announce("run")
+		tasks, startErr := local.StartCandidateRuns(core.CandidateRunsRequest{
 			Candidates: candidates, AllowSingleBundle: len(candidates) == 1,
-			ExistingService: initial, InitialExclusivity: bindings.initialExclusivity,
+			ExistingService: flow.result.existingService, InitialExclusivity: flow.bindings.initialExclusivity,
 		})
-		if failure != nil {
-			return failure
+		if startErr != nil {
+			return startErr
 		}
-		bindings.localTasks = map[string]string{}
+		flow.bindings.localTasks = map[string]string{}
 		ids := make([]string, 0, len(tasks))
 		for _, task := range tasks {
-			bindings.localTasks[task.TaskId] = emptyText(task.Bundle)
+			flow.bindings.localTasks[task.TaskId] = emptyText(task.Bundle)
 			ids = append(ids, task.TaskId)
 		}
-		queued(ids)
-		order := make(map[string]int, len(names))
-		for i, name := range names {
-			order[name] = i
-		}
-		var wake <-chan struct{}
-		if svc, ok := backend.(*core.Service); ok && svc != nil && svc.Bus != nil {
-			var unsub func()
-			wake, unsub, _ = svc.Bus.Subscribe()
-			defer unsub()
-		}
-		for {
-			remaining, stopped, stoppedBundle, stoppedOrder := len(bindings.localTasks), (*core.ApiError)(nil), "", 0
-			for _, task := range backend.RunTasks() {
-				bundle, found := bindings.localTasks[task.TaskId]
-				if !found || !terminal(task.State) {
-					continue
-				}
-				remaining--
-				if task.State == "done" && task.Error == nil && task.Exit != nil && task.Exit.ExitCode == 0 && emptyText(task.Exit.Completeness) == "complete" && emptyText(task.RunPath) != "" {
-					bindings.completed[bundle] = *task.RunPath
-					continue
-				}
-				e := task.Error
-				if e == nil {
-					e = core.Err("run_incomplete")
-				}
-				rank, best := causeRank(e), causeRank(stopped)
-				if stopped == nil || rank > best || (rank == best && order[bundle] < stoppedOrder) {
-					stopped, stoppedBundle, stoppedOrder = e, bundle, order[bundle]
-				}
-			}
-			if max(remaining, 0) == 0 {
-				if stopped != nil {
-					bindings.failedBundle = stoppedBundle
-					return stopped
-				}
-				break
-			}
-			if !waitRunEventOrTick(ctx, wake) {
-				return core.Err("cancelled")
-			}
+		flow.queued(ids)
+		if waitErr := awaitLocalCandidateRuns(ctx, flow.backend, flow.names, flow.bindings); waitErr != nil {
+			return waitErr
 		}
 	}
-	paths := make([]string, 0, len(names))
-	for _, name := range names {
-		p := bindings.completed[name]
+	paths := make([]string, 0, len(flow.names))
+	for _, name := range flow.names {
+		p := flow.bindings.completed[name]
 		if p == "" {
 			return core.Err("run_incomplete")
 		}
 		paths = append(paths, p)
 	}
-	return finishBenchmarkReport(ctx, backend, result.workspace, result.reportsRoot, names, paths, announce, report)
+	return finishBenchmarkReport(ctx, flow.backend, flow.result.workspace, flow.result.reportsRoot, flow.names, paths, flow.announce, flow.report)
 }
 
 func waitRunEventOrTick(ctx context.Context, wake <-chan struct{}) bool {
@@ -213,19 +246,65 @@ func (s *viewState) minReusableStandaloneContext(family string, modelAsset core.
 	return s.benchmarkDefaultContext(modelAsset, hasModel, floor)
 }
 
+func reusableEngineFamily(eng core.EngineAsset) (string, bool) {
+	family := eng.Family
+	if family == "" && eng.Kind != "local_installation" {
+		family = "llama-cpp"
+	}
+	if family == "mlx-lm" || family == "ninfer" {
+		return "", false
+	}
+	return family, true
+}
+
+type standaloneReuseTarget struct {
+	eng        core.EngineAsset
+	family     string
+	engineName string
+	modelName  string
+	modelAsset core.ModelAsset
+	hasModel   bool
+}
+
+func standaloneServiceMatchesEngine(st core.EngineState, target standaloneReuseTarget) bool {
+	if st.EngineName == target.engineName {
+		return true
+	}
+	if st.EngineName != "" || cmp.Or(st.Family, "llama-cpp") != target.family {
+		return false
+	}
+	return target.eng.Kind == "local_installation" || target.eng.Path == "" || st.Executable == "" || filepath.Base(target.eng.Path) == filepath.Base(st.Executable)
+}
+
+func standaloneServiceMatchesSelection(st core.EngineState, target standaloneReuseTarget) bool {
+	if st.State != "running" || st.Pid <= 0 || st.LANAccess || core.HasForbiddenStandaloneExtraArgs(st.ExtraArgs) {
+		return false
+	}
+	modelMatch := (st.ModelName != "" && st.ModelName == target.modelName) || displayName(st.Model) == target.modelName ||
+		(target.hasModel && standaloneServiceMatchesModel(st, target.modelAsset))
+	return modelMatch && standaloneServiceMatchesEngine(st, target)
+}
+
+func resolveStandaloneServicePort(st core.EngineState) int {
+	if st.Port > 0 {
+		return st.Port
+	}
+	if localURL, ok := serviceLocalURL(st); ok {
+		if idx := strings.LastIndex(localURL, ":"); idx >= 0 {
+			port, _ := strconv.Atoi(localURL[idx+1:])
+			return port
+		}
+	}
+	return 0
+}
+
 func (s *viewState) reusableStandaloneService(modelName, engineName string) (core.EngineState, bool) {
 	if s == nil || modelName == "" || engineName == "" {
 		return core.EngineState{}, false
 	}
 	eng, hasEng := s.findEngineAsset(engineName)
-	if !hasEng {
-		return core.EngineState{}, false
-	}
-	family := eng.Family
-	if family == "" && eng.Kind != "local_installation" {
-		family = "llama-cpp"
-	}
-	if family == "lmstudio" || family == "mlx-lm" || family == "ninfer" {
+	family, ok := reusableEngineFamily(eng)
+	if !hasEng || !ok {
 		return core.EngineState{}, false
 	}
 	active := s.activeStandaloneServices()
@@ -234,31 +313,18 @@ func (s *viewState) reusableStandaloneService(modelName, engineName string) (cor
 	}
 	modelAsset, hasModel := s.findModelAsset(modelName)
 	st := active[0]
-	if st.State != "running" || st.Pid <= 0 || st.LANAccess || core.HasForbiddenStandaloneExtraArgs(st.ExtraArgs) {
+	target := standaloneReuseTarget{eng: eng, family: family, engineName: engineName, modelName: modelName, modelAsset: modelAsset, hasModel: hasModel}
+	if !standaloneServiceMatchesSelection(st, target) {
 		return core.EngineState{}, false
 	}
-	modelMatch := (st.ModelName != "" && st.ModelName == modelName) || displayName(st.Model) == modelName || (hasModel && standaloneServiceMatchesModel(st, modelAsset))
-	stFamily := cmp.Or(st.Family, "llama-cpp")
-	exeMatch := eng.Kind == "local_installation" || eng.Path == "" || st.Executable == "" || filepath.Base(eng.Path) == filepath.Base(st.Executable)
-	if !modelMatch || (st.EngineName != engineName && (st.EngineName != "" || stFamily != family || !exeMatch)) {
-		return core.EngineState{}, false
-	}
-	minCtx := s.minReusableStandaloneContext(family, modelAsset, hasModel)
 	effectiveCtx := st.ContextSize
 	if inferyard.IsStrataServerFamily(family) && effectiveCtx <= 0 {
 		effectiveCtx = polystrataMinReusableContextSize
 	}
-	if effectiveCtx < minCtx {
+	if effectiveCtx < s.minReusableStandaloneContext(family, modelAsset, hasModel) {
 		return core.EngineState{}, false
 	}
-	port := st.Port
-	if port <= 0 {
-		if localURL, ok := serviceLocalURL(st); ok {
-			if idx := strings.LastIndex(localURL, ":"); idx >= 0 {
-				port, _ = strconv.Atoi(localURL[idx+1:])
-			}
-		}
-	}
+	port := resolveStandaloneServicePort(st)
 	if port <= 0 {
 		return core.EngineState{}, false
 	}
@@ -280,18 +346,18 @@ func (s *viewState) guardStandaloneForBenchmark(action func()) bool {
 }
 
 type localEngineWizardState struct {
-	family, executable, workingDir, modelsRoot, dataDir string
-	runtimeRoots                                        []string
-	candidateFamily, candidateExec                      string
-	detecting, detectedLoaded                           bool
-	detectError                                         *core.ApiError
-	candidates                                          []inferyard.DetectedEngine
+	family, executable, workingDir, dataDir string
+	runtimeRoots                            []string
+	candidateFamily, candidateExec          string
+	detecting, detectedLoaded               bool
+	detectError                             *core.ApiError
+	candidates                              []inferyard.DetectedEngine
 }
 
 var localEngineFamilyOptions = []components.NativeSelectOption[string]{
 	{Value: "strata", Label: "Strata"}, {Value: "polystrata", Label: "PolyStrata"},
 	{Value: "llama-cpp", Label: "llama.cpp"}, {Value: "mlx-lm", Label: "mlx-lm"},
-	{Value: "vllm", Label: "vLLM"}, {Value: "lmstudio", Label: "LM Studio"},
+	{Value: "omlx", Label: "oMLX"}, {Value: "vllm", Label: "vLLM"},
 }
 
 func (s *viewState) localEngineWizardView(c *ui.Context) {
@@ -332,9 +398,6 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 		}
 		execLabel, execDesc := wizardExecutableLabels(w.family)
 		validatedPathField(c, s, execLabel, execDesc, s.browseError(browseExecutable.key, pathError(w.executable)), &w.executable, browseExecutable, submitWizard)
-		collapseReveal(c, "wizard-lmstudio-models-root", w.family == "lmstudio", t.Density.Tight, func() {
-			validatedPathField(c, s, tr(c, "engine.wizard.lmstudio_models_root"), "", s.browseError(browseModelsRootDir.key, pathError(w.modelsRoot)), &w.modelsRoot, browseModelsRootDir, submitWizard)
-		})
 		collapseReveal(c, "wizard-polystrata-data-dir", inferyard.IsStrataServerFamily(w.family), t.Density.Tight, func() {
 			monoFieldWithSubmit(c, tr(c, "engine.wizard.polystrata_data_dir"), tr(c, "engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir, submitWizard)
 		})
@@ -353,10 +416,8 @@ func wizardExecutableLabels(family string) (string, string) {
 	switch family {
 	case "polystrata":
 		return l10n.TR("engine.wizard.exec.polystrata_label"), l10n.TR("engine.wizard.exec.polystrata_desc")
-	case "mlx-lm", "vllm":
+	case "mlx-lm", "omlx", "vllm":
 		return l10n.TR("engine.wizard.exec.venv_label"), l10n.TR("engine.wizard.exec.venv_desc")
-	case "lmstudio":
-		return l10n.TR("engine.wizard.exec.lmstudio_label"), ""
 	default:
 		return l10n.TR("engine.wizard.exec.default_label"), l10n.TR("engine.wizard.exec.default_desc")
 	}
@@ -374,18 +435,13 @@ func wizardCanSubmit(w *localEngineWizardState) bool {
 			return false
 		}
 	}
-	if w.family == "lmstudio" {
-		if mr := strings.TrimSpace(w.modelsRoot); mr == "" || pathError(mr) != "" {
-			return false
-		}
-	}
 	return true
 }
 
 func applyDetectedEngine(w *localEngineWizardState, cand inferyard.DetectedEngine) {
 	w.family, w.executable, w.workingDir = cand.Family, cand.Executable, cand.WorkingDirectory
 	w.runtimeRoots, w.candidateFamily, w.candidateExec = slices.Clone(cand.RuntimeRoots), cand.Family, cand.Executable
-	w.modelsRoot, w.dataDir = emptyText(cand.ModelsRoot), emptyText(cand.DataDir)
+	w.dataDir = emptyText(cand.DataDir)
 }
 
 func (s *viewState) detectWizardEngines(w *localEngineWizardState) {
@@ -419,9 +475,6 @@ func (s *viewState) initAndRegisterWizardEngine(w *localEngineWizardState) {
 		return
 	}
 	req := core.InitLocalEngineRequest{Family: w.family, Executable: strings.TrimSpace(w.executable), WorkingDirectory: strings.TrimSpace(w.workingDir)}
-	if w.family == "lmstudio" {
-		req.ModelsRoot = strings.TrimSpace(w.modelsRoot)
-	}
 	if inferyard.IsStrataServerFamily(w.family) {
 		req.DataDir = strings.TrimSpace(w.dataDir)
 	}

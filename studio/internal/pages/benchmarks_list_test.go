@@ -147,7 +147,11 @@ func TestDashboardSelectedRunReportIgnoresUnfinishedPelican(t *testing.T) {
 	s := testState()
 	s.task.stage = "bind"
 	res := startChainResult{workspace: root, candidate: candPath, localCandidates: []core.CandidateRun{{CandidatePath: candPath, Bundle: "zh-core", Family: "llama-cpp"}}}
-	e := runBenchmarkFlow(context.Background(), f, res, []string{"zh-core"}, &benchmarkBindings{}, func(stage string) { s.task.stage = stage }, func([]string) {}, func(paths []string, out string) { s.task.runs = paths; s.task.report = out; s.task.stage = "done" })
+	e := runBenchmarkFlow(context.Background(), benchmarkFlowRequest{
+		backend: f, result: res, names: []string{"zh-core"}, bindings: &benchmarkBindings{},
+		announce: func(stage string) { s.task.stage = stage }, queued: func([]string) {},
+		report: func(paths []string, out string) { s.task.runs = paths; s.task.report = out; s.task.stage = "done" },
+	})
 	if e != nil || len(f.requests) != 1 || len(f.candReq.Candidates) != 1 || !f.candReq.AllowSingleBundle {
 		t.Fatal(e, f.requests, f.candReq)
 	}
@@ -162,7 +166,10 @@ func TestDashboardSelectedRunReportIgnoresUnfinishedPelican(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.requests = nil
-	e = runBenchmarkFlow(context.Background(), f, res, []string{"zh-core"}, &benchmarkBindings{}, func(string) {}, func([]string) {}, func([]string, string) { t.Fatal("unsealed report") })
+	e = runBenchmarkFlow(context.Background(), benchmarkFlowRequest{
+		backend: f, result: res, names: []string{"zh-core"}, bindings: &benchmarkBindings{},
+		announce: func(string) {}, queued: func([]string) {}, report: func([]string, string) { t.Fatal("unsealed report") },
+	})
 	if e == nil || e.Code != "run_incomplete" || len(f.requests) != 0 {
 		t.Fatal(e, f.requests)
 	}

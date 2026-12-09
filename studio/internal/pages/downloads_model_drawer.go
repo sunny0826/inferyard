@@ -300,7 +300,7 @@ func modelCatalogEngineLabel(entry core.CatalogEntry) string {
 		return pick(entry.Platform == "darwin/arm64", "vllm-metal", "vLLM")
 	case "llama-cpp":
 		lower := strings.ToLower(entry.URL)
-		return pick(strings.Contains(lower, "ptq1_0") || strings.Contains(lower, "pq2_0"), l10n.TR("downloads.engine.label.llama_prismml"), "llama.cpp / LM Studio")
+		return pick(strings.Contains(lower, "ptq1_0") || strings.Contains(lower, "pq2_0"), l10n.TR("downloads.engine.label.llama_prismml"), "llama.cpp")
 	default:
 		return engineFamilyTitle(entry.Family, entry.Family)
 	}

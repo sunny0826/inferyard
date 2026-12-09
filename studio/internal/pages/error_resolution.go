@@ -43,7 +43,6 @@ var knownErrorKeyAliases = map[string]string{
 	"insufficient_disk_space":                              "err.polystrata.disk_insufficient",
 	"invalid_model_source":                                 "err.invalid_request",
 	"local_engine_chat_template_unavailable":               "err.chat_template_unavailable",
-	"local_engine_external_binding_required":               "err.local.lmstudio_background_pid_required",
 	"local_engine_installation_ineligible":                 "err.local.installation_invalid",
 	"local_engine_installation_rejected":                   "err.local.installation_invalid",
 	"local_engine_installation_unreadable":                 "err.local.installation_invalid",

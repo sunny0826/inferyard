@@ -81,7 +81,7 @@
         {
           "file": "studio/internal/pages/services_headless_params_test.go",
           "symbols": [
-            "TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndLMStudio",
+            "TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX",
             "TestServicesHeadlessRecentServicesPruneRemoveAndDeleteModal"
           ]
         }

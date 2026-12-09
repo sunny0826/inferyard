@@ -165,7 +165,7 @@ func TestUpstreamLlamaB12973CatalogAndQwen4Compatibility(t *testing.T) {
 		{Name: "llama-server", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org"},
 		{Name: "PolyStrata · v0.2.20-poly.9", Family: "polystrata", Version: "0.2.20-poly.9"},
 		{Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Version: "0.32.2"},
-		{Name: "LM Studio", Family: "lmstudio", Version: "0.4.0"},
+		{Name: "oMLX · 0.8.5", Family: "omlx", Version: "0.8.5"},
 	} {
 		if CompatibleStandaloneEngine(qwen4Q4, eng) {
 			t.Errorf("expected Qwen4 GGUF to reject %+v", eng)
@@ -183,6 +183,8 @@ func TestEngineFamilyHomepageURL(t *testing.T) {
 		{"prism fork by distribution", "llama-cpp", "llama.cpp · b10743", "b10743", "PrismML", "https://github.com/PrismML-Eng/llama.cpp"},
 		{"polystrata", "polystrata", "PolyStrata", "v0.2.20-poly.5", "", "https://github.com/simplexai-labs/PolyStrata"},
 		{"mlx-lm", "mlx-lm", "mlx-lm", "0.32.2", "", "https://github.com/ml-explore/mlx-lm"},
+		{"omlx", "omlx", "oMLX", "0.8.5", "", "https://github.com/jundot/omlx"},
+		{"omlx by name", "", "oMLX · 0.8.5", "", "", "https://github.com/jundot/omlx"},
 		{"ninfer by family id", "ninfer", "NInfer", "0.19.ninfer1", "KVMem", "https://github.com/kvmem/kvmem"},
 		{"unknown family", "not-an-engine", "custom", "", "", ""},
 	} {
@@ -206,5 +208,43 @@ func TestEngineHomepageURLMatchesCatalogReleaseDistribution(t *testing.T) {
 		if got := engineHomepageURL(catalog, fam.ID, "", rel.Version, rel.Distribution); got != want {
 			t.Fatalf("release %s: homepage = %q, want %q", rel.Version, got, want)
 		}
+	}
+}
+
+func TestOMLXCatalogAndCompatibility(t *testing.T) {
+	entry, ok := CatalogEntryByID("engine-omlx")
+	if !ok || entry.Family != "omlx" || entry.Revision != "0.8.5" || entry.Platform != "darwin/arm64" ||
+		entry.Bytes != 41764404 || entry.SHA256 != "97b89298d279ee1cad8b501cea2da539cce828d95f7faace339030a921a907cf" {
+		t.Fatalf("unexpected engine-omlx catalog entry: ok=%v entry=%+v", ok, entry)
+	}
+	if _, ok := CatalogEntryByID("engine-lmstudio"); ok {
+		t.Fatal("engine-lmstudio must be removed from catalog")
+	}
+	catalog := DefaultEngineCatalog()
+	if _, ok := catalog.FamilyByID("lmstudio"); ok {
+		t.Fatal("lmstudio family must be removed from DefaultEngineCatalog")
+	}
+	fam, ok := catalog.FamilyByID("omlx")
+	if !ok || fam.Name != "oMLX" || fam.ModelFormat != "directory" || fam.HomepageURL != "https://github.com/jundot/omlx" || len(fam.Releases) != 1 {
+		t.Fatalf("unexpected omlx family catalog: ok=%v fam=%+v", ok, fam)
+	}
+	rel := fam.Releases[0]
+	if rel.ID != "omlx-0.8.5" || rel.Version != "0.8.5" || len(rel.Builds) != 1 ||
+		rel.Builds[0].AcquireMode != EngineAcquireManagedVenv || rel.Builds[0].ManagedSpec == nil ||
+		rel.Builds[0].ManagedSpec.Python != "3.12" || len(rel.Builds[0].ManagedSpec.WheelURLs) != 1 ||
+		rel.Builds[0].ManagedSpec.WheelURLs[0] != entry.URL {
+		t.Fatalf("unexpected omlx release/build: %+v", rel)
+	}
+	omlxEng := EngineAsset{Name: "oMLX · 0.8.5", Family: "omlx"}
+	if got := DetectEngineBackend(EngineBackendQuery{Family: "omlx", Name: "oMLX"}); got != "metal" {
+		t.Fatalf("DetectEngineBackend(omlx) = %q, want metal", got)
+	}
+	if !CompatibleStandaloneEngine(ModelAsset{Format: "directory", QuantFormat: "mlx"}, omlxEng) ||
+		!CompatibleStandaloneEngine(ModelAsset{Format: "directory"}, omlxEng) ||
+		CompatibleStandaloneEngine(ModelAsset{Format: "directory", QuantFormat: "hf_quant"}, omlxEng) ||
+		CompatibleStandaloneEngine(ModelAsset{Format: "directory", QuantFormat: "pytorch_bin"}, omlxEng) ||
+		CompatibleStandaloneEngine(ModelAsset{Format: "gguf"}, omlxEng) ||
+		CompatibleStandaloneEngine(ModelAsset{Format: "ninfer"}, omlxEng) {
+		t.Fatal("unexpected oMLX compatibility matrix")
 	}
 }

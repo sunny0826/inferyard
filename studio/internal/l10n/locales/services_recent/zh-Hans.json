@@ -28,5 +28,8 @@
   "services.recent.toast.pruned_unavailable": "已清理 {count} 条不可用记录",
   "services.recent.chip.kv": "KV 缓存 {value}",
   "services.recent.chip.tp": "{count} 卡并行",
-  "services.recent.chip.max_tokens": "上限 {count}"
+  "services.recent.chip.max_tokens": "上限 {count}",
+  "services.recent.chip.mem_guard": "内存保护 {value}",
+  "services.recent.chip.hot_cache": "热缓存 {value}",
+  "services.recent.chip.no_cache": "禁用缓存"
 }

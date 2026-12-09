@@ -3,7 +3,7 @@
 from inferyard.contracts.engine_profiles import LOCAL_ADAPTER, LOCAL_FAMILIES
 from inferyard.contracts.schemas_common import BOOL, LABEL, POS, TEXT, array, enum, nullable, obj
 
-SERVE_FAMILIES = ("llama-cpp", "mlx-lm", "vllm", "polystrata", "strata", "ninfer")
+SERVE_FAMILIES = ("llama-cpp", "mlx-lm", "vllm", "omlx", "polystrata", "strata", "ninfer")
 SERVE_ADAPTERS = (LOCAL_ADAPTER, "prism_llama_server_v1")
 SERVE_MODEL_KINDS = ("gguf", "ninfer", "directory", "strata_pack")
 _PORT_1_65535 = (

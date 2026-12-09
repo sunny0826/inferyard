@@ -70,7 +70,6 @@ class CommandRequest:
     executable: Path | None = None
     working_directory: Path | None = None
     runtime_roots: list[Path] | None = None
-    models_root: Path | None = None
     data_dir: Path | None = None
     model_path: Path | None = None
     fit_engines: list[str] | None = None
@@ -81,8 +80,6 @@ class CommandRequest:
     fit_timeout: float = 60.0
     fit_repetitions: int = 1
     fit_min_memory_mib: int = 512
-    fit_lms_path: Path | None = None
-    fit_models_root: Path | None = None
     fit_memory_stop_override_reason: str | None = None
     source_roots: list[str] | None = None
     community_bundle: str | None = None

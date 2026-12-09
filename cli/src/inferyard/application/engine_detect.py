@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from inferyard.application.types import CommandResult
+from inferyard.application.types import CommandRequest, CommandResult
 from inferyard.contracts.error_reasons import safe_reason
 from inferyard.errors import ContractError, PreflightError
 
@@ -22,7 +22,7 @@ def _detect(request) -> tuple[int, CommandResult]:
     return 0, CommandResult(request.command, "detected", "complete", details=details)
 
 
-def _init_installation(request) -> tuple[int, CommandResult]:
+def _init_installation(request: CommandRequest) -> tuple[int, CommandResult]:
     from inferyard.platforms.local_engines.detect import build_installation, write_installation
     from inferyard.platforms.local_engines.installation import (
         check_family_platform, freeze_installation,
@@ -39,7 +39,6 @@ def _init_installation(request) -> tuple[int, CommandResult]:
         declaration = build_installation(
             family, executable, working_directory=getattr(request, "working_directory", None),
             runtime_roots=getattr(request, "runtime_roots", None),
-            models_root=getattr(request, "models_root", None),
             data_dir=getattr(request, "data_dir", None),
         )
         verified = False

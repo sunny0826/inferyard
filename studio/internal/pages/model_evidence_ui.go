@@ -253,7 +253,7 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 				s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), upd.HintCommand)
 				return
 			}
-			if (upd.Action == core.EngineUpdateActionExternal || (upd.Source == "remote" && strings.TrimSpace(upd.ReleaseID) == "")) && strings.TrimSpace(upd.ReleaseURL) != "" {
+			if upd.Source == "remote" && strings.TrimSpace(upd.ReleaseID) == "" && strings.TrimSpace(upd.ReleaseURL) != "" {
 				s.openDownloadURL(c, eng.Name, upd.ReleaseURL)
 				return
 			}
@@ -299,7 +299,7 @@ func (s *viewState) triggerEngineUpdate(eng core.EngineAsset, upd core.EngineUpd
 	familyID := strings.TrimSpace(eng.Family)
 	if familyID == "" {
 		lower := strings.ToLower(eng.Name)
-		for _, pair := range [][2]string{{"polystrata", "polystrata"}, {"llama", "llama-cpp"}, {"mlx", "mlx-lm"}, {"vllm", "vllm"}, {"lmstudio", "lmstudio"}} {
+		for _, pair := range [][2]string{{"polystrata", "polystrata"}, {"llama", "llama-cpp"}, {"omlx", "omlx"}, {"mlx", "mlx-lm"}, {"vllm", "vllm"}} {
 			if strings.Contains(lower, pair[0]) {
 				familyID = pair[1]
 				break

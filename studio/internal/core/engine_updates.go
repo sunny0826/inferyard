@@ -18,7 +18,6 @@ const (
 	EngineUpdateActionManaged  EngineUpdateAction = "managed"
 	EngineUpdateActionVenv     EngineUpdateAction = "venv"
 	EngineUpdateActionDrawer   EngineUpdateAction = "drawer"
-	EngineUpdateActionExternal EngineUpdateAction = "external"
 )
 
 type EngineUpdateInfo struct {
@@ -185,7 +184,10 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 		remote = s.engineUpdater.remoteSnapshot()
 		platform = cmp.Or(strings.TrimSpace(s.engineUpdater.opts.Platform), platform)
 	}
-	updates := evaluateEngineUpdates(reg.engines, versionByName, checks, remote, platform, false, s.detectInstalledVenvPythonMinor("vllm"))
+	updates := evaluateEngineUpdates(engineUpdateEvalInput{
+		engines: reg.engines, versionByName: versionByName, checks: checks, remote: remote,
+		platform: platform, defaultVLLMPyMinor: s.detectInstalledVenvPythonMinor("vllm"),
+	})
 	if s.paths != nil && len(s.paths.ReadOnlyEngines) > 0 {
 		for _, entry := range reg.engines {
 			if !isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) {
@@ -216,181 +218,6 @@ func resolveVLLMRemoteRelease(remote map[string]remoteEngineRelease, platform, p
 	}
 }
 
-func evaluateEngineUpdates(
-	engines []registryEntry, versionByName map[string]string, checks EngineCheckOverview,
-	remote map[string]remoteEngineRelease, platform string, remoteNode bool, defaultVLLMPyMinor string,
-) map[string]EngineUpdateInfo {
-	out := map[string]EngineUpdateInfo{}
-	entryByName := make(map[string]registryEntry, len(engines))
-	familyByName := make(map[string]string, len(engines))
-	for _, entry := range engines {
-		entryByName[entry.engine.Name] = entry
-		if fam := version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path); fam != "" {
-			familyByName[entry.engine.Name] = fam
-		}
-	}
-	catalog := DefaultEngineCatalog()
-	evaluate := func(name string, elig EngineEligibility) {
-		familyID := version.NormalizeCatalogFamilyID(elig.Family, familyByName[name], name)
-		family, ok := catalog.FamilyByID(familyID)
-		if familyID == "" || !ok {
-			return
-		}
-		entry, hasEntry := entryByName[name]
-		verifiedRelease := ""
-		if elig.State == EngineCheckEligible {
-			verifiedRelease = strings.TrimSpace(elig.Release)
-		}
-		candidates := []string{strings.TrimSpace(elig.Version), strings.TrimSpace(versionByName[name]), strings.TrimSpace(entry.engine.Version), verifiedRelease}
-		dist, remoteKey := "", familyID
-		if familyID == "llama-cpp" {
-			instHint := cmp.Or(strings.TrimSpace(versionByName[name]), strings.TrimSpace(entry.engine.Version))
-			if remoteNode {
-				dist = remoteLlamaDistribution(entry, instHint)
-			} else {
-				dist = detectLlamaDistribution(entry, instHint, verifiedRelease)
-			}
-			remoteKey = "llama-cpp:" + dist
-		}
-
-		var installed, latest, releaseID string
-		var hasUpdate, matched bool
-		for _, cand := range candidates {
-			if cand == "" {
-				continue
-			}
-			if installed == "" {
-				installed = cand
-			}
-			if l, rID, upd, comparable := latestComparableCatalogVersion(family, cand, dist, platform); comparable {
-				installed, latest, releaseID, hasUpdate, matched = cand, l, rID, upd, true
-				break
-			}
-		}
-		if !matched {
-			latest, releaseID, hasUpdate, _ = latestComparableCatalogVersion(family, installed, dist, platform)
-		}
-
-		source, wantCUDA, variant := "catalog", false, ""
-		if hasEntry {
-			if remoteNode {
-				wantCUDA = strings.Contains(strings.ToLower(entry.engine.Distribution), "cuda")
-			} else {
-				wantCUDA = isCUDAEngineEntry(entry)
-			}
-		}
-		if familyID == "llama-cpp" {
-			variant = "cpu"
-			if wantCUDA {
-				variant = "cuda"
-			}
-		}
-		pyMinor := cmp.Or(version.ParsePythonMinor(entry.engine.Python), strings.TrimSpace(defaultVLLMPyMinor), "12")
-		downloadURL, assetName, assetBytes, releaseURL := catalogDirectArtifactFor(family, releaseID, platform, wantCUDA)
-		archiveSHA256, prebuiltURL, prebuiltSHA256, installedBackend := "", "", "", ""
-		if familyID == "strata" {
-			if art, ok := strataTerminalArtifact(platform); ok {
-				archiveSHA256 = art.SHA256
-			}
-		}
-		if familyID == "polystrata" {
-			if !remoteNode && hasEntry && entry.installation != "" {
-				declWorkDir, _ := readPolystrataInstallDirs(entry.installation)
-				installedBackend = readPolystrataBackend(cmp.Or(strings.TrimSpace(declWorkDir), filepath.Dir(entry.installation)))
-			}
-			if spec, hasSpec := defaultPolystrataPrebuilt(platform); hasSpec && installedBackend != "hip" {
-				prebuiltURL, prebuiltSHA256 = spec.URL, spec.SHA256
-			}
-		}
-		var wheelURLs []string
-		if hasUpdate && familyID == "vllm" && (platform != "darwin/arm64" || pyMinor == "12") {
-			wheelURLs = catalogManagedWheelURLs(family, releaseID, platform)
-		}
-
-		rem, hasRem := remote[remoteKey]
-		if familyID == "vllm" {
-			rem, hasRem = resolveVLLMRemoteRelease(remote, platform, pyMinor)
-		}
-		if hasRem && strings.TrimSpace(rem.Version) != "" && !(familyID == "vllm" && platform == "darwin/arm64" && len(rem.WheelURLs) == 0) {
-			llamaAsset, hasLlamaAsset := remoteReleaseAsset{}, false
-			if familyID == "llama-cpp" {
-				llamaAsset, hasLlamaAsset = matchLlamaReleaseAsset(rem.Assets, platform, wantCUDA)
-			}
-			isHomebrew := !remoteNode && familyID == "llama-cpp" && hasEntry && isHomebrewEnginePath(resolveEngineExecutablePath(entry))
-			if familyID != "llama-cpp" || hasLlamaAsset || isHomebrew {
-				remVer := strings.TrimSpace(rem.Version)
-				for _, cand := range candidates {
-					if cand == "" {
-						continue
-					}
-					c, comparable := version.CompareEngineVersions(cand, remVer)
-					if !comparable {
-						continue
-					}
-					preferRemote := !matched
-					if !preferRemote && latest != "" {
-						if rCmp, ok2 := version.CompareEngineVersions(latest, remVer); ok2 && rCmp <= 0 {
-							preferRemote = true
-						}
-					}
-					if preferRemote {
-						installed, latest, hasUpdate, source = cand, remVer, c < 0, "remote"
-						releaseID = matchingCatalogReleaseID(family, remVer, platform)
-						releaseURL = cmp.Or(strings.TrimSpace(rem.ReleaseURL), releaseURL)
-						dist = cmp.Or(strings.TrimSpace(rem.Distribution), dist)
-						if len(rem.WheelURLs) > 0 && platform == "darwin/arm64" {
-							wheelURLs = append([]string(nil), rem.WheelURLs...)
-						}
-						switch familyID {
-						case "llama-cpp":
-							downloadURL, assetName, assetBytes = "", "", 0
-							if hasLlamaAsset {
-								downloadURL, assetName, assetBytes = llamaAsset.URL, llamaAsset.Name, llamaAsset.Bytes
-							}
-						case "polystrata":
-							if releaseID == "" && strings.TrimSpace(rem.DownloadURL) != "" {
-								downloadURL, assetName, assetBytes = strings.TrimSpace(rem.DownloadURL), filepath.Base(strings.TrimSpace(rem.DownloadURL)), 0
-								prebuiltURL, prebuiltSHA256 = "", ""
-								if pb, hasPB := matchPolystrataPrebuiltAsset(rem.Assets, platform, installedBackend); hasPB {
-									prebuiltURL, prebuiltSHA256, assetName, assetBytes = pb.URL, pb.SHA256, pb.Name, pb.Bytes
-								}
-							}
-						case "strata":
-							archiveSHA256 = ""
-							if asset, hasAsset := matchStrataTerminalAsset(rem.Assets, platform); hasAsset {
-								downloadURL, assetName, assetBytes, archiveSHA256 = asset.URL, asset.Name, asset.Bytes, asset.SHA256
-							}
-						}
-					}
-					break
-				}
-			}
-		}
-
-		info := EngineUpdateInfo{
-			Engine: name, Family: familyID, InstalledVersion: installed, LatestVersion: latest,
-			ReleaseID: releaseID, ReleaseVersion: latest, ReleaseURL: releaseURL,
-			DownloadURL: downloadURL, PrebuiltURL: prebuiltURL, PrebuiltSHA256: prebuiltSHA256, ArchiveSHA256: archiveSHA256,
-			WheelURLs: wheelURLs, AssetName: assetName, AssetBytes: assetBytes, Distribution: dist, Variant: variant, Source: source, HasUpdate: hasUpdate,
-		}
-		info.Action, info.HintCommand = resolveEngineUpdateAction(info, entry, hasEntry, platform, remoteNode)
-		out[name] = info
-	}
-
-	for name, elig := range checks.Engines {
-		evaluate(name, elig)
-	}
-	for _, entry := range engines {
-		if name := entry.engine.Name; name != "" {
-			if _, exists := out[name]; !exists {
-				evaluate(name, EngineEligibility{Family: entry.engine.Family})
-			}
-		}
-	}
-	markSideBySideLatestInstalled(out)
-	return out
-}
-
 func matchingCatalogReleaseID(family EngineFamilyCatalog, version, platform string) string {
 	want := strings.TrimSpace(version)
 	if want == "" {
@@ -406,40 +233,4 @@ func matchingCatalogReleaseID(family EngineFamilyCatalog, version, platform stri
 		}
 	}
 	return ""
-}
-
-func resolveEngineUpdateAction(info EngineUpdateInfo, entry registryEntry, hasEntry bool, platform string, remoteNode bool) (EngineUpdateAction, string) {
-	if !info.HasUpdate || info.LatestInstalled {
-		return EngineUpdateActionNone, ""
-	}
-	switch info.Family {
-	case "llama-cpp":
-		if !remoteNode && hasEntry && isHomebrewEnginePath(resolveEngineExecutablePath(entry)) {
-			return EngineUpdateActionDrawer, "brew upgrade llama.cpp"
-		}
-		if strings.TrimSpace(info.DownloadURL) != "" {
-			if platform == "windows/amd64" {
-				if catEntry, ok := CatalogEntryByURL(info.DownloadURL); !ok || strings.TrimSpace(catEntry.Profile) == "" {
-					return EngineUpdateActionDrawer, ""
-				}
-			}
-			return EngineUpdateActionDownload, ""
-		}
-	case "polystrata":
-		if !remoteNode && strings.TrimSpace(info.DownloadURL) != "" && strings.TrimSpace(info.PrebuiltURL) != "" && isHex64(info.PrebuiltSHA256) {
-			return EngineUpdateActionManaged, ""
-		}
-	case "mlx-lm", "vllm":
-		venvReady := hasEntry && ((!remoteNode && venvPythonPath(entry) != "") || (remoteNode && entry.engine.InstallMode == "managed_venv" && entry.engine.Deletable))
-		if venvReady && (venvUpgradeSupported(info.Family, platform) || (info.Family == "vllm" && platform == "darwin/arm64" && len(info.WheelURLs) > 0)) {
-			return EngineUpdateActionVenv, ""
-		}
-	case "strata":
-		if !remoteNode && strings.TrimSpace(info.DownloadURL) != "" && isHex64(info.ArchiveSHA256) {
-			return EngineUpdateActionManaged, ""
-		}
-	case "lmstudio":
-		return EngineUpdateActionExternal, ""
-	}
-	return EngineUpdateActionDrawer, ""
 }

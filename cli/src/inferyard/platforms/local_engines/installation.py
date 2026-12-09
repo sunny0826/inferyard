@@ -6,9 +6,13 @@ import ipaddress
 import os
 import platform
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from inferyard.contracts.engine_profiles import LOCAL_FAMILIES, STRATA_SERVER_FAMILIES
+
+if TYPE_CHECKING:
+    from inferyard.contracts.json_digest import JSONRecord
 from inferyard.contracts.local_engines import validate_installation_environment
 from inferyard.contracts.schemas_common import HASH, LABEL, NAT, POS, VERSION, array, enum, nullable, obj
 from inferyard.contracts.schemas_local_engines import INSTALLATION
@@ -36,9 +40,8 @@ RUNTIME_SCHEMA = obj({
 })
 _MODEL_SCHEMA = obj({
     "engine": enum(*LOCAL_FAMILIES), "path": LABEL, "device": NAT, "inode": POS,
-    "source": enum("verified_startup_directory_identity", "verified_startup_file_identity", "lms_loaded_instance_path"),
+    "source": enum("verified_startup_directory_identity", "verified_startup_file_identity"),
 })
-_OBSERVER_SCHEMA = obj({"kind": enum("lms"), "path": LABEL, "sha256": HASH, "models_root": LABEL, "instance_id": LABEL})
 _SERVICE_SCHEMA = obj({
     "pid": POS, "start_ticks": POS, "origin": LABEL, "address": LABEL,
     "port": {"type": "integer", "minimum": 1, "maximum": 65535},
@@ -51,36 +54,28 @@ _SERVICE_SCHEMA = obj({
         "executable_sha256": HASH, "argv_sha256": HASH, "cwd_sha256": HASH,
     })),
 })
-_SERVICE_SCHEMA["properties"]["observer"] = _OBSERVER_SCHEMA
 BINDING_SCHEMA = obj({
     "schema_version": VERSION, "definition": enum("local-engine-binding.v1"),
     "installation_sha256": HASH, "service": _SERVICE_SCHEMA,
 })
 
 
-def validate_binding(binding, config):
-    validate_value(binding, BINDING_SCHEMA, "local_engine_binding")
-    service, engine, endpoint = binding["service"], config["engine"], config["endpoint"]
-    origin = endpoint["url"]
+def _validate_binding_origin(
+    service: JSONRecord, endpoint: JSONRecord
+) -> tuple[str, str, int]:
+    origin = str(endpoint["url"])
     parsed = urlsplit(origin)
-    address = service["address"] if parsed.hostname == "localhost" else parsed.hostname
+    address = str(service["address"]) if parsed.hostname == "localhost" else parsed.hostname
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
-        if not ipaddress.ip_address(address).is_loopback:
+        if not address or not ipaddress.ip_address(address).is_loopback:
             raise PreflightError("local_engine_binding_invalid")
     except ValueError as exc:
         raise PreflightError("local_engine_binding_invalid") from exc
-    if (
-        binding["installation_sha256"] != engine["installation_sha256"]
-        or service["pid"] != endpoint["server_pid"]
-        or service["start_ticks"] != endpoint["process_start_ticks"]
-        or (service["origin"], service["address"], service["port"]) != (origin, address, port)
-        or service["model_binding"]["engine"] != engine["family"]
-        or service["model_binding"]["path"] != config["model"]["local_path"]
-        or ("observer" in service) != (engine["family"] == "lmstudio")
-        or ("observer" in service and service["observer"]["instance_id"] != engine["served_model"])
-    ):
-        raise PreflightError("local_engine_binding_invalid")
+    return origin, address, port
+
+
+def _validate_binding_workers(service: JSONRecord) -> None:
     identifiers = [row["pid"] for row in service["workers"]]
     if identifiers != sorted(set(identifiers)) or service["pid"] in identifiers:
         raise PreflightError("local_engine_binding_invalid")
@@ -92,6 +87,25 @@ def validate_binding(binding, config):
                 raise PreflightError("local_engine_binding_invalid")
             seen.add(pid)
             pid = parents[pid]
+
+
+def validate_binding(binding: JSONRecord, config: JSONRecord) -> JSONRecord:
+    validate_value(binding, BINDING_SCHEMA, "local_engine_binding")
+    service, engine, endpoint = binding["service"], config["engine"], config["endpoint"]
+    if not isinstance(service, dict):
+        raise PreflightError("local_engine_binding_invalid")
+    expected_origin = _validate_binding_origin(service, endpoint)
+    mismatch = (
+        binding["installation_sha256"] != engine["installation_sha256"]
+        or service["pid"] != endpoint["server_pid"]
+        or service["start_ticks"] != endpoint["process_start_ticks"]
+        or (service["origin"], service["address"], service["port"]) != expected_origin
+        or service["model_binding"]["engine"] != engine["family"]
+        or service["model_binding"]["path"] != config["model"]["local_path"]
+    )
+    if mismatch:
+        raise PreflightError("local_engine_binding_invalid")
+    _validate_binding_workers(service)
     return service
 
 
@@ -122,10 +136,8 @@ def read_json(path):
         raise PreflightError("local_engine_json_unreadable") from exc
 
 
-def description(value):
-    validate_value(value, INSTALLATION, "installation")
-    result = dict(value)
-    for key in ("executable", "working_directory", "models_root", "data_dir"):
+def _normalize_declaration_paths(result: JSONRecord) -> None:
+    for key in ("executable", "working_directory", "data_dir"):
         if key not in result:
             continue
         path = Path(result[key])
@@ -134,6 +146,9 @@ def description(value):
         if not path.exists():
             raise PreflightError("local_engine_locator_missing")
         result[key] = os.path.normpath(str(path)) if key == "executable" else str(path.resolve(strict=True))
+
+
+def _validate_declaration_roots_and_data(result: JSONRecord) -> None:
     roots = [Path(item) for item in (result.get("runtime_roots") or [result["working_directory"]])]
     if any(not p.is_absolute() or not p.is_dir() for p in roots):
         raise PreflightError("local_engine_runtime_root_invalid")
@@ -142,13 +157,19 @@ def description(value):
         raise PreflightError("local_engine_cwd_invalid")
     if not Path(result["executable"]).is_file():
         raise PreflightError("local_engine_executable_invalid")
-    if (result["family"] == "lmstudio") != ("models_root" in result):
-        raise PreflightError("local_engine_models_root_required_for_lmstudio_only")
-    if "data_dir" in result:
-        if result["family"] not in STRATA_SERVER_FAMILIES:
-            raise PreflightError("local_engine_data_dir_polystrata_only")
-        if not Path(result["data_dir"]).is_dir():
-            raise PreflightError("local_engine_data_dir_invalid")
+    if "data_dir" not in result:
+        return
+    if result["family"] not in STRATA_SERVER_FAMILIES:
+        raise PreflightError("local_engine_data_dir_polystrata_only")
+    if not Path(result["data_dir"]).is_dir():
+        raise PreflightError("local_engine_data_dir_invalid")
+
+
+def description(value: JSONRecord) -> JSONRecord:
+    validate_value(value, INSTALLATION, "installation")
+    result = dict(value)
+    _normalize_declaration_paths(result)
+    _validate_declaration_roots_and_data(result)
     result = with_strata_components_environment(result)
     validate_installation_environment(result)
     return result

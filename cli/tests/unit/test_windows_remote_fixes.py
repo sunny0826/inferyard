@@ -6,7 +6,7 @@ import pytest
 
 from inferyard.config import serve_plan
 from inferyard.config.local_engines.candidate import _infer_llama_cpp_backend
-from inferyard.config.local_engines.launch import startup
+from inferyard.config.local_engines.launch import StartupOptions, startup
 from inferyard.contracts.engine_profiles import LOCAL_ADAPTER, LOCAL_CONFIG
 from inferyard.contracts.local_engines import validate_config
 from inferyard.errors import ContractError, PreflightError
@@ -73,5 +73,7 @@ def test_serve_plan_community_metrics_and_backend_inference(tmp_path, monkeypatc
 
     inst = {"family": "llama-cpp", "working_directory": "/tmp"}
     for backend, want_ngl in (("cpu", "0"), ("cuda", "99")):
-        args, _ = startup(inst, "/tmp/m.gguf", "m", 2048, 48857, backend=backend)
+        args, _ = startup(
+            inst, "/tmp/m.gguf", "m", 2048, 48857, options=StartupOptions(backend=backend)
+        )
         assert args[args.index("-ngl") + 1] == want_ngl

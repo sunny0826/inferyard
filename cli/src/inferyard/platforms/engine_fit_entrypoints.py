@@ -1,5 +1,7 @@
 """Explicit startup forms for single-asset diagnostic services."""
 
+from __future__ import annotations
+
 import os
 from pathlib import Path
 
@@ -108,7 +110,7 @@ def startup_binding(engine, arguments, executable, cwd):
     return (path if path.is_absolute() else cwd / path), source, extras
 
 
-def validate_model(startup, frozen, source):
+def validate_model(startup: Path, frozen: str | Path, source: str) -> Path:
     path = Path(frozen).resolve(strict=True)
     correct_kind = (
         path.is_file() if source != "verified_startup_directory_identity" else path.is_dir()
@@ -116,13 +118,3 @@ def validate_model(startup, frozen, source):
     if not correct_kind or not os.path.samefile(startup, path):
         raise PreflightError("engine_fit_model_argument_mismatch")
     return path
-
-
-def lmstudio_executable(executable):
-    if executable.name == "llmster":
-        return
-    if executable.name in ("LM Studio", "LM Studio Helper") and any(
-        parent.name == "LM Studio.app" for parent in executable.parents
-    ):
-        return
-    raise PreflightError("engine_fit_executable_entrypoint_unverified")

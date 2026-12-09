@@ -256,11 +256,11 @@ func inferModelQuantBadge(name string) string {
 func localModelCompatEngineLabel(format string) string {
 	switch format {
 	case "directory":
-		return "mlx-lm / vLLM"
+		return "mlx-lm / oMLX / vLLM"
 	case "strata_pack":
 		return "PolyStrata"
 	default:
-		return "llama.cpp / LM Studio"
+		return "llama.cpp"
 	}
 }
 

@@ -135,7 +135,7 @@ func TestChatHeadlessWorkspaceDrawersCopyThinkingAndSessionLifecycle(t *testing.
 	s.discovery = inferyard.ServiceDiscovery{
 		Status: "complete",
 		Services: []inferyard.DiscoveredService{{
-			PID: 4321, ProcessName: "LM Studio",
+			PID: 4321, ProcessName: "oMLX",
 			Endpoints: []inferyard.DiscoveredEndpoint{{URL: "http://127.0.0.1:1234", Models: []string{"Qwen3-14B-UD-Q4_K_XL"}}},
 		}},
 	}

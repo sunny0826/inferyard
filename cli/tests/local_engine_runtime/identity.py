@@ -25,7 +25,7 @@ def freeze(config, state, root):
     engine.update(
         working_directory=str(root),
         startup_args=startup(
-            {"family": engine["family"], "working_directory": str(root)},
+            {"family": engine["family"], "executable": str(executable), "working_directory": str(root)},
             model,
             "fixture",
             config["conditions"]["context_size"],

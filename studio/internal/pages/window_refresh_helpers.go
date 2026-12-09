@@ -161,7 +161,6 @@ func (s *viewState) applyRefreshCoreAndDetail(b refreshBatch) {
 	} else {
 		s.sweeps = nil
 	}
-	s.reconcileLocalPIDs(b.tasks)
 	prevActiveID := runTaskDetailID(s.activeRunDetail)
 	s.runProgress, s.activeRunDetail = b.runProgress, b.activeRunDetail
 	if s.detailID == "" {

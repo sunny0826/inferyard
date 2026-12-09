@@ -276,9 +276,7 @@ func (s *viewState) clearBenchmark() {
 	s.skipAutoModelAdopt, s.newTaskPending = false, false
 	s.lastCandidateEngine, s.lastCandidateInit = "", false
 	s.selectedBundles, s.focusedRun = nil, ""
-	s.bindFailure, s.failedBundle, s.handoffFailure = nil, "", nil
-	s.localUsedPIDs, s.localPendingPIDs = nil, nil
-	s.localBindingTask, s.localPID = "", ""
+	s.bindFailure, s.failedBundle = nil, ""
 }
 
 func defaultSelectedBundles(bundles []inferyard.BundleProgress) map[string]bool {

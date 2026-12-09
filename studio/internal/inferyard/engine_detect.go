@@ -16,7 +16,6 @@ type DetectedEngine struct {
 	Executable       string   `json:"executable"`
 	WorkingDirectory string   `json:"working_directory"`
 	RuntimeRoots     []string `json:"runtime_roots" strict:"nonempty"`
-	ModelsRoot       *string  `json:"models_root"`
 	DataDir          *string  `json:"data_dir,omitempty"`
 	Version          *string  `json:"version,omitempty"`
 	ModelConfigs     []string `json:"model_configs,omitempty"`
@@ -57,6 +56,27 @@ func ParseEngineDetect(raw []byte) (EngineDetectResult, error) {
 	return out, nil
 }
 
+func validStrataDetectedExtras(c DetectedEngine) bool {
+	if c.DataDir != nil && (!IsStrataServerFamily(c.Family) || !candidatePath(*c.DataDir)) {
+		return false
+	}
+	if c.Version != nil && (!IsStrataServerFamily(c.Family) || !candidateText(*c.Version)) {
+		return false
+	}
+	if c.ModelConfigs == nil {
+		return true
+	}
+	if !IsStrataServerFamily(c.Family) {
+		return false
+	}
+	for _, cfg := range c.ModelConfigs {
+		if !candidatePath(cfg) {
+			return false
+		}
+	}
+	return true
+}
+
 func validDetectedEngine(c DetectedEngine) bool {
 	if !localFamily(c.Family) || !candidatePath(c.Executable) || !candidatePath(c.WorkingDirectory) || !candidateText(c.Label) {
 		return false
@@ -66,26 +86,7 @@ func validDetectedEngine(c DetectedEngine) bool {
 			return false
 		}
 	}
-	if c.ModelsRoot != nil && (c.Family != "lmstudio" || !candidatePath(*c.ModelsRoot)) {
-		return false
-	}
-	if c.DataDir != nil && (!IsStrataServerFamily(c.Family) || !candidatePath(*c.DataDir)) {
-		return false
-	}
-	if c.Version != nil && (!IsStrataServerFamily(c.Family) || !candidateText(*c.Version)) {
-		return false
-	}
-	if c.ModelConfigs != nil {
-		if !IsStrataServerFamily(c.Family) {
-			return false
-		}
-		for _, cfg := range c.ModelConfigs {
-			if !candidatePath(cfg) {
-				return false
-			}
-		}
-	}
-	return true
+	return validStrataDetectedExtras(c)
 }
 
 func ParseInitInstallation(raw []byte) (InitInstallationResult, error) {

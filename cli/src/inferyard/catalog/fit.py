@@ -309,7 +309,7 @@ def _variant_sort_key(variant: JSONRecord, system: str) -> tuple[int, int, int, 
     fit_level = str(_as_dict(variant.get("fit")).get("level") or "")
     fit_rank = _FIT_RANK.get(fit_level, 0)
     is_verified = 1 if variant.get("curation_tier") == "verified" else 0
-    prefers_mlx = 1 if (system == "Darwin" and variant.get("engine") == "mlx-lm") else 0
+    prefers_mlx = 1 if (system == "Darwin" and variant.get("engine") in ("mlx-lm", "omlx")) else 0
     speed = _as_float(_as_dict(variant.get("evidence")).get("speed_tps"))
     return (fit_rank, is_verified, prefers_mlx, speed, _as_int(variant.get("quality_rank")))
 

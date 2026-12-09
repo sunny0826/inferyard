@@ -104,11 +104,11 @@
 | **官方 `llama.cpp`** | **Official `llama.cpp`** | `ggml-org` 官方构建版本（目录徽标：**官方原版（ggml-org）** / **Official (ggml-org)**）。 |
 | **`llama.cpp`（PrismML 分支）** | **`llama.cpp` (PrismML Fork)** | PrismML 团队维护的衍生分支，额外支持 1–2 位量化算子（目录徽标：**PrismML 分支** / **PrismML Fork**）。 |
 | **`mlx-lm`** | **`mlx-lm`** | Apple Silicon 原生 MLX 目录模型推理引擎（全仓统一使用小写 `mlx-lm`，不写 `MLX-LM`）。 |
+| **`oMLX`** | **`oMLX`** | Apple Silicon 原生 MLX 推理服务，支持连续批处理、分级前缀缓存与内置 `/admin` Web UI。 |
 | **`vLLM`** / **`vllm-metal`** | **`vLLM`** / **`vllm-metal`** | 高吞吐目录模型推理引擎及其 Apple Silicon Metal 后端版本。 |
 | **`PolyStrata`** | **`PolyStrata`** | 面向混合专家模型（`MoE`）优化的高性能推理引擎（支持 GPU 全量加载与 SSD 按需加载）。 |
 | **`NInfer`** | **`NInfer`** | 随社区 `KVMem` 项目发布的 CUDA 原生推理引擎，支持 `.ninfer` 容器、`MTP`、`INT8` KV 缓存与 `KVMem` 缓存分层。 |
 | **`KVMem`** | **`KVMem`** | 社区独立 KV 缓存分层服务（`llama-kvmem-server`）。 |
-| **`LM Studio`** | **`LM Studio`** | 用户可手动关联的本地桌面推理服务（外部资产，以兼容接口方式接入）。 |
 | `-c <数值>` | `-c <tokens>` | 指定 `llama.cpp` / `PolyStrata` 最大上下文长度。 |
 | `-ngl <数值 / auto>` | `-ngl <layers / auto>` | 指定加载至 GPU 的模型层数（**GPU 层数** / **GPU Layers**，不称 `GPU Offload` 或“卸载层数”）。 |
 | `-fa on` | `-fa on` | 开启 **Flash Attention**，加速预填充并降低 KV 缓存开销。 |
