@@ -197,6 +197,10 @@ func sweepParamPairsFor(c *ui.Context, rec core.SweepRecord, it core.SweepItem) 
 }
 
 func renderSweepParamChips(c *ui.Context, rec core.SweepRecord, it core.SweepItem, muted bool) {
+	renderSweepParamChipsOn(c, rec, it, muted, false)
+}
+
+func renderSweepParamChipsOn(c *ui.Context, rec core.SweepRecord, it core.SweepItem, muted, onTinted bool) {
 	t := tokens(c)
 	pairs := sweepParamPairsFor(c, rec, it)
 	if len(pairs) == 0 {
@@ -206,10 +210,11 @@ func renderSweepParamChips(c *ui.Context, rec core.SweepRecord, it core.SweepIte
 		return
 	}
 	valFg := pick(muted, t.Color.FgTertiary, t.Color.FgPrimary)
+	chipBg := pick(onTinted, t.Color.Surface, t.Color.Sunken)
 	chipSz := c.Theme().Rem(.84)
 	for _, pair := range pairs {
 		ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(4).
-			Padding(2, 7).Radius(t.Radius.SM).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+			Padding(2, 7).Radius(t.Radius.SM).Background(chipBg).Border(1, t.Color.BorderSubtle).Children(func() {
 			ui.Text(c, pair.label).FontSize(chipSz).TextColor(t.Color.FgTertiary).SingleLine()
 			ui.Text(c, pair.value).FontWeight(600).FontSize(chipSz).FontFeatures("tnum").TextColor(valFg).SingleLine()
 		})
@@ -326,5 +331,8 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 }
 
 func (s *viewState) renderSweepItemsTable(c *ui.Context, rec core.SweepRecord) {
-	s.renderSweepTableSection(c, rec, sweepTableParams, remixicon.SlidersHorizontal, tr(c, "sweep.result.items_title"), rec.Items, nil, &s.sweepResultUI().table)
+	s.renderSweepTableSection(c, sweepTableSectionSpec{
+		rec: rec, kind: sweepTableParams, icon: remixicon.SlidersHorizontal,
+		title: tr(c, "sweep.result.items_title"), items: rec.Items, table: &s.sweepResultUI().table,
+	})
 }

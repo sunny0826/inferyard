@@ -270,7 +270,10 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 		return len(promoted)
 	}
 	slices.SortStableFunc(round2, func(a, b core.SweepItem) int { return rank(a) - rank(b) })
-	s.renderSweepTableSection(c, rec, sweepTableRound1, remixicon.Layers, tr(c, "sweep.combo.round1_title"), round1, promoted, &r.table)
+	s.renderSweepTableSection(c, sweepTableSectionSpec{
+		rec: rec, kind: sweepTableRound1, icon: remixicon.Layers,
+		title: tr(c, "sweep.combo.round1_title"), items: round1, promoted: promoted, table: &r.table,
+	})
 
 	collapseReveal(c, "sweep-combo-r2-pending-"+rec.ID, len(round2) == 0 && rec.Combo.PromotedAt == "" && rec.State == core.SweepStateRunning, 0, func() {
 		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
@@ -279,6 +282,9 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 		})
 	})
 	collapseReveal(c, "sweep-combo-r2-table-"+rec.ID, len(round2) > 0, 0, func() {
-		s.renderSweepTableSection(c, rec, sweepTableRound2, remixicon.SlidersHorizontal, tr(c, "sweep.combo.round2_title"), round2, nil, &r.table2)
+		s.renderSweepTableSection(c, sweepTableSectionSpec{
+			rec: rec, kind: sweepTableRound2, icon: remixicon.SlidersHorizontal,
+			title: tr(c, "sweep.combo.round2_title"), items: round2, table: &r.table2,
+		})
 	})
 }

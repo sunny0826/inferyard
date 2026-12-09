@@ -3,6 +3,8 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
+	"image/png"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -159,5 +161,29 @@ func TestSweepHeadlessConfigComboThemesAndRecommendedPreset(t *testing.T) {
 		return p.PresetName == wantName && p.Model == best.Request.Model && p.Engine == best.Request.Engine
 	}) {
 		t.Fatalf("saved preset %q not persisted in core.Service: %+v", wantName, persisted)
+	}
+}
+
+func TestSweepExpandedRowDetailAlignmentAndMetadata(t *testing.T) {
+	s := sweepLauncherState()
+	rec := buildHeadlessComboSweepRecord()
+	s.sweeps = []core.SweepRecord{rec}
+	s.openSweep(rec.ID)
+	r := s.sweepResultUI()
+	r.table2.selectedKey = 6
+
+	tt := renderThemed(s.view, 1240, 1600)
+	settleMotion(tt)
+	requireTexts(t, tt, l10n.TR("sweep.axis.context_size"), "8K", l10n.TR("common.duration"))
+
+	if out := os.Getenv("INFERYARD_SWEEP_DETAIL_PNG"); out != "" {
+		f, err := os.Create(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
