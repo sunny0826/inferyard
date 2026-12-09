@@ -96,8 +96,8 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 			ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.SM).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
 				ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
 					logBase, sz := filepath.Base(logPath), max(11, t.Type.Caption-1)
-					logEl := ui.Text(c, logBase).FontSize(sz).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, logEl, logBase, logBase, sz, false)
+					logEl := ui.Text(c, logBase).FontSize(sz).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, logEl, logBase, logPath, sz, false)
 					if snippet != "" {
 						copyBtn := ui.ButtonBase(c).Shrink(0).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.XS).Label(tr(c, "downloads.polystrata.log.copy_label"))
 						applyHoverPressBg(copyBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)

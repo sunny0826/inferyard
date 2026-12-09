@@ -16,13 +16,13 @@ import (
 
 func modelSourceSegmented(c *ui.Context, label string, source *string, mirrorLabel string, onChange func(string)) {
 	t, prev := tokens(c), *source
-	hCenter(c, t.Density.Tight+2, func() {
+	hWrapCenter(c, t.Density.Tight+2, func() {
 		secondaryCaption(c, tr(c, "downloads.models.source_label")).Shrink(0).SingleLine().Role(ui.RoleNone)
 		segmentedControl(c, label, source, []components.NativeSelectOption[string]{
 			{Value: core.DownloadSourceModelScope, Label: cmp.Or(mirrorLabel, "ModelScope")},
 			{Value: core.DownloadSourceHuggingFace, Label: "Hugging Face"},
 		})
-	})
+	}).MaxWidthPercent(100).MinWidth(0)
 	if onChange != nil && *source != prev {
 		onChange(*source)
 	}
@@ -107,9 +107,9 @@ func (s *viewState) renderCatalogModelDrawerSource(c *ui.Context, opts catalogMo
 				badge(c, catalogHumanSize(entry.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 			}
 		})
-		ui.Text(c, activeURL).Selectable().FontSize(t.Type.Caption)
+		ui.Text(c, activeURL).MinWidth(0).Selectable().FontSize(t.Type.Caption)
 		collapseReveal(c, opts.drawerKey+"-sha-"+entry.ID, hasSHA, 0, func() {
-			captionNum(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).Selectable()
+			captionNum(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).MinWidth(0).Selectable()
 		})
 		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 			outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() { opts.copyURL(activeURL) })

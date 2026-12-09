@@ -59,10 +59,14 @@ func modelCardLocalSourcePill(c *ui.Context, fullPath string) {
 	if dir := localModelParentDirName(fullPath); dir != "" {
 		label = trf(c, "models.card.local_badge_dir", "dir", dir)
 	}
-	ui.Row(c).MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+	tip := cmp.Or(strings.TrimSpace(fullPath), label)
+	row := ui.Row(c).MinWidth(0).MaxWidthPercent(100).MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Tight + 2)
+	var el ui.Element
+	row.Children(func() {
 		components.Icon(c, remixicon.HardDrive).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
-		secondaryCaption(c, label).SingleLine()
+		el = secondaryCaption(c, label).MinWidth(0).SingleLine().TruncateMiddle()
 	})
+	tooltipOnParentIfTruncated(c, row, el, label, tip, t.Type.Caption, 400)
 }
 
 func (s *viewState) modelCardHomepageButtons(c *ui.Context, title string, links []modelHomepageLink) {
@@ -108,11 +112,11 @@ func (s *viewState) modelDeleteActionButton(c *ui.Context, m core.ModelAsset, pe
 
 func modelCardSummarySlot(c *ui.Context, text string, warn bool) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().Height(max(18, t.Type.Caption*1.55)).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).MinHeight(max(18, t.Type.Caption*1.55)).AlignItems(ui.Center).Children(func() {
 		if text == "" {
 			return
 		}
-		el := ui.Text(c, text).FontSize(t.Type.Caption).TextColor(pick(warn, stateColor(c, stateWarning), t.Color.FgSecondary)).Grow(1).MinWidth(0).SingleLine()
+		el := ui.Text(c, text).FontSize(t.Type.Caption).TextColor(pick(warn, stateColor(c, stateWarning), t.Color.FgSecondary)).Grow(1).MinWidth(0).MaxLines(2)
 		studioTooltipIfTruncated(c, el, text, text, t.Type.Caption, false)
 	})
 }
@@ -167,13 +171,15 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 				metaCol.Transition(sizeHeightTransition(c))
 			}
 			metaCol.Children(func() {
-				hCenter(c, 6, func() {
-					titleEl := ui.Text(c, opts.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+				titleNatW, _ := c.MeasureText(0, ui.Span{Text: opts.title, Size: t.Type.Body, Weight: 700})
+				hWrapCenter(c, 6, func() {
+					titleEl := ui.Text(c, opts.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
+						Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
 					studioTooltipIfTruncated(c, titleEl, opts.title, opts.title, t.Type.Body, true)
 					if opts.headerBadge != nil {
 						opts.headerBadge()
 					}
-				}).FillWidth()
+				}).FillWidth().MinWidth(0)
 				renderModelCardSpecRow(c, pick(opts.showFormat, core.ModelFormatLabel(m.Format), ""), nonEmptyStrings(params, quant, archVal, ctxVal))
 			})
 			if opts.sizeVal != "" {
@@ -191,12 +197,12 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 			hCenter(c, t.Density.Row, func() {
 				if len(opts.homepages) > 0 {
 					s.modelCardHomepageButtons(c, opts.title, opts.homepages)
+					ui.Box(c).Grow(1)
 				} else {
-					modelCardLocalSourcePill(c, m.Path)
+					ui.Box(c).Grow(1).MinWidth(0).Children(func() { modelCardLocalSourcePill(c, m.Path) })
 				}
-				ui.Box(c).Grow(1)
 				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), opts.footerActions)
-			}).FillWidth()
+			}).FillWidth().MinWidth(0)
 		})
 	})
 }
@@ -309,12 +315,14 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 	if len(opts.homepages) > 0 {
 		repoSlug = modelCatalogRepoSlug(opts.homepages[0].URL)
 	}
-	modelCardShell(c, opts.key, opts.selected, func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+	modelCardShellLabeled(c, opts.key, title, opts.selected, func() {
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, title+" "+entry.ID+" "+entry.URL, 36, modelCardInnerRadius(t))
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Transition(sizeHeightTransition(c)).Children(func() {
-				hCenter(c, 6, func() {
-					titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+				titleNatW, _ := c.MeasureText(0, ui.Span{Text: title, Size: t.Type.Body, Weight: 700})
+				hWrapCenter(c, 6, func() {
+					titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
+						Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
 					studioTooltipIfTruncated(c, titleEl, title, title, t.Type.Body, true)
 					if opts.fitText != "" {
 						inlineBadge(c, opts.fitText, opts.fitKind, badgeOptions{Style: badgeSoft, Size: sizeSM})
@@ -324,7 +332,7 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 					} else if opts.downloading {
 						inlineBadge(c, tr(c, "common.state.downloading"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
 					}
-				}).FillWidth()
+				}).FillWidth().MinWidth(0)
 				specParts := nonEmptyStrings(entry.Parameters, entry.Quantization)
 				if entry.RecommendedContext > 0 {
 					specParts = append(specParts, starterContextShort(entry.RecommendedContext))
@@ -341,27 +349,27 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 		ui.Spacer(c)
 		vStack(c, t.Density.Row, func() {
 			cardDivider(c)
-			hCenter(c, t.Density.Row, func() {
-				s.modelCardHomepageButtons(c, title, opts.homepages)
-				if opts.otherHost {
-					platText := core.PlatformLabel(entry.Platform)
-					platEl := tertiaryCaption(c, platText).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, platEl, platText, platText, t.Type.Caption, false)
-				} else {
-					hCenter(c, 5, func() {
-						renderBrandEngineIcon(c, entry.Family, 12, t.Color.FgSecondary)
-						engText := modelCatalogEngineLabel(entry)
-						engEl := secondaryCaption(c, engText).MinWidth(0).SingleLine()
-						studioTooltipIfTruncated(c, engEl, engText, engText, t.Type.Caption, false)
-					}).MinWidth(0)
-				}
-				if repoSlug != "" && !compactLayout(c) {
-					displayedSlug := "· " + repoSlug
-					slugEl := ui.Text(c, displayedSlug).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-					studioTooltipIfTruncated(c, slugEl, displayedSlug, repoSlug, t.Type.ShellDetail, false)
-				} else {
-					ui.Box(c).Grow(1)
-				}
+			hWrapCenter(c, t.Density.Row, func() {
+				ui.Row(c).Grow(1).MinWidth(140).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					s.modelCardHomepageButtons(c, title, opts.homepages)
+					if opts.otherHost {
+						platText := core.PlatformLabel(entry.Platform)
+						platEl := tertiaryCaption(c, platText).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, platEl, platText, platText, t.Type.Caption, false)
+					} else {
+						hCenter(c, 5, func() {
+							renderBrandEngineIcon(c, entry.Family, 12, t.Color.FgSecondary)
+							engText := modelCatalogEngineLabel(entry)
+							engEl := secondaryCaption(c, engText).MinWidth(0).SingleLine()
+							studioTooltipIfTruncated(c, engEl, engText, engText, t.Type.Caption, false)
+						}).MinWidth(0).Shrink(0)
+					}
+					if repoSlug != "" {
+						displayedSlug := "· " + repoSlug
+						slugEl := ui.Text(c, displayedSlug).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+						studioTooltipIfTruncated(c, slugEl, displayedSlug, repoSlug, t.Type.ShellDetail, false)
+					}
+				})
 				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
 					cardGhostIconButton(c, remixicon.Info, tr(c, "downloads.models.details_urls")).
 						Label(trf(c, "downloads.models.details_label", "id", entry.ID)).OnClick(opts.onDetails)
@@ -369,7 +377,7 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 						opts.renderDownloadAction()
 					}
 				})
-			}).FillWidth()
+			}).FillWidth().MinWidth(0)
 		})
 	})
 }

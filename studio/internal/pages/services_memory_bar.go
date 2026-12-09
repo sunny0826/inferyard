@@ -315,9 +315,10 @@ func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, 
 func serviceMetricTileWithIcon(c *ui.Context, radius float32, label, value, sub string, tabular bool, icon func()) {
 	t := tokens(c)
 	cardInsetWell(c, ui.Column(c).FillWidth().MinWidth(0).Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+		lblEl := ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+		studioTooltipIfTruncated(c, lblEl, label, label, t.Type.ShellLabel, false)
 		renderVal := func() {
-			v := truncText(c, value, t.Type.Section, 600, t.Color.FgPrimary, tabular)
+			v := truncTextMiddle(c, value, t.Type.Section, 600, t.Color.FgPrimary, tabular)
 			if icon != nil {
 				v.Grow(1)
 			}
@@ -332,7 +333,7 @@ func serviceMetricTileWithIcon(c *ui.Context, radius float32, label, value, sub 
 		}
 		hRow(c, 0, func() {
 			if sub != "" {
-				truncText(c, sub, t.Type.Caption, 400, t.Color.FgSecondary, hasDigit(sub))
+				truncTextMiddle(c, sub, t.Type.Caption, 400, t.Color.FgSecondary, hasDigit(sub))
 			}
 		}).MinHeight(t.Control.SM)
 	})

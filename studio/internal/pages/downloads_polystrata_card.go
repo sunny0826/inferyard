@@ -300,7 +300,8 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 					progressBar(c, ratio, barLabel).Height(t.Density.Tight)
 				})
 				collapseReveal(c, "polystrata-detail-"+task.TaskId, detailText != "", 0, func() {
-					secondaryCaption(c, detailText).SingleLine()
+					detailEl := secondaryCaption(c, detailText).MinWidth(0).MaxLines(2)
+					studioTooltipIfTruncated(c, detailEl, detailText, detailText, t.Type.Caption, false)
 				})
 				collapseReveal(c, "polystrata-log-wrap-"+task.TaskId, logPath != "", 0, func() {
 					s.polystrataInstallLogSection(c, task.TaskId, logPath)

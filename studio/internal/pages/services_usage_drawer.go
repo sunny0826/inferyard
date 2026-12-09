@@ -73,7 +73,9 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 					tabIdx := pick(st.tab == "python", 1, pick(st.tab == "env", 2, 0))
 					tabPanel(c, "usage-snippet", tabIdx, 0, func() {
 						sunkenColumn(c, t.Density.Stack, t.Density.Stack, 0, func() {
-							ui.Text(c, snippet).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+							horizontalFadeStrip(c, "usage-snippet-"+st.tab, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+								ui.Text(c, snippet).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
+							})
 						}).MinHeight(260).Transition(sizeHeightTransition(c))
 					})
 				})
@@ -88,8 +90,8 @@ func (s *viewState) usageCopyRow(c *ui.Context, key, label, value, hint string) 
 	sunkenColumn(c.Key("usage-row-"+key), t.Density.Row, t.Density.Stack, t.Density.Hairline, func() {
 		hRow(c, t.Density.Row, func() {
 			vGrow(c, 2, func() {
-				ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).SingleLine()
-				ui.Text(c, nonEmptyOrMissing(c, value)).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable()
+				ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				ui.Text(c, nonEmptyOrMissing(c, value)).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
 			})
 			outlineIconButton(c, remixicon.Copy, tr(c, "common.copy")).
 				Label(tr(c, "common.copy") + " " + label).Disabled(strings.TrimSpace(value) == "").

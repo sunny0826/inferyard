@@ -58,7 +58,7 @@ func (s *viewState) renderServicesKPIStrip(c *ui.Context) {
 		}
 		availVal, availUnit = fmt.Sprintf("%.1f", mem.RemainingGB), "GiB"
 		if mem.TotalGB > 0 {
-			availUnit += " " + trf(c, "services.kpi.memory_total_sub", "total", fmt.Sprintf("%.0f", mem.TotalGB))
+			availSub = trf(c, "services.kpi.memory_total_sub", "total", fmt.Sprintf("%.0f", mem.TotalGB))
 		}
 	} else if avail, total, ok := s.deviceSnapshotMemoryStrings(c); ok {
 		if avail != "" {
@@ -72,7 +72,7 @@ func (s *viewState) renderServicesKPIStrip(c *ui.Context) {
 	kpiStrip(c, []kpiStripItem{
 		{Icon: remixicon.Server, Label: tr(c, "services.kpi.active"), Value: fmt.Sprintf("%d", len(active)), Sub: activeSub, DotKind: activeDot, ShowDot: true},
 		{Icon: remixicon.Activity, Label: tr(c, "services.kpi.memory_used"), Value: usedVal, Unit: usedUnit, Sub: usedSub},
-		{Icon: remixicon.Cpu, Label: tr(c, "services.kpi.memory_available"), Value: availVal, Unit: availUnit, Sub: availSub, ShowBar: showBar, BarRatio: barRatio, BarKind: barKind},
+		{Icon: remixicon.Cpu, Label: tr(c, "services.kpi.memory_available"), Value: availVal, Unit: availUnit, Sub: availSub, ShowBar: showBar && availSub == "", BarRatio: barRatio, BarKind: barKind},
 	})
 }
 
@@ -127,7 +127,7 @@ func (s *viewState) renderPreparingServiceCard(c *ui.Context, prep pendingServic
 	applyMaterial(c, ui.Column(c.Key("preparing-service-card-"+core.ServiceIDFor(prep.model, prep.engine))).FillWidth().MinHeight(140).Padding(pad).Gap(t.Density.Row), materialCard).Radius(outerR).Children(func() {
 		hWrap(c, t.Density.Row, func() {
 			modelIconBox(c, s.modelIconHint(prep.model), 28, innerR)
-			ui.Text(c, prep.model).Bold().FontSize(t.Type.CardTitle).SingleLine()
+			truncTextMiddle(c, prep.model, t.Type.CardTitle, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			if prep.engine != "" {
 				s.enginePill(c, prep.engine)
 			}
@@ -153,7 +153,7 @@ func serviceStateBadgeMinWidth(c *ui.Context) float32 {
 	loc := contextLocale(c)
 	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
 		stateLabelFor(loc, "running"), stateLabelFor(loc, "starting"), stateLabelFor(loc, "stopping"),
-		stateLabelFor(loc, "orphaned"), stateLabelFor(loc, "stopped"), stateLabelFor(loc, "failed"))
+		stateLabelFor(loc, "stopped"), stateLabelFor(loc, "failed"))
 }
 
 type quitServiceDialogState struct {

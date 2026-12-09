@@ -58,34 +58,36 @@ func (s *viewState) sidebarHardwareRow(c *ui.Context) {
 func (s *viewState) sidebarHardwarePopoverContent(c *ui.Context, isRemote bool, snapshot deviceObject, parseError error, summary string, badges []hardwareBadge, close func()) {
 	t := tokens(c)
 	hwHint := cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), summary)
-	ui.Column(c.Key("library-hw-popover")).FillWidth().Gap(t.Density.Row).Children(func() {
-		hRow(c, t.Density.Row, func() {
-			renderBrandHardwareIcon(c, hwHint, 15, remixicon.Cpu, stateColor(c, stateActive))
-			ui.Text(c, summary).Bold().FontSize(t.Type.Body).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
-			if !isRemote {
-				s.libraryDeviceRefreshButton(c, tr(c, "device.action.refresh"))
-			}
-		})
-		ui.Row(c.Key("library-hw-badges")).FillWidth().MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			for _, b := range badges {
-				smBadge(c, tr(c, b.key), b.kind, badgeSoft)
-				if b.action != "" {
-					targetPage := b.page
-					ghostButton(c, tr(c, b.action)).OnClick(func() { s.navigateTo(targetPage, ""); close() })
+	verticalFadeScroll(c, "library-hw-popover-scroll", 420, tr(c, "library.hw.title"), func() {
+		ui.Column(c.Key("library-hw-popover")).FillWidth().MinWidth(0).Gap(t.Density.Row).Children(func() {
+			hRow(c, t.Density.Row, func() {
+				renderBrandHardwareIcon(c, hwHint, 15, remixicon.Cpu, stateColor(c, stateActive))
+				truncTextMiddle(c, summary, t.Type.Body, 700, t.Color.FgPrimary, true).Grow(1)
+				if !isRemote {
+					s.libraryDeviceRefreshButton(c, tr(c, "device.action.refresh"))
 				}
-			}
-		})
-		ui.Column(c.Key("library-hw-details")).FillWidth().MinHeight(180).Gap(t.Density.Row).
-			Transition(sizeHeightTransition(c)).Children(func() {
-			if isRemote {
-				if hw := nodeHardware(snapshot); len(hw) > 0 && parseError == nil {
-					applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-						deviceHardwareRows(c, hw)
-					})
+			}).MinWidth(0)
+			ui.Row(c.Key("library-hw-badges")).FillWidth().MinWidth(0).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				for _, b := range badges {
+					smBadge(c, tr(c, b.key), b.kind, badgeSoft)
+					if b.action != "" {
+						targetPage := b.page
+						ghostButton(c, tr(c, b.action)).OnClick(func() { s.navigateTo(targetPage, ""); close() })
+					}
 				}
-			} else {
-				s.libraryHardwareDetails(c, snapshot, parseError)
-			}
+			})
+			ui.Column(c.Key("library-hw-details")).FillWidth().MinWidth(0).MinHeight(180).Gap(t.Density.Row).
+				Transition(sizeHeightTransition(c)).Children(func() {
+				if isRemote {
+					if hw := nodeHardware(snapshot); len(hw) > 0 && parseError == nil {
+						applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+							deviceHardwareRows(c, hw)
+						})
+					}
+				} else {
+					s.libraryHardwareDetails(c, snapshot, parseError)
+				}
+			})
 		})
 	})
 }

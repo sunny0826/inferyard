@@ -243,11 +243,13 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 						smBadge(c, trf(c, "services.exited.exit_code", "code", fmt.Sprintf("%d", *notice.ExitCode)), stateDanger, badgeOutline)
 					}
 				})
-				hWrap(c, t.Density.Tight+2, func() {
+				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Tight+2).Children(func() {
 					if strings.TrimSpace(notice.Model) != "" {
-						renderBrandModelIcon(c, s.modelIconHint(notice.Model), 14)
+						ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
+							renderBrandModelIcon(c, s.modelIconHint(notice.Model), 14)
+						})
 					}
-					ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+					ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 				})
 			})
 		})

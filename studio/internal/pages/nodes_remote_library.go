@@ -17,8 +17,8 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c.Key("remote-downloads-card-"+node.Record.NodeID)).FillWidth().Gap(4).Padding(10, 14), materialCard).Children(func() {
 		hRow(c, t.Density.Tight, func() {
-			ui.Text(c, trf(c, "nodes.lib.dl_section", "node", s.nodeName(c, node))).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
-		}).Padding(0, 0, 4, 0)
+			truncTextMiddle(c, trf(c, "nodes.lib.dl_section", "node", s.nodeName(c, node)), t.Type.Section, 700, t.Color.FgPrimary, false).Grow(1)
+		}).MinWidth(0).Padding(0, 0, 4, 0)
 		cardDivider(c)
 		vStack(c, 0, func() {
 			for i, dl := range downloads {
@@ -37,7 +37,7 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 				ui.Column(c.Key("remote-dl-row-"+dl.TaskID)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 					hWrap(c, t.Density.Row, func() {
 						renderDownloadIconAndDot(c, "remote-dl-dots-"+dl.TaskID, dl.Kind, dl.Title, dl.Stage, dl.State, node.Online && dl.State == "downloading", dlProgress)
-						ui.Text(c, dl.Title).Bold().FontSize(t.Type.Body).MinWidth(0).SingleLine()
+						truncTextMiddle(c, dl.Title, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 						if srcLabel != "" {
 							smBadge(c, srcLabel, stateNeutral, badgeSoft)
 						}
@@ -56,9 +56,9 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 						if label := remoteDownloadStageText(dl); label != "" {
 							progressText = label
 						}
-						progressMinW := tabularSampleWidth(c, "99.99 GiB / 99.99 GiB · 999.9 MiB/s", t.Type.Caption, 400)
-						ui.Box(c).MinWidth(progressMinW).Shrink(0).AlignItems(ui.End).Children(func() {
-							captionNum(c, progressText).SingleLine()
+						ui.Box(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.End).Children(func() {
+							progEl := captionNum(c, progressText).MinWidth(0).SingleLine()
+							studioTooltipIfTruncated(c, progEl, progressText, progressText, t.Type.Caption, false)
 						})
 						studioTooltipGroup(c, ui.Row(c).Shrink(0).MinWidth(76).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 							if dl.State == "failed" {
@@ -80,9 +80,11 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 								s.cancelRemoteDownload(node, dl.TaskID)
 							}
 						})
-					})
+					}).MinWidth(0)
 					collapseReveal(c, "remote-dl-err-"+dl.TaskID, dl.State == "failed" && dl.Error != nil, 0, func() {
-						ui.Text(c, remoteDownloadErrorText(dl.Error)).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
+						verticalFadeScroll(c, "remote-dl-err-scroll-"+dl.TaskID, 160, tr(c, "common.error.details"), func() {
+							ui.Text(c, remoteDownloadErrorText(dl.Error)).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).MinWidth(0).Selectable()
+						})
 					})
 					progressBar(c, ratio, dl.Title)
 				})
@@ -178,13 +180,13 @@ func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnap
 	if capacity := nodeDiskFree(node, assets, hw); capacity != nil {
 		free = formatDownloadBytes(*capacity)
 	}
-	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(t.Density.Row, t.Density.Stack), materialSunken).Radius(t.Radius.Control).Children(func() {
-		captionNum(c, trf(c, "nodes.lib.storage_line", "root", root, "used", used, "free", free))
+	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Hairline).Padding(t.Density.Row, t.Density.Stack), materialSunken).Radius(t.Radius.Control).Children(func() {
+		captionNum(c, trf(c, "nodes.lib.storage_line", "root", root, "used", used, "free", free)).MinWidth(0)
 		collapseReveal(c, "remote-extra-roots-"+node.Record.NodeID, len(node.Record.ExtraModelsRoots) > 0, t.Density.Hairline, func() {
 			tertiaryCaption(c, tr(c, "nodes.lib.extra_roots_label"))
 			for _, extra := range node.Record.ExtraModelsRoots {
-				studioTooltipGroup(c, ui.Row(c.Key("extra-root-"+extra)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-					truncText(c, extra, t.Type.Caption, 400, t.Color.FgSecondary, true).Grow(1).TruncateMiddle()
+				studioTooltipGroup(c, ui.Row(c.Key("extra-root-"+extra)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+					truncTextMiddle(c, extra, t.Type.Caption, 400, t.Color.FgSecondary, true).Grow(1)
 					label := tr(c, "nodes.lib.remove_dir")
 					outlineIconButton(c, remixicon.X, label).Label(label + " · " + extra).
 						Disabled(!node.Online || s.busy).OnClick(func() { s.changeNodeModelRoot(node, extra, true) })

@@ -212,7 +212,7 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 			outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
 		})
 		collapseReveal(c, "engine-status-run-active", isActive && runActive, t.Density.Tight, func() {
-			secondaryCaption(c, tr(c, "engine.notice.stop_after_run")).SingleLine()
+			secondaryCaption(c, tr(c, "engine.notice.stop_after_run"))
 		})
 		collapseReveal(c, "engine-status-orphaned", state.State == "orphaned", t.Density.Stack, func() {
 			compactNotice(c, stateWarning, tr(c, "engine.notice.orphan_unconfirmed"))
