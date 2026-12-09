@@ -3,7 +3,6 @@ package pages
 import (
 	"cmp"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -211,130 +210,6 @@ func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCard
 	}).FillWidth().Justify(ui.Center).Padding(6, 0, 0, 0)
 }
 
-func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSpec, loc string, portrait bool) {
-	if len(spec.Entries) == 0 {
-		return
-	}
-	entry := spec.Entries[0]
-	type kpiItem struct {
-		label, value, unit, sub string
-		accent                  bool
-	}
-	var kpis []kpiItem
-	if spec.IsSpeedCard {
-		kpis = []kpiItem{
-			{label: l10n.T(loc, "share_card.metric.prefill_speed"), value: fmtShareFloat(entry.PrefillTPS, "%.1f"), unit: "tok/s", sub: l10n.T(loc, "share_card.unit.median"), accent: true},
-			{label: l10n.T(loc, "common.metric.decode_speed"), value: fmtShareFloat(entry.DecodeTPS, "%.1f"), unit: "tok/s", sub: l10n.T(loc, "share_card.unit.median")},
-			{label: l10n.T(loc, "common.metric.input_time"), value: fmtShareFloat(entry.LatencyP50Sec, "%.2f"), unit: "s", sub: shareCardContextLabel(entry.ContextSize)},
-		}
-	} else {
-		scoreVal, scoreUnit, scoreSub := "—", "", ""
-		hasScoreCounts := entry.Passed != nil && entry.Total != nil && *entry.Total > 0
-		if entry.ScorePct != nil {
-			scoreVal, scoreUnit = fmt.Sprintf("%.1f", *entry.ScorePct), "%"
-		} else if hasScoreCounts {
-			scoreVal = fmt.Sprintf("%d/%d", *entry.Passed, *entry.Total)
-		}
-		if hasScoreCounts {
-			scoreSub = l10n.Tf(loc, "share_card.kpi.passed_of", "passed", *entry.Passed, "total", *entry.Total)
-		}
-		sp, metric := entry.primarySpeed()
-		speedLabel, speedSub := l10n.T(loc, pick(metric == "decode", "common.metric.decode_speed", "common.metric.output_throughput")), ""
-		if metric == "decode" && entry.OutputTPS != nil {
-			speedSub = l10n.Tf(loc, "share_card.kpi.output_sub", "value", fmt.Sprintf("%.1f", *entry.OutputTPS))
-		}
-		var memSub, latSub string
-		if entry.MinAvailGiB != nil {
-			memSub = l10n.Tf(loc, "share_card.kpi.min_avail_sub", "value", fmt.Sprintf("%.1f", *entry.MinAvailGiB))
-		}
-		if entry.LatencyP95Sec != nil {
-			latSub = fmt.Sprintf("P95 %.2f s", *entry.LatencyP95Sec)
-		} else if entry.CompletionNum != nil && entry.CompletionDen != nil {
-			latSub = l10n.Tf(loc, "share_card.kpi.completed_sub", "done", *entry.CompletionNum, "total", *entry.CompletionDen)
-		}
-		kpis = []kpiItem{
-			{label: l10n.T(loc, "common.metric.score"), value: scoreVal, unit: scoreUnit, sub: scoreSub, accent: true},
-			{label: speedLabel, value: fmtShareFloat(sp, "%.1f"), unit: "tok/s", sub: speedSub},
-			{label: l10n.T(loc, "common.metric.process_memory"), value: fmtShareFloat(entry.PeakMemGiB, "%.2f"), unit: "GiB", sub: memSub},
-			{label: l10n.T(loc, "common.metric.median_latency"), value: fmtShareFloat(entry.LatencyP50Sec, "%.2f"), unit: "s", sub: latSub},
-		}
-	}
-
-	cols, valSize := pick(portrait && len(kpis) > 2, 2, len(kpis)), pick(portrait, float32(24), float32(30))
-	vStack(c, 0, func() {
-		ui.Box(c).FillWidth().Height(1).Background(pal.rule)
-		ui.Grid(c).FillWidth().Columns(cols).Gap(18).Padding(18, 0).Children(func() {
-			for _, k := range kpis {
-				ui.Column(c).MinWidth(0).Gap(3).Children(func() {
-					ui.Text(c, k.label).FontSize(12).FontWeight(500).TextColor(pal.muted).SingleLine()
-					ui.Row(c).AlignItems(ui.End).Gap(4).Children(func() {
-						vc := pick(k.value == "—", pal.faint, pick(k.accent, pal.accent, pal.ink))
-						ui.Text(c, k.value).FontWeight(800).FontSize(valSize).FontFeatures("tnum").TextColor(vc).SingleLine()
-						if k.unit != "" && k.value != "—" {
-							ui.Text(c, k.unit).FontWeight(600).FontSize(13).TextColor(pal.muted).Padding(0, 0, 3, 0).Shrink(0).SingleLine()
-						}
-					})
-					if k.sub != "" {
-						ui.Text(c, k.sub).FontSize(11.5).FontFeatures("tnum").TextColor(pal.faint).SingleLine()
-					}
-				})
-			}
-		})
-		ui.Box(c).FillWidth().Height(1).Background(pal.rule)
-	})
-
-	if spec.IsSpeedCard && len(entry.SpeedSamples) > 0 {
-		bars, maxV := make([]singleBarItem, 0, len(entry.SpeedSamples)), 0.0
-		for _, smp := range entry.SpeedSamples {
-			if smp.Decode != nil {
-				maxV = max(maxV, *smp.Decode)
-				bars = append(bars, singleBarItem{Label: smp.Label, Value: *smp.Decode, HasValue: true})
-			} else {
-				bars = append(bars, singleBarItem{Label: smp.Label})
-			}
-		}
-		ceil, ticks := niceAxisScale(maxV, 10)
-		vStack(c, 8, func() {
-			balancedText(c, l10n.T(loc, "share_card.section.speed_samples")).FontWeight(700).FontSize(14).TextColor(pal.ink)
-			drawSingleVerticalBars(c, pal, bars, ceil, append(ticks, 0), func(v float64) string { return fmt.Sprintf("%.1f", v) }, loc, portrait)
-		})
-		return
-	}
-
-	if len(entry.Categories) == 0 {
-		return
-	}
-	uniformTotal := entry.Categories[0].Total
-	mixed := slices.ContainsFunc(entry.Categories[1:], func(cat shareCardCategory) bool { return cat.Total != uniformTotal })
-	bars := make([]singleBarItem, 0, len(entry.Categories))
-	for _, cat := range entry.Categories {
-		if cat.Total <= 0 {
-			continue
-		}
-		bars = append(bars, singleBarItem{
-			Label: cat.Label, DisplayVal: fmt.Sprintf("%d/%d", cat.Passed, cat.Total),
-			Value:    pick(mixed, float64(cat.Passed)*100/float64(cat.Total), float64(cat.Passed)),
-			HasValue: true, Secondary: cat.ID == "structured",
-		})
-	}
-	if len(bars) == 0 {
-		return
-	}
-	maxScale := pick(mixed, 100.0, float64(uniformTotal))
-	ticks := []float64{maxScale, maxScale * 0.75, maxScale * 0.5, maxScale * 0.25, 0}
-	note := pick(mixed, l10n.T(loc, "share_card.section.categories_mixed"), l10n.Tf(loc, "share_card.section.categories_max", "max", uniformTotal))
-	vStack(c, 8, func() {
-		ui.Row(c).FillWidth().AlignItems(ui.End).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			balancedText(c, l10n.T(loc, "share_card.section.categories")).FontWeight(700).FontSize(14).TextColor(pal.ink).MinWidth(0)
-			noteEl := ui.Text(c, note).FontSize(12).TextColor(pal.muted).Shrink(0).SingleLine()
-			if !mixed {
-				noteEl.FontFeatures("tnum")
-			}
-		})
-		drawSingleVerticalBars(c, pal, bars, maxScale, ticks, nil, loc, portrait)
-	})
-}
-
 func drawShareCardBrandIcon(p *ui.Painter, iconRect ui.Rect, brandHint string, monoColor ui.Color) {
 	svg, mono := resolveBrandModelIcon(brandHint)
 	if svg == nil {
@@ -354,9 +229,8 @@ func shareCardBrandBox(c *ui.Context, size, radius, pad float32, brandHint strin
 	})
 }
 
-func drawBrandMedallion(p *ui.Painter, cx, cy, boxSize, radius float32, brandHint string, pal shareCardPalette) {
-	box := ui.Rect{X: cx - boxSize/2, Y: cy - boxSize/2, W: boxSize, H: boxSize}
+func drawBrandMedallion(p *ui.Painter, box ui.Rect, radius float32, brandHint string, pal shareCardPalette) {
 	p.Fill(box, pal.logoBg, radius)
-	iconPad := max(float32(3), boxSize*0.18)
+	iconPad := max(float32(3), box.W*0.18)
 	drawShareCardBrandIcon(p, ui.Rect{X: box.X + iconPad, Y: box.Y + iconPad, W: box.W - 2*iconPad, H: box.H - 2*iconPad}, brandHint, ui.Hex("#18181b"))
 }

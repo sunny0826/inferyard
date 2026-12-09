@@ -131,30 +131,46 @@ func reportMetricCell(c *ui.Context, spec reportMetricSpec) {
 	})
 }
 
-func reportMetrics(c *ui.Context, run core.ReportRun) {
-	d := run.Dashboard
-	qualityValue, qualityDetail := reportPassRate(c, d.Quality)
-	hasQualityRatio := d.Quality.Complete && d.Quality.Numerator != nil && d.Quality.Denominator != nil && *d.Quality.Denominator > 0
-	var qualityRatio float64
-	qualityRatioKind := stateSuccess
-	if hasQualityRatio {
-		qualityRatio = float64(*d.Quality.Numerator) / float64(*d.Quality.Denominator)
-		if qualityRatio < 0.5 {
-			qualityRatioKind = stateWarning
+func reportQualityMetricSpec(c *ui.Context, quality core.ReportQuality) reportMetricSpec {
+	qualityValue, qualityDetail := reportPassRate(c, quality)
+	hasRatio := quality.Complete && quality.Numerator != nil && quality.Denominator != nil && *quality.Denominator > 0
+	var ratio float64
+	ratioKind := stateSuccess
+	if hasRatio {
+		ratio = float64(*quality.Numerator) / float64(*quality.Denominator)
+		if ratio < 0.5 {
+			ratioKind = stateWarning
 		}
 	}
-	comp := run.Summary.CompletionRate
-	hasCompRatio := comp.Numerator != nil && comp.Denominator != nil && *comp.Denominator > 0
-	var compRatio float64
-	compRatioKind := stateInfo
-	if hasCompRatio {
-		compRatio = float64(*comp.Numerator) / float64(*comp.Denominator)
+	return reportMetricSpec{
+		icon: remixicon.CircleCheck, accentKind: ratioKind, label: tr(c, "reports.metrics.answer_pass"),
+		value: qualityValue, detail: qualityDetail, note: pick(!quality.Complete, tr(c, "reports.metrics.partial_scoring"), ""),
+		noteKind: stateWarning, hasRatio: hasRatio, ratio: ratio, ratioKind: ratioKind,
+	}
+}
+
+func reportCompletionMetricSpec(c *ui.Context, comp core.ReportCounts) reportMetricSpec {
+	hasRatio := comp.Numerator != nil && comp.Denominator != nil && *comp.Denominator > 0
+	var ratio float64
+	ratioKind := stateInfo
+	if hasRatio {
+		ratio = float64(*comp.Numerator) / float64(*comp.Denominator)
 		if *comp.Numerator == *comp.Denominator {
-			compRatioKind = stateSuccess
-		} else if compRatio < 0.5 {
-			compRatioKind = stateWarning
+			ratioKind = stateSuccess
+		} else if ratio < 0.5 {
+			ratioKind = stateWarning
 		}
 	}
+	return reportMetricSpec{
+		icon: remixicon.Activity, accentKind: ratioKind, label: tr(c, "reports.metrics.request_completion"),
+		value: reportRate(comp), detail: tr(c, "reports.metrics.request_completion_detail"),
+		note: reportExcludedNoteFor(c, comp.Excluded), noteKind: stateNeutral,
+		hasRatio: hasRatio, ratio: ratio, ratioKind: ratioKind,
+	}
+}
+
+func reportMetricsSpecs(c *ui.Context, run core.ReportRun) []reportMetricSpec {
+	d := run.Dashboard
 	latencyP95Sub := ""
 	if d.Latency.P95 != nil {
 		latencyP95Sub = "P95 " + reportScaled(d.Latency.P95, 1000, "s")
@@ -164,18 +180,9 @@ func reportMetrics(c *ui.Context, run core.ReportRun) {
 	if d.Latency.SampleCount != nil {
 		latencyCount = *d.Latency.SampleCount
 	}
-	metrics := []reportMetricSpec{
-		{
-			icon: remixicon.CircleCheck, accentKind: qualityRatioKind, label: tr(c, "reports.metrics.answer_pass"),
-			value: qualityValue, detail: qualityDetail, note: pick(!d.Quality.Complete, tr(c, "reports.metrics.partial_scoring"), ""),
-			noteKind: stateWarning, hasRatio: hasQualityRatio, ratio: qualityRatio, ratioKind: qualityRatioKind,
-		},
-		{
-			icon: remixicon.Activity, accentKind: compRatioKind, label: tr(c, "reports.metrics.request_completion"),
-			value: reportRate(comp), detail: tr(c, "reports.metrics.request_completion_detail"),
-			note: reportExcludedNoteFor(c, comp.Excluded), noteKind: stateNeutral,
-			hasRatio: hasCompRatio, ratio: compRatio, ratioKind: compRatioKind,
-		},
+	return []reportMetricSpec{
+		reportQualityMetricSpec(c, d.Quality),
+		reportCompletionMetricSpec(c, run.Summary.CompletionRate),
 		{
 			icon: remixicon.Clock, accentKind: stateInfo, label: tr(c, "common.metric.median_latency"),
 			value: reportScaled(d.Latency.P50, 1000, "s"), detail: trf(c, "reports.metrics.valid_samples", "count", latencyCount),
@@ -188,6 +195,9 @@ func reportMetrics(c *ui.Context, run core.ReportRun) {
 			note:   reportMemoryReasonFor(c, d.SampledPeakRSSReason), noteKind: stateNeutral,
 		},
 	}
+}
+
+func renderReportMetricsGrid(c *ui.Context, metrics []reportMetricSpec) {
 	card := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0), materialCard)
 	columns := gridColumnsForWidth(c, containerWidth(c, card, 0), 185, 1, 4)
 	if columns == 3 {
@@ -213,7 +223,11 @@ func reportMetrics(c *ui.Context, run core.ReportRun) {
 			})
 		}
 	})
-	if reason := reportMemoryReasonFor(c, d.MinimumAvailableReason); reason != "" {
+}
+
+func reportMetrics(c *ui.Context, run core.ReportRun) {
+	renderReportMetricsGrid(c, reportMetricsSpecs(c, run))
+	if reason := reportMemoryReasonFor(c, run.Dashboard.MinimumAvailableReason); reason != "" {
 		infoBanner(c, trf(c, "reports.metrics.system_available_memory_note", "reason", reason))
 	}
 	reportFactSummary(c, run)

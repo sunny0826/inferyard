@@ -128,8 +128,20 @@ func reportQualityBadgeKind(value *string) (stateKind, bool) {
 	}
 }
 
+func reportRequestQualityFlags(requests []core.ReportRequest) (hasScored, hasUnscorable bool) {
+	for _, req := range requests {
+		if q := emptyText(req.Quality); q == "pass" || q == "fail" || q == "unscorable" {
+			hasScored = true
+			if q == "unscorable" {
+				hasUnscorable = true
+			}
+		}
+	}
+	return hasScored, hasUnscorable
+}
+
 func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
-	t, requests := tokens(c), run.Requests
+	requests := run.Requests
 	totalCount := len(requests)
 	filtered := filterReportRequests(c, requests, r.requestsQuery, r.requestsFilter)
 	filteredCount := len(filtered)
@@ -138,20 +150,7 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 
 	var trailing func()
 	if totalCount > 0 {
-		trailing = func() {
-			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-				totalLabel := trf(c, "reports.tables.requests.total", "count", totalCount)
-				badgeText := pick(filteredCount != totalCount, fmt.Sprintf("%d / %s", filteredCount, totalLabel), totalLabel)
-				badgeMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %s", totalCount, totalLabel), c.Theme().Rem(.86), 400) + t.Density.Row*2
-				smBadge(c, badgeText, stateNeutral, badgeSoft).MinWidth(badgeMinW)
-				maxPages := max(1, (totalCount+reportRequestPageSize-1)/reportRequestPageSize)
-				pageSample := trf(c, "chart.table.page_status", "page", maxPages, "totalPages", maxPages, "count", totalCount)
-				ui.Box(c).MinWidth(tabularSampleWidth(c, pageSample, t.Type.Caption, 400)).Shrink(0).AlignItems(ui.End).Children(func() {
-					captionNum(c, trf(c, "chart.table.page_status", "page", r.requestsPage+1, "totalPages", pages, "count", filteredCount)).SingleLine()
-				})
-				renderPagerArrows(c, &r.requestsPage, pages, tr(c, "common.pagination.prev_cases"), tr(c, "common.pagination.next_cases"))
-			})
-		}
+		trailing = func() { r.requestViewTrailing(c, totalCount, filteredCount, pages) }
 	}
 
 	reportSectionCard(c, remixicon.FileText, tr(c, "reports.tables.requests.title"), trailing, func() {
@@ -159,96 +158,116 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 			secondaryCaption(c, tr(c, "reports.tables.requests.empty"))
 			return
 		}
-		var hasScored, hasUnscorable bool
-		for _, req := range requests {
-			if q := emptyText(req.Quality); q == "pass" || q == "fail" || q == "unscorable" {
-				hasScored = true
-				if q == "unscorable" {
-					hasUnscorable = true
-				}
-			}
+		if r.requestFilterToolbar(c, requests) {
+			r.requestsPage = 0
+			filtered = filterReportRequests(c, requests, r.requestsQuery, r.requestsFilter)
 		}
-		activeFilter := strings.TrimSpace(r.requestsQuery) != "" || r.requestsFilter != ""
-		if totalCount >= 5 || hasScored || activeFilter {
-			prevQuery, prevFilter := r.requestsQuery, r.requestsFilter
-			hWrapCenter(c, t.Density.Row, func() {
-				searchQueryBox(c, &r.requestsQuery, tr(c, "reports.tables.requests.search_placeholder"), 220)
-				if hasScored || r.requestsFilter != "" {
-					filterOpts := []components.NativeSelectOption[string]{
-						{Value: "", Label: tr(c, "dashboard.history.filter.all")},
-						{Value: "pass", Label: tr(c, "reports.quality.pass")},
-						{Value: "fail", Label: tr(c, "reports.quality.fail")},
-					}
-					if hasUnscorable || r.requestsFilter == "unscorable" {
-						filterOpts = append(filterOpts, components.NativeSelectOption[string]{Value: "unscorable", Label: tr(c, "reports.quality.unscorable")})
-					}
-					segmentedControl(c, tr(c, "common.col.quality"), &r.requestsFilter, filterOpts)
-				}
-				ui.Box(c).Grow(1)
-				outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).Disabled(!activeFilter).OnClick(func() {
-					r.requestsQuery, r.requestsFilter = "", ""
-				})
-			}).FillWidth()
-			if r.requestsQuery != prevQuery || r.requestsFilter != prevFilter {
-				r.requestsPage = 0
-				filtered = filterReportRequests(c, requests, r.requestsQuery, r.requestsFilter)
-				filteredCount = len(filtered)
-				pages = max(1, (filteredCount+reportRequestPageSize-1)/reportRequestPageSize)
-			}
-		}
-		ui.Column(c.Key("report-requests-body")).FillWidth().MinWidth(0).MinHeight(240).Transition(sizeHeightTransition(c)).Children(func() {
-			if filteredCount == 0 {
-				tableNoMatchEmptyState(c, func() { r.requestsQuery, r.requestsFilter, r.requestsPage = "", "", 0 })
-				return
-			}
-			visible, _, _ := paginateSlice(filtered, &r.requestsPage, reportRequestPageSize)
-			selectableTable(&r.requests, func(i int) any { return visible[i].origIndex }, func(i int) string { return visible[i].request.CaseID })
-			columns := []ui.TableColumn{
-				{Title: tr(c, "common.col.case"), MinWidth: c.Theme().Rem(14)}, {Title: tr(c, "common.col.category"), MinWidth: c.Theme().Rem(11.5)},
-				{Title: tr(c, "reports.tables.col_execution"), MinWidth: c.Theme().Rem(9.5)}, {Title: tr(c, "common.col.quality"), MinWidth: c.Theme().Rem(9.5)},
-				{Title: tr(c, "reports.tables.col_latency"), MinWidth: c.Theme().Rem(7.5)},
-			}
-			insetTableBox(c, "", false, func() {
-				pageTable(c.Key("report-requests"), &r.requests, tr(c, "reports.tables.requests.aria_label"), columns, len(visible), func(row, col int) {
-					request := visible[row].request
-					switch col {
-					case 0:
-						caseText := reportText(request.CaseID)
-						caseEl := ui.Text(c, caseText).FontFeatures("tnum").MinWidth(0).SingleLine().TruncateMiddle().Selectable()
-						if request.CaseID != "" {
-							studioTooltipIfTruncated(c, caseEl, caseText, caseText, t.Type.Body, false)
-						}
-					case 1:
-						catLabel := categoryLabelFor(c, request.CategoryLabel)
-						catText := reportText(catLabel)
-						catEl := ui.Text(c, catText).TextColor(pick(catLabel == "", t.Color.FgTertiary, t.Color.FgSecondary)).MinWidth(0).SingleLine()
-						if catLabel != "" {
-							studioTooltipIfTruncated(c, catEl, catText, catText, t.Type.Body, false)
-						}
-					case 2:
-						smBadge(c, reportText(stateLabelFor(contextLocale(c), request.State)), caseStateKind(request.State), badgeDot)
-					case 3:
-						qText := reportQualityFor(c, request.Quality)
-						if kind, ok := reportQualityBadgeKind(request.Quality); ok {
-							smBadge(c, qText, kind, badgeSoft)
-						} else {
-							tertiaryCaption(c, qText).SingleLine()
-						}
-					case 4:
-						hCenter(c, t.Density.Tight, func() {
-							ui.Text(c, reportScaled(request.LatencyMS, 1000, "s")).FontFeatures("tnum").TextColor(pick(request.LatencyMS == nil, t.Color.FgTertiary, t.Color.FgPrimary)).Grow(1).MinWidth(0).SingleLine()
-							components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-						}).FillWidth()
-					}
-				}).MaxHeight(c.Theme().Space(10)*10 + c.Theme().Space(9))
-			})
-			if r.requests.clicked || r.requests.submitted {
-				if idx := selectedRow(&r.requests, len(visible)); idx >= 0 {
-					r.detailCaseIndex, r.detailCaseOpen = visible[idx].origIndex, true
-				}
-			}
-		})
+		r.requestTableBody(c, filtered)
 	})
+}
+
+func (r *reportViewState) requestViewTrailing(c *ui.Context, totalCount, filteredCount, pages int) {
+	t := tokens(c)
+	studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+		totalLabel := trf(c, "reports.tables.requests.total", "count", totalCount)
+		badgeText := pick(filteredCount != totalCount, fmt.Sprintf("%d / %s", filteredCount, totalLabel), totalLabel)
+		badgeMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %s", totalCount, totalLabel), c.Theme().Rem(.86), 400) + t.Density.Row*2
+		smBadge(c, badgeText, stateNeutral, badgeSoft).MinWidth(badgeMinW)
+		maxPages := max(1, (totalCount+reportRequestPageSize-1)/reportRequestPageSize)
+		pageSample := trf(c, "chart.table.page_status", "page", maxPages, "totalPages", maxPages, "count", totalCount)
+		ui.Box(c).MinWidth(tabularSampleWidth(c, pageSample, t.Type.Caption, 400)).Shrink(0).AlignItems(ui.End).Children(func() {
+			captionNum(c, trf(c, "chart.table.page_status", "page", r.requestsPage+1, "totalPages", pages, "count", filteredCount)).SingleLine()
+		})
+		renderPagerArrows(c, &r.requestsPage, pages, tr(c, "common.pagination.prev_cases"), tr(c, "common.pagination.next_cases"))
+	})
+}
+
+func (r *reportViewState) requestFilterToolbar(c *ui.Context, requests []core.ReportRequest) bool {
+	t := tokens(c)
+	hasScored, hasUnscorable := reportRequestQualityFlags(requests)
+	activeFilter := strings.TrimSpace(r.requestsQuery) != "" || r.requestsFilter != ""
+	if len(requests) < 5 && !hasScored && !activeFilter {
+		return false
+	}
+	prevQuery, prevFilter := r.requestsQuery, r.requestsFilter
+	hWrapCenter(c, t.Density.Row, func() {
+		searchQueryBox(c, &r.requestsQuery, tr(c, "reports.tables.requests.search_placeholder"), 220)
+		if hasScored || r.requestsFilter != "" {
+			filterOpts := []components.NativeSelectOption[string]{
+				{Value: "", Label: tr(c, "dashboard.history.filter.all")},
+				{Value: "pass", Label: tr(c, "reports.quality.pass")},
+				{Value: "fail", Label: tr(c, "reports.quality.fail")},
+			}
+			if hasUnscorable || r.requestsFilter == "unscorable" {
+				filterOpts = append(filterOpts, components.NativeSelectOption[string]{Value: "unscorable", Label: tr(c, "reports.quality.unscorable")})
+			}
+			segmentedControl(c, tr(c, "common.col.quality"), &r.requestsFilter, filterOpts)
+		}
+		ui.Box(c).Grow(1)
+		outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).Disabled(!activeFilter).OnClick(func() {
+			r.requestsQuery, r.requestsFilter = "", ""
+		})
+	}).FillWidth()
+	return r.requestsQuery != prevQuery || r.requestsFilter != prevFilter
+}
+
+func (r *reportViewState) requestTableBody(c *ui.Context, filtered []indexedReportRequest) {
+	ui.Column(c.Key("report-requests-body")).FillWidth().MinWidth(0).MinHeight(240).Transition(sizeHeightTransition(c)).Children(func() {
+		if len(filtered) == 0 {
+			tableNoMatchEmptyState(c, func() { r.requestsQuery, r.requestsFilter, r.requestsPage = "", "", 0 })
+			return
+		}
+		visible, _, _ := paginateSlice(filtered, &r.requestsPage, reportRequestPageSize)
+		selectableTable(&r.requests, func(i int) any { return visible[i].origIndex }, func(i int) string { return visible[i].request.CaseID })
+		columns := []ui.TableColumn{
+			{Title: tr(c, "common.col.case"), MinWidth: c.Theme().Rem(14)}, {Title: tr(c, "common.col.category"), MinWidth: c.Theme().Rem(11.5)},
+			{Title: tr(c, "reports.tables.col_execution"), MinWidth: c.Theme().Rem(9.5)}, {Title: tr(c, "common.col.quality"), MinWidth: c.Theme().Rem(9.5)},
+			{Title: tr(c, "reports.tables.col_latency"), MinWidth: c.Theme().Rem(7.5)},
+		}
+		insetTableBox(c, "", false, func() {
+			pageTable(c.Key("report-requests"), &r.requests, tr(c, "reports.tables.requests.aria_label"), columns, len(visible), func(row, col int) {
+				renderReportRequestCell(c, visible[row].request, col)
+			}).MaxHeight(c.Theme().Space(10)*10 + c.Theme().Space(9))
+		})
+		if r.requests.clicked || r.requests.submitted {
+			if idx := selectedRow(&r.requests, len(visible)); idx >= 0 {
+				r.detailCaseIndex, r.detailCaseOpen = visible[idx].origIndex, true
+			}
+		}
+	})
+}
+
+func renderReportRequestCell(c *ui.Context, request core.ReportRequest, col int) {
+	t := tokens(c)
+	switch col {
+	case 0:
+		caseText := reportText(request.CaseID)
+		caseEl := ui.Text(c, caseText).FontFeatures("tnum").MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+		if request.CaseID != "" {
+			studioTooltipIfTruncated(c, caseEl, caseText, caseText, t.Type.Body, false)
+		}
+	case 1:
+		catLabel := categoryLabelFor(c, request.CategoryLabel)
+		catText := reportText(catLabel)
+		catEl := ui.Text(c, catText).TextColor(pick(catLabel == "", t.Color.FgTertiary, t.Color.FgSecondary)).MinWidth(0).SingleLine()
+		if catLabel != "" {
+			studioTooltipIfTruncated(c, catEl, catText, catText, t.Type.Body, false)
+		}
+	case 2:
+		smBadge(c, reportText(stateLabelFor(contextLocale(c), request.State)), caseStateKind(request.State), badgeDot)
+	case 3:
+		qText := reportQualityFor(c, request.Quality)
+		if kind, ok := reportQualityBadgeKind(request.Quality); ok {
+			smBadge(c, qText, kind, badgeSoft)
+		} else {
+			tertiaryCaption(c, qText).SingleLine()
+		}
+	case 4:
+		hCenter(c, t.Density.Tight, func() {
+			ui.Text(c, reportScaled(request.LatencyMS, 1000, "s")).FontFeatures("tnum").TextColor(pick(request.LatencyMS == nil, t.Color.FgTertiary, t.Color.FgPrimary)).Grow(1).MinWidth(0).SingleLine()
+			components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+		}).FillWidth()
+	}
 }
 
 func reportQualityFor(c *ui.Context, value *string) string {

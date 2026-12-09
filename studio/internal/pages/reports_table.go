@@ -59,6 +59,16 @@ func filterUnifiedReports(c *ui.Context, reports []core.UnifiedReportSummary, sw
 	return out
 }
 
+func (s *viewState) collectReportSweepMap(reports []core.UnifiedReportSummary) (map[string]string, bool) {
+	lookupCache, sweepByRef, hasSweepReports := map[string]sweepRunLookup{}, make(map[string]string, len(reports)), false
+	for _, rep := range reports {
+		if sid := s.lookupSweepForUnifiedReport(lookupCache, rep); sid != "" {
+			sweepByRef[rep.ReportRef], hasSweepReports = sid, true
+		}
+	}
+	return sweepByRef, hasSweepReports
+}
+
 func (s *viewState) reportsTableView(c *ui.Context) {
 	t := tokens(c)
 	if s.reportsError != nil {
@@ -77,64 +87,68 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 	}
 	reports := s.reportSummaries()
 	if len(reports) == 0 {
-		emptyGuideCard(c, emptyGuideOptions{
-			Icon: remixicon.FileText, Title: tr(c, "reports.list.empty_title"),
-			Description: tr(c, "reports.list.empty_description"), Surface: emptyCard,
-			Action: func() {
-				hWrapCenter(c, t.Density.Row, func() {
-					primaryButton(c, tr(c, "shell.nav.new_task")).OnClick(s.newBenchmark)
-					if len(s.sweeps) > 0 {
-						outlineButton(c, tr(c, "reports.action.view_batches")).OnClick(func() { s.reportsTab = reportsTabSweeps })
-					}
-				}).Justify(ui.Center)
-			},
-		})
+		s.renderReportsEmptyState(c)
 		return
 	}
-
-	lookupCache, sweepByRef, hasSweepReports := map[string]sweepRunLookup{}, make(map[string]string, len(reports)), false
-	for _, rep := range reports {
-		if sid := s.lookupSweepForUnifiedReport(lookupCache, rep); sid != "" {
-			sweepByRef[rep.ReportRef], hasSweepReports = sid, true
-		}
-	}
+	sweepByRef, hasSweepReports := s.collectReportSweepMap(reports)
 	activeFilter := strings.TrimSpace(s.reportsUI.query) != "" || s.reportsUI.sourceFilter != ""
 	filtered := filterUnifiedReports(c, reports, sweepByRef, s.reportsUI.query, s.reportsUI.sourceFilter)
-
 	if len(reports) >= 2 || hasSweepReports || activeFilter {
-		toolbar := ui.Row(c.Key("reports-table-toolbar")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
-		toolbarW := containerWidth(c, toolbar, 0)
-		fullPH := tr(c, "reports.list.search_placeholder")
-		phW, _ := c.MeasureText(0, ui.Span{Text: fullPH, Size: t.Type.Body})
-		wantW := min(float32(300), max(float32(240), float32(math.Ceil(float64(phW)))+28))
-		searchW := min(wantW, max(float32(180), toolbarW-32))
-		placeholder := fullPH
-		if phW+24 > searchW {
-			placeholder = tr(c, "common.select.search_placeholder")
-		}
-		toolbar.Children(func() {
-			searchQueryBox(c, &s.reportsUI.query, placeholder, searchW).Label(fullPH)
-			if hasSweepReports || s.reportsUI.sourceFilter != "" {
-				segmentedControl(c, tr(c, "reports.list.filter_label"), &s.reportsUI.sourceFilter, []components.NativeSelectOption[string]{
-					{Value: "", Label: tr(c, "dashboard.history.filter.all")},
-					{Value: "standalone", Label: tr(c, "reports.list.filter.standalone")},
-					{Value: "sweep", Label: tr(c, "sweep.history.badge")},
-				})
-			}
-			ui.Box(c).Grow(1)
-			totalCountText := trf(c, "common.table.total_count", "count", len(reports))
-			countSummary := pick(len(filtered) != len(reports), trf(c, "common.table.filtered_count", "filtered", len(filtered), "total", len(reports)), totalCountText)
-			countMinW := max(
-				tabularSampleWidth(c, totalCountText, t.Type.Caption, 400),
-				tabularSampleWidth(c, trf(c, "common.table.filtered_count", "filtered", len(reports), "total", len(reports)), t.Type.Caption, 400),
-			)
-			ui.Box(c).MinWidth(countMinW).Shrink(0).AlignItems(ui.End).Children(func() { captionNum(c, countSummary).SingleLine() })
-			outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).Disabled(!activeFilter).OnClick(func() {
-				s.reportsUI.query, s.reportsUI.sourceFilter = "", ""
-			})
-		})
+		s.renderReportsTableToolbar(c, len(reports), len(filtered), hasSweepReports)
 	}
+	s.renderReportsTableResults(c, filtered, sweepByRef)
+}
 
+func (s *viewState) renderReportsEmptyState(c *ui.Context) {
+	t := tokens(c)
+	emptyGuideCard(c, emptyGuideOptions{
+		Icon: remixicon.FileText, Title: tr(c, "reports.list.empty_title"),
+		Description: tr(c, "reports.list.empty_description"), Surface: emptyCard,
+		Action: func() {
+			hWrapCenter(c, t.Density.Row, func() {
+				primaryButton(c, tr(c, "shell.nav.new_task")).OnClick(s.newBenchmark)
+				if len(s.sweeps) > 0 {
+					outlineButton(c, tr(c, "reports.action.view_batches")).OnClick(func() { s.reportsTab = reportsTabSweeps })
+				}
+			}).Justify(ui.Center)
+		},
+	})
+}
+
+func (s *viewState) renderReportsTableToolbar(c *ui.Context, totalCount, filteredCount int, hasSweepReports bool) {
+	t := tokens(c)
+	activeFilter := strings.TrimSpace(s.reportsUI.query) != "" || s.reportsUI.sourceFilter != ""
+	toolbar := ui.Row(c.Key("reports-table-toolbar")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
+	toolbarW := containerWidth(c, toolbar, 0)
+	fullPH := tr(c, "reports.list.search_placeholder")
+	phW, _ := c.MeasureText(0, ui.Span{Text: fullPH, Size: t.Type.Body})
+	wantW := min(float32(300), max(float32(240), float32(math.Ceil(float64(phW)))+28))
+	searchW := min(wantW, max(float32(180), toolbarW-32))
+	placeholder := pick(phW+24 > searchW, tr(c, "common.select.search_placeholder"), fullPH)
+	toolbar.Children(func() {
+		searchQueryBox(c, &s.reportsUI.query, placeholder, searchW).Label(fullPH)
+		if hasSweepReports || s.reportsUI.sourceFilter != "" {
+			segmentedControl(c, tr(c, "reports.list.filter_label"), &s.reportsUI.sourceFilter, []components.NativeSelectOption[string]{
+				{Value: "", Label: tr(c, "dashboard.history.filter.all")},
+				{Value: "standalone", Label: tr(c, "reports.list.filter.standalone")},
+				{Value: "sweep", Label: tr(c, "sweep.history.badge")},
+			})
+		}
+		ui.Box(c).Grow(1)
+		totalCountText := trf(c, "common.table.total_count", "count", totalCount)
+		countSummary := pick(filteredCount != totalCount, trf(c, "common.table.filtered_count", "filtered", filteredCount, "total", totalCount), totalCountText)
+		countMinW := max(
+			tabularSampleWidth(c, totalCountText, t.Type.Caption, 400),
+			tabularSampleWidth(c, trf(c, "common.table.filtered_count", "filtered", totalCount, "total", totalCount), t.Type.Caption, 400),
+		)
+		ui.Box(c).MinWidth(countMinW).Shrink(0).AlignItems(ui.End).Children(func() { captionNum(c, countSummary).SingleLine() })
+		outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).Disabled(!activeFilter).OnClick(func() {
+			s.reportsUI.query, s.reportsUI.sourceFilter = "", ""
+		})
+	})
+}
+
+func (s *viewState) renderReportsTableResults(c *ui.Context, filtered []core.UnifiedReportSummary, sweepByRef map[string]string) {
 	ui.Column(c.Key("reports-table-results")).FillWidth().MinWidth(0).MinHeight(220).Transition(sizeHeightTransition(c)).Children(func() {
 		if len(filtered) == 0 {
 			tableNoMatchEmptyState(c, func() { s.reportsUI.query, s.reportsUI.sourceFilter = "", "" })
@@ -276,27 +290,63 @@ func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingTex
 	})
 }
 
-func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
-	t, report := tokens(c), spec.report
-	var fullBundle, runCountText string
+type reportRowMetaInfo struct {
+	fullBundle, bundleLabel, runCountText, shortTS, fullTS string
+}
+
+func collectReportRowMetaInfo(c *ui.Context, report core.ReportSummary) reportRowMetaInfo {
+	var info reportRowMetaInfo
 	if len(report.RunSummaries) <= 1 {
-		fullBundle = reportBundleLabel(report)
+		info.fullBundle = reportBundleLabel(report)
 	} else {
 		if shared, ok := reportSharedBundleLabel(report); ok {
-			fullBundle = shared
+			info.fullBundle = shared
 		}
-		runCountText = trf(c, "reports.list.run_count", "count", len(report.RunIds))
+		info.runCountText = trf(c, "reports.list.run_count", "count", len(report.RunIds))
 	}
-	bundleLabel := shortReportBundleLabel(fullBundle)
-	var shortTS, fullTS string
+	info.bundleLabel = shortReportBundleLabel(info.fullBundle)
 	if report.ModifiedAt != nil {
-		shortTS, fullTS = formatReportListTimestamp(*report.ModifiedAt)
+		info.shortTS, info.fullTS = formatReportListTimestamp(*report.ModifiedAt)
 	}
-	showExclusive := spec.exclusivity == core.ExclusivityExclusive
-	if !spec.showSource && !showExclusive && bundleLabel == "" && runCountText == "" && shortTS == "" {
+	return info
+}
+
+func renderReportMetaSourcePart(c *ui.Context, spec reportTableRowSpec) {
+	t, maxNodeW := tokens(c), c.Theme().Rem(11)
+	if !spec.isRemote {
+		localEl := ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
+			MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
+		reportTruncatedTooltip(c, localEl, spec.sourceName, spec.sourceName, t.Type.Caption, 500)
 		return
 	}
+	tipParts := []string{trf(c, "nodes.reports.remote", "node", spec.sourceName), tr(c, pick(spec.verifiedFromRaw, "nodes.reports.verified", "nodes.reports.unverified"))}
+	if !spec.sourceOnline {
+		tipParts = append(tipParts, tr(c, "nodes.reports.offline"))
+	}
+	nodeCluster := ui.Row(c).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(4)
+	nodeCluster.Children(func() {
+		dot := ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0)
+		if spec.sourceOnline {
+			dot.Background(t.Color.Success.Solid)
+		} else {
+			dot.Border(1.25, t.Color.FgTertiary)
+		}
+		ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
+			MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
+		iconFn := pick(spec.verifiedFromRaw, remixicon.CircleCheck, remixicon.Info)
+		iconCol := pick(spec.verifiedFromRaw, semanticAccentColor(c, t.Color.Success), t.Color.FgTertiary)
+		components.Icon(c, iconFn).Size(12, 12).Shrink(0).TextColor(iconCol).Role(ui.RoleNone)
+	})
+	studioTooltip(c, nodeCluster, strings.Join(tipParts, " · "))
+}
 
+func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
+	t := tokens(c)
+	meta := collectReportRowMetaInfo(c, spec.report)
+	showExclusive := spec.exclusivity == core.ExclusivityExclusive
+	if !spec.showSource && !showExclusive && meta.bundleLabel == "" && meta.runCountText == "" && meta.shortTS == "" {
+		return
+	}
 	hWrapCenter(c, 3, func() {
 		hasPrev := false
 		emitPart := func(fn func()) {
@@ -311,54 +361,27 @@ func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
 			hasPrev = true
 		}
 		if spec.showSource && spec.sourceName != "" {
-			emitPart(func() {
-				maxNodeW := c.Theme().Rem(11)
-				if spec.isRemote {
-					tipParts := []string{trf(c, "nodes.reports.remote", "node", spec.sourceName), tr(c, pick(spec.verifiedFromRaw, "nodes.reports.verified", "nodes.reports.unverified"))}
-					if !spec.sourceOnline {
-						tipParts = append(tipParts, tr(c, "nodes.reports.offline"))
-					}
-					nodeCluster := ui.Row(c).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(4)
-					nodeCluster.Children(func() {
-						dot := ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0)
-						if spec.sourceOnline {
-							dot.Background(t.Color.Success.Solid)
-						} else {
-							dot.Border(1.25, t.Color.FgTertiary)
-						}
-						ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
-							MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-						iconFn := pick(spec.verifiedFromRaw, remixicon.CircleCheck, remixicon.Info)
-						iconCol := pick(spec.verifiedFromRaw, semanticAccentColor(c, t.Color.Success), t.Color.FgTertiary)
-						components.Icon(c, iconFn).Size(12, 12).Shrink(0).TextColor(iconCol).Role(ui.RoleNone)
-					})
-					studioTooltip(c, nodeCluster, strings.Join(tipParts, " · "))
-				} else {
-					localEl := ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
-						MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-					reportTruncatedTooltip(c, localEl, spec.sourceName, spec.sourceName, t.Type.Caption, 500)
-				}
-			})
+			emitPart(func() { renderReportMetaSourcePart(c, spec) })
 		}
 		if showExclusive {
 			emitPart(func() {
 				ui.Text(c, tr(c, "reports.exclusivity.exclusive")).FontSize(t.Type.Caption).TextColor(semanticAccentColor(c, t.Color.Success)).Shrink(0).SingleLine()
 			})
 		}
-		if bundleLabel != "" {
+		if meta.bundleLabel != "" {
 			emitPart(func() {
-				bundleEl := secondaryCaption(c, bundleLabel).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-				reportTruncatedTooltip(c, bundleEl, bundleLabel, fullBundle, t.Type.Caption, 400)
+				bundleEl := secondaryCaption(c, meta.bundleLabel).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
+				reportTruncatedTooltip(c, bundleEl, meta.bundleLabel, meta.fullBundle, t.Type.Caption, 400)
 			})
 		}
-		if runCountText != "" {
-			emitPart(func() { captionNum(c, runCountText).Shrink(0).SingleLine() })
+		if meta.runCountText != "" {
+			emitPart(func() { captionNum(c, meta.runCountText).Shrink(0).SingleLine() })
 		}
-		if shortTS != "" {
+		if meta.shortTS != "" {
 			emitPart(func() {
-				tsEl := mutedNum(c, shortTS).Shrink(0).SingleLine()
-				if fullTS != "" && fullTS != shortTS {
-					studioTooltip(c, tsEl, fullTS)
+				tsEl := mutedNum(c, meta.shortTS).Shrink(0).SingleLine()
+				if meta.fullTS != "" && meta.fullTS != meta.shortTS {
+					studioTooltip(c, tsEl, meta.fullTS)
 				}
 			})
 		}
@@ -380,7 +403,10 @@ func renderReportExpandedRuns(c *ui.Context, spec reportTableRowSpec, layout rep
 						}
 					}).Children(func() { cardDivider(c) })
 				}
-				renderReportSubRunRow(c, spec.rowKey, idx, totalRuns, cardMeta, allDecode, multiBackend, layout, run, spec.openRun)
+				renderReportSubRunRow(c, reportSubRunRowSpec{
+					rowKey: spec.rowKey, idx: idx, totalRuns: totalRuns, cardMeta: cardMeta,
+					allDecode: allDecode, multiBackend: multiBackend, layout: layout, run: run, openRun: spec.openRun,
+				})
 			}
 		})
 	})
