@@ -284,7 +284,7 @@ func TestControlV2_DuplicateRequestIDRejectedAndLiveStatePrecedence(t *testing.T
 	<-shadowDone
 }
 
-func TestControlV2_VerifyOnlyCandidateGuardsAndCodec(t *testing.T) {
+func TestControlV2_VerifyOnlyAndCodecGuards(t *testing.T) {
 	h := startTestHub(t)
 	paired, cert := approvePairing(t, h)
 
@@ -310,53 +310,18 @@ func TestControlV2_VerifyOnlyCandidateGuardsAndCodec(t *testing.T) {
 		t.Fatal("v2 verify_only probe registered peer")
 	}
 
-	// Candidate with no active peer must be rejected cleanly.
-	v2NoOld := startV2TestNode(t, h, cert, ControlV2Hello{
-		NodePeerInfo: NodePeerInfo{NodeID: paired.NodeID},
-		MigrationID:  "mig-no-old",
-	}, "")
-	defer v2NoOld.close()
-	ack := v2NoOld.waitAck(t, MigrationStateRejected)
-	if ack.OK {
-		t.Fatalf("expected rejected ack when no active peer exists, got %+v", ack)
-	}
-	select {
-	case <-v2NoOld.done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("rejected candidate with missing active peer did not close")
-	}
-
-	// Duplicate migration_id must be rejected without disturbing first candidate or active v1 peer.
-	v1 := startV1TestNode(t, h, cert, paired.NodeID, "")
-	defer v1.close()
-	v2First := startV2TestNode(t, h, cert, ControlV2Hello{
-		NodePeerInfo: NodePeerInfo{NodeID: paired.NodeID},
-		MigrationID:  "mig-dup-1",
-	}, "")
-	defer v2First.close()
-	v2First.waitAck(t, MigrationStatePending)
-
-	v2Dup := startV2TestNode(t, h, cert, ControlV2Hello{
-		NodePeerInfo: NodePeerInfo{NodeID: paired.NodeID},
-		MigrationID:  "mig-dup-1",
-	}, "")
-	defer v2Dup.close()
-	dupAck := v2Dup.waitAck(t, MigrationStateRejected)
-	if dupAck.OK {
-		t.Fatalf("expected rejected ack for duplicate migration_id, got %+v", dupAck)
-	}
-	if _, err := h.hub.CandidateReady(context.Background(), "mig-dup-1"); err != nil {
-		t.Fatalf("first candidate disturbed by duplicate attempt: %v", err)
-	}
-
 	// Wire codec & DialTunnelV1 input guards.
 	var wire bytes.Buffer
-	wantAck := ControlV2MigrationAck{MigrationID: "mig-codec", State: MigrationStatePending, OK: true}
-	must(t, WriteControlV2Frame(&wire, wantAck.Frame()))
+	wantFrame := ControlV2Frame{
+		Type:      ControlV2FramePong,
+		RequestID: "ping-codec",
+		Data:      json.RawMessage(`{"probe":"ok"}`),
+	}
+	must(t, WriteControlV2Frame(&wire, wantFrame))
 	decoded, err := ReadControlV2Frame(&wire)
 	must(t, err)
-	if decoded.MigrationAck() != wantAck {
-		t.Fatalf("codec round-trip mismatch: got %+v want %+v", decoded.MigrationAck(), wantAck)
+	if decoded.Type != wantFrame.Type || decoded.RequestID != wantFrame.RequestID || string(decoded.Data) != string(wantFrame.Data) {
+		t.Fatalf("codec round-trip mismatch: got %+v want %+v", decoded, wantFrame)
 	}
 	if _, err := EncodeControlV2Frame(ControlV2Frame{}); err == nil {
 		t.Fatal("expected error encoding frame without type")

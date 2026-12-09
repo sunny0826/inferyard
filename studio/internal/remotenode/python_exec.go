@@ -43,7 +43,7 @@ type oneShotRPCEnvelope struct {
 
 // ResolvePythonExecutable resolves the local Python interpreter in priority order:
 //  1. Explicit opts.PythonExecutable
-//  2. "python_executable" in <state_dir>/migration.json or <state_dir>/agent_config.json
+//  2. "python_executable" in <state_dir>/agent_config.json
 //  3. INFERYARD_PYTHON environment variable
 //  4. uv_path / sibling venv candidates or python3 / python on PATH
 func ResolvePythonExecutable(opts PythonExecOptions) (string, error) {
@@ -136,14 +136,6 @@ func parseOneShotWorkerFrame(stdout []byte) (oneShotRPCEnvelope, bool) {
 }
 
 func resolveRecordedPython(opts PythonExecOptions) (string, bool) {
-	if opts.StateDir != "" {
-		migPath := filepath.Join(opts.StateDir, MigrationFileName)
-		if migPy := readJSONStringField(migPath, "python_executable"); migPy != "" {
-			if resolved, ok := resolveExecutablePath(migPy); ok {
-				return resolved, true
-			}
-		}
-	}
 	if cfgPy := strings.TrimSpace(opts.ConfigPythonExecutable); cfgPy != "" {
 		if resolved, ok := resolveExecutablePath(cfgPy); ok {
 			return resolved, true

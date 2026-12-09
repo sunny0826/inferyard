@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -62,60 +61,9 @@ func TestNodeUpgradeUnsupportedErrorRendersSingleLineRecoveryCommand(t *testing.
 	}
 }
 
-func TestNodeUpgradeVisibleAndTriggerForRuntimeMigration(t *testing.T) {
-	setTestCoreVersion(t, "0.0.45")
-	s := readyState("overview")
-	drain := withWindowUpdates(s, 4)
-	called := make(chan string, 2)
-	s.nodes.upgradeNodeFn = func(_ context.Context, nodeID string) (core.NodeRecord, *core.ApiError) {
-		called <- nodeID
-		return core.NodeRecord{NodeID: nodeID, CLIVersion: "0.0.45"}, nil
-	}
-
-	v1Current := core.NodeSnapshot{
-		Record:                core.NodeRecord{NodeID: "gpu-v1", CLIVersion: "0.0.45"},
-		Online:                true,
-		ProtocolVersion:       1,
-		NeedsRuntimeMigration: true,
-	}
-	if visible, running := s.nodeUpgradeVisible(v1Current); !visible || running {
-		t.Fatalf("expected upgrade visible for current-version v1 peer, got visible=%v running=%v", visible, running)
-	}
-	s.upgradeRemoteNode(v1Current)
-	drain(t, 2)
-	if got := <-called; got != "gpu-v1" {
-		t.Fatalf("expected upgradeRemoteNode to invoke upgrade for Hop 2 peer, got %q", got)
-	}
-
-	v2Migrated := core.NodeSnapshot{
-		Record:                core.NodeRecord{NodeID: "gpu-v1", CLIVersion: "0.0.45"},
-		Online:                true,
-		ProtocolVersion:       2,
-		NeedsRuntimeMigration: false,
-	}
-	if visible, _ := s.nodeUpgradeVisible(v2Migrated); visible {
-		t.Fatal("upgrade must be hidden after migration to v2")
-	}
-	s.upgradeRemoteNode(v2Migrated)
-	select {
-	case unexpected := <-called:
-		t.Fatalf("upgradeRemoteNode must ignore migrated v2 peer, got %q", unexpected)
-	default:
-	}
-
-	offlineV1 := v1Current
-	offlineV1.Online = false
-	if visible, _ := s.nodeUpgradeVisible(offlineV1); visible {
-		t.Fatal("upgrade must be hidden when peer is offline")
-	}
-}
-
-func TestNodeUpgradeMigrationErrorsLocalized(t *testing.T) {
+func TestNodeUpgradeArtifactErrorsLocalized(t *testing.T) {
 	setTestCoreVersion(t, "0.0.45")
 	codes := []string{
-		"autostart_switch_failed",
-		"node_migration_probe_timeout",
-		"node_migration_service_mismatch",
 		"runtime_checksum_mismatch",
 		"untrusted_download_host",
 	}

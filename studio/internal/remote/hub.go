@@ -30,16 +30,12 @@ type hub struct {
 	wg       sync.WaitGroup
 	events   eventBus
 
-	pairing          *activePairing
-	pairRequests     map[string]*pendingPairing
-	pendingConns     map[net.Conn]struct{}
-	peers            map[string]controlPeer
-	candidates       map[string]*candidatePeer
-	migrationResults map[string]MigrationResult
-	migrationOrder   []string
-	v2Fenced         map[string]struct{}
-	tunnels          map[string]*nodeTunnel
-	pendingStreams   map[string]*pendingTunnelStream
+	pairing        *activePairing
+	pairRequests   map[string]*pendingPairing
+	pendingConns   map[net.Conn]struct{}
+	peers          map[string]*controlV2Peer
+	tunnels        map[string]*nodeTunnel
+	pendingStreams map[string]*pendingTunnelStream
 
 	certMu       sync.Mutex
 	startMu      sync.Mutex
@@ -47,7 +43,6 @@ type hub struct {
 	serverCert   tls.Certificate
 	discoveryMu  sync.Mutex
 	handshakeTTL time.Duration
-	candidateTTL time.Duration
 }
 
 func (h *hub) handshakeTimeout() time.Duration {
@@ -193,8 +188,7 @@ type hubCloseSnapshot struct {
 	httpLn       net.Listener
 	httpSrv      *http.Server
 	udpConn      net.PacketConn
-	peers        []controlPeer
-	candidates   []*candidatePeer
+	peers        []*controlV2Peer
 	tunnels      []*nodeTunnel
 	streams      []*pendingTunnelStream
 	pairings     []*pendingPairing
@@ -208,8 +202,7 @@ func (h *hub) snapshotCloseLocked() hubCloseSnapshot {
 		httpLn:       h.httpLn,
 		httpSrv:      h.httpSrv,
 		udpConn:      h.udpConn,
-		peers:        make([]controlPeer, 0, len(h.peers)),
-		candidates:   make([]*candidatePeer, 0, len(h.candidates)),
+		peers:        make([]*controlV2Peer, 0, len(h.peers)),
 		tunnels:      make([]*nodeTunnel, 0, len(h.tunnels)),
 		streams:      make([]*pendingTunnelStream, 0, len(h.pendingStreams)),
 		pairings:     make([]*pendingPairing, 0, len(h.pairRequests)),
@@ -217,13 +210,6 @@ func (h *hub) snapshotCloseLocked() hubCloseSnapshot {
 	}
 	for _, peer := range h.peers {
 		snap.peers = append(snap.peers, peer)
-	}
-	for id, candidate := range h.candidates {
-		if candidate.timer != nil {
-			candidate.timer.Stop()
-		}
-		snap.candidates = append(snap.candidates, candidate)
-		delete(h.candidates, id)
 	}
 	for _, tunnel := range h.tunnels {
 		snap.tunnels = append(snap.tunnels, tunnel)
@@ -239,7 +225,6 @@ func (h *hub) snapshotCloseLocked() hubCloseSnapshot {
 		snap.pendingConns = append(snap.pendingConns, conn)
 	}
 	h.pendingConns = nil
-	h.v2Fenced = nil
 	return snap
 }
 
@@ -293,9 +278,6 @@ func closeHubSessions(snap hubCloseSnapshot) {
 	}
 	for _, peer := range snap.peers {
 		_ = peer.Close()
-	}
-	for _, candidate := range snap.candidates {
-		_ = candidate.peer.Close()
 	}
 	for _, tunnel := range snap.tunnels {
 		_ = tunnel.close()
@@ -383,8 +365,6 @@ func (h *hub) handleConnection(conn net.Conn) {
 	switch strings.TrimSpace(string(line)) {
 	case HandshakePairPrefix:
 		h.handlePairing(tlsConn, reader)
-	case HandshakeControlPrefix:
-		h.handleControl(tlsConn, reader)
 	case HandshakeControlV2Prefix:
 		h.handleControlV2(tlsConn, reader)
 	default:

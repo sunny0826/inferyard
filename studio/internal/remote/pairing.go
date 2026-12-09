@@ -142,15 +142,6 @@ func (h *hub) handlePairing(conn *tls.Conn, reader *bufio.Reader) {
 	if err := json.Unmarshal(line, &hello); err != nil {
 		return
 	}
-	if hello.Code == "" {
-		var envelope wireFrame
-		if err := json.Unmarshal(line, &envelope); err != nil || envelope.Data == nil {
-			return
-		}
-		if err := json.Unmarshal(envelope.Data, &hello); err != nil {
-			return
-		}
-	}
 	code, err := normalizePairCode(hello.Code)
 	if err != nil {
 		_ = writeJSONLine(conn, map[string]any{"ok": false, "error": "pairing_expired"})

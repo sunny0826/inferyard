@@ -15,13 +15,12 @@ import (
 )
 
 type controlV2Attach struct {
-	nodeID      string
-	migrationID string
-	conn        *tls.Conn
-	reader      *bufio.Reader
-	peerCerts   []*x509.Certificate
-	info        NodePeerInfo
-	hello       ControlV2Hello
+	nodeID    string
+	conn      *tls.Conn
+	reader    *bufio.Reader
+	peerCerts []*x509.Certificate
+	info      NodePeerInfo
+	hello     ControlV2Hello
 }
 
 // EncodeControlV2Frame serializes a ControlV2Frame into a 4-byte big-endian
@@ -137,10 +136,6 @@ func progressKeyFromData(event string, data json.RawMessage) string {
 	}
 }
 
-func validMigrationID(migrationID string) bool {
-	return validStreamID(migrationID)
-}
-
 func (h *hub) handleControlV2(conn *tls.Conn, reader *bufio.Reader) {
 	nodeID, err := h.authenticatedNode(conn)
 	if err != nil {
@@ -159,11 +154,7 @@ func (h *hub) handleControlV2(conn *tls.Conn, reader *bufio.Reader) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 	attach := buildControlV2Attach(nodeID, conn, reader, peerCerts, hello)
-	if attach.migrationID == "" {
-		h.attachDirectControlV2(attach)
-		return
-	}
-	h.attachCandidateControlV2(attach)
+	h.attachDirectControlV2(attach)
 }
 
 func readControlV2Hello(reader *bufio.Reader) (ControlV2Hello, bool) {
@@ -176,9 +167,6 @@ func readControlV2Hello(reader *bufio.Reader) (ControlV2Hello, bool) {
 		if err := json.Unmarshal(frame.Data, &hello); err != nil {
 			return ControlV2Hello{}, false
 		}
-	}
-	if hello.MigrationID == "" && frame.MigrationID != "" {
-		hello.MigrationID = frame.MigrationID
 	}
 	return hello, true
 }
@@ -194,13 +182,12 @@ func buildControlV2Attach(nodeID string, conn *tls.Conn, reader *bufio.Reader, p
 	info.ConnectedAt = now
 	info.LastHeartbeatAt = now
 	return controlV2Attach{
-		nodeID:      nodeID,
-		migrationID: hello.MigrationID,
-		conn:        conn,
-		reader:      reader,
-		peerCerts:   peerCerts,
-		info:        info,
-		hello:       hello,
+		nodeID:    nodeID,
+		conn:      conn,
+		reader:    reader,
+		peerCerts: peerCerts,
+		info:      info,
+		hello:     hello,
 	}
 }
 
@@ -220,7 +207,6 @@ func (h *hub) handleVerifyControlV2(conn *tls.Conn, reader *bufio.Reader) {
 
 func (h *hub) attachDirectControlV2(attach controlV2Attach) {
 	peer := newControlV2Peer(h, attach)
-	peer.promoteActive()
 	previous, installed := h.installDirectControlV2Peer(attach.nodeID, attach.peerCerts, peer)
 	if !installed {
 		_ = attach.conn.Close()
@@ -234,15 +220,10 @@ func (h *hub) attachDirectControlV2(attach controlV2Attach) {
 
 const supersededFlushTimeout = 250 * time.Millisecond
 
-func notifyAndCloseSupersededPeer(previous controlPeer) {
-	prevV2, ok := previous.(*controlV2Peer)
-	if !ok {
-		_ = previous.Close()
-		return
-	}
+func notifyAndCloseSupersededPeer(previous *controlV2Peer) {
 	ctx, cancel := context.WithTimeout(context.Background(), supersededFlushTimeout)
 	defer cancel()
-	err := prevV2.enqueueHigh(ctx, ControlV2Frame{
+	err := previous.enqueueHigh(ctx, ControlV2Frame{
 		Type:   ControlV2FrameEvent,
 		Event:  EventPeerSuperseded,
 		Reason: "superseded",
@@ -250,15 +231,15 @@ func notifyAndCloseSupersededPeer(previous controlPeer) {
 	if err == nil {
 		timer := time.NewTimer(supersededFlushTimeout)
 		select {
-		case <-prevV2.done:
+		case <-previous.done:
 		case <-timer.C:
 		}
 		timer.Stop()
 	}
-	_ = prevV2.Close()
+	_ = previous.Close()
 }
 
-func (h *hub) installDirectControlV2Peer(nodeID string, peerCerts []*x509.Certificate, peer *controlV2Peer) (controlPeer, bool) {
+func (h *hub) installDirectControlV2Peer(nodeID string, peerCerts []*x509.Certificate, peer *controlV2Peer) (*controlV2Peer, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -267,10 +248,6 @@ func (h *hub) installDirectControlV2Peer(nodeID string, peerCerts []*x509.Certif
 	if verifiedID, err := h.ca.verifyPeer(peerCerts); err != nil || verifiedID != nodeID {
 		return nil, false
 	}
-	if h.v2Fenced == nil {
-		h.v2Fenced = make(map[string]struct{})
-	}
-	h.v2Fenced[nodeID] = struct{}{}
 	previous := h.peers[nodeID]
 	h.peers[nodeID] = peer
 	peerInfo := peer.Info()

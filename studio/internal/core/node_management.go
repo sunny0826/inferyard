@@ -397,9 +397,6 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 	}
 	target := strings.TrimPrefix(strings.TrimSpace(Version), "v")
 	if !NodeCLIOutdated(snap.Record.CLIVersion, target) {
-		if snap.NeedsRuntimeMigration {
-			return s.migrateNodeRuntimeForUpgrade(ctx, nodeID, target)
-		}
 		return NodeRecord{}, Conflict("node_upgrade_not_needed")
 	}
 	nodeOS := cmp.Or(strings.TrimSpace(snap.Record.OS), strings.TrimSpace(snap.Record.Platform))

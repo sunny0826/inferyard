@@ -14,8 +14,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -176,7 +174,6 @@ func writePythonServiceReceipt(t *testing.T, stateDir, serviceID string, pid, st
 
 type pairedHubHarness struct {
 	hub      remote.Hub
-	migHub   remote.MigrationHub
 	events   <-chan remote.HubEvent
 	stateDir string
 	nodeID   string
@@ -203,16 +200,11 @@ func startPairedHubHarness(t *testing.T) *pairedHubHarness {
 	}
 	t.Cleanup(func() { _ = hub.Close() })
 
-	migHub, ok := hub.(remote.MigrationHub)
-	if !ok {
-		t.Fatalf("hub does not implement MigrationHub")
-	}
 	events, unsub := hub.SubscribeEvents()
 	t.Cleanup(unsub)
 
 	stateDir := t.TempDir()
 	paired := pairNodeIntoStateDir(t, hub, events, stateDir)
-	paired.migHub = migHub
 	paired.events = events
 	return paired
 }
@@ -354,101 +346,4 @@ func assertEchoRoundTrip(t *testing.T, conn net.Conn, payload []byte) {
 	if !bytes.Equal(buf, payload) {
 		t.Fatalf("echo mismatch: got %q want %q", string(buf), string(payload))
 	}
-}
-
-type mockV1Peer struct {
-	conn        *tls.Conn
-	writeMu     sync.Mutex
-	done        chan struct{}
-	tunnelCount atomic.Int64
-}
-
-func startMockV1Peer(t *testing.T, h *pairedHubHarness, targetPort int) *mockV1Peer {
-	t.Helper()
-	tlsCfg, err := BuildClientTLSConfig([]byte(h.caPEM), []byte(h.certPEM), []byte(h.keyPEM))
-	if err != nil {
-		t.Fatalf("BuildClientTLSConfig: %v", err)
-	}
-	conn, err := tls.Dial("tcp", h.hubAddr, tlsCfg)
-	if err != nil {
-		t.Fatalf("dial v1 control: %v", err)
-	}
-	hello, _ := json.Marshal(map[string]any{
-		"event": remote.EventHello,
-		"data": map[string]any{
-			"node_id":     h.nodeID,
-			"hostname":    "v1-node",
-			"platform":    "darwin/arm64",
-			"cli_version": "0.0.44",
-		},
-	})
-	if _, err := io.WriteString(conn, remote.HandshakeControlPrefix+"\n"+string(hello)+"\n"); err != nil {
-		_ = conn.Close()
-		t.Fatalf("write v1 hello: %v", err)
-	}
-	waitHubEvent(t, h.events, remote.HubEventPeerConnected)
-
-	peer := &mockV1Peer{conn: conn, done: make(chan struct{})}
-	t.Cleanup(func() { _ = conn.Close() })
-	go peer.readLoop(h.hubAddr, tlsCfg, targetPort)
-	return peer
-}
-
-func (p *mockV1Peer) readLoop(hubAddr string, tlsCfg *tls.Config, targetPort int) {
-	defer close(p.done)
-	reader := bufio.NewReader(p.conn)
-	for {
-		line, err := reader.ReadBytes('\n')
-		if err != nil {
-			return
-		}
-		var frame struct {
-			ID     string          `json:"id"`
-			Method string          `json:"method"`
-			Event  string          `json:"event"`
-			Data   json.RawMessage `json:"data"`
-		}
-		if json.Unmarshal(line, &frame) != nil {
-			continue
-		}
-		switch {
-		case frame.Event == remote.EventPing:
-			p.writeJSON(map[string]any{"event": remote.EventPong, "data": frame.Data})
-		case frame.Event == remote.EventOpenTunnel:
-			var req struct {
-				StreamID string `json:"stream_id"`
-			}
-			if json.Unmarshal(frame.Data, &req) == nil && req.StreamID != "" {
-				p.tunnelCount.Add(1)
-				go dialV1TestTunnel(hubAddr, tlsCfg, req.StreamID, targetPort)
-			}
-		case frame.Method == remote.MethodNodePing:
-			p.writeJSON(map[string]any{"id": frame.ID, "ok": true, "result": map[string]any{"ok": true, "protocol_version": 1}})
-		}
-	}
-}
-
-func (p *mockV1Peer) writeJSON(v any) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return
-	}
-	p.writeMu.Lock()
-	defer p.writeMu.Unlock()
-	_, _ = p.conn.Write(append(raw, '\n'))
-}
-
-func dialV1TestTunnel(hubAddr string, tlsCfg *tls.Config, streamID string, port int) {
-	local, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 3*time.Second)
-	if err != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	hubConn, err := remote.DialTunnelV1(ctx, hubAddr, tlsCfg, streamID)
-	if err != nil {
-		_ = local.Close()
-		return
-	}
-	bridgeBidirectional(local, hubConn)
 }

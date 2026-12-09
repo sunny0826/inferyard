@@ -2,11 +2,9 @@ package remote
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -65,32 +63,6 @@ func dialReverseTunnel(h *testHub, cert tls.Certificate, streamID, targetAddr st
 	_ = remoteSvc.Close()
 }
 
-func dialLocalEcho(t *testing.T, localPort int) net.Conn {
-	t.Helper()
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", localPort), 3*time.Second)
-	must(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-	return conn
-}
-
-func assertEchoOnConn(t *testing.T, conn net.Conn, payload []byte) {
-	t.Helper()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-	defer func() { _ = conn.SetDeadline(time.Time{}) }()
-	writeErr := make(chan error, 1)
-	go func() {
-		_, err := conn.Write(payload)
-		writeErr <- err
-	}()
-	got := make([]byte, len(payload))
-	_, err := io.ReadFull(conn, got)
-	must(t, err)
-	must(t, <-writeErr)
-	if !bytes.Equal(got, payload) {
-		t.Fatalf("tunnel echo payload mismatch (%d bytes)", len(payload))
-	}
-}
-
 func assertNoPeerLifecycleEvents(t *testing.T, events <-chan HubEvent, wait time.Duration) {
 	t.Helper()
 	timer := time.NewTimer(wait)
@@ -99,7 +71,7 @@ func assertNoPeerLifecycleEvents(t *testing.T, events <-chan HubEvent, wait time
 		select {
 		case ev := <-events:
 			if ev.Type == HubEventPeerConnected || ev.Type == HubEventPeerDisconnected {
-				t.Fatalf("unexpected peer lifecycle event during isolated phase: %+v", ev)
+				t.Fatalf("unexpected peer lifecycle event: %+v", ev)
 			}
 		case <-timer.C:
 			return
@@ -107,56 +79,10 @@ func assertNoPeerLifecycleEvents(t *testing.T, events <-chan HubEvent, wait time
 	}
 }
 
-type v1TestNode struct {
-	conn        *tls.Conn
-	writeMu     sync.Mutex
-	done        chan struct{}
-	tunnelCount atomic.Int64
-}
-
-func startV1TestNode(t *testing.T, h *testHub, cert tls.Certificate, nodeID, echoAddr string) *v1TestNode {
-	t.Helper()
-	conn, reader := h.dialControl(t, cert, nodeID)
-	node := &v1TestNode{conn: conn, done: make(chan struct{})}
-	go func() {
-		defer close(node.done)
-		for {
-			frame, err := decodeWireLine(reader)
-			if err != nil {
-				return
-			}
-			switch {
-			case frame.Method == "echo":
-				node.write(wireFrame{ID: frame.ID, Result: frame.Params})
-			case frame.Event == EventPing:
-				node.write(wireFrame{Event: EventPong, Data: frame.Data})
-			case frame.Event == EventOpenTunnel && echoAddr != "":
-				var req struct {
-					StreamID string `json:"stream_id"`
-				}
-				if json.Unmarshal(frame.Data, &req) == nil && req.StreamID != "" {
-					node.tunnelCount.Add(1)
-					go dialReverseTunnel(h, cert, req.StreamID, echoAddr)
-				}
-			}
-		}
-	}()
-	return node
-}
-
-func (n *v1TestNode) write(frame wireFrame) {
-	n.writeMu.Lock()
-	defer n.writeMu.Unlock()
-	_ = writeJSONLine(n.conn, frame)
-}
-
-func (n *v1TestNode) close() { _ = n.conn.Close() }
-
 type v2TestNode struct {
 	conn        *tls.Conn
 	highTx      chan ControlV2Frame
 	lowTx       chan ControlV2Frame
-	acks        chan ControlV2MigrationAck
 	slowStarted chan string
 	done        chan struct{}
 	stopOnce    sync.Once
@@ -177,15 +103,13 @@ func startV2TestNode(t *testing.T, h *testHub, cert tls.Certificate, hello Contr
 	helloData, err := json.Marshal(hello)
 	must(t, err)
 	must(t, WriteControlV2Frame(conn, ControlV2Frame{
-		Type:        ControlV2FrameHello,
-		MigrationID: hello.MigrationID,
-		Data:        helloData,
+		Type: ControlV2FrameHello,
+		Data: helloData,
 	}))
 	node := &v2TestNode{
 		conn:        conn,
 		highTx:      make(chan ControlV2Frame, 256),
 		lowTx:       make(chan ControlV2Frame, 512),
-		acks:        make(chan ControlV2MigrationAck, 16),
 		slowStarted: make(chan string, 16),
 		done:        make(chan struct{}),
 		stopCh:      make(chan struct{}),
@@ -260,11 +184,6 @@ func (n *v2TestNode) readLoop(h *testHub, cert tls.Certificate, reader *bufio.Re
 			return
 		}
 		switch frame.Type {
-		case ControlV2FrameMigrationAck:
-			select {
-			case n.acks <- frame.MigrationAck():
-			default:
-			}
 		case ControlV2FramePing:
 			n.sendHigh(ControlV2Frame{Type: ControlV2FramePong, RequestID: frame.RequestID, Data: frame.Data})
 		case ControlV2FrameOpenTunnel:
@@ -293,6 +212,12 @@ func (n *v2TestNode) handleRPC(frame ControlV2Frame) {
 			Type: ControlV2FrameRPCResp, RequestID: frame.RequestID,
 			TerminalState: RPCStateCompleted, Result: frame.Params,
 		})
+	case "fail":
+		n.sendHigh(ControlV2Frame{
+			Type: ControlV2FrameRPCResp, RequestID: frame.RequestID,
+			TerminalState: RPCStateFailed,
+			Error:         &RPCError{Code: "bad_request", Message: "failed"},
+		})
 	case "slow_cancel":
 		ctx, cancel := context.WithCancel(context.Background())
 		n.inflightMu.Lock()
@@ -317,22 +242,6 @@ func (n *v2TestNode) handleRPC(frame ControlV2Frame) {
 			case <-n.stopCh:
 			}
 		}(frame.RequestID)
-	}
-}
-
-func (n *v2TestNode) waitAck(t *testing.T, wantState MigrationState) ControlV2MigrationAck {
-	t.Helper()
-	timer := time.NewTimer(3 * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case ack := <-n.acks:
-			if ack.State == wantState {
-				return ack
-			}
-		case <-timer.C:
-			t.Fatalf("timed out waiting for migration_ack state=%q", wantState)
-		}
 	}
 }
 

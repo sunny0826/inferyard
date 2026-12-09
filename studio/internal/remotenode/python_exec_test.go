@@ -2,7 +2,6 @@ package remotenode
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,7 +30,6 @@ func TestPythonExecutableResolutionPriorityAndUnavailable(t *testing.T) {
 	}
 
 	pyExplicit := makeFakeBin("explicit/python")
-	pyMig := makeFakeBin("mig/python")
 	pyCfg := makeFakeBin("cfg/python")
 	pyEnv := makeFakeBin("env/python")
 	uvBin := makeFakeBin("uvhome/bin/uv")
@@ -50,18 +48,6 @@ func TestPythonExecutableResolutionPriorityAndUnavailable(t *testing.T) {
 	t.Setenv("USERPROFILE", filepath.Join(root, "empty-home"))
 	t.Setenv("PATH", "")
 
-	migPath := filepath.Join(stateDir, MigrationFileName)
-	rawMig, _ := json.Marshal(map[string]any{"migration_id": "mig-p1", "state": "candidate_started", "python_executable": pyMig})
-	if err := os.WriteFile(migPath, rawMig, 0o600); err != nil {
-		t.Fatalf("write migration.json: %v", err)
-	}
-	if err := MarkMigrationCommitted(stateDir, "mig-p1"); err != nil {
-		t.Fatalf("MarkMigrationCommitted: %v", err)
-	}
-	if got := readJSONStringField(migPath, "python_executable"); got != pyMig {
-		t.Fatalf("MarkMigrationCommitted lost python_executable: got %q want %q", got, pyMig)
-	}
-
 	got, err := ResolvePythonExecutable(PythonExecOptions{
 		StateDir: stateDir, PythonExecutable: pyExplicit, ConfigPythonExecutable: pyCfg, UVPath: uvBin,
 	})
@@ -72,16 +58,8 @@ func TestPythonExecutableResolutionPriorityAndUnavailable(t *testing.T) {
 	got, err = ResolvePythonExecutable(PythonExecOptions{
 		StateDir: stateDir, ConfigPythonExecutable: pyCfg, UVPath: uvBin,
 	})
-	if err != nil || got != pyMig {
-		t.Fatalf("priority 2a got (%q, %v), want %q", got, err, pyMig)
-	}
-
-	_ = os.Remove(migPath)
-	got, err = ResolvePythonExecutable(PythonExecOptions{
-		StateDir: stateDir, ConfigPythonExecutable: pyCfg, UVPath: uvBin,
-	})
 	if err != nil || got != pyCfg {
-		t.Fatalf("priority 2b got (%q, %v), want %q", got, err, pyCfg)
+		t.Fatalf("priority 2 got (%q, %v), want %q", got, err, pyCfg)
 	}
 
 	got, err = ResolvePythonExecutable(PythonExecOptions{StateDir: stateDir, UVPath: uvBin})

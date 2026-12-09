@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,9 +19,6 @@ import (
 )
 
 const (
-	// DefaultProbeTimeout bounds how long a migration candidate waits for Hub commit.
-	DefaultProbeTimeout = 30 * time.Second
-
 	defaultInitialBackoff = time.Second
 	defaultMaxBackoff     = 30 * time.Second
 	defaultReadTimeout    = 90 * time.Second
@@ -32,21 +28,18 @@ const (
 
 // AgentOptions configures a Go Control v2 remote node agent.
 type AgentOptions struct {
-	StateDir          string
-	MigrationID       string
-	ProbeTimeout      time.Duration
-	CLIVersion        string
-	HubAddrs          []string
-	InitialBackoff    time.Duration
-	MaxBackoff        time.Duration
-	ReadTimeout       time.Duration
-	WriteTimeout      time.Duration
-	TunnelDialTimeout time.Duration
-	Ops               proctree.Ops
-	PythonExecutable  string
-	CustomRPCHandler  RPCHandlerFunc
-	OnConnected       func(hubAddr string)
-	OnCommitted       func(migrationID string)
+	StateDir                string
+	CLIVersion              string
+	HubAddrs                []string
+	InitialBackoff          time.Duration
+	MaxBackoff              time.Duration
+	ReadTimeout             time.Duration
+	WriteTimeout            time.Duration
+	TunnelDialTimeout       time.Duration
+	Ops                     proctree.Ops
+	PythonExecutable        string
+	CustomRPCHandler        RPCHandlerFunc
+	OnConnected             func(hubAddr string)
 	UpgradeFetcher          func(ctx context.Context, rawURL, proxy string) ([]byte, error)
 	UpgradeSkipUV           bool
 	AutostartHandoffRunner  func(ctx context.Context, argv []string) error
@@ -77,7 +70,6 @@ type Agent struct {
 	pendingHandoff     *pendingAutostartHandoff
 	upgradedPID        atomic.Int64
 	upgradedStartTicks atomic.Int64
-	migrationID        string
 }
 
 // NewAgent loads credentials from opts.StateDir (or INFERYARD_NODE_STATE_DIR / ~/.inferyard/node)
@@ -95,23 +87,18 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		}
 		hubAddrs = normalized
 	}
-	migID := strings.TrimSpace(opts.MigrationID)
-	if migID != "" && !validServiceID(migID) {
-		return nil, fmt.Errorf("invalid migration_id %q", migID)
-	}
 	receipts := NewReceiptStore(ReceiptStoreOptions{
 		StateDir:     creds.StateDir,
 		AllowedPorts: creds.Config.AllowedTunnelPorts,
 		Ops:          opts.Ops,
 	})
 	agent := &Agent{
-		opts:        opts,
-		creds:       creds,
-		hubAddrs:    hubAddrs,
-		receipts:    receipts,
-		tunnels:     newTunnelTracker(receipts, creds.TLSConfig, opts.TunnelDialTimeout),
-		eventCh:     make(chan remote.ControlV2Frame, 256),
-		migrationID: migID,
+		opts:     opts,
+		creds:    creds,
+		hubAddrs: hubAddrs,
+		receipts: receipts,
+		tunnels:  newTunnelTracker(receipts, creds.TLSConfig, opts.TunnelDialTimeout),
+		eventCh:  make(chan remote.ControlV2Frame, 256),
 	}
 	agent.services = newServiceManager(creds.StateDir, receipts, agent.enqueueEvent, agent.pythonOpts)
 	agent.jobs = newJobManager(creds.StateDir, agent.enqueueEvent, agent.pythonOpts)
@@ -141,8 +128,8 @@ func (a *Agent) AllowsTunnelPort(port int, serviceID string) bool {
 	return a.receipts.AllowsTunnelPort(port, serviceID)
 }
 
-// Run executes the agent lifecycle until ctx is cancelled or a candidate
-// migration fails/aborts/times out. Standalone services are never killed on exit.
+// Run executes the agent lifecycle until ctx is cancelled or the peer is
+// superseded. Standalone services are never killed on exit.
 func (a *Agent) Run(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -168,107 +155,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.tunnels.closeAll()
 	}()
 
-	if a.migrationID != "" {
-		conn, reader, hubAddr, err := a.runCandidateMigration(ctx)
-		if err != nil {
-			return err
-		}
-		a.serveActiveConn(ctx, conn, reader, hubAddr)
-		if ctx.Err() != nil || a.superseded.Load() {
-			return nil
-		}
-	}
 	return a.runDirectLoop(ctx)
-}
-
-func (a *Agent) runCandidateMigration(ctx context.Context) (*tls.Conn, *bufio.Reader, string, error) {
-	timeout := a.probeTimeout()
-	deadline := time.Now().Add(timeout)
-	probeCtx, cancelProbe := context.WithDeadline(ctx, deadline)
-	defer cancelProbe()
-
-	conn, hubAddr, err := a.dialAnyHub(probeCtx)
-	if err != nil {
-		return nil, nil, "", fmt.Errorf("candidate dial hub: %w", err)
-	}
-	writer := newConnWriter(conn, a.writeTimeout())
-	reader := bufio.NewReaderSize(conn, 64*1024)
-	if err := a.sendHello(writer, a.migrationID, timeout.Milliseconds()); err != nil {
-		_ = conn.Close()
-		return nil, nil, "", fmt.Errorf("candidate send hello: %w", err)
-	}
-	if err := a.awaitMigrationCommit(ctx, conn, reader, writer, deadline); err != nil {
-		_ = conn.Close()
-		return nil, nil, "", err
-	}
-	migID := a.migrationID
-	if err := MarkMigrationCommitted(a.creds.StateDir, migID); err != nil {
-		_ = conn.Close()
-		return nil, nil, "", fmt.Errorf("persist committed migration state: %w", err)
-	}
-	a.migrationID = ""
-	a.reconcileJobsOnTakeover()
-	if a.opts.OnCommitted != nil {
-		a.opts.OnCommitted(migID)
-	}
-	return conn, reader, hubAddr, nil
-}
-
-func (a *Agent) awaitMigrationCommit(
-	ctx context.Context, conn *tls.Conn, reader *bufio.Reader, writer *connWriter, deadline time.Time,
-) error {
-	stopWatch := watchContextCloseConn(ctx, conn)
-	defer stopWatch()
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := conn.SetReadDeadline(deadline); err != nil {
-			return err
-		}
-		frame, err := remote.ReadControlV2Frame(reader)
-		if err != nil {
-			return fmt.Errorf("candidate probe ended before commit: %w", err)
-		}
-		done, err := a.handleCandidateFrame(frame, writer)
-		if err != nil {
-			return err
-		}
-		if done {
-			_ = conn.SetReadDeadline(time.Time{})
-			return nil
-		}
-	}
-}
-
-func (a *Agent) handleCandidateFrame(frame remote.ControlV2Frame, writer *connWriter) (bool, error) {
-	switch frame.Type {
-	case remote.ControlV2FramePing:
-		err := writer.writeFrame(remote.ControlV2Frame{
-			Type:      remote.ControlV2FramePong,
-			RequestID: frame.RequestID,
-			Data:      frame.Data,
-		})
-		return false, err
-	case remote.ControlV2FrameMigrationAck:
-		return a.evaluateMigrationAck(frame.MigrationAck())
-	default:
-		return false, nil
-	}
-}
-
-func (a *Agent) evaluateMigrationAck(ack remote.ControlV2MigrationAck) (bool, error) {
-	if ack.MigrationID != "" && ack.MigrationID != a.migrationID {
-		return false, fmt.Errorf("migration_id mismatch: got %q want %q", ack.MigrationID, a.migrationID)
-	}
-	if ack.State == remote.MigrationStatePending && ack.OK {
-		return false, nil
-	}
-	if ack.State == remote.MigrationStateCommitted && ack.OK {
-		return true, nil
-	}
-	return false, fmt.Errorf("migration %s rejected: state=%s ok=%v reason=%s", a.migrationID, ack.State, ack.OK, ack.Reason)
 }
 
 func (a *Agent) runDirectLoop(ctx context.Context) error {
@@ -299,7 +186,7 @@ func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 	}
 	writer := newConnWriter(conn, a.writeTimeout())
 	reader := bufio.NewReaderSize(conn, 64*1024)
-	if err := a.sendHello(writer, "", 0); err != nil {
+	if err := a.sendHello(writer); err != nil {
 		_ = conn.Close()
 		return false
 	}
@@ -376,7 +263,7 @@ func (a *Agent) dialAnyHub(ctx context.Context) (*tls.Conn, string, error) {
 	return nil, "", lastErr
 }
 
-func (a *Agent) sendHello(writer *connWriter, migrationID string, candidateTimeoutMs int64) error {
+func (a *Agent) sendHello(writer *connWriter) error {
 	hostname, _ := os.Hostname()
 	hello := remote.ControlV2Hello{
 		NodePeerInfo: remote.NodePeerInfo{
@@ -389,19 +276,15 @@ func (a *Agent) sendHello(writer *connWriter, migrationID string, candidateTimeo
 			Transport:          "mtls",
 			AutostartInstalled: a.autostartInstalled(),
 		},
-		ProtocolVersion:    remote.ProtocolVersionV2,
-		MigrationID:        migrationID,
-		AdoptedServices:    a.receipts.AdoptedServices(),
-		CandidateTimeoutMs: candidateTimeoutMs,
+		ProtocolVersion: remote.ProtocolVersionV2,
 	}
 	data, err := json.Marshal(hello)
 	if err != nil {
 		return err
 	}
 	return writer.writeFrame(remote.ControlV2Frame{
-		Type:        remote.ControlV2FrameHello,
-		MigrationID: migrationID,
-		Data:        data,
+		Type: remote.ControlV2FrameHello,
+		Data: data,
 	})
 }
 
@@ -424,7 +307,6 @@ func durationOr(v, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-func (a *Agent) probeTimeout() time.Duration   { return durationOr(a.opts.ProbeTimeout, DefaultProbeTimeout) }
 func (a *Agent) initialBackoff() time.Duration { return durationOr(a.opts.InitialBackoff, defaultInitialBackoff) }
 func (a *Agent) maxBackoff() time.Duration     { return durationOr(a.opts.MaxBackoff, defaultMaxBackoff) }
 func (a *Agent) readTimeout() time.Duration    { return durationOr(a.opts.ReadTimeout, defaultReadTimeout) }

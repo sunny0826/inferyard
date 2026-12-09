@@ -79,7 +79,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  inferyardd --version")
 	_, _ = fmt.Fprintln(w, "  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]")
 	_, _ = fmt.Fprintln(w, "  inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]")
-	_, _ = fmt.Fprintln(w, "  inferyardd node connect [--state-dir DIR] [--hub HOST:PORT] [--migration-id ID] [--probe-timeout DUR]")
+	_, _ = fmt.Fprintln(w, "  inferyardd node connect [--state-dir DIR] [--hub HOST:PORT]")
 	_, _ = fmt.Fprintln(w, "  inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]")
 	_, _ = fmt.Fprintln(w, "  inferyardd status [--socket PATH] [--state-dir DIR]")
 	_, _ = fmt.Fprintln(w, "  inferyardd service <list|start|stop> [flags]")
@@ -111,7 +111,7 @@ func printNodeUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "usage:")
 	_, _ = fmt.Fprintln(w, "  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]")
 	_, _ = fmt.Fprintln(w, "  inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]")
-	_, _ = fmt.Fprintln(w, "  inferyardd node connect [--state-dir DIR] [--hub HOST:PORT] [--migration-id ID] [--probe-timeout DUR]")
+	_, _ = fmt.Fprintln(w, "  inferyardd node connect [--state-dir DIR] [--hub HOST:PORT]")
 	_, _ = fmt.Fprintln(w, "  inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]")
 }
 

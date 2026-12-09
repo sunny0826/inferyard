@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"inferyard/studio/internal/remotenode"
 )
@@ -51,10 +50,8 @@ func validateConnectHubAddr(addr string) error {
 }
 
 type nodeConnectFlags struct {
-	stateDir     string
-	hubs         []string
-	migrationID  string
-	probeTimeout time.Duration
+	stateDir string
+	hubs     []string
 }
 
 func parseNodeConnectFlags(args []string, stderr io.Writer) (nodeConnectFlags, bool) {
@@ -64,17 +61,11 @@ func parseNodeConnectFlags(args []string, stderr io.Writer) (nodeConnectFlags, b
 	fs.SetOutput(stderr)
 	fs.StringVar(&cfg.stateDir, "state-dir", "", "node state directory (defaults to INFERYARD_NODE_STATE_DIR or ~/.inferyard/node)")
 	fs.Var(&hubs, "hub", "override Hub host:port (repeatable or comma-separated)")
-	fs.StringVar(&cfg.migrationID, "migration-id", "", "candidate migration ID for zero-downtime runtime cutover")
-	fs.DurationVar(&cfg.probeTimeout, "probe-timeout", remotenode.DefaultProbeTimeout, "candidate probe timeout before aborting")
 	if err := fs.Parse(args); err != nil {
 		return cfg, false
 	}
 	if fs.NArg() > 0 {
 		_, _ = fmt.Fprintf(stderr, "unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
-		return cfg, false
-	}
-	if cfg.probeTimeout <= 0 {
-		_, _ = fmt.Fprintln(stderr, "--probe-timeout must be positive")
 		return cfg, false
 	}
 	cfg.hubs = hubs.addrs
@@ -92,11 +83,9 @@ func runNodeConnect(args []string, _ io.Writer, stderr io.Writer) int {
 		return 1
 	}
 	agent, err := remotenode.NewAgent(remotenode.AgentOptions{
-		StateDir:     resolvedStateDir,
-		HubAddrs:     cfg.hubs,
-		MigrationID:  strings.TrimSpace(cfg.migrationID),
-		ProbeTimeout: cfg.probeTimeout,
-		CLIVersion:   effectiveVersion(),
+		StateDir:   resolvedStateDir,
+		HubAddrs:   cfg.hubs,
+		CLIVersion: effectiveVersion(),
 	})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "init remote node agent: %v\n", err)

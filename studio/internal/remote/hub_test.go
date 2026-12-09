@@ -120,26 +120,14 @@ func approvePairing(t *testing.T, h *testHub) (pairingResponse, tls.Certificate)
 	return response, certificate
 }
 
-func (h *testHub) dialControl(t *testing.T, certificate tls.Certificate, nodeID string) (*tls.Conn, *bufio.Reader) {
-	t.Helper()
-	conn, reader := h.dialTLS(t, &certificate)
-	_, err := io.WriteString(conn, HandshakeControlPrefix+"\n")
-	must(t, err)
-	data, _ := json.Marshal(NodePeerInfo{NodeID: nodeID, Hostname: "gpu-node", Platform: "linux/amd64"})
-	must(t, writeJSONLine(conn, wireFrame{Event: EventHello, Data: data}))
-	if event := h.waitEvent(t, HubEventPeerConnected); event.NodeID != nodeID {
-		t.Fatalf("connected node = %q, want %q", event.NodeID, nodeID)
-	}
-	return conn, reader
-}
-
 func (h *testHub) assertControlRejected(t *testing.T, cert *tls.Certificate, msg string) {
 	t.Helper()
-	conn, reader := h.dialTLS(t, cert)
-	_, _ = io.WriteString(conn, HandshakeControlPrefix+"\n")
-	_ = writeJSONLine(conn, wireFrame{Event: EventHello, Data: json.RawMessage(`{}`)})
+	conn, _ := h.dialTLS(t, cert)
+	_, _ = io.WriteString(conn, HandshakeControlV2Prefix+"\n")
+	helloData, _ := json.Marshal(ControlV2Hello{ProtocolVersion: ProtocolVersionV2})
+	_ = WriteControlV2Frame(conn, ControlV2Frame{Type: ControlV2FrameHello, Data: helloData})
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, err := readWireLine(reader, 128); err == nil {
+	if _, err := ReadControlV2Frame(conn); err == nil {
 		t.Fatal(msg)
 	}
 }
@@ -177,27 +165,18 @@ func TestPairingApproveControlRPCAndRevoke(t *testing.T) {
 		t.Fatalf("bad credentials: %+v", pairResp)
 	}
 	_ = conn.Close()
-	control, controlReader := h.dialControl(t, cert, credentials.NodeID)
+	v2 := startV2TestNode(t, h, cert, ControlV2Hello{
+		NodePeerInfo:    NodePeerInfo{NodeID: credentials.NodeID, Hostname: "gpu-node", Platform: "linux/amd64"},
+		ProtocolVersion: ProtocolVersionV2,
+	}, "")
+	defer v2.close()
+	if event := h.waitEvent(t, HubEventPeerConnected); event.NodeID != credentials.NodeID {
+		t.Fatalf("connected node = %q, want %q", event.NodeID, credentials.NodeID)
+	}
 	peer, ok := h.hub.Peer(credentials.NodeID)
 	if !ok {
 		t.Fatal("peer not registered")
 	}
-	agentDone := make(chan struct{})
-	go func() {
-		defer close(agentDone)
-		for {
-			frame, err := decodeWireLine(controlReader)
-			if err != nil {
-				return
-			}
-			switch frame.Method {
-			case "echo":
-				_ = writeJSONLine(control, wireFrame{ID: frame.ID, Result: frame.Params})
-			case "fail":
-				_ = writeJSONLine(control, wireFrame{ID: frame.ID, Error: &RPCError{Code: "bad_request", Message: "failed"}})
-			}
-		}
-	}()
 	var wg sync.WaitGroup
 	for i := range 24 {
 		wg.Add(1)
@@ -221,11 +200,14 @@ func TestPairingApproveControlRPCAndRevoke(t *testing.T) {
 	}
 	must(t, h.hub.RevokeNode(credentials.NodeID))
 	h.waitEvent(t, HubEventPeerDisconnected)
-	<-agentDone
+	<-v2.done
 	if peer.Connected() {
 		t.Fatal("revoked peer remains connected")
 	}
 	h.assertControlRejected(t, &cert, "revoked certificate was accepted")
+	if _, ok := h.hub.Peer(credentials.NodeID); ok {
+		t.Fatal("revoked v2 reconnect registered peer")
+	}
 	if _, ok := h.hub.ActivePairingSession(); ok {
 		t.Fatal("approved pairing code was not consumed")
 	}
@@ -353,41 +335,73 @@ func TestServerCertificateSANs(t *testing.T) {
 	}
 }
 
+func TestControlV1HandshakeRejected(t *testing.T) {
+	h := startTestHub(t)
+	response, certificate := approvePairing(t, h)
+	sendV1 := func() {
+		t.Helper()
+		conn, reader := h.dialTLS(t, &certificate)
+		_, err := io.WriteString(conn, "INFERYARD_CONTROL 1\n")
+		must(t, err)
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, err := readWireLine(reader, 128); err == nil {
+			t.Fatal("retired INFERYARD_CONTROL 1 handshake was unexpectedly accepted")
+		}
+	}
+
+	sendV1()
+	if _, ok := h.hub.Peer(response.NodeID); ok {
+		t.Fatal("retired control v1 handshake registered peer")
+	}
+	assertNoPeerLifecycleEvents(t, h.events, 120*time.Millisecond)
+
+	v2 := startV2TestNode(t, h, certificate, ControlV2Hello{
+		NodePeerInfo: NodePeerInfo{NodeID: response.NodeID, Hostname: "gpu-v2", Platform: "linux/amd64"}, ProtocolVersion: ProtocolVersionV2,
+	}, "")
+	defer v2.close()
+	h.waitEvent(t, HubEventPeerConnected)
+	activePeer, ok := h.hub.Peer(response.NodeID)
+	if !ok {
+		t.Fatal("active v2 peer missing")
+	}
+
+	sendV1()
+	assertNoPeerLifecycleEvents(t, h.events, 120*time.Millisecond)
+	if cur, ok := h.hub.Peer(response.NodeID); !ok || cur != activePeer || !activePeer.Connected() {
+		t.Fatalf("active v2 peer disturbed by rejected v1 handshake: ok=%v same=%v connected=%v", ok, cur == activePeer, activePeer.Connected())
+	}
+	var echoRes map[string]string
+	must(t, activePeer.Call(context.Background(), "echo", map[string]string{"ok": "yes"}, &echoRes))
+	if echoRes["ok"] != "yes" {
+		t.Fatalf("unexpected v2 echo reply after rejected v1 handshake: %+v", echoRes)
+	}
+}
+
 func TestControlVerifyOnlyRespondsPongWithoutRegisteringPeer(t *testing.T) {
 	h := startTestHub(t)
 	response, certificate := approvePairing(t, h)
-
-	conn, reader := h.dialTLS(t, &certificate)
-	t.Cleanup(func() { _ = conn.Close() })
-	_, err := io.WriteString(conn, HandshakeControlPrefix+"\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := DialControlV2(ctx, h.hub.Addr(), h.clientTLSConfig(certificate))
 	must(t, err)
-	must(t, writeJSONLine(conn, wireFrame{
-		Event: EventHello,
-		Data:  json.RawMessage(`{"node_id":"` + response.NodeID + `","verify_only":true}`),
-	}))
-	must(t, writeJSONLine(conn, wireFrame{Event: EventPing, Data: json.RawMessage(`{"probe":"join"}`)}))
+	t.Cleanup(func() { _ = conn.Close() })
+	helloData, err := json.Marshal(ControlV2Hello{
+		NodePeerInfo: NodePeerInfo{NodeID: response.NodeID}, ProtocolVersion: ProtocolVersionV2, VerifyOnly: true,
+	})
+	must(t, err)
+	must(t, WriteControlV2Frame(conn, ControlV2Frame{Type: ControlV2FrameHello, Data: helloData}))
+	must(t, WriteControlV2Frame(conn, ControlV2Frame{Type: ControlV2FramePing, RequestID: "verify-join-1", Data: json.RawMessage(`{"probe":"join"}`)}))
 
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	pong, err := decodeWireLine(reader)
+	pong, err := ReadControlV2Frame(conn)
 	must(t, err)
-	if pong.Event != EventPong {
-		t.Fatalf("expected %q, got %+v", EventPong, pong)
+	if pong.Type != ControlV2FramePong || pong.RequestID != "verify-join-1" {
+		t.Fatalf("expected pong for verify-join-1, got %+v", pong)
 	}
 	if _, ok := h.hub.Peer(response.NodeID); ok {
 		t.Fatal("verify_only probe must not register peer as online")
 	}
-	timer := time.NewTimer(150 * time.Millisecond)
-	defer timer.Stop()
-	for {
-		select {
-		case ev := <-h.events:
-			if ev.Type == HubEventPeerConnected || ev.Type == HubEventPeerDisconnected {
-				t.Fatalf("verify_only probe must not emit peer lifecycle event: %+v", ev)
-			}
-		case <-timer.C:
-			return
-		}
-	}
+	assertNoPeerLifecycleEvents(t, h.events, 150*time.Millisecond)
 }
 
 func assertScriptTokens(t *testing.T, label, script string, want, forbid []string) {

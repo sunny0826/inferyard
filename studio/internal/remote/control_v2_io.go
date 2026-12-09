@@ -210,7 +210,7 @@ func (p *controlV2Peer) handleInboundEvent(frame ControlV2Frame) {
 		p.enqueueInboundProgress(frame)
 		return
 	}
-	if !p.isActive() || frame.Event == "" {
+	if frame.Event == "" {
 		return
 	}
 	payload := append(json.RawMessage(nil), frame.Data...)
@@ -221,10 +221,6 @@ func (p *controlV2Peer) handleInboundEvent(frame ControlV2Frame) {
 
 func (p *controlV2Peer) enqueueInboundProgress(frame ControlV2Frame) {
 	p.receivedProgress.Add(1)
-	if !p.isActive() {
-		p.droppedProgress.Add(1)
-		return
-	}
 	key := controlV2ProgressKey(frame)
 	p.inProgressMu.Lock()
 	if _, exists := p.inProgress[key]; exists {
@@ -260,10 +256,6 @@ func (p *controlV2Peer) flushInboundProgress() bool {
 	batch := p.drainInboundProgress()
 	if len(batch) == 0 {
 		return false
-	}
-	if !p.isActive() {
-		p.droppedProgress.Add(uint64(len(batch)))
-		return true
 	}
 	for _, frame := range batch {
 		payload := append(json.RawMessage(nil), frame.Data...)
@@ -357,7 +349,7 @@ func (p *controlV2Peer) shutdown(reason string) {
 		close(p.done)
 		_ = p.conn.Close()
 		p.failInflightCallsOnShutdown()
-		p.hub.handleControlV2Closed(p, p.migrationID, reason)
+		p.hub.removePeer(p, reason)
 	})
 }
 
