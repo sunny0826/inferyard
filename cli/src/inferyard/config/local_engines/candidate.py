@@ -26,7 +26,7 @@ from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.errors import PreflightError
 from inferyard.platforms.identity import environment_snapshot
 from inferyard.platforms.local_engines.startup import (
-    _executable_matches, _optional_value, validate_arguments,
+    _executable_matches, _optional_value, is_omlx_rewritten_argv, validate_arguments,
 )
 from inferyard.provisioning.preparation_io import (
     NewDirectory, PreparationError, base_details, finish, read_json, require_platform, sha256,
@@ -179,7 +179,7 @@ def _adopt_running_managed_service(target: _AdoptTarget) -> _AdoptedService:
     arguments, executable, observed_cwd = _observe_managed_process(target.pid, target.system)
     if not _executable_matches(target.family, executable, Path(target.installation["executable"])):
         raise PreparationError("local_engine_executable_mismatch")
-    if target.family == "omlx" and list(arguments) == ["omlx-server"]:
+    if target.family == "omlx" and is_omlx_rewritten_argv(arguments):
         raise PreparationError("local_engine_startup_mismatch")
     args, cwd = list(arguments[1:]), str(observed_cwd)
     runtime_inst = target.runtime["installation"]

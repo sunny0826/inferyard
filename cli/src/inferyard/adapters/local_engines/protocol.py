@@ -13,6 +13,7 @@ from inferyard.adapters.engine_fit import (
 )
 from inferyard.contracts.engine_profiles import LOCAL_FAMILIES, STRATA_SERVER_FAMILIES
 from inferyard.contracts.json_digest import is_nonneg_int
+from inferyard.contracts.local_engines import parse_absolute_path
 
 if TYPE_CHECKING:
     from inferyard.contracts.json_digest import JSONRecord, JSONValue
@@ -122,8 +123,7 @@ def sanitize_omlx_status(raw_body: str) -> JSONRecord:
     return sanitized
 
 
-def omlx_models_status(raw: str, served_model: str, expected_model_path: str) -> None:
-    """Validate oMLX /v1/models/status exposes the single expected model id and resolved path."""
+def _parse_omlx_status_entry(raw: str, served_model: str) -> str:
     entries = parse_json_body(raw).get("models")
     if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
         raise FitTransportError("served_model_unverified")
@@ -131,15 +131,35 @@ def omlx_models_status(raw: str, served_model: str, expected_model_path: str) ->
     model_path = entry.get("model_path")
     if entry.get("id") != served_model or not isinstance(model_path, str) or not model_path.strip():
         raise FitTransportError("served_model_unverified")
-    actual = Path(model_path)
-    expected = Path(expected_model_path)
+    return model_path
+
+
+def _same_resolved_local_path(model_path: str, expected_model_path: str) -> bool:
+    actual, expected = Path(model_path), Path(expected_model_path)
     if not actual.is_absolute() or not expected.is_absolute():
-        raise FitTransportError("served_model_unverified")
+        return False
     try:
-        same_path = actual.resolve() == expected.resolve()
-    except OSError as exc:
-        raise FitTransportError("served_model_unverified") from exc
-    if not same_path:
+        return actual.resolve() == expected.resolve()
+    except OSError:
+        return False
+
+
+def omlx_models_status(
+    raw: str,
+    served_model: str,
+    expected_model_path: str,
+    *,
+    resolve_local: bool = True,
+) -> None:
+    """Validate oMLX /v1/models/status exposes the single expected model id and path."""
+    model_path = _parse_omlx_status_entry(raw, served_model)
+    actual_pure = parse_absolute_path(model_path)
+    expected_pure = parse_absolute_path(expected_model_path)
+    if actual_pure is None or expected_pure is None or type(actual_pure) is not type(expected_pure):
+        raise FitTransportError("served_model_unverified")
+    if actual_pure == expected_pure:
+        return
+    if not resolve_local or not _same_resolved_local_path(model_path, expected_model_path):
         raise FitTransportError("served_model_unverified")
 
 

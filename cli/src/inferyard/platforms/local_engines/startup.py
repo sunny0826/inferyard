@@ -81,6 +81,15 @@ def _executable_matches(family: str, actual: Path, declared: Path) -> bool:
 _OMLX_PROCESS_TITLE = "omlx-server"
 
 
+def is_omlx_rewritten_argv(arguments: Sequence[str]) -> bool:
+    """True when oMLX's setproctitle('omlx-server') overwrote argv (including trailing empty Darwin slots)."""
+    return (
+        bool(arguments)
+        and arguments[0] == _OMLX_PROCESS_TITLE
+        and all(arg == "" for arg in arguments[1:])
+    )
+
+
 def _comparable_startup_args(family: str, args: list[str]) -> list[str]:
     if family == "omlx":
         rest = args[skip_python_flags(args) :]
@@ -94,7 +103,7 @@ def _startup_args_match(
 ) -> bool:
     if not arguments:
         return False
-    if family == "omlx" and list(arguments) == [_OMLX_PROCESS_TITLE]:
+    if family == "omlx" and is_omlx_rewritten_argv(arguments):
         return True
     return _comparable_startup_args(family, list(arguments[1:])) == _comparable_startup_args(
         family, list(declared_args)

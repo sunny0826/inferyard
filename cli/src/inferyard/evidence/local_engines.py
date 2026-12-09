@@ -46,6 +46,7 @@ def _verify_omlx_bound(
         str(endpoints["/v1/models/status"]["body"]),
         served,
         str(config["model"]["local_path"]),
+        resolve_local=False,
     )
     queue("omlx", served, None, payload)
 

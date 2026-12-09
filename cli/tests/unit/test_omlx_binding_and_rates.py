@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 from copy import deepcopy
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import httpx
@@ -43,6 +43,12 @@ args = sys.argv[1:]
 model_dir = args[args.index("--model-dir") + 1]
 port = int(args[args.index("--port") + 1])
 model_id = os.path.basename(model_dir.rstrip("/"))
+try:
+    from setproctitle import setproctitle
+
+    setproctitle("omlx-server")
+except ImportError:
+    pass
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, _fmt, *_a):
@@ -237,8 +243,13 @@ def test_omlx_setproctitle_startup_and_adopt_and_endpoint_closed_loop(
         "execution": {"idle_wait_seconds": 0.2},
     }
 
-    # 1. setproctitle("omlx-server") is accepted when executable, cwd, and frozen config match.
+    # 1. setproctitle("omlx-server") (single-item or Darwin trailing empty slots) is accepted.
+    darwin_rewritten = ["omlx-server", *([""] * 15)]
     validate_startup(config, declaration, ["omlx-server"], py_exe, work_dir)
+    validate_startup(config, declaration, darwin_rewritten, py_exe, work_dir)
+    # Non-empty trailing arguments after omlx-server are still rejected.
+    with pytest.raises(PreflightError, match="local_engine_startup_mismatch"):
+        validate_startup(config, declaration, ["omlx-server", "--unexpected"], py_exe, work_dir)
     # Normalization also accepts exec'd `-m omlx.cli serve` against declared `serve`.
     validate_startup(
         config,
@@ -247,18 +258,18 @@ def test_omlx_setproctitle_startup_and_adopt_and_endpoint_closed_loop(
         py_exe,
         work_dir,
     )
-    # Wrong executable or wrong cwd is still rejected even for ["omlx-server"].
+    # Wrong executable or wrong cwd is still rejected even for rewritten argv.
     with pytest.raises(PreflightError, match="local_engine_executable_mismatch"):
-        validate_startup(config, declaration, ["omlx-server"], Path("/bin/sh"), work_dir)
+        validate_startup(config, declaration, darwin_rewritten, Path("/bin/sh"), work_dir)
     with pytest.raises(PreflightError, match="local_engine_startup_mismatch"):
-        validate_startup(config, declaration, ["omlx-server"], py_exe, tmp_path.resolve())
+        validate_startup(config, declaration, darwin_rewritten, py_exe, tmp_path.resolve())
 
-    # 2. Adopting a running oMLX service with overwritten setproctitle must be rejected.
+    # 2. Adopting a running oMLX service with overwritten setproctitle (with Darwin empty slots) must be rejected.
     inst_path = write_installation(tmp_path / "engines" / "omlx", "omlx", shim)
     monkeypatch.setattr(
         candidate,
         "_observe_managed_process",
-        lambda _pid, _sys: (["omlx-server"], py_exe, work_dir),
+        lambda _pid, _sys: (darwin_rewritten, py_exe, work_dir),
     )
     with pytest.raises(PreparationError, match="local_engine_startup_mismatch"):
         candidate.create(
@@ -356,6 +367,12 @@ def test_offline_bound_rejects_tampered_omlx_health_pid_and_model_path(
         return SimpleNamespace(observation=lambda name: obs[name])
 
     assert _bound(_make_reads(123, str(model_dir.resolve())), config) == {"pid": 123}
+    # Cross-platform offline replay: macOS POSIX paths must verify even under Windows Path semantics.
+    monkeypatch.setattr("inferyard.adapters.local_engines.protocol.Path", PureWindowsPath)
+    assert _bound(_make_reads(123, str(model_dir.resolve())), config) == {"pid": 123}
+    monkeypatch.undo()
+    monkeypatch.setattr("inferyard.evidence.local_engines.validate_frozen_identity", lambda *_a, **_k: None)
+    monkeypatch.setattr("inferyard.evidence.local_engines.validate_binding", lambda *_a, **_k: None)
     with pytest.raises(Exception, match="omlx_service_unverified"):
         _bound(_make_reads(456, str(model_dir.resolve())), config)
     with pytest.raises(Exception, match="served_model_unverified"):
