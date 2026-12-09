@@ -224,10 +224,23 @@ func TestOverflowWidthBreakpointsAndGridColumns(t *testing.T) {
 		scaleAt = CompactForWidth(c, 660, 600)
 	}, 720, 120, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1.25}})
 
+	var linuxScale float32
+	ttLinux := ui.NewTester(func(c *ui.Context) {
+		SetWindowFontSize(c, FontSizeDefault)
+		th := *c.Theme()
+		th.FontSize = 14.0
+		c.SetTheme(&th)
+		linuxScale = FontScaleFactor(c)
+	}, 720, 120)
+
 	ttDef.Frame()
 	ttLarge.Frame()
 	ttScale.Frame()
+	ttLinux.Frame()
 
+	if !almostEq(linuxScale, 1.0, 1e-4) {
+		t.Fatalf("FontScaleFactor on 14px Linux/Windows default = %.3f, want 1.0", linuxScale)
+	}
 	if !defNarrow || defWide || !largeAt || !scaleAt {
 		t.Fatalf("CompactForWidth mismatch: narrow=%v wide=%v large=%v scale=%v", defNarrow, defWide, largeAt, scaleAt)
 	}

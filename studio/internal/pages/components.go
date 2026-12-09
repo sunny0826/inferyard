@@ -321,14 +321,13 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 			break
 		}
 	}
-	return horizontalFadeStrip(c, "seg-"+name, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+	var trackEl, activeEl ui.Element
+	stripHost := horizontalFadeStrip(c, "seg-"+name, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
 		seg := ui.SegmentedBase(c, &idx, len(options))
+		trackEl = seg.Track
 		trackRadius, trackPad := t.Radius.Floating, c.Theme().Space(0.75)
 		itemRadius := concentricRadius(trackRadius, trackPad)
 		segHeight := max(float32(20), t.Control.MD-trackPad*2-2)
-		lastIdx := ui.Local(seg.Track, "seg-last", func() int { return idx })
-		changedSel := *lastIdx != idx
-		*lastIdx = idx
 		seg.Track.Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
 			MinHeight(t.Control.MD).Padding(trackPad).Radius(trackRadius).
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name).
@@ -336,8 +335,8 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 				for i, option := range options {
 					segEl := seg.Segment(i)
 					styleSegmentedItem(c, segEl, option.Label, i == idx, option.Disabled, segHeight, itemRadius)
-					if i == idx && changedSel {
-						segEl.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollCenter, Animation: &ui.Smooth})
+					if i == idx {
+						activeEl = segEl
 					}
 				}
 			})
@@ -345,6 +344,8 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 			*selected = options[idx].Value
 		}
 	})
+	ensureSelectedVisible(stripHost, trackEl, activeEl, "seg-last", idx)
+	return stripHost
 }
 
 func segmentedField[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {

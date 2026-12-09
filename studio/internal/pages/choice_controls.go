@@ -251,23 +251,21 @@ func segmentedControlNoClamp[T comparable](c *ui.Context, key, name string, sele
 	itemRadius := concentricRadius(trackRadius, trackPad)
 	segHeight := max(float32(20), t.Control.MD-trackPad*2-2)
 	stripKey := "segnc-" + key + "-" + name
-	return horizontalFadeStrip(c, stripKey, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+	var stateHost, activeEl ui.Element
+	stripHost := horizontalFadeStrip(c, stripKey, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
 		ctx := c
 		if key != "" {
 			ctx = c.Key(key)
 		}
-		stateHost := ui.Box(ctx).Shrink(0)
-		lastVal := ui.Local(stateHost, "segnc-last", func() T { return *selected })
-		changedSel := *lastVal != *selected
-		*lastVal = *selected
+		stateHost = ui.Box(ctx).Shrink(0)
 		stateHost.Children(func() {
 			ui.RadioGroup(c, func() {
 				for _, option := range options {
 					item := ui.RadioBase(c, selected, option.Value)
 					active := *selected == option.Value
 					styleSegmentedItem(c, item, option.Label, active, option.Disabled, segHeight, itemRadius)
-					if active && changedSel {
-						item.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollCenter, Animation: &ui.Smooth})
+					if active {
+						activeEl = item
 					}
 				}
 			}).Row().Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
@@ -275,6 +273,8 @@ func segmentedControlNoClamp[T comparable](c *ui.Context, key, name string, sele
 				Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name)
 		})
 	})
+	ensureSelectedVisible(stripHost, stateHost, activeEl, "segnc-last", *selected)
+	return stripHost
 }
 
 func contextSpeedTierField(c *ui.Context, selected *int, maxContext *int64) {

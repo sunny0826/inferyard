@@ -30,11 +30,61 @@ func isTrayGraphemeExtender(r rune) bool {
 	return unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Mc, r) || unicode.Is(unicode.Me, r)
 }
 
+const (
+	hangulNone uint8 = iota
+	hangulL
+	hangulV
+	hangulT
+	hangulLV
+	hangulLVT
+)
+
+var trayHangulRanges = [...]struct {
+	lo, hi rune
+	cls    uint8
+}{
+	{0x1100, 0x115F, hangulL},
+	{0xA960, 0xA97C, hangulL},
+	{0x1160, 0x11A7, hangulV},
+	{0xD7B0, 0xD7C6, hangulV},
+	{0x11A8, 0x11FF, hangulT},
+	{0xD7CB, 0xD7FB, hangulT},
+}
+
+func trayHangulClass(r rune) uint8 {
+	if r >= 0xAC00 && r <= 0xD7A3 {
+		if (r-0xAC00)%28 == 0 {
+			return hangulLV
+		}
+		return hangulLVT
+	}
+	for _, rng := range trayHangulRanges {
+		if r >= rng.lo && r <= rng.hi {
+			return rng.cls
+		}
+	}
+	return hangulNone
+}
+
+func isTrayHangulJoin(prev, r rune) bool {
+	p, cur := trayHangulClass(prev), trayHangulClass(r)
+	switch p {
+	case hangulL:
+		return cur == hangulL || cur == hangulV || cur == hangulLV || cur == hangulLVT
+	case hangulLV, hangulV:
+		return cur == hangulV || cur == hangulT
+	case hangulLVT, hangulT:
+		return cur == hangulT
+	default:
+		return false
+	}
+}
+
 func shouldJoinTrayGrapheme(prev, r rune, riRun *int) bool {
 	switch {
 	case prev == '\r' && r == '\n':
 		return true
-	case prev == 0x200D || isTrayGraphemeExtender(r):
+	case prev == 0x200D || isTrayGraphemeExtender(r) || isTrayHangulJoin(prev, r):
 		return true
 	case isTrayRegionalIndicator(r) && *riRun%2 == 1:
 		*riRun++

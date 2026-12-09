@@ -8,7 +8,6 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
-	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 func fontScaleFactor(c *ui.Context) float32       { return design.FontScaleFactor(c) }
@@ -293,68 +292,51 @@ func adaptiveStatusBadge(c *ui.Context, label string, kind stateKind, opts badge
 	return slot
 }
 
-type headerOverflowItem struct {
-	Label    string
-	Icon     func() *ui.SVG
-	Disabled bool
-	Danger   bool
-	OnClick  func()
+type selectedScrollState[T comparable] struct {
+	last        T
+	initialized bool
 }
 
-// headerMoreMenuButton folds overflowed header/toolbar actions into a quiet "More" menu
-// when the container narrows.
-func headerMoreMenuButton(c *ui.Context, key string, items []headerOverflowItem) {
-	if len(items) == 0 {
+// ensureSelectedVisible horizontally scrolls stripHost's own ScrollState so activeEl
+// starts in view (clear of edge fades) on initial layout and follows subsequent
+// selection changes, without ever scrolling outer vertical page containers or
+// fighting manual horizontal scrolling.
+func ensureSelectedVisible[T comparable](stripHost, listEl, activeEl ui.Element, key string, selected T) {
+	if !stripHost.Valid() || !listEl.Valid() || !activeEl.Valid() {
 		return
 	}
-	t := tokens(c)
-	b, _ := headerPlainIconButtonBase(c, tr(c, "common.more_actions"))
-	open := ui.Local(b, "more-open-"+key, func() bool { return false })
-	b.Children(func() {
-		ui.Box(c).Size(14, 14).AlignItems(ui.Center).Justify(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {
-			cy := r.Y + r.H/2
-			for _, dx := range []float32{-4, 0, 4} {
-				p.Fill(ui.Rect{X: r.X + r.W/2 + dx - 1.25, Y: cy - 1.25, W: 2.5, H: 2.5}, t.Color.FgSecondary, 1.25)
-			}
-		})
+	st := ui.Local(stripHost, key, func() selectedScrollState[T] {
+		return selectedScrollState[T]{last: selected}
 	})
-	if b.Clicked() {
-		*open = !*open
+	vpW := stripHost.LayoutBounds().W
+	itemB, listB := activeEl.LayoutBounds(), listEl.LayoutBounds()
+	if vpW <= 0 || itemB.W <= 0 {
+		return
 	}
-	studioPopover(c, b, open, popoverMotion{kind: motionMenu, width: 200}, func(panel ui.Element) {
-		panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorTopEnd).MinWidth(180).MaxWidth(260).Padding(t.Density.Tight)
-		popoverBody(c, panel, func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for _, it := range items {
-					it := it
-					row := ui.ButtonBase(c.Key("more-"+it.Label)).FillWidth().MinHeight(t.Control.SM).
-						Padding(4, 8).Radius(t.Radius.SM).AlignItems(ui.Center).Gap(t.Density.Row).
-						Disabled(it.Disabled).Label(it.Label)
-					applyHoverPressBg(row, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, it.Disabled)
-					fg := t.Color.FgPrimary
-					if it.Danger {
-						fg = t.Color.Danger.Fg
-					}
-					if it.Disabled {
-						fg = t.Color.FgTertiary
-					}
-					row.Children(func() {
-						if it.Icon != nil {
-							remixicon.Icon(c, it.Icon, 14, fg, row)
-						}
-						txt := ui.Text(c, it.Label).FontSize(t.Type.Caption).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
-						tooltipOnParentIfTruncated(c, row, txt, it.Label, t.Type.Caption, 400)
-					})
-					if !it.Disabled && row.Clicked() {
-						*open = false
-						if it.OnClick != nil {
-							it.OnClick()
-						}
-					}
-				}
-			})
-		})
-	})
+	scrollSt := ui.Local(stripHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	changed := st.last != selected
+	if !st.initialized {
+		st.initialized = true
+		st.last = selected
+		scrollStripToItem(scrollSt, vpW, itemB.X-listB.X, itemB.W, ui.Animation{})
+		return
+	}
+	if changed {
+		st.last = selected
+		scrollStripToItem(scrollSt, vpW, itemB.X-listB.X, itemB.W, ui.Smooth)
+	}
+}
+
+func scrollStripToItem(scrollSt *ui.ScrollState, vpW, relX, itemW float32, anim ui.Animation) {
+	if scrollSt == nil || scrollSt.MaxX <= 1 {
+		return
+	}
+	const edgeClear float32 = 28
+	if relX >= scrollSt.X+edgeClear && relX+itemW <= scrollSt.X+vpW-edgeClear {
+		return
+	}
+	targetX := max(float32(0), min(scrollSt.MaxX, relX+itemW/2-vpW/2))
+	scrollSt.ScrollTo(targetX, 0, anim)
 }
 
 func fitCanvasMiddleLine(p *ui.Painter, span ui.Span, maxW float32) (ui.Span, float32) {

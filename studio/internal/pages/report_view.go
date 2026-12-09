@@ -256,7 +256,7 @@ func (s *viewState) reportHeaderBadges(c *ui.Context, report *reportViewState, r
 
 func reportHeaderMeta(c *ui.Context, report *reportViewState, run core.ReportRun) {
 	t, id := tokens(c), displayName(report.reference)
-	idDisp, rid := truncateCodeGroups(id, 2, 2), ""
+	rid := ""
 	if len(report.index.Runs) == 1 {
 		if raw := strings.TrimSpace(run.Source.RunID); raw != "" && raw != id {
 			rid = raw
@@ -264,15 +264,14 @@ func reportHeaderMeta(c *ui.Context, report *reportViewState, run core.ReportRun
 	}
 	cpu := strings.TrimSpace(emptyText(run.Profile.Machine.CPU))
 	hWrapCenter(c, 4, func() {
-		idEl := captionNum(c, idDisp).MinWidth(0).Selectable()
-		studioTooltipIfTruncated(c, idEl, idDisp, id, t.Type.Caption, false)
+		idEl := captionNum(c, id).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle().Selectable()
+		studioTooltipIfTruncated(c, idEl, id, id, t.Type.Caption, false)
 		if rid != "" {
-			ridDisp := truncateCodeGroups(rid, 2, 2)
 			hCenter(c, 4, func() {
 				tertiaryCaption(c, "·").Shrink(0)
-				ridEl := captionNum(c, ridDisp).MinWidth(0).Selectable()
-				studioTooltipIfTruncated(c, ridEl, ridDisp, rid, t.Type.Caption, false)
-			}).MinWidth(0)
+				ridEl := captionNum(c, rid).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle().Selectable()
+				studioTooltipIfTruncated(c, ridEl, rid, rid, t.Type.Caption, false)
+			}).MinWidth(0).MaxWidthPercent(100)
 		}
 		if cpu != "" {
 			hCenter(c, 4, func() {

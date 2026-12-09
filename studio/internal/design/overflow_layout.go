@@ -11,15 +11,16 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const defaultBaseFontSize float32 = 13.0 * 0.96
-
 // FontScaleFactor returns how much larger the active font size is relative to
-// Studio's default 12.48px baseline (covers in-app 5-tier FontSize and OS TextScale).
+// Studio's default font tier across platforms (in-app FontSize + OS TextScale).
 func FontScaleFactor(c *ui.Context) float32 {
-	if c == nil || c.Theme() == nil || c.Theme().FontSize <= 0 {
+	if c == nil {
 		return 1
 	}
-	scale := c.Theme().FontSize / defaultBaseFontSize
+	scale := FontSizeSpecFor(FontSizeFor(c)).Scale
+	if ts := c.Preferences().TextScale; ts > 1 {
+		scale *= ts
+	}
 	if scale < 1 {
 		return 1
 	}
@@ -58,9 +59,6 @@ func ContainerWidth(c *ui.Context, el ui.Element, fallback float32) float32 {
 
 // CompactForWidth evaluates a container-width breakpoint scaled by the active font size.
 func CompactForWidth(c *ui.Context, containerW, thresholdAtDefault float32) bool {
-	if c != nil && c.Preferences().TextScale > 1 && containerW <= thresholdAtDefault*1.15 {
-		return true
-	}
 	return containerW > 0 && containerW < thresholdAtDefault*FontScaleFactor(c)
 }
 

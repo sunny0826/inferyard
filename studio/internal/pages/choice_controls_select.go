@@ -3,6 +3,7 @@ package pages
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -62,7 +63,9 @@ func renderStudioSelectTrigger[T comparable](c *ui.Context, sel *studioSelectPar
 		}
 		triggerTxt = renderStudioSelectRichTrigger(c, spec, cur)
 	})
-	tooltipOnParentIfCut(c, sel.Trigger, triggerTxt, cur.display, cur.value, t.Type.Body)
+	if design.ElementTextTruncated(c, triggerTxt, cur.display, cur.display, t.Type.Body, 400) {
+		tooltipOnParentIfCut(c, sel.Trigger, triggerTxt, cur.display, cur.value, t.Type.Body)
+	}
 }
 
 func renderStudioSelectRichTrigger[T comparable](c *ui.Context, spec studioSelectSpec[T], cur studioSelectCurrent[T]) ui.Element {

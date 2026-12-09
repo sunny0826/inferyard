@@ -146,12 +146,14 @@ func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize float32) {
 					TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 			}
 		})
-		design.TooltipIfTruncatedStyled(c, valEl, item.Value, fullVal, design.TooltipStyleOptions{
-			FontSize:   metricSize,
-			FontWeight: 600,
-			AlignStart: true,
-			ShowArrow:  true,
-		})
+		if design.ElementTextTruncated(c, valEl, item.Value, item.Value, metricSize, 600) {
+			design.TooltipIfTruncatedStyled(c, valEl, item.Value, fullVal, design.TooltipStyleOptions{
+				FontSize:   metricSize,
+				FontWeight: 600,
+				AlignStart: true,
+				ShowArrow:  true,
+			})
+		}
 		ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Children(func() {
 			if item.ShowBar {
 				barColor := pick(item.BarKind != stateNeutral, stateScale(c, item.BarKind).Solid, t.Color.Accent)

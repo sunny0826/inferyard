@@ -87,21 +87,18 @@ func (s *viewState) pageUnderlineTabs(c *ui.Context, selected *int, labels ...st
 func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick func(), labels ...string) ui.TabsParts {
 	theme := c.Theme()
 	var tabs ui.TabsParts
+	var active ui.Element
 	stripKey := "tabs-" + strings.Join(labels, "|")
-	horizontalFadeStrip(c, stripKey, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+	stripHost := horizontalFadeStrip(c, stripKey, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
 		tabs = ui.TabsBase(c, selected, len(labels))
 		tabs.List.Shrink(0).Gap(theme.Space(1))
 		if len(labels) > 0 {
 			tabs.List.Label(strings.Join(labels, " / "))
 		}
-		lastSel := ui.Local(tabs.List, "tabs-last-sel", func() int { return *selected })
-		selChanged := *lastSel != *selected
-		*lastSel = *selected
-		var active ui.Element
 		tabs.List.Children(func() {
 			for i, label := range labels {
 				on := i == *selected
-				tab := renderUnderlineTabItem(c, tabs.Tab(i), label, on, selChanged, onActiveClick)
+				tab := renderUnderlineTabItem(c, tabs.Tab(i), label, on, onActiveClick)
 				if on {
 					active = tab
 				}
@@ -111,10 +108,11 @@ func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick 
 			attachUnderlineTabIndicator(c, tabs.List, active)
 		}
 	})
+	ensureSelectedVisible(stripHost, tabs.List, active, "tabs-last-sel", *selected)
 	return tabs
 }
 
-func renderUnderlineTabItem(c *ui.Context, tab ui.Element, label string, on, selChanged bool, onActiveClick func()) ui.Element {
+func renderUnderlineTabItem(c *ui.Context, tab ui.Element, label string, on bool, onActiveClick func()) ui.Element {
 	theme, t := c.Theme(), tokens(c)
 	tab.Shrink(0).Padding(theme.Space(2), theme.Space(3)).FocusRing(false)
 	if on && onActiveClick != nil && tab.Clicked() {
@@ -123,9 +121,6 @@ func renderUnderlineTabItem(c *ui.Context, tab ui.Element, label string, on, sel
 	fg := t.Color.FgSecondary
 	if on {
 		fg = t.Color.FgPrimary
-		if selChanged {
-			tab.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollCenter, Animation: &ui.Smooth})
-		}
 	}
 	tab.TextColor(fg)
 	focus := tab.FocusVisible()

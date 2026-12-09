@@ -68,17 +68,22 @@ func TestTrayGraphemeOffsetsAndMiddleTruncationSafety(t *testing.T) {
 		skinTone  = "👍🏽"
 		flagCN    = "🇨🇳"
 		combining = "e\u0301"
+		hangulNFD = "\u1112\u1161\u11ab" // decomposed 한
 	)
-	seq := family + skinTone + flagCN + combining + "模"
+	seq := family + skinTone + flagCN + combining + hangulNFD + "模"
 	offsets := trayGraphemeOffsets(seq)
 	var got []string
 	for i := 1; i < len(offsets); i++ {
 		got = append(got, seq[offsets[i-1]:offsets[i]])
 	}
-	want := []string{family, skinTone, flagCN, combining, "模"}
+	want := []string{family, skinTone, flagCN, combining, hangulNFD, "模"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("trayGraphemeOffsets clusters = %q, want %q", got, want)
 	}
+	hangulModel := strings.Repeat("a", 15) + hangulNFD + strings.Repeat("b", 24)
+	hangulCut := trayMiddleTruncate(hangulModel, trayMenuMaxGraphemes)
+	assertValidUTF16AndGraphemes(t, hangulCut, 0)
+	assertTrayBoundaryAlignment(t, hangulModel, hangulCut)
 
 	modelA := "recompute-20261205/gguf/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf"
 	modelB := "recompute-20261205/gguf/Qwen4-35B-A3B-Uncensored-AD-Q8_0.gguf"
