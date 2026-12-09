@@ -2,17 +2,10 @@ package core
 
 import (
 	"context"
-	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/remote"
 	"maps"
 	"strings"
 )
-
-func NodeCLIVersionMatches(nodeVersion, hubVersion string) bool {
-	node, okNode := version.ParseSemver(strings.TrimSpace(nodeVersion))
-	hub, okHub := version.ParseSemver(strings.TrimSpace(hubVersion))
-	return okNode && okHub && version.CompareSemver(node, hub) == 0
-}
 
 func (m *NodeManager) enrichNodeSnapshot(snapshot *NodeSnapshot) {
 	if !snapshot.Online || m.hub == nil {
@@ -24,32 +17,7 @@ func (m *NodeManager) enrichNodeSnapshot(snapshot *NodeSnapshot) {
 	}
 	if v2, isV2 := peer.(remote.ControlV2Peer); isV2 {
 		snapshot.ProtocolVersion = v2.ProtocolVersion()
-		return
 	}
-	snapshot.ProtocolVersion = remote.ProtocolVersion
-	if _, hasMig := m.hub.(remote.MigrationHub); !hasMig {
-		return
-	}
-	target := strings.TrimPrefix(strings.TrimSpace(Version), "v")
-	if _, err := normalizeMigrationTargetVersion(target); err != nil {
-		return
-	}
-	snapshot.NeedsRuntimeMigration = NodeCLIVersionMatches(snapshot.Record.CLIVersion, target)
-}
-
-func (s *Service) migrateNodeRuntimeForUpgrade(ctx context.Context, nodeID, target string) (NodeRecord, *ApiError) {
-	_, err := s.MigrateNodeRuntime(ctx, nodeID, NodeRuntimeMigrationRequest{
-		TargetVersion: target,
-		Proxy:         str(s.Settings().Effective.DownloadProxy),
-	})
-	if err != nil {
-		return NodeRecord{}, err
-	}
-	updated, err := s.Node(nodeID)
-	if err != nil {
-		return NodeRecord{}, err
-	}
-	return updated.Record, nil
 }
 
 func isWindowsOSHint(nodeOS string) bool {

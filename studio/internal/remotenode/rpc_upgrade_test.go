@@ -1,7 +1,6 @@
 package remotenode
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -396,46 +395,8 @@ func TestNodeCLIUpgradeLaunchAgentHandoffOnSupersede(t *testing.T) {
 	}
 }
 
-func TestNodeCLIUpgradeMigrationJSONAndHelpers(t *testing.T) {
-	// 1. Absent migration.json must NOT be created.
-	dirAbsent := t.TempDir()
-	if rpcErr := updateMigrationStagedBinaryIfExists(dirAbsent, "/tmp/inferyardd"); rpcErr != nil {
-		t.Fatalf("updateMigrationStagedBinaryIfExists(absent): %+v", rpcErr)
-	}
-	if _, err := os.Lstat(filepath.Join(dirAbsent, MigrationFileName)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("migration.json must not be created when absent, err=%v", err)
-	}
-
-	// 2. Existing migration.json updates staged_binary and preserves 64-bit candidate_start_ticks.
-	dirPresent := t.TempDir()
-	const wantTicks int64 = 134412347895173683 // low 4 bits non-zero; float64 would round to ...680
-	migPath := filepath.Join(dirPresent, MigrationFileName)
-	initial := fmt.Sprintf(`{"migration_id":"mig-1","state":"committed","candidate_pid":4648,"candidate_start_ticks":%d,"staged_binary":"/old/bin"}`+"\n", wantTicks)
-	if err := os.WriteFile(migPath, []byte(initial), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if rpcErr := updateMigrationStagedBinaryIfExists(dirPresent, "/new/runtime/1.2.4/inferyardd"); rpcErr != nil {
-		t.Fatalf("updateMigrationStagedBinaryIfExists(present): %+v", rpcErr)
-	}
-	raw, err := os.ReadFile(migPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var doc map[string]any
-	if err := dec.Decode(&doc); err != nil {
-		t.Fatal(err)
-	}
-	if doc["staged_binary"] != "/new/runtime/1.2.4/inferyardd" {
-		t.Fatalf("staged_binary not updated: %+v", doc)
-	}
-	gotNum, ok := doc["candidate_start_ticks"].(json.Number)
-	if !ok || gotNum.String() != fmt.Sprintf("%d", wantTicks) {
-		t.Fatalf("candidate_start_ticks lost precision: got %#v want %d", doc["candidate_start_ticks"], wantTicks)
-	}
-
-	// 3. Explicit HubAddrs preserved in spawn args; omitted otherwise.
+func TestNodeCLIUpgradeHelpers(t *testing.T) {
+	// 1. Explicit HubAddrs preserved in spawn args; omitted otherwise.
 	h := startPairedHubHarness(t)
 	defaultAgent, err := NewAgent(AgentOptions{StateDir: h.stateDir})
 	if err != nil {
@@ -457,7 +418,7 @@ func TestNodeCLIUpgradeMigrationJSONAndHelpers(t *testing.T) {
 		t.Fatalf("override args = %v, want %v", got, wantOverride)
 	}
 
-	// 4. UV tool prefix detection and proxy env helper.
+	// 2. UV tool prefix detection and proxy env helper.
 	fakeToolDir := t.TempDir()
 	t.Setenv("UV_TOOL_DIR", fakeToolDir)
 	managedPy := filepath.Join(fakeToolDir, "inferyard", "bin", "python3")

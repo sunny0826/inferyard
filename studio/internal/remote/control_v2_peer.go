@@ -18,11 +18,7 @@ const (
 	defaultProgressCoalesceInterval = 15 * time.Millisecond
 )
 
-var (
-	_ controlPeer   = (*nodePeer)(nil)
-	_ controlPeer   = (*controlV2Peer)(nil)
-	_ ControlV2Peer = (*controlV2Peer)(nil)
-)
+var _ ControlV2Peer = (*controlV2Peer)(nil)
 
 type rpcCallEntry struct {
 	respCh          chan rpcResponse
@@ -32,13 +28,10 @@ type rpcCallEntry struct {
 }
 
 type controlV2Peer struct {
-	hub         *hub
-	nodeID      string
-	migrationID string
-	conn        *tls.Conn
-	reader      *bufio.Reader
-
-	active atomic.Bool
+	hub    *hub
+	nodeID string
+	conn   *tls.Conn
+	reader *bufio.Reader
 
 	highTx     chan ControlV2Frame
 	lowTxMu    sync.Mutex
@@ -76,7 +69,6 @@ func newControlV2Peer(h *hub, attach controlV2Attach) *controlV2Peer {
 	return &controlV2Peer{
 		hub:              h,
 		nodeID:           attach.nodeID,
-		migrationID:      attach.migrationID,
 		conn:             attach.conn,
 		reader:           attach.reader,
 		highTx:           make(chan ControlV2Frame, controlV2HighTxBuffer),
@@ -96,10 +88,6 @@ func newControlV2Peer(h *hub, attach controlV2Attach) *controlV2Peer {
 func (p *controlV2Peer) NodeID() string { return p.nodeID }
 
 func (p *controlV2Peer) ProtocolVersion() int { return ProtocolVersionV2 }
-
-func (p *controlV2Peer) isActive() bool { return p.active.Load() }
-
-func (p *controlV2Peer) promoteActive() { p.active.Store(true) }
 
 func (p *controlV2Peer) Info() NodePeerInfo {
 	p.infoMu.RLock()

@@ -65,8 +65,8 @@ func stageFakeEngineBinary(t *testing.T, dst, mode string) {
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv("INFERYARD_E2E_STAGE_C_ECHO") == "1" {
-		serveStageCEchoServer()
+	if os.Getenv("INFERYARD_E2E_ECHO") == "1" {
+		serveRemoteNodeEchoServer()
 		return
 	}
 	args := os.Args[1:]

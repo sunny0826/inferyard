@@ -9,41 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
-
-	"inferyard/studio/internal/core/proctree"
 )
-
-// MigrationFileName is the shared state file written by Python RuntimeMigrator
-// and updated atomically to committed by the Go candidate upon Hub commit.
-const MigrationFileName = "migration.json"
-
-// MarkMigrationCommitted atomically updates <state_dir>/migration.json with
-// state="committed", committed_at, and candidate_pid while preserving existing fields.
-func MarkMigrationCommitted(stateDir, migrationID string) error {
-	if err := requireRealDir(stateDir); err != nil {
-		return err
-	}
-	if strings.TrimSpace(migrationID) == "" {
-		return errors.New("migration_id is required")
-	}
-	path := filepath.Join(stateDir, MigrationFileName)
-	doc, err := readExistingJSONMap(path)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	pid := os.Getpid()
-	doc["migration_id"] = migrationID
-	doc["state"] = "committed"
-	doc["committed_at"] = now
-	doc["updated_at"] = now
-	doc["candidate_pid"] = pid
-	if ticks, err := proctree.StartTicks(int64(pid)); err == nil && ticks > 0 {
-		doc["candidate_start_ticks"] = ticks
-	}
-	return writeAtomicPrivateJSON(path, doc)
-}
 
 func readExistingJSONMap(path string) (map[string]any, error) {
 	info, err := os.Lstat(path)

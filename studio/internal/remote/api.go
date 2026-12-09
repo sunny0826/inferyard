@@ -8,11 +8,9 @@ import (
 )
 
 const (
-	ProtocolVersion   = 1
 	ProtocolVersionV2 = 2
 
 	HandshakePairPrefix      = "INFERYARD_PAIR 1"
-	HandshakeControlPrefix   = "INFERYARD_CONTROL 1"
 	HandshakeControlV2Prefix = "INFERYARD_CONTROL 2"
 	HandshakeTunnelPrefix    = "INFERYARD_TUNNEL 1 "
 
@@ -38,7 +36,6 @@ const (
 	MethodNodeDownloadCancel = "node.download_cancel"
 	MethodNodeAssetDelete    = "node.asset_delete"
 	MethodNodeCLIUpgrade     = "node.cli_upgrade"
-	MethodNodeMigrateRuntime = "node.migrate_runtime"
 
 	MethodServiceList  = "service.list"
 	MethodServiceStart = "service.start"
@@ -58,10 +55,6 @@ const (
 )
 
 const (
-	EventHello           = "hello"
-	EventPing            = "ping"
-	EventPong            = "pong"
-	EventOpenTunnel      = "open_tunnel"
 	EventServiceUpdated  = "service.updated"
 	EventServiceExited   = "service.exited"
 	EventJobUpdated      = "job.updated"
@@ -91,10 +84,6 @@ var (
 	ErrInvalidWorkspace      = errors.New("invalid remote workspace")
 	ErrTunnelNotFound        = errors.New("tunnel not found")
 	ErrTunnelPortExhaust     = errors.New("no available local tunnel ports")
-	ErrMigrationNotFound     = errors.New("migration not found")
-	ErrMigrationDuplicate    = errors.New("migration ID already exists")
-	ErrMigrationPeerMismatch = errors.New("active peer changed before migration commit")
-	ErrMigrationNotActive    = errors.New("migration is no longer active")
 	ErrRPCNotFound           = errors.New("RPC request not found")
 	ErrDuplicateRequestID    = errors.New("duplicate RPC request ID")
 )
@@ -303,42 +292,12 @@ const (
 	RPCStateCancelled RPCTerminalState = "cancelled"
 )
 
-type MigrationState string
-
-const (
-	MigrationStatePending   MigrationState = "pending"
-	MigrationStateCommitted MigrationState = "committed"
-	MigrationStateAborted   MigrationState = "aborted"
-	MigrationStateTimedOut  MigrationState = "timed_out"
-	MigrationStateRejected  MigrationState = "rejected"
-	MigrationStateFailed    MigrationState = "failed"
-)
-
 type AdoptedServiceInfo struct {
 	ServiceID  string `json:"service_id"`
 	PID        int64  `json:"pid"`
 	StartTicks int64  `json:"start_ticks,omitempty"`
 	Port       int    `json:"port,omitempty"`
 	Endpoint   string `json:"endpoint,omitempty"`
-}
-
-type MigrationResult struct {
-	MigrationID     string               `json:"migration_id"`
-	NodeID          string               `json:"node_id"`
-	State           MigrationState       `json:"state"`
-	AdoptedServices []AdoptedServiceInfo `json:"adopted_services,omitempty"`
-	Reason          string               `json:"reason,omitempty"`
-	UpdatedAt       time.Time            `json:"updated_at"`
-}
-
-type CandidateInfo struct {
-	MigrationID     string               `json:"migration_id"`
-	NodeID          string               `json:"node_id"`
-	Peer            NodePeerInfo         `json:"peer"`
-	AdoptedServices []AdoptedServiceInfo `json:"adopted_services,omitempty"`
-	Connected       bool                 `json:"connected"`
-	Probed          bool                 `json:"probed"`
-	CreatedAt       time.Time            `json:"created_at"`
 }
 
 type ControlV2Stats struct {
@@ -353,15 +312,14 @@ type ControlV2Stats struct {
 type ControlV2FrameType string
 
 const (
-	ControlV2FrameHello        ControlV2FrameType = "hello"
-	ControlV2FrameRPCReq       ControlV2FrameType = "rpc_req"
-	ControlV2FrameRPCResp      ControlV2FrameType = "rpc_resp"
-	ControlV2FrameRPCCancel    ControlV2FrameType = "rpc_cancel"
-	ControlV2FrameEvent        ControlV2FrameType = "event"
-	ControlV2FrameOpenTunnel   ControlV2FrameType = "open_tunnel"
-	ControlV2FramePing         ControlV2FrameType = "ping"
-	ControlV2FramePong         ControlV2FrameType = "pong"
-	ControlV2FrameMigrationAck ControlV2FrameType = "migration_ack"
+	ControlV2FrameHello      ControlV2FrameType = "hello"
+	ControlV2FrameRPCReq     ControlV2FrameType = "rpc_req"
+	ControlV2FrameRPCResp    ControlV2FrameType = "rpc_resp"
+	ControlV2FrameRPCCancel  ControlV2FrameType = "rpc_cancel"
+	ControlV2FrameEvent      ControlV2FrameType = "event"
+	ControlV2FrameOpenTunnel ControlV2FrameType = "open_tunnel"
+	ControlV2FramePing       ControlV2FrameType = "ping"
+	ControlV2FramePong       ControlV2FrameType = "pong"
 )
 
 // ControlV2Frame is the structured envelope carried inside each 4-byte
@@ -382,47 +340,14 @@ type ControlV2Frame struct {
 	StreamID      string             `json:"stream_id,omitempty"`
 	TargetPort    int                `json:"target_port,omitempty"`
 	ServiceID     string             `json:"service_id,omitempty"`
-	MigrationID   string             `json:"migration_id,omitempty"`
-	State         MigrationState     `json:"state,omitempty"`
-	OK            bool               `json:"ok,omitempty"`
 	Reason        string             `json:"reason,omitempty"`
 }
 
 // ControlV2Hello is the payload carried in Data of a ControlV2FrameHello frame.
 type ControlV2Hello struct {
 	NodePeerInfo
-	ProtocolVersion    int                  `json:"protocol_version,omitempty"`
-	VerifyOnly         bool                 `json:"verify_only,omitempty"`
-	MigrationID        string               `json:"migration_id,omitempty"`
-	AdoptedServices    []AdoptedServiceInfo `json:"adopted_services,omitempty"`
-	CandidateTimeoutMs int64                `json:"candidate_timeout_ms,omitempty"`
-}
-
-// ControlV2MigrationAck is the typed view of a ControlV2FrameMigrationAck frame.
-type ControlV2MigrationAck struct {
-	MigrationID string         `json:"migration_id"`
-	State       MigrationState `json:"state"`
-	OK          bool           `json:"ok"`
-	Reason      string         `json:"reason,omitempty"`
-}
-
-func (a ControlV2MigrationAck) Frame() ControlV2Frame {
-	return ControlV2Frame{
-		Type:        ControlV2FrameMigrationAck,
-		MigrationID: a.MigrationID,
-		State:       a.State,
-		OK:          a.OK,
-		Reason:      a.Reason,
-	}
-}
-
-func (f ControlV2Frame) MigrationAck() ControlV2MigrationAck {
-	return ControlV2MigrationAck{
-		MigrationID: f.MigrationID,
-		State:       f.State,
-		OK:          f.OK,
-		Reason:      f.Reason,
-	}
+	ProtocolVersion int  `json:"protocol_version,omitempty"`
+	VerifyOnly      bool `json:"verify_only,omitempty"`
 }
 
 type ControlV2Peer interface {
@@ -433,12 +358,4 @@ type ControlV2Peer interface {
 	RequestState(requestID string) (RPCTerminalState, bool)
 	Ping(ctx context.Context) (time.Duration, error)
 	Stats() ControlV2Stats
-}
-
-type MigrationHub interface {
-	CandidateReady(ctx context.Context, migrationID string) (CandidateInfo, error)
-	CommitMigration(migrationID string) error
-	AbortMigration(migrationID string) error
-	MigrationStatus(migrationID string) (MigrationResult, bool)
-	RollbackNodeProtocol(nodeID string) error
 }

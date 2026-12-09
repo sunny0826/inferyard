@@ -24,12 +24,9 @@ func NewHub(cfg HubConfig) (Hub, error) {
 	}
 	return &hub{
 		cfg: cfg, ca: ca,
-		pairRequests:     make(map[string]*pendingPairing),
-		peers:            make(map[string]controlPeer),
-		candidates:       make(map[string]*candidatePeer),
-		migrationResults: make(map[string]MigrationResult),
-		v2Fenced:         make(map[string]struct{}),
-		tunnels:          make(map[string]*nodeTunnel),
-		pendingStreams:   make(map[string]*pendingTunnelStream),
+		pairRequests:   make(map[string]*pendingPairing),
+		peers:          make(map[string]*controlV2Peer),
+		tunnels:        make(map[string]*nodeTunnel),
+		pendingStreams: make(map[string]*pendingTunnelStream),
 	}, nil
 }

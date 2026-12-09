@@ -3,13 +3,11 @@ package remote
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"sync"
 	"testing"
 	"time"
 )
@@ -17,62 +15,17 @@ import (
 func TestTunnelBidirectionalLargeStream(t *testing.T) {
 	h := startTestHub(t)
 	paired, certificate := approvePairing(t, h)
-	echoListener, err := net.Listen("tcp", "127.0.0.1:0")
-	must(t, err)
-	t.Cleanup(func() { _ = echoListener.Close() })
-	go func() {
-		for {
-			c, err := echoListener.Accept()
-			if err != nil {
-				return
-			}
-			go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
-		}
-	}()
-	_, controlReader := h.dialControl(t, certificate, paired.NodeID)
-	agentDone := make(chan struct{})
-	go func() {
-		defer close(agentDone)
-		for {
-			frame, err := decodeWireLine(controlReader)
-			if err != nil {
-				return
-			}
-			if frame.Event != EventOpenTunnel {
-				continue
-			}
-			var req struct {
-				StreamID string `json:"stream_id"`
-			}
-			if json.Unmarshal(frame.Data, &req) != nil {
-				return
-			}
-			go func() {
-				remoteSvc, err := net.Dial("tcp", echoListener.Addr().String())
-				if err != nil {
-					return
-				}
-				stream, err := tls.Dial("tcp", h.hub.Addr(), &tls.Config{
-					MinVersion: tls.VersionTLS13, RootCAs: h.hub.ca.pool, ServerName: "localhost",
-					Certificates: []tls.Certificate{certificate},
-				})
-				if err != nil {
-					_ = remoteSvc.Close()
-					return
-				}
-				_, _ = io.WriteString(stream, HandshakeTunnelPrefix+req.StreamID+"\n")
-				var wg sync.WaitGroup
-				wg.Add(2)
-				go func() { defer wg.Done(); _, _ = io.Copy(stream, remoteSvc) }()
-				go func() { defer wg.Done(); _, _ = io.Copy(remoteSvc, stream) }()
-				wg.Wait()
-				_ = stream.Close()
-				_ = remoteSvc.Close()
-			}()
-		}
-	}()
+	echoAddr, echoPort := startEchoServer(t)
+
+	v2 := startV2TestNode(t, h, certificate, ControlV2Hello{
+		NodePeerInfo:    NodePeerInfo{NodeID: paired.NodeID, Hostname: "gpu-node", Platform: "linux/amd64"},
+		ProtocolVersion: ProtocolVersionV2,
+	}, echoAddr)
+	defer v2.close()
+	h.waitEvent(t, HubEventPeerConnected)
+
 	info, err := h.hub.OpenTunnel(context.Background(), OpenTunnelRequest{
-		NodeID: paired.NodeID, ServiceID: "svc-test", RemotePort: echoListener.Addr().(*net.TCPAddr).Port,
+		NodeID: paired.NodeID, ServiceID: "svc-test", RemotePort: echoPort,
 	})
 	must(t, err)
 	if info.LocalPort < DefaultTunnelMin || info.LocalPort > DefaultTunnelMax {
@@ -107,13 +60,19 @@ func TestTunnelBidirectionalLargeStream(t *testing.T) {
 		t.Fatalf("second close error = %v", err)
 	}
 	_ = h.hub.RevokeNode(paired.NodeID)
-	<-agentDone
+	<-v2.done
 }
 
 func TestTunnelRejectsUnknownStreamAndPortExhaustion(t *testing.T) {
 	h := startTestHub(t)
 	paired, certificate := approvePairing(t, h)
-	_, _ = h.dialControl(t, certificate, paired.NodeID)
+	v2 := startV2TestNode(t, h, certificate, ControlV2Hello{
+		NodePeerInfo:    NodePeerInfo{NodeID: paired.NodeID, Hostname: "gpu-node", Platform: "linux/amd64"},
+		ProtocolVersion: ProtocolVersionV2,
+	}, "")
+	defer v2.close()
+	h.waitEvent(t, HubEventPeerConnected)
+
 	conn, reader := h.dialTLS(t, &certificate)
 	_, _ = io.WriteString(conn, HandshakeTunnelPrefix+"unknown\n")
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
@@ -137,21 +96,30 @@ func TestHubCloseDoesNotDeadlockOnStalledUnauthenticatedPairConnOrDuplicateRPC(t
 	_, _ = io.WriteString(stalled, HandshakePairPrefix+"\n")
 
 	paired, certificate := approvePairing(t, h)
-	ctrlConn, _ := h.dialControl(t, certificate, paired.NodeID)
+	v2 := startV2TestNode(t, h, certificate, ControlV2Hello{
+		NodePeerInfo:    NodePeerInfo{NodeID: paired.NodeID, Hostname: "gpu-node", Platform: "linux/amd64"},
+		ProtocolVersion: ProtocolVersionV2,
+	}, "")
+	defer v2.close()
+	h.waitEvent(t, HubEventPeerConnected)
+
 	peer, ok := h.hub.Peer(paired.NodeID)
 	if !ok {
 		t.Fatal("peer missing")
 	}
-	np := peer.(*nodePeer)
-	np.pendingMu.Lock()
-	ch := make(chan rpcResponse, 1)
-	np.pending["dup-id"] = ch
-	np.pendingMu.Unlock()
+	v2Peer := peer.(*controlV2Peer)
+	entry, err := v2Peer.registerRPCCall("dup-id")
+	must(t, err)
 	for range 3 {
-		_ = writeJSONLine(ctrlConn, map[string]any{"id": "dup-id", "ok": true, "result": map[string]any{}})
+		v2.sendHigh(ControlV2Frame{
+			Type:          ControlV2FrameRPCResp,
+			RequestID:     "dup-id",
+			TerminalState: RPCStateCompleted,
+			Result:        json.RawMessage(`{}`),
+		})
 	}
 	select {
-	case <-ch:
+	case <-entry.respCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("did not receive first RPC response")
 	}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,9 +56,6 @@ func (a *Agent) handleNodeCLIUpgrade(ctx context.Context, rawParams json.RawMess
 	if rpcErr := a.runUVToolUpgrade(ctx, uvPath, ver, proxyOrigin); rpcErr != nil {
 		return nil, rpcErr
 	}
-	if rpcErr := updateMigrationStagedBinaryIfExists(a.creds.StateDir, stagedBin); rpcErr != nil {
-		return nil, rpcErr
-	}
 	a.refreshUserBinEntryBestEffort(stagedBin, binBytes)
 	a.refreshAutostartManifestBestEffort(ctx, stagedBin)
 	a.recordPendingAutostartHandoff()
@@ -107,30 +103,6 @@ func (a *Agent) fetchUpgradeResource(ctx context.Context, rawURL, proxyOrigin st
 		return nil, &remote.RPCError{Code: "cli_upgrade_failed", Message: "downloaded runtime exceeds maximum allowed size"}
 	}
 	return data, nil
-}
-
-func updateMigrationStagedBinaryIfExists(stateDir, stagedBin string) *remote.RPCError {
-	migPath := filepath.Join(stateDir, MigrationFileName)
-	info, err := os.Lstat(migPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return &remote.RPCError{Code: "cli_upgrade_failed", Message: err.Error()}
-	}
-	if isLinkOrReparse(info) || !info.Mode().IsRegular() {
-		return &remote.RPCError{Code: "runtime_symlink_refused", Message: "migration.json must be a regular non-symlink file"}
-	}
-	doc, err := readExistingJSONMap(migPath)
-	if err != nil {
-		return &remote.RPCError{Code: "cli_upgrade_failed", Message: err.Error()}
-	}
-	doc["staged_binary"] = stagedBin
-	doc["updated_at"] = time.Now().UTC().Format(time.RFC3339)
-	if err := writeAtomicPrivateJSON(migPath, doc); err != nil {
-		return &remote.RPCError{Code: "cli_upgrade_failed", Message: err.Error()}
-	}
-	return nil
 }
 
 func (a *Agent) prepareUVToolUpgrade(ctx context.Context) (string, *remote.RPCError) {

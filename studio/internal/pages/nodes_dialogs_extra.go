@@ -217,17 +217,14 @@ func (s *viewState) renderNodeConfigCleanupDialog(c *ui.Context) {
 }
 
 var nodeUpgradeErrorKeys = map[string]string{
-	"method_not_found":                "nodes.upgrade.err.manual",
-	"run_active":                      "nodes.upgrade.err.busy",
-	"upgrade_in_progress":             "nodes.upgrade.err.in_progress",
-	"cli_upgrade_failed":              "nodes.upgrade.err.failed",
-	"node_upgrade_timeout":            "nodes.upgrade.err.timeout",
-	"node_upgrade_version_mismatch":   "nodes.upgrade.err.mismatch",
-	"autostart_switch_failed":         "nodes.upgrade.err.autostart_switch",
-	"node_migration_probe_timeout":    "nodes.upgrade.err.migration_timeout",
-	"node_migration_service_mismatch": "nodes.upgrade.err.service_mismatch",
-	"runtime_checksum_mismatch":       "nodes.upgrade.err.checksum_mismatch",
-	"untrusted_download_host":         "nodes.upgrade.err.untrusted_host",
+	"method_not_found":              "nodes.upgrade.err.manual",
+	"run_active":                    "nodes.upgrade.err.busy",
+	"upgrade_in_progress":           "nodes.upgrade.err.in_progress",
+	"cli_upgrade_failed":            "nodes.upgrade.err.failed",
+	"node_upgrade_timeout":          "nodes.upgrade.err.timeout",
+	"node_upgrade_version_mismatch": "nodes.upgrade.err.mismatch",
+	"runtime_checksum_mismatch":     "nodes.upgrade.err.checksum_mismatch",
+	"untrusted_download_host":       "nodes.upgrade.err.untrusted_host",
 }
 
 func nodeUpgradeAction(nodeID string) string { return "upgrade-node-" + nodeID }
@@ -237,7 +234,7 @@ func (s *viewState) nodeUpgrading(node core.NodeSnapshot) bool {
 }
 
 func (s *viewState) nodeNeedsUpgrade(node core.NodeSnapshot) bool {
-	return s.nodeCLIOutdated(node) || node.NeedsRuntimeMigration
+	return s.nodeCLIOutdated(node)
 }
 
 func (s *viewState) nodeUpgradeVisible(node core.NodeSnapshot) (visible bool, running bool) {

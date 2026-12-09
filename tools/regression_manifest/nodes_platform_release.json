@@ -93,7 +93,7 @@
       "id": "INV-NODE-04",
       "domain": "remote_nodes_and_tunnels",
       "tier": "L1",
-      "summary": "Go inferyardd handles v1->v2 runtime migration, rollback, superseded clean exit, and platform autostart manifests render without host side effects.",
+      "summary": "Go inferyardd handles Control v2 upgrade, v0.0.46 manual transition, node revocation, superseded clean exit, and platform autostart manifests render without host side effects.",
       "entrypoints": [
         "mise:test",
         "mise:test:studio:all",
@@ -102,10 +102,11 @@
       ],
       "evidence": [
         {
-          "file": "studio/tests/e2e/stage_c_migration_test.go",
+          "file": "studio/tests/e2e/remote_node_v2_upgrade_test.go",
           "symbols": [
-            "TestStageCRealCrossProcessMigrationLoop",
-            "TestStageCRealAutostartSwitchFailureRollsBack"
+            "TestRemoteNodeV2UpgradeEndToEnd",
+            "TestRemoteNodeV2Released0046ManualTransition",
+            "TestRemoteNodeV2RevokeDisconnectsAgentAndKeepsServiceAlive"
           ]
         },
         {

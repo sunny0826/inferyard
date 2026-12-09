@@ -25,8 +25,6 @@ func TestNodeConnectFlagParsingAndRejectsTestOnlyFlags(t *testing.T) {
 	for _, badArgs := range [][]string{
 		{"node", "connect", "--version-override", "9.9.9"},
 		{"node", "connect", "--sleep-helper"},
-		{"node", "connect", "--probe-timeout", "0s"},
-		{"node", "connect", "--probe-timeout", "-2s"},
 		{"node", "connect", "extra-positional"},
 		{"node", "connect", "--state-dir", t.TempDir()},
 	} {
@@ -40,13 +38,12 @@ func TestNodeConnectFlagParsingAndRejectsTestOnlyFlags(t *testing.T) {
 	stderr.Reset()
 	cfg, ok := parseNodeConnectFlags([]string{
 		"--state-dir", "/tmp/custom-node",
-		"--migration-id", "mig-parse-1",
-		"--probe-timeout", "15s",
+		"--hub", "127.0.0.1:48860,10.0.0.2:48861",
 	}, &stderr)
 	if !ok {
 		t.Fatalf("expected valid node connect flags to parse, stderr=%q", stderr.String())
 	}
-	if cfg.stateDir != "/tmp/custom-node" || cfg.migrationID != "mig-parse-1" || cfg.probeTimeout != 15*time.Second {
+	if cfg.stateDir != "/tmp/custom-node" || len(cfg.hubs) != 2 || cfg.hubs[0] != "127.0.0.1:48860" || cfg.hubs[1] != "10.0.0.2:48861" {
 		t.Fatalf("unexpected parsed connect flags: %+v", cfg)
 	}
 }
@@ -82,13 +79,7 @@ func TestInferyarddNodeConnectSubprocessSmoke(t *testing.T) {
 		t.Fatalf("build inferyardd: %v\n%s", err, string(out))
 	}
 
-	// 1. Subprocess candidate with no active v1 peer must exit non-zero cleanly.
-	rejectCmd := exec.Command(binPath, "node", "connect", "--state-dir", stateDir, "--migration-id", "mig-cli-reject", "--probe-timeout", "2s")
-	if out, err := rejectCmd.CombinedOutput(); err == nil {
-		t.Fatalf("expected rejected candidate to exit non-zero, output=%s", string(out))
-	}
-
-	// 2. Direct connect inheriting INFERYARD_NODE_STATE_DIR (without --state-dir).
+	// 1. Direct connect inheriting INFERYARD_NODE_STATE_DIR (without --state-dir).
 	connectCmd := exec.Command(binPath, "node", "connect")
 	connectCmd.Env = append(os.Environ(), "INFERYARD_NODE_STATE_DIR="+stateDir)
 	var stderrBuf bytes.Buffer
@@ -140,7 +131,7 @@ func TestInferyarddNodeConnectSubprocessSmoke(t *testing.T) {
 		t.Fatalf("timed out waiting for inferyardd node connect shutdown; stderr=%s", stderrBuf.String())
 	}
 
-	// 3. Explicit --hub overrides unreachable hub_addrs in agent_config.json.
+	// 2. Explicit --hub overrides unreachable hub_addrs in agent_config.json.
 	waitConnectSmokeEvent(t, events, remote.HubEventPeerDisconnected)
 	overrideHubAddrsInConfig(t, stateDir, []string{"127.0.0.1:1"})
 	hubCmd := exec.Command(binPath, "node", "connect", "--state-dir", stateDir, "--hub", hub.Addr())

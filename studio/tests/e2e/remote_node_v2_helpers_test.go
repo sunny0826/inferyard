@@ -2,13 +2,16 @@ package e2e
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,48 +22,53 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/remote"
+	"inferyard/studio/internal/remotenode"
 )
 
-type stageCEchoProc struct {
+func serveRemoteNodeEchoServer() {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		os.Exit(1)
+	}
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		_ = ln.Close()
+		os.Exit(0)
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	ready, _ := json.Marshal(map[string]any{"port": port, "pid": os.Getpid()})
+	_, _ = fmt.Fprintln(os.Stdout, string(ready))
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go func(c net.Conn) {
+			defer func() { _ = c.Close() }()
+			_, _ = io.Copy(c, c)
+		}(conn)
+	}
+}
+
+type remoteNodeEchoProc struct {
 	pid        int64
 	startTicks int64
 	port       int
 }
 
-func (p *stageCEchoProc) isAlive() bool {
+func (p *remoteNodeEchoProc) isAlive() bool {
 	same, err := (proctree.Ops{}).SameProcess(proctree.Identity{PID: p.pid, StartTicks: p.startTicks})
 	return err == nil && same
 }
 
-type stageCProc struct {
+type managedSubproc struct {
 	cmd     *exec.Cmd
 	cancel  context.CancelFunc
 	exited  chan struct{}
 	exitErr error
 	out     *syncBuffer
-}
-
-func (p *stageCProc) waitExited(t *testing.T, timeout time.Duration) error {
-	t.Helper()
-	select {
-	case <-p.exited:
-		return p.exitErr
-	case <-time.After(timeout):
-		t.Fatalf("timed out after %s waiting for exit;\noutput:\n%s", timeout, p.out.String())
-		return nil
-	}
-}
-
-type stageCHarness struct {
-	stateDir     string
-	autostartDir string
-	settingsPath string
-	svc          *core.Service
-	hub          remote.Hub
-	migHub       remote.MigrationHub
-	nodeID       string
-	echo         *stageCEchoProc
-	v1Agent      *stageCV1Stub
 }
 
 func buildRealInferyardd(t *testing.T, outDir, targetVersion string) string {
@@ -74,28 +82,7 @@ func buildRealInferyardd(t *testing.T, outDir, targetVersion string) string {
 	return binPath
 }
 
-func resolveStageCPythonExecutable(t *testing.T, cliPath string) string {
-	t.Helper()
-	if pyExe := findDirectWorkspacePython(t, cliPath); pyExe != "" {
-		return pyExe
-	}
-	project := filepath.Join(repoRoot(t), "cli")
-	uv, err := resolvePath("uv")
-	if err != nil {
-		skipOrFailOnCI(t, "workspace python interpreter not available")
-	}
-	out, err := exec.Command(uv, "run", "--frozen", "--project", project, "python", "-c", "import sys; print(sys.executable)").Output()
-	if err != nil {
-		skipOrFailOnCI(t, "workspace python interpreter not available")
-	}
-	resolved := strings.TrimSpace(string(out))
-	if resolved == "" {
-		skipOrFailOnCI(t, "workspace python interpreter not available")
-	}
-	return resolved
-}
-
-func startManagedSubprocess(t *testing.T, env []string, argv ...string) *stageCProc {
+func startManagedSubprocess(t *testing.T, env []string, argv ...string) *managedSubproc {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -108,7 +95,7 @@ func startManagedSubprocess(t *testing.T, env []string, argv ...string) *stageCP
 		cancel()
 		t.Fatalf("start subprocess %v: %v", argv, err)
 	}
-	proc := &stageCProc{cmd: cmd, cancel: cancel, exited: make(chan struct{}), out: out}
+	proc := &managedSubproc{cmd: cmd, cancel: cancel, exited: make(chan struct{}), out: out}
 	go func() {
 		defer close(proc.exited)
 		proc.exitErr = cmd.Wait()
@@ -130,19 +117,14 @@ func startManagedSubprocess(t *testing.T, env []string, argv ...string) *stageCP
 	return proc
 }
 
-func startStageCManifestProc(t *testing.T, argv []string) *stageCProc {
-	t.Helper()
-	return startManagedSubprocess(t, nil, argv...)
-}
-
-func startStageCEchoServer(t *testing.T) *stageCEchoProc {
+func startRemoteNodeEchoServer(t *testing.T) *remoteNodeEchoProc {
 	t.Helper()
 	testBin, err := os.Executable()
 	if err != nil {
 		t.Fatalf("resolve test binary: %v", err)
 	}
 	cmd := exec.Command(testBin)
-	cmd.Env = withEnvOverride(os.Environ(), "INFERYARD_E2E_STAGE_C_ECHO", "1")
+	cmd.Env = withEnvOverride(os.Environ(), "INFERYARD_E2E_ECHO", "1")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("echo stdout pipe: %v", err)
@@ -188,10 +170,10 @@ func startStageCEchoServer(t *testing.T) *stageCEchoProc {
 	if err != nil || ticks <= 0 {
 		t.Fatalf("proctree.StartTicks(%d): ticks=%d err=%v", ready.PID, ticks, err)
 	}
-	return &stageCEchoProc{pid: ready.PID, startTicks: ticks, port: ready.Port}
+	return &remoteNodeEchoProc{pid: ready.PID, startTicks: ticks, port: ready.Port}
 }
 
-func writeStageCServiceReceipt(t *testing.T, stateDir, serviceID string, pid, startTicks int64, port int) {
+func writeRemoteNodeServiceReceipt(t *testing.T, stateDir, serviceID string, pid, startTicks int64, port int) {
 	t.Helper()
 	dir := filepath.Join(stateDir, "services", serviceID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -207,16 +189,16 @@ func writeStageCServiceReceipt(t *testing.T, stateDir, serviceID string, pid, st
 		"pid": pid, "start_ticks": startTicks, "port": port, "requested_port": 0,
 		"log_path": logPath, "started_at": time.Now().UTC().Format(time.RFC3339),
 		"finished_at": nil, "endpoint_url": ep, "endpoint": ep,
-		"model": "stage-c-model.gguf", "model_name": "StageCModel",
+		"model": "remote-v2-model.gguf", "model_name": "RemoteTestModel",
 		"engine": "llama-cpp", "engine_name": "llama.cpp", "engine_path": "llama-server",
 		"family": "llama-cpp", "adapter": "llama_cpp", "context_size": 4096,
 		"lan_access": false, "gpu_layers": nil, "threads": nil, "extra_args": []string{},
-		"command": "llama-server", "ready_timeout": 180.0, "served_model": "stage-c-echo",
+		"command": "llama-server", "ready_timeout": 180.0, "served_model": "remote-v2-echo",
 		"memory_bytes": nil, "exit_code": nil, "crashed": false, "forced_termination_reason": nil,
 	})
 }
 
-func pairStageCNodeIntoStateDir(t *testing.T, svc *core.Service, hub remote.Hub, stateDir string) string {
+func pairRemoteNodeIntoStateDir(t *testing.T, svc *core.Service, hub remote.Hub, stateDir string) string {
 	t.Helper()
 	session, apiErr := svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{})
 	if apiErr != nil {
@@ -228,8 +210,8 @@ func pairStageCNodeIntoStateDir(t *testing.T, svc *core.Service, hub remote.Hub,
 	}
 	defer func() { _ = conn.Close() }()
 	hello, _ := json.Marshal(map[string]any{
-		"code": session.Code, "hostname": "stage-c-py-node", "os": runtime.GOOS,
-		"arch": runtime.GOARCH, "platform": runtime.GOOS + "/" + runtime.GOARCH, "cli_version": "0.0.44",
+		"code": session.Code, "hostname": "remote-v2-node", "os": runtime.GOOS,
+		"arch": runtime.GOARCH, "platform": runtime.GOOS + "/" + runtime.GOARCH, "cli_version": "0.0.46",
 	})
 	if _, err := io.WriteString(conn, remote.HandshakePairPrefix+"\n"+string(hello)+"\n"); err != nil {
 		t.Fatalf("write pairing hello: %v", err)
@@ -243,7 +225,7 @@ func pairStageCNodeIntoStateDir(t *testing.T, svc *core.Service, hub remote.Hub,
 		return false
 	})
 	if _, apiErr := svc.DecideNodePairing(remote.PairingDecision{
-		RequestID: reqID, Option: remote.PairingApprove, DisplayName: "Initial Stage C Node",
+		RequestID: reqID, Option: remote.PairingApprove, DisplayName: "Remote Test Node",
 	}); apiErr != nil {
 		t.Fatalf("DecideNodePairing: %+v", apiErr)
 	}
@@ -265,7 +247,7 @@ func pairStageCNodeIntoStateDir(t *testing.T, svc *core.Service, hub remote.Hub,
 		t.Fatalf("mkdir custom state dir: %v", err)
 	}
 	writeJSONFile(t, filepath.Join(stateDir, "agent_config.json"), map[string]any{
-		"schema_version": 1, "node_id": resp.NodeID, "display_name": "Initial Stage C Node",
+		"schema_version": 1, "node_id": resp.NodeID, "display_name": "Remote Test Node",
 		"hub_addrs": []string{hub.Addr()}, "ca_sha256": hub.CASha256(),
 		"ca_file": "ca.pem", "client_cert_file": "client.pem", "client_key_file": "client.key",
 		"autostart_mode": "none", "allowed_tunnel_ports": []int{},
@@ -278,72 +260,6 @@ func pairStageCNodeIntoStateDir(t *testing.T, svc *core.Service, hub remote.Hub,
 		}
 	}
 	return resp.NodeID
-}
-
-func setupStageCHarness(t *testing.T, targetVersion string, failSwitch bool) *stageCHarness {
-	t.Helper()
-	return setupStageCHarnessWithMode(t, targetVersion, failSwitch, "default")
-}
-
-func setupStageCHarnessWithMode(t *testing.T, targetVersion string, failSwitch bool, autostartMode string) *stageCHarness {
-	t.Helper()
-	env, svc, hub, _, agentHostDir := setupLoopbackHub(t, targetVersion)
-	migHub, ok := hub.(remote.MigrationHub)
-	if !ok {
-		t.Fatal("remote Hub does not implement MigrationHub")
-	}
-	root := evalPath(t.TempDir())
-	stateDir, autostartDir, binDir := filepath.Join(root, "custom-node-state"), filepath.Join(root, "isolated-autostart"), filepath.Join(root, "bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	builtBin := buildRealInferyardd(t, binDir, targetVersion)
-	pyExe := resolveStageCPythonExecutable(t, env.CLIPath)
-	echo := startStageCEchoServer(t)
-	nodeID := pairStageCNodeIntoStateDir(t, svc, hub, stateDir)
-	writeStageCServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
-
-	t.Cleanup(func() {
-		cleanupCandidateFromMigrationFile(stateDir)
-		cleanupAgentPIDFile(stateDir)
-	})
-	v1Agent := startStageCV1Stub(t, stageCV1StubOptions{
-		stateDir:      stateDir,
-		autostartDir:  autostartDir,
-		hubAddr:       hub.Addr(),
-		builtBin:      builtBin,
-		targetVersion: targetVersion,
-		cliVersion:    readStudioVersion(t),
-		autostartMode: autostartMode,
-		failSwitch:    failSwitch,
-		pythonExe:     pyExe,
-		pythonPath:    agentHostDir + string(os.PathListSeparator) + filepath.Join(repoRoot(t), "cli", "src"),
-	})
-
-	waitNodeOnline(t, svc, nodeID, v1Agent.out)
-	if peer, ok := hub.Peer(nodeID); !ok {
-		t.Fatal("expected online v1 peer after startup")
-	} else if _, isV2 := peer.(remote.ControlV2Peer); isV2 {
-		t.Fatalf("expected initial peer to be Control v1 stub, got %T", peer)
-	}
-	return &stageCHarness{
-		stateDir: stateDir, autostartDir: autostartDir, settingsPath: env.Settings,
-		svc: svc, hub: hub, migHub: migHub, nodeID: nodeID, echo: echo, v1Agent: v1Agent,
-	}
-}
-
-func cleanupAgentPIDFile(stateDir string) {
-	raw, err := os.ReadFile(filepath.Join(stateDir, "agent.pid"))
-	if err != nil {
-		return
-	}
-	var pid int64
-	if _, scanErr := fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &pid); scanErr != nil || pid <= 1 {
-		return
-	}
-	if ticks, err := proctree.StartTicks(pid); err == nil && ticks > 0 {
-		terminateVerifiedPID(pid, ticks, 2*time.Second)
-	}
 }
 
 func terminateVerifiedPID(pid, ticks int64, grace time.Duration) bool {
@@ -365,26 +281,56 @@ func terminateVerifiedPID(pid, ticks int64, grace time.Duration) bool {
 	return false
 }
 
-func cleanupCandidateFromMigrationFile(stateDir string) {
-	raw, err := os.ReadFile(filepath.Join(stateDir, "migration.json"))
-	if err != nil {
-		return
+func assertRemoteNodeEcho(t *testing.T, conn net.Conn, payload []byte) {
+	t.Helper()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	defer func() { _ = conn.SetDeadline(time.Time{}) }()
+	writeErr := make(chan error, 1)
+	go func() { _, err := conn.Write(payload); writeErr <- err }()
+	buf := make([]byte, len(payload))
+	if _, err := io.ReadFull(conn, buf); err != nil {
+		t.Fatalf("read echoed payload %q: %v", string(payload), err)
 	}
-	var doc struct {
-		CandidatePID        int64 `json:"candidate_pid"`
-		CandidateStartTicks int64 `json:"candidate_start_ticks"`
+	if err := <-writeErr; err != nil {
+		t.Fatalf("write echo payload %q: %v", string(payload), err)
 	}
-	if json.Unmarshal(raw, &doc) != nil {
-		return
-	}
-	if doc.CandidatePID > 0 && doc.CandidateStartTicks > 0 {
-		terminateVerifiedPID(doc.CandidatePID, doc.CandidateStartTicks, 2*time.Second)
+	if !bytes.Equal(buf, payload) {
+		t.Fatalf("echo mismatch: got %q want %q", string(buf), string(payload))
 	}
 }
 
-func stopVerifiedProcess(t *testing.T, pid, ticks int64) {
+func verifyV2AdoptedPingAndServices(t *testing.T, peer remote.NodePeer, wantServiceID string, wantPID, wantTicks int64) {
 	t.Helper()
-	if !terminateVerifiedPID(pid, ticks, 5*time.Second) {
-		t.Fatalf("process pid=%d ticks=%d did not exit", pid, ticks)
+	var ping struct {
+		OK              bool                        `json:"ok"`
+		ProtocolVersion int                         `json:"protocol_version"`
+		AdoptedServices []remote.AdoptedServiceInfo `json:"adopted_services"`
 	}
+	if err := peer.Call(context.Background(), remote.MethodNodePing, map[string]any{}, &ping); err != nil {
+		t.Fatalf("v2 node.ping failed: %v", err)
+	}
+	if !ping.OK || ping.ProtocolVersion != remote.ProtocolVersionV2 {
+		t.Fatalf("unexpected v2 node.ping response: %+v", ping)
+	}
+	matched := false
+	for _, s := range ping.AdoptedServices {
+		if s.ServiceID == wantServiceID && s.PID == wantPID && s.StartTicks == wantTicks {
+			matched = true
+		}
+	}
+	if !matched {
+		t.Fatalf("v2 node.ping missing %s (pid=%d ticks=%d): %+v", wantServiceID, wantPID, wantTicks, ping.AdoptedServices)
+	}
+	var listResp struct {
+		Services []remotenode.ServiceRecord `json:"services"`
+	}
+	if err := peer.Call(context.Background(), remote.MethodServiceList, map[string]any{}, &listResp); err != nil {
+		t.Fatalf("v2 service.list failed: %v", err)
+	}
+	for _, s := range listResp.Services {
+		if s.ServiceID == wantServiceID && s.Status == "running" && s.PID == wantPID && s.StartTicks == wantTicks {
+			return
+		}
+	}
+	t.Fatalf("v2 service.list missing live %s (pid=%d ticks=%d): %+v", wantServiceID, wantPID, wantTicks, listResp.Services)
 }

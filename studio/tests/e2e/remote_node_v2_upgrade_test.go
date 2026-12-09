@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -55,9 +56,9 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	binURL := baseURL + "/" + assetName
 	sumsBody := []byte(fmt.Sprintf("%s  %s\n", binHex, assetName))
 
-	echo := startStageCEchoServer(t)
-	nodeID := pairStageCNodeIntoStateDir(t, svc, hub, stateDir)
-	writeStageCServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
+	echo := startRemoteNodeEchoServer(t)
+	nodeID := pairRemoteNodeIntoStateDir(t, svc, hub, stateDir)
+	writeRemoteNodeServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
 
 	oldAgent, err := remotenode.NewAgent(remotenode.AgentOptions{
 		StateDir:       stateDir,
@@ -128,7 +129,7 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 		}
 	}
 	t.Cleanup(closePre)
-	assertStageCEcho(t, preConn, []byte("pre-v2-upgrade-stream"))
+	assertRemoteNodeEcho(t, preConn, []byte("pre-v2-upgrade-stream"))
 
 	// Trigger Studio's official UpgradeNode entrypoint.
 	record, apiErr := svc.UpgradeNode(context.Background(), nodeID)
@@ -140,13 +141,13 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	}
 
 	// Verify both pre-upgrade draining stream and brand-new post-upgrade stream work.
-	assertStageCEcho(t, preConn, []byte("during-v2-upgrade-drain-stream"))
+	assertRemoteNodeEcho(t, preConn, []byte("during-v2-upgrade-drain-stream"))
 	postConn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", tun.LocalPort), 5*time.Second)
 	if err != nil {
 		t.Fatalf("dial postConn: %v", err)
 	}
 	defer func() { _ = postConn.Close() }()
-	assertStageCEcho(t, postConn, []byte("post-v2-upgrade-new-stream"))
+	assertRemoteNodeEcho(t, postConn, []byte("post-v2-upgrade-new-stream"))
 
 	// Closing preConn lets the superseded old agent finish draining tunnels and exit nil cleanly.
 	closePre()
@@ -163,7 +164,7 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	if !echo.isAlive() {
 		t.Fatalf("standalone echo service pid=%d ticks=%d did not stay alive across upgrade", echo.pid, echo.startTicks)
 	}
-	assertStageCEcho(t, postConn, []byte("post-old-exit-new-inferyardd-stream"))
+	assertRemoteNodeEcho(t, postConn, []byte("post-old-exit-new-inferyardd-stream"))
 
 	// Verify new real compiled inferyardd subprocess is online on Hub as ControlV2Peer with targetVersion and adopted svc-llama.
 	peer, ok := hub.Peer(nodeID)
@@ -199,7 +200,7 @@ type simulatedV0046Peer struct {
 	closeConn  func()
 }
 
-func startReleased0046V2Peer(t *testing.T, stateDir, hubAddr string, echo *stageCEchoProc) *simulatedV0046Peer {
+func startReleased0046V2Peer(t *testing.T, stateDir, hubAddr string) *simulatedV0046Peer {
 	t.Helper()
 	creds, err := remotenode.LoadCredentials(stateDir)
 	if err != nil {
@@ -218,9 +219,6 @@ func startReleased0046V2Peer(t *testing.T, stateDir, hubAddr string, echo *stage
 			CLIVersion: "0.0.46", Transport: "mtls",
 		},
 		ProtocolVersion: remote.ProtocolVersionV2,
-		AdoptedServices: []remote.AdoptedServiceInfo{{
-			ServiceID: "svc-llama", PID: echo.pid, StartTicks: echo.startTicks, Port: echo.port,
-		}},
 	})
 	if err != nil {
 		_ = conn.Close()
@@ -303,12 +301,12 @@ func TestRemoteNodeV2Released0046ManualTransition(t *testing.T) {
 	}
 	builtBin := buildRealInferyardd(t, binDir, targetVersion)
 
-	echo := startStageCEchoServer(t)
-	nodeID := pairStageCNodeIntoStateDir(t, svc, hub, stateDir)
-	writeStageCServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
+	echo := startRemoteNodeEchoServer(t)
+	nodeID := pairRemoteNodeIntoStateDir(t, svc, hub, stateDir)
+	writeRemoteNodeServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
 	t.Cleanup(func() { _ = hub.RevokeNode(nodeID) })
 
-	oldPeer := startReleased0046V2Peer(t, stateDir, hub.Addr(), echo)
+	oldPeer := startReleased0046V2Peer(t, stateDir, hub.Addr())
 	waitUntil(t, 10*time.Second, 25*time.Millisecond, "released v0.0.46 Control v2 node online", func() bool {
 		snap, snapErr := svc.Node(nodeID)
 		return snapErr == nil && snap.Online && snap.ProtocolVersion == remote.ProtocolVersionV2 && snap.Record.CLIVersion == oldVersion
@@ -361,5 +359,102 @@ func TestRemoteNodeV2Released0046ManualTransition(t *testing.T) {
 		t.Fatalf("dial post-transition tunnel: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
-	assertStageCEcho(t, conn, []byte("post-v0046-manual-transition"))
+	assertRemoteNodeEcho(t, conn, []byte("post-v0046-manual-transition"))
+}
+
+func TestRemoteNodeV2RevokeDisconnectsAgentAndKeepsServiceAlive(t *testing.T) {
+	const targetVersion = "1.2.4"
+	prevVersion := core.Version
+	core.Version = targetVersion
+	t.Cleanup(func() { core.Version = prevVersion })
+
+	_, svc, hub, _, _ := setupLoopbackHub(t, targetVersion)
+	root := evalPath(t.TempDir())
+	stateDir := filepath.Join(root, "node-state")
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	builtBin := buildRealInferyardd(t, binDir, targetVersion)
+
+	echo := startRemoteNodeEchoServer(t)
+	nodeID := pairRemoteNodeIntoStateDir(t, svc, hub, stateDir)
+	writeRemoteNodeServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
+
+	agentProc := startManagedSubprocess(t, nil, builtBin, "node", "connect", "--state-dir", stateDir)
+	waitNodeOnline(t, svc, nodeID, agentProc.out)
+
+	peer, ok := hub.Peer(nodeID)
+	if !ok {
+		t.Fatalf("compiled inferyardd did not register on Hub;\noutput:\n%s", agentProc.out.String())
+	}
+	if v2Peer, isV2 := peer.(remote.ControlV2Peer); !isV2 || v2Peer.ProtocolVersion() != remote.ProtocolVersionV2 {
+		t.Fatalf("expected ControlV2Peer v2, got %T", peer)
+	}
+	verifyV2AdoptedPingAndServices(t, peer, "svc-llama", echo.pid, echo.startTicks)
+
+	tun, apiErr := svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
+		NodeID: nodeID, ServiceID: "svc-llama", RemotePort: echo.port,
+	})
+	if apiErr != nil {
+		t.Fatalf("OpenNodeTunnel: %+v", apiErr)
+	}
+	revokeConn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", tun.LocalPort), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial revokeConn before revoke: %v", err)
+	}
+	defer func() { _ = revokeConn.Close() }()
+	assertRemoteNodeEcho(t, revokeConn, []byte("before-revoke-via-real-v2"))
+
+	if apiErr := svc.RemoveNodeWithOptions(nodeID, core.NodeRemoveOptions{}); apiErr != nil {
+		t.Fatalf("RemoveNodeWithOptions: %+v", apiErr)
+	}
+	waitUntil(t, 5*time.Second, 25*time.Millisecond, "revoked v2 peer disconnected", func() bool {
+		_, online := hub.Peer(nodeID)
+		return !online
+	})
+	for _, info := range hub.Tunnels() {
+		if info.NodeID == nodeID {
+			t.Fatalf("expected active tunnel torn down after revoke, still found: %+v", info)
+		}
+	}
+	_ = revokeConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, readErr := revokeConn.Read(make([]byte, 16))
+	var netErr net.Error
+	if readErr == nil || n > 0 || (errors.As(readErr, &netErr) && netErr.Timeout()) {
+		t.Fatalf("expected revokeConn closed after RevokeNode (non-timeout), got n=%d err=%v", n, readErr)
+	}
+	if dialConn, dialErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", tun.LocalPort), 500*time.Millisecond); dialErr == nil {
+		_ = dialConn.Close()
+		t.Fatalf("expected tunnel port %d closed after RevokeNode", tun.LocalPort)
+	}
+
+	// Direct v2 reconnect with revoked credentials must be rejected without re-registering the peer.
+	creds, err := remotenode.LoadCredentials(stateDir)
+	if err != nil {
+		t.Fatalf("LoadCredentials: %v", err)
+	}
+	dialCtx, cancelDial := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelDial()
+	conn, dialErr := remote.DialControlV2(dialCtx, hub.Addr(), creds.TLSConfig)
+	if dialErr == nil {
+		defer func() { _ = conn.Close() }()
+		helloData, _ := json.Marshal(remote.ControlV2Hello{
+			NodePeerInfo:    remote.NodePeerInfo{NodeID: nodeID},
+			ProtocolVersion: remote.ProtocolVersionV2,
+		})
+		_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{Type: remote.ControlV2FrameHello, Data: helloData})
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, readErr := remote.ReadControlV2Frame(conn)
+		var reconnNetErr net.Error
+		if readErr == nil || (errors.As(readErr, &reconnNetErr) && reconnNetErr.Timeout()) {
+			t.Fatalf("expected revoked v2 reconnect closed (non-timeout), got err=%v", readErr)
+		}
+	}
+	if _, online := hub.Peer(nodeID); online {
+		t.Fatal("revoked node unexpectedly re-registered on Hub")
+	}
+	if !echo.isAlive() {
+		t.Fatal("standalone echo server must remain alive after node revocation")
+	}
 }

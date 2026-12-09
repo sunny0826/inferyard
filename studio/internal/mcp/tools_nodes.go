@@ -54,17 +54,12 @@ func nodeManageTool() Tool {
 	return Tool{
 		Meta: ToolMeta{
 			Name:        "node_manage",
-			Description: "Rename a remote node, upgrade its InferYard CLI, migrate its runtime to control protocol v2, or inspect/update its workspace and model root directories.",
+			Description: "Rename a remote node, upgrade its InferYard CLI, or inspect/update its workspace and model root directories.",
 			InputSchema: objSchema(map[string]any{
-				"node_id":          strProp("Remote node ID."),
-				"action":           enumProp("Management action.", "rename", "upgrade_cli", "migrate_runtime", "get_roots", "add_model_root", "remove_model_root", "set_workspace"),
-				"display_name":     strProp("New display name (for action='rename')."),
-				"dir_path":         strProp("Directory path on the remote node (for add_model_root, remove_model_root, set_workspace)."),
-				"target_version":   strProp("Optional target runtime version (for action='migrate_runtime'; defaults to Hub version)."),
-				"migration_id":     strProp("Optional migration ID (for action='migrate_runtime')."),
-				"proxy":            strProp("Optional download proxy URL (for action='migrate_runtime'; defaults to Studio settings)."),
-				"probe_timeout_s":  intProp("Optional candidate probe timeout in seconds (for action='migrate_runtime')."),
-				"enable_autostart": boolProp("When true, ensure autostart is enabled on the migrated runtime (for action='migrate_runtime')."),
+				"node_id":      strProp("Remote node ID."),
+				"action":       enumProp("Management action.", "rename", "upgrade_cli", "get_roots", "add_model_root", "remove_model_root", "set_workspace"),
+				"display_name": strProp("New display name (for action='rename')."),
+				"dir_path":     strProp("Directory path on the remote node (for add_model_root, remove_model_root, set_workspace)."),
 			}, "node_id", "action"),
 			Annotations: writeAnnotations("Manage Remote Node", false, false),
 		},
@@ -175,15 +170,10 @@ func handleNodesProbe(ctx context.Context, svc *core.Service, raw json.RawMessag
 }
 
 type nodeManageArgs struct {
-	NodeID              string `json:"node_id"`
-	Action              string `json:"action"`
-	DisplayName         string `json:"display_name"`
-	DirPath             string `json:"dir_path"`
-	TargetVersion       string `json:"target_version"`
-	MigrationID         string `json:"migration_id"`
-	Proxy               string `json:"proxy"`
-	ProbeTimeoutSeconds int    `json:"probe_timeout_s"`
-	EnableAutostart     bool   `json:"enable_autostart"`
+	NodeID      string `json:"node_id"`
+	Action      string `json:"action"`
+	DisplayName string `json:"display_name"`
+	DirPath     string `json:"dir_path"`
 }
 
 func handleNodeManage(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
@@ -199,8 +189,6 @@ func handleNodeManage(ctx context.Context, svc *core.Service, raw json.RawMessag
 		return handleNodeRename(svc, args.NodeID, args.DisplayName)
 	case "upgrade_cli":
 		return apiResult(svc.UpgradeNode(ctx, args.NodeID))
-	case "migrate_runtime":
-		return handleNodeMigrateRuntime(ctx, svc, args)
 	case "get_roots":
 		return apiResult(svc.GetNodeModelRoots(ctx, args.NodeID))
 	case "add_model_root", "remove_model_root", "set_workspace":
@@ -215,25 +203,6 @@ func handleNodeRename(svc *core.Service, nodeID, displayName string) (any, error
 		return nil, err
 	}
 	return apiResult(svc.RenameNode(nodeID, displayName))
-}
-
-func handleNodeMigrateRuntime(ctx context.Context, svc *core.Service, args nodeManageArgs) (any, error) {
-	proxy := strings.TrimSpace(args.Proxy)
-	if proxy == "" && svc != nil {
-		if p := svc.Settings().Effective.DownloadProxy; p != nil {
-			proxy = strings.TrimSpace(*p)
-		}
-	}
-	req := core.NodeRuntimeMigrationRequest{
-		TargetVersion:   args.TargetVersion,
-		MigrationID:     args.MigrationID,
-		Proxy:           proxy,
-		EnableAutostart: args.EnableAutostart,
-	}
-	if args.ProbeTimeoutSeconds > 0 {
-		req.ProbeTimeout = time.Duration(args.ProbeTimeoutSeconds) * time.Second
-	}
-	return apiResult(svc.MigrateNodeRuntime(ctx, args.NodeID, req))
 }
 
 func handleNodePathAction(ctx context.Context, svc *core.Service, nodeID, action, dirPath string) (any, error) {

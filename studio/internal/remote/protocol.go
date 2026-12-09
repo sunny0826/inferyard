@@ -7,16 +7,37 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
 )
 
-type wireFrame struct {
-	ID     string          `json:"id,omitempty"`
-	Method string          `json:"method,omitempty"`
-	Params json.RawMessage `json:"params,omitempty"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  *RPCError       `json:"error,omitempty"`
-	Event  string          `json:"event,omitempty"`
-	Data   json.RawMessage `json:"data,omitempty"`
+const (
+	peerHeartbeatInterval = 30 * time.Second
+	peerReadTimeout       = 90 * time.Second
+	peerWriteTimeout      = 15 * time.Second
+)
+
+type rpcResponse struct {
+	result json.RawMessage
+	err    *RPCError
+}
+
+func marshalRPCParams(params any) (json.RawMessage, error) {
+	if params == nil {
+		return nil, nil
+	}
+	return json.Marshal(params)
+}
+
+func decodeRPCResponse(response rpcResponse, result any) error {
+	if response.err != nil {
+		return response.err
+	}
+	if result != nil && len(response.result) > 0 {
+		if err := json.Unmarshal(response.result, result); err != nil {
+			return fmt.Errorf("decode RPC result: %w", err)
+		}
+	}
+	return nil
 }
 
 func readWireLine(reader *bufio.Reader, limit int) ([]byte, error) {
@@ -34,30 +55,6 @@ func readWireLine(reader *bufio.Reader, limit int) ([]byte, error) {
 			return nil, err
 		}
 	}
-}
-
-func decodeWireLine(reader *bufio.Reader) (wireFrame, error) {
-	line, err := readWireLine(reader, MaxControlLineBytes)
-	if err != nil {
-		return wireFrame{}, err
-	}
-	var frame wireFrame
-	if err := json.Unmarshal(line, &frame); err != nil {
-		return wireFrame{}, err
-	}
-	return frame, nil
-}
-
-func encodeWireFrame(frame wireFrame) ([]byte, error) {
-	data, err := json.Marshal(frame)
-	if err != nil {
-		return nil, err
-	}
-	data = append(data, '\n')
-	if len(data) > MaxControlLineBytes {
-		return nil, fmt.Errorf("control frame exceeds maximum allowed size")
-	}
-	return data, nil
 }
 
 func writeJSONLine(writer io.Writer, value any) error {

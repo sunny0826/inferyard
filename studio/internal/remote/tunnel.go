@@ -249,7 +249,7 @@ func (t *nodeTunnel) requestRemoteStream(streamID string) bool {
 	if !ok {
 		return false
 	}
-	opener, ok := peer.(controlPeer)
+	opener, ok := peer.(*controlV2Peer)
 	if !ok {
 		return false
 	}

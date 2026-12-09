@@ -12,39 +12,8 @@ func TestPeerSupersededCleanExitWithoutReconnectFight(t *testing.T) {
 	h := startPairedHubHarness(t)
 	echoProc := startStandaloneEchoProc(t)
 	writePythonServiceReceipt(t, h.stateDir, "svc-echo", echoProc.pid, echoProc.startTicks, echoProc.port, "running")
-	_ = startMockV1Peer(t, h, echoProc.port)
 
-	const migID = "mig-superseded-1"
-	writeStagedMigrationJSON(t, h.stateDir, migID)
-
-	committedCh := make(chan string, 1)
-	candidateAgent, err := NewAgent(AgentOptions{
-		StateDir:       h.stateDir,
-		MigrationID:    migID,
-		ProbeTimeout:   10 * time.Second,
-		InitialBackoff: 15 * time.Millisecond,
-		OnCommitted:    func(id string) { committedCh <- id },
-	})
-	if err != nil {
-		t.Fatalf("NewAgent candidate: %v", err)
-	}
-
-	candCtx, cancelCand := context.WithCancel(context.Background())
-	candDone := make(chan error, 1)
-	go func() { candDone <- candidateAgent.Run(candCtx) }()
-	t.Cleanup(func() { cancelCand() })
-
-	_ = waitCandidateReady(t, h.migHub, migID)
-	if err := h.migHub.CommitMigration(migID); err != nil {
-		t.Fatalf("CommitMigration: %v", err)
-	}
-	select {
-	case <-committedCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for candidate commit")
-	}
-
-	// Start OS-managed direct inferyardd connecting for the same nodeID.
+	// Start initial direct v2 agent for nodeID.
 	directAgent, err := NewAgent(AgentOptions{
 		StateDir:       h.stateDir,
 		CLIVersion:     "0.0.45-managed",
@@ -57,32 +26,9 @@ func TestPeerSupersededCleanExitWithoutReconnectFight(t *testing.T) {
 	directDone := make(chan error, 1)
 	go func() { directDone <- directAgent.Run(directCtx) }()
 	t.Cleanup(func() { cancelDirect() })
-
-	// Candidate must receive peer.superseded and exit nil cleanly without reconnect-fighting.
-	select {
-	case runErr := <-candDone:
-		if runErr != nil {
-			t.Fatalf("expected superseded candidate Agent.Run to exit nil, got %v", runErr)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for superseded candidate agent to exit")
-	}
-
 	waitDirectVersion(t, h.hub, h.nodeID, "0.0.45-managed")
-	time.Sleep(200 * time.Millisecond)
-	peer, ok := h.hub.Peer(h.nodeID)
-	if !ok || !peer.Connected() {
-		t.Fatal("expected OS-managed direct peer to remain stably connected")
-	}
-	var pingRes map[string]any
-	if err := peer.Call(context.Background(), remote.MethodNodePing, map[string]any{}, &pingRes); err != nil {
-		t.Fatalf("direct peer node.ping failed: %v", err)
-	}
-	if pingRes["cli_version"] != "0.0.45-managed" {
-		t.Fatalf("expected OS-managed peer to hold control connection, got ping=%+v", pingRes)
-	}
 
-	// Verify direct-to-direct supersession also exits nil cleanly without fighting.
+	// Start replacement direct v2 agent connecting for the same nodeID.
 	replacementAgent, err := NewAgent(AgentOptions{
 		StateDir:       h.stateDir,
 		CLIVersion:     "0.0.46-managed",
@@ -102,6 +48,7 @@ func TestPeerSupersededCleanExitWithoutReconnectFight(t *testing.T) {
 		<-replDone
 	})
 
+	// Superseded direct agent must receive peer.superseded and exit nil cleanly without reconnect-fighting.
 	select {
 	case runErr := <-directDone:
 		if runErr != nil {
@@ -110,7 +57,23 @@ func TestPeerSupersededCleanExitWithoutReconnectFight(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for superseded direct agent to exit")
 	}
+
 	waitDirectVersion(t, h.hub, h.nodeID, "0.0.46-managed")
+	time.Sleep(200 * time.Millisecond)
+	peer, ok := h.hub.Peer(h.nodeID)
+	if !ok || !peer.Connected() {
+		t.Fatal("expected replacement direct peer to remain stably connected")
+	}
+	var pingRes map[string]any
+	if err := peer.Call(context.Background(), remote.MethodNodePing, map[string]any{}, &pingRes); err != nil {
+		t.Fatalf("replacement peer node.ping failed: %v", err)
+	}
+	if pingRes["cli_version"] != "0.0.46-managed" {
+		t.Fatalf("expected replacement peer to hold control connection, got ping=%+v", pingRes)
+	}
+	if !echoProc.isAlive() {
+		t.Fatal("standalone echo service died during peer supersession")
+	}
 }
 
 func TestReceiptStoreDynamicRefreshAndAllowsTunnelPort(t *testing.T) {
