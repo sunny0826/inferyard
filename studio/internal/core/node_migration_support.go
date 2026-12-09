@@ -58,7 +58,7 @@ func NodeManualInstallOnlyCommand(target string) string {
 }
 
 func NodeManualUpgradeCommand(target, stateDir string) string {
-	cmd := NodeManualInstallOnlyCommand(target) + " && inferyard agent run"
+	cmd := NodeManualInstallOnlyCommand(target) + " && inferyardd node connect"
 	dir := strings.TrimSpace(stateDir)
 	if dir != "" && !strings.ContainsAny(dir, "\r\n") {
 		cmd += " --state-dir " + shellQuoteArg(dir)

@@ -3,12 +3,19 @@ package remote
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -158,8 +165,8 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 	h := startTestHub(t)
 	session, err := h.hub.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
 	must(t, err)
-	if !strings.Contains(session.CLICommand, "--ca-sha256 "+session.CASha256) {
-		t.Fatalf("explicit --hub CLICommand must pin --ca-sha256, got %q", session.CLICommand)
+	if !strings.HasPrefix(session.CLICommand, "inferyardd node join ") || !strings.Contains(session.CLICommand, "--ca-sha256 "+session.CASha256) {
+		t.Fatalf("explicit --hub CLICommand must use inferyardd node join and pin --ca-sha256, got %q", session.CLICommand)
 	}
 	handler := h.hub.joinHTTPHandler()
 	hit404 := func(path string) {
@@ -217,5 +224,114 @@ func TestPairingApprovalAfterHandshakeDeadlineSucceeds(t *testing.T) {
 	must(t, err)
 	if resp := decodePairingResponse(t, reader); !resp.OK || resp.NodeID != creds.NodeID {
 		t.Fatalf("slow approval response = %+v, want OK for %s", resp, creds.NodeID)
+	}
+}
+
+func TestFormatCandidateCLICommandUsesInferyardd(t *testing.T) {
+	if got := formatCandidateCLICommand("839-204", "192.168.1.25:48860", "deadbeef", true); got != "inferyardd node join 839-204" {
+		t.Fatalf("zero-IP command = %q", got)
+	}
+	want := "inferyardd node join 839-204 --hub 192.168.1.25:48860 --ca-sha256 deadbeef"
+	if got := formatCandidateCLICommand("839-204", "192.168.1.25:48860", "deadbeef", false); got != want {
+		t.Fatalf("explicit command = %q, want %q", got, want)
+	}
+}
+
+func TestUnixJoinScriptExecutesVerifiesChecksumAndHandlesReadOnlyLocalBin(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("unix join script execution test runs on darwin/linux")
+	}
+	asset := fmt.Sprintf("inferyardd-v0.0.46-%s-%s", runtime.GOOS, runtime.GOARCH)
+	payload := []byte("#!/bin/sh\nprintf 'JOIN_ARGS:%s\\n' \"$*\"\n")
+	digest := sha256.Sum256(payload)
+	sumHex := hex.EncodeToString(digest[:])
+
+	session := PairingSession{
+		Code:           "839204",
+		FormattedCode:  "839-204",
+		CASha256:       strings.Repeat("cd", 32),
+		CandidateAddrs: []string{"127.0.0.1:48860"},
+	}
+
+	runStubbed := func(t *testing.T, version, sumsLine string, readOnlyLocal bool) (string, string, string, error) {
+		t.Helper()
+		root := t.TempDir()
+		homeDir := filepath.Join(root, "home")
+		stateDir := filepath.Join(root, "state")
+		binDir := filepath.Join(root, "stub-bin")
+		fixtures := filepath.Join(root, "fixtures")
+		for _, dir := range []string{homeDir, binDir, fixtures} {
+			must(t, os.MkdirAll(dir, 0o755))
+		}
+		if readOnlyLocal {
+			localDir := filepath.Join(homeDir, ".local")
+			must(t, os.MkdirAll(localDir, 0o555))
+			t.Cleanup(func() { _ = os.Chmod(localDir, 0o755) })
+		}
+		must(t, os.WriteFile(filepath.Join(fixtures, asset), payload, 0o644))
+		must(t, os.WriteFile(filepath.Join(fixtures, "SHA256SUMS"), []byte(sumsLine+"\n"), 0o644))
+		stubCurl := fmt.Sprintf(`#!/bin/sh
+set -eu
+out=""
+url=""
+write_url=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -w) write_url=1; shift 2 ;;
+    -o|--output) out="$2"; shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+if [ "$write_url" = "1" ]; then
+  printf 'https://github.com/sunny0826/inferyard/releases/tag/v0.0.46'
+  exit 0
+fi
+base=${url##*/}
+cp %s/"$base" "$out"
+`, shellQuote(fixtures))
+		must(t, os.WriteFile(filepath.Join(binDir, "curl"), []byte(stubCurl), 0o755))
+
+		script, err := unixJoinScript(session, version, "modelscope", "")
+		must(t, err)
+		cmd := exec.Command("sh", "-s")
+		cmd.Stdin = strings.NewReader(script)
+		cmd.Env = []string{
+			"HOME=" + homeDir,
+			"INFERYARD_NODE_STATE_DIR=" + stateDir,
+			"PATH=" + binDir + ":/usr/bin:/bin",
+		}
+		out, runErr := cmd.CombinedOutput()
+		return string(out), homeDir, stateDir, runErr
+	}
+
+	out, homeDir, stateDir, err := runStubbed(t, "latest", sumHex+" *./"+asset, false)
+	if err != nil {
+		t.Fatalf("expected latest join script to succeed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "JOIN_ARGS:node join --hub 127.0.0.1:48860 --code 839204 --ca-sha256 "+session.CASha256) {
+		t.Fatalf("unexpected join output: %s", out)
+	}
+	installed := filepath.Join(stateDir, "runtime", "0.0.46", "inferyardd")
+	info, err := os.Stat(installed)
+	must(t, err)
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("installed binary mode = %o, want 0700", info.Mode().Perm())
+	}
+	if linkTarget, err := os.Readlink(filepath.Join(homeDir, ".local", "bin", "inferyardd")); err != nil || linkTarget != installed {
+		t.Fatalf("local bin symlink = %q (err=%v), want %q", linkTarget, err, installed)
+	}
+
+	outRO, _, _, errRO := runStubbed(t, "0.0.46", sumHex+"  "+asset, true)
+	if errRO != nil || !strings.Contains(outRO, "JOIN_ARGS:node join") {
+		t.Fatalf("read-only ~/.local must not break pairing: err=%v out=%s", errRO, outRO)
+	}
+
+	_, _, badStateDir, badErr := runStubbed(t, "0.0.46", strings.Repeat("0", 64)+"  "+asset, false)
+	if badErr == nil {
+		t.Fatal("expected checksum mismatch to fail closed")
+	}
+	if _, statErr := os.Stat(filepath.Join(badStateDir, "runtime", "0.0.46", "inferyardd")); !os.IsNotExist(statErr) {
+		t.Fatalf("tampered binary must not be installed, statErr=%v", statErr)
 	}
 }

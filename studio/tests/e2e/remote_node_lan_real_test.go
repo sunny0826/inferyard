@@ -174,7 +174,7 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 		t.Fatalf("parse udp addr %q: %v", udpProvider.UDPAddr(), err)
 	}
 	if listenAddr == "" && udpPort == fmt.Sprint(remote.DefaultHubPort) {
-		if expectedZeroIP := "inferyard join " + session.FormattedCode; session.CLICommand != expectedZeroIP {
+		if expectedZeroIP := "inferyardd node join " + session.FormattedCode; session.CLICommand != expectedZeroIP {
 			t.Fatalf("expected zero-IP CLI command %q on default port %d, got %q", expectedZeroIP, remote.DefaultHubPort, session.CLICommand)
 		}
 	}
@@ -195,11 +195,11 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 		}
 	}
 
-	joinStep := fmt.Sprintf("inferyard join %s --state-dir <tmp-dir> --no-autostart", session.FormattedCode)
+	joinStep := fmt.Sprintf("inferyardd node join %s --state-dir <tmp-dir> --no-autostart", session.FormattedCode)
 	if udpPort != fmt.Sprint(remote.DefaultHubPort) {
-		joinStep = fmt.Sprintf("inferyard join %s --discover-port %s --state-dir <tmp-dir> --no-autostart", session.FormattedCode, udpPort)
+		joinStep = fmt.Sprintf("inferyardd node join %s --discover-port %s --state-dir <tmp-dir> --no-autostart", session.FormattedCode, udpPort)
 	}
-	agentStep := "  2) inferyard agent run --state-dir <tmp-dir>\n"
+	agentStep := "  2) inferyardd node connect --state-dir <tmp-dir>\n"
 	if strings.TrimSpace(os.Getenv("INFERYARD_LAN_SKIP_AGENT")) == "1" {
 		agentStep = ""
 	}
@@ -233,7 +233,7 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 
 	if strings.TrimSpace(os.Getenv("INFERYARD_LAN_SKIP_AGENT")) != "1" {
 		agentTimeout := parseEnvDuration("INFERYARD_LAN_AGENT_TIMEOUT", 60*time.Second)
-		waitUntil(t, agentTimeout, 150*time.Millisecond, "LAN peer "+creds.NodeID+" online via `inferyard agent run`", func() bool {
+		waitUntil(t, agentTimeout, 150*time.Millisecond, "LAN peer "+creds.NodeID+" online via `inferyardd node connect`", func() bool {
 			snap, err := svc.Node(creds.NodeID)
 			return err == nil && snap.Online
 		})

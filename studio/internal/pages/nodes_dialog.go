@@ -64,7 +64,7 @@ func resolvedCLICommand(session *remote.PairingSession, candidateIdx int) string
 		return cmd
 	}
 	if code := pick(session.FormattedCode != "", session.FormattedCode, session.Code); code != "" {
-		return "inferyard join " + code
+		return "inferyardd node join " + code
 	}
 	return ""
 }

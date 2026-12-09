@@ -18,12 +18,12 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing")))
 	tt.Frame()
-	if len(p.state.nodes.snapshots) != 3 || !tt.HasText("inferyard join 839-204") || p.state.service != nil {
+	if len(p.state.nodes.snapshots) != 3 || !tt.HasText("inferyardd node join 839-204") || p.state.service != nil {
 		t.Fatalf("pairing scene missing zero-IP command or nodes")
 	}
 	click(t, tt, l10n.TR("nodes.pairing.copy"))
 	tt.Frame()
-	if p.state.nodes.copiedCommand != "inferyard join 839-204" {
+	if p.state.nodes.copiedCommand != "inferyardd node join 839-204" {
 		t.Fatalf("expected copied CLI command, got %q", p.state.nodes.copiedCommand)
 	}
 
@@ -147,7 +147,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	}
 	click(t, tt, l10n.TR("nodes.action.config")+" · Lab-H100")
 	tt.Frame()
-	assertHasTexts(t, tt, "h100-config", "2× NVIDIA H100 PCIe", "inferyard agent run")
+	assertHasTexts(t, tt, "h100-config", "2× NVIDIA H100 PCIe", "inferyardd node connect")
 	p.state.nodes.configNameDraft = "Cluster-H100"
 	tt.Frame()
 	settleMotion(tt)
@@ -271,4 +271,19 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 		t.Fatalf("expected remote Context Speed completed: %+v", p.state.speed.current)
 	}
 	assertPreviewHomeClean(t, home)
+}
+
+func TestPairingFallbackCommandAndPythonRuntimeUnavailableError(t *testing.T) {
+	if got := resolvedCLICommand(&remote.PairingSession{FormattedCode: "839-204"}, 0); got != "inferyardd node join 839-204" {
+		t.Fatalf("fallback CLI command = %q, want %q", got, "inferyardd node join 839-204")
+	}
+	for _, locale := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
+		t.Run(locale, func(t *testing.T) {
+			t.Cleanup(l10n.SetTestLocale(locale))
+			msg, ok := humanKnown("python_runtime_unavailable")
+			if !ok || isRawCodeLeak(msg, "python_runtime_unavailable") {
+				t.Fatalf("python_runtime_unavailable missing clean copy for %s: ok=%v msg=%q", locale, ok, msg)
+			}
+		})
+	}
 }

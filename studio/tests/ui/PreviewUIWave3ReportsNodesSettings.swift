@@ -44,7 +44,7 @@ extension PreviewUITests {
     }
 
     func remoteNodesPairingServicesLibraryAndConfig() {
-        expectTextContaining("inferyard join 839-204")
+        expectTextContaining("inferyardd node join 839-204")
         click("复制配对命令")
         keepScreenshot("Remote nodes zero-IP pairing modal")
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])

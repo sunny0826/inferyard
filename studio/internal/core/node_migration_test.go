@@ -258,7 +258,7 @@ func TestMigrateNodeRuntimeValidationAndUpgradeUnsupportedRecoveryCommand(t *tes
 		t.Fatal("clampMigrationProbeTimeout bounds failed")
 	}
 
-	// Legacy pre-Stage-C node (e.g. v0.0.44): omits state_dir details -> never suggests bare `inferyard agent run`.
+	// Legacy pre-Stage-C node (e.g. v0.0.44): omits state_dir details -> never suggests bare `inferyardd node connect`.
 	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, &remote.RPCError{
 		Code: "cli_upgrade_unsupported", Message: "agent is not running from a uv tool install",
 	})
@@ -275,7 +275,7 @@ func TestMigrateNodeRuntimeValidationAndUpgradeUnsupportedRecoveryCommand(t *tes
 	}
 
 	// Current CLI with explicit default_state_dir=true -> full one-liner without --state-dir.
-	wantCmd := wantInstallOnly + " && inferyard agent run"
+	wantCmd := wantInstallOnly + " && inferyardd node connect"
 	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, &remote.RPCError{
 		Code:    "cli_upgrade_unsupported",
 		Message: "agent is not running from a uv tool install",

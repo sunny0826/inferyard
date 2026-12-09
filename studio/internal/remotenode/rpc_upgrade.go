@@ -19,7 +19,6 @@ import (
 const (
 	uvToolDirTimeout        = 5 * time.Second
 	autostartRefreshTimeout = 15 * time.Second
-	pyAutostartRefreshCode  = "import json,os,sys; from pathlib import Path; from inferyard.node.autostart import AutostartManager, installation_marker; p=json.load(sys.stdin); sd=Path(p['state_dir']); res=AutostartManager(sd).install(activate=(os.name=='nt'), command=p['command']); installation_marker(sd, res)"
 )
 
 // LastUpgradedProcess returns the PID and start ticks of the most recently
@@ -300,27 +299,24 @@ func (a *Agent) refreshAutostartManifestBestEffort(ctx context.Context, stagedBi
 	if a.opts.UpgradeSkipUV || !a.autostartInstalled() {
 		return
 	}
-	pyExe, err := ResolvePythonExecutable(a.pythonOpts())
-	if err != nil {
-		return
-	}
-	payload := map[string]any{
-		"state_dir": a.creds.StateDir,
-		"command":   []string{stagedBin, "node", "connect", "--state-dir", a.creds.StateDir},
-	}
-	rawIn, err := json.Marshal(payload)
-	if err != nil {
-		return
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	refreshCtx, cancel := context.WithTimeout(ctx, autostartRefreshTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(refreshCtx, pyExe, "-P", "-c", pyAutostartRefreshCode)
-	cmd.Env = append(statelessPythonEnv(a.pythonOpts().Env), "INFERYARD_AUTOSTART_NO_SPAWN=1")
-	cmd.Stdin = bytes.NewReader(rawIn)
-	_ = cmd.Run()
+	mgr := a.opts.AutostartRefreshManager
+	if mgr == nil {
+		mgr = NewAutostartManager(a.creds.StateDir)
+	}
+	res, err := mgr.Install(refreshCtx, AutostartInstallOptions{
+		Activate: mgr.targetGOOS() == "windows",
+		Command:  []string{stagedBin, "node", "connect", "--state-dir", a.creds.StateDir},
+		NoSpawn:  true,
+	})
+	if err != nil {
+		return
+	}
+	_ = WriteAutostartMarker(a.creds.StateDir, res)
 }
 
 func (a *Agent) buildUpgradedAgentArgs() []string {

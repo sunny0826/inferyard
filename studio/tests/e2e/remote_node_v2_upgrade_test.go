@@ -321,7 +321,7 @@ func TestRemoteNodeV2Released0046ManualTransition(t *testing.T) {
 		t.Fatalf("UpgradeNode(v0.0.46) = %+v, want cli_upgrade_unsupported with manual_command=%q and state_dir_unknown=true", apiErr, wantManual)
 	}
 
-	// 2. Running the target inferyardd (as `inferyard agent run` does) supersedes v0.0.46 cleanly.
+	// 2. Running the target inferyardd (`inferyardd node connect`) supersedes v0.0.46 cleanly.
 	newProc := startManagedSubprocess(t, nil, builtBin, "node", "connect", "--state-dir", stateDir)
 	select {
 	case <-oldPeer.done:

@@ -42,8 +42,6 @@ uv tool upgrade inferyard
 | `inferyard assets scan` | Read-only scan of local model and engine directories (including self-contained `installation.json` engines; optional `--include-engine-meta`) |
 | `inferyard serve prepare` | Generate a loopback `serve-plan.json` (`serve_plan` schema) to launch a local OpenAI-compatible model service without creating a benchmark task (`--model`, `--installation \| --engine \| --runtime-receipt`, `--context-size`, `--port`, `--out`, `--json`) |
 | `inferyard service discover` | Read-only discovery of running loopback inference services (`/health`, `/v1/models`) |
-| `inferyard join <CODE>` | Pair this machine with an InferYard Studio mTLS 1.3 Hub using a one-time 6-digit code via zero-IP LAN auto-discovery (with optional `--hub`, `--ca-sha256`, `--code`, `--state-dir`, `--no-autostart`, `--source-hint`) |
-| `inferyard agent run\|install-autostart\|uninstall-autostart` | Bootstrap and delegate remote node execution to the Go `inferyardd node connect` daemon (verifying official release SHA-256 on first stage) or install/uninstall user-level autostart pointing directly to `inferyardd` |
 | `inferyard plan` | Preview (`--dry-run`) or freeze an experiment plan, including `--preset context-speed` for `zh-context-speed` |
 | `inferyard matrix run` | Run an unattended engine × model × context × flag-variant matrix on this machine from a `matrix_plan` JSON (`--plan`, `--out`): per-trial host preflight, optional smoke gate, service start/stop, verified `studio.json`, and `matrix-summary.json`; rerun with the same `--out` to resume |
 | `inferyard mcp` | Serve matrix tools (`schema`, `matrix_validate`, `matrix_start`, `matrix_status`) to a local agent over MCP stdio; `matrix_start` runs in the background and survives the client |
@@ -52,6 +50,8 @@ uv tool upgrade inferyard
 | `inferyard verify` / `report` / `speed-results` | Verify sealed runs offline, build a combined `studio.json` report, or read verified long-context speed batch results |
 | `inferyard compare` / `compare-engines` | Compare frozen trial evidence or multi-block engine comparison batches offline |
 | `inferyard --schema <kind>` / `--versions` | Export active JSON Schemas (`schema_version = 3`) or runtime/dependency versions |
+
+> Remote machine pairing, connection, and autostart are provided directly by the standalone Go `inferyardd` binary (`inferyardd node join`, `inferyardd node connect`, `inferyardd node autostart <install|uninstall>`).
 
 ## Start from the terminal
 

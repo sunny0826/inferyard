@@ -43,13 +43,13 @@ func formatSingleWindowsCommand(shortURL string) string {
 
 func formatCandidateCLICommand(formattedCode, hubAddr, caSha256 string, zeroIPReady bool) string {
 	if zeroIPReady {
-		return "inferyard join " + formattedCode
+		return "inferyardd node join " + formattedCode
 	}
 	arg := hubAddr
 	if !isSafeBareURL(hubAddr) {
 		arg = shellQuote(hubAddr)
 	}
-	cmd := "inferyard join " + formattedCode + " --hub " + arg
+	cmd := "inferyardd node join " + formattedCode + " --hub " + arg
 	if caSha256 != "" {
 		cmd += " --ca-sha256 " + caSha256
 	}

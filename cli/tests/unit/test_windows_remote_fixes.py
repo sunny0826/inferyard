@@ -10,7 +10,6 @@ from inferyard.config.local_engines.launch import startup
 from inferyard.contracts.engine_profiles import LOCAL_ADAPTER, LOCAL_CONFIG
 from inferyard.contracts.local_engines import validate_config
 from inferyard.errors import ContractError, PreflightError
-from inferyard.node import discovery
 from inferyard.platforms.local_engines.installation import check_family_platform
 
 
@@ -50,22 +49,6 @@ def test_check_family_platform_rejects_unsupported_arch(monkeypatch):
     monkeypatch.setattr("platform.machine", lambda: "arm64")
     with pytest.raises(PreflightError, match="local_engine_platform_unsupported"):
         check_family_platform("llama-cpp")
-
-
-def test_discovery_filters_tun_and_keeps_active_lan_broadcasts(monkeypatch):
-    addrs = {
-        name: [SimpleNamespace(family=2, address=ip, netmask=mask, broadcast=None)]
-        for name, ip, mask in (
-            ("tun0", "172.19.0.1", "255.255.255.0"),
-            ("Wintun Userspace Tunnel", "10.0.0.2", "255.255.255.0"),
-            ("WLAN", "192.168.1.112", "255.255.255.0"),
-            ("Loopback", "127.0.0.1", "255.0.0.0"),
-        )
-    }
-    monkeypatch.setattr(discovery.psutil, "net_if_addrs", lambda: addrs)
-    monkeypatch.setattr(discovery.psutil, "net_if_stats", lambda: {k: SimpleNamespace(isup=True) for k in addrs})
-    monkeypatch.setattr(discovery.socket, "AF_INET", 2)
-    assert discovery._active_lan_ipv4_broadcasts() == [("192.168.1.112", "192.168.1.255")]
 
 
 def test_serve_plan_community_metrics_and_backend_inference(tmp_path, monkeypatch):

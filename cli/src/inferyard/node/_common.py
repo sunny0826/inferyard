@@ -1,16 +1,14 @@
-"""Shared IO, timestamp, symlink-guard, and temp-service lifecycle helpers for node modules."""
+"""Shared IO, timestamp, and temp-service lifecycle helpers for node modules."""
 
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from inferyard._io import atomic_write_json, now_iso as now_iso, read_json_dict as read_json_dict
-from inferyard.provisioning.preparation_io import linked
 
 if TYPE_CHECKING:
     from inferyard.contracts.json_digest import JSONRecord
@@ -36,18 +34,6 @@ def set_status(record: dict, status: str) -> None:
 
 def write_atomic_json(path: Path, value: dict, *, ensure_ascii: bool = True) -> None:
     atomic_write_json(path, value, ensure_ascii=ensure_ascii, mode=None, sync_parent=False)
-
-
-def check_no_symlink_ancestors(target: Path, root: Path, error_msg: str) -> None:
-    if linked(root):
-        raise ValueError(error_msg)
-    for parent in target.parents:
-        if not parent.is_relative_to(root):
-            break
-        if os.path.lexists(parent) and linked(parent):
-            raise ValueError(error_msg)
-    if os.path.lexists(target) and linked(target):
-        raise ValueError(error_msg)
 
 
 def build_initial_job_record(job_id: str, kind: str, *, queued: bool, extra: dict) -> dict:

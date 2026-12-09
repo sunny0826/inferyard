@@ -16,7 +16,7 @@ import sys
 import zlib
 
 _BYPASS_COMMANDS = frozenset(
-    {"mcp", "worker", "join", "agent", "matrix", "-h", "--help", "-V", "--version", "--versions", "--schema"}
+    {"mcp", "worker", "matrix", "-h", "--help", "-V", "--version", "--versions", "--schema"}
 )
 _CLEAN_ENV_KEYS = frozenset(
     {"PATH", "HOME", "TMPDIR", "USER", "LANG", "LC_ALL", "PYTHONPATH", "PYTHONNOUSERSITE", "PYTHONSAFEPATH", "VIRTUAL_ENV"}

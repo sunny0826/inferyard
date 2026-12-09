@@ -29,6 +29,15 @@ const (
 	maxUpgradeRedirects          = 10
 )
 
+// SupportedInferyarddTargets lists all release (GOOS, GOARCH) pairs published for inferyardd.
+var SupportedInferyarddTargets = [][2]string{
+	{"darwin", "arm64"},
+	{"darwin", "amd64"},
+	{"linux", "amd64"},
+	{"linux", "arm64"},
+	{"windows", "amd64"},
+}
+
 var (
 	upgradeSemverRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 	sha256LineRE    = regexp.MustCompile(`^([0-9a-fA-F]{64})\s+\*?(\S+)$`)

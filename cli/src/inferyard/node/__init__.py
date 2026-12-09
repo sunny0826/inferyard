@@ -1,1 +1,1 @@
-"""Remote node pairing and agent runtime; command imports stay lightweight."""
+"""Short-lived Python workers, service supervision, and job orchestration invoked by inferyardd."""

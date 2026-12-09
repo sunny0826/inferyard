@@ -20,10 +20,10 @@
           ]
         },
         {
-          "file": "cli/tests/integration/test_node_pairing.py",
+          "file": "studio/internal/remotenode/join_test.go",
           "symbols": [
-            "test_pairing_approval_persists_restricted_credentials",
-            "test_zero_ip_udp_discovery_joins_with_code_only"
+            "TestJoinPairingApprovalPersistsRestrictedCredentials",
+            "TestJoinZeroIPUDPDiscoveryWithCodeOnly"
           ]
         },
         {
@@ -109,9 +109,9 @@
           ]
         },
         {
-          "file": "cli/tests/unit/test_node_runtime_bootstrap.py",
+          "file": "studio/internal/remotenode/autostart_test.go",
           "symbols": [
-            "test_autostart_manifests_render_all_platforms_without_host_side_effects"
+            "TestAutostartManifestsRenderAllPlatformsWithoutHostSideEffects"
           ]
         }
       ]

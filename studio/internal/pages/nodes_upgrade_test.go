@@ -12,7 +12,7 @@ import (
 func TestNodeUpgradeUnsupportedErrorRendersSingleLineRecoveryCommand(t *testing.T) {
 	setTestCoreVersion(t, "v0.0.45")
 	installOnlyCmd := "uv tool install --python 3.15 --upgrade inferyard==0.0.45"
-	defaultCmd := installOnlyCmd + " && inferyard agent run"
+	defaultCmd := installOnlyCmd + " && inferyardd node connect"
 	stateDirCmd := defaultCmd + " --state-dir /srv/custom-node"
 
 	for _, tc := range []struct {
@@ -43,7 +43,7 @@ func TestNodeUpgradeUnsupportedErrorRendersSingleLineRecoveryCommand(t *testing.
 				if !strings.Contains(formatted.Message, tc.wantCmd) || strings.Contains(formatted.Message, "\n") {
 					t.Fatalf("locale %s message missing single-line command %q: %q", locale, tc.wantCmd, formatted.Message)
 				}
-				if tc.wantStateDirTip && (!strings.Contains(formatted.Message, "--state-dir") || strings.Contains(formatted.Message, "&& inferyard agent run")) {
+				if tc.wantStateDirTip && (!strings.Contains(formatted.Message, "--state-dir") || strings.Contains(formatted.Message, "&& inferyardd node connect")) {
 					t.Fatalf("locale %s legacy message should remind --state-dir without bare agent run: %q", locale, formatted.Message)
 				}
 				if !strings.Contains(headline, tc.wantCmd) || strings.Contains(headline, "{command}") {

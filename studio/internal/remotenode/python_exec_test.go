@@ -105,6 +105,50 @@ func TestPythonExecutableResolutionPriorityAndUnavailable(t *testing.T) {
 	}
 }
 
+func TestResolvePythonExecutableProbesBarePathCandidates(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stub probe test targets POSIX")
+	}
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// System python3 without inferyard exits non-zero on find_spec('inferyard').
+	py3NoInferyard := filepath.Join(binDir, "python3")
+	if err := os.WriteFile(py3NoInferyard, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(pythonEnvVar, "")
+	t.Setenv("UV_TOOL_DIR", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("HOME", filepath.Join(root, "empty-home"))
+	t.Setenv("PATH", binDir)
+
+	if got, err := ResolvePythonExecutable(PythonExecOptions{StateDir: stateDir}); err == nil {
+		t.Fatalf("expected ErrPythonRuntimeUnavailable when PATH python3 lacks inferyard, got %q", got)
+	}
+	if _, rpcErr := runOneShotPythonWorker(context.Background(), PythonExecOptions{StateDir: stateDir}, "report-export", map[string]any{}); rpcErr == nil || rpcErr.Code != "python_runtime_unavailable" {
+		t.Fatalf("expected python_runtime_unavailable when PATH python3 lacks inferyard, got %+v", rpcErr)
+	}
+
+	// When a second PATH candidate ("python") reports inferyard present, it is selected cleanly.
+	pyWithInferyard := filepath.Join(binDir, "python")
+	if err := os.WriteFile(pyWithInferyard, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ResolvePythonExecutable(PythonExecOptions{StateDir: stateDir})
+	if err != nil || got != pyWithInferyard {
+		t.Fatalf("ResolvePythonExecutable with valid PATH python = (%q, %v), want %q", got, err, pyWithInferyard)
+	}
+}
+
 func waitPeerEventName(t *testing.T, events <-chan remote.HubEvent, eventName string) remote.HubEvent {
 	t.Helper()
 	timer := time.NewTimer(5 * time.Second)

@@ -40,7 +40,7 @@ type AgentConfig struct {
 	ClientCertFile     string   `json:"client_cert_file,omitempty"`
 	ClientKeyFile      string   `json:"client_key_file,omitempty"`
 	AutostartMode      string   `json:"autostart_mode,omitempty"`
-	AllowedTunnelPorts []int    `json:"allowed_tunnel_ports,omitempty"`
+	AllowedTunnelPorts []int    `json:"allowed_tunnel_ports"`
 	UVPath             string   `json:"uv_path,omitempty"`
 	PythonExecutable   string   `json:"python_executable,omitempty"`
 }
@@ -250,11 +250,8 @@ func verifyServerCertificates(rawCerts [][]byte, roots *x509.CertPool) error {
 }
 
 func verifyCAPEMPin(caPEM []byte, expectedHex string) error {
-	normalized := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(expectedHex), ":", ""))
-	if len(normalized) != 64 {
-		return errors.New("invalid ca_sha256 fingerprint")
-	}
-	if _, err := hex.DecodeString(normalized); err != nil {
+	normalized, err := NormalizeFingerprint(expectedHex)
+	if err != nil {
 		return errors.New("invalid ca_sha256 fingerprint")
 	}
 	rest := caPEM
