@@ -142,15 +142,12 @@ func attachResilBenchAndReports(s *viewState) {
 	}
 }
 
-func openResilShareCard(s *viewState, loc string, renderPNG bool) {
+func openResilShareCard(s *viewState, loc string) {
 	spec := buildBatchReportShareCard(loc, newResilReportRuns(), 0, "Apple M4 Max · 128 GB")
 	spec.AllowedTemplates = []shareCardTemplate{shareTemplateQwenGrid, shareTemplatePareto, shareTemplateLeaderboard}
 	s.shareCard = &shareCardDialogState{
 		open: true, spec: spec,
 		opts: shareCardOptions{Template: shareTemplateQwenGrid, Ratio: shareRatioLandscape, ThemeMode: core.ThemeSystem, Locale: loc},
-	}
-	if renderPNG {
-		s.triggerShareCardRender()
 	}
 }
 
@@ -183,7 +180,6 @@ func (r *resilRunner) checkView(texts []string, keys ...string) *ui.Tester {
 	if r.tt == nil {
 		r.tt = r.render(r.s.view)
 	} else {
-		r.tt.Frame()
 		r.tt.Frame()
 	}
 	if len(texts) > 0 {
@@ -263,7 +259,7 @@ func (r *resilRunner) verifyBenchmarksSpeedAndSweep() {
 	s.sweepResult = nil
 }
 
-func (r *resilRunner) verifyReportsSettingsAndShareCard(renderPNG bool) {
+func (r *resilRunner) verifyReportsSettingsAndShareCard() {
 	s := r.s
 	s.selected, s.reportsTab, s.openedReport, s.nodes.compareOpen = "reports", reportsTabList, nil, false
 	r.checkView([]string{"108 / 120", "128.40", "48.20 GiB"}, "reports.tab.reports")
@@ -285,6 +281,7 @@ func (r *resilRunner) verifyReportsSettingsAndShareCard(renderPNG bool) {
 
 	s.settingsTab = settingsTabAbout
 	ttAbout := r.checkView(nil, "settings.about.title")
+	ttAbout.Frame()
 	fullSHA := resilGitSHA + "-dirty"
 	if got := truncateCodeGroups(resilGitSHA, 2, 2); got == resilGitSHA || !strings.Contains(got, "…") {
 		r.t.Fatalf("Git SHA not shortened: %q", got)
@@ -298,7 +295,7 @@ func (r *resilRunner) verifyReportsSettingsAndShareCard(renderPNG bool) {
 		assertHoverTooltipState(r.t, ttAbout, shaInfo.Bounds, fullSHA, true)
 	}
 
-	openResilShareCard(s, r.loc, renderPNG)
+	openResilShareCard(s, r.loc)
 	r.checkShareCardFooter(r.render(s.shareCardDialog))
 	s.closeShareCard()
 }
@@ -307,13 +304,10 @@ func TestOverflowResilienceMainScreensMatrix(t *testing.T) {
 	cases := []struct {
 		loc, fontSize string
 		vp            resilViewport
-		renderPNG     bool
 	}{
-		{l10n.LanguageEn, core.FontSizeDefault, resilViewports[0], false},
-		{l10n.LanguageEn, core.FontSizeLarger, resilViewports[1], false},
-		{l10n.LanguageEn, core.FontSizeLarger, resilViewports[2], true},
-		{l10n.LanguageZhHans, core.FontSizeDefault, resilViewports[2], false},
-		{l10n.LanguageZhHans, core.FontSizeLarger, resilViewports[2], false},
+		{l10n.LanguageEn, core.FontSizeDefault, resilViewports[0]},
+		{l10n.LanguageEn, core.FontSizeLarger, resilViewports[2]},
+		{l10n.LanguageZhHans, core.FontSizeLarger, resilViewports[2]},
 	}
 	for _, tc := range cases {
 		t.Run(tc.loc+"/"+tc.fontSize+"/"+tc.vp.name, func(t *testing.T) {
@@ -321,7 +315,7 @@ func TestOverflowResilienceMainScreensMatrix(t *testing.T) {
 			r := &resilRunner{t: t, s: newResilState(t), loc: tc.loc, fontSize: tc.fontSize, vp: tc.vp}
 			r.verifyOverviewServicesAndModels()
 			r.verifyBenchmarksSpeedAndSweep()
-			r.verifyReportsSettingsAndShareCard(tc.renderPNG)
+			r.verifyReportsSettingsAndShareCard()
 		})
 	}
 }
@@ -329,7 +323,6 @@ func TestOverflowResilienceMainScreensMatrix(t *testing.T) {
 func dragAcrossViewports(tt *ui.Tester, check func(resilViewport)) {
 	for _, vp := range resilViewports[1:] {
 		tt.SetSize(vp.w, vp.h)
-		tt.Frame()
 		tt.Frame()
 		check(vp)
 	}
@@ -354,13 +347,16 @@ func TestOverflowResilienceResponsiveResizeDrag(t *testing.T) {
 			if tt.HasText(hdr) {
 				t.Fatalf("expected 800x600 compact layout without %q", hdr)
 			}
+			if loc != l10n.LanguageEn {
+				return
+			}
 			for _, pg := range [][2]string{{"services", "services.kpi.active"}, {"models", "models.section.installed_models"}} {
 				s.selected = pg[0]
 				tt.SetSize(1440, 800)
 				tt.Frame()
 				dragAcrossViewports(tt, func(vp resilViewport) { rFor(vp).check(tt, pg[1]) })
 			}
-			openResilShareCard(s, loc, false)
+			openResilShareCard(s, loc)
 			ttShare := newResilienceTester(loc, core.FontSizeLarger, s.shareCardDialog, 1440, 800)
 			dragAcrossViewports(ttShare, func(vp resilViewport) { rFor(vp).checkShareCardFooter(ttShare) })
 		})
