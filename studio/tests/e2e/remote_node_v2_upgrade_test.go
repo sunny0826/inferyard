@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -418,8 +419,10 @@ func TestRemoteNodeV2RevokeDisconnectsAgentAndKeepsServiceAlive(t *testing.T) {
 		}
 	}
 	_ = revokeConn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if n, readErr := revokeConn.Read(make([]byte, 16)); readErr == nil || n > 0 {
-		t.Fatalf("expected revokeConn closed after RevokeNode, got n=%d err=%v", n, readErr)
+	n, readErr := revokeConn.Read(make([]byte, 16))
+	var netErr net.Error
+	if readErr == nil || n > 0 || (errors.As(readErr, &netErr) && netErr.Timeout()) {
+		t.Fatalf("expected revokeConn closed after RevokeNode (non-timeout), got n=%d err=%v", n, readErr)
 	}
 	if dialConn, dialErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", tun.LocalPort), 500*time.Millisecond); dialErr == nil {
 		_ = dialConn.Close()
@@ -442,8 +445,10 @@ func TestRemoteNodeV2RevokeDisconnectsAgentAndKeepsServiceAlive(t *testing.T) {
 		})
 		_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{Type: remote.ControlV2FrameHello, Data: helloData})
 		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-		if _, readErr := remote.ReadControlV2Frame(conn); readErr == nil {
-			t.Fatal("revoked v2 reconnect was unexpectedly accepted")
+		_, readErr := remote.ReadControlV2Frame(conn)
+		var reconnNetErr net.Error
+		if readErr == nil || (errors.As(readErr, &reconnNetErr) && reconnNetErr.Timeout()) {
+			t.Fatalf("expected revoked v2 reconnect closed (non-timeout), got err=%v", readErr)
 		}
 	}
 	if _, online := hub.Peer(nodeID); online {

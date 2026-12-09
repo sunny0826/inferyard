@@ -344,14 +344,16 @@ func TestControlV1HandshakeRejected(t *testing.T) {
 		_, err := io.WriteString(conn, "INFERYARD_CONTROL 1\n")
 		must(t, err)
 		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-		if _, err := readWireLine(reader, 128); err == nil {
-			t.Fatal("retired INFERYARD_CONTROL 1 handshake was unexpectedly accepted")
+		var buf [1]byte
+		n, err := reader.Read(buf[:])
+		if n != 0 || !errors.Is(err, io.EOF) {
+			t.Fatalf("expected retired INFERYARD_CONTROL 1 handshake closed with EOF, got n=%d err=%v", n, err)
 		}
 	}
 
 	sendV1()
-	if _, ok := h.hub.Peer(response.NodeID); ok {
-		t.Fatal("retired control v1 handshake registered peer")
+	if peer, ok := h.hub.Peer(response.NodeID); ok || peer != nil {
+		t.Fatalf("retired control v1 handshake registered peer: peer=%v ok=%v", peer, ok)
 	}
 	assertNoPeerLifecycleEvents(t, h.events, 120*time.Millisecond)
 

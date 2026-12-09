@@ -20,7 +20,6 @@ type controlV2Attach struct {
 	reader    *bufio.Reader
 	peerCerts []*x509.Certificate
 	info      NodePeerInfo
-	hello     ControlV2Hello
 }
 
 // EncodeControlV2Frame serializes a ControlV2Frame into a 4-byte big-endian
@@ -187,7 +186,6 @@ func buildControlV2Attach(nodeID string, conn *tls.Conn, reader *bufio.Reader, p
 		reader:    reader,
 		peerCerts: peerCerts,
 		info:      info,
-		hello:     hello,
 	}
 }
 

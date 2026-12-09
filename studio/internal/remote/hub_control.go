@@ -34,7 +34,10 @@ func (h *hub) Peer(nodeID string) (NodePeer, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	peer, ok := h.peers[nodeID]
-	return peer, ok && peer.Connected()
+	if !ok || peer == nil || !peer.Connected() {
+		return nil, false
+	}
+	return peer, true
 }
 
 func (h *hub) RevokeNode(nodeID string) error {
