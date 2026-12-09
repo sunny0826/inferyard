@@ -240,3 +240,47 @@ func TestFindModelsDirFromBundleAndDeepExecutable(t *testing.T) {
 		}
 	})
 }
+
+func TestCacheDirAndHasCachedBundle(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", dir)
+	if got := CacheDir(); got != dir {
+		t.Fatalf("CacheDir() = %q, want %q", got, dir)
+	}
+	if HasCachedBundle() {
+		t.Fatal("expected HasCachedBundle()=false on empty cache dir")
+	}
+	bundlePath := filepath.Join(dir, cacheBundleName)
+	if err := os.Mkdir(bundlePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if HasCachedBundle() {
+		t.Fatal("expected HasCachedBundle()=false when catalog.bundle.json is a directory")
+	}
+	if err := os.Remove(bundlePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundlePath, []byte(`{"catalog":{"models":[]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !HasCachedBundle() {
+		t.Fatal("expected HasCachedBundle()=true when catalog.bundle.json exists")
+	}
+	fp1 := CachedBundleFingerprint()
+	if fp1 == "" {
+		t.Fatal("expected non-empty CachedBundleFingerprint() when catalog.bundle.json exists")
+	}
+	if err := os.WriteFile(bundlePath, []byte(`{"catalog":{"models":[{"id":"m1"}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fp2 := CachedBundleFingerprint()
+	if fp2 == "" || fp2 == fp1 {
+		t.Fatalf("expected fingerprint to change after catalog.bundle.json update: before=%q after=%q", fp1, fp2)
+	}
+	if err := os.Remove(bundlePath); err != nil {
+		t.Fatal(err)
+	}
+	if HasCachedBundle() || CachedBundleFingerprint() != "" {
+		t.Fatal("expected empty fingerprint after removing catalog.bundle.json")
+	}
+}

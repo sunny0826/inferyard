@@ -5,8 +5,56 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
+
+const cacheBundleName = "catalog.bundle.json"
+
+// CacheDir resolves the user catalog cache directory matching cli/src/inferyard/catalog/loader.py:_cache_dir.
+func CacheDir() string {
+	if envDir := strings.TrimSpace(os.Getenv("INFERYARD_CATALOG_CACHE_DIR")); envDir != "" {
+		return envDir
+	}
+	home, _ := os.UserHomeDir()
+	if runtime.GOOS == "windows" {
+		base := os.Getenv("LOCALAPPDATA")
+		if base == "" && home != "" {
+			base = filepath.Join(home, "AppData", "Local")
+		}
+		if base == "" {
+			return ""
+		}
+		return filepath.Join(base, "InferYard", "catalog")
+	}
+	base := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME"))
+	if base == "" && home != "" {
+		base = filepath.Join(home, ".cache")
+	}
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(base, "inferyard", "catalog")
+}
+
+// CachedBundleFingerprint returns a non-empty file fingerprint ("size:mtime_ns") when a regular
+// catalog.bundle.json exists in CacheDir, or "" when no refreshed cache bundle is present.
+func CachedBundleFingerprint() string {
+	dir := CacheDir()
+	if dir == "" {
+		return ""
+	}
+	info, err := os.Stat(dir + string(filepath.Separator) + cacheBundleName)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+}
+
+// HasCachedBundle reports whether a refreshed regular catalog.bundle.json file exists in CacheDir.
+func HasCachedBundle() bool {
+	return CachedBundleFingerprint() != ""
+}
 
 func hasCatalogFile(modelsDir string) bool {
 	if modelsDir == "" {

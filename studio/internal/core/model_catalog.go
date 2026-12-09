@@ -1,12 +1,14 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"inferyard/studio/internal/catalog"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -163,7 +165,53 @@ func unifiedModelCatalogEntries() []CatalogEntry {
 	return catalogEntriesFromRepo(repo, locale)
 }
 
+func decodeHardwareJSONObject(raw json.RawMessage) (map[string]any, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, false
+	}
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil || doc == nil {
+		return nil, false
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, false
+	}
+	return doc, true
+}
+
+// CatalogCacheFingerprint returns the current refreshed catalog.bundle.json fingerprint, or "".
+func CatalogCacheFingerprint() string {
+	return catalog.CachedBundleFingerprint()
+}
+
+// EvaluateBundledModelCatalog evaluates the bundled root models/ catalog in pure Go when
+// hardwareJSON is a valid JSON object, models/catalog.json is readable, and no user-refreshed
+// catalog.bundle.json cache overrides the bundled catalog.
+func EvaluateBundledModelCatalog(hardwareJSON json.RawMessage) (inferyard.ModelCatalogSnapshot, bool) {
+	if catalog.HasCachedBundle() {
+		return inferyard.ModelCatalogSnapshot{}, false
+	}
+	doc, ok := decodeHardwareJSONObject(hardwareJSON)
+	if !ok {
+		return inferyard.ModelCatalogSnapshot{}, false
+	}
+	repo, evMap := loadRepoModelsOnce()
+	if repo == nil {
+		return inferyard.ModelCatalogSnapshot{}, false
+	}
+	hw := catalog.ExtractHardwareProfileFromMap(doc)
+	snap := catalog.RecommendCatalog(repo, evMap, hw, catalog.RecommendOptions{SourceKind: "bundled"})
+	return convertCatalogSnapshot(snap), true
+}
+
 func (s *Service) ModelCatalogForHardware(ctx context.Context, hardwareJSON json.RawMessage) (inferyard.ModelCatalogSnapshot, *ApiError) {
+	if snap, ok := EvaluateBundledModelCatalog(hardwareJSON); ok {
+		return snap, nil
+	}
 	p := s.probe(s.userSettings())
 	if p.Status != "ok" {
 		return inferyard.ModelCatalogSnapshot{}, cliProbeError(p)

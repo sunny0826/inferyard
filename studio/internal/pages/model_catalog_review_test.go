@@ -1,10 +1,16 @@
 package pages
 
 import (
+	"context"
 	"encoding/json"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestModelCatalogEngineFilterUsesMatchedVariant(t *testing.T) {
@@ -69,5 +75,104 @@ func TestPolystrataCatalogEntryInstalledAndDownloadRouting(t *testing.T) {
 	remoteReq := remoteCatalogModelRequest(psGGUF, core.DownloadSourceHuggingFace)
 	if remoteReq.SourceURL == "" || remoteReq.ExpectedSHA256 != psGGUF.SHA256 {
 		t.Fatalf("expected non-empty remote download URL and SHA256 for PolyStrata GGUF, got %+v", remoteReq)
+	}
+}
+
+func TestModelCatalogSnapshotForCachesPureGoWithoutAsyncSpawn(t *testing.T) {
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+	s := readyState("models")
+	macHW := json.RawMessage(`{"platform":"Darwin","architecture":"arm64","apple_silicon":true,"memory_total_bytes":68719476736,"models_disk_free_bytes":549755813888,"gpu":{"devices":[{"vendor":"Apple","name":"Apple M3 Max","metal_supported":true}]}}`)
+	snap := s.modelCatalogSnapshotFor("remote-mac-e1", macHW)
+	if len(snap.Families) == 0 || snap.Hardware.Backend != "metal" {
+		t.Fatalf("expected populated Metal snapshot, got backend=%q families=%d", snap.Hardware.Backend, len(snap.Families))
+	}
+	st := s.ensureModelCatalogUI()
+	if _, cached := st.snapshots["remote-mac-e1"]; !cached {
+		t.Fatal("expected bundled Go snapshot to be cached synchronously")
+	}
+	if len(st.loadingHashes) != 0 {
+		t.Fatalf("expected no async CLI request queued for bundled catalog evaluation, got loading=%v", st.loadingHashes)
+	}
+}
+
+func TestModelCatalogPageCacheInvalidatesAfterCatalogRefresh(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", cacheDir)
+
+	dir := t.TempDir()
+	cliName := "inferyard"
+	if runtime.GOOS == "windows" {
+		cliName = "inferyard.exe"
+	}
+	fakeCLI := filepath.Join(dir, cliName)
+	if err := os.WriteFile(fakeCLI, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(dir, "settings.json")
+	rawSettings, err := json.Marshal(core.UserSettings{InferyardPath: &fakeCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, rawSettings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var catalogCalls atomic.Int32
+	refreshedJSON := `{"command":"catalog recommend","status":"recommended","details":{"schema_version":1,"definition":"model-catalog-recommendation.v1","source_kind":"cache","hardware":{"platform":"Darwin","backend":"metal","ram_total_bytes":68719476736},"families":[{"id":"refreshed-family","title":"Refreshed Family","curation_tier":"verified","best_variant":{"id":"refreshed-v1","engine":"mlx-lm","format":"directory","fit":{"level":"optimal","backend":"metal"}},"variants":[{"id":"refreshed-v1","engine":"mlx-lm","format":"directory","fit":{"level":"optimal","backend":"metal"}}]}],"stats":{"family_count":1,"artifact_count":1,"verified_count":1,"pending_count":0,"compatible_count":1}}}`
+	svc, err := core.New(t.Context(), core.Options{
+		SettingsPath: settingsPath,
+		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
+			if len(args) > 0 && args[0] == "--version" {
+				return inferyard.Execution{Stdout: []byte("inferyard 0.0.45\n")}, nil
+			}
+			catalogCalls.Add(1)
+			return inferyard.Execution{Stdout: []byte(refreshedJSON)}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Shutdown(context.Background())
+
+	s := &viewState{ctx: t.Context(), service: svc}
+	uiApplied := make(chan struct{}, 4)
+	s.updateWindow = func(fn func()) {
+		fn()
+		select {
+		case uiApplied <- struct{}{}:
+		default:
+		}
+	}
+
+	macHW := json.RawMessage(`{"platform":"Darwin","architecture":"arm64","apple_silicon":true,"memory_total_bytes":68719476736,"models_disk_free_bytes":549755813888,"gpu":{"devices":[{"vendor":"Apple","name":"Apple M3 Max","metal_supported":true}]}}`)
+
+	// 1. Before catalog refresh and before CLI ready: bundled Go snapshot is served and cached with 0 CLI calls.
+	first := s.modelCatalogSnapshotFor("remote-mac", macHW)
+	if first.SourceKind != "bundled" || len(first.Families) == 0 || catalogCalls.Load() != 0 {
+		t.Fatalf("before refresh: source=%q families=%d calls=%d", first.SourceKind, len(first.Families), catalogCalls.Load())
+	}
+	// Repeat open with unchanged hardware and no refreshed cache stays at 0 CLI calls.
+	s.ready.CLI.Status = "ok"
+	again := s.modelCatalogSnapshotFor("remote-mac", macHW)
+	if again.SourceKind != "bundled" || catalogCalls.Load() != 0 {
+		t.Fatalf("unchanged cache repeat: source=%q calls=%d", again.SourceKind, catalogCalls.Load())
+	}
+
+	// 2. Simulate `inferyard catalog refresh` writing catalog.bundle.json, then reopen with identical hardware.
+	if err := os.WriteFile(filepath.Join(cacheDir, "catalog.bundle.json"), []byte(`{"catalog":{"models":[]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.modelCatalogSnapshotFor("remote-mac", macHW)
+	select {
+	case <-uiApplied:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for async refreshed catalog callback")
+	}
+	refreshed := s.modelCatalogSnapshotFor("remote-mac", macHW)
+	if refreshed.SourceKind != "cache" || len(refreshed.Families) != 1 || refreshed.Families[0].ID != "refreshed-family" {
+		t.Fatalf("after refresh: expected cache/1 refreshed-family, got source=%q families=%d", refreshed.SourceKind, len(refreshed.Families))
+	}
+	if catalogCalls.Load() != 1 {
+		t.Fatalf("expected exactly 1 CLI call after refresh + repeat hit, got %d", catalogCalls.Load())
 	}
 }
