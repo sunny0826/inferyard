@@ -51,12 +51,16 @@ func (s *viewState) ensureModelCatalogUI() *modelCatalogUIState {
 	return st
 }
 
-func hardwareSnapshotHash(trimmed []byte) string {
-	if len(trimmed) == 0 {
-		return "empty"
+func hardwareSnapshotHash(trimmed []byte, cacheFingerprint string) string {
+	hwKey := "empty"
+	if len(trimmed) > 0 {
+		sum := sha256.Sum256(trimmed)
+		hwKey = hex.EncodeToString(sum[:8])
 	}
-	sum := sha256.Sum256(trimmed)
-	return hex.EncodeToString(sum[:8])
+	if cacheFingerprint == "" {
+		return hwKey
+	}
+	return hwKey + "|cache:" + cacheFingerprint
 }
 
 func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, hwHash string, trimmed []byte) {
@@ -104,7 +108,7 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 	st := s.ensureModelCatalogUI()
 	trimmed := bytes.TrimSpace(rawDeviceJSON)
 	isRemoteNode := nodeKey != "" && nodeKey != "local"
-	hwHash := hardwareSnapshotHash(trimmed)
+	hwHash := hardwareSnapshotHash(trimmed, core.CatalogCacheFingerprint())
 
 	if snap, ok := st.snapshots[nodeKey]; ok && len(snap.Families) > 0 {
 		if st.snapshotHashes[nodeKey] == hwHash || (st.snapshotHashes[nodeKey] == "" && (s.service == nil || s.preview != nil)) {

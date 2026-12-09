@@ -266,4 +266,21 @@ func TestCacheDirAndHasCachedBundle(t *testing.T) {
 	if !HasCachedBundle() {
 		t.Fatal("expected HasCachedBundle()=true when catalog.bundle.json exists")
 	}
+	fp1 := CachedBundleFingerprint()
+	if fp1 == "" {
+		t.Fatal("expected non-empty CachedBundleFingerprint() when catalog.bundle.json exists")
+	}
+	if err := os.WriteFile(bundlePath, []byte(`{"catalog":{"models":[{"id":"m1"}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fp2 := CachedBundleFingerprint()
+	if fp2 == "" || fp2 == fp1 {
+		t.Fatalf("expected fingerprint to change after catalog.bundle.json update: before=%q after=%q", fp1, fp2)
+	}
+	if err := os.Remove(bundlePath); err != nil {
+		t.Fatal(err)
+	}
+	if HasCachedBundle() || CachedBundleFingerprint() != "" {
+		t.Fatal("expected empty fingerprint after removing catalog.bundle.json")
+	}
 }

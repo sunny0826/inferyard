@@ -183,6 +183,11 @@ func decodeHardwareJSONObject(raw json.RawMessage) (map[string]any, bool) {
 	return doc, true
 }
 
+// CatalogCacheFingerprint returns the current refreshed catalog.bundle.json fingerprint, or "".
+func CatalogCacheFingerprint() string {
+	return catalog.CachedBundleFingerprint()
+}
+
 // EvaluateBundledModelCatalog evaluates the bundled root models/ catalog in pure Go when
 // hardwareJSON is a valid JSON object, models/catalog.json is readable, and no user-refreshed
 // catalog.bundle.json cache overrides the bundled catalog.
