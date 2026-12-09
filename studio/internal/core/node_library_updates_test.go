@@ -187,3 +187,82 @@ func TestRemoteDarwinVLLMPicksRemotePythonMinorWheel(t *testing.T) {
 		}
 	}
 }
+
+func TestDarwinVLLMUpdateAlignsLaggingMetalAndReleaseListFallback(t *testing.T) {
+	v34Core := map[string]any{"name": "vllm-0.34.0+cpu-cp38-abi3-macosx_11_0_arm64.whl", "browser_download_url": "https://github.com/vllm-project/vllm/releases/download/v0.34.0/vllm-0.34.0+cpu-cp38-abi3-macosx_11_0_arm64.whl", "size": 100}
+	v35Core := map[string]any{"name": "vllm-0.35.0+cpu-cp38-abi3-macosx_11_0_arm64.whl", "browser_download_url": "https://github.com/vllm-project/vllm/releases/download/v0.35.0/vllm-0.35.0+cpu-cp38-abi3-macosx_11_0_arm64.whl", "size": 100}
+	v34Metal := map[string]any{"name": "vllm_metal-0.34.0-cp312-cp312-macosx_15_0_arm64.whl", "browser_download_url": "https://github.com/vllm-project/vllm-metal/releases/download/v0.34.0/vllm_metal-0.34.0-cp312-cp312-macosx_15_0_arm64.whl", "size": 100}
+
+	t.Run("vllm ahead of vllm-metal aligns to lagging tag", func(t *testing.T) {
+		exactRoutes := map[string]any{
+			"/repos/vllm-project/vllm/releases/latest":       map[string]any{"tag_name": "v0.35.0", "assets": []any{v35Core}},
+			"/repos/vllm-project/vllm-metal/releases/latest": map[string]any{"tag_name": "v0.34.0", "assets": []any{v34Metal}},
+			"/repos/vllm-project/vllm/releases/tags/v0.34.0": map[string]any{"tag_name": "v0.34.0", "assets": []any{v34Core}},
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if body, ok := exactRoutes[r.URL.Path]; ok {
+				_ = json.NewEncoder(w).Encode(body)
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		svc, _, _, _ := newTestNodeEnv(t, "node-vllm-lag", "darwin/arm64", func(p *mockNodePeer) {
+			p.responses[remote.MethodNodeAssetsScan] = nodeScanPayload(nil, []map[string]any{
+				{"path": "/Users/mac/engines/vllm/installation.json", "family": "vllm", "version": "0.31.0+cpu", "install_mode": "managed_venv", "python": "3.12", "managed": true, "deletable": true, "modified_ns": 100},
+			})
+		})
+		waitForRemoteNodeState(t, svc, "node-vllm-lag", func(s NodeSnapshot) bool {
+			return s.AssetsSnapshot.Parsed != nil && len(s.AssetsSnapshot.Parsed.Engines) == 1
+		})
+		svc.engineUpdater.opts.GitHubAPIBase, svc.engineUpdater.opts.AllowInsecureHTTP = srv.URL, true
+
+		status, apiErr := svc.CheckNodeEngineUpdates(context.Background(), "node-vllm-lag")
+		mustAPI(t, apiErr)
+		info := status.Updates["vllm · 0.31.0+cpu"]
+		if !info.HasUpdate || !info.CanOneClickUpdate() || strings.TrimPrefix(info.LatestVersion, "v") != "0.34.0" || len(info.WheelURLs) != 2 {
+			t.Fatalf("expected aligned v0.34.0 one-click update, got %+v", info)
+		}
+	})
+
+	t.Run("latest release missing wheels falls back to previous matched release", func(t *testing.T) {
+		exactRoutes := map[string]any{
+			"/repos/vllm-project/vllm/releases/latest":       map[string]any{"tag_name": "v0.35.0", "assets": []any{v35Core}},
+			"/repos/vllm-project/vllm-metal/releases/latest": map[string]any{"tag_name": "v0.35.0", "assets": []any{}},
+			"/repos/vllm-project/vllm/releases": []any{
+				map[string]any{"tag_name": "v0.35.0", "assets": []any{v35Core}},
+				map[string]any{"tag_name": "v0.34.0", "assets": []any{v34Core}},
+			},
+			"/repos/vllm-project/vllm-metal/releases": []any{
+				map[string]any{"tag_name": "v0.35.0", "assets": []any{}},
+				map[string]any{"tag_name": "v0.34.0", "assets": []any{v34Metal}},
+			},
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if body, ok := exactRoutes[r.URL.Path]; ok {
+				_ = json.NewEncoder(w).Encode(body)
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		svc, _, _, _ := newTestNodeEnv(t, "node-vllm-list", "darwin/arm64", func(p *mockNodePeer) {
+			p.responses[remote.MethodNodeAssetsScan] = nodeScanPayload(nil, []map[string]any{
+				{"path": "/Users/mac/engines/vllm/installation.json", "family": "vllm", "version": "0.31.0+cpu", "install_mode": "managed_venv", "python": "3.12", "managed": true, "deletable": true, "modified_ns": 100},
+			})
+		})
+		waitForRemoteNodeState(t, svc, "node-vllm-list", func(s NodeSnapshot) bool {
+			return s.AssetsSnapshot.Parsed != nil && len(s.AssetsSnapshot.Parsed.Engines) == 1
+		})
+		svc.engineUpdater.opts.GitHubAPIBase, svc.engineUpdater.opts.AllowInsecureHTTP = srv.URL, true
+
+		status, apiErr := svc.CheckNodeEngineUpdates(context.Background(), "node-vllm-list")
+		mustAPI(t, apiErr)
+		info := status.Updates["vllm · 0.31.0+cpu"]
+		if !info.HasUpdate || !info.CanOneClickUpdate() || strings.TrimPrefix(info.LatestVersion, "v") != "0.34.0" {
+			t.Fatalf("expected fallback to v0.34.0 with wheels, got %+v", info)
+		}
+	})
+}

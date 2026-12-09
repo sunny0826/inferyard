@@ -17,6 +17,19 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
+const devHostStateEnv = "INFERYARD_DEV_HOST_STATE_PATH"
+
+func init() {
+	applyDevelopmentOptions = func(o *core.Options) {
+		if o == nil || o.HostStatePath != "" {
+			return
+		}
+		if raw := strings.TrimSpace(os.Getenv(devHostStateEnv)); raw != "" {
+			o.HostStatePath = filepath.Clean(raw)
+		}
+	}
+}
+
 type devStatusReporter struct {
 	path string
 }

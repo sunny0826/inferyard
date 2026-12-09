@@ -86,7 +86,7 @@ final class PreviewUITests: StudioUITestCase {
         let catalogSearch = app.textFields["搜索可下载模型、架构或引擎…"].firstMatch
         expectExists(catalogSearch, timeout: 5)
         catalogSearch.click()
-        catalogSearch.typeText("Qwen3-0.6B")
+        typeLiteralText(catalogSearch, "Qwen3-0.6B")
         click("对比 Qwen3-0.6B 的 2 个变体")
         click("Q8_0 llama-cpp")
         click("下载此模型 · model-qwen3-0.6b-q8")
@@ -260,14 +260,24 @@ final class PreviewUITests: StudioUITestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "操作失败（")).firstMatch.exists)
         keepScreenshot("First use with no local assets")
         click("前往总览")
-        expectText("推荐配置")
+        expectText("为你推荐 · 本机")
+        expectText("本机 #1 首选推荐")
         click("引擎")
         expectText("PolyStrata")
         XCTAssertFalse(text("Windows x64").exists)
         XCTAssertFalse(text("Linux x64").exists)
         keepScreenshot("Recommendations for this Mac")
+        click("安装 · mlx-lm")
         click("总览")
-        click("下载推荐配置")
+        let spotlightDownload = contentScrollView.buttons.matching(
+            NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "下载此模型 · ", "下载此模型 · ")
+        ).firstMatch
+        wait("spotlight primary download CTA is enabled", timeout: 10) {
+            spotlightDownload.exists && spotlightDownload.isEnabled
+        }
+        revealInContent(spotlightDownload)
+        spotlightDownload.click()
+        expectText("就绪", timeout: 15)
         switchWorkspace("测评工作区")
         let engineTrigger = app.popUpButtons["引擎"].firstMatch
         wait("downloaded engine becomes selectable", timeout: 15) {

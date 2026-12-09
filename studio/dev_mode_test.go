@@ -8,7 +8,19 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"inferyard/studio/internal/core"
 )
+
+func TestDevelopmentHostStateEnvOverride(t *testing.T) {
+	want := filepath.Join(t.TempDir(), "host", "host-state.json")
+	t.Setenv(devHostStateEnv, want)
+	var opts core.Options
+	applyDevelopmentOptions(&opts)
+	if opts.HostStatePath != want {
+		t.Fatalf("HostStatePath = %q, want %q", opts.HostStatePath, want)
+	}
+}
 
 func TestDevelopmentBindingsReadOnlyAssets(t *testing.T) {
 	tmp := t.TempDir()

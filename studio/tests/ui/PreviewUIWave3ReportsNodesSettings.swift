@@ -75,16 +75,20 @@ extension PreviewUITests {
         wait("remote log drawer closes", timeout: 5) { !logEntry.exists }
 
         selectScene("远端 · 模型与引擎")
-        expectExists(app.radioButtons["选择推荐方案 · polystrata-qwen38-coder-iq1-m"], timeout: 5)
-        expectExists(app.buttons["一键安装并下载到 Win-RTX4090"], timeout: 5)
+        expectText("为你推荐 · Win-RTX4090")
+        expectText("本机 #1 首选推荐")
+        let remoteSpotCTA = contentScrollView.buttons.matching(
+            NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "下载此模型 · ", "下载此模型 · ")
+        ).firstMatch
+        expectExists(remoteSpotCTA, timeout: 5)
         click("模型")
-        expectTextContaining("全显存运行")
+        expectText("最佳")
 
         selectScene("机器 · 机器配置与离线快照")
         let nameField = app.textFields["显示名称"].firstMatch
         expectExists(nameField, timeout: 5)
         nameField.click()
-        nameField.typeText("-v2")
+        typeLiteralText(nameField, "-v2")
         let saveNameBtn = app.buttons["保存名称"].firstMatch
         expectExists(saveNameBtn, timeout: 5)
         keepScreenshot("Remote node configuration drawer")

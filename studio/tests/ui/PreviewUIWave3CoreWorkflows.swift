@@ -62,7 +62,7 @@ extension PreviewUITests {
         let presetField = app.textFields["预设名称"].firstMatch
         expectExists(presetField, timeout: 5)
         presetField.click()
-        presetField.typeText("Fast-Preset")
+        typeLiteralText(presetField, "Fast-Preset")
         let savePresetBtn = app.buttons["保存"].firstMatch
         expectExists(savePresetBtn, timeout: 5)
         if !savePresetBtn.isEnabled {

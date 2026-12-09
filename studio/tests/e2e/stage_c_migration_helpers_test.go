@@ -382,14 +382,15 @@ func cleanupCandidateFromMigrationFile(stateDir string) {
 	if err != nil {
 		return
 	}
-	var doc map[string]any
+	var doc struct {
+		CandidatePID        int64 `json:"candidate_pid"`
+		CandidateStartTicks int64 `json:"candidate_start_ticks"`
+	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return
 	}
-	pidF, okP := doc["candidate_pid"].(float64)
-	ticksF, okT := doc["candidate_start_ticks"].(float64)
-	if okP && okT && pidF > 0 && ticksF > 0 {
-		terminateVerifiedPID(int64(pidF), int64(ticksF), 2*time.Second)
+	if doc.CandidatePID > 0 && doc.CandidateStartTicks > 0 {
+		terminateVerifiedPID(doc.CandidatePID, doc.CandidateStartTicks, 2*time.Second)
 	}
 }
 

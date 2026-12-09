@@ -59,17 +59,15 @@ func TestInferyarddRejectsTestOnlyFlagsAndMissingRequiredArgs(t *testing.T) {
 }
 
 func TestBareSocketFlagConsistentUnderStateDirEnv(t *testing.T) {
-	var stateDir string
+	base := "/tmp"
 	if runtime.GOOS == "windows" {
-		stateDir = t.TempDir()
-	} else {
-		var err error
-		stateDir, err = os.MkdirTemp("/tmp", "iyd-cli-*")
-		if err != nil {
-			t.Fatalf("mkdir short temp dir: %v", err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+		base = ""
 	}
+	stateDir, err := os.MkdirTemp(base, "iyd-cli-*")
+	if err != nil {
+		t.Fatalf("mkdir short temp dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
 	t.Setenv("INFERYARD_NODE_STATE_DIR", stateDir)
 	t.Setenv("INFERYARD_NODE_SOCKET", "")
 

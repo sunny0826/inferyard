@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -199,4 +201,42 @@ func TestRecommendCatalogSpotlightBalancedFillAndPassRate(t *testing.T) {
 			t.Fatalf("side_picks[%d].Role = %q, want %q (all=%+v)", i, snap.Spotlight.SidePicks[i].Role, role, snap.Spotlight.SidePicks)
 		}
 	}
+}
+
+func TestFindModelsDirFromBundleAndDeepExecutable(t *testing.T) {
+	t.Run("app bundle Resources/models when cwd is root", func(t *testing.T) {
+		root := t.TempDir()
+		bundleModels := filepath.Join(root, "PreviewHost.app", "Contents", "Resources", "models")
+		if err := os.MkdirAll(bundleModels, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bundleModels, "catalog.json"), []byte(`{"models":[]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		exe := filepath.Join(root, "PreviewHost.app", "Contents", "MacOS", "PreviewHost")
+		if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := findModelsDirFrom(string(filepath.Separator), exe); got != bundleModels {
+			t.Fatalf("findModelsDirFrom(/, bundle exe) = %q, want %q", got, bundleModels)
+		}
+	})
+
+	t.Run("9-level deep DerivedData PreviewHost executable walks up to repo models", func(t *testing.T) {
+		repo := t.TempDir()
+		repoModels := filepath.Join(repo, "models")
+		if err := os.MkdirAll(repoModels, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repoModels, "catalog.json"), []byte(`{"models":[]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		exe := filepath.Join(repo, "studio", "build", "ui-derived-data", "Build", "Products", "Debug", "PreviewHost.app", "Contents", "MacOS", "PreviewHost")
+		if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := findModelsDirFrom(string(filepath.Separator), exe); got != repoModels {
+			t.Fatalf("findModelsDirFrom(/, 9-level exe) = %q, want %q", got, repoModels)
+		}
+	})
 }

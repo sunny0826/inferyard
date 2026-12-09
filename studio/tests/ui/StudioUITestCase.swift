@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @MainActor
@@ -34,6 +35,10 @@ class StudioUITestCase: XCTestCase {
         app.launchEnvironment["MYGO_LOCALE"] = "zh-Hans"
         if let pythonPathEnvKey, let pythonPath = env[pythonPathEnvKey], !pythonPath.isEmpty {
             app.launchEnvironment["PYTHONPATH"] = pythonPath
+            if let hostDir = pythonPath.split(separator: ":").first.map(String.init),
+               FileManager.default.fileExists(atPath: (hostDir as NSString).appendingPathComponent("sitecustomize.py")) {
+                app.launchEnvironment["INFERYARD_DEV_HOST_STATE_PATH"] = (hostDir as NSString).appendingPathComponent("host-state.json")
+            }
         }
         for key in extraEnvKeys {
             if let value = env[key], !value.isEmpty { app.launchEnvironment[key] = value }
@@ -138,6 +143,34 @@ class StudioUITestCase: XCTestCase {
             guard btn.exists && btn.isHittable else { break }
             btn.click()
         }
+    }
+
+    func typeLiteralText(_ element: XCUIElement, _ value: String) {
+        let pb = NSPasteboard.general
+        let savedItems = (pb.pasteboardItems ?? []).map { item in
+            item.types.compactMap { t in item.data(forType: t).map { (t, $0) } }
+        }
+        defer {
+            pb.clearContents()
+            let restored: [NSPasteboardItem] = savedItems.compactMap { pairs in
+                guard !pairs.isEmpty else { return nil }
+                let item = NSPasteboardItem()
+                for (t, d) in pairs { item.setData(d, forType: t) }
+                return item
+            }
+            if !restored.isEmpty { pb.writeObjects(restored) }
+        }
+        pb.clearContents()
+        pb.setString(value, forType: .string)
+        element.typeKey("v", modifierFlags: .command)
+        if poll(timeout: 1.5, condition: { (element.value as? String)?.contains(value) == true }) { return }
+        let editMenu = app.menuBarItems.matching(NSPredicate(format: "title IN %@", ["编辑", "Edit"])).firstMatch
+        if editMenu.exists {
+            editMenu.click()
+            let pasteItem = editMenu.menuItems["paste:"].firstMatch
+            if pasteItem.exists { pasteItem.click() }
+        }
+        wait("Field receives literal text \(value)", timeout: 5) { (element.value as? String)?.contains(value) == true }
     }
 
     func closeDrawer(closeLabel: String, markerText: String) {
@@ -262,6 +295,7 @@ class StudioUITestCase: XCTestCase {
         if !menu.isHittable { dismissFloatingNotificationsIfPresent() }
         let list = app.scrollViews[menuLabel].firstMatch
         if !list.exists { menu.click() }
+        if !poll(timeout: 2.0, condition: { list.exists }) && !list.exists { menu.click() }
         expectExists(list, timeout: 10)
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         let rowItem = list.tableRows.matching(predicate).firstMatch

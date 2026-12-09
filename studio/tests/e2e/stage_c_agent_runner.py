@@ -59,7 +59,7 @@ def _record_command(commands_file: Path, command: list[str]) -> None:
     commands_file.write_text(json.dumps(recorded), encoding="utf-8")
 
 
-def _make_isolated_runner(autostart_dir: Path):
+def _make_isolated_runner(autostart_dir: Path, *, execute_fallback: bool = False):
     reg_file = autostart_dir / "windows_run.json"
     commands_file = autostart_dir / "commands.json"
     fallback_script = (autostart_dir / "start-agent.sh").resolve()
@@ -104,7 +104,11 @@ def _make_isolated_runner(autostart_dir: Path):
         ]:
             return subprocess.CompletedProcess(command, 0, "", "")
         if len(command) == 1 and Path(command[0]).resolve() == fallback_script:
-            return subprocess.run(command, check=check, capture_output=True, text=True, timeout=timeout)
+            if execute_fallback:
+                return subprocess.run(
+                    command, check=check, capture_output=True, text=True, timeout=timeout
+                )
+            return subprocess.CompletedProcess(command, 0, "", "")
         if check:
             raise RuntimeError(f"unexpected system autostart command in E2E: {command!r}")
         return subprocess.CompletedProcess(command, 0, "", "")
@@ -126,7 +130,9 @@ def _build_autostart(
     elif system == "Linux":
         directories["fallback"] = autostart_dir
 
-    runner = _make_isolated_runner(autostart_dir)
+    runner = _make_isolated_runner(
+        autostart_dir, execute_fallback=(autostart_mode == "background_script")
+    )
     reg_key = r"HKCU\Software\InferYardStageCE2EIsolated" if system == "Windows" else None
     mgr = AutostartManager(
         state_dir,

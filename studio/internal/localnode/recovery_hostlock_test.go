@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -272,9 +273,16 @@ func TestRealInferyarddKill9WALRecoveryAndCLICommands(t *testing.T) {
 	}
 	waitProcessGone(t, started.PID, started.StartTicks, 3*time.Second)
 
-	// Shut down daemon #2 cleanly via SIGTERM.
-	_ = cmd2.Process.Signal(syscall.SIGTERM)
-	if err := cmd2.Wait(); err != nil {
-		t.Fatalf("daemon #2 graceful shutdown failed: %v", err)
+	// Shut down daemon #2 cleanly (POSIX SIGTERM; Windows Process.Signal only supports Kill).
+	if runtime.GOOS == "windows" {
+		if err := cmd2.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Fatalf("daemon #2 kill failed: %v", err)
+		}
+		_ = cmd2.Wait()
+	} else {
+		_ = cmd2.Process.Signal(syscall.SIGTERM)
+		if err := cmd2.Wait(); err != nil {
+			t.Fatalf("daemon #2 graceful shutdown failed: %v", err)
+		}
 	}
 }

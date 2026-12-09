@@ -26,6 +26,8 @@ var studioVersionRaw string
 //go:embed resources/icon.png
 var appIconPNG []byte
 
+var applyDevelopmentOptions = func(*core.Options) {}
+
 func main() {
 	os.Exit(runMain())
 }
@@ -151,7 +153,9 @@ func runMain() (exitCode int) {
 		log.Print(err)
 		return 2
 	}
-	service, err := core.New(ctx, core.Options{Paths: boundPaths})
+	coreOpts := core.Options{Paths: boundPaths}
+	applyDevelopmentOptions(&coreOpts)
+	service, err := core.New(ctx, coreOpts)
 	if err != nil {
 		log.Print(err)
 		return 1

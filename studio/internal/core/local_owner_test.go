@@ -36,10 +36,11 @@ func TestLocalOwnerHelperProcess(t *testing.T) {
 
 func stageBShortTempDir(t *testing.T) string {
 	t.Helper()
+	base := "/tmp"
 	if runtime.GOOS == "windows" {
-		return t.TempDir()
+		base = ""
 	}
-	dir, err := os.MkdirTemp("/tmp", "iyd-b2-*")
+	dir, err := os.MkdirTemp(base, "iyd-b2-*")
 	must(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
