@@ -36,7 +36,7 @@ func (a *Agent) handleAssetDelete(rawParams json.RawMessage) (any, *remote.RPCEr
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if hasActiveJobsOnDisk(a.creds.StateDir) {
+	if a.hasActiveJobs() {
 		return nil, &remote.RPCError{Code: "run_active", Message: "benchmark run is active on this node"}
 	}
 	target, owner, rpcErr := validateAssetDeleteRequest(params, a.creds.StateDir)
@@ -69,7 +69,7 @@ func (a *Agent) handleWorkspaceClean(rawParams json.RawMessage) (any, *remote.RP
 	if _, hasTarget := params["target"]; !hasTarget {
 		return a.handleManagedWorkspaceClean()
 	}
-	if hasActiveJobsOnDisk(a.creds.StateDir) {
+	if a.hasActiveJobs() {
 		return nil, &remote.RPCError{Code: "run_active", Message: "benchmark run is active on this node"}
 	}
 	return a.handleTargetedWorkspaceClean(params["target"])

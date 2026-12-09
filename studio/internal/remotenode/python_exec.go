@@ -1,6 +1,9 @@
 package remotenode
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -8,19 +11,39 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"inferyard/studio/internal/remote"
 )
 
-const pythonEnvVar = "INFERYARD_PYTHON"
+const (
+	pythonEnvVar        = "INFERYARD_PYTHON"
+	rpcWorkerFramePrefx = "\x1eINFERYARD_RPC:"
+)
 
 // ErrPythonRuntimeUnavailable indicates no usable local Python interpreter could be resolved.
 var ErrPythonRuntimeUnavailable = errors.New("python runtime unavailable")
+
+// PythonExecOptions configures local Python interpreter discovery for stateless CLI and worker calls.
+type PythonExecOptions struct {
+	StateDir               string
+	PythonExecutable       string
+	ConfigPythonExecutable string
+	UVPath                 string
+	Env                    []string
+}
+
+type oneShotRPCEnvelope struct {
+	OK     bool             `json:"ok"`
+	Result json.RawMessage  `json:"result"`
+	Error  *remote.RPCError `json:"error"`
+}
 
 // ResolvePythonExecutable resolves the local Python interpreter in priority order:
 //  1. Explicit opts.PythonExecutable
 //  2. "python_executable" in <state_dir>/migration.json or <state_dir>/agent_config.json
 //  3. INFERYARD_PYTHON environment variable
 //  4. uv_path / sibling venv candidates or python3 / python on PATH
-func ResolvePythonExecutable(opts PythonRPCBridgeOptions) (string, error) {
+func ResolvePythonExecutable(opts PythonExecOptions) (string, error) {
 	if explicit := strings.TrimSpace(opts.PythonExecutable); explicit != "" {
 		if resolved, ok := resolveExecutablePath(explicit); ok {
 			return resolved, nil
@@ -43,7 +66,70 @@ func ResolvePythonExecutable(opts PythonRPCBridgeOptions) (string, error) {
 	return "", fmt.Errorf("%w: no usable python executable found", ErrPythonRuntimeUnavailable)
 }
 
-func resolveRecordedPython(opts PythonRPCBridgeOptions) (string, bool) {
+func runOneShotPythonWorker(
+	ctx context.Context, opts PythonExecOptions, action string, payload any,
+) (json.RawMessage, *remote.RPCError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
+	}
+	pythonExe, err := ResolvePythonExecutable(opts)
+	if err != nil {
+		return nil, &remote.RPCError{Code: "python_runtime_unavailable", Message: err.Error()}
+	}
+	rawIn, err := json.Marshal(payload)
+	if err != nil {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: err.Error()}
+	}
+	cmd := exec.CommandContext(ctx, pythonExe, "-P", "-u", "-m", "inferyard.node.rpc_workers", action)
+	cmd.Env = statelessPythonEnv(opts.Env)
+	cmd.Stdin = bytes.NewReader(rawIn)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
+	}
+	env, parsed := parseOneShotWorkerFrame(stdout.Bytes())
+	if parsed {
+		if !env.OK {
+			if env.Error != nil {
+				return nil, env.Error
+			}
+			return nil, &remote.RPCError{Code: "operation_failed", Message: "worker failed"}
+		}
+		return env.Result, nil
+	}
+	if runErr != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = runErr.Error()
+		}
+		return nil, &remote.RPCError{Code: "operation_failed", Message: msg}
+	}
+	return nil, &remote.RPCError{Code: "operation_failed", Message: "invalid worker response"}
+}
+
+func parseOneShotWorkerFrame(stdout []byte) (oneShotRPCEnvelope, bool) {
+	prefix := []byte(rpcWorkerFramePrefx)
+	lines := bytes.Split(stdout, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := bytes.TrimSuffix(lines[i], []byte("\r"))
+		if !bytes.HasPrefix(line, prefix) {
+			continue
+		}
+		var env oneShotRPCEnvelope
+		if json.Unmarshal(bytes.TrimPrefix(line, prefix), &env) == nil {
+			return env, true
+		}
+	}
+	return oneShotRPCEnvelope{}, false
+}
+
+func resolveRecordedPython(opts PythonExecOptions) (string, bool) {
 	if opts.StateDir != "" {
 		migPath := filepath.Join(opts.StateDir, MigrationFileName)
 		if migPy := readJSONStringField(migPath, "python_executable"); migPy != "" {
@@ -68,7 +154,7 @@ func resolveRecordedPython(opts PythonRPCBridgeOptions) (string, bool) {
 	return "", false
 }
 
-func fallbackPythonCandidates(opts PythonRPCBridgeOptions) []string {
+func fallbackPythonCandidates(opts PythonExecOptions) []string {
 	candidates := make([]string, 0, 12)
 	uvPath := strings.TrimSpace(opts.UVPath)
 	if uvPath == "" && opts.StateDir != "" {
@@ -126,49 +212,34 @@ func uvToolVenvCandidates() []string {
 	return out
 }
 
-func venvPythonPaths(venvRoot string) []string {
+func venvPythonPaths(venvDir string) []string {
 	if runtime.GOOS == "windows" {
-		return []string{filepath.Join(venvRoot, "Scripts", "python.exe")}
+		return []string{filepath.Join(venvDir, "Scripts", "python.exe")}
 	}
 	return []string{
-		filepath.Join(venvRoot, "bin", "python3"),
-		filepath.Join(venvRoot, "bin", "python"),
+		filepath.Join(venvDir, "bin", "python3"),
+		filepath.Join(venvDir, "bin", "python"),
 	}
 }
 
 func resolveExecutablePath(candidate string) (string, bool) {
-	trimmed := strings.TrimSpace(candidate)
-	if trimmed == "" {
-		return "", false
-	}
-	if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
-		expanded, err := expandUserPath(trimmed)
+	if strings.ContainsRune(candidate, os.PathSeparator) || (runtime.GOOS == "windows" && strings.ContainsRune(candidate, '/')) {
+		info, err := os.Stat(candidate)
+		if err != nil || info.IsDir() {
+			return "", false
+		}
+		if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+			return "", false
+		}
+		abs, err := filepath.Abs(candidate)
 		if err != nil {
-			return "", false
+			return candidate, true
 		}
-		trimmed = expanded
+		return abs, true
 	}
-	if filepath.IsAbs(trimmed) || strings.ContainsAny(trimmed, `/\`) {
-		abs, err := filepath.Abs(trimmed)
-		if err != nil || !isRunnableFile(abs) {
-			return "", false
-		}
-		return filepath.Clean(abs), true
-	}
-	found, err := exec.LookPath(trimmed)
-	if err != nil || !isRunnableFile(found) {
+	resolved, err := exec.LookPath(candidate)
+	if err != nil {
 		return "", false
 	}
-	return found, true
-}
-
-func isRunnableFile(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		return true
-	}
-	return info.Mode()&0o111 != 0
+	return resolved, true
 }

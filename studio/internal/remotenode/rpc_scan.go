@@ -30,13 +30,13 @@ func (a *Agent) runStatelessPythonCLI(
 	if ctx.Err() != nil {
 		return cliCommandEnvelope{}, 0, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
 	}
-	pythonExe, err := ResolvePythonExecutable(a.bridgeOpts())
+	pythonExe, err := ResolvePythonExecutable(a.pythonOpts())
 	if err != nil {
 		return cliCommandEnvelope{}, 0, &remote.RPCError{Code: "python_runtime_unavailable", Message: err.Error()}
 	}
 	cmdArgs := append([]string{"-m", "inferyard"}, args...)
 	cmd := exec.CommandContext(ctx, pythonExe, cmdArgs...)
-	cmd.Env = statelessPythonEnv(a.bridgeOpts().Env)
+	cmd.Env = statelessPythonEnv(a.pythonOpts().Env)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -94,11 +94,8 @@ func parseCLIEnvelope(stdout []byte) (cliCommandEnvelope, error) {
 	return cliCommandEnvelope{}, errors.New("invalid CLI JSON envelope")
 }
 
-func (a *Agent) bridgeOpts() PythonRPCBridgeOptions {
-	if a.bridge != nil {
-		return a.bridge.opts
-	}
-	return PythonRPCBridgeOptions{
+func (a *Agent) pythonOpts() PythonExecOptions {
+	return PythonExecOptions{
 		StateDir:               a.creds.StateDir,
 		PythonExecutable:       a.opts.PythonExecutable,
 		ConfigPythonExecutable: a.creds.Config.PythonExecutable,

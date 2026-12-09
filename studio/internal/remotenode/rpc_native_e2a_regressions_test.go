@@ -15,7 +15,7 @@ import (
 
 func TestNativeE2ARound1Regressions(t *testing.T) {
 	t.Run("model_roots resolves symlink before parent traversal and rejects array params", func(t *testing.T) {
-		_, agent, peer := startNativeAgentForTest(t, "")
+		_, _, peer := startNativeAgentForTest(t, "")
 		base := t.TempDir()
 		actualChild := filepath.Join(base, "actual", "child")
 		if err := os.MkdirAll(actualChild, 0o755); err != nil {
@@ -42,9 +42,6 @@ func TestNativeE2ARound1Regressions(t *testing.T) {
 		}
 		if err := peer.Call(context.Background(), remote.MethodReportList, []any{}, &got); !errors.As(err, &rpcErr) || rpcErr.Code != "invalid_params" {
 			t.Fatalf("expected invalid_params for array params on report.list, got %v", err)
-		}
-		if agent.bridge.IsRunning() {
-			t.Fatal("unexpected persistent bridge start")
 		}
 	})
 
@@ -141,7 +138,7 @@ func TestNativeE2ARound1Regressions(t *testing.T) {
 		}
 		t.Chdir(cwdDir)
 
-		h, agent, peer := startNativeAgentForTest(t, py)
+		h, _, peer := startNativeAgentForTest(t, py)
 		var dev map[string]any
 		if err := peer.Call(context.Background(), remote.MethodNodeDeviceCheck, map[string]any{
 			"models_roots": []string{},
@@ -174,9 +171,6 @@ func TestNativeE2ARound1Regressions(t *testing.T) {
 		}
 		if models, _ := scan["models"].([]any); len(models) != 1 {
 			t.Fatalf("expected 1 model from cwd-relative models_roots in assets.scan, got %+v", scan["models"])
-		}
-		if agent.bridge.IsRunning() {
-			t.Fatal("unexpected persistent bridge start")
 		}
 	})
 }

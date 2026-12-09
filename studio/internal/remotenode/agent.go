@@ -53,15 +53,16 @@ type AgentOptions struct {
 // standalone service receipts without restarting them, serves RPCs, and dials
 // on-demand Tunnel v1 streams.
 type Agent struct {
-	opts        AgentOptions
-	creds       *Credentials
-	hubAddrs    []string
-	receipts    *ReceiptStore
-	tunnels     *tunnelTracker
-	downloads   *DownloadManager
-	bridge      *PythonRPCBridge
-	rootsMu     sync.Mutex
-	workspaceMu sync.Mutex
+	opts           AgentOptions
+	creds          *Credentials
+	hubAddrs       []string
+	receipts       *ReceiptStore
+	services       *ServiceManager
+	jobs           *JobManager
+	tunnels        *tunnelTracker
+	downloads      *DownloadManager
+	rootsMu        sync.Mutex
+	workspaceMu    sync.Mutex
 	eventCh        chan remote.ControlV2Frame
 	superseded     atomic.Bool
 	jobsReconciled atomic.Bool
@@ -101,15 +102,9 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		eventCh:     make(chan remote.ControlV2Frame, 256),
 		migrationID: migID,
 	}
-	agent.bridge = NewPythonRPCBridge(PythonRPCBridgeOptions{
-		StateDir:               creds.StateDir,
-		PythonExecutable:       opts.PythonExecutable,
-		ConfigPythonExecutable: creds.Config.PythonExecutable,
-		UVPath:                 creds.Config.UVPath,
-		OnEvent:                agent.enqueueEvent,
-		OnExit:                 agent.onBridgeExit,
-	})
-	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.enqueueEvent, agent.bridgeOpts, &agent.workspaceMu)
+	agent.services = newServiceManager(creds.StateDir, receipts, agent.enqueueEvent, agent.pythonOpts)
+	agent.jobs = newJobManager(creds.StateDir, agent.enqueueEvent, agent.pythonOpts)
+	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.hasActiveJobs, agent.enqueueEvent, agent.pythonOpts, &agent.workspaceMu)
 	return agent, nil
 }
 
@@ -123,11 +118,11 @@ func (a *Agent) StateDir() string { return a.creds.StateDir }
 func (a *Agent) AdoptedServices() []remote.AdoptedServiceInfo { return a.receipts.AdoptedServices() }
 
 // ListServices returns discovered standalone service records with live status.
-func (a *Agent) ListServices() []ServiceRecord { return a.receipts.ListServices() }
+func (a *Agent) ListServices() []ServiceRecord { return a.services.List() }
 
 // StopService stops a verified-alive standalone service (fail-closed on identity mismatch).
 func (a *Agent) StopService(ctx context.Context, serviceID string, timeout time.Duration) (ServiceRecord, error) {
-	return a.receipts.StopService(ctx, serviceID, timeout)
+	return a.services.Stop(ctx, serviceID, timeout)
 }
 
 // AllowsTunnelPort reports whether a reverse tunnel to port is permitted.
@@ -146,7 +141,12 @@ func (a *Agent) Run(ctx context.Context) error {
 		if a.downloads != nil {
 			a.downloads.Close()
 		}
-		_ = a.bridge.Close()
+		if a.jobs != nil {
+			a.jobs.Close()
+		}
+		if a.services != nil {
+			a.services.Close()
+		}
 	}()
 	defer func() {
 		if a.superseded.Load() {

@@ -34,33 +34,39 @@ var (
 
 // ServiceRecord mirrors the JSON fields written by Python ServiceSupervisor's receipt.json.
 type ServiceRecord struct {
-	ServiceID               string  `json:"service_id"`
-	Status                  string  `json:"status"`
-	State                   string  `json:"state"`
-	PID                     int64   `json:"pid"`
-	StartTicks              int64   `json:"start_ticks"`
-	Port                    int     `json:"port"`
-	RequestedPort           int     `json:"requested_port,omitempty"`
-	LogPath                 string  `json:"log_path,omitempty"`
-	StartedAt               string  `json:"started_at,omitempty"`
-	FinishedAt              *string `json:"finished_at,omitempty"`
-	EndpointURL             string  `json:"endpoint_url,omitempty"`
-	Endpoint                string  `json:"endpoint,omitempty"`
-	Model                   string  `json:"model,omitempty"`
-	ModelName               string  `json:"model_name,omitempty"`
-	Engine                  string  `json:"engine,omitempty"`
-	EngineName              string  `json:"engine_name,omitempty"`
-	EnginePath              string  `json:"engine_path,omitempty"`
-	Family                  string  `json:"family,omitempty"`
-	Adapter                 string  `json:"adapter,omitempty"`
-	ContextSize             *int    `json:"context_size,omitempty"`
+	ServiceID               string          `json:"service_id"`
+	Status                  string          `json:"status"`
+	State                   string          `json:"state"`
+	PID                     int64           `json:"pid"`
+	StartTicks              int64           `json:"start_ticks"`
+	Port                    int             `json:"port"`
+	RequestedPort           int             `json:"requested_port,omitempty"`
+	LogPath                 string          `json:"log_path,omitempty"`
+	StartedAt               string          `json:"started_at,omitempty"`
+	FinishedAt              *string         `json:"finished_at,omitempty"`
+	EndpointURL             string          `json:"endpoint_url,omitempty"`
+	Endpoint                string          `json:"endpoint,omitempty"`
+	Model                   string          `json:"model,omitempty"`
+	ModelName               string          `json:"model_name,omitempty"`
+	Engine                  string          `json:"engine,omitempty"`
+	EngineName              string          `json:"engine_name,omitempty"`
+	EnginePath              string          `json:"engine_path,omitempty"`
+	Family                  string          `json:"family,omitempty"`
+	Adapter                 string          `json:"adapter,omitempty"`
+	ContextSize             *int            `json:"context_size,omitempty"`
 	LanAccess               bool            `json:"lan_access,omitempty"`
+	GPULayers               *int            `json:"gpu_layers,omitempty"`
+	Threads                 *int            `json:"threads,omitempty"`
+	ExtraArgs               []string        `json:"extra_args,omitempty"`
 	Command                 json.RawMessage `json:"command,omitempty"`
+	ReadyTimeout            float64         `json:"ready_timeout,omitempty"`
 	ServedModel             string          `json:"served_model,omitempty"`
-	MemoryBytes             *int64  `json:"memory_bytes,omitempty"`
-	ExitCode                *int    `json:"exit_code,omitempty"`
-	Crashed                 bool    `json:"crashed"`
-	ForcedTerminationReason *string `json:"forced_termination_reason,omitempty"`
+	MemoryBytes             *int64          `json:"memory_bytes,omitempty"`
+	ExitCode                *int            `json:"exit_code,omitempty"`
+	Crashed                 bool            `json:"crashed"`
+	Error                   string          `json:"error,omitempty"`
+	LogTail                 []string        `json:"log_tail,omitempty"`
+	ForcedTerminationReason *string         `json:"forced_termination_reason,omitempty"`
 }
 
 // ReceiptStoreOptions configures standalone service receipt adoption.
@@ -201,32 +207,97 @@ func (s *ReceiptStore) StopService(ctx context.Context, serviceID string, timeou
 	return s.persistStoppedReceipt(receiptPath, rec)
 }
 
+func (s *ReceiptStore) verifiedProcessGroup(pid int64) int64 {
+	if pgid, err := proctree.ReadGroup(pid); err == nil && pgid == pid {
+		return pgid
+	}
+	return 0
+}
+
 func (s *ReceiptStore) terminateVerifiedProcess(ctx context.Context, pid, ticks int64, timeout time.Duration) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := s.signalPID(pid, syscall.SIGTERM); err != nil {
-		if !s.isLiveIdentity(pid, ticks) {
-			return nil
-		}
-		return fmt.Errorf("signal service pid %d: %w", pid, err)
-	}
-	if s.waitUntilExited(ctx, pid, ticks, timeout) {
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	if !s.isLiveIdentity(pid, ticks) {
 		return nil
 	}
+	root := proctree.Identity{PID: pid, StartTicks: ticks}
+	pgid := s.verifiedProcessGroup(pid)
+	beforeWorkers, _ := s.ops.DiscoverWorkers(root, pgid, nil, false)
+	forced, err := s.terminateRootProcess(ctx, pid, ticks, timeout)
+	if err != nil {
+		return err
+	}
+	s.terminateVerifiedDescendants(ctx, root, pgid, beforeWorkers, forced)
+	return nil
+}
+
+func (s *ReceiptStore) terminateRootProcess(ctx context.Context, pid, ticks int64, timeout time.Duration) (bool, error) {
+	if err := s.signalPID(pid, syscall.SIGTERM); err != nil {
+		if !s.isLiveIdentity(pid, ticks) {
+			return false, nil
+		}
+		return false, fmt.Errorf("signal service pid %d: %w", pid, err)
+	}
+	if s.waitUntilExited(ctx, pid, ticks, timeout) {
+		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !s.isLiveIdentity(pid, ticks) {
+		return false, nil
+	}
 	if err := s.signalPID(pid, os.Kill); err != nil && s.isLiveIdentity(pid, ticks) {
-		return fmt.Errorf("kill service pid %d: %w", pid, err)
+		return true, fmt.Errorf("kill service pid %d: %w", pid, err)
 	}
 	if !s.waitUntilExited(ctx, pid, ticks, forceKillWaitTimeout) {
-		return errors.New("service_stop_timeout")
+		return true, errors.New("service_stop_timeout")
 	}
-	return nil
+	return true, nil
+}
+
+func (s *ReceiptStore) collectLiveDescendants(
+	root proctree.Identity, pgid int64, snapshot []proctree.Identity,
+) []proctree.Identity {
+	afterWorkers, _ := s.ops.DiscoverWorkers(root, pgid, snapshot, true)
+	seen := make(map[int64]proctree.Identity, len(snapshot)+len(afterWorkers))
+	for _, w := range append(snapshot, afterWorkers...) {
+		if w.PID != root.PID && w.PID > 0 && w.StartTicks > 0 {
+			seen[w.PID] = w
+		}
+	}
+	survivors := make([]proctree.Identity, 0, len(seen))
+	for _, w := range seen {
+		if s.isLiveIdentity(w.PID, w.StartTicks) {
+			survivors = append(survivors, w)
+		}
+	}
+	return survivors
+}
+
+func (s *ReceiptStore) terminateVerifiedDescendants(
+	ctx context.Context, root proctree.Identity, pgid int64, snapshot []proctree.Identity, forced bool,
+) {
+	survivors := s.collectLiveDescendants(root, pgid, snapshot)
+	if len(survivors) == 0 {
+		return
+	}
+	sig := os.Signal(syscall.SIGTERM)
+	waitLimit := time.Second
+	if forced {
+		sig = os.Kill
+		waitLimit = forceKillWaitTimeout
+	}
+	for _, w := range survivors {
+		_ = s.signalPID(w.PID, sig)
+	}
+	for _, w := range survivors {
+		if !s.waitUntilExited(ctx, w.PID, w.StartTicks, waitLimit) && s.isLiveIdentity(w.PID, w.StartTicks) {
+			_ = s.signalPID(w.PID, os.Kill)
+			_ = s.waitUntilExited(ctx, w.PID, w.StartTicks, time.Second)
+		}
+	}
 }
 
 func (s *ReceiptStore) waitUntilExited(ctx context.Context, pid, ticks int64, limit time.Duration) bool {
@@ -372,5 +443,5 @@ func resolveServiceEndpoint(rec ServiceRecord) string {
 var safeIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 func validServiceID(id string) bool {
-	return safeIDPattern.MatchString(id)
+	return id != "." && id != ".." && safeIDPattern.MatchString(id)
 }

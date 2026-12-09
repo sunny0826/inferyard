@@ -105,7 +105,7 @@ func (m *DownloadManager) cleanupReplacedEngine(replaceUnit, destination string)
 	if replaceUnit == "" || replaceUnit == resolvePathLikePython(destination) {
 		return nil
 	}
-	if hasActiveJobsOnDisk(m.stateDir) {
+	if (m.hasActiveJobs != nil && m.hasActiveJobs()) || hasActiveJobsOnDisk(m.stateDir) {
 		return map[string]any{"code": "run_active", "message": "benchmark run is active"}
 	}
 	if isEngineDirInUse(replaceUnit, m.receipts) {
@@ -125,13 +125,14 @@ func (m *DownloadManager) cleanupReplacedEngine(replaceUnit, destination string)
 func (m *DownloadManager) executeWorker(
 	ctx context.Context, task *downloadTask, params map[string]any,
 ) (int64, bool, map[string]any) {
-	pythonExe, err := ResolvePythonExecutable(m.bridgeOpts())
+	opts := m.pythonOpts()
+	pythonExe, err := ResolvePythonExecutable(opts)
 	if err != nil {
 		return 0, false, map[string]any{"code": "python_runtime_unavailable", "message": err.Error()}
 	}
 	cmd := exec.Command(pythonExe, "-P", "-u", "-c", downloadWorkerCode)
 	cmd.Dir = m.stateDir
-	cmd.Env = statelessPythonEnv(m.bridgeOpts().Env)
+	cmd.Env = statelessPythonEnv(opts.Env)
 	configureDownloadWorkerCmd(cmd)
 
 	stdin, err := cmd.StdinPipe()

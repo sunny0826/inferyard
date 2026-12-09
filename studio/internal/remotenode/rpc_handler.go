@@ -156,17 +156,6 @@ func (d *rpcDispatcher) sendError(requestID string, state remote.RPCTerminalStat
 	})
 }
 
-var bridgedRPCMethods = map[string]struct{}{
-	remote.MethodNodeWorkspaceSet: {},
-	remote.MethodServiceStart:     {},
-	remote.MethodJobList:          {},
-	remote.MethodJobStart:         {},
-	remote.MethodJobCancel:        {},
-	remote.MethodJobProgress:      {},
-	remote.MethodJobSpeedResult:   {},
-	remote.MethodReportExport:     {},
-}
-
 func (a *Agent) invokeRPC(ctx context.Context, requestID, method string, params json.RawMessage) (any, *remote.RPCError) {
 	if result, rpcErr, handled := a.invokeNativeRPC(ctx, requestID, method, params); handled {
 		return result, rpcErr
@@ -174,30 +163,10 @@ func (a *Agent) invokeRPC(ctx context.Context, requestID, method string, params 
 	if a.opts.CustomRPCHandler != nil {
 		return a.opts.CustomRPCHandler(ctx, method, params)
 	}
-	if _, bridged := bridgedRPCMethods[method]; bridged {
-		return a.invokeBridgedRPC(ctx, requestID, method, params)
-	}
 	return nil, &remote.RPCError{
 		Code:    "method_not_found",
 		Message: "unsupported RPC method: " + method,
 	}
-}
-
-func (a *Agent) invokeBridgedRPC(ctx context.Context, requestID, method string, params json.RawMessage) (any, *remote.RPCError) {
-	if method == remote.MethodNodeWorkspaceSet {
-		a.workspaceMu.Lock()
-		defer a.workspaceMu.Unlock()
-		if a.downloads != nil && a.downloads.HasActive() {
-			return nil, &remote.RPCError{Code: "run_active", Message: "download is active on this node"}
-		}
-	}
-	if a.bridge == nil {
-		return nil, &remote.RPCError{
-			Code:    "python_runtime_unavailable",
-			Message: "python RPC bridge is not configured",
-		}
-	}
-	return a.bridge.Call(ctx, requestID, method, params)
 }
 
 func (a *Agent) invokeNativeRPC(
@@ -221,6 +190,9 @@ func (a *Agent) invokeNativeNodeRPC(
 	case remote.MethodNodeModelRootsSet:
 		res, err := a.handleModelRootsSet(params)
 		return res, err, true
+	case remote.MethodNodeWorkspaceSet:
+		res, err := a.handleWorkspaceSet(params)
+		return res, err, true
 	case remote.MethodNodeDeviceCheck:
 		res, err := a.handleDeviceCheck(ctx, params)
 		return res, err, true
@@ -239,7 +211,16 @@ func (a *Agent) invokeNativeNodeRPC(
 }
 
 func (a *Agent) invokeNativeRuntimeRPC(
-	ctx context.Context, requestID, method string, params json.RawMessage,
+	ctx context.Context, _ string, method string, params json.RawMessage,
+) (any, *remote.RPCError, bool) {
+	if res, err, ok := a.invokeNativeServiceDownloadRPC(ctx, method, params); ok {
+		return res, err, true
+	}
+	return a.invokeNativeJobReportRPC(ctx, method, params)
+}
+
+func (a *Agent) invokeNativeServiceDownloadRPC(
+	ctx context.Context, method string, params json.RawMessage,
 ) (any, *remote.RPCError, bool) {
 	switch method {
 	case remote.MethodNodeDownloadStart:
@@ -252,15 +233,48 @@ func (a *Agent) invokeNativeRuntimeRPC(
 		res, err := a.handleDownloadCancel(params)
 		return res, err, true
 	case remote.MethodServiceList:
-		return map[string]any{"services": a.receipts.Refresh()}, nil, true
+		if _, err := decodeRPCParamsObject(params); err != nil {
+			return nil, err, true
+		}
+		return map[string]any{"services": a.services.List()}, nil, true
+	case remote.MethodServiceStart:
+		res, err := a.handleServiceStart(ctx, params)
+		return res, err, true
 	case remote.MethodServiceStop:
-		res, err := a.handleServiceStop(ctx, requestID, params)
+		res, err := a.handleServiceStop(ctx, params)
 		return res, err, true
 	case remote.MethodServiceLogs:
 		res, err := a.handleServiceLogs(params)
 		return res, err, true
+	default:
+		return nil, nil, false
+	}
+}
+
+func (a *Agent) invokeNativeJobReportRPC(
+	ctx context.Context, method string, params json.RawMessage,
+) (any, *remote.RPCError, bool) {
+	switch method {
+	case remote.MethodJobList:
+		res, err := a.handleJobList(params)
+		return res, err, true
+	case remote.MethodJobStart:
+		res, err := a.handleJobStart(ctx, params)
+		return res, err, true
+	case remote.MethodJobCancel:
+		res, err := a.handleJobCancel(params)
+		return res, err, true
+	case remote.MethodJobProgress:
+		res, err := a.handleJobProgress(params)
+		return res, err, true
+	case remote.MethodJobSpeedResult:
+		res, err := a.handleJobSpeedResult(params)
+		return res, err, true
 	case remote.MethodReportList:
 		res, err := a.handleReportList(params)
+		return res, err, true
+	case remote.MethodReportExport:
+		res, err := a.handleReportExport(ctx, params)
 		return res, err, true
 	default:
 		return nil, nil, false
@@ -323,7 +337,15 @@ type serviceStopParams struct {
 	TimeoutSeconds float64 `json:"timeout_seconds"`
 }
 
-func (a *Agent) handleServiceStop(ctx context.Context, requestID string, raw json.RawMessage) (any, *remote.RPCError) {
+func (a *Agent) handleServiceStart(ctx context.Context, raw json.RawMessage) (any, *remote.RPCError) {
+	params, rpcErr := decodeRPCParamsObject(raw)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	return a.services.Start(ctx, params)
+}
+
+func (a *Agent) handleServiceStop(ctx context.Context, raw json.RawMessage) (any, *remote.RPCError) {
 	var params serviceStopParams
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &params); err != nil {
@@ -333,18 +355,65 @@ func (a *Agent) handleServiceStop(ctx context.Context, requestID string, raw jso
 	if params.ServiceID == "" {
 		return nil, &remote.RPCError{Code: "invalid_params", Message: "service_id is required"}
 	}
+	if a.hasActiveJobs() {
+		return nil, &remote.RPCError{Code: "run_active", Message: "benchmark run is active on this node"}
+	}
 	var timeout time.Duration
 	if params.TimeoutSeconds > 0 {
 		timeout = time.Duration(params.TimeoutSeconds * float64(time.Second))
 	}
-	rec, err := a.receipts.StopService(ctx, params.ServiceID, timeout)
+	rec, err := a.services.Stop(ctx, params.ServiceID, timeout)
 	if err == nil {
 		return rec, nil
 	}
-	if errors.Is(err, ErrServiceNotFound) && a.bridge != nil && a.bridge.IsRunning() {
-		return a.bridge.Call(ctx, requestID, remote.MethodServiceStop, raw)
-	}
 	return nil, classifyStopError(err)
+}
+
+func (a *Agent) handleJobList(raw json.RawMessage) (any, *remote.RPCError) {
+	if _, rpcErr := decodeRPCParamsObject(raw); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return map[string]any{"jobs": a.jobs.List()}, nil
+}
+
+func (a *Agent) handleJobStart(ctx context.Context, raw json.RawMessage) (any, *remote.RPCError) {
+	params, rpcErr := decodeRPCParamsObject(raw)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	return a.jobs.Start(ctx, params)
+}
+
+func (a *Agent) handleJobCancel(raw json.RawMessage) (any, *remote.RPCError) {
+	params, rpcErr := decodeRPCParamsObject(raw)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	return a.jobs.Cancel(params)
+}
+
+func (a *Agent) handleJobProgress(raw json.RawMessage) (any, *remote.RPCError) {
+	params, rpcErr := decodeRPCParamsObject(raw)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	jobID, ok := params["job_id"].(string)
+	if !ok || jobID == "" {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: "job_id is required"}
+	}
+	return a.jobs.Progress(jobID)
+}
+
+func (a *Agent) handleJobSpeedResult(raw json.RawMessage) (any, *remote.RPCError) {
+	params, rpcErr := decodeRPCParamsObject(raw)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	jobID, ok := params["job_id"].(string)
+	if !ok || jobID == "" {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: "job_id is required"}
+	}
+	return a.jobs.SpeedResult(jobID)
 }
 
 func classifyStopError(err error) *remote.RPCError {

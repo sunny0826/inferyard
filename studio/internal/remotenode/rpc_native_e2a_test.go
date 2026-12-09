@@ -69,7 +69,7 @@ func findRepoPython(t *testing.T) string {
 }
 
 func TestNativeModelRootsGetSetAndValidationWithoutBridge(t *testing.T) {
-	h, agent, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t, "")
 	extraA := filepath.Join(t.TempDir(), "models-a")
 	extraB := filepath.Join(t.TempDir(), "models-b")
 	for _, dir := range []string{extraA, extraB} {
@@ -144,14 +144,10 @@ func TestNativeModelRootsGetSetAndValidationWithoutBridge(t *testing.T) {
 	if !errors.As(err, &rpcErr) || rpcErr.Code != "invalid_params" {
 		t.Fatalf("expected invalid_params for nonexistent dir, got %v", err)
 	}
-
-	if agent.bridge.IsRunning() {
-		t.Fatal("model_roots.get/set must not spawn persistent PythonRPCBridge")
-	}
 }
 
 func TestNativeReportListAndServiceLogsWithoutBridge(t *testing.T) {
-	h, agent, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t, "")
 
 	// 1. Empty report.list returns empty JSON array [].
 	var repRes struct {
@@ -235,10 +231,6 @@ func TestNativeReportListAndServiceLogsWithoutBridge(t *testing.T) {
 	if !errors.As(err, &rpcErr) || rpcErr.Code != "invalid_params" {
 		t.Fatalf("expected invalid_params for missing service_id, got %v", err)
 	}
-
-	if agent.bridge.IsRunning() {
-		t.Fatal("report.list and service.logs must not spawn persistent PythonRPCBridge")
-	}
 }
 
 func TestNativeStatelessDeviceCheckAndAssetsScanWithoutPersistentBridge(t *testing.T) {
@@ -246,7 +238,7 @@ func TestNativeStatelessDeviceCheckAndAssetsScanWithoutPersistentBridge(t *testi
 	if py == "" {
 		t.Skip("repo cli/.venv python not present")
 	}
-	h, agent, peer := startNativeAgentForTest(t, py)
+	h, _, peer := startNativeAgentForTest(t, py)
 
 	// 1. node.device_check runs stateless CLI (accepting exit 2 when no models exist) without spawning bridge.
 	var dev map[string]any
@@ -353,9 +345,5 @@ func TestNativeStatelessDeviceCheckAndAssetsScanWithoutPersistentBridge(t *testi
 	}
 	if !foundManagedEng || !foundCustomEng {
 		t.Fatalf("expected both managed (%v) and custom (%v) engines in scan: %+v", foundManagedEng, foundCustomEng, engines)
-	}
-
-	if agent.bridge.IsRunning() {
-		t.Fatal("device_check and assets.scan must not spawn persistent PythonRPCBridge")
 	}
 }

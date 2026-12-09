@@ -13,25 +13,23 @@ var legacyJobStates = map[string]string{
 	"interrupted": "failed",
 }
 
+func (a *Agent) hasActiveJobs() bool {
+	if a.jobs != nil {
+		return a.jobs.HasActive()
+	}
+	return hasActiveJobsOnDisk(a.creds.StateDir)
+}
+
 // reconcileJobsOnTakeover marks pre-restart running/starting/queued jobs as failed
 // once when this agent actually becomes the active node owner (never in NewAgent).
 func (a *Agent) reconcileJobsOnTakeover() {
-	if a.bridge != nil && a.bridge.IsRunning() {
+	if a.jobs != nil && a.jobs.isExecBusy() {
 		a.jobsReconciled.Store(true)
 		return
 	}
 	if a.jobsReconciled.CompareAndSwap(false, true) {
 		reconcileStaleJobsOnDisk(a.creds.StateDir)
 	}
-}
-
-// onBridgeExit reconciles any jobs left running when the Python RPC bridge exits
-// while this Go agent remains the active owner.
-func (a *Agent) onBridgeExit() {
-	if a.superseded.Load() {
-		return
-	}
-	reconcileStaleJobsOnDisk(a.creds.StateDir)
 }
 
 // reconcileStaleJobsOnDisk mirrors Python JobRunner.__init__: any job still marked

@@ -59,7 +59,7 @@ func runDownloadWorkerHelperProcess() {
 }
 
 func TestNativeAssetDeleteAndWorkspaceCleanWithoutBridge(t *testing.T) {
-	h, agent, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t, "")
 	ws := filepath.Join(h.stateDir, "workspace")
 	modelsDir := filepath.Join(ws, "models")
 	enginesDir := filepath.Join(ws, "engines")
@@ -210,14 +210,11 @@ func TestNativeAssetDeleteAndWorkspaceCleanWithoutBridge(t *testing.T) {
 	if targetClean.ReclaimedBytes != 4 || targetClean.Deleted == "" {
 		t.Fatalf("unexpected targeted clean result: %+v", targetClean)
 	}
-	if agent.bridge.IsRunning() {
-		t.Fatal("asset.delete and workspace.clean must not spawn persistent PythonRPCBridge")
-	}
 }
 
 func TestNativeDownloadStartListCancelAndWorkspaceGuardWithoutBridge(t *testing.T) {
 	t.Setenv(downloadHelperEnv, "1")
-	h, agent, peer := startNativeAgentForTest(t, os.Args[0])
+	h, _, peer := startNativeAgentForTest(t, os.Args[0])
 
 	// 1. Initial download.list returns empty slice.
 	var listRes struct {
@@ -303,17 +300,13 @@ func TestNativeDownloadStartListCancelAndWorkspaceGuardWithoutBridge(t *testing.
 	if err := peer.Call(context.Background(), remote.MethodNodeDownloadStart, map[string]any{
 		"task_id": "dl-upg", "kind": "engine", "title": "llama-b200", "source": "github",
 		"source_url": "https://github.com/ggml-org/llama.cpp/releases/download/b200/llama.tar.gz",
-		"family": "llama-cpp", "release_id": "b200", "upgrade": true, "replace_path": oldEng,
+		"family":     "llama-cpp", "release_id": "b200", "upgrade": true, "replace_path": oldEng,
 	}, &started); err != nil {
 		t.Fatalf("download.start engine upgrade: %v", err)
 	}
 	waitDownloadState(t, peer, "dl-upg", "done")
 	if _, statErr := os.Stat(oldEng); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("expected replaced old engine dir %q removed after upgrade, err=%v", oldEng, statErr)
-	}
-
-	if agent.bridge.IsRunning() {
-		t.Fatal("download RPCs must not spawn persistent PythonRPCBridge")
 	}
 }
 

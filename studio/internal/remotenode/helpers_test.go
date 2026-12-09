@@ -23,18 +23,11 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
-const (
-	echoHelperEnv   = "INFERYARD_REMOTENODE_ECHO_HELPER"
-	bridgeHelperEnv = "INFERYARD_REMOTENODE_BRIDGE_HELPER"
-)
+const echoHelperEnv = "INFERYARD_REMOTENODE_ECHO_HELPER"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(echoHelperEnv) == "1" {
 		runEchoHelperProcess()
-		os.Exit(0)
-	}
-	if os.Getenv(bridgeHelperEnv) == "1" {
-		runBridgeHelperProcess()
 		os.Exit(0)
 	}
 	if os.Getenv(downloadHelperEnv) == "1" {
