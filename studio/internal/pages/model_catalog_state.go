@@ -64,19 +64,19 @@ func hardwareSnapshotHash(trimmed []byte, cacheFingerprint string) string {
 }
 
 func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, hwHash string, trimmed []byte) {
-	if s.service == nil || s.ready.CLI.Status != "ok" || st.loadingHashes[nodeKey] == hwHash {
+	if s.service == nil || s.ready.CLI.Status != "ok" || (s.win == nil && s.updateWindow == nil) || st.loadingHashes[nodeKey] == hwHash {
 		return
 	}
 	st.loadingHashes[nodeKey] = hwHash
 	hwArg := append(json.RawMessage(nil), trimmed...)
 	svc := s.service
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
-		ctx := s.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
 		snap, err := svc.ModelCatalogForHardware(ctx, hwArg)
-		s.runOnUI(func() {
+		s.updateViewIfActive(func() {
 			cur := s.ensureModelCatalogUI()
 			if cur.loadingHashes[nodeKey] != hwHash {
 				return
