@@ -53,7 +53,7 @@ def read_versions(root: Path) -> dict[str, str]:
     """Read CLI and Studio version sources from ``root``."""
     for rel in (CLI_PYPROJECT, CLI_INIT, STUDIO_VERSION):
         if not (root / rel).is_file():
-            raise ReleaseError(f"Missing version file: {rel}")
+            raise ReleaseError(f"Missing version file: {rel.as_posix()}")
 
     cli_ver = (
         tomllib.loads((root / CLI_PYPROJECT).read_text(encoding="utf-8"))
@@ -61,25 +61,25 @@ def read_versions(root: Path) -> dict[str, str]:
         .get("version")
     )
     if not isinstance(cli_ver, str):
-        raise ReleaseError(f"Missing [project].version in {CLI_PYPROJECT}")
+        raise ReleaseError(f"Missing [project].version in {CLI_PYPROJECT.as_posix()}")
 
     init_m = _INIT_VERSION_RE.search((root / CLI_INIT).read_text(encoding="utf-8"))
     if not init_m:
-        raise ReleaseError(f"Missing __version__ in {CLI_INIT}")
+        raise ReleaseError(f"Missing __version__ in {CLI_INIT.as_posix()}")
 
     studio_ver = (root / STUDIO_VERSION).read_text(encoding="utf-8").strip()
     if not studio_ver:
-        raise ReleaseError(f"Missing version in {STUDIO_VERSION}")
+        raise ReleaseError(f"Missing version in {STUDIO_VERSION.as_posix()}")
     if not SEMVER_RE.fullmatch(studio_ver):
         raise ReleaseError(
-            f"Invalid version {studio_ver!r} in {STUDIO_VERSION}: "
+            f"Invalid version {studio_ver!r} in {STUDIO_VERSION.as_posix()}: "
             "expected strict numeric X.Y.Z (for example 0.0.8)."
         )
 
     return {
-        str(CLI_PYPROJECT): cli_ver,
-        str(CLI_INIT): init_m.group(3),
-        str(STUDIO_VERSION): studio_ver,
+        CLI_PYPROJECT.as_posix(): cli_ver,
+        CLI_INIT.as_posix(): init_m.group(3),
+        STUDIO_VERSION.as_posix(): studio_ver,
     }
 
 
@@ -103,7 +103,7 @@ def update_pyproject_version(text: str, old: str, new: str) -> str:
     """Update ``version = "<old>"`` strictly inside the ``[project]`` table."""
     section_match = _PROJECT_SECTION_RE.search(text)
     if not section_match:
-        raise ReleaseError("Missing [project] table in cli/pyproject.toml")
+        raise ReleaseError(f"Missing [project] table in {CLI_PYPROJECT.as_posix()}")
     start = section_match.end()
     next_table = _NEXT_TABLE_RE.search(text, start)
     end = next_table.start() if next_table else len(text)
@@ -117,7 +117,9 @@ def update_pyproject_version(text: str, old: str, new: str) -> str:
 def update_init_version(text: str, old: str, new: str) -> str:
     """Update ``__version__`` in ``cli/src/inferyard/__init__.py``."""
     pattern = re.compile(rf'^(__version__\s*=\s*)(["\']){re.escape(old)}\2(\s*(?:#.*)?)$', re.M)
-    return _replace_exact_once(text, pattern, new, f"__version__ = {old!r} in {CLI_INIT}")
+    return _replace_exact_once(
+        text, pattern, new, f"__version__ = {old!r} in {CLI_INIT.as_posix()}"
+    )
 
 
 def update_studio_version(text: str, old: str, new: str) -> str:
@@ -125,7 +127,9 @@ def update_studio_version(text: str, old: str, new: str) -> str:
     parse_semver(new)
     current = text.strip()
     if current != old or "\n" in current or "\r" in current:
-        raise ReleaseError(f"Expected {STUDIO_VERSION} to contain {old!r}, found {current!r}.")
+        raise ReleaseError(
+            f"Expected {STUDIO_VERSION.as_posix()} to contain {old!r}, found {current!r}."
+        )
     return f"{new}\n"
 
 
@@ -149,7 +153,7 @@ def format_changelog_bullets(
 def prepend_changelog(text: str, version: str, bullets: list[str]) -> str:
     """Insert ``## <version>`` highlights under ``# Changelog``."""
     if re.search(rf"^##\s+v?{re.escape(version)}\s*$", text, re.M):
-        raise ReleaseError(f"{CLI_CHANGELOG} already has a section for {version}.")
+        raise ReleaseError(f"{CLI_CHANGELOG.as_posix()} already has a section for {version}.")
     if not bullets:
         raise ReleaseError(
             "No changelog entries found since latest tag; pass --notes '...' to provide highlights."
