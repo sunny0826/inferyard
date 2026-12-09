@@ -96,7 +96,7 @@ func runNodeConnect(args []string, _ io.Writer, stderr io.Writer) int {
 		HubAddrs:     cfg.hubs,
 		MigrationID:  strings.TrimSpace(cfg.migrationID),
 		ProbeTimeout: cfg.probeTimeout,
-		CLIVersion:   version,
+		CLIVersion:   effectiveVersion(),
 	})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "init remote node agent: %v\n", err)

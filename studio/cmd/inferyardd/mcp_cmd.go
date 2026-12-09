@@ -98,7 +98,7 @@ func runMCPWithContext(ctx context.Context, args []string, stdin io.Reader, stdo
 		_, _ = fmt.Fprintf(stderr, "inferyardd mcp: %v\n", err)
 		return 1
 	}
-	core.Version = version
+	core.Version = effectiveVersion()
 	svc, closeSvc, err := openHeadlessMCPService(ctx, stateDir, sockPath, configDir, cfg.clientID)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "inferyardd mcp: %v\n", err)

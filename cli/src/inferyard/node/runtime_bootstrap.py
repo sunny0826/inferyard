@@ -44,16 +44,30 @@ def _is_valid_executable(path: Path, *, allow_symlink: bool = True) -> bool:
         return False
 
 
+def _supports_hub_flag(binary: Path) -> bool:
+    try:
+        completed = subprocess.run(
+            [str(binary), "node", "connect", "--help"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "-hub" in f"{completed.stdout}\n{completed.stderr}"
+
+
 def _semver_key(name: str) -> tuple[int, int, int] | None:
     match = _SEMVER_DIR_RE.fullmatch(name)
     return (int(match.group(1)), int(match.group(2)), int(match.group(3))) if match else None
 
 
-def _scan_semver_binaries(runtime_dir: Path, bin_name: str) -> Path | None:
+def _scan_semver_binaries(runtime_dir: Path, bin_name: str) -> list[Path]:
     try:
         entries = list(runtime_dir.iterdir())
     except OSError:
-        return None
+        return []
     candidates: list[tuple[tuple[int, int, int], Path]] = []
     for entry in entries:
         ver_key = _semver_key(entry.name)
@@ -62,23 +76,25 @@ def _scan_semver_binaries(runtime_dir: Path, bin_name: str) -> Path | None:
         candidate = entry / bin_name
         if _is_valid_executable(candidate, allow_symlink=False):
             candidates.append((ver_key, candidate.resolve()))
-    if not candidates:
-        return None
     candidates.sort(key=lambda item: item[0], reverse=True)
-    return candidates[0][1]
+    return [path for _, path in candidates]
 
 
-def _find_staged_in_runtime(
+def _iter_staged_in_runtime(
     runtime_dir: Path, bin_name: str, target_version: str | None
-) -> Path | None:
+) -> list[Path]:
     if not runtime_dir.is_dir() or runtime_dir.is_symlink():
-        return None
+        return []
+    found: list[Path] = []
     if target_version is not None:
         version_dir = runtime_dir / target_version
         exact = version_dir / bin_name
         if not version_dir.is_symlink() and _is_valid_executable(exact, allow_symlink=False):
-            return exact.resolve()
-    return _scan_semver_binaries(runtime_dir, bin_name)
+            found.append(exact.resolve())
+    for path in _scan_semver_binaries(runtime_dir, bin_name):
+        if path not in found:
+            found.append(path)
+    return found
 
 
 def _find_migration_staged(state_dir: Path) -> Path | None:
@@ -90,7 +106,23 @@ def _find_migration_staged(state_dir: Path) -> Path | None:
     return candidate.resolve() if _is_valid_executable(candidate, allow_symlink=False) else None
 
 
-def find_local_inferyardd(state_dir: Path, *, version: str | None = None) -> Path | None:
+def _local_candidates(resolved_state: Path, target_ver: str | None) -> list[Path]:
+    candidates: list[Path] = []
+    if (migrated := _find_migration_staged(resolved_state)) is not None:
+        candidates.append(migrated)
+    for staged in _iter_staged_in_runtime(resolved_state / "runtime", binary_name(), target_ver):
+        if staged not in candidates:
+            candidates.append(staged)
+    if (on_path := shutil.which("inferyardd")) is not None:
+        resolved_path = Path(on_path).expanduser().resolve()
+        if _is_valid_executable(resolved_path, allow_symlink=True) and resolved_path not in candidates:
+            candidates.append(resolved_path)
+    return candidates
+
+
+def find_local_inferyardd(
+    state_dir: Path, *, version: str | None = None, require_hub_flag: bool = False
+) -> Path | None:
     override = os.environ.get("INFERYARDD_BIN", "").strip()
     if override:
         candidate = Path(override).expanduser().resolve()
@@ -99,18 +131,17 @@ def find_local_inferyardd(state_dir: Path, *, version: str | None = None) -> Pat
                 "inferyardd_not_found",
                 f"INFERYARDD_BIN does not point to an executable file: {override}",
             )
+        if require_hub_flag and not _supports_hub_flag(candidate):
+            raise RPCError(
+                "inferyardd_hub_flag_unsupported",
+                f"INFERYARDD_BIN does not support --hub: {candidate}",
+            )
         return candidate
     resolved_state = state_dir.expanduser().resolve()
-    if (migrated := _find_migration_staged(resolved_state)) is not None:
-        return migrated
     target_ver = normalize_target_version(version) if version is not None else None
-    staged = _find_staged_in_runtime(resolved_state / "runtime", binary_name(), target_ver)
-    if staged is not None:
-        return staged
-    if (on_path := shutil.which("inferyardd")) is not None:
-        resolved_path = Path(on_path).expanduser().resolve()
-        if _is_valid_executable(resolved_path, allow_symlink=True):
-            return resolved_path
+    for candidate in _local_candidates(resolved_state, target_ver):
+        if not require_hub_flag or _supports_hub_flag(candidate):
+            return candidate
     return None
 
 
@@ -121,11 +152,14 @@ def _fetch_artifact(url: str, proxy: str | None, fetcher: FetcherFn | None) -> b
 
 def ensure_inferyardd(
     state_dir: Path, *, version: str | None = None, proxy: str | None = None,
-    fetcher: FetcherFn | None = None,
+    fetcher: FetcherFn | None = None, require_hub_flag: bool = False,
 ) -> Path:
     resolved_state = state_dir.expanduser().resolve()
     requested_version = version or os.environ.get("INFERYARDD_VERSION", "").strip() or None
-    if (local := find_local_inferyardd(resolved_state, version=requested_version)) is not None:
+    local = find_local_inferyardd(
+        resolved_state, version=requested_version, require_hub_flag=require_hub_flag
+    )
+    if local is not None:
         return local
 
     effective_proxy = validate_proxy(proxy)
@@ -150,6 +184,11 @@ def ensure_inferyardd(
     atomic_write_bytes(dest, bin_raw, prefix=".inferyardd.", suffix=".tmp", mode=0o700)
     if os.name != "nt":
         os.chmod(dest, 0o700)
+    if require_hub_flag and not _supports_hub_flag(dest):
+        raise RPCError(
+            "inferyardd_hub_flag_unsupported",
+            f"staged inferyardd does not support --hub: {dest}",
+        )
     return dest
 
 
@@ -170,7 +209,8 @@ def run_inferyardd_agent(
 ) -> int:
     resolved_state = state_dir.expanduser().resolve()
     ensure_python_executable(resolved_state)
-    argv = connect_command(resolved_state, ensure_inferyardd(resolved_state), hubs=hubs)
+    binary = ensure_inferyardd(resolved_state, require_hub_flag=bool(hubs))
+    argv = connect_command(resolved_state, binary, hubs=hubs)
     env = dict(os.environ)
     if not env.get("INFERYARD_PYTHON"):
         env["INFERYARD_PYTHON"] = sys.executable

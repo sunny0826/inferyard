@@ -176,7 +176,7 @@ func TestInferyarddMCPHeadlessRealBinaryE2E(t *testing.T) {
 	initResp := readRPC()
 	initResult := mustMapField(t, initResp, "result")
 	serverInfo := mustMapField(t, initResult, "serverInfo")
-	if serverInfo["name"] != "inferyard-studio" || serverInfo["version"] != version {
+	if serverInfo["name"] != "inferyard-studio" || serverInfo["version"] != effectiveVersion() {
 		t.Fatalf("unexpected serverInfo: %+v", serverInfo)
 	}
 	sendRPC(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)

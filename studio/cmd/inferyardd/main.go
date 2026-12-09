@@ -14,10 +14,21 @@ import (
 	"syscall"
 	"time"
 
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/localnode"
 )
 
-var version = "0.0.45"
+var version = ""
+
+func effectiveVersion() string {
+	if v := strings.TrimPrefix(strings.TrimSpace(version), "v"); v != "" {
+		return v
+	}
+	if v := strings.TrimPrefix(strings.TrimSpace(core.Version), "v"); v != "" {
+		return v
+	}
+	return "dev"
+}
 
 type readyNotice struct {
 	Ready    bool   `json:"ready"`
@@ -41,7 +52,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "--version", "-version", "version":
-		_, _ = fmt.Fprintf(stdout, "inferyardd %s\n", version)
+		_, _ = fmt.Fprintf(stdout, "inferyardd %s\n", effectiveVersion())
 		return 0
 	case "-h", "--help", "help":
 		printUsage(stdout)

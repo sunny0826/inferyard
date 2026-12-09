@@ -19,8 +19,11 @@ from inferyard.node._common import RPCError
 from tests.factories import write_executable, write_json
 
 
-def _make_bin(path: Path, body: bytes = b"#!/bin/sh\nexit 0\n") -> Path:
+def _make_bin(path: Path, body: bytes | None = None, *, supports_hub: bool = True) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
+    if body is None:
+        help_text = "  -hub value\n  -state-dir string" if supports_hub else "  -state-dir string"
+        body = f"#!/bin/sh\necho '{help_text}' >&2\nexit 0\n".encode("utf-8")
     path.write_bytes(body)
     if os.name != "nt":
         path.chmod(0o700)
@@ -169,12 +172,12 @@ def test_ensure_inferyardd_rejects_untrusted_host_and_symlink_runtime(
 
 
 def test_run_inferyardd_agent_and_dispatcher_delegation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     state_dir = tmp_path / "node-state"
     state_dir.mkdir()
     write_json(state_dir / "agent_config.json", {"schema_version": 1, "node_id": "n1", "hub_addrs": ["127.0.0.1:48860"]})
-    bin_path = write_executable(tmp_path / "bin" / runtime_bootstrap.binary_name())
+    bin_path = _make_bin(tmp_path / "bin" / runtime_bootstrap.binary_name(), supports_hub=True)
     monkeypatch.setenv("INFERYARDD_BIN", str(bin_path))
     monkeypatch.delenv("INFERYARD_PYTHON", raising=False)
 
@@ -184,6 +187,8 @@ def test_run_inferyardd_agent_and_dispatcher_delegation(
         captured.append((list(argv), dict(env)))
         return 0
 
+    if os.name == "nt":
+        monkeypatch.setattr(runtime_bootstrap, "_supports_hub_flag", lambda _p: True)
     rc = runtime_bootstrap.run_inferyardd_agent(
         state_dir,
         hubs=["127.0.0.1:48860,10.0.0.2:48860", "127.0.0.1:48860"],
@@ -214,7 +219,24 @@ def test_run_inferyardd_agent_and_dispatcher_delegation(
 
     monkeypatch.setattr(runtime_bootstrap, "run_inferyardd_agent", lambda _s, hubs=(): 7)
     code_fail, res_fail = dispatcher.execute(CommandRequest("agent run", state_dir=state_dir))
-    assert (code_fail, res_fail.status, res_fail.limitations) == (7, "failed", ("agent_exited",))
+    assert (code_fail, res_fail.status, res_fail.limitations) == (3, "failed", ("agent_exited",))
+    assert res_fail.details == {"exit_code": 7}
+
+    monkeypatch.setattr(runtime_bootstrap, "run_inferyardd_agent", lambda _s, hubs=(): 130)
+    code_int, res_int = dispatcher.execute(CommandRequest("agent run", state_dir=state_dir))
+    assert (code_int, res_int.status, res_int.limitations) == (130, "failed", ("agent_exited",))
+    assert res_int.details == {"exit_code": 130}
+
+    # Public CLI entrypoint must not crash with RuntimeError when Windows wrapper returns exit 1.
+    from inferyard.cli import main as cli_main
+
+    monkeypatch.setattr(runtime_bootstrap, "run_inferyardd_agent", lambda _s, hubs=(): 1)
+    cli_code = cli_main(["agent", "run", "--state-dir", str(state_dir), "--json"])
+    out_doc = json.loads(capsys.readouterr().out)
+    assert cli_code == 3
+    assert out_doc["status"] == "failed"
+    assert out_doc["limitations"] == ["agent_exited"]
+    assert out_doc["details"] == {"exit_code": 1}
 
     def boom(_s: Path, hubs=()) -> int:
         raise RPCError("inferyardd_not_found", "missing binary")
@@ -223,7 +245,11 @@ def test_run_inferyardd_agent_and_dispatcher_delegation(
     code_blk, res_blk = dispatcher.execute(CommandRequest("agent run", state_dir=state_dir))
     assert (code_blk, res_blk.status, res_blk.limitations) == (2, "blocked", ("inferyardd_not_found",))
 
-    # Dispatcher "agent install-autostart" passes connect_command into AutostartManager.install.
+    # Dispatcher "agent install-autostart" persists python_executable on legacy v0.0.45 configs
+    # and passes connect_command into AutostartManager.install.
+    legacy_state = tmp_path / "legacy-v045-state"
+    legacy_state.mkdir()
+    write_json(legacy_state / "agent_config.json", {"schema_version": 1, "node_id": "node-legacy"})
     installed_cmds: list[list[str] | None] = []
 
     class FakeAutostartManager:
@@ -236,11 +262,13 @@ def test_run_inferyardd_agent_and_dispatcher_delegation(
 
     monkeypatch.setattr(autostart, "AutostartManager", FakeAutostartManager)
     code_ins, res_ins = dispatcher.execute(
-        CommandRequest("agent install-autostart", state_dir=state_dir)
+        CommandRequest("agent install-autostart", state_dir=legacy_state)
     )
     assert code_ins == 0 and res_ins.status == "installed"
-    assert installed_cmds == [[str(bin_path.resolve()), "node", "connect", "--state-dir", str(state_dir)]]
-    assert (state_dir / "autostart.json").is_file()
+    assert installed_cmds == [[str(bin_path.resolve()), "node", "connect", "--state-dir", str(legacy_state)]]
+    assert (legacy_state / "autostart.json").is_file()
+    legacy_cfg = json.loads((legacy_state / "agent_config.json").read_text(encoding="utf-8"))
+    assert legacy_cfg["python_executable"] == sys.executable
 
     # join._install_join_autostart converts RPCError to PairingError and honors injected manager.
     injected_calls: list[str] = []
@@ -326,3 +354,42 @@ def test_autostart_manifests_render_all_platforms_without_host_side_effects(
     empty_state.mkdir()
     fallback_argv = autostart.agent_command(empty_state)
     assert fallback_argv[1:] == ["-m", "inferyard", "agent", "run", "--state-dir", str(empty_state)]
+
+
+def test_hub_override_skips_legacy_v046_binary_and_fails_closed_on_explicit_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("INFERYARDD_BIN", raising=False)
+    monkeypatch.setattr(runtime_bootstrap.shutil, "which", lambda _name: None)
+
+    state_dir = tmp_path / "mixed-state"
+    state_dir.mkdir()
+    bin_name = runtime_bootstrap.binary_name()
+    legacy_v046 = _make_bin(state_dir / "runtime" / "0.0.46" / bin_name, supports_hub=False)
+    newer_v047 = _make_bin(state_dir / "runtime" / "0.0.47" / bin_name, supports_hub=True)
+    write_json(state_dir / "migration.json", {"staged_binary": str(legacy_v046)})
+    if os.name == "nt":
+        monkeypatch.setattr(
+            runtime_bootstrap,
+            "_supports_hub_flag",
+            lambda path: path.resolve() == newer_v047.resolve(),
+        )
+
+    # Without --hub, migration.json's staged v0.0.46 binary is reused without redownloading.
+    assert runtime_bootstrap.find_local_inferyardd(state_dir) == legacy_v046.resolve()
+
+    # With --hub, v0.0.46 is skipped in favor of v0.0.47 that supports --hub.
+    assert (
+        runtime_bootstrap.find_local_inferyardd(state_dir, require_hub_flag=True)
+        == newer_v047.resolve()
+    )
+
+    # If only v0.0.46 exists locally, find_local_inferyardd returns None so ensure_inferyardd can stage newer.
+    newer_v047.unlink()
+    assert runtime_bootstrap.find_local_inferyardd(state_dir, require_hub_flag=True) is None
+
+    # Explicit INFERYARDD_BIN pointing to a v0.0.46 binary fails closed when --hub is requested.
+    monkeypatch.setenv("INFERYARDD_BIN", str(legacy_v046))
+    with pytest.raises(RPCError) as err:
+        runtime_bootstrap.find_local_inferyardd(state_dir, require_hub_flag=True)
+    assert err.value.code == "inferyardd_hub_flag_unsupported"

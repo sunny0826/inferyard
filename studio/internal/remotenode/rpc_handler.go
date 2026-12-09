@@ -205,6 +205,9 @@ func (a *Agent) invokeNativeNodeRPC(
 	case remote.MethodWorkspaceClean:
 		res, err := a.handleWorkspaceClean(params)
 		return res, err, true
+	case remote.MethodNodeCLIUpgrade:
+		res, err := a.handleNodeCLIUpgrade(ctx, params)
+		return res, err, true
 	default:
 		return nil, nil, false
 	}

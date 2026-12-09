@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import io
 import json
@@ -107,7 +108,9 @@ class ReleaseCITests(unittest.TestCase):
             f"inferyard-studio-v{version}-linux-amd64.tar.gz": b"studio-linux",
             f"inferyard-studio-v{version}-windows-amd64.exe": b"studio-windows",
             f"inferyardd-v{version}-darwin-arm64": b"inferyardd-darwin",
+            f"inferyardd-v{version}-darwin-amd64": b"inferyardd-darwin-amd64",
             f"inferyardd-v{version}-linux-amd64": b"inferyardd-linux",
+            f"inferyardd-v{version}-linux-arm64": b"inferyardd-linux-arm64",
             f"inferyardd-v{version}-windows-amd64.exe": b"inferyardd-windows",
         }
         for name, data in payloads.items():
@@ -145,7 +148,9 @@ class ReleaseCITests(unittest.TestCase):
     def test_generate_sha256sums_rejects_missing_or_invalid_inferyardd(self) -> None:
         required_daemons = (
             "inferyardd-v0.0.45-darwin-arm64",
+            "inferyardd-v0.0.45-darwin-amd64",
             "inferyardd-v0.0.45-linux-amd64",
+            "inferyardd-v0.0.45-linux-arm64",
             "inferyardd-v0.0.45-windows-amd64.exe",
         )
         for missing_name in required_daemons:
@@ -156,7 +161,7 @@ class ReleaseCITests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "missing required inferyardd"):
                     release_ci.generate_sha256sums(assets)
 
-                # Even with 8 files total, a wrongly named replacement must be rejected.
+                # Even with 10 files total, a wrongly named replacement must be rejected.
                 (assets / "unexpected-extra.bin").write_bytes(b"extra")
                 with self.assertRaisesRegex(SystemExit, "missing required inferyardd"):
                     release_ci.generate_sha256sums(assets)
@@ -184,15 +189,38 @@ class ReleaseCITests(unittest.TestCase):
             assets = Path(td) / "assets"
             self._seed_release_assets(assets, version="0.0.45")
             (assets / "inferyard-studio-v0.0.45-darwin-arm64.dmg").unlink()
-            with self.assertRaisesRegex(SystemExit, "expected 8 release assets"):
+            with self.assertRaisesRegex(SystemExit, "expected 10 release assets"):
                 release_ci.generate_sha256sums(assets)
 
         with tempfile.TemporaryDirectory() as td:
             assets = Path(td) / "assets"
             self._seed_release_assets(assets, version="0.0.45")
             (assets / "extra.bin").write_bytes(b"extra")
-            with self.assertRaisesRegex(SystemExit, "expected 8 release assets"):
+            with self.assertRaisesRegex(SystemExit, "expected 10 release assets"):
                 release_ci.generate_sha256sums(assets)
+
+    def test_required_inferyardd_patterns_match_bootstrap_supported_targets(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        artifact_src = (root / "cli/src/inferyard/node/runtime_artifact.py").read_text(encoding="utf-8")
+        tree = ast.parse(artifact_src)
+        supported: set[tuple[str, str]] | None = None
+        for node in tree.body:
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "SUPPORTED_TARGETS":
+                assert isinstance(node.value, ast.Call) and node.value.args
+                supported = set(ast.literal_eval(node.value.args[0]))
+                break
+        self.assertIsNotNone(supported)
+        assert supported is not None
+        expected_labels = {
+            f"inferyardd-v*-{target_os}-{target_arch}{'.exe' if target_os == 'windows' else ''}"
+            for target_os, target_arch in supported
+        }
+        actual_labels = {label for label, _ in release_ci._REQUIRED_INFERYARDD_PATTERNS}
+        self.assertEqual(actual_labels, expected_labels)
+
+        workflow_text = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        for target_os, target_arch in supported:
+            self.assertIn(f"{target_os}-{target_arch}", workflow_text)
 
 
 if __name__ == "__main__":

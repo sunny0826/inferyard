@@ -14,16 +14,31 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/localnode"
 )
 
 func TestInferyarddVersionAndUsage(t *testing.T) {
+	origVer, origCore := version, core.Version
+	t.Cleanup(func() { version, core.Version = origVer, origCore })
+
+	version = ""
+	core.Version = "v0.0.46"
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"--version"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("--version exit=%d stderr=%s", code, stderr.String())
 	}
-	if !strings.HasPrefix(strings.TrimSpace(stdout.String()), "inferyardd ") {
-		t.Fatalf("unexpected version output: %q", stdout.String())
+	if got := strings.TrimSpace(stdout.String()); got != "inferyardd 0.0.46" {
+		t.Fatalf("unexpected fallback version output: %q", got)
+	}
+
+	version = "1.2.3"
+	stdout.Reset()
+	if code := run([]string{"--version"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("--version with ldflags exit=%d stderr=%s", code, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != "inferyardd 1.2.3" {
+		t.Fatalf("unexpected overridden version output: %q", got)
 	}
 
 	stdout.Reset()

@@ -44,7 +44,13 @@ def _execute_agent_run(request: CommandRequest) -> tuple[int, CommandResult]:
     except RPCError as exc:
         return 2, CommandResult(request.command, "blocked", limitations=(exc.code,))
     if exit_code != 0:
-        return exit_code, CommandResult(request.command, "failed", limitations=("agent_exited",))
+        mapped_code = 130 if exit_code == 130 else 3
+        return mapped_code, CommandResult(
+            request.command,
+            "failed",
+            limitations=("agent_exited",),
+            details={"exit_code": exit_code},
+        )
     return 0, CommandResult(request.command, "stopped", "complete")
 
 
@@ -55,8 +61,10 @@ def _execute_autostart(request: CommandRequest) -> tuple[int, CommandResult]:
     manager = AutostartManager(state_dir)
     if request.command == "agent install-autostart":
         from inferyard.node._common import RPCError
+        from inferyard.node.credentials import ensure_python_executable
         from inferyard.node.runtime_bootstrap import connect_command, ensure_inferyardd
 
+        ensure_python_executable(state_dir)
         try:
             bin_path = ensure_inferyardd(state_dir)
         except RPCError as exc:

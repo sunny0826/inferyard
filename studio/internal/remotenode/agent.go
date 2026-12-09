@@ -27,7 +27,7 @@ const (
 	defaultMaxBackoff     = 30 * time.Second
 	defaultReadTimeout    = 90 * time.Second
 	defaultWriteTimeout   = 15 * time.Second
-	defaultCLIVersion     = "0.0.45"
+	defaultCLIVersion     = "dev"
 )
 
 // AgentOptions configures a Go Control v2 remote node agent.
@@ -47,26 +47,31 @@ type AgentOptions struct {
 	CustomRPCHandler  RPCHandlerFunc
 	OnConnected       func(hubAddr string)
 	OnCommitted       func(migrationID string)
+	UpgradeFetcher    func(ctx context.Context, rawURL, proxy string) ([]byte, error)
+	UpgradeSkipUV     bool
 }
 
 // Agent connects to an InferYard Hub over TLS 1.3 Control v2, adopts live
 // standalone service receipts without restarting them, serves RPCs, and dials
 // on-demand Tunnel v1 streams.
 type Agent struct {
-	opts           AgentOptions
-	creds          *Credentials
-	hubAddrs       []string
-	receipts       *ReceiptStore
-	services       *ServiceManager
-	jobs           *JobManager
-	tunnels        *tunnelTracker
-	downloads      *DownloadManager
-	rootsMu        sync.Mutex
-	workspaceMu    sync.Mutex
-	eventCh        chan remote.ControlV2Frame
-	superseded     atomic.Bool
-	jobsReconciled atomic.Bool
-	migrationID    string
+	opts               AgentOptions
+	creds              *Credentials
+	hubAddrs           []string
+	receipts           *ReceiptStore
+	services           *ServiceManager
+	jobs               *JobManager
+	tunnels            *tunnelTracker
+	downloads          *DownloadManager
+	rootsMu            sync.Mutex
+	workspaceMu        sync.Mutex
+	eventCh            chan remote.ControlV2Frame
+	superseded         atomic.Bool
+	jobsReconciled     atomic.Bool
+	upgrading          atomic.Bool
+	upgradedPID        atomic.Int64
+	upgradedStartTicks atomic.Int64
+	migrationID        string
 }
 
 // NewAgent loads credentials from opts.StateDir (or INFERYARD_NODE_STATE_DIR / ~/.inferyard/node)
