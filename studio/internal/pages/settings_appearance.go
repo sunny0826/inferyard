@@ -124,17 +124,22 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 		item.Border(1, border)
 	}
 
+	tileW := containerWidth(c, item, 0)
+	innerW := tileW - t.Density.Row*2
+	tightTile := innerW > 0 && innerW < 115
+	var labelEl ui.Element
 	item.Children(func() {
 		vStack(c, t.Density.Row, func() {
 			appearancePreviewThumb(c, opt.value, t.Color.BorderDefault)
 			hRow(c, 6, func() {
-				components.Icon(c, opt.icon).Size(14, 14).TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
-				label := ui.Text(c, optLabel).SingleLine().TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
-				if active {
-					label.Bold()
+				if !tightTile {
+					components.Icon(c, opt.icon).Size(14, 14).Shrink(0).TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
 				}
-				ui.Spacer(c)
-				checkCircle := ui.Box(c).Size(16, 16).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center)
+				labelEl = ui.Text(c, optLabel).Grow(1).MinWidth(0).Shrink(1).SingleLine().TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
+				if active {
+					labelEl.Bold()
+				}
+				checkCircle := ui.Box(c).Size(16, 16).Shrink(0).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center)
 				if active {
 					checkCircle.Background(t.Color.Accent).Children(func() {
 						components.Icon(c, remixicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
@@ -142,9 +147,10 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 				} else {
 					checkCircle.Border(1.5, t.Color.BorderStrong)
 				}
-			}).Padding(0, 2)
-		})
+			}).MinWidth(0).Padding(0, 2)
+		}).MinWidth(0)
 	})
+	tooltipOnParentIfTruncated(c, item, labelEl, optLabel, optLabel, t.Type.Body, pick(active, 700, 400))
 }
 
 func appearancePreviewThumb(c *ui.Context, mode string, frameBorder ui.Color) {

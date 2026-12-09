@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -68,16 +69,19 @@ func reportMetricCell(c *ui.Context, spec reportMetricSpec) {
 	t := tokens(c)
 	missing := spec.value == "—" || spec.value == "— / —"
 	ui.Column(c).Grow(1).MinWidth(0).Gap(6).Padding(14, 18).Children(func() {
-		hCenter(c, 6, func() {
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(6).Children(func() {
 			if spec.icon != nil {
 				iconFg := t.Color.FgTertiary
 				if !missing && spec.accentKind != stateNeutral {
 					iconFg = semanticAccentColor(c, stateScale(c, spec.accentKind))
 				}
-				components.Icon(c, spec.icon).Size(13, 13).Shrink(0).TextColor(iconFg)
+				ui.Box(c).Padding(1, 0, 0, 0).Shrink(0).Children(func() {
+					components.Icon(c, spec.icon).Size(13, 13).TextColor(iconFg)
+				})
 			}
-			secondaryCaption(c, spec.label).Grow(1).MinWidth(0).SingleLine()
-		}).FillWidth()
+			lblEl := secondaryCaption(c, spec.label).Grow(1).MinWidth(0).MaxLines(2)
+			studioTooltipIfTruncated(c, lblEl, spec.label, spec.label, t.Type.Caption, false)
+		})
 		ui.Text(c, spec.value).Bold().FontSize(t.Type.MetricLarge).FontFeatures("tnum").TextColor(pick(missing, t.Color.FgTertiary, t.Color.FgPrimary)).SingleLine().Selectable()
 		if spec.hasRatio {
 			barColor := stateColor(c, spec.ratioKind)
@@ -110,9 +114,19 @@ func reportMetricCell(c *ui.Context, spec reportMetricSpec) {
 					renderDetail(spec.subDetail)
 				}
 				if spec.note != "" {
-					smBadge(c, spec.note, spec.noteKind, badgeSoft)
+					noteW, _ := c.MeasureText(0, ui.Span{Text: spec.note, Size: t.Type.Caption})
+					if noteW > 110 {
+						fg := t.Color.FgSecondary
+						if spec.noteKind != stateNeutral {
+							fg = stateScale(c, spec.noteKind).Fg
+						}
+						noteEl := ui.Text(c, spec.note).FontSize(t.Type.Caption).TextColor(fg).MinWidth(0).MaxLines(2)
+						studioTooltipIfTruncated(c, noteEl, spec.note, spec.note, t.Type.Caption, false)
+					} else {
+						smBadge(c, spec.note, spec.noteKind, badgeSoft)
+					}
 				}
-			}).FillWidth()
+			}).FillWidth().MinWidth(0)
 		}
 	})
 }
@@ -174,13 +188,12 @@ func reportMetrics(c *ui.Context, run core.ReportRun) {
 			note:   reportMemoryReasonFor(c, d.SampledPeakRSSReason), noteKind: stateNeutral,
 		},
 	}
-	columns := 4
-	if compactLayout(c) {
-		columns = 1
-	} else if width, _ := c.Size(); width > 0 && width < 980 {
+	card := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0), materialCard)
+	columns := gridColumnsForWidth(c, containerWidth(c, card, 0), 185, 1, 4)
+	if columns == 3 {
 		columns = 2
 	}
-	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0), materialCard).Children(func() {
+	card.Children(func() {
 		for row := 0; row < len(metrics); row += columns {
 			if row > 0 {
 				cardDivider(c)
@@ -225,9 +238,12 @@ func reportFactSummary(c *ui.Context, run core.ReportRun) {
 func reportStatRow(c *ui.Context, label, value string, muted bool) {
 	t := tokens(c)
 	isMuted := muted || value == "" || value == "—"
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight+1, 0).Children(func() {
-		secondaryCaption(c, label).Grow(1).MinWidth(100).SingleLine()
-		el := ui.Text(c, value).FontFeatures("tnum").TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)).Shrink(0).SingleLine().Selectable().
+	lblNatW, _ := c.MeasureText(0, ui.Span{Text: label, Size: t.Type.Caption})
+	lblMinW := min(float32(160), float32(math.Ceil(float64(lblNatW)))+2)
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight+1, 0).Children(func() {
+		lblEl := secondaryCaption(c, label).Grow(1).MinWidth(lblMinW).SingleLine()
+		studioTooltipIfTruncated(c, lblEl, label, label, t.Type.Caption, false)
+		el := ui.Text(c, value).FontFeatures("tnum").TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)).MinWidth(0).Selectable().
 			Label(trf(c, "device.row.aria_label", "label", label, "value", value))
 		if !isMuted {
 			el.Bold()

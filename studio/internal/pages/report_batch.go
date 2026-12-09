@@ -26,7 +26,7 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 	pickerLabel, current := tr(c, "reports.detail.select_run"), runs[r.run]
 	currentAria, currentTitle, currentMetric := reportRunLabelFor(c, r.run, current, facets), reportRunTriggerTitle(current, facets), reportRunCompactMetricFor(c, current, facets.allDecodeSpeed)
 
-	studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight+2).Shrink(0), func() {
+	studioTooltipGroup(c, ui.Row(c).Wrap().MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Tight+2), func() {
 		secondaryCaption(c, pickerLabel).SingleLine().Shrink(0).Role(ui.RoleNone)
 		chosen := r.run
 		selectRun := studioSelect(c.Key("report-run-select"), &chosen)
@@ -34,10 +34,10 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 			r.runQuery = ""
 		}
 		var triggerTitleEl ui.Element
-		selectRun.Trigger.Width(340).MaxWidthPercent(100).Label(pickerLabel).Value(currentAria).Children(func() {
+		selectRun.Trigger.Grow(1).MinWidth(180).MaxWidth(360).MaxWidthPercent(100).Label(pickerLabel).Value(currentAria).Children(func() {
 			hCenter(c, t.Density.Tight+2, func() {
 				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, current))
-				mutedNum(c, fmt.Sprintf("#%d", r.run+1)).Width(c.Theme().Rem(2.1)).SingleLine().Shrink(0)
+				mutedNum(c, fmt.Sprintf("#%d", r.run+1)).MinWidth(c.Theme().Rem(2.4)).SingleLine().Shrink(0)
 				renderBrandModelIcon(c, reportModel(current), 14)
 				triggerTitleEl = ui.Text(c, currentTitle).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				if currentMetric != "" {
@@ -47,13 +47,18 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 		})
 		tooltipOnParentIfTruncated(c, selectRun.Trigger, triggerTitleEl, currentTitle, currentTitle, t.Type.Caption, 700)
 		selectRun.Popup(func(panel ui.Element) {
-			panel.MinWidth(440).MaxWidth(560)
+			winW, _ := c.Size()
+			popupMaxW := float32(560)
+			if winW > 0 {
+				popupMaxW = min(popupMaxW, max(float32(260), winW-32))
+			}
+			panel.MinWidth(min(float32(440), popupMaxW)).MaxWidth(popupMaxW)
 			vStack(c, t.Density.Tight, func() {
 				if len(runs) >= 6 {
 					selectRun.SearchField(&r.runQuery).Placeholder(tr(c, "reports.detail.search_runs_placeholder")).Label(tr(c, "reports.detail.search_runs_aria"))
 				}
 				matched := 0
-				components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(320).Children(func() {
+				verticalFadeScroll(c, "report-run-picker", 320, pickerLabel, func() {
 					vStack(c, t.Density.Hairline, func() {
 						for i, run := range runs {
 							if !reportRunMatchesQuery(i, run, r.runQuery) {
@@ -68,7 +73,7 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 							item.Children(func() {
 								hCenter(c, t.Density.Row, func() {
 									ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, run))
-									mutedNum(c, fmt.Sprintf("#%d", i+1)).Width(c.Theme().Rem(2.1)).Shrink(0).SingleLine()
+									mutedNum(c, fmt.Sprintf("#%d", i+1)).MinWidth(c.Theme().Rem(2.4)).Shrink(0).SingleLine()
 									ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() { renderBrandModelIcon(c, modelText, 15) })
 									vGrow(c, 1, func() {
 										titleEl = ui.Text(c, modelText).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
@@ -144,20 +149,20 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 			ordered := orderedBatchRunIndices(runs, r.overviewSort, facets.allDecodeSpeed)
 			speedColTitle := tr(c, pick(facets.allDecodeSpeed, "common.col.decode_tps", "reports.throughput.output_tokens_per_sec"))
 			columns := []ui.TableColumn{
-				{Title: "#", Width: c.Theme().Rem(4.2)}, {Title: tr(c, "common.model"), MinWidth: c.Theme().Rem(13.8)}, {Title: tr(c, "common.engine"), MinWidth: c.Theme().Rem(7.0)},
+				{Title: "#", Width: c.Theme().Rem(4.2)}, {Title: tr(c, "common.model"), MinWidth: c.Theme().Rem(14)}, {Title: tr(c, "common.engine"), MinWidth: c.Theme().Rem(10.5)},
 			}
 			bundleCol := -1
 			if facets.multiBundle {
 				bundleCol = len(columns)
-				columns = append(columns, ui.TableColumn{Title: tr(c, "common.task_set"), MinWidth: c.Theme().Rem(8.5)})
+				columns = append(columns, ui.TableColumn{Title: tr(c, "common.task_set"), MinWidth: c.Theme().Rem(10)})
 			}
 			qualityCol := len(columns)
 			speedCol, latencyCol, memCol := qualityCol+1, qualityCol+2, qualityCol+3
 			columns = append(columns,
-				ui.TableColumn{Title: tr(c, "reports.metrics.answer_pass"), MinWidth: c.Theme().Rem(10.8)},
-				ui.TableColumn{Title: speedColTitle, MinWidth: c.Theme().Rem(10.7)},
-				ui.TableColumn{Title: tr(c, "common.metric.median_latency"), MinWidth: c.Theme().Rem(6.8)},
-				ui.TableColumn{Title: tr(c, "common.metric.process_memory"), MinWidth: c.Theme().Rem(6.2)},
+				ui.TableColumn{Title: tr(c, "reports.metrics.answer_pass"), MinWidth: c.Theme().Rem(11.5)},
+				ui.TableColumn{Title: speedColTitle, MinWidth: c.Theme().Rem(13.5)},
+				ui.TableColumn{Title: tr(c, "common.metric.median_latency"), MinWidth: c.Theme().Rem(12.5)},
+				ui.TableColumn{Title: tr(c, "common.metric.process_memory"), MinWidth: c.Theme().Rem(9.5)},
 			)
 
 			r.overview.selectedKey = r.run
@@ -188,7 +193,7 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 							if active {
 								el.Bold()
 							}
-							hoverTooltipIfTruncated(c, el, modelName, modelName, t.Type.Body, pick(active, 700, 400))
+							studioTooltipIfTruncated(c, el, modelName, modelName, t.Type.Body, active)
 						}).FillWidth().MinWidth(0)
 					case 2:
 						rawEng := reportRunEngine(run)
@@ -197,10 +202,13 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 							eng = strings.Join(appendNonEmpty(nil, eng, formatContextTokens(*run.ContextSize)), " · ")
 						}
 						colFg := pick(eng == "", t.Color.FgTertiary, t.Color.FgSecondary)
+						hasEng := eng != ""
 						eng = cmp.Or(eng, "—")
 						renderText := func() {
-							engEl := ui.Text(c, eng).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).MinWidth(0).SingleLine()
-							hoverTooltipIfTruncated(c, engEl, eng, eng, t.Type.Caption, 400)
+							engEl := ui.Text(c, eng).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).MinWidth(0).SingleLine().TruncateMiddle()
+							if hasEng {
+								studioTooltipIfTruncated(c, engEl, eng, eng, t.Type.Caption, false)
+							}
 						}
 						if rawEng != "" {
 							hCenter(c, t.Density.Tight, func() {
@@ -212,8 +220,10 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 						}
 					case bundleCol:
 						b := reportText(run.Facets.BundleLabel)
-						bEl := ui.Text(c, b).FontSize(t.Type.Caption).TextColor(pick(b == "—", t.Color.FgTertiary, t.Color.FgSecondary)).MinWidth(0).SingleLine()
-						hoverTooltipIfTruncated(c, bEl, b, b, t.Type.Caption, 400)
+						bEl := ui.Text(c, b).FontSize(t.Type.Caption).TextColor(pick(b == "—", t.Color.FgTertiary, t.Color.FgSecondary)).MinWidth(0).SingleLine().TruncateMiddle()
+						if b != "—" {
+							studioTooltipIfTruncated(c, bEl, b, b, t.Type.Caption, false)
+						}
 					case qualityCol:
 						if q := run.Dashboard.Quality; q.Numerator != nil && q.Denominator != nil && *q.Denominator > 0 {
 							ratio := float64(*q.Numerator) / float64(*q.Denominator)

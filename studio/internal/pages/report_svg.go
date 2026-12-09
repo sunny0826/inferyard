@@ -312,7 +312,7 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 	if len(outputs) > 1 {
 		trailing = func() {
 			pickerLabel := tr(c, "reports.svg.select_case")
-			hShrink(c, t.Density.Row, func() {
+			hWrapCenter(c, t.Density.Row, func() {
 				secondaryCaption(c, pickerLabel).SingleLine().Shrink(0).Role(ui.RoleNone)
 				picker := studioSelect(c.Key("report-svg-case-select"), &report.svgIndex)
 				st := ui.Local(picker.Trigger, "svg-search-query", func() selectSearchState { return selectSearchState{} })
@@ -321,7 +321,7 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 				}
 				current := outputs[report.svgIndex].CaseID
 				var curEl ui.Element
-				picker.Trigger.MinWidth(180).Label(pickerLabel).Value(current).Children(func() {
+				picker.Trigger.MinWidth(140).MaxWidth(280).MaxWidthPercent(100).Label(pickerLabel).Value(current).Children(func() {
 					curEl = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				})
 				tooltipOnParentIfTruncated(c, picker.Trigger, curEl, current, current, t.Type.Caption, 400)
@@ -331,20 +331,28 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 						picker.SearchField(&st.query).Placeholder(ph).Label(pickerLabel + " · " + ph)
 					}
 					matched := 0
-					components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(260).Children(func() {
+					verticalFadeScroll(c, "report-svg-case-list", 260, pickerLabel, func() {
 						for i, item := range outputs {
 							if !selectQueryMatches(st.query, item.CaseID) {
 								continue
 							}
 							matched++
-							picker.Item(i).Label(item.CaseID).Children(func() { studioSelectItemRow(c, item.CaseID, i == report.svgIndex, false) })
+							itemEl := picker.Item(i).Label(item.CaseID)
+							var txtEl ui.Element
+							var overflowed bool
+							itemEl.Children(func() { txtEl, overflowed = studioSelectItemRowFaded(c, item.CaseID, i == report.svgIndex, false) })
+							if overflowed {
+								studioTooltipVisual(c, itemEl, item.CaseID)
+							} else {
+								tooltipOnParentIfTruncated(c, itemEl, txtEl, item.CaseID, item.CaseID, t.Type.Body, pick(i == report.svgIndex, 500, 400))
+							}
 						}
 					})
 					if matched == 0 {
 						studioSelectNoMatch(c, st.query, len(outputs))
 					}
 				})
-			})
+			}).MinWidth(0).MaxWidthPercent(100)
 		}
 	}
 	reportSectionCard(c, remixicon.Layers, tr(c, "reports.svg.title"), trailing, func() {
@@ -374,9 +382,9 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 		}
 		collapseReveal(c, "report-svg-source-wrap", validSVG, 0, func() {
 			componentFoldKeyed(c, "svg-source-"+run.Source.RunID+"-"+item.CaseID, tr(c, "reports.svg.source_fold"), func() {
-				applyMaterial(c, components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(260), materialSunken).Children(func() {
-					ui.Column(c).FillWidth().Padding(t.Density.Stack).Children(func() {
-						ui.Text(c, *item.SVG).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+				applyMaterial(c, components.ScrollView(c, components.ScrollViewOptions{Axes: components.ScrollBoth}).FillWidth().MinWidth(0).MaxHeight(260), materialSunken).Children(func() {
+					ui.Column(c).Padding(t.Density.Stack).Children(func() {
+						ui.Text(c, *item.SVG).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 					})
 				})
 			})

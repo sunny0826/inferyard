@@ -153,7 +153,7 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 								}
 								matched++
 								checked := s.reportChoices.Has(r.Path)
-								row := ui.Column(c.Key(r.Path)).FillWidth().Gap(2).Padding(t.Density.Row, t.Density.Stack).Radius(itemRadius)
+								row := ui.Column(c.Key(r.Path)).FillWidth().MinWidth(0).Gap(2).Padding(t.Density.Row, t.Density.Stack).Radius(itemRadius)
 								if checked {
 									row.Background(t.Color.AccentSelection)
 								} else if row.Hovered() {
@@ -172,7 +172,7 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 										cbChanged = true
 										setChoice(checked)
 									}
-									captionNum(c, meta).SingleLine()
+									captionNum(c, meta).MinWidth(0)
 								})
 								if !s.busy && !cbChanged && row.Clicked() {
 									setChoice(!checked)

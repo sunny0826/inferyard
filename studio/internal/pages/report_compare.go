@@ -116,13 +116,33 @@ func (s *viewState) compareQualitySummary(c *ui.Context, comparison *core.Report
 	cardColumn(c, t.Density.Row, func() {
 		compareHeaderStripWithBackends(c, func() { heading(c, tr(c, "nodes.compare.quality"), 2) }, leftHeader, rightHeader, leftBackends, rightBackends)
 		reportKVDivider(c)
-		renderQuality := func(m core.ReportCompareMetrics) func() {
+		colW := compareColumnWidth(c)
+		splitSubLine := colW < 170
+		leftRate, leftCounts := formatCompareQualityParts(comparison.LeftQuality)
+		rightRate, rightCounts := formatCompareQualityParts(comparison.RightQuality)
+		leftFull, rightFull := formatCompareQuality(comparison.LeftQuality), formatCompareQuality(comparison.RightQuality)
+		samples := []string{leftFull, rightFull}
+		if splitSubLine {
+			samples = []string{leftRate, rightRate}
+		}
+		metricSize := fitMetricScale(c, samples, t.Type.Metric, 700, colW)
+		renderQuality := func(rateStr, countsStr, full string) func() {
 			return func() {
-				val := formatCompareQuality(m)
-				ui.Text(c, val).Bold().FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(pick(val == compareMissing, t.Color.FgTertiary, t.Color.FgPrimary)).SingleLine()
+				if splitSubLine && countsStr != "" {
+					ui.Column(c).AlignItems(ui.End).Gap(1).Children(func() {
+						ui.Text(c, rateStr).Bold().FontSize(metricSize).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+						captionNum(c, countsStr).SingleLine()
+					})
+					return
+				}
+				ui.Text(c, full).Bold().FontSize(metricSize).FontFeatures("tnum").TextColor(pick(full == compareMissing, t.Color.FgTertiary, t.Color.FgPrimary)).SingleLine()
 			}
 		}
-		compareThreeColRow(c, func() { secondaryCaption(c, tr(c, "nodes.compare.quality")).SingleLine() }, renderQuality(comparison.LeftQuality), renderQuality(comparison.RightQuality))
+		qLabel := tr(c, "nodes.compare.quality")
+		compareThreeColRow(c, func() {
+			lblEl := secondaryCaption(c, qLabel).MinWidth(0).MaxLines(2)
+			studioTooltipIfTruncated(c, lblEl, qLabel, qLabel, t.Type.Caption, false)
+		}, renderQuality(leftRate, leftCounts, leftFull), renderQuality(rightRate, rightCounts, rightFull))
 	})
 }
 
@@ -171,7 +191,10 @@ func renderCompareValueCell(c *ui.Context, val string, fontSize float32, selecta
 func compareMetricRow(c *ui.Context, label, left, right string) {
 	t := tokens(c)
 	compareThreeColRow(c,
-		func() { secondaryCaption(c, label).SingleLine() },
+		func() {
+			lblEl := secondaryCaption(c, label).MinWidth(0).MaxLines(2)
+			studioTooltipIfTruncated(c, lblEl, label, label, t.Type.Caption, false)
+		},
 		func() { renderCompareValueCell(c, left, t.Type.Body, true) },
 		func() { renderCompareValueCell(c, right, t.Type.Body, true) },
 	)
@@ -249,15 +272,23 @@ func compareModelName(model, fallback string) string {
 	return compareMissing
 }
 
-func formatCompareQuality(metrics core.ReportCompareMetrics) string {
+func formatCompareQualityParts(metrics core.ReportCompareMetrics) (rateStr, countsStr string) {
 	if metrics.Rate == nil {
-		return compareMissing
+		return compareMissing, ""
 	}
-	value := fmt.Sprintf("%.1f%%", *metrics.Rate*100)
+	rateStr = fmt.Sprintf("%.1f%%", *metrics.Rate*100)
 	if metrics.Passed != nil && metrics.Valid != nil {
-		value += fmt.Sprintf(" (%d/%d)", *metrics.Passed, *metrics.Valid)
+		countsStr = fmt.Sprintf("(%d/%d)", *metrics.Passed, *metrics.Valid)
 	}
-	return value
+	return rateStr, countsStr
+}
+
+func formatCompareQuality(metrics core.ReportCompareMetrics) string {
+	rateStr, countsStr := formatCompareQualityParts(metrics)
+	if countsStr == "" {
+		return rateStr
+	}
+	return rateStr + " " + countsStr
 }
 
 func formatCompareNumber(value *float64, unit string) string {

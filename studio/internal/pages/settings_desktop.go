@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -349,7 +350,10 @@ func formatAboutCommit(commit string, dirty bool) string {
 	return v
 }
 
-type aboutInfoRow struct{ label, value string }
+type aboutInfoRow struct {
+	label, value string
+	codeGroup    bool
+}
 
 func aboutFieldValue(locale, value string) string {
 	return cmp.Or(value, l10n.T(locale, "common.unknown"))
@@ -367,10 +371,10 @@ func formatAboutCLIVersion(locale string, cli core.InferyardProbe) string {
 
 func aboutInfoRows(locale string, info core.BuildInfo, cli core.InferyardProbe) []aboutInfoRow {
 	return []aboutInfoRow{
-		{l10n.T(locale, "settings.about.version"), aboutFieldValue(locale, formatAboutVersion(info.Version))},
-		{l10n.T(locale, "common.cli_version_label"), formatAboutCLIVersion(locale, cli)},
-		{l10n.T(locale, "settings.about.build_time"), aboutFieldValue(locale, formatAboutBuildTime(info.BuildTime))},
-		{l10n.T(locale, "settings.about.git_commit"), aboutFieldValue(locale, formatAboutCommit(info.GitCommit, info.Dirty))},
+		{label: l10n.T(locale, "settings.about.version"), value: aboutFieldValue(locale, formatAboutVersion(info.Version))},
+		{label: l10n.T(locale, "common.cli_version_label"), value: formatAboutCLIVersion(locale, cli)},
+		{label: l10n.T(locale, "settings.about.build_time"), value: aboutFieldValue(locale, formatAboutBuildTime(info.BuildTime))},
+		{label: l10n.T(locale, "settings.about.git_commit"), value: aboutFieldValue(locale, formatAboutCommit(info.GitCommit, info.Dirty)), codeGroup: strings.TrimSpace(info.GitCommit) != ""},
 	}
 }
 
@@ -397,6 +401,31 @@ func (s *viewState) aboutSettingsView(c *ui.Context) {
 			outlineIconButton(c, remixicon.Copy, tr(c, "settings.about.copy")).OnClick(func() { s.copyAboutInfo(c, info, cli) })
 		})
 		for _, row := range rows {
+			if row.codeGroup {
+				baseCommit := strings.TrimSpace(info.GitCommit)
+				disp := truncateCodeGroups(baseCommit, 2, 2)
+				if info.Dirty && baseCommit != "" {
+					disp += "-dirty"
+				}
+				if disp != row.value {
+					kvRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Padding(t.Density.Tight, 0)
+					labelW := kvLabelWidthFor(c, containerWidth(c, kvRow, 0))
+					kvRow.Children(func() {
+						ui.Box(c).Width(labelW).Shrink(0).Children(func() { secondaryCaption(c, row.label) })
+						hCenter(c, t.Density.Tight, func() {
+							valEl := ui.Text(c, disp).Font("monospace").FontSize(t.Type.Body).FontFeatures("tnum").
+								TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().Selectable()
+							design.TooltipIfTruncatedStyled(c, valEl, disp, row.value, design.TooltipStyleOptions{
+								FontSize: t.Type.Body, Monospace: true, AlignStart: true, ShowArrow: true,
+							})
+							outlineIconButton(c, remixicon.Copy, tr(c, "common.copy")).OnClick(func() {
+								s.copyToClipboardKeys(c, row.value, "settings.about.toast.copied", "settings.about.toast.copy_failed")
+							})
+						}).Grow(1).MinWidth(0)
+					})
+					continue
+				}
+			}
 			keyValueRow(c, row.label, row.value, true)
 		}
 	})

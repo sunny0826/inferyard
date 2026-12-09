@@ -8,11 +8,9 @@ import (
 	"image"
 	"image/png"
 	"math"
-	"os"
-	"path/filepath"
 	"slices"
+	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/theme"
 	"inferyard/studio/internal/core"
@@ -73,6 +71,49 @@ func resolveShareCardDark(themeMode string, studioDark bool) bool {
 	}
 }
 
+func shareCardCanvasWidth(ratio shareCardRatio) int {
+	return pick(ratio == shareRatioPortrait, 580, 1120)
+}
+
+func shareCardShownCount(spec shareCardSpec, opts shareCardOptions) (shown, total int) {
+	total = len(spec.Entries)
+	switch opts.Template {
+	case shareTemplateQwenGrid:
+		return min(4, total), total
+	case shareTemplateLeaderboard:
+		return min(8, total), total
+	default:
+		return total, total
+	}
+}
+
+func shareCardHardwareText(spec shareCardSpec, opts shareCardOptions, loc string) string {
+	if opts.HideHardware {
+		return l10n.T(loc, "share_card.hardware.hidden")
+	}
+	return strings.TrimSpace(spec.Hardware)
+}
+
+func fmtShareFloat(v *float64, verb string) string {
+	if v == nil {
+		return "—"
+	}
+	return fmt.Sprintf(verb, *v)
+}
+
+func cmpDescFloatPtr(a, b *float64) int {
+	if a != nil && b != nil {
+		return cmp.Compare(*b, *a)
+	}
+	if a != nil {
+		return -1
+	}
+	if b != nil {
+		return 1
+	}
+	return 0
+}
+
 const (
 	shareCardRenderScale  float32 = 2
 	shareCardProbeHeight  int     = 2400
@@ -81,67 +122,48 @@ const (
 	shareCardDefaultRatio         = shareRatioLandscape
 )
 
-type shareCardSink interface {
-	CopyPNG(pngBytes []byte) error
-	SavePNG(win *mygo.Window, title, defaultName string, pngBytes []byte) (savedPath string, cancelled bool, err error)
-}
-
-type osShareCardSink struct{}
-
-func (osShareCardSink) CopyPNG(pngBytes []byte) error {
-	if len(pngBytes) == 0 {
-		return errors.New("empty image")
+func niceAxisScale(maxVal, minCeil float64) (float64, []float64) {
+	if maxVal <= 0 {
+		maxVal = minCeil
 	}
-	return mygo.Clipboard.WriteImage(pngBytes)
-}
-
-func (osShareCardSink) SavePNG(win *mygo.Window, title, defaultName string, pngBytes []byte) (string, bool, error) {
-	if len(pngBytes) == 0 {
-		return "", false, errors.New("empty image")
+	target := max(maxVal*1.12, minCeil)
+	if target <= 20 && minCeil == 20 {
+		return 20, []float64{20, 15, 10, 5}
 	}
-	dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Parent: win, Title: title, DefaultPath: defaultName,
-		Filters: []mygo.FileFilter{{Name: "PNG", Extensions: []string{"png"}}},
-	})
-	if err != nil || dest == "" {
-		return "", err == nil, err
+	if target <= 100 && minCeil == 100 {
+		return 100, []float64{100, 75, 50, 25}
 	}
-	if filepath.Ext(dest) == "" {
-		dest += ".png"
-	}
-	if err := writeFileAtomic(dest, pngBytes, 0o644); err != nil {
-		return "", false, err
-	}
-	return dest, false, nil
-}
-
-func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(dest), ".inferyard-card-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath, cleanup := tmp.Name(), true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
+	rawStep := target / 3.0
+	exp := math.Pow(10, math.Floor(math.Log10(rawStep)))
+	norm := rawStep / exp
+	mult := 10.0
+	for _, cand := range []float64{1.0, 1.5, 2.0, 2.5, 5.0} {
+		if norm <= cand {
+			mult = cand
+			break
 		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
 	}
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return err
+	step := mult * exp
+	if step >= 1 {
+		step = math.Ceil(step)
 	}
-	if err := tmp.Close(); err != nil {
-		return err
+	steps := max(3, int(math.Ceil(target/step)))
+	if steps > 4 {
+		step *= 2
+		steps = max(3, int(math.Ceil(target/step)))
 	}
-	if err := os.Rename(tmpPath, dest); err != nil {
-		return err
+	ticks := make([]float64, 0, steps)
+	for i := steps; i >= 1; i-- {
+		ticks = append(ticks, step*float64(i))
 	}
-	cleanup = false
-	return nil
+	return step * float64(steps), ticks
+}
+
+func formatAxisTick(v float64) string {
+	if math.Abs(v-math.Round(v)) < 0.05 {
+		return fmt.Sprintf("%.0f", math.Round(v))
+	}
+	return fmt.Sprintf("%.1f", v)
 }
 
 func renderShareCardPNG(spec shareCardSpec, opts shareCardOptions) ([]byte, *image.RGBA, error) {
@@ -232,6 +254,27 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 		xw, _ := p.MeasureText(0, xAxisCap)
 		p.RichText(r.X+padL+(plotW-xw)/2, r.Y+r.H-16, 0, xAxisCap)
 
+		var placed []ui.Rect
+		overlapArea := func(cand ui.Rect) float32 {
+			var area float32
+			for _, o := range placed {
+				ox := min(cand.X+cand.W, o.X+o.W) - max(cand.X, o.X)
+				oy := min(cand.Y+cand.H, o.Y+o.H) - max(cand.Y, o.Y)
+				if ox > 0 && oy > 0 {
+					area += ox * oy
+				}
+			}
+			return area
+		}
+		inPlot := func(cand ui.Rect) bool {
+			return cand.X >= r.X+padL+2 && cand.X+cand.W <= r.X+r.W-4 && cand.Y >= r.Y+padT && cand.Y+cand.H <= r.Y+padT+plotH
+		}
+		for _, pt := range pts {
+			cx, cy := sx(pt.speed), sy(pt.score)
+			rad := pick(pt.entry.Hero, float32(17), pick(pt.pareto, float32(15.5), float32(14)))
+			placed = append(placed, ui.Rect{X: cx - rad - 3, Y: cy - rad - 3, W: rad*2 + 6, H: rad*2 + 6})
+		}
+
 		var frontier []paretoPoint
 		for _, pt := range pts {
 			if pt.pareto {
@@ -258,16 +301,21 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			p.StrokePath(linePath.Dash(0, 6, 5), 2, pal.accent.Alpha(0.85))
 			midA, midB := frontier[len(frontier)/2-1], frontier[len(frontier)/2]
 			tag := ui.Span{Text: l10n.T(loc, "share_card.template.pareto"), Size: 11, Weight: 700, Color: pal.accent, Lang: loc}
-			tw, _ := p.MeasureText(0, tag)
-			p.RichText(max(r.X+padL+4, min(r.X+padL+plotW-tw-4, (sx(midA.speed)+sx(midB.speed))/2-tw/2)), max(r.Y+padT+4, min(sy(midA.score), sy(midB.score))-22), 0, tag)
+			tw, th := p.MeasureText(0, tag)
+			baseTX := max(r.X+padL+4, min(r.X+padL+plotW-tw-4, (sx(midA.speed)+sx(midB.speed))/2-tw/2))
+			baseTY := max(r.Y+padT+4, min(sy(midA.score), sy(midB.score))-22)
+			tagRect := ui.Rect{X: baseTX, Y: baseTY, W: tw, H: th}
+			for _, dy := range []float32{0, -18, 18, -34, 34} {
+				cand := ui.Rect{X: baseTX, Y: max(r.Y+padT+2, min(r.Y+padT+plotH-th-2, baseTY+dy)), W: tw, H: th}
+				if overlapArea(ui.Rect{X: cand.X - 4, Y: cand.Y - 2, W: cand.W + 8, H: cand.H + 4}) == 0 {
+					tagRect = cand
+					break
+				}
+			}
+			placed = append(placed, ui.Rect{X: tagRect.X - 4, Y: tagRect.Y - 2, W: tagRect.W + 8, H: tagRect.H + 4})
+			p.RichText(tagRect.X, tagRect.Y, 0, tag)
 		}
 
-		var placed []ui.Rect
-		overlaps := func(cand ui.Rect) bool {
-			return slices.ContainsFunc(placed, func(o ui.Rect) bool {
-				return cand.X < o.X+o.W && cand.X+cand.W > o.X && cand.Y < o.Y+o.H && cand.Y+cand.H > o.Y
-			})
-		}
 		for _, pt := range pts {
 			cx, cy := sx(pt.speed), sy(pt.score)
 			rad := pick(pt.entry.Hero, float32(17), pick(pt.pareto, float32(15.5), float32(14)))
@@ -278,8 +326,8 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			p.Stroke(circle, ringCol, rad, ringW)
 			iconSz := rad * 1.1
 			drawShareCardBrandIcon(p, ui.Rect{X: cx - iconSz/2, Y: cy - iconSz/2, W: iconSz, H: iconSz}, pt.entry.BrandHint, ui.Hex("#18181b"))
-			placed = append(placed, ui.Rect{X: cx - rad - 3, Y: cy - rad - 3, W: rad*2 + 6, H: rad*2 + 6})
 		}
+		maxLblW := min(float32(180), max(float32(120), plotW*0.46))
 		for _, pt := range pts {
 			cx, cy, rad := sx(pt.speed), sy(pt.score), pick(pt.entry.Hero, float32(18), float32(15))
 			nameW := pick(pt.entry.Hero, 750, pick(pt.pareto, 700, 550))
@@ -290,28 +338,51 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			}
 			nameSpan := ui.Span{Text: pt.entry.Name, Size: 11.5, Weight: nameW, Color: nameCol, Lang: loc}
 			subSpan := ui.Span{Text: subText, Size: 10, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
-			nw, nh := p.MeasureText(180, nameSpan)
-			sw, sh := p.MeasureText(180, subSpan)
+			nw, nh := p.MeasureText(maxLblW, nameSpan)
+			sw, sh := p.MeasureText(maxLblW, subSpan)
 			lw, lh := max(nw, sw), nh+sh+2
-			offsets := [][2]float32{
-				{rad + 8, -lh / 2}, {-rad - 8 - lw, -lh / 2}, {-lw / 2, -rad - lh - 6},
-				{-lw / 2, rad + 6}, {rad + 8, -rad - lh}, {-rad - 8 - lw, rad + 4},
-			}
-			chosen := ui.Rect{X: cx + offsets[0][0], Y: cy + offsets[0][1], W: lw, H: lh}
-			for _, off := range offsets {
-				cand := ui.Rect{X: cx + off[0], Y: cy + off[1], W: lw, H: lh}
-				if cand.X >= r.X+padL+2 && cand.X+cand.W <= r.X+r.W-4 && cand.Y >= r.Y+padT && cand.Y+cand.H <= r.Y+padT+plotH && !overlaps(cand) {
-					chosen = cand
-					break
+			var candidates []ui.Rect
+			for _, step := range []float32{0, 18, 36} {
+				g := rad + 8 + step
+				v := rad + 6 + step
+				for _, off := range [][2]float32{
+					{g, -lh / 2}, {-g - lw, -lh / 2}, {-lw / 2, -v - lh}, {-lw / 2, v},
+					{g - 2, -v - lh}, {-g + 2 - lw, -v - lh}, {g - 2, v}, {-g + 2 - lw, v},
+				} {
+					candidates = append(candidates, ui.Rect{X: cx + off[0], Y: cy + off[1], W: lw, H: lh})
 				}
 			}
-			chosen.X = max(r.X+padL+2, min(r.X+r.W-chosen.W-4, chosen.X))
-			chosen.Y = max(r.Y+padT, min(r.Y+padT+plotH-chosen.H, chosen.Y))
+			chosen := ui.Rect{
+				X: max(r.X+padL+2, min(r.X+r.W-lw-4, cx+rad+8)),
+				Y: max(r.Y+padT, min(r.Y+padT+plotH-lh, cy-lh/2)),
+				W: lw, H: lh,
+			}
+			bestArea := float32(math.MaxFloat32)
+			for _, cand := range candidates {
+				if !inPlot(cand) {
+					continue
+				}
+				padCand := ui.Rect{X: cand.X - 3, Y: cand.Y - 2, W: cand.W + 6, H: cand.H + 4}
+				area := overlapArea(padCand)
+				if area == 0 {
+					chosen, bestArea = cand, 0
+					break
+				}
+				if area < bestArea {
+					chosen, bestArea = cand, area
+				}
+			}
 			bgRect := ui.Rect{X: chosen.X - 3, Y: chosen.Y - 2, W: chosen.W + 6, H: chosen.H + 4}
+			nearX := max(bgRect.X, min(cx, bgRect.X+bgRect.W))
+			nearY := max(bgRect.Y, min(cy, bgRect.Y+bgRect.H))
+			dx, dy := nearX-cx, nearY-cy
+			if dist := float32(math.Hypot(float64(dx), float64(dy))); dist > rad+12 {
+				p.Line(cx+dx/dist*(rad+2), cy+dy/dist*(rad+2), nearX, nearY, 1, pal.faint.Alpha(0.65))
+			}
 			placed = append(placed, bgRect)
 			p.Fill(bgRect, pal.bg.Alpha(0.86), 4)
-			p.RichText(chosen.X, chosen.Y, 180, nameSpan)
-			p.RichText(chosen.X, chosen.Y+nh+1, 180, subSpan)
+			p.RichText(chosen.X, chosen.Y, maxLblW, nameSpan)
+			p.RichText(chosen.X, chosen.Y+nh+1, maxLblW, subSpan)
 		}
 	})
 }

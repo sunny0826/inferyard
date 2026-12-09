@@ -214,14 +214,32 @@ func (s *viewState) reportView(c *ui.Context) {
 				}
 				exclusivityBadge(c, s.reportExclusivity(report.reference))
 			}).MinHeight(badgeRowMinHeight(c))
-			metaParts := []string{id}
+			idDisp := truncateCodeGroups(id, 2, 2)
+			rid := ""
 			if len(report.index.Runs) == 1 {
-				if rid := strings.TrimSpace(run.Source.RunID); rid != "" && rid != id {
-					metaParts = append(metaParts, rid)
+				if raw := strings.TrimSpace(run.Source.RunID); raw != "" && raw != id {
+					rid = raw
 				}
 			}
-			metaParts = appendNonEmpty(metaParts, strings.TrimSpace(emptyText(run.Profile.Machine.CPU)))
-			captionNum(c, strings.Join(metaParts, " · ")).SingleLine().Selectable()
+			cpu := strings.TrimSpace(emptyText(run.Profile.Machine.CPU))
+			hWrapCenter(c, 4, func() {
+				idEl := captionNum(c, idDisp).MinWidth(0).Selectable()
+				studioTooltipIfTruncated(c, idEl, idDisp, id, t.Type.Caption, false)
+				if rid != "" {
+					ridDisp := truncateCodeGroups(rid, 2, 2)
+					hCenter(c, 4, func() {
+						tertiaryCaption(c, "·").Shrink(0)
+						ridEl := captionNum(c, ridDisp).MinWidth(0).Selectable()
+						studioTooltipIfTruncated(c, ridEl, ridDisp, rid, t.Type.Caption, false)
+					}).MinWidth(0)
+				}
+				if cpu != "" {
+					hCenter(c, 4, func() {
+						tertiaryCaption(c, "·").Shrink(0)
+						captionNum(c, cpu).MinWidth(0).Selectable()
+					}).MinWidth(0)
+				}
+			}).FillWidth().MinWidth(0)
 		})
 		if len(report.index.Runs) > 1 {
 			report.runPicker(c, facets)
@@ -277,7 +295,7 @@ func reportKVRowWithIcon(c *ui.Context, label, value string, tabular, muted, emp
 	t := tokens(c)
 	isMuted := muted || value == "" || value == "—"
 	renderText := func() {
-		el := ui.Text(c, value).TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)).Selectable().
+		el := ui.Text(c, value).TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)).Grow(1).MinWidth(0).Selectable().
 			Label(trf(c, "device.row.aria_label", "label", label, "value", value))
 		if tabular {
 			el.FontFeatures("tnum")
@@ -291,20 +309,22 @@ func reportKVRowWithIcon(c *ui.Context, label, value string, tabular, muted, emp
 			renderText()
 			return
 		}
-		hCenter(c, t.Density.Tight+2, func() {
-			icon()
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Tight+2).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Padding(2, 0, 0, 0).Children(icon)
 			renderText()
 		})
 	}
 	if compactLayout(c) {
-		ui.Column(c).FillWidth().Gap(2).Padding(t.Density.Tight, 0).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(2).Padding(t.Density.Tight, 0).Children(func() {
 			secondaryCaption(c, label)
 			renderVal()
 		})
 		return
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0).Children(func() {
-		ui.Box(c).Width(c.Theme().Rem(9)).Shrink(0).Padding(1, 0, 0, 0).Children(func() { secondaryCaption(c, label) })
+	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0)
+	labelW := kvLabelWidthFor(c, containerWidth(c, row, 0))
+	row.Children(func() {
+		ui.Box(c).Width(labelW).Shrink(0).Padding(1, 0, 0, 0).Children(func() { secondaryCaption(c, label) })
 		ui.Box(c).Grow(1).MinWidth(0).Children(renderVal)
 	})
 }

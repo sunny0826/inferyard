@@ -2,12 +2,16 @@ package pages
 
 import (
 	"cmp"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -22,6 +26,69 @@ type shareCardDialogState struct {
 	pngBytes                   []byte
 	preview                    *ui.Bitmap
 	imgW, imgH                 int
+}
+
+type shareCardSink interface {
+	CopyPNG(pngBytes []byte) error
+	SavePNG(win *mygo.Window, title, defaultName string, pngBytes []byte) (savedPath string, cancelled bool, err error)
+}
+
+type osShareCardSink struct{}
+
+func (osShareCardSink) CopyPNG(pngBytes []byte) error {
+	if len(pngBytes) == 0 {
+		return errors.New("empty image")
+	}
+	return mygo.Clipboard.WriteImage(pngBytes)
+}
+
+func (osShareCardSink) SavePNG(win *mygo.Window, title, defaultName string, pngBytes []byte) (string, bool, error) {
+	if len(pngBytes) == 0 {
+		return "", false, errors.New("empty image")
+	}
+	dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Parent: win, Title: title, DefaultPath: defaultName,
+		Filters: []mygo.FileFilter{{Name: "PNG", Extensions: []string{"png"}}},
+	})
+	if err != nil || dest == "" {
+		return "", err == nil, err
+	}
+	if filepath.Ext(dest) == "" {
+		dest += ".png"
+	}
+	if err := writeFileAtomic(dest, pngBytes, 0o644); err != nil {
+		return "", false, err
+	}
+	return dest, false, nil
+}
+
+func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".inferyard-card-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath, cleanup := tmp.Name(), true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dest); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func (s *viewState) activeShareCardSink() shareCardSink {
@@ -187,22 +254,10 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 
 	t := tokens(c)
 	winW, winH := c.Size()
-	modalW, previewH := min(float32(980), max(float32(620), winW-64)), min(float32(520), max(float32(300), winH-250))
+	modalW, previewH := min(float32(980), max(float32(320), winW-64)), min(float32(520), max(float32(260), winH-250))
 
 	studioDialog(c.Key("share-card-dialog"), &open, components.DialogOptions{Label: title}, func(panel ui.Element) {
-		panel.Width(modalW)
-		vStack(c, t.Density.Stack, func() {
-			hCenter(c, t.Density.Row, func() {
-				truncText(c, title, t.Type.CardTitle, 650, t.Color.FgPrimary, false)
-				if st.imgW > 0 && st.imgH > 0 {
-					smBadge(c, trf(c, "share_card.dialog.size_badge", "width", st.imgW, "height", st.imgH), stateNeutral, badgeSoft)
-				}
-				ui.Spacer(c)
-				if outlineIconButton(c, remixicon.X, tr(c, "common.close")).Clicked() {
-					open = false
-				}
-			}).FillWidth()
-
+		panel.Width(modalW).MaxWidthPercent(94).Children(func() {
 			buildStage := func() {
 				applyMaterial(c, ui.Box(c).FillWidth().Height(previewH).Radius(t.Radius.Control).
 					AlignItems(ui.Center).Justify(ui.Center).Padding(18), materialSunken).Children(func() {
@@ -241,7 +296,7 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 							ui.RadioGroup(c.Key("share-card-template"), func() {
 								for _, tpl := range st.spec.AllowedTemplates {
 									active, label := st.opts.Template == tpl, tr(c, shareCardTemplateLabelKey(tpl))
-									item := ui.RadioBase(c, &st.opts.Template, tpl).FillWidth().Height(t.Control.SM).Radius(t.Radius.Control).
+									item := ui.RadioBase(c, &st.opts.Template, tpl).FillWidth().MinWidth(0).Height(t.Control.SM).Radius(t.Radius.Control).
 										Padding(0, 10).AlignItems(ui.Center).Justify(ui.Start).Label(label)
 									switch {
 									case active:
@@ -253,12 +308,14 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 									default:
 										item.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
 									}
+									var txt ui.Element
 									item.Children(func() {
-										txt := ui.Text(c, label).FontSize(t.Type.Caption).SingleLine().TextColor(pick(active, t.Color.Accent, t.Color.FgPrimary))
+										txt = ui.Text(c, label).FontSize(t.Type.Caption).Grow(1).MinWidth(0).SingleLine().TextColor(pick(active, t.Color.Accent, t.Color.FgPrimary))
 										if active {
 											txt.FontWeight(650)
 										}
 									})
+									tooltipOnParentIfTruncated(c, item, txt, label, label, t.Type.Caption, pick(active, 650, 400))
 								}
 							}).FillWidth().Gap(t.Density.Tight).Label(tr(c, "share_card.field.template"))
 						})
@@ -293,27 +350,42 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 				}
 			}
 
-			if modalW < 740 {
-				vStack(c, t.Density.Stack, func() {
-					buildStage()
-					buildControls()
-				})
-			} else {
-				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Section).Children(func() {
-					ui.Box(c).Grow(1).MinWidth(0).Children(buildStage)
-					ui.Box(c).Width(230).Shrink(0).Children(buildControls)
-				})
-			}
-
 			ready := len(st.pngBytes) > 0 && !st.rendering && !st.exporting
-			hCenter(c, t.Density.Row, func() {
-				if button(c, tr(c, "common.cancel")).Clicked() {
-					open = false
-				}
-				ui.Spacer(c)
-				button(c, tr(c, "share_card.dialog.save")).Disabled(!ready).OnClick(func() { s.saveShareCardImage(c) })
-				primaryButton(c, tr(c, "share_card.dialog.copy")).Disabled(!ready).OnClick(func() { s.copyShareCardImage(c) })
-			}).FillWidth()
+			design.DialogScrollScaffold(c, "share-card-dialog-scroll",
+				func() {
+					hCenter(c, t.Density.Row, func() {
+						truncText(c, title, t.Type.CardTitle, 650, t.Color.FgPrimary, false)
+						if st.imgW > 0 && st.imgH > 0 {
+							smBadge(c, trf(c, "share_card.dialog.size_badge", "width", st.imgW, "height", st.imgH), stateNeutral, badgeSoft)
+						}
+						ui.Spacer(c)
+						if outlineIconButton(c, remixicon.X, tr(c, "common.close")).Clicked() {
+							open = false
+						}
+					}).FillWidth().MinWidth(0)
+				},
+				func() {
+					if modalW < 740 {
+						vStack(c, t.Density.Stack, func() {
+							buildStage()
+							buildControls()
+						})
+					} else {
+						ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Section).Children(func() {
+							ui.Box(c).Grow(1).MinWidth(0).Children(buildStage)
+							ui.Box(c).Width(230).Shrink(0).Children(buildControls)
+						})
+					}
+				},
+				func() {
+					if button(c, tr(c, "common.cancel")).Clicked() {
+						open = false
+					}
+					ui.Spacer(c)
+					button(c, tr(c, "share_card.dialog.save")).Disabled(!ready).OnClick(func() { s.saveShareCardImage(c) })
+					primaryButton(c, tr(c, "share_card.dialog.copy")).Disabled(!ready).OnClick(func() { s.copyShareCardImage(c) })
+				},
+			)
 		})
 	})
 	if !open {

@@ -204,19 +204,27 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 			visible, _, _ := paginateSlice(filtered, &r.requestsPage, reportRequestPageSize)
 			selectableTable(&r.requests, func(i int) any { return visible[i].origIndex }, func(i int) string { return visible[i].request.CaseID })
 			columns := []ui.TableColumn{
-				{Title: tr(c, "common.col.case"), MinWidth: c.Theme().Rem(13)}, {Title: tr(c, "common.col.category"), MinWidth: c.Theme().Rem(9)},
-				{Title: tr(c, "reports.tables.col_execution"), MinWidth: c.Theme().Rem(7)}, {Title: tr(c, "common.col.quality"), MinWidth: c.Theme().Rem(7)},
-				{Title: tr(c, "reports.tables.col_latency"), MinWidth: c.Theme().Rem(7)},
+				{Title: tr(c, "common.col.case"), MinWidth: c.Theme().Rem(14)}, {Title: tr(c, "common.col.category"), MinWidth: c.Theme().Rem(11.5)},
+				{Title: tr(c, "reports.tables.col_execution"), MinWidth: c.Theme().Rem(9.5)}, {Title: tr(c, "common.col.quality"), MinWidth: c.Theme().Rem(9.5)},
+				{Title: tr(c, "reports.tables.col_latency"), MinWidth: c.Theme().Rem(7.5)},
 			}
 			insetTableBox(c, "", false, func() {
 				pageTable(c.Key("report-requests"), &r.requests, tr(c, "reports.tables.requests.aria_label"), columns, len(visible), func(row, col int) {
 					request := visible[row].request
 					switch col {
 					case 0:
-						ui.Text(c, reportText(request.CaseID)).FontFeatures("tnum").SingleLine().Selectable()
+						caseText := reportText(request.CaseID)
+						caseEl := ui.Text(c, caseText).FontFeatures("tnum").MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+						if request.CaseID != "" {
+							studioTooltipIfTruncated(c, caseEl, caseText, caseText, t.Type.Body, false)
+						}
 					case 1:
 						catLabel := categoryLabelFor(c, request.CategoryLabel)
-						ui.Text(c, reportText(catLabel)).TextColor(pick(catLabel == "", t.Color.FgTertiary, t.Color.FgSecondary)).SingleLine()
+						catText := reportText(catLabel)
+						catEl := ui.Text(c, catText).TextColor(pick(catLabel == "", t.Color.FgTertiary, t.Color.FgSecondary)).MinWidth(0).SingleLine()
+						if catLabel != "" {
+							studioTooltipIfTruncated(c, catEl, catText, catText, t.Type.Body, false)
+						}
 					case 2:
 						smBadge(c, reportText(stateLabelFor(contextLocale(c), request.State)), caseStateKind(request.State), badgeDot)
 					case 3:

@@ -149,7 +149,8 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 				s.renderSweepRecordIcon(c, rec, 40, 18, iconR)
 				vGrow(c, 3, func() {
 					hWrapCenter(c, t.Density.Row, func() {
-						ui.Text(c, title).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+						titleEl := ui.Text(c, title).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
+						tooltipOnParentIfTruncated(c, headerBtn, titleEl, title, title, t.Type.CardTitle, 700)
 						smBadge(c, tr(c, pick(rec.IsCombo(), "sweep.mode.combo", "sweep.mode.params")), stateNeutral, badgeOutline)
 						if !multiEngineCombo && singleEngine != "" && nodeID == core.LocalNodeID {
 							computeBackendBadge(c, s.engineComputeBackendByName(singleEngine))
@@ -169,12 +170,18 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 						if r.staleIDs[rec.ID] {
 							inlineBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeOptions{Size: sizeSM})
 						}
-					})
-					captionNum(c, strings.Join([]string{
-						trf(c, "sweep.result.counts", "done", done, "total", total, "failed", failed, "excluded", excluded),
-						trf(c, "sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS)),
-						trf(c, "sweep.result.elapsed", "duration", sweepElapsedText(rec, time.Now)),
-					}, " · ")).SingleLine()
+					}).FillWidth().MinWidth(0)
+					hWrapCenter(c, 4, func() {
+						captionNum(c, trf(c, "sweep.result.counts", "done", done, "total", total, "failed", failed, "excluded", excluded)).MinWidth(0)
+						hCenter(c, 4, func() {
+							tertiaryCaption(c, "·").Shrink(0)
+							captionNum(c, trf(c, "sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS))).MinWidth(0)
+						}).MinWidth(0)
+						hCenter(c, 4, func() {
+							tertiaryCaption(c, "·").Shrink(0)
+							captionNum(c, trf(c, "sweep.result.elapsed", "duration", sweepElapsedText(rec, time.Now))).MinWidth(0)
+						}).MinWidth(0)
+					}).FillWidth().MinWidth(0)
 				})
 			})
 			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
@@ -225,7 +232,7 @@ func (s *viewState) renderReportSweepWinnerStrip(c *ui.Context, rec core.SweepRe
 	cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack)).Children(func() {
 		components.Icon(c, remixicon.Star).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, stateScale(c, stateSuccess)))
 		smBadge(c, tr(c, "sweep.recommend.title"), stateSuccess, badgeSoft)
-		truncText(c, comboText, t.Type.Caption, 700, t.Color.FgPrimary, true)
+		truncTextMiddle(c, comboText, t.Type.Caption, 700, t.Color.FgPrimary, true)
 		if paramSub != "" {
 			dispParam := "· " + paramSub
 			paramEl := captionNum(c, dispParam).MinWidth(0).SingleLine()
@@ -300,8 +307,9 @@ func (s *viewState) reportSourceView(c *ui.Context, report *reportViewState, run
 					renderStopVal()
 				})
 			} else {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0).Children(func() {
-					ui.Box(c).Width(c.Theme().Rem(9)).Shrink(0).Children(func() { secondaryCaption(c, label) })
+				stopRow := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0)
+				stopRow.Children(func() {
+					ui.Box(c).Width(kvLabelWidthFor(c, containerWidth(c, stopRow, 0))).Shrink(0).Children(func() { secondaryCaption(c, label) })
 					renderStopVal()
 				})
 			}

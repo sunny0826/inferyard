@@ -135,9 +135,9 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 					if s.workspaceEdited() {
 						smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
 					} else if dirState != "" {
-						tertiaryCaption(c, dirState).SingleLine()
+						tertiaryCaption(c, dirState).MinWidth(0)
 					}
-				}).MinHeight(badgeRowMinHeight(c))
+				}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
 				secondaryCaption(c, tr(c, "settings.workspace.description"))
 				hWrap(c, t.Density.Row, func() {
 					if studioTextBox(c, &s.workspace).Grow(1).MinWidth(220).Label(wsLabel).Submitted() {

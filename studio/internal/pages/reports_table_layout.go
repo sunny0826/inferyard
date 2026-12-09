@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 )
 
 const reportTableSidebarW float32 = 232
@@ -18,14 +19,21 @@ func (s *viewState) computeReportTableLayout(c *ui.Context, reports []core.Unifi
 	t, rem := tokens(c), c.Theme().Rem(1)
 	padX, colGap := t.Card.Padding, t.Density.Row
 	colW := func(minW, mult float32) float32 { return max(minW, float32(math.Round(float64(rem*mult)))) }
-	engineW, passW, throughputW, memoryW := colW(96, 7.8), colW(108, 8.8), colW(90, 7.4), colW(64, 5.2)
+	hdrW := func(key string) float32 { return tabularSampleWidth(c, tr(c, key), t.Type.ShellLabel, 600) }
+	bestPassSample := trf(c, "reports.list.best_inline", "value", "120 / 120")
+	subRateW := max(float32(72), tabularSampleWidth(c, "120 / 120", t.Type.Caption, 600))
+	engineW := max(colW(106, 8.2), max(hdrW("common.engine"), tabularSampleWidth(c, "llama-server", t.Type.Caption, 400)+18))
+	passW := max(colW(116, 9.2), max(hdrW("reports.metrics.answer_pass"), max(tabularSampleWidth(c, bestPassSample, t.Type.Caption, 600)+14, subRateW+42)))
+	speedValW := tabularSampleWidth(c, "999.99", t.Type.Caption, 600) + 3 + tabularSampleWidth(c, "tok/s", t.Type.ShellLabel, 400)
+	throughputW := max(colW(108, 8.2), max(hdrW("reports.list.col.throughput"), max(tabularSampleWidth(c, tr(c, "common.metric.output_throughput"), t.Type.ShellLabel, 400), speedValW)))
+	memoryW := max(colW(78, 6.2), max(hdrW("common.memory"), tabularSampleWidth(c, "128.45 GiB", t.Type.Caption, 400)))
 
 	maxActions := 1
 	for _, rep := range reports {
 		n := 1 + pick(!rep.Unreadable && len(rep.RunSummaries) > 1, 1, 0) + pick(sweepByRef[rep.ReportRef] != "", 1, 0) + pick(rep.IsRemote && rep.SourceOnline, 2, 0)
 		maxActions = max(maxActions, n)
 	}
-	actionsW := max(float32(44), float32(maxActions)*squareIconButtonSize(c)+float32(max(0, maxActions-1))*6)
+	actionsW := max(max(float32(56), hdrW("reports.list.col.actions")), float32(maxActions)*squareIconButtonSize(c)+float32(max(0, maxActions-1))*6)
 	availW, _ := c.Size()
 	if availW > 0 {
 		if s.shell != nil && s.shell.LeftExpanded() {
@@ -65,7 +73,10 @@ func reportRatioBar(c *ui.Context, ratio float64, width, height float32, color u
 }
 
 func reportTruncatedTooltip(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, weight int) {
-	if isElementTextTruncated(c, el, displayedText, fullText, fontSize, weight) {
-		studioTooltip(c, el, fullText)
-	}
+	design.TooltipIfTruncatedStyled(c, el, displayedText, fullText, design.TooltipStyleOptions{
+		FontSize:   fontSize,
+		FontWeight: weight,
+		AlignStart: true,
+		ShowArrow:  true,
+	})
 }

@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -101,8 +102,18 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 	filtered := filterUnifiedReports(c, reports, sweepByRef, s.reportsUI.query, s.reportsUI.sourceFilter)
 
 	if len(reports) >= 2 || hasSweepReports || activeFilter {
-		hWrapCenter(c, t.Density.Row, func() {
-			searchQueryBox(c, &s.reportsUI.query, tr(c, "reports.list.search_placeholder"), 240)
+		toolbar := ui.Row(c.Key("reports-table-toolbar")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
+		toolbarW := containerWidth(c, toolbar, 0)
+		fullPH := tr(c, "reports.list.search_placeholder")
+		phW, _ := c.MeasureText(0, ui.Span{Text: fullPH, Size: t.Type.Body})
+		wantW := min(float32(300), max(float32(240), float32(math.Ceil(float64(phW)))+28))
+		searchW := min(wantW, max(float32(180), toolbarW-32))
+		placeholder := fullPH
+		if phW+24 > searchW {
+			placeholder = tr(c, "common.select.search_placeholder")
+		}
+		toolbar.Children(func() {
+			searchQueryBox(c, &s.reportsUI.query, placeholder, searchW).Label(fullPH)
 			if hasSweepReports || s.reportsUI.sourceFilter != "" {
 				segmentedControl(c, tr(c, "reports.list.filter_label"), &s.reportsUI.sourceFilter, []components.NativeSelectOption[string]{
 					{Value: "", Label: tr(c, "dashboard.history.filter.all")},
@@ -121,7 +132,7 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 			outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).Disabled(!activeFilter).OnClick(func() {
 				s.reportsUI.query, s.reportsUI.sourceFilter = "", ""
 			})
-		}).FillWidth()
+		})
 	}
 
 	ui.Column(c.Key("reports-table-results")).FillWidth().MinWidth(0).MinHeight(220).Transition(sizeHeightTransition(c)).Children(func() {
@@ -237,15 +248,15 @@ func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingTex
 			modelIconBox(c, spec.modelHint, 30, t.Radius.SM)
 		}
 		vGrow(c, 3, func() {
-			hCenter(c, 6, func() {
+			hWrapCenter(c, 6, func() {
 				if distinctModels > 1 && len(report.RunSummaries) > 0 {
 					primary := reportListRunTitle(report.RunSummaries[0])
 					titleEl := ui.Text(c, primary).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-					reportTruncatedTooltip(c, titleEl, primary, headingText, t.Type.Body, 600)
+					studioTooltipIfTruncated(c, titleEl, primary, headingText, t.Type.Body, true)
 					smBadge(c, trf(c, "common.models_count", "count", distinctModels), stateNeutral, badgeSoft)
 				} else {
 					titleEl := ui.Text(c, headingText).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-					reportTruncatedTooltip(c, titleEl, headingText, headingText, t.Type.Body, 600)
+					studioTooltipIfTruncated(c, titleEl, headingText, headingText, t.Type.Body, true)
 				}
 				if spec.sweepID != "" {
 					smBadge(c, tr(c, "sweep.history.badge"), stateInfo, badgeOutline)
@@ -255,7 +266,9 @@ func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingTex
 				}
 			}).FillWidth().MinWidth(0)
 			if report.Unreadable {
-				ui.Text(c, tr(c, "reports.list.unreadable_body")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).SingleLine()
+				unreadableMsg := tr(c, "reports.list.unreadable_body")
+				unreadableEl := ui.Text(c, unreadableMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, unreadableEl, unreadableMsg, unreadableMsg, t.Type.Caption, false)
 			} else {
 				renderReportRowMetaLine(c, spec)
 			}
@@ -284,62 +297,70 @@ func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
 		return
 	}
 
-	hCenter(c, 3, func() {
+	hWrapCenter(c, 3, func() {
 		hasPrev := false
-		emitSep := func() {
+		emitPart := func(fn func()) {
 			if hasPrev {
-				tertiaryCaption(c, "·").Shrink(0).SingleLine()
+				hCenter(c, 3, func() {
+					tertiaryCaption(c, "·").Shrink(0).SingleLine()
+					fn()
+				}).MinWidth(0)
+			} else {
+				fn()
 			}
 			hasPrev = true
 		}
 		if spec.showSource && spec.sourceName != "" {
-			emitSep()
-			maxNodeW := c.Theme().Rem(11)
-			if spec.isRemote {
-				tipParts := []string{trf(c, "nodes.reports.remote", "node", spec.sourceName), tr(c, pick(spec.verifiedFromRaw, "nodes.reports.verified", "nodes.reports.unverified"))}
-				if !spec.sourceOnline {
-					tipParts = append(tipParts, tr(c, "nodes.reports.offline"))
-				}
-				nodeCluster := ui.Row(c).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(4)
-				nodeCluster.Children(func() {
-					dot := ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0)
-					if spec.sourceOnline {
-						dot.Background(t.Color.Success.Solid)
-					} else {
-						dot.Border(1.25, t.Color.FgTertiary)
+			emitPart(func() {
+				maxNodeW := c.Theme().Rem(11)
+				if spec.isRemote {
+					tipParts := []string{trf(c, "nodes.reports.remote", "node", spec.sourceName), tr(c, pick(spec.verifiedFromRaw, "nodes.reports.verified", "nodes.reports.unverified"))}
+					if !spec.sourceOnline {
+						tipParts = append(tipParts, tr(c, "nodes.reports.offline"))
 					}
-					ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
+					nodeCluster := ui.Row(c).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(4)
+					nodeCluster.Children(func() {
+						dot := ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0)
+						if spec.sourceOnline {
+							dot.Background(t.Color.Success.Solid)
+						} else {
+							dot.Border(1.25, t.Color.FgTertiary)
+						}
+						ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
+							MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
+						iconFn := pick(spec.verifiedFromRaw, remixicon.CircleCheck, remixicon.Info)
+						iconCol := pick(spec.verifiedFromRaw, semanticAccentColor(c, t.Color.Success), t.Color.FgTertiary)
+						components.Icon(c, iconFn).Size(12, 12).Shrink(0).TextColor(iconCol).Role(ui.RoleNone)
+					})
+					studioTooltip(c, nodeCluster, strings.Join(tipParts, " · "))
+				} else {
+					localEl := ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
 						MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-					iconFn := pick(spec.verifiedFromRaw, remixicon.CircleCheck, remixicon.Info)
-					iconCol := pick(spec.verifiedFromRaw, semanticAccentColor(c, t.Color.Success), t.Color.FgTertiary)
-					components.Icon(c, iconFn).Size(12, 12).Shrink(0).TextColor(iconCol).Role(ui.RoleNone)
-				})
-				studioTooltip(c, nodeCluster, strings.Join(tipParts, " · "))
-			} else {
-				localEl := ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
-					MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-				reportTruncatedTooltip(c, localEl, spec.sourceName, spec.sourceName, t.Type.Caption, 500)
-			}
+					reportTruncatedTooltip(c, localEl, spec.sourceName, spec.sourceName, t.Type.Caption, 500)
+				}
+			})
 		}
 		if showExclusive {
-			emitSep()
-			ui.Text(c, tr(c, "reports.exclusivity.exclusive")).FontSize(t.Type.Caption).TextColor(semanticAccentColor(c, t.Color.Success)).Shrink(0).SingleLine()
+			emitPart(func() {
+				ui.Text(c, tr(c, "reports.exclusivity.exclusive")).FontSize(t.Type.Caption).TextColor(semanticAccentColor(c, t.Color.Success)).Shrink(0).SingleLine()
+			})
 		}
 		if bundleLabel != "" {
-			emitSep()
-			bundleEl := secondaryCaption(c, bundleLabel).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-			reportTruncatedTooltip(c, bundleEl, bundleLabel, fullBundle, t.Type.Caption, 400)
+			emitPart(func() {
+				bundleEl := secondaryCaption(c, bundleLabel).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
+				reportTruncatedTooltip(c, bundleEl, bundleLabel, fullBundle, t.Type.Caption, 400)
+			})
 		}
 		if runCountText != "" {
-			emitSep()
-			captionNum(c, runCountText).Shrink(0).SingleLine()
+			emitPart(func() { captionNum(c, runCountText).Shrink(0).SingleLine() })
 		}
 		if shortTS != "" {
-			emitSep()
-			tsEl := mutedNum(c, shortTS).Shrink(0).SingleLine()
-			if fullTS != "" && fullTS != shortTS {
-				studioTooltip(c, tsEl, fullTS)
-			}
+			emitPart(func() {
+				tsEl := mutedNum(c, shortTS).Shrink(0).SingleLine()
+				if fullTS != "" && fullTS != shortTS {
+					studioTooltip(c, tsEl, fullTS)
+				}
+			})
 		}
 	}).FillWidth().MinWidth(0)
 }
