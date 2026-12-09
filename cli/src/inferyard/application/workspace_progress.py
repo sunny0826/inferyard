@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import tomllib
@@ -12,7 +13,7 @@ from inferyard.bundles.registry import (
     default_bundles, effective_metadata, is_context_speed_bundle, workspace_bundles,
 )
 from inferyard.config.community_workspace import (
-    latest, latest_preflight, preflight_files, sync_workspace_bundles,
+    latest, latest_preflight, pending_workspace_bundle_bytes, preflight_files,
 )
 from inferyard.provisioning.preparation_io import PreparationError, read_json
 
@@ -219,12 +220,21 @@ def _candidate_version_matches(record: JSONRecord, expected_version: str) -> boo
     return not isinstance(declared_version, str) or declared_version == expected_version
 
 
+def _effective_bundle_version(workspace: Path, name: str, bundle_path: Path) -> str | None:
+    pending = pending_workspace_bundle_bytes(workspace, name)
+    bundle = json.loads(pending.decode("utf-8")) if pending is not None else read_json(bundle_path)
+    version = bundle.get("version") if type(bundle) is dict else None
+    return version if isinstance(version, str) else None
+
+
 def _matching_bundle_candidates(
-    candidate_records: list[tuple[Path, JSONRecord]], bundle_path: Path
+    candidate_records: list[tuple[Path, JSONRecord]],
+    workspace: Path,
+    name: str,
+    bundle_path: Path,
 ) -> list[tuple[Path, JSONRecord]]:
-    bundle = read_json(bundle_path)
-    expected_version = bundle.get("version") if type(bundle) is dict else None
-    if not isinstance(expected_version, str):
+    expected_version = _effective_bundle_version(workspace, name, bundle_path)
+    if expected_version is None:
         return candidate_records
     return [
         (path, record)
@@ -393,8 +403,6 @@ def inspect_workspace(
     results = results_root.resolve() if results_root is not None else workspace / "results"
     reports = reports_root.resolve() if reports_root is not None else workspace / "reports"
     initialized = preparation(workspace / "preparation.json", "community_init.v1")
-    if sync_workspace_bundles(workspace):
-        initialized = preparation(workspace / "preparation.json", "community_init.v1")
     _validate_workspace_preflights(workspace)
     preflight = latest_preflight(workspace)
     candidate_records, bound_records, runs = candidates(workspace), bindings(workspace), run_records(workspace, results)
@@ -403,7 +411,7 @@ def inspect_workspace(
     bundles, scope_sources = [], []
     for name in bundle_names:
         bundle_path = (workspace / "bundles" / (name + ".json")).resolve(strict=True)
-        matched_candidates = _matching_bundle_candidates(candidate_records, bundle_path)
+        matched_candidates = _matching_bundle_candidates(candidate_records, workspace, name, bundle_path)
         state, report_runs = bundle_state(
             workspace, name, bundle_path, preflight, matched_candidates, bound_records, runs, results
         )

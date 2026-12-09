@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import inferyard.config.community_workspace as workspace_mod
 import inferyard.platforms.engine_fit as fit_mod
 import inferyard.platforms.identity as identity_mod
 from inferyard.cli import main
@@ -34,7 +35,12 @@ def test_init_preserves_authoritative_bytes_and_review(tmp_path, capsys, name):
     assert (out / f"bundles/{name}.json").read_bytes() == source
     assert result["details"]["bundle_sha256"] == sha256_hex(source)
     assert result["details"]["bundles"] == [
-        {"bundle": name, "bundle_path": result["details"]["bundle_path"], "bundle_sha256": result["details"]["bundle_sha256"]}
+        {
+            "bundle": name,
+            "bundle_path": result["details"]["bundle_path"],
+            "bundle_sha256": result["details"]["bundle_sha256"],
+            "bundle_source": "builtin",
+        }
     ]
     assert result["details"]["ready_to_run"] is False
     assert set(result["details"]["configs"]) == {"linux", "macos", "windows"}
@@ -128,7 +134,7 @@ def test_config_create_with_explicit_preflight_resolves_registered_bundle_name(t
     assert (cand_out / "zh-core-v3.json").is_file() and (cand_out / "candidate.toml").is_file()
 
 
-def _downgrade_managed_bundle(ws: Path, name: str, mutate) -> bytes:
+def _downgrade_managed_bundle(ws: Path, name: str, mutate, *, drop_source: bool = False) -> bytes:
     bundle_path = ws / "bundles" / f"{name}.json"
     doc = json.loads(bundle_path.read_text(encoding="utf-8"))
     mutate(doc)
@@ -140,6 +146,8 @@ def _downgrade_managed_bundle(ws: Path, name: str, mutate) -> bytes:
     for item in prep["bundles"]:
         if item["bundle"] == name:
             item["bundle_sha256"] = stale_sha
+            if drop_source:
+                item.pop("bundle_source", None)
     if prep.get("bundle") == name:
         prep["bundle_sha256"] = stale_sha
     prep_path.write_text(json.dumps(prep, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -147,11 +155,11 @@ def _downgrade_managed_bundle(ws: Path, name: str, mutate) -> bytes:
 
 
 def test_config_create_refreshes_stale_managed_workspace_bundle_with_legacy_fields(
-    tmp_path, capsys
+    tmp_path, capsys, monkeypatch
 ):
     ws = tmp_path / "ws"
     assert invoke(capsys, ["init", "--out", str(ws)])[0] == 0
-    _downgrade_managed_bundle(
+    stale_raw = _downgrade_managed_bundle(
         ws,
         "zh-core",
         lambda doc: doc.update(
@@ -160,6 +168,14 @@ def test_config_create_refreshes_stale_managed_workspace_bundle_with_legacy_fiel
                 {"source_json": "{}", "source_sha256": "a" * 64, "source_content_sha256": "b" * 64}
             ],
         ),
+        drop_source=True,
+    )
+    known_legacy = workspace_mod._LEGACY_BUILTIN_BUNDLE_SHA256["zh-core"]
+    assert "5296dd8c59613e1142a0e9ec887509ab8d7266f49f88a614d343188640fc15c6" in known_legacy
+    monkeypatch.setitem(
+        workspace_mod._LEGACY_BUILTIN_BUNDLE_SHA256,
+        "zh-core",
+        known_legacy | {sha256_hex(stale_raw)},
     )
     model = write_gguf(
         tmp_path / "models" / "SmolLM2.gguf",
@@ -183,14 +199,14 @@ def test_config_create_refreshes_stale_managed_workspace_bundle_with_legacy_fiel
     assert (ws / "bundles" / "zh-core.json").read_bytes() == expected_raw
     prep = json.loads((ws / "preparation.json").read_text(encoding="utf-8"))
     assert prep["bundle_sha256"] == expected_sha
-    assert next(b for b in prep["bundles"] if b["bundle"] == "zh-core")["bundle_sha256"] == expected_sha
+    zh_core_entry = next(b for b in prep["bundles"] if b["bundle"] == "zh-core")
+    assert zh_core_entry["bundle_sha256"] == expected_sha
+    assert zh_core_entry["bundle_source"] == "builtin"
     candidate_cfg = tomllib.loads((out_dir / "candidate.toml").read_text(encoding="utf-8"))
     assert candidate_cfg["bundle"]["version"] == json.loads(expected_raw)["version"]
 
 
-def test_progress_refreshes_stale_workspace_bundles_and_invalidates_old_candidate(
-    tmp_path, capsys
-):
+def test_progress_stays_read_only_and_invalidates_stale_candidate_before_sync(tmp_path, capsys):
     ws = tmp_path / "ws"
     assert invoke(capsys, ["init", "--out", str(ws)])[0] == 0
     _downgrade_managed_bundle(
@@ -202,9 +218,6 @@ def test_progress_refreshes_stale_workspace_bundles_and_invalidates_old_candidat
                 {"source_json": "{}", "source_sha256": "a" * 64, "source_content_sha256": "b" * 64}
             ],
         ),
-    )
-    _downgrade_managed_bundle(
-        ws, "zh-svg-pelican", lambda doc: doc.update(license_note="stale managed copy")
     )
     write_json(
         ws / "preflight" / "device-1" / "device-preflight.json",
@@ -232,21 +245,62 @@ def test_progress_refreshes_stale_workspace_bundles_and_invalidates_old_candidat
         },
     )
 
+    bundle_before = sha256_hex((ws / "bundles" / "zh-core.json").read_bytes())
+    prep_before = sha256_hex((ws / "preparation.json").read_bytes())
+
     code, progress = invoke(capsys, ["progress", "--workspace", str(ws)])
     assert code == 0, progress
-    for name in ("zh-core", "zh-svg-pelican"):
-        assert (ws / "bundles" / f"{name}.json").read_bytes() == (
-            ROOT.parent / f"benchmarks/bundles/{name}.json"
-        ).read_bytes()
+    assert sha256_hex((ws / "bundles" / "zh-core.json").read_bytes()) == bundle_before
+    assert sha256_hex((ws / "preparation.json").read_bytes()) == prep_before
     zh_core = next(b for b in progress["bundles"] if b["bundle"] == "zh-core")
     assert zh_core["phase"] == "candidate_missing"
     assert zh_core["candidate_path"] is None
     assert zh_core["next_action"] == "prepare_candidate"
 
 
-def test_workspace_bundle_sync_preserves_manual_edits_custom_bundles_and_symlinks(
+def test_workspace_bundle_sync_preserves_same_name_local_manual_edits_and_symlinks(
     tmp_path, capsys
 ):
+    local_src = tmp_path / "zh-core.json"
+    local_doc = json.loads((ROOT.parent / "benchmarks/bundles/zh-core.json").read_text(encoding="utf-8"))
+    local_doc["license_note"] = "Local corpus attribution"
+    local_raw = (json.dumps(local_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    local_src.write_bytes(local_raw)
+
+    local_ws = tmp_path / "same-name-local-ws"
+    assert invoke(capsys, ["init", "--out", str(local_ws), "--bundle", str(local_src)])[0] == 0
+    local_prep = json.loads((local_ws / "preparation.json").read_text(encoding="utf-8"))
+    assert local_prep["bundles"][0]["bundle_source"] == "local"
+    assert invoke(capsys, ["progress", "--workspace", str(local_ws)])[0] == 0
+    assert (local_ws / "bundles" / "zh-core.json").read_bytes() == local_raw
+
+    model = write_gguf(
+        tmp_path / "models" / "LocalCheck.gguf",
+        arch="llama",
+        chat_template="{{ messages }}",
+        payload=b"0" * 4096,
+    )
+    engine = write_executable(tmp_path / "engines" / "llama-server")
+    code, res = invoke(
+        capsys,
+        [
+            "config", "create", "--engine", str(engine), "--model", str(model),
+            "--results", str(local_ws / "results"), "--port", "48899",
+            "--bundle", str(local_ws / "bundles" / "zh-core.json"),
+            "--out", str(local_ws / "candidates" / "zh-core-1"),
+        ],
+    )
+    assert code == 0, res
+    assert (local_ws / "bundles" / "zh-core.json").read_bytes() == local_raw
+
+    # Legacy workspace without bundle_source must also never overwrite a same-name local copy.
+    local_prep["bundles"][0].pop("bundle_source", None)
+    (local_ws / "preparation.json").write_text(
+        json.dumps(local_prep, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    assert sync_workspace_bundles(local_ws) is False
+    assert (local_ws / "bundles" / "zh-core.json").read_bytes() == local_raw
+
     ws = tmp_path / "ws"
     assert invoke(capsys, ["init", "--out", str(ws)])[0] == 0
 
@@ -272,13 +326,3 @@ def test_workspace_bundle_sync_preserves_manual_edits_custom_bundles_and_symlink
     assert sync_workspace_bundles(ws) is False
     assert manual_path.read_bytes() == manual_raw
     assert pelican_path.is_symlink() and outside.read_bytes() == outside_raw
-
-    custom_src = tmp_path / "custom-corpus.json"
-    custom_doc = json.loads((ROOT.parent / "benchmarks/bundles/zh-svg-pelican.json").read_text(encoding="utf-8"))
-    custom_doc["bundle_id"] = "custom-corpus"
-    custom_raw = (json.dumps(custom_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    custom_src.write_bytes(custom_raw)
-    custom_ws = tmp_path / "custom-ws"
-    assert invoke(capsys, ["init", "--out", str(custom_ws), "--bundle", str(custom_src)])[0] == 0
-    assert sync_workspace_bundles(custom_ws) is False
-    assert (custom_ws / "bundles" / "custom-corpus.json").read_bytes() == custom_raw

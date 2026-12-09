@@ -29,6 +29,24 @@ from inferyard.provisioning.runtime_profiles import resource_bytes
 
 _MANAGED_WORKSPACE_SUBDIRS = frozenset({"models", "engines", "results", "reports"})
 _READONLY_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
+_LEGACY_BUILTIN_BUNDLE_SHA256: dict[str, frozenset[str]] = {
+    "zh-core": frozenset({
+        "5296dd8c59613e1142a0e9ec887509ab8d7266f49f88a614d343188640fc15c6",
+        "3c1b80d11ec17512b45209c2ba4220916135ae6c0730f04df41466f8412da74a",
+        "104be7ab2aa40a5090b6b631e6a8f3ef8f210e4f3d46b2cb3daa1a70a5170759",
+    }),
+    "zh-svg-pelican": frozenset({
+        "c49994a632a23a33f90ccae71e7ebb5c65b54831f9c36d586ccacd49dac105b3",
+    }),
+    "zh-smoke": frozenset({
+        "cf7dcb52e7383791d37253e2b4df5245c8c87f91ebc5d3836e21c4d8c4790494",
+        "ef0ca1c373066e7f5582f03dd8b2074473c2df0ec2a50293db929a42baf2bfb9",
+        "116bd34a42c6f4f2ef52b38fbe855915d0d88d891487888dec686ecddc9a3375",
+    }),
+    "zh-context-speed": frozenset({
+        "5c8206b671c7896ff8f39e248b4e99f06131447e6a00887f9e25c17cc91a0311",
+    }),
+}
 
 
 def _is_regular_dir(path: Path) -> bool:
@@ -76,6 +94,19 @@ def _update_prep_sha(prep: JSONRecord, item: JSONRecord, name: str, expected_sha
     return dirty
 
 
+def _is_managed_builtin_copy(
+    prep: JSONRecord, item: JSONRecord, name: str, current_sha: str
+) -> bool:
+    if current_sha != _recorded_bundle_sha(prep, item, name):
+        return False
+    source = item.get("bundle_source")
+    if source == "builtin":
+        return True
+    if source is not None:
+        return False
+    return current_sha in _LEGACY_BUILTIN_BUNDLE_SHA256.get(name, frozenset())
+
+
 def _sync_bundle_entry(
     prep: JSONRecord, item: JSONRecord, bundles_dir: Path, name: str
 ) -> tuple[bool, bool]:
@@ -87,9 +118,10 @@ def _sync_bundle_entry(
     current_sha = sha256(target.read_bytes())
     if current_sha == expected_sha:
         return False, _update_prep_sha(prep, item, name, expected_sha)
-    if current_sha != _recorded_bundle_sha(prep, item, name):
+    if not _is_managed_builtin_copy(prep, item, name, current_sha):
         return False, False
     atomic_write_bytes(target, expected_raw, prefix=f".{target.name}.")
+    item["bundle_source"] = "builtin"
     _update_prep_sha(prep, item, name, expected_sha)
     return True, True
 
@@ -101,6 +133,25 @@ def _iter_managed_entries(
         name = item.get("bundle") if type(item) is dict else None
         if type(name) is str and name in known and (selected is None or name in selected):
             yield item, name
+
+
+def pending_workspace_bundle_bytes(workspace: Path, name: str) -> bytes | None:
+    """Return newer packaged bytes if <workspace>/bundles/<name>.json will auto-sync on prepare."""
+    loaded = _load_syncable_workspace(workspace)
+    if loaded is None or name not in set(bundle_names()):
+        return None
+    _, bundles_dir, prep = loaded
+    for item, entry_name in _iter_managed_entries(prep, {name}, {name}):
+        target = bundles_dir / f"{entry_name}.json"
+        if not _is_regular_file(target):
+            return None
+        expected_raw = bundle_bytes(entry_name)
+        current_sha = sha256(target.read_bytes())
+        if current_sha != sha256(expected_raw) and _is_managed_builtin_copy(
+            prep, item, entry_name, current_sha
+        ):
+            return expected_raw
+    return None
 
 
 def sync_workspace_bundles(workspace: Path, *, names: Iterable[str] | None = None) -> bool:
@@ -257,9 +308,11 @@ def _prepare_workspace_output(raw_out):
     return output
 
 
-def _load_bundles(specs):
-    bundles = {}
+def _load_bundles(specs: Iterable[str]) -> dict[str, tuple[bytes, str]]:
+    known = set(bundle_names())
+    bundles: dict[str, tuple[bytes, str]] = {}
     for spec in specs:
+        source = "builtin" if spec in known else "local"
         name, raw, doc = resolve_bundle_spec(spec)
         if name in bundles:
             raise PreparationError("invalid_input")
@@ -271,7 +324,7 @@ def _load_bundles(specs):
             raise PreparationError("package_resource_invalid", 4) from None
         except ValueError:
             raise PreparationError("package_resource_invalid", 4) from None
-        bundles[name] = raw
+        bundles[name] = (raw, source)
     return bundles
 
 
@@ -298,7 +351,7 @@ def initialize(request: CommandRequest) -> JSONRecord:
     templates = {p: resource_bytes(f"configs/{p}.example.toml") for p in ("linux", "macos", "windows")}
     output = _prepare_workspace_output(request.out)
     output.write("README.md", resource_bytes("README.md").decode().replace("{{WORKSPACE}}", str(output.path)).encode())
-    for name, raw in bundles.items():
+    for name, (raw, _) in bundles.items():
         output.write(f"bundles/{name}.json", raw)
     for system, raw in templates.items():
         output.write(f"configs/{system}.example.toml", raw)
@@ -309,13 +362,18 @@ def initialize(request: CommandRequest) -> JSONRecord:
     details = {
         **base_details(output.path),
         "bundles": [
-            {"bundle": name, "bundle_path": str(output.path / f"bundles/{name}.json"), "bundle_sha256": sha256(raw)}
-            for name, raw in bundles.items()
+            {
+                "bundle": name,
+                "bundle_path": str(output.path / f"bundles/{name}.json"),
+                "bundle_sha256": sha256(raw),
+                "bundle_source": source,
+            }
+            for name, (raw, source) in bundles.items()
         ],
         "default_bundles": required,
         "bundle": selected,
         "bundle_path": str(output.path / f"bundles/{selected}.json"),
-        "bundle_sha256": sha256(bundles[selected]),
+        "bundle_sha256": sha256(bundles[selected][0]),
         "readme": str(output.path / "README.md"),
         "configs": {p: str(output.path / f"configs/{p}.example.toml") for p in templates},
         "preparation": str(output.path / "preparation.json"),
