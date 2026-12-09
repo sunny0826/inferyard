@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 import os
@@ -19,6 +20,13 @@ from types import FrameType
 
 TEST_LIST_PATTERN = "^(Test|Example|Fuzz)"
 TEST_NAME_RE = re.compile(r"^(?:Test|Example|Fuzz)\S*$")
+SignalHandler = Callable[[int, FrameType | None], object] | int | None
+
+
+class InterruptedRun(BaseException):
+    def __init__(self, signum: int) -> None:
+        super().__init__(f"interrupted by signal {signum}")
+        self.signum = signum
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,41 @@ class BatchResult:
     returncode: int
     elapsed: float
     output: str
+
+
+def signal_process_tree(proc: subprocess.Popen[str], force: bool = False) -> None:
+    if proc.poll() is not None:
+        return
+    if os.name != "nt":
+        sig = signal.SIGKILL if force else signal.SIGTERM
+        try:
+            os.killpg(proc.pid, sig)
+            return
+        except ProcessLookupError:
+            return
+        except OSError:
+            pass
+    try:
+        if force:
+            proc.kill()
+        else:
+            proc.terminate()
+    except OSError:
+        pass
+
+
+def terminate_and_reap(proc: subprocess.Popen[str], grace_seconds: float = 2.0) -> None:
+    signal_process_tree(proc, force=False)
+    try:
+        proc.wait(timeout=grace_seconds)
+    except subprocess.TimeoutExpired:
+        signal_process_tree(proc, force=True)
+        try:
+            proc.wait(timeout=1.0)
+        except OSError:
+            pass
+    except OSError:
+        pass
 
 
 class ProcessTracker:
@@ -53,29 +96,23 @@ class ProcessTracker:
         with self._lock:
             self._procs.discard(proc)
 
-    def terminate_all(self) -> None:
-        self.stop_event.set()
+    def snapshot(self) -> list[subprocess.Popen[str]]:
         with self._lock:
-            procs = list(self._procs)
-        for proc in procs:
-            if proc.poll() is None:
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
-        deadline = time.monotonic() + 2.0
-        for proc in procs:
-            remaining = max(0.0, deadline - time.monotonic())
-            try:
-                proc.wait(timeout=remaining)
-            except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                    proc.wait(timeout=1.0)
-                except OSError:
-                    pass
-            except OSError:
-                pass
+            return list(self._procs)
+
+    def signal_all(self, force: bool = False) -> None:
+        self.stop_event.set()
+        for proc in self.snapshot():
+            signal_process_tree(proc, force=force)
+
+    def terminate_all_and_wait(self, grace_seconds: float = 2.0) -> None:
+        self.signal_all(force=False)
+        deadline = time.monotonic() + grace_seconds
+        while time.monotonic() < deadline:
+            if not any(proc.poll() is None for proc in self.snapshot()):
+                return
+            time.sleep(0.05)
+        self.signal_all(force=True)
 
 
 def parse_shard(raw: str) -> ShardSpec:
@@ -131,19 +168,23 @@ def run_tracked(
     stdout_pipe = subprocess.PIPE if capture_output else None
     stderr_pipe = subprocess.STDOUT if capture_output else None
     proc = subprocess.Popen(
-        cmd, cwd=cwd, env=env, stdout=stdout_pipe, stderr=stderr_pipe, text=True
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=stdout_pipe,
+        stderr=stderr_pipe,
+        text=True,
+        start_new_session=(os.name != "nt"),
     )
     if not tracker.register(proc):
-        proc.terminate()
-        try:
-            proc.wait(timeout=2.0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=1.0)
+        terminate_and_reap(proc)
         return 0, ""
     try:
         out, _ = proc.communicate()
         return proc.returncode, out or ""
+    except BaseException:
+        terminate_and_reap(proc)
+        raise
     finally:
         tracker.unregister(proc)
 
@@ -214,8 +255,6 @@ def compile_test_binary(
         cmd.append("-race")
     cmd.extend(["-c", "-o", str(bin_path), package])
     rc, output = run_tracked(cmd, work_dir, env, tracker, capture_output=True)
-    if tracker.interrupted_signal is not None:
-        return time.monotonic() - started
     if rc != 0:
         raise RuntimeError(f"compiling {package} test binary failed:\n{output}")
     return time.monotonic() - started
@@ -274,7 +313,8 @@ def execute_batches(
     tracker: ProcessTracker,
 ) -> list[BatchResult]:
     failures: list[BatchResult] = []
-    with ThreadPoolExecutor(max_workers=min(workers, len(batches))) as pool:
+    pool = ThreadPoolExecutor(max_workers=min(workers, len(batches)))
+    try:
         futures = [
             pool.submit(run_batch, bin_path, pkg_dir, batch, timeout, env, tracker)
             for batch in batches
@@ -283,15 +323,22 @@ def execute_batches(
             res = fut.result()
             if res.returncode != 0:
                 failures.append(res)
+    except BaseException:
+        tracker.terminate_all_and_wait()
+        pool.shutdown(wait=True, cancel_futures=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
     return failures
 
 
-def install_signal_handlers(tracker: ProcessTracker) -> dict[int, signal.Handlers]:
-    previous: dict[int, signal.Handlers] = {}
+def install_signal_handlers(tracker: ProcessTracker) -> dict[int, SignalHandler]:
+    previous: dict[int, SignalHandler] = {}
 
     def _handle(signum: int, _frame: FrameType | None) -> None:
         tracker.interrupted_signal = signum
-        tracker.terminate_all()
+        tracker.stop_event.set()
+        raise InterruptedRun(signum)
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -302,7 +349,7 @@ def install_signal_handlers(tracker: ProcessTracker) -> dict[int, signal.Handler
     return previous
 
 
-def restore_signal_handlers(previous: dict[int, signal.Handlers]) -> None:
+def restore_signal_handlers(previous: dict[int, SignalHandler]) -> None:
     for sig, handler in previous.items():
         try:
             signal.signal(sig, handler)
@@ -345,10 +392,15 @@ def main(argv: list[str] | None = None) -> int:
         import_path, pkg_dir = resolve_package_meta(args.go_bin, work_dir, args.package, env)
         if args.also_test:
             other_rc = run_other_packages(
-                args.go_bin, work_dir, args.also_test, import_path, args.race, args.timeout, env, tracker
+                args.go_bin,
+                work_dir,
+                args.also_test,
+                import_path,
+                args.race,
+                args.timeout,
+                env,
+                tracker,
             )
-            if tracker.interrupted_signal is not None:
-                return 128 + tracker.interrupted_signal
             if other_rc != 0:
                 return other_rc
 
@@ -358,8 +410,6 @@ def main(argv: list[str] | None = None) -> int:
             compile_sec = compile_test_binary(
                 args.go_bin, work_dir, args.package, bin_path, args.race, env, tracker
             )
-            if tracker.interrupted_signal is not None:
-                return 128 + tracker.interrupted_signal
             all_tests = list_tests_from_binary(bin_path, pkg_dir, env)
             selected = select_shard(all_tests, shard)
             if not selected:
@@ -370,14 +420,15 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             batches = build_batches(selected, args.batch_size)
             run_started = time.monotonic()
-            failures = execute_batches(bin_path, pkg_dir, batches, workers, args.timeout, env, tracker)
+            failures = execute_batches(
+                bin_path, pkg_dir, batches, workers, args.timeout, env, tracker
+            )
             run_sec = time.monotonic() - run_started
+    except InterruptedRun as exc:
+        tracker.terminate_all_and_wait()
+        return 128 + exc.signum
     finally:
-        tracker.terminate_all()
         restore_signal_handlers(prev_handlers)
-
-    if tracker.interrupted_signal is not None:
-        return 128 + tracker.interrupted_signal
 
     if failures:
         race_flag = " -race" if args.race else ""
