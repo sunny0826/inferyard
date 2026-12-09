@@ -24,13 +24,14 @@ var (
 
 func SetLiveModelCatalogSnapshot(snap *inferyard.ModelCatalogSnapshot) {
 	liveCatalogMu.Lock()
-	defer liveCatalogMu.Unlock()
 	if snap == nil {
 		liveCatalogSnapshot = nil
-		return
+	} else {
+		cp := *snap
+		liveCatalogSnapshot = &cp
 	}
-	cp := *snap
-	liveCatalogSnapshot = &cp
+	bumpLiveCatalogGen()
+	liveCatalogMu.Unlock()
 }
 
 func LiveModelCatalogSnapshot() *inferyard.ModelCatalogSnapshot {
