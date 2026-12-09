@@ -263,11 +263,12 @@ def test_formal_omlx_run_seals_verifies_and_reports_decode_tps(
 
     async def omlx_completion(_request):
         usage = {
-            "prompt_tokens": 50,
+            "prompt_tokens": 20,
             "completion_tokens": 20,
-            "total_tokens": 70,
+            "total_tokens": 40,
             "prompt_tokens_details": {"cached_tokens": 0},
-            "prompt_eval_duration": 0.2,
+            "prompt_eval_duration": 0.0,
+            "prompt_tokens_per_second": 1428.57,
             "generation_duration": 0.4,
             "generation_tokens_per_second": 55.0,
         }
@@ -321,6 +322,17 @@ def test_formal_omlx_run_seals_verifies_and_reports_decode_tps(
     data = read_trial(root)
     assert data["summary"]["counts"]["completed"] == len(command.config.bundle.to_dict()["cases"])
     assert data["summary"]["engine_observation"]["family"] == "omlx"
+    assert "/v1/models/status" in data["summary"]["engine_observation"]["endpoints"]
+    l06_p50 = [
+        m for m in data["summary"]["metric_observations"]
+        if m["metric_id"] == "L06" and m["statistic"] == "p50"
+    ]
+    assert l06_p50 and l06_p50[0]["value"] == 1428.57
+    l06_req = [
+        m for m in data["summary"]["metric_observations"]
+        if m["metric_id"] == "L06" and m["statistic"] == "request_value"
+    ]
+    assert l06_req and all(m["value"] == 1428.57 for m in l06_req)
     report = tmp_path / "omlx-report"
     assert main(["report", "--runs", str(root), "--out", str(report)]) == 0
     capsys.readouterr()

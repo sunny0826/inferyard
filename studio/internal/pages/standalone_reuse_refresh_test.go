@@ -119,8 +119,11 @@ func TestReusableStandaloneServiceRequires32KForThinkingPelican(t *testing.T) {
 	omlxSvc := runningStandaloneSvc("", mlxDir.Name, omlxEng.Name, "omlx", 32768, 48863)
 	omlxSvc.Model, omlxSvc.Pid = mlxDir.Path, 6152
 	s.managedServices = []core.EngineState{omlxSvc}
-	if reused, ok := s.reusableStandaloneService(mlxDir.Name, omlxEng.Name); !ok || reused.Pid != 6152 || reused.Endpoint != "http://127.0.0.1:48863" {
-		t.Fatalf("expected oMLX standalone service to be reusable, got ok=%v reused=%+v", ok, reused)
+	if _, ok := reusableEngineFamily(omlxEng); ok {
+		t.Fatal("expected reusableEngineFamily(omlx) to return false")
+	}
+	if _, ok := s.reusableStandaloneService(mlxDir.Name, omlxEng.Name); ok {
+		t.Fatal("expected oMLX standalone service not to be reused for formal benchmark")
 	}
 	if got := launchSummaryLine(s); !strings.Contains(got, "oMLX") || !strings.Contains(strings.ReplaceAll(got, ",", ""), "32768") {
 		t.Fatalf("expected oMLX launch summary with 32768 context, got %q", got)
@@ -233,7 +236,7 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 			return false
 		}
 		reused, ok := s.reusableStandaloneService(model.Name, eng.Name)
-		nonReusable := family == "mlx-lm" || family == "ninfer"
+		nonReusable := family == "mlx-lm" || family == "omlx" || family == "ninfer"
 		effCtx := serviceCtx
 		if family == "polystrata" && effCtx <= 0 {
 			effCtx = polystrataMinReusableContextSize

@@ -132,8 +132,17 @@ def _nonneg_float(val: JSONValue, *, default: float | None = None) -> float | No
     return float(val)
 
 
+def _optional_nonneg_float(usage: JSONRecord, key: str) -> tuple[bool, float | None]:
+    raw = usage.get(key)
+    if raw is None:
+        return True, None
+    val = _nonneg_float(raw)
+    return val is not None, val
+
+
 def _extract_omlx_timings(usage: JSONRecord) -> JSONRecord | None:
-    if not ({"generation_duration", "generation_tokens_per_second"} & usage.keys()):
+    omlx_keys = {"generation_duration", "generation_tokens_per_second", "prompt_tokens_per_second"}
+    if not (omlx_keys & usage.keys()):
         return None
     prompt_tokens, completion_tokens = usage.get("prompt_tokens"), usage.get("completion_tokens")
     if not is_nonneg_int(prompt_tokens) or not is_nonneg_int(completion_tokens):
@@ -143,9 +152,9 @@ def _extract_omlx_timings(usage: JSONRecord) -> JSONRecord | None:
     gen_dur = _nonneg_float(usage.get("generation_duration"), default=0.0)
     if cached is None or prompt_dur is None or gen_dur is None:
         return None
-    raw_tps = usage.get("generation_tokens_per_second")
-    gen_tps = _nonneg_float(raw_tps) if raw_tps is not None else None
-    if raw_tps is not None and gen_tps is None:
+    prompt_tps_ok, prompt_tps = _optional_nonneg_float(usage, "prompt_tokens_per_second")
+    gen_tps_ok, gen_tps = _optional_nonneg_float(usage, "generation_tokens_per_second")
+    if not prompt_tps_ok or not gen_tps_ok:
         return None
     return {
         "cache_n": cached,
@@ -153,6 +162,7 @@ def _extract_omlx_timings(usage: JSONRecord) -> JSONRecord | None:
         "predicted_n": completion_tokens,
         "prompt_ms": prompt_dur * 1000.0,
         "predicted_ms": gen_dur * 1000.0,
+        "prompt_per_second": prompt_tps,
         "predicted_per_second": gen_tps,
     }
 

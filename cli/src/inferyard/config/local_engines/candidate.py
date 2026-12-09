@@ -179,6 +179,8 @@ def _adopt_running_managed_service(target: _AdoptTarget) -> _AdoptedService:
     arguments, executable, observed_cwd = _observe_managed_process(target.pid, target.system)
     if not _executable_matches(target.family, executable, Path(target.installation["executable"])):
         raise PreparationError("local_engine_executable_mismatch")
+    if target.family == "omlx" and list(arguments) == ["omlx-server"]:
+        raise PreparationError("local_engine_startup_mismatch")
     args, cwd = list(arguments[1:]), str(observed_cwd)
     runtime_inst = target.runtime["installation"]
     if (

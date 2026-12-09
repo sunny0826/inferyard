@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"inferyard/studio/internal/inferyard"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -216,5 +217,63 @@ func TestOMLXVersionProbeAndRunParams(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(items[3].Request.ExtraArgs, " "), "--max-concurrent-requests 4 --memory-guard balanced") {
 		t.Fatalf("unexpected oMLX sweep item args: %v", items[3].Request.ExtraArgs)
+	}
+}
+
+func TestOMLXServedModelDuplicateDirectoryNames(t *testing.T) {
+	root := t.TempDir()
+	dirA := filepath.Join(root, "rootA", "Qwen")
+	dirB := filepath.Join(root, "rootB", "Qwen")
+	entries := []registryEntry{
+		{path: dirA, source: "Local", model: ModelAsset{Format: "directory", QuantFormat: "mlx", Available: true}},
+		{path: dirB, source: "Archive", model: ModelAsset{Format: "directory", QuantFormat: "mlx", Available: true}},
+	}
+	nameEntries(entries, false)
+	if entries[0].model.Name == "Qwen" || entries[1].model.Name == "Qwen" || !strings.HasPrefix(entries[0].model.Name, "Qwen · ") {
+		t.Fatalf("expected disambiguated display labels for duplicate Qwen dirs, got %q and %q", entries[0].model.Name, entries[1].model.Name)
+	}
+
+	plan := inferyard.ServePlan{
+		Family: "omlx", Local: true, ModelPath: dirA, ModelKind: "directory",
+		Endpoint: "http://127.0.0.1:8000", ContextSize: 8192,
+		Argv: []string{"/venvs/omlx/bin/python", "-m", "omlx.cli", "serve", "--model-dir", dirA + "/", "--host", "127.0.0.1", "--port", "8000"},
+	}
+	st := servePlanToStartup(plan)
+	if st.ServedModel != "Qwen" {
+		t.Fatalf("servePlanToStartup(omlx) ServedModel = %q, want Qwen", st.ServedModel)
+	}
+	applied := applyStandaloneArgs(st, StandaloneStartRequest{
+		Model: entries[0].model.Name, Engine: "oMLX · 0.8.5", ContextSize: 8192, ExtraArgs: []string{"--memory-guard", "balanced"},
+	})
+	if applied.ModelName != entries[0].model.Name || applied.ServedModel != "Qwen" {
+		t.Fatalf("applyStandaloneArgs(omlx) ModelName=%q ServedModel=%q, want %q / Qwen", applied.ModelName, applied.ServedModel, entries[0].model.Name)
+	}
+
+	// Inline --model-dir=... and fallback to plan.ModelPath when --model-dir is absent.
+	inlinePlan := plan
+	inlinePlan.Argv = []string{"/opt/homebrew/bin/omlx", "serve", "--model-dir=" + dirB, "--host", "127.0.0.1", "--port", "8000"}
+	if got := servePlanToStartup(inlinePlan).ServedModel; got != "Qwen" {
+		t.Fatalf("servePlanToStartup(omlx --model-dir=...) ServedModel = %q, want Qwen", got)
+	}
+	fallbackPlan := plan
+	fallbackPlan.Argv = []string{"/opt/homebrew/bin/omlx", "serve", "--host", "127.0.0.1", "--port", "8000"}
+	if got := servePlanToStartup(fallbackPlan).ServedModel; got != "Qwen" {
+		t.Fatalf("servePlanToStartup(omlx modelPath fallback) ServedModel = %q, want Qwen", got)
+	}
+
+	desc := inferyard.CandidateDescription{
+		Definition: "local-engine-description.v2", Family: "omlx",
+		Launch:   inferyard.CandidateLaunch{Kind: "direct_process", Argv: []string{"/venvs/omlx/bin/python", "-m", "omlx.cli", "serve", "--model-dir", dirB, "--host", "127.0.0.1", "--port", "8001"}},
+		Assets:   inferyard.CandidateAssets{Model: inferyard.CandidateModelAsset{Path: dirB, Kind: "directory"}},
+		Endpoint: inferyard.CandidateEndpoint{URL: "http://127.0.0.1:8001"},
+	}
+	if got := startupFromDescription(desc).ServedModel; got != "Qwen" {
+		t.Fatalf("startupFromDescription(omlx) ServedModel = %q, want Qwen", got)
+	}
+	if got := defaultServedModelForFamily("mlx-lm", dirA, []string{"--model", dirA}); got != "default_model" {
+		t.Fatalf("defaultServedModelForFamily(mlx-lm) = %q, want default_model", got)
+	}
+	if got := defaultServedModelForFamily("omlx", "/", nil); got != "" {
+		t.Fatalf("defaultServedModelForFamily(omlx, root) = %q, want empty", got)
 	}
 }

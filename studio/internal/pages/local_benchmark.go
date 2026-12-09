@@ -251,7 +251,7 @@ func reusableEngineFamily(eng core.EngineAsset) (string, bool) {
 	if family == "" && eng.Kind != "local_installation" {
 		family = "llama-cpp"
 	}
-	if family == "mlx-lm" || family == "ninfer" {
+	if family == "mlx-lm" || family == "omlx" || family == "ninfer" {
 		return "", false
 	}
 	return family, true

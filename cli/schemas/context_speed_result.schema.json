@@ -452,6 +452,9 @@
                               "predicted_ms": {
                                 "$ref": "#/$defs/nullable_non_negative_number"
                               },
+                              "prompt_per_second": {
+                                "$ref": "#/$defs/nullable_non_negative_number"
+                              },
                               "predicted_per_second": {
                                 "$ref": "#/$defs/nullable_non_negative_number"
                               }

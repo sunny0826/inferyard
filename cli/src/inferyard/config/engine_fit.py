@@ -79,7 +79,7 @@ def _validate_plan_model(
     _keys(model, model_keys, "model")
     if modern:
         _require(model["kind"] in ("directory", "gguf"), "model.kind")
-        allowed = ("llama-cpp", "ollama") if model["kind"] == "gguf" else (*LEGACY_ENGINES, "mlx-lm", "omlx")
+        allowed = ("llama-cpp", "ollama") if model["kind"] == "gguf" else (*LEGACY_ENGINES, "mlx-lm")
         _require(all(engine in allowed for engine in engines), "engine_asset_kind")
     path_ok = isinstance(model["path"], str) and (
         PurePosixPath(model["path"]).is_absolute() or PureWindowsPath(model["path"]).is_absolute()

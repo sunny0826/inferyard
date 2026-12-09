@@ -17,7 +17,8 @@ if TYPE_CHECKING:
 from inferyard.adapters.engine_fit import FitTransportError, parse_json_body
 from inferyard.adapters.lab_adapter import LabAdapter
 from inferyard.adapters.local_engines.protocol import (
-    VERSION_PATHS, models, queue, sanitize_omlx_status, sanitize_polystrata_status, service,
+    VERSION_PATHS, models, omlx_models_status, queue, sanitize_omlx_status,
+    sanitize_polystrata_status, service,
 )
 from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES, prompt_cache_disabled
 from inferyard.contracts.engine_timing import OMLX_DEFINITION, SERVER_DEFINITION, STRATA_DEFINITION
@@ -133,12 +134,63 @@ class LocalEngineAdapter(LabAdapter):
     async def _omlx_status(self, deadline: float, store: dict[str, JSONRecord]) -> JSONRecord:
         return self._record_omlx_status(await self.inspect_endpoint("/api/status", deadline=deadline), store)
 
+    async def _discover_omlx(
+        self, config: JSONRecord, deadline: float, matrix: dict[str, JSONRecord], expected_pid: int
+    ) -> JSONRecord:
+        served = str(config["engine"]["served_model"])
+        paths = ("/v1/models", "/health", "/api/status", "/v1/models/status")
+        r_models, r_health, r_status, r_models_status = await asyncio.gather(
+            *(self.inspect_endpoint(p, deadline=deadline) for p in paths)
+        )
+        models(self._record_body("/v1/models", r_models, matrix), served, family="omlx")
+        omlx_models_status(
+            self._record_body("/v1/models/status", r_models_status, matrix),
+            served,
+            str(config["model"]["local_path"]),
+        )
+        health = parse_json_body(self._record_body("/health", r_health, matrix))
+        status_obs = self._record_omlx_status(r_status, matrix)
+        properties = service("omlx", status_obs, config, health=health, expected_pid=expected_pid)
+        queue("omlx", served, None, status_obs)
+        return properties
+
+    async def _discover_strata(
+        self, config: JSONRecord, deadline: float, matrix: dict[str, JSONRecord]
+    ) -> JSONRecord:
+        family, served = str(config["engine"]["family"]), str(config["engine"]["served_model"])
+        ver_path = VERSION_PATHS[family]
+        paths = ("/v1/models", "/health", ver_path, "/metrics/prometheus")
+        r_models, r_health, r_ver, prom = await asyncio.gather(
+            *(self.inspect_endpoint(p, deadline=deadline) for p in paths)
+        )
+        models(self._record_body("/v1/models", r_models, matrix), served, family=family)
+        health = parse_json_body(self._record_body("/health", r_health, matrix))
+        ver_payload = parse_json_body(self._record_body(ver_path, r_ver, matrix))
+        properties = service(family, ver_payload, config, health=health)
+        matrix["/metrics/prometheus"] = prom
+        if prom["available"] is not True:
+            queue(family, served, None, await self._polystrata_status(deadline, matrix))
+        return properties
+
+    async def _discover_standard(
+        self, config: JSONRecord, deadline: float, matrix: dict[str, JSONRecord]
+    ) -> JSONRecord:
+        family, served = str(config["engine"]["family"]), str(config["engine"]["served_model"])
+        ver_path = VERSION_PATHS[family]
+        r_models, r_ver, r_metrics = await asyncio.gather(
+            *(self.inspect_endpoint(p, deadline=deadline) for p in ("/v1/models", ver_path, "/metrics"))
+        )
+        models(self._record_body("/v1/models", r_models, matrix), served, family=family)
+        ver_payload = parse_json_body(self._record_body(ver_path, r_ver, matrix))
+        properties = service(family, ver_payload, config)
+        self._record_body("/metrics", r_metrics, matrix)
+        return properties
+
     async def discover(self, config: JSONRecord) -> JSONRecord:
         if self._config is not None and config != self._config:
             self._verified = self._seeded_from_preflight = False
         self._config = deepcopy(config)
-        family = config["engine"]["family"]
-        served = config["engine"]["served_model"]
+        family = str(config["engine"]["family"])
         self.timing_definition = {
             "llama-cpp": SERVER_DEFINITION,
             "polystrata": STRATA_DEFINITION,
@@ -146,37 +198,16 @@ class LocalEngineAdapter(LabAdapter):
             "omlx": OMLX_DEFINITION,
         }.get(family)
         deadline = asyncio.get_running_loop().time() + config["execution"]["idle_wait_seconds"]
-        matrix, verify_step = {}, (self._confirm_bound if self._seeded_from_preflight else self._bound)
+        matrix: dict[str, JSONRecord] = {}
+        verify_step = self._confirm_bound if self._seeded_from_preflight else self._bound
         try:
-            await verify_step(deadline)
+            bound = await verify_step(deadline)
             if family == "omlx":
-                r_models, r_health, r_status = await asyncio.gather(
-                    *(self.inspect_endpoint(p, deadline=deadline) for p in ("/v1/models", "/health", "/api/status"))
-                )
-                models(self._record_body("/v1/models", r_models, matrix), served, family=family)
-                health = parse_json_body(self._record_body("/health", r_health, matrix))
-                status_obs = self._record_omlx_status(r_status, matrix)
-                properties = service(family, status_obs, config, health=health)
-                queue(family, served, None, status_obs)
+                properties = await self._discover_omlx(config, deadline, matrix, int(bound["pid"]))
             elif family in STRATA_SERVER_FAMILIES:
-                ver_path = VERSION_PATHS[family]
-                r_models, r_health, r_ver, prom = await asyncio.gather(
-                    *(self.inspect_endpoint(p, deadline=deadline) for p in ("/v1/models", "/health", ver_path, "/metrics/prometheus"))
-                )
-                models(self._record_body("/v1/models", r_models, matrix), served, family=family)
-                health = parse_json_body(self._record_body("/health", r_health, matrix))
-                properties = service(family, parse_json_body(self._record_body(ver_path, r_ver, matrix)), config, health=health)
-                matrix["/metrics/prometheus"] = prom
-                if prom["available"] is not True:
-                    queue(family, served, None, await self._polystrata_status(deadline, matrix))
+                properties = await self._discover_strata(config, deadline, matrix)
             else:
-                ver_path = VERSION_PATHS[family]
-                r_models, r_ver, r_metrics = await asyncio.gather(
-                    *(self.inspect_endpoint(p, deadline=deadline) for p in ("/v1/models", ver_path, "/metrics"))
-                )
-                models(self._record_body("/v1/models", r_models, matrix), served, family=family)
-                properties = service(family, parse_json_body(self._record_body(ver_path, r_ver, matrix)), config)
-                self._record_body("/metrics", r_metrics, matrix)
+                properties = await self._discover_standard(config, deadline, matrix)
             await verify_step(deadline)
         except (FitTransportError, TimeoutError) as exc:
             raise PreflightError(f"local_engine_discovery_failed:{exc}") from exc

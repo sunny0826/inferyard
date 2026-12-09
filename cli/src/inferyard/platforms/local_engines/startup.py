@@ -78,18 +78,46 @@ def _executable_matches(family: str, actual: Path, declared: Path) -> bool:
     return False
 
 
-def validate_startup(config, declaration, arguments, executable, cwd):
+_OMLX_PROCESS_TITLE = "omlx-server"
+
+
+def _comparable_startup_args(family: str, args: list[str]) -> list[str]:
+    if family == "omlx":
+        rest = args[skip_python_flags(args) :]
+        stripped = _strip_omlx_entrypoint(rest)
+        return ["serve", *stripped] if stripped is not None else list(args)
+    return normalize_legacy_startup_args(family, args)
+
+
+def _startup_args_match(
+    family: str, arguments: Sequence[str], declared_args: Sequence[str]
+) -> bool:
+    if not arguments:
+        return False
+    if family == "omlx" and list(arguments) == [_OMLX_PROCESS_TITLE]:
+        return True
+    return _comparable_startup_args(family, list(arguments[1:])) == _comparable_startup_args(
+        family, list(declared_args)
+    )
+
+
+def validate_startup(
+    config: JSONRecord,
+    declaration: JSONRecord,
+    arguments: Sequence[str],
+    executable: Path,
+    cwd: Path,
+) -> None:
     engine = config["engine"]
+    family = str(engine["family"])
     if (
-        engine["family"] not in STRATA_SERVER_FAMILIES
+        family not in STRATA_SERVER_FAMILIES
         and engine["working_directory"] != declaration["working_directory"]
-    ) or str(cwd) != str(Path(engine["working_directory"]).resolve()):
+    ) or str(cwd) != str(Path(str(engine["working_directory"])).resolve()):
         raise PreflightError("local_engine_startup_mismatch")
-    if not _executable_matches(engine["family"], executable, Path(declaration["executable"])):
+    if not _executable_matches(family, executable, Path(str(declaration["executable"]))):
         raise PreflightError("local_engine_executable_mismatch")
-    if not arguments or normalize_legacy_startup_args(engine["family"], list(arguments[1:])) != normalize_legacy_startup_args(
-        engine["family"], list(engine["startup_args"])
-    ):
+    if not _startup_args_match(family, arguments, engine["startup_args"]):
         raise PreflightError("local_engine_startup_mismatch")
     validate_arguments(config)
 
@@ -111,6 +139,8 @@ def _strip_vllm_entrypoint(rest: list[str]) -> list[str] | None:
 
 
 def _strip_omlx_entrypoint(rest: list[str]) -> list[str] | None:
+    if not rest:
+        return None
     if rest[:3] in (["-m", "omlx.cli", "serve"], ["-m", "omlx", "serve"]):
         return rest[3:]
     if rest[0] == "serve":

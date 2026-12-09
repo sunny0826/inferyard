@@ -90,7 +90,7 @@ func startupFromDescription(description inferyard.CandidateDescription) Startup 
 	if launch.Kind == "direct_process" {
 		result.Path, result.Args = launch.Argv[0], launch.Argv[1:]
 	}
-	result.ServedModel = extractServedModelFromArgs(result.Args)
+	result.ServedModel = defaultServedModelForFamily(result.Family, result.ModelPath, result.Args)
 	result.WebUIDisabled = slices.ContainsFunc(result.Args, func(arg string) bool {
 		return arg == "--no-webui" || strings.HasPrefix(arg, "--no-webui=")
 	})

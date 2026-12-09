@@ -67,7 +67,8 @@ def rig():
             }[pid],
             binding=binding,
             metrics=METRICS[family],
-            omlx_health={"status": "healthy"},
+            omlx_health=None,
+            omlx_models_status=None,
             omlx_status={
                 "status": "ok",
                 "version": "0.2.15",
@@ -118,8 +119,27 @@ def rig():
             path = request.url.path
             if path == "/v1/models":
                 return httpx.Response(200, json={"data": [{"id": "fixture"}]})
+            if path == "/v1/models/status":
+                body = (
+                    state.omlx_models_status
+                    if state.omlx_models_status is not None
+                    else {
+                        "models": [
+                            {
+                                "id": "fixture",
+                                "model_path": state.binding["model_binding"]["path"],
+                            }
+                        ]
+                    }
+                )
+                return httpx.Response(200, json=body)
             if path == "/health":
-                return httpx.Response(200, json=state.omlx_health)
+                body = (
+                    state.omlx_health
+                    if state.omlx_health is not None
+                    else {"status": "healthy", "pid": state.binding["pid"]}
+                )
+                return httpx.Response(200, json=body)
             if path == "/api/status":
                 return httpx.Response(200, json=state.omlx_status)
             if path == "/metrics":

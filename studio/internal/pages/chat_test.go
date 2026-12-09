@@ -371,3 +371,56 @@ func TestChatAsyncDiscoveryRestoresBoundExternalTarget(t *testing.T) {
 		t.Fatalf("expected persisted session target %q preserved, got %q", targetB, got)
 	}
 }
+
+func TestChatOMLXDuplicateDirSendsDirectoryBasenameNotDisplayLabel(t *testing.T) {
+	var gotModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		var req map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&req); err == nil {
+			gotModel, _ = req["model"].(string)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	svc, err := core.New(t.Context(), core.Options{SettingsPath: filepath.Join(dir, "settings.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Shutdown(context.Background()) }()
+
+	s := readyState("chat")
+	s.ctx = t.Context()
+	s.service = svc
+	s.managedServices = []core.EngineState{{
+		ServiceID: "svc-omlx-dup", State: "running", Model: "/models/local/Qwen",
+		ModelName: "Qwen · Local", ServedModel: "Qwen", EngineName: "oMLX · 0.8.5", Family: "omlx",
+		Endpoint: srv.URL, ContextSize: 32768,
+	}}
+	targets := s.chatTargets()
+	if len(targets) != 1 || targets[0].ModelName != "Qwen · Local" || targets[0].wireModel() != "Qwen" {
+		t.Fatalf("unexpected oMLX chat target for duplicate dir: %+v", targets)
+	}
+	tt := testUI(s.view, 1280, 900)
+	tt.Frame()
+	click(t, tt, l10n.TR("chat.starter.code_title"))
+	tt.Frame()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := svc.ChatSnapshot()
+		if snap.StreamingMessageID == "" && len(snap.Sessions) > 0 && len(snap.Sessions[0].Messages) >= 2 &&
+			snap.Sessions[0].Messages[1].Status == core.ChatStatusDone {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if gotModel != "Qwen" {
+		t.Fatalf("expected oMLX chat request model = %q (directory basename), got %q", "Qwen", gotModel)
+	}
+}

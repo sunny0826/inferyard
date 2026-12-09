@@ -83,7 +83,8 @@ def _make_omlx_venv(venv_dir: Path, *, py_name: str = "python3.12") -> Path:
 
 
 def test_contracts_and_protected_names() -> None:
-    assert "omlx" in LOCAL_FAMILIES and "omlx" in DIAGNOSTIC_ENGINES and "omlx" in DIRECTORY_FAMILIES
+    assert "omlx" in LOCAL_FAMILIES and "omlx" in DIRECTORY_FAMILIES
+    assert "omlx" not in DIAGNOSTIC_ENGINES
     assert "lmstudio" not in LOCAL_FAMILIES and "lmstudio" not in DIAGNOSTIC_ENGINES
     assert SAME_ASSET == frozenset(("mlx-lm", "omlx"))
     assert frozenset(("llama-cpp", "omlx")) in CROSS_FORMAT_PAIRS
@@ -344,11 +345,12 @@ def test_omlx_protocol_adapter_discovery_idle_and_timings() -> None:
 
     cfg = {
         "engine": {"adapter": "local_openai_v1", "family": "omlx", "served_model": "qwen-4bit"},
+        "model": {"local_path": "/models/qwen-4bit"},
         "generation": {"temperature": 0, "max_tokens": 32},
         "conditions": {"context_size": 8192},
         "execution": {"idle_wait_seconds": 0.1},
     }
-    svc = service("omlx", sanitized, cfg, health={"status": "healthy"})
+    svc = service("omlx", sanitized, cfg, health={"status": "healthy", "pid": 123}, expected_pid=123)
     assert svc == {"engine": "omlx", "version": "0.2.15", "served_model": "qwen-4bit", "version_source": "/api/status"}
 
     status_payload = {
@@ -371,6 +373,7 @@ def test_omlx_protocol_adapter_discovery_idle_and_timings() -> None:
                         "total_tokens": 140,
                         "prompt_tokens_details": {"cached_tokens": 20},
                         "prompt_eval_duration": 0.25,
+                        "prompt_tokens_per_second": 412.5,
                         "generation_duration": 0.4,
                         "generation_tokens_per_second": 52.5,
                     },
@@ -380,8 +383,12 @@ def test_omlx_protocol_adapter_discovery_idle_and_timings() -> None:
             return httpx.Response(200, content=body.encode())
         if request.url.path == "/v1/models":
             return httpx.Response(200, json={"data": [{"id": "qwen-4bit"}]})
+        if request.url.path == "/v1/models/status":
+            return httpx.Response(
+                200, json={"models": [{"id": "qwen-4bit", "model_path": "/models/qwen-4bit"}]}
+            )
         if request.url.path == "/health":
-            return httpx.Response(200, json={"status": "healthy"})
+            return httpx.Response(200, json={"status": "healthy", "pid": 123})
         if request.url.path == "/api/status":
             return httpx.Response(200, json=status_payload)
         return httpx.Response(404)
@@ -412,6 +419,7 @@ def test_omlx_protocol_adapter_discovery_idle_and_timings() -> None:
 
     obs, busy_ready, idle_ready, timing_events = asyncio.run(exercise())
     assert obs["family"] == "omlx"
+    assert "/v1/models/status" in obs["endpoints"]
     assert "extra_ignored" not in obs["endpoints"]["/api/status"]["body"]
     assert busy_ready is False and idle_ready is True
     assert adapter.timing_definition == OMLX_DEFINITION
@@ -420,10 +428,10 @@ def test_omlx_protocol_adapter_discovery_idle_and_timings() -> None:
     assert rec["definition"] == OMLX_DEFINITION and rec["final"] is True
     assert rec["cache_n"] == 20 and rec["prompt_n"] == 100 and rec["predicted_n"] == 20
     assert rec["prompt_ms"] == 250.0 and rec["predicted_ms"] == 400.0
-    assert rec["predicted_per_second"] == 52.5
+    assert rec["prompt_per_second"] == 412.5 and rec["predicted_per_second"] == 52.5
 
     rates = engine_rates({"execution_state": "completed", "engine_build_verified": False, "engine_timings": [rec]})
-    assert rates["L06"]["value"] == 400.0 and rates["L06"]["source"] == OMLX_DEFINITION
+    assert rates["L06"]["value"] == 412.5 and rates["L06"]["source"] == OMLX_DEFINITION
     assert rates["L07"]["value"] == 52.5 and rates["L07"]["source"] == OMLX_DEFINITION
 
     # Fallback when predicted_per_second is absent uses predicted_n / predicted_ms (no -1 shift).

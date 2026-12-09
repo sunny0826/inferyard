@@ -279,7 +279,7 @@ func applyStandaloneArgs(startup Startup, req StandaloneStartRequest) Startup {
 	if ok {
 		startup.ExtraArgs = cleaned
 	}
-	startup.ServedModel = cmp.Or(extractServedModelFromArgs(startup.Args), startup.ServedModel)
+	startup.ServedModel = cmp.Or(defaultServedModelForFamily(startup.Family, startup.ModelPath, startup.Args), startup.ServedModel)
 	return startup
 }
 

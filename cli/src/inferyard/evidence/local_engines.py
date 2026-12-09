@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING
 
 from inferyard.adapters.engine_fit import FitTransportError, parse_json_body
 from inferyard.adapters.lab_parameters import values_equal
-from inferyard.adapters.local_engines.protocol import VERSION_PATHS, models, queue, service
+from inferyard.adapters.local_engines.protocol import (
+    VERSION_PATHS, models, omlx_models_status, queue, service,
+)
 from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import EvidenceError, PreflightError
 from inferyard.evidence.trial_evidence import TrialEvidence
@@ -34,6 +36,20 @@ def _check_endpoint(endpoint, raw_metrics=None, *, match_body=False):
         raise EvidenceError("local_engine_queue_source_mismatch")
 
 
+def _verify_omlx_bound(
+    endpoints: JSONRecord, config: JSONRecord, payload: JSONRecord
+) -> None:
+    served = str(config["engine"]["served_model"])
+    _check_endpoint(endpoints["/health"])
+    _check_endpoint(endpoints["/v1/models/status"])
+    omlx_models_status(
+        str(endpoints["/v1/models/status"]["body"]),
+        served,
+        str(config["model"]["local_path"]),
+    )
+    queue("omlx", served, None, payload)
+
+
 def _bound(reads: TrialEvidence, config: JSONRecord) -> JSONRecord:
     identity = reads.observation("identity")
     local = identity["local_engine"]
@@ -41,7 +57,7 @@ def _bound(reads: TrialEvidence, config: JSONRecord) -> JSONRecord:
     binding = local["binding"]
     validate_binding(binding, config)
     capability = reads.observation("engine_capabilities")
-    family, served = config["engine"]["family"], config["engine"]["served_model"]
+    family, served = str(config["engine"]["family"]), str(config["engine"]["served_model"])
     if (
         capability["definition"] != "local-engine-observation.v1"
         or capability["family"] != family
@@ -57,9 +73,12 @@ def _bound(reads: TrialEvidence, config: JSONRecord) -> JSONRecord:
         if family in (*STRATA_SERVER_FAMILIES, "omlx")
         else None
     )
-    verified = service(family, payload, config, sources=None, health=health)
+    expected_pid = int(binding["service"]["pid"]) if family == "omlx" else None
+    verified = service(
+        family, payload, config, sources=None, health=health, expected_pid=expected_pid
+    )
     if family == "omlx":
-        queue(family, served, None, payload)
+        _verify_omlx_bound(endpoints, config, payload)
     if not values_equal(props, {"service": verified, "observation": capability}):
         raise EvidenceError("local_engine_service_evidence_mismatch")
     return binding["service"]

@@ -31,10 +31,12 @@ def _valid_raw_timings(raw: JSONValue) -> bool:
     )
 
 
-def _attach_native_decode_rate(result: JSONRecord, raw: JSONValue, is_dict: bool) -> None:
-    rate = raw.get("predicted_per_second") if is_dict else None
+def _attach_optional_rate(
+    result: JSONRecord, raw: JSONValue, is_dict: bool, field: str
+) -> None:
+    rate = raw.get(field) if is_dict else None
     rate_ok = rate is None or (is_finite(rate) and 0 <= rate <= 1e15)
-    result["predicted_per_second"] = rate if rate_ok else None
+    result[field] = rate if rate_ok else None
     if not rate_ok:
         result["missing_reason"] = "invalid_engine_timings"
 
@@ -52,7 +54,9 @@ def capture_timings(
         **{k: raw[k] if valid else None for k in (*COUNTS, *DURATIONS)},
     }
     if definition in _NATIVE_DECODE_DEFINITIONS:
-        _attach_native_decode_rate(result, raw, is_dict)
+        _attach_optional_rate(result, raw, is_dict, "predicted_per_second")
+    if definition == OMLX_DEFINITION:
+        _attach_optional_rate(result, raw, is_dict, "prompt_per_second")
     return result
 
 
@@ -122,19 +126,43 @@ def _compute_standard_rate(
     return count / seconds, None, count
 
 
+def _compute_omlx_prefill(
+    rec: JSONRecord, count_key: str, seconds: float
+) -> tuple[float | None, str | None, int]:
+    count = int(rec[count_key])
+    if count == 0:
+        return None, "no_uncached_prompt_tokens", count
+    rate = rec.get("prompt_per_second")
+    if rate is not None:
+        if rate <= 0:
+            return None, "nonpositive_engine_duration", count
+        return float(rate), None, count
+    if seconds <= 0:
+        return None, "nonpositive_engine_duration", count
+    return count / seconds, None, count
+
+
+def _dispatch_metric_rate(
+    code: str, rec: JSONRecord, count_key: str, seconds: float
+) -> tuple[float | None, str | None, int | None]:
+    definition = rec["definition"]
+    if code == "L06" and definition == OMLX_DEFINITION:
+        return _compute_omlx_prefill(rec, count_key, seconds)
+    if code == "L07" and definition == STRATA_DEFINITION:
+        return _compute_strata_decode(rec)
+    if code == "L07" and definition == OMLX_DEFINITION:
+        return _compute_omlx_decode(rec, count_key, seconds)
+    return _compute_standard_rate(code, rec, count_key, seconds)
+
+
 def _compute_metric_rate(
     code: str, count_key: str, dur_key: str, rec: JSONRecord | None, reason: str | None
 ) -> JSONRecord:
     value = count = seconds = None
     missing = reason
-    if missing is None:
+    if missing is None and rec is not None:
         seconds = rec[dur_key] / 1000
-        if code == "L07" and rec["definition"] == STRATA_DEFINITION:
-            value, missing, count = _compute_strata_decode(rec)
-        elif code == "L07" and rec["definition"] == OMLX_DEFINITION:
-            value, missing, count = _compute_omlx_decode(rec, count_key, seconds)
-        else:
-            value, missing, count = _compute_standard_rate(code, rec, count_key, seconds)
+        value, missing, count = _dispatch_metric_rate(code, rec, count_key, seconds)
     return {
         "value": value,
         "unit": "token/s",

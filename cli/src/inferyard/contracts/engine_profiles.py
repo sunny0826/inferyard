@@ -9,7 +9,7 @@ from inferyard.contracts.json_digest import JSONRecord, require_contract
 from inferyard.errors import ContractError
 
 LEGACY_DIAGNOSTIC_ENGINES = ("vllm",)
-DIAGNOSTIC_ENGINES = (*LEGACY_DIAGNOSTIC_ENGINES, "llama-cpp", "mlx-lm", "omlx", "ollama", "polystrata", "strata")
+DIAGNOSTIC_ENGINES = (*LEGACY_DIAGNOSTIC_ENGINES, "llama-cpp", "mlx-lm", "ollama", "polystrata", "strata")
 LOCAL_ADAPTER = "local_openai_v1"
 LOCAL_CONFIG = "local-engine-config.v1"
 LOCAL_OBSERVATION = "local-engine-observation.v1"

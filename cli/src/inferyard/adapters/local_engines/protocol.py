@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from importlib.resources import files
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from inferyard.adapters.engine_fit import (
@@ -121,12 +122,41 @@ def sanitize_omlx_status(raw_body: str) -> JSONRecord:
     return sanitized
 
 
+def omlx_models_status(raw: str, served_model: str, expected_model_path: str) -> None:
+    """Validate oMLX /v1/models/status exposes the single expected model id and resolved path."""
+    entries = parse_json_body(raw).get("models")
+    if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+        raise FitTransportError("served_model_unverified")
+    entry = entries[0]
+    model_path = entry.get("model_path")
+    if entry.get("id") != served_model or not isinstance(model_path, str) or not model_path.strip():
+        raise FitTransportError("served_model_unverified")
+    actual = Path(model_path)
+    expected = Path(expected_model_path)
+    if not actual.is_absolute() or not expected.is_absolute():
+        raise FitTransportError("served_model_unverified")
+    try:
+        same_path = actual.resolve() == expected.resolve()
+    except OSError as exc:
+        raise FitTransportError("served_model_unverified") from exc
+    if not same_path:
+        raise FitTransportError("served_model_unverified")
+
+
 def _omlx_service(
-    payload: JSONRecord, config: JSONRecord, health: JSONRecord | None
+    payload: JSONRecord,
+    config: JSONRecord,
+    health: JSONRecord | None,
+    *,
+    expected_pid: int | None = None,
 ) -> JSONRecord:
     served = config["engine"]["served_model"]
     if not isinstance(health, dict) or health.get("status") != "healthy":
         raise FitTransportError("omlx_service_unverified")
+    if expected_pid is not None:
+        observed_pid = health.get("pid")
+        if type(observed_pid) is not int or observed_pid != expected_pid:
+            raise FitTransportError("omlx_service_unverified")
     if payload.get("status") != "ok":
         raise FitTransportError("omlx_service_unverified")
     version = payload.get("version")
@@ -147,12 +177,13 @@ def service(
     *,
     sources: JSONRecord | None = None,
     health: JSONRecord | None = None,
+    expected_pid: int | None = None,
 ) -> JSONRecord:
     served = config["engine"]["served_model"]
     if family in STRATA_SERVER_FAMILIES:
         return _strata_server_service(family, payload, config, health)
     if family == "omlx":
-        return _omlx_service(payload, config, health)
+        return _omlx_service(payload, config, health, expected_pid=expected_pid)
     if family == "llama-cpp":
         return common_service(family, payload, served, FitTransportError)
     if family == "mlx-lm":
