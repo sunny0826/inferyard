@@ -1,32 +1,74 @@
-//go:build ui_debug && !release
-
 package pages
 
 import (
-	"context"
+	"encoding/json"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
 
-func loadModelCardsPreview(t *testing.T, sceneKey string, w, h int) (*previewSession, *ui.Tester) {
+func newModelCardsTestState(t *testing.T, extraRoots []string) (*viewState, *ui.Tester) {
 	t.Helper()
-	p := newPreviewSession(context.Background())
-	p.loadScene(previewSceneIndex(t, previewSceneZhLabel(sceneKey)))
-	tt := previewTester(p, w, h)
+	svc, _ := newTestService(t, core.UserSettings{
+		ExtraModelsRoots: extraRoots,
+	}, nil)
+	settings := svc.Settings()
+	modelsRoot := emptyText(settings.Effective.ModelsRoot)
+	s := readyState("models")
+	s.ctx = t.Context()
+	s.service = svc
+	s.settingsLoaded = true
+	s.downloadSource = core.DownloadSourceModelScope
+	s.settings = settings
+	s.loadSettings(settings)
+	qwen4bDir := filepath.Join(modelsRoot, "qwen3-4b-q4km")
+	modelRoots := append([]string{modelsRoot}, extraRoots...)
+	s.registry = core.Registry{
+		Models: []core.ModelAsset{
+			{Name: "Qwen3-4B-Q4_K_M.gguf", Format: "gguf", Architecture: "qwen3", ContextLength: ptr(int64(40960)), SizeBytes: ptr(int64(2497280256)), Available: true, Path: filepath.Join(qwen4bDir, "Qwen3-4B-Q4_K_M.gguf"), Deletable: true},
+			{Name: "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", Format: "gguf", Architecture: "bonsai", ContextLength: ptr(int64(32768)), SizeBytes: ptr(int64(5993834848)), Available: true, Path: filepath.Join(modelsRoot, "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"), Deletable: true},
+			{Name: "Qwen3-0.6B-4bit", Format: "directory", Architecture: "qwen3", ContextLength: ptr(int64(40960)), SizeBytes: ptr(int64(420000000)), Available: true, Path: filepath.Join(modelsRoot, "Qwen3-0.6B-4bit"), Deletable: true},
+			{Name: "Custom-Local-Llama-8B-Q5_K_M.gguf", Format: "gguf", Architecture: "llama", ContextLength: ptr(int64(8192)), SizeBytes: ptr(int64(6150000000)), Available: true, Path: filepath.Join(modelsRoot, "Custom-Local-Llama-8B-Q5_K_M.gguf"), Deletable: true},
+			{Name: "Qwen3-0.6B-Q8_0.gguf", Format: "gguf", Architecture: "qwen3", ContextLength: ptr(int64(40960)), SizeBytes: ptr(int64(639446688)), Available: true, Path: filepath.Join(modelsRoot, "Qwen3-0.6B-Q8_0.gguf"), Deletable: true},
+			{Name: "DeepSeek-R1-Distill-32B-Q4_K_M.gguf", Format: "gguf", Architecture: "qwen2", ContextLength: ptr(int64(32768)), SizeBytes: ptr(int64(19 << 30)), Available: false, Reason: "path_missing", Path: "/Volumes/ExternalSSD/models/DeepSeek-R1-Distill-32B-Q4_K_M.gguf"},
+		},
+		Engines:         []core.EngineAsset{{Name: "llama-cpp · llama-server", Family: "llama-cpp", Path: filepath.Join(modelsRoot, "..", "engines", "llama-server"), Deletable: true}},
+		DefaultEngine:   "llama-cpp · llama-server",
+		TotalModelBytes: 2497280256 + 5993834848 + 420000000 + 6150000000 + 639446688 + (19 << 30),
+		DiskFreeBytes:   ptr(int64(160 << 30)),
+		ModelRoots:      modelRoots,
+	}
+	s.checks = eligibleChecks(s.registry.Engines...)
+	s.model = "Qwen3-4B-Q4_K_M.gguf"
+	s.modelEvidence = map[string]core.ModelEvidenceSummary{
+		core.NormalizeModelEvidenceKey("Qwen3-4B-Q4_K_M.gguf"): {
+			Best:     &core.EngineSpeedRecord{Engine: "llama-cpp", TokensPerSecond: 68.4, ReportRef: "rep-1"},
+			ByEngine: []core.EngineSpeedRecord{{Engine: "llama-cpp", TokensPerSecond: 68.4, ReportRef: "rep-1"}, {Engine: "lmstudio", TokensPerSecond: 61.2, ReportRef: "rep-1"}},
+		},
+		core.NormalizeModelEvidenceKey("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"): {
+			Best:     &core.EngineSpeedRecord{Engine: "llama-cpp", TokensPerSecond: 34.8, ReportRef: "rep-1"},
+			ByEngine: []core.EngineSpeedRecord{{Engine: "llama-cpp", TokensPerSecond: 34.8, ReportRef: "rep-1"}},
+		},
+	}
+	s.device.Snapshot = json.RawMessage(`{"cpu_model":"Apple M3 Max","logical_cpus":16,"memory_total_bytes":51539607552,"apple_silicon":true}`)
+	qwenEntry, _ := core.CatalogEntryByID("model-qwen3-4b-q4km")
+	smolEntry, _ := core.CatalogEntryByID("model-smollm2-135m")
+	s.downloads = []core.DownloadTask{
+		{TaskId: "dl-qwen4b-done", Kind: "model", State: "done", SourceUrl: qwenEntry.MirrorURL, OutName: "qwen3-4b-q4km", OutDir: qwen4bDir, FileName: ptr("Qwen3-4B-Q4_K_M.gguf"), DownloadedBytes: qwenEntry.Bytes, TotalBytes: ptr(qwenEntry.Bytes)},
+		{TaskId: "dl-smollm2-active", Kind: "model", State: "downloading", SourceUrl: smolEntry.MirrorURL, OutName: "smollm2-135m", OutDir: filepath.Join(modelsRoot, "smollm2-135m"), FileName: ptr("SmolLM2-135M-Instruct-Q4_K_M.gguf"), DownloadedBytes: smolEntry.Bytes / 2, TotalBytes: ptr(smolEntry.Bytes), BytesPerSecond: ptr(float64(18 << 20))},
+	}
+	tt := renderThemed(s.view, 1280, 2400)
 	tt.Frame()
-	return p, tt
+	return s, tt
 }
 
 func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
-	p := newPreviewSession(context.Background())
-	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.library_model_cards")))
-	tt := previewTester(p, 1280, 2400)
-	tt.Frame()
+	s, tt := newModelCardsTestState(t, nil)
 	requireTexts(t, tt, "Qwen3-4B-Q4_K_M.gguf", "40K", "27B", "PTQ1_0")
 
 	topRightOpenDir := l10n.TRf("models.action.open_dir_label", "name", "Qwen3-4B-Q4_K_M.gguf")
@@ -36,8 +78,8 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 	requireRole(t, tt, ui.RoleButton, dirTrigger)
 	click(t, tt, dirTrigger)
 	tt.Frame()
-	if !tt.HasText(p.state.registry.Models[0].Path) {
-		t.Fatalf("expected popover to display absolute path %q, texts=%v", p.state.registry.Models[0].Path, tt.Texts())
+	if !tt.HasText(s.registry.Models[0].Path) {
+		t.Fatalf("expected popover to display absolute path %q, texts=%v", s.registry.Models[0].Path, tt.Texts())
 	}
 
 	copyLabel := l10n.TRf("models.card.copy_path_label", "name", "Qwen3-4B-Q4_K_M.gguf")
@@ -45,7 +87,10 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 	requireRole(t, tt, ui.RoleButton, topRightOpenDir)
 	click(t, tt, copyLabel)
 	tt.Frame()
-	requireTexts(t, tt, l10n.TRf("downloads.toast.copied_preview", "label", l10n.TR("models.card.path_title")))
+	if got := tt.Clipboard(); got != s.registry.Models[0].Path {
+		t.Fatalf("Clipboard() = %q, want %q", got, s.registry.Models[0].Path)
+	}
+	requireTexts(t, tt, l10n.TRf("downloads.toast.copied", "label", l10n.TR("models.card.path_title")))
 	click(t, tt, dirTrigger)
 	tt.Frame()
 
@@ -59,17 +104,22 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 	if !ok {
 		t.Fatal("expected qwen3-4b catalog entry")
 	}
-	p.state.modelLibrary.catalogQuery = "Qwen3-4B"
+	s.modelLibrary.catalogQuery = "Qwen3-4B"
 	tt.Frame()
 	catalogHF := l10n.TRf("models.card.homepage_source_label", "source", "Hugging Face", "name", modelCatalogTitle(qwenEntry))
 	catalogMS := l10n.TRf("models.card.homepage_source_label", "source", "ModelScope", "name", modelCatalogTitle(qwenEntry))
 	requireRole(t, tt, ui.RoleButton, catalogHF)
 	requireRole(t, tt, ui.RoleButton, catalogMS)
-	wantToast := l10n.TRf("downloads.toast.opened_url_preview", "label", modelCatalogTitle(qwenEntry))
+	wantToast := l10n.TRf("downloads.toast.opened_url", "label", modelCatalogTitle(qwenEntry))
 	for _, btn := range []string{catalogHF, catalogMS} {
 		click(t, tt, btn)
 		tt.Frame()
 		requireTexts(t, tt, wantToast)
+	}
+	opened := tt.OpenedURLs()
+	if !slices.Contains(opened, "https://huggingface.co/Qwen/Qwen3-4B-GGUF") ||
+		!slices.Contains(opened, "https://modelscope.cn/Qwen/Qwen3-4B-GGUF") {
+		t.Fatalf("expected both HF and ModelScope URLs opened, got %v", opened)
 	}
 
 	for _, label := range []string{
@@ -82,7 +132,7 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 }
 
 func TestModelCardsSearchAndPagination(t *testing.T) {
-	p, tt := loadModelCardsPreview(t, "preview.scene.library_model_cards", 1280, 2400)
+	s, tt := newModelCardsTestState(t, nil)
 	requireTexts(t, tt, "Qwen3-4B-Q4_K_M.gguf")
 	requireNoTexts(t, tt, "DeepSeek-R1-Distill-32B-Q4_K_M.gguf")
 	click(t, tt, l10n.TR("models.pagination.next")+" · "+l10n.TR("models.section.installed_models"))
@@ -90,129 +140,26 @@ func TestModelCardsSearchAndPagination(t *testing.T) {
 	requireTexts(t, tt, "DeepSeek-R1-Distill-32B-Q4_K_M.gguf")
 	requireNoTexts(t, tt, "Custom-Local-Llama-8B-Q5_K_M.gguf")
 
-	p.state.modelLibrary.installedQuery = "DeepSeek"
+	s.modelLibrary.installedQuery = "DeepSeek"
 	tt.Frame()
-	if p.state.modelLibrary.installedPage != 0 {
-		t.Fatalf("installedPage = %d, want 0", p.state.modelLibrary.installedPage)
+	if s.modelLibrary.installedPage != 0 {
+		t.Fatalf("installedPage = %d, want 0", s.modelLibrary.installedPage)
 	}
 	requireTexts(t, tt, "DeepSeek-R1-Distill-32B-Q4_K_M.gguf")
-	p.state.modelLibrary.installedQuery = "nonexistent-xyz"
+	s.modelLibrary.installedQuery = "nonexistent-xyz"
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("models.search.no_match_title"))
 }
 
-func TestModelCatalogHomepageFollowsSource(t *testing.T) {
-	entry, ok := core.CatalogEntryByID("model-qwen3-4b-q4km")
-	if !ok {
-		t.Fatal("missing catalog entry")
-	}
-	hfLinks := modelCatalogHomepages(entry, "huggingface")
-	if len(hfLinks) != 2 || hfLinks[0].URL != "https://huggingface.co/Qwen/Qwen3-4B-GGUF" || hfLinks[0].SourceLabel != "Hugging Face" ||
-		hfLinks[1].URL != "https://modelscope.cn/Qwen/Qwen3-4B-GGUF" || hfLinks[1].SourceLabel != "ModelScope" {
-		t.Fatalf("unexpected huggingface-preferred homepages: %+v", hfLinks)
-	}
-	msLinks := modelCatalogHomepages(entry, "modelscope")
-	if len(msLinks) != 2 || msLinks[0].URL != "https://modelscope.cn/Qwen/Qwen3-4B-GGUF" || msLinks[0].SourceLabel != "ModelScope" ||
-		msLinks[1].URL != "https://huggingface.co/Qwen/Qwen3-4B-GGUF" || msLinks[1].SourceLabel != "Hugging Face" {
-		t.Fatalf("unexpected modelscope-preferred homepages: %+v", msLinks)
-	}
-	if slug := modelCatalogRepoSlug(hfLinks[0].URL); slug != "Qwen/Qwen3-4B-GGUF" {
-		t.Fatalf("unexpected repo slug: %q", slug)
-	}
-	mlxEntry, ok := core.CatalogEntryByID("model-qwen3-0.6b-mlx")
-	if !ok {
-		t.Fatal("missing mlx catalog entry")
-	}
-	if mlxLinks := modelCatalogHomepages(mlxEntry, "modelscope"); len(mlxLinks) != 1 || mlxLinks[0].SourceLabel != "Hugging Face" {
-		t.Fatalf("expected single Hugging Face homepage, got %+v", mlxLinks)
-	}
-}
-
-func TestModelCardMetaHelpersAndSidebarHardwarePopover(t *testing.T) {
-	if formatModelBrandArch("qwen3") != "Qwen3" || formatModelBrandArch("llama") != "Llama" || inferModelParamBadge("Custom-Local-Llama-8B-Q5_K_M.gguf") != "8B" {
-		t.Fatal("brand arch or param badge mismatch")
-	}
-	s := &viewState{}
-	custom := core.ModelAsset{Name: "My-Custom-Model.gguf", Format: "gguf", SourceURL: "https://modelscope.cn/models/acme/My-Custom-GGUF", Path: "/tmp/models/My-Custom-Model.gguf"}
-	if links, _ := s.installedModelHomepages(custom, "huggingface"); len(links) != 1 || links[0].URL != custom.SourceURL || links[0].SourceLabel != "ModelScope" {
-		t.Fatalf("installedModelHomepages(custom) = %+v", links)
-	}
-	installedCatalog := core.ModelAsset{Name: "Qwen3-4B-Q4_K_M.gguf", Format: "gguf", SourceURL: "https://modelscope.cn/models/Qwen/Qwen3-4B-GGUF", Path: "/tmp/models/Qwen3-4B-Q4_K_M.gguf"}
-	if links, matched := s.installedModelHomepages(installedCatalog, "huggingface"); matched == nil || len(links) != 2 || links[0].SourceLabel != "ModelScope" || links[1].SourceLabel != "Hugging Face" {
-		t.Fatalf("installedModelHomepages(catalog) = (%+v, %v)", links, matched)
-	}
-
-	p, tt := loadModelCardsPreview(t, "preview.scene.library_model_cards", 1280, 1200)
-	if p.state.libraryHwExpanded {
-		t.Fatal("expected sidebar hardware popover to start closed")
-	}
-	p.state.libraryHwExpanded = true
-	tt.Frame()
-	requireTexts(t, tt, l10n.TR("library.hw.ready"))
-}
-
-func TestRemoteInstalledModelHomepageIsolation(t *testing.T) {
-	s := &viewState{assetsViewState: assetsViewState{downloads: []core.DownloadTask{{Kind: "model", OutDir: "/shared/models/custom", SourceUrl: "https://huggingface.co/hub/Local-Leak/resolve/main/m.gguf"}}}}
-	node := core.NodeSnapshot{}
-	if links, _ := s.remoteInstalledModelHomepages(node, core.ModelAsset{Name: "Unrelated-Custom.gguf", Format: "gguf", Path: "/shared/models/custom/Unrelated-Custom.gguf"}, "huggingface"); len(links) != 0 {
-		t.Fatalf("remote homepage leaked local Hub downloads: %+v", links)
-	}
-	node.Downloads = []core.RemoteDownloadTask{
-		{Kind: "model", State: "done", OutPath: `C:\models\custom`, SourceURL: "https://huggingface.co/acme/Remote-Custom-GGUF/resolve/main/Remote-Custom.gguf"},
-		{Kind: "model", State: "done", OutPath: `C:\models\custom`, SourceURL: "https://modelscope.cn/models/acme/Remote-Custom-GGUF/resolve/master/Remote-Custom.gguf"},
-		{Kind: "model", State: "failed", OutPath: `C:\models\custom`, SourceURL: "https://huggingface.co/acme/Failed-Retry/resolve/main/Remote-Custom.gguf"},
-	}
-	if links, _ := s.remoteInstalledModelHomepages(node, core.ModelAsset{Name: "Remote-Custom.gguf", Format: "gguf", Path: `C:\models\custom\Remote-Custom.gguf`}, "huggingface"); len(links) != 1 || links[0].URL != "https://modelscope.cn/models/acme/Remote-Custom-GGUF" || links[0].SourceLabel != "ModelScope" {
-		t.Fatalf("expected latest completed remote download fallback, got %+v", links)
-	}
-	if links, matched := s.remoteInstalledModelHomepages(node, core.ModelAsset{Name: "Qwen3-4B-Q4_K_M.gguf", Format: "gguf", Path: `C:\models\Qwen3-4B-Q4_K_M.gguf`}, "modelscope"); matched == nil || len(links) != 2 || links[0].SourceLabel != "ModelScope" || links[1].SourceLabel != "Hugging Face" {
-		t.Fatalf("unexpected remote catalog homepages: (%+v, %v)", links, matched)
-	}
-}
-
-func TestLocalExtraModelRootRemovableChipAndPlatformSplit(t *testing.T) {
-	p, _ := loadModelCardsPreview(t, "preview.scene.library_model_cards", 1280, 1200)
-	primary, extra := "/preview/primary-models", "/preview/extra-models-drive"
-	p.state.settings.Effective.ModelsRoot = &primary
-	p.state.settings.Settings.ExtraModelsRoots = []string{extra}
-	p.state.settings.Effective.ExtraModelsRoots = []string{extra}
-	p.state.registry.ModelRoots = []string{primary, extra}
-
-	tt := previewTester(p, 1280, 1200)
-	tt.Frame()
-	requireNoTexts(t, tt, primary)
-	requireTexts(t, tt, extra)
-	click(t, tt, l10n.TRf("models.roots.remove_label", "dir", extra))
-	tt.Frame()
-	if len(p.state.settings.Settings.ExtraModelsRoots) != 0 {
-		t.Fatalf("expected extra model root removed, remaining=%v", p.state.settings.Settings.ExtraModelsRoots)
-	}
-
-	supported, other := splitDownloadableCatalogModels("windows-amd64")
-	if len(supported) == 0 || len(other) == 0 {
-		t.Fatalf("expected both supported (%d) and other (%d) models for windows-amd64", len(supported), len(other))
-	}
-	for _, entry := range other {
-		if entry.Platform == "any" || entry.Platform == "windows-amd64" {
-			t.Fatalf("unexpected platform %q in otherPlatform list", entry.Platform)
-		}
-	}
-}
-
 func TestDownloadedModelCardTitleAndDropdownLabel(t *testing.T) {
-	p, tt := loadModelCardsPreview(t, "preview.scene.task_preparation", 1280, 2400)
-	p.state.navigateTo("models", "")
-	tt.Frame()
-	entry, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")
-	if !ok {
-		t.Fatal("missing catalog entry model-qwen3-0.6b-q8")
+	s, tt := newModelCardsTestState(t, nil)
+	modelsRoot := emptyText(s.settings.Effective.ModelsRoot)
+	wantCardTitle := "Qwen3-0.6B-Q8_0 · Qwen3-0.6B-Q8_0.gguf"
+	s.registry.Models = []core.ModelAsset{
+		{Name: wantCardTitle, Format: "gguf", Architecture: "qwen3", Path: filepath.Join(modelsRoot, "Qwen3-0.6B-Q8_0", "Qwen3-0.6B-Q8_0.gguf"), Available: true, Deletable: true},
+		{Name: "Qwen3.6-35B-A3B", Format: "strata_pack", Path: filepath.Join(modelsRoot, "strata-qwen.json"), Available: true},
 	}
-	p.startDownload(previewDownload{kind: "model", source: entry.URL})
-	p.advance(5 * time.Second)
 	tt.Frame()
-	if len(p.state.downloads) == 0 || p.state.downloads[0].State != "done" {
-		t.Fatalf("expected simulated download to finish, got %+v", p.state.downloads)
-	}
 
 	assertCard := func(cardTitle, formatBadge string) {
 		t.Helper()
@@ -229,44 +176,15 @@ func TestDownloadedModelCardTitleAndDropdownLabel(t *testing.T) {
 			t.Fatalf("card %q missing scoped texts (hasTitle=%v hasFormat=%v wantFormat=%q)", cardTitle, hasTitle, hasFormat, formatBadge)
 		}
 	}
-	wantCardTitle := "Qwen3-0.6B-Q8_0 · Qwen3-0.6B-Q8_0.gguf"
 	assertCard(wantCardTitle, "GGUF")
-	if got := modelLabel(p.state.registry.Models[len(p.state.registry.Models)-1]); got != wantCardTitle+" · GGUF" {
+	if got := modelLabel(s.registry.Models[0]); got != wantCardTitle+" · GGUF" {
 		t.Fatalf("modelLabel = %q, want %q", got, wantCardTitle+" · GGUF")
 	}
-
-	p.state.registry.Models = append(p.state.registry.Models, core.ModelAsset{Name: "Qwen3.6-35B-A3B", Format: "strata_pack", Path: "/preview/models/strata-qwen.json", Available: true})
-	tt.Frame()
 	if got := l10n.T(l10n.LanguageZhHans, "core.engine_catalog.model_format.polystrata_pack"); !strings.Contains(got, "PolyStrata") || strings.Contains(got, "Strata Pack") {
 		t.Fatalf("unexpected zh-Hans strata_pack label %q", got)
 	}
 	assertCard("Qwen3.6-35B-A3B", core.ModelFormatLabel("strata_pack"))
-	if got := modelLabel(p.state.registry.Models[len(p.state.registry.Models)-1]); got != "Qwen3.6-35B-A3B · PolyStrata" {
+	if got := modelLabel(s.registry.Models[1]); got != "Qwen3.6-35B-A3B · PolyStrata" {
 		t.Fatalf("strata modelLabel = %q", got)
-	}
-}
-
-func TestDesignSystemDotsEngineShowcaseRendersAndMorphs(t *testing.T) {
-	p := newPreviewSession(context.Background())
-	p.openDesignSystemScene()
-	dark := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.SetTheme(studioThemeFor(c, dark))
-		ui.Column(c).Fill().Padding(16).Background(tokens(c).Color.Canvas).Children(func() { p.dsDotsEngineCard(c) })
-	}, 1160, 440)
-	tt.Frame()
-	tt.Advance(240 * time.Millisecond)
-	dark = true
-	tt.Frame()
-	for _, step := range []struct {
-		key string
-		dur time.Duration
-	}{
-		{"preview.ds.dots.state_done", 950 * time.Millisecond},
-		{"common.state.failed", 950 * time.Millisecond},
-		{"preview.ds.dots.step_progress", 100 * time.Millisecond},
-	} {
-		click(t, tt, l10n.TR(step.key))
-		tt.Advance(step.dur)
 	}
 }

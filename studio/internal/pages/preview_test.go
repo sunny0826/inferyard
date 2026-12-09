@@ -155,7 +155,7 @@ func TestPreviewScenesAllLoadAndSaveSettingsPreservesProxy(t *testing.T) {
 	for i, scene := range previewScenes {
 		p.loadScene(i)
 		label := previewSceneZhLabel(scene.labelKey)
-		if scene.labelKey != "preview.scene.library_model_cards" && len(p.state.downloads) != 0 {
+		if len(p.state.downloads) != 0 {
 			t.Fatalf("scene %q unexpectedly seeded %d downloads", label, len(p.state.downloads))
 		}
 		p.themeMode = 1
@@ -186,7 +186,6 @@ func TestPreviewSceneCoverageRegistry(t *testing.T) {
 		"preview.scene.task_completed":          {"preview_reports_test.go", "TestPreviewReportMultiRunWorkflowStaysInMemory"},
 		"preview.scene.first_use_empty":         {swiftUI, "firstUseWithoutLocalAssets"},
 		"preview.scene.engines_lmstudio_bind":   {"preview_services_test.go", "TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir"},
-		"preview.scene.library_model_cards":     {"model_cards_test.go", "TestModelCardsRenderMetadataAndHomepageActions"},
 		"preview.scene.library_edge_states":     {"preview_library_rec_test.go", "TestPreviewLibraryEdgeStatesAndPolystrataDecoupled"},
 		"preview.scene.resources_dense_missing": {swiftUI, "resourceChartsAndSourceSelection"},
 		"preview.scene.resources_cpu_sensors":   {swiftUI, "resourceChartsAndSourceSelection"},
@@ -198,9 +197,8 @@ func TestPreviewSceneCoverageRegistry(t *testing.T) {
 		"preview.scene.services_multi":          {"preview_services_test.go", "TestPreviewMultiServicesUsageProbeAndDiscovery"},
 		"preview.scene.service_params_drawer":   {"preview_services_test.go", "TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir"},
 		"preview.scene.service_orphaned":        {"preview_services_test.go", "TestPreviewServiceExitedAndOrphanRecovery"},
-		"preview.scene.notifications_center":    {"preview_updates_notifs_test.go", "TestPreviewNotificationsCenterAndDesignSystem"},
+		"preview.scene.notifications_center":    {"preview_updates_notifs_test.go", "TestPreviewNotificationsCenter"},
 		"preview.scene.update_available":        {"preview_updates_notifs_test.go", "TestPreviewUpdateLifecycleAndCLIOutdatedRecovery"},
-		"preview.scene.design_system":           {"preview_updates_notifs_test.go", "TestPreviewNotificationsCenterAndDesignSystem"},
 		"preview.scene.nodes_pairing":           {"preview_nodes_test.go", "TestPreviewNodeScenesStayInMemory"},
 		"preview.scene.nodes_pairing_install":   {"preview_nodes_test.go", "TestPreviewNodeScenesStayInMemory"},
 		"preview.scene.nodes_pairing_confirm":   {"preview_nodes_test.go", "TestPreviewNodeScenesStayInMemory"},

@@ -226,7 +226,6 @@ func TestPreviewLocalesBuildIsolationAndDomainCoverage(t *testing.T) {
 	for _, key := range []string{
 		"preview.language.label",
 		"preview.scene.library_edge_states",
-		"preview.scene.library_model_cards",
 		"preview.scene.nodes_remote_library",
 		"preview.scene.nodes_pairing",
 	} {

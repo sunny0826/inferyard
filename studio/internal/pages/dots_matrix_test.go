@@ -29,9 +29,10 @@ func TestDotMatrixSizingAccessibilityMorphAndShapes(t *testing.T) {
 	}
 	requireRole(t, tt, ui.RoleProgress, "Loading test")
 
-	pattern, color := dots.PatternSpinner, ui.Hex("#2563eb")
+	pattern, color, dark := dots.PatternSpinner, ui.Hex("#2563eb"), false
 	var statusBounds ui.Rect
 	ttM := ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(studioThemeFor(c, dark))
 		chart := tokens(c).Color.Chart
 		ui.Column(c).Gap(8).Children(func() {
 			statusBounds = dotMatrix(c, dotMatrixOptions{Key: "morph-status", Pattern: pattern, Lattice: dots.LatticeCircle, Size: 20, Grid: 7, Color: color, Morph: dots.MorphFly, Label: "Status indicator"}).LayoutBounds()
@@ -47,6 +48,7 @@ func TestDotMatrixSizingAccessibilityMorphAndShapes(t *testing.T) {
 		t.Fatalf("unexpected morph dotMatrix bounds: %+v", statusBounds)
 	}
 	ttM.Advance(100 * time.Millisecond)
+	dark = true
 	pattern, color = dots.PatternCheck, ui.Hex("#16a34a")
 	ttM.Frame()
 	ttM.Advance(1150 * time.Millisecond)

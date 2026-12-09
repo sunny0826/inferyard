@@ -256,7 +256,7 @@
         {
           "file": "studio/internal/pages/preview_updates_notifs_test.go",
           "symbols": [
-            "TestPreviewNotificationsCenterAndDesignSystem"
+            "TestPreviewNotificationsCenter"
           ]
         },
         {

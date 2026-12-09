@@ -82,7 +82,7 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 	assertPreviewHomeClean(t, home)
 }
 
-func TestPreviewNotificationsCenterAndDesignSystem(t *testing.T) {
+func TestPreviewNotificationsCenter(t *testing.T) {
 	home, p, tt := newPreviewEnv(t, 1240, 2200)
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.notifications_center")))
@@ -124,24 +124,5 @@ func TestPreviewNotificationsCenterAndDesignSystem(t *testing.T) {
 	}
 	nc.bellOpen = false
 	tt.Frame()
-
-	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.design_system")))
-	tt.Frame()
-	if p.state.selected != "design_system" || !tt.HasText(l10n.TR("preview.ds.section.buttons")) {
-		t.Fatalf("expected design_system audit view: page=%q", p.state.selected)
-	}
-	if specs := studioAccentSpecs(); len(specs) > 1 {
-		nextSpec := specs[1]
-		click(t, tt, l10n.TR(nextSpec.LabelKey))
-		tt.Frame()
-		if p.accentMode != nextSpec.ID {
-			t.Fatalf("expected accent switched to %q, got %q", nextSpec.ID, p.accentMode)
-		}
-	}
-	click(t, tt, l10n.TR("nav.services"))
-	tt.Frame()
-	if p.state.selected != "services" {
-		t.Fatalf("expected design system jump button to navigate to services, got %q", p.state.selected)
-	}
 	assertPreviewHomeClean(t, home)
 }
