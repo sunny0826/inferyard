@@ -162,15 +162,8 @@ func (s *viewState) reportView(c *ui.Context) {
 	if report == nil {
 		return
 	}
-	id := displayName(report.reference)
 	if report.loading {
-		host := ui.Column(c.Key("report-loading-" + report.reference)).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
-		show := delayedVisible(c, host, "report-load", true)
-		host.Children(func() {
-			if show {
-				pageLoadingSkeleton(c)
-			}
-		})
+		reportLoadingView(c, report.reference)
 		return
 	}
 	if report.failure != nil {
@@ -184,57 +177,20 @@ func (s *viewState) reportView(c *ui.Context) {
 		return
 	}
 	report.run = clampReportRunIndex(report.index, report.run)
-	run := report.index.Runs[report.run]
 	var facets reportBatchFacets
 	if len(report.index.Runs) > 1 {
 		facets = analyzeReportBatch(report.index.Runs)
 	}
-	sweepID, t := s.findSweepIDForOpenedReport(), tokens(c)
-	engineName := reportRunEngine(run)
-	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Card.Padding), materialCard).Children(func() {
-		modelIconBox(c, s.modelIconHint(reportModel(run)), 38, concentricRadius(t.Radius.Surface, t.Card.Padding))
-		ui.Column(c).Grow(1).MinWidth(220).Gap(t.Density.Tight).Children(func() {
-			hWrapCenter(c, t.Density.Row, func() {
-				if run.Facets.BundleLabel != "" {
-					smBadge(c, reportText(run.Facets.BundleLabel), stateNeutral, badgeOutline)
-				}
-				if engineName != "" {
-					s.enginePill(c, engineName)
-				}
-				computeBackendBadge(c, run.Profile.Engine.Backend)
-				if run.Summary.StopReason != "" {
-					smBadge(c, stopReasonLabelFor(c, run.Summary.StopReason), stopReasonStateKind(run.Summary.StopReason), badgeDot)
-				}
-				if run.Diagnostic {
-					smBadge(c, tr(c, "reports.detail.diagnostic_badge"), stateWarning, badgeSoft)
-				}
-				if sweepID != "" && sweepHistoryBadgeClicked(c, "report-detail-sweep-"+report.reference) {
-					s.openSweepFromReports(sweepID, report.reference)
-					return
-				}
-				exclusivityBadge(c, s.reportExclusivity(report.reference))
-			}).MinHeight(badgeRowMinHeight(c))
-			metaParts := []string{id}
-			if len(report.index.Runs) == 1 {
-				if rid := strings.TrimSpace(run.Source.RunID); rid != "" && rid != id {
-					metaParts = append(metaParts, rid)
-				}
-			}
-			metaParts = appendNonEmpty(metaParts, strings.TrimSpace(emptyText(run.Profile.Machine.CPU)))
-			captionNum(c, strings.Join(metaParts, " · ")).SingleLine().Selectable()
-		})
-		if len(report.index.Runs) > 1 {
-			report.runPicker(c, facets)
-		}
-	})
+	sweepID := s.findSweepIDForOpenedReport()
+	s.reportHeaderCard(c, report, facets, sweepID)
 	if s.openedReport == nil {
 		return
 	}
 	if len(report.index.Runs) > 1 {
 		report.batchOverviewView(c, facets)
-		run = report.index.Runs[report.run]
 		sweepID = s.findSweepIDForOpenedReport()
 	}
+	run := report.index.Runs[report.run]
 	reportMetrics(c, run)
 	s.reportSVGSection(c, report, run)
 	reportTelemetryBand(c, run)
@@ -248,6 +204,82 @@ func (s *viewState) reportView(c *ui.Context) {
 	}
 	report.requestView(c, run)
 	s.reportCaseDrawer(c, report, run)
+}
+
+func reportLoadingView(c *ui.Context, reference string) {
+	host := ui.Column(c.Key("report-loading-" + reference)).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
+	show := delayedVisible(c, host, "report-load", true)
+	host.Children(func() {
+		if show {
+			pageLoadingSkeleton(c)
+		}
+	})
+}
+
+func (s *viewState) reportHeaderCard(c *ui.Context, report *reportViewState, facets reportBatchFacets, sweepID string) {
+	t, run := tokens(c), report.index.Runs[report.run]
+	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Card.Padding), materialCard).Children(func() {
+		modelIconBox(c, s.modelIconHint(reportModel(run)), 38, concentricRadius(t.Radius.Surface, t.Card.Padding))
+		ui.Column(c).Grow(1).MinWidth(220).Gap(t.Density.Tight).Children(func() {
+			s.reportHeaderBadges(c, report, run, sweepID)
+			reportHeaderMeta(c, report, run)
+		})
+		if len(report.index.Runs) > 1 {
+			report.runPicker(c, facets)
+		}
+	})
+}
+
+func (s *viewState) reportHeaderBadges(c *ui.Context, report *reportViewState, run core.ReportRun, sweepID string) {
+	t, engineName := tokens(c), reportRunEngine(run)
+	hWrapCenter(c, t.Density.Row, func() {
+		if run.Facets.BundleLabel != "" {
+			smBadge(c, reportText(run.Facets.BundleLabel), stateNeutral, badgeOutline)
+		}
+		if engineName != "" {
+			s.enginePill(c, engineName)
+		}
+		computeBackendBadge(c, run.Profile.Engine.Backend)
+		if run.Summary.StopReason != "" {
+			smBadge(c, stopReasonLabelFor(c, run.Summary.StopReason), stopReasonStateKind(run.Summary.StopReason), badgeDot)
+		}
+		if run.Diagnostic {
+			smBadge(c, tr(c, "reports.detail.diagnostic_badge"), stateWarning, badgeSoft)
+		}
+		if sweepID != "" && sweepHistoryBadgeClicked(c, "report-detail-sweep-"+report.reference) {
+			s.openSweepFromReports(sweepID, report.reference)
+			return
+		}
+		exclusivityBadge(c, s.reportExclusivity(report.reference))
+	}).MinHeight(badgeRowMinHeight(c))
+}
+
+func reportHeaderMeta(c *ui.Context, report *reportViewState, run core.ReportRun) {
+	t, id := tokens(c), displayName(report.reference)
+	rid := ""
+	if len(report.index.Runs) == 1 {
+		if raw := strings.TrimSpace(run.Source.RunID); raw != "" && raw != id {
+			rid = raw
+		}
+	}
+	cpu := strings.TrimSpace(emptyText(run.Profile.Machine.CPU))
+	hWrapCenter(c, 4, func() {
+		idEl := captionNum(c, id).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle().Selectable()
+		studioTooltipIfTruncated(c, idEl, id, id, t.Type.Caption, false)
+		if rid != "" {
+			hCenter(c, 4, func() {
+				tertiaryCaption(c, "·").Shrink(0)
+				ridEl := captionNum(c, rid).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle().Selectable()
+				studioTooltipIfTruncated(c, ridEl, rid, rid, t.Type.Caption, false)
+			}).MinWidth(0).MaxWidthPercent(100)
+		}
+		if cpu != "" {
+			hCenter(c, 4, func() {
+				tertiaryCaption(c, "·").Shrink(0)
+				captionNum(c, cpu).MinWidth(0).Selectable()
+			}).MinWidth(0)
+		}
+	}).FillWidth().MinWidth(0)
 }
 
 func reportSectionCard(c *ui.Context, icon func() *ui.SVG, title string, trailing func(), body func()) {
@@ -269,42 +301,49 @@ func reportSectionCard(c *ui.Context, icon func() *ui.SVG, title string, trailin
 	})
 }
 
-func reportKVRow(c *ui.Context, label, value string, tabular, muted, emphasize bool) {
-	reportKVRowWithIcon(c, label, value, tabular, muted, emphasize, nil)
+type reportKVRowOptions struct {
+	tabular, muted, emphasize bool
+	icon                      func()
 }
 
-func reportKVRowWithIcon(c *ui.Context, label, value string, tabular, muted, emphasize bool, icon func()) {
+func reportKVRow(c *ui.Context, label, value string, tabular, muted, emphasize bool) {
+	reportKVRowStyled(c, label, value, reportKVRowOptions{tabular: tabular, muted: muted, emphasize: emphasize})
+}
+
+func reportKVRowStyled(c *ui.Context, label, value string, opts reportKVRowOptions) {
 	t := tokens(c)
-	isMuted := muted || value == "" || value == "—"
+	isMuted := opts.muted || value == "" || value == "—"
 	renderText := func() {
-		el := ui.Text(c, value).TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)).Selectable().
+		el := ui.Text(c, value).TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)).Grow(1).MinWidth(0).Selectable().
 			Label(trf(c, "device.row.aria_label", "label", label, "value", value))
-		if tabular {
+		if opts.tabular {
 			el.FontFeatures("tnum")
 		}
-		if emphasize && !muted && value != "—" {
+		if opts.emphasize && !opts.muted && value != "—" {
 			el.Bold()
 		}
 	}
 	renderVal := func() {
-		if icon == nil {
+		if opts.icon == nil {
 			renderText()
 			return
 		}
-		hCenter(c, t.Density.Tight+2, func() {
-			icon()
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Tight + 2).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Padding(2, 0, 0, 0).Children(opts.icon)
 			renderText()
 		})
 	}
 	if compactLayout(c) {
-		ui.Column(c).FillWidth().Gap(2).Padding(t.Density.Tight, 0).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(2).Padding(t.Density.Tight, 0).Children(func() {
 			secondaryCaption(c, label)
 			renderVal()
 		})
 		return
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0).Children(func() {
-		ui.Box(c).Width(c.Theme().Rem(9)).Shrink(0).Padding(1, 0, 0, 0).Children(func() { secondaryCaption(c, label) })
+	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0)
+	labelW := kvLabelWidthFor(c, containerWidth(c, row, 0))
+	row.Children(func() {
+		ui.Box(c).Width(labelW).Shrink(0).Padding(1, 0, 0, 0).Children(func() { secondaryCaption(c, label) })
 		ui.Box(c).Grow(1).MinWidth(0).Children(renderVal)
 	})
 }
@@ -382,7 +421,7 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 					renderBrandBackendIcon(c, run.Profile.Engine.Backend, 13, t.Color.FgPrimary)
 				}
 			}
-			reportKVRowWithIcon(c, tr(c, "common.engine"), engineVal, true, false, false, engIcon)
+			reportKVRowStyled(c, tr(c, "common.engine"), engineVal, reportKVRowOptions{tabular: true, icon: engIcon})
 			if run.ContextSize != nil && *run.ContextSize > 0 {
 				reportKVDivider(c)
 				reportKVRow(c, tr(c, "common.context_length"), formatContextTokens(*run.ContextSize), true, false, false)
@@ -395,7 +434,7 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 					machineIcon = func() { renderBrandHardwareIcon(c, cpuName, 14, remixicon.Cpu, t.Color.FgPrimary) }
 				}
 			}
-			reportKVRowWithIcon(c, tr(c, "reports.detail.profile.machine"), trf(c, "reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), true, false, false, machineIcon)
+			reportKVRowStyled(c, tr(c, "reports.detail.profile.machine"), trf(c, "reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), reportKVRowOptions{tabular: true, icon: machineIcon})
 			reportKVDivider(c)
 			reportKVRow(c, tr(c, "common.task_set"), reportText(run.Facets.BundleLabel), false, run.Facets.BundleLabel == "", false)
 		})

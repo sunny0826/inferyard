@@ -95,20 +95,26 @@ func studioSelectItemRow(c *ui.Context, label string, active, disabled bool) {
 }
 
 func studioSelectItemRowEl(c *ui.Context, label string, active, disabled bool) ui.Element {
+	txt, _ := studioSelectItemRowFaded(c, label, active, disabled)
+	return txt
+}
+
+func studioSelectItemRowFaded(c *ui.Context, label string, active, disabled bool) (ui.Element, bool) {
 	t := tokens(c)
 	fg := t.Color.FgPrimary
 	if disabled {
 		fg = t.Color.FgTertiary
 	}
+	weight := pick(active, 500, 400)
 	var txt ui.Element
+	var overflowed bool
 	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		txt = ui.Text(c, label).TextColor(fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+		txt, overflowed = fadedMenuText(c, label, t.Type.Body, weight, fg)
 		if active {
-			txt.FontWeight(500)
 			components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
 		}
 	})
-	return txt
+	return txt, overflowed
 }
 
 func studioSelectNoMatch(c *ui.Context, query string, total int) {
@@ -122,135 +128,47 @@ func studioSelectNoMatch(c *ui.Context, query string, total int) {
 	})
 }
 
-func renderStudioSelect[T comparable](c *ui.Context, key, name string, selected *T, options []richSelectOption[T], minPopupW float32, rich bool) {
-	t := tokens(c)
-	var currentOpt *richSelectOption[T]
-	for i := range options {
-		if options[i].Value == *selected {
-			currentOpt = &options[i]
-			break
-		}
-	}
-	currentValue, currentDisplay := "", ""
-	if currentOpt != nil {
-		currentValue = currentOpt.Label
-		currentDisplay = currentOpt.Display
-		if currentDisplay == "" {
-			currentDisplay = currentOpt.Label
-		}
-	}
-	ctx := c
-	if key != "" {
-		ctx = c.Key(key)
-	}
-	sel := studioSelect(ctx, selected)
-	st := ui.Local(sel.Trigger, "select-search-query", func() selectSearchState { return selectSearchState{} })
-	if !sel.Open() && st.query != "" {
-		st.query = ""
-	}
-	var triggerTxt ui.Element
-	sel.Trigger.FillWidth().MinWidth(0).Disabled(len(options) == 0).Label(name).Value(currentValue).Children(func() {
-		if !rich {
-			triggerTxt = ui.Text(c, currentDisplay).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-			return
-		}
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if currentOpt != nil && currentOpt.Leading != nil {
-				currentOpt.Leading()
-			}
-			fg := t.Color.FgPrimary
-			if currentOpt != nil && currentOpt.Leading == nil && currentOpt.Trailing == nil {
-				if zero, ok := any(*selected).(string); ok && zero == "" {
-					fg = t.Color.FgSecondary
-				}
-			}
-			triggerTxt = ui.Text(c, currentDisplay).TextColor(fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-			if currentOpt != nil && currentOpt.Trailing != nil {
-				currentOpt.Trailing()
-			}
-		})
-	})
-	if isElementTextTruncated(c, triggerTxt, currentDisplay, currentDisplay, t.Type.Body, 400) {
-		studioTooltip(c, sel.Trigger, currentValue)
-	}
-	sel.Popup(func(panel ui.Element) {
-		panel.MinWidth(minPopupW)
-		if len(options) >= selectSearchThreshold {
-			ph := tr(c, "common.select.search_placeholder")
-			sel.SearchField(&st.query).Placeholder(ph).Label(name + " · " + ph)
-		}
-		matched := 0
-		components.ScrollView(c, components.ScrollViewOptions{}).Label(name).MaxHeight(280).Children(func() {
-			for _, opt := range options {
-				opt := opt
-				display := opt.Display
-				if display == "" {
-					display = opt.Label
-				}
-				if !selectQueryMatches(st.query, opt.Label, display) {
-					continue
-				}
-				matched++
-				active := opt.Value == *selected
-				item := sel.Item(opt.Value).Label(opt.Label).Disabled(opt.Disabled)
-				var optTxt ui.Element
-				item.Children(func() {
-					if !rich {
-						optTxt = studioSelectItemRowEl(c, display, active, opt.Disabled)
-						return
-					}
-					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						if opt.Leading != nil {
-							opt.Leading()
-						}
-						fg := t.Color.FgPrimary
-						if opt.Disabled {
-							fg = t.Color.FgTertiary
-						}
-						optTxt = ui.Text(c, display).TextColor(fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-						if opt.Trailing != nil {
-							opt.Trailing()
-						}
-						if active {
-							components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
-						}
-					})
-				})
-				if isElementTextTruncated(c, optTxt, display, display, t.Type.Body, 400) {
-					studioTooltip(c, item, opt.Label)
-				}
-			}
-		})
-		if matched == 0 {
-			studioSelectNoMatch(c, st.query, len(options))
-		}
-	})
+type studioSelectFieldSpec[T comparable] struct {
+	Key         string
+	Name        string
+	Description string
+	Selected    *T
+	Options     []components.NativeSelectOption[T]
+	StableHint  bool
 }
 
-func studioSelectField[T comparable](c *ui.Context, key, name, description string, selected *T, options []components.NativeSelectOption[T], stableHint bool) {
-	rich := make([]richSelectOption[T], len(options))
-	for i, opt := range options {
+func studioSelectField[T comparable](c *ui.Context, spec studioSelectFieldSpec[T]) {
+	rich := make([]richSelectOption[T], len(spec.Options))
+	for i, opt := range spec.Options {
 		rich[i] = richSelectOption[T]{Value: opt.Value, Label: opt.Label, Disabled: opt.Disabled}
 	}
-	renderControl := func() { renderStudioSelect(c, key, name, selected, rich, 220, false) }
-	if stableHint {
+	renderControl := func() {
+		renderStudioSelect(c, studioSelectSpec[T]{
+			Key: spec.Key, Name: spec.Name, Selected: spec.Selected, Options: rich, MinPopupW: 220,
+		})
+	}
+	if spec.StableHint {
 		t := tokens(c)
-		ui.Field(c, name, func() {
+		ui.Field(c, spec.Name, func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 				renderControl()
-				stableFieldMessageSlot(c, description, "")
+				stableFieldMessageSlot(c, spec.Description, "")
 			})
 		})
 		return
 	}
-	f := ui.Field(c, name, renderControl)
-	if description != "" {
-		f.Description(description)
+	f := ui.Field(c, spec.Name, renderControl)
+	if spec.Description != "" {
+		f.Description(spec.Description)
 	}
 }
 
 func richSelectField[T comparable](c *ui.Context, key, name, description string, selected *T, options []richSelectOption[T]) {
-	f := ui.Field(c, name, func() { renderStudioSelect(c, key, name, selected, options, 240, true) })
+	f := ui.Field(c, name, func() {
+		renderStudioSelect(c, studioSelectSpec[T]{
+			Key: key, Name: name, Selected: selected, Options: options, MinPopupW: 240, Rich: true,
+		})
+	})
 	if description != "" {
 		f.Description(description)
 	}
@@ -307,13 +225,16 @@ func (s *viewState) modelSelectField(c *ui.Context, key, name, description strin
 
 func keyValueRowWithIcon(c *ui.Context, label, value string, mono bool, icon func()) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Width(132).Shrink(0).SingleLine()
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Padding(t.Density.Tight, 0)
+	labelW := kvLabelWidthFor(c, containerWidth(c, row, 0))
+	row.Children(func() {
+		lblEl := ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Width(labelW).Shrink(0).SingleLine()
+		studioTooltipIfTruncated(c, lblEl, label, label, t.Type.Caption, false)
+		ui.Row(c).Grow(1).MinWidth(140).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if icon != nil {
 				ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(icon)
 			}
-			text := ui.Text(c, value).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			text := ui.Text(c, value).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).Selectable()
 			if mono {
 				text.FontFeatures("tnum")
 			}
@@ -329,17 +250,31 @@ func segmentedControlNoClamp[T comparable](c *ui.Context, key, name string, sele
 	trackRadius, trackPad := t.Radius.Floating, c.Theme().Space(0.75)
 	itemRadius := concentricRadius(trackRadius, trackPad)
 	segHeight := max(float32(20), t.Control.MD-trackPad*2-2)
-	ctx := c
-	if key != "" {
-		ctx = c.Key(key)
-	}
-	return ui.RadioGroup(ctx, func() {
-		for _, option := range options {
-			styleSegmentedItem(c, ui.RadioBase(c, selected, option.Value), option.Label, *selected == option.Value, option.Disabled, segHeight, itemRadius)
+	stripKey := "segnc-" + key + "-" + name
+	var stateHost, activeEl ui.Element
+	stripHost := horizontalFadeStrip(c, stripKey, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+		ctx := c
+		if key != "" {
+			ctx = c.Key(key)
 		}
-	}).Row().Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
-		MinHeight(t.Control.MD).Padding(trackPad).Radius(trackRadius).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name)
+		stateHost = ui.Box(ctx).Shrink(0)
+		stateHost.Children(func() {
+			ui.RadioGroup(c, func() {
+				for _, option := range options {
+					item := ui.RadioBase(c, selected, option.Value)
+					active := *selected == option.Value
+					styleSegmentedItem(c, item, option.Label, active, option.Disabled, segHeight, itemRadius)
+					if active {
+						activeEl = item
+					}
+				}
+			}).Row().Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+				MinHeight(t.Control.MD).Padding(trackPad).Radius(trackRadius).
+				Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name)
+		})
+	})
+	ensureSelectedVisible(stripHost, stateHost, activeEl, "segnc-last", *selected)
+	return stripHost
 }
 
 func contextSpeedTierField(c *ui.Context, selected *int, maxContext *int64) {

@@ -68,19 +68,19 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 
 func (s *viewState) installedRemoteEngineRow(c *ui.Context, node core.NodeSnapshot, eng core.EngineAsset, pending *pendingAssetDelete) {
 	t := tokens(c)
-	ui.Row(c.Key("remote-inst-eng-"+eng.Path)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+	ui.Row(c.Key("remote-inst-eng-"+eng.Path)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
 		engineIconBox(c, engineFamilyTitle(eng.Family, eng.Name)+" "+eng.Family, 36, t.Radius.Control)
 		vGrow(c, t.Density.Tight, func() {
 			hWrapCenter(c, t.Density.Row, func() {
-				ui.Text(c, eng.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+				truncTextMiddle(c, eng.Name, t.Type.Body, 700, t.Color.FgPrimary, false).Shrink(1)
 				computeBackendBadge(c, s.engineComputeBackend(eng))
 				smBadge(c, tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")), pick(eng.Managed, stateSuccess, stateNeutral), badgeOutline)
 				if eng.Version != "" {
 					smBadge(c, eng.Version, stateNeutral, badgeSoft)
 				}
 				s.renderEngineUpdateBadge(c, eng)
-			})
+			}).MinWidth(0)
 			truncText(c, eng.Path, t.Type.Caption, 400, t.Color.FgSecondary, true).TruncateMiddle()
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {

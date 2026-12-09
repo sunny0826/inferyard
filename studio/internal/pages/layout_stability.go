@@ -61,9 +61,11 @@ func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label strin
 		})
 		return b
 	}
+	var lblEl ui.Element
 	b.Children(func() {
-		ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).SingleLine()
+		lblEl = ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).MinWidth(0).SingleLine()
 	})
+	tooltipOnParentIfTruncated(c, b, lblEl, label, m.LabelSize, 600)
 	return b
 }
 
@@ -99,7 +101,7 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 	if !reduced {
 		w = b.AnimateWith("morph-w", targetW, morphDur, motionEaseOut)
 	}
-	b.Width(w).Justify(ui.Center).AlignItems(ui.Center)
+	b.Width(w).MaxWidthPercent(100).MinWidth(0).Justify(ui.Center).AlignItems(ui.Center)
 
 	crossFading := !reduced && st.prevLabel != "" && !st.changedAt.IsZero() && now.Sub(st.changedAt) < fadeDur
 	progress := float32(1)
@@ -115,20 +117,22 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 		st.prevLabel = ""
 	}
 
+	var cur ui.Element
 	b.Children(func() {
-		ui.Box(c).FillWidth().Clip().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Box(c).FillWidth().MinWidth(0).Clip().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			if crossFading {
 				ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 					AlignItems(ui.Center).Justify(ui.Center).Opacity(1 - progress).PassThrough().Children(func() {
-					ui.Text(c, st.prevLabel).FontSize(m.LabelSize).FontWeight(600).SingleLine()
+					ui.Text(c, st.prevLabel).FontSize(m.LabelSize).FontWeight(600).MinWidth(0).SingleLine()
 				})
 			}
-			cur := ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).SingleLine()
+			cur = ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).MinWidth(0).SingleLine()
 			if crossFading {
 				cur.Opacity(progress)
 			}
 		})
 	})
+	tooltipOnParentIfTruncated(c, b, cur, label, m.LabelSize, 600)
 	return b
 }
 
@@ -152,7 +156,7 @@ func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) ui.Element {
 }
 
 func selectFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
-	studioSelectField(c, "", name, description, selected, options, true)
+	studioSelectField(c, studioSelectFieldSpec[T]{Name: name, Description: description, Selected: selected, Options: options, StableHint: true})
 }
 
 func elapsedPillMinWidth(c *ui.Context) float32 {

@@ -1,0 +1,157 @@
+package pages
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+)
+
+type pageTableViewportSpec struct {
+	normCols   []ui.TableColumn
+	least      float32
+	winW, winH float32
+	effectiveW float32
+	scrollBoth bool
+	canLeft    bool
+	canRight   bool
+	fadeFrac   float32
+}
+
+func syncPageTableSelection(s *pageTableState, count int) {
+	s.clicked, s.submitted = false, false
+	if s.Selected == nil {
+		index := -1
+		s.Selected = &index
+	}
+	if s.selectedKey == nil {
+		return
+	}
+	*s.Selected = -1
+	for i := range count {
+		if s.Key(i) == s.selectedKey {
+			*s.Selected = i
+			break
+		}
+	}
+}
+
+func computePageTableViewportSpec(c *ui.Context, s *pageTableState, columns []ui.TableColumn) pageTableViewportSpec {
+	normCols := pageTableNormalizedColumns(c, columns)
+	least := pageTableLeastWidth(c, s, normCols)
+	winW, winH := c.Size()
+	effectiveW := s.lastViewportW
+	if effectiveW <= 0 {
+		effectiveW = winW
+	}
+	scrollBoth := effectiveW > 0 && effectiveW < least
+	fadeFrac := float32(0.06)
+	if effectiveW > 0 {
+		fadeFrac = min(0.12, max(0.03, 24/effectiveW))
+	}
+	return pageTableViewportSpec{
+		normCols:   normCols,
+		least:      least,
+		winW:       winW,
+		winH:       winH,
+		effectiveW: effectiveW,
+		scrollBoth: scrollBoth,
+		canLeft:    scrollBoth && s.scroll.X > 1,
+		canRight:   scrollBoth && s.scroll.MaxX > 1 && s.scroll.X < s.scroll.MaxX-1,
+		fadeFrac:   fadeFrac,
+	}
+}
+
+func syncPageTableViewportBounds(c *ui.Context, s *pageTableState, viewport ui.Element, spec pageTableViewportSpec) {
+	if w := viewport.LayoutBounds().W; w > 0 {
+		prevNeedsH := s.lastViewportW > 0 && s.lastViewportW < spec.least
+		nextNeedsH := w < spec.least
+		s.lastViewportW = w
+		s.lastWinW, s.lastWinH = spec.winW, spec.winH
+		s.zeroWidthProbed = false
+		if nextNeedsH != spec.scrollBoth || prevNeedsH != nextNeedsH {
+			c.After(time.Millisecond)
+		}
+		return
+	}
+	if s.lastViewportW == 0 && (!s.zeroWidthProbed || spec.winW != s.lastWinW || spec.winH != s.lastWinH) {
+		s.zeroWidthProbed = true
+		s.lastWinW, s.lastWinH = spec.winW, spec.winH
+		c.After(time.Millisecond)
+	}
+}
+
+func renderPageTableContent(c *ui.Context, s *pageTableState, label string, spec pageTableViewportSpec, count int, cell func(int, int)) {
+	rows := make([]ui.Element, count)
+	tbl := components.Table(c, &s.layout, spec.normCols, func() {
+		for i := range count {
+			rows[i] = renderPageTableRow(c, s, i, cell)
+		}
+	}).Shrink(0).Label(label)
+	if spec.scrollBoth && spec.effectiveW > 0 {
+		tbl.Width(max(spec.effectiveW, spec.least))
+	}
+	if i := selectedRow(s, count); i >= 0 {
+		rows[i].Bind(&s.focus)
+	}
+}
+
+func renderPageTableRow(c *ui.Context, s *pageTableState, i int, cell func(int, int)) ui.Element {
+	t := tokens(c)
+	key := s.Key(i)
+	rowLabel := fmt.Sprint(key)
+	if s.Label != nil {
+		rowLabel = s.Label(i)
+	}
+	selected := *s.Selected == i
+	row := components.TableRow(c, key, rowLabel, selected, func(col int) { cell(i, col) }).FocusRingOffset(-2)
+	clicked := row.Clicked()
+	submit := row.Shortcut(0, ui.KeyEnter) || row.DoubleClicked()
+	if clicked || row.Focused() || submit {
+		*s.Selected, s.selectedKey = i, key
+		selected = true
+		row.AccessSelected(true)
+	}
+	if selected {
+		row.Background(t.Color.AccentSelection).TextColor(t.Color.FgPrimary)
+	} else if !row.Pressed() && row.Hovered() {
+		row.Background(t.Color.SurfaceHover)
+	}
+	if clicked {
+		s.clicked = true
+	}
+	if submit {
+		s.submitted = true
+	}
+	return row
+}
+
+func renderPageTableScrollButtons(c *ui.Context, s *pageTableState, label string, spec pageTableViewportSpec) {
+	step := max(float32(120), spec.effectiveW*0.6)
+	if spec.canLeft {
+		renderPageTableScrollButton(c, s, "tbl-left-"+label, true, max(0, s.scroll.X-step))
+	}
+	if spec.canRight {
+		renderPageTableScrollButton(c, s, "tbl-right-"+label, false, min(s.scroll.MaxX, s.scroll.X+step))
+	}
+}
+
+func renderPageTableScrollButton(c *ui.Context, s *pageTableState, key string, left bool, targetX float32) {
+	t := tokens(c)
+	ariaKey := "common.scroll_right"
+	if left {
+		ariaKey = "common.scroll_left"
+	}
+	btn := ui.ButtonBase(c.Key(key)).Absolute().Top(0).Height(c.Theme().Space(8)).Width(20).
+		AlignItems(ui.Center).Justify(ui.Center).Label(tr(c, ariaKey))
+	if left {
+		btn.Left(0)
+	} else {
+		btn.Right(0)
+	}
+	btn.Children(func() { drawQuietChevron(c, left, t.Color.FgSecondary) })
+	if btn.Clicked() {
+		s.scroll.ScrollTo(targetX, s.scroll.Y, ui.Smooth)
+	}
+}

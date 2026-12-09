@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -79,78 +80,86 @@ func (s *viewState) nodeCachedReportCount(nodeID string) int {
 	return count
 }
 
+func (s *viewState) renderRemoveNodeSummaryCard(c *ui.Context, node core.NodeSnapshot, name, statusText string, statusKind stateKind) {
+	t := tokens(c)
+	applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
+		Padding(t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
+		renderBrandOSIcon(c, nodeOSHint(node), 18, t.Color.FgSecondary)
+		vGrow(c, 2, func() {
+			truncTextMiddle(c, name, t.Type.CardTitle, 700, t.Color.FgPrimary, false)
+			if hw := s.nodeHardwareLabel(c, node); hw != "" {
+				hwPlatform := hw + " · " + nodeTargetPlatform(node)
+				renderHardwareCaptionLine(c, nodeGPUHint(node, hw), hwPlatform, true)
+			}
+		})
+		smBadge(c, statusText, statusKind, badgeDot)
+	})
+}
+
+func renderRemoveNodeImpactNotice(c *ui.Context, tunnelCount int, isActiveView bool) {
+	if tunnelCount <= 0 && !isActiveView {
+		return
+	}
+	t, scale := tokens(c), stateScale(c, stateWarning)
+	impactRow := func(icon func() *ui.SVG, text string) {
+		hCenter(c, t.Density.Tight, func() {
+			components.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+			prettyText(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+		}).FillWidth().MinWidth(0)
+	}
+	applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Tight), scale, false).Children(func() {
+		if tunnelCount > 0 {
+			impactRow(remixicon.Link, trf(c, "nodes.remove.impact_tunnels", "count", tunnelCount))
+		}
+		if isActiveView {
+			impactRow(remixicon.Info, tr(c, "nodes.remove.impact_active"))
+		}
+	})
+}
+
+func (s *viewState) renderRemoveNodeDialogBody(c *ui.Context, node core.NodeSnapshot) {
+	t := tokens(c)
+	nodeID := node.Record.NodeID
+	statusText, statusKind := s.nodeStatusBadge(c, node)
+	s.renderRemoveNodeSummaryCard(c, node, s.nodeName(c, node), statusText, statusKind)
+	prettyText(c, tr(c, "nodes.remove.desc")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
+	renderRemoveNodeImpactNotice(c, s.nodeTunnelCount(nodeID), s.activeNode().Record.NodeID == nodeID)
+	if cachedCount := s.nodeCachedReportCount(nodeID); cachedCount > 0 {
+		components.Checkbox(c, &s.nodes.removeCleanCache, trf(c, "nodes.remove.clean_reports", "count", cachedCount)).Disabled(s.busy)
+	}
+}
+
 func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 	node, ok := s.findNode(s.nodes.removeTargetID)
 	if !ok && s.nodes.removeOpen {
 		s.nodes.removeOpen = false
 	}
 	t := tokens(c)
+	title := tr(c, "nodes.remove.title")
 	studioDialog(c.Key("remove-node-dialog"), &s.nodes.removeOpen, components.DialogOptions{
-		Label: tr(c, "nodes.remove.title"),
+		Label: title,
 	}, func(panel ui.Element) {
-		panel.Width(c.Theme().Space(136)).MaxWidthPercent(92).Children(func() {
-			if !ok {
-				return
-			}
-			nodeID := node.Record.NodeID
-			name := s.nodeName(c, node)
-			statusText, statusKind := s.nodeStatusBadge(c, node)
-			tunnelCount := s.nodeTunnelCount(nodeID)
-			cachedCount := s.nodeCachedReportCount(nodeID)
-			isActiveView := s.activeNode().Record.NodeID == nodeID
-
-			vStack(c, t.Density.CardGap, func() {
-				heading(c, tr(c, "nodes.remove.title"), 2)
-
-				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-					Padding(t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
-					renderBrandOSIcon(c, nodeOSHint(node), 18, t.Color.FgSecondary)
-					vGrow(c, 2, func() {
-						truncText(c, name, t.Type.CardTitle, 700, t.Color.FgPrimary, false)
-						if hw := s.nodeHardwareLabel(c, node); hw != "" {
-							hwPlatform := hw + " · " + nodeTargetPlatform(node)
-							renderHardwareCaptionLine(c, nodeGPUHint(node, hw), hwPlatform, true)
-						}
-					})
-					smBadge(c, statusText, statusKind, badgeDot)
+		panel.Width(c.Theme().Space(136)).MaxWidthPercent(92)
+		if !ok {
+			return
+		}
+		nodeID := node.Record.NodeID
+		design.DialogScrollScaffold(c, "remove-node-dialog-scroll",
+			func() {
+				titleEl := heading(c, title, 2).FillWidth().MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, titleEl, title, title, t.Type.CardTitle, true)
+			},
+			func() { s.renderRemoveNodeDialogBody(c, node) },
+			func() {
+				button(c, tr(c, "common.cancel")).Disabled(s.busy).OnClick(func() {
+					s.nodes.removeOpen = false
+					s.nodes.removeTargetID = ""
 				})
-
-				prettyText(c, tr(c, "nodes.remove.desc")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
-
-				if tunnelCount > 0 || isActiveView {
-					scale := stateScale(c, stateWarning)
-					impactRow := func(icon func() *ui.SVG, text string) {
-						hCenter(c, t.Density.Tight, func() {
-							components.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
-							prettyText(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-						})
-					}
-					applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Tight), scale, false).Children(func() {
-						if tunnelCount > 0 {
-							impactRow(remixicon.Link, trf(c, "nodes.remove.impact_tunnels", "count", tunnelCount))
-						}
-						if isActiveView {
-							impactRow(remixicon.Info, tr(c, "nodes.remove.impact_active"))
-						}
-					})
-				}
-
-				if cachedCount > 0 {
-					components.Checkbox(c, &s.nodes.removeCleanCache, trf(c, "nodes.remove.clean_reports", "count", cachedCount)).Disabled(s.busy)
-				}
-
-				cardDivider(c)
-				dialogActionsRow(c, func() {
-					button(c, tr(c, "common.cancel")).Disabled(s.busy).OnClick(func() {
-						s.nodes.removeOpen = false
-						s.nodes.removeTargetID = ""
-					})
-					dangerButton(c, tr(c, "nodes.remove.confirm")).Disabled(s.busy).OnClick(func() {
-						s.confirmRemoveNode(nodeID, s.nodes.removeCleanCache)
-					})
+				dangerButton(c, tr(c, "nodes.remove.confirm")).Disabled(s.busy).OnClick(func() {
+					s.confirmRemoveNode(nodeID, s.nodes.removeCleanCache)
 				})
-			})
-		})
+			},
+		)
 	})
 }
 
@@ -165,29 +174,32 @@ func (s *viewState) renderAddRemoteDirDialog(c *ui.Context) {
 		title = trf(c, "nodes.lib.add_dir_title", "node", s.nodeName(c, node))
 	}
 	studioDialog(c.Key("add-remote-dir-dialog"), &s.nodes.addDirOpen, components.DialogOptions{Label: title}, func(panel ui.Element) {
-		panel.Width(c.Theme().Space(128)).MaxWidthPercent(92).Children(func() {
-			if !ok {
-				return
-			}
-			trimmed := strings.TrimSpace(s.nodes.addDirDraft)
-			vStack(c, t.Density.CardGap, func() {
-				heading(c, title, 2)
+		panel.Width(c.Theme().Space(128)).MaxWidthPercent(92)
+		if !ok {
+			return
+		}
+		trimmed := strings.TrimSpace(s.nodes.addDirDraft)
+		validPath := nodeModelDirAbsolute(node, trimmed)
+		validation := pick(trimmed != "" && !validPath, tr(c, "nodes.lib.path_absolute"), "")
+		design.DialogScrollScaffold(c, "add-remote-dir-dialog-scroll",
+			func() {
+				titleEl := heading(c, title, 2).FillWidth().MinWidth(0).SingleLine().TruncateMiddle()
+				studioTooltipIfTruncated(c, titleEl, title, title, t.Type.CardTitle, true)
+			},
+			func() {
 				prettyText(c, tr(c, "nodes.lib.add_dir_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				validPath := nodeModelDirAbsolute(node, trimmed)
-				validation := pick(trimmed != "" && !validPath, tr(c, "nodes.lib.path_absolute"), "")
 				monoFieldWithSubmit(c, tr(c, "nodes.lib.add_dir_label"), "", nodeModelDirPlaceholder(node), validation, &s.nodes.addDirDraft, func() {
 					if !s.busy && node.Online && validPath {
 						s.changeNodeModelRoot(node, trimmed, false)
 					}
 				})
-				cardDivider(c)
-				dialogActionsRow(c, func() {
-					button(c, tr(c, "common.cancel")).Disabled(s.busy).OnClick(func() { s.nodes.addDirOpen = false })
-					primaryButton(c, tr(c, "nodes.lib.add_dir_confirm")).Disabled(s.busy || !node.Online || !validPath).
-						OnClick(func() { s.changeNodeModelRoot(node, trimmed, false) })
-				})
-			})
-		})
+			},
+			func() {
+				button(c, tr(c, "common.cancel")).Disabled(s.busy).OnClick(func() { s.nodes.addDirOpen = false })
+				primaryButton(c, tr(c, "nodes.lib.add_dir_confirm")).Disabled(s.busy || !node.Online || !validPath).
+					OnClick(func() { s.changeNodeModelRoot(node, trimmed, false) })
+			},
+		)
 	})
 }
 

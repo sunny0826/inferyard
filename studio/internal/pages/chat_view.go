@@ -45,21 +45,22 @@ func (s *viewState) renderChatNavRow(c *ui.Context) {
 			renderSidebarCountPill(c, fmt.Sprintf("%d", len(s.chat.sessions)), false)
 		}
 	})
-	tooltipOnParentIfTruncated(c, row, txt, label, label, t.Type.Body, pick(active, 700, 400))
+	tooltipOnParentIfTruncated(c, row, txt, label, t.Type.Body, pick(active, 700, 400))
 }
 
 func (s *viewState) chatPageHeader(c *ui.Context) pageHeaderSpec {
 	targets := s.chatTargets()
 	target := s.activeChatTarget()
+	tightHeader := compactForWidth(c, estimatedContentWidth(c), 680)
 	return pageHeaderSpec{
 		title: tr(c, "chat.nav.label"),
 		badges: func() {
 			s.renderChatHeaderModelPicker(c, targets, target)
 			switch {
 			case s.chatActiveSessionStreaming():
-				smBadge(c, tr(c, "chat.status.streaming"), stateActive, badgeDot)
+				adaptiveStatusBadge(c, tr(c, "chat.status.streaming"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true}, tightHeader)
 			case target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened:
-				smBadge(c, tr(c, "chat.badge.unmapped"), stateWarning, badgeDot)
+				adaptiveStatusBadge(c, tr(c, "chat.badge.unmapped"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeDot}, tightHeader)
 			}
 		},
 		actions: func() {
@@ -87,19 +88,41 @@ func (s *viewState) renderChatHeaderModelPicker(c *ui.Context, targets []chatTar
 	t := tokens(c)
 	chosen := s.chat.selectedTargetID
 	currentLabel := target.displayLabel(c)
+	pickerLabel := tr(c, "chat.target.label")
+	contentW := estimatedContentWidth(c)
+	pickerMaxW := max(float32(160), min(float32(380), contentW*0.42))
 	sel := studioSelect(c.Key("chat-target-select"), &chosen)
-	sel.Trigger.Height(t.Control.SM).MinHeight(t.Control.SM).MaxWidth(300).MinWidth(140).
-		Padding(0, 26, 0, 10).Radius(t.Radius.Control).
-		Label(tr(c, "chat.target.label")).Value(currentLabel).Children(func() {
-		ui.Text(c, currentLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+	var triggerTxt ui.Element
+	sel.Trigger.MinHeight(t.Control.SM).MinWidth(0).MaxWidth(pickerMaxW).
+		Padding(4, 26, 4, 10).Radius(t.Radius.Control).
+		Label(pickerLabel).Value(currentLabel).Children(func() {
+		triggerTxt = ui.Text(c, currentLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).
+			Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 	})
-	sel.Popup(func(ui.Element) {
-		for _, cand := range targets {
-			lbl := cand.displayLabel(c)
-			sel.Item(cand.ID).Label(lbl).Children(func() {
-				ui.Text(c, lbl).FontSize(t.Type.Caption).SingleLine()
-			})
-		}
+	tooltipOnParentIfTruncated(c, sel.Trigger, triggerTxt, currentLabel, t.Type.Caption, 400)
+	sel.Popup(func(panel ui.Element) {
+		winW, _ := c.Size()
+		maxPopupW := max(float32(220), min(float32(420), winW-32))
+		panel.MinWidth(min(pickerMaxW, maxPopupW)).MaxWidth(maxPopupW)
+		verticalFadeScroll(c, "chat-target-list", 280, pickerLabel, func() {
+			for _, cand := range targets {
+				lbl := cand.displayLabel(c)
+				active := cand.ID == chosen
+				item := sel.Item(cand.ID).Label(lbl)
+				var overflowed bool
+				item.Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						_, overflowed = fadedMenuText(c, lbl, t.Type.Caption, pick(active, 500, 400), t.Color.FgPrimary)
+						if active {
+							components.Icon(c, remixicon.Check).Size(13, 13).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
+						}
+					})
+				})
+				if overflowed {
+					studioTooltip(c, item, lbl)
+				}
+			}
+		})
 	})
 	if sel.Trigger.Changed() && chosen != s.chat.selectedTargetID {
 		s.chatSelectTarget(chosen)
@@ -208,14 +231,16 @@ func (s *viewState) renderChatRemoteTunnelNotice(c *ui.Context, target *chatTarg
 
 func (s *viewState) renderChatReadyEmpty(c *ui.Context, target *chatTarget) {
 	t := tokens(c)
-	ui.Column(c.Key("chat-empty-ready")).FillWidth().Gap(24).Padding(48, 0, 0, 0).Children(func() {
+	host := ui.Column(c.Key("chat-empty-ready")).FillWidth().MinWidth(0).Gap(24).Padding(48, 0, 0, 0)
+	containerW := containerWidth(c, host, min(float32(760), estimatedContentWidth(c)))
+	host.Children(func() {
 		if target != nil {
 			headingKey := pick(target.ready(), "chat.empty.ready_heading", "chat.empty.pending_heading")
 			vStack(c, 6, func() {
 				ui.Text(c, trf(c, headingKey, "model", target.ModelName)).FontWeight(600).
-					FontSize(t.Type.PageTitle).TextColor(t.Color.FgPrimary)
+					FontSize(t.Type.PageTitle).TextColor(t.Color.FgPrimary).MinWidth(0)
 				ui.Text(c, trf(c, "chat.empty.ready_meta", "engine", target.EngineName, "ctx", formatContextK(target.ContextLength))).
-					FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+					FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0)
 			})
 		}
 		starters := []struct{ titleKey, promptKey string }{
@@ -224,18 +249,16 @@ func (s *viewState) renderChatReadyEmpty(c *ui.Context, target *chatTarget) {
 			{"chat.starter.json_title", "chat.starter.json_prompt"},
 			{"chat.starter.summary_title", "chat.starter.summary_prompt"},
 		}
-		cols := 2
-		if w, _ := c.Size(); w > 0 && w < 620 {
-			cols = 1
-		}
+		cols := gridColumnsForWidth(c, containerW, 240, 10, 2)
 		disabled := target == nil || !target.ready() || s.chatIsStreaming()
 		ui.Grid(c).FillWidth().Columns(cols).Gap(10).Children(func() {
 			for i, item := range starters {
+				title := tr(c, item.titleKey)
 				prompt := tr(c, item.promptKey)
 				card := ui.Column(c.Key(fmt.Sprintf("chat-starter-%d", i))).FillWidth().MinWidth(0).
 					Gap(4).Padding(13, 15).Radius(14).
 					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).
-					Role(ui.RoleButton).Focusable().Disabled(disabled).Label(tr(c, item.titleKey))
+					Role(ui.RoleButton).Focusable().Disabled(disabled).Label(title)
 				if !disabled && card.Pressed() {
 					card.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
 				} else if !disabled && card.Hovered() {
@@ -244,10 +267,12 @@ func (s *viewState) renderChatReadyEmpty(c *ui.Context, target *chatTarget) {
 				if !disabled && card.Clicked() {
 					s.chatSendPrompt(prompt)
 				}
+				var titleEl ui.Element
 				card.Children(func() {
-					ui.Text(c, tr(c, item.titleKey)).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
-					ui.Text(c, prompt).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(t.Color.FgSecondary)
+					titleEl = ui.Text(c, title).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).MaxLines(2)
+					ui.Text(c, prompt).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(t.Color.FgSecondary).MinWidth(0)
 				})
+				tooltipOnParentIfTruncated(c, card, titleEl, title, t.Type.Caption, 600)
 			}
 		})
 	})

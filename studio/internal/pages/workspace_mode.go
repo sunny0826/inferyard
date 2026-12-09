@@ -3,12 +3,10 @@ package pages
 import (
 	"context"
 	"fmt"
-	"math"
 	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -139,61 +137,18 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 	inSettings := canonicalPageID(s.selected) == "settings"
 	initialWS := pick(inSettings, "", activeWS)
 	chosenWS := initialWS
-	modes := []struct {
-		id, label, aria string
-		icon            func() *ui.SVG
-		showDot         bool
-		dotKind         stateKind
-		dotPulse        bool
-	}{
-		{workspaceInference, tr(c, "workspace.inference"), tr(c, "workspace.inference.aria"), remixicon.Layers, (activeWS != workspaceInference || inSettings) && s.inferenceWorkspaceActive(), stateSuccess, false},
-		{workspaceBenchmark, tr(c, "workspace.benchmark"), tr(c, "workspace.benchmark.aria"), remixicon.Gauge, (activeWS != workspaceBenchmark || inSettings) && s.benchmarkWorkspaceActive(), stateActive, true},
-	}
-
+	modes := s.workspaceModeOptions(c, activeWS, inSettings)
 	trackR, trackPad := t.Radius.Control+1, float32(3)
-	itemR := concentricRadius(trackR, trackPad)
+	style := workspaceModeItemStyle{
+		minH:       max(float32(28), c.Theme().Rem(2.1)),
+		itemR:      concentricRadius(trackR, trackPad),
+		inSettings: inSettings,
+	}
 	switched := false
 	ui.RadioGroup(c.Key("workspace-mode-switcher"), func() {
 		for _, mode := range modes {
-			selected := !inSettings && chosenWS == mode.id
-			fg := pick(selected, t.Color.FgPrimary, t.Color.FgSecondary)
-			item := ui.RadioBase(c, &chosenWS, mode.id).Grow(1).Basis(0).MinWidth(0).Height(28).
-				AlignItems(ui.Center).Justify(ui.Center).Padding(0, t.Density.Row).Radius(itemR).Label(mode.aria)
-			if selected {
-				activeBorder := pick(c.Preferences().HighContrast, t.Color.Accent, t.Color.BorderSubtle)
-				applyShadow(item.Background(t.Color.Surface).Border(1, activeBorder), t.Elevation.XS)
-			} else {
-				item.Border(1, ui.Transparent)
-				if item.Pressed() {
-					item.Background(t.Color.SurfacePressed)
-					fg = t.Color.FgPrimary
-				} else if item.Hovered() {
-					item.Background(t.Color.SurfaceHover)
-					fg = t.Color.FgPrimary
-				}
-			}
-			item.Children(func() {
-				hCenter(c, 5, func() {
-					components.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(pick(selected, t.Color.Accent, fg)).Role(ui.RoleNone)
-					ui.Box(c).MinWidth(boldStableWidth(c, mode.label, t.Type.Caption)).AlignItems(ui.Center).Children(func() {
-						txt := ui.Text(c, mode.label).FontSize(t.Type.Caption).TextColor(fg).SingleLine()
-						if selected {
-							txt.Bold()
-						}
-					})
-				}).Justify(ui.Center)
-				if mode.showDot {
-					dot := ui.Box(c).Absolute().Top(4).Right(5).Size(6, 6).Radius(t.Radius.Full).Background(stateColor(c, mode.dotKind)).PassThrough()
-					if mode.dotPulse && motionAnimated(c) {
-						phase := dot.Loop("ws-dot-"+mode.id, motionDuration(c, statusDotPulseDuration), ui.Linear)
-						dot.Opacity(.5 + .5*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
-					}
-				}
-			})
-			if item.Clicked() {
+			if s.renderWorkspaceModeItem(c, &chosenWS, mode, style) {
 				switched = true
-				s.closeSidebarPopoversExcept(nil)
-				s.switchWorkspace(mode.id)
 			}
 		}
 	}).Row().FillWidth().AlignItems(ui.Center).Gap(3).Padding(trackPad).Radius(trackR).

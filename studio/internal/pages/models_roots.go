@@ -137,7 +137,7 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 		collapseReveal(c, "model-extra-roots-row", len(extraRoots) > 0, 0, func() {
 			hWrapCenter(c, t.Density.Tight, func() {
 				for _, dir := range extraRoots {
-					chip := ui.Row(c.Key("extra-model-root-"+dir)).MaxWidth(320).Height(26).Padding(0, 6, 0, 8).
+					chip := ui.Row(c.Key("extra-model-root-"+dir)).MaxWidth(320).MaxWidthPercent(100).MinWidth(0).MinHeight(26).Padding(2, 6, 2, 8).
 						AlignItems(ui.Center).Gap(6).Radius(t.Radius.Full).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
 					chip.Children(func() {
 						components.Icon(c, remixicon.Folder).Size(12, 12).Shrink(0).TextColor(t.Color.FgSecondary)
@@ -163,9 +163,11 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 			hWrapCenter(c, t.Density.Row, func() {
 				secondaryCaption(c, tr(c, "models.roots.suggested"))
 				for _, dir := range suggestions {
-					sizedButton(c, components.ButtonOutline, sizeSM, "+ "+dir.Label).
+					btn := sizedButton(c, components.ButtonOutline, sizeSM, "+ "+dir.Label).
 						Label(trf(c, "models.roots.add_suggested_label", "label", dir.Label)).
-						Description(dir.Path).Disabled(s.busy).OnClick(func() { s.addExtraModelsRoot(dir.Path) })
+						Description(dir.Path).Disabled(s.busy)
+					studioTooltip(c, btn, dir.Path)
+					btn.OnClick(func() { s.addExtraModelsRoot(dir.Path) })
 				}
 			})
 		})

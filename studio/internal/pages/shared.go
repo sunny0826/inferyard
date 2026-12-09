@@ -213,17 +213,20 @@ func computeBackendBadge(c *ui.Context, backend string) bool {
 		return true
 	}
 	t, scale := tokens(c), stateScale(c, kind)
-	pill := ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Density.Tight).
+	fontSize := c.Theme().Rem(.86)
+	pill := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Density.Tight).
 		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Label(label)
 	if c.Preferences().HighContrast {
 		pill.Background(t.Color.Surface).Border(1, scale.Border)
 	} else {
 		pill.Background(scale.SubtleBg).Border(1, ui.Color{})
 	}
+	var txtEl ui.Element
 	pill.Children(func() {
 		renderBrandBackendIcon(c, backend, 12, scale.Fg)
-		ui.Text(c, label).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
+		txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine()
 	})
+	tooltipOnParentIfTruncated(c, pill, txtEl, label, fontSize, 400)
 	return true
 }
 

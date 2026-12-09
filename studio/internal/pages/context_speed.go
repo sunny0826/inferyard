@@ -255,14 +255,6 @@ func speedStageStateKind(stage speedStage) stateKind {
 	}
 }
 
-func speedStageBadgeMinWidth(c *ui.Context) float32 {
-	labels := make([]string, len(speedStageKeys))
-	for i, key := range speedStageKeys {
-		labels[i] = tr(c, key)
-	}
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight, labels...)
-}
-
 func (s *viewState) speedTaskView(c *ui.Context) {
 	t, r := tokens(c), s.speed.current
 	current := speedPhaseCurrent(r.stage)
@@ -291,7 +283,7 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 					hWrapCenter(c, t.Density.Row, func() {
 						balancedText(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
 						computeBackendBadge(c, s.speedTaskBackend(r))
-						smBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeDot).MinWidth(speedStageBadgeMinWidth(c))
+						smBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeDot)
 					})
 					hWrapCenter(c, t.Density.Row, func() {
 						captionNum(c, inferyard.ContextSpeedBundleID+" · "+r.id)
@@ -448,8 +440,9 @@ func speedNumber(v *float64) string {
 }
 
 func speedIdentity(c *ui.Context, task *speedTask) {
-	ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-		ui.Text(c, task.model).Bold().SingleLine()
-		secondaryCaption(c, task.engine).SingleLine()
+	t := tokens(c)
+	ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
+		truncTextMiddle(c, task.model, t.Type.Body, 700, t.Color.FgPrimary, false)
+		truncTextMiddle(c, task.engine, t.Type.Caption, 400, t.Color.FgSecondary, false)
 	})
 }

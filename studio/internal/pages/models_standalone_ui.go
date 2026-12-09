@@ -187,9 +187,10 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 	t := tokens(c)
 	switch sub.rowState {
 	case "preparing", "starting", "running", "stopping":
-		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			if sub.endpoint != "" {
-				captionNum(c, sub.endpoint).SingleLine()
+				epEl := captionNum(c, sub.endpoint).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle()
+				studioTooltipIfTruncated(c, epEl, sub.endpoint, sub.endpoint, t.Type.Caption, false)
 				outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).OnClick(func() { s.copyServiceEndpoint(c, sub.svc) })
 			}
 			if sub.webOK {

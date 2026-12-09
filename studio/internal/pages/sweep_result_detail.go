@@ -21,21 +21,23 @@ func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ar
 	if active {
 		scale := stateScale(c, stateActive)
 		vt := tactileLightTintedTokens(scale.SubtleBg, scale.SubtleBg.Mix(t.Color.SurfaceHover, .35), scale.SubtleBg.Mix(t.Color.SurfacePressed, .5), scale.Border, scale.Solid, scale.Solid, scale.Fg, c.Theme().Dark)
-		b = ui.ButtonBase(c).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).MinHeight(m.Height)
+		b = ui.ButtonBase(c).Shrink(0).MaxWidthPercent(100).AlignItems(ui.Center).Justify(ui.Center).MinHeight(m.Height)
 		fg, _, _, _ = applyTactileButtonMaterial(c, b, vt, m)
 	} else {
 		b = sizedButton(c, components.ButtonSecondary, sizeSM, "")
 		fg = tactileSecondaryTokens(c.Theme().Dark).Rest.Label
 	}
 	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
+	var txtEl ui.Element
 	b.Label(ariaLabel).Children(func() {
-		hCenter(c, m.IconGap, func() {
+		ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
 			if icon != nil {
 				remixicon.Icon(c, icon, m.IconSize, fg, b)
 			}
-			ui.Text(c, shortText).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).SingleLine().Role(ui.RoleNone)
+			txtEl = ui.Text(c, shortText).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).MinWidth(0).SingleLine().Role(ui.RoleNone)
 		})
 	})
+	tooltipOnParentIfTruncated(c, b, txtEl, shortText, m.LabelSize, 600)
 	return b
 }
 
@@ -45,7 +47,8 @@ func (s *viewState) renderSweepCollapsibleCommandBar(c *ui.Context, key, cmdLine
 		Radius(t.Radius.Control).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
 		hRow(c, t.Density.Row, func() {
 			components.Icon(c, remixicon.Code).Size(13, 13).TextColor(t.Color.FgTertiary).Shrink(0).Role(ui.RoleNone)
-			captionNum(c, cmdLine).SingleLine().Grow(1).MinWidth(0)
+			cmdEl := captionNum(c, cmdLine).SingleLine().Grow(1).MinWidth(0)
+			studioTooltipIfTruncated(c, cmdEl, cmdLine, cmdLine, t.Type.Caption, false)
 			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 				if expanded != nil {
 					cardGhostIconButton(c, pick(isOpen, remixicon.ChevronUp, remixicon.ChevronDown), tr(c, pick(isOpen, "sweep.action.hide_command", "sweep.action.show_command"))).
@@ -129,7 +132,7 @@ func (s *viewState) renderSweepDetailHeader(c *ui.Context, rec core.SweepRecord,
 			sweepCompactLabeledButton(c, icon, tr(c, shortKey), actionLabel(tr(c, pick(open, hideKey, showKey))), open).
 				Expanded(open).OnClick(func() { set(!open) })
 		}
-		ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
 			if hasCmd {
 				toggleSection(remixicon.Code, "sweep.action.command_short", "sweep.action.show_command", "sweep.action.hide_command", cmdExpanded, func(v bool) { r.expandedCmd[item.Index] = v })
 			}

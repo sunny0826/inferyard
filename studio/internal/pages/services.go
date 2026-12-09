@@ -108,7 +108,7 @@ func (s *viewState) runningServiceDrawerActive(rt core.NodeRuntimeSlice, state c
 
 func (s *viewState) renderRunningServiceToggleRow(c *ui.Context, info runningServiceCardInfo) {
 	t := tokens(c)
-	toggleRow := ui.Row(c.Key("toggle-"+info.svcKey)).Grow(1).MinWidth(200).AlignItems(ui.Center).Gap(t.Density.Stack).
+	toggleRow := ui.Row(c.Key("toggle-"+info.svcKey)).Grow(1).MinWidth(200).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(2, 4).Radius(t.Radius.XS).Role(ui.RoleButton).Focusable().Expanded(info.expanded).Label(info.modelName)
 	applyHoverPressBg(toggleRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 	toggleRow.OnClick(func() { s.toggleServiceExpanded(info.svcKey, info.idx) })
@@ -119,7 +119,7 @@ func (s *viewState) renderRunningServiceToggleRow(c *ui.Context, info runningSer
 		modelIconBox(c, s.modelIconHint(info.modelName)+" "+info.state.Model, 32, info.innerR)
 		vGrow(c, 2, func() {
 			hWrap(c, t.Density.Row, func() {
-				nameEl = ui.Text(c, info.modelName).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine()
+				nameEl = truncTextMiddleNoFocus(c, info.modelName, t.Type.CardTitle, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 				transitioning := info.state.State == "starting" || info.state.State == "stopping"
 				inlineBadge(c, stateLabelFor(contextLocale(c), info.state.State), engineStateKind(info.state.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning}).
 					MinWidth(serviceStateBadgeMinWidth(c))
@@ -136,11 +136,11 @@ func (s *viewState) renderRunningServiceToggleRow(c *ui.Context, info runningSer
 			hWrap(c, 6, func() {
 				if info.engineTitle != "" {
 					renderBrandEngineIcon(c, info.state.Family+" "+info.state.Adapter+" "+s.engineIconHint(info.engineTitle)+" "+info.state.Executable, 12, t.Color.FgSecondary)
-					engEl = secondaryCaption(c, info.engineTitle).MinWidth(0).SingleLine()
+					engEl = secondaryCaption(c, info.engineTitle).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle()
 				}
 				if len(metaParts) > 0 {
 					metaLine = pick(info.engineTitle != "", "· ", "") + strings.Join(metaParts, " · ")
-					metaEl = captionNum(c, metaLine).MinWidth(0).SingleLine()
+					metaEl = captionNum(c, metaLine).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle()
 				}
 			}).MinWidth(0)
 		})
@@ -166,15 +166,15 @@ func (s *viewState) renderServiceEndpointCopyPill(c *ui.Context, state core.Engi
 	t := tokens(c)
 	shortAddr := strings.TrimPrefix(strings.TrimPrefix(displayURL, "http://"), "https://")
 	pillLabel := pick(state.LANAccess, trf(c, "services.card.lan_listen", "addr", shortAddr), shortAddr)
-	copyPill := ui.Row(c).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(26).Gap(6).
+	copyPill := ui.Row(c).AlignSelf(ui.Center).AlignItems(ui.Center).MinWidth(0).MaxWidthPercent(100).MinHeight(26).Gap(6).
 		Padding(4, 10).Radius(innerR).Role(ui.RoleButton).Focusable().
 		Label(tr(c, "services.card.copy_endpoint") + " · " + pillLabel).
 		OnClick(func() { s.copyServiceEndpoint(c, state) })
-	studioTooltip(c, copyPill, tr(c, "services.card.copy_endpoint"))
+	studioTooltip(c, copyPill, tr(c, "services.card.copy_endpoint")+"\n"+displayURL)
 	applyHoverPressBg(copyPill, t.Color.Sunken, t.Color.SurfaceHover, t.Color.SurfacePressed, false).
 		Border(1, hoverPressColor(copyPill, t.Color.BorderSubtle, t.Color.BorderDefault, t.Color.BorderStrong, false))
 	copyPill.Children(func() {
-		captionNum(c, pillLabel).SingleLine()
+		captionNum(c, pillLabel).MinWidth(0).SingleLine().TruncateMiddle()
 		components.Icon(c, remixicon.Copy).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary)
 	})
 }
@@ -217,10 +217,44 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 
 func (s *viewState) renderRunningServiceMetricsWell(c *ui.Context, state core.EngineState, modelName, ctxStr string, innerR float32) {
 	t := tokens(c)
-	memVal := serviceMemoryDisplay(c, state)
-	memGB, _, memKnown := core.ServiceMemoryUsage(state)
-	memSummary := s.currentMemorySummary()
-	bestSpeed, _ := s.bestSpeedForService(state)
+	portCtxVal, sourceSub := s.runningServiceRuntimeSummary(c, state, ctxStr)
+
+	well := cardInsetWell(c, ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Stretch).Padding(11, 16).Gap(t.Density.Section)).Radius(innerR)
+	wellW := containerWidth(c, well, 0)
+	minThreeColW := 3*float32(160) + 4*t.Density.Section + 34
+	showDividers := !compactForWidth(c, wellW, minThreeColW)
+
+	well.Children(func() {
+		renderServiceMetricColumn(c, "services.card.metric.speed", func() {
+			s.renderRunningServiceSpeedMetric(c, state, modelName)
+		})
+		if showDividers {
+			cardVerticalDivider(c)
+		}
+		renderServiceMetricColumn(c, "services.card.metric.memory", func() {
+			s.renderRunningServiceMemoryMetric(c, state)
+		})
+		if showDividers {
+			cardVerticalDivider(c)
+		}
+		renderServiceMetricColumn(c, "services.card.metric.runtime", func() {
+			truncText(c, portCtxVal, t.Type.Section, 600, t.Color.FgPrimary, true)
+			truncText(c, sourceSub, t.Type.Caption, 400, t.Color.FgSecondary, true)
+		})
+	})
+}
+
+func renderServiceMetricColumn(c *ui.Context, labelKey string, body func()) {
+	t := tokens(c)
+	ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
+		lbl := tr(c, labelKey)
+		lblEl := ui.Text(c, lbl).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+		studioTooltipIfTruncated(c, lblEl, lbl, lbl, t.Type.ShellLabel, false)
+		body()
+	})
+}
+
+func (s *viewState) runningServiceRuntimeSummary(c *ui.Context, state core.EngineState, ctxStr string) (string, string) {
 	portCtxParts := appendNonEmpty(nil,
 		pick(state.Port > 0, trf(c, "services.recent.port_fixed", "port", fmt.Sprintf("%d", state.Port)), ""),
 		ctxStr,
@@ -232,52 +266,40 @@ func (s *viewState) renderRunningServiceMetricsWell(c *ui.Context, state core.En
 	if state.Pid > 0 {
 		sourceSub = fmt.Sprintf("PID %d · %s", state.Pid, sourceSub)
 	}
+	return portCtxVal, sourceSub
+}
 
-	metricCol := func(labelKey string, body func()) {
-		ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
-			ui.Text(c, tr(c, labelKey)).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-			body()
-		})
-	}
-	vDiv := func() {
-		if !compactLayout(c) {
-			cardVerticalDivider(c)
+func (s *viewState) renderRunningServiceSpeedMetric(c *ui.Context, state core.EngineState, modelName string) {
+	t := tokens(c)
+	bestSpeed, _ := s.bestSpeedForService(state)
+	hWrap(c, t.Density.Row, func() {
+		if bestSpeed == nil {
+			truncText(c, tr(c, "services.card.metric.speed_unmeasured"), t.Type.Caption, 400, t.Color.FgTertiary, false)
+			return
 		}
-	}
+		speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", bestSpeed.TokensPerSecond))
+		truncText(c, speedText, t.Type.Section, 600, stateColor(c, stateSuccess), true).Shrink(0).MaxWidthPercent(100)
+		if bestSpeed.ReportRef != "" {
+			ref := bestSpeed.ReportRef
+			inlineButton(c, components.ButtonGhost, tr(c, "services.card.metric.view_report")).
+				Label(trf(c, "services.card.metric.view_report_label", "model", modelName)).Shrink(0).
+				OnClick(func() { s.openReport(ref) })
+		}
+	}).MinHeight(t.Control.SM)
+}
 
-	cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Stretch).Padding(11, 16).Gap(t.Density.Section)).Radius(innerR).Children(func() {
-		metricCol("services.card.metric.speed", func() {
-			hRow(c, t.Density.Row, func() {
-				if bestSpeed != nil {
-					speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", bestSpeed.TokensPerSecond))
-					truncText(c, speedText, t.Type.Section, 600, stateColor(c, stateSuccess), true)
-					if bestSpeed.ReportRef != "" {
-						ref := bestSpeed.ReportRef
-						inlineButton(c, components.ButtonGhost, tr(c, "services.card.metric.view_report")).
-							Label(trf(c, "services.card.metric.view_report_label", "model", modelName)).Shrink(0).
-							OnClick(func() { s.openReport(ref) })
-					}
-				} else {
-					truncText(c, tr(c, "services.card.metric.speed_unmeasured"), t.Type.Caption, 400, t.Color.FgTertiary, false)
-				}
-			}).MinHeight(t.Control.SM)
-		})
-		vDiv()
-		metricCol("services.card.metric.memory", func() {
-			truncText(c, memVal, t.Type.Section, 600, t.Color.FgPrimary, true)
-			if memKnown && memSummary.Known && memSummary.AvailableGB > 0 {
-				ratio := max(0, min(1, memGB/memSummary.AvailableGB))
-				miniProgressBar(c, ratio, pick(ratio >= 0.85, t.Color.Warning.Solid, t.Color.Accent), 180)
-			} else {
-				ui.Box(c).FillWidth().MaxWidth(180).Height(4)
-			}
-		})
-		vDiv()
-		metricCol("services.card.metric.runtime", func() {
-			truncText(c, portCtxVal, t.Type.Section, 600, t.Color.FgPrimary, true)
-			truncText(c, sourceSub, t.Type.Caption, 400, t.Color.FgSecondary, true)
-		})
-	})
+func (s *viewState) renderRunningServiceMemoryMetric(c *ui.Context, state core.EngineState) {
+	t := tokens(c)
+	memVal := serviceMemoryDisplay(c, state)
+	memGB, _, memKnown := core.ServiceMemoryUsage(state)
+	memSummary := s.currentMemorySummary()
+	truncText(c, memVal, t.Type.Section, 600, t.Color.FgPrimary, true)
+	if memKnown && memSummary.Known && memSummary.AvailableGB > 0 {
+		ratio := max(0, min(1, memGB/memSummary.AvailableGB))
+		miniProgressBar(c, ratio, pick(ratio >= 0.85, t.Color.Warning.Solid, t.Color.Accent), 180)
+		return
+	}
+	ui.Box(c).FillWidth().MaxWidth(180).Height(4)
 }
 
 func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineState) {

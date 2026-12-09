@@ -66,8 +66,12 @@ func buildTrayExitedItem(status TrayEngineStatus) *mygo.MenuItem {
 	return item
 }
 
+func trayServiceHasActions(service TrayServiceSummary) bool {
+	return service.OnCopyEndpoint != nil || service.OnOpenWebUI != nil || service.OnViewService != nil || service.OnStop != nil
+}
+
 func buildTrayServiceItem(service TrayServiceSummary) *mygo.MenuItem {
-	model := strings.TrimSpace(service.ModelName)
+	model := trayMiddleTruncate(service.ModelName, trayMenuMaxGraphemes)
 	if model == "" {
 		model = l10n.TR("app.name")
 	}
@@ -80,11 +84,15 @@ func buildTrayServiceItem(service TrayServiceSummary) *mygo.MenuItem {
 		item.Badge = port
 		item.BadgeShape = mygo.BadgeShapePill
 	}
-	hasActions := service.OnCopyEndpoint != nil || service.OnOpenWebUI != nil || service.OnViewService != nil || service.OnStop != nil
-	if !hasActions {
+	if !trayServiceHasActions(service) {
 		item.Disabled = true
 		return item
 	}
+	item.Submenu = buildTrayServiceSubmenu(service)
+	return item
+}
+
+func buildTrayServiceSubmenu(service TrayServiceSummary) []*mygo.MenuItem {
 	sub := make([]*mygo.MenuItem, 0, 5)
 	if service.CopyEndpoint != "" && service.OnCopyEndpoint != nil {
 		copyFn := service.OnCopyEndpoint
@@ -119,9 +127,7 @@ func buildTrayServiceItem(service TrayServiceSummary) *mygo.MenuItem {
 		stopFn := service.OnStop
 		stopItem.Click = func(*mygo.MenuItem, *mygo.Window) { stopFn() }
 	}
-	sub = append(sub, stopItem)
-	item.Submenu = sub
-	return item
+	return append(sub, stopItem)
 }
 
 func appendTrayBackgroundItems(items []*mygo.MenuItem, status TrayEngineStatus) []*mygo.MenuItem {
@@ -151,7 +157,7 @@ func appendTrayBackgroundItems(items []*mygo.MenuItem, status TrayEngineStatus) 
 	if hasDownloads {
 		dlSub := l10n.TRf("tray.downloads.active_count", "count", status.Downloads.ActiveCount)
 		if status.Downloads.ActiveCount == 1 && strings.TrimSpace(status.Downloads.PrimaryName) != "" {
-			dlSub = strings.TrimSpace(status.Downloads.PrimaryName)
+			dlSub = trayMiddleTruncate(status.Downloads.PrimaryName, trayMenuMaxGraphemes)
 		}
 		dlBadge := strconv.Itoa(status.Downloads.ActiveCount)
 		if status.Downloads.ProgressPct >= 0 {
@@ -230,52 +236,4 @@ func trayStateLabel(state TrayEngineState) string {
 	default:
 		return l10n.TR("tray.state.idle")
 	}
-}
-
-func trayToolTip(status TrayEngineStatus) string {
-	app := l10n.TR("app.name")
-	if !status.HasActive() {
-		return l10n.TRf("tray.tooltip.idle", "app", app)
-	}
-	lines := make([]string, 0, 4)
-	switch {
-	case len(status.Services) == 1:
-		service := status.Services[0]
-		model := strings.TrimSpace(service.ModelName)
-		if model == "" {
-			model = app
-		}
-		if port := trayServicePort(service); port != "" {
-			lines = append(lines, l10n.TRf("tray.tooltip.single", "app", app, "state", trayStateLabel(service.State), "model", model, "port", port))
-		} else {
-			lines = append(lines, l10n.TRf("tray.tooltip.single_no_port", "app", app, "state", trayStateLabel(service.State), "model", model))
-		}
-	case len(status.Services) > 1 || (status.State != "" && status.State != TrayEngineIdle):
-		if status.ActiveCount > 0 {
-			lines = append(lines, l10n.TRf("tray.tooltip.multiple", "app", app, "state", trayStateLabel(status.State), "count", status.ActiveCount))
-		} else {
-			lines = append(lines, l10n.TRf("tray.tooltip.state_only", "app", app, "state", trayStateLabel(status.State)))
-		}
-	case status.ExitedCount > 0:
-		lines = append(lines, l10n.TRf("tray.tooltip.exited", "app", app, "count", status.ExitedCount))
-	default:
-		lines = append(lines, app)
-	}
-	if status.ExitedCount > 0 && len(status.Services) > 0 {
-		lines = append(lines, l10n.TRf("tray.tooltip.exited_line", "count", status.ExitedCount))
-	}
-	if status.Benchmarks.ActiveCount() > 0 {
-		lines = append(lines, l10n.TRf("tray.tooltip.benchmarks", "summary", trayBenchmarkSubtitle(status.Benchmarks)))
-	}
-	if status.Downloads.ActiveCount > 0 {
-		if status.Downloads.ProgressPct >= 0 {
-			lines = append(lines, l10n.TRf("tray.tooltip.downloads_pct", "count", status.Downloads.ActiveCount, "pct", status.Downloads.ProgressPct))
-		} else {
-			lines = append(lines, l10n.TRf("tray.tooltip.downloads", "count", status.Downloads.ActiveCount))
-		}
-	}
-	if tunnelTip := trayTunnelTooltip(status.Tunnels); tunnelTip != "" {
-		lines = append(lines, tunnelTip)
-	}
-	return strings.Join(lines, "\n")
 }

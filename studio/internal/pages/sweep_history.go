@@ -254,7 +254,7 @@ func (s *viewState) renderHistoryMetadataFooter(c *ui.Context) {
 }
 
 func (s *viewState) renderRecentHistoryRunRowWithLookup(c *ui.Context, r core.RunSummary, lookup sweepRunLookup) {
-	t, loc := tokens(c), contextLocale(c)
+	loc := contextLocale(c)
 	modelTitle := historyModel(r)
 	title := modelTitle
 	if b := strings.TrimSpace(emptyText(r.Bundle)); b != "" {
@@ -267,20 +267,20 @@ func (s *viewState) renderRecentHistoryRunRowWithLookup(c *ui.Context, r core.Ru
 	runPath, sweepID, openedSweep := r.Path, lookup.sweepIDForRun(r), false
 	compactListRowCard(c, "bench-recent-run-"+runPath, func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Selected: s.historyDetailPath != "" && s.historyDetailPath == runPath,
-			Leading:  func() { modelIconBox(c, s.modelIconHint(modelTitle), 32, iconR) },
-			Title:    title, Subtitle: strings.Join(subParts, " · "),
+			Selected:       s.historyDetailPath != "" && s.historyDetailPath == runPath,
+			Leading:        func() { modelIconBox(c, s.modelIconHint(modelTitle), 32, iconR) },
+			Title:          title,
+			Subtitle:       strings.Join(subParts, " · "),
+			MiddleTruncate: true,
 			Trailing: func() {
-				hCenter(c, t.Density.Tight, func() {
-					if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-recent-sweep-"+runPath) {
-						openedSweep = true
-						s.openSweepFromHistory(sweepID, false)
-					}
-					if s.canResumeHistoryRun(r) {
-						smBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeSoft)
-					}
-					smBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot)
-				})
+				if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-recent-sweep-"+runPath) {
+					openedSweep = true
+					s.openSweepFromHistory(sweepID, false)
+				}
+				if s.canResumeHistoryRun(r) {
+					smBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeSoft)
+				}
+				smBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot)
 			},
 			OnClick: func() {
 				if !openedSweep && s.openedSweepID() == "" {
@@ -301,18 +301,18 @@ func (s *viewState) renderRecentReportRowWithLookup(c *ui.Context, rep core.Repo
 					components.Icon(c, remixicon.FileText).Size(16, 16).TextColor(t.Color.FgSecondary)
 				})
 			},
-			Title: reportHeadingFor(c, rep), Subtitle: reportSubheadingFor(c, rep),
+			Title:          reportHeadingFor(c, rep),
+			Subtitle:       reportSubheadingFor(c, rep),
+			MiddleTruncate: true,
 			Trailing: func() {
-				hCenter(c, t.Density.Tight, func() {
-					if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-recent-rep-sweep-"+rep.ReportId) {
-						openedSweep = true
-						s.openSweepFromHistory(sweepID, false)
-					}
-					if !rep.Unreadable {
-						exclusivityBadge(c, s.reportExclusivity(rep.ReportId))
-					}
-					smBadge(c, tr(c, "common.report"), stateSuccess, badgeSoft)
-				})
+				if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-recent-rep-sweep-"+rep.ReportId) {
+					openedSweep = true
+					s.openSweepFromHistory(sweepID, false)
+				}
+				if !rep.Unreadable {
+					exclusivityBadge(c, s.reportExclusivity(rep.ReportId))
+				}
+				smBadge(c, tr(c, "common.report"), stateSuccess, badgeSoft)
 			},
 			OnClick: func() {
 				if !openedSweep && s.openedSweepID() == "" {

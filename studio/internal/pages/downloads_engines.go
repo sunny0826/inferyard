@@ -145,9 +145,9 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 				if total := build.TotalBytes(); total > 0 {
 					metaParts = append(metaParts, catalogHumanSize(total))
 				}
-				captionNum(c, joinParts(metaParts))
+				captionNum(c, joinParts(metaParts)).MinWidth(0)
 				smBadge(c, core.ChannelLabel(rel.Channel), engineChannelState(rel.Channel), badgeSoft)
-			})
+			}).MinWidth(0)
 		},
 		func() {
 			infoLabel := trf(c, "downloads.engines.versions_urls_label", "id", fam.ID)

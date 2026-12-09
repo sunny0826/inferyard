@@ -405,8 +405,11 @@ func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
 			if family.Description != "" {
 				ui.Text(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 			}
-			s.engineDrawerConfigSection(c, st, family, releases, release, []string{platform},
-				platform, release.BuildsForPlatform(platform), build, platform, hasStable && hasNonStable)
+			s.engineDrawerConfigSection(c, st, engineDrawerConfigSpec{
+				family: family, releases: releases, rel: release, platforms: []string{platform},
+				activePlatform: platform, builds: release.BuildsForPlatform(platform), build: build,
+				hostPlatform: platform, showStableToggle: hasStable && hasNonStable,
+			})
 			s.engineDrawerArtifactsSection(c, build)
 			s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
 		}, func() {

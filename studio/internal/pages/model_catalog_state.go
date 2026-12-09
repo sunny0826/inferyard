@@ -194,16 +194,19 @@ func renderCatalogMemoryBar(c *ui.Context, fit inferyard.ModelCatalogFit) {
 	rest := 1 - fill
 	usedGiB := float64(fit.MemUsedBytes) / float64(1<<30)
 	capGiB := float64(fit.MemCapBytes) / float64(1<<30)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		ui.Row(c).Grow(1).Height(5).Radius(t.Radius.Full).Background(t.Color.BorderSubtle).Children(func() {
+	memText := trf(c, "models.catalog.mem_bar",
+		"used", fmt.Sprintf("%.1f", usedGiB),
+		"cap", fmt.Sprintf("%.0f", capGiB),
+	)
+	row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
+	row.Children(func() {
+		ui.Row(c).Grow(1).MinWidth(48).Height(5).Radius(t.Radius.Full).Background(t.Color.BorderSubtle).Children(func() {
 			ui.Box(c).Grow(fill).FillHeight().Radius(t.Radius.Full).Background(barColor)
 			if rest > 0.005 {
 				ui.Box(c).Grow(rest).FillHeight()
 			}
 		})
-		mutedNum(c, trf(c, "models.catalog.mem_bar",
-			"used", fmt.Sprintf("%.1f", usedGiB),
-			"cap", fmt.Sprintf("%.0f", capGiB),
-		)).FontSize(t.Type.ShellDetail).SingleLine()
+		mutedNum(c, memText).FontSize(t.Type.ShellDetail).Shrink(0).SingleLine()
 	})
+	studioTooltip(c, row, memText)
 }

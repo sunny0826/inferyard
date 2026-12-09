@@ -73,7 +73,9 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 					tabIdx := pick(st.tab == "python", 1, pick(st.tab == "env", 2, 0))
 					tabPanel(c, "usage-snippet", tabIdx, 0, func() {
 						sunkenColumn(c, t.Density.Stack, t.Density.Stack, 0, func() {
-							ui.Text(c, snippet).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+							horizontalFadeStrip(c, "usage-snippet-"+st.tab, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+								ui.Text(c, snippet).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
+							})
 						}).MinHeight(260).Transition(sizeHeightTransition(c))
 					})
 				})
@@ -88,8 +90,8 @@ func (s *viewState) usageCopyRow(c *ui.Context, key, label, value, hint string) 
 	sunkenColumn(c.Key("usage-row-"+key), t.Density.Row, t.Density.Stack, t.Density.Hairline, func() {
 		hRow(c, t.Density.Row, func() {
 			vGrow(c, 2, func() {
-				ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).SingleLine()
-				ui.Text(c, nonEmptyOrMissing(c, value)).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable()
+				ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				ui.Text(c, nonEmptyOrMissing(c, value)).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
 			})
 			outlineIconButton(c, remixicon.Copy, tr(c, "common.copy")).
 				Label(tr(c, "common.copy") + " " + label).Disabled(strings.TrimSpace(value) == "").
@@ -405,45 +407,51 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 	d := s.extCheckDialog
 	title := tr(c, "services.ext_check.title")
 	canDedicated := !d.hasBudget || d.memoryBudget.Enough
-	alertDialogScaffold(c, "ext-conn-check-dialog", &s.extCheckDialog.open, title, 135, func() {
-		t := tokens(c)
-		prettyText(c, trf(c, "services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).TextColor(t.Color.FgSecondary)
-		if len(d.probe.Clients) > 0 {
-			applyMaterial(c, ui.Scroll(c).FillWidth().MaxHeight(160), materialSunken).Children(func() {
-				vStack(c, t.Density.Hairline, func() {
-					balancedText(c, tr(c, "services.ext_check.clients_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
-					for _, client := range d.probe.Clients {
-						captionNum(c, client)
-					}
-				}).Padding(t.Density.Row, t.Density.Stack)
-			})
-		}
-		if d.hasBudget {
-			rem, est := fmt.Sprintf("%.1f", d.memoryBudget.RemainingGB), fmt.Sprintf("%.1f", d.memoryBudget.EstimatedGB)
+	alertDialogScaffold(c, &s.extCheckDialog.open, alertDialogSpec{
+		Key:         "ext-conn-check-dialog",
+		Title:       title,
+		WidthSpaces: 135,
+		Body: func() {
+			t := tokens(c)
+			prettyText(c, trf(c, "services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).TextColor(t.Color.FgSecondary)
+			if len(d.probe.Clients) > 0 {
+				applyMaterial(c, ui.Scroll(c).FillWidth().MaxHeight(160), materialSunken).Children(func() {
+					vStack(c, t.Density.Hairline, func() {
+						balancedText(c, tr(c, "services.ext_check.clients_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+						for _, client := range d.probe.Clients {
+							captionNum(c, client)
+						}
+					}).Padding(t.Density.Row, t.Density.Stack)
+				})
+			}
+			if d.hasBudget {
+				rem, est := fmt.Sprintf("%.1f", d.memoryBudget.RemainingGB), fmt.Sprintf("%.1f", d.memoryBudget.EstimatedGB)
+				if canDedicated {
+					prettyText(c, trf(c, "services.ext_check.memory_enough", "remaining", rem, "est", est)).TextColor(t.Color.FgSecondary)
+				} else {
+					compactNotice(c, stateWarning, trf(c, "services.ext_check.memory_insufficient", "remaining", rem, "est", est))
+				}
+			}
+		},
+		Actions: func() {
+			applyTarget := func(mode, exclusivity string) {
+				s.extCheckDialog.open = false
+				if !d.autoStart {
+					s.applyServiceBenchmarkTarget(d.modelName, d.engineName)
+				}
+				s.pendingExclusivityMode, s.pendingExclusivity = mode, exclusivity
+				s.pendingExclusivityModel, s.pendingExclusivityEngine = strings.TrimSpace(d.modelName), strings.TrimSpace(d.engineName)
+				if d.autoStart {
+					s.startBenchmark()
+				} else {
+					s.openBenchmarksFlow()
+				}
+			}
+			button(c, tr(c, "common.cancel")).OnClick(func() { s.extCheckDialog.open = false })
+			outlineButton(c, tr(c, "services.ext_check.action.benchmark_anyway")).OnClick(func() { applyTarget("reuse", core.ExclusivityExternal) })
 			if canDedicated {
-				prettyText(c, trf(c, "services.ext_check.memory_enough", "remaining", rem, "est", est)).TextColor(t.Color.FgSecondary)
-			} else {
-				compactNotice(c, stateWarning, trf(c, "services.ext_check.memory_insufficient", "remaining", rem, "est", est))
+				primaryButton(c, tr(c, "services.ext_check.action.dedicated_instance")).OnClick(func() { applyTarget("isolated", "") })
 			}
-		}
-	}, func() {
-		applyTarget := func(mode, exclusivity string) {
-			s.extCheckDialog.open = false
-			if !d.autoStart {
-				s.applyServiceBenchmarkTarget(d.modelName, d.engineName)
-			}
-			s.pendingExclusivityMode, s.pendingExclusivity = mode, exclusivity
-			s.pendingExclusivityModel, s.pendingExclusivityEngine = strings.TrimSpace(d.modelName), strings.TrimSpace(d.engineName)
-			if d.autoStart {
-				s.startBenchmark()
-			} else {
-				s.openBenchmarksFlow()
-			}
-		}
-		button(c, tr(c, "common.cancel")).OnClick(func() { s.extCheckDialog.open = false })
-		outlineButton(c, tr(c, "services.ext_check.action.benchmark_anyway")).OnClick(func() { applyTarget("reuse", core.ExclusivityExternal) })
-		if canDedicated {
-			primaryButton(c, tr(c, "services.ext_check.action.dedicated_instance")).OnClick(func() { applyTarget("isolated", "") })
-		}
+		},
 	})
 }

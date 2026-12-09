@@ -151,48 +151,101 @@ func (s *viewState) engineCardSummary() []engineInfoRow {
 	return rows
 }
 
-func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func()) {
-	t, state := tokens(c), s.engineState
-	label := cmp.Or(state.State, "stopped")
-	kind, rows, statusText := engineStateKind(label), s.engineCardSummary(), stateLabel(label)
-	headerOpts := engineHeaderOptions{statusText: statusText, kind: kind}
-	setAction := func(actionLabel, action string, busy, disabled bool, tooltip string, onClick func()) {
-		headerOpts.action = &engineHeaderActionOptions{
-			statusText: statusText, actionLabel: actionLabel, kind: kind,
-			action: action, busy: busy, disabled: disabled, tooltip: tooltip,
-		}
-		headerOpts.onClick = onClick
+func (s *viewState) engineStatusStandaloneAction(c *ui.Context, state core.EngineState, statusText string, kind stateKind, close func()) (*engineHeaderActionOptions, func()) {
+	isRetry := state.State == "failed"
+	headerPreparing := false
+	if target, ok := s.headerStandaloneModel(); ok {
+		headerPreparing = s.standalone.isPreparing(target.Name)
 	}
+	blockReason := s.standaloneStartBlockReason()
+	action := &engineHeaderActionOptions{
+		statusText:  statusText,
+		actionLabel: tr(c, pick(isRetry, "common.retry", "engine.action.start")),
+		kind:        kind,
+		action:      "start",
+		busy:        headerPreparing,
+		disabled:    blockReason != "" || s.serveProbing || s.busy || headerPreparing,
+		tooltip:     cmp.Or(blockReason, tr(c, "engine.tooltip.click_start")),
+	}
+	return action, func() {
+		s.openStandaloneFromHeader(isRetry)
+		close()
+	}
+}
+
+func (s *viewState) engineStatusHeaderOptions(c *ui.Context, state core.EngineState, runActive bool, close func()) engineHeaderOptions {
+	label := cmp.Or(state.State, "stopped")
+	kind, statusText := engineStateKind(label), stateLabel(label)
+	headerOpts := engineHeaderOptions{statusText: statusText, kind: kind}
 	switch state.State {
 	case "starting", "running", "stopping":
 		stopDisabled := !s.stopEnabled(true, runActive)
 		stopTip := tr(c, pick(!stopDisabled, "engine.tooltip.click_stop", pick(runActive, "engine.tooltip.stop_busy_run", "engine.tooltip.stopping")))
-		setAction(tr(c, "shell.header.stop_engine.label"), "stop", state.State == "stopping", stopDisabled, stopTip, func() {
+		headerOpts.action = &engineHeaderActionOptions{
+			statusText: statusText, actionLabel: tr(c, "shell.header.stop_engine.label"), kind: kind,
+			action: "stop", busy: state.State == "stopping", disabled: stopDisabled, tooltip: stopTip,
+		}
+		headerOpts.onClick = func() {
 			s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
 			close()
-		})
+		}
 	case "orphaned":
 	default:
 		if state.Origin == core.EngineOriginStandalone {
-			isRetry := state.State == "failed"
-			headerPreparing := false
-			if target, ok := s.headerStandaloneModel(); ok {
-				headerPreparing = s.standalone.isPreparing(target.Name)
-			}
-			blockReason := s.standaloneStartBlockReason()
-			setAction(tr(c, pick(isRetry, "common.retry", "engine.action.start")), "start", headerPreparing,
-				blockReason != "" || s.serveProbing || s.busy || headerPreparing,
-				cmp.Or(blockReason, tr(c, "engine.tooltip.click_start")), func() {
-					s.openStandaloneFromHeader(isRetry)
-					close()
-				})
-		} else {
-			startDisabled := !s.canStartManagedEngine()
-			startTip := tr(c, pick(s.managedEngineCandidate() == "", "engine.tooltip.need_candidate", pick(startDisabled, "engine.tooltip.cannot_start", "engine.tooltip.click_start")))
-			setAction(tr(c, "engine.action.start"), "start", s.actionBusy("start-engine"), startDisabled, startTip, s.startManagedEngine)
+			headerOpts.action, headerOpts.onClick = s.engineStatusStandaloneAction(c, state, statusText, kind, close)
+			return headerOpts
 		}
+		startDisabled := !s.canStartManagedEngine()
+		startTip := tr(c, pick(s.managedEngineCandidate() == "", "engine.tooltip.need_candidate", pick(startDisabled, "engine.tooltip.cannot_start", "engine.tooltip.click_start")))
+		headerOpts.action = &engineHeaderActionOptions{
+			statusText: statusText, actionLabel: tr(c, "engine.action.start"), kind: kind,
+			action: "start", busy: s.actionBusy("start-engine"), disabled: startDisabled, tooltip: startTip,
+		}
+		headerOpts.onClick = s.startManagedEngine
 	}
+	return headerOpts
+}
 
+func (s *viewState) engineStatusActiveSections(c *ui.Context, state core.EngineState, isActive, runActive bool) {
+	t := tokens(c)
+	collapseReveal(c, "engine-status-endpoint", state.Endpoint != "", t.Density.Tight, func() { s.engineEndpointBar(c, state) })
+	collapseReveal(c, "engine-status-progress", state.State == "starting" || state.State == "stopping", t.Density.Tight, func() {
+		progressBar(c, -1, tr(c, "engine.status.transitioning"))
+	})
+	collapseReveal(c, "engine-status-active-log", isActive && state.Origin == core.EngineOriginStandalone && state.LogPath != "", t.Density.Tight, func() {
+		outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
+	})
+	collapseReveal(c, "engine-status-run-active", isActive && runActive, t.Density.Tight, func() {
+		secondaryCaption(c, tr(c, "engine.notice.stop_after_run"))
+	})
+}
+
+func (s *viewState) engineStatusIdleSections(c *ui.Context, state core.EngineState, isIdle bool, close func()) {
+	t := tokens(c)
+	collapseReveal(c, "engine-status-orphaned", state.State == "orphaned", t.Density.Stack, func() {
+		compactNotice(c, stateWarning, tr(c, "engine.notice.orphan_unconfirmed"))
+		button(c, tr(c, "notif.action.resolve")).FillWidth().OnClick(func() {
+			s.navigateTo("services", "")
+			close()
+		})
+	})
+	collapseReveal(c, "engine-status-error", isIdle && state.Error != nil, t.Density.Tight, func() { errorView(c, state.Error) })
+	collapseReveal(c, "engine-status-failed-log", isIdle && state.State == "failed" && state.LogPath != "", t.Density.Tight, func() {
+		outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
+	})
+	collapseReveal(c, "engine-status-need-candidate", isIdle && s.managedEngineCandidate() == "" && state.Origin != core.EngineOriginStandalone, t.Density.Row, func() {
+		secondaryCaption(c, tr(c, "engine.notice.need_candidate"))
+		button(c, tr(c, "services.empty.go_benchmarks")).FillWidth().OnClick(func() {
+			s.openBenchmarksFlow()
+			close()
+		})
+	})
+}
+
+func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func()) {
+	t, state := tokens(c), s.engineState
+	rows := s.engineCardSummary()
+	headerOpts := s.engineStatusHeaderOptions(c, state, runActive, close)
 	isActive := state.State == "starting" || state.State == "running" || state.State == "stopping"
 	isIdle := !isActive && state.State != "orphaned"
 	ui.Column(c.Key("engine-status-panel")).FillWidth().Gap(t.Density.Stack).Transition(sizeHeightTransition(c)).Children(func() {
@@ -204,33 +257,7 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 				}
 			})
 		})
-		collapseReveal(c, "engine-status-endpoint", state.Endpoint != "", t.Density.Tight, func() { s.engineEndpointBar(c, state) })
-		collapseReveal(c, "engine-status-progress", state.State == "starting" || state.State == "stopping", t.Density.Tight, func() {
-			progressBar(c, -1, tr(c, "engine.status.transitioning"))
-		})
-		collapseReveal(c, "engine-status-active-log", isActive && state.Origin == core.EngineOriginStandalone && state.LogPath != "", t.Density.Tight, func() {
-			outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
-		})
-		collapseReveal(c, "engine-status-run-active", isActive && runActive, t.Density.Tight, func() {
-			secondaryCaption(c, tr(c, "engine.notice.stop_after_run")).SingleLine()
-		})
-		collapseReveal(c, "engine-status-orphaned", state.State == "orphaned", t.Density.Stack, func() {
-			compactNotice(c, stateWarning, tr(c, "engine.notice.orphan_unconfirmed"))
-			button(c, tr(c, "notif.action.resolve")).FillWidth().OnClick(func() {
-				s.navigateTo("services", "")
-				close()
-			})
-		})
-		collapseReveal(c, "engine-status-error", isIdle && state.Error != nil, t.Density.Tight, func() { errorView(c, state.Error) })
-		collapseReveal(c, "engine-status-failed-log", isIdle && state.State == "failed" && state.LogPath != "", t.Density.Tight, func() {
-			outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
-		})
-		collapseReveal(c, "engine-status-need-candidate", isIdle && s.managedEngineCandidate() == "" && state.Origin != core.EngineOriginStandalone, t.Density.Row, func() {
-			secondaryCaption(c, tr(c, "engine.notice.need_candidate"))
-			button(c, tr(c, "services.empty.go_benchmarks")).FillWidth().OnClick(func() {
-				s.openBenchmarksFlow()
-				close()
-			})
-		})
+		s.engineStatusActiveSections(c, state, isActive, runActive)
+		s.engineStatusIdleSections(c, state, isIdle, close)
 	})
 }

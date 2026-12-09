@@ -267,5 +267,9 @@
   "common.gpu_cores": "{cores, plural, one {# core} other {# cores}}",
   "common.models_count": "{count, plural, one {{count} model} other {{count} models}}",
   "common.time.hours_ago": "{count}h ago",
-  "common.time.minutes_ago": "{count}m ago"
+  "common.time.minutes_ago": "{count}m ago",
+  "common.show_more": "Show more",
+  "common.show_less": "Show less",
+  "common.scroll_left": "Scroll left",
+  "common.scroll_right": "Scroll right"
 }

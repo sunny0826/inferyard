@@ -191,18 +191,17 @@ func (s *viewState) hasActiveBenchmarkFlow() bool {
 }
 
 func (s *viewState) renderActiveFlowRow(c *ui.Context) {
-	t := tokens(c)
 	title := cmp.Or(s.model, tr(c, "dashboard.title"))
 	sub := joinParts(appendNonEmpty(nil, s.engine, tr(c, "benchmarks.badge.active_flow")))
 	compactListRowCard(c, "bench-active-flow", func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Leading: func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
-			Title:   title, Subtitle: sub,
+			Leading:        func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
+			Title:          title,
+			Subtitle:       sub,
+			MiddleTruncate: true,
 			Trailing: func() {
-				hCenter(c, t.Density.Tight, func() {
-					computeBackendBadge(c, s.engineComputeBackendByName(s.engine))
-					smBadge(c, tr(c, "benchmarks.badge.active_flow"), stateActive, badgeDot)
-				})
+				computeBackendBadge(c, s.engineComputeBackendByName(s.engine))
+				smBadge(c, tr(c, "benchmarks.badge.active_flow"), stateActive, badgeDot)
 			},
 			OnClick: func() { s.benchFlowOpen = true },
 		}
@@ -221,72 +220,20 @@ func (s *viewState) effectiveLiveTask(task core.RunTask) core.RunTask {
 func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.RunTask, lookup sweepRunLookup) {
 	t := tokens(c)
 	task = s.effectiveLiveTask(s.enrichTaskForDisplay(task))
-	title, sub, kind := benchmarkTaskTitle(c, task), s.benchmarkTaskSubtitle(c, task), runTaskStateKind(task)
-	engName := strings.TrimSpace(task.EngineName)
-	if task.ContextSpeed != nil && task.ContextSpeed.Engine != "" {
-		engName = task.ContextSpeed.Engine
-	}
+	title, sub := benchmarkTaskTitle(c, task), s.benchmarkTaskSubtitle(c, task)
+	engName := benchmarkTaskEngineName(task)
 	isLive := !terminal(task.State) && !task.Queued && task.State != "queued"
-	iconEngName := cmp.Or(engName, strings.TrimSpace(task.EngineFamily))
-	if iconEngName == "" && isLive && !s.remoteView() {
-		iconEngName = s.engine
-	}
-	liveProgress := -1.0
-	if isLive {
-		if task.ContextSpeed != nil && task.ContextSpeed.Stage == "measuring" {
-			liveProgress = float64(task.ContextSpeed.Completed) / 5
-		} else if prog := s.activeTaskProgress(task); prog != nil && prog.Total != nil && *prog.Total > 0 && (prog.Done > 0 || prog.CurrentCaseId != nil) {
-			liveProgress = progressValue(prog.Done, prog.Total)
-		}
-	}
+	iconEngName := s.benchmarkTaskIconEngine(task, engName, isLive)
+	liveProgress := s.benchmarkTaskLiveProgress(task, isLive)
 	sweepID, openedSweep := lookup.sweepIDForTask(task), false
 	compactListRowCard(c, "bench-task-"+task.TaskId, func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Leading: func() { engineIconBox(c, s.engineIconHint(iconEngName), 32, iconR) },
-			Title:   title, Subtitle: sub,
-			Trailing: func() {
-				hCenter(c, t.Density.Tight, func() {
-					taskBackend := task.Backend
-					if taskBackend == "" && engName != "" && (!s.remoteView() || task.Kind == "context_speed") {
-						taskBackend = s.engineComputeBackendByName(engName)
-					}
-					computeBackendBadge(c, taskBackend)
-					if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId) {
-						openedSweep = true
-						s.openSweepFromHistory(sweepID, false)
-					}
-					if task.Exclusivity != "" {
-						exclusivityBadge(c, task.Exclusivity)
-					}
-					smBadge(c, taskLabelFor(contextLocale(c), task), kind, badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
-				})
-			},
-			OnClick: func() {
-				if openedSweep || (!s.remoteView() && s.openedSweepID() != "") {
-					return
-				}
-				if task.Kind == "context_speed" {
-					if terminal(task.State) {
-						if s.remoteView() {
-							s.openRemoteSpeed(s.activeNodeID(), task)
-						} else {
-							s.openSpeed(task.TaskId)
-						}
-					} else {
-						w := s.ensureSpeedWorkspace()
-						if w.current == nil || w.current.id != task.TaskId {
-							cur := speedFromTask(task)
-							if s.remoteView() {
-								cur.nodeID = s.activeNodeID()
-							}
-							w.current = cur
-						}
-						s.benchFlowOpen = true
-					}
-					return
-				}
-				s.selectTask(task.TaskId)
-			},
+			Leading:        func() { engineIconBox(c, s.engineIconHint(iconEngName), 32, iconR) },
+			Title:          title,
+			Subtitle:       sub,
+			MiddleTruncate: true,
+			Trailing:       func() { s.renderBenchmarkTaskTrailing(c, task, engName, sweepID, &openedSweep) },
+			OnClick:        func() { s.handleBenchmarkTaskClick(task, openedSweep) },
 		}
 	}, func(_ float32) {
 		if isLive {
@@ -295,6 +242,77 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 			})
 		}
 	})
+}
+
+func benchmarkTaskEngineName(task core.RunTask) string {
+	if task.ContextSpeed != nil && task.ContextSpeed.Engine != "" {
+		return task.ContextSpeed.Engine
+	}
+	return strings.TrimSpace(task.EngineName)
+}
+
+func (s *viewState) benchmarkTaskIconEngine(task core.RunTask, engName string, isLive bool) string {
+	iconEngName := cmp.Or(engName, strings.TrimSpace(task.EngineFamily))
+	if iconEngName == "" && isLive && !s.remoteView() {
+		return s.engine
+	}
+	return iconEngName
+}
+
+func (s *viewState) benchmarkTaskLiveProgress(task core.RunTask, isLive bool) float64 {
+	if !isLive {
+		return -1.0
+	}
+	if task.ContextSpeed != nil && task.ContextSpeed.Stage == "measuring" {
+		return float64(task.ContextSpeed.Completed) / 5
+	}
+	if prog := s.activeTaskProgress(task); prog != nil && prog.Total != nil && *prog.Total > 0 && (prog.Done > 0 || prog.CurrentCaseId != nil) {
+		return progressValue(prog.Done, prog.Total)
+	}
+	return -1.0
+}
+
+func (s *viewState) renderBenchmarkTaskTrailing(c *ui.Context, task core.RunTask, engName, sweepID string, openedSweep *bool) {
+	taskBackend := task.Backend
+	if taskBackend == "" && engName != "" && (!s.remoteView() || task.Kind == "context_speed") {
+		taskBackend = s.engineComputeBackendByName(engName)
+	}
+	computeBackendBadge(c, taskBackend)
+	if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId) {
+		*openedSweep = true
+		s.openSweepFromHistory(sweepID, false)
+	}
+	if task.Exclusivity != "" {
+		exclusivityBadge(c, task.Exclusivity)
+	}
+	smBadge(c, taskLabelFor(contextLocale(c), task), runTaskStateKind(task), badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
+}
+
+func (s *viewState) handleBenchmarkTaskClick(task core.RunTask, openedSweep bool) {
+	if openedSweep || (!s.remoteView() && s.openedSweepID() != "") {
+		return
+	}
+	if task.Kind != "context_speed" {
+		s.selectTask(task.TaskId)
+		return
+	}
+	if terminal(task.State) {
+		if s.remoteView() {
+			s.openRemoteSpeed(s.activeNodeID(), task)
+			return
+		}
+		s.openSpeed(task.TaskId)
+		return
+	}
+	w := s.ensureSpeedWorkspace()
+	if w.current == nil || w.current.id != task.TaskId {
+		cur := speedFromTask(task)
+		if s.remoteView() {
+			cur.nodeID = s.activeNodeID()
+		}
+		w.current = cur
+	}
+	s.benchFlowOpen = true
 }
 
 func (s *viewState) benchmarkLiveProgressText(c *ui.Context, task core.RunTask) string {

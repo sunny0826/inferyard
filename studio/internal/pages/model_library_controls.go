@@ -82,9 +82,17 @@ func filterCatalogModels(entries []core.CatalogEntry, query string) []core.Catal
 
 func modelCardSearchControl(c *ui.Context, key string, query *string, placeholder string) {
 	t := tokens(c)
-	ui.Box(c.Key(key)).Width(236).MaxWidthPercent(100).Shrink(0).Children(func() {
+	phW, _ := c.MeasureText(0, ui.Span{Text: placeholder, Size: t.Type.Body})
+	targetW := max(float32(236), min(float32(340), phW+72))
+	host := ui.Box(c.Key(key)).Width(targetW).MaxWidthPercent(100).Shrink(0)
+	hostW := containerWidth(c, host, targetW)
+	activePlaceholder := placeholder
+	if hostW > 0 && phW+70 > hostW {
+		activePlaceholder = tr(c, "common.select.search_placeholder")
+	}
+	host.Children(func() {
 		box := studioTextBox(c, query, components.TextBoxOptions{LeadingIcon: remixicon.Search()}).
-			FillWidth().Placeholder(placeholder).Label(placeholder).
+			FillWidth().Placeholder(activePlaceholder).Label(placeholder).
 			Padding(c.Theme().Space(1.75), 30, c.Theme().Space(1.75), c.Theme().Space(8.5))
 		if box.Focused() && *query != "" && box.Shortcut(0, ui.KeyEscape) {
 			*query = ""
@@ -119,6 +127,35 @@ func modelCardSearchNoMatch(c *ui.Context, onClear func()) {
 	})
 }
 
+func paginationPageWindow(cur, total int) []int {
+	if total <= 7 {
+		pages := make([]int, total)
+		for i := range total {
+			pages[i] = i
+		}
+		return pages
+	}
+	start, end := max(1, cur-1), min(total-2, cur+1)
+	if cur <= 2 {
+		start, end = 1, 3
+	} else if cur >= total-3 {
+		start, end = total-4, total-2
+	}
+	pages := make([]int, 0, 7)
+	pages = append(pages, 0)
+	if start > 1 {
+		pages = append(pages, -1)
+	}
+	for i := start; i <= end; i++ {
+		pages = append(pages, i)
+	}
+	if end < total-2 {
+		pages = append(pages, -1)
+	}
+	pages = append(pages, total-1)
+	return pages
+}
+
 func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, totalCount int) {
 	collapseReveal(c, key+"-wrap", totalPages > 1, 0, func() {
 		t := tokens(c)
@@ -131,10 +168,17 @@ func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, to
 			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 				compactPaginationIconButton(c, remixicon.ArrowLeft, tr(c, "models.pagination.prev")).
 					Label(tr(c, "models.pagination.prev") + " · " + sectionScope).Disabled(cur == 0).OnClick(func() { *page = cur - 1 })
-				for idx := range totalPages {
+				for slotIdx, idx := range paginationPageWindow(cur, totalPages) {
+					if idx < 0 {
+						ui.Box(c.Key(key+"-ell-"+strconv.Itoa(slotIdx))).MinWidth(18).MinHeight(t.Control.SM).
+							AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							ui.Text(c, "…").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+						})
+						continue
+					}
 					active := idx == cur
-					btn := ui.Box(c.Key(key + "-p-" + strconv.Itoa(idx))).Width(t.Control.SM).Height(t.Control.SM).
-						Radius(t.Radius.SM).AlignItems(ui.Center).Justify(ui.Center).
+					btn := ui.Box(c.Key(key+"-p-"+strconv.Itoa(idx))).MinWidth(t.Control.SM).MinHeight(t.Control.SM).
+						Padding(0, 6).Radius(t.Radius.SM).AlignItems(ui.Center).Justify(ui.Center).
 						Role(ui.RoleButton).Focusable().AccessSelected(active).
 						Label(trf(c, "models.pagination.page_btn_label", "page", idx+1) + " · " + sectionScope)
 					fg := t.Color.FgPrimary
@@ -283,18 +327,21 @@ func (s *viewState) renderDirHoverPopover(c *ui.Context, anchor ui.Element, st *
 
 func (s *viewState) renderDirHoverOpenRow(c *ui.Context, st *dirHoverPopoverState, name string, innerR float32) {
 	t := tokens(c)
+	openLabel := tr(c, "models.card.open_dir_action")
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle.Alpha(0.75))
-	openRow := ui.Row(c).FillWidth().Height(30).Padding(0, 8).AlignItems(ui.Center).Gap(t.Density.Row).Radius(innerR).
+	openRow := ui.Row(c).FillWidth().MinWidth(0).MinHeight(30).Padding(4, 8).AlignItems(ui.Center).Gap(t.Density.Row).Radius(innerR).
 		Role(ui.RoleButton).Focusable().Label(trf(c, "models.action.open_dir_label", "name", name)).Disabled(s.busy)
 	hovered := !s.busy && openRow.Hovered()
+	var txtEl ui.Element
 	applyHoverPressBg(openRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, s.busy).Children(func() {
-		components.Icon(c, remixicon.FolderOpen).Size(14, 14).TextColor(t.Color.Accent)
-		ui.Text(c, tr(c, "models.card.open_dir_action")).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).Grow(1).SingleLine()
-		arrow := components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).TextColor(t.Color.FgTertiary)
+		components.Icon(c, remixicon.FolderOpen).Size(14, 14).Shrink(0).TextColor(t.Color.Accent)
+		txtEl = ui.Text(c, openLabel).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+		arrow := components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
 		if hovered && !c.Preferences().ReduceMotion {
 			arrow.Translate(1.5, -1.5)
 		}
 	})
+	tooltipOnParentIfTruncated(c, openRow, txtEl, openLabel, t.Type.Caption, 700)
 	if openRow.Clicked() {
 		st.open, st.pinned = false, false
 		s.revealAsset("model", name)

@@ -240,13 +240,13 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 		engineIconBox(c, engineFamilyTitle(eng.Family, eng.Name)+" "+eng.Family, 34, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(func() {
 			hWrapCenter(c, t.Density.Row, func() {
-				ui.Text(c, eng.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+				truncTextMiddle(c, eng.Name, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 				inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(eligMinW)
 				for _, part := range metaParts {
 					inlineBadge(c, part, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				}
 				s.renderEngineUpdateBadge(c, eng)
-			})
+			}).MinWidth(0)
 			secondaryCaption(c, s.engineStateLine(eng))
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {

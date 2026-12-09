@@ -73,12 +73,19 @@ func TabularSampleWidth(c *ui.Context, sample string, size float32, weight int) 
 }
 
 func KVLabelWidth(c *ui.Context) float32 {
-	w, _ := c.Size()
-	base := max(float32(140), float32(math.Ceil(float64(c.Theme().Rem(12)))))
-	if w > 0 && w < 720 {
-		return min(base, 148)
+	return KVLabelWidthFor(c, EstimatedContentWidth(c))
+}
+
+func KVLabelWidthFor(c *ui.Context, containerW float32) float32 {
+	base := max(float32(124), float32(math.Ceil(float64(c.Theme().Rem(11)))))
+	if containerW > 0 {
+		capW := containerW * 0.34
+		if containerW < 440 {
+			capW = min(capW, 128)
+		}
+		return max(float32(88), min(base, capW))
 	}
-	return min(base, 200)
+	return min(base, 188)
 }
 
 const (

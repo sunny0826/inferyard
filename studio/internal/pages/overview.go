@@ -82,34 +82,28 @@ func (s *viewState) openOverviewHardwareDetails() {
 	s.libraryHwExpanded = true
 }
 
-func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
-	t := tokens(c)
-	rec, reg, dev := s.activeStarterRecommendation(), s.activeRegistry(), s.activeDevice()
-	snapshot, parseErr := parseDeviceSnapshot(dev.Snapshot)
-	nodeID := s.activeNodeID()
+type overviewHardwareStripInfo struct {
+	title, hwHint, statusText, subText string
+	statusKind                         stateKind
+	refreshing, canExpandDetails       bool
+	snapshot, remoteHW                 deviceObject
+	parseErr                           error
+}
 
-	title := s.starterHardwareSummary(rec)
-	if isRemote {
-		title = cmp.Or(s.nodeHardwareLabel(c, node), title)
-		if reg.DiskFreeBytes != nil {
-			title = joinParts(appendNonEmpty(nil, title, trf(c, "nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*reg.DiskFreeBytes))))
-		}
-	}
-	title = cmp.Or(title, s.hardwareCompactSummary(c, snapshot, parseErr))
-	hwHint := cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), title)
-
-	assets := registryTaskAssets(reg)
-	refreshing := !isRemote && s.device.Refreshing
-	statusText, statusKind := tr(c, "overview.hw.ready_to_pick"), stateInfo
+func overviewHardwareStatus(c *ui.Context, isRemote, online, refreshing bool, assets taskAssets) (string, stateKind) {
 	switch {
-	case isRemote && !node.Online:
-		statusText, statusKind = tr(c, "nodes.lib.hw_cached"), stateNeutral
+	case isRemote && !online:
+		return tr(c, "nodes.lib.hw_cached"), stateNeutral
 	case assets.engine && assets.model:
-		statusText, statusKind = tr(c, "library.hw.ready"), stateSuccess
+		return tr(c, "library.hw.ready"), stateSuccess
 	case refreshing:
-		statusText, statusKind = tr(c, "downloads.starter.badge.detecting"), stateActive
+		return tr(c, "downloads.starter.badge.detecting"), stateActive
+	default:
+		return tr(c, "overview.hw.ready_to_pick"), stateInfo
 	}
+}
 
+func overviewHardwareSubText(c *ui.Context, reg core.Registry) string {
 	var subParts []string
 	if len(reg.Models) > 0 {
 		subParts = append(subParts, trf(c, "overview.hw.models_count", "count", len(reg.Models)))
@@ -120,43 +114,81 @@ func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node cor
 	if len(subParts) == 0 {
 		subParts = append(subParts, tr(c, "overview.hw.empty_hint"))
 	}
+	return strings.Join(subParts, " · ")
+}
 
+func (s *viewState) resolveOverviewHardwareStripInfo(c *ui.Context, isRemote bool, node core.NodeSnapshot) overviewHardwareStripInfo {
+	rec, reg, dev := s.activeStarterRecommendation(), s.activeRegistry(), s.activeDevice()
+	snapshot, parseErr := parseDeviceSnapshot(dev.Snapshot)
+	title := s.starterHardwareSummary(rec)
+	if isRemote {
+		title = cmp.Or(s.nodeHardwareLabel(c, node), title)
+		if reg.DiskFreeBytes != nil {
+			title = joinParts(appendNonEmpty(nil, title, trf(c, "nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*reg.DiskFreeBytes))))
+		}
+	}
+	title = cmp.Or(title, s.hardwareCompactSummary(c, snapshot, parseErr))
+	refreshing := !isRemote && s.device.Refreshing
+	statusText, statusKind := overviewHardwareStatus(c, isRemote, node.Online, refreshing, registryTaskAssets(reg))
 	remoteHW := nodeHardware(snapshot)
-	canExpandDetails := !isRemote || (len(remoteHW) > 0 && parseErr == nil)
-	expanded := canExpandDetails && s.overviewHwExpanded
-	statusStyle := pick(refreshing, badgeDot, badgeSoft)
+	return overviewHardwareStripInfo{
+		title:            title,
+		hwHint:           cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), title),
+		statusText:       statusText,
+		statusKind:       statusKind,
+		subText:          overviewHardwareSubText(c, reg),
+		refreshing:       refreshing,
+		canExpandDetails: !isRemote || (len(remoteHW) > 0 && parseErr == nil),
+		snapshot:         snapshot,
+		remoteHW:         remoteHW,
+		parseErr:         parseErr,
+	}
+}
 
+func (s *viewState) renderOverviewHardwareStripRow(c *ui.Context, isRemote bool, node core.NodeSnapshot, info overviewHardwareStripInfo, expanded bool) {
+	t := tokens(c)
+	statusStyle := pick(info.refreshing, badgeDot, badgeSoft)
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+		ui.Box(c).Size(36, 36).Shrink(0).Radius(t.Radius.Control).
+			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			renderBrandHardwareIcon(c, info.hwHint, 18, remixicon.Cpu, t.Color.Accent)
+		})
+		hwCol := ui.Column(c).Grow(1).MinWidth(180).MaxWidthPercent(100).Gap(3)
+		tightHw := compactForWidth(c, containerWidth(c, hwCol, 0), 340)
+		hwCol.Children(func() {
+			hWrap(c, t.Density.Row, func() {
+				truncTextMiddle(c, info.title, t.Type.Body, 700, t.Color.FgPrimary, true).Shrink(1)
+				adaptiveStatusBadge(c, info.statusText, info.statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: info.refreshing}, tightHw)
+			}).MinWidth(0)
+			subEl := ui.Text(c, info.subText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).MaxLines(2)
+			studioTooltipIfTruncated(c, subEl, info.subText, info.subText, t.Type.Caption, false)
+		})
+		studioTooltipGroup(c, ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+			if isRemote {
+				outlineButton(c, tr(c, "nodes.action.config")).OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
+			}
+			if info.canExpandDetails {
+				chev := pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)
+				if trailingIconButton(c, components.ButtonOutline, tr(c, "downloads.starter.device_details"), chev).Expanded(expanded).Clicked() {
+					s.overviewHwExpanded = !s.overviewHwExpanded
+				}
+			}
+		})
+	})
+}
+
+func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
+	t := tokens(c)
+	nodeID := s.activeNodeID()
+	info := s.resolveOverviewHardwareStripInfo(c, isRemote, node)
+	expanded := info.canExpandDetails && s.overviewHwExpanded
 	applyMaterial(c, ui.Column(c.Key("overview-hw-strip")).FillWidth().Gap(0).
 		Padding(12, t.Card.PaddingX), materialCard).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
-			ui.Box(c).Size(36, 36).Shrink(0).Radius(t.Radius.Control).
-				Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				renderBrandHardwareIcon(c, hwHint, 18, remixicon.Cpu, t.Color.Accent)
-			})
-			ui.Column(c).Grow(1).MinWidth(200).Gap(3).Children(func() {
-				hRow(c, t.Density.Row, func() {
-					truncText(c, title, t.Type.Body, 700, t.Color.FgPrimary, true).TruncateMiddle()
-					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: refreshing})
-				}).MinWidth(0)
-				truncText(c, strings.Join(subParts, " · "), t.Type.Caption, 400, t.Color.FgSecondary, true)
-			})
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-				if isRemote {
-					outlineButton(c, tr(c, "nodes.action.config")).OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
-				}
-				if canExpandDetails {
-					chev := pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)
-					if trailingIconButton(c, components.ButtonOutline, tr(c, "downloads.starter.device_details"), chev).Expanded(expanded).Clicked() {
-						s.overviewHwExpanded = !s.overviewHwExpanded
-					}
-				}
-			})
-		})
-
+		s.renderOverviewHardwareStripRow(c, isRemote, node, info, expanded)
 		collapseReveal(c, "overview-hw-details-"+nodeID, expanded, 0, func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack, 0, 0, 0).Children(func() {
-				s.renderOverviewHardwareDetails(c, isRemote, snapshot, remoteHW, parseErr)
+				s.renderOverviewHardwareDetails(c, isRemote, info.snapshot, info.remoteHW, info.parseErr)
 			})
 		})
 	})

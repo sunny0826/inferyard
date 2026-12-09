@@ -73,8 +73,8 @@ func (s *viewState) destructiveActionWithTrigger(c *ui.Context, option destructi
 		}
 		panel.Width(c.Theme().Space(78)).MaxWidthPercent(100).Label(option.prompt)
 		popoverBody(c, panel, func() {
-			ui.Column(c).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, option.prompt)
+			ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Row).Children(func() {
+				prettyText(c, option.prompt).MinWidth(0)
 				ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 					if button(c, destructiveDismissLabel(c, option)).AlignSelf(ui.Start).Clicked() {
 						open = false

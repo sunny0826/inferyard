@@ -19,14 +19,15 @@ type validatedFieldOptions struct {
 }
 
 type listRowOptions struct {
-	Leading   func()
-	Title     string
-	Subtitle  string
-	Trailing  func()
-	Radius    float32
-	Selected  bool
-	BoldTitle bool
-	OnClick   func()
+	Leading        func()
+	Title          string
+	Subtitle       string
+	Trailing       func()
+	Radius         float32
+	Selected       bool
+	BoldTitle      bool
+	MiddleTruncate bool
+	OnClick        func()
 }
 
 func studioTextBox(c *ui.Context, value *string, opts ...components.TextBoxOptions) ui.Element {
@@ -85,59 +86,76 @@ func (s *viewState) pageUnderlineTabs(c *ui.Context, selected *int, labels ...st
 
 func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick func(), labels ...string) ui.TabsParts {
 	theme := c.Theme()
-	t := tokens(c)
-	tabs := ui.TabsBase(c, selected, len(labels))
-	tabs.List.Gap(theme.Space(1))
-	if len(labels) > 0 {
-		tabs.List.Label(strings.Join(labels, " / "))
-	}
+	var tabs ui.TabsParts
 	var active ui.Element
-	tabs.List.Children(func() {
-		for i, label := range labels {
-			tab := tabs.Tab(i).Shrink(0).Padding(theme.Space(2), theme.Space(3)).FocusRing(false)
-			on := i == *selected
-			if on && onActiveClick != nil && tab.Clicked() {
-				onActiveClick()
-			}
-			fg := t.Color.FgSecondary
-			if on {
-				fg = t.Color.FgPrimary
-				active = tab
-			}
-			tab.TextColor(fg)
-			focus := tab.FocusVisible()
-			tab.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				if focus {
-					p.FocusRing(r, [4]float32{t.Radius.Control, t.Radius.Control, t.Radius.Control, t.Radius.Control})
+	stripKey := "tabs-" + strings.Join(labels, "|")
+	stripHost := horizontalFadeStrip(c, stripKey, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+		tabs = ui.TabsBase(c, selected, len(labels))
+		tabs.List.Shrink(0).Gap(theme.Space(1))
+		if len(labels) > 0 {
+			tabs.List.Label(strings.Join(labels, " / "))
+		}
+		tabs.List.Children(func() {
+			for i, label := range labels {
+				on := i == *selected
+				tab := renderUnderlineTabItem(c, tabs.Tab(i), label, on, onActiveClick)
+				if on {
+					active = tab
 				}
-			})
-			tab.AlignItems(ui.Center).Gap(theme.Space(1.5)).Children(func() {
-				components.Text(c, label).TextColor(fg).SingleLine()
-			})
+			}
+		})
+		if len(labels) > 0 {
+			attachUnderlineTabIndicator(c, tabs.List, active)
 		}
 	})
-	if len(labels) > 0 {
-		var lastBounds ui.Rect
-		var hasBounds bool
-		tabs.List.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if active.Valid() {
-				lastBounds = active.LayoutBounds()
-				hasBounds = true
-			}
-			if !hasBounds {
-				return
-			}
-			in, h := theme.Space(1.5), theme.Space(0.5)
-			x, w := lastBounds.X-r.X+in, max(0, lastBounds.W-2*in)
-			if tabs.List.Valid() && motionAnimated(c) {
-				dur := motionDuration(c, tabIndicatorDuration)
-				x = tabs.List.Animate("indicator-x", x, dur)
-				w = tabs.List.Animate("indicator-width", w, dur)
-			}
-			p.Fill(ui.Rect{X: r.X + x, Y: lastBounds.Y + lastBounds.H - h, W: w, H: h}, t.Color.Accent, h/2)
-		})
-	}
+	ensureSelectedVisible(stripHost, tabs.List, active, "tabs-last-sel", *selected)
 	return tabs
+}
+
+func renderUnderlineTabItem(c *ui.Context, tab ui.Element, label string, on bool, onActiveClick func()) ui.Element {
+	theme, t := c.Theme(), tokens(c)
+	tab.Shrink(0).Padding(theme.Space(2), theme.Space(3)).FocusRing(false)
+	if on && onActiveClick != nil && tab.Clicked() {
+		onActiveClick()
+	}
+	fg := t.Color.FgSecondary
+	if on {
+		fg = t.Color.FgPrimary
+	}
+	tab.TextColor(fg)
+	focus := tab.FocusVisible()
+	tab.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if focus {
+			p.FocusRing(r, [4]float32{t.Radius.Control, t.Radius.Control, t.Radius.Control, t.Radius.Control})
+		}
+	})
+	tab.AlignItems(ui.Center).Gap(theme.Space(1.5)).Children(func() {
+		components.Text(c, label).TextColor(fg).SingleLine()
+	})
+	return tab
+}
+
+func attachUnderlineTabIndicator(c *ui.Context, list, active ui.Element) {
+	theme, t := c.Theme(), tokens(c)
+	var lastBounds ui.Rect
+	var hasBounds bool
+	list.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if active.Valid() {
+			lastBounds = active.LayoutBounds()
+			hasBounds = true
+		}
+		if !hasBounds {
+			return
+		}
+		in, h := theme.Space(1.5), theme.Space(0.5)
+		x, w := lastBounds.X-r.X+in, max(0, lastBounds.W-2*in)
+		if list.Valid() && motionAnimated(c) {
+			dur := motionDuration(c, tabIndicatorDuration)
+			x = list.Animate("indicator-x", x, dur)
+			w = list.Animate("indicator-width", w, dur)
+		}
+		p.Fill(ui.Rect{X: r.X + x, Y: lastBounds.Y + lastBounds.H - h, W: w, H: h}, t.Color.Accent, h/2)
+	})
 }
 
 func validatedField(c *ui.Context, opts validatedFieldOptions) ui.Element {
@@ -197,8 +215,10 @@ func listRow(c *ui.Context, opts listRowOptions) ui.Element {
 	if radius <= 0 {
 		radius = concentricRadius(t.Radius.Inset, t.Density.Tight)
 	}
-	row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(t.Density.Row, t.Density.Stack).Radius(radius).Label(opts.Title)
+	rowW := containerWidth(c, row, 0)
+	wrapTrailing := opts.Trailing != nil && compactForWidth(c, rowW, 560)
 	switch {
 	case opts.Selected:
 		row.Background(t.Color.AccentSelection)
@@ -213,19 +233,40 @@ func listRow(c *ui.Context, opts listRowOptions) ui.Element {
 		if opts.Leading != nil {
 			opts.Leading()
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
-			titleEl = ui.Text(c, opts.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-			if opts.Selected || opts.BoldTitle {
-				titleEl.Bold()
-			}
-			if opts.Subtitle != "" {
-				subEl = ui.Text(c, opts.Subtitle).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			titleEl, subEl = renderListRowTextColumn(c, opts, wrapTrailing)
+			if opts.Trailing != nil {
+				ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(opts.Trailing)
 			}
 		})
-		if opts.Trailing != nil {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(opts.Trailing)
+	})
+	attachListRowTooltips(c, row, titleEl, subEl, opts)
+	return row
+}
+
+func renderListRowTextColumn(c *ui.Context, opts listRowOptions, wrapTrailing bool) (titleEl, subEl ui.Element) {
+	t := tokens(c)
+	minTitleW := pick(wrapTrailing, float32(180), float32(140))
+	ui.Column(c).Grow(1).MinWidth(minTitleW).Gap(t.Density.Hairline).Children(func() {
+		titleEl = ui.Text(c, opts.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+		if opts.MiddleTruncate {
+			titleEl.TruncateMiddle()
+		}
+		if opts.Selected || opts.BoldTitle {
+			titleEl.Bold()
+		}
+		if opts.Subtitle != "" {
+			subEl = ui.Text(c, opts.Subtitle).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			if opts.MiddleTruncate {
+				subEl.TruncateMiddle()
+			}
 		}
 	})
+	return titleEl, subEl
+}
+
+func attachListRowTooltips(c *ui.Context, row, titleEl, subEl ui.Element, opts listRowOptions) {
+	t := tokens(c)
 	titleWeight := 400
 	if opts.Selected || opts.BoldTitle {
 		titleWeight = 700
@@ -241,13 +282,12 @@ func listRow(c *ui.Context, opts listRowOptions) ui.Element {
 		if len(tips) > 0 {
 			studioTooltip(c, row, strings.Join(tips, "\n"))
 		}
-	} else {
-		studioTooltipIfTruncated(c, titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight >= 700)
-		if opts.Subtitle != "" {
-			studioTooltipIfTruncated(c, subEl, opts.Subtitle, opts.Subtitle, t.Type.Caption, false)
-		}
+		return
 	}
-	return row
+	studioTooltipIfTruncated(c, titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight >= 700)
+	if opts.Subtitle != "" {
+		studioTooltipIfTruncated(c, subEl, opts.Subtitle, opts.Subtitle, t.Type.Caption, false)
+	}
 }
 
 func renderKeyValueRow(c *ui.Context, key, value string, tabular, singleLinePath bool) {
@@ -256,21 +296,24 @@ func renderKeyValueRow(c *ui.Context, key, value string, tabular, singleLinePath
 	if singleLinePath {
 		align = ui.Center
 	}
-	ui.Row(c).FillWidth().AlignItems(align).Gap(t.Density.Section).
-		Padding(t.Density.Tight, 0).Children(func() {
-		ui.Box(c).Width(kvLabelWidth(c)).Shrink(0).Children(func() {
+	row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(align).Gap(t.Density.Section).
+		Padding(t.Density.Tight, 0)
+	rowW := containerWidth(c, row, 0)
+	labelW := kvLabelWidthFor(c, rowW)
+	row.Children(func() {
+		ui.Box(c).Width(labelW).Shrink(0).Children(func() {
 			ui.Text(c, key).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
 		display, valColor := value, t.Color.FgPrimary
 		if display == "" {
 			display, valColor = tr(c, "common.missing"), t.Color.FgTertiary
 		}
-		val := ui.Text(c, display).FontSize(t.Type.Body).TextColor(valColor).Grow(1).MinWidth(0).Selectable()
+		val := ui.Text(c, display).FontSize(t.Type.Body).TextColor(valColor).Grow(1).MinWidth(140).Selectable()
 		if tabular {
 			val.FontFeatures("tnum")
 		}
 		if singleLinePath {
-			val.SingleLine().TruncateMiddle()
+			val.MinWidth(0).SingleLine().TruncateMiddle()
 			if value != "" {
 				studioTooltipIfTruncated(c, val, display, value, t.Type.Body, false)
 			}

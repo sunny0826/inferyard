@@ -199,9 +199,11 @@ func (s *viewState) environmentStrip(c *ui.Context) {
 
 func (s *viewState) renderEnvStepsRow(c *ui.Context, steps []core.SetupStep) {
 	t := tokens(c)
-	ui.Row(c.Key("env-steps-row")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+	row := ui.Row(c.Key("env-steps-row")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight)
+	showChevrons := !compactForWidth(c, containerWidth(c, row, 0), 560)
+	row.Children(func() {
 		for i, step := range steps {
-			if i > 0 {
+			if i > 0 && showChevrons {
 				components.Icon(c, remixicon.ChevronRight).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 			}
 			s.renderEnvStepChip(c, step)
@@ -223,7 +225,14 @@ func (s *viewState) renderEnvStepChip(c *ui.Context, step core.SetupStep) {
 		sc := stateScale(c, stateDanger)
 		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
 	}
-	pill := ui.Row(c.Key("env-step-"+string(step.ID))).AlignItems(ui.Center).Gap(5).
+	label := envStepLabel(c, step.ID)
+	weight := pick(step.Status == core.StepRunning || step.Status == core.StepFailed, 600, 500)
+	summary := ""
+	if step.ID == core.StepCLI && step.Summary != "" {
+		summary = step.Summary
+	}
+	var labelEl, sumEl ui.Element
+	pill := ui.Row(c.Key("env-step-"+string(step.ID))).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(5).
 		Padding(4, 9).Radius(t.Radius.Control).Background(bg).Border(1, border)
 	pill.Children(func() {
 		switch step.Status {
@@ -234,13 +243,21 @@ func (s *viewState) renderEnvStepChip(c *ui.Context, step core.SetupStep) {
 		case core.StepFailed:
 			components.Icon(c, remixicon.CircleAlert).Size(12, 12).Shrink(0).TextColor(fg).Role(ui.RoleNone)
 		default:
-			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(t.Color.FgTertiary)
+			ui.Box(c).Size(6, 6).Shrink(0).Radius(t.Radius.Full).Background(t.Color.FgTertiary)
 		}
-		ui.Text(c, envStepLabel(c, step.ID)).FontSize(t.Type.Caption).FontWeight(pick(step.Status == core.StepRunning || step.Status == core.StepFailed, 600, 500)).TextColor(fg).SingleLine()
-		if step.ID == core.StepCLI && step.Summary != "" {
-			ui.Text(c, step.Summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+		labelEl = ui.Text(c, label).FontSize(t.Type.Caption).FontWeight(weight).TextColor(fg).MinWidth(0).SingleLine()
+		if summary != "" {
+			sumEl = ui.Text(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine().TruncateMiddle()
 		}
 	})
+	if summary != "" {
+		tooltipOnParentIfAnyTruncated(c, pill,
+			truncatedTextCandidate{el: labelEl, text: label, size: t.Type.Caption, weight: weight},
+			truncatedTextCandidate{el: sumEl, text: summary, size: t.Type.Caption, weight: 400},
+		)
+	} else {
+		tooltipOnParentIfTruncated(c, pill, labelEl, label, t.Type.Caption, weight)
+	}
 }
 
 func (s *viewState) renderEnvErrorDetail(c *ui.Context, apiErr *core.ApiError) {
@@ -356,9 +373,9 @@ func (s *viewState) sidebarEnvironmentRow(c *ui.Context) {
 					hRow(c, t.Density.Tight, func() {
 						s.renderEnvStepChip(c, step)
 						if step.Detail != "" {
-							truncText(c, step.Detail, t.Type.Caption, 400, t.Color.FgSecondary, true)
+							truncText(c, step.Detail, t.Type.Caption, 400, t.Color.FgSecondary, true).Grow(1)
 						}
-					})
+					}).MinWidth(0)
 				}
 				hWrap(c, t.Density.Tight, func() {
 					if running && st.Cancelable {

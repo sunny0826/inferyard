@@ -164,9 +164,7 @@ func (s *viewState) compatibleEndpointView(c *ui.Context, service inferyard.Disc
 			ui.Text(c, human(*endpoint.Reason))
 		}
 		componentFold(c, trf(c, "engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
-			for _, model := range endpoint.Models {
-				ui.Text(c, displayName(model))
-			}
+			renderDiscoveredModelIDList(c, fmt.Sprintf("compat-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, tokens(c).Type.Body)
 		})
 		if bindable {
 			button(c, tr(c, "engine.discovery.bind")).Disabled(s.busy || s.discovering || !s.bindingPhase()).
@@ -211,12 +209,14 @@ func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.
 			engineIconBox(c, name, 32, innerR)
 			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
 				hWrapCenter(c, t.Density.Row, func() {
-					ui.Text(c, name).Bold().FontSize(t.Type.Section).SingleLine()
-					tertiaryCaption(c, tr(c, "services.discovered.external_badge")+" · "+trf(c, "common.models_count", "count", len(endpoint.Models))).SingleLine()
-				})
-				captionNum(c, fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL))
+					truncTextMiddle(c, name, t.Type.Section, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
+					extLabel := tr(c, "services.discovered.external_badge") + " · " + trf(c, "common.models_count", "count", len(endpoint.Models))
+					extEl := tertiaryCaption(c, extLabel).MinWidth(0).MaxWidthPercent(100).SingleLine()
+					studioTooltipIfTruncated(c, extEl, extLabel, extLabel, t.Type.Caption, false)
+				}).MinWidth(0)
+				captionNum(c, fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL)).MinWidth(0)
 			})
-			studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 				if hasValidURL {
 					outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).OnClick(func() { s.copyEngineEndpoint(c, validURL) })
 					tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "common.usage_examples")).OnClick(func() {
@@ -236,10 +236,24 @@ func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.
 		})
 		if len(endpoint.Models) > 0 {
 			componentFold(c, trf(c, "engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
-				for _, model := range endpoint.Models {
-					ui.Text(c, displayName(model)).FontSize(t.Type.Caption)
-				}
+				renderDiscoveredModelIDList(c, fmt.Sprintf("disc-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, t.Type.Caption)
 			})
 		}
 	})
+}
+
+func renderDiscoveredModelIDList(c *ui.Context, key string, models []string, fontSize float32) {
+	t := tokens(c)
+	renderList := func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
+			for _, model := range models {
+				truncTextMiddle(c, model, fontSize, 400, t.Color.FgPrimary, false).Selectable()
+			}
+		})
+	}
+	if len(models) > 8 {
+		verticalFadeScroll(c, key, 220, tr(c, "nav.models"), renderList)
+		return
+	}
+	renderList()
 }

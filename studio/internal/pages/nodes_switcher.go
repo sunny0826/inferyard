@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -129,10 +130,11 @@ func (s *viewState) formatNodeAgo(c *ui.Context, ts time.Time) string {
 	}
 }
 
-func renderHardwareCaptionLine(c *ui.Context, gpuHint, text string, withTooltip bool) {
+func renderHardwareCaptionLine(c *ui.Context, gpuHint, text string, withTooltip bool) ui.Element {
 	t := tokens(c)
+	var el ui.Element
 	renderText := func(grow bool) {
-		el := ui.Text(c, text).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+		el = ui.Text(c, text).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 		if grow {
 			el.Grow(1)
 		}
@@ -145,9 +147,39 @@ func renderHardwareCaptionLine(c *ui.Context, gpuHint, text string, withTooltip 
 			renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
 			renderText(true)
 		}).MinWidth(0)
-		return
+		return el
 	}
 	renderText(false)
+	return el
+}
+
+type truncatedTextCandidate struct {
+	el     ui.Element
+	text   string
+	size   float32
+	weight int
+}
+
+func tooltipOnParentIfAnyTruncated(c *ui.Context, parent ui.Element, items ...truncatedTextCandidate) {
+	if !parent.Valid() {
+		return
+	}
+	var parts []string
+	for _, it := range items {
+		if it.text != "" && design.ElementTextTruncated(c, it.el, it.text, it.text, it.size, it.weight) {
+			parts = append(parts, it.text)
+		}
+	}
+	if len(parts) == 0 {
+		return
+	}
+	tip := strings.Join(parts, "\n")
+	parent.Description(tip)
+	design.TooltipVisualStyled(c, parent, tip, design.TooltipStyleOptions{
+		FontSize:   tokens(c).Type.Caption,
+		AlignStart: true,
+		ShowArrow:  true,
+	})
 }
 
 func nodeSwitcherGhostBtn(c *ui.Context, tip, name string, disabled bool, content func(b ui.Element)) ui.Element {
@@ -159,6 +191,58 @@ func nodeSwitcherGhostBtn(c *ui.Context, tip, name string, disabled bool, conten
 	return b
 }
 
+func (s *viewState) renderNodeSwitcherTrigger(c *ui.Context, active core.NodeSnapshot) ui.Element {
+	t := tokens(c)
+	activeChecking := s.nodeChecking(active.Record.NodeID)
+	dotKind := nodeDotKind(activeChecking, active.Online)
+	activeName := s.nodeName(c, active)
+	activeHW := s.nodeHardwareLabel(c, active)
+	trigger := ui.Row(c.Key("node-switcher-trigger")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
+		Background(t.Color.Surface).Border(1, t.Color.BorderDefault).
+		Role(ui.RolePopUpButton).Focusable().Expanded(s.nodes.switcherOpen).
+		Label(tr(c, "nodes.switcher.list_aria")).Value(activeName)
+	if trigger.Pressed() {
+		trigger.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
+	} else if trigger.Hovered() || s.nodes.switcherOpen {
+		trigger.Border(1, t.Color.BorderStrong)
+	}
+	if trigger.Clicked() {
+		next := !s.nodes.switcherOpen
+		s.closeSidebarPopoversExcept(nil)
+		s.nodes.switcherOpen = next
+	}
+	var nameEl, hwEl ui.Element
+	trigger.Children(func() {
+		vGrow(c, 2, func() {
+			hRow(c, t.Density.Tight, func() {
+				ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					if activeChecking {
+						dotLoader(c, dots.PatternRadar, 12, stateColor(c, stateActive), "")
+					} else {
+						ui.Box(c).Size(7, 7).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
+					}
+				})
+				ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					renderBrandOSIcon(c, nodeOSHint(active), 13, t.Color.FgSecondary)
+				})
+				nameEl = ui.Text(c, activeName).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+			}).MinWidth(0)
+			ui.Box(c).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).Children(func() {
+				if activeHW != "" {
+					hwEl = renderHardwareCaptionLine(c, distinctNodeGPUHint(active, activeHW), activeHW, false)
+				}
+			})
+		})
+		components.Icon(c, pick(s.nodes.switcherOpen, remixicon.ChevronUp, remixicon.ChevronDown)).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+	})
+	tooltipOnParentIfAnyTruncated(c, trigger,
+		truncatedTextCandidate{el: nameEl, text: activeName, size: t.Type.Body, weight: 700},
+		truncatedTextCandidate{el: hwEl, text: activeHW, size: t.Type.Caption, weight: 400},
+	)
+	return trigger
+}
+
 func (s *viewState) nodeSwitcher(c *ui.Context) {
 	t := tokens(c)
 	active := s.activeNode()
@@ -166,9 +250,6 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 	if len(nodes) == 0 {
 		nodes = []core.NodeSnapshot{active}
 	}
-	activeChecking := s.nodeChecking(active.Record.NodeID)
-	dotKind := nodeDotKind(activeChecking, active.Online)
-
 	vStack(c, t.Density.Hairline, func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, t.Density.Tight).Gap(t.Density.Tight), func() {
 			ui.Text(c, tr(c, "nodes.switcher.label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
@@ -177,46 +258,7 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 			iconButton(c, remixicon.Plus, tr(c, "nodes.dialog.title"), components.IconButtonCompact).Size(24, 24).Padding(0).
 				OnClick(func() { s.nodes.switcherOpen = false; s.openAddNodeDialog() })
 		})
-
-		trigger := ui.Row(c.Key("node-switcher-trigger")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).
-			Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
-			Background(t.Color.Surface).Border(1, t.Color.BorderDefault).
-			Role(ui.RolePopUpButton).Focusable().Expanded(s.nodes.switcherOpen).
-			Label(tr(c, "nodes.switcher.list_aria")).Value(s.nodeName(c, active))
-		if trigger.Pressed() {
-			trigger.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
-		} else if trigger.Hovered() || s.nodes.switcherOpen {
-			trigger.Border(1, t.Color.BorderStrong)
-		}
-		if trigger.Clicked() {
-			next := !s.nodes.switcherOpen
-			s.closeSidebarPopoversExcept(nil)
-			s.nodes.switcherOpen = next
-		}
-		trigger.Children(func() {
-			vGrow(c, 2, func() {
-				hRow(c, t.Density.Tight, func() {
-					ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						if activeChecking {
-							dotLoader(c, dots.PatternRadar, 12, stateColor(c, stateActive), "")
-						} else {
-							ui.Box(c).Size(7, 7).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
-						}
-					})
-					ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						renderBrandOSIcon(c, nodeOSHint(active), 13, t.Color.FgSecondary)
-					})
-					ui.Text(c, s.nodeName(c, active)).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
-				})
-				ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
-					if hw := s.nodeHardwareLabel(c, active); hw != "" {
-						renderHardwareCaptionLine(c, distinctNodeGPUHint(active, hw), hw, false)
-					}
-				})
-			})
-			components.Icon(c, pick(s.nodes.switcherOpen, remixicon.ChevronUp, remixicon.ChevronDown)).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-		})
-
+		trigger := s.renderNodeSwitcherTrigger(c, active)
 		popWidth := c.Theme().Space(112)
 		studioPopover(c, trigger, &s.nodes.switcherOpen, popoverMotion{kind: motionMenu, width: popWidth}, func(panel ui.Element) {
 			panel.AttachTo(trigger, ui.AnchorBottomLeft, ui.AnchorTopLeft).
@@ -267,7 +309,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 		}
 
 		matched := 0
-		components.ScrollView(c, components.ScrollViewOptions{}).MaxHeight(310).Children(func() {
+		verticalFadeScroll(c, "node-switcher-list", 310, tr(c, "nodes.switcher.list_aria"), func() {
 			vStack(c, t.Density.Hairline, func() {
 				for _, node := range nodes {
 					if selectQueryMatches(searchSt.query, s.nodeName(c, node), s.nodeHardwareLabel(c, node)) {
@@ -292,7 +334,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 				remixicon.Icon(c, remixicon.Plus, 14, t.Color.Accent, addRow)
 			})
 			addTxt := ui.Text(c, addLabel).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-			tooltipOnParentIfTruncated(c, addRow, addTxt, addLabel, addLabel, t.Type.Body, 400)
+			tooltipOnParentIfTruncated(c, addRow, addTxt, addLabel, t.Type.Body, 400)
 		})
 	})
 }

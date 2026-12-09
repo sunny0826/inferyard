@@ -99,33 +99,56 @@ func (s *viewState) renderModelEvidenceInline(c *ui.Context, m core.ModelAsset) 
 		return false
 	}
 	best := summary.Best
-	label := trf(c, "models.evidence.best", "engine", best.Engine, "tps", fmt.Sprintf("%.1f", best.TokensPerSecond))
+	bestLabel := trf(c, "models.evidence.best", "engine", best.Engine, "tps", fmt.Sprintf("%.1f", best.TokensPerSecond))
+	fullLabel := bestLabel
 	if len(summary.ByEngine) > 1 {
 		second := summary.ByEngine[1]
-		label = trf(c, "models.evidence.best_compare",
+		fullLabel = trf(c, "models.evidence.best_compare",
 			"engine", best.Engine, "tps", fmt.Sprintf("%.1f", best.TokensPerSecond),
 			"otherEngine", second.Engine, "otherTps", fmt.Sprintf("%.1f", second.TokensPerSecond))
 	}
-	scale := stateScale(c, stateSuccess)
-	btn := components.Button(c, label, components.ButtonGhost).MinHeight(22).Padding(2, t.Density.Row).Radius(t.Radius.Full).
-		FontSize(max(11, t.Type.ShellLabel)).FontFeatures("tnum").AlignSelf(ui.Center).
-		Label(trf(c, "models.evidence.open_report_label", "model", modelLabel(m)))
-	bg := scale.SubtleBg
-	if best.ReportRef != "" && !btn.IsDisabled() {
-		switch {
-		case btn.Pressed():
-			bg = scale.SubtleBg.Mix(scale.Solid, .22)
-		case btn.Hovered():
-			bg = scale.SubtleBg.Mix(scale.Solid, .12)
+	fullBreakdown := fullLabel
+	if len(summary.ByEngine) > 2 {
+		parts := make([]string, 0, len(summary.ByEngine))
+		for _, rec := range summary.ByEngine {
+			parts = append(parts, fmt.Sprintf("%s %.1f tok/s", rec.Engine, rec.TokensPerSecond))
 		}
+		fullBreakdown = strings.Join(parts, " · ")
 	}
-	btn.Background(bg).TextColor(scale.Fg)
-	if c.Preferences().HighContrast {
-		btn.Border(1, scale.Border)
+	host := ui.Box(c).FillWidth().MinWidth(0)
+	narrow := compactForWidth(c, containerWidth(c, host, 0), 360)
+	displayLabel := fullLabel
+	if narrow && len(summary.ByEngine) > 1 {
+		displayLabel = fmt.Sprintf("%s +%d", bestLabel, len(summary.ByEngine)-1)
 	}
-	if best.ReportRef != "" && btn.Clicked() {
-		s.openReport(best.ReportRef)
-	}
+	scale := stateScale(c, stateSuccess)
+	fontSize := max(float32(11), t.Type.ShellLabel)
+	ariaLabel := trf(c, "models.evidence.open_report_label", "model", modelLabel(m)) + " · " + fullBreakdown
+	host.Children(func() {
+		btn := components.Button(c, "", components.ButtonGhost).MaxWidthPercent(100).MinWidth(0).MinHeight(22).
+			Padding(2, t.Density.Row).Radius(t.Radius.Full).AlignSelf(ui.Start).Label(ariaLabel)
+		bg := scale.SubtleBg
+		if best.ReportRef != "" && !btn.IsDisabled() {
+			switch {
+			case btn.Pressed():
+				bg = scale.SubtleBg.Mix(scale.Solid, .22)
+			case btn.Hovered():
+				bg = scale.SubtleBg.Mix(scale.Solid, .12)
+			}
+		}
+		btn.Background(bg).TextColor(scale.Fg)
+		if c.Preferences().HighContrast {
+			btn.Border(1, scale.Border)
+		}
+		var txtEl ui.Element
+		btn.Children(func() {
+			txtEl = truncTextNoFocus(c, displayLabel, fontSize, 500, scale.Fg, true).MaxWidthPercent(100)
+		})
+		tooltipOnParentIfCut(c, btn, txtEl, displayLabel, fullBreakdown, fontSize)
+		if best.ReportRef != "" && btn.Clicked() {
+			s.openReport(best.ReportRef)
+		}
+	})
 	return true
 }
 

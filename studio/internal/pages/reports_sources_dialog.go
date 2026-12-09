@@ -1,0 +1,190 @@
+package pages
+
+import (
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
+	remixicon "inferyard/studio/internal/icons/kubai"
+)
+
+func (s *viewState) reportSourcesDialog(c *ui.Context) {
+	dirty := s.reportDialogOpen && s.reportChoices.Len() > 0
+	c.Key("report-sources-drawer")
+	drawerTitle := tr(c, "reports.action.create_from_history")
+	drawer(c, &s.reportDialogOpen, drawerOptions{
+		Label: drawerTitle, Title: drawerTitle, Width: c.Theme().Space(140),
+		GuardClose: dirty, SuspendDismiss: s.reportDiscardConfirm,
+		OnCloseAttempt: func() { s.reportDiscardConfirm = true },
+	}, func(ui.Element) {
+		s.reportSourcesDialogBody(c)
+	})
+	if confirmAlertDialog(c, &s.reportDiscardConfirm, tr(c, "reports.dialog.discard_aria"), tr(c, "reports.dialog.discard_title"), tr(c, "reports.dialog.discard_message"), tr(c, "reports.dialog.discard_confirm"), tr(c, "reports.dialog.discard_cancel"), false) == components.DialogConfirmed {
+		s.reportChoices.Clear()
+		s.reportDialogOpen = false
+	}
+}
+
+func (s *viewState) reportSourcesDialogBody(c *ui.Context) {
+	t := tokens(c)
+	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.Stack).Children(func() {
+		secondaryCaption(c, tr(c, "reports.dialog.select_runs"))
+		runs := s.historyRuns()
+		s.reportSourcesStatusView(c, runs)
+		s.pruneReportChoices(runs)
+		if len(runs) > 0 {
+			s.reportSourcesList(c, runs)
+		}
+		s.reportSourcesFooter(c, runs)
+	})
+}
+
+func (s *viewState) reportSourcesStatusView(c *ui.Context, runs []core.RunSummary) {
+	t := tokens(c)
+	switch {
+	case s.historyError != nil:
+		renderErr := func() {
+			errorRecoveryBanner(c, s.historyError, func() {
+				refreshIconButton(c, tr(c, "reports.dialog.retry_load"), false).OnClick(s.refreshAction)
+			})
+		}
+		if len(runs) == 0 {
+			ui.Column(c).FillWidth().Grow(1).MinHeight(220).Children(renderErr)
+		} else {
+			renderErr()
+		}
+	case !s.loaded || s.hydrating:
+		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row)
+		if len(runs) == 0 {
+			row.Grow(1).MinHeight(220).Justify(ui.Center)
+		}
+		row.Children(func() {
+			activitySpinner(c, tr(c, "reports.dialog.loading"))
+			secondaryCaption(c, tr(c, "reports.dialog.loading"))
+		})
+	case len(runs) == 0:
+		ui.Column(c).FillWidth().Grow(1).MinHeight(220).Justify(ui.Center).Children(func() {
+			emptyGuideCard(c, emptyGuideOptions{
+				Icon: remixicon.FileText, Title: tr(c, "reports.dialog.empty"), Surface: emptySunken,
+				Action: func() {
+					primaryButton(c, tr(c, "shell.nav.new_task")).OnClick(func() {
+						s.reportDialogOpen = false
+						s.newBenchmark()
+					})
+				},
+			})
+		})
+	}
+}
+
+func (s *viewState) pruneReportChoices(runs []core.RunSummary) {
+	known := make(map[any]bool, len(runs))
+	for _, r := range runs {
+		known[r.Path] = true
+	}
+	for path := range s.reportChoices.All() {
+		if !known[path] {
+			s.reportChoices.Remove(path)
+		}
+	}
+}
+
+func (s *viewState) reportSourcesList(c *ui.Context, runs []core.RunSummary) {
+	t := tokens(c)
+	itemRadius := concentricRadius(t.Radius.Inset, t.Density.Tight)
+	srcWrap := ui.Column(c.Key("report-sources-wrap")).FillWidth().Grow(1).MinHeight(220).Gap(t.Density.Tight)
+	srcSearch := ui.Local(srcWrap, "report-sources-search", func() selectSearchState { return selectSearchState{} })
+	srcWrap.Children(func() {
+		multiSelectFilterToolbar(c, "report-sources-bar", tr(c, "reports.dialog.sources_list_aria"), &srcSearch.query, len(runs),
+			s.reportChoices.Len() >= min(len(runs), 100), s.reportChoices.Len() == 0,
+			func() { s.selectMatchingReportSources(runs, srcSearch.query) },
+			func() { s.reportChoices.Clear() },
+		)
+		matched := 0
+		applyMaterial(c, ui.Scroll(c.Key("report-sources")).FillWidth().Grow(1).MinHeight(200), materialSunken).
+			Label(tr(c, "reports.dialog.sources_list_aria")).Children(func() {
+			ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row).Children(func() {
+				for _, r := range runs {
+					primary, meta := historySourceTitle(r), historySourceMeta(r)
+					if !selectQueryMatches(srcSearch.query, primary, meta) {
+						continue
+					}
+					matched++
+					s.reportSourceChoiceRow(c, r.Path, primary, meta, itemRadius)
+				}
+				if matched == 0 {
+					studioSelectNoMatch(c, srcSearch.query, len(runs))
+				}
+			})
+		})
+	})
+}
+
+func (s *viewState) selectMatchingReportSources(runs []core.RunSummary, query string) {
+	for _, r := range runs {
+		if s.reportChoices.Len() >= 100 {
+			break
+		}
+		if selectQueryMatches(query, historySourceTitle(r), historySourceMeta(r)) {
+			s.reportChoices.Add(r.Path)
+		}
+	}
+}
+
+func (s *viewState) reportSourceChoiceRow(c *ui.Context, path, primary, meta string, itemRadius float32) {
+	t := tokens(c)
+	checked := s.reportChoices.Has(path)
+	row := ui.Column(c.Key(path)).FillWidth().MinWidth(0).Gap(2).Padding(t.Density.Row, t.Density.Stack).Radius(itemRadius)
+	if checked {
+		row.Background(t.Color.AccentSelection)
+	} else if row.Hovered() {
+		row.Background(t.Color.SurfaceHover)
+	}
+	setChoice := func(on bool) {
+		if on {
+			s.reportChoices.Add(path)
+		} else {
+			s.reportChoices.Remove(path)
+		}
+	}
+	var cbChanged bool
+	row.Children(func() {
+		if components.Checkbox(c, &checked, primary).Disabled(s.busy).Changed() {
+			cbChanged = true
+			setChoice(checked)
+		}
+		captionNum(c, meta).MinWidth(0)
+	})
+	if !s.busy && !cbChanged && row.Clicked() {
+		setChoice(!checked)
+	}
+}
+
+func (s *viewState) reportSourcesFooter(c *ui.Context, runs []core.RunSummary) {
+	t := tokens(c)
+	count := s.reportChoices.Len()
+	createReason := pick(count < 1 || count > 100, tr(c, "reports.dialog.selection_range_hint"), "")
+	cardDivider(c)
+	hWrapCenter(c, t.Density.Row, func() {
+		ui.Text(c, trf(c, "reports.dialog.selected_count", "count", count)).FontSize(t.Type.Caption).FontFeatures("tnum").
+			TextColor(pick(count > 100, t.Color.Danger.Fg, t.Color.FgSecondary)).Grow(1)
+		button(c, tr(c, "common.close")).OnClick(func() {
+			if s.reportChoices.Len() > 0 {
+				s.reportDiscardConfirm = true
+			} else {
+				s.reportDialogOpen = false
+			}
+		})
+		withDisabledTooltip(c, createReason, func() ui.Element {
+			return primaryActionButton(c, tr(c, "reports.dialog.create"), s.actionBusy("create-report")).Disabled(s.busy || count < 1 || count > 100).OnClick(func() {
+				var paths []string
+				for _, r := range runs {
+					if s.reportChoices.Has(r.Path) {
+						paths = append(paths, r.Path)
+					}
+				}
+				s.reportDialogOpen = false
+				s.createReportFromPaths(c, paths)
+			})
+		})
+	}).FillWidth()
+}

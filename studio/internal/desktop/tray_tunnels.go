@@ -87,13 +87,16 @@ func trayTunnelLabel(tunnel TrayTunnelSummary) string {
 	model := strings.TrimSpace(tunnel.ModelName)
 	node := strings.TrimSpace(tunnel.NodeName)
 	if model != "" && node != "" {
-		return l10n.TRf("nodes.tray.label_with_node", "model", model, "node", node)
+		return l10n.TRf("nodes.tray.label_with_node",
+			"model", trayMiddleTruncate(model, 24),
+			"node", trayMiddleTruncate(node, 16),
+		)
 	}
 	if model != "" {
-		return model
+		return trayMiddleTruncate(model, trayMenuMaxGraphemes)
 	}
 	if node != "" {
-		return node
+		return trayMiddleTruncate(node, trayMenuMaxGraphemes)
 	}
 	return strings.TrimSpace(tunnel.LocalURL)
 }

@@ -49,7 +49,11 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 				}
 			})
 			prettyText(c, trf(c, "downloads.platform.supported_line", "platforms", enginePlatformSummary(rel))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			s.engineDrawerConfigSection(c, st, family, releases, rel, platforms, activePlatform, builds, build, hostPlatform, hasStable && hasNonStable)
+			s.engineDrawerConfigSection(c, st, engineDrawerConfigSpec{
+				family: family, releases: releases, rel: rel, platforms: platforms,
+				activePlatform: activePlatform, builds: builds, build: build,
+				hostPlatform: hostPlatform, showStableToggle: hasStable && hasNonStable,
+			})
 			s.engineDrawerArtifactsSection(c, build)
 			s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), strings.TrimSpace(build.InstallCommand))
 		}, nil)
@@ -57,74 +61,113 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 	})
 }
 
-func (s *viewState) engineDrawerConfigSection(c *ui.Context, st *downloadsUIState, family core.EngineFamilyCatalog, releases []core.EngineRelease, rel core.EngineRelease, platforms []string, activePlatform string, builds []core.EnginePlatformBuild, build core.EnginePlatformBuild, hostPlatform string, showStableToggle bool) {
+type engineDrawerConfigSpec struct {
+	family           core.EngineFamilyCatalog
+	releases         []core.EngineRelease
+	rel              core.EngineRelease
+	platforms        []string
+	activePlatform   string
+	builds           []core.EnginePlatformBuild
+	build            core.EnginePlatformBuild
+	hostPlatform     string
+	showStableToggle bool
+}
+
+func (s *viewState) engineDrawerConfigSection(c *ui.Context, st *downloadsUIState, spec engineDrawerConfigSpec) {
 	t := tokens(c)
 	vStack(c, t.Density.Row, func() {
-		collapseReveal(c, "engine-drawer-stable-"+family.ID, showStableToggle, 0, func() {
-			prev := st.drawerStableOnly
-			components.Switch(c, &st.drawerStableOnly, tr(c, "downloads.engine_drawer.stable_only"))
-			if st.drawerStableOnly != prev {
-				if nextRel := resolveEngineRelease(st.selectedRelease[family.ID], filterEngineReleases(family.Releases, st.drawerStableOnly)); nextRel.ID != st.selectedRelease[family.ID] {
-					st.selectedRelease[family.ID], st.selectedBuild[family.ID] = nextRel.ID, ""
-				}
-			}
-		})
-		collapseReveal(c, "engine-drawer-ver-field-"+family.ID, len(releases) > 1, 0, func() {
-			opts := make([]components.NativeSelectOption[string], len(releases))
-			for i, cand := range releases {
-				opts[i] = components.NativeSelectOption[string]{Value: cand.ID, Label: engineReleaseOptionLabel(cand)}
-			}
-			chosenID := rel.ID
-			studioSelectField(c, "downloads-drawer-ver-"+family.ID, tr(c, "downloads.engine_drawer.select_version"), "", &chosenID, opts, false)
-			if chosenID != rel.ID {
-				st.selectedRelease[family.ID], st.selectedBuild[family.ID] = chosenID, ""
-			}
-		})
-		collapseReveal(c, "engine-drawer-plat-field-"+family.ID, len(platforms) > 1, 0, func() {
-			opts := make([]richSelectOption[string], len(platforms))
-			for i, plat := range platforms {
-				p := plat
-				opts[i] = richSelectOption[string]{Value: p, Label: core.PlatformLabel(p), Leading: func() { renderBrandOSIcon(c, p, 14, t.Color.FgPrimary) }}
-			}
-			chosenPlat := activePlatform
-			richSelectField(c, "downloads-drawer-plat-"+family.ID, tr(c, "downloads.engine_drawer.select_platform"), "", &chosenPlat, opts)
-			if chosenPlat != activePlatform {
-				st.selectedPlatform[family.ID], st.selectedBuild[family.ID] = chosenPlat, ""
-			}
-		})
-		collapseReveal(c, "engine-drawer-variant-ctrl-"+family.ID, len(builds) > 1, 0, func() {
-			opts := make([]components.NativeSelectOption[string], len(builds))
-			for i, cand := range builds {
-				label := cmp.Or(cand.Variant, cand.ID)
-				if cand.Variant != "" && core.ComputeBackendClass(label) == "gpu" && !strings.Contains(strings.ToLower(label), "gpu") {
-					label = "GPU · " + label
-				}
-				opts[i] = components.NativeSelectOption[string]{Value: cand.ID, Label: label}
-			}
-			chosenBuild := build.ID
-			studioSelectField(c, "downloads-drawer-variant-"+family.ID, tr(c, "downloads.engine_drawer.select_variant"), "", &chosenBuild, opts, false)
-			if chosenBuild != build.ID {
-				st.selectedBuild[family.ID] = chosenBuild
-			}
-		})
-
-		keyValueRow(c, tr(c, "downloads.engine_drawer.field.channel"), core.ChannelLabel(rel.Channel), false)
-		keyValueRow(c, tr(c, "downloads.engine_drawer.field.distribution"), core.DistributionLabel(rel.Distribution), false)
-		keyValueRowWithIcon(c, tr(c, "downloads.engine_drawer.field.platform"), core.PlatformLabel(build.Platform), false, func() { renderBrandOSIcon(c, build.Platform, 14, t.Color.FgPrimary) })
-		collapseReveal(c, "engine-drawer-kv-variant-"+family.ID, build.Variant != "", 0, func() {
-			if svg, _ := resolveBrandBackendIcon(build.Variant); svg != nil {
-				keyValueRowWithIcon(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false, func() { renderBrandBackendIcon(c, build.Variant, 14, t.Color.FgPrimary) })
-			} else {
-				keyValueRow(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false)
-			}
-		})
-		keyValueRow(c, tr(c, "downloads.engine_drawer.field.acquire_mode"), core.AcquireModeLabel(build.AcquireMode), false)
-		total := build.TotalBytes()
-		collapseReveal(c, "engine-drawer-kv-size-"+family.ID, total > 0, 0, func() {
-			keyValueRow(c, tr(c, "downloads.engine_drawer.field.total_size"), catalogHumanSize(total), true)
-		})
-		compactNoticeReveal(c, "engine-drawer-platform-mismatch-"+family.ID, build.Platform != "any" && build.Platform != hostPlatform, 0, stateWarning, trf(c, "downloads.engine_drawer.platform_mismatch", "platform", core.PlatformLabel(hostPlatform)))
+		s.engineDrawerSelectors(c, st, spec)
+		s.engineDrawerMetaRows(c, spec)
 	})
+}
+
+func (s *viewState) engineDrawerSelectors(c *ui.Context, st *downloadsUIState, spec engineDrawerConfigSpec) {
+	family := spec.family
+	collapseReveal(c, "engine-drawer-stable-"+family.ID, spec.showStableToggle, 0, func() {
+		prev := st.drawerStableOnly
+		components.Switch(c, &st.drawerStableOnly, tr(c, "downloads.engine_drawer.stable_only"))
+		if st.drawerStableOnly != prev {
+			if nextRel := resolveEngineRelease(st.selectedRelease[family.ID], filterEngineReleases(family.Releases, st.drawerStableOnly)); nextRel.ID != st.selectedRelease[family.ID] {
+				st.selectedRelease[family.ID], st.selectedBuild[family.ID] = nextRel.ID, ""
+			}
+		}
+	})
+	s.engineDrawerVersionField(c, st, family.ID, spec.releases, spec.rel)
+	s.engineDrawerPlatformField(c, st, family.ID, spec.platforms, spec.activePlatform)
+	s.engineDrawerVariantField(c, st, family.ID, spec.builds, spec.build)
+}
+
+func (s *viewState) engineDrawerVersionField(c *ui.Context, st *downloadsUIState, familyID string, releases []core.EngineRelease, rel core.EngineRelease) {
+	collapseReveal(c, "engine-drawer-ver-field-"+familyID, len(releases) > 1, 0, func() {
+		opts := make([]components.NativeSelectOption[string], len(releases))
+		for i, cand := range releases {
+			opts[i] = components.NativeSelectOption[string]{Value: cand.ID, Label: engineReleaseOptionLabel(cand)}
+		}
+		chosenID := rel.ID
+		studioSelectField(c, studioSelectFieldSpec[string]{
+			Key: "downloads-drawer-ver-" + familyID, Name: tr(c, "downloads.engine_drawer.select_version"), Selected: &chosenID, Options: opts,
+		})
+		if chosenID != rel.ID {
+			st.selectedRelease[familyID], st.selectedBuild[familyID] = chosenID, ""
+		}
+	})
+}
+
+func (s *viewState) engineDrawerPlatformField(c *ui.Context, st *downloadsUIState, familyID string, platforms []string, activePlatform string) {
+	t := tokens(c)
+	collapseReveal(c, "engine-drawer-plat-field-"+familyID, len(platforms) > 1, 0, func() {
+		opts := make([]richSelectOption[string], len(platforms))
+		for i, plat := range platforms {
+			p := plat
+			opts[i] = richSelectOption[string]{Value: p, Label: core.PlatformLabel(p), Leading: func() { renderBrandOSIcon(c, p, 14, t.Color.FgPrimary) }}
+		}
+		chosenPlat := activePlatform
+		richSelectField(c, "downloads-drawer-plat-"+familyID, tr(c, "downloads.engine_drawer.select_platform"), "", &chosenPlat, opts)
+		if chosenPlat != activePlatform {
+			st.selectedPlatform[familyID], st.selectedBuild[familyID] = chosenPlat, ""
+		}
+	})
+}
+
+func (s *viewState) engineDrawerVariantField(c *ui.Context, st *downloadsUIState, familyID string, builds []core.EnginePlatformBuild, build core.EnginePlatformBuild) {
+	collapseReveal(c, "engine-drawer-variant-ctrl-"+familyID, len(builds) > 1, 0, func() {
+		opts := make([]components.NativeSelectOption[string], len(builds))
+		for i, cand := range builds {
+			label := cmp.Or(cand.Variant, cand.ID)
+			if cand.Variant != "" && core.ComputeBackendClass(label) == "gpu" && !strings.Contains(strings.ToLower(label), "gpu") {
+				label = "GPU · " + label
+			}
+			opts[i] = components.NativeSelectOption[string]{Value: cand.ID, Label: label}
+		}
+		chosenBuild := build.ID
+		studioSelectField(c, studioSelectFieldSpec[string]{
+			Key: "downloads-drawer-variant-" + familyID, Name: tr(c, "downloads.engine_drawer.select_variant"), Selected: &chosenBuild, Options: opts,
+		})
+		if chosenBuild != build.ID {
+			st.selectedBuild[familyID] = chosenBuild
+		}
+	})
+}
+
+func (s *viewState) engineDrawerMetaRows(c *ui.Context, spec engineDrawerConfigSpec) {
+	t := tokens(c)
+	family, rel, build := spec.family, spec.rel, spec.build
+	keyValueRow(c, tr(c, "downloads.engine_drawer.field.channel"), core.ChannelLabel(rel.Channel), false)
+	keyValueRow(c, tr(c, "downloads.engine_drawer.field.distribution"), core.DistributionLabel(rel.Distribution), false)
+	keyValueRowWithIcon(c, tr(c, "downloads.engine_drawer.field.platform"), core.PlatformLabel(build.Platform), false, func() { renderBrandOSIcon(c, build.Platform, 14, t.Color.FgPrimary) })
+	collapseReveal(c, "engine-drawer-kv-variant-"+family.ID, build.Variant != "", 0, func() {
+		if svg, _ := resolveBrandBackendIcon(build.Variant); svg != nil {
+			keyValueRowWithIcon(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false, func() { renderBrandBackendIcon(c, build.Variant, 14, t.Color.FgPrimary) })
+		} else {
+			keyValueRow(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false)
+		}
+	})
+	keyValueRow(c, tr(c, "downloads.engine_drawer.field.acquire_mode"), core.AcquireModeLabel(build.AcquireMode), false)
+	total := build.TotalBytes()
+	collapseReveal(c, "engine-drawer-kv-size-"+family.ID, total > 0, 0, func() {
+		keyValueRow(c, tr(c, "downloads.engine_drawer.field.total_size"), catalogHumanSize(total), true)
+	})
+	compactNoticeReveal(c, "engine-drawer-platform-mismatch-"+family.ID, build.Platform != "any" && build.Platform != spec.hostPlatform, 0, stateWarning, trf(c, "downloads.engine_drawer.platform_mismatch", "platform", core.PlatformLabel(spec.hostPlatform)))
 }
 
 func (s *viewState) engineDrawerArtifactsSection(c *ui.Context, build core.EnginePlatformBuild) {

@@ -10,7 +10,7 @@ func (s *viewState) renderStarterActionBar(c *ui.Context, st *downloadsUIState, 
 	actionRow := func() {
 		ui.Row(c.Key("starter-model-source-row")).Grow(1).MinWidth(0).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			secondaryCaption(c, tr(c, "downloads.starter.model_source")).Shrink(0).SingleLine()
-			ui.Box(c).MinWidth(210).AlignItems(ui.Start).Children(func() {
+			ui.Box(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Start).Children(func() {
 				if chosen.Engine == "polystrata" {
 					ui.Box(c.Key("starter-source-polystrata")).Children(func() {
 						prev := st.polystrataModelSource

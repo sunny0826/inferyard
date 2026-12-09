@@ -102,7 +102,7 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 				smBadge(c, fmt.Sprintf("#%d", it.Index+1), stateSuccess, badgeOutline)
 				secondaryCaption(c, tr(c, "sweep.recommend.reason."+rc.Reason))
 			})
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			studioTooltipGroup(c, ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 				if it.ReportPath != "" {
 					tactileLabeledButton(c, labeledActionSecondary, remixicon.Eye, tr(c, "common.action.view_report")).
 						OnClick(func() { s.openSweepReport(rec.ID, it.ReportPath) })
@@ -142,54 +142,88 @@ func (s *viewState) renderSweepRecommendMetrics(c *ui.Context, rec core.SweepRec
 	pass := summarizeSweepPassRate(c, it.Metrics)
 	speedLabel, speedVal := sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec)), formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec))
 	memVal, floorNote := formatSweepPeakMemory(it.Metrics), trf(c, "sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS))
-	metricCell := func(gap float32, label string, body func()) func() {
-		return func() {
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(gap).Padding(12, 16).Children(func() {
-				ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-				body()
-			})
-		}
-	}
+	host := ui.Box(c).FillWidth().MinWidth(0)
+	hostW := containerWidth(c, host, 0)
+	stacked := compactForWidth(c, hostW, 540)
+	perCellInnerW := max(float32(110), pick(stacked, hostW-32, (hostW-2)/3-32))
+	metricSize := fitMetricScale(c, []string{pass.primary, speedVal, memVal}, t.Type.Metric, 700, perCellInnerW)
 	cells := []func(){
-		metricCell(5, tr(c, "common.metric.pass_rate"), func() {
-			hCenter(c, 6, func() {
-				if pass.hasValue {
-					ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(pass.dot)
-				}
-				ui.Text(c, pass.primary).FontWeight(600).FontSize(t.Type.Metric).FontFeatures("tnum").
-					TextColor(pick(pass.hasValue, t.Color.FgPrimary, t.Color.FgTertiary)).SingleLine().Selectable()
-				if pass.counts != "" {
-					captionNum(c, "("+pass.counts+")").Padding(3, 0, 0, 0).SingleLine().Selectable()
-				}
+		func() {
+			renderSweepRecommendMetricCell(c, stacked, 5, tr(c, "common.metric.pass_rate"), func() {
+				renderSweepRecommendPassRateBody(c, pass, metricSize)
 			})
-			if pass.complete {
-				reportRatioBar(c, pass.ratio, 132, 4, pass.dot)
-			}
-		}),
-		metricCell(4, speedLabel, func() {
-			ui.Text(c, speedVal).Bold().FontSize(t.Type.Metric).FontFeatures("tnum").
-				TextColor(pick(speedVal == "—", t.Color.FgTertiary, okScale.Fg)).SingleLine().Selectable()
-			ui.Text(c, floorNote).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
-		}),
-		metricCell(4, tr(c, "sweep.table.col.peak_memory"), func() {
-			ui.Text(c, memVal).FontWeight(600).FontSize(t.Type.Metric).FontFeatures("tnum").
-				TextColor(pick(memVal == "—", t.Color.FgTertiary, t.Color.FgPrimary)).SingleLine().Selectable()
-		}),
+		},
+		func() {
+			renderSweepRecommendMetricCell(c, stacked, 4, speedLabel, func() {
+				renderSweepRecommendSpeedBody(c, speedVal, floorNote, metricSize, okScale.Fg)
+			})
+		},
+		func() {
+			renderSweepRecommendMetricCell(c, stacked, 4, tr(c, "sweep.table.col.peak_memory"), func() {
+				mEl := ui.Text(c, memVal).FontWeight(600).FontSize(metricSize).FontFeatures("tnum").
+					TextColor(pick(memVal == "—", t.Color.FgTertiary, t.Color.FgPrimary)).MinWidth(0).SingleLine().Selectable()
+				studioTooltipIfTruncated(c, mEl, memVal, memVal, metricSize, true)
+			})
+		},
 	}
-	winW, _ := c.Size()
-	stacked := (winW > 0 && winW < 760) || c.Preferences().TextScale > 1
-	container, div := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Gap(0), cardVerticalDivider
-	if stacked {
-		container, div = ui.Column(c).FillWidth().MinWidth(0).Gap(0), cardDivider
-	}
-	cardInsetWell(c, container).Children(func() {
-		for i, cell := range cells {
-			if i > 0 {
-				div(c)
-			}
-			cell()
+	host.Children(func() {
+		container, div := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Gap(0), cardVerticalDivider
+		if stacked {
+			container, div = ui.Column(c).FillWidth().MinWidth(0).Gap(0), cardDivider
 		}
+		cardInsetWell(c, container).Children(func() {
+			for i, cell := range cells {
+				if i > 0 {
+					div(c)
+				}
+				cell()
+			}
+		})
 	})
+}
+
+func renderSweepRecommendMetricCell(c *ui.Context, stacked bool, gap float32, label string, body func()) {
+	t := tokens(c)
+	col := ui.Column(c).MinWidth(0).Gap(gap).Padding(12, 16)
+	if stacked {
+		col.FillWidth()
+	} else {
+		col.Grow(1).Basis(0)
+	}
+	col.Children(func() {
+		lblEl := ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+		studioTooltipIfTruncated(c, lblEl, label, label, t.Type.ShellLabel, false)
+		body()
+	})
+}
+
+func renderSweepRecommendPassRateBody(c *ui.Context, pass sweepPassRateDisplay, metricSize float32) {
+	t := tokens(c)
+	hWrapCenter(c, 6, func() {
+		if pass.hasValue {
+			ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(pass.dot)
+		}
+		pEl := ui.Text(c, pass.primary).FontWeight(600).FontSize(metricSize).FontFeatures("tnum").
+			TextColor(pick(pass.hasValue, t.Color.FgPrimary, t.Color.FgTertiary)).MinWidth(0).SingleLine().Selectable()
+		studioTooltipIfTruncated(c, pEl, pass.primary, pass.primary, metricSize, true)
+		if pass.counts != "" {
+			cText := "(" + pass.counts + ")"
+			cEl := captionNum(c, cText).Padding(3, 0, 0, 0).MinWidth(0).SingleLine().Selectable()
+			studioTooltipIfTruncated(c, cEl, cText, cText, t.Type.Caption, false)
+		}
+	}).FillWidth().MinWidth(0)
+	if pass.complete {
+		miniProgressBar(c, pass.ratio, pass.dot, 132)
+	}
+}
+
+func renderSweepRecommendSpeedBody(c *ui.Context, speedVal, floorNote string, metricSize float32, okFg ui.Color) {
+	t := tokens(c)
+	sEl := ui.Text(c, speedVal).Bold().FontSize(metricSize).FontFeatures("tnum").
+		TextColor(pick(speedVal == "—", t.Color.FgTertiary, okFg)).MinWidth(0).SingleLine().Selectable()
+	studioTooltipIfTruncated(c, sEl, speedVal, speedVal, metricSize, true)
+	fEl := ui.Text(c, floorNote).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+	studioTooltipIfTruncated(c, fEl, floorNote, floorNote, t.Type.ShellLabel, false)
 }
 
 func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRecord, rc *core.SweepRecommendation) {
@@ -222,27 +256,29 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 						Padding(t.Density.Tight+2, t.Density.Row).Radius(t.Radius.Control).
 						OnClick(func() { s.focusSweepItem(rec, itCopy, false) })
 					applySweepSelectableStyle(c, row, selected, t.Color.BorderStrong, t.Color.BorderSubtle)
-					truncatedMeta := false
+					var mdlEl, metaEl ui.Element
 					row.Children(func() {
 						smBadge(c, fmt.Sprintf("#%d", itCopy.Index+1), pick(selected, stateActive, stateNeutral), badgeOutline)
 						modelIconBox(c, s.modelIconHint(itCopy.Request.Model), 20, t.Radius.SM)
 						ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-							ui.Box(c).MinWidth(boldStableWidth(c, itCopy.Request.Model, t.Type.Caption)).Shrink(0).Children(func() {
-								mdl := ui.Text(c, itCopy.Request.Model).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
-								if selected {
-									mdl.Bold()
-								}
-							})
-							metaEl := captionNum(c, "· "+metaText).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-							truncatedMeta = isElementTextTruncated(c, metaEl, "· "+metaText, "· "+metaText, t.Type.Caption, 400)
+							mdlEl = ui.Text(c, itCopy.Request.Model).FontWeight(600).FontSize(t.Type.Caption).
+								TextColor(t.Color.FgPrimary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
+							if selected {
+								mdlEl.Bold()
+							}
+							metaEl = captionNum(c, "· "+metaText).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 						})
 						if pass.hasValue {
 							captionNum(c, pass.primary).Shrink(0).SingleLine()
 						}
 						ui.Text(c, speedText).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(warnScale.Fg).Shrink(0).SingleLine()
 					})
-					if truncatedMeta {
-						studioTooltip(c, row, itCopy.Request.Model+" · "+metaText)
+					mdlWeight := pick(selected, 700, 600)
+					if isElementTextTruncated(c, mdlEl, itCopy.Request.Model, itCopy.Request.Model, t.Type.Caption, mdlWeight) ||
+						isElementTextTruncated(c, metaEl, "· "+metaText, "· "+metaText, t.Type.Caption, 400) {
+						fullTip := itCopy.Request.Model + " · " + metaText
+						row.Description(fullTip)
+						studioTooltip(c, row, fullTip)
 					}
 				}
 			})

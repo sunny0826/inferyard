@@ -63,12 +63,13 @@ func (s *viewState) fontSizeRow(c *ui.Context) {
 		options[i] = components.NativeSelectOption[string]{Value: spec.ID, Label: tr(c, spec.LabelKey)}
 	}
 	hWrap(c, t.Density.Row, func() {
-		ui.Text(c, fieldLabel).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(120).SingleLine()
+		lblEl := ui.Text(c, fieldLabel).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(120).SingleLine()
+		studioTooltipIfTruncated(c, lblEl, fieldLabel, fieldLabel, t.Type.Body, false)
 		segmentedControl(c, fieldLabel, &chosen, options)
 		if chosen != selected {
 			s.changeFontSizeMode(chosen)
 		}
-	}).Padding(t.Density.Tight, 0, 0, 0)
+	}).MinWidth(0).Padding(t.Density.Tight, 0, 0, 0)
 }
 
 func (s *viewState) changeFontSizeMode(size string) {
@@ -150,8 +151,8 @@ func (s *viewState) languageSettingRow(c *ui.Context) {
 				}
 			})
 		})
-		hShrink(c, t.Density.Row, func() { segmentedControl(c, tr(c, "settings.language.label"), &idx, options) })
-	})
+		segmentedControl(c, tr(c, "settings.language.label"), &idx, options)
+	}).MinWidth(0)
 	if idx != prev && idx >= 0 && idx < len(languageOptions) {
 		s.changeLanguageMode(languageOptions[idx].value)
 	}

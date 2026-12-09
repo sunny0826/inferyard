@@ -292,31 +292,39 @@ func (s *viewState) renderChatMarkdownTable(c *ui.Context, key string, headers [
 	if cols == 0 {
 		return
 	}
-	ui.Column(c.Key("md-tbl-"+key)).FillWidth().Radius(t.Radius.Control).Clip().
-		Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
-		ui.Grid(c).FillWidth().Columns(cols).Background(t.Color.Sunken).Children(func() {
-			for _, h := range headers {
-				ui.Box(c).FillWidth().Padding(7, 10).Children(func() {
-					ui.RichText(c, parseChatInlineSpans(c, h)...).
-						FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Selectable()
-				})
-			}
-		})
-		for rIdx, row := range rows {
-			cardDivider(c)
-			ui.Grid(c.Key(fmt.Sprintf("r-%d", rIdx))).FillWidth().Columns(cols).Children(func() {
-				for ci := range cols {
-					cell := ""
-					if ci < len(row) {
-						cell = row[ci]
+	outer := ui.Column(c.Key("md-tbl-"+key)).FillWidth().MinWidth(0).Radius(t.Radius.Control).Clip().
+		Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
+	availW := max(float32(220), containerWidth(c, outer, min(float32(700), estimatedContentWidth(c)))-2)
+	minColW := max(float32(110), 110*fontScaleFactor(c))
+	tableW := max(availW, float32(cols)*minColW)
+	outer.Children(func() {
+		horizontalFadeStrip(c, "md-tbl-"+key, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+			ui.Column(c).Width(tableW).Shrink(0).Children(func() {
+				ui.Grid(c).FillWidth().Columns(cols).Background(t.Color.Sunken).Children(func() {
+					for _, h := range headers {
+						ui.Box(c).FillWidth().MinWidth(0).Padding(7, 10).Children(func() {
+							ui.RichText(c, parseChatInlineSpans(c, h)...).
+								FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).Selectable()
+						})
 					}
-					ui.Box(c).FillWidth().Padding(7, 10).Children(func() {
-						ui.RichText(c, parseChatInlineSpans(c, cell)...).
-							FontSize(t.Type.Caption).FontFeatures("tnum").LineHeight(1.45).TextColor(t.Color.FgPrimary).Selectable()
+				})
+				for rIdx, row := range rows {
+					cardDivider(c)
+					ui.Grid(c.Key(fmt.Sprintf("r-%d", rIdx))).FillWidth().Columns(cols).Children(func() {
+						for ci := range cols {
+							cell := ""
+							if ci < len(row) {
+								cell = row[ci]
+							}
+							ui.Box(c).FillWidth().MinWidth(0).Padding(7, 10).Children(func() {
+								ui.RichText(c, parseChatInlineSpans(c, cell)...).
+									FontSize(t.Type.Caption).FontFeatures("tnum").LineHeight(1.45).TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
+							})
+						}
 					})
 				}
 			})
-		}
+		}).FillWidth()
 	})
 }
 
@@ -329,20 +337,23 @@ func (s *viewState) renderChatMarkdownCodeBlock(c *ui.Context, key, rawLang, raw
 	}
 	codeBg := pick(c.Theme().Dark, t.Color.Sunken, t.Color.Surface)
 	headBg := pick(c.Theme().Dark, t.Color.Surface, t.Color.Sunken)
-	ui.Column(c.Key("chat-code-"+key)).FillWidth().Radius(10).Clip().
+	ui.Column(c.Key("chat-code-"+key)).FillWidth().MinWidth(0).Radius(10).Clip().
 		Background(codeBg).Border(1, t.Color.BorderSubtle).Children(func() {
-		ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Background(headBg).
-			Padding(0, 6, 0, 12).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, displayLang).Font("monospace").FontWeight(500).FontSize(t.Type.ShellLabel).
-				TextColor(t.Color.FgSecondary).Grow(1).SingleLine()
+		ui.Row(c).FillWidth().MinWidth(0).MinHeight(32).AlignItems(ui.Center).Background(headBg).
+			Padding(4, 6, 4, 12).Gap(t.Density.Row).Children(func() {
+			langEl := ui.Text(c, displayLang).Font("monospace").FontWeight(500).FontSize(t.Type.ShellLabel).
+				TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, langEl, displayLang, displayLang, t.Type.ShellLabel, false)
 			s.renderChatCopyAction(c, "code-"+key, tr(c, "chat.action.copy_code"), rawCode, true)
 		})
 		cardDivider(c)
-		ui.Box(c).FillWidth().Padding(11, 13).Children(func() {
-			spans := highlightCodeSpans(formatChatCodeBody(rawCode), lang, c.Theme().Dark, t.Color.FgPrimary)
-			ui.RichText(c, spans...).Font("monospace").FontSize(t.Type.Caption).LineHeight(1.58).
-				TextColor(t.Color.FgPrimary).Selectable()
-		})
+		horizontalFadeStrip(c, "md-code-"+key, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+			ui.Box(c).Shrink(0).Padding(11, 13).Children(func() {
+				spans := highlightCodeSpans(formatChatCodeBody(rawCode), lang, c.Theme().Dark, t.Color.FgPrimary)
+				ui.RichText(c, spans...).Font("monospace").FontSize(t.Type.Caption).LineHeight(1.58).
+					TextColor(t.Color.FgPrimary).NoWrap().Selectable()
+			})
+		}).FillWidth()
 	})
 }
 

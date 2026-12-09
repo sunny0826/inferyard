@@ -336,5 +336,9 @@ func InsetWell(c *ui.Context, el ui.Element) ui.Element {
 
 func CompactLayout(c *ui.Context) bool {
 	width, _ := c.Size()
-	return width < 1050 || c.Preferences().TextScale > 1
+	threshold := float32(1050)
+	if FontScaleFactor(c) > 1.05 {
+		threshold = 1080
+	}
+	return width < threshold || c.Preferences().TextScale > 1
 }

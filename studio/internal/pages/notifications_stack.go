@@ -26,10 +26,198 @@ func (s *viewState) announceNotifications(c *ui.Context) {
 	}
 }
 
-func (s *viewState) studioNotifications(c *ui.Context) {
-	s.announceNotifications(c)
+type notifStackCardSpec struct {
+	item         *studioNotification
+	depth        int
+	canExpand    bool
+	expanded     bool
+	reduced      bool
+	recordHeight func(float32)
+}
+
+type notifStackLayout struct {
+	visible   []*studioNotification
+	roots     []ui.Element
+	heights   []float32
+	cardWidth float32
+	expanded  bool
+	reduced   bool
+}
+
+func updateNotifStackHoverFocus(nc *notificationCenter, now time.Time, stackHovered, stackFocused bool) {
+	if !stackHovered {
+		nc.hoverSuppressed, nc.hoverEnteredAt = false, time.Time{}
+	} else if !nc.wasStackHovered {
+		nc.hoverEnteredAt = now
+	}
+	if !stackFocused {
+		nc.focusEnteredAt = time.Time{}
+	} else if !nc.wasStackFocused {
+		nc.focusEnteredAt = now
+	}
+	nc.wasStackHovered, nc.wasStackFocused = stackHovered, stackFocused
+}
+
+func maybeExpandNotifStack(c *ui.Context, nc *notificationCenter, coord *hoverCoordinator, now time.Time, stackHovered, stackFocused bool) {
+	if nc.hoverExpanded || nc.tappedExpanded || nc.hoverSuppressed {
+		return
+	}
+	if stackHovered {
+		if wait := cardOpenDelay - now.Sub(nc.hoverEnteredAt); wait > 0 {
+			c.After(wait)
+		} else if !coord.IsFast(c, now) {
+			nc.hoverExpanded = true
+		}
+	}
+	if !(nc.hoverExpanded || nc.tappedExpanded) && stackFocused {
+		if wait := cardOpenDelay - now.Sub(nc.focusEnteredAt); wait > 0 {
+			c.After(wait)
+		} else {
+			nc.hoverExpanded = true
+		}
+	}
+}
+
+func maybeCollapseNotifStack(c *ui.Context, nc *notificationCenter, now time.Time, active bool) {
+	if !(nc.hoverExpanded || nc.tappedExpanded) {
+		return
+	}
+	if active {
+		nc.engagedInExpanded, nc.graceStartedAt = true, time.Time{}
+		return
+	}
+	if !nc.engagedInExpanded {
+		return
+	}
+	if nc.graceStartedAt.IsZero() {
+		nc.graceStartedAt = now
+	}
+	if wait := cardCloseGrace - now.Sub(nc.graceStartedAt); wait > 0 {
+		c.After(wait)
+	} else {
+		nc.collapseStack()
+	}
+}
+
+func updateNotifStackExpansion(c *ui.Context, nc *notificationCenter, stack ui.Element, coord *hoverCoordinator, now time.Time) {
+	if (nc.hoverExpanded || nc.tappedExpanded) && (stack.OverlayShortcut(0, ui.KeyEscape) || stack.PressedOutside()) {
+		nc.collapseStack()
+		nc.hoverSuppressed = true
+	}
+	maybeExpandNotifStack(c, nc, coord, now, nc.wasStackHovered, nc.wasStackFocused)
+	maybeCollapseNotifStack(c, nc, now, nc.wasStackHovered || nc.wasStackFocused)
+}
+
+func (s *viewState) renderNotifClearAllRow(c *ui.Context, reduced bool) ui.Element {
+	clearMotion := pick(reduced, &ui.Motion{Opacity: 0}, &ui.Motion{Opacity: 0, Y: -4})
+	clearRow := ui.Row(c.Key("notif-clear-all")).Absolute().Left(0).Right(0).Justify(ui.End).
+		Transition(ui.ElementTransition{
+			Duration: cardEnterDuration, ExitDuration: cardExitDuration, Colors: reduced,
+			Enter: clearMotion, Exit: clearMotion,
+		})
+	clearRow.Children(func() {
+		inlineButton(c, components.ButtonGhost, tr(c, "notif.clear_all")).
+			OnClick(func() { s.clearNotifications(true) })
+	})
+	return clearRow
+}
+
+func layoutNotifStackPoses(c *ui.Context, stack ui.Element, lay notifStackLayout) {
+	n := len(lay.visible)
+	anim := toastSpring(c)
+	front := lay.heights[0]
+	if front <= 0 && n > 0 {
+		front = estimateNotificationCardHeight(c, lay.visible[0], lay.cardWidth)
+	}
+	const peek, listGap = float32(12), float32(8)
+	var offset float32
+	for i := 0; i < n; i++ {
+		depth := float32(i)
+		h := lay.heights[i]
+		if h <= 0 {
+			h = estimateNotificationCardHeight(c, lay.visible[i], lay.cardWidth)
+		}
+		pose := ui.Pose{Y: offset}
+		offset += h + listGap
+		if depth > 0 && !lay.expanded {
+			pose = ui.Pose{Y: peek * depth, Scale: pick(lay.reduced, float32(1), 1-0.05*depth)}
+			if front > 0 {
+				lay.roots[i].Height(front)
+			}
+		}
+		lay.roots[i].AnimatePose(pose, anim)
+	}
+	stackHeight := front + peek*float32(max(0, n-1))
+	if lay.expanded {
+		clearOffset := max(0, offset)
+		if len(lay.roots) > n {
+			lay.roots[n].AnimatePose(ui.Pose{Y: clearOffset}, anim)
+		}
+		stackHeight = clearOffset + 32
+	}
+	stack.Height(stackHeight)
+}
+
+func (s *viewState) renderNotifOverlayStack(c *ui.Context, cardWidth float32, reduced bool) {
 	nc := s.notifications()
 	screen, coord := nc.screenItems(), syncHoverCoordinator(c)
+	if len(screen) == 0 {
+		nc.resetStackExpansion()
+		nc.screenPaused = false
+		ui.Box(c.Key("studio-notif-stack")).Width(cardWidth).Height(0).PassThrough()
+		return
+	}
+	now, stack := frameNow(c), ui.Box(c.Key("studio-notif-stack")).Width(cardWidth)
+	stackHovered, stackFocused := stack.Hovered(), stack.FocusWithin()
+	updateNotifStackHoverFocus(nc, now, stackHovered, stackFocused)
+	visible := screen[:min(len(screen), maxVisibleScreenNotifications)]
+	if len(visible) <= 1 {
+		nc.collapseStack()
+	} else {
+		updateNotifStackExpansion(c, nc, stack, coord, now)
+	}
+	expanded := len(visible) > 1 && (nc.hoverExpanded || nc.tappedExpanded)
+	if nextWake := nc.advanceScreenTimers(now, maxVisibleScreenNotifications, stackHovered || stackFocused || expanded); nextWake > 0 {
+		c.After(nextWake)
+	}
+	screen = nc.screenItems()
+	if len(screen) == 0 {
+		nc.resetStackExpansion()
+		stack.Height(0).PassThrough()
+		return
+	}
+	s.renderNotifVisibleCards(c, nc, stack, screen[:min(len(screen), maxVisibleScreenNotifications)], cardWidth, reduced)
+}
+
+func (s *viewState) renderNotifVisibleCards(c *ui.Context, nc *notificationCenter, stack ui.Element, visible []*studioNotification, cardWidth float32, reduced bool) {
+	n := len(visible)
+	expanded := n > 1 && (nc.hoverExpanded || nc.tappedExpanded)
+	if n <= 1 {
+		nc.collapseStack()
+	}
+	heights, roots := make([]float32, n), make([]ui.Element, n)
+	stack.Children(func() {
+		for i := n - 1; i >= 0; i-- {
+			roots[i] = s.notificationStackCard(c, notifStackCardSpec{
+				item: visible[i], depth: i, canExpand: n > 1, expanded: expanded, reduced: reduced,
+				recordHeight: func(h float32) { heights[i] = h },
+			})
+		}
+		if n > 1 && (nc.hoverExpanded || nc.tappedExpanded) {
+			expanded = true
+		}
+		if expanded && n > 0 {
+			roots = append(roots, s.renderNotifClearAllRow(c, reduced))
+		}
+	})
+	layoutNotifStackPoses(c, stack, notifStackLayout{
+		visible: visible, roots: roots, heights: heights,
+		cardWidth: cardWidth, expanded: expanded, reduced: reduced,
+	})
+}
+
+func (s *viewState) studioNotifications(c *ui.Context) {
+	s.announceNotifications(c)
 	reduced := c.Preferences().ReduceMotion
 	topInset := sidebar.HeaderHeight(c) + 12
 	width, _ := c.Size()
@@ -38,149 +226,20 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 	ui.Overlay(c, func() {
 		ui.Box(c.Key("studio-notif-overlay")).Lang(uiLang(c)).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
 			AlignItems(ui.End).Justify(ui.Start).Padding(topInset, 16, 16, 16).Children(func() {
-			if len(screen) == 0 {
-				nc.resetStackExpansion()
-				nc.screenPaused = false
-				ui.Box(c.Key("studio-notif-stack")).Width(cardWidth).Height(0).PassThrough()
-				return
-			}
-			now, stack := frameNow(c), ui.Box(c.Key("studio-notif-stack")).Width(cardWidth)
-			stackHovered, stackFocused := stack.Hovered(), stack.FocusWithin()
-			if !stackHovered {
-				nc.hoverSuppressed, nc.hoverEnteredAt = false, time.Time{}
-			} else if !nc.wasStackHovered {
-				nc.hoverEnteredAt = now
-			}
-			if !stackFocused {
-				nc.focusEnteredAt = time.Time{}
-			} else if !nc.wasStackFocused {
-				nc.focusEnteredAt = now
-			}
-			nc.wasStackHovered, nc.wasStackFocused = stackHovered, stackFocused
-
-			visible := screen[:min(len(screen), maxVisibleScreenNotifications)]
-			if len(visible) <= 1 {
-				nc.collapseStack()
-			} else {
-				if (nc.hoverExpanded || nc.tappedExpanded) && (stack.OverlayShortcut(0, ui.KeyEscape) || stack.PressedOutside()) {
-					nc.collapseStack()
-					nc.hoverSuppressed = true
-				}
-				if !(nc.hoverExpanded || nc.tappedExpanded) && !nc.hoverSuppressed {
-					if stackHovered {
-						if wait := cardOpenDelay - now.Sub(nc.hoverEnteredAt); wait > 0 {
-							c.After(wait)
-						} else if !coord.IsFast(c, now) {
-							nc.hoverExpanded = true
-						}
-					}
-					if !(nc.hoverExpanded || nc.tappedExpanded) && stackFocused {
-						if wait := cardOpenDelay - now.Sub(nc.focusEnteredAt); wait > 0 {
-							c.After(wait)
-						} else {
-							nc.hoverExpanded = true
-						}
-					}
-				}
-				if nc.hoverExpanded || nc.tappedExpanded {
-					if stackHovered || stackFocused {
-						nc.engagedInExpanded, nc.graceStartedAt = true, time.Time{}
-					} else if nc.engagedInExpanded {
-						if nc.graceStartedAt.IsZero() {
-							nc.graceStartedAt = now
-						}
-						if wait := cardCloseGrace - now.Sub(nc.graceStartedAt); wait > 0 {
-							c.After(wait)
-						} else {
-							nc.collapseStack()
-						}
-					}
-				}
-			}
-
-			expanded := len(visible) > 1 && (nc.hoverExpanded || nc.tappedExpanded)
-			if nextWake := nc.advanceScreenTimers(now, maxVisibleScreenNotifications, stackHovered || stackFocused || expanded); nextWake > 0 {
-				c.After(nextWake)
-			}
-			screen = nc.screenItems()
-			if len(screen) == 0 {
-				nc.resetStackExpansion()
-				stack.Height(0).PassThrough()
-				return
-			}
-			visible = screen[:min(len(screen), maxVisibleScreenNotifications)]
-			n := len(visible)
-			if n <= 1 {
-				expanded = false
-				nc.collapseStack()
-			}
-			heights, roots := make([]float32, n), make([]ui.Element, n)
-
-			stack.Children(func() {
-				for i := n - 1; i >= 0; i-- {
-					roots[i] = s.notificationStackCard(c, visible[i], i, n > 1, expanded, reduced, func(h float32) { heights[i] = h })
-				}
-				if n > 1 && (nc.hoverExpanded || nc.tappedExpanded) {
-					expanded = true
-				}
-				if expanded && n > 0 {
-					clearMotion := pick(reduced, &ui.Motion{Opacity: 0}, &ui.Motion{Opacity: 0, Y: -4})
-					clearRow := ui.Row(c.Key("notif-clear-all")).Absolute().Left(0).Right(0).Justify(ui.End).
-						Transition(ui.ElementTransition{
-							Duration: cardEnterDuration, ExitDuration: cardExitDuration, Colors: reduced,
-							Enter: clearMotion, Exit: clearMotion,
-						})
-					clearRow.Children(func() {
-						inlineButton(c, components.ButtonGhost, tr(c, "notif.clear_all")).
-							OnClick(func() { s.clearNotifications(true) })
-					})
-					roots = append(roots, clearRow)
-				}
-			})
-
-			anim := toastSpring(c)
-			front := heights[0]
-			if front <= 0 && len(visible) > 0 {
-				front = estimateNotificationCardHeight(visible[0])
-			}
-			const peek, listGap = float32(12), float32(8)
-			var offset float32
-			for i := 0; i < n; i++ {
-				depth := float32(i)
-				h := heights[i]
-				if h <= 0 {
-					h = estimateNotificationCardHeight(visible[i])
-				}
-				pose := ui.Pose{Y: offset}
-				offset += h + listGap
-				if depth > 0 && !expanded {
-					pose = ui.Pose{Y: peek * depth, Scale: pick(reduced, float32(1), 1-0.05*depth)}
-					if front > 0 {
-						roots[i].Height(front)
-					}
-				}
-				roots[i].AnimatePose(pose, anim)
-			}
-			stackHeight := front + peek*float32(max(0, n-1))
-			if expanded {
-				clearOffset := max(0, offset)
-				if len(roots) > n {
-					roots[n].AnimatePose(ui.Pose{Y: clearOffset}, anim)
-				}
-				stackHeight = clearOffset + 32
-			}
-			stack.Height(stackHeight)
+			s.renderNotifOverlayStack(c, cardWidth, reduced)
 		})
 	})
 }
 
-func estimateNotificationCardHeight(item *studioNotification) float32 {
+func estimateNotificationCardHeight(c *ui.Context, item *studioNotification, cardWidth float32) float32 {
 	if item == nil {
 		return 84
 	}
+	t := tokens(c)
+	textW := max(float32(140), cardWidth-t.Card.Padding*2-32-t.Density.Row)
 	h := float32(58)
 	if item.Body != "" {
-		h += float32(min(max(1, (len([]rune(item.Body))+38)/39), 3)) * 18
+		h += max(float32(18), measureMultiLineHeight(c, item.Body, t.Type.Caption, textW, 3))
 	}
 	if item.Primary != nil || item.Secondary != nil {
 		h += 38
@@ -188,7 +247,8 @@ func estimateNotificationCardHeight(item *studioNotification) float32 {
 	return h
 }
 
-func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotification, depth int, canExpand, expanded, reduced bool, recordHeight func(float32)) ui.Element {
+func (s *viewState) notificationStackCard(c *ui.Context, spec notifStackCardSpec) ui.Element {
+	item := spec.item
 	t := tokens(c)
 	var cardTr ui.ElementTransition
 	if !design.MotionInstant(c) {
@@ -196,7 +256,7 @@ func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotificatio
 			Duration: motionDuration(c, notifStackCardDuration), Ease: notifStackEase, ExitDuration: motionToast.Dur(c, motionToast.Tokens(c).Exit),
 			ExitEase: motionEaseIn, Height: true, Shadows: true, Exit: &ui.Motion{X: 48, Opacity: 0},
 		}
-		if reduced {
+		if spec.reduced {
 			cardTr = ui.ElementTransition{
 				Duration: motionDuration(c, cardEnterDuration), ExitDuration: motionDuration(c, cardExitDuration), Colors: true, Exit: &ui.Motion{Opacity: 0},
 			}
@@ -208,20 +268,20 @@ func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotificatio
 		Role(ui.RoleStatus).Label(item.Title).TransformOrigin(.5, 0).Transition(cardTr)
 	edgeEntrance(c, root, -1)
 	switch {
-	case expanded:
+	case spec.expanded:
 		applyShadow(root, t.Elevation.XS)
-	case depth == 0:
+	case spec.depth == 0:
 		applyShadow(root, t.Elevation.LG)
 	default:
 		root.NoShadow()
 	}
-	if !expanded && root.Shortcut(0, ui.KeyEscape) {
+	if !spec.expanded && root.Shortcut(0, ui.KeyEscape) {
 		s.dismissNotification(item.ID)
 	}
 
 	root.Children(func() {
 		body := ui.Column(c).FillWidth().Padding(t.Card.Padding).Gap(t.Density.Row)
-		if canExpand && !expanded && depth == 0 {
+		if spec.canExpand && !spec.expanded && spec.depth == 0 {
 			body.Role(ui.RoleButton).Label(item.Title).Radius(max(4, t.Radius.Surface-1)).FocusRingOffset(-2).Focusable()
 			if body.Clicked() || body.Shortcut(0, ui.KeyEnter) {
 				nc := s.notifications()
@@ -231,7 +291,7 @@ func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotificatio
 		}
 		body.Children(func() { s.notificationCardInner(c, item, true) })
 		if h := body.LayoutBounds().H; h > 0 {
-			recordHeight(h)
+			spec.recordHeight(h)
 		}
 	})
 	return root
@@ -247,7 +307,8 @@ func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotificatio
 		})
 		vGrow(c, t.Density.Tight, func() {
 			hRow(c, t.Density.Row, func() {
-				ui.Text(c, item.Title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+				titleEl := ui.Text(c, item.Title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, titleEl, item.Title, item.Title, t.Type.Body, true)
 				hShrink(c, t.Density.Tight, func() {
 					mutedNum(c, relativeNotificationTimeFor(contextLocale(c), item.CreatedAt)).SingleLine().Shrink(0)
 					closeBtn := components.Button(c, "", components.ButtonGhost).Size(24, 24).Padding(0).Radius(t.Radius.Full).Shrink(0).
@@ -258,7 +319,20 @@ func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotificatio
 				})
 			})
 			if item.Body != "" {
-				prettyText(c, item.Body).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxLines(3)
+				bodyHost := ui.Column(c.Key("notif-body-" + item.ID)).FillWidth().MinWidth(0).Gap(2)
+				expandedBody := ui.Local(bodyHost, "expanded", func() bool { return false })
+				bodyHost.Children(func() {
+					bodyEl := prettyText(c, item.Body).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0)
+					if !*expandedBody {
+						bodyEl.MaxLines(3)
+					}
+					if *expandedBody || bodyEl.Truncated() {
+						toggleLbl := tr(c, pick(*expandedBody, "common.show_less", "common.show_more"))
+						if inlineButton(c, components.ButtonGhost, toggleLbl).AlignSelf(ui.Start).Clicked() {
+							*expandedBody = !*expandedBody
+						}
+					}
+				})
 			}
 			if item.Secondary != nil || item.Primary != nil {
 				dialogActionsRow(c, func() {

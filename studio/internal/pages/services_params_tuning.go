@@ -410,11 +410,10 @@ func (s *viewState) renderServiceCommandPreviewBox(c *ui.Context, modelAsset cor
 			iconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy"), components.IconButtonCompact).
 				OnClick(func() { s.copyUsageText(c, cmdLine) })
 		})
-		ui.Scroll(c.Key("service-params-cmd-scroll")).FillWidth().MinHeight(64).MaxHeight(104).
+		ui.Scroll(c.Key("service-params-cmd-scroll")).FillWidth().MinWidth(0).MinHeight(64).MaxHeight(104).
 			Transition(sizeHeightTransition(c)).Children(func() {
-			ui.Column(c).FillWidth().Children(func() {
-				cmdEl := ui.Text(c, cmdLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable()
-				studioTooltipIfTruncated(c, cmdEl, cmdLine, cmdLine, t.Type.Caption, false)
+			ui.Column(c).FillWidth().MinWidth(0).Children(func() {
+				ui.Text(c, cmdLine).Font("monospace").FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
 			})
 		})
 	})

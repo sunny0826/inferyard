@@ -73,20 +73,20 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(rec)
 	compactListRowCard(c, "bench-sweep-"+rec.ID, func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Leading: func() { s.renderSweepRecordIcon(c, rec, 32, 16, iconR) },
-			Title:   title, Subtitle: sub,
+			Leading:        func() { s.renderSweepRecordIcon(c, rec, 32, 16, iconR) },
+			Title:          title,
+			Subtitle:       sub,
+			MiddleTruncate: true,
 			Trailing: func() {
-				hCenter(c, t.Density.Tight, func() {
-					if !multiEngineCombo && singleEngine != "" {
-						computeBackendBadge(c, s.engineComputeBackendByName(singleEngine))
-					}
-					smBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOutline)
-					smBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeDot).MinWidth(sweepStateBadgeMinWidth(c))
-					if rec.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(rec) {
-						outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").
-							OnClick(func() { s.continueSweep(rec.ID, false) })
-					}
-				})
+				if !multiEngineCombo && singleEngine != "" {
+					computeBackendBadge(c, s.engineComputeBackendByName(singleEngine))
+				}
+				smBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOutline)
+				smBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeDot).MinWidth(sweepStateBadgeMinWidth(c))
+				if rec.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(rec) {
+					outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").
+						OnClick(func() { s.continueSweep(rec.ID, false) })
+				}
 			},
 			OnClick: func() { s.openSweep(rec.ID) },
 		}
@@ -120,90 +120,144 @@ func sweepRunningItem(rec core.SweepRecord, liveTask *core.RunTask) *core.SweepI
 	return nil
 }
 
-func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRecord, liveTask *core.RunTask, radius float32) {
-	item, t := sweepRunningItem(rec, liveTask), tokens(c)
+type sweepActiveTrialInfo struct {
+	headingText  string
+	sub          string
+	liveProgress float64
+	taskBackend  string
+	exclusivity  string
+	statusLabel  string
+	statusKind   stateKind
+	engHint      string
+}
+
+func resolveSweepTrialTarget(rec core.SweepRecord, item *core.SweepItem, effTask core.RunTask) (model, engine, family string) {
+	model, engine, family = strings.TrimSpace(effTask.ModelName), strings.TrimSpace(effTask.EngineName), strings.TrimSpace(effTask.EngineFamily)
+	if item != nil {
+		return cmp.Or(model, strings.TrimSpace(item.Request.Model)),
+			cmp.Or(engine, strings.TrimSpace(item.Request.Engine)),
+			cmp.Or(family, item.Family, rec.Family)
+	}
+	if !rec.IsCombo() {
+		model = cmp.Or(model, strings.TrimSpace(rec.Base.Model))
+		engine = cmp.Or(engine, strings.TrimSpace(rec.Base.Engine))
+	}
+	return model, engine, cmp.Or(family, rec.Family)
+}
+
+func (s *viewState) buildSweepActiveTrialInfo(c *ui.Context, rec core.SweepRecord, liveTask *core.RunTask) sweepActiveTrialInfo {
+	item := sweepRunningItem(rec, liveTask)
 	var effTask core.RunTask
 	if liveTask != nil {
 		effTask = s.effectiveLiveTask(s.enrichTaskForDisplay(*liveTask))
 	}
-	model, engine, family := strings.TrimSpace(effTask.ModelName), strings.TrimSpace(effTask.EngineName), strings.TrimSpace(effTask.EngineFamily)
-	if item != nil {
-		model = cmp.Or(model, strings.TrimSpace(item.Request.Model))
-		engine = cmp.Or(engine, strings.TrimSpace(item.Request.Engine))
-		family = cmp.Or(family, item.Family, rec.Family)
-	} else {
-		if !rec.IsCombo() {
-			model, engine = cmp.Or(model, strings.TrimSpace(rec.Base.Model)), cmp.Or(engine, strings.TrimSpace(rec.Base.Engine))
-		}
-		family = cmp.Or(family, rec.Family)
+	model, engine, family := resolveSweepTrialTarget(rec, item, effTask)
+	paramSummary := ""
+	if item != nil && len(item.Values) > 0 {
+		paramSummary = sweepItemParamSummaryFor(c, rec, *item)
 	}
-	itemParts := appendNonEmpty(nil,
-		model,
-		pick(rec.IsCombo() || model == "", engine, ""),
-		pick(item != nil && len(item.Values) > 0, func() string {
-			if item != nil {
-				return sweepItemParamSummaryFor(c, rec, *item)
-			}
-			return ""
-		}(), ""),
-	)
+	itemParts := appendNonEmpty(nil, model, pick(rec.IsCombo() || model == "", engine, ""), paramSummary)
 	trialSummary := cmp.Or(strings.Join(itemParts, " · "), emptyText(effTask.Bundle), rec.Bundle, core.SweepBundle)
-	headingText := trf(c, "sweep.list.current_trial", "item", trialSummary)
 
-	sub, liveProgress, taskBackend, exclusivity, statusLabel, statusKind := tr(c, "common.task.prep.starting_engine"), -1.0, "", "", "", stateActive
+	info := sweepActiveTrialInfo{
+		headingText:  trf(c, "sweep.list.current_trial", "item", trialSummary),
+		sub:          tr(c, "common.task.prep.starting_engine"),
+		liveProgress: -1.0,
+		statusKind:   stateActive,
+		engHint:      s.engineIconHint(cmp.Or(engine, family)),
+	}
 	if liveTask != nil {
-		sub = s.benchmarkLiveProgressText(c, effTask)
-		if prog := s.activeTaskProgress(effTask); prog != nil && prog.Total != nil && *prog.Total > 0 && (prog.Done > 0 || prog.CurrentCaseId != nil) {
-			liveProgress = progressValue(prog.Done, prog.Total)
-		}
-		taskBackend, exclusivity = effTask.Backend, effTask.Exclusivity
-		statusLabel, statusKind = taskLabelFor(contextLocale(c), effTask), runTaskStateKind(effTask)
+		info.sub = s.benchmarkLiveProgressText(c, effTask)
+		info.liveProgress = s.sweepLiveTaskProgress(effTask)
+		info.taskBackend, info.exclusivity = effTask.Backend, effTask.Exclusivity
+		info.statusLabel, info.statusKind = taskLabelFor(contextLocale(c), effTask), runTaskStateKind(effTask)
 	}
-	if taskBackend == "" && engine != "" && !s.remoteView() {
-		taskBackend = s.engineComputeBackendByName(engine)
+	if info.taskBackend == "" && engine != "" && !s.remoteView() {
+		info.taskBackend = s.engineComputeBackendByName(engine)
 	}
+	return info
+}
 
-	engHint, iconR := s.engineIconHint(cmp.Or(engine, family)), concentricRadius(radius, t.Density.Tight)
+func (s *viewState) sweepLiveTaskProgress(effTask core.RunTask) float64 {
+	if prog := s.activeTaskProgress(effTask); prog != nil && prog.Total != nil && *prog.Total > 0 && (prog.Done > 0 || prog.CurrentCaseId != nil) {
+		return progressValue(prog.Done, prog.Total)
+	}
+	return -1.0
+}
+
+func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRecord, liveTask *core.RunTask, radius float32) {
+	t := tokens(c)
+	info := s.buildSweepActiveTrialInfo(c, rec, liveTask)
+	iconR := concentricRadius(radius, t.Density.Tight)
 	ui.Box(c).FillWidth().Padding(t.Density.Tight, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
-		strip := ui.Column(c.Key("bench-sweep-trial-"+rec.ID)).FillWidth().Gap(t.Density.Tight).
-			Padding(t.Density.Row, t.Density.Stack).Radius(radius).Label(headingText).
+		strip := ui.Column(c.Key("bench-sweep-trial-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.Tight).
+			Padding(t.Density.Row, t.Density.Stack).Radius(radius).Label(info.headingText).
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Role(ui.RoleButton).Focusable().OnClick(func() {
 			if liveTask != nil {
 				s.selectTask(liveTask.TaskId)
-			} else {
-				s.openSweep(rec.ID)
+				return
 			}
+			s.openSweep(rec.ID)
 		})
 		if strip.Hovered() {
 			strip.Background(t.Color.SurfaceHover)
 		}
+		wrapTrailing := compactForWidth(c, containerWidth(c, strip, 0), 560)
+		var headEl, subEl ui.Element
 		strip.Children(func() {
-			hRow(c, t.Density.Row, func() {
-				engineIconBox(c, engHint, 24, iconR)
-				vGrow(c, 2, func() {
-					ui.Text(c, headingText).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).SingleLine()
-					ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
-						if sub != "" {
-							captionNum(c, sub).SingleLine()
-						}
-					})
-				})
-				hShrink(c, t.Density.Tight, func() {
-					computeBackendBadge(c, taskBackend)
-					if exclusivity != "" {
-						exclusivityBadge(c, exclusivity)
+			headEl, subEl = renderSweepActiveTrialRow(c, info, iconR, wrapTrailing)
+			progressBar(c, info.liveProgress, info.headingText).Height(3)
+		})
+		attachSweepActiveTrialTooltip(c, strip, info, headEl, subEl)
+	})
+}
+
+func renderSweepActiveTrialRow(c *ui.Context, info sweepActiveTrialInfo, iconR float32, wrapTrailing bool) (ui.Element, ui.Element) {
+	t := tokens(c)
+	var headEl, subEl ui.Element
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		engineIconBox(c, info.engHint, 24, iconR)
+		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			minTitleW := pick(wrapTrailing, float32(180), float32(140))
+			ui.Column(c).Grow(1).MinWidth(minTitleW).Gap(2).Children(func() {
+				headEl = ui.Text(c, info.headingText).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
+				ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+					if info.sub != "" {
+						subEl = captionNum(c, info.sub).MinWidth(0).SingleLine()
 					}
-					ui.Box(c).MinWidth(taskStatusBadgeMinWidth(c)).MinHeight(badgeRowMinHeight(c)).Shrink(0).
-						AlignItems(ui.End).Justify(ui.Center).Children(func() {
-						if statusLabel != "" {
-							smBadge(c, statusLabel, statusKind, badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
-						}
-					})
 				})
 			})
-			progressBar(c, liveProgress, headingText).Height(3)
+			ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				computeBackendBadge(c, info.taskBackend)
+				if info.exclusivity != "" {
+					exclusivityBadge(c, info.exclusivity)
+				}
+				ui.Box(c).MinWidth(taskStatusBadgeMinWidth(c)).MinHeight(badgeRowMinHeight(c)).Shrink(0).
+					AlignItems(ui.End).Justify(ui.Center).Children(func() {
+					if info.statusLabel != "" {
+						smBadge(c, info.statusLabel, info.statusKind, badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
+					}
+				})
+			})
 		})
 	})
+	return headEl, subEl
+}
+
+func attachSweepActiveTrialTooltip(c *ui.Context, strip ui.Element, info sweepActiveTrialInfo, headEl, subEl ui.Element) {
+	t := tokens(c)
+	var tips []string
+	if isElementTextTruncated(c, headEl, info.headingText, info.headingText, t.Type.Caption, 700) {
+		tips = append(tips, info.headingText)
+	}
+	if info.sub != "" && isElementTextTruncated(c, subEl, info.sub, info.sub, t.Type.Caption, 400) {
+		tips = append(tips, info.sub)
+	}
+	if len(tips) > 0 {
+		fullTip := strings.Join(tips, "\n")
+		strip.Description(fullTip)
+		studioTooltip(c, strip, fullTip)
+	}
 }
 
 func (s *viewState) renderRunningSweeps(c *ui.Context, items *staggerList, tasks []core.RunTask, lookup sweepRunLookup) (bool, map[string]bool) {

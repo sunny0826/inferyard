@@ -204,8 +204,8 @@ func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
 		return nil
 	}
 	ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Row).Children(func() {
-		serviceMetricTileWithIcon(c, t.Radius.Inset, tr(c, "nodes.config.tile.cpu"), cpuModel, cpuSub, false, brandIcon(cpuHint))
-		serviceMetricTileWithIcon(c, t.Radius.Inset, tr(c, "nodes.config.tile.gpu"), gpuTitle, gpuSub, true, brandIcon(gpuHint))
+		serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr(c, "nodes.config.tile.cpu"), Value: cpuModel, Sub: cpuSub, Icon: brandIcon(cpuHint)})
+		serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr(c, "nodes.config.tile.gpu"), Value: gpuTitle, Sub: gpuSub, Tabular: true, Icon: brandIcon(gpuHint)})
 		serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.memory"), memTotal, memSub, true)
 		serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.disk"), diskFree, "", true)
 	})

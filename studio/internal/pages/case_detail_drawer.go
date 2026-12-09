@@ -81,7 +81,6 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 
 	modalW := pick(winW >= 860, min(float32(940), max(float32(720), winW-80)), min(float32(640), max(float32(360), winW-80)))
 	maxModalH := min(float32(680), max(float32(340), winH-96))
-	bodyMaxH := max(float32(200), maxModalH-92)
 
 	ariaTitle := tr(c, "detail.case_drawer.title")
 	headerTitle := cmp.Or(item.CaseID, ariaTitle)
@@ -109,8 +108,11 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 			panel.Clicked()
 			panel.Children(func() {
 				s.caseModalHeader(c, headerTitle, item, func() { *open = false })
-				cardDivider(c)
-				s.caseModalBody(c, item, hasPrompt, hasResponse, showExpected, split, bodyMaxH)
+				cardDivider(c).Shrink(0)
+				s.caseModalBody(c, caseModalBodySpec{
+					item: item, hasPrompt: hasPrompt, hasResponse: hasResponse,
+					showExpected: showExpected, split: split, maxModalH: maxModalH,
+				})
 			})
 			previewEntrance(c, panel)
 		})
@@ -119,13 +121,13 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 
 func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item caseDetailItem, onClose func()) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+	ui.Row(c).FillWidth().MinWidth(0).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(t.Density.Section, t.Density.Page, t.Density.Section-2, t.Density.Page).
 		Background(t.Color.Elevated).Children(func() {
 		vGrow(c, t.Density.Tight+2, func() {
 			rowMinH := badgeRowMinHeight(c)
 			hWrap(c, t.Density.Row, func() {
-				truncText(c, headerTitle, c.Theme().Rem(1.25), 700, t.Color.FgPrimary, true).Selectable()
+				truncTextMiddle(c, headerTitle, c.Theme().Rem(1.25), 700, t.Color.FgPrimary, true).MaxWidthPercent(100).Selectable()
 				if item.StateLabel != "" {
 					smBadge(c, item.StateLabel, item.StateKind, badgeDot)
 				}
@@ -181,15 +183,28 @@ func casePromptMissingKey(isReport bool) string {
 	return pick(isReport, "detail.case_drawer.prompt_unavailable", "detail.case_drawer.prompt_missing")
 }
 
-func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt, hasResponse, showExpected, split bool, bodyMaxH float32) {
-	t := tokens(c)
-	if !hasPrompt && !hasResponse && !showExpected {
-		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(t.Density.Page).Children(func() {
-			infoBanner(c, tr(c, casePromptMissingKey(item.IsReport)))
-		})
-		return
-	}
+type caseModalBodySpec struct {
+	item         caseDetailItem
+	hasPrompt    bool
+	hasResponse  bool
+	showExpected bool
+	split        bool
+	maxModalH    float32
+}
 
+type casePaneSpec struct {
+	icon      func() *ui.SVG
+	color     ui.Color
+	titleKey  string
+	copyKey   string
+	body      string
+	scrollKey string
+	padL      float32
+	padR      float32
+	padB      float32
+}
+
+func caseResponseStyle(c *ui.Context, item caseDetailItem) (func() *ui.SVG, ui.Color, ui.Color) {
 	accentKind, responseIcon := stateActive, remixicon.CircleCheck
 	if item.HasQualityBadge {
 		accentKind = item.QualityKind
@@ -199,96 +214,147 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 	}
 	expectedColor := semanticAccentColor(c, stateScale(c, stateSuccess))
 	responseColor := semanticAccentColor(c, stateScale(c, accentKind))
+	return responseIcon, responseColor, expectedColor
+}
 
-	renderBody := func(icon func() *ui.SVG, color ui.Color, titleKey, copyKey, body, scrollKey string, padL, padR, padB float32) {
-		s.casePaneHeader(c, icon, color, tr(c, titleKey), tr(c, copyKey), body, padL, padR)
-		content := func() {
-			ui.Column(c).FillWidth().Padding(0, padR, padB, padL).Children(func() {
-				ui.Text(c, body).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
-			})
-		}
-		if scrollKey != "" {
-			ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(content)
-		} else {
-			content()
-		}
-	}
-
-	if split {
-		ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(0).Children(func() {
-			ui.Column(c).Grow(42).MinWidth(0).FillHeight().Background(t.Color.Sunken).Children(func() {
-				renderBody(remixicon.FileText, t.Color.FgTertiary, "detail.case_drawer.prompt_title", "detail.case_drawer.copy_prompt",
-					item.Prompt, "case-prompt-scroll-"+item.Key, t.Density.Page, t.Density.Section, t.Density.Section)
-			})
-			cardVerticalDivider(c)
-			ui.Column(c).Grow(58).MinWidth(0).FillHeight().Background(t.Color.Surface).Children(func() {
-				if hasResponse {
-					ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-						renderBody(responseIcon, responseColor, "detail.case_drawer.response_title", "detail.case_drawer.copy_response",
-							item.Response, "case-response-scroll-"+item.Key, t.Density.Section, t.Density.Page, t.Density.Section)
-					})
-				}
-				if hasResponse && showExpected {
-					cardDivider(c).Shrink(0)
-				}
-				if showExpected {
-					expectedBox := ui.Column(c).FillWidth().MinHeight(0).Background(t.Color.Sunken)
-					if hasResponse {
-						expectedBox.MaxHeight(max(float32(120), bodyMaxH*0.45)).Shrink(0)
-					} else {
-						expectedBox.Grow(1)
-					}
-					expectedBox.Children(func() {
-						renderBody(remixicon.CircleCheck, expectedColor, "detail.case_drawer.expected_title", "detail.case_drawer.copy_expected",
-							item.ExpectedAnswer, "case-expected-scroll-"+item.Key, t.Density.Section, t.Density.Page, t.Density.Section)
-					})
-				}
-			})
+func (s *viewState) caseModalBody(c *ui.Context, spec caseModalBodySpec) {
+	t := tokens(c)
+	if !spec.hasPrompt && !spec.hasResponse && !spec.showExpected {
+		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(t.Density.Page).Children(func() {
+			infoBanner(c, tr(c, casePromptMissingKey(spec.item.IsReport)))
 		})
 		return
 	}
+	if spec.split {
+		s.caseModalSplitBody(c, spec)
+		return
+	}
+	s.caseModalSingleBody(c, spec)
+}
 
-	ui.Scroll(c.Key("case-single-scroll-" + item.Key)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		vStack(c, 0, func() {
-			if hasPrompt {
-				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Sunken).Children(func() {
-					renderBody(remixicon.FileText, t.Color.FgTertiary, "detail.case_drawer.prompt_title", "detail.case_drawer.copy_prompt",
-						item.Prompt, "", t.Density.Page, t.Density.Page, t.Density.Page)
-				})
-			} else {
-				ui.Column(c).FillWidth().Padding(t.Density.Section, t.Density.Page).Children(func() {
-					infoBanner(c, tr(c, casePromptMissingKey(item.IsReport)))
+func (s *viewState) caseModalSplitBody(c *ui.Context, spec caseModalBodySpec) {
+	t := tokens(c)
+	responseIcon, responseColor, expectedColor := caseResponseStyle(c, spec.item)
+	bodyRow := ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(0)
+	bodyH := bodyRow.LayoutBounds().H
+	if bodyH <= 0 {
+		bodyH = bodyRow.Bounds().H
+	}
+	if bodyH <= 0 {
+		bodyH = max(float32(200), spec.maxModalH*0.72)
+	}
+	bodyRow.Children(func() {
+		ui.Column(c).Grow(42).MinWidth(0).FillHeight().MinHeight(0).Background(t.Color.Sunken).Children(func() {
+			s.renderCasePane(c, casePaneSpec{
+				icon: remixicon.FileText, color: t.Color.FgTertiary,
+				titleKey: "detail.case_drawer.prompt_title", copyKey: "detail.case_drawer.copy_prompt",
+				body: spec.item.Prompt, scrollKey: "case-prompt-scroll-" + spec.item.Key,
+				padL: t.Density.Page, padR: t.Density.Section, padB: t.Density.Section,
+			})
+		})
+		cardVerticalDivider(c)
+		ui.Column(c).Grow(58).MinWidth(0).FillHeight().MinHeight(0).Background(t.Color.Surface).Children(func() {
+			if spec.hasResponse {
+				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+					s.renderCasePane(c, casePaneSpec{
+						icon: responseIcon, color: responseColor,
+						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
+						body: spec.item.Response, scrollKey: "case-response-scroll-" + spec.item.Key,
+						padL: t.Density.Section, padR: t.Density.Page, padB: t.Density.Section,
+					})
 				})
 			}
-			if hasResponse {
-				if hasPrompt {
-					cardDivider(c)
-				}
-				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Surface).Children(func() {
-					renderBody(responseIcon, responseColor, "detail.case_drawer.response_title", "detail.case_drawer.copy_response",
-						item.Response, "", t.Density.Page, t.Density.Page, t.Density.Page)
-				})
+			if spec.hasResponse && spec.showExpected {
+				cardDivider(c).Shrink(0)
 			}
-			if showExpected {
-				if hasPrompt || hasResponse {
-					cardDivider(c)
+			if spec.showExpected {
+				expectedBox := ui.Column(c).FillWidth().MinHeight(0).Background(t.Color.Sunken)
+				if spec.hasResponse {
+					expectedBox.MaxHeight(max(float32(96), bodyH*0.42)).Shrink(1)
+				} else {
+					expectedBox.Grow(1)
 				}
-				ui.Column(c).FillWidth().MinHeight(104).Background(t.Color.Sunken).Children(func() {
-					renderBody(remixicon.CircleCheck, expectedColor, "detail.case_drawer.expected_title", "detail.case_drawer.copy_expected",
-						item.ExpectedAnswer, "", t.Density.Page, t.Density.Page, t.Density.Page)
+				expectedBox.Children(func() {
+					s.renderCasePane(c, casePaneSpec{
+						icon: remixicon.CircleCheck, color: expectedColor,
+						titleKey: "detail.case_drawer.expected_title", copyKey: "detail.case_drawer.copy_expected",
+						body: spec.item.ExpectedAnswer, scrollKey: "case-expected-scroll-" + spec.item.Key,
+						padL: t.Density.Section, padR: t.Density.Page, padB: t.Density.Section,
+					})
 				})
 			}
 		})
 	})
 }
 
-func (s *viewState) casePaneHeader(c *ui.Context, icon func() *ui.SVG, iconColor ui.Color, label, copyLabel, body string, padLeft, padRight float32) {
+func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
+	t := tokens(c)
+	responseIcon, responseColor, expectedColor := caseResponseStyle(c, spec.item)
+	ui.Scroll(c.Key("case-single-scroll-" + spec.item.Key)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+		vStack(c, 0, func() {
+			if spec.hasPrompt {
+				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Sunken).Children(func() {
+					s.renderCasePane(c, casePaneSpec{
+						icon: remixicon.FileText, color: t.Color.FgTertiary,
+						titleKey: "detail.case_drawer.prompt_title", copyKey: "detail.case_drawer.copy_prompt",
+						body: spec.item.Prompt, padL: t.Density.Page, padR: t.Density.Page, padB: t.Density.Page,
+					})
+				})
+			} else {
+				ui.Column(c).FillWidth().Padding(t.Density.Section, t.Density.Page).Children(func() {
+					infoBanner(c, tr(c, casePromptMissingKey(spec.item.IsReport)))
+				})
+			}
+			if spec.hasResponse {
+				if spec.hasPrompt {
+					cardDivider(c)
+				}
+				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Surface).Children(func() {
+					s.renderCasePane(c, casePaneSpec{
+						icon: responseIcon, color: responseColor,
+						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
+						body: spec.item.Response, padL: t.Density.Page, padR: t.Density.Page, padB: t.Density.Page,
+					})
+				})
+			}
+			if spec.showExpected {
+				if spec.hasPrompt || spec.hasResponse {
+					cardDivider(c)
+				}
+				ui.Column(c).FillWidth().MinHeight(104).Background(t.Color.Sunken).Children(func() {
+					s.renderCasePane(c, casePaneSpec{
+						icon: remixicon.CircleCheck, color: expectedColor,
+						titleKey: "detail.case_drawer.expected_title", copyKey: "detail.case_drawer.copy_expected",
+						body: spec.item.ExpectedAnswer, padL: t.Density.Page, padR: t.Density.Page, padB: t.Density.Page,
+					})
+				})
+			}
+		})
+	})
+}
+
+func (s *viewState) renderCasePane(c *ui.Context, spec casePaneSpec) {
+	t := tokens(c)
+	s.casePaneHeader(c, spec)
+	content := func() {
+		ui.Column(c).FillWidth().Padding(0, spec.padR, spec.padB, spec.padL).Children(func() {
+			ui.Text(c, spec.body).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
+		})
+	}
+	if spec.scrollKey != "" {
+		ui.Scroll(c.Key(spec.scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(content)
+		return
+	}
+	content()
+}
+
+func (s *viewState) casePaneHeader(c *ui.Context, spec casePaneSpec) {
 	t := tokens(c)
 	hRow(c, t.Density.Tight+2, func() {
-		components.Icon(c, icon).Size(13, 13).TextColor(iconColor).Shrink(0).Role(ui.RoleNone)
-		truncText(c, label, t.Type.Caption, 700, t.Color.FgSecondary, false).Grow(1)
-		caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, copyLabel, false).OnClick(func() { s.copyCaseText(c, body) })
-	}).Padding(t.Density.Stack+2, padRight, t.Density.Stack, padLeft)
+		components.Icon(c, spec.icon).Size(13, 13).TextColor(spec.color).Shrink(0).Role(ui.RoleNone)
+		truncText(c, tr(c, spec.titleKey), t.Type.Caption, 700, t.Color.FgSecondary, false).Grow(1)
+		caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, tr(c, spec.copyKey), false).OnClick(func() { s.copyCaseText(c, spec.body) })
+	}).Padding(t.Density.Stack+2, spec.padR, t.Density.Stack, spec.padL)
 }
 
 func isFailedQuality(quality *string) bool {

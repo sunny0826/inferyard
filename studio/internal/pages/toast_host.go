@@ -265,7 +265,8 @@ func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data to
 	body := ui.Row(c.Key(fmt.Sprintf("toast-body-%d", data.Phase))).AlignItems(ui.Center).Gap(t.Density.Row).MinWidth(0).Transition(contentTransition)
 	contentEntrance(c, body, motionToast, 0, 6)
 	body.Children(func() {
-		ui.Text(c, toast.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MaxWidth(420).MinWidth(0).SingleLine()
+		titleEl := ui.Text(c, toast.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MaxWidth(420).MinWidth(0).MaxLines(2)
+		studioTooltipIfTruncated(c, titleEl, toast.Title, toast.Title, t.Type.Body, false)
 		if toast.Action != "" || data.ShowClose {
 			hShrink(c, t.Density.Tight, func() {
 				if toast.Action != "" {
@@ -316,8 +317,10 @@ func studioCountdownRing(c *ui.Context, host ui.Element, data toastRenderData, p
 		}
 	}
 
-	ui.Box(c).Size(24, 24).AlignItems(ui.Center).Justify(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {
-		cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, float32(8.5)
+	ringSize := max(float32(24), c.Theme().Rem(1.9))
+	rad := ringSize/2 - 3.5
+	ui.Box(c).Size(ringSize, ringSize).AlignItems(ui.Center).Justify(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		p.Stroke(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, t.Color.Active.Solid.Alpha(.18), rad, 1.75)
 		if fraction > 0.01 {
 			start := -math.Pi / 2

@@ -156,7 +156,6 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	kind := tr(c, pick(task.Kind == "engine", "common.engine", pick(task.Kind == "engine_update", "downloads.kind.engine_update", "common.model")))
 	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
 	meta := downloadTaskMetaLine(c, task, indeterminate)
-	metaMinW := tabularSampleWidth(c, "99.99 GiB / 99.99 GiB (100.0%) · 999.99 MiB/s · 59m 59s", t.Type.ShellLabel, 400)
 	loc := contextLocale(c)
 	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 0,
 		stateLabelFor(loc, "downloading"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
@@ -169,19 +168,20 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 				dlProgress = progressValue(task.DownloadedBytes, task.TotalBytes)
 			}
 			renderDownloadIconAndDot(c, "dl-dots-"+task.TaskId, task.Kind, iconHint, task.Stage, task.State, task.State == "downloading", dlProgress)
-			ui.Text(c, dlName).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+			truncTextMiddle(c, dlName, t.Type.Caption, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			smBadge(c, kind, stateNeutral, badgeOutline)
 			smBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeSoft).MinWidth(stateMinW)
 			ui.Box(c).Grow(1)
 			if meta != "" {
-				ui.Row(c).Shrink(0).MinWidth(metaMinW).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, meta).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				ui.Row(c).MaxWidthPercent(100).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+					metaEl := ui.Text(c, meta).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, metaEl, meta, meta, t.Type.ShellLabel, false)
 				})
 			}
 			ui.Row(c).Shrink(0).MinWidth(76).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				s.downloadActions(c, task)
 			})
-		}).FillWidth()
+		}).FillWidth().MinWidth(0)
 		collapseReveal(c, "dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
 			progressBar(c, progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")).Height(4)
 		})

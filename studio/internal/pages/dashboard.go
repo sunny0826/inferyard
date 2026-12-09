@@ -297,8 +297,10 @@ func (s *viewState) renderPreparingBenchmarkView(c *ui.Context, embedBar bool) {
 	ui.Column(c.Key("preparing-benchmark-card")).FillWidth().Gap(t.Density.Row).Children(func() {
 		hWrap(c, t.Density.Row, func() {
 			if s.model != "" {
-				modelIconBox(c, s.modelIconHint(s.model), 26, t.Radius.SM)
-				ui.Text(c, s.model).Bold().FontSize(t.Type.Section).SingleLine()
+				ui.Row(c).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					modelIconBox(c, s.modelIconHint(s.model), 26, t.Radius.SM)
+					truncTextMiddle(c, s.model, t.Type.Section, 700, t.Color.FgPrimary, false)
+				})
 			}
 			if s.engine != "" {
 				s.enginePill(c, s.engine)

@@ -23,7 +23,43 @@ func starterAnyBenchmark(opts []starterOption) (hasScore, hasSpeed bool, speedKe
 	return hasScore, hasSpeed, speedKey
 }
 
-func starterRowCompact(c *ui.Context, onCanvas, showScoreCol, showSpeedCol bool) bool {
+type starterMetricWidths struct {
+	score    float32
+	speed    float32
+	download float32
+	ram      float32
+	ctx      float32
+	total    float32
+}
+
+func starterMetricColumnWidths(c *ui.Context, showScoreCol, showSpeedCol bool, defaultSpeedKey string) starterMetricWidths {
+	t := tokens(c)
+	valSize, lblSize := t.Type.Caption, t.Type.ShellDetail
+	colW := func(minW float32, sampleVal, labelKey string) float32 {
+		w := max(minW, tabularSampleWidth(c, sampleVal, valSize, 600))
+		if labelKey != "" {
+			w = max(w, tabularSampleWidth(c, tr(c, labelKey), lblSize, 400))
+		}
+		return w
+	}
+	var w starterMetricWidths
+	cols := 3
+	if showScoreCol {
+		w.score = colW(108, "120/120 (100.0%)", "downloads.starter.metric.zh_core")
+		cols++
+	}
+	if showSpeedCol {
+		w.speed = colW(96, "199.9 tok/s", defaultSpeedKey)
+		cols++
+	}
+	w.download = colW(78, "102.4 GiB", "downloads.starter.metric.download")
+	w.ram = colW(70, "102.4 GiB", "downloads.starter.metric.ram")
+	w.ctx = colW(48, "128K", "common.context")
+	w.total = 1 + float32(cols)*12 + w.score + w.speed + w.download + w.ram + w.ctx
+	return w
+}
+
+func starterRowCompact(c *ui.Context, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) bool {
 	if compactLayout(c) {
 		return true
 	}
@@ -31,21 +67,56 @@ func starterRowCompact(c *ui.Context, onCanvas, showScoreCol, showSpeedCol bool)
 	if width <= 0 {
 		return false
 	}
-	metricsW := float32(223) + pick(showScoreCol, float32(114), 0) + pick(showSpeedCol, float32(104), 0)
+	scale := fontScaleFactor(c)
+	metricsW := starterMetricColumnWidths(c, showScoreCol, showSpeedCol, defaultSpeedKey).total
 	chromeW := float32(379) + pick(!onCanvas, float32(36), 0)
-	return width-chromeW-metricsW < 250
+	minIdentityW := float32(250) * scale
+	if scale <= 1.02 {
+		minIdentityW = 240
+	}
+	return width-chromeW-metricsW < minIdentityW
 }
 
-func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOption, selectedIdx *int, idx int, installed, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
-	t := tokens(c)
-	selected := selectedIdx != nil && *selectedIdx == idx
-	compact := starterRowCompact(c, onCanvas, showScoreCol, showSpeedCol)
-	rad := t.Radius.Surface
-	padY, padX := pick(onCanvas, float32(13), float32(11)), pick(onCanvas, t.Card.PaddingX, float32(14))
-	rowCard := ui.RadioBase(c.Key(key), selectedIdx, idx).Column().FillWidth().MinWidth(0).Gap(t.Density.Row).
-		Padding(padY, padX).Radius(rad).
-		Label(trf(c, "downloads.starter.select_option_label", "id", opt.ModelID))
+type starterOptionRowSpec struct {
+	key             string
+	opt             starterOption
+	selectedIdx     *int
+	idx             int
+	installed       bool
+	onCanvas        bool
+	showScoreCol    bool
+	showSpeedCol    bool
+	defaultSpeedKey string
+}
 
+type starterOptionRowMeta struct {
+	title, engineMeta, summary, displayedSummary string
+}
+
+type starterOptionRowEls struct {
+	title, engine, summary ui.Element
+}
+
+func buildStarterOptionRowMeta(opt starterOption) starterOptionRowMeta {
+	summary := ""
+	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
+		summary = strings.TrimSpace(entry.Summary)
+	}
+	engineMeta := starterEngineDisplayLabel(opt.Engine, opt.Backend)
+	if opt.Backend != "" {
+		engineMeta += " · " + deviceLabel(opt.Backend)
+	}
+	return starterOptionRowMeta{
+		title:            starterOptionTitle(opt),
+		engineMeta:       engineMeta,
+		summary:          summary,
+		displayedSummary: "· " + summary,
+	}
+}
+
+func styleStarterOptionCard(c *ui.Context, rowCard ui.Element, selected, onCanvas bool) {
+	t := tokens(c)
+	rad := t.Radius.Surface
 	bg := pick(onCanvas, t.Color.Surface, t.Color.Sunken)
 	border := pick(onCanvas || c.Preferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle)
 	switch {
@@ -66,85 +137,107 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 	} else if onCanvas {
 		applyShadow(rowCard, t.Elevation.XS)
 	}
+}
 
-	summary := ""
-	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
-		summary = strings.TrimSpace(entry.Summary)
+func starterOptionCheckCircle(c *ui.Context, selected bool) {
+	t := tokens(c)
+	checkCircle := ui.Box(c).Size(18, 18).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
+	if selected {
+		checkCircle.Background(t.Color.Accent).Children(func() {
+			components.Icon(c, remixicon.Check).Size(11, 11).TextColor(t.Color.FgOnAccent)
+		})
+		return
 	}
-	engineMeta := starterEngineDisplayLabel(opt.Engine, opt.Backend)
-	if opt.Backend != "" {
-		engineMeta += " · " + deviceLabel(opt.Backend)
+	checkCircle.Border(1.5, t.Color.BorderStrong)
+}
+
+func starterShowRowSummary(c *ui.Context, summary string, compact, installed, hasFit bool) bool {
+	if summary == "" {
+		return false
 	}
-
-	title, displayedSummary := starterOptionTitle(opt), "· "+summary
-	var titleEl, engineEl, summaryEl ui.Element
-
-	rowCard.Children(func() {
-		hCenter(c, t.Density.Section, func() {
-			ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
-				checkCircle := ui.Box(c).Size(18, 18).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
-				if selected {
-					checkCircle.Background(t.Color.Accent).Children(func() {
-						components.Icon(c, remixicon.Check).Size(11, 11).TextColor(t.Color.FgOnAccent)
-					})
-				} else {
-					checkCircle.Border(1.5, t.Color.BorderStrong)
-				}
-				modelIconBox(c, opt.ModelTitle+" "+emptyText(opt.Family)+" "+opt.ModelID, 36, t.Radius.Control)
-
-				hasFit := opt.FitLevel != "" && opt.FitLevel != "fits"
-				showSummary := summary != ""
-				if showSummary && !compact && installed && hasFit {
-					if w, _ := c.Size(); w > 0 && w < 1160 {
-						showSummary = false
-					}
-				}
-
-				ui.Column(c).Grow(1).MinWidth(0).ClipX().Gap(3).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-						titleEl = ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
-						inlineBadge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
-						if _, running := s.findRunningStarterService(opt); running {
-							starterInlineStatus(c, tr(c, "common.state.running"), stateSuccess)
-						} else if installed {
-							starterInlineStatus(c, tr(c, "downloads.badge.installed"), stateSuccess)
-						}
-					})
-					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
-						renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
-						engineEl = secondaryCaption(c, engineMeta).MinWidth(0).SingleLine()
-						if hasFit {
-							starterInlineStatus(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel))
-						}
-						if showSummary {
-							summaryEl = tertiaryCaption(c, displayedSummary).Grow(1).Basis(0).MinWidth(0).SingleLine()
-						}
-					})
-				})
-			})
-			if !compact {
-				renderStarterRowMetricColumns(c, opt, showScoreCol, showSpeedCol, defaultSpeedKey)
-			}
-		}).FillWidth()
-
-		if compact {
-			cardDivider(c)
-			renderStarterTileMetrics(c, opt)
+	if !compact && installed && hasFit {
+		if w, _ := c.Size(); w > 0 && w < 1160 {
+			return false
 		}
+	}
+	return true
+}
+
+func (s *viewState) renderStarterOptionIdentity(c *ui.Context, spec starterOptionRowSpec, selected, compact bool, meta starterOptionRowMeta) starterOptionRowEls {
+	t, opt := tokens(c), spec.opt
+	hasFit := opt.FitLevel != "" && opt.FitLevel != "fits"
+	showSummary := starterShowRowSummary(c, meta.summary, compact, spec.installed, hasFit)
+	var els starterOptionRowEls
+	ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+		starterOptionCheckCircle(c, selected)
+		modelIconBox(c, opt.ModelTitle+" "+emptyText(opt.Family)+" "+opt.ModelID, 36, t.Radius.Control)
+		ui.Column(c).Grow(1).MinWidth(0).ClipX().Gap(3).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
+				els.title = ui.Text(c, meta.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
+				inlineBadge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
+				if _, running := s.findRunningStarterService(opt); running {
+					starterInlineStatus(c, tr(c, "common.state.running"), stateSuccess)
+				} else if spec.installed {
+					starterInlineStatus(c, tr(c, "downloads.badge.installed"), stateSuccess)
+				}
+			})
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
+				renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
+				els.engine = secondaryCaption(c, meta.engineMeta).MinWidth(0).SingleLine().TruncateMiddle()
+				if hasFit {
+					starterInlineStatus(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel))
+				}
+				if showSummary {
+					els.summary = tertiaryCaption(c, meta.displayedSummary).Grow(1).Basis(0).MinWidth(0).SingleLine()
+				}
+			})
+		})
 	})
+	return els
+}
+
+func attachStarterOptionTooltips(c *ui.Context, rowCard ui.Element, els starterOptionRowEls, meta starterOptionRowMeta) {
+	t := tokens(c)
 	var tips []string
-	if isElementTextTruncated(c, titleEl, title, title, t.Type.Body, 700) {
-		tips = append(tips, title)
+	if isElementTextTruncated(c, els.title, meta.title, meta.title, t.Type.Body, 700) {
+		tips = append(tips, meta.title)
 	}
-	if isElementTextTruncated(c, engineEl, engineMeta, engineMeta, t.Type.Caption, 400) {
-		tips = append(tips, engineMeta)
+	if isElementTextTruncated(c, els.engine, meta.engineMeta, meta.engineMeta, t.Type.Caption, 400) {
+		tips = append(tips, meta.engineMeta)
 	}
-	if summaryEl.Valid() && isElementTextTruncated(c, summaryEl, displayedSummary, summary, t.Type.Caption, 400) {
-		tips = append(tips, summary)
+	if els.summary.Valid() && isElementTextTruncated(c, els.summary, meta.displayedSummary, meta.summary, t.Type.Caption, 400) {
+		tips = append(tips, meta.summary)
 	}
 	if len(tips) > 0 {
 		studioTooltip(c, rowCard, strings.Join(tips, "\n"))
 	}
+}
+
+func (s *viewState) starterOptionRow(c *ui.Context, spec starterOptionRowSpec) {
+	t := tokens(c)
+	selected := spec.selectedIdx != nil && *spec.selectedIdx == spec.idx
+	compact := starterRowCompact(c, spec.onCanvas, spec.showScoreCol, spec.showSpeedCol, spec.defaultSpeedKey)
+	padY, padX := pick(spec.onCanvas, float32(13), float32(11)), pick(spec.onCanvas, t.Card.PaddingX, float32(14))
+	meta := buildStarterOptionRowMeta(spec.opt)
+	rowCard := ui.RadioBase(c.Key(spec.key), spec.selectedIdx, spec.idx).Column().FillWidth().MinWidth(0).Gap(t.Density.Row).
+		Padding(padY, padX).Radius(t.Radius.Surface).
+		Label(trf(c, "downloads.starter.select_option_label", "id", spec.opt.ModelID)).Description(meta.title)
+	styleStarterOptionCard(c, rowCard, selected, spec.onCanvas)
+
+	var els starterOptionRowEls
+	rowCard.Children(func() {
+		hCenter(c, t.Density.Section, func() {
+			els = s.renderStarterOptionIdentity(c, spec, selected, compact, meta)
+			if !compact {
+				renderStarterRowMetricColumns(c, spec.opt, spec.showScoreCol, spec.showSpeedCol, spec.defaultSpeedKey)
+			}
+		}).FillWidth()
+		if compact {
+			cardDivider(c)
+			renderStarterTileMetrics(c, spec.opt)
+		}
+	})
+	attachStarterOptionTooltips(c, rowCard, els, meta)
 }
 
 func starterInlineStatus(c *ui.Context, label string, kind stateKind) {
@@ -157,32 +250,57 @@ func starterInlineStatus(c *ui.Context, label string, kind stateKind) {
 
 func renderStarterRowMetricColumns(c *ui.Context, opt starterOption, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
 	t := tokens(c)
+	widths := starterMetricColumnWidths(c, showScoreCol, showSpeedCol, defaultSpeedKey)
 	cellOrDash := func(w float32, label, val string, valColor ui.Color) {
 		ui.Column(c).Width(w).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {
-			ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
-			el := ui.Text(c, cmp.Or(val, "—")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(pick(val != "", valColor, t.Color.FgTertiary)).SingleLine()
+			lblEl := ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+			hoverTooltipIfTruncated(c, lblEl, label, label, t.Type.ShellDetail, 400)
+			display := cmp.Or(val, "—")
+			weight := pick(val != "", 600, 400)
+			valEl := ui.Text(c, display).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(pick(val != "", valColor, t.Color.FgTertiary)).MinWidth(0).SingleLine()
 			if val != "" {
-				el.FontWeight(600)
+				valEl.FontWeight(600)
 			}
+			hoverTooltipIfTruncated(c, valEl, display, display, t.Type.Caption, weight)
 		})
 	}
 	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(12).Children(func() {
 		ui.Box(c).Width(1).Height(28).Shrink(0).Background(t.Color.BorderDefault)
 		if showScoreCol {
-			cellOrDash(102, tr(c, "downloads.starter.metric.zh_core"), starterBenchmarkScoreText(opt.Benchmark), t.Color.FgPrimary)
+			cellOrDash(widths.score, tr(c, "downloads.starter.metric.zh_core"), starterBenchmarkScoreText(opt.Benchmark), t.Color.FgPrimary)
 		}
 		if showSpeedCol {
 			sk, sv := starterBenchmarkSpeedText(opt.Benchmark)
-			cellOrDash(92, tr(c, cmp.Or(sk, defaultSpeedKey)), sv, stateColor(c, stateSuccess))
+			cellOrDash(widths.speed, tr(c, cmp.Or(sk, defaultSpeedKey)), sv, stateColor(c, stateSuccess))
 		}
-		cellOrDash(76, tr(c, "downloads.starter.metric.download"), pick(opt.EstimatedDownloadBytes > 0, formatDownloadBytes(opt.EstimatedDownloadBytes), ""), t.Color.FgPrimary)
-		cellOrDash(66, tr(c, "downloads.starter.metric.ram"), pick(opt.EstimatedRAMBytes > 0, formatDownloadBytes(opt.EstimatedRAMBytes), ""), t.Color.FgPrimary)
-		cellOrDash(44, tr(c, "common.context"), pick(opt.RecommendedContext > 0, starterContextShort(opt.RecommendedContext), ""), t.Color.FgPrimary)
+		cellOrDash(widths.download, tr(c, "downloads.starter.metric.download"), pick(opt.EstimatedDownloadBytes > 0, formatDownloadBytes(opt.EstimatedDownloadBytes), ""), t.Color.FgPrimary)
+		cellOrDash(widths.ram, tr(c, "downloads.starter.metric.ram"), pick(opt.EstimatedRAMBytes > 0, formatDownloadBytes(opt.EstimatedRAMBytes), ""), t.Color.FgPrimary)
+		cellOrDash(widths.ctx, tr(c, "common.context"), pick(opt.RecommendedContext > 0, starterContextShort(opt.RecommendedContext), ""), t.Color.FgPrimary)
 	})
 }
 
-func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx int, opt starterOption, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
-	s.starterOptionRow(c, "starter-option-"+opt.ModelID, opt, &st.starterChoice, idx, s.isStarterOptionInstalled(opt), onCanvas, showScoreCol, showSpeedCol, defaultSpeedKey)
+type starterOptionTileSpec struct {
+	st              *downloadsUIState
+	idx             int
+	opt             starterOption
+	onCanvas        bool
+	showScoreCol    bool
+	showSpeedCol    bool
+	defaultSpeedKey string
+}
+
+func (s *viewState) starterOptionTile(c *ui.Context, spec starterOptionTileSpec) {
+	s.starterOptionRow(c, starterOptionRowSpec{
+		key:             "starter-option-" + spec.opt.ModelID,
+		opt:             spec.opt,
+		selectedIdx:     &spec.st.starterChoice,
+		idx:             spec.idx,
+		installed:       s.isStarterOptionInstalled(spec.opt),
+		onCanvas:        spec.onCanvas,
+		showScoreCol:    spec.showScoreCol,
+		showSpeedCol:    spec.showSpeedCol,
+		defaultSpeedKey: spec.defaultSpeedKey,
+	})
 }
 
 func renderStarterTileMetrics(c *ui.Context, opt starterOption) {

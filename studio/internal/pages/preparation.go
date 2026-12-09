@@ -90,8 +90,6 @@ func (s *viewState) settingsView(c *ui.Context) {
 }
 
 func (s *viewState) generalSettingsView(c *ui.Context) {
-	t := tokens(c)
-
 	groupedSection(c, tr(c, "settings.group.display"), nil, func() {
 		s.appearanceSettingRows(c)
 		cardDivider(c)
@@ -109,48 +107,7 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 	})
 
 	groupedSection(c, tr(c, "settings.group.storage"), nil, func() {
-		if s.service != nil && s.service.BoundPaths() != nil {
-			p := s.service.BoundPaths()
-			vStack(c, t.Density.Row, func() {
-				ui.Text(c, tr(c, "settings.dev_paths.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-				for _, row := range [][2]string{
-					{tr(c, "common.source"), p.Source},
-					{"CLI", p.CLI},
-					{tr(c, "settings.dev_paths.workspace"), p.Workspace},
-					{tr(c, "settings.dev_paths.results"), p.Results},
-					{tr(c, "nav.models"), p.Models},
-					{tr(c, "nav.engines"), p.Engines},
-				} {
-					pathKeyValueRow(c, row[0], row[1])
-				}
-			})
-		} else {
-			effRoot := emptyText(s.settings.Effective.WorkspaceRoot)
-			dirState := directoryStateFor(contextLocale(c), s.workspace, s.ready.Workspace, effRoot)
-			errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
-			wsLabel := tr(c, "settings.workspace.label")
-			vStack(c, t.Density.Row, func() {
-				hWrap(c, t.Density.Row, func() {
-					ui.Text(c, wsLabel).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-					if s.workspaceEdited() {
-						smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
-					} else if dirState != "" {
-						tertiaryCaption(c, dirState).SingleLine()
-					}
-				}).MinHeight(badgeRowMinHeight(c))
-				secondaryCaption(c, tr(c, "settings.workspace.description"))
-				hWrap(c, t.Density.Row, func() {
-					if studioTextBox(c, &s.workspace).Grow(1).MinWidth(220).Label(wsLabel).Submitted() {
-						s.saveWorkspaceSettings(c)
-					}
-					button(c, tr(c, "browse.button")).Shrink(0).Label(trf(c, "browse.button_label", "label", wsLabel)).
-						Disabled(s.busy || !s.canBrowse()).OnClick(func() { s.browsePath(&s.workspace, browseWorkspace) })
-					primaryActionButton(c, tr(c, "common.save"), s.actionBusy("save-workspace")).Shrink(0).
-						Disabled(!s.canSaveWorkspace()).OnClick(func() { s.saveWorkspaceSettings(c) })
-				})
-				stableFieldMessageSlot(c, "", errMsg)
-			})
-		}
+		s.storageSettingSection(c)
 		cardDivider(c)
 		s.proxySettingRows(c)
 	})
@@ -160,6 +117,60 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 			s.cleanWorkspaceArtifactsButton(c)
 		})
 		s.nodeCleanupDangerRows(c)
+	})
+}
+
+func (s *viewState) storageSettingSection(c *ui.Context) {
+	if s.service != nil && s.service.BoundPaths() != nil {
+		s.boundPathsSection(c)
+		return
+	}
+	s.workspaceStorageSection(c)
+}
+
+func (s *viewState) boundPathsSection(c *ui.Context) {
+	t, p := tokens(c), s.service.BoundPaths()
+	vStack(c, t.Density.Row, func() {
+		ui.Text(c, tr(c, "settings.dev_paths.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+		for _, row := range [][2]string{
+			{tr(c, "common.source"), p.Source},
+			{"CLI", p.CLI},
+			{tr(c, "settings.dev_paths.workspace"), p.Workspace},
+			{tr(c, "settings.dev_paths.results"), p.Results},
+			{tr(c, "nav.models"), p.Models},
+			{tr(c, "nav.engines"), p.Engines},
+		} {
+			pathKeyValueRow(c, row[0], row[1])
+		}
+	})
+}
+
+func (s *viewState) workspaceStorageSection(c *ui.Context) {
+	t := tokens(c)
+	effRoot := emptyText(s.settings.Effective.WorkspaceRoot)
+	dirState := directoryStateFor(contextLocale(c), s.workspace, s.ready.Workspace, effRoot)
+	errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
+	wsLabel := tr(c, "settings.workspace.label")
+	vStack(c, t.Density.Row, func() {
+		hWrap(c, t.Density.Row, func() {
+			ui.Text(c, wsLabel).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			if s.workspaceEdited() {
+				smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
+			} else if dirState != "" {
+				tertiaryCaption(c, dirState).MinWidth(0)
+			}
+		}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
+		secondaryCaption(c, tr(c, "settings.workspace.description"))
+		hWrap(c, t.Density.Row, func() {
+			if studioTextBox(c, &s.workspace).Grow(1).MinWidth(220).Label(wsLabel).Submitted() {
+				s.saveWorkspaceSettings(c)
+			}
+			button(c, tr(c, "browse.button")).Shrink(0).Label(trf(c, "browse.button_label", "label", wsLabel)).
+				Disabled(s.busy || !s.canBrowse()).OnClick(func() { s.browsePath(&s.workspace, browseWorkspace) })
+			primaryActionButton(c, tr(c, "common.save"), s.actionBusy("save-workspace")).Shrink(0).
+				Disabled(!s.canSaveWorkspace()).OnClick(func() { s.saveWorkspaceSettings(c) })
+		})
+		stableFieldMessageSlot(c, "", errMsg)
 	})
 }
 
