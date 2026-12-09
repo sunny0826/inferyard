@@ -143,84 +143,104 @@ func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, sample
 			ui.Box(c).Grow(1)
 			smBadge(c, trf(c, "chart.resource.sample_count", "count", sampleCount), stateNeutral, badgeSoft)
 		}).FillWidth()
-		var visibleMetrics []resourceMetric
-		for _, metric := range resourceMetrics(c, c.Theme()) {
-			if hasResourceMetric(series, metric.id) {
-				visibleMetrics = append(visibleMetrics, metric)
-			}
-		}
+		visibleMetrics := visibleResourceMetrics(c, series)
 		chartHost := ui.Column(c).FillWidth().MinWidth(0).MinHeight(200).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c))
 		chartCols := gridColumnsForWidth(c, containerWidth(c, chartHost, 0), 300, t.Density.Stack, 2)
 		chartHost.Children(func() {
 			if len(visibleMetrics) == 0 {
-				emptyMsg := tr(c, pick(len(samples) > 0, "chart.resource.no_valid_samples", "chart.resource.waiting"))
-				applyMaterial(c, ui.Row(c).FillWidth().MinHeight(184).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Row).
-					Padding(t.Density.Stack, t.Density.Section), materialSunken).Children(func() {
-					if active && len(samples) == 0 {
-						dotMatrix(c, dotMatrixOptions{
-							Key: "resource-waiting-dots-" + task.TaskId, Pattern: dots.PatternHeartbeat,
-							Lattice: dots.LatticeBar, Size: 18, Grid: 5, Color: t.Color.Active.Solid, Decorative: true,
-						})
-					} else {
-						components.Icon(c, remixicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
-					}
-					prettyText(c, emptyMsg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				})
+				renderResourceEmptyState(c, task.TaskId, active, len(samples) > 0)
 				return
 			}
-			subLineH := shellLabelLineHeight(c)
-			grid := ui.Grid(c).FillWidth().Columns(chartCols).Gap(t.Density.Stack)
-			grp := ui.Local(grid, "resource-hover-group", func() resourceHoverGroupState { return resourceHoverGroupState{} })
-			grp.AnyOverInPass = false
-			grid.Children(func() {
-				for _, metric := range visibleMetrics {
-					c.Key(metric.id)
-					var options []resourceSeries
-					for _, source := range series {
-						if source.source.Metric == metric.id {
-							options = append(options, source)
-						}
-					}
-					if len(options) == 0 {
-						continue
-					}
-					container := applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken)
-					state := ui.Local(container, "resource-chart", func() resourceChartState { return resourceChartState{chart: chart.State{Index: -1}} })
-					container.Children(func() {
-						chosen, data := defaultResourceSeries(options, metric.color)
-						if state.source != chosen.id {
-							state.source, state.chart.Index = chosen.id, -1
-						}
-						hCenter(c, t.Density.Tight, func() {
-							ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(metric.color)
-							truncText(c, metric.label, t.Type.Caption, 700, t.Color.FgPrimary, false).Grow(1)
-							if latest := latestResourceReading(c, chosen); latest != "" {
-								ui.Text(c, latest).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
-							}
-						}).FillWidth()
-						ui.Box(c).FillWidth().MinHeight(subLineH).Children(func() {
-							if label := secondarySourceLabel(c, metric.id, chosen.source); label != "" {
-								truncText(c, label, t.Type.ShellLabel, 400, t.Color.FgTertiary, false)
-							}
-						})
-						resourceLinePlot(c, grp, &state.chart, data, resourcePlotOptions{
-							ID: metric.id, Label: trf(c, "chart.resource.curve_label", "metric", metric.label),
-							Description: tr(c, "chart.resource.curve_description"), Height: 140,
-							Detail: func(c *ui.Context, index int) {
-								ui.Column(c).Children(func() {
-									if index >= 0 && index < len(chosen.points) {
-										ui.Text(c, formatResourceDetail(c, chosen.points[index])).FontSize(t.Type.Caption).FontFeatures("tnum").Selectable()
-									}
-								})
-							},
-						})
-					})
-				}
-			})
-			if !grp.AnyOverInPass {
-				grp.HoverChartID, grp.PointerActive = 0, false
-			}
+			renderResourceMetricGrid(c, visibleMetrics, series, chartCols)
 			collapseReveal(c, "resource-sample-fold", len(selected) > 0, 0, func() { s.resourceSampleFold(c, selected) })
+		})
+	})
+}
+
+func visibleResourceMetrics(c *ui.Context, series []resourceSeries) []resourceMetric {
+	var out []resourceMetric
+	for _, metric := range resourceMetrics(c, c.Theme()) {
+		if hasResourceMetric(series, metric.id) {
+			out = append(out, metric)
+		}
+	}
+	return out
+}
+
+func renderResourceEmptyState(c *ui.Context, taskID string, active, hasSamples bool) {
+	t := tokens(c)
+	emptyMsg := tr(c, pick(hasSamples, "chart.resource.no_valid_samples", "chart.resource.waiting"))
+	applyMaterial(c, ui.Row(c).FillWidth().MinHeight(184).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Row).
+		Padding(t.Density.Stack, t.Density.Section), materialSunken).Children(func() {
+		if active && !hasSamples {
+			dotMatrix(c, dotMatrixOptions{
+				Key: "resource-waiting-dots-" + taskID, Pattern: dots.PatternHeartbeat,
+				Lattice: dots.LatticeBar, Size: 18, Grid: 5, Color: t.Color.Active.Solid, Decorative: true,
+			})
+		} else {
+			components.Icon(c, remixicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
+		}
+		prettyText(c, emptyMsg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+	})
+}
+
+func renderResourceMetricGrid(c *ui.Context, visibleMetrics []resourceMetric, series []resourceSeries, chartCols int) {
+	t := tokens(c)
+	subLineH := shellLabelLineHeight(c)
+	grid := ui.Grid(c).FillWidth().Columns(chartCols).Gap(t.Density.Stack)
+	grp := ui.Local(grid, "resource-hover-group", func() resourceHoverGroupState { return resourceHoverGroupState{} })
+	grp.AnyOverInPass = false
+	grid.Children(func() {
+		for _, metric := range visibleMetrics {
+			renderResourceMetricCard(c, grp, metric, series, subLineH)
+		}
+	})
+	if !grp.AnyOverInPass {
+		grp.HoverChartID, grp.PointerActive = 0, false
+	}
+}
+
+func renderResourceMetricCard(c *ui.Context, grp *resourceHoverGroupState, metric resourceMetric, series []resourceSeries, subLineH float32) {
+	c.Key(metric.id)
+	var options []resourceSeries
+	for _, source := range series {
+		if source.source.Metric == metric.id {
+			options = append(options, source)
+		}
+	}
+	if len(options) == 0 {
+		return
+	}
+	t := tokens(c)
+	container := applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken)
+	state := ui.Local(container, "resource-chart", func() resourceChartState { return resourceChartState{chart: chart.State{Index: -1}} })
+	container.Children(func() {
+		chosen, data := defaultResourceSeries(options, metric.color)
+		if state.source != chosen.id {
+			state.source, state.chart.Index = chosen.id, -1
+		}
+		hCenter(c, t.Density.Tight, func() {
+			ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(metric.color)
+			truncText(c, metric.label, t.Type.Caption, 700, t.Color.FgPrimary, false).Grow(1)
+			if latest := latestResourceReading(c, chosen); latest != "" {
+				ui.Text(c, latest).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
+			}
+		}).FillWidth()
+		ui.Box(c).FillWidth().MinHeight(subLineH).Children(func() {
+			if label := secondarySourceLabel(c, metric.id, chosen.source); label != "" {
+				truncText(c, label, t.Type.ShellLabel, 400, t.Color.FgTertiary, false)
+			}
+		})
+		resourceLinePlot(c, grp, &state.chart, data, resourcePlotOptions{
+			ID: metric.id, Label: trf(c, "chart.resource.curve_label", "metric", metric.label),
+			Description: tr(c, "chart.resource.curve_description"), Height: 140,
+			Detail: func(c *ui.Context, index int) {
+				ui.Column(c).Children(func() {
+					if index >= 0 && index < len(chosen.points) {
+						ui.Text(c, formatResourceDetail(c, chosen.points[index])).FontSize(t.Type.Caption).FontFeatures("tnum").Selectable()
+					}
+				})
+			},
 		})
 	})
 }

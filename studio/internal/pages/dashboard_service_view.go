@@ -72,6 +72,32 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 	t := tokens(c)
 	showLogIcon := (w.stepFailed() || w.engineState.State == "failed") && w.engineState.LogPath != ""
 	showStopIcon := w.engineState.State == "starting" || w.engineState.State == "running"
+	w.renderDashboardServiceHeader(c, showLogIcon, showStopIcon)
+	compactNoticeReveal(c, "service-binding-stale", w.bindingStale, t.Density.Tight, stateDanger, tr(c, "dashboard.service.binding_stale"))
+	collapseReveal(c, "service-step-failed", w.stepFailed(), t.Density.Tight, func() {
+		title := tr(c, pick(w.step() == 3, "dashboard.service.bind_failed_title", "dashboard.service.failed_title"))
+		failureView(c, title, w.activeTaskFailure(), tr(c, "dashboard.service.failed_hint"))
+	})
+	collapseReveal(c, "service-log-diag", showLogIcon, t.Density.Tight, func() { w.engineLogDiagnosticsView(c) })
+	collapseReveal(c, "service-orphaned-block", w.engineState.State == "orphaned", t.Density.Tight, func() {
+		compactNotice(c, stateWarning, tr(c, "dashboard.service.orphaned_notice"))
+		errorView(c, w.engineState.Error)
+		w.stopOrphanButton(c)
+	})
+	w.renderDashboardServiceStarting(c, embedBar)
+	candidateReady := w.candidate != "" || w.task.start.candidate != ""
+	collapseReveal(c, "service-need-candidate", !candidateReady, t.Density.Tight, func() { ui.Text(c, tr(c, "dashboard.service.need_candidate")) })
+	collapseReveal(c, "service-locked-run", w.running() != nil, t.Density.Tight, func() { ui.Text(c, tr(c, "dashboard.service.locked_during_run")) })
+	collapseReveal(c, "service-binding-bundle", w.binding, t.Density.Tight, func() {
+		ui.Text(c, trf(c, "dashboard.service.binding_bundle", "bundle", displayName(w.bindingBundle)))
+	})
+	componentFoldKeyed(c, "bind-discovered-services", tr(c, "dashboard.service.connect_existing_fold"), func() { w.discoveryBody(c, true) })
+	w.renderDashboardServiceManualFold(c)
+	w.renderDashboardServiceActions(c, candidateReady)
+}
+
+func (w *viewState) renderDashboardServiceHeader(c *ui.Context, showLogIcon, showStopIcon bool) {
+	t := tokens(c)
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 		heading(c, tr(c, "dashboard.service.heading"), 3)
 		switch w.engineState.State {
@@ -88,17 +114,10 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 			w.stopEngine()
 		}
 	})
-	compactNoticeReveal(c, "service-binding-stale", w.bindingStale, t.Density.Tight, stateDanger, tr(c, "dashboard.service.binding_stale"))
-	collapseReveal(c, "service-step-failed", w.stepFailed(), t.Density.Tight, func() {
-		title := tr(c, pick(w.step() == 3, "dashboard.service.bind_failed_title", "dashboard.service.failed_title"))
-		failureView(c, title, w.activeTaskFailure(), tr(c, "dashboard.service.failed_hint"))
-	})
-	collapseReveal(c, "service-log-diag", showLogIcon, t.Density.Tight, func() { w.engineLogDiagnosticsView(c) })
-	collapseReveal(c, "service-orphaned-block", w.engineState.State == "orphaned", t.Density.Tight, func() {
-		compactNotice(c, stateWarning, tr(c, "dashboard.service.orphaned_notice"))
-		errorView(c, w.engineState.Error)
-		w.stopOrphanButton(c)
-	})
+}
+
+func (w *viewState) renderDashboardServiceStarting(c *ui.Context, embedBar bool) {
+	t := tokens(c)
 	collapseReveal(c, "service-starting-block", w.engineState.State == "starting", t.Density.Tight, func() {
 		host := ui.Column(c.Key("engine-starting")).FillWidth().Gap(t.Density.Tight)
 		showBar, elapsed := delayedElapsed(c, host, "engine-starting", true)
@@ -115,13 +134,9 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 			})
 		})
 	})
-	candidateReady := w.candidate != "" || w.task.start.candidate != ""
-	collapseReveal(c, "service-need-candidate", !candidateReady, t.Density.Tight, func() { ui.Text(c, tr(c, "dashboard.service.need_candidate")) })
-	collapseReveal(c, "service-locked-run", w.running() != nil, t.Density.Tight, func() { ui.Text(c, tr(c, "dashboard.service.locked_during_run")) })
-	collapseReveal(c, "service-binding-bundle", w.binding, t.Density.Tight, func() {
-		ui.Text(c, trf(c, "dashboard.service.binding_bundle", "bundle", displayName(w.bindingBundle)))
-	})
-	componentFoldKeyed(c, "bind-discovered-services", tr(c, "dashboard.service.connect_existing_fold"), func() { w.discoveryBody(c, true) })
+}
+
+func (w *viewState) renderDashboardServiceManualFold(c *ui.Context) {
 	componentFold(c, tr(c, "dashboard.service.manual_fold"), func() {
 		w.ensureManualProcesses()
 		heading(c, tr(c, "dashboard.service.manual_heading"), 3)
@@ -148,7 +163,9 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 			})
 		})
 	})
+}
 
+func (w *viewState) renderDashboardServiceActions(c *ui.Context, candidateReady bool) {
 	startable := w.engineState.State == "" || w.engineState.State == "stopped" || w.engineState.State == "failed"
 	showRebind := w.engineState.State == "running" && w.failure != nil
 	cardDivider(c)
@@ -160,19 +177,23 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 		rebindVariant := pick(showRebind, components.ButtonPrimary, components.ButtonOutline)
 		if morphingLabelButton(c, "service-rebind-btn", rebindVariant, sizeMD, rebindLabel).
 			Disabled(!showRebind || w.busy || w.running() != nil).Clicked() && showRebind {
-			switch {
-			case w.task.stage == "bind":
-				w.retryBenchmark()
-			case w.bindingPhase():
-				w.bindDiscovered(w.engineState.Pid, w.engineState.Endpoint)
-			default:
-				command, e := w.managedBindCommand()
-				w.executeBindingFor(w.bindTargetBundle(), command, e)
-			}
+			w.triggerServiceRebind()
 		}
 		startBtn := pick(startable, primaryButton, button)
 		startBtn(c, tr(c, "common.action.start_service")).Disabled(w.busy || !candidateReady || !startable || w.running() != nil).OnClick(w.startEngine)
 	})
+}
+
+func (w *viewState) triggerServiceRebind() {
+	switch {
+	case w.task.stage == "bind":
+		w.retryBenchmark()
+	case w.bindingPhase():
+		w.bindDiscovered(w.engineState.Pid, w.engineState.Endpoint)
+	default:
+		command, e := w.managedBindCommand()
+		w.executeBindingFor(w.bindTargetBundle(), command, e)
+	}
 }
 
 type bindingJob struct{ bundle, candidate string }

@@ -217,10 +217,44 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 
 func (s *viewState) renderRunningServiceMetricsWell(c *ui.Context, state core.EngineState, modelName, ctxStr string, innerR float32) {
 	t := tokens(c)
-	memVal := serviceMemoryDisplay(c, state)
-	memGB, _, memKnown := core.ServiceMemoryUsage(state)
-	memSummary := s.currentMemorySummary()
-	bestSpeed, _ := s.bestSpeedForService(state)
+	portCtxVal, sourceSub := s.runningServiceRuntimeSummary(c, state, ctxStr)
+
+	well := cardInsetWell(c, ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Stretch).Padding(11, 16).Gap(t.Density.Section)).Radius(innerR)
+	wellW := containerWidth(c, well, 0)
+	minThreeColW := 3*float32(160) + 4*t.Density.Section + 34
+	showDividers := !compactForWidth(c, wellW, minThreeColW)
+
+	well.Children(func() {
+		renderServiceMetricColumn(c, "services.card.metric.speed", func() {
+			s.renderRunningServiceSpeedMetric(c, state, modelName)
+		})
+		if showDividers {
+			cardVerticalDivider(c)
+		}
+		renderServiceMetricColumn(c, "services.card.metric.memory", func() {
+			s.renderRunningServiceMemoryMetric(c, state)
+		})
+		if showDividers {
+			cardVerticalDivider(c)
+		}
+		renderServiceMetricColumn(c, "services.card.metric.runtime", func() {
+			truncText(c, portCtxVal, t.Type.Section, 600, t.Color.FgPrimary, true)
+			truncText(c, sourceSub, t.Type.Caption, 400, t.Color.FgSecondary, true)
+		})
+	})
+}
+
+func renderServiceMetricColumn(c *ui.Context, labelKey string, body func()) {
+	t := tokens(c)
+	ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
+		lbl := tr(c, labelKey)
+		lblEl := ui.Text(c, lbl).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+		studioTooltipIfTruncated(c, lblEl, lbl, lbl, t.Type.ShellLabel, false)
+		body()
+	})
+}
+
+func (s *viewState) runningServiceRuntimeSummary(c *ui.Context, state core.EngineState, ctxStr string) (string, string) {
 	portCtxParts := appendNonEmpty(nil,
 		pick(state.Port > 0, trf(c, "services.recent.port_fixed", "port", fmt.Sprintf("%d", state.Port)), ""),
 		ctxStr,
@@ -232,59 +266,40 @@ func (s *viewState) renderRunningServiceMetricsWell(c *ui.Context, state core.En
 	if state.Pid > 0 {
 		sourceSub = fmt.Sprintf("PID %d · %s", state.Pid, sourceSub)
 	}
+	return portCtxVal, sourceSub
+}
 
-	well := cardInsetWell(c, ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Stretch).Padding(11, 16).Gap(t.Density.Section)).Radius(innerR)
-	wellW := containerWidth(c, well, 0)
-	minThreeColW := 3*float32(160) + 4*t.Density.Section + 34
-	showDividers := !compactForWidth(c, wellW, minThreeColW)
-
-	metricCol := func(labelKey string, body func()) {
-		ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
-			lbl := tr(c, labelKey)
-			lblEl := ui.Text(c, lbl).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, lblEl, lbl, lbl, t.Type.ShellLabel, false)
-			body()
-		})
-	}
-	vDiv := func() {
-		if showDividers {
-			cardVerticalDivider(c)
+func (s *viewState) renderRunningServiceSpeedMetric(c *ui.Context, state core.EngineState, modelName string) {
+	t := tokens(c)
+	bestSpeed, _ := s.bestSpeedForService(state)
+	hWrap(c, t.Density.Row, func() {
+		if bestSpeed == nil {
+			truncText(c, tr(c, "services.card.metric.speed_unmeasured"), t.Type.Caption, 400, t.Color.FgTertiary, false)
+			return
 		}
-	}
+		speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", bestSpeed.TokensPerSecond))
+		truncText(c, speedText, t.Type.Section, 600, stateColor(c, stateSuccess), true).Shrink(0).MaxWidthPercent(100)
+		if bestSpeed.ReportRef != "" {
+			ref := bestSpeed.ReportRef
+			inlineButton(c, components.ButtonGhost, tr(c, "services.card.metric.view_report")).
+				Label(trf(c, "services.card.metric.view_report_label", "model", modelName)).Shrink(0).
+				OnClick(func() { s.openReport(ref) })
+		}
+	}).MinHeight(t.Control.SM)
+}
 
-	well.Children(func() {
-		metricCol("services.card.metric.speed", func() {
-			hWrap(c, t.Density.Row, func() {
-				if bestSpeed != nil {
-					speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", bestSpeed.TokensPerSecond))
-					truncText(c, speedText, t.Type.Section, 600, stateColor(c, stateSuccess), true).Shrink(0).MaxWidthPercent(100)
-					if bestSpeed.ReportRef != "" {
-						ref := bestSpeed.ReportRef
-						inlineButton(c, components.ButtonGhost, tr(c, "services.card.metric.view_report")).
-							Label(trf(c, "services.card.metric.view_report_label", "model", modelName)).Shrink(0).
-							OnClick(func() { s.openReport(ref) })
-					}
-				} else {
-					truncText(c, tr(c, "services.card.metric.speed_unmeasured"), t.Type.Caption, 400, t.Color.FgTertiary, false)
-				}
-			}).MinHeight(t.Control.SM)
-		})
-		vDiv()
-		metricCol("services.card.metric.memory", func() {
-			truncText(c, memVal, t.Type.Section, 600, t.Color.FgPrimary, true)
-			if memKnown && memSummary.Known && memSummary.AvailableGB > 0 {
-				ratio := max(0, min(1, memGB/memSummary.AvailableGB))
-				miniProgressBar(c, ratio, pick(ratio >= 0.85, t.Color.Warning.Solid, t.Color.Accent), 180)
-			} else {
-				ui.Box(c).FillWidth().MaxWidth(180).Height(4)
-			}
-		})
-		vDiv()
-		metricCol("services.card.metric.runtime", func() {
-			truncText(c, portCtxVal, t.Type.Section, 600, t.Color.FgPrimary, true)
-			truncText(c, sourceSub, t.Type.Caption, 400, t.Color.FgSecondary, true)
-		})
-	})
+func (s *viewState) renderRunningServiceMemoryMetric(c *ui.Context, state core.EngineState) {
+	t := tokens(c)
+	memVal := serviceMemoryDisplay(c, state)
+	memGB, _, memKnown := core.ServiceMemoryUsage(state)
+	memSummary := s.currentMemorySummary()
+	truncText(c, memVal, t.Type.Section, 600, t.Color.FgPrimary, true)
+	if memKnown && memSummary.Known && memSummary.AvailableGB > 0 {
+		ratio := max(0, min(1, memGB/memSummary.AvailableGB))
+		miniProgressBar(c, ratio, pick(ratio >= 0.85, t.Color.Warning.Solid, t.Color.Accent), 180)
+		return
+	}
+	ui.Box(c).FillWidth().MaxWidth(180).Height(4)
 }
 
 func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineState) {

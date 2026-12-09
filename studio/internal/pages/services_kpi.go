@@ -30,6 +30,15 @@ func (s *viewState) deviceSnapshotMemoryStrings(c *ui.Context) (avail, total str
 }
 
 func (s *viewState) renderServicesKPIStrip(c *ui.Context) {
+	usedItem, availItem := s.memoryServicesKPIItems(c)
+	kpiStrip(c, []kpiStripItem{
+		s.activeServicesKPIItem(c),
+		usedItem,
+		availItem,
+	})
+}
+
+func (s *viewState) activeServicesKPIItem(c *ui.Context) kpiStripItem {
 	active, preparing, isRemote := s.activeManagedServices(), s.pendingStandalonePreparations(), s.remoteView()
 	activeDot, activeSub := stateNeutral, tr(c, "services.kpi.idle_sub")
 	switch {
@@ -42,25 +51,46 @@ func (s *viewState) renderServicesKPIStrip(c *ui.Context) {
 	case !isRemote && s.engineState.State == "failed":
 		activeDot, activeSub = stateDanger, tr(c, "services.page.summary_failed")
 	}
+	return kpiStripItem{
+		Icon: remixicon.Server, Label: tr(c, "services.kpi.active"),
+		Value: fmt.Sprintf("%d", len(active)), Sub: activeSub, DotKind: activeDot, ShowDot: true,
+	}
+}
 
-	mem := s.currentMemorySummary()
-	usedVal, usedUnit, usedSub := "—", "", ""
-	availVal, availUnit, availSub := "—", "", ""
+func (s *viewState) memoryServicesKPIItems(c *ui.Context) (kpiStripItem, kpiStripItem) {
+	if mem := s.currentMemorySummary(); mem.Known {
+		return knownMemoryKPIItems(c, mem)
+	}
+	return s.snapshotMemoryKPIItems(c)
+}
+
+func knownMemoryKPIItems(c *ui.Context, mem core.ServiceMemoryBudget) (kpiStripItem, kpiStripItem) {
+	usedSub, availSub := "", ""
 	var barRatio float64
 	showBar, barKind := false, stateSuccess
+	if mem.AvailableGB > 0 {
+		usedSub = trf(c, "services.kpi.memory_budget_sub", "available", fmt.Sprintf("%.1f", mem.AvailableGB))
+		barRatio, showBar = mem.UsedGB/mem.AvailableGB, true
+		barKind = pick(barRatio >= 0.98, stateDanger, pick(barRatio >= 0.85, stateWarning, stateSuccess))
+	}
+	if mem.TotalGB > 0 {
+		availSub = trf(c, "services.kpi.memory_total_sub", "total", fmt.Sprintf("%.0f", mem.TotalGB))
+	}
+	usedItem := kpiStripItem{
+		Icon: remixicon.Activity, Label: tr(c, "services.kpi.memory_used"),
+		Value: fmt.Sprintf("%.1f", mem.UsedGB), Unit: "GiB", Sub: usedSub,
+	}
+	availItem := kpiStripItem{
+		Icon: remixicon.Cpu, Label: tr(c, "services.kpi.memory_available"),
+		Value: fmt.Sprintf("%.1f", mem.RemainingGB), Unit: "GiB", Sub: availSub,
+		ShowBar: showBar && availSub == "", BarRatio: barRatio, BarKind: barKind,
+	}
+	return usedItem, availItem
+}
 
-	if mem.Known {
-		usedVal, usedUnit = fmt.Sprintf("%.1f", mem.UsedGB), "GiB"
-		if mem.AvailableGB > 0 {
-			usedSub = trf(c, "services.kpi.memory_budget_sub", "available", fmt.Sprintf("%.1f", mem.AvailableGB))
-			barRatio, showBar = mem.UsedGB/mem.AvailableGB, true
-			barKind = pick(barRatio >= 0.98, stateDanger, pick(barRatio >= 0.85, stateWarning, stateSuccess))
-		}
-		availVal, availUnit = fmt.Sprintf("%.1f", mem.RemainingGB), "GiB"
-		if mem.TotalGB > 0 {
-			availSub = trf(c, "services.kpi.memory_total_sub", "total", fmt.Sprintf("%.0f", mem.TotalGB))
-		}
-	} else if avail, total, ok := s.deviceSnapshotMemoryStrings(c); ok {
+func (s *viewState) snapshotMemoryKPIItems(c *ui.Context) (kpiStripItem, kpiStripItem) {
+	availVal, availSub := "—", ""
+	if avail, total, ok := s.deviceSnapshotMemoryStrings(c); ok {
 		if avail != "" {
 			availVal = avail
 		}
@@ -68,12 +98,9 @@ func (s *viewState) renderServicesKPIStrip(c *ui.Context) {
 			availSub = trf(c, "services.page.summary_memory", "available", pick(avail != "", avail, tr(c, "common.unknown")), "total", total)
 		}
 	}
-
-	kpiStrip(c, []kpiStripItem{
-		{Icon: remixicon.Server, Label: tr(c, "services.kpi.active"), Value: fmt.Sprintf("%d", len(active)), Sub: activeSub, DotKind: activeDot, ShowDot: true},
-		{Icon: remixicon.Activity, Label: tr(c, "services.kpi.memory_used"), Value: usedVal, Unit: usedUnit, Sub: usedSub},
-		{Icon: remixicon.Cpu, Label: tr(c, "services.kpi.memory_available"), Value: availVal, Unit: availUnit, Sub: availSub, ShowBar: showBar && availSub == "", BarRatio: barRatio, BarKind: barKind},
-	})
+	usedItem := kpiStripItem{Icon: remixicon.Activity, Label: tr(c, "services.kpi.memory_used"), Value: "—"}
+	availItem := kpiStripItem{Icon: remixicon.Cpu, Label: tr(c, "services.kpi.memory_available"), Value: availVal, Sub: availSub}
+	return usedItem, availItem
 }
 
 type pendingServicePrep struct {
