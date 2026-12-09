@@ -427,7 +427,7 @@ func kvNode(c *ui.Context, tree ui.TreeParts, label string, value any, parent st
 		row.Children(func() {
 			foldArrow(c, 90*turn)
 			lbl := ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-			tooltipOnParentIfTruncated(c, row, lbl, label, label, t.Type.Caption, 400)
+			tooltipOnParentIfTruncated(c, row, lbl, label, t.Type.Caption, 400)
 		})
 		if grp := p.Group(func() { kvChildren(c, tree, value, path, open) }); grp.Valid() {
 			grp.Transition(collapseTransition(c))

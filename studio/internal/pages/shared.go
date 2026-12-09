@@ -226,7 +226,7 @@ func computeBackendBadge(c *ui.Context, backend string) bool {
 		renderBrandBackendIcon(c, backend, 12, scale.Fg)
 		txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine()
 	})
-	tooltipOnParentIfTruncated(c, pill, txtEl, label, label, fontSize, 400)
+	tooltipOnParentIfTruncated(c, pill, txtEl, label, fontSize, 400)
 	return true
 }
 

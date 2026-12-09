@@ -142,9 +142,9 @@ func (s *viewState) renderModelEvidenceInline(c *ui.Context, m core.ModelAsset) 
 		}
 		var txtEl ui.Element
 		btn.Children(func() {
-			txtEl = truncTextNoFocus(c, displayLabel, fontSize, 500, scale.Fg, true, false).MaxWidthPercent(100)
+			txtEl = truncTextNoFocus(c, displayLabel, fontSize, 500, scale.Fg, true).MaxWidthPercent(100)
 		})
-		tooltipOnParentIfTruncated(c, btn, txtEl, displayLabel, fullBreakdown, fontSize, 500)
+		tooltipOnParentIfCut(c, btn, txtEl, displayLabel, fullBreakdown, fontSize)
 		if best.ReportRef != "" && btn.Clicked() {
 			s.openReport(best.ReportRef)
 		}

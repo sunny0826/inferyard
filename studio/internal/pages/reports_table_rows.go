@@ -260,7 +260,7 @@ func renderReportSubRunRow(c *ui.Context, rowKey string, idx, totalRuns int, car
 				mutedNum(c, fmt.Sprintf("#%d", idx+1)).MinWidth(numMinW).Shrink(0).SingleLine()
 				title := reportListRunTitle(run)
 				titleEl := ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-				tooltipOnParentIfTruncated(c, row, titleEl, title, title, t.Type.Caption, 500)
+				tooltipOnParentIfTruncated(c, row, titleEl, title, t.Type.Caption, 500)
 				components.Icon(c, remixicon.ChevronRight).Size(14, 14).TextColor(t.Color.FgTertiary).Shrink(0).Role(ui.RoleNone)
 			}).FillWidth().MinWidth(0)
 			hWrapCenter(c, 8, func() {

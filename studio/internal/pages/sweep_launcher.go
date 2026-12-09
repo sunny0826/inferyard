@@ -237,7 +237,7 @@ func sweepAssetCheckRow(c *ui.Context, key, a11yLabel, title string, checked *bo
 			trailing()
 		}
 	})
-	tooltipOnParentIfTruncated(c, row, txt, title, title, t.Type.Caption, pick(*checked, 700, 400))
+	tooltipOnParentIfTruncated(c, row, txt, title, t.Type.Caption, pick(*checked, 700, 400))
 }
 
 func renderSweepPreviewBlock(c *ui.Context, revealKey, previewKey, rowKeyPrefix, summary string, stale bool, items []core.SweepPlanItem, bodyFn func(core.SweepPlanItem, ui.Color)) {

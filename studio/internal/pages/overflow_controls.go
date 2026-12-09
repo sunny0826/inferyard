@@ -54,11 +54,8 @@ func truncTextMiddle(c *ui.Context, text string, size float32, weight int, color
 	return el
 }
 
-func truncTextNoFocus(c *ui.Context, text string, size float32, weight int, color ui.Color, tabular, middle bool) ui.Element {
+func truncTextNoFocus(c *ui.Context, text string, size float32, weight int, color ui.Color, tabular bool) ui.Element {
 	el := ui.Text(c, text).FontSize(size).TextColor(color).MinWidth(0).SingleLine()
-	if middle {
-		el.TruncateMiddle()
-	}
 	if weight >= 700 {
 		el.Bold()
 	} else if weight > 0 && weight != 400 {
@@ -68,6 +65,10 @@ func truncTextNoFocus(c *ui.Context, text string, size float32, weight int, colo
 		el.FontFeatures("tnum")
 	}
 	return el
+}
+
+func truncTextMiddleNoFocus(c *ui.Context, text string, size float32, weight int, color ui.Color, tabular bool) ui.Element {
+	return truncTextNoFocus(c, text, size, weight, color, tabular).TruncateMiddle()
 }
 
 func horizontalFadeMask(canLeft, canRight bool, fadeFrac float32) (ui.LinearGradient, bool) {
@@ -342,7 +343,7 @@ func headerMoreMenuButton(c *ui.Context, key string, items []headerOverflowItem)
 							remixicon.Icon(c, it.Icon, 14, fg, row)
 						}
 						txt := ui.Text(c, it.Label).FontSize(t.Type.Caption).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
-						tooltipOnParentIfTruncated(c, row, txt, it.Label, it.Label, t.Type.Caption, 400)
+						tooltipOnParentIfTruncated(c, row, txt, it.Label, t.Type.Caption, 400)
 					})
 					if !it.Disabled && row.Clicked() {
 						*open = false

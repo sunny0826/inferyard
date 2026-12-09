@@ -65,7 +65,7 @@ func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label strin
 	b.Children(func() {
 		lblEl = ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).MinWidth(0).SingleLine()
 	})
-	tooltipOnParentIfTruncated(c, b, lblEl, label, label, m.LabelSize, 600)
+	tooltipOnParentIfTruncated(c, b, lblEl, label, m.LabelSize, 600)
 	return b
 }
 
@@ -132,7 +132,7 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 			}
 		})
 	})
-	tooltipOnParentIfTruncated(c, b, cur, label, label, m.LabelSize, 600)
+	tooltipOnParentIfTruncated(c, b, cur, label, m.LabelSize, 600)
 	return b
 }
 

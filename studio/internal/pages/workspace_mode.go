@@ -203,7 +203,7 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 			if iconOnly {
 				studioTooltip(c, item, mode.label)
 			} else {
-				tooltipOnParentIfTruncated(c, item, txt, mode.label, mode.label, t.Type.Caption, pick(selected, 700, 400))
+				tooltipOnParentIfTruncated(c, item, txt, mode.label, t.Type.Caption, pick(selected, 700, 400))
 			}
 			if item.Clicked() {
 				switched = true

@@ -250,7 +250,7 @@ func renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCatalogUIState, f
 	var detailText string
 	row.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			quantEl = truncTextNoFocus(c, v.Quantization, t.Type.Body, 600, t.Color.FgPrimary, false, true).MaxWidthPercent(100)
+			quantEl = truncTextMiddleNoFocus(c, v.Quantization, t.Type.Body, 600, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			smBadge(c, v.Engine, stateNeutral, badgeSoft)
 			if isBest {
 				inlineBadge(c, tr(c, "models.catalog.drawer.recommended"), stateInfo, badgeOptions{Size: sizeSM, Style: badgeSoft})
@@ -263,10 +263,10 @@ func renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCatalogUIState, f
 			ui.Box(c).Grow(1)
 			if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil && v.Evidence.SpeedTPS != nil {
 				detailText = fmt.Sprintf("%d/%d · %.1f tok/s", *v.Evidence.Passed, *v.Evidence.Total, *v.Evidence.SpeedTPS)
-				detailEl = truncTextNoFocus(c, detailText, t.Type.ShellDetail, 400, t.Color.FgSecondary, true, false).MaxWidthPercent(100)
+				detailEl = truncTextNoFocus(c, detailText, t.Type.ShellDetail, 400, t.Color.FgSecondary, true).MaxWidthPercent(100)
 			} else {
 				detailText = catalogFitReasonText(c, v.Fit)
-				detailEl = truncTextNoFocus(c, detailText, t.Type.ShellDetail, 400, t.Color.FgTertiary, false, false).MaxWidthPercent(100)
+				detailEl = truncTextNoFocus(c, detailText, t.Type.ShellDetail, 400, t.Color.FgTertiary, false).MaxWidthPercent(100)
 			}
 		})
 	})

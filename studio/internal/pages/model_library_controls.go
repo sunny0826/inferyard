@@ -341,7 +341,7 @@ func (s *viewState) renderDirHoverOpenRow(c *ui.Context, st *dirHoverPopoverStat
 			arrow.Translate(1.5, -1.5)
 		}
 	})
-	tooltipOnParentIfTruncated(c, openRow, txtEl, openLabel, openLabel, t.Type.Caption, 700)
+	tooltipOnParentIfTruncated(c, openRow, txtEl, openLabel, t.Type.Caption, 700)
 	if openRow.Clicked() {
 		st.open, st.pinned = false, false
 		s.revealAsset("model", name)

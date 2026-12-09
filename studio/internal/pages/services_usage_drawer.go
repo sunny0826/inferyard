@@ -407,45 +407,51 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 	d := s.extCheckDialog
 	title := tr(c, "services.ext_check.title")
 	canDedicated := !d.hasBudget || d.memoryBudget.Enough
-	alertDialogScaffold(c, "ext-conn-check-dialog", &s.extCheckDialog.open, title, 135, func() {
-		t := tokens(c)
-		prettyText(c, trf(c, "services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).TextColor(t.Color.FgSecondary)
-		if len(d.probe.Clients) > 0 {
-			applyMaterial(c, ui.Scroll(c).FillWidth().MaxHeight(160), materialSunken).Children(func() {
-				vStack(c, t.Density.Hairline, func() {
-					balancedText(c, tr(c, "services.ext_check.clients_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
-					for _, client := range d.probe.Clients {
-						captionNum(c, client)
-					}
-				}).Padding(t.Density.Row, t.Density.Stack)
-			})
-		}
-		if d.hasBudget {
-			rem, est := fmt.Sprintf("%.1f", d.memoryBudget.RemainingGB), fmt.Sprintf("%.1f", d.memoryBudget.EstimatedGB)
+	alertDialogScaffold(c, &s.extCheckDialog.open, alertDialogSpec{
+		Key:         "ext-conn-check-dialog",
+		Title:       title,
+		WidthSpaces: 135,
+		Body: func() {
+			t := tokens(c)
+			prettyText(c, trf(c, "services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).TextColor(t.Color.FgSecondary)
+			if len(d.probe.Clients) > 0 {
+				applyMaterial(c, ui.Scroll(c).FillWidth().MaxHeight(160), materialSunken).Children(func() {
+					vStack(c, t.Density.Hairline, func() {
+						balancedText(c, tr(c, "services.ext_check.clients_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+						for _, client := range d.probe.Clients {
+							captionNum(c, client)
+						}
+					}).Padding(t.Density.Row, t.Density.Stack)
+				})
+			}
+			if d.hasBudget {
+				rem, est := fmt.Sprintf("%.1f", d.memoryBudget.RemainingGB), fmt.Sprintf("%.1f", d.memoryBudget.EstimatedGB)
+				if canDedicated {
+					prettyText(c, trf(c, "services.ext_check.memory_enough", "remaining", rem, "est", est)).TextColor(t.Color.FgSecondary)
+				} else {
+					compactNotice(c, stateWarning, trf(c, "services.ext_check.memory_insufficient", "remaining", rem, "est", est))
+				}
+			}
+		},
+		Actions: func() {
+			applyTarget := func(mode, exclusivity string) {
+				s.extCheckDialog.open = false
+				if !d.autoStart {
+					s.applyServiceBenchmarkTarget(d.modelName, d.engineName)
+				}
+				s.pendingExclusivityMode, s.pendingExclusivity = mode, exclusivity
+				s.pendingExclusivityModel, s.pendingExclusivityEngine = strings.TrimSpace(d.modelName), strings.TrimSpace(d.engineName)
+				if d.autoStart {
+					s.startBenchmark()
+				} else {
+					s.openBenchmarksFlow()
+				}
+			}
+			button(c, tr(c, "common.cancel")).OnClick(func() { s.extCheckDialog.open = false })
+			outlineButton(c, tr(c, "services.ext_check.action.benchmark_anyway")).OnClick(func() { applyTarget("reuse", core.ExclusivityExternal) })
 			if canDedicated {
-				prettyText(c, trf(c, "services.ext_check.memory_enough", "remaining", rem, "est", est)).TextColor(t.Color.FgSecondary)
-			} else {
-				compactNotice(c, stateWarning, trf(c, "services.ext_check.memory_insufficient", "remaining", rem, "est", est))
+				primaryButton(c, tr(c, "services.ext_check.action.dedicated_instance")).OnClick(func() { applyTarget("isolated", "") })
 			}
-		}
-	}, func() {
-		applyTarget := func(mode, exclusivity string) {
-			s.extCheckDialog.open = false
-			if !d.autoStart {
-				s.applyServiceBenchmarkTarget(d.modelName, d.engineName)
-			}
-			s.pendingExclusivityMode, s.pendingExclusivity = mode, exclusivity
-			s.pendingExclusivityModel, s.pendingExclusivityEngine = strings.TrimSpace(d.modelName), strings.TrimSpace(d.engineName)
-			if d.autoStart {
-				s.startBenchmark()
-			} else {
-				s.openBenchmarksFlow()
-			}
-		}
-		button(c, tr(c, "common.cancel")).OnClick(func() { s.extCheckDialog.open = false })
-		outlineButton(c, tr(c, "services.ext_check.action.benchmark_anyway")).OnClick(func() { applyTarget("reuse", core.ExclusivityExternal) })
-		if canDedicated {
-			primaryButton(c, tr(c, "services.ext_check.action.dedicated_instance")).OnClick(func() { applyTarget("isolated", "") })
-		}
+		},
 	})
 }

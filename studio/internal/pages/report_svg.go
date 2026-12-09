@@ -324,7 +324,7 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 				picker.Trigger.MinWidth(140).MaxWidth(280).MaxWidthPercent(100).Label(pickerLabel).Value(current).Children(func() {
 					curEl = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				})
-				tooltipOnParentIfTruncated(c, picker.Trigger, curEl, current, current, t.Type.Caption, 400)
+				tooltipOnParentIfTruncated(c, picker.Trigger, curEl, current, t.Type.Caption, 400)
 				picker.Popup(func(ui.Element) {
 					if len(outputs) >= selectSearchThreshold {
 						ph := tr(c, "common.select.search_placeholder")
@@ -344,7 +344,7 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 							if overflowed {
 								studioTooltipVisual(c, itemEl, item.CaseID)
 							} else {
-								tooltipOnParentIfTruncated(c, itemEl, txtEl, item.CaseID, item.CaseID, t.Type.Body, pick(i == report.svgIndex, 500, 400))
+								tooltipOnParentIfTruncated(c, itemEl, txtEl, item.CaseID, t.Type.Body, pick(i == report.svgIndex, 500, 400))
 							}
 						}
 					})

@@ -176,7 +176,7 @@ func renderStudioSelect[T comparable](c *ui.Context, key, name string, selected 
 			}
 		})
 	})
-	tooltipOnParentIfTruncated(c, sel.Trigger, triggerTxt, currentDisplay, currentValue, t.Type.Body, 400)
+	tooltipOnParentIfCut(c, sel.Trigger, triggerTxt, currentDisplay, currentValue, t.Type.Body)
 	sel.Popup(func(panel ui.Element) {
 		winW, _ := c.Size()
 		triggerW := sel.Trigger.LayoutBounds().W

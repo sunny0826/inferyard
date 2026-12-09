@@ -187,7 +187,7 @@ func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui
 			lblEl = ui.Text(c, text).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).MinWidth(0).SingleLine().Role(ui.RoleNone)
 		})
 	})
-	tooltipOnParentIfTruncated(c, b, lblEl, text, text, m.LabelSize, 600)
+	tooltipOnParentIfTruncated(c, b, lblEl, text, m.LabelSize, 600)
 	return b
 }
 
@@ -226,8 +226,8 @@ func hasDigit(s string) bool {
 	return false
 }
 
-func tooltipOnParentIfTruncated(c *ui.Context, parent, textEl ui.Element, displayedText, fullText string, fontSize float32, weight int) {
-	design.TooltipOnParentIfTruncated(c, parent, textEl, displayedText, fullText, design.TooltipStyleOptions{
+func tooltipOnParentIfTruncated(c *ui.Context, parent, textEl ui.Element, fullText string, fontSize float32, weight int) {
+	design.TooltipOnParentIfTruncated(c, parent, textEl, fullText, fullText, design.TooltipStyleOptions{
 		FontSize:   fontSize,
 		FontWeight: weight,
 		AlignStart: true,
@@ -235,8 +235,22 @@ func tooltipOnParentIfTruncated(c *ui.Context, parent, textEl ui.Element, displa
 	})
 }
 
+func tooltipOnParentIfCut(c *ui.Context, parent, textEl ui.Element, displayedText, fullText string, fontSize float32) {
+	design.TooltipOnParentIfTruncated(c, parent, textEl, displayedText, fullText, design.TooltipStyleOptions{
+		FontSize:   fontSize,
+		FontWeight: 400,
+		AlignStart: true,
+		ShowArrow:  true,
+	})
+}
+
 func hoverTooltipIfTruncated(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, weight int) {
-	tooltipOnParentIfTruncated(c, el, el, displayedText, fullText, fontSize, weight)
+	design.TooltipOnParentIfTruncated(c, el, el, displayedText, fullText, design.TooltipStyleOptions{
+		FontSize:   fontSize,
+		FontWeight: weight,
+		AlignStart: true,
+		ShowArrow:  true,
+	})
 }
 
 func isCJKOpeningPunctuation(r rune) bool {

@@ -66,7 +66,7 @@ func modelCardLocalSourcePill(c *ui.Context, fullPath string) {
 		components.Icon(c, remixicon.HardDrive).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
 		el = secondaryCaption(c, label).MinWidth(0).SingleLine().TruncateMiddle()
 	})
-	tooltipOnParentIfTruncated(c, row, el, label, tip, t.Type.Caption, 400)
+	tooltipOnParentIfCut(c, row, el, label, tip, t.Type.Caption)
 }
 
 func (s *viewState) modelCardHomepageButtons(c *ui.Context, title string, links []modelHomepageLink) {

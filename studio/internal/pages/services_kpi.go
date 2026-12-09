@@ -234,20 +234,26 @@ func (s *viewState) quitServiceDialog(c *ui.Context) {
 		s.quitDialog.quitApp = false
 	}
 	title := tr(c, "services.quit_dialog.title")
-	alertDialogScaffold(c, "quit-service-confirm-dialog", &s.quitDialog.open, title, 135, func() {
-		active := s.localStandaloneServices()
-		count := max(1, len(active))
-		msg := trf(c, "services.quit_dialog.message_multi", "count", count)
-		if len(active) == 1 {
-			msg = trf(c, "services.quit_dialog.message", "model", s.serviceModelTitle(c, active[0]))
-		}
-		prettyText(c, msg).TextColor(tokens(c).Color.FgSecondary)
-	}, func() {
-		button(c, tr(c, "common.cancel")).OnClick(func() {
-			s.quitDialog.open, s.quitDialog.quitApp, s.quitDialog.appQuitting = false, false, false
-		})
-		dangerButton(c, tr(c, "services.quit_dialog.stop_all_and_quit")).OnClick(func() { s.confirmQuitWithServicePolicy(false) })
-		primaryButton(c, tr(c, "services.quit_dialog.keep_and_quit")).OnClick(func() { s.confirmQuitWithServicePolicy(true) })
+	alertDialogScaffold(c, &s.quitDialog.open, alertDialogSpec{
+		Key:         "quit-service-confirm-dialog",
+		Title:       title,
+		WidthSpaces: 135,
+		Body: func() {
+			active := s.localStandaloneServices()
+			count := max(1, len(active))
+			msg := trf(c, "services.quit_dialog.message_multi", "count", count)
+			if len(active) == 1 {
+				msg = trf(c, "services.quit_dialog.message", "model", s.serviceModelTitle(c, active[0]))
+			}
+			prettyText(c, msg).TextColor(tokens(c).Color.FgSecondary)
+		},
+		Actions: func() {
+			button(c, tr(c, "common.cancel")).OnClick(func() {
+				s.quitDialog.open, s.quitDialog.quitApp, s.quitDialog.appQuitting = false, false, false
+			})
+			dangerButton(c, tr(c, "services.quit_dialog.stop_all_and_quit")).OnClick(func() { s.confirmQuitWithServicePolicy(false) })
+			primaryButton(c, tr(c, "services.quit_dialog.keep_and_quit")).OnClick(func() { s.confirmQuitWithServicePolicy(true) })
+		},
 	})
 }
 

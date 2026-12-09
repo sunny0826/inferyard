@@ -37,7 +37,7 @@ func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ar
 			txtEl = ui.Text(c, shortText).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).MinWidth(0).SingleLine().Role(ui.RoleNone)
 		})
 	})
-	tooltipOnParentIfTruncated(c, b, txtEl, shortText, shortText, m.LabelSize, 600)
+	tooltipOnParentIfTruncated(c, b, txtEl, shortText, m.LabelSize, 600)
 	return b
 }
 

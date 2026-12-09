@@ -126,17 +126,25 @@ func studioAlertDialogStyled(c *ui.Context, open *bool, options components.Alert
 	return result
 }
 
-func alertDialogScaffold(c *ui.Context, key string, open *bool, title string, widthSpaces float32, body, actions func()) {
+type alertDialogSpec struct {
+	Key         string
+	Title       string
+	WidthSpaces float32
+	Body        func()
+	Actions     func()
+}
+
+func alertDialogScaffold(c *ui.Context, open *bool, spec alertDialogSpec) {
 	if !*open {
-		studioDialog(c, open, components.DialogOptions{Label: title}, nil)
+		studioDialog(c, open, components.DialogOptions{Label: spec.Title}, nil)
 		return
 	}
-	studioDialog(c.Key(key), open, components.DialogOptions{Label: title}, func(panel ui.Element) {
-		panel.Role(ui.RoleAlertDialog).Width(c.Theme().Space(widthSpaces)).MaxWidthPercent(92).Children(func() {
-			design.DialogScrollScaffold(c, "dlg-scroll-"+key,
-				func() { heading(c, title, 2) },
-				body,
-				actions,
+	studioDialog(c.Key(spec.Key), open, components.DialogOptions{Label: spec.Title}, func(panel ui.Element) {
+		panel.Role(ui.RoleAlertDialog).Width(c.Theme().Space(spec.WidthSpaces)).MaxWidthPercent(92).Children(func() {
+			design.DialogScrollScaffold(c, "dlg-scroll-"+spec.Key,
+				func() { heading(c, spec.Title, 2) },
+				spec.Body,
+				spec.Actions,
 			)
 		})
 	})

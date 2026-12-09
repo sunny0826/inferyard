@@ -139,8 +139,8 @@ func (s *viewState) renderRecentServiceRow(c *ui.Context, entry recentServiceEnt
 			}
 			vGrow(c, t.Density.Hairline, func() {
 				hWrap(c, 6, func() {
-					titleEl = truncTextNoFocus(c, displayTitle, t.Type.Body, titleWeight,
-						pick(entry.modelAvailable, t.Color.FgPrimary, t.Color.FgTertiary), false, true).
+					titleEl = truncTextMiddleNoFocus(c, displayTitle, t.Type.Body, titleWeight,
+						pick(entry.modelAvailable, t.Color.FgPrimary, t.Color.FgTertiary), false).
 						MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100)
 					if entry.modelAvailable {
 						s.enginePill(c, preset.Engine)
@@ -260,7 +260,7 @@ func (s *viewState) renderRecentMetadataRow(c *ui.Context, entry recentServiceEn
 		if len(tailParts) > 0 {
 			joined = strings.Join(tailParts, " · ")
 			tailText = "· " + joined
-			tailEl = truncTextNoFocus(c, tailText, t.Type.Caption, 400, tailColor, true, false).MaxWidthPercent(100)
+			tailEl = truncTextNoFocus(c, tailText, t.Type.Caption, 400, tailColor, true).MaxWidthPercent(100)
 		}
 	}).MinWidth(0)
 	return tailEl, tailText, joined
@@ -282,7 +282,7 @@ func recentMetaChip(c *ui.Context, label string, danger bool) {
 			txt.Bold()
 		}
 	})
-	tooltipOnParentIfTruncated(c, chip, txt, label, label, t.Type.ShellLabel, pick(danger, 700, 400))
+	tooltipOnParentIfTruncated(c, chip, txt, label, t.Type.ShellLabel, pick(danger, 700, 400))
 }
 
 func recentEmphasizedParamsButton(c *ui.Context, label string, selected bool) ui.Element {

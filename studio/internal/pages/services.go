@@ -119,7 +119,7 @@ func (s *viewState) renderRunningServiceToggleRow(c *ui.Context, info runningSer
 		modelIconBox(c, s.modelIconHint(info.modelName)+" "+info.state.Model, 32, info.innerR)
 		vGrow(c, 2, func() {
 			hWrap(c, t.Density.Row, func() {
-				nameEl = truncTextNoFocus(c, info.modelName, t.Type.CardTitle, 700, t.Color.FgPrimary, false, true).MaxWidthPercent(100)
+				nameEl = truncTextMiddleNoFocus(c, info.modelName, t.Type.CardTitle, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 				transitioning := info.state.State == "starting" || info.state.State == "stopping"
 				inlineBadge(c, stateLabelFor(contextLocale(c), info.state.State), engineStateKind(info.state.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning}).
 					MinWidth(serviceStateBadgeMinWidth(c))

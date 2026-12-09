@@ -322,7 +322,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 				remixicon.Icon(c, remixicon.Plus, 14, t.Color.Accent, addRow)
 			})
 			addTxt := ui.Text(c, addLabel).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-			tooltipOnParentIfTruncated(c, addRow, addTxt, addLabel, addLabel, t.Type.Body, 400)
+			tooltipOnParentIfTruncated(c, addRow, addTxt, addLabel, t.Type.Body, 400)
 		})
 	})
 }

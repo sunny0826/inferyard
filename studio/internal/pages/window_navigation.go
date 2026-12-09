@@ -297,7 +297,7 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 			}
 			renderSidebarCountPill(c, countText, countLive)
 		})
-		tooltipOnParentIfTruncated(c, btn, txt, label, label, t.Type.Body, pick(active, 700, 400))
+		tooltipOnParentIfTruncated(c, btn, txt, label, t.Type.Body, pick(active, 700, 400))
 	}
 	ariaLabel := label
 	if countText != "" {

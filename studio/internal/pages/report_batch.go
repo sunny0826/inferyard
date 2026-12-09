@@ -45,7 +45,7 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 				}
 			}).FillWidth().MinWidth(0)
 		})
-		tooltipOnParentIfTruncated(c, selectRun.Trigger, triggerTitleEl, currentTitle, currentTitle, t.Type.Caption, 700)
+		tooltipOnParentIfTruncated(c, selectRun.Trigger, triggerTitleEl, currentTitle, t.Type.Caption, 700)
 		selectRun.Popup(func(panel ui.Element) {
 			winW, _ := c.Size()
 			popupMaxW := float32(560)

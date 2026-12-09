@@ -166,7 +166,7 @@ func (s *viewState) renderCatalogSpotlightSideCard(c *ui.Context, fam inferyard.
 			inlineBadge(c, roleLabel, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
 			inlineBadge(c, catalogFitLabel(c, v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
 		})
-		titleEl = truncTextNoFocus(c, fam.Title, t.Type.Caption, 600, t.Color.FgPrimary, false, true)
+		titleEl = truncTextMiddleNoFocus(c, fam.Title, t.Type.Caption, 600, t.Color.FgPrimary, false)
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			metaEl = tertiaryCaption(c, metaText).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil && v.Evidence.SpeedTPS != nil {

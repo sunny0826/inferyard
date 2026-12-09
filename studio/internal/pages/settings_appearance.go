@@ -150,7 +150,7 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 			}).MinWidth(0).Padding(0, 2)
 		}).MinWidth(0)
 	})
-	tooltipOnParentIfTruncated(c, item, labelEl, optLabel, optLabel, t.Type.Body, pick(active, 700, 400))
+	tooltipOnParentIfTruncated(c, item, labelEl, optLabel, t.Type.Body, pick(active, 700, 400))
 }
 
 func appearancePreviewThumb(c *ui.Context, mode string, frameBorder ui.Color) {

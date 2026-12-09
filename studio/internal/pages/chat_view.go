@@ -45,7 +45,7 @@ func (s *viewState) renderChatNavRow(c *ui.Context) {
 			renderSidebarCountPill(c, fmt.Sprintf("%d", len(s.chat.sessions)), false)
 		}
 	})
-	tooltipOnParentIfTruncated(c, row, txt, label, label, t.Type.Body, pick(active, 700, 400))
+	tooltipOnParentIfTruncated(c, row, txt, label, t.Type.Body, pick(active, 700, 400))
 }
 
 func (s *viewState) chatPageHeader(c *ui.Context) pageHeaderSpec {
@@ -99,7 +99,7 @@ func (s *viewState) renderChatHeaderModelPicker(c *ui.Context, targets []chatTar
 		triggerTxt = ui.Text(c, currentLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).
 			Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 	})
-	tooltipOnParentIfTruncated(c, sel.Trigger, triggerTxt, currentLabel, currentLabel, t.Type.Caption, 400)
+	tooltipOnParentIfTruncated(c, sel.Trigger, triggerTxt, currentLabel, t.Type.Caption, 400)
 	sel.Popup(func(panel ui.Element) {
 		winW, _ := c.Size()
 		maxPopupW := max(float32(220), min(float32(420), winW-32))
@@ -272,7 +272,7 @@ func (s *viewState) renderChatReadyEmpty(c *ui.Context, target *chatTarget) {
 					titleEl = ui.Text(c, title).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).MaxLines(2)
 					ui.Text(c, prompt).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(t.Color.FgSecondary).MinWidth(0)
 				})
-				tooltipOnParentIfTruncated(c, card, titleEl, title, title, t.Type.Caption, 600)
+				tooltipOnParentIfTruncated(c, card, titleEl, title, t.Type.Caption, 600)
 			}
 		})
 	})

@@ -33,7 +33,7 @@ func statusBadge(c *ui.Context, label string, color ui.Color) ui.Element {
 	el.Children(func() {
 		txtEl = ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(foreground).MinWidth(0).SingleLine()
 	})
-	tooltipOnParentIfTruncated(c, el, txtEl, label, label, t.Type.Caption, 400)
+	tooltipOnParentIfTruncated(c, el, txtEl, label, t.Type.Caption, 400)
 	return el
 }
 
@@ -237,7 +237,7 @@ func disabledSelectField(c *ui.Context, name, description, placeholder string) {
 				Children(func() {
 					txt = components.Text(c, placeholder).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 				})
-			tooltipOnParentIfTruncated(c, parts.Trigger, txt, placeholder, placeholder, t.Type.Body, 400)
+			tooltipOnParentIfTruncated(c, parts.Trigger, txt, placeholder, t.Type.Body, 400)
 		})
 	})
 	if description != "" {
@@ -358,7 +358,16 @@ func filterSearchableOptions(options []string, query string) []string {
 	return append(prefix, contains...)
 }
 
-func searchableSelectField(c *ui.Context, name, description, placeholder, emptyFormat string, selected *string, options []string) {
+type searchableSelectSpec struct {
+	Name        string
+	Description string
+	Placeholder string
+	EmptyFormat string
+	Options     []string
+}
+
+func searchableSelectField(c *ui.Context, selected *string, spec searchableSelectSpec) {
+	name, description, placeholder, emptyFormat, options := spec.Name, spec.Description, spec.Placeholder, spec.EmptyFormat, spec.Options
 	f := ui.Field(c, name, func() {
 		t := tokens(c)
 		container := ui.Column(c).FillWidth().MaxWidth(420)

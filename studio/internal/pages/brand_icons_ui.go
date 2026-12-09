@@ -79,7 +79,7 @@ func enginePillWithHint(c *ui.Context, label, hint string) {
 		renderBrandEngineIcon(c, hint, 12, scale.Fg)
 		txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine().TruncateMiddle()
 	})
-	tooltipOnParentIfTruncated(c, pill, txtEl, label, label, fontSize, 400)
+	tooltipOnParentIfTruncated(c, pill, txtEl, label, fontSize, 400)
 }
 
 func (s *viewState) modelIconHint(name string) string {

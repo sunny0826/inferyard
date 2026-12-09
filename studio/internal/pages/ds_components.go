@@ -227,7 +227,7 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 			})
 			txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 		})
-		tooltipOnParentIfTruncated(c, row, txtEl, label, label, fontSize, 400)
+		tooltipOnParentIfTruncated(c, row, txtEl, label, fontSize, 400)
 		return row
 	}
 	el := ui.Box(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center).
@@ -242,7 +242,7 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 	el.Children(func() {
 		txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine()
 	})
-	tooltipOnParentIfTruncated(c, el, txtEl, label, label, fontSize, 400)
+	tooltipOnParentIfTruncated(c, el, txtEl, label, fontSize, 400)
 	return el
 }
 

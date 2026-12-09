@@ -184,7 +184,7 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 				curTxt = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			}).MinWidth(0)
 		})
-		tooltipOnParentIfTruncated(c, sel.Trigger, curTxt, current, current, t.Type.Caption, 400)
+		tooltipOnParentIfTruncated(c, sel.Trigger, curTxt, current, t.Type.Caption, 400)
 		sel.Popup(func(panel ui.Element) {
 			winW, _ := c.Size()
 			panel.MinWidth(180).MaxWidth(max(float32(220), min(float32(420), winW-32)))

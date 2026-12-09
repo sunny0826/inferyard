@@ -129,7 +129,12 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 		for _, p := range w.processes {
 			options = append(options, fmt.Sprintf("%d · %s", p.PID, p.Name))
 		}
-		searchableSelectField(c, tr(c, "dashboard.service.manual_process"), "", tr(c, "dashboard.service.manual_process_placeholder"), tr(c, "dashboard.service.manual_process_empty"), &w.process, options)
+		searchableSelectField(c, &w.process, searchableSelectSpec{
+			Name:        tr(c, "dashboard.service.manual_process"),
+			Placeholder: tr(c, "dashboard.service.manual_process_placeholder"),
+			EmptyFormat: tr(c, "dashboard.service.manual_process_empty"),
+			Options:     options,
+		})
 		monoField(c, tr(c, "common.service_endpoint"), tr(c, "dashboard.service.manual_endpoint_desc"), "", urlError(w.bindEndpoint), &w.bindEndpoint)
 		dialogActionsRow(c, func() {
 			secondaryActionButton(c, tr(c, "dashboard.service.manual_connect_button"), w.binding).

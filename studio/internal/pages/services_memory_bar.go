@@ -308,11 +308,21 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 	})
 }
 
-func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, tabular bool) {
-	serviceMetricTileWithIcon(c, radius, label, value, sub, tabular, nil)
+type serviceMetricTileSpec struct {
+	Radius  float32
+	Label   string
+	Value   string
+	Sub     string
+	Tabular bool
+	Icon    func()
 }
 
-func serviceMetricTileWithIcon(c *ui.Context, radius float32, label, value, sub string, tabular bool, icon func()) {
+func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, tabular bool) {
+	serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: radius, Label: label, Value: value, Sub: sub, Tabular: tabular})
+}
+
+func serviceMetricTileWithIcon(c *ui.Context, spec serviceMetricTileSpec) {
+	radius, label, value, sub, tabular, icon := spec.Radius, spec.Label, spec.Value, spec.Sub, spec.Tabular, spec.Icon
 	t := tokens(c)
 	cardInsetWell(c, ui.Column(c).FillWidth().MinWidth(0).Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
 		lblEl := ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()

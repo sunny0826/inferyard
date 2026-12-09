@@ -150,7 +150,7 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 				vGrow(c, 3, func() {
 					hWrapCenter(c, t.Density.Row, func() {
 						titleEl := ui.Text(c, title).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
-						tooltipOnParentIfTruncated(c, headerBtn, titleEl, title, title, t.Type.CardTitle, 700)
+						tooltipOnParentIfTruncated(c, headerBtn, titleEl, title, t.Type.CardTitle, 700)
 						smBadge(c, tr(c, pick(rec.IsCombo(), "sweep.mode.combo", "sweep.mode.params")), stateNeutral, badgeOutline)
 						if !multiEngineCombo && singleEngine != "" && nodeID == core.LocalNodeID {
 							computeBackendBadge(c, s.engineComputeBackendByName(singleEngine))

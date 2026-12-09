@@ -315,7 +315,7 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 											txt.FontWeight(650)
 										}
 									})
-									tooltipOnParentIfTruncated(c, item, txt, label, label, t.Type.Caption, pick(active, 650, 400))
+									tooltipOnParentIfTruncated(c, item, txt, label, t.Type.Caption, pick(active, 650, 400))
 								}
 							}).FillWidth().Gap(t.Density.Tight).Label(tr(c, "share_card.field.template"))
 						})
