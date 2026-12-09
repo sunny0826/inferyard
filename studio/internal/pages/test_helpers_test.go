@@ -18,6 +18,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("INFERYARD_TEST_FAKE_UV") == "1" {
+		os.Exit(runFakeUVHelper(os.Args[1:]))
+	}
 	if os.Getenv("MYGO_LOCALE") == "" {
 		_ = os.Setenv("MYGO_LOCALE", l10n.LanguageZhHans)
 	}
