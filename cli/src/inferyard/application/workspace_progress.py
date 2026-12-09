@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import shlex
 import tomllib
@@ -220,21 +219,21 @@ def _candidate_version_matches(record: JSONRecord, expected_version: str) -> boo
     return not isinstance(declared_version, str) or declared_version == expected_version
 
 
-def _effective_bundle_version(workspace: Path, name: str, bundle_path: Path) -> str | None:
-    pending = pending_workspace_bundle_bytes(workspace, name)
-    bundle = json.loads(pending.decode("utf-8")) if pending is not None else read_json(bundle_path)
-    version = bundle.get("version") if type(bundle) is dict else None
-    return version if isinstance(version, str) else None
-
-
 def _matching_bundle_candidates(
     candidate_records: list[tuple[Path, JSONRecord]],
     workspace: Path,
     name: str,
     bundle_path: Path,
 ) -> list[tuple[Path, JSONRecord]]:
-    expected_version = _effective_bundle_version(workspace, name, bundle_path)
-    if expected_version is None:
+    if pending_workspace_bundle_bytes(workspace, name) is not None:
+        return [
+            (path, record)
+            for path, record in candidate_records
+            if Path(str(record["bundle"])).resolve() != bundle_path
+        ]
+    bundle = read_json(bundle_path)
+    expected_version = bundle.get("version") if type(bundle) is dict else None
+    if not isinstance(expected_version, str):
         return candidate_records
     return [
         (path, record)

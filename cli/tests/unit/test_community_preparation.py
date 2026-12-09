@@ -257,6 +257,50 @@ def test_progress_stays_read_only_and_invalidates_stale_candidate_before_sync(tm
     assert zh_core["candidate_path"] is None
     assert zh_core["next_action"] == "prepare_candidate"
 
+    speed_ws = tmp_path / "speed-ws"
+    assert invoke(capsys, ["init", "--out", str(speed_ws), "--bundle", "zh-context-speed"])[0] == 0
+    speed_version = json.loads(
+        (speed_ws / "bundles" / "zh-context-speed.json").read_text(encoding="utf-8")
+    )["version"]
+    _downgrade_managed_bundle(
+        speed_ws,
+        "zh-context-speed",
+        lambda doc: doc.update(case_review_records=[]),
+    )
+    write_json(
+        speed_ws / "preflight" / "device-1" / "device-preflight.json",
+        {
+            "kind": "device_preflight.v1",
+            "hardware": {"platform": "Darwin"},
+            "recommendation": {"status": "recommended"},
+        },
+    )
+    speed_cand_dir = speed_ws / "candidates" / "zh-context-speed-1"
+    speed_cand_dir.mkdir(parents=True)
+    speed_toml = speed_cand_dir / "candidate.toml"
+    speed_toml.write_text(
+        f'[bundle]\npath = "{(speed_ws / "bundles" / "zh-context-speed.json").as_posix()}"\n'
+        f'version = "{speed_version}"\n',
+        encoding="utf-8",
+    )
+    write_json(
+        speed_cand_dir / "preparation.json",
+        {
+            "kind": "config_candidate.v1",
+            "schema_version": 3,
+            "bundle": str(speed_ws / "bundles" / "zh-context-speed.json"),
+            "candidate": str(speed_toml),
+        },
+    )
+    speed_before = sha256_hex((speed_ws / "bundles" / "zh-context-speed.json").read_bytes())
+    speed_code, speed_progress = invoke(capsys, ["progress", "--workspace", str(speed_ws)])
+    assert speed_code == 0, speed_progress
+    assert sha256_hex((speed_ws / "bundles" / "zh-context-speed.json").read_bytes()) == speed_before
+    speed_bundle = speed_progress["bundles"][0]
+    assert speed_bundle["phase"] == "candidate_missing"
+    assert speed_bundle["candidate_path"] is None
+    assert speed_bundle["next_action"] == "prepare_candidate"
+
 
 def test_workspace_bundle_sync_preserves_same_name_local_manual_edits_and_symlinks(
     tmp_path, capsys
