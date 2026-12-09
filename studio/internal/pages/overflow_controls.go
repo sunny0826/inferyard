@@ -294,13 +294,14 @@ func adaptiveStatusBadge(c *ui.Context, label string, kind stateKind, opts badge
 
 type selectedScrollState[T comparable] struct {
 	last        T
+	lastVpW     float32
 	initialized bool
 }
 
 // ensureSelectedVisible horizontally scrolls stripHost's own ScrollState so activeEl
-// starts in view (clear of edge fades) on initial layout and follows subsequent
-// selection changes, without ever scrolling outer vertical page containers or
-// fighting manual horizontal scrolling.
+// starts in view (clear of edge fades) on initial layout, stays visible on container
+// resize, and follows subsequent selection changes, without ever scrolling outer
+// vertical page containers or fighting manual horizontal scrolling.
 func ensureSelectedVisible[T comparable](stripHost, listEl, activeEl ui.Element, key string, selected T) {
 	if !stripHost.Valid() || !listEl.Valid() || !activeEl.Valid() {
 		return
@@ -314,14 +315,12 @@ func ensureSelectedVisible[T comparable](stripHost, listEl, activeEl ui.Element,
 		return
 	}
 	scrollSt := ui.Local(stripHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
-	changed := st.last != selected
-	if !st.initialized {
-		st.initialized = true
-		st.last = selected
+	if !st.initialized || math.Abs(float64(vpW-st.lastVpW)) > 1 {
+		st.initialized, st.last, st.lastVpW = true, selected, vpW
 		scrollStripToItem(scrollSt, vpW, itemB.X-listB.X, itemB.W, ui.Animation{})
 		return
 	}
-	if changed {
+	if st.last != selected {
 		st.last = selected
 		scrollStripToItem(scrollSt, vpW, itemB.X-listB.X, itemB.W, ui.Smooth)
 	}

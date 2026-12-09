@@ -128,7 +128,7 @@ func renderStudioSelectOption[T comparable](c *ui.Context, sel *studioSelectPart
 		}
 		overflowed = renderStudioSelectRichOption(c, opt, display, active)
 	})
-	if overflowed || display != opt.Label {
+	if overflowed {
 		studioTooltip(c, item, opt.Label)
 	}
 }

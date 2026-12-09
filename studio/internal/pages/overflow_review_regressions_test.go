@@ -63,6 +63,31 @@ func assertNoFalseTooltipOnFittingKPIAndSelect(t *testing.T) {
 	if _, ok := findAccessMatching(tt, "48.2 GiB"); !ok {
 		t.Fatal("KPI lost full accessible value 48.2 GiB")
 	}
+	// Open the engine menu and verify a fitting option row with badge prefix shows no false tooltip.
+	tt.ClickAt(selRect.X+selRect.W/2, selRect.Y+selRect.H/2)
+	tt.Frame()
+	tt.Frame()
+	optInfo := requireRole(t, tt, ui.RoleOption, "[GPU · CUDA] "+resilBuildID)
+	assertHoverTooltipState(t, tt, optInfo.Bounds, "[GPU · CUDA] "+resilBuildID, false)
+}
+
+func assertActiveTabStaysVisibleOnResize(t *testing.T) {
+	t.Helper()
+	labels := []string{"One", "Two", "Three", "Four", "Five", "Final Tab"}
+	tabIdx := len(labels) - 1
+	boxW := float32(860)
+	tt := enResilTester(func(c *ui.Context) {
+		ui.Column(c).Width(boxW).Padding(4).Children(func() {
+			studioUnderlineTabs(c, &tabIdx, labels...)
+		})
+	}, 900, 120)
+	boxW = 220
+	tt.Frame()
+	tt.Frame()
+	info := requireRole(t, tt, ui.RoleTab, "Final Tab")
+	if info.Offscreen || info.Bounds.W <= 0 {
+		t.Fatalf("active tab went offscreen after resize 860->220: %+v", info)
+	}
 }
 
 func assertWideReportHeaderKeepsFullID(t *testing.T) {
@@ -82,6 +107,7 @@ func assertWideReportHeaderKeepsFullID(t *testing.T) {
 func TestOverflowResilienceReviewRegressions(t *testing.T) {
 	withResilienceEnv(t, l10n.LanguageEn, core.FontSizeDefault)
 	t.Run("initial_active_visible", assertInitialActiveVisible)
+	t.Run("active_tab_visible_on_resize", assertActiveTabStaysVisibleOnResize)
 	t.Run("no_false_tooltip_kpi_and_select", assertNoFalseTooltipOnFittingKPIAndSelect)
 	t.Run("wide_report_header_full_id", assertWideReportHeaderKeepsFullID)
 }
