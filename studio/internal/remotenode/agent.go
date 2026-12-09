@@ -61,6 +61,7 @@ type Agent struct {
 	downloads   *DownloadManager
 	bridge      *PythonRPCBridge
 	rootsMu     sync.Mutex
+	workspaceMu sync.Mutex
 	eventCh     chan remote.ControlV2Frame
 	superseded  atomic.Bool
 	migrationID string
@@ -106,7 +107,10 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		UVPath:                 creds.Config.UVPath,
 		OnEvent:                agent.enqueueEvent,
 	})
-	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.enqueueEvent, agent.bridgeOpts)
+	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.enqueueEvent, agent.bridgeOpts, &agent.workspaceMu)
+	if migID == "" {
+		reconcileStaleJobsOnDisk(creds.StateDir)
+	}
 	return agent, nil
 }
 
@@ -192,6 +196,7 @@ func (a *Agent) runCandidateMigration(ctx context.Context) (*tls.Conn, *bufio.Re
 		return nil, nil, "", fmt.Errorf("persist committed migration state: %w", err)
 	}
 	a.migrationID = ""
+	reconcileStaleJobsOnDisk(a.creds.StateDir)
 	if a.opts.OnCommitted != nil {
 		a.opts.OnCommitted(migID)
 	}

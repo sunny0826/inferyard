@@ -3,7 +3,6 @@ package remotenode
 import (
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -85,7 +84,7 @@ func isValidProxyPort(portStr string) bool {
 }
 
 func isValidProxyURL(parsed *url.URL) bool {
-	if parsed.User != nil || parsed.Hostname() == "" {
+	if parsed.User != nil || parsed.Host == "" || strings.HasSuffix(parsed.Host, ":") || strings.Contains(parsed.Host, "@") || parsed.Hostname() == "" {
 		return false
 	}
 	scheme := strings.ToLower(parsed.Scheme)
@@ -114,6 +113,10 @@ func validateProxyOrigin(raw any) *remote.RPCError {
 }
 
 func validateSafeOutputName(name string) *remote.RPCError {
+	return validateSafeOutputNameForOS(name, runtime.GOOS)
+}
+
+func validateSafeOutputNameForOS(name, goos string) *remote.RPCError {
 	if name == "" || name == "." || name == ".." || name != strings.TrimSpace(name) {
 		return &remote.RPCError{Code: "invalid_params", Message: "invalid download output name"}
 	}
@@ -123,7 +126,10 @@ func validateSafeOutputName(name string) *remote.RPCError {
 			return &remote.RPCError{Code: "invalid_params", Message: "invalid download output name"}
 		}
 	}
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
+		if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+			return &remote.RPCError{Code: "invalid_params", Message: "invalid download output name"}
+		}
 		stem := strings.ToUpper(strings.SplitN(strings.TrimRight(name, ". "), ".", 2)[0])
 		if _, reserved := winReservedNames[stem]; reserved {
 			return &remote.RPCError{Code: "invalid_params", Message: "invalid download output name"}
@@ -217,11 +223,30 @@ func isModelScopeRepoSummaryTail(isMSModels bool, tail []string) bool {
 	return isMSModels && len(tail) == 1 && (tail[0] == "files" || tail[0] == "summary")
 }
 
-func isModelFileViewTail(isMSModels bool, tail []string) bool {
-	if len(tail) >= 3 && (tail[0] == "blob" || tail[0] == "resolve") {
-		return true
+func isValidModelRef(ref string) bool {
+	if ref == "" || strings.Contains(ref, "..") || hasControlOrNonASCII(ref) || strings.ContainsAny(ref, `/\:`) {
+		return false
 	}
-	return isMSModels && len(tail) >= 4 && tail[0] == "file" && tail[1] == "view"
+	return true
+}
+
+func isValidModelAssetFileName(name string) bool {
+	for _, ext := range []string{".gguf", ".ninfer"} {
+		if strings.HasSuffix(name, ext) && len(name) > len(ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func extractModelFileViewParts(isMSModels bool, tail []string) (string, []string, bool) {
+	if len(tail) >= 3 && (tail[0] == "blob" || tail[0] == "resolve") {
+		return tail[1], tail[2:], true
+	}
+	if isMSModels && len(tail) >= 4 && tail[0] == "file" && tail[1] == "view" {
+		return tail[2], tail[3:], true
+	}
+	return "", nil, false
 }
 
 func modelTailDefaultName(repo string, isMSModels bool, tail []string) (string, *remote.RPCError) {
@@ -229,13 +254,20 @@ func modelTailDefaultName(repo string, isMSModels bool, tail []string) (string, 
 		return repo, nil
 	}
 	if len(tail) >= 2 && tail[0] == "tree" {
+		if !isValidModelRef(tail[1]) {
+			return "", &remote.RPCError{Code: "invalid_params", Message: "invalid_model_source"}
+		}
 		if len(tail) > 2 {
 			return tail[len(tail)-1], nil
 		}
 		return repo, nil
 	}
-	if isModelFileViewTail(isMSModels, tail) {
-		return strings.TrimSuffix(tail[len(tail)-1], ".gguf"), nil
+	if ref, subParts, ok := extractModelFileViewParts(isMSModels, tail); ok {
+		last := subParts[len(subParts)-1]
+		if !isValidModelRef(ref) || !isValidModelAssetFileName(last) {
+			return "", &remote.RPCError{Code: "invalid_params", Message: "invalid_model_source"}
+		}
+		return strings.TrimSuffix(last, ".gguf"), nil
 	}
 	return "", &remote.RPCError{Code: "invalid_params", Message: "invalid_model_source"}
 }
@@ -316,7 +348,7 @@ func resolveManagedEngineUnit(rawPath, workspace string) (string, *remote.RPCErr
 }
 
 func validateManagedVenvPython(unitReal, venvDir string) *remote.RPCError {
-	venvPy := filepath.Join(venvDir, "bin", "python")
+	venvPy := filepath.Join(venvDir, "bin", "python3")
 	if runtime.GOOS == "windows" {
 		venvPy = filepath.Join(venvDir, "Scripts", "python.exe")
 	}
@@ -362,8 +394,8 @@ func replaceTargetWorkspace(rawPath string, workspaces []string) string {
 	return workspaces[0]
 }
 
-func isResumableEngineDir(dir string, params map[string]any) bool {
-	allowed := expectedEnginePartNames(params)
+func isResumableEngineDir(opts PythonRPCBridgeOptions, dir string, params map[string]any) bool {
+	allowed := resolveEnginePartNames(opts, params)
 	if len(allowed) == 0 {
 		return false
 	}
@@ -372,7 +404,7 @@ func isResumableEngineDir(dir string, params map[string]any) bool {
 		return false
 	}
 	for _, ent := range entries {
-		if ent.IsDir() || ent.Type()&os.ModeSymlink != 0 {
+		if ent.IsDir() || ent.Type()&os.ModeSymlink != 0 || isSymlinkPath(filepath.Join(dir, ent.Name())) {
 			return false
 		}
 		if _, ok := allowed[ent.Name()]; !ok {
@@ -380,32 +412,4 @@ func isResumableEngineDir(dir string, params map[string]any) bool {
 		}
 	}
 	return true
-}
-
-func expectedEnginePartNames(params map[string]any) map[string]struct{} {
-	out := map[string]struct{}{}
-	addURL := func(raw any) {
-		s, ok := raw.(string)
-		if !ok || strings.TrimSpace(s) == "" {
-			return
-		}
-		parsed, err := url.Parse(strings.TrimSpace(s))
-		if err != nil {
-			return
-		}
-		base := path.Base(parsed.Path)
-		if base != "" && base != "." && base != "/" {
-			out[base+".part"] = struct{}{}
-		}
-	}
-	addURL(params["source_url"])
-	addURL(params["runtime_source_url"])
-	if list, ok := params["runtime_sources"].([]any); ok {
-		for _, item := range list {
-			if m, okMap := item.(map[string]any); okMap {
-				addURL(m["source_url"])
-			}
-		}
-	}
-	return out
 }

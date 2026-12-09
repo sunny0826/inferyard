@@ -175,21 +175,29 @@ func (a *Agent) invokeRPC(ctx context.Context, requestID, method string, params 
 		return a.opts.CustomRPCHandler(ctx, method, params)
 	}
 	if _, bridged := bridgedRPCMethods[method]; bridged {
-		if method == remote.MethodNodeWorkspaceSet && a.downloads != nil && a.downloads.HasActive() {
-			return nil, &remote.RPCError{Code: "run_active", Message: "download is active on this node"}
-		}
-		if a.bridge == nil {
-			return nil, &remote.RPCError{
-				Code:    "python_runtime_unavailable",
-				Message: "python RPC bridge is not configured",
-			}
-		}
-		return a.bridge.Call(ctx, requestID, method, params)
+		return a.invokeBridgedRPC(ctx, requestID, method, params)
 	}
 	return nil, &remote.RPCError{
 		Code:    "method_not_found",
 		Message: "unsupported RPC method: " + method,
 	}
+}
+
+func (a *Agent) invokeBridgedRPC(ctx context.Context, requestID, method string, params json.RawMessage) (any, *remote.RPCError) {
+	if method == remote.MethodNodeWorkspaceSet {
+		a.workspaceMu.Lock()
+		defer a.workspaceMu.Unlock()
+		if a.downloads != nil && a.downloads.HasActive() {
+			return nil, &remote.RPCError{Code: "run_active", Message: "download is active on this node"}
+		}
+	}
+	if a.bridge == nil {
+		return nil, &remote.RPCError{
+			Code:    "python_runtime_unavailable",
+			Message: "python RPC bridge is not configured",
+		}
+	}
+	return a.bridge.Call(ctx, requestID, method, params)
 }
 
 func (a *Agent) invokeNativeRPC(

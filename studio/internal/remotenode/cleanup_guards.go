@@ -19,7 +19,7 @@ var sealedEvidenceMarkers = map[string]struct{}{
 
 func isSymlinkPath(path string) bool {
 	info, err := os.Lstat(path)
-	return err == nil && info.Mode()&os.ModeSymlink != 0
+	return err == nil && isLinkOrReparse(info)
 }
 
 func hasParentTraversalSegment(raw string) bool {
@@ -63,7 +63,7 @@ func checkCleanupTree(path string) *remote.RPCError {
 	if err != nil {
 		return &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
+	if isLinkOrReparse(info) {
 		return &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_symlink_refused"}
 	}
 	if !info.IsDir() {
@@ -74,7 +74,7 @@ func checkCleanupTree(path string) *remote.RPCError {
 		if wErr != nil {
 			return wErr
 		}
-		if d.Type()&os.ModeSymlink != 0 {
+		if d.Type()&os.ModeSymlink != 0 || isSymlinkPath(p) {
 			walkErr = &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_symlink_refused"}
 			return fs.SkipAll
 		}
@@ -371,7 +371,7 @@ func (s managedTreeSpec) checkEntry(p string, d fs.DirEntry) *remote.RPCError {
 	if _, marker := sealedEvidenceMarkers[name]; marker && !(name == "manifest.json" && inVenvPkgs) {
 		return &remote.RPCError{Code: "invalid_params", Message: "asset_delete_protected_evidence"}
 	}
-	if d.Type()&os.ModeSymlink == 0 || inVenv || s.isIntraDirSymlink(p, parent) {
+	if !isSymlinkPath(p) || inVenv || s.isIntraDirSymlink(p, parent) {
 		return nil
 	}
 	return &remote.RPCError{Code: "invalid_params", Message: "asset_delete_symlink_refused"}

@@ -50,10 +50,11 @@ type downloadTask struct {
 // DownloadManager coordinates remote model/engine downloads using short-lived
 // per-download workers without requiring a persistent Python RPC bridge daemon.
 type DownloadManager struct {
-	stateDir   string
-	receipts   *ReceiptStore
-	onEvent    func(remote.ControlV2Frame)
-	bridgeOpts func() PythonRPCBridgeOptions
+	stateDir    string
+	receipts    *ReceiptStore
+	onEvent     func(remote.ControlV2Frame)
+	bridgeOpts  func() PythonRPCBridgeOptions
+	workspaceMu *sync.Mutex
 
 	mu        sync.Mutex
 	closed    bool
@@ -67,13 +68,15 @@ func newDownloadManager(
 	receipts *ReceiptStore,
 	onEvent func(remote.ControlV2Frame),
 	bridgeOpts func() PythonRPCBridgeOptions,
+	workspaceMu *sync.Mutex,
 ) *DownloadManager {
 	return &DownloadManager{
-		stateDir:   stateDir,
-		receipts:   receipts,
-		onEvent:    onEvent,
-		bridgeOpts: bridgeOpts,
-		downloads:  make(map[string]*downloadTask),
+		stateDir:    stateDir,
+		receipts:    receipts,
+		onEvent:     onEvent,
+		bridgeOpts:  bridgeOpts,
+		workspaceMu: workspaceMu,
+		downloads:   make(map[string]*downloadTask),
 	}
 }
 
@@ -142,9 +145,28 @@ func (m *DownloadManager) Close() {
 
 // Start validates params, checks conflicts, registers a task, and launches its worker.
 func (m *DownloadManager) Start(params map[string]any) (DownloadRecord, *remote.RPCError) {
-	rec, plan, rpcErr := m.prepareStart(params)
+	task, taskCtx, rpcErr := m.prepareAndRegister(params)
 	if rpcErr != nil {
 		return DownloadRecord{}, rpcErr
+	}
+	paramsCopy := cloneMapShallow(params)
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		defer close(task.done)
+		m.runTask(taskCtx, task, paramsCopy)
+	}()
+	return task.snapshot(), nil
+}
+
+func (m *DownloadManager) prepareAndRegister(params map[string]any) (*downloadTask, context.Context, *remote.RPCError) {
+	if m.workspaceMu != nil {
+		m.workspaceMu.Lock()
+		defer m.workspaceMu.Unlock()
+	}
+	rec, plan, rpcErr := m.prepareStart(params)
+	if rpcErr != nil {
+		return nil, nil, rpcErr
 	}
 	taskCtx, cancel := context.WithCancel(context.Background())
 	task := &downloadTask{
@@ -155,16 +177,9 @@ func (m *DownloadManager) Start(params map[string]any) (DownloadRecord, *remote.
 	}
 	if rpcErr := m.registerTask(task, params); rpcErr != nil {
 		cancel()
-		return DownloadRecord{}, rpcErr
+		return nil, nil, rpcErr
 	}
-	paramsCopy := cloneMapShallow(params)
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		defer close(task.done)
-		m.runTask(taskCtx, task, paramsCopy)
-	}()
-	return rec, nil
+	return task, taskCtx, nil
 }
 
 func (m *DownloadManager) registerTask(task *downloadTask, params map[string]any) *remote.RPCError {
@@ -184,7 +199,7 @@ func (m *DownloadManager) registerTask(task *downloadTask, params map[string]any
 			return &remote.RPCError{Code: "conflict", Message: "download output is already in use"}
 		}
 	}
-	if rpcErr := checkDestinationConflict(task.record.Kind, task.plan, params); rpcErr != nil {
+	if rpcErr := m.checkDestinationConflict(task.record.Kind, task.plan, params); rpcErr != nil {
 		return rpcErr
 	}
 	m.downloads[task.record.TaskID] = task
@@ -192,7 +207,7 @@ func (m *DownloadManager) registerTask(task *downloadTask, params map[string]any
 	return nil
 }
 
-func checkDestinationConflict(kind string, plan downloadPlan, params map[string]any) *remote.RPCError {
+func (m *DownloadManager) checkDestinationConflict(kind string, plan downloadPlan, params map[string]any) *remote.RPCError {
 	if plan.preserveDestination {
 		return nil
 	}
@@ -203,7 +218,7 @@ func checkDestinationConflict(kind string, plan downloadPlan, params map[string]
 	if !plan.keepPartial || !info.IsDir() {
 		return &remote.RPCError{Code: "conflict", Message: "download output already exists"}
 	}
-	if kind == "engine" && params != nil && !isResumableEngineDir(plan.destination, params) {
+	if kind == "engine" && params != nil && !isResumableEngineDir(m.bridgeOpts(), plan.destination, params) {
 		return &remote.RPCError{Code: "conflict", Message: "download output already exists"}
 	}
 	return nil
@@ -226,7 +241,7 @@ func (m *DownloadManager) prepareStart(params map[string]any) (DownloadRecord, d
 	if rpcErr != nil {
 		return DownloadRecord{}, downloadPlan{}, rpcErr
 	}
-	if rpcErr := checkDestinationConflict(kind, plan, params); rpcErr != nil {
+	if rpcErr := m.checkDestinationConflict(kind, plan, params); rpcErr != nil {
 		return DownloadRecord{}, downloadPlan{}, rpcErr
 	}
 	formatStr, rpcErr := paramText(params, "format")
@@ -387,7 +402,7 @@ func (m *DownloadManager) planEngineDownload(
 	if upgrade && managed {
 		return m.planManagedVenvUpgrade(replaceRaw, targetWS, defaultDest, expectedFamily)
 	}
-	return m.planBinaryEngineDownload(replaceRaw, targetWS, defaultDest, expectedFamily, keepPartial)
+	return m.planBinaryEngineDownload(replaceRaw, targetWS, defaultDest, expectedFamily, keepPartial, params)
 }
 
 func parseEngineUpgradeParams(params map[string]any) (bool, string, string, *remote.RPCError) {
@@ -416,60 +431,4 @@ func parseEngineUpgradeParams(params map[string]any) (bool, string, string, *rem
 		return false, "", "", &remote.RPCError{Code: "invalid_params", Message: "family is required for engine upgrade"}
 	}
 	return upgrade, replaceRaw, expectedFamily, nil
-}
-
-func (m *DownloadManager) planManagedVenvUpgrade(replaceRaw, targetWS, defaultDest, expectedFamily string) (downloadPlan, *remote.RPCError) {
-	dest := defaultDest
-	if replaceRaw != "" {
-		resolved, rpcErr := resolveManagedEngineUnit(replaceRaw, targetWS)
-		if rpcErr != nil {
-			return downloadPlan{}, rpcErr
-		}
-		dest = resolved
-	}
-	if dest == "" || !isExistingDir(dest) {
-		return downloadPlan{}, &remote.RPCError{Code: "not_found", Message: "managed engine venv not found"}
-	}
-	if rpcErr := validateManagedVenvTarget(dest, expectedFamily); rpcErr != nil {
-		return downloadPlan{}, rpcErr
-	}
-	if rpcErr := m.requireEngineIdle(dest); rpcErr != nil {
-		return downloadPlan{}, rpcErr
-	}
-	return downloadPlan{destination: dest, preserveDestination: true, managed: true}, nil
-}
-
-func (m *DownloadManager) planBinaryEngineDownload(
-	replaceRaw, targetWS, defaultDest, expectedFamily string, keepPartial bool,
-) (downloadPlan, *remote.RPCError) {
-	if replaceRaw == "" {
-		return downloadPlan{destination: defaultDest, keepPartial: keepPartial}, nil
-	}
-	replaceUnit, rpcErr := resolveManagedEngineUnit(replaceRaw, targetWS)
-	if rpcErr != nil {
-		return downloadPlan{}, rpcErr
-	}
-	if replaceUnit == "" {
-		return downloadPlan{}, &remote.RPCError{Code: "invalid_params", Message: "replace_path must point to a managed engine directory"}
-	}
-	if replaceUnit == resolvePathLikePython(defaultDest) {
-		return downloadPlan{}, &remote.RPCError{Code: "conflict", Message: "upgrade destination matches replace_path"}
-	}
-	if readManagedEngineFamily(replaceUnit) != expectedFamily {
-		return downloadPlan{}, &remote.RPCError{Code: "invalid_params", Message: "replace_path family mismatch"}
-	}
-	if rpcErr := m.requireEngineIdle(replaceUnit); rpcErr != nil {
-		return downloadPlan{}, rpcErr
-	}
-	return downloadPlan{destination: defaultDest, keepPartial: keepPartial, replaceUnit: replaceUnit}, nil
-}
-
-func (m *DownloadManager) requireEngineIdle(targetDir string) *remote.RPCError {
-	if hasActiveJobsOnDisk(m.stateDir) {
-		return &remote.RPCError{Code: "run_active", Message: "benchmark run is active on this node"}
-	}
-	if isEngineDirInUse(targetDir, m.receipts) {
-		return &remote.RPCError{Code: "service_active", Message: "engine is in use by an active service"}
-	}
-	return nil
 }

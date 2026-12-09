@@ -163,11 +163,15 @@ func (a *Agent) handleTargetedWorkspaceClean(rawTarget any) (any, *remote.RPCErr
 	if !ok || strings.TrimSpace(targetStr) == "" || strings.ContainsRune(targetStr, 0) {
 		return nil, &remote.RPCError{Code: "invalid_params", Message: "asset_delete_not_found"}
 	}
-	absTarget, err := filepath.Abs(targetStr)
-	if err != nil {
-		return nil, &remote.RPCError{Code: "invalid_params", Message: "asset_delete_not_found"}
+	targetPath := targetStr
+	if !filepath.IsAbs(targetPath) {
+		absTarget, err := filepath.Abs(targetStr)
+		if err != nil {
+			return nil, &remote.RPCError{Code: "invalid_params", Message: "asset_delete_not_found"}
+		}
+		targetPath = absTarget
 	}
-	for _, cand := range collectCleanCheckTargets(absTarget, targetStr, a.creds.StateDir) {
+	for _, cand := range collectCleanCheckTargets(filepath.Clean(targetPath), targetStr, a.creds.StateDir) {
 		if !isSymlinkPath(cand) && isEngineDirInUse(cand, a.receipts) {
 			return nil, &remote.RPCError{Code: "service_active", Message: "asset is in use by an active service"}
 		}
@@ -175,7 +179,7 @@ func (a *Agent) handleTargetedWorkspaceClean(rawTarget any) (any, *remote.RPCErr
 	currentWS, _ := loadWorkspaces(a.creds.StateDir)
 	allowedRoots := []string{filepath.Join(currentWS, "engines"), filepath.Join(currentWS, "models")}
 	protectedRoots := []string{filepath.Join(a.creds.StateDir, "jobs"), filepath.Join(a.creds.StateDir, "services")}
-	deleted, reclaimed, rpcErr := deleteAssetSafely(absTarget, allowedRoots, protectedRoots)
+	deleted, reclaimed, rpcErr := deleteAssetSafely(targetPath, allowedRoots, protectedRoots)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}

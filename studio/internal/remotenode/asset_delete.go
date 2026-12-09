@@ -9,6 +9,11 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
+type allowedRootPair struct {
+	rawRoot      string
+	resolvedRoot string
+}
+
 func deleteAssetSafely(targetPath string, allowedRoots, protectedRoots []string) (string, int64, *remote.RPCError) {
 	if strings.TrimSpace(targetPath) == "" || strings.ContainsRune(targetPath, 0) {
 		return "", 0, &remote.RPCError{Code: "invalid_params", Message: "asset_delete_not_found"}
@@ -20,18 +25,18 @@ func deleteAssetSafely(targetPath string, allowedRoots, protectedRoots []string)
 	if err != nil {
 		return "", 0, &remote.RPCError{Code: "invalid_params", Message: "asset_delete_not_found"}
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
+	if isLinkOrReparse(info) {
 		return "", 0, &remote.RPCError{Code: "invalid_params", Message: "asset_delete_symlink_refused"}
 	}
 	resolvedTarget, err := filepath.EvalSymlinks(targetPath)
 	if err != nil {
 		return "", 0, &remote.RPCError{Code: "invalid_params", Message: "asset_delete_not_found"}
 	}
-	matchedRoot := findMatchingAllowedRoot(resolvedTarget, allowedRoots)
-	if matchedRoot == "" {
+	matchingRoots := findMatchingAllowedRoots(resolvedTarget, allowedRoots)
+	if len(matchingRoots) == 0 {
 		return "", 0, &remote.RPCError{Code: "invalid_params", Message: "asset_delete_outside_allowed_roots"}
 	}
-	if rpcErr := checkNoSymlinkAncestors(targetPath, matchedRoot, "asset_delete_symlink_refused"); rpcErr != nil {
+	if rpcErr := checkNoLinkAncestors(targetPath, matchingRoots); rpcErr != nil {
 		return "", 0, rpcErr
 	}
 	if isProtectedAssetPath(resolvedTarget, protectedRoots) {
@@ -47,7 +52,9 @@ func deleteAssetSafely(targetPath string, allowedRoots, protectedRoots []string)
 	return resolvedTarget, reclaimed, nil
 }
 
-func findMatchingAllowedRoot(resolvedTarget string, allowedRoots []string) string {
+func findMatchingAllowedRoots(resolvedTarget string, allowedRoots []string) []allowedRootPair {
+	seen := make(map[string]struct{}, len(allowedRoots))
+	out := make([]allowedRootPair, 0, len(allowedRoots))
 	for _, root := range allowedRoots {
 		if !isRawAbsolutePath(root) {
 			continue
@@ -56,11 +63,57 @@ func findMatchingAllowedRoot(resolvedTarget string, allowedRoots []string) strin
 		if err != nil || !isExistingDir(resolvedRoot) {
 			continue
 		}
+		if _, dup := seen[resolvedRoot]; dup {
+			continue
+		}
+		seen[resolvedRoot] = struct{}{}
 		if isPathStrictlyWithin(resolvedTarget, resolvedRoot) {
-			return resolvedRoot
+			out = append(out, allowedRootPair{
+				rawRoot:      filepath.Clean(root),
+				resolvedRoot: resolvedRoot,
+			})
 		}
 	}
-	return ""
+	return out
+}
+
+func checkNoLinkAncestors(targetPath string, matchingRoots []allowedRootPair) *remote.RPCError {
+	normTarget := filepath.Clean(targetPath)
+	for _, pair := range matchingRoots {
+		base := ""
+		if isPathStrictlyWithin(normTarget, pair.resolvedRoot) {
+			base = pair.resolvedRoot
+		} else if isPathStrictlyWithin(normTarget, pair.rawRoot) {
+			base = pair.rawRoot
+		}
+		if base == "" {
+			continue
+		}
+		return checkAncestorSegments(base, normTarget)
+	}
+	return &remote.RPCError{Code: "invalid_params", Message: "asset_delete_symlink_refused"}
+}
+
+func checkAncestorSegments(base, normTarget string) *remote.RPCError {
+	rel, err := filepath.Rel(base, normTarget)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return &remote.RPCError{Code: "invalid_params", Message: "asset_delete_symlink_refused"}
+	}
+	cur := base
+	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		info, lstatErr := os.Lstat(cur)
+		if lstatErr != nil {
+			return &remote.RPCError{Code: "invalid_params", Message: "asset_delete_not_found"}
+		}
+		if isLinkOrReparse(info) {
+			return &remote.RPCError{Code: "invalid_params", Message: "asset_delete_symlink_refused"}
+		}
+	}
+	return nil
 }
 
 func isProtectedAssetPath(resolvedTarget string, protectedRoots []string) bool {
@@ -92,16 +145,20 @@ func scanDeleteBytes(resolvedTarget string, targetInfo os.FileInfo) (int64, *rem
 		if wErr != nil || p == resolvedTarget {
 			return wErr
 		}
-		if d.Type()&os.ModeSymlink != 0 {
+		info, infoErr := os.Lstat(p)
+		if infoErr != nil {
+			return infoErr
+		}
+		if isLinkOrReparse(info) {
 			guardErr = &remote.RPCError{Code: "invalid_params", Message: "asset_delete_symlink_refused"}
 			return fs.SkipAll
 		}
-		if !d.IsDir() {
+		if !info.IsDir() {
 			if _, marker := sealedEvidenceMarkers[d.Name()]; marker {
 				guardErr = &remote.RPCError{Code: "invalid_params", Message: "asset_delete_protected_evidence"}
 				return fs.SkipAll
 			}
-			if info, infoErr := d.Info(); infoErr == nil && info.Mode().IsRegular() {
+			if info.Mode().IsRegular() {
 				reclaimed += info.Size()
 			}
 		}
