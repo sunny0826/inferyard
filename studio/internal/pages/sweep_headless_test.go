@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
@@ -159,5 +160,31 @@ func TestSweepHeadlessConfigComboThemesAndRecommendedPreset(t *testing.T) {
 		return p.PresetName == wantName && p.Model == best.Request.Model && p.Engine == best.Request.Engine
 	}) {
 		t.Fatalf("saved preset %q not persisted in core.Service: %+v", wantName, persisted)
+	}
+}
+
+func TestSweepExpandedRowDetailAlignmentAndMetadata(t *testing.T) {
+	s := sweepLauncherState()
+	rec := buildHeadlessComboSweepRecord()
+	s.sweeps = []core.SweepRecord{rec}
+	s.openSweep(rec.ID)
+	r := s.sweepResultUI()
+	r.table2.selectedKey = 6
+
+	tt := renderThemed(s.view, 1240, 1600)
+	settleMotion(tt)
+	wantDur := formatDurationFor(l10n.CurrentLocale(), 90*time.Second)
+	requireTexts(t, tt, l10n.TR("sweep.axis.context_size"), "8K", l10n.TR("common.duration"), wantDur)
+
+	colRect, ok := tt.Find(l10n.TR("sweep.table.col.combo_params"))
+	if !ok {
+		t.Fatal("expected round-2 identity column header")
+	}
+	ctxRect, ok := tt.Find(l10n.TR("sweep.axis.context_size"))
+	if !ok {
+		t.Fatal("expected context size label in expanded row detail")
+	}
+	if !almostEq(ctxRect.X, colRect.X, 1.0) {
+		t.Fatalf("expanded detail X=%v does not align with identity column X=%v", ctxRect.X, colRect.X)
 	}
 }
