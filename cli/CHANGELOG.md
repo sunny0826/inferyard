@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.46
+
+- feat(remotenode): migrate remaining 8 RPCs to Go and drop persistent rpc_bridge (Stage E2c) (#465)
+- feat(remotenode): handle asset cleanup and download RPCs natively without persistent bridge (Stage E2b) (#464)
+- feat(remotenode): handle state, logs, and scan RPCs natively without persistent bridge (Stage E2a) (#463)
+- feat(studio): evaluate bundled model catalog in pure Go first (Stage E1) (#462)
+- fix(studio): resolve Nightly cross-platform daemon, migration, and macOS UI regressions (#460)
+- feat(catalog,mlx,report): curate Qwen4-35B-A3B community GGUF/MLX variants and add mlx-vlm fallback (#461)
+- feat(studio): converge engines manifest, shared Go catalog fit, Range transfer downloader, standalone inferyardd mcp, and Chat ui_debug retirement (Stage D) (#459)
+- feat(studio,cli): add INFERYARD_CONTROL 2 dual-protocol Hub, Go remotenode agent, and two-hop runtime migration (Stage C) (#458)
+- feat(studio): add single-owner inferyardd localnode daemon and Studio bridge (Stage B) (#457)
+- feat(studio,cli): land Stage A evidence baselines, unified NodeReadAPI, and studio/VERSION (#456)
+
 ## 0.0.45
 
 - chore(models,catalog,report): refresh macOS/Windows/Linux zh-core v3.1.0 evidence and key on benchmark versions (#453)
