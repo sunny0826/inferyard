@@ -289,7 +289,7 @@ def _print_dry_run(
     print(f"Dry run: {current} -> {next_version} (tag {tag_name}, branch chore/release-{tag_name})")
     print("Files to update:")
     for rel in (CLI_PYPROJECT, CLI_INIT, CLI_LOCK, CLI_CHANGELOG, STUDIO_CONFIG):
-        print(f"  - {rel}")
+        print(f"  - {rel.as_posix()}")
     print(f"\nChangelog preview:\n## {next_version}\n")
     print("\n".join(bullets) if bullets else "  (no commits since previous tag; pass --notes)")
     if warnings:
@@ -372,7 +372,9 @@ def run_release(args: argparse.Namespace, *, root: Path = ROOT, ctx: ReleaseCont
         run_local_checks(root)
         print("[4/7] Local checks passed")
 
-    stage = [str(p) for p in (CLI_PYPROJECT, CLI_INIT, CLI_LOCK, CLI_CHANGELOG, STUDIO_CONFIG)]
+    stage = [
+        p.as_posix() for p in (CLI_PYPROJECT, CLI_INIT, CLI_LOCK, CLI_CHANGELOG, STUDIO_CONFIG)
+    ]
     _run(["git", "add", "--", *stage], cwd=root, capture=True)
     _run(["git", "commit", "-m", f"chore(release): prepare {tag_name}"], cwd=root, capture=True)
     print(f"[5/7] Committed chore(release): prepare {tag_name}")

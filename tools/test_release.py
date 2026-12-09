@@ -6,16 +6,48 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from collections.abc import Iterator
+from pathlib import Path, PurePath, PureWindowsPath
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release  # noqa: E402
+import release_files  # noqa: E402
 import release_notes  # noqa: E402
+
+
+class _WinSimRoot(os.PathLike[str]):
+    def __init__(self, base: Path) -> None:
+        self._base = base
+
+    def __fspath__(self) -> str:
+        return os.fspath(self._base)
+
+    def __truediv__(self, p: str | PurePath) -> Path:
+        return self._base / (p.as_posix() if isinstance(p, PurePath) else p.replace("\\", "/"))
+
+
+@contextlib.contextmanager
+def _patch_windows_release_paths() -> Iterator[None]:
+    rels = (
+        ("CLI_PYPROJECT", "cli/pyproject.toml"),
+        ("CLI_INIT", "cli/src/inferyard/__init__.py"),
+        ("CLI_LOCK", "cli/uv.lock"),
+        ("CLI_CHANGELOG", "cli/CHANGELOG.md"),
+        ("STUDIO_VERSION", "studio/VERSION"),
+        ("STUDIO_CONFIG", "studio/VERSION"),
+    )
+    with contextlib.ExitStack() as stack:
+        for mod in (release_files, release):
+            for attr, rel in rels:
+                if hasattr(mod, attr):
+                    stack.enter_context(mock.patch.object(mod, attr, PureWindowsPath(rel)))
+        yield
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -142,6 +174,72 @@ class SemverAndFileUpdateTests(unittest.TestCase):
             release.prepend_changelog(updated, "0.0.8", bullets)
         with self.assertRaises(release.ReleaseError):
             release.prepend_changelog("# Changelog\n", "0.0.9", [])
+
+    def test_windows_paths_format_as_posix_in_versions_and_errors(self) -> None:
+        pyproj, init_ok = '[project]\nversion = "0.0.7"\n', '__version__ = "0.0.7"\n'
+        with tempfile.TemporaryDirectory() as tmp, _patch_windows_release_paths():
+            root, sim_root = Path(tmp), _WinSimRoot(Path(tmp))
+            pyproj_p = root / "cli/pyproject.toml"
+            init_p = root / "cli/src/inferyard/__init__.py"
+            studio_p = root / "studio/VERSION"
+            init_p.parent.mkdir(parents=True)
+            studio_p.parent.mkdir(parents=True)
+            pyproj_p.write_text(pyproj, encoding="utf-8")
+            init_p.write_text(init_ok, encoding="utf-8")
+            studio_p.write_text("0.0.7\n", encoding="utf-8")
+
+            with self.subTest(case="read_versions"):
+                expected = {
+                    "cli/pyproject.toml": "0.0.7",
+                    "cli/src/inferyard/__init__.py": "0.0.7",
+                    "studio/VERSION": "0.0.7",
+                }
+                self.assertEqual(release.read_versions(sim_root), expected)
+            with self.subTest(case="mismatch"):
+                init_p.write_text('__version__ = "0.0.6"\n', encoding="utf-8")
+                with self.assertRaises(release.ReleaseError) as ctx:
+                    release.resolve_current_version(sim_root)
+                self.assertEqual(
+                    str(ctx.exception),
+                    "Version mismatch across repository files: cli/pyproject.toml=0.0.7, "
+                    "cli/src/inferyard/__init__.py=0.0.6, studio/VERSION=0.0.7",
+                )
+                init_p.write_text(init_ok, encoding="utf-8")
+            for bad in ("", "v0.0.7\n"):
+                with self.subTest(case="invalid_studio", bad=bad):
+                    studio_p.write_text(bad, encoding="utf-8")
+                    with self.assertRaises(release.ReleaseError) as ctx:
+                        release.read_versions(sim_root)
+                    self.assertIn("studio/VERSION", str(ctx.exception))
+                    self.assertNotIn("\\", str(ctx.exception))
+            with self.subTest(case="missing_files_and_fields"):
+                studio_p.unlink()
+                with self.assertRaises(release.ReleaseError) as ctx:
+                    release.read_versions(sim_root)
+                self.assertEqual(str(ctx.exception), "Missing version file: studio/VERSION")
+                studio_p.write_text("0.0.7\n", encoding="utf-8")
+                pyproj_p.write_text("[project]\n", encoding="utf-8")
+                with self.assertRaises(release.ReleaseError) as ctx:
+                    release.read_versions(sim_root)
+                self.assertIn("cli/pyproject.toml", str(ctx.exception))
+                self.assertNotIn("\\", str(ctx.exception))
+                pyproj_p.write_text(pyproj, encoding="utf-8")
+                init_p.write_text("x = 1\n", encoding="utf-8")
+                with self.assertRaises(release.ReleaseError) as ctx:
+                    release.read_versions(sim_root)
+                self.assertIn("cli/src/inferyard/__init__.py", str(ctx.exception))
+                self.assertNotIn("\\", str(ctx.exception))
+            with self.subTest(case="updater_and_changelog_errors"):
+                with self.assertRaises(release.ReleaseError) as ctx:
+                    release.update_init_version('__version__ = "0.0.6"\n', "0.0.7", "0.0.8")
+                self.assertIn("cli/src/inferyard/__init__.py", str(ctx.exception))
+                with self.assertRaises(release.ReleaseError) as ctx:
+                    release.update_studio_config_version("0.0.6\n", "0.0.7", "0.0.8")
+                self.assertIn("studio/VERSION", str(ctx.exception))
+                with self.assertRaises(release.ReleaseError) as ctx:
+                    release.prepend_changelog("# Changelog\n\n## 0.0.8\n\n- A\n", "0.0.8", ["- B"])
+                self.assertIn("cli/CHANGELOG.md", str(ctx.exception))
+                self.assertNotIn("\\", str(ctx.exception))
 
 
 class ReleaseNotesTests(unittest.TestCase):
@@ -358,6 +456,43 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
                     release.run_release(self._args("patch"), root=work)
             self.assertIn("Merged commit mismatch", str(ctx.exception))
             self.assertEqual(_git(work, "tag", "--list", "v0.0.8"), "")
+
+    def test_windows_paths_format_as_posix_in_dry_run_and_staging(self) -> None:
+        expected = [
+            "cli/pyproject.toml", "cli/src/inferyard/__init__.py", "cli/uv.lock",
+            "cli/CHANGELOG.md", "studio/VERSION",
+        ]
+        with tempfile.TemporaryDirectory() as tmp, _patch_windows_release_paths():
+            work, _ = _init_repo_with_remote(Path(tmp))
+            sim_work = _WinSimRoot(work)
+            with self.subTest(case="dry_run"):
+                buf = io.StringIO()
+                mock_which = mock.patch("shutil.which", return_value="/usr/bin/mock")
+                with mock_which, contextlib.redirect_stdout(buf):
+                    rc = release.run_release(self._args("patch", dry_run=True), root=sim_work)
+                self.assertEqual(rc, 0)
+                for rel in expected:
+                    self.assertIn(f"  - {rel}", buf.getvalue())
+                self.assertNotIn("\\", buf.getvalue())
+            with self.subTest(case="prepare_only_stage"):
+                real_run, staged_args = subprocess.run, []
+
+                def spy_run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+                    if args[:3] == ["git", "add", "--"]:
+                        staged_args.extend(args[3:])
+                    return real_run(args, **kw)
+
+                with (
+                    mock.patch("shutil.which", return_value="/usr/bin/mock"),
+                    mock.patch("subprocess.run", side_effect=spy_run),
+                    mock.patch.object(release, "refresh_uv_lock"),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    rc = release.run_release(
+                        self._args("patch", prepare_only=True, no_check=True), root=sim_work
+                    )
+                self.assertEqual(rc, 0)
+                self.assertEqual(staged_args, expected)
 
 
 if __name__ == "__main__":
