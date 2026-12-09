@@ -30,9 +30,6 @@ type reportViewState struct {
 }
 
 func (s *viewState) readReport(reference string) (*core.ReportIndex, *core.ApiError) {
-	if s.preview != nil {
-		return s.preview.report(reference)
-	}
 	if s.service == nil {
 		return nil, core.Err("not_found")
 	}
@@ -84,36 +81,34 @@ func clampReportRunIndex(index *core.ReportIndex, run int) int {
 
 func (s *viewState) openReport(reference string) { s.openReportAtRun(reference, 0) }
 
-func (s *viewState) openReportAtRun(reference string, runIndex int) {
-	if s.speed != nil {
-		s.speed.opened = nil
+func (s *viewState) openReportSync(reference string, runIndex int, remoteRef bool) {
+	index, e := s.readReport(reference)
+	if s.service != nil && !remoteRef && reference != "" && !s.hasCachedReportExclusivity(reference) {
+		s.storeReportExclusivity(reference, s.service.ReportExclusivity(reference))
 	}
-	s.nodes.compareOpen, s.nodes.comparePickerOpen, s.reportReturnSweepID, s.historyDetailPath = false, false, "", ""
-	s.closeOpenedReport()
-	s.selected = "reports"
-	nodeID, remoteReportID, remoteRef := remoteReportReferenceParts(reference)
+	s.openedReport = &reportViewState{reference: reference, index: index, failure: e, run: clampReportRunIndex(index, runIndex)}
+}
 
-	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
-		index, e := s.readReport(reference)
-		if s.preview == nil && s.service != nil && !remoteRef && reference != "" && !s.hasCachedReportExclusivity(reference) {
-			s.storeReportExclusivity(reference, s.service.ReportExclusivity(reference))
-		}
-		s.openedReport = &reportViewState{reference: reference, index: index, failure: e, run: clampReportRunIndex(index, runIndex)}
-		return
+func (s *viewState) tryOpenCachedReport(reference string, runIndex int) bool {
+	if s.service == nil {
+		return false
 	}
-	if s.service != nil && !remoteRef {
-		if cached, ok := s.service.CachedReportIndex(reference); ok {
-			s.openedReport = &reportViewState{reference: reference, index: cached, run: clampReportRunIndex(cached, runIndex)}
-			if reference != "" && !s.hasCachedReportExclusivity(reference) {
-				svc := s.service
-				go func() {
-					excl := svc.ReportExclusivity(reference)
-					s.updateViewIfActive(func() { s.storeReportExclusivity(reference, excl) })
-				}()
-			}
-			return
-		}
+	cached, ok := s.service.CachedReportIndex(reference)
+	if !ok {
+		return false
 	}
+	s.openedReport = &reportViewState{reference: reference, index: cached, run: clampReportRunIndex(cached, runIndex)}
+	if reference != "" && !s.hasCachedReportExclusivity(reference) {
+		svc := s.service
+		go func() {
+			excl := svc.ReportExclusivity(reference)
+			s.updateViewIfActive(func() { s.storeReportExclusivity(reference, excl) })
+		}()
+	}
+	return true
+}
+
+func (s *viewState) startAsyncReportLoad(reference, nodeID, remoteReportID string, remoteRef bool, runIndex int) {
 	s.reportLoadSeq++
 	seq := s.reportLoadSeq
 	s.openedReport = &reportViewState{reference: reference, loading: true, loadSeq: seq, run: max(0, runIndex)}
@@ -141,6 +136,25 @@ func (s *viewState) openReportAtRun(reference string, runIndex int) {
 			s.openedReport.run = clampReportRunIndex(index, s.openedReport.run)
 		})
 	}()
+}
+
+func (s *viewState) openReportAtRun(reference string, runIndex int) {
+	if s.speed != nil {
+		s.speed.opened = nil
+	}
+	s.nodes.compareOpen, s.nodes.comparePickerOpen, s.reportReturnSweepID, s.historyDetailPath = false, false, "", ""
+	s.closeOpenedReport()
+	s.selected = "reports"
+	nodeID, remoteReportID, remoteRef := remoteReportReferenceParts(reference)
+
+	if s.win == nil && s.updateWindow == nil {
+		s.openReportSync(reference, runIndex, remoteRef)
+		return
+	}
+	if !remoteRef && s.tryOpenCachedReport(reference, runIndex) {
+		return
+	}
+	s.startAsyncReportLoad(reference, nodeID, remoteReportID, remoteRef, runIndex)
 }
 
 func (s *viewState) reportView(c *ui.Context) {

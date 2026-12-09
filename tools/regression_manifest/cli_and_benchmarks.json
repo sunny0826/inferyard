@@ -182,22 +182,21 @@
       "id": "INV-HIST-01",
       "domain": "benchmarks_and_evidence",
       "tier": "L1",
-      "summary": "CLI outdated upgrade failure/retry recovery and long-report case table pagination work cleanly across Studio preview and native UI.",
+      "summary": "CLI outdated upgrade failure/retry recovery and long-report case table pagination work cleanly across Studio headless UI tests.",
       "entrypoints": [
-        "mise:test:studio:all",
-        "mise:test:studio-ui:full"
+        "mise:test:studio:all"
       ],
       "evidence": [
         {
-          "file": "studio/internal/pages/preview_updates_notifs_test.go",
+          "file": "studio/internal/pages/updates_notifs_headless_test.go",
           "symbols": [
-            "TestPreviewUpdateLifecycleAndCLIOutdatedRecovery"
+            "TestUpdatesHeadlessDialogLifecycleAndCLIOutdatedStrip"
           ]
         },
         {
-          "file": "studio/tests/ui/PreviewUIWave3CoreWorkflows.swift",
+          "file": "studio/internal/pages/reports_headless_test.go",
           "symbols": [
-            "cliOutdatedUpgradeAndLongReportPagination"
+            "TestReportsHeadlessPaginationBrokenRetryAndPelicanSVG"
           ]
         }
       ]
@@ -209,8 +208,8 @@
       "summary": "Context speed runs record measurement gaps cleanly and surface localized failure diagnostics with read retry.",
       "entrypoints": [
         "mise:test",
-        "mise:test:studio:e2e",
-        "mise:test:studio-ui:full"
+        "mise:test:studio:all",
+        "mise:test:studio:e2e"
       ],
       "evidence": [
         {
@@ -226,10 +225,9 @@
           ]
         },
         {
-          "file": "studio/tests/ui/PreviewUITests.swift",
+          "file": "studio/internal/pages/benchmark_headless_test.go",
           "symbols": [
-            "contextSpeedResultAndHistory",
-            "contextSpeedFailureMissingAndReadRetry"
+            "TestBenchmarkHeadlessSpeedHistoryDiagnosticsFoldAndBack"
           ]
         }
       ]
@@ -361,20 +359,13 @@
       "tier": "L1",
       "summary": "Studio Sweep UI supports Grid/Combo configuration, invalid-combo pruning, recommended summary, and saving named presets.",
       "entrypoints": [
-        "mise:test:studio:all",
-        "mise:test:studio-ui:full"
+        "mise:test:studio:all"
       ],
       "evidence": [
         {
-          "file": "studio/internal/pages/preview_sweep_test.go",
+          "file": "studio/internal/pages/sweep_headless_test.go",
           "symbols": [
-            "TestPreviewSweepScenesRenderAndStayInMemory"
-          ]
-        },
-        {
-          "file": "studio/tests/ui/PreviewUIWave3CoreWorkflows.swift",
-          "symbols": [
-            "sweepConfigComboAndRecommendedPreset"
+            "TestSweepHeadlessConfigComboThemesAndRecommendedPreset"
           ]
         }
       ]

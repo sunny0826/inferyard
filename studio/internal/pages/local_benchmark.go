@@ -389,11 +389,6 @@ func applyDetectedEngine(w *localEngineWizardState, cand inferyard.DetectedEngin
 }
 
 func (s *viewState) detectWizardEngines(w *localEngineWizardState) {
-	if s.preview != nil {
-		w.candidates, w.detectedLoaded, w.detectError, w.detecting = s.preview.detectedEngines(), true, nil, false
-		s.enqueueStatusToast(l10n.TR("engine.wizard.toast.detect_preview"))
-		return
-	}
 	if s.service == nil || w.detecting {
 		return
 	}
@@ -420,20 +415,7 @@ func (s *viewState) detectWizardEngines(w *localEngineWizardState) {
 }
 
 func (s *viewState) initAndRegisterWizardEngine(w *localEngineWizardState) {
-	if !wizardCanSubmit(w) {
-		return
-	}
-	if s.preview != nil {
-		slug := strings.TrimSpace(filepath.Base(strings.TrimSpace(w.executable)))
-		if slug == "" || slug == "." || slug == string(filepath.Separator) {
-			slug = "wizard"
-		}
-		if s.simulate(previewInstallation{action: "register", path: "/preview/" + w.family + "-" + slug + ".json"}) && s.failure == nil {
-			s.enqueueStatusToast(l10n.TR("engine.wizard.toast.registered_preview"))
-		}
-		return
-	}
-	if s.service == nil {
+	if !wizardCanSubmit(w) || s.service == nil {
 		return
 	}
 	req := core.InitLocalEngineRequest{Family: w.family, Executable: strings.TrimSpace(w.executable), WorkingDirectory: strings.TrimSpace(w.workingDir)}

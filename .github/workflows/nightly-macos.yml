@@ -75,7 +75,7 @@ jobs:
           mise exec -- go test -run 'Darwin|ProcessIdentity|UpdateApply|IsolatesLocalVLLM|TestEnvSetup|TestEnsureEnvironment' ./internal/core -count=1
           mise exec -- go test ./internal/mcp -count=1
           mise exec -- go test . -count=1
-          mise exec -- go test -tags ui_debug,release . -count=1
+          mise exec -- go test -tags release . -count=1
       - name: Run Studio boundary e2e
         id: studio_e2e
         if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
@@ -136,26 +136,8 @@ jobs:
         working-directory: studio
         shell: bash
         run: |
-          echo "Repro: cd studio && mise exec -- python tests/ui/run.py --build-only"
-          mise exec -- python tests/ui/run.py --build-only
-      - name: Run full macOS native preview UI suite
-        if: ${{ !cancelled() && steps.ui_build.conclusion == 'success' }}
-        working-directory: studio
-        shell: bash
-        run: |
-          echo "Repro: mise run test:studio-ui:full"
-          mise exec -- python tests/ui/run.py --suite full --test-without-building
-      - name: Upload native UI test results
-        if: ${{ always() && steps.ui_build.conclusion == 'success' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: studio-native-ui-results
-          path: |
-            studio/build/ui-e2e/run-*/run.json
-            studio/build/ui-e2e/run-*/xcodebuild.log
-            studio/build/ui-e2e/run-*/Results.xcresult
-          if-no-files-found: ignore
-          retention-days: 7
+          echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --build-only"
+          mise exec -- python tests/ui/run_release.py --build-only
       - name: Run production release app UI smoke
         if: ${{ !cancelled() && steps.ui_build.conclusion == 'success' && steps.studio_e2e.conclusion == 'success' }}
         working-directory: studio

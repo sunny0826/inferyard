@@ -25,6 +25,105 @@ func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
 	errorRecoveryBannerWithHeadline(c, "", "", e, actions)
 }
 
+func flushPendingBannerToast(c *ui.Context, pendingToast **toastSpec) {
+	if *pendingToast == nil {
+		return
+	}
+	spec := **pendingToast
+	*pendingToast = nil
+	timeout := spec.Duration
+	if timeout == 0 {
+		timeout = statusToastDuration(spec.Title)
+	}
+	c.AddToast(ui.Toast{
+		ID:      spec.ID,
+		Title:   spec.Title,
+		Timeout: timeout,
+		Data: toastRenderData{
+			Kind:      spec.Kind,
+			Phase:     1,
+			CreatedAt: frameNow(c),
+			Duration:  timeout,
+		},
+	})
+}
+
+func filterErrorRestDetails(details map[string]any) map[string]any {
+	if len(details) == 0 {
+		return nil
+	}
+	rest := make(map[string]any, len(details))
+	for k, v := range details {
+		if k == "detail" || k == "log_tail" || k == internalErrorScopeKey {
+			continue
+		}
+		rest[k] = v
+	}
+	return rest
+}
+
+func buildErrorBannerDetails(c *ui.Context, e *core.ApiError, extraLines []string, detailText, logTailText string) func() {
+	restDetails := filterErrorRestDetails(e.Details)
+	hasDiagMeta := e.Code != "" || len(e.Limitations) > 0 || len(restDetails) > 0
+	if len(extraLines) == 0 && detailText == "" && logTailText == "" && !hasDiagMeta {
+		return nil
+	}
+	return func() {
+		t := tokens(c)
+		scale := stateScale(c, stateDanger)
+		if len(extraLines) > 0 {
+			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+				for _, msg := range extraLines {
+					prettyText(c, msg).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(scale.Fg)
+				}
+			})
+		}
+		if detailText != "" {
+			if strings.Contains(detailText, "\n") {
+				diagnosticLogBlock(c, "error-detail-"+e.Code, "", detailText, false)
+			} else {
+				diagnosticCalloutLine(c, detailText, stateDanger)
+			}
+		}
+		if logTailText != "" {
+			diagnosticLogBlock(c, "error-log-"+e.Code, tr(c, "services.exited.log_tail"), logTailText, false)
+		}
+		if hasDiagMeta {
+			diagnosticDetailsFold(c, e, restDetails)
+		}
+	}
+}
+
+func copyErrorDiagnostics(c *ui.Context, owner *viewState, pendingToast **toastSpec, diagText string) {
+	copyFailedMsg := tr(c, "common.error.diagnostics_copy_failed")
+	copiedMsg := tr(c, "common.error.diagnostics_copied")
+	c.WriteClipboardThen(diagText, func(err error) {
+		if owner != nil {
+			if err != nil {
+				owner.enqueueErrorToast(copyFailedMsg)
+				return
+			}
+			owner.enqueueStatusToast(copiedMsg)
+			return
+		}
+		if err != nil {
+			*pendingToast = &toastSpec{
+				ID:       "studio-error-toast",
+				Kind:     toastKindDanger,
+				Title:    copyFailedMsg,
+				Duration: 5 * time.Second,
+			}
+			return
+		}
+		*pendingToast = &toastSpec{
+			ID:       "studio-status-toast",
+			Kind:     toastKindStatus,
+			Title:    copiedMsg,
+			Duration: statusToastDuration(copiedMsg),
+		}
+	})
+}
+
 func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string, e *core.ApiError, actions func()) {
 	if e == nil {
 		return
@@ -36,68 +135,9 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 	diagText := formatErrorDiagnostics(e, message)
 	host := ui.Column(c.Key("error-banner-" + e.Code)).FillWidth().Transition(collapseTransition(c))
 	pendingToast := ui.Local(host, "copy-diag-toast", func() *toastSpec { return nil })
-	if *pendingToast != nil {
-		spec := **pendingToast
-		*pendingToast = nil
-		timeout := spec.Duration
-		if timeout == 0 {
-			timeout = statusToastDuration(spec.Title)
-		}
-		c.AddToast(ui.Toast{
-			ID:      spec.ID,
-			Title:   spec.Title,
-			Timeout: timeout,
-			Data: toastRenderData{
-				Kind:      spec.Kind,
-				Phase:     1,
-				CreatedAt: frameNow(c),
-				Duration:  timeout,
-			},
-		})
-	}
+	flushPendingBannerToast(c, pendingToast)
 	owner := activeFrameViewState(c)
-
-	var restDetails map[string]any
-	if len(e.Details) > 0 {
-		restDetails = make(map[string]any, len(e.Details))
-		for k, v := range e.Details {
-			if k == "detail" || k == "log_tail" || k == internalErrorScopeKey {
-				continue
-			}
-			restDetails[k] = v
-		}
-	}
-	hasDiagMeta := e.Code != "" || len(e.Limitations) > 0 || len(restDetails) > 0
-	hasDetails := len(extraLines) > 0 || detailText != "" || logTailText != "" || hasDiagMeta
-
-	var detailsFn func()
-	if hasDetails {
-		detailsFn = func() {
-			t := tokens(c)
-			scale := stateScale(c, stateDanger)
-			if len(extraLines) > 0 {
-				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
-					for _, msg := range extraLines {
-						prettyText(c, msg).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(scale.Fg)
-					}
-				})
-			}
-			if detailText != "" {
-				if strings.Contains(detailText, "\n") {
-					diagnosticLogBlock(c, "error-detail-"+e.Code, "", detailText, false)
-				} else {
-					diagnosticCalloutLine(c, detailText, stateDanger)
-				}
-			}
-			if logTailText != "" {
-				diagnosticLogBlock(c, "error-log-"+e.Code, tr(c, "services.exited.log_tail"), logTailText, false)
-			}
-			if hasDiagMeta {
-				diagnosticDetailsFold(c, e, restDetails)
-			}
-		}
-	}
-
+	detailsFn := buildErrorBannerDetails(c, e, extraLines, detailText, logTailText)
 	host.Children(func() {
 		noticeBanner(c, noticeBannerOptions{
 			Kind:    stateDanger,
@@ -105,41 +145,8 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 			Title:   title,
 			Message: message,
 			Actions: func() {
-				if diagText != "" {
-					copyLabel := tr(c, "common.error.copy_diagnostics")
-					if outlineIconButton(c, remixicon.Copy, copyLabel).Clicked() {
-						if owner != nil && owner.preview != nil {
-							owner.enqueueStatusToast(tr(c, "common.error.diagnostics_copied_preview"))
-						} else {
-							copyFailedMsg := tr(c, "common.error.diagnostics_copy_failed")
-							copiedMsg := tr(c, "common.error.diagnostics_copied")
-							c.WriteClipboardThen(diagText, func(err error) {
-								if owner != nil {
-									if err != nil {
-										owner.enqueueErrorToast(copyFailedMsg)
-										return
-									}
-									owner.enqueueStatusToast(copiedMsg)
-									return
-								}
-								if err != nil {
-									*pendingToast = &toastSpec{
-										ID:       "studio-error-toast",
-										Kind:     toastKindDanger,
-										Title:    copyFailedMsg,
-										Duration: 5 * time.Second,
-									}
-									return
-								}
-								*pendingToast = &toastSpec{
-									ID:       "studio-status-toast",
-									Kind:     toastKindStatus,
-									Title:    copiedMsg,
-									Duration: statusToastDuration(copiedMsg),
-								}
-							})
-						}
-					}
+				if diagText != "" && outlineIconButton(c, remixicon.Copy, tr(c, "common.error.copy_diagnostics")).Clicked() {
+					copyErrorDiagnostics(c, owner, pendingToast, diagText)
 				}
 				if actions != nil {
 					actions()

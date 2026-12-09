@@ -329,10 +329,6 @@ func (s *viewState) newBenchmarkWithSelection(engine, model string) {
 	if s.speed != nil {
 		s.speed.selected, s.speed.sweep = false, false
 	}
-	if s.preview != nil {
-		s.preview.resetTask(model, engine)
-		return
-	}
 	if s.newTaskPending {
 		return
 	}

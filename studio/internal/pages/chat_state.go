@@ -422,7 +422,7 @@ func (s *viewState) chatMarkCopiedLocal(key string) {
 }
 
 func (s *viewState) chatCopyText(c *ui.Context, key, text string) {
-	s.copyToClipboard(c, text, tr(c, "chat.toast.copied"), tr(c, "chat.toast.copied"), tr(c, "chat.toast.copy_failed"), func() {
+	s.copyToClipboard(c, text, tr(c, "chat.toast.copied"), tr(c, "chat.toast.copy_failed"), func() {
 		s.chatMarkCopiedLocal(key)
 	})
 }

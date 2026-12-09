@@ -215,9 +215,6 @@ func (s *viewState) triggerUpdateCheck() {
 		return
 	}
 	s.updateReadyPromptDismissedVersion = ""
-	if s.simulate(previewUpdateCheck{}) {
-		return
-	}
 	checkFn := s.updateCheckFn
 	if checkFn == nil && s.service != nil {
 		checkFn = s.service.CheckForUpdate
@@ -238,9 +235,6 @@ func (s *viewState) triggerUpdateCheck() {
 
 func (s *viewState) triggerUpdateStart() {
 	s.updateReadyPromptDismissedVersion = ""
-	if s.simulate(previewUpdateStart{}) {
-		return
-	}
 	startFn := s.updateStartFn
 	if startFn == nil && s.service != nil {
 		startFn = s.service.StartOneClickUpdate
@@ -251,9 +245,6 @@ func (s *viewState) triggerUpdateStart() {
 }
 
 func (s *viewState) triggerUpdateCancel() {
-	if s.simulate(previewUpdateCancel{}) {
-		return
-	}
 	cancelFn := s.updateCancelFn
 	if cancelFn == nil && s.service != nil {
 		cancelFn = s.service.CancelUpdate
@@ -264,7 +255,7 @@ func (s *viewState) triggerUpdateCancel() {
 }
 
 func (s *viewState) triggerUpdateApply(confirmStop bool) {
-	if s.updateRPCBusy || s.simulate(previewUpdateApply{confirmStopWorkloads: confirmStop}) {
+	if s.updateRPCBusy {
 		return
 	}
 	applyFn := s.updateApplyFn
@@ -289,7 +280,7 @@ func (s *viewState) triggerUpdateApply(confirmStop bool) {
 }
 
 func (s *viewState) triggerUpdateRetry() {
-	if s.updateRPCBusy || s.simulate(previewUpdateRetry{}) {
+	if s.updateRPCBusy {
 		return
 	}
 	st := s.currentUpdateState()
@@ -305,10 +296,6 @@ func (s *viewState) openUpdateURL(c *ui.Context, rawURL string) {
 	if !strings.HasPrefix(rawURL, "https://") {
 		return
 	}
-	if s.preview != nil {
-		s.enqueueStatusToast(tr(c, "update.toast.release_opened_preview"))
-		return
-	}
 	c.OpenURLThen(rawURL, func(err error) {
 		if err != nil {
 			s.enqueueErrorToast(l10n.TR("update.toast.release_open_failed"))
@@ -320,10 +307,6 @@ func (s *viewState) openUpdateURL(c *ui.Context, rawURL string) {
 
 func (s *viewState) openUpdatePath(path string) {
 	if strings.TrimSpace(path) == "" {
-		return
-	}
-	if s.preview != nil {
-		s.enqueueStatusToast(l10n.TR("update.toast.package_opened_preview"))
 		return
 	}
 	if err := openUpdatePathFunc(path); err != nil {

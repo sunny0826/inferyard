@@ -44,7 +44,7 @@ func (s *viewState) runtimeQueueState(rt core.NodeRuntimeSlice) (q queueActivity
 }
 
 func (s *viewState) queueActivity() queueActivity {
-	if s.preview == nil && s.nodeReadAPI() != nil {
+	if s.nodeReadAPI() != nil {
 		if snap, ok := s.runtimeRead.guard.CurrentFor(core.LocalNodeID); ok {
 			q, _ := s.runtimeQueueState(snap)
 			return q

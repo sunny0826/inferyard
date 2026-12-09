@@ -256,10 +256,8 @@ func (s *viewState) baseWindowTitle() string { return cmp.Or(s.windowTitle, "Inf
 
 func (s *viewState) syncWindowTitle() {
 	nc, title := s.notifications(), s.baseWindowTitle()
-	if s.preview == nil {
-		if n := nc.unreadCount(); n > 0 {
-			title = fmt.Sprintf("(%d) %s", n, title)
-		}
+	if n := nc.unreadCount(); n > 0 {
+		title = fmt.Sprintf("(%d) %s", n, title)
 	}
 	if title == nc.lastWindowTitle {
 		return

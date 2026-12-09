@@ -12,7 +12,6 @@
   "settings.about.git_commit": "Git Commit ID",
   "settings.about.copy": "Copy Version Info",
   "settings.about.toast.copied": "Copied version info.",
-  "settings.about.toast.copied_preview": "Copied version info (simulated).",
   "settings.about.toast.copy_failed": "Failed to copy version info.",
   "settings.language.heading": "Language",
   "settings.language.label": "Interface Language",
@@ -127,10 +126,8 @@
   "update.progress.applying": "Update installation progress",
   "update.prompt.ready_body": "Version {version} is ready to install and will take effect after restart.",
   "update.prompt.view_changelog": "View Release Notes",
-  "update.toast.release_opened_preview": "Opened release page in browser (simulated).",
   "update.toast.release_open_failed": "Could not open release page.",
   "update.toast.release_opened": "Opened release page in browser.",
-  "update.toast.package_opened_preview": "Opened installer (simulated).",
   "update.toast.package_open_failed": "Could not open installer.",
   "update.toast.package_opened": "Opened installer."
 }

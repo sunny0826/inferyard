@@ -1,7 +1,6 @@
 {
   "app.name": "InferYard Studio",
   "app.title.dev": "InferYard Studio · DEV · {label}",
-  "app.title.preview": "InferYard Studio · UI 调试",
   "dev.source": "开发环境 · {label}",
   "nav.overview": "总览",
   "nav.benchmarks": "测评",
@@ -107,7 +106,6 @@
   "common.error.limitations_label": "限制码",
   "common.error.copy_diagnostics": "复制诊断信息",
   "common.error.diagnostics_copied": "已复制错误诊断信息",
-  "common.error.diagnostics_copied_preview": "已复制错误诊断信息（模拟）",
   "common.error.diagnostics_copy_failed": "复制错误诊断信息失败",
   "common.loading.action_busy": "{label}处理中",
   "common.loading.primary_content": "正在加载主要内容",

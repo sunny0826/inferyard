@@ -33,7 +33,7 @@ xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
 
 ## Local MCP server
 
-When InferYard Studio runs normally (not in `--debug-ui` preview mode), it hosts a local Model Context Protocol (MCP) server bound strictly to `127.0.0.1` on an ephemeral port and writes a `0600` discovery file `mcp-endpoint.json` beside `settings.json` (containing the loopback URL and a random per-launch Bearer token). Requests require the matching `Authorization: Bearer <token>` header, reject non-loopback `Host` headers, and reject any browser `Origin` header.
+When InferYard Studio runs, it hosts a local Model Context Protocol (MCP) server bound strictly to `127.0.0.1` on an ephemeral port and writes a `0600` discovery file `mcp-endpoint.json` beside `settings.json` (containing the loopback URL and a random per-launch Bearer token). Requests require the matching `Authorization: Bearer <token>` header, reject non-loopback `Host` headers, and reject any browser `Origin` header.
 
 Two connection modes share the same running `core.Service` instance so changes stay live in the Studio UI, paired remote nodes remain connected, and long-running tasks outlive MCP client sessions:
 
@@ -59,7 +59,6 @@ Studio ships with full **English** (`en`) and **Simplified Chinese** (`zh-Hans`)
 
 - **Live switching:** Open **Settings → Language** and choose **Follow System**, **English**, or **简体中文**. Labels, navigation, notifications, and tray items update immediately without restarting Studio.
 - **Environment override:** Set `MYGO_LOCALE=en` or `MYGO_LOCALE=zh-Hans` when launching Studio to override the resolved locale.
-- **UI debug language preview:** `--debug-ui` mode supports switching languages live alongside scenario presets.
 - **macOS bundle localization:** Packaged `.app` bundles include `en.lproj` and `zh-Hans.lproj` (`CFBundleLocalizations`) so macOS system menus and dialogs follow the selected locale.
 
 ## Build and run
@@ -85,47 +84,35 @@ mise exec -- sh scripts/build-all.sh
 
 Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`) are built natively with `-tags release` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
 
-## UI debug preview
-
-Open simulated native pages without touching `core.Service`, user settings, or model processes (available only in `ui_debug && !release` builds; formal release builds reject `--debug-ui`):
-
-```sh
-mise exec -- go run -tags ui_debug . --debug-ui
-```
-
-Use the sidebar scenario selector to jump to a starting state (including **Design System · Color Audit**, **Models · Cards**, **Models · Edge States**, **Best Config** scenes covering parameter-grid configuration, pick-combo configuration, and recommended results, and seven in-memory multi-machine scenarios covering zero-IP pairing, first-time & cross-subnet pairing, pairing confirmation, remote services with active port mappings, **Remote · Models & Engines** recommendations/downloads, machine specs & offline snapshots, and side-by-side report comparison—sharing the production UI with zero network listeners or disk writes), switch accent color themes and UI languages live, or drive workflows end-to-end through normal page controls.
-
 ## Verification
 
 Preferred root-level `mise` tasks (run from the repository root):
 
 ```sh
 mise run check:fast                  # Fast PR gate: CLI/Studio lint, compile, schemas, 500-line cap
-mise run lint:studio                 # Studio Go vet (default + ui_debug) and i18n/release gates
-mise run test:studio:all             # Recommended: Studio Go unit + ui_debug preview in one pass
-mise run test:studio:race            # Studio Go race-detector unit tests (core/design/mcp/remote/evidence/inferyard/desktop)
+mise run lint:studio                 # Studio Go vet and i18n/release boundary gates
+mise run test:studio:all             # Recommended: Studio Go unit + headless ui.NewTester UI tests in one pass
+mise run test:studio:race            # Studio Go race-detector unit tests (core/design/pages/mcp/remote/evidence/inferyard/desktop)
 mise run test:studio                 # Studio Go unit tests across all packages
-mise run test:studio:preview         # UI debug preview Go tests
 mise run test:studio:e2e             # Boundary E2E with synced CLI (cross-platform)
 mise run test:tools                  # Repo tools, studio/scripts, and studio/tests/ui Python unittests
 mise run test:studio:e2e:polystrata  # Real-machine PolyStrata lifecycle E2E (opt-in, uses local assets)
 mise run test:studio:e2e:bonsai      # Real-machine Bonsai 2.5 27B lifecycle E2E (opt-in, uses local assets)
-mise run test:studio-ui              # macOS native UI E2E: daily 8 workflows
-mise run test:studio-ui:full         # macOS native UI E2E: all 17 workflows
 mise run test:studio-ui:polystrata   # Local-only real-window PolyStrata UI E2E (not run in CI)
 mise run test:studio-ui:bonsai       # Local-only real-window Bonsai 2.5 27B UI E2E (not run in CI)
 mise run test:studio-ui:engines      # Local real-window 4-engine one-click upgrade & run UI E2E
 mise run test:studio-ui:engines:ci   # Lightweight 3-engine real-window UI E2E (run in Nightly CI)
+mise run test:studio-ui:pairing-expiry # Local real-window 5-minute idle pairing expiry UI E2E
 ```
 
 Additional direct checks from `studio/`:
 
 ```sh
-mise exec -- go test -tags ui_debug,release . -count=1
+mise exec -- go test -tags release . -count=1
 mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
 mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
 ```
 
 - Boundary E2E (`tests/e2e`) runs the real CLI against a fake engine; see [tests/e2e/README.md](tests/e2e/README.md).
-- macOS native window E2E drives XCUITest against `--debug-ui`; see [tests/ui/README.md](tests/ui/README.md).
+- macOS native window E2E drives XCUITest against real production `InferYard Studio.app` builds; see [tests/ui/README.md](tests/ui/README.md).
 - Brand marks in `internal/pages/brand_icons` identify upstream engines and model families from [`ggml-org/llama-brand`](https://github.com/ggml-org/llama-brand), [`simplexai-labs/PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Niko1221/Strata`](https://github.com/Niko1221/Strata), [`ml-explore/mlx`](https://github.com/ml-explore/mlx), and [`lobehub/lobe-icons`](https://github.com/lobehub/lobe-icons); all trademarks belong to their respective owners.

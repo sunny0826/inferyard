@@ -2,7 +2,6 @@ package l10n
 
 import (
 	"go/ast"
-	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -166,23 +165,6 @@ func TestNormalizationAndLookup(t *testing.T) {
 	}
 }
 
-func fileRequiresUIDebug(src []byte) bool {
-	for _, line := range strings.Split(string(src), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if !strings.HasPrefix(trimmed, "//") {
-			return false
-		}
-		if expr, err := constraint.Parse(trimmed); err == nil {
-			return expr.Eval(func(tag string) bool { return tag == "ui_debug" }) &&
-				!expr.Eval(func(tag string) bool { return false })
-		}
-	}
-	return false
-}
-
 func TestPreviewLocalesBuildIsolationAndDomainCoverage(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -207,31 +189,19 @@ func TestPreviewLocalesBuildIsolationAndDomainCoverage(t *testing.T) {
 		t.Fatal("production localeFiles must not embed locales/preview")
 	}
 	for _, d := range dirs {
-		if !d.IsDir() || d.Name() == "preview" {
+		if !d.IsDir() {
 			continue
+		}
+		if d.Name() == "preview" {
+			t.Fatal("locales/preview directory must not exist")
 		}
 		if !embedded[d.Name()] {
 			t.Errorf("production locale domain %q missing //go:embed directive in l10n.go", d.Name())
 		}
 	}
-	en := mergedData[LanguageEn]
-	if previewLocaleFiles == nil {
-		for k := range en {
-			if strings.HasPrefix(k, "preview.") {
-				t.Errorf("non-preview build embedded preview key %q", k)
-			}
-		}
-		return
-	}
-	for _, key := range []string{
-		"preview.language.label",
-		"preview.scene.library_edge_states",
-		"preview.scene.library_model_cards",
-		"preview.scene.nodes_remote_library",
-		"preview.scene.nodes_pairing",
-	} {
-		if en[key] == "" || mergedData[LanguageZhHans][key] == "" {
-			t.Errorf("ui_debug build missing preview key %q", key)
+	for k := range mergedData[LanguageEn] {
+		if strings.HasPrefix(k, "preview.") {
+			t.Errorf("production catalog must not contain preview key %q", k)
 		}
 	}
 }
@@ -281,14 +251,7 @@ func TestAllReferencedKeysExistInCatalog(t *testing.T) {
 		if !strings.HasSuffix(d.Name(), ".go") {
 			return nil
 		}
-		src, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		if previewLocaleFiles == nil && fileRequiresUIDebug(src) {
-			return nil
-		}
-		file, err := parser.ParseFile(fset, p, src, 0)
+		file, err := parser.ParseFile(fset, p, nil, 0)
 		if err != nil {
 			return err
 		}

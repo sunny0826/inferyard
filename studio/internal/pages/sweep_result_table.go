@@ -33,11 +33,8 @@ func (s *viewState) computeSweepTableLayout(c *ui.Context) sweepTableLayout {
 
 	availW, _ := c.Size()
 	if availW > 0 {
-		switch {
-		case s.shell != nil && s.shell.LeftExpanded():
+		if s.shell != nil && s.shell.LeftExpanded() {
 			availW -= reportTableSidebarW
-		case s.shell == nil && s.preview != nil:
-			availW -= 205
 		}
 		availW -= 2*t.Density.Page + 2*padX
 	}

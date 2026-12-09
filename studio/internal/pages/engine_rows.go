@@ -170,11 +170,6 @@ func (s *viewState) engineHomepageButton(c *ui.Context, eng core.EngineAsset) {
 	}
 }
 
-type previewEngineUpdateMode interface {
-	checkEngineUpdates()
-	startEngineUpdate(eng core.EngineAsset, upd core.EngineUpdateInfo)
-}
-
 func (s *viewState) applyEngineUpdatesStatus(status core.EngineUpdatesStatus, manual bool) {
 	s.engineUpdateStatus = status
 	if status.Updates != nil {
@@ -252,12 +247,6 @@ func (s *viewState) engineUpdateTaskActive(eng core.EngineAsset, upd core.Engine
 }
 
 func (s *viewState) checkEngineUpdatesAction() {
-	if s.preview != nil {
-		if pm, ok := s.preview.(previewEngineUpdateMode); ok {
-			pm.checkEngineUpdates()
-		}
-		return
-	}
 	checkFn := s.engineUpdateCheckFn
 	if checkFn == nil {
 		if s.service == nil {
@@ -282,13 +271,7 @@ func (s *viewState) checkEngineUpdatesAction() {
 	})
 }
 
-func (s *viewState) startOneClickEngineUpdate(eng core.EngineAsset, upd core.EngineUpdateInfo) {
-	if s.preview != nil {
-		if pm, ok := s.preview.(previewEngineUpdateMode); ok {
-			pm.startEngineUpdate(eng, upd)
-		}
-		return
-	}
+func (s *viewState) startOneClickEngineUpdate(eng core.EngineAsset, _ core.EngineUpdateInfo) {
 	runFn := s.engineUpdateRunFn
 	if runFn == nil {
 		if s.service == nil {
@@ -315,10 +298,6 @@ func (s *viewState) openEngineWebUI(c *ui.Context, rawURL string) {
 	if !ok {
 		return
 	}
-	if s.preview != nil {
-		s.enqueueStatusToast(tr(c, "engine.toast.webui_opened_preview"))
-		return
-	}
 	c.OpenURLThen(u, func(err error) {
 		if err != nil {
 			s.enqueueErrorToast(l10n.TR("engine.toast.webui_open_failed"))
@@ -330,15 +309,11 @@ func (s *viewState) openEngineWebUI(c *ui.Context, rawURL string) {
 
 func (s *viewState) copyEngineEndpoint(c *ui.Context, rawURL string) {
 	if u, ok := validLoopbackURL(rawURL); ok {
-		s.copyToClipboardKeys(c, u, "engine.toast.endpoint_copied_preview", "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
+		s.copyToClipboardKeys(c, u, "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
 	}
 }
 
 func (s *viewState) openEngineCardLog(logPath string) {
-	if s.preview != nil {
-		s.enqueueStatusToast(l10n.TR("engine.toast.no_log_preview"))
-		return
-	}
 	s.openEngineLogFile(logPath)
 }
 
@@ -357,9 +332,6 @@ func (s *viewState) startManagedEngine() {
 		return
 	}
 	candidate := s.managedEngineCandidate()
-	if s.simulate(previewManagedEngine{candidate: candidate}) {
-		return
-	}
 	const toastID = "start-managed-engine"
 	s.engineStartToastID = toastID
 	s.enqueueProgressToast(toastID, l10n.TR("engine.toast.starting"))
@@ -383,7 +355,7 @@ func (s *viewState) stopOrphanButton(c *ui.Context) {
 	if s.destructiveDialog(c, destructiveOption{
 		kind: destructiveStopOrphan, label: tr(c, "engine.orphan.stop"), confirmLabel: tr(c, "engine.orphan.stop_confirm"),
 		prompt: tr(c, "engine.orphan.stop_prompt"), disabled: disabled,
-	}) && !s.simulate(previewStopEngine) {
+	}) {
 		s.work(func() (string, *core.ApiError) {
 			state, e := s.service.StopOrphanEngine()
 			return l10n.TR(pick(state.State == "stopped", "engine.orphan.stopped_cleared", "engine.orphan.stop_requested")), e
@@ -393,7 +365,7 @@ func (s *viewState) stopOrphanButton(c *ui.Context) {
 		if s.destructiveDialog(c, destructiveOption{
 			kind: destructiveDiscardOrphan, label: tr(c, "engine.orphan.discard"), confirmLabel: tr(c, "engine.orphan.discard_confirm"),
 			prompt: tr(c, "engine.orphan.discard_prompt"), disabled: disabled,
-		}) && !s.simulate(previewStopEngine) {
+		}) {
 			s.work(func() (string, *core.ApiError) {
 				_, e := s.service.DiscardOrphanRecord()
 				return l10n.TR("engine.orphan.discarded"), e

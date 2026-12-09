@@ -15,7 +15,7 @@ func (s *viewState) renderChatNavRow(c *ui.Context) {
 		return
 	}
 	t := tokens(c)
-	active := !s.previewSubViewActive() && canonicalPageID(s.selected) == "chat"
+	active := canonicalPageID(s.selected) == "chat"
 	label := tr(c, "chat.nav.label")
 	fg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary)
 	iconFg := pick(active, t.Color.Accent, t.Color.FgSecondary)

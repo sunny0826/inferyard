@@ -133,13 +133,13 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
-      - name: Studio unit, preview, and Python tooling tests (single pass)
+      - name: Studio unit, headless UI, and Python tooling tests (single pass)
         working-directory: studio
         shell: bash
         run: |
-          echo "Repro: mise run test:studio && mise run test:studio:preview"
-          mise exec -- go test -tags ui_debug . ./internal/... -count=1
-          mise exec -- go test -tags ui_debug,release . -count=1
+          echo "Repro: mise run test:studio:all"
+          mise exec -- go test . ./internal/... -count=1
+          mise exec -- go test -tags release . -count=1
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
           mise exec -- python -m unittest discover -s ../tools -p 'test_*.py'
           mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'

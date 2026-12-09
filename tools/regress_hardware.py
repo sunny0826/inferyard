@@ -50,22 +50,6 @@ SUITES: tuple[HardwareSuite, ...] = (
         description="Lightweight 3-engine (llama-cpp, mlx-lm, vllm) real macOS UI E2E with SmolLM2-135M",
     ),
     HardwareSuite(
-        name="ui-full",
-        task="test:studio-ui:full",
-        platforms=("darwin",),
-        profiles=("macos-ui", "all"),
-        invariants=(
-            "INV-HIST-01",
-            "INV-SWEEP-02",
-            "INV-SVC-04",
-            "INV-LIB-01",
-            "INV-RPT-03",
-            "INV-NODE-03",
-            "INV-SET-01",
-        ),
-        description="All 17 macOS native XCUITest workflows against simulated Studio backend",
-    ),
-    HardwareSuite(
         name="ui-pairing-expiry",
         task="test:studio-ui:pairing-expiry",
         platforms=("darwin",),

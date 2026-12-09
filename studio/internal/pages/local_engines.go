@@ -57,7 +57,7 @@ func (s *viewState) hasLocalEngine() bool {
 }
 
 func (s *viewState) skipsLegacyDevicePreflight() bool {
-	return s.hasLocalEngine() || (s.preview == nil && len(s.registry.Engines) > 0)
+	return s.hasLocalEngine() || len(s.registry.Engines) > 0
 }
 
 func (s *viewState) localCandidateRequest(bundles []string, reused *core.EngineState) *core.LocalCandidateRequest {
@@ -317,12 +317,6 @@ func (s *viewState) removeInstallationWithUndo(path string) {
 			s.changeInstallation("register", path)
 		})
 	}
-	if s.simulate(previewInstallation{action: "remove", path: path}) {
-		if s.failure == nil {
-			notifyUndo()
-		}
-		return
-	}
 	if s.service == nil {
 		return
 	}
@@ -336,9 +330,6 @@ func (s *viewState) removeInstallationWithUndo(path string) {
 }
 
 func (s *viewState) changeInstallation(action, path string) {
-	if s.simulate(previewInstallation{action: action, path: path}) {
-		return
-	}
 	key := pick(action == "remove", "install-remove-"+path, "install-"+action)
 	s.workAs(key, func() (string, *core.ApiError) {
 		var err *core.ApiError
@@ -407,9 +398,6 @@ func (s *viewState) awaitingLocalServiceView(c *ui.Context) {
 }
 
 func (s *viewState) connectHandoffService(taskID string, pid int64) {
-	if s.simulate(previewLocalBinding{taskID: taskID, pid: pid, endpoint: s.localEndpoint}) {
-		return
-	}
 	if e := s.service.BindCandidateService(taskID, pid, s.localEndpoint); e != nil {
 		s.handoffFailure, s.failure = e, e
 		return

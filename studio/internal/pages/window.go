@@ -201,7 +201,6 @@ type viewState struct {
 	service *core.Service
 	shell   *sidebar.Shell
 	win     *mygo.Window
-	preview previewMode
 
 	navigationViewState
 	settingsViewState
@@ -226,7 +225,7 @@ func (s *viewState) workAsForNode(action, targetNode string, fn func() (string, 
 func (s *viewState) workDownload(fn func() (string, *core.ApiError)) { s.startWork("", "", true, fn) }
 
 func (s *viewState) startWork(action, targetNode string, syncDownloads bool, fn func() (string, *core.ApiError)) {
-	if s.previewAction() || s.busy {
+	if s.busy {
 		return
 	}
 	originPage := s.selected
@@ -300,17 +299,11 @@ func (s *viewState) selectTask(id string) {
 		if s.task.stage == "done" {
 			s.task.stage = ""
 		}
-		if s.preview != nil {
-			s.activeRunDetail = s.preview.detail(id)
-		} else if s.service != nil {
+		if s.service != nil {
 			if d, e := s.service.RunDetail(id); e == nil {
 				s.activeRunDetail, s.runProgress = &d, d.Progress
 			}
 		}
-		return
-	}
-	if s.preview != nil {
-		s.detailID, s.detail, s.detailError = id, s.preview.detail(id), nil
 		return
 	}
 	s.detailID = id

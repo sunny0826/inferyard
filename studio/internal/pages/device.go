@@ -119,9 +119,6 @@ func deviceRowWithIcon(c *ui.Context, label, value string, icon func()) {
 }
 
 func (s *viewState) refreshDevice() {
-	if s.simulate(previewRefreshDevice) {
-		return
-	}
 	s.workAs("refresh-device", func() (string, *core.ApiError) { return l10n.TR("device.action.refreshed"), s.service.RefreshDevice() })
 }
 

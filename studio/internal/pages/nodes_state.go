@@ -387,7 +387,7 @@ func (s *viewState) tunnelRow(c *ui.Context, tunnel remote.TunnelInfo) {
 }
 
 func (s *viewState) copyTunnelEndpoint(c *ui.Context, endpoint string) {
-	s.copyToClipboardKeys(c, endpoint, "nodes.tunnels.copied_preview", "nodes.tunnels.copied", "nodes.tunnels.copy_failed")
+	s.copyToClipboardKeys(c, endpoint, "nodes.tunnels.copied", "nodes.tunnels.copy_failed")
 }
 
 func (s *viewState) remoteTunnelBar(c *ui.Context, nodeID, serviceID string, port int) {

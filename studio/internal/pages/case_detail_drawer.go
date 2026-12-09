@@ -34,7 +34,7 @@ type caseDetailItem struct {
 }
 
 func (s *viewState) copyCaseText(c *ui.Context, content string) {
-	s.copyToClipboardKeys(c, content, "detail.case_drawer.copied", "detail.case_drawer.copied", "detail.case_drawer.copy_failed")
+	s.copyToClipboardKeys(c, content, "detail.case_drawer.copied", "detail.case_drawer.copy_failed")
 }
 
 func caseModalIconButton(c *ui.Context, variant components.ButtonVariant, icon func() *ui.SVG, iconSize float32, label string, disabled bool) ui.Element {

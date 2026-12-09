@@ -138,13 +138,9 @@ func (s *viewState) resetActivePage(resolved string) {
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 }
 
-func (s *viewState) previewSubViewActive() bool {
-	return s.selected == "design_system"
-}
-
 func (s *viewState) selectPage(id string) {
 	resolved := canonicalPageID(id)
-	if !s.previewSubViewActive() && canonicalPageID(s.selected) == resolved && id == resolved {
+	if canonicalPageID(s.selected) == resolved && id == resolved {
 		s.resetActivePage(resolved)
 		return
 	}
@@ -273,7 +269,7 @@ func renderSidebarCountPill(c *ui.Context, countText string, countLive bool) {
 func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 	id, label, icon, countText, countLive, trailing := spec.id, spec.label, spec.icon, spec.countText, spec.countLive, spec.trailing
 	t := tokens(c)
-	active := !s.previewSubViewActive() && canonicalPageID(s.selected) == id
+	active := canonicalPageID(s.selected) == id
 	fg, iconFg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary), pick(active, t.Color.Accent, t.Color.FgSecondary)
 	renderButton := func(btn, bgTarget ui.Element) {
 		if active {

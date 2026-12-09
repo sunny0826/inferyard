@@ -6,6 +6,12 @@ final class ReleaseUITests: StudioUITestCase {
     override var failureScreenshotName: String { "Failed production window" }
     override var defaultClickTimeout: TimeInterval { 10 }
 
+    private var contentScrollView: XCUIElement {
+        let scrollViews = screenshotWindow.children(matching: .scrollView)
+        let candidates = scrollViews.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+        return candidates.max(by: { $0.frame.width < $1.frame.width }) ?? scrollViews.firstMatch
+    }
+
     override func setUpWithError() throws {
         try launchStudioApp(
             appEnvKey: "INFERYARD_RELEASE_APP",
@@ -21,14 +27,19 @@ final class ReleaseUITests: StudioUITestCase {
         switchWorkspace("测评工作区", timeout: 10)
         click("报告")
         expectTab("测评报告", timeout: 10)
-        openRealReport()
+        openRealReport(verifyShareCardModal: true)
+
         switchWorkspace("推理工作区", timeout: 10)
         click("模型")
         expectText("已安装的模型")
         expectExists(app.buttons["下载设置"], timeout: 10)
         openAndCloseHardwareStatus()
+        click("引擎")
+        expectExists(app.buttons["检查引擎更新"], timeout: 10)
         click("服务")
         expectText("受管服务")
+        openAndEscapePairingDialog()
+
         click("设置")
         expectText("工作区目录")
         guard let workspace = ProcessInfo.processInfo.environment["INFERYARD_RELEASE_WORKSPACE"], !workspace.isEmpty else {
@@ -37,9 +48,11 @@ final class ReleaseUITests: StudioUITestCase {
         }
         expectText(workspace)
         keepScreenshot("Production settings")
+        verifyAppearanceLiveLanguageAndAbout()
+
         switchWorkspace("测评工作区", timeout: 10)
         click("报告")
-        openRealReport()
+        openRealReport(verifyShareCardModal: false)
     }
 
     private func openAndCloseHardwareStatus() {
@@ -54,13 +67,76 @@ final class ReleaseUITests: StudioUITestCase {
         wait("Hardware popover closes", timeout: 10) { !self.app.buttons["刷新设备"].exists }
     }
 
-    private func openRealReport() {
+    private func openAndEscapePairingDialog() {
+        let addBtn = app.buttons["添加远端机器"].firstMatch
+        expectExists(addBtn, timeout: 10)
+        wait("Add remote node button is enabled", timeout: 10) { addBtn.isEnabled && addBtn.isHittable }
+        addBtn.click()
+        let closeBtn = app.buttons["关闭"].firstMatch
+        expectExists(closeBtn, timeout: 10)
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        wait("Pairing modal closes on Escape", timeout: 10) { !closeBtn.exists }
+    }
+
+    private func openRealReport(verifyShareCardModal: Bool) {
         let open = app.buttons.matching(NSPredicate(format: "title BEGINSWITH %@", "打开报告 · ")).firstMatch
         expectExists(open, timeout: 20)
         open.click()
         expectText("各类任务表现", timeout: 20)
         expectExists(app.buttons["返回报告列表"], timeout: 10)
+        if verifyShareCardModal {
+            click("导出测评图")
+            let copyImg = app.buttons["复制图片"].firstMatch
+            expectExists(copyImg, timeout: 10)
+            expectExists(app.buttons["保存 PNG…"], timeout: 10)
+            keepScreenshot("Production share card modal")
+            app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+            wait("Share card modal closes on Escape", timeout: 10) { !copyImg.exists }
+        }
         keepScreenshot("Production real report")
         click("返回报告列表")
+    }
+
+    private func verifyAppearanceLiveLanguageAndAbout() {
+        expectTab("通用")
+        let darkSeg = selectSegment("深色", in: contentScrollView, reveal: true)
+        wait("Dark theme segment becomes selected", timeout: 5) {
+            darkSeg.isSelected || String(describing: darkSeg.value ?? "") == "1"
+        }
+        let lightSeg = selectSegment("浅色", in: contentScrollView, reveal: true)
+        wait("Light theme segment becomes selected", timeout: 5) {
+            lightSeg.isSelected || String(describing: lightSeg.value ?? "") == "1"
+        }
+
+        selectTab("关于")
+        expectText("关于 InferYard Studio")
+        click("复制版本信息")
+        expectText("已复制版本信息", timeout: 5)
+        keepScreenshot("Production about tab")
+
+        selectTab("通用")
+        _ = selectSegment("English", in: contentScrollView, reveal: true)
+        expectExists(app.buttons["Overview"], timeout: 10)
+        expectExists(app.buttons["Services"], timeout: 10)
+        expectExists(app.buttons["Models"], timeout: 10)
+        expectExists(app.buttons["Engines"], timeout: 10)
+        expectExists(app.buttons["Settings"], timeout: 10)
+        for leaked in ["nav.benchmarks", "settings.language.", "settings.appearance.", "workspace.inference"] {
+            let raw = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", leaked, leaked)
+            ).firstMatch
+            XCTAssertFalse(raw.exists, "Raw i18n key prefix \(leaked) must not leak in English mode")
+        }
+        switchWorkspace("Benchmark workspace", timeout: 10)
+        expectExists(app.buttons["Benchmarks"], timeout: 10)
+        expectExists(app.buttons["Reports"], timeout: 10)
+        keepScreenshot("Production live English")
+
+        click("Settings")
+        selectTab("General")
+        _ = selectSegment("简体中文", in: contentScrollView, reveal: true)
+        expectExists(app.buttons["测评"], timeout: 10)
+        expectExists(app.buttons["报告"], timeout: 10)
+        expectExists(app.buttons["设置"], timeout: 10)
     }
 }

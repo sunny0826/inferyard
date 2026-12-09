@@ -240,10 +240,6 @@ func (s *viewState) cleanRemoteReportCache() {
 	if clean == nil {
 		return
 	}
-	if s.preview != nil {
-		_, _ = clean()
-		return
-	}
 	s.workAs("clean-remote-report-cache", func() (string, *core.ApiError) {
 		_, err := clean()
 		if err == nil {
@@ -261,7 +257,7 @@ func (s *viewState) canCleanWorkspaceArtifacts() bool {
 	if s.busy || s.actionBusy("clean-workspace-artifacts") || s.running() != nil {
 		return false
 	}
-	if s.preview != nil || s.cleanWorkspaceArtifactsFn != nil {
+	if s.cleanWorkspaceArtifactsFn != nil {
 		return true
 	}
 	if s.service == nil {
@@ -284,7 +280,7 @@ func (s *viewState) cleanWorkspaceArtifactsDialog(c *ui.Context) {
 }
 
 func (s *viewState) cleanWorkspaceArtifacts() {
-	if !s.canCleanWorkspaceArtifacts() || s.simulate(previewCleanWorkspaceArtifacts{}) {
+	if !s.canCleanWorkspaceArtifacts() {
 		return
 	}
 	doneMsg := l10n.TR("settings.workspace.cleanup.done")
@@ -389,7 +385,7 @@ func formatAboutCopyText(locale string, info core.BuildInfo, cli core.InferyardP
 }
 
 func (s *viewState) copyAboutInfo(c *ui.Context, info core.BuildInfo, cli core.InferyardProbe) {
-	s.copyToClipboardKeys(c, formatAboutCopyText(contextLocale(c), info, cli), "settings.about.toast.copied_preview", "settings.about.toast.copied", "settings.about.toast.copy_failed")
+	s.copyToClipboardKeys(c, formatAboutCopyText(contextLocale(c), info, cli), "settings.about.toast.copied", "settings.about.toast.copy_failed")
 }
 
 func (s *viewState) aboutSettingsView(c *ui.Context) {

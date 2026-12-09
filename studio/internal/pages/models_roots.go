@@ -21,10 +21,6 @@ func modelsStorageSummaryText(reg core.Registry) string {
 	return l10n.TRf("models.storage.summary", "used", compactAssetBytes(reg.TotalModelBytes), "free", free)
 }
 
-func samePreviewPath(a, b string) bool {
-	return filepath.Clean(strings.TrimSpace(a)) == filepath.Clean(strings.TrimSpace(b))
-}
-
 func sameModelRoot(a, b string) bool {
 	ca, cb := filepath.Clean(strings.TrimSpace(a)), filepath.Clean(strings.TrimSpace(b))
 	if ca == cb {
@@ -39,20 +35,10 @@ func (s *viewState) isExtraModelRootDir(dir, primaryRoot string) bool {
 	if strings.TrimSpace(primaryRoot) == "" {
 		return true
 	}
-	if s.preview != nil {
-		return !samePreviewPath(dir, primaryRoot)
-	}
 	return !sameModelRoot(dir, primaryRoot)
 }
 
 func (s *viewState) suggestedModelDirs() []core.SuggestedModelDir {
-	if s.preview != nil {
-		cand := core.SuggestedModelDir{Label: "LM Studio", Path: "/preview/.lmstudio/models"}
-		if slices.ContainsFunc(s.registry.ModelRoots, func(root string) bool { return samePreviewPath(root, cand.Path) }) {
-			return nil
-		}
-		return []core.SuggestedModelDir{cand}
-	}
 	if s.service == nil {
 		return nil
 	}
@@ -63,29 +49,12 @@ func (s *viewState) mutateExtraModelsRoot(dir string, remove bool) {
 	if dir = strings.TrimSpace(dir); dir == "" {
 		return
 	}
-	applyRoots := func(match func(string, string) bool) {
+	applyRoots := func() {
 		if remove {
-			s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, func(r string) bool { return match(r, dir) })
-		} else if !slices.ContainsFunc(s.registry.ModelRoots, func(r string) bool { return match(r, dir) }) {
+			s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, func(r string) bool { return sameModelRoot(r, dir) })
+		} else if !slices.ContainsFunc(s.registry.ModelRoots, func(r string) bool { return sameModelRoot(r, dir) }) {
 			s.registry.ModelRoots = append(s.registry.ModelRoots, dir)
 		}
-	}
-	if s.preview != nil {
-		applyRoots(samePreviewPath)
-		if remove {
-			s.settings.Settings.ExtraModelsRoots = slices.DeleteFunc(s.settings.Settings.ExtraModelsRoots, func(r string) bool { return samePreviewPath(r, dir) })
-			s.settings.Effective.ExtraModelsRoots = slices.Clone(s.settings.Settings.ExtraModelsRoots)
-			s.enqueueStatusToast(l10n.TRf("models.roots.toast.removed_preview", "dir", dir))
-			return
-		}
-		primaryRoot := emptyText(s.settings.Effective.ModelsRoot)
-		if (primaryRoot == "" || !samePreviewPath(dir, primaryRoot)) &&
-			!slices.ContainsFunc(s.settings.Settings.ExtraModelsRoots, func(r string) bool { return samePreviewPath(r, dir) }) {
-			s.settings.Settings.ExtraModelsRoots = append(s.settings.Settings.ExtraModelsRoots, dir)
-			s.settings.Effective.ExtraModelsRoots = slices.Clone(s.settings.Settings.ExtraModelsRoots)
-		}
-		s.enqueueStatusToast(l10n.TRf("models.roots.toast.added_preview", "dir", dir))
-		return
 	}
 	if s.service == nil {
 		return
@@ -103,7 +72,7 @@ func (s *viewState) mutateExtraModelsRoot(dir string, remove bool) {
 			}
 			s.updateViewIfActive(func() {
 				s.settings = v
-				applyRoots(sameModelRoot)
+				applyRoots()
 			})
 			return toast, nil
 		})
@@ -115,7 +84,7 @@ func (s *viewState) mutateExtraModelsRoot(dir string, remove bool) {
 		return
 	}
 	s.settings = v
-	applyRoots(sameModelRoot)
+	applyRoots()
 	s.enqueueStatusToast(toast)
 }
 
@@ -123,10 +92,6 @@ func (s *viewState) addExtraModelsRoot(dir string)    { s.mutateExtraModelsRoot(
 func (s *viewState) removeExtraModelsRoot(dir string) { s.mutateExtraModelsRoot(dir, true) }
 
 func (s *viewState) pickExtraModelsRoot(defaultPath string) {
-	if s.preview != nil {
-		s.addExtraModelsRoot("/preview/extra-models")
-		return
-	}
 	open := s.openDialog
 	if open == nil {
 		if s.win == nil {

@@ -26,11 +26,6 @@ func (s *viewState) loadReportComparison() {
 		return
 	}
 	s.nodes.comparePickerOpen, s.nodes.compareOpen, s.nodes.compareLoading, s.nodes.compareErr = false, true, true, nil
-	if s.preview != nil {
-		s.nodes.comparison, s.nodes.compareErr = compare(left, right)
-		s.nodes.compareLoading = false
-		return
-	}
 	s.workAs("compare-reports", func() (string, *core.ApiError) {
 		comparison, err := compare(left, right)
 		s.updateView(func() { s.nodes.comparison, s.nodes.compareErr, s.nodes.compareLoading = comparison, err, false })

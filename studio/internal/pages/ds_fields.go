@@ -361,31 +361,10 @@ var (
 )
 
 func (s *viewState) canBrowse() bool {
-	if s.preview != nil {
-		return true
-	}
 	return s.win != nil || s.openDialog != nil
 }
 
 func (s *viewState) browsePath(value *string, spec browseSpec) {
-	if s.preview != nil && (spec.key == browseExecutable.key || spec.key == browseModelsRootDir.key) {
-		root := emptyText(s.settings.Effective.WorkspaceRoot)
-		if root == "" {
-			root = emptyText(s.settings.Settings.WorkspaceRoot)
-		}
-		if root == "" {
-			root = "/preview"
-		}
-		if spec.key == browseModelsRootDir.key {
-			*value = filepath.Join(root, "lmstudio-models")
-		} else {
-			*value = filepath.Join(root, "engines", "llama-server")
-		}
-		return
-	}
-	if s.simulate(previewBrowsePath{key: spec.key}) {
-		return
-	}
 	open := s.openDialog
 	if open == nil {
 		if s.win == nil {

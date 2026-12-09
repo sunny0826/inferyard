@@ -213,10 +213,6 @@ func (s *viewState) downloadTaskInCurrentWorkspace(task core.DownloadTask) bool 
 	if !filepath.IsAbs(task.OutDir) {
 		return false
 	}
-	if s.preview != nil {
-		rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(task.OutDir))
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	}
 	_, err := core.Resolve(root, task.OutDir)
 	return err == nil
 }
@@ -241,7 +237,7 @@ func (s *viewState) downloadActions(c *ui.Context, task core.DownloadTask) {
 		if s.destructiveAction(c, destructiveOption{
 			kind: destructiveCancelDownload, id: task.TaskId, label: tr(c, "common.action.cancel_download"),
 			confirmLabel: tr(c, "downloads.action.cancel_confirm"), prompt: tr(c, "downloads.action.cancel_prompt"), disabled: s.busy,
-		}) && !s.simulate(previewCancelDownload{id: task.TaskId}) {
+		}) {
 			s.workDownload(func() (string, *core.ApiError) {
 				_, e := s.service.CancelDownload(task.TaskId)
 				return l10n.TR("downloads.toast.cancel_requested"), e
@@ -256,9 +252,6 @@ func (s *viewState) downloadActions(c *ui.Context, task core.DownloadTask) {
 		btnKey := pick(cancelled, "downloads.action.resume", "downloads.action.recreate")
 		toastKey := pick(cancelled, "downloads.toast.resumed", "downloads.toast.recreated")
 		button(c, tr(c, btnKey)).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
-			if s.simulate(previewRetryDownload{id: task.TaskId}) {
-				return
-			}
 			s.workDownload(func() (string, *core.ApiError) {
 				_, e := s.service.RetryDownload(task.TaskId)
 				return l10n.TR(toastKey), e

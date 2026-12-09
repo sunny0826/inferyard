@@ -24,7 +24,7 @@ func (s *viewState) localExitedNotices() []core.ServiceExitNotice {
 
 func (s *viewState) activeRuntimeSlice() core.NodeRuntimeSlice {
 	targetID := s.requestedNodeID()
-	if s.preview == nil && s.nodeReadAPI() != nil {
+	if s.nodeReadAPI() != nil {
 		if snap, ok := s.runtimeRead.guard.CurrentFor(targetID); ok {
 			return snap
 		}
@@ -60,14 +60,14 @@ func (s *viewState) activeCanLaunchService() bool {
 	if s.busy {
 		return false
 	}
-	return pick(s.remoteView(), s.activeNodeOnline(), s.serveSupported || s.preview != nil)
+	return pick(s.remoteView(), s.activeNodeOnline(), s.serveSupported)
 }
 
 func (s *viewState) activeLauncherStatus() (canOpen bool, blockedTipKey string) {
 	if s.remoteView() {
 		return s.activeNodeOnline(), ""
 	}
-	canOpen = s.serveSupported || s.preview != nil
+	canOpen = s.serveSupported
 	if !canOpen && !s.serveProbing {
 		blockedTipKey = "models.serve.blocked.cli_outdated"
 	}
@@ -82,7 +82,7 @@ func (s *viewState) activeRecentServices() []core.ServicePreset {
 	if cached, ok := s.nodes.recentServices[nodeID]; ok {
 		return cached
 	}
-	if s.service != nil && s.preview == nil {
+	if s.service != nil {
 		loaded := s.service.RecentNodeServices(nodeID)
 		setMap(&s.nodes.recentServices, nodeID, loaded)
 		return loaded
@@ -91,7 +91,7 @@ func (s *viewState) activeRecentServices() []core.ServicePreset {
 }
 
 func (s *viewState) refreshActiveRecentServicesCache() {
-	if s.service == nil || s.preview != nil {
+	if s.service == nil {
 		return
 	}
 	if !s.remoteView() {
@@ -190,23 +190,6 @@ func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID strin
 		s.standalone.setPreparing(req.Model, false)
 		return
 	}
-	if s.preview != nil {
-		state, apiErr := startFn(s.nodeContext(), nodeID, req)
-		s.standalone.setPreparing(req.Model, false)
-		if apiErr != nil {
-			s.standalone.setLastError(req.Model, apiErr)
-			s.finishWorkOnTarget(originPage, "", "", apiErr)
-			return
-		}
-		s.upsertActiveRecentServiceLocal(core.ServicePreset{
-			NodeID: nodeID, PresetName: strings.TrimSpace(req.PresetName), Model: req.Model, Engine: req.Engine,
-			Port: req.Port, LANAccess: req.LANAccess, ContextSize: req.ContextSize,
-			GPULayers: cloneIntPtrUI(req.GPULayers), Threads: cloneIntPtrUI(req.Threads), ExtraArgs: append([]string(nil), req.ExtraArgs...),
-		})
-		s.markServiceExpanded(serviceKey(state))
-		s.finishWorkOnTarget(originPage, "", l10n.TR("models.serve.toast.started"), nil)
-		return
-	}
 	go func() {
 		state, apiErr := startFn(s.nodeContext(), nodeID, req)
 		nodeSnap := s.captureNodeStateSnapshot(false)
@@ -257,17 +240,6 @@ func (s *viewState) stopRemoteServiceOnPageThen(originPage, nodeID, serviceID st
 		}
 		return
 	}
-	if s.preview != nil {
-		if _, apiErr := stopFn(s.nodeContext(), nodeID, serviceID); apiErr != nil {
-			s.standalone.preparing = nil
-			s.finishWorkOnTarget(originPage, "", "", apiErr)
-			return
-		}
-		if after != nil {
-			after()
-		}
-		return
-	}
 	go func() {
 		stopCtx, cancel := context.WithTimeout(s.nodeContext(), 15*time.Second)
 		defer cancel()
@@ -288,7 +260,7 @@ func (s *viewState) stopRemoteServiceOnPageThen(originPage, nodeID, serviceID st
 }
 
 func (s *viewState) dismissRemoteExitNotice(nodeID, noticeID string) {
-	if s.preview != nil || s.service == nil {
+	if s.service == nil {
 		for i := range s.nodes.snapshots {
 			if s.nodes.snapshots[i].Record.NodeID != nodeID {
 				continue
@@ -392,7 +364,7 @@ func (s *viewState) renderServiceCardPrimaryActions(c *ui.Context, act serviceCa
 }
 
 func (s *viewState) canEditServiceParams(rt core.NodeRuntimeSlice, state core.EngineState) bool {
-	return rt.IsRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported || s.preview != nil
+	return rt.IsRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported
 }
 
 func canShowServiceLogs(rt core.NodeRuntimeSlice, state core.EngineState) bool {

@@ -34,7 +34,6 @@
   "dashboard.engine.checking_suffix": " · Verifying…",
   "dashboard.engine.ineligible_suffix": " · Unavailable (choose another)",
   "dashboard.engine_log.empty": "Engine log file is empty.",
-  "dashboard.engine_log.preview_none": "No local logs in preview mode.",
   "dashboard.engine_log.read_failed": "Unable to read engine log: {error}",
   "dashboard.engine_log.tail_fold": "View Recent Engine Log",
   "dashboard.engine_log.tail_label": "Recent engine log",

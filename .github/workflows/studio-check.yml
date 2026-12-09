@@ -98,9 +98,8 @@ jobs:
         working-directory: studio
         run: |
           mise exec -- go vet ./...
-          mise exec -- go vet -tags ui_debug . ./internal/design ./internal/pages
-          mise exec -- go test -tags ui_debug ./internal/l10n -count=1
-          mise exec -- go test -tags ui_debug,release . -count=1
+          mise exec -- go test ./internal/l10n -count=1
+          mise exec -- go test -tags release . -count=1
       - name: Fast Studio Go unit tests
         working-directory: studio
         run: >-

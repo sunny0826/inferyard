@@ -30,7 +30,7 @@ func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syn
 	if syncRuns {
 		s.syncLiveRunState()
 	}
-	if s.preview != nil || s.service == nil {
+	if s.service == nil {
 		return
 	}
 	if syncChat {
@@ -64,7 +64,7 @@ func (s *viewState) ingestCoreEvents(events []core.Event) {
 }
 
 func (s *viewState) syncLiveRunState() {
-	if s.preview != nil || s.service == nil {
+	if s.service == nil {
 		return
 	}
 	tasks := s.service.RunTasks()

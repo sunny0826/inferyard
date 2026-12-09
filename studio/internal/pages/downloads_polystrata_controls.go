@@ -24,9 +24,6 @@ func (s *viewState) polystrataInstallHeaderAction(c *ui.Context, task core.Downl
 	}, true, func(open bool) ui.Element {
 		return polystrataInstallStatusButton(c, open, s.busy)
 	}) {
-		if s.simulate(previewCancelDownload{id: task.TaskId}) {
-			return
-		}
 		s.workDownload(func() (string, *core.ApiError) {
 			_, e := s.service.CancelDownload(task.TaskId)
 			return l10n.TR("downloads.polystrata.toast.cancel_requested"), e
@@ -126,9 +123,6 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 }
 
 func (s *viewState) readDownloadLogSnippet(taskID, logPath string) string {
-	if s.preview != nil {
-		return s.preview.downloadLogTail(taskID)
-	}
 	if strings.TrimSpace(logPath) == "" {
 		return ""
 	}

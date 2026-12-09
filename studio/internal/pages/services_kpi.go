@@ -194,7 +194,7 @@ func (s *viewState) handleWindowClose(e *mygo.CloseEvent) {
 
 func (s *viewState) requestTrayQuit() {
 	s.runOnUI(func() {
-		if s.service != nil && s.preview == nil {
+		if s.service != nil {
 			s.managedServices, s.engineState = s.service.ManagedServices(), s.service.Engine()
 		}
 		if !s.standaloneServiceRunning() {

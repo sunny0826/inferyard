@@ -19,9 +19,6 @@ import (
 var openLogPathFunc = core.OpenPathInOS
 
 func (w *viewState) openEngineLogFile(logPath string) {
-	if w.preview != nil {
-		return
-	}
 	target := logPath
 	if w.service != nil && !filepath.IsAbs(target) {
 		if resolved, err := w.service.ResolveEngineLogPath(target); err == nil {
@@ -39,10 +36,6 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 	logPath := w.engineState.LogPath
 	ui.Column(c.Key("engine-log-diagnostics")).FillWidth().Gap(t.Density.Tight).Children(func() {
 		componentFoldKeyed(c, "engine-log-tail", tr(c, "dashboard.engine_log.tail_fold"), func() {
-			if w.preview != nil {
-				secondaryCaption(c, tr(c, "dashboard.engine_log.preview_none"))
-				return
-			}
 			if strings.TrimSpace(logPath) == "" {
 				secondaryCaption(c, tr(c, "dashboard.engine_log.empty"))
 				return
@@ -199,7 +192,7 @@ func bindingJobs(p *inferyard.WorkspaceProgress) []bindingJob {
 }
 
 func (s *viewState) bindDiscovered(pid int64, endpoint string) {
-	if s.simulate(previewBind) || s.busy || !s.bindingPhase() || pid <= 0 || endpoint == "" {
+	if s.busy || !s.bindingPhase() || pid <= 0 || endpoint == "" {
 		return
 	}
 	workspace, jobs := s.progress.Workspace, bindingJobs(selectedProgressForTask(s))

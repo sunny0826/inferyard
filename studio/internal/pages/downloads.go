@@ -122,9 +122,6 @@ func (s *viewState) acquireModelSource(source, tokenEnv string) {
 	if trimmed == "" || !core.IsSupportedModelURL(trimmed) || (tokenEnv != "" && !environmentName.MatchString(tokenEnv)) {
 		return
 	}
-	if s.simulate(previewDownload{kind: "model", source: trimmed}) {
-		return
-	}
 	s.workDownload(func() (string, *core.ApiError) {
 		_, e := s.service.CreateOrResolveModelDownload(s.ctx, core.CreateDownloadRequest{SourceUrl: trimmed}, tokenEnv)
 		return l10n.TR("downloads.toast.queued"), e
@@ -132,7 +129,7 @@ func (s *viewState) acquireModelSource(source, tokenEnv string) {
 }
 
 func (s *viewState) acquireEngine(source, name string) {
-	if downloadURLError(source) != "" || s.simulate(previewDownload{kind: "engine", source: source, name: name}) {
+	if downloadURLError(source) != "" {
 		return
 	}
 	s.workDownload(func() (string, *core.ApiError) {
@@ -143,14 +140,6 @@ func (s *viewState) acquireEngine(source, name string) {
 
 func (s *viewState) acquireManagedEngine(family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild) {
 	req := core.ManagedEngineInstallRequest{Family: family.ID, ReleaseID: release.ID, BuildID: build.ID}
-	op := previewDownload{
-		kind: "engine_install", source: cmp.Or(build.PrimaryURL(), release.ReleaseURL),
-		name:   family.ID + "-" + strings.TrimPrefix(release.Version, "v"),
-		family: family.ID, version: release.Version, releaseID: release.ID, buildID: build.ID,
-	}
-	if s.simulate(op) {
-		return
-	}
 	s.workDownload(func() (string, *core.ApiError) {
 		_, e := s.service.CreateManagedEngineInstall(s.ctx, req)
 		return l10n.TR("downloads.toast.queued"), e
@@ -162,15 +151,11 @@ func (s *viewState) copyDownloadText(c *ui.Context, label, value string) {
 }
 
 func (s *viewState) copyDownloadTextThen(c *ui.Context, label, value string, onCopied func()) {
-	s.copyToClipboard(c, value, trf(c, "downloads.toast.copied_preview", "label", label), l10n.TRf("downloads.toast.copied", "label", label), l10n.TRf("downloads.toast.copy_failed", "label", label), onCopied)
+	s.copyToClipboard(c, value, l10n.TRf("downloads.toast.copied", "label", label), l10n.TRf("downloads.toast.copy_failed", "label", label), onCopied)
 }
 
 func (s *viewState) openDownloadURL(c *ui.Context, label, rawURL string) {
 	if !strings.HasPrefix(rawURL, "https://") {
-		return
-	}
-	if s.preview != nil {
-		s.enqueueStatusToast(trf(c, "downloads.toast.opened_url_preview", "label", label))
 		return
 	}
 	c.OpenURLThen(rawURL, func(err error) {
@@ -379,11 +364,6 @@ func customModelURLError(value string) string {
 }
 
 func (s *viewState) acquireStarterBundle(engineURL, modelURL string) {
-	if s.preview != nil {
-		s.simulate(previewDownload{kind: "engine", source: engineURL})
-		s.simulate(previewDownload{kind: "model", source: modelURL})
-		return
-	}
 	s.workDownload(func() (string, *core.ApiError) {
 		if _, e := s.service.CreateEngineDownload(engineURL, ""); e != nil {
 			return "", e
@@ -400,11 +380,6 @@ func (s *viewState) triggerModelResolve(st *modelResolveState, source, tokenEnv 
 		st.mailbox = &modelResolveMailbox{}
 	}
 	st.invalidate(source, tokenEnv)
-	if s.preview != nil {
-		res := s.preview.resolveModelURL(source)
-		st.resolved = &res
-		return
-	}
 	if s.service == nil {
 		st.errText = l10n.TR("downloads.resolve.service_not_ready")
 		return

@@ -31,12 +31,6 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 	if s.probeServiceConnFunc != nil {
 		return checkSync(s.probeServiceConnFunc(s.ctx, svc.ServiceID))
 	}
-	if s.preview != nil {
-		if pm, ok := s.preview.(previewExclusivityMode); ok {
-			return checkSync(pm.probeServiceConnections(svc))
-		}
-		return false
-	}
 	if s.service == nil || svc.ServiceID == "" {
 		return false
 	}
@@ -79,24 +73,39 @@ func (s *viewState) finishBenchmarkRunUI(e *core.ApiError) {
 	})
 }
 
+func (s *viewState) canStartLocalBenchmark(names []string) bool {
+	return !s.environmentMissing() && s.preflightReady() && !s.busy && !s.probingReuse &&
+		len(names) > 0 && s.model != "" && s.hasSelectedUsableEngine() &&
+		s.engineState.State != "orphaned" && s.localSelectionError() == ""
+}
+
+func (s *viewState) resolveStandaloneReuseForStart(names []string, matchesPending bool) (skipGuard bool, reused *core.EngineState, waiting bool) {
+	skipGuard = matchesPending && s.pendingExclusivityMode == "isolated"
+	if skipGuard {
+		return true, nil, false
+	}
+	svc, ok := s.reusableStandaloneService(s.model, s.engine)
+	if !ok {
+		return false, nil, false
+	}
+	if !(matchesPending && s.pendingExclusivityMode == "reuse") && s.probeReusableStandaloneBeforeStart(svc, names) {
+		return false, nil, true
+	}
+	return true, &svc, false
+}
+
 func (s *viewState) startBenchmark() {
 	names := s.checkedBundles()
-	if s.environmentMissing() || !s.preflightReady() || s.busy || s.probingReuse || len(names) == 0 || s.model == "" || !s.hasSelectedUsableEngine() || s.engineState.State == "orphaned" || s.localSelectionError() != "" {
+	if !s.canStartLocalBenchmark(names) {
 		return
 	}
 	matchesPending := s.pendingExclusivityMatchesTarget()
 	if !matchesPending && (s.pendingExclusivityMode != "" || s.pendingExclusivity != "") {
 		s.clearPendingExclusivity()
 	}
-	skipStandaloneGuard := matchesPending && s.pendingExclusivityMode == "isolated"
-	var reusedService *core.EngineState
-	if !skipStandaloneGuard {
-		if svc, ok := s.reusableStandaloneService(s.model, s.engine); ok {
-			if !(matchesPending && s.pendingExclusivityMode == "reuse") && s.probeReusableStandaloneBeforeStart(svc, names) {
-				return
-			}
-			skipStandaloneGuard, reusedService = true, &svc
-		}
+	skipStandaloneGuard, reusedService, waiting := s.resolveStandaloneReuseForStart(names, matchesPending)
+	if waiting {
+		return
 	}
 	if !skipStandaloneGuard && !s.guardStandaloneForBenchmark(func() { s.startBenchmark() }) {
 		return
@@ -104,9 +113,6 @@ func (s *viewState) startBenchmark() {
 	initialExclusivity := pick(matchesPending && s.pendingExclusivityMode == "reuse", s.pendingExclusivity, "")
 	s.clearPendingExclusivity()
 	s.beginAttempt()
-	if s.simulate(previewBenchmark{model: s.model, engine: s.engine, bundles: names, reusedService: reusedService}) {
-		return
-	}
 	localRequest := s.localCandidateRequest(names, reusedService)
 	if localRequest == nil {
 		return
@@ -240,27 +246,39 @@ func (s *viewState) beginRetry() bool {
 	return true
 }
 
+func (s *viewState) refreshReusableServiceForRetry() bool {
+	if s.task.bindings == nil {
+		return false
+	}
+	if s.task.bindings.isolated {
+		return true
+	}
+	if !s.task.bindings.reuseMode || s.task.start.localRequest == nil {
+		return false
+	}
+	e := s.selectedEngineAsset()
+	if e == nil || e.Family == "lmstudio" {
+		return false
+	}
+	if svc, ok := s.reusableStandaloneService(s.model, s.engine); ok {
+		s.task.start.localRequest.ServicePID, s.task.start.localRequest.Endpoint = svc.Pid, svc.Endpoint
+		s.task.start.existingService = &core.EngineState{State: "running", Pid: svc.Pid, Endpoint: svc.Endpoint}
+		return true
+	}
+	s.task.start.localRequest.ServicePID, s.task.start.localRequest.Endpoint = 0, ""
+	s.task.start.existingService = nil
+	return false
+}
+
 func (s *viewState) retryBenchmark() {
 	if !s.canRetryBenchmark() {
 		return
 	}
-	skipGuard := s.task.bindings != nil && s.task.bindings.isolated
-	if !skipGuard && s.task.bindings != nil && s.task.bindings.reuseMode {
-		if e := s.selectedEngineAsset(); e != nil && e.Family != "lmstudio" && s.task.start.localRequest != nil {
-			if svc, ok := s.reusableStandaloneService(s.model, s.engine); ok {
-				skipGuard = true
-				s.task.start.localRequest.ServicePID, s.task.start.localRequest.Endpoint = svc.Pid, svc.Endpoint
-				s.task.start.existingService = &core.EngineState{State: "running", Pid: svc.Pid, Endpoint: svc.Endpoint}
-			} else {
-				s.task.start.localRequest.ServicePID, s.task.start.localRequest.Endpoint = 0, ""
-				s.task.start.existingService = nil
-			}
-		}
-	}
+	skipGuard := s.refreshReusableServiceForRetry()
 	if !skipGuard && !s.guardStandaloneForBenchmark(func() { s.retryBenchmark() }) {
 		return
 	}
-	if s.simulate(previewRetryBenchmark) || !s.beginRetry() {
+	if !s.beginRetry() {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
