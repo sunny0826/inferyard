@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -23,7 +22,7 @@ type cliCommandEnvelope struct {
 }
 
 func (a *Agent) runStatelessPythonCLI(
-	ctx context.Context, workDir string, args []string,
+	ctx context.Context, args []string,
 ) (cliCommandEnvelope, int, *remote.RPCError) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -37,9 +36,6 @@ func (a *Agent) runStatelessPythonCLI(
 	}
 	cmdArgs := append([]string{"-m", "inferyard"}, args...)
 	cmd := exec.CommandContext(ctx, pythonExe, cmdArgs...)
-	if workDir != "" {
-		cmd.Dir = existingAncestorDir(workDir)
-	}
 	cmd.Env = statelessPythonEnv(a.bridgeOpts().Env)
 
 	var stdout, stderr bytes.Buffer
@@ -115,10 +111,10 @@ func buildDeviceCheckArgs(stateDir string, params map[string]any) ([]string, *re
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	args := []string{"device-check", "--json"}
+	currentWorkspace, _ := loadWorkspaces(stateDir)
+	args := []string{"device-check", "--json", "--disk-path", currentWorkspace}
 	if explicitRoots && len(scanRoots) == 0 {
-		// Prevent CLI device-check from falling back to Path("artifacts") when models_roots=[].
-		args = append(args, "--models-root", filepath.Join(stateDir, ".empty-models-root"))
+		args = append(args, "--no-models-roots")
 	} else {
 		for _, root := range scanRoots {
 			args = append(args, "--models-root", root)
@@ -145,8 +141,7 @@ func (a *Agent) handleDeviceCheck(ctx context.Context, rawParams json.RawMessage
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	currentWorkspace, _ := loadWorkspaces(a.creds.StateDir)
-	env, exitCode, rpcErr := a.runStatelessPythonCLI(ctx, currentWorkspace, args)
+	env, exitCode, rpcErr := a.runStatelessPythonCLI(ctx, args)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -195,8 +190,7 @@ func (a *Agent) handleAssetsScan(ctx context.Context, rawParams json.RawMessage)
 		args = append(args, "--include-engine-meta")
 	}
 
-	currentWorkspace, _ := loadWorkspaces(a.creds.StateDir)
-	env, exitCode, rpcErr := a.runStatelessPythonCLI(ctx, currentWorkspace, args)
+	env, exitCode, rpcErr := a.runStatelessPythonCLI(ctx, args)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}

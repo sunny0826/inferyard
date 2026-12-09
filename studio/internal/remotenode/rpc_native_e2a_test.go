@@ -192,8 +192,8 @@ func TestNativeReportListAndServiceLogsWithoutBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	var badRPCErr *remote.RPCError
-	if err := peer.Call(context.Background(), remote.MethodReportList, map[string]any{}, &repRes); !errors.As(err, &badRPCErr) || badRPCErr.Code != "operation_failed" {
-		t.Fatalf("expected operation_failed for corrupt studio.json, got %v", err)
+	if err := peer.Call(context.Background(), remote.MethodReportList, map[string]any{}, &repRes); !errors.As(err, &badRPCErr) || badRPCErr.Code != "invalid_params" {
+		t.Fatalf("expected invalid_params for corrupt studio.json, got %v", err)
 	}
 	_ = os.RemoveAll(badDir)
 

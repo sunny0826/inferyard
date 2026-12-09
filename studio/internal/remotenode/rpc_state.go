@@ -46,9 +46,15 @@ func decodeRPCParamsObject(raw json.RawMessage) (map[string]any, *remote.RPCErro
 	return doc, nil
 }
 
-func parseOptionalIntParam(params map[string]any, key string, fallback int) (int, *remote.RPCError) {
+func parseOptionalIntParam(params map[string]any, key string, fallback int, rejectNull bool) (int, *remote.RPCError) {
 	raw, exists := params[key]
-	if !exists || raw == nil {
+	if !exists {
+		return fallback, nil
+	}
+	if raw == nil {
+		if rejectNull {
+			return 0, &remote.RPCError{Code: "invalid_params", Message: key + " must be an integer"}
+		}
 		return fallback, nil
 	}
 	switch v := raw.(type) {
@@ -67,7 +73,10 @@ func parseOptionalIntParam(params map[string]any, key string, fallback int) (int
 	return 0, &remote.RPCError{Code: "invalid_params", Message: key + " must be an integer"}
 }
 
-func (a *Agent) handleModelRootsGet() (any, *remote.RPCError) {
+func (a *Agent) handleModelRootsGet(rawParams json.RawMessage) (any, *remote.RPCError) {
+	if _, rpcErr := decodeRPCParamsObject(rawParams); rpcErr != nil {
+		return nil, rpcErr
+	}
 	a.rootsMu.Lock()
 	defer a.rootsMu.Unlock()
 	primary, extra, workspaceRoot, rpcErr := loadModelRoots(a.creds.StateDir)
@@ -144,19 +153,34 @@ func computeUpdatedModelRoots(params map[string]any, primary string, existing []
 	}
 }
 
-func (a *Agent) handleReportList() (any, *remote.RPCError) {
+func (a *Agent) handleReportList(rawParams json.RawMessage) (any, *remote.RPCError) {
+	if _, rpcErr := decodeRPCParamsObject(rawParams); rpcErr != nil {
+		return nil, rpcErr
+	}
 	reportsRoot := filepath.Join(a.creds.StateDir, "reports")
-	if !isExistingDir(reportsRoot) {
+	dirEntries, err := os.ReadDir(reportsRoot)
+	if errors.Is(err, os.ErrNotExist) {
 		return map[string]any{"reports": []reportListEntry{}}, nil
 	}
-	matches, err := filepath.Glob(filepath.Join(reportsRoot, "*", "studio.json"))
 	if err != nil {
 		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
-	sort.Strings(matches)
-	entries := make([]reportListEntry, 0, len(matches))
-	for _, marker := range matches {
-		entry, rpcErr := readReportListEntry(marker)
+	names := make([]string, 0, len(dirEntries))
+	for _, ent := range dirEntries {
+		names = append(names, ent.Name())
+	}
+	sort.Strings(names)
+	entries := make([]reportListEntry, 0, len(names))
+	for _, name := range names {
+		subDir := filepath.Join(reportsRoot, name)
+		if !isExistingDir(subDir) {
+			continue
+		}
+		marker := filepath.Join(subDir, "studio.json")
+		if _, statErr := os.Lstat(marker); errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		entry, rpcErr := readReportListEntry(marker, subDir)
 		if rpcErr != nil {
 			return nil, rpcErr
 		}
@@ -165,14 +189,21 @@ func (a *Agent) handleReportList() (any, *remote.RPCError) {
 	return map[string]any{"reports": entries}, nil
 }
 
-func readReportListEntry(markerPath string) (reportListEntry, *remote.RPCError) {
+func readReportListEntry(markerPath, reportDir string) (reportListEntry, *remote.RPCError) {
+	info, err := os.Lstat(markerPath)
+	if err != nil {
+		return reportListEntry{}, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !isPathStrictlyWithin(resolvePathLikePython(markerPath), resolvePathLikePython(reportDir)) {
+		return reportListEntry{}, &remote.RPCError{Code: "operation_failed", Message: "report studio.json must be a regular file inside its report directory"}
+	}
 	raw, err := os.ReadFile(markerPath)
 	if err != nil {
 		return reportListEntry{}, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
 	doc, err := inferyard.ParseStudioReport(raw)
 	if err != nil {
-		return reportListEntry{}, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+		return reportListEntry{}, &remote.RPCError{Code: "invalid_params", Message: err.Error()}
 	}
 	runIDs := make([]string, 0, len(doc.Runs))
 	for _, run := range doc.Runs {
@@ -194,11 +225,11 @@ func (a *Agent) handleServiceLogs(rawParams json.RawMessage) (any, *remote.RPCEr
 	if !ok || !validServiceID(serviceID) {
 		return nil, &remote.RPCError{Code: "invalid_params", Message: "service_id is required"}
 	}
-	limitBytes, rpcErr := parseOptionalIntParam(params, "limit_bytes", defaultServiceLogLimitBytes)
+	limitBytes, rpcErr := parseOptionalIntParam(params, "limit_bytes", defaultServiceLogLimitBytes, true)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	maxLines, rpcErr := parseOptionalIntParam(params, "max_lines", 0)
+	maxLines, rpcErr := parseOptionalIntParam(params, "max_lines", 0, false)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}

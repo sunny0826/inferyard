@@ -201,7 +201,7 @@ func (a *Agent) invokeNativeRPC(
 	case remote.MethodNodePing:
 		return a.handleNodePing(), nil, true
 	case remote.MethodNodeModelRootsGet:
-		res, err := a.handleModelRootsGet()
+		res, err := a.handleModelRootsGet(params)
 		return res, err, true
 	case remote.MethodNodeModelRootsSet:
 		res, err := a.handleModelRootsSet(params)
@@ -221,7 +221,7 @@ func (a *Agent) invokeNativeRPC(
 		res, err := a.handleServiceLogs(params)
 		return res, err, true
 	case remote.MethodReportList:
-		res, err := a.handleReportList()
+		res, err := a.handleReportList(params)
 		return res, err, true
 	default:
 		return nil, nil, false

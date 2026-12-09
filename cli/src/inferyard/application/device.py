@@ -2,18 +2,24 @@
 
 from pathlib import Path
 
-from inferyard.application.types import CommandResult
+from inferyard.application.types import CommandRequest, CommandResult
 
 
-def execute(request):
+def _device_scan_inputs(request: CommandRequest) -> tuple[list[Path], Path]:
+    from inferyard.platforms.device_preflight import existing_ancestor
+
+    roots = [] if request.no_models_roots else (request.models_roots or [Path("artifacts")])
+    disk_path = request.disk_path if request.disk_path is not None else existing_ancestor(request.out or Path.cwd())
+    return roots, disk_path
+
+
+def execute(request: CommandRequest) -> tuple[int, CommandResult]:
     from inferyard.contracts.validation import json_bytes
     from inferyard.evidence.storage import atomic_bytes
-    from inferyard.platforms.device_preflight import existing_ancestor, inspect_device
+    from inferyard.platforms.device_preflight import inspect_device
 
-    report = inspect_device(
-        request.models_roots or [Path("artifacts")], model_path=request.model_path,
-        disk_path=existing_ancestor(request.out or Path.cwd()),
-    )
+    roots, disk_path = _device_scan_inputs(request)
+    report = inspect_device(roots, model_path=request.model_path, disk_path=disk_path)
     if request.out:
         request.out.mkdir(parents=True, exist_ok=False)
         atomic_bytes(request.out / "device-preflight.json", json_bytes(report))

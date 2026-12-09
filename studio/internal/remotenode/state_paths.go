@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"inferyard/studio/internal/remote"
@@ -18,37 +17,47 @@ const (
 	managedEngineDef     = "inferyard-managed-engine.v1"
 )
 
+func isRawAbsolutePath(raw string) bool {
+	return strings.TrimSpace(raw) != "" && !strings.ContainsRune(raw, 0) && filepath.IsAbs(raw)
+}
+
 func validAbsolutePath(raw string) (string, bool) {
-	if strings.TrimSpace(raw) == "" || strings.ContainsRune(raw, 0) {
-		return "", false
-	}
-	if !filepath.IsAbs(raw) {
+	if !isRawAbsolutePath(raw) {
 		return "", false
 	}
 	return filepath.Clean(raw), true
 }
 
 func resolvePathLikePython(raw string) string {
-	cleaned := filepath.Clean(raw)
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+	if resolved, err := filepath.EvalSymlinks(raw); err == nil {
 		return resolved
 	}
-	var tail []string
-	cur := cleaned
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
+	vol := filepath.VolumeName(raw)
+	rest := raw[len(vol):]
+	sep := string(filepath.Separator)
+	parts := strings.FieldsFunc(rest, func(r rune) bool {
+		return r == filepath.Separator || r == '/'
+	})
+	cur := vol
+	if strings.HasPrefix(rest, sep) || strings.HasPrefix(rest, "/") {
+		cur += sep
+	}
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
 		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			slices.Reverse(tail)
-			parts := append([]string{resolved}, tail...)
-			return filepath.Join(parts...)
+		if part == ".." {
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, part)
+		if resolved, err := filepath.EvalSymlinks(next); err == nil {
+			cur = resolved
+		} else {
+			cur = next
 		}
 	}
-	return cleaned
+	return filepath.Clean(cur)
 }
 
 func isPathStrictlyWithin(target, root string) bool {
@@ -129,26 +138,11 @@ func allWorkspaces(stateDir string) []string {
 	return out
 }
 
-func existingAncestorDir(path string) string {
-	cur := filepath.Clean(path)
-	for {
-		if isExistingDir(cur) {
-			return cur
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return cur
-		}
-		cur = parent
-	}
-}
-
 func normalizeModelRootPath(raw string, requireDir bool) (string, *remote.RPCError) {
-	valid, ok := validAbsolutePath(raw)
-	if !ok {
+	if !isRawAbsolutePath(raw) {
 		return "", &remote.RPCError{Code: "invalid_params", Message: "model root must be a non-empty absolute path"}
 	}
-	resolved := resolvePathLikePython(valid)
+	resolved := resolvePathLikePython(raw)
 	if requireDir && !isExistingDir(resolved) {
 		return "", &remote.RPCError{Code: "invalid_params", Message: "model root must be an existing directory"}
 	}
