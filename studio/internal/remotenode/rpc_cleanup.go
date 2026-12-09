@@ -1,0 +1,187 @@
+package remotenode
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"inferyard/studio/internal/remote"
+)
+
+func validateAssetDeleteRequest(params map[string]any, stateDir string) (string, string, *remote.RPCError) {
+	if rawKind, present := params["kind"]; present {
+		kind, ok := rawKind.(string)
+		if !ok || (kind != "model" && kind != "engine") {
+			return "", "", &remote.RPCError{Code: "invalid_params", Message: "kind must be model or engine"}
+		}
+	}
+	rawTarget, ok := params["target"].(string)
+	if !ok || strings.TrimSpace(rawTarget) == "" || strings.ContainsRune(rawTarget, 0) {
+		return "", "", &remote.RPCError{Code: "invalid_params", Message: "asset_delete_not_found"}
+	}
+	owner := owningWorkspace(filepath.Clean(rawTarget), allWorkspaces(stateDir))
+	if owner == "" || hasParentTraversalSegment(rawTarget) {
+		return "", "", &remote.RPCError{Code: "invalid_params", Message: "asset_delete_outside_allowed_roots"}
+	}
+	if rpcErr := checkNoSymlinkAncestors(rawTarget, owner, "asset_delete_symlink_refused"); rpcErr != nil {
+		return "", "", rpcErr
+	}
+	return managedDeleteUnit(filepath.Clean(rawTarget), owner), owner, nil
+}
+
+func (a *Agent) handleAssetDelete(rawParams json.RawMessage) (any, *remote.RPCError) {
+	params, rpcErr := decodeRPCParamsObject(rawParams)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if hasActiveJobsOnDisk(a.creds.StateDir) {
+		return nil, &remote.RPCError{Code: "run_active", Message: "benchmark run is active on this node"}
+	}
+	target, owner, rpcErr := validateAssetDeleteRequest(params, a.creds.StateDir)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if _, err := os.Lstat(target); err == nil && isEngineDirInUse(target, a.receipts) {
+		return nil, &remote.RPCError{Code: "service_active", Message: "asset is in use by an active service"}
+	}
+	if removed, handled, rpcErr := deleteManagedEngineDir(target, owner); handled {
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		return map[string]any{"deleted": true, "removed": removed}, nil
+	}
+	allowedRoots := []string{filepath.Join(owner, "engines"), filepath.Join(owner, "models")}
+	protectedRoots := []string{filepath.Join(a.creds.StateDir, "jobs"), filepath.Join(a.creds.StateDir, "services")}
+	deleted, _, rpcErr := deleteAssetSafely(target, allowedRoots, protectedRoots)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	return map[string]any{"deleted": true, "removed": deleted}, nil
+}
+
+func (a *Agent) handleWorkspaceClean(rawParams json.RawMessage) (any, *remote.RPCError) {
+	params, rpcErr := decodeRPCParamsObject(rawParams)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if _, hasTarget := params["target"]; !hasTarget {
+		return a.handleManagedWorkspaceClean()
+	}
+	if hasActiveJobsOnDisk(a.creds.StateDir) {
+		return nil, &remote.RPCError{Code: "run_active", Message: "benchmark run is active on this node"}
+	}
+	return a.handleTargetedWorkspaceClean(params["target"])
+}
+
+func (a *Agent) handleManagedWorkspaceClean() (any, *remote.RPCError) {
+	jobTargets, rpcErr := listFinishedJobResultDirs(a.creds.StateDir)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	wsTargets, rpcErr := collectWorkspaceCleanupTargets(a.creds.StateDir)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	unique := dedupeStrings(append(jobTargets, wsTargets...))
+	for _, target := range unique {
+		if rpcErr := checkCleanupTree(target); rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
+	removed := make([]string, 0, len(unique))
+	for _, target := range unique {
+		if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := os.RemoveAll(target); err != nil {
+			return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+		}
+		removed = append(removed, target)
+	}
+	return map[string]any{"removed": removed}, nil
+}
+
+func collectWorkspaceCleanupTargets(stateDir string) ([]string, *remote.RPCError) {
+	var targets []string
+	reportsDir := filepath.Join(stateDir, "reports")
+	if rpcErr := checkCleanupTree(reportsDir); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if entries, err := os.ReadDir(reportsDir); err == nil {
+		for _, ent := range entries {
+			if strings.HasPrefix(ent.Name(), "export-") {
+				targets = append(targets, filepath.Join(reportsDir, ent.Name()))
+			}
+		}
+	}
+	baseWS := defaultWorkspaceDir(stateDir)
+	for _, name := range []string{"candidates", "bound", "results", "reports"} {
+		root := filepath.Join(baseWS, name)
+		if rpcErr := checkCleanupTree(root); rpcErr != nil {
+			return nil, rpcErr
+		}
+		info, err := os.Stat(root)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+		}
+		if !info.IsDir() {
+			return nil, &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_invalid_root"}
+		}
+		children, err := os.ReadDir(root)
+		if err != nil {
+			return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+		}
+		for _, child := range children {
+			targets = append(targets, filepath.Join(root, child.Name()))
+		}
+	}
+	return targets, nil
+}
+
+func collectCleanCheckTargets(absTarget, rawTarget, stateDir string) []string {
+	targets := []string{absTarget}
+	owner := owningWorkspace(absTarget, allWorkspaces(stateDir))
+	if owner == "" || hasParentTraversalSegment(rawTarget) {
+		return targets
+	}
+	if checkNoSymlinkAncestors(absTarget, owner, "asset_delete_symlink_refused") != nil {
+		return targets
+	}
+	if unit := managedDeleteUnit(absTarget, owner); unit != absTarget {
+		targets = append(targets, unit)
+	}
+	return targets
+}
+
+func (a *Agent) handleTargetedWorkspaceClean(rawTarget any) (any, *remote.RPCError) {
+	targetStr, ok := rawTarget.(string)
+	if !ok || strings.TrimSpace(targetStr) == "" || strings.ContainsRune(targetStr, 0) {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: "asset_delete_not_found"}
+	}
+	targetPath := targetStr
+	if !filepath.IsAbs(targetPath) {
+		absTarget, err := filepath.Abs(targetStr)
+		if err != nil {
+			return nil, &remote.RPCError{Code: "invalid_params", Message: "asset_delete_not_found"}
+		}
+		targetPath = absTarget
+	}
+	for _, cand := range collectCleanCheckTargets(filepath.Clean(targetPath), targetStr, a.creds.StateDir) {
+		if !isSymlinkPath(cand) && isEngineDirInUse(cand, a.receipts) {
+			return nil, &remote.RPCError{Code: "service_active", Message: "asset is in use by an active service"}
+		}
+	}
+	currentWS, _ := loadWorkspaces(a.creds.StateDir)
+	allowedRoots := []string{filepath.Join(currentWS, "engines"), filepath.Join(currentWS, "models")}
+	protectedRoots := []string{filepath.Join(a.creds.StateDir, "jobs"), filepath.Join(a.creds.StateDir, "services")}
+	deleted, reclaimed, rpcErr := deleteAssetSafely(targetPath, allowedRoots, protectedRoots)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	return map[string]any{"deleted": deleted, "reclaimed_bytes": reclaimed}, nil
+}

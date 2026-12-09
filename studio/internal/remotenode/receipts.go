@@ -54,9 +54,9 @@ type ServiceRecord struct {
 	Family                  string  `json:"family,omitempty"`
 	Adapter                 string  `json:"adapter,omitempty"`
 	ContextSize             *int    `json:"context_size,omitempty"`
-	LanAccess               bool    `json:"lan_access,omitempty"`
-	Command                 string  `json:"command,omitempty"`
-	ServedModel             string  `json:"served_model,omitempty"`
+	LanAccess               bool            `json:"lan_access,omitempty"`
+	Command                 json.RawMessage `json:"command,omitempty"`
+	ServedModel             string          `json:"served_model,omitempty"`
 	MemoryBytes             *int64  `json:"memory_bytes,omitempty"`
 	ExitCode                *int    `json:"exit_code,omitempty"`
 	Crashed                 bool    `json:"crashed"`

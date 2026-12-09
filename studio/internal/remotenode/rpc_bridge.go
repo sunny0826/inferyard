@@ -32,6 +32,7 @@ type PythonRPCBridgeOptions struct {
 	UVPath                 string
 	Env                    []string
 	OnEvent                func(remote.ControlV2Frame)
+	OnExit                 func()
 	ShutdownTimeout        time.Duration
 }
 
@@ -227,11 +228,14 @@ func (b *PythonRPCBridge) readAndWait(proc *bridgeProcess, stdout io.ReadCloser)
 	defer func() {
 		_ = stdout.Close()
 		_ = proc.cmd.Wait()
+		if b.shouldNotifyExit(proc) && b.opts.OnExit != nil {
+			b.opts.OnExit()
+		}
+		b.clearProcIfMatch(proc)
 		proc.finishAll(&remote.RPCError{
 			Code:    "bridge_exited",
 			Message: "python RPC bridge exited before completing request",
 		})
-		b.clearProcIfMatch(proc)
 	}()
 	reader := bufio.NewReaderSize(stdout, 64*1024)
 	for {
@@ -294,6 +298,12 @@ func (b *PythonRPCBridge) awaitCancelledResponse(proc *bridgeProcess, ch <-chan 
 	case <-timer.C:
 	}
 	return nil, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
+}
+
+func (b *PythonRPCBridge) shouldNotifyExit(proc *bridgeProcess) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.proc == proc || b.proc == nil
 }
 
 func (b *PythonRPCBridge) clearProcIfMatch(proc *bridgeProcess) {

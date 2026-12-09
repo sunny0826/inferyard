@@ -66,7 +66,7 @@ func runBridgeHelperProcess() {
 					continue
 				}
 				switch msg.Method {
-				case remote.MethodNodeDownloadList:
+				case remote.MethodReportExport:
 					writeLine(map[string]any{
 						"event": remote.EventDeviceUpdated,
 						"data":  map[string]any{"source": "bridge", "state_dir": stateDir},
@@ -129,7 +129,7 @@ func runBridgeHelperProcess() {
 							"error": map[string]any{"code": "cancelled", "message": "bridge cancelled " + id},
 						})
 					}(msg.ID)
-				case remote.MethodWorkspaceClean:
+				case remote.MethodJobProgress:
 					var p struct {
 						Crash bool `json:"crash"`
 					}
@@ -202,11 +202,11 @@ func TestPythonRPCBridgeRequestErrorEventCancelAndClose(t *testing.T) {
 		PID      int    `json:"pid"`
 		StateDir string `json:"state_dir"`
 	}
-	if err := v2Peer.Call(context.Background(), remote.MethodNodeDownloadList, map[string]any{}, &devRes); err != nil {
-		t.Fatalf("bridged node.download.list failed: %v", err)
+	if err := v2Peer.Call(context.Background(), remote.MethodReportExport, map[string]any{}, &devRes); err != nil {
+		t.Fatalf("bridged report.export failed: %v", err)
 	}
 	if !devRes.OK || devRes.PID <= 0 || devRes.StateDir != h.stateDir || !agent.bridge.IsRunning() {
-		t.Fatalf("unexpected download.list result: %+v running=%v", devRes, agent.bridge.IsRunning())
+		t.Fatalf("unexpected report.export result: %+v running=%v", devRes, agent.bridge.IsRunning())
 	}
 	waitPeerEventName(t, h.events, remote.EventDeviceUpdated)
 
@@ -273,15 +273,15 @@ func TestPythonRPCBridgeRequestErrorEventCancelAndClose(t *testing.T) {
 
 	// 5. Unexpected bridge exit respawns lazily on next call.
 	var crashIgnored map[string]any
-	if err := v2Peer.Call(context.Background(), remote.MethodWorkspaceClean, map[string]any{"crash": true}, &crashIgnored); err == nil {
+	if err := v2Peer.Call(context.Background(), remote.MethodJobProgress, map[string]any{"crash": true}, &crashIgnored); err == nil {
 		t.Fatal("expected crashed bridge call to fail")
 	}
 	var devRes2 struct {
 		OK  bool `json:"ok"`
 		PID int  `json:"pid"`
 	}
-	if err := v2Peer.Call(context.Background(), remote.MethodNodeDownloadList, map[string]any{}, &devRes2); err != nil {
-		t.Fatalf("post-crash respawn node.download.list failed: %v", err)
+	if err := v2Peer.Call(context.Background(), remote.MethodReportExport, map[string]any{}, &devRes2); err != nil {
+		t.Fatalf("post-crash respawn report.export failed: %v", err)
 	}
 	if !devRes2.OK || devRes2.PID == devRes.PID {
 		t.Fatalf("expected respawned bridge with new PID; old=%d new=%d", devRes.PID, devRes2.PID)
