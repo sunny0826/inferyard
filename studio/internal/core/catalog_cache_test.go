@@ -62,6 +62,52 @@ func TestCatalogCacheMutationSafetyAndConcurrency(t *testing.T) {
 		t.Fatalf("mutating Catalog() slice corrupted cache: got %q, want %q", after[0].ID, firstID)
 	}
 
+	var cudaEntry CatalogEntry
+	for _, entry := range Catalog() {
+		if len(entry.RuntimeArchives) > 0 {
+			cudaEntry = entry
+			break
+		}
+	}
+	if cudaEntry.ID == "" {
+		t.Fatal("expected at least one catalog entry with RuntimeArchives")
+	}
+	origBytes := cudaEntry.RuntimeArchives[0].Bytes
+	cudaEntry.RuntimeArchives[0].Bytes = 17
+	if got, ok := CatalogEntryByID(cudaEntry.ID); !ok || got.RuntimeArchives[0].Bytes != origBytes {
+		t.Fatalf("mutating RuntimeArchives corrupted CatalogEntryByID cache: got %d, want %d", got.RuntimeArchives[0].Bytes, origBytes)
+	}
+	if got, ok := CatalogEntryByURL(cudaEntry.URL); !ok || got.RuntimeArchives[0].Bytes != origBytes {
+		t.Fatalf("mutating RuntimeArchives corrupted CatalogEntryByURL cache: got %d, want %d", got.RuntimeArchives[0].Bytes, origBytes)
+	}
+
+	reg := DefaultEngineCatalog()
+	reg.Register(StaticEngineProvider{Family: EngineFamilyCatalog{ID: "temp-custom-family", Name: "Temp"}})
+	reg.Register(StaticEngineProvider{Family: EngineFamilyCatalog{
+		ID:       "llama-cpp",
+		Releases: []EngineRelease{{ID: "temp-injected-release", Version: "99.0"}},
+	}})
+	fresh := DefaultEngineCatalog()
+	if _, ok := fresh.FamilyByID("temp-custom-family"); ok {
+		t.Fatal("Register on DefaultEngineCatalog() leaked new family into shared cache")
+	}
+	llamaFam, ok := fresh.FamilyByID("llama-cpp")
+	if !ok {
+		t.Fatal("missing llama-cpp family in fresh DefaultEngineCatalog()")
+	}
+	for _, rel := range llamaFam.Releases {
+		if rel.ID == "temp-injected-release" {
+			t.Fatal("Register on DefaultEngineCatalog() mutated cached llama-cpp releases")
+		}
+	}
+
+	if vllm, ok := CatalogEntryByID("engine-vllm"); !ok || vllm.Revision != "v0.31.0" {
+		t.Fatalf("engine-vllm Revision = %q (ok=%v), want v0.31.0", vllm.Revision, ok)
+	}
+	if vllmMetal, ok := CatalogEntryByID("engine-vllm-metal"); !ok || vllmMetal.Revision != "v0.31.0" {
+		t.Fatalf("engine-vllm-metal Revision = %q (ok=%v), want v0.31.0", vllmMetal.Revision, ok)
+	}
+
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)

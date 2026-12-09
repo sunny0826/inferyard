@@ -24,10 +24,15 @@ class RunGoTestParallelTests(unittest.TestCase):
                 "TestAlpha",
                 "ok  inferyard/studio/internal/pages 0.1s",
                 "TestAlpha",
+                "Example",
                 "ExampleFoo",
+                "FuzzSeed",
             ]
         )
-        self.assertEqual(runner.parse_listed_tests(raw), ["TestAlpha", "TestZeta"])
+        self.assertEqual(
+            runner.parse_listed_tests(raw),
+            ["Example", "ExampleFoo", "FuzzSeed", "TestAlpha", "TestZeta"],
+        )
 
     def test_shards_are_disjoint_and_exhaustive(self) -> None:
         tests = [f"TestCase{i:03d}" for i in range(233)]

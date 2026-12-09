@@ -9,13 +9,16 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from types import FrameType
 
-TEST_NAME_RE = re.compile(r"^Test\S+$")
+TEST_LIST_PATTERN = "^(Test|Example|Fuzz)"
+TEST_NAME_RE = re.compile(r"^(?:Test|Example|Fuzz)\S*$")
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,49 @@ class BatchResult:
     returncode: int
     elapsed: float
     output: str
+
+
+class ProcessTracker:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._procs: set[subprocess.Popen[str]] = set()
+        self.stop_event = threading.Event()
+        self.interrupted_signal: int | None = None
+
+    def register(self, proc: subprocess.Popen[str]) -> bool:
+        with self._lock:
+            if self.stop_event.is_set():
+                return False
+            self._procs.add(proc)
+            return True
+
+    def unregister(self, proc: subprocess.Popen[str]) -> None:
+        with self._lock:
+            self._procs.discard(proc)
+
+    def terminate_all(self) -> None:
+        self.stop_event.set()
+        with self._lock:
+            procs = list(self._procs)
+        for proc in procs:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+        deadline = time.monotonic() + 2.0
+        for proc in procs:
+            remaining = max(0.0, deadline - time.monotonic())
+            try:
+                proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except OSError:
+                    pass
+            except OSError:
+                pass
 
 
 def parse_shard(raw: str) -> ShardSpec:
@@ -73,6 +119,35 @@ def filter_other_packages(listed: list[str], excluded_import_path: str) -> list[
     return out
 
 
+def run_tracked(
+    cmd: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    tracker: ProcessTracker,
+    capture_output: bool = True,
+) -> tuple[int, str]:
+    if tracker.stop_event.is_set():
+        return 0, ""
+    stdout_pipe = subprocess.PIPE if capture_output else None
+    stderr_pipe = subprocess.STDOUT if capture_output else None
+    proc = subprocess.Popen(
+        cmd, cwd=cwd, env=env, stdout=stdout_pipe, stderr=stderr_pipe, text=True
+    )
+    if not tracker.register(proc):
+        proc.terminate()
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=1.0)
+        return 0, ""
+    try:
+        out, _ = proc.communicate()
+        return proc.returncode, out or ""
+    finally:
+        tracker.unregister(proc)
+
+
 def resolve_package_meta(
     go_bin: str, work_dir: Path, package: str, env: dict[str, str]
 ) -> tuple[str, Path]:
@@ -100,6 +175,7 @@ def run_other_packages(
     race: bool,
     timeout: str,
     env: dict[str, str],
+    tracker: ProcessTracker,
 ) -> int:
     list_proc = subprocess.run(
         [go_bin, "list", *patterns],
@@ -119,27 +195,35 @@ def run_other_packages(
     if race:
         cmd.append("-race")
     cmd.extend([*other_pkgs, "-count=1", "-timeout", timeout])
-    proc = subprocess.run(cmd, cwd=work_dir, env=env, check=False)
-    return proc.returncode
+    rc, _ = run_tracked(cmd, work_dir, env, tracker, capture_output=False)
+    return rc
 
 
 def compile_test_binary(
-    go_bin: str, work_dir: Path, package: str, bin_path: Path, race: bool, env: dict[str, str]
+    go_bin: str,
+    work_dir: Path,
+    package: str,
+    bin_path: Path,
+    race: bool,
+    env: dict[str, str],
+    tracker: ProcessTracker,
 ) -> float:
     started = time.monotonic()
     cmd = [go_bin, "test"]
     if race:
         cmd.append("-race")
     cmd.extend(["-c", "-o", str(bin_path), package])
-    proc = subprocess.run(cmd, cwd=work_dir, env=env, capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(f"compiling {package} test binary failed:\n{proc.stdout}{proc.stderr}")
+    rc, output = run_tracked(cmd, work_dir, env, tracker, capture_output=True)
+    if tracker.interrupted_signal is not None:
+        return time.monotonic() - started
+    if rc != 0:
+        raise RuntimeError(f"compiling {package} test binary failed:\n{output}")
     return time.monotonic() - started
 
 
 def list_tests_from_binary(bin_path: Path, pkg_dir: Path, env: dict[str, str]) -> list[str]:
     proc = subprocess.run(
-        [str(bin_path), "-test.list", "^Test"],
+        [str(bin_path), "-test.list", TEST_LIST_PATTERN],
         cwd=pkg_dir,
         env=env,
         capture_output=True,
@@ -157,9 +241,9 @@ def run_batch(
     tests: tuple[str, ...],
     timeout: str,
     env: dict[str, str],
-    stop_event: threading.Event,
+    tracker: ProcessTracker,
 ) -> BatchResult:
-    if stop_event.is_set():
+    if tracker.stop_event.is_set():
         return BatchResult(tests=tests, returncode=0, elapsed=0.0, output="")
     started = time.monotonic()
     cmd = [
@@ -168,14 +252,13 @@ def run_batch(
         "-test.count=1",
         f"-test.timeout={timeout}",
     ]
-    proc = subprocess.run(cmd, cwd=pkg_dir, env=env, capture_output=True, text=True, check=False)
-    output = f"{proc.stdout}{proc.stderr}"
-    returncode = proc.returncode
-    if returncode == 0 and "testing: warning: no tests to run" in output:
-        returncode = 1
-        output = f"{output}\nERROR: test batch matched zero tests: {', '.join(tests)}\n"
-    if returncode != 0:
-        stop_event.set()
+    returncode, output = run_tracked(cmd, pkg_dir, env, tracker, capture_output=True)
+    if tracker.interrupted_signal is None:
+        if returncode == 0 and "testing: warning: no tests to run" in output:
+            returncode = 1
+            output = f"{output}\nERROR: test batch matched zero tests: {', '.join(tests)}\n"
+        if returncode != 0:
+            tracker.stop_event.set()
     return BatchResult(
         tests=tests, returncode=returncode, elapsed=time.monotonic() - started, output=output
     )
@@ -188,12 +271,12 @@ def execute_batches(
     workers: int,
     timeout: str,
     env: dict[str, str],
+    tracker: ProcessTracker,
 ) -> list[BatchResult]:
-    stop_event = threading.Event()
     failures: list[BatchResult] = []
     with ThreadPoolExecutor(max_workers=min(workers, len(batches))) as pool:
         futures = [
-            pool.submit(run_batch, bin_path, pkg_dir, batch, timeout, env, stop_event)
+            pool.submit(run_batch, bin_path, pkg_dir, batch, timeout, env, tracker)
             for batch in batches
         ]
         for fut in as_completed(futures):
@@ -201,6 +284,30 @@ def execute_batches(
             if res.returncode != 0:
                 failures.append(res)
     return failures
+
+
+def install_signal_handlers(tracker: ProcessTracker) -> dict[int, signal.Handlers]:
+    previous: dict[int, signal.Handlers] = {}
+
+    def _handle(signum: int, _frame: FrameType | None) -> None:
+        tracker.interrupted_signal = signum
+        tracker.terminate_all()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            previous[sig] = signal.getsignal(sig)
+            signal.signal(sig, _handle)
+        except (OSError, ValueError):
+            pass
+    return previous
+
+
+def restore_signal_handlers(previous: dict[int, signal.Handlers]) -> None:
+    for sig, handler in previous.items():
+        try:
+            signal.signal(sig, handler)
+        except (OSError, ValueError):
+            pass
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -231,33 +338,46 @@ def main(argv: list[str] | None = None) -> int:
     if args.race:
         env["CGO_ENABLED"] = "1"
 
+    tracker = ProcessTracker()
+    prev_handlers = install_signal_handlers(tracker)
     total_started = time.monotonic()
-    import_path, pkg_dir = resolve_package_meta(args.go_bin, work_dir, args.package, env)
-    if args.also_test:
-        other_rc = run_other_packages(
-            args.go_bin, work_dir, args.also_test, import_path, args.race, args.timeout, env
-        )
-        if other_rc != 0:
-            return other_rc
-
-    bin_name = "pkg.test.exe" if os.name == "nt" else "pkg.test"
-    with tempfile.TemporaryDirectory(prefix="go-test-par-") as tmpdir:
-        bin_path = Path(tmpdir) / bin_name
-        compile_sec = compile_test_binary(
-            args.go_bin, work_dir, args.package, bin_path, args.race, env
-        )
-        all_tests = list_tests_from_binary(bin_path, pkg_dir, env)
-        selected = select_shard(all_tests, shard)
-        if not selected:
-            print(
-                f"ERROR: empty test shard {shard.index}/{shard.total} for {args.package}",
-                file=sys.stderr,
+    try:
+        import_path, pkg_dir = resolve_package_meta(args.go_bin, work_dir, args.package, env)
+        if args.also_test:
+            other_rc = run_other_packages(
+                args.go_bin, work_dir, args.also_test, import_path, args.race, args.timeout, env, tracker
             )
-            return 1
-        batches = build_batches(selected, args.batch_size)
-        run_started = time.monotonic()
-        failures = execute_batches(bin_path, pkg_dir, batches, workers, args.timeout, env)
-        run_sec = time.monotonic() - run_started
+            if tracker.interrupted_signal is not None:
+                return 128 + tracker.interrupted_signal
+            if other_rc != 0:
+                return other_rc
+
+        bin_name = "pkg.test.exe" if os.name == "nt" else "pkg.test"
+        with tempfile.TemporaryDirectory(prefix="go-test-par-") as tmpdir:
+            bin_path = Path(tmpdir) / bin_name
+            compile_sec = compile_test_binary(
+                args.go_bin, work_dir, args.package, bin_path, args.race, env, tracker
+            )
+            if tracker.interrupted_signal is not None:
+                return 128 + tracker.interrupted_signal
+            all_tests = list_tests_from_binary(bin_path, pkg_dir, env)
+            selected = select_shard(all_tests, shard)
+            if not selected:
+                print(
+                    f"ERROR: empty test shard {shard.index}/{shard.total} for {args.package}",
+                    file=sys.stderr,
+                )
+                return 1
+            batches = build_batches(selected, args.batch_size)
+            run_started = time.monotonic()
+            failures = execute_batches(bin_path, pkg_dir, batches, workers, args.timeout, env, tracker)
+            run_sec = time.monotonic() - run_started
+    finally:
+        tracker.terminate_all()
+        restore_signal_handlers(prev_handlers)
+
+    if tracker.interrupted_signal is not None:
+        return 128 + tracker.interrupted_signal
 
     if failures:
         race_flag = " -race" if args.race else ""

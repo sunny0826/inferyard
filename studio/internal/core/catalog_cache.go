@@ -1,6 +1,7 @@
 package core
 
 import (
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -93,8 +94,28 @@ func cachedCatalogSnapshot() *catalogSnapshot {
 	return snap
 }
 
+func cloneCatalogEntry(entry CatalogEntry) CatalogEntry {
+	if len(entry.RuntimeArchives) > 0 {
+		entry.RuntimeArchives = slices.Clone(entry.RuntimeArchives)
+	}
+	return entry
+}
+
 func cachedCatalogEntriesClone() []CatalogEntry {
-	return slices.Clone(cachedCatalogSnapshot().entries)
+	out := slices.Clone(cachedCatalogSnapshot().entries)
+	for i := range out {
+		if len(out[i].RuntimeArchives) > 0 {
+			out[i].RuntimeArchives = slices.Clone(out[i].RuntimeArchives)
+		}
+	}
+	return out
+}
+
+func cloneEngineRegistryShell(reg *EngineCatalogRegistry) *EngineCatalogRegistry {
+	return &EngineCatalogRegistry{
+		order:    slices.Clone(reg.order),
+		families: maps.Clone(reg.families),
+	}
 }
 
 func cachedDefaultEngineCatalog() *EngineCatalogRegistry {
@@ -102,7 +123,7 @@ func cachedDefaultEngineCatalog() *EngineCatalogRegistry {
 	engineCatalogCacheMu.RLock()
 	if reg, ok := engineCatalogCache[locale]; ok {
 		engineCatalogCacheMu.RUnlock()
-		return reg
+		return cloneEngineRegistryShell(reg)
 	}
 	engineCatalogCacheMu.RUnlock()
 
@@ -115,5 +136,5 @@ func cachedDefaultEngineCatalog() *EngineCatalogRegistry {
 		engineCatalogCache[locale] = reg
 	}
 	engineCatalogCacheMu.Unlock()
-	return reg
+	return cloneEngineRegistryShell(reg)
 }

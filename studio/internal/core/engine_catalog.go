@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/l10n"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -109,19 +110,25 @@ func (r *EngineCatalogRegistry) Register(provider EngineCatalogProvider) {
 	existing.ReleasesURL = cmp.Or(existing.ReleasesURL, incoming.ReleasesURL)
 	existing.SupportsWizard = existing.SupportsWizard || incoming.SupportsWizard
 	existing.ExternalApp = existing.ExternalApp || incoming.ExternalApp
-	for _, rel := range incoming.Releases {
+	existing.Releases = mergeEngineReleases(existing.Releases, incoming.Releases)
+	r.families[incoming.ID] = existing
+}
+
+func mergeEngineReleases(existing, incoming []EngineRelease) []EngineRelease {
+	out := slices.Clone(existing)
+	for _, rel := range incoming {
 		replaced := false
-		for i := range existing.Releases {
-			if existing.Releases[i].ID == rel.ID && rel.ID != "" {
-				existing.Releases[i], replaced = rel, true
+		for i := range out {
+			if out[i].ID == rel.ID && rel.ID != "" {
+				out[i], replaced = rel, true
 				break
 			}
 		}
 		if !replaced {
-			existing.Releases = append(existing.Releases, rel)
+			out = append(out, rel)
 		}
 	}
-	r.families[incoming.ID] = existing
+	return out
 }
 
 func (r *EngineCatalogRegistry) Families() []EngineFamilyCatalog {

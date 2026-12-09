@@ -148,10 +148,40 @@ jobs:
           done
           exit "$rc"
 
+  nocgo-unit:
+    name: studio fast nocgo (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: python,uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+      - name: Fast Studio Go unit tests (CGO_ENABLED=0)
+        shell: bash
+        run: >-
+          mise exec -- python3 studio/scripts/run_go_test_parallel.py
+          --dir studio
+          --package ./internal/pages
+          --also-test .
+          --also-test ./internal/...
+
   pages-race:
     name: studio pages race (ubuntu-24.04, shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       MISE_DISABLE_TOOLS: python,uv
     strategy:

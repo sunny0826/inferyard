@@ -71,7 +71,10 @@ func Catalog() []CatalogEntry { return cachedCatalogEntriesClone() }
 
 func CatalogEntryByID(id string) (CatalogEntry, bool) {
 	entry, ok := cachedCatalogSnapshot().byID[id]
-	return entry, ok
+	if !ok {
+		return CatalogEntry{}, false
+	}
+	return cloneCatalogEntry(entry), true
 }
 
 func CatalogEntryByURL(u string) (CatalogEntry, bool) {
@@ -79,7 +82,10 @@ func CatalogEntryByURL(u string) (CatalogEntry, bool) {
 		return CatalogEntry{}, false
 	}
 	entry, ok := cachedCatalogSnapshot().byURL[u]
-	return entry, ok
+	if !ok {
+		return CatalogEntry{}, false
+	}
+	return cloneCatalogEntry(entry), true
 }
 
 func CatalogEngineForPlatform(goos, goarch string) string {
