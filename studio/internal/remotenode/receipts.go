@@ -144,6 +144,19 @@ func (s *ReceiptStore) Refresh() []ServiceRecord {
 	return s.ListServices()
 }
 
+// GetService reads a single service receipt by serviceID and reconciles its live status.
+func (s *ReceiptStore) GetService(serviceID string) (ServiceRecord, error) {
+	id := strings.TrimSpace(serviceID)
+	if !validServiceID(id) {
+		return ServiceRecord{}, ErrServiceNotFound
+	}
+	_, rec, err := s.readServiceReceipt(id)
+	if err != nil {
+		return ServiceRecord{}, err
+	}
+	return s.reconcileLiveStatus(rec), nil
+}
+
 // AllowsTunnelPort reports whether port may be dialed over a reverse tunnel:
 // true if port is in allowed_tunnel_ports or belongs to a verified-alive adopted service.
 func (s *ReceiptStore) AllowsTunnelPort(port int, serviceID string) bool {

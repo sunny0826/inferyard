@@ -66,7 +66,7 @@ func runBridgeHelperProcess() {
 					continue
 				}
 				switch msg.Method {
-				case remote.MethodNodeDeviceCheck:
+				case remote.MethodNodeDownloadList:
 					writeLine(map[string]any{
 						"event": remote.EventDeviceUpdated,
 						"data":  map[string]any{"source": "bridge", "state_dir": stateDir},
@@ -79,7 +79,7 @@ func runBridgeHelperProcess() {
 							"state_dir": stateDir,
 						},
 					})
-				case remote.MethodNodeAssetsScan:
+				case remote.MethodJobList:
 					writeLine(map[string]any{
 						"id": msg.ID,
 						"error": map[string]any{
@@ -202,17 +202,17 @@ func TestPythonRPCBridgeRequestErrorEventCancelAndClose(t *testing.T) {
 		PID      int    `json:"pid"`
 		StateDir string `json:"state_dir"`
 	}
-	if err := v2Peer.Call(context.Background(), remote.MethodNodeDeviceCheck, map[string]any{}, &devRes); err != nil {
-		t.Fatalf("bridged node.device_check failed: %v", err)
+	if err := v2Peer.Call(context.Background(), remote.MethodNodeDownloadList, map[string]any{}, &devRes); err != nil {
+		t.Fatalf("bridged node.download.list failed: %v", err)
 	}
 	if !devRes.OK || devRes.PID <= 0 || devRes.StateDir != h.stateDir || !agent.bridge.IsRunning() {
-		t.Fatalf("unexpected device_check result: %+v running=%v", devRes, agent.bridge.IsRunning())
+		t.Fatalf("unexpected download.list result: %+v running=%v", devRes, agent.bridge.IsRunning())
 	}
 	waitPeerEventName(t, h.events, remote.EventDeviceUpdated)
 
 	// 2. Structured RPC error propagation including details.
 	var scanIgnored map[string]any
-	scanErr := v2Peer.Call(context.Background(), remote.MethodNodeAssetsScan, map[string]any{}, &scanIgnored)
+	scanErr := v2Peer.Call(context.Background(), remote.MethodJobList, map[string]any{}, &scanIgnored)
 	var rpcErr *remote.RPCError
 	if !errors.As(scanErr, &rpcErr) || rpcErr.Code != "scan_failed" || rpcErr.Details["reason"] != "disk_offline" {
 		t.Fatalf("expected structured scan_failed RPCError, got %v", scanErr)
@@ -280,8 +280,8 @@ func TestPythonRPCBridgeRequestErrorEventCancelAndClose(t *testing.T) {
 		OK  bool `json:"ok"`
 		PID int  `json:"pid"`
 	}
-	if err := v2Peer.Call(context.Background(), remote.MethodNodeDeviceCheck, map[string]any{}, &devRes2); err != nil {
-		t.Fatalf("post-crash respawn node.device_check failed: %v", err)
+	if err := v2Peer.Call(context.Background(), remote.MethodNodeDownloadList, map[string]any{}, &devRes2); err != nil {
+		t.Fatalf("post-crash respawn node.download.list failed: %v", err)
 	}
 	if !devRes2.OK || devRes2.PID == devRes.PID {
 		t.Fatalf("expected respawned bridge with new PID; old=%d new=%d", devRes.PID, devRes2.PID)
