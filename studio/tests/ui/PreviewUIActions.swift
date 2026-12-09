@@ -11,7 +11,10 @@ extension PreviewUITests {
         let list = app.scrollViews["模拟场景列表"]
         for attempt in 0..<3 {
             if !list.exists { trigger.click() }
-            expectExists(list, timeout: 5)
+            if !poll(timeout: 2.0, condition: { list.exists }) {
+                if attempt < 2 { continue }
+                expectExists(list, timeout: 3)
+            }
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
             let option = list.staticTexts[label].firstMatch
             var clicked = false

@@ -8,7 +8,18 @@ import (
 	"flag"
 	"strings"
 	"testing"
+
+	"inferyard/studio/internal/core"
 )
+
+func TestReleaseIgnoresDevelopmentHostStateEnv(t *testing.T) {
+	t.Setenv("INFERYARD_DEV_HOST_STATE_PATH", "/tmp/isolated-host-state.json")
+	var opts core.Options
+	applyDevelopmentOptions(&opts)
+	if opts.HostStatePath != "" {
+		t.Fatalf("release unexpectedly honored INFERYARD_DEV_HOST_STATE_PATH: %q", opts.HostStatePath)
+	}
+}
 
 func TestReleaseDoesNotExposeDevelopmentFlags(t *testing.T) {
 	var help bytes.Buffer

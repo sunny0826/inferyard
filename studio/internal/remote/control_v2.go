@@ -232,7 +232,7 @@ func (h *hub) attachDirectControlV2(attach controlV2Attach) {
 	peer.run()
 }
 
-const supersededFlushTimeout = 2 * time.Second
+const supersededFlushTimeout = 250 * time.Millisecond
 
 func notifyAndCloseSupersededPeer(previous controlPeer) {
 	prevV2, ok := previous.(*controlV2Peer)

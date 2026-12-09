@@ -195,9 +195,9 @@ func TestDarwinVLLMUpdateAlignsLaggingMetalAndReleaseListFallback(t *testing.T) 
 
 	t.Run("vllm ahead of vllm-metal aligns to lagging tag", func(t *testing.T) {
 		exactRoutes := map[string]any{
-			"/repos/vllm-project/vllm/releases/latest":        map[string]any{"tag_name": "v0.35.0", "assets": []any{v35Core}},
-			"/repos/vllm-project/vllm-metal/releases/latest":  map[string]any{"tag_name": "v0.34.0", "assets": []any{v34Metal}},
-			"/repos/vllm-project/vllm/releases/tags/v0.34.0":  map[string]any{"tag_name": "v0.34.0", "assets": []any{v34Core}},
+			"/repos/vllm-project/vllm/releases/latest":       map[string]any{"tag_name": "v0.35.0", "assets": []any{v35Core}},
+			"/repos/vllm-project/vllm-metal/releases/latest": map[string]any{"tag_name": "v0.34.0", "assets": []any{v34Metal}},
+			"/repos/vllm-project/vllm/releases/tags/v0.34.0": map[string]any{"tag_name": "v0.34.0", "assets": []any{v34Core}},
 		}
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if body, ok := exactRoutes[r.URL.Path]; ok {
