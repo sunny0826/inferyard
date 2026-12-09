@@ -307,8 +307,77 @@ type catalogModelCardOpts struct {
 	onDetails, renderDownloadAction func()
 }
 
-func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardOpts) {
+func renderCatalogModelCardHeader(c *ui.Context, opts catalogModelCardOpts, title, sizeText string) {
 	t, entry := tokens(c), opts.entry
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+		modelIconBox(c, title+" "+entry.ID+" "+entry.URL, 36, modelCardInnerRadius(t))
+		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Transition(sizeHeightTransition(c)).Children(func() {
+			titleNatW, _ := c.MeasureText(0, ui.Span{Text: title, Size: t.Type.Body, Weight: 700})
+			hWrapCenter(c, 6, func() {
+				titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
+					Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
+				studioTooltipIfTruncated(c, titleEl, title, title, t.Type.Body, true)
+				if opts.fitText != "" {
+					inlineBadge(c, opts.fitText, opts.fitKind, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				}
+				if opts.downloaded {
+					inlineBadge(c, tr(c, "downloads.metric.downloaded"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				} else if opts.downloading {
+					inlineBadge(c, tr(c, "common.state.downloading"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				}
+			}).FillWidth().MinWidth(0)
+			specParts := nonEmptyStrings(entry.Parameters, entry.Quantization)
+			if entry.RecommendedContext > 0 {
+				specParts = append(specParts, starterContextShort(entry.RecommendedContext))
+			}
+			if entry.MinRAMBytes > 0 {
+				specParts = append(specParts, tr(c, "models.card.metric.ram")+" "+formatDownloadBytes(entry.MinRAMBytes))
+			}
+			renderModelCardSpecRow(c, core.ModelFormatLabel(modelCatalogFormat(entry)), specParts)
+		})
+		ui.Text(c, sizeText).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
+			TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
+	})
+}
+
+func (s *viewState) renderCatalogModelCardFooter(c *ui.Context, opts catalogModelCardOpts, title, repoSlug string) {
+	t, entry := tokens(c), opts.entry
+	vStack(c, t.Density.Row, func() {
+		cardDivider(c)
+		hWrapCenter(c, t.Density.Row, func() {
+			ui.Row(c).Grow(1).MinWidth(140).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				s.modelCardHomepageButtons(c, title, opts.homepages)
+				if opts.otherHost {
+					platText := core.PlatformLabel(entry.Platform)
+					platEl := tertiaryCaption(c, platText).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, platEl, platText, platText, t.Type.Caption, false)
+				} else {
+					hCenter(c, 5, func() {
+						renderBrandEngineIcon(c, entry.Family, 12, t.Color.FgSecondary)
+						engText := modelCatalogEngineLabel(entry)
+						engEl := secondaryCaption(c, engText).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, engEl, engText, engText, t.Type.Caption, false)
+					}).MinWidth(0).Shrink(0)
+				}
+				if repoSlug != "" {
+					displayedSlug := "· " + repoSlug
+					slugEl := ui.Text(c, displayedSlug).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, slugEl, displayedSlug, repoSlug, t.Type.ShellDetail, false)
+				}
+			})
+			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
+				cardGhostIconButton(c, remixicon.Info, tr(c, "downloads.models.details_urls")).
+					Label(trf(c, "downloads.models.details_label", "id", entry.ID)).OnClick(opts.onDetails)
+				if opts.renderDownloadAction != nil {
+					opts.renderDownloadAction()
+				}
+			})
+		}).FillWidth().MinWidth(0)
+	})
+}
+
+func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardOpts) {
+	entry := opts.entry
 	title := modelCatalogTitle(entry)
 	sizeText := pick(entry.Bytes > 0, catalogHumanSize(entry.Bytes), tr(c, "downloads.models.dir_weights"))
 	repoSlug := ""
@@ -316,68 +385,9 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 		repoSlug = modelCatalogRepoSlug(opts.homepages[0].URL)
 	}
 	modelCardShellLabeled(c, opts.key, title, opts.selected, func() {
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
-			modelIconBox(c, title+" "+entry.ID+" "+entry.URL, 36, modelCardInnerRadius(t))
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Transition(sizeHeightTransition(c)).Children(func() {
-				titleNatW, _ := c.MeasureText(0, ui.Span{Text: title, Size: t.Type.Body, Weight: 700})
-				hWrapCenter(c, 6, func() {
-					titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
-						Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
-					studioTooltipIfTruncated(c, titleEl, title, title, t.Type.Body, true)
-					if opts.fitText != "" {
-						inlineBadge(c, opts.fitText, opts.fitKind, badgeOptions{Style: badgeSoft, Size: sizeSM})
-					}
-					if opts.downloaded {
-						inlineBadge(c, tr(c, "downloads.metric.downloaded"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
-					} else if opts.downloading {
-						inlineBadge(c, tr(c, "common.state.downloading"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
-					}
-				}).FillWidth().MinWidth(0)
-				specParts := nonEmptyStrings(entry.Parameters, entry.Quantization)
-				if entry.RecommendedContext > 0 {
-					specParts = append(specParts, starterContextShort(entry.RecommendedContext))
-				}
-				if entry.MinRAMBytes > 0 {
-					specParts = append(specParts, tr(c, "models.card.metric.ram")+" "+formatDownloadBytes(entry.MinRAMBytes))
-				}
-				renderModelCardSpecRow(c, core.ModelFormatLabel(modelCatalogFormat(entry)), specParts)
-			})
-			ui.Text(c, sizeText).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
-				TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
-		})
+		renderCatalogModelCardHeader(c, opts, title, sizeText)
 		modelCardSummarySlot(c, entry.Summary, false)
 		ui.Spacer(c)
-		vStack(c, t.Density.Row, func() {
-			cardDivider(c)
-			hWrapCenter(c, t.Density.Row, func() {
-				ui.Row(c).Grow(1).MinWidth(140).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					s.modelCardHomepageButtons(c, title, opts.homepages)
-					if opts.otherHost {
-						platText := core.PlatformLabel(entry.Platform)
-						platEl := tertiaryCaption(c, platText).MinWidth(0).SingleLine()
-						studioTooltipIfTruncated(c, platEl, platText, platText, t.Type.Caption, false)
-					} else {
-						hCenter(c, 5, func() {
-							renderBrandEngineIcon(c, entry.Family, 12, t.Color.FgSecondary)
-							engText := modelCatalogEngineLabel(entry)
-							engEl := secondaryCaption(c, engText).MinWidth(0).SingleLine()
-							studioTooltipIfTruncated(c, engEl, engText, engText, t.Type.Caption, false)
-						}).MinWidth(0).Shrink(0)
-					}
-					if repoSlug != "" {
-						displayedSlug := "· " + repoSlug
-						slugEl := ui.Text(c, displayedSlug).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-						studioTooltipIfTruncated(c, slugEl, displayedSlug, repoSlug, t.Type.ShellDetail, false)
-					}
-				})
-				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
-					cardGhostIconButton(c, remixicon.Info, tr(c, "downloads.models.details_urls")).
-						Label(trf(c, "downloads.models.details_label", "id", entry.ID)).OnClick(opts.onDetails)
-					if opts.renderDownloadAction != nil {
-						opts.renderDownloadAction()
-					}
-				})
-			}).FillWidth().MinWidth(0)
-		})
+		s.renderCatalogModelCardFooter(c, opts, title, repoSlug)
 	})
 }

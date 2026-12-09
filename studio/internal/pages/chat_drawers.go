@@ -57,25 +57,18 @@ func (s *viewState) renderChatHistoryDrawer(c *ui.Context) {
 	})
 }
 
-func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, targets []chatTarget) {
-	t := tokens(c)
-	active := sess.ID == s.chat.activeSessionID
-	title := s.chatSessionTitle(c, sess)
+type chatHistoryRowInfo struct {
+	title, targetModel, turnsAndTime, fullMeta string
+	active                                     bool
+}
+
+func (s *viewState) chatHistoryRowInfo(c *ui.Context, sess core.ChatSession, targets []chatTarget) chatHistoryRowInfo {
 	targetModel := ""
 	for _, tgt := range targets {
 		if tgt.ID == sess.TargetID {
 			targetModel = tgt.ModelName
 			break
 		}
-	}
-	row := ui.Row(c.Key("chat-sess-"+sess.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control)
-	if active {
-		row.Background(t.Color.AccentSelection)
-	} else if row.Pressed() {
-		row.Background(t.Color.SurfacePressed)
-	} else if row.Hovered() {
-		row.Background(t.Color.SurfaceHover)
 	}
 	turnsAndTimeParts := make([]string, 0, 2)
 	turnsAndTimeParts = append(turnsAndTimeParts, trf(c, "chat.history.turns", "count", len(sess.Messages)))
@@ -87,43 +80,67 @@ func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, t
 	if targetModel != "" {
 		fullMeta = targetModel + " · " + turnsAndTime
 	}
-	ariaLabel := title + " · " + fullMeta
+	return chatHistoryRowInfo{
+		title:        s.chatSessionTitle(c, sess),
+		targetModel:  targetModel,
+		turnsAndTime: turnsAndTime,
+		fullMeta:     fullMeta,
+		active:       sess.ID == s.chat.activeSessionID,
+	}
+}
 
-	row.Children(func() {
-		selectBtn := ui.Column(c.Key("chat-sess-open-"+sess.ID)).Grow(1).MinWidth(0).Gap(3).
-			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(ariaLabel)
-		if selectBtn.Clicked() {
-			s.chatSelectSession(sess.ID)
+func (s *viewState) renderChatHistorySelectButton(c *ui.Context, sessID string, info chatHistoryRowInfo) {
+	t := tokens(c)
+	selectBtn := ui.Column(c.Key("chat-sess-open-" + sessID)).Grow(1).MinWidth(0).Gap(3).
+		Role(ui.RoleButton).Focusable().AccessSelected(info.active).Label(info.title + " · " + info.fullMeta)
+	if selectBtn.Clicked() {
+		s.chatSelectSession(sessID)
+	}
+	var titleEl, modelEl ui.Element
+	selectBtn.Children(func() {
+		titleEl = ui.Text(c, info.title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
+		if info.active {
+			titleEl.FontWeight(600)
 		}
-		var titleEl, modelEl ui.Element
-		selectBtn.Children(func() {
-			titleEl = ui.Text(c, title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
-			if active {
-				titleEl.FontWeight(600)
+		hRow(c, t.Density.Tight, func() {
+			if info.targetModel != "" {
+				modelEl = ui.Text(c, info.targetModel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			}
-			hRow(c, t.Density.Tight, func() {
-				if targetModel != "" {
-					modelEl = ui.Text(c, targetModel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-				}
-				ui.Text(c, turnsAndTime).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
-					TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
-			}).MinWidth(0)
+			ui.Text(c, info.turnsAndTime).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
+				TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
+		}).MinWidth(0)
+	})
+	if design.ElementTextTruncated(c, titleEl, info.title, info.title, t.Type.Body, pick(info.active, 600, 400)) ||
+		(modelEl.Valid() && design.ElementTextTruncated(c, modelEl, info.targetModel, info.targetModel, t.Type.ShellLabel, 400)) {
+		fullTip := info.title + "\n" + info.fullMeta
+		selectBtn.Description(fullTip)
+		design.TooltipVisualStyled(c, selectBtn, fullTip, design.TooltipStyleOptions{
+			FontSize:   t.Type.Caption,
+			AlignStart: true,
+			ShowArrow:  true,
 		})
-		if design.ElementTextTruncated(c, titleEl, title, title, t.Type.Body, pick(active, 600, 400)) ||
-			(modelEl.Valid() && design.ElementTextTruncated(c, modelEl, targetModel, targetModel, t.Type.ShellLabel, 400)) {
-			fullTip := title + "\n" + fullMeta
-			selectBtn.Description(fullTip)
-			design.TooltipVisualStyled(c, selectBtn, fullTip, design.TooltipStyleOptions{
-				FontSize:   t.Type.Caption,
-				AlignStart: true,
-				ShowArrow:  true,
-			})
-		}
+	}
+}
+
+func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, targets []chatTarget) {
+	t := tokens(c)
+	info := s.chatHistoryRowInfo(c, sess, targets)
+	row := ui.Row(c.Key("chat-sess-"+sess.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control)
+	if info.active {
+		row.Background(t.Color.AccentSelection)
+	} else if row.Pressed() {
+		row.Background(t.Color.SurfacePressed)
+	} else if row.Hovered() {
+		row.Background(t.Color.SurfaceHover)
+	}
+	row.Children(func() {
+		s.renderChatHistorySelectButton(c, sess.ID, info)
 		if s.chat.streamingSessionID == sess.ID && s.chatIsStreaming() {
 			dotLoader(c, dots.PatternTyping, 12, t.Color.Accent, tr(c, "chat.status.streaming"))
 		}
 		delBtn := cardGhostIconButton(c, remixicon.Trash, tr(c, "chat.history.delete"))
-		delBtn.Label(tr(c, "chat.history.delete") + " · " + title)
+		delBtn.Label(tr(c, "chat.history.delete") + " · " + info.title)
 		if delBtn.Clicked() {
 			s.chatDeleteSession(sess.ID)
 		}

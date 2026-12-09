@@ -251,7 +251,10 @@ func (s *viewState) renderEnvStepChip(c *ui.Context, step core.SetupStep) {
 		}
 	})
 	if summary != "" {
-		tooltipOnParentIfAnyTruncated(c, pill, labelEl, label, t.Type.Caption, weight, sumEl, summary, t.Type.Caption, 400)
+		tooltipOnParentIfAnyTruncated(c, pill,
+			truncatedTextCandidate{el: labelEl, text: label, size: t.Type.Caption, weight: weight},
+			truncatedTextCandidate{el: sumEl, text: summary, size: t.Type.Caption, weight: 400},
+		)
 	} else {
 		tooltipOnParentIfTruncated(c, pill, labelEl, label, t.Type.Caption, weight)
 	}

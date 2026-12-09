@@ -197,8 +197,114 @@ func (s *viewState) updateChangelogCard(c *ui.Context, st core.UpdateState) {
 	})
 }
 
+func updateCanSelfUpdateRelease(st core.UpdateState) bool {
+	return st.CanSelfUpdate && st.Release != nil && st.Release.AssetURL != "" && st.Release.ChecksumsURL != ""
+}
+
+func updateStateShowsWorkloads(st core.UpdateState, workloads core.UpdateActiveWorkloads) bool {
+	if !workloads.Any() {
+		return false
+	}
+	switch st.State {
+	case core.UpdateAvailable, core.UpdateDownloading, core.UpdateVerifying, core.UpdateReadyToApply:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *viewState) renderUpdateReadyApplyButton(c *ui.Context, stopAndInstall bool) {
+	label := tr(c, pick(stopAndInstall, "update.action.stop_and_install", "update.action.update_and_restart"))
+	variant := pick(stopAndInstall, components.ButtonGhost, components.ButtonPrimary)
+	btn := morphingLabelButton(c, "update-apply-btn", variant, sizeMD, label).Disabled(s.updateRPCBusy)
+	if stopAndInstall {
+		applyUpdateDangerFace(c, btn)
+	}
+	btn.OnClick(func() { s.triggerUpdateApply(stopAndInstall) })
+}
+
+func (s *viewState) renderUpdateDialogFooter(c *ui.Context, st core.UpdateState, workloads core.UpdateActiveWorkloads) {
+	closeBtn := func() { button(c, tr(c, "common.close")).OnClick(func() { s.updateDialogOpen = false }) }
+	switch st.State {
+	case core.UpdateIdle, core.UpdateUpToDate:
+		closeBtn()
+		updateExternalButton(c, tr(c, "update.prompt.view_changelog")).OnClick(func() { s.openUpdateURL(c, core.DefaultReleasesURL) })
+		primaryButton(c, tr(c, "update.action.check")).Disabled(s.updateRPCBusy).OnClick(s.triggerUpdateCheck)
+	case core.UpdateChecking:
+		closeBtn()
+	case core.UpdateAvailable:
+		closeBtn()
+		if updateCanSelfUpdateRelease(st) {
+			primaryButton(c, tr(c, "update.action.update_now")).OnClick(s.triggerUpdateStart)
+		}
+	case core.UpdateDownloading:
+		button(c, tr(c, "common.action.cancel_download")).OnClick(s.triggerUpdateCancel)
+		closeBtn()
+	case core.UpdateVerifying:
+		button(c, tr(c, "common.cancel")).OnClick(s.triggerUpdateCancel)
+	case core.UpdateReadyToApply:
+		button(c, tr(c, "update.action.later")).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
+		s.renderUpdateReadyApplyButton(c, workloads.Any())
+	case core.UpdateError:
+		if st.FallbackPath != "" {
+			outlineButton(c, tr(c, "update.action.open_package")).OnClick(func() { s.openUpdatePath(st.FallbackPath) })
+		}
+		closeBtn()
+		primaryButton(c, tr(c, "common.retry")).Disabled(s.updateRPCBusy).OnClick(s.triggerUpdateRetry)
+	}
+}
+
+func renderUpdateDialogHeader(c *ui.Context, st core.UpdateState, title string) {
+	t := tokens(c)
+	hRow(c, t.Density.Row, func() {
+		ui.Box(c).Size(18, 18).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
+				dotMatrix(c, dotMatrixOptions{
+					Key: "update-dialog-status-dots", Pattern: pat, Lattice: dots.LatticeCircle,
+					Size: 18, Grid: dotStatusGrid(18), Color: dotCol, Value: val,
+					Enter: true, Morph: dots.MorphFly, Decorative: true,
+				})
+			}
+		})
+		titleEl := heading(c, title, 2).Grow(1).MinWidth(0).SingleLine()
+		studioTooltipIfTruncated(c, titleEl, title, title, t.Type.CardTitle, true)
+		curVer := "v" + strings.TrimPrefix(st.CurrentVersion, "v")
+		if st.Release != nil {
+			smBadge(c, curVer+" → v"+st.Release.Version, stateActive, badgeSoft)
+		} else {
+			smBadge(c, curVer, stateNeutral, badgeSoft)
+		}
+	}).MinWidth(0)
+}
+
+func renderUpdateDialogStateBody(c *ui.Context, st core.UpdateState) {
+	t := tokens(c)
+	switch st.State {
+	case core.UpdateIdle, core.UpdateUpToDate:
+		prettyText(c, tr(c, pick(st.State == core.UpdateUpToDate, "update.dialog.up_to_date_msg", "update.dialog.idle_msg"))).TextColor(t.Color.FgSecondary)
+	case core.UpdateChecking:
+		progressBar(c, -1, tr(c, "update.progress.checking"))
+		prettyText(c, tr(c, "update.dialog.checking_msg")).TextColor(t.Color.FgSecondary)
+	case core.UpdateAvailable:
+		if !st.CanSelfUpdate && st.SelfUpdateBlock != "" {
+			compactNotice(c, stateInfo, st.SelfUpdateBlock)
+		}
+	case core.UpdateDownloading:
+		progressBar(c, progressValue(st.DownloadedBytes, st.TotalBytes), tr(c, "update.progress.downloading"))
+		captionNum(c, formatUpdateProgress(st))
+	case core.UpdateVerifying:
+		progressBar(c, -1, tr(c, "update.progress.verifying"))
+		secondaryCaption(c, tr(c, "update.dialog.verifying_msg"))
+	case core.UpdateApplying:
+		progressBar(c, -1, tr(c, "update.progress.applying"))
+		secondaryCaption(c, tr(c, "update.status.applying"))
+	case core.UpdateError:
+		compactNotice(c, stateDanger, cmp.Or(st.ErrorMessage, tr(c, "update.dialog.error_fallback")))
+	}
+}
+
 func (s *viewState) updateDialog(c *ui.Context) {
-	st, t, loc := s.currentUpdateState(), tokens(c), contextLocale(c)
+	st, loc := s.currentUpdateState(), contextLocale(c)
 	title := tr(c, "update.title")
 	c.Key("update-dialog")
 	studioDialog(c, &s.updateDialogOpen, components.DialogOptions{
@@ -208,96 +314,18 @@ func (s *viewState) updateDialog(c *ui.Context) {
 	}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(125)).MaxWidthPercent(92)
 		workloads := s.effectiveUpdateWorkloads()
-		closeBtn := func() { button(c, tr(c, "common.close")).OnClick(func() { s.updateDialogOpen = false }) }
 		var footer func()
 		if st.State != core.UpdateApplying {
-			footer = func() {
-				switch st.State {
-				case core.UpdateIdle, core.UpdateUpToDate:
-					closeBtn()
-					updateExternalButton(c, tr(c, "update.prompt.view_changelog")).OnClick(func() { s.openUpdateURL(c, core.DefaultReleasesURL) })
-					primaryButton(c, tr(c, "update.action.check")).Disabled(s.updateRPCBusy).OnClick(s.triggerUpdateCheck)
-				case core.UpdateChecking:
-					closeBtn()
-				case core.UpdateAvailable:
-					closeBtn()
-					if st.CanSelfUpdate && st.Release != nil && st.Release.AssetURL != "" && st.Release.ChecksumsURL != "" {
-						primaryButton(c, tr(c, "update.action.update_now")).OnClick(s.triggerUpdateStart)
-					}
-				case core.UpdateDownloading:
-					button(c, tr(c, "common.action.cancel_download")).OnClick(s.triggerUpdateCancel)
-					closeBtn()
-				case core.UpdateVerifying:
-					button(c, tr(c, "common.cancel")).OnClick(s.triggerUpdateCancel)
-				case core.UpdateReadyToApply:
-					button(c, tr(c, "update.action.later")).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
-					stopAndInstall := workloads.Any()
-					label := tr(c, pick(stopAndInstall, "update.action.stop_and_install", "update.action.update_and_restart"))
-					variant := pick(stopAndInstall, components.ButtonGhost, components.ButtonPrimary)
-					btn := morphingLabelButton(c, "update-apply-btn", variant, sizeMD, label).Disabled(s.updateRPCBusy)
-					if stopAndInstall {
-						applyUpdateDangerFace(c, btn)
-					}
-					btn.OnClick(func() { s.triggerUpdateApply(stopAndInstall) })
-				case core.UpdateError:
-					if st.FallbackPath != "" {
-						outlineButton(c, tr(c, "update.action.open_package")).OnClick(func() { s.openUpdatePath(st.FallbackPath) })
-					}
-					closeBtn()
-					primaryButton(c, tr(c, "common.retry")).Disabled(s.updateRPCBusy).OnClick(s.triggerUpdateRetry)
-				}
-			}
+			footer = func() { s.renderUpdateDialogFooter(c, st, workloads) }
 		}
 		design.DialogScrollScaffold(c, "update-dialog-scroll",
-			func() {
-				hRow(c, t.Density.Row, func() {
-					ui.Box(c).Size(18, 18).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
-							dotMatrix(c, dotMatrixOptions{
-								Key: "update-dialog-status-dots", Pattern: pat, Lattice: dots.LatticeCircle,
-								Size: 18, Grid: dotStatusGrid(18), Color: dotCol, Value: val,
-								Enter: true, Morph: dots.MorphFly, Decorative: true,
-							})
-						}
-					})
-					titleEl := heading(c, title, 2).Grow(1).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, titleEl, title, title, t.Type.CardTitle, true)
-					curVer := "v" + strings.TrimPrefix(st.CurrentVersion, "v")
-					if st.Release != nil {
-						smBadge(c, curVer+" → v"+st.Release.Version, stateActive, badgeSoft)
-					} else {
-						smBadge(c, curVer, stateNeutral, badgeSoft)
-					}
-				}).MinWidth(0)
-			},
+			func() { renderUpdateDialogHeader(c, st, title) },
 			func() {
 				collapseReveal(c, "update-changelog-wrap", updateReleaseURL(st.Release) != "", 0, func() {
 					s.updateChangelogCard(c, st)
 				})
-				showWorkloads := workloads.Any() && (st.State == core.UpdateAvailable || st.State == core.UpdateDownloading || st.State == core.UpdateVerifying || st.State == core.UpdateReadyToApply)
-				compactNoticeReveal(c, "update-workloads-wrap", showWorkloads, 0, stateWarning, formatUpdateWorkloadWarningFor(loc, workloads))
-				switch st.State {
-				case core.UpdateIdle, core.UpdateUpToDate:
-					prettyText(c, tr(c, pick(st.State == core.UpdateUpToDate, "update.dialog.up_to_date_msg", "update.dialog.idle_msg"))).TextColor(t.Color.FgSecondary)
-				case core.UpdateChecking:
-					progressBar(c, -1, tr(c, "update.progress.checking"))
-					prettyText(c, tr(c, "update.dialog.checking_msg")).TextColor(t.Color.FgSecondary)
-				case core.UpdateAvailable:
-					if !st.CanSelfUpdate && st.SelfUpdateBlock != "" {
-						compactNotice(c, stateInfo, st.SelfUpdateBlock)
-					}
-				case core.UpdateDownloading:
-					progressBar(c, progressValue(st.DownloadedBytes, st.TotalBytes), tr(c, "update.progress.downloading"))
-					captionNum(c, formatUpdateProgress(st))
-				case core.UpdateVerifying:
-					progressBar(c, -1, tr(c, "update.progress.verifying"))
-					secondaryCaption(c, tr(c, "update.dialog.verifying_msg"))
-				case core.UpdateApplying:
-					progressBar(c, -1, tr(c, "update.progress.applying"))
-					secondaryCaption(c, tr(c, "update.status.applying"))
-				case core.UpdateError:
-					compactNotice(c, stateDanger, cmp.Or(st.ErrorMessage, tr(c, "update.dialog.error_fallback")))
-				}
+				compactNoticeReveal(c, "update-workloads-wrap", updateStateShowsWorkloads(st, workloads), 0, stateWarning, formatUpdateWorkloadWarningFor(loc, workloads))
+				renderUpdateDialogStateBody(c, st)
 			},
 			footer,
 		)

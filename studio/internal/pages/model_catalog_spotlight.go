@@ -174,7 +174,10 @@ func (s *viewState) renderCatalogSpotlightSideCard(c *ui.Context, fam inferyard.
 			}
 		})
 	})
-	tooltipOnParentIfAnyTruncated(c, box, titleEl, fam.Title, t.Type.Caption, 600, metaEl, metaText, t.Type.Caption, 400)
+	tooltipOnParentIfAnyTruncated(c, box,
+		truncatedTextCandidate{el: titleEl, text: fam.Title, size: t.Type.Caption, weight: 600},
+		truncatedTextCandidate{el: metaEl, text: metaText, size: t.Type.Caption, weight: 400},
+	)
 }
 
 func renderCatalogSpotMetric(c *ui.Context, value, label string) {

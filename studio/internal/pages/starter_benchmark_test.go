@@ -76,7 +76,17 @@ func TestStarterOptionRowInstalledStatusPreservesUniformHeightAndBounds(t *testi
 			tt := testUI(func(c *ui.Context) {
 				ui.RadioGroup(c, func() {
 					for i, opt := range opts {
-						s.starterOptionRow(c, "starter-opt-"+opt.ModelID, opt, &selectedIdx, i, i < 2, true, hasScore, hasSpeed, speedKey)
+						s.starterOptionRow(c, starterOptionRowSpec{
+							key:             "starter-opt-" + opt.ModelID,
+							opt:             opt,
+							selectedIdx:     &selectedIdx,
+							idx:             i,
+							installed:       i < 2,
+							onCanvas:        true,
+							showScoreCol:    hasScore,
+							showSpeedCol:    hasSpeed,
+							defaultSpeedKey: speedKey,
+						})
 					}
 				}).Width(float32(tc.width - 253)).Gap(10)
 			}, tc.width, 760)

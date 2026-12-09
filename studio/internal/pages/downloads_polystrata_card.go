@@ -223,41 +223,103 @@ func formatPreflightBlockerText(item preflightBlockerItem) string {
 	}
 }
 
-func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.DownloadTask) {
-	t := tokens(c)
-	stageText := cmp.Or(downloadStageLabel(task.Stage), polystrataStateLabel(task.State))
-	stepVal, stepSub := stageText, ""
-	if task.Step != nil && task.StepTotal != nil && *task.StepTotal > 0 {
-		stepVal, stepSub = fmt.Sprintf("%d / %d", *task.Step, *task.StepTotal), stageText
-	}
+func polystrataProgressMetric(task core.DownloadTask, stageText string) (string, string) {
 	hasByteProgress, hasPercent := task.TotalBytes != nil && *task.TotalBytes > 0, task.Percent != nil
-	progressVal, progressSub := stageText, ""
 	switch {
 	case hasByteProgress:
 		pct := max(0, progressValue(task.DownloadedBytes, task.TotalBytes)*100)
 		if hasPercent {
 			pct = math.Max(0, math.Min(100, *task.Percent))
 		}
-		progressVal = fmt.Sprintf("%s / %s", formatDownloadBytes(task.DownloadedBytes), formatDownloadBytes(*task.TotalBytes))
-		progressSub = fmt.Sprintf("%.1f%%", pct)
+		return fmt.Sprintf("%s / %s", formatDownloadBytes(task.DownloadedBytes), formatDownloadBytes(*task.TotalBytes)), fmt.Sprintf("%.1f%%", pct)
 	case hasPercent:
-		progressVal = fmt.Sprintf("%.0f%%", math.Max(0, math.Min(100, *task.Percent)))
+		return fmt.Sprintf("%.0f%%", math.Max(0, math.Min(100, *task.Percent))), ""
 	case task.DownloadedBytes > 0:
-		progressVal = formatDownloadBytes(task.DownloadedBytes)
+		return formatDownloadBytes(task.DownloadedBytes), ""
+	default:
+		return stageText, ""
 	}
-	rateVal, rateSub := "—", ""
-	if task.BytesPerSecond != nil {
-		rateVal = formatRate(*task.BytesPerSecond)
-		if task.State == "downloading" && hasByteProgress && *task.BytesPerSecond > 0 && task.DownloadedBytes < *task.TotalBytes {
-			rateSub = trf(c, "downloads.eta.remaining", "eta", formatDownloadETA(float64(*task.TotalBytes-task.DownloadedBytes)/(*task.BytesPerSecond)))
-		}
+}
+
+func polystrataRateMetric(c *ui.Context, task core.DownloadTask) (string, string) {
+	if task.BytesPerSecond == nil {
+		return "—", ""
 	}
-	metrics := []taskMetric{
+	rateVal := formatRate(*task.BytesPerSecond)
+	hasByteProgress := task.TotalBytes != nil && *task.TotalBytes > 0
+	if task.State == "downloading" && hasByteProgress && *task.BytesPerSecond > 0 && task.DownloadedBytes < *task.TotalBytes {
+		eta := formatDownloadETA(float64(*task.TotalBytes-task.DownloadedBytes) / (*task.BytesPerSecond))
+		return rateVal, trf(c, "downloads.eta.remaining", "eta", eta)
+	}
+	return rateVal, ""
+}
+
+func polystrataTaskMetrics(c *ui.Context, task core.DownloadTask) []taskMetric {
+	stageText := cmp.Or(downloadStageLabel(task.Stage), polystrataStateLabel(task.State))
+	stepVal, stepSub := stageText, ""
+	if task.Step != nil && task.StepTotal != nil && *task.StepTotal > 0 {
+		stepVal, stepSub = fmt.Sprintf("%d / %d", *task.Step, *task.StepTotal), stageText
+	}
+	progressVal, progressSub := polystrataProgressMetric(task, stageText)
+	rateVal, rateSub := polystrataRateMetric(c, task)
+	return []taskMetric{
 		{tr(c, "downloads.metric.step"), stepVal, stepSub},
 		{tr(c, "downloads.metric.progress"), progressVal, progressSub},
 		{tr(c, "downloads.metric.rate"), rateVal, rateSub},
 	}
+}
 
+func polystrataTaskKindLabel(c *ui.Context, kind string) string {
+	switch kind {
+	case core.ManagedStrataInstallMode:
+		return tr(c, "downloads.strata.task_kind")
+	case "polystrata_model":
+		return tr(c, "common.model")
+	default:
+		return tr(c, "downloads.polystrata.task_kind")
+	}
+}
+
+func polystrataProgressBarValues(c *ui.Context, task core.DownloadTask) (float64, string) {
+	hasByteProgress := task.TotalBytes != nil && *task.TotalBytes > 0
+	if task.Percent != nil {
+		ratio := math.Max(0, math.Min(1, *task.Percent/100))
+		return ratio, tr(c, pick(hasByteProgress, "downloads.progress.download_label", "downloads.progress.install_label"))
+	}
+	if hasByteProgress {
+		return progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")
+	}
+	return -1, tr(c, "common.task.download_activity")
+}
+
+func (s *viewState) polystrataDownloadNotice(c *ui.Context, task core.DownloadTask) {
+	t := tokens(c)
+	detailText, logPath := strings.TrimSpace(emptyText(task.Detail)), strings.TrimSpace(emptyText(task.LogPath))
+	collapseReveal(c, "polystrata-live-progress-"+task.TaskId, task.State == "downloading", t.Density.Stack, func() {
+		phaseProgress(c, phaseProgressOptions{
+			Labels: polystrataPhaseLabels(c, task), Current: polystrataPhaseIndex(task),
+			RowLabel: tr(c, "downloads.polystrata.phase_row_label"),
+		})
+		ratio, barLabel := polystrataProgressBarValues(c, task)
+		progressBar(c, ratio, barLabel).Height(t.Density.Tight)
+	})
+	collapseReveal(c, "polystrata-detail-"+task.TaskId, detailText != "", 0, func() {
+		detailEl := secondaryCaption(c, detailText).MinWidth(0).MaxLines(2)
+		studioTooltipIfTruncated(c, detailEl, detailText, detailText, t.Type.Caption, false)
+	})
+	collapseReveal(c, "polystrata-log-wrap-"+task.TaskId, logPath != "", 0, func() {
+		s.polystrataInstallLogSection(c, task.TaskId, logPath)
+	})
+	collapseReveal(c, "polystrata-error-"+task.TaskId, task.Error != nil, 0, func() {
+		s.downloadErrorView(c, task.Error)
+	})
+	if task.Kind != core.ManagedStrataInstallMode {
+		s.polystrataRuntimeProxyGuidance(c, task)
+	}
+}
+
+func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.DownloadTask) {
+	t := tokens(c)
 	color := downloadStateColor(c, task.State)
 	pendingHere := s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == task.TaskId
 	headerRight := func() {
@@ -273,46 +335,16 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 	if task.State == "done" || task.State == "failed" || task.State == "cancelled" {
 		actions = func() { s.polystrataDownloadActions(c, task) }
 	}
-	detailText, logPath := strings.TrimSpace(emptyText(task.Detail)), strings.TrimSpace(emptyText(task.LogPath))
-	taskKindLabel := tr(c, "downloads.polystrata.task_kind")
-	if task.Kind == core.ManagedStrataInstallMode {
-		taskKindLabel = tr(c, "downloads.strata.task_kind")
-	} else if task.Kind == "polystrata_model" {
-		taskKindLabel = tr(c, "common.model")
-	}
 	ui.Column(c.Key(task.TaskId)).Children(func() {
 		taskCard(c, taskCardOptions{
-			kind: taskKindLabel, name: downloadDisplayName(task), state: polystrataStateLabel(task.State), color: color,
-			metrics: metrics, headerRight: headerRight, actions: actions,
-			notice: func() {
-				collapseReveal(c, "polystrata-live-progress-"+task.TaskId, task.State == "downloading", t.Density.Stack, func() {
-					phaseProgress(c, phaseProgressOptions{
-						Labels: polystrataPhaseLabels(c, task), Current: polystrataPhaseIndex(task),
-						RowLabel: tr(c, "downloads.polystrata.phase_row_label"),
-					})
-					ratio, barLabel := float64(-1), tr(c, "common.task.download_activity")
-					if hasPercent {
-						ratio = math.Max(0, math.Min(1, *task.Percent/100))
-						barLabel = tr(c, pick(hasByteProgress, "downloads.progress.download_label", "downloads.progress.install_label"))
-					} else if hasByteProgress {
-						ratio, barLabel = progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")
-					}
-					progressBar(c, ratio, barLabel).Height(t.Density.Tight)
-				})
-				collapseReveal(c, "polystrata-detail-"+task.TaskId, detailText != "", 0, func() {
-					detailEl := secondaryCaption(c, detailText).MinWidth(0).MaxLines(2)
-					studioTooltipIfTruncated(c, detailEl, detailText, detailText, t.Type.Caption, false)
-				})
-				collapseReveal(c, "polystrata-log-wrap-"+task.TaskId, logPath != "", 0, func() {
-					s.polystrataInstallLogSection(c, task.TaskId, logPath)
-				})
-				collapseReveal(c, "polystrata-error-"+task.TaskId, task.Error != nil, 0, func() {
-					s.downloadErrorView(c, task.Error)
-				})
-				if task.Kind != core.ManagedStrataInstallMode {
-					s.polystrataRuntimeProxyGuidance(c, task)
-				}
-			},
+			kind:        polystrataTaskKindLabel(c, task.Kind),
+			name:        downloadDisplayName(task),
+			state:       polystrataStateLabel(task.State),
+			color:       color,
+			metrics:     polystrataTaskMetrics(c, task),
+			headerRight: headerRight,
+			actions:     actions,
+			notice:      func() { s.polystrataDownloadNotice(c, task) },
 		})
 	})
 }

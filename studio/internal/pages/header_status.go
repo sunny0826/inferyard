@@ -319,14 +319,8 @@ func (s *viewState) activeDownloadProgress() float64 {
 	return max(0.0, min(1.0, float64(done)/float64(total)))
 }
 
-func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
-	t, theme, scale := tokens(c), c.Theme(), stateScale(c, sp.kind)
-	aria, tip := cmp.Or(sp.ariaLabel, sp.label), cmp.Or(sp.label, sp.ariaLabel)
-	isOpen := sp.open != nil && *sp.open
-	anchor := ui.Box(c.Key(sp.key)).Size(sidebarFooterIconSize, sidebarFooterIconSize).
-		Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
-		Transition(collapseTransition(c)).Role(ui.RoleButton).Focusable().Label(aria)
-	activeHover := anchor.Hovered() || anchor.Pressed() || isOpen
+func sidebarStatusAnchorBg(c *ui.Context, anchor ui.Element, sp sidebarStatusSpec, activeHover bool) {
+	t, scale := tokens(c), stateScale(c, sp.kind)
 	switch {
 	case anchor.Pressed():
 		anchor.Background(t.Color.SurfacePressed)
@@ -335,54 +329,80 @@ func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 	case activeHover:
 		anchor.Background(t.Color.SurfaceHover)
 	}
-	if anchor.Clicked() {
-		if sp.onClick != nil {
-			s.closeSidebarPopoversExcept(nil)
-			sp.onClick()
-		} else if sp.open != nil && sp.pop != nil {
-			next := !*sp.open
-			s.closeSidebarPopoversExcept(sp.open)
-			*sp.open = next
+}
+
+func (s *viewState) handleSidebarStatusClick(sp sidebarStatusSpec) {
+	if sp.onClick != nil {
+		s.closeSidebarPopoversExcept(nil)
+		sp.onClick()
+		return
+	}
+	if sp.open != nil && sp.pop != nil {
+		next := !*sp.open
+		s.closeSidebarPopoversExcept(sp.open)
+		*sp.open = next
+	}
+}
+
+func renderSidebarStatusContent(c *ui.Context, sp sidebarStatusSpec, activeHover bool) {
+	t, theme := tokens(c), c.Theme()
+	if sp.leadingWith != nil {
+		sp.leadingWith(activeHover)
+	} else if sp.leading != nil {
+		sp.leading()
+	}
+	if sp.badgeText != "" {
+		badgeBg := stateScale(c, sp.kind).Solid
+		if badgeBg.A == 0 {
+			badgeBg = stateColor(c, sp.kind)
+		}
+		ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).MinHeight(max(float32(14), theme.Rem(1.1))).Padding(0, 3).Radius(t.Radius.Full).
+			Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Text(c, sp.badgeText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(solidContrastFg(badgeBg)).SingleLine()
+		})
+	} else if sp.dot {
+		dotBox := ui.Box(c).Absolute().Top(4).Right(4).Size(7, 7).Radius(t.Radius.Full).Background(stateColor(c, sp.kind))
+		if sp.dotPulse && motionAnimated(c) {
+			phase := dotBox.Loop(sp.key+"-pulse", motionDuration(c, statusDotPulseDuration), ui.Linear)
+			dotBox.Opacity(.55 + .45*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
 		}
 	}
-	anchor.Children(func() {
-		if sp.leadingWith != nil {
-			sp.leadingWith(activeHover)
-		} else if sp.leading != nil {
-			sp.leading()
-		}
-		if sp.badgeText != "" {
-			badgeBg := stateScale(c, sp.kind).Solid
-			if badgeBg.A == 0 {
-				badgeBg = stateColor(c, sp.kind)
-			}
-			ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).MinHeight(max(float32(14), theme.Rem(1.1))).Padding(0, 3).Radius(t.Radius.Full).
-				Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, sp.badgeText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(solidContrastFg(badgeBg)).SingleLine()
-			})
-		} else if sp.dot {
-			dotBox := ui.Box(c).Absolute().Top(4).Right(4).Size(7, 7).Radius(t.Radius.Full).Background(stateColor(c, sp.kind))
-			if sp.dotPulse && motionAnimated(c) {
-				phase := dotBox.Loop(sp.key+"-pulse", motionDuration(c, statusDotPulseDuration), ui.Linear)
-				dotBox.Opacity(.55 + .45*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
-			}
-		}
-		if sp.progress >= 0 {
-			ui.Box(c).Absolute().Left(4).Right(4).Bottom(2).Children(func() { progressBar(c, sp.progress, sp.label).Height(2) })
-		}
+	if sp.progress >= 0 {
+		ui.Box(c).Absolute().Left(4).Right(4).Bottom(2).Children(func() { progressBar(c, sp.progress, sp.label).Height(2) })
+	}
+}
+
+func renderSidebarStatusPopover(c *ui.Context, anchor ui.Element, sp sidebarStatusSpec, aria string) {
+	if sp.open == nil || sp.pop == nil {
+		return
+	}
+	t, theme := tokens(c), c.Theme()
+	width := sp.popWidth
+	if width <= 0 {
+		width = theme.Space(78)
+	}
+	studioPopover(c, anchor, sp.open, popoverMotion{kind: motionSubmenu, width: width}, func(panel ui.Element) {
+		panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomLeft).Margin(0, 0, 0, t.Density.Stack).
+			Width(width).MaxWidthPercent(100).Label(trf(c, "shell.header.status_panel_label", "label", aria))
+		popoverBody(c, panel, func() { sp.pop(func() { *sp.open = false }) })
 	})
+}
+
+func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
+	t := tokens(c)
+	aria, tip := cmp.Or(sp.ariaLabel, sp.label), cmp.Or(sp.label, sp.ariaLabel)
+	isOpen := sp.open != nil && *sp.open
+	anchor := ui.Box(c.Key(sp.key)).Size(sidebarFooterIconSize, sidebarFooterIconSize).
+		Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
+		Transition(collapseTransition(c)).Role(ui.RoleButton).Focusable().Label(aria)
+	activeHover := anchor.Hovered() || anchor.Pressed() || isOpen
+	sidebarStatusAnchorBg(c, anchor, sp, activeHover)
+	if anchor.Clicked() {
+		s.handleSidebarStatusClick(sp)
+	}
+	anchor.Children(func() { renderSidebarStatusContent(c, sp, activeHover) })
 	if !isOpen {
 		studioTooltip(c, anchor, tip)
 	}
-	if sp.open != nil && sp.pop != nil {
-		width := sp.popWidth
-		if width <= 0 {
-			width = theme.Space(78)
-		}
-		studioPopover(c, anchor, sp.open, popoverMotion{kind: motionSubmenu, width: width}, func(panel ui.Element) {
-			panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomLeft).Margin(0, 0, 0, t.Density.Stack).
-				Width(width).MaxWidthPercent(100).Label(trf(c, "shell.header.status_panel_label", "label", aria))
-			popoverBody(c, panel, func() { sp.pop(func() { *sp.open = false }) })
-		})
-	}
+	renderSidebarStatusPopover(c, anchor, sp, aria)
 }

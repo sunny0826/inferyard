@@ -135,7 +135,10 @@ func (s *viewState) renderNodeSwitcherSelectBtn(c *ui.Context, row ui.Element, n
 			}).MinWidth(0).MinHeight(captionLineHeight(c))
 		})
 	})
-	tooltipOnParentIfAnyTruncated(c, selectBtn, nameEl, spec.name, t.Type.Body, pick(spec.selected, 700, 400), hwEl, hwText, t.Type.Caption, 400)
+	tooltipOnParentIfAnyTruncated(c, selectBtn,
+		truncatedTextCandidate{el: nameEl, text: spec.name, size: t.Type.Body, weight: pick(spec.selected, 700, 400)},
+		truncatedTextCandidate{el: hwEl, text: hwText, size: t.Type.Caption, weight: 400},
+	)
 }
 
 func (s *viewState) renderNodeSwitcherActions(c *ui.Context, node core.NodeSnapshot, name string, isLocal, checking bool, slots switcherRowSlots) {
