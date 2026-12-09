@@ -3,7 +3,6 @@ package pages
 import (
 	"cmp"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -36,28 +35,6 @@ func (s *viewState) deleteManagedAssetVerified(kind, name, expectedPath, expecte
 		} else if kind == "engine" && s.engine == name {
 			s.engine, s.model = "", ""
 		}
-	}
-	if s.preview != nil {
-		if kind == "model" {
-			s.registry.Models = slices.DeleteFunc(s.registry.Models, func(m core.ModelAsset) bool {
-				return m.Name == name && (expectedPath == "" || m.Path == expectedPath)
-			})
-			var total int64
-			for _, m := range s.registry.Models {
-				if m.SizeBytes != nil && *m.SizeBytes > 0 {
-					total += *m.SizeBytes
-				}
-			}
-			s.registry.TotalModelBytes = total
-		} else {
-			s.registry.Engines = slices.DeleteFunc(s.registry.Engines, func(e core.EngineAsset) bool {
-				return e.Name == name && (expectedPath == "" || e.Path == expectedPath)
-			})
-			delete(s.checks.Engines, name)
-		}
-		clearSelected()
-		s.enqueueStatusToast(l10n.TRf("models.asset.toast.deleted_preview", "name", name))
-		return
 	}
 	if s.service == nil {
 		return
@@ -94,37 +71,38 @@ func cloneBytesPtr(v *int64) *int64 {
 	return &cp
 }
 
-func (s *viewState) openDeleteConfirm(pending *pendingAssetDelete, kind, name, path, format, family string, sizeBytes *int64) {
+type assetDeleteTarget struct {
+	kind, name, path, format, family string
+	sizeBytes                        *int64
+}
+
+func (s *viewState) openDeleteConfirm(pending *pendingAssetDelete, target assetDeleteTarget) {
 	if pending.inspecting {
 		return
 	}
 	seq, scope, keepsModelData := pending.seq+1, "standard", false
 	var initialSize *int64
 	switch {
-	case kind == "engine" && family == "polystrata":
+	case target.kind == "engine" && target.family == "polystrata":
 		scope = "polystrata_engine"
-		if s.preview != nil {
-			previewSize := int64(2 << 30)
-			initialSize, keepsModelData = &previewSize, true
-		}
-	case kind == "model" && format == "strata_pack":
-		scope, initialSize = "polystrata_model", cloneBytesPtr(sizeBytes)
-	case kind == "engine" && strings.HasSuffix(path, "installation.json"):
+	case target.kind == "model" && target.format == "strata_pack":
+		scope, initialSize = "polystrata_model", cloneBytesPtr(target.sizeBytes)
+	case target.kind == "engine" && strings.HasSuffix(target.path, "installation.json"):
 		scope = "managed_venv_engine"
 	default:
-		initialSize = cloneBytesPtr(sizeBytes)
+		initialSize = cloneBytesPtr(target.sizeBytes)
 	}
 
 	next := pendingAssetDelete{
-		open: true, seq: seq, kind: kind, name: name, path: path,
+		open: true, seq: seq, kind: target.kind, name: target.name, path: target.path,
 		scope: scope, reclaimableBytes: initialSize, keepsModelData: keepsModelData,
 	}
-	if s.preview != nil || s.service == nil {
+	if s.service == nil {
 		*pending = next
 		return
 	}
 	if s.win == nil && s.updateWindow == nil {
-		info, err := s.service.InspectDeleteAsset(kind, name)
+		info, err := s.service.InspectDeleteAsset(target.kind, target.name)
 		if err != nil {
 			s.submissionFailed(err)
 			*pending = pendingAssetDelete{seq: seq}
@@ -134,10 +112,10 @@ func (s *viewState) openDeleteConfirm(pending *pendingAssetDelete, kind, name, p
 		*pending = next
 		return
 	}
-	*pending = pendingAssetDelete{seq: seq, inspecting: true, kind: kind, name: name}
+	*pending = pendingAssetDelete{seq: seq, inspecting: true, kind: target.kind, name: target.name}
 	originPage, svc := s.selected, s.service
 	go func() {
-		info, err := svc.InspectDeleteAsset(kind, name)
+		info, err := svc.InspectDeleteAsset(target.kind, target.name)
 		s.runOnUI(func() {
 			if pending.seq != seq || !pending.inspecting {
 				return
@@ -238,10 +216,6 @@ var revealAssetFunc = func(s *core.Service, kind, name string) *core.ApiError {
 }
 
 func (s *viewState) revealAsset(kind, name string) {
-	if s.preview != nil {
-		s.enqueueStatusToast(l10n.TRf("models.asset.toast.reveal_preview", "name", name))
-		return
-	}
 	if s.service != nil {
 		if err := revealAssetFunc(s.service, kind, name); err != nil {
 			s.submissionFailed(err)
@@ -284,20 +258,20 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 				outlineIconButton(c, remixicon.Unlink, trf(c, "models.action.unlink_engine_label", "name", eng.Name)).
 					Disabled(s.busy).OnClick(func() { s.removeInstallationWithUndo(eng.Path) })
 			}
-			s.assetRowActions(c, "engine", eng.Name, eng.Path, "", eng.Family, nil, eng.Deletable, pending)
+			s.assetRowActions(c, assetDeleteTarget{kind: "engine", name: eng.Name, path: eng.Path, family: eng.Family}, eng.Deletable, pending)
 		})
 	})
 }
 
-func (s *viewState) assetRowActions(c *ui.Context, kind, name, path, format, family string, sizeBytes *int64, deletable bool, pending *pendingAssetDelete) {
-	if path != "" || s.preview != nil {
-		outlineIconButton(c, remixicon.FolderOpen, trf(c, "models.action.open_dir_label", "name", name)).
-			Disabled(s.busy).OnClick(func() { s.revealAsset(kind, name) })
+func (s *viewState) assetRowActions(c *ui.Context, target assetDeleteTarget, deletable bool, pending *pendingAssetDelete) {
+	if target.path != "" {
+		outlineIconButton(c, remixicon.FolderOpen, trf(c, "models.action.open_dir_label", "name", target.name)).
+			Disabled(s.busy).OnClick(func() { s.revealAsset(target.kind, target.name) })
 	}
 	if deletable {
-		dangerIconButton(c, remixicon.Trash, trf(c, "models.action.delete_label", "name", name)).
+		dangerIconButton(c, remixicon.Trash, trf(c, "models.action.delete_label", "name", target.name)).
 			Disabled(s.busy || pending.inspecting).OnClick(func() {
-			s.openDeleteConfirm(pending, kind, name, path, format, family, sizeBytes)
+			s.openDeleteConfirm(pending, target)
 		})
 	}
 }

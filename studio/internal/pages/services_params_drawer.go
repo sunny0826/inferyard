@@ -295,10 +295,7 @@ func (s *viewState) saveServicePresetWithName(req core.StandaloneStartRequest, p
 		s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
 		return true
 	}
-	if !s.remoteView() && s.simulate(previewSaveServicePreset{preset: preset}) {
-		return finish()
-	}
-	if s.service == nil || s.preview != nil {
+	if s.service == nil {
 		s.upsertActiveRecentServiceLocal(preset)
 		return finish()
 	}

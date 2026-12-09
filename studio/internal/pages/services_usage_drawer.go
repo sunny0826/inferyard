@@ -160,9 +160,6 @@ func (s *viewState) runServiceConnectivityTest() {
 	st.testing, st.testResult = true, nil
 	st.testSeq++
 	seq, baseURL, model := st.testSeq, st.baseURL, st.model
-	if s.simulate(previewTestServiceEndpoint{baseURL: baseURL, model: model, seq: seq}) {
-		return
-	}
 	probe := st.testProbeFn
 	if probe == nil {
 		probe = core.TestServiceEndpoint
@@ -190,7 +187,7 @@ func (s *viewState) runServiceConnectivityTest() {
 }
 
 func (s *viewState) copyUsageText(c *ui.Context, text string) {
-	s.copyToClipboardKeys(c, text, "services.usage.toast.copied_preview", "services.usage.toast.copied", "services.usage.toast.copy_failed")
+	s.copyToClipboardKeys(c, text, "services.usage.toast.copied", "services.usage.toast.copy_failed")
 }
 
 func shellSingleQuote(raw string) string { return "'" + strings.ReplaceAll(raw, "'", `'\''`) + "'" }
@@ -242,16 +239,10 @@ type extConnCheckDialogState struct {
 	hasBudget    bool
 }
 
-func (s *viewState) runExtConnProbe(override func() core.ExternalConnProbe, previewFn func(previewExclusivityMode) core.ExternalConnProbe, liveFn func() core.ExternalConnProbe, fallback core.ExternalConnProbe, finish func(core.ExternalConnProbe)) {
+func (s *viewState) runExtConnProbe(override func() core.ExternalConnProbe, liveFn func() core.ExternalConnProbe, fallback core.ExternalConnProbe, finish func(core.ExternalConnProbe)) {
 	switch {
 	case override != nil:
 		finish(override())
-	case s.preview != nil:
-		if pm, ok := s.preview.(previewExclusivityMode); ok {
-			finish(previewFn(pm))
-		} else {
-			finish(fallback)
-		}
 	case s.service == nil:
 		finish(fallback)
 	case s.win == nil:
@@ -302,7 +293,6 @@ func (s *viewState) startBenchmarkForManagedService(svc core.EngineState) {
 		override = func() core.ExternalConnProbe { return s.probeServiceConnFunc(s.ctx, serviceID) }
 	}
 	s.runExtConnProbe(override,
-		func(pm previewExclusivityMode) core.ExternalConnProbe { return pm.probeServiceConnections(svc) },
 		func() core.ExternalConnProbe { return s.service.ProbeServiceConnections(s.ctx, serviceID) },
 		fallback, finish)
 }
@@ -322,7 +312,6 @@ func (s *viewState) startBenchmarkForDiscoveredService(service inferyard.Discove
 	}
 	serverPID := int(service.PID)
 	s.runExtConnProbe(override,
-		func(pm previewExclusivityMode) core.ExternalConnProbe { return pm.probeEndpointConnections(epURL) },
 		func() core.ExternalConnProbe {
 			if serverPID > 0 {
 				return s.service.ProbeEndpointConnections(s.ctx, epURL, serverPID)

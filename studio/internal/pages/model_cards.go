@@ -108,7 +108,7 @@ func (s *viewState) modelDeleteActionButton(c *ui.Context, m core.ModelAsset, pe
 	if m.Deletable {
 		cardDangerIconButton(c, remixicon.Trash, trf(c, "models.action.delete_label", "name", m.Name)).
 			Disabled(s.busy || pending.inspecting).OnClick(func() {
-			s.openDeleteConfirm(pending, "model", m.Name, m.Path, m.Format, "", m.SizeBytes)
+			s.openDeleteConfirm(pending, assetDeleteTarget{kind: "model", name: m.Name, path: m.Path, format: m.Format, sizeBytes: m.SizeBytes})
 		})
 	}
 }

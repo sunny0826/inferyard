@@ -142,7 +142,7 @@ func (s *viewState) findTaskForHistoryRun(r core.RunSummary) *core.RunTask {
 }
 
 func (s *viewState) createReportFromPaths(c *ui.Context, paths []string) {
-	if len(paths) == 0 || s.simulate(previewCreateReport{paths: paths}) {
+	if len(paths) == 0 {
 		return
 	}
 	const toastID = "create-report-toast"

@@ -367,19 +367,5 @@ func (s *viewState) startSweepCombo(floor float64, confirmed []string, stopRunni
 	if reason != "" || cl.plan == nil || cl.planErr != nil {
 		return
 	}
-	if s.preview != nil {
-		norm, _ := core.NormalizeSweepComboRequest(req)
-		items, ok := buildPreviewSweepItems(cl.plan.Items, 1)
-		if !ok {
-			return
-		}
-		s.openPreviewSweep(core.SweepRecord{
-			SchemaVersion: 1, ID: "previewcombo0001", NodeID: core.LocalNodeID, State: core.SweepStateRunning,
-			CreatedAt: "2026-11-30T10:30:00Z", UpdatedAt: "2026-11-30T10:30:05Z", Bundle: core.SweepBundle, ReasoningMode: s.effectiveReasoningMode(),
-			SpeedFloorTPS: floor, Base: items[0].Request, Items: items, Mode: core.SweepModeCombo,
-			Combo: &core.SweepCombo{Engines: norm.Engines, Models: norm.Models, ContextSize: norm.ContextSize, PromoteK: norm.PromoteK, TieQuestions: core.SweepTieQuestions, Round2Axes: norm.Round2Axes},
-		})
-		return
-	}
 	s.submitSweep(core.SweepStartRequest{Combo: &req, ReasoningMode: s.effectiveReasoningMode(), SpeedFloorTPS: floor, StopRunningServices: stopRunning, ConfirmedStopServices: confirmed})
 }

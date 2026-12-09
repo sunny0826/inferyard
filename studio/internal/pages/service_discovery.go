@@ -16,7 +16,7 @@ type discoveredEntry struct {
 }
 
 func (s *viewState) refreshDiscovery() {
-	if s.simulate(previewRefreshDiscovery) || s.discovering {
+	if s.discovering {
 		return
 	}
 	s.engineState, s.discovering = s.service.Engine(), true

@@ -12,7 +12,6 @@
   "settings.about.git_commit": "Git Commit ID",
   "settings.about.copy": "复制版本信息",
   "settings.about.toast.copied": "已复制版本信息",
-  "settings.about.toast.copied_preview": "已复制版本信息（模拟）",
   "settings.about.toast.copy_failed": "复制版本信息失败",
   "settings.language.heading": "语言",
   "settings.language.label": "界面语言",
@@ -127,10 +126,8 @@
   "update.progress.applying": "安装更新进度",
   "update.prompt.ready_body": "版本 {version} 已可更新，重启后生效。",
   "update.prompt.view_changelog": "查看更新日志",
-  "update.toast.release_opened_preview": "已在浏览器打开发布页（模拟）",
   "update.toast.release_open_failed": "无法打开发布页",
   "update.toast.release_opened": "已在浏览器打开发布页",
-  "update.toast.package_opened_preview": "已打开安装包（模拟）",
   "update.toast.package_open_failed": "无法打开安装包",
   "update.toast.package_opened": "已打开安装包"
 }

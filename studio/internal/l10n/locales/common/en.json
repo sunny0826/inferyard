@@ -1,7 +1,6 @@
 {
   "app.name": "InferYard Studio",
   "app.title.dev": "InferYard Studio · DEV · {label}",
-  "app.title.preview": "InferYard Studio · UI Debug",
   "dev.source": "Dev · {label}",
   "nav.overview": "Overview",
   "nav.benchmarks": "Benchmarks",
@@ -107,7 +106,6 @@
   "common.error.limitations_label": "Limitations",
   "common.error.copy_diagnostics": "Copy Diagnostics",
   "common.error.diagnostics_copied": "Copied error diagnostics to clipboard.",
-  "common.error.diagnostics_copied_preview": "Copied error diagnostics (simulated).",
   "common.error.diagnostics_copy_failed": "Failed to copy error diagnostics.",
   "common.loading.action_busy": "{label} in progress",
   "common.loading.primary_content": "Loading primary content",

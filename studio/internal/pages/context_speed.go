@@ -294,8 +294,7 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 						smBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeDot).MinWidth(speedStageBadgeMinWidth(c))
 					})
 					hWrapCenter(c, t.Density.Row, func() {
-						meta := pick(s.preview != nil, trf(c, "speed.task.meta_preview", "bundle", inferyard.ContextSpeedBundleID, "id", r.id), inferyard.ContextSpeedBundleID+" · "+r.id)
-						captionNum(c, meta)
+						captionNum(c, inferyard.ContextSpeedBundleID+" · "+r.id)
 						if r.budget > 0 {
 							tertiaryCaption(c, "·").Shrink(0).SingleLine()
 							captionNum(c, trf(c, "speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).Shrink(0).SingleLine()
@@ -351,24 +350,28 @@ func (s *viewState) newSpeedTask(r *speedTask) {
 	s.speed.selected, s.speed.sweep, s.speed.context = true, false, r.context
 }
 
+func (s *viewState) findRemoteSpeedTask(id string) *speedTask {
+	if s.speed == nil {
+		return nil
+	}
+	for _, r := range s.speed.history {
+		if r != nil && r.id == id && r.nodeID != "" {
+			return r
+		}
+	}
+	if s.speed.current != nil && s.speed.current.id == id && s.speed.current.nodeID != "" {
+		return s.speed.current
+	}
+	return nil
+}
+
 func (s *viewState) openSpeed(id string) {
-	if s.speed != nil {
-		for _, r := range s.speed.history {
-			if r != nil && r.id == id && r.nodeID != "" {
-				s.openRemoteSpeedTask(r)
-				return
-			}
-		}
-		if s.speed.current != nil && s.speed.current.id == id && s.speed.current.nodeID != "" {
-			s.openRemoteSpeedTask(s.speed.current)
-			return
-		}
+	if remote := s.findRemoteSpeedTask(id); remote != nil {
+		s.openRemoteSpeedTask(remote)
+		return
 	}
 	s.closeOpenedReport()
 	s.selected = "reports"
-	if s.simulate(previewSpeedRead{id: id}) {
-		return
-	}
 	var selected *speedTask
 	for _, r := range s.speed.history {
 		if r.id == id {
@@ -380,7 +383,7 @@ func (s *viewState) openSpeed(id string) {
 		return
 	}
 	ctx, svc, taskID := s.ctx, s.service, selected.id
-	s.loadSpeedTaskAsync(selected, false, func() (inferyard.ContextSpeedResult, *core.ApiError) {
+	s.loadSpeedTaskAsync(selected, func() (inferyard.ContextSpeedResult, *core.ApiError) {
 		return svc.ReadContextSpeed(ctx, taskID)
 	})
 }

@@ -220,7 +220,7 @@ func (s *viewState) readDashboard(p *inferyard.WorkspaceProgress) dashboardSnaps
 }
 
 func (s *viewState) ensureManualProcesses() {
-	if s.preview != nil || s.service == nil || s.processesLoading || (!s.processesLoadedAt.IsZero() && time.Since(s.processesLoadedAt) < 3*time.Second) {
+	if s.service == nil || s.processesLoading || (!s.processesLoadedAt.IsZero() && time.Since(s.processesLoadedAt) < 3*time.Second) {
 		return
 	}
 	if s.win == nil && s.updateWindow == nil {

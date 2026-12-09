@@ -332,9 +332,6 @@ func (s *viewState) polystrataDownloadActions(c *ui.Context, task core.DownloadT
 	retryDoneKey := pick(cancelled, "downloads.polystrata.toast.resumed", "downloads.polystrata.toast.retried")
 	hWrapCenter(c, t.Density.Tight, func() {
 		primaryButton(c, retryLabel).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
-			if s.simulate(previewRetryDownload{id: task.TaskId}) {
-				return
-			}
 			s.workDownload(func() (string, *core.ApiError) {
 				_, e := s.service.RetryDownload(task.TaskId)
 				return l10n.TR(retryDoneKey), e
@@ -352,7 +349,7 @@ func (s *viewState) startBenchmarkFromPolystrataTask(task core.DownloadTask) {
 		wantInst := cmp.Or(cleanMatchPath(emptyText(task.InstallationPath)), cleanMatchPath(emptyText(task.EnginePath)))
 		wantModel := cleanMatchPath(emptyText(task.ModelConfigPath))
 		engineMatched, modelMatched := s.applyPolystrataSelection(wantInst, wantModel)
-		if (!engineMatched || !modelMatched) && s.service != nil && s.preview == nil {
+		if (!engineMatched || !modelMatched) && s.service != nil {
 			s.pendingPolystrataSelection = &polystrataSelectionTarget{
 				installationPath: wantInst, modelConfigPath: wantModel,
 				initialEngine: s.engine, initialModel: s.model,

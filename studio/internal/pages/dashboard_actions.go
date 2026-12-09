@@ -97,13 +97,6 @@ func (w *viewState) managedBindCommand() (string, *core.ApiError) {
 }
 
 func (w *viewState) bindCommand(pid, endpoint string) (string, *core.ApiError) {
-	if w.preview != nil {
-		if w.progress == nil || w.bindTarget() == nil {
-			return "", core.Err("preview_unsupported")
-		}
-		w.simulate(previewBind)
-		return "", nil
-	}
 	b := w.bindTarget()
 	if b == nil || w.progress == nil {
 		return "", core.Err("invalid_request")
@@ -145,9 +138,6 @@ func runWizardCommand(ctx context.Context, execute func(context.Context, core.Wi
 }
 
 func (w *viewState) startEngine() {
-	if w.simulate(previewStartEngine) {
-		return
-	}
 	if w.task.stage == "bind" && w.task.start.candidate != "" {
 		w.retryBenchmark()
 		return
@@ -194,9 +184,6 @@ func (w *viewState) startEngine() {
 }
 
 func (w *viewState) stopEngine() {
-	if w.simulate(previewStopEngine) {
-		return
-	}
 	w.guideWork(func() (string, *core.ApiError) {
 		_, e := w.stopEngineCall()
 		return l10n.TR("dashboard.toast.stop_requested"), e
@@ -229,12 +216,6 @@ func (w *viewState) bindTargetBundle() string {
 }
 
 func (w *viewState) executeBindingFor(target, command string, e *core.ApiError) {
-	if w.preview != nil {
-		if e != nil {
-			w.previewAction()
-		}
-		return
-	}
 	if e != nil {
 		w.failBindingFor(target, e)
 		return

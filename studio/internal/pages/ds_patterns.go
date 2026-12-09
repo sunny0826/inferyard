@@ -40,15 +40,8 @@ func compactListRowCard(c *ui.Context, key string, build func(iconR float32) lis
 	})
 }
 
-func (s *viewState) copyToClipboard(c *ui.Context, text, previewMsg, copiedMsg, failedMsg string, onCopied func()) {
+func (s *viewState) copyToClipboard(c *ui.Context, text, copiedMsg, failedMsg string, onCopied func()) {
 	if strings.TrimSpace(text) == "" {
-		return
-	}
-	if s.preview != nil {
-		if onCopied != nil {
-			onCopied()
-		}
-		s.enqueueStatusToast(previewMsg)
 		return
 	}
 	c.WriteClipboardThen(text, func(err error) {
@@ -63,8 +56,8 @@ func (s *viewState) copyToClipboard(c *ui.Context, text, previewMsg, copiedMsg, 
 	})
 }
 
-func (s *viewState) copyToClipboardKeys(c *ui.Context, text, previewKey, copiedKey, failedKey string) {
-	s.copyToClipboard(c, text, tr(c, previewKey), tr(c, copiedKey), tr(c, failedKey), nil)
+func (s *viewState) copyToClipboardKeys(c *ui.Context, text, copiedKey, failedKey string) {
+	s.copyToClipboard(c, text, tr(c, copiedKey), tr(c, failedKey), nil)
 }
 
 type emptyGuideOptions = emptyStateOptions

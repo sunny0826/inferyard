@@ -71,7 +71,6 @@
   "services.usage.tab.python": "Python",
   "services.usage.tab.env": "Environment",
   "services.usage.toast.copied": "Copied to clipboard.",
-  "services.usage.toast.copied_preview": "Copied to clipboard (simulated).",
   "services.usage.toast.copy_failed": "Failed to copy to clipboard.",
   "services.usage.test.title": "Connectivity Test",
   "services.usage.test.action": "Send Test Request",

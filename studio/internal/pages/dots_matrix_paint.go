@@ -99,11 +99,6 @@ func detailLoadingSkeleton(c *ui.Context) {
 }
 
 func (s *viewState) currentClock(c *ui.Context) time.Time {
-	if s != nil && s.preview != nil {
-		if pm, ok := s.preview.(previewClockMode); ok {
-			return pm.now()
-		}
-	}
 	return c.Now()
 }
 

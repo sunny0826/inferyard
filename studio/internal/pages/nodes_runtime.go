@@ -15,7 +15,7 @@ func (s *viewState) syncNodeState() {
 }
 
 func (s *viewState) ingestNodeEvents(events []core.Event) {
-	if s.service == nil || s.preview != nil {
+	if s.service == nil {
 		return
 	}
 	syncNodes, syncReports, openAdd, clearRemoteExcl := nodeEventsPlan(events)
@@ -55,7 +55,7 @@ func (s *viewState) selectViewNode(nodeID string) {
 	}
 	s.nodes.activeID = nodeID
 	s.resetTargetTransientSelections()
-	if s.preview != nil || s.service == nil {
+	if s.service == nil {
 		return
 	}
 	if s.win == nil && s.updateWindow == nil {
@@ -82,12 +82,6 @@ func (s *viewState) nodeDownloadOptions() (string, string) {
 func (s *viewState) openAddNodeDialog() {
 	s.nodes.addOpen = true
 	s.nodes.pairingErr = nil
-	if s.preview != nil {
-		if s.nodes.pairing == nil && s.nodes.startPairingFn != nil {
-			s.refreshNodePairing()
-		}
-		return
-	}
 	if s.service == nil && s.nodes.startPairingFn == nil {
 		return
 	}
@@ -109,7 +103,7 @@ func (s *viewState) refreshNodePairing() {
 	if start == nil {
 		return
 	}
-	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
+	if s.win == nil && s.updateWindow == nil {
 		source, proxy := s.nodeDownloadOptions()
 		session, err := start(s.nodeContext(), remote.PairingSessionOptions{DownloadSource: source, DownloadProxy: proxy})
 		if err != nil {
@@ -148,6 +142,30 @@ func (s *viewState) refreshNodePairing() {
 	}()
 }
 
+func (s *viewState) pairingDecisionFor(request remote.PairingRequest, option remote.PairingOption) remote.PairingDecision {
+	displayName := request.Hostname
+	if s.nodes.approveRequestID == request.RequestID {
+		if custom := strings.TrimSpace(s.nodes.approveDisplayName); custom != "" {
+			displayName = custom
+		}
+	}
+	return remote.PairingDecision{RequestID: request.RequestID, Option: option, DisplayName: displayName}
+}
+
+func (s *viewState) finishPairingDecisionSync(decide func(remote.PairingDecision) (core.NodeRecord, *core.ApiError), decision remote.PairingDecision) {
+	record, err := decide(decision)
+	if decision.Option != remote.PairingReject && err != nil {
+		s.nodes.pairingErr = err
+		return
+	}
+	s.nodes.pairingRequests = nil
+	s.nodes.approveRequestID, s.nodes.approveDisplayName = "", ""
+	s.nodes.addOpen = false
+	if decision.Option != remote.PairingReject {
+		s.selectViewNode(record.NodeID)
+	}
+}
+
 func (s *viewState) submitPairingDecision(request remote.PairingRequest, option remote.PairingOption) {
 	decide := s.nodes.decidePairingFn
 	if decide == nil && s.service != nil {
@@ -156,25 +174,9 @@ func (s *viewState) submitPairingDecision(request remote.PairingRequest, option 
 	if decide == nil {
 		return
 	}
-	displayName := request.Hostname
-	if s.nodes.approveRequestID == request.RequestID {
-		if custom := strings.TrimSpace(s.nodes.approveDisplayName); custom != "" {
-			displayName = custom
-		}
-	}
-	decision := remote.PairingDecision{RequestID: request.RequestID, Option: option, DisplayName: displayName}
-	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
-		record, err := decide(decision)
-		if option != remote.PairingReject && err != nil {
-			s.nodes.pairingErr = err
-			return
-		}
-		s.nodes.pairingRequests = nil
-		s.nodes.approveRequestID, s.nodes.approveDisplayName = "", ""
-		s.nodes.addOpen = false
-		if option != remote.PairingReject {
-			s.selectViewNode(record.NodeID)
-		}
+	decision := s.pairingDecisionFor(request, option)
+	if s.win == nil && s.updateWindow == nil {
+		s.finishPairingDecisionSync(decide, decision)
 		return
 	}
 	setActive := s.nodes.setActiveNodeFn
@@ -222,14 +224,12 @@ func (s *viewState) openServiceTunnel(node core.NodeSnapshot, service core.Engin
 		ServiceID: service.ServiceID, ModelName: s.serviceModelTitle(nil, service),
 		EngineName: serviceEngineTitle(service), RemotePort: service.Port,
 	}
-	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
+	if s.win == nil && s.updateWindow == nil {
 		if _, err := open(s.ctx, req); err != nil {
 			s.failure, s.failurePage = err, s.selected
 			return
 		}
-		if s.preview == nil {
-			s.syncNodeState()
-		}
+		s.syncNodeState()
 		return
 	}
 	ctx := s.nodeContext()
@@ -251,14 +251,12 @@ func (s *viewState) closeTunnel(tunnelID string) {
 	if closeFn == nil {
 		return
 	}
-	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
+	if s.win == nil && s.updateWindow == nil {
 		if err := closeFn(tunnelID); err != nil {
 			s.failure, s.failurePage = err, s.selected
 			return
 		}
-		if s.preview == nil {
-			s.syncNodeState()
-		}
+		s.syncNodeState()
 		return
 	}
 	s.workAs("close-node-tunnel", func() (string, *core.ApiError) {
@@ -279,9 +277,6 @@ func (s *viewState) nodeContext() context.Context {
 }
 
 func (s *viewState) currentTime() time.Time {
-	if clock, ok := s.preview.(previewClockMode); ok {
-		return clock.now()
-	}
 	return time.Now()
 }
 

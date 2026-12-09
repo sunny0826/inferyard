@@ -281,10 +281,6 @@ func (p *settingPersister[T]) wait() {
 }
 
 func (p *settingPersister[T]) persist(s *viewState, spec settingPersistSpec[T]) {
-	raw, _ := json.Marshal(spec.value)
-	if s.simulate(previewSettings{patch: map[string]json.RawMessage{spec.key: raw}}) {
-		return
-	}
 	update := p.persistFn
 	if update == nil && s.service != nil {
 		update = s.service.UpdateSettings
@@ -443,9 +439,6 @@ func (s *viewState) settingsSequence() uint64 {
 func (s *viewState) runOnUI(fn func()) { s.updateView(fn) }
 
 func (s *viewState) applySettingsPatch(actionKey string, patch map[string]json.RawMessage, savedMsg string) {
-	if s.simulate(previewSettings{patch: patch}) {
-		return
-	}
 	submitted := s.settingsDraft()
 	s.workAs(actionKey, func() (string, *core.ApiError) {
 		return s.persistSettings(patch, submitted, savedMsg)

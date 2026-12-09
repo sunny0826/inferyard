@@ -44,7 +44,7 @@ func nodeEventsPlan(events []core.Event) (syncNodes, syncReports, openAdd, clear
 }
 
 func (s *viewState) captureNodeStateSnapshot(includeReports bool) nodeStateSnapshot {
-	if s.service == nil || s.preview != nil {
+	if s.service == nil {
 		return nodeStateSnapshot{}
 	}
 	selNode, selGen := s.selectionForRead()
@@ -52,7 +52,7 @@ func (s *viewState) captureNodeStateSnapshot(includeReports bool) nodeStateSnaps
 }
 
 func (s *viewState) captureNodeStateSnapshotFor(includeReports bool, selNode string, selGen uint64) nodeStateSnapshot {
-	if s.service == nil || s.preview != nil {
+	if s.service == nil {
 		return nodeStateSnapshot{}
 	}
 	targetNode := core.CanonicalNodeID(selNode)
@@ -118,7 +118,7 @@ func (s *viewState) fallbackToLocalNode() {
 	s.nodes.activeID = core.LocalNodeID
 	s.resetTargetTransientSelections()
 	api := s.nodeReadAPI()
-	if api == nil || s.preview != nil {
+	if api == nil {
 		return
 	}
 	if s.isHeadlessView() {
@@ -169,7 +169,7 @@ func (s *viewState) applyNodeSnapshotFields(snap nodeStateSnapshot) {
 }
 
 func (s *viewState) captureUnifiedReportsSnapshot() nodeStateSnapshot {
-	if s.service == nil || s.preview != nil {
+	if s.service == nil {
 		return nodeStateSnapshot{}
 	}
 	reports, err := s.service.AllReports()

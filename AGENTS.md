@@ -20,11 +20,11 @@ CLI 源码在 `cli/src/inferyard/`：业务模块不依赖 `cli/`；帮助、版
 
 ```bash
 mise run regress:fast                # L0：PR 门禁 + 工具与 INV-* 清单自检
-mise run regress:local               # L1：L0 + CLI 全量 pytest + Studio 单测/预览 + 真 CLI E2E
+mise run regress:local               # L1：L0 + CLI 全量 pytest + Studio 单测/无头 UI + 真 CLI E2E
 mise run test:unit                   # CLI 单元测试
-mise run test:studio:all             # Studio 单遍单测与 ui_debug 预览
+mise run test:studio:all             # Studio 单遍全量单测与无头 UI 测试
 mise run test:studio:e2e             # Studio 真 CLI 跨平台 E2E
-mise run regress:hardware -- --list  # L2：按需本机真机与 macOS 原生 UI（test:studio-ui）
+mise run regress:hardware -- --list  # L2：按需本机真机与 macOS 原生 UI（test:studio-ui:*）
 ```
 
 修改对外 schema 定义（`bundle`、`config_input`、`context_speed_result`、`engine_check`、`manifest`、`matrix_plan`、`matrix_summary`、`serve_plan`、`studio_report`）后，在 `cli/` 运行 `mise exec -- uv run --frozen python scripts/export_schemas.py` 重新生成，勿手改产物。
@@ -34,7 +34,7 @@ mise run regress:hardware -- --list  # L2：按需本机真机与 macOS 原生 U
 - **代码即真相源**：不补写独立设计文档、ADR 或镜像契约；仅在用户入口（README）受影响时同步更新。
 - **全仓术语统一**：Studio 双语词条（`en` / `zh-Hans`）、CLI 输出、README 与 `report/` 遵循 [report/glossary.md](report/glossary.md)（由 `mise run lint:copy` 校验）。
 - **严谨留在后端，不泄漏为 UI 免责文案**：缺测保持 `null`（不补 `0`），不覆盖原始证据，保留安全停止与进程所有权检查；UI 不平铺免责声明，测试测行为与语义，不锁死整句文案。
-- **Studio 规范与预览隔离**：页面布局、字阶、配色、图标与导航遵循 [DESIGN.md](DESIGN.md)；预览与 fixture 仅进入 `ui_debug && !release` 且不写真实 IO/用户配置，正式构建与 `ui_debug,release` 拒绝 `--debug-ui`。
+- **Studio 规范与双层验证**：页面布局、字阶、配色、图标与导航遵循 [DESIGN.md](DESIGN.md)；页面交互与状态流转在默认构建内由 Go 无头 `ui.NewTester` 覆盖，macOS 原生窗口生命周期/焦点/AX 桥由真机发布态 `ReleaseUITests` 与真引擎 UI E2E 验证，正式与默认构建均拒绝 `--debug-ui`。
 - **安全与克制**：凭据仅通过 `endpoint.api_key_env` 引用且落盘脱敏，不提交模型权重、引擎二进制、真实设备配置、缓存、本机路径或私有机名；不自动重启模型服务，不越过主机锁或身份校验；不为极低概率假设堆砌复杂度。
 
 <!-- pluvy skill pointer -->

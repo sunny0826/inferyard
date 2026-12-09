@@ -182,33 +182,10 @@ func (s *viewState) startSweep(stopRunning bool) {
 	if axisErr != "" || len(axes) == 0 {
 		return
 	}
-	if s.preview != nil {
-		if l.plan == nil || l.planErr != nil {
-			return
-		}
-		items, ok := buildPreviewSweepItems(l.plan.Items, 0)
-		if !ok {
-			return
-		}
-		s.openPreviewSweep(core.SweepRecord{
-			SchemaVersion: 1, ID: "previewlive00001", NodeID: core.LocalNodeID, State: core.SweepStateRunning,
-			CreatedAt: "2026-11-30T10:30:00Z", UpdatedAt: "2026-11-30T10:30:05Z",
-			Family: l.plan.Family, Bundle: core.SweepBundle, ReasoningMode: s.effectiveReasoningMode(),
-			SpeedFloorTPS: floor, Base: s.sweepBaseRequest(), Axes: axes, Items: items,
-		})
-		return
-	}
 	s.submitSweep(core.SweepStartRequest{
 		Base: s.sweepBaseRequest(), Axes: axes, ReasoningMode: s.effectiveReasoningMode(),
 		SpeedFloorTPS: floor, StopRunningServices: stopRunning, ConfirmedStopServices: confirmed,
 	})
-}
-
-func (s *viewState) openPreviewSweep(rec core.SweepRecord) {
-	s.sweepState().confirmServices = nil
-	s.upsertSweepRecord(rec)
-	s.openSweep(rec.ID)
-	s.enqueueStatusToast(l10n.TR("sweep.toast.started"))
 }
 
 func (s *viewState) submitSweep(req core.SweepStartRequest) {

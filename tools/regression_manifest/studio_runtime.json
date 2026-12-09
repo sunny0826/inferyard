@@ -31,8 +31,7 @@
       "tier": "L1",
       "summary": "Multi-service cards probe live usage and present exited/OOM recovery actions accurately.",
       "entrypoints": [
-        "mise:test:studio:all",
-        "mise:test:studio-ui:full"
+        "mise:test:studio:all"
       ],
       "evidence": [
         {
@@ -40,12 +39,6 @@
           "symbols": [
             "TestServicesHeadlessMultiCardsUsageProbeAndDiscovery",
             "TestServicesHeadlessExitedOOMAndOrphanRecovery"
-          ]
-        },
-        {
-          "file": "studio/tests/ui/PreviewUIExtendedWorkflows.swift",
-          "symbols": [
-            "multiServiceAndExitRecovery"
           ]
         }
       ]
@@ -82,8 +75,7 @@
       "tier": "L1",
       "summary": "Service parameters drawer, named presets, and orphan recovery update running service state cleanly.",
       "entrypoints": [
-        "mise:test:studio:all",
-        "mise:test:studio-ui:full"
+        "mise:test:studio:all"
       ],
       "evidence": [
         {
@@ -91,12 +83,6 @@
           "symbols": [
             "TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndLMStudio",
             "TestServicesHeadlessRecentServicesPruneRemoveAndDeleteModal"
-          ]
-        },
-        {
-          "file": "studio/tests/ui/PreviewUIWave3CoreWorkflows.swift",
-          "symbols": [
-            "serviceParamsPresetsAndOrphanRecovery"
           ]
         }
       ]
@@ -224,8 +210,7 @@
       "tier": "L1",
       "summary": "Library separates managed vs external roots, enforces engine eligibility/cleanup guards, and performs one-click engine updates.",
       "entrypoints": [
-        "mise:test:studio:all",
-        "mise:test:studio-ui:full"
+        "mise:test:studio:all"
       ],
       "evidence": [
         {
@@ -236,9 +221,10 @@
           ]
         },
         {
-          "file": "studio/tests/ui/PreviewUIWave3CoreWorkflows.swift",
+          "file": "studio/internal/pages/library_headless_test.go",
           "symbols": [
-            "libraryExtraRootsEdgeStatesAndEngineUpdate"
+            "TestLibraryHeadlessExtraRootsIneligibleEngineAndUpdates",
+            "TestLibraryHeadlessPolystrataAndVariantDrawers"
           ]
         }
       ]
@@ -279,10 +265,10 @@
       "id": "INV-RPT-01",
       "domain": "reports_compare_and_share",
       "tier": "L1",
-      "summary": "Multi-run batch reports aggregate, filter, switch, and expand rows accurately across Studio preview and native UI.",
+      "summary": "Multi-run batch reports aggregate, filter, switch, and expand rows accurately across Studio headless and native release UI.",
       "entrypoints": [
         "mise:test:studio:all",
-        "mise:test:studio-ui:full"
+        "workflow:.github/workflows/nightly.yml::macos-suite"
       ],
       "evidence": [
         {
@@ -293,9 +279,9 @@
           ]
         },
         {
-          "file": "studio/tests/ui/PreviewUIExtendedWorkflows.swift",
+          "file": "studio/tests/ui/ReleaseUITests.swift",
           "symbols": [
-            "batchReportSelectorAndOverview"
+            "testProductionPagesAndRealReport"
           ]
         }
       ]
@@ -325,7 +311,7 @@
       "summary": "Studio Compare, Create-from-history, SVG source preview, and Share Card export work end-to-end.",
       "entrypoints": [
         "mise:test:studio:all",
-        "mise:test:studio-ui:full"
+        "workflow:.github/workflows/nightly.yml::macos-suite"
       ],
       "evidence": [
         {
@@ -335,9 +321,9 @@
           ]
         },
         {
-          "file": "studio/tests/ui/PreviewUIWave3ReportsNodesSettings.swift",
+          "file": "studio/tests/ui/ReleaseUITests.swift",
           "symbols": [
-            "reportCompareCreateSVGAndShareCard"
+            "testProductionPagesAndRealReport"
           ]
         }
       ]

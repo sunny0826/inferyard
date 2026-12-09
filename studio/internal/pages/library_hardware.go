@@ -270,7 +270,7 @@ func (s *viewState) engineFit() string {
 }
 
 func (s *viewState) refreshAssetsAction() {
-	if s.simulate(previewReload) || s.refreshing || s.busy || s.service == nil {
+	if s.refreshing || s.busy || s.service == nil {
 		return
 	}
 	s.refreshing = true

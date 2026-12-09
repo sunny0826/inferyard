@@ -442,7 +442,7 @@ func (s *viewState) openRemoteSpeedTask(selected *speedTask) {
 		return
 	}
 	nodeID, taskID := selected.nodeID, selected.id
-	s.loadSpeedTaskAsync(selected, s.preview != nil, func() (inferyard.ContextSpeedResult, *core.ApiError) {
+	s.loadSpeedTaskAsync(selected, func() (inferyard.ContextSpeedResult, *core.ApiError) {
 		return readFn(s.nodeContext(), nodeID, taskID)
 	})
 }
@@ -464,7 +464,7 @@ func (s *viewState) refreshRemoteViewedDetail() {
 			return
 		}
 	}
-	if s.service != nil && s.preview == nil {
+	if s.service != nil {
 		if d, err := s.service.NodeRunDetail(nodeID, s.detailID); err == nil {
 			s.detail, s.detailError = &d, nil
 			return

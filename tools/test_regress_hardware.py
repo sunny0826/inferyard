@@ -25,7 +25,7 @@ class RegressHardwareTests(unittest.TestCase):
         out = buf.getvalue()
         self.assertIn("lan-e2e", out)
         self.assertIn("supported", out)
-        self.assertIn("ui-full", out)
+        self.assertIn("ui-pairing-expiry", out)
         self.assertIn("other-os", out)
 
     def test_dry_run_filters_profile_by_platform(self) -> None:
@@ -54,7 +54,7 @@ class RegressHardwareTests(unittest.TestCase):
 
         err_os = io.StringIO()
         with contextlib.redirect_stderr(err_os):
-            rc = regress_hardware.main(["--only", "ui-full"], host_platform="windows")
+            rc = regress_hardware.main(["--only", "ui-pairing-expiry"], host_platform="windows")
         self.assertEqual(rc, 2)
         self.assertIn("requires platform (darwin)", err_os.getvalue())
 

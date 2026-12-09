@@ -84,14 +84,6 @@ func (s *viewState) launchStandaloneRequestOnPage(originPage string, req core.St
 
 func (s *viewState) launchLocalStandaloneRequestOnPage(originPage string, req core.StandaloneStartRequest) {
 	s.markStandalonePreparing(req)
-	if s.simulate(previewStandaloneStart{
-		presetName: strings.TrimSpace(req.PresetName), model: req.Model, engine: req.Engine,
-		contextSize: req.ContextSize, port: req.Port, lanAccess: req.LANAccess,
-		gpuLayers: cloneIntPtrUI(req.GPULayers), threads: cloneIntPtrUI(req.Threads),
-		extraArgs: append([]string(nil), req.ExtraArgs...),
-	}) {
-		return
-	}
 	if s.service == nil {
 		s.standalone.setPreparing(req.Model, false)
 		return
@@ -120,10 +112,6 @@ func (s *viewState) launchLocalStandaloneRequestOnPage(originPage string, req co
 func (s *viewState) stopManagedServiceOnPageThen(originPage, serviceID string, after func()) {
 	if s.remoteView() {
 		s.stopRemoteServiceOnPageThen(originPage, s.activeNodeID(), serviceID, after)
-		return
-	}
-	if s.preview != nil {
-		s.simulate(previewStopManagedService{serviceID: serviceID, after: after})
 		return
 	}
 	if s.service == nil {
@@ -174,7 +162,7 @@ func (s *viewState) eligibility(name string) core.EngineEligibility {
 
 func (s *viewState) preflightReady() bool {
 	p := s.progress
-	if s.localEngine() != nil || (s.preview == nil && s.selectedEngineAsset() != nil) {
+	if s.localEngine() != nil || s.selectedEngineAsset() != nil {
 		return p != nil && s.ready.Workspace.Initialized
 	}
 	if p == nil {
@@ -345,7 +333,7 @@ func (s *viewState) dismissExitedServiceNoticeByID(id string) {
 			s.dismissingAllNotices = false
 		}
 	}
-	if s.simulate(previewDismissExitNotice{id: id}) || s.service == nil {
+	if s.service == nil {
 		clearDismissing()
 		return
 	}

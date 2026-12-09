@@ -316,9 +316,6 @@ func enginePlatformSummary(rel core.EngineRelease) string {
 }
 
 func (s *viewState) acquirePolystrataSetup(req core.PolystrataSetupRequest) {
-	if s.simulate(previewPolystrataSetup{req: req}) {
-		return
-	}
 	s.workDownload(func() (string, *core.ApiError) {
 		_, e := s.service.CreatePolystrataSetup(req)
 		return l10n.TR("downloads.toast.polystrata_started"), e
@@ -369,9 +366,6 @@ func strataEngineRequestForBuild(rel core.EngineRelease, build core.EnginePlatfo
 
 func (s *viewState) acquireStrataEngine(rel core.EngineRelease, build core.EnginePlatformBuild) {
 	req := strataEngineRequestForBuild(rel, build)
-	if s.simulate(previewStrataSetup{req: req}) {
-		return
-	}
 	s.workDownload(func() (string, *core.ApiError) {
 		_, e := s.service.CreateStrataSetup(req, nil)
 		return l10n.TR("downloads.toast.queued"), e
@@ -379,9 +373,6 @@ func (s *viewState) acquireStrataEngine(rel core.EngineRelease, build core.Engin
 }
 
 func (s *viewState) acquirePolystrataModel(req core.PolystrataModelRequest) {
-	if s.simulate(previewPolystrataModel{req: req}) {
-		return
-	}
 	s.workDownload(func() (string, *core.ApiError) {
 		_, e := s.service.CreatePolystrataModelAcquire(req)
 		return l10n.TR("downloads.toast.queued"), e

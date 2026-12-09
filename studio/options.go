@@ -7,7 +7,6 @@ import (
 )
 
 type startupOptions struct {
-	debugUI         bool
 	mcpMode         bool
 	mcpEndpointFile string
 	devProfile      string
@@ -26,7 +25,6 @@ func parseOptions(args []string, output io.Writer) (startupOptions, error) {
 	var options startupOptions
 	flags := flag.NewFlagSet("inferyard-studio", flag.ContinueOnError)
 	flags.SetOutput(output)
-	registerDebugUI(flags, &options)
 	registerDevelopment(flags, &options)
 	if err := flags.Parse(args); err != nil {
 		return options, err
@@ -45,9 +43,6 @@ func parseOptions(args []string, output io.Writer) (startupOptions, error) {
 			}
 		}
 	})
-	if devVisited && options.debugUI {
-		return options, fmt.Errorf("development flags and --debug-ui are mutually exclusive")
-	}
 	if devVisited && (options.devProfile == "" || options.devCLI == "") {
 		return options, fmt.Errorf("--dev-profile and --dev-cli are both required for development mode")
 	}

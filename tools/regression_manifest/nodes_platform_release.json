@@ -65,7 +65,7 @@
       "summary": "Remote node UI covers pairing, OS command toggle, approval, tunnel/logs, remote library, and config rename consistently with local UX.",
       "entrypoints": [
         "mise:test:studio:all",
-        "mise:test:studio-ui:full"
+        "workflow:.github/workflows/nightly.yml::macos-suite"
       ],
       "evidence": [
         {
@@ -82,9 +82,9 @@
           ]
         },
         {
-          "file": "studio/tests/ui/PreviewUIWave3ReportsNodesSettings.swift",
+          "file": "studio/tests/ui/ReleaseUITests.swift",
           "symbols": [
-            "remoteNodesPairingServicesLibraryAndConfig"
+            "testProductionPagesAndRealReport"
           ]
         }
       ]
@@ -193,7 +193,7 @@
       "summary": "Settings theme selection, About diagnostics copy, and live en <-> zh-Hans switching apply immediately without leaked i18n keys.",
       "entrypoints": [
         "mise:test:studio:all",
-        "mise:test:studio-ui:full"
+        "workflow:.github/workflows/nightly.yml::macos-suite"
       ],
       "evidence": [
         {
@@ -203,9 +203,9 @@
           ]
         },
         {
-          "file": "studio/tests/ui/PreviewUIWave3ReportsNodesSettings.swift",
+          "file": "studio/tests/ui/ReleaseUITests.swift",
           "symbols": [
-            "settingsAppearanceLiveLanguageAndAbout"
+            "testProductionPagesAndRealReport"
           ]
         }
       ]
@@ -241,8 +241,7 @@
       "tier": "L1",
       "summary": "Desktop tray menu state, progress quantization, and notification inbox reflect live workloads without deadlocks.",
       "entrypoints": [
-        "mise:test:studio:all",
-        "mise:test:studio-ui:full"
+        "mise:test:studio:all"
       ],
       "evidence": [
         {
@@ -263,12 +262,6 @@
           "file": "studio/internal/pages/updates_notifs_headless_test.go",
           "symbols": [
             "TestNotificationsHeadlessCenterBellActionsAndClear"
-          ]
-        },
-        {
-          "file": "studio/tests/ui/PreviewUIExtendedWorkflows.swift",
-          "symbols": [
-            "updateAndNotifications"
           ]
         }
       ]
@@ -347,7 +340,7 @@
       "id": "INV-PLAT-02",
       "domain": "cross_platform_ci",
       "tier": "L1",
-      "summary": "Linux Nightly runs Studio E2E and Linux VM model-e2e, and macOS Nightly runs full 17-workflow UI plus production ReleaseUITests smoke.",
+      "summary": "Linux Nightly runs Studio E2E and Linux VM model-e2e, and macOS Nightly runs production ReleaseUITests smoke plus real-engine UI E2E.",
       "entrypoints": [
         "workflow:.github/workflows/nightly.yml::studio-e2e",
         "workflow:.github/workflows/nightly.yml::model-e2e",

@@ -41,7 +41,7 @@ func (s *viewState) applyEngineUpdateStatus(updates map[string]core.EngineUpdate
 }
 
 func (s *viewState) bootstrap() {
-	if s.preview != nil || s.service == nil {
+	if s.service == nil {
 		return
 	}
 	s.refreshMu.Lock()
@@ -123,7 +123,7 @@ func (s *viewState) refresh(full bool) {
 }
 
 func (s *viewState) refreshMask(mask refreshMask) {
-	if s.preview != nil || s.service == nil || mask == refreshNone {
+	if s.service == nil || mask == refreshNone {
 		return
 	}
 	s.refreshMu.Lock()
@@ -222,7 +222,7 @@ func (s *viewState) reconcileOpenedSweeps(b refreshBatch) {
 		prevOpened, hadPrevOpened = s.findSweepRecord(oid)
 	}
 	s.sweeps = b.sweeps
-	if oid == "" || s.service == nil || s.preview != nil {
+	if oid == "" || s.service == nil {
 		return
 	}
 	applyLoaded := func(loaded core.SweepRecord, loadErr *core.ApiError, setError bool) {

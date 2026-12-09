@@ -156,7 +156,7 @@ func (s *viewState) applyServicesStateEvent(services []core.EngineState) {
 	} else if s.service != nil {
 		s.engineState = s.service.Engine()
 	}
-	if s.service != nil && s.preview == nil {
+	if s.service != nil {
 		s.memorySummary = s.service.CurrentServiceMemorySummary()
 	}
 }
@@ -304,7 +304,7 @@ func serviceWebUIInfo(st core.EngineState) (string, bool, string) {
 
 func (s *viewState) copyServiceEndpoint(c *ui.Context, st core.EngineState) {
 	if target, ok := serviceEndpointDisplay(st); ok {
-		s.copyToClipboardKeys(c, target, "engine.toast.endpoint_copied_preview", "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
+		s.copyToClipboardKeys(c, target, "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
 	}
 }
 
@@ -352,7 +352,7 @@ func (s *viewState) serviceStopEnabled(st core.EngineState, runActive bool) bool
 }
 
 func (s *viewState) runManagedServiceStop(serviceID string, fn func(id string) (string, *core.ApiError)) {
-	if s.simulate(previewStopManagedService{serviceID: serviceID}) || s.service == nil {
+	if s.service == nil {
 		return
 	}
 	trimmed := strings.TrimSpace(serviceID)

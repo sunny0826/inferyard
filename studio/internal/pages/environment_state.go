@@ -39,7 +39,7 @@ func eventsMayRecoverCLI(events []core.Event, reset bool) bool {
 }
 
 func (s *viewState) captureCLIRecoverySnapshot() cliRecoverySnapshot {
-	if s == nil || s.preview != nil || s.service == nil || (s.ctx != nil && s.ctx.Err() != nil) {
+	if s == nil || s.service == nil || (s.ctx != nil && s.ctx.Err() != nil) {
 		return cliRecoverySnapshot{}
 	}
 	epoch, cliGen, ready := s.settingsSequence(), s.service.CLIGeneration(), s.service.Readiness()
@@ -180,14 +180,14 @@ func (s *viewState) suppressOutdatedCLIError(e *core.ApiError) bool {
 }
 
 func (s *viewState) startEnvironmentSetup() {
-	if s.simulate(previewPrepareEnvironment) || s.service == nil {
+	if s.service == nil {
 		return
 	}
 	s.service.StartEnvironmentSetup()
 }
 
 func (s *viewState) cancelEnvironmentSetup() {
-	if s.simulate(previewCancelEnvironment) || s.service == nil {
+	if s.service == nil {
 		return
 	}
 	st := s.service.CancelEnvironmentSetup()

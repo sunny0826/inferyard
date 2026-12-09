@@ -1,5 +1,3 @@
-//go:build !ui_debug || release
-
 package main
 
 import (

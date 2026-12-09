@@ -97,12 +97,14 @@ func seedHeadlessNodesState(page string, fourNodes bool) *viewState {
 	s.nodes.reportsLoaded = true
 	s.nodes.setActiveNodeFn = func(string) *core.ApiError { return nil }
 	s.nodes.renameNodeFn = func(id, name string) (core.NodeRecord, *core.ApiError) {
-		for i := range s.nodes.snapshots {
-			if s.nodes.snapshots[i].Record.NodeID == id {
-				s.nodes.snapshots[i].Record.DisplayName = name
-				return s.nodes.snapshots[i].Record, nil
+		s.updateViewIfActive(func() {
+			for i := range s.nodes.snapshots {
+				if s.nodes.snapshots[i].Record.NodeID == id {
+					s.nodes.snapshots[i].Record.DisplayName = name
+					break
+				}
 			}
-		}
+		})
 		return core.NodeRecord{NodeID: id, DisplayName: name}, nil
 	}
 	return s

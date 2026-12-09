@@ -30,16 +30,20 @@ func TestNodesHeadlessSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 		return core.NodeModelRoots{PrimaryRoot: `D:\InferYard\workspace\models`, ExtraRoots: []string{dir}}, nil
 	}
 	s.nodes.probeNodeFn = func(_ context.Context, nodeID string) (core.NodeProbeResult, *core.ApiError) {
-		for i := range s.nodes.snapshots {
-			if s.nodes.snapshots[i].Record.NodeID == nodeID {
-				s.nodes.snapshots[i].Online = true
+		s.updateViewIfActive(func() {
+			for i := range s.nodes.snapshots {
+				if s.nodes.snapshots[i].Record.NodeID == nodeID {
+					s.nodes.snapshots[i].Online = true
+				}
 			}
-		}
+		})
 		return core.NodeProbeResult{NodeID: nodeID, Online: true}, nil
 	}
 	s.nodes.removeNodeFn = func(nodeID string, _ core.NodeRemoveOptions) *core.ApiError {
-		s.nodes.snapshots = slices.DeleteFunc(s.nodes.snapshots, func(n core.NodeSnapshot) bool { return n.Record.NodeID == nodeID })
-		s.nodes.tunnels = slices.DeleteFunc(s.nodes.tunnels, func(t remote.TunnelInfo) bool { return t.NodeID == nodeID })
+		s.updateViewIfActive(func() {
+			s.nodes.snapshots = slices.DeleteFunc(s.nodes.snapshots, func(n core.NodeSnapshot) bool { return n.Record.NodeID == nodeID })
+			s.nodes.tunnels = slices.DeleteFunc(s.nodes.tunnels, func(t remote.TunnelInfo) bool { return t.NodeID == nodeID })
+		})
 		return nil
 	}
 
@@ -152,7 +156,8 @@ func TestNodesHeadlessRemoteDownloadRetryCancelAndUnifiedActions(t *testing.T) {
 	req.TotalBytes = 3 << 30
 	attempt := 0
 	var cancelledID string
-	s.nodes.startDownloadFn = func(_ context.Context, nodeID string, r core.NodeDownloadStartRequest) (core.RemoteDownloadTask, *core.ApiError) {
+	var lastTask core.RemoteDownloadTask
+	s.nodes.startDownloadFn = func(_ context.Context, _ string, r core.NodeDownloadStartRequest) (core.RemoteDownloadTask, *core.ApiError) {
 		attempt++
 		task := core.RemoteDownloadTask{TaskID: "dl-" + string(rune('0'+attempt)), Title: r.Title, Kind: r.Kind, Source: r.Source, SourceURL: r.SourceURL, TotalBytes: r.TotalBytes}
 		if attempt == 1 {
@@ -160,14 +165,24 @@ func TestNodesHeadlessRemoteDownloadRetryCancelAndUnifiedActions(t *testing.T) {
 		} else {
 			task.State, task.DownloadedBytes = "downloading", 128<<20
 		}
-		s.nodes.snapshots[1].Downloads = append(s.nodes.snapshots[1].Downloads, task)
+		lastTask = task
+		s.updateViewIfActive(func() {
+			s.nodes.snapshots[1].Downloads = append(s.nodes.snapshots[1].Downloads, task)
+		})
 		return task, nil
 	}
 	s.nodes.cancelDownloadFn = func(_ context.Context, _ string, taskID string) (core.RemoteDownloadTask, *core.ApiError) {
-		cancelledID = taskID
-		dls := s.nodes.snapshots[1].Downloads
-		dls[len(dls)-1].State = "cancelled"
-		return dls[len(dls)-1], nil
+		cancelled := lastTask
+		cancelled.TaskID = taskID
+		cancelled.State = "cancelled"
+		s.updateViewIfActive(func() {
+			cancelledID = taskID
+			dls := s.nodes.snapshots[1].Downloads
+			if len(dls) > 0 {
+				dls[len(dls)-1].State = "cancelled"
+			}
+		})
+		return cancelled, nil
 	}
 	s.requestNodeDownload(s.activeNode(), req, nil)
 	drainNodeUpdates(t, updates, "failed remote download", func() bool { return !s.busy && len(s.activeNode().Downloads) == 1 })
@@ -191,12 +206,15 @@ func TestNodesHeadlessRemoteDownloadRetryCancelAndUnifiedActions(t *testing.T) {
 	// Remote engine update via Engines page.
 	var upgradedEngine string
 	s.nodes.updateEngineFn = func(_ context.Context, nodeID, engName string) (core.RemoteDownloadTask, *core.ApiError) {
-		upgradedEngine = engName
-		s.nodes.snapshots[1].AssetsSnapshot.Snapshot = testNodeAssetsJSON(`D:\InferYard\workspace\models`,
+		snap := testNodeAssetsJSON(`D:\InferYard\workspace\models`,
 			[]inferyard.ScannedModel{{Name: "Qwen3-14B-Q4_K_M", Format: "gguf", Available: true, SizeBytes: ptr(int64(9 << 30)), ContextLength: ptr(int64(131072)), Path: `D:\InferYard\workspace\models\Qwen3-14B-Q4_K_M.gguf`}},
 			[]inferyard.ScannedEngine{{Path: `D:\InferYard\workspace\engines\llama-cpp-b9000\llama-server.exe`, Family: "llama-cpp", Version: "b9000", Distribution: "b9000-cuda", InstallMode: "binary", Managed: ptr(true), Deletable: ptr(true)}},
 		)
-		delete(s.nodes.engineUpdates, nodeID)
+		s.updateViewIfActive(func() {
+			upgradedEngine = engName
+			s.nodes.snapshots[1].AssetsSnapshot.Snapshot = snap
+			delete(s.nodes.engineUpdates, nodeID)
+		})
 		return core.RemoteDownloadTask{TaskID: "eng-upd-1", Kind: "engine_update", State: "done"}, nil
 	}
 	tt := renderThemed(s.view, 1280, 1600)
@@ -213,7 +231,9 @@ func TestNodesHeadlessRemoteDownloadRetryCancelAndUnifiedActions(t *testing.T) {
 	// Remote service start via params drawer.
 	s.nodes.startTargetServiceFn = func(_ context.Context, _ string, req core.StandaloneStartRequest) (core.EngineState, *core.ApiError) {
 		st := core.EngineState{ServiceID: "svc-rem-2", State: "running", ModelName: req.Model, EngineName: req.Engine, Port: 48858}
-		s.nodes.snapshots[1].Services = append(s.nodes.snapshots[1].Services, st)
+		s.updateViewIfActive(func() {
+			s.nodes.snapshots[1].Services = append(s.nodes.snapshots[1].Services, st)
+		})
 		return st, nil
 	}
 	s.selected = "services"
@@ -229,7 +249,9 @@ func TestNodesHeadlessRemoteDownloadRetryCancelAndUnifiedActions(t *testing.T) {
 	// Remote benchmark start -> enters detailView; then remote Context Speed start -> completes 5 trials.
 	s.nodes.startCandidateBenchmarkFn = func(_ context.Context, _ string, req core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError) {
 		task := core.RunTask{TaskId: "rem-bench-1", Kind: "run", State: "running", Bundle: ptr(inferyard.DefaultBundleCore)}
-		s.nodes.snapshots[1].Jobs = []core.RemoteNodeJob{{Task: task, Progress: &core.RunProgress{Done: 1, Total: ptr(int64(10))}}}
+		s.updateViewIfActive(func() {
+			s.nodes.snapshots[1].Jobs = []core.RemoteNodeJob{{Task: task, Progress: &core.RunProgress{Done: 1, Total: ptr(int64(10))}}}
+		})
 		return task, nil
 	}
 	s.nodes.startContextSpeedFn = func(_ context.Context, _ string, req core.StartContextSpeedRequest) (core.RunTask, *core.ApiError) {

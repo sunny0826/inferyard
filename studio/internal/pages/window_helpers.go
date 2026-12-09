@@ -58,7 +58,7 @@ func (s *viewState) loadingView(c *ui.Context) {
 }
 
 func (s *viewState) refreshAction() {
-	if !s.simulate(previewReload) && !s.busy {
+	if !s.busy {
 		go s.refresh(true)
 	}
 }

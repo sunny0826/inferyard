@@ -71,7 +71,6 @@
   "services.usage.tab.python": "Python",
   "services.usage.tab.env": "环境变量",
   "services.usage.toast.copied": "已复制到剪贴板",
-  "services.usage.toast.copied_preview": "已复制到剪贴板（模拟）",
   "services.usage.toast.copy_failed": "复制到剪贴板失败",
   "services.usage.test.title": "连通性测试",
   "services.usage.test.action": "发一条测试请求",

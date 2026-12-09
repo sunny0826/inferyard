@@ -268,11 +268,7 @@ func (s *viewState) deleteRecentPresetNow(preset core.ServicePreset) {
 	nodeID, key := s.activeNodeID(), recentPresetKey(preset)
 	toast := l10n.TR(pick(key.PresetName != "", "services.recent.toast.preset_deleted", "services.recent.toast.removed"))
 	keys := []core.ServicePresetKey{key}
-	if s.simulate(previewDeleteServicePreset{nodeID: nodeID, key: key}) {
-		s.finishDeletedPresets(keys, toast)
-		return
-	}
-	if s.service == nil || s.preview != nil {
+	if s.service == nil {
 		s.removeActiveRecentPresetsLocal(keys)
 		s.finishDeletedPresets(keys, toast)
 		return
@@ -298,11 +294,7 @@ func (s *viewState) pruneUnavailableRecentPresets(keys []core.ServicePresetKey) 
 	pruneToast := func(n int) string {
 		return pick(n > 0, l10n.TRf("services.recent.toast.pruned_unavailable", "count", n), "")
 	}
-	if s.simulate(previewPruneServicePresets{nodeID: nodeID, keys: keys}) {
-		s.finishDeletedPresets(keys, pruneToast(len(keys)))
-		return
-	}
-	if s.service == nil || s.preview != nil {
+	if s.service == nil {
 		s.finishDeletedPresets(keys, pruneToast(s.removeActiveRecentPresetsLocal(keys)))
 		return
 	}

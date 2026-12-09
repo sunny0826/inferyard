@@ -34,7 +34,6 @@
   "dashboard.engine.checking_suffix": " · 核验中…",
   "dashboard.engine.ineligible_suffix": " · 不可用，请重新选择",
   "dashboard.engine_log.empty": "引擎日志文件暂无内容。",
-  "dashboard.engine_log.preview_none": "预览模式无本地日志。",
   "dashboard.engine_log.read_failed": "无法读取引擎日志：{error}",
   "dashboard.engine_log.tail_fold": "查看最近引擎日志",
   "dashboard.engine_log.tail_label": "最近引擎日志",

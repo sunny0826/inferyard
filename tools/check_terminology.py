@@ -245,19 +245,14 @@ def _check_json_l10n(root: Path, path: Path) -> list[str]:
     rel = path.relative_to(root).as_posix()
     domain = path.parent.name
     lang = path.stem
-    is_preview = domain == "preview"
 
     scopes: set[str] = set()
     if lang == "zh-Hans":
-        scopes.add("l10n_zh")
-        if not is_preview:
-            scopes.add("l10n_zh_prod")
+        scopes.update({"l10n_zh", "l10n_zh_prod"})
     elif lang == "en":
-        scopes.add("l10n_en")
-        if not is_preview:
-            scopes.add("l10n_en_prod")
-            if domain != "core_update":
-                scopes.add("l10n_en_prod_non_macos_app")
+        scopes.update({"l10n_en", "l10n_en_prod"})
+        if domain != "core_update":
+            scopes.add("l10n_en_prod_non_macos_app")
 
     rules = _active_rules(scopes, rel)
     if not rules:
@@ -270,8 +265,6 @@ def _check_json_l10n(root: Path, path: Path) -> list[str]:
             continue
         cleaned = PLACEHOLDER_RE.sub("", val)
         for rule in rules:
-            if key.startswith("preview.") and rule.rule_id in {"ui-en-no-node", "ui-no-node-zh"}:
-                continue
             m = rule.pattern.search(cleaned)
             if m:
                 violations.append(

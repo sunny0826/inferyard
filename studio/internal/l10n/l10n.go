@@ -52,11 +52,7 @@ var (
 )
 
 func init() {
-	fsList := []fs.FS{localeFiles}
-	if previewLocaleFiles != nil {
-		fsList = append(fsList, previewLocaleFiles)
-	}
-	cat, data, err := loadCatalog(fsList...)
+	cat, data, err := loadCatalog(localeFiles)
 	if err != nil {
 		panic(fmt.Sprintf("l10n: failed to load embedded catalogs: %v", err))
 	}

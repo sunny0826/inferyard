@@ -145,9 +145,6 @@ func runMain() (exitCode int) {
 		return runMCPStdioBridge(ctx, options)
 	}
 	mygo.App.SetLanguages(l10n.SupportedLanguages()...)
-	if runDebugUI(ctx, options) {
-		return 0
-	}
 	boundPaths, windowStates, status, err := developmentBindings(options)
 	if err != nil {
 		log.Print(err)

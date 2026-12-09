@@ -160,6 +160,122 @@ func (w *viewState) candidateFields(c *ui.Context) {
 	})
 }
 
+func (w *viewState) activeRunProgressMetrics(c *ui.Context, task *core.RunTask) (float64, string) {
+	value := -1.0
+	label := tr(c, "dashboard.run.waiting_progress")
+	if task.PreparationStage != "" {
+		label = taskLabelFor(contextLocale(c), *task)
+	}
+	p := w.runProgress
+	if p == nil || p.Total == nil || *p.Total <= 0 {
+		return value, label
+	}
+	if p.Done > 0 || p.CurrentCaseId != nil {
+		value = progressValue(p.Done, p.Total)
+	}
+	label = trf(c, "dashboard.run.cases_progress", "done", p.Done, "total", *p.Total)
+	if phase := emptyText(p.Phase); phase != "" && p.Done == 0 && p.CurrentCaseId == nil {
+		label += " · " + stateLabelFor(contextLocale(c), phase)
+	}
+	return value, label
+}
+
+func (w *viewState) activeRunHeader(c *ui.Context, task *core.RunTask) bool {
+	t := tokens(c)
+	var cancelConfirmed bool
+	hWrap(c, t.Density.Row, func() {
+		ui.Row(c).Grow(1).MinWidth(180).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			if w.model != "" {
+				modelIconBox(c, w.modelIconHint(w.model), 30, t.Radius.SM)
+			} else {
+				components.Icon(c, remixicon.Play).Size(15, 15).TextColor(stateColor(c, stateActive))
+			}
+			if bundleName := emptyText(task.Bundle); bundleName != "" {
+				truncText(c, bundleName, t.Type.Section, 700, t.Color.FgPrimary, false)
+			} else {
+				heading(c, tr(c, "dashboard.run.heading"), 3)
+			}
+			if w.model != "" {
+				truncText(c, w.model, t.Type.Caption, 400, t.Color.FgSecondary, false)
+			}
+			if w.engine != "" {
+				w.enginePill(c, w.engine)
+			}
+			computeBackendBadge(c, cmp.Or(task.Backend, w.engineComputeBackendByName(w.engine)))
+			if thinkingLabel, thinkingKind, ok := taskThinkingBadge(c, *task); ok {
+				smBadge(c, thinkingLabel, thinkingKind, badgeSoft)
+			}
+		})
+		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			cancelConfirmed = w.cancelRunGate(c, task.TaskId, task.State)
+		})
+	})
+	return cancelConfirmed
+}
+
+func (w *viewState) activeRunElapsedStrip(c *ui.Context, task *core.RunTask, label string, value float64, embedBar bool) {
+	t, p := tokens(c), w.runProgress
+	liveRun := task.State != "cancelling" && !task.AwaitingService
+	elapsed := ""
+	if liveRun {
+		elapsed = w.formatTaskElapsed(c, emptyText(task.StartedAt))
+	}
+	applyMaterial(c, ui.Row(c.Key("run-elapsed-"+task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if liveRun {
+				dotLoader(c, dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
+			} else {
+				staticStatusDot(c, t.Color.Active.Solid)
+			}
+		})
+		labelMinW := float32(0)
+		if p != nil && p.Total != nil && *p.Total > 0 {
+			labelMinW = tabularSampleWidth(c, trf(c, "dashboard.run.cases_progress", "done", *p.Total, "total", *p.Total), t.Type.Body, 400)
+		}
+		ui.Box(c).MinWidth(labelMinW).Children(func() { ui.Text(c, label).FontFeatures("tnum").SingleLine() })
+		if elapsed != "" {
+			elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
+			captionNum(c, "· "+elapsed).MinWidth(elapsedMinW).Shrink(0).SingleLine()
+		}
+		ui.Box(c).Grow(1)
+		if p != nil && p.CurrentCaseId != nil && *p.CurrentCaseId != "" {
+			smBadge(c, trf(c, "detail.current_case", "case_id", *p.CurrentCaseId), stateActive, badgeSoft)
+		}
+		if embedBar {
+			ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Section, 700)).Shrink(0).Justify(ui.End).Children(func() {
+				if value >= 0 {
+					ui.Text(c, fmt.Sprintf("%.0f%%", value*100)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, stateActive)).SingleLine()
+				}
+			})
+		}
+	})
+}
+
+func (w *viewState) activeRunViewWithBar(c *ui.Context, task *core.RunTask, embedBar bool) {
+	t, id := tokens(c), task.TaskId
+	value, label := w.activeRunProgressMetrics(c, task)
+	cancelConfirmed := w.activeRunHeader(c, task)
+	if embedBar {
+		progressBar(c, value, tr(c, "dashboard.run.progress_bar_label"))
+	}
+	collapseReveal(c, "run-cancelling-notice-"+id, task.State == "cancelling", t.Density.Tight, func() {
+		prettyText(c, tr(c, "dashboard.run.cancelling_notice")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
+	})
+	w.activeRunElapsedStrip(c, task, label, value, embedBar)
+	if !cancelConfirmed {
+		return
+	}
+	if w.task.stage != "" {
+		w.newBenchmarkWithSelection(w.engine, w.model)
+		return
+	}
+	w.guideWork(func() (string, *core.ApiError) {
+		_, e := w.cancelRunTask(id)
+		return l10n.TR("dashboard.toast.cancel_requested"), e
+	})
+}
+
 func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 	t := tokens(c)
 	collapseReveal(c, "run-step-failed", w.stepFailed() && w.running() == nil && !w.serviceCardVisible(), t.Density.Tight, func() {
@@ -167,104 +283,7 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 		failureView(c, tr(c, "common.state.run_incomplete"), w.activeTaskFailure(), tr(c, "dashboard.retry.completed_kept"))
 	})
 	if task := w.running(); task != nil {
-		value := -1.0
-		label := tr(c, "dashboard.run.waiting_progress")
-		if task.PreparationStage != "" {
-			label = taskLabelFor(contextLocale(c), *task)
-		}
-		p := w.runProgress
-		if p != nil && p.Total != nil && *p.Total > 0 {
-			if p.Done > 0 || p.CurrentCaseId != nil {
-				value = progressValue(p.Done, p.Total)
-			}
-			label = trf(c, "dashboard.run.cases_progress", "done", p.Done, "total", *p.Total)
-			if phase := emptyText(p.Phase); phase != "" && p.Done == 0 && p.CurrentCaseId == nil {
-				label += " · " + stateLabelFor(contextLocale(c), phase)
-			}
-		}
-		id := task.TaskId
-		var cancelConfirmed bool
-		hWrap(c, t.Density.Row, func() {
-			ui.Row(c).Grow(1).MinWidth(180).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				if w.model != "" {
-					modelIconBox(c, w.modelIconHint(w.model), 30, t.Radius.SM)
-				} else {
-					components.Icon(c, remixicon.Play).Size(15, 15).TextColor(stateColor(c, stateActive))
-				}
-				if bundleName := emptyText(task.Bundle); bundleName != "" {
-					truncText(c, bundleName, t.Type.Section, 700, t.Color.FgPrimary, false)
-				} else {
-					heading(c, tr(c, "dashboard.run.heading"), 3)
-				}
-				if w.model != "" {
-					truncText(c, w.model, t.Type.Caption, 400, t.Color.FgSecondary, false)
-				}
-				if w.engine != "" {
-					w.enginePill(c, w.engine)
-				}
-				computeBackendBadge(c, cmp.Or(task.Backend, w.engineComputeBackendByName(w.engine)))
-				if thinkingLabel, thinkingKind, ok := taskThinkingBadge(c, *task); ok {
-					smBadge(c, thinkingLabel, thinkingKind, badgeSoft)
-				}
-			})
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-				cancelConfirmed = w.cancelRunGate(c, id, task.State)
-			})
-		})
-		if embedBar {
-			progressBar(c, value, tr(c, "dashboard.run.progress_bar_label"))
-		}
-		collapseReveal(c, "run-cancelling-notice-"+id, task.State == "cancelling", t.Density.Tight, func() {
-			prettyText(c, tr(c, "dashboard.run.cancelling_notice")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
-		})
-		liveRun := task.State != "cancelling" && !task.AwaitingService
-		elapsed := ""
-		if liveRun {
-			elapsed = w.formatTaskElapsed(c, emptyText(task.StartedAt))
-		}
-		applyMaterial(c, ui.Row(c.Key("run-elapsed-"+id)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				if liveRun {
-					dotLoader(c, dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
-				} else {
-					staticStatusDot(c, t.Color.Active.Solid)
-				}
-			})
-			labelMinW := float32(0)
-			if p != nil && p.Total != nil && *p.Total > 0 {
-				labelMinW = tabularSampleWidth(c, trf(c, "dashboard.run.cases_progress", "done", *p.Total, "total", *p.Total), t.Type.Body, 400)
-			}
-			ui.Box(c).MinWidth(labelMinW).Children(func() { ui.Text(c, label).FontFeatures("tnum").SingleLine() })
-			if elapsed != "" {
-				elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
-				captionNum(c, "· "+elapsed).MinWidth(elapsedMinW).Shrink(0).SingleLine()
-			}
-			ui.Box(c).Grow(1)
-			if p != nil && p.CurrentCaseId != nil && *p.CurrentCaseId != "" {
-				smBadge(c, trf(c, "detail.current_case", "case_id", *p.CurrentCaseId), stateActive, badgeSoft)
-			}
-			if embedBar {
-				ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Section, 700)).Shrink(0).Justify(ui.End).Children(func() {
-					if value >= 0 {
-						ui.Text(c, fmt.Sprintf("%.0f%%", value*100)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, stateActive)).SingleLine()
-					}
-				})
-			}
-		})
-		if cancelConfirmed {
-			if w.task.stage != "" {
-				w.newBenchmarkWithSelection(w.engine, w.model)
-				return
-			}
-			if w.simulate(previewCancelRun{id: id}) {
-				return
-			}
-			w.guideWork(func() (string, *core.ApiError) {
-				_, e := w.cancelRunTask(id)
-				return l10n.TR("dashboard.toast.cancel_requested"), e
-			})
-		}
+		w.activeRunViewWithBar(c, task, embedBar)
 		return
 	}
 	if !(w.stepFailed() && !w.serviceCardVisible()) {
@@ -287,9 +306,6 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 	cardDivider(c)
 	dialogActionsRow(c, func() {
 		primaryButton(c, label).Disabled(w.busy || !w.runServiceReady(*b)).OnClick(func() {
-			if w.simulate(previewStartRun{bundle: b.Bundle}) {
-				return
-			}
 			bundle, state, workspace := *b, w.engineState, w.progress.Workspace
 			ctx, cancel := context.WithCancel(w.ctx)
 			w.taskCancel = cancel
@@ -329,7 +345,7 @@ func (s *viewState) checkWorkspaceDevice() {
 	if s.progress == nil || s.progress.DevicePreflight.Status != "missing" || s.busy || s.ready.CLI.Status != "ok" || s.needsTaskAssets() {
 		return
 	}
-	if s.simulate(previewCheckDevice) || s.service == nil {
+	if s.service == nil {
 		return
 	}
 	request, ok := s.takeWorkspaceDeviceRequest()

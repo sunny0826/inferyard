@@ -120,11 +120,34 @@ class TestReleaseRunner(unittest.TestCase):
             command = launch.call_args.args[0]
             self.assertEqual(command[:2], ["xcodebuild", "test-without-building"])
 
+    def test_release_runner_supports_build_only(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                patch.object(
+                    sys,
+                    "argv",
+                    ["run_release.py", "--build-only", "--output-root", str(root / "output")],
+                ),
+                patch.object(run_release.sys, "platform", "darwin"),
+                patch.object(
+                    run_release.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(["xcodebuild"], 0),
+                ) as launch,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                result = run_release.main()
+            self.assertEqual(result, 0)
+            command = launch.call_args.args[0]
+            self.assertEqual(command[:2], ["xcodebuild", "build-for-testing"])
+
 
 _TEST_METHODS = (
     TestReleaseRunner.test_release_runner_isolates_home_and_binds_e2e_report,
     TestReleaseRunner.test_missing_pass_receipt_is_rejected,
     TestReleaseRunner.test_release_runner_supports_test_without_building,
+    TestReleaseRunner.test_release_runner_supports_build_only,
 )
 
 

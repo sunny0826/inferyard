@@ -264,7 +264,7 @@ func (s *viewState) renderEnvErrorDetail(c *ui.Context, apiErr *core.ApiError) {
 			ui.Text(c, headline).FontSize(t.Type.Caption).FontWeight(500).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0)
 			if diag := formatErrorDiagnostics(apiErr, headline); diag != "" {
 				outlineIconButton(c, remixicon.Copy, tr(c, "common.error.copy_diagnostics")).OnClick(func() {
-					s.copyToClipboardKeys(c, diag, "common.error.diagnostics_copied_preview", "common.error.diagnostics_copied", "common.error.diagnostics_copy_failed")
+					s.copyToClipboardKeys(c, diag, "common.error.diagnostics_copied", "common.error.diagnostics_copy_failed")
 				})
 			}
 		})

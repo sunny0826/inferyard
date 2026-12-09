@@ -21,11 +21,6 @@ func (s *viewState) performRemoteAction(action string, fn func() (string, *core.
 }
 
 func (s *viewState) performRemoteActionForNode(action, nodeID string, fn func() (string, *core.ApiError)) {
-	if s.preview != nil {
-		message, err := fn()
-		s.finishWorkOnTarget(s.selected, nodeID, message, err)
-		return
-	}
 	s.workAsForNode(action, nodeID, fn)
 }
 
@@ -471,10 +466,6 @@ func (s *viewState) openRemoteServiceLog(nodeID string, service core.EngineState
 			return
 		}
 		s.nodes.logText = logs
-	}
-	if s.preview != nil {
-		apply(fetch(nodeID, service.ServiceID))
-		return
 	}
 	go func() {
 		logs, err := fetch(nodeID, service.ServiceID)

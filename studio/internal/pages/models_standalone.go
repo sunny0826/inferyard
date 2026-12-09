@@ -336,7 +336,7 @@ func (s *viewState) launchStandalone(modelName, engineName string, contextSize i
 }
 
 func (s *viewState) stopStandaloneService() {
-	if s.simulate(previewStopEngine) || s.service == nil {
+	if s.service == nil {
 		return
 	}
 	s.enqueueStatusToast(l10n.TR("models.serve.toast.stopping"))
@@ -350,10 +350,6 @@ func (s *viewState) stopStandaloneService() {
 }
 
 func (s *viewState) stopActiveServiceThen(after func()) {
-	if s.preview != nil {
-		s.simulate(previewStopEngineThen{after: after})
-		return
-	}
 	if s.service == nil || s.stoppingForHandoff {
 		return
 	}

@@ -217,7 +217,7 @@ func (s *viewState) bindNodeReadAPI(api core.NodeReadAPI) {
 }
 
 func (s *viewState) ensureNodeSwitchRuntimeHook() {
-	if s.preview != nil || s.service == nil || s.nodes.setActiveNodeFn != nil {
+	if s.service == nil || s.nodes.setActiveNodeFn != nil {
 		return
 	}
 	if api := s.nodeReadAPI(); api != nil {
@@ -228,9 +228,6 @@ func (s *viewState) ensureNodeSwitchRuntimeHook() {
 }
 
 func (s *viewState) ensureNodeReadAPI() core.NodeReadAPI {
-	if s.preview != nil {
-		return nil
-	}
 	if api := s.nodeReadAPI(); api != nil {
 		return api
 	}
@@ -268,7 +265,7 @@ func (s *viewState) setActiveNodeWithRuntimeSync(nodeID string) *core.ApiError {
 	target := core.CanonicalNodeID(nodeID)
 	gen := s.runtimeRead.guard.Switch(target)
 	api := s.nodeReadAPI()
-	if api == nil || s.preview != nil {
+	if api == nil {
 		return nil
 	}
 	if s.win == nil && s.updateWindow == nil {
@@ -318,7 +315,7 @@ func (s *viewState) applyRuntimeReadCommit(commit runtimeReadCommit) bool {
 
 func (s *viewState) refreshRuntimeForNodeSerialized(nodeID string, gen uint64) {
 	api := s.nodeReadAPI()
-	if s.preview != nil || api == nil {
+	if api == nil {
 		return
 	}
 	s.refreshMu.Lock()
@@ -334,7 +331,7 @@ func (s *viewState) refreshRuntimeForNodeSerialized(nodeID string, gen uint64) {
 }
 
 func (s *viewState) pollRuntimeSliceSerialized() {
-	if s.preview != nil || s.service == nil {
+	if s.service == nil {
 		return
 	}
 	s.refreshMu.Lock()

@@ -64,7 +64,7 @@ func hardwareSnapshotHash(trimmed []byte, cacheFingerprint string) string {
 }
 
 func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, hwHash string, trimmed []byte) {
-	if s.service == nil || s.preview != nil || s.ready.CLI.Status != "ok" || st.loadingHashes[nodeKey] == hwHash {
+	if s.service == nil || s.ready.CLI.Status != "ok" || st.loadingHashes[nodeKey] == hwHash {
 		return
 	}
 	st.loadingHashes[nodeKey] = hwHash
@@ -91,7 +91,7 @@ func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, h
 }
 
 func (s *viewState) tryCacheBundledModelCatalog(st *modelCatalogUIState, nodeKey, hwHash string, trimmed []byte) (inferyard.ModelCatalogSnapshot, bool) {
-	if s.preview != nil || len(trimmed) == 0 {
+	if len(trimmed) == 0 {
 		return inferyard.ModelCatalogSnapshot{}, false
 	}
 	snap, ok := core.EvaluateBundledModelCatalog(trimmed)
@@ -111,7 +111,7 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 	hwHash := hardwareSnapshotHash(trimmed, core.CatalogCacheFingerprint())
 
 	if snap, ok := st.snapshots[nodeKey]; ok && len(snap.Families) > 0 {
-		if st.snapshotHashes[nodeKey] == hwHash || (st.snapshotHashes[nodeKey] == "" && (s.service == nil || s.preview != nil)) {
+		if st.snapshotHashes[nodeKey] == hwHash || (st.snapshotHashes[nodeKey] == "" && s.service == nil) {
 			return snap
 		}
 	}

@@ -95,7 +95,7 @@ func (s *viewState) openSweep(id string) {
 		}
 	}
 	s.selected, s.benchFlowOpen, s.benchmarksTab = "benchmarks", false, benchmarksTabTasks
-	if s.service != nil && s.preview == nil {
+	if s.service != nil {
 		_, wasCached := s.findSweepRecord(id)
 		if rec, apiErr := s.service.LoadSweep(id); apiErr == nil {
 			r.loadError = nil
@@ -212,7 +212,7 @@ func (s *viewState) sweepPresetExists(nodeID, model, engine, name string) bool {
 		return false
 	}
 	presets := s.lookupServicePresets(model, engine)
-	if s.service != nil && s.preview == nil {
+	if s.service != nil {
 		presets = s.service.RecentNodeServices(cmp.Or(strings.TrimSpace(nodeID), core.LocalNodeID))
 	}
 	for _, p := range presets {
@@ -223,49 +223,59 @@ func (s *viewState) sweepPresetExists(nodeID, model, engine, name string) bool {
 	return false
 }
 
-func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepItem, name string, overwriteConfirmed bool) (saved bool, needConfirm bool, errMsg string) {
+func buildSweepServicePreset(rec core.SweepRecord, it core.SweepItem, name string) (core.ServicePreset, string) {
 	if it.Status != core.SweepItemDone {
-		return false, false, l10n.TR("sweep.preset.err_not_done")
+		return core.ServicePreset{}, l10n.TR("sweep.preset.err_not_done")
 	}
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
-		return false, false, l10n.TR("sweep.preset.err_empty")
+		return core.ServicePreset{}, l10n.TR("sweep.preset.err_empty")
 	}
 	nodeID := cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID)
 	cleanedExtra, cleanOK := core.SanitizeExtraArgs(it.Request.ExtraArgs)
 	forbiddenExtra := pick(sweepNodeEqual(nodeID, core.LocalNodeID), core.HasForbiddenStandaloneExtraArgs(cleanedExtra), core.HasForbiddenRemoteExtraArgs(cleanedExtra))
 	if !cleanOK || forbiddenExtra {
-		return false, false, l10n.TR("sweep.preset.err_forbidden_args")
+		return core.ServicePreset{}, l10n.TR("sweep.preset.err_forbidden_args")
 	}
-	preset := core.ServicePreset{
+	return core.ServicePreset{
 		NodeID: nodeID, PresetName: trimmed, Model: it.Request.Model, Engine: it.Request.Engine,
 		ContextSize: it.Request.ContextSize, GPULayers: cloneIntPtrUI(it.Request.GPULayers),
 		Threads: cloneIntPtrUI(it.Request.Threads), ExtraArgs: append([]string(nil), cleanedExtra...),
+	}, ""
+}
+
+func classifySavePresetError(err error) (needConfirm bool, errMsg string) {
+	var apiErr *core.ApiError
+	if errors.As(err, &apiErr) && apiErr != nil {
+		if apiErr.Code == "conflict" && apiErr.Details["reason"] == "preset_exists" {
+			return true, ""
+		}
+		return false, cmp.Or(apiErr.Message, human(apiErr.Code))
 	}
-	if s.preview != nil || s.service == nil {
-		if s.sweepPresetExists(nodeID, it.Request.Model, it.Request.Engine, trimmed) && !overwriteConfirmed {
+	return false, l10n.TR("services.params.toast.save_failed")
+}
+
+func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepItem, name string, overwriteConfirmed bool) (saved bool, needConfirm bool, errMsg string) {
+	preset, validationErr := buildSweepServicePreset(rec, it, name)
+	if validationErr != "" {
+		return false, false, validationErr
+	}
+	if s.service == nil {
+		if s.sweepPresetExists(preset.NodeID, preset.Model, preset.Engine, preset.PresetName) && !overwriteConfirmed {
 			return false, true, ""
 		}
-		if s.preview == nil || !s.simulate(previewSaveServicePreset{preset: preset}) {
-			s.upsertRecentServiceLocal(preset)
-		}
+		s.upsertRecentServiceLocal(preset)
 		s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
 		return true, false, ""
 	}
-	if err := s.service.SaveNodeServicePresetChecked(nodeID, preset, overwriteConfirmed); err != nil {
-		var apiErr *core.ApiError
-		if errors.As(err, &apiErr) && apiErr != nil {
-			if apiErr.Code == "conflict" && apiErr.Details["reason"] == "preset_exists" {
-				return false, true, ""
-			}
-			return false, false, cmp.Or(apiErr.Message, human(apiErr.Code))
-		}
-		return false, false, l10n.TR("services.params.toast.save_failed")
+	if err := s.service.SaveNodeServicePresetChecked(preset.NodeID, preset, overwriteConfirmed); err != nil {
+		needConfirm, errMsg = classifySavePresetError(err)
+		return false, needConfirm, errMsg
 	}
-	if sweepNodeEqual(nodeID, core.LocalNodeID) {
+	if sweepNodeEqual(preset.NodeID, core.LocalNodeID) {
 		s.recentServices = s.service.RecentServices()
 	} else {
-		setMap(&s.nodes.recentServices, nodeID, s.service.RecentNodeServices(nodeID))
+		setMap(&s.nodes.recentServices, preset.NodeID, s.service.RecentNodeServices(preset.NodeID))
 	}
 	s.bumpServiceSnapshotSeq()
 	s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
@@ -273,23 +283,7 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 }
 
 func (s *viewState) cancelSweep(id string) {
-	if id == "" {
-		return
-	}
-	if s.preview != nil {
-		if rec, ok := s.findSweepRecord(id); ok {
-			rec.State = core.SweepStateCancelled
-			for i := range rec.Items {
-				if rec.Items[i].Status == core.SweepItemPending || rec.Items[i].Status == core.SweepItemRunning {
-					rec.Items[i].Status = core.SweepItemSkipped
-				}
-			}
-			s.upsertSweepRecord(rec)
-			s.enqueueStatusToast(l10n.TR("sweep.toast.cancelling"))
-		}
-		return
-	}
-	if s.service == nil {
+	if id == "" || s.service == nil {
 		return
 	}
 	r := s.sweepResultUI()
@@ -329,27 +323,7 @@ func (s *viewState) cancelSweep(id string) {
 }
 
 func (s *viewState) continueSweep(id string, stopRunning bool) {
-	if id == "" || s.busy {
-		return
-	}
-	if s.preview != nil {
-		if rec, ok := s.findSweepRecord(id); ok && rec.State == core.SweepStateInterrupted {
-			rec.State = core.SweepStateRunning
-			for i := range rec.Items {
-				if rec.Items[i].Status == core.SweepItemPending {
-					rec.Items[i].Status = core.SweepItemRunning
-					break
-				}
-			}
-			r := s.sweepResultUI()
-			r.continueConfirmID, r.continueConfirmServices = "", nil
-			s.upsertSweepRecord(rec)
-			s.openSweep(rec.ID)
-			s.enqueueStatusToast(l10n.TR("sweep.toast.continued"))
-		}
-		return
-	}
-	if s.service == nil {
+	if id == "" || s.busy || s.service == nil {
 		return
 	}
 	r := s.sweepResultUI()

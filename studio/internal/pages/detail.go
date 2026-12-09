@@ -41,32 +41,8 @@ func runTaskStateKind(task core.RunTask) stateKind {
 	return stateNeutral
 }
 
-func (s *viewState) detailView(c *ui.Context) {
+func (s *viewState) detailTaskHeaderCard(c *ui.Context, t core.RunTask) bool {
 	tok := tokens(c)
-	if s.remoteView() {
-		s.refreshRemoteViewedDetail()
-	}
-	collapseReveal(c, "detail-error-banner", s.detailError != nil, 0, func() {
-		errorRecoveryBanner(c, s.detailError, func() {
-			refreshIconButton(c, tr(c, "detail.retry_load"), false).OnClick(func() { s.selectTask(s.detailID) })
-		})
-	})
-	if s.detailError != nil && s.detail == nil {
-		return
-	}
-	if s.detail == nil {
-		host := ui.Column(c.Key("detail-loading-" + s.detailID)).FillWidth().Gap(tok.Density.Section)
-		show := delayedVisible(c, host, "detail-load", true)
-		host.Children(func() {
-			if show {
-				detailLoadingSkeleton(c)
-			}
-		})
-		return
-	}
-	d := s.detail
-	s.syncViewedDetailTask(d.Task.TaskId)
-	t := s.effectiveLiveTask(s.enrichTaskForDisplay(d.Task))
 	kind := runTaskStateKind(t)
 	scale := stateScale(c, kind)
 	active := !terminal(t.State) && t.State != "cancelling" && !t.Queued
@@ -117,7 +93,36 @@ func (s *viewState) detailView(c *ui.Context) {
 		detailRunPathRow(c, "detail-run-path-"+t.TaskId, emptyText(t.RunPath))
 		collapseReveal(c, "detail-task-error-"+t.TaskId, t.Error != nil, 0, func() { errorView(c, t.Error) })
 	})
-	if cancelConfirmed {
+	return cancelConfirmed
+}
+
+func (s *viewState) detailView(c *ui.Context) {
+	tok := tokens(c)
+	if s.remoteView() {
+		s.refreshRemoteViewedDetail()
+	}
+	collapseReveal(c, "detail-error-banner", s.detailError != nil, 0, func() {
+		errorRecoveryBanner(c, s.detailError, func() {
+			refreshIconButton(c, tr(c, "detail.retry_load"), false).OnClick(func() { s.selectTask(s.detailID) })
+		})
+	})
+	if s.detailError != nil && s.detail == nil {
+		return
+	}
+	if s.detail == nil {
+		host := ui.Column(c.Key("detail-loading-" + s.detailID)).FillWidth().Gap(tok.Density.Section)
+		show := delayedVisible(c, host, "detail-load", true)
+		host.Children(func() {
+			if show {
+				detailLoadingSkeleton(c)
+			}
+		})
+		return
+	}
+	d := s.detail
+	s.syncViewedDetailTask(d.Task.TaskId)
+	t := s.effectiveLiveTask(s.enrichTaskForDisplay(d.Task))
+	if s.detailTaskHeaderCard(c, t) {
 		if s.remoteView() {
 			s.cancelRemoteTaskByID(t.TaskId)
 			return
@@ -127,9 +132,6 @@ func (s *viewState) detailView(c *ui.Context) {
 			return
 		}
 		id := t.TaskId
-		if s.simulate(previewCancelRun{id: id}) {
-			return
-		}
 		s.work(func() (string, *core.ApiError) {
 			_, e := s.cancelRunTask(id)
 			return l10n.TR("dashboard.toast.cancel_requested"), e
@@ -150,11 +152,6 @@ func (s *viewState) activeRunDetailSnapshot() *core.RunTaskDetail {
 	}
 	if s.detail != nil && s.detail.Task.TaskId == task.TaskId {
 		return s.detail
-	}
-	if s.preview != nil {
-		if d := s.preview.detail(task.TaskId); d != nil {
-			return d
-		}
 	}
 	return &core.RunTaskDetail{Task: *task, Progress: s.runProgress}
 }

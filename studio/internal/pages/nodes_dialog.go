@@ -326,5 +326,5 @@ func (s *viewState) copyNodeText(c *ui.Context, value string) {
 	}
 	s.nodes.copiedCommand = value
 	s.nodes.copiedUntil = s.nodeCopyTime(value).Add(1500 * time.Millisecond)
-	s.copyToClipboardKeys(c, value, "nodes.copy_preview", "nodes.copied", "nodes.copy_failed")
+	s.copyToClipboardKeys(c, value, "nodes.copied", "nodes.copy_failed")
 }

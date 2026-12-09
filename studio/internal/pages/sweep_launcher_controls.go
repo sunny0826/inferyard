@@ -112,15 +112,3 @@ func sweepPlanExcludeDetail(c *ui.Context, status, reason string, estGB, availGB
 	}
 	return detail
 }
-
-func buildPreviewSweepItems(planItems []core.SweepPlanItem, round int) ([]core.SweepItem, bool) {
-	items := make([]core.SweepItem, len(planItems))
-	running := false
-	for i, pi := range planItems {
-		items[i] = core.SweepItem{SweepPlanItem: pi, Round: round}
-		if !running && pi.Status == core.SweepItemPending {
-			items[i].Status, running = core.SweepItemRunning, true
-		}
-	}
-	return items, running
-}
