@@ -170,7 +170,9 @@ func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item case
 				})
 				ui.Box(c).Width(1).Height(18).Shrink(0).Background(t.Color.BorderSubtle)
 			}
-			caseModalIconButton(c, components.ButtonGhost, remixicon.X, 15, tr(c, "common.close"), false).OnClick(onClose)
+			if caseModalIconButton(c, components.ButtonGhost, remixicon.X, 15, tr(c, "common.close"), false).Clicked() && onClose != nil {
+				onClose()
+			}
 		})
 	})
 }

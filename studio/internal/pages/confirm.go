@@ -76,8 +76,12 @@ func (s *viewState) destructiveActionWithTrigger(c *ui.Context, option destructi
 			ui.Column(c).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, option.prompt)
 				ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(t.Density.Row).Children(func() {
-					button(c, destructiveDismissLabel(c, option)).AlignSelf(ui.Start).OnClick(func() { open = false })
-					dangerButton(c, option.confirmLabel).AlignSelf(ui.Start).OnClick(func() { confirmed, open = true, false })
+					if button(c, destructiveDismissLabel(c, option)).AlignSelf(ui.Start).Clicked() {
+						open = false
+					}
+					if dangerButton(c, option.confirmLabel).AlignSelf(ui.Start).Clicked() {
+						confirmed, open = true, false
+					}
 				})
 			})
 		})
