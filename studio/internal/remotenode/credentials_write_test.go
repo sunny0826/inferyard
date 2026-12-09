@@ -143,3 +143,32 @@ func TestParseHubAddrAndNormalizeHubAddrsInput(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveWindowsSystemToolForRoot(t *testing.T) {
+	sysRoot := t.TempDir()
+	sys32 := filepath.Join(sysRoot, "System32")
+	if err := os.MkdirAll(sys32, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	whoamiExe := filepath.Join(sys32, "whoami.exe")
+	icaclsExe := filepath.Join(sys32, "icacls.exe")
+	if err := os.WriteFile(whoamiExe, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(icaclsExe, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := resolveWindowsSystemToolForRoot("whoami", sysRoot, os.Stat); got != whoamiExe {
+		t.Fatalf("whoami resolved to %q, want %q", got, whoamiExe)
+	}
+	if got := resolveWindowsSystemToolForRoot("icacls", sysRoot, os.Stat); got != icaclsExe {
+		t.Fatalf("icacls resolved to %q, want %q", got, icaclsExe)
+	}
+	if got := resolveWindowsSystemToolForRoot("other", sysRoot, os.Stat); got != "other" {
+		t.Fatalf("other tool resolved to %q, want %q", got, "other")
+	}
+	if got := resolveWindowsSystemToolForRoot("whoami", t.TempDir(), os.Stat); got != "whoami" {
+		t.Fatalf("missing exe resolved to %q, want fallback %q", got, "whoami")
+	}
+}

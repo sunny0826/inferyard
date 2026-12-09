@@ -68,6 +68,34 @@ func WithACLGOOS(goos string) SavePairingOption {
 	return func(c *savePairingConfig) { c.goos = goos }
 }
 
+func resolveWindowsSystemTool(name string) string {
+	if runtime.GOOS != "windows" {
+		return name
+	}
+	return resolveWindowsSystemToolForRoot(name, os.Getenv("SystemRoot"), os.Stat)
+}
+
+func resolveWindowsSystemToolForRoot(
+	name, systemRoot string,
+	stat func(string) (os.FileInfo, error),
+) string {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower != "whoami" && lower != "icacls" {
+		return name
+	}
+	root := strings.TrimSpace(systemRoot)
+	if root == "" {
+		root = `C:\Windows`
+	}
+	candidate := filepath.Join(root, "System32", lower+".exe")
+	if stat != nil {
+		if info, err := stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return name
+}
+
 func defaultCommandRunner(ctx context.Context, argv []string) ([]byte, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("empty command")
@@ -75,7 +103,7 @@ func defaultCommandRunner(ctx context.Context, argv []string) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(ctx, resolveWindowsSystemTool(argv[0]), argv[1:]...)
 	return cmd.Output()
 }
 

@@ -368,6 +368,7 @@ func TestJoinRejectsWrongPinUnrelatedLeafAndWrongSANBeforeSendingCode(t *testing
 				NoAutostart: true,
 				Timeout:     2 * time.Second,
 			})
+			_ = ln.Close()
 			<-done
 			if err == nil {
 				t.Fatalf("expected TLS verification failure for %s", tc.name)
@@ -434,6 +435,7 @@ func TestJoinRollsBackCredentialsWhenControlV2VerifyFails(t *testing.T) {
 		Timeout:       3 * time.Second,
 		VerifyTimeout: 2 * time.Second,
 	})
+	_ = ln.Close()
 	<-done
 
 	var pe *PairingError
