@@ -128,20 +128,24 @@ func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node cor
 
 	applyMaterial(c, ui.Column(c.Key("overview-hw-strip")).FillWidth().Gap(0).
 		Padding(12, t.Card.PaddingX), materialCard).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 			ui.Box(c).Size(36, 36).Shrink(0).Radius(t.Radius.Control).
 				Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
 				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				renderBrandHardwareIcon(c, hwHint, 18, remixicon.Cpu, t.Color.Accent)
 			})
-			ui.Column(c).Grow(1).MinWidth(200).Gap(3).Children(func() {
-				hRow(c, t.Density.Row, func() {
-					truncText(c, title, t.Type.Body, 700, t.Color.FgPrimary, true).TruncateMiddle()
-					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: refreshing})
+			hwCol := ui.Column(c).Grow(1).MinWidth(180).MaxWidthPercent(100).Gap(3)
+			tightHw := compactForWidth(c, containerWidth(c, hwCol, 0), 340)
+			hwCol.Children(func() {
+				hWrap(c, t.Density.Row, func() {
+					truncTextMiddle(c, title, t.Type.Body, 700, t.Color.FgPrimary, true).Shrink(1)
+					adaptiveStatusBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: refreshing}, tightHw)
 				}).MinWidth(0)
-				truncText(c, strings.Join(subParts, " · "), t.Type.Caption, 400, t.Color.FgSecondary, true)
+				subText := strings.Join(subParts, " · ")
+				subEl := ui.Text(c, subText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).MaxLines(2)
+				studioTooltipIfTruncated(c, subEl, subText, subText, t.Type.Caption, false)
 			})
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+			studioTooltipGroup(c, ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 				if isRemote {
 					outlineButton(c, tr(c, "nodes.action.config")).OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
 				}

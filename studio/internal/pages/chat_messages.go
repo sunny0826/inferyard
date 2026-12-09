@@ -42,7 +42,7 @@ func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, 
 	}
 
 	bubbleBg := pick(c.Theme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
-	row := ui.Row(c.Key("chat-msg-"+msg.ID)).FillWidth().AlignItems(ui.Center).Justify(ui.End).
+	row := ui.Row(c.Key("chat-msg-"+msg.ID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.End).
 		Gap(6).Padding(topPad, 0, 0, 0)
 	studioTooltipGroup(c, row, func() {
 		if !s.chatIsStreaming() {
@@ -59,8 +59,8 @@ func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, 
 				}
 			})
 		}
-		ui.Column(c).MaxWidth(560).Padding(10, 16).Radius(18).Background(bubbleBg).Children(func() {
-			ui.Text(c, msg.Content).FontSize(t.Type.Body).LineHeight(1.55).TextColor(t.Color.FgPrimary).Selectable()
+		ui.Column(c).MinWidth(0).Shrink(1).MaxWidth(560).Padding(10, 16).Radius(18).Background(bubbleBg).Children(func() {
+			ui.Text(c, msg.Content).FontSize(t.Type.Body).LineHeight(1.55).TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
 		})
 	})
 }
@@ -195,7 +195,7 @@ func (s *viewState) renderChatMessageFooter(c *ui.Context, msg *core.ChatMessage
 	if len(parts) == 0 && msg.Status != core.ChatStatusDone && msg.Status != core.ChatStatusStopped {
 		return
 	}
-	footer := ui.Row(c.Key("chat-footer-"+msg.ID)).FillWidth().AlignItems(ui.Center).Gap(4).Padding(2, 0, 0, 0)
+	footer := ui.Row(c.Key("chat-footer-"+msg.ID)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(4).Padding(2, 0, 0, 0)
 	studioTooltipGroup(c, footer, func() {
 		if msg.Content != "" {
 			s.renderChatCopyAction(c, "msg-"+msg.ID, tr(c, "chat.action.copy"), msg.Content, true)
@@ -213,8 +213,10 @@ func (s *viewState) renderChatMessageFooter(c *ui.Context, msg *core.ChatMessage
 		}
 		ui.Spacer(c)
 		if len(parts) > 0 {
-			ui.Text(c, strings.Join(parts, " · ")).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
-				TextColor(t.Color.FgTertiary).SingleLine()
+			metricsText := strings.Join(parts, " · ")
+			mEl := ui.Text(c, metricsText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
+				TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, mEl, metricsText, metricsText, t.Type.ShellLabel, false)
 		}
 	})
 }

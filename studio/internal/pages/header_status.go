@@ -164,51 +164,54 @@ func (s *viewState) sidebarServiceRow(c *ui.Context) {
 
 func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.EngineState, runActive bool, close func()) {
 	t := tokens(c)
+	title := trf(c, "sidebar.popover.title", "count", len(active))
 	vStack(c, t.Density.Row, func() {
-		heading(c, trf(c, "sidebar.popover.title", "count", len(active)), 3)
-		listHost := ui.Column(c.Key("sidebar-svc-list")).FillWidth().Gap(t.Density.Row)
-		items := beginStaggerList(c, listHost, 0)
-		listHost.Children(func() {
-			for _, svc := range active {
-				items.item("sidebar-svc-"+serviceKey(svc), func() {
-					modelName := s.serviceModelTitle(c, svc)
-					uiURL, canOpen, _ := serviceWebUIInfo(svc)
-					_, hasEndpoint := serviceEndpointDisplay(svc)
-					applyMaterial(c, ui.Column(c).FillWidth().Padding(t.Density.Row).Gap(t.Density.Tight), materialSunken).Children(func() {
-						hRow(c, t.Density.Tight, func() {
-							ui.Text(c, modelName).Bold().FontSize(t.Type.Caption).Grow(1).MinWidth(0).SingleLine()
-							if svc.LANAccess {
-								smBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeSoft)
-							}
-							if svc.Port > 0 {
-								captionNum(c, fmt.Sprintf(":%d", svc.Port)).SingleLine()
-							}
-						})
-						studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-							if canOpen {
-								outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.web_ui")).
-									Label(tr(c, "common.web_ui") + " · " + modelName).OnClick(func() { s.openEngineWebUI(c, uiURL) })
-							}
-							if hasEndpoint {
-								outlineIconButton(c, remixicon.Copy, tr(c, "common.copy")).
-									Label(tr(c, "common.copy") + " · " + modelName).OnClick(func() { s.copyServiceEndpoint(c, svc) })
-							}
-							ui.Box(c).Grow(1)
-							dangerIconButton(c, remixicon.Square, tr(c, "common.stop")).
-								Label(tr(c, "common.stop") + " · " + modelName).Disabled(!s.serviceStopEnabled(svc, runActive)).
-								OnClick(func() {
-									if svc.ServiceID != "" {
-										s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: svc.ServiceID})
-									} else {
-										s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
-									}
-									close()
-								})
+		heading(c, title, 3)
+		verticalFadeScroll(c, "sidebar-svc-list", 320, title, func() {
+			listHost := ui.Column(c.Key("sidebar-svc-list")).FillWidth().Gap(t.Density.Row)
+			items := beginStaggerList(c, listHost, 0)
+			listHost.Children(func() {
+				for _, svc := range active {
+					items.item("sidebar-svc-"+serviceKey(svc), func() {
+						modelName := s.serviceModelTitle(c, svc)
+						uiURL, canOpen, _ := serviceWebUIInfo(svc)
+						_, hasEndpoint := serviceEndpointDisplay(svc)
+						applyMaterial(c, ui.Column(c).FillWidth().Padding(t.Density.Row).Gap(t.Density.Tight), materialSunken).Children(func() {
+							hRow(c, t.Density.Tight, func() {
+								truncTextMiddle(c, modelName, t.Type.Caption, 700, t.Color.FgPrimary, false).Grow(1)
+								if svc.LANAccess {
+									smBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeSoft)
+								}
+								if svc.Port > 0 {
+									captionNum(c, fmt.Sprintf(":%d", svc.Port)).SingleLine().Shrink(0)
+								}
+							}).MinWidth(0)
+							studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+								if canOpen {
+									outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.web_ui")).
+										Label(tr(c, "common.web_ui") + " · " + modelName).OnClick(func() { s.openEngineWebUI(c, uiURL) })
+								}
+								if hasEndpoint {
+									outlineIconButton(c, remixicon.Copy, tr(c, "common.copy")).
+										Label(tr(c, "common.copy") + " · " + modelName).OnClick(func() { s.copyServiceEndpoint(c, svc) })
+								}
+								ui.Box(c).Grow(1)
+								dangerIconButton(c, remixicon.Square, tr(c, "common.stop")).
+									Label(tr(c, "common.stop") + " · " + modelName).Disabled(!s.serviceStopEnabled(svc, runActive)).
+									OnClick(func() {
+										if svc.ServiceID != "" {
+											s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: svc.ServiceID})
+										} else {
+											s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
+										}
+										close()
+									})
+							})
 						})
 					})
-				})
-			}
-			items.end()
+				}
+				items.end()
+			})
 		})
 	})
 }
@@ -237,34 +240,38 @@ func (s *viewState) sidebarQueueRow(c *ui.Context) {
 		pop: func(close func()) {
 			t := tokens(c)
 			vStack(c, t.Density.Row, func() {
+				queueTitle := tr(c, "shell.header.task_queue")
 				hRow(c, t.Density.Row, func() {
-					heading(c, tr(c, "shell.header.task_queue"), 3).Grow(1).MinWidth(0)
+					heading(c, queueTitle, 3).Grow(1).MinWidth(0)
 					smBadge(c, label, stateActive, badgeSoft)
 				})
-				queueList := ui.Column(c.Key("sidebar-queue-list")).FillWidth().Gap(t.Density.Tight)
-				qItems := beginStaggerList(c, queueList, 0)
-				queueList.Children(func() {
-					for _, raw := range activeTasks {
-						task := raw
-						qItems.item("sidebar-queue-"+task.TaskId, func() {
-							isRunning := rt.Online && !task.Queued && task.State != "queued"
-							title := ""
-							if rt.IsRemote {
-								task = s.effectiveLiveTask(s.enrichTaskForDisplay(task))
-								title = benchmarkTaskTitle(c, task)
-							} else if task.Bundle != nil {
-								title = *task.Bundle
-							} else {
-								title = tr(c, "common.context_speed")
-							}
-							applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-								Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
-								queueTaskIndicator(c, isRunning)
-								ui.Text(c, title+" · "+taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+				verticalFadeScroll(c, "sidebar-queue-list", 320, queueTitle, func() {
+					queueList := ui.Column(c.Key("sidebar-queue-list")).FillWidth().Gap(t.Density.Tight)
+					qItems := beginStaggerList(c, queueList, 0)
+					queueList.Children(func() {
+						for _, raw := range activeTasks {
+							task := raw
+							qItems.item("sidebar-queue-"+task.TaskId, func() {
+								isRunning := rt.Online && !task.Queued && task.State != "queued"
+								title := ""
+								if rt.IsRemote {
+									task = s.effectiveLiveTask(s.enrichTaskForDisplay(task))
+									title = benchmarkTaskTitle(c, task)
+								} else if task.Bundle != nil {
+									title = *task.Bundle
+								} else {
+									title = tr(c, "common.context_speed")
+								}
+								applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
+									Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
+									queueTaskIndicator(c, isRunning)
+									truncTextMiddle(c, title, t.Type.Caption, 400, t.Color.FgPrimary, false).Grow(1)
+									ui.Text(c, taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
+								})
 							})
-						})
-					}
-					qItems.end()
+						}
+						qItems.end()
+					})
 				})
 				outlineButton(c, tr(c, "sidebar.status.open_benchmarks")).AlignSelf(ui.Start).OnClick(func() { s.navigateTo("benchmarks", ""); close() })
 			})
@@ -349,7 +356,7 @@ func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 			if badgeBg.A == 0 {
 				badgeBg = stateColor(c, sp.kind)
 			}
-			ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).Height(14).Padding(0, 3).Radius(t.Radius.Full).
+			ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).MinHeight(max(float32(14), theme.Rem(1.1))).Padding(0, 3).Radius(t.Radius.Full).
 				Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, sp.badgeText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(solidContrastFg(badgeBg)).SingleLine()
 			})

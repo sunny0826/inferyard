@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -129,10 +130,11 @@ func (s *viewState) formatNodeAgo(c *ui.Context, ts time.Time) string {
 	}
 }
 
-func renderHardwareCaptionLine(c *ui.Context, gpuHint, text string, withTooltip bool) {
+func renderHardwareCaptionLine(c *ui.Context, gpuHint, text string, withTooltip bool) ui.Element {
 	t := tokens(c)
+	var el ui.Element
 	renderText := func(grow bool) {
-		el := ui.Text(c, text).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+		el = ui.Text(c, text).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 		if grow {
 			el.Grow(1)
 		}
@@ -145,9 +147,33 @@ func renderHardwareCaptionLine(c *ui.Context, gpuHint, text string, withTooltip 
 			renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
 			renderText(true)
 		}).MinWidth(0)
-		return
+		return el
 	}
 	renderText(false)
+	return el
+}
+
+func tooltipOnParentIfAnyTruncated(c *ui.Context, parent, el1 ui.Element, text1 string, size1 float32, weight1 int, el2 ui.Element, text2 string, size2 float32, weight2 int) {
+	if !parent.Valid() {
+		return
+	}
+	var parts []string
+	if text1 != "" && design.ElementTextTruncated(c, el1, text1, text1, size1, weight1) {
+		parts = append(parts, text1)
+	}
+	if text2 != "" && design.ElementTextTruncated(c, el2, text2, text2, size2, weight2) {
+		parts = append(parts, text2)
+	}
+	if len(parts) == 0 {
+		return
+	}
+	tip := strings.Join(parts, "\n")
+	parent.Description(tip)
+	design.TooltipVisualStyled(c, parent, tip, design.TooltipStyleOptions{
+		FontSize:   tokens(c).Type.Caption,
+		AlignStart: true,
+		ShowArrow:  true,
+	})
 }
 
 func nodeSwitcherGhostBtn(c *ui.Context, tip, name string, disabled bool, content func(b ui.Element)) ui.Element {
@@ -193,6 +219,9 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 			s.closeSidebarPopoversExcept(nil)
 			s.nodes.switcherOpen = next
 		}
+		activeName := s.nodeName(c, active)
+		activeHW := s.nodeHardwareLabel(c, active)
+		var nameEl, hwEl ui.Element
 		trigger.Children(func() {
 			vGrow(c, 2, func() {
 				hRow(c, t.Density.Tight, func() {
@@ -206,16 +235,17 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 					ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						renderBrandOSIcon(c, nodeOSHint(active), 13, t.Color.FgSecondary)
 					})
-					ui.Text(c, s.nodeName(c, active)).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
-				})
-				ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
-					if hw := s.nodeHardwareLabel(c, active); hw != "" {
-						renderHardwareCaptionLine(c, distinctNodeGPUHint(active, hw), hw, false)
+					nameEl = ui.Text(c, activeName).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+				}).MinWidth(0)
+				ui.Box(c).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).Children(func() {
+					if activeHW != "" {
+						hwEl = renderHardwareCaptionLine(c, distinctNodeGPUHint(active, activeHW), activeHW, false)
 					}
 				})
 			})
 			components.Icon(c, pick(s.nodes.switcherOpen, remixicon.ChevronUp, remixicon.ChevronDown)).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 		})
+		tooltipOnParentIfAnyTruncated(c, trigger, nameEl, activeName, t.Type.Body, 700, hwEl, activeHW, t.Type.Caption, 400)
 
 		popWidth := c.Theme().Space(112)
 		studioPopover(c, trigger, &s.nodes.switcherOpen, popoverMotion{kind: motionMenu, width: popWidth}, func(panel ui.Element) {
@@ -267,7 +297,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 		}
 
 		matched := 0
-		components.ScrollView(c, components.ScrollViewOptions{}).MaxHeight(310).Children(func() {
+		verticalFadeScroll(c, "node-switcher-list", 310, tr(c, "nodes.switcher.list_aria"), func() {
 			vStack(c, t.Density.Hairline, func() {
 				for _, node := range nodes {
 					if selectQueryMatches(searchSt.query, s.nodeName(c, node), s.nodeHardwareLabel(c, node)) {

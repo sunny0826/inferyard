@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -25,10 +26,10 @@ func (s *viewState) renderChatHistoryDrawer(c *ui.Context) {
 		Width: c.Theme().Space(94),
 	}, func(_ ui.Element) {
 		t := tokens(c)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			studioTextBox(c.Key("chat-history-search"), &s.chat.historyQuery, components.TextBoxOptions{
 				LeadingIcon: remixicon.Search(),
-			}).Grow(1).MinWidth(0).Placeholder(tr(c, "chat.history.search_placeholder")).
+			}).Grow(1).MinWidth(140).Placeholder(tr(c, "chat.history.search_placeholder")).
 				Label(tr(c, "chat.history.search_placeholder"))
 			tactileLabeledButton(c, labeledActionPrimary, remixicon.Plus, tr(c, "chat.action.new_chat")).
 				OnClick(s.chatNewSession)
@@ -76,28 +77,48 @@ func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, t
 	} else if row.Hovered() {
 		row.Background(t.Color.SurfaceHover)
 	}
+	turnsAndTimeParts := make([]string, 0, 2)
+	turnsAndTimeParts = append(turnsAndTimeParts, trf(c, "chat.history.turns", "count", len(sess.Messages)))
+	if rel := formatChatRelativeTime(c, time.Now(), sess.UpdatedAt); rel != "" {
+		turnsAndTimeParts = append(turnsAndTimeParts, rel)
+	}
+	turnsAndTime := strings.Join(turnsAndTimeParts, " · ")
+	fullMeta := turnsAndTime
+	if targetModel != "" {
+		fullMeta = targetModel + " · " + turnsAndTime
+	}
+	ariaLabel := title + " · " + fullMeta
+
 	row.Children(func() {
 		selectBtn := ui.Column(c.Key("chat-sess-open-"+sess.ID)).Grow(1).MinWidth(0).Gap(3).
-			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(title)
+			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(ariaLabel)
 		if selectBtn.Clicked() {
 			s.chatSelectSession(sess.ID)
 		}
+		var titleEl, modelEl ui.Element
 		selectBtn.Children(func() {
-			titleEl := ui.Text(c, title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+			titleEl = ui.Text(c, title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
 			if active {
 				titleEl.FontWeight(600)
 			}
-			metaParts := make([]string, 0, 3)
-			if targetModel != "" {
-				metaParts = append(metaParts, targetModel)
-			}
-			metaParts = append(metaParts, trf(c, "chat.history.turns", "count", len(sess.Messages)))
-			if rel := formatChatRelativeTime(c, time.Now(), sess.UpdatedAt); rel != "" {
-				metaParts = append(metaParts, rel)
-			}
-			ui.Text(c, strings.Join(metaParts, " · ")).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
-				TextColor(t.Color.FgTertiary).SingleLine()
+			hRow(c, t.Density.Tight, func() {
+				if targetModel != "" {
+					modelEl = ui.Text(c, targetModel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+				}
+				ui.Text(c, turnsAndTime).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
+					TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
+			}).MinWidth(0)
 		})
+		if design.ElementTextTruncated(c, titleEl, title, title, t.Type.Body, pick(active, 600, 400)) ||
+			(modelEl.Valid() && design.ElementTextTruncated(c, modelEl, targetModel, targetModel, t.Type.ShellLabel, 400)) {
+			fullTip := title + "\n" + fullMeta
+			selectBtn.Description(fullTip)
+			design.TooltipVisualStyled(c, selectBtn, fullTip, design.TooltipStyleOptions{
+				FontSize:   t.Type.Caption,
+				AlignStart: true,
+				ShowArrow:  true,
+			})
+		}
 		if s.chat.streamingSessionID == sess.ID && s.chatIsStreaming() {
 			dotLoader(c, dots.PatternTyping, 12, t.Color.Accent, tr(c, "chat.status.streaming"))
 		}
@@ -160,10 +181,12 @@ func (s *viewState) renderChatParamsBody(c *ui.Context, sess *core.ChatSession, 
 	if target != nil {
 		sunkenColumn(c.Key("chat-params-target"), t.Density.Row, t.Density.Stack, 3, func() {
 			ui.Text(c, tr(c, "chat.params.active_target")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, target.ModelName).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, target.EngineName+" · "+formatContextK(target.ContextLength)).FontSize(t.Type.Caption).FontFeatures("tnum").
-					TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Box(c).Grow(1).MinWidth(120).MaxWidthPercent(100).Children(func() {
+					truncTextMiddle(c, target.ModelName, t.Type.Body, 600, t.Color.FgPrimary, false).FillWidth()
+				})
+				metaText := target.EngineName + " · " + formatContextK(target.ContextLength)
+				truncTextMiddle(c, metaText, t.Type.Caption, 400, t.Color.FgSecondary, true).Shrink(0).MaxWidthPercent(100)
 			})
 		})
 	}
@@ -227,33 +250,38 @@ func (s *viewState) renderChatSamplingPresets(c *ui.Context, sess *core.ChatSess
 
 func (s *viewState) renderChatNumericFields(c *ui.Context, sess *core.ChatSession) {
 	t := tokens(c)
-	ui.Grid(c).FillWidth().Columns(3).Gap(t.Density.Row).Children(func() {
-		ui.Field(c, tr(c, "chat.params.temperature"), func() {
-			el := studioTextBox(c.Key("chat-param-temp"), &s.chat.tempInput).FillWidth().Label(tr(c, "chat.params.temperature"))
-			if el.Changed() {
-				if v, err := strconv.ParseFloat(strings.TrimSpace(s.chat.tempInput), 64); err == nil && v >= 0 && v <= 2 {
-					sess.Params.Temperature = v
-					s.chatSaveParams()
+	host := ui.Box(c.Key("chat-param-numeric-host")).FillWidth().MinWidth(0)
+	drawerInnerW := containerWidth(c, host, max(float32(220), c.Theme().Space(108)-t.Density.Section*2))
+	cols := gridColumnsForWidth(c, drawerInnerW, 136, t.Density.Row, 3)
+	host.Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).AlignItems(ui.End).Children(func() {
+			ui.Field(c, tr(c, "chat.params.temperature"), func() {
+				el := studioTextBox(c.Key("chat-param-temp"), &s.chat.tempInput).FillWidth().Label(tr(c, "chat.params.temperature"))
+				if el.Changed() {
+					if v, err := strconv.ParseFloat(strings.TrimSpace(s.chat.tempInput), 64); err == nil && v >= 0 && v <= 2 {
+						sess.Params.Temperature = v
+						s.chatSaveParams()
+					}
 				}
-			}
-		})
-		ui.Field(c, tr(c, "chat.params.top_p"), func() {
-			el := studioTextBox(c.Key("chat-param-topp"), &s.chat.topPInput).FillWidth().Label(tr(c, "chat.params.top_p"))
-			if el.Changed() {
-				if v, err := strconv.ParseFloat(strings.TrimSpace(s.chat.topPInput), 64); err == nil && v > 0 && v <= 1 {
-					sess.Params.TopP = v
-					s.chatSaveParams()
+			})
+			ui.Field(c, tr(c, "chat.params.top_p"), func() {
+				el := studioTextBox(c.Key("chat-param-topp"), &s.chat.topPInput).FillWidth().Label(tr(c, "chat.params.top_p"))
+				if el.Changed() {
+					if v, err := strconv.ParseFloat(strings.TrimSpace(s.chat.topPInput), 64); err == nil && v > 0 && v <= 1 {
+						sess.Params.TopP = v
+						s.chatSaveParams()
+					}
 				}
-			}
-		})
-		ui.Field(c, tr(c, "chat.params.max_tokens"), func() {
-			el := studioTextBox(c.Key("chat-param-maxtok"), &s.chat.maxTokensInput).FillWidth().Label(tr(c, "chat.params.max_tokens"))
-			if el.Changed() {
-				if v, err := strconv.Atoi(strings.TrimSpace(s.chat.maxTokensInput)); err == nil && v >= 64 && v <= 65536 {
-					sess.Params.MaxTokens = v
-					s.chatSaveParams()
+			})
+			ui.Field(c, tr(c, "chat.params.max_tokens"), func() {
+				el := studioTextBox(c.Key("chat-param-maxtok"), &s.chat.maxTokensInput).FillWidth().Label(tr(c, "chat.params.max_tokens"))
+				if el.Changed() {
+					if v, err := strconv.Atoi(strings.TrimSpace(s.chat.maxTokensInput)); err == nil && v >= 64 && v <= 65536 {
+						sess.Params.MaxTokens = v
+						s.chatSaveParams()
+					}
 				}
-			}
+			})
 		})
 	})
 }

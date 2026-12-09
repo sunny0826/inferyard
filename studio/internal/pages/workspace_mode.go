@@ -152,13 +152,14 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 
 	trackR, trackPad := t.Radius.Control+1, float32(3)
 	itemR := concentricRadius(trackR, trackPad)
+	minH := max(float32(28), c.Theme().Rem(2.1))
 	switched := false
 	ui.RadioGroup(c.Key("workspace-mode-switcher"), func() {
 		for _, mode := range modes {
 			selected := !inSettings && chosenWS == mode.id
 			fg := pick(selected, t.Color.FgPrimary, t.Color.FgSecondary)
-			item := ui.RadioBase(c, &chosenWS, mode.id).Grow(1).Basis(0).MinWidth(0).Height(28).
-				AlignItems(ui.Center).Justify(ui.Center).Padding(0, t.Density.Row).Radius(itemR).Label(mode.aria)
+			item := ui.RadioBase(c, &chosenWS, mode.id).Grow(1).Basis(0).MinWidth(0).MinHeight(minH).
+				AlignItems(ui.Center).Justify(ui.Center).Padding(2, t.Density.Tight).Radius(itemR).Label(mode.aria)
 			if selected {
 				activeBorder := pick(c.Preferences().HighContrast, t.Color.Accent, t.Color.BorderSubtle)
 				applyShadow(item.Background(t.Color.Surface).Border(1, activeBorder), t.Elevation.XS)
@@ -172,24 +173,38 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 					fg = t.Color.FgPrimary
 				}
 			}
+			itemW := item.LayoutBounds().W
+			iconOnly := itemW > 0 && itemW < 72
+			reserveDotSlot := mode.showDot || itemW == 0 || itemW >= 96
+			var txt ui.Element
 			item.Children(func() {
-				hCenter(c, 5, func() {
+				hCenter(c, 3, func() {
 					components.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(pick(selected, t.Color.Accent, fg)).Role(ui.RoleNone)
-					ui.Box(c).MinWidth(boldStableWidth(c, mode.label, t.Type.Caption)).AlignItems(ui.Center).Children(func() {
-						txt := ui.Text(c, mode.label).FontSize(t.Type.Caption).TextColor(fg).SingleLine()
-						if selected {
-							txt.Bold()
-						}
-					})
-				}).Justify(ui.Center)
-				if mode.showDot {
-					dot := ui.Box(c).Absolute().Top(4).Right(5).Size(6, 6).Radius(t.Radius.Full).Background(stateColor(c, mode.dotKind)).PassThrough()
-					if mode.dotPulse && motionAnimated(c) {
-						phase := dot.Loop("ws-dot-"+mode.id, motionDuration(c, statusDotPulseDuration), ui.Linear)
-						dot.Opacity(.5 + .5*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
+					if !iconOnly {
+						ui.Box(c).Basis(boldStableWidth(c, mode.label, t.Type.Caption)).Shrink(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
+							txt = ui.Text(c, mode.label).FontSize(t.Type.Caption).TextColor(fg).MinWidth(0).SingleLine()
+							if selected {
+								txt.Bold()
+							}
+						})
 					}
-				}
+					if reserveDotSlot {
+						dot := ui.Box(c).Size(6, 6).Shrink(0).Radius(t.Radius.Full)
+						if mode.showDot {
+							dot.Background(stateColor(c, mode.dotKind))
+							if mode.dotPulse && motionAnimated(c) {
+								phase := dot.Loop("ws-dot-"+mode.id, motionDuration(c, statusDotPulseDuration), ui.Linear)
+								dot.Opacity(.5 + .5*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
+							}
+						}
+					}
+				}).MaxWidthPercent(100).MinWidth(0).Justify(ui.Center)
 			})
+			if iconOnly {
+				studioTooltip(c, item, mode.label)
+			} else {
+				tooltipOnParentIfTruncated(c, item, txt, mode.label, mode.label, t.Type.Caption, pick(selected, 700, 400))
+			}
 			if item.Clicked() {
 				switched = true
 				s.closeSidebarPopoversExcept(nil)

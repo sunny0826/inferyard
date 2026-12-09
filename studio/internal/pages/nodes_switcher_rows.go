@@ -100,33 +100,42 @@ func (s *viewState) renderNodeSwitcherSelectBtn(c *ui.Context, row ui.Element, n
 		row.Background(t.Color.SurfaceHover)
 	}
 	selectBtn.OnClick(func() { s.nodes.switcherOpen = false; s.selectViewNode(nodeID) })
+	var nameEl, hwEl ui.Element
+	hwText := strings.Join(spec.subParts, " · ")
 	selectBtn.Children(func() {
 		s.renderNodeSwitcherAvatar(c, node, spec.selected, spec.dotKind)
 		vGrow(c, 2, func() {
-			hRow(c, t.Density.Tight+2, func() {
-				txt := ui.Text(c, spec.name).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Shrink(1).MinWidth(0).SingleLine()
-				if spec.selected {
-					txt.Bold()
-					components.Icon(c, kubai.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
-				}
-				if ver := s.nodeCLIVersion(node); s.nodeCLIOutdated(node) && ver != "" {
-					smBadge(c, "v"+ver, stateWarning, badgeSoft)
-				}
-				if spec.statusText != "" {
-					statusMinW := tabularSampleWidth(c, tr(c, "nodes.status.checking"), t.Type.ShellLabel, 400)
-					ui.Box(c).MinWidth(statusMinW).Shrink(0).AlignItems(ui.Start).Children(func() {
-						ui.Text(c, spec.statusText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(spec.statusColor).SingleLine()
+			outdatedVer := ""
+			if ver := s.nodeCLIVersion(node); s.nodeCLIOutdated(node) && ver != "" {
+				outdatedVer = "v" + ver
+			}
+			hWrap(c, t.Density.Tight+2, func() {
+				ui.Row(c).Shrink(1).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					nameEl = ui.Text(c, spec.name).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Shrink(1).MinWidth(0).SingleLine().TruncateMiddle()
+					if spec.selected {
+						nameEl.Bold()
+						components.Icon(c, kubai.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
+					}
+				})
+				if outdatedVer != "" || spec.statusText != "" {
+					hShrink(c, t.Density.Tight, func() {
+						if outdatedVer != "" {
+							smBadge(c, outdatedVer, stateWarning, badgeSoft)
+						}
+						if spec.statusText != "" {
+							ui.Text(c, spec.statusText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(spec.statusColor).SingleLine()
+						}
 					})
 				}
 			}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
 			hRow(c, t.Density.Tight, func() {
-				if len(spec.subParts) > 0 {
-					hwText := strings.Join(spec.subParts, " · ")
-					renderHardwareCaptionLine(c, distinctNodeGPUHint(node, hwText), hwText, false)
+				if hwText != "" {
+					hwEl = renderHardwareCaptionLine(c, distinctNodeGPUHint(node, hwText), hwText, false)
 				}
 			}).MinWidth(0).MinHeight(captionLineHeight(c))
 		})
 	})
+	tooltipOnParentIfAnyTruncated(c, selectBtn, nameEl, spec.name, t.Type.Body, pick(spec.selected, 700, 400), hwEl, hwText, t.Type.Caption, 400)
 }
 
 func (s *viewState) renderNodeSwitcherActions(c *ui.Context, node core.NodeSnapshot, name string, isLocal, checking bool, slots switcherRowSlots) {

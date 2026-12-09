@@ -161,8 +161,9 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 				if paths := s.service.BoundPaths(); paths != nil {
 					vStack(c, t.Density.Hairline, func() {
 						components.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel).Balance()
-						components.Text(c, paths.SourceLabel).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgSecondary)
-					}).Padding(0, t.Density.Row, t.Density.Tight, t.Density.Row)
+						srcTxt := components.Text(c, paths.SourceLabel).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine().TruncateMiddle()
+						studioTooltipIfTruncated(c, srcTxt, paths.SourceLabel, paths.SourceLabel, t.Type.ShellDetail, false)
+					}).MinWidth(0).Padding(0, t.Density.Row, t.Density.Tight, t.Density.Row)
 				}
 			}
 			activeWS := s.activeWorkspace()
@@ -207,7 +208,9 @@ func (s *viewState) sidebarFooterBar(c *ui.Context) {
 	bar := ui.Row(c.Key("sidebar-footer-bar")).FillWidth().AlignItems(ui.Center).
 		Padding(t.Density.Tight, t.Density.Row, 0, t.Density.Row).Gap(t.Density.Tight)
 	studioTooltipGroup(c, bar, func() {
-		ui.ScrollHorizontal(c).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() { s.sidebarStatusArea(c) })
+		horizontalFadeStrip(c, "sidebar-status", fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true, ArrowWidth: 16, FadeWidth: 18}, func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() { s.sidebarStatusArea(c) })
+		}).Grow(1).Shrink(1)
 		hShrink(c, 2, func() {
 			s.notificationBell(c, 0)
 			s.sidebarSettingsIcon(c)
@@ -296,10 +299,14 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 		})
 		tooltipOnParentIfTruncated(c, btn, txt, label, label, t.Type.Body, pick(active, 700, 400))
 	}
+	ariaLabel := label
+	if countText != "" {
+		ariaLabel = label + " · " + countText
+	}
 	if trailing == nil {
 		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
+			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(ariaLabel)
 		renderButton(row, row)
 		return
 	}
@@ -308,7 +315,7 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 	row.Children(func() {
 		btn := ui.Row(c.Key("nav-btn-"+id)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
+			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(ariaLabel)
 		renderButton(btn, row)
 		trailing()
 	})

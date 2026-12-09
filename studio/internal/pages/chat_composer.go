@@ -52,7 +52,7 @@ func (s *viewState) renderChatComposerInput(c *ui.Context, inputDisabled, canSen
 }
 
 func (s *viewState) renderChatComposerToolbar(c *ui.Context, sess *core.ChatSession, canSend bool) {
-	toolbar := ui.Row(c.Key("chat-composer-toolbar")).FillWidth().AlignItems(ui.Center).Gap(8)
+	toolbar := ui.Row(c.Key("chat-composer-toolbar")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(8)
 	studioTooltipGroup(c, toolbar, func() {
 		if sess != nil {
 			s.renderChatComposerLeadingControls(c, sess)
@@ -89,8 +89,8 @@ func (s *viewState) renderChatComposerParamsChip(c *ui.Context, sess *core.ChatS
 	summary := trf(c, "chat.composer.params_chip",
 		"temp", fmt.Sprintf("%.2g", sess.Params.Temperature),
 		"max", sess.Params.MaxTokens)
-	chip := ui.Row(c.Key("chat-composer-params")).Height(26).AlignItems(ui.Center).Gap(5).
-		Padding(0, 8).Radius(t.Radius.Full).
+	chip := ui.Row(c.Key("chat-composer-params")).MinHeight(26).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(5).
+		Padding(2, 8).Radius(t.Radius.Full).
 		Role(ui.RoleButton).Focusable().Label(tr(c, "chat.action.params"))
 	if chip.Pressed() {
 		chip.Background(t.Color.SurfacePressed)
@@ -104,9 +104,9 @@ func (s *viewState) renderChatComposerParamsChip(c *ui.Context, sess *core.ChatS
 	chip.Children(func() {
 		fg := pick(chip.Hovered() || chip.Pressed(), t.Color.FgPrimary, t.Color.FgSecondary)
 		components.Icon(c, remixicon.SlidersHorizontal).Size(12, 12).Shrink(0).TextColor(fg).Role(ui.RoleNone)
-		ui.Text(c, summary).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(fg).SingleLine()
+		ui.Text(c, summary).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(fg).MinWidth(0).SingleLine()
 	})
-	studioTooltip(c, chip, tr(c, "chat.action.params"))
+	studioTooltip(c, chip, tr(c, "chat.action.params")+" · "+summary)
 }
 
 func (s *viewState) renderChatComposerSubmitButton(c *ui.Context, canSend bool) {

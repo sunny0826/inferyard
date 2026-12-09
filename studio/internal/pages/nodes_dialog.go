@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/remote"
@@ -90,22 +91,37 @@ func formatPairingCountdown(expiresAt time.Time) string {
 
 func (s *viewState) addNodeDialog(c *ui.Context) {
 	t := tokens(c)
-	studioDialog(c.Key("add-node-dialog"), &s.nodes.addOpen, components.DialogOptions{Label: tr(c, "nodes.dialog.title")}, func(panel ui.Element) {
-		panel.Width(c.Theme().Space(146)).MaxWidthPercent(92).Children(func() {
-			vStack(c, t.Density.CardGap, func() {
+	title := tr(c, "nodes.dialog.title")
+	studioDialog(c.Key("add-node-dialog"), &s.nodes.addOpen, components.DialogOptions{Label: title}, func(panel ui.Element) {
+		panel.Width(c.Theme().Space(146)).MaxWidthPercent(92)
+		hasReq := len(s.nodes.pairingRequests) > 0
+		design.DialogScrollScaffold(c, "add-node-dialog-scroll",
+			func() {
 				hRow(c, t.Density.Row, func() {
-					heading(c, tr(c, "nodes.dialog.title"), 2).Grow(1).MinWidth(0).SingleLine()
-					if len(s.nodes.pairingRequests) == 0 && pairingSessionActive(s.nodes.pairing) && s.nodes.pairing.FormattedCode != "" {
+					titleEl := heading(c, title, 2).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, titleEl, title, title, t.Type.CardTitle, true)
+					if !hasReq && pairingSessionActive(s.nodes.pairing) && s.nodes.pairing.FormattedCode != "" {
 						smBadge(c, s.nodes.pairing.FormattedCode, stateActive, badgeSoft)
 					}
-				}).MinHeight(badgeRowMinHeight(c))
-				if len(s.nodes.pairingRequests) > 0 {
+				}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
+			},
+			func() {
+				if hasReq {
 					s.pairingConfirmationCard(c, s.nodes.pairingRequests[0])
 					return
 				}
 				s.pairingNodeForm(c)
-			}).MinHeight(260).Transition(sizeHeightTransition(c))
-		})
+			},
+			func() {
+				if hasReq {
+					req := s.nodes.pairingRequests[0]
+					dangerButton(c, tr(c, "nodes.pairing.reject")).OnClick(func() { s.submitPairingDecision(req, remote.PairingReject) })
+					primaryButton(c, tr(c, "nodes.pairing.approve")).OnClick(func() { s.submitPairingDecision(req, remote.PairingApprove) })
+					return
+				}
+				button(c, tr(c, "common.close")).OnClick(func() { s.nodes.addOpen = false })
+			},
+		)
 	})
 }
 
@@ -151,38 +167,36 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	s.pairingCommandBar(c, command)
 	errorView(c, s.nodes.pairingErr)
 	s.pairingStatusStrip(c, session, active)
-
-	ui.Box(c).Grow(1)
-	cardDivider(c)
-	dialogActionsRow(c, func() {
-		button(c, tr(c, "common.close")).OnClick(func() { s.nodes.addOpen = false })
-	})
 }
 
 func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.PairingCandidate) {
 	t := tokens(c)
 	idx := max(0, min(s.nodes.pairCandidateIdx, len(candidates)-1))
 	pickerLabel := tr(c, "nodes.pairing.network_label")
-	hShrink(c, t.Density.Tight+2, func() {
-		secondaryCaption(c, pickerLabel).SingleLine().Role(ui.RoleNone)
+	ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+		secondaryCaption(c, pickerLabel).SingleLine().Shrink(0).Role(ui.RoleNone)
 		sel := studioSelect(c.Key("pairing-network-select"), &idx)
 		current := pairingCandidateLabel(c, candidates[idx])
 		var curTxt ui.Element
-		sel.Trigger.MinWidth(180).Label(pickerLabel).Value(current).Children(func() {
+		sel.Trigger.MinWidth(0).MaxWidthPercent(100).Label(pickerLabel).Value(current).Children(func() {
 			hRow(c, t.Density.Tight, func() {
 				components.Icon(c, remixicon.Globe).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-				curTxt = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+				curTxt = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			}).MinWidth(0)
 		})
 		tooltipOnParentIfTruncated(c, sel.Trigger, curTxt, current, current, t.Type.Caption, 400)
-		sel.Popup(func(ui.Element) {
-			components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(220).Children(func() {
+		sel.Popup(func(panel ui.Element) {
+			winW, _ := c.Size()
+			panel.MinWidth(180).MaxWidth(max(float32(220), min(float32(420), winW-32)))
+			verticalFadeScroll(c, "pairing-network", 220, pickerLabel, func() {
 				for i, cand := range candidates {
 					label := pairingCandidateLabel(c, cand)
 					item := sel.Item(i).Label(label)
-					var optTxt ui.Element
-					item.Children(func() { optTxt = studioSelectItemRowEl(c, label, i == idx, false) })
-					tooltipOnParentIfTruncated(c, item, optTxt, label, label, t.Type.Body, 400)
+					var overflowed bool
+					item.Children(func() { _, overflowed = studioSelectItemRowFaded(c, label, i == idx, false) })
+					if overflowed {
+						studioTooltip(c, item, label)
+					}
 				}
 			})
 		})
@@ -291,32 +305,26 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 		}
 	})
 	errorView(c, s.nodes.pairingErr)
-	ui.Box(c).Grow(1)
-	cardDivider(c)
-	dialogActionsRow(c, func() {
-		dangerButton(c, tr(c, "nodes.pairing.reject")).OnClick(func() { s.submitPairingDecision(request, remote.PairingReject) })
-		primaryButton(c, tr(c, "nodes.pairing.approve")).OnClick(func() { s.submitPairingDecision(request, remote.PairingApprove) })
-	})
 }
 
 func (s *viewState) remoteLogDialog(c *ui.Context) {
 	t := tokens(c)
 	studioDialog(c.Key("remote-log-dialog"), &s.nodes.logOpen, components.DialogOptions{Label: s.nodes.logTitle}, func(panel ui.Element) {
-		panel.Width(c.Theme().Space(150)).MaxWidthPercent(92).Children(func() {
-			vStack(c, t.Density.CardGap, func() {
-				heading(c, s.nodes.logTitle, 2)
-				applyMaterial(c, ui.Scroll(c).FillWidth().Height(360), materialSunken).Children(func() {
-					ui.Column(c).FillWidth().Padding(t.Density.Stack).Children(func() {
-						ui.Text(c, s.nodes.logText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-					})
-				})
-				cardDivider(c)
-				dialogActionsRow(c, func() {
-					outlineButton(c, tr(c, "common.copy")).Disabled(s.nodes.logText == "").OnClick(func() { s.copyNodeText(c, s.nodes.logText) })
-					button(c, tr(c, "common.close")).OnClick(func() { s.nodes.logOpen = false })
-				})
+		panel.Width(c.Theme().Space(150)).MaxWidthPercent(92)
+		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Children(func() {
+			titleEl := heading(c, s.nodes.logTitle, 2).FillWidth().MinWidth(0).SingleLine().TruncateMiddle()
+			studioTooltipIfTruncated(c, titleEl, s.nodes.logTitle, s.nodes.logTitle, t.Type.CardTitle, true)
+		})
+		applyMaterial(c, ui.ScrollBoth(c.Key("remote-log-scroll")).FillWidth().Grow(1).MinHeight(140), materialSunken).Children(func() {
+			ui.Column(c).Padding(t.Density.Stack).Children(func() {
+				ui.Text(c, s.nodes.logText).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 			})
 		})
+		cardDivider(c)
+		dialogActionsRow(c, func() {
+			outlineButton(c, tr(c, "common.copy")).Disabled(s.nodes.logText == "").OnClick(func() { s.copyNodeText(c, s.nodes.logText) })
+			button(c, tr(c, "common.close")).OnClick(func() { s.nodes.logOpen = false })
+		}).Shrink(0)
 	})
 }
 

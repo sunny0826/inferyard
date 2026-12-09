@@ -358,11 +358,16 @@ func (s *viewState) sidebarTunnelRow(c *ui.Context) {
 		},
 		open: &s.nodes.tunnelsOpen,
 		pop: func(close func()) {
+			title := tr(c, "nodes.tunnels.title")
 			vStack(c, tokens(c).Density.Row, func() {
-				heading(c, tr(c, "nodes.tunnels.title"), 3)
-				for _, tunnel := range tunnels {
-					s.tunnelRow(c, tunnel)
-				}
+				heading(c, title, 3)
+				verticalFadeScroll(c, "sidebar-tunnels", 320, title, func() {
+					vStack(c, tokens(c).Density.Row, func() {
+						for _, tunnel := range tunnels {
+							s.tunnelRow(c, tunnel)
+						}
+					})
+				})
 			})
 		},
 	})
@@ -370,10 +375,10 @@ func (s *viewState) sidebarTunnelRow(c *ui.Context) {
 
 func (s *viewState) tunnelRow(c *ui.Context, tunnel remote.TunnelInfo) {
 	t := tokens(c)
-	applyMaterial(c, ui.Row(c.Key("tunnel-"+tunnel.TunnelID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+	applyMaterial(c, ui.Row(c.Key("tunnel-"+tunnel.TunnelID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
 		vGrow(c, 2, func() {
-			ui.Text(c, tunnel.NodeName+" · "+tunnel.ModelName).Bold().FontSize(t.Type.Caption).SingleLine()
+			truncTextMiddle(c, tunnel.NodeName+" · "+tunnel.ModelName, t.Type.Caption, 700, t.Color.FgPrimary, false)
 			line := fmt.Sprintf(":%d → %s", tunnel.RemotePort, tunnel.LocalURL)
 			truncText(c, line, t.Type.Caption, 400, t.Color.FgSecondary, true).TruncateMiddle().Selectable()
 		})

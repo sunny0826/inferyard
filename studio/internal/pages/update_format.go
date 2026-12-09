@@ -177,7 +177,7 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 					})
 					notesBtn.OnClick(func() { s.openUpdateURL(c, releaseURL) })
 				}
-				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, 0, 0, 0).Children(func() {
+				ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, 0, 0, 0).Children(func() {
 					ghostButton(c, tr(c, "update.action.later")).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
 					primaryButton(c, tr(c, "update.action.update_and_restart")).
 						Disabled(s.updateRPCBusy).OnClick(func() {
