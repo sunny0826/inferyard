@@ -316,9 +316,9 @@ func TestRemoteNodeV2Released0046ManualTransition(t *testing.T) {
 
 	// 1. Studio UpgradeNode must turn v0.0.46's method_not_found into actionable cli_upgrade_unsupported.
 	_, apiErr := svc.UpgradeNode(context.Background(), nodeID)
-	wantManual := fmt.Sprintf("uv tool install --python 3.15 --upgrade inferyard==%s && inferyard agent run", targetVersion)
-	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantManual {
-		t.Fatalf("UpgradeNode(v0.0.46) = %+v, want cli_upgrade_unsupported with manual_command=%q", apiErr, wantManual)
+	wantManual := fmt.Sprintf("uv tool install --python 3.15 --upgrade inferyard==%s", targetVersion)
+	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantManual || apiErr.Details["state_dir_unknown"] != true {
+		t.Fatalf("UpgradeNode(v0.0.46) = %+v, want cli_upgrade_unsupported with manual_command=%q and state_dir_unknown=true", apiErr, wantManual)
 	}
 
 	// 2. Running the target inferyardd (as `inferyard agent run` does) supersedes v0.0.46 cleanly.

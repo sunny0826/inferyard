@@ -430,11 +430,8 @@ func TestUpgradeNodeControlV2MethodNotFoundReturnsActionableManualCommand(t *tes
 	})
 
 	_, apiErr := svc.UpgradeNode(context.Background(), nodeID)
-	wantCmd := "uv tool install --python 3.15 --upgrade inferyard==1.2.4 && inferyard agent run"
-	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantCmd {
-		t.Fatalf("UpgradeNode on v0.0.46 Control v2 method_not_found = %+v, want cli_upgrade_unsupported with manual_command=%q", apiErr, wantCmd)
-	}
-	if apiErr.Details["state_dir_unknown"] != nil {
-		t.Fatalf("expected state_dir_unknown omitted for method_not_found fallback, got %+v", apiErr.Details)
+	wantCmd := "uv tool install --python 3.15 --upgrade inferyard==1.2.4"
+	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantCmd || apiErr.Details["state_dir_unknown"] != true {
+		t.Fatalf("UpgradeNode on v0.0.46 Control v2 method_not_found = %+v, want cli_upgrade_unsupported with manual_command=%q and state_dir_unknown=true", apiErr, wantCmd)
 	}
 }

@@ -301,6 +301,7 @@ class AutostartManager:
             plist = launch_agent(self.state_dir, command=command)
             path.write_bytes(plistlib.dumps(plist, sort_keys=False))
             if activate:
+                self.runner(["launchctl", "bootout", f"gui/{_uid()}", str(path)], check=False)
                 self.runner(["launchctl", "bootstrap", f"gui/{_uid()}", str(path)], check=True)
             return {"mode": "launch_agent", "path": str(path)}
         if self.system == "Windows":

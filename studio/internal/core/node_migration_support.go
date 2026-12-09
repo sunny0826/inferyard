@@ -109,7 +109,8 @@ func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target s
 			Message:     failure.Message,
 			Limitations: []string{},
 			Details: map[string]any{
-				"manual_command": NodeManualUpgradeCommand(target, ""),
+				"manual_command":    NodeManualInstallOnlyCommand(target),
+				"state_dir_unknown": true,
 			},
 		}
 	}
