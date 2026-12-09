@@ -243,6 +243,12 @@ func TestNativeE2BReconcilesStaleJobOnStartup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
+	// NewAgent must NOT clobber active jobs before taking ownership in Run().
+	preDoc, preErr := readExistingJSONMap(jobFile)
+	if preErr != nil || preDoc["state"] != "running" {
+		t.Fatalf("NewAgent must preserve job.json before Run takeover, got %+v err=%v", preDoc, preErr)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- agent.Run(ctx) }()
@@ -274,6 +280,91 @@ func TestNativeE2BReconcilesStaleJobOnStartup(t *testing.T) {
 	doc, readErr := readExistingJSONMap(jobFile)
 	if readErr != nil || doc["state"] != "failed" {
 		t.Fatalf("expected stale job reconciled to failed on disk, got %+v err=%v", doc, readErr)
+	}
+
+	// Direct-handoff pre-takeover: initializing a second NewAgent on the same stateDir
+	// must NOT mutate a live running job owned by the active agent.
+	activeDir := filepath.Join(h.stateDir, "jobs", "job-live-owner")
+	if err := os.MkdirAll(activeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	liveFile := filepath.Join(activeDir, "job.json")
+	if err := os.WriteFile(liveFile, []byte(`{"job_id":"job-live-owner","state":"running","status":"running"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewAgent(AgentOptions{StateDir: h.stateDir}); err != nil {
+		t.Fatalf("second NewAgent: %v", err)
+	}
+	callErr = peer.Call(context.Background(), remote.MethodWorkspaceClean, map[string]any{
+		"target": filepath.Join(h.stateDir, "workspace", "models", "missing.gguf"),
+	}, &out)
+	if !errors.As(callErr, &rpcErr) || rpcErr.Code != "run_active" {
+		t.Fatalf("expected run_active preserved after second NewAgent init, got %v", callErr)
+	}
+	liveDoc, liveErr := readExistingJSONMap(liveFile)
+	if liveErr != nil || liveDoc["state"] != "running" {
+		t.Fatalf("expected live job.json untouched by second NewAgent, got %+v err=%v", liveDoc, liveErr)
+	}
+}
+
+func TestNativeE2BBridgeExitReconcilesStaleJobWithoutRestartingBridge(t *testing.T) {
+	repoPy := findRepoPython(t)
+	if repoPy == "" {
+		t.Skip("repo python not found")
+	}
+	h, agent, peer := startNativeAgentForTest(t, repoPy)
+
+	// Start the real Python bridge via job.list.
+	var jobsRes map[string]any
+	if err := peer.Call(context.Background(), remote.MethodJobList, map[string]any{}, &jobsRes); err != nil {
+		t.Fatalf("job.list: %v", err)
+	}
+	if !agent.bridge.IsRunning() {
+		t.Fatal("expected real Python bridge running after job.list")
+	}
+
+	// Simulate an active running job owned by the bridge, then kill ONLY the bridge process while Go agent stays online.
+	jobDir := filepath.Join(h.stateDir, "jobs", "job-bridge-crash")
+	if err := os.MkdirAll(jobDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	jobFile := filepath.Join(jobDir, "job.json")
+	if err := os.WriteFile(jobFile, []byte(`{"job_id":"job-bridge-crash","state":"running","status":"running"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent.bridge.mu.Lock()
+	proc := agent.bridge.proc
+	agent.bridge.mu.Unlock()
+	if proc == nil || proc.cmd == nil || proc.cmd.Process == nil {
+		t.Fatal("expected live bridge subprocess handle")
+	}
+	if err := proc.cmd.Process.Kill(); err != nil {
+		t.Fatalf("kill bridge process: %v", err)
+	}
+	select {
+	case <-proc.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for killed bridge cleanup")
+	}
+	if agent.bridge.IsRunning() {
+		t.Fatal("expected bridge stopped after subprocess exit")
+	}
+
+	// Native workspace.clean must immediately see the reconciled job without respawning bridge.
+	var out map[string]any
+	var rpcErr *remote.RPCError
+	callErr := peer.Call(context.Background(), remote.MethodWorkspaceClean, map[string]any{
+		"target": filepath.Join(h.stateDir, "workspace", "models", "missing.gguf"),
+	}, &out)
+	if !errors.As(callErr, &rpcErr) || rpcErr.Message != "asset_delete_not_found" {
+		t.Fatalf("expected asset_delete_not_found after bridge exit, got %v", callErr)
+	}
+	if agent.bridge.IsRunning() {
+		t.Fatal("workspace.clean after bridge exit must not respawn PythonRPCBridge")
+	}
+	doc, readErr := readExistingJSONMap(jobFile)
+	if readErr != nil || doc["state"] != "failed" {
+		t.Fatalf("expected crashed-bridge job reconciled to failed, got %+v err=%v", doc, readErr)
 	}
 }
 

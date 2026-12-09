@@ -62,9 +62,10 @@ type Agent struct {
 	bridge      *PythonRPCBridge
 	rootsMu     sync.Mutex
 	workspaceMu sync.Mutex
-	eventCh     chan remote.ControlV2Frame
-	superseded  atomic.Bool
-	migrationID string
+	eventCh        chan remote.ControlV2Frame
+	superseded     atomic.Bool
+	jobsReconciled atomic.Bool
+	migrationID    string
 }
 
 // NewAgent loads credentials from opts.StateDir (or INFERYARD_NODE_STATE_DIR / ~/.inferyard/node)
@@ -106,11 +107,9 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		ConfigPythonExecutable: creds.Config.PythonExecutable,
 		UVPath:                 creds.Config.UVPath,
 		OnEvent:                agent.enqueueEvent,
+		OnExit:                 agent.onBridgeExit,
 	})
 	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.enqueueEvent, agent.bridgeOpts, &agent.workspaceMu)
-	if migID == "" {
-		reconcileStaleJobsOnDisk(creds.StateDir)
-	}
 	return agent, nil
 }
 
@@ -196,7 +195,7 @@ func (a *Agent) runCandidateMigration(ctx context.Context) (*tls.Conn, *bufio.Re
 		return nil, nil, "", fmt.Errorf("persist committed migration state: %w", err)
 	}
 	a.migrationID = ""
-	reconcileStaleJobsOnDisk(a.creds.StateDir)
+	a.reconcileJobsOnTakeover()
 	if a.opts.OnCommitted != nil {
 		a.opts.OnCommitted(migID)
 	}
@@ -310,6 +309,7 @@ func (a *Agent) serveActiveConn(ctx context.Context, conn *tls.Conn, reader *buf
 		dispatcher.closeAll()
 	}()
 
+	a.reconcileJobsOnTakeover()
 	if a.opts.OnConnected != nil {
 		a.opts.OnConnected(hubAddr)
 	}
