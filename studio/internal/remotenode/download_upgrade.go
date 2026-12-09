@@ -36,7 +36,7 @@ type resolvedRuntimeSpec struct {
 	SHA256 string `json:"sha256"`
 }
 
-func runPythonJSONHelper(opts PythonRPCBridgeOptions, code string, payload any, out any) bool {
+func runPythonJSONHelper(opts PythonExecOptions, code string, payload any, out any) bool {
 	pythonExe, err := ResolvePythonExecutable(opts)
 	if err != nil {
 		return false
@@ -58,7 +58,7 @@ func runPythonJSONHelper(opts PythonRPCBridgeOptions, code string, payload any, 
 	return json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), out) == nil
 }
 
-func resolveEnginePartNames(opts PythonRPCBridgeOptions, params map[string]any) map[string]struct{} {
+func resolveEnginePartNames(opts PythonExecOptions, params map[string]any) map[string]struct{} {
 	var pyNames []string
 	if runPythonJSONHelper(opts, pyEnginePartNamesCode, params, &pyNames) {
 		out := make(map[string]struct{}, len(pyNames))
@@ -229,7 +229,7 @@ func isUsableBinary(exePath, destReal string) bool {
 }
 
 func canReusePreparedUpgradeDest(
-	opts PythonRPCBridgeOptions, destination, expectedFamily string, params map[string]any,
+	opts PythonExecOptions, destination, expectedFamily string, params map[string]any,
 ) bool {
 	if !isExistingDir(destination) || isSymlinkPath(destination) || readManagedEngineFamily(destination) != expectedFamily {
 		return false
@@ -250,7 +250,7 @@ func canReusePreparedUpgradeDest(
 	return false
 }
 
-func preparedEngineMatches(opts PythonRPCBridgeOptions, doc map[string]any, destReal string, params map[string]any) bool {
+func preparedEngineMatches(opts PythonExecOptions, doc map[string]any, destReal string, params map[string]any) bool {
 	reqURL := strings.TrimSpace(stringField(params, "source_url"))
 	docURL := strings.TrimSpace(stringField(doc, "source_url"))
 	reqSHA := strings.ToLower(strings.TrimSpace(stringField(params, "expected_sha256")))
@@ -269,7 +269,7 @@ func preparedEngineMatches(opts PythonRPCBridgeOptions, doc map[string]any, dest
 	return exeRaw != "" && isUsableBinary(exeRaw, destReal)
 }
 
-func preparedRuntimesMatch(opts PythonRPCBridgeOptions, doc map[string]any, sourceURL string, params map[string]any) bool {
+func preparedRuntimesMatch(opts PythonExecOptions, doc map[string]any, sourceURL string, params map[string]any) bool {
 	specs, ok := resolveRuntimeSpecs(opts, sourceURL, params)
 	if !ok {
 		return false
@@ -305,7 +305,7 @@ func runtimeSpecRecorded(recorded []any, spec resolvedRuntimeSpec) bool {
 	return false
 }
 
-func resolveRuntimeSpecs(opts PythonRPCBridgeOptions, sourceURL string, params map[string]any) ([]resolvedRuntimeSpec, bool) {
+func resolveRuntimeSpecs(opts PythonExecOptions, sourceURL string, params map[string]any) ([]resolvedRuntimeSpec, bool) {
 	req := map[string]any{
 		"source_url":              sourceURL,
 		"runtime_profile":         params["runtime_profile"],
@@ -423,7 +423,7 @@ func (m *DownloadManager) planBinaryEngineDownload(
 		return downloadPlan{}, rpcErr
 	}
 	cleanupOnly := false
-	if _, statErr := os.Stat(defaultDest); statErr == nil && canReusePreparedUpgradeDest(m.bridgeOpts(), defaultDest, expectedFamily, params) {
+	if _, statErr := os.Stat(defaultDest); statErr == nil && canReusePreparedUpgradeDest(m.pythonOpts(), defaultDest, expectedFamily, params) {
 		cleanupOnly = true
 	}
 	return downloadPlan{
@@ -436,7 +436,7 @@ func (m *DownloadManager) planBinaryEngineDownload(
 }
 
 func (m *DownloadManager) requireEngineIdle(targetDir string) *remote.RPCError {
-	if hasActiveJobsOnDisk(m.stateDir) {
+	if (m.hasActiveJobs != nil && m.hasActiveJobs()) || hasActiveJobsOnDisk(m.stateDir) {
 		return &remote.RPCError{Code: "run_active", Message: "benchmark run is active on this node"}
 	}
 	if isEngineDirInUse(targetDir, m.receipts) {

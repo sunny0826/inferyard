@@ -135,7 +135,7 @@ def save_pairing(
 
 
 def ensure_python_executable(state_dir: Path) -> str:
-    """Persist sys.executable in agent_config.json when missing so Go can invoke rpc_bridge."""
+    """Persist sys.executable in agent_config.json when missing so Go can invoke Python workers."""
     root = state_dir.expanduser().resolve()
     path = root / CONFIG_NAME
     if not path.is_file() or path.is_symlink():

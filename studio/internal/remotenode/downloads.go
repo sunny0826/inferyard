@@ -50,11 +50,12 @@ type downloadTask struct {
 // DownloadManager coordinates remote model/engine downloads using short-lived
 // per-download workers without requiring a persistent Python RPC bridge daemon.
 type DownloadManager struct {
-	stateDir    string
-	receipts    *ReceiptStore
-	onEvent     func(remote.ControlV2Frame)
-	bridgeOpts  func() PythonRPCBridgeOptions
-	workspaceMu *sync.Mutex
+	stateDir      string
+	receipts      *ReceiptStore
+	hasActiveJobs func() bool
+	onEvent       func(remote.ControlV2Frame)
+	pythonOpts    func() PythonExecOptions
+	workspaceMu   *sync.Mutex
 
 	mu        sync.Mutex
 	closed    bool
@@ -66,17 +67,19 @@ type DownloadManager struct {
 func newDownloadManager(
 	stateDir string,
 	receipts *ReceiptStore,
+	hasActiveJobs func() bool,
 	onEvent func(remote.ControlV2Frame),
-	bridgeOpts func() PythonRPCBridgeOptions,
+	pythonOpts func() PythonExecOptions,
 	workspaceMu *sync.Mutex,
 ) *DownloadManager {
 	return &DownloadManager{
-		stateDir:    stateDir,
-		receipts:    receipts,
-		onEvent:     onEvent,
-		bridgeOpts:  bridgeOpts,
-		workspaceMu: workspaceMu,
-		downloads:   make(map[string]*downloadTask),
+		stateDir:      stateDir,
+		receipts:      receipts,
+		hasActiveJobs: hasActiveJobs,
+		onEvent:       onEvent,
+		pythonOpts:    pythonOpts,
+		workspaceMu:   workspaceMu,
+		downloads:     make(map[string]*downloadTask),
 	}
 }
 
@@ -218,7 +221,7 @@ func (m *DownloadManager) checkDestinationConflict(kind string, plan downloadPla
 	if !plan.keepPartial || !info.IsDir() {
 		return &remote.RPCError{Code: "conflict", Message: "download output already exists"}
 	}
-	if kind == "engine" && params != nil && !isResumableEngineDir(m.bridgeOpts(), plan.destination, params) {
+	if kind == "engine" && params != nil && !isResumableEngineDir(m.pythonOpts(), plan.destination, params) {
 		return &remote.RPCError{Code: "conflict", Message: "download output already exists"}
 	}
 	return nil

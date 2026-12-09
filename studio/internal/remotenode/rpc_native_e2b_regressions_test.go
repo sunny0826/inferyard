@@ -219,7 +219,7 @@ func TestNativeE2BLinuxCUDAResumePartNames(t *testing.T) {
 
 	// Also verify against real repo Python helper when available.
 	if repoPy := findRepoPython(t); repoPy != "" {
-		names := resolveEnginePartNames(PythonRPCBridgeOptions{PythonExecutable: repoPy}, map[string]any{
+		names := resolveEnginePartNames(PythonExecOptions{PythonExecutable: repoPy}, map[string]any{
 			"source_url": upstreamLinuxCUDA128URL,
 		})
 		if _, ok := names["nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.part"]; !ok {
@@ -274,9 +274,6 @@ func TestNativeE2BReconcilesStaleJobOnStartup(t *testing.T) {
 	if !errors.As(callErr, &rpcErr) || rpcErr.Message != "asset_delete_not_found" {
 		t.Fatalf("expected asset_delete_not_found (not phantom run_active), got %v", callErr)
 	}
-	if agent.bridge.IsRunning() {
-		t.Fatal("reconciling stale jobs must not start PythonRPCBridge")
-	}
 	doc, readErr := readExistingJSONMap(jobFile)
 	if readErr != nil || doc["state"] != "failed" {
 		t.Fatalf("expected stale job reconciled to failed on disk, got %+v err=%v", doc, readErr)
@@ -307,84 +304,10 @@ func TestNativeE2BReconcilesStaleJobOnStartup(t *testing.T) {
 	}
 }
 
-func TestNativeE2BBridgeExitReconcilesStaleJobWithoutRestartingBridge(t *testing.T) {
-	repoPy := findRepoPython(t)
-	if repoPy == "" {
-		t.Skip("repo python not found")
-	}
-	h, agent, peer := startNativeAgentForTest(t, repoPy)
-
-	// Start the real Python bridge via job.list.
-	var jobsRes map[string]any
-	if err := peer.Call(context.Background(), remote.MethodJobList, map[string]any{}, &jobsRes); err != nil {
-		t.Fatalf("job.list: %v", err)
-	}
-	if !agent.bridge.IsRunning() {
-		t.Fatal("expected real Python bridge running after job.list")
-	}
-
-	// Simulate an active running job owned by the bridge, then kill ONLY the bridge process while Go agent stays online.
-	jobDir := filepath.Join(h.stateDir, "jobs", "job-bridge-crash")
-	if err := os.MkdirAll(jobDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	jobFile := filepath.Join(jobDir, "job.json")
-	if err := os.WriteFile(jobFile, []byte(`{"job_id":"job-bridge-crash","state":"running","status":"running"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	agent.bridge.mu.Lock()
-	proc := agent.bridge.proc
-	agent.bridge.mu.Unlock()
-	if proc == nil || proc.cmd == nil || proc.cmd.Process == nil {
-		t.Fatal("expected live bridge subprocess handle")
-	}
-	if err := proc.cmd.Process.Kill(); err != nil {
-		t.Fatalf("kill bridge process: %v", err)
-	}
-	select {
-	case <-proc.done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for killed bridge cleanup")
-	}
-	if agent.bridge.IsRunning() {
-		t.Fatal("expected bridge stopped after subprocess exit")
-	}
-
-	// Native workspace.clean must immediately see the reconciled job without respawning bridge.
-	var out map[string]any
-	var rpcErr *remote.RPCError
-	callErr := peer.Call(context.Background(), remote.MethodWorkspaceClean, map[string]any{
-		"target": filepath.Join(h.stateDir, "workspace", "models", "missing.gguf"),
-	}, &out)
-	if !errors.As(callErr, &rpcErr) || rpcErr.Message != "asset_delete_not_found" {
-		t.Fatalf("expected asset_delete_not_found after bridge exit, got %v", callErr)
-	}
-	if agent.bridge.IsRunning() {
-		t.Fatal("workspace.clean after bridge exit must not respawn PythonRPCBridge")
-	}
-	doc, readErr := readExistingJSONMap(jobFile)
-	if readErr != nil || doc["state"] != "failed" {
-		t.Fatalf("expected crashed-bridge job reconciled to failed, got %+v err=%v", doc, readErr)
-	}
-}
-
 func TestNativeE2BWorkspaceSetAndDownloadStartSerialized(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX wrapper script test")
-	}
-	repoPy := findRepoPython(t)
-	if repoPy == "" {
-		t.Skip("repo python not found")
-	}
 	t.Setenv(downloadHelperEnv, "1")
-	wrapper := filepath.Join(t.TempDir(), "py-wrap.sh")
-	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"-m\" ]; then\n  exec %q \"$@\"\nfi\nexec %q \"$@\"\n", repoPy, os.Args[0])
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
 	for iter := range 3 {
-		h, _, peer := startNativeAgentForTest(t, wrapper)
+		h, _, peer := startNativeAgentForTest(t, os.Args[0])
 		oldWS := filepath.Join(h.stateDir, "workspace")
 		newWS := filepath.Join(t.TempDir(), fmt.Sprintf("ws-new-%d", iter))
 		start := make(chan struct{})

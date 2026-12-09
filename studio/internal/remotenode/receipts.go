@@ -34,33 +34,39 @@ var (
 
 // ServiceRecord mirrors the JSON fields written by Python ServiceSupervisor's receipt.json.
 type ServiceRecord struct {
-	ServiceID               string  `json:"service_id"`
-	Status                  string  `json:"status"`
-	State                   string  `json:"state"`
-	PID                     int64   `json:"pid"`
-	StartTicks              int64   `json:"start_ticks"`
-	Port                    int     `json:"port"`
-	RequestedPort           int     `json:"requested_port,omitempty"`
-	LogPath                 string  `json:"log_path,omitempty"`
-	StartedAt               string  `json:"started_at,omitempty"`
-	FinishedAt              *string `json:"finished_at,omitempty"`
-	EndpointURL             string  `json:"endpoint_url,omitempty"`
-	Endpoint                string  `json:"endpoint,omitempty"`
-	Model                   string  `json:"model,omitempty"`
-	ModelName               string  `json:"model_name,omitempty"`
-	Engine                  string  `json:"engine,omitempty"`
-	EngineName              string  `json:"engine_name,omitempty"`
-	EnginePath              string  `json:"engine_path,omitempty"`
-	Family                  string  `json:"family,omitempty"`
-	Adapter                 string  `json:"adapter,omitempty"`
-	ContextSize             *int    `json:"context_size,omitempty"`
+	ServiceID               string          `json:"service_id"`
+	Status                  string          `json:"status"`
+	State                   string          `json:"state"`
+	PID                     int64           `json:"pid"`
+	StartTicks              int64           `json:"start_ticks"`
+	Port                    int             `json:"port"`
+	RequestedPort           int             `json:"requested_port,omitempty"`
+	LogPath                 string          `json:"log_path,omitempty"`
+	StartedAt               string          `json:"started_at,omitempty"`
+	FinishedAt              *string         `json:"finished_at,omitempty"`
+	EndpointURL             string          `json:"endpoint_url,omitempty"`
+	Endpoint                string          `json:"endpoint,omitempty"`
+	Model                   string          `json:"model,omitempty"`
+	ModelName               string          `json:"model_name,omitempty"`
+	Engine                  string          `json:"engine,omitempty"`
+	EngineName              string          `json:"engine_name,omitempty"`
+	EnginePath              string          `json:"engine_path,omitempty"`
+	Family                  string          `json:"family,omitempty"`
+	Adapter                 string          `json:"adapter,omitempty"`
+	ContextSize             *int            `json:"context_size,omitempty"`
 	LanAccess               bool            `json:"lan_access,omitempty"`
+	GPULayers               *int            `json:"gpu_layers,omitempty"`
+	Threads                 *int            `json:"threads,omitempty"`
+	ExtraArgs               []string        `json:"extra_args,omitempty"`
 	Command                 json.RawMessage `json:"command,omitempty"`
+	ReadyTimeout            float64         `json:"ready_timeout,omitempty"`
 	ServedModel             string          `json:"served_model,omitempty"`
-	MemoryBytes             *int64  `json:"memory_bytes,omitempty"`
-	ExitCode                *int    `json:"exit_code,omitempty"`
-	Crashed                 bool    `json:"crashed"`
-	ForcedTerminationReason *string `json:"forced_termination_reason,omitempty"`
+	MemoryBytes             *int64          `json:"memory_bytes,omitempty"`
+	ExitCode                *int            `json:"exit_code,omitempty"`
+	Crashed                 bool            `json:"crashed"`
+	Error                   string          `json:"error,omitempty"`
+	LogTail                 []string        `json:"log_tail,omitempty"`
+	ForcedTerminationReason *string         `json:"forced_termination_reason,omitempty"`
 }
 
 // ReceiptStoreOptions configures standalone service receipt adoption.
@@ -204,6 +210,9 @@ func (s *ReceiptStore) StopService(ctx context.Context, serviceID string, timeou
 func (s *ReceiptStore) terminateVerifiedProcess(ctx context.Context, pid, ticks int64, timeout time.Duration) error {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if !s.isLiveIdentity(pid, ticks) {
+		return nil
 	}
 	if err := s.signalPID(pid, syscall.SIGTERM); err != nil {
 		if !s.isLiveIdentity(pid, ticks) {
@@ -372,5 +381,5 @@ func resolveServiceEndpoint(rec ServiceRecord) string {
 var safeIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 func validServiceID(id string) bool {
-	return safeIDPattern.MatchString(id)
+	return id != "." && id != ".." && safeIDPattern.MatchString(id)
 }
