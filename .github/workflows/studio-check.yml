@@ -31,7 +31,9 @@ jobs:
   unit:
     name: studio lint & build (ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
+    env:
+      MISE_DISABLE_TOOLS: python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -58,6 +60,7 @@ jobs:
         run: |
           python3 tools/check_terminology.py
           python3 -m unittest discover -s tools -p 'test_regression_manifest.py'
+          python3 -m unittest discover -s studio/scripts -p 'test_*.py'
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
       - name: Cache Go modules and build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -82,46 +85,133 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
-          mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --all
+          set -euo pipefail
           base_sha=""
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
             base_sha="$PR_BASE_SHA"
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             base_sha="$PUSH_BEFORE_SHA"
           fi
+          cmds=("mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --all")
           if [ -n "$base_sha" ]; then
             git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
-            mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/production-incremental.json --base "$base_sha"
-            mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python-types.json --base "$base_sha"
+            cmds+=(
+              "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/production-incremental.json --base '$base_sha'"
+              "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python-types.json --base '$base_sha'"
+            )
           fi
+          pids=(); logs=(); rc=0
+          for cmd in "${cmds[@]}"; do
+            log=$(mktemp); logs+=("$log")
+            bash -euo pipefail -c "$cmd" >"$log" 2>&1 &
+            pids+=($!)
+          done
+          for i in "${!pids[@]}"; do
+            if ! wait "${pids[$i]}"; then rc=1; fi
+            cat "${logs[$i]}"; rm -f "${logs[$i]}"
+          done
+          exit "$rc"
       - name: Go vet, i18n parity, and release boundary checks
         working-directory: studio
         run: |
           mise exec -- go vet ./...
           mise exec -- go test ./internal/l10n -count=1
           mise exec -- go test -tags release . -count=1
-      - name: Fast Studio Go unit tests
-        working-directory: studio
-        run: >-
-          mise exec -- go test
-          ./internal/core/... ./internal/design ./internal/pages ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
-          -count=1
-      - name: Studio Go race-detector tests
+      - name: Studio Go race-detector tests (core and services)
         working-directory: studio
         env:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          ./internal/core/... ./internal/design ./internal/pages ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop
+          . ./internal/core/... ./internal/design ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
           -count=1 -timeout 10m
       - name: Cross-compile all release targets
         working-directory: studio
         shell: bash
         run: |
+          set -euo pipefail
+          pids=(); logs=(); rc=0
           for target in linux/amd64 darwin/arm64 windows/amd64; do
             goos="${target%/*}"
             goarch="${target#*/}"
-            echo "Building $goos/$goarch (default and release)..."
-            GOOS="$goos" GOARCH="$goarch" mise exec -- go build -o /dev/null .
-            GOOS="$goos" GOARCH="$goarch" mise exec -- go build -tags release -o /dev/null .
+            log=$(mktemp); logs+=("$log")
+            (
+              echo "Building $goos/$goarch (default and release)..."
+              GOOS="$goos" GOARCH="$goarch" mise exec -- go build -o /dev/null .
+              GOOS="$goos" GOARCH="$goarch" mise exec -- go build -tags release -o /dev/null .
+            ) >"$log" 2>&1 &
+            pids+=($!)
           done
+          for i in "${!pids[@]}"; do
+            if ! wait "${pids[$i]}"; then rc=1; fi
+            cat "${logs[$i]}"; rm -f "${logs[$i]}"
+          done
+          exit "$rc"
+
+  nocgo-unit:
+    name: studio fast nocgo (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: python,uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+      - name: Fast Studio Go unit tests (CGO_ENABLED=0)
+        shell: bash
+        run: >-
+          mise exec -- python3 studio/scripts/run_go_test_parallel.py
+          --dir studio
+          --package ./internal/pages
+          --also-test .
+          --also-test ./internal/...
+
+  pages-race:
+    name: studio pages race (ubuntu-24.04, shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MISE_DISABLE_TOOLS: python,uv
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+      - name: Studio pages race-detector tests (shard ${{ matrix.shard }}/3)
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+          SHARD_INDEX: ${{ matrix.shard }}
+        run: >-
+          mise exec -- python3 studio/scripts/run_go_test_parallel.py
+          --dir studio
+          --package ./internal/pages
+          --race
+          --shard "${SHARD_INDEX}/3"
+          --batch-size 3
+          --timeout 10m

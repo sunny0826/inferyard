@@ -42,13 +42,13 @@ run = "go test . ./internal/... -count=1"
 [tasks."test:studio:all"]
 description = "Run Studio Go unit and headless UI tests across all packages in a single pass"
 dir = "studio"
-run = "go test . ./internal/... -count=1 -timeout 10m"
+run = "python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/..."
 
 [tasks."test:studio:race"]
 description = "Run Studio Go race-detector unit tests across core, design, pages, and backend packages"
 dir = "studio"
 env = { CGO_ENABLED = "1" }
-run = "go test -race ./internal/core/... ./internal/design ./internal/pages ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop -count=1 -timeout 10m"
+run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./internal/core/... --also-test ./internal/design --also-test ./internal/mcp --also-test ./internal/remote --also-test ./internal/evidence --also-test ./internal/inferyard --also-test ./internal/desktop --also-test ./internal/l10n"
 
 [tasks."test:studio:e2e"]
 description = "Run Studio Go e2e tests (ensures CLI environment is synced first)"
