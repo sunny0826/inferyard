@@ -1,14 +1,17 @@
 package e2e
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -188,4 +191,175 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	if info, err := os.Lstat(stagedBin); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		t.Fatalf("expected regular staged binary at %s, info=%v err=%v", stagedBin, info, err)
 	}
+}
+
+type simulatedV0046Peer struct {
+	superseded atomic.Bool
+	done       chan struct{}
+	closeConn  func()
+}
+
+func startReleased0046V2Peer(t *testing.T, stateDir, hubAddr string, echo *stageCEchoProc) *simulatedV0046Peer {
+	t.Helper()
+	creds, err := remotenode.LoadCredentials(stateDir)
+	if err != nil {
+		t.Fatalf("LoadCredentials: %v", err)
+	}
+	dialCtx, cancelDial := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelDial()
+	conn, err := remote.DialControlV2(dialCtx, hubAddr, creds.TLSConfig)
+	if err != nil {
+		t.Fatalf("DialControlV2(v0.0.46): %v", err)
+	}
+	helloBytes, err := json.Marshal(remote.ControlV2Hello{
+		NodePeerInfo: remote.NodePeerInfo{
+			NodeID: creds.Config.NodeID, Hostname: "released-v0046-node",
+			OS: runtime.GOOS, Arch: runtime.GOARCH, Platform: runtime.GOOS + "/" + runtime.GOARCH,
+			CLIVersion: "0.0.46", Transport: "mtls",
+		},
+		ProtocolVersion: remote.ProtocolVersionV2,
+		AdoptedServices: []remote.AdoptedServiceInfo{{
+			ServiceID: "svc-llama", PID: echo.pid, StartTicks: echo.startTicks, Port: echo.port,
+		}},
+	})
+	if err != nil {
+		_ = conn.Close()
+		t.Fatalf("marshal v0.0.46 hello: %v", err)
+	}
+	if err := remote.WriteControlV2Frame(conn, remote.ControlV2Frame{
+		Type: remote.ControlV2FrameHello, Data: helloBytes,
+	}); err != nil {
+		_ = conn.Close()
+		t.Fatalf("write v0.0.46 hello: %v", err)
+	}
+
+	sim := &simulatedV0046Peer{done: make(chan struct{}), closeConn: func() { _ = conn.Close() }}
+	go func() {
+		defer close(sim.done)
+		defer func() { _ = conn.Close() }()
+		reader := bufio.NewReader(conn)
+		for {
+			frame, readErr := remote.ReadControlV2Frame(reader)
+			if readErr != nil {
+				return
+			}
+			switch frame.Type {
+			case remote.ControlV2FramePing:
+				_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{
+					Type: remote.ControlV2FramePong, RequestID: frame.RequestID, Data: frame.Data,
+				})
+			case remote.ControlV2FrameEvent:
+				if frame.Event == remote.EventPeerSuperseded {
+					sim.superseded.Store(true)
+					return
+				}
+			case remote.ControlV2FrameRPCReq:
+				if frame.Method == remote.MethodNodeCLIUpgrade {
+					_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{
+						Type: remote.ControlV2FrameRPCResp, RequestID: frame.RequestID,
+						TerminalState: remote.RPCStateFailed,
+						Error:         &remote.RPCError{Code: "method_not_found", Message: "unsupported RPC method: node.cli_upgrade"},
+					})
+					continue
+				}
+				result := json.RawMessage(`{}`)
+				if frame.Method == remote.MethodNodePing {
+					result, _ = json.Marshal(map[string]any{
+						"ok": true, "node_id": creds.Config.NodeID, "cli_version": "0.0.46", "protocol_version": remote.ProtocolVersionV2,
+					})
+				}
+				_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{
+					Type: remote.ControlV2FrameRPCResp, RequestID: frame.RequestID,
+					TerminalState: remote.RPCStateCompleted, Result: result,
+				})
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		sim.closeConn()
+		select {
+		case <-sim.done:
+		case <-time.After(3 * time.Second):
+		}
+	})
+	return sim
+}
+
+func TestRemoteNodeV2Released0046ManualTransition(t *testing.T) {
+	const (
+		oldVersion    = "0.0.46"
+		targetVersion = "1.2.4"
+	)
+	prevVersion := core.Version
+	core.Version = targetVersion
+	t.Cleanup(func() { core.Version = prevVersion })
+
+	_, svc, hub, _, _ := setupLoopbackHub(t, targetVersion)
+	root := evalPath(t.TempDir())
+	stateDir := filepath.Join(root, "node-state")
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	builtBin := buildRealInferyardd(t, binDir, targetVersion)
+
+	echo := startStageCEchoServer(t)
+	nodeID := pairStageCNodeIntoStateDir(t, svc, hub, stateDir)
+	writeStageCServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
+	t.Cleanup(func() { _ = hub.RevokeNode(nodeID) })
+
+	oldPeer := startReleased0046V2Peer(t, stateDir, hub.Addr(), echo)
+	waitUntil(t, 10*time.Second, 25*time.Millisecond, "released v0.0.46 Control v2 node online", func() bool {
+		snap, snapErr := svc.Node(nodeID)
+		return snapErr == nil && snap.Online && snap.ProtocolVersion == remote.ProtocolVersionV2 && snap.Record.CLIVersion == oldVersion
+	})
+
+	// 1. Studio UpgradeNode must turn v0.0.46's method_not_found into actionable cli_upgrade_unsupported.
+	_, apiErr := svc.UpgradeNode(context.Background(), nodeID)
+	wantManual := fmt.Sprintf("uv tool install --python 3.15 --upgrade inferyard==%s && inferyard agent run", targetVersion)
+	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantManual {
+		t.Fatalf("UpgradeNode(v0.0.46) = %+v, want cli_upgrade_unsupported with manual_command=%q", apiErr, wantManual)
+	}
+
+	// 2. Running the target inferyardd (as `inferyard agent run` does) supersedes v0.0.46 cleanly.
+	newProc := startManagedSubprocess(t, nil, builtBin, "node", "connect", "--state-dir", stateDir)
+	select {
+	case <-oldPeer.done:
+		if !oldPeer.superseded.Load() {
+			t.Fatal("expected v0.0.46 peer to exit due to peer.superseded")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for v0.0.46 peer to be superseded;\nnew inferyardd output:\n%s", newProc.out.String())
+	}
+
+	waitUntil(t, 10*time.Second, 25*time.Millisecond, "target inferyardd online on same node", func() bool {
+		snap, snapErr := svc.Node(nodeID)
+		return snapErr == nil && snap.Online && snap.ProtocolVersion == remote.ProtocolVersionV2 && snap.Record.CLIVersion == targetVersion
+	})
+
+	if !echo.isAlive() {
+		t.Fatalf("standalone echo service pid=%d ticks=%d did not survive manual transition", echo.pid, echo.startTicks)
+	}
+	peer, ok := hub.Peer(nodeID)
+	if !ok || !peer.Connected() {
+		t.Fatal("expected target inferyardd peer to be connected on Hub")
+	}
+	v2Peer, isV2 := peer.(remote.ControlV2Peer)
+	if !isV2 || v2Peer.ProtocolVersion() != remote.ProtocolVersionV2 || v2Peer.Info().CLIVersion != targetVersion {
+		t.Fatalf("unexpected upgraded peer: %T ver=%q", peer, peer.Info().CLIVersion)
+	}
+	verifyV2AdoptedPingAndServices(t, v2Peer, "svc-llama", echo.pid, echo.startTicks)
+
+	tun, tunErr := svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
+		NodeID: nodeID, ServiceID: "svc-llama", RemotePort: echo.port,
+	})
+	if tunErr != nil {
+		t.Fatalf("OpenNodeTunnel after manual transition: %+v", tunErr)
+	}
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", tun.LocalPort), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial post-transition tunnel: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	assertStageCEcho(t, conn, []byte("post-v0046-manual-transition"))
 }

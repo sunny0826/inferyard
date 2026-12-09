@@ -23,11 +23,18 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
-const echoHelperEnv = "INFERYARD_REMOTENODE_ECHO_HELPER"
+const (
+	echoHelperEnv  = "INFERYARD_REMOTENODE_ECHO_HELPER"
+	sleepHelperEnv = "INFERYARD_REMOTENODE_SLEEP_HELPER"
+)
 
 func TestMain(m *testing.M) {
 	if os.Getenv(echoHelperEnv) == "1" {
 		runEchoHelperProcess()
+		os.Exit(0)
+	}
+	if os.Getenv(sleepHelperEnv) == "1" {
+		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	}
 	if os.Getenv(downloadHelperEnv) == "1" {

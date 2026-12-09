@@ -106,13 +106,32 @@ def _find_migration_staged(state_dir: Path) -> Path | None:
     return candidate.resolve() if _is_valid_executable(candidate, allow_symlink=False) else None
 
 
+def _binary_semver(path: Path) -> tuple[int, int, int] | None:
+    if (parent_ver := _semver_key(path.parent.name)) is not None:
+        return parent_ver
+    try:
+        completed = subprocess.run(
+            [str(path), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for token in f"{completed.stdout} {completed.stderr}".split():
+        if (parsed := _semver_key(token.lstrip("v"))) is not None:
+            return parsed
+    return None
+
+
 def _local_candidates(resolved_state: Path, target_ver: str | None) -> list[Path]:
     candidates: list[Path] = []
-    if (migrated := _find_migration_staged(resolved_state)) is not None:
-        candidates.append(migrated)
     for staged in _iter_staged_in_runtime(resolved_state / "runtime", binary_name(), target_ver):
         if staged not in candidates:
             candidates.append(staged)
+    if (migrated := _find_migration_staged(resolved_state)) is not None and migrated not in candidates:
+        candidates.append(migrated)
     if (on_path := shutil.which("inferyardd")) is not None:
         resolved_path = Path(on_path).expanduser().resolve()
         if _is_valid_executable(resolved_path, allow_symlink=True) and resolved_path not in candidates:
@@ -120,8 +139,19 @@ def _local_candidates(resolved_state: Path, target_ver: str | None) -> list[Path
     return candidates
 
 
+def _candidate_meets_min_version(candidate: Path, min_key: tuple[int, int, int] | None) -> bool:
+    if min_key is None:
+        return True
+    ver = _binary_semver(candidate)
+    return ver is not None and ver >= min_key
+
+
 def find_local_inferyardd(
-    state_dir: Path, *, version: str | None = None, require_hub_flag: bool = False
+    state_dir: Path,
+    *,
+    version: str | None = None,
+    require_hub_flag: bool = False,
+    min_version: str | None = None,
 ) -> Path | None:
     override = os.environ.get("INFERYARDD_BIN", "").strip()
     if override:
@@ -139,10 +169,24 @@ def find_local_inferyardd(
         return candidate
     resolved_state = state_dir.expanduser().resolve()
     target_ver = normalize_target_version(version) if version is not None else None
+    min_key = _semver_key(normalize_target_version(min_version)) if min_version is not None else None
     for candidate in _local_candidates(resolved_state, target_ver):
+        if not _candidate_meets_min_version(candidate, min_key):
+            continue
         if not require_hub_flag or _supports_hub_flag(candidate):
             return candidate
     return None
+
+
+def _sync_migration_staged_binary(state_dir: Path, staged_bin: Path) -> None:
+    mig_path = state_dir / "migration.json"
+    doc = read_json_dict(mig_path, allow_symlink=False)
+    if doc is None:
+        return
+    doc["staged_binary"] = str(staged_bin)
+    from inferyard._io import atomic_write_json
+
+    atomic_write_json(mig_path, doc, mode=0o600)
 
 
 def _fetch_artifact(url: str, proxy: str | None, fetcher: FetcherFn | None) -> bytes:
@@ -150,20 +194,15 @@ def _fetch_artifact(url: str, proxy: str | None, fetcher: FetcherFn | None) -> b
     return fetcher(url, proxy) if fetcher is not None else fetch_trusted_bytes(url, proxy=proxy)
 
 
-def ensure_inferyardd(
-    state_dir: Path, *, version: str | None = None, proxy: str | None = None,
-    fetcher: FetcherFn | None = None, require_hub_flag: bool = False,
+def _download_and_stage(
+    resolved_state: Path,
+    ver: str,
+    *,
+    proxy: str | None,
+    fetcher: FetcherFn | None,
+    require_hub_flag: bool,
 ) -> Path:
-    resolved_state = state_dir.expanduser().resolve()
-    requested_version = version or os.environ.get("INFERYARDD_VERSION", "").strip() or None
-    local = find_local_inferyardd(
-        resolved_state, version=requested_version, require_hub_flag=require_hub_flag
-    )
-    if local is not None:
-        return local
-
     effective_proxy = validate_proxy(proxy)
-    ver = normalize_target_version(requested_version or __version__)
     target_os, target_arch = resolve_platform_target()
     asset = official_asset_name(ver, target_os, target_arch)
     sums_url, bin_url = official_release_urls(ver, asset)
@@ -189,7 +228,41 @@ def ensure_inferyardd(
             "inferyardd_hub_flag_unsupported",
             f"staged inferyardd does not support --hub: {dest}",
         )
+    _sync_migration_staged_binary(resolved_state, dest)
     return dest
+
+
+def ensure_inferyardd(
+    state_dir: Path, *, version: str | None = None, proxy: str | None = None,
+    fetcher: FetcherFn | None = None, require_hub_flag: bool = False,
+) -> Path:
+    resolved_state = state_dir.expanduser().resolve()
+    requested_version = version or os.environ.get("INFERYARDD_VERSION", "").strip() or None
+    target_ver = normalize_target_version(requested_version or __version__)
+    local = find_local_inferyardd(
+        resolved_state,
+        version=requested_version,
+        require_hub_flag=require_hub_flag,
+        min_version=target_ver,
+    )
+    if local is not None:
+        return local
+    try:
+        return _download_and_stage(
+            resolved_state,
+            target_ver,
+            proxy=proxy,
+            fetcher=fetcher,
+            require_hub_flag=require_hub_flag,
+        )
+    except RPCError as exc:
+        if exc.code == "runtime_download_failed" and requested_version is None and fetcher is None:
+            fallback = find_local_inferyardd(
+                resolved_state, version=None, require_hub_flag=require_hub_flag
+            )
+            if fallback is not None:
+                return fallback
+        raise
 
 
 def connect_command(

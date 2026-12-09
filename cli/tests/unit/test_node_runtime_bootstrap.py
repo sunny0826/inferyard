@@ -48,17 +48,19 @@ def test_find_local_inferyardd_priority_and_fail_closed_env(
     monkeypatch.setattr(runtime_bootstrap.shutil, "which", lambda _name: str(path_bin))
     assert runtime_bootstrap.find_local_inferyardd(state_dir) == path_bin.resolve()
 
-    # 3. Runtime directory scan picks newest valid semver and ignores invalid dirs.
+    # 2. migration.json staged_binary is used when runtime/ has no newer binary.
+    migrated = _make_bin(tmp_path / "migrated" / bin_name)
+    write_json(state_dir / "migration.json", {"staged_binary": str(migrated)})
+    assert runtime_bootstrap.find_local_inferyardd(state_dir) == migrated.resolve()
+
+    # 3. Runtime directory scan picks newest valid semver (even over stale migration.json) and ignores invalid dirs.
     old_bin = _make_bin(state_dir / "runtime" / "0.0.44" / bin_name)
     new_bin = _make_bin(state_dir / "runtime" / "0.0.100" / bin_name)
     _make_bin(state_dir / "runtime" / "not-semver" / bin_name)
     assert runtime_bootstrap.find_local_inferyardd(state_dir) == new_bin.resolve()
     assert runtime_bootstrap.find_local_inferyardd(state_dir, version="v0.0.44") == old_bin.resolve()
-
-    # 2. migration.json staged_binary takes precedence over runtime/ scan.
-    migrated = _make_bin(state_dir / "runtime" / "0.0.45" / bin_name)
-    write_json(state_dir / "migration.json", {"staged_binary": str(migrated)})
-    assert runtime_bootstrap.find_local_inferyardd(state_dir) == migrated.resolve()
+    assert runtime_bootstrap.find_local_inferyardd(state_dir, min_version="0.0.50") == new_bin.resolve()
+    assert runtime_bootstrap.find_local_inferyardd(state_dir, min_version="0.0.101") is None
 
     # 1. Explicit INFERYARDD_BIN takes top precedence.
     env_bin = _make_bin(tmp_path / "custom" / bin_name)
@@ -375,8 +377,8 @@ def test_hub_override_skips_legacy_v046_binary_and_fails_closed_on_explicit_env(
             lambda path: path.resolve() == newer_v047.resolve(),
         )
 
-    # Without --hub, migration.json's staged v0.0.46 binary is reused without redownloading.
-    assert runtime_bootstrap.find_local_inferyardd(state_dir) == legacy_v046.resolve()
+    # Without --hub, newest runtime/ binary (0.0.47) beats stale migration.json (0.0.46).
+    assert runtime_bootstrap.find_local_inferyardd(state_dir) == newer_v047.resolve()
 
     # With --hub, v0.0.46 is skipped in favor of v0.0.47 that supports --hub.
     assert (
@@ -384,9 +386,34 @@ def test_hub_override_skips_legacy_v046_binary_and_fails_closed_on_explicit_env(
         == newer_v047.resolve()
     )
 
-    # If only v0.0.46 exists locally, find_local_inferyardd returns None so ensure_inferyardd can stage newer.
+    # If only v0.0.46 exists locally: without --hub it is found, with --hub it is skipped.
     newer_v047.unlink()
+    assert runtime_bootstrap.find_local_inferyardd(state_dir) == legacy_v046.resolve()
     assert runtime_bootstrap.find_local_inferyardd(state_dir, require_hub_flag=True) is None
+
+    # Upgrading CLI to 0.0.47 stages 0.0.47 over cached 0.0.46 and updates migration.json.
+    monkeypatch.setattr(runtime_bootstrap, "__version__", "0.0.47")
+    monkeypatch.setattr(runtime_bootstrap, "resolve_platform_target", lambda: ("linux", "amd64"))
+    asset_47 = runtime_artifact.official_asset_name("0.0.47", "linux", "amd64")
+    sums_url_47, bin_url_47 = runtime_artifact.official_release_urls("0.0.47", asset_47)
+    bin_47_bytes = b"#!/bin/sh\necho '  -hub value' >&2\nexit 0\n"
+    sums_47_bytes = f"{hashlib.sha256(bin_47_bytes).hexdigest()}  {asset_47}\n".encode("utf-8")
+    routes_47 = {sums_url_47: sums_47_bytes, bin_url_47: bin_47_bytes}
+    staged_47 = runtime_bootstrap.ensure_inferyardd(
+        state_dir, fetcher=lambda url, _proxy: routes_47[url]
+    )
+    assert staged_47 == (state_dir / "runtime" / "0.0.47" / "inferyardd").resolve()
+    mig_after = json.loads((state_dir / "migration.json").read_text(encoding="utf-8"))
+    assert mig_after["staged_binary"] == str(staged_47)
+
+    # Offline restart falls back gracefully to cached v0.0.46 when download fails and no --hub required.
+    staged_47.unlink()
+    monkeypatch.setattr(
+        runtime_bootstrap,
+        "fetch_trusted_bytes",
+        lambda _url, proxy=None: (_ for _ in ()).throw(RPCError("runtime_download_failed", "offline")),
+    )
+    assert runtime_bootstrap.ensure_inferyardd(state_dir) == legacy_v046.resolve()
 
     # Explicit INFERYARDD_BIN pointing to a v0.0.46 binary fails closed when --hub is requested.
     monkeypatch.setenv("INFERYARDD_BIN", str(legacy_v046))

@@ -33,19 +33,20 @@ func (a *Agent) handleNodeCLIUpgrade(ctx context.Context, rawParams json.RawMess
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if a.hasActiveJobs() {
-		return nil, &remote.RPCError{Code: "run_active", Message: "cannot upgrade while a benchmark job is active"}
-	}
-	if !a.upgrading.CompareAndSwap(false, true) {
-		return nil, &remote.RPCError{Code: "upgrade_in_progress", Message: "upgrade already in progress"}
+	if rpcErr := a.tryBeginUpgrade(); rpcErr != nil {
+		return nil, rpcErr
 	}
 	succeeded := false
 	defer func() {
 		if !succeeded {
-			a.upgrading.Store(false)
+			a.endUpgrade()
 		}
 	}()
 
+	uvPath, rpcErr := a.prepareUVToolUpgrade(ctx)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
 	binBytes, rpcErr := a.downloadVerifiedUpgradeBinary(ctx, ver, proxyOrigin)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -54,13 +55,14 @@ func (a *Agent) handleNodeCLIUpgrade(ctx context.Context, rawParams json.RawMess
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if rpcErr := a.upgradeUVToolIfManaged(ctx, ver, proxyOrigin); rpcErr != nil {
+	if rpcErr := a.runUVToolUpgrade(ctx, uvPath, ver, proxyOrigin); rpcErr != nil {
 		return nil, rpcErr
 	}
 	if rpcErr := updateMigrationStagedBinaryIfExists(a.creds.StateDir, stagedBin); rpcErr != nil {
 		return nil, rpcErr
 	}
 	a.refreshAutostartManifestBestEffort(ctx, stagedBin)
+	a.recordPendingAutostartHandoff()
 	if rpcErr := a.spawnUpgradedAgent(stagedBin); rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -131,16 +133,39 @@ func updateMigrationStagedBinaryIfExists(stateDir, stagedBin string) *remote.RPC
 	return nil
 }
 
-func (a *Agent) upgradeUVToolIfManaged(ctx context.Context, ver, proxyOrigin string) *remote.RPCError {
+func (a *Agent) prepareUVToolUpgrade(ctx context.Context) (string, *remote.RPCError) {
 	if a.opts.UpgradeSkipUV {
-		return nil
-	}
-	uvPath, ok := resolveUVExecutable(a.creds.Config.UVPath)
-	if !ok {
-		return nil
+		return "", nil
 	}
 	pyExe, err := ResolvePythonExecutable(a.pythonOpts())
-	if err != nil || !isUVManagedInferyardPython(ctx, uvPath, pyExe) {
+	if err != nil {
+		return "", nil
+	}
+	uvPath, ok := resolveUVExecutable(a.creds.Config.UVPath)
+	if !ok || !isUVManagedInferyardPython(ctx, uvPath, pyExe) {
+		return "", &remote.RPCError{
+			Code:    "cli_upgrade_unsupported",
+			Message: "agent Python CLI is not running from a uv tool install",
+			Details: upgradeUnsupportedDetails(a.creds.StateDir),
+		}
+	}
+	return uvPath, nil
+}
+
+func upgradeUnsupportedDetails(stateDir string) map[string]any {
+	resolvedStateDir := resolvePathLikePython(stateDir)
+	isDefault := false
+	if defaultDir, err := DefaultStateDir(); err == nil && defaultDir != "" {
+		isDefault = sameNormalizedPath(resolvedStateDir, defaultDir)
+	}
+	return map[string]any{
+		"state_dir":         resolvedStateDir,
+		"default_state_dir": isDefault,
+	}
+}
+
+func (a *Agent) runUVToolUpgrade(ctx context.Context, uvPath, ver, proxyOrigin string) *remote.RPCError {
+	if uvPath == "" {
 		return nil
 	}
 	cmd := exec.CommandContext(
@@ -327,7 +352,7 @@ func (a *Agent) spawnUpgradedAgent(stagedBin string) *remote.RPCError {
 	go func() {
 		_ = cmd.Wait()
 		if !a.superseded.Load() {
-			a.upgrading.Store(false)
+			a.endUpgrade()
 		}
 	}()
 	return nil

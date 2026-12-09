@@ -103,6 +103,16 @@ func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target s
 	if failure.Code == "cancelled" && ctx.Err() == nil {
 		return Err("node_upgrade_timeout")
 	}
+	if failure.Code == "method_not_found" {
+		return &ApiError{
+			Code:        "cli_upgrade_unsupported",
+			Message:     failure.Message,
+			Limitations: []string{},
+			Details: map[string]any{
+				"manual_command": NodeManualUpgradeCommand(target, ""),
+			},
+		}
+	}
 	if failure.Code != "cli_upgrade_unsupported" {
 		return failure
 	}

@@ -341,6 +341,9 @@ type serviceStopParams struct {
 }
 
 func (a *Agent) handleServiceStart(ctx context.Context, raw json.RawMessage) (any, *remote.RPCError) {
+	if rpcErr := a.rejectIfUpgrading(); rpcErr != nil {
+		return nil, rpcErr
+	}
 	params, rpcErr := decodeRPCParamsObject(raw)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -380,6 +383,10 @@ func (a *Agent) handleJobList(raw json.RawMessage) (any, *remote.RPCError) {
 }
 
 func (a *Agent) handleJobStart(ctx context.Context, raw json.RawMessage) (any, *remote.RPCError) {
+	if rpcErr := a.beginJobStart(); rpcErr != nil {
+		return nil, rpcErr
+	}
+	defer a.endJobStart()
 	params, rpcErr := decodeRPCParamsObject(raw)
 	if rpcErr != nil {
 		return nil, rpcErr

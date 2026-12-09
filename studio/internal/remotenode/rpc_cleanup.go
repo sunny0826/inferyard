@@ -32,6 +32,9 @@ func validateAssetDeleteRequest(params map[string]any, stateDir string) (string,
 }
 
 func (a *Agent) handleAssetDelete(rawParams json.RawMessage) (any, *remote.RPCError) {
+	if rpcErr := a.rejectIfUpgrading(); rpcErr != nil {
+		return nil, rpcErr
+	}
 	params, rpcErr := decodeRPCParamsObject(rawParams)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -62,6 +65,9 @@ func (a *Agent) handleAssetDelete(rawParams json.RawMessage) (any, *remote.RPCEr
 }
 
 func (a *Agent) handleWorkspaceClean(rawParams json.RawMessage) (any, *remote.RPCError) {
+	if rpcErr := a.rejectIfUpgrading(); rpcErr != nil {
+		return nil, rpcErr
+	}
 	params, rpcErr := decodeRPCParamsObject(rawParams)
 	if rpcErr != nil {
 		return nil, rpcErr

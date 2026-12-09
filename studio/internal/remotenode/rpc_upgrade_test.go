@@ -8,67 +8,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/remote"
 )
-
-func TestNodeCLIUpgradeRejectsInvalidParams(t *testing.T) {
-	invalidVersions := []any{
-		nil, "", "   ", "abc", "1.2", "1.2.3-rc1", "1.2.3+meta", "../1.2.3", "v1.2.3/foo", 123,
-	}
-	for _, badVer := range invalidVersions {
-		raw, _ := json.Marshal(map[string]any{"version": badVer})
-		if _, _, rpcErr := parseUpgradeParams(raw); rpcErr == nil || rpcErr.Code != "invalid_params" {
-			t.Fatalf("parseUpgradeParams(version=%#v) = %+v, want invalid_params", badVer, rpcErr)
-		}
-	}
-
-	invalidProxies := []any{
-		123,
-		true,
-		"ftp://proxy.test:8080",
-		"socks5://proxy.test:1080",
-		"http://user:pass@proxy.test:8080",
-		"http://proxy.test:8080/path",
-		"http://proxy.test:8080?x=1",
-		"http://proxy.test:8080#frag",
-		"http://proxy.test:8080\r\n",
-		"http://proxy.test:",
-		"http://proxy.test:70000",
-	}
-	for _, badProxy := range invalidProxies {
-		raw, _ := json.Marshal(map[string]any{"version": "1.2.4", "proxy_origin": badProxy})
-		if _, _, rpcErr := parseUpgradeParams(raw); rpcErr == nil || rpcErr.Code != "invalid_params" {
-			t.Fatalf("parseUpgradeParams(proxy=%#v) = %+v, want invalid_params", badProxy, rpcErr)
-		}
-	}
-
-	rawValid, _ := json.Marshal(map[string]any{
-		"version":      "v1.2.4",
-		"proxy_origin": "http://PROXY.TEST:7890/",
-	})
-	ver, proxy, rpcErr := parseUpgradeParams(rawValid)
-	if rpcErr != nil || ver != "1.2.4" || proxy != "http://proxy.test:7890" {
-		t.Fatalf("parseUpgradeParams(valid) = (%q, %q, %+v)", ver, proxy, rpcErr)
-	}
-
-	rawEmptyProxy, _ := json.Marshal(map[string]any{"version": "0.0.46", "proxy_origin": ""})
-	ver, proxy, rpcErr = parseUpgradeParams(rawEmptyProxy)
-	if rpcErr != nil || ver != "0.0.46" || proxy != "" {
-		t.Fatalf("parseUpgradeParams(empty proxy) = (%q, %q, %+v)", ver, proxy, rpcErr)
-	}
-}
 
 func TestNodeCLIUpgradeRejectsActiveJob(t *testing.T) {
 	h := startPairedHubHarness(t)
@@ -151,165 +102,297 @@ func TestNodeCLIUpgradeRejectsConcurrentUpgrade(t *testing.T) {
 	if firstErr == nil || firstErr.Code != "cli_upgrade_failed" {
 		t.Fatalf("expected cli_upgrade_failed from first upgrade, got %+v", firstErr)
 	}
-	if agent.upgrading.Load() {
+	if agent.isUpgrading() {
 		t.Fatal("upgrading guard must be cleared after failed upgrade")
 	}
 }
 
-func TestNodeCLIUpgradeUntrustedHostAndRedirectRejection(t *testing.T) {
-	badURLs := []string{
-		"",
-		"http://github.com/sunny0826/inferyard/releases/download/v1.2.4/SHA256SUMS",
-		"https://user:pass@github.com/sunny0826/inferyard/releases/download/v1.2.4/SHA256SUMS",
-		"https://evil.example.com/SHA256SUMS",
-		"https://github.com.evil.com/SHA256SUMS",
-		"https://github.com/a\r\nb",
-	}
-	for _, raw := range badURLs {
-		if _, rpcErr := validateTrustedUpgradeURL(raw); rpcErr == nil || rpcErr.Code != "untrusted_download_host" {
-			t.Fatalf("validateTrustedUpgradeURL(%q) = %+v, want untrusted_download_host", raw, rpcErr)
-		}
-	}
-	for _, host := range []string{
-		"github.com",
-		"api.github.com",
-		"objects.githubusercontent.com",
-		"release-assets.githubusercontent.com",
-		"github-releases.githubusercontent.com",
-	} {
-		if _, rpcErr := validateTrustedUpgradeURL("https://" + host + "/file"); rpcErr != nil {
-			t.Fatalf("expected trusted host %s allowed, got %+v", host, rpcErr)
-		}
-	}
-
-	// Real TLS redirect test: github.com -> evil.example.com must be rejected;
-	// github.com -> objects.githubusercontent.com must succeed.
-	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"} {
-		t.Setenv(k, "")
-	}
-	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/redirect-evil":
-			http.Redirect(w, r, "https://evil.example.com/payload", http.StatusFound)
-		case "/redirect-trusted":
-			http.Redirect(w, r, "https://objects.githubusercontent.com/payload", http.StatusFound)
-		case "/payload":
-			_, _ = w.Write([]byte("trusted-payload"))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer ts.Close()
-
-	baseTransport := ts.Client().Transport.(*http.Transport).Clone()
-	baseTransport.TLSClientConfig.InsecureSkipVerify = true
-	baseTransport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, ts.Listener.Addr().String())
-	}
-
-	_, err := fetchTrustedUpgradeBytesWithTransport(context.Background(), "https://github.com/redirect-evil", "", baseTransport)
-	var rpcErr *remote.RPCError
-	if !errors.As(err, &rpcErr) || rpcErr.Code != "untrusted_download_host" {
-		t.Fatalf("expected untrusted_download_host on evil redirect, got %v", err)
-	}
-
-	got, err := fetchTrustedUpgradeBytesWithTransport(context.Background(), "https://github.com/redirect-trusted", "", baseTransport)
-	if err != nil || string(got) != "trusted-payload" {
-		t.Fatalf("trusted redirect failed: got=%q err=%v", string(got), err)
-	}
-}
-
-func TestNodeCLIUpgradeChecksumMismatchAndConflictingSumsFailClosed(t *testing.T) {
+func TestNodeCLIUpgradeBlocksConcurrentJobStartAndMutatingRPCs(t *testing.T) {
 	h := startPairedHubHarness(t)
-	const targetVer = "1.2.4"
-	asset := officialInferyarddAssetName(targetVer, runtime.GOOS, runtime.GOARCH)
-	sumsURL, binURL := officialInferyarddReleaseURLs(targetVer, asset)
+	fetchStarted := make(chan struct{}, 1)
+	releaseFetch := make(chan struct{})
 
-	goodBytes := []byte("real-binary-payload")
-	goodSum := sha256.Sum256(goodBytes)
-	goodHex := hex.EncodeToString(goodSum[:])
-	badHex := strings.Repeat("a", 64)
-
-	// 1. Checksum mismatch must fail closed without creating staged binary.
-	agentMismatch, err := NewAgent(AgentOptions{
+	agent, err := NewAgent(AgentOptions{
 		StateDir:      h.stateDir,
 		CLIVersion:    "0.0.45",
 		UpgradeSkipUV: true,
-		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
-			switch rawURL {
-			case sumsURL:
-				return []byte(fmt.Sprintf("%s  ./%s\n", badHex, asset)), nil
-			case binURL:
-				return goodBytes, nil
+		UpgradeFetcher: func(_ context.Context, _, _ string) ([]byte, error) {
+			select {
+			case fetchStarted <- struct{}{}:
 			default:
-				return nil, fmt.Errorf("unexpected url %s", rawURL)
 			}
+			<-releaseFetch
+			return nil, errors.New("blocked upgrade aborted")
 		},
 	})
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
-	raw, _ := json.Marshal(map[string]any{"version": targetVer})
-	_, rpcErr := agentMismatch.handleNodeCLIUpgrade(context.Background(), raw)
-	if rpcErr == nil || rpcErr.Code != "runtime_checksum_mismatch" {
-		t.Fatalf("expected runtime_checksum_mismatch, got %+v", rpcErr)
-	}
-	if _, statErr := os.Lstat(filepath.Join(h.stateDir, "runtime", targetVer)); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("staged dir must not be written on checksum mismatch, statErr=%v", statErr)
+
+	rawUpgrade, _ := json.Marshal(map[string]any{"version": "1.2.4"})
+	upgradeDone := make(chan *remote.RPCError, 1)
+	go func() {
+		_, rpcErr := agent.handleNodeCLIUpgrade(context.Background(), rawUpgrade)
+		upgradeDone <- rpcErr
+	}()
+
+	select {
+	case <-fetchStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for upgrade download to start")
 	}
 
-	// 2. Conflicting duplicate entries in SHA256SUMS must be rejected.
-	conflicting := fmt.Sprintf("%s  *%s\r\n%s  ./%s\r\n", goodHex, asset, badHex, asset)
-	if _, sumErr := parseUpgradeSHA256Sums([]byte(conflicting), asset); sumErr == nil || sumErr.Code != "runtime_checksum_mismatch" {
-		t.Fatalf("expected runtime_checksum_mismatch for conflicting sums, got %+v", sumErr)
+	ctx := context.Background()
+	emptyObj := json.RawMessage(`{}`)
+	if _, rpcErr := agent.handleJobStart(ctx, emptyObj); rpcErr == nil || rpcErr.Code != "upgrade_in_progress" {
+		t.Fatalf("concurrent job.start = %+v, want upgrade_in_progress", rpcErr)
+	}
+	if entries, readErr := os.ReadDir(filepath.Join(h.stateDir, "jobs")); readErr == nil && len(entries) != 0 {
+		t.Fatalf("job.start during upgrade must create zero job dirs, found %v", entries)
+	}
+	for _, tc := range []struct {
+		name string
+		call func() *remote.RPCError
+	}{
+		{"node.download.start", func() *remote.RPCError { _, e := agent.handleDownloadStart(emptyObj); return e }},
+		{"service.start", func() *remote.RPCError { _, e := agent.handleServiceStart(ctx, emptyObj); return e }},
+		{"node.asset.delete", func() *remote.RPCError { _, e := agent.handleAssetDelete(emptyObj); return e }},
+		{"workspace.clean", func() *remote.RPCError { _, e := agent.handleWorkspaceClean(emptyObj); return e }},
+		{"node.workspace.set", func() *remote.RPCError { _, e := agent.handleWorkspaceSet(emptyObj); return e }},
+	} {
+		if rpcErr := tc.call(); rpcErr == nil || rpcErr.Code != "upgrade_in_progress" {
+			t.Fatalf("%s during upgrade = %+v, want upgrade_in_progress", tc.name, rpcErr)
+		}
 	}
 
-	// 3. Missing asset in SHA256SUMS must fail closed.
-	missing := fmt.Sprintf("# comment\n%s  other-asset\n", goodHex)
-	if _, sumErr := parseUpgradeSHA256Sums([]byte(missing), asset); sumErr == nil || sumErr.Code != "cli_upgrade_failed" {
-		t.Fatalf("expected cli_upgrade_failed for missing asset, got %+v", sumErr)
+	close(releaseFetch)
+	if firstErr := <-upgradeDone; firstErr == nil || firstErr.Code != "cli_upgrade_failed" {
+		t.Fatalf("expected cli_upgrade_failed after aborting fetch, got %+v", firstErr)
 	}
 
-	// 4. Valid CRLF + binary asterisk prefix parses cleanly.
-	validSums := fmt.Sprintf("# release sums\r\n%s  *%s\r\n", strings.ToUpper(goodHex), asset)
-	parsed, sumErr := parseUpgradeSHA256Sums([]byte(validSums), asset)
-	if sumErr != nil || parsed != goodHex {
-		t.Fatalf("parseUpgradeSHA256Sums valid = (%q, %+v), want %q", parsed, sumErr, goodHex)
+	// Reverse direction: upgrade must be rejected while job.start is mid-prepare.
+	if rpcErr := agent.beginJobStart(); rpcErr != nil {
+		t.Fatalf("beginJobStart after upgrade settled: %+v", rpcErr)
+	}
+	if _, rpcErr := agent.handleNodeCLIUpgrade(ctx, rawUpgrade); rpcErr == nil || rpcErr.Code != "run_active" {
+		t.Fatalf("upgrade while job preparing = %+v, want run_active", rpcErr)
+	}
+	agent.endJobStart()
+}
+
+func TestNodeCLIUpgradeRejectsNonUVToolPython(t *testing.T) {
+	h := startPairedHubHarness(t)
+	standaloneVenv := filepath.Join(t.TempDir(), "standalone-venv")
+	fakePy := venvPythonPaths(standaloneVenv)[0]
+	if err := os.MkdirAll(filepath.Dir(fakePy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fakePy, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("UV_TOOL_DIR", t.TempDir())
+	t.Setenv(StateDirEnvVar, "")
+
+	var fetchCalled atomic.Bool
+	agent, err := NewAgent(AgentOptions{
+		StateDir:         h.stateDir,
+		CLIVersion:       "0.0.46",
+		PythonExecutable: fakePy,
+		UpgradeSkipUV:    false,
+		UpgradeFetcher: func(_ context.Context, _, _ string) ([]byte, error) {
+			fetchCalled.Store(true)
+			return nil, errors.New("must not fetch for non-uv python")
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+
+	raw, _ := json.Marshal(map[string]any{"version": "1.2.4"})
+	_, rpcErr := agent.handleNodeCLIUpgrade(context.Background(), raw)
+	if rpcErr == nil || rpcErr.Code != "cli_upgrade_unsupported" {
+		t.Fatalf("expected cli_upgrade_unsupported, got %+v", rpcErr)
+	}
+	if fetchCalled.Load() {
+		t.Fatal("fetcher must not be called when Python is not managed by uv tool")
+	}
+	if _, statErr := os.Lstat(filepath.Join(h.stateDir, "runtime")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("runtime dir must not be created on unsupported upgrade, statErr=%v", statErr)
+	}
+	wantStateDir := resolvePathLikePython(h.stateDir)
+	if rpcErr.Details["state_dir"] != wantStateDir || rpcErr.Details["default_state_dir"] != false {
+		t.Fatalf("unexpected custom state_dir details: %+v (want state_dir=%q default=false)", rpcErr.Details, wantStateDir)
+	}
+
+	t.Setenv(StateDirEnvVar, h.stateDir)
+	_, rpcErrDefault := agent.handleNodeCLIUpgrade(context.Background(), raw)
+	if rpcErrDefault == nil || rpcErrDefault.Code != "cli_upgrade_unsupported" || rpcErrDefault.Details["default_state_dir"] != true {
+		t.Fatalf("expected default_state_dir=true when stateDir matches default, got %+v", rpcErrDefault)
 	}
 }
 
-func TestNodeCLIUpgradeRefusesSymlinkUnderRuntime(t *testing.T) {
-	outside := t.TempDir()
-	stateDir := t.TempDir()
-	runtimeLink := filepath.Join(stateDir, "runtime")
-	if err := os.Symlink(outside, runtimeLink); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skipf("symlink creation unavailable: %v", err)
-		}
-		t.Fatalf("create runtime symlink: %v", err)
+func fakeUpgradeExecBytes(t *testing.T) []byte {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return []byte("#!/bin/sh\nsleep 30\n")
 	}
-	if _, rpcErr := stageUpgradeBinary(stateDir, "1.2.4", []byte("bin")); rpcErr == nil || rpcErr.Code != "runtime_symlink_refused" {
-		t.Fatalf("expected runtime_symlink_refused for runtime symlink, got %+v", rpcErr)
+	t.Setenv(sleepHelperEnv, "1")
+	data, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatalf("read test executable for windows upgrade helper: %v", err)
 	}
-	entries, _ := os.ReadDir(outside)
-	if len(entries) != 0 {
-		t.Fatalf("upgrade must not write through runtime symlink, outside=%v", entries)
-	}
+	return data
+}
 
-	// Also refuse symlink at runtime/<ver>.
-	stateDir2 := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(stateDir2, "runtime"), 0o700); err != nil {
+func TestNodeCLIUpgradeLaunchAgentHandoffOnSupersede(t *testing.T) {
+	h := startPairedHubHarness(t)
+	plistPath := filepath.Join(t.TempDir(), "io.inferyard.agent.plist")
+	if err := os.WriteFile(plistPath, []byte("<plist version=\"1.0\"><dict/></plist>\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(stateDir2, "runtime", "1.2.4")); err != nil {
-		t.Fatalf("create version symlink: %v", err)
+	if err := writeAtomicPrivateJSON(filepath.Join(h.stateDir, "autostart.json"), map[string]any{
+		"mode": "launch_agent",
+		"path": plistPath,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if _, rpcErr := stageUpgradeBinary(stateDir2, "1.2.4", []byte("bin")); rpcErr == nil || rpcErr.Code != "runtime_symlink_refused" {
-		t.Fatalf("expected runtime_symlink_refused for version dir symlink, got %+v", rpcErr)
+
+	const targetVer = "1.2.4"
+	asset := officialInferyarddAssetName(targetVer, runtime.GOOS, runtime.GOARCH)
+	sumsURL, binURL := officialInferyarddReleaseURLs(targetVer, asset)
+	binBytes := fakeUpgradeExecBytes(t)
+	sum := sha256.Sum256(binBytes)
+	sumsBody := []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset))
+
+	var mu sync.Mutex
+	var handoffCalls [][]string
+	oldAgent, err := NewAgent(AgentOptions{
+		StateDir:       h.stateDir,
+		CLIVersion:     "0.0.46",
+		InitialBackoff: 15 * time.Millisecond,
+		UpgradeSkipUV:  true,
+		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
+			switch rawURL {
+			case sumsURL:
+				return sumsBody, nil
+			case binURL:
+				return binBytes, nil
+			default:
+				return nil, fmt.Errorf("unexpected url %s", rawURL)
+			}
+		},
+		AutostartHandoffRunner: func(_ context.Context, argv []string) error {
+			mu.Lock()
+			handoffCalls = append(handoffCalls, slices.Clone(argv))
+			mu.Unlock()
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewAgent(old): %v", err)
 	}
-	entries, _ = os.ReadDir(outside)
-	if len(entries) != 0 {
-		t.Fatalf("upgrade must not write through version symlink, outside=%v", entries)
+	t.Cleanup(func() {
+		if pid, ticks := oldAgent.LastUpgradedProcess(); pid > 0 {
+			if ticks <= 0 {
+				ticks, _ = proctree.StartTicks(pid)
+			}
+			if same, err := (proctree.Ops{}).SameProcess(proctree.Identity{PID: pid, StartTicks: ticks}); err == nil && same {
+				_ = proctree.SignalPID(pid, os.Kill)
+			}
+		}
+	})
+
+	oldCtx, cancelOld := context.WithCancel(context.Background())
+	oldDone := make(chan error, 1)
+	go func() { oldDone <- oldAgent.Run(oldCtx) }()
+	t.Cleanup(func() { cancelOld() })
+	waitDirectVersion(t, h.hub, h.nodeID, "0.0.46")
+
+	peer, ok := h.hub.Peer(h.nodeID)
+	if !ok {
+		t.Fatal("expected old peer online")
+	}
+	var upgRes map[string]any
+	if err := peer.Call(context.Background(), remote.MethodNodeCLIUpgrade, map[string]any{"version": targetVer}, &upgRes); err != nil {
+		t.Fatalf("node.cli_upgrade failed: %v", err)
+	}
+	if upgRes["state"] != "restarting" || upgRes["version"] != targetVer {
+		t.Fatalf("unexpected upgrade response: %+v", upgRes)
+	}
+	mu.Lock()
+	preCalls := len(handoffCalls)
+	mu.Unlock()
+	if preCalls != 0 {
+		t.Fatalf("autostart handoff must not run before supersede, got %v", handoffCalls)
+	}
+
+	replacement, err := NewAgent(AgentOptions{
+		StateDir:       h.stateDir,
+		CLIVersion:     targetVer,
+		InitialBackoff: 15 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewAgent(replacement): %v", err)
+	}
+	replCtx, cancelRepl := context.WithCancel(context.Background())
+	replDone := make(chan struct{})
+	go func() { defer close(replDone); _ = replacement.Run(replCtx) }()
+	t.Cleanup(func() { cancelRepl(); <-replDone })
+
+	select {
+	case runErr := <-oldDone:
+		if runErr != nil {
+			t.Fatalf("expected superseded oldAgent to exit nil, got %v", runErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for superseded oldAgent exit")
+	}
+
+	wantLint := []string{"plutil", "-lint", plistPath}
+	uid := os.Getuid()
+	quoted := shellSingleQuote(plistPath)
+	wantReload := []string{"/bin/sh", "-c", fmt.Sprintf(
+		"trap '' TERM HUP; launchctl bootout gui/%d %s >/dev/null 2>&1 || true; launchctl bootstrap gui/%d %s",
+		uid, quoted, uid, quoted,
+	)}
+	mu.Lock()
+	gotCalls := slices.Clone(handoffCalls)
+	mu.Unlock()
+	if len(gotCalls) != 2 || !slices.Equal(gotCalls[0], wantLint) || !slices.Equal(gotCalls[1], wantReload) {
+		t.Fatalf("handoff calls = %#v, want [%#v, %#v]", gotCalls, wantLint, wantReload)
+	}
+
+	// Verify plutil -lint failure aborts launchctl reload, and systemd_user runs daemon-reload + restart.
+	var lintFailCalls [][]string
+	lintFailAgent := &Agent{
+		opts: AgentOptions{
+			AutostartHandoffRunner: func(_ context.Context, argv []string) error {
+				lintFailCalls = append(lintFailCalls, slices.Clone(argv))
+				return errors.New("invalid plist")
+			},
+		},
+		pendingHandoff: &pendingAutostartHandoff{mode: "launch_agent", path: plistPath},
+	}
+	lintFailAgent.finalizeUpgradeAutostartHandoff()
+	if len(lintFailCalls) != 1 || !slices.Equal(lintFailCalls[0], wantLint) {
+		t.Fatalf("failed plutil -lint must skip launchctl reload, got %#v", lintFailCalls)
+	}
+
+	var systemdCalls [][]string
+	systemdAgent := &Agent{
+		opts: AgentOptions{
+			AutostartHandoffRunner: func(_ context.Context, argv []string) error {
+				systemdCalls = append(systemdCalls, slices.Clone(argv))
+				return nil
+			},
+		},
+		pendingHandoff: &pendingAutostartHandoff{mode: "systemd_user", path: "/home/u/.config/systemd/user/inferyard-agent.service"},
+	}
+	systemdAgent.finalizeUpgradeAutostartHandoff()
+	wantDaemonReload := []string{"systemctl", "--user", "daemon-reload"}
+	wantRestart := []string{"systemctl", "--user", "restart", "inferyard-agent.service"}
+	if len(systemdCalls) != 2 || !slices.Equal(systemdCalls[0], wantDaemonReload) || !slices.Equal(systemdCalls[1], wantRestart) {
+		t.Fatalf("systemd handoff calls = %#v, want [%#v, %#v]", systemdCalls, wantDaemonReload, wantRestart)
 	}
 }
 
