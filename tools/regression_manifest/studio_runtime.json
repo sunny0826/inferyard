@@ -36,10 +36,10 @@
       ],
       "evidence": [
         {
-          "file": "studio/internal/pages/preview_services_test.go",
+          "file": "studio/internal/pages/services_headless_test.go",
           "symbols": [
-            "TestPreviewMultiServicesUsageProbeAndDiscovery",
-            "TestPreviewServiceExitedAndOrphanRecovery"
+            "TestServicesHeadlessMultiCardsUsageProbeAndDiscovery",
+            "TestServicesHeadlessExitedOOMAndOrphanRecovery"
           ]
         },
         {
@@ -87,9 +87,10 @@
       ],
       "evidence": [
         {
-          "file": "studio/internal/pages/preview_services_test.go",
+          "file": "studio/internal/pages/services_headless_params_test.go",
           "symbols": [
-            "TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir"
+            "TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndLMStudio",
+            "TestServicesHeadlessRecentServicesPruneRemoveAndDeleteModal"
           ]
         },
         {
@@ -285,10 +286,10 @@
       ],
       "evidence": [
         {
-          "file": "studio/internal/pages/preview_reports_test.go",
+          "file": "studio/internal/pages/reports_headless_test.go",
           "symbols": [
-            "TestPreviewReportMultiRunWorkflowStaysInMemory",
-            "TestPreviewReportSpecialtyScenesInteractive"
+            "TestReportsHeadlessBatchOverviewNavigationAndCreateFromHistory",
+            "TestReportsHeadlessPaginationBrokenRetryAndPelicanSVG"
           ]
         },
         {
@@ -328,9 +329,9 @@
       ],
       "evidence": [
         {
-          "file": "studio/internal/pages/preview_share_card_test.go",
+          "file": "studio/internal/pages/share_card_dialog_test.go",
           "symbols": [
-            "TestPreviewShareCardSceneInteractive"
+            "TestShareCardDialogTemplateRatioAndExport"
           ]
         },
         {

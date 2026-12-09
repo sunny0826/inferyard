@@ -189,9 +189,9 @@
       ],
       "evidence": [
         {
-          "file": "studio/internal/pages/preview_updates_notifs_test.go",
+          "file": "studio/internal/pages/updates_notifs_headless_test.go",
           "symbols": [
-            "TestPreviewUpdateLifecycleAndCLIOutdatedRecovery"
+            "TestUpdatesHeadlessDialogLifecycleAndCLIOutdatedStrip"
           ]
         },
         {
@@ -366,9 +366,9 @@
       ],
       "evidence": [
         {
-          "file": "studio/internal/pages/preview_sweep_test.go",
+          "file": "studio/internal/pages/sweep_headless_test.go",
           "symbols": [
-            "TestPreviewSweepScenesRenderAndStayInMemory"
+            "TestSweepHeadlessConfigComboThemesAndRecommendedPreset"
           ]
         },
         {

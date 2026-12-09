@@ -69,10 +69,16 @@
       ],
       "evidence": [
         {
-          "file": "studio/internal/pages/preview_nodes_test.go",
+          "file": "studio/internal/pages/nodes_headless_test.go",
           "symbols": [
-            "TestPreviewSwitcherPopoverManagementAndRemoteLibrary",
-            "TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks"
+            "TestNodesHeadlessPairingTunnelsLogsCompareAndConfig"
+          ]
+        },
+        {
+          "file": "studio/internal/pages/nodes_headless_mgmt_test.go",
+          "symbols": [
+            "TestNodesHeadlessSwitcherPopoverManagementAndRemoteLibrary",
+            "TestNodesHeadlessRemoteDownloadRetryCancelAndUnifiedActions"
           ]
         },
         {
@@ -191,9 +197,9 @@
       ],
       "evidence": [
         {
-          "file": "studio/internal/pages/preview_test.go",
+          "file": "studio/internal/pages/settings_headless_test.go",
           "symbols": [
-            "TestPreviewScenesAllLoadAndSaveSettingsPreservesProxy"
+            "TestSettingsHeadlessProxyPersistenceAndNoRetiredCardFolds"
           ]
         },
         {
@@ -254,9 +260,9 @@
           ]
         },
         {
-          "file": "studio/internal/pages/preview_updates_notifs_test.go",
+          "file": "studio/internal/pages/updates_notifs_headless_test.go",
           "symbols": [
-            "TestPreviewNotificationsCenter"
+            "TestNotificationsHeadlessCenterBellActionsAndClear"
           ]
         },
         {

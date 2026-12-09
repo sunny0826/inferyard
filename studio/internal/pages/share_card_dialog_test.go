@@ -44,6 +44,41 @@ func TestShareCardDialogFollowsStudioAccentAndExportsViaSink(t *testing.T) {
 	}
 }
 
+func TestShareCardDialogTemplateRatioAndExport(t *testing.T) {
+	sink := &stubShareCardSink{}
+	s := &viewState{
+		navigationViewState: navigationViewState{selected: "reports"},
+		refreshRuntimeState: refreshRuntimeState{loaded: true},
+		reportsViewState:    reportsViewState{shareCardSink: sink, openedReport: &reportViewState{reference: "batch-1", index: &core.ReportIndex{Runs: sampleBatchRuns()}}},
+	}
+	s.openShareCard(nil, buildBatchReportShareCard(l10n.LanguageZhHans, sampleBatchRuns(), 0, "Apple M4 Pro · 64 GB"))
+	if s.shareCard == nil || !s.shareCard.open || len(s.shareCard.pngBytes) == 0 || s.shareCard.preview == nil {
+		t.Fatal("expected share card dialog open with rendered PNG")
+	}
+	tt := renderThemed(func(c *ui.Context) { s.shareCardDialog(c) }, 1280, 900)
+	click(t, tt, l10n.TR("share_card.template.pareto"))
+	tt.Frame()
+	if s.shareCard.opts.Template != shareTemplatePareto {
+		t.Fatalf("expected pareto template, got %v", s.shareCard.opts.Template)
+	}
+	click(t, tt, l10n.TR("share_card.ratio.portrait"))
+	tt.Frame()
+	wantW := shareCardCanvasWidth(shareRatioPortrait) * int(shareCardRenderScale)
+	if s.shareCard.opts.Ratio != shareRatioPortrait || s.shareCard.imgW != wantW {
+		t.Fatalf("expected portrait (%d px), got ratio=%v imgW=%d", wantW, s.shareCard.opts.Ratio, s.shareCard.imgW)
+	}
+	click(t, tt, l10n.TR("share_card.dialog.copy"))
+	tt.Frame()
+	click(t, tt, l10n.TR("share_card.dialog.save"))
+	tt.Frame()
+	if len(sink.copied) != 1 || len(sink.saved) != 1 || !strings.HasSuffix(sink.saved[0], ".png") {
+		t.Fatalf("expected copy and save sink deliveries, got copied=%d saved=%v", len(sink.copied), sink.saved)
+	}
+	if len(s.pendingToasts) == 0 && s.activeToastID == "" {
+		t.Fatal("expected copy/save toast feedback")
+	}
+}
+
 func TestShareCardHeaderActionAcrossReportSurfaces(t *testing.T) {
 	exportLabel := l10n.T(l10n.CurrentLocale(), "share_card.action.export")
 	m := &core.ReportCompareMetrics{Passed: ptr(int64(103)), Valid: ptr(int64(120)), Rate: ptr(103.0 / 120), DecodeTokensPerSecond: ptr(64.0)}
