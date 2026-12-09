@@ -170,6 +170,7 @@ func TestStageCRealCrossProcessMigrationLoop(t *testing.T) {
 
 	_ = postConn.Close()
 	stopVerifiedProcess(t, migratedPID, migratedTicks)
+	cleanupAgentPIDFile(h.stateDir)
 	waitNodeOffline(t, h.svc, h.nodeID)
 
 	relaunched := startStageCManifestProc(t, manifestArgv)

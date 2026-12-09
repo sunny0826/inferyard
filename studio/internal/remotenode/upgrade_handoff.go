@@ -39,6 +39,9 @@ func (a *Agent) tryBeginUpgrade() *remote.RPCError {
 	if a.jobsPreparing > 0 || a.hasActiveJobs() {
 		return &remote.RPCError{Code: "run_active", Message: "cannot upgrade while a benchmark job is active"}
 	}
+	if a.downloadsPreparing > 0 || (a.downloads != nil && a.downloads.HasActive()) {
+		return &remote.RPCError{Code: "run_active", Message: "cannot upgrade while a download is active"}
+	}
 	if a.upgrading {
 		return &remote.RPCError{Code: "upgrade_in_progress", Message: "upgrade already in progress"}
 	}
@@ -68,6 +71,24 @@ func (a *Agent) endJobStart() {
 	a.upgradeMu.Lock()
 	if a.jobsPreparing > 0 {
 		a.jobsPreparing--
+	}
+	a.upgradeMu.Unlock()
+}
+
+func (a *Agent) beginDownloadStart() *remote.RPCError {
+	a.upgradeMu.Lock()
+	defer a.upgradeMu.Unlock()
+	if a.upgrading {
+		return &remote.RPCError{Code: "upgrade_in_progress", Message: "upgrade already in progress"}
+	}
+	a.downloadsPreparing++
+	return nil
+}
+
+func (a *Agent) endDownloadStart() {
+	a.upgradeMu.Lock()
+	if a.downloadsPreparing > 0 {
+		a.downloadsPreparing--
 	}
 	a.upgradeMu.Unlock()
 }

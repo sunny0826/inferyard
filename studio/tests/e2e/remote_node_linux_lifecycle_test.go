@@ -173,17 +173,18 @@ func (r *linuxRealRun) lifecycle() {
 		return
 	}
 	r.benchmark(model, engine, serviceID)
-	r.expectUpgradeError("upgrade_while_service_running", r.target(), "run_active", origVersion)
-	if apiErr := r.svc.StopTargetServiceAndWait(context.Background(), r.nodeID, serviceID); apiErr != nil {
-		r.fail("StopTargetServiceAndWait: %+v", apiErr)
-	}
 	before := r.assetDescriptors("assets_before_upgrade")
 	missing := strings.TrimSpace(os.Getenv("INFERYARD_LINUX_UPGRADE_MISSING"))
 	if missing == "" {
 		missing = defaultLinuxMissingCLIVer
 	}
 	r.expectUpgradeError("upgrade_missing_version", missing, "cli_upgrade_failed", origVersion)
+	// Control v2 inferyardd supports zero-downtime hot upgrade while standalone services remain running;
+	// verify the upgraded node adopts the running service and can still stop it cleanly afterwards.
 	r.upgrade()
+	if apiErr := r.svc.StopTargetServiceAndWait(context.Background(), r.nodeID, serviceID); apiErr != nil {
+		r.fail("StopTargetServiceAndWait: %+v", apiErr)
+	}
 	if after := r.assetDescriptors("assets_after_upgrade"); !slices.Equal(before, after) {
 		r.fail("assets changed across upgrade: before=%v after=%v", before, after)
 	}

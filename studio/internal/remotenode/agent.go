@@ -72,6 +72,7 @@ type Agent struct {
 	upgradeMu          sync.Mutex
 	upgrading          bool
 	jobsPreparing      int
+	downloadsPreparing int
 	pendingHandoff     *pendingAutostartHandoff
 	upgradedPID        atomic.Int64
 	upgradedStartTicks atomic.Int64

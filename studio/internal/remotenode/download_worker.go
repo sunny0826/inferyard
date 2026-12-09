@@ -281,9 +281,10 @@ func (m *DownloadManager) emitDownloadEvent(rec DownloadRecord) {
 }
 
 func (a *Agent) handleDownloadStart(rawParams json.RawMessage) (any, *remote.RPCError) {
-	if rpcErr := a.rejectIfUpgrading(); rpcErr != nil {
+	if rpcErr := a.beginDownloadStart(); rpcErr != nil {
 		return nil, rpcErr
 	}
+	defer a.endDownloadStart()
 	params, rpcErr := decodeRPCParamsObject(rawParams)
 	if rpcErr != nil {
 		return nil, rpcErr
