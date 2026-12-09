@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.47
+
+- refactor(studio): retire --debug-ui preview stubs and converge on headless + release UI tests (Stage D tail) (#473)
+- feat(remotenode,remote,cli): move node join and autostart to Go inferyardd (Stage E4) (#471)
+- fix(node,remotenode): fix Linux systemd WorkingDirectory quoting and block upgrade during active downloads (#472)
+- fix(studio): handle modal and drawer close clicks synchronously (#470)
+- fix(cli): auto-sync unmodified built-in workspace bundles on upgrade (#469)
+- refactor(node,remotenode): retire legacy Python node daemon and delegate to Go inferyardd (Stage E3) (#468)
+- fix(cli,studio): exclude local Magpie processes from service discovery (#467)
+
 ## 0.0.46
 
 - feat(remotenode): migrate remaining 8 RPCs to Go and drop persistent rpc_bridge (Stage E2c) (#465)
