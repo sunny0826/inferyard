@@ -157,52 +157,74 @@ func (d *rpcDispatcher) sendError(requestID string, state remote.RPCTerminalStat
 }
 
 var bridgedRPCMethods = map[string]struct{}{
-	remote.MethodNodeDeviceCheck:    {},
-	remote.MethodNodeAssetsScan:     {},
-	remote.MethodNodeModelRootsGet:  {},
-	remote.MethodNodeModelRootsSet:  {},
 	remote.MethodNodeWorkspaceSet:   {},
 	remote.MethodNodeDownloadStart:  {},
 	remote.MethodNodeDownloadList:   {},
 	remote.MethodNodeDownloadCancel: {},
 	remote.MethodNodeAssetDelete:    {},
 	remote.MethodServiceStart:       {},
-	remote.MethodServiceLogs:        {},
 	remote.MethodJobList:            {},
 	remote.MethodJobStart:           {},
 	remote.MethodJobCancel:          {},
 	remote.MethodJobProgress:        {},
 	remote.MethodJobSpeedResult:     {},
-	remote.MethodReportList:         {},
 	remote.MethodReportExport:       {},
 	remote.MethodWorkspaceClean:     {},
 }
 
 func (a *Agent) invokeRPC(ctx context.Context, requestID, method string, params json.RawMessage) (any, *remote.RPCError) {
+	if result, rpcErr, handled := a.invokeNativeRPC(ctx, requestID, method, params); handled {
+		return result, rpcErr
+	}
+	if a.opts.CustomRPCHandler != nil {
+		return a.opts.CustomRPCHandler(ctx, method, params)
+	}
+	if _, bridged := bridgedRPCMethods[method]; bridged {
+		if a.bridge == nil {
+			return nil, &remote.RPCError{
+				Code:    "python_runtime_unavailable",
+				Message: "python RPC bridge is not configured",
+			}
+		}
+		return a.bridge.Call(ctx, requestID, method, params)
+	}
+	return nil, &remote.RPCError{
+		Code:    "method_not_found",
+		Message: "unsupported RPC method: " + method,
+	}
+}
+
+func (a *Agent) invokeNativeRPC(
+	ctx context.Context, requestID, method string, params json.RawMessage,
+) (any, *remote.RPCError, bool) {
 	switch method {
 	case remote.MethodNodePing:
-		return a.handleNodePing(), nil
+		return a.handleNodePing(), nil, true
+	case remote.MethodNodeModelRootsGet:
+		res, err := a.handleModelRootsGet(params)
+		return res, err, true
+	case remote.MethodNodeModelRootsSet:
+		res, err := a.handleModelRootsSet(params)
+		return res, err, true
+	case remote.MethodNodeDeviceCheck:
+		res, err := a.handleDeviceCheck(ctx, params)
+		return res, err, true
+	case remote.MethodNodeAssetsScan:
+		res, err := a.handleAssetsScan(ctx, params)
+		return res, err, true
 	case remote.MethodServiceList:
-		return map[string]any{"services": a.receipts.Refresh()}, nil
+		return map[string]any{"services": a.receipts.Refresh()}, nil, true
 	case remote.MethodServiceStop:
-		return a.handleServiceStop(ctx, requestID, params)
+		res, err := a.handleServiceStop(ctx, requestID, params)
+		return res, err, true
+	case remote.MethodServiceLogs:
+		res, err := a.handleServiceLogs(params)
+		return res, err, true
+	case remote.MethodReportList:
+		res, err := a.handleReportList(params)
+		return res, err, true
 	default:
-		if a.opts.CustomRPCHandler != nil {
-			return a.opts.CustomRPCHandler(ctx, method, params)
-		}
-		if _, bridged := bridgedRPCMethods[method]; bridged {
-			if a.bridge == nil {
-				return nil, &remote.RPCError{
-					Code:    "python_runtime_unavailable",
-					Message: "python RPC bridge is not configured",
-				}
-			}
-			return a.bridge.Call(ctx, requestID, method, params)
-		}
-		return nil, &remote.RPCError{
-			Code:    "method_not_found",
-			Message: "unsupported RPC method: " + method,
-		}
+		return nil, nil, false
 	}
 }
 

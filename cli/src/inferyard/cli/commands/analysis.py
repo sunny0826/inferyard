@@ -35,6 +35,8 @@ def _add_discovery_commands(commands: _SubParsers) -> None:
 
     device = commands.add_parser("device-check", help="inspect macOS/Linux/Windows hardware (human output by default)")
     device.add_argument("--models-root", action="append", type=Path, dest="models_roots")
+    device.add_argument("--no-models-roots", action="store_true", dest="no_models_roots", help="skip default models scan roots")
+    device.add_argument("--disk-path", type=Path, dest="disk_path", help="inspect free disk space for this path")
     device.add_argument("--model", type=Path, dest="model_path", help="inspect an existing local GGUF")
     add_out(device, required=False, help="save JSON to a new directory, including blocked results")
     fmt = device.add_mutually_exclusive_group()

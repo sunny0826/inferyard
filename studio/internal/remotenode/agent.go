@@ -59,6 +59,7 @@ type Agent struct {
 	receipts    *ReceiptStore
 	tunnels     *tunnelTracker
 	bridge      *PythonRPCBridge
+	rootsMu     sync.Mutex
 	eventCh     chan remote.ControlV2Frame
 	superseded  atomic.Bool
 	migrationID string

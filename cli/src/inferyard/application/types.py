@@ -61,6 +61,8 @@ class CommandRequest:
     right_overhead: Path | None = None
     extension_spec: Path | None = None
     models_roots: list[Path] | None = None
+    no_models_roots: bool = False
+    disk_path: Path | None = None
     engine_roots: list[Path] | None = None
     include_engine_meta: bool = False
     extra_paths: list[Path] | None = None
