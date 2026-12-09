@@ -93,14 +93,24 @@ func (m *JobManager) Close() {
 	m.mu.Lock()
 	m.closed = true
 	loopDone := m.loopDone
-	entries := make([]*activeJobEntry, 0, len(m.active))
-	for _, entry := range m.active {
-		entries = append(entries, entry)
-	}
+	queued := append([]*activeJobEntry(nil), m.queue...)
 	m.queue = nil
+	for _, q := range queued {
+		m.finishEntryLocked(q)
+	}
+	running := make([]*activeJobEntry, 0, len(m.active))
+	for _, entry := range m.active {
+		running = append(running, entry)
+	}
 	m.mu.Unlock()
 
-	for _, entry := range entries {
+	for _, q := range queued {
+		q.mu.Lock()
+		q.cancelled = true
+		q.mu.Unlock()
+		m.ensureTerminalJobState(q.jobID, true, "")
+	}
+	for _, entry := range running {
 		entry.mu.Lock()
 		entry.cancelled = true
 		cancelFn := entry.cancel

@@ -28,6 +28,7 @@ from inferyard.node._common import (
     set_status,
     write_atomic_json,
 )
+from inferyard.node._job_snapshot import load_prepared_command_request, save_prepared_command_request
 from inferyard.node.job_context_speed import (
     build_initial_speed_record,
     run_context_speed_job,
@@ -233,7 +234,8 @@ def _prepare_single_standard_job(
 ) -> PreparedJobTuple:
     job_id, job_dir = _allocate_job_dir(jobs_root, item, reserved)
     try:
-        _, eff_params = _build_job_command_request(jobs_root, job_id, item, services)
+        request, eff_params = _build_job_command_request(jobs_root, job_id, item, services)
+        save_prepared_command_request(job_dir, request)
     except BaseException:
         shutil.rmtree(job_dir, ignore_errors=True)
         raise
@@ -331,9 +333,12 @@ async def _run_standard_job(
     from inferyard.application.execution import execute_async
 
     try:
-        request, _ = _build_job_command_request(
-            state_dir / "jobs", job_id, params, _live_service_records(state_dir)
-        )
+        jobs_root = state_dir / "jobs"
+        request = load_prepared_command_request(jobs_root / job_id)
+        if request is None:
+            request, _ = _build_job_command_request(
+                jobs_root, job_id, params, _live_service_records(state_dir)
+            )
         code, result = await execute_async(request)
         final_state = "done" if code == 0 else "cancelled" if code == 130 else "failed"
         set_status(record, final_state)

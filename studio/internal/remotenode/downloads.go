@@ -48,7 +48,7 @@ type downloadTask struct {
 }
 
 // DownloadManager coordinates remote model/engine downloads using short-lived
-// per-download workers without requiring a persistent Python RPC bridge daemon.
+// per-download workers in isolated subprocesses.
 type DownloadManager struct {
 	stateDir      string
 	receipts      *ReceiptStore

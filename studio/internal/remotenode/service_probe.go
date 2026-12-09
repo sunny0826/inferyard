@@ -8,8 +8,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -157,6 +159,44 @@ func waitForServiceReady(
 	}
 }
 
+var (
+	ansiEscapePattern    = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+	secretFlagPattern    = regexp.MustCompile(`(?i)(^|[^\w-])(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft|-k)(=|\s+)(?:"[^"\n]*"|'[^'\n]*'|[^\s'"]+)`)
+	urlCredsPattern      = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@'"]+@)`)
+	authHeaderPattern    = regexp.MustCompile(`(?i)\b(Authorization\s*:\s*(?:(?:Bearer|Basic)\s+)?)([^\s,'";]+)`)
+	bearerBasicPattern   = regexp.MustCompile(`(?i)\b(Bearer|Basic)(\s+)([^\s,'";]+)`)
+	providerTokenPattern = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,})\b`)
+)
+
+func redactSensitiveText(text string) string {
+	if text == "" {
+		return ""
+	}
+	text = secretFlagPattern.ReplaceAllString(text, `${1}${2}${3}***`)
+	text = urlCredsPattern.ReplaceAllString(text, `${1}***@`)
+	text = authHeaderPattern.ReplaceAllString(text, `${1}***`)
+	text = bearerBasicPattern.ReplaceAllString(text, `${1}${2}***`)
+	return providerTokenPattern.ReplaceAllString(text, `***`)
+}
+
+func sanitizeDiagnosticLine(raw string, limit int) string {
+	text := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
+	text = ansiEscapePattern.ReplaceAllString(text, "")
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, r := range text {
+		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
+			b.WriteRune(r)
+		}
+	}
+	redacted := redactSensitiveText(b.String())
+	single := strings.Join(strings.Fields(redacted), " ")
+	if limit > 0 && len(single) > limit {
+		return single[:limit]
+	}
+	return single
+}
+
 func sanitizedLogTail(logPath string, maxLines int) []string {
 	if logPath == "" || maxLines <= 0 {
 		return nil
@@ -166,16 +206,16 @@ func sanitizedLogTail(logPath string, maxLines int) []string {
 		return nil
 	}
 	lines := strings.Split(raw, "\n")
+	if len(lines) > 80 {
+		lines = lines[len(lines)-80:]
+	}
 	cleaned := make([]string, 0, len(lines))
 	for _, line := range lines {
-		trimmed := strings.TrimSpace(strings.ReplaceAll(line, "\r", ""))
-		if trimmed == "" {
+		sanitized := sanitizeDiagnosticLine(line, 512)
+		if sanitized == "" {
 			continue
 		}
-		if len(trimmed) > 512 {
-			trimmed = trimmed[:512]
-		}
-		cleaned = append(cleaned, trimmed)
+		cleaned = append(cleaned, sanitized)
 	}
 	if len(cleaned) > maxLines {
 		cleaned = cleaned[len(cleaned)-maxLines:]

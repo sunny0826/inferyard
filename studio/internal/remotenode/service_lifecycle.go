@@ -130,19 +130,142 @@ func (m *ServiceManager) probeManagedLifecycle(ctx context.Context, ms *managedS
 		}
 		return
 	}
+	if !m.transitionManagedRunning(ctx, ms, served) {
+		return
+	}
+	m.sampleManagedRunningLoop(ctx, ms)
+}
+
+func (m *ServiceManager) transitionManagedRunning(ctx context.Context, ms *managedService, served string) bool {
 	ms.mu.Lock()
 	if ms.record.Status != "starting" || ms.stopping {
 		ms.mu.Unlock()
-		return
+		return false
+	}
+	pid, ticks := ms.record.PID, ms.record.StartTicks
+	ms.mu.Unlock()
+
+	mem := sampleServiceTreeMemoryBytes(ctx, m.receipts.ops, pid, ticks, false)
+
+	ms.mu.Lock()
+	if ms.record.Status != "starting" || ms.stopping {
+		ms.mu.Unlock()
+		return false
 	}
 	ms.record.Status, ms.record.State = "running", "running"
 	if served != "" {
 		ms.record.ServedModel = served
 	}
+	if mem != nil {
+		ms.record.MemoryBytes = mem
+	}
 	snap := ms.record
 	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceUpdated, snap)
+
+	if hasNvidiaSMI() {
+		if vramMem := sampleServiceTreeMemoryBytes(ctx, m.receipts.ops, pid, ticks, true); vramMem != nil {
+			m.updateManagedRunningVRAM(ms, *vramMem)
+		}
+	}
+	return true
+}
+
+func (m *ServiceManager) updateManagedRunningVRAM(ms *managedService, vramMem int64) {
+	ms.mu.Lock()
+	if ms.record.Status != "running" || ms.stopping || (ms.record.MemoryBytes != nil && *ms.record.MemoryBytes == vramMem) {
+		ms.mu.Unlock()
+		return
+	}
+	ms.record.MemoryBytes = &vramMem
+	snap := ms.record
+	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	ms.mu.Unlock()
+	m.emitServiceEvent(remote.EventServiceUpdated, snap)
+}
+
+func (m *ServiceManager) sampleManagedRunningLoop(ctx context.Context, ms *managedService) {
+	ms.mu.Lock()
+	var lastPushed *int64
+	if ms.record.MemoryBytes != nil {
+		v := *ms.record.MemoryBytes
+		lastPushed = &v
+	}
+	pid, ticks, port := ms.record.PID, ms.record.StartTicks, ms.record.Port
+	ms.mu.Unlock()
+
+	for sleepWithContext(ctx, defaultMemoryInterval) {
+		if !m.managedStillRunning(ms) {
+			return
+		}
+		needModel := m.managedNeedsServedModel(ms)
+		var served string
+		if needModel {
+			served = probeServedModelOnce(ctx, port, memoryCmdTimeout)
+		}
+		mem := sampleServiceTreeMemoryBytes(ctx, m.receipts.ops, pid, ticks, true)
+		if mem == nil && !m.managedStillRunning(ms) {
+			return
+		}
+		if snap, changed := m.applyManagedSample(ms, served, mem, &lastPushed); changed {
+			m.emitServiceEvent(remote.EventServiceUpdated, snap)
+		}
+	}
+}
+
+func (m *ServiceManager) managedStillRunning(ms *managedService) bool {
+	select {
+	case <-ms.exited:
+		return false
+	default:
+	}
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	return ms.record.Status == "running" && !ms.stopping
+}
+
+func (m *ServiceManager) managedNeedsServedModel(ms *managedService) bool {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	return ms.record.Status == "running" && ms.record.ServedModel == ""
+}
+
+func (m *ServiceManager) applyManagedSample(
+	ms *managedService, served string, mem *int64, lastPushed **int64,
+) (ServiceRecord, bool) {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if ms.record.Status != "running" || ms.stopping {
+		return ServiceRecord{}, false
+	}
+	changed := false
+	if served != "" && ms.record.ServedModel == "" {
+		ms.record.ServedModel = served
+		changed = true
+	}
+	if mem != nil {
+		v := *mem
+		ms.record.MemoryBytes = &v
+		if *lastPushed == nil || absInt64(v-**lastPushed) >= memoryDeltaThreshold {
+			pushed := v
+			*lastPushed = &pushed
+			changed = true
+		}
+	}
+	if !changed {
+		return ServiceRecord{}, false
+	}
+	snap := ms.record
+	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	return snap, true
+}
+
+func absInt64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 func (m *ServiceManager) handleManagedStartupTimeout(ms *managedService) {
@@ -240,99 +363,6 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceUpdated, snap)
 	return snap, nil
-}
-
-func (m *ServiceManager) ensureAdoptedWatchers(records []ServiceRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed {
-		return
-	}
-	for _, rec := range records {
-		if (rec.Status != "starting" && rec.Status != "running") || m.managed[rec.ServiceID] != nil || m.adopted[rec.ServiceID] != nil {
-			continue
-		}
-		watchCtx, cancel := context.WithCancel(context.Background())
-		m.adopted[rec.ServiceID] = cancel
-		m.probeWG.Add(1)
-		go func(r ServiceRecord) {
-			defer m.probeWG.Done()
-			defer m.removeAdoptedWatcher(r.ServiceID)
-			m.watchAdoptedService(watchCtx, r)
-		}(rec)
-	}
-}
-
-func (m *ServiceManager) removeAdoptedWatcher(serviceID string) {
-	m.mu.Lock()
-	delete(m.adopted, serviceID)
-	m.mu.Unlock()
-}
-
-func (m *ServiceManager) watchAdoptedService(ctx context.Context, rec ServiceRecord) {
-	isAlive := func() bool { return m.receipts.isLiveIdentity(rec.PID, rec.StartTicks) }
-	if rec.Status == "starting" {
-		total := defaultReadyTimeout
-		if rec.ReadyTimeout > 0 {
-			total = time.Duration(rec.ReadyTimeout * float64(time.Second))
-		}
-		ready, served, reason := waitForServiceReady(ctx, rec.Port, isAlive, total, defaultProbeInterval)
-		if ctx.Err() != nil {
-			return
-		}
-		if !ready {
-			if reason == "timeout" {
-				_ = m.receipts.terminateVerifiedProcess(context.Background(), rec.PID, rec.StartTicks, 2*time.Second)
-			}
-			m.markAdoptedExited(rec.ServiceID, reason == "timeout")
-			return
-		}
-		m.markAdoptedRunning(rec.ServiceID, served)
-	}
-	for sleepWithContext(ctx, defaultAdoptedInterval) {
-		if !isAlive() {
-			m.markAdoptedExited(rec.ServiceID, false)
-			return
-		}
-	}
-}
-
-func (m *ServiceManager) markAdoptedRunning(serviceID, served string) {
-	path, rec, err := m.receipts.readServiceReceipt(serviceID)
-	if err != nil || rec.Status != "starting" {
-		return
-	}
-	rec.Status, rec.State = "running", "running"
-	if served != "" {
-		rec.ServedModel = served
-	}
-	if writeAtomicPrivateJSON(path, rec) == nil {
-		m.emitServiceEvent(remote.EventServiceUpdated, rec)
-	}
-}
-
-func (m *ServiceManager) markAdoptedExited(serviceID string, timedOut bool) {
-	path, rec, err := m.receipts.readServiceReceipt(serviceID)
-	if err != nil || rec.Status == "stopped" || rec.Status == "exited" {
-		return
-	}
-	wasRunning := rec.Status == "running"
-	now := time.Now().UTC().Format(time.RFC3339)
-	rec.Status, rec.State, rec.Crashed = "exited", "exited", true
-	rec.FinishedAt = &now
-	if timedOut {
-		rec.Error = "startup_timeout"
-	} else if rec.Error == "" {
-		if wasRunning {
-			rec.Error = "engine_exited"
-		} else {
-			rec.Error = "engine_start_failed"
-		}
-	}
-	rec.LogTail = sanitizedLogTail(rec.LogPath, 8)
-	if writeAtomicPrivateJSON(path, rec) == nil {
-		m.emitServiceEvent(remote.EventServiceExited, rec)
-	}
 }
 
 func (m *ServiceManager) emitServiceEvent(eventName string, rec ServiceRecord) {
