@@ -240,3 +240,30 @@ func TestFindModelsDirFromBundleAndDeepExecutable(t *testing.T) {
 		}
 	})
 }
+
+func TestCacheDirAndHasCachedBundle(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", dir)
+	if got := CacheDir(); got != dir {
+		t.Fatalf("CacheDir() = %q, want %q", got, dir)
+	}
+	if HasCachedBundle() {
+		t.Fatal("expected HasCachedBundle()=false on empty cache dir")
+	}
+	bundlePath := filepath.Join(dir, cacheBundleName)
+	if err := os.Mkdir(bundlePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if HasCachedBundle() {
+		t.Fatal("expected HasCachedBundle()=false when catalog.bundle.json is a directory")
+	}
+	if err := os.Remove(bundlePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundlePath, []byte(`{"catalog":{"models":[]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !HasCachedBundle() {
+		t.Fatal("expected HasCachedBundle()=true when catalog.bundle.json exists")
+	}
+}

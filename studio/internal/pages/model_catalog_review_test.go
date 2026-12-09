@@ -71,3 +71,20 @@ func TestPolystrataCatalogEntryInstalledAndDownloadRouting(t *testing.T) {
 		t.Fatalf("expected non-empty remote download URL and SHA256 for PolyStrata GGUF, got %+v", remoteReq)
 	}
 }
+
+func TestModelCatalogSnapshotForCachesPureGoWithoutAsyncSpawn(t *testing.T) {
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+	s := readyState("models")
+	macHW := json.RawMessage(`{"platform":"Darwin","architecture":"arm64","apple_silicon":true,"memory_total_bytes":68719476736,"models_disk_free_bytes":549755813888,"gpu":{"devices":[{"vendor":"Apple","name":"Apple M3 Max","metal_supported":true}]}}`)
+	snap := s.modelCatalogSnapshotFor("remote-mac-e1", macHW)
+	if len(snap.Families) == 0 || snap.Hardware.Backend != "metal" {
+		t.Fatalf("expected populated Metal snapshot, got backend=%q families=%d", snap.Hardware.Backend, len(snap.Families))
+	}
+	st := s.ensureModelCatalogUI()
+	if _, cached := st.snapshots["remote-mac-e1"]; !cached {
+		t.Fatal("expected bundled Go snapshot to be cached synchronously")
+	}
+	if len(st.loadingHashes) != 0 {
+		t.Fatalf("expected no async CLI request queued for bundled catalog evaluation, got loading=%v", st.loadingHashes)
+	}
+}

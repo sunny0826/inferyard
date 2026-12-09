@@ -86,6 +86,20 @@ func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, h
 	}()
 }
 
+func (s *viewState) tryCacheBundledModelCatalog(st *modelCatalogUIState, nodeKey, hwHash string, trimmed []byte) (inferyard.ModelCatalogSnapshot, bool) {
+	if s.preview != nil || len(trimmed) == 0 {
+		return inferyard.ModelCatalogSnapshot{}, false
+	}
+	snap, ok := core.EvaluateBundledModelCatalog(trimmed)
+	if !ok || len(snap.Families) == 0 {
+		return inferyard.ModelCatalogSnapshot{}, false
+	}
+	st.snapshots[nodeKey] = snap
+	st.snapshotHashes[nodeKey] = hwHash
+	delete(st.loadingHashes, nodeKey)
+	return snap, true
+}
+
 func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.RawMessage) inferyard.ModelCatalogSnapshot {
 	st := s.ensureModelCatalogUI()
 	trimmed := bytes.TrimSpace(rawDeviceJSON)
@@ -100,6 +114,9 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 	// Never probe local host hardware to evaluate a remote node whose snapshot is missing.
 	if isRemoteNode && len(trimmed) == 0 {
 		return inferyard.ModelCatalogSnapshot{}
+	}
+	if snap, ok := s.tryCacheBundledModelCatalog(st, nodeKey, hwHash, trimmed); ok {
+		return snap
 	}
 	s.requestAsyncModelCatalog(st, nodeKey, hwHash, trimmed)
 	if len(trimmed) == 0 {

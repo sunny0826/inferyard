@@ -164,6 +164,16 @@ func stageDCatalogParityCases() []catalogParityCase {
 				"gpu":{"devices":[{"vendor":"NVIDIA","name":"GTX 1080 Ti","memory_total_bytes":11811160064,"compute_capability":"6.1"}]}
 			}`),
 		},
+		{
+			Name: "apple_m3_max_64gb_mlx_filter",
+			HardwareJSON: json.RawMessage(`{
+				"platform":"Darwin","architecture":"arm64","os_version":"15.4","apple_silicon":true,
+				"memory_total_bytes":68719476736,"memory_available_bytes":51539607552,
+				"models_disk_free_bytes":549755813888,
+				"gpu":{"devices":[{"vendor":"Apple","name":"Apple M3 Max","metal_supported":true}]}
+			}`),
+			Options: catalogParityCaseOptions{Engine: "mlx-lm", OnlyCompatible: true},
+		},
 	}
 }
 

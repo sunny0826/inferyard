@@ -1,7 +1,15 @@
 package core
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"inferyard/studio/internal/inferyard"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
 )
 
@@ -67,4 +75,143 @@ func TestBuildFallbackModelCatalogSnapshotDelegatesToSharedCatalog(t *testing.T)
 			}
 		}
 	}
+}
+
+func TestModelCatalogForHardwareUsesPureGoWithoutCLI(t *testing.T) {
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+	var execCalls atomic.Int32
+	svc, err := New(t.Context(), Options{
+		SettingsPath: filepath.Join(t.TempDir(), "settings.json"),
+		Execute: func(_ context.Context, _ string, _ ...string) (inferyard.Execution, error) {
+			execCalls.Add(1)
+			return inferyard.Execution{}, errors.New("CLI must not be invoked on pure-Go bundled catalog fast path")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Shutdown(context.Background())
+
+	hw := json.RawMessage(`{
+		"platform":"Darwin","architecture":"arm64","os_version":"15.4","apple_silicon":true,
+		"memory_total_bytes":68719476736,"memory_available_bytes":51539607552,
+		"models_disk_free_bytes":549755813888,
+		"gpu":{"devices":[{"vendor":"Apple","name":"Apple M3 Max","metal_supported":true}]}
+	}`)
+	snap, apiErr := svc.ModelCatalogForHardware(t.Context(), hw)
+	if apiErr != nil {
+		t.Fatalf("ModelCatalogForHardware failed: %+v", apiErr)
+	}
+	if execCalls.Load() != 0 {
+		t.Fatalf("expected 0 CLI Execute calls, got %d", execCalls.Load())
+	}
+	if snap.SourceKind != "bundled" || snap.Hardware.Backend != "metal" || len(snap.Families) == 0 {
+		t.Fatalf("unexpected bundled snapshot: source=%q backend=%q families=%d", snap.SourceKind, snap.Hardware.Backend, len(snap.Families))
+	}
+	foundQwen4MLX := false
+	for _, fam := range snap.Families {
+		if fam.ID != "qwen4-35b-a3b" {
+			continue
+		}
+		for _, v := range fam.Variants {
+			if v.Engine == "mlx-lm" {
+				foundQwen4MLX = true
+				break
+			}
+		}
+	}
+	if !foundQwen4MLX {
+		t.Fatal("expected bundled Go catalog evaluation to include qwen4-35b-a3b mlx-lm variant")
+	}
+}
+
+func TestModelCatalogForHardwareFallsBackToCLIOnRefreshedCacheOrEmptyHardware(t *testing.T) {
+	cliSnapJSON := `{"command":"catalog recommend","status":"recommended","details":{"schema_version":1,"definition":"model-catalog-recommendation.v1","source_kind":"cached","hardware":{"platform":"Linux","backend":"cpu","ram_total_bytes":34359738368},"families":[],"stats":{"family_count":0,"artifact_count":0,"verified_count":0,"pending_count":0,"compatible_count":0}}}`
+	newMockService := func(t *testing.T, onArgs func([]string)) *Service {
+		t.Helper()
+		dir := t.TempDir()
+		cliName := "inferyard"
+		if runtime.GOOS == "windows" {
+			cliName = "inferyard.exe"
+		}
+		fakeCLI := filepath.Join(dir, cliName)
+		if err := os.WriteFile(fakeCLI, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		settingsPath := filepath.Join(dir, "settings.json")
+		settingsBody, err := json.Marshal(UserSettings{InferyardPath: ptr(fakeCLI)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(settingsPath, settingsBody, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		svc, err := New(t.Context(), Options{
+			SettingsPath: settingsPath,
+			Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
+				if len(args) > 0 && args[0] == "--version" {
+					return inferyard.Execution{Stdout: []byte("inferyard 0.0.45\n")}, nil
+				}
+				if onArgs != nil {
+					onArgs(args)
+				}
+				return inferyard.Execution{Stdout: []byte(cliSnapJSON)}, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { svc.Shutdown(context.Background()) })
+		return svc
+	}
+
+	t.Run("refreshed catalog.bundle.json falls back to CLI", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", cacheDir)
+		if err := os.WriteFile(filepath.Join(cacheDir, "catalog.bundle.json"), []byte(`{"catalog":{"models":[]}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var gotArgs []string
+		svc := newMockService(t, func(args []string) { gotArgs = append([]string(nil), args...) })
+		snap, apiErr := svc.ModelCatalogForHardware(t.Context(), json.RawMessage(`{"platform":"Linux","memory_total_bytes":34359738368}`))
+		if apiErr != nil {
+			t.Fatalf("ModelCatalogForHardware failed: %+v", apiErr)
+		}
+		if snap.SourceKind != "cached" {
+			t.Fatalf("expected cached CLI snapshot, got source_kind=%q", snap.SourceKind)
+		}
+		if len(gotArgs) < 4 || gotArgs[0] != "catalog" || gotArgs[1] != "recommend" || gotArgs[2] != "--hardware-json" {
+			t.Fatalf("expected CLI fallback with --hardware-json, got args=%v", gotArgs)
+		}
+	})
+
+	t.Run("empty hardware falls back to CLI and updates live snapshot", func(t *testing.T) {
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+		prevLive := LiveModelCatalogSnapshot()
+		t.Cleanup(func() { SetLiveModelCatalogSnapshot(prevLive) })
+		SetLiveModelCatalogSnapshot(nil)
+
+		var gotArgs []string
+		svc := newMockService(t, func(args []string) { gotArgs = append([]string(nil), args...) })
+		snap, apiErr := svc.ModelCatalogForHardware(t.Context(), nil)
+		if apiErr != nil {
+			t.Fatalf("ModelCatalogForHardware(nil) failed: %+v", apiErr)
+		}
+		if !slices.Equal(gotArgs, []string{"catalog", "recommend"}) || snap.SourceKind != "cached" {
+			t.Fatalf("expected CLI catalog recommend fallback, got args=%v source=%q", gotArgs, snap.SourceKind)
+		}
+		if live := LiveModelCatalogSnapshot(); live == nil || live.SourceKind != "cached" {
+			t.Fatalf("expected live snapshot updated on empty hardware call, got %+v", live)
+		}
+	})
+
+	t.Run("non-object hardware JSON does not bypass validation", func(t *testing.T) {
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+		var called atomic.Int32
+		svc := newMockService(t, func(_ []string) { called.Add(1) })
+		_, _ = svc.ModelCatalogForHardware(t.Context(), json.RawMessage(`["not-an-object"]`))
+		if called.Load() != 1 {
+			t.Fatalf("expected non-object hardware JSON to fall through to CLI validation, calls=%d", called.Load())
+		}
+	})
 }
