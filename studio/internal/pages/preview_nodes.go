@@ -149,7 +149,7 @@ func previewPairingSession() *remote.PairingSession {
 		{Host: "100.84.1.2", Network: "Tailscale", UnixCommand: "curl -fsSL http://100.84.1.2:48860/839204 | sh", WindowsCommand: "irm http://100.84.1.2:48860/839204 | iex"},
 	}
 	return &remote.PairingSession{
-		Code: "839204", FormattedCode: "839-204", CLICommand: "inferyard join 839-204",
+		Code: "839204", FormattedCode: "839-204", CLICommand: "inferyardd node join 839-204",
 		Candidates: candidates, UnixCommand: candidates[0].UnixCommand, WindowsCommand: candidates[0].WindowsCommand,
 		CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
 	}

@@ -40,8 +40,8 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodeID := runJoinAndApprove(
-		t, env, env.CLIPath,
-		[]string{"join", session.FormattedCode, "--discover-port", udpPort, "--state-dir", stateDir, "--no-autostart"},
+		t, sharedInferyarddBinary(t),
+		[]string{"node", "join", session.FormattedCode, "--discover-port", udpPort, "--state-dir", stateDir, "--no-autostart"},
 		svc.PendingPairingRequests,
 		func(reqID string) (string, error) {
 			creds, decErr := svc.DecideNodePairing(remote.PairingDecision{
@@ -130,8 +130,8 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	}
 	fbStateDir := filepath.Join(t.TempDir(), "fb-agent-state")
 	runJoinAndApprove(
-		t, env, env.CLIPath,
-		[]string{"join", fbSession.FormattedCode, "--hub", fallbackHub.Addr(), "--state-dir", fbStateDir, "--no-autostart"},
+		t, sharedInferyarddBinary(t),
+		[]string{"node", "join", fbSession.FormattedCode, "--hub", fallbackHub.Addr(), "--state-dir", fbStateDir, "--no-autostart"},
 		fallbackHub.PendingPairingRequests,
 		func(reqID string) (string, error) {
 			creds, decErr := fallbackHub.DecidePairing(remote.PairingDecision{

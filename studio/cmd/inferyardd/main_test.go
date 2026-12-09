@@ -49,6 +49,9 @@ func TestInferyarddVersionAndUsage(t *testing.T) {
 	if !strings.Contains(stderr.String(), "unknown command") {
 		t.Fatalf("expected unknown command error, got %q", stderr.String())
 	}
+	if !strings.Contains(stderr.String(), "node join") || !strings.Contains(stderr.String(), "node autostart") {
+		t.Fatalf("expected usage to include node join and node autostart, got %q", stderr.String())
+	}
 }
 
 func TestInferyarddRejectsTestOnlyFlagsAndMissingRequiredArgs(t *testing.T) {

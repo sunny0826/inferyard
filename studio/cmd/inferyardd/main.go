@@ -78,7 +78,9 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage:")
 	_, _ = fmt.Fprintln(w, "  inferyardd --version")
 	_, _ = fmt.Fprintln(w, "  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]")
+	_, _ = fmt.Fprintln(w, "  inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]")
 	_, _ = fmt.Fprintln(w, "  inferyardd node connect [--state-dir DIR] [--hub HOST:PORT] [--migration-id ID] [--probe-timeout DUR]")
+	_, _ = fmt.Fprintln(w, "  inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]")
 	_, _ = fmt.Fprintln(w, "  inferyardd status [--socket PATH] [--state-dir DIR]")
 	_, _ = fmt.Fprintln(w, "  inferyardd service <list|start|stop> [flags]")
 	_, _ = fmt.Fprintln(w, "  inferyardd job <list|enqueue|cancel> [flags]")
@@ -93,8 +95,12 @@ func runNodeCommand(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "serve":
 		return runNodeServe(args[1:], stdout, stderr)
+	case "join":
+		return runNodeJoin(args[1:], stdout, stderr)
 	case "connect":
 		return runNodeConnect(args[1:], stdout, stderr)
+	case "autostart":
+		return runNodeAutostart(args[1:], stdout, stderr)
 	default:
 		printNodeUsage(stderr)
 		return 1
@@ -104,7 +110,9 @@ func runNodeCommand(args []string, stdout, stderr io.Writer) int {
 func printNodeUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "usage:")
 	_, _ = fmt.Fprintln(w, "  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]")
+	_, _ = fmt.Fprintln(w, "  inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]")
 	_, _ = fmt.Fprintln(w, "  inferyardd node connect [--state-dir DIR] [--hub HOST:PORT] [--migration-id ID] [--probe-timeout DUR]")
+	_, _ = fmt.Fprintln(w, "  inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]")
 }
 
 func runNodeServe(args []string, stdout, stderr io.Writer) int {

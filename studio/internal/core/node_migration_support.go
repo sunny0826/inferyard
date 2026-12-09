@@ -52,35 +52,31 @@ func (s *Service) migrateNodeRuntimeForUpgrade(ctx context.Context, nodeID, targ
 	return updated.Record, nil
 }
 
+func isWindowsOSHint(nodeOS string) bool {
+	lower := strings.ToLower(strings.TrimSpace(nodeOS))
+	return lower == "windows" || strings.HasPrefix(lower, "windows/")
+}
+
 func NodeManualInstallOnlyCommand(target string) string {
-	ver := strings.TrimPrefix(strings.TrimSpace(target), "v")
-	return "uv tool install --python 3.15 --upgrade inferyard==" + ver
+	return NodeManualInstallOnlyCommandForOS(target, "")
+}
+
+func NodeManualInstallOnlyCommandForOS(target, nodeOS string) string {
+	if isWindowsOSHint(nodeOS) {
+		return remote.ManualUpgradeCommandWindows(target, "", false)
+	}
+	return remote.ManualUpgradeCommandUnix(target, "", false)
 }
 
 func NodeManualUpgradeCommand(target, stateDir string) string {
-	cmd := NodeManualInstallOnlyCommand(target) + " && inferyard agent run"
-	dir := strings.TrimSpace(stateDir)
-	if dir != "" && !strings.ContainsAny(dir, "\r\n") {
-		cmd += " --state-dir " + shellQuoteArg(dir)
-	}
-	return cmd
+	return NodeManualUpgradeCommandForOS(target, stateDir, "")
 }
 
-func isSafeShellArgRune(r rune) bool {
-	if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-		return true
+func NodeManualUpgradeCommandForOS(target, stateDir, nodeOS string) string {
+	if isWindowsOSHint(nodeOS) {
+		return remote.ManualUpgradeCommandWindows(target, stateDir, true)
 	}
-	return strings.ContainsRune("._/@:+-", r)
-}
-
-func shellQuoteArg(arg string) string {
-	if arg == "" {
-		return "''"
-	}
-	if strings.IndexFunc(arg, func(r rune) bool { return !isSafeShellArgRune(r) }) == -1 {
-		return arg
-	}
-	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+	return remote.ManualUpgradeCommandUnix(target, stateDir, true)
 }
 
 func detailString(details map[string]any, key string) string {
@@ -99,7 +95,7 @@ func detailBool(details map[string]any, key string) (bool, bool) {
 	return v, ok
 }
 
-func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target string) *ApiError {
+func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target, nodeOS string) *ApiError {
 	if failure.Code == "cancelled" && ctx.Err() == nil {
 		return Err("node_upgrade_timeout")
 	}
@@ -109,7 +105,7 @@ func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target s
 			Message:     failure.Message,
 			Limitations: []string{},
 			Details: map[string]any{
-				"manual_command":    NodeManualInstallOnlyCommand(target),
+				"manual_command":    NodeManualInstallOnlyCommandForOS(target, nodeOS),
 				"state_dir_unknown": true,
 			},
 		}
@@ -126,11 +122,11 @@ func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target s
 	isDefault, hasDefault := detailBool(failure.Details, "default_state_dir")
 	switch {
 	case stateDir != "" && !(hasDefault && isDefault):
-		out.Details["manual_command"] = NodeManualUpgradeCommand(target, stateDir)
+		out.Details["manual_command"] = NodeManualUpgradeCommandForOS(target, stateDir, nodeOS)
 	case hasDefault && isDefault:
-		out.Details["manual_command"] = NodeManualUpgradeCommand(target, "")
+		out.Details["manual_command"] = NodeManualUpgradeCommandForOS(target, "", nodeOS)
 	default:
-		out.Details["manual_command"] = NodeManualInstallOnlyCommand(target)
+		out.Details["manual_command"] = NodeManualInstallOnlyCommandForOS(target, nodeOS)
 		out.Details["state_dir_unknown"] = true
 	}
 	return &out

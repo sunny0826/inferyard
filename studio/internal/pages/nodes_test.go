@@ -267,7 +267,7 @@ func TestNodeUpgradeErrorsAreLocalizedWithNodeDetail(t *testing.T) {
 		t.Fatal("unrelated errors pass through")
 	}
 	manual := nodeUpgradeError(&core.ApiError{Code: "method_not_found", Message: "node.cli_upgrade"})
-	if want := l10n.TRf("nodes.upgrade.err.manual", "version", "0.0.27"); manual.Message != want || !strings.Contains(manual.Message, "inferyard==0.0.27") {
+	if want := l10n.TRf("nodes.upgrade.err.manual", "version", "0.0.27"); manual.Message != want || !strings.Contains(manual.Message, "inferyardd v0.0.27") || strings.Contains(manual.Message, "uv tool install") {
 		t.Fatalf("manual upgrade message = %q", manual.Message)
 	}
 }

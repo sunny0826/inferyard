@@ -285,7 +285,7 @@ func (s *viewState) currentTime() time.Time {
 	return time.Now()
 }
 
-const nodeReconnectCommand = "inferyard agent run"
+const nodeReconnectCommand = "inferyardd node connect"
 
 func (s *viewState) nodeCopyTime(command string) time.Time {
 	if command == nodeReconnectCommand {

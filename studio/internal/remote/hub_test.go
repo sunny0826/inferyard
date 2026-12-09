@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -149,11 +150,13 @@ func TestPairingApproveControlRPCAndRevoke(t *testing.T) {
 	if session.Code != request.Code || session.FormattedCode != request.FormattedCode {
 		t.Fatal("pairing code mismatch")
 	}
-	if len(session.CandidateAddrs) == 0 || !strings.Contains(session.JoinScriptUnix, "inferyard join") ||
-		!strings.Contains(session.JoinScriptUnix, "0.13.6") || !strings.Contains(session.JoinScriptWin, "$Hubs") ||
-		!strings.Contains(session.JoinScriptWin, "0.13.6") ||
-		!strings.Contains(session.JoinScriptUnix, `export INFERYARD_UV="$UV"`) || !strings.Contains(session.JoinScriptWin, "$env:INFERYARD_UV = $Uv") {
-		t.Fatal("incomplete join scripts")
+	if len(session.CandidateAddrs) == 0 || !strings.Contains(session.JoinScriptUnix, "inferyardd-v") ||
+		!strings.Contains(session.JoinScriptUnix, "SHA256SUMS") || !strings.Contains(session.JoinScriptUnix, "node join") ||
+		!strings.Contains(session.JoinScriptWin, "$Hubs") || !strings.Contains(session.JoinScriptWin, "inferyardd-v") ||
+		!strings.Contains(session.JoinScriptWin, "SHA256SUMS") || !strings.Contains(session.JoinScriptWin, "node join") ||
+		strings.Contains(session.JoinScriptUnix, "astral.sh") || strings.Contains(session.JoinScriptWin, "astral.sh") ||
+		strings.Contains(session.JoinScriptUnix, "UV") || strings.Contains(session.JoinScriptWin, "UV") {
+		t.Fatal("incomplete or legacy join scripts")
 	}
 	resp, err := http.Get(fmt.Sprintf("http://%s/join/%s", h.hub.HTTPJoinAddr(), session.Code))
 	must(t, err)
@@ -383,6 +386,90 @@ func TestControlVerifyOnlyRespondsPongWithoutRegisteringPeer(t *testing.T) {
 			}
 		case <-timer.C:
 			return
+		}
+	}
+}
+
+func assertScriptTokens(t *testing.T, label, script string, want, forbid []string) {
+	t.Helper()
+	lower := strings.ToLower(script)
+	for _, bad := range []string{"astral.sh", "uv tool", "uv.exe", "uv_default_index", "uv_install_dir", "inferyard_uv", "python"} {
+		if strings.Contains(lower, bad) {
+			t.Fatalf("%s must not reference %q:\n%s", label, bad, script)
+		}
+	}
+	for _, sub := range want {
+		if !strings.Contains(script, sub) {
+			t.Errorf("%s missing %q", label, sub)
+		}
+	}
+	for _, sub := range forbid {
+		if strings.Contains(script, sub) {
+			t.Errorf("%s must not contain %q", label, sub)
+		}
+	}
+}
+
+func TestJoinScriptsPureGoDirectInstallAndValidation(t *testing.T) {
+	session := PairingSession{
+		Code: "839204", FormattedCode: "839-204", CASha256: strings.Repeat("ab", 32),
+		CandidateAddrs: []string{"192.168.1.25:48860", "100.84.1.2:48860"},
+	}
+	for _, tc := range []struct {
+		name, version, source, proxy       string
+		wantUnix, wantWin, noUnix, noWin []string
+	}{
+		{
+			name: "concrete-semver", version: "v1.2.3", source: "modelscope", proxy: "http://127.0.0.1:7890",
+			wantUnix: []string{
+				"#!/bin/sh\nset -eu\n", "VER='1.2.3'", `ASSET="inferyardd-v${VER}-${OS}-${ARCH}"`,
+				"https://github.com/sunny0826/inferyard/releases/download/v", "SHA256SUMS", "sha256sum", "shasum -a 256",
+				"chmod 0700", "INFERYARD_NODE_STATE_DIR", `ln -sf "$BIN" "$HOME/.local/bin/inferyardd"`,
+				`exec "$BIN" node join --hub '192.168.1.25:48860' --hub '100.84.1.2:48860' --code '839204'`,
+				"export HTTPS_PROXY='http://127.0.0.1:7890'", "export INFERYARD_MODEL_SOURCE='modelscope'",
+			},
+			wantWin: []string{
+				"$ErrorActionPreference = 'Stop'", "$Ver = '1.2.3'", `inferyardd-v${Ver}-windows-amd64.exe`,
+				"https://github.com/sunny0826/inferyard/releases/download/v", "SHA256SUMS", "Get-FileHash -Algorithm SHA256",
+				"INFERYARD_NODE_STATE_DIR", "$Hubs = @('192.168.1.25:48860', '100.84.1.2:48860')",
+				"& $Bin node join @HubArgs --code '839204'", "$env:HTTPS_PROXY = 'http://127.0.0.1:7890'", "$env:INFERYARD_MODEL_SOURCE = 'modelscope'",
+			},
+			noUnix: []string{"releases/latest"}, noWin: []string{"releases/latest"},
+		},
+		{
+			name: "latest-skips-http-source", version: "latest", source: "https://pypi.org/simple",
+			wantUnix: []string{"https://github.com/sunny0826/inferyard/releases/latest", "%{url_effective}", "*/tag/v*", "SHA256SUMS", "node join"},
+			wantWin:  []string{"https://github.com/sunny0826/inferyard/releases/latest", "ResponseUri.AbsoluteUri", "/tag/v(", "SHA256SUMS", "node join"},
+			noUnix:   []string{"INFERYARD_MODEL_SOURCE"}, noWin: []string{"INFERYARD_MODEL_SOURCE"},
+		},
+		{
+			name: "dev-resolves-latest", version: "dev",
+			wantUnix: []string{"https://github.com/sunny0826/inferyard/releases/latest"},
+			wantWin:  []string{"https://github.com/sunny0826/inferyard/releases/latest"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			unixScript, err := unixJoinScript(session, tc.version, tc.source, tc.proxy)
+			must(t, err)
+			winScript, err := windowsJoinScript(session, tc.version, tc.source, tc.proxy)
+			must(t, err)
+			assertScriptTokens(t, "unixScript", unixScript, tc.wantUnix, tc.noUnix)
+			assertScriptTokens(t, "winScript", winScript, tc.wantWin, tc.noWin)
+			if runtime.GOOS != "windows" {
+				cmd := exec.Command("sh", "-n")
+				cmd.Stdin = strings.NewReader(unixScript)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("sh -n failed: %v\n%s", err, out)
+				}
+			}
+		})
+	}
+	for _, bad := range []string{"1.2.3\nwhoami", "1.2.3\rwhoami", "1.2.3\x00"} {
+		if _, err := unixJoinScript(session, bad, "", ""); err == nil {
+			t.Fatalf("unixJoinScript accepted %q", bad)
+		}
+		if _, err := windowsJoinScript(session, "", bad, ""); err == nil {
+			t.Fatalf("windowsJoinScript accepted %q", bad)
 		}
 	}
 }

@@ -258,12 +258,18 @@ func TestMigrateNodeRuntimeValidationAndUpgradeUnsupportedRecoveryCommand(t *tes
 		t.Fatal("clampMigrationProbeTimeout bounds failed")
 	}
 
-	// Legacy pre-Stage-C node (e.g. v0.0.44): omits state_dir details -> never suggests bare `inferyard agent run`.
+	// Legacy pre-Stage-C node (e.g. v0.0.44): omits state_dir details -> never suggests bare `node connect`.
 	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, &remote.RPCError{
 		Code: "cli_upgrade_unsupported", Message: "agent is not running from a uv tool install",
 	})
 	_, apiErr := svc.UpgradeNode(context.Background(), "gpu")
-	wantInstallOnly := "uv tool install --python 3.15 --upgrade inferyard==1.2.4"
+	wantInstallOnly := NodeManualInstallOnlyCommand("1.2.4")
+	if strings.Contains(wantInstallOnly, "uv tool install") || strings.Contains(wantInstallOnly, "node connect") ||
+		strings.Contains(wantInstallOnly, "autostart install") ||
+		!strings.Contains(wantInstallOnly, "SHA256SUMS") || !strings.Contains(wantInstallOnly, "inferyardd-v1.2.4-") ||
+		strings.ContainsAny(wantInstallOnly, "\r\n") {
+		t.Fatalf("install-only command must stage verified inferyardd without node connect or autostart install: %q", wantInstallOnly)
+	}
 	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantInstallOnly || apiErr.Details["state_dir_unknown"] != true {
 		t.Fatalf("UpgradeNode legacy cli_upgrade_unsupported = %+v, want install-only %q + state_dir_unknown", apiErr, wantInstallOnly)
 	}
@@ -274,8 +280,14 @@ func TestMigrateNodeRuntimeValidationAndUpgradeUnsupportedRecoveryCommand(t *tes
 		}
 	}
 
-	// Current CLI with explicit default_state_dir=true -> full one-liner without --state-dir.
-	wantCmd := wantInstallOnly + " && inferyard agent run"
+	// Current CLI with explicit default_state_dir=true -> autostart refresh or foreground connect without --state-dir.
+	wantCmd := NodeManualUpgradeCommand("1.2.4", "")
+	if !strings.Contains(wantCmd, `exec "$B" node autostart install --state-dir "$SD"`) ||
+		!strings.Contains(wantCmd, `else exec "$B" node connect; fi`) ||
+		strings.Contains(wantCmd, `node connect --state-dir`) ||
+		strings.ContainsAny(wantCmd, "\r\n") {
+		t.Fatalf("default state_dir manual command malformed: %q", wantCmd)
+	}
 	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, &remote.RPCError{
 		Code:    "cli_upgrade_unsupported",
 		Message: "agent is not running from a uv tool install",
@@ -299,15 +311,24 @@ func TestMigrateNodeRuntimeValidationAndUpgradeUnsupportedRecoveryCommand(t *tes
 		Details: map[string]any{"state_dir": "/srv/custom-node", "default_state_dir": false},
 	})
 	_, apiErr = svc.UpgradeNode(context.Background(), "gpu")
-	wantCustomCmd := wantCmd + " --state-dir /srv/custom-node"
+	wantCustomCmd := NodeManualUpgradeCommand("1.2.4", "/srv/custom-node")
 	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantCustomCmd {
 		t.Fatalf("UpgradeNode state_dir manual_command = %+v, want %q", apiErr, wantCustomCmd)
 	}
-	if quoted := NodeManualUpgradeCommand("v1.2.4", "/srv/my node"); quoted != wantCmd+" --state-dir '/srv/my node'" {
+	if quoted := NodeManualUpgradeCommand("v1.2.4", "/srv/my node"); !strings.Contains(quoted, "SD='/srv/my node'") ||
+		!strings.Contains(quoted, `node autostart install --state-dir "$SD"`) ||
+		!strings.Contains(quoted, `node connect --state-dir "$SD"`) {
 		t.Fatalf("quoted state_dir command = %q", quoted)
 	}
-	if quoted := NodeManualUpgradeCommand("1.2.4", "/tmp/o'b"); quoted != wantCmd+` --state-dir '/tmp/o'\''b'` {
+	if quoted := NodeManualUpgradeCommand("1.2.4", "/tmp/o'b"); !strings.Contains(quoted, `SD='/tmp/o'"'"'b'`) ||
+		!strings.Contains(quoted, `node autostart install --state-dir "$SD"`) ||
+		!strings.Contains(quoted, `node connect --state-dir "$SD"`) {
 		t.Fatalf("single-quote escaped command = %q", quoted)
+	}
+	if winCmd := NodeManualUpgradeCommandForOS("1.2.4", `C:\srv\node`, "windows"); !strings.Contains(winCmd, "inferyardd-v1.2.4-windows-amd64.exe") ||
+		!strings.Contains(winCmd, "node autostart install --state-dir $SD") ||
+		!strings.Contains(winCmd, "node connect --state-dir $SD") {
+		t.Fatalf("Windows manual upgrade command = %q", winCmd)
 	}
 	_ = hub
 }
@@ -430,7 +451,7 @@ func TestUpgradeNodeControlV2MethodNotFoundReturnsActionableManualCommand(t *tes
 	})
 
 	_, apiErr := svc.UpgradeNode(context.Background(), nodeID)
-	wantCmd := "uv tool install --python 3.15 --upgrade inferyard==1.2.4"
+	wantCmd := NodeManualInstallOnlyCommandForOS("1.2.4", "linux")
 	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantCmd || apiErr.Details["state_dir_unknown"] != true {
 		t.Fatalf("UpgradeNode on v0.0.46 Control v2 method_not_found = %+v, want cli_upgrade_unsupported with manual_command=%q and state_dir_unknown=true", apiErr, wantCmd)
 	}

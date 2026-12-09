@@ -11,13 +11,16 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"inferyard/studio/internal/remote"
 )
 
 const (
-	pythonEnvVar        = "INFERYARD_PYTHON"
-	rpcWorkerFramePrefx = "\x1eINFERYARD_RPC:"
+	pythonEnvVar           = "INFERYARD_PYTHON"
+	rpcWorkerFramePrefx    = "\x1eINFERYARD_RPC:"
+	barePythonProbeTimeout = 2 * time.Second
+	barePythonProbeCode    = "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('inferyard') else 1)"
 )
 
 // ErrPythonRuntimeUnavailable indicates no usable local Python interpreter could be resolved.
@@ -58,10 +61,13 @@ func ResolvePythonExecutable(opts PythonExecOptions) (string, error) {
 			return resolved, nil
 		}
 	}
-	for _, candidate := range fallbackPythonCandidates(opts) {
+	for _, candidate := range fallbackVenvCandidates(opts) {
 		if resolved, ok := resolveExecutablePath(candidate); ok {
 			return resolved, nil
 		}
+	}
+	if resolved, ok := resolveBarePathPython(opts.Env); ok {
+		return resolved, nil
 	}
 	return "", fmt.Errorf("%w: no usable python executable found", ErrPythonRuntimeUnavailable)
 }
@@ -154,8 +160,8 @@ func resolveRecordedPython(opts PythonExecOptions) (string, bool) {
 	return "", false
 }
 
-func fallbackPythonCandidates(opts PythonExecOptions) []string {
-	candidates := make([]string, 0, 12)
+func fallbackVenvCandidates(opts PythonExecOptions) []string {
+	candidates := make([]string, 0, 10)
 	uvPath := strings.TrimSpace(opts.UVPath)
 	if uvPath == "" && opts.StateDir != "" {
 		uvPath = readJSONStringField(filepath.Join(opts.StateDir, configFileName), "uv_path")
@@ -165,10 +171,40 @@ func fallbackPythonCandidates(opts PythonExecOptions) []string {
 	if opts.StateDir != "" {
 		candidates = append(candidates, venvPythonPaths(filepath.Join(opts.StateDir, ".venv"))...)
 	}
+	return candidates
+}
+
+func barePathPythonCandidates() []string {
 	if runtime.GOOS == "windows" {
-		return append(candidates, "python", "python3")
+		return []string{"python", "python3"}
 	}
-	return append(candidates, "python3", "python")
+	return []string{"python3", "python"}
+}
+
+func resolveBarePathPython(baseEnv []string) (string, bool) {
+	seen := make(map[string]struct{}, 2)
+	for _, name := range barePathPythonCandidates() {
+		resolved, ok := resolveExecutablePath(name)
+		if !ok {
+			continue
+		}
+		if _, dup := seen[resolved]; dup {
+			continue
+		}
+		seen[resolved] = struct{}{}
+		if pythonHasInferyardModule(resolved, baseEnv) {
+			return resolved, true
+		}
+	}
+	return "", false
+}
+
+func pythonHasInferyardModule(pythonExe string, baseEnv []string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), barePythonProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, pythonExe, "-P", "-c", barePythonProbeCode)
+	cmd.Env = statelessPythonEnv(baseEnv)
+	return cmd.Run() == nil
 }
 
 func uvSiblingCandidates(uvPath string) []string {

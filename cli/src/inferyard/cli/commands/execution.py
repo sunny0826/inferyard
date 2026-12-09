@@ -1,13 +1,20 @@
 """Execution, overhead, length, extension, engine-fit, matrix and service command registration."""
 
-import argparse
+from __future__ import annotations
+
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from inferyard.cli.commands import add_json_flag, add_out, add_sub
 from inferyard.contracts.engine_profiles import DIAGNOSTIC_ENGINES as ENGINES
 
+if TYPE_CHECKING:
+    import argparse
 
-def _add_engine_fit(commands) -> None:
+    type _SubParsers = argparse._SubParsersAction[argparse.ArgumentParser]
+
+
+def _add_engine_fit(commands: _SubParsers) -> None:
     actions = commands.add_parser(
         "engine-fit", help="plan, run and compare local inference engine diagnostics"
     ).add_subparsers(dest="fit_action", required=True)
@@ -50,7 +57,7 @@ def _add_engine_fit(commands) -> None:
     )
 
 
-def add_commands(commands) -> None:
+def _add_run_commands(commands: _SubParsers) -> None:
     probe = commands.add_parser("probe", help="probe the service and save diagnostic evidence")
     probe.add_argument("--config", required=True, type=Path)
 
@@ -75,6 +82,8 @@ def add_commands(commands) -> None:
         cmd.add_argument("--recovery-confirm")
         cmd.add_argument("--recovery-note")
 
+
+def _add_overhead_and_extension(commands: _SubParsers) -> None:
     oh = commands.add_parser("overhead", help="run a frozen diagnostic ABBA collector preflight")
     oh.add_argument("--plan", dest="frozen_plan", type=Path, required=True)
     oh.add_argument("--trial", dest="trial_id", required=True)
@@ -105,6 +114,10 @@ def add_commands(commands) -> None:
         if action != "replay":
             cmd.add_argument("--config", type=Path, required=True)
 
+
+def add_commands(commands: _SubParsers) -> None:
+    _add_run_commands(commands)
+    _add_overhead_and_extension(commands)
     _add_engine_fit(commands)
 
     matrix_run = add_sub(
@@ -119,30 +132,6 @@ def add_commands(commands) -> None:
         commands.add_parser("service", help="inspect existing local services").add_subparsers(required=True),
         "discover", "service discover", "discover loopback listeners; GET /health and /v1/models (2s each)",
     )
-
-    join = commands.add_parser("join", help="pair this machine with an InferYard Studio hub")
-    join.set_defaults(command="join")
-    join.add_argument("pair_code", nargs="?", metavar="CODE", help="six-digit one-time pairing code")
-    join.add_argument("--code", dest="code", help="six-digit one-time pairing code")
-    join.add_argument("--hub", dest="hubs", action="append", help="optional Studio hub host:port")
-    join.add_argument("--ca-sha256", help="optional pinned root CA SPKI SHA-256 fingerprint")
-    join.add_argument("--discover-port", type=int, help=argparse.SUPPRESS)
-    join.add_argument("--state-dir", type=Path, help="node credential and runtime state directory")
-    join.add_argument("--no-autostart", action="store_true")
-    join.add_argument("--source-hint", choices=("Tailscale", "LAN", "SSH"))
-    add_json_flag(join)
-
-    actions = commands.add_parser("agent", help="run or manage the paired InferYard node agent").add_subparsers(required=True)
-    run = actions.add_parser("run", help="run the resident mTLS control agent")
-    run.set_defaults(command="agent run")
-    run.add_argument("--state-dir", type=Path, help="node credential and runtime state directory")
-    run.add_argument("--hub", dest="hubs", action="append")
-    add_json_flag(run)
-    for name in ("install-autostart", "uninstall-autostart"):
-        action = actions.add_parser(name, help=f"{name.replace('-', ' ')} for this user")
-        action.set_defaults(command=f"agent {name}")
-        action.add_argument("--state-dir", type=Path, help="node credential and runtime state directory")
-        add_json_flag(action)
 
     worker = commands.add_parser("worker", help="run a persistent pre-warmed CLI worker over stdio or a local Unix socket")
     mode = worker.add_mutually_exclusive_group(required=True)

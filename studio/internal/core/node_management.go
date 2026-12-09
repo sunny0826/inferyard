@@ -402,13 +402,14 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 		}
 		return NodeRecord{}, Conflict("node_upgrade_not_needed")
 	}
-	if failure := s.dispatchNodeUpgrade(ctx, nodeID, target); failure != nil {
+	nodeOS := cmp.Or(strings.TrimSpace(snap.Record.OS), strings.TrimSpace(snap.Record.Platform))
+	if failure := s.dispatchNodeUpgrade(ctx, nodeID, target, nodeOS); failure != nil {
 		return NodeRecord{}, failure
 	}
 	return s.waitForNodeUpgrade(ctx, nodeID, target)
 }
 
-func (s *Service) dispatchNodeUpgrade(ctx context.Context, nodeID, target string) *ApiError {
+func (s *Service) dispatchNodeUpgrade(ctx context.Context, nodeID, target, nodeOS string) *ApiError {
 	params := map[string]string{"version": target}
 	if proxy := str(s.Settings().Effective.DownloadProxy); proxy != "" {
 		params["proxy_origin"] = proxy
@@ -419,7 +420,7 @@ func (s *Service) dispatchNodeUpgrade(ctx context.Context, nodeID, target string
 	if failure == nil || failure.Code == "node_offline" {
 		return nil
 	}
-	return formatNodeUpgradeCallError(ctx, failure, target)
+	return formatNodeUpgradeCallError(ctx, failure, target, nodeOS)
 }
 
 func (s *Service) waitForNodeUpgrade(ctx context.Context, nodeID, target string) (NodeRecord, *ApiError) {

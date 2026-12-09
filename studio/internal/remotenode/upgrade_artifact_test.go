@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/remote"
 )
 
@@ -220,5 +222,115 @@ func TestNodeCLIUpgradeRefusesSymlinkUnderRuntime(t *testing.T) {
 	entries, _ = os.ReadDir(outside)
 	if len(entries) != 0 {
 		t.Fatalf("upgrade must not write through version symlink, outside=%v", entries)
+	}
+}
+
+func TestNodeCLIUpgradeRefreshesUserLocalBinSymlinkAndPreservesUnrelated(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		localAppData := t.TempDir()
+		t.Setenv("LOCALAPPDATA", localAppData)
+		destDir := filepath.Join(localAppData, "inferyard", "bin")
+		if err := os.MkdirAll(destDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		destPath := filepath.Join(destDir, "inferyardd.exe")
+		if err := os.WriteFile(destPath, []byte("old-1.2.3"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		refreshWindowsUserBinEntry([]byte("new-1.2.4"), true)
+		got, err := os.ReadFile(destPath)
+		if err != nil || string(got) != "new-1.2.4" {
+			t.Fatalf("Windows user bin not refreshed: got=%q err=%v", string(got), err)
+		}
+		return
+	}
+
+	h := startPairedHubHarness(t)
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+
+	// Stage fake 1.2.3 binary inside stateDir/runtime and symlink ~/.local/bin/inferyardd -> it.
+	oldBin := filepath.Join(h.stateDir, "runtime", "1.2.3", "inferyardd")
+	if err := os.MkdirAll(filepath.Dir(oldBin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldBin, []byte("#!/bin/sh\necho 'inferyardd 1.2.3'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	localBinDir := filepath.Join(fakeHome, ".local", "bin")
+	if err := os.MkdirAll(localBinDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(localBinDir, "inferyardd")
+	if err := os.Symlink(oldBin, linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	const targetVer = "1.2.4"
+	asset := officialInferyarddAssetName(targetVer, runtime.GOOS, runtime.GOARCH)
+	sumsURL, binURL := officialInferyarddReleaseURLs(targetVer, asset)
+	newPayload := []byte("#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then echo 'inferyardd 1.2.4'; exit 0; fi\nsleep 30\n")
+	sum := sha256.Sum256(newPayload)
+	sumsBody := []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset))
+
+	agent, err := NewAgent(AgentOptions{
+		StateDir:      h.stateDir,
+		CLIVersion:    "1.2.3",
+		UpgradeSkipUV: true,
+		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
+			switch rawURL {
+			case sumsURL:
+				return sumsBody, nil
+			case binURL:
+				return newPayload, nil
+			default:
+				return nil, fmt.Errorf("unexpected url %s", rawURL)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+	t.Cleanup(func() {
+		if pid, ticks := agent.LastUpgradedProcess(); pid > 0 {
+			if ticks <= 0 {
+				ticks, _ = proctree.StartTicks(pid)
+			}
+			if same, err := (proctree.Ops{}).SameProcess(proctree.Identity{PID: pid, StartTicks: ticks}); err == nil && same {
+				_ = proctree.SignalPID(pid, os.Kill)
+			}
+		}
+	})
+
+	raw, _ := json.Marshal(map[string]any{"version": targetVer})
+	if _, rpcErr := agent.handleNodeCLIUpgrade(context.Background(), raw); rpcErr != nil {
+		t.Fatalf("handleNodeCLIUpgrade: %+v", rpcErr)
+	}
+
+	wantStaged := filepath.Join(h.stateDir, "runtime", targetVer, "inferyardd")
+	gotLink, err := os.Readlink(linkPath)
+	if err != nil || gotLink != wantStaged {
+		t.Fatalf("~/.local/bin/inferyardd symlink = %q (err=%v), want %q", gotLink, err, wantStaged)
+	}
+	out, err := exec.Command(linkPath, "--version").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "1.2.4") {
+		t.Fatalf("running refreshed ~/.local/bin/inferyardd --version = (%q, %v), want 1.2.4", string(out), err)
+	}
+
+	// An unrelated symlink pointing outside stateDir/runtime must NOT be touched.
+	unrelatedBin := filepath.Join(t.TempDir(), "custom-inferyardd")
+	if err := os.WriteFile(unrelatedBin, []byte("#!/bin/sh\necho custom\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(unrelatedBin, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	refreshUserBinEntryBestEffort(h.stateDir, wantStaged, newPayload, true)
+	gotUnrelated, err := os.Readlink(linkPath)
+	if err != nil || gotUnrelated != unrelatedBin {
+		t.Fatalf("unrelated symlink was modified: got %q (err=%v), want %q", gotUnrelated, err, unrelatedBin)
 	}
 }

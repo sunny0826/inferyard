@@ -20,7 +20,7 @@ from inferyard.adapters.prism import PrismAdapter
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import PreflightError
 from inferyard.matrix import runner as matrix_runner
-from inferyard.node import autostart, service_supervisor
+from inferyard.node import service_supervisor
 from inferyard.node._common import write_atomic_json
 from inferyard.platforms import engine_fit_windows, memory_worker, telemetry
 from inferyard.provisioning import engine_prepare, polystrata_runner
@@ -128,36 +128,7 @@ def test_strict_json_attempt_dir_autostart_signals_timeouts_and_adapters(
     (attempts / "attempt-3").mkdir()
     assert matrix_runner._attempt_dir(attempts) == attempts / "attempt-4"
 
-    wd = tmp_path / "dir 100% $HOME ok"
-    unit = autostart.systemd_unit(
-        wd, command=["/opt/bin $v/inferyardd", "node", "connect", "--state-dir", str(wd)]
-    )
-    escaped_wd = str(wd).replace("%", "%%")
-    assert f"WorkingDirectory={escaped_wd}\n" in unit and 'WorkingDirectory="' not in unit
-    assert 'ExecStart="/opt/bin $v/inferyardd" ' in unit
-    assert "$$HOME" in unit and "100%%" in unit
-    for bad in (Path("/tmp/bad\nline"), Path(" /tmp/leading-space"), Path("/tmp/trailing-space ")):
-        with pytest.raises(ValueError, match="invalid systemd"):
-            autostart.systemd_unit(bad)
-    autostart.installation_marker(tmp_path, {"mode": "background_script"})
-    assert json.loads((tmp_path / "autostart.json").read_text(encoding="utf-8"))["mode"] == "background_script"
-
     if os.name != "nt":
-        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-        try:
-            state = tmp_path / "linux-auto"
-            state.mkdir()
-            (state / "agent.pid").write_text(f"{sleeper.pid}\n", encoding="utf-8")
-            (state / "start-agent.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-            autostart.AutostartManager(
-                state, system="Linux", directories={"systemd": tmp_path / "sd", "fallback": state}
-            ).uninstall(activate=True)
-            assert sleeper.wait(timeout=5) != 0 and not (state / "agent.pid").exists()
-        finally:
-            if sleeper.poll() is None:
-                sleeper.kill()
-                sleeper.wait(timeout=2)
-
         def custom_handler(_signum, _frame):
             return None
 

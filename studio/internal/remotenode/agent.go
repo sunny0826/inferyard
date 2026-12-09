@@ -47,9 +47,10 @@ type AgentOptions struct {
 	CustomRPCHandler  RPCHandlerFunc
 	OnConnected       func(hubAddr string)
 	OnCommitted       func(migrationID string)
-	UpgradeFetcher         func(ctx context.Context, rawURL, proxy string) ([]byte, error)
-	UpgradeSkipUV          bool
-	AutostartHandoffRunner func(ctx context.Context, argv []string) error
+	UpgradeFetcher          func(ctx context.Context, rawURL, proxy string) ([]byte, error)
+	UpgradeSkipUV           bool
+	AutostartHandoffRunner  func(ctx context.Context, argv []string) error
+	AutostartRefreshManager *AutostartManager
 }
 
 // Agent connects to an InferYard Hub over TLS 1.3 Control v2, adopts live

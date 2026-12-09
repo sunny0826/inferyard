@@ -35,7 +35,7 @@ final class PairingExpiryRealUITests: StudioUITestCase {
         let initialWaitingLabel = waitingElem.label
 
         let cmdElem = app.staticTexts.matching(
-            NSPredicate(format: "label BEGINSWITH %@", "inferyard join ")
+            NSPredicate(format: "label BEGINSWITH %@", "inferyardd node join ")
         ).firstMatch
         expectExists(cmdElem, timeout: 10)
 

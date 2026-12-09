@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -28,6 +29,15 @@ const (
 	upgradeHTTPTimeout           = 120 * time.Second
 	maxUpgradeRedirects          = 10
 )
+
+// SupportedInferyarddTargets lists all release (GOOS, GOARCH) pairs published for inferyardd.
+var SupportedInferyarddTargets = [][2]string{
+	{"darwin", "arm64"},
+	{"darwin", "amd64"},
+	{"linux", "amd64"},
+	{"linux", "arm64"},
+	{"windows", "amd64"},
+}
 
 var (
 	upgradeSemverRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
@@ -372,4 +382,68 @@ func writeSyncAndChmodExecutable(tmp *os.File, tmpName string, data []byte) erro
 		return err
 	}
 	return tmp.Close()
+}
+
+var userBinSymlinkSeq atomic.Uint64
+
+func refreshUserBinEntryBestEffort(stateDir, stagedBin string, binBytes []byte, skipUV bool) {
+	if runtime.GOOS == "windows" {
+		refreshWindowsUserBinEntry(binBytes, skipUV)
+		return
+	}
+	refreshPOSIXUserBinSymlink(stateDir, stagedBin)
+}
+
+func refreshPOSIXUserBinSymlink(stateDir, stagedBin string) {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return
+	}
+	linkPath := filepath.Join(home, ".local", "bin", "inferyardd")
+	info, err := os.Lstat(linkPath)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return
+	}
+	target, err := os.Readlink(linkPath)
+	if err != nil {
+		return
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(linkPath), target)
+	}
+	runtimeDir := filepath.Join(stateDir, "runtime")
+	if !isPathStrictlyWithin(resolvePathLikePython(target), resolvePathLikePython(runtimeDir)) {
+		return
+	}
+	tmpLink := filepath.Join(
+		filepath.Dir(linkPath),
+		fmt.Sprintf(".inferyardd-%d-%d.tmp", os.Getpid(), userBinSymlinkSeq.Add(1)),
+	)
+	if err := os.Symlink(stagedBin, tmpLink); err != nil {
+		return
+	}
+	if err := os.Rename(tmpLink, linkPath); err != nil {
+		_ = os.Remove(tmpLink)
+	}
+}
+
+func refreshWindowsUserBinEntry(binBytes []byte, skipUV bool) {
+	localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+	if localAppData == "" {
+		return
+	}
+	if skipUV && !isPathStrictlyWithin(resolvePathLikePython(localAppData), resolvePathLikePython(os.TempDir())) {
+		return
+	}
+	destPath := filepath.Join(localAppData, "inferyard", "bin", "inferyardd.exe")
+	dir := filepath.Dir(destPath)
+	dirInfo, err := os.Lstat(dir)
+	if err != nil || isLinkOrReparse(dirInfo) || !dirInfo.IsDir() {
+		return
+	}
+	info, err := os.Lstat(destPath)
+	if err != nil || isLinkOrReparse(info) || !info.Mode().IsRegular() {
+		return
+	}
+	_ = writeAtomicExecutable(dir, destPath, "inferyardd.exe", binBytes)
 }

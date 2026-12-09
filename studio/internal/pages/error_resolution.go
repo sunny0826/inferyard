@@ -60,6 +60,7 @@ var knownErrorKeyAliases = map[string]string{
 	"polystrata_gguf_architecture_unsupported":             "err.polystrata.model_unsupported",
 	"preflight_missing":                                    "err.blocked",
 	"previous_local_process_still_alive":                   "err.old_service_still_alive",
+	"python_runtime_unavailable":                           "err.python_runtime_unavailable",
 	"remote_rpc_failed":                                    "core.err.remote_rpc_failed",
 	"run_incomplete":                                       "err.incomplete",
 	"run_stop_timeout":                                     "sweep.err.run_stop_timeout",

@@ -37,7 +37,7 @@ description: "Orchestrate real-machine cross-platform multi-node E2E testing acr
 | 阶段 | 验证目标 | 关键断言 |
 | --- | --- | --- |
 | **1. 前置与清理** | 端口与进程干净 | 控制端 `48860`（TCP/UDP）空闲；远端无残留测试 `inferyard` / `llama-server` 进程；新建当轮独立 `--state-dir` |
-| **2. 零 IP 配对** | 局域网自动发现与批准 | 远端执行 `inferyard join <code> --state-dir <dir> --no-autostart`（**不传 `--hub`**）；Studio 弹窗批准后节点上线 |
+| **2. 零 IP 配对** | 局域网自动发现与批准 | 远端执行 `inferyardd node join <code> --state-dir <dir> --no-autostart`（**不传 `--hub`**）与 `inferyardd node connect --state-dir <dir>`；Studio 弹窗批准后节点上线 |
 | **3. 远端模型库** | i18n、引擎与模型下载 | 页面无原始 i18n key 泄露；一键安装目标平台引擎与最小测试模型 |
 | **4. 远端服务** | 启动、观测与健康状态 | 传入引擎目录或扫描二进制路径启动服务；状态变为 `运行中`；`/v1/models`、`/props`、`/metrics` 均返回 HTTP `200`；CUDA 包保留 `-ngl 999`，CPU 包为 `-ngl 0` |
 | **5. 远端测评与报告** | 绑定、执行与同步查看 | 远端对真实服务 PID 完成 `config create` + `config bind`；Studio 发起 `zh-svg-pelican` 测评至终态（失败时立即退出）；同步报告并断言 `导入自 <节点>` + `已从原始证据核验`，打开报告详情确认耗时/吞吐/内存指标渲染 |
@@ -49,7 +49,7 @@ description: "Orchestrate real-machine cross-platform multi-node E2E testing acr
 
 ### Windows 节点
 - **文件锁（`os error 32`）**：覆盖安装新 wheel 前，必须先停止该隔离 venv 中运行的 `inferyard.exe` 与 `llama-server.exe`。
-- **避免残留自启动项**：联调执行 `inferyard join` 时务必附加 `--no-autostart`，防止写入当前用户的 `InferYardAgent` Windows 登录自启动项。
+- **避免残留自启动项**：联调执行 `inferyardd node join` 时务必附加 `--no-autostart`，防止写入当前用户的 `InferYardAgent` Windows 登录自启动项。
 - **TUN 网卡与代理**：存在 `tun0`/`wintun`/`tailscale`/`wg` 时，零 IP UDP 发现需依赖按局域网 IPv4 网卡并行绑定；若存在 `HTTP_PROXY`，排查本机 `127.0.0.1` 探测时需区分 `trust_env=True/False`。
 - **路径输入**：在 macOS XCUITest 中向输入框填写 Windows 反斜杠路径（`D:\...`）时，使用剪贴板 `NSPasteboard` + `Cmd+A` / `Cmd+V`，不要用 `typeText`。
 
@@ -62,7 +62,7 @@ description: "Orchestrate real-machine cross-platform multi-node E2E testing acr
 ### Linux 节点
 - **后端与 GPU 观测**：分别验证 NVIDIA（`nvidia-smi` → `cuda`）、AMD（ROCm → `hip`）与纯 CPU（`cpu`）的 `engine.backend` 推断与 `-ngl` 一致性。
 - **服务权限与自启动**：同样使用 `--no-autostart` 避免修改用户 systemd unit；确认 `llama-server` 与 `inferyard` 同用户运行以满足 `psutil.net_connections` 与 PID 属主校验。
-- **无头环境**：Linux 若作为纯远端节点，只需隔离 venv + `inferyard join`/`agent`；若后续作为 Studio 控制端，需准备独立 X11/Wayland 会话与桌面自动化驱动。
+- **无头环境**：Linux 若作为纯远端节点，只需 `inferyardd node join`/`connect` 与隔离 venv；若后续作为 Studio 控制端，需准备独立 X11/Wayland 会话与桌面自动化驱动。
 
 ---
 

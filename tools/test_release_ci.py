@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -199,18 +199,22 @@ class ReleaseCITests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "expected 10 release assets"):
                 release_ci.generate_sha256sums(assets)
 
-    def test_required_inferyardd_patterns_match_bootstrap_supported_targets(self) -> None:
+    def test_required_inferyardd_patterns_match_supported_targets(self) -> None:
         root = Path(__file__).resolve().parents[1]
-        artifact_src = (root / "cli/src/inferyard/node/runtime_artifact.py").read_text(encoding="utf-8")
-        tree = ast.parse(artifact_src)
-        supported: set[tuple[str, str]] | None = None
-        for node in tree.body:
-            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "SUPPORTED_TARGETS":
-                assert isinstance(node.value, ast.Call) and node.value.args
-                supported = set(ast.literal_eval(node.value.args[0]))
-                break
-        self.assertIsNotNone(supported)
-        assert supported is not None
+        artifact_src = (
+            root / "studio/internal/remotenode/upgrade_artifact.go"
+        ).read_text(encoding="utf-8")
+        block_match = re.search(
+            r"var\s+SupportedInferyarddTargets\s*=\s*\[\]\[2\]string\{(.*?)\n\}",
+            artifact_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(block_match)
+        assert block_match is not None
+        supported = set(
+            re.findall(r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\}', block_match.group(1))
+        )
+        self.assertTrue(supported)
         expected_labels = {
             f"inferyardd-v*-{target_os}-{target_arch}{'.exe' if target_os == 'windows' else ''}"
             for target_os, target_arch in supported

@@ -147,13 +147,6 @@ class CommandRequest:
     reports_root: Path | None = None
     prompt_cache: str | None = None
     reasoning_mode: str | None = None
-    hubs: list[str] | None = None
-    code: str | None = None
-    ca_sha256: str | None = None
-    discover_port: int | None = None
-    state_dir: Path | None = None
-    no_autostart: bool = False
-    source_hint: str | None = None
     model_mirror: str | None = None
     catalog_intent: str | None = None
     catalog_curation: str | None = None
