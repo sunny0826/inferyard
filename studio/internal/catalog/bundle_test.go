@@ -155,3 +155,59 @@ func TestParseBundleRejectsStaleEvidenceVersions(t *testing.T) {
 		})
 	}
 }
+
+func TestParseBundleAcceptsAllBenchmarkCatalogSuites(t *testing.T) {
+	repoDir := FindRepoModelsDir()
+	if repoDir == "" {
+		t.Skip("repo models/ directory not found")
+	}
+	repoRoot := filepath.Dir(repoDir)
+	benchCatalogBytes, err := os.ReadFile(filepath.Join(repoRoot, "benchmarks", "catalog.json"))
+	if err != nil {
+		t.Fatalf("read benchmarks/catalog.json: %v", err)
+	}
+	var benchCatalog struct {
+		Bundles []struct {
+			Name string `json:"name"`
+			File string `json:"file"`
+		} `json:"bundles"`
+	}
+	if err := json.Unmarshal(benchCatalogBytes, &benchCatalog); err != nil {
+		t.Fatalf("parse benchmarks/catalog.json: %v", err)
+	}
+	catDoc, _, err := LoadFromDir(repoDir)
+	if err != nil {
+		t.Fatalf("LoadFromDir: %v", err)
+	}
+	artID := catDoc.Models[0].Artifacts[0].ID
+
+	if len(supportedSuiteMajors) != len(benchCatalog.Bundles) {
+		t.Fatalf("supportedSuiteMajors drift: got %d entries, benchmarks/catalog.json has %d", len(supportedSuiteMajors), len(benchCatalog.Bundles))
+	}
+	for _, b := range benchCatalog.Bundles {
+		bundleBytes, err := os.ReadFile(filepath.Join(repoRoot, "benchmarks", b.File))
+		if err != nil {
+			t.Fatalf("read bundle %s: %v", b.File, err)
+		}
+		var bDoc struct {
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(bundleBytes, &bDoc); err != nil || bDoc.Version == "" {
+			t.Fatalf("parse version for %s: %v", b.Name, err)
+		}
+		entry := map[string]any{
+			"engine": "llama-cpp", "backends": []string{"metal"},
+			"suite": b.Name, "bundle_version": bDoc.Version, "scorer_version": "phase2.v3",
+			"passed": 10, "total": 10, "pass_rate": 1.0,
+			"speed_tps": 42.0, "speed_metric": "decode_tps",
+			"peak_mem_bytes": 1024, "hardware_label": "Apple M4",
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"catalog":  catDoc,
+			"evidence": map[string]any{artID: []any{entry}},
+		})
+		if _, evMap, err := ParseBundle(raw); err != nil || len(evMap[artID]) != 1 {
+			t.Fatalf("expected ParseBundle to accept suite %s@%s, err=%v", b.Name, bDoc.Version, err)
+		}
+	}
+}

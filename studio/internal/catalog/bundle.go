@@ -27,10 +27,10 @@ type bundleEnvelope struct {
 
 var (
 	supportedSuiteMajors = map[string]string{
-		"zh-core":        "3",
-		"en-core":        "3",
-		"zh-svg-pelican": "1",
-		"zh-core-lite":   "1",
+		"zh-core":          "3",
+		"zh-svg-pelican":   "1",
+		"zh-context-speed": "2026",
+		"zh-smoke":         "3",
 	}
 	supportedScorerVersions = map[string]bool{
 		"phase2.v3": true,
