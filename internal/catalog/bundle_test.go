@@ -8,7 +8,23 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
+
+	"inferyard/internal/embedded"
 )
+
+func cloneFamilyWithUniqueIDs(base RawModel, suffix, newTitle string) RawModel {
+	out := base
+	out.ID = base.ID + "-" + suffix
+	out.Title = newTitle
+	arts := make([]RawArtifact, len(base.Artifacts))
+	for i, art := range base.Artifacts {
+		art.ID = art.ID + "-" + suffix
+		arts[i] = art
+	}
+	out.Artifacts = arts
+	return out
+}
 
 func TestBundleRefreshAndFallback(t *testing.T) {
 	repoDir := FindRepoModelsDir()
@@ -31,15 +47,14 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 	if err := json.Unmarshal(rawA, &envB); err != nil {
 		t.Fatalf("unmarshal clone B: %v", err)
 	}
-	newFam := envB.Catalog.Models[0]
-	newFam.ID = "hot-updated-family-b"
-	newFam.Title = "Hot Updated Family B"
+	newFam := cloneFamilyWithUniqueIDs(envB.Catalog.Models[0], "hot-b", "Hot Updated Family B")
 	envB.Catalog.Models = append(envB.Catalog.Models, newFam)
 	rawB, err := json.Marshal(envB)
 	if err != nil {
 		t.Fatalf("marshal bundle B: %v", err)
 	}
-	etagB := `"` + sha256Hex(rawB)[:16] + `"`
+	shaB := sha256Hex(rawB)
+	etagB := `"` + shaB[:16] + `"`
 
 	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +108,21 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 		t.Fatalf("expected not_modified on hit 2, got %+v hits=%d", res3, hits)
 	}
 
-	// 4. Corrupted cache falls back to bundled A and refuses stale ETag reuse.
+	// 4. ExpectedSHA256 mismatch rejects without corrupting cache; matching SHA returns not_modified.
+	resMismatch := RefreshRemoteWithOptions(context.Background(), RefreshOptions{
+		URL: targetURL, Client: srv.Client(), ExpectedSHA256: "0000000000000000000000000000000000000000000000000000000000000000",
+	})
+	if resMismatch.Status != "rejected" || resMismatch.Error != "sha256_mismatch" {
+		t.Fatalf("expected sha256_mismatch rejection, got %+v", resMismatch)
+	}
+	resMatch := RefreshRemoteWithOptions(context.Background(), RefreshOptions{
+		URL: targetURL, Client: srv.Client(), ExpectedSHA256: shaB,
+	})
+	if resMatch.Status != "not_modified" {
+		t.Fatalf("expected not_modified with matching sha256, got %+v", resMatch)
+	}
+
+	// 5. Corrupted cache falls back to bundled A and refuses stale ETag reuse.
 	if err := os.WriteFile(filepath.Join(cacheDir, cacheBundleName), []byte("{bad-json"), 0o644); err != nil {
 		t.Fatalf("corrupt cache: %v", err)
 	}
@@ -105,21 +134,80 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 		t.Fatalf("corrupted cache must not be treated as valid ETag cache")
 	}
 
-	// 5. Refresh after corruption re-downloads B cleanly instead of trusting 304.
+	// 6. Refresh after corruption re-downloads B cleanly instead of trusting 304.
 	res5 := RefreshRemote(context.Background(), targetURL, srv.Client())
 	if res5.Status != "updated" {
 		t.Fatalf("expected re-download after corruption, got %+v", res5)
 	}
 }
 
-func TestParseBundleRejectsStaleEvidenceVersions(t *testing.T) {
-	repoDir := FindRepoModelsDir()
-	if repoDir == "" {
-		t.Skip("repo models/ directory not found")
-	}
-	catDoc, _, err := LoadFromDir(repoDir)
+func TestRefreshRemoteWithProxyOrigin(t *testing.T) {
+	catDoc, evMap, err := LoadEmbedded()
 	if err != nil {
-		t.Fatalf("LoadFromDir: %v", err)
+		t.Fatalf("LoadEmbedded: %v", err)
+	}
+	rawBundle, err := json.Marshal(map[string]any{"catalog": catDoc, "evidence": evMap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyHit := false
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHit = true
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"proxied-etag"`)
+		_, _ = w.Write(rawBundle)
+	}))
+	defer proxySrv.Close()
+
+	res := RefreshRemoteWithOptions(context.Background(), RefreshOptions{
+		URL:         "http://catalog.invalid/catalog/v1/catalog.bundle.json",
+		CacheDir:    t.TempDir(),
+		ProxyOrigin: proxySrv.URL,
+	})
+	if !proxyHit || res.Status != "updated" || res.FamilyCount != len(catDoc.Models) {
+		t.Fatalf("expected proxy refresh update, proxyHit=%v res=%+v", proxyHit, res)
+	}
+}
+
+func TestLoadFromFSAndEmbeddedFallback(t *testing.T) {
+	doc, evMap, err := LoadFromFS(embedded.ModelsFS())
+	if err != nil {
+		t.Fatalf("LoadFromFS(embedded.ModelsFS()): %v", err)
+	}
+	if doc.SourceKind != "bundled" || len(doc.Models) == 0 || len(evMap) == 0 {
+		t.Fatalf("unexpected embedded catalog: source=%q models=%d evidence=%d", doc.SourceKind, len(doc.Models), len(evMap))
+	}
+
+	// Rooted directly at catalog.json (without models/ prefix).
+	memFS := fstest.MapFS{
+		"catalog.json": &fstest.MapFile{Data: mustMarshal(t, doc)},
+	}
+	docDirect, evDirect, err := LoadFromFS(memFS)
+	if err != nil || len(docDirect.Models) != len(doc.Models) || len(evDirect) != 0 {
+		t.Fatalf("LoadFromFS direct failed: err=%v models=%d ev=%d", err, len(docDirect.Models), len(evDirect))
+	}
+
+	// Priority-4 fallback when cache/bundled/cwd have no models directory.
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+	t.Setenv("INFERYARD_BUNDLED_CATALOG_PATH", filepath.Join(t.TempDir(), "missing.json"))
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	bestDoc, bestEv, src, err := LoadBestCatalog()
+	if err != nil || src != "bundled" || len(bestDoc.Models) != len(doc.Models) || len(bestEv) == 0 {
+		t.Fatalf("expected embedded priority-4 fallback, got err=%v src=%q models=%d ev=%d", err, src, len(bestDoc.Models), len(bestEv))
+	}
+}
+
+func TestParseBundleRejectsStaleEvidenceVersions(t *testing.T) {
+	catDoc, _, err := LoadEmbedded()
+	if err != nil {
+		t.Fatalf("LoadEmbedded: %v", err)
 	}
 	artID := catDoc.Models[0].Artifacts[0].ID
 	baseEntry := map[string]any{
@@ -181,8 +269,9 @@ func TestParseBundleAcceptsAllBenchmarkCatalogSuites(t *testing.T) {
 	}
 	artID := catDoc.Models[0].Artifacts[0].ID
 
-	if len(supportedSuiteMajors) != len(benchCatalog.Bundles) {
-		t.Fatalf("supportedSuiteMajors drift: got %d entries, benchmarks/catalog.json has %d", len(supportedSuiteMajors), len(benchCatalog.Bundles))
+	majors := SupportedSuiteMajors()
+	if len(majors) != len(benchCatalog.Bundles) {
+		t.Fatalf("SupportedSuiteMajors drift: got %d entries, benchmarks/catalog.json has %d", len(majors), len(benchCatalog.Bundles))
 	}
 	for _, b := range benchCatalog.Bundles {
 		bundleBytes, err := os.ReadFile(filepath.Join(repoRoot, "benchmarks", b.File))
@@ -210,4 +299,13 @@ func TestParseBundleAcceptsAllBenchmarkCatalogSuites(t *testing.T) {
 			t.Fatalf("expected ParseBundle to accept suite %s@%s, err=%v", b.Name, bDoc.Version, err)
 		}
 	}
+}
+
+func mustMarshal(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

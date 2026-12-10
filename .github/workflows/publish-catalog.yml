@@ -32,16 +32,12 @@ jobs:
         with:
           cache: true
 
-      - name: Sync CLI dependencies
-        working-directory: cli
-        run: mise exec -- uv sync --frozen --no-dev
-
       - name: Verify and build catalog bundle
         shell: bash
         run: |
-          mise run check:models
+          mise exec -- go run ./cmd/inferyard catalog verify --models-dir models
           SOURCE_COMMIT="$(git rev-parse HEAD)"
-          mise exec -- cli/.venv/bin/python tools/build_catalog_bundle.py \
+          mise exec -- go run ./cmd/inferyard catalog build-bundle \
             --models-dir models \
             --out catalog.bundle.json \
             --sha256-out catalog.bundle.json.sha256 \

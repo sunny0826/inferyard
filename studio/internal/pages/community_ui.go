@@ -20,10 +20,15 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/catalog"
-	"inferyard/studio/internal/community"
+	"inferyard/internal/catalog"
+	"inferyard/internal/community"
 	remixicon "inferyard/studio/internal/icons/kubai"
+	"inferyard/studio/internal/l10n"
 )
+
+func init() {
+	community.SetCallbackTranslator(l10n.T)
+}
 
 type communityUIState struct {
 	authLoaded        bool

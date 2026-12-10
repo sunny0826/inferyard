@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/community"
+	"inferyard/internal/community"
 	"inferyard/studio/internal/core"
 )
 

@@ -2,10 +2,9 @@ package community
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,12 +12,14 @@ import (
 	"strings"
 	"unicode"
 
-	"inferyard/studio/internal/catalog"
+	"inferyard/internal/catalog"
 )
 
 const (
 	SubmissionSchemaVersion = "community-submission.v1"
 	aggregatesCacheFile     = "community-aggregates.json"
+	studioUserAgent         = "InferYard-Studio/1"
+	cliUserAgent            = "InferYard-CLI/1"
 )
 
 // AggregateEntry mirrors public_community_aggregates from Supabase.
@@ -76,11 +77,61 @@ type SubmitResult struct {
 	Error        string `json:"error,omitempty"`
 }
 
+// CLISubmitResult captures the Python-compatible `inferyard submit` result payload.
+type CLISubmitResult struct {
+	Outcome      string            `json:"outcome,omitempty"`
+	SubmissionID *int64            `json:"submission_id,omitempty"`
+	Status       string            `json:"status,omitempty"`
+	Visibility   string            `json:"visibility,omitempty"`
+	WorkspaceURL string            `json:"workspace_url,omitempty"`
+	Submission   SubmissionPayload `json:"submission"`
+	Extra        map[string]any    `json:"-"`
+}
+
+// MarshalJSON produces `{status: "previewed", submission}` on dry-run and
+// `{...edge_fn_fields, workspace_url, submission}` on HTTP 200/201.
+func (r CLISubmitResult) MarshalJSON() ([]byte, error) {
+	out := make(map[string]any, len(r.Extra)+6)
+	maps.Copy(out, r.Extra)
+	if r.Outcome != "" {
+		out["outcome"] = r.Outcome
+	}
+	if r.SubmissionID != nil {
+		out["submission_id"] = *r.SubmissionID
+	}
+	if r.Status != "" {
+		out["status"] = r.Status
+	}
+	if r.Visibility != "" {
+		out["visibility"] = r.Visibility
+	}
+	if r.WorkspaceURL != "" {
+		out["workspace_url"] = r.WorkspaceURL
+	}
+	out["submission"] = r.Submission
+	return json.Marshal(out)
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	n := 0
+	for idx := range s {
+		if n == maxRunes {
+			return s[:idx]
+		}
+		n++
+	}
+	return s
+}
+
+// NormalizeHardwareClass converts a hardware label into a lowercase dash-separated class slug.
 func NormalizeHardwareClass(label string) string {
 	var b strings.Builder
 	prevDash := false
 	for _, r := range strings.ToLower(strings.TrimSpace(label)) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
 			b.WriteRune(r)
 			prevDash = false
 		} else if !prevDash {
@@ -92,10 +143,7 @@ func NormalizeHardwareClass(label string) string {
 	if res == "" {
 		return "unknown"
 	}
-	if len(res) > 120 {
-		return res[:120]
-	}
-	return res
+	return truncateRunes(res, 120)
 }
 
 func aggregatesCachePath() string {
@@ -197,26 +245,9 @@ func SubmitPayload(ctx context.Context, payload SubmissionPayload, client *http.
 
 // SubmitPayloadForUser submits only when shared credentials still match expectedUserID (if non-empty).
 func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload SubmissionPayload, client *http.Client) (SubmitResult, error) {
-	token, err := loadAccessTokenForUser(expectedUserID)
+	status, raw, err := postWithRefreshRetry(ctx, expectedUserID, studioUserAgent, payload, client)
 	if err != nil {
 		return SubmitResult{}, err
-	}
-	status, raw, err := postSubmission(ctx, client, token, payload)
-	if err != nil {
-		return SubmitResult{}, err
-	}
-	if status == http.StatusUnauthorized {
-		refreshed, rErr := RefreshToken(ctx, client)
-		if rErr != nil {
-			return SubmitResult{}, rErr
-		}
-		if expectedUserID != "" && refreshed.UserID != expectedUserID {
-			return SubmitResult{}, fmt.Errorf("account_changed_reconfirm")
-		}
-		status, raw, err = postSubmission(ctx, client, refreshed.AccessToken, payload)
-		if err != nil {
-			return SubmitResult{}, err
-		}
 	}
 	var out SubmitResult
 	_ = json.Unmarshal(raw, &out)
@@ -231,82 +262,83 @@ func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload Su
 	return out, nil
 }
 
-func postSubmission(ctx context.Context, client *http.Client, token string, payload SubmissionPayload) (int, []byte, error) {
+// SubmitRunDir validates, projects, and optionally uploads a sealed run directory using CLI semantics.
+func SubmitRunDir(ctx context.Context, runDir string, opts ProjectOptions, dryRun bool, client *http.Client) (CLISubmitResult, error) {
+	payload, err := ProjectRunDir(runDir, opts)
+	if err != nil {
+		return CLISubmitResult{}, err
+	}
+	if dryRun {
+		return CLISubmitResult{
+			Status:     "previewed",
+			Submission: payload,
+		}, nil
+	}
+	status, raw, err := postWithRefreshRetry(ctx, "", cliUserAgent, payload, client)
+	if err != nil {
+		return CLISubmitResult{}, err
+	}
+	extra := map[string]any{}
+	unmarshalErr := json.Unmarshal(raw, &extra)
+	var typed SubmitResult
+	_ = json.Unmarshal(raw, &typed)
+	if status != http.StatusOK && status != http.StatusCreated {
+		errMsg := typed.Error
+		if errMsg == "" && unmarshalErr != nil {
+			if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
+				errMsg = truncateRunes(trimmed, 200)
+			}
+		}
+		if errMsg == "" {
+			errMsg = fmt.Sprintf("http_%d", status)
+		}
+		return CLISubmitResult{}, fmt.Errorf("submit_failed (%d): %s", status, errMsg)
+	}
+	res := CLISubmitResult{
+		Outcome:      typed.Outcome,
+		Status:       typed.Status,
+		Visibility:   typed.Visibility,
+		WorkspaceURL: WebsiteURL() + "/me",
+		Submission:   payload,
+		Extra:        extra,
+	}
+	if _, hasID := extra["submission_id"]; hasID {
+		id := typed.SubmissionID
+		res.SubmissionID = &id
+	}
+	return res, nil
+}
+
+func postWithRefreshRetry(ctx context.Context, expectedUserID, userAgent string, payload SubmissionPayload, client *http.Client) (int, []byte, error) {
+	token, err := loadAccessTokenForUser(expectedUserID)
+	if err != nil {
+		return 0, nil, err
+	}
+	status, raw, err := postSubmission(ctx, client, token, userAgent, payload)
+	if err != nil {
+		return 0, nil, err
+	}
+	if status == http.StatusUnauthorized {
+		refreshed, rErr := RefreshToken(ctx, client)
+		if rErr != nil {
+			return 0, nil, rErr
+		}
+		if expectedUserID != "" && refreshed.UserID != expectedUserID {
+			return 0, nil, fmt.Errorf("account_changed_reconfirm")
+		}
+		status, raw, err = postSubmission(ctx, client, refreshed.AccessToken, userAgent, payload)
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+	return status, raw, nil
+}
+
+func postSubmission(ctx context.Context, client *http.Client, token, userAgent string, payload SubmissionPayload) (int, []byte, error) {
 	return httpJSON(ctx, client, http.MethodPost, SupabaseURL()+"/functions/v1/inferyard-submit", map[string]string{
 		"Authorization": "Bearer " + token,
 		"apikey":        SupabasePublishableKey(),
 		"Content-Type":  "application/json",
-		"User-Agent":    "InferYard-Studio/1",
+		"User-Agent":    userAgent,
 	}, payload)
-}
-
-type manifestFileEntry struct {
-	SHA256  string `json:"sha256"`
-	Bytes   int64  `json:"bytes"`
-	Derived bool   `json:"derived"`
-}
-
-// ManifestSHA256 checks a local run directory has a sealed manifest.json and returns its SHA-256 hex.
-func ManifestSHA256(runDir string) (string, error) {
-	if strings.TrimSpace(runDir) == "" {
-		return "", fmt.Errorf("missing_run_dir")
-	}
-	raw, err := os.ReadFile(filepath.Join(runDir, "manifest.json"))
-	if err != nil {
-		return "", fmt.Errorf("run_not_sealed_missing_manifest")
-	}
-	var m struct {
-		Sealed bool `json:"sealed"`
-	}
-	if err := json.Unmarshal(raw, &m); err != nil || !m.Sealed {
-		return "", fmt.Errorf("run_not_sealed")
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
-}
-
-func verifyManifestEntry(runDir, name string, info manifestFileEntry) error {
-	if info.Derived {
-		return nil
-	}
-	if name == "" || name == "manifest.json" || filepath.Base(name) != name {
-		return fmt.Errorf("invalid_manifest_entry")
-	}
-	data, err := os.ReadFile(filepath.Join(runDir, name))
-	if err != nil {
-		return fmt.Errorf("original_evidence_missing: %s", name)
-	}
-	if int64(len(data)) != info.Bytes {
-		return fmt.Errorf("original_evidence_hash_mismatch: %s", name)
-	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != strings.ToLower(strings.TrimSpace(info.SHA256)) {
-		return fmt.Errorf("original_evidence_hash_mismatch: %s", name)
-	}
-	return nil
-}
-
-// VerifyManifestAndHash verifies sealed manifest.json plus every original evidence file hash before submission.
-func VerifyManifestAndHash(runDir string) (string, error) {
-	if strings.TrimSpace(runDir) == "" {
-		return "", fmt.Errorf("missing_run_dir")
-	}
-	raw, err := os.ReadFile(filepath.Join(runDir, "manifest.json"))
-	if err != nil {
-		return "", fmt.Errorf("run_not_sealed_missing_manifest")
-	}
-	var m struct {
-		Sealed bool                         `json:"sealed"`
-		Files  map[string]manifestFileEntry `json:"files"`
-	}
-	if err := json.Unmarshal(raw, &m); err != nil || !m.Sealed || len(m.Files) == 0 {
-		return "", fmt.Errorf("run_not_sealed")
-	}
-	for name, info := range m.Files {
-		if err := verifyManifestEntry(runDir, name, info); err != nil {
-			return "", err
-		}
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
 }

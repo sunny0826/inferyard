@@ -24,7 +24,12 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 		"./studio/cmd/inferyardd",
 		"./studio/internal/l10n",
 		"./studio/internal/core",
-		"./studio/internal/community",
+		"./internal/bundles",
+		"./internal/catalogue",
+		"./internal/catalog",
+		"./internal/community",
+		"./internal/scoring",
+		"./internal/embedded",
 	}
 	forbidden := []string{
 		"github.com/egoist/mygo",

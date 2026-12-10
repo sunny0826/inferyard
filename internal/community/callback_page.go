@@ -5,9 +5,62 @@ import (
 	"html"
 	"strconv"
 	"strings"
-
-	"inferyard/studio/internal/l10n"
+	"sync"
 )
+
+var (
+	callbackTranslatorMu sync.RWMutex
+	callbackTranslator   func(locale, key string) string
+)
+
+var builtinCallbackStrings = map[string]map[string]string{
+	"en": {
+		"settings.community.callback.success_title":   "InferYard — Authorization Received",
+		"settings.community.callback.success_heading": "Authorization Received",
+		"settings.community.callback.success_body":    "Return to InferYard to finish signing in. You can close this tab.",
+		"settings.community.callback.open_workspace":  "Open My Workspace",
+		"settings.community.callback.error_title":     "InferYard — Sign-In Incomplete",
+		"settings.community.callback.error_heading":   "Sign-in did not complete",
+		"settings.community.callback.error_body":      "Please return to InferYard and try signing in again.",
+	},
+	"zh-Hans": {
+		"settings.community.callback.success_title":   "InferYard — 已收到授权",
+		"settings.community.callback.success_heading": "已收到 GitHub 授权",
+		"settings.community.callback.success_body":    "请返回 InferYard 查看登录结果，您可以关闭此标签页。",
+		"settings.community.callback.open_workspace":  "打开我的空间",
+		"settings.community.callback.error_title":     "InferYard — 登录未完成",
+		"settings.community.callback.error_heading":   "登录未完成",
+		"settings.community.callback.error_body":      "请返回 InferYard 重新尝试登录。",
+	},
+}
+
+// SetCallbackTranslator installs an optional locale lookup hook (e.g. Studio l10n)
+// for OAuth callback HTML rendering. Pass nil to restore built-in strings.
+func SetCallbackTranslator(fn func(locale, key string) string) {
+	callbackTranslatorMu.Lock()
+	callbackTranslator = fn
+	callbackTranslatorMu.Unlock()
+}
+
+func translateCallback(locale, key string) string {
+	callbackTranslatorMu.RLock()
+	fn := callbackTranslator
+	callbackTranslatorMu.RUnlock()
+	if fn != nil {
+		if translated := fn(locale, key); translated != "" && translated != key {
+			return translated
+		}
+	}
+	if tbl, ok := builtinCallbackStrings[locale]; ok {
+		if val, found := tbl[key]; found {
+			return val
+		}
+	}
+	if val, found := builtinCallbackStrings["en"][key]; found {
+		return val
+	}
+	return key
+}
 
 func parseAcceptLangEntry(part string) (string, float64) {
 	seg := strings.Split(strings.TrimSpace(part), ";")
@@ -53,21 +106,21 @@ func renderOAuthCallbackPage(acceptLang string, success bool, workspaceURL, errD
 	if loc == "zh-Hans" {
 		htmlLang = "zh-CN"
 	}
-	title := html.EscapeString(l10n.T(loc, "settings.community.callback.success_title"))
-	heading := html.EscapeString(l10n.T(loc, "settings.community.callback.success_heading"))
-	body := html.EscapeString(l10n.T(loc, "settings.community.callback.success_body"))
+	title := html.EscapeString(translateCallback(loc, "settings.community.callback.success_title"))
+	heading := html.EscapeString(translateCallback(loc, "settings.community.callback.success_heading"))
+	body := html.EscapeString(translateCallback(loc, "settings.community.callback.success_body"))
 	sub := ""
 	accent := "#16a34a"
 	iconPath := `<path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`
 	actionHTML := fmt.Sprintf(
 		`<a class="btn" href="%s" rel="noopener noreferrer">%s</a>`,
 		html.EscapeString(workspaceURL),
-		html.EscapeString(l10n.T(loc, "settings.community.callback.open_workspace")),
+		html.EscapeString(translateCallback(loc, "settings.community.callback.open_workspace")),
 	)
 	if !success {
-		title = html.EscapeString(l10n.T(loc, "settings.community.callback.error_title"))
-		heading = html.EscapeString(l10n.T(loc, "settings.community.callback.error_heading"))
-		body = html.EscapeString(l10n.T(loc, "settings.community.callback.error_body"))
+		title = html.EscapeString(translateCallback(loc, "settings.community.callback.error_title"))
+		heading = html.EscapeString(translateCallback(loc, "settings.community.callback.error_heading"))
+		body = html.EscapeString(translateCallback(loc, "settings.community.callback.error_body"))
 		if strings.TrimSpace(errDetail) != "" {
 			sub = fmt.Sprintf(`<p class="detail">%s</p>`, html.EscapeString(errDetail))
 		}

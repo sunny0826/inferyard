@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"inferyard/studio/internal/catalog"
+	"inferyard/internal/catalog"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"

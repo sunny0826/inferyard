@@ -2,11 +2,16 @@ package catalog
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"inferyard/internal/embedded"
 )
 
 const cacheBundleName = "catalog.bundle.json"
@@ -139,6 +144,70 @@ func LoadFromDir(modelsDir string) (*RawCatalog, map[string][]RawEvidence, error
 		return nil, nil, err
 	}
 	return &doc, evMap, nil
+}
+
+// LoadFromFS loads catalog.json and evidence/*.json from an io/fs.FS rooted either
+// directly at catalog.json or at models/catalog.json (such as embedded.ModelsFS()).
+func LoadFromFS(fsys fs.FS) (*RawCatalog, map[string][]RawEvidence, error) {
+	if fsys == nil {
+		return nil, nil, fmt.Errorf("nil catalog filesystem")
+	}
+	prefix := ""
+	if info, err := fs.Stat(fsys, "catalog.json"); err == nil && !info.IsDir() {
+		prefix = ""
+	} else if info, err := fs.Stat(fsys, "models/catalog.json"); err == nil && !info.IsDir() {
+		prefix = "models"
+	} else {
+		return nil, nil, fmt.Errorf("model catalog not found in fs")
+	}
+	catalogPath := path.Join(prefix, "catalog.json")
+	raw, err := fs.ReadFile(fsys, catalogPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read model catalog %s: %w", catalogPath, err)
+	}
+	var doc RawCatalog
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, nil, fmt.Errorf("parse model catalog %s: %w", catalogPath, err)
+	}
+	doc.SourceKind = "bundled"
+	evMap, err := loadEvidenceMapFS(fsys, path.Join(prefix, "evidence"))
+	if err != nil {
+		return nil, nil, err
+	}
+	return &doc, evMap, nil
+}
+
+// LoadEmbedded loads the compile-time embedded models catalog and evidence files.
+func LoadEmbedded() (*RawCatalog, map[string][]RawEvidence, error) {
+	return LoadFromFS(embedded.ModelsFS())
+}
+
+func loadEvidenceMapFS(fsys fs.FS, evidenceDir string) (map[string][]RawEvidence, error) {
+	evMap := map[string][]RawEvidence{}
+	entries, err := fs.ReadDir(fsys, evidenceDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return evMap, nil
+		}
+		return nil, fmt.Errorf("read evidence dir %s: %w", evidenceDir, err)
+	}
+	for _, ent := range entries {
+		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
+			continue
+		}
+		raw, readErr := fs.ReadFile(fsys, path.Join(evidenceDir, ent.Name()))
+		if readErr != nil {
+			return nil, fmt.Errorf("read evidence file %s: %w", ent.Name(), readErr)
+		}
+		var doc RawEvidenceDoc
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return nil, fmt.Errorf("parse evidence file %s: %w", ent.Name(), err)
+		}
+		if doc.ArtifactID != "" && doc.Entries != nil {
+			evMap[doc.ArtifactID] = doc.Entries
+		}
+	}
+	return evMap, nil
 }
 
 // LoadEvidenceMap loads all *.json evidence files from evidenceDir (missing dir yields empty map).

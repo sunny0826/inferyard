@@ -68,7 +68,8 @@ type RawModel struct {
 	Publisher    string        `json:"publisher"`
 	Architecture string        `json:"architecture"`
 	Params       string        `json:"params"`
-	License      string        `json:"license"`
+	License      string        `json:"license,omitempty"`
+	HomepageURL  string        `json:"homepage_url,omitempty"`
 	MaxContext   int64         `json:"max_context"`
 	Intents      []string      `json:"intents"`
 	Capabilities []string      `json:"capabilities"`
@@ -82,13 +83,20 @@ type RawModel struct {
 type RawSource struct {
 	Repo     string `json:"repo"`
 	Revision string `json:"revision"`
-	Path     string `json:"path"`
+	Path     string `json:"path,omitempty"`
 }
 
-// RawPolystrataGGUF stores optional upstream GGUF homepage repositories.
+// RawPolystrataGGUF stores upstream GGUF source metadata for PolyStrata artifacts.
 type RawPolystrataGGUF struct {
-	HuggingFaceRepo string `json:"huggingface_repo"`
-	ModelScopeRepo  string `json:"modelscope_repo"`
+	HuggingFaceRepo      string `json:"huggingface_repo"`
+	ModelScopeRepo       string `json:"modelscope_repo,omitempty"`
+	Filename             string `json:"filename"`
+	SHA256               string `json:"sha256,omitempty"`
+	DraftHuggingFaceRepo string `json:"draft_huggingface_repo,omitempty"`
+	DraftModelScopeRepo  string `json:"draft_modelscope_repo,omitempty"`
+	DraftFilename        string `json:"draft_filename,omitempty"`
+	DraftBytes           *int64 `json:"draft_bytes,omitempty"`
+	DraftSHA256          string `json:"draft_sha256,omitempty"`
 }
 
 // RawPolystrata stores PolyStrata pack family metadata.
@@ -96,41 +104,41 @@ type RawPolystrata struct {
 	Family      string             `json:"family"`
 	Size        string             `json:"size"`
 	EngineCore  string             `json:"engine_core"`
-	GGUFSources *RawPolystrataGGUF `json:"gguf_sources"`
+	GGUFSources *RawPolystrataGGUF `json:"gguf_sources,omitempty"`
 }
 
 // RawSources holds pinned download sources for an artifact.
 type RawSources struct {
-	HF         *RawSource     `json:"hf"`
-	ModelScope *RawSource     `json:"modelscope"`
-	Polystrata *RawPolystrata `json:"polystrata"`
+	HF         *RawSource     `json:"hf,omitempty"`
+	ModelScope *RawSource     `json:"modelscope,omitempty"`
+	Polystrata *RawPolystrata `json:"polystrata,omitempty"`
 }
 
 // PolystrataSizing holds hybrid memory sizing overrides for PolyStrata artifacts.
 type PolystrataSizing struct {
-	ArenaBytes            int64    `json:"arena_bytes"`
-	RAMNeededBytes        int64    `json:"ram_needed_bytes"`
-	MacResidentBytes      int64    `json:"mac_resident_bytes"`
-	MacPackBytes          int64    `json:"mac_pack_bytes"`
-	AVX512ConversionBytes int64    `json:"avx512_conversion_bytes"`
+	ArenaBytes            int64    `json:"arena_bytes,omitempty"`
+	RAMNeededBytes        int64    `json:"ram_needed_bytes,omitempty"`
+	MacResidentBytes      int64    `json:"mac_resident_bytes,omitempty"`
+	MacPackBytes          int64    `json:"mac_pack_bytes,omitempty"`
+	AVX512ConversionBytes int64    `json:"avx512_conversion_bytes,omitempty"`
 	VRAMBesideGiB         *float64 `json:"vram_beside_gib,omitempty"`
 }
 
 // RawProfile mirrors one run profile attached to an artifact.
 type RawProfile struct {
 	Engine                  string              `json:"engine"`
-	Platforms               map[string][]string `json:"platforms"`
+	Platforms               map[string][]string `json:"platforms,omitempty"`
 	MinRAMBytes             int64               `json:"min_ram_bytes"`
 	MinDiskBytes            int64               `json:"min_disk_bytes"`
-	MinVRAMBytes            *int64              `json:"min_vram_bytes"`
-	MaxVRAMBytes            *int64              `json:"max_vram_bytes"`
+	MinVRAMBytes            *int64              `json:"min_vram_bytes,omitempty"`
+	MaxVRAMBytes            *int64              `json:"max_vram_bytes,omitempty"`
 	EstimatedMemBytes       int64               `json:"estimated_mem_bytes"`
 	RecommendedContext      *int64              `json:"recommended_context"`
-	RecommendedArgs         []string            `json:"recommended_args"`
-	CPURecommendedArgs      []string            `json:"cpu_recommended_args"`
-	RecommendedArgsBackends []string            `json:"recommended_args_backends"`
+	RecommendedArgs         []string            `json:"recommended_args,omitempty"`
+	CPURecommendedArgs      []string            `json:"cpu_recommended_args,omitempty"`
+	RecommendedArgsBackends []string            `json:"recommended_args_backends,omitempty"`
 	QualityRank             int                 `json:"quality_rank"`
-	PolystrataSizing        *PolystrataSizing   `json:"polystrata_sizing"`
+	PolystrataSizing        *PolystrataSizing   `json:"polystrata_sizing,omitempty"`
 }
 
 // EffectiveRecommendedContext returns the profile context or the 8192 default.
@@ -144,23 +152,26 @@ func (p RawProfile) EffectiveRecommendedContext() int64 {
 // RawArtifact mirrors one downloadable artifact in models/catalog.json.
 type RawArtifact struct {
 	ID            string         `json:"id"`
+	LegacyPool    string         `json:"legacy_pool,omitempty"`
 	Title         LocalizedText  `json:"title"`
 	Summary       LocalizedText  `json:"summary"`
-	Note          *LocalizedText `json:"note"`
+	Note          *LocalizedText `json:"note,omitempty"`
 	Format        string         `json:"format"`
 	Quantization  string         `json:"quantization"`
 	Publisher     string         `json:"publisher"`
 	Platform      string         `json:"platform"`
 	DownloadBytes int64          `json:"download_bytes"`
-	SHA256        string         `json:"sha256"`
+	SHA256        string         `json:"sha256,omitempty"`
 	Sources       RawSources     `json:"sources"`
 	Profiles      []RawProfile   `json:"profiles"`
 }
 
 // RawEvidenceDoc mirrors one models/evidence/<artifact_id>.json file.
 type RawEvidenceDoc struct {
-	ArtifactID string        `json:"artifact_id"`
-	Entries    []RawEvidence `json:"entries"`
+	SchemaVersion int           `json:"schema_version"`
+	Definition    string        `json:"definition"`
+	ArtifactID    string        `json:"artifact_id"`
+	Entries       []RawEvidence `json:"entries"`
 }
 
 // RawEvidence mirrors one benchmark evidence entry.
