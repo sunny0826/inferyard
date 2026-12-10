@@ -223,19 +223,23 @@ func writeAccentPalettes(b *strings.Builder) {
 }
 
 func paletteSelector(accent string, dark bool) string {
+	return paletteSelectorWithSuffix(accent, dark, "")
+}
+
+func paletteSelectorWithSuffix(accent string, dark bool, suffix string) string {
 	mode := "light"
 	if dark {
 		mode = "dark"
 	}
 	var sels []string
 	if accent == design.AccentCobalt && !dark {
-		sels = append(sels, ":root", `:root[data-theme="light"]`, `:root[data-accent="cobalt"]`)
+		sels = append(sels, ":root"+suffix, `:root[data-theme="light"]`+suffix, `:root[data-accent="cobalt"]`+suffix)
 	} else if accent == design.AccentCobalt && dark {
-		sels = append(sels, `:root[data-theme="dark"]`)
+		sels = append(sels, `:root[data-theme="dark"]`+suffix)
 	} else if !dark {
-		sels = append(sels, fmt.Sprintf(":root[data-accent=%q]", accent))
+		sels = append(sels, fmt.Sprintf(":root[data-accent=%q]%s", accent, suffix))
 	}
-	sels = append(sels, fmt.Sprintf(":root[data-accent=%q][data-theme=%q]", accent, mode))
+	sels = append(sels, fmt.Sprintf(":root[data-accent=%q][data-theme=%q]%s", accent, mode, suffix))
 	return strings.Join(sels, ",\n")
 }
 
@@ -261,7 +265,10 @@ func writePaletteBlock(b *strings.Builder, accent string, dark bool) {
 	fmt.Fprintf(b, "  --shadow-xs: %s;\n", cssElevation(tok.Elevation.XS))
 	fmt.Fprintf(b, "  --shadow-md: %s;\n", cssElevation(tok.Elevation.MD))
 	fmt.Fprintf(b, "  --shadow-lg: %s;\n", cssElevation(tok.Elevation.LG))
-	writeDangerButtonVars(b, accent, dark, c)
+	writeDangerButtonColorVars(b, accent, dark, c)
+	b.WriteString("}\n\n")
+	fmt.Fprintf(b, "%s {\n", paletteSelectorWithSuffix(accent, dark, " .iy-btn"))
+	writeDangerButtonShadowVars(b, accent, dark, c)
 	b.WriteString("}\n\n")
 }
 

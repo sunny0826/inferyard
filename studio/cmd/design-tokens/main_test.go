@@ -67,14 +67,20 @@ func TestGenerateCSSParityWithDesignTokens(t *testing.T) {
 		assertContains(t, block, "--btn-md-arrow-nudge-x: "+px(metrics[1].ArrowNudgeX)+";")
 	}
 
-	// Tactile buttons scale shadows dynamically via --btn-u, preserve all 4 shadow slots, and animate gradient stops.
+	// Tactile button shadows referencing var(--btn-u) MUST live on .iy-btn scope (never :root)
+	// so CSS evaluates calc(... * var(--btn-u)) against each button's own SM/MD/LG --btn-u value.
 	lightPrimary := design.TactilePrimaryTokens(false)
 	assertContains(t, css, "@property --iy-btn-from")
 	assertContains(t, css, "@property --iy-btn-to")
 	assertContains(t, css, "--btn-primary-from: "+cssColor(lightPrimary.Rest.FaceFrom)+";")
 	assertContains(t, css, "--btn-primary-to: "+cssColor(lightPrimary.Rest.FaceTo)+";")
 	assertContains(t, css, "--btn-primary-active-from: "+cssColor(lightPrimary.Pressed.FaceFrom)+";")
-	assertContains(t, css, "--btn-primary-active-shadow: "+cssButtonShadows(lightPrimary.Pressed)+";")
+	lightShadowBlock := extractSelectorBlock(t, css, `:root .iy-btn, :root[data-theme="light"] .iy-btn`)
+	assertContains(t, lightShadowBlock, "--btn-primary-shadow: "+cssButtonShadows(lightPrimary.Rest)+";")
+	assertContains(t, lightShadowBlock, "--btn-primary-active-shadow: "+cssButtonShadows(lightPrimary.Pressed)+";")
+	darkShadowBlock := extractSelectorBlock(t, css, `:root[data-theme="dark"] .iy-btn`)
+	assertContains(t, darkShadowBlock, "--btn-primary-shadow: "+cssButtonShadows(design.TactilePrimaryTokens(true).Rest)+";")
+	assertNoRootBtnUReference(t, css)
 	assertContains(t, cssButtonShadows(lightPrimary.Rest), "calc(1px * var(--btn-u))")
 	assertContains(t, cssButtonShadows(lightPrimary.Pressed), "inset 0 0 0 0 transparent")
 	assertContains(t, cssButtonShadows(lightPrimary.Pressed), ", 0 0 0 0 transparent")
@@ -162,7 +168,10 @@ func TestRunCLIOutputsAndEmbedFonts(t *testing.T) {
 
 func extractSelectorBlock(t *testing.T, css, selector string) string {
 	t.Helper()
-	idx := strings.Index(css, selector)
+	idx := strings.Index(css, selector+" {")
+	if idx < 0 {
+		idx = strings.Index(css, selector)
+	}
 	if idx < 0 {
 		t.Fatalf("selector %q not found in generated CSS", selector)
 	}
@@ -178,5 +187,36 @@ func assertContains(t *testing.T, haystack, needle string) {
 	t.Helper()
 	if !strings.Contains(haystack, needle) {
 		t.Fatalf("expected output to contain %q", needle)
+	}
+}
+
+func assertNoRootBtnUReference(t *testing.T, css string) {
+	t.Helper()
+	rest := css
+	for {
+		openIdx := strings.IndexByte(rest, '{')
+		if openIdx < 0 {
+			return
+		}
+		closeIdx := strings.IndexByte(rest[openIdx:], '}')
+		if closeIdx < 0 {
+			return
+		}
+		header := strings.TrimSpace(rest[:openIdx])
+		body := rest[openIdx+1 : openIdx+closeIdx]
+		rest = rest[openIdx+closeIdx+1:]
+		if !strings.Contains(body, "var(--btn-u)") {
+			continue
+		}
+		// Strip leading comment blocks if present.
+		if endComment := strings.LastIndex(header, "*/"); endComment >= 0 {
+			header = strings.TrimSpace(header[endComment+2:])
+		}
+		for _, sel := range strings.Split(header, ",") {
+			sel = strings.TrimSpace(sel)
+			if !strings.HasSuffix(sel, ".iy-btn") {
+				t.Fatalf("selector %q references var(--btn-u) outside .iy-btn scope", sel)
+			}
+		}
 	}
 }

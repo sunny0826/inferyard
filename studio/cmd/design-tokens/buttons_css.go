@@ -10,31 +10,44 @@ import (
 	"inferyard/studio/internal/design"
 )
 
+type namedButtonVariant struct {
+	name string
+	vt   design.TactileVariantTokens
+}
+
 func writeTactileButtons(b *strings.Builder) {
 	for _, dark := range []bool{false, true} {
-		sel := `:root, :root[data-theme="light"]`
+		variants := standardButtonVariants(dark)
+		colorSel := `:root, :root[data-theme="light"]`
+		shadowSel := `:root .iy-btn, :root[data-theme="light"] .iy-btn`
 		if dark {
-			sel = `:root[data-theme="dark"]`
+			colorSel = `:root[data-theme="dark"]`
+			shadowSel = `:root[data-theme="dark"] .iy-btn`
 		}
-		fmt.Fprintf(b, "%s {\n", sel)
-		variants := []struct {
-			name string
-			v    components.ButtonVariant
-		}{
-			{"primary", components.ButtonPrimary},
-			{"secondary", components.ButtonSecondary},
-			{"tertiary", components.ButtonOutline},
-			{"ghost", components.ButtonGhost},
-			{"link", components.ButtonLink},
-		}
+		fmt.Fprintf(b, "%s {\n", colorSel)
 		for _, item := range variants {
-			writeButtonVariantVars(b, item.name, design.TactileButtonTokensFor(item.v, dark))
+			writeButtonVariantColorVars(b, item.name, item.vt)
+		}
+		b.WriteString("}\n\n")
+		fmt.Fprintf(b, "%s {\n", shadowSel)
+		for _, item := range variants {
+			writeButtonVariantShadowVars(b, item.name, item.vt)
 		}
 		b.WriteString("}\n\n")
 	}
 }
 
-func writeDangerButtonVars(b *strings.Builder, accent string, dark bool, c design.ColorTokens) {
+func standardButtonVariants(dark bool) []namedButtonVariant {
+	return []namedButtonVariant{
+		{"primary", design.TactileButtonTokensFor(components.ButtonPrimary, dark)},
+		{"secondary", design.TactileButtonTokensFor(components.ButtonSecondary, dark)},
+		{"tertiary", design.TactileButtonTokensFor(components.ButtonOutline, dark)},
+		{"ghost", design.TactileButtonTokensFor(components.ButtonGhost, dark)},
+		{"link", design.TactileButtonTokensFor(components.ButtonLink, dark)},
+	}
+}
+
+func dangerButtonVariants(accent string, dark bool, c design.ColorTokens) []namedButtonVariant {
 	bp := design.PaletteForAccent(accent, dark).Buttons
 	danger := c.Danger.Solid
 	baseSec := design.TactileSecondaryTokens(dark)
@@ -45,7 +58,6 @@ func writeDangerButtonVars(b *strings.Builder, accent string, dark bool, c desig
 		dBdr, dFg = danger.Alpha(.70), danger.Mix(c.FgPrimary, .20)
 	}
 	dangerVT := design.TactileLightTintedTokens(dRest, dHov, dPrs, dBdr, dBdr, dBdr, dFg, dark)
-	writeButtonVariantVars(b, "danger", dangerVT)
 
 	qHov, qPrs, qHovBdr, qPrsBdr := c.Surface.Mix(danger, .08), c.Surface.Mix(danger, .16), danger.Alpha(.42), danger.Alpha(.58)
 	qFg := danger.Mix(c.FgPrimary, .18)
@@ -60,7 +72,6 @@ func writeDangerButtonVars(b *strings.Builder, accent string, dark bool, c desig
 	}
 	quietVT := design.TactileLightTintedTokens(baseSec.Rest.FaceTo, qHov, qPrs, baseSec.Rest.Edge, qHovBdr, qPrsBdr, qFg, dark)
 	quietVT.Rest.FaceFrom, quietVT.Rest.FaceTo = baseSec.Rest.FaceFrom, baseSec.Rest.FaceTo
-	writeButtonVariantVars(b, "quiet-danger", quietVT)
 
 	solidBg := bp.DangerSolid
 	if solidBg.A == 0 {
@@ -75,10 +86,27 @@ func writeDangerButtonVars(b *strings.Builder, accent string, dark bool, c desig
 		solidPrs = solidBg
 	}
 	solidVT := design.TactileSolidVariantTokens(solidBg, solidHov, solidPrs, ui.Hex("#ffffff"), dark)
-	writeButtonVariantVars(b, "solid-danger", solidVT)
+
+	return []namedButtonVariant{
+		{"danger", dangerVT},
+		{"quiet-danger", quietVT},
+		{"solid-danger", solidVT},
+	}
 }
 
-func writeButtonVariantVars(b *strings.Builder, name string, vt design.TactileVariantTokens) {
+func writeDangerButtonColorVars(b *strings.Builder, accent string, dark bool, c design.ColorTokens) {
+	for _, item := range dangerButtonVariants(accent, dark, c) {
+		writeButtonVariantColorVars(b, item.name, item.vt)
+	}
+}
+
+func writeDangerButtonShadowVars(b *strings.Builder, accent string, dark bool, c design.ColorTokens) {
+	for _, item := range dangerButtonVariants(accent, dark, c) {
+		writeButtonVariantShadowVars(b, item.name, item.vt)
+	}
+}
+
+func writeButtonVariantColorVars(b *strings.Builder, name string, vt design.TactileVariantTokens) {
 	if vt.IsText {
 		fmt.Fprintf(b, "  --btn-%s-fg: %s;\n", name, cssColor(vt.Rest.Label))
 		fmt.Fprintf(b, "  --btn-%s-hover-fg: %s;\n", name, cssColor(vt.Hover.Label))
@@ -88,9 +116,9 @@ func writeButtonVariantVars(b *strings.Builder, name string, vt design.TactileVa
 		fmt.Fprintf(b, "  --btn-%s-active-underline: %s;\n", name, cssColor(vt.UnderlinePressed))
 		return
 	}
-	writeButtonStateVars(b, name, "", vt.Rest)
-	writeButtonStateVars(b, name, "hover-", vt.Hover)
-	writeButtonStateVars(b, name, "active-", vt.Pressed)
+	writeButtonStateColorVars(b, name, "", vt.Rest)
+	writeButtonStateColorVars(b, name, "hover-", vt.Hover)
+	writeButtonStateColorVars(b, name, "active-", vt.Pressed)
 	if vt.LabelShadow.A > 0 {
 		fmt.Fprintf(b, "  --btn-%s-text-shadow: 0 -1px 0 %s;\n", name, cssColor(vt.LabelShadow))
 	} else {
@@ -98,12 +126,20 @@ func writeButtonVariantVars(b *strings.Builder, name string, vt design.TactileVa
 	}
 }
 
-func writeButtonStateVars(b *strings.Builder, name, statePrefix string, st design.TactileMaterialState) {
+func writeButtonStateColorVars(b *strings.Builder, name, statePrefix string, st design.TactileMaterialState) {
 	fmt.Fprintf(b, "  --btn-%s-%sfrom: %s;\n", name, statePrefix, cssColor(st.FaceFrom))
 	fmt.Fprintf(b, "  --btn-%s-%sto: %s;\n", name, statePrefix, cssColor(st.FaceTo))
 	fmt.Fprintf(b, "  --btn-%s-%sborder: %s;\n", name, statePrefix, cssColor(st.Edge))
 	fmt.Fprintf(b, "  --btn-%s-%sfg: %s;\n", name, statePrefix, cssColor(st.Label))
-	fmt.Fprintf(b, "  --btn-%s-%sshadow: %s;\n", name, statePrefix, cssButtonShadows(st))
+}
+
+func writeButtonVariantShadowVars(b *strings.Builder, name string, vt design.TactileVariantTokens) {
+	if vt.IsText {
+		return
+	}
+	fmt.Fprintf(b, "  --btn-%s-shadow: %s;\n", name, cssButtonShadows(vt.Rest))
+	fmt.Fprintf(b, "  --btn-%s-hover-shadow: %s;\n", name, cssButtonShadows(vt.Hover))
+	fmt.Fprintf(b, "  --btn-%s-active-shadow: %s;\n", name, cssButtonShadows(vt.Pressed))
 }
 
 func cssButtonShadows(st design.TactileMaterialState) string {
