@@ -220,8 +220,12 @@ sys.stdout.write(json.dumps(out))
 			t.Errorf("bundle %s doc_digest = %s, want %s", name, gotDoc, want.DocDigest)
 		}
 	}
-	if len(ref.Evidence) < 38 {
-		t.Fatalf("expected >= 38 evidence files, got %d", len(ref.Evidence))
+	embeddedEvidence, err := fs.Glob(embedded.ModelsFS(), "models/evidence/*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ref.Evidence) == 0 || len(embeddedEvidence) != len(ref.Evidence) {
+		t.Fatalf("evidence set mismatch: embedded=%d python=%d", len(embeddedEvidence), len(ref.Evidence))
 	}
 	for name, wantDigest := range ref.Evidence {
 		raw, err := fs.ReadFile(embedded.ModelsFS(), "models/evidence/"+name)
