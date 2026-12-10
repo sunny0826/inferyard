@@ -237,11 +237,11 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 			OnClick:        func() { s.handleBenchmarkTaskClick(task, openedSweep) },
 		}
 	}, func(_ float32) {
-		if isLive {
+		collapseReveal(c, "bench-task-progress-"+task.TaskId, isLive, 0, func() {
 			ui.Box(c).FillWidth().Padding(0, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
 				progressBar(c, liveProgress, title).Height(4)
 			})
-		}
+		})
 	})
 }
 
@@ -278,15 +278,25 @@ func (s *viewState) renderBenchmarkTaskTrailing(c *ui.Context, task core.RunTask
 	if taskBackend == "" && engName != "" && (!s.remoteView() || task.Kind == "context_speed") {
 		taskBackend = s.engineComputeBackendByName(engName)
 	}
-	computeBackendBadge(c, taskBackend)
-	if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId) {
-		*openedSweep = true
-		s.openSweepFromHistory(sweepID, false)
+	if core.ComputeBackendLabel(taskBackend) != "" {
+		ui.Box(c.Key("bench-task-backend-" + task.TaskId)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+			computeBackendBadge(c, taskBackend)
+		})
 	}
-	if task.Exclusivity != "" {
-		exclusivityBadge(c, task.Exclusivity)
+	if sweepID != "" {
+		clicked := false
+		ui.Box(c.Key("bench-task-sweep-wrap-" + task.TaskId)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+			clicked = sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId)
+		})
+		if clicked {
+			*openedSweep = true
+			s.openSweepFromHistory(sweepID, false)
+		}
 	}
-	smBadge(c, taskLabelFor(contextLocale(c), task), runTaskStateKind(task), badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
+	collapseExclusivityBadge(c, "bench-task-excl-"+task.TaskId, task.Exclusivity)
+	ui.Box(c.Key("bench-task-status-" + task.TaskId)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+		smBadge(c, taskLabelFor(contextLocale(c), task), runTaskStateKind(task), badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
+	})
 }
 
 func (s *viewState) handleBenchmarkTaskClick(task core.RunTask, openedSweep bool) {

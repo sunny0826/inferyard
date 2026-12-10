@@ -280,7 +280,9 @@ func (s *viewState) renderSweepTableRow(c *ui.Context, rc sweepRowCtx, it core.S
 	var rowFocusEl ui.Element
 
 	vStack(c.Key(fmt.Sprintf("sweep-row-wrap-%s-%d", rc.rec.ID, it.Index)), 0, func() {
-		rowBox := ui.Row(c).FillWidth().AlignItems(pick(rc.layout.compact, ui.Start, ui.Center)).Gap(rc.layout.colGap).Padding(10, rc.layout.padX)
+		rowMinH := max(float32(48), captionLineHeight(c)+28)
+		rowBox := ui.Row(c).FillWidth().MinHeight(rowMinH).AlignItems(pick(rc.layout.compact, ui.Start, ui.Center)).
+			Gap(rc.layout.colGap).Padding(10, rc.layout.padX).Transition(sizeHeightTransition(c))
 		rowBox.Children(func() {
 			rowFocusEl = s.renderSweepRowMainButton(c, rc, rowBox, it, rowIdx, &selected)
 			renderSweepRowToggle(c, rc, it, rowIdx, &selected)
@@ -338,23 +340,23 @@ func (s *viewState) renderSweepRowIdentityCell(c *ui.Context, rc sweepRowCtx, it
 func renderSweepCompactMetrics(c *ui.Context, rec core.SweepRecord, it core.SweepItem, winner bool) {
 	pass := summarizeSweepPassRate(c, it.Metrics)
 	speedStr, memStr := formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec)), formatSweepPeakMemory(it.Metrics)
-	if !pass.hasValue && speedStr == "—" && memStr == "—" {
-		return
-	}
-	hWrap(c, 10, func() {
-		if pass.hasValue {
-			hCenter(c, 5, func() {
-				renderSweepPassRateValue(c, pass)
-				if pass.complete {
-					reportRatioBar(c, pass.ratio, 44, 4, pass.dot)
-				}
-			})
-		}
-		if speedStr != "—" {
-			renderSweepSpeedText(c, rec, it, speedStr, winner, 600)
-		}
-		if memStr != "—" {
-			captionNum(c, memStr).SingleLine()
-		}
+	hasMetrics := pass.hasValue || speedStr != "—" || memStr != "—"
+	collapseReveal(c, fmt.Sprintf("sweep-compact-metrics-%s-%d", rec.ID, it.Index), hasMetrics, 0, func() {
+		hWrap(c, 10, func() {
+			if pass.hasValue {
+				hCenter(c, 5, func() {
+					renderSweepPassRateValue(c, pass)
+					if pass.complete {
+						reportRatioBar(c, pass.ratio, 44, 4, pass.dot)
+					}
+				})
+			}
+			if speedStr != "—" {
+				renderSweepSpeedText(c, rec, it, speedStr, winner, 600)
+			}
+			if memStr != "—" {
+				captionNum(c, memStr).SingleLine()
+			}
+		}).MinHeight(captionLineHeight(c))
 	})
 }

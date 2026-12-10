@@ -262,10 +262,7 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 						modelIconBox(c, s.modelIconHint(itCopy.Request.Model), 20, t.Radius.SM)
 						ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
 							mdlEl = ui.Text(c, itCopy.Request.Model).FontWeight(600).FontSize(t.Type.Caption).
-								TextColor(t.Color.FgPrimary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-							if selected {
-								mdlEl.Bold()
-							}
+								TextColor(pick(selected, stateScale(c, stateActive).Fg, t.Color.FgPrimary)).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 							metaEl = captionNum(c, "· "+metaText).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 						})
 						if pass.hasValue {
@@ -273,8 +270,7 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 						}
 						ui.Text(c, speedText).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(warnScale.Fg).Shrink(0).SingleLine()
 					})
-					mdlWeight := pick(selected, 700, 600)
-					if isElementTextTruncated(c, mdlEl, itCopy.Request.Model, itCopy.Request.Model, t.Type.Caption, mdlWeight) ||
+					if isElementTextTruncated(c, mdlEl, itCopy.Request.Model, itCopy.Request.Model, t.Type.Caption, 600) ||
 						isElementTextTruncated(c, metaEl, "· "+metaText, "· "+metaText, t.Type.Caption, 400) {
 						fullTip := itCopy.Request.Model + " · " + metaText
 						row.Description(fullTip)

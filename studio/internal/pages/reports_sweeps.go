@@ -98,33 +98,41 @@ func (s *viewState) sweepsReportsTabView(c *ui.Context) {
 			return
 		}
 	}
-	if !s.loaded || s.hydrating {
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Card.Padding), materialCard).Children(func() {
-			activitySpinner(c, tr(c, "reports.list.loading"))
-			secondaryCaption(c, tr(c, "reports.list.loading"))
-		})
-		return
-	}
-	if len(s.sweeps) == 0 {
-		var emptyAction func()
-		if (!s.remoteView() && s.newTaskEntryHint() == "") || (s.remoteView() && s.activeNode().Online && !s.busy) {
-			emptyAction = func() { primaryButton(c, tr(c, "sweep.action.start")).OnClick(s.openNewSweepBenchmark) }
+	host := ui.Column(c.Key("reports-sweeps-host")).FillWidth().MinWidth(0).MinHeight(220).Gap(t.Density.Stack).Transition(sizeHeightTransition(c))
+	loading := !s.loaded || s.hydrating
+	showLoading := delayedVisible(c, host, "reports-sweeps-load", loading)
+	host.Children(func() {
+		if loading {
+			if showLoading {
+				applyMaterial(c, ui.Row(c.Key("reports-sweeps-loading")).FillWidth().MinHeight(220).AlignItems(ui.Center).Justify(ui.Center).
+					Gap(t.Density.Row).Padding(t.Card.Padding), materialCard).Children(func() {
+					activitySpinner(c, tr(c, "reports.list.loading"))
+					secondaryCaption(c, tr(c, "reports.list.loading"))
+				})
+			}
+			return
 		}
-		emptyGuideCard(c, emptyGuideOptions{
-			Icon: remixicon.SlidersHorizontal, Title: tr(c, "reports.sweeps.empty_title"),
-			Description: tr(c, "reports.sweeps.empty_description"), Surface: emptyCard, Action: emptyAction,
-		})
-		return
-	}
+		if len(s.sweeps) == 0 {
+			var emptyAction func()
+			if (!s.remoteView() && s.newTaskEntryHint() == "") || (s.remoteView() && s.activeNode().Online && !s.busy) {
+				emptyAction = func() { primaryButton(c, tr(c, "sweep.action.start")).OnClick(s.openNewSweepBenchmark) }
+			}
+			emptyGuideCard(c, emptyGuideOptions{
+				Icon: remixicon.SlidersHorizontal, Title: tr(c, "reports.sweeps.empty_title"),
+				Description: tr(c, "reports.sweeps.empty_description"), Surface: emptyCard, Action: emptyAction,
+			})
+			return
+		}
 
-	multiNode := len(s.nodes.snapshots) > 1 || slices.ContainsFunc(s.sweeps, func(rec core.SweepRecord) bool {
-		return cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID) != core.LocalNodeID
-	})
-	staggerColumn(c, "", t.Density.Stack, func(items *staggerList) {
-		for _, rec := range s.sweeps {
-			recCopy := rec
-			items.item("report-sweep-"+recCopy.ID, func() { s.renderReportSweepCard(c, recCopy, multiNode) })
-		}
+		multiNode := len(s.nodes.snapshots) > 1 || slices.ContainsFunc(s.sweeps, func(rec core.SweepRecord) bool {
+			return cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID) != core.LocalNodeID
+		})
+		staggerColumn(c, "", t.Density.Stack, func(items *staggerList) {
+			for _, rec := range s.sweeps {
+				recCopy := rec
+				items.item("report-sweep-"+recCopy.ID, func() { s.renderReportSweepCard(c, recCopy, multiNode) })
+			}
+		})
 	})
 }
 
@@ -194,8 +202,11 @@ func (s *viewState) reportSweepNodeBadge(c *ui.Context, nodeID string) (string, 
 }
 
 func renderReportSweepCardStats(c *ui.Context, rec core.SweepRecord, done, failed, excluded int) {
+	t := tokens(c)
+	sampleTotal := max(99, len(rec.Items))
+	countsMinW := tabularSampleWidth(c, trf(c, "sweep.result.counts", "done", sampleTotal, "total", sampleTotal, "failed", 99, "excluded", 99), t.Type.Caption, 400)
 	hWrapCenter(c, 4, func() {
-		captionNum(c, trf(c, "sweep.result.counts", "done", done, "total", len(rec.Items), "failed", failed, "excluded", excluded)).MinWidth(0)
+		captionNum(c, trf(c, "sweep.result.counts", "done", done, "total", len(rec.Items), "failed", failed, "excluded", excluded)).MinWidth(countsMinW)
 		hCenter(c, 4, func() {
 			tertiaryCaption(c, "·").Shrink(0)
 			captionNum(c, trf(c, "sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS))).MinWidth(0)

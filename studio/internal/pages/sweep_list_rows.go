@@ -86,6 +86,9 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 				if rec.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(rec) {
 					outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").
 						OnClick(func() { s.continueSweep(rec.ID, false) })
+				} else {
+					sz := squareIconButtonSize(c)
+					ui.Box(c).Size(sz, sz).Shrink(0)
 				}
 			},
 			OnClick: func() { s.openSweep(rec.ID) },
@@ -205,14 +208,14 @@ func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRec
 		wrapTrailing := compactForWidth(c, containerWidth(c, strip, 0), 560)
 		var headEl, subEl ui.Element
 		strip.Children(func() {
-			headEl, subEl = renderSweepActiveTrialRow(c, info, iconR, wrapTrailing)
+			headEl, subEl = renderSweepActiveTrialRow(c, rec.ID, info, iconR, wrapTrailing)
 			progressBar(c, info.liveProgress, info.headingText).Height(3)
 		})
 		attachSweepActiveTrialTooltip(c, strip, info, headEl, subEl)
 	})
 }
 
-func renderSweepActiveTrialRow(c *ui.Context, info sweepActiveTrialInfo, iconR float32, wrapTrailing bool) (ui.Element, ui.Element) {
+func renderSweepActiveTrialRow(c *ui.Context, recID string, info sweepActiveTrialInfo, iconR float32, wrapTrailing bool) (ui.Element, ui.Element) {
 	t := tokens(c)
 	var headEl, subEl ui.Element
 	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -228,12 +231,14 @@ func renderSweepActiveTrialRow(c *ui.Context, info sweepActiveTrialInfo, iconR f
 				})
 			})
 			ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				computeBackendBadge(c, info.taskBackend)
-				if info.exclusivity != "" {
-					exclusivityBadge(c, info.exclusivity)
+				if core.ComputeBackendLabel(info.taskBackend) != "" {
+					ui.Box(c.Key("sweep-trial-backend-" + recID)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+						computeBackendBadge(c, info.taskBackend)
+					})
 				}
-				ui.Box(c).MinWidth(taskStatusBadgeMinWidth(c)).MinHeight(badgeRowMinHeight(c)).Shrink(0).
-					AlignItems(ui.End).Justify(ui.Center).Children(func() {
+				collapseExclusivityBadge(c, "sweep-trial-excl-"+recID, info.exclusivity)
+				ui.Box(c.Key("sweep-trial-status-" + recID)).MinWidth(taskStatusBadgeMinWidth(c)).MinHeight(badgeRowMinHeight(c)).Shrink(0).
+					AlignItems(ui.End).Justify(ui.Center).Transition(siblingPositionTransition(c)).Children(func() {
 					if info.statusLabel != "" {
 						smBadge(c, info.statusLabel, info.statusKind, badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
 					}

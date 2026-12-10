@@ -60,7 +60,7 @@ func (s *viewState) dashboardView(c *ui.Context) {
 		return
 	}
 	if s.newTaskPending {
-		host := ui.Column(c.Key("new-task-pending")).FillWidth().MinHeight(110)
+		host := ui.Column(c.Key("new-task-pending")).FillWidth().MinHeight(240).Transition(sizeHeightTransition(c))
 		show := delayedVisible(c, host, "new-task-pending", true)
 		host.Children(func() {
 			if show {

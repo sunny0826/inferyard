@@ -23,6 +23,7 @@ func appendTruncatedTip(c *ui.Context, tips *[]string, el ui.Element, text strin
 
 func sweepRowIndexCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, width float32, asCell bool) {
 	t, label := tokens(c), fmt.Sprintf("#%d", it.Index+1)
+	winner := sweepIsRecommendedItem(rec, it.Index)
 	box := ui.Row(c).AlignItems(ui.Center).Gap(3).Shrink(0)
 	if asCell {
 		box.Role(ui.RoleCell)
@@ -31,14 +32,20 @@ func sweepRowIndexCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, w
 		box.Width(width)
 	}
 	box.Children(func() {
-		if sweepIsRecommendedItem(rec, it.Index) {
-			scale := stateScale(c, stateSuccess)
-			components.Icon(c, kubai.Star).Size(11, 11).TextColor(scale.Fg).Shrink(0).Role(ui.RoleNone)
-			ui.Text(c, label).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
-			return
-		}
-		ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").
-			TextColor(pick(it.Status == core.SweepItemExcluded, t.Color.FgTertiary, t.Color.FgSecondary)).SingleLine()
+		scale := stateScale(c, stateSuccess)
+		ui.Box(c).Size(11, 11).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if winner {
+				components.Icon(c, kubai.Star).Size(11, 11).TextColor(scale.Fg).Role(ui.RoleNone)
+			}
+		})
+		ui.Box(c).MinWidth(boldStableWidth(c, label, t.Type.Caption)).Shrink(0).Children(func() {
+			if winner {
+				ui.Text(c, label).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
+				return
+			}
+			ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").
+				TextColor(pick(it.Status == core.SweepItemExcluded, t.Color.FgTertiary, t.Color.FgSecondary)).SingleLine()
+		})
 	})
 }
 
@@ -106,15 +113,20 @@ func renderSweepSpeedText(c *ui.Context, rec core.SweepRecord, it core.SweepItem
 
 func renderSweepRowPassCell(c *ui.Context, it core.SweepItem, width float32) {
 	pass := summarizeSweepPassRate(c, it.Metrics)
-	ui.Column(c).Role(ui.RoleCell).Width(width).Shrink(0).MinWidth(0).Gap(4).Children(func() {
-		if !pass.hasValue {
-			tertiaryCaption(c, "—")
-			return
-		}
-		hRow(c, 5, func() { renderSweepPassRateValue(c, pass) }).MinWidth(0)
-		if pass.complete {
-			miniProgressBar(c, pass.ratio, pass.dot, 92)
-		}
+	lineH := captionLineHeight(c)
+	ui.Column(c).Role(ui.RoleCell).Width(width).MinHeight(lineH + 8).Shrink(0).MinWidth(0).Gap(4).Justify(ui.Center).Children(func() {
+		ui.Row(c).MinHeight(lineH).MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
+			if !pass.hasValue {
+				tertiaryCaption(c, "—").SingleLine()
+				return
+			}
+			renderSweepPassRateValue(c, pass)
+		})
+		ui.Box(c).FillWidth().Height(4).Children(func() {
+			if pass.hasValue && pass.complete {
+				miniProgressBar(c, pass.ratio, pass.dot, 92)
+			}
+		})
 	})
 }
 

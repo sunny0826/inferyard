@@ -162,57 +162,53 @@ func (s *viewState) reportView(c *ui.Context) {
 	if report == nil {
 		return
 	}
-	if report.loading {
-		reportLoadingView(c, report.reference)
-		return
-	}
-	if report.failure != nil {
-		errorRecoveryBanner(c, report.failure, func() {
-			refreshIconButton(c, tr(c, "reports.detail.retry_read"), false).OnClick(s.retryOpenedReport)
-		})
-		return
-	}
-	if len(report.index.Runs) == 0 {
-		emptyGuideCard(c, emptyGuideOptions{Icon: remixicon.FileText, Title: tr(c, "reports.detail.empty_runs"), Surface: emptyCard})
-		return
-	}
-	report.run = clampReportRunIndex(report.index, report.run)
-	var facets reportBatchFacets
-	if len(report.index.Runs) > 1 {
-		facets = analyzeReportBatch(report.index.Runs)
-	}
-	sweepID := s.findSweepIDForOpenedReport()
-	s.reportHeaderCard(c, report, facets, sweepID)
-	if s.openedReport == nil {
-		return
-	}
-	if len(report.index.Runs) > 1 {
-		report.batchOverviewView(c, facets)
-		sweepID = s.findSweepIDForOpenedReport()
-	}
-	run := report.index.Runs[report.run]
-	reportMetrics(c, run)
-	s.reportSVGSection(c, report, run)
-	reportTelemetryBand(c, run)
-	report.categoryView(c, run)
-	reportSummaryGrid(c,
-		func(c *ui.Context) { reportProfileView(c, run) },
-		func(c *ui.Context) { s.reportSourceView(c, report, run, sweepID) },
-	)
-	if s.openedReport == nil {
-		return
-	}
-	report.requestView(c, run)
-	s.reportCaseDrawer(c, report, run)
-}
-
-func reportLoadingView(c *ui.Context, reference string) {
-	host := ui.Column(c.Key("report-loading-" + reference)).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
-	show := delayedVisible(c, host, "report-load", true)
+	host := ui.Column(c.Key("report-view-" + report.reference)).FillWidth().MinWidth(0).MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
+	showLoading := delayedVisible(c, host, "report-load", report.loading)
 	host.Children(func() {
-		if show {
-			pageLoadingSkeleton(c)
+		if report.loading {
+			if showLoading {
+				pageLoadingSkeleton(c)
+			}
+			return
 		}
+		if report.failure != nil {
+			errorRecoveryBanner(c, report.failure, func() {
+				refreshIconButton(c, tr(c, "reports.detail.retry_read"), false).OnClick(s.retryOpenedReport)
+			})
+			return
+		}
+		if len(report.index.Runs) == 0 {
+			emptyGuideCard(c, emptyGuideOptions{Icon: remixicon.FileText, Title: tr(c, "reports.detail.empty_runs"), Surface: emptyCard})
+			return
+		}
+		report.run = clampReportRunIndex(report.index, report.run)
+		var facets reportBatchFacets
+		if len(report.index.Runs) > 1 {
+			facets = analyzeReportBatch(report.index.Runs)
+		}
+		sweepID := s.findSweepIDForOpenedReport()
+		s.reportHeaderCard(c, report, facets, sweepID)
+		if s.openedReport == nil {
+			return
+		}
+		if len(report.index.Runs) > 1 {
+			report.batchOverviewView(c, facets)
+			sweepID = s.findSweepIDForOpenedReport()
+		}
+		run := report.index.Runs[report.run]
+		reportMetrics(c, run)
+		s.reportSVGSection(c, report, run)
+		reportTelemetryBand(c, run)
+		report.categoryView(c, run)
+		reportSummaryGrid(c,
+			func(c *ui.Context) { reportProfileView(c, run) },
+			func(c *ui.Context) { s.reportSourceView(c, report, run, sweepID) },
+		)
+		if s.openedReport == nil {
+			return
+		}
+		report.requestView(c, run)
+		s.reportCaseDrawer(c, report, run)
 	})
 }
 
@@ -234,23 +230,41 @@ func (s *viewState) reportHeaderBadges(c *ui.Context, report *reportViewState, r
 	t, engineName := tokens(c), reportRunEngine(run)
 	hWrapCenter(c, t.Density.Row, func() {
 		if run.Facets.BundleLabel != "" {
-			smBadge(c, reportText(run.Facets.BundleLabel), stateNeutral, badgeOutline)
+			ui.Box(c.Key("report-hdr-bundle")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+				smBadge(c, reportText(run.Facets.BundleLabel), stateNeutral, badgeOutline)
+			})
 		}
 		if engineName != "" {
-			s.enginePill(c, engineName)
+			ui.Box(c.Key("report-hdr-engine")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+				s.enginePill(c, engineName)
+			})
 		}
-		computeBackendBadge(c, run.Profile.Engine.Backend)
+		if core.ComputeBackendLabel(run.Profile.Engine.Backend) != "" {
+			ui.Box(c.Key("report-hdr-backend")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+				computeBackendBadge(c, run.Profile.Engine.Backend)
+			})
+		}
 		if run.Summary.StopReason != "" {
-			smBadge(c, stopReasonLabelFor(c, run.Summary.StopReason), stopReasonStateKind(run.Summary.StopReason), badgeDot)
+			ui.Box(c.Key("report-hdr-stop")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+				smBadge(c, stopReasonLabelFor(c, run.Summary.StopReason), stopReasonStateKind(run.Summary.StopReason), badgeDot)
+			})
 		}
 		if run.Diagnostic {
-			smBadge(c, tr(c, "reports.detail.diagnostic_badge"), stateWarning, badgeSoft)
+			ui.Box(c.Key("report-hdr-diag")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+				smBadge(c, tr(c, "reports.detail.diagnostic_badge"), stateWarning, badgeSoft)
+			})
 		}
-		if sweepID != "" && sweepHistoryBadgeClicked(c, "report-detail-sweep-"+report.reference) {
-			s.openSweepFromReports(sweepID, report.reference)
-			return
+		if sweepID != "" {
+			clicked := false
+			ui.Box(c.Key("report-hdr-sweep")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+				clicked = sweepHistoryBadgeClicked(c, "report-detail-sweep-"+report.reference)
+			})
+			if clicked {
+				s.openSweepFromReports(sweepID, report.reference)
+				return
+			}
 		}
-		exclusivityBadge(c, s.reportExclusivity(report.reference))
+		collapseExclusivityBadge(c, "report-hdr-excl-"+report.reference, s.reportExclusivity(report.reference))
 	}).MinHeight(badgeRowMinHeight(c))
 }
 

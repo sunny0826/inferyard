@@ -339,7 +339,7 @@ func reportSVGCasePicker(c *ui.Context, report *reportViewState, outputs []core.
 		}
 		current := outputs[report.svgIndex].CaseID
 		var curEl ui.Element
-		picker.Trigger.MinWidth(140).MaxWidth(280).MaxWidthPercent(100).Label(pickerLabel).Value(current).Children(func() {
+		picker.Trigger.Width(220).MaxWidthPercent(100).Label(pickerLabel).Value(current).Children(func() {
 			curEl = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 		})
 		tooltipOnParentIfTruncated(c, picker.Trigger, curEl, current, t.Type.Caption, 400)

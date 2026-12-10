@@ -65,7 +65,7 @@ func (s *viewState) detailTaskHeaderCard(c *ui.Context, t core.RunTask) bool {
 				hWrapCenter(c, tok.Density.Row, func() {
 					heading(c, benchmarkTaskTitle(c, t), 2)
 					locLabel := taskLabelFor(contextLocale(c), t)
-					pill := ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(tok.Density.Tight).
+					pill := ui.Row(c).MinWidth(taskStatusBadgeMinWidth(c)).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Justify(ui.Center).Gap(tok.Density.Tight).
 						Padding(tok.Density.Tight, tok.Density.Row).Radius(tok.Radius.Full).
 						Background(scale.SubtleBg).Border(1, ui.Color{}).Label(locLabel)
 					if c.Preferences().HighContrast {
@@ -110,37 +110,37 @@ func (s *viewState) detailView(c *ui.Context) {
 	if s.detailError != nil && s.detail == nil {
 		return
 	}
-	if s.detail == nil {
-		host := ui.Column(c.Key("detail-loading-" + s.detailID)).FillWidth().Gap(tok.Density.Section)
-		show := delayedVisible(c, host, "detail-load", true)
-		host.Children(func() {
-			if show {
+	host := ui.Column(c.Key("detail-view-" + s.detailID)).FillWidth().MinWidth(0).MinHeight(360).Gap(tok.Density.Section).Transition(sizeHeightTransition(c))
+	showLoading := delayedVisible(c, host, "detail-load", s.detail == nil)
+	host.Children(func() {
+		if s.detail == nil {
+			if showLoading {
 				detailLoadingSkeleton(c)
 			}
-		})
-		return
-	}
-	d := s.detail
-	s.syncViewedDetailTask(d.Task.TaskId)
-	t := s.effectiveLiveTask(s.enrichTaskForDisplay(d.Task))
-	if s.detailTaskHeaderCard(c, t) {
-		if s.remoteView() {
-			s.cancelRemoteTaskByID(t.TaskId)
 			return
 		}
-		if s.task.stage != "" {
-			s.newBenchmarkWithSelection(s.engine, s.model)
-			return
+		d := s.detail
+		s.syncViewedDetailTask(d.Task.TaskId)
+		t := s.effectiveLiveTask(s.enrichTaskForDisplay(d.Task))
+		if s.detailTaskHeaderCard(c, t) {
+			if s.remoteView() {
+				s.cancelRemoteTaskByID(t.TaskId)
+				return
+			}
+			if s.task.stage != "" {
+				s.newBenchmarkWithSelection(s.engine, s.model)
+				return
+			}
+			id := t.TaskId
+			s.work(func() (string, *core.ApiError) {
+				_, e := s.cancelRunTask(id)
+				return l10n.TR("dashboard.toast.cancel_requested"), e
+			})
 		}
-		id := t.TaskId
-		s.work(func() (string, *core.ApiError) {
-			_, e := s.cancelRunTask(id)
-			return l10n.TR("dashboard.toast.cancel_requested"), e
-		})
-	}
-	s.detailProgressCard(c, d)
-	s.resourceViewForTask(c, d.Task, d.Resources)
-	s.detailCaseDrawer(c, d)
+		s.detailProgressCard(c, d)
+		s.resourceViewForTask(c, d.Task, d.Resources)
+		s.detailCaseDrawer(c, d)
+	})
 }
 
 func (s *viewState) activeRunDetailSnapshot() *core.RunTaskDetail {

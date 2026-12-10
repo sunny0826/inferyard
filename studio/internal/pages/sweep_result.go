@@ -330,7 +330,9 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 						Size: 16, Grid: 5, Color: stateColor(c, stateActive), Decorative: true,
 					})
 					prettyText(c, progLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
-					ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateActive)).Shrink(0).SingleLine()
+					ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Caption, 700)).Shrink(0).Justify(ui.End).Children(func() {
+						ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateActive)).SingleLine()
+					})
 				})
 				progressBar(c, float64(finished)/float64(total), progLabel)
 			})

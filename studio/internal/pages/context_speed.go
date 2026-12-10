@@ -283,13 +283,15 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 					hWrapCenter(c, t.Density.Row, func() {
 						balancedText(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
 						computeBackendBadge(c, s.speedTaskBackend(r))
-						smBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeDot)
+						smBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeDot).MinWidth(speedStageBadgeMinWidth(c))
 					})
 					hWrapCenter(c, t.Density.Row, func() {
 						captionNum(c, inferyard.ContextSpeedBundleID+" · "+r.id)
 						if r.budget > 0 {
-							tertiaryCaption(c, "·").Shrink(0).SingleLine()
-							captionNum(c, trf(c, "speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).Shrink(0).SingleLine()
+							ui.Row(c.Key("speed-time-budget-" + r.id)).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+								tertiaryCaption(c, "·").Shrink(0).SingleLine()
+								captionNum(c, trf(c, "speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).Shrink(0).SingleLine()
+							})
 						}
 					})
 				})
@@ -411,6 +413,14 @@ func speedMissingLabels(loc string, c inferyard.SpeedColumns) string {
 		}
 	}
 	return strings.Join(missing, l10n.T(loc, "common.semicolon_separator"))
+}
+
+func speedStageBadgeMinWidth(c *ui.Context) float32 {
+	labels := make([]string, len(speedStageKeys))
+	for i, k := range speedStageKeys {
+		labels[i] = tr(c, k)
+	}
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight, labels...)
 }
 
 func speedStageKind(stage speedStage) stateKind {

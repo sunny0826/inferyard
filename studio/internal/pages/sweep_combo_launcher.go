@@ -177,6 +177,10 @@ func (s *viewState) sweepComboBlockReason() string {
 type sweepComboPreviewCache struct{ plan *core.SweepComboPlan }
 
 func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
+	return s.sweepModeSwitchWithParams(c, nil)
+}
+
+func (s *viewState) sweepModeSwitchWithParams(c *ui.Context, paramsBody func()) bool {
 	if s.speed == nil || !s.speed.sweep {
 		return false
 	}
@@ -201,20 +205,27 @@ func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
 				panel := ui.Column(c.Key("sweep-mode-panel-0")).FillWidth().Gap(t.Density.CardGap).Padding(t.Density.CardGap, 0, 0, 0)
 				swap.Enter(c, panel)
 				panel.Children(func() { s.sweepComboSelection(c) })
+			} else if paramsBody != nil {
+				panel := ui.Column(c.Key("sweep-mode-panel-1")).FillWidth().Gap(t.Density.CardGap).Padding(t.Density.CardGap, 0, 0, 0)
+				swap.Enter(c, panel)
+				panel.Children(paramsBody)
 			}
 		})
 	})
-	return l.mode == sweepModeCombo
+	return l.mode == sweepModeCombo || paramsBody != nil
 }
 
 func renderSweepComboPickerCard[T any](c *ui.Context, cardKey, searchKey, barKey, title string, icon func() *ui.SVG, items []T, picked int, sel map[string]bool, nameFn func(T) string, matchFn func(T, string) bool, renderRow func(T, *bool)) {
 	t := tokens(c)
 	card := sweepSectionFrame(c, cardKey).Role(ui.RoleGroup).Label(title)
 	search := ui.Local(card, searchKey, func() selectSearchState { return selectSearchState{} })
+	countMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", len(items), len(items)), c.Theme().Rem(.86), 400) + t.Density.Row*2 + 2
 	card.Children(func() {
 		sweepSectionHeader(c, title,
 			func() { components.Icon(c, icon).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
-			func() { smBadge(c, fmt.Sprintf("%d / %d", picked, len(items)), stateNeutral, badgeSoft) })
+			func() {
+				smBadge(c, fmt.Sprintf("%d / %d", picked, len(items)), stateNeutral, badgeSoft).MinWidth(countMinW)
+			})
 		cardDivider(c)
 		multiSelectFilterToolbar(c, barKey, title, &search.query, len(items), picked == len(items), picked == 0,
 			func() {
@@ -226,7 +237,7 @@ func renderSweepComboPickerCard[T any](c *ui.Context, cardKey, searchKey, barKey
 			},
 			func() { clear(sel) })
 		matched := 0
-		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(196).Children(func() {
+		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().Height(196).Children(func() {
 			vStack(c, t.Density.Tight, func() {
 				for _, item := range items {
 					if !matchFn(item, search.query) {
