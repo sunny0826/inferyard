@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"inferyard/studio/internal/evidence"
+	"inferyard/internal/evidence"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )

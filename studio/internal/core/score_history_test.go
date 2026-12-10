@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/studio/internal/evidence"
+	"inferyard/internal/evidence"
 )
 
 func writeFinishedRun(t *testing.T, root, reason string) {

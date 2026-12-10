@@ -1,0 +1,278 @@
+package evidence
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"unicode/utf8"
+
+	"inferyard/internal/contracts/canonicaljson"
+)
+
+type jsonlCacheEntry struct {
+	records []map[string]any
+	tails   []string
+}
+
+// TrialReads caches single-pass file reads, hashes, byte sizes, JSON documents, and JSONL streams.
+type TrialReads struct {
+	root         string
+	manifest     map[string]any
+	documents    map[string]any
+	hashes       map[string]string
+	sizes        map[string]int64
+	errors       map[string]error
+	recordErrors map[string]error
+	logs         map[string]jsonlCacheEntry
+}
+
+// NewTrialReads initializes a TrialReads cache rooted at root and pre-reads manifest.json if present.
+func NewTrialReads(root string) (*TrialReads, error) {
+	resolved, err := resolveExistingBase(root)
+	if err != nil {
+		return nil, NewEvidenceError("run_evidence_missing")
+	}
+	r := &TrialReads{
+		root:         resolved,
+		documents:    map[string]any{},
+		hashes:       map[string]string{},
+		sizes:        map[string]int64{},
+		errors:       map[string]error{},
+		recordErrors: map[string]error{},
+		logs:         map[string]jsonlCacheEntry{},
+	}
+	if ok, err := r.Exists("manifest.json"); err == nil && ok {
+		raw := r.JSON("manifest.json")
+		if m, ok := asMap(raw); ok {
+			r.manifest = m
+		} else if r.errors["manifest.json"] == nil {
+			r.errors["manifest.json"] = NewEvidenceError("invalid_manifest")
+		}
+	} else if err != nil {
+		r.errors["manifest.json"] = err
+	}
+	return r, nil
+}
+
+func (r *TrialReads) Root() string              { return r.root }
+func (r *TrialReads) Manifest() map[string]any  { return r.manifest }
+func (r *TrialReads) Hashes() map[string]string { return r.hashes }
+func (r *TrialReads) Sizes() map[string]int64   { return r.sizes }
+func (r *TrialReads) Errors() map[string]error  { return r.errors }
+
+// Exists reports whether name exists under root (rejecting unsafe paths and symlinks).
+func (r *TrialReads) Exists(name string) (bool, error) {
+	p, err := LocalFile(r.root, name)
+	if err != nil {
+		return false, err
+	}
+	_, statErr := os.Lstat(p)
+	if os.IsNotExist(statErr) {
+		return false, nil
+	}
+	return statErr == nil, statErr
+}
+
+// Bytes reads raw bytes of name and records its SHA-256 hash and length.
+func (r *TrialReads) Bytes(name string) ([]byte, error) {
+	p, err := LocalFile(r.root, name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, NewEvidenceError("invalid_original_evidence")
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, NewEvidenceError("invalid_original_evidence")
+	}
+	r.hashes[name] = SHA256Bytes(raw)
+	r.sizes[name] = int64(len(raw))
+	return raw, nil
+}
+
+// JSON reads and caches a strict JSON file, recording parse/IO errors in r.errors.
+func (r *TrialReads) JSON(name string) any {
+	if doc, cached := r.documents[name]; cached {
+		return doc
+	}
+	p, err := LocalFile(r.root, name)
+	if err != nil {
+		r.documents[name] = nil
+		r.errors[name] = err
+		return nil
+	}
+	info, err := os.Lstat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		r.documents[name] = nil
+		r.errors[name] = NewEvidenceError("invalid_json_evidence")
+		return nil
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		r.documents[name] = nil
+		r.errors[name] = NewEvidenceError("invalid_json_evidence")
+		return nil
+	}
+	r.hashes[name] = SHA256Bytes(raw)
+	r.sizes[name] = int64(len(raw))
+	if !utf8.Valid(raw) {
+		r.documents[name] = nil
+		r.errors[name] = NewEvidenceError("invalid_json_evidence")
+		return nil
+	}
+	val, err := canonicaljson.ParseStrict(raw)
+	if err != nil {
+		r.documents[name] = nil
+		r.errors[name] = NewEvidenceError("invalid_json_evidence")
+		return nil
+	}
+	r.documents[name] = val
+	return val
+}
+
+// CheckedJSON returns the parsed JSON document or any cached read/parse error.
+func (r *TrialReads) CheckedJSON(name string) (any, error) {
+	val := r.JSON(name)
+	if err := r.errors[name]; err != nil {
+		return nil, err
+	}
+	return val, nil
+}
+
+// CheckedJSONObject returns the parsed JSON object or an EvidenceError.
+func (r *TrialReads) CheckedJSONObject(name string) (map[string]any, error) {
+	val, err := r.CheckedJSON(name)
+	if err != nil {
+		return nil, err
+	}
+	obj, ok := asMap(val)
+	if !ok {
+		return nil, NewEvidenceError("invalid_json_evidence")
+	}
+	return obj, nil
+}
+
+// JSONL reads and caches newline-delimited JSON objects while computing exact file digest and size.
+func (r *TrialReads) JSONL(name string) ([]map[string]any, []string) {
+	if entry, cached := r.logs[name]; cached {
+		return entry.records, append([]string(nil), entry.tails...)
+	}
+	p, err := LocalFile(r.root, name)
+	if err != nil {
+		r.errors[name] = err
+		return nil, nil
+	}
+	info, err := os.Lstat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+		return nil, nil
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+		return nil, nil
+	}
+	defer f.Close()
+
+	records := []map[string]any{}
+	var tails []string
+	h := sha256.New()
+	var size int64
+	reader := bufio.NewReader(f)
+	for {
+		line, rErr := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			_, _ = h.Write(line)
+			if line[len(line)-1] != '\n' {
+				tails = append(tails, fmt.Sprintf("truncated_tail_at_byte:%d", size))
+			} else if !utf8.Valid(line) {
+				if r.recordErrors[name] == nil {
+					r.recordErrors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+				}
+				r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+			} else if parsed, pErr := canonicaljson.ParseStrict(line); pErr != nil {
+				if r.recordErrors[name] == nil {
+					r.recordErrors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+				}
+				r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+			} else if obj, ok := asMap(parsed); !ok {
+				if r.recordErrors[name] == nil {
+					r.recordErrors[name] = NewEvidenceError("invalid_jsonl_record")
+				}
+				r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+			} else {
+				records = append(records, obj)
+			}
+			size += int64(len(line))
+		}
+		if rErr == io.EOF {
+			break
+		}
+		if rErr != nil {
+			r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+			return records, tails
+		}
+	}
+	r.hashes[name] = hex.EncodeToString(h.Sum(nil))
+	r.sizes[name] = size
+	r.logs[name] = jsonlCacheEntry{records: records, tails: tails}
+	return records, append([]string(nil), tails...)
+}
+
+// CheckedJSONL returns parsed JSONL records and tail notes, or the first recorded error.
+func (r *TrialReads) CheckedJSONL(name string) ([]map[string]any, []string, error) {
+	records, tails := r.JSONL(name)
+	if err := r.errors[name]; err != nil {
+		if recErr := r.recordErrors[name]; recErr != nil {
+			return nil, nil, recErr
+		}
+		return nil, nil, err
+	}
+	return records, tails, nil
+}
+
+func (r *TrialReads) observedMap() map[string]observedFile {
+	out := make(map[string]observedFile, len(r.hashes))
+	for name, digest := range r.hashes {
+		out[name] = observedFile{Bytes: r.sizes[name], SHA256: digest}
+	}
+	return out
+}
+
+// CheckInputErrors returns the first cached error on non-sidecar files.
+func (r *TrialReads) CheckInputErrors() error {
+	keys := make([]string, 0, len(r.errors))
+	for k := range r.errors {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, name := range keys {
+		if !Sidecars[name] {
+			return r.errors[name]
+		}
+	}
+	return nil
+}
+
+// Preload populates the single-read cache for common v1 observations and logs.
+func (r *TrialReads) Preload(manifestFiles map[string]any) {
+	for _, name := range []string{
+		"identity.json", "environment.start.json", "environment.end.json",
+		"service.props.json", "collector.json", "token-budgets.json", "token-budgets.v2.json",
+	} {
+		if _, ok := manifestFiles[name]; ok {
+			r.JSON(name)
+		}
+	}
+	for _, name := range []string{"environment.jsonl", "schedule.jsonl", "external-cpu.jsonl"} {
+		if _, ok := manifestFiles[name]; ok {
+			r.JSONL(name)
+		}
+	}
+}

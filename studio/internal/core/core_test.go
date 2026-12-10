@@ -148,37 +148,40 @@ func TestReportCreationAndResumeValidation(t *testing.T) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
-		dir := args[len(args)-1]
-		mustMkdir(t, dir)
-		writeStudioReport(t, dir, "fixture-run", args[2])
+		t.Fatalf("unexpected CLI invocation during pure-Go CreateReport: %v", args)
 		return result(0), nil
 	})
 	ws := t.TempDir()
 	root := filepath.Join(ws, "results")
 	run := filepath.Join(root, "run")
-	for _, name := range []string{"inputs.json", "events.jsonl"} {
-		raw, e := os.ReadFile(filepath.Join("../evidence/testdata/run", name))
-		must(t, e)
-		mustWriteFile(t, filepath.Join(run, name), raw, 0o600)
+	entries, dirErr := os.ReadDir("../../../internal/reporting/testdata/sealed_run")
+	must(t, dirErr)
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join("../../../internal/reporting/testdata/sealed_run", ent.Name()))
+		must(t, readErr)
+		mustWriteFile(t, filepath.Join(run, ent.Name()), raw, 0o600)
 	}
 	s.settings.WorkspaceRoot = &ws
-	if _, e := s.Resume(ResumeRunRequest{FromRun: run}); e == nil || e.Details["reason"] != "not_resumable" {
-		t.Fatal(e)
+	if _, apiErr := s.Resume(ResumeRunRequest{FromRun: run}); apiErr == nil || apiErr.Details["reason"] != "not_resumable" {
+		t.Fatal(apiErr)
 	}
-	if _, e := s.CreateReport(CreateReportRequest{[]string{run, run}}); e == nil || e.Code != "invalid_request" {
-		t.Fatal(e)
+	if _, apiErr := s.CreateReport(CreateReportRequest{[]string{run, run}}); apiErr == nil || apiErr.Code != "invalid_request" {
+		t.Fatal(apiErr)
 	}
-	r, e := s.CreateReport(CreateReportRequest{[]string{run}})
-	mustAPI(t, e)
-	if r.RunIds[0] != "fixture-run" || str(r.RunPaths[0]) != mustResolve(t, root, run) {
+	r, apiErr := s.CreateReport(CreateReportRequest{[]string{run}})
+	mustAPI(t, apiErr)
+	if r.RunIds[0] != "sealed_run" || str(r.RunPaths[0]) != mustResolve(t, root, run) {
 		t.Fatal(r)
 	}
-	if r2, e := s.CreateReport(CreateReportRequest{[]string{run}}); e != nil || r2.ReportId == r.ReportId {
-		t.Fatal(r2, e)
+	if r2, apiErr2 := s.CreateReport(CreateReportRequest{[]string{run}}); apiErr2 != nil || r2.ReportId == r.ReportId {
+		t.Fatal(r2, apiErr2)
 	}
 	_ = os.RemoveAll(run)
-	if _, rs, e := s.Reports(); e != nil || len(rs) != 2 || rs[0].RunPaths[0] != nil {
-		t.Fatal(rs, e)
+	if _, rs, apiErr3 := s.Reports(); apiErr3 != nil || len(rs) != 2 || rs[0].RunPaths[0] != nil {
+		t.Fatal(rs, apiErr3)
 	}
 }
 
