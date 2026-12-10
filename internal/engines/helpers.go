@@ -324,13 +324,6 @@ func pickVenvPython(
 			prefParentClean := filepath.Clean(prefParentRaw)
 			if allowedParents[prefParentClean] {
 				addCand(filepath.Join(prefParentClean, prefBase))
-			} else if prefRes, ok := safeResolve(prefParentRaw); ok {
-				for _, item := range search {
-					if itemRes, ok2 := safeResolve(item.dir); ok2 && itemRes == prefRes {
-						addCand(filepath.Join(item.dir, prefBase))
-						break
-					}
-				}
 			}
 		}
 	}

@@ -163,6 +163,35 @@ func TestW2bEngineSharedVenvAndBackslashOutCLIParity(t *testing.T) {
 		t.Errorf("expected executable=%q in detect output: %s", polyExe3, gdOut)
 	}
 
+	// 1b2. When .venv symlinks to sibling venv and --extra-path points to venv/bin/python3,
+	// both Go and Python search .venv first without aliasing venv/bin as preferred for .venv.
+	sibDist := filepath.Join(tmp, "polystrata-sib")
+	_ = os.MkdirAll(filepath.Join(sibDist, "serve"), 0o755)
+	_ = os.MkdirAll(filepath.Join(sibDist, "engine-poly"), 0o755)
+	_ = os.MkdirAll(filepath.Join(sibDist, "venv", "bin"), 0o755)
+	_ = os.WriteFile(filepath.Join(sibDist, "serve", "server.py"), []byte("# server\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(sibDist, "setup.py"), []byte("# setup\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(sibDist, "engine-poly", "strata-poly"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(sibDist, "venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(sibDist, "venv", "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(sibDist, "venv", "bin", "python3"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	if err := os.Symlink("venv", filepath.Join(sibDist, ".venv")); err != nil {
+		t.Fatalf("symlink .venv -> venv: %v", err)
+	}
+	sibExe3 := filepath.Join(sibDist, "venv", "bin", "python3")
+	gsCode, gsOut, gsErr := runCLI(t, root, detectEnv, goBin, "engine", "detect", "--extra-path", sibExe3)
+	psCode, psOut, psErr := runW2bPythonCLI(t, root, detectEnv, "engine", "detect", "--extra-path", sibExe3)
+	if gsCode != 0 || psCode != 0 {
+		t.Fatalf("detect sibling .venv->venv codes: go=%d (%s) py=%d (%s)", gsCode, gsErr, psCode, psErr)
+	}
+	if canonicalizeJSON(t, "go detect sib", gsOut) != canonicalizeJSON(t, "py detect sib", psOut) {
+		t.Errorf("detect sibling .venv->venv mismatch:\nGO: %s\nPY: %s", gsOut, psOut)
+	}
+	wantSibExe := filepath.Join(sibDist, ".venv", "bin", "python")
+	if !strings.Contains(string(gsOut), `"executable":"`+wantSibExe+`"`) {
+		t.Errorf("expected executable=%q in sibling detect output: %s", wantSibExe, gsOut)
+	}
+
 	// 1c. engine init-installation with "/./" segment in --executable.
 	plainDist := filepath.Join(tmp, "polystrata-plain")
 	_ = os.MkdirAll(filepath.Join(plainDist, "serve"), 0o755)
