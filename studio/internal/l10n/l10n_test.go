@@ -15,8 +15,6 @@ import (
 	"strings"
 	"testing"
 	"unicode"
-
-	mygoi18n "github.com/egoist/mygo/i18n"
 )
 
 var placeholderPattern = regexp.MustCompile(`\{([a-zA-Z0-9_]+)(?:,|\})`)
@@ -62,10 +60,10 @@ func TestCatalogKeyAndPlaceholderParity(t *testing.T) {
 		if strings.TrimSpace(zhVal) == "" {
 			t.Errorf("empty zh-Hans translation for key %q", k)
 		}
-		if _, err := mygoi18n.ParseMessage(enVal); err != nil {
+		if err := ValidateMessage(enVal); err != nil {
 			t.Errorf("invalid ICU message in en for %q: %v", k, err)
 		}
-		if _, err := mygoi18n.ParseMessage(zhVal); err != nil {
+		if err := ValidateMessage(zhVal); err != nil {
 			t.Errorf("invalid ICU message in zh-Hans for %q: %v", k, err)
 		}
 		enPH := extractPlaceholders(enVal)

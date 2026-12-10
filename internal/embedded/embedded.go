@@ -1,0 +1,173 @@
+package embedded
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	rootassets "inferyard"
+)
+
+const (
+	dataPrefix       = "cli/src/inferyard/data"
+	mlxDiagnosticRel = "engine_fit/mlx_server.py"
+	mlxFormalRel     = "local_engine/mlx_server.py"
+)
+
+// MLXMaterialized describes the extracted dual MLX adapter script layout on disk.
+type MLXMaterialized struct {
+	RootDir          string
+	DiagnosticPath   string
+	FormalPath       string
+	DiagnosticSHA256 string
+	FormalSHA256     string
+	BundleSHA256     string
+}
+
+func BenchmarksFS() fs.FS { return rootassets.BenchmarksFS }
+func ModelsFS() fs.FS     { return rootassets.ModelsFS }
+func SchemasFS() fs.FS    { return rootassets.SchemasFS }
+
+// DataFS returns a view rooted at the runtime data assets directory
+// (engine_fit/, local_engine/, methods.json, metrics.json, community/).
+func DataFS() fs.FS {
+	sub, err := fs.Sub(rootassets.DataFS, dataPrefix)
+	if err != nil {
+		panic(fmt.Sprintf("embedded: data subdir %s missing: %v", dataPrefix, err))
+	}
+	return sub
+}
+
+// MLXScriptBytes returns the embedded bytes for both MLX adapter scripts.
+func MLXScriptBytes() (diagnostic, formal []byte, err error) {
+	data := DataFS()
+	diagnostic, err = fs.ReadFile(data, mlxDiagnosticRel)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read embedded diagnostic mlx script: %w", err)
+	}
+	formal, err = fs.ReadFile(data, mlxFormalRel)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read embedded formal mlx script: %w", err)
+	}
+	return diagnostic, formal, nil
+}
+
+// MaterializeMLX atomically writes both MLX scripts under a content-addressed directory
+// preserving the relative layout required by local_engine/mlx_server.py.
+func MaterializeMLX(stateDir string) (MLXMaterialized, error) {
+	if strings.TrimSpace(stateDir) == "" {
+		return MLXMaterialized{}, fmt.Errorf("state directory is required")
+	}
+	diagBytes, formalBytes, err := MLXScriptBytes()
+	if err != nil {
+		return MLXMaterialized{}, err
+	}
+	diagSum := sha256Hex(diagBytes)
+	formalSum := sha256Hex(formalBytes)
+	bundleSum := sha256Hex([]byte(diagSum + ":" + formalSum))
+
+	rootDir := filepath.Join(stateDir, "runtime-scripts", "mlx", bundleSum)
+	diagPath := filepath.Join(rootDir, "engine_fit", "mlx_server.py")
+	formalPath := filepath.Join(rootDir, "local_engine", "mlx_server.py")
+
+	if err := writeFileIfChanged(diagPath, diagBytes); err != nil {
+		return MLXMaterialized{}, err
+	}
+	if err := writeFileIfChanged(formalPath, formalBytes); err != nil {
+		return MLXMaterialized{}, err
+	}
+	return MLXMaterialized{
+		RootDir:          rootDir,
+		DiagnosticPath:   diagPath,
+		FormalPath:       formalPath,
+		DiagnosticSHA256: diagSum,
+		FormalSHA256:     formalSum,
+		BundleSHA256:     bundleSum,
+	}, nil
+}
+
+// RemapManagedMLXScript maps known legacy Python-package or previous Go-materialized
+// MLX script paths to the current materialized paths so pre-existing candidate.toml
+// files remain usable across upgrades.
+func RemapManagedMLXScript(rawPath string, materialized MLXMaterialized) (string, bool) {
+	norm := strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/")
+	switch {
+	case strings.HasSuffix(norm, "/inferyard/data/local_engine/mlx_server.py"),
+		isManagedRuntimeMLXPath(norm, "local_engine/mlx_server.py"):
+		return materialized.FormalPath, true
+	case strings.HasSuffix(norm, "/inferyard/data/engine_fit/mlx_server.py"),
+		isManagedRuntimeMLXPath(norm, "engine_fit/mlx_server.py"):
+		return materialized.DiagnosticPath, true
+	default:
+		return rawPath, false
+	}
+}
+
+func isManagedRuntimeMLXPath(norm, suffix string) bool {
+	const marker = "/runtime-scripts/mlx/"
+	idx := strings.LastIndex(norm, marker)
+	if idx < 0 {
+		return false
+	}
+	rest := norm[idx+len(marker):]
+	if !strings.HasSuffix(rest, "/"+suffix) {
+		return false
+	}
+	hash := strings.TrimSuffix(rest, "/"+suffix)
+	if len(hash) != 64 {
+		return false
+	}
+	for i := 0; i < len(hash); i++ {
+		c := hash[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func writeFileIfChanged(dst string, data []byte) error {
+	if existing, err := os.ReadFile(dst); err == nil && sha256Hex(existing) == sha256Hex(data) {
+		return nil
+	}
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create dir %s: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, ".mlx-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp in %s: %w", dir, err)
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}

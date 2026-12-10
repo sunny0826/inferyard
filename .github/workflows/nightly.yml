@@ -130,7 +130,7 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/AppData/Local/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
       - name: Studio unit, headless UI, and Python tooling tests (single pass)
@@ -168,7 +168,7 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/AppData/Local/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
       - name: Cache uv

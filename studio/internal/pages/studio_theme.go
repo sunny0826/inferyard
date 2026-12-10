@@ -12,6 +12,7 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
+	_ "inferyard/studio/internal/mygol10n"
 )
 
 type (

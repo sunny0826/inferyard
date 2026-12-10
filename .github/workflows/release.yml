@@ -145,7 +145,7 @@ jobs:
             ~/.cache/go-build
             ~/Library/Caches/go-build
             ~/AppData/Local/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
       - name: Check Studio unit tests, release packaging, and debug exclusion
