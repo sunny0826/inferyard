@@ -161,20 +161,22 @@ def _bundle_response(out_path: Path, model_path: Path, kind: str, total_bytes: i
 
 
 from collections.abc import Callable
-
-type _BundleOption = (
-    Callable[[int | float], httpx.Timeout]
-    | Callable[[httpx.Client, Path, ProgressEmitter], JSONRecord]
-    | httpx.Client
-    | int
-    | float
-    | bool
-    | str
-    | None
-)
+from typing import TypedDict, Unpack
 
 
-def _run_bundle(host: str, out: str | Path, token: str | None, **opts: _BundleOption) -> JSONRecord:
+class _BundleOptions(TypedDict):
+    timeout_factory: Callable[[int | float], httpx.Timeout]
+    timeout_seconds: int | float
+    client: httpx.Client | None
+    progress_stream: bool
+    resume: bool
+    proxy_origin: str | None
+    runner: Callable[[httpx.Client, Path, ProgressEmitter], JSONRecord]
+
+
+def _run_bundle(
+    host: str, out: str | Path, token: str | None, **opts: Unpack[_BundleOptions]
+) -> JSONRecord:
     from inferyard.provisioning.model_source import hf_endpoint_base
 
     validate_proxy_origin(opts["proxy_origin"])
