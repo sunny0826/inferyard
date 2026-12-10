@@ -261,8 +261,15 @@ func TestRecentServicesCollapseThresholdRule(t *testing.T) {
 	tt.Frame()
 	requireNoTexts(t, tt, l10n.TR("services.section.recent"))
 
-	// Model spotlight recommendation must not be duplicated on the Models page.
+	// Models page defaults to Recommended tab and keeps spotlight isolated from Installed / Downloadable tabs.
+	spotHeading := l10n.TRf("models.catalog.spot.heading", "target", l10n.TR("models.catalog.local_target"))
 	s.navigateTo("models", "")
 	tt.Frame()
-	requireNoTexts(t, tt, l10n.TRf("models.catalog.spot.heading", "target", l10n.TR("models.catalog.local_target")))
+	requireTexts(t, tt, spotHeading)
+	click(t, tt, l10n.TR("models.tab.installed"))
+	tt.Frame()
+	requireNoTexts(t, tt, spotHeading)
+	click(t, tt, l10n.TR("models.tab.downloadable"))
+	tt.Frame()
+	requireNoTexts(t, tt, spotHeading)
 }

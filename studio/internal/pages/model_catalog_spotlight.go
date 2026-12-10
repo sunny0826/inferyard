@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
@@ -19,26 +20,11 @@ func findCatalogFamily(families []inferyard.ModelCatalogFamily, id string) (infe
 }
 
 func (s *viewState) renderOverviewModelSpotlight(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
-	st := s.ensureDownloadsUI()
-	opts := unifiedCatalogOpts{
-		nodeKey:        "local",
-		targetLabel:    tr(c, "models.catalog.local_target"),
-		rawDeviceJSON:  s.device.Snapshot,
-		source:         &st.modelSource,
-		onSourceChange: st.setDirectModelSource,
-		showBrowseAll:  true,
-	}
-	if isRemote {
-		opts = unifiedCatalogOpts{
-			nodeKey:       node.Record.NodeID,
-			targetLabel:   s.nodeName(c, node),
-			rawDeviceJSON: node.DeviceSnapshot.Snapshot,
-			source:        &s.nodes.remoteModelSource,
-			showBrowseAll: true,
-			isRemote:      true,
-			remoteNode:    node,
-			remoteAssets:  nodeAssetScan(node),
-		}
+	opts := s.modelsCatalogOpts(c, isRemote, node)
+	opts.showBrowseAll = true
+	opts.onBrowseAll = func() {
+		s.modelsTab = modelsTabDownloadable
+		s.navigateTo("models", "")
 	}
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
 	s.renderCatalogSpotlight(c, snap, opts)
@@ -80,7 +66,7 @@ func renderCatalogSpotlightSkeleton(c *ui.Context, opts unifiedCatalogOpts) {
 				bar(112, 28)
 			})
 		})
-		ui.Column(c.Key("spot-skeleton-sides-"+opts.nodeKey)).Grow(2).MinWidth(240).MaxWidthPercent(100).Gap(t.Density.Row).Children(func() {
+		ui.Column(c.Key("spot-skeleton-sides-" + opts.nodeKey)).Grow(2).MinWidth(240).MaxWidthPercent(100).Gap(t.Density.Row).Children(func() {
 			for i := 0; i < 2; i++ {
 				ui.Column(c.Key(fmt.Sprintf("spot-skeleton-side-%s-%d", opts.nodeKey, i))).FillWidth().MinWidth(0).
 					MinHeight(116).Gap(8).Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Surface).
@@ -94,6 +80,29 @@ func renderCatalogSpotlightSkeleton(c *ui.Context, opts unifiedCatalogOpts) {
 	})
 }
 
+func (s *viewState) renderCatalogSpotlightHeader(c *ui.Context, opts unifiedCatalogOpts) {
+	t := tokens(c)
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
+		heading(c, trf(c, "models.catalog.spot.heading", "target", opts.targetLabel), 2).Grow(1).MinWidth(0)
+		if !opts.showSourceControl && !opts.showBrowseAll {
+			return
+		}
+		ui.Row(c).MaxWidthPercent(100).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			if opts.showSourceControl && opts.source != nil {
+				modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
+			}
+			if opts.showBrowseAll && inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
+				if opts.onBrowseAll != nil {
+					opts.onBrowseAll()
+				} else {
+					s.modelsTab = modelsTabDownloadable
+					s.navigateTo("models", "")
+				}
+			}
+		})
+	})
+}
+
 func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
 	var primaryFam inferyard.ModelCatalogFamily
 	hasPrimary := false
@@ -101,22 +110,15 @@ func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCa
 		primaryFam, hasPrimary = findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
 	}
 	pending := !hasPrimary && s.isCatalogSpotlightPending(opts)
-	t := tokens(c)
-	collapseReveal(c, "overview-spotlight-"+opts.nodeKey, hasPrimary || pending, t.Density.Row, func() {
-		ui.Column(c.Key("overview-spotlight-body-" + opts.nodeKey)).FillWidth().MinWidth(0).Gap(t.Density.Row).
+	t, prefix := tokens(c), cmp.Or(opts.keyPrefix, "overview")
+	collapseReveal(c, prefix+"-spotlight-"+opts.nodeKey, hasPrimary || pending, t.Density.Row, func() {
+		ui.Column(c.Key(prefix + "-spotlight-body-" + opts.nodeKey)).FillWidth().MinWidth(0).Gap(t.Density.Row).
 			Transition(sizeHeightTransition(c)).Children(func() {
 			if !hasPrimary {
 				renderCatalogSpotlightSkeleton(c, opts)
 				return
 			}
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
-				heading(c, trf(c, "models.catalog.spot.heading", "target", opts.targetLabel), 2).Grow(1).MinWidth(0)
-				if opts.showBrowseAll {
-					if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
-						s.navigateTo("models", "")
-					}
-				}
-			})
+			s.renderCatalogSpotlightHeader(c, opts)
 			spotRow := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Wrap().Gap(t.Density.Stack)
 			spotW := containerWidth(c, spotRow, 0)
 			primaryW := spotW

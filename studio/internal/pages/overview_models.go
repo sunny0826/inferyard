@@ -1,9 +1,19 @@
 package pages
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
+	"inferyard/studio/internal/inferyard"
+)
+
+const (
+	modelsTabRecommended = iota
+	modelsTabInstalled
+	modelsTabDownloadable
 )
 
 func (s *viewState) renderInstalledModelsHeader(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry) {
@@ -39,7 +49,10 @@ func (s *viewState) renderInstalledModelsResults(c *ui.Context, isRemote bool, n
 			emptyGuideCard(c, emptyGuideOptions{
 				Icon: remixicon.Layers, Title: tr(c, "models.empty.no_models"), Surface: emptySunken,
 				Action: func() {
-					button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.navigateTo("overview", "") })
+					hWrapCenter(c, t.Density.Row, func() {
+						button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.modelsTab = modelsTabRecommended })
+						outlineButton(c, tr(c, "models.catalog.browse_all")).OnClick(func() { s.modelsTab = modelsTabDownloadable })
+					})
 				},
 			})
 			return
@@ -72,7 +85,108 @@ func (s *viewState) renderInstalledModelsResults(c *ui.Context, isRemote bool, n
 	})
 }
 
-func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
+func recommendedExtraFamilies(snap inferyard.ModelCatalogSnapshot) []inferyard.ModelCatalogFamily {
+	used := map[string]bool{}
+	if snap.Spotlight.Primary != nil {
+		used[snap.Spotlight.Primary.FamilyID] = true
+	}
+	for _, sp := range snap.Spotlight.SidePicks {
+		used[sp.FamilyID] = true
+	}
+	var verified, fallback []inferyard.ModelCatalogFamily
+	for _, fam := range snap.Families {
+		if used[fam.ID] || fam.BestVariant.Fit.Level == "incompatible" {
+			continue
+		}
+		if fam.CurationTier == "verified" {
+			verified = append(verified, fam)
+		} else {
+			fallback = append(fallback, fam)
+		}
+	}
+	if len(verified) > 0 || snap.Spotlight.Primary != nil {
+		return verified
+	}
+	return fallback
+}
+
+func (s *viewState) renderModelsRecommendedEmpty(c *ui.Context, isRemote bool, node core.NodeSnapshot, opts unifiedCatalogOpts) {
+	if s.isCatalogSpotlightPending(opts) {
+		renderCatalogSpotlightSkeleton(c, opts)
+		return
+	}
+	t := tokens(c)
+	title, desc := tr(c, "models.recommended.empty_title"), tr(c, "models.recommended.empty_desc")
+	if isRemote && !node.Online {
+		title, desc = tr(c, "nodes.lib.rec_unavailable"), ""
+	}
+	emptyGuideCard(c, emptyGuideOptions{
+		Icon: remixicon.Star, Title: title, Description: desc, Surface: emptySunken,
+		Action: func() {
+			hWrapCenter(c, t.Density.Row, func() {
+				button(c, tr(c, "models.catalog.browse_all")).OnClick(func() { s.modelsTab = modelsTabDownloadable })
+				if !isRemote && !s.deviceCollectionBlocked() {
+					outlineButton(c, tr(c, "downloads.starter.redetect")).OnClick(s.refreshDevice)
+				}
+			})
+		},
+	})
+}
+
+func (s *viewState) renderRecommendedMoreSection(c *ui.Context, more []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts, showSource bool) {
+	t := tokens(c)
+	vStack(c.Key("models-recommended-more-"+opts.nodeKey), t.Density.Row, func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
+			hRow(c, t.Density.Row, func() {
+				heading(c, tr(c, "models.recommended.more_heading"), 2)
+				smBadge(c, fmt.Sprintf("%d", len(more)), stateNeutral, badgeSoft)
+			}).MinWidth(0)
+			ui.Row(c).MaxWidthPercent(100).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				if showSource && opts.source != nil {
+					modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
+				}
+				if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
+					s.modelsTab = modelsTabDownloadable
+				}
+			})
+		})
+		cols := modelCardGridColumns(c, len(more))
+		pageItems, _, totalPages := paginateModelSlice(more, &s.modelLibrary.recommendedPage, modelCardPageSize(cols))
+		ui.Grid(c.Key("models-recommended-grid-" + opts.nodeKey)).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+			for _, fam := range pageItems {
+				s.renderCatalogFamilyCard(c, fam, opts)
+			}
+		})
+		modelCardPaginationBar(c, "models-recommended-pager-"+opts.nodeKey, &s.modelLibrary.recommendedPage, totalPages, len(more))
+	})
+}
+
+func (s *viewState) renderModelsRecommendedTab(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
+	opts := s.modelsCatalogOpts(c, isRemote, node)
+	opts.keyPrefix = "models-rec"
+	opts.showSourceControl = true
+	opts.onBrowseAll = func() { s.modelsTab = modelsTabDownloadable }
+	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
+
+	hasPrimary := false
+	if snap.Spotlight.Primary != nil {
+		_, hasPrimary = findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
+	}
+	more := recommendedExtraFamilies(snap)
+	if !hasPrimary && len(more) == 0 {
+		s.renderModelsRecommendedEmpty(c, isRemote, node, opts)
+		return
+	}
+	opts.showBrowseAll = len(more) == 0
+	if hasPrimary {
+		s.renderCatalogSpotlight(c, snap, opts)
+	}
+	if len(more) > 0 {
+		s.renderRecommendedMoreSection(c, more, opts, !hasPrimary)
+	}
+}
+
+func (s *viewState) renderModelsInstalledTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
 	t := tokens(c)
 	ui.Column(c.Key("library-installed-models")).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Children(func() {
 		s.renderInstalledModelsHeader(c, isRemote, node, reg)
@@ -89,10 +203,36 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 		}
 		s.renderInstalledModelsResults(c, isRemote, node, reg, pending)
 	})
+}
 
+func (s *viewState) renderModelsDownloadableTab(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
 	if isRemote {
 		s.renderRemoteModelsCatalog(c, node, nodeAssetScan(node))
-	} else {
-		s.downloadsModelsTab(c)
+		return
 	}
+	s.downloadsModelsTab(c)
+}
+
+func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
+	t := tokens(c)
+	if s.modelsTab < modelsTabRecommended || s.modelsTab > modelsTabDownloadable {
+		s.modelsTab = modelsTabRecommended
+	}
+	ui.Column(c.Key("models-tabs")).FillWidth().Gap(t.Density.Section).Children(func() {
+		s.pageUnderlineTabs(c, &s.modelsTab,
+			tr(c, "models.tab.recommended"),
+			tr(c, "models.tab.installed"),
+			tr(c, "models.tab.downloadable"),
+		)
+		tabPanel(c, "models", s.modelsTab, t.Density.Section, func() {
+			switch s.modelsTab {
+			case modelsTabInstalled:
+				s.renderModelsInstalledTab(c, isRemote, node, reg, pending)
+			case modelsTabDownloadable:
+				s.renderModelsDownloadableTab(c, isRemote, node)
+			default:
+				s.renderModelsRecommendedTab(c, isRemote, node)
+			}
+		})
+	})
 }

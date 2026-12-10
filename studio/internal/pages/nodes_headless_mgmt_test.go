@@ -55,6 +55,8 @@ func TestNodesHeadlessSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	click(t, tt, l10n.TR("nav.models"))
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("models.catalog.fit.optimal"))
+	click(t, tt, l10n.TR("models.tab.installed"))
+	tt.Frame()
 	click(t, tt, l10n.TR("nodes.lib.add_model_dir"))
 	tt.Frame()
 	s.nodes.addDirDraft = `E:\LLM-Models`

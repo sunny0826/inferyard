@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -10,19 +11,45 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 )
 
 type unifiedCatalogOpts struct {
-	nodeKey        string
-	targetLabel    string
-	rawDeviceJSON  json.RawMessage
-	source         *string
-	onSourceChange func(string)
-	showBrowseAll  bool
-	isRemote       bool
-	remoteNode     core.NodeSnapshot
-	remoteAssets   inferyard.AssetScan
+	keyPrefix         string
+	nodeKey           string
+	targetLabel       string
+	rawDeviceJSON     json.RawMessage
+	source            *string
+	onSourceChange    func(string)
+	showSourceControl bool
+	showBrowseAll     bool
+	onBrowseAll       func()
+	isRemote          bool
+	remoteNode        core.NodeSnapshot
+	remoteAssets      inferyard.AssetScan
+}
+
+func (s *viewState) modelsCatalogOpts(c *ui.Context, isRemote bool, node core.NodeSnapshot) unifiedCatalogOpts {
+	if isRemote {
+		return unifiedCatalogOpts{
+			nodeKey:       node.Record.NodeID,
+			targetLabel:   s.nodeName(c, node),
+			rawDeviceJSON: node.DeviceSnapshot.Snapshot,
+			source:        &s.nodes.remoteModelSource,
+			isRemote:      true,
+			remoteNode:    node,
+			remoteAssets:  nodeAssetScan(node),
+		}
+	}
+	st := s.ensureDownloadsUI()
+	return unifiedCatalogOpts{
+		nodeKey:        "local",
+		targetLabel:    tr(c, "models.catalog.local_target"),
+		rawDeviceJSON:  s.device.Snapshot,
+		source:         &st.modelSource,
+		onSourceChange: st.setDirectModelSource,
+	}
 }
 
 func (s *viewState) renderLocalUnifiedModelCatalog(c *ui.Context, st *downloadsUIState) {
@@ -50,8 +77,31 @@ func (s *viewState) renderRemoteUnifiedModelCatalog(c *ui.Context, node core.Nod
 func (s *viewState) renderUnifiedModelCatalog(c *ui.Context, opts unifiedCatalogOpts) {
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
 	st := s.ensureModelCatalogUI()
-	collapseReveal(c, "unified-catalog-"+opts.nodeKey, len(snap.Families) > 0, tokens(c).Density.Section, func() {
-		s.renderCatalogDirectory(c, st, snap, opts)
+	if len(snap.Families) == 0 {
+		s.renderCatalogEmptyState(c, opts)
+		return
+	}
+	s.renderCatalogDirectory(c, st, snap, opts)
+}
+
+func (s *viewState) renderCatalogEmptyState(c *ui.Context, opts unifiedCatalogOpts) {
+	if s.isCatalogSpotlightPending(opts) {
+		renderCatalogSpotlightSkeleton(c, opts)
+		return
+	}
+	title := tr(c, "models.catalog.empty_title")
+	desc := tr(c, "models.catalog.empty_desc")
+	if opts.isRemote && !opts.remoteNode.Online {
+		title = tr(c, "nodes.remote.library_empty")
+	}
+	var action func()
+	if !opts.isRemote && !s.deviceCollectionBlocked() {
+		action = func() {
+			outlineButton(c, tr(c, "downloads.starter.redetect")).OnClick(s.refreshDevice)
+		}
+	}
+	emptyGuideCard(c, emptyGuideOptions{
+		Icon: remixicon.Layers, Title: title, Description: desc, Surface: emptySunken, Action: action,
 	})
 }
 
@@ -304,8 +354,9 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 	}
 	links := modelCatalogHomepages(bestEntry, sourcePref)
 	isSelected := s.modelCatalog.drawerOpen && s.modelCatalog.drawerFamilyID == fam.ID
+	cardPrefix := cmp.Or(opts.keyPrefix, "cat")
 
-	modelCardShellLabeled(c, "cat-fam-"+opts.nodeKey+"-"+fam.ID, fam.Title, isSelected, func() {
+	modelCardShellLabeled(c, cardPrefix+"-fam-"+opts.nodeKey+"-"+fam.ID, fam.Title, isSelected, func() {
 		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, fam.Title, 32, t.Radius.Control)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {

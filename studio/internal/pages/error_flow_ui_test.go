@@ -193,6 +193,7 @@ func TestBannerDiagnosticsStandaloneCardErrorNodeErrorAndDownloadDismiss(t *test
 	}
 
 	s := readyState("models")
+	s.modelsTab = modelsTabInstalled
 	s.registry = core.Registry{Models: []core.ModelAsset{{Name: "Qwen3-8B-Q4_K_M.gguf", Format: "gguf", Path: "/models/Qwen3-8B-Q4_K_M.gguf", Available: true}}}
 	s.standalone.setLastError("Qwen3-8B-Q4_K_M.gguf", &core.ApiError{Code: "engine_port_in_use"})
 	s.downloads = []core.DownloadTask{{
