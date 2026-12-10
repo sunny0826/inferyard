@@ -206,9 +206,10 @@ func StaticPreflight(ctx context.Context, cfg map[string]any, opts PreflightOpti
 		if system != "Windows" {
 			return PreflightResult{}, &evidence.PreflightError{Code: "lab_adapter_requires_windows"}
 		}
-		identities, libHashes, err = bindNonLocalFiles(ctx, cfg)
+		var labModelID, labEngineID config.FileIdentity
+		labModelID, labEngineID, identities, libHashes, err = bindLabFiles(ctx, cfg)
 		if err == nil {
-			processInfo, err = verifyNonLocalProcess(cfg, identities[0], identities[1], address, port, system, identities, opts)
+			processInfo, err = verifyLabProcess(cfg, labModelID, labEngineID, origin, address, port, opts)
 		}
 	default:
 		identities, libHashes, err = bindNonLocalFiles(ctx, cfg)

@@ -133,7 +133,7 @@ func (r *TrialRequests) handleCancelled(
 		residualKey = key
 	}
 	if r.Sampler != nil {
-		r.Sampler.SetPhase("residual")
+		r.Sampler.SetPhase("residual", residualKey)
 	}
 	if idle, err := r.Idle(context.Background(), "residual", residualKey); err == nil && idle {
 		if curState == nil && !adapterNativeUncertain(r.Adapter) {
@@ -193,7 +193,7 @@ func (r *TrialRequests) finalizeTerminal(
 	}
 	r.boundary("request_end", key, phase)
 	if r.Sampler != nil {
-		r.Sampler.SetPhase("residual")
+		r.Sampler.SetPhase("residual", key)
 	}
 	idle, err := r.Idle(ctx, "residual", key)
 	if err != nil {
@@ -213,7 +213,7 @@ func (r *TrialRequests) finalizeTerminal(
 	}
 	r.boundary("idle", key, "residual")
 	if r.Sampler != nil {
-		r.Sampler.SetPhase("scoring")
+		r.Sampler.SetPhase("scoring", key)
 	}
 	var score map[string]any
 	if caseDoc != nil && asString(terminal["execution_state"]) == "completed" {

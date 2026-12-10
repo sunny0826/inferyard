@@ -90,9 +90,13 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 	}
 	defer func() { _ = lock.Release() }()
 
+	invocationSourceID := opts.SourceIdentity
+	if invocationSourceID == "" {
+		invocationSourceID = defaultToolSourceID()
+	}
 	state, err := OpenOrCreateBatchStateWithOptions(BatchOpenOptions{
 		PlanDir: opts.PlanDir, OutputRoot: opts.OutputRoot, ResumeFrom: opts.ResumeFrom,
-		Diagnostic: opts.Diagnostic, SourceIdentity: opts.SourceIdentity,
+		Diagnostic: opts.Diagnostic, SourceIdentity: invocationSourceID,
 	})
 	if err != nil {
 		return BatchOutcome{}, err
@@ -173,15 +177,10 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 			RecoveryConfirm: recConfirm, RecoveryToken: recToken, RecoveryNote: recNote,
 			Dependencies: deps, HostLock: lock, ServiceBinding: binding,
 			WallBudgetSeconds: &wall, ScoringContext: scoringCtx,
-			SourceIdentity: state.SourceID, LiveEvents: live,
+			SourceIdentity: invocationSourceID, LiveEvents: live,
 		})
 		if runErr != nil {
 			return BatchOutcome{}, runErr
-		}
-		if err := RecordTrialSeal(state, map[string]any{
-			"trial_id": trialID, "run_id": outcome.RunID, "path": outcome.Path,
-		}); err != nil {
-			return BatchOutcome{}, err
 		}
 		hist.Runs = append(hist.Runs, &analysis.BatchRun{Path: outcome.Path, Trial: outcome.Trial})
 		live.Emit("batch_trial_sealed", map[string]any{

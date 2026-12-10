@@ -24,6 +24,7 @@ type fakePrismServer struct {
 	mu          sync.Mutex
 	answers     map[string]string
 	onChat      func(w http.ResponseWriter, r *http.Request, body map[string]any) bool
+	onSlots     func()
 	chatCount   int
 	slotsBusy   bool
 	promptToks  int64
@@ -58,8 +59,11 @@ func (f *fakePrismServer) handle(w http.ResponseWriter, r *http.Request) {
 		})
 	case "/slots":
 		f.mu.Lock()
-		busy, maxTok, ign := f.slotsBusy, f.maxTokens, f.ignoreEOS
+		busy, maxTok, ign, slotsHook := f.slotsBusy, f.maxTokens, f.ignoreEOS, f.onSlots
 		f.mu.Unlock()
+		if slotsHook != nil {
+			slotsHook()
+		}
 		_ = json.NewEncoder(w).Encode([]any{map[string]any{
 			"id": 0, "is_processing": busy,
 			"params": map[string]any{

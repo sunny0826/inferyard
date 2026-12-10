@@ -31,7 +31,7 @@ type LiveSampler interface {
 	Start(ctx context.Context) error
 	Stop() error
 	Alive() bool
-	SetPhase(phase string)
+	SetPhase(phase string, requestID ...string)
 	OnBoundary(stage string, requestID string, extra map[string]any)
 	UpdateWorkers(workerPIDs []int)
 	Summary() map[string]any
@@ -246,11 +246,15 @@ func (s *liveSampler) UseStartEnvironment(snapshot map[string]any) {
 	s.mu.Unlock()
 }
 
-// SetPhase updates the active trial phase (clearing any active request_id).
-func (s *liveSampler) SetPhase(phase string) {
+// SetPhase updates the active trial phase and optional request_id (clearing request_id if omitted or empty).
+func (s *liveSampler) SetPhase(phase string, requestID ...string) {
+	reqID := ""
+	if len(requestID) > 0 {
+		reqID = requestID[0]
+	}
 	s.mu.Lock()
 	s.phase = phase
-	s.requestID = ""
+	s.requestID = reqID
 	s.mu.Unlock()
 }
 

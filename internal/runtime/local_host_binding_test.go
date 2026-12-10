@@ -111,7 +111,10 @@ func TestStaticPreflightLocalEngineAndAdmitLocalHost(t *testing.T) {
 			"template_path": tmplPath, "template_sha256": tmplSHA,
 		},
 		"generation": map[string]any{"max_tokens": int64(64), "temperature": 0.0},
-		"conditions": map[string]any{"context_size": int64(4096), "allow_unknown_environment": true, "ac_online": true},
+		"conditions": map[string]any{
+			"context_size": int64(4096), "allow_unknown_environment": true,
+			"ac_online": true, "profile": "performance", "governor": "performance", "epp": "performance",
+		},
 		"output":     map[string]any{"root": filepath.Join(workDir, "out"), "min_disk_bytes": int64(1024), "min_available_memory_bytes": int64(1024)},
 	}
 	bundleDoc := map[string]any{"schema_version": int64(3), "bundle_id": "unit", "version": "v1"}
@@ -128,7 +131,11 @@ func TestStaticPreflightLocalEngineAndAdmitLocalHost(t *testing.T) {
 		},
 		ObserveWorkers: func(int) ([]map[string]any, error) { return workerRows, nil },
 		EnvironmentFn: func(context.Context, map[string]any) (map[string]any, error) {
-			return map[string]any{"platform": sys, "ac_online": true, "mem_available_bytes": int64(4 * 1024 * 1024)}, nil
+			return map[string]any{
+				"platform": sys, "ac_online": true, "profile": "performance",
+				"governor": "performance", "epp": "performance",
+				"mem_available_bytes": int64(4 * 1024 * 1024),
+			}, nil
 		},
 		DiskFreeFn: func(string) (int64, error) { return 4 * 1024 * 1024, nil },
 	}

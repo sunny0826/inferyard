@@ -240,7 +240,7 @@ func (r *TrialRequests) prepareBody(phase, prompt string, stream bool) (string, 
 		return "", nil, err
 	}
 	if r.Sampler != nil {
-		r.Sampler.SetPhase(phase)
+		r.Sampler.SetPhase(phase, key)
 		r.boundary("before_request", key, phase)
 	}
 	return key, body, nil
