@@ -27,6 +27,7 @@ type ModelAcquireOptions struct {
 	TokenEnv       string
 	Timeout        time.Duration // default 1800s
 	ProxyOrigin    string
+	HFEndpoint     string
 	Resume         bool
 	RequirePinned  bool // when true, rejects unpinned URLs (matching strict CLI `model acquire`)
 	ProgressStream io.Writer
@@ -113,7 +114,10 @@ func extractFileSegments(host string, decoded []string) (owner, repo, ref string
 
 func readStrictJSON(body io.Reader) (any, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, 16*1024*1024+1))
-	if err != nil || len(raw) > 16*1024*1024 {
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > 16*1024*1024 {
 		return nil, fmt.Errorf("read json failed")
 	}
 	return canonicaljson.ParseStrict(raw)
@@ -155,13 +159,13 @@ func extractRawTreeItems(payload any, platform string) ([]map[string]any, bool) 
 	return items, true
 }
 
-func authOriginForHost(host, token string) *URLOrigin {
+func authOriginForHost(host, token, hfEndpoint string) *URLOrigin {
 	if token == "" {
 		return nil
 	}
 	base := "https://" + host
 	if host == "huggingface.co" {
-		base = HFEndpointBase()
+		base = effectiveHFEndpoint(hfEndpoint)
 	}
 	orig := OriginOf(base)
 	return &orig
@@ -233,14 +237,14 @@ func maybeResolveUnpinnedURL(
 ) (string, string, error) {
 	rewritten := RewriteModelScopeLegacyURL(rawURL)
 	if kind == "directory" || (kind == "auto" && strings.Contains(rewritten, "/tree/")) {
-		if _, err := ParseDirectorySource(rewritten, true); err == nil {
+		if _, err := parseDirectorySourceWithEndpoint(rewritten, true, opts.HFEndpoint); err == nil {
 			return rewritten, "directory", nil
 		}
-	} else if _, err := ParseSource(rewritten); err == nil {
+	} else if _, err := parseSourceWithEndpoint(rewritten, opts.HFEndpoint); err == nil {
 		return rewritten, kind, nil
 	}
 	trimmed := strings.TrimRight(rewritten, "/")
-	resolvable, err := ParseResolvableSource(trimmed, kind)
+	resolvable, err := parseResolvableSourceWithEndpoint(trimmed, kind, opts.HFEndpoint)
 	if err != nil {
 		return "", "", err
 	}
@@ -257,7 +261,7 @@ func maybeResolveUnpinnedURL(
 	}
 	resolved, err := ResolveModelURL(ctx, ModelResolveOptions{
 		URL: trimmed, Kind: resolvable.Kind, TokenEnv: opts.TokenEnv,
-		Timeout: opts.Timeout, ProxyOrigin: opts.ProxyOrigin, Client: client,
+		Timeout: opts.Timeout, ProxyOrigin: opts.ProxyOrigin, HFEndpoint: opts.HFEndpoint, Client: client,
 	})
 	if err != nil {
 		return "", "", err
@@ -293,13 +297,14 @@ func acquireSingleFileModel(
 			CleanupParts(outPath, temporary, "source.json.part")
 		}
 	}
+	downloadURL := buildFileDownloadURLWithEndpoint(source.Platform, source.Repository, source.Revision, source.Path, opts.HFEndpoint)
 	var authOrigin *URLOrigin
 	if token != "" {
-		orig := OriginOf(source.DownloadURL())
+		orig := OriginOf(downloadURL)
 		authOrigin = &orig
 	}
 	dlRes, err := DownloadFile(ctx, DownloadFileOptions{
-		URL: source.DownloadURL(), DestPath: filepath.Join(outPath, temporary),
+		URL: downloadURL, DestPath: filepath.Join(outPath, temporary),
 		Token: token, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, Timeout: opts.Timeout,
 		Emitter: emitter, Client: client, AuthOrigin: authOrigin,
 		IncompleteReason: modelAcquireIncomplete, RequireNonEmpty: true,
@@ -385,7 +390,7 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 	if kind == "directory" || (kind == "auto" && strings.Contains(sourceURL, "/tree/")) {
 		return acquireDirectoryModel(ctx, sourceURL, opts, token, client, emitter)
 	}
-	source, err := ParseSource(sourceURL)
+	source, err := parseSourceWithEndpoint(sourceURL, opts.HFEndpoint)
 	if err != nil {
 		return nil, err
 	}

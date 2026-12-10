@@ -301,6 +301,7 @@ func (s *Service) download(ctx context.Context, d *downloadEntry) {
 	done := make(chan result, 1)
 	go func() {
 		opts := modelAcquireOptions(d, s.downloadProxy(), s.newTransferProgressCallback(d, &streamSeen))
+		opts.HFEndpoint = s.hfEndpointOverride()
 		details, err := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 			return acquireModel(callCtx, opts)
 		})

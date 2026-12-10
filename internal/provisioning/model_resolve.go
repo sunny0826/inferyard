@@ -19,6 +19,7 @@ type ModelResolveOptions struct {
 	TokenEnv    string
 	Timeout     time.Duration // default 30s
 	ProxyOrigin string
+	HFEndpoint  string
 	Client      *HTTPClient
 }
 
@@ -63,6 +64,10 @@ func isDirectoryResolvableURL(host string, decoded []string, kind string) bool {
 
 // ParseResolvableSource parses an HF or ModelScope GGUF, NInfer, or directory URL (pinned or unpinned).
 func ParseResolvableSource(rawURL, kind string) (ResolvableModelSource, error) {
+	return parseResolvableSourceWithEndpoint(rawURL, kind, "")
+}
+
+func parseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint string) (ResolvableModelSource, error) {
 	kind = firstNonEmpty(kind, "auto")
 	if (kind != "auto" && kind != "gguf" && kind != "ninfer" && kind != "directory") ||
 		!isCleanASCIIURLText(rawURL) || strings.Contains(rawURL, "#") {
@@ -73,7 +78,7 @@ func ParseResolvableSource(rawURL, kind string) (ResolvableModelSource, error) {
 		return ResolvableModelSource{}, NewPrepError("invalid_model_source", 2, nil)
 	}
 	host := strings.ToLower(parsed.Host)
-	platform := PlatformForHost(host)
+	platform := platformForHostWithEndpoint(host, hfEndpoint)
 	if platform == "" || (strings.Contains(rawURL, "?") && parsed.RawQuery != "download=true" && parsed.RawQuery != "download=1") {
 		return ResolvableModelSource{}, NewPrepError("invalid_model_source", 2, nil)
 	}
@@ -111,18 +116,26 @@ func ParseResolvableSource(rawURL, kind string) (ResolvableModelSource, error) {
 func doAPIRequest(ctx context.Context, client *HTTPClient, method, rawURL string, hdrs http.Header, authOrigin *URLOrigin, stage string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
+		if isContextCanceled(ctx, err) {
+			return nil, context.Canceled
+		}
 		return nil, resolveErr(stage, "transfer_error")
 	}
 	req.Header = cloneHeaderWith(hdrs, nil)
 	resp, err := client.DoWithAuthOrigin(req, authOrigin)
 	if err != nil {
+		if isContextCanceled(ctx, err) {
+			return nil, context.Canceled
+		}
 		return nil, resolveErr(stage, ClassifyNetError(err))
 	}
 	return resp, nil
 }
 
-func resolveHuggingFaceRevision(ctx context.Context, client *HTTPClient, parsed ResolvableModelSource, hdrs http.Header, authOrigin *URLOrigin) (string, error) {
-	apiURL := fmt.Sprintf("%s/api/models/%s/revision/%s", HFEndpointBase(), parsed.Repository, quoteURLSegment(parsed.Ref))
+func resolveHuggingFaceRevision(
+	ctx context.Context, client *HTTPClient, parsed ResolvableModelSource, hdrs http.Header, authOrigin *URLOrigin, hfEndpoint string,
+) (string, error) {
+	apiURL := fmt.Sprintf("%s/api/models/%s/revision/%s", effectiveHFEndpoint(hfEndpoint), parsed.Repository, quoteURLSegment(parsed.Ref))
 	resp, err := doAPIRequest(ctx, client, http.MethodGet, apiURL, hdrs, authOrigin, "resolve")
 	if err != nil {
 		return "", err
@@ -132,6 +145,9 @@ func resolveHuggingFaceRevision(ctx context.Context, client *HTTPClient, parsed 
 		return "", resolveErr("resolve", ClassifyHTTPStatus(resp.StatusCode))
 	}
 	val, err := readStrictJSON(resp.Body)
+	if err != nil && isContextCanceled(ctx, err) {
+		return "", context.Canceled
+	}
 	obj, ok := val.(map[string]any)
 	sha, sOK := obj["sha"].(string)
 	if err != nil || !ok || !sOK || !revisionRE.MatchString(sha) {
@@ -207,6 +223,9 @@ func resolveModelScopeRevision(ctx context.Context, client *HTTPClient, parsed R
 		return "", resolveErr("resolve", ClassifyHTTPStatus(resp.StatusCode))
 	}
 	val, err := readStrictJSON(resp.Body)
+	if err != nil && isContextCanceled(ctx, err) {
+		return "", context.Canceled
+	}
 	obj, ok := val.(map[string]any)
 	if err != nil || !ok {
 		return "", resolveErr("resolve", "upstream_http_error")
@@ -215,9 +234,9 @@ func resolveModelScopeRevision(ctx context.Context, client *HTTPClient, parsed R
 }
 
 func probeDirectorySummary(
-	ctx context.Context, client *HTTPClient, parsed ResolvableModelSource, revision string, hdrs http.Header, authOrigin *URLOrigin,
+	ctx context.Context, client *HTTPClient, parsed ResolvableModelSource, revision string, hdrs http.Header, authOrigin *URLOrigin, hfEndpoint string,
 ) (any, any, error) {
-	resp, err := doAPIRequest(ctx, client, http.MethodGet, BuildTreeAPIURL(parsed.Platform, parsed.Repository, revision, parsed.Path), hdrs, authOrigin, "probe")
+	resp, err := doAPIRequest(ctx, client, http.MethodGet, buildTreeAPIURLWithEndpoint(parsed.Platform, parsed.Repository, revision, parsed.Path, hfEndpoint), hdrs, authOrigin, "probe")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -230,6 +249,9 @@ func probeDirectorySummary(
 	}
 	val, err := readStrictJSON(resp.Body)
 	if err != nil {
+		if isContextCanceled(ctx, err) {
+			return nil, nil, context.Canceled
+		}
 		return nil, nil, nil
 	}
 	items, ok := extractRawTreeItems(val, parsed.Platform)
@@ -302,7 +324,7 @@ func probeDownloadBytes(ctx context.Context, client *HTTPClient, downloadURL str
 
 // ResolveModelURL resolves a HuggingFace or ModelScope GGUF, NInfer, or directory URL to a pinned commit revision.
 func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]any, error) {
-	parsed, err := ParseResolvableSource(opts.URL, opts.Kind)
+	parsed, err := parseResolvableSourceWithEndpoint(opts.URL, opts.Kind, opts.HFEndpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +353,7 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 	}
 	apiHdrs := http.Header{"Accept": []string{"application/json"}}
 	headHdrs := http.Header{"Accept-Encoding": []string{"identity"}}
-	authOrigin := authOriginForHost(parsed.Host(), token)
+	authOrigin := authOriginForHost(parsed.Host(), token, opts.HFEndpoint)
 	if token != "" {
 		apiHdrs.Set("Authorization", "Bearer "+token)
 		headHdrs.Set("Authorization", "Bearer "+token)
@@ -340,7 +362,7 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 	revision := strings.ToLower(parsed.Ref)
 	if !alreadyPinned {
 		if parsed.Platform == "huggingface" {
-			revision, err = resolveHuggingFaceRevision(ctx, client, parsed, apiHdrs, authOrigin)
+			revision, err = resolveHuggingFaceRevision(ctx, client, parsed, apiHdrs, authOrigin, opts.HFEndpoint)
 		} else {
 			revision, err = resolveModelScopeRevision(ctx, client, parsed, apiHdrs, authOrigin)
 		}
@@ -353,11 +375,11 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 		if parsed.Path != "" {
 			suffix = "/" + quoteURLPath(parsed.Path)
 		}
-		src, err := ParseDirectorySource(fmt.Sprintf("https://%s/%s/tree/%s%s", parsed.Host(), parsed.Repository, revision, suffix), false)
+		src, err := parseDirectorySourceWithEndpoint(fmt.Sprintf("https://%s/%s/tree/%s%s", parsed.Host(), parsed.Repository, revision, suffix), false, opts.HFEndpoint)
 		if err != nil {
 			return nil, err
 		}
-		totalBytes, dirAssets, err := probeDirectorySummary(ctx, client, parsed, revision, apiHdrs, authOrigin)
+		totalBytes, dirAssets, err := probeDirectorySummary(ctx, client, parsed, revision, apiHdrs, authOrigin, opts.HFEndpoint)
 		if err != nil {
 			return nil, err
 		}
@@ -374,11 +396,12 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 		}, nil
 	}
 	pinnedURL := fmt.Sprintf("https://%s/%s/blob/%s/%s", parsed.Host(), parsed.Repository, revision, quoteURLPath(parsed.Path))
-	src, err := ParseSource(pinnedURL)
+	src, err := parseSourceWithEndpoint(pinnedURL, opts.HFEndpoint)
 	if err != nil {
 		return nil, err
 	}
-	sizeBytes, err := probeDownloadBytes(ctx, client, src.DownloadURL(), headHdrs, authOrigin)
+	downloadURL := buildFileDownloadURLWithEndpoint(src.Platform, src.Repository, src.Revision, src.Path, opts.HFEndpoint)
+	sizeBytes, err := probeDownloadBytes(ctx, client, downloadURL, headHdrs, authOrigin)
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +412,7 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 	return map[string]any{
 		"definition": ModelResolveDefinition, "platform": src.Platform, "repository": src.Repository,
 		"revision": src.Revision, "path": src.Path, "pinned_url": pinnedURL,
-		"download_url": src.DownloadURL(), "filename": filename, "bytes": sizeBytes,
+		"download_url": downloadURL, "filename": filename, "bytes": sizeBytes,
 		"already_pinned": alreadyPinned, "model_requests_sent": 0,
 	}, nil
 }

@@ -85,7 +85,7 @@ func (s *Service) wizardExecuteModelAcquire(ctx context.Context, flags map[strin
 	}
 	opts := provisioning.ModelAcquireOptions{
 		Source: value(flags, "--source"), OutDir: outDir, TokenEnv: value(flags, "--token-env"),
-		Timeout: timeout, ProxyOrigin: s.downloadProxy(), RequirePinned: true,
+		Timeout: timeout, ProxyOrigin: s.downloadProxy(), HFEndpoint: s.hfEndpointOverride(), RequirePinned: true,
 	}
 	if _, err := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return acquireModel(callCtx, opts)

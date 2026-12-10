@@ -52,44 +52,49 @@ func runProvisioned(cmd string, cfg provisionedRunConfig, fn func(context.Contex
 	})
 }
 
-func handleProvisioningError(cmd string, cfg provisionedRunConfig, ctx context.Context, err error) int {
-	var pe *provisioning.PreparationError
-	if errors.As(err, &pe) {
-		code := pe.Code
-		if code == 0 {
-			code = exitBlocked
-		}
-		reason := pe.Reason
-		if reason == "" {
-			reason = "invalid_input"
-		}
-		suffix := ""
-		if cfg.includeCause && pe.Details != nil {
-			if cause, ok := pe.Details["failure_cause"].(string); ok && cause != "" {
-				if !cfg.dedupeCause || cause != reason {
-					suffix = " (" + cause + ")"
-				}
+func emitPreparationError(cmd string, cfg provisionedRunConfig, pe *provisioning.PreparationError) int {
+	code := pe.Code
+	if code == 0 {
+		code = exitBlocked
+	}
+	reason := pe.Reason
+	if reason == "" {
+		reason = "invalid_input"
+	}
+	suffix := ""
+	if cfg.includeCause && pe.Details != nil {
+		if cause, ok := pe.Details["failure_cause"].(string); ok && cause != "" {
+			if !cfg.dedupeCause || cause != reason {
+				suffix = " (" + cause + ")"
 			}
 		}
-		_, _ = fmt.Fprintf(os.Stderr, "%s: %s%s\n", cfg.label, reason, suffix)
-		status := "error"
-		switch code {
-		case exitInterrupted:
-			status = "interrupted"
-		case exitBlocked:
-			status = "blocked"
-		}
-		var det any
-		if pe.Details != nil {
-			det = pe.Details
-		}
-		return emitResult(code, commandResult{
-			Command:      cmd,
-			Status:       status,
-			Completeness: "incomplete",
-			Limitations:  []string{reason},
-			Details:      det,
-		})
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "%s: %s%s\n", cfg.label, reason, suffix)
+	status := "error"
+	switch code {
+	case exitInterrupted:
+		status = "interrupted"
+	case exitBlocked:
+		status = "blocked"
+	}
+	var det any
+	if pe.Details != nil {
+		det = pe.Details
+	}
+	return emitResult(code, commandResult{
+		Command:      cmd,
+		Status:       status,
+		Completeness: "incomplete",
+		Limitations:  []string{reason},
+		Details:      det,
+	})
+}
+
+func handleProvisioningError(cmd string, cfg provisionedRunConfig, ctx context.Context, err error) int {
+	var pe *provisioning.PreparationError
+	hasPrep := errors.As(err, &pe)
+	if hasPrep && pe.Code == exitInterrupted {
+		return emitPreparationError(cmd, cfg, pe)
 	}
 	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
 		_, _ = fmt.Fprintln(os.Stderr, "cancelled")
@@ -100,6 +105,9 @@ func handleProvisioningError(cmd string, cfg provisionedRunConfig, ctx context.C
 			Limitations:  []string{"cancelled"},
 			Details:      nil,
 		})
+	}
+	if hasPrep {
+		return emitPreparationError(cmd, cfg, pe)
 	}
 	var uf *evidence.UnsupportedFormatError
 	if errors.As(err, &uf) {

@@ -81,6 +81,10 @@ func ClassifyHTTPStatus(statusCode int) string {
 }
 
 // ClassifyNetError maps a Go network/HTTP error to a fixed failure cause matching classify_httpx_error.
+func isContextCanceled(ctx context.Context, err error) bool {
+	return errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled))
+}
+
 func ClassifyNetError(err error) string {
 	if err == nil {
 		return "transfer_error"

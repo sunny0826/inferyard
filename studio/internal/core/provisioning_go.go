@@ -273,6 +273,13 @@ func findEnvKey(env map[string]string, target string) (string, bool) {
 	return target, false
 }
 
+func (s *Service) hfEndpointOverride() string {
+	if s.UseHFMirror() {
+		return HFMirrorEndpoint
+	}
+	return ""
+}
+
 func (s *Service) polystrataProvisionEnv() map[string]string {
 	uvDir := s.polystrataUVDir()
 	useMirror := s.UseHFMirror()

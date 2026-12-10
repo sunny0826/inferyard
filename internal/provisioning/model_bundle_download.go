@@ -239,7 +239,7 @@ func acquireShardedGGUF(
 	allowedParts := map[string]bool{"source.json.part": true, "model-assets.json.part": true}
 	finalNames := map[string]bool{"source.json": true, "model-assets.json": true}
 	items := make([]stagedBundleItem, 0, total)
-	authOrigin := authOriginForHost(source.Host(), token)
+	authOrigin := authOriginForHost(source.Host(), token, opts.HFEndpoint)
 
 	for i := 0; i < total; i++ {
 		shardName := fmt.Sprintf("%s-%05d-of-%05d.gguf", prefix, i+1, total)
@@ -251,7 +251,7 @@ func acquireShardedGGUF(
 			remotePath = remoteDir + "/" + shardName
 		}
 		items = append(items, stagedBundleItem{
-			relPath: shardName, url: BuildFileDownloadURL(source.Platform, source.Repository, source.Revision, remotePath), partName: partName,
+			relPath: shardName, url: buildFileDownloadURLWithEndpoint(source.Platform, source.Repository, source.Revision, remotePath, opts.HFEndpoint), partName: partName,
 		})
 	}
 	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.Resume, allowedParts, finalNames)
@@ -259,7 +259,13 @@ func acquireShardedGGUF(
 		return nil, err
 	}
 	for i := range items {
+		if isContextCanceled(ctx, nil) {
+			return nil, context.Canceled
+		}
 		items[i].expectedSize = probeOptionalSize(ctx, client, items[i].url, token, authOrigin)
+	}
+	if isContextCanceled(ctx, nil) {
+		return nil, context.Canceled
 	}
 	firstRemote := shardNames[0]
 	if remoteDir != "" {
@@ -298,10 +304,13 @@ func extractEntrySHA256(item map[string]any, platform string) string {
 }
 
 func listDirectoryTree(
-	ctx context.Context, client *HTTPClient, dirSource ModelDirectorySource, token string, authOrigin *URLOrigin,
+	ctx context.Context, client *HTTPClient, dirSource ModelDirectorySource, token string, authOrigin *URLOrigin, hfEndpoint string,
 ) ([]stagedBundleItem, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, BuildTreeAPIURL(dirSource.Platform, dirSource.Repository, dirSource.Revision, dirSource.Subpath), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, buildTreeAPIURLWithEndpoint(dirSource.Platform, dirSource.Repository, dirSource.Revision, dirSource.Subpath, hfEndpoint), nil)
 	if err != nil {
+		if isContextCanceled(ctx, err) {
+			return nil, context.Canceled
+		}
 		return nil, listingErr("transfer_error")
 	}
 	req.Header.Set("Accept", "application/json")
@@ -310,6 +319,9 @@ func listDirectoryTree(
 	}
 	resp, err := client.DoWithAuthOrigin(req, authOrigin)
 	if err != nil {
+		if isContextCanceled(ctx, err) {
+			return nil, context.Canceled
+		}
 		return nil, listingErr(ClassifyNetError(err))
 	}
 	defer resp.Body.Close()
@@ -318,6 +330,9 @@ func listDirectoryTree(
 	}
 	payload, err := readStrictJSON(resp.Body)
 	if err != nil {
+		if isContextCanceled(ctx, err) {
+			return nil, context.Canceled
+		}
 		return nil, listingErr("upstream_http_error")
 	}
 	rawItems, ok := extractRawTreeItems(payload, dirSource.Platform)
@@ -344,7 +359,7 @@ func listDirectoryTree(
 		}
 		seenRel[relPath] = true
 		selected = append(selected, stagedBundleItem{
-			relPath: relPath, url: BuildFileDownloadURL(dirSource.Platform, dirSource.Repository, dirSource.Revision, repoPath),
+			relPath: relPath, url: buildFileDownloadURLWithEndpoint(dirSource.Platform, dirSource.Repository, dirSource.Revision, repoPath, hfEndpoint),
 			expectedSize: extractTreeItemSize(item, dirSource.Platform), expectedSHA256: extractEntrySHA256(item, dirSource.Platform),
 		})
 	}
@@ -367,12 +382,12 @@ func acquireDirectoryModel(
 	ctx context.Context, rawURL string, opts ModelAcquireOptions,
 	token string, client *HTTPClient, emitter *ProgressEmitter,
 ) (map[string]any, error) {
-	dirSource, err := ParseDirectorySource(rawURL, true)
+	dirSource, err := parseDirectorySourceWithEndpoint(rawURL, true, opts.HFEndpoint)
 	if err != nil {
 		return nil, err
 	}
-	authOrigin := authOriginForHost(dirSource.Host(), token)
-	items, err := listDirectoryTree(ctx, client, dirSource, token, authOrigin)
+	authOrigin := authOriginForHost(dirSource.Host(), token, opts.HFEndpoint)
+	items, err := listDirectoryTree(ctx, client, dirSource, token, authOrigin, opts.HFEndpoint)
 	if err != nil {
 		return nil, err
 	}

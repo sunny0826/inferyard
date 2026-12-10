@@ -90,11 +90,15 @@ func (s ModelDirectorySource) PinnedURL() string {
 
 // HFEndpointBase returns a validated HTTPS HF_ENDPOINT base URL or DefaultHFEndpoint.
 func HFEndpointBase() string {
-	raw := strings.TrimRight(strings.TrimSpace(os.Getenv("HF_ENDPOINT")), "/")
-	if !isCleanASCIIURLText(raw) {
+	return normalizeHFEndpoint(os.Getenv("HF_ENDPOINT"))
+}
+
+func normalizeHFEndpoint(raw string) string {
+	cleaned := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if !isCleanASCIIURLText(cleaned) {
 		return DefaultHFEndpoint
 	}
-	parsed, err := url.Parse(raw)
+	parsed, err := url.Parse(cleaned)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil ||
 		strings.Contains(parsed.Host, "@") || parsed.RawQuery != "" || parsed.Fragment != "" ||
 		parsed.Hostname() == "" {
@@ -108,8 +112,19 @@ func HFEndpointBase() string {
 	return "https://" + strings.ToLower(parsed.Host) + strings.TrimRight(parsed.Path, "/")
 }
 
+func effectiveHFEndpoint(override string) string {
+	if strings.TrimSpace(override) != "" {
+		return normalizeHFEndpoint(override)
+	}
+	return HFEndpointBase()
+}
+
 // PlatformForHost maps canonical and mirror hosts (including HF_ENDPOINT) to a platform name.
 func PlatformForHost(host string) string {
+	return platformForHostWithEndpoint(host, "")
+}
+
+func platformForHostWithEndpoint(host, hfEndpoint string) string {
 	lower := strings.ToLower(host)
 	switch lower {
 	case "huggingface.co", HFMirrorHost:
@@ -117,7 +132,7 @@ func PlatformForHost(host string) string {
 	case "modelscope.cn":
 		return "modelscope"
 	}
-	if u, err := url.Parse(HFEndpointBase()); err == nil && u.Host != "" && lower == strings.ToLower(u.Host) {
+	if u, err := url.Parse(effectiveHFEndpoint(hfEndpoint)); err == nil && u.Host != "" && lower == strings.ToLower(u.Host) {
 		return "huggingface"
 	}
 	return ""
@@ -150,8 +165,12 @@ func quoteURLPath(s string) string    { return quoteURLBytes(s, true) }
 
 // BuildFileDownloadURL builds the platform-native direct download URL for a pinned file.
 func BuildFileDownloadURL(platform, repository, revision, filePath string) string {
+	return buildFileDownloadURLWithEndpoint(platform, repository, revision, filePath, "")
+}
+
+func buildFileDownloadURLWithEndpoint(platform, repository, revision, filePath, hfEndpoint string) string {
 	if platform == "huggingface" {
-		return fmt.Sprintf("%s/%s/resolve/%s/%s", HFEndpointBase(), repository, revision, quoteURLPath(filePath))
+		return fmt.Sprintf("%s/%s/resolve/%s/%s", effectiveHFEndpoint(hfEndpoint), repository, revision, quoteURLPath(filePath))
 	}
 	return fmt.Sprintf(
 		"https://modelscope.cn/api/v1/models/%s/repo?Revision=%s&FilePath=%s",
@@ -161,12 +180,16 @@ func BuildFileDownloadURL(platform, repository, revision, filePath string) strin
 
 // BuildTreeAPIURL builds the recursive file-listing API URL for HuggingFace or ModelScope.
 func BuildTreeAPIURL(platform, repository, revision, subpath string) string {
+	return buildTreeAPIURLWithEndpoint(platform, repository, revision, subpath, "")
+}
+
+func buildTreeAPIURLWithEndpoint(platform, repository, revision, subpath, hfEndpoint string) string {
 	if platform == "huggingface" {
 		suffix := ""
 		if subpath != "" {
 			suffix = "/" + quoteURLPath(subpath)
 		}
-		return fmt.Sprintf("%s/api/models/%s/tree/%s%s?recursive=true", HFEndpointBase(), repository, revision, suffix)
+		return fmt.Sprintf("%s/api/models/%s/tree/%s%s?recursive=true", effectiveHFEndpoint(hfEndpoint), repository, revision, suffix)
 	}
 	return fmt.Sprintf(
 		"https://modelscope.cn/api/v1/models/%s/repo/files?Revision=%s&Recursive=True",
@@ -230,7 +253,7 @@ func DecodeValidatedPathParts(parts []string, minLen int) ([]string, error) {
 	return decoded, nil
 }
 
-func parsePinnedBase(rawURL string) (platform, repo, mode, rev string, parts, decoded []string, err error) {
+func parsePinnedBaseWithEndpoint(rawURL, hfEndpoint string) (platform, repo, mode, rev string, parts, decoded []string, err error) {
 	if !isCleanASCIIURLText(rawURL) || strings.ContainsAny(rawURL, "?#") {
 		return "", "", "", "", nil, nil, NewPrepError("invalid_model_source", 2, nil)
 	}
@@ -238,7 +261,7 @@ func parsePinnedBase(rawURL string) (platform, repo, mode, rev string, parts, de
 	if pErr != nil || parsed.Scheme != "https" || parsed.User != nil {
 		return "", "", "", "", nil, nil, NewPrepError("invalid_model_source", 2, nil)
 	}
-	platform = PlatformForHost(parsed.Host)
+	platform = platformForHostWithEndpoint(parsed.Host, hfEndpoint)
 	if platform == "" {
 		return "", "", "", "", nil, nil, NewPrepError("invalid_model_source", 2, nil)
 	}
@@ -256,7 +279,11 @@ func parsePinnedBase(rawURL string) (platform, repo, mode, rev string, parts, de
 
 // ParseSource parses a pinned single-file .gguf or .ninfer URL matching model_source.py:parse_source.
 func ParseSource(rawURL string) (ModelSource, error) {
-	platform, repo, mode, rev, parts, decoded, err := parsePinnedBase(rawURL)
+	return parseSourceWithEndpoint(rawURL, "")
+}
+
+func parseSourceWithEndpoint(rawURL, hfEndpoint string) (ModelSource, error) {
+	platform, repo, mode, rev, parts, decoded, err := parsePinnedBaseWithEndpoint(rawURL, hfEndpoint)
 	if err != nil || len(parts) < 6 || mode != "blob" {
 		return ModelSource{}, NewPrepError("invalid_model_source", 2, nil)
 	}
@@ -269,7 +296,11 @@ func ParseSource(rawURL string) (ModelSource, error) {
 
 // ParseDirectorySource parses a pinned directory model tree URL matching model_source.py:parse_directory_source.
 func ParseDirectorySource(rawURL string, allowFileParent bool) (ModelDirectorySource, error) {
-	platform, repo, mode, rev, parts, decoded, err := parsePinnedBase(rawURL)
+	return parseDirectorySourceWithEndpoint(rawURL, allowFileParent, "")
+}
+
+func parseDirectorySourceWithEndpoint(rawURL string, allowFileParent bool, hfEndpoint string) (ModelDirectorySource, error) {
+	platform, repo, mode, rev, parts, decoded, err := parsePinnedBaseWithEndpoint(rawURL, hfEndpoint)
 	if err != nil {
 		return ModelDirectorySource{}, NewPrepError("invalid_model_source", 2, nil)
 	}

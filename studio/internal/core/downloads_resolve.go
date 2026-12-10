@@ -311,7 +311,9 @@ func (s *Service) ResolveModelURL(ctx context.Context, rawURL, tokenEnv string) 
 	if proxy != "" && !ValidateDownloadProxy(proxy) {
 		return inferyard.ModelResolve{}, Err("invalid_request")
 	}
-	opts := provisioning.ModelResolveOptions{URL: rawURL, TokenEnv: tokenEnv, ProxyOrigin: proxy}
+	opts := provisioning.ModelResolveOptions{
+		URL: rawURL, TokenEnv: tokenEnv, ProxyOrigin: proxy, HFEndpoint: s.hfEndpointOverride(),
+	}
 	if strings.Contains(rawURL, "/tree/") {
 		opts.Kind = "directory"
 	}

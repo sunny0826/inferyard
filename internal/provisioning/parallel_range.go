@@ -225,6 +225,9 @@ func fetchRangeAttempt(
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
+		if isContextCanceled(ctx, err) {
+			return nil, false, false, context.Canceled
+		}
 		return nil, false, false, dlErr(spec.incompleteReason, "download_body", "transfer_error")
 	}
 	req.Header = cloneHeaderWith(hdrs, extra)
@@ -232,6 +235,9 @@ func fetchRangeAttempt(
 	if err != nil {
 		if coord.isStopped() {
 			return nil, false, false, nil
+		}
+		if isContextCanceled(ctx, err) {
+			return nil, false, false, context.Canceled
 		}
 		if canRetry {
 			return nil, false, true, nil
@@ -289,6 +295,9 @@ func fetchRangeAttempt(
 		if coord.isStopped() {
 			return nil, false, false, nil
 		}
+		if isContextCanceled(ctx, rErr) {
+			return nil, false, false, context.Canceled
+		}
 		if canRetry {
 			return nil, false, true, nil
 		}
@@ -306,7 +315,11 @@ func fetchRangeWorker(ctx context.Context, spec transferSpec, coord *windowCoord
 		case retryLater:
 			attempt++
 			if !retryBackoff(ctx, attempt) {
-				coord.recordError(dlErr(spec.incompleteReason, "download_body", ClassifyNetError(ctx.Err())))
+				if isContextCanceled(ctx, ctx.Err()) {
+					coord.recordError(context.Canceled)
+				} else {
+					coord.recordError(dlErr(spec.incompleteReason, "download_body", ClassifyNetError(ctx.Err())))
+				}
 				return
 			}
 		case fatalErr != nil:
@@ -372,13 +385,17 @@ func runParallelTransfer(
 		return len(ranges) == 0 && coord.isStopped()
 	}, func(cur int64) { coord.reportInFlight(0, cur) })
 	if fErr != nil {
-		var prepErr *PreparationError
-		if !errors.As(fErr, &prepErr) && spec.maxRetries > 0 && !coord.isStopped() {
-			coord.clearInFlight(0)
-			fetchRangeWorker(winCtx, spec, coord, 0, spec.offset, firstEnd, 1)
-			firstPayload, fErr = coord.popReadyChunk(0)
-		} else if !errors.As(fErr, &prepErr) {
-			fErr = dlErr(spec.incompleteReason, "download_body", ClassifyNetError(fErr))
+		if isContextCanceled(ctx, fErr) {
+			fErr = context.Canceled
+		} else {
+			var prepErr *PreparationError
+			if !errors.As(fErr, &prepErr) && spec.maxRetries > 0 && !coord.isStopped() {
+				coord.clearInFlight(0)
+				fetchRangeWorker(winCtx, spec, coord, 0, spec.offset, firstEnd, 1)
+				firstPayload, fErr = coord.popReadyChunk(0)
+			} else if !errors.As(fErr, &prepErr) {
+				fErr = dlErr(spec.incompleteReason, "download_body", ClassifyNetError(fErr))
+			}
 		}
 	}
 	if fErr != nil {
@@ -399,6 +416,9 @@ func runParallelTransfer(
 		return failClose(err)
 	}
 	for idx := 1; idx <= len(ranges); idx++ {
+		if isContextCanceled(ctx, nil) {
+			return failClose(context.Canceled)
+		}
 		for nextSubmit < len(ranges) && (nextSubmit+1-idx) < windowLimit {
 			submitNext()
 		}

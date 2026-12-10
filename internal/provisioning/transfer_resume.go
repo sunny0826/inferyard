@@ -66,10 +66,20 @@ func openPartFileWriter(destPath string, appendMode bool) (io.WriteCloser, error
 	}
 	return &syncingFileWriter{f: f}, nil
 }
+func responseContext(resp *http.Response) context.Context {
+	if resp == nil || resp.Request == nil {
+		return nil
+	}
+	return resp.Request.Context()
+}
+
 func openStreamWithRetry(ctx context.Context, client *HTTPClient, rawURL string, headers http.Header, authOrigin *URLOrigin, maxRetries int) (*http.Response, error) {
 	for attempt := 0; ; {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
+			if isContextCanceled(ctx, err) {
+				return nil, context.Canceled
+			}
 			return nil, &streamOpenError{cause: "transfer_error", err: err}
 		}
 		req.Header = cloneHeaderWith(headers, nil)
@@ -79,11 +89,16 @@ func openStreamWithRetry(ctx context.Context, client *HTTPClient, rawURL string,
 		}
 		if err == nil {
 			_ = resp.Body.Close()
+		} else if isContextCanceled(ctx, err) {
+			return nil, context.Canceled
 		} else if (ctx.Err() != nil && !errors.Is(err, context.DeadlineExceeded)) || attempt >= maxRetries {
 			return nil, &streamOpenError{cause: ClassifyNetError(err), err: err}
 		}
 		attempt++
 		if !retryBackoff(ctx, attempt) {
+			if isContextCanceled(ctx, ctx.Err()) {
+				return nil, context.Canceled
+			}
 			return nil, &streamOpenError{cause: ClassifyNetError(ctx.Err()), err: ctx.Err()}
 		}
 	}
@@ -122,6 +137,9 @@ func streamSingleResponse(
 			if n > 0 {
 				firstBuf = append([]byte(nil), tmp[:n]...)
 			} else if rErr != nil {
+				if isContextCanceled(responseContext(resp), rErr) {
+					return transferOutcome{}, context.Canceled
+				}
 				cause := "transfer_error"
 				if !errors.Is(rErr, io.EOF) {
 					cause = ClassifyNetError(rErr)
@@ -159,7 +177,11 @@ func streamSingleResponse(
 		}
 		if rErr != nil {
 			if !errors.Is(rErr, io.EOF) {
-				bodyErr = dlErr(spec.incompleteReason, "download_body", ClassifyNetError(rErr))
+				if isContextCanceled(responseContext(resp), rErr) {
+					bodyErr = context.Canceled
+				} else {
+					bodyErr = dlErr(spec.incompleteReason, "download_body", ClassifyNetError(rErr))
+				}
 			}
 			break
 		}
