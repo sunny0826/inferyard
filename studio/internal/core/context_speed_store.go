@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"inferyard/studio/internal/evidence"
+	"inferyard/internal/evidence"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"

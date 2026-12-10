@@ -148,37 +148,71 @@ func TestReportCreationAndResumeValidation(t *testing.T) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
-		dir := args[len(args)-1]
-		mustMkdir(t, dir)
-		writeStudioReport(t, dir, "fixture-run", args[2])
+		t.Fatalf("unexpected CLI invocation during pure-Go CreateReport: %v", args)
 		return result(0), nil
 	})
 	ws := t.TempDir()
 	root := filepath.Join(ws, "results")
 	run := filepath.Join(root, "run")
-	for _, name := range []string{"inputs.json", "events.jsonl"} {
-		raw, e := os.ReadFile(filepath.Join("../evidence/testdata/run", name))
-		must(t, e)
-		mustWriteFile(t, filepath.Join(run, name), raw, 0o600)
+	entries, dirErr := os.ReadDir("../../../internal/reporting/testdata/sealed_run")
+	must(t, dirErr)
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join("../../../internal/reporting/testdata/sealed_run", ent.Name()))
+		must(t, readErr)
+		mustWriteFile(t, filepath.Join(run, ent.Name()), raw, 0o600)
 	}
 	s.settings.WorkspaceRoot = &ws
-	if _, e := s.Resume(ResumeRunRequest{FromRun: run}); e == nil || e.Details["reason"] != "not_resumable" {
-		t.Fatal(e)
+	if _, apiErr := s.Resume(ResumeRunRequest{FromRun: run}); apiErr == nil || apiErr.Details["reason"] != "not_resumable" {
+		t.Fatal(apiErr)
 	}
-	if _, e := s.CreateReport(CreateReportRequest{[]string{run, run}}); e == nil || e.Code != "invalid_request" {
-		t.Fatal(e)
+	if _, apiErr := s.CreateReport(CreateReportRequest{[]string{run, run}}); apiErr == nil || apiErr.Code != "invalid_request" {
+		t.Fatal(apiErr)
 	}
-	r, e := s.CreateReport(CreateReportRequest{[]string{run}})
-	mustAPI(t, e)
-	if r.RunIds[0] != "fixture-run" || str(r.RunPaths[0]) != mustResolve(t, root, run) {
+	r, apiErr := s.CreateReport(CreateReportRequest{[]string{run}})
+	mustAPI(t, apiErr)
+	if r.RunIds[0] != "sealed_run" || str(r.RunPaths[0]) != mustResolve(t, root, run) {
 		t.Fatal(r)
 	}
-	if r2, e := s.CreateReport(CreateReportRequest{[]string{run}}); e != nil || r2.ReportId == r.ReportId {
-		t.Fatal(r2, e)
+	if r2, apiErr2 := s.CreateReport(CreateReportRequest{[]string{run}}); apiErr2 != nil || r2.ReportId == r.ReportId {
+		t.Fatal(r2, apiErr2)
 	}
 	_ = os.RemoveAll(run)
-	if _, rs, e := s.Reports(); e != nil || len(rs) != 2 || rs[0].RunPaths[0] != nil {
-		t.Fatal(rs, e)
+	if _, rs, apiErr3 := s.Reports(); apiErr3 != nil || len(rs) != 2 || rs[0].RunPaths[0] != nil {
+		t.Fatal(rs, apiErr3)
+	}
+
+	// Verify WizardExecute("report"): canceled ctx writes nothing, valid run returns "complete",
+	// and duplicate run preserves "duplicate_report_run" in Limitations.
+	runWiz := filepath.Join(root, "run-wiz")
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join("../../../internal/reporting/testdata/sealed_run", ent.Name()))
+		must(t, readErr)
+		mustWriteFile(t, filepath.Join(runWiz, ent.Name()), raw, 0o600)
+	}
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	canceledOut := filepath.Join(ws, "reports", "wiz-canceled")
+	if _, cErr := s.WizardExecute(canceledCtx, WizardRequest{Command: "inferyard report --runs " + runWiz + " --out " + canceledOut}); cErr == nil || cErr.Code != "cancelled" {
+		t.Fatalf("expected cancelled error, got %+v", cErr)
+	}
+	if _, statErr := os.Lstat(canceledOut); !os.IsNotExist(statErr) {
+		t.Fatalf("canceled WizardExecute wrote output dir: %v", statErr)
+	}
+	okOut := filepath.Join(ws, "reports", "wiz-ok")
+	wRes, wErr := s.WizardExecute(context.Background(), WizardRequest{Command: "inferyard report --runs " + runWiz + " --out " + okOut})
+	if wErr != nil || wRes.ExitCode != 0 || wRes.Status != "complete" {
+		t.Fatalf("expected complete/0, got res=%+v err=%+v", wRes, wErr)
+	}
+	dupOut := filepath.Join(ws, "reports", "wiz-dup")
+	dupRes, dupErr := s.WizardExecute(context.Background(), WizardRequest{Command: "inferyard report --runs " + runWiz + " " + runWiz + " --out " + dupOut})
+	if dupErr != nil || dupRes.ExitCode != 4 || dupRes.Status != "error" || len(dupRes.Limitations) != 1 || dupRes.Limitations[0] != "duplicate_report_run" {
+		t.Fatalf("expected error/4 duplicate_report_run, got res=%+v err=%+v", dupRes, dupErr)
 	}
 }
 

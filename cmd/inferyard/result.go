@@ -11,12 +11,16 @@ import (
 	"path/filepath"
 	"strings"
 
+	"inferyard/internal/analysis"
 	"inferyard/internal/bundles"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
 )
 
 const (
 	exitOK          = 0
 	exitBlocked     = 2
+	exitIncomplete  = 3
 	exitError       = 4
 	exitInterrupted = 130
 )
@@ -60,6 +64,39 @@ func emitOK(cmd, status string, details any) int {
 func emitResult(code int, res commandResult) int {
 	if res.Limitations == nil {
 		res.Limitations = []string{}
+	}
+	if detailsMap, ok := res.Details.(map[string]any); ok || res.Details == nil {
+		var runIDVal, evDirVal any
+		if res.RunID != nil {
+			runIDVal = *res.RunID
+		}
+		if res.EvidenceDir != nil {
+			evDirVal = *res.EvidenceDir
+		}
+		limits := make([]any, len(res.Limitations))
+		for i, l := range res.Limitations {
+			limits[i] = l
+		}
+		var det any
+		if ok {
+			det = detailsMap
+		}
+		env := map[string]any{
+			"command":      res.Command,
+			"status":       res.Status,
+			"completeness": res.Completeness,
+			"run_id":       runIDVal,
+			"evidence_dir": evDirVal,
+			"limitations":  limits,
+			"details":      det,
+		}
+		if raw, err := canonicaljson.MarshalCompact(env); err == nil {
+			if _, wErr := os.Stdout.Write(append(raw, '\n')); wErr != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "write result: %v\n", wErr)
+				return exitError
+			}
+			return code
+		}
 	}
 	if err := writeJSONLine(os.Stdout, res); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "encode result: %v\n", err)
@@ -165,11 +202,79 @@ func canonicalPath(raw string) string {
 }
 
 func handleContractOrIOError(cmd string, err error) int {
+	var uf *evidence.UnsupportedFormatError
+	if errors.As(err, &uf) {
+		_, _ = fmt.Fprintf(os.Stderr, "%s: %s\n", cmd, uf.Error())
+		supported := uf.SupportedVersions
+		if supported == nil {
+			supported = []int{}
+		}
+		return emitResult(exitBlocked, commandResult{
+			Command:      cmd,
+			Status:       "blocked",
+			Completeness: "incomplete",
+			Limitations:  []string{"unsupported_format"},
+			Details: map[string]any{
+				"artifact":           uf.Artifact,
+				"saved_version":      uf.SavedVersion,
+				"supported_versions": supported,
+			},
+		})
+	}
+	var auf *analysis.UnsupportedFormatError
+	if errors.As(err, &auf) {
+		_, _ = fmt.Fprintf(os.Stderr, "%s: %s\n", cmd, auf.Error())
+		supported := auf.Supported
+		if supported == nil {
+			supported = []any{}
+		}
+		return emitResult(exitBlocked, commandResult{
+			Command:      cmd,
+			Status:       "blocked",
+			Completeness: "incomplete",
+			Limitations:  []string{"unsupported_format"},
+			Details: map[string]any{
+				"artifact":           auf.Artifact,
+				"saved_version":      auf.Found,
+				"supported_versions": supported,
+			},
+		})
+	}
 	var ce *bundles.ContractError
 	if errors.As(err, &ce) {
 		return emitBlocked(cmd, ce.Field, ce.Reason)
 	}
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+	var ee *evidence.EvidenceError
+	if errors.As(err, &ee) {
+		code := strings.TrimSpace(ee.Code)
+		if code == "" {
+			code = "evidence_error"
+		}
+		_, _ = fmt.Fprintf(os.Stderr, "%s: %s\n", cmd, ee.Error())
+		return emitResult(exitError, commandResult{
+			Command:      cmd,
+			Status:       "error",
+			Completeness: "incomplete",
+			Limitations:  []string{code},
+			Details:      nil,
+		})
+	}
+	var aee *analysis.EvidenceError
+	if errors.As(err, &aee) {
+		code := strings.TrimSpace(aee.Code)
+		if code == "" {
+			code = "evidence_error"
+		}
+		_, _ = fmt.Fprintf(os.Stderr, "%s: %s\n", cmd, aee.Error())
+		return emitResult(exitError, commandResult{
+			Command:      cmd,
+			Status:       "error",
+			Completeness: "incomplete",
+			Limitations:  []string{code},
+			Details:      nil,
+		})
+	}
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrExist) {
 		return emitIOError(cmd, err)
 	}
 	return emitBlocked(cmd, cmd, err.Error())

@@ -82,28 +82,18 @@ func writeReportIndexFixture(t *testing.T, root, reportID string, idx *core.Repo
 
 func TestReportsHeadlessBatchOverviewNavigationAndCreateFromHistory(t *testing.T) {
 	cliPath := os.Args[0]
-	var createdOutDir string
 	batchIdx := buildSevenRunBatchIndex(t)
 	for i := range batchIdx.Runs {
 		if tp := batchIdx.Runs[i].Dashboard.Throughput; tp != nil && tp.DecodeTokensPerSecond == nil && tp.DecodeTokensPerSecondReason == nil {
 			tp.DecodeTokensPerSecondReason = ptr("decode_speed_unavailable")
 		}
 	}
-	twoRunIdx := &core.ReportIndex{SchemaVersion: batchIdx.SchemaVersion, Kind: batchIdx.Kind, Runs: append([]core.ReportRun(nil), batchIdx.Runs[:2]...)}
-	twoRunJSON, err := json.Marshal(twoRunIdx)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	svc, root := newTestService(t, core.UserSettings{InferyardPath: &cliPath}, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, nil
 		}
 		if len(args) > 0 && args[0] == "report" {
-			outDir := argFlagValue(args, "--out")
-			createdOutDir = outDir
-			writeTestFile(t, filepath.Join(outDir, "studio.json"), twoRunJSON)
-			return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"command":"report","status":"complete","completeness":"complete","limitations":[]}`)}, nil
+			t.Fatalf("unexpected CLI report invocation; CreateReport should run pure Go")
 		}
 		return inferyard.Execution{ExitCode: 0}, nil
 	})
@@ -175,22 +165,29 @@ func TestReportsHeadlessBatchOverviewNavigationAndCreateFromHistory(t *testing.T
 
 	// Create-from-history drawer through real core.Service.CreateReport + batch overview sort.
 	runA, runB := filepath.Join(root, "results", "hist-a"), filepath.Join(root, "results", "hist-b")
-	inputsRaw, err := os.ReadFile(filepath.Join("..", "evidence", "testdata", "run", "inputs.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	eventsRaw, err := os.ReadFile(filepath.Join("..", "evidence", "testdata", "run", "events.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{runA, runB} {
-		writeTestFile(t, filepath.Join(p, "inputs.json"), inputsRaw)
-		writeTestFile(t, filepath.Join(p, "events.jsonl"), eventsRaw)
+	for _, pair := range [][2]string{
+		{filepath.Join("..", "..", "..", "internal", "reporting", "testdata", "sealed_run"), runA},
+		{filepath.Join("..", "..", "..", "internal", "reporting", "testdata", "sealed_run_b"), runB},
+	} {
+		entries, readErr := os.ReadDir(pair[0])
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		for _, ent := range entries {
+			if ent.IsDir() {
+				continue
+			}
+			raw, fErr := os.ReadFile(filepath.Join(pair[0], ent.Name()))
+			if fErr != nil {
+				t.Fatal(fErr)
+			}
+			writeTestFile(t, filepath.Join(pair[1], ent.Name()), raw)
+		}
 	}
 	s.closeOpenedReport()
 	s.history = core.RunHistoryResponse{StandaloneRuns: []core.RunSummary{
-		{RunId: "hist-a", Path: runA, Status: "complete", ModelName: ptr("Preview-Model-Q4.gguf"), Bundle: ptr("zh-core")},
-		{RunId: "hist-b", Path: runB, Status: "complete", ModelName: ptr("Preview-Small.gguf"), Bundle: ptr("zh-core")},
+		{RunId: "sealed_run", Path: runA, Status: "complete", ModelName: ptr("Fixture-Model-Q4.gguf"), Bundle: ptr("zh-core")},
+		{RunId: "sealed_run_b", Path: runB, Status: "complete", ModelName: ptr("Fixture-Small-Q4.gguf"), Bundle: ptr("zh-core")},
 	}}
 	drain := withWindowUpdates(s, 8)
 	tt.Frame()
@@ -205,8 +202,8 @@ func TestReportsHeadlessBatchOverviewNavigationAndCreateFromHistory(t *testing.T
 	tt.Frame()
 	click(t, tt, l10n.TR("reports.dialog.create"))
 	drain(t, 2)
-	if createdOutDir == "" || s.lastManualReportID == "" {
-		t.Fatalf("expected created report id, got outDir=%q id=%q err=%+v", createdOutDir, s.lastManualReportID, s.failure)
+	if s.lastManualReportID == "" {
+		t.Fatalf("expected created report id, got id=%q err=%+v", s.lastManualReportID, s.failure)
 	}
 	s.updateWindow = nil
 	s.openReport(s.lastManualReportID)

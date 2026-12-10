@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"inferyard/internal/reporting"
 	"inferyard/studio/internal/inferyard"
 	"net/url"
 	"os"
@@ -312,12 +314,30 @@ func (s *Service) wizardPrepareCLIArgs(args []string, flags map[string][]string,
 	return args, nil
 }
 
+func (s *Service) wizardExecuteReport(ctx context.Context, flags map[string][]string) (WizardResult, *ApiError) {
+	result := WizardResult{Tasks: []RunTask{}}
+	if ctx.Err() != nil {
+		return result, Err("cancelled")
+	}
+	outDir := value(flags, "--out")
+	if err := wizardPrepareOutputPath("report", outDir); err != nil {
+		return result, err
+	}
+	if _, err := reporting.WriteStudioReportContext(ctx, flags["--runs"], outDir); err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return result, Err("cancelled")
+		}
+		code, limits := classifyWizardReportError(err)
+		result.Status, result.ExitCode, result.Limitations = inferyard.MapExitCode(code), code, limits
+		return result, nil
+	}
+	result.Status, result.ExitCode = inferyard.MapExitCode(0), 0
+	return result, s.wizardFinalizeSuccess("report", flags)
+}
+
 func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardResult, *ApiError) {
 	result := WizardResult{Tasks: []RunTask{}}
-	s.mu.Lock()
-	closing := s.closing
-	s.mu.Unlock()
-	if closing {
+	if s.isClosing() {
 		return result, Err("service_closing")
 	}
 	args, flags, e := wizardArgs(q.Command)
@@ -330,6 +350,20 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 	if dispatched, ok, err := s.wizardDispatchTask(args, flags); ok {
 		return dispatched, err
 	}
+	if args[0] == "report" {
+		return s.wizardExecuteReport(ctx, flags)
+	}
+	return s.wizardExecuteExternalCLI(ctx, args, flags)
+}
+
+func (s *Service) isClosing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closing
+}
+
+func (s *Service) wizardExecuteExternalCLI(ctx context.Context, args []string, flags map[string][]string) (WizardResult, *ApiError) {
+	result := WizardResult{Tasks: []RunTask{}}
 	u := s.userSettings()
 	p := s.probe(u)
 	if p.Status != "ok" {
@@ -339,6 +373,7 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 		return result, err
 	}
 	if args[0] == "device-check" {
+		var e *ApiError
 		if args, e = s.wizardAppendDeviceCheckArgs(args, flags, u); e != nil {
 			return result, e
 		}

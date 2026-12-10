@@ -2,8 +2,12 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"inferyard/studio/internal/evidence"
+	"inferyard/internal/analysis"
+	"inferyard/internal/bundles"
+	"inferyard/internal/evidence"
+	"inferyard/internal/reporting"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -115,33 +119,36 @@ func (s *Service) CreateReport(req CreateReportRequest) (ReportSummary, *ApiErro
 	return s.createReport(s.ctx, req)
 }
 
-func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (ReportSummary, *ApiError) {
+func (s *Service) validateReportRunPaths(u UserSettings, req CreateReportRequest) ([]string, *ApiError) {
 	if len(req.RunPaths) < 1 || len(req.RunPaths) > 100 {
-		return ReportSummary{}, Err("invalid_request")
+		return nil, Err("invalid_request")
 	}
-	u := s.userSettings()
 	results := s.resultsRoot(u)
 	if results == nil {
-		return ReportSummary{}, Conflict("settings_incomplete")
+		return nil, Conflict("settings_incomplete")
 	}
-	paths, seen := []string{}, map[string]bool{}
+	paths, seen := make([]string, 0, len(req.RunPaths)), map[string]bool{}
 	for _, rawPath := range req.RunPaths {
 		if !filepath.IsAbs(rawPath) {
-			return ReportSummary{}, Err("invalid_request")
+			return nil, Err("invalid_request")
 		}
 		p, e := Resolve(*results, rawPath)
 		if e != nil || seen[p] {
-			return ReportSummary{}, Err("invalid_request")
+			return nil, Err("invalid_request")
 		}
 		if raw, readErr := os.ReadFile(filepath.Join(p, "inputs.json")); readErr == nil && evidence.IsContextSpeedRun(raw) {
-			return ReportSummary{}, Err("context_speed_report_forbidden")
+			return nil, Err("context_speed_report_forbidden")
 		}
 		seen[p] = true
 		paths = append(paths, p)
 	}
+	return paths, nil
+}
+
+func (s *Service) ensureKnownReportRuns(u UserSettings, paths []string) *ApiError {
 	h, e := s.scan(u)
 	if e != nil {
-		return ReportSummary{}, e
+		return e
 	}
 	known := map[string]bool{}
 	for _, r := range h.StandaloneRuns {
@@ -153,43 +160,52 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 		}
 	}
 	if slices.ContainsFunc(paths, func(p string) bool { return !known[p] }) {
-		return ReportSummary{}, Err("not_found")
+		return Err("not_found")
 	}
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return ReportSummary{}, cliProbeError(p)
-	}
-	if apiErr := s.lockReports(ctx); apiErr != nil {
-		return ReportSummary{}, apiErr
-	}
-	defer s.unlockReports()
-	root := *s.reportsRoot(u)
+	return nil
+}
+
+func nextReportOutputPath(root string) (string, *ApiError) {
 	if os.MkdirAll(root, 0700) != nil {
-		return ReportSummary{}, Err("internal_error")
+		return "", Err("internal_error")
 	}
 	base := "report-" + time.Now().UTC().Format("20060102T150405Z")
 	path := filepath.Join(root, base)
 	for n := 2; ; n++ {
 		if _, err := os.Lstat(path); os.IsNotExist(err) {
-			break
+			return path, nil
 		} else if err != nil {
-			return ReportSummary{}, Err("internal_error")
+			return "", Err("internal_error")
 		}
 		path = filepath.Join(root, fmt.Sprintf("%s-%d", base, n))
 	}
-	args := append(append([]string{"report", "--runs"}, paths...), "--out", path)
-	out, err := s.exec(ctx, *p.Path, args...)
+}
+
+func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (ReportSummary, *ApiError) {
+	u := s.userSettings()
+	paths, apiErr := s.validateReportRunPaths(u, req)
+	if apiErr != nil {
+		return ReportSummary{}, apiErr
+	}
+	if apiErr := s.ensureKnownReportRuns(u, paths); apiErr != nil {
+		return ReportSummary{}, apiErr
+	}
+	if apiErr := s.lockReports(ctx); apiErr != nil {
+		return ReportSummary{}, apiErr
+	}
+	defer s.unlockReports()
+	path, apiErr := nextReportOutputPath(*s.reportsRoot(u))
+	if apiErr != nil {
+		return ReportSummary{}, apiErr
+	}
 	if ctx.Err() != nil {
 		return ReportSummary{}, Err("cancelled")
 	}
-	if e := exitError(out, err); e != nil {
-		return ReportSummary{}, e
-	}
-	if out.ExitCode != 0 {
+	if _, err := reporting.WriteStudioReportContext(ctx, paths, path); err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return ReportSummary{}, Err("cancelled")
+		}
 		return ReportSummary{}, Err("cli_error")
-	}
-	if _, e := inferyard.Parse(out.Stdout); e != nil {
-		return ReportSummary{}, Err("internal_error")
 	}
 	r, err := s.reportSummary(path)
 	if err != nil {
@@ -198,6 +214,27 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 	s.recordReportExclusivity(r.ReportId, r.RunIds)
 	s.Bus.Publish("report.created", map[string]any{"report": r})
 	return r, nil
+}
+
+func classifyWizardReportError(err error) (int, []string) {
+	var uf *evidence.UnsupportedFormatError
+	var auf *analysis.UnsupportedFormatError
+	if errors.As(err, &uf) || errors.As(err, &auf) {
+		return 2, []string{"unsupported_format"}
+	}
+	var ce *bundles.ContractError
+	if errors.As(err, &ce) {
+		return 2, []string{"invalid_input"}
+	}
+	var ee *evidence.EvidenceError
+	if errors.As(err, &ee) && strings.TrimSpace(ee.Code) != "" {
+		return 4, []string{strings.TrimSpace(ee.Code)}
+	}
+	var aee *analysis.EvidenceError
+	if errors.As(err, &aee) && strings.TrimSpace(aee.Code) != "" {
+		return 4, []string{strings.TrimSpace(aee.Code)}
+	}
+	return 4, []string{"io_error"}
 }
 
 func (s *Service) lockReports(ctx context.Context) *ApiError {

@@ -2,7 +2,7 @@ package core
 
 import (
 	"context"
-	"inferyard/studio/internal/evidence"
+	"inferyard/internal/evidence"
 	"net/url"
 	"os"
 	"path/filepath"
