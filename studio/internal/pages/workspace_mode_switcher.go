@@ -57,12 +57,12 @@ func styleWorkspaceModeItem(c *ui.Context, item ui.Element, selected bool) ui.Co
 }
 
 func renderWorkspaceModeDot(c *ui.Context, mode workspaceModeOption) {
-	t := tokens(c)
-	dot := ui.Box(c).Size(6, 6).Shrink(0).Radius(t.Radius.Full)
 	if !mode.showDot {
 		return
 	}
-	dot.Background(stateColor(c, mode.dotKind))
+	t := tokens(c)
+	dot := ui.Box(c.Key("ws-dot-"+mode.id)).Absolute().Top(4).Right(4).Size(6, 6).Shrink(0).Radius(t.Radius.Full).
+		Background(stateColor(c, mode.dotKind)).PassThrough()
 	if mode.dotPulse && motionAnimated(c) {
 		phase := dot.Loop("ws-dot-"+mode.id, motionDuration(c, statusDotPulseDuration), ui.Linear)
 		dot.Opacity(.5 + .5*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
@@ -76,8 +76,14 @@ func (s *viewState) renderWorkspaceModeItem(c *ui.Context, chosenWS *string, mod
 		AlignItems(ui.Center).Justify(ui.Center).Padding(2, t.Density.Tight).Radius(style.itemR).Label(mode.aria)
 	fg := styleWorkspaceModeItem(c, item, selected)
 	itemW := item.LayoutBounds().W
+	if itemW <= 0 {
+		sw := s.shellSidebarWidth()
+		if winW, _ := c.Size(); winW > 0 && winW < sw {
+			sw = winW
+		}
+		itemW = max(float32(0), (sw-t.Density.Row*2-11)/2)
+	}
 	iconOnly := itemW > 0 && itemW < 72
-	reserveDotSlot := mode.showDot || itemW == 0 || itemW >= 96
 	var txt ui.Element
 	item.Children(func() {
 		hCenter(c, 3, func() {
@@ -90,10 +96,8 @@ func (s *viewState) renderWorkspaceModeItem(c *ui.Context, chosenWS *string, mod
 					}
 				})
 			}
-			if reserveDotSlot {
-				renderWorkspaceModeDot(c, mode)
-			}
 		}).MaxWidthPercent(100).MinWidth(0).Justify(ui.Center)
+		renderWorkspaceModeDot(c, mode)
 	})
 	if iconOnly {
 		studioTooltip(c, item, mode.label)

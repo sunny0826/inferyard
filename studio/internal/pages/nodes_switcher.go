@@ -289,7 +289,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 			slots.hasUpgrade = true
 		}
 	}
-	col := ui.Column(c.Key("node-switcher-popover-body")).FillWidth().Gap(t.Density.Row)
+	col := ui.Column(c.Key("node-switcher-popover-body")).FillWidth().Gap(t.Density.Row).Transition(sizeHeightTransition(c))
 	searchSt := ui.Local(col, "node-switcher-search", func() selectSearchState { return selectSearchState{} })
 	col.Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {

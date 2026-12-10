@@ -78,10 +78,17 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 							smBadge(c, trf(c, key, "version", ver), pick(outdated, stateWarning, stateNeutral), badgeSoft)
 						}
 					})
-					hShrink(c, t.Density.Tight, func() {
-						s.nodeUpgradeIconButton(c, node)
-						refreshIconButton(c, tr(c, "nodes.config.refresh"), checking).
-							Disabled(checking).OnClick(func() { s.checkNode(nodeID) })
+					ui.Row(c.Key("node-config-actions-" + nodeID)).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+						Transition(siblingPositionTransition(c)).Children(func() {
+						if visible, _ := s.nodeUpgradeVisible(node); visible {
+							ui.Box(c.Key("node-config-upgrade-" + nodeID)).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+								s.nodeUpgradeIconButton(c, node)
+							})
+						}
+						ui.Box(c.Key("node-config-refresh-" + nodeID)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+							refreshIconButton(c, tr(c, "nodes.config.refresh"), checking).
+								Disabled(checking).OnClick(func() { s.checkNode(nodeID) })
+						})
 					})
 				})
 
@@ -113,9 +120,13 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 				})
 				collapseReveal(c, "node-config-hw-"+nodeID, len(hw) > 0 && parseErr == nil, t.Density.Section, func() {
 					s.renderConfigMetricTiles(c, hw)
-					card(c, tr(c, "device.hardware.title"), func() { deviceHardwareRows(c, hw) })
+					ui.Column(c.Key("node-config-hw-card-" + nodeID)).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+						card(c, tr(c, "device.hardware.title"), func() { deviceHardwareRows(c, hw) })
+					})
 				})
-				s.renderConnectionMetadataCard(c, node)
+				ui.Column(c.Key("node-config-conn-" + nodeID)).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+					s.renderConnectionMetadataCard(c, node)
+				})
 			}).Padding(0, 2, t.Density.Row, 0)
 		}, func() {
 			if isLocal {
@@ -203,16 +214,21 @@ func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
 		}
 		return nil
 	}
-	ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Row).Children(func() {
-		serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr(c, "nodes.config.tile.cpu"), Value: cpuModel, Sub: cpuSub, Icon: brandIcon(cpuHint)})
-		serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr(c, "nodes.config.tile.gpu"), Value: gpuTitle, Sub: gpuSub, Tabular: true, Icon: brandIcon(gpuHint)})
-		serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.memory"), memTotal, memSub, true)
-		serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.disk"), diskFree, "", true)
+	host := ui.Box(c.Key("node-config-metric-tiles")).FillWidth().MinWidth(0)
+	cols := gridColumnsForWidth(c, containerWidth(c, host, 512), 200, t.Density.Row, 2)
+	host.Children(func() {
+		ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
+			serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr(c, "nodes.config.tile.cpu"), Value: cpuModel, Sub: cpuSub, Icon: brandIcon(cpuHint)})
+			serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr(c, "nodes.config.tile.gpu"), Value: gpuTitle, Sub: gpuSub, Tabular: true, Icon: brandIcon(gpuHint)})
+			serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.memory"), memTotal, memSub, true)
+			serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.disk"), diskFree, "", true)
+		})
 	})
 }
 
 func (s *viewState) renderConnectionMetadataCard(c *ui.Context, node core.NodeSnapshot) {
 	missing := tr(c, "common.unknown")
+	nodeID := node.Record.NodeID
 	valOrMissing := func(v string) string { return cmp.Or(strings.TrimSpace(v), missing) }
 	card(c, tr(c, "nodes.config.section.conn"), func() {
 		deviceRow(c, tr(c, "nodes.config.field.hostname"), valOrMissing(node.Record.Hostname))
@@ -224,31 +240,40 @@ func (s *viewState) renderConnectionMetadataCard(c *ui.Context, node core.NodeSn
 		}
 		deviceRowWithIcon(c, tr(c, "nodes.config.field.platform"), valOrMissing(nodeTargetPlatform(node)), osIcon)
 		deviceRow(c, tr(c, "nodes.config.field.transport"), s.nodeTransportBadge(c, node))
-		if addr := cmp.Or(node.Record.LastRemoteAddr, node.Record.SSHCommandSafe); addr != "" {
+		addr := cmp.Or(node.Record.LastRemoteAddr, node.Record.SSHCommandSafe)
+		collapseReveal(c, "node-meta-endpoint-"+nodeID, addr != "", 0, func() {
 			deviceRow(c, tr(c, "nodes.config.field.endpoint"), addr)
-		}
+		})
 		cliVer := s.nodeCLIVersion(node)
 		if cliVer != "" {
 			cliVer = "v" + cliVer
 		}
-		deviceRow(c, tr(c, "common.cli_version_label"), valOrMissing(cliVer))
-		if node.Record.NodeID != core.LocalNodeID {
-			if node.Record.AutostartInstalled != nil {
+		ui.Box(c.Key("node-meta-cli-" + nodeID)).FillWidth().Transition(siblingPositionTransition(c)).Children(func() {
+			deviceRow(c, tr(c, "common.cli_version_label"), valOrMissing(cliVer))
+		})
+		if nodeID != core.LocalNodeID {
+			collapseReveal(c, "node-meta-autostart-"+nodeID, node.Record.AutostartInstalled != nil, 0, func() {
 				deviceRow(c, tr(c, "nodes.config.field.autostart"),
 					tr(c, pick(*node.Record.AutostartInstalled, "nodes.config.autostart_on", "common.not_installed")))
-			}
-			if !node.Record.PairedAt.IsZero() {
+			})
+			collapseReveal(c, "node-meta-paired-"+nodeID, !node.Record.PairedAt.IsZero(), 0, func() {
 				deviceRow(c, tr(c, "nodes.config.field.paired_at"), node.Record.PairedAt.UTC().Format("2006-01-02 15:04 UTC"))
-			}
+			})
 			seen := missing
 			if node.Record.LastSeenAt != nil && !node.Record.LastSeenAt.IsZero() {
 				lastSeen := *node.Record.LastSeenAt
 				seen = s.formatNodeAgo(c, lastSeen) + " (" + lastSeen.UTC().Format("2006-01-02 15:04 UTC") + ")"
 			}
-			deviceRow(c, tr(c, "nodes.config.field.last_seen"), seen)
+			ui.Box(c.Key("node-meta-seen-" + nodeID)).FillWidth().Transition(siblingPositionTransition(c)).Children(func() {
+				deviceRow(c, tr(c, "nodes.config.field.last_seen"), seen)
+			})
 		}
-		if node.DeviceSnapshot.CapturedAt != nil && strings.TrimSpace(*node.DeviceSnapshot.CapturedAt) != "" {
-			deviceRow(c, tr(c, "nodes.config.field.captured_at"), *node.DeviceSnapshot.CapturedAt)
+		captured := ""
+		if node.DeviceSnapshot.CapturedAt != nil {
+			captured = strings.TrimSpace(*node.DeviceSnapshot.CapturedAt)
 		}
+		collapseReveal(c, "node-meta-captured-"+nodeID, captured != "", 0, func() {
+			deviceRow(c, tr(c, "nodes.config.field.captured_at"), captured)
+		})
 	})
 }

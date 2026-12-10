@@ -8,7 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
+	"inferyard/studio/internal/l10n"
 )
 
 type queueActivity struct{ running, waiting int }
@@ -152,12 +154,17 @@ func (s *viewState) sidebarServiceRow(c *ui.Context) {
 		},
 		open: &s.sidebarServiceOpen,
 		pop: func(close func()) {
-			if len(active) > 1 || (len(active) == 1 && active[0].Origin == core.EngineOriginStandalone) {
-				s.sidebarManagedServicesPopover(c, active, q.active(), close)
-			} else {
-				s.engineStatusPanel(c, q.active(), close)
-			}
-			button(c, tr(c, "sidebar.status.open_services")).AlignSelf(ui.Start).OnClick(func() { s.navigateTo("services", ""); close() })
+			ui.Column(c.Key("sidebar-service-pop-body")).FillWidth().MinWidth(0).Gap(t.Density.Stack).
+				Transition(sizeHeightTransition(c)).Children(func() {
+				if len(active) > 1 || (len(active) == 1 && active[0].Origin == core.EngineOriginStandalone) {
+					s.sidebarManagedServicesPopover(c, active, q.active(), close)
+				} else {
+					s.engineStatusPanel(c, q.active(), close)
+				}
+				ui.Box(c.Key("sidebar-service-open-btn")).AlignSelf(ui.Start).Transition(siblingPositionTransition(c)).Children(func() {
+					button(c, tr(c, "sidebar.status.open_services")).AlignSelf(ui.Start).OnClick(func() { s.navigateTo("services", ""); close() })
+				})
+			})
 		},
 	})
 }
@@ -216,10 +223,45 @@ func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.E
 	})
 }
 
+func sidebarQueueBadgeMinWidth(c *ui.Context, current string) float32 {
+	t := tokens(c)
+	fontSize := c.Theme().Rem(.86)
+	var maxW float32
+	for _, sample := range []string{
+		current,
+		tr(c, "sidebar.status.queue_preparing"),
+		trf(c, "sidebar.status.queue_running", "running", 99),
+		trf(c, "sidebar.status.queue_running_waiting", "running", 99, "waiting", 99),
+	} {
+		maxW = max(maxW, tabularSampleWidth(c, sample, fontSize, 400))
+	}
+	return maxW + t.Density.Row*2 + 2
+}
+
+func sidebarQueueTaskStatusMinWidth(c *ui.Context) float32 {
+	t, loc := tokens(c), contextLocale(c)
+	var maxW float32
+	for _, sample := range []string{
+		stateLabelFor(loc, "starting"),
+		stateLabelFor(loc, "running"),
+		stateLabelFor(loc, "cancelling"),
+		l10n.T(loc, "common.task.queued"),
+	} {
+		maxW = max(maxW, tabularSampleWidth(c, sample, t.Type.Caption, 400))
+	}
+	return maxW
+}
+
 func (s *viewState) sidebarQueueRow(c *ui.Context) {
 	rt := s.activeRuntimeSlice()
 	q, activeTasks := s.runtimeQueueState(rt)
-	preparing := !rt.IsRemote && s.busy
+	preparingRaw := !rt.IsRemote && s.busy
+	preparing := preparingRaw
+	if !design.MotionInstant(c) {
+		if host := c.Root(); host.Valid() {
+			preparing = delayedVisible(c, host, "sidebar-queue-preparing", preparingRaw)
+		}
+	}
 	if !q.active() && !preparing {
 		return
 	}
@@ -239,11 +281,12 @@ func (s *viewState) sidebarQueueRow(c *ui.Context) {
 		open:    &s.sidebarQueueOpen,
 		pop: func(close func()) {
 			t := tokens(c)
+			statusMinW := sidebarQueueTaskStatusMinWidth(c)
 			vStack(c, t.Density.Row, func() {
 				queueTitle := tr(c, "shell.header.task_queue")
 				hRow(c, t.Density.Row, func() {
 					heading(c, queueTitle, 3).Grow(1).MinWidth(0)
-					smBadge(c, label, stateActive, badgeSoft)
+					smBadge(c, label, stateActive, badgeSoft).MinWidth(sidebarQueueBadgeMinWidth(c, label))
 				})
 				verticalFadeScroll(c, "sidebar-queue-list", 320, queueTitle, func() {
 					queueList := ui.Column(c.Key("sidebar-queue-list")).FillWidth().Gap(t.Density.Tight)
@@ -266,7 +309,9 @@ func (s *viewState) sidebarQueueRow(c *ui.Context) {
 									Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
 									queueTaskIndicator(c, isRunning)
 									truncTextMiddle(c, title, t.Type.Caption, 400, t.Color.FgPrimary, false).Grow(1)
-									ui.Text(c, taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
+									ui.Box(c).MinWidth(statusMinW).Shrink(0).AlignItems(ui.End).Justify(ui.Center).Children(func() {
+										ui.Text(c, taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+									})
 								})
 							})
 						}

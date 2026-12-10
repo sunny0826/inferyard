@@ -165,7 +165,9 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	}
 
 	s.pairingCommandBar(c, command)
-	errorView(c, s.nodes.pairingErr)
+	collapseReveal(c, "pairing-error", s.nodes.pairingErr != nil, 0, func() {
+		errorView(c, s.nodes.pairingErr)
+	})
 	s.pairingStatusStrip(c, session, active)
 }
 
@@ -178,7 +180,7 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 		sel := studioSelect(c.Key("pairing-network-select"), &idx)
 		current := pairingCandidateLabel(c, candidates[idx])
 		var curTxt ui.Element
-		sel.Trigger.MinWidth(0).MaxWidthPercent(100).Label(pickerLabel).Value(current).Children(func() {
+		sel.Trigger.Width(220).Shrink(1).MinWidth(0).MaxWidthPercent(100).Label(pickerLabel).Value(current).Children(func() {
 			hRow(c, t.Density.Tight, func() {
 				components.Icon(c, remixicon.Globe).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				curTxt = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
@@ -231,7 +233,9 @@ func (s *viewState) nodeCopyCommandStrip(c *ui.Context, command, copyTipKey stri
 }
 
 func (s *viewState) pairingCommandBar(c *ui.Context, command string) {
-	s.nodeCopyCommandStrip(c, command, "nodes.pairing.copy", tokens(c).Density.Row, true)
+	ui.Box(c.Key("pairing-command-bar")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+		s.nodeCopyCommandStrip(c, command, "nodes.pairing.copy", tokens(c).Density.Row, true)
+	})
 }
 
 func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSession, active bool) {
@@ -245,20 +249,31 @@ func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSes
 			c.After(min(rem+10*time.Millisecond, wait))
 		}
 	}
-	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
+	stripMinH := max(t.Control.MD, max(t.Control.SM, captionLineHeight(c)*2)) + t.Density.Tight*2
+	applyMaterial(c, ui.Row(c.Key("pairing-status-strip")).FillWidth().MinHeight(stripMinH).AlignItems(ui.Center).Gap(t.Density.Row).
+		Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control).
+		Transition(siblingPositionTransition(c)), materialSunken).Children(func() {
 		if active && session != nil {
-			dotLoader(c, dots.PatternRadar, 16, stateColor(c, stateActive), "")
+			ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				dotLoader(c, dots.PatternRadar, 16, stateColor(c, stateActive), "")
+			})
 			waitText := trf(c, "nodes.pairing.waiting", "code", session.FormattedCode)
 			truncText(c, waitText, t.Type.Caption, 400, t.Color.FgPrimary, true).Grow(1)
 			if countdown := formatPairingCountdown(session.ExpiresAt); countdown != "" {
 				captionNum(c, countdown).Shrink(0).SingleLine()
 			}
+		} else if s.nodes.pairingLoading {
+			ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				dotLoader(c, dots.PatternRadar, 16, stateColor(c, stateActive), "")
+			})
+			truncText(c, tr(c, "common.dots.loading"), t.Type.Caption, 400, t.Color.FgSecondary, false).Grow(1)
 		} else {
-			components.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning))
+			ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				components.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning))
+			})
 			prettyText(c, tr(c, "nodes.pairing.expired")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 		}
-		outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.pairing.refresh")).OnClick(s.refreshNodePairing)
+		outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.pairing.refresh")).Disabled(s.nodes.pairingLoading).OnClick(s.refreshNodePairing)
 	})
 }
 
@@ -304,18 +319,25 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 			s.submitPairingDecision(request, remote.PairingApprove)
 		}
 	})
-	errorView(c, s.nodes.pairingErr)
+	collapseReveal(c, "pairing-confirm-error", s.nodes.pairingErr != nil, 0, func() {
+		errorView(c, s.nodes.pairingErr)
+	})
 }
 
 func (s *viewState) remoteLogDialog(c *ui.Context) {
 	t := tokens(c)
 	studioDialog(c.Key("remote-log-dialog"), &s.nodes.logOpen, components.DialogOptions{Label: s.nodes.logTitle}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(150)).MaxWidthPercent(92)
+		_, winH := c.Size()
+		logH := min(float32(420), max(float32(220), winH*0.52))
+		if winH > 0 {
+			logH = min(logH, max(float32(140), winH-160))
+		}
 		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Children(func() {
 			titleEl := heading(c, s.nodes.logTitle, 2).FillWidth().MinWidth(0).SingleLine().TruncateMiddle()
 			studioTooltipIfTruncated(c, titleEl, s.nodes.logTitle, s.nodes.logTitle, t.Type.CardTitle, true)
 		})
-		applyMaterial(c, ui.ScrollBoth(c.Key("remote-log-scroll")).FillWidth().Grow(1).MinHeight(140), materialSunken).Children(func() {
+		applyMaterial(c, ui.ScrollBoth(c.Key("remote-log-scroll")).FillWidth().Grow(1).Height(logH).MinHeight(logH), materialSunken).Children(func() {
 			ui.Column(c).Padding(t.Density.Stack).Children(func() {
 				ui.Text(c, s.nodes.logText).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 			})

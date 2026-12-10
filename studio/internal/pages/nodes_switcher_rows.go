@@ -57,6 +57,20 @@ func (s *viewState) nodeSwitcherRowMeta(c *ui.Context, node core.NodeSnapshot, n
 	return statusText, statusColor, subParts
 }
 
+func nodeSwitcherStatusMinWidth(c *ui.Context) float32 {
+	t := tokens(c)
+	var maxW float32
+	for _, sample := range []string{
+		tr(c, "nodes.status.checking"),
+		tr(c, "nodes.remote.offline"),
+		tr(c, "nodes.role.local"),
+		trf(c, "nodes.status.latency_short", "ms", 999),
+	} {
+		maxW = max(maxW, tabularSampleWidth(c, sample, t.Type.ShellLabel, 400))
+	}
+	return maxW
+}
+
 func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot, selected bool, slots switcherRowSlots) {
 	t := tokens(c)
 	nodeID := node.Record.NodeID
@@ -67,7 +81,8 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 	statusText, statusColor, subParts := s.nodeSwitcherRowMeta(c, node, name, isLocal, checking)
 
 	row := ui.Row(c.Key("switcher-row-"+nodeID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control)
+		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control).
+		Transition(siblingPositionTransition(c))
 	row.Children(func() {
 		s.renderNodeSwitcherSelectBtn(c, row, node, nodeSwitcherSelectSpec{
 			name: name, selected: selected, dotKind: dotKind,
@@ -109,24 +124,31 @@ func (s *viewState) renderNodeSwitcherSelectBtn(c *ui.Context, row ui.Element, n
 			if ver := s.nodeCLIVersion(node); s.nodeCLIOutdated(node) && ver != "" {
 				outdatedVer = "v" + ver
 			}
-			hWrap(c, t.Density.Tight+2, func() {
-				ui.Row(c).Shrink(1).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					nameEl = ui.Text(c, spec.name).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Shrink(1).MinWidth(0).SingleLine().TruncateMiddle()
+			statusSlotW := nodeSwitcherStatusMinWidth(c)
+			hRow(c, t.Density.Tight+2, func() {
+				ui.Box(c).Basis(boldStableWidth(c, spec.name, t.Type.Body)).Shrink(1).MinWidth(0).AlignItems(ui.Start).Children(func() {
+					nameEl = ui.Text(c, spec.name).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
+						MinWidth(0).SingleLine().TruncateMiddle()
 					if spec.selected {
 						nameEl.Bold()
+					}
+				})
+				if outdatedVer != "" {
+					ui.Box(c.Key("switcher-outdated-" + nodeID)).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+						smBadge(c, outdatedVer, stateWarning, badgeSoft)
+					})
+				}
+				ui.Box(c).MinWidth(statusSlotW).Shrink(0).AlignItems(ui.Start).Justify(ui.Center).Children(func() {
+					if spec.statusText != "" {
+						ui.Text(c, spec.statusText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(spec.statusColor).SingleLine()
+					}
+				})
+				ui.Spacer(c)
+				ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					if spec.selected {
 						components.Icon(c, kubai.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
 					}
 				})
-				if outdatedVer != "" || spec.statusText != "" {
-					hShrink(c, t.Density.Tight, func() {
-						if outdatedVer != "" {
-							smBadge(c, outdatedVer, stateWarning, badgeSoft)
-						}
-						if spec.statusText != "" {
-							ui.Text(c, spec.statusText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(spec.statusColor).SingleLine()
-						}
-					})
-				}
 			}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
 			hRow(c, t.Density.Tight, func() {
 				if hwText != "" {
@@ -152,24 +174,27 @@ func (s *viewState) renderNodeSwitcherActions(c *ui.Context, node core.NodeSnaps
 				}
 			})
 		}
-		nodeSwitcherGhostBtn(c, tr(c, "nodes.action.check"), name, checking || s.busy, func(b ui.Element) {
-			if checking {
-				dotLoader(c, dots.PatternRadar, 14, stateColor(c, stateActive), "")
-			} else {
-				kubai.Icon(c, kubai.RefreshCw, 14, t.Color.FgSecondary, b)
+		ui.Row(c.Key("node-actions-trailing-" + nodeID)).Shrink(0).AlignItems(ui.Center).Gap(2).
+			Transition(siblingPositionTransition(c)).Children(func() {
+			nodeSwitcherGhostBtn(c, tr(c, "nodes.action.check"), name, checking || s.busy, func(b ui.Element) {
+				if checking {
+					dotLoader(c, dots.PatternRadar, 14, stateColor(c, stateActive), "")
+				} else {
+					kubai.Icon(c, kubai.RefreshCw, 14, t.Color.FgSecondary, b)
+				}
+			}).OnClick(func() { s.checkNode(nodeID) })
+			nodeSwitcherGhostBtn(c, tr(c, "nodes.action.config"), name, false, func(b ui.Element) {
+				kubai.Icon(c, kubai.Eye, 14, t.Color.FgSecondary, b)
+			}).OnClick(func() { s.nodes.switcherOpen = false; s.openNodeConfig(nodeID) })
+			if slots.hasRemove {
+				if !isLocal {
+					nodeSwitcherGhostBtn(c, tr(c, "nodes.action.remove"), name, false, func(b ui.Element) {
+						kubai.Icon(c, kubai.Trash, 14, stateColor(c, stateDanger), b)
+					}).OnClick(func() { s.nodes.switcherOpen = false; s.requestRemoveNode(nodeID) })
+				} else {
+					ui.Box(c).Size(28, 28).Shrink(0)
+				}
 			}
-		}).OnClick(func() { s.checkNode(nodeID) })
-		nodeSwitcherGhostBtn(c, tr(c, "nodes.action.config"), name, false, func(b ui.Element) {
-			kubai.Icon(c, kubai.Eye, 14, t.Color.FgSecondary, b)
-		}).OnClick(func() { s.nodes.switcherOpen = false; s.openNodeConfig(nodeID) })
-		if slots.hasRemove {
-			if !isLocal {
-				nodeSwitcherGhostBtn(c, tr(c, "nodes.action.remove"), name, false, func(b ui.Element) {
-					kubai.Icon(c, kubai.Trash, 14, stateColor(c, stateDanger), b)
-				}).OnClick(func() { s.nodes.switcherOpen = false; s.requestRemoveNode(nodeID) })
-			} else {
-				ui.Box(c).Size(28, 28).Shrink(0)
-			}
-		}
+		})
 	})
 }

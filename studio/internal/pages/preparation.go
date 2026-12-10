@@ -100,23 +100,35 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 		s.reasoningModeSettingRow(c)
 	})
 
-	groupedSection(c, tr(c, "settings.group.desktop"), nil, func() {
-		s.traySettingRows(c)
-		cardDivider(c)
-		s.updateSettingRow(c)
-	})
-
-	groupedSection(c, tr(c, "settings.group.storage"), nil, func() {
-		s.storageSettingSection(c)
-		cardDivider(c)
-		s.proxySettingRows(c)
-	})
-
-	dangerSection(c, tr(c, "settings.group.danger"), func() {
-		cardSettingRow(c, tr(c, "settings.workspace.cleanup.row_title"), tr(c, "settings.workspace.cleanup.row_desc"), func() {
-			s.cleanWorkspaceArtifactsButton(c)
+	ui.Column(c.Key("settings-desktop-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+		groupedSection(c, tr(c, "settings.group.desktop"), nil, func() {
+			s.traySettingRows(c)
+			cardDivider(c)
+			s.updateSettingRow(c)
 		})
-		s.nodeCleanupDangerRows(c)
+	})
+
+	ui.Column(c.Key("settings-storage-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+		groupedSection(c, tr(c, "settings.group.storage"), nil, func() {
+			s.storageSettingSection(c)
+			ui.Box(c.Key("settings-storage-divider")).FillWidth().Transition(siblingPositionTransition(c)).Children(func() {
+				cardDivider(c)
+			})
+			ui.Column(c.Key("settings-storage-proxy")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+				s.proxySettingRows(c)
+			})
+		})
+	})
+
+	ui.Column(c.Key("settings-danger-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+		dangerSection(c, tr(c, "settings.group.danger"), func() {
+			ui.Column(c.Key("settings-workspace-cleanup-row")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+				cardSettingRow(c, tr(c, "settings.workspace.cleanup.row_title"), tr(c, "settings.workspace.cleanup.row_desc"), func() {
+					s.cleanWorkspaceArtifactsButton(c)
+				})
+			})
+			s.nodeCleanupDangerRows(c)
+		})
 	})
 }
 
@@ -152,12 +164,14 @@ func (s *viewState) workspaceStorageSection(c *ui.Context) {
 	errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
 	wsLabel := tr(c, "settings.workspace.label")
 	vStack(c, t.Density.Row, func() {
-		hWrap(c, t.Density.Row, func() {
-			ui.Text(c, wsLabel).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+		hRow(c, t.Density.Row, func() {
+			lblEl := ui.Text(c, wsLabel).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, lblEl, wsLabel, wsLabel, t.Type.Body, true)
 			if s.workspaceEdited() {
 				smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
 			} else if dirState != "" {
-				tertiaryCaption(c, dirState).MinWidth(0)
+				dirEl := tertiaryCaption(c, dirState).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, dirEl, dirState, dirState, t.Type.Caption, false)
 			}
 		}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
 		secondaryCaption(c, tr(c, "settings.workspace.description"))

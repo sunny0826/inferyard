@@ -260,8 +260,9 @@ func renderSidebarCountPill(c *ui.Context, countText string, countLive bool) {
 	}
 	pillFont := c.Theme().Rem(.78)
 	pillMinW := max(float32(24), tabularSampleWidth(c, "99+", pillFont, 700)+12)
-	ui.Box(c).Shrink(0).MinWidth(pillMinW).AlignItems(ui.Center).Justify(ui.Center).
-		Padding(1, 6).Radius(t.Radius.Full).Background(bg).Children(func() {
+	ui.Box(c.Key("sidebar-count-pill")).Shrink(0).MinWidth(pillMinW).AlignItems(ui.Center).Justify(ui.Center).
+		Padding(1, 6).Radius(t.Radius.Full).Background(bg).
+		Transition(collapseTransition(c)).Children(func() {
 		el := ui.Text(c, countText).FontSize(pillFont).FontFeatures("tnum").TextColor(txtFg).SingleLine()
 		if countLive {
 			el.Bold()
@@ -306,12 +307,14 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 	if trailing == nil {
 		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
+			Transition(siblingPositionTransition(c)).
 			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(ariaLabel)
 		renderButton(row, row)
 		return
 	}
 	row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control)
+		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control).
+		Transition(siblingPositionTransition(c))
 	row.Children(func() {
 		btn := ui.Row(c.Key("nav-btn-"+id)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).

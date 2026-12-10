@@ -30,17 +30,25 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 	studioTooltipGroup(c, row, func() {
 		ui.Row(c).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Clip().Children(func() {
 			if collapsed {
-				s.shellLeftHeader(c)
+				if label, onBack := s.activeBackAction(c); label != "" && onBack != nil {
+					ui.Box(c.Key("content-title-back")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+						s.shellLeftHeader(c)
+					})
+				}
 			}
-			if spec.title != "" {
-				headerHeading(c, spec.title)
-			}
-			if spec.badges != nil {
-				spec.badges()
-			}
+			ui.Row(c.Key("content-title-main")).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
+				Transition(siblingPositionTransition(c)).Children(func() {
+				if spec.title != "" {
+					headerHeading(c, spec.title)
+				}
+				if spec.badges != nil {
+					spec.badges()
+				}
+			})
 		})
 		ui.Spacer(c)
-		hShrink(c, t.Density.Tight, func() {
+		ui.Row(c.Key("content-title-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+			Transition(siblingPositionTransition(c)).Children(func() {
 			if trailingMeta != nil {
 				trailingMeta(c)
 			}
@@ -110,7 +118,10 @@ func (s *viewState) remoteNodeHeaderBadges(c *ui.Context, node core.NodeSnapshot
 		if tight {
 			nodeBadge.MaxWidth(120)
 		}
-		adaptiveStatusBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot}, tight)
+		b := adaptiveStatusBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot}, tight)
+		if !tight {
+			b.MinWidth(nodeStatusBadgeMinWidth(c))
+		}
 	}
 }
 
@@ -205,12 +216,14 @@ func (s *viewState) headerNewBenchmarkCTA(c *ui.Context, label string, onLocal, 
 }
 
 func (s *viewState) headerShareCardButton(c *ui.Context, enabled bool, build func() shareCardSpec) {
-	headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).Disabled(!enabled).
-		OnClick(func() {
-			if enabled {
-				s.openShareCard(c, build())
-			}
-		})
+	ui.Box(c.Key("header-share-card-btn")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+		headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).Disabled(!enabled).
+			OnClick(func() {
+				if enabled {
+					s.openShareCard(c, build())
+				}
+			})
+	})
 }
 
 func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
@@ -248,21 +261,30 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 					b.MaxWidth(120)
 				}
 			}
-			adaptiveStatusBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot}, tight)
+			b := adaptiveStatusBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot}, tight)
+			if !tight {
+				b.MinWidth(sweepStateBadgeMinWidth(c))
+			}
 		},
 		actions: func() {
 			hasDoneItem := slices.ContainsFunc(rec.Items, func(it core.SweepItem) bool { return it.Status == core.SweepItemDone && it.Metrics != nil })
 			s.headerShareCardButton(c, hasDoneItem, func() shareCardSpec { return buildSweepShareCard(contextLocale(c), rec) })
 			switch {
 			case rec.State == core.SweepStateRunning || r.continuingID == rec.ID:
-				headerActionDivider(c)
-				headerDangerIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).
-					OnClick(func() { s.cancelSweep(rec.ID) })
+				ui.Row(c.Key("sweep-header-cancel-action")).AlignItems(ui.Center).Gap(tokens(c).Density.Tight).
+					Transition(collapseTransition(c)).Children(func() {
+					headerActionDivider(c)
+					headerDangerIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).
+						OnClick(func() { s.cancelSweep(rec.ID) })
+				})
 			case rec.State == core.SweepStateInterrupted:
-				headerActionDivider(c)
-				headerPrimaryCTAButton(c, remixicon.Play, tr(c, "sweep.action.continue"), "").
-					Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).
-					OnClick(func() { s.continueSweep(rec.ID, false) })
+				ui.Row(c.Key("sweep-header-continue-action")).AlignItems(ui.Center).Gap(tokens(c).Density.Tight).
+					Transition(collapseTransition(c)).Children(func() {
+					headerActionDivider(c)
+					headerPrimaryCTAButton(c, remixicon.Play, tr(c, "sweep.action.continue"), "").
+						Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).
+						OnClick(func() { s.continueSweep(rec.ID, false) })
+				})
 			}
 		},
 	}
@@ -314,7 +336,9 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 					return buildBatchReportShareCard(contextLocale(c), report.index.Runs, report.run, s.shareCardHardwareForNode(nodeID))
 				})
 				if sweepID != "" {
-					headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).OnClick(func() { s.openSweepFromReports(sweepID, ref) })
+					ui.Box(c.Key("report-open-batch-action")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+						headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).OnClick(func() { s.openSweepFromReports(sweepID, ref) })
+					})
 				}
 				var run core.ReportRun
 				canRun := false

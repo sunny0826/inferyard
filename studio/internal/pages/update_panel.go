@@ -84,7 +84,15 @@ func (s *viewState) updateHeaderBadgeCompact(c *ui.Context, compact bool) {
 		return
 	}
 	var maxLabelW float32
-	for _, sample := range []string{label, trf(c, "update.badge.downloading_pct", "pct", 100), tr(c, "update.badge.verifying"), tr(c, "update.badge.ready")} {
+	for _, sample := range []string{
+		label,
+		tr(c, "update.badge.downloading"),
+		trf(c, "update.badge.downloading_pct", "pct", 100),
+		tr(c, "update.badge.verifying"),
+		tr(c, "update.badge.applying"),
+		tr(c, "update.badge.ready"),
+		trf(c, "update.badge.ready_version", "version", "0.0.00"),
+	} {
 		maxLabelW = max(maxLabelW, tabularSampleWidth(c, sample, t.Type.Caption, 400))
 	}
 	b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
@@ -133,6 +141,7 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 	outerW := containerWidth(c, outerRow, 0)
 	subFallback := pick(outerW >= 480, max(float32(180), outerW-260-t.Density.Section), outerW)
 	outerRow.Children(func() {
+		lineH := captionLineHeight(c)
 		ui.Column(c).Grow(1).MinWidth(180).MaxWidthPercent(100).Gap(t.Density.Hairline).Children(func() {
 			balancedText(c, tr(c, "update.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 			subRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
@@ -146,24 +155,32 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 					cliEl := ui.Text(c, cliDisplay).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(cliColor).MinWidth(0).SingleLine()
 					studioTooltipIfTruncated(c, cliEl, cliDisplay, cliText, t.Type.Caption, false)
 				}
+			})
+			ui.Box(c.Key("update-setting-status-slot")).FillWidth().MinWidth(0).MinHeight(lineH).AlignItems(ui.Start).Justify(ui.Center).Children(func() {
 				if statusText != "" {
-					stDisplay := sep + statusText
-					stEl := ui.Text(c, stDisplay).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind)).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, stEl, stDisplay, statusText, t.Type.Caption, false)
+					stEl := ui.Text(c, statusText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind)).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, stEl, statusText, statusText, t.Type.Caption, false)
+				} else {
+					ui.Box(c).Height(lineH)
 				}
 			})
 		})
-		ui.Row(c).MaxWidthPercent(100).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c.Key("update-setting-actions")).MaxWidthPercent(100).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+			Transition(siblingPositionTransition(c)).Children(func() {
 			if hasUpdateDetail {
-				ui.Box(c.Key("update-setting-view-btn")).Transition(collapseTransition(c)).Children(func() {
+				ui.Box(c.Key("update-setting-view-btn")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
 					outlineButton(c, tr(c, "update.action.view")).OnClick(func() { s.updateDialogOpen = true })
 				})
 			}
-			button(c, tr(c, "update.action.check")).Disabled(checkingOrBusy).OnClick(func() {
-				s.updateDialogOpen = true
-				s.triggerUpdateCheck()
+			ui.Box(c.Key("update-setting-check-btn")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+				button(c, tr(c, "update.action.check")).Disabled(checkingOrBusy).OnClick(func() {
+					s.updateDialogOpen = true
+					s.triggerUpdateCheck()
+				})
 			})
-			updateExternalButton(c, tr(c, "update.prompt.view_changelog")).OnClick(func() { s.openUpdateURL(c, updateChangelogURL(st)) })
+			ui.Box(c.Key("update-setting-changelog-btn")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+				updateExternalButton(c, tr(c, "update.prompt.view_changelog")).OnClick(func() { s.openUpdateURL(c, updateChangelogURL(st)) })
+			})
 		})
 	})
 }
@@ -227,33 +244,55 @@ func (s *viewState) renderUpdateReadyApplyButton(c *ui.Context, stopAndInstall b
 }
 
 func (s *viewState) renderUpdateDialogFooter(c *ui.Context, st core.UpdateState, workloads core.UpdateActiveWorkloads) {
-	closeBtn := func() { button(c, tr(c, "common.close")).OnClick(func() { s.updateDialogOpen = false }) }
+	t := tokens(c)
+	switch st.State {
+	case core.UpdateIdle, core.UpdateUpToDate, core.UpdateChecking, core.UpdateAvailable, core.UpdateDownloading, core.UpdateError:
+		ui.Box(c.Key("update-footer-dismiss")).Shrink(0).Children(func() {
+			button(c, tr(c, "common.close")).OnClick(func() { s.updateDialogOpen = false })
+		})
+	case core.UpdateReadyToApply:
+		ui.Box(c.Key("update-footer-dismiss")).Shrink(0).Children(func() {
+			button(c, tr(c, "update.action.later")).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
+		})
+	}
+	ui.Box(c).Grow(1).MinHeight(t.Control.MD)
 	switch st.State {
 	case core.UpdateIdle, core.UpdateUpToDate:
-		closeBtn()
-		updateExternalButton(c, tr(c, "update.prompt.view_changelog")).OnClick(func() { s.openUpdateURL(c, core.DefaultReleasesURL) })
-		primaryButton(c, tr(c, "update.action.check")).Disabled(s.updateRPCBusy).OnClick(s.triggerUpdateCheck)
-	case core.UpdateChecking:
-		closeBtn()
+		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+			Transition(siblingPositionTransition(c)).Children(func() {
+			updateExternalButton(c, tr(c, "update.prompt.view_changelog")).OnClick(func() { s.openUpdateURL(c, core.DefaultReleasesURL) })
+			primaryButton(c, tr(c, "update.action.check")).Disabled(s.updateRPCBusy).OnClick(s.triggerUpdateCheck)
+		})
 	case core.UpdateAvailable:
-		closeBtn()
 		if updateCanSelfUpdateRelease(st) {
-			primaryButton(c, tr(c, "update.action.update_now")).OnClick(s.triggerUpdateStart)
+			ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+				Transition(siblingPositionTransition(c)).Children(func() {
+				primaryButton(c, tr(c, "update.action.update_now")).OnClick(s.triggerUpdateStart)
+			})
 		}
 	case core.UpdateDownloading:
-		button(c, tr(c, "common.action.cancel_download")).OnClick(s.triggerUpdateCancel)
-		closeBtn()
+		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+			Transition(siblingPositionTransition(c)).Children(func() {
+			button(c, tr(c, "common.action.cancel_download")).OnClick(s.triggerUpdateCancel)
+		})
 	case core.UpdateVerifying:
-		button(c, tr(c, "common.cancel")).OnClick(s.triggerUpdateCancel)
+		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+			Transition(siblingPositionTransition(c)).Children(func() {
+			button(c, tr(c, "common.cancel")).OnClick(s.triggerUpdateCancel)
+		})
 	case core.UpdateReadyToApply:
-		button(c, tr(c, "update.action.later")).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
-		s.renderUpdateReadyApplyButton(c, workloads.Any())
+		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+			Transition(siblingPositionTransition(c)).Children(func() {
+			s.renderUpdateReadyApplyButton(c, workloads.Any())
+		})
 	case core.UpdateError:
-		if st.FallbackPath != "" {
-			outlineButton(c, tr(c, "update.action.open_package")).OnClick(func() { s.openUpdatePath(st.FallbackPath) })
-		}
-		closeBtn()
-		primaryButton(c, tr(c, "common.retry")).Disabled(s.updateRPCBusy).OnClick(s.triggerUpdateRetry)
+		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+			Transition(siblingPositionTransition(c)).Children(func() {
+			if st.FallbackPath != "" {
+				outlineButton(c, tr(c, "update.action.open_package")).OnClick(func() { s.openUpdatePath(st.FallbackPath) })
+			}
+			primaryButton(c, tr(c, "common.retry")).Disabled(s.updateRPCBusy).OnClick(s.triggerUpdateRetry)
+		})
 	}
 }
 
@@ -317,10 +356,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 	}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(125)).MaxWidthPercent(92)
 		workloads := s.effectiveUpdateWorkloads()
-		var footer func()
-		if st.State != core.UpdateApplying {
-			footer = func() { s.renderUpdateDialogFooter(c, st, workloads) }
-		}
+		t := tokens(c)
 		design.DialogScrollScaffold(c, "update-dialog-scroll",
 			func() { renderUpdateDialogHeader(c, st, title) },
 			func() {
@@ -328,9 +364,13 @@ func (s *viewState) updateDialog(c *ui.Context) {
 					s.updateChangelogCard(c, st)
 				})
 				compactNoticeReveal(c, "update-workloads-wrap", updateStateShowsWorkloads(st, workloads), 0, stateWarning, formatUpdateWorkloadWarningFor(loc, workloads))
-				renderUpdateDialogStateBody(c, st)
+				ui.Column(c.Key("update-dialog-state-body")).FillWidth().MinWidth(0).
+					MinHeight(max(float32(80), captionLineHeight(c)*4)).Gap(t.Density.Stack).
+					Transition(sizeHeightTransition(c)).Children(func() {
+					renderUpdateDialogStateBody(c, st)
+				})
 			},
-			footer,
+			func() { s.renderUpdateDialogFooter(c, st, workloads) },
 		)
 	})
 }
