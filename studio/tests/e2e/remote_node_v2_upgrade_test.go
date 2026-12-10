@@ -315,8 +315,8 @@ func TestRemoteNodeV2Released0046ManualTransition(t *testing.T) {
 	// 1. Studio UpgradeNode must turn v0.0.46's method_not_found into actionable cli_upgrade_unsupported.
 	_, apiErr := svc.UpgradeNode(context.Background(), nodeID)
 	wantManual := core.NodeManualInstallOnlyCommandForOS(targetVersion, runtime.GOOS)
-	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantManual || apiErr.Details["state_dir_unknown"] != true {
-		t.Fatalf("UpgradeNode(v0.0.46) = %+v, want cli_upgrade_unsupported with manual_command=%q and state_dir_unknown=true", apiErr, wantManual)
+	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantManual || apiErr.Details["state_dir_unknown"] != true || apiErr.Details["reason"] != "legacy_agent" {
+		t.Fatalf("UpgradeNode(v0.0.46) = %+v, want cli_upgrade_unsupported with manual_command=%q, state_dir_unknown=true, reason=legacy_agent", apiErr, wantManual)
 	}
 
 	// 2. Running the target inferyardd (`inferyardd node connect`) supersedes v0.0.46 cleanly.

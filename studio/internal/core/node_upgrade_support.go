@@ -75,6 +75,7 @@ func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target, 
 			Details: map[string]any{
 				"manual_command":    NodeManualInstallOnlyCommandForOS(target, nodeOS),
 				"state_dir_unknown": true,
+				"reason":            "legacy_agent",
 			},
 		}
 	}
