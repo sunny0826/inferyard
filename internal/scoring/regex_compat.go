@@ -90,20 +90,31 @@ func translatePythonRegex(pat string) string {
 				continue
 			}
 			classStart = false
-			// Handle character range a-z inside class under (?i) without (?a).
+			// Handle character range a-z inside class under (?i).
 			if i+2 < len(pat) && pat[i+1] == '-' && pat[i+2] != ']' && pat[i+2] != '\\' {
 				lo, hi := pat[i], pat[i+2]
 				b.WriteString(pat[i : i+3])
 				st := cur()
-				if st.ic && !st.ascii {
-					b.WriteString(extraFoldingsForRange(lo, hi))
+				if st.ic {
+					if st.ascii {
+						b.WriteString(asciiCaseCounterpartRange(lo, hi))
+					} else {
+						b.WriteString(extraFoldingsForRange(lo, hi))
+					}
 				}
 				i += 3
 				continue
 			}
 			st := cur()
-			if st.ic && !st.ascii {
-				if extra := extraFoldingsForByte(ch); extra != "" {
+			if st.ic {
+				if st.ascii {
+					if cp, ok := asciiCaseCounterpartByte(ch); ok {
+						b.WriteByte(ch)
+						b.WriteByte(cp)
+						i++
+						continue
+					}
+				} else if extra := extraFoldingsForByte(ch); extra != "" {
 					b.WriteByte(ch)
 					b.WriteString(extra)
 					i++
@@ -165,8 +176,17 @@ func translatePythonRegex(pat string) string {
 			i++
 		default:
 			st := cur()
-			if st.ic && !st.ascii {
-				if expanded := expandedLiteralForByte(ch); expanded != "" {
+			if st.ic {
+				if st.ascii {
+					if cp, ok := asciiCaseCounterpartByte(ch); ok {
+						b.WriteByte('[')
+						b.WriteByte(ch)
+						b.WriteByte(cp)
+						b.WriteByte(']')
+						i++
+						continue
+					}
+				} else if expanded := expandedLiteralForByte(ch); expanded != "" {
 					b.WriteString(expanded)
 					i++
 					continue
@@ -256,7 +276,6 @@ func parseInlineFlags(pat string, start int, cur regexFlagState) (int, string, r
 		case 'i':
 			next.ic = !neg
 			seenFlag = true
-			appendFlag(&posFlags, &negFlags, neg, c)
 		case 'a':
 			next.ascii = !neg
 			seenFlag = true
@@ -279,11 +298,13 @@ func parseInlineFlags(pat string, start int, cur regexFlagState) (int, string, r
 			if !seenFlag {
 				return 0, "", cur, false
 			}
+			applyEngineIgnoreCase(&posFlags, &negFlags, cur, next)
 			return j + 1 - start, buildInlineFlagGroup(posFlags.String(), negFlags.String(), false), next, false
 		case ':':
 			if !seenFlag {
 				return 0, "", cur, false
 			}
+			applyEngineIgnoreCase(&posFlags, &negFlags, cur, next)
 			return j + 1 - start, buildInlineFlagGroup(posFlags.String(), negFlags.String(), true), next, true
 		default:
 			return 0, "", cur, false
@@ -291,6 +312,51 @@ func parseInlineFlags(pat string, start int, cur regexFlagState) (int, string, r
 		j++
 	}
 	return 0, "", cur, false
+}
+
+// applyEngineIgnoreCase enables regexp2's Unicode (?i) only when ic && !ascii.
+// Under ascii mode, ASCII case-insensitivity is expanded explicitly so regexp2
+// never folds Unicode characters (e.g. U+0131 ı, U+212A K) into ASCII classes.
+func applyEngineIgnoreCase(pos, neg *strings.Builder, prev, next regexFlagState) {
+	prevEngineIC := prev.ic && !prev.ascii
+	nextEngineIC := next.ic && !next.ascii
+	if nextEngineIC && !prevEngineIC {
+		pos.WriteByte('i')
+	} else if !nextEngineIC && prevEngineIC {
+		neg.WriteByte('i')
+	}
+}
+
+func asciiCaseCounterpartByte(ch byte) (byte, bool) {
+	if ch >= 'a' && ch <= 'z' {
+		return ch - ('a' - 'A'), true
+	}
+	if ch >= 'A' && ch <= 'Z' {
+		return ch + ('a' - 'A'), true
+	}
+	return 0, false
+}
+
+func asciiCaseCounterpartRange(lo, hi byte) string {
+	if lo > hi {
+		return ""
+	}
+	var out strings.Builder
+	if a, b := max(lo, byte('a')), min(hi, byte('z')); a <= b {
+		out.WriteByte(a - ('a' - 'A'))
+		if a < b {
+			out.WriteByte('-')
+			out.WriteByte(b - ('a' - 'A'))
+		}
+	}
+	if a, b := max(lo, byte('A')), min(hi, byte('Z')); a <= b {
+		out.WriteByte(a + ('a' - 'A'))
+		if a < b {
+			out.WriteByte('-')
+			out.WriteByte(b + ('a' - 'A'))
+		}
+	}
+	return out.String()
 }
 
 func appendFlag(pos, neg *strings.Builder, isNeg bool, ch byte) {

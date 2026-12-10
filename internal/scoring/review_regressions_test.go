@@ -136,22 +136,34 @@ func TestReviewRegressionsFloatOrderASCIIStructuredAndSVG(t *testing.T) {
 	if len(inst16Raw) == 0 {
 		t.Fatal("instruction-16 not found in zh-core.json")
 	}
-	for _, extraPat := range []string{`(?a)\bHTTP\b`, `(?a)^[\W]`} {
+	for _, probe := range []struct {
+		extraPat string
+		replace  [2]string
+	}{
+		{extraPat: `(?a)\bHTTP\b`},
+		{extraPat: `(?a)^[\W]`},
+		{extraPat: `(?ai)SQL[\W]te`},
+		{extraPat: `(?ai)SQL[^\W]te`},
+		{extraPat: `(?ai)\b300\b`, replace: [2]string{"传感器报文", "传感器300K报文"}},
+	} {
 		var item map[string]any
 		if err := json.Unmarshal(inst16Raw, &item); err != nil {
 			t.Fatal(err)
 		}
 		rules := item["rules"].(map[string]any)
 		origMatches, _ := rules["regex_matches"].([]any)
-		rules["regex_matches"] = append(origMatches, extraPat)
+		rules["regex_matches"] = append(origMatches, probe.extraPat)
 		modRaw, err := json.Marshal(item)
 		if err != nil {
 			t.Fatal(err)
 		}
 		refAns := stringField(item, "reference_answer")
+		if probe.replace[0] != "" {
+			refAns = strings.Replace(refAns, probe.replace[0], probe.replace[1], 1)
+		}
 		gotMap, err := ScoreCaseBytes(modRaw, refAns, policy, ScorerVersion, "")
 		if err != nil {
-			t.Fatalf("ScoreCaseBytes(%s): %v", extraPat, err)
+			t.Fatalf("ScoreCaseBytes(%s): %v", probe.extraPat, err)
 		}
 		gotBytes, _ := canonicaljson.MarshalCompact(gotMap)
 		pyReq, _ := json.Marshal(map[string]any{"case": item, "answer": refAns, "policy": policy})
@@ -162,7 +174,7 @@ d = json.loads(sys.stdin.read())
 sys.stdout.write(json_bytes(score_case(d["case"], d["answer"], d["policy"])).decode("utf-8"))`
 		wantBytes := runPythonCLI(t, pyOne, pyReq)
 		if string(gotBytes) != string(wantBytes) {
-			t.Errorf("instruction-16 + %s mismatch:\nGO: %s\nPY: %s", extraPat, gotBytes, wantBytes)
+			t.Errorf("instruction-16 + %s mismatch:\nGO: %s\nPY: %s", probe.extraPat, gotBytes, wantBytes)
 		}
 	}
 
