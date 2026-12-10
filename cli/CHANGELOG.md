@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.48
+
+- feat(cli,studio,catalog,report): default thinking mode on, split MLX reasoning channel, and re-benchmark Batch 1 (#484)
+- fix(studio): eliminate layout shifts across shared primitives and screens (#483)
+- feat(studio): add dev design-tokens CSS exporter for HTML prototypes (#482)
+- fix(tools): format release file paths as POSIX across platforms (#480)
+- perf(studio,ci): cache catalog lookups and parallelize CI test suites (#481)
+- fix(studio): handle text overflow, truncation, scroll fades, and responsive give-way (#479)
+- feat: add oMLX engine support and remove LM Studio (#478)
+- refactor(remote,core,remotenode): retire INFERYARD_CONTROL 1 and Stage C migration (#477)
+- fix(studio): polish expanded sweep table row detail layout (#476)
+
 ## 0.0.47
 
 - refactor(studio): retire --debug-ui preview stubs and converge on headless + release UI tests (Stage D tail) (#473)
