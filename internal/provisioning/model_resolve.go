@@ -1,0 +1,395 @@
+package provisioning
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+)
+
+const defaultResolveTimeout = 30 * time.Second
+
+// ModelResolveOptions configures ResolveModelURL.
+type ModelResolveOptions struct {
+	URL         string
+	Kind        string // "", "auto", "gguf", "ninfer", "directory"
+	TokenEnv    string
+	Timeout     time.Duration // default 30s
+	ProxyOrigin string
+	Client      *HTTPClient
+}
+
+// ResolvableModelSource is a parsed HF or ModelScope GGUF, NInfer, or directory model URL.
+type ResolvableModelSource struct {
+	Platform   string
+	Repository string
+	Ref        string
+	Path       string
+	Kind       string
+}
+
+// Host returns the canonical platform host.
+func (r ResolvableModelSource) Host() string {
+	if r.Platform == "huggingface" {
+		return "huggingface.co"
+	}
+	return "modelscope.cn"
+}
+
+func resolveErr(stage, cause string) *PreparationError {
+	return NewPrepError(modelResolveFailed, 2, FailureDetails(stage, cause))
+}
+
+func isDirectoryResolvableURL(host string, decoded []string, kind string) bool {
+	if kind == "directory" {
+		return true
+	}
+	if kind != "auto" {
+		return false
+	}
+	lastLower := strings.ToLower(decoded[len(decoded)-1])
+	if strings.HasSuffix(lastLower, ".gguf") || strings.HasSuffix(lastLower, ".ninfer") {
+		return false
+	}
+	if len(decoded) == 2 || slices.Contains(decoded[2:min(4, len(decoded))], "tree") {
+		return true
+	}
+	return host == "modelscope.cn" && decoded[0] == "models" &&
+		(len(decoded) == 3 || (len(decoded) == 4 && (decoded[3] == "files" || decoded[3] == "summary")))
+}
+
+// ParseResolvableSource parses an HF or ModelScope GGUF, NInfer, or directory URL (pinned or unpinned).
+func ParseResolvableSource(rawURL, kind string) (ResolvableModelSource, error) {
+	kind = firstNonEmpty(kind, "auto")
+	if (kind != "auto" && kind != "gguf" && kind != "ninfer" && kind != "directory") ||
+		!isCleanASCIIURLText(rawURL) || strings.Contains(rawURL, "#") {
+		return ResolvableModelSource{}, NewPrepError("invalid_model_source", 2, nil)
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || strings.Contains(parsed.Host, "@") {
+		return ResolvableModelSource{}, NewPrepError("invalid_model_source", 2, nil)
+	}
+	host := strings.ToLower(parsed.Host)
+	platform := PlatformForHost(host)
+	if platform == "" || (strings.Contains(rawURL, "?") && parsed.RawQuery != "download=true" && parsed.RawQuery != "download=1") {
+		return ResolvableModelSource{}, NewPrepError("invalid_model_source", 2, nil)
+	}
+	decoded, err := DecodeValidatedPathParts(strings.Split(extractRawURLPath(rawURL), "/"), 3)
+	if err != nil {
+		return ResolvableModelSource{}, NewPrepError("invalid_model_source", 2, nil)
+	}
+	var owner, repo, ref, targetKind string
+	var sub []string
+	var ok bool
+	if isDirectoryResolvableURL(host, decoded, kind) {
+		owner, repo, ref, sub, ok = extractDirectorySegments(host, decoded)
+		targetKind = "directory"
+	} else {
+		owner, repo, ref, sub, ok = extractFileSegments(host, decoded)
+		targetKind = "gguf"
+		if kind == "ninfer" || (kind == "auto" && strings.HasSuffix(decoded[len(decoded)-1], ".ninfer")) {
+			targetKind = "ninfer"
+		}
+	}
+	if !ok || !ownerRepoRE.MatchString(owner) || !ownerRepoRE.MatchString(repo) ||
+		!isCleanASCIIURLText(ref) || strings.Contains(ref, "..") || strings.ContainsAny(ref, `/\:`) {
+		return ResolvableModelSource{}, NewPrepError("invalid_model_source", 2, nil)
+	}
+	relPath := strings.Join(sub, "/")
+	if targetKind == "gguf" || targetKind == "ninfer" {
+		ext := "." + targetKind
+		if len(sub) == 0 || !strings.HasSuffix(relPath, ext) || len(sub[len(sub)-1]) <= len(ext) {
+			return ResolvableModelSource{}, NewPrepError("invalid_model_source", 2, nil)
+		}
+	}
+	return ResolvableModelSource{Platform: platform, Repository: owner + "/" + repo, Ref: ref, Path: relPath, Kind: targetKind}, nil
+}
+
+func doAPIRequest(ctx context.Context, client *HTTPClient, method, rawURL string, hdrs http.Header, authOrigin *URLOrigin, stage string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
+	if err != nil {
+		return nil, resolveErr(stage, "transfer_error")
+	}
+	req.Header = cloneHeaderWith(hdrs, nil)
+	resp, err := client.DoWithAuthOrigin(req, authOrigin)
+	if err != nil {
+		return nil, resolveErr(stage, ClassifyNetError(err))
+	}
+	return resp, nil
+}
+
+func resolveHuggingFaceRevision(ctx context.Context, client *HTTPClient, parsed ResolvableModelSource, hdrs http.Header, authOrigin *URLOrigin) (string, error) {
+	apiURL := fmt.Sprintf("%s/api/models/%s/revision/%s", HFEndpointBase(), parsed.Repository, quoteURLSegment(parsed.Ref))
+	resp, err := doAPIRequest(ctx, client, http.MethodGet, apiURL, hdrs, authOrigin, "resolve")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", resolveErr("resolve", ClassifyHTTPStatus(resp.StatusCode))
+	}
+	val, err := readStrictJSON(resp.Body)
+	obj, ok := val.(map[string]any)
+	sha, sOK := obj["sha"].(string)
+	if err != nil || !ok || !sOK || !revisionRE.MatchString(sha) {
+		return "", resolveErr("resolve", "upstream_http_error")
+	}
+	return strings.ToLower(sha), nil
+}
+
+func extractModelScopeSHA(data map[string]any, filePath string, directory bool) (string, error) {
+	if succ, ok := data["Success"].(bool); ok && !succ {
+		if code, cOK := strictJSONInt64(data["Code"]); cOK && code == 404 {
+			return "", resolveErr("resolve", "not_found")
+		}
+		return "", resolveErr("resolve", "upstream_http_error")
+	}
+	if code, ok := strictJSONInt64(data["Code"]); ok && code != 200 {
+		cause := "upstream_http_error"
+		if code == 404 {
+			cause = "not_found"
+		}
+		return "", resolveErr("resolve", cause)
+	}
+	payload := data
+	if nested, ok := data["Data"].(map[string]any); ok {
+		payload = nested
+	}
+	if files, ok := extractModelScopeFiles(data); ok {
+		prefix := ""
+		if directory && filePath != "" {
+			prefix = filePath + "/"
+		}
+		foundMatch := false
+		for _, rawItem := range files {
+			item, ok := rawItem.(map[string]any)
+			if !ok {
+				continue
+			}
+			itemPath, _ := item["Path"].(string)
+			if (!directory && itemPath != filePath) || (directory && prefix != "" && !strings.HasPrefix(itemPath, prefix)) {
+				continue
+			}
+			foundMatch = true
+			if rev, rOK := item["Revision"].(string); rOK && revisionRE.MatchString(rev) {
+				return strings.ToLower(rev), nil
+			}
+			if !directory {
+				break
+			}
+		}
+		if !foundMatch && (!directory || prefix != "") {
+			return "", resolveErr("resolve", "not_found")
+		}
+	}
+	var committerID any
+	if cm, ok := payload["LatestCommitter"].(map[string]any); ok {
+		committerID = cm["Id"]
+	}
+	for _, cand := range []any{payload["Revision"], payload["sha"], committerID} {
+		if s, ok := cand.(string); ok && revisionRE.MatchString(s) {
+			return strings.ToLower(s), nil
+		}
+	}
+	return "", resolveErr("resolve", "upstream_http_error")
+}
+
+func resolveModelScopeRevision(ctx context.Context, client *HTTPClient, parsed ResolvableModelSource, hdrs http.Header, authOrigin *URLOrigin) (string, error) {
+	resp, err := doAPIRequest(ctx, client, http.MethodGet, BuildTreeAPIURL("modelscope", parsed.Repository, parsed.Ref, ""), hdrs, authOrigin, "resolve")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", resolveErr("resolve", ClassifyHTTPStatus(resp.StatusCode))
+	}
+	val, err := readStrictJSON(resp.Body)
+	obj, ok := val.(map[string]any)
+	if err != nil || !ok {
+		return "", resolveErr("resolve", "upstream_http_error")
+	}
+	return extractModelScopeSHA(obj, parsed.Path, parsed.Kind == "directory")
+}
+
+func probeDirectorySummary(
+	ctx context.Context, client *HTTPClient, parsed ResolvableModelSource, revision string, hdrs http.Header, authOrigin *URLOrigin,
+) (any, any, error) {
+	resp, err := doAPIRequest(ctx, client, http.MethodGet, BuildTreeAPIURL(parsed.Platform, parsed.Repository, revision, parsed.Path), hdrs, authOrigin, "probe")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return nil, nil, resolveErr("probe", ClassifyHTTPStatus(resp.StatusCode))
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, nil
+	}
+	val, err := readStrictJSON(resp.Body)
+	if err != nil {
+		return nil, nil, nil
+	}
+	items, ok := extractRawTreeItems(val, parsed.Platform)
+	if !ok {
+		return nil, nil, nil
+	}
+	pathKey, sizeKey := "path", "size"
+	if parsed.Platform != "huggingface" {
+		pathKey, sizeKey = "Path", "Size"
+	}
+	prefix := ""
+	if parsed.Path != "" {
+		prefix = parsed.Path + "/"
+	}
+	var total int64
+	assets, assetsComplete := map[string]int64{}, true
+	for _, item := range items {
+		rawPath, ok := item[pathKey].(string)
+		if !ok || rawPath == "" || (prefix != "" && !strings.HasPrefix(rawPath, prefix)) {
+			continue
+		}
+		rel := strings.TrimPrefix(rawPath, prefix)
+		sz := extractTreeItemSize(item, parsed.Platform)
+		if sz == nil {
+			if v, ok := strictJSONInt64(item[sizeKey]); ok && v == 0 {
+				zero := int64(0)
+				sz = &zero
+			}
+		}
+		if sz != nil {
+			total += *sz
+		}
+		if IsModelAssetPath(rel) {
+			if sz == nil {
+				assetsComplete = false
+			} else {
+				assets[rel] = *sz
+			}
+		}
+	}
+	var totalOut, assetsOut any
+	if total > 0 {
+		totalOut = total
+	}
+	link := strings.ToLower(resp.Header.Get("Link"))
+	hasNext := strings.Contains(link, `rel="next"`) || strings.Contains(link, `rel='next'`) || strings.Contains(link, `rel=next`)
+	if assetsComplete && len(assets) > 0 && !hasNext {
+		assetsOut = assets
+	}
+	return totalOut, assetsOut, nil
+}
+
+func probeDownloadBytes(ctx context.Context, client *HTTPClient, downloadURL string, hdrs http.Header, authOrigin *URLOrigin) (any, error) {
+	resp, err := doAPIRequest(ctx, client, http.MethodHead, downloadURL, hdrs, authOrigin, "probe")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented {
+		return nil, nil
+	}
+	if resp.StatusCode >= 400 {
+		return nil, resolveErr("probe", ClassifyHTTPStatus(resp.StatusCode))
+	}
+	if sz := parseContentLength(resp.Header); sz != nil {
+		return *sz, nil
+	}
+	return nil, nil
+}
+
+// ResolveModelURL resolves a HuggingFace or ModelScope GGUF, NInfer, or directory URL to a pinned commit revision.
+func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]any, error) {
+	parsed, err := ParseResolvableSource(opts.URL, opts.Kind)
+	if err != nil {
+		return nil, err
+	}
+	if opts.ProxyOrigin != "" {
+		if _, err := ValidateProxyOrigin(opts.ProxyOrigin); err != nil {
+			return nil, err
+		}
+	}
+	timeout := opts.Timeout
+	if timeout == 0 {
+		timeout = defaultResolveTimeout
+	}
+	if timeout < 0 {
+		return nil, NewPrepError("invalid_model_source", 2, nil)
+	}
+	token, err := ReadTokenEnv(opts.TokenEnv, modelResolveFailed)
+	if err != nil {
+		return nil, err
+	}
+	client := opts.Client
+	if client == nil {
+		if client, err = NewHTTPClient(opts.ProxyOrigin, timeout); err != nil {
+			return nil, err
+		}
+		defer client.CloseIdleConnections()
+	}
+	apiHdrs := http.Header{"Accept": []string{"application/json"}}
+	headHdrs := http.Header{"Accept-Encoding": []string{"identity"}}
+	authOrigin := authOriginForHost(parsed.Host(), token)
+	if token != "" {
+		apiHdrs.Set("Authorization", "Bearer "+token)
+		headHdrs.Set("Authorization", "Bearer "+token)
+	}
+	alreadyPinned := revisionRE.MatchString(parsed.Ref)
+	revision := strings.ToLower(parsed.Ref)
+	if !alreadyPinned {
+		if parsed.Platform == "huggingface" {
+			revision, err = resolveHuggingFaceRevision(ctx, client, parsed, apiHdrs, authOrigin)
+		} else {
+			revision, err = resolveModelScopeRevision(ctx, client, parsed, apiHdrs, authOrigin)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if parsed.Kind == "directory" {
+		suffix := ""
+		if parsed.Path != "" {
+			suffix = "/" + quoteURLPath(parsed.Path)
+		}
+		src, err := ParseDirectorySource(fmt.Sprintf("https://%s/%s/tree/%s%s", parsed.Host(), parsed.Repository, revision, suffix), false)
+		if err != nil {
+			return nil, err
+		}
+		totalBytes, dirAssets, err := probeDirectorySummary(ctx, client, parsed, revision, apiHdrs, authOrigin)
+		if err != nil {
+			return nil, err
+		}
+		nameBase := firstNonEmpty(src.Subpath, src.Repository)
+		if idx := strings.LastIndexByte(nameBase, '/'); idx >= 0 {
+			nameBase = nameBase[idx+1:]
+		}
+		return map[string]any{
+			"definition": ModelResolveDefinition, "kind": "directory", "platform": src.Platform,
+			"repository": src.Repository, "revision": src.Revision, "path": src.Subpath,
+			"pinned_url": src.PinnedURL(), "download_url": src.PinnedURL(), "filename": nameBase,
+			"bytes": totalBytes, "directory_assets": dirAssets,
+			"already_pinned": alreadyPinned, "model_requests_sent": 0,
+		}, nil
+	}
+	pinnedURL := fmt.Sprintf("https://%s/%s/blob/%s/%s", parsed.Host(), parsed.Repository, revision, quoteURLPath(parsed.Path))
+	src, err := ParseSource(pinnedURL)
+	if err != nil {
+		return nil, err
+	}
+	sizeBytes, err := probeDownloadBytes(ctx, client, src.DownloadURL(), headHdrs, authOrigin)
+	if err != nil {
+		return nil, err
+	}
+	filename := src.Path
+	if idx := strings.LastIndexByte(filename, '/'); idx >= 0 {
+		filename = filename[idx+1:]
+	}
+	return map[string]any{
+		"definition": ModelResolveDefinition, "platform": src.Platform, "repository": src.Repository,
+		"revision": src.Revision, "path": src.Path, "pinned_url": pinnedURL,
+		"download_url": src.DownloadURL(), "filename": filename, "bytes": sizeBytes,
+		"already_pinned": alreadyPinned, "model_requests_sent": 0,
+	}, nil
+}

@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/internal/engines"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -72,42 +72,39 @@ func TestMatchPolystrataPrebuiltAssetAcrossPlatforms(t *testing.T) {
 
 func TestPolystrataModelAcquireAutoChainsEngineAndSupportsRetry(t *testing.T) {
 	var mu sync.Mutex
-	var calls [][]string
+	var prepCalls []provisioning.PolystrataPrepareOptions
+	var modelCalls []provisioning.PolystrataModelAcquireOptions
 	var modelAttempts int
 	var dataDir string
 
 	t.Cleanup(SetTestCheckEngine(func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
 		return mockEngineCheckExecution("polystrata", nil), nil
 	}))
-	s, _, _, dd := newPolystrataTestEnv(t,
-		nil,
-		func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
-			mu.Lock()
-			calls = append(calls, append([]string(nil), args...))
-			mu.Unlock()
-			if len(args) >= 2 && args[0] == "engine" && args[1] == "prepare-polystrata" {
-				instPath := setupPolystrataV0220InstallFixture(t, argValue(args, "--out"), dataDir, "0.2.20", polystrataDefaultSourceURL, polystrataDefaultSourceSHA256)
-				return cliJSONExec(0, "engine prepare-polystrata", "complete", "complete", nil, map[string]any{"installation_path": instPath, "engine_only": true}), nil
-			}
-			if len(args) >= 2 && args[0] == "model" && args[1] == "acquire-polystrata" {
-				mu.Lock()
-				modelAttempts++
-				attempt := modelAttempts
-				mu.Unlock()
-				if attempt == 1 {
-					return cliJSONExec(2, "model acquire-polystrata", "blocked", "incomplete", []string{"polystrata_setup_failed"}, map[string]any{"detail": "mirror 503", "log_path": "/nonexistent/missing.log"}), nil
-				}
-				cfgPath := filepath.Join(dataDir, "strata-q2_0.json")
-				logPath := filepath.Join(dataDir, ".inferyard-model-qwen-q2_0.log")
-				mustWriteFile(t, cfgPath, []byte(`{"exe":"/bin/true","args":[]}`), 0o600)
-				mustWriteFile(t, logPath, []byte("ok\n"), 0o600)
-				return cliJSONExec(0, "model acquire-polystrata", "acquired", "complete", nil, map[string]any{
-					"installation_path": argValue(args, "--installation"), "model_config_path": cfgPath, "log_path": logPath,
-				}), nil
-			}
-			return inferyard.Execution{ExitCode: 1}, nil
-		},
-	)
+	t.Cleanup(SetTestPreparePolystrata(func(_ context.Context, opts provisioning.PolystrataPrepareOptions) (map[string]any, error) {
+		mu.Lock()
+		prepCalls = append(prepCalls, opts)
+		mu.Unlock()
+		instPath := setupPolystrataV0220InstallFixture(t, opts.OutDir, dataDir, "0.2.20", polystrataDefaultSourceURL, polystrataDefaultSourceSHA256)
+		return map[string]any{"installation_path": instPath, "engine_only": opts.EngineOnly}, nil
+	}))
+	t.Cleanup(SetTestAcquirePolystrataModel(func(_ context.Context, opts provisioning.PolystrataModelAcquireOptions) (map[string]any, error) {
+		mu.Lock()
+		modelCalls = append(modelCalls, opts)
+		modelAttempts++
+		attempt := modelAttempts
+		mu.Unlock()
+		if attempt == 1 {
+			return nil, provisioning.NewPrepError("polystrata_setup_failed", 2, map[string]any{"detail": "mirror 503", "log_path": "/nonexistent/missing.log"})
+		}
+		cfgPath := filepath.Join(dataDir, "strata-q2_0.json")
+		logPath := filepath.Join(dataDir, ".inferyard-model-qwen-q2_0.log")
+		mustWriteFile(t, cfgPath, []byte(`{"exe":"/bin/true","args":[]}`), 0o600)
+		mustWriteFile(t, logPath, []byte("ok\n"), 0o600)
+		return map[string]any{
+			"installation_path": opts.InstallationPath, "model_config_path": cfgPath, "log_path": logPath,
+		}, nil
+	}))
+	s, _, _, dd := newPolystrataTestEnv(t, nil, nil)
 	dataDir = dd
 
 	firstTask, apiErr := s.CreatePolystrataModelAcquire(PolystrataModelRequest{
@@ -138,26 +135,27 @@ func TestPolystrataModelAcquireAutoChainsEngineAndSupportsRetry(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(calls) != 3 {
-		t.Fatalf("expected 3 CLI calls (engine-only + 2 model acquire), got %d: %v", len(calls), calls)
+	if len(prepCalls) != 1 || len(modelCalls) != 2 {
+		t.Fatalf("expected 1 prepare + 2 model acquire calls, got prep=%d model=%d", len(prepCalls), len(modelCalls))
 	}
-	if !slices.Contains(calls[0], "--engine-only") || slices.Contains(calls[0], "--family") {
-		t.Fatalf("expected first call to be pure engine-only, got %v", calls[0])
+	if !prepCalls[0].EngineOnly || prepCalls[0].Family != "" {
+		t.Fatalf("expected first call to be pure engine-only, got %+v", prepCalls[0])
 	}
-	if calls[1][0] != "model" || calls[1][1] != "acquire-polystrata" || !slices.Contains(calls[1], "--installation") {
-		t.Fatalf("expected second call to be model acquire-polystrata, got %v", calls[1])
+	if modelCalls[0].InstallationPath == "" || modelCalls[0].Family != "qwen" || modelCalls[0].ModelSize != "Q2_0" {
+		t.Fatalf("expected model acquire with installation, got %+v", modelCalls[0])
 	}
 }
 
 func TestPolystrataHIPDoesNotAutoFillMismatchedPrebuilt(t *testing.T) {
 	var mu sync.Mutex
-	var calls [][]string
-	s, _, _, _ := newPolystrataTestEnv(t, nil, func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
+	var calls []provisioning.PolystrataPrepareOptions
+	t.Cleanup(SetTestPreparePolystrata(func(_ context.Context, opts provisioning.PolystrataPrepareOptions) (map[string]any, error) {
 		mu.Lock()
-		calls = append(calls, append([]string(nil), args...))
+		calls = append(calls, opts)
 		mu.Unlock()
-		return cliJSONExec(2, "engine prepare-polystrata", "blocked", "incomplete", []string{"polystrata_preflight_blocked"}, map[string]any{}), nil
-	})
+		return nil, provisioning.NewPrepError("polystrata_preflight_blocked", 2, nil)
+	}))
+	s, _, _, _ := newPolystrataTestEnv(t, nil, nil)
 
 	if _, apiErr := s.CreatePolystrataSetup(PolystrataSetupRequest{EngineOnly: true, Backend: "hip"}); apiErr == nil || apiErr.Code != "engine_update_manual_required" {
 		t.Fatalf("expected hip engine-only without explicit prebuilt to require manual selection, got %+v", apiErr)
@@ -168,8 +166,8 @@ func TestPolystrataHIPDoesNotAutoFillMismatchedPrebuilt(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(calls) != 1 || slices.Contains(calls[0], "--engine-only") || slices.Contains(calls[0], "--prebuilt-source") || !slices.Contains(calls[0], "--family") || !slices.Contains(calls[0], "qwen36") {
-		t.Fatalf("expected hip fallback to run combined setup with --family qwen36, got %v", calls)
+	if len(calls) != 1 || calls[0].EngineOnly || calls[0].PrebuiltSource != "" || calls[0].Family != "qwen36" {
+		t.Fatalf("expected hip fallback to run combined setup with family qwen36, got %+v", calls)
 	}
 }
 
@@ -201,13 +199,14 @@ func TestPolystrataUpgradeRequiresSHA256AndStaleCacheTriggersRefresh(t *testing.
 
 func TestPolystrataAMDHostWithEmptyBackendFallsBackToHIP(t *testing.T) {
 	var mu sync.Mutex
-	var calls [][]string
-	s, _, _, _ := newPolystrataTestEnv(t, nil, func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
+	var calls []provisioning.PolystrataPrepareOptions
+	t.Cleanup(SetTestPreparePolystrata(func(_ context.Context, opts provisioning.PolystrataPrepareOptions) (map[string]any, error) {
 		mu.Lock()
-		calls = append(calls, append([]string(nil), args...))
+		calls = append(calls, opts)
 		mu.Unlock()
-		return cliJSONExec(2, "engine prepare-polystrata", "blocked", "incomplete", []string{"polystrata_preflight_blocked"}, map[string]any{}), nil
-	})
+		return nil, provisioning.NewPrepError("polystrata_preflight_blocked", 2, nil)
+	}))
+	s, _, _, _ := newPolystrataTestEnv(t, nil, nil)
 	s.mu.Lock()
 	s.device.Snapshot = json.RawMessage(`{"starter_recommendation":{"definition":"starter-recommendation.v1","status":"blocked","reason":"multiple_model_roots_unselected"},"hardware":{"platform":"Linux","gpu":{"status":"observed","source":"sysfs_drm","devices":[{"vendor":"amd","name":"Radeon RX 7900 XTX"}]}}}`)
 	s.mu.Unlock()
@@ -221,37 +220,34 @@ func TestPolystrataAMDHostWithEmptyBackendFallsBackToHIP(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(calls) != 1 || slices.Contains(calls[0], "--engine-only") || !slices.Contains(calls[0], "hip") {
-		t.Fatalf("expected AMD-only Models download to route to combined --backend hip, got %v", calls)
+	if len(calls) != 1 || calls[0].EngineOnly || calls[0].Backend != "hip" {
+		t.Fatalf("expected AMD-only Models download to route to combined backend=hip, got %+v", calls)
 	}
 }
 
 func TestPolystrataMutualExclusionFollowUpConflictAndFailureVisibility(t *testing.T) {
 	releaseEngine, releaseModel := make(chan struct{}), make(chan struct{})
-	var failModelProbe atomic.Bool
+	var modelCalls atomic.Int32
 	var s *Service
-	var base, dataDir string
+	var dataDir string
 
 	t.Cleanup(SetTestCheckEngine(func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
-		if failModelProbe.CompareAndSwap(true, false) {
-			configureTestService(s, "", filepath.Join(base, "missing-cli-binary"))
-		}
 		return mockEngineCheckExecution("polystrata", nil), nil
 	}))
-	s, base, _, dataDir = newPolystrataTestEnv(t,
-		nil,
-		func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
-			if len(args) >= 2 && args[0] == "engine" && args[1] == "prepare-polystrata" {
-				<-releaseEngine
-				instPath := setupPolystrataV0220InstallFixture(t, argValue(args, "--out"), dataDir, "0.2.20", polystrataDefaultSourceURL, polystrataDefaultSourceSHA256)
-				return cliJSONExec(0, "engine prepare-polystrata", "complete", "complete", nil, map[string]any{"installation_path": instPath, "engine_only": true}), nil
-			}
-			<-releaseModel
-			return cliJSONExec(2, "model acquire-polystrata", "blocked", "incomplete", []string{"polystrata_setup_failed"}, map[string]any{}), nil
-		},
-	)
+	t.Cleanup(SetTestPreparePolystrata(func(_ context.Context, opts provisioning.PolystrataPrepareOptions) (map[string]any, error) {
+		<-releaseEngine
+		instPath := setupPolystrataV0220InstallFixture(t, opts.OutDir, dataDir, "0.2.20", polystrataDefaultSourceURL, polystrataDefaultSourceSHA256)
+		return map[string]any{"installation_path": instPath, "engine_only": true}, nil
+	}))
+	t.Cleanup(SetTestAcquirePolystrataModel(func(_ context.Context, _ provisioning.PolystrataModelAcquireOptions) (map[string]any, error) {
+		if modelCalls.Add(1) == 1 {
+			return nil, provisioning.NewPrepError("polystrata_setup_failed", 2, nil)
+		}
+		<-releaseModel
+		return nil, provisioning.NewPrepError("polystrata_setup_failed", 2, nil)
+	}))
+	s, _, _, dataDir = newPolystrataTestEnv(t, nil, nil)
 
-	failModelProbe.Store(true)
 	t1, apiErr := s.CreatePolystrataModelAcquire(PolystrataModelRequest{Family: "qwen", Model: "Q2_0"})
 	if apiErr != nil || t1.Kind != "polystrata" || t1.RequestedSourceUrl != "polystrata://qwen/Q2_0" {
 		t.Fatalf("unexpected first task: %+v err=%+v", t1, apiErr)
@@ -267,7 +263,6 @@ func TestPolystrataMutualExclusionFollowUpConflictAndFailureVisibility(t *testin
 	failed := waitDownloadState(t, s, func(d DownloadTask) bool {
 		return d.Kind == "polystrata_model" && d.State == "failed" && d.Error != nil
 	})
-	configureTestService(s, "", os.Args[0])
 	activeModel, apiErr := s.RetryDownload(failed.TaskId)
 	if apiErr != nil || activeModel.Kind != "polystrata_model" {
 		t.Fatalf("RetryDownload(failed chained model) failed: %+v err=%+v", activeModel, apiErr)

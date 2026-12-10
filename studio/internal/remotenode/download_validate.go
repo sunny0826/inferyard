@@ -394,8 +394,8 @@ func replaceTargetWorkspace(rawPath string, workspaces []string) string {
 	return workspaces[0]
 }
 
-func isResumableEngineDir(opts PythonExecOptions, dir string, params map[string]any) bool {
-	allowed := resolveEnginePartNames(opts, params)
+func isResumableEngineDir(dir string, params map[string]any) bool {
+	allowed := resolveEnginePartNames(params)
 	if len(allowed) == 0 {
 		return false
 	}

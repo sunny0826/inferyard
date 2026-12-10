@@ -3,7 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
-	"inferyard/studio/internal/inferyard"
+	"inferyard/internal/provisioning"
 	"os"
 	"path/filepath"
 	"strings"
@@ -312,27 +312,11 @@ func (s *Service) envStepWorkspace(runID uint64, ctx context.Context) *ApiError 
 	if os.MkdirAll(filepath.Dir(out), 0o700) != nil {
 		return Err("internal_error")
 	}
-	p := s.probe(s.userSettings())
-	if p.Status != "ok" || p.Path == nil {
-		return cliProbeError(p)
-	}
-	execOut, err := s.exec(ctx, *p.Path, "init", "--out", out)
-	if err != nil {
-		if ctx.Err() != nil {
-			return Err("cancelled")
-		}
-		return Err("internal_error")
-	}
-	if execOut.ExitCode != 0 {
-		var limitations []string
-		if parsed, parseErr := inferyard.Parse(execOut.Stdout); parseErr == nil {
-			for _, reason := range parsed.Limitations {
-				if fixedReason.MatchString(reason) {
-					limitations = append(limitations, reason)
-				}
-			}
-		}
-		return &ApiError{Code: "cli_error", Message: Err("cli_error").Message, Limitations: limitations}
+	if _, err := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
+		return initWorkspace(callCtx, provisioning.InitWorkspaceOptions{OutDir: out})
+	}); err != nil {
+		apiErr, _ := provisioningErrorToAPI(ctx, err)
+		return apiErr
 	}
 	if !s.Readiness().Workspace.Initialized {
 		return Err("settings_incomplete")

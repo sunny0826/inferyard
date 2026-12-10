@@ -1,0 +1,165 @@
+package provisioning
+
+import (
+	"archive/tar"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestArchiveSecurityRejection(t *testing.T) {
+	for _, m := range []string{"", "/etc/passwd", "../evil", `a\b`, "C:evil", "CON", "sub/nul.txt", "COM1", "LPT\u00b9", "bad.", "bad ", "a\x00b"} {
+		if _, err := SafeArchiveMember(m, false); err == nil {
+			t.Fatalf("expected SafeArchiveMember(%q) to fail", m)
+		}
+	}
+	bin := tarSpec{name: "llama-server", data: []byte("b")}
+	smug := []byte(`{"definition":"inferyard-managed-engine.v1"}`)
+	cases := []struct {
+		name    string
+		payload []byte
+		reason  string
+	}{
+		{"not-engine.bin", []byte("x"), "engine_binary_missing"},
+		{"no-bin.tar.gz", makeTestTarGz(t, []tarSpec{{name: "README.md", data: []byte("hi")}}), "engine_binary_missing"},
+		{"no-bin.zip", makeTestZip(t, []zipSpec{{name: "README.md", data: []byte("hi")}}), "engine_binary_missing"},
+		{"corrupt.tar.gz", []byte("bad"), "engine_unpack_failed"},
+		{"corrupt.zip", []byte("bad"), "engine_unpack_failed"},
+		{"traversal.tar.gz", makeTestTarGz(t, []tarSpec{{name: "../evil", data: []byte("x")}}), "unsafe_archive_entry"},
+		{"abs.tar.gz", makeTestTarGz(t, []tarSpec{{name: "/etc/passwd", data: []byte("x")}}), "unsafe_archive_entry"},
+		{"win-con.tar.gz", makeTestTarGz(t, []tarSpec{bin, {name: "sub/CON.txt", data: []byte("x")}}), "unsafe_archive_entry"},
+		{"casefold.tar.gz", makeTestTarGz(t, []tarSpec{bin, {name: "Foo", data: []byte("1")}, {name: "foo", data: []byte("2")}}), "unsafe_archive_entry"},
+		{"abs-link.tar.gz", makeTestTarGz(t, []tarSpec{bin, {kind: tar.TypeSymlink, name: "b", link: "/etc/passwd"}}), "unsafe_archive_entry"},
+		{"escape-link.tar.gz", makeTestTarGz(t, []tarSpec{bin, {kind: tar.TypeSymlink, name: "s/b", link: "../../out"}}), "unsafe_archive_entry"},
+		{"chain-link.tar.gz", makeTestTarGz(t, []tarSpec{bin, {kind: tar.TypeSymlink, name: "s/a", link: ".."}, {kind: tar.TypeSymlink, name: "s/b", link: "a/.."}}), "unsafe_archive_entry"},
+		{"loop-link.tar.gz", makeTestTarGz(t, []tarSpec{bin, {kind: tar.TypeSymlink, name: "a", link: "b"}, {kind: tar.TypeSymlink, name: "b", link: "a"}}), "unsafe_archive_entry"},
+		{"write-thru.tar.gz", makeTestTarGz(t, []tarSpec{bin, {kind: tar.TypeSymlink, name: "s", link: "in"}, {name: "s/e", data: []byte("x")}}), "unsafe_archive_entry"},
+		{"hardlink.tar.gz", makeTestTarGz(t, []tarSpec{bin, {kind: tar.TypeLink, name: "b", link: "../../etc/passwd"}}), "unsafe_archive_entry"},
+		{"fifo.tar.gz", makeTestTarGz(t, []tarSpec{{kind: tar.TypeFifo, name: "p"}}), "unsafe_archive_entry"},
+		{"smuggle-rcpt.tar.gz", makeTestTarGz(t, []tarSpec{bin, {name: "w/" + ManagedEngineReceiptName, data: smug}}), "unsafe_archive_entry"},
+		{"smuggle-prep.tar.gz", makeTestTarGz(t, []tarSpec{bin, {name: "engine-prepare.json", data: smug}}), "unsafe_archive_entry"},
+		{"traversal.zip", makeTestZip(t, []zipSpec{{name: "../evil", data: []byte("x")}}), "unsafe_archive_entry"},
+		{"symlink.zip", makeTestZip(t, []zipSpec{{name: "b", data: []byte("/etc/passwd"), attr: (0o120000 | 0o777) << 16}}), "unsafe_archive_entry"},
+		{"encrypted.zip", makeTestZip(t, []zipSpec{{name: "llama-server", data: []byte("b"), flags: 1}}), "unsafe_archive_entry"},
+		{"casefold.zip", makeTestZip(t, []zipSpec{{name: "llama-server", data: []byte("b")}, {name: "D/A", data: []byte("1")}, {name: "d/b", data: []byte("2")}}), "unsafe_archive_entry"},
+		{"smuggle-rcpt.zip", makeTestZip(t, []zipSpec{{name: "w/llama-server", data: []byte("b")}, {name: "w/runtime-receipt.json", data: smug}}), "unsafe_archive_entry"},
+	}
+	routes := make(map[string][]byte, len(cases))
+	for _, tc := range cases {
+		routes["/"+tc.name] = tc.payload
+	}
+	_, client := newLocalTLSClient(t, routes)
+	tmp := t.TempDir()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := filepath.Join(tmp, "out-"+tc.name)
+			_, err := PrepareEngine(context.Background(), EnginePrepareOptions{Source: "https://example.test/" + tc.name, OutDir: out, Client: client})
+			assertPrepReason(t, err, tc.reason)
+			if _, statErr := os.Lstat(out); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("failed prepare left output %s", out)
+			}
+		})
+	}
+	entries, _ := os.ReadDir(tmp)
+	for _, ent := range entries {
+		if strings.HasPrefix(ent.Name(), ".engine-prepare-") {
+			t.Fatalf("leaked staging dir: %s", ent.Name())
+		}
+	}
+}
+
+func TestRuntimePrepareOfflineProfile(t *testing.T) {
+	for _, name := range []string{pinnedWinRelease + "-win-cpu-x64", pinnedWinRelease + "-win-cuda-12.4-x64"} {
+		if prof, digest, err := loadRuntimeProfile(name); err != nil || prof.profile != name || len(digest) != 64 {
+			t.Fatalf("embedded profile %s failed: err=%v", name, err)
+		}
+	}
+	tmp := t.TempDir()
+	engBin, cudaDLL := []byte("FAKE_LLAMA_EXE"), []byte("FAKE_CUDART_DLL")
+	engZip, rtZip := makeTestZip(t, []zipSpec{{name: "llama-server.exe", data: engBin}}), makeTestZip(t, []zipSpec{{name: "sub/cudart64_12.dll", data: cudaDLL}})
+	engPath, rtPath := filepath.Join(tmp, "engine.zip"), filepath.Join(tmp, "runtime.zip")
+	_ = os.WriteFile(engPath, engZip, 0o600)
+	_ = os.WriteFile(rtPath, rtZip, 0o600)
+
+	libs := map[string]string{"llama-server.exe": sha256HexBytes(engBin), "cudart64_12.dll": sha256HexBytes(cudaDLL)}
+	archivesAny := []any{
+		map[string]any{"role": "engine", "name": "engine.zip", "source_url": "https://example.test/engine.zip", "bytes": int64(len(engZip)), "sha256": sha256HexBytes(engZip)},
+		map[string]any{"role": "runtime", "name": "runtime.zip", "source_url": "https://example.test/runtime.zip", "bytes": int64(len(rtZip)), "sha256": sha256HexBytes(rtZip)},
+	}
+	synth := &loadedRuntimeProfile{
+		raw: map[string]any{
+			"profile": "synth-win-cuda-x64", "platform": "Windows", "architecture": "x64", "mode": "cuda",
+			"engine_release": pinnedWinRelease, "archives": archivesAny,
+			"engine_binary": "engine/llama-server.exe", "runtime_library_manifest": "engine/engine-sha256.json", "libraries": libs,
+		},
+		profile: "synth-win-cuda-x64", mode: "cuda", engineRelease: pinnedWinRelease,
+		engineBinary: "engine/llama-server.exe", runtimeLibraryManifest: "engine/engine-sha256.json",
+		versionPattern: pinnedWinVersionPattern, versionTimeoutSeconds: 10,
+		archives: []runtimeProfileArchive{
+			{role: "engine", name: "engine.zip", bytes: int64(len(engZip)), sha256: sha256HexBytes(engZip)},
+			{role: "runtime", name: "runtime.zip", bytes: int64(len(rtZip)), sha256: sha256HexBytes(rtZip)},
+		},
+		members: []runtimeProfileMember{
+			{role: "engine", path: "llama-server.exe", bytes: int64(len(engBin)), sha256: libs["llama-server.exe"]},
+			{role: "runtime", path: "sub/cudart64_12.dll", bytes: int64(len(cudaDLL)), sha256: libs["cudart64_12.dll"]},
+		},
+		libraries: libs,
+	}
+
+	origPlat, origLoad, origVer := requirePlatformFn, loadProfileFn, queryVersionFn
+	t.Cleanup(func() { requirePlatformFn, loadProfileFn, queryVersionFn = origPlat, origLoad, origVer })
+	requirePlatformFn = func(...PlatformPair) (PlatformPair, error) { return PlatformPair{System: "Windows", Arch: "x64"}, nil }
+	loadProfileFn = func(name string) (*loadedRuntimeProfile, string, error) { return synth, strings.Repeat("b", 64), nil }
+	queryVersionFn = func(context.Context, string, string, time.Duration) (map[string]any, error) {
+		return map[string]any{"argv": []string{"--version"}, "returncode": 0, "stdout": "version: 10743 (adfffbe)", "stderr": ""}, nil
+	}
+
+	_, err := PrepareRuntime(context.Background(), RuntimePrepareOptions{Profile: "synth-win-cuda-x64", Archive: engPath, OutDir: filepath.Join(tmp, "miss")})
+	assertPrepReason(t, err, "runtime_archive_required")
+
+	res, err := PrepareRuntime(context.Background(), RuntimePrepareOptions{
+		Profile: "synth-win-cuda-x64", Archive: engPath, RuntimeArchive: rtPath, OutDir: filepath.Join(tmp, "win-cuda"),
+	})
+	if err != nil {
+		t.Fatalf("PrepareRuntime failed: %v", err)
+	}
+	outDir := res["out"].(string)
+	if got, err := os.ReadFile(filepath.Join(outDir, "engine", "cudart64_12.dll")); err != nil || string(got) != "FAKE_CUDART_DLL" {
+		t.Fatalf("expected flattened DLL, got %q %v", string(got), err)
+	}
+	for _, f := range []string{"engine/engine-sha256.json", "runtime-receipt.json"} {
+		if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(f))); err != nil {
+			t.Fatalf("missing %s: %v", f, err)
+		}
+	}
+}
+
+func TestLinuxCudaRuntimeSpecsAndPartNames(t *testing.T) {
+	wantDefault := []RuntimeSourceSpec{
+		{URL: LinuxCUDA128CudartURL, ExpectedSHA256: LinuxCUDA128CudartSHA256},
+		{URL: LinuxCUDA128CublasURL, ExpectedSHA256: LinuxCUDA128CublasSHA256},
+	}
+	for _, engURL := range []string{PrismLinuxCUDA128URL, UpstreamB12973LinuxCUDA128URL} {
+		if got, err := NormalizeRuntimeSpecs(map[string]any{"source_url": engURL}); err != nil || !reflect.DeepEqual(got, wantDefault) {
+			t.Fatalf("NormalizeRuntimeSpecs(%s)=%v err=%v", engURL, got, err)
+		}
+		if parts, err := ExpectedEnginePartNames(map[string]any{"source_url": engURL}); err != nil || len(parts) != 3 {
+			t.Fatalf("ExpectedEnginePartNames(%s)=%v err=%v", engURL, parts, err)
+		}
+	}
+	if got, err := ExpectedEnginePartNames(map[string]any{
+		"source_url": "https://example.test/a/b.zip", "runtime_source_url": "https://example.test/b/b.zip",
+	}); err != nil || !reflect.DeepEqual(got, []string{"b.zip.part", "b.zip.runtime.part"}) {
+		t.Fatalf("single collision=%v err=%v", got, err)
+	}
+	if got, err := ExpectedEnginePartNames(map[string]any{
+		"source_url": "https://example.test/a/b.zip", "runtime_sources": []any{"https://example.test/b/b.zip", "https://example.test/c/b.zip"},
+	}); err != nil || !reflect.DeepEqual(got, []string{"b.zip.part", "runtime_00_b.zip.part", "runtime_01_b.zip.part"}) {
+		t.Fatalf("multi collision=%v err=%v", got, err)
+	}
+}

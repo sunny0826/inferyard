@@ -53,15 +53,11 @@ func TestStrataPrepareArgsMirrorManagedInstall(t *testing.T) {
 		DisplayVersion: "v0.2.26", TerminalURL: "https://example.invalid/terminal.tar.gz",
 		TerminalSHA256: strings.Repeat("a", 64), FeedURL: "https://example.invalid/feed",
 	}
-	args := strataPrepareArgs("/out", "/data", req, true, "http://127.0.0.1:7890")
-	joined := strings.Join(args, " ")
-	for _, want := range []string{"engine prepare-strata", "--out /out", "--data-dir /data", "--terminal https://example.invalid/terminal.tar.gz", "--expected-sha256", "--feed https://example.invalid/feed", "--release-version v0.2.26", "--resume", "--proxy-origin http://127.0.0.1:7890"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("missing %q in %v", want, args)
-		}
-	}
-	if strings.Contains(joined, "--engine-only") || strings.Contains(joined, "prepare-polystrata") {
-		t.Fatalf("Strata install must not reuse PolyStrata arguments: %v", args)
+	opts := strataPrepareOptions("/out", "/data", req, true, "http://127.0.0.1:7890", nil)
+	if opts.OutDir != "/out" || opts.DataDir != "/data" || opts.TerminalSource != req.TerminalURL ||
+		opts.ExpectedSHA256 != req.TerminalSHA256 || opts.FeedURL != req.FeedURL ||
+		opts.ReleaseVersion != "v0.2.26" || !opts.Resume || opts.ProxyOrigin != "http://127.0.0.1:7890" {
+		t.Fatalf("unexpected strataPrepareOptions: %+v", opts)
 	}
 }
 

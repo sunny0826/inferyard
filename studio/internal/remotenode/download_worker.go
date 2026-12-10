@@ -1,20 +1,18 @@
 package remotenode
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/remote"
 )
 
@@ -82,14 +80,22 @@ func (m *DownloadManager) finalizeTask(
 	m.emitDownloadEvent(snap)
 }
 
+func shouldCleanupFailedDownloadDir(task *downloadTask, started bool, errCode, errMsg string) bool {
+	if !started || task.plan.preserveDestination || errMsg == "output_exists" {
+		return false
+	}
+	if !isExistingDir(task.plan.destination) {
+		return false
+	}
+	checksumFailed := errCode == "checksum_mismatch" || errCode == "engine_checksum_mismatch"
+	engineStopped := task.isStopped() && task.record.Kind == "engine"
+	return !task.plan.keepPartial || checksumFailed || engineStopped
+}
+
 func cleanupFailedDownloadDir(task *downloadTask, started bool, workerErr map[string]any) map[string]any {
 	errCode, _ := workerErr["code"].(string)
 	errMsg, _ := workerErr["message"].(string)
-	checksumFailed := errCode == "checksum_mismatch"
-	shouldRemove := started && !task.plan.preserveDestination &&
-		(!task.plan.keepPartial || checksumFailed || (task.isStopped() && task.record.Kind == "engine")) &&
-		errMsg != "output_exists" && isExistingDir(task.plan.destination)
-	if !shouldRemove {
+	if !shouldCleanupFailedDownloadDir(task, started, errCode, errMsg) {
 		return workerErr
 	}
 	if err := os.RemoveAll(task.plan.destination); err != nil {
@@ -125,56 +131,9 @@ func (m *DownloadManager) cleanupReplacedEngine(replaceUnit, destination string)
 func (m *DownloadManager) executeWorker(
 	ctx context.Context, task *downloadTask, params map[string]any,
 ) (int64, bool, map[string]any) {
-	opts := m.pythonOpts()
-	pythonExe, err := ResolvePythonExecutable(opts)
-	if err != nil {
-		return 0, false, map[string]any{"code": "python_runtime_unavailable", "message": err.Error()}
-	}
-	cmd := exec.Command(pythonExe, "-P", "-u", "-c", downloadWorkerCode)
-	cmd.Dir = m.stateDir
-	cmd.Env = statelessPythonEnv(opts.Env)
-	configureDownloadWorkerCmd(cmd)
-
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return 0, false, map[string]any{"code": "download_failed", "message": err.Error()}
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return 0, false, map[string]any{"code": "download_failed", "message": err.Error()}
-	}
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		return 0, false, map[string]any{"code": "download_failed", "message": err.Error()}
-	}
-	doneCh := make(chan struct{})
-	stopWatcher := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			stopDownloadWorker(cmd, doneCh)
-		case <-stopWatcher:
-		}
-	}()
-	bytesOut, ok, workerErr := m.streamWorkerIO(task, params, stdin, stdout)
-	waitErr := cmd.Wait()
-	close(doneCh)
-	close(stopWatcher)
-	if waitErr != nil && workerErr == nil {
+	if task.isStopped() || ctx.Err() != nil {
 		return 0, false, nil
 	}
-	return bytesOut, ok && waitErr == nil, workerErr
-}
-
-func (m *DownloadManager) streamWorkerIO(
-	task *downloadTask, params map[string]any, stdin io.WriteCloser, stdout io.ReadCloser,
-) (int64, bool, map[string]any) {
-	payload, _ := json.Marshal(map[string]any{"params": params, "destination": task.plan.destination})
-	_, _ = stdin.Write(payload)
-	_ = stdin.Close()
-
 	task.mu.Lock()
 	task.record.State = "downloading"
 	task.record.Stage = "starting"
@@ -184,53 +143,29 @@ func (m *DownloadManager) streamWorkerIO(
 	if !stopped {
 		m.emitDownloadEvent(snap)
 	}
-
+	progressCB := func(prog provisioning.TransferProgress) {
+		m.applyProgressFrame(task, prog)
+	}
 	var (
 		completedBytes int64
-		succeeded      bool
 		workerErr      map[string]any
 	)
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 64*1024), maxDownloadWorkerLine)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, downloadWorkerFramePrefix) {
-			continue
-		}
-		m.consumeWorkerFrame(task, line[len(downloadWorkerFramePrefix):], &completedBytes, &succeeded, &workerErr)
+	switch {
+	case task.record.Kind == "model":
+		completedBytes, workerErr = m.runModelDownload(ctx, task.plan.destination, params, progressCB)
+	case task.plan.managed || usesManagedVenv(params):
+		completedBytes, workerErr = m.runManagedVenvDownload(ctx, task.plan.destination, params, progressCB)
+	default:
+		completedBytes, workerErr = m.runBinaryEngineDownload(ctx, task.plan.destination, params, progressCB)
 	}
-	return completedBytes, succeeded, workerErr
+	if workerErr != nil || task.isStopped() || ctx.Err() != nil {
+		return 0, false, workerErr
+	}
+	return completedBytes, true, nil
 }
 
-func (m *DownloadManager) consumeWorkerFrame(
-	task *downloadTask, raw string, completedBytes *int64, succeeded *bool, workerErr *map[string]any,
-) {
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.UseNumber()
-	var frame map[string]any
-	if err := dec.Decode(&frame); err != nil || frame == nil {
-		return
-	}
-	if ev, _ := frame["event"].(string); ev == "transfer.progress" {
-		m.applyProgressFrame(task, frame)
-		return
-	}
-	if res, ok := frame["result"].(map[string]any); ok {
-		*succeeded = true
-		if b, okB := parseJSONInt64(res["bytes"]); okB {
-			*completedBytes = b
-		}
-		return
-	}
-	if errObj, ok := frame["error"].(map[string]any); ok {
-		*workerErr = errObj
-	}
-}
-
-func (m *DownloadManager) applyProgressFrame(task *downloadTask, frame map[string]any) {
-	stage, okStage := frame["stage"].(string)
-	received, okBytes := parseJSONInt64(frame["downloaded_bytes"])
-	if !okStage || !okBytes {
+func (m *DownloadManager) applyProgressFrame(task *downloadTask, prog provisioning.TransferProgress) {
+	if prog.Stage == "" {
 		return
 	}
 	task.mu.Lock()
@@ -239,24 +174,28 @@ func (m *DownloadManager) applyProgressFrame(task *downloadTask, frame map[strin
 		return
 	}
 	total := task.record.TotalBytes
-	if tVal, okT := parseJSONInt64(frame["total_bytes"]); okT && tVal > 0 {
-		total = tVal
+	if prog.TotalBytes != nil && *prog.TotalBytes > 0 {
+		total = *prog.TotalBytes
 	}
 	var pct *float64
-	if pVal, okP := parseJSONFloat64(frame["percent"]); okP {
-		pct = &pVal
+	if prog.Percent != nil {
+		p := *prog.Percent
+		pct = &p
 	} else if total > 0 {
-		computed := math.Round(math.Min(100.0, 100.0*float64(received)/float64(total))*100) / 100
+		computed := math.Round(math.Min(100.0, 100.0*float64(prog.DownloadedBytes)/float64(total))*100) / 100
 		pct = &computed
 	}
-	bps, _ := parseJSONFloat64(frame["bytes_per_second"])
-	if strings.HasPrefix(stage, "downloading") {
+	var bps float64
+	if prog.BytesPerSecond != nil {
+		bps = *prog.BytesPerSecond
+	}
+	if strings.HasPrefix(prog.Stage, "downloading") {
 		task.record.State = "downloading"
 	} else {
 		task.record.State = "preparing"
 	}
-	task.record.Stage = stage
-	task.record.DownloadedBytes = received
+	task.record.Stage = prog.Stage
+	task.record.DownloadedBytes = prog.DownloadedBytes
 	task.record.TotalBytes = total
 	task.record.BytesPerSecond = bps
 	task.record.Percent = pct
@@ -338,24 +277,6 @@ func (t *downloadTask) finishLocked() {
 	t.record.BytesPerSecond = 0
 	now := time.Now().UTC().Format(time.RFC3339)
 	t.record.FinishedAt = &now
-}
-
-func parseJSONInt64(raw any) (int64, bool) {
-	num, ok := raw.(json.Number)
-	if !ok {
-		return 0, false
-	}
-	v, err := num.Int64()
-	return v, err == nil
-}
-
-func parseJSONFloat64(raw any) (float64, bool) {
-	num, ok := raw.(json.Number)
-	if !ok {
-		return 0, false
-	}
-	v, err := num.Float64()
-	return v, err == nil
 }
 
 func cloneMapShallow(src map[string]any) map[string]any {

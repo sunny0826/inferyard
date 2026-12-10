@@ -1,0 +1,405 @@
+package provisioning
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"inferyard/internal/catalog"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
+	"inferyard/internal/platforms"
+)
+
+// ModelAcquireOptions configures AcquireModel for single-file, multi-shard GGUF, directory,
+// and catalog artifact ID model downloads.
+type ModelAcquireOptions struct {
+	Source         string        // catalog artifact ID, pinned URL, or unpinned HF/ModelScope URL
+	OutDir         string
+	Kind           string        // "", "auto", "gguf", "ninfer", "directory"
+	Mirror         string        // "", "huggingface", "modelscope"
+	TokenEnv       string
+	Timeout        time.Duration // default 1800s
+	ProxyOrigin    string
+	Resume         bool
+	RequirePinned  bool // when true, rejects unpinned URLs (matching strict CLI `model acquire`)
+	ProgressStream io.Writer
+	OnProgress     ProgressCallback
+	Client         *HTTPClient
+}
+
+func utcNowISO() string {
+	return time.Now().UTC().Format("2006-01-02T15:04:05Z")
+}
+
+func writeJSONIndentedFile(dir, relName string, value any) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(value); err != nil {
+		return diskErr(err)
+	}
+	target := filepath.Join(dir, relName)
+	if info, err := os.Lstat(target); err == nil {
+		if isSymlinkOrNonRegular(info) {
+			return NewPrepError("output_exists", 2, nil)
+		}
+		if err := os.Remove(target); err != nil {
+			return diskErr(err)
+		}
+	}
+	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return diskErr(err)
+	}
+	_, wErr := f.Write(buf.Bytes())
+	if sErr, cErr := f.Sync(), f.Close(); wErr != nil {
+		return diskErr(wErr)
+	} else if sErr != nil {
+		return diskErr(sErr)
+	} else if cErr != nil {
+		return diskErr(cErr)
+	}
+	return nil
+}
+
+func splitDirectoryTail(tail []string, defaultRef string, allowMSTabs bool) (string, []string, bool) {
+	if len(tail) == 0 || (allowMSTabs && len(tail) == 1 && (tail[0] == "files" || tail[0] == "summary")) {
+		return defaultRef, nil, true
+	}
+	if len(tail) >= 2 && tail[0] == "tree" {
+		return tail[1], tail[2:], true
+	}
+	if len(tail) >= 3 && (tail[0] == "blob" || tail[0] == "resolve") {
+		return tail[1], tail[2 : len(tail)-1], true
+	}
+	return "", nil, false
+}
+
+func extractDirectorySegments(host string, decoded []string) (owner, repo, ref string, sub []string, ok bool) {
+	if host == "modelscope.cn" && len(decoded) >= 3 && decoded[0] == "models" {
+		ref, sub, ok = splitDirectoryTail(decoded[3:], "master", true)
+		return decoded[1], decoded[2], ref, sub, ok
+	}
+	defaultRef := "main"
+	if host == "modelscope.cn" {
+		defaultRef = "master"
+	}
+	ref, sub, ok = splitDirectoryTail(decoded[2:], defaultRef, false)
+	return decoded[0], decoded[1], ref, sub, ok
+}
+
+func extractFileSegments(host string, decoded []string) (owner, repo, ref string, sub []string, ok bool) {
+	if host == "modelscope.cn" && len(decoded) >= 6 && decoded[0] == "models" {
+		if decoded[3] == "blob" || decoded[3] == "resolve" {
+			return decoded[1], decoded[2], decoded[4], decoded[5:], true
+		}
+		if len(decoded) >= 7 && decoded[3] == "file" && decoded[4] == "view" {
+			return decoded[1], decoded[2], decoded[5], decoded[6:], true
+		}
+	}
+	if len(decoded) >= 5 && (decoded[2] == "blob" || decoded[2] == "resolve") {
+		return decoded[0], decoded[1], decoded[3], decoded[4:], true
+	}
+	return "", "", "", nil, false
+}
+
+func readStrictJSON(body io.Reader) (any, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, 16*1024*1024+1))
+	if err != nil || len(raw) > 16*1024*1024 {
+		return nil, fmt.Errorf("read json failed")
+	}
+	return canonicaljson.ParseStrict(raw)
+}
+
+func extractRawTreeItems(payload any, platform string) ([]map[string]any, bool) {
+	if platform == "huggingface" {
+		arr, ok := payload.([]any)
+		if !ok {
+			return nil, false
+		}
+		items := make([]map[string]any, 0, len(arr))
+		for _, el := range arr {
+			if m, ok := el.(map[string]any); ok && m["type"] == "file" {
+				items = append(items, m)
+			}
+		}
+		return items, true
+	}
+	obj, ok := payload.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	if succ, ok := obj["Success"].(bool); ok && !succ {
+		return nil, false
+	}
+	files, ok := extractModelScopeFiles(obj)
+	if !ok {
+		return nil, false
+	}
+	items := make([]map[string]any, 0, len(files))
+	for _, el := range files {
+		if m, ok := el.(map[string]any); ok {
+			if t := m["Type"]; t == nil || t == "blob" || t == "file" {
+				items = append(items, m)
+			}
+		}
+	}
+	return items, true
+}
+
+func authOriginForHost(host, token string) *URLOrigin {
+	if token == "" {
+		return nil
+	}
+	base := "https://" + host
+	if host == "huggingface.co" {
+		base = HFEndpointBase()
+	}
+	orig := OriginOf(base)
+	return &orig
+}
+
+func bundleResponse(outPath, modelPath, kind string, totalBytes int64, manifestSHA string, extra map[string]any) map[string]any {
+	res := map[string]any{
+		"out": outPath, "model": modelPath, "kind": kind,
+		"source_record": filepath.Join(outPath, "source.json"),
+		"manifest":      filepath.Join(outPath, "model-assets.json"),
+		"bytes": totalBytes, "sha256": manifestSHA,
+		"ready_to_run": false, "model_requests_sent": 0,
+	}
+	for k, v := range extra {
+		res[k] = v
+	}
+	return res
+}
+
+// ResolveCatalogArtifactURL resolves a catalog artifact ID (with optional mirror="huggingface"|"modelscope")
+// into its pinned download URL, returning a ContractError for PolyStrata-only catalog artifacts.
+func ResolveCatalogArtifactURL(raw, mirror string) (string, error) {
+	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+		return raw, nil
+	}
+	doc, _, _, err := catalog.LoadBestCatalog()
+	if err != nil || doc == nil {
+		return raw, nil
+	}
+	var found *catalog.RawArtifact
+	for i := range doc.Models {
+		for j := range doc.Models[i].Artifacts {
+			if doc.Models[i].Artifacts[j].ID == raw {
+				found = &doc.Models[i].Artifacts[j]
+				break
+			}
+		}
+		if found != nil {
+			break
+		}
+	}
+	if found == nil {
+		return raw, nil
+	}
+	hfURL, _, msURL, _ := catalog.ArtifactURLs(*found)
+	if mirror == "modelscope" && msURL != "" {
+		return msURL, nil
+	}
+	if hfURL != "" {
+		return hfURL, nil
+	}
+	if msURL != "" {
+		return msURL, nil
+	}
+	if ps := found.Sources.Polystrata; ps != nil && ps.Family != "" && ps.Size != "" {
+		return "", &evidence.ContractError{
+			Field: "model_source",
+			Reason: fmt.Sprintf(
+				"catalog artifact '%s' uses PolyStrata acquisition; run `inferyard model acquire-polystrata --family %s --model %s --installation <path>`",
+				raw, ps.Family, ps.Size,
+			),
+		}
+	}
+	return raw, nil
+}
+
+func maybeResolveUnpinnedURL(
+	ctx context.Context, rawURL, kind string, opts ModelAcquireOptions, client *HTTPClient,
+) (string, string, error) {
+	rewritten := RewriteModelScopeLegacyURL(rawURL)
+	if kind == "directory" || (kind == "auto" && strings.Contains(rewritten, "/tree/")) {
+		if _, err := ParseDirectorySource(rewritten, true); err == nil {
+			return rewritten, "directory", nil
+		}
+	} else if _, err := ParseSource(rewritten); err == nil {
+		return rewritten, kind, nil
+	}
+	trimmed := strings.TrimRight(rewritten, "/")
+	resolvable, err := ParseResolvableSource(trimmed, kind)
+	if err != nil {
+		return "", "", err
+	}
+	if revisionRE.MatchString(resolvable.Ref) {
+		mode := "blob"
+		if resolvable.Kind == "directory" {
+			mode = "tree"
+		}
+		suffix := ""
+		if resolvable.Path != "" {
+			suffix = "/" + quoteURLPath(resolvable.Path)
+		}
+		return fmt.Sprintf("https://%s/%s/%s/%s%s", resolvable.Host(), resolvable.Repository, mode, strings.ToLower(resolvable.Ref), suffix), resolvable.Kind, nil
+	}
+	resolved, err := ResolveModelURL(ctx, ModelResolveOptions{
+		URL: trimmed, Kind: resolvable.Kind, TokenEnv: opts.TokenEnv,
+		Timeout: opts.Timeout, ProxyOrigin: opts.ProxyOrigin, Client: client,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	pinnedURL, _ := resolved["pinned_url"].(string)
+	if pinnedURL == "" {
+		return "", "", resolveErr("resolve", "upstream_http_error")
+	}
+	return pinnedURL, resolvable.Kind, nil
+}
+
+func acquireSingleFileModel(
+	ctx context.Context, source ModelSource, opts ModelAcquireOptions,
+	token string, client *HTTPClient, emitter *ProgressEmitter,
+) (map[string]any, error) {
+	name := source.Path
+	if idx := strings.LastIndexByte(name, '/'); idx >= 0 {
+		name = name[idx+1:]
+	}
+	temporary := name + ".part"
+	outPath, err := openOutputDirectoryChecked(
+		opts.OutDir, opts.Resume,
+		map[string]bool{temporary: true, "source.json.part": true},
+		map[string]bool{name: true, "source.json": true},
+	)
+	if err != nil {
+		return nil, err
+	}
+	cleanupOnErr := func() {
+		if opts.Resume {
+			CleanupParts(outPath, "source.json.part")
+		} else {
+			CleanupParts(outPath, temporary, "source.json.part")
+		}
+	}
+	var authOrigin *URLOrigin
+	if token != "" {
+		orig := OriginOf(source.DownloadURL())
+		authOrigin = &orig
+	}
+	dlRes, err := DownloadFile(ctx, DownloadFileOptions{
+		URL: source.DownloadURL(), DestPath: filepath.Join(outPath, temporary),
+		Token: token, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, Timeout: opts.Timeout,
+		Emitter: emitter, Client: client, AuthOrigin: authOrigin,
+		IncompleteReason: modelAcquireIncomplete, RequireNonEmpty: true,
+	})
+	if err != nil {
+		cleanupOnErr()
+		return nil, err
+	}
+	sz := dlRes.Bytes
+	emitter.Emit("preparing", sz, &sz, nil, nil, nil, "", false)
+	if err := PublishFile(outPath, temporary, name); err != nil {
+		cleanupOnErr()
+		return nil, err
+	}
+	record := map[string]any{
+		"definition": ModelSourceDefinitionV3, "parser": ModelSourceParser,
+		"platform": source.Platform, "repository": source.Repository,
+		"revision": source.Revision, "path": source.Path,
+		"bytes": dlRes.Bytes, "sha256": dlRes.SHA256, "retrieved_at": utcNowISO(),
+	}
+	if err := writeJSONIndentedFile(outPath, "source.json.part", record); err != nil {
+		cleanupOnErr()
+		return nil, err
+	}
+	if err := PublishFile(outPath, "source.json.part", "source.json"); err != nil {
+		cleanupOnErr()
+		return nil, err
+	}
+	return map[string]any{
+		"out": outPath, "model": filepath.Join(outPath, name),
+		"source_record": filepath.Join(outPath, "source.json"),
+		"bytes": dlRes.Bytes, "sha256": dlRes.SHA256,
+		"ready_to_run": false, "model_requests_sent": 0,
+	}, nil
+}
+
+// AcquireModel downloads a single-file (.gguf/.ninfer), multi-shard GGUF, or directory model
+// (from a catalog artifact ID or HF/ModelScope URL) atomically into opts.OutDir.
+func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any, error) {
+	kind := firstNonEmpty(opts.Kind, "auto")
+	if kind != "auto" && kind != "gguf" && kind != "ninfer" && kind != "directory" {
+		return nil, NewPrepError("invalid_model_source", 2, nil)
+	}
+	if opts.Mirror != "" && opts.Mirror != "huggingface" && opts.Mirror != "modelscope" {
+		return nil, NewPrepError("invalid_model_source", 2, nil)
+	}
+	if opts.ProxyOrigin != "" {
+		if _, err := ValidateProxyOrigin(opts.ProxyOrigin); err != nil {
+			return nil, err
+		}
+	}
+	timeout := opts.Timeout
+	if timeout == 0 {
+		timeout = defaultTransferTimeout
+	}
+	if timeout < 0 {
+		return nil, NewPrepError("invalid_model_source", 2, nil)
+	}
+	opts.Timeout = timeout
+	token, err := ReadTokenEnv(opts.TokenEnv, modelAcquireIncomplete)
+	if err != nil {
+		return nil, err
+	}
+	sourceURL, err := ResolveCatalogArtifactURL(opts.Source, opts.Mirror)
+	if err != nil {
+		return nil, err
+	}
+	client := opts.Client
+	if client == nil {
+		if client, err = NewHTTPClient(opts.ProxyOrigin, timeout); err != nil {
+			return nil, err
+		}
+		defer client.CloseIdleConnections()
+	}
+	if !opts.RequirePinned {
+		resolvedURL, resolvedKind, err := maybeResolveUnpinnedURL(ctx, sourceURL, kind, opts, client)
+		if err != nil {
+			return nil, err
+		}
+		sourceURL, kind = resolvedURL, resolvedKind
+	}
+	emitter := NewProgressEmitter(opts.ProgressStream, opts.OnProgress)
+	if kind == "directory" || (kind == "auto" && strings.Contains(sourceURL, "/tree/")) {
+		return acquireDirectoryModel(ctx, sourceURL, opts, token, client, emitter)
+	}
+	source, err := ParseSource(sourceURL)
+	if err != nil {
+		return nil, err
+	}
+	filename := source.Path
+	if idx := strings.LastIndexByte(filename, '/'); idx >= 0 {
+		filename = filename[idx+1:]
+	}
+	lowerName := strings.ToLower(filename)
+	if (kind == "gguf" && !strings.HasSuffix(lowerName, ".gguf")) ||
+		(kind == "ninfer" && !strings.HasSuffix(lowerName, ".ninfer")) {
+		return nil, NewPrepError("invalid_model_source", 2, nil)
+	}
+	if _, _, _, isShard := platforms.ParseGGUFShardFilename(filename); isShard {
+		return acquireShardedGGUF(ctx, source, opts, token, client, emitter)
+	}
+	return acquireSingleFileModel(ctx, source, opts, token, client, emitter)
+}

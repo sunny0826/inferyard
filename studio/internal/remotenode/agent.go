@@ -102,7 +102,7 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 	}
 	agent.services = newServiceManager(creds.StateDir, receipts, agent.enqueueEvent, agent.pythonOpts)
 	agent.jobs = newJobManager(creds.StateDir, agent.enqueueEvent, agent.pythonOpts)
-	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.hasActiveJobs, agent.enqueueEvent, agent.pythonOpts, &agent.workspaceMu)
+	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.hasActiveJobs, agent.enqueueEvent, creds.Config.UVPath, &agent.workspaceMu)
 	return agent, nil
 }
 

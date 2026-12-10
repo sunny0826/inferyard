@@ -77,11 +77,6 @@ func setupEnvTestService(t *testing.T, initialVer string, withWorkspace bool) (*
 				}
 				return inferyard.Execution{Stdout: []byte("inferyard " + v + "\n")}, nil
 			}
-			if len(args) >= 3 && args[0] == "init" && args[1] == "--out" {
-				outDir := args[2]
-				mustWriteFile(t, filepath.Join(outDir, "preparation.json"), []byte(`{"kind":"community_init.v1","schema_version":3}`), 0o644)
-				return inferyard.Execution{Stdout: []byte(`{"ok":true}`)}, nil
-			}
 			return inferyard.Execution{Stdout: []byte(`{"ok":true}`)}, nil
 		},
 	})
@@ -263,10 +258,6 @@ func TestBoundPathsOutdatedEntersBoundBlockedAndRecovers(t *testing.T) {
 		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 			if slices.Contains(args, "--version") {
 				return inferyard.Execution{Stdout: []byte("inferyard " + currentVer.Load().(string) + "\n")}, nil
-			}
-			if len(args) >= 3 && args[0] == "init" && args[1] == "--out" {
-				mustWriteFile(t, filepath.Join(args[2], "preparation.json"), []byte(`{"kind":"community_init.v1","schema_version":3}`), 0o644)
-				return inferyard.Execution{Stdout: []byte(`{"ok":true}`)}, nil
 			}
 			return inferyard.Execution{Stdout: []byte(`{"schema_version":3}`)}, nil
 		},

@@ -105,7 +105,7 @@ func (s *Service) CreateManagedEngineInstall(ctx context.Context, req ManagedEng
 }
 
 func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req ManagedEngineInstallRequest, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
-	if ctx != nil && ctx.Err() != nil {
+	if isProvisioningCancelled(ctx, nil) {
 		return DownloadTask{}, Err("cancelled")
 	}
 	if managedEngineTargetPlatform(req) != runtime.GOOS+"/"+runtime.GOARCH {
@@ -115,23 +115,20 @@ func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req M
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
-	u, root, _, failure := s.prepareDownloadEnv("engine")
+	u, root, failure := s.prepareDownloadEnv("engine")
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
 	sourceURL, identity := managedEngineSourceURL(release, build), family.ID+":"+release.ID+":"+build.ID
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if ctx != nil && ctx.Err() != nil {
+	if isProvisioningCancelled(ctx, nil) {
 		return DownloadTask{}, Err("cancelled")
 	}
 	if failure := s.admitDownloadLocked(); failure != nil {
 		return DownloadTask{}, failure
 	}
-	retryOf := ""
-	if retry != nil {
-		retryOf = retry.retryOf
-	}
+	retryOf := retryTaskID(retry)
 	if existing, found := s.activeDownloadMatchLocked(retryOf, "engine", root, sourceURL, identity); found {
 		return existing, nil
 	}

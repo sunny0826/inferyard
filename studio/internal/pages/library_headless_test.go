@@ -13,21 +13,13 @@ import (
 
 	"inferyard/internal/engines"
 	"inferyard/internal/platforms"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
 const testAppleSiliconSnapshot = `{"hardware":{"os":"darwin","arch":"arm64","cpu_model":"Apple M4 Pro","logical_cpus":14,"memory_total_bytes":51539607552,"apple_silicon":true,"unified_memory":true,"gpu":{"vendor":"apple","backend":"metal","devices":[{"name":"Apple M4 Pro","memory_total_bytes":51539607552}]}}}`
-
-func argFlagValue(args []string, flag string) string {
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == flag {
-			return args[i+1]
-		}
-	}
-	return ""
-}
 
 func waitRecordedCall(t *testing.T, mu *sync.Mutex, calls *[][]string, pred func([]string) bool, desc string) []string {
 	t.Helper()
@@ -88,55 +80,46 @@ func newLibraryDownloadService(t *testing.T) (*core.Service, string, *sync.Mutex
 	}))
 	var mu sync.Mutex
 	var calls [][]string
+	recordCall := func(args ...string) {
+		mu.Lock()
+		calls = append(calls, args)
+		mu.Unlock()
+	}
+	t.Cleanup(core.SetTestPreparePolystrata(func(_ context.Context, opts provisioning.PolystrataPrepareOptions) (map[string]any, error) {
+		rec := []string{"engine", "prepare-polystrata", "--out", opts.OutDir, "--data-dir", opts.DataDir}
+		if opts.EngineOnly {
+			rec = append(rec, "--engine-only")
+		}
+		recordCall(rec...)
+		instPath := filepath.Join(opts.OutDir, "installation.json")
+		writeTestFile(t, instPath, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"polystrata","working_directory":"`+filepath.ToSlash(opts.OutDir)+`","data_dir":"`+filepath.ToSlash(opts.DataDir)+`"}`))
+		return map[string]any{"installation_path": instPath, "engine_only": opts.EngineOnly}, nil
+	}))
+	t.Cleanup(core.SetTestAcquirePolystrataModel(func(_ context.Context, opts provisioning.PolystrataModelAcquireOptions) (map[string]any, error) {
+		recordCall("model", "acquire-polystrata", "--installation", opts.InstallationPath, "--family", opts.Family, "--model", opts.ModelSize)
+		outDir := filepath.Join(modelsDir, "polystrata-qwen38-q2-0")
+		cfgPath := filepath.Join(outDir, "model.json")
+		writeTestFile(t, cfgPath, []byte(`{"exe":"/bin/true","args":[]}`))
+		return map[string]any{"installation_path": opts.InstallationPath, "model_config_path": cfgPath}, nil
+	}))
+	t.Cleanup(core.SetTestAcquireModel(func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
+		recordCall("model", "acquire", "--source", opts.Source, "--out", opts.OutDir)
+		outFile := filepath.Join(opts.OutDir, "Qwen3-0.6B-Q8_0.gguf")
+		writeTestFile(t, outFile, []byte("gguf"))
+		return map[string]any{
+			"path": outFile, "bytes": int64(4),
+			"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		}, nil
+	}))
 	execFn := func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, nil
 		}
 		return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"command":"ok","status":"complete","completeness":"complete","run_id":null,"evidence_dir":null,"limitations":[],"details":{}}`)}, nil
 	}
-	execStreamFn := func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
-		mu.Lock()
-		calls = append(calls, slices.Clone(args))
-		mu.Unlock()
-		switch {
-		case len(args) >= 2 && args[0] == "engine" && args[1] == "prepare-polystrata":
-			outDir := argFlagValue(args, "--out")
-			dataDir := argFlagValue(args, "--data-dir")
-			instPath := filepath.Join(outDir, "installation.json")
-			writeTestFile(t, instPath, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"polystrata","working_directory":"`+filepath.ToSlash(outDir)+`","data_dir":"`+filepath.ToSlash(dataDir)+`"}`))
-			payload, _ := json.Marshal(map[string]any{
-				"command": "engine prepare-polystrata", "status": "complete", "completeness": "complete", "limitations": []string{},
-				"details": map[string]any{"installation_path": instPath, "engine_only": slices.Contains(args, "--engine-only")},
-			})
-			return inferyard.Execution{ExitCode: 0, Stdout: payload}, nil
-		case len(args) >= 2 && args[0] == "model" && args[1] == "acquire-polystrata":
-			outDir := filepath.Join(modelsDir, "polystrata-qwen38-q2-0")
-			cfgPath := filepath.Join(outDir, "model.json")
-			writeTestFile(t, cfgPath, []byte(`{"exe":"/bin/true","args":[]}`))
-			payload, _ := json.Marshal(map[string]any{
-				"command": "model acquire-polystrata", "status": "acquired", "completeness": "complete", "limitations": []string{},
-				"details": map[string]any{"installation_path": argFlagValue(args, "--installation"), "model_config_path": cfgPath},
-			})
-			return inferyard.Execution{ExitCode: 0, Stdout: payload}, nil
-		case len(args) >= 2 && args[0] == "model" && args[1] == "acquire":
-			outDir := argFlagValue(args, "--out")
-			outFile := filepath.Join(outDir, "Qwen3-0.6B-Q8_0.gguf")
-			writeTestFile(t, outFile, []byte("gguf"))
-			payload, _ := json.Marshal(map[string]any{
-				"command": "model acquire", "status": "acquired", "completeness": "complete", "run_id": nil, "evidence_dir": nil, "limitations": []string{},
-				"details": map[string]any{
-					"path": outFile, "bytes": 4,
-					"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-				},
-			})
-			return inferyard.Execution{ExitCode: 0, Stdout: payload}, nil
-		}
-		return inferyard.Execution{ExitCode: 0}, nil
-	}
 	svc, err := core.New(t.Context(), core.Options{
 		SettingsPath: filepath.Join(dir, "settings.json"),
 		Execute:      execFn,
-		ExecStream:   execStreamFn,
 	})
 	if err != nil {
 		t.Fatal(err)
