@@ -154,7 +154,7 @@ def run_with_http_client(
 
 
 class _BypassProxyClient(httpx.Client):
-    """httpx.Client routing CIDR and trailing-wildcard bypass hosts directly."""
+    """httpx.Client routing CIDR and trailing-wildcard bypass hosts via the default direct transport."""
 
     def __init__(
         self, *, bypass_rules: HostBypassRules, timeout: httpx.Timeout, proxy: str,
@@ -165,19 +165,12 @@ class _BypassProxyClient(httpx.Client):
             trust_env=False, follow_redirects=True, timeout=timeout,
             proxy=proxy, mounts=mounts, event_hooks=event_hooks,
         )
-        self._direct_transport = httpx.HTTPTransport()
         self._bypass_rules = bypass_rules
 
     def _transport_for_url(self, url: httpx.URL) -> httpx.BaseTransport:
         if self._bypass_rules.matches(url.host or ""):
-            return self._direct_transport
+            return self._transport
         return super()._transport_for_url(url)
-
-    def close(self) -> None:
-        try:
-            self._direct_transport.close()
-        finally:
-            super().close()
 
 
 def open_http_client(

@@ -114,9 +114,12 @@ def test_detect_system_proxy_falls_back_to_darwin_scutil_and_isolates_env_proxy(
             assert type(darwin_client._transport_for_url(httpx.URL("https://api.example.test/v1"))._pool).__name__ == "ConnectionPool"
             assert type(darwin_client._transport_for_url(httpx.URL("https://huggingface.co/model.gguf"))._pool).__name__ == "ConnectionPool"
             assert type(darwin_client._transport_for_url(httpx.URL("https://cdn.huggingface.co/model.gguf"))._pool).__name__ == "HTTPProxy"
-            assert type(darwin_client._transport_for_url(httpx.URL("https://192.168.42.7/archive.zip"))._pool).__name__ == "ConnectionPool"
-            assert type(darwin_client._transport_for_url(httpx.URL("https://127.0.1.5/archive.zip"))._pool).__name__ == "ConnectionPool"
+            cidr_transport = darwin_client._transport_for_url(httpx.URL("https://192.168.42.7/archive.zip"))
+            prefix_transport = darwin_client._transport_for_url(httpx.URL("https://127.0.1.5/archive.zip"))
+            assert cidr_transport is darwin_client._transport and prefix_transport is darwin_client._transport
+            assert type(cidr_transport._pool).__name__ == "ConnectionPool"
             assert type(darwin_client._transport_for_url(httpx.URL("https://203.0.113.5/archive.zip"))._pool).__name__ == "HTTPProxy"
+        assert darwin_client.is_closed and len(darwin_client._transport._pool.connections) == 0
 
         # When explicit env HTTPS_PROXY is chosen, macOS ExceptionsList must NOT bypass huggingface.co or LAN CIDRs.
         monkeypatch.setenv("HTTPS_PROXY", live_proxy)
