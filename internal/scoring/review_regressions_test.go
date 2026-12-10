@@ -151,6 +151,10 @@ func TestReviewRegressionsFloatOrderASCIIStructuredAndSVG(t *testing.T) {
 		{extraPat: `(?ai)(json)/\1`, replace: [2]string{"JSON记录", "JSON/json记录"}},
 		{extraPat: `(?ai)[\x61-\x7a]{4}`},
 		{extraPat: `(?ai)\x68ttp`},
+		{extraPat: `(?ai)300[a-z]`, replace: [2]string{"传感器报文", "传感器300K报文"}},
+		{extraPat: `(?ai)300[a-z]`, replace: [2]string{"传感器报文", "传感器300K报文"}},
+		{extraPat: `(?ai)café`, replace: [2]string{"传感器报文", "传感器CAFÉ报文"}},
+		{extraPat: `(?ai)café`, replace: [2]string{"传感器报文", "传感器CAFé报文"}},
 	} {
 		var item map[string]any
 		if err := json.Unmarshal(inst16Raw, &item); err != nil {
