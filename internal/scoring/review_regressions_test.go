@@ -94,6 +94,77 @@ func TestReviewRegressionsFloatOrderASCIIStructuredAndSVG(t *testing.T) {
 	if ok, _ := asciiIC.MatchString("apı"); ok {
 		t.Error("(?ai)^api$ must not match Unicode dotless-i apı")
 	}
+	// Verify ASCII \b, \B, and negated classes [\W], [\D], [\S] match Python on mixed CJK+ASCII text.
+	for _, tc := range []struct {
+		pat  string
+		text string
+		want bool
+	}{
+		{`(?a)\bHTTP\b`, "标准HTTP协议", true},
+		{`(?a)\bHTTP\b`, "xHTTPy", false},
+		{`(?a)\BHTTP\B`, "xHTTPy", true},
+		{`(?a)\BHTTP\B`, "标准HTTP协议", false},
+		{`(?a)^[\W]`, "标准HTTP协议", true},
+		{`(?a)^[\W]`, "A标准", false},
+		{`(?a)^[\D]`, "９全角数字", true},
+		{`(?a)^[\S]`, "\u3000全角空格", true},
+		{`(?a)^[\W]`, "😀emoji", true},
+		{`(?a)^[\W]$`, `\`, true},
+		{`(?a)^[\W]$`, `]`, true},
+		{`(?a)^[\W]$`, `[`, true},
+		{`(?a)^[\W]$`, `^`, true},
+		{`(?a)^[\W]$`, `_`, false},
+		{`(?a)^[^\W]$`, `_`, true},
+		{`(?a)^[^\W]$`, "中", false},
+	} {
+		re, cErr := CompilePythonRegex(tc.pat)
+		if cErr != nil {
+			t.Fatalf("CompilePythonRegex(%q): %v", tc.pat, cErr)
+		}
+		if ok, _ := re.MatchString(tc.text); ok != tc.want {
+			t.Errorf("pattern %q on %q = %v, want %v", tc.pat, tc.text, ok, tc.want)
+		}
+	}
+	// Cross-language end-to-end score parity on instruction-16 with appended (?a)\bHTTP\b and (?a)^[\W].
+	var inst16Raw []byte
+	for _, rc := range rawTop.Cases {
+		if strings.Contains(string(rc), `"case_id": "instruction-16"`) || strings.Contains(string(rc), `"case_id":"instruction-16"`) {
+			inst16Raw = rc
+			break
+		}
+	}
+	if len(inst16Raw) == 0 {
+		t.Fatal("instruction-16 not found in zh-core.json")
+	}
+	for _, extraPat := range []string{`(?a)\bHTTP\b`, `(?a)^[\W]`} {
+		var item map[string]any
+		if err := json.Unmarshal(inst16Raw, &item); err != nil {
+			t.Fatal(err)
+		}
+		rules := item["rules"].(map[string]any)
+		origMatches, _ := rules["regex_matches"].([]any)
+		rules["regex_matches"] = append(origMatches, extraPat)
+		modRaw, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refAns := stringField(item, "reference_answer")
+		gotMap, err := ScoreCaseBytes(modRaw, refAns, policy, ScorerVersion, "")
+		if err != nil {
+			t.Fatalf("ScoreCaseBytes(%s): %v", extraPat, err)
+		}
+		gotBytes, _ := canonicaljson.MarshalCompact(gotMap)
+		pyReq, _ := json.Marshal(map[string]any{"case": item, "answer": refAns, "policy": policy})
+		const pyOne = `import json, sys
+from inferyard.analysis.scoring import score_case
+from inferyard.contracts.validation import json_bytes
+d = json.loads(sys.stdin.read())
+sys.stdout.write(json_bytes(score_case(d["case"], d["answer"], d["policy"])).decode("utf-8"))`
+		wantBytes := runPythonCLI(t, pyOne, pyReq)
+		if string(gotBytes) != string(wantBytes) {
+			t.Errorf("instruction-16 + %s mismatch:\nGO: %s\nPY: %s", extraPat, gotBytes, wantBytes)
+		}
+	}
 
 	// 3. Structured case referencing missing pointer path in rules.fields must fail Prepare.
 	badStructured := map[string]any{

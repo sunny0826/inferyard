@@ -205,10 +205,16 @@ func asciiEscapeReplacement(ch byte, inClass bool) (string, bool) {
 		switch ch {
 		case 'w':
 			return `A-Za-z0-9_`, true
+		case 'W':
+			return `\x00-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-` + "\U0010ffff", true
 		case 'd':
 			return `0-9`, true
+		case 'D':
+			return `\x00-\x2f\x3a-` + "\U0010ffff", true
 		case 's':
 			return " \t\n\r\f\v", true
+		case 'S':
+			return `\x00-\x08\x0e-\x1f\x21-` + "\U0010ffff", true
 		default:
 			return "", false
 		}
@@ -226,6 +232,10 @@ func asciiEscapeReplacement(ch byte, inClass bool) (string, bool) {
 		return "[ \t\n\r\f\v]", true
 	case 'S':
 		return "[^ \t\n\r\f\v]", true
+	case 'b':
+		return `(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))`, true
+	case 'B':
+		return `(?:(?<=[A-Za-z0-9_])(?=[A-Za-z0-9_])|(?<![A-Za-z0-9_])(?![A-Za-z0-9_]))`, true
 	default:
 		return "", false
 	}
