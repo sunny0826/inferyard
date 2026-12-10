@@ -19,9 +19,9 @@ from inferyard.provisioning.http_client import (
     build_http_timeout, origin_of, run_with_http_client, validate_proxy_origin,
 )
 from inferyard.provisioning.model_source import (
-    OWNER_REPO, PLATFORMS, REVISION, build_tree_api_url, decode_validated_path_parts,
-    extract_modelscope_files, extract_tree_item_size, parse_directory_source, parse_source,
-    read_token_env,
+    OWNER_REPO, REVISION, build_tree_api_url, decode_validated_path_parts,
+    extract_modelscope_files, extract_tree_item_size, hf_endpoint_base, parse_directory_source,
+    parse_source, platform_for_host, read_token_env,
 )
 from inferyard.provisioning.transfer_progress import parse_content_length
 
@@ -63,24 +63,23 @@ def _extract_segments(host: str, decoded: list[str]) -> tuple[str, str, str, lis
     return decoded[0], decoded[1], decoded[3], decoded[4:]
 
 
+def _split_directory_tail(tail: list[str], default_ref: str, *, allow_ms_tabs: bool) -> tuple[str, list[str]]:
+    if not tail or (allow_ms_tabs and len(tail) == 1 and tail[0] in ("files", "summary")):
+        return default_ref, []
+    if len(tail) >= 2 and tail[0] == "tree":
+        return tail[1], tail[2:]
+    if len(tail) >= 3 and tail[0] in ("blob", "resolve"):
+        return tail[1], tail[2:-1]
+    raise ValueError
+
+
 def _extract_directory_segments(host: str, decoded: list[str]) -> tuple[str, str, str, list[str]]:
     if host == "modelscope.cn" and len(decoded) >= 3 and decoded[0] == "models":
-        owner, repo, tail = decoded[1], decoded[2], decoded[3:]
-        if not tail or (len(tail) == 1 and tail[0] in ("files", "summary")):
-            return owner, repo, "master", []
-        if len(tail) >= 2 and tail[0] == "tree":
-            return owner, repo, tail[1], tail[2:]
-        if len(tail) >= 3 and tail[0] in ("blob", "resolve"):
-            return owner, repo, tail[1], tail[2:-1]
-        raise ValueError
-    owner, repo, tail = decoded[0], decoded[1], decoded[2:]
-    if not tail:
-        return owner, repo, "main" if host == "huggingface.co" else "master", []
-    if len(tail) >= 2 and tail[0] == "tree":
-        return owner, repo, tail[1], tail[2:]
-    if len(tail) >= 3 and tail[0] in ("blob", "resolve"):
-        return owner, repo, tail[1], tail[2:-1]
-    raise ValueError
+        ref, sub = _split_directory_tail(decoded[3:], "master", allow_ms_tabs=True)
+        return decoded[1], decoded[2], ref, sub
+    default_ref = "master" if host == "modelscope.cn" else "main"
+    ref, sub = _split_directory_tail(decoded[2:], default_ref, allow_ms_tabs=False)
+    return decoded[0], decoded[1], ref, sub
 
 
 def _has_control_chars(text: str) -> bool:
@@ -92,7 +91,7 @@ def _validate_url_origin(raw_url: str) -> tuple[SplitResult, str]:
         raise ValueError
     parsed = urlsplit(raw_url)
     host = parsed.netloc.lower()
-    if parsed.scheme != "https" or "@" in parsed.netloc or host not in PLATFORMS:
+    if parsed.scheme != "https" or "@" in parsed.netloc or platform_for_host(host) is None:
         raise ValueError
     if parsed.username is not None or parsed.password is not None:
         raise ValueError
@@ -152,7 +151,10 @@ def parse_resolvable_source(raw_url: str, *, kind: str = "auto") -> ResolvableMo
             owner, repo, ref, sub_parts = _extract_segments(host, decoded)
             target_kind = "ninfer" if kind == "ninfer" or (kind == "auto" and decoded[-1].endswith(".ninfer")) else "gguf"
         rel_path = _validate_source_parts(owner, repo, ref, sub_parts, target_kind)
-        return ResolvableModelSource(PLATFORMS[host], f"{owner}/{repo}", ref, rel_path, target_kind)
+        platform = platform_for_host(host)
+        if platform is None:
+            raise ValueError
+        return ResolvableModelSource(platform, f"{owner}/{repo}", ref, rel_path, target_kind)
     except ValueError, UnicodeError:
         raise PreparationError("invalid_model_source") from None
 
@@ -170,7 +172,7 @@ def _parse_json_object(response: httpx.Response, *, stage: str) -> dict:
 def _resolve_huggingface_revision(
     client: httpx.Client, parsed: ResolvableModelSource, headers: dict[str, str]
 ) -> str:
-    url = f"https://huggingface.co/api/models/{parsed.repository}/revision/{quote(parsed.ref, safe='')}"
+    url = f"{hf_endpoint_base()}/api/models/{parsed.repository}/revision/{quote(parsed.ref, safe='')}"
     resp = client.get(url, headers=headers)
     if resp.status_code != 200:
         raise _resolve_err("resolve", classify_http_status(resp.status_code))
@@ -343,16 +345,17 @@ def resolve_model_url(
     url: str, *, kind: str = "auto", token_env: str | None = None,
     timeout_seconds: int | float = 30, proxy_origin: str | None = None,
     client: httpx.Client | None = None,
-) -> dict:
+) -> JSONRecord:
     """Resolve one HF/ModelScope GGUF or directory URL to a pinned commit revision."""
     parsed = parse_resolvable_source(url, kind=kind)
     validate_proxy_origin(proxy_origin)
     _timeout(timeout_seconds)
     token = read_token_env(token_env, missing_reason=_RESOLVE_FAILED)
+    auth_base = hf_endpoint_base() if parsed.platform == "huggingface" else f"https://{parsed.host}"
     return run_with_http_client(
         timeout_seconds, client, lambda active: _resolve_with_client(active, parsed, token),
         proxy_origin=proxy_origin,
-        auth_origin=origin_of(f"https://{parsed.host}") if token is not None else None,
+        auth_origin=origin_of(auth_base) if token is not None else None,
         timeout_factory=_timeout, http_error_reason=_RESOLVE_FAILED,
         http_error_stage="resolve", handle_os_error=False,
     )

@@ -178,12 +178,14 @@ const (
 
 	DownloadSourceModelScope  = "modelscope"
 	DownloadSourceHuggingFace = "huggingface"
+	HFMirrorEndpoint          = "https://hf-mirror.com"
 )
 
 type UserSettings struct {
 	EngineInstallations []string `json:"engine_installations,omitempty"`
 	DownloadSource      string   `json:"download_source,omitempty"`
 	DownloadProxy       *string  `json:"download_proxy,omitempty"`
+	UseHFMirror         bool     `json:"use_hf_mirror,omitempty"`
 	Theme               string   `json:"theme,omitempty"`
 	Accent              string   `json:"accent,omitempty"`
 	FontSize            string   `json:"font_size,omitempty"`
@@ -206,6 +208,7 @@ type EffectiveSettings struct {
 	ExtraModelsRoots   []string `json:"extra_models_roots,omitempty"`
 	DownloadSource     string   `json:"download_source"`
 	DownloadProxy      *string  `json:"download_proxy,omitempty"`
+	UseHFMirror        bool     `json:"use_hf_mirror"`
 	Theme              string   `json:"theme"`
 	Accent             string   `json:"accent"`
 	FontSize           string   `json:"font_size"`

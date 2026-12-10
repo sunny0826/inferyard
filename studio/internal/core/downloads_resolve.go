@@ -208,16 +208,47 @@ func ValidateDownloadProxy(raw string) bool {
 	return sysproxy.Validate(raw)
 }
 
-func IsResolvableModelURL(raw string) bool {
+func isAllowedModelHost(host string) bool {
+	return host == "huggingface.co" || host == "hf-mirror.com" || host == "modelscope.cn"
+}
+
+func isAllowedModelQuery(raw, rawQuery string) bool {
+	return !strings.Contains(raw, "?") || rawQuery == "download=true" || rawQuery == "download=1"
+}
+
+func parseAllowedModelHost(raw string) (*url.URL, string, bool) {
 	if raw == "" || strings.Contains(raw, "#") || !isPrintableASCII(raw) {
-		return false
+		return nil, "", false
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || strings.Contains(u.Host, "@") || u.Fragment != "" {
-		return false
+		return nil, "", false
 	}
 	host := strings.ToLower(u.Host)
-	if (host != "huggingface.co" && host != "modelscope.cn") || (strings.Contains(raw, "?") && u.RawQuery != "download=true" && u.RawQuery != "download=1") {
+	if !isAllowedModelHost(host) || !isAllowedModelQuery(raw, u.RawQuery) {
+		return nil, "", false
+	}
+	return u, host, true
+}
+
+func isValidResolvableTarget(mode string, fileParts []string) bool {
+	if mode == "tree" {
+		if len(fileParts) == 0 {
+			return true
+		}
+		low := strings.ToLower(fileParts[len(fileParts)-1])
+		return !strings.HasSuffix(low, ".gguf") && !strings.HasSuffix(low, ".ninfer")
+	}
+	if len(fileParts) == 0 {
+		return false
+	}
+	last := fileParts[len(fileParts)-1]
+	return (strings.HasSuffix(last, ".ninfer") && len(last) > len(".ninfer")) || (strings.HasSuffix(last, ".gguf") && len(last) > len(".gguf"))
+}
+
+func IsResolvableModelURL(raw string) bool {
+	u, host, ok := parseAllowedModelHost(raw)
+	if !ok {
 		return false
 	}
 	parts, ok := decodeCleanURLPathParts(u.EscapedPath())
@@ -225,23 +256,13 @@ func IsResolvableModelURL(raw string) bool {
 		return false
 	}
 	owner, repo, mode, ref, fileParts, ok := extractResolvableParts(host, parts)
-	if !ok || !resolvableRepoPart.MatchString(owner) || !resolvableRepoPart.MatchString(repo) || ref == "" || strings.Contains(ref, "..") || !isPrintableASCII(ref) {
+	if !ok || !resolvableRepoPart.MatchString(owner) || !resolvableRepoPart.MatchString(repo) {
 		return false
 	}
-	if mode == "tree" {
-		if len(fileParts) > 0 {
-			low := strings.ToLower(fileParts[len(fileParts)-1])
-			if strings.HasSuffix(low, ".gguf") || strings.HasSuffix(low, ".ninfer") {
-				return false
-			}
-		}
-		return true
-	}
-	if len(fileParts) == 0 {
+	if ref == "" || strings.Contains(ref, "..") || !isPrintableASCII(ref) {
 		return false
 	}
-	last := fileParts[len(fileParts)-1]
-	return (strings.HasSuffix(last, ".ninfer") && len(last) > len(".ninfer")) || (strings.HasSuffix(last, ".gguf") && len(last) > len(".gguf"))
+	return isValidResolvableTarget(mode, fileParts)
 }
 
 func extractResolvableParts(host string, parts []string) (owner, repo, mode, ref string, fileParts []string, ok bool) {

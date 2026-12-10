@@ -92,6 +92,7 @@ func NormalizeDownloadSource(raw string) string {
 	return normalizeSettingEnum(raw, DownloadSourceModelScope, ParseDownloadSource)
 }
 func (s *Service) DownloadSource() string { return NormalizeDownloadSource(s.userSettings().DownloadSource) }
+func (s *Service) UseHFMirror() bool      { return s.userSettings().UseHFMirror }
 
 func NormalizeLanguage(mode string) string { return l10n.NormalizeLanguage(mode) }
 func (s *Service) Language() string        { return NormalizeLanguage(s.userSettings().Language) }
@@ -106,7 +107,7 @@ func (s *Service) EffectiveKeepServicesOnQuit() bool {
 
 func isAllowedSettingKey(k string, pathsBound bool) bool {
 	switch k {
-	case "download_source", "download_proxy", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit":
+	case "download_source", "download_proxy", "use_hf_mirror", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit":
 		return true
 	case "inferyard_path", "workspace_root", "extra_models_roots":
 		return !pathsBound
@@ -168,6 +169,24 @@ func patchDownloadProxy(u *UserSettings, raw json.RawMessage) *ApiError {
 	return nil
 }
 
+func patchBoolValue(raw json.RawMessage, dst *bool) *ApiError {
+	var enabled *bool
+	if json.Unmarshal(raw, &enabled) != nil {
+		return Err("invalid_request")
+	}
+	*dst = enabled != nil && *enabled
+	return nil
+}
+
+func patchBoolPtr(raw json.RawMessage, dst **bool) *ApiError {
+	var enabled *bool
+	if json.Unmarshal(raw, &enabled) != nil {
+		return Err("invalid_request")
+	}
+	*dst = enabled
+	return nil
+}
+
 func (s *Service) applySettingsPatchExtra(u *UserSettings, key string, raw json.RawMessage) (bool, *ApiError) {
 	if handled, err := applySettingsEnumPatch(u, key, raw); handled {
 		return true, err
@@ -175,20 +194,12 @@ func (s *Service) applySettingsPatchExtra(u *UserSettings, key string, raw json.
 	switch key {
 	case "download_proxy":
 		return true, patchDownloadProxy(u, raw)
+	case "use_hf_mirror":
+		return true, patchBoolValue(raw, &u.UseHFMirror)
 	case "minimize_to_tray":
-		var enabled *bool
-		if json.Unmarshal(raw, &enabled) != nil {
-			return true, Err("invalid_request")
-		}
-		u.MinimizeToTray = enabled != nil && *enabled
-		return true, nil
+		return true, patchBoolValue(raw, &u.MinimizeToTray)
 	case "keep_services_on_quit":
-		var enabled *bool
-		if json.Unmarshal(raw, &enabled) != nil {
-			return true, Err("invalid_request")
-		}
-		u.KeepServicesOnQuit = enabled
-		return true, nil
+		return true, patchBoolPtr(raw, &u.KeepServicesOnQuit)
 	case "extra_models_roots":
 		var roots []string
 		if json.Unmarshal(raw, &roots) != nil || roots == nil {

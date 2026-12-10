@@ -31,6 +31,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 	}
 	initTheme, initAccent, initFont, initLang := service.Theme(), service.Accent(), service.FontSize(), service.Language()
 	initReason, initSource, initTray, initKeep := service.ReasoningMode(), service.DownloadSource(), service.MinimizeToTray(), service.EffectiveKeepServicesOnQuit()
+	initHFMirror := service.UseHFMirror()
 	syncNativeTheme(initTheme)
 	setActiveAccent(initAccent)
 	setActiveFontSize(initFont)
@@ -47,12 +48,12 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 			speed:  &speedWorkspace{context: inferyard.ContextSpeed64K},
 		},
 		settingsViewState: settingsViewState{
-			downloadSource: initSource, themeMode: initTheme, appliedThemeMode: initTheme,
+			downloadSource: initSource, useHFMirror: initHFMirror, themeMode: initTheme, appliedThemeMode: initTheme,
 			accentMode: initAccent, fontSizeMode: initFont, languageMode: initLang, appliedLanguageMode: initLang,
 			reasoningMode: initReason, minimizeToTray: initTray, keepServicesOnQuit: initKeep,
 			settings: core.SettingsResponse{
-				Settings:  core.UserSettings{DownloadSource: initSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray},
-				Effective: core.EffectiveSettings{DownloadSource: initSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep},
+				Settings:  core.UserSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray},
+				Effective: core.EffectiveSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep},
 			},
 		},
 	}

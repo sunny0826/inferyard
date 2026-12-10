@@ -191,6 +191,13 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	return s, nil
 }
 
+func (s *Service) withCLIEnv(execCtx context.Context) context.Context {
+	if s.UseHFMirror() {
+		return inferyard.WithEnvOverrides(execCtx, "HF_ENDPOINT="+HFMirrorEndpoint)
+	}
+	return execCtx
+}
+
 func (s *Service) exec(execCtx context.Context, path string, args ...string) (inferyard.Execution, error) {
 	if !s.beginExec() {
 		return inferyard.Execution{}, context.Canceled
@@ -199,6 +206,7 @@ func (s *Service) exec(execCtx context.Context, path string, args ...string) (in
 	if execCtx == nil {
 		execCtx = s.ctx
 	}
+	execCtx = s.withCLIEnv(execCtx)
 	s.execMu.RLock()
 	fn := s.execFn
 	s.execMu.RUnlock()
@@ -213,6 +221,7 @@ func (s *Service) execStream(execCtx context.Context, onLine func(string), path 
 	if execCtx == nil {
 		execCtx = s.ctx
 	}
+	execCtx = s.withCLIEnv(execCtx)
 	s.execMu.RLock()
 	fn := s.execStreamFn
 	s.execMu.RUnlock()
@@ -276,30 +285,26 @@ func (s *Service) Settings() SettingsResponse {
 	return SettingsResponse{u, EffectiveSettings{
 		WorkspaceRoot: workspaceRoot(u), InferyardPath: p.Path, InferyardVersion: p.Version, InferyardStatus: p.Status,
 		ResultsRoot: s.resultsRoot(u), ModelsRoot: s.modelsRoot(u), ExtraModelsRoots: append([]string(nil), u.ExtraModelsRoots...),
-		DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: u.DownloadProxy,
+		DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: u.DownloadProxy, UseHFMirror: u.UseHFMirror,
 		Theme: NormalizeTheme(u.Theme), Accent: NormalizeAccent(u.Accent), FontSize: NormalizeFontSize(u.FontSize),
 		Language: NormalizeLanguage(u.Language), ReasoningMode: NormalizeReasoningMode(u.ReasoningMode),
 		MinimizeToTray: u.MinimizeToTray, KeepServicesOnQuit: EffectiveKeepServicesOnQuitValue(u), ReportsRoot: s.reportsRoot(u),
 	}}
 }
 
-func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResponse, *ApiError) {
-	s.settingsMu.Lock()
+func (s *Service) validateSettingsPatchKeys(patch map[string]json.RawMessage) *ApiError {
 	for k := range patch {
 		if !isAllowedSettingKey(k, false) {
-			s.settingsMu.Unlock()
-			return SettingsResponse{}, Err("invalid_request")
+			return Err("invalid_request")
 		}
 		if s.paths != nil && !isAllowedSettingKey(k, true) {
-			s.settingsMu.Unlock()
-			return SettingsResponse{}, Conflict("paths_bound")
+			return Conflict("paths_bound")
 		}
 	}
-	u := s.userSettings()
-	prevWorkspace := str(workspaceRoot(u))
-	prevCLI := str(u.InferyardPath)
-	prevSource := NormalizeDownloadSource(u.DownloadSource)
-	prevProxy := str(u.DownloadProxy)
+	return nil
+}
+
+func patchPathSettings(u *UserSettings, patch map[string]json.RawMessage) *ApiError {
 	for _, k := range []string{"workspace_root", "inferyard_path"} {
 		v, ok := patch[k]
 		if !ok {
@@ -307,8 +312,7 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 		}
 		var p *string
 		if json.Unmarshal(v, &p) != nil || (p == nil && k != "inferyard_path") || (p != nil && (!filepath.IsAbs(*p) || strings.ContainsRune(*p, 0))) {
-			s.settingsMu.Unlock()
-			return SettingsResponse{}, Err("invalid_request")
+			return Err("invalid_request")
 		}
 		if k == "workspace_root" {
 			u.WorkspaceRoot = p
@@ -316,7 +320,23 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 			u.InferyardPath = p
 		}
 	}
-	for _, k := range []string{"extra_models_roots", "download_source", "download_proxy", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit"} {
+	return nil
+}
+
+func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResponse, *ApiError) {
+	s.settingsMu.Lock()
+	if apiErr := s.validateSettingsPatchKeys(patch); apiErr != nil {
+		s.settingsMu.Unlock()
+		return SettingsResponse{}, apiErr
+	}
+	u := s.userSettings()
+	prevWorkspace, prevCLI := str(workspaceRoot(u)), str(u.InferyardPath)
+	prevSource, prevProxy, prevHFMirror := NormalizeDownloadSource(u.DownloadSource), str(u.DownloadProxy), u.UseHFMirror
+	if apiErr := patchPathSettings(&u, patch); apiErr != nil {
+		s.settingsMu.Unlock()
+		return SettingsResponse{}, apiErr
+	}
+	for _, k := range []string{"extra_models_roots", "download_source", "download_proxy", "use_hf_mirror", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit"} {
 		if v, ok := patch[k]; ok {
 			if _, apiErr := s.applySettingsPatchExtra(&u, k, v); apiErr != nil {
 				s.settingsMu.Unlock()
@@ -327,7 +347,7 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 	res, apiErr := s.saveSettings(u)
 	wsChanged := str(workspaceRoot(u)) != prevWorkspace
 	cliChanged := str(u.InferyardPath) != prevCLI
-	netChanged := NormalizeDownloadSource(u.DownloadSource) != prevSource || str(u.DownloadProxy) != prevProxy
+	netChanged := NormalizeDownloadSource(u.DownloadSource) != prevSource || str(u.DownloadProxy) != prevProxy || u.UseHFMirror != prevHFMirror
 	s.settingsMu.Unlock()
 	if apiErr == nil {
 		s.onEnvironmentSettingsChanged(wsChanged, cliChanged, netChanged)
