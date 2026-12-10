@@ -21,7 +21,10 @@ var (
 )
 
 func runCatalog(args []string) int {
-	if len(args) == 0 || isHelpArg(args[0]) {
+	if len(args) == 0 {
+		return emitArgumentError("catalog", "expected subcommand: list | recommend | verify | refresh | pending | build-bundle")
+	}
+	if isHelpArg(args[0]) {
 		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard catalog <list | recommend | verify | refresh | pending | build-bundle> [options]")
 		return exitOK
 	}

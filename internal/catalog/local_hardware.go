@@ -23,24 +23,37 @@ func DetectLocalHardware(diskPath string) HardwareProfile {
 	return detectLocalHardwarePlatform(path)
 }
 
-func probeNVIDIAGPU() (vramBytes int64, label string, ok bool) {
+func runNVIDIASMIQuery(fields string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(
 		ctx,
 		"nvidia-smi",
-		"--query-gpu=name,memory.total,compute_cap",
+		"--query-gpu="+fields,
 		"--format=csv,noheader,nounits",
 	)
 	out, err := cmd.Output()
 	if err != nil {
-		return 0, "", false
+		return "", err
+	}
+	return string(out), nil
+}
+
+func probeNVIDIAGPU() (vramBytes int64, label string, ok bool) {
+	out, err := runNVIDIASMIQuery("name,memory.total,compute_cap")
+	hasCap := err == nil
+	if err != nil {
+		// Older NVIDIA drivers reject compute_cap; match Python device_gpu.py fallback.
+		out, err = runNVIDIASMIQuery("name,memory.total")
+		if err != nil {
+			return 0, "", false
+		}
 	}
 	var bestVRAM int64
 	var bestName string
-	for _, rawLine := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, rawLine := range strings.Split(strings.TrimSpace(out), "\n") {
 		parts := strings.Split(rawLine, ",")
-		if len(parts) < 3 {
+		if len(parts) < 2 {
 			continue
 		}
 		name := strings.TrimSpace(parts[0])
@@ -48,9 +61,11 @@ func probeNVIDIAGPU() (vramBytes int64, label string, ok bool) {
 		if err != nil || mib <= 0 {
 			continue
 		}
-		capStr := strings.TrimSpace(parts[2])
-		if !isEligibleNVIDIA(map[string]any{"compute_capability": capStr}) {
-			continue
+		if hasCap && len(parts) >= 3 {
+			capStr := strings.TrimSpace(parts[2])
+			if capStr != "" && !isEligibleNVIDIA(map[string]any{"compute_capability": capStr}) {
+				continue
+			}
 		}
 		bytesVal := int64(mib * 1024 * 1024)
 		if bytesVal > bestVRAM {

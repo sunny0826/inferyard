@@ -11,7 +11,10 @@ import (
 )
 
 func runBundles(args []string) int {
-	if len(args) == 0 || isHelpArg(args[0]) {
+	if len(args) == 0 {
+		return emitArgumentError("bundles", "expected subcommand: list | verify")
+	}
+	if isHelpArg(args[0]) {
 		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard bundles <list | verify [bundle_target]>")
 		return exitOK
 	}

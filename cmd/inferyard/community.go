@@ -13,7 +13,10 @@ import (
 )
 
 func runAuth(args []string) int {
-	if len(args) == 0 || isHelpArg(args[0]) {
+	if len(args) == 0 {
+		return emitArgumentError("auth", "expected subcommand: login | status | logout")
+	}
+	if isHelpArg(args[0]) {
 		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard auth <login | status | logout> [options]")
 		return exitOK
 	}

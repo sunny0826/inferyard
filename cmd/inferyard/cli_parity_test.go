@@ -315,6 +315,9 @@ func TestW1aCLICrossLanguageParity(t *testing.T) {
 	// 8. Enum validation exits 2; --help across subcommands exits 0.
 	t.Run("flag_enums_and_help_exit_codes", func(t *testing.T) {
 		for _, badArgs := range [][]string{
+			{"bundles"},
+			{"catalog"},
+			{"auth"},
 			{"catalog", "list", "--intent", "balnced"},
 			{"catalog", "recommend", "--curation", "invalid"},
 		} {
@@ -325,6 +328,7 @@ func TestW1aCLICrossLanguageParity(t *testing.T) {
 		for _, helpArgs := range [][]string{
 			{"bundles", "--help"},
 			{"bundles", "verify", "--help"},
+			{"bundles", "verify", "benchmarks", "--help"},
 			{"catalog", "--help"},
 			{"catalog", "pending", "--help"},
 			{"auth", "--help"},

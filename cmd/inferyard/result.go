@@ -114,10 +114,28 @@ func emitIOError(cmd string, err error) int {
 }
 
 func isHelpArg(arg string) bool {
-	return arg == "-h" || arg == "--help" || arg == "help"
+	return arg == "-h" || arg == "--help"
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if isHelpArg(a) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseFlagSet(fs *flag.FlagSet, cmd string, args []string) (int, bool) {
+	if hasHelpFlag(args) {
+		fs.SetOutput(os.Stdout)
+		_, _ = fmt.Fprintf(os.Stdout, "usage: inferyard %s [options]\n", cmd)
+		fs.PrintDefaults()
+		return exitOK, false
+	}
 	fs.SetOutput(io.Discard)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
