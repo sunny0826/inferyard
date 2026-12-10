@@ -61,7 +61,7 @@ func (w *viewState) renderCandidateSelectionGrid(c *ui.Context) (revoked, hasEli
 	ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Stack).Children(func() {
 		prevEngine := w.engine
 		if len(engineOptions) == 0 {
-			disabledSelectField(c, tr(c, "common.engine"), engineHint, tr(c, "dashboard.candidate.select_engine"))
+			disabledSelectFieldStableHint(c, tr(c, "common.engine"), engineHint, tr(c, "dashboard.candidate.select_engine"))
 		} else {
 			w.engineSelectField(c, "candidate-engine-select", tr(c, "common.engine"), engineHint, &w.engine, engineOptions)
 		}
@@ -80,9 +80,9 @@ func (w *viewState) renderCandidateSelectionGrid(c *ui.Context) (revoked, hasEli
 func (w *viewState) renderCandidateModelField(c *ui.Context, engineReady bool, compatModels []core.ModelAsset) {
 	switch {
 	case !engineReady:
-		disabledSelectField(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.select_engine_first"))
+		disabledSelectFieldStableHint(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.select_engine_first"))
 	case len(compatModels) == 0:
-		disabledSelectField(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.no_compatible_models"))
+		disabledSelectFieldStableHint(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.no_compatible_models"))
 	default:
 		modelOptions := make([]components.NativeSelectOption[string], 0, len(compatModels)+1)
 		if w.model == "" {

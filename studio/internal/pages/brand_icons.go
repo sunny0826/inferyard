@@ -190,10 +190,10 @@ func renderBrandModelIcon(c *ui.Context, modelName string, size float32) {
 	t := tokens(c)
 	svg, monochrome := resolveBrandModelIcon(modelName)
 	if monochrome {
-		ui.Icon(c, svg).Size(size, size).TextColor(t.Color.FgPrimary)
+		ui.Icon(c, svg).Size(size, size).Shrink(0).TextColor(t.Color.FgPrimary)
 		return
 	}
-	ui.Image(c, svg).Size(size, size).TextColor(t.Color.FgPrimary)
+	ui.Image(c, svg).Size(size, size).Shrink(0).TextColor(t.Color.FgPrimary)
 }
 
 func resolveBrandEngineIcon(engineName string, dark bool) (*ui.SVG, bool) {
@@ -225,11 +225,11 @@ func renderBrandEngineIcon(c *ui.Context, engineName string, size float32, tint 
 	svg, colorImage := resolveBrandEngineIcon(engineName, c.Theme().Dark)
 	switch {
 	case svg == nil:
-		components.Icon(c, remixicon.Server).Size(size, size).TextColor(tint)
+		components.Icon(c, remixicon.Server).Size(size, size).Shrink(0).TextColor(tint)
 	case colorImage:
-		ui.Image(c, svg).Size(size, size).TextColor(tint)
+		ui.Image(c, svg).Size(size, size).Shrink(0).TextColor(tint)
 	default:
-		ui.Icon(c, svg).Size(size, size).TextColor(tint)
+		ui.Icon(c, svg).Size(size, size).Shrink(0).TextColor(tint)
 	}
 }
 

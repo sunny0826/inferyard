@@ -61,16 +61,6 @@ func (r *pipelineRailRender) stepAnimAlpha(now time.Time) float32 {
 
 func (r *pipelineRailRender) advanceAnimState(alpha float32) (float64, bool) {
 	stillMoving := false
-	for i := range len(r.spec.Steps) {
-		diff := r.targetWeights[i] - r.anim.weights[i]
-		if float32(math.Abs(float64(diff))) > 0.005 {
-			r.anim.weights[i] += diff * alpha
-			stillMoving = true
-		} else {
-			r.anim.weights[i] = r.targetWeights[i]
-		}
-	}
-
 	val := r.spec.Progress.Value
 	if math.IsNaN(val) || math.IsInf(val, 0) || val > 1 {
 		val = -1

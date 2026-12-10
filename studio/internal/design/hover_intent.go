@@ -395,14 +395,14 @@ func (h *HoverCoordinator) shouldShowHoverTooltip(c *ui.Context, id uint64, hove
 }
 
 func WithDisabledTooltip(c *ui.Context, tip string, render func() ui.Element) ui.Element {
-	if tip == "" {
-		return render()
-	}
 	var ctrl ui.Element
-	wrap := ui.Row(c)
+	wrap := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0)
 	wrap.Children(func() {
 		ctrl = render()
 	})
+	if tip == "" {
+		return ctrl
+	}
 	if ctrl.Valid() && ctrl.IsDisabled() {
 		ctrl.Description(tip)
 		wrap.Role(ui.RoleGroup).Radius(TokensOf(c).Radius.Control).Label(tip).Focusable()

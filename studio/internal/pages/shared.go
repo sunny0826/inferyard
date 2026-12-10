@@ -16,9 +16,13 @@ import (
 )
 
 func stateBanner(c *ui.Context, kind stateKind, icon func() *ui.SVG, fn func(foreground ui.Color)) {
+	stateBannerKeyed(c, fmt.Sprintf("state-banner-%d", kind), kind, icon, fn)
+}
+
+func stateBannerKeyed(c *ui.Context, key string, kind stateKind, icon func() *ui.SVG, fn func(foreground ui.Color)) {
 	t := tokens(c)
 	scale := stateScale(c, kind)
-	applyNeutralNoticeStrip(c, ui.Column(c.Key("state-banner-"+string(rune('0'+kind)))).FillWidth().Gap(t.Density.Tight).Transition(collapseTransition(c)), scale, false).Children(func() {
+	applyNeutralNoticeStrip(c, ui.Column(c.Key(key)).FillWidth().Gap(t.Density.Tight).Transition(collapseTransition(c)), scale, false).Children(func() {
 		ui.Row(c).AlignItems(ui.Start).Gap(t.Density.Stack).Children(func() {
 			ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
 				components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale))
@@ -55,7 +59,7 @@ func warningBanner(c *ui.Context, message string) {
 	if message == "" {
 		return
 	}
-	stateBanner(c, stateWarning, remixicon.TriangleAlert, func(foreground ui.Color) {
+	stateBannerKeyed(c, "state-banner-warn-"+message, stateWarning, remixicon.TriangleAlert, func(foreground ui.Color) {
 		prettyText(c, message).Role(ui.RoleStatus).TextColor(foreground)
 	})
 }
@@ -203,19 +207,34 @@ func computeBackendStateKind(backend string) stateKind {
 }
 
 func computeBackendBadge(c *ui.Context, backend string) bool {
+	return computeBackendBadgeWithSize(c, backend, false)
+}
+
+func computeBackendBadgeCompact(c *ui.Context, backend string) bool {
+	return computeBackendBadgeWithSize(c, backend, true)
+}
+
+func computeBackendBadgeWithSize(c *ui.Context, backend string, compact bool) bool {
 	label := core.ComputeBackendLabel(backend)
 	if label == "" {
 		return false
 	}
-	kind := computeBackendStateKind(backend)
+	t, kind := tokens(c), computeBackendStateKind(backend)
+	padY, padX := t.Density.Tight, t.Density.Row
+	if compact {
+		padY, padX = 1, max(float32(6), t.Density.Row-2)
+	}
 	if svg, _ := resolveBrandBackendIcon(backend); svg == nil {
-		inlineBadge(c, label, kind, badgeOptions{Style: badgeSoft, Size: sizeSM})
+		b := inlineBadge(c, label, kind, badgeOptions{Style: badgeSoft, Size: sizeSM})
+		if compact {
+			b.Padding(padY, padX)
+		}
 		return true
 	}
-	t, scale := tokens(c), stateScale(c, kind)
+	scale := stateScale(c, kind)
 	fontSize := c.Theme().Rem(.86)
 	pill := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Label(label)
+		Padding(padY, padX).Radius(t.Radius.Full).Label(label)
 	if c.Preferences().HighContrast {
 		pill.Background(t.Color.Surface).Border(1, scale.Border)
 	} else {

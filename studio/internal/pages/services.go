@@ -199,18 +199,21 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 	if s.runningServiceDrawerActive(rt, state, info.modelName) {
 		applyAccentBorderOverlay(cardBox, t.Color.Accent, outerR)
 	}
+	cardInnerW := max(float32(200), containerWidth(c, cardBox, 0)-t.Card.PaddingX*2-2)
 	cardBox.Children(func() {
-		hWrap(c, t.Density.Row, func() {
-			s.renderRunningServiceToggleRow(c, info)
-			s.renderServiceEndpointCopyPill(c, state, innerR)
-		})
-		collapseReveal(c, "svc-body-"+svcKey, info.expanded, t.Density.Stack, func() {
-			s.renderRunningServiceMetricsWell(c, state, info.modelName, info.ctxStr, innerR)
-			collapseReveal(c, "svc-progress-"+svcKey, state.State == "starting" || state.State == "stopping", t.Density.Tight, func() {
-				progressBar(c, -1, tr(c, "engine.status.transitioning"))
+		withContainerWidthHint(c, cardInnerW, func() {
+			hWrap(c, t.Density.Row, func() {
+				s.renderRunningServiceToggleRow(c, info)
+				s.renderServiceEndpointCopyPill(c, state, innerR)
 			})
-			cardDivider(c)
-			s.renderServiceCardActionsAndTunnel(c, state, info.modelName, info.engineTitle, multi)
+			collapseReveal(c, "svc-body-"+svcKey, info.expanded, t.Density.Stack, func() {
+				s.renderRunningServiceMetricsWell(c, state, info.modelName, info.ctxStr, innerR)
+				collapseReveal(c, "svc-progress-"+svcKey, state.State == "starting" || state.State == "stopping", t.Density.Tight, func() {
+					progressBar(c, -1, tr(c, "engine.status.transitioning"))
+				})
+				cardDivider(c)
+				s.renderServiceCardActionsAndTunnel(c, state, info.modelName, info.engineTitle, multi)
+			})
 		})
 	})
 }

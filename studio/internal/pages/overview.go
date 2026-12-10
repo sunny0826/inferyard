@@ -155,7 +155,8 @@ func (s *viewState) renderOverviewHardwareStripRow(c *ui.Context, isRemote bool,
 			renderBrandHardwareIcon(c, info.hwHint, 18, remixicon.Cpu, t.Color.Accent)
 		})
 		hwCol := ui.Column(c).Grow(1).MinWidth(180).MaxWidthPercent(100).Gap(3)
-		tightHw := compactForWidth(c, containerWidth(c, hwCol, 0), 340)
+		hwColFallback := max(float32(180), estimatedContentWidth(c)-36-t.Density.Stack*2-pick(isRemote, float32(220), float32(130)))
+		tightHw := compactForWidth(c, containerWidth(c, hwCol, hwColFallback), 340)
 		hwCol.Children(func() {
 			hWrap(c, t.Density.Row, func() {
 				truncTextMiddle(c, info.title, t.Type.Body, 700, t.Color.FgPrimary, true).Shrink(1)
@@ -183,12 +184,16 @@ func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node cor
 	nodeID := s.activeNodeID()
 	info := s.resolveOverviewHardwareStripInfo(c, isRemote, node)
 	expanded := info.canExpandDetails && s.overviewHwExpanded
-	applyMaterial(c, ui.Column(c.Key("overview-hw-strip")).FillWidth().Gap(0).
-		Padding(12, t.Card.PaddingX), materialCard).Children(func() {
-		s.renderOverviewHardwareStripRow(c, isRemote, node, info, expanded)
-		collapseReveal(c, "overview-hw-details-"+nodeID, expanded, 0, func() {
-			ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack, 0, 0, 0).Children(func() {
-				s.renderOverviewHardwareDetails(c, isRemote, info.snapshot, info.remoteHW, info.parseErr)
+	strip := applyMaterial(c, ui.Column(c.Key("overview-hw-strip")).FillWidth().Gap(0).
+		Padding(12, t.Card.PaddingX), materialCard)
+	stripInnerW := max(float32(200), containerWidth(c, strip, 0)-t.Card.PaddingX*2-2)
+	strip.Children(func() {
+		withContainerWidthHint(c, stripInnerW, func() {
+			s.renderOverviewHardwareStripRow(c, isRemote, node, info, expanded)
+			collapseReveal(c, "overview-hw-details-"+nodeID, expanded, 0, func() {
+				ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack, 0, 0, 0).Children(func() {
+					s.renderOverviewHardwareDetails(c, isRemote, info.snapshot, info.remoteHW, info.parseErr)
+				})
 			})
 		})
 	})
@@ -202,17 +207,18 @@ func (s *viewState) renderOverviewHardwareDetails(
 	parseErr error,
 ) {
 	t := tokens(c)
+	wellInnerW := max(float32(200), estimatedContentWidth(c)-t.Density.Section*2-2)
 	if isRemote {
 		if len(remoteHW) > 0 && parseErr == nil {
 			cardInsetWell(c, ui.Column(c).FillWidth().Padding(t.Density.Stack, t.Density.Section)).Children(func() {
-				deviceHardwareSpecGrid(c, remoteHW)
+				withContainerWidthHint(c, wellInnerW, func() { deviceHardwareSpecGrid(c, remoteHW) })
 			})
 		}
 		return
 	}
 	if snapshot != nil && parseErr == nil {
 		cardInsetWell(c, ui.Column(c).FillWidth().Padding(t.Density.Stack, t.Density.Section)).Children(func() {
-			deviceHardwareSpecGrid(c, snapshot.object("hardware"))
+			withContainerWidthHint(c, wellInnerW, func() { deviceHardwareSpecGrid(c, snapshot.object("hardware")) })
 		})
 	}
 	deviceErr := s.device.LastError
@@ -360,17 +366,22 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 			}
 			cols := modelCardGridColumns(c, len(filtered))
 			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, modelCardPageSize(cols))
-			ui.Grid(c.Key("library-installed-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
-				if isRemote {
-					assets := nodeAssetScan(node)
-					for _, m := range pageItems {
-						s.remoteInstalledModelCard(c, node, assets, m, pending)
+			grid := ui.Grid(c.Key("library-installed-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap)
+			gridW := containerWidth(c, grid, 0)
+			perCardW := max(float32(220), (gridW-t.Density.CardGap*float32(max(0, cols-1)))/float32(max(1, cols)))
+			grid.Children(func() {
+				withContainerWidthHint(c, perCardW, func() {
+					if isRemote {
+						assets := nodeAssetScan(node)
+						for _, m := range pageItems {
+							s.remoteInstalledModelCard(c, node, assets, m, pending)
+						}
+						return
 					}
-					return
-				}
-				for _, model := range pageItems {
-					s.installedModelCard(c, model, pending)
-				}
+					for _, model := range pageItems {
+						s.installedModelCard(c, model, pending)
+					}
+				})
 			})
 			modelCardPaginationBar(c, "installed-models-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
 		})

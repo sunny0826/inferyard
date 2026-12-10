@@ -54,7 +54,7 @@ func (s *viewState) feedback(c *ui.Context) {
 	}
 	showFailure := s.failure != nil && !s.stepOwnsError(s.failure)
 	collapseReveal(c, "feedback-failure-banner", showFailure, t.Density.Tight, func() {
-		errorRecoveryBanner(c, s.failure, func() {
+		errorRecoveryBannerInReveal(c, s.failure, func() {
 			if s.failure.Code == "workspace_artifact_unreadable" {
 				s.cleanWorkspaceArtifactsButton(c)
 			}
@@ -65,7 +65,7 @@ func (s *viewState) feedback(c *ui.Context) {
 	})
 	collapseReveal(c, "feedback-refresh-failure", s.failure == nil && s.refreshFailure != "", t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{
-			Kind: stateDanger, Size: bannerCompact, Message: s.refreshFailure,
+			Key: "feedback-refresh-failure-notice", Kind: stateDanger, Size: bannerCompact, Message: s.refreshFailure, NoTransition: true,
 			Actions: func() {
 				if s.refreshFailureCode == "workspace_artifact_unreadable" {
 					s.cleanWorkspaceArtifactsButton(c)

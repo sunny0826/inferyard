@@ -147,17 +147,18 @@ func estimateResourcePlotWidth(c *ui.Context, holder ui.Element, tok Tokens) flo
 	if width := holder.LayoutBounds().W; width > 0 {
 		return width
 	}
-	if winW, _ := c.Size(); winW > 0 {
-		contentW := max(float32(280), winW-320)
-		return pick(CompactLayout(c), contentW, max(float32(240), (contentW-tok.Density.Stack)/2))
+	contentW := EstimatedContentWidth(c)
+	cols := GridColumnsForWidth(c, contentW, 300, tok.Density.Stack, 2)
+	if cols <= 1 {
+		return max(float32(200), contentW-tok.Density.Stack*2-2)
 	}
-	return 360
+	return max(float32(200), (contentW-tok.Density.Stack)/2-tok.Density.Stack*2-2)
 }
 
 func (rp *resourcePlotSpec) buildAxes(width float32) base.Axes {
 	rp.axisSize = rp.tok.Type.ShellLabel
 	yTicks := rp.y.Ticks(4)
-	rp.leftAxisW = TabularSampleWidth(rp.c, "9999.9", rp.axisSize, 400)
+	rp.leftAxisW = TabularSampleWidth(rp.c, "99999.9", rp.axisSize, 400)
 	for _, tick := range yTicks {
 		if tw := TabularSampleWidth(rp.c, tick.Label, rp.axisSize, 400); tw > rp.leftAxisW {
 			rp.leftAxisW = tw

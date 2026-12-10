@@ -179,7 +179,9 @@ func renderCatalogCurationBadge(c *ui.Context, tier string) {
 }
 
 func renderCatalogMemoryBar(c *ui.Context, fit inferyard.ModelCatalogFit) {
+	slotH := max(float32(16), shellLabelLineHeight(c))
 	if fit.MemUsedBytes <= 0 || fit.MemCapBytes <= 0 {
+		ui.Box(c).FillWidth().MinHeight(slotH)
 		return
 	}
 	t := tokens(c)
@@ -198,7 +200,7 @@ func renderCatalogMemoryBar(c *ui.Context, fit inferyard.ModelCatalogFit) {
 		"used", fmt.Sprintf("%.1f", usedGiB),
 		"cap", fmt.Sprintf("%.0f", capGiB),
 	)
-	row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
+	row := ui.Row(c).FillWidth().MinWidth(0).MinHeight(slotH).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
 	row.Children(func() {
 		ui.Row(c).Grow(1).MinWidth(48).Height(5).Radius(t.Radius.Full).Background(t.Color.BorderSubtle).Children(func() {
 			ui.Box(c).Grow(fill).FillHeight().Radius(t.Radius.Full).Background(barColor)

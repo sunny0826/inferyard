@@ -128,12 +128,15 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 		st.State == core.UpdateVerifying || st.State == core.UpdateApplying
 	hasUpdateDetail := st.Release != nil || st.State == core.UpdateReadyToApply || st.State == core.UpdateError
 
-	ui.Row(c.Key("update-setting-row")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).
-		Transition(sizeHeightTransition(c)).Children(func() {
+	outerRow := ui.Row(c.Key("update-setting-row")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).
+		Transition(sizeHeightTransition(c))
+	outerW := containerWidth(c, outerRow, 0)
+	subFallback := pick(outerW >= 480, max(float32(180), outerW-260-t.Density.Section), outerW)
+	outerRow.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(180).MaxWidthPercent(100).Gap(t.Density.Hairline).Children(func() {
 			balancedText(c, tr(c, "update.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 			subRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
-			sep := pick(compactForWidth(c, containerWidth(c, subRow, 0), 420), "", "· ")
+			sep := pick(compactForWidth(c, containerWidth(c, subRow, subFallback), 420), "", "· ")
 			subRow.Children(func() {
 				verEl := captionNum(c, versionText).MinWidth(0).SingleLine()
 				studioTooltipIfTruncated(c, verEl, versionText, versionText, t.Type.Caption, false)

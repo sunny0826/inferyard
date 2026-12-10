@@ -80,24 +80,26 @@ func catalogSourcePref(opts unifiedCatalogOpts) string {
 	return "huggingface"
 }
 
-func catalogDownloadButton(c *ui.Context, compact, downloading bool) ui.Element {
+func catalogDownloadButton(c *ui.Context, key string, compact, downloading bool) ui.Element {
 	lbl := tr(c, pick(downloading, "downloads.action.downloading", "downloads.action.download"))
-	if compact {
-		return inlineButton(c, pick(downloading, components.ButtonSecondary, components.ButtonPrimary), lbl)
-	}
-	return primaryButton(c, lbl)
+	size := pick(compact, sizeSM, sizeMD)
+	variant := pick(downloading, components.ButtonSecondary, components.ButtonPrimary)
+	return morphingLabelButton(c, key, variant, size, lbl).AlignSelf(ui.Center)
 }
 
 func (s *viewState) renderRemoteCatalogVariantCTA(c *ui.Context, entry core.CatalogEntry, sourcePref string, opts unifiedCatalogOpts, compact bool) {
+	t := tokens(c)
 	req := remoteCatalogModelRequest(entry, sourcePref)
 	downloading := remoteDownloadInFlight(opts.remoteNode, req.Title, req.SourceURL)
-	btn := catalogDownloadButton(c, compact, downloading)
-	btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
-	btn.Disabled(downloading || !opts.remoteNode.Online || s.busy || req.SourceURL == "")
-	if !downloading && btn.Clicked() {
-		s.modelCatalog.drawerOpen = false
-		s.requestNodeDownload(opts.remoteNode, req, nil)
-	}
+	ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		btn := catalogDownloadButton(c, "cat-dl-remote-"+opts.nodeKey+"-"+entry.ID, compact, downloading)
+		btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
+		btn.Disabled(downloading || !opts.remoteNode.Online || s.busy || req.SourceURL == "")
+		if !downloading && btn.Clicked() {
+			s.modelCatalog.drawerOpen = false
+			s.requestNodeDownload(opts.remoteNode, req, nil)
+		}
+	})
 }
 
 func isPolystrataCatalogEntry(entry core.CatalogEntry) bool {
@@ -148,27 +150,30 @@ func catalogPreferredURL(entry core.CatalogEntry, sourcePref string) string {
 }
 
 func (s *viewState) renderLocalCatalogVariantCTA(c *ui.Context, entry core.CatalogEntry, v inferyard.ModelCatalogVariant, sourcePref string, compact bool) {
+	t := tokens(c)
 	downloading := s.isModelEntryDownloading(entry)
 	opt := starterOptionFromVariant(v, contextLocale(c))
-	if !downloading && s.isStarterOptionInstalled(opt) {
-		if !compact {
-			s.renderStarterInstalledCTAs(c, opt)
+	ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		if !downloading && s.isStarterOptionInstalled(opt) {
+			if !compact {
+				s.renderStarterInstalledCTAs(c, opt)
+				return
+			}
+			smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
 			return
 		}
-		smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
-		return
-	}
-	if s.isCatalogModelInstalled(entry) && !downloading {
-		smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
-		return
-	}
-	activeURL := catalogPreferredURL(entry, sourcePref)
-	btn := catalogDownloadButton(c, compact, downloading)
-	btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
-	btn.Disabled(downloading || s.busy || (activeURL == "" && !isPolystrataCatalogEntry(entry)))
-	if !downloading && btn.Clicked() {
-		s.triggerLocalCatalogDownload(entry, sourcePref, activeURL)
-	}
+		if s.isCatalogModelInstalled(entry) && !downloading {
+			smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
+			return
+		}
+		activeURL := catalogPreferredURL(entry, sourcePref)
+		btn := catalogDownloadButton(c, "cat-dl-local-"+entry.ID, compact, downloading)
+		btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
+		btn.Disabled(downloading || s.busy || (activeURL == "" && !isPolystrataCatalogEntry(entry)))
+		if !downloading && btn.Clicked() {
+			s.triggerLocalCatalogDownload(entry, sourcePref, activeURL)
+		}
+	})
 }
 
 func (s *viewState) renderCatalogVariantCTA(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool) {

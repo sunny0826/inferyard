@@ -145,7 +145,7 @@ func (s *viewState) renderSpeedConfigPanel(c *ui.Context, noticeKey string, maxC
 		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 	})
 	collapseReveal(c, noticeKey, reason != "" || stopAction != nil, 0, func() {
-		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason, Actions: stopAction})
+		noticeBanner(c, noticeBannerOptions{Key: noticeKey + "-notice", Kind: stateWarning, Size: bannerCompact, Message: reason, Actions: stopAction, NoTransition: true})
 	})
 	cardDivider(c)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
@@ -315,7 +315,7 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 			}
 			speedSampleSlots(c, r)
 			collapseReveal(c, "speed-reason-"+r.id, r.reason != "", 0, func() {
-				noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: r.reason})
+				noticeBanner(c, noticeBannerOptions{Key: "speed-reason-notice-" + r.id, Kind: stateWarning, Size: bannerCompact, Message: r.reason, NoTransition: true})
 			})
 			collapseReveal(c, "speed-actions-"+r.id, !r.active(), t.Density.CardGap, func() { s.speedTaskActions(c, r) })
 		},

@@ -111,87 +111,90 @@ func (s *viewState) environmentStrip(c *ui.Context) {
 
 		_, elapsed := delayedElapsed(c, host, "env-strip-running", running)
 
+		hostInnerW := max(float32(200), containerWidth(c, host, 0)-t.Card.PaddingX*2-2)
 		host.Children(func() {
-			// Header row: status indicator + title + compact action buttons
-			hWrapCenter(c, t.Density.Row, func() {
-				hRow(c, t.Density.Row, func() {
-					switch st.Phase {
-					case core.EnvPhaseRunning:
-						dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
-					case core.EnvPhaseFailed:
-						components.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
-					case core.EnvPhaseBoundBlocked:
-						components.Icon(c, remixicon.TriangleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning)).Role(ui.RoleNone)
-					default:
-						components.Icon(c, remixicon.SlidersHorizontal).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-					}
-					ui.Text(c, s.envStripTitle(c, st)).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-				}).Grow(1).MinWidth(200)
+			withContainerWidthHint(c, hostInnerW, func() {
+				// Header row: status indicator + title + compact action buttons
+				hWrapCenter(c, t.Density.Row, func() {
+					hRow(c, t.Density.Row, func() {
+						switch st.Phase {
+						case core.EnvPhaseRunning:
+							dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+						case core.EnvPhaseFailed:
+							components.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
+						case core.EnvPhaseBoundBlocked:
+							components.Icon(c, remixicon.TriangleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning)).Role(ui.RoleNone)
+						default:
+							components.Icon(c, remixicon.SlidersHorizontal).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+						}
+						ui.Text(c, s.envStripTitle(c, st)).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+					}).Grow(1).MinWidth(200)
 
-				studioTooltipGroup(c, ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-					if !inSettings && !bound {
-						cfgLabel := tr(c, pick(s.envConfigOpen, "env.action.hide_config", "env.action.config"))
-						if outlineButton(c, cfgLabel).Expanded(s.envConfigOpen).Clicked() {
-							s.envConfigOpen = !s.envConfigOpen
+					studioTooltipGroup(c, ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+						if !inSettings && !bound {
+							cfgLabel := tr(c, pick(s.envConfigOpen, "env.action.hide_config", "env.action.config"))
+							if outlineButton(c, cfgLabel).Expanded(s.envConfigOpen).Clicked() {
+								s.envConfigOpen = !s.envConfigOpen
+							}
 						}
-					}
-					switch st.Phase {
-					case core.EnvPhaseRunning:
-						if st.Cancelable {
-							button(c, tr(c, "common.cancel")).OnClick(s.cancelEnvironmentSetup)
+						switch st.Phase {
+						case core.EnvPhaseRunning:
+							if st.Cancelable {
+								button(c, tr(c, "common.cancel")).OnClick(s.cancelEnvironmentSetup)
+							}
+						case core.EnvPhaseFailed:
+							primaryActionButton(c, tr(c, "common.retry"), false).OnClick(s.startEnvironmentSetup)
+						case core.EnvPhaseBoundBlocked:
+							primaryActionButton(c, tr(c, "env.action.recheck"), false).OnClick(s.startEnvironmentSetup)
+						case core.EnvPhaseCancelled:
+							primaryActionButton(c, tr(c, "env.action.resume_setup"), false).OnClick(s.startEnvironmentSetup)
+						default:
+							primaryActionButton(c, tr(c, "env.action.start_setup"), false).OnClick(s.startEnvironmentSetup)
 						}
-					case core.EnvPhaseFailed:
-						primaryActionButton(c, tr(c, "common.retry"), false).OnClick(s.startEnvironmentSetup)
-					case core.EnvPhaseBoundBlocked:
-						primaryActionButton(c, tr(c, "env.action.recheck"), false).OnClick(s.startEnvironmentSetup)
-					case core.EnvPhaseCancelled:
-						primaryActionButton(c, tr(c, "env.action.resume_setup"), false).OnClick(s.startEnvironmentSetup)
-					default:
-						primaryActionButton(c, tr(c, "env.action.start_setup"), false).OnClick(s.startEnvironmentSetup)
-					}
+					})
 				})
-			})
 
-			// 4-step horizontal progress pills
-			s.renderEnvStepsRow(c, st.Steps)
+				// 4-step horizontal progress pills
+				s.renderEnvStepsRow(c, st.Steps)
 
-			// Active progress bar & detail line while running
-			if running {
-				active := envActiveStep(st.Steps)
-				progressVal := -1.0
-				detail := tr(c, "env.status.preparing")
-				if active != nil {
-					if strings.TrimSpace(active.Detail) != "" {
-						detail = active.Detail
+				// Active progress bar & detail line while running
+				if running {
+					active := envActiveStep(st.Steps)
+					progressVal := -1.0
+					detail := tr(c, "env.status.preparing")
+					if active != nil {
+						if strings.TrimSpace(active.Detail) != "" {
+							detail = active.Detail
+						}
+						if active.Progress != nil {
+							progressVal = *active.Progress
+							detail = fmt.Sprintf("%s (%.0f%%)", detail, progressVal*100)
+						}
 					}
-					if active.Progress != nil {
-						progressVal = *active.Progress
-						detail = fmt.Sprintf("%s (%.0f%%)", detail, progressVal*100)
-					}
+					vStack(c, t.Density.Tight, func() {
+						progressBar(c, progressVal, tr(c, "env.progress.aria"))
+						ui.Text(c, detail).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						if elapsed >= loadingSlowThreshold {
+							ui.Text(c, tr(c, "env.status.slow_notice")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+						}
+					})
 				}
-				vStack(c, t.Density.Tight, func() {
-					progressBar(c, progressVal, tr(c, "env.progress.aria"))
-					ui.Text(c, detail).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					if elapsed >= loadingSlowThreshold {
-						ui.Text(c, tr(c, "env.status.slow_notice")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-					}
+
+				// Bound mode guidance
+				if st.Phase == core.EnvPhaseBoundBlocked {
+					ui.Text(c, tr(c, "env.bound.notice")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				}
+
+				// Single-layer error diagnostics when failed
+				if st.Phase == core.EnvPhaseFailed && st.Error != nil {
+					s.renderEnvErrorDetail(c, st.Error)
+				}
+
+				// Inline quick config (workspace path + download source + proxy)
+				showInlineConfig := s.envConfigOpen && !inSettings && !bound
+				collapseReveal(c, "env-strip-inline-config", showInlineConfig, 0, func() {
+					s.renderEnvInlineConfig(c)
 				})
-			}
-
-			// Bound mode guidance
-			if st.Phase == core.EnvPhaseBoundBlocked {
-				ui.Text(c, tr(c, "env.bound.notice")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			}
-
-			// Single-layer error diagnostics when failed
-			if st.Phase == core.EnvPhaseFailed && st.Error != nil {
-				s.renderEnvErrorDetail(c, st.Error)
-			}
-
-			// Inline quick config (workspace path + download source + proxy)
-			showInlineConfig := s.envConfigOpen && !inSettings && !bound
-			collapseReveal(c, "env-strip-inline-config", showInlineConfig, 0, func() {
-				s.renderEnvInlineConfig(c)
 			})
 		})
 	})

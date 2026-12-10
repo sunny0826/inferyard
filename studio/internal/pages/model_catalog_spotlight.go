@@ -62,8 +62,16 @@ func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCa
 				}
 			}
 		})
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Wrap().Gap(t.Density.Stack).Children(func() {
-			s.renderCatalogSpotlightPrimary(c, primaryFam, opts)
+		spotRow := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Wrap().Gap(t.Density.Stack)
+		spotW := containerWidth(c, spotRow, 0)
+		primaryW := spotW
+		if len(snap.Spotlight.SidePicks) > 0 && spotW >= 520+t.Density.Stack {
+			primaryW = max(float32(280), (spotW-t.Density.Stack)*3/5)
+		}
+		spotRow.Children(func() {
+			withContainerWidthHint(c, primaryW, func() {
+				s.renderCatalogSpotlightPrimary(c, primaryFam, opts)
+			})
 			if len(snap.Spotlight.SidePicks) > 0 {
 				s.renderCatalogSpotlightSidePicks(c, snap, opts)
 			}
@@ -97,7 +105,8 @@ func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVarian
 	}
 	sunkenColumn(c, t.Density.Row, t.Density.Stack, t.Density.Tight, func() {
 		row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Section)
-		if compactForWidth(c, containerWidth(c, row, 0), 420) {
+		rowFallback := max(float32(180), estimatedContentWidth(c)-t.Density.Stack*2-2)
+		if compactForWidth(c, containerWidth(c, row, rowFallback), 420) {
 			row.Gap(t.Density.Row)
 		}
 		row.Children(func() {

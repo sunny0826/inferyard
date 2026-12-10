@@ -16,7 +16,16 @@ func (r *reportViewState) selectRun(index int) {
 		return
 	}
 	r.run, r.runQuery, r.requestsPage, r.requestsQuery, r.requestsFilter = index, "", 0, "", ""
-	r.categories, r.requests = pageTableState{}, pageTableState{}
+	r.categories = pageTableState{
+		lastViewportW: r.categories.lastViewportW,
+		lastWinW:      r.categories.lastWinW,
+		lastWinH:      r.categories.lastWinH,
+	}
+	r.requests = pageTableState{
+		lastViewportW: r.requests.lastViewportW,
+		lastWinW:      r.requests.lastWinW,
+		lastWinH:      r.requests.lastWinH,
+	}
 	r.detailCaseOpen, r.detailCaseIndex, r.svgIndex = false, -1, 0
 	r.releaseSVGStage()
 }

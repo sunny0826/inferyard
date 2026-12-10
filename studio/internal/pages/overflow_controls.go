@@ -12,6 +12,12 @@ import (
 
 func fontScaleFactor(c *ui.Context) float32       { return design.FontScaleFactor(c) }
 func estimatedContentWidth(c *ui.Context) float32 { return design.EstimatedContentWidth(c) }
+func setContentWidthHint(c *ui.Context, width float32) {
+	design.SetContentWidthHint(c, width)
+}
+func withContainerWidthHint(c *ui.Context, width float32, fn func()) {
+	design.WithContainerWidthHint(c, width, fn)
+}
 func containerWidth(c *ui.Context, el ui.Element, fallback float32) float32 {
 	return design.ContainerWidth(c, el, fallback)
 }
@@ -302,7 +308,7 @@ type selectedScrollState[T comparable] struct {
 // starts in view (clear of edge fades) on initial layout, stays visible on container
 // resize, and follows subsequent selection changes, without ever scrolling outer
 // vertical page containers or fighting manual horizontal scrolling.
-func ensureSelectedVisible[T comparable](stripHost, listEl, activeEl ui.Element, key string, selected T) {
+func ensureSelectedVisible[T comparable](c *ui.Context, stripHost, listEl, activeEl ui.Element, key string, selected T) {
 	if !stripHost.Valid() || !listEl.Valid() || !activeEl.Valid() {
 		return
 	}
@@ -315,14 +321,18 @@ func ensureSelectedVisible[T comparable](stripHost, listEl, activeEl ui.Element,
 		return
 	}
 	scrollSt := ui.Local(stripHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	if !st.initialized && listB.W > vpW+1 && scrollSt.MaxX <= 1 {
+		return
+	}
+	revealAnim := pick(motionAnimated(c), ui.Smooth, ui.Animation{})
 	if !st.initialized || math.Abs(float64(vpW-st.lastVpW)) > 1 {
 		st.initialized, st.last, st.lastVpW = true, selected, vpW
-		scrollStripToItem(scrollSt, vpW, itemB.X-listB.X, itemB.W, ui.Animation{})
+		scrollStripToItem(scrollSt, vpW, itemB.X-listB.X, itemB.W, revealAnim)
 		return
 	}
 	if st.last != selected {
 		st.last = selected
-		scrollStripToItem(scrollSt, vpW, itemB.X-listB.X, itemB.W, ui.Smooth)
+		scrollStripToItem(scrollSt, vpW, itemB.X-listB.X, itemB.W, revealAnim)
 	}
 }
 
@@ -342,16 +352,30 @@ func fitCanvasMiddleLine(p *ui.Painter, span ui.Span, maxW float32) (ui.Span, fl
 	return design.FitCanvasSingleLine(p, span, maxW, true)
 }
 
+func singleLineTextHeight(c *ui.Context, size float32) float32 {
+	_, latinH := c.MeasureText(0, ui.Span{Text: "Ag", Size: size})
+	_, cjkH := c.MeasureText(0, ui.Span{Text: "汉测", Size: size})
+	return max(latinH, cjkH)
+}
+
 func measureMultiLineHeight(c *ui.Context, text string, size, maxW float32, maxLines int) float32 {
 	if strings.TrimSpace(text) == "" || maxW <= 0 {
 		return 0
 	}
-	_, h := c.MeasureText(maxW, ui.Span{Text: text, Size: size})
+	_, h := c.MeasureText(maxW, ui.Span{Text: bindNoBreakPairs(text), Size: size})
 	if maxLines > 0 {
-		_, oneH := c.MeasureText(0, ui.Span{Text: "Ag", Size: size})
-		if oneH > 0 {
+		if oneH := singleLineTextHeight(c, size); oneH > 0 {
 			h = min(h, oneH*float32(maxLines)+2)
 		}
 	}
 	return float32(math.Ceil(float64(h)))
+}
+
+func textExceedsMaxLines(c *ui.Context, text string, size, maxW float32, maxLines int) bool {
+	if strings.TrimSpace(text) == "" || maxW <= 0 || maxLines <= 0 {
+		return false
+	}
+	_, fullH := c.MeasureText(maxW, ui.Span{Text: bindNoBreakPairs(text), Size: size})
+	oneH := singleLineTextHeight(c, size)
+	return oneH > 0 && fullH > oneH*float32(maxLines)+2
 }

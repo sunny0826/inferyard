@@ -43,7 +43,10 @@ func computePageTableViewportSpec(c *ui.Context, s *pageTableState, columns []ui
 	winW, winH := c.Size()
 	effectiveW := s.lastViewportW
 	if effectiveW <= 0 {
-		effectiveW = winW
+		effectiveW = estimatedContentWidth(c)
+		if effectiveW <= 0 {
+			effectiveW = winW
+		}
 	}
 	scrollBoth := effectiveW > 0 && effectiveW < least
 	fadeFrac := float32(0.06)

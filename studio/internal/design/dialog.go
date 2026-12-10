@@ -68,6 +68,15 @@ func DialogFrame(c *ui.Context, open *bool, options DialogFrameOptions, build fu
 		Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
 	}
 	panelTr := ExitTransition(c, k, ui.Motion{Opacity: 0, Scale: 0.97, Y: 4})
+	if MotionAnimated(c) {
+		sk := MotionSheet
+		stk := sk.Tokens(c)
+		panelTr.Duration = sk.Dur(c, stk.Duration)
+		panelTr.Ease = MotionEaseOut
+		panelTr.Position = true
+		panelTr.Height = true
+		panelTr.Colors = true
+	}
 	if nested {
 		scrimTr.Exit, panelTr.Exit = nil, nil
 	}
@@ -92,13 +101,23 @@ func DialogFrame(c *ui.Context, open *bool, options DialogFrameOptions, build fu
 				t.Elevation.LG,
 			)
 			panel.Clicked()
+			panelW := panel.LayoutBounds().W
+			if panelW <= 0 {
+				panelW = theme.Space(110)
+				if w > 0 {
+					panelW = min(panelW, max(0, w-2*inset))
+				}
+			}
+			innerW := max(float32(200), panelW-t.Density.Section*2-2)
 			panel.Children(func() {
 				if build != nil {
 					if depth != nil {
 						*depth++
 						defer func() { *depth-- }()
 					}
-					build(panel)
+					WithContainerWidthHint(c, innerW, func() {
+						build(panel)
+					})
 				}
 			})
 			s := float32(tk.StartScale)
@@ -161,12 +180,22 @@ func DrawerFrame(c *ui.Context, open *bool, options DrawerFrameOptions, build fu
 			)
 			SheetEntrance(c, panel, panelWidth)
 			panel.Clicked()
+			effPanelW := panel.LayoutBounds().W
+			if effPanelW <= 0 {
+				effPanelW = panelWidth
+				if w > 0 {
+					effPanelW = min(effPanelW, w*0.92)
+				}
+			}
+			drawerInnerW := max(float32(240), effPanelW-t.Card.Padding*2-2)
 			panel.Children(func() {
 				body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.CardGap)
 				ContentEntrance(c, body, MotionSheet, 8, 0)
 				body.Children(func() {
 					if build != nil {
-						build(panel, requestClose)
+						WithContainerWidthHint(c, drawerInnerW, func() {
+							build(panel, requestClose)
+						})
 					}
 				})
 			})

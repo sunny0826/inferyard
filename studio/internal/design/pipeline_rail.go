@@ -150,13 +150,13 @@ func PipelineRail(c *ui.Context, spec PipelineCardOptions) {
 	}
 	t := TokensOf(c)
 	targetWeights := PipelineTargetWeights(n, spec.Current)
-	reduced := c.Preferences().ReduceMotion
+	reduced := !MotionAnimated(c)
 	hostKey := spec.Key
 	if hostKey == "" {
 		hostKey = spec.RowLabel
 	}
 	host := ui.Column(c.Key("pipeline-rail-" + hostKey)).FillWidth().MinWidth(0).Gap(t.Density.Tight).Label(spec.RowLabel)
-	anim := syncPipelineAnimState(host, n, targetWeights, spec.Progress.Value, reduced)
+	anim := syncPipelineAnimState(c, host, n, targetWeights, spec.Progress.Value, reduced)
 	r := &pipelineRailRender{
 		c: c, spec: spec, t: t,
 		activeScale:   PipelineStepScale(c, spec.Failed),
@@ -172,24 +172,33 @@ func PipelineRail(c *ui.Context, spec PipelineCardOptions) {
 	})
 }
 
-func syncPipelineAnimState(host ui.Element, n int, targetWeights []float32, progressValue float64, reduced bool) *pipelineAnimState {
+func syncPipelineAnimState(c *ui.Context, host ui.Element, n int, targetWeights []float32, progressValue float64, reduced bool) *pipelineAnimState {
 	anim := ui.Local(host, "anim", func() pipelineAnimState {
 		return pipelineAnimState{
-			initialized: true,
+			initialized: false,
 			lastN:       n,
 			weights:     append([]float32(nil), targetWeights...),
 			fillValue:   float32(max(0, min(1, progressValue))),
 		}
 	})
-	if !anim.initialized || anim.lastN != n || len(anim.weights) != n {
+	reset := !anim.initialized || anim.lastN != n || len(anim.weights) != n
+	if reset {
 		anim.initialized = true
 		anim.lastN = n
 		anim.weights = append([]float32(nil), targetWeights...)
 		anim.fillValue = float32(max(0, min(1, progressValue)))
 		anim.hasPointer = false
 	}
-	if reduced {
-		copy(anim.weights, targetWeights)
+	k := MotionAccordion
+	weightAnim := k.Curve(c, k.Tokens(c).Duration, MotionEaseOut)
+	for i := range n {
+		wKey := fmt.Sprintf("pipeline-w-%d", i)
+		if reset || reduced {
+			host.Jump(wKey, targetWeights[i])
+			anim.weights[i] = targetWeights[i]
+		} else {
+			anim.weights[i] = host.AnimateTo(wKey, targetWeights[i], weightAnim)
+		}
 	}
 	return anim
 }
@@ -201,27 +210,40 @@ func (r *pipelineRailRender) renderStepsRow(host ui.Element) {
 	// (preserving full label + summary in tooltip & accessible name) before cutting text.
 	compactSteps := hostW > 0 && hostW/float32(max(1, n)+2) < 88*FontScaleFactor(r.c)
 	pctMinW := TabularSampleWidth(r.c, "100%", r.t.Type.Caption, 700)
+	totalW := float32(0)
+	for i := range n {
+		w := r.anim.weights[i]
+		if w <= 0 {
+			w = r.targetWeights[i]
+		}
+		totalW += w
+	}
+	availRowW := max(float32(0), hostW-4*float32(max(0, n-1)))
 	TooltipGroup(r.c, ui.Row(r.c).FillWidth().AlignItems(ui.Center).Gap(4), func() {
 		for i, st := range r.spec.Steps {
-			r.renderStepItem(i, st, compactSteps, pctMinW)
+			r.renderStepItem(i, st, compactSteps, pctMinW, availRowW, totalW)
 		}
 	})
 }
 
-func (r *pipelineRailRender) renderStepItem(i int, st WorkflowStepItem, compactSteps bool, pctMinW float32) {
+func (r *pipelineRailRender) renderStepItem(i int, st WorkflowStepItem, compactSteps bool, pctMinW, availRowW, totalW float32) {
 	w := r.anim.weights[i]
 	if w <= 0 {
 		w = r.targetWeights[i]
+	}
+	stepAvail := float32(0)
+	if totalW > 0 && availRowW > 0 {
+		stepAvail = availRowW * (w / totalW)
 	}
 	tipText := st.Label
 	if st.Summary != "" && st.Summary != st.Label {
 		tipText = st.Label + " · " + st.Summary
 	}
-	stepRow := ui.Row(r.c).Grow(w).MinWidth(0).AlignItems(ui.Center).Gap(4).Label(tipText)
+	stepRow := ui.Row(r.c.Key(fmt.Sprintf("pipe-step-%d", i))).Grow(w).MinWidth(0).AlignItems(ui.Center).Gap(4).Label(tipText)
 	var labelEl ui.Element
 	stepRow.Children(func() {
 		r.renderStepIcon(i)
-		labelEl = r.renderStepLabel(i, st, compactSteps, pctMinW)
+		labelEl = r.renderStepLabel(i, st, compactSteps, pctMinW, stepAvail)
 	})
 	r.attachStepTooltip(stepRow, labelEl, i, st.Label, tipText, compactSteps)
 }
@@ -243,17 +265,32 @@ func (r *pipelineRailRender) renderStepIcon(i int) {
 	})
 }
 
-func (r *pipelineRailRender) renderStepLabel(i int, st WorkflowStepItem, compactSteps bool, pctMinW float32) ui.Element {
+func (r *pipelineRailRender) renderStepLabel(i int, st WorkflowStepItem, compactSteps bool, pctMinW, stepAvail float32) ui.Element {
+	showPct := i == r.spec.Current && (r.spec.Progress.Active || r.spec.Progress.PercentLabel != "")
+	maxLabelW := max(float32(0), stepAvail-16-pick(showPct, pctMinW+4, float32(0)))
+	labelMinW := min(BoldStableWidth(r.c, st.Label, r.t.Type.Caption), maxLabelW)
+	renderLabelBox := func(build func() ui.Element) ui.Element {
+		var el ui.Element
+		box := ui.Box(r.c.Key(fmt.Sprintf("pipe-lbl-%d", i))).MinWidth(labelMinW).MaxWidthPercent(100).
+			Transition(SiblingPositionTransition(r.c))
+		box.Children(func() { el = build() })
+		return el
+	}
 	switch {
 	case i < r.spec.Current:
 		if compactSteps {
 			return ui.Element{}
 		}
-		return ui.Text(r.c, st.Label).FontSize(r.t.Type.Caption).TextColor(r.t.Color.FgSecondary).MinWidth(0).SingleLine()
+		return renderLabelBox(func() ui.Element {
+			return ui.Text(r.c, st.Label).FontSize(r.t.Type.Caption).TextColor(r.t.Color.FgSecondary).MinWidth(0).SingleLine()
+		})
 	case i == r.spec.Current:
-		labelEl := ui.Text(r.c, st.Label).Bold().FontSize(r.t.Type.Caption).TextColor(r.activeScale.Fg).MinWidth(0).SingleLine()
-		if r.spec.Progress.Active || r.spec.Progress.PercentLabel != "" {
-			ui.Row(r.c).MinWidth(pctMinW).Justify(ui.End).Shrink(0).Children(func() {
+		labelEl := renderLabelBox(func() ui.Element {
+			return ui.Text(r.c, st.Label).Bold().FontSize(r.t.Type.Caption).TextColor(r.activeScale.Fg).MinWidth(0).SingleLine()
+		})
+		if showPct {
+			ui.Row(r.c.Key("pipe-pct")).MinWidth(pctMinW).Justify(ui.End).Shrink(0).
+				Transition(CollapseTransition(r.c)).Children(func() {
 				if r.spec.Progress.PercentLabel != "" {
 					ui.Text(r.c, r.spec.Progress.PercentLabel).Bold().FontSize(r.t.Type.Caption).FontFeatures("tnum").TextColor(r.activeScale.Fg).SingleLine()
 				}
@@ -264,7 +301,9 @@ func (r *pipelineRailRender) renderStepLabel(i int, st WorkflowStepItem, compact
 		if compactSteps {
 			return ui.Element{}
 		}
-		return ui.Text(r.c, st.Label).FontSize(r.t.Type.Caption).TextColor(r.t.Color.FgTertiary).MinWidth(0).SingleLine()
+		return renderLabelBox(func() ui.Element {
+			return ui.Text(r.c, st.Label).FontSize(r.t.Type.Caption).TextColor(r.t.Color.FgTertiary).MinWidth(0).SingleLine()
+		})
 	}
 }
 

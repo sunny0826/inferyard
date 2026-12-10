@@ -24,7 +24,8 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 	sidePad := max(float32(0), t.Density.Page-16)
 	row := ui.Row(c.Key("content-title-bar")).Lang(uiLang(c)).Fill().AlignItems(ui.Center).
 		Padding(0, sidePad, 0, pick(collapsed, float32(0), sidePad)).Gap(t.Density.Row)
-	headerW := containerWidth(c, row, 0)
+	headerFallback := max(float32(280), s.shellContentAreaWidth(c)-sidePad-pick(collapsed, float32(0), sidePad))
+	headerW := containerWidth(c, row, headerFallback)
 	compactHeader := compactForWidth(c, headerW, 560)
 	studioTooltipGroup(c, row, func() {
 		ui.Row(c).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Clip().Children(func() {
@@ -104,8 +105,7 @@ func (s *viewState) loadingPageTitle(c *ui.Context) string {
 func (s *viewState) remoteNodeHeaderBadges(c *ui.Context, node core.NodeSnapshot) func() {
 	return func() {
 		statusText, statusKind := s.nodeStatusBadge(c, node)
-		winW, _ := c.Size()
-		tight := compactForWidth(c, max(float32(320), winW-260), 540)
+		tight := compactForWidth(c, max(float32(320), s.shellContentAreaWidth(c)), 540)
 		nodeBadge := smBadge(c, s.nodeName(c, node), stateNeutral, badgeSoft)
 		if tight {
 			nodeBadge.MaxWidth(120)
@@ -196,13 +196,12 @@ func (s *viewState) localBenchFlowTitle(c *ui.Context) string {
 
 func (s *viewState) headerNewBenchmarkCTA(c *ui.Context, label string, onLocal, onRemote func()) {
 	tip, onClick := s.benchmarkCreateAction(contextLocale(c), onLocal, onRemote)
-	if tip == "" {
-		headerPrimaryCTAButton(c, remixicon.Plus, label, "").OnClick(onClick)
-		return
-	}
-	withDisabledTooltip(c, tip, func() ui.Element {
-		return headerPrimaryCTAButton(c, remixicon.Plus, label, "").Disabled(true)
+	btn := withDisabledTooltip(c, tip, func() ui.Element {
+		return headerPrimaryCTAButton(c, remixicon.Plus, label, "").Disabled(tip != "")
 	})
+	if tip == "" && onClick != nil {
+		btn.OnClick(onClick)
+	}
 }
 
 func (s *viewState) headerShareCardButton(c *ui.Context, enabled bool, build func() shareCardSpec) {
@@ -242,8 +241,7 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 	return pageHeaderSpec{
 		title: sweepRecordTitleFor(c, rec),
 		badges: func() {
-			winW, _ := c.Size()
-			tight := compactForWidth(c, max(float32(320), winW-260), 540)
+			tight := compactForWidth(c, max(float32(320), s.shellContentAreaWidth(c)), 540)
 			if node, ok := s.findNode(rec.NodeID); ok && rec.NodeID != core.LocalNodeID {
 				b := smBadge(c, s.nodeName(c, node), stateNeutral, badgeSoft)
 				if tight {

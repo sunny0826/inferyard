@@ -294,7 +294,7 @@ func (s *viewState) renderChatMarkdownTable(c *ui.Context, key string, headers [
 	}
 	outer := ui.Column(c.Key("md-tbl-"+key)).FillWidth().MinWidth(0).Radius(t.Radius.Control).Clip().
 		Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
-	availW := max(float32(220), containerWidth(c, outer, min(float32(700), estimatedContentWidth(c)))-2)
+	availW := max(float32(220), containerWidth(c, outer, 0)-2)
 	minColW := max(float32(110), 110*fontScaleFactor(c))
 	tableW := max(availW, float32(cols)*minColW)
 	outer.Children(func() {

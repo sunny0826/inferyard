@@ -268,7 +268,7 @@ func (s *viewState) renderChatSamplingPresets(c *ui.Context, sess *core.ChatSess
 func (s *viewState) renderChatNumericFields(c *ui.Context, sess *core.ChatSession) {
 	t := tokens(c)
 	host := ui.Box(c.Key("chat-param-numeric-host")).FillWidth().MinWidth(0)
-	drawerInnerW := containerWidth(c, host, max(float32(220), c.Theme().Space(108)-t.Density.Section*2))
+	drawerInnerW := containerWidth(c, host, 0)
 	cols := gridColumnsForWidth(c, drawerInnerW, 136, t.Density.Row, 3)
 	host.Children(func() {
 		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).AlignItems(ui.End).Children(func() {

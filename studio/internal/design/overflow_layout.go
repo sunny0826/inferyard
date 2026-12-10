@@ -27,11 +27,78 @@ func FontScaleFactor(c *ui.Context) float32 {
 	return scale
 }
 
+type contentWidthHintState struct {
+	shellWidth float32
+	stack      []float32
+}
+
+func contentWidthHintSlot(c *ui.Context) *contentWidthHintState {
+	if c == nil {
+		return nil
+	}
+	root := c.Root()
+	if !root.Valid() {
+		return nil
+	}
+	return ui.Local(root, "design.content.width.hint", func() contentWidthHintState {
+		return contentWidthHintState{}
+	})
+}
+
+// SetContentWidthHint records the active shell content area width for Frame-1
+// responsive layout fallbacks before containers have measured LayoutBounds.
+func SetContentWidthHint(c *ui.Context, width float32) {
+	if st := contentWidthHintSlot(c); st != nil {
+		st.shellWidth = width
+	}
+}
+
+// WithContainerWidthHint temporarily overrides EstimatedContentWidth for nested
+// containers (dialogs, drawers, cards, split columns) during Frame-1 layout.
+func WithContainerWidthHint(c *ui.Context, width float32, fn func()) {
+	if fn == nil {
+		return
+	}
+	st := contentWidthHintSlot(c)
+	if st == nil || width <= 0 {
+		fn()
+		return
+	}
+	st.stack = append(st.stack, width)
+	defer func() {
+		if len(st.stack) > 0 {
+			st.stack = st.stack[:len(st.stack)-1]
+		}
+	}()
+	fn()
+}
+
+// HasContainerWidthHint reports whether a shell or scoped container width hint
+// is active on the current root context.
+func HasContainerWidthHint(c *ui.Context) bool {
+	st := contentWidthHintSlot(c)
+	if st == nil {
+		return false
+	}
+	if n := len(st.stack); n > 0 && st.stack[n-1] > 0 {
+		return true
+	}
+	return st.shellWidth > 0
+}
+
 // EstimatedContentWidth returns an approximate page content width when a container
 // has not completed its first layout pass yet.
 func EstimatedContentWidth(c *ui.Context) float32 {
 	if c == nil {
 		return 520
+	}
+	if st := contentWidthHintSlot(c); st != nil {
+		if n := len(st.stack); n > 0 && st.stack[n-1] > 0 {
+			return st.stack[n-1]
+		}
+		if st.shellWidth > 0 {
+			return st.shellWidth
+		}
 	}
 	winW, _ := c.Size()
 	if winW <= 0 {

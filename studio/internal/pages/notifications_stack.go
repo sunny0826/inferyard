@@ -239,7 +239,10 @@ func estimateNotificationCardHeight(c *ui.Context, item *studioNotification, car
 	textW := max(float32(140), cardWidth-t.Card.Padding*2-32-t.Density.Row)
 	h := float32(58)
 	if item.Body != "" {
-		h += max(float32(18), measureMultiLineHeight(c, item.Body, t.Type.Caption, textW, 3))
+		h += max(captionLineHeight(c), measureMultiLineHeight(c, item.Body, t.Type.Caption, textW, 3))
+		if textExceedsMaxLines(c, item.Body, t.Type.Caption, textW, 3) {
+			h += t.Control.XS + 2
+		}
 	}
 	if item.Primary != nil || item.Secondary != nil {
 		h += 38
@@ -310,7 +313,10 @@ func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotificatio
 				titleEl := ui.Text(c, item.Title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 				studioTooltipIfTruncated(c, titleEl, item.Title, item.Title, t.Type.Body, true)
 				hShrink(c, t.Density.Tight, func() {
-					mutedNum(c, relativeNotificationTimeFor(contextLocale(c), item.CreatedAt)).SingleLine().Shrink(0)
+					tsMinW := tabularSampleWidth(c, "12-30 23:59", t.Type.Caption, 400)
+					ui.Row(c).MinWidth(tsMinW).Justify(ui.End).Shrink(0).Children(func() {
+						mutedNum(c, relativeNotificationTimeFor(contextLocale(c), item.CreatedAt)).SingleLine().Shrink(0)
+					})
 					closeBtn := components.Button(c, "", components.ButtonGhost).Size(24, 24).Padding(0).Radius(t.Radius.Full).Shrink(0).
 						Label(trf(c, "notif.dismiss_title", "title", item.Title))
 					closeBtn.Children(func() { components.Icon(c, remixicon.X).Size(12, 12).TextColor(t.Color.FgSecondary).Role(ui.RoleNone) })
@@ -319,16 +325,27 @@ func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotificatio
 				})
 			})
 			if item.Body != "" {
-				bodyHost := ui.Column(c.Key("notif-body-" + item.ID)).FillWidth().MinWidth(0).Gap(2)
+				bodyHost := ui.Column(c.Key("notif-body-" + item.ID)).FillWidth().MinWidth(0).Gap(2).Transition(sizeHeightTransition(c))
 				expandedBody := ui.Local(bodyHost, "expanded", func() bool { return false })
+				fallbackTextW := max(float32(140), float32(344)-t.Card.Padding*2-32-t.Density.Row)
+				if onScreen {
+					if winW, _ := c.Size(); winW > 0 {
+						cardW := min(float32(344), max(240, winW-32))
+						fallbackTextW = max(float32(140), cardW-t.Card.Padding*2-32-t.Density.Row)
+					}
+				} else if estW := estimatedContentWidth(c); estW > 0 {
+					fallbackTextW = max(float32(140), estW-t.Density.Stack*2-32-t.Density.Row)
+				}
+				bodyW := containerWidth(c, bodyHost, fallbackTextW)
+				needsToggle := textExceedsMaxLines(c, item.Body, t.Type.Caption, bodyW, 3)
 				bodyHost.Children(func() {
 					bodyEl := prettyText(c, item.Body).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0)
 					if !*expandedBody {
 						bodyEl.MaxLines(3)
 					}
-					if *expandedBody || bodyEl.Truncated() {
+					if *expandedBody || needsToggle || bodyEl.Truncated() {
 						toggleLbl := tr(c, pick(*expandedBody, "common.show_less", "common.show_more"))
-						if inlineButton(c, components.ButtonGhost, toggleLbl).AlignSelf(ui.Start).Clicked() {
+						if morphingLabelButton(c, "notif-toggle-"+item.ID, components.ButtonGhost, sizeSM, toggleLbl).AlignSelf(ui.Start).Clicked() {
 							*expandedBody = !*expandedBody
 						}
 					}

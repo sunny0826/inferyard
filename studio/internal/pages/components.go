@@ -3,6 +3,7 @@ package pages
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -12,8 +13,12 @@ import (
 
 func card(c *ui.Context, title string, fn func()) {
 	t := tokens(c)
-	applyMaterial(c, ui.Column(c).MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).
-		Children(func() { heading(c, title, 2); fn() })
+	col := applyMaterial(c, ui.Column(c).MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard)
+	innerW := max(float32(200), containerWidth(c, col, 0)-t.Card.PaddingX*2-2)
+	col.Children(func() {
+		heading(c, title, 2)
+		withContainerWidthHint(c, innerW, fn)
+	})
 }
 
 func statusBadge(c *ui.Context, label string, color ui.Color) ui.Element {
@@ -157,7 +162,8 @@ func renderPendingPhaseStep(c *ui.Context, stepNum, label string, labelW float32
 func metricCard(c *ui.Context, label, value, detail, note string) {
 	t := tokens(c)
 	box := applyMaterial(c, ui.Column(c).MinWidth(0).Gap(t.Metric.Gap).Padding(t.Metric.PaddingY, t.Metric.PaddingX), materialCard)
-	valSize := fitMetricScale(c, []string{value}, t.Type.MetricLarge, 700, max(float32(100), containerWidth(c, box, 240)-t.Metric.PaddingX*2))
+	fallbackW := min(float32(240), estimatedContentWidth(c))
+	valSize := fitMetricScale(c, []string{value}, t.Type.MetricLarge, 700, max(float32(100), containerWidth(c, box, fallbackW)-t.Metric.PaddingX*2))
 	box.Children(func() {
 		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		ui.Text(c, value).Bold().FontSize(valSize).FontFeatures("tnum").Selectable()
@@ -185,61 +191,82 @@ type taskCardOptions struct {
 	actions           func()
 }
 
+func taskCardMetricScaleSamples(metrics []taskMetric) []string {
+	vals := make([]string, 0, len(metrics)*2)
+	for _, m := range metrics {
+		vals = append(vals, m.value)
+		switch {
+		case strings.Contains(m.value, "/s"):
+			vals = append(vals, "999.99 MiB/s")
+		case strings.Contains(m.value, "/"):
+			vals = append(vals, "999.99 GiB / 999.99 GiB")
+		case strings.Contains(m.value, "B") || hasDigit(m.value) || m.value == "—":
+			vals = append(vals, "999.99 GiB")
+		}
+	}
+	return vals
+}
+
 func taskCard(c *ui.Context, options taskCardOptions) {
 	t := tokens(c)
 	cardBox := applyMaterial(c, ui.Column(c).Label(options.name).FillWidth().MinWidth(0).Gap(t.Density.Stack).Padding(t.Card.Padding), materialInset)
-	cardW := max(float32(200), containerWidth(c, cardBox, 0)-t.Card.Padding*2)
+	cardW := max(float32(200), containerWidth(c, cardBox, 0)-t.Card.Padding*2-2)
+	metricRowH := max(captionLineHeight(c), float32(math.Ceil(float64(t.Type.Metric*1.25))))
+	reasonH := captionLineHeight(c)
+	bodyMinH := captionLineHeight(c) + metricRowH + reasonH + t.Density.Tight*2
 	cardBox.Children(func() {
-		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.CardGap).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				balancedText(c, options.name).Bold().FontSize(t.Type.Section)
-				if options.kind != "" {
-					ui.Text(c, options.kind).FontSize(t.Type.Caption).TextColor(c.Theme().TextMuted)
+		withContainerWidthHint(c, cardW, func() {
+			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.CardGap).Children(func() {
+				ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					balancedText(c, options.name).Bold().FontSize(t.Type.Section)
+					if options.kind != "" {
+						ui.Text(c, options.kind).FontSize(t.Type.Caption).TextColor(c.Theme().TextMuted)
+					}
+				})
+				if options.headerRight != nil {
+					options.headerRight()
+				} else {
+					statusBadge(c, options.state, options.color)
 				}
 			})
-			if options.headerRight != nil {
-				options.headerRight()
-			} else {
-				statusBadge(c, options.state, options.color)
-			}
-		})
-		if options.status != "" {
-			prettyText(c, options.status).TextColor(c.Theme().TextMuted)
-		} else {
-			columns := gridColumnsForWidth(c, cardW, 200, t.Density.Stack, max(1, min(3, len(options.metrics))))
-			colW := max(float32(120), (cardW-t.Density.Stack*float32(max(0, columns-1)))/float32(columns))
-			vals := make([]string, len(options.metrics))
-			for i, m := range options.metrics {
-				vals[i] = m.value
-			}
-			valSize := fitMetricScale(c, vals, t.Type.Metric, 700, colW)
-			ui.Grid(c).Columns(columns).Gap(t.Density.Stack).Children(func() {
-				reasonH := captionLineHeight(c)
-				for _, metric := range options.metrics {
-					ui.Column(c).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-						ui.Text(c, metric.label).FontSize(t.Type.Caption).TextColor(c.Theme().TextMuted)
-						ui.Text(c, metric.value).Bold().FontSize(valSize).FontFeatures("tnum")
-						ui.Box(c).MinHeight(reasonH).Children(func() {
-							if metric.reason != "" {
-								ui.Text(c, metric.reason).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
-							}
+			ui.Column(c).FillWidth().MinWidth(0).MinHeight(bodyMinH).Transition(sizeHeightTransition(c)).Children(func() {
+				if options.status != "" {
+					prettyText(c, options.status).TextColor(c.Theme().TextMuted)
+					return
+				}
+				columns := gridColumnsForWidth(c, cardW, 200, t.Density.Stack, max(1, min(3, len(options.metrics))))
+				colW := max(float32(120), (cardW-t.Density.Stack*float32(max(0, columns-1)))/float32(columns))
+				valSize := fitMetricScale(c, taskCardMetricScaleSamples(options.metrics), t.Type.Metric, 700, colW)
+				ui.Grid(c).Columns(columns).Gap(t.Density.Stack).Children(func() {
+					for _, metric := range options.metrics {
+						ui.Column(c).MinWidth(0).Gap(t.Density.Tight).Children(func() {
+							ui.Text(c, metric.label).FontSize(t.Type.Caption).TextColor(c.Theme().TextMuted)
+							ui.Row(c).FillWidth().MinWidth(0).MinHeight(metricRowH).AlignItems(ui.Center).Children(func() {
+								valEl := ui.Text(c, metric.value).Bold().FontSize(valSize).FontFeatures("tnum").MinWidth(0).SingleLine()
+								studioTooltipIfTruncated(c, valEl, metric.value, metric.value, valSize, true)
+							})
+							ui.Box(c).MinHeight(reasonH).Children(func() {
+								if metric.reason != "" {
+									ui.Text(c, metric.reason).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
+								}
+							})
 						})
-					})
+					}
+				})
+			})
+			collapseReveal(c, "task-card-progress", options.active, 0, func() {
+				progressBar(c, -1, tr(c, "common.task.download_activity")).Height(t.Density.Tight)
+			})
+			collapseReveal(c, "task-card-notice", options.notice != nil, 0, func() {
+				if options.notice != nil {
+					options.notice()
 				}
 			})
-		}
-		collapseReveal(c, "task-card-progress", options.active, 0, func() {
-			progressBar(c, -1, tr(c, "common.task.download_activity")).Height(t.Density.Tight)
-		})
-		collapseReveal(c, "task-card-notice", options.notice != nil, 0, func() {
-			if options.notice != nil {
-				options.notice()
-			}
-		})
-		collapseReveal(c, "task-card-actions", options.actions != nil, 0, func() {
-			if options.actions != nil {
-				options.actions()
-			}
+			collapseReveal(c, "task-card-actions", options.actions != nil, 0, func() {
+				if options.actions != nil {
+					options.actions()
+				}
+			})
 		})
 	})
 }
@@ -248,25 +275,41 @@ func selectField[T comparable](c *ui.Context, name, description string, selected
 	studioSelectField(c, studioSelectFieldSpec[T]{Name: name, Description: description, Selected: selected, Options: options})
 }
 
-func disabledSelectField(c *ui.Context, name, description, placeholder string) {
-	f := ui.Field(c, name, func() {
-		t := tokens(c)
-		ui.Box(c).FillWidth().Disabled(true).Children(func() {
-			empty := ""
-			parts := studioSelect(c, &empty)
-			var txt ui.Element
-			parts.Trigger.
-				Disabled(true).
-				FillWidth().MinWidth(0).
-				Label(name).Value(placeholder).
-				Children(func() {
-					txt = components.Text(c, placeholder).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-				})
-			tooltipOnParentIfTruncated(c, parts.Trigger, txt, placeholder, t.Type.Body, 400)
-		})
+func renderDisabledSelectControl(c *ui.Context, name, placeholder string) {
+	t := tokens(c)
+	ui.Box(c).FillWidth().Disabled(true).Children(func() {
+		empty := ""
+		parts := studioSelect(c, &empty)
+		var txt ui.Element
+		parts.Trigger.
+			Disabled(true).
+			FillWidth().MinWidth(0).
+			Label(name).Value(placeholder).
+			Children(func() {
+				txt = components.Text(c, placeholder).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			})
+		tooltipOnParentIfTruncated(c, parts.Trigger, txt, placeholder, t.Type.Body, 400)
 	})
+}
+
+func disabledSelectField(c *ui.Context, name, description, placeholder string) {
+	f := ui.Field(c, name, func() { renderDisabledSelectControl(c, name, placeholder) })
 	if description != "" {
 		f.Description(description)
+	}
+}
+
+func disabledSelectFieldStableHint(c *ui.Context, name, description, placeholder string) {
+	t := tokens(c)
+	var msgEl ui.Element
+	f := ui.Field(c, name, func() {
+		ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+			renderDisabledSelectControl(c, name, placeholder)
+			msgEl = stableFieldMessageSlot(c, description, "")
+		})
+	})
+	if description != "" && msgEl.Valid() {
+		f.DescribedBy(msgEl)
 	}
 }
 
@@ -344,7 +387,7 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 			*selected = options[idx].Value
 		}
 	})
-	ensureSelectedVisible(stripHost, trackEl, activeEl, "seg-last", idx)
+	ensureSelectedVisible(c, stripHost, trackEl, activeEl, "seg-last", idx)
 	return stripHost
 }
 
@@ -357,6 +400,23 @@ func segmentedField[T comparable](c *ui.Context, name, description string, selec
 	})
 	if description != "" {
 		f.Description(description)
+	}
+}
+
+func segmentedFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
+	if len(options) == 0 {
+		return
+	}
+	t := tokens(c)
+	var msgEl ui.Element
+	f := ui.Field(c, name, func() {
+		ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+			segmentedControl(c, name, selected, options).AlignSelf(ui.Start)
+			msgEl = stableFieldMessageSlot(c, description, "")
+		})
+	})
+	if description != "" && msgEl.Valid() {
+		f.DescribedBy(msgEl)
 	}
 }
 
@@ -378,6 +438,9 @@ func studioPopover(c *ui.Context, anchor ui.Element, open *bool, motion popoverM
 		if k := ui.Local(panel, "motion.kind", func() motionKind { return motion.kind }); k != nil {
 			*k = motion.kind
 		}
+		if pw := ui.Local(panel, "motion.width", func() float32 { return motion.width }); pw != nil {
+			*pw = motion.width
+		}
 		if build != nil {
 			build(panel)
 		}
@@ -391,6 +454,16 @@ func popoverBody(c *ui.Context, panel ui.Element, fn func()) {
 	if k := ui.Local(panel, "motion.kind", func() motionKind { return motionMenu }); k != nil {
 		kind = *k
 	}
+	popW := panel.LayoutBounds().W
+	if popW <= 0 {
+		if pw := ui.Local(panel, "motion.width", func() float32 { return 0 }); pw != nil {
+			popW = *pw
+		}
+	}
+	innerW := float32(0)
+	if popW > 0 {
+		innerW = max(float32(160), popW-t.Card.Padding*2-2)
+	}
 	side := attachedSide(panel)
 	var x, y float32
 	if kind == motionSubmenu && side.DX != 0 {
@@ -401,6 +474,8 @@ func popoverBody(c *ui.Context, panel ui.Element, fn func()) {
 	panel.Children(func() {
 		body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.Stack)
 		contentEntrance(c, body, kind, x, y)
-		body.Children(fn)
+		body.Children(func() {
+			withContainerWidthHint(c, innerW, fn)
+		})
 	})
 }

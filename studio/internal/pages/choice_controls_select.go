@@ -148,9 +148,11 @@ func renderStudioSelectRichOption[T comparable](c *ui.Context, opt richSelectOpt
 		if opt.Trailing != nil {
 			opt.Trailing()
 		}
-		if active {
-			components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
-		}
+		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if active {
+				components.Icon(c, remixicon.Check).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+			}
+		})
 	})
 	return overflowed
 }

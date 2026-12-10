@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/dots"
@@ -30,13 +32,15 @@ const (
 )
 
 type noticeBannerOptions struct {
-	Kind    stateKind
-	Size    bannerSize
-	Icon    func() *ui.SVG
-	Title   string
-	Message string
-	Actions func()
-	Details func()
+	Key          string
+	Kind         stateKind
+	Size         bannerSize
+	Icon         func() *ui.SVG
+	Title        string
+	Message      string
+	Actions      func()
+	Details      func()
+	NoTransition bool
 }
 
 type emptyStateSurface int
@@ -379,7 +383,11 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 	}
 	compact := opts.Size == bannerCompact
 	hasDetails := opts.Details != nil
-	bannerCtx := c.Key("notice-banner-" + string(rune('0'+opts.Kind)) + "-" + opts.Title)
+	bannerKey := opts.Key
+	if bannerKey == "" {
+		bannerKey = fmt.Sprintf("notice-banner-%d-%s-%s", opts.Kind, opts.Title, opts.Message)
+	}
+	bannerCtx := c.Key(bannerKey)
 	if isQuietInlineNotice(opts) {
 		renderQuietInlineNotice(c, bannerCtx, opts, icon, scale)
 		return
@@ -388,11 +396,11 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 	if hasDetails {
 		outerGap = t.Density.Stack
 	}
-	strip := applyNoticeBannerSurface(
-		c,
-		ui.Column(bannerCtx).FillWidth().Gap(outerGap).Transition(collapseTransition(c)),
-		opts.Kind, scale, compact, hasDetails,
-	)
+	col := ui.Column(bannerCtx).FillWidth().Gap(outerGap)
+	if !opts.NoTransition {
+		col.Transition(collapseTransition(c))
+	}
+	strip := applyNoticeBannerSurface(c, col, opts.Kind, scale, compact, hasDetails)
 	strip.Children(func() {
 		renderNoticeBannerContent(c, opts, icon, scale)
 	})

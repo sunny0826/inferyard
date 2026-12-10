@@ -107,11 +107,18 @@ func (s *viewState) bundleSelection(c *ui.Context) {
 }
 
 func bundleStatusBadgeMinWidth(c *ui.Context, bundle string) float32 {
-	t := tokens(c)
-	return dotBadgeMinWidth(c, t.Type.Caption, 6+t.Density.Tight,
-		bundle+" · "+stateLabel("run_complete"), bundle+" · "+stateLabel("run_incomplete"),
-		bundle+" · "+stateLabel("bound_missing"), bundle+" · "+stateLabel("running"),
+	t, loc := tokens(c), contextLocale(c)
+	raw := dotBadgeMinWidth(c, t.Type.Caption, 14+t.Density.Tight,
+		bundle+" · "+stateLabelFor(loc, "run_complete"), bundle+" · "+stateLabelFor(loc, "run_incomplete"),
+		bundle+" · "+stateLabelFor(loc, "bound_missing"), bundle+" · "+stateLabelFor(loc, "running"),
+		bundle+" · "+stateLabelFor(loc, "starting"), bundle+" · "+stateLabelFor(loc, "cancelling"),
+		bundle+" · "+l10n.T(loc, "common.task.queued"),
+		bundle+" · "+l10n.T(loc, "common.task.exit.blocked"), bundle+" · "+l10n.T(loc, "common.task.exit.incomplete"),
+		bundle+" · "+l10n.T(loc, "common.task.exit.tool_error"),
+		bundle+" · "+l10n.T(loc, "common.task.prep.switching_service"), bundle+" · "+l10n.T(loc, "common.task.prep.starting_engine"),
+		bundle+" · "+l10n.T(loc, "common.task.prep.binding"),
 		trf(c, "dashboard.bundle.failed_badge", "bundle", bundle))
+	return min(raw, max(float32(180), estimatedContentWidth(c)*0.45))
 }
 
 func blockedPlan(b inferyard.BundleProgress) bool {
