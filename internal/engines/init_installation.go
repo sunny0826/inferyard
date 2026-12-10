@@ -290,24 +290,22 @@ func buildInstallation(opts InitInstallationOptions, system string) (map[string]
 	isPythonDirFamily := isDirectoryFamily(opts.Family) &&
 		(opts.Family != "omlx" || isPythonBinaryName(strings.ToLower(exeBase)))
 	var declaredExecutable string
-	helperExePath := exePath
 	if isPythonDirFamily || isStrataFamily(opts.Family) {
 		parentResolved, ok := safeResolve(parentRaw)
 		if !ok {
 			return nil, &evidence.PreflightError{Code: "local_engine_locator_missing"}
 		}
 		declaredExecutable = filepath.Clean(filepath.Join(parentResolved, exeBase))
-		helperExePath = declaredExecutable
 	} else {
 		declaredExecutable = filepath.Clean(exePath)
 	}
 
-	declaredCWD, err := resolveDeclaredCWD(opts.Family, helperExePath, opts.WorkingDirectory, system)
+	declaredCWD, err := resolveDeclaredCWD(opts.Family, exePath, opts.WorkingDirectory, system)
 	if err != nil {
 		return nil, err
 	}
 	declaredRoots, err := resolveDeclaredRuntimeRoots(
-		opts.Family, helperExePath, declaredCWD, opts.RuntimeRoots, isPythonDirFamily, system,
+		opts.Family, exePath, declaredCWD, opts.RuntimeRoots, isPythonDirFamily, system,
 	)
 	if err != nil {
 		return nil, err

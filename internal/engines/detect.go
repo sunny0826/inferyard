@@ -173,7 +173,7 @@ func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv)
 			return nil, ctx.Err()
 		}
 		parent := filepath.Join(append([]string{env.home}, parts...)...)
-		for _, child := range childDirs(parent, "", true) {
+		for _, child := range childDirs(ctx, parent, "", true) {
 			if ctxCancelled(ctx) {
 				return nil, ctx.Err()
 			}

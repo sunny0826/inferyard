@@ -34,7 +34,7 @@ func venvPythonDirName(venvDir string, cfg map[string]string) string {
 	}
 	names := map[string]bool{}
 	for _, lib := range []string{"lib", "lib64"} {
-		for _, c := range childDirs(filepath.Join(venvDir, lib), "python", true) {
+		for _, c := range childDirs(nil, filepath.Join(venvDir, lib), "python", true) {
 			names[filepath.Base(c)] = true
 		}
 	}
@@ -53,7 +53,7 @@ func envSiteDirs(envDir, pythonDirName string) []string {
 		found = append(found, winSite)
 	}
 	for _, lib := range []string{"lib", "lib64"} {
-		for _, child := range childDirs(filepath.Join(envDir, lib), "python", true) {
+		for _, child := range childDirs(nil, filepath.Join(envDir, lib), "python", true) {
 			if pythonDirName != "" && filepath.Base(child) != pythonDirName {
 				continue
 			}
@@ -321,7 +321,7 @@ func collectExtraDir(ctx context.Context, p string, llamaPaths, omlxPaths *[]str
 			}
 		}
 	}
-	for _, child := range childDirs(p, "", true) {
+	for _, child := range childDirs(ctx, p, "", true) {
 		if ctxCancelled(ctx) {
 			return
 		}

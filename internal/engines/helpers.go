@@ -88,7 +88,7 @@ func ctxCancelled(ctx context.Context) bool {
 }
 
 func isRawPathSep(b byte) bool {
-	return b == '/' || b == '\\'
+	return os.IsPathSeparator(b)
 }
 
 // splitParentBaseRaw splits the last path component without calling filepath.Clean,
@@ -189,27 +189,34 @@ func isUsableBinary(p, system string) bool {
 	return info.Mode().Perm()&0o111 != 0
 }
 
-func childDirs(parent, prefix string, followSymlinks bool) []string {
-	if !isDir(parent) || (!followSymlinks && isSymlink(parent)) {
+func childDirs(ctx context.Context, parent, prefix string, followSymlinks bool) []string {
+	if ctxCancelled(ctx) || !isDir(parent) || (!followSymlinks && isSymlink(parent)) {
 		return nil
 	}
 	entries, err := os.ReadDir(parent)
-	if err != nil {
+	if err != nil || ctxCancelled(ctx) {
 		return nil
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
+		if ctxCancelled(ctx) {
+			return nil
+		}
 		name := entry.Name()
 		if prefix != "" && !strings.HasPrefix(strings.ToLower(name), prefix) {
 			continue
 		}
+		typ := entry.Type()
+		if typ.IsRegular() {
+			continue
+		}
 		full := filepath.Join(parent, name)
 		if followSymlinks {
-			if !isDir(full) {
+			if !entry.IsDir() && !isDir(full) {
 				continue
 			}
 		} else {
-			if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			if typ&os.ModeSymlink != 0 || !entry.IsDir() {
 				continue
 			}
 		}

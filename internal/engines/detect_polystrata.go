@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"inferyard/internal/config"
+	"inferyard/internal/evidence"
 )
 
 const maxBuildJSONBytes = 64 * 1024
@@ -55,6 +56,9 @@ func normalizePolystrataRoot(dir string) string {
 }
 
 func isPolystrataPythonEnv(dir, system string) bool {
+	if res, ok := safeResolve(dir); ok {
+		dir = res
+	}
 	return isRegularFile(filepath.Join(dir, "pyvenv.cfg")) ||
 		isDir(filepath.Join(dir, "conda-meta")) ||
 		pickVenvPython(dir, "", system, false, true) != ""
@@ -62,19 +66,24 @@ func isPolystrataPythonEnv(dir, system string) bool {
 
 func inferPolystrataRoot(executable, system string) string {
 	parentRaw, baseName := splitParentBaseRaw(executable)
-	parent, ok := safeResolve(parentRaw)
+	if parentRaw == "" {
+		return ""
+	}
+	venvDirRaw, parentBase := splitParentBaseRaw(parentRaw)
+	var candRaw string
+	if parentBase == "python" && strings.EqualFold(baseName, "python.exe") {
+		candRaw = venvDirRaw
+	} else if (parentBase == "bin" || parentBase == "Scripts") && isPolystrataPythonEnv(venvDirRaw, system) {
+		candRaw, _ = splitParentBaseRaw(venvDirRaw)
+	}
+	if candRaw == "" {
+		return ""
+	}
+	resolvedCand, ok := safeResolve(candRaw)
 	if !ok {
 		return ""
 	}
-	var cand string
-	if filepath.Base(parent) == "python" && strings.EqualFold(baseName, "python.exe") {
-		cand = normalizePolystrataRoot(filepath.Dir(parent))
-	} else {
-		venvDir := filepath.Dir(parent)
-		if base := filepath.Base(parent); (base == "bin" || base == "Scripts") && isPolystrataPythonEnv(venvDir, system) {
-			cand = normalizePolystrataRoot(filepath.Dir(venvDir))
-		}
-	}
+	cand := normalizePolystrataRoot(resolvedCand)
 	if cand != "" && isPolystrataRoot(cand) {
 		if res, ok := safeResolve(cand); ok {
 			return res
@@ -93,11 +102,14 @@ func polystrataRuntimeRoots(root, executable, system string) []string {
 	}
 	venvCands := []string{}
 	if executable != "" {
-		venvCands = append(venvCands, filepath.Dir(filepath.Dir(executable)))
+		parentRaw, _ := splitParentBaseRaw(executable)
+		if venvRaw, _ := splitParentBaseRaw(parentRaw); venvRaw != "" {
+			venvCands = append(venvCands, venvRaw)
+		}
 	}
 	venvCands = append(venvCands, filepath.Join(root, ".venv"), filepath.Join(root, "terminal", ".venv"))
 	for _, vc := range venvCands {
-		if isRegularFile(filepath.Join(vc, "pyvenv.cfg")) {
+		if isRegularFile(evidence.JoinRaw(vc, "pyvenv.cfg")) {
 			dirs = append(dirs, vc)
 			break
 		}
@@ -118,7 +130,8 @@ func polystrataRuntimeRoots(root, executable, system string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(dirs))
 	for _, item := range dirs {
-		if !isDir(item) || isSymlink(item) || isSymlink(filepath.Dir(item)) {
+		itemParentRaw, _ := splitParentBaseRaw(item)
+		if !isDir(item) || isSymlink(item) || isSymlink(itemParentRaw) {
 			continue
 		}
 		if target, ok := safeResolve(item); ok && !seen[target] {
@@ -232,7 +245,7 @@ func polystrataModelConfigs(root, dataDir string) []string {
 		modelsSub := filepath.Join(dataDir, "models")
 		if isDir(modelsSub) {
 			searchDirs = append(searchDirs, modelsSub)
-			searchDirs = append(searchDirs, childDirs(modelsSub, "", false)...)
+			searchDirs = append(searchDirs, childDirs(nil, modelsSub, "", false)...)
 		}
 	}
 	seen := map[string]bool{}
@@ -367,7 +380,11 @@ func collectPolystrataTargets(ctx context.Context, extraPaths []string, home, cw
 				targets = append(targets, polystrataTarget{root: normalizePolystrataRoot(parentResolved)})
 			case strings.HasPrefix(name, "python"):
 				preserved := filepath.Join(parentResolved, baseName)
-				if inferred := inferPolystrataRoot(preserved, sys); inferred != "" {
+				inferred := inferPolystrataRoot(raw, sys)
+				if inferred == "" {
+					inferred = inferPolystrataRoot(preserved, sys)
+				}
+				if inferred != "" {
 					targets = append(targets, polystrataTarget{root: inferred, preferred: preserved})
 				}
 			}
@@ -379,7 +396,7 @@ func collectPolystrataTargets(ctx context.Context, extraPaths []string, home, cw
 			if normDir := normalizePolystrataRoot(dirResolved); isPolystrataRoot(normDir) {
 				targets = append(targets, polystrataTarget{root: normDir})
 			} else {
-				for _, rawChild := range childDirs(dirResolved, "", true) {
+				for _, rawChild := range childDirs(ctx, dirResolved, "", true) {
 					if ctxCancelled(ctx) {
 						return nil
 					}
@@ -401,7 +418,7 @@ func collectPolystrataTargets(ctx context.Context, extraPaths []string, home, cw
 		if ctxCancelled(ctx) {
 			return nil
 		}
-		for _, child := range childDirs(scan.parent, scan.prefix, true) {
+		for _, child := range childDirs(ctx, scan.parent, scan.prefix, true) {
 			if ctxCancelled(ctx) {
 				return nil
 			}

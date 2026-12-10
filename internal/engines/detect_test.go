@@ -206,19 +206,43 @@ func TestDetectIncludeSystemSitePackagesAndDuplicatePyvenvReject(t *testing.T) {
 }
 
 func TestSplitParentBaseRaw(t *testing.T) {
-	for _, tc := range []struct{ in, wantParent, wantBase string }{
+	cases := []struct{ in, wantParent, wantBase string }{
 		{"/tmp/x/active/../foo.json", "/tmp/x/active/..", "foo.json"},
 		{"/tmp/x/active/../foo.json///", "/tmp/x/active/..", "foo.json"},
 		{"/tmp/x/active/..///foo.json", "/tmp/x/active/..", "foo.json"},
 		{"/foo.json", "/", "foo.json"},
 		{"/", "/", ""},
 		{"foo.json", ".", "foo.json"},
-		{`C:\x\active\..\foo.json`, `C:\x\active\..`, "foo.json"},
-		{`C:\x\active\..\foo.json\\`, `C:\x\active\..`, "foo.json"},
-	} {
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases,
+			struct{ in, wantParent, wantBase string }{`C:\x\active\..\foo.json`, `C:\x\active\..`, "foo.json"},
+			struct{ in, wantParent, wantBase string }{`C:\x\active\..\foo.json\\`, `C:\x\active\..`, "foo.json"},
+		)
+	} else {
+		cases = append(cases,
+			struct{ in, wantParent, wantBase string }{`lab\run.json`, ".", `lab\run.json`},
+			struct{ in, wantParent, wantBase string }{`/tmp/lab\run.json`, "/tmp", `lab\run.json`},
+		)
+	}
+	for _, tc := range cases {
 		if p, b := splitParentBaseRaw(tc.in); p != tc.wantParent || b != tc.wantBase {
 			t.Errorf("splitParentBaseRaw(%q) = (%q, %q), want (%q, %q)", tc.in, p, b, tc.wantParent, tc.wantBase)
 		}
+	}
+}
+
+func TestChildDirsHonorsCancellation(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.Mkdir(filepath.Join(dir, "sub-a"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "file-a"), []byte("x"), 0o600)
+	if got := childDirs(context.Background(), dir, "", true); len(got) != 1 || filepath.Base(got[0]) != "sub-a" {
+		t.Fatalf("expected [sub-a], got %v", got)
+	}
+	cCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := childDirs(cCtx, dir, "", true); len(got) != 0 {
+		t.Fatalf("expected nil/empty childDirs on cancelled ctx, got %v", got)
 	}
 }
 

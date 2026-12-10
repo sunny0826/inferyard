@@ -300,3 +300,74 @@ func TestW2bEngineSymlinkDotDotCLIParity(t *testing.T) {
 		t.Errorf("expected details.out %q in Go output: %s", wantGoFile, gInitOut)
 	}
 }
+
+func TestW2bEngineSharedVenvAndBackslashOutCLIParity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shared symlink venv and literal backslash filename test")
+	}
+	root := repoRoot(t)
+	goBin := buildGoCLI(t, root)
+	tmp := canonicalTempDir(t)
+	env := w2bEnvWithOverrides(map[string]string{
+		"INFERYARD_NO_DAEMON": "1",
+		"HOME":                filepath.Join(tmp, "home"),
+	})
+
+	// 1. PolyStrata distribution with .venv symlinked to a shared venv.
+	sharedVenv := filepath.Join(tmp, "shared-venv")
+	_ = os.MkdirAll(filepath.Join(sharedVenv, "bin"), 0o755)
+	_ = os.WriteFile(filepath.Join(sharedVenv, "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(sharedVenv, "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+
+	dist := filepath.Join(tmp, "polystrata-dist")
+	_ = os.MkdirAll(filepath.Join(dist, "serve"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dist, "engine-poly"), 0o755)
+	_ = os.WriteFile(filepath.Join(dist, "serve", "server.py"), []byte("# server\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dist, "setup.py"), []byte("# setup\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dist, "engine-poly", "strata-poly"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	if err := os.Symlink(sharedVenv, filepath.Join(dist, ".venv")); err != nil {
+		t.Fatalf("symlink .venv: %v", err)
+	}
+	polyExe := filepath.Join(dist, ".venv", "bin", "python")
+	goPolyOut := filepath.Join(tmp, "go-poly.json")
+	pyPolyOut := filepath.Join(tmp, "py-poly.json")
+	gCode, gOut, gErr := runCLI(t, root, env, goBin,
+		"engine", "init-installation", "--family", "polystrata", "--executable", polyExe, "--out", goPolyOut,
+	)
+	pCode, pOut, pErr := runW2bPythonCLI(t, root, env,
+		"engine", "init-installation", "--family", "polystrata", "--executable", polyExe, "--out", pyPolyOut,
+	)
+	if gCode != 0 || pCode != 0 {
+		t.Fatalf("shared venv polystrata codes: go=%d (%s) py=%d (%s)", gCode, gErr, pCode, pErr)
+	}
+	if normalizeInitOut(t, "go shared poly", gOut) != normalizeInitOut(t, "py shared poly", pOut) {
+		t.Errorf("shared venv polystrata mismatch:\nGO: %s\nPY: %s", gOut, pOut)
+	}
+	if !strings.Contains(string(gOut), `"working_directory":"`+dist+`"`) {
+		t.Errorf("expected working_directory=%q in output: %s", dist, gOut)
+	}
+
+	// 2. POSIX literal backslash filename (lab\run.json) must not split into lab/run.json.
+	llamaPath := filepath.Join(tmp, "llama-server")
+	_ = os.WriteFile(llamaPath, []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	goBS := filepath.Join(tmp, `lab\go-run.json`)
+	pyBS := filepath.Join(tmp, `lab\py-run.json`)
+	gbCode, gbOut, gbErr := runCLI(t, root, env, goBin,
+		"engine", "init-installation", "--family", "llama-cpp", "--executable", llamaPath, "--out", goBS,
+	)
+	pbCode, pbOut, pbErr := runW2bPythonCLI(t, root, env,
+		"engine", "init-installation", "--family", "llama-cpp", "--executable", llamaPath, "--out", pyBS,
+	)
+	if gbCode != 0 || pbCode != 0 {
+		t.Fatalf("backslash out codes: go=%d (%s) py=%d (%s)", gbCode, gbErr, pbCode, pbErr)
+	}
+	if normalizeInitOut(t, "go backslash", gbOut) != normalizeInitOut(t, "py backslash", pbOut) {
+		t.Errorf("backslash out mismatch:\nGO: %s\nPY: %s", gbOut, pbOut)
+	}
+	if _, err := os.Lstat(goBS); err != nil {
+		t.Fatalf("expected literal backslash file %q: %v", goBS, err)
+	}
+	if _, err := os.Lstat(filepath.Join(tmp, "lab")); !os.IsNotExist(err) {
+		t.Fatalf("must not create directory %q on POSIX", filepath.Join(tmp, "lab"))
+	}
+}
