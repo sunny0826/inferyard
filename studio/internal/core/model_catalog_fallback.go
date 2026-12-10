@@ -186,6 +186,7 @@ func convertCatalogEvidence(in *catalog.RawEvidence) *inferyard.ModelCatalogEvid
 		Engine:        in.Engine,
 		Backends:      in.Backends,
 		Suite:         in.Suite,
+		ReasoningMode: in.ReasoningMode,
 		BundleVersion: in.BundleVersion,
 		ScorerVersion: in.ScorerVersion,
 		Passed:        in.Passed,

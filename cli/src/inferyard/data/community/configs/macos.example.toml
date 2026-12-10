@@ -42,7 +42,7 @@ presence_penalty = 1.5
 repeat_penalty = 1.0
 stop = []
 [conditions]
-context_size = 4096
+context_size = 8192
 threads = 1
 threads_batch = 1
 slots = 1

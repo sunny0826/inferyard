@@ -429,3 +429,43 @@ def test_formal_server_splits_reasoning_content_for_stream_and_nonstream():
                     content.append(delta["content"])
         assert "".join(reasoning) == "plan hard"
         assert "".join(content) == "42"
+
+
+def test_thinking_spec_requires_trailing_start_tag_and_ignores_user_mentions():
+    def _spec(tags, decoded_tail):
+        backend = formal.MLXBackend.__new__(formal.MLXBackend)
+        backend._thinking = tags
+        backend.tokenizer = SimpleNamespace(decode=lambda _ids, **_kw: decoded_tail)
+        return backend.thinking_spec([1, 2, 3])
+
+    assert _spec(("<think>", "</think>"), "<|im_start|>assistant\n<think>\n") == ("<think>", "</think>", True)
+    assert _spec(("<think>", "</think>"), "What is <think>?<|im_end|>\n<|im_start|>assistant\n") == ("<think>", "</think>", False)
+    assert _spec(("<|channel>thought", "<channel|>"), "<|turn>model\n<|channel>thought\n") == ("<|channel>thought", "<channel|>", True)
+    assert _spec(("<|channel>thought", "<channel|>"), "<|turn>model\n<|channel>thought\n<channel|>") == ("<|channel>thought", "<channel|>", False)
+
+    def produce(_prompt, _tokens):
+        yield response("A tag.", finish="stop", count=2)
+
+    backend = SyntheticBackend(produce=produce)
+    backend._thinking = ("<think>", "</think>")
+    backend.tokenizer = SimpleNamespace(decode=lambda _ids, **_kw: "What is <think>?<|im_end|>\n<|im_start|>assistant\n")
+    backend.prepare_prompt = lambda _prompt, _tokens, **_kw: [1, 2, 3]
+    backend.thinking_spec = lambda prompt: formal.MLXBackend.thinking_spec(backend, prompt)
+    with server(backend) as inst:
+        status, raw = request(inst, "POST", "/v1/chat/completions", payload(stream=False))
+        assert status == 200
+        msg = json.loads(raw)["choices"][0]["message"]
+        assert msg["content"] == "A tag."
+        assert not msg.get("reasoning_content")
+
+        status, raw = request(inst, "POST", "/v1/chat/completions", payload(stream=True))
+        assert status == 200
+        reasoning, content = [], []
+        for line in raw.decode().splitlines():
+            if not line.startswith("data: ") or line == "data: [DONE]":
+                continue
+            delta = json.loads(line[6:])["choices"][0]["delta"] if json.loads(line[6:])["choices"] else {}
+            reasoning.append(delta.get("reasoning_content", ""))
+            content.append(delta.get("content", ""))
+        assert "".join(reasoning) == ""
+        assert "".join(content) == "A tag."

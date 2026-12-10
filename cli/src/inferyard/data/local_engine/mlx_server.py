@@ -207,7 +207,7 @@ class MLXBackend(legacy.MLXBackend):
             except TypeError:
                 tail = self.tokenizer.decode(tail_ids)
             if isinstance(tail, str):
-                initial_reasoning = tail.rfind(start_tag) > tail.rfind(end_tag)
+                initial_reasoning = tail.rstrip().endswith(start_tag)
         return start_tag, end_tag, initial_reasoning
 
     def prepare_prompt(self, prompt: str | list[int], max_tokens: int, *, enable_thinking: bool | None = None) -> list[int]:

@@ -109,19 +109,28 @@ func TestModelCatalogForHardwareUsesPureGoWithoutCLI(t *testing.T) {
 		t.Fatalf("unexpected bundled snapshot: source=%q backend=%q families=%d", snap.SourceKind, snap.Hardware.Backend, len(snap.Families))
 	}
 	foundQwen4MLX := false
+	seenOn, seenOff := false, false
 	for _, fam := range snap.Families {
-		if fam.ID != "qwen4-35b-a3b" {
-			continue
-		}
 		for _, v := range fam.Variants {
-			if v.Engine == "mlx-lm" {
+			if fam.ID == "qwen4-35b-a3b" && v.Engine == "mlx-lm" {
 				foundQwen4MLX = true
-				break
+			}
+			if v.ID == "model-qwen3.8-27b-mlx-6bit" {
+				if v.Evidence == nil || v.Evidence.ReasoningMode != "on" {
+					t.Fatalf("expected reasoning_mode=on on %s, got %+v", v.ID, v.Evidence)
+				}
+				seenOn = true
+			}
+			if v.ID == "model-qwen3-0.6b-q8" {
+				if v.Evidence == nil || v.Evidence.ReasoningMode != "off" {
+					t.Fatalf("expected reasoning_mode=off on %s, got %+v", v.ID, v.Evidence)
+				}
+				seenOff = true
 			}
 		}
 	}
-	if !foundQwen4MLX {
-		t.Fatal("expected bundled Go catalog evaluation to include qwen4-35b-a3b mlx-lm variant")
+	if !foundQwen4MLX || !seenOn || !seenOff {
+		t.Fatalf("expected qwen4-35b-a3b mlx-lm (%v), reasoning_mode=on (%v), and reasoning_mode=off (%v)", foundQwen4MLX, seenOn, seenOff)
 	}
 }
 
