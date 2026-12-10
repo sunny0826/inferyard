@@ -184,6 +184,19 @@ class _FramedProgressWriter(io.TextIOBase):
             self._target.flush()
 
 
+def _preparation_error_payload(exc: PreparationError) -> JSONRecord:
+    payload: JSONRecord = {"code": exc.reason, "message": exc.reason}
+    if isinstance(exc.details, dict):
+        safe_details: JSONRecord = {}
+        for key in ("failure_stage", "failure_cause"):
+            val = exc.details.get(key)
+            if isinstance(val, str) and val:
+                safe_details[key] = val
+        if safe_details:
+            payload["details"] = safe_details
+    return payload
+
+
 def _worker() -> None:
     request = json.load(sys.stdin.buffer)
     params, destination = request["params"], Path(request["destination"])
@@ -202,7 +215,7 @@ def _worker() -> None:
         progress_writer.flush()
         response: JSONRecord = {"result": {"bytes": details.get("bytes")}}
     except PreparationError as exc:
-        response = {"error": {"code": exc.reason, "message": exc.reason}}
+        response = {"error": _preparation_error_payload(exc)}
     except RPCError as exc:
         response = {"error": {"code": exc.code, "message": exc.message}}
     except (OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError) as exc:

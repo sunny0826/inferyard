@@ -179,6 +179,15 @@ func isHuggingFaceOnlyVariant(v inferyard.ModelCatalogVariant) bool {
 		isHuggingFaceURL(v.URL)
 }
 
+func lookupCatalogModelEntry(urls ...string) (core.CatalogEntry, bool) {
+	for _, raw := range urls {
+		if entry, ok := core.CatalogEntryByURL(raw); ok {
+			return entry, true
+		}
+	}
+	return core.CatalogEntry{}, false
+}
+
 func modelDownloadSourceState(task core.DownloadTask) (fromHF, hfOnly, hasModelScopeMirror bool) {
 	if task.Kind != "model" {
 		return false, false, false
@@ -186,17 +195,12 @@ func modelDownloadSourceState(task core.DownloadTask) (fromHF, hfOnly, hasModelS
 	if !isHuggingFaceURL(task.SourceUrl) && !isHuggingFaceURL(task.RequestedSourceUrl) {
 		return false, false, false
 	}
-	if entry, ok := core.CatalogEntryByURL(task.SourceUrl); ok {
-		if entry.Format == "strata_pack" || strings.TrimSpace(entry.MirrorURL) != "" {
-			return true, false, true
-		}
-		return true, true, false
+	entry, ok := lookupCatalogModelEntry(task.SourceUrl, task.RequestedSourceUrl)
+	if !ok {
+		return true, false, false
 	}
-	if entry, ok := core.CatalogEntryByURL(task.RequestedSourceUrl); ok {
-		if entry.Format == "strata_pack" || strings.TrimSpace(entry.MirrorURL) != "" {
-			return true, false, true
-		}
-		return true, true, false
+	if entry.Format == "strata_pack" || strings.TrimSpace(entry.MirrorURL) != "" {
+		return true, false, true
 	}
 	return true, true, false
 }
@@ -230,7 +234,7 @@ func modelDownloadSourceHint(task core.DownloadTask, proxyConfigured bool) strin
 	if hasMirror {
 		return l10n.TR("downloads.model.hf_mirror_hint")
 	}
-	return ""
+	return l10n.TR(pick(proxyConfigured, "downloads.model.hf_proxy_hint.configured", "downloads.model.hf_proxy_hint.unconfigured"))
 }
 
 func remoteModelDownloadHFOnlyHint(dl core.RemoteDownloadTask) string {
@@ -240,10 +244,9 @@ func remoteModelDownloadHFOnlyHint(dl core.RemoteDownloadTask) string {
 	if dl.Source != core.DownloadSourceHuggingFace && !isHuggingFaceURL(dl.SourceURL) {
 		return ""
 	}
-	if entry, ok := core.CatalogEntryByURL(dl.SourceURL); ok {
-		if entry.Format == "strata_pack" || strings.TrimSpace(entry.MirrorURL) != "" {
-			return ""
-		}
+	entry, ok := core.CatalogEntryByURL(dl.SourceURL)
+	if !ok || !isHuggingFaceOnlyCatalogEntry(entry) {
+		return ""
 	}
 	return l10n.TR("downloads.model.hf_only_remote_hint")
 }

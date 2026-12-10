@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -181,17 +182,53 @@ func TestHuggingFaceOnlyModelNoticesAndFailureGuidance(t *testing.T) {
 		t.Fatalf("ModelScope task should not emit HF hint, got %q", got)
 	}
 
-	// 5. Remote HF-only timeout shows remote HF-only hint; mirrored or ModelScope remote download does not.
+	// 5. Unmatched custom HF URL (e.g. /resolve/...?download=true or non-catalog URL) must NOT claim "no ModelScope mirror" or render the HF-only badge.
+	customHFURL := strings.Replace(mirroredEntry.URL, "/blob/", "/resolve/", 1) + "?download=true"
+	customTask := sDL.downloads[0]
+	customTask.TaskId = "dl-custom-hf"
+	customTask.SourceUrl = customHFURL
+	customTask.RequestedSourceUrl = ""
+	if got := modelDownloadSourceHint(customTask, false); got != l10n.TR("downloads.model.hf_proxy_hint.unconfigured") {
+		t.Fatalf("custom HF unconfigured hint = %q, want neutral HF proxy hint", got)
+	}
+	if got := modelDownloadSourceHint(customTask, true); got != l10n.TR("downloads.model.hf_proxy_hint.configured") {
+		t.Fatalf("custom HF configured hint = %q, want neutral HF configured proxy hint", got)
+	}
+	sCustom := readyState("models")
+	sCustom.downloads = []core.DownloadTask{customTask}
+	ttCustom := testUI(sCustom.view, 1280, 960)
+	ttCustom.Frame()
+	settleMotion(ttCustom)
+	if _, leakedBadge := ttCustom.Find(l10n.TR("models.catalog.hf_only_badge")); leakedBadge {
+		t.Fatal("unmatched custom HF URL must not render confirmed HF-only badge")
+	}
+
+	// 6. Remote HF-only timeout using exact Python worker JSON error frame emits remote HF-only hint; mirrored or unmatched custom URL does not.
+	var workerErr core.ApiError
+	if err := json.Unmarshal(
+		[]byte(`{"code":"model_acquire_incomplete","message":"model_acquire_incomplete","details":{"failure_stage":"download_open","failure_cause":"network_timeout"}}`),
+		&workerErr,
+	); err != nil {
+		t.Fatalf("unmarshal worker error frame: %v", err)
+	}
 	remoteHFOnly := core.RemoteDownloadTask{
 		TaskID: "r-1", Kind: "model", Source: core.DownloadSourceHuggingFace, SourceURL: hfOnlyEntry.URL,
-		State: "failed", Error: &core.ApiError{Code: "download_failed", Details: map[string]any{"failure_cause": "network_timeout"}},
+		State: "failed", Error: &workerErr,
 	}
 	if got := remoteModelDownloadHFOnlyHint(remoteHFOnly); got != l10n.TR("downloads.model.hf_only_remote_hint") {
 		t.Fatalf("remote HF-only hint = %q", got)
+	}
+	if errText := remoteDownloadErrorText(remoteHFOnly.Error); !strings.Contains(errText, l10n.TR("err.network_timeout")) {
+		t.Fatalf("remoteDownloadErrorText from worker frame missing network_timeout: %q", errText)
 	}
 	remoteMirrored := remoteHFOnly
 	remoteMirrored.SourceURL = mirroredEntry.URL
 	if got := remoteModelDownloadHFOnlyHint(remoteMirrored); got != "" {
 		t.Fatalf("remote mirrored task should not emit HF-only hint, got %q", got)
+	}
+	remoteCustom := remoteHFOnly
+	remoteCustom.SourceURL = customHFURL
+	if got := remoteModelDownloadHFOnlyHint(remoteCustom); got != "" {
+		t.Fatalf("remote unmatched custom HF URL should not claim no ModelScope mirror, got %q", got)
 	}
 }

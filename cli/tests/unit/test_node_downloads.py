@@ -90,6 +90,27 @@ def test_worker_downloads_model_and_engine_and_frames_progress(tmp_path, monkeyp
             tmp_path / "models" / "missing",
         )
         assert miss_frames[-1]["error"]["code"] == "model_acquire_incomplete"
+        assert miss_frames[-1]["error"]["details"] == {
+            "failure_stage": "download_open",
+            "failure_cause": "not_found",
+        }
+
+    def timeout_upstream(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("connect timed out")
+
+    import inferyard.provisioning.parallel_range as pr_mod
+
+    monkeypatch.setattr(pr_mod._rw, "MAX_CHUNK_RETRIES", 0)
+    with httpx.Client(transport=httpx.MockTransport(timeout_upstream)) as timeout_client:
+        monkeypatch.setattr(
+            download_manager, "acquire", lambda *a, **kw: acquire(*a, client=timeout_client, **kw)
+        )
+        timeout_frames = _invoke_worker(monkeypatch, MODEL, tmp_path / "models" / "timed-out")
+    assert timeout_frames[-1]["error"] == {
+        "code": "model_acquire_incomplete",
+        "message": "model_acquire_incomplete",
+        "details": {"failure_stage": "download_open", "failure_cause": "network_timeout"},
+    }
 
 
 def test_worker_managed_venv_install_emits_progress_and_writes_installation(tmp_path, monkeypatch):

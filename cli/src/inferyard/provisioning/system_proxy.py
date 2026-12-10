@@ -273,7 +273,7 @@ def _bracketed_ipv6_mount_patterns(token: str) -> tuple[str, ...]:
     return ()
 
 
-def _normalize_mount_host(host_lower: str) -> str | None:
+def _normalize_mount_host(host_lower: str, *, exact_bare_host: bool = False) -> str | None:
     if _is_ipv4_or_localhost(host_lower):
         return host_lower
     if host_lower.startswith("*."):
@@ -284,7 +284,7 @@ def _normalize_mount_host(host_lower: str) -> str | None:
     if host_lower.startswith("."):
         sub = host_lower[1:]
         return f"*.{sub}" if (sub and not sub.startswith(".")) else None
-    return f"*{host_lower}"
+    return host_lower if exact_bare_host else f"*{host_lower}"
 
 
 def _is_safe_mount_token(token: str) -> bool:
@@ -299,7 +299,7 @@ def _bare_ipv6_mount_patterns(token: str) -> tuple[str, ...]:
         return ()
 
 
-def _token_to_mount_patterns(token: str) -> tuple[str, ...]:
+def _token_to_mount_patterns(token: str, *, exact_bare_host: bool = False) -> tuple[str, ...]:
     if not _is_safe_mount_token(token):
         return ()
     if token.startswith("["):
@@ -309,8 +309,23 @@ def _token_to_mount_patterns(token: str) -> tuple[str, ...]:
     host_part, sep, port_part = token.partition(":")
     if (sep and not _valid_port(port_part)) or not (host_lower := host_part.lower()):
         return ()
-    pattern_host = _normalize_mount_host(host_lower)
+    pattern_host = _normalize_mount_host(host_lower, exact_bare_host=exact_bare_host)
     return _expand_port_patterns(pattern_host, port_part if sep else "") if pattern_host is not None else ()
+
+
+def _append_mount_tokens(
+    mounts: dict[str, None], tokens: list[str], *, exact_bare_host: bool = False
+) -> bool:
+    for token in tokens:
+        if token == "*":
+            return True
+        if token.lower() == "<local>":
+            for host in ("localhost", "127.0.0.1", "[::1]"):
+                mounts[f"all://{host}"] = None
+            continue
+        for pattern in _token_to_mount_patterns(token, exact_bare_host=exact_bare_host):
+            mounts[pattern] = None
+    return False
 
 
 def parse_no_proxy_mounts(
@@ -323,15 +338,11 @@ def parse_no_proxy_mounts(
     if env.get("INFERYARD_NO_SYSTEM_PROXY", "").strip().lower() in ("1", "true", "yes"):
         return False, {}
     mounts: dict[str, None] = {}
-    for token in _no_proxy_tokens(env, windows_override_reader(), darwin_exceptions_reader()):
-        if token == "*":
-            return True, {}
-        if token.lower() == "<local>":
-            for host in ("localhost", "127.0.0.1", "[::1]"):
-                mounts[f"all://{host}"] = None
-            continue
-        for pattern in _token_to_mount_patterns(token):
-            mounts[pattern] = None
+    env_and_win = _no_proxy_tokens(env, windows_override_reader(), None)
+    if _append_mount_tokens(mounts, env_and_win):
+        return True, {}
+    if _append_mount_tokens(mounts, darwin_exceptions_reader(), exact_bare_host=True):
+        return True, {}
     return False, mounts
 
 
@@ -370,6 +381,46 @@ def detect_system_proxy_origin(
         if candidate is not None and reachability_probe(candidate):
             return candidate
     return None
+
+
+def _resolve_os_proxy_with_mounts(
+    validator: Callable[[str | None], str | None],
+    env_mounts: dict[str, None],
+    reachability_probe: Callable[[str], bool],
+) -> tuple[str | None, dict[str, None]]:
+    win_proxy = read_windows_registry_proxy(validator)
+    if win_proxy is not None and reachability_probe(win_proxy):
+        mounts = dict(env_mounts)
+        win_override = read_windows_proxy_override()
+        win_tokens = [item.strip() for item in win_override.split(";") if item.strip()] if win_override else []
+        if _append_mount_tokens(mounts, win_tokens):
+            return None, {}
+        return win_proxy, mounts
+    mac_proxy, mac_exceptions = parse_darwin_scutil_proxy(_query_darwin_scutil_proxy(), validator)
+    if mac_proxy is not None and reachability_probe(mac_proxy):
+        mounts = dict(env_mounts)
+        if _append_mount_tokens(mounts, mac_exceptions, exact_bare_host=True):
+            return None, {}
+        return mac_proxy, mounts
+    return None, {}
+
+
+def resolve_system_proxy_config(
+    validator: Callable[[str | None], str | None], *,
+    environ: Mapping[str, str] | None = None,
+    reachability_probe: Callable[[str], bool] = is_proxy_reachable,
+) -> tuple[str | None, dict[str, None]]:
+    """Select the active proxy source and attach only its matching bypass mounts."""
+    env = os.environ if environ is None else environ
+    if env.get("INFERYARD_NO_SYSTEM_PROXY", "").strip().lower() in ("1", "true", "yes"):
+        return None, {}
+    env_mounts: dict[str, None] = {}
+    if _append_mount_tokens(env_mounts, _no_proxy_tokens(env, None, None)):
+        return None, {}
+    env_proxy = read_env_proxy(validator, env)
+    if env_proxy is not None and reachability_probe(env_proxy):
+        return env_proxy, env_mounts
+    return _resolve_os_proxy_with_mounts(validator, env_mounts, reachability_probe)
 
 
 def apply_subprocess_proxy_env(env: MutableMapping[str, str], proxy_origin: str | None) -> None:

@@ -91,6 +91,8 @@
   "downloads.model.hf_only_proxy_hint.configured": "该模型仅提供 Hugging Face 单源（暂无 ModelScope 镜像）。请检查「设置 → 下载代理」配置与代理连通性后重试。",
   "downloads.model.hf_only_proxy_hint.unconfigured": "该模型仅提供 Hugging Face 单源（暂无 ModelScope 镜像）。若当前网络无法直连 Hugging Face，请前往「设置 → 下载代理」配置代理后重试。",
   "downloads.model.hf_only_remote_hint": "该模型仅提供 Hugging Face 单源（暂无 ModelScope 镜像），请检查远端机器的网络或代理配置后重试。",
+  "downloads.model.hf_proxy_hint.configured": "从 Hugging Face 下载连接失败或超时，请检查「设置 → 下载代理」配置与代理连通性后重试。",
+  "downloads.model.hf_proxy_hint.unconfigured": "从 Hugging Face 下载连接失败或超时。若当前网络无法直连 Hugging Face，请前往「设置 → 下载代理」配置代理后重试。",
   "downloads.model.title_suffix.directory": "（目录模型）",
   "downloads.model.title_suffix.gguf": "（GGUF）",
   "downloads.model.title_suffix.ninfer": "（NInfer 容器）",

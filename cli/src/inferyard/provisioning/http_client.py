@@ -11,7 +11,9 @@ from inferyard.provisioning.preparation_io import (
     classify_httpx_error, classify_os_error, failure_details, PreparationError,
     validate_positive_timeout,
 )
-from inferyard.provisioning.system_proxy import detect_system_proxy_origin, parse_no_proxy_mounts
+from inferyard.provisioning.system_proxy import (
+    detect_system_proxy_origin, resolve_system_proxy_config,
+)
 
 Origin = tuple[str, str, int | None]
 
@@ -162,21 +164,22 @@ def open_http_client(
     if proxy_origin is not None or transport is not None:
         validated_proxy = validate_proxy_origin(proxy_origin)
     else:
-        bypass_all, no_proxy_mounts = parse_no_proxy_mounts()
-        validated_proxy = None if bypass_all else resolve_effective_proxy_origin(None)
+        validated_proxy, no_proxy_mounts = resolve_system_proxy_config(validate_proxy_origin)
     timeout = (
         timeout_factory(timeout_seconds)
         if timeout_factory is not None
         else _default_timeout(timeout_seconds)
     )
-    kwargs: dict[str, object] = {"trust_env": False, "follow_redirects": True, "timeout": timeout}
-    if validated_proxy is not None:
-        kwargs["proxy"] = validated_proxy
-        if no_proxy_mounts:
-            kwargs["mounts"] = no_proxy_mounts
+    event_hooks: dict[str, list[Callable[[httpx.Request], None]]] | None = None
     if auth_origin is not None:
         allowed = auth_origin if isinstance(auth_origin, tuple) else origin_of(auth_origin)
-        kwargs["event_hooks"] = {"request": [_strip_cross_origin_auth(allowed)]}
-    if transport is not None:
-        kwargs["transport"] = transport
-    return httpx.Client(**kwargs)
+        event_hooks = {"request": [_strip_cross_origin_auth(allowed)]}
+    return httpx.Client(
+        trust_env=False,
+        follow_redirects=True,
+        timeout=timeout,
+        proxy=validated_proxy,
+        mounts=no_proxy_mounts if (validated_proxy is not None and no_proxy_mounts) else None,
+        event_hooks=event_hooks,
+        transport=transport,
+    )
