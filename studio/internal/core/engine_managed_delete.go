@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -83,9 +84,12 @@ func (s *Service) stageUninstallManagedDirLocked(
 		_ = os.Rename(stagedDir, installDir)
 		return "", Err("internal_error")
 	}
-	if len(removeRaw) > 0 {
-		nextU := clone(u)
-		nextU.EngineInstallations = slices.DeleteFunc(slices.Clone(nextU.EngineInstallations), func(raw string) bool { return removeRaw[raw] })
+	nextU := clone(u)
+	prunedDefault := pruneDefaultEngines(&nextU, installDir)
+	if len(removeRaw) > 0 || prunedDefault {
+		if len(removeRaw) > 0 {
+			nextU.EngineInstallations = slices.DeleteFunc(slices.Clone(nextU.EngineInstallations), func(raw string) bool { return removeRaw[raw] })
+		}
 		if _, saveErr := s.saveSettings(nextU); saveErr != nil {
 			_ = os.Rename(stagedDir, installDir)
 			return "", saveErr
@@ -272,11 +276,11 @@ func managedStrataInstallDirResolver(u UserSettings, paths *BoundPaths, rawPath,
 }
 
 func (s *Service) deleteManagedVenvEngine(eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
-	return s.finishDeleteManagedDirEngine(s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedVenvScope, managedVenvInstallDirResolver))
+	return s.finishDeleteManagedDirEngine(s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedVenvScope, managedVenvInstallDirResolver, nil))
 }
 
 func (s *Service) deleteManagedStrataEngine(eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
-	return s.finishDeleteManagedDirEngine(s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedStrataScope, managedStrataInstallDirResolver))
+	return s.finishDeleteManagedDirEngine(s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedStrataScope, managedStrataInstallDirResolver, nil))
 }
 
 func (s *Service) finishDeleteManagedDirEngine(failure *ApiError) *ApiError {
@@ -288,12 +292,35 @@ func (s *Service) finishDeleteManagedDirEngine(failure *ApiError) *ApiError {
 	return failure
 }
 
+func (s *Service) replacedEngineBusyFn(replaced *replacedEngineTarget) func() bool {
+	if replaced == nil {
+		return nil
+	}
+	return func() bool {
+		return s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 ||
+			s.deletingAssets > 0 || s.isEngineActiveLocked(replaced.name, replaced.entry) || s.isEngineDirInUseLocked(replaced.dir)
+	}
+}
+
+func collectInstallationsWithinDir(installations []string, installDir string) map[string]bool {
+	removeRaw := map[string]bool{}
+	for _, rawInst := range installations {
+		if canon, err := canonical(rawInst); err == nil && pathWithinDirSameFS(installDir, canon) {
+			removeRaw[rawInst] = true
+		}
+	}
+	return removeRaw
+}
+
 func (s *Service) runDeleteManagedDirEngine(
-	eng EngineAsset, expectedTarget, expectedFP, scope string, resolve managedInstallDirResolver,
+	eng EngineAsset, expectedTarget, expectedFP, scope string, resolve managedInstallDirResolver, replaced *replacedEngineTarget,
 ) *ApiError {
 	rawPath := s.findAssetRawPath("engine", eng.Name, eng.Path)
+	if replaced != nil {
+		rawPath = cmp.Or(entryRawOrPath(replaced.entry), rawPath)
+	}
 	s.settingsMu.Lock()
-	u, paths, done, busyErr := s.beginAssetDelete(nil)
+	u, paths, done, busyErr := s.beginAssetDelete(s.replacedEngineBusyFn(replaced))
 	if busyErr != nil {
 		s.settingsMu.Unlock()
 		return busyErr
@@ -309,13 +336,7 @@ func (s *Service) runDeleteManagedDirEngine(
 		s.settingsMu.Unlock()
 		return deleteTargetChangedError()
 	}
-	removeRaw := map[string]bool{}
-	for _, rawInst := range u.EngineInstallations {
-		if canon, err := canonical(rawInst); err == nil && pathWithinDirSameFS(installDir, canon) {
-			removeRaw[rawInst] = true
-		}
-	}
-	stagedDir, stageErr := s.stageUninstallManagedDirLocked(u, installDir, removeRaw, false)
+	stagedDir, stageErr := s.stageUninstallManagedDirLocked(u, installDir, collectInstallationsWithinDir(u.EngineInstallations, installDir), false)
 	s.settingsMu.Unlock()
 	if stageErr != nil {
 		return stageErr

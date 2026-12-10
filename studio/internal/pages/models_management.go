@@ -228,46 +228,6 @@ func engineEligibilityBadgeMinWidth(c *ui.Context) float32 {
 		tr(c, "engine.badge.eligible"), tr(c, "engine.badge.checking"), tr(c, "common.unavailable"), tr(c, "engine.badge.unknown"))
 }
 
-func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pending *pendingAssetDelete) {
-	t := tokens(c)
-	badgeLabel, badgeKind := s.engineBadgeState(eng)
-	eligMinW := engineEligibilityBadgeMinWidth(c)
-	backendLabel := strings.TrimSpace(core.ComputeBackendLabel(s.engineComputeBackend(eng)))
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(11, 0).Children(func() {
-		engineIconBox(c, engineFamilyTitle(eng.Family, eng.Name)+" "+eng.Family, 34, t.Radius.Control)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(func() {
-			hWrapCenter(c, t.Density.Row, func() {
-				truncTextMiddle(c, eng.Name, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
-				inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(eligMinW)
-				inlineBadge(c, tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-				if backendLabel != "" {
-					ui.Box(c.Key("eng-backend-badge-" + eng.Name)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
-						inlineBadge(c, backendLabel, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-					})
-				}
-				if eng.Version != "" {
-					ui.Box(c.Key("eng-ver-badge-" + eng.Name)).Shrink(0).AlignSelf(ui.Center).Transition(siblingPositionTransition(c)).Children(func() {
-						inlineBadge(c, eng.Version, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-					})
-				}
-				s.renderEngineUpdateBadge(c, eng)
-			}).MinWidth(0)
-			secondaryCaption(c, s.engineStateLine(eng))
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			slotSz := squareIconButtonSize(c)
-			ui.Box(c.Key("eng-update-slot-" + eng.Name)).MinWidth(slotSz).MinHeight(slotSz).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, eng) })
-			s.engineHomepageButton(c, eng)
-			if eng.Kind == "local_installation" && !eng.Managed {
-				outlineIconButton(c, remixicon.Unlink, trf(c, "models.action.unlink_engine_label", "name", eng.Name)).
-					Disabled(s.busy).OnClick(func() { s.removeInstallationWithUndo(eng.Path) })
-			}
-			s.assetRowActions(c, assetDeleteTarget{kind: "engine", name: eng.Name, path: eng.Path, family: eng.Family}, eng.Deletable, pending)
-		})
-	})
-}
-
 func (s *viewState) assetRowActions(c *ui.Context, target assetDeleteTarget, deletable bool, pending *pendingAssetDelete) {
 	if target.path != "" {
 		outlineIconButton(c, remixicon.FolderOpen, trf(c, "models.action.open_dir_label", "name", target.name)).

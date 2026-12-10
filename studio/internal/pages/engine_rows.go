@@ -135,26 +135,40 @@ func comparePrereleaseSegment(a, b string) int {
 
 func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 	type row struct {
-		eng   core.EngineAsset
-		track string
-		key   engineVersionKey
+		eng     core.EngineAsset
+		family  string
+		isPrism bool
+		track   string
+		key     engineVersionKey
 	}
 	rows := make([]row, len(engines))
 	for i, eng := range engines {
 		rows[i] = row{
-			eng: eng, track: engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
-			key: parseEngineVersionKey(eng.Version),
+			eng:     eng,
+			family:  core.EngineFamilyKey(eng.Family, eng.Name),
+			isPrism: core.IsPrismLlamaEngine(eng.Name, eng.Version, eng.Distribution),
+			track:   engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
+			key:     parseEngineVersionKey(eng.Version),
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
+		if a.family != b.family {
+			return a.family < b.family
+		}
+		if a.isPrism != b.isPrism {
+			return !a.isPrism
+		}
 		if a.track != b.track {
 			return a.track < b.track
+		}
+		if a.eng.IsDefault != b.eng.IsDefault {
+			return a.eng.IsDefault
 		}
 		if d := compareEngineVersionKeys(a.key, b.key); d != 0 {
 			return d > 0
 		}
-		return a.eng.Name < b.eng.Name
+		return core.CompareEngineTiebreak(a.eng, b.eng) < 0
 	})
 	out := make([]core.EngineAsset, len(rows))
 	for i, r := range rows {
@@ -163,10 +177,43 @@ func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 	return out
 }
 
+// orderEnginesWithinTracks preserves the relative order of distinct engine tracks
+// while placing the default version first (then newest version DESC) inside each track.
+func orderEnginesWithinTracks(engines []core.EngineAsset) []core.EngineAsset {
+	if len(engines) <= 1 {
+		return append([]core.EngineAsset(nil), engines...)
+	}
+	var trackOrder []string
+	buckets := map[string][]core.EngineAsset{}
+	for _, eng := range engines {
+		track := cmp.Or(strings.TrimSpace(eng.TrackKey), core.EngineDefaultTrackKey(eng))
+		if _, ok := buckets[track]; !ok {
+			trackOrder = append(trackOrder, track)
+		}
+		buckets[track] = append(buckets[track], eng)
+	}
+	out := make([]core.EngineAsset, 0, len(engines))
+	for _, track := range trackOrder {
+		list := buckets[track]
+		sort.SliceStable(list, func(i, j int) bool {
+			a, b := list[i], list[j]
+			if a.IsDefault != b.IsDefault {
+				return a.IsDefault
+			}
+			if d := compareEngineVersionKeys(parseEngineVersionKey(a.Version), parseEngineVersionKey(b.Version)); d != 0 {
+				return d > 0
+			}
+			return core.CompareEngineTiebreak(a, b) < 0
+		})
+		out = append(out, list...)
+	}
+	return out
+}
+
 func (s *viewState) engineHomepageButton(c *ui.Context, eng core.EngineAsset) {
 	if homepage := core.EngineFamilyHomepageURL(eng.Family, eng.Name, eng.Version, eng.Distribution); homepage != "" {
 		label := trf(c, "models.engine.action.homepage_label", "name", eng.Name)
-		outlineIconButton(c, remixicon.ExternalLink, label).Label(label).OnClick(func() { s.openDownloadURL(c, eng.Name, homepage) })
+		outlineIconButton(c, remixicon.Globe, label).Label(label).OnClick(func() { s.openDownloadURL(c, eng.Name, homepage) })
 	}
 }
 

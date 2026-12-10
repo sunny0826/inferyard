@@ -150,8 +150,9 @@ func (s *viewState) defaultServiceEngineForModel(modelName string) string {
 			}
 		}
 	}
-	if len(reg.Engines) > 0 {
-		return reg.Engines[0].Name
+	ordered := orderEnginesWithinTracks(reg.Engines)
+	if len(ordered) > 0 {
+		return ordered[0].Name
 	}
 	return ""
 }

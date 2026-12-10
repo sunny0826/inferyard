@@ -106,7 +106,7 @@ func (s *viewState) resolveCompatibleEngineForModel(modelName string) string {
 			return eng.Name
 		}
 	}
-	for _, eng := range s.activeRegistry().Engines {
+	for _, eng := range orderEnginesWithinTracks(s.activeRegistry().Engines) {
 		if s.isBenchmarkEngineUsable(eng.Name) && s.compatibleBenchmarkEngineForView(model, eng) {
 			return eng.Name
 		}
@@ -176,72 +176,143 @@ func pathEqualsOrContains(dirOrFile, target string) bool {
 	return dirOrFile != "" && target != "" && (target == dirOrFile || strings.HasPrefix(target, dirOrFile+string(filepath.Separator)))
 }
 
+func (s *viewState) findHistoryModelByPath(wantPath string) *core.ModelAsset {
+	for i := range s.registry.Models {
+		if m := &s.registry.Models[i]; m.Available && m.Path != "" && cleanMatchPath(m.Path) == wantPath {
+			return m
+		}
+	}
+	return nil
+}
+
+func (s *viewState) findHistoryModelByName(wantModel, wantServed string) *core.ModelAsset {
+	for i := range s.registry.Models {
+		if m := &s.registry.Models[i]; m.Available && historyModelNameMatches(*m, wantModel, wantServed) {
+			return m
+		}
+	}
+	return nil
+}
+
+func (s *viewState) findHistoryModelByCoveredPath(wantPath string) *core.ModelAsset {
+	for i := range s.registry.Models {
+		m := &s.registry.Models[i]
+		if m.Available && m.Format == "strata_pack" && slices.ContainsFunc(m.CoveredPaths, func(cp string) bool { return pathEqualsOrContains(wantPath, cleanMatchPath(cp)) }) {
+			return m
+		}
+	}
+	return nil
+}
+
+func (s *viewState) matchHistoryRerunModel(r core.RunSummary) *core.ModelAsset {
+	wantPath := cleanMatchPath(emptyText(r.ModelPath))
+	if wantPath != "" {
+		if m := s.findHistoryModelByPath(wantPath); m != nil {
+			return m
+		}
+	}
+	wantModel, wantServed := strings.TrimSpace(emptyText(r.ModelName)), strings.TrimSpace(emptyText(r.ServedModel))
+	if wantModel != "" || wantServed != "" {
+		if m := s.findHistoryModelByName(wantModel, wantServed); m != nil {
+			return m
+		}
+	}
+	if wantPath != "" {
+		return s.findHistoryModelByCoveredPath(wantPath)
+	}
+	return nil
+}
+
+func historyModelNameMatches(m core.ModelAsset, wantModel, wantServed string) bool {
+	if wantModel != "" && (m.Name == wantModel || (m.Path != "" && filepath.Base(m.Path) == wantModel)) {
+		return true
+	}
+	return wantServed != "" && m.Name == wantServed
+}
+
+func firstDefaultEngine(list []core.EngineAsset) (core.EngineAsset, bool) {
+	for _, e := range list {
+		if e.IsDefault {
+			return e, true
+		}
+	}
+	return core.EngineAsset{}, false
+}
+
+func (s *viewState) matchHistoryFamilyEngine(ordered []core.EngineAsset, wantFamily string, matchedModel *core.ModelAsset) (core.EngineAsset, bool) {
+	var familyMatches []core.EngineAsset
+	for _, e := range ordered {
+		if s.isBenchmarkEngineUsable(e.Name) && e.Family == wantFamily {
+			familyMatches = append(familyMatches, e)
+		}
+	}
+	if len(familyMatches) == 0 {
+		return core.EngineAsset{}, false
+	}
+	if len(familyMatches) == 1 {
+		return familyMatches[0], true
+	}
+	if matchedModel != nil {
+		var compat []core.EngineAsset
+		for _, e := range familyMatches {
+			if s.compatibleBenchmarkEngineForView(*matchedModel, e) {
+				compat = append(compat, e)
+			}
+		}
+		if len(compat) > 0 {
+			if eng, ok := firstDefaultEngine(compat); ok {
+				return eng, true
+			}
+			return compat[0], true
+		}
+	}
+	return firstDefaultEngine(familyMatches)
+}
+
 func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, string) {
 	if s == nil {
 		return "", ""
 	}
-	var matchedModel *core.ModelAsset
-	wantPath := cleanMatchPath(emptyText(r.ModelPath))
-	if wantPath != "" {
-		for i := range s.registry.Models {
-			if m := &s.registry.Models[i]; m.Available && m.Path != "" && cleanMatchPath(m.Path) == wantPath {
-				matchedModel = m
-				break
-			}
-		}
-	}
-	wantModel, wantServed := strings.TrimSpace(emptyText(r.ModelName)), strings.TrimSpace(emptyText(r.ServedModel))
-	if matchedModel == nil && (wantModel != "" || wantServed != "") {
-		for i := range s.registry.Models {
-			if m := &s.registry.Models[i]; m.Available && ((wantModel != "" && (m.Name == wantModel || (m.Path != "" && filepath.Base(m.Path) == wantModel))) || (wantServed != "" && m.Name == wantServed)) {
-				matchedModel = m
-				break
-			}
-		}
-	}
-	if matchedModel == nil && wantPath != "" {
-		for i := range s.registry.Models {
-			m := &s.registry.Models[i]
-			if m.Available && m.Format == "strata_pack" && slices.ContainsFunc(m.CoveredPaths, func(cp string) bool { return pathEqualsOrContains(wantPath, cleanMatchPath(cp)) }) {
-				matchedModel = m
-				break
-			}
-		}
-	}
+	matchedModel := s.matchHistoryRerunModel(r)
 	pair := func(eng core.EngineAsset) (string, string) {
 		if matchedModel != nil && s.compatibleBenchmarkEngineForView(*matchedModel, eng) {
 			return eng.Name, matchedModel.Name
 		}
 		return eng.Name, ""
 	}
+	ordered := orderEnginesWithinTracks(s.registry.Engines)
 	if wantFamily := strings.TrimSpace(emptyText(r.EngineFamily)); wantFamily != "" {
-		var familyMatches []core.EngineAsset
-		for _, e := range s.registry.Engines {
-			if s.isBenchmarkEngineUsable(e.Name) && e.Family == wantFamily {
-				familyMatches = append(familyMatches, e)
-			}
-		}
-		if len(familyMatches) == 1 {
-			return pair(familyMatches[0])
+		if eng, ok := s.matchHistoryFamilyEngine(ordered, wantFamily, matchedModel); ok {
+			return pair(eng)
 		}
 		return "", ""
 	}
 	if wantEngine := strings.TrimSpace(emptyText(r.Engine)); wantEngine != "" {
-		for _, e := range s.registry.Engines {
+		for _, e := range ordered {
 			if s.isBenchmarkEngineUsable(e.Name) && historyEngineMatches(e, wantEngine) {
 				return pair(e)
 			}
 		}
 	}
-	if matchedModel != nil {
-		var compat []core.EngineAsset
-		for _, eng := range s.registry.Engines {
-			if s.isBenchmarkEngineUsable(eng.Name) && s.compatibleBenchmarkEngineForView(*matchedModel, eng) {
-				compat = append(compat, eng)
-			}
+	if matchedModel == nil {
+		return "", ""
+	}
+	return s.matchSingleOrDefaultCompatEngine(ordered, *matchedModel)
+}
+
+func (s *viewState) matchSingleOrDefaultCompatEngine(ordered []core.EngineAsset, model core.ModelAsset) (string, string) {
+	var compat []core.EngineAsset
+	for _, eng := range ordered {
+		if s.isBenchmarkEngineUsable(eng.Name) && s.compatibleBenchmarkEngineForView(model, eng) {
+			compat = append(compat, eng)
 		}
-		if len(compat) == 1 {
-			return compat[0].Name, matchedModel.Name
+	}
+	if len(compat) == 1 {
+		return compat[0].Name, model.Name
+	}
+	for _, eng := range compat {
+		if eng.IsDefault {
+			return eng.Name, model.Name
 		}
 	}
 	return "", ""

@@ -76,7 +76,7 @@ func engineOriginLabel(origin string) string {
 
 func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.NativeSelectOption[string] {
 	options, isRemote := []components.NativeSelectOption[string]{}, s.remoteView()
-	for _, eng := range s.activeRegistry().Engines {
+	for _, eng := range orderEnginesWithinTracks(s.activeRegistry().Engines) {
 		if !s.compatibleStandaloneEngine(model, eng) || (!isRemote && s.eligibility(eng.Name).State != core.EngineCheckEligible) {
 			continue
 		}

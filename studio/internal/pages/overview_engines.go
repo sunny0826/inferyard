@@ -36,99 +36,44 @@ func (s *viewState) renderLocalEngineWizardCard(c *ui.Context, wizardOpen *bool)
 	}).Padding(t.Card.PaddingY, t.Card.PaddingX)
 }
 
-func (s *viewState) renderInstalledEnginesList(c *ui.Context, isRemote bool, node core.NodeSnapshot, engines []core.EngineAsset, pending *pendingAssetDelete) {
-	t := tokens(c)
-	applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Padding(4, t.Card.PaddingX).Gap(0), materialCard).Children(func() {
-		staggerColumn(c, "library-installed-engines-list", 0, func(items *staggerList) {
-			for i, eng := range orderedEngineRows(engines) {
-				idx, item := i, eng
-				rowKey := pick(isRemote, "remote-"+item.Path, "local-"+item.Name)
-				items.item("inst-eng-"+rowKey, func() {
-					if idx > 0 {
-						cardDivider(c)
-					}
-					c.Key(item.Name)
-					if isRemote {
-						s.installedRemoteEngineRow(c, node, item, pending)
-					} else {
-						s.installedEngineRow(c, item, pending)
-					}
-				})
-			}
-		})
-	})
+type enginesTabState struct {
+	isRemote       bool
+	node           core.NodeSnapshot
+	reg            core.Registry
+	pending        *pendingAssetDelete
+	cleanupPending *pendingEngineCleanup
+	expandedGroups map[string]bool
+	wizardOpen     *bool
 }
 
-func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete, wizardOpen *bool) {
+func (s *viewState) libraryEnginesTab(c *ui.Context, st enginesTabState) {
 	t := tokens(c)
 	ui.Column(c.Key("library-installed-engines")).MinWidth(0).FillWidth().Gap(t.Density.Row).Children(func() {
-		s.renderInstalledEnginesHeader(c, isRemote, reg, wizardOpen)
-		collapseReveal(c, "library-local-engine-wizard", !isRemote && *wizardOpen, 0, func() {
-			s.renderLocalEngineWizardCard(c, wizardOpen)
+		s.renderInstalledEnginesHeader(c, st.isRemote, st.reg, st.wizardOpen)
+		collapseReveal(c, "library-local-engine-wizard", !st.isRemote && *st.wizardOpen, 0, func() {
+			s.renderLocalEngineWizardCard(c, st.wizardOpen)
 		})
 		ui.Column(c.Key("library-installed-engines-body")).FillWidth().MinWidth(0).Transition(sizeHeightTransition(c)).Children(func() {
-			if len(reg.Engines) == 0 {
+			if len(st.reg.Engines) == 0 {
 				var action func()
-				if !isRemote {
+				if !st.isRemote {
 					action = func() {
 						hWrapCenter(c, t.Density.Row, func() {
 							button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.navigateTo("overview", "") })
-							button(c, tr(c, "models.action.configure_local_engine")).OnClick(func() { *wizardOpen = true })
+							button(c, tr(c, "models.action.configure_local_engine")).OnClick(func() { *st.wizardOpen = true })
 						})
 					}
 				}
 				emptyGuideCard(c, emptyGuideOptions{Icon: remixicon.Cpu, Title: tr(c, "models.empty.no_engines"), Surface: emptySunken, Action: action})
 			} else {
-				s.renderInstalledEnginesList(c, isRemote, node, reg.Engines, pending)
+				s.renderInstalledEngineGroupsList(c, st)
 			}
 		})
 	})
 
-	if isRemote {
-		s.renderRemoteEnginesCatalog(c, node, nodeAssetScan(node))
+	if st.isRemote {
+		s.renderRemoteEnginesCatalog(c, st.node, nodeAssetScan(st.node))
 	} else {
 		s.downloadsEnginesTab(c)
 	}
-}
-
-func (s *viewState) installedRemoteEngineRow(c *ui.Context, node core.NodeSnapshot, eng core.EngineAsset, pending *pendingAssetDelete) {
-	t := tokens(c)
-	ui.Row(c.Key("remote-inst-eng-"+eng.Path)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
-		engineIconBox(c, engineFamilyTitle(eng.Family, eng.Name)+" "+eng.Family, 36, t.Radius.Control)
-		ui.Column(c.Key("remote-inst-eng-body-" + eng.Path)).Grow(1).MinWidth(0).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
-			hWrapCenter(c, t.Density.Row, func() {
-				truncTextMiddle(c, eng.Name, t.Type.Body, 700, t.Color.FgPrimary, false).Shrink(1)
-				if backend := s.engineComputeBackend(eng); core.ComputeBackendLabel(backend) != "" {
-					ui.Box(c.Key("remote-eng-backend-badge-" + eng.Path)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
-						computeBackendBadge(c, backend)
-					})
-				}
-				ui.Box(c.Key("remote-eng-managed-badge-" + eng.Path)).Shrink(0).AlignSelf(ui.Center).Transition(siblingPositionTransition(c)).Children(func() {
-					smBadge(c, tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")), pick(eng.Managed, stateSuccess, stateNeutral), badgeOutline)
-				})
-				if eng.Version != "" {
-					ui.Box(c.Key("remote-eng-ver-badge-" + eng.Path)).Shrink(0).AlignSelf(ui.Center).Transition(siblingPositionTransition(c)).Children(func() {
-						smBadge(c, eng.Version, stateNeutral, badgeSoft)
-					})
-				}
-				s.renderEngineUpdateBadge(c, eng)
-			}).MinWidth(0)
-			truncText(c, eng.Path, t.Type.Caption, 400, t.Color.FgSecondary, true).TruncateMiddle()
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			slotSz := squareIconButtonSize(c)
-			ui.Box(c.Key("remote-eng-update-slot-" + eng.Path)).MinWidth(slotSz).MinHeight(slotSz).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, eng) })
-			s.engineHomepageButton(c, eng)
-			if eng.Deletable {
-				dangerIconButton(c, remixicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
-					Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + eng.Name).
-					Disabled(!node.Online || s.busy).
-					OnClick(func() {
-						s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "engine", eng.Name, eng.Path, eng.DeletePath, nil)
-					})
-			}
-		})
-	})
 }

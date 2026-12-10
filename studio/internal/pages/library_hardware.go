@@ -231,39 +231,31 @@ func (s *viewState) engineBadgeState(engine core.EngineAsset) (string, stateKind
 }
 
 func (s *viewState) engineStateLine(engine core.EngineAsset) string {
-	parts := appendNonEmpty(nil, engine.Family)
-	declLabel := l10n.TR("engine.detail.installation_decl")
-	if engine.Kind == "local_installation" && !strings.Contains(engine.Source, declLabel) {
-		parts = append(parts, declLabel)
-	}
-	parts = appendNonEmpty(parts, engine.Source)
-	el := s.eligibility(engine.Name)
-	switch el.State {
-	case core.EngineCheckEligible:
-		if len(parts) == 0 {
-			parts = append(parts, l10n.TR("engine.detail.verified"))
-		}
-	case core.EngineCheckChecking:
-		parts = append(parts, l10n.TR("engine.detail.checking"))
-	case core.EngineCheckIneligible:
-		if el.Release != "" {
-			parts = append(parts, l10n.TRf("engine.detail.ineligible_release", "reason", human(el.Reason), "release", el.Release))
+	return s.engineCleanSubtitle(engine, false)
+}
+
+func formatEngineFitSummary(families, total, eligible, ineligible, checking int) string {
+	grouped := families > 0 && total > families
+	unverified := max(0, total-eligible-ineligible)
+	var summary string
+	switch {
+	case checking == 0 && ineligible == 0 && eligible > 0:
+		if grouped {
+			summary = l10n.TRf("engine.fit.grouped_available_only", "families", strconv.Itoa(families), "eligible", strconv.Itoa(eligible))
 		} else {
-			parts = append(parts, l10n.TRf("common.unavailable_reason", "reason", human(el.Reason)))
+			summary = l10n.TRf("engine.fit.available_only", "eligible", strconv.Itoa(eligible))
 		}
+	case grouped:
+		key := pick(checking > 0, "engine.fit.grouped_checking", "engine.fit.grouped_summary")
+		summary = l10n.TRf(key, "families", strconv.Itoa(families), "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
 	default:
-		if !s.checks.Supported {
-			parts = append(parts, l10n.TR("engine.detail.unverified_cli_old"))
-		} else if el.Reason != "" {
-			parts = append(parts, l10n.TRf("engine.detail.unverified_reason", "reason", human(el.Reason)))
-		} else {
-			parts = append(parts, l10n.TR("engine.badge.unknown"))
-		}
-		if s.checks.Supported && el.Detail != "" {
-			parts = append(parts, el.Detail)
-		}
+		key := pick(checking > 0, "engine.fit.checking", "engine.fit.summary")
+		summary = l10n.TRf(key, "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
 	}
-	return joinParts(parts)
+	if checking == 0 && unverified > 0 {
+		summary += " · " + l10n.TRf("engine.fit.unverified_part", "count", strconv.Itoa(unverified))
+	}
+	return summary
 }
 
 func (s *viewState) engineFit() string {
@@ -271,7 +263,9 @@ func (s *viewState) engineFit() string {
 		return l10n.TR("common.cli_outdated_verify_hint")
 	}
 	eligible, ineligible := 0, 0
+	families := map[string]struct{}{}
 	for _, e := range s.registry.Engines {
+		families[core.EngineFamilyKey(e.Family, e.Name)] = struct{}{}
 		switch s.eligibility(e.Name).State {
 		case core.EngineCheckEligible:
 			eligible++
@@ -279,8 +273,7 @@ func (s *viewState) engineFit() string {
 			ineligible++
 		}
 	}
-	key := pick(s.checks.Checking > 0, "engine.fit.checking", "engine.fit.summary")
-	return l10n.TRf(key, "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
+	return formatEngineFitSummary(len(families), len(s.registry.Engines), eligible, ineligible, s.checks.Checking)
 }
 
 func (s *viewState) refreshAssetsAction() {

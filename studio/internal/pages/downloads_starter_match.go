@@ -110,7 +110,7 @@ func (s *viewState) starterLlamaEngineMatch(eng core.EngineAsset, opt starterOpt
 func (s *viewState) matchStarterEngineIn(reg core.Registry, opt starterOption, checkLocal, matchNamePath bool) (core.EngineAsset, bool) {
 	wantBackend := strings.ToLower(strings.TrimSpace(opt.Backend))
 	direct := opt.Engine == "polystrata" || opt.Engine == "mlx-lm" || opt.Engine == "omlx" || opt.Engine == "vllm" || opt.Engine == "ninfer"
-	for _, eng := range reg.Engines {
+	for _, eng := range orderEnginesWithinTracks(reg.Engines) {
 		if (direct && starterDirectEngineMatch(eng, opt, wantBackend, matchNamePath)) || (!direct && s.starterLlamaEngineMatch(eng, opt, checkLocal, matchNamePath)) {
 			return eng, true
 		}

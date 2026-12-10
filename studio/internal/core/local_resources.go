@@ -252,6 +252,7 @@ func (s *Service) RemoveEngineInstallation(path string) (SettingsResponse, *ApiE
 	defer s.settingsMu.Unlock()
 	u := s.userSettings()
 	u.EngineInstallations = slices.DeleteFunc(u.EngineInstallations, func(p string) bool { return p == path })
+	pruneDefaultEngines(&u, path)
 	return s.saveSettings(u)
 }
 

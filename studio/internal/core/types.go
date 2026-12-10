@@ -182,8 +182,9 @@ const (
 )
 
 type UserSettings struct {
-	EngineInstallations []string `json:"engine_installations,omitempty"`
-	DownloadSource      string   `json:"download_source,omitempty"`
+	EngineInstallations []string          `json:"engine_installations,omitempty"`
+	DefaultEngines      map[string]string `json:"default_engines,omitempty"`
+	DownloadSource      string            `json:"download_source,omitempty"`
 	DownloadProxy       *string  `json:"download_proxy,omitempty"`
 	UseHFMirror         bool     `json:"use_hf_mirror,omitempty"`
 	Theme               string   `json:"theme,omitempty"`

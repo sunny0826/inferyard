@@ -76,7 +76,7 @@ func (s *viewState) isStandaloneEngineUsable(eng core.EngineAsset) bool {
 
 func (s *viewState) availableStandaloneEngineOptions() []components.NativeSelectOption[string] {
 	var opts []components.NativeSelectOption[string]
-	for _, eng := range s.activeRegistry().Engines {
+	for _, eng := range orderEnginesWithinTracks(s.activeRegistry().Engines) {
 		if s.isStandaloneEngineUsable(eng) {
 			opts = append(opts, components.NativeSelectOption[string]{Value: eng.Name, Label: eng.Name})
 		}

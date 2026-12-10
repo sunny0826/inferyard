@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"inferyard/studio/internal/inferyard"
+	"inferyard/studio/internal/l10n"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,7 +113,8 @@ type EngineAsset struct {
 	Name, Family, Kind, Source, InstallMode, Python, Version, Distribution, Path string
 	Backend                                                                      string `json:"backend,omitempty"`
 	DeletePath                                                                   string `json:"delete_path,omitempty"`
-	Managed, LatestDownload, Deletable                                           bool
+	TrackKey                                                                     string `json:"track_key,omitempty"`
+	Managed, LatestDownload, Deletable, IsDefault                                bool
 }
 
 type registryEntry struct {
@@ -252,8 +254,19 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 		root, err := canonical(wsEnginesRoot)
 		return wsEnginesRoot != "" && err == nil && withinCanonicalDir(root, path)
 	}
+	wsSource := l10n.TR("core.registry.source.workspace_engines_dir")
+	userSource := l10n.TR("core.registry.source.user_engines_dir")
 	for i := range entries {
-		applyManagedEntryMetadata(&entries[i], insideWorkspace(entries[i].path))
+		inWS := insideWorkspace(entries[i].path)
+		applyManagedEntryMetadata(&entries[i], inWS)
+		if entries[i].engine.Managed && entries[i].installation != "" {
+			src := userSource
+			if inWS {
+				src = wsSource
+			}
+			entries[i].source = src
+			entries[i].engine.Source = src
+		}
 	}
 }
 
@@ -281,7 +294,20 @@ func (e registryEntry) publicEngine() EngineAsset {
 	if eng.Backend == "" {
 		eng.Backend = DetectEngineBackend(EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution, CheckLocalFS: true})
 	}
+	eng.TrackKey = EngineDefaultTrackKey(eng)
 	return eng
+}
+
+func firstDefaultEngineName(engines []EngineAsset) string {
+	if len(engines) == 0 {
+		return ""
+	}
+	for _, eng := range engines {
+		if eng.IsDefault {
+			return eng.Name
+		}
+	}
+	return engines[0].Name
 }
 
 func (s *Service) buildRegistryFromData(data registryData) Registry {
@@ -294,20 +320,7 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 	prot := collectOtherPolystrataProtectedRefs(data.settings, s.paths, data.wsEngines, "")
 	deletableModels := deletableModelRoots(data.settings, s.paths)
 	for _, e := range data.models {
-		m := e.publicModel()
-		if m.Format == "strata_pack" {
-			m.Deletable = isManagedPolystrataModelDeletable(e.rawPath, e.path, data.psScope, data.resultsRoot) &&
-				!isReadOnlyModelPath(e.rawPath, e.path, s.paths) && !isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
-		} else {
-			m.Deletable = isModelDeletable(e.rawPath, e.path, deletableModels, data.resultsRoot) &&
-				!isReadOnlyModelPath(e.rawPath, e.path, s.paths)
-			if m.Deletable {
-				if _, protected := resolveModelDeleteTargetProtected(e.path, m.Format, deletableModels, protectedDataDirs, prot); protected {
-					m.Deletable = false
-				}
-			}
-		}
-		result.Models = append(result.Models, m)
+		result.Models = append(result.Models, s.publicModelWithDeletable(e, data, deletableModels, protectedDataDirs, prot))
 	}
 	for _, e := range data.engines {
 		eng := e.publicEngine()
@@ -315,10 +328,28 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 			!isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
 		result.Engines = append(result.Engines, eng)
 	}
-	if len(result.Engines) > 0 {
-		result.DefaultEngine = result.Engines[0].Name
-	}
+	ApplyDefaultEngineFlags(result.Engines, data.settings.DefaultEngines, s.engineCheckStatesByPath())
+	result.DefaultEngine = firstDefaultEngineName(result.Engines)
 	return result
+}
+
+func (s *Service) publicModelWithDeletable(
+	e registryEntry, data registryData, deletableModels, protectedDataDirs []string, prot protectedPolystrataRefs,
+) ModelAsset {
+	m := e.publicModel()
+	if m.Format == "strata_pack" {
+		m.Deletable = isManagedPolystrataModelDeletable(e.rawPath, e.path, data.psScope, data.resultsRoot) &&
+			!isReadOnlyModelPath(e.rawPath, e.path, s.paths) && !isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
+		return m
+	}
+	m.Deletable = isModelDeletable(e.rawPath, e.path, deletableModels, data.resultsRoot) &&
+		!isReadOnlyModelPath(e.rawPath, e.path, s.paths)
+	if m.Deletable {
+		if _, protected := resolveModelDeleteTargetProtected(e.path, m.Format, deletableModels, protectedDataDirs, prot); protected {
+			m.Deletable = false
+		}
+	}
+	return m
 }
 
 func (s *Service) resourcePath(name string, engine bool) (string, *ApiError) {
