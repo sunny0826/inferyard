@@ -23,10 +23,6 @@ func findCatalogFamily(families []inferyard.ModelCatalogFamily, id string) (infe
 func (s *viewState) renderOverviewModelSpotlight(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
 	opts := s.modelsCatalogOpts(c, isRemote, node)
 	opts.showBrowseAll = true
-	opts.onBrowseAll = func() {
-		s.modelsTab = modelsTabDownloadable
-		s.navigateTo("models", "")
-	}
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
 	s.renderCatalogSpotlight(c, snap, opts)
 }
@@ -82,7 +78,7 @@ func renderCatalogSpotlightSkeleton(c *ui.Context, opts unifiedCatalogOpts) {
 }
 
 func (s *viewState) renderCatalogSpotlightHeader(c *ui.Context, opts unifiedCatalogOpts) {
-	if opts.hideHeading && !opts.showSourceControl && !opts.showBrowseAll {
+	if opts.hideHeading && !opts.showBrowseAll {
 		return
 	}
 	t := tokens(c)
@@ -92,22 +88,10 @@ func (s *viewState) renderCatalogSpotlightHeader(c *ui.Context, opts unifiedCata
 		} else {
 			ui.Box(c).Grow(1)
 		}
-		if !opts.showSourceControl && !opts.showBrowseAll {
-			return
+		if opts.showBrowseAll && inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
+			s.modelsTab = modelsTabDownloadable
+			s.navigateTo("models", "")
 		}
-		ui.Row(c).MaxWidthPercent(100).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if opts.showSourceControl && opts.source != nil {
-				modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
-			}
-			if opts.showBrowseAll && inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
-				if opts.onBrowseAll != nil {
-					opts.onBrowseAll()
-				} else {
-					s.modelsTab = modelsTabDownloadable
-					s.navigateTo("models", "")
-				}
-			}
-		})
 	})
 }
 

@@ -160,7 +160,6 @@ func (s *viewState) renderModelsRecommendedTab(c *ui.Context, isRemote bool, nod
 	opts := s.modelsCatalogOpts(c, isRemote, node)
 	opts.keyPrefix = "models-rec"
 	opts.hideHeading = true
-	opts.onBrowseAll = func() { s.modelsTab = modelsTabDownloadable }
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
 
 	hasPrimary := false

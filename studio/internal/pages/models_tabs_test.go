@@ -52,15 +52,19 @@ func TestModelsPageDefaultsToRecommendedAndSwitchesTabs(t *testing.T) {
 	if !almostEq(primaryRect.Y, firstRect.Y, 1.0) || !almostEq(primaryRect.Y+primaryRect.H, lastRect.Y+lastRect.H, 1.0) {
 		t.Fatalf("spotlight cards not aligned: primary=%+v firstSide=%+v lastSide=%+v", primaryRect, firstRect, lastRect)
 	}
-	ttSpotOnly := testUI(func(c *ui.Context) {
-		c.SetTheme(studioTheme(c))
-		s.renderModelsRecommendedTab(c, false, core.NodeSnapshot{})
-	}, 1120, 1400)
-	for _, node := range ttSpotOnly.AccessAll() {
-		if node.Role == ui.RoleText && strings.Contains(node.Name, "·") {
-			t.Fatalf("unexpected middle dot U+00B7 in Models Recommended tab visible text: %q", node.Name)
+	assertNoMiddleDot := func(scope string, pageTT *ui.Tester) {
+		t.Helper()
+		for _, node := range pageTT.AccessAll() {
+			if node.Role == ui.RoleText && strings.Contains(node.Name, "·") {
+				t.Fatalf("unexpected middle dot U+00B7 in %s visible text: %q", scope, node.Name)
+			}
 		}
 	}
+	ttModelsPage := testUI(func(c *ui.Context) {
+		c.SetTheme(studioTheme(c))
+		s.modelsPageView(c)
+	}, 1120, 1800)
+	assertNoMiddleDot("local modelsPageView (Recommended + active download)", ttModelsPage)
 
 	click(t, tt, instTab)
 	tt.Frame()
@@ -131,6 +135,18 @@ func TestModelsPageEmptyStatesCrossNavAndScrollIsolation(t *testing.T) {
 	if s.modelsTab != modelsTabRecommended {
 		t.Fatalf("resetWorkspace modelsTab = %d, want %d", s.modelsTab, modelsTabRecommended)
 	}
+
+	// Benchmark onboarding "Use Existing Assets" jumps straight to the Installed tab.
+	s.selected, s.benchFlowOpen, s.modelsTab = "benchmarks", true, modelsTabRecommended
+	s.task.stage = "prepare_candidate"
+	s.registry = core.Registry{Engines: []core.EngineAsset{{Name: "llama-cpp", Family: "llama-cpp", Path: "/engines/llama-server"}}}
+	tt.Frame()
+	click(t, tt, l10n.TR("onboarding.assets.use_existing"))
+	tt.Frame()
+	if s.selected != "models" || s.modelsTab != modelsTabInstalled {
+		t.Fatalf("onboarding use-existing: page=%q tab=%d, want models/%d", s.selected, s.modelsTab, modelsTabInstalled)
+	}
+	requireRole(t, tt, ui.RoleButton, l10n.TR("models.action.add_model_dir"))
 }
 
 func TestRemoteModelsPageTabsDefaultRecommended(t *testing.T) {
@@ -140,11 +156,24 @@ func TestRemoteModelsPageTabsDefaultRecommended(t *testing.T) {
 	node.Record.Platform = "windows/amd64"
 	node.DeviceSnapshot.Snapshot = json.RawMessage(`{"hardware":{"platform":"Windows","architecture":"amd64","memory_total_bytes":68719476736,"models_disk_free_bytes":549755813888,"gpu":{"devices":[{"vendor":"NVIDIA","name":"RTX 5090","memory_total_bytes":34359738368,"compute_capability":"12.0"}]}}}`)
 	node.AssetsSnapshot.Snapshot = json.RawMessage(`{"definition":"asset-scan.v1","models":[{"path":"C:\\models\\Qwen3-8B.gguf","name":"Qwen3-8B.gguf","format":"gguf","size_bytes":5368709120,"context_length":32768,"available":true}],"engines":[],"roots":[{"path":"C:\\models","kind":"models","disk_usage_bytes":5368709120,"disk_free_bytes":549755813888}],"model_requests_sent":0}`)
+	node.Downloads = []core.RemoteDownloadTask{{
+		TaskID: "rdl-1", Kind: "model", Title: "Qwen3-14B", Source: "modelscope", State: "downloading",
+		DownloadedBytes: 2 << 20, TotalBytes: 32 << 20, BytesPerSecond: 1 << 20,
+	}}
 
 	tt := renderThemed(s.view, 1280, 1800)
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("models.tab.recommended"), l10n.TR("models.catalog.spot.primary_badge"))
 	requireNoTexts(t, tt, l10n.TR("models.section.installed_models"))
+	ttRemotePage := testUI(func(c *ui.Context) {
+		c.SetTheme(studioTheme(c))
+		s.modelsPageView(c)
+	}, 1120, 1800)
+	for _, acc := range ttRemotePage.AccessAll() {
+		if acc.Role == ui.RoleText && strings.Contains(acc.Name, "·") {
+			t.Fatalf("unexpected middle dot U+00B7 in remote modelsPageView visible text: %q", acc.Name)
+		}
+	}
 
 	click(t, tt, l10n.TR("models.tab.installed"))
 	tt.Frame()
@@ -162,5 +191,6 @@ func TestRemoteModelsPageTabsDefaultRecommended(t *testing.T) {
 	requireTexts(t, ttOff, l10n.TR("nodes.lib.rec_unavailable"))
 	click(t, ttOff, l10n.TR("models.tab.downloadable"))
 	ttOff.Frame()
-	requireTexts(t, ttOff, l10n.TR("nodes.remote.library_empty"))
+	requireTexts(t, ttOff, l10n.TR("models.catalog.empty_title"), l10n.TR("models.catalog.offline_desc"))
+	requireNoTexts(t, ttOff, l10n.TR("nodes.remote.library_empty"), l10n.TR("models.catalog.empty_desc"))
 }

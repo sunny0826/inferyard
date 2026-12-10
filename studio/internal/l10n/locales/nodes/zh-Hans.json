@@ -157,7 +157,7 @@
   "nodes.lib.offline_strip": "此机器当前离线，以下展示上次同步的硬件推荐与已安装资产；上线后可直接下载模型或安装引擎到此机器。",
   "nodes.lib.hw_disk_free": "可用磁盘 {disk}",
   "nodes.lib.hw_cached": "离线快照",
-  "nodes.lib.dl_section": "远端下载任务 · 直接拉取至 {node}",
+  "nodes.lib.dl_section": "远端下载任务（直接拉取至 {node}）",
   "nodes.lib.dl_direct_badge": "远端直连拉取",
   "nodes.lib.dl_error_detail": "{reason}（{detail}）",
   "nodes.lib.dl_retry": "重试远端下载",

@@ -28,7 +28,7 @@ func remoteDownloadProgressInfo(dl core.RemoteDownloadTask) (ratio, dlProgress f
 		progressText += " / " + formatDownloadBytes(dl.TotalBytes)
 	}
 	if dl.State == "downloading" && dl.BytesPerSecond > 0 {
-		progressText += " · " + formatRate(dl.BytesPerSecond)
+		progressText += "  " + formatRate(dl.BytesPerSecond)
 	}
 	if label := remoteDownloadStageText(dl); label != "" {
 		progressText = label
@@ -79,7 +79,7 @@ func (s *viewState) renderRemoteDownloadRow(c *ui.Context, node core.NodeSnapsho
 				smBadge(c, tr(c, "common.state.failed"), stateDanger, badgeSoft)
 			}
 			ui.Box(c).Grow(1)
-			progMinW := tabularSampleWidth(c, "999.99 MiB / 9.99 GiB · 999.9 MiB/s", t.Type.Caption, 400)
+			progMinW := tabularSampleWidth(c, "999.99 MiB / 9.99 GiB  999.9 MiB/s", t.Type.Caption, 400)
 			ui.Box(c).MaxWidthPercent(100).MinWidth(progMinW).MinHeight(captionLineHeight(c)).AlignItems(ui.End).Justify(ui.Center).Children(func() {
 				progEl := captionNum(c, progressText).MinWidth(0).SingleLine()
 				studioTooltipIfTruncated(c, progEl, progressText, progressText, t.Type.Caption, false)

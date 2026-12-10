@@ -16,19 +16,17 @@ import (
 )
 
 type unifiedCatalogOpts struct {
-	keyPrefix         string
-	nodeKey           string
-	targetLabel       string
-	rawDeviceJSON     json.RawMessage
-	source            *string
-	onSourceChange    func(string)
-	hideHeading       bool
-	showSourceControl bool
-	showBrowseAll     bool
-	onBrowseAll       func()
-	isRemote          bool
-	remoteNode        core.NodeSnapshot
-	remoteAssets      inferyard.AssetScan
+	keyPrefix      string
+	nodeKey        string
+	targetLabel    string
+	rawDeviceJSON  json.RawMessage
+	source         *string
+	onSourceChange func(string)
+	hideHeading    bool
+	showBrowseAll  bool
+	isRemote       bool
+	remoteNode     core.NodeSnapshot
+	remoteAssets   inferyard.AssetScan
 }
 
 func (s *viewState) modelsCatalogOpts(c *ui.Context, isRemote bool, node core.NodeSnapshot) unifiedCatalogOpts {
@@ -93,7 +91,7 @@ func (s *viewState) renderCatalogEmptyState(c *ui.Context, opts unifiedCatalogOp
 	title := tr(c, "models.catalog.empty_title")
 	desc := tr(c, "models.catalog.empty_desc")
 	if opts.isRemote && !opts.remoteNode.Online {
-		title = tr(c, "nodes.remote.library_empty")
+		desc = tr(c, "models.catalog.offline_desc")
 	}
 	var action func()
 	if !opts.isRemote && !s.deviceCollectionBlocked() {

@@ -157,7 +157,7 @@
   "nodes.lib.offline_strip": "This machine is offline. Showing last synced hardware recommendations and installed assets. Bring it online to download models or install engines.",
   "nodes.lib.hw_disk_free": "{disk} free",
   "nodes.lib.hw_cached": "Cached snapshot",
-  "nodes.lib.dl_section": "Remote Downloads · Direct to {node}",
+  "nodes.lib.dl_section": "Remote Downloads (Direct to {node})",
   "nodes.lib.dl_direct_badge": "Direct on machine",
   "nodes.lib.dl_error_detail": "{reason} ({detail})",
   "nodes.lib.dl_retry": "Retry Remote Download",
