@@ -19,6 +19,11 @@ run = "python tools/dev.py rebuild"
 description = "Gracefully stop only this checkout's recorded development Studio"
 run = "python tools/dev.py stop"
 
+[tasks."dev:tokens"]
+description = "Export Studio Go design tokens to CSS and HTML prototype showcase"
+dir = "studio"
+run = "go run ./cmd/design-tokens"
+
 [tasks."cli:sync"]
 description = "Sync locked CLI dependencies into cli/.venv"
 dir = "cli"
@@ -37,12 +42,12 @@ run = "uv run --frozen pytest tests/unit -q"
 [tasks."test:studio"]
 description = "Run Studio Go unit tests across all packages"
 dir = "studio"
-run = "go test . ./internal/... -count=1"
+run = "go test . ./internal/... ./cmd/design-tokens -count=1"
 
 [tasks."test:studio:all"]
 description = "Run Studio Go unit and headless UI tests across all packages in a single pass"
 dir = "studio"
-run = "python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/..."
+run = "python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/... --also-test ./cmd/design-tokens"
 
 [tasks."test:studio:race"]
 description = "Run Studio Go race-detector unit tests across core, design, pages, and backend packages"
