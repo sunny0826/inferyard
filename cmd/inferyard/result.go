@@ -249,13 +249,34 @@ func handleContractOrIOError(cmd string, err error) int {
 	if errors.As(err, &ce) {
 		return emitBlocked(cmd, ce.Field, ce.Reason)
 	}
+	var pe *evidence.PreflightError
+	if errors.As(err, &pe) {
+		raw := pe.Code
+		if raw == "" {
+			raw = pe.Message
+		}
+		code := safeReason(raw, "preflight_blocked")
+		if code == "windows_phase2_live_not_supported" {
+			_, _ = fmt.Fprintln(os.Stderr, "Windows live experiments are not supported yet")
+		} else {
+			_, _ = fmt.Fprintln(os.Stderr, "preflight blocked; verify configuration, identity and service readiness")
+		}
+		return emitResult(exitBlocked, commandResult{
+			Command:      cmd,
+			Status:       "blocked",
+			Completeness: "incomplete",
+			Limitations:  []string{code},
+			Details:      nil,
+		})
+	}
 	var ee *evidence.EvidenceError
 	if errors.As(err, &ee) {
-		code := strings.TrimSpace(ee.Code)
-		if code == "" {
-			code = "evidence_error"
+		raw := ee.Code
+		if raw == "" {
+			raw = ee.Message
 		}
-		_, _ = fmt.Fprintf(os.Stderr, "%s: %s\n", cmd, ee.Error())
+		code := safeReason(raw, "evidence_error")
+		_, _ = fmt.Fprintln(os.Stderr, "evidence integrity or storage error")
 		return emitResult(exitError, commandResult{
 			Command:      cmd,
 			Status:       "error",
@@ -266,11 +287,8 @@ func handleContractOrIOError(cmd string, err error) int {
 	}
 	var aee *analysis.EvidenceError
 	if errors.As(err, &aee) {
-		code := strings.TrimSpace(aee.Code)
-		if code == "" {
-			code = "evidence_error"
-		}
-		_, _ = fmt.Fprintf(os.Stderr, "%s: %s\n", cmd, aee.Error())
+		code := safeReason(aee.Code, "evidence_error")
+		_, _ = fmt.Fprintln(os.Stderr, "evidence integrity or storage error")
 		return emitResult(exitError, commandResult{
 			Command:      cmd,
 			Status:       "error",
@@ -279,7 +297,11 @@ func handleContractOrIOError(cmd string, err error) int {
 			Details:      nil,
 		})
 	}
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrExist) {
+	var pathErr *os.PathError
+	var linkErr *os.LinkError
+	var syscallErr *os.SyscallError
+	if errors.As(err, &pathErr) || errors.As(err, &linkErr) || errors.As(err, &syscallErr) ||
+		errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrExist) {
 		return emitIOError(cmd, err)
 	}
 	return emitBlocked(cmd, cmd, err.Error())
