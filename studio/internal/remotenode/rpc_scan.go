@@ -11,6 +11,9 @@ import (
 	"slices"
 	"strings"
 
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/remote"
 )
 
@@ -103,58 +106,85 @@ func (a *Agent) pythonOpts() PythonExecOptions {
 	}
 }
 
-func buildDeviceCheckArgs(stateDir string, params map[string]any) ([]string, *remote.RPCError) {
+func buildDeviceCheckOptions(stateDir string, params map[string]any) (platforms.InspectDeviceOptions, *remote.RPCError) {
 	scanRoots, explicitRoots, rpcErr := modelScanRoots(stateDir, params)
 	if rpcErr != nil {
-		return nil, rpcErr
+		return platforms.InspectDeviceOptions{}, rpcErr
 	}
 	currentWorkspace, _ := loadWorkspaces(stateDir)
-	args := []string{"device-check", "--json", "--disk-path", currentWorkspace}
+	opts := platforms.InspectDeviceOptions{
+		DiskPath: currentWorkspace,
+	}
 	if explicitRoots && len(scanRoots) == 0 {
-		args = append(args, "--no-models-roots")
+		opts.NoModelsRoots = true
 	} else {
-		for _, root := range scanRoots {
-			args = append(args, "--models-root", root)
-		}
+		opts.ModelsRoots = scanRoots
 	}
 	if rawModel, exists := params["model_path"]; exists && rawModel != nil {
 		modelPath, ok := rawModel.(string)
 		if !ok {
-			return nil, &remote.RPCError{Code: "invalid_params", Message: "model_path must be a string"}
+			return platforms.InspectDeviceOptions{}, &remote.RPCError{
+				Code:    "invalid_params",
+				Message: "model_path must be a string",
+			}
 		}
 		if strings.TrimSpace(modelPath) != "" {
-			args = append(args, "--model", modelPath)
+			opts.ModelPath = modelPath
 		}
 	}
-	return args, nil
+	return opts, nil
+}
+
+func deviceCheckExecutionToRPC(execRes *platforms.DeviceCheckExecution, err error) (any, *remote.RPCError) {
+	if err != nil {
+		var contractErr *evidence.ContractError
+		if errors.As(err, &contractErr) {
+			return nil, &remote.RPCError{Code: "invalid_params", Message: contractErr.Error()}
+		}
+		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+	}
+	if execRes == nil {
+		return nil, &remote.RPCError{Code: "operation_failed", Message: "device-check returned empty result"}
+	}
+	if slices.Contains(execRes.Limitations, "invalid_input") {
+		return nil, &remote.RPCError{
+			Code:    "invalid_params",
+			Message: fmt.Sprintf("device-check invalid input (exit=%d)", execRes.ExitCode),
+		}
+	}
+	if (execRes.ExitCode != 0 && execRes.ExitCode != 2) || execRes.Details == nil {
+		return nil, &remote.RPCError{
+			Code:    "operation_failed",
+			Message: fmt.Sprintf("device-check failed (exit=%d)", execRes.ExitCode),
+		}
+	}
+	raw, marshalErr := canonicaljson.MarshalCompact(execRes.Details)
+	if marshalErr != nil {
+		return nil, &remote.RPCError{Code: "operation_failed", Message: marshalErr.Error()}
+	}
+	return json.RawMessage(bytes.TrimSpace(raw)), nil
 }
 
 func (a *Agent) handleDeviceCheck(ctx context.Context, rawParams json.RawMessage) (any, *remote.RPCError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	params, rpcErr := decodeRPCParamsObject(rawParams)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	args, rpcErr := buildDeviceCheckArgs(a.creds.StateDir, params)
+	opts, rpcErr := buildDeviceCheckOptions(a.creds.StateDir, params)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	env, exitCode, rpcErr := a.runStatelessPythonCLI(ctx, args)
-	if rpcErr != nil {
-		return nil, rpcErr
+	if ctx.Err() != nil {
+		return nil, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
 	}
-	if slices.Contains(env.Limitations, "invalid_input") {
-		return nil, &remote.RPCError{
-			Code:    "invalid_params",
-			Message: fmt.Sprintf("device-check invalid input (exit=%d)", exitCode),
-		}
+	execRes, err := platforms.InspectDevice(ctx, opts)
+	if ctx.Err() != nil {
+		return nil, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
 	}
-	if (exitCode != 0 && exitCode != 2) || len(bytes.TrimSpace(env.Details)) == 0 {
-		return nil, &remote.RPCError{
-			Code:    "operation_failed",
-			Message: fmt.Sprintf("device-check failed (exit=%d)", exitCode),
-		}
-	}
-	return env.Details, nil
+	return deviceCheckExecutionToRPC(execRes, err)
 }
 
 func (a *Agent) handleAssetsScan(ctx context.Context, rawParams json.RawMessage) (any, *remote.RPCError) {

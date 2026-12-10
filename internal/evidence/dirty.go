@@ -3,7 +3,9 @@ package evidence
 import (
 	"encoding/json"
 	"errors"
-	"os"
+	"strconv"
+
+	"inferyard/internal/hostlock"
 )
 
 type DirtyProcess struct {
@@ -20,43 +22,8 @@ type DirtyState struct {
 	LocalProcesses    []DirtyProcess
 }
 
-type dirtyFileHeader struct {
-	Schema            int             `json:"schema_version"`
-	Dirty             *bool           `json:"dirty"`
-	DirtyToken        string          `json:"dirty_token"`
-	RunID             string          `json:"run_id"`
-	Kind              string          `json:"kind"`
-	ServerPID         int64           `json:"server_pid"`
-	ProcessStartTicks int64           `json:"process_start_ticks"`
-	LocalService      json.RawMessage `json:"local_service"`
-}
-
-func readDirtyHeader(path string) (*dirtyFileHeader, error) {
-	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var state dirtyFileHeader
-	if err = json.Unmarshal(raw, &state); err != nil {
-		return nil, err
-	}
-	if state.Schema > 1 {
-		return nil, nil
-	}
-	if state.Schema < 1 || state.Dirty == nil || (*state.Dirty && (state.RunID == "" || state.Kind == "")) {
-		return nil, errors.New("invalid host marker")
-	}
-	if !*state.Dirty {
-		return nil, nil
-	}
-	return &state, nil
-}
-
 func ReadDirtyRunID(path string) (string, error) {
-	state, err := readDirtyHeader(path)
+	state, err := ReadDirtyState(path)
 	if err != nil || state == nil || state.Kind != "run" {
 		return "", err
 	}
@@ -64,37 +31,130 @@ func ReadDirtyRunID(path string) (string, error) {
 }
 
 func ReadDirtyState(path string) (*DirtyState, error) {
-	state, err := readDirtyHeader(path)
-	if err != nil || state == nil {
+	raw, err := hostlock.ReadStateBytes(path)
+	if err != nil || raw == nil {
 		return nil, err
 	}
-	out := &DirtyState{
-		DirtyToken:        state.DirtyToken,
-		RunID:             state.RunID,
-		Kind:              state.Kind,
-		ServerPID:         state.ServerPID,
-		ProcessStartTicks: state.ProcessStartTicks,
+	if st, parseErr := hostlock.ParseState(raw); parseErr == nil {
+		return dirtyStateFromHostlock(st), nil
 	}
-	if len(state.LocalService) > 0 && string(state.LocalService) != "null" {
-		var local struct {
-			Service struct {
-				PID        int64          `json:"pid"`
-				StartTicks int64          `json:"start_ticks"`
-				Workers    []DirtyProcess `json:"workers"`
-			} `json:"service"`
+	return readCompatDirtyState(raw)
+}
+
+func dirtyStateFromHostlock(st *hostlock.State) *DirtyState {
+	if st == nil || !st.Dirty {
+		return nil
+	}
+	out := &DirtyState{
+		DirtyToken:        st.DirtyToken,
+		RunID:             st.RunID,
+		Kind:              st.Kind,
+		ServerPID:         st.ServerPID,
+		ProcessStartTicks: st.ProcessStartTicks,
+	}
+	if st.LocalService != nil {
+		svc := st.LocalService.Service
+		out.LocalProcesses = make([]DirtyProcess, 0, 1+len(svc.Workers))
+		out.LocalProcesses = append(out.LocalProcesses, DirtyProcess{PID: svc.PID, StartTicks: svc.StartTicks})
+		for _, w := range svc.Workers {
+			out.LocalProcesses = append(out.LocalProcesses, DirtyProcess{PID: w.PID, StartTicks: w.StartTicks})
 		}
-		if err := json.Unmarshal(state.LocalService, &local); err != nil || local.Service.PID <= 0 || local.Service.StartTicks <= 0 || local.Service.Workers == nil {
-			return nil, errors.New("invalid local service marker")
+	}
+	return out
+}
+
+// readCompatDirtyState preserves forward-compat (schema_version > 1 -> nil, nil) and
+// legacy partial dirty-marker reads while still enforcing strict JSON and local_service checks.
+func readCompatDirtyState(raw []byte) (*DirtyState, error) {
+	obj, err := hostlock.DecodeRawState(raw)
+	if err != nil {
+		return nil, err
+	}
+	ver, ok := strictIntField(obj["schema_version"])
+	if !ok || ver < 1 {
+		return nil, errors.New("invalid host marker")
+	}
+	if ver > hostlock.SchemaVersion {
+		return nil, nil
+	}
+	dirty, ok := obj["dirty"].(bool)
+	if !ok {
+		return nil, errors.New("invalid host marker")
+	}
+	if !dirty {
+		return nil, nil
+	}
+	runID, _ := obj["run_id"].(string)
+	kind, _ := obj["kind"].(string)
+	if runID == "" || kind == "" {
+		return nil, errors.New("invalid host marker")
+	}
+	tok, _ := obj["dirty_token"].(string)
+	pid, _ := strictIntField(obj["server_pid"])
+	ticks, _ := strictIntField(obj["process_start_ticks"])
+	out := &DirtyState{
+		DirtyToken:        tok,
+		RunID:             runID,
+		Kind:              kind,
+		ServerPID:         pid,
+		ProcessStartTicks: ticks,
+	}
+	if rawLocal, exists := obj["local_service"]; exists && rawLocal != nil {
+		procs, err := parseCompatLocalProcesses(rawLocal)
+		if err != nil {
+			return nil, err
 		}
-		out.LocalProcesses = append(out.LocalProcesses, DirtyProcess{PID: local.Service.PID, StartTicks: local.Service.StartTicks})
-		for _, w := range local.Service.Workers {
-			if w.PID <= 0 || w.StartTicks <= 0 {
-				return nil, errors.New("invalid local worker marker")
-			}
-			out.LocalProcesses = append(out.LocalProcesses, w)
-		}
+		out.LocalProcesses = procs
 	}
 	return out, nil
+}
+
+func parseCompatLocalProcesses(raw any) ([]DirtyProcess, error) {
+	local, ok := raw.(map[string]any)
+	if !ok {
+		return nil, errors.New("invalid local service marker")
+	}
+	svc, ok := local["service"].(map[string]any)
+	if !ok {
+		return nil, errors.New("invalid local service marker")
+	}
+	mainProc, ok := parseCompatProcess(svc)
+	workers, okW := svc["workers"].([]any)
+	if !ok || !okW {
+		return nil, errors.New("invalid local service marker")
+	}
+	procs := make([]DirtyProcess, 0, 1+len(workers))
+	procs = append(procs, mainProc)
+	for _, item := range workers {
+		wObj, ok := item.(map[string]any)
+		if !ok {
+			return nil, errors.New("invalid local worker marker")
+		}
+		wp, ok := parseCompatProcess(wObj)
+		if !ok {
+			return nil, errors.New("invalid local worker marker")
+		}
+		procs = append(procs, wp)
+	}
+	return procs, nil
+}
+
+func parseCompatProcess(obj map[string]any) (DirtyProcess, bool) {
+	pid, okP := strictIntField(obj["pid"])
+	ticks, okT := strictIntField(obj["start_ticks"])
+	if !okP || !okT || pid <= 0 || ticks <= 0 {
+		return DirtyProcess{}, false
+	}
+	return DirtyProcess{PID: pid, StartTicks: ticks}, true
+}
+
+func strictIntField(v any) (int64, bool) {
+	num, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(string(num), 10, 64)
+	return n, err == nil
 }
 
 func RunStatus(sealed bool, completeness, stopReason string, dirty bool) string {

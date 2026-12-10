@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -19,6 +20,18 @@ import (
 
 func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing.T) {
 	setTestCoreVersion(t, "0.0.46")
+	t.Cleanup(core.SetTestInspectDevice(func(_ context.Context, _ platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
+		return &platforms.DeviceCheckExecution{
+			ExitCode: 0, Status: "inspected", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"kind": platforms.PreflightKind, "models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{},
+				"hardware": map[string]any{
+					"os": "darwin", "arch": "arm64", "cpu_model": "Apple M4", "logical_cpus": 10, "apple_silicon": true,
+					"memory_total_bytes": int64(16 << 30), "memory_available_bytes": int64(14 << 30),
+				},
+			},
+		}, nil
+	}))
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "preparation.json"), []byte(`{"kind":"community_init.v1","schema_version":3}`))
 	model14 := filepath.Join(dir, "models", "Qwen3-14B-Q4_K_M.gguf")

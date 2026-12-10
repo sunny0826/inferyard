@@ -2,8 +2,8 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -18,11 +18,6 @@ import (
 
 func TestPrepareSweepAvoidsDoubleDeviceCheckAndReusesRecentSnapshot(t *testing.T) {
 	const gib = int64(1 << 30)
-	hw, _ := json.Marshal(map[string]any{
-		"kind":     "device_preflight.v1",
-		"hardware": map[string]any{"apple_silicon": true, "memory_total_bytes": 32 * gib, "memory_available_bytes": 28 * gib},
-		"models":   []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{},
-	})
 	ws := t.TempDir()
 	modelFile := filepath.Join(ws, "models", "m.gguf")
 	engineBin := filepath.Join(ws, "engines", "llama", "llama-server")
@@ -33,6 +28,18 @@ func TestPrepareSweepAvoidsDoubleDeviceCheckAndReusesRecentSnapshot(t *testing.T
 	}, 0o644)
 
 	var deviceCalls atomic.Int32
+	restoreDevice := SetTestInspectDevice(func(_ context.Context, _ platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
+		deviceCalls.Add(1)
+		return &platforms.DeviceCheckExecution{
+			ExitCode: 0, Status: "inspected", Completeness: "complete",
+			Details: map[string]any{
+				"kind":     platforms.PreflightKind,
+				"hardware": map[string]any{"apple_silicon": true, "memory_total_bytes": 32 * gib, "memory_available_bytes": 28 * gib},
+				"models":   []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{},
+			},
+		}, nil
+	})
+	t.Cleanup(restoreDevice)
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
@@ -42,10 +49,6 @@ func TestPrepareSweepAvoidsDoubleDeviceCheckAndReusesRecentSnapshot(t *testing.T
 				[]inferyard.ScannedModel{{Path: modelFile, Name: "m.gguf", Format: "gguf", SizeBytes: ptr(4 * gib), Architecture: ptr("llama"), ContextLength: ptr(int64(32768)), Available: true}},
 				[]inferyard.ScannedEngine{{Path: engineBin, ModifiedNs: 1, Family: "llama-cpp", Version: "b9999"}},
 			), nil
-		}
-		if len(args) > 0 && args[0] == "device-check" {
-			deviceCalls.Add(1)
-			return cliJSONExec(0, "device-check", "inspected", "complete", nil, json.RawMessage(hw)), nil
 		}
 		return inferyard.Execution{ExitCode: 1}, nil
 	})

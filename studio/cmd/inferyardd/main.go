@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/localnode"
 )
@@ -67,6 +68,8 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runJobCommand(args[1:], stdout, stderr)
 	case "mcp":
 		return runMCPCommand(args[1:], stdin, stdout, stderr)
+	case "_internal":
+		return runInternalCommand(args[1:], stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command: %s\n", args[0])
 		printUsage(stderr)
@@ -237,4 +240,37 @@ func writeJSON(w io.Writer, value any) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	return enc.Encode(value)
+}
+
+func runInternalCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (sample-memory)")
+		return 2
+	}
+	switch args[0] {
+	case "sample-memory":
+		return runInternalSampleMemory(args[1:], stdout, stderr)
+	default:
+		_, _ = fmt.Fprintf(stderr, "_internal: unknown subcommand %q\n", args[0])
+		return 2
+	}
+}
+
+func runInternalSampleMemory(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("_internal sample-memory", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	maxProcs := fs.Int("max-processes", 4096, "maximum number of processes to sample")
+	if err := fs.Parse(args); err != nil {
+		_, _ = fmt.Fprintf(stderr, "_internal sample-memory: %v\n", err)
+		return 2
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "_internal sample-memory: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
+	if *maxProcs <= 0 {
+		_, _ = fmt.Fprintln(stderr, "_internal sample-memory: --max-processes must be positive")
+		return 2
+	}
+	return platforms.RunSampleMemoryWorker(stdout, *maxProcs)
 }

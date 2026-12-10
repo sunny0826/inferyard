@@ -2,4 +2,6 @@
 
 package evidence
 
-func HostStatePath() (string, error) { return "/var/tmp/inferyard-host.state.json", nil }
+import "inferyard/internal/hostlock"
+
+func HostStatePath() (string, error) { return hostlock.ResolveDefaultStatePath() }

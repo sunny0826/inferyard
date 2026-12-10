@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"inferyard/internal/hostlock"
 )
 
 const unixMaxSunPath = 104
@@ -65,31 +67,7 @@ func (l *InstanceLock) Close() error {
 // ProbeFileLock non-blockingly checks whether an external process holds an exclusive flock on path.
 // Returns (false, nil) if path does not exist or lock is currently unheld.
 func ProbeFileLock(path string) (bool, error) {
-	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
-	if err != nil {
-		if errors.Is(err, syscall.ENOENT) {
-			return false, nil
-		}
-		return false, err
-	}
-	file := os.NewFile(uintptr(fd), path)
-	defer func() { _ = file.Close() }()
-
-	info, err := file.Stat()
-	if err != nil {
-		return false, err
-	}
-	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("lock path is not a regular file")
-	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			return true, nil
-		}
-		return false, err
-	}
-	_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
-	return false, nil
+	return hostlock.ProbeLock(path)
 }
 
 // ValidateSocketPath checks Unix sun_path byte-length bounds before socket creation.
@@ -172,14 +150,6 @@ func probeLiveSocket(sockPath string) error {
 func DialTransport(ctx context.Context, addr string) (net.Conn, error) {
 	var d net.Dialer
 	return d.DialContext(ctx, "unix", addr)
-}
-
-func openNoFollowReadOnly(path string) (*os.File, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	return os.NewFile(uintptr(fd), path), nil
 }
 
 func ensureSocketDir(stateDir, sockDir string) error {

@@ -7,11 +7,13 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"inferyard/internal/hostlock"
 )
 
 const (
-	hostLockFileName  = "inferyard-host.lock"
-	hostStateFileName = "inferyard-host.state.json"
+	hostLockFileName  = hostlock.LockFileName
+	hostStateFileName = hostlock.StateFileName
 )
 
 // DefaultStateDir resolves the default per-user state directory for inferyardd.
@@ -34,13 +36,7 @@ func DefaultStateDir() (string, error) {
 // DefaultHostLockDir resolves the platform default directory holding inferyard-host.lock
 // and inferyard-host.state.json, matching cli/src/inferyard/runtime/lock.py.
 func DefaultHostLockDir() string {
-	if runtime.GOOS == "windows" {
-		if base := strings.TrimSpace(os.Getenv("ProgramData")); base != "" {
-			return filepath.Clean(base)
-		}
-		return filepath.Clean(`C:\ProgramData`)
-	}
-	return "/var/tmp"
+	return hostlock.DefaultDir()
 }
 
 // ResolveSocketPath resolves a socket path from stateDir and an optional socket argument.

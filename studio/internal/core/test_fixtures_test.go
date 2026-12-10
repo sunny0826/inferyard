@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -316,6 +317,22 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 	scanDetails, _ := json.Marshal(scanPayload)
 	scanResult := cliJSONExec(0, "assets scan", "scanned", "complete", nil, json.RawMessage(scanDetails)).Stdout
 
+	if len(cfg.hwSnapshot) > 0 {
+		var doc map[string]any
+		dec := json.NewDecoder(bytes.NewReader(cfg.hwSnapshot))
+		dec.UseNumber()
+		_ = dec.Decode(&doc)
+		restoreDevice := SetTestInspectDevice(func(_ context.Context, _ platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
+			return &platforms.DeviceCheckExecution{
+				ExitCode: 0, Status: "inspected", Completeness: "complete",
+				Details: map[string]any{
+					"kind": platforms.PreflightKind, "hardware": doc["hardware"],
+					"models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{},
+				},
+			}, nil
+		})
+		t.Cleanup(restoreDevice)
+	}
 	s, err := New(context.Background(), Options{
 		SettingsPath: settingsPath, EngineStartTimeout: cfg.startTimeout,
 		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
@@ -352,12 +369,6 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 				rawPlan, _ := json.Marshal(plan)
 				mustWriteFile(t, filepath.Join(outArg, "serve-plan.json"), rawPlan, 0o600)
 				return cliJSONExec(0, "serve prepare", "prepared", "complete", nil, json.RawMessage(rawPlan)), nil
-			}
-			if len(args) > 0 && args[0] == "device-check" && len(cfg.hwSnapshot) > 0 {
-				var doc map[string]json.RawMessage
-				_ = json.Unmarshal(cfg.hwSnapshot, &doc)
-				details, _ := json.Marshal(map[string]any{"kind": "device_preflight.v1", "hardware": doc["hardware"], "models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{}})
-				return cliJSONExec(0, "device-check", "inspected", "complete", nil, json.RawMessage(details)), nil
 			}
 			return inferyard.Execution{ExitCode: 2, Stderr: []byte("unexpected: " + strings.Join(args, " "))}, nil
 		},

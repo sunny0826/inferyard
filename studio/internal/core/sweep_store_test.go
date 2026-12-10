@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -21,6 +22,22 @@ type sweepStoreEnv struct {
 	deviceRuns *atomic.Int32
 }
 
+func mockDeviceCheckExecution(deviceOut string, deviceCode int) *platforms.DeviceCheckExecution {
+	execRes := &platforms.DeviceCheckExecution{ExitCode: deviceCode}
+	var env struct {
+		Status       string         `json:"status"`
+		Completeness string         `json:"completeness"`
+		Limitations  []string       `json:"limitations"`
+		Details      map[string]any `json:"details"`
+	}
+	dec := json.NewDecoder(strings.NewReader(deviceOut))
+	dec.UseNumber()
+	if dec.Decode(&env) == nil {
+		execRes.Status, execRes.Completeness, execRes.Limitations, execRes.Details = env.Status, env.Completeness, env.Limitations, env.Details
+	}
+	return execRes
+}
+
 func newSweepStoreEnv(t *testing.T, deviceOut string, deviceCode int, deviceDelay time.Duration) sweepStoreEnv {
 	t.Helper()
 	ws := t.TempDir()
@@ -30,17 +47,26 @@ func newSweepStoreEnv(t *testing.T, deviceOut string, deviceCode int, deviceDela
 		Definition: managedEngineDefinition, Family: "llama-cpp", Version: "b9999", InstallMode: "archive",
 	}, 0o644)
 	runs := &atomic.Int32{}
+	restoreDevice := SetTestInspectDevice(func(ctx context.Context, _ platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
+		runs.Add(1)
+		if deviceDelay > 0 {
+			timer := time.NewTimer(deviceDelay)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return mockDeviceCheckExecution(deviceOut, deviceCode), nil
+	})
+	t.Cleanup(restoreDevice)
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
 		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
 			return mockAssetScanExec(nil, []inferyard.ScannedEngine{{Path: engineBin, ModifiedNs: 1, Family: "llama-cpp", Version: "b9999"}}), nil
-		}
-		if len(args) > 0 && args[0] == "device-check" {
-			runs.Add(1)
-			time.Sleep(deviceDelay)
-			return inferyard.Execution{ExitCode: deviceCode, Stdout: []byte(deviceOut)}, nil
 		}
 		return inferyard.Execution{ExitCode: 1}, nil
 	})

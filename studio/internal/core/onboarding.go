@@ -117,24 +117,36 @@ func wizardArgs(command string) ([]string, map[string][]string, *ApiError) {
 	}
 	allowed := map[string]string{
 		"init": "--out", "model acquire": "--source --out --token-env --timeout-seconds", "engine acquire": "--source --out --timeout-seconds",
-		"device-check": "--models-root --out --json", "config create": "--workspace --bundle --engine --runtime-receipt --preflight --results --out --port --model-source --model-repo --model-revision --reasoning-mode",
+		"device-check": "--models-root --no-models-roots --disk-path --model --out --json", "config create": "--workspace --bundle --engine --runtime-receipt --preflight --results --out --port --model-source --model-repo --model-revision --reasoning-mode",
 		"config bind": "--candidate --pid --endpoint --out", "run": "--config", "resume": "--from-run --endpoint-url --server-pid", "report": "--runs --out",
 	}
 	flags, ok := allowed[key]
 	if !ok {
 		return nil, nil, Err("invalid_request")
 	}
+	values, apiErr := parseWizardFlags(args, start, flags)
+	if apiErr != nil {
+		return nil, nil, apiErr
+	}
+	if apiErr = validateWizardFlags(key, values); apiErr != nil {
+		return nil, nil, apiErr
+	}
+	return args, values, nil
+}
+
+func parseWizardFlags(args []string, start int, allowed string) (map[string][]string, *ApiError) {
 	values := map[string][]string{}
 	for i := start; i < len(args); {
 		flag := args[i]
-		if !strings.Contains(" "+flags+" ", " "+flag+" ") || values[flag] != nil {
-			return nil, nil, Err("invalid_request")
+		if !strings.Contains(" "+allowed+" ", " "+flag+" ") || (values[flag] != nil && flag != "--models-root") {
+			return nil, Err("invalid_request")
 		}
 		i++
-		values[flag] = []string{}
-		if flag == "--json" {
+		if flag == "--json" || flag == "--no-models-roots" {
+			values[flag] = []string{}
 			continue
 		}
+		before := len(values[flag])
 		for i < len(args) && !strings.HasPrefix(args[i], "--") {
 			values[flag] = append(values[flag], args[i])
 			i++
@@ -142,35 +154,41 @@ func wizardArgs(command string) ([]string, map[string][]string, *ApiError) {
 				break
 			}
 		}
-		if len(values[flag]) == 0 {
-			return nil, nil, Err("invalid_request")
+		if len(values[flag]) == before {
+			return nil, Err("invalid_request")
 		}
 	}
+	return values, nil
+}
+
+func validateWizardFlags(key string, values map[string][]string) *ApiError {
 	required := map[string][]string{
 		"init": {"--out"}, "model acquire": {"--source", "--out"}, "engine acquire": {"--source", "--out"},
-		"device-check": {"--out"}, "config create": {"--bundle", "--out"},
-		"config bind": {"--candidate", "--pid", "--endpoint", "--out"}, "run": {"--config"},
-		"resume": {"--from-run"}, "report": {"--runs", "--out"},
+		"device-check": {"--out"}, "config create": {"--bundle", "--out"}, "config bind": {"--candidate", "--pid", "--endpoint", "--out"},
+		"run": {"--config"}, "resume": {"--from-run"}, "report": {"--runs", "--out"},
 	}
 	for _, flag := range required[key] {
 		if len(values[flag]) == 0 || values[flag][0] == "" {
-			return nil, nil, Err("invalid_request")
+			return Err("invalid_request")
 		}
 	}
 	if key == "resume" && (value(values, "--endpoint-url") == "") != (value(values, "--server-pid") == "") {
-		return nil, nil, Err("invalid_request")
+		return Err("invalid_request")
 	}
 	for _, flag := range []string{"--source", "--endpoint", "--endpoint-url"} {
-		if v := values[flag]; len(v) > 0 {
-			if u, e := url.Parse(v[0]); e != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Host == "" {
-				return nil, nil, Err("invalid_request")
-			}
+		if v := values[flag]; len(v) > 0 && !validWizardURL(v[0]) {
+			return Err("invalid_request")
 		}
 	}
 	if v := values["--token-env"]; len(v) > 0 && !envName.MatchString(v[0]) {
-		return nil, nil, Err("invalid_request")
+		return Err("invalid_request")
 	}
-	return args, values, nil
+	return nil
+}
+
+func validWizardURL(raw string) bool {
+	u, e := url.Parse(raw)
+	return e == nil && u.User == nil && u.RawQuery == "" && u.Fragment == "" && u.Host != ""
 }
 
 func value(flags map[string][]string, name string) string {
@@ -247,20 +265,6 @@ func wizardPrepareOutputPath(cmd, out string) *ApiError {
 	return nil
 }
 
-func (s *Service) wizardAppendDeviceCheckArgs(args []string, flags map[string][]string, u UserSettings) ([]string, *ApiError) {
-	if value(flags, "--models-root") == "" {
-		models := s.modelsRoot(u)
-		if models == nil {
-			return nil, Conflict("settings_incomplete")
-		}
-		args = append(args, "--models-root", *models)
-	}
-	if flags["--json"] == nil {
-		args = append(args, "--json")
-	}
-	return args, nil
-}
-
 func (s *Service) wizardFinalizeSuccess(cmd string, flags map[string][]string) *ApiError {
 	if cmd == "init" && s.paths == nil {
 		root := value(flags, "--out")
@@ -288,13 +292,7 @@ func wizardParseLimitations(stdout []byte) []string {
 	if err != nil {
 		return nil
 	}
-	var out []string
-	for _, reason := range parsed.Limitations {
-		if fixedReason.MatchString(reason) {
-			out = append(out, reason)
-		}
-	}
-	return out
+	return filterFixedReasons(parsed.Limitations)
 }
 
 func (s *Service) wizardPrepareCLIArgs(args []string, flags map[string][]string, q WizardRequest) ([]string, *ApiError) {
@@ -335,6 +333,25 @@ func (s *Service) wizardExecuteReport(ctx context.Context, flags map[string][]st
 	return result, s.wizardFinalizeSuccess("report", flags)
 }
 
+func (s *Service) wizardExecuteDeviceCheck(ctx context.Context, args []string) (WizardResult, *ApiError) {
+	result := WizardResult{Tasks: []RunTask{}}
+	if ctx = normalizeProgressCtx(ctx); ctx.Err() != nil {
+		return result, Err("cancelled")
+	}
+	opts, apiErr := s.resolveWizardDeviceCheckOptions(args[1:])
+	if apiErr != nil {
+		return result, apiErr
+	}
+	if err := wizardPrepareOutputPath("device-check", opts.OutDir); err != nil {
+		return result, err
+	}
+	execRes, err := inspectDevice(ctx, opts)
+	if isContextCancelled(ctx, err) {
+		return result, Err("cancelled")
+	}
+	return s.finishWizardDeviceCheck(execRes, err)
+}
+
 func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardResult, *ApiError) {
 	result := WizardResult{Tasks: []RunTask{}}
 	if s.isClosing() {
@@ -353,14 +370,13 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 	if args[0] == "report" {
 		return s.wizardExecuteReport(ctx, flags)
 	}
+	if args[0] == "device-check" {
+		return s.wizardExecuteDeviceCheck(ctx, args)
+	}
 	return s.wizardExecuteExternalCLI(ctx, args, flags)
 }
 
-func (s *Service) isClosing() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.closing
-}
+func (s *Service) isClosing() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.closing }
 
 func (s *Service) wizardExecuteExternalCLI(ctx context.Context, args []string, flags map[string][]string) (WizardResult, *ApiError) {
 	result := WizardResult{Tasks: []RunTask{}}
@@ -371,12 +387,6 @@ func (s *Service) wizardExecuteExternalCLI(ctx context.Context, args []string, f
 	}
 	if err := wizardPrepareOutputPath(args[0], value(flags, "--out")); err != nil {
 		return result, err
-	}
-	if args[0] == "device-check" {
-		var e *ApiError
-		if args, e = s.wizardAppendDeviceCheckArgs(args, flags, u); e != nil {
-			return result, e
-		}
 	}
 	out, err := s.exec(ctx, *p.Path, args...)
 	if err != nil {
