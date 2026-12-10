@@ -407,10 +407,7 @@ func (s *Service) engineCheckStatesByPath() map[string]string {
 	}
 	for p, active := range s.checkInflight {
 		if active {
-			key := cleanOrCanonical(p)
-			if _, ok := out[key]; !ok {
-				out[key] = EngineCheckChecking
-			}
+			out[cleanOrCanonical(p)] = EngineCheckChecking
 		}
 	}
 	return out
