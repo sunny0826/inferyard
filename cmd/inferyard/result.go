@@ -91,7 +91,10 @@ func emitResult(code int, res commandResult) int {
 			"details":      det,
 		}
 		if raw, err := canonicaljson.MarshalCompact(env); err == nil {
-			if _, wErr := os.Stdout.Write(append(raw, '\n')); wErr != nil {
+			if len(raw) == 0 || raw[len(raw)-1] != '\n' {
+				raw = append(raw, '\n')
+			}
+			if _, wErr := os.Stdout.Write(raw); wErr != nil {
 				_, _ = fmt.Fprintf(os.Stderr, "write result: %v\n", wErr)
 				return exitError
 			}
@@ -191,12 +194,12 @@ func canonicalPath(raw string) string {
 	if trimmed == "" {
 		return ""
 	}
+	if resolved, err := evidence.ResolvePath(trimmed); err == nil && resolved != "" {
+		return resolved
+	}
 	abs, err := filepath.Abs(trimmed)
 	if err != nil {
-		abs = filepath.Clean(trimmed)
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil && resolved != "" {
-		return resolved
+		return filepath.Clean(trimmed)
 	}
 	return abs
 }
@@ -205,9 +208,11 @@ func handleContractOrIOError(cmd string, err error) int {
 	var uf *evidence.UnsupportedFormatError
 	if errors.As(err, &uf) {
 		_, _ = fmt.Fprintf(os.Stderr, "%s: %s\n", cmd, uf.Error())
-		supported := uf.SupportedVersions
-		if supported == nil {
-			supported = []int{}
+		var supported any = []int{}
+		if len(uf.SupportedLabels) > 0 {
+			supported = uf.SupportedLabels
+		} else if len(uf.SupportedVersions) > 0 {
+			supported = uf.SupportedVersions
 		}
 		return emitResult(exitBlocked, commandResult{
 			Command:      cmd,

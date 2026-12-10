@@ -1,27 +1,31 @@
 """Offline halves of a delegated-agent benchmark run (e.g. one Lody session per model).
 
     export  write a prompts-only file (no rules, no reference answers) and print the session prompt
-    score   score answers harvested from a session transcript with the real scorer
+    score   score answers harvested from a session transcript with the real Go scorer
 
-Run from ``cli/``:
+Run directly from the repository root:
 
-    mise exec -- uv run --frozen python ../tools/bench_offline.py export --out ../artifacts/zh-core-prompts.json
-    mise exec -- uv run --frozen python ../tools/bench_offline.py score --answers <file> --label <model>
+    python3 tools/bench_offline.py export --out artifacts/zh-core-prompts.json
+    python3 tools/bench_offline.py score --answers <file> --label <model>
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
+import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
-from inferyard.analysis.scoring import score_case
-from inferyard.bundles.registry import bundle_bytes
+Json = Any
+Obj = dict[str, Any]
 
-type Json = str | int | float | bool | None | list[Json] | dict[str, Json]
-type Obj = dict[str, Json]
+REPO_ROOT = Path(__file__).resolve().parent.parent
+BENCHMARKS_DIR = REPO_ROOT / "benchmarks"
 
 SESSION_PROMPT = """\
 你正在参加一次盲测。附件 {name} 是 JSON 数组，每项含 case_id 与 prompt（共 {count} 题）。
@@ -35,11 +39,87 @@ SESSION_PROMPT = """\
 """
 
 
+def catalog_entries() -> list[Obj]:
+    doc = json.loads((BENCHMARKS_DIR / "catalog.json").read_text(encoding="utf-8"))
+    return [entry for entry in doc.get("bundles", []) if isinstance(entry, dict)]
+
+
+def catalog_entry(name_or_id: str) -> Obj | None:
+    entries = catalog_entries()
+    for entry in entries:
+        if entry.get("name") == name_or_id:
+            return entry
+    for entry in entries:
+        rel = entry.get("file")
+        if not isinstance(rel, str):
+            continue
+        bundle_path = BENCHMARKS_DIR / rel
+        if not bundle_path.is_file():
+            continue
+        doc = json.loads(bundle_path.read_text(encoding="utf-8"))
+        if isinstance(doc, dict) and doc.get("bundle_id") == name_or_id:
+            return entry
+    return None
+
+
 def load(name: str) -> Obj:
     path = Path(name)
-    raw = path.read_bytes() if path.suffix == ".json" and path.exists() else bundle_bytes(name)
+    if path.suffix == ".json" and path.exists():
+        raw = path.read_bytes()
+    else:
+        entry = catalog_entry(name)
+        if entry is None:
+            raise FileNotFoundError(f"unknown bundle: {name}")
+        raw = (BENCHMARKS_DIR / str(entry["file"])).read_bytes()
     bundle: Obj = json.loads(raw.decode("utf-8"))
     return bundle
+
+
+def _bundle_arg(bundle_spec: str) -> str:
+    path = Path(bundle_spec)
+    if path.suffix == ".json" and path.exists():
+        return str(path.resolve())
+    return bundle_spec
+
+
+def _scorer_command(bundle_spec: str) -> tuple[list[str], Path | None, dict[str, str] | None]:
+    tail = ["_internal", "score-jsonl", "--bundle", _bundle_arg(bundle_spec)]
+    override = os.environ.get("INFERYARD_BIN", "").strip()
+    if override:
+        return [override, *tail], None, None
+    if (REPO_ROOT / "go.mod").is_file():
+        env = {**os.environ, "CGO_ENABLED": "0"}
+        if shutil.which("go"):
+            return ["go", "run", "./cmd/inferyard", *tail], REPO_ROOT, env
+        if shutil.which("mise"):
+            return ["mise", "exec", "--", "go", "run", "./cmd/inferyard", *tail], REPO_ROOT, env
+    if found := shutil.which("inferyard"):
+        return [found, *tail], None, None
+    raise RuntimeError("cannot find Go toolchain or inferyard binary; set INFERYARD_BIN")
+
+
+def score_batch(bundle_spec: str, items: list[Obj]) -> list[Obj]:
+    if not items:
+        return []
+    cmd, cwd, env = _scorer_command(bundle_spec)
+    payload = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in items)
+    proc = subprocess.run(
+        cmd,
+        input=payload,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        cwd=cwd,
+        env=env,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        raise RuntimeError(f"scorer failed (exit {proc.returncode}): {detail}")
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    if len(lines) != len(items):
+        raise RuntimeError(f"scorer returned {len(lines)} lines for {len(items)} items")
+    return [json.loads(line) for line in lines]
 
 
 def cmd_export(args: argparse.Namespace) -> int:
@@ -99,7 +179,12 @@ def cmd_score(args: argparse.Namespace) -> int:
     bundle = load(args.bundle)
     cases = [c for c in bundle["cases"] if isinstance(c, dict)]
     answers = harvest(Path(args.answers), {str(c["case_id"]) for c in cases})
-    policy = bundle["answer_policy"]
+    to_score: list[Obj] = [
+        {"case_id": str(c["case_id"]), "answer": answers[str(c["case_id"])], "finish_reason": None}
+        for c in cases
+        if str(c["case_id"]) in answers
+    ]
+    scored_by_id = {str(res["case_id"]): res for res in score_batch(args.bundle, to_score)}
     by_cat: dict[str, list[bool]] = defaultdict(list)
     fails: list[str] = []
     rows: list[Obj] = []
@@ -108,10 +193,13 @@ def cmd_score(args: argparse.Namespace) -> int:
         answer = answers.get(cid)
         passed = False
         if answer is not None:
-            score = score_case(case, answer, policy)
+            score = scored_by_id[cid]
             passed = score["quality_state"] == "pass"
             if not passed:
-                fails.append(f"  FAIL {cid}: " + ",".join(r["rule"] for r in score["rule_results"] if not r["passed"])[:80])
+                failed_rules = ",".join(
+                    str(r["rule"]) for r in score["rule_results"] if not r["passed"]
+                )
+                fails.append(f"  FAIL {cid}: " + failed_rules[:80])
         else:
             fails.append(f"  MISSING {cid}")
         by_cat[str(case["category"])].append(passed)
@@ -121,10 +209,14 @@ def cmd_score(args: argparse.Namespace) -> int:
     for cat in sorted(by_cat):
         total += sum(by_cat[cat])
         print(f"{cat:<16}{sum(by_cat[cat]):>3} / {len(by_cat[cat])}")
-    print(f"{'TOTAL':<16}{total:>3} / {len(cases)}  ({total / len(cases):.1%})")
+    pct = (total / len(cases)) if cases else 0.0
+    print(f"{'TOTAL':<16}{total:>3} / {len(cases)}  ({pct:.1%})")
     print("\n".join(fails))
     if args.out:
-        Path(args.out).write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+        Path(args.out).write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+            encoding="utf-8",
+        )
     return 0
 
 

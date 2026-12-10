@@ -30,9 +30,6 @@ func TestEngineMonitorPreservesLogTailOnStartupTimeoutAndPostHealthCrash(t *test
 				if out, ok := cliVersionReply(args); ok {
 					return out, nil
 				}
-				if out, ok := engineFixtureDescription(args); ok {
-					return out, nil
-				}
 				return (inferyard.Client{Path: path}).Exec(ctx, args...)
 			},
 		})

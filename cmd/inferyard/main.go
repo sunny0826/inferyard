@@ -50,22 +50,30 @@ func run(args []string) int {
 		return runSchema(args[1:])
 	case "bundles":
 		return runBundles(args[1:])
+	case "progress":
+		return runProgress(args[1:])
 	case "catalogue":
 		return runCatalogue(args[1:])
 	case "catalog":
 		return runCatalog(args[1:])
+	case "config":
+		return runConfig(args[1:])
 	case "auth":
 		return runAuth(args[1:])
 	case "submit":
 		return runSubmit(args[1:])
 	case "verify":
 		return runVerify(args[1:])
+	case "speed-results":
+		return runSpeedResults(args[1:])
 	case "report":
 		return runReport(args[1:])
 	case "rescore":
 		return runRescore(args[1:])
 	case "export":
 		return runExport(args[1:])
+	case "_internal":
+		return runInternal(args[1:])
 	default:
 		if strings.HasPrefix(args[0], "--schema=") {
 			return runSchema([]string{strings.TrimPrefix(args[0], "--schema=")})
@@ -91,5 +99,5 @@ func runSchema(args []string) int {
 func printUsage() {
 	_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)")
 	_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard [--version | --versions | --schema <name> | <command> ...]")
-	_, _ = fmt.Fprintln(os.Stdout, "commands: bundles, catalogue, catalog, auth, submit, verify, report, rescore, export")
+	_, _ = fmt.Fprintln(os.Stdout, "commands: bundles, progress, catalogue, catalog, config, auth, submit, verify, speed-results, report, rescore, export")
 }

@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
+	iyprogress "inferyard/internal/progress"
 	"inferyard/studio/internal/inferyard"
-	"inferyard/studio/internal/l10n"
 	"io"
 	"io/fs"
 	"os"
@@ -28,54 +28,53 @@ type cachedProgressEntry struct {
 	response  ProgressResponse
 }
 
-func (s *Service) Progress(ctx context.Context) (ProgressResponse, *ApiError) {
-	u := s.userSettings()
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return ProgressResponse{}, cliProbeError(p)
+var inspectWorkspace = iyprogress.InspectWorkspace
+
+func normalizeProgressCtx(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
 	}
+	return ctx
+}
+
+func (s *Service) progressInspectOptions(u UserSettings, workspace string) iyprogress.InspectOptions {
+	opts := iyprogress.InspectOptions{Workspace: workspace}
+	if res := s.resultsRoot(u); res != nil && !sameDirPath(*res, filepath.Join(workspace, "results")) {
+		opts.Results = *res
+	}
+	if rp := s.reportsRoot(u); rp != nil && !sameDirPath(*rp, filepath.Join(workspace, "reports")) {
+		opts.Reports = *rp
+	}
+	return opts
+}
+
+func (s *Service) Progress(ctx context.Context) (ProgressResponse, *ApiError) {
+	ctx = normalizeProgressCtx(ctx)
+	if ctx.Err() != nil {
+		return ProgressResponse{}, Err("cancelled")
+	}
+	u := s.userSettings()
 	w := workspaceRoot(u)
 	if w == nil {
 		return ProgressResponse{}, Conflict("settings_incomplete")
 	}
-	args := []string{"progress", "--workspace", *w}
-	if res := s.resultsRoot(u); res != nil && !sameDirPath(*res, filepath.Join(*w, "results")) {
-		args = append(args, "--results", *res)
+	doc, err := inspectWorkspace(ctx, s.progressInspectOptions(u, *w))
+	if isContextCancelled(ctx, err) {
+		return ProgressResponse{}, Err("cancelled")
 	}
-	if rp := s.reportsRoot(u); rp != nil && !sameDirPath(*rp, filepath.Join(*w, "reports")) {
-		args = append(args, "--reports", *rp)
+	if err != nil {
+		return ProgressResponse{Status: inferyard.MapExitCode(inferyard.ExitBlocked), ExitCode: inferyard.ExitBlocked},
+			&ApiError{Code: "workspace_artifact_unreadable", Limitations: []string{"workspace_artifact_unreadable"}}
 	}
-	out, err := s.exec(ctx, *p.Path, args...)
+	raw, err := canonicaljson.MarshalCompact(doc)
 	if err != nil {
 		return ProgressResponse{}, Err("internal_error")
 	}
-	result := ProgressResponse{Status: inferyard.MapExitCode(out.ExitCode), ExitCode: out.ExitCode}
-	if out.ExitCode == inferyard.ExitBlocked {
-		var header struct {
-			Command     string   `json:"command"`
-			Limitations []string `json:"limitations"`
-		}
-		if json.Unmarshal(out.Stdout, &header) != nil || header.Command != "progress" {
-			return result, &ApiError{Code: "cli_outdated", Message: l10n.TR("core.cli.err.missing_progress_cmd")}
-		}
-		if len(header.Limitations) > 0 {
-			return result, &ApiError{Code: header.Limitations[0], Limitations: header.Limitations}
-		}
-		return result, nil
-	}
-	if out.ExitCode != inferyard.ExitComplete {
-		return result, Err("cli_error")
-	}
-	value, err := inferyard.ParseProgress(out.Stdout)
+	value, err := inferyard.ParseProgress(raw)
 	if err != nil {
-		var verErr inferyard.ProgressVersionError
-		if errors.As(err, &verErr) && verErr.Version > 0 && verErr.Version < 2 {
-			return result, &ApiError{Code: "cli_outdated", Message: l10n.TR("core.cli.err.outdated")}
-		}
-		return result, Err("cli_error")
+		return ProgressResponse{}, Err("internal_error")
 	}
-	result.Progress = &value
-	return result, nil
+	return ProgressResponse{Status: inferyard.MapExitCode(inferyard.ExitComplete), ExitCode: inferyard.ExitComplete, Progress: &value}, nil
 }
 
 func sameDirPath(a, b string) bool {
@@ -196,25 +195,29 @@ func appendResultsProgressSigs(h io.Writer, resultsDir string) bool {
 	})
 }
 
-func (s *Service) workspaceProgressSignature(u UserSettings, p InferyardProbe) (string, bool) {
-	if p.Status != "ok" || p.Path == nil || *p.Path == "" {
-		return "", false
-	}
+func (s *Service) resolveProgressDirs(u UserSettings) (ws, res, rep string, ok bool) {
 	w := workspaceRoot(u)
 	if w == nil || *w == "" {
-		return "", false
+		return "", "", "", false
 	}
-	ws := filepath.Clean(*w)
-	res, rep := filepath.Join(ws, "results"), filepath.Join(ws, "reports")
+	ws = filepath.Clean(*w)
+	res, rep = filepath.Join(ws, "results"), filepath.Join(ws, "reports")
 	if r := s.resultsRoot(u); r != nil && *r != "" {
 		res = filepath.Clean(*r)
 	}
 	if r := s.reportsRoot(u); r != nil && *r != "" {
 		rep = filepath.Clean(*r)
 	}
+	return ws, res, rep, true
+}
+
+func (s *Service) workspaceProgressSignature(u UserSettings) (string, bool) {
+	ws, res, rep, ok := s.resolveProgressDirs(u)
+	if !ok {
+		return "", false
+	}
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "cli|%s|%s|%s\n", *p.Path, str(p.Version), Version)
-	appendFileSig(h, "cli-bin", *p.Path)
+	_, _ = fmt.Fprintf(h, "go-progress|v%d|%s|%s|%s|%s\n", iyprogress.ProgressVersion, Version, ws, res, rep)
 	appendFileSig(h, "ws", ws)
 	appendFileSig(h, "ws/prep", filepath.Join(ws, "preparation.json"))
 	if !appendDirChildrenSigs(h, "bundles", filepath.Join(ws, "bundles")) ||
@@ -238,34 +241,49 @@ func (s *Service) cachedProgressHit(sig string) (ProgressResponse, bool) {
 	return ProgressResponse{}, false
 }
 
-func (s *Service) ProgressCached(ctx context.Context) (ProgressResponse, *ApiError) {
-	u := s.userSettings()
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return ProgressResponse{}, cliProbeError(p)
+func (s *Service) storeProgressCache(sig string, resp ProgressResponse) {
+	entry := &cachedProgressEntry{signature: sig, response: cloneProgressResponse(resp)}
+	s.caches.mu.Lock()
+	s.caches.progress = entry
+	s.caches.mu.Unlock()
+}
+
+func (s *Service) progressCacheLookup(u UserSettings) (string, bool, ProgressResponse, bool) {
+	sig, ok := s.workspaceProgressSignature(u)
+	if !ok {
+		return "", false, ProgressResponse{}, false
 	}
-	if sig, ok := s.workspaceProgressSignature(u, p); ok {
-		if resp, hit := s.cachedProgressHit(sig); hit {
-			return resp, nil
-		}
+	resp, hit := s.cachedProgressHit(sig)
+	return sig, true, resp, hit
+}
+
+func progressCacheable(resp ProgressResponse, apiErr *ApiError) bool {
+	return apiErr == nil && resp.ExitCode == inferyard.ExitComplete && resp.Progress != nil
+}
+
+func (s *Service) ProgressCached(ctx context.Context) (ProgressResponse, *ApiError) {
+	ctx = normalizeProgressCtx(ctx)
+	if ctx.Err() != nil {
+		return ProgressResponse{}, Err("cancelled")
+	}
+	if _, _, resp, hit := s.progressCacheLookup(s.userSettings()); hit {
+		return resp, nil
 	}
 	s.progressExecMu.Lock()
 	defer s.progressExecMu.Unlock()
-	preSig, preOK := s.workspaceProgressSignature(u, p)
-	if preOK {
-		if resp, hit := s.cachedProgressHit(preSig); hit {
-			return resp, nil
-		}
+	if ctx.Err() != nil {
+		return ProgressResponse{}, Err("cancelled")
+	}
+	preSig, preOK, resp, hit := s.progressCacheLookup(s.userSettings())
+	if hit {
+		return resp, nil
 	}
 	resp, apiErr := s.Progress(ctx)
-	if apiErr != nil || resp.ExitCode != inferyard.ExitComplete || resp.Progress == nil {
+	if !progressCacheable(resp, apiErr) {
 		return resp, apiErr
 	}
-	if postSig, postOK := s.workspaceProgressSignature(u, p); preOK && postOK && preSig == postSig {
-		entry := &cachedProgressEntry{signature: postSig, response: cloneProgressResponse(resp)}
-		s.caches.mu.Lock()
-		s.caches.progress = entry
-		s.caches.mu.Unlock()
+	if postSig, postOK := s.workspaceProgressSignature(s.userSettings()); preOK && postOK && preSig == postSig {
+		s.storeProgressCache(postSig, resp)
 	}
 	return resp, nil
 }
