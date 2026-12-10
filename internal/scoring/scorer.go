@@ -104,6 +104,30 @@ func (c *Context) PrepareBundleBytes(raw []byte) (map[string]any, error) {
 	return doc, nil
 }
 
+// PrepareCaseBytes parses a single raw case JSON document and prepares it
+// while preserving JSON key insertion order for extraction rules.fields.
+func (c *Context) PrepareCaseBytes(caseRaw []byte) (map[string]any, error) {
+	parsed, err := canonicaljson.ParseStrict(caseRaw)
+	if err != nil {
+		return nil, err
+	}
+	item, ok := parsed.(map[string]any)
+	if !ok {
+		return nil, errors.New("case must be a JSON object")
+	}
+	if err := c.Prepare([]map[string]any{item}); err != nil {
+		return nil, err
+	}
+	if order := extractCaseFieldOrder(caseRaw); len(order) > 0 {
+		cid := stringField(item, "case_id")
+		if pc, ok := c.cases[cid]; ok {
+			pc.fieldOrder = order
+			c.cases[cid] = pc
+		}
+	}
+	return item, nil
+}
+
 // Prepare compiles regexes and JSON Schemas for a list of bundle cases.
 func (c *Context) Prepare(cases []map[string]any) error {
 	for _, item := range cases {
@@ -116,6 +140,11 @@ func (c *Context) Prepare(cases []map[string]any) error {
 		cat := stringField(item, "category")
 		rules := mapField(item, "rules")
 		if cat == "structured" {
+			for _, path := range stringSliceField(rules, "fields") {
+				if _, err := Pointer(rules["expected"], path); err != nil {
+					return fmt.Errorf("case %s rules.fields %q: reference path absent", cid, path)
+				}
+			}
 			sch, err := compileCaseSchema(cid, rules["json_schema"])
 			if err != nil {
 				return err
@@ -224,10 +253,12 @@ func (c *Context) Missing(category, reason, version string) (map[string]any, err
 	return res, nil
 }
 
-// ScoreCase is a convenience one-shot wrapper matching scoring.score_case.
-func ScoreCase(item map[string]any, answer string, policy map[string]any, version, finishReason string) (map[string]any, error) {
+// ScoreCaseBytes scores a raw JSON case document while preserving extraction field
+// declaration order identically to PrepareBundleBytes.
+func ScoreCaseBytes(caseRaw []byte, answer string, policy map[string]any, version, finishReason string) (map[string]any, error) {
 	ctx := NewContext()
-	if err := ctx.Prepare([]map[string]any{item}); err != nil {
+	item, err := ctx.PrepareCaseBytes(caseRaw)
+	if err != nil {
 		return nil, err
 	}
 	return ctx.Score(stringField(item, "case_id"), answer, policy, version, finishReason)

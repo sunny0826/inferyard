@@ -114,9 +114,18 @@ description = "Verify root models/ catalog schema, pinned revisions, and evidenc
 dir = "cli"
 run = "uv run --frozen inferyard catalog verify"
 
+[tasks."test:go-core"]
+description = "Run root Go core vet, schema export check, boundary, and cross-language golden parity tests"
+depends = ["cli:sync"]
+run = [
+  "go vet ./internal/... ./cmd/...",
+  "go run ./cmd/export-schemas --check",
+  "go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n",
+]
+
 [tasks."check:fast"]
-description = "Run PR-equivalent fast compile, lint, copy/terminology, architecture, schema, benchmark, and file-length checks"
-depends = ["lint", "lint:copy", "lint:arch", "schemas", "check:benchmarks", "check:models", "lint:studio"]
+description = "Run PR-equivalent fast compile, lint, copy/terminology, architecture, schema, benchmark, Go core parity, and file-length checks"
+depends = ["lint", "lint:copy", "lint:arch", "schemas", "check:benchmarks", "check:models", "lint:studio", "test:go-core"]
 run = "python tools/check_file_length.py --base origin/main"
 
 [tasks."test:tools"]

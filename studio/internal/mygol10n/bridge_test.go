@@ -21,7 +21,7 @@ func TestCatalogMessagesValidInMyGoI18nAndMatchPureGoFormatter(t *testing.T) {
 	}
 	sampleArgs := map[string]any{
 		"count": 1, "runs": 1, "downloads": 2, "threads": 1, "cores": 4,
-		"bytes": 1, "samples": 3, "page": 1, "totalPages": 5,
+		"bytes": 1024, "samples": 3, "page": 1, "totalPages": 5,
 		"engine": "llama.cpp", "backend": "Metal", "cpu": "Apple M4",
 		"memory": "64GB", "model": "Qwen", "app": "Studio",
 		"bundle": "zh-core", "engines": "llama.cpp",

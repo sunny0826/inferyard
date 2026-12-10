@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
     paths:
+      - "go.mod"
+      - "go.sum"
+      - "assets_embed.go"
+      - "cmd/**"
+      - "internal/**"
+      - "benchmarks/**"
+      - "models/**"
       - "studio/**"
       - "!studio/README.md"
       - "tools/**"
@@ -13,6 +20,13 @@ on:
       - ".github/workflows/studio-check.yml"
   pull_request:
     paths:
+      - "go.mod"
+      - "go.sum"
+      - "assets_embed.go"
+      - "cmd/**"
+      - "internal/**"
+      - "benchmarks/**"
+      - "models/**"
       - "studio/**"
       - "!studio/README.md"
       - "tools/**"
@@ -32,8 +46,6 @@ jobs:
     name: studio lint & build (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      MISE_DISABLE_TOOLS: python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -111,6 +123,12 @@ jobs:
             cat "${logs[$i]}"; rm -f "${logs[$i]}"
           done
           exit "$rc"
+      - name: Go core vet, schema export, and golden parity checks
+        run: |
+          mise exec -- go vet ./internal/... ./cmd/...
+          mise exec -- go run ./cmd/export-schemas --check
+          mise exec -- uv sync --frozen --directory cli
+          mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
       - name: Go vet, i18n parity, and release boundary checks
         working-directory: studio
         run: |

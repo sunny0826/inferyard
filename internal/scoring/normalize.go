@@ -370,6 +370,19 @@ func stringSliceField(m map[string]any, key string) []string {
 	}
 }
 
+func extractCaseFieldOrder(rawCase []byte) []string {
+	var c struct {
+		Category string `json:"category"`
+		Rules    struct {
+			Fields json.RawMessage `json:"fields"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(rawCase, &c); err != nil || c.Category != "extraction" || len(c.Rules.Fields) == 0 {
+		return nil
+	}
+	return jsonObjectKeyOrder(c.Rules.Fields)
+}
+
 func extractBundleFieldOrders(raw []byte) map[string][]string {
 	var top struct {
 		Cases []json.RawMessage `json:"cases"`
@@ -380,16 +393,12 @@ func extractBundleFieldOrders(raw []byte) map[string][]string {
 	out := map[string][]string{}
 	for _, rawCase := range top.Cases {
 		var c struct {
-			CaseID   string `json:"case_id"`
-			Category string `json:"category"`
-			Rules    struct {
-				Fields json.RawMessage `json:"fields"`
-			} `json:"rules"`
+			CaseID string `json:"case_id"`
 		}
-		if err := json.Unmarshal(rawCase, &c); err != nil || c.Category != "extraction" || len(c.Rules.Fields) == 0 {
+		if err := json.Unmarshal(rawCase, &c); err != nil || c.CaseID == "" {
 			continue
 		}
-		if order := jsonObjectKeyOrder(c.Rules.Fields); len(order) > 0 {
+		if order := extractCaseFieldOrder(rawCase); len(order) > 0 {
 			out[c.CaseID] = order
 		}
 	}

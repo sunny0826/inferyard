@@ -126,7 +126,7 @@ func renderExpr(expr, locale string, args map[string]any, validateOnly bool) (st
 			return "", nil
 		}
 		if v, ok := args[name]; ok {
-			return fmt.Sprint(v), nil
+			return formatArgValue(v), nil
 		}
 		return "{" + name + "}", nil
 	}
@@ -191,10 +191,59 @@ func evalPluralBranch(name string, branches map[string]string, locale string, ar
 	num, hasNum := toFloat64(val)
 	pound := ""
 	if hasVal {
-		pound = fmt.Sprint(val)
+		pound = formatArgValue(val)
 	}
 	chosen := selectPluralTemplate(branches, locale, num, hasNum)
 	return renderMessage(chosen, locale, args, pound, false)
+}
+
+func formatArgValue(val any) string {
+	switch val.(type) {
+	case int, int64, int32, uint, uint64, uint32, float64, float32:
+		return addThousandsCommas(fmt.Sprint(val))
+	default:
+		return fmt.Sprint(val)
+	}
+}
+
+func addThousandsCommas(s string) string {
+	sign := ""
+	if strings.HasPrefix(s, "-") {
+		sign = "-"
+		s = s[1:]
+	}
+	intPart, fracPart, hasDot := strings.Cut(s, ".")
+	if len(intPart) <= 3 || !allDigits(intPart) {
+		return sign + s
+	}
+	var b strings.Builder
+	b.WriteString(sign)
+	rem := len(intPart) % 3
+	if rem == 0 {
+		rem = 3
+	}
+	b.WriteString(intPart[:rem])
+	for i := rem; i < len(intPart); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(intPart[i : i+3])
+	}
+	if hasDot {
+		b.WriteByte('.')
+		b.WriteString(fracPart)
+	}
+	return b.String()
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func selectPluralTemplate(branches map[string]string, locale string, num float64, hasNum bool) string {

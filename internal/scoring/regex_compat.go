@@ -66,6 +66,14 @@ func translatePythonRegex(pat string) string {
 				i += 2
 				continue
 			}
+			if cur().ascii {
+				if asciiRepl, ok := asciiEscapeReplacement(next, inClass); ok {
+					b.WriteString(asciiRepl)
+					i += 2
+					classStart = false
+					continue
+				}
+			}
 			// Preserve escaped sequence verbatim (\uXXXX, \xXX, \d, \s, \w, etc.)
 			end := skipEscape(pat, i)
 			b.WriteString(pat[i:end])
@@ -134,14 +142,14 @@ func translatePythonRegex(pat string) string {
 				}
 			}
 			if strings.HasPrefix(pat[i:], "(?") {
-				consumed, nextState, scoped := parseInlineFlags(pat, i, cur())
+				consumed, emitted, nextState, scoped := parseInlineFlags(pat, i, cur())
 				if consumed > 0 {
 					if scoped {
 						stack = append(stack, nextState)
 					} else {
 						stack[len(stack)-1] = nextState
 					}
-					b.WriteString(pat[i : i+consumed])
+					b.WriteString(emitted)
 					i += consumed
 					continue
 				}
@@ -192,20 +200,53 @@ func skipEscape(pat string, pos int) int {
 	return pos + 2
 }
 
-func parseInlineFlags(pat string, start int, cur regexFlagState) (int, regexFlagState, bool) {
+func asciiEscapeReplacement(ch byte, inClass bool) (string, bool) {
+	if inClass {
+		switch ch {
+		case 'w':
+			return `A-Za-z0-9_`, true
+		case 'd':
+			return `0-9`, true
+		case 's':
+			return " \t\n\r\f\v", true
+		default:
+			return "", false
+		}
+	}
+	switch ch {
+	case 'w':
+		return `[A-Za-z0-9_]`, true
+	case 'W':
+		return `[^A-Za-z0-9_]`, true
+	case 'd':
+		return `[0-9]`, true
+	case 'D':
+		return `[^0-9]`, true
+	case 's':
+		return "[ \t\n\r\f\v]", true
+	case 'S':
+		return "[^ \t\n\r\f\v]", true
+	default:
+		return "", false
+	}
+}
+
+func parseInlineFlags(pat string, start int, cur regexFlagState) (int, string, regexFlagState, bool) {
 	j := start + 2
 	if j >= len(pat) {
-		return 0, cur, false
+		return 0, "", cur, false
 	}
 	next := cur
 	neg := false
 	seenFlag := false
+	var posFlags, negFlags strings.Builder
 	for j < len(pat) {
 		c := pat[j]
 		switch c {
 		case 'i':
 			next.ic = !neg
 			seenFlag = true
+			appendFlag(&posFlags, &negFlags, neg, c)
 		case 'a':
 			next.ascii = !neg
 			seenFlag = true
@@ -214,29 +255,54 @@ func parseInlineFlags(pat string, start int, cur regexFlagState) (int, regexFlag
 				next.ascii = false
 			}
 			seenFlag = true
-		case 'm', 's', 'x', 'L':
+		case 'm', 's', 'x':
+			seenFlag = true
+			appendFlag(&posFlags, &negFlags, neg, c)
+		case 'L':
 			seenFlag = true
 		case '-':
 			if neg {
-				return 0, cur, false
+				return 0, "", cur, false
 			}
 			neg = true
 		case ')':
 			if !seenFlag {
-				return 0, cur, false
+				return 0, "", cur, false
 			}
-			return j + 1 - start, next, false
+			return j + 1 - start, buildInlineFlagGroup(posFlags.String(), negFlags.String(), false), next, false
 		case ':':
 			if !seenFlag {
-				return 0, cur, false
+				return 0, "", cur, false
 			}
-			return j + 1 - start, next, true
+			return j + 1 - start, buildInlineFlagGroup(posFlags.String(), negFlags.String(), true), next, true
 		default:
-			return 0, cur, false
+			return 0, "", cur, false
 		}
 		j++
 	}
-	return 0, cur, false
+	return 0, "", cur, false
+}
+
+func appendFlag(pos, neg *strings.Builder, isNeg bool, ch byte) {
+	if isNeg {
+		neg.WriteByte(ch)
+	} else {
+		pos.WriteByte(ch)
+	}
+}
+
+func buildInlineFlagGroup(pos, neg string, scoped bool) string {
+	flags := pos
+	if neg != "" {
+		flags += "-" + neg
+	}
+	if scoped {
+		return "(?" + flags + ":"
+	}
+	if flags == "" {
+		return ""
+	}
+	return "(?" + flags + ")"
 }
 
 func extraFoldingsForByte(ch byte) string {
