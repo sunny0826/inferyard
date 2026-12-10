@@ -209,6 +209,34 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 		t.Fatalf("diagnostic run should not show Share to Community button")
 	}
 
+	// Windows local_path copied onto macOS/Linux must strip C:\... and still match catalog ID.
+	winDir := t.TempDir()
+	winInputs := []byte(`{"documents":{"config":{"payload":{"model":{"display_name":"SmolLM2 135M Instruct","local_path":"C:\\Users\\alice\\Models\\SmolLM2-135M-Instruct-Q4_K_M.gguf","repo":"local"}}}}}`)
+	if err := os.WriteFile(filepath.Join(winDir, "inputs.json"), winInputs, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	winSum := sha256.Sum256(winInputs)
+	winMan, _ := json.Marshal(map[string]any{
+		"sealed": true,
+		"files":  map[string]any{"inputs.json": map[string]any{"sha256": hex.EncodeToString(winSum[:]), "bytes": len(winInputs), "derived": false}},
+	})
+	if err := os.WriteFile(filepath.Join(winDir, "manifest.json"), winMan, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	winRun := run
+	winRun.Source.Path = winDir
+	winPayload, err := buildSubmissionFromReportRun(&reportViewState{reference: winDir, run: 0}, winRun, "public", "")
+	if err != nil {
+		t.Fatalf("windows archive buildSubmissionFromReportRun: %v", err)
+	}
+	if winPayload.ArtifactID != "model-smollm2-135m" || winPayload.BindingConfidence != "catalog_matched" || winPayload.ModelSourceRef != "SmolLM2-135M-Instruct-Q4_K_M.gguf" || strings.Contains(winPayload.ModelSourceRef, `\`) {
+		t.Fatalf("unexpected windows archive binding: %+v", winPayload)
+	}
+	unmatchedID, unmatchedConf := resolveCatalogBindingForRun([]string{`C:\Users\alice\Models\custom-local.gguf`})
+	if unmatchedID != "custom-local" || unmatchedConf != "unmatched_local" || strings.Contains(unmatchedID, `\`) {
+		t.Fatalf("unexpected windows unmatched fallback: id=%q conf=%q", unmatchedID, unmatchedConf)
+	}
+
 	// Tampering original evidence causes VerifyManifestAndHash rejection.
 	if err := os.WriteFile(filepath.Join(runDir, "events.jsonl"), []byte("tampered\n"), 0o644); err != nil {
 		t.Fatal(err)

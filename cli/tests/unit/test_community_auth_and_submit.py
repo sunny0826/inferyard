@@ -140,6 +140,56 @@ def test_incomplete_quality_score_event_and_utf16_note_limit(tmp_path: Path) -> 
         project_run_to_submission(run_dir, note="😀" * 141)
 
 
+def test_windows_archive_paths_are_sanitized_and_bound_on_any_os(tmp_path: Path) -> None:
+    matched_dir = tmp_path / "win-matched"
+    _write_sealed_run(
+        matched_dir,
+        artifact_id="SmolLM2 135M Instruct",
+        inputs_doc={
+            "documents": {
+                "config": {
+                    "payload": {
+                        "model": {
+                            "display_name": "SmolLM2 135M Instruct",
+                            "local_path": r"C:\Users\alice\Models\SmolLM2-135M-Instruct-Q4_K_M.gguf",
+                            "repo": "local",
+                        }
+                    }
+                }
+            }
+        },
+    )
+    matched = project_run_to_submission(matched_dir)
+    assert matched["artifact_id"] == "model-smollm2-135m"
+    assert matched["binding_confidence"] == "catalog_matched"
+    assert matched["model_source_ref"] == "SmolLM2-135M-Instruct-Q4_K_M.gguf"
+    assert "\\" not in str(matched["model_source_ref"])
+
+    custom_dir = tmp_path / "win-custom"
+    _write_sealed_run(
+        custom_dir,
+        artifact_id="Custom Local",
+        inputs_doc={
+            "documents": {
+                "config": {
+                    "payload": {
+                        "model": {
+                            "display_name": "Custom Local",
+                            "local_path": r"C:\Users\alice\Models\custom-local.gguf",
+                            "repo": "local",
+                        }
+                    }
+                }
+            }
+        },
+    )
+    custom = project_run_to_submission(custom_dir)
+    assert custom["artifact_id"] == "custom-local"
+    assert custom["binding_confidence"] == "unmatched_local"
+    assert custom["model_source_ref"] == "custom-local.gguf"
+    assert "\\" not in str(custom["artifact_id"])
+
+
 def test_unsealed_run_is_rejected(tmp_path: Path) -> None:
     run_dir = tmp_path / "unsealed"
     run_dir.mkdir()

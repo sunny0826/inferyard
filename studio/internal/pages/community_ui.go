@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -62,9 +63,18 @@ func (s *viewState) startCommunityGitHubSignIn(c *ui.Context) {
 		return
 	}
 	s.community.signingIn = true
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	loginCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	authFailedMsg := tr(c, "settings.community.toast.auth_failed")
+	signedInTmpl := tr(c, "settings.community.toast.signed_in")
+	var browserFailed atomic.Bool
 	c.OpenURLThen(pending.AuthURL, func(openErr error) {
 		if openErr != nil {
+			browserFailed.Store(true)
+			cancel()
 			pending.Close()
 			s.updateViewIfActive(func() {
 				s.community.signingIn = false
@@ -72,15 +82,12 @@ func (s *viewState) startCommunityGitHubSignIn(c *ui.Context) {
 			})
 		}
 	})
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	loginCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	signedInTmpl := tr(c, "settings.community.toast.signed_in")
 	go func() {
 		defer cancel()
 		status, waitErr := pending.Wait(loginCtx, nil)
+		if browserFailed.Load() {
+			return
+		}
 		s.updateViewIfActive(func() {
 			s.community.signingIn = false
 			if waitErr != nil {

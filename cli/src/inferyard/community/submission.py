@@ -103,13 +103,25 @@ def _catalog_lookup_tables(models_dir: Path | None) -> tuple[set[str], dict[str,
     return known, by_basename
 
 
+def _portable_basename(raw: str) -> str:
+    norm = raw.strip().replace("\\", "/").rstrip("/")
+    return norm.rsplit("/", 1)[-1] if "/" in norm else norm
+
+
+def _portable_stem(raw: str) -> str:
+    base = _portable_basename(raw)
+    if "." in base and not base.startswith("."):
+        return base.rsplit(".", 1)[0]
+    return base
+
+
 def _index_artifact_sources(art: JSONRecord, aid: str, by_basename: dict[str, str | None]) -> None:
     sources = _as_dict(art.get("sources"))
     for src_key in ("hf", "modelscope"):
         src_path = str(_as_dict(sources.get(src_key)).get("path") or "")
         if not src_path:
             continue
-        key = Path(src_path).name.lower()
+        key = _portable_basename(src_path).lower()
         existing = by_basename.get(key, "")
         if existing == "":
             by_basename[key] = aid
@@ -123,7 +135,7 @@ def _safe_source_ref(candidates: list[str]) -> str:
         if not text or text.lower() == "local":
             continue
         if "/" in text or "\\" in text:
-            return Path(text).name[:320]
+            return _portable_basename(text)[:320]
         return text[:320]
     return "local-model"
 
@@ -134,7 +146,7 @@ def _match_candidate(candidate: str, known: set[str], by_basename: dict[str, str
         return ""
     if text in known:
         return text
-    matched = by_basename.get(Path(text).name.lower())
+    matched = by_basename.get(_portable_basename(text).lower())
     return matched or ""
 
 
@@ -149,7 +161,7 @@ def _resolve_artifact_binding(
         if matched := _match_candidate(cand, known, by_basename):
             return matched, "catalog_matched"
     fallback = _safe_source_ref(candidates)
-    return (Path(fallback).stem or fallback or "local-model")[:160], "unmatched_local"
+    return (_portable_stem(fallback) or fallback or "local-model")[:160], "unmatched_local"
 
 
 def _read_inputs_documents(run_dir: Path) -> JSONRecord:

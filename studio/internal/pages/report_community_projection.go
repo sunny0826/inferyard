@@ -133,6 +133,14 @@ func collectModelCandidates(runDir, runModel string) []string {
 	return out
 }
 
+func portableBase(raw string) string {
+	norm := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"), "/")
+	if idx := strings.LastIndexByte(norm, '/'); idx >= 0 {
+		return norm[idx+1:]
+	}
+	return norm
+}
+
 func safeModelSourceRef(candidates []string) string {
 	for _, c := range candidates {
 		if strings.EqualFold(c, "local") {
@@ -140,7 +148,7 @@ func safeModelSourceRef(candidates []string) string {
 		}
 		ref := c
 		if strings.ContainsAny(ref, `/\`) {
-			ref = filepath.Base(ref)
+			ref = portableBase(ref)
 		}
 		if len(ref) > 320 {
 			return ref[:320]
@@ -155,7 +163,7 @@ func indexArtifactSources(art catalog.RawArtifact, byBase map[string]string, amb
 		if src == nil || src.Path == "" {
 			continue
 		}
-		key := strings.ToLower(filepath.Base(src.Path))
+		key := strings.ToLower(portableBase(src.Path))
 		if prev, exists := byBase[key]; !exists {
 			byBase[key] = art.ID
 		} else if prev != art.ID {
@@ -191,13 +199,13 @@ func resolveCatalogBindingForRun(candidates []string) (string, string) {
 			if known[cand] {
 				return cand, "catalog_matched"
 			}
-			if aid, ok := byBase[strings.ToLower(filepath.Base(cand))]; ok {
+			if aid, ok := byBase[strings.ToLower(portableBase(cand))]; ok {
 				return aid, "catalog_matched"
 			}
 		}
 	}
 	ref := safeModelSourceRef(candidates)
-	base := strings.TrimSuffix(filepath.Base(ref), filepath.Ext(ref))
+	base := strings.TrimSuffix(portableBase(ref), filepath.Ext(portableBase(ref)))
 	if base == "" || base == "." {
 		base = "local-model"
 	}
