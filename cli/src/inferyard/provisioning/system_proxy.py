@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, MutableMapping
+from dataclasses import dataclass
 import ipaddress
 import os
 import socket
@@ -383,44 +384,90 @@ def detect_system_proxy_origin(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class HostBypassRules:
+    """IP CIDR networks and trailing-wildcard prefixes (e.g. `192.168.*`) bypassed from proxy."""
+
+    networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+    prefixes: tuple[str, ...] = ()
+
+    def matches(self, host: str) -> bool:
+        if not self.networks and not self.prefixes:
+            return False
+        lower = host.strip().lower().strip("[]")
+        if not lower:
+            return False
+        if any(lower.startswith(prefix) for prefix in self.prefixes):
+            return True
+        if not self.networks:
+            return False
+        try:
+            addr = ipaddress.ip_address(lower)
+        except ValueError:
+            return False
+        return any(addr in network for network in self.networks)
+
+
+def _extract_host_bypass_rules(tokens: list[str]) -> HostBypassRules:
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    prefixes: list[str] = []
+    for raw in tokens:
+        token = raw.strip().lower()
+        if not token or token == "*":
+            continue
+        if "/" in token:
+            try:
+                networks.append(ipaddress.ip_network(token, strict=False))
+            except ValueError:
+                pass
+            continue
+        if token.endswith(".*") and "*" not in token[:-1]:
+            prefix = token[:-1]
+            if prefix and prefix not in prefixes:
+                prefixes.append(prefix)
+    return HostBypassRules(tuple(networks), tuple(prefixes))
+
+
 def _resolve_os_proxy_with_mounts(
     validator: Callable[[str | None], str | None],
+    env_tokens: list[str],
     env_mounts: dict[str, None],
     reachability_probe: Callable[[str], bool],
-) -> tuple[str | None, dict[str, None]]:
+) -> tuple[str | None, dict[str, None], HostBypassRules]:
     win_proxy = read_windows_registry_proxy(validator)
     if win_proxy is not None and reachability_probe(win_proxy):
         mounts = dict(env_mounts)
         win_override = read_windows_proxy_override()
         win_tokens = [item.strip() for item in win_override.split(";") if item.strip()] if win_override else []
         if _append_mount_tokens(mounts, win_tokens):
-            return None, {}
-        return win_proxy, mounts
+            return None, {}, HostBypassRules()
+        return win_proxy, mounts, _extract_host_bypass_rules([*env_tokens, *win_tokens])
     mac_proxy, mac_exceptions = parse_darwin_scutil_proxy(_query_darwin_scutil_proxy(), validator)
     if mac_proxy is not None and reachability_probe(mac_proxy):
         mounts = dict(env_mounts)
         if _append_mount_tokens(mounts, mac_exceptions, exact_bare_host=True):
-            return None, {}
-        return mac_proxy, mounts
-    return None, {}
+            return None, {}, HostBypassRules()
+        return mac_proxy, mounts, _extract_host_bypass_rules([*env_tokens, *mac_exceptions])
+    return None, {}, HostBypassRules()
 
 
 def resolve_system_proxy_config(
     validator: Callable[[str | None], str | None], *,
     environ: Mapping[str, str] | None = None,
     reachability_probe: Callable[[str], bool] = is_proxy_reachable,
-) -> tuple[str | None, dict[str, None]]:
-    """Select the active proxy source and attach only its matching bypass mounts."""
+) -> tuple[str | None, dict[str, None], HostBypassRules]:
+    """Select the active proxy source and attach only its matching bypass mounts and CIDR rules."""
     env = os.environ if environ is None else environ
     if env.get("INFERYARD_NO_SYSTEM_PROXY", "").strip().lower() in ("1", "true", "yes"):
-        return None, {}
+        return None, {}, HostBypassRules()
+    env_tokens = _no_proxy_tokens(env, None, None)
     env_mounts: dict[str, None] = {}
-    if _append_mount_tokens(env_mounts, _no_proxy_tokens(env, None, None)):
-        return None, {}
+    if _append_mount_tokens(env_mounts, env_tokens):
+        return None, {}, HostBypassRules()
     env_proxy = read_env_proxy(validator, env)
     if env_proxy is not None and reachability_probe(env_proxy):
-        return env_proxy, env_mounts
-    return _resolve_os_proxy_with_mounts(validator, env_mounts, reachability_probe)
+        return env_proxy, env_mounts, _extract_host_bypass_rules(env_tokens)
+    return _resolve_os_proxy_with_mounts(validator, env_tokens, env_mounts, reachability_probe)
 
 
 def apply_subprocess_proxy_env(env: MutableMapping[str, str], proxy_origin: str | None) -> None:
