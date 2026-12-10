@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/remote"
 )
 
@@ -95,8 +98,7 @@ func TestNativeE2BWorkspaceCleanRefusesExternalSymlinkAlias(t *testing.T) {
 }
 
 func TestNativeE2BUpgradeRetryCleanupOnlyAndSyncValidation(t *testing.T) {
-	t.Setenv(downloadHelperEnv, "1")
-	h, _, peer := startNativeAgentForTest(t, os.Args[0])
+	h, _, peer := startNativeAgentForTest(t, "")
 	enginesDir := filepath.Join(h.stateDir, "workspace", "engines")
 	oldDir := filepath.Join(enginesDir, "llama-cpp-b100")
 	newDir := filepath.Join(enginesDir, "llama-cpp-b200")
@@ -196,13 +198,19 @@ func TestNativeE2BUpgradeRetryCleanupOnlyAndSyncValidation(t *testing.T) {
 }
 
 func TestNativeE2BLinuxCUDAResumePartNames(t *testing.T) {
-	t.Setenv(downloadHelperEnv, "1")
-	h, _, peer := startNativeAgentForTest(t, os.Args[0])
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.NotFound(w, nil)
+	}))
+	defer srv.Close()
+
+	h, agent, peer := startNativeAgentForTest(t, "")
+	agent.downloads.httpClient = newMockProvisioningClient(t, srv)
 	cudaDir := filepath.Join(h.stateDir, "workspace", "engines", "llama-cpp-b12973")
 	if err := os.MkdirAll(cudaDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wheelPart := filepath.Join(cudaDir, "nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.part")
+	const cudartPart = "nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.part"
+	wheelPart := filepath.Join(cudaDir, cudartPart)
 	if err := os.WriteFile(wheelPart, []byte("partial-wheel"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -210,21 +218,25 @@ func TestNativeE2BLinuxCUDAResumePartNames(t *testing.T) {
 	var rec DownloadRecord
 	if err := peer.Call(context.Background(), remote.MethodNodeDownloadStart, map[string]any{
 		"task_id": "cuda-resume", "kind": "engine", "title": "llama-cuda", "source": "github",
-		"source_url": upstreamLinuxCUDA128URL, "family": "llama-cpp", "release_id": "b12973",
+		"source_url": provisioning.UpstreamB12973LinuxCUDA128URL, "family": "llama-cpp", "release_id": "b12973",
 		"resume": true,
 	}, &rec); err != nil {
 		t.Fatalf("expected Linux CUDA b12973 wheel .part resume allowed, got %v", err)
 	}
-	waitDownloadState(t, peer, "cuda-resume", "done")
+	failedRec := waitDownloadState(t, peer, "cuda-resume", "failed")
+	if failedRec.Error["code"] != "not_found" {
+		t.Fatalf("expected mock 404 to fail with not_found, got %+v", failedRec.Error)
+	}
+	if _, statErr := os.Stat(wheelPart); statErr != nil {
+		t.Fatalf("expected resumable wheel .part preserved after non-checksum failure, err=%v", statErr)
+	}
 
-	// Also verify against real repo Python helper when available.
-	if repoPy := findRepoPython(t); repoPy != "" {
-		names := resolveEnginePartNames(PythonExecOptions{PythonExecutable: repoPy}, map[string]any{
-			"source_url": upstreamLinuxCUDA128URL,
-		})
-		if _, ok := names["nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.part"]; !ok {
-			t.Fatalf("real Python engine_part_names_from_params missing cudart wheel part: %+v", names)
-		}
+	// Pure-Go resolveEnginePartNames must include companion CUDA wheel .part names without Python.
+	names := resolveEnginePartNames(map[string]any{
+		"source_url": provisioning.UpstreamB12973LinuxCUDA128URL,
+	})
+	if _, ok := names[cudartPart]; !ok {
+		t.Fatalf("resolveEnginePartNames missing cudart wheel part: %+v", names)
 	}
 }
 
@@ -305,9 +317,21 @@ func TestNativeE2BReconcilesStaleJobOnStartup(t *testing.T) {
 }
 
 func TestNativeE2BWorkspaceSetAndDownloadStartSerialized(t *testing.T) {
-	t.Setenv(downloadHelperEnv, "1")
+	rev := strings.Repeat("b", 40)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1048576")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("GGUF-race-chunk"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
 	for iter := range 3 {
-		h, _, peer := startNativeAgentForTest(t, os.Args[0])
+		h, agent, peer := startNativeAgentForTest(t, "")
+		agent.downloads.httpClient = newMockProvisioningClient(t, srv)
 		oldWS := filepath.Join(h.stateDir, "workspace")
 		newWS := filepath.Join(t.TempDir(), fmt.Sprintf("ws-new-%d", iter))
 		start := make(chan struct{})
@@ -330,7 +354,7 @@ func TestNativeE2BWorkspaceSetAndDownloadStartSerialized(t *testing.T) {
 			dlErr = peer.Call(context.Background(), remote.MethodNodeDownloadStart, map[string]any{
 				"task_id": fmt.Sprintf("dl-race-%d", iter), "kind": "model", "title": "slow-cancel",
 				"source":     "huggingface",
-				"source_url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/blob/main/Qwen3-8B.gguf",
+				"source_url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/blob/" + rev + "/Qwen3-8B.gguf",
 				"out_name":   "race-model",
 			}, &rec)
 		}()

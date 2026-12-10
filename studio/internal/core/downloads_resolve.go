@@ -3,9 +3,11 @@ package core
 import (
 	"context"
 	"fmt"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -288,39 +290,41 @@ func IsSupportedModelURL(raw string) bool {
 	return validSource(raw) || validDirectorySource(raw) || IsResolvableModelURL(raw)
 }
 
+func parseModelResolveMap(details map[string]any) (inferyard.ModelResolve, error) {
+	clean := maps.Clone(details)
+	delete(clean, "directory_assets")
+	raw, err := commandEnvelope("model resolve", "resolved", "complete", nil, clean)
+	if err != nil {
+		return inferyard.ModelResolve{}, err
+	}
+	return inferyard.ParseModelResolve(raw)
+}
+
 func (s *Service) ResolveModelURL(ctx context.Context, rawURL, tokenEnv string) (inferyard.ModelResolve, *ApiError) {
 	if !IsResolvableModelURL(rawURL) || (tokenEnv != "" && !envName.MatchString(tokenEnv)) {
 		return inferyard.ModelResolve{}, Err("invalid_request")
 	}
-	p := s.probe(s.userSettings())
-	if p.Status != "ok" {
-		return inferyard.ModelResolve{}, cliProbeError(p)
+	if ctx = normalizeProgressCtx(ctx); ctx.Err() != nil {
+		return inferyard.ModelResolve{}, Err("cancelled")
 	}
 	proxy := s.downloadProxy()
 	if proxy != "" && !ValidateDownloadProxy(proxy) {
 		return inferyard.ModelResolve{}, Err("invalid_request")
 	}
-	args := []string{"model", "resolve", "--source", rawURL}
+	opts := provisioning.ModelResolveOptions{
+		URL: rawURL, TokenEnv: tokenEnv, ProxyOrigin: proxy, HFEndpoint: s.hfEndpointOverride(),
+	}
 	if strings.Contains(rawURL, "/tree/") {
-		args = append(args, "--kind", "directory")
+		opts.Kind = "directory"
 	}
-	if tokenEnv != "" {
-		args = append(args, "--token-env", tokenEnv)
+	details, err := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
+		return resolveModelURL(callCtx, opts)
+	})
+	if err != nil {
+		apiErr, _ := provisioningErrorToAPI(ctx, err)
+		return inferyard.ModelResolve{}, apiErr
 	}
-	if proxy != "" {
-		args = append(args, "--proxy-origin", proxy)
-	}
-	out, execErr := s.exec(ctx, *p.Path, args...)
-	if execErr != nil {
-		return inferyard.ModelResolve{}, Err("internal_error")
-	}
-	if out.ExitCode != inferyard.ExitComplete {
-		if apiErr := exitError(out, nil); apiErr != nil {
-			return inferyard.ModelResolve{}, apiErr
-		}
-		return inferyard.ModelResolve{}, Err("cli_error")
-	}
-	resolved, parseErr := inferyard.ParseModelResolve(out.Stdout)
+	resolved, parseErr := parseModelResolveMap(details)
 	if parseErr != nil {
 		return inferyard.ModelResolve{}, Err("internal_error")
 	}

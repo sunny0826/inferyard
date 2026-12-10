@@ -1,12 +1,9 @@
 package core
 
 import (
-	"encoding/json"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 )
 
 type transferProgressLine struct {
@@ -19,49 +16,6 @@ type transferProgressLine struct {
 	StepTotal       *int     `json:"step_total,omitempty"`
 	Percent         *float64 `json:"percent,omitempty"`
 	Detail          *string  `json:"detail,omitempty"`
-}
-
-func parseTransferProgress(line string) (transferProgressLine, bool) {
-	trimmed := strings.TrimSpace(line)
-	if !strings.HasPrefix(trimmed, "{") {
-		return transferProgressLine{}, false
-	}
-	var ev transferProgressLine
-	if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || ev.Event != "transfer.progress" || (ev.DownloadedBytes != nil && *ev.DownloadedBytes < 0) {
-		return transferProgressLine{}, false
-	}
-	if ev.TotalBytes != nil && *ev.TotalBytes <= 0 {
-		ev.TotalBytes = nil
-	}
-	if ev.BytesPerSecond != nil && (math.IsNaN(*ev.BytesPerSecond) || math.IsInf(*ev.BytesPerSecond, 0) || *ev.BytesPerSecond < 0) {
-		ev.BytesPerSecond = nil
-	}
-	if ev.Step != nil && *ev.Step < 0 {
-		ev.Step = nil
-	}
-	if ev.StepTotal != nil && *ev.StepTotal <= 0 {
-		ev.StepTotal = nil
-	}
-	if ev.Percent != nil {
-		switch {
-		case math.IsNaN(*ev.Percent) || math.IsInf(*ev.Percent, 0):
-			ev.Percent = nil
-		case *ev.Percent < 0:
-			ev.Percent = ptr(0.0)
-		case *ev.Percent > 100:
-			ev.Percent = ptr(100.0)
-		}
-	}
-	return ev, true
-}
-
-func (s *Service) newStderrProgressHandler(d *downloadEntry, streamSeen *atomic.Bool) func(string) {
-	return func(line string) {
-		if ev, ok := parseTransferProgress(line); ok {
-			streamSeen.Store(true)
-			s.applyTransferProgress(d, ev)
-		}
-	}
 }
 
 func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLine) {
@@ -237,17 +191,13 @@ func (s *Service) downloadRoot(kind string, u UserSettings) (string, *ApiError) 
 	return *models, nil
 }
 
-func (s *Service) prepareDownloadEnv(kind string) (UserSettings, string, string, *ApiError) {
+func (s *Service) prepareDownloadEnv(kind string) (UserSettings, string, *ApiError) {
 	u := s.userSettings()
 	root, apiErr := s.downloadRoot(kind, u)
 	if apiErr != nil {
-		return u, "", "", apiErr
+		return u, "", apiErr
 	}
-	if p := s.probe(u); p.Status != "ok" {
-		return u, "", "", cliProbeError(p)
-	} else {
-		return u, root, *p.Path, nil
-	}
+	return u, root, nil
 }
 
 func (s *Service) registerDownloadLocked(d *downloadEntry) DownloadTask {
@@ -339,8 +289,34 @@ func (s *Service) resolveOutputWithRetryLocked(root, kind string, u UserSettings
 	return outName, outDir, false, 0, failure
 }
 
+func retryTaskID(retry *downloadRetrySpec) string {
+	if retry == nil {
+		return ""
+	}
+	return retry.retryOf
+}
+
 func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
+	origCopy, retry, apiErr := s.prepareRetryEntry(taskID)
+	if apiErr != nil {
+		return DownloadTask{}, apiErr
+	}
+	return s.dispatchRetryDownload(origCopy, retry)
+}
+
+type retryEntrySnapshot struct {
+	task            DownloadTask
+	strata          *StrataSetupRequest
+	polystrata      *PolystrataSetupRequest
+	polystrataModel *PolystrataModelRequest
+	followUpModel   *PolystrataModelRequest
+	tokenEnv        string
+	replaced        *replacedEngineTarget
+}
+
+func (s *Service) prepareRetryEntry(taskID string) (retryEntrySnapshot, *downloadRetrySpec, *ApiError) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	var orig *downloadEntry
 	for _, d := range s.downloads {
 		if d.Task.TaskId == taskID {
@@ -349,56 +325,59 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		}
 	}
 	if orig == nil {
-		s.mu.Unlock()
-		return DownloadTask{}, Err("not_found")
+		return retryEntrySnapshot{}, nil, Err("not_found")
 	}
 	if orig.Task.State != "failed" && orig.Task.State != "cancelled" {
-		s.mu.Unlock()
-		return DownloadTask{}, Conflict("invalid_state")
+		return retryEntrySnapshot{}, nil, Conflict("invalid_state")
 	}
 	if apiErr := s.admitDownloadLocked(); apiErr != nil {
-		s.mu.Unlock()
-		return DownloadTask{}, apiErr
+		return retryEntrySnapshot{}, nil, apiErr
 	}
-	taskCopy, strataCopy, polystrataCopy := clone(orig.Task), clone(orig.strata), clone(orig.polystrata)
-	polystrataModelCopy, followUpCopy := clone(orig.polystrataModel), clone(orig.followUpModel)
-	tokenEnv, dataDir, replaced := orig.tokenEnv, orig.dataDir, orig.replacedEngine
-	s.mu.Unlock()
-
+	snap := retryEntrySnapshot{
+		task: clone(orig.Task), strata: clone(orig.strata), polystrata: clone(orig.polystrata),
+		polystrataModel: clone(orig.polystrataModel), followUpModel: clone(orig.followUpModel),
+		tokenEnv: orig.tokenEnv, replaced: orig.replacedEngine,
+	}
 	retry := &downloadRetrySpec{
-		retryOf: taskID, prevOutName: taskCopy.OutName, prevOutDir: taskCopy.OutDir,
-		displayName: taskCopy.DisplayName, totalBytes: taskCopy.TotalBytes, dataDir: dataDir,
-		modelSource: strings.TrimSpace(taskCopy.ModelSource),
+		retryOf: taskID, prevOutName: snap.task.OutName, prevOutDir: snap.task.OutDir,
+		displayName: snap.task.DisplayName, totalBytes: snap.task.TotalBytes, dataDir: orig.dataDir,
+		modelSource: strings.TrimSpace(snap.task.ModelSource),
 	}
-	switch taskCopy.Kind {
+	return snap, retry, nil
+}
+
+func (s *Service) dispatchRetryDownload(snap retryEntrySnapshot, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
+	switch snap.task.Kind {
 	case ManagedStrataInstallMode:
 		var req StrataSetupRequest
-		if strataCopy != nil {
-			req = *strataCopy
+		if snap.strata != nil {
+			req = *snap.strata
 		}
-		return s.createStrataSetup(req, replaced, taskCopy.OutDir)
+		return s.createStrataSetup(req, snap.replaced, snap.task.OutDir)
 	case "polystrata_model":
-		if polystrataModelCopy != nil {
-			return s.CreatePolystrataModelAcquire(*polystrataModelCopy)
+		if snap.polystrataModel != nil {
+			return s.CreatePolystrataModelAcquire(*snap.polystrataModel)
 		}
 		return DownloadTask{}, Err("invalid_request")
 	case "polystrata":
 		var req PolystrataSetupRequest
-		if polystrataCopy != nil {
-			req = *polystrataCopy
+		if snap.polystrata != nil {
+			req = *snap.polystrata
 			if retry.modelSource == "" {
 				retry.modelSource = strings.TrimSpace(req.ModelSource)
 			}
 		} else {
-			req.Source = taskCopy.SourceUrl
+			req.Source = snap.task.SourceUrl
 		}
-		return s.createPolystrataSetupWithRetry(req, "", replaced, followUpCopy, retry)
+		return s.createPolystrataSetupWithRetry(req, "", snap.replaced, snap.followUpModel, retry)
 	case "engine":
-		if managedReq, ok := managedEngineRequestFromTask(taskCopy); ok {
+		if managedReq, ok := managedEngineRequestFromTask(snap.task); ok {
 			return s.createManagedEngineInstallWithRetry(s.ctx, managedReq, retry)
 		}
-		return s.createEngineDownloadTaskWithRetry(taskCopy.SourceUrl, "", "", taskCopy.DisplayName, 0, replaced, retry)
+		return s.createEngineDownloadTaskWithRetry(engineDownloadSpec{
+			source: snap.task.SourceUrl, displayName: snap.task.DisplayName, replaced: snap.replaced, retry: retry,
+		})
 	default:
-		return s.createModelDownloadWithRetry(CreateDownloadRequest{SourceUrl: taskCopy.SourceUrl}, taskCopy.RequestedSourceUrl, tokenEnv, retry)
+		return s.createModelDownloadWithRetry(CreateDownloadRequest{SourceUrl: snap.task.SourceUrl}, snap.task.RequestedSourceUrl, snap.tokenEnv, retry)
 	}
 }

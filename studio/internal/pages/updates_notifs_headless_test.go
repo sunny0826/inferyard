@@ -208,10 +208,6 @@ func TestUpdatesHeadlessDialogLifecycleAndCLIOutdatedStrip(t *testing.T) {
 			}
 			return inferyard.Execution{Stdout: []byte("inferyard 0.0.12\n")}, nil
 		}
-		if len(args) >= 3 && args[0] == "init" && args[1] == "--out" {
-			writeTestFile(t, filepath.Join(args[2], "preparation.json"), []byte(`{"kind":"community_init.v1","schema_version":3}`))
-			return inferyard.Execution{Stdout: []byte(`{"ok":true}`)}, nil
-		}
 		if len(args) >= 1 && args[0] == "device-check" {
 			return inferyard.Execution{Stdout: []byte(`{"command":"device-check","status":"complete","completeness":"complete","details":{"kind":"device_preflight.v1","hardware":{"cpu":"Apple M4"},"models":[],"recommendation":{},"platform_capabilities":{}}}`)}, nil
 		}

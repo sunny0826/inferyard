@@ -1,62 +1,22 @@
 package remotenode
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"inferyard/studio/internal/remote"
 )
-
-const downloadHelperEnv = "INFERYARD_REMOTENODE_DOWNLOAD_HELPER"
-
-func runDownloadWorkerHelperProcess() {
-	if len(os.Args) != 5 || os.Args[1] != "-P" || os.Args[2] != "-u" || os.Args[3] != "-c" || os.Args[4] != downloadWorkerCode {
-		os.Exit(7)
-	}
-	raw, err := io.ReadAll(os.Stdin)
-	if err != nil {
-		os.Exit(8)
-	}
-	var req struct {
-		Params      map[string]any `json:"params"`
-		Destination string         `json:"destination"`
-	}
-	if err := json.Unmarshal(raw, &req); err != nil {
-		os.Exit(9)
-	}
-	_ = os.MkdirAll(req.Destination, 0o755)
-	_ = os.WriteFile(filepath.Join(req.Destination, "artifact.part"), []byte("partial"), 0o644)
-
-	emit := func(v any) {
-		b, _ := json.Marshal(v)
-		_, _ = fmt.Fprintf(os.Stdout, "%s%s\n", downloadWorkerFramePrefix, string(b))
-	}
-	title, _ := req.Params["title"].(string)
-	emit(map[string]any{
-		"event": "transfer.progress", "stage": "downloading",
-		"downloaded_bytes": 512, "total_bytes": 1024, "bytes_per_second": 256.0,
-	})
-	switch title {
-	case "slow-cancel":
-		time.Sleep(30 * time.Second)
-		os.Exit(0)
-	case "bad-checksum":
-		emit(map[string]any{"error": map[string]any{"code": "checksum_mismatch", "message": "checksum_mismatch"}})
-		os.Exit(0)
-	default:
-		_ = os.WriteFile(filepath.Join(req.Destination, "model.gguf"), []byte("GGUF"), 0o644)
-		emit(map[string]any{"result": map[string]any{"bytes": 1024}})
-		os.Exit(0)
-	}
-}
 
 func TestNativeAssetDeleteAndWorkspaceCleanWithoutBridge(t *testing.T) {
 	h, _, peer := startNativeAgentForTest(t, "")
@@ -213,8 +173,44 @@ func TestNativeAssetDeleteAndWorkspaceCleanWithoutBridge(t *testing.T) {
 }
 
 func TestNativeDownloadStartListCancelAndWorkspaceGuardWithoutBridge(t *testing.T) {
-	t.Setenv(downloadHelperEnv, "1")
-	h, _, peer := startNativeAgentForTest(t, os.Args[0])
+	rev := strings.Repeat("a", 40)
+	ggufBody := bytes.Repeat([]byte("GGUF"), 256)
+	engArchive := makeTestEngineTarGz(t, "llama-server", []byte("#!/bin/sh\nexit 0\n"))
+	slowStarted := make(chan struct{}, 1)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/models/Qwen/Qwen3-8B-GGUF/revision/main":
+			_, _ = fmt.Fprintf(w, `{"sha":"%s"}`, rev)
+		case "/Qwen/Qwen3-8B-GGUF/resolve/" + rev + "/Qwen3-8B-Q4_K_M.gguf":
+			http.ServeContent(w, r, "Qwen3-8B-Q4_K_M.gguf", time.Unix(0, 0), bytes.NewReader(ggufBody))
+		case "/Qwen/Qwen3-8B-GGUF/resolve/" + rev + "/slow.gguf":
+			if r.Method == http.MethodHead {
+				w.Header().Set("Content-Length", "1048576")
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.Header().Set("Content-Length", "1048576")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("GGUF-partial-chunk"))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			select {
+			case slowStarted <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+		case "/ggml-org/llama.cpp/releases/download/b200/llama.tar.gz":
+			http.ServeContent(w, r, "llama.tar.gz", time.Unix(0, 0), bytes.NewReader(engArchive))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	h, agent, peer := startNativeAgentForTest(t, "")
+	agent.downloads.httpClient = newMockProvisioningClient(t, srv)
 
 	// 1. Initial download.list returns empty slice.
 	var listRes struct {
@@ -232,7 +228,7 @@ func TestNativeDownloadStartListCancelAndWorkspaceGuardWithoutBridge(t *testing.
 	var started DownloadRecord
 	if err := peer.Call(context.Background(), remote.MethodNodeDownloadStart, map[string]any{
 		"task_id": "dl-ok", "kind": "model", "title": "qwen-ok", "source": "huggingface",
-		"source_url": modelURL, "out_name": "qwen-ok", "total_bytes": 1024,
+		"source_url": modelURL, "out_name": "qwen-ok", "total_bytes": len(ggufBody),
 	}, &started); err != nil {
 		t.Fatalf("download.start ok: %v", err)
 	}
@@ -253,6 +249,7 @@ func TestNativeDownloadStartListCancelAndWorkspaceGuardWithoutBridge(t *testing.
 	if err := peer.Call(context.Background(), remote.MethodNodeDownloadStart, map[string]any{
 		"task_id": "dl-sha", "kind": "model", "title": "bad-checksum", "source": "huggingface",
 		"source_url": modelURL, "out_name": "qwen-sha", "resume": true,
+		"expected_sha256": strings.Repeat("0", 64),
 	}, &started); err != nil {
 		t.Fatalf("download.start checksum: %v", err)
 	}
@@ -264,12 +261,18 @@ func TestNativeDownloadStartListCancelAndWorkspaceGuardWithoutBridge(t *testing.
 		t.Fatalf("expected checksum-failed dir removed even with resume=true, err=%v", statErr)
 	}
 
-	// 4. Active download blocks node.workspace.set (preventing split-brain with bridge) and supports cancel.
+	// 4. Active download blocks node.workspace.set and supports cancel.
+	slowURL := "https://huggingface.co/Qwen/Qwen3-8B-GGUF/blob/" + rev + "/slow.gguf"
 	if err := peer.Call(context.Background(), remote.MethodNodeDownloadStart, map[string]any{
 		"task_id": "dl-slow", "kind": "model", "title": "slow-cancel", "source": "huggingface",
-		"source_url": modelURL, "out_name": "qwen-slow", "resume": false,
+		"source_url": slowURL, "out_name": "qwen-slow", "resume": false,
 	}, &started); err != nil {
 		t.Fatalf("download.start slow: %v", err)
+	}
+	select {
+	case <-slowStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for slow download stream to start")
 	}
 	var wsRes map[string]any
 	err = peer.Call(context.Background(), remote.MethodNodeWorkspaceSet, map[string]any{

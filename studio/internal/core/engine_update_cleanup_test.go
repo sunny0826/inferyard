@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"inferyard/internal/engines"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 	"os/exec"
@@ -34,14 +35,14 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 			},
 		}, nil
 	}))
+	t.Cleanup(SetTestPrepareEngine(func(_ context.Context, opts provisioning.EnginePrepareOptions) (map[string]any, error) {
+		newBin := filepath.Join(opts.OutDir, "llama-server")
+		mustWriteFile(t, newBin, []byte("#!/bin/sh\n"), 0o755)
+		return map[string]any{"engine": newBin, "bytes": int64(1024), "sha256": strings.Repeat("b", 64)}, nil
+	}))
 	mockExec := func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
-		}
-		if len(args) >= 2 && args[0] == "engine" && args[1] == "prepare" {
-			newBin := filepath.Join(argValue(args, "--out"), "llama-server")
-			mustWriteFile(t, newBin, []byte("#!/bin/sh\n"), 0o755)
-			return cliJSONExec(inferyard.ExitComplete, "engine prepare", "complete", "complete", nil, map[string]any{"engine": newBin, "bytes": 1024, "sha256": strings.Repeat("b", 64)}), nil
 		}
 		return assetTestExec(context.Background(), "", args...)
 	}

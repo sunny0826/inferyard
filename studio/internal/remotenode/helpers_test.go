@@ -35,8 +35,8 @@ func TestMain(m *testing.M) {
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	}
-	if os.Getenv(downloadHelperEnv) == "1" {
-		runDownloadWorkerHelperProcess()
+	if os.Getenv(fakeUVHelperEnv) == "1" {
+		runFakeUVHelperProcess()
 		os.Exit(0)
 	}
 	os.Exit(m.Run())

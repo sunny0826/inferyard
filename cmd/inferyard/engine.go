@@ -23,13 +23,23 @@ var validLocalEngineFamilies = map[string]bool{
 
 func runEngine(args []string) int {
 	if len(args) == 0 {
-		return emitArgumentError("engine", "expected subcommand: detect | check | init-installation")
+		return emitArgumentError("engine", "expected subcommand: acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation")
 	}
 	if isHelpArg(args[0]) {
-		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard engine <detect | check | init-installation> [options]")
+		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard engine <acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation> [options]")
 		return exitOK
 	}
 	switch args[0] {
+	case "acquire":
+		return runEngineAcquire(args[1:])
+	case "prepare":
+		return runEnginePrepare(args[1:])
+	case "prepare-venv":
+		return runEnginePrepareVenv(args[1:])
+	case "prepare-strata":
+		return runEnginePrepareStrata(args[1:])
+	case "prepare-polystrata":
+		return runEnginePreparePolystrata(args[1:])
 	case "detect":
 		return runEngineDetect(args[1:])
 	case "check":

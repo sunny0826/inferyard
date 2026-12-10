@@ -3,7 +3,6 @@ package core
 import (
 	"cmp"
 	"encoding/json"
-	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,8 +24,12 @@ func entryRawOrPath(entry registryEntry) string {
 	return cmp.Or(strings.TrimSpace(entry.rawPath), entry.path)
 }
 
-func parsePreparedEngineDetails(cr inferyard.CommandResult, parseErr error, outDir, sourceURL string) (string, int64, string, bool) {
-	if parseErr != nil {
+func parsePreparedEngineDetailsMap(rawDetails map[string]any, outDir, sourceURL string) (string, int64, string, bool) {
+	if rawDetails == nil {
+		return "", 0, "", false
+	}
+	encoded, err := json.Marshal(rawDetails)
+	if err != nil {
 		return "", 0, "", false
 	}
 	var details struct {
@@ -34,7 +37,7 @@ func parsePreparedEngineDetails(cr inferyard.CommandResult, parseErr error, outD
 		Bytes  int64  `json:"bytes"`
 		Sha256 string `json:"sha256"`
 	}
-	if err := json.Unmarshal(cr.Details, &details); err != nil || details.Engine == "" || details.Bytes < 0 || len(details.Sha256) != 64 {
+	if err := json.Unmarshal(encoded, &details); err != nil || details.Engine == "" || details.Bytes < 0 || len(details.Sha256) != 64 {
 		return "", 0, "", false
 	}
 	if writeManagedEngineReceipt(outDir, managedBinaryReceipt(sourceURL)) != nil {

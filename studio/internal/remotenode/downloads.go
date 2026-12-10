@@ -9,13 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/remote"
-)
-
-const (
-	downloadWorkerCode        = "from inferyard.node.download_manager import _worker; _worker()"
-	downloadWorkerFramePrefix = "\x1eINFERYARD_DOWNLOAD:"
-	maxDownloadWorkerLine     = 1024 * 1024
 )
 
 // DownloadRecord mirrors the JSON payload emitted by NodeDownloadManager.
@@ -47,14 +42,15 @@ type downloadTask struct {
 	done    chan struct{}
 }
 
-// DownloadManager coordinates remote model/engine downloads using short-lived
-// per-download workers in isolated subprocesses.
+// DownloadManager coordinates remote model/engine downloads using in-process Go
+// provisioning workers with cooperative cancellation and cleanup guards.
 type DownloadManager struct {
 	stateDir      string
 	receipts      *ReceiptStore
 	hasActiveJobs func() bool
 	onEvent       func(remote.ControlV2Frame)
-	pythonOpts    func() PythonExecOptions
+	uvPath        string
+	httpClient    *provisioning.HTTPClient
 	workspaceMu   *sync.Mutex
 
 	mu        sync.Mutex
@@ -69,7 +65,7 @@ func newDownloadManager(
 	receipts *ReceiptStore,
 	hasActiveJobs func() bool,
 	onEvent func(remote.ControlV2Frame),
-	pythonOpts func() PythonExecOptions,
+	uvPath string,
 	workspaceMu *sync.Mutex,
 ) *DownloadManager {
 	return &DownloadManager{
@@ -77,7 +73,7 @@ func newDownloadManager(
 		receipts:      receipts,
 		hasActiveJobs: hasActiveJobs,
 		onEvent:       onEvent,
-		pythonOpts:    pythonOpts,
+		uvPath:        strings.TrimSpace(uvPath),
 		workspaceMu:   workspaceMu,
 		downloads:     make(map[string]*downloadTask),
 	}
@@ -221,7 +217,7 @@ func (m *DownloadManager) checkDestinationConflict(kind string, plan downloadPla
 	if !plan.keepPartial || !info.IsDir() {
 		return &remote.RPCError{Code: "conflict", Message: "download output already exists"}
 	}
-	if kind == "engine" && params != nil && !isResumableEngineDir(m.pythonOpts(), plan.destination, params) {
+	if kind == "engine" && params != nil && !isResumableEngineDir(plan.destination, params) {
 		return &remote.RPCError{Code: "conflict", Message: "download output already exists"}
 	}
 	return nil
@@ -406,32 +402,4 @@ func (m *DownloadManager) planEngineDownload(
 		return m.planManagedVenvUpgrade(replaceRaw, targetWS, defaultDest, expectedFamily)
 	}
 	return m.planBinaryEngineDownload(replaceRaw, targetWS, defaultDest, expectedFamily, keepPartial, params)
-}
-
-func parseEngineUpgradeParams(params map[string]any) (bool, string, string, *remote.RPCError) {
-	upgrade := false
-	if rawUpg, exists := params["upgrade"]; exists {
-		b, ok := rawUpg.(bool)
-		if !ok {
-			return false, "", "", &remote.RPCError{Code: "invalid_params", Message: "upgrade must be a boolean"}
-		}
-		upgrade = b
-	}
-	replaceRaw := ""
-	if rawRep, exists := params["replace_path"]; exists && rawRep != nil {
-		s, ok := rawRep.(string)
-		if !ok || strings.TrimSpace(s) == "" || strings.ContainsRune(s, 0) {
-			return false, "", "", &remote.RPCError{Code: "invalid_params", Message: "replace_path must be a non-empty string"}
-		}
-		if !upgrade {
-			return false, "", "", &remote.RPCError{Code: "invalid_params", Message: "replace_path requires upgrade=true"}
-		}
-		replaceRaw = s
-	}
-	famStr, _ := params["family"].(string)
-	expectedFamily := strings.TrimSpace(famStr)
-	if upgrade && expectedFamily == "" {
-		return false, "", "", &remote.RPCError{Code: "invalid_params", Message: "family is required for engine upgrade"}
-	}
-	return upgrade, replaceRaw, expectedFamily, nil
 }

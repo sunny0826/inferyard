@@ -10,22 +10,67 @@ import (
 
 	"inferyard/internal/config"
 	"inferyard/internal/evidence"
+	"inferyard/internal/provisioning"
 )
 
 func runConfig(args []string) int {
 	if len(args) == 0 {
-		return emitArgumentError("config", "expected subcommand: describe")
+		return emitArgumentError("config", "expected subcommand: assets | describe")
 	}
 	if isHelpArg(args[0]) {
-		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard config <describe> [options]")
+		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard config <assets | describe> [options]")
 		return exitOK
 	}
 	switch args[0] {
+	case "assets":
+		return runConfigAssets(args[1:])
 	case "describe":
 		return runConfigDescribe(args[1:])
 	default:
 		return emitArgumentError("config", "unknown subcommand: "+args[0])
 	}
+}
+
+func runConfigAssets(args []string) int {
+	fs := flag.NewFlagSet("config assets", flag.ContinueOnError)
+	modelFlag := fs.String("model", "", "local GGUF model file path (required)")
+	engineFlag := fs.String("engine", "", "local engine executable path (required)")
+	outFlag := fs.String("out", "", "new output assets directory path (required)")
+	if code, ok := parseFlagSet(fs, "config assets", args); !ok {
+		return code
+	}
+	if fs.NArg() > 0 {
+		return emitArgumentError("config assets", "unexpected positional arguments")
+	}
+	if !flagWasSet(fs, "model") {
+		return emitArgumentError("config assets", "--model is required")
+	}
+	if !flagWasSet(fs, "engine") {
+		return emitArgumentError("config assets", "--engine is required")
+	}
+	if !flagWasSet(fs, "out") {
+		return emitArgumentError("config assets", "--out is required")
+	}
+	cfg := provisionedRunConfig{label: "preparation failed", successStatus: "prepared"}
+	absModel, err := preserveLinkPath(*modelFlag)
+	if err != nil {
+		return emitProvisioningIOError("config assets", cfg)
+	}
+	absEngine, err := preserveLinkPath(*engineFlag)
+	if err != nil {
+		return emitProvisioningIOError("config assets", cfg)
+	}
+	absOut, err := preserveLinkPath(*outFlag)
+	if err != nil {
+		return emitProvisioningIOError("config assets", cfg)
+	}
+	return runProvisioned("config assets", cfg, func(ctx context.Context) (map[string]any, error) {
+		return provisioning.ExportConfigAssets(ctx, provisioning.ConfigAssetsOptions{
+			ModelPath:  absModel,
+			EnginePath: absEngine,
+			OutDir:     absOut,
+		})
+	})
 }
 
 func runConfigDescribe(args []string) int {

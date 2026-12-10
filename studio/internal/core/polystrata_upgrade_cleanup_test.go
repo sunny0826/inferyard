@@ -5,12 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/internal/engines"
-	"inferyard/studio/internal/inferyard"
+	"inferyard/internal/provisioning"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -98,25 +97,24 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 		return mockEngineCheckExecution("polystrata", nil), nil
 	}))
 	var attempts atomic.Int32
+	t.Cleanup(SetTestPreparePolystrata(func(_ context.Context, opts provisioning.PolystrataPrepareOptions) (map[string]any, error) {
+		if !opts.EngineOnly || opts.PrebuiltSource == "" || opts.PrebuiltExpectedSHA256 == "" {
+			t.Errorf("expected pure-engine upgrade opts, got %+v", opts)
+		}
+		if opts.Family != "" || opts.ModelSize != "" {
+			t.Errorf("pure-engine upgrade must not pass model fields, got %+v", opts)
+		}
+		if attempts.Add(1) == 1 {
+			return nil, provisioning.NewPrepError("polystrata_setup_failed", 2, nil)
+		}
+		newInst := setupPolystrataV0220InstallFixture(t, opts.OutDir, dataDir, "0.2.20", poly6URL, poly6SHA)
+		return map[string]any{
+			"installation_path": newInst, "engine_only": true, "log_path": filepath.Join(opts.OutDir, ".inferyard-setup.log"),
+		}, nil
+	}))
 	upSvc := newTestService(t, Options{
 		SettingsPath: filepath.Join(base, "up-settings.json"), HostStatePath: filepath.Join(base, "up-host.json"),
 		Execute: assetTestExec,
-		ExecStream: func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
-			if !slices.Contains(args, "--engine-only") || !slices.Contains(args, "--prebuilt-source") || !slices.Contains(args, "--prebuilt-expected-sha256") {
-				t.Errorf("expected pure-engine upgrade args, got %v", args)
-			}
-			if slices.Contains(args, "--family") || slices.Contains(args, "--model") {
-				t.Errorf("pure-engine upgrade must not pass model flags, got %v", args)
-			}
-			if attempts.Add(1) == 1 {
-				return inferyard.Execution{ExitCode: 2, Stdout: []byte(`{"command":"engine prepare-polystrata","status":"failed"}`)}, nil
-			}
-			outDir := argValue(args, "--out")
-			newInst := setupPolystrataV0220InstallFixture(t, outDir, dataDir, "0.2.20", poly6URL, poly6SHA)
-			return cliJSONExec(0, "engine prepare-polystrata", "complete", "complete", nil, map[string]any{
-				"installation_path": newInst, "engine_only": true, "log_path": filepath.Join(outDir, ".inferyard-setup.log"),
-			}), nil
-		},
 		EngineUpdate: EngineUpdateOptions{
 			HTTPClient: srv.Client(), GitHubAPIBase: srv.URL,
 			CachePath: filepath.Join(base, "up-cache.json"), CacheTTL: 6 * time.Hour,
