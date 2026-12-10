@@ -17,9 +17,11 @@ import (
 var (
 	liveCatalogMu       sync.RWMutex
 	liveCatalogSnapshot *inferyard.ModelCatalogSnapshot
-	repoCatalogOnce     sync.Once
-	repoCatalogRaw      *catalog.RawCatalog
-	repoEvidenceRaw     map[string][]catalog.RawEvidence
+	cachedCatalogMu     sync.RWMutex
+	cachedCatalogKey    string
+	cachedCatalogRaw    *catalog.RawCatalog
+	cachedEvidenceRaw   map[string][]catalog.RawEvidence
+	cachedCatalogSource string
 )
 
 func SetLiveModelCatalogSnapshot(snap *inferyard.ModelCatalogSnapshot) {
@@ -44,20 +46,47 @@ func LiveModelCatalogSnapshot() *inferyard.ModelCatalogSnapshot {
 	return &cp
 }
 
+func loadBestCatalogCached() (*catalog.RawCatalog, map[string][]catalog.RawEvidence, string) {
+	key := catalog.CachedBundleFingerprint() + "|" + catalog.FindBundledBundleFile()
+	cachedCatalogMu.RLock()
+	if cachedCatalogRaw != nil && cachedCatalogKey == key {
+		doc, ev, src := cachedCatalogRaw, cachedEvidenceRaw, cachedCatalogSource
+		cachedCatalogMu.RUnlock()
+		return doc, ev, src
+	}
+	cachedCatalogMu.RUnlock()
+
+	doc, ev, src, err := catalog.LoadBestCatalog()
+	if err != nil || doc == nil {
+		return nil, nil, ""
+	}
+	cachedCatalogMu.Lock()
+	cachedCatalogKey = key
+	cachedCatalogRaw = doc
+	cachedEvidenceRaw = ev
+	cachedCatalogSource = src
+	cachedCatalogMu.Unlock()
+	return doc, ev, src
+}
+
 func loadRepoModelsOnce() (*catalog.RawCatalog, map[string][]catalog.RawEvidence) {
-	repoCatalogOnce.Do(func() {
-		dir := catalog.FindRepoModelsDir()
-		if dir == "" {
-			return
-		}
-		doc, evMap, err := catalog.LoadFromDir(dir)
-		if err != nil {
-			return
-		}
-		repoCatalogRaw = doc
-		repoEvidenceRaw = evMap
-	})
-	return repoCatalogRaw, repoEvidenceRaw
+	doc, ev, _ := loadBestCatalogCached()
+	return doc, ev
+}
+
+// RefreshModelCatalogRemote fetches the remote catalog.bundle.json with ETag validation.
+func RefreshModelCatalogRemote(ctx context.Context) catalog.RefreshResult {
+	res := catalog.RefreshRemote(ctx, "", nil)
+	if res.Status == "updated" {
+		cachedCatalogMu.Lock()
+		cachedCatalogKey = ""
+		cachedCatalogRaw = nil
+		cachedEvidenceRaw = nil
+		cachedCatalogSource = ""
+		cachedCatalogMu.Unlock()
+		bumpLiveCatalogGen()
+	}
+	return res
 }
 
 func CatalogEntryFromVariant(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, locale string) CatalogEntry {
@@ -189,23 +218,19 @@ func CatalogCacheFingerprint() string {
 	return catalog.CachedBundleFingerprint()
 }
 
-// EvaluateBundledModelCatalog evaluates the bundled root models/ catalog in pure Go when
-// hardwareJSON is a valid JSON object, models/catalog.json is readable, and no user-refreshed
-// catalog.bundle.json cache overrides the bundled catalog.
+// EvaluateBundledModelCatalog evaluates the best available local catalog (valid refreshed cache
+// bundle, packaged fallback bundle, or repo models/) in pure Go without invoking the CLI.
 func EvaluateBundledModelCatalog(hardwareJSON json.RawMessage) (inferyard.ModelCatalogSnapshot, bool) {
-	if catalog.HasCachedBundle() {
-		return inferyard.ModelCatalogSnapshot{}, false
-	}
 	doc, ok := decodeHardwareJSONObject(hardwareJSON)
 	if !ok {
 		return inferyard.ModelCatalogSnapshot{}, false
 	}
-	repo, evMap := loadRepoModelsOnce()
+	repo, evMap, src := loadBestCatalogCached()
 	if repo == nil {
 		return inferyard.ModelCatalogSnapshot{}, false
 	}
 	hw := catalog.ExtractHardwareProfileFromMap(doc)
-	snap := catalog.RecommendCatalog(repo, evMap, hw, catalog.RecommendOptions{SourceKind: "bundled"})
+	snap := catalog.RecommendCatalog(repo, evMap, hw, catalog.RecommendOptions{SourceKind: src})
 	return convertCatalogSnapshot(snap), true
 }
 

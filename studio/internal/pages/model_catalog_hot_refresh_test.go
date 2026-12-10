@@ -1,0 +1,111 @@
+package pages
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"inferyard/studio/internal/catalog"
+)
+
+func TestStudioBackgroundCatalogHotRefreshWithoutCLI(t *testing.T) {
+	repoDir := catalog.FindRepoModelsDir()
+	if repoDir == "" {
+		t.Skip("repo models/ directory not found")
+	}
+	catA, evA, err := catalog.LoadFromDir(repoDir)
+	if err != nil {
+		t.Fatalf("LoadFromDir: %v", err)
+	}
+	rawA, err := json.Marshal(map[string]any{"catalog": catA, "evidence": evA})
+	if err != nil {
+		t.Fatalf("marshal A: %v", err)
+	}
+
+	var envB struct {
+		Catalog  catalog.RawCatalog               `json:"catalog"`
+		Evidence map[string][]catalog.RawEvidence `json:"evidence"`
+	}
+	if err := json.Unmarshal(rawA, &envB); err != nil {
+		t.Fatalf("clone B: %v", err)
+	}
+	newFam := envB.Catalog.Models[0]
+	newFam.ID = "phase1-remote-only-model"
+	newFam.Title = "Phase 1 Remote Only Model"
+	envB.Catalog.Models = append(envB.Catalog.Models, newFam)
+	rawB, err := json.Marshal(envB)
+	if err != nil {
+		t.Fatalf("marshal B: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"phase1-b-etag"`)
+		_, _ = w.Write(rawB)
+	}))
+	defer srv.Close()
+
+	tmpRoot := t.TempDir()
+	cacheDir := filepath.Join(tmpRoot, "cache")
+	bundledPath := filepath.Join(tmpRoot, "packaged", "catalog.bundle.json")
+	if err := os.MkdirAll(filepath.Dir(bundledPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundledPath, rawA, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", cacheDir)
+	t.Setenv("INFERYARD_BUNDLED_CATALOG_PATH", bundledPath)
+	t.Setenv("INFERYARD_CATALOG_URL", srv.URL+"/catalog/v1/catalog.bundle.json")
+
+	updatedCh := make(chan struct{}, 4)
+	state := &viewState{
+		ctx: t.Context(),
+		// Simulate CLI unavailable (no service, CLI status missing).
+		service: nil,
+		updateWindow: func(fn func()) {
+			fn()
+			select {
+			case updatedCh <- struct{}{}:
+			default:
+			}
+		},
+	}
+	state.ready.CLI.Status = "missing"
+
+	hwJSON := json.RawMessage(`{"platform":"Darwin","backend":"metal","ram_total_bytes":68719476736}`)
+
+	// 1. First render immediately serves bundled A without CLI.
+	snap1 := state.modelCatalogSnapshotFor("local", hwJSON)
+	if snap1.SourceKind != "bundled" || len(snap1.Families) != len(catA.Models) {
+		t.Fatalf("expected immediate bundled A (%d families), got source=%q len=%d", len(catA.Models), snap1.SourceKind, len(snap1.Families))
+	}
+
+	// 2. Background refresh downloads B and triggers UI update.
+	select {
+	case <-updatedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for background catalog hot refresh")
+	}
+
+	// 3. Subsequent render serves B from cache without CLI and includes the new family.
+	snap2 := state.modelCatalogSnapshotFor("local", hwJSON)
+	if snap2.SourceKind != "cache" {
+		t.Fatalf("expected cache source after background refresh, got %q", snap2.SourceKind)
+	}
+	found := false
+	for _, fam := range snap2.Families {
+		if fam.ID == "phase1-remote-only-model" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected remote-only family phase1-remote-only-model in refreshed UI snapshot")
+	}
+}

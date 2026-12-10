@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -14,9 +16,10 @@ import (
 )
 
 type modelCatalogUIState struct {
-	snapshots       map[string]inferyard.ModelCatalogSnapshot
-	snapshotHashes  map[string]string
-	loadingHashes   map[string]string
+	snapshots            map[string]inferyard.ModelCatalogSnapshot
+	snapshotHashes       map[string]string
+	loadingHashes        map[string]string
+	remoteRefreshStarted bool
 	curationFilter  string // "all", "verified", "pending"
 	intentFilter    string // "all", "balanced", "coding", "fast", "quality", "long_context"
 	engineFilter    string // "all", "mlx-lm", "omlx", "llama-cpp", "strata", "ninfer", "vllm"
@@ -104,8 +107,40 @@ func (s *viewState) tryCacheBundledModelCatalog(st *modelCatalogUIState, nodeKey
 	return snap, true
 }
 
+func (s *viewState) maybeStartBackgroundCatalogRefresh(st *modelCatalogUIState) {
+	if st.remoteRefreshStarted {
+		return
+	}
+	envURL := strings.TrimSpace(os.Getenv("INFERYARD_CATALOG_URL"))
+	if envURL == "off" || envURL == "disabled" {
+		st.remoteRefreshStarted = true
+		return
+	}
+	// In headless unit tests without an explicit test endpoint, avoid reaching out to the public CDN.
+	if s.win == nil && envURL == "" {
+		return
+	}
+	st.remoteRefreshStarted = true
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		res := core.RefreshModelCatalogRemote(ctx)
+		if res.Status != "updated" {
+			return
+		}
+		s.updateViewIfActive(func() {
+			cur := s.ensureModelCatalogUI()
+			clear(cur.snapshots)
+			clear(cur.snapshotHashes)
+		})
+	}()
+}
+
 func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.RawMessage) inferyard.ModelCatalogSnapshot {
 	st := s.ensureModelCatalogUI()
+	s.maybeStartBackgroundCatalogRefresh(st)
 	trimmed := bytes.TrimSpace(rawDeviceJSON)
 	isRemoteNode := nodeKey != "" && nodeKey != "local"
 	hwHash := hardwareSnapshotHash(trimmed, core.CatalogCacheFingerprint())

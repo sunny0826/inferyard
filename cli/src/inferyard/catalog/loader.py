@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
-import urllib.error
-import urllib.request
 from copy import deepcopy
 from functools import lru_cache
 from importlib.resources import files
@@ -388,8 +385,8 @@ def _project_legacy_entry(art: JSONRecord, pool_names: set[str]) -> tuple[str, J
 
 @lru_cache(maxsize=1)
 def load_legacy_starter_catalog() -> StarterCatalog:
-    """Project the unified models/ truth source into legacy starter-catalog.v1 buckets."""
-    unified = load_catalog(use_cache=False)
+    """Project the unified catalog (respecting validated local cache) into starter-catalog.v1."""
+    unified = load_catalog(use_cache=True)
     pools: dict[str, list[JSONRecord]] = {
         "polystrata_models": [], "mlx_models": [], "ninfer_models": [], "fallback_models": [],
     }
@@ -412,81 +409,8 @@ def clear_catalog_cache() -> None:
     load_legacy_starter_catalog.cache_clear()
 
 
-def _read_cached_etag(meta_path: Path) -> str:
-    if not meta_path.is_file():
-        return ""
-    try:
-        doc = json.loads(meta_path.read_text(encoding="utf-8"))
-        return str(doc.get("etag") or "") if isinstance(doc, dict) else ""
-    except (OSError, ValueError):
-        return ""
-
-
-def _fetch_remote_bundle(
-    url: str, *, etag: str, proxy_origin: str | None, timeout: float, bundle_path: Path,
-) -> tuple[bytes, str] | JSONRecord:
-    headers = {"Accept": "application/json", "User-Agent": "InferYard-Catalog/1"}
-    if etag:
-        headers["If-None-Match"] = etag
-    req = urllib.request.Request(url, headers=headers)
-    handlers: list[urllib.request.BaseHandler] = []
-    if proxy_origin:
-        handlers.append(urllib.request.ProxyHandler({"http": proxy_origin, "https": proxy_origin}))
-    try:
-        with urllib.request.build_opener(*handlers).open(req, timeout=timeout) as resp:
-            return resp.read(), str(resp.headers.get("ETag", ""))
-    except urllib.error.HTTPError as exc:
-        if exc.code == 304:
-            return {"status": "not_modified", "etag": etag, "cache_path": str(bundle_path)}
-        return {"status": "offline_fallback", "error": f"HTTP {exc.code}", "cache_path": str(bundle_path)}
-    except (OSError, urllib.error.URLError) as exc:
-        return {"status": "offline_fallback", "error": str(exc), "cache_path": str(bundle_path)}
-
-
-def _validate_remote_bundle(
-    raw: bytes, *, expected_sha256: str | None,
-) -> tuple[str, JSONRecord] | JSONRecord:
-    actual_sha = hashlib.sha256(raw).hexdigest()
-    if expected_sha256 and actual_sha != expected_sha256.lower():
-        return {"status": "rejected", "error": "sha256_mismatch", "expected": expected_sha256, "actual": actual_sha}
-    try:
-        doc = json.loads(raw.decode("utf-8"))
-    except ValueError as exc:
-        return {"status": "rejected", "error": f"invalid_json: {exc}"}
-    if not isinstance(doc, dict) or not isinstance(doc.get("catalog"), dict):
-        return {"status": "rejected", "error": "missing_catalog_envelope"}
-    raw_ev = doc.get("evidence")
-    ev_map: EvidenceMap = {str(k): _dict_items(v) for k, v in raw_ev.items()} if isinstance(raw_ev, dict) else {}
-    errors = validate_catalog(doc["catalog"], evidence_map=ev_map)
-    if errors:
-        return {"status": "rejected", "error": "validation_failed", "details": errors[:5]}
-    return actual_sha, doc["catalog"]
-
-
-def refresh_catalog(
-    url: str, *, cache_dir: Path | None = None, proxy_origin: str | None = None,
-    expected_sha256: str | None = None, timeout: float = 15.0,
-) -> JSONRecord:
-    """Fetch a remote catalog.bundle.json with ETag, validate schema & SHA-256, and cache atomically."""
-    root = _cache_dir(cache_dir)
-    meta_path, bundle_path = root / _CACHE_META_NAME, root / _CACHE_BUNDLE_NAME
-    fetched = _fetch_remote_bundle(
-        url, etag=_read_cached_etag(meta_path), proxy_origin=proxy_origin, timeout=timeout, bundle_path=bundle_path,
-    )
-    if isinstance(fetched, dict):
-        return fetched
-    raw, new_etag = fetched
-    validated = _validate_remote_bundle(raw, expected_sha256=expected_sha256)
-    if isinstance(validated, dict):
-        return validated
-    actual_sha, catalog_doc = validated
-    root.mkdir(parents=True, exist_ok=True)
-    tmp_path = root / f"{_CACHE_BUNDLE_NAME}.tmp"
-    tmp_path.write_bytes(raw)
-    tmp_path.replace(bundle_path)
-    meta_path.write_text(json.dumps({"etag": new_etag, "sha256": actual_sha, "url": url}, indent=2), encoding="utf-8")
-    clear_catalog_cache()
-    return {
-        "status": "updated", "etag": new_etag, "sha256": actual_sha,
-        "cache_path": str(bundle_path), "family_count": len(_dict_items(catalog_doc.get("models"))),
-    }
+from inferyard.catalog.refresh import (  # noqa: E402, F401
+    DEFAULT_CATALOG_BUNDLE_URL,
+    default_catalog_url,
+    refresh_catalog,
+)
