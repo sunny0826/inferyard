@@ -26,7 +26,10 @@ func (f FileIdentity) Unchanged() bool {
 	if err != nil {
 		return false
 	}
-	dev, ino := statDevIno(info)
+	dev, ino, ok := pathDevIno(f.Path, info)
+	if !ok {
+		return false
+	}
 	return dev == f.Device && ino == f.Inode && info.Size() == f.Size && info.ModTime().UnixNano() == f.MtimeNS
 }
 
@@ -51,6 +54,11 @@ func HashFile(ctx context.Context, targetPath string, expected string) (FileIden
 		_ = f.Close()
 		return FileIdentity{}, &evidence.PreflightError{Code: "identity_not_regular_file"}
 	}
+	beforeDev, beforeIno, okBefore := fileDevIno(f, before)
+	if !okBefore {
+		_ = f.Close()
+		return FileIdentity{}, &evidence.PreflightError{Code: "identity_file_unreadable"}
+	}
 	h := sha256.New()
 	buf := make([]byte, 256*1024)
 	for {
@@ -73,8 +81,13 @@ func HashFile(ctx context.Context, targetPath string, expected string) (FileIden
 		}
 	}
 	after, err := f.Stat()
-	_ = f.Close()
 	if err != nil {
+		_ = f.Close()
+		return FileIdentity{}, &evidence.PreflightError{Code: "identity_file_unreadable"}
+	}
+	afterDev, afterIno, okAfter := fileDevIno(f, after)
+	_ = f.Close()
+	if !okAfter {
 		return FileIdentity{}, &evidence.PreflightError{Code: "identity_file_unreadable"}
 	}
 	resolved, err := resolvePath(targetPath)
@@ -82,8 +95,6 @@ func HashFile(ctx context.Context, targetPath string, expected string) (FileIden
 		return FileIdentity{}, &evidence.PreflightError{Code: "identity_file_unreadable"}
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
-	_, beforeIno := statDevIno(before)
-	afterDev, afterIno := statDevIno(after)
 	result := FileIdentity{
 		Path:    resolved,
 		SHA256:  digest,
@@ -94,6 +105,7 @@ func HashFile(ctx context.Context, targetPath string, expected string) (FileIden
 	}
 	if before.Size() != after.Size() ||
 		before.ModTime().UnixNano() != after.ModTime().UnixNano() ||
+		beforeDev != afterDev ||
 		beforeIno != afterIno ||
 		!result.Unchanged() {
 		return FileIdentity{}, &evidence.PreflightError{Code: "identity_file_changed_during_hash"}

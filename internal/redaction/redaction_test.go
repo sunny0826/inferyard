@@ -1,0 +1,252 @@
+package redaction
+
+import (
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestRedactSensitiveText(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"empty", "", ""},
+		{
+			"flags_and_api_keys",
+			"invalid choice: '--token=secret123' hf_abcdef123456 ghp_1234567890ab Basic dXNlcjpwYXNz",
+			"invalid choice: '--token=***' *** *** Basic ***",
+		},
+		{
+			"lookbehind_avoids_suffix",
+			"--top-k 40 --some-flag-k foo foo-k bar 密钥-k visible -k plainsecret99",
+			"--top-k 40 --some-flag-k foo foo-k bar 密钥-k visible -k ***",
+		},
+		{
+			"quoted_values",
+			`--password "alpha bravo" --api-key='single word' -HFT "hf val" --secret=""`,
+			`--password *** --api-key=*** -HFT *** --secret=***`,
+		},
+		{
+			"url_credentials",
+			"rejected https://alice:hunter2@127.0.0.1:8080/v1 and http+unix://u@sock",
+			"rejected https://***@127.0.0.1:8080/v1 and http+unix://***@sock",
+		},
+		{
+			"auth_headers",
+			"Authorization: Bearer tok_abc123, authorization:Basic dXNlcjpwYXNz; Authorization: rawtok",
+			"Authorization: Bearer ***, authorization:Basic ***; Authorization: ***",
+		},
+		{
+			"key_prefixes_and_lengths",
+			"sk-1234567 sk-12345678 hf_1234567 hf_12345678 gho_12345678 ghu_12345678 ghs_12345678 ghr_12345678 xsk-12345678",
+			"sk-1234567 *** hf_1234567 *** *** *** *** *** xsk-12345678",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := RedactSensitiveText(tc.in); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSanitizeTextAndBytes(t *testing.T) {
+	raw := "\x1b[31merr\x1b[0m\r\nline\x00\x0b\x7f\u0085\t2\rline 3"
+	if got := SanitizeText(raw, 512, false); got != "err\nline\t2\nline 3" {
+		t.Fatalf("multiline mismatch: %q", got)
+	}
+	if got := SanitizeText(raw, 9, true); got != "err line " {
+		t.Fatalf("singleline mismatch: %q", got)
+	}
+
+	// Redact credentials before truncation.
+	long := strings.Repeat("a", 505) + " https://user:pass123@hub.local:8080 --api-key=mysecret999 Bearer sk-abcdefgh1234"
+	single := SanitizeText(long, 535, true)
+	for _, leaked := range []string{"pass123", "mysecret999", "sk-abcdefgh1234"} {
+		if strings.Contains(single, leaked) {
+			t.Fatalf("leaked %q in %q", leaked, single)
+		}
+	}
+	if !strings.Contains(single, "https://***@hub.local:8080") {
+		t.Fatalf("expected redacted url in %q", single)
+	}
+
+	// Rune-based head/tail truncation and default limit <= 0.
+	if got := SanitizeText("你好世界和平", 4, true); got != "你好世界" {
+		t.Fatalf("head rune mismatch: %q", got)
+	}
+	if got := SanitizeText("  你好世界和平  ", 4, false); got != "世界和平" {
+		t.Fatalf("tail rune mismatch: %q", got)
+	}
+	if got := SanitizeText(strings.Repeat("x", 600), 0, false); len(got) != 512 {
+		t.Fatalf("default limit = %d, want 512", len(got))
+	}
+
+	// Invalid UTF-8 maximal subpart replacement.
+	bad := []byte{'A', 0xff, 0xfe, 'B', 0xe2, 0x82, 'C', 0xf0, 0x9f, 0x98, 'D', 0xed, 0xa0, 0x80, 'E'}
+	wantBad := "A\ufffd\ufffdB\ufffdC\ufffdD\ufffd\ufffd\ufffdE"
+	if got := SanitizeBytes(bad, 512, false); got != wantBad {
+		t.Fatalf("SanitizeBytes got %q, want %q", got, wantBad)
+	}
+	if SanitizeBytes(nil, 512, false) != "" {
+		t.Fatal("SanitizeBytes(nil) must be empty")
+	}
+}
+
+func TestExtractSubprocessError(t *testing.T) {
+	uv := "Using CPython 3.12.8\n  × No solution found:\n  ╰─▶ pkg missing\n      unsatisfiable.\n\n  help: hint\n        more help\n"
+	got := ExtractSubprocessError(uv, 1, 5, 512)
+	if !strings.Contains(got, "No solution found") || !strings.Contains(got, "unsatisfiable") || strings.Contains(got, "help:") {
+		t.Fatalf("unexpected uv extract: %q", got)
+	}
+	if got := ExtractSubprocessError("  \x00\n\t ", 42, 0, 0); got != "exit 42" {
+		t.Fatalf("empty stderr = %q", got)
+	}
+	if got := ExtractSubprocessError("error: first\nd1\nerror: second\nd2\nd3", 2, 2, 512); got != "error: second\nd2" {
+		t.Fatalf("last anchor = %q", got)
+	}
+	if got := ExtractSubprocessError("help: h\n    indented\n   three-spaces\n    error: real", 1, 5, 512); got != "error: real" {
+		t.Fatalf("help break = %q", got)
+	}
+	if got := ExtractSubprocessError("Resolving\nResolved 4\nInstalled 4", 1, 2, 512); got != "Resolved 4\nInstalled 4" {
+		t.Fatalf("chatter fallback = %q", got)
+	}
+}
+
+func TestRedactArgvSecrets(t *testing.T) {
+	got := RedactArgvSecrets(
+		"err: -kExampleValue42== -k=ExplicitEq88== --top-k 40 --password alpha bravo -hftTokenPad99==",
+		[]string{"-kExampleValue42==", "-k=ExplicitEq88==", "--top-k", "40", "--password", "alpha bravo", "-hftTokenPad99=="},
+	)
+	want := "err: -k*** -k=*** --top-k 40 --password *** -hft***"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if RedactArgvSecrets("", []string{"-kSecret"}) != "" {
+		t.Fatal("empty text must return empty")
+	}
+}
+
+func TestRedactor(t *testing.T) {
+	r := NewRedactor("", "éé", "secret", "secret-long", "secret", "abc")
+	wantSecrets := []string{"secret-long", "secret", "abc", "éé"}
+	if got := r.Secrets(); !reflect.DeepEqual(got, wantSecrets) {
+		t.Fatalf("Secrets() = %v, want %v", got, wantSecrets)
+	}
+	copied := r.Secrets()
+	copied[0] = "mutated"
+	if r.Secrets()[0] != "secret-long" {
+		t.Fatal("Secrets() aliased internal slice")
+	}
+	if r.Changed() {
+		t.Fatal("fresh redactor must not be Changed")
+	}
+	if got := r.Text("use secret-long and secret and abc"); got != "use [REDACTED] and [REDACTED] and [REDACTED]" || !r.Changed() {
+		t.Fatalf("Text() = %q, changed=%v", got, r.Changed())
+	}
+
+	r2 := NewRedactor("tok123")
+	input := map[string]any{
+		"hdr-tok123": []any{"val-tok123", 42, true, nil, []string{"tok123-item"}},
+		"nested":     map[string]string{"k-tok123": "v-tok123"},
+		"rows":       []map[string]any{{"a": "tok123"}},
+	}
+	cleaned := r2.Clean(input).(map[string]any)
+	if _, exists := cleaned["hdr-tok123"]; exists {
+		t.Fatal("map key not redacted")
+	}
+	if _, exists := input["hdr-tok123"]; !exists {
+		t.Fatal("Clean mutated original map")
+	}
+	if cleaned["hdr-[REDACTED]"].([]any)[0] != "val-[REDACTED]" ||
+		cleaned["hdr-[REDACTED]"].([]any)[4].([]string)[0] != "[REDACTED]-item" ||
+		cleaned["nested"].(map[string]string)["k-[REDACTED]"] != "v-[REDACTED]" ||
+		cleaned["rows"].([]map[string]any)[0]["a"] != "[REDACTED]" {
+		t.Fatalf("unexpected Clean output: %#v", cleaned)
+	}
+
+	r3 := NewRedactor("mysecret")
+	if r3.ContainsSecret(map[string]any{"clean": []any{"ok", 1, nil}}) || r3.Changed() {
+		t.Fatal("false positive ContainsSecret")
+	}
+	if !r3.ContainsSecret(map[string]any{"key-mysecret": 1}) || !r3.Changed() {
+		t.Fatal("ContainsSecret missed map key or failed to mark Changed")
+	}
+
+	var nilR *Redactor
+	if nilR.Text("x") != "x" || nilR.Clean("x") != "x" || nilR.ContainsSecret("x") || nilR.Changed() || nilR.Secrets() != nil {
+		t.Fatal("nil Redactor failed safety check")
+	}
+	if nilR.Stream().Feed("x", true) != "x" || nilR.Stream().Changed() {
+		t.Fatal("nil StreamRedactor failed safety check")
+	}
+}
+
+func TestStreamRedactorChunkingAndEdgeCases(t *testing.T) {
+	// Raw 1/2/3/5-byte chunking including multi-byte UTF-8 secret split mid-rune.
+	secret := "密钥-secret-7f39"
+	full := "前导 " + secret + " 尾部"
+	for _, step := range []int{1, 2, 3, 5} {
+		r := NewRedactor(secret)
+		sr := r.Stream()
+		var out strings.Builder
+		for i := 0; i < len(full); i += step {
+			out.WriteString(sr.Feed(full[i:min(i+step, len(full))], false))
+		}
+		out.WriteString(sr.Feed("", true))
+		if out.String() != "前导 [REDACTED] 尾部" || !sr.Changed() || !r.Changed() {
+			t.Fatalf("step=%d got %q changed=(%v,%v)", step, out.String(), sr.Changed(), r.Changed())
+		}
+	}
+
+	// Partial prefix rollback mid-stream and on final=true.
+	r := NewRedactor("abcdef")
+	sr := r.Stream()
+	if got := sr.Feed("hi abc", false); got != "hi " {
+		t.Fatalf("chunk1 = %q", got)
+	}
+	if got := sr.Feed("xyz ab", false); got != "abcxyz " {
+		t.Fatalf("chunk2 = %q", got)
+	}
+	if got := sr.Feed("", true); got != "ab" || sr.Changed() || r.Changed() {
+		t.Fatalf("final = %q changed=(%v,%v)", got, sr.Changed(), r.Changed())
+	}
+
+	// Overlapping secrets: rollback to inner match vs shorter complete match.
+	r2 := NewRedactor("abcdef", "bcd")
+	sr2 := r2.Stream()
+	if got := sr2.Feed("abc", false) + sr2.Feed("dx", false) + sr2.Feed("", true); got != "a[REDACTED]x" {
+		t.Fatalf("overlap rollback = %q", got)
+	}
+	r3 := NewRedactor("abcdef", "abc")
+	sr3 := r3.Stream()
+	if got := sr3.Feed("abc", false) + sr3.Feed("def", true); got != "[REDACTED]def" {
+		t.Fatalf("shorter complete = %q", got)
+	}
+}
+
+func TestConcurrencyRaceSafety(t *testing.T) {
+	shared := NewRedactor("super-secret-token", "密钥令牌")
+	var wg sync.WaitGroup
+	for g := range 16 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for range 50 {
+				_ = RedactSensitiveText("Authorization: Bearer sk-1234567890 --api-key=secret https://u:p@host")
+				_ = SanitizeText("\x1b[31m--token=abc\x1b[0m\r\nnext", 64, id%2 == 0)
+				_ = RedactArgvSecrets("err -kVal99", []string{"-kVal99"})
+				_ = shared.Text("hello super-secret-token and 密钥令牌")
+				_ = shared.Clean(map[string]any{"k": []any{"super-secret-token"}})
+				sr := shared.Stream()
+				_ = sr.Feed("super-sec", false) + sr.Feed("ret-token", true)
+				_ = shared.Changed()
+				_ = shared.Secrets()
+			}
+		}(g)
+	}
+	wg.Wait()
+	if !shared.Changed() {
+		t.Fatal("expected shared Redactor to be marked Changed")
+	}
+}
