@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"inferyard/studio/internal/evidence"
+	"inferyard/internal/evidence"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"

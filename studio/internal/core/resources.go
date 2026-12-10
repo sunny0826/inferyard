@@ -1,7 +1,7 @@
 package core
 
 import (
-	"inferyard/studio/internal/evidence"
+	"inferyard/internal/evidence"
 	"inferyard/studio/internal/l10n"
 	"io"
 	"os"
