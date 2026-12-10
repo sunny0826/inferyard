@@ -132,5 +132,16 @@
   "update.toast.release_open_failed": "无法打开发布页",
   "update.toast.release_opened": "已在浏览器打开发布页",
   "update.toast.package_open_failed": "无法打开安装包",
-  "update.toast.package_opened": "已打开安装包"
+  "update.toast.package_opened": "已打开安装包",
+  "settings.group.community": "社区账号",
+  "settings.community.row_title": "Local AI Club（GitHub）",
+  "settings.community.signed_out_desc": "使用 GitHub 登录以分享已封存的测评结果，并在网页空间查看管理。",
+  "settings.community.signed_in_desc": "当前账号 @{login}，与 InferYard CLI 共用登录状态。",
+  "settings.community.sign_in": "使用 GitHub 登录",
+  "settings.community.signing_in": "登录中…",
+  "settings.community.open_workspace": "打开我的空间",
+  "settings.community.sign_out": "退出登录",
+  "settings.community.toast.signed_in": "已登录 @{login}。",
+  "settings.community.toast.signed_out": "已退出社区账号。",
+  "settings.community.toast.auth_failed": "社区登录失败：{error}"
 }

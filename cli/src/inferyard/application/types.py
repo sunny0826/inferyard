@@ -165,6 +165,8 @@ class CommandRequest:
     catalog_quantization: str | None = None
     catalog_summary_en: str | None = None
     catalog_summary_zh: str | None = None
+    submit_visibility: str | None = None
+    submit_note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

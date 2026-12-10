@@ -28,6 +28,7 @@ _ROUTES = {
          "catalog pending", "catalog plan-matrix", "catalog import-evidence", "catalog add"),
         "catalog_cmd:execute",
     ),
+    **dict.fromkeys(("auth login", "auth status", "auth logout", "submit"), "community_cmd:execute"),
     "engine acquire": "preparation:execute_engine_source",
     "engine prepare": "preparation:execute_engine_prepare",
     "engine prepare-polystrata": "preparation:execute_polystrata_prepare",

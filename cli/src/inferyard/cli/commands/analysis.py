@@ -128,7 +128,29 @@ def _add_comparison_commands(commands: _SubParsers) -> None:
     add_out(candidates)
 
 
+def _add_community_commands(commands: _SubParsers) -> None:
+    auth = commands.add_parser("auth", help="manage Local AI Club GitHub OAuth account")
+    auth_actions = auth.add_subparsers(dest="auth_action", required=True)
+    login = auth_actions.add_parser("login", help="sign in with GitHub via browser loopback PKCE")
+    login.set_defaults(command="auth login")
+    login.add_argument("--timeout-seconds", dest="timeout_seconds", type=float, default=180.0)
+    status = auth_actions.add_parser("status", help="show active community account status")
+    status.set_defaults(command="auth status")
+    logout_p = auth_actions.add_parser("logout", help="remove stored local community credentials")
+    logout_p.set_defaults(command="auth logout")
+
+    submit = commands.add_parser("submit", help="submit a sealed benchmark run to Local AI Club")
+    submit.set_defaults(command="submit")
+    submit.add_argument("--run", type=Path, required=True, help="sealed run directory containing manifest.json")
+    submit.add_argument("--artifact-id", dest="catalog_artifact_id", help="optional catalog artifact_id override")
+    submit.add_argument("--visibility", dest="submit_visibility", choices=("public", "anonymous"), default="public")
+    submit.add_argument("--note", dest="submit_note", default="", help="optional private environment note (<=280 chars)")
+    submit.add_argument("--models-dir", dest="catalog_models_dir", type=Path)
+    submit.add_argument("--dry-run", action="store_true", help="preview sanitized community-submission.v1 without uploading")
+
+
 def add_commands(commands: _SubParsers) -> None:
     _add_discovery_commands(commands)
     _add_reporting_commands(commands)
     _add_comparison_commands(commands)
+    _add_community_commands(commands)

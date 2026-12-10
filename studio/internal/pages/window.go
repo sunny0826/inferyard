@@ -205,7 +205,8 @@ type viewState struct {
 
 	navigationViewState
 	settingsViewState
-	nodes nodeViewState
+	community communityUIState
+	nodes     nodeViewState
 	chat  chatViewState
 	servicesViewState
 	assetsViewState

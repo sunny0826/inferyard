@@ -139,7 +139,7 @@ func TestHuggingFaceOnlyModelNoticesAndFailureGuidance(t *testing.T) {
 	requireFind(t, ttCard, l10n.TR("models.catalog.hf_only_badge"))
 
 	ttFamDrawer := testUI(func(c *ui.Context) {
-		renderModelFamilyDrawerBody(c, catUI, fam, hfOnlyVar)
+		sCat.renderModelFamilyDrawerBody(c, catUI, fam, hfOnlyVar, "local")
 	}, 600, 800)
 	ttFamDrawer.Frame()
 	settleMotion(ttFamDrawer)
