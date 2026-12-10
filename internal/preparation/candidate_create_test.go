@@ -41,10 +41,8 @@ func candTestGGUFWithTemplate(t *testing.T, p, name string, ctxLen uint32) strin
 func candTestLlamaBin(t *testing.T, dir string) string {
 	t.Helper()
 	exe := writeBytes(t, filepath.Join(dir, "llama-server"), []byte("#!/bin/sh\necho 'version: 10743 (adfffbe41)'\n"), 0o755)
-	if runtime.GOOS == "darwin" {
-		writeBytes(t, filepath.Join(dir, "libggml-base.dylib"), []byte("dylib-base"), 0o644)
-		writeBytes(t, filepath.Join(dir, "libggml-metal.dylib"), []byte("dylib-metal"), 0o644)
-	}
+	writeBytes(t, filepath.Join(dir, "libggml-base.dylib"), []byte("dylib-base"), 0o644)
+	writeBytes(t, filepath.Join(dir, "libggml-metal.dylib"), []byte("dylib-metal"), 0o644)
 	return exe
 }
 
@@ -184,7 +182,11 @@ func TestCandidateCreateLocalBatchBudgetsAndGuards(t *testing.T) {
 		Bundle: "zh-smoke", Out: filepath.Join(tmp, "mlx-linux"),
 		System: "Linux", Arch: "x64",
 	})
-	candRequirePrepReason(t, err, "unsupported_platform")
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		candRequirePrepReason(t, err, "unsupported_platform")
+	} else {
+		candRequirePrepReason(t, err, "local_engine_requires_darwin_arm64")
+	}
 
 	_, err = CreateLocalCandidates(context.Background(), CreateCandidateOptions{
 		Installation: instFile, Model: gguf, Results: results,

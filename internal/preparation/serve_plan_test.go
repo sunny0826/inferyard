@@ -215,12 +215,55 @@ func TestPrepareServePlanCommunityReceiptAndEdgeCases(t *testing.T) {
 		t.Fatalf("unexpected community plan: %+v", plan)
 	}
 
-	// Never overwrite existing outputs in non-empty out dir.
-	_, err = PrepareServePlan(context.Background(), ServePrepareOptions{
-		ModelPath: model, EnginePath: exe, ContextSize: 4096, OutDir: out1,
+	// Repeat prepare into the same out dir atomically replaces serve-plan.json (matching serve_plan.py).
+	updatedPlan, err := PrepareServePlan(context.Background(), ServePrepareOptions{
+		ModelPath: model, EnginePath: exe, ContextSize: 2048, OutDir: out1,
 		System: "Darwin", DarwinNoMetal: BoolPtr(false),
 	})
-	assertPrepReason(t, err, "output_exists")
+	if err != nil {
+		t.Fatalf("repeat PrepareServePlan failed: %v", err)
+	}
+	if updatedPlan["context_size"] != 2048 {
+		t.Fatalf("expected updated context_size=2048, got %+v", updatedPlan["context_size"])
+	}
+	diskRaw, rErr := readStrictJSON(filepath.Join(out1, "serve-plan.json"), "invalid_input")
+	if rErr != nil {
+		t.Fatalf("read disk serve-plan.json: %v", rErr)
+	}
+	diskPlan, _ := diskRaw.(map[string]any)
+	if ctxVal, ok := strictInt(diskPlan["context_size"]); !ok || ctxVal != 2048 {
+		t.Fatalf("expected disk serve-plan.json context_size=2048, got %+v", diskPlan["context_size"])
+	}
+
+	// CPU-only engine inside a directory with glob metacharacters ("[CPU]") must still pick -ngl 0.
+	cpuDir := filepath.Join(tmp, "llama [CPU]")
+	cpuExe := writeBytes(t, filepath.Join(cpuDir, "llama-server"), []byte("bin"), 0o755)
+	writeBytes(t, filepath.Join(cpuDir, "libggml-base.dylib"), []byte("d"), 0o644)
+	cpuPlan, err := PrepareServePlan(context.Background(), ServePrepareOptions{
+		ModelPath: model, EnginePath: cpuExe, ContextSize: 4096, OutDir: filepath.Join(tmp, "out-cpu-brackets"),
+		System: "Darwin", DarwinNoMetal: BoolPtr(false),
+	})
+	if err != nil {
+		t.Fatalf("PrepareServePlan CPU-only [CPU] dir failed: %v", err)
+	}
+	cpuArgv := cpuPlan["argv"].([]string)
+	if idx := slices.Index(cpuArgv, "-ngl"); idx < 0 || cpuArgv[idx+1] != "0" {
+		t.Fatalf("expected -ngl 0 for CPU-only [CPU] dir, got %v", cpuArgv)
+	}
+
+	// Cancelled context returns context.Canceled and must not write serve-plan.json.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cancelOut := filepath.Join(tmp, "out-cancelled")
+	if _, err := PrepareServePlan(cancelCtx, ServePrepareOptions{
+		ModelPath: model, EnginePath: exe, ContextSize: 4096, OutDir: cancelOut,
+		System: "Darwin", DarwinNoMetal: BoolPtr(false),
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(cancelOut, "serve-plan.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected no serve-plan.json on cancelled prepare, stat err=%v", statErr)
+	}
 
 	// Pre-created empty dir succeeds (used by remotenode ServiceSupervisor).
 	emptyOut := filepath.Join(tmp, "precreated-empty")

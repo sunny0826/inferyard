@@ -106,7 +106,12 @@ func servePlanDoc(
 	}
 }
 
-func writeAtomicJSON(dir, finalName string, value any) (string, error) {
+func writeAtomicJSON(ctx context.Context, dir, finalName string, value any) (string, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -114,12 +119,17 @@ func writeAtomicJSON(dir, finalName string, value any) (string, error) {
 	if err := enc.Encode(value); err != nil {
 		return "", err
 	}
+	finalPath := filepath.Join(dir, finalName)
+	if info, lErr := os.Lstat(finalPath); lErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+			return "", provisioning.NewPrepError("invalid_input", 2, nil)
+		}
+	}
 	tmp, err := os.CreateTemp(dir, "."+finalName+".*.tmp")
 	if err != nil {
 		return "", provisioning.NewPrepError("io_error", 4, nil)
 	}
 	tmpPath := tmp.Name()
-	tmpBase := filepath.Base(tmpPath)
 	cleanup := true
 	defer func() {
 		if cleanup {
@@ -143,11 +153,17 @@ func writeAtomicJSON(dir, finalName string, value any) (string, error) {
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
-	if err := provisioning.PublishFile(dir, tmpBase, finalName); err != nil {
-		return "", err
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 	}
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		return "", provisioning.NewPrepError("io_error", 4, nil)
+	}
+	_ = provisioning.SyncDirectory(dir)
 	cleanup = false
-	return filepath.Join(dir, finalName), nil
+	return finalPath, nil
 }
 
 func openServeOutDir(rawOut string) (string, error) {
@@ -159,39 +175,39 @@ func openServeOutDir(rawOut string) (string, error) {
 		return "", provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	parent, base := splitRawParentBase(absOut)
+	target := ""
 	if base == "" || base == "." || base == ".." {
 		resolved, rErr := evidence.ResolvePath(absOut)
 		if rErr != nil {
 			return "", provisioning.NewPrepError("invalid_input", 2, nil)
 		}
-		if info, lErr := os.Lstat(resolved); lErr == nil {
-			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-				return "", provisioning.NewPrepError("invalid_input", 2, nil)
-			}
+		target = resolved
+	} else {
+		resolvedParent, rErr := evidence.ResolvePath(parent)
+		if rErr != nil {
+			return "", provisioning.NewPrepError("invalid_input", 2, nil)
 		}
-		return provisioning.OpenOutputDirectory(resolved, true, nil)
+		target = filepath.Join(resolvedParent, base)
 	}
-	resolvedParent, err := evidence.ResolvePath(parent)
-	if err != nil {
-		return "", provisioning.NewPrepError("invalid_input", 2, nil)
-	}
-	target := filepath.Join(resolvedParent, base)
 	if info, lErr := os.Lstat(target); lErr == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return "", provisioning.NewPrepError("invalid_input", 2, nil)
 		}
 	}
-	if _, statErr := os.Stat(resolvedParent); errors.Is(statErr, os.ErrNotExist) {
-		if mkErr := os.MkdirAll(resolvedParent, 0o755); mkErr != nil {
-			if errors.Is(mkErr, syscall.ENOTDIR) || errors.Is(mkErr, os.ErrExist) {
-				return "", provisioning.NewPrepError("invalid_input", 2, nil)
-			}
-			return "", provisioning.NewPrepError("io_error", 4, nil)
+	if mkErr := os.MkdirAll(target, 0o755); mkErr != nil {
+		if errors.Is(mkErr, syscall.ENOTDIR) || errors.Is(mkErr, os.ErrExist) {
+			return "", provisioning.NewPrepError("invalid_input", 2, nil)
 		}
-	} else if statErr != nil {
+		return "", provisioning.NewPrepError("io_error", 4, nil)
+	}
+	if info, lErr := os.Lstat(target); lErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return "", provisioning.NewPrepError("invalid_input", 2, nil)
 	}
-	return provisioning.OpenOutputDirectory(target, true, nil)
+	resolved, err := evidence.ResolvePathStrict(target)
+	if err != nil {
+		return "", provisioning.NewPrepError("io_error", 4, nil)
+	}
+	return resolved, nil
 }
 
 func prepareCommunityNinfer(opts ServePrepareOptions, model string, port int, system string) (map[string]any, error) {
@@ -243,7 +259,7 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 	if err := rejectLogicalAuxiliaryGGUF(opts.ModelPath, model); err != nil {
 		return nil, err
 	}
-	md, err := checkGGUFContext(model, opts.ContextSize, nil)
+	md, err := checkGGUFContext(ctx, model, opts.ContextSize, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -328,10 +344,15 @@ func PrepareServePlan(ctx context.Context, opts ServePrepareOptions) (map[string
 	if err != nil {
 		return nil, err
 	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if err := validateServePlanSchema(plan); err != nil {
 		return nil, err
 	}
-	planPath, err := writeAtomicJSON(outDir, "serve-plan.json", plan)
+	planPath, err := writeAtomicJSON(ctx, outDir, "serve-plan.json", plan)
 	if err != nil {
 		return nil, err
 	}

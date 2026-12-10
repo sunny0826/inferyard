@@ -2,6 +2,7 @@ package preparation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,9 +25,15 @@ func contextUnsupportedErr(requested int, maximum *int) error {
 	return provisioning.NewPrepError("model_context_unsupported", 2, nil)
 }
 
-func checkGGUFContext(model string, contextSize int, capLimit *int) (map[string]any, error) {
-	md, err := config.ReadGGUFMetadata(model)
+func checkGGUFContext(ctx context.Context, model string, contextSize int, capLimit *int) (map[string]any, error) {
+	md, err := config.ReadGGUFMetadataContext(ctx, model)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, provisioning.NewPrepError("invalid_or_unreadable_gguf", 2, nil)
 	}
 	var tcPtr *int64
@@ -113,9 +120,9 @@ func rejectLogicalAuxiliaryGGUF(rawPath, resolved string) error {
 	return nil
 }
 
-func checkStrataContext(asset string, contextSize int, declaredLimit *int) error {
+func checkStrataContext(ctx context.Context, asset string, contextSize int, declaredLimit *int) error {
 	if isRegularFile(asset) && lowerSuffix(asset) == ".gguf" {
-		if _, err := checkGGUFContext(asset, contextSize, declaredLimit); err != nil {
+		if _, err := checkGGUFContext(ctx, asset, contextSize, declaredLimit); err != nil {
 			return err
 		}
 		if declaredLimit != nil && contextSize > *declaredLimit {
@@ -179,8 +186,13 @@ func ensureMLXHubCacheEnv(env map[string]string, outDir string) (map[string]stri
 }
 
 func prepareStrataModel(
-	installation map[string]any, model, outDir string, contextSize, port int, system string, opts ServePrepareOptions,
+	ctx context.Context, installation map[string]any, model, outDir string, contextSize, port int, system string, opts ServePrepareOptions,
 ) (asset, cfgPath, served, modelKind string, err error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", "", "", "", err
+		}
+	}
 	resolved, err := ResolvePolystrataModel(PolystrataResolveOptions{
 		Installation:   installation,
 		ModelInput:     model,
@@ -199,7 +211,7 @@ func prepareStrataModel(
 	if err != nil {
 		return "", "", "", "", err
 	}
-	if err := checkStrataContext(resolved.ModelAsset, contextSize, declCtx); err != nil {
+	if err := checkStrataContext(ctx, resolved.ModelAsset, contextSize, declCtx); err != nil {
 		return "", "", "", "", err
 	}
 	modelKind = "strata_pack"
@@ -213,7 +225,7 @@ func prepareStrataModel(
 			return "", "", "", "", dErr
 		}
 		fname := fmt.Sprintf("strata-serve-%s.json", digest[:12])
-		written, wErr := writeAtomicJSON(outDir, fname, resolved.DerivedConfig)
+		written, wErr := writeAtomicJSON(ctx, outDir, fname, resolved.DerivedConfig)
 		if wErr != nil {
 			return "", "", "", "", wErr
 		}
@@ -267,7 +279,7 @@ func prepareInstallation(
 	switch {
 	case isStrataFamily(family):
 		resolvedModel, polystrataCfg, served, modelKind, err = prepareStrataModel(
-			installation, model, outDir, opts.ContextSize, port, system, opts,
+			ctx, installation, model, outDir, opts.ContextSize, port, system, opts,
 		)
 	case family == "llama-cpp":
 		if !isRegularFile(model) || lowerSuffix(model) != ".gguf" {
@@ -276,7 +288,7 @@ func prepareInstallation(
 		if err := rejectLogicalAuxiliaryGGUF(opts.ModelPath, model); err != nil {
 			return nil, err
 		}
-		md, gErr := checkGGUFContext(model, opts.ContextSize, nil)
+		md, gErr := checkGGUFContext(ctx, model, opts.ContextSize, nil)
 		if gErr != nil {
 			return nil, gErr
 		}

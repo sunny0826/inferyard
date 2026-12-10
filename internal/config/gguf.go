@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -34,9 +35,17 @@ var ggufScalarSizes = map[uint32]uint64{
 }
 
 type ggufReader struct {
+	ctx   context.Context
 	f     *os.File
 	pos   int64
 	bound int64
+}
+
+func (r *ggufReader) checkCanceled() error {
+	if r.ctx != nil {
+		return r.ctx.Err()
+	}
+	return nil
 }
 
 func (r *ggufReader) readBytes(count uint64) ([]byte, error) {
@@ -174,6 +183,11 @@ func (r *ggufReader) readValue(kind uint32, keep bool) (any, error) {
 		}
 		if itemKind == 8 {
 			for i := uint64(0); i < count; i++ {
+				if i&255 == 0 {
+					if err := r.checkCanceled(); err != nil {
+						return nil, err
+					}
+				}
 				if _, err := r.readString(false); err != nil {
 					return nil, err
 				}
@@ -187,6 +201,16 @@ func (r *ggufReader) readValue(kind uint32, keep bool) (any, error) {
 
 // ReadGGUFMetadata reads bounded GGUF v2/v3 metadata matching platforms/gguf_metadata.py.
 func ReadGGUFMetadata(path string, extraKeys ...string) (map[string]any, error) {
+	return ReadGGUFMetadataContext(context.Background(), path, extraKeys...)
+}
+
+// ReadGGUFMetadataContext reads bounded GGUF v2/v3 metadata while honoring ctx cancellation.
+func ReadGGUFMetadataContext(ctx context.Context, path string, extraKeys ...string) (map[string]any, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -200,7 +224,7 @@ func ReadGGUFMetadata(path string, extraKeys ...string) (map[string]any, error) 
 	if bound > ggufMetadataLimit {
 		bound = ggufMetadataLimit
 	}
-	r := &ggufReader{f: f, bound: bound}
+	r := &ggufReader{ctx: ctx, f: f, bound: bound}
 
 	magic, err := r.readBytes(4)
 	if err != nil {
@@ -238,6 +262,9 @@ func ReadGGUFMetadata(path string, extraKeys ...string) (map[string]any, error) 
 	metadata := map[string]any{}
 	seen := make(map[string]bool, int(min(count, 1024)))
 	for i := uint64(0); i < count; i++ {
+		if err := r.checkCanceled(); err != nil {
+			return nil, err
+		}
 		key, err := r.readString(true)
 		if err != nil {
 			return nil, err

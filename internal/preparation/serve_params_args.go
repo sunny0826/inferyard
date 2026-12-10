@@ -1,6 +1,7 @@
 package preparation
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -246,7 +247,7 @@ func rewritePolystrataLANConfig(argv []string, outDir, targetHost string) ([]str
 			return argv, nil
 		}
 		doc["host"] = targetHost
-		dst, err := writeAtomicJSON(outDir, "polystrata-lan-config.json", doc)
+		dst, err := writeAtomicJSON(context.Background(), outDir, "polystrata-lan-config.json", doc)
 		if err != nil {
 			return nil, err
 		}

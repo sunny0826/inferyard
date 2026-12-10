@@ -12,19 +12,42 @@ import (
 	"inferyard/internal/platforms"
 )
 
+func listMatchingDirNames(dir, pattern string, caseInsensitive bool) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	pat := pattern
+	if caseInsensitive {
+		pat = strings.ToLower(pattern)
+	}
+	var out []string
+	for _, entry := range entries {
+		name := entry.Name()
+		candidate := name
+		if caseInsensitive {
+			candidate = strings.ToLower(name)
+		}
+		if ok, mErr := filepath.Match(pat, candidate); mErr == nil && ok {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func llamaCppBundledBackends(exePath, system string) map[string]bool {
 	if exePath == "" {
 		return nil
 	}
 	parent, _ := splitRawParentBase(exePath)
 	if system == "Darwin" {
-		matches, _ := filepath.Glob(filepath.Join(parent, "libggml*.dylib"))
+		matches := listMatchingDirNames(parent, "libggml*.dylib", false)
 		if len(matches) == 0 {
 			return nil
 		}
 		out := map[string]bool{}
 		for _, m := range matches {
-			if strings.ToLower(filepath.Base(m)) == "libggml-metal.dylib" {
+			if strings.ToLower(m) == "libggml-metal.dylib" {
 				out["metal"] = true
 			}
 		}
@@ -32,9 +55,8 @@ func llamaCppBundledBackends(exePath, system string) map[string]bool {
 	}
 	var libs []string
 	if system == "Windows" {
-		matches, _ := filepath.Glob(filepath.Join(parent, "*ggml*.dll"))
-		for _, m := range matches {
-			libs = append(libs, strings.ToLower(filepath.Base(m)))
+		for _, m := range listMatchingDirNames(parent, "*ggml*.dll", true) {
+			libs = append(libs, strings.ToLower(m))
 		}
 	} else {
 		dirs := []string{parent}
@@ -46,9 +68,8 @@ func llamaCppBundledBackends(exePath, system string) map[string]bool {
 			if !isDir(d) {
 				continue
 			}
-			matches, _ := filepath.Glob(filepath.Join(d, "libggml*.so*"))
-			for _, m := range matches {
-				libs = append(libs, strings.ToLower(filepath.Base(m)))
+			for _, m := range listMatchingDirNames(d, "libggml*.so*", false) {
+				libs = append(libs, strings.ToLower(m))
 			}
 		}
 	}
