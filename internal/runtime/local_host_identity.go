@@ -71,7 +71,10 @@ func StatFile(targetPath string) (config.FileIdentity, error) {
 	if err != nil {
 		return config.FileIdentity{}, &evidence.PreflightError{Code: "identity_file_unreadable"}
 	}
-	dev, ino, _ := platforms.FileDeviceInode(resolved)
+	dev, ino, ok := platforms.FileDeviceInode(resolved)
+	if !ok {
+		return config.FileIdentity{}, &evidence.PreflightError{Code: "identity_file_unreadable"}
+	}
 	return config.FileIdentity{
 		Path:    resolved,
 		Size:    info.Size(),

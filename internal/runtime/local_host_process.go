@@ -40,23 +40,23 @@ func bindNonLocalFiles(ctx context.Context, cfg map[string]any) ([]config.FileId
 	return identities, libHashes, nil
 }
 
-func loadLibraryManifest(cfg map[string]any, engineID config.FileIdentity) (map[string]any, []config.FileIdentity, error) {
+func parseLibraryManifest(cfg map[string]any) (map[string]any, error) {
 	eng := asMap(cfg["engine"])
 	manifestRaw := asString(eng["runtime_library_manifest"])
 	if manifestRaw == "" {
-		return map[string]any{}, nil, nil
+		return map[string]any{}, nil
 	}
 	raw, err := os.ReadFile(manifestRaw)
 	if err != nil {
-		return nil, nil, &evidence.PreflightError{Code: "library_manifest_unreadable"}
+		return nil, &evidence.PreflightError{Code: "library_manifest_unreadable"}
 	}
 	parsed, err := canonicaljson.ParseStrict(raw)
 	if err != nil {
-		return nil, nil, &evidence.PreflightError{Code: "library_manifest_unreadable"}
+		return nil, &evidence.PreflightError{Code: "library_manifest_unreadable"}
 	}
 	manifestObj, ok := parsed.(map[string]any)
 	if !ok || len(manifestObj) == 0 {
-		return nil, nil, &evidence.PreflightError{Code: "invalid_library_manifest"}
+		return nil, &evidence.PreflightError{Code: "invalid_library_manifest"}
 	}
 	// Support both flat engine-sha256.json ({filename: sha256}) and Windows runtime-receipt.json
 	// envelope ({..., "libraries": {filename: sha256}}).
@@ -67,7 +67,22 @@ func loadLibraryManifest(cfg map[string]any, engineID config.FileIdentity) (map[
 		}
 	}
 	if len(libMap) == 0 {
-		return nil, nil, &evidence.PreflightError{Code: "invalid_library_manifest"}
+		return nil, &evidence.PreflightError{Code: "invalid_library_manifest"}
+	}
+	for filename, rawDigest := range libMap {
+		digest, ok := rawDigest.(string)
+		if filename == "" || filepath.Base(filename) != filename || strings.ContainsAny(filename, `/\`) || !isHex64String(digest) || !ok {
+			return nil, &evidence.PreflightError{Code: "invalid_library_manifest"}
+		}
+	}
+	return libMap, nil
+}
+
+func loadLibraryManifest(cfg map[string]any, engineID config.FileIdentity) (map[string]any, []config.FileIdentity, error) {
+	eng := asMap(cfg["engine"])
+	libMap, err := parseLibraryManifest(cfg)
+	if err != nil || len(libMap) == 0 {
+		return libMap, nil, err
 	}
 	keys := make([]string, 0, len(libMap))
 	for k := range libMap {
@@ -78,10 +93,7 @@ func loadLibraryManifest(cfg map[string]any, engineID config.FileIdentity) (map[
 	engineDir := filepath.Dir(asString(eng["binary_path"]))
 	extra := make([]config.FileIdentity, 0, len(keys))
 	for _, filename := range keys {
-		digest, ok := libMap[filename].(string)
-		if filename == "" || filepath.Base(filename) != filename || strings.ContainsAny(filename, `/\`) || !isHex64String(digest) || !ok {
-			return nil, nil, &evidence.PreflightError{Code: "invalid_library_manifest"}
-		}
+		digest, _ := libMap[filename].(string)
 		libPath := evidence.JoinRaw(engineDir, filename)
 		libRes, rErr := evidence.ResolvePath(libPath)
 		if rErr == nil && samePathForOS(libRes, engineID.Path) {

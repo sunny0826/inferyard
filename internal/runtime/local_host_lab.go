@@ -290,7 +290,7 @@ func bindLabFiles(ctx context.Context, cfg map[string]any) (config.FileIdentity,
 	sort.SliceStable(bound, func(i, j int) bool {
 		return labRoleOrder[bound[i].role] < labRoleOrder[bound[j].role]
 	})
-	libHashes, _, err := loadLibraryManifest(cfg, engineID)
+	libHashes, err := parseLibraryManifest(cfg)
 	if err != nil {
 		return config.FileIdentity{}, config.FileIdentity{}, nil, nil, err
 	}

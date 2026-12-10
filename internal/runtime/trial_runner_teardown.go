@@ -118,7 +118,11 @@ func (tr *trialRun) executeWorkload(runCtx context.Context, budgets, workload ma
 	sink := &journalSamplerSink{journal: tr.store, clockNS: tr.clockNS}
 	tr.sampler = tr.deps.Sampler(sink, tr.cfg, asMap(tr.identity["environment"]), !tr.single)
 	if tr.sampler != nil {
-		if err := tr.sampler.Start(runCtx); err != nil {
+		if err := runCtx.Err(); err != nil {
+			return err
+		}
+		// Keep the sampler running across post-cancel residual observation until FinishTrial stops it.
+		if err := tr.sampler.Start(context.Background()); err != nil {
 			return err
 		}
 	}

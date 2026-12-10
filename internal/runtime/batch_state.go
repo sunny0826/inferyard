@@ -28,12 +28,9 @@ type BatchState struct {
 	Plan         map[string]any
 	PlanSHA256   string
 	Workloads    map[string]*config.LoadedConfig
-	Diagnostic   bool
-	SourceID     string
-	ResumeFrom   string
-	SealedTrials []map[string]any
-
-	mu sync.Mutex
+	Diagnostic bool
+	SourceID   string
+	ResumeFrom string
 }
 
 // BatchOpenOptions configures OpenOrCreateBatchStateWithOptions.
@@ -341,35 +338,4 @@ func LoadPlanHistory(state *BatchState) (PlanHistory, error) {
 		return PlanHistory{}, err
 	}
 	return PlanHistory{Root: res.Root, Runs: res.Runs, Diagnostics: res.Diagnostics, ComparisonStop: stop}, nil
-}
-
-// RecordTrialSeal records a sealed trial on state and atomically persists the validated canonical
-// batch.json envelope without adding non-schema keys.
-func RecordTrialSeal(state *BatchState, trialRecord map[string]any) error {
-	if state == nil || state.Root == "" || state.Metadata == nil {
-		return evidence.NewEvidenceError("batch_identity_or_tool_changed")
-	}
-	if trialRecord == nil {
-		return evidence.NewEvidenceError("invalid_trial_seal_record")
-	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-
-	if err := evidence.ValidateBatchEnvelope(state.Metadata, state.PlanSHA256); err != nil {
-		return err
-	}
-	raw, err := canonicaljson.MarshalCompact(state.Metadata)
-	if err != nil {
-		return err
-	}
-	batchFile, err := evidence.LocalFile(state.Root, "batch.json")
-	if err != nil {
-		return err
-	}
-	if err := evidence.AtomicBytes(batchFile, raw); err != nil {
-		return err
-	}
-	cp, _ := deepCopyAny(trialRecord).(map[string]any)
-	state.SealedTrials = append(state.SealedTrials, cp)
-	return nil
 }

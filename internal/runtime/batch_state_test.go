@@ -242,12 +242,6 @@ func TestBatchStateCreateReopenRecordAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenOrCreateBatchState create: %v", err)
 	}
-	if err := RecordTrialSeal(state, map[string]any{"trial_id": "t1", "run_id": "r1"}); err != nil {
-		t.Fatalf("RecordTrialSeal: %v", err)
-	}
-	if len(state.SealedTrials) != 1 {
-		t.Fatalf("expected 1 recorded seal, got %d", len(state.SealedTrials))
-	}
 	reopened, err := OpenOrCreateBatchState(planDir, outRoot, "")
 	if err != nil {
 		t.Fatalf("OpenOrCreateBatchState reopen: %v", err)
