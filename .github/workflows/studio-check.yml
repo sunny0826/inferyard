@@ -153,7 +153,7 @@ jobs:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          . ./internal/core/... ./internal/design ./internal/mcp ./internal/remote ./internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
+          . ./internal/core/... ./internal/design ./internal/mcp ./internal/remote ../internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
           -count=1 -timeout 10m
       - name: Cross-compile all release targets
         working-directory: studio

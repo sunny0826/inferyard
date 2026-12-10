@@ -169,7 +169,35 @@ func TestW1b1ReportingCLICrossLanguageParity(t *testing.T) {
 		}
 	})
 
-	// 5. --help returns 0 on all W1b-1 reporting subcommands.
+	// 5. Existing empty output dir is rejected with exit 4 (io_error), and run verify rejects source overrides (exit 2).
+	t.Run("negative_existing_empty_out_and_run_source_overrides", func(t *testing.T) {
+		emptyOut := filepath.Join(tmp, "existing-empty-dir")
+		if err := os.MkdirAll(emptyOut, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		goCode, _, _ := runCLI(t, root, env, goBin, "report", "--runs", sealedA, "--out", emptyOut)
+		pyExe, pyArgs := pythonCLIArgs(root, "report", "--runs", sealedA, "--out", emptyOut)
+		pyCode, _, _ := runCLI(t, root, env, pyExe, pyArgs...)
+		if goCode != 4 || pyCode != 4 {
+			t.Errorf("existing empty out dir codes: go=%d py=%d, want 4", goCode, pyCode)
+		}
+		if entries, err := os.ReadDir(emptyOut); err != nil || len(entries) != 0 {
+			t.Errorf("existing empty out dir should remain untouched, got entries=%d err=%v", len(entries), err)
+		}
+		for _, badVerify := range [][]string{
+			{"verify", "--path", sealedA, "--source-run", sealedB},
+			{"verify", "--path", sealedA, "--source-root", "/old=/new"},
+		} {
+			gCode, _, _ := runCLI(t, root, env, goBin, badVerify...)
+			pExe, pArgs := pythonCLIArgs(root, badVerify...)
+			pCode, _, _ := runCLI(t, root, env, pExe, pArgs...)
+			if gCode != 2 || pCode != 2 {
+				t.Errorf("%v codes: go=%d py=%d, want 2", badVerify, gCode, pCode)
+			}
+		}
+	})
+
+	// 6. --help returns 0 on all W1b-1 reporting subcommands.
 	for _, helpArgs := range [][]string{
 		{"verify", "--help"},
 		{"report", "--help"},

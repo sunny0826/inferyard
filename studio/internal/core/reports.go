@@ -2,7 +2,10 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"inferyard/internal/analysis"
+	"inferyard/internal/bundles"
 	"inferyard/internal/evidence"
 	"inferyard/internal/reporting"
 	"inferyard/studio/internal/inferyard"
@@ -198,7 +201,10 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 	if ctx.Err() != nil {
 		return ReportSummary{}, Err("cancelled")
 	}
-	if _, err := reporting.WriteStudioReport(paths, path); err != nil {
+	if _, err := reporting.WriteStudioReportContext(ctx, paths, path); err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return ReportSummary{}, Err("cancelled")
+		}
 		return ReportSummary{}, Err("cli_error")
 	}
 	r, err := s.reportSummary(path)
@@ -208,6 +214,27 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 	s.recordReportExclusivity(r.ReportId, r.RunIds)
 	s.Bus.Publish("report.created", map[string]any{"report": r})
 	return r, nil
+}
+
+func classifyWizardReportError(err error) (int, []string) {
+	var uf *evidence.UnsupportedFormatError
+	var auf *analysis.UnsupportedFormatError
+	if errors.As(err, &uf) || errors.As(err, &auf) {
+		return 2, []string{"unsupported_format"}
+	}
+	var ce *bundles.ContractError
+	if errors.As(err, &ce) {
+		return 2, []string{"invalid_input"}
+	}
+	var ee *evidence.EvidenceError
+	if errors.As(err, &ee) && strings.TrimSpace(ee.Code) != "" {
+		return 4, []string{strings.TrimSpace(ee.Code)}
+	}
+	var aee *analysis.EvidenceError
+	if errors.As(err, &aee) && strings.TrimSpace(aee.Code) != "" {
+		return 4, []string{strings.TrimSpace(aee.Code)}
+	}
+	return 4, []string{"io_error"}
 }
 
 func (s *Service) lockReports(ctx context.Context) *ApiError {

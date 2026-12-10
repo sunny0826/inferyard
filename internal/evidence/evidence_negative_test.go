@@ -134,12 +134,15 @@ func TestStorageAndStudioCompatHelpers(t *testing.T) {
 	if err := NewOutput(outDir, []string{inDir}); err != nil {
 		t.Fatalf("NewOutput fresh: %v", err)
 	}
+	if err := NewOutput(outDir, []string{inDir}); !os.IsExist(err) {
+		t.Fatalf("NewOutput existing empty dir got %v, want os.ErrExist", err)
+	}
 	fPath := filepath.Join(outDir, "data.json")
 	if err := AtomicBytes(fPath, []byte(`{"ok":true}`+"\n")); err != nil {
 		t.Fatalf("AtomicBytes: %v", err)
 	}
-	if err := NewOutput(outDir, []string{inDir}); !IsEvidenceCode(err, "output_directory_not_empty") {
-		t.Fatalf("NewOutput non-empty got %v", err)
+	if err := NewOutput(outDir, []string{inDir}); !os.IsExist(err) {
+		t.Fatalf("NewOutput non-empty got %v, want os.ErrExist", err)
 	}
 	if _, err := ReadJSON(fPath); err != nil {
 		t.Fatalf("ReadJSON: %v", err)

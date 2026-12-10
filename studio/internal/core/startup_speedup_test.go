@@ -15,7 +15,7 @@ import (
 )
 
 func TestExecuteRunLiveEventsImmediateRunningAndNoExitSleep(t *testing.T) {
-	fixtureInputs, err := os.ReadFile(filepath.Join("..", "evidence", "testdata", "run", "inputs.json"))
+	fixtureInputs, err := os.ReadFile(filepath.Join("..", "..", "..", "internal", "evidence", "testdata", "run", "inputs.json"))
 	must(t, err)
 	var runningObservedAt atomic.Int64
 	s := testService(t, func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
@@ -167,7 +167,7 @@ func TestResumeSingleDirDirectCheckParityAndSpeed(t *testing.T) {
 
 	standalone := filepath.Join(results, "standalone-1")
 	for _, name := range []string{"inputs.json", "events.jsonl"} {
-		raw, err := os.ReadFile(filepath.Join("..", "evidence", "testdata", "run", name))
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "internal", "evidence", "testdata", "run", name))
 		must(t, err)
 		mustWriteFile(t, filepath.Join(standalone, name), raw, 0o600)
 	}

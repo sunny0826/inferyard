@@ -274,7 +274,7 @@ func handleContractOrIOError(cmd string, err error) int {
 			Details:      nil,
 		})
 	}
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrExist) {
 		return emitIOError(cmd, err)
 	}
 	return emitBlocked(cmd, cmd, err.Error())

@@ -41,7 +41,7 @@ func runPython(t *testing.T, script string, stdin []byte, args ...string) []byte
 		cmdArgs := append([]string{"-B", "-c", script}, args...)
 		cmd = exec.Command(pyExe, cmdArgs...)
 	} else {
-		cmdArgs := append([]string{"run", "--frozen", "--directory", cliDir, "python", "-B", "-c", script}, args...)
+		cmdArgs := append([]string{"run", "--frozen", "--project", cliDir, "python", "-B", "-c", script}, args...)
 		cmd = exec.Command("uv", cmdArgs...)
 	}
 	cmd.Dir = root

@@ -1,6 +1,7 @@
 package reporting
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,12 +210,23 @@ func buildRunView(data *analysis.TrialData) map[string]any {
 // BuildStudioReport projects 1..100 verified trial runs into a schema-validated studio.json v3 document,
 // matching cli/src/inferyard/reporting/studio_report.py:build_studio_report.
 func BuildStudioReport(roots []string) (map[string]any, error) {
+	return BuildStudioReportContext(context.Background(), roots)
+}
+
+// BuildStudioReportContext is like BuildStudioReport but honors ctx cancellation between runs.
+func BuildStudioReportContext(ctx context.Context, roots []string) (map[string]any, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if len(roots) == 0 || len(roots) > 100 {
 		return nil, evidence.NewEvidenceError("report_requires_1_to_100_trials")
 	}
 	runs := make([]map[string]any, 0, len(roots))
 	seen := make(map[string]bool, len(roots))
 	for _, root := range roots {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		td, err := analysis.ComparisonInput(root, true)
 		if err != nil {
 			return nil, err
@@ -239,13 +251,21 @@ func BuildStudioReport(roots []string) (map[string]any, error) {
 
 // WriteStudioReport builds studio.json v3 and atomically writes it into outDir.
 func WriteStudioReport(roots []string, outDir string) (StudioReportResult, error) {
-	doc, err := BuildStudioReport(roots)
+	return WriteStudioReportContext(context.Background(), roots, outDir)
+}
+
+// WriteStudioReportContext builds studio.json v3 and writes it into outDir unless ctx is canceled.
+func WriteStudioReportContext(ctx context.Context, roots []string, outDir string) (StudioReportResult, error) {
+	doc, err := BuildStudioReportContext(ctx, roots)
 	if err != nil {
 		return StudioReportResult{}, err
 	}
 	raw, err := canonicaljson.MarshalCompact(doc)
 	if err != nil {
 		return StudioReportResult{}, err
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return StudioReportResult{}, ctx.Err()
 	}
 	if err := WriteFiles(outDir, roots, map[string][]byte{"studio.json": raw}); err != nil {
 		return StudioReportResult{}, err

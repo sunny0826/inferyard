@@ -183,6 +183,37 @@ func TestReportCreationAndResumeValidation(t *testing.T) {
 	if _, rs, apiErr3 := s.Reports(); apiErr3 != nil || len(rs) != 2 || rs[0].RunPaths[0] != nil {
 		t.Fatal(rs, apiErr3)
 	}
+
+	// Verify WizardExecute("report"): canceled ctx writes nothing, valid run returns "complete",
+	// and duplicate run preserves "duplicate_report_run" in Limitations.
+	runWiz := filepath.Join(root, "run-wiz")
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join("../../../internal/reporting/testdata/sealed_run", ent.Name()))
+		must(t, readErr)
+		mustWriteFile(t, filepath.Join(runWiz, ent.Name()), raw, 0o600)
+	}
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	canceledOut := filepath.Join(ws, "reports", "wiz-canceled")
+	if _, cErr := s.WizardExecute(canceledCtx, WizardRequest{Command: "inferyard report --runs " + runWiz + " --out " + canceledOut}); cErr == nil || cErr.Code != "cancelled" {
+		t.Fatalf("expected cancelled error, got %+v", cErr)
+	}
+	if _, statErr := os.Lstat(canceledOut); !os.IsNotExist(statErr) {
+		t.Fatalf("canceled WizardExecute wrote output dir: %v", statErr)
+	}
+	okOut := filepath.Join(ws, "reports", "wiz-ok")
+	wRes, wErr := s.WizardExecute(context.Background(), WizardRequest{Command: "inferyard report --runs " + runWiz + " --out " + okOut})
+	if wErr != nil || wRes.ExitCode != 0 || wRes.Status != "complete" {
+		t.Fatalf("expected complete/0, got res=%+v err=%+v", wRes, wErr)
+	}
+	dupOut := filepath.Join(ws, "reports", "wiz-dup")
+	dupRes, dupErr := s.WizardExecute(context.Background(), WizardRequest{Command: "inferyard report --runs " + runWiz + " " + runWiz + " --out " + dupOut})
+	if dupErr != nil || dupRes.ExitCode != 4 || dupRes.Status != "error" || len(dupRes.Limitations) != 1 || dupRes.Limitations[0] != "duplicate_report_run" {
+		t.Fatalf("expected error/4 duplicate_report_run, got res=%+v err=%+v", dupRes, dupErr)
+	}
 }
 
 func TestCurrentBuildInfoPrefersInjectedValues(t *testing.T) {

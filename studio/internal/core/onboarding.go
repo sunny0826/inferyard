@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"inferyard/internal/reporting"
 	"inferyard/studio/internal/inferyard"
 	"net/url"
@@ -313,17 +314,24 @@ func (s *Service) wizardPrepareCLIArgs(args []string, flags map[string][]string,
 	return args, nil
 }
 
-func (s *Service) wizardExecuteReport(flags map[string][]string) (WizardResult, *ApiError) {
+func (s *Service) wizardExecuteReport(ctx context.Context, flags map[string][]string) (WizardResult, *ApiError) {
 	result := WizardResult{Tasks: []RunTask{}}
+	if ctx.Err() != nil {
+		return result, Err("cancelled")
+	}
 	outDir := value(flags, "--out")
 	if err := wizardPrepareOutputPath("report", outDir); err != nil {
 		return result, err
 	}
-	if _, err := reporting.WriteStudioReport(flags["--runs"], outDir); err != nil {
-		result.Status, result.ExitCode = "error", 4
+	if _, err := reporting.WriteStudioReportContext(ctx, flags["--runs"], outDir); err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return result, Err("cancelled")
+		}
+		code, limits := classifyWizardReportError(err)
+		result.Status, result.ExitCode, result.Limitations = inferyard.MapExitCode(code), code, limits
 		return result, nil
 	}
-	result.Status, result.ExitCode = "finished", 0
+	result.Status, result.ExitCode = inferyard.MapExitCode(0), 0
 	return result, s.wizardFinalizeSuccess("report", flags)
 }
 
@@ -343,7 +351,7 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 		return dispatched, err
 	}
 	if args[0] == "report" {
-		return s.wizardExecuteReport(flags)
+		return s.wizardExecuteReport(ctx, flags)
 	}
 	return s.wizardExecuteExternalCLI(ctx, args, flags)
 }

@@ -179,8 +179,8 @@ func AtomicBytesWithOverwrite(path string, data []byte, overwrite bool) error {
 	return nil
 }
 
-// NewOutput creates a 0o700 output directory that is never inside any input root
-// and rejects existing symlinks, regular files, or non-empty directories.
+// NewOutput creates a brand-new 0o700 output directory that is never inside any input root
+// and rejects any existing path (including empty directories, files, or symlinks).
 func NewOutput(path string, inputs []string) error {
 	if path == "" {
 		return NewEvidenceError("unsafe_evidence_path")
@@ -188,16 +188,6 @@ func NewOutput(path string, inputs []string) error {
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return NewEvidenceError("unsafe_evidence_symlink")
-		}
-		if !info.IsDir() {
-			return NewEvidenceError("output_path_exists")
-		}
-		entries, readErr := os.ReadDir(path)
-		if readErr != nil {
-			return NewEvidenceError("output_path_exists")
-		}
-		if len(entries) > 0 {
-			return NewEvidenceError("output_directory_not_empty")
 		}
 	} else if !os.IsNotExist(err) {
 		return err
@@ -221,10 +211,7 @@ func NewOutput(path string, inputs []string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if err := os.Mkdir(path, 0o700); err != nil && !os.IsExist(err) {
-		return err
-	}
-	return nil
+	return os.Mkdir(path, 0o700)
 }
 
 // ReadJSON reads a regular UTF-8 JSON file using strict canonical parsing.

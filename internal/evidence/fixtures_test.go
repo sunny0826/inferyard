@@ -40,7 +40,7 @@ func runPythonHelper(t *testing.T, script string, extraArgs ...string) string {
 		args := append([]string{"-B", "-c", script}, extraArgs...)
 		cmd = exec.Command(pyBin, args...)
 	} else {
-		args := append([]string{"run", "--directory", cliDir, "--frozen", "python", "-B", "-c", script}, extraArgs...)
+		args := append([]string{"run", "--project", cliDir, "--frozen", "python", "-B", "-c", script}, extraArgs...)
 		cmd = exec.Command("uv", args...)
 	}
 	cmd.Dir = root
