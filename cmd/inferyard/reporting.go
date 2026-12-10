@@ -248,7 +248,7 @@ func runReport(args []string) int {
 			}
 		case strings.HasPrefix(args[i], "--runs="):
 			val := strings.TrimPrefix(args[i], "--runs=")
-			if strings.TrimSpace(val) == "" {
+			if val == "" {
 				return emitArgumentError("report", "--runs requires a non-empty path")
 			}
 			runs = append(runs, val)

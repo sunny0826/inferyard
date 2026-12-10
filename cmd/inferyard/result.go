@@ -190,16 +190,15 @@ func parseFlagSet(fs *flag.FlagSet, cmd string, args []string) (int, bool) {
 }
 
 func canonicalPath(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if raw == "" {
 		return ""
 	}
-	if resolved, err := evidence.ResolvePath(trimmed); err == nil && resolved != "" {
+	if resolved, err := evidence.ResolvePath(raw); err == nil && resolved != "" {
 		return resolved
 	}
-	abs, err := filepath.Abs(trimmed)
+	abs, err := filepath.Abs(raw)
 	if err != nil {
-		return filepath.Clean(trimmed)
+		return filepath.Clean(raw)
 	}
 	return abs
 }

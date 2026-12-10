@@ -40,7 +40,7 @@ func runPython(t *testing.T, script string, stdin []byte) []byte {
 	if pyExe != "" {
 		cmd = exec.Command(pyExe, "-B", "-c", script)
 	} else {
-		cmd = exec.Command("uv", "run", "--frozen", "--directory", cliDir, "python", "-B", "-c", script)
+		cmd = exec.Command("uv", "run", "--frozen", "--project", cliDir, "python", "-B", "-c", script)
 	}
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(cliDir, "src"))
