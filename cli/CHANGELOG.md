@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.49
+
+- feat(studio): surface native InferYard account bar, GitHub avatar, and polished OAuth callback page (#492)
+- feat(community): add GitHub OAuth login, benchmark submission, and Studio community UI (#491)
+- feat(cli,studio): support HF_ENDPOINT and add hf-mirror toggle in Settings (#490)
+- feat(catalog): decouple catalog updates via R2 publish and pure-Go hot refresh (#489)
+- fix(cli,studio): detect macOS proxy, classify open/listing timeouts, and clarify HF-only downloads (#487)
+- feat(studio): organize Models page into Recommended, Installed, and Downloadable tabs (#488)
+- fix(studio): distinguish legacy agent version from non-uv-tool upgrade error (#486)
+
 ## 0.0.48
 
 - feat(cli,studio,catalog,report): default thinking mode on, split MLX reasoning channel, and re-benchmark Batch 1 (#484)
