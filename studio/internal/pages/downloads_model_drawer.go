@@ -50,6 +50,8 @@ func (s *viewState) renderCatalogModelDrawer(c *ui.Context, open *bool, opts cat
 			if entry.MirrorURL != "" || isStrataPack {
 				mirrorLabel := pick(opts.isRemote, remoteDownloadSourceLabel(core.DownloadSourceModelScope), modelCatalogMirrorLabel(entry))
 				modelSourceSegmented(c, tr(c, "downloads.model_drawer.source_label"), opts.source, mirrorLabel, opts.onSourceChange)
+			} else if isHuggingFaceOnlyCatalogEntry(entry) {
+				compactNotice(c, stateWarning, tr(c, "downloads.model_drawer.hf_only_notice"))
 			}
 			if !opts.isRemote && entry.Summary != "" {
 				prettyText(c, entry.Summary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)

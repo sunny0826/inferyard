@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -61,6 +62,14 @@ func remoteDownloadErrorText(e *core.ApiError) string {
 		return ""
 	}
 	headline, extraLines, detailText, _ := resolveErrorBannerParts(e)
+	if e.Code == "cli_blocked" && len(extraLines) > 0 {
+		headline, extraLines = extraLines[0], extraLines[1:]
+	}
+	if cause := strings.TrimSpace(stringDetail(e.Details, "failure_cause")); cause != "" {
+		if msg, ok := humanKnown(cause); ok && msg != headline && !slices.Contains(extraLines, msg) {
+			extraLines = append(extraLines, msg)
+		}
+	}
 	reason := strings.Join(append(appendNonEmpty(nil, headline), extraLines...), " · ")
 	if detailText != "" && detailText != reason {
 		return l10n.TRf("nodes.lib.dl_error_detail", "reason", reason, "detail", detailText)

@@ -90,6 +90,9 @@ func (s *viewState) renderRemoteDownloadRow(c *ui.Context, node core.NodeSnapsho
 			verticalFadeScroll(c, "remote-dl-err-scroll-"+dl.TaskID, 160, tr(c, "common.error.details"), func() {
 				ui.Text(c, remoteDownloadErrorText(dl.Error)).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).MinWidth(0).Selectable()
 			})
+			if hfHint := remoteModelDownloadHFOnlyHint(dl); hfHint != "" {
+				secondaryCaption(c, hfHint)
+			}
 		})
 		progressBar(c.Key("remote-dl-progbar-"+dl.TaskID), ratio, dl.Title).Transition(siblingPositionTransition(c))
 	})

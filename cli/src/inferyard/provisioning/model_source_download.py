@@ -1,14 +1,23 @@
 """In-process streaming acquisition: one pinned URL, one directory, atomic rename."""
 
-from pathlib import Path
+from __future__ import annotations
 
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from inferyard.contracts.json_digest import JSONRecord
 from inferyard.provisioning.http_client import (
     build_http_timeout, origin_of, run_with_http_client, validate_proxy_origin,
 )
 from inferyard.provisioning.model_source import (
-    DEFINITION_V3, PARSER, parse_gguf_shard_filename, parse_source, read_token_env,
+    DEFINITION_V3, PARSER, ModelSource, parse_gguf_shard_filename, parse_source, read_token_env,
 )
-from inferyard.provisioning.preparation_io import PreparationError, new_path, utc_now_iso
+
+if TYPE_CHECKING:
+    import httpx
+from inferyard.provisioning.preparation_io import (
+    PreparationError, StreamOpenError, failure_details, new_path, utc_now_iso,
+)
 from inferyard.provisioning.transfer_progress import (
     ProgressEmitter, cleanup_parts, download_resumable_part, open_output_directory, publish_file,
 )
@@ -32,7 +41,10 @@ def _record(source, size, digest):
     }
 
 
-def _download(client, source, out, token, *, emitter, resume):
+def _download(
+    client: httpx.Client, source: ModelSource, out: Path, token: str | None, *,
+    emitter: ProgressEmitter, resume: bool,
+) -> JSONRecord:
     name = source.path.rsplit("/", 1)[-1]
     temporary = name + ".part"
     output = open_output_directory(
@@ -51,6 +63,11 @@ def _download(client, source, out, token, *, emitter, resume):
         publish_file(output.path, temporary, name)
         output.json("source.json.part", _record(source, size, digest))
         publish_file(output.path, "source.json.part", "source.json")
+    except StreamOpenError as exc:
+        cleanup_parts(
+            output.path, ("source.json.part",) if resume else (temporary, "source.json.part")
+        )
+        raise PreparationError(INCOMPLETE, details=failure_details("download_open", exc.cause)) from None
     except BaseException:
         cleanup_parts(
             output.path, ("source.json.part",) if resume else (temporary, "source.json.part")

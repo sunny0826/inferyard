@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -192,6 +191,9 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 			renderDownloadIconAndDot(c, "dl-dots-"+task.TaskId, task.Kind, iconHint, task.Stage, task.State, task.State == "downloading", dlProgress)
 			truncTextMiddle(c, dlName, t.Type.Caption, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			smBadge(c, kind, stateNeutral, badgeOutline)
+			if _, hfOnly, _ := modelDownloadSourceState(task); hfOnly {
+				renderHuggingFaceOnlyBadge(c)
+			}
 			smBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeSoft).MinWidth(stateMinW)
 			ui.Box(c).Grow(1)
 			ui.Row(c).Shrink(0).MinWidth(actionSlotW).MaxWidthPercent(100).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -208,6 +210,7 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 			progressBar(c, progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")).Height(4)
 		})
 		collapseReveal(c, "dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorView(c, task.Error) })
+		s.modelDownloadSourceGuidance(c, task)
 	})
 }
 
@@ -340,93 +343,19 @@ func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
 	t := tokens(c)
 	blockers := extractPreflightBlockers(e.Details)
 	failureStage := strings.TrimSpace(stringDetail(e.Details, "failure_stage"))
-	blockerCodes, blockerLines := map[string]bool{}, map[string]bool{}
-	for _, b := range blockers {
-		if b.code != "" {
-			blockerCodes[b.code] = true
-		}
-		if base := strings.TrimSpace(preflightBlockerBaseText(b)); base != "" {
-			blockerLines[base] = true
-		}
-		if full := strings.TrimSpace(formatPreflightBlockerText(b)); full != "" {
-			blockerLines[full] = true
-		}
-	}
-
-	var message string
-	var matchedKnown bool
-	if e.Code == "cli_blocked" && len(blockers) > 0 && failureStage == "preflight" {
-		message, matchedKnown = human("polystrata_preflight_blocked"), true
-	} else {
-		message, matchedKnown = resolveErrorHeadline(e)
-	}
-
-	shownLines := map[string]bool{}
-	showDanger := func(line string) {
-		if line != "" && !shownLines[line] {
-			prettyText(c, line).TextColor(stateColor(c, stateDanger))
-			shownLines[line] = true
-		}
-	}
-	showDanger(message)
-	showDanger(contextLimitLine(e))
-	for _, raw := range e.Limitations {
-		v := strings.TrimSpace(raw)
-		if v == "" || v == e.Code || blockerCodes[v] {
-			continue
-		}
-		if line, ok := humanKnown(v); ok {
-			if line = strings.TrimSpace(line); !blockerLines[line] {
-				showDanger(line)
-			}
-		}
-	}
-	if cause := strings.TrimSpace(stringDetail(e.Details, "failure_cause")); cause != "" && !blockerCodes[cause] {
-		if line := strings.TrimSpace(human(cause)); !blockerLines[line] {
-			showDanger(line)
-		}
+	blockerCodes, blockerLines := buildPreflightBlockerIndex(blockers)
+	message, matchedKnown := resolveDownloadErrorHeadline(e, blockers, blockerCodes, failureStage)
+	dangerLines := collectDownloadErrorLines(e, message, blockerCodes, blockerLines)
+	shownLines := make(map[string]bool, len(dangerLines))
+	for _, line := range dangerLines {
+		prettyText(c, line).TextColor(stateColor(c, stateDanger))
+		shownLines[line] = true
 	}
 	if failureStage != "" {
 		prettyText(c, trf(c, "downloads.error.failure_stage", "stage", downloadFailureStageLabel(failureStage))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 	}
-	seenBlockers, renderIdx := map[string]bool{}, 0
-	for _, item := range blockers {
-		text := strings.TrimSpace(formatPreflightBlockerText(item))
-		dedupKey := text + "\x00" + item.fixCommand
-		if text == "" || seenBlockers[dedupKey] || (item.fixCommand == "" && shownLines[text]) {
-			continue
-		}
-		seenBlockers[dedupKey], shownLines[text] = true, true
-		idx := renderIdx
-		renderIdx++
-		applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("download-blocker-%d-%s", idx, item.code))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-			prettyText(c, text).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
-			if item.fixCommand != "" {
-				hWrapCenter(c, t.Density.Tight, func() {
-					ui.Text(c, item.fixCommand).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
-					outlineButton(c, tr(c, "downloads.error.copy_fix_cmd")).Label(trf(c, "downloads.error.copy_fix_cmd_label", "index", strconv.Itoa(idx))).OnClick(func() {
-						s.copyDownloadText(c, tr(c, "downloads.copy_subject.fix_cmd"), item.fixCommand)
-					})
-				}).FillWidth()
-			}
-		})
-	}
-	showSnippet := func(caption, text string) {
-		if text != "" && !shownLines[text] {
-			renderDownloadLogSnippet(c, caption, text)
-			shownLines[text] = true
-		}
-	}
-	detailText := strings.TrimSpace(stringDetail(e.Details, "detail"))
-	if detailText == "" && matchedKnown && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details) {
-		detailText = strings.TrimSpace(e.Message)
-	}
-	showSnippet("", detailText)
-	showSnippet(tr(c, "services.exited.log_tail"), strings.TrimSpace(stringDetail(e.Details, "log_tail")))
-	showSnippet(tr(c, "downloads.error.output_tail"), cmp.Or(strings.TrimSpace(stringDetail(e.Details, "output_tail")), strings.TrimSpace(stringDetail(e.Details, "output"))))
-	if extra := remainingDownloadErrorDetails(e.Details); len(extra) > 0 {
-		componentFoldKeyed(c, "dl-error-details-"+e.Code, tr(c, "common.error.details"), func() { kvview(c, "kv-error-details", extra) })
-	}
+	s.renderDownloadPreflightBlockers(c, blockers, shownLines)
+	renderDownloadErrorSnippets(c, e, matchedKnown, shownLines)
 }
 
 func downloadStageDot(c *ui.Context, key, stage string, progress float64, size float32) {

@@ -7,14 +7,15 @@ from pathlib import Path, PurePosixPath
 
 import httpx
 
-from inferyard.contracts.json_digest import JSONRecord, digest as canonical_digest
+from inferyard.contracts.json_digest import JSONRecord, JSONValue, digest as canonical_digest
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError
 from inferyard.platforms.model_assets import DEFINITION as MODEL_ASSETS_DEFINITION, is_asset
 from inferyard.platforms.output_tree import anchored
 from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning.preparation_io import (
-    classify_http_status, failure_details, PreparationError, new_path, utc_now_iso,
+    classify_http_status, classify_httpx_error, failure_details, PreparationError,
+    StreamOpenError, new_path, utc_now_iso,
 )
 from inferyard.provisioning.http_client import origin_of, run_with_http_client, validate_proxy_origin
 from inferyard.provisioning.model_source import (
@@ -84,13 +85,16 @@ def _download_staged_files(
     combined_total = sum(known_sizes) if known_sizes and len(known_sizes) == len(items) else None
     offset, downloaded = 0, []
     for rel_path, url, part_name, expected_size, expected_sha256 in items:
-        size, digest = download_resumable_part(
-            client, url, output, part_name, incomplete_reason=INCOMPLETE, headers=headers,
-            resume=resume, expected_size=expected_size, expected_sha256=expected_sha256,
-            require_nonempty=True, checksum_mismatch_reason="checksum_mismatch",
-            emitter=emitter, base_offset=offset, combined_total=combined_total,
-            use_file_total=len(items) == 1,
-        )
+        try:
+            size, digest = download_resumable_part(
+                client, url, output, part_name, incomplete_reason=INCOMPLETE, headers=headers,
+                resume=resume, expected_size=expected_size, expected_sha256=expected_sha256,
+                require_nonempty=True, checksum_mismatch_reason="checksum_mismatch",
+                emitter=emitter, base_offset=offset, combined_total=combined_total,
+                use_file_total=len(items) == 1,
+            )
+        except StreamOpenError as exc:
+            raise PreparationError(INCOMPLETE, details=failure_details("download_open", exc.cause)) from None
         offset += size
         downloaded.append((rel_path, part_name, size, digest))
 
@@ -225,34 +229,43 @@ def _listing_err(cause: str) -> PreparationError:
     return PreparationError(INCOMPLETE, details=failure_details("listing", cause))
 
 
-def _list_directory_tree(
+def _fetch_directory_tree_payload(
     client: httpx.Client, dir_source: ModelDirectorySource, token: str | None
-) -> list[tuple[str, str, int | None, str | None]]:
+) -> JSONValue:
     headers = {"Accept": "application/json", **({"Authorization": f"Bearer {token}"} if token is not None else {})}
-    resp = client.get(
-        build_tree_api_url(dir_source.platform, dir_source.repository, dir_source.revision, dir_source.subpath),
-        headers=headers,
-    )
+    try:
+        resp = client.get(
+            build_tree_api_url(dir_source.platform, dir_source.repository, dir_source.revision, dir_source.subpath),
+            headers=headers,
+        )
+    except httpx.HTTPError as exc:
+        raise _listing_err(classify_httpx_error(exc)) from None
     if resp.status_code != 200:
         raise _listing_err(classify_http_status(resp.status_code))
     try:
-        payload = strict_json_loads(resp.text)
+        return strict_json_loads(resp.text)
     except ContractError, ValueError:
         raise _listing_err("upstream_http_error") from None
 
-    if dir_source.platform == "huggingface":
+
+def _extract_raw_tree_items(payload: JSONValue, platform: str) -> list[JSONRecord]:
+    if platform == "huggingface":
         if not isinstance(payload, list):
             raise _listing_err("upstream_http_error")
-        raw_items = [i for i in payload if isinstance(i, dict) and i.get("type") == "file"]
-    else:
-        if not isinstance(payload, dict) or payload.get("Success") is False or (files := extract_modelscope_files(payload)) is None:
-            raise _listing_err("upstream_http_error")
-        raw_items = [i for i in files if isinstance(i, dict) and i.get("Type") in (None, "blob", "file")]
+        return [i for i in payload if isinstance(i, dict) and i.get("type") == "file"]
+    if not isinstance(payload, dict) or payload.get("Success") is False or (files := extract_modelscope_files(payload)) is None:
+        raise _listing_err("upstream_http_error")
+    return [i for i in files if isinstance(i, dict) and i.get("Type") in (None, "blob", "file")]
 
+
+def _collect_tree_assets(
+    raw_items: list[JSONRecord], dir_source: ModelDirectorySource
+) -> list[tuple[str, str, int | None, str | None]]:
+    path_key = "path" if dir_source.platform == "huggingface" else "Path"
     selected: list[tuple[str, str, int | None, str | None]] = []
     seen_rel: set[str] = set()
     for item in raw_items:
-        repo_path = item.get("path") if dir_source.platform == "huggingface" else item.get("Path")
+        repo_path = item.get(path_key)
         if not isinstance(repo_path, str):
             continue
         if "\\" in repo_path or repo_path.startswith("/") or ".." in repo_path.split("/"):
@@ -267,13 +280,31 @@ def _list_directory_tree(
             extract_tree_item_size(item, dir_source.platform),
             _extract_entry_sha256(item, dir_source.platform),
         ))
+    return selected
 
+
+def _ensure_complete_model_tree(selected: list[tuple[str, str, int | None, str | None]]) -> None:
     rel_names = {rel.lower() for rel, _, _, _ in selected}
     has_config = "config.json" in rel_names
-    has_tokenizer = any(n in ("tokenizer.json", "tokenizer.model", "tokenizer_config.json") or n.endswith("/tokenizer.json") for n in rel_names)
-    has_weights = any(n.endswith(".safetensors") or (Path(n).name.startswith("pytorch_model") and n.endswith(".bin")) for n in rel_names)
+    has_tokenizer = any(
+        n in ("tokenizer.json", "tokenizer.model", "tokenizer_config.json") or n.endswith("/tokenizer.json")
+        for n in rel_names
+    )
+    has_weights = any(
+        n.endswith(".safetensors") or (Path(n).name.startswith("pytorch_model") and n.endswith(".bin"))
+        for n in rel_names
+    )
     if not (has_config and has_tokenizer and has_weights):
         raise _listing_err("incomplete_model_directory")
+
+
+def _list_directory_tree(
+    client: httpx.Client, dir_source: ModelDirectorySource, token: str | None
+) -> list[tuple[str, str, int | None, str | None]]:
+    payload = _fetch_directory_tree_payload(client, dir_source, token)
+    raw_items = _extract_raw_tree_items(payload, dir_source.platform)
+    selected = _collect_tree_assets(raw_items, dir_source)
+    _ensure_complete_model_tree(selected)
     selected.sort(key=lambda item: item[0])
     return selected
 
