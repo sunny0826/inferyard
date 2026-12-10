@@ -44,37 +44,93 @@ func (s *viewState) renderOverviewModelSpotlight(c *ui.Context, isRemote bool, n
 	s.renderCatalogSpotlight(c, snap, opts)
 }
 
-func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
-	if snap.Spotlight.Primary == nil {
-		return
+func (s *viewState) isCatalogSpotlightPending(opts unifiedCatalogOpts) bool {
+	st := s.ensureModelCatalogUI()
+	if st.loadingHashes[opts.nodeKey] != "" {
+		return true
 	}
-	primaryFam, ok := findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
-	if !ok {
-		return
+	if opts.isRemote {
+		return opts.remoteNode.Online && s.nodeChecking(opts.nodeKey)
 	}
+	return s.device.Refreshing
+}
+
+func renderCatalogSpotlightSkeleton(c *ui.Context, opts unifiedCatalogOpts) {
 	t := tokens(c)
-	vStack(c, t.Density.Row, func() {
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
-			heading(c, trf(c, "models.catalog.spot.heading", "target", opts.targetLabel), 2).Grow(1).MinWidth(0)
-			if opts.showBrowseAll {
-				if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
-					s.navigateTo("models", "")
-				}
+	bar := func(w, h float32) {
+		ui.Box(c).Width(w).Height(h).Radius(t.Radius.XS).Background(t.Color.Sunken)
+	}
+	ui.Row(c).FillWidth().MinWidth(0).MinHeight(t.Control.SM).AlignItems(ui.Center).Children(func() {
+		bar(180, 18)
+	})
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Wrap().Gap(t.Density.Stack).Children(func() {
+		applyMaterial(c, ui.Column(c.Key("spot-skeleton-primary-"+opts.nodeKey)).Grow(3).MinWidth(280).MaxWidthPercent(100).
+			MinHeight(244).Gap(t.Density.Stack).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Box(c).Size(38, 38).Shrink(0).Radius(t.Radius.Control).Background(t.Color.Sunken)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+					bar(120, 14)
+					bar(200, 18)
+				})
+			})
+			bar(240, 14)
+			ui.Box(c).FillWidth().Height(64).Radius(t.Radius.Control).Background(t.Color.Sunken)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				bar(96, 28)
+				bar(112, 28)
+			})
+		})
+		ui.Column(c.Key("spot-skeleton-sides-"+opts.nodeKey)).Grow(2).MinWidth(240).MaxWidthPercent(100).Gap(t.Density.Row).Children(func() {
+			for i := 0; i < 2; i++ {
+				ui.Column(c.Key(fmt.Sprintf("spot-skeleton-side-%s-%d", opts.nodeKey, i))).FillWidth().MinWidth(0).
+					MinHeight(116).Gap(8).Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Surface).
+					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
+					bar(92, 16)
+					bar(160, 15)
+					bar(120, 13)
+				})
 			}
 		})
-		spotRow := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Wrap().Gap(t.Density.Stack)
-		spotW := containerWidth(c, spotRow, 0)
-		primaryW := spotW
-		if len(snap.Spotlight.SidePicks) > 0 && spotW >= 520+t.Density.Stack {
-			primaryW = max(float32(280), (spotW-t.Density.Stack)*3/5)
-		}
-		spotRow.Children(func() {
-			withContainerWidthHint(c, primaryW, func() {
-				s.renderCatalogSpotlightPrimary(c, primaryFam, opts)
-			})
-			if len(snap.Spotlight.SidePicks) > 0 {
-				s.renderCatalogSpotlightSidePicks(c, snap, opts)
+	})
+}
+
+func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
+	var primaryFam inferyard.ModelCatalogFamily
+	hasPrimary := false
+	if snap.Spotlight.Primary != nil {
+		primaryFam, hasPrimary = findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
+	}
+	pending := !hasPrimary && s.isCatalogSpotlightPending(opts)
+	t := tokens(c)
+	collapseReveal(c, "overview-spotlight-"+opts.nodeKey, hasPrimary || pending, t.Density.Row, func() {
+		ui.Column(c.Key("overview-spotlight-body-" + opts.nodeKey)).FillWidth().MinWidth(0).Gap(t.Density.Row).
+			Transition(sizeHeightTransition(c)).Children(func() {
+			if !hasPrimary {
+				renderCatalogSpotlightSkeleton(c, opts)
+				return
 			}
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
+				heading(c, trf(c, "models.catalog.spot.heading", "target", opts.targetLabel), 2).Grow(1).MinWidth(0)
+				if opts.showBrowseAll {
+					if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
+						s.navigateTo("models", "")
+					}
+				}
+			})
+			spotRow := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Wrap().Gap(t.Density.Stack)
+			spotW := containerWidth(c, spotRow, 0)
+			primaryW := spotW
+			if len(snap.Spotlight.SidePicks) > 0 && spotW >= 520+t.Density.Stack {
+				primaryW = max(float32(280), (spotW-t.Density.Stack)*3/5)
+			}
+			spotRow.Children(func() {
+				withContainerWidthHint(c, primaryW, func() {
+					s.renderCatalogSpotlightPrimary(c, primaryFam, opts)
+				})
+				if len(snap.Spotlight.SidePicks) > 0 {
+					s.renderCatalogSpotlightSidePicks(c, snap, opts)
+				}
+			})
 		})
 	})
 }

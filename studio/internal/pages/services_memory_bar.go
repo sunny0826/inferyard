@@ -270,10 +270,18 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 		} else if ratio >= 0.85 {
 			kvColor, statusKind, statusLabel = t.Color.Warning.Solid, stateWarning, tr(c, "services.params.memory.tight")
 		}
+		badgeFont := c.Theme().Rem(.86)
+		statusMinW := min(float32(160), max(
+			tabularSampleWidth(c, trf(c, "services.params.memory.headroom", "free", "999.9"), badgeFont, 400),
+			max(
+				tabularSampleWidth(c, tr(c, "services.params.memory.tight"), badgeFont, 400),
+				tabularSampleWidth(c, tr(c, "services.params.memory.over_budget"), badgeFont, 400),
+			),
+		)+t.Density.Row*2+2)
 		sunkenColumn(c.Key("service-memory-budget-bar"), t.Density.Row, t.Density.Row, t.Density.Tight, func() {
 			hRow(c, t.Density.Row, func() {
 				balancedText(c, tr(c, "services.params.memory.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-				badge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM})
+				badge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM}).MinWidth(statusMinW)
 			})
 			ui.Row(c).FillWidth().Height(6).Radius(t.Radius.Full).Clip().Background(t.Color.BorderSubtle).Children(func() {
 				usedPct := min(100.0, (budget.UsedGB/budget.AvailableGB)*100)
@@ -301,8 +309,10 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 					"weights", fmt.Sprintf("%.1f", weightsGB), "kv", fmt.Sprintf("%.1f", kvGB),
 					"est", fmt.Sprintf("%.1f", budget.EstimatedGB), "remaining", fmt.Sprintf("%.1f", budget.RemainingGB))
 			}
-			captionNum(c, summaryText)
-		})
+			ui.Box(c).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c) * 2).Children(func() {
+				captionNum(c, summaryText)
+			})
+		}).Transition(sizeHeightTransition(c))
 		compactNoticeReveal(c, "service-memory-over-budget", !budget.Enough, t.Density.Tight, stateDanger, trf(c, "services.params.memory.insufficient",
 			"remaining", fmt.Sprintf("%.1f", budget.RemainingGB), "est", fmt.Sprintf("%.1f", budget.EstimatedGB)))
 	})

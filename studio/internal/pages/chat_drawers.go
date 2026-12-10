@@ -136,9 +136,12 @@ func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, t
 	}
 	row.Children(func() {
 		s.renderChatHistorySelectButton(c, sess.ID, info)
-		if s.chat.streamingSessionID == sess.ID && s.chatIsStreaming() {
-			dotLoader(c, dots.PatternTyping, 12, t.Color.Accent, tr(c, "chat.status.streaming"))
-		}
+		ui.Box(c.Key("chat-sess-stream-"+sess.ID)).Size(12, 12).Shrink(0).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if s.chat.streamingSessionID == sess.ID && s.chatIsStreaming() {
+				dotLoader(c, dots.PatternTyping, 12, t.Color.Accent, tr(c, "chat.status.streaming"))
+			}
+		})
 		delBtn := cardGhostIconButton(c, remixicon.Trash, tr(c, "chat.history.delete"))
 		delBtn.Label(tr(c, "chat.history.delete") + " · " + info.title)
 		if delBtn.Clicked() {
