@@ -327,8 +327,18 @@ func cloneErrorDetails(src map[string]any) map[string]any {
 }
 
 func nodeUpgradeUnsupportedError(e *core.ApiError) *core.ApiError {
+	reason := strings.TrimSpace(stringDetail(e.Details, "reason"))
 	unknownDir, _ := e.Details["state_dir_unknown"].(bool)
 	manualCmd := strings.TrimSpace(stringDetail(e.Details, "manual_command"))
+	if reason == "legacy_agent" {
+		cmd := cmp.Or(manualCmd, core.NodeManualInstallOnlyCommand(core.Version))
+		out := *e
+		out.Message = l10n.TRf("nodes.upgrade.err.unsupported_legacy_agent", "command", cmd)
+		out.Details = cloneErrorDetails(e.Details)
+		out.Details["manual_command"] = cmd
+		out.Details["state_dir_unknown"] = true
+		return &out
+	}
 	if unknownDir || manualCmd == "" {
 		cmd := cmp.Or(manualCmd, core.NodeManualInstallOnlyCommand(core.Version))
 		out := *e

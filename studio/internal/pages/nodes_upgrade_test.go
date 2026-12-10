@@ -19,11 +19,13 @@ func TestNodeUpgradeUnsupportedErrorRendersSingleLineRecoveryCommand(t *testing.
 		details         map[string]any
 		wantCmd         string
 		wantStateDirTip bool
+		wantUVMention   bool
 	}{
-		{"explicit_state_dir", map[string]any{"manual_command": stateDirCmd}, stateDirCmd, false},
-		{"default_known", map[string]any{"manual_command": defaultCmd}, defaultCmd, false},
-		{"legacy_unknown_dir", map[string]any{"manual_command": installOnlyCmd, "state_dir_unknown": true}, installOnlyCmd, true},
-		{"raw_fallback_unknown_dir", nil, installOnlyCmd, true},
+		{"explicit_state_dir", map[string]any{"manual_command": stateDirCmd}, stateDirCmd, false, true},
+		{"default_known", map[string]any{"manual_command": defaultCmd}, defaultCmd, false, true},
+		{"legacy_unknown_dir", map[string]any{"manual_command": installOnlyCmd, "state_dir_unknown": true}, installOnlyCmd, true, true},
+		{"legacy_agent_method_not_found", map[string]any{"manual_command": installOnlyCmd, "state_dir_unknown": true, "reason": "legacy_agent"}, installOnlyCmd, true, false},
+		{"raw_fallback_unknown_dir", nil, installOnlyCmd, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, locale := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
@@ -41,6 +43,12 @@ func TestNodeUpgradeUnsupportedErrorRendersSingleLineRecoveryCommand(t *testing.
 				}
 				if !strings.Contains(formatted.Message, tc.wantCmd) || strings.Contains(formatted.Message, "\n") {
 					t.Fatalf("locale %s message missing single-line command %q: %q", locale, tc.wantCmd, formatted.Message)
+				}
+				if tc.wantUVMention && !strings.Contains(formatted.Message, "uv tool") {
+					t.Fatalf("locale %s expected uv tool mention in message: %q", locale, formatted.Message)
+				}
+				if !tc.wantUVMention && strings.Contains(formatted.Message, "uv tool") {
+					t.Fatalf("locale %s legacy_agent message must not blame uv tool: %q", locale, formatted.Message)
 				}
 				if tc.wantStateDirTip && (!strings.Contains(formatted.Message, "--state-dir") ||
 					strings.Contains(formatted.Message, "node connect") ||
