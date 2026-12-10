@@ -16,7 +16,7 @@ func scanCharClassEnd(pat string, start int) int {
 	}
 	for i < len(pat) {
 		if pat[i] == '\\' {
-			i = skipEscape(pat, i)
+			i = skipClassEscape(pat, i)
 			continue
 		}
 		if pat[i] == ']' {
@@ -49,15 +49,24 @@ type classAtom struct {
 
 func readClassAtom(inner string, pos int) classAtom {
 	if inner[pos] == '\\' {
-		end := skipEscape(inner, pos)
+		end := skipClassEscape(inner, pos)
 		raw := inner[pos:end]
-		if r, ok := decodeHexUnicodeEscape(raw); ok {
+		if r, ok := decodeClassEscape(raw); ok {
 			return classAtom{raw: raw, r: r, isChar: true, next: end}
 		}
 		return classAtom{raw: raw, next: end}
 	}
 	r, size := utf8.DecodeRuneInString(inner[pos:])
 	return classAtom{raw: inner[pos : pos+size], r: r, isChar: true, next: pos + size}
+}
+
+func safeClassAtomRaw(atom classAtom) string {
+	switch atom.raw {
+	case "-", "]", "[", "^":
+		return `\` + atom.raw
+	default:
+		return atom.raw
+	}
 }
 
 func translateCharClass(cls string, st regexFlagState) string {
@@ -93,21 +102,21 @@ func translateCharClass(cls string, st regexFlagState) string {
 		if lo.isChar && lo.next+1 < len(inner) && inner[lo.next] == '-' {
 			hi := readClassAtom(inner, lo.next+1)
 			if hi.isChar {
-				b.WriteString(lo.raw)
+				b.WriteString(safeClassAtomRaw(lo))
 				b.WriteByte('-')
-				b.WriteString(hi.raw)
-				if st.ic && lo.r < 0x80 && hi.r < 0x80 {
+				b.WriteString(safeClassAtomRaw(hi))
+				if st.ic {
 					if isolate {
-						b.WriteString(asciiCaseCounterpartRange(byte(lo.r), byte(hi.r)))
+						b.WriteString(asciiCaseCounterpartRange(lo.r, hi.r))
 					} else if !st.ascii {
-						b.WriteString(extraFoldingsForRange(byte(lo.r), byte(hi.r)))
+						b.WriteString(extraFoldingsForRange(lo.r, hi.r))
 					}
 				}
 				i = hi.next
 				continue
 			}
 		}
-		b.WriteString(lo.raw)
+		b.WriteString(safeClassAtomRaw(lo))
 		if st.ic && lo.isChar && lo.r < 0x80 {
 			if isolate {
 				if cp, ok := asciiCaseCounterpartByte(byte(lo.r)); ok {
@@ -142,6 +151,66 @@ func decodeHexUnicodeEscape(raw string) (rune, bool) {
 	return 0, false
 }
 
+func decodeClassEscape(raw string) (rune, bool) {
+	if len(raw) < 2 || raw[0] != '\\' {
+		return 0, false
+	}
+	if r, ok := decodeHexUnicodeEscape(raw); ok {
+		return r, true
+	}
+	next := raw[1]
+	if next >= '0' && next <= '7' {
+		v, err := strconv.ParseUint(raw[1:], 8, 32)
+		if err == nil && v <= 0o377 {
+			return rune(v), true
+		}
+		return 0, false
+	}
+	if len(raw) == 2 {
+		switch next {
+		case 'a':
+			return '\a', true
+		case 'b':
+			return '\b', true
+		case 'f':
+			return '\f', true
+		case 'n':
+			return '\n', true
+		case 'r':
+			return '\r', true
+		case 't':
+			return '\t', true
+		case 'v':
+			return '\v', true
+		case 'd', 'D', 'w', 'W', 's', 'S':
+			return 0, false
+		}
+		if (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9') {
+			return 0, false
+		}
+		return rune(next), true
+	}
+	r, size := utf8.DecodeRuneInString(raw[1:])
+	if size == len(raw)-1 && r != utf8.RuneError {
+		return r, true
+	}
+	return 0, false
+}
+
+func skipClassEscape(pat string, pos int) int {
+	if pos+1 >= len(pat) {
+		return len(pat)
+	}
+	if next := pat[pos+1]; next >= '0' && next <= '7' {
+		end := pos + 2
+		for end < len(pat) && end < pos+4 && pat[end] >= '0' && pat[end] <= '7' {
+			end++
+		}
+		return end
+	}
+	return skipEscape(pat, pos)
+}
+
 func skipEscape(pat string, pos int) int {
 	if pos+1 >= len(pat) {
 		return len(pat)
@@ -160,7 +229,8 @@ func skipEscape(pat string, pos int) int {
 			return pos + 4
 		}
 	}
-	return pos + 2
+	_, size := utf8.DecodeRuneInString(pat[pos+1:])
+	return pos + 1 + size
 }
 
 func asciiClassEscape(ch byte) (string, bool) {
@@ -231,23 +301,23 @@ func asciiCaseCounterpartByte(ch byte) (byte, bool) {
 	return 0, false
 }
 
-func asciiCaseCounterpartRange(lo, hi byte) string {
+func asciiCaseCounterpartRange(lo, hi rune) string {
 	if lo > hi {
 		return ""
 	}
 	var out strings.Builder
-	if a, b := max(lo, byte('a')), min(hi, byte('z')); a <= b {
-		out.WriteByte(a - ('a' - 'A'))
+	if a, b := max(lo, 'a'), min(hi, 'z'); a <= b {
+		out.WriteByte(byte(a - ('a' - 'A')))
 		if a < b {
 			out.WriteByte('-')
-			out.WriteByte(b - ('a' - 'A'))
+			out.WriteByte(byte(b - ('a' - 'A')))
 		}
 	}
-	if a, b := max(lo, byte('A')), min(hi, byte('Z')); a <= b {
-		out.WriteByte(a + ('a' - 'A'))
+	if a, b := max(lo, 'A'), min(hi, 'Z'); a <= b {
+		out.WriteByte(byte(a + ('a' - 'A')))
 		if a < b {
 			out.WriteByte('-')
-			out.WriteByte(b + ('a' - 'A'))
+			out.WriteByte(byte(b + ('a' - 'A')))
 		}
 	}
 	return out.String()
@@ -266,12 +336,12 @@ func extraFoldingsForByte(ch byte) string {
 	}
 }
 
-func extraFoldingsForRange(lo, hi byte) string {
+func extraFoldingsForRange(lo, hi rune) string {
 	if lo > hi {
 		return ""
 	}
 	var out strings.Builder
-	contains := func(a, b byte) bool {
+	contains := func(a, b rune) bool {
 		return (lo <= a && a <= hi) || (lo <= b && b <= hi)
 	}
 	if contains('i', 'I') {

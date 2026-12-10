@@ -91,11 +91,18 @@ func emitOutsideEscape(b *strings.Builder, pat string, i int, st regexFlagState)
 	}
 	end := skipEscape(pat, i)
 	raw := pat[i:end]
-	if st.ascii && st.ic {
+	if st.ic {
 		if r, ok := decodeHexUnicodeEscape(raw); ok {
-			if isolated := isolatedASCIIRune(r, raw); isolated != "" {
-				b.WriteString(isolated)
-				return end
+			if st.ascii {
+				if isolated := isolatedASCIIRune(r, raw); isolated != "" {
+					b.WriteString(isolated)
+					return end
+				}
+			} else if r < 0x80 {
+				if expanded := expandedLiteralForByte(byte(r)); expanded != "" {
+					b.WriteString(expanded)
+					return end
+				}
 			}
 		}
 	}
