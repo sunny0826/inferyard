@@ -35,29 +35,91 @@ func joinRawForOS(goos, base, rel string) string {
 }
 
 func windowsVolume(p string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.VolumeName(p)
+	}
+	return parseWindowsVolume(p)
+}
+
+func parseWindowsVolume(p string) string {
 	if len(p) >= 2 && isASCIIAlpha(p[0]) && p[1] == ':' {
 		return p[:2]
 	}
-	if len(p) >= 5 && isWinSep(p[0]) && isWinSep(p[1]) && !isWinSep(p[2]) {
-		// UNC prefix: \\server\share
-		rest := p[2:]
-		i := 0
-		for i < len(rest) && !isWinSep(rest[i]) {
-			i++
+	if len(p) < 2 || !isWinSep(p[0]) {
+		return ""
+	}
+	// Device prefixes: \\?\ , \\.\ , \??\
+	if hasWinDevicePrefix(p) {
+		if len(p) == 3 {
+			return p
 		}
-		if i == 0 || i+1 >= len(rest) {
-			return ""
+		if hasWinPathPrefixFold(p[4:], "UNC") {
+			if end := parseWinUNCEnd(p, 8); end > 0 {
+				return p[:end]
+			}
+			return p
 		}
-		j := i + 1
-		for j < len(rest) && !isWinSep(rest[j]) {
-			j++
+		if end := nextWinSegmentEnd(p, 4); end > 4 {
+			return p[:end]
 		}
-		if j == i+1 {
-			return ""
+		return p
+	}
+	// Standard UNC: \\server\share
+	if isWinSep(p[1]) && len(p) >= 5 && !isWinSep(p[2]) {
+		if end := parseWinUNCEnd(p, 2); end > 0 {
+			return p[:end]
 		}
-		return p[:2+j]
 	}
 	return ""
+}
+
+func hasWinDevicePrefix(p string) bool {
+	if len(p) < 3 {
+		return false
+	}
+	isDev := (isWinSep(p[0]) && isWinSep(p[1]) && (p[2] == '.' || p[2] == '?')) ||
+		(isWinSep(p[0]) && p[1] == '?' && p[2] == '?')
+	if !isDev {
+		return false
+	}
+	return len(p) == 3 || isWinSep(p[3])
+}
+
+func hasWinPathPrefixFold(s, prefix string) bool {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return false
+	}
+	return len(s) == len(prefix) || isWinSep(s[len(prefix)])
+}
+
+func nextWinSegmentEnd(p string, start int) int {
+	if start >= len(p) {
+		return start
+	}
+	i := start
+	for i < len(p) && !isWinSep(p[i]) {
+		i++
+	}
+	return i
+}
+
+func parseWinUNCEnd(p string, start int) int {
+	if start >= len(p) || isWinSep(p[start]) {
+		return 0
+	}
+	hostEnd := nextWinSegmentEnd(p, start)
+	if hostEnd == start || hostEnd+1 >= len(p) || !isWinSep(p[hostEnd]) {
+		return 0
+	}
+	shareStart := hostEnd + 1
+	if isWinSep(p[shareStart]) {
+		return 0
+	}
+	shareEnd := nextWinSegmentEnd(p, shareStart)
+	if shareEnd == shareStart {
+		return 0
+	}
+	return shareEnd
 }
 
 func isASCIIAlpha(b byte) bool {
