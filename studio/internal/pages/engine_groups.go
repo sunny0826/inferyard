@@ -172,7 +172,7 @@ func (s *viewState) openEngineInstallDrawer(famID string, isRemote bool) {
 		return
 	}
 	if isRemote {
-		s.nodes.remoteEngineUpgradeExplicit = false
+		s.nodes.remoteEngineUpgradeExplicit = true
 		s.nodes.remoteEngineUpgradePath = ""
 		s.nodes.remoteEngineDetails = famID
 		return

@@ -238,3 +238,53 @@ func TestRemoteEnginesPageGroupsMultipleVersions(t *testing.T) {
 	tt.Frame()
 	requireTexts(t, tt, "v0.2.29", "v0.2.26", l10n.TR("models.engine.badge.default"))
 }
+
+func TestRemoteEnginesInstallOtherVersionUsesSideBySideMode(t *testing.T) {
+	s := remoteFormTestState("engines", true)
+	managed, deletable := true, true
+	node := &s.nodes.snapshots[0]
+	node.Record.Platform = "linux/amd64"
+	node.AssetsSnapshot.Parsed = &inferyard.AssetScan{
+		Engines: []inferyard.ScannedEngine{
+			{
+				Path: "/srv/engines/llama-b12900/llama-server", Family: "llama-cpp", Version: "b12900",
+				Backend: "cuda", Managed: &managed, Deletable: &deletable,
+			},
+		},
+	}
+
+	tt := renderThemed(s.view, 1280, 1600)
+	click(t, tt, l10n.TRf("models.engine.action.install_other_version_label", "name", "llama.cpp"))
+	tt.Frame()
+	if s.nodes.remoteEngineDetails != "llama-cpp" || !s.nodes.remoteEngineUpgradeExplicit || s.nodes.remoteEngineUpgradePath != "" {
+		t.Fatalf("expected explicit side-by-side install drawer state, got details=%q explicit=%v path=%q",
+			s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
+	}
+
+	fam := core.EngineFamilyCatalog{ID: "llama-cpp", Name: "llama.cpp"}
+	rel := core.EngineRelease{Version: "b13056"}
+	build := core.EnginePlatformBuild{
+		Platform: "linux/amd64", Variant: "cuda", AcquireMode: core.EngineAcquireDirect,
+		Artifacts: []core.EngineArtifact{{URL: "https://example.invalid/llama-b13056-cuda.tar.gz"}},
+	}
+	req, targetName, isUpgrade := remoteEngineRequestForTarget(*node, fam, rel, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
+	if isUpgrade || req.Upgrade || req.ReplacePath != "" || targetName != "" {
+		t.Fatalf("expected side-by-side install request, got req=%+v target=%q isUpgrade=%v", req, targetName, isUpgrade)
+	}
+}
+
+func TestHistoryRerunPrefersCompatibleVersionOverIncompatibleDefault(t *testing.T) {
+	engines := []core.EngineAsset{
+		{Name: "llama.cpp · b12900", Family: "llama-cpp", Kind: "binary", Version: "b12900", TrackKey: "llama-cpp", IsDefault: true, Managed: true, Path: "/ws/engines/llama-b12900/llama-server"},
+		{Name: "llama.cpp · b13056", Family: "llama-cpp", Kind: "binary", Version: "b13056", TrackKey: "llama-cpp", Managed: true, Path: "/ws/engines/llama-b13056/llama-server"},
+	}
+	model := core.ModelAsset{Name: "Qwen4-7B-Q4_K_M.gguf", Format: "gguf", Architecture: "qwen4", Available: true, Path: "/models/Qwen4-7B-Q4_K_M.gguf"}
+	s := newRegistryState("dashboard", engines, []core.ModelAsset{model})
+
+	fam := "llama-cpp"
+	modName := model.Name
+	gotEng, gotMod := s.resolveHistoryRerunSelection(core.RunSummary{EngineFamily: &fam, ModelName: &modName})
+	if gotEng != "llama.cpp · b13056" || gotMod != model.Name {
+		t.Fatalf("resolveHistoryRerunSelection = (%q, %q), want (llama.cpp · b13056, %q)", gotEng, gotMod, model.Name)
+	}
+}

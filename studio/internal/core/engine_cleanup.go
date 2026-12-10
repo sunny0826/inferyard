@@ -60,7 +60,7 @@ func CleanupCandidateEngines(familyID string, engines []EngineAsset, stateByName
 		newestName := newestTrackEngineName(list, stateByName)
 		var trackCands []EngineAsset
 		for _, eng := range list {
-			if !eng.IsDefault && eng.Name != newestName && eng.Managed && eng.Deletable {
+			if !eng.IsDefault && eng.Name != newestName && eng.Managed && eng.Deletable && stateByName[eng.Name] != EngineCheckChecking {
 				trackCands = append(trackCands, eng)
 			}
 		}
@@ -78,6 +78,8 @@ func CleanupCandidateEngines(familyID string, engines []EngineAsset, stateByName
 // OldEngineCleanupItem describes one verified managed engine slated for batch cleanup.
 type OldEngineCleanupItem struct {
 	Name             string
+	Path             string
+	FamilyID         string
 	Version          string
 	TrackKey         string
 	TargetPath       string
@@ -115,6 +117,8 @@ func (s *Service) InspectOldEngineCleanup(familyID string) (OldEngineCleanupPlan
 		}
 		item := OldEngineCleanupItem{
 			Name:             eng.Name,
+			Path:             eng.Path,
+			FamilyID:         wantFamily,
 			Version:          cmp.Or(EngineDisplayVersion(eng), eng.Version),
 			TrackKey:         eng.TrackKey,
 			TargetPath:       info.TargetPath,
@@ -130,7 +134,43 @@ func (s *Service) InspectOldEngineCleanup(familyID string) (OldEngineCleanupPlan
 	return plan, nil
 }
 
-// CleanupOldEngines deletes each verified engine from an OldEngineCleanupPlan.
+func matchCleanupItemEngine(engines []EngineAsset, item OldEngineCleanupItem) (EngineAsset, bool) {
+	wantPath := cleanOrCanonical(item.Path)
+	for _, eng := range engines {
+		if wantPath != "" {
+			if sameFileOrPath(cleanOrCanonical(eng.Path), wantPath) {
+				return eng, true
+			}
+		} else if eng.Name == item.Name {
+			return eng, true
+		}
+	}
+	return EngineAsset{}, false
+}
+
+func (s *Service) resolveLiveCleanupCandidate(item OldEngineCleanupItem) (EngineAsset, bool) {
+	reg := s.Registry()
+	matched, ok := matchCleanupItemEngine(reg.Engines, item)
+	if !ok {
+		return EngineAsset{}, false
+	}
+	stateByPath := s.engineCheckStatesByPath()
+	stateByName := make(map[string]string, len(reg.Engines))
+	for _, eng := range reg.Engines {
+		stateByName[eng.Name] = stateByPath[cleanOrCanonical(eng.Path)]
+	}
+	wantFamily := cmp.Or(EngineFamilyKey(item.FamilyID, item.FamilyID), EngineFamilyKey(matched.Family, matched.Name))
+	matchedPath := cleanOrCanonical(matched.Path)
+	for _, cand := range CleanupCandidateEngines(wantFamily, reg.Engines, stateByName) {
+		if cand.Name == matched.Name && sameFileOrPath(cleanOrCanonical(cand.Path), matchedPath) {
+			return cand, true
+		}
+	}
+	return EngineAsset{}, false
+}
+
+// CleanupOldEngines deletes each verified engine from an OldEngineCleanupPlan after
+// re-verifying against live registry/default state and resolving current asset names by path.
 func (s *Service) CleanupOldEngines(items []OldEngineCleanupItem) (int, *ApiError) {
 	if len(items) == 0 {
 		return 0, nil
@@ -141,12 +181,20 @@ func (s *Service) CleanupOldEngines(items []OldEngineCleanupItem) (int, *ApiErro
 	if busy {
 		return 0, workspaceBusyError()
 	}
-	deleted := 0
+	deleted, skipped := 0, 0
 	for _, item := range items {
-		if apiErr := s.DeleteManagedAssetVerified("engine", item.Name, item.TargetPath, item.Fingerprint); apiErr != nil {
+		live, ok := s.resolveLiveCleanupCandidate(item)
+		if !ok {
+			skipped++
+			continue
+		}
+		if apiErr := s.DeleteManagedAssetVerified("engine", live.Name, item.TargetPath, item.Fingerprint); apiErr != nil {
 			return deleted, apiErr
 		}
 		deleted++
+	}
+	if deleted == 0 && skipped > 0 {
+		return 0, deleteTargetChangedError()
 	}
 	return deleted, nil
 }

@@ -230,6 +230,15 @@ func historyModelNameMatches(m core.ModelAsset, wantModel, wantServed string) bo
 	return wantServed != "" && m.Name == wantServed
 }
 
+func firstDefaultEngine(list []core.EngineAsset) (core.EngineAsset, bool) {
+	for _, e := range list {
+		if e.IsDefault {
+			return e, true
+		}
+	}
+	return core.EngineAsset{}, false
+}
+
 func (s *viewState) matchHistoryFamilyEngine(ordered []core.EngineAsset, wantFamily string, matchedModel *core.ModelAsset) (core.EngineAsset, bool) {
 	var familyMatches []core.EngineAsset
 	for _, e := range ordered {
@@ -237,22 +246,27 @@ func (s *viewState) matchHistoryFamilyEngine(ordered []core.EngineAsset, wantFam
 			familyMatches = append(familyMatches, e)
 		}
 	}
+	if len(familyMatches) == 0 {
+		return core.EngineAsset{}, false
+	}
 	if len(familyMatches) == 1 {
 		return familyMatches[0], true
 	}
 	if matchedModel != nil {
+		var compat []core.EngineAsset
 		for _, e := range familyMatches {
-			if e.IsDefault && s.compatibleBenchmarkEngineForView(*matchedModel, e) {
-				return e, true
+			if s.compatibleBenchmarkEngineForView(*matchedModel, e) {
+				compat = append(compat, e)
 			}
 		}
-	}
-	for _, e := range familyMatches {
-		if e.IsDefault {
-			return e, true
+		if len(compat) > 0 {
+			if eng, ok := firstDefaultEngine(compat); ok {
+				return eng, true
+			}
+			return compat[0], true
 		}
 	}
-	return core.EngineAsset{}, false
+	return firstDefaultEngine(familyMatches)
 }
 
 func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, string) {

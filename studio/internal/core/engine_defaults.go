@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -78,30 +78,31 @@ func EngineDisplayVersion(eng EngineAsset) string {
 }
 
 // EngineDisambiguatorLabel derives a short directory or file stem for disambiguating
-// colliding engine installations without exposing raw hashes.
+// colliding engine installations without exposing raw hashes. Handles both POSIX and
+// Windows path separators so remote Windows nodes work identically on macOS/Linux hosts.
 func EngineDisambiguatorLabel(eng EngineAsset) string {
 	raw := strings.TrimSpace(eng.Path)
 	if raw == "" {
 		return ""
 	}
-	clean := filepath.Clean(raw)
-	base := filepath.Base(clean)
+	clean := path.Clean(strings.ReplaceAll(raw, "\\", "/"))
+	base := path.Base(clean)
 	var candidate string
 	switch {
 	case strings.EqualFold(base, "installation.json"):
-		candidate = filepath.Base(filepath.Dir(clean))
+		candidate = path.Base(path.Dir(clean))
 	case strings.HasSuffix(strings.ToLower(base), ".json"):
-		candidate = strings.TrimSuffix(base, filepath.Ext(base))
+		candidate = strings.TrimSuffix(base, path.Ext(base))
 	default:
-		dir := filepath.Base(filepath.Dir(clean))
+		dir := path.Base(path.Dir(clean))
 		if strings.EqualFold(dir, "bin") {
-			candidate = filepath.Base(filepath.Dir(filepath.Dir(clean)))
+			candidate = path.Base(path.Dir(path.Dir(clean)))
 		} else {
 			candidate = dir
 		}
 	}
 	candidate = strings.TrimSpace(candidate)
-	if candidate == "" || candidate == "." || candidate == string(filepath.Separator) ||
+	if candidate == "" || candidate == "." || candidate == "/" || strings.HasSuffix(candidate, ":") ||
 		slices.Contains([]string{"engines", "engine", "bin", "venv"}, strings.ToLower(candidate)) {
 		return ""
 	}
@@ -400,9 +401,17 @@ func (s *Service) pruneDefaultEnginePath(deletedPath string) {
 func (s *Service) engineCheckStatesByPath() map[string]string {
 	s.checkMu.Lock()
 	defer s.checkMu.Unlock()
-	out := make(map[string]string, len(s.checks))
+	out := make(map[string]string, len(s.checks)+len(s.checkInflight))
 	for p, entry := range s.checks {
 		out[cleanOrCanonical(p)] = entry.result.State
+	}
+	for p, active := range s.checkInflight {
+		if active {
+			key := cleanOrCanonical(p)
+			if _, ok := out[key]; !ok {
+				out[key] = EngineCheckChecking
+			}
+		}
 	}
 	return out
 }
