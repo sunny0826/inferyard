@@ -72,6 +72,16 @@ func run(args []string) int {
 		return runRescore(args[1:])
 	case "export":
 		return runExport(args[1:])
+	case "public":
+		return runPublic(args[1:])
+	case "compare":
+		return runCompare(args[1:])
+	case "compare-engines":
+		return runCompareEngines(args[1:])
+	case "repeat-summary":
+		return runRepeatSummary(args[1:])
+	case "filter-candidates":
+		return runFilterCandidates(args[1:])
 	case "_internal":
 		return runInternal(args[1:])
 	default:
@@ -99,5 +109,5 @@ func runSchema(args []string) int {
 func printUsage() {
 	_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)")
 	_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard [--version | --versions | --schema <name> | <command> ...]")
-	_, _ = fmt.Fprintln(os.Stdout, "commands: bundles, progress, catalogue, catalog, config, auth, submit, verify, speed-results, report, rescore, export")
+	_, _ = fmt.Fprintln(os.Stdout, "commands: bundles, progress, catalogue, catalog, config, auth, submit, verify, speed-results, report, rescore, export, public, compare, compare-engines, repeat-summary, filter-candidates")
 }

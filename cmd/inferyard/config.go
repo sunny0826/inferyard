@@ -37,7 +37,7 @@ func runConfigDescribe(args []string) int {
 	if fs.NArg() > 0 {
 		return emitArgumentError("config describe", "unexpected positional arguments")
 	}
-	rawCandidate := strings.TrimSpace(*candidate)
+	rawCandidate := *candidate
 	if rawCandidate == "" {
 		return emitArgumentError("config describe", "--candidate is required")
 	}
