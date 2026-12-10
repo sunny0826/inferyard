@@ -2,8 +2,10 @@
 
 from inferyard.catalog.fit import evaluate_artifact_fit, recommend_catalog
 from inferyard.catalog.loader import (
+    DEFAULT_CATALOG_BUNDLE_URL,
     artifact_urls,
     clear_catalog_cache,
+    default_catalog_url,
     default_models_dir,
     find_artifact,
     load_catalog,
@@ -13,8 +15,10 @@ from inferyard.catalog.loader import (
 )
 
 __all__ = [
+    "DEFAULT_CATALOG_BUNDLE_URL",
     "artifact_urls",
     "clear_catalog_cache",
+    "default_catalog_url",
     "default_models_dir",
     "evaluate_artifact_fit",
     "find_artifact",

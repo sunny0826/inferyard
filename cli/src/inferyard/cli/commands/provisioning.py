@@ -226,7 +226,7 @@ def _add_catalog(commands: _SubParsers) -> None:
     verify.add_argument("--models-dir", dest="catalog_models_dir", type=Path)
 
     refresh = add_sub(actions, "refresh", "catalog refresh", "fetch and validate remote catalog.bundle.json into local cache")
-    refresh.add_argument("--url", dest="catalog_url", required=True)
+    refresh.add_argument("--url", dest="catalog_url")
     refresh.add_argument("--expected-sha256", dest="expected_sha256")
     refresh.add_argument("--proxy-origin", dest="proxy_origin")
 

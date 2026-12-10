@@ -11,7 +11,9 @@ from pathlib import Path
 
 import release_common as common
 
-LICENSE_SOURCE = Path(__file__).resolve().parents[2] / "LICENSE"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+LICENSE_SOURCE = REPO_ROOT / "LICENSE"
+MODELS_SOURCE_DIR = REPO_ROOT / "models"
 DOTS_LICENSE_SOURCE = Path(__file__).resolve().parents[1] / "internal" / "dots" / "LICENSE"
 KUBAI_LICENSE_SOURCE = (
     Path(__file__).resolve().parents[1] / "internal" / "icons" / "kubai" / "LICENSE"
@@ -72,11 +74,29 @@ def third_party_notices_text() -> str:
     return ("\n\n" + "=" * 80 + "\n\n").join(sections) + "\n"
 
 
+def build_bundled_catalog_bytes() -> bytes:
+    catalog_path = MODELS_SOURCE_DIR / "catalog.json"
+    if not catalog_path.is_file():
+        raise ValueError("catalog_missing")
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    evidence: dict[str, list[dict[str, object]]] = {}
+    evidence_dir = MODELS_SOURCE_DIR / "evidence"
+    if evidence_dir.is_dir():
+        for path in sorted(evidence_dir.glob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            artifact_id = doc.get("artifact_id")
+            entries = doc.get("entries")
+            if isinstance(artifact_id, str) and artifact_id and isinstance(entries, list):
+                evidence[artifact_id] = [e for e in entries if isinstance(e, dict)]
+    return (json.dumps({"catalog": catalog, "evidence": evidence}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
 def assemble_distribution(directory: Path, version: str, target: str, binary: Path) -> None:
     executable = common.executable_name(target)
     if not LICENSE_SOURCE.is_file():
         raise ValueError("license_missing")
     notices = third_party_notices_text()
+    bundled_catalog = build_bundled_catalog_bytes()
     directory.mkdir(parents=True)
     if target.startswith("darwin"):
         if not ICON_ICNS_SOURCE.is_file():
@@ -90,6 +110,7 @@ def assemble_distribution(directory: Path, version: str, target: str, binary: Pa
         shutil.copy2(ICON_ICNS_SOURCE, bundle / "Resources" / "AppIcon.icns")
         shutil.copy2(LICENSE_SOURCE, bundle / "Resources" / "LICENSE")
         (bundle / "Resources" / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
+        (bundle / "Resources" / "catalog.bundle.json").write_bytes(bundled_catalog)
         with (bundle / "Info.plist").open("wb") as output:
             plistlib.dump(dict(CFBundleExecutable=executable, CFBundleIdentifier="com.inferyard.studio",
                                CFBundleName="InferYard Studio", CFBundleDisplayName="InferYard Studio",
@@ -103,6 +124,7 @@ def assemble_distribution(directory: Path, version: str, target: str, binary: Pa
     shutil.copy2(binary, directory / executable)
     shutil.copy2(LICENSE_SOURCE, directory / "LICENSE")
     (directory / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
+    (directory / "catalog.bundle.json").write_bytes(bundled_catalog)
     instructions = f"InferYard Studio {version} ({target})\n\n"
     if target.startswith("linux"):
         if not ICON_PNG_SOURCE.is_file():
@@ -179,6 +201,7 @@ Source: "{inno_path(distribution / "LICENSE")}"; DestDir: "{{app}}"; Flags: igno
 Source: "{inno_path(distribution / "THIRD_PARTY_NOTICES.txt")}"; DestDir: "{{app}}"; Flags: ignoreversion
 Source: "{inno_path(distribution / "README.txt")}"; DestDir: "{{app}}"; Flags: ignoreversion
 Source: "{inno_path(distribution / "icon.ico")}"; DestDir: "{{app}}"; Flags: ignoreversion
+Source: "{inno_path(distribution / "catalog.bundle.json")}"; DestDir: "{{app}}"; Flags: ignoreversion
 
 [Icons]
 Name: "{{group}}\\InferYard Studio"; Filename: "{{app}}\\inferyard-studio.exe"; IconFilename: "{{app}}\\icon.ico"

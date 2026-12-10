@@ -18,6 +18,7 @@ from inferyard.catalog.curation import (
 )
 from inferyard.catalog.fit import recommend_catalog
 from inferyard.catalog.loader import (
+    default_catalog_url,
     default_models_dir,
     load_catalog,
     refresh_catalog,
@@ -111,10 +112,9 @@ def _handle_recommend_cmd(request: CommandRequest) -> tuple[int, CommandResult]:
 
 
 def _handle_refresh(request: CommandRequest) -> tuple[int, CommandResult]:
-    if not request.catalog_url:
-        raise ContractError("url", "refresh requires --url")
+    target_url = request.catalog_url or default_catalog_url()
     result = refresh_catalog(
-        request.catalog_url,
+        target_url,
         proxy_origin=request.proxy_origin,
         expected_sha256=request.expected_sha256,
     )

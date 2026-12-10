@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"inferyard/studio/internal/catalog"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -174,23 +175,55 @@ func TestModelCatalogForHardwareFallsBackToCLIOnRefreshedCacheOrEmptyHardware(t 
 		return svc
 	}
 
-	t.Run("refreshed catalog.bundle.json falls back to CLI", func(t *testing.T) {
+	t.Run("refreshed catalog.bundle.json is evaluated in pure Go without CLI", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", cacheDir)
+		repoDir := catalog.FindRepoModelsDir()
+		if repoDir == "" {
+			t.Skip("repo models/ directory not found")
+		}
+		catDoc, evMap, err := catalog.LoadFromDir(repoDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundleBytes, err := json.Marshal(map[string]any{"catalog": catDoc, "evidence": evMap})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cacheDir, "catalog.bundle.json"), bundleBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var called atomic.Int32
+		svc := newMockService(t, func(_ []string) { called.Add(1) })
+		snap, apiErr := svc.ModelCatalogForHardware(t.Context(), json.RawMessage(`{"platform":"Linux","memory_total_bytes":34359738368}`))
+		if apiErr != nil {
+			t.Fatalf("ModelCatalogForHardware failed: %+v", apiErr)
+		}
+		if snap.SourceKind != "cache" {
+			t.Fatalf("expected pure-Go cache snapshot, got source_kind=%q", snap.SourceKind)
+		}
+		if called.Load() != 0 {
+			t.Fatalf("expected 0 CLI calls when valid refreshed cache exists, got %d", called.Load())
+		}
+	})
+
+	t.Run("corrupted catalog.bundle.json falls back to bundled catalog in pure Go", func(t *testing.T) {
 		cacheDir := t.TempDir()
 		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", cacheDir)
 		if err := os.WriteFile(filepath.Join(cacheDir, "catalog.bundle.json"), []byte(`{"catalog":{"models":[]}}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		var gotArgs []string
-		svc := newMockService(t, func(args []string) { gotArgs = append([]string(nil), args...) })
+		var called atomic.Int32
+		svc := newMockService(t, func(_ []string) { called.Add(1) })
 		snap, apiErr := svc.ModelCatalogForHardware(t.Context(), json.RawMessage(`{"platform":"Linux","memory_total_bytes":34359738368}`))
 		if apiErr != nil {
 			t.Fatalf("ModelCatalogForHardware failed: %+v", apiErr)
 		}
-		if snap.SourceKind != "cached" {
-			t.Fatalf("expected cached CLI snapshot, got source_kind=%q", snap.SourceKind)
+		if snap.SourceKind != "bundled" {
+			t.Fatalf("expected bundled fallback snapshot, got source_kind=%q", snap.SourceKind)
 		}
-		if len(gotArgs) < 4 || gotArgs[0] != "catalog" || gotArgs[1] != "recommend" || gotArgs[2] != "--hardware-json" {
-			t.Fatalf("expected CLI fallback with --hardware-json, got args=%v", gotArgs)
+		if called.Load() != 0 {
+			t.Fatalf("expected 0 CLI calls on corrupted cache fallback, got %d", called.Load())
 		}
 	})
 
