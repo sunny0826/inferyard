@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -16,17 +17,6 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 	cacheDir := filepath.Join(tmp, "cache")
 	t.Setenv("INFERYARD_AUTH_PATH", credsPath)
 	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", cacheDir)
-
-	initial := Credentials{
-		SchemaVersion: 1,
-		AccessToken:   "expired-token",
-		RefreshToken:  "refresh-1",
-		UserID:        "11111111-1111-1111-1111-111111111111",
-		GitHubLogin:   "alice",
-	}
-	if err := writeCredsAtomic(credsPath, initial); err != nil {
-		t.Fatal(err)
-	}
 
 	var seenAuth []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -58,13 +48,25 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 	t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
 	t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "pk-test")
 
+	initial := Credentials{
+		SchemaVersion: 1,
+		SupabaseURL:   srv.URL,
+		AccessToken:   "expired-token",
+		RefreshToken:  "refresh-1",
+		UserID:        "11111111-1111-1111-1111-111111111111",
+		GitHubLogin:   "alice",
+	}
+	if err := writeCredsAtomic(credsPath, initial); err != nil {
+		t.Fatal(err)
+	}
+
 	status := CurrentStatus()
 	if !status.Authenticated || status.GitHubLogin != "alice" {
 		t.Fatalf("expected authenticated alice, got %+v", status)
 	}
 
 	speed := 70.5
-	res, err := SubmitPayload(context.Background(), SubmissionPayload{
+	payload := SubmissionPayload{
 		SchemaVersion:        SubmissionSchemaVersion,
 		SourceManifestSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		ArtifactID:           "model-a",
@@ -80,7 +82,13 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 		HardwareLabel:        "Apple M4 Max",
 		HardwareClass:        "apple-m4-max",
 		Visibility:           "public",
-	}, srv.Client())
+	}
+	// Mismatched expected user must be rejected before posting.
+	if _, err := SubmitPayloadForUser(context.Background(), "22222222-2222-2222-2222-222222222222", payload, srv.Client()); err == nil || !strings.Contains(err.Error(), "account_changed_reconfirm") {
+		t.Fatalf("expected account_changed_reconfirm, got err=%v", err)
+	}
+
+	res, err := SubmitPayloadForUser(context.Background(), initial.UserID, payload, srv.Client())
 	if err != nil || res.Outcome != "created" || res.SubmissionID != 7 {
 		t.Fatalf("SubmitPayload failed: res=%+v err=%v", res, err)
 	}
@@ -109,6 +117,16 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 		t.Fatalf("expected valid manifest sha, got %q err=%v", sha, err)
 	}
 
+	// Switching Supabase project URL invalidates credentials for the new project.
+	t.Setenv("INFERYARD_SUPABASE_URL", "https://other-project.supabase.co")
+	if CurrentStatus().Authenticated {
+		t.Fatalf("expected unauthenticated after switching supabase project")
+	}
+	if _, err := RefreshToken(context.Background(), srv.Client()); err == nil {
+		t.Fatalf("expected refresh to fail on mismatched supabase project")
+	}
+
+	t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
 	if err := Logout(); err != nil {
 		t.Fatal(err)
 	}

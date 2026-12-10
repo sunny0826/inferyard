@@ -88,7 +88,12 @@ def _read_creds_unlocked(creds_path: Path) -> JSONRecord | None:
         doc = json.loads(creds_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return doc if isinstance(doc, dict) else None
+    if not isinstance(doc, dict):
+        return None
+    saved_url = str(doc.get("supabase_url") or "").strip().rstrip("/")
+    if saved_url != supabase_url():
+        return None
+    return doc
 
 
 def _write_creds_atomic(creds_path: Path, payload: JSONRecord) -> None:

@@ -99,6 +99,9 @@ func readCredsUnlocked(path string) (*Credentials, error) {
 	if strings.TrimSpace(c.AccessToken) == "" {
 		return nil, fmt.Errorf("empty_access_token")
 	}
+	if strings.TrimRight(strings.TrimSpace(c.SupabaseURL), "/") != SupabaseURL() {
+		return nil, fmt.Errorf("credentials_project_mismatch")
+	}
 	return &c, nil
 }
 
@@ -245,16 +248,69 @@ func pkcePair() (string, string, error) {
 	return verifier, base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
 
-// LoginWithGitHub runs Loopback PKCE against Supabase Auth and stores shared credentials.
-func LoginWithGitHub(ctx context.Context, openBrowser func(string) error, client *http.Client) (AuthStatus, error) {
+// PendingGitHubLogin represents an active loopback PKCE listener ready for browser launch.
+type PendingGitHubLogin struct {
+	AuthURL  string
+	verifier string
+	srv      *http.Server
+	codeCh   chan string
+	errCh    chan error
+}
+
+// StartGitHubLogin binds a loopback callback server synchronously so callers can open AuthURL on the UI thread.
+func StartGitHubLogin() (*PendingGitHubLogin, error) {
 	verifier, challenge, err := pkcePair()
 	if err != nil {
-		return AuthStatus{}, err
+		return nil, err
 	}
-	code, err := waitLoopbackOAuthCode(ctx, challenge, openBrowser)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return AuthStatus{}, err
+		return nil, err
 	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	redirectURI := fmt.Sprintf("http://127.0.0.1:%d/auth/callback", port)
+	authURL := fmt.Sprintf("%s/auth/v1/authorize?provider=github&redirect_to=%s&code_challenge=%s&code_challenge_method=s256",
+		SupabaseURL(), url.QueryEscape(redirectURI), url.QueryEscape(challenge))
+
+	codeCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	srv := &http.Server{Handler: loopbackCallbackHandler(codeCh, errCh)}
+	go func() { _ = srv.Serve(ln) }()
+	return &PendingGitHubLogin{
+		AuthURL:  authURL,
+		verifier: verifier,
+		srv:      srv,
+		codeCh:   codeCh,
+		errCh:    errCh,
+	}, nil
+}
+
+// Close shuts down the loopback OAuth server.
+func (p *PendingGitHubLogin) Close() {
+	if p == nil || p.srv == nil {
+		return
+	}
+	shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = p.srv.Shutdown(shutCtx)
+}
+
+// Wait blocks until the loopback callback completes, exchanges the PKCE code, and persists credentials.
+func (p *PendingGitHubLogin) Wait(ctx context.Context, client *http.Client) (AuthStatus, error) {
+	defer p.Close()
+	var code string
+	select {
+	case c := <-p.codeCh:
+		code = c
+	case e := <-p.errCh:
+		return AuthStatus{}, e
+	case <-ctx.Done():
+		return AuthStatus{}, ctx.Err()
+	}
+	return exchangePKCEAndStore(ctx, client, code, p.verifier)
+}
+
+func exchangePKCEAndStore(ctx context.Context, client *http.Client, code, verifier string) (AuthStatus, error) {
 	status, raw, err := httpJSON(ctx, client, http.MethodPost, SupabaseURL()+"/auth/v1/token?grant_type=pkce", map[string]string{
 		"apikey":       SupabasePublishableKey(),
 		"Content-Type": "application/json",
@@ -293,39 +349,19 @@ func LoginWithGitHub(ctx context.Context, openBrowser func(string) error, client
 	}, nil
 }
 
-func waitLoopbackOAuthCode(ctx context.Context, challenge string, openBrowser func(string) error) (string, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+// LoginWithGitHub runs Loopback PKCE against Supabase Auth and stores shared credentials.
+func LoginWithGitHub(ctx context.Context, openBrowser func(string) error, client *http.Client) (AuthStatus, error) {
+	pending, err := StartGitHubLogin()
 	if err != nil {
-		return "", err
+		return AuthStatus{}, err
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	redirectURI := fmt.Sprintf("http://127.0.0.1:%d/auth/callback", port)
-	authURL := fmt.Sprintf("%s/auth/v1/authorize?provider=github&redirect_to=%s&code_challenge=%s&code_challenge_method=s256",
-		SupabaseURL(), url.QueryEscape(redirectURI), url.QueryEscape(challenge))
-
-	codeCh := make(chan string, 1)
-	errCh := make(chan error, 1)
-	srv := &http.Server{Handler: loopbackCallbackHandler(codeCh, errCh)}
-	go func() { _ = srv.Serve(ln) }()
-	defer func() {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutCtx)
-	}()
-
 	if openBrowser != nil {
-		if err := openBrowser(authURL); err != nil {
-			return "", err
+		if err := openBrowser(pending.AuthURL); err != nil {
+			pending.Close()
+			return AuthStatus{}, err
 		}
 	}
-	select {
-	case code := <-codeCh:
-		return code, nil
-	case e := <-errCh:
-		return "", e
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
+	return pending.Wait(ctx, client)
 }
 
 func loopbackCallbackHandler(codeCh chan<- string, errCh chan<- error) http.Handler {
@@ -407,13 +443,16 @@ func RefreshToken(ctx context.Context, client *http.Client) (*Credentials, error
 	return updated, err
 }
 
-func loadAccessToken() (string, error) {
+func loadAccessTokenForUser(expectedUserID string) (string, error) {
 	path := AuthCredentialsPath()
 	var token string
 	err := withCredentialsLock(path, func() error {
 		cur, err := readCredsUnlocked(path)
 		if err != nil {
 			return fmt.Errorf("not_authenticated")
+		}
+		if expectedUserID != "" && cur.UserID != expectedUserID {
+			return fmt.Errorf("account_changed_reconfirm")
 		}
 		token = cur.AccessToken
 		return nil

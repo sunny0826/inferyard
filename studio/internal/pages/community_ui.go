@@ -14,6 +14,7 @@ import (
 
 type communityUIState struct {
 	authLoaded        bool
+	authStamp         string
 	authStatus        community.AuthStatus
 	signingIn         bool
 	aggregatesLoaded  bool
@@ -32,9 +33,20 @@ type communityUIState struct {
 	submitDone         bool
 }
 
+func currentAuthDiskStamp() string {
+	path := community.AuthCredentialsPath()
+	info, err := os.Stat(path)
+	if err != nil {
+		return community.SupabaseURL() + "|missing"
+	}
+	return fmt.Sprintf("%s|%s|%d|%d", community.SupabaseURL(), path, info.Size(), info.ModTime().UnixNano())
+}
+
 func (s *viewState) ensureCommunityAuthLoaded() community.AuthStatus {
-	if !s.community.authLoaded {
+	stamp := currentAuthDiskStamp()
+	if !s.community.authLoaded || s.community.authStamp != stamp {
 		s.community.authStatus = community.CurrentStatus()
+		s.community.authStamp = stamp
 		s.community.authLoaded = true
 	}
 	return s.community.authStatus
@@ -44,32 +56,41 @@ func (s *viewState) startCommunityGitHubSignIn(c *ui.Context) {
 	if s.community.signingIn {
 		return
 	}
+	pending, err := community.StartGitHubLogin()
+	if err != nil {
+		s.enqueueErrorToast(trf(c, "settings.community.toast.auth_failed", "error", err.Error()))
+		return
+	}
 	s.community.signingIn = true
+	authFailedMsg := tr(c, "settings.community.toast.auth_failed")
+	c.OpenURLThen(pending.AuthURL, func(openErr error) {
+		if openErr != nil {
+			pending.Close()
+			s.updateViewIfActive(func() {
+				s.community.signingIn = false
+				s.enqueueErrorToast(strings.ReplaceAll(authFailedMsg, "{error}", openErr.Error()))
+			})
+		}
+	})
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	loginCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	openBrowser := func(rawURL string) error {
-		c.OpenURLThen(rawURL, func(err error) {
-			if err != nil {
-				s.enqueueErrorToast(trf(c, "settings.community.toast.auth_failed", "error", err.Error()))
-			}
-		})
-		return nil
-	}
+	signedInTmpl := tr(c, "settings.community.toast.signed_in")
 	go func() {
 		defer cancel()
-		status, err := community.LoginWithGitHub(loginCtx, openBrowser, nil)
+		status, waitErr := pending.Wait(loginCtx, nil)
 		s.updateViewIfActive(func() {
 			s.community.signingIn = false
-			if err != nil {
-				s.enqueueErrorToast(trf(c, "settings.community.toast.auth_failed", "error", err.Error()))
+			if waitErr != nil {
+				s.enqueueErrorToast(strings.ReplaceAll(authFailedMsg, "{error}", waitErr.Error()))
 				return
 			}
 			s.community.authStatus = status
+			s.community.authStamp = currentAuthDiskStamp()
 			s.community.authLoaded = true
-			s.enqueueStatusToast(trf(c, "settings.community.toast.signed_in", "login", status.GitHubLogin))
+			s.enqueueStatusToast(strings.ReplaceAll(signedInTmpl, "{login}", status.GitHubLogin))
 		})
 	}()
 }
@@ -77,6 +98,7 @@ func (s *viewState) startCommunityGitHubSignIn(c *ui.Context) {
 func (s *viewState) signOutCommunity(c *ui.Context) {
 	_ = community.Logout()
 	s.community.authStatus = community.CurrentStatus()
+	s.community.authStamp = currentAuthDiskStamp()
 	s.community.authLoaded = true
 	s.enqueueStatusToast(tr(c, "settings.community.toast.signed_out"))
 }

@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,40 +9,61 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/community"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
-func TestSettingsCommunityAuthCardStates(t *testing.T) {
+func TestSettingsCommunitySignInHasNoRace(t *testing.T) {
+	t.Setenv("INFERYARD_AUTH_PATH", filepath.Join(t.TempDir(), "auth.json"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := readyState("settings")
+	s.ctx = ctx
+	tt := testUI(func(c *ui.Context) { s.settingsCommunitySection(c) }, 900, 400)
+	tt.Frame()
+	click(t, tt, l10n.TR("settings.community.sign_in"))
+	tt.Frame()
+	cancel()
+}
+
+func TestSettingsCommunityAuthCardSyncsExternalLoginAndLogout(t *testing.T) {
 	authPath := filepath.Join(t.TempDir(), "auth.json")
 	t.Setenv("INFERYARD_AUTH_PATH", authPath)
 
-	sOut := readyState("settings")
-	ttOut := testUI(func(c *ui.Context) { sOut.settingsCommunitySection(c) }, 900, 400)
-	ttOut.Frame()
-	requireFind(t, ttOut, l10n.TR("settings.community.sign_in"))
+	s := readyState("settings")
+	tt := testUI(func(c *ui.Context) { s.settingsCommunitySection(c) }, 900, 400)
+	tt.Frame()
+	requireFind(t, tt, l10n.TR("settings.community.sign_in"))
 
+	// Write credentials externally (simulating CLI login) — same viewState detects change on next frame.
 	creds := map[string]any{
-		"access_token":  "tok",
-		"refresh_token": "ref",
-		"expires_at":    9999999999,
-		"user_id":       "11111111-1111-1111-1111-111111111111",
-		"github_login":  "alice_bench",
+		"schema_version": 1,
+		"supabase_url":   community.SupabaseURL(),
+		"access_token":   "tok",
+		"refresh_token":  "ref",
+		"user_id":        "11111111-1111-1111-1111-111111111111",
+		"github_login":   "alice_bench",
 	}
 	raw, _ := json.Marshal(creds)
 	if err := os.WriteFile(authPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
+	requireFind(t, tt, l10n.TRf("settings.community.signed_in_desc", "login", "alice_bench"))
+	requireFind(t, tt, l10n.TR("settings.community.sign_out"))
 
-	sIn := readyState("settings")
-	ttIn := testUI(func(c *ui.Context) { sIn.settingsCommunitySection(c) }, 900, 400)
-	ttIn.Frame()
-	requireFind(t, ttIn, l10n.TRf("settings.community.signed_in_desc", "login", "alice_bench"))
-	requireFind(t, ttIn, l10n.TR("settings.community.sign_out"))
+	// External CLI logout is reflected immediately on the same viewState.
+	if err := community.Logout(); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	requireFind(t, tt, l10n.TR("settings.community.sign_in"))
 }
 
 func TestModelCatalogDrawerShowsCachedCommunityBenchmarks(t *testing.T) {
@@ -73,11 +95,15 @@ func TestModelCatalogDrawerShowsCachedCommunityBenchmarks(t *testing.T) {
 	requireFind(t, tt, "91.5 tok/s · 90.0%")
 }
 
-func writeSealedRunDirForTest(t *testing.T) string {
+func writeSealedRunDirForTest(t *testing.T, withDefVersion bool) string {
 	t.Helper()
 	runDir := t.TempDir()
-	inputsRaw := []byte(`{"documents":{"config":{"payload":{"generation":{"reasoning_mode":"on"}}}}}`)
-	eventsRaw := []byte(`{"event_type":"request_scored","data":{"scorer_version":"phase2.v2"}}` + "\n")
+	defBlock := ""
+	if withDefVersion {
+		defBlock = `"run":{"payload":{"definition_versions":{"scoring":"phase2.v2"}}},`
+	}
+	inputsRaw := []byte(`{"documents":{` + defBlock + `"config":{"payload":{"generation":{"reasoning_mode":"on"},"model":{"display_name":"SmolLM2 135M Instruct","local_path":"/Users/alice/.inferyard/models/SmolLM2-135M-Instruct-Q4_K_M.gguf","repo":"local"}}}}}`)
+	eventsRaw := []byte(`{"event_type":"score","data":{"scorer_version":"phase2.v1"}}` + "\n")
 	if err := os.WriteFile(filepath.Join(runDir, "inputs.json"), inputsRaw, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +129,7 @@ func writeSealedRunDirForTest(t *testing.T) string {
 }
 
 func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
-	runDir := writeSealedRunDirForTest(t)
+	runDir := writeSealedRunDirForTest(t, true)
 	tps := 78.4
 	num, den := int64(9), int64(10)
 	cpu := "Apple M4 Max"
@@ -111,35 +137,57 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 	fam := "llama-cpp"
 	run := core.ReportRun{
 		Source: inferyard.StudioSource{RunID: "run-1", Path: runDir},
-		Model:  "model-qwen3-0.6b-q8",
-		Facets: inferyard.StudioFacets{BundleLabel: "zh-core · 3.1.0"},
+		Model:  "SmolLM2 135M Instruct",
+		Facets: inferyard.StudioFacets{BundleLabel: "zh-core-v3 · 3.1.0"},
 		Profile: inferyard.StudioProfile{
 			Engine:  inferyard.StudioEngine{Adapter: "llama_cpp", Backend: "metal", Family: &fam},
 			Machine: inferyard.StudioMachine{CPU: &cpu, MemoryTotalBytes: &mem},
 		},
 		Dashboard: inferyard.StudioDashboard{
-			Quality:    inferyard.StudioQuality{StudioCounts: inferyard.StudioCounts{Numerator: &num, Denominator: &den}},
+			Quality:    inferyard.StudioQuality{StudioCounts: inferyard.StudioCounts{Numerator: &num, Denominator: &den}, Complete: true},
 			Throughput: &inferyard.StudioThroughput{DecodeTokensPerSecond: &tps},
 		},
 	}
 
-	// Sealed local run shows Share button and projects real inputs.json + events.jsonl metadata.
 	localRep := &reportViewState{reference: runDir, run: 0}
 	s := readyState("reports")
 	tt := testUI(func(c *ui.Context) { s.renderReportCommunityShare(c, localRep, run) }, 700, 300)
 	tt.Frame()
 	requireFind(t, tt, l10n.TR("reports.community.share_button"))
 
-	longChineseNote := strings.Repeat("测试备注", 100)
-	payload, err := buildSubmissionFromReportRun(localRep, run, "anonymous", longChineseNote)
+	emojiNote := strings.Repeat("😀", 145)
+	payload, err := buildSubmissionFromReportRun(localRep, run, "anonymous", emojiNote)
 	if err != nil {
 		t.Fatalf("buildSubmissionFromReportRun: %v", err)
+	}
+	if payload.Suite != "zh-core" || payload.BundleVersion != "3.1.0" {
+		t.Fatalf("unexpected suite: %s@%s", payload.Suite, payload.BundleVersion)
+	}
+	if payload.ArtifactID != "model-smollm2-135m" || payload.BindingConfidence != "catalog_matched" {
+		t.Fatalf("unexpected model binding: id=%q conf=%q", payload.ArtifactID, payload.BindingConfidence)
+	}
+	if strings.Contains(payload.ModelSourceRef, "/Users/") || payload.ModelSourceRef != "SmolLM2-135M-Instruct-Q4_K_M.gguf" {
+		t.Fatalf("unsafe or unexpected model_source_ref: %q", payload.ModelSourceRef)
 	}
 	if payload.ReasoningMode != "on" || payload.ScorerVersion != "phase2.v2" {
 		t.Fatalf("unexpected workload metadata: mode=%q scorer=%q", payload.ReasoningMode, payload.ScorerVersion)
 	}
-	if payload.Visibility != "anonymous" || !utf8.ValidString(payload.Note) || len([]rune(payload.Note)) != 280 {
-		t.Fatalf("unexpected visibility/note: vis=%q runes=%d valid=%v", payload.Visibility, len([]rune(payload.Note)), utf8.ValidString(payload.Note))
+	if payload.Visibility != "anonymous" || !utf8.ValidString(payload.Note) || len(utf16.Encode([]rune(payload.Note))) > 280 {
+		t.Fatalf("unexpected visibility/note: vis=%q utf16=%d valid=%v", payload.Visibility, len(utf16.Encode([]rune(payload.Note))), utf8.ValidString(payload.Note))
+	}
+
+	// Incomplete quality must project null pass_rate, and score event fallback must extract phase2.v1.
+	incDir := writeSealedRunDirForTest(t, false)
+	incRun := run
+	incRun.Source.Path = incDir
+	incRun.Facets.BundleLabel = "zh-smoke-v3 · 3.0.0"
+	incRun.Dashboard.Quality.Complete = false
+	incPayload, err := buildSubmissionFromReportRun(&reportViewState{reference: incDir, run: 0}, incRun, "public", "")
+	if err != nil {
+		t.Fatalf("incomplete buildSubmissionFromReportRun: %v", err)
+	}
+	if incPayload.Suite != "zh-smoke" || incPayload.ScorerVersion != "phase2.v1" || incPayload.PassRate != nil || incPayload.Passed != nil || incPayload.Total != nil {
+		t.Fatalf("unexpected incomplete projection: %+v", incPayload)
 	}
 
 	// Remote report hides Share button.

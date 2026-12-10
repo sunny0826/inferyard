@@ -192,7 +192,12 @@ func AggregatesForArtifact(entries []AggregateEntry, artifactID, preferredHWClas
 
 // SubmitPayload posts a community-submission.v1 payload to inferyard-submit, auto-refreshing once on 401.
 func SubmitPayload(ctx context.Context, payload SubmissionPayload, client *http.Client) (SubmitResult, error) {
-	token, err := loadAccessToken()
+	return SubmitPayloadForUser(ctx, "", payload, client)
+}
+
+// SubmitPayloadForUser submits only when shared credentials still match expectedUserID (if non-empty).
+func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload SubmissionPayload, client *http.Client) (SubmitResult, error) {
+	token, err := loadAccessTokenForUser(expectedUserID)
 	if err != nil {
 		return SubmitResult{}, err
 	}
@@ -204,6 +209,9 @@ func SubmitPayload(ctx context.Context, payload SubmissionPayload, client *http.
 		refreshed, rErr := RefreshToken(ctx, client)
 		if rErr != nil {
 			return SubmitResult{}, rErr
+		}
+		if expectedUserID != "" && refreshed.UserID != expectedUserID {
+			return SubmitResult{}, fmt.Errorf("account_changed_reconfirm")
 		}
 		status, raw, err = postSubmission(ctx, client, refreshed.AccessToken, payload)
 		if err != nil {

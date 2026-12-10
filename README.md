@@ -85,8 +85,10 @@ The table describes implementation scope. Automated native desktop UI verificati
 
 ## Design principles and boundaries
 
-- **Local first.** Models, runs, and reports stay on your machine. InferYard
-  has no user accounts and never submits results remotely.
+- **Local first, opt-in sharing.** Models, runs, and reports stay on your
+  machine by default. Signing in with GitHub (`inferyard auth login` or Studio
+  Settings) is optional and only used when you explicitly share a sealed
+  benchmark summary (publicly or anonymously) to the community leaderboard.
 - **Controlled service ownership.** Studio starts and stops only the local
   model services it launches (without auto-restarting them) and can bind a
   local service you started yourself after PID and start-time checks.
