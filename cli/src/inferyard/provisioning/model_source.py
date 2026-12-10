@@ -25,8 +25,16 @@ MISMATCH = "model_source_metadata_mismatch"
 BUDGET_KEYS = frozenset({"total_seconds", "read_seconds", "cleanup_seconds", "max_bytes"})
 
 
+def _has_valid_port(parsed) -> bool:
+    try:
+        _ = parsed.port
+    except ValueError:
+        return False
+    return bool(parsed.hostname)
+
+
 def _has_invalid_endpoint_parts(parsed) -> bool:
-    if parsed.scheme != "https" or not parsed.netloc or "@" in parsed.netloc:
+    if parsed.scheme != "https" or not parsed.netloc or "@" in parsed.netloc or not _has_valid_port(parsed):
         return True
     return parsed.username is not None or parsed.password is not None or bool(parsed.query or parsed.fragment)
 

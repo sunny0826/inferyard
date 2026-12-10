@@ -3,6 +3,7 @@ package inferyard
 import (
 	"errors"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -61,14 +62,70 @@ func validResolvePath(filePath string) bool {
 	return len(base) > len(".gguf")
 }
 
-func validResolveHost(platform, rawURL string) bool {
+func parseResolveHTTPSHost(rawURL string) (string, bool) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" {
+		return "", false
+	}
+	return strings.ToLower(u.Host), true
+}
+
+func configuredHFEndpointHost() string {
+	raw := strings.TrimRight(strings.TrimSpace(os.Getenv("HF_ENDPOINT")), "/")
+	if raw == "" {
+		return ""
+	}
+	host, ok := parseResolveHTTPSHost(raw)
+	if !ok {
+		return ""
+	}
+	return host
+}
+
+func validResolveHost(platform, rawURL string) bool {
+	host, ok := parseResolveHTTPSHost(rawURL)
+	if !ok {
 		return false
 	}
-	host := strings.ToLower(u.Host)
 	return (platform == "huggingface" && host == "huggingface.co") ||
 		(platform == "modelscope" && host == "modelscope.cn")
+}
+
+func validResolveDownloadHost(platform, rawURL string) bool {
+	host, ok := parseResolveHTTPSHost(rawURL)
+	if !ok {
+		return false
+	}
+	if platform == "modelscope" {
+		return host == "modelscope.cn"
+	}
+	if platform != "huggingface" {
+		return false
+	}
+	if host == "huggingface.co" || host == "hf-mirror.com" {
+		return true
+	}
+	envHost := configuredHFEndpointHost()
+	return envHost != "" && host == envHost
+}
+
+func validResolveIdentity(out ModelResolve) bool {
+	if out.Kind != "" && out.Kind != "gguf" && out.Kind != "ninfer" && out.Kind != "directory" {
+		return false
+	}
+	if !validResolveRepo(out.Repository) || !resolveHex40.MatchString(out.Revision) || strings.Contains(out.PinnedURL, "?") {
+		return false
+	}
+	return validResolveHost(out.Platform, out.PinnedURL) && validResolveDownloadHost(out.Platform, out.DownloadURL)
+}
+
+func validResolveTarget(out ModelResolve) bool {
+	if out.Kind == "directory" {
+		return validResolveSubpath(out.Path) && strings.TrimSpace(out.Filename) != "" &&
+			strings.Contains(out.PinnedURL, "/"+out.Repository+"/tree/"+out.Revision)
+	}
+	return validResolvePath(out.Path) && out.Filename == path.Base(out.Path) &&
+		strings.Contains(out.PinnedURL, "/"+out.Repository+"/blob/"+out.Revision+"/")
 }
 
 func ParseModelResolve(raw []byte) (ModelResolve, error) {
@@ -82,24 +139,8 @@ func ParseModelResolve(raw []byte) (ModelResolve, error) {
 		out.Definition != ModelResolveDefinition || out.ModelRequestsSent != 0 {
 		return ModelResolve{}, invalid
 	}
-	if out.Kind != "" && out.Kind != "gguf" && out.Kind != "ninfer" && out.Kind != "directory" {
+	if !validResolveIdentity(out) || !validResolveTarget(out) {
 		return ModelResolve{}, invalid
-	}
-	if !validResolveRepo(out.Repository) || !resolveHex40.MatchString(out.Revision) ||
-		!validResolveHost(out.Platform, out.PinnedURL) || !validResolveHost(out.Platform, out.DownloadURL) ||
-		strings.Contains(out.PinnedURL, "?") {
-		return ModelResolve{}, invalid
-	}
-	if out.Kind == "directory" {
-		if !validResolveSubpath(out.Path) || strings.TrimSpace(out.Filename) == "" ||
-			!strings.Contains(out.PinnedURL, "/"+out.Repository+"/tree/"+out.Revision) {
-			return ModelResolve{}, invalid
-		}
-	} else {
-		if !validResolvePath(out.Path) || out.Filename != path.Base(out.Path) ||
-			!strings.Contains(out.PinnedURL, "/"+out.Repository+"/blob/"+out.Revision+"/") {
-			return ModelResolve{}, invalid
-		}
 	}
 	return out, nil
 }

@@ -33,6 +33,7 @@ def test_hf_endpoint_base_validation(monkeypatch: pytest.MonkeyPatch) -> None:
         "https://user:pass@hf-mirror.com",
         "https://hf-mirror.com?foo=1",
         "https://hf-mirror.com#frag",
+        "https://hf-mirror.com:bad",
         "not-a-url",
     ):
         monkeypatch.setenv("HF_ENDPOINT", invalid)
