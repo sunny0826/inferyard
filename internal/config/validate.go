@@ -95,9 +95,15 @@ func ValidateEndpoint(rawURL string) error {
 			}
 		}
 	}
-	if host != "localhost" {
+	if !strings.EqualFold(host, "localhost") {
 		addr, err := netip.ParseAddr(host)
-		if err != nil || addr.Zone() != "" || addr.Is4In6() || !addr.IsLoopback() {
+		if err != nil || addr.Zone() != "" {
+			return bad
+		}
+		if addr.Is4In6() {
+			addr = addr.Unmap()
+		}
+		if !addr.IsLoopback() {
 			return bad
 		}
 	}

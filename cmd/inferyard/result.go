@@ -194,12 +194,12 @@ func canonicalPath(raw string) string {
 	if trimmed == "" {
 		return ""
 	}
+	if resolved, err := evidence.ResolvePath(trimmed); err == nil && resolved != "" {
+		return resolved
+	}
 	abs, err := filepath.Abs(trimmed)
 	if err != nil {
-		abs = filepath.Clean(trimmed)
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil && resolved != "" {
-		return resolved
+		return filepath.Clean(trimmed)
 	}
 	return abs
 }

@@ -73,7 +73,7 @@ func TestValidateEndpointRejectsUnsafeWithoutEchoingSecret(t *testing.T) {
 		"http://localhοst",
 		"http://localhost\n",
 		"http://[::ffff:192.168.1.1]",
-		"http://[::ffff:127.0.0.1]:8080",
+		"http://[::ffff:10.0.0.1]:8080",
 		"http://127.0.0.1:70000",
 	}
 	for _, u := range badURLs {
@@ -90,7 +90,10 @@ func TestValidateEndpointRejectsUnsafeWithoutEchoingSecret(t *testing.T) {
 		"http://127.0.0.1:8080",
 		"https://127.0.0.1:8443/",
 		"http://localhost:8080",
+		"http://LOCALHOST:8080",
+		"HTTP://LocalHost:8080/",
 		"http://[::1]:8080",
+		"http://[::ffff:127.0.0.1]:8080",
 		"http://127.0.0.2",
 	}
 	for _, u := range goodURLs {

@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"inferyard/internal/evidence"
 )
 
 var (
@@ -361,38 +363,14 @@ func pathSuffixLower(raw string, windows bool) string {
 	return strings.ToLower(base[idx:])
 }
 
-// resolvePath matches Python Path(p).resolve(): resolves symlinks along the longest
-// existing prefix and joins any non-existent trailing path components.
+// resolvePath matches Python Path(p).resolve(): resolves symlinks left-to-right
+// before applying ".." and tolerates non-existent trailing path components.
 func resolvePath(p string) (string, error) {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(resolved), nil
-	}
-	var tail []string
-	cur := filepath.Clean(abs)
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return filepath.Clean(abs), nil
-		}
-		tail = append([]string{filepath.Base(cur)}, tail...)
-		cur = parent
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			parts := append([]string{filepath.Clean(resolved)}, tail...)
-			return filepath.Clean(filepath.Join(parts...)), nil
-		}
-	}
+	return evidence.ResolvePath(p)
 }
 
 func resolveFrom(baseDir, raw string) (string, error) {
-	target := raw
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(baseDir, target)
-	}
-	return resolvePath(target)
+	return evidence.ResolvePath(evidence.JoinRaw(baseDir, raw))
 }
 
 func isWithinRoot(target, root string) bool {

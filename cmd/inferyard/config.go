@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"inferyard/internal/config"
@@ -43,7 +42,7 @@ func runConfigDescribe(args []string) int {
 		return emitArgumentError("config describe", "--candidate is required")
 	}
 	// Preserve link paths matching Python request.py _PRESERVE_LINK_COMMANDS (Path.absolute()).
-	absCandidate, err := filepath.Abs(rawCandidate)
+	absCandidate, err := evidence.AbsolutePreserveLinks(rawCandidate)
 	if err != nil {
 		return emitIOError("config describe", err)
 	}

@@ -15,45 +15,14 @@ import (
 )
 
 func resolveStrict(p string) (string, error) {
-	if p == "" {
-		return "", errors.New("empty path")
-	}
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Clean(resolved), nil
+	return evidence.ResolvePathStrict(p)
 }
 
 func resolveNonStrict(p string) (string, error) {
 	if p == "" {
 		return "", errors.New("empty path")
 	}
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(resolved), nil
-	}
-	cur := filepath.Clean(abs)
-	var tail []string
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return filepath.Clean(abs), nil
-		}
-		tail = append([]string{filepath.Base(cur)}, tail...)
-		cur = parent
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			parts := append([]string{filepath.Clean(resolved)}, tail...)
-			return filepath.Clean(filepath.Join(parts...)), nil
-		}
-	}
+	return evidence.ResolvePath(p)
 }
 
 func isRelativeTo(target, root string) bool {
