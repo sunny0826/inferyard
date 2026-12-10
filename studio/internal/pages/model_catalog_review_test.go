@@ -3,7 +3,7 @@ package pages
 import (
 	"context"
 	"encoding/json"
-	"inferyard/studio/internal/catalog"
+	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"os"

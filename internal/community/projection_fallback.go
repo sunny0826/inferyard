@@ -1,0 +1,328 @@
+package community
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+const (
+	mibBytes        = 1024 * 1024
+	prismBuildInfo  = "b10743-adfffbe41"
+	prismTimingDef  = "prism.adfffbe41.timings.v1"
+	llamaTimingDef  = "llama_cpp.server.timings.v1"
+	strataTimingDef = "strata.server.timings.v1"
+	omlxTimingDef   = "omlx.server.timings.v1"
+)
+
+var (
+	prismActualBuildRe   = regexp.MustCompile(`^b(\d+)-([0-9a-f]{7,40})$`)
+	prismDeclaredBuildRe = regexp.MustCompile(`^(?:prism-)?b(\d+)-([0-9a-f]{7,40})$`)
+)
+
+type rawStudioRun struct {
+	Diagnostic bool   `json:"diagnostic"`
+	Model      string `json:"model"`
+	Facets     struct {
+		BundleLabel   string `json:"bundle_label"`
+		ScorerVersion string `json:"scorer_version"`
+		ReasoningMode string `json:"reasoning_mode"`
+	} `json:"facets"`
+	Profile struct {
+		HardwareLabel string `json:"hardware_label"`
+		Engine        struct {
+			Adapter string `json:"adapter"`
+			Family  string `json:"family"`
+			Backend string `json:"backend"`
+		} `json:"engine"`
+		Machine struct {
+			GPU              string `json:"gpu"`
+			CPU              string `json:"cpu"`
+			RAMLabel         string `json:"ram_label"`
+			MemoryTotalBytes *int64 `json:"memory_total_bytes"`
+		} `json:"machine"`
+	} `json:"profile"`
+	Dashboard struct {
+		Quality struct {
+			Numerator   *int64 `json:"numerator"`
+			Denominator *int64 `json:"denominator"`
+			Complete    bool   `json:"complete"`
+		} `json:"quality"`
+		Throughput *struct {
+			DecodeTokensPerSecond *float64 `json:"decode_tokens_per_second"`
+			OutputTokensPerSecond *float64 `json:"output_tokens_per_second"`
+		} `json:"throughput"`
+		SampledPeakRSSBytes *float64 `json:"sampled_peak_rss_bytes"`
+	} `json:"dashboard"`
+}
+
+func (r rawStudioRun) toInput() StudioRunInput {
+	in := StudioRunInput{
+		Diagnostic:              r.Diagnostic,
+		Model:                   r.Model,
+		BundleLabel:             r.Facets.BundleLabel,
+		ScorerVersion:           r.Facets.ScorerVersion,
+		ReasoningMode:           r.Facets.ReasoningMode,
+		EngineAdapter:           r.Profile.Engine.Adapter,
+		EngineFamily:            r.Profile.Engine.Family,
+		EngineBackend:           r.Profile.Engine.Backend,
+		MachineGPU:              r.Profile.Machine.GPU,
+		MachineCPU:              r.Profile.Machine.CPU,
+		MachineRAMLabel:         r.Profile.Machine.RAMLabel,
+		MachineMemoryTotalBytes: r.Profile.Machine.MemoryTotalBytes,
+		ProfileHardwareLabel:    r.Profile.HardwareLabel,
+		QualityComplete:         r.Dashboard.Quality.Complete,
+		QualityNumerator:        r.Dashboard.Quality.Numerator,
+		QualityDenominator:      r.Dashboard.Quality.Denominator,
+		SampledPeakRSSBytes:     r.Dashboard.SampledPeakRSSBytes,
+	}
+	if r.Dashboard.Throughput != nil {
+		in.DecodeTokensPerSecond = r.Dashboard.Throughput.DecodeTokensPerSecond
+		in.OutputTokensPerSecond = r.Dashboard.Throughput.OutputTokensPerSecond
+	}
+	return in
+}
+
+func tryExtractFromStudioJSON(runDir string) (projectedRunFields, bool, error) {
+	studioPath := filepath.Join(runDir, "report", "studio.json")
+	if !isRegularFile(studioPath) {
+		return projectedRunFields{}, false, nil
+	}
+	raw, err := os.ReadFile(studioPath)
+	if err != nil {
+		return projectedRunFields{}, false, err
+	}
+	var doc struct {
+		Runs []json.RawMessage `json:"runs"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return projectedRunFields{}, false, err
+	}
+	if len(doc.Runs) == 0 {
+		return projectedRunFields{}, false, nil
+	}
+	if !strings.HasPrefix(strings.TrimSpace(string(doc.Runs[0])), "{") {
+		return projectedRunFields{}, false, nil
+	}
+	var run rawStudioRun
+	if err := json.Unmarshal(doc.Runs[0], &run); err != nil {
+		return projectedRunFields{}, false, err
+	}
+	fields, err := extractFromStudioRunInput(runDir, run.toInput())
+	return fields, true, err
+}
+
+func extractRunFields(runDir string) (projectedRunFields, error) {
+	if fields, ok, err := tryExtractFromStudioJSON(runDir); ok || err != nil {
+		return fields, err
+	}
+	if isRegularFile(filepath.Join(runDir, "inputs.json")) && isRegularFile(filepath.Join(runDir, "events.jsonl")) {
+		if fields, ok, err := tryExtractFromEventsFallback(runDir); ok || err != nil {
+			return fields, err
+		}
+	}
+	if isRegularFile(filepath.Join(runDir, "summary.json")) {
+		return extractFromSummaryFile(runDir)
+	}
+	return projectedRunFields{}, fmt.Errorf("missing_studio_or_summary_report")
+}
+
+func extractFromSummaryFile(runDir string) (projectedRunFields, error) {
+	raw, err := os.ReadFile(filepath.Join(runDir, "summary.json"))
+	if err != nil {
+		return projectedRunFields{}, err
+	}
+	var summary struct {
+		HardwareLabel string `json:"hardware_label"`
+		Selection     struct {
+			Bundle        string `json:"bundle"`
+			BundleVersion string `json:"bundle_version"`
+			ScorerVersion string `json:"scorer_version"`
+		} `json:"selection"`
+		Performance struct {
+			DecodeTokensPerSecond *float64 `json:"decode_tokens_per_second"`
+			OutputTokensPerSecond *float64 `json:"output_tokens_per_second"`
+		} `json:"performance"`
+		QualitySummary struct {
+			Passed   *int64 `json:"passed"`
+			Total    *int64 `json:"total"`
+			Complete *bool  `json:"complete"`
+		} `json:"quality_summary"`
+	}
+	if err := json.Unmarshal(raw, &summary); err != nil {
+		return projectedRunFields{}, err
+	}
+	cfg := readFrozenConfig(runDir)
+	speedMetric, speedTPS := extractSpeed(summary.Performance.DecodeTokensPerSecond, summary.Performance.OutputTokensPerSecond)
+	complete := summary.QualitySummary.Complete == nil || *summary.QualitySummary.Complete
+	passed, total, passRate := extractQuality(summary.QualitySummary.Passed, summary.QualitySummary.Total, complete)
+	engine := strings.TrimSpace(cfg.Engine.Family)
+	if engine == "" {
+		engine = strings.TrimSpace(cfg.Engine.Name)
+	}
+	if engine == "" {
+		engine = "unknown"
+	}
+	backend := strings.TrimSpace(cfg.Engine.Backend)
+	if backend == "" {
+		backend = "unknown"
+	}
+	hwLabel := strings.TrimSpace(summary.HardwareLabel)
+	if hwLabel == "" {
+		hwLabel = "Unknown Hardware"
+	}
+	return projectedRunFields{
+		modelCandidates: collectModelCandidates(runDir, ""),
+		engine:          engine,
+		backend:         backend,
+		suite:           normalizeSuiteName(summary.Selection.Bundle),
+		bundleVersion:   strings.TrimSpace(summary.Selection.BundleVersion),
+		scorerVersion:   readRunScorerVersion(runDir, summary.Selection.ScorerVersion),
+		reasoningMode:   readRunReasoningMode(runDir, ""),
+		speedMetric:     speedMetric,
+		speedTPS:        speedTPS,
+		passed:          passed,
+		total:           total,
+		passRate:        passRate,
+		peakMemBytes:    nil,
+		hardwareLabel:   truncateRunes(hwLabel, 160),
+	}, nil
+}
+
+func readJSONLLines(path string) ([][]byte, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	reader := bufio.NewReaderSize(f, 64*1024)
+	var lines [][]byte
+	truncated := false
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			if line[len(line)-1] != '\n' {
+				truncated = true
+			} else {
+				lines = append(lines, line[:len(line)-1])
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return nil, false, readErr
+		}
+	}
+	return lines, truncated, nil
+}
+
+func manifestHasFile(runDir, name string) bool {
+	raw, err := os.ReadFile(filepath.Join(runDir, "manifest.json"))
+	if err != nil {
+		return false
+	}
+	var m struct {
+		Files map[string]json.RawMessage `json:"files"`
+	}
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	_, ok := m.Files[name]
+	return ok
+}
+
+func matchesPrismBuild(declaredRelease, actualBuildInfo string) bool {
+	actual := prismActualBuildRe.FindStringSubmatch(actualBuildInfo)
+	if actual == nil || strings.TrimSpace(declaredRelease) == "" {
+		return false
+	}
+	declared := prismDeclaredBuildRe.FindStringSubmatch(declaredRelease)
+	if declared == nil {
+		return actualBuildInfo == prismBuildInfo
+	}
+	if declared[1] != actual[1] {
+		return false
+	}
+	return strings.HasPrefix(actual[2], declared[2]) || strings.HasPrefix(declared[2], actual[2])
+}
+
+func isPrismBuildMatch(adapter, release, buildInfo string) bool {
+	if buildInfo == prismBuildInfo {
+		return true
+	}
+	return adapter == "prism_llama_server_v1" && matchesPrismBuild(release, buildInfo)
+}
+
+func readFallbackObservations(runDir, adapter, release string) (cpu string, mem *int64, gpu, ram string, buildVerified bool) {
+	obsSealed := manifestHasFile(runDir, "observations.jsonl")
+	if obsLines, _, err := readJSONLLines(filepath.Join(runDir, "observations.jsonl")); err == nil {
+		for _, line := range obsLines {
+			var obs struct {
+				Kind    string          `json:"kind"`
+				Stage   string          `json:"stage"`
+				Payload json.RawMessage `json:"payload"`
+			}
+			if json.Unmarshal(line, &obs) != nil {
+				continue
+			}
+			switch {
+			case obs.Kind == "environment" && obs.Stage == "start":
+				var env struct {
+					CPUModel         string `json:"cpu_model"`
+					MemoryTotalBytes *int64 `json:"memory_total_bytes"`
+					GPU              string `json:"gpu"`
+					RAMLabel         string `json:"ram_label"`
+				}
+				if json.Unmarshal(obs.Payload, &env) == nil {
+					cpu, mem, gpu, ram = env.CPUModel, env.MemoryTotalBytes, env.GPU, env.RAMLabel
+				}
+			case obs.Kind == "service_properties" && obsSealed:
+				var props struct {
+					BuildInfo string `json:"build_info"`
+				}
+				if json.Unmarshal(obs.Payload, &props) == nil && isPrismBuildMatch(adapter, release, props.BuildInfo) {
+					buildVerified = true
+				}
+			}
+		}
+		if cpu != "" || mem != nil || gpu != "" || ram != "" {
+			return cpu, mem, gpu, ram, buildVerified
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(runDir, "environment.start.json")); err == nil {
+		var env struct {
+			CPUModel         string `json:"cpu_model"`
+			MemoryTotalBytes *int64 `json:"memory_total_bytes"`
+			GPU              string `json:"gpu"`
+			RAMLabel         string `json:"ram_label"`
+		}
+		if json.Unmarshal(raw, &env) == nil {
+			return env.CPUModel, env.MemoryTotalBytes, env.GPU, env.RAMLabel, buildVerified
+		}
+	}
+	if envLines, _, err := readJSONLLines(filepath.Join(runDir, "environment.jsonl")); err == nil && len(envLines) > 0 {
+		var env struct {
+			CPUModel         string `json:"cpu_model"`
+			MemoryTotalBytes *int64 `json:"memory_total_bytes"`
+			Payload          *struct {
+				CPUModel         string `json:"cpu_model"`
+				MemoryTotalBytes *int64 `json:"memory_total_bytes"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(envLines[0], &env) == nil {
+			if env.CPUModel != "" || env.MemoryTotalBytes != nil {
+				return env.CPUModel, env.MemoryTotalBytes, "", "", buildVerified
+			}
+			if env.Payload != nil {
+				return env.Payload.CPUModel, env.Payload.MemoryTotalBytes, "", "", buildVerified
+			}
+		}
+	}
+	return cpu, mem, gpu, ram, buildVerified
+}

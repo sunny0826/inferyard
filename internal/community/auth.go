@@ -3,15 +3,10 @@ package community
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,7 +20,7 @@ const (
 	DefaultWebsiteURL             = "https://local-ai.guoxudong.io"
 )
 
-// Credentials matches the shared auth.json format read and written by the Python CLI.
+// Credentials matches the shared auth.json format read and written by CLI and Studio.
 type Credentials struct {
 	SchemaVersion int    `json:"schema_version"`
 	SupabaseURL   string `json:"supabase_url,omitempty"`
@@ -44,6 +39,55 @@ type AuthStatus struct {
 	GitHubLogin   string `json:"github_login,omitempty"`
 	AvatarURL     string `json:"avatar_url,omitempty"`
 	WorkspaceURL  string `json:"workspace_url"`
+}
+
+// CLIAuthStatusResult matches Python CLI `auth status` JSON output exactly.
+type CLIAuthStatusResult struct {
+	Authenticated   bool   `json:"authenticated"`
+	UserID          string `json:"user_id,omitempty"`
+	GitHubLogin     string `json:"github_login,omitempty"`
+	AvatarURL       string `json:"avatar_url,omitempty"`
+	UpdatedAt       string `json:"updated_at,omitempty"`
+	CredentialsPath string `json:"credentials_path"`
+	WorkspaceURL    string `json:"workspace_url,omitempty"`
+}
+
+// MarshalJSON ensures unauthenticated output emits only authenticated and credentials_path,
+// while authenticated output emits all seven keys even when optional strings are empty.
+func (r CLIAuthStatusResult) MarshalJSON() ([]byte, error) {
+	if !r.Authenticated {
+		return json.Marshal(struct {
+			Authenticated   bool   `json:"authenticated"`
+			CredentialsPath string `json:"credentials_path"`
+		}{
+			Authenticated:   false,
+			CredentialsPath: r.CredentialsPath,
+		})
+	}
+	return json.Marshal(struct {
+		Authenticated   bool   `json:"authenticated"`
+		UserID          string `json:"user_id"`
+		GitHubLogin     string `json:"github_login"`
+		AvatarURL       string `json:"avatar_url"`
+		UpdatedAt       string `json:"updated_at"`
+		CredentialsPath string `json:"credentials_path"`
+		WorkspaceURL    string `json:"workspace_url"`
+	}{
+		Authenticated:   true,
+		UserID:          r.UserID,
+		GitHubLogin:     r.GitHubLogin,
+		AvatarURL:       r.AvatarURL,
+		UpdatedAt:       r.UpdatedAt,
+		CredentialsPath: r.CredentialsPath,
+		WorkspaceURL:    r.WorkspaceURL,
+	})
+}
+
+// LogoutResult matches Python CLI `auth logout` JSON output exactly.
+type LogoutResult struct {
+	Authenticated   bool   `json:"authenticated"`
+	Removed         bool   `json:"removed"`
+	CredentialsPath string `json:"credentials_path"`
 }
 
 func SupabaseURL() string {
@@ -137,6 +181,7 @@ func writeCredsAtomic(path string, c Credentials) error {
 	return nil
 }
 
+// CurrentStatus returns the Studio auth status view under the cross-process lock.
 func CurrentStatus() AuthStatus {
 	out := AuthStatus{WorkspaceURL: WebsiteURL() + "/me"}
 	path := AuthCredentialsPath()
@@ -154,14 +199,61 @@ func CurrentStatus() AuthStatus {
 	return out
 }
 
-func Logout() error {
+// CLIAuthStatus returns the CLI auth status payload matching Python auth.py:auth_status().
+func CLIAuthStatus() CLIAuthStatusResult {
 	path := AuthCredentialsPath()
-	return withCredentialsLock(path, func() error {
+	out := CLIAuthStatusResult{
+		Authenticated:   false,
+		CredentialsPath: path,
+	}
+	_ = withCredentialsLock(path, func() error {
+		c, err := readCredsUnlocked(path)
+		if err != nil || c == nil {
+			return nil
+		}
+		out.Authenticated = true
+		out.UserID = c.UserID
+		out.GitHubLogin = c.GitHubLogin
+		out.AvatarURL = c.AvatarURL
+		out.UpdatedAt = c.UpdatedAt
+		out.WorkspaceURL = WebsiteURL() + "/me"
+		return nil
+	})
+	return out
+}
+
+// Logout removes stored shared credentials under the cross-process lock.
+func Logout() error {
+	_, err := LogoutWithResult()
+	return err
+}
+
+// LogoutWithResult removes stored shared credentials and reports whether a file was removed.
+func LogoutWithResult() (LogoutResult, error) {
+	path := AuthCredentialsPath()
+	res := LogoutResult{
+		Authenticated:   false,
+		Removed:         false,
+		CredentialsPath: path,
+	}
+	err := withCredentialsLock(path, func() error {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				return nil
+			}
+			return statErr
+		}
+		if info.IsDir() {
+			return nil
+		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		res.Removed = true
 		return nil
 	})
+	return res, err
 }
 
 func httpJSON(ctx context.Context, client *http.Client, method, endpoint string, headers map[string]string, payload any) (int, []byte, error) {
@@ -192,6 +284,11 @@ func httpJSON(ctx context.Context, client *http.Client, method, endpoint string,
 	return resp.StatusCode, out, err
 }
 
+type supabaseIdentity struct {
+	Provider     string         `json:"provider"`
+	IdentityData map[string]any `json:"identity_data"`
+}
+
 func fetchGitHubUser(ctx context.Context, client *http.Client, accessToken string) (string, string, string, error) {
 	status, raw, err := httpJSON(ctx, client, http.MethodGet, SupabaseURL()+"/auth/v1/user", map[string]string{
 		"apikey":        SupabasePublishableKey(),
@@ -201,12 +298,9 @@ func fetchGitHubUser(ctx context.Context, client *http.Client, accessToken strin
 		return "", "", "", fmt.Errorf("supabase_user_fetch_failed: status=%d err=%v", status, err)
 	}
 	var doc struct {
-		ID         string `json:"id"`
-		Identities []struct {
-			Provider     string         `json:"provider"`
-			IdentityData map[string]any `json:"identity_data"`
-		} `json:"identities"`
-		UserMetadata map[string]any `json:"user_metadata"`
+		ID           string             `json:"id"`
+		Identities   []supabaseIdentity `json:"identities"`
+		UserMetadata map[string]any     `json:"user_metadata"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil || doc.ID == "" {
 		return "", "", "", fmt.Errorf("invalid_supabase_user_payload")
@@ -215,15 +309,14 @@ func fetchGitHubUser(ctx context.Context, client *http.Client, accessToken strin
 	return doc.ID, login, avatar, nil
 }
 
-func extractGitHubIdentity(identities []struct {
-	Provider     string         `json:"provider"`
-	IdentityData map[string]any `json:"identity_data"`
-}, meta map[string]any) (string, string) {
+func extractGitHubIdentity(identities []supabaseIdentity, meta map[string]any) (string, string) {
 	for _, item := range identities {
 		if item.Provider == "github" && item.IdentityData != nil {
 			login := firstNonEmptyString(item.IdentityData, "user_name", "preferred_username")
 			avatar := firstNonEmptyString(item.IdentityData, "avatar_url")
-			return login, avatar
+			if login != "" {
+				return login, avatar
+			}
 		}
 	}
 	return firstNonEmptyString(meta, "user_name", "preferred_username"), firstNonEmptyString(meta, "avatar_url")
@@ -236,168 +329,6 @@ func firstNonEmptyString(m map[string]any, keys ...string) string {
 		}
 	}
 	return ""
-}
-
-func pkcePair() (string, string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", "", err
-	}
-	verifier := base64.RawURLEncoding.EncodeToString(b)
-	sum := sha256.Sum256([]byte(verifier))
-	return verifier, base64.RawURLEncoding.EncodeToString(sum[:]), nil
-}
-
-// PendingGitHubLogin represents an active loopback PKCE listener ready for browser launch.
-type PendingGitHubLogin struct {
-	AuthURL  string
-	verifier string
-	srv      *http.Server
-	codeCh   chan string
-	errCh    chan error
-}
-
-// StartGitHubLogin binds a loopback callback server synchronously so callers can open AuthURL on the UI thread.
-func StartGitHubLogin() (*PendingGitHubLogin, error) {
-	verifier, challenge, err := pkcePair()
-	if err != nil {
-		return nil, err
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	redirectURI := fmt.Sprintf("http://127.0.0.1:%d/auth/callback", port)
-	authURL := fmt.Sprintf("%s/auth/v1/authorize?provider=github&redirect_to=%s&code_challenge=%s&code_challenge_method=s256",
-		SupabaseURL(), url.QueryEscape(redirectURI), url.QueryEscape(challenge))
-
-	codeCh := make(chan string, 1)
-	errCh := make(chan error, 1)
-	srv := &http.Server{Handler: loopbackCallbackHandler(codeCh, errCh)}
-	go func() { _ = srv.Serve(ln) }()
-	return &PendingGitHubLogin{
-		AuthURL:  authURL,
-		verifier: verifier,
-		srv:      srv,
-		codeCh:   codeCh,
-		errCh:    errCh,
-	}, nil
-}
-
-// Close shuts down the loopback OAuth server.
-func (p *PendingGitHubLogin) Close() {
-	if p == nil || p.srv == nil {
-		return
-	}
-	shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = p.srv.Shutdown(shutCtx)
-}
-
-// Wait blocks until the loopback callback completes, exchanges the PKCE code, and persists credentials.
-func (p *PendingGitHubLogin) Wait(ctx context.Context, client *http.Client) (AuthStatus, error) {
-	defer p.Close()
-	var code string
-	select {
-	case c := <-p.codeCh:
-		code = c
-	case e := <-p.errCh:
-		return AuthStatus{}, e
-	case <-ctx.Done():
-		return AuthStatus{}, ctx.Err()
-	}
-	return exchangePKCEAndStore(ctx, client, code, p.verifier)
-}
-
-func exchangePKCEAndStore(ctx context.Context, client *http.Client, code, verifier string) (AuthStatus, error) {
-	status, raw, err := httpJSON(ctx, client, http.MethodPost, SupabaseURL()+"/auth/v1/token?grant_type=pkce", map[string]string{
-		"apikey":       SupabasePublishableKey(),
-		"Content-Type": "application/json",
-	}, map[string]string{"auth_code": code, "code_verifier": verifier})
-	if err != nil || status != http.StatusOK {
-		return AuthStatus{}, fmt.Errorf("pkce_exchange_failed: status=%d err=%v", status, err)
-	}
-	var tr struct {
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-	}
-	if err := json.Unmarshal(raw, &tr); err != nil || tr.AccessToken == "" || tr.RefreshToken == "" {
-		return AuthStatus{}, fmt.Errorf("invalid_token_response")
-	}
-	uid, login, avatar, err := fetchGitHubUser(ctx, client, tr.AccessToken)
-	if err != nil {
-		return AuthStatus{}, err
-	}
-	creds := Credentials{
-		SchemaVersion: 1,
-		SupabaseURL:   SupabaseURL(),
-		AccessToken:   tr.AccessToken,
-		RefreshToken:  tr.RefreshToken,
-		UserID:        uid,
-		GitHubLogin:   login,
-		AvatarURL:     avatar,
-		UpdatedAt:     time.Now().UTC().Format(time.RFC3339Nano),
-	}
-	path := AuthCredentialsPath()
-	if err := withCredentialsLock(path, func() error { return writeCredsAtomic(path, creds) }); err != nil {
-		return AuthStatus{}, err
-	}
-	return AuthStatus{
-		Authenticated: true, UserID: uid, GitHubLogin: login,
-		AvatarURL: avatar, WorkspaceURL: WebsiteURL() + "/me",
-	}, nil
-}
-
-// LoginWithGitHub runs Loopback PKCE against Supabase Auth and stores shared credentials.
-func LoginWithGitHub(ctx context.Context, openBrowser func(string) error, client *http.Client) (AuthStatus, error) {
-	pending, err := StartGitHubLogin()
-	if err != nil {
-		return AuthStatus{}, err
-	}
-	if openBrowser != nil {
-		if err := openBrowser(pending.AuthURL); err != nil {
-			pending.Close()
-			return AuthStatus{}, err
-		}
-	}
-	return pending.Wait(ctx, client)
-}
-
-func loopbackCallbackHandler(codeCh chan<- string, errCh chan<- error) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/auth/callback" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		acceptLang := r.Header.Get("Accept-Language")
-		if e := r.URL.Query().Get("error"); e != "" {
-			desc := r.URL.Query().Get("error_description")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(renderOAuthCallbackPage(acceptLang, false, "", strings.TrimSpace(e+" "+desc))))
-			select {
-			case errCh <- fmt.Errorf("oauth_callback_error: %s %s", e, desc):
-			default:
-			}
-			return
-		}
-		code := r.URL.Query().Get("code")
-		if code == "" {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(renderOAuthCallbackPage(acceptLang, false, "", "missing_oauth_code")))
-			select {
-			case errCh <- fmt.Errorf("missing_oauth_code"):
-			default:
-			}
-			return
-		}
-		_, _ = w.Write([]byte(renderOAuthCallbackPage(acceptLang, true, WebsiteURL()+"/me", "")))
-		select {
-		case codeCh <- code:
-		default:
-		}
-	})
 }
 
 // RefreshToken re-reads, refreshes, and atomically persists shared credentials under file lock.

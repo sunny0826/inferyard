@@ -3,12 +3,17 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
+	"inferyard/internal/contracts/schemas"
 	_ "inferyard/internal/embedded"
 )
 
-var version = "0.0.49"
+var (
+	version       = "0.0.49"
+	installSource = "release"
+)
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -16,15 +21,67 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		_, _ = fmt.Fprintln(os.Stdout, "inferyard (Go core W0 foundation)")
-		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard [--version]")
-		return 0
+		printUsage()
+		return exitOK
 	}
-	if args[0] == "--version" || args[0] == "-V" || args[0] == "version" {
+	switch args[0] {
+	case "--version", "-V", "version":
 		v := strings.TrimPrefix(strings.TrimSpace(version), "v")
-		_, _ = fmt.Fprintf(os.Stdout, "inferyard %s\n", v)
-		return 0
+		_, _ = fmt.Fprintf(os.Stdout, "inferyard %s source=%s\n", v, installSource)
+		return exitOK
+	case "--versions":
+		v := strings.TrimPrefix(strings.TrimSpace(version), "v")
+		payload := map[string]any{
+			"tool_version":              v,
+			"source":                    installSource,
+			"schema_version":            3,
+			"supported_schema_versions": []int{3},
+			"runtime":                   "go",
+			"go_version":                runtime.Version(),
+			"os":                        runtime.GOOS,
+			"arch":                      runtime.GOARCH,
+		}
+		if err := writeJSONLine(os.Stdout, payload); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "encode versions: %v\n", err)
+			return exitError
+		}
+		return exitOK
+	case "--schema":
+		return runSchema(args[1:])
+	case "bundles":
+		return runBundles(args[1:])
+	case "catalogue":
+		return runCatalogue(args[1:])
+	case "catalog":
+		return runCatalog(args[1:])
+	case "auth":
+		return runAuth(args[1:])
+	case "submit":
+		return runSubmit(args[1:])
+	default:
+		if strings.HasPrefix(args[0], "--schema=") {
+			return runSchema([]string{strings.TrimPrefix(args[0], "--schema=")})
+		}
+		return emitArgumentError(args[0], "unsupported command: "+args[0])
 	}
-	_, _ = fmt.Fprintf(os.Stderr, "unsupported command: %s\n", args[0])
-	return 2
+}
+
+func runSchema(args []string) int {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+		return emitArgumentError("--schema", "expected exactly one schema name")
+	}
+	raw, err := schemas.RawBytes(strings.TrimSpace(args[0]))
+	if err != nil {
+		return emitArgumentError("--schema", err.Error())
+	}
+	if _, err := os.Stdout.Write(raw); err != nil {
+		return emitIOError("--schema", err)
+	}
+	return exitOK
+}
+
+func printUsage() {
+	_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)")
+	_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard [--version | --versions | --schema <name> | <command> ...]")
+	_, _ = fmt.Fprintln(os.Stdout, "commands: bundles, catalogue, catalog, auth, submit")
 }

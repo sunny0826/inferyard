@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/studio/internal/catalog"
+	"inferyard/internal/catalog"
 )
 
 func TestStudioBackgroundCatalogHotRefreshWithoutCLI(t *testing.T) {
@@ -36,6 +36,12 @@ func TestStudioBackgroundCatalogHotRefreshWithoutCLI(t *testing.T) {
 	newFam := envB.Catalog.Models[0]
 	newFam.ID = "phase1-remote-only-model"
 	newFam.Title = "Phase 1 Remote Only Model"
+	clonedArts := make([]catalog.RawArtifact, len(newFam.Artifacts))
+	copy(clonedArts, newFam.Artifacts)
+	for i := range clonedArts {
+		clonedArts[i].ID = "phase1-remote-only-" + clonedArts[i].ID
+	}
+	newFam.Artifacts = clonedArts
 	envB.Catalog.Models = append(envB.Catalog.Models, newFam)
 	rawB, err := json.Marshal(envB)
 	if err != nil {
