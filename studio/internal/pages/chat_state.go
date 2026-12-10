@@ -371,7 +371,7 @@ func (s *viewState) applyChatSnapshot(snap core.ChatSnapshot) {
 	s.chat.streamingSessionID = snap.StreamingSessionID
 	s.chat.streamingMsgID = snap.StreamingMessageID
 	s.reconcileActiveChatSession()
-	pinned := s.chat.autoFollow || !wasStreaming || s.chat.scroll.MaxY <= 72 || (s.chat.scroll.MaxY-s.chat.scroll.Y) <= 72
+	pinned := s.chat.autoFollow || !wasStreaming || (!wasActiveStreaming && (s.chat.scroll.MaxY <= 4 || s.chat.scroll.MaxY-s.chat.scroll.Y <= 4))
 	if (s.chatActiveSessionStreaming() || wasActiveStreaming) && pinned {
 		s.chat.autoFollow = true
 		s.chat.followSettleUntil = time.Time{}

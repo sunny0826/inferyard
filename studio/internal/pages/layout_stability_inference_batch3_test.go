@@ -184,6 +184,10 @@ func TestBatch3OverviewHardwareBadgeAndSpotlightSkeletonStability(t *testing.T) 
 		})
 		tt.Frame()
 		yPick := below.Y
+		if b, ok := tt.Access(l10n.T(loc, "overview.hw.ready_to_pick")); !ok || b.Bounds.H < 20 {
+			restore()
+			t.Fatalf("%s expected settled soft pill badge height >= 20, got ok=%v bounds=%+v", loc, ok, b.Bounds)
+		}
 		s.device.Refreshing = true
 		tt.Frame()
 		yDetect := below.Y

@@ -191,13 +191,13 @@ func (s *viewState) resetChatFollowOnSessionSwitch() {
 
 func (s *viewState) updateChatAutoFollowOnScroll(activeStreaming bool) (maxYChanged bool) {
 	curY, curMaxY := s.chat.scroll.Y, s.chat.scroll.MaxY
-	userScrolledUp := curY < s.chat.lastScrollY-4 && curMaxY-curY > 72
+	userScrolledUp := curY < s.chat.lastScrollY-1 && curY < curMaxY-1
 	if userScrolledUp {
 		s.chat.autoFollow = false
 		s.chat.followSettleUntil = time.Time{}
 	}
-	nearBottom := curMaxY <= 72 || (curMaxY-curY) <= 72
-	if activeStreaming && nearBottom && !userScrolledUp {
+	scrolledBackToBottom := curY > s.chat.lastScrollY+1 && curMaxY-curY <= 4
+	if activeStreaming && scrolledBackToBottom {
 		s.chat.autoFollow = true
 	}
 	maxYChanged = curMaxY != s.chat.lastScrollMaxY

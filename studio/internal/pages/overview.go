@@ -147,7 +147,8 @@ func (s *viewState) resolveOverviewHardwareStripInfo(c *ui.Context, isRemote boo
 
 func overviewHardwareStatusMinWidth(c *ui.Context) float32 {
 	t := tokens(c)
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+t.Density.Tight,
+	chrome := max(12+t.Density.Tight, t.Density.Row*2+2)
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), chrome,
 		tr(c, "nodes.lib.hw_cached"),
 		tr(c, "library.hw.ready"),
 		tr(c, "downloads.starter.badge.detecting"),
@@ -170,10 +171,14 @@ func (s *viewState) renderOverviewHardwareStripRow(c *ui.Context, isRemote bool,
 		hwCol.Children(func() {
 			hWrap(c, t.Density.Row, func() {
 				truncTextMiddle(c, info.title, t.Type.Body, 700, t.Color.FgPrimary, true).Shrink(1)
-				statusBadgeEl := adaptiveStatusBadge(c, info.statusText, info.statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: info.refreshing}, tightHw)
+				statusStyle := pick(info.refreshing, badgeDot, badgeSoft)
+				slot := ui.Row(c).Shrink(0).AlignItems(ui.Center).MinHeight(badgeRowMinHeight(c))
 				if !tightHw {
-					statusBadgeEl.MinWidth(hwBadgeMinW)
+					slot.MinWidth(hwBadgeMinW)
 				}
+				slot.Children(func() {
+					adaptiveStatusBadge(c, info.statusText, info.statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: info.refreshing}, tightHw).AlignSelf(ui.Center)
+				})
 			}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
 			subEl := ui.Text(c, info.subText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).MaxLines(2)
 			studioTooltipIfTruncated(c, subEl, info.subText, info.subText, t.Type.Caption, false)
