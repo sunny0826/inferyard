@@ -40,18 +40,13 @@ func TestPrepareSweepAvoidsDoubleDeviceCheckAndReusesRecentSnapshot(t *testing.T
 		}, nil
 	})
 	t.Cleanup(restoreDevice)
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
-			return mockAssetScanExec(
-				[]inferyard.ScannedModel{{Path: modelFile, Name: "m.gguf", Format: "gguf", SizeBytes: ptr(4 * gib), Architecture: ptr("llama"), ContextLength: ptr(int64(32768)), Available: true}},
-				[]inferyard.ScannedEngine{{Path: engineBin, ModifiedNs: 1, Family: "llama-cpp", Version: "b9999"}},
-			), nil
-		}
-		return inferyard.Execution{ExitCode: 1}, nil
-	})
+	t.Cleanup(SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
+		return mockAssetScanExecution(
+			[]inferyard.ScannedModel{{Path: modelFile, Name: "m.gguf", Format: "gguf", SizeBytes: ptr(4 * gib), Architecture: ptr("llama"), ContextLength: ptr(int64(32768)), Available: true}},
+			[]inferyard.ScannedEngine{{Path: engineBin, ModifiedNs: 1, Family: "llama-cpp", Version: "b9999"}},
+		), nil
+	}))
+	s := testService(t, assetTestExec)
 	configureTestService(s, ws, "")
 	s.RefreshAssets()
 	wait(t, func() bool {

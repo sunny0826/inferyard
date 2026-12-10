@@ -82,12 +82,6 @@ func setupEnvTestService(t *testing.T, initialVer string, withWorkspace bool) (*
 				mustWriteFile(t, filepath.Join(outDir, "preparation.json"), []byte(`{"kind":"community_init.v1","schema_version":3}`), 0o644)
 				return inferyard.Execution{Stdout: []byte(`{"ok":true}`)}, nil
 			}
-			if len(args) >= 1 && args[0] == "device-check" {
-				return inferyard.Execution{Stdout: []byte(`{"command":"device-check","status":"complete","completeness":"complete","details":{"kind":"device_preflight.v1","hardware":{"cpu":"Apple M4"},"models":[],"recommendation":{},"platform_capabilities":{}}}`)}, nil
-			}
-			if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
-				return inferyard.Execution{Stdout: []byte(`{"command":"assets scan","status":"scanned","completeness":"complete","details":{"definition":"` + inferyard.AssetScanDefinition + `","model_requests_sent":0,"roots":[],"models":[],"engines":[]}}`)}, nil
-			}
 			return inferyard.Execution{Stdout: []byte(`{"ok":true}`)}, nil
 		},
 	})

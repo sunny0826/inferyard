@@ -203,6 +203,27 @@ func canonicalPath(raw string) string {
 	return abs
 }
 
+// preserveLinkPath mirrors Python request.py Path(raw).absolute() for
+// _PRESERVE_LINK_COMMANDS without resolving symlinks or trimming whitespace.
+func preserveLinkPath(raw string) (string, error) {
+	return evidence.AbsolutePreserveLinks(raw)
+}
+
+func preserveLinkPaths(raws []string) ([]string, error) {
+	if len(raws) == 0 {
+		return nil, nil
+	}
+	out := make([]string, len(raws))
+	for i, raw := range raws {
+		abs, err := evidence.AbsolutePreserveLinks(raw)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = abs
+	}
+	return out, nil
+}
+
 func handleContractOrIOError(cmd string, err error) int {
 	var uf *evidence.UnsupportedFormatError
 	if errors.As(err, &uf) {

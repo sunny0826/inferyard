@@ -4,15 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/inferyard"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 )
+
+var discoverServices = platforms.DiscoverServices
+
+func SetTestDiscoverServices(fn func(context.Context) (*platforms.ServiceDiscoveryExecution, error)) func() {
+	prev := discoverServices
+	discoverServices = fn
+	return func() { discoverServices = prev }
+}
 
 func scanTOMLFields(raw []byte, rejectDupKeys ...string) (map[string]json.RawMessage, error) {
 	fields := map[string]json.RawMessage{}
@@ -174,37 +182,35 @@ func readFrozenReasoning(runDir string) string {
 	return ""
 }
 
-func (s *Service) Discover(ctx context.Context) (inferyard.ServiceDiscovery, *ApiError) {
-	p := s.probe(s.userSettings())
-	if p.Status != "ok" {
-		return inferyard.ServiceDiscovery{}, cliProbeError(p)
-	}
-	out, err := s.exec(ctx, *p.Path, "service", "discover")
+func parseServiceDiscoveryExecution(execRes *platforms.ServiceDiscoveryExecution) (inferyard.ServiceDiscovery, *ApiError) {
+	raw, err := commandEnvelope("service discover", execRes.Status, execRes.Completeness, execRes.Limitations, execRes.Details)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
-			return inferyard.ServiceDiscovery{}, Err("cli_outdated")
-		}
-		return inferyard.ServiceDiscovery{}, Err("service_discovery_error")
+		return inferyard.ServiceDiscovery{}, Err("service_discovery_invalid_response")
 	}
-	if out.ExitCode == 2 && !isServiceDiscoverHeader(out.Stdout) {
-		return inferyard.ServiceDiscovery{}, Err("cli_outdated")
-	}
-	result, err := inferyard.ParseServiceDiscovery(out.Stdout, out.ExitCode)
+	result, err := inferyard.ParseServiceDiscovery(raw, execRes.ExitCode)
 	if err != nil {
 		return inferyard.ServiceDiscovery{}, Err("service_discovery_invalid_response")
 	}
 	result.Services = filterExcludedDiscoveredServices(result.Services)
-	if apiErr := discoverExitError(out.ExitCode, result.Limitations); apiErr != nil {
+	if apiErr := discoverExitError(execRes.ExitCode, result.Limitations); apiErr != nil {
 		return result, apiErr
 	}
 	return result, nil
 }
 
-func isServiceDiscoverHeader(stdout []byte) bool {
-	var header struct {
-		Command string `json:"command"`
+func (s *Service) Discover(ctx context.Context) (inferyard.ServiceDiscovery, *ApiError) {
+	ctx = normalizeProgressCtx(ctx)
+	if ctx.Err() != nil {
+		return inferyard.ServiceDiscovery{}, Err("cancelled")
 	}
-	return json.Unmarshal(stdout, &header) == nil && header.Command == "service discover"
+	execRes, err := discoverServices(ctx)
+	if isContextCancelled(ctx, err) {
+		return inferyard.ServiceDiscovery{}, Err("cancelled")
+	}
+	if err != nil || execRes == nil {
+		return inferyard.ServiceDiscovery{}, Err("service_discovery_error")
+	}
+	return parseServiceDiscoveryExecution(execRes)
 }
 
 func discoverExitError(exitCode int, limitations []string) *ApiError {

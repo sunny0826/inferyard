@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 	"os/exec"
@@ -24,6 +25,15 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 			"assets": []map[string]any{{"name": "llama-prism-b12232-bin-macos-arm64.tar.gz", "browser_download_url": prismURL, "size": 1024}},
 		},
 	})
+	t.Cleanup(SetTestCheckEngine(func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
+		return &engines.CheckExecution{
+			ExitCode: inferyard.ExitComplete, Status: "checked", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"eligible": true, "reason": nil, "reported_version": "12232", "expected_release": "prism-b12232-f702476",
+				"modes": map[string]any{"cpu": true, "metal": true}, "mode": nil,
+			},
+		}, nil
+	}))
 	mockExec := func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
@@ -32,9 +42,6 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 			newBin := filepath.Join(argValue(args, "--out"), "llama-server")
 			mustWriteFile(t, newBin, []byte("#!/bin/sh\n"), 0o755)
 			return cliJSONExec(inferyard.ExitComplete, "engine prepare", "complete", "complete", nil, map[string]any{"engine": newBin, "bytes": 1024, "sha256": strings.Repeat("b", 64)}), nil
-		}
-		if len(args) >= 2 && args[0] == "engine" && args[1] == "check" {
-			return cliJSONExec(inferyard.ExitComplete, "engine check", "checked", "complete", nil, map[string]any{"eligible": true, "reported_version": "12232", "expected_release": "prism-b12232-f702476", "mode": "metal"}), nil
 		}
 		return assetTestExec(context.Background(), "", args...)
 	}

@@ -2,18 +2,27 @@ package core
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
-	"errors"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
 )
+
+var scanAssets = platforms.ScanAssets
+
+func SetTestScanAssets(fn func(context.Context, platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error)) func() {
+	prev := scanAssets
+	scanAssets = fn
+	return func() { scanAssets = prev }
+}
 
 type AssetsState struct {
 	Snapshot         json.RawMessage      `json:"snapshot"`
@@ -25,58 +34,79 @@ type AssetsState struct {
 
 func (s *Service) Assets() AssetsState { s.mu.Lock(); defer s.mu.Unlock(); return clone(s.assets) }
 
+func assetScanExitError(execRes *platforms.AssetScanExecution) *ApiError {
+	code := "cli_error"
+	if execRes.ExitCode == inferyard.ExitBlocked {
+		code = "cli_blocked"
+	}
+	e := Err(code)
+	if len(execRes.Limitations) > 0 {
+		e.Limitations = append([]string(nil), execRes.Limitations...)
+	} else if reason := strings.TrimSpace(execRes.ErrReason); reason != "" {
+		e.Limitations = []string{reason}
+	}
+	return e
+}
+
+func parseAssetRefreshResult(execRes *platforms.AssetScanExecution) (json.RawMessage, *inferyard.AssetScan, *ApiError) {
+	if execRes.ExitCode == inferyard.ExitCancelled {
+		return nil, nil, Err("cancelled")
+	}
+	if execRes.ExitCode != 0 {
+		return nil, nil, assetScanExitError(execRes)
+	}
+	if execRes.Details == nil {
+		return nil, nil, Err("internal_error")
+	}
+	raw, err := canonicaljson.MarshalCompact(execRes.Details)
+	if err != nil {
+		return nil, nil, Err("internal_error")
+	}
+	scan, err := inferyard.ParseAssetScan(raw)
+	if err != nil {
+		return nil, nil, Err("internal_error")
+	}
+	return raw, &scan, nil
+}
+
+func runAssetRefresh(
+	ctx context.Context,
+	roots []string,
+	fn func(context.Context, platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error),
+) (json.RawMessage, *inferyard.AssetScan, *ApiError) {
+	ctx = normalizeProgressCtx(ctx)
+	if ctx.Err() != nil {
+		return nil, nil, Err("cancelled")
+	}
+	execRes, err := fn(ctx, platforms.ScanAssetsOptions{ModelsRoots: roots})
+	if isContextCancelled(ctx, err) {
+		return nil, nil, Err("cancelled")
+	}
+	if err != nil || execRes == nil {
+		return nil, nil, Err("internal_error")
+	}
+	return parseAssetRefreshResult(execRes)
+}
+
 func (s *Service) RefreshAssets() *ApiError {
 	s.mu.Lock()
-	u, roots, ok, apiErr := s.beginRefreshLocked(&s.assets.AssetsRefreshing)
+	_, roots, ok, apiErr := s.beginRefreshLocked(&s.assets.AssetsRefreshing)
 	if !ok {
 		s.mu.Unlock()
 		return apiErr
 	}
-	gen := s.assetsGen
+	gen, ctx, fn := s.assetsGen, s.ctx, scanAssets
 	s.mu.Unlock()
 	go func() {
 		defer s.postSetupWG.Done()
-		p := s.probe(u)
-		var failure *ApiError
-		var snapshot json.RawMessage
-		var parsed *inferyard.AssetScan
-		outdated := false
-		switch p.Status {
-		case "outdated":
-			outdated = true
-		case "ok":
-			out, e := s.exec(s.ctx, *p.Path, append([]string{"assets", "scan"}, modelsRootCLIArgs(roots)...)...)
-			if e != nil {
-				if errors.Is(e, os.ErrNotExist) || errors.Is(e, exec.ErrNotFound) {
-					outdated = true
-				} else {
-					failure = Err("internal_error")
-				}
-			} else if out.ExitCode != 0 && out.ExitCode != inferyard.ExitBlocked {
-				failure = cmp.Or(exitError(out, nil), Err("cli_error"))
-			} else if r, parseErr := inferyard.Parse(out.Stdout); parseErr != nil || r.Command != "assets scan" {
-				outdated = true
-			} else if scan, scanErr := inferyard.ParseAssetScan(r.Details); scanErr != nil {
-				if out.ExitCode == inferyard.ExitBlocked {
-					outdated = true
-				} else {
-					failure = Err("internal_error")
-				}
-			} else {
-				snapshot, parsed = r.Details, &scan
-			}
-		default:
-			failure = Err("cli_unavailable")
-		}
+		snapshot, parsed, failure := runAssetRefresh(ctx, roots, fn)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if gen != s.assetsGen {
 			return
 		}
 		s.assets.AssetsRefreshing = false
-		if outdated {
-			s.assets.Snapshot, s.assets.Parsed, s.assets.CapturedAt, s.assets.AssetsError = nil, nil, nil, Err("cli_outdated")
-		} else if failure == nil {
+		if failure == nil {
 			s.assets.Snapshot, s.assets.Parsed, s.assets.CapturedAt, s.assets.AssetsError = snapshot, parsed, ptr(now()), nil
 		} else {
 			s.assets.AssetsError = failure

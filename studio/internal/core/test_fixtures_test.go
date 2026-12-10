@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"inferyard/internal/engines"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
 	"os"
@@ -137,7 +138,7 @@ func cliJSONExec(code int, cmd, status, completeness string, lims []string, deta
 	return inferyard.Execution{ExitCode: code, Stdout: raw}
 }
 
-func mockEngineCheckExec(family string, extra map[string]any) inferyard.Execution {
+func mockEngineCheckExecution(family string, extra map[string]any) *engines.CheckExecution {
 	details := map[string]any{
 		"definition": "local-engine-check.v2", "eligible": true, "reason": nil, "family": family,
 		"declaration_sha256":  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -147,46 +148,35 @@ func mockEngineCheckExec(family string, extra map[string]any) inferyard.Executio
 	for k, v := range extra {
 		details[k] = v
 	}
-	return cliJSONExec(0, "engine check", "checked", "complete", nil, details)
+	return &engines.CheckExecution{
+		ExitCode: 0, Status: "checked", Completeness: "complete", Limitations: []string{}, Details: details,
+	}
 }
 
-func mockAssetScanExec(models []inferyard.ScannedModel, engines []inferyard.ScannedEngine) inferyard.Execution {
+func mockAssetScanExecution(models []inferyard.ScannedModel, engs []inferyard.ScannedEngine) *platforms.AssetScanExecution {
 	if models == nil {
 		models = []inferyard.ScannedModel{}
 	}
-	if engines == nil {
-		engines = []inferyard.ScannedEngine{}
+	if engs == nil {
+		engs = []inferyard.ScannedEngine{}
 	}
-	return cliJSONExec(0, "assets scan", "scanned", "complete", nil, inferyard.AssetScan{
-		Definition: inferyard.AssetScanDefinition, Models: models, Engines: engines,
+	raw, _ := json.Marshal(inferyard.AssetScan{
+		Definition: inferyard.AssetScanDefinition, Models: models, Engines: engs,
 	})
-}
-
-func assetTestExecFor(models *[]inferyard.ScannedModel) Executor {
-	return func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
-			list := []inferyard.ScannedModel{}
-			if models != nil {
-				for _, m := range *models {
-					if _, err := os.Stat(m.Path); err == nil {
-						list = append(list, m)
-					}
-				}
-			}
-			return mockAssetScanExec(list, nil), nil
-		}
-		if len(args) > 0 && args[0] == "device-check" {
-			return inferyard.Execution{Stdout: []byte(`{"command":"device-check","status":"inspected","completeness":"complete","limitations":[],"details":{"kind":"device_preflight.v1","hardware":{},"models":[],"recommendation":{},"platform_capabilities":{}}}`)}, nil
-		}
-		return inferyard.Execution{}, nil
+	var details map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	_ = dec.Decode(&details)
+	return &platforms.AssetScanExecution{
+		ExitCode: 0, Status: "scanned", Completeness: "complete", Limitations: []string{}, Details: details,
 	}
 }
 
-func assetTestExec(ctx context.Context, bin string, args ...string) (inferyard.Execution, error) {
-	return assetTestExecFor(nil)(ctx, bin, args...)
+func assetTestExec(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
+	if v, ok := cliVersionReply(args); ok {
+		return v, nil
+	}
+	return inferyard.Execution{}, nil
 }
 
 func writeTestInstallation(t *testing.T, dir, family string, extra map[string]any) string {
@@ -315,7 +305,9 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 		Engines: []inferyard.ScannedEngine{{Path: engineBin, ModifiedNs: time.Now().UnixNano()}},
 	}
 	scanDetails, _ := json.Marshal(scanPayload)
-	scanResult := cliJSONExec(0, "assets scan", "scanned", "complete", nil, json.RawMessage(scanDetails)).Stdout
+	t.Cleanup(SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
+		return mockAssetScanExecution(scannedModels, scanPayload.Engines), nil
+	}))
 
 	if len(cfg.hwSnapshot) > 0 {
 		var doc map[string]any
@@ -341,9 +333,6 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 			}
 			if out, ok := cliVersionReply(args); ok {
 				return out, nil
-			}
-			if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
-				return inferyard.Execution{ExitCode: 0, Stdout: scanResult}, nil
 			}
 			if len(args) == 2 && args[0] == "--schema" && args[1] == "serve_plan" {
 				if !cfg.supportsServe {

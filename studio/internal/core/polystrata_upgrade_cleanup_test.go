@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/inferyard"
 	"net/http"
 	"net/http/httptest"
@@ -93,15 +94,13 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 	}))
 	defer srv.Close()
 
+	t.Cleanup(SetTestCheckEngine(func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
+		return mockEngineCheckExecution("polystrata", nil), nil
+	}))
 	var attempts atomic.Int32
 	upSvc := newTestService(t, Options{
 		SettingsPath: filepath.Join(base, "up-settings.json"), HostStatePath: filepath.Join(base, "up-host.json"),
-		Execute: func(ctx context.Context, bin string, args ...string) (inferyard.Execution, error) {
-			if len(args) >= 2 && args[0] == "engine" && args[1] == "check" {
-				return mockEngineCheckExec("polystrata", nil), nil
-			}
-			return assetTestExec(ctx, bin, args...)
-		},
+		Execute: assetTestExec,
 		ExecStream: func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
 			if !slices.Contains(args, "--engine-only") || !slices.Contains(args, "--prebuilt-source") || !slices.Contains(args, "--prebuilt-expected-sha256") {
 				t.Errorf("expected pure-engine upgrade args, got %v", args)

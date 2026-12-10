@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/engines"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
@@ -57,17 +59,31 @@ func TestPrepareLocalCombinationBatchesMultipleBundlesInSingleCLIInvocation(t *t
 		return ""
 	}
 
+	t.Cleanup(core.SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
+		return &platforms.AssetScanExecution{
+			ExitCode: 0, Status: "scanned", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"definition": "asset-scan.v1",
+				"models": []map[string]any{
+					{"name": "A.gguf", "path": modelA, "format": "gguf", "size_bytes": int64(7), "architecture": "qwen3", "context_length": int64(32768), "available": true, "reason": nil},
+					{"name": "B.gguf", "path": modelB, "format": "gguf", "size_bytes": int64(7), "architecture": "qwen3", "context_length": int64(32768), "available": true, "reason": nil},
+				},
+				"engines":             []any{},
+				"model_requests_sent": 0,
+			},
+		}, nil
+	}))
+	t.Cleanup(core.SetTestCheckEngine(func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
+		checkCalls++
+		return &engines.CheckExecution{ExitCode: 2, Status: "blocked", Completeness: "incomplete", Limitations: []string{"invalid_input"}}, nil
+	}))
+
 	execute := func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		switch args[0] {
 		case "--version":
 			return inferyard.Execution{Stdout: []byte("inferyard fixture source=release")}, nil
-		case "assets":
-			return inferyard.Execution{Stdout: []byte(fmt.Sprintf(`{"command":"assets scan","status":"scanned","completeness":"complete","run_id":null,"evidence_dir":null,"limitations":[],"details":{"definition":"asset-scan.v1","models":[{"name":"A.gguf","path":%q,"format":"gguf","size_bytes":7,"architecture":"qwen3","context_length":32768,"available":true,"reason":null},{"name":"B.gguf","path":%q,"format":"gguf","size_bytes":7,"architecture":"qwen3","context_length":32768,"available":true,"reason":null}],"engines":[],"model_requests_sent":0}}`, modelA, modelB))}, nil
 		case "progress":
 			progressCalls++
-			return inferyard.Execution{ExitCode: 2}, nil
-		case "engine":
-			checkCalls++
 			return inferyard.Execution{ExitCode: 2}, nil
 		case "config":
 			if args[1] == "describe" {

@@ -233,29 +233,8 @@ func TestNativeReportListAndServiceLogsWithoutBridge(t *testing.T) {
 	}
 }
 
-func TestNativeStatelessDeviceCheckAndAssetsScanWithoutPersistentBridge(t *testing.T) {
-	py := findRepoPython(t)
-	if py == "" {
-		t.Skip("repo cli/.venv python not present")
-	}
-	h, _, peer := startNativeAgentForTest(t, py)
-
-	// 1. node.device_check runs stateless CLI (accepting exit 2 when no models exist) without spawning bridge.
-	var dev map[string]any
-	if err := peer.Call(context.Background(), remote.MethodNodeDeviceCheck, map[string]any{
-		"models_roots": []string{},
-	}, &dev); err != nil {
-		t.Fatalf("node.device_check: %v", err)
-	}
-	if _, ok := dev["hardware"].(map[string]any); !ok {
-		t.Fatalf("expected hardware section in device_check response, got %+v", dev)
-	}
-	if models, ok := dev["models"].([]any); !ok || len(models) != 0 {
-		t.Fatalf("expected empty models list when models_roots=[], got %+v", dev["models"])
-	}
-
-	// 2. node.assets.scan annotates workspace vs external deletable and delete_path.
-	ws := filepath.Join(h.stateDir, "workspace")
+func writeE2AAssetScanFixtures(t *testing.T, ws string) (string, string, string, string) {
+	t.Helper()
 	managedModelDir := filepath.Join(ws, "models", "demo-pack")
 	extModelDir := filepath.Join(t.TempDir(), "ext-models")
 	managedEngDir := filepath.Join(ws, "engines", "llama-cpp-demo")
@@ -286,6 +265,92 @@ func TestNativeStatelessDeviceCheckAndAssetsScanWithoutPersistentBridge(t *testi
 			t.Fatal(err)
 		}
 	}
+	return managedModelDir, extModelDir, managedEngDir, customEngDir
+}
+
+func assertE2AScannedModels(t *testing.T, rawModels any, managedModelDir string) {
+	t.Helper()
+	models, _ := rawModels.([]any)
+	foundManaged, foundExt := false, false
+	wantManagedUnit := resolvePathLikePython(managedModelDir)
+	for _, raw := range models {
+		m, _ := raw.(map[string]any)
+		p, _ := m["path"].(string)
+		switch filepath.Base(p) {
+		case "demo.gguf":
+			foundManaged = true
+			if del, _ := m["deletable"].(bool); !del {
+				t.Fatalf("expected workspace model deletable=true, got %+v", m)
+			}
+			if dp, _ := m["delete_path"].(string); dp != wantManagedUnit {
+				t.Fatalf("expected delete_path=%q, got %q", wantManagedUnit, dp)
+			}
+		case "ext.gguf":
+			foundExt = true
+			if del, _ := m["deletable"].(bool); del {
+				t.Fatalf("expected external model deletable=false, got %+v", m)
+			}
+		}
+	}
+	if !foundManaged || !foundExt {
+		t.Fatalf("expected both managed (%v) and external (%v) models in scan: %+v", foundManaged, foundExt, models)
+	}
+}
+
+func assertE2AScannedEngines(t *testing.T, rawEngines any, managedEngDir, customEngDir string) {
+	t.Helper()
+	engines, _ := rawEngines.([]any)
+	foundManaged, foundCustom := false, false
+	wantEngUnit := resolvePathLikePython(managedEngDir)
+	resolvedManaged := resolvePathLikePython(managedEngDir)
+	resolvedCustom := resolvePathLikePython(customEngDir)
+	for _, raw := range engines {
+		e, _ := raw.(map[string]any)
+		p, _ := e["path"].(string)
+		resolved := resolvePathLikePython(p)
+		if isPathStrictlyWithin(resolved, resolvedManaged) {
+			foundManaged = true
+			if del, _ := e["deletable"].(bool); !del {
+				t.Fatalf("expected workspace engine deletable=true, got %+v", e)
+			}
+			if dp, _ := e["delete_path"].(string); dp != wantEngUnit {
+				t.Fatalf("expected engine delete_path=%q, got %q", wantEngUnit, dp)
+			}
+		}
+		if isPathStrictlyWithin(resolved, resolvedCustom) {
+			foundCustom = true
+			if del, _ := e["deletable"].(bool); del {
+				t.Fatalf("expected custom outside-workspace engine deletable=false, got %+v", e)
+			}
+		}
+	}
+	if !foundManaged || !foundCustom {
+		t.Fatalf("expected both managed (%v) and custom (%v) engines in scan: %+v", foundManaged, foundCustom, engines)
+	}
+}
+
+func TestNativeStatelessDeviceCheckAndAssetsScanWithoutPersistentBridge(t *testing.T) {
+	t.Setenv("PATH", "")
+	t.Setenv("INFERYARD_PYTHON", "")
+	h, _, peer := startNativeAgentForTest(t, "")
+
+	// 1. node.device_check runs in-process without Python or persistent bridge.
+	var dev map[string]any
+	if err := peer.Call(context.Background(), remote.MethodNodeDeviceCheck, map[string]any{
+		"models_roots": []string{},
+	}, &dev); err != nil {
+		t.Fatalf("node.device_check: %v", err)
+	}
+	if _, ok := dev["hardware"].(map[string]any); !ok {
+		t.Fatalf("expected hardware section in device_check response, got %+v", dev)
+	}
+	if models, ok := dev["models"].([]any); !ok || len(models) != 0 {
+		t.Fatalf("expected empty models list when models_roots=[], got %+v", dev["models"])
+	}
+
+	// 2. node.assets.scan annotates workspace vs external deletable and delete_path without Python.
+	ws := filepath.Join(h.stateDir, "workspace")
+	managedModelDir, extModelDir, managedEngDir, customEngDir := writeE2AAssetScanFixtures(t, ws)
 
 	var scan map[string]any
 	if err := peer.Call(context.Background(), remote.MethodNodeAssetsScan, map[string]any{
@@ -295,55 +360,6 @@ func TestNativeStatelessDeviceCheckAndAssetsScanWithoutPersistentBridge(t *testi
 	}, &scan); err != nil {
 		t.Fatalf("node.assets.scan: %v", err)
 	}
-	models, _ := scan["models"].([]any)
-	foundManagedModel, foundExtModel := false, false
-	wantManagedUnit := resolvePathLikePython(managedModelDir)
-	for _, raw := range models {
-		m, _ := raw.(map[string]any)
-		p, _ := m["path"].(string)
-		switch filepath.Base(p) {
-		case "demo.gguf":
-			foundManagedModel = true
-			if del, _ := m["deletable"].(bool); !del {
-				t.Fatalf("expected workspace model deletable=true, got %+v", m)
-			}
-			if dp, _ := m["delete_path"].(string); dp != wantManagedUnit {
-				t.Fatalf("expected delete_path=%q, got %q", wantManagedUnit, dp)
-			}
-		case "ext.gguf":
-			foundExtModel = true
-			if del, _ := m["deletable"].(bool); del {
-				t.Fatalf("expected external model deletable=false, got %+v", m)
-			}
-		}
-	}
-	if !foundManagedModel || !foundExtModel {
-		t.Fatalf("expected both managed (%v) and external (%v) models in scan: %+v", foundManagedModel, foundExtModel, models)
-	}
-
-	engines, _ := scan["engines"].([]any)
-	foundManagedEng, foundCustomEng := false, false
-	wantEngUnit := resolvePathLikePython(managedEngDir)
-	for _, raw := range engines {
-		e, _ := raw.(map[string]any)
-		p, _ := e["path"].(string)
-		if isPathStrictlyWithin(resolvePathLikePython(p), resolvePathLikePython(managedEngDir)) {
-			foundManagedEng = true
-			if del, _ := e["deletable"].(bool); !del {
-				t.Fatalf("expected workspace engine deletable=true, got %+v", e)
-			}
-			if dp, _ := e["delete_path"].(string); dp != wantEngUnit {
-				t.Fatalf("expected engine delete_path=%q, got %q", wantEngUnit, dp)
-			}
-		}
-		if isPathStrictlyWithin(resolvePathLikePython(p), resolvePathLikePython(customEngDir)) {
-			foundCustomEng = true
-			if del, _ := e["deletable"].(bool); del {
-				t.Fatalf("expected custom outside-workspace engine deletable=false, got %+v", e)
-			}
-		}
-	}
-	if !foundManagedEng || !foundCustomEng {
-		t.Fatalf("expected both managed (%v) and custom (%v) engines in scan: %+v", foundManagedEng, foundCustomEng, engines)
-	}
+	assertE2AScannedModels(t, scan["models"], managedModelDir)
+	assertE2AScannedEngines(t, scan["engines"], managedEngDir, customEngDir)
 }

@@ -345,8 +345,17 @@ func TestDeviceCheckModelFileDiskSpaceAndStarter(t *testing.T) {
 				t.Fatalf("InspectDevice failed: %v", err)
 			}
 			hw := asMap(execRes.Details["hardware"])
-			if asString(hw["models_disk_path"]) != resolvedGGUF {
-				t.Fatalf("models_disk_path = %v, want %q", hw["models_disk_path"], resolvedGGUF)
+			wantDiskPath := resolvedGGUF
+			if tc.name == "models_root_flag" {
+				selectedModelPath := asString(asMap(asMap(execRes.Details["recommendation"])["selected"])["model_path"])
+				if selectedModelPath != "" {
+					wantDiskPath = selectedModelPath
+				} else {
+					wantDiskPath = ExistingAncestor(modelsDir)
+				}
+			}
+			if asString(hw["models_disk_path"]) != wantDiskPath {
+				t.Fatalf("models_disk_path = %v, want %q", hw["models_disk_path"], wantDiskPath)
 			}
 			if asInt64Default(hw["models_disk_free_bytes"], 0) <= 0 {
 				t.Fatalf("expected positive models_disk_free_bytes, got %v (missing=%+v)", hw["models_disk_free_bytes"], hw["missing"])

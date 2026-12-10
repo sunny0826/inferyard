@@ -44,19 +44,22 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing
 		t.Fatal(err)
 	}
 	cliPath := os.Args[0]
-	scanOut, _ := json.Marshal(map[string]any{
-		"command": "assets scan", "status": "scanned", "completeness": "complete", "run_id": nil, "evidence_dir": nil, "limitations": []string{},
-		"details": inferyard.AssetScan{
-			Definition: inferyard.AssetScanDefinition,
-			Models: []inferyard.ScannedModel{
-				{Name: "Qwen3-14B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(9126805504)), ContextLength: ptr(int64(131072)), Path: model14},
-				{Name: "DeepSeek-R1-Distill-32B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(20615843020)), ContextLength: ptr(int64(131072)), Path: model32},
+	t.Cleanup(core.SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
+		return &platforms.AssetScanExecution{
+			ExitCode: 0, Status: "scanned", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"definition": inferyard.AssetScanDefinition,
+				"models": []map[string]any{
+					{"name": "Qwen3-14B-Q4_K_M.gguf", "format": "gguf", "available": true, "reason": nil, "size_bytes": int64(9126805504), "context_length": int64(131072), "path": model14},
+					{"name": "DeepSeek-R1-Distill-32B-Q4_K_M.gguf", "format": "gguf", "available": true, "reason": nil, "size_bytes": int64(20615843020), "context_length": int64(131072), "path": model32},
+				},
+				"engines": []map[string]any{
+					{"path": engBin, "family": "llama-cpp", "version": "b12232", "install_mode": "binary", "managed": true, "deletable": true, "modified_ns": int64(0)},
+				},
+				"model_requests_sent": 0,
 			},
-			Engines: []inferyard.ScannedEngine{
-				{Path: engBin, Family: "llama-cpp", Version: "b12232", InstallMode: "binary", Managed: ptr(true), Deletable: ptr(true)},
-			},
-		},
-	})
+		}, nil
+	}))
 	svc, _ := newTestService(t, core.UserSettings{WorkspaceRoot: &dir, InferyardPath: &cliPath}, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 0.0.46\n")}, nil
@@ -77,9 +80,6 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing
 				ModelKind: "gguf", ContextSize: 8192, Family: "llama-cpp", Adapter: "local_openai_v1", Local: true,
 			})
 			return inferyard.Execution{ExitCode: 0, Stdout: plan}, nil
-		}
-		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
-			return inferyard.Execution{ExitCode: 0, Stdout: scanOut}, nil
 		}
 		return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"command":"ok","status":"complete","completeness":"complete","run_id":null,"evidence_dir":null,"limitations":[],"details":{}}`)}, nil
 	})

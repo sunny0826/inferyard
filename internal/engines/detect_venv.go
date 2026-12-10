@@ -1,0 +1,334 @@
+package engines
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func venvPythonDirName(venvDir string, cfg map[string]string) string {
+	if cfg != nil {
+		for _, key := range []string{"version", "version_info"} {
+			parts := strings.Split(strings.TrimSpace(cfg[key]), ".")
+			if len(parts) >= 2 && isAllDigits(parts[0]) && isAllDigits(parts[1]) {
+				return "python" + parts[0] + "." + parts[1]
+			}
+		}
+	}
+	names := map[string]bool{}
+	for _, lib := range []string{"lib", "lib64"} {
+		for _, c := range childDirs(filepath.Join(venvDir, lib), "python", true) {
+			names[filepath.Base(c)] = true
+		}
+	}
+	if len(names) == 1 {
+		for n := range names {
+			return n
+		}
+	}
+	return ""
+}
+
+func envSiteDirs(envDir, pythonDirName string) []string {
+	var found []string
+	winSite := filepath.Join(envDir, "Lib", "site-packages")
+	if isDir(winSite) {
+		found = append(found, winSite)
+	}
+	for _, lib := range []string{"lib", "lib64"} {
+		for _, child := range childDirs(filepath.Join(envDir, lib), "python", true) {
+			if pythonDirName != "" && filepath.Base(child) != pythonDirName {
+				continue
+			}
+			site := filepath.Join(child, "site-packages")
+			if isDir(site) {
+				found = append(found, site)
+			}
+		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		return comparePathParts(found[i], found[j]) < 0
+	})
+	return found
+}
+
+func comparePathParts(a, b string) int {
+	pa := strings.Split(filepath.ToSlash(filepath.Clean(a)), "/")
+	pb := strings.Split(filepath.ToSlash(filepath.Clean(b)), "/")
+	for i := 0; i < len(pa) && i < len(pb); i++ {
+		if pa[i] != pb[i] {
+			if pa[i] < pb[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	switch {
+	case len(pa) < len(pb):
+		return -1
+	case len(pa) > len(pb):
+		return 1
+	default:
+		return 0
+	}
+}
+
+func sitePackagesDirs(venvDir string) []string {
+	found := envSiteDirs(venvDir, "")
+	seen := make(map[string]bool, len(found))
+	for _, p := range found {
+		seen[p] = true
+	}
+	cfg := readPyvenvCfg(filepath.Join(venvDir, "pyvenv.cfg"), true)
+	if cfg != nil && strings.EqualFold(cfg["include-system-site-packages"], "true") {
+		if homeRaw := cfg["home"]; homeRaw != "" && filepath.IsAbs(homeRaw) {
+			pyDirName := venvPythonDirName(venvDir, cfg)
+			base := strings.ToLower(filepath.Base(homeRaw))
+			roots := []string{homeRaw}
+			if base == "bin" || base == "scripts" {
+				roots = []string{filepath.Dir(homeRaw), homeRaw}
+			}
+			for _, baseRoot := range roots {
+				for _, extra := range envSiteDirs(baseRoot, pyDirName) {
+					if !seen[extra] {
+						seen[extra] = true
+						found = append(found, extra)
+					}
+				}
+			}
+		}
+	}
+	return found
+}
+
+func hasPackageInSite(site, family string) bool {
+	switch family {
+	case "mlx-lm":
+		return isRegularFile(filepath.Join(site, "mlx_lm", "__init__.py")) ||
+			isRegularFile(filepath.Join(site, "mlx_lm.py"))
+	case "vllm":
+		return isRegularFile(filepath.Join(site, "vllm", "entrypoints", "openai", "api_server.py")) ||
+			isRegularFile(filepath.Join(site, "vllm", "entrypoints", "openai", "api_server", "__init__.py")) ||
+			isRegularFile(filepath.Join(site, "vllm", "__init__.py"))
+	case "omlx":
+		return isRegularFile(filepath.Join(site, "omlx", "cli.py")) ||
+			isRegularFile(filepath.Join(site, "omlx", "__init__.py"))
+	default:
+		return false
+	}
+}
+
+func isPythonEnvDir(dir string) bool {
+	if isRegularFile(filepath.Join(dir, "pyvenv.cfg")) || isDir(filepath.Join(dir, "conda-meta")) {
+		return true
+	}
+	hasPy := isRegularFile(filepath.Join(dir, "bin", "python")) ||
+		isRegularFile(filepath.Join(dir, "Scripts", "python.exe"))
+	return hasPy && len(sitePackagesDirs(dir)) > 0
+}
+
+func envRootForPython(p string) string {
+	parent := filepath.Dir(p)
+	if base := filepath.Base(parent); base == "bin" || base == "Scripts" {
+		return filepath.Dir(parent)
+	}
+	return parent
+}
+
+func probePythonVenv(
+	venvDir, preferred, system string,
+	seen map[dedupeKey]bool,
+	out *[]map[string]any,
+) {
+	resolved, ok := safeResolve(venvDir)
+	if !ok || !isDir(resolved) {
+		return
+	}
+	pythonExec := pickVenvPython(resolved, preferred, system, true, false)
+	if pythonExec == "" {
+		return
+	}
+	sites := sitePackagesDirs(resolved)
+	if len(sites) == 0 {
+		return
+	}
+	for _, family := range pythonPackageFamilies {
+		hasPkg := false
+		for _, site := range sites {
+			if hasPackageInSite(site, family) {
+				hasPkg = true
+				break
+			}
+		}
+		key := dedupeKey{family: family, target: resolved}
+		if !hasPkg || seen[key] {
+			continue
+		}
+		seen[key] = true
+		*out = append(*out, map[string]any{
+			"family":            family,
+			"executable":        pythonExec,
+			"working_directory": resolved,
+			"runtime_roots":     []string{resolved},
+			"label":             fmt.Sprintf("%s · %s (%s)", family, filepath.Base(resolved), resolved),
+		})
+	}
+}
+
+func shebangVenvTarget(scriptPath string) (string, string, bool) {
+	if !isRegularFile(scriptPath) {
+		return "", "", false
+	}
+	f, err := os.Open(scriptPath)
+	if err != nil {
+		return "", "", false
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 256)
+	line, err := r.ReadSlice('\n')
+	if err != nil && !errors.Is(err, bufio.ErrBufferFull) && len(line) == 0 {
+		return "", "", false
+	}
+	if len(line) > 256 {
+		line = line[:256]
+	}
+	if len(line) < 2 || line[0] != '#' || line[1] != '!' {
+		return "", "", false
+	}
+	fields := strings.Fields(strings.ToValidUTF8(string(line[2:]), ""))
+	if len(fields) == 0 {
+		return "", "", false
+	}
+	interp := filepath.Clean(fields[0])
+	if !filepath.IsAbs(interp) {
+		return "", "", false
+	}
+	for _, cand := range []string{filepath.Dir(filepath.Dir(interp)), filepath.Dir(interp)} {
+		if isPythonEnvDir(cand) {
+			return cand, interp, true
+		}
+	}
+	return "", "", false
+}
+
+func collectExtraTargets(extraPaths []string) (llamaPaths, omlxPaths []string, venvTargets []venvTarget) {
+	for _, raw := range extraPaths {
+		if raw == "" {
+			continue
+		}
+		p := filepath.Clean(raw)
+		if isRegularFile(p) {
+			collectExtraFile(p, &llamaPaths, &omlxPaths, &venvTargets)
+		} else if isDir(p) {
+			collectExtraDir(p, &llamaPaths, &omlxPaths, &venvTargets)
+		}
+	}
+	return llamaPaths, omlxPaths, venvTargets
+}
+
+func collectExtraFile(p string, llamaPaths, omlxPaths *[]string, venvTargets *[]venvTarget) {
+	name := strings.ToLower(filepath.Base(p))
+	switch {
+	case name == "llama-server":
+		*llamaPaths = append(*llamaPaths, p)
+	case name == "omlx" || name == "omlx-cli":
+		*omlxPaths = append(*omlxPaths, p)
+	case isPythonBinaryName(name):
+		*venvTargets = append(*venvTargets, venvTarget{dir: envRootForPython(p), preferred: p})
+	case isPythonEnvDir(filepath.Dir(filepath.Dir(p))):
+		*venvTargets = append(*venvTargets, venvTarget{dir: filepath.Dir(filepath.Dir(p))})
+	case isPythonEnvDir(filepath.Dir(p)):
+		*venvTargets = append(*venvTargets, venvTarget{dir: filepath.Dir(p)})
+	}
+}
+
+func collectExtraDir(p string, llamaPaths, omlxPaths *[]string, venvTargets *[]venvTarget) {
+	if isPythonEnvDir(p) {
+		*venvTargets = append(*venvTargets, venvTarget{dir: p})
+		return
+	}
+	for _, item := range []struct {
+		rel  string
+		dest *[]string
+	}{
+		{"llama-server", llamaPaths},
+		{"omlx", omlxPaths},
+		{"omlx-cli", omlxPaths},
+	} {
+		for _, cand := range []string{filepath.Join(p, item.rel), filepath.Join(p, "bin", item.rel)} {
+			if isRegularFile(cand) {
+				*item.dest = append(*item.dest, cand)
+			}
+		}
+	}
+	if appCLI := filepath.Join(p, "Contents", "MacOS", "omlx-cli"); isRegularFile(appCLI) {
+		*omlxPaths = append(*omlxPaths, appCLI)
+	}
+	for _, pyCand := range []string{
+		filepath.Join(p, "python"),
+		filepath.Join(p, "bin", "python"),
+		filepath.Join(p, "Scripts", "python.exe"),
+		filepath.Join(p, "python.exe"),
+	} {
+		if isRegularFile(pyCand) {
+			envRoot := envRootForPython(pyCand)
+			if isPythonEnvDir(envRoot) {
+				*venvTargets = append(*venvTargets, venvTarget{dir: envRoot, preferred: pyCand})
+			}
+		}
+	}
+	for _, child := range childDirs(p, "", true) {
+		if isPythonEnvDir(child) {
+			*venvTargets = append(*venvTargets, venvTarget{dir: child})
+		}
+	}
+}
+
+func omlxScriptVenv(p, resolved string) (venvTarget, bool) {
+	for _, cand := range []string{p, resolved} {
+		grandParent := filepath.Dir(filepath.Dir(cand))
+		if isRegularFile(filepath.Join(grandParent, "pyvenv.cfg")) {
+			return venvTarget{dir: grandParent}, true
+		}
+	}
+	if dir, interp, ok := shebangVenvTarget(p); ok {
+		return venvTarget{dir: dir, preferred: interp}, true
+	}
+	if dir, interp, ok := shebangVenvTarget(resolved); ok {
+		return venvTarget{dir: dir, preferred: interp}, true
+	}
+	return venvTarget{}, false
+}
+
+func collectWhichVenvTargets(env detectEnv) []venvTarget {
+	var targets []venvTarget
+	for _, toolCmd := range []string{"mlx_lm.server", "vllm", "omlx"} {
+		cmdPath := env.lookPath(toolCmd)
+		if cmdPath == "" {
+			continue
+		}
+		grandParent := filepath.Dir(filepath.Dir(cmdPath))
+		if isRegularFile(filepath.Join(grandParent, "pyvenv.cfg")) {
+			targets = append(targets, venvTarget{dir: grandParent})
+		} else if dir, interp, ok := shebangVenvTarget(cmdPath); ok {
+			targets = append(targets, venvTarget{dir: dir, preferred: interp})
+		}
+	}
+	return targets
+}

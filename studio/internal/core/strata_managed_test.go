@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"net/http"
@@ -225,11 +226,20 @@ func TestStrataUpdateTargetsAndEvaluation(t *testing.T) {
 
 func TestInitAndRegisterLocalEngineAcceptsStrata(t *testing.T) {
 	svc, root := testService(t, assetTestExec), t.TempDir()
+	exePath := filepath.Join(root, "terminal", "0.1.74", "python", "bin", "python")
+	dataDir := filepath.Join(root, "Strata-data")
+	var captured engines.InitInstallationOptions
+	t.Cleanup(SetTestInitEngineInstallation(func(_ context.Context, opts engines.InitInstallationOptions) (*engines.InitInstallationExecution, error) {
+		captured = opts
+		return &engines.InitInstallationExecution{
+			ExitCode: 0, Status: "prepared", Completeness: "complete", Limitations: []string{}, Details: map[string]any{},
+		}, nil
+	}))
 	_, apiErr := svc.InitAndRegisterLocalEngine(context.Background(), InitLocalEngineRequest{
-		Family: "strata", Executable: filepath.Join(root, "terminal", "0.1.74", "python", "bin", "python"), DataDir: filepath.Join(root, "Strata-data"),
+		Family: "strata", Executable: exePath, DataDir: dataDir,
 	})
-	if apiErr == nil || apiErr.Code != "engine_init_invalid_response" {
-		t.Fatalf("Strata registration did not reach CLI boundary: %+v", apiErr)
+	if apiErr == nil || apiErr.Code != "engine_init_invalid_response" || captured.Family != "strata" || captured.Executable != exePath || captured.DataDir != dataDir {
+		t.Fatalf("Strata registration did not reach init boundary cleanly: err=%+v captured=%+v", apiErr, captured)
 	}
 }
 

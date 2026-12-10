@@ -10,14 +10,6 @@ import (
 
 func (s *Service) allModelsRoots(u UserSettings) []string { return activeModelRoots(u, s.paths) }
 
-func modelsRootCLIArgs(roots []string) []string {
-	args := make([]string, 0, len(roots)*2)
-	for _, root := range roots {
-		args = append(args, "--models-root", root)
-	}
-	return args
-}
-
 func normalizeExtraModelsRoots(primary *string, raw []string) ([]string, *ApiError) {
 	if raw == nil {
 		return nil, Err("invalid_request")

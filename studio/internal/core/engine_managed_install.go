@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/core/version"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
 	"path/filepath"
@@ -115,7 +115,7 @@ func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req M
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
-	u, root, cliPath, failure := s.prepareDownloadEnv("engine")
+	u, root, _, failure := s.prepareDownloadEnv("engine")
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
@@ -146,7 +146,7 @@ func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req M
 		OutName: outName, OutDir: outDir, Step: ptr(1), StepTotal: ptr(4), Percent: ptr(5.0), StartedAt: now(),
 	}, cancel: cancel, retryOf: retryOf}
 	snap := s.registerDownloadLocked(d)
-	go s.runManagedEngineInstall(taskCtx, cliPath, d, family, release, build)
+	go s.runManagedEngineInstall(taskCtx, d, family, release, build)
 	return snap, nil
 }
 
@@ -182,25 +182,19 @@ func (s *Service) runManagedEngineCommand(ctx context.Context, path string, args
 	return apiErr
 }
 
-func (s *Service) initManagedEngineInstallation(ctx context.Context, cliPath, family, installDir, venvDir string) (string, *ApiError) {
+func (s *Service) initManagedEngineInstallation(ctx context.Context, family, installDir, venvDir string) (string, *ApiError) {
 	installationPath := filepath.Join(installDir, "installation.json")
-	initCtx, cancel := context.WithTimeout(ctx, installationCheckTimeout)
-	defer cancel()
-	out, err := s.exec(initCtx, cliPath, "engine", "init-installation", "--family", family,
-		"--executable", managedEnginePython(venvDir), "--working-directory", installDir, "--runtime-root", venvDir, "--out", installationPath)
-	if err != nil {
-		if initCtx.Err() != nil {
-			return "", Err("cancelled")
-		}
-		return "", Err("internal_error")
+	parsed, apiErr := runInitEngineInstallation(ctx, engines.InitInstallationOptions{
+		Family:           family,
+		Executable:       managedEnginePython(venvDir),
+		OutPath:          installationPath,
+		WorkingDirectory: installDir,
+		RuntimeRoots:     []string{venvDir},
+	}, "")
+	if apiErr != nil {
+		return "", apiErr
 	}
-	if out.ExitCode != inferyard.ExitComplete {
-		if out.ExitCode == inferyard.ExitCancelled {
-			return "", Err("cancelled")
-		}
-		return "", cmp.Or(exitError(out, nil), Err("cli_error"))
-	}
-	if parsed, err := inferyard.ParseInitInstallation(out.Stdout); err != nil || parsed.Out != installationPath {
+	if !sameInstallationOutPath(parsed.Out, installationPath) {
 		return "", Err("engine_init_invalid_response")
 	}
 	if _, failure := s.RegisterEngineInstallation(ctx, installationPath); failure != nil {
@@ -228,22 +222,25 @@ func (s *Service) cleanupPartialManagedInstall(outDir string) {
 	}
 }
 
-func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d *downloadEntry, family EngineFamilyCatalog, release EngineRelease, build EnginePlatformBuild) {
-	defer d.cancel()
-	ctx = sysproxy.WithInstallProxy(ctx, s.downloadProxy())
-	toolsDir := filepath.Join(filepath.Dir(s.settingsPath), "tools")
+func (s *Service) ensureManagedEngineUV(ctx context.Context, toolsDir string) (string, *ApiError) {
 	if !s.beginExec() {
-		s.finishManagedEngineInstall(ctx, d, "", Err("cancelled"))
-		return
+		return "", Err("cancelled")
 	}
 	uvPath, _ := managedEngineFindUV(ctx, toolsDir)
 	s.execWG.Done()
-	if uvPath == "" {
-		var failure *ApiError
-		if uvPath, failure = managedEngineDownloadUV(ctx, toolsDir); failure != nil {
-			s.finishManagedEngineInstall(ctx, d, "", failure)
-			return
-		}
+	if uvPath != "" {
+		return uvPath, nil
+	}
+	return managedEngineDownloadUV(ctx, toolsDir)
+}
+
+func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry, family EngineFamilyCatalog, release EngineRelease, build EnginePlatformBuild) {
+	defer d.cancel()
+	ctx = sysproxy.WithInstallProxy(ctx, s.downloadProxy())
+	uvPath, failure := s.ensureManagedEngineUV(ctx, filepath.Join(filepath.Dir(s.settingsPath), "tools"))
+	if failure != nil {
+		s.finishManagedEngineInstall(ctx, d, "", failure)
+		return
 	}
 	if err := os.MkdirAll(d.Task.OutDir, 0o700); err != nil {
 		s.finishManagedEngineInstall(ctx, d, "", Err("internal_error"))
@@ -260,7 +257,7 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 	args := append([]string{"pip", "install", "--python", managedEnginePython(venvDir)}, build.ManagedSpec.WheelURLs...)
 	args = append(args, build.ManagedSpec.Packages...)
 	installCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	failure := s.runManagedEngineCommand(installCtx, uvPath, args...)
+	failure = s.runManagedEngineCommand(installCtx, uvPath, args...)
 	cancel()
 	if failure != nil {
 		s.cleanupPartialManagedInstall(d.Task.OutDir)
@@ -277,7 +274,7 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 		return
 	}
 	s.setManagedEngineStage(d, "registering_engine", 4, 85)
-	installationPath, failure := s.initManagedEngineInstallation(ctx, cliPath, family.ID, d.Task.OutDir, venvDir)
+	installationPath, failure := s.initManagedEngineInstallation(ctx, family.ID, d.Task.OutDir, venvDir)
 	if failure != nil && installationPath == "" {
 		s.cleanupPartialManagedInstall(d.Task.OutDir)
 	}
