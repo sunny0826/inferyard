@@ -213,3 +213,90 @@ func TestW2bEngineInitInstallationCLIParity(t *testing.T) {
 		}
 	}
 }
+
+func TestW2bEngineSymlinkDotDotCLIParity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink/.. fixture requires POSIX symlinks")
+	}
+	root := repoRoot(t)
+	goBin := buildGoCLI(t, root)
+	tmp := canonicalTempDir(t)
+	home := filepath.Join(tmp, "home")
+	_ = os.MkdirAll(home, 0o755)
+
+	releaseDir := filepath.Join(tmp, "release")
+	releaseBin := filepath.Join(releaseDir, "bin")
+	if err := os.MkdirAll(releaseBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	llamaPath := filepath.Join(releaseDir, "llama-server")
+	if err := os.WriteFile(llamaPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	activeLink := filepath.Join(tmp, "active")
+	if err := os.Symlink(filepath.Join("release", "bin"), activeLink); err != nil {
+		t.Fatalf("symlink active -> release/bin: %v", err)
+	}
+
+	env := w2bEnvWithOverrides(map[string]string{
+		"INFERYARD_NO_DAEMON": "1",
+		"HOME":                home,
+		"VIRTUAL_ENV":         "",
+		"CONDA_PREFIX":        "",
+		"POLYSTRATA_ROOT":     "",
+	})
+
+	// 1. engine detect --extra-path active/../llama-server finds release/llama-server in both CLIs.
+	extraRaw := activeLink + "/../llama-server"
+	detectArgs := []string{"engine", "detect", "--extra-path", extraRaw}
+	goCode, goOut, goErr := runCLI(t, root, env, goBin, detectArgs...)
+	pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env, detectArgs...)
+	if goCode != 0 || pyCode != 0 {
+		t.Fatalf("detect symlink/.. codes: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+	}
+	goCanon := canonicalizeJSON(t, "go detect symlink/..", goOut)
+	pyCanon := canonicalizeJSON(t, "py detect symlink/..", pyOut)
+	if goCanon != pyCanon {
+		t.Errorf("detect symlink/.. canonical mismatch:\nGO: %s\nPY: %s", goCanon, pyCanon)
+	}
+	if !strings.Contains(goCanon, llamaPath) {
+		t.Errorf("expected %q in detect output: %s", llamaPath, goCanon)
+	}
+
+	// 2. engine init-installation --out active/../<name>.json writes under release/, NOT tmp/.
+	goOutRaw := activeLink + "/../go-inst.json"
+	pyOutRaw := activeLink + "/../py-inst.json"
+	gInitCode, gInitOut, gInitErr := runCLI(t, root, env, goBin,
+		"engine", "init-installation", "--family", "llama-cpp", "--executable", llamaPath, "--out", goOutRaw,
+	)
+	pInitCode, pInitOut, pInitErr := runW2bPythonCLI(t, root, env,
+		"engine", "init-installation", "--family", "llama-cpp", "--executable", llamaPath, "--out", pyOutRaw,
+	)
+	if gInitCode != 0 || pInitCode != 0 {
+		t.Fatalf("init-installation symlink/.. codes: go=%d (%s) py=%d (%s)", gInitCode, gInitErr, pInitCode, pInitErr)
+	}
+	if normalizeInitOut(t, "go init symlink/..", gInitOut) != normalizeInitOut(t, "py init symlink/..", pInitOut) {
+		t.Errorf("init-installation symlink/.. envelope mismatch:\nGO: %s\nPY: %s", gInitOut, pInitOut)
+	}
+	wantGoFile := filepath.Join(releaseDir, "go-inst.json")
+	wantPyFile := filepath.Join(releaseDir, "py-inst.json")
+	goDisk, err := os.ReadFile(wantGoFile)
+	if err != nil {
+		t.Fatalf("expected Go output at %q: %v", wantGoFile, err)
+	}
+	pyDisk, err := os.ReadFile(wantPyFile)
+	if err != nil {
+		t.Fatalf("expected Python output at %q: %v", wantPyFile, err)
+	}
+	if canonicalizeJSON(t, "go symlink/.. inst", goDisk) != canonicalizeJSON(t, "py symlink/.. inst", pyDisk) {
+		t.Errorf("written JSON differs:\nGO: %s\nPY: %s", goDisk, pyDisk)
+	}
+	for _, forbidden := range []string{filepath.Join(tmp, "go-inst.json"), filepath.Join(tmp, "py-inst.json")} {
+		if _, statErr := os.Lstat(forbidden); !os.IsNotExist(statErr) {
+			t.Errorf("must not write to collapsed root path %q", forbidden)
+		}
+	}
+	if !strings.Contains(string(gInitOut), wantGoFile) {
+		t.Errorf("expected details.out %q in Go output: %s", wantGoFile, gInitOut)
+	}
+}

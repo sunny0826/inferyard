@@ -1,6 +1,7 @@
 package engines
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -80,6 +81,57 @@ func caseFold(s string) string {
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+func ctxCancelled(ctx context.Context) bool {
+	return ctx != nil && ctx.Err() != nil
+}
+
+func isRawPathSep(b byte) bool {
+	return b == '/' || b == '\\'
+}
+
+// splitParentBaseRaw splits the last path component without calling filepath.Clean,
+// preserving preceding "symlink/.." segments for OS traversal order.
+func splitParentBaseRaw(p string) (parent, base string) {
+	if p == "" {
+		return "", ""
+	}
+	vol := filepath.VolumeName(p)
+	rest := p[len(vol):]
+	end := len(rest)
+	for end > 0 && isRawPathSep(rest[end-1]) {
+		end--
+	}
+	if end == 0 {
+		if len(rest) > 0 {
+			return vol + rest[:1], ""
+		}
+		return vol, ""
+	}
+	rest = rest[:end]
+	idx := -1
+	for i := len(rest) - 1; i >= 0; i-- {
+		if isRawPathSep(rest[i]) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		if vol != "" {
+			return vol + ".", rest
+		}
+		return ".", rest
+	}
+	base = rest[idx+1:]
+	parentEnd := idx
+	for parentEnd > 0 && isRawPathSep(rest[parentEnd-1]) {
+		parentEnd--
+	}
+	if parentEnd == 0 {
+		return vol + rest[:1], base
+	}
+	return vol + rest[:parentEnd], base
 }
 
 func safeResolve(p string) (string, bool) {

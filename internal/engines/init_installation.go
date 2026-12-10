@@ -200,8 +200,11 @@ func resolveDeclaredCWD(family, exePath, workingDir, system string) (string, err
 		var cwdResolved string
 		if inferred != "" {
 			cwdResolved = inferred
-		} else if res, ok := safeResolve(filepath.Dir(exePath)); ok {
-			cwdResolved = res
+		} else {
+			parentRaw, _ := splitParentBaseRaw(exePath)
+			if res, ok := safeResolve(parentRaw); ok {
+				cwdResolved = res
+			}
 		}
 		if cwdResolved == "" || !isDir(cwdResolved) {
 			return "", &evidence.PreflightError{Code: "local_engine_cwd_invalid"}
@@ -213,6 +216,9 @@ func resolveDeclaredCWD(family, exePath, workingDir, system string) (string, err
 		return "", err
 	}
 	if isStrataFamily(family) {
+		if res, ok := safeResolve(cwdPath); ok {
+			cwdPath = res
+		}
 		norm := normalizePolystrataRoot(cwdPath)
 		if res, ok := safeResolve(norm); ok {
 			cwdPath = res
@@ -237,7 +243,11 @@ func resolveDeclaredRuntimeRoots(
 		return cleaned, nil
 	}
 	if isPythonDirFamily {
-		parent := filepath.Dir(exePath)
+		parentRaw, _ := splitParentBaseRaw(exePath)
+		parent, ok := safeResolve(parentRaw)
+		if !ok {
+			return nil, &evidence.PreflightError{Code: "local_engine_runtime_root_invalid"}
+		}
 		grandParent := filepath.Dir(parent)
 		base := filepath.Base(parent)
 		isVenv := isRegularFile(filepath.Join(grandParent, "pyvenv.cfg")) || base == "bin" || base == "Scripts"
@@ -276,25 +286,28 @@ func buildInstallation(opts InitInstallationOptions, system string) (map[string]
 		return nil, &evidence.PreflightError{Code: "local_engine_executable_invalid"}
 	}
 
+	parentRaw, exeBase := splitParentBaseRaw(exePath)
 	isPythonDirFamily := isDirectoryFamily(opts.Family) &&
-		(opts.Family != "omlx" || isPythonBinaryName(strings.ToLower(filepath.Base(exePath))))
+		(opts.Family != "omlx" || isPythonBinaryName(strings.ToLower(exeBase)))
 	var declaredExecutable string
+	helperExePath := exePath
 	if isPythonDirFamily || isStrataFamily(opts.Family) {
-		parentResolved, ok := safeResolve(filepath.Dir(exePath))
+		parentResolved, ok := safeResolve(parentRaw)
 		if !ok {
 			return nil, &evidence.PreflightError{Code: "local_engine_locator_missing"}
 		}
-		declaredExecutable = filepath.Clean(filepath.Join(parentResolved, filepath.Base(exePath)))
+		declaredExecutable = filepath.Clean(filepath.Join(parentResolved, exeBase))
+		helperExePath = declaredExecutable
 	} else {
 		declaredExecutable = filepath.Clean(exePath)
 	}
 
-	declaredCWD, err := resolveDeclaredCWD(opts.Family, exePath, opts.WorkingDirectory, system)
+	declaredCWD, err := resolveDeclaredCWD(opts.Family, helperExePath, opts.WorkingDirectory, system)
 	if err != nil {
 		return nil, err
 	}
 	declaredRoots, err := resolveDeclaredRuntimeRoots(
-		opts.Family, exePath, declaredCWD, opts.RuntimeRoots, isPythonDirFamily, system,
+		opts.Family, helperExePath, declaredCWD, opts.RuntimeRoots, isPythonDirFamily, system,
 	)
 	if err != nil {
 		return nil, err
@@ -334,17 +347,25 @@ func writeInstallation(outPath string, payload map[string]any) (string, error) {
 	if lexists(target) {
 		return "", errOutputExists
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	parentRaw, baseName := splitParentBaseRaw(target)
+	if baseName == "" || baseName == "." || baseName == ".." {
+		return "", os.ErrInvalid
+	}
+	resolvedParent, err := evidence.ResolvePath(parentRaw)
+	if err != nil {
 		return "", err
 	}
-	parent, err := evidence.ResolvePathStrict(filepath.Dir(target))
+	if err := os.MkdirAll(resolvedParent, 0o755); err != nil {
+		return "", err
+	}
+	parent, err := evidence.ResolvePathStrict(resolvedParent)
 	if err != nil {
 		return "", err
 	}
 	if !isDir(parent) {
 		return "", os.ErrInvalid
 	}
-	finalTarget := filepath.Join(parent, filepath.Base(target))
+	finalTarget := evidence.JoinRaw(parent, baseName)
 	if lexists(finalTarget) {
 		return "", errOutputExists
 	}

@@ -1,83 +1,14 @@
 package engines
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
-
-func writeTestFile(t *testing.T, p string, content []byte, mode os.FileMode) string {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", p, err)
-	}
-	if err := os.WriteFile(p, content, mode); err != nil {
-		t.Fatalf("write %s: %v", p, err)
-	}
-	return p
-}
-
-func makeTestVenv(t *testing.T, venvDir string, family string) string {
-	t.Helper()
-	writeTestFile(t, filepath.Join(venvDir, "pyvenv.cfg"), []byte("home = /usr/bin\nversion = 3.12.0\n"), 0o644)
-	py := writeTestFile(t, filepath.Join(venvDir, "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	site := filepath.Join(venvDir, "lib", "python3.12", "site-packages")
-	switch family {
-	case "mlx-lm":
-		writeTestFile(t, filepath.Join(site, "mlx_lm", "__init__.py"), []byte(""), 0o644)
-	case "vllm":
-		writeTestFile(t, filepath.Join(site, "vllm", "entrypoints", "openai", "api_server.py"), []byte(""), 0o644)
-	case "omlx":
-		writeTestFile(t, filepath.Join(site, "omlx", "cli.py"), []byte(""), 0o644)
-	}
-	return py
-}
-
-func makeTestStrataLayout(t *testing.T, root string) (string, string) {
-	t.Helper()
-	term := filepath.Join(root, "terminal", "0.1.74")
-	writeTestFile(t, filepath.Join(term, "serve", "server.py"), []byte("# server\n"), 0o644)
-	writeTestFile(t, filepath.Join(term, "setup.py"), []byte("# setup\n"), 0o644)
-	py := writeTestFile(t, filepath.Join(root, ".venv", "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	writeTestFile(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
-	sys, _ := currentPlatform()
-	marker := "0.1.74-macos-arm64-metal"
-	binName := "strata"
-	if sys == "Linux" {
-		marker = "0.1.74-linux-x86_64-cuda"
-	} else if sys == "Windows" {
-		marker = "0.1.74-windows-x86_64-cuda"
-		binName = "strata.exe"
-	}
-	eng := writeTestFile(
-		t,
-		filepath.Join(root, "components", "shapes", "q4_lite", "engine", marker, binName),
-		[]byte("#!/bin/sh\n"),
-		0o755,
-	)
-	if err := os.MkdirAll(filepath.Join(root, "Strata-data"), 0o755); err != nil {
-		t.Fatalf("mkdir Strata-data: %v", err)
-	}
-	return py, eng
-}
-
-func makeTestPolystrataLayout(t *testing.T, root string) string {
-	t.Helper()
-	writeTestFile(t, filepath.Join(root, "serve", "server.py"), []byte("# server\n"), 0o644)
-	writeTestFile(t, filepath.Join(root, "setup.py"), []byte("# setup\n"), 0o644)
-	py := writeTestFile(t, filepath.Join(root, ".venv", "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	writeTestFile(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
-	sys, _ := currentPlatform()
-	binName := "strata-poly"
-	if sys == "Windows" {
-		binName = "strata-poly.exe"
-	}
-	writeTestFile(t, filepath.Join(root, "engine-poly", binName), []byte("#!/bin/sh\n"), 0o755)
-	writeTestFile(t, filepath.Join(root, "engine-poly", "BUILD.json"), []byte(`{"version":"v0.9.1","backend":"metal"}`), 0o644)
-	writeTestFile(t, filepath.Join(root, "data", "strata-qwen.json"), []byte(`{}`), 0o644)
-	return py
-}
 
 func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 	tmp := t.TempDir()
@@ -142,7 +73,7 @@ func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 		stdLlama: nil,
 		stdOMLX:  nil,
 	}
-	details := detectLocalEngines([]string{
+	details, err := detectLocalEngines(context.Background(), []string{
 		llamaLink,
 		mlxVenv,
 		brewOMLXScript,
@@ -151,6 +82,9 @@ func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 		polyRoot,
 		strataRoot,
 	}, env)
+	if err != nil {
+		t.Fatalf("detectLocalEngines: %v", err)
+	}
 
 	if details["definition"] != detectDefinition {
 		t.Fatalf("unexpected definition: %v", details["definition"])
@@ -261,9 +195,146 @@ func TestDetectIncludeSystemSitePackagesAndDuplicatePyvenvReject(t *testing.T) {
 		getenv:   func(string) string { return "" },
 		lookPath: func(string) string { return "" },
 	}
-	details := detectLocalEngines([]string{venvOK, venvDup}, env)
+	details, err := detectLocalEngines(context.Background(), []string{venvOK, venvDup}, env)
+	if err != nil {
+		t.Fatalf("detectLocalEngines: %v", err)
+	}
 	cands := details["candidates"].([]map[string]any)
 	if len(cands) != 1 || cands[0]["family"] != "mlx-lm" {
 		t.Fatalf("expected only venvOK mlx-lm candidate, got %v", cands)
+	}
+}
+
+func TestSplitParentBaseRaw(t *testing.T) {
+	for _, tc := range []struct{ in, wantParent, wantBase string }{
+		{"/tmp/x/active/../foo.json", "/tmp/x/active/..", "foo.json"},
+		{"/tmp/x/active/../foo.json///", "/tmp/x/active/..", "foo.json"},
+		{"/tmp/x/active/..///foo.json", "/tmp/x/active/..", "foo.json"},
+		{"/foo.json", "/", "foo.json"},
+		{"/", "/", ""},
+		{"foo.json", ".", "foo.json"},
+		{`C:\x\active\..\foo.json`, `C:\x\active\..`, "foo.json"},
+		{`C:\x\active\..\foo.json\\`, `C:\x\active\..`, "foo.json"},
+	} {
+		if p, b := splitParentBaseRaw(tc.in); p != tc.wantParent || b != tc.wantBase {
+			t.Errorf("splitParentBaseRaw(%q) = (%q, %q), want (%q, %q)", tc.in, p, b, tc.wantParent, tc.wantBase)
+		}
+	}
+}
+
+func TestDetectSymlinkDotDotPaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink/.. fixture requires POSIX symlinks")
+	}
+	tmp := t.TempDir()
+	releaseDir := filepath.Join(tmp, "release")
+	releaseBin := filepath.Join(releaseDir, "bin")
+	_ = os.MkdirAll(releaseBin, 0o755)
+	llamaPath := writeTestFile(t, filepath.Join(releaseDir, "llama-server"), []byte("#!/bin/sh\n"), 0o755)
+	llamaRes, _ := safeResolve(llamaPath)
+	activeLink := filepath.Join(tmp, "active")
+	if err := os.Symlink(releaseBin, activeLink); err != nil {
+		t.Fatalf("symlink active: %v", err)
+	}
+
+	polyRoot := filepath.Join(tmp, "poly-release")
+	makeTestPolystrataLayout(t, polyRoot)
+	polyOther := filepath.Join(polyRoot, "other")
+	_ = os.MkdirAll(polyOther, 0o755)
+	polyActive := filepath.Join(tmp, "poly-active")
+	if err := os.Symlink(polyOther, polyActive); err != nil {
+		t.Fatalf("symlink poly-active: %v", err)
+	}
+
+	// Preserve ".." verbatim (do not use filepath.Join).
+	extraLlamaRaw := activeLink + "/../llama-server"
+	extraDirRaw := activeLink + "/.."
+	extraPolyRaw := polyActive + "/../serve/server.py"
+
+	sys, _ := currentPlatform()
+	env := detectEnv{
+		home: filepath.Join(tmp, "empty-home"), cwd: filepath.Join(tmp, "empty-cwd"),
+		system: sys, getenv: func(string) string { return "" }, lookPath: func(string) string { return "" },
+	}
+	for name, tc := range map[string]struct{ extra, wantFam, wantExe string }{
+		"file_symlink_dotdot":       {extraLlamaRaw, "llama-cpp", llamaRes},
+		"dir_symlink_dotdot":        {extraDirRaw, "llama-cpp", llamaRes},
+		"polystrata_symlink_dotdot": {extraPolyRaw, "polystrata", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			details, err := detectLocalEngines(context.Background(), []string{tc.extra}, env)
+			if err != nil {
+				t.Fatalf("detectLocalEngines: %v", err)
+			}
+			cands := details["candidates"].([]map[string]any)
+			if len(cands) == 0 || cands[0]["family"] != tc.wantFam || (tc.wantExe != "" && cands[0]["executable"] != tc.wantExe) {
+				t.Fatalf("unexpected candidates for %q: %v", tc.extra, cands)
+			}
+		})
+	}
+
+	res, err := Detect(context.Background(), DetectOptions{ExtraPaths: []string{extraLlamaRaw}})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("Detect failed: err=%v res=%+v", err, res)
+	}
+	found := false
+	for _, c := range res.Details["candidates"].([]map[string]any) {
+		if c["family"] == "llama-cpp" && c["executable"] == llamaRes {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("Detect did not find %q via %q", llamaRes, extraLlamaRaw)
+	}
+}
+
+func TestDetectMidScanCancellation(t *testing.T) {
+	tmp := t.TempDir()
+	extraDirs := make([]string, 256)
+	for i := range extraDirs {
+		d := filepath.Join(tmp, fmt.Sprintf("extra-%03d", i))
+		_ = os.MkdirAll(filepath.Join(d, "sub"), 0o755)
+		extraDirs[i] = d
+	}
+
+	sys, _ := currentPlatform()
+	for _, phase := range []string{"lookPath", "VIRTUAL_ENV", "POLYSTRATA_ROOT"} {
+		t.Run("phase_"+phase, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			env := detectEnv{
+				home: filepath.Join(tmp, "h"), cwd: filepath.Join(tmp, "c"), system: sys,
+				getenv: func(k string) string {
+					if k == phase {
+						cancel()
+					}
+					return ""
+				},
+				lookPath: func(string) string {
+					if phase == "lookPath" {
+						cancel()
+					}
+					return ""
+				},
+			}
+			if _, err := detectLocalEngines(ctx, extraDirs[:8], env); err == nil || ctx.Err() == nil {
+				t.Fatalf("expected cancellation error in phase %s, got err=%v", phase, err)
+			}
+		})
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Microsecond)
+	defer cancel()
+	res, err := Detect(ctx, DetectOptions{ExtraPaths: extraDirs})
+	if err != nil {
+		t.Fatalf("Detect unexpected err: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatalf("expected 100us deadline to expire during 256-dir scan")
+	}
+	if res.ExitCode != 130 || res.Status != "interrupted" || res.Completeness != "incomplete" ||
+		len(res.Limitations) != 1 || res.Limitations[0] != "cancelled" {
+		t.Fatalf("expected cancelled result when ctx.Err()!=nil, got %+v", res)
 	}
 }

@@ -1,0 +1,79 @@
+package engines
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func writeTestFile(t *testing.T, p string, content []byte, mode os.FileMode) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", p, err)
+	}
+	if err := os.WriteFile(p, content, mode); err != nil {
+		t.Fatalf("write %s: %v", p, err)
+	}
+	return p
+}
+
+func makeTestVenv(t *testing.T, venvDir string, family string) string {
+	t.Helper()
+	writeTestFile(t, filepath.Join(venvDir, "pyvenv.cfg"), []byte("home = /usr/bin\nversion = 3.12.0\n"), 0o644)
+	py := writeTestFile(t, filepath.Join(venvDir, "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	site := filepath.Join(venvDir, "lib", "python3.12", "site-packages")
+	switch family {
+	case "mlx-lm":
+		writeTestFile(t, filepath.Join(site, "mlx_lm", "__init__.py"), []byte(""), 0o644)
+	case "vllm":
+		writeTestFile(t, filepath.Join(site, "vllm", "entrypoints", "openai", "api_server.py"), []byte(""), 0o644)
+	case "omlx":
+		writeTestFile(t, filepath.Join(site, "omlx", "cli.py"), []byte(""), 0o644)
+	}
+	return py
+}
+
+func makeTestStrataLayout(t *testing.T, root string) (string, string) {
+	t.Helper()
+	term := filepath.Join(root, "terminal", "0.1.74")
+	writeTestFile(t, filepath.Join(term, "serve", "server.py"), []byte("# server\n"), 0o644)
+	writeTestFile(t, filepath.Join(term, "setup.py"), []byte("# setup\n"), 0o644)
+	py := writeTestFile(t, filepath.Join(root, ".venv", "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	writeTestFile(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
+	sys, _ := currentPlatform()
+	marker := "0.1.74-macos-arm64-metal"
+	binName := "strata"
+	if sys == "Linux" {
+		marker = "0.1.74-linux-x86_64-cuda"
+	} else if sys == "Windows" {
+		marker = "0.1.74-windows-x86_64-cuda"
+		binName = "strata.exe"
+	}
+	eng := writeTestFile(
+		t,
+		filepath.Join(root, "components", "shapes", "q4_lite", "engine", marker, binName),
+		[]byte("#!/bin/sh\n"),
+		0o755,
+	)
+	if err := os.MkdirAll(filepath.Join(root, "Strata-data"), 0o755); err != nil {
+		t.Fatalf("mkdir Strata-data: %v", err)
+	}
+	return py, eng
+}
+
+func makeTestPolystrataLayout(t *testing.T, root string) string {
+	t.Helper()
+	writeTestFile(t, filepath.Join(root, "serve", "server.py"), []byte("# server\n"), 0o644)
+	writeTestFile(t, filepath.Join(root, "setup.py"), []byte("# setup\n"), 0o644)
+	py := writeTestFile(t, filepath.Join(root, ".venv", "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	writeTestFile(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
+	sys, _ := currentPlatform()
+	binName := "strata-poly"
+	if sys == "Windows" {
+		binName = "strata-poly.exe"
+	}
+	writeTestFile(t, filepath.Join(root, "engine-poly", binName), []byte("#!/bin/sh\n"), 0o755)
+	writeTestFile(t, filepath.Join(root, "engine-poly", "BUILD.json"), []byte(`{"version":"v0.9.1","backend":"metal"}`), 0o644)
+	writeTestFile(t, filepath.Join(root, "data", "strata-qwen.json"), []byte(`{}`), 0o644)
+	return py
+}

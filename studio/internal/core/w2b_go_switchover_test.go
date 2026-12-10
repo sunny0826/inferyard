@@ -118,6 +118,21 @@ func TestDetectLocalEnginesSucceedsAndHonorsCancelWithoutCLI(t *testing.T) {
 	if _, err := s.DetectLocalEngines(cCtx); err == nil || err.Code != "cancelled" {
 		t.Fatalf("expected cancelled DetectLocalEngines error, got %+v", err)
 	}
+
+	okExec := &engines.DetectExecution{
+		ExitCode: 0, Status: "detected", Completeness: "complete", Limitations: []string{},
+		Details: map[string]any{
+			"definition": inferyard.LocalEngineDetectDefinition, "candidates": []any{}, "model_requests_sent": 0,
+		},
+	}
+	expiredCmdCtx, expiredCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer expiredCancel()
+	if _, err := parseDetectLocalEnginesResult(context.Background(), expiredCmdCtx, okExec); err == nil || err.Code != "engine_detect_error" {
+		t.Fatalf("expected engine_detect_error when internal deadline expired, got %+v", err)
+	}
+	if _, err := parseDetectLocalEnginesResult(cCtx, cCtx, okExec); err == nil || err.Code != "cancelled" {
+		t.Fatalf("expected cancelled when caller context expired, got %+v", err)
+	}
 }
 
 func TestInitRegisterAndVerifyLocalEngineWithoutCLI(t *testing.T) {

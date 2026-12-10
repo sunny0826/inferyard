@@ -86,6 +86,23 @@ func TestCheckLegacyWindowsRuntimeReceipt(t *testing.T) {
 			t.Fatalf("expected runtime_receipt_invalid for symlink receipt, got %+v", rSym)
 		}
 		_ = os.Remove(symReceipt)
+
+		// Symlinked root dir rejected; symlink/.. traversing to real rtRoot succeeds.
+		symRoot := filepath.Join(tmp, "sym-root")
+		_ = os.Symlink(rtRoot, symRoot)
+		rSymRoot, _ := checkLegacyWithEnv(ctx, CheckOptions{RuntimeReceiptPath: filepath.Join(symRoot, "runtime-receipt.json")}, baseEnv)
+		if rSymRoot.ExitCode != 0 || rSymRoot.Details["reason"] != "runtime_asset_mismatch" {
+			t.Fatalf("expected runtime_asset_mismatch for symlinked root, got %+v", rSymRoot)
+		}
+		subDir := filepath.Join(rtRoot, "nested")
+		_ = os.MkdirAll(subDir, 0o755)
+		activeLink := filepath.Join(tmp, "active-rt")
+		_ = os.Symlink(subDir, activeLink)
+		rDotDot, _ := checkLegacyWithEnv(ctx, CheckOptions{RuntimeReceiptPath: activeLink + "/../runtime-receipt.json"}, baseEnv)
+		if rDotDot.ExitCode != 0 || rDotDot.Details["eligible"] != true {
+			t.Fatalf("expected eligible=true for symlink/.. receipt, got %+v", rDotDot)
+		}
+		_ = os.RemoveAll(subDir)
 	}
 
 	badProfDoc := validReceiptDoc()

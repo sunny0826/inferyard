@@ -120,7 +120,15 @@ func validateReceiptDocument(rawPath string, env legacyEnv) (*validatedProfile, 
 	if !exactValue(verMap["argv"], []any{"--version"}) || !okRC || rc != 0 || !okOut || !okErr {
 		return nil, "", &preparationError{reason: "runtime_receipt_invalid", code: 2}
 	}
-	return profile, filepath.Dir(absPath), nil
+	parentRaw, _ := splitParentBaseRaw(absPath)
+	if linkedParent, lErr := isLinked(parentRaw); lErr == nil && linkedParent {
+		return profile, parentRaw, nil
+	}
+	rootDir, err := evidence.ResolvePathStrict(parentRaw)
+	if err != nil {
+		rootDir = parentRaw
+	}
+	return profile, rootDir, nil
 }
 
 func insideFile(root, relative string) (string, error) {

@@ -3,7 +3,6 @@ package core
 import (
 	"cmp"
 	"context"
-	"errors"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engines"
 	"inferyard/studio/internal/inferyard"
@@ -62,10 +61,13 @@ func parseDetectLocalEnginesResult(
 	callerCtx, cmdCtx context.Context,
 	execRes *engines.DetectExecution,
 ) (inferyard.EngineDetectResult, *ApiError) {
+	if callerCtx.Err() != nil {
+		return inferyard.EngineDetectResult{}, Err("cancelled")
+	}
+	if cmdCtx.Err() != nil {
+		return inferyard.EngineDetectResult{}, &ApiError{Code: "engine_detect_error", Message: l10n.TR("core.local_engine.err.detect_failed")}
+	}
 	if execRes.ExitCode == inferyard.ExitCancelled {
-		if callerCtx.Err() == nil && errors.Is(cmdCtx.Err(), context.DeadlineExceeded) {
-			return inferyard.EngineDetectResult{}, &ApiError{Code: "engine_detect_error", Message: l10n.TR("core.local_engine.err.detect_failed")}
-		}
 		return inferyard.EngineDetectResult{}, Err("cancelled")
 	}
 	raw, envErr := commandEnvelope("engine detect", execRes.Status, execRes.Completeness, execRes.Limitations, execRes.Details)

@@ -1,6 +1,7 @@
 package engines
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -60,24 +61,23 @@ func isPolystrataPythonEnv(dir, system string) bool {
 }
 
 func inferPolystrataRoot(executable, system string) string {
-	clean := filepath.Clean(executable)
-	parent := filepath.Dir(clean)
-	if filepath.Base(parent) == "python" && strings.EqualFold(filepath.Base(clean), "python.exe") {
-		cand := normalizePolystrataRoot(filepath.Dir(parent))
-		if isPolystrataRoot(cand) {
-			if res, ok := safeResolve(cand); ok {
-				return res
-			}
-		}
+	parentRaw, baseName := splitParentBaseRaw(executable)
+	parent, ok := safeResolve(parentRaw)
+	if !ok {
 		return ""
 	}
-	venvDir := filepath.Dir(parent)
-	if base := filepath.Base(parent); (base == "bin" || base == "Scripts") && isPolystrataPythonEnv(venvDir, system) {
-		cand := normalizePolystrataRoot(filepath.Dir(venvDir))
-		if isPolystrataRoot(cand) {
-			if res, ok := safeResolve(cand); ok {
-				return res
-			}
+	var cand string
+	if filepath.Base(parent) == "python" && strings.EqualFold(baseName, "python.exe") {
+		cand = normalizePolystrataRoot(filepath.Dir(parent))
+	} else {
+		venvDir := filepath.Dir(parent)
+		if base := filepath.Base(parent); (base == "bin" || base == "Scripts") && isPolystrataPythonEnv(venvDir, system) {
+			cand = normalizePolystrataRoot(filepath.Dir(venvDir))
+		}
+	}
+	if cand != "" && isPolystrataRoot(cand) {
+		if res, ok := safeResolve(cand); ok {
+			return res
 		}
 	}
 	return ""
@@ -341,34 +341,48 @@ func probePolystrataRoot(
 	return true
 }
 
-func collectPolystrataTargets(extraPaths []string, home, cwd, envRoot, sys string) []polystrataTarget {
+func collectPolystrataTargets(ctx context.Context, extraPaths []string, home, cwd, envRoot, sys string) []polystrataTarget {
 	if sys == "" {
 		sys, _ = currentPlatform()
 	}
 	targets := make([]polystrataTarget, 0, len(extraPaths)+8)
 	for _, raw := range extraPaths {
+		if ctxCancelled(ctx) {
+			return nil
+		}
 		if raw == "" {
 			continue
 		}
-		p := filepath.Clean(raw)
-		if isRegularFile(p) {
-			name := strings.ToLower(filepath.Base(p))
+		if isRegularFile(raw) {
+			parentRaw, baseName := splitParentBaseRaw(raw)
+			parentResolved, ok := safeResolve(parentRaw)
+			if !ok || baseName == "" || baseName == "." || baseName == ".." {
+				continue
+			}
+			name := strings.ToLower(baseName)
 			switch {
-			case name == "server.py" && filepath.Base(filepath.Dir(p)) == "serve":
-				targets = append(targets, polystrataTarget{root: normalizePolystrataRoot(filepath.Dir(filepath.Dir(p)))})
+			case name == "server.py" && filepath.Base(parentResolved) == "serve":
+				targets = append(targets, polystrataTarget{root: normalizePolystrataRoot(filepath.Dir(parentResolved))})
 			case name == "setup.py" || name == "polystrata.py" || name == "build.json":
-				targets = append(targets, polystrataTarget{root: normalizePolystrataRoot(filepath.Dir(p))})
+				targets = append(targets, polystrataTarget{root: normalizePolystrataRoot(parentResolved)})
 			case strings.HasPrefix(name, "python"):
-				if inferred := inferPolystrataRoot(p, sys); inferred != "" {
-					targets = append(targets, polystrataTarget{root: inferred, preferred: p})
+				preserved := filepath.Join(parentResolved, baseName)
+				if inferred := inferPolystrataRoot(preserved, sys); inferred != "" {
+					targets = append(targets, polystrataTarget{root: inferred, preferred: preserved})
 				}
 			}
-		} else if isDir(p) {
-			normDir := normalizePolystrataRoot(p)
-			if isPolystrataRoot(normDir) {
+		} else if isDir(raw) {
+			dirResolved, ok := safeResolve(raw)
+			if !ok {
+				continue
+			}
+			if normDir := normalizePolystrataRoot(dirResolved); isPolystrataRoot(normDir) {
 				targets = append(targets, polystrataTarget{root: normDir})
 			} else {
-				for _, rawChild := range childDirs(p, "", true) {
+				for _, rawChild := range childDirs(dirResolved, "", true) {
+					if ctxCancelled(ctx) {
+						return nil
+					}
 					if child := normalizePolystrataRoot(rawChild); isPolystrataRoot(child) {
 						targets = append(targets, polystrataTarget{root: child})
 					}
@@ -379,21 +393,23 @@ func collectPolystrataTargets(extraPaths []string, home, cwd, envRoot, sys strin
 	if envRoot != "" {
 		targets = append(targets, polystrataTarget{root: envRoot})
 	}
-	for _, scan := range []struct {
-		parent string
-		prefix string
-	}{
+	for _, scan := range []struct{ parent, prefix string }{
 		{filepath.Join(cwd, "engines"), "polystrata"},
 		{filepath.Join(home, ".inferyard", "engine"), "polystrata"},
 		{filepath.Join(home, ".local", "share"), "strata"},
 	} {
+		if ctxCancelled(ctx) {
+			return nil
+		}
 		for _, child := range childDirs(scan.parent, scan.prefix, true) {
+			if ctxCancelled(ctx) {
+				return nil
+			}
 			targets = append(targets, polystrataTarget{root: child})
 		}
 	}
-	targets = append(targets,
+	return append(targets,
 		polystrataTarget{root: filepath.Join(home, "PolyStrata")},
 		polystrataTarget{root: filepath.Join(home, "polystrata")},
 	)
-	return targets
 }

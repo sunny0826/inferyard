@@ -99,13 +99,16 @@ func TestParityEngineDetect(t *testing.T) {
 
 	extras := []string{llama, mlxVenv, omlxVenv, polyRoot, strataRoot}
 	sys, _ := currentPlatform()
-	goRes := detectLocalEngines(extras, detectEnv{
+	goRes, err := detectLocalEngines(context.Background(), extras, detectEnv{
 		home:     home,
 		cwd:      cwd,
 		system:   sys,
 		getenv:   func(string) string { return "" },
 		lookPath: func(string) string { return "" },
 	})
+	if err != nil {
+		t.Fatalf("detectLocalEngines: %v", err)
+	}
 
 	pyScript := `
 import json, os, sys

@@ -9,6 +9,14 @@ import (
 )
 
 func atomicWriteExclusive(parent, finalTarget string, data []byte) error {
+	return atomicWriteExclusiveWith(parent, finalTarget, data, os.Link, renameNoReplace)
+}
+
+func atomicWriteExclusiveWith(
+	parent, finalTarget string,
+	data []byte,
+	linkFn, renameFn func(oldpath, newpath string) error,
+) error {
 	tmp, err := os.CreateTemp(parent, ".installation-*.tmp")
 	if err != nil {
 		return err
@@ -31,37 +39,31 @@ func atomicWriteExclusive(parent, finalTarget string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-
-	if err := os.Link(tmpName, finalTarget); err != nil {
-		if errors.Is(err, os.ErrExist) || errors.Is(err, syscall.EEXIST) {
-			return errOutputExists
-		}
-		if !errors.Is(err, syscall.EXDEV) &&
-			!errors.Is(err, syscall.EPERM) &&
-			!errors.Is(err, syscall.ENOTSUP) &&
-			!errors.Is(err, syscall.EOPNOTSUPP) {
-			return err
-		}
-		return writeExclusiveFallback(finalTarget, data)
-	}
-	return nil
+	return publishTempExclusive(tmpName, finalTarget, linkFn, renameFn)
 }
 
-func writeExclusiveFallback(finalTarget string, data []byte) error {
-	f, err := os.OpenFile(finalTarget, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
+func publishTempExclusive(
+	tmpName, finalTarget string,
+	linkFn, renameFn func(oldpath, newpath string) error,
+) error {
+	err := linkFn(tmpName, finalTarget)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, os.ErrExist) || errors.Is(err, syscall.EEXIST) {
+		return errOutputExists
+	}
+	if !errors.Is(err, syscall.EXDEV) &&
+		!errors.Is(err, syscall.EPERM) &&
+		!errors.Is(err, syscall.ENOTSUP) &&
+		!errors.Is(err, syscall.EOPNOTSUPP) {
+		return err
+	}
+	if err := renameFn(tmpName, finalTarget); err != nil {
 		if errors.Is(err, os.ErrExist) || errors.Is(err, syscall.EEXIST) {
 			return errOutputExists
 		}
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return nil
 }
