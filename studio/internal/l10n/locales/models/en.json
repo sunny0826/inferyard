@@ -100,6 +100,8 @@
   "models.evidence.best_compare": "Best measured: {engine} {tps} tok/s, {otherEngine} {otherTps} tok/s",
   "models.evidence.open_report_label": "Open benchmark report for {model}",
   "models.engine.update_available": "Update {version}",
+  "models.engine.update_available_more": "Update {version} · +{more}",
+  "models.engine.cleanup.bar_summary": "{count, plural, one {{count} old managed version ready to clean} other {{count} old managed versions ready to clean}}",
   "models.engine.action.update": "Update",
   "models.engine.action.one_click_update": "One-Click Update",
   "models.engine.action.updating": "Updating…",

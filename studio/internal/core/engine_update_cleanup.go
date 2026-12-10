@@ -240,6 +240,7 @@ func (s *Service) cleanupReplacedManagedBinaryEngine(replaced *replacedEngineTar
 	if removeErr != nil {
 		return
 	}
+	s.pruneDefaultEnginePath(canonOld)
 	s.clearReplacedEngineCheckCache(canonOld, replaced.exePath)
 }
 
@@ -290,7 +291,7 @@ func (s *Service) resolveReplacedManagedStrataTarget(name string, entry registry
 func (s *Service) cleanupReplacedManagedStrataEngine(replaced *replacedEngineTarget, newInstPath string) {
 	s.cleanupReplacedManagedInstallEngine(replaced, newInstPath, func(r *replacedEngineTarget) {
 		if !managedVenvHasExternalDependents(r.dir, r.entry.path, s.registry().engines) {
-			_ = s.runDeleteManagedDirEngine(r.entry.engine, "", "", managedStrataScope, managedStrataInstallDirResolver)
+			_ = s.runDeleteManagedDirEngine(r.entry.publicEngine(), "", "", managedStrataScope, managedStrataInstallDirResolver, r)
 		}
 	})
 }

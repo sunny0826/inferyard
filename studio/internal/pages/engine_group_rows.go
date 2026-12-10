@@ -100,6 +100,20 @@ func (s *viewState) renderEngineRowTailActions(c *ui.Context, st enginesTabState
 	s.assetRowActions(c, assetDeleteTarget{kind: "engine", name: eng.Name, path: eng.Path, family: eng.Family}, eng.Deletable, st.pending)
 }
 
+func (s *viewState) hasVisibleEngineUpdateAction(eng core.EngineAsset) bool {
+	upd, ok := s.activeEngineUpdateMap()[eng.Name]
+	return ok && upd.HasUpdate && !upd.LatestInstalled && strings.TrimSpace(upd.LatestVersion) != ""
+}
+
+func (s *viewState) renderOptionalEngineUpdateAction(c *ui.Context, key string, eng core.EngineAsset) {
+	if !s.hasVisibleEngineUpdateAction(eng) {
+		return
+	}
+	slotSz := squareIconButtonSize(c)
+	ui.Box(c.Key(key)).MinWidth(slotSz).MinHeight(slotSz).Shrink(0).
+		AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, eng) })
+}
+
 func (s *viewState) installedSingleEngineRow(c *ui.Context, st enginesTabState, group engineFamilyGroup, eng core.EngineAsset) {
 	t := tokens(c)
 	rowKey := pick(st.isRemote, "remote-inst-eng-"+eng.Path, "local-inst-eng-"+eng.Name)
@@ -123,9 +137,7 @@ func (s *viewState) installedSingleEngineRow(c *ui.Context, st enginesTabState, 
 			s.renderEngineSubtitle(c, eng, st.isRemote, false)
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			slotSz := squareIconButtonSize(c)
-			ui.Box(c.Key("eng-update-slot-" + eng.Name)).MinWidth(slotSz).MinHeight(slotSz).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, eng) })
+			s.renderOptionalEngineUpdateAction(c, "eng-update-slot-"+eng.Name, eng)
 			s.renderEngineInstallMoreButton(c, group, st.isRemote, st.node)
 			s.engineHomepageButton(c, eng)
 			s.renderEngineRowTailActions(c, st, eng)
@@ -137,10 +149,15 @@ func (s *viewState) renderGroupCollapsedSummaryBadges(c *ui.Context, group engin
 	if len(group.Variants) > 0 {
 		smBadge(c, trf(c, "models.engine.summary.with_variant", "variants", strings.Join(group.Variants, " / ")), stateNeutral, badgeSoft)
 	}
-	if group.HasPrimaryUpdate {
+	switch {
+	case group.HasPrimaryUpdate && group.UpdateCount > 1:
+		upd := s.activeEngineUpdateMap()[group.Primary.Name]
+		label := trf(c, "models.engine.update_available_more", "version", strings.TrimSpace(upd.LatestVersion), "more", strconv.Itoa(group.UpdateCount-1))
+		badge := smBadge(c, label, stateInfo, badgeSoft)
+		studioTooltipVisual(c, badge, trf(c, "models.engine.summary.updates_available", "count", group.UpdateCount))
+	case group.HasPrimaryUpdate:
 		s.renderEngineUpdateBadge(c, group.Primary)
-	}
-	if (!group.HasPrimaryUpdate && group.UpdateCount > 0) || group.UpdateCount > 1 {
+	case group.UpdateCount > 0:
 		smBadge(c, trf(c, "models.engine.summary.updates_available", "count", group.UpdateCount), stateInfo, badgeSoft)
 	}
 	if !isRemote && group.UnavailableCount > 0 && s.eligibility(group.Primary.Name).State != core.EngineCheckIneligible {
@@ -168,16 +185,20 @@ func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, g
 			s.renderEngineSubtitle(c, primary, st.isRemote, group.DuplicateVer[core.EngineDisplayVersion(primary)])
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			if !expanded && group.HasPrimaryUpdate {
-				slotSz := squareIconButtonSize(c)
-				ui.Box(c.Key("eng-grp-upd-slot-" + group.FamilyID)).MinWidth(slotSz).MinHeight(slotSz).
-					AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, primary) })
+			if !expanded {
+				s.renderOptionalEngineUpdateAction(c, "eng-grp-upd-slot-"+group.FamilyID, primary)
+			}
+			if !expanded && !st.isRemote && group.CleanableCount > 0 {
+				cleanAria := trf(c, "models.engine.action.cleanup_old_label", "name", group.Title, "count", strconv.Itoa(group.CleanableCount))
+				dangerIconButton(c, remixicon.Trash, cleanAria).Label(cleanAria).
+					Disabled(s.busy || st.cleanupPending.inspecting).
+					OnClick(func() { s.openEngineCleanupConfirm(st.cleanupPending, group.FamilyID, group.Title) })
 			}
 			toggleText := trf(c, "models.engine.versions_count", "count", strconv.Itoa(len(group.Engines)))
 			toggleAria := trf(c, pick(expanded, "models.engine.collapse_versions_label", "models.engine.expand_versions_label"),
 				"name", group.Title, "count", strconv.Itoa(len(group.Engines)))
-			sizedIconLabelButton(c, components.ButtonOutline, sizeSM, buttonIconTrailing, pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown), toggleText).
-				Label(toggleAria).OnClick(func() { st.expandedGroups[group.FamilyID] = !expanded })
+			sizedIconLabelButton(c, components.ButtonSecondary, sizeMD, buttonIconTrailing, pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown), toggleText).
+				AlignSelf(ui.Center).Label(toggleAria).OnClick(func() { st.expandedGroups[group.FamilyID] = !expanded })
 			s.renderEngineInstallMoreButton(c, group, st.isRemote, st.node)
 			s.engineHomepageButton(c, primary)
 		})
@@ -186,15 +207,15 @@ func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, g
 
 func (s *viewState) renderEngineGroupSubList(c *ui.Context, st enginesTabState, group engineFamilyGroup) {
 	t := tokens(c)
-	ui.Box(c).FillWidth().Padding(0, 0, 10, 44).Children(func() {
-		sunkenColumn(c, 4, 12, 0, func() {
+	ui.Box(c).FillWidth().Padding(0, 0, 10, 34+t.Density.Stack).Children(func() {
+		sunkenColumn(c, 4, 14, 0, func() {
 			if !st.isRemote && group.CleanableCount > 0 {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(4, 0, 6, 0).Children(func() {
-					ui.Box(c).Grow(1)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(6, 0, 8, 0).Children(func() {
+					secondaryCaption(c, trf(c, "models.engine.cleanup.bar_summary", "count", group.CleanableCount)).Grow(1).MinWidth(0)
 					cleanLabel := trf(c, "models.engine.action.cleanup_old", "count", strconv.Itoa(group.CleanableCount))
 					cleanAria := trf(c, "models.engine.action.cleanup_old_label", "name", group.Title, "count", strconv.Itoa(group.CleanableCount))
-					quietDangerSMButton(c, remixicon.Trash, cleanLabel).
-						Label(cleanAria).Disabled(s.busy || st.cleanupPending.inspecting).
+					tactileLabeledButton(c, labeledActionQuietDanger, remixicon.Trash, cleanLabel).
+						AlignSelf(ui.Center).Label(cleanAria).Disabled(s.busy || st.cleanupPending.inspecting).
 						OnClick(func() { s.openEngineCleanupConfirm(st.cleanupPending, group.FamilyID, group.Title) })
 				})
 				cardDivider(c)
@@ -225,7 +246,7 @@ func (s *viewState) installedEngineVersionSubRow(c *ui.Context, st enginesTabSta
 	titleVer := cmp.Or(dispVer, core.EngineDisambiguatorLabel(eng), tr(c, "models.engine.version_unknown"))
 	subKey := pick(st.isRemote, "remote-sub-eng-"+eng.Path, "local-sub-eng-"+eng.Name)
 
-	ui.Row(c.Key(subKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Padding(8, 0).Children(func() {
+	ui.Row(c.Key(subKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Padding(9, 0).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(func() {
 			hWrapCenter(c, t.Density.Row, func() {
 				if variant := core.EngineVariantLabel(eng); variant != "" {
@@ -249,29 +270,13 @@ func (s *viewState) installedEngineVersionSubRow(c *ui.Context, st enginesTabSta
 			s.renderEngineSubtitle(c, eng, st.isRemote, group.DuplicateVer[dispVer])
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			s.renderOptionalEngineUpdateAction(c, "eng-sub-upd-slot-"+eng.Name, eng)
 			if !st.isRemote && !isDefault && s.eligibility(eng.Name).State != core.EngineCheckIneligible {
 				defLabel := trf(c, "models.engine.action.set_default_label", "name", eng.Name)
 				outlineIconButton(c, remixicon.Star, tr(c, "models.engine.action.set_default")).
 					Label(defLabel).Disabled(s.busy).OnClick(func() { s.setDefaultEngineAction(eng) })
 			}
-			slotSz := squareIconButtonSize(c)
-			ui.Box(c.Key("eng-sub-upd-slot-" + eng.Name)).MinWidth(slotSz).MinHeight(slotSz).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, eng) })
 			s.renderEngineRowTailActions(c, st, eng)
 		})
 	})
-}
-
-func quietDangerSMButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
-	m := tactileButtonMetricsFor(c, sizeSM)
-	b := styleButtonSize(c, components.Button(c, "", components.ButtonOutline), sizeSM).Label(label)
-	fg, _, _, _ := applyTactileButtonMaterial(c, b, quietDangerButtonTokens(c, .08, .16, .42, .58), m)
-	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconLeading)
-	b.Children(func() {
-		hCenter(c, m.IconGap, func() {
-			remixicon.Icon(c, icon, m.IconSize, fg, b)
-			ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).SingleLine().Role(ui.RoleNone)
-		})
-	})
-	return b
 }

@@ -255,12 +255,17 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 		return wsEnginesRoot != "" && err == nil && withinCanonicalDir(root, path)
 	}
 	wsSource := l10n.TR("core.registry.source.workspace_engines_dir")
+	userSource := l10n.TR("core.registry.source.user_engines_dir")
 	for i := range entries {
 		inWS := insideWorkspace(entries[i].path)
 		applyManagedEntryMetadata(&entries[i], inWS)
-		if entries[i].engine.Managed && inWS && entries[i].installation != "" {
-			entries[i].source = wsSource
-			entries[i].engine.Source = wsSource
+		if entries[i].engine.Managed && entries[i].installation != "" {
+			src := userSource
+			if inWS {
+				src = wsSource
+			}
+			entries[i].source = src
+			entries[i].engine.Source = src
 		}
 	}
 }

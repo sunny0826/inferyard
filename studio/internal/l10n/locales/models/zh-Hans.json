@@ -100,6 +100,8 @@
   "models.evidence.best_compare": "实测最佳：{engine} {tps} tok/s，{otherEngine} {otherTps} tok/s",
   "models.evidence.open_report_label": "打开 {model} 的测评报告",
   "models.engine.update_available": "有新版 {version}",
+  "models.engine.update_available_more": "有新版 {version} · +{more}",
+  "models.engine.cleanup.bar_summary": "可清理 {count} 个受管旧版本",
   "models.engine.action.update": "更新",
   "models.engine.action.one_click_update": "一键更新",
   "models.engine.action.updating": "更新中…",

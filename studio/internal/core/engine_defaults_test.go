@@ -185,3 +185,57 @@ func TestServiceSetDefaultEngineAndInspectCleanupOldEngines(t *testing.T) {
 		t.Fatalf("expected newest managed venv kept, stat err=%v", err)
 	}
 }
+
+func TestCleanupReplacedManagedStrataEngineDeletesOldVersionWhileOtherDownloadActive(t *testing.T) {
+	_, ws := isolatedHomeAndBase(t)
+	wsEngines := filepath.Join(ws, "engines")
+	mkStrata := func(ver string) string {
+		dir := filepath.Join(wsEngines, "strata-"+ver)
+		bin := filepath.Join(dir, "strata")
+		mustWriteFile(t, bin, []byte("#!/bin/sh\n"), 0o700)
+		inst := writeTestInstallation(t, dir, "strata", map[string]any{
+			"version": ver, "executable": bin, "working_directory": dir, "runtime_roots": []string{dir}, "environment": map[string]string{},
+		})
+		mustWriteJSON(t, filepath.Join(dir, ".inferyard-runtime.json"), strataRuntimeReceipt{
+			Definition: strataRuntimeReceiptDefinition, TerminalVersion: ver, ReleaseVersion: ver,
+			ArchiveSHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		}, 0o600)
+		return inst
+	}
+	oldInst := mkStrata("v0.2.28")
+	newInst := mkStrata("v0.2.29")
+
+	svc := testService(t, assetTestExec)
+	configureTestService(svc, ws, "")
+
+	reg := svc.registry()
+	var oldEntry registryEntry
+	found := false
+	for _, e := range reg.engines {
+		if sameFileOrPath(e.path, oldInst) {
+			oldEntry, found = e, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected old strata entry in registry: %+v", reg.engines)
+	}
+	// Simulate another active download so global assetWorkspaceBusyLocked() would be true.
+	svc.mu.Lock()
+	svc.downloads = append(svc.downloads, &downloadEntry{
+		Task: DownloadTask{TaskId: "other-dl", State: "downloading", OutDir: filepath.Join(wsEngines, "llama-cpp-b9999")},
+	})
+	svc.mu.Unlock()
+
+	replaced := svc.resolveReplacedManagedStrataTarget(oldEntry.engine.Name, oldEntry)
+	if replaced == nil {
+		t.Fatal("expected resolved replaced managed strata target")
+	}
+	svc.cleanupReplacedManagedStrataEngine(replaced, newInst)
+	if _, err := os.Stat(filepath.Dir(oldInst)); !os.IsNotExist(err) {
+		t.Fatalf("expected old strata dir deleted after upgrade, stat err=%v", err)
+	}
+	if _, err := os.Stat(newInst); err != nil {
+		t.Fatalf("expected new strata installation preserved, err=%v", err)
+	}
+}

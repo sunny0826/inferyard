@@ -73,6 +73,16 @@ func TestEnginesPageMultiVersionGroupingExpandSetDefaultInstallAndCleanup(t *tes
 	s.checks.Engines["vLLM · 0.34.0+cpu"] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "vllm", Version: "0.34.0+cpu"}
 	s.checks.Engines["llama.cpp · b13056"] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "llama-cpp", Version: "b13056"}
 	s.checks.Engines["llama.cpp · PrismML · b12303"] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "llama-cpp", Version: "prism-b12303-ba8becb"}
+	s.engineUpdates = map[string]core.EngineUpdateInfo{
+		"llama.cpp · b13056": {
+			Engine: "llama.cpp · b13056", Family: "llama-cpp", InstalledVersion: "b13056", LatestVersion: "b13145",
+			DownloadURL: "https://example.invalid/llama.tar.gz", Action: core.EngineUpdateActionDownload, HasUpdate: true,
+		},
+		"llama.cpp · PrismML · b12303": {
+			Engine: "llama.cpp · PrismML · b12303", Family: "llama-cpp", Distribution: "PrismML", InstalledVersion: "prism-b12303-ba8becb", LatestVersion: "prism-b12335-2a9effa",
+			DownloadURL: "https://example.invalid/prism.tar.gz", Action: core.EngineUpdateActionDownload, HasUpdate: true,
+		},
+	}
 
 	updates := make(chan func(), 32)
 	s.updateWindow = func(fn func()) { updates <- fn }
@@ -96,8 +106,12 @@ func TestEnginesPageMultiVersionGroupingExpandSetDefaultInstallAndCleanup(t *tes
 		"mlx-lm", "0.32.2",
 		"llama.cpp", "b13056",
 		l10n.TRf("models.engine.summary.with_variant", "variants", "PrismML"),
+		l10n.TRf("models.engine.update_available_more", "version", "b13145", "more", "1"),
 		l10n.TRf("models.engine.versions_count", "count", "2"),
 	)
+	if countText(tt, l10n.TRf("models.engine.summary.updates_available", "count", 2)) > 0 {
+		t.Fatalf("expected merged single update badge instead of duplicate update count badge")
+	}
 	if countText(tt, "0.34.0+cpu") > 0 {
 		t.Fatalf("expected vLLM Metal display version to hide +cpu suffix")
 	}
