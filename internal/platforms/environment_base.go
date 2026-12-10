@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"strings"
 
 	"inferyard/internal/evidence"
 )
@@ -129,6 +130,26 @@ func SensorSample(
 		"read_started_ns":     startedNS,
 		"read_finished_ns":    finishedNS,
 	}
+}
+
+func windowsDiskFreeQueryPath(
+	path string,
+	isDir bool,
+	statErr error,
+	dirFn func(string) string,
+	volFn func(string) string,
+) string {
+	target := path
+	if statErr == nil && !isDir {
+		target = dirFn(path)
+	}
+	if vol := volFn(target); vol != "" && target == vol && len(target) >= 2 &&
+		(target[0] == '\\' || target[0] == '/') && (target[1] == '\\' || target[1] == '/') {
+		if !strings.HasSuffix(target, `\`) && !strings.HasSuffix(target, `/`) {
+			target += `\`
+		}
+	}
+	return target
 }
 
 func diskFreeWithReason(path string) (any, string) {

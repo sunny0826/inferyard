@@ -226,3 +226,138 @@ func TestDeviceRecommendModesAndNVIDIAParser(t *testing.T) {
 		t.Fatalf("expected error for malformed nvidia-smi output")
 	}
 }
+
+func TestWindowsDiskFreeQueryPath(t *testing.T) {
+	winDir := func(p string) string {
+		switch p {
+		case `C:\models\sample.gguf`:
+			return `C:\models`
+		case `C:\sample.gguf`:
+			return `C:\`
+		case `sample.gguf`:
+			return `.`
+		case `\\server\share\sample.gguf`:
+			return `\\server\share`
+		case `\\?\UNC\server\share\sample.gguf`:
+			return `\\?\UNC\server\share`
+		default:
+			return p
+		}
+	}
+	winVol := func(p string) string {
+		switch p {
+		case `C:\models`, `C:\`:
+			return `C:`
+		case `\\server\share`:
+			return `\\server\share`
+		case `\\?\UNC\server\share`:
+			return `\\?\UNC\server\share`
+		default:
+			return ""
+		}
+	}
+
+	cases := []struct {
+		name    string
+		path    string
+		isDir   bool
+		statErr error
+		want    string
+	}{
+		{"regular_file", `C:\models\sample.gguf`, false, nil, `C:\models`},
+		{"drive_root_file", `C:\sample.gguf`, false, nil, `C:\`},
+		{"relative_file", `sample.gguf`, false, nil, `.`},
+		{"existing_dir", `C:\models`, true, nil, `C:\models`},
+		{"unc_file", `\\server\share\sample.gguf`, false, nil, `\\server\share\`},
+		{"unc_root_dir", `\\server\share`, true, nil, `\\server\share\`},
+		{"extended_unc_file", `\\?\UNC\server\share\sample.gguf`, false, nil, `\\?\UNC\server\share\`},
+		{"missing_path", `C:\models\missing.gguf`, false, os.ErrNotExist, `C:\models\missing.gguf`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := windowsDiskFreeQueryPath(tc.path, tc.isDir, tc.statErr, winDir, winVol)
+			if got != tc.want {
+				t.Fatalf("windowsDiskFreeQueryPath(%q) = %q, want %q", tc.path, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDeviceCheckModelFileDiskSpaceAndStarter(t *testing.T) {
+	modelsDir := t.TempDir()
+	ggufPath := filepath.Join(modelsDir, "sample.gguf")
+	writeTestGGUF(t, ggufPath, map[string]any{
+		"general.name":            "Sample",
+		"general.architecture":    "llama",
+		"llama.context_length":    uint32(8192),
+		"general.file_type":       uint32(15),
+		"tokenizer.chat_template": "{{ messages }}",
+	}, 16)
+	resolvedGGUF := ExistingAncestor(ggufPath)
+
+	// Simulate Windows GetDiskFreeSpaceExW directory-only requirement via windowsDiskFreeQueryPath.
+	strictDirDiskFn := func(p string) (any, string) {
+		info, err := os.Stat(p)
+		q := windowsDiskFreeQueryPath(p, err == nil && info.IsDir(), err, filepath.Dir, filepath.VolumeName)
+		qInfo, qErr := os.Stat(q)
+		if qErr != nil || !qInfo.IsDir() {
+			return nil, "disk_usage_unavailable"
+		}
+		return int64(64 * GIB), ""
+	}
+	for _, mode := range []string{"explicit_model", "models_root_selected"} {
+		t.Run("dir_only_api_"+mode, func(t *testing.T) {
+			hw := darwinM5Pro64G()
+			hw["sources"] = map[string]any{}
+			hw["missing"] = map[string]any{}
+			if mode == "explicit_model" {
+				attachModelsDisk(hw, nil, ggufPath, "", strictDirDiskFn, statDeviceID)
+			} else {
+				attachModelsDisk(hw, []string{modelsDir}, "", ggufPath, strictDirDiskFn, statDeviceID)
+			}
+			if asString(hw["models_disk_path"]) != resolvedGGUF {
+				t.Fatalf("models_disk_path = %v, want %q", hw["models_disk_path"], resolvedGGUF)
+			}
+			if asInt64Default(hw["models_disk_free_bytes"], 0) != int64(64*GIB) {
+				t.Fatalf("models_disk_free_bytes = %v, want %d", hw["models_disk_free_bytes"], int64(64*GIB))
+			}
+			if _, exists := asMap(hw["missing"])["models_disk_free_bytes"]; exists {
+				t.Fatalf("unexpected missing models_disk_free_bytes: %+v", hw["missing"])
+			}
+			starter := RecommendStarter(hw, nil)
+			if asString(starter["reason"]) == "disk_space_unavailable" {
+				t.Fatalf("starter unexpectedly blocked by disk_space_unavailable: %+v", starter)
+			}
+		})
+	}
+
+	// Real InspectDevice end-to-end check for both --model and --models-root (exercises real DiskFreeBytes on all OSes).
+	for _, tc := range []struct {
+		name string
+		opts InspectDeviceOptions
+	}{
+		{"model_flag", InspectDeviceOptions{ModelPath: ggufPath}},
+		{"models_root_flag", InspectDeviceOptions{ModelsRoots: []string{modelsDir}}},
+	} {
+		t.Run("inspect_"+tc.name, func(t *testing.T) {
+			execRes, err := InspectDevice(context.Background(), tc.opts)
+			if err != nil {
+				t.Fatalf("InspectDevice failed: %v", err)
+			}
+			hw := asMap(execRes.Details["hardware"])
+			if asString(hw["models_disk_path"]) != resolvedGGUF {
+				t.Fatalf("models_disk_path = %v, want %q", hw["models_disk_path"], resolvedGGUF)
+			}
+			if asInt64Default(hw["models_disk_free_bytes"], 0) <= 0 {
+				t.Fatalf("expected positive models_disk_free_bytes, got %v (missing=%+v)", hw["models_disk_free_bytes"], hw["missing"])
+			}
+			if _, exists := asMap(hw["missing"])["models_disk_free_bytes"]; exists {
+				t.Fatalf("unexpected missing models_disk_free_bytes: %+v", hw["missing"])
+			}
+			starter := asMap(execRes.Details["starter_recommendation"])
+			if asString(starter["reason"]) == "disk_space_unavailable" {
+				t.Fatalf("starter_recommendation unexpectedly blocked by disk_space_unavailable: %+v", starter)
+			}
+		})
+	}
+}

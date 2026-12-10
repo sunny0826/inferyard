@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"unsafe"
@@ -95,8 +96,18 @@ func BootID() (string, error) {
 }
 
 // DiskFreeBytes returns available bytes to the caller via GetDiskFreeSpaceEx.
+// GetDiskFreeSpaceExW requires a directory path, so existing non-directory files
+// are queried via their parent directory (matching Python shutil.disk_usage).
 func DiskFreeBytes(path string) (int64, error) {
-	ptr, err := windows.UTF16PtrFromString(path)
+	info, statErr := os.Stat(path)
+	queryPath := windowsDiskFreeQueryPath(
+		path,
+		statErr == nil && info.IsDir(),
+		statErr,
+		filepath.Dir,
+		filepath.VolumeName,
+	)
+	ptr, err := windows.UTF16PtrFromString(queryPath)
 	if err != nil {
 		return 0, err
 	}
