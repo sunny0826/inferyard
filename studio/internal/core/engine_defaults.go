@@ -239,6 +239,38 @@ func engineEligibilityRank(state string) int {
 	}
 }
 
+func engineDirMatchesVersion(eng EngineAsset) bool {
+	slug := strings.ToLower(EngineDisambiguatorLabel(eng))
+	ver := strings.ToLower(strings.TrimSpace(cmp.Or(EngineDisplayVersion(eng), eng.Version)))
+	if slug == "" || ver == "" {
+		return false
+	}
+	return strings.Contains(slug, ver) || strings.Contains(slug, strings.TrimPrefix(ver, "v"))
+}
+
+// CompareEngineTiebreak breaks ties between engines with equal default/eligibility/version
+// (<0 means a is preferred over b). Prefers managed installs, directories whose name matches
+// the current version, newer directory version labels, then deterministic name order.
+func CompareEngineTiebreak(a, b EngineAsset) int {
+	if a.Managed != b.Managed {
+		if a.Managed {
+			return -1
+		}
+		return 1
+	}
+	matchA, matchB := engineDirMatchesVersion(a), engineDirMatchesVersion(b)
+	if matchA != matchB {
+		if matchA {
+			return -1
+		}
+		return 1
+	}
+	if d := CompareEngineVersionLabels(EngineDisambiguatorLabel(b), EngineDisambiguatorLabel(a)); d != 0 {
+		return d
+	}
+	return cmp.Compare(a.Name, b.Name)
+}
+
 // CompareEnginePreference returns <0 if a should be preferred over b within the same track.
 func CompareEnginePreference(a, b EngineAsset, stateA, stateB string) int {
 	if a.IsDefault != b.IsDefault {
@@ -253,13 +285,7 @@ func CompareEnginePreference(a, b EngineAsset, stateA, stateB string) int {
 	if d := CompareEngineVersionLabels(b.Version, a.Version); d != 0 {
 		return d
 	}
-	if a.Managed != b.Managed {
-		if a.Managed {
-			return -1
-		}
-		return 1
-	}
-	return cmp.Compare(a.Name, b.Name)
+	return CompareEngineTiebreak(a, b)
 }
 
 // ApplyDefaultEngineFlags populates TrackKey and IsDefault on every engine in place.

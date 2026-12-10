@@ -234,6 +234,30 @@ func (s *viewState) engineStateLine(engine core.EngineAsset) string {
 	return s.engineCleanSubtitle(engine, false)
 }
 
+func formatEngineFitSummary(families, total, eligible, ineligible, checking int) string {
+	grouped := families > 0 && total > families
+	unverified := max(0, total-eligible-ineligible)
+	var summary string
+	switch {
+	case checking == 0 && ineligible == 0 && eligible > 0:
+		if grouped {
+			summary = l10n.TRf("engine.fit.grouped_available_only", "families", strconv.Itoa(families), "eligible", strconv.Itoa(eligible))
+		} else {
+			summary = l10n.TRf("engine.fit.available_only", "eligible", strconv.Itoa(eligible))
+		}
+	case grouped:
+		key := pick(checking > 0, "engine.fit.grouped_checking", "engine.fit.grouped_summary")
+		summary = l10n.TRf(key, "families", strconv.Itoa(families), "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
+	default:
+		key := pick(checking > 0, "engine.fit.checking", "engine.fit.summary")
+		summary = l10n.TRf(key, "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
+	}
+	if checking == 0 && unverified > 0 {
+		summary += " · " + l10n.TRf("engine.fit.unverified_part", "count", strconv.Itoa(unverified))
+	}
+	return summary
+}
+
 func (s *viewState) engineFit() string {
 	if !s.checks.Supported && len(s.registry.Engines) > 0 {
 		return l10n.TR("common.cli_outdated_verify_hint")
@@ -249,12 +273,7 @@ func (s *viewState) engineFit() string {
 			ineligible++
 		}
 	}
-	if len(families) > 0 && len(s.registry.Engines) > len(families) {
-		key := pick(s.checks.Checking > 0, "engine.fit.grouped_checking", "engine.fit.grouped_summary")
-		return l10n.TRf(key, "families", strconv.Itoa(len(families)), "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
-	}
-	key := pick(s.checks.Checking > 0, "engine.fit.checking", "engine.fit.summary")
-	return l10n.TRf(key, "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
+	return formatEngineFitSummary(len(families), len(s.registry.Engines), eligible, ineligible, s.checks.Checking)
 }
 
 func (s *viewState) refreshAssetsAction() {

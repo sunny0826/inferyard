@@ -152,7 +152,8 @@ func (s *viewState) renderGroupCollapsedSummaryBadges(c *ui.Context, group engin
 	switch {
 	case group.HasPrimaryUpdate && group.UpdateCount > 1:
 		upd := s.activeEngineUpdateMap()[group.Primary.Name]
-		label := trf(c, "models.engine.update_available_more", "version", strings.TrimSpace(upd.LatestVersion), "more", strconv.Itoa(group.UpdateCount-1))
+		dispVer := displayEngineUpdateVersion(group.Primary, upd.LatestVersion)
+		label := trf(c, "models.engine.update_available_more", "version", dispVer, "more", strconv.Itoa(group.UpdateCount-1))
 		badge := smBadge(c, label, stateInfo, badgeSoft)
 		studioTooltipVisual(c, badge, trf(c, "models.engine.summary.updates_available", "count", group.UpdateCount))
 	case group.HasPrimaryUpdate:
@@ -165,6 +166,28 @@ func (s *viewState) renderGroupCollapsedSummaryBadges(c *ui.Context, group engin
 	}
 }
 
+func (s *viewState) renderEngineGroupHeaderSubtitle(c *ui.Context, st enginesTabState, group engineFamilyGroup, expanded bool) {
+	primary := group.Primary
+	if expanded {
+		ver := core.EngineDisplayVersion(primary)
+		if ver != "" {
+			secondaryCaption(c, trf(c, "models.engine.expanded_summary", "count", strconv.Itoa(len(group.Engines)), "version", ver))
+		} else {
+			secondaryCaption(c, trf(c, "models.engine.expanded_summary_plain", "count", strconv.Itoa(len(group.Engines))))
+		}
+		return
+	}
+	if st.isRemote {
+		truncText(c, primary.Path, tokens(c).Type.Caption, 400, tokens(c).Color.FgSecondary, true).TruncateMiddle()
+		return
+	}
+	var hint string
+	if group.CleanableCount > 0 {
+		hint = trf(c, "models.engine.cleanup.subtitle_hint", "count", group.CleanableCount)
+	}
+	secondaryCaption(c, s.engineCleanSubtitle(primary, group.DuplicateVer[core.EngineDisplayVersion(primary)], hint))
+}
+
 func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, group engineFamilyGroup, expanded bool) {
 	t, primary := tokens(c), group.Primary
 	ui.Row(c.Key("eng-grp-hdr-" + group.FamilyID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(11, 0).Children(func() {
@@ -172,27 +195,23 @@ func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, g
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(func() {
 			hWrapCenter(c, t.Density.Row, func() {
 				truncTextMiddle(c, group.Title, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
-				renderEngineVersionBadge(c, primary, "eng-grp-primary-ver-")
-				if !st.isRemote {
-					badgeLabel, badgeKind := s.engineBadgeState(primary)
-					inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(engineEligibilityBadgeMinWidth(c))
-				}
-				s.renderEngineBackendBadge(c, primary, st.isRemote)
 				if !expanded {
+					renderEngineVersionBadge(c, primary, "eng-grp-primary-ver-")
+					if !st.isRemote {
+						badgeLabel, badgeKind := s.engineBadgeState(primary)
+						inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(engineEligibilityBadgeMinWidth(c))
+					}
+					s.renderEngineBackendBadge(c, primary, st.isRemote)
 					s.renderGroupCollapsedSummaryBadges(c, group, st.isRemote)
+				} else if len(group.Variants) > 0 {
+					smBadge(c, trf(c, "models.engine.summary.with_variant", "variants", strings.Join(group.Variants, " / ")), stateNeutral, badgeSoft)
 				}
 			}).MinWidth(0)
-			s.renderEngineSubtitle(c, primary, st.isRemote, group.DuplicateVer[core.EngineDisplayVersion(primary)])
+			s.renderEngineGroupHeaderSubtitle(c, st, group, expanded)
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			if !expanded {
 				s.renderOptionalEngineUpdateAction(c, "eng-grp-upd-slot-"+group.FamilyID, primary)
-			}
-			if !expanded && !st.isRemote && group.CleanableCount > 0 {
-				cleanAria := trf(c, "models.engine.action.cleanup_old_label", "name", group.Title, "count", strconv.Itoa(group.CleanableCount))
-				dangerIconButton(c, remixicon.Trash, cleanAria).Label(cleanAria).
-					Disabled(s.busy || st.cleanupPending.inspecting).
-					OnClick(func() { s.openEngineCleanupConfirm(st.cleanupPending, group.FamilyID, group.Title) })
 			}
 			toggleText := trf(c, "models.engine.versions_count", "count", strconv.Itoa(len(group.Engines)))
 			toggleAria := trf(c, pick(expanded, "models.engine.collapse_versions_label", "models.engine.expand_versions_label"),

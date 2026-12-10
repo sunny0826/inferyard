@@ -41,21 +41,29 @@ func hasActionableEngineUpdate(updateMap map[string]core.EngineUpdateInfo, name 
 	return ok && upd.HasUpdate && !upd.LatestInstalled && strings.TrimSpace(upd.LatestVersion) != ""
 }
 
+func engineUpdateDedupKey(eng core.EngineAsset, upd core.EngineUpdateInfo) string {
+	if upd.Action == core.EngineUpdateActionVenv {
+		return "venv:" + eng.Name
+	}
+	track := cmp.Or(strings.TrimSpace(eng.TrackKey), core.EngineDefaultTrackKey(eng))
+	return track + ":" + strings.TrimSpace(upd.LatestVersion)
+}
+
 func (s *viewState) buildEngineFamilyGroup(
 	famID string, list []core.EngineAsset, st enginesTabState, updateMap map[string]core.EngineUpdateInfo, stateByName map[string]string,
 ) engineFamilyGroup {
 	defaultNames := computeEffectiveGroupDefaults(list)
 	primary := pickGroupPrimaryEngine(famID, list, defaultNames)
 	var variants []string
-	verCounts := map[string]int{}
-	updCount, unavailCount := 0, 0
+	verCounts, updTargets := map[string]int{}, map[string]struct{}{}
+	unavailCount := 0
 	for _, eng := range list {
 		if v := core.EngineVariantLabel(eng); v != "" && !slices.Contains(variants, v) {
 			variants = append(variants, v)
 		}
 		verCounts[core.EngineDisplayVersion(eng)]++
 		if hasActionableEngineUpdate(updateMap, eng.Name) {
-			updCount++
+			updTargets[engineUpdateDedupKey(eng, updateMap[eng.Name])] = struct{}{}
 		}
 		if !st.isRemote && stateByName[eng.Name] == core.EngineCheckIneligible {
 			unavailCount++
@@ -74,7 +82,7 @@ func (s *viewState) buildEngineFamilyGroup(
 	}
 	return engineFamilyGroup{
 		FamilyID: famID, Title: engineFamilyTitle(famID, list[0].Name), Primary: primary, Engines: list,
-		Variants: variants, UpdateCount: updCount, HasPrimaryUpdate: hasActionableEngineUpdate(updateMap, primary.Name),
+		Variants: variants, UpdateCount: len(updTargets), HasPrimaryUpdate: hasActionableEngineUpdate(updateMap, primary.Name),
 		UnavailableCount: unavailCount, CleanableCount: cleanableCount,
 		CatalogFamilyID: s.installableCatalogFamilyID(famID, st.isRemote, st.node),
 		DefaultNames:    defaultNames, DuplicateVer: dupVer,
@@ -293,7 +301,7 @@ func (s *viewState) engineCleanupDialog(c *ui.Context, pending *pendingEngineCle
 	}
 }
 
-func (s *viewState) engineCleanSubtitle(eng core.EngineAsset, showDisambiguator bool) string {
+func (s *viewState) engineCleanSubtitle(eng core.EngineAsset, showDisambiguator bool, extraMeta ...string) string {
 	var parts []string
 	if src := strings.TrimSpace(eng.Source); src != "" {
 		parts = append(parts, src)
@@ -301,6 +309,11 @@ func (s *viewState) engineCleanSubtitle(eng core.EngineAsset, showDisambiguator 
 	if showDisambiguator {
 		if slug := core.EngineDisambiguatorLabel(eng); slug != "" {
 			parts = append(parts, slug)
+		}
+	}
+	for _, meta := range extraMeta {
+		if trimmed := strings.TrimSpace(meta); trimmed != "" {
+			parts = append(parts, trimmed)
 		}
 	}
 	if detail := s.engineEligibilityDetail(eng); detail != "" {

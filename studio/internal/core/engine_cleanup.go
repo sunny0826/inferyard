@@ -19,13 +19,7 @@ func compareNewestTrackEngine(cur, best EngineAsset, stateByName map[string]stri
 		}
 		return -1
 	}
-	if cur.Managed != best.Managed {
-		if cur.Managed {
-			return 1
-		}
-		return -1
-	}
-	return cmp.Compare(best.Name, cur.Name)
+	return -CompareEngineTiebreak(cur, best)
 }
 
 func newestTrackEngineName(list []EngineAsset, stateByName map[string]string) string {
@@ -64,11 +58,19 @@ func CleanupCandidateEngines(familyID string, engines []EngineAsset, stateByName
 			continue
 		}
 		newestName := newestTrackEngineName(list, stateByName)
+		var trackCands []EngineAsset
 		for _, eng := range list {
 			if !eng.IsDefault && eng.Name != newestName && eng.Managed && eng.Deletable {
-				candidates = append(candidates, eng)
+				trackCands = append(trackCands, eng)
 			}
 		}
+		sort.SliceStable(trackCands, func(i, j int) bool {
+			if d := CompareEngineVersionLabels(trackCands[j].Version, trackCands[i].Version); d != 0 {
+				return d < 0
+			}
+			return CompareEngineTiebreak(trackCands[i], trackCands[j]) < 0
+		})
+		candidates = append(candidates, trackCands...)
 	}
 	return candidates
 }

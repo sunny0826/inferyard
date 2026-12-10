@@ -232,13 +232,25 @@ func (s *viewState) reportExclusivity(ref string) string {
 	return core.ExclusivityUnknown
 }
 
+func displayEngineUpdateVersion(eng core.EngineAsset, rawLatest string) string {
+	trimmed := strings.TrimSpace(rawLatest)
+	if trimmed == "" {
+		return ""
+	}
+	return cmp.Or(core.EngineDisplayVersion(core.EngineAsset{
+		Name: eng.Name, Family: eng.Family, Distribution: eng.Distribution, Backend: eng.Backend, Version: trimmed,
+	}), trimmed)
+}
+
 func (s *viewState) renderEngineUpdateBadge(c *ui.Context, eng core.EngineAsset) {
 	upd, ok := s.activeEngineUpdateMap()[eng.Name]
-	if !ok || !upd.HasUpdate || upd.LatestInstalled || strings.TrimSpace(upd.LatestVersion) == "" {
+	rawLatest := strings.TrimSpace(upd.LatestVersion)
+	if !ok || !upd.HasUpdate || upd.LatestInstalled || rawLatest == "" {
 		return
 	}
 	t := tokens(c)
-	availLabel := trf(c, "models.engine.update_available", "version", upd.LatestVersion)
+	dispLatest := displayEngineUpdateVersion(eng, rawLatest)
+	availLabel := trf(c, "models.engine.update_available", "version", dispLatest)
 	sampleAvail := trf(c, "models.engine.update_available", "version", "v0.0.00")
 	updatingLabel := tr(c, "models.engine.action.updating")
 	minW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2, availLabel, sampleAvail, updatingLabel)
@@ -247,7 +259,10 @@ func (s *viewState) renderEngineUpdateBadge(c *ui.Context, eng core.EngineAsset)
 			inlineBadge(c, updatingLabel, stateActive, badgeOptions{Size: sizeSM, Live: true}).MinWidth(minW)
 			return
 		}
-		inlineBadge(c, availLabel, stateInfo, badgeOptions{Size: sizeSM}).MinWidth(minW)
+		badge := inlineBadge(c, availLabel, stateInfo, badgeOptions{Size: sizeSM}).MinWidth(minW)
+		if dispLatest != rawLatest {
+			studioTooltipVisual(c, badge, rawLatest)
+		}
 	})
 }
 

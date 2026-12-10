@@ -168,10 +168,7 @@ func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 		if d := compareEngineVersionKeys(a.key, b.key); d != 0 {
 			return d > 0
 		}
-		if a.eng.Managed != b.eng.Managed {
-			return a.eng.Managed
-		}
-		return a.eng.Name < b.eng.Name
+		return core.CompareEngineTiebreak(a.eng, b.eng) < 0
 	})
 	out := make([]core.EngineAsset, len(rows))
 	for i, r := range rows {
@@ -206,10 +203,7 @@ func orderEnginesWithinTracks(engines []core.EngineAsset) []core.EngineAsset {
 			if d := compareEngineVersionKeys(parseEngineVersionKey(a.Version), parseEngineVersionKey(b.Version)); d != 0 {
 				return d > 0
 			}
-			if a.Managed != b.Managed {
-				return a.Managed
-			}
-			return a.Name < b.Name
+			return core.CompareEngineTiebreak(a, b) < 0
 		})
 		out = append(out, list...)
 	}

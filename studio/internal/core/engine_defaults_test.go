@@ -110,6 +110,27 @@ func TestApplyDefaultEngineFlagsAndCleanupCandidates(t *testing.T) {
 	if len(llamaCands) != 0 {
 		t.Fatalf("expected 0 llama-cpp cleanup candidates, got %+v", llamaCands)
 	}
+
+	// Same-version managed directories prefer the dir matching current version as default and sort cleanup newest-first.
+	sameVer := []EngineAsset{
+		{Name: "mlx-lm · 0.32.2 · mlx-lm-0.31.1", Family: "mlx-lm", Version: "0.32.2", Path: "/ws/engines/mlx-lm-0.31.1/installation.json", Managed: true, Deletable: true},
+		{Name: "mlx-lm · 0.32.2 · mlx-lm-0.32.2", Family: "mlx-lm", Version: "0.32.2", Path: "/ws/engines/mlx-lm-0.32.2/installation.json", Managed: true, Deletable: true},
+	}
+	ApplyDefaultEngineFlags(sameVer, nil, nil)
+	if !sameVer[1].IsDefault || sameVer[0].IsDefault {
+		t.Fatalf("expected mlx-lm-0.32.2 matching dir as default, got %+v", sameVer)
+	}
+	mlxCands := CleanupCandidateEngines("mlx-lm", sameVer, nil)
+	if len(mlxCands) != 1 || mlxCands[0].Name != sameVer[0].Name {
+		t.Fatalf("expected old mlx-lm-0.31.1 as cleanup candidate, got %+v", mlxCands)
+	}
+
+	// Multi-old-version cleanup candidates sort descending by version (v0.2.28 before v0.2.26).
+	ApplyDefaultEngineFlags(engines, nil, nil)
+	strataCands := CleanupCandidateEngines("strata", engines, nil)
+	if len(strataCands) != 2 || strataCands[0].Name != "Strata · v0.2.28" || strataCands[1].Name != "Strata · v0.2.26" {
+		t.Fatalf("expected Strata cleanup candidates sorted [v0.2.28, v0.2.26], got %+v", strataCands)
+	}
 }
 
 func TestServiceSetDefaultEngineAndInspectCleanupOldEngines(t *testing.T) {
