@@ -147,10 +147,10 @@ func TestServeSupportedMissingCLIDoesNotBumpCLIGeneration(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	svc, _ := newNodeTestService(t, newMockRemoteHub())
 	gen0 := svc.CLIGeneration()
-	if svc.ServeSupported(context.Background()) {
-		t.Fatal("expected ServeSupported=false when CLI is missing from PATH")
+	if !svc.ServeSupported(context.Background()) {
+		t.Fatal("expected ServeSupported=true natively even when CLI is missing from PATH")
 	}
 	if gen1 := svc.CLIGeneration(); gen1 != gen0 {
-		t.Fatalf("ServeSupported on already-clear cache bumped CLIGeneration: %d -> %d", gen0, gen1)
+		t.Fatalf("ServeSupported bumped CLIGeneration: %d -> %d", gen0, gen1)
 	}
 }

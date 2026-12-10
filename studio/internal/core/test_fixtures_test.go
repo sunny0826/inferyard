@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"inferyard/internal/engines"
 	"inferyard/internal/platforms"
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -287,8 +288,6 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 	fakeCLI := writeDummyCLI(t)
 	settingsPath := filepath.Join(t.TempDir(), "settings.json")
 	mustWriteJSON(t, settingsPath, UserSettings{WorkspaceRoot: &ws, InferyardPath: &fakeCLI}, 0o600)
-	schemaBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "schemas", "serve_plan.schema.json"))
-	must(t, err)
 
 	ctxLen, arch := int64(32768), "llama"
 	scannedModels := make([]inferyard.ScannedModel, 0, len(cfg.modelSizes))
@@ -325,6 +324,26 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 		})
 		t.Cleanup(restoreDevice)
 	}
+	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (map[string]any, error) {
+		if cfg.prepareCalls != nil {
+			cfg.prepareCalls.Add(1)
+		}
+		port := preparation.DefaultServePort
+		if opts.Port != nil {
+			port = *opts.Port
+		}
+		portArg := strconv.Itoa(port)
+		plan := inferyard.ServePlan{
+			SchemaVersion: 3, Argv: []string{engineBin, "--host", "127.0.0.1", "--port", portArg},
+			Environment: map[string]string{}, WorkingDirectory: filepath.Dir(engineBin),
+			Endpoint: "http://127.0.0.1:" + portArg, ModelPath: opts.ModelPath, ModelKind: "gguf",
+			ContextSize: int64(opts.ContextSize), Family: "llama-cpp", Adapter: "prism_llama_server_v1", Local: false,
+		}
+		rawPlan, _ := json.Marshal(plan)
+		planPath := filepath.Join(opts.OutDir, "serve-plan.json")
+		mustWriteFile(t, planPath, rawPlan, 0o600)
+		return map[string]any{"plan_path": planPath}, nil
+	}))
 	s, err := New(context.Background(), Options{
 		SettingsPath: settingsPath, EngineStartTimeout: cfg.startTimeout,
 		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
@@ -333,31 +352,6 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 			}
 			if out, ok := cliVersionReply(args); ok {
 				return out, nil
-			}
-			if len(args) == 2 && args[0] == "--schema" && args[1] == "serve_plan" {
-				if !cfg.supportsServe {
-					return inferyard.Execution{ExitCode: 2, Stderr: []byte("invalid choice")}, nil
-				}
-				return inferyard.Execution{ExitCode: 0, Stdout: schemaBytes}, nil
-			}
-			if len(args) >= 2 && args[0] == "serve" && args[1] == "prepare" {
-				if cfg.prepareCalls != nil {
-					cfg.prepareCalls.Add(1)
-				}
-				modelArg, portArg, outArg := argValue(args, "--model"), argValue(args, "--port"), argValue(args, "--out")
-				ctxSize := int64(8192)
-				if v, parseErr := strconv.ParseInt(argValue(args, "--context-size"), 10, 64); parseErr == nil {
-					ctxSize = v
-				}
-				plan := inferyard.ServePlan{
-					SchemaVersion: 3, Argv: []string{engineBin, "--host", "127.0.0.1", "--port", portArg},
-					Environment: map[string]string{}, WorkingDirectory: filepath.Dir(engineBin),
-					Endpoint: "http://127.0.0.1:" + portArg, ModelPath: modelArg, ModelKind: "gguf",
-					ContextSize: ctxSize, Family: "llama-cpp", Adapter: "prism_llama_server_v1", Local: false,
-				}
-				rawPlan, _ := json.Marshal(plan)
-				mustWriteFile(t, filepath.Join(outArg, "serve-plan.json"), rawPlan, 0o600)
-				return cliJSONExec(0, "serve prepare", "prepared", "complete", nil, json.RawMessage(rawPlan)), nil
 			}
 			return inferyard.Execution{ExitCode: 2, Stderr: []byte("unexpected: " + strings.Join(args, " "))}, nil
 		},

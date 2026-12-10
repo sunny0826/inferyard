@@ -7,13 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"inferyard/studio/internal/inferyard"
+	"inferyard/studio/internal/l10n"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -33,30 +34,39 @@ func (s *Service) TestServiceEndpoint(ctx context.Context, baseURL, model string
 	return TestServiceEndpoint(ctx, baseURL, model)
 }
 
-func TestServiceEndpoint(ctx context.Context, baseURL, model string) ServiceTestResult {
+func buildServiceTestRequest(ctx context.Context, baseURL, model string) (*http.Request, context.CancelFunc, string) {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if trimmed == "" {
-		return ServiceTestResult{Error: "base URL is required"}
+		return nil, nil, "base URL is required"
 	}
 	trimmed = localHealthEndpoint(trimmed)
 	parsed, err := url.Parse(trimmed)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return ServiceTestResult{Error: "invalid base URL"}
+		return nil, nil, "invalid base URL"
 	}
 	body, err := json.Marshal(map[string]any{
 		"model": strings.TrimSpace(model), "messages": []map[string]string{{"role": "user", "content": "Reply OK"}},
 		"max_tokens": 16, "temperature": 0,
 	})
 	if err != nil {
-		return ServiceTestResult{Error: err.Error()}
+		return nil, nil, err.Error()
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, serviceProbeTimeout)
-	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, trimmed+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return ServiceTestResult{Error: err.Error()}
+		cancel()
+		return nil, nil, err.Error()
 	}
 	req.Header.Set("Content-Type", "application/json")
+	return req, cancel, ""
+}
+
+func TestServiceEndpoint(ctx context.Context, baseURL, model string) ServiceTestResult {
+	req, cancel, errMsg := buildServiceTestRequest(ctx, baseURL, model)
+	if errMsg != "" {
+		return ServiceTestResult{Error: errMsg}
+	}
+	defer cancel()
 	client := &http.Client{Timeout: serviceProbeTimeout}
 	start := time.Now()
 	resp, err := client.Do(req)
@@ -65,7 +75,6 @@ func TestServiceEndpoint(ctx context.Context, baseURL, model string) ServiceTest
 		return ServiceTestResult{LatencyMs: latency, Error: err.Error()}
 	}
 	defer resp.Body.Close()
-
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if readErr != nil {
 		return ServiceTestResult{StatusCode: resp.StatusCode, LatencyMs: latency, Error: readErr.Error()}
@@ -77,6 +86,10 @@ func TestServiceEndpoint(ctx context.Context, baseURL, model string) ServiceTest
 		}
 		return ServiceTestResult{StatusCode: resp.StatusCode, LatencyMs: latency, Error: cmp.Or(msg, fmt.Sprintf("HTTP %d", resp.StatusCode))}
 	}
+	return ServiceTestResult{OK: true, StatusCode: resp.StatusCode, LatencyMs: latency, Reply: extractEndpointReply(raw)}
+}
+
+func extractEndpointReply(raw []byte) string {
 	var parsedResp struct {
 		Choices []struct {
 			Text    string `json:"text"`
@@ -87,20 +100,19 @@ func TestServiceEndpoint(ctx context.Context, baseURL, model string) ServiceTest
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	reply := ""
-	if json.Unmarshal(raw, &parsedResp) == nil && len(parsedResp.Choices) > 0 {
-		msg := parsedResp.Choices[0].Message
-		for _, cand := range []string{msg.Content, parsedResp.Choices[0].Text, msg.ReasoningContent, msg.Reasoning} {
-			if trimmedCand := strings.TrimSpace(cand); trimmedCand != "" {
-				if runes := []rune(trimmedCand); len(runes) > 160 {
-					trimmedCand = string(runes[:160]) + "…"
-				}
-				reply = trimmedCand
-				break
+	if json.Unmarshal(raw, &parsedResp) != nil || len(parsedResp.Choices) == 0 {
+		return ""
+	}
+	msg := parsedResp.Choices[0].Message
+	for _, cand := range []string{msg.Content, parsedResp.Choices[0].Text, msg.ReasoningContent, msg.Reasoning} {
+		if trimmedCand := strings.TrimSpace(cand); trimmedCand != "" {
+			if runes := []rune(trimmedCand); len(runes) > 160 {
+				return string(runes[:160]) + "…"
 			}
+			return trimmedCand
 		}
 	}
-	return ServiceTestResult{OK: true, StatusCode: resp.StatusCode, LatencyMs: latency, Reply: reply}
+	return ""
 }
 
 func checkEngineHealth(client *http.Client, endpoint string, local bool, family string) bool {
@@ -181,143 +193,54 @@ func engineHealthPath(local bool) string {
 	return "/health"
 }
 
-func (s *Service) configuredCLIPath(u UserSettings) string {
-	path := str(u.InferyardPath)
-	if s.paths != nil {
-		path = s.paths.CLI
-	}
-	return cmp.Or(path, "inferyard")
+func (s *Service) ServeSupported(_ context.Context) bool {
+	return true
 }
 
-func (s *Service) clearServeSupport() {
-	s.probeMu.Lock()
-	alreadyClear := s.serveProbePath == "" && s.serveProbeVersion == "" && s.serveProbeSize == 0 &&
-		s.serveProbeModTime == 0 && s.serveProbeChecked.IsZero() && !s.serveSupported
-	if alreadyClear {
-		s.probeMu.Unlock()
-		return
+func normalizedPath(p string) string {
+	if p == "" {
+		return ""
 	}
-	s.probeGen++
-	s.serveProbePath, s.serveProbeVersion, s.serveProbeSize, s.serveProbeModTime, s.serveProbeChecked, s.serveSupported = "", "", 0, 0, time.Time{}, false
-	s.probeMu.Unlock()
-	s.savePersistedProbeCache()
+	if eval, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(eval)
+	}
+	return filepath.Clean(p)
 }
 
-func (s *Service) setServeSupportLocked(cliPath string, st os.FileInfo, supported bool) {
-	s.serveProbePath, s.serveProbeVersion = cliPath, Version
-	s.serveProbeSize, s.serveProbeModTime = st.Size(), st.ModTime().UnixNano()
-	s.serveProbeChecked, s.serveSupported = time.Now(), supported
-}
-
-func (s *Service) cachedServeSupportLocked(cliPath string, st os.FileInfo) (bool, bool) {
-	if s.serveProbeChecked.IsZero() || s.serveProbePath != cliPath || s.serveProbeVersion != Version ||
-		s.serveProbeSize != st.Size() || s.serveProbeModTime != st.ModTime().UnixNano() {
-		return false, false
-	}
-	if !s.serveSupported && time.Since(s.serveProbeChecked) >= probeTTL {
-		return false, false
-	}
-	return s.serveSupported, true
-}
-
-func (s *Service) lookupCachedServeSupport(cliPath string) (os.FileInfo, error, bool, bool) {
-	st, err := os.Stat(cliPath)
-	if err != nil {
-		return nil, err, false, false
-	}
-	s.probeMu.Lock()
-	ok, cached := s.cachedServeSupportLocked(cliPath, st)
-	s.probeMu.Unlock()
-	return st, nil, ok, cached
-}
-
-func (s *Service) ServeSupported(ctx context.Context) bool {
-	u := s.userSettings()
-	found, lookErr := exec.LookPath(s.configuredCLIPath(u))
-	if lookErr != nil {
-		s.clearServeSupport()
-		return false
-	}
-	absPath, _ := filepath.Abs(found)
-	st, statErr, ok, cached := s.lookupCachedServeSupport(absPath)
-	if cached {
-		return ok
-	}
-	p := s.probe(u)
-	if p.Status != "ok" || p.Path == nil || *p.Path == "" {
-		if statErr == nil && ctx.Err() == nil {
-			s.probeMu.Lock()
-			s.setServeSupportLocked(absPath, st, false)
-			s.probeMu.Unlock()
-		} else {
-			s.clearServeSupport()
+func expectedEngineExecutable(eng registryEntry) (string, bool) {
+	if eng.installation != "" {
+		if decl, ok := readInstallationDecl(eng.installation); ok && decl.Executable != "" {
+			return decl.Executable, true
 		}
-		return false
+		return "", false
 	}
-	return s.checkServeSupported(ctx, *p.Path)
+	if runtime.GOOS == "windows" {
+		if eng.receipt == "" {
+			return "", false
+		}
+		raw, err := os.ReadFile(eng.receipt)
+		if err != nil {
+			return "", false
+		}
+		var rec struct {
+			EngineBinary string `json:"engine_binary"`
+		}
+		if json.Unmarshal(raw, &rec) != nil || rec.EngineBinary == "" {
+			return "", false
+		}
+		return filepath.Join(filepath.Dir(eng.receipt), rec.EngineBinary), true
+	}
+	return eng.path, eng.path != ""
 }
 
-func (s *Service) checkServeSupported(ctx context.Context, cliPath string) bool {
-	if _, _, ok, cached := s.lookupCachedServeSupport(cliPath); cached {
-		return ok
-	}
-	s.serveProbeExecMu.Lock()
-	defer s.serveProbeExecMu.Unlock()
-	st, statErr, ok, cached := s.lookupCachedServeSupport(cliPath)
-	if cached {
-		return ok
-	}
-	s.probeMu.Lock()
-	gen := s.probeGen
-	s.probeMu.Unlock()
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := s.exec(probeCtx, cliPath, "--schema", "serve_plan")
-	supported := err == nil && out.ExitCode == 0 && inferyard.SupportsServePlanSchema(out.Stdout)
-	if probeCtx.Err() == nil && statErr == nil {
-		saved := false
-		s.probeMu.Lock()
-		if s.probeGen == gen {
-			s.setServeSupportLocked(cliPath, st, supported)
-			saved = supported
-		}
-		s.probeMu.Unlock()
-		if saved {
-			s.savePersistedProbeCache()
+func portInUseError(port int) *ApiError {
+	if port > 0 {
+		return &ApiError{
+			Code: "engine_port_in_use", Message: l10n.TRf("core.engine.err.port_in_use_numbered", "port", strconv.Itoa(port)),
+			Details: map[string]any{"port": port},
 		}
 	}
-	return supported
-}
-
-func (s *Service) resolveServeCLI(ctx context.Context, u UserSettings) (string, *ApiError) {
-	found, err := exec.LookPath(s.configuredCLIPath(u))
-	if err != nil {
-		s.clearServeSupport()
-		return "", Err("cli_unavailable")
-	}
-	absPath, _ := filepath.Abs(found)
-	if st, statErr := os.Stat(absPath); statErr == nil {
-		s.probeMu.Lock()
-		fingerprintOK := s.serveSupported && s.serveProbePath == absPath && s.serveProbeVersion == Version &&
-			s.serveProbeSize == st.Size() && s.serveProbeModTime == st.ModTime().UnixNano()
-		s.probeMu.Unlock()
-		if fingerprintOK {
-			s.prewarmCLI(absPath)
-			return absPath, nil
-		}
-	}
-	p := s.probe(u)
-	if p.Status != "ok" || p.Path == nil || *p.Path == "" {
-		s.clearServeSupport()
-		return "", cliProbeError(p)
-	}
-	if !s.checkServeSupported(ctx, *p.Path) {
-		if ctx.Err() != nil {
-			return "", Err("cancelled")
-		}
-		return "", cliOutdatedError(p.Version)
-	}
-	return *p.Path, nil
+	return &ApiError{Code: "engine_port_in_use", Message: l10n.TR("core.engine.err.port_in_use")}
 }
 
 func polystrataCachedConfigValid(cfgPath, serveDir string) bool {
@@ -335,6 +258,40 @@ func polystrataCachedConfigValid(cfgPath, serveDir string) bool {
 		normalizedPath(doc.Log) == normalizedPath(filepath.Join(serveDir, "strata-engine.log"))
 }
 
+func cachedPlanMatchesTarget(plan inferyard.ServePlan, modelPath string, eng registryEntry, contextSize int64) bool {
+	wantLocal := eng.installation != ""
+	if plan.Local != wantLocal || plan.ContextSize != contextSize || normalizedPath(plan.ModelPath) != normalizedPath(modelPath) {
+		return false
+	}
+	if wantLocal && eng.family != "" && plan.Family != eng.family {
+		return false
+	}
+	wantExe, ok := expectedEngineExecutable(eng)
+	if !ok {
+		return false
+	}
+	if wantLocal {
+		return filepath.Clean(plan.Argv[0]) == filepath.Clean(wantExe)
+	}
+	return normalizedPath(plan.Argv[0]) == normalizedPath(wantExe)
+}
+
+func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string) bool {
+	if info, err := os.Stat(plan.Argv[0]); err != nil || info.IsDir() {
+		return false
+	}
+	for _, arg := range plan.Argv[1:] {
+		if strings.HasSuffix(strings.ReplaceAll(arg, "\\", "/"), "/data/local_engine/bootstrap.py") {
+			return false
+		}
+	}
+	if inferyard.IsStrataServerFamily(plan.Family) {
+		cfgPath, _, _ := findConfigArg(plan.Argv[1:])
+		return polystrataCachedConfigValid(cfgPath, filepath.Dir(planPath))
+	}
+	return true
+}
+
 func loadCachedStandalonePlan(planPath, modelPath string, eng registryEntry, contextSize int64) (Startup, string, int, bool) {
 	if !isRegularNonSymlink(planPath) {
 		return Startup{}, "", 0, false
@@ -344,29 +301,8 @@ func loadCachedStandalonePlan(planPath, modelPath string, eng registryEntry, con
 		return Startup{}, "", 0, false
 	}
 	plan, err := inferyard.ParseServePlan(raw)
-	if err != nil {
+	if err != nil || !cachedPlanMatchesTarget(plan, modelPath, eng, contextSize) || !cachedPlanArgsValid(plan, planPath) {
 		return Startup{}, "", 0, false
-	}
-	wantLocal := eng.installation != ""
-	if plan.Local != wantLocal || plan.ContextSize != contextSize || normalizedPath(plan.ModelPath) != normalizedPath(modelPath) || (wantLocal && eng.family != "" && plan.Family != eng.family) {
-		return Startup{}, "", 0, false
-	}
-	wantExe, ok := expectedEngineExecutable(eng)
-	if !ok || (wantLocal && filepath.Clean(plan.Argv[0]) != filepath.Clean(wantExe)) || (!wantLocal && normalizedPath(plan.Argv[0]) != normalizedPath(wantExe)) {
-		return Startup{}, "", 0, false
-	}
-	if info, err := os.Stat(plan.Argv[0]); err != nil || info.IsDir() {
-		return Startup{}, "", 0, false
-	}
-	for _, arg := range plan.Argv[1:] {
-		if strings.HasSuffix(strings.ReplaceAll(arg, "\\", "/"), "/data/local_engine/bootstrap.py") {
-			return Startup{}, "", 0, false
-		}
-	}
-	if inferyard.IsStrataServerFamily(plan.Family) {
-		if cfgPath, _, _ := findConfigArg(plan.Argv[1:]); !polystrataCachedConfigValid(cfgPath, filepath.Dir(planPath)) {
-			return Startup{}, "", 0, false
-		}
 	}
 	startup := servePlanToStartup(plan)
 	host, port, apiErr := validateStartup(startup)

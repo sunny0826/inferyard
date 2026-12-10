@@ -167,10 +167,18 @@ func TestW3aWorkspaceInitAndWizardExecuteWithoutCLI(t *testing.T) {
 		t.Fatalf("expected cancelled wizard init, got %+v", cErr)
 	}
 
-	// config create stays on external CLI path for Wave 3b!
-	if _, cfgErr := s.WizardExecute(context.Background(), WizardRequest{
+	// config create now runs directly in Go (Wave 3b); missing engine inputs return blocked result without CLI.
+	cfgRes, cfgErr := s.WizardExecute(context.Background(), WizardRequest{
 		Command: "inferyard config create --bundle zh-core --out " + filepath.Join(t.TempDir(), "cand"),
-	}); cfgErr == nil || cfgErr.Code != "cli_unavailable" {
-		t.Fatalf("expected config create to remain on external CLI path (cli_unavailable), got %+v", cfgErr)
+	})
+	mustAPI(t, cfgErr)
+	if cfgRes.ExitCode != inferyard.ExitBlocked || cfgRes.Status != inferyard.Blocked {
+		t.Fatalf("expected config create to execute in Go and return blocked WizardResult, got %+v", cfgRes)
+	}
+	// run stays on external CLI path for Wave 4!
+	if _, runErr := s.WizardExecute(context.Background(), WizardRequest{
+		Command: "inferyard run --config " + filepath.Join(t.TempDir(), "config.toml"),
+	}); runErr == nil || runErr.Code != "cli_unavailable" {
+		t.Fatalf("expected run to remain on external CLI path (cli_unavailable), got %+v", runErr)
 	}
 }

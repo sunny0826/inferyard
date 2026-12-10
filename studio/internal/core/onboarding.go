@@ -218,14 +218,6 @@ func (s *Service) wizardFinalizeSuccess(cmd string, flags map[string][]string) *
 	return nil
 }
 
-func wizardParseLimitations(stdout []byte) []string {
-	parsed, err := inferyard.Parse(stdout)
-	if err != nil {
-		return nil
-	}
-	return filterFixedReasons(parsed.Limitations)
-}
-
 func (s *Service) wizardPrepareCLIArgs(args []string, flags map[string][]string, q WizardRequest) ([]string, *ApiError) {
 	if s.paths != nil && args[0] == "init" && value(flags, "--out") != s.paths.Workspace {
 		return nil, Conflict("paths_bound")
@@ -307,32 +299,13 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 	if res, ok, err := s.wizardExecuteProvisioning(ctx, args, flags); ok {
 		return res, err
 	}
-	return s.wizardExecuteExternalCLI(ctx, args, flags)
+	if res, ok, err := s.wizardExecutePreparation(ctx, args, flags); ok {
+		return res, err
+	}
+	return result, Err("invalid_request")
 }
 
 func (s *Service) isClosing() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.closing }
-
-func (s *Service) wizardExecuteExternalCLI(ctx context.Context, args []string, flags map[string][]string) (WizardResult, *ApiError) {
-	result := WizardResult{Tasks: []RunTask{}}
-	u := s.userSettings()
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return result, cliProbeError(p)
-	}
-	if err := wizardPrepareOutputPath(args[0], value(flags, "--out")); err != nil {
-		return result, err
-	}
-	out, err := s.exec(ctx, *p.Path, args...)
-	if err != nil {
-		return result, Err("internal_error")
-	}
-	result.Status, result.ExitCode = inferyard.MapExitCode(out.ExitCode), out.ExitCode
-	if out.ExitCode != 0 {
-		result.Limitations = wizardParseLimitations(out.Stdout)
-		return result, nil
-	}
-	return result, s.wizardFinalizeSuccess(args[0], flags)
-}
 
 func canInitWorkspaceDir(out string) bool {
 	info, err := os.Lstat(out)

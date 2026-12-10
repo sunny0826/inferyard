@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"inferyard/internal/engines"
+	"inferyard/internal/evidence"
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/inferyard"
 	"net/http"
 	"net/url"
@@ -69,18 +71,13 @@ func TestPrepareCandidateRunPreservesPrimaryFailureOnCleanupError(t *testing.T) 
 	}
 	f := newLocalQueueFixture(t, "llama-cpp")
 	var liveEntry *engineEntry
-	f.s.wrapExec(func(origExec Executor) Executor {
-		return func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-			if len(args) >= 2 && args[0] == "config" && args[1] == "bind" {
-				f.s.mu.Lock()
-				liveEntry = f.s.engine
-				f.s.orphan = &orphanEngine{}
-				f.s.mu.Unlock()
-				return cliJSONExec(2, "config bind", "blocked", "none", []string{"invalid_input"}, map[string]any{"field": "endpoint.url", "reason": "bind target mismatch"}), nil
-			}
-			return origExec(ctx, path, args...)
-		}
-	})
+	t.Cleanup(SetTestBindService(func(_ context.Context, _ preparation.BindServiceOptions) (map[string]any, error) {
+		f.s.mu.Lock()
+		liveEntry = f.s.engine
+		f.s.orphan = &orphanEngine{}
+		f.s.mu.Unlock()
+		return nil, &evidence.ContractError{Field: "endpoint.url", Reason: "bind target mismatch"}
+	}))
 	t.Cleanup(func() {
 		f.s.mu.Lock()
 		f.s.orphan = nil

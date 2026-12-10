@@ -15,15 +15,19 @@ import (
 
 func runConfig(args []string) int {
 	if len(args) == 0 {
-		return emitArgumentError("config", "expected subcommand: assets | describe")
+		return emitArgumentError("config", "expected subcommand: assets | create | bind | describe")
 	}
 	if isHelpArg(args[0]) {
-		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard config <assets | describe> [options]")
+		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard config <assets | create | bind | describe> [options]")
 		return exitOK
 	}
 	switch args[0] {
 	case "assets":
 		return runConfigAssets(args[1:])
+	case "create":
+		return runConfigCreate(args[1:])
+	case "bind":
+		return runConfigBind(args[1:])
 	case "describe":
 		return runConfigDescribe(args[1:])
 	default:
