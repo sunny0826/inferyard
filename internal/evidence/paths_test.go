@@ -30,11 +30,9 @@ func TestResolvePathSymlinkDotDotAndLoops(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	raw := JoinRaw(base, filepath.Join("current", "..", "candidate.toml"))
-	// JoinRaw must NOT collapse "current/.."; note filepath.Join("current","..","x") would!
 	rawPreserved := JoinRaw(base, "current/../candidate.toml")
 	if !strings.Contains(rawPreserved, "current/../candidate.toml") {
-		t.Fatalf("JoinRaw collapsed '..': %q (control: %q)", rawPreserved, raw)
+		t.Fatalf("JoinRaw collapsed '..': %q", rawPreserved)
 	}
 	got, err := ResolvePath(rawPreserved)
 	if err != nil || got != targetFile {
@@ -75,5 +73,50 @@ func TestAbsolutePreserveLinksKeepsDotDot(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, string(os.PathSeparator)+"current/../candidate.toml") {
 		t.Fatalf("AbsolutePreserveLinks collapsed '..': %q", got)
+	}
+}
+
+func TestJoinRawWindowsDriveRootedAndRelative(t *testing.T) {
+	cases := []struct {
+		name string
+		base string
+		rel  string
+		want string
+	}{
+		{"drive_rooted_backslash", `C:\work`, `\configs\candidate.toml`, `C:\configs\candidate.toml`},
+		{"drive_rooted_keeps_dotdot", `C:\work\sub`, `\current\..\candidate.toml`, `C:\current\..\candidate.toml`},
+		{"drive_rooted_slash", `C:\work`, `/configs/candidate.toml`, `C:/configs/candidate.toml`},
+		{"unc_rooted", `\\srv\share\work`, `\configs\candidate.toml`, `\\srv\share\configs\candidate.toml`},
+		{"same_drive_relative", `C:\work`, `c:sub\..\candidate.toml`, `C:\work\sub\..\candidate.toml`},
+		{"other_drive_relative", `C:\work`, `D:sub\candidate.toml`, `D:sub\candidate.toml`},
+		{"full_drive_abs", `C:\work`, `D:\configs\..\candidate.toml`, `D:\configs\..\candidate.toml`},
+		{"full_unc_abs", `C:\work`, `\\srv\share\a\..\b.toml`, `\\srv\share\a\..\b.toml`},
+		{"ordinary_relative", `C:\work`, `current\..\candidate.toml`, `C:\work\current\..\candidate.toml`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := joinRawForOS("windows", tc.base, tc.rel); got != tc.want {
+				t.Errorf("joinRawForOS(windows, %q, %q) = %q, want %q", tc.base, tc.rel, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWindowsRootedPathNative(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows native drive-rooted path test")
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol := filepath.VolumeName(cwd)
+	got, err := AbsolutePreserveLinks(`\configs\..\candidate.toml`)
+	if err != nil {
+		t.Fatalf("AbsolutePreserveLinks: %v", err)
+	}
+	want := vol + `\configs\..\candidate.toml`
+	if got != want {
+		t.Fatalf("AbsolutePreserveLinks = %q, want %q", got, want)
 	}
 }

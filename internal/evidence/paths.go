@@ -5,34 +5,123 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 const maxSymlinkHops = 40
 
 // JoinRaw joins base and rel without lexically collapsing ".." segments, so
-// symlinks preceding ".." are evaluated in OS traversal order.
+// symlinks preceding ".." are evaluated in OS traversal order. On Windows it
+// preserves drive-rooted ("\foo") and drive-relative ("C:foo") semantics.
 func JoinRaw(base, rel string) string {
+	return joinRawForOS(runtime.GOOS, base, rel)
+}
+
+func joinRawForOS(goos, base, rel string) string {
 	if rel == "" {
 		return base
 	}
-	if filepath.IsAbs(rel) || base == "" {
+	if goos == "windows" {
+		return joinRawWindows(base, rel)
+	}
+	if strings.HasPrefix(rel, "/") || base == "" {
 		return rel
 	}
-	if strings.HasSuffix(base, "/") || (os.PathSeparator != '/' && strings.HasSuffix(base, string(os.PathSeparator))) {
+	if strings.HasSuffix(base, "/") {
 		return base + rel
 	}
-	return base + string(os.PathSeparator) + rel
+	return base + "/" + rel
+}
+
+func windowsVolume(p string) string {
+	if len(p) >= 2 && isASCIIAlpha(p[0]) && p[1] == ':' {
+		return p[:2]
+	}
+	if len(p) >= 5 && isWinSep(p[0]) && isWinSep(p[1]) && !isWinSep(p[2]) {
+		// UNC prefix: \\server\share
+		rest := p[2:]
+		i := 0
+		for i < len(rest) && !isWinSep(rest[i]) {
+			i++
+		}
+		if i == 0 || i+1 >= len(rest) {
+			return ""
+		}
+		j := i + 1
+		for j < len(rest) && !isWinSep(rest[j]) {
+			j++
+		}
+		if j == i+1 {
+			return ""
+		}
+		return p[:2+j]
+	}
+	return ""
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isWinSep(b byte) bool {
+	return b == '\\' || b == '/'
+}
+
+func joinRawWindows(base, rel string) string {
+	relVol := windowsVolume(rel)
+	if relVol != "" {
+		rest := rel[len(relVol):]
+		// Full drive-absolute (C:\...) or UNC (\\server\share...) replaces base.
+		if (len(rest) > 0 && isWinSep(rest[0])) || len(relVol) > 2 {
+			return rel
+		}
+		// Drive-relative (e.g. C:sub\file): join to base only when same drive.
+		baseVol := windowsVolume(base)
+		if strings.EqualFold(baseVol, relVol) {
+			if rest == "" {
+				return base
+			}
+			if strings.HasSuffix(base, `\`) || strings.HasSuffix(base, "/") {
+				return base + rest
+			}
+			return base + `\` + rest
+		}
+		return rel
+	}
+	// Rooted without drive letter (e.g. \configs\candidate.toml): inherit base's volume only.
+	if isWinSep(rel[0]) && !(len(rel) >= 2 && isWinSep(rel[1])) {
+		if baseVol := windowsVolume(base); baseVol != "" {
+			return baseVol + rel
+		}
+		return rel
+	}
+	if base == "" {
+		return rel
+	}
+	if strings.HasSuffix(base, `\`) || strings.HasSuffix(base, "/") {
+		return base + rel
+	}
+	return base + `\` + rel
 }
 
 // AbsolutePreserveLinks mirrors Python Path(p).absolute(): prepends os.Getwd()
-// for relative paths without resolving symlinks or lexically collapsing "..".
+// (or drive CWD on Windows) without resolving symlinks or lexically collapsing "..".
 func AbsolutePreserveLinks(p string) (string, error) {
 	if p == "" {
 		return os.Getwd()
 	}
 	if filepath.IsAbs(p) {
 		return p, nil
+	}
+	if runtime.GOOS == "windows" {
+		if vol := windowsVolume(p); len(vol) == 2 && (len(p) == 2 || !isWinSep(p[2])) {
+			driveCWD, err := filepath.Abs(vol + ".")
+			if err != nil {
+				return "", err
+			}
+			return joinRawWindows(driveCWD, p), nil
+		}
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -110,6 +199,10 @@ func resolvePathMode(p string, strict bool) (string, error) {
 		if filepath.IsAbs(target) {
 			tRoot, tSegs := splitRootAndSegments(target)
 			resolved = tRoot
+			queue = append(tSegs, queue...)
+		} else if runtime.GOOS == "windows" && len(target) > 0 && isWinSep(target[0]) {
+			_, tSegs := splitRootAndSegments(target)
+			resolved = filepath.VolumeName(resolved) + string(os.PathSeparator)
 			queue = append(tSegs, queue...)
 		} else {
 			_, tSegs := splitRootAndSegments(target)
