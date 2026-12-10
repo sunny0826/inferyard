@@ -177,22 +177,26 @@ func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, to
 						continue
 					}
 					active := idx == cur
+					pageStr := strconv.Itoa(idx + 1)
 					btn := ui.Box(c.Key(key+"-p-"+strconv.Itoa(idx))).MinWidth(t.Control.SM).MinHeight(t.Control.SM).
 						Padding(0, 6).Radius(t.Radius.SM).AlignItems(ui.Center).Justify(ui.Center).
+						Border(1, pick(active, t.Color.Accent, ui.Color{})).
 						Role(ui.RoleButton).Focusable().AccessSelected(active).
 						Label(trf(c, "models.pagination.page_btn_label", "page", idx+1) + " · " + sectionScope)
 					fg := t.Color.FgPrimary
 					if active {
-						btn.Background(t.Color.AccentSubtleBg).Border(1, t.Color.Accent)
+						btn.Background(t.Color.AccentSubtleBg)
 					} else {
 						applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 						fg = hoverPressColor(btn, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
 					}
 					btn.Children(func() {
-						txt := ui.Text(c, strconv.Itoa(idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
-						if active {
-							txt.Bold()
-						}
+						ui.Box(c).MinWidth(boldStableWidth(c, pageStr, t.Type.Caption)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							txt := ui.Text(c, pageStr).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
+							if active {
+								txt.Bold()
+							}
+						})
 					})
 					if btn.Clicked() {
 						*page = idx

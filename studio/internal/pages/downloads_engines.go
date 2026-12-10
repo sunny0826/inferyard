@@ -95,6 +95,15 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 	})
 }
 
+func catalogEngineStatusBadgeMinWidth(c *ui.Context) float32 {
+	t := tokens(c)
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2,
+		tr(c, "downloads.badge.installing"),
+		tr(c, "downloads.badge.installed"),
+		tr(c, "common.badge.linked"),
+	)
+}
+
 func (s *viewState) renderCatalogEngineRow(c *ui.Context, key string, selected, showRec bool, fam core.EngineFamilyCatalog, variant string, statusBadges, metaLine, actions func()) {
 	t := tokens(c)
 	row := ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
@@ -103,11 +112,13 @@ func (s *viewState) renderCatalogEngineRow(c *ui.Context, key string, selected, 
 	}
 	row.Children(func() {
 		engineIconBox(c, fam.Name+" "+fam.ID, 36, t.Radius.Control)
-		vGrow(c, t.Density.Tight, func() {
+		ui.Column(c.Key(key+"-body")).Grow(1).MinWidth(0).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
 			hWrapCenter(c, t.Density.Row, func() {
 				truncText(c, fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
 				if showRec && s.isStarterRecommendedEngineFamily(fam.ID) {
-					smBadge(c, tr(c, "engines.badge.recommended"), stateActive, badgeSoft)
+					ui.Box(c.Key(key + "-rec-badge")).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
+						smBadge(c, tr(c, "engines.badge.recommended"), stateActive, badgeSoft)
+					})
 				}
 				if variant != "" {
 					computeBackendBadges(c, variant)
@@ -133,10 +144,15 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 	releaseInstalled, installing := s.isCatalogEngineBuildInstalled(fam.ID, rel, build, hostPlatform), s.isEngineFamilyDownloading(fam)
 	s.renderCatalogEngineRow(c, "downloads-engine-"+fam.ID, st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID, true, fam, build.Variant,
 		func() {
-			if releaseInstalled {
-				smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
-			} else if installing {
-				smBadge(c, tr(c, "downloads.badge.installing"), stateActive, badgeSoft)
+			if releaseInstalled || installing {
+				minW := catalogEngineStatusBadgeMinWidth(c)
+				ui.Box(c.Key("cat-eng-status-" + fam.ID)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
+					if releaseInstalled {
+						smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft).MinWidth(minW)
+					} else {
+						smBadge(c, tr(c, "downloads.badge.installing"), stateActive, badgeSoft).MinWidth(minW)
+					}
+				})
 			}
 		},
 		func() {
@@ -181,7 +197,10 @@ func (s *viewState) externalEngineAppRow(c *ui.Context, fam core.EngineFamilyCat
 	s.renderCatalogEngineRow(c, "downloads-ext-"+fam.ID, false, true, fam, build.Variant,
 		func() {
 			if s.isEngineFamilyInstalled(fam.ID) {
-				smBadge(c, tr(c, "common.badge.linked"), stateSuccess, badgeSoft)
+				minW := catalogEngineStatusBadgeMinWidth(c)
+				ui.Box(c.Key("cat-ext-status-" + fam.ID)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
+					smBadge(c, tr(c, "common.badge.linked"), stateSuccess, badgeSoft).MinWidth(minW)
+				})
 			}
 		},
 		func() {

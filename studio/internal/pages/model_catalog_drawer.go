@@ -63,7 +63,7 @@ func (s *viewState) renderCatalogUnsupportedRow(c *ui.Context, fam inferyard.Mod
 		ui.Column(c).Grow(1).MinWidth(140).Gap(1).Children(func() {
 			truncTextMiddle(c, fam.Title, t.Type.Caption, 600, t.Color.FgPrimary, false)
 			sub := fmt.Sprintf("%s · %s", fam.Params, v.Quantization)
-			subEl := tertiaryCaption(c, sub).MinWidth(0).SingleLine()
+			subEl := tertiaryCaption(c, sub).FontFeatures("tnum").MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, subEl, sub, sub, t.Type.Caption, false)
 		})
 		inlineBadge(c, catalogFitReasonText(c, v.Fit), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
@@ -297,23 +297,21 @@ func renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogUIState, fam inf
 			prettyText(c, fam.Summary.ForLocale(locale))
 			renderCatalogMemoryBar(c, sel.Fit)
 		})
-		vStack(c, t.Density.Row, func() {
+		vStack(c.Key("catalog-drawer-variants"), t.Density.Row, func() {
 			heading(c, tr(c, "models.catalog.drawer.variants_heading"), 3)
 			vStack(c, t.Density.Tight, func() {
 				for _, v := range fam.Variants {
 					renderModelFamilyDrawerVariantRow(c, st, fam, v, sel)
 				}
 			})
-		})
-		if len(sel.RecommendedArgs) > 0 {
-			vStack(c, t.Density.Tight, func() {
-				heading(c, tr(c, "models.catalog.drawer.args_heading"), 3)
-				sunkenColumn(c, t.Density.Row, t.Density.Stack, 2, func() {
-					ui.Text(c, sel.Engine+" "+strings.Join(sel.RecommendedArgs, " ")).Font("monospace").FontSize(t.Type.ShellDetail).
-						TextColor(t.Color.FgSecondary).FontFeatures("tnum").MinWidth(0).Selectable()
-				})
+		}).Transition(siblingPositionTransition(c))
+		collapseReveal(c, "catalog-drawer-args", len(sel.RecommendedArgs) > 0, t.Density.Tight, func() {
+			heading(c, tr(c, "models.catalog.drawer.args_heading"), 3)
+			sunkenColumn(c, t.Density.Row, t.Density.Stack, 2, func() {
+				ui.Text(c, sel.Engine+" "+strings.Join(sel.RecommendedArgs, " ")).Font("monospace").FontSize(t.Type.ShellDetail).
+					TextColor(t.Color.FgSecondary).FontFeatures("tnum").MinWidth(0).Selectable()
 			})
-		}
+		})
 	})
 }
 

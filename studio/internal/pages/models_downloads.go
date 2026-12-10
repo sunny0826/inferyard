@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -106,12 +107,12 @@ func formatDownloadETA(seconds float64) string {
 	}
 	total := int64(math.Round(seconds))
 	if total < 60 {
-		return fmt.Sprintf("%ds", total)
+		return fmt.Sprintf("%02ds", total)
 	}
 	if total < 3600 {
-		return fmt.Sprintf("%dm %ds", total/60, total%60)
+		return fmt.Sprintf("%dm %02ds", total/60, total%60)
 	}
-	return fmt.Sprintf("%dh %dm", total/3600, (total%3600)/60)
+	return fmt.Sprintf("%dh %02dm", total/3600, (total%3600)/60)
 }
 
 func downloadStateKind(state string) stateKind {
@@ -147,6 +148,26 @@ func renderDownloadIconAndDot(c *ui.Context, dotKey, kind, iconHint, stage, stat
 	})
 }
 
+func measuredMDButtonWidth(c *ui.Context, label string) float32 {
+	m := tactileButtonMetricsFor(c, sizeMD)
+	w, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.LabelSize, Weight: 600})
+	return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(components.ButtonOutline, m) + 2
+}
+
+func downloadActionSlotWidth(c *ui.Context, isEngineUpdate bool) float32 {
+	t := tokens(c)
+	cancelW := measuredMDButtonWidth(c, tr(c, "common.action.cancel_download"))
+	dismissW := squareIconButtonSize(c)
+	if isEngineUpdate {
+		return max(cancelW, dismissW)
+	}
+	retryW := max(
+		measuredMDButtonWidth(c, tr(c, "downloads.action.resume")),
+		measuredMDButtonWidth(c, tr(c, "downloads.action.recreate")),
+	)
+	return max(cancelW, retryW+t.Density.Row+dismissW)
+}
+
 func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	if task.Kind == "polystrata" || task.Kind == "polystrata_model" || task.Kind == core.ManagedStrataInstallMode {
 		s.polystrataDownloadTaskCard(c, task)
@@ -157,8 +178,9 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
 	meta := downloadTaskMetaLine(c, task, indeterminate)
 	loc := contextLocale(c)
-	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 0,
+	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2,
 		stateLabelFor(loc, "downloading"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
+	actionSlotW := downloadActionSlotWidth(c, task.Kind == "engine_update")
 	ui.Column(c.Key(task.TaskId)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 		hWrapCenter(c, t.Density.Row, func() {
 			dlName := downloadDisplayName(task)
@@ -172,16 +194,16 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 			smBadge(c, kind, stateNeutral, badgeOutline)
 			smBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeSoft).MinWidth(stateMinW)
 			ui.Box(c).Grow(1)
-			if meta != "" {
-				ui.Row(c).MaxWidthPercent(100).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-					metaEl := ui.Text(c, meta).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, metaEl, meta, meta, t.Type.ShellLabel, false)
-				})
-			}
-			ui.Row(c).Shrink(0).MinWidth(76).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).Shrink(0).MinWidth(actionSlotW).MaxWidthPercent(100).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				s.downloadActions(c, task)
 			})
 		}).FillWidth().MinWidth(0)
+		hRow(c, 0, func() {
+			if meta != "" {
+				metaEl := ui.Text(c, meta).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, metaEl, meta, meta, t.Type.ShellLabel, false)
+			}
+		}).MinWidth(0).MinHeight(shellLabelLineHeight(c))
 		collapseReveal(c, "dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
 			progressBar(c, progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")).Height(4)
 		})

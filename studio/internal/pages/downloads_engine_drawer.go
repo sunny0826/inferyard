@@ -38,7 +38,7 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 			if family.Description != "" {
 				prettyText(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 			}
-			hWrapCenter(c, t.Density.Tight, func() {
+			ui.Row(c.Key("engine-drawer-badges-"+family.ID)).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
 				smBadge(c, core.ModelFormatLabel(family.ModelFormat), stateNeutral, badgeOutline)
 				if rel.Version != "" {
 					smBadge(c, rel.Version, stateNeutral, badgeSoft)
@@ -233,13 +233,17 @@ func (s *viewState) engineDrawerFooter(c *ui.Context, st *downloadsUIState, fami
 		hWrap(c, t.Density.Row, func() {
 			hWrapCenter(c, t.Density.Tight, func() {
 				if family.SupportsWizard {
-					outlineButton(c, tr(c, "common.action.register_local_engine")).Label(trf(c, "downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(func() {
-						st.engineDrawerOpen = false
-						s.openLocalEngineWizard(family.ID)
+					ui.Box(c.Key("engine-drawer-register-btn")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+						outlineButton(c, tr(c, "common.action.register_local_engine")).Label(trf(c, "downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(func() {
+							st.engineDrawerOpen = false
+							s.openLocalEngineWizard(family.ID)
+						})
 					})
 				}
 				if relURL := engineReleaseLink(family, rel); relURL != "" && relURL != build.PrimaryURL() {
-					ghostButton(c, tr(c, "downloads.engine_drawer.open_release_page")).OnClick(func() { s.openDownloadURL(c, family.Name+" "+rel.Version, relURL) })
+					ui.Box(c.Key("engine-drawer-release-page")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+						ghostButton(c, tr(c, "downloads.engine_drawer.open_release_page")).OnClick(func() { s.openDownloadURL(c, family.Name+" "+rel.Version, relURL) })
+					})
 				}
 			})
 			releaseInstalled := s.isCatalogEngineBuildInstalled(family.ID, rel, build, hostPlatform)
@@ -276,13 +280,15 @@ func (s *viewState) engineDrawerFooter(c *ui.Context, st *downloadsUIState, fami
 				ctaOnClick = func() { s.openDownloadURL(c, family.Name, build.PrimaryURL()) }
 			}
 			if ctaLabel != "" {
-				btn := morphingLabelButton(c, "engine-drawer-primary-cta", ctaVariant, sizeMD, ctaLabel).Disabled(ctaDisabled)
-				if ctaAriaLabel != "" {
-					btn.Label(ctaAriaLabel)
-				}
-				if ctaOnClick != nil && btn.Clicked() {
-					ctaOnClick()
-				}
+				ui.Box(c.Key("engine-drawer-primary-cta-wrap")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+					btn := morphingLabelButton(c, "engine-drawer-primary-cta", ctaVariant, sizeMD, ctaLabel).Disabled(ctaDisabled)
+					if ctaAriaLabel != "" {
+						btn.Label(ctaAriaLabel)
+					}
+					if ctaOnClick != nil && btn.Clicked() {
+						ctaOnClick()
+					}
+				})
 			}
 		})
 	}).Shrink(0)

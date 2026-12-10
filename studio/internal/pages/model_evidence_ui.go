@@ -237,11 +237,18 @@ func (s *viewState) renderEngineUpdateBadge(c *ui.Context, eng core.EngineAsset)
 	if !ok || !upd.HasUpdate || upd.LatestInstalled || strings.TrimSpace(upd.LatestVersion) == "" {
 		return
 	}
-	if s.activeEngineUpdateTaskActive(eng, upd) {
-		inlineBadge(c, tr(c, "models.engine.action.updating"), stateActive, badgeOptions{Size: sizeSM, Live: true})
-		return
-	}
-	inlineBadge(c, trf(c, "models.engine.update_available", "version", upd.LatestVersion), stateInfo, badgeOptions{Size: sizeSM})
+	t := tokens(c)
+	availLabel := trf(c, "models.engine.update_available", "version", upd.LatestVersion)
+	sampleAvail := trf(c, "models.engine.update_available", "version", "v0.0.00")
+	updatingLabel := tr(c, "models.engine.action.updating")
+	minW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2, availLabel, sampleAvail, updatingLabel)
+	ui.Box(c.Key("eng-update-badge-" + eng.Name)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
+		if s.activeEngineUpdateTaskActive(eng, upd) {
+			inlineBadge(c, updatingLabel, stateActive, badgeOptions{Size: sizeSM, Live: true}).MinWidth(minW)
+			return
+		}
+		inlineBadge(c, availLabel, stateInfo, badgeOptions{Size: sizeSM}).MinWidth(minW)
+	})
 }
 
 func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset) {

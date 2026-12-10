@@ -135,7 +135,7 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 			captionNum(c, modelsStorageSummaryText(s.registry))
 		})
 		collapseReveal(c, "model-extra-roots-row", len(extraRoots) > 0, 0, func() {
-			hWrapCenter(c, t.Density.Tight, func() {
+			ui.Row(c.Key("model-extra-roots-chips")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
 				for _, dir := range extraRoots {
 					chip := ui.Row(c.Key("extra-model-root-"+dir)).MaxWidth(320).MaxWidthPercent(100).MinWidth(0).MinHeight(26).Padding(2, 6, 2, 8).
 						AlignItems(ui.Center).Gap(6).Radius(t.Radius.Full).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
@@ -156,11 +156,11 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 						}
 					})
 				}
-			}).FillWidth()
+			})
 		})
 		suggestions := s.suggestedModelDirs()
 		collapseReveal(c, "model-suggested-dirs-row", len(suggestions) > 0, 0, func() {
-			hWrapCenter(c, t.Density.Row, func() {
+			ui.Row(c.Key("model-suggested-dirs-chips")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Transition(sizeHeightTransition(c)).Children(func() {
 				secondaryCaption(c, tr(c, "models.roots.suggested"))
 				for _, dir := range suggestions {
 					btn := sizedButton(c, components.ButtonOutline, sizeSM, "+ "+dir.Label).

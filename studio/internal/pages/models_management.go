@@ -232,18 +232,23 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 	t := tokens(c)
 	badgeLabel, badgeKind := s.engineBadgeState(eng)
 	eligMinW := engineEligibilityBadgeMinWidth(c)
-	metaParts := appendNonEmpty(
-		[]string{tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked"))},
-		strings.TrimSpace(core.ComputeBackendLabel(s.engineComputeBackend(eng))), eng.Version,
-	)
+	backendLabel := strings.TrimSpace(core.ComputeBackendLabel(s.engineComputeBackend(eng)))
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(11, 0).Children(func() {
 		engineIconBox(c, engineFamilyTitle(eng.Family, eng.Name)+" "+eng.Family, 34, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(func() {
 			hWrapCenter(c, t.Density.Row, func() {
 				truncTextMiddle(c, eng.Name, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 				inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(eligMinW)
-				for _, part := range metaParts {
-					inlineBadge(c, part, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+				inlineBadge(c, tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+				if backendLabel != "" {
+					ui.Box(c.Key("eng-backend-badge-" + eng.Name)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
+						inlineBadge(c, backendLabel, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+					})
+				}
+				if eng.Version != "" {
+					ui.Box(c.Key("eng-ver-badge-" + eng.Name)).Shrink(0).AlignSelf(ui.Center).Transition(siblingPositionTransition(c)).Children(func() {
+						inlineBadge(c, eng.Version, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+					})
 				}
 				s.renderEngineUpdateBadge(c, eng)
 			}).MinWidth(0)

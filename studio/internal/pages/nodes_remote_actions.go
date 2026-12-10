@@ -417,12 +417,13 @@ func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
 				open = false
 			}
 			ui.Box(c).Grow(1)
-			if remoteEngineBuildInstallable(build, platform) {
-				req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
-				exactInstalled := remoteEngineExactBuildInstalled(node, family, release, build)
-				primaryButton(c, remoteEngineActionLabel(c, isUpgrade)).
-					Disabled(!node.Online || s.busy || exactInstalled || remoteDownloadInFlight(node, req.Title, req.SourceURL)).
-					OnClick(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
+			installable := remoteEngineBuildInstallable(build, platform)
+			req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
+			ctaLabel := pick(installable, remoteEngineActionLabel(c, isUpgrade), remoteNonInstallableBadge(c, build.AcquireMode))
+			ctaDisabled := !installable || !node.Online || s.busy || remoteEngineExactBuildInstalled(node, family, release, build) || remoteDownloadInFlight(node, req.Title, req.SourceURL)
+			btn := morphingLabelButton(c, "remote-engine-drawer-cta", components.ButtonPrimary, sizeMD, ctaLabel).Disabled(ctaDisabled)
+			if installable && btn.Clicked() {
+				s.requestNodeDownloadWithTarget(node, req, targetName, nil)
 			}
 		})
 	})
