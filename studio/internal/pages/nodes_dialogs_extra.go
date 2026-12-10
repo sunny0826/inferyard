@@ -92,7 +92,7 @@ func (s *viewState) renderRemoveNodeSummaryCard(c *ui.Context, node core.NodeSna
 				renderHardwareCaptionLine(c, nodeGPUHint(node, hw), hwPlatform, true)
 			}
 		})
-		smBadge(c, statusText, statusKind, badgeDot)
+		smBadge(c, statusText, statusKind, badgeDot).MinWidth(nodeStatusBadgeMinWidth(c))
 	})
 }
 

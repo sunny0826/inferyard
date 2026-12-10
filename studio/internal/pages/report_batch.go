@@ -16,7 +16,16 @@ func (r *reportViewState) selectRun(index int) {
 		return
 	}
 	r.run, r.runQuery, r.requestsPage, r.requestsQuery, r.requestsFilter = index, "", 0, "", ""
-	r.categories, r.requests = pageTableState{}, pageTableState{}
+	r.categories = pageTableState{
+		lastViewportW: r.categories.lastViewportW,
+		lastWinW:      r.categories.lastWinW,
+		lastWinH:      r.categories.lastWinH,
+	}
+	r.requests = pageTableState{
+		lastViewportW: r.requests.lastViewportW,
+		lastWinW:      r.requests.lastWinW,
+		lastWinH:      r.requests.lastWinH,
+	}
 	r.detailCaseOpen, r.detailCaseIndex, r.svgIndex = false, -1, 0
 	r.releaseSVGStage()
 }
@@ -50,7 +59,7 @@ func (r *reportViewState) runPickerTrigger(c *ui.Context, selectRun *studioSelec
 	currentTitle := reportRunTriggerTitle(current, facets)
 	currentMetric := reportRunCompactMetricFor(c, current, facets.allDecodeSpeed)
 	var triggerTitleEl ui.Element
-	selectRun.Trigger.Grow(1).MinWidth(180).MaxWidth(360).MaxWidthPercent(100).Label(pickerLabel).Value(currentAria).Children(func() {
+	selectRun.Trigger.Width(280).MaxWidthPercent(100).Label(pickerLabel).Value(currentAria).Children(func() {
 		hCenter(c, t.Density.Tight+2, func() {
 			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, current))
 			mutedNum(c, fmt.Sprintf("#%d", r.run+1)).MinWidth(c.Theme().Rem(2.4)).SingleLine().Shrink(0)
@@ -161,16 +170,22 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 func (r *reportViewState) batchOverviewTrailing(c *ui.Context, runCount int) {
 	t := tokens(c)
 	studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0), func() {
-		smBadge(c, trf(c, "reports.list.run_count", "count", runCount), stateNeutral, badgeSoft)
+		ui.Box(c.Key("batch-overview-count")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+			smBadge(c, trf(c, "reports.list.run_count", "count", runCount), stateNeutral, badgeSoft)
+		})
 		if !r.overviewCollapsed {
-			segmentedControl(c, tr(c, "reports.batch.sort_aria"), &r.overviewSort, []components.NativeSelectOption[int]{
-				{Value: batchOverviewSortDefault, Label: batchSortOptionLabel(c, batchOverviewSortDefault)},
-				{Value: batchOverviewSortQuality, Label: batchSortOptionLabel(c, batchOverviewSortQuality)},
-				{Value: batchOverviewSortSpeed, Label: batchSortOptionLabel(c, batchOverviewSortSpeed)},
+			ui.Box(c.Key("batch-overview-sort")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+				segmentedControl(c, tr(c, "reports.batch.sort_aria"), &r.overviewSort, []components.NativeSelectOption[int]{
+					{Value: batchOverviewSortDefault, Label: batchSortOptionLabel(c, batchOverviewSortDefault)},
+					{Value: batchOverviewSortQuality, Label: batchSortOptionLabel(c, batchOverviewSortQuality)},
+					{Value: batchOverviewSortSpeed, Label: batchSortOptionLabel(c, batchOverviewSortSpeed)},
+				})
 			})
 		}
-		outlineIconButton(c, pick(r.overviewCollapsed, remixicon.ChevronDown, remixicon.ChevronUp), tr(c, pick(r.overviewCollapsed, "reports.batch.expand", "reports.batch.collapse"))).
-			Expanded(!r.overviewCollapsed).OnClick(func() { r.overviewCollapsed = !r.overviewCollapsed })
+		ui.Box(c.Key("batch-overview-toggle")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+			outlineIconButton(c, pick(r.overviewCollapsed, remixicon.ChevronDown, remixicon.ChevronUp), tr(c, pick(r.overviewCollapsed, "reports.batch.expand", "reports.batch.collapse"))).
+				Expanded(!r.overviewCollapsed).OnClick(func() { r.overviewCollapsed = !r.overviewCollapsed })
+		})
 	})
 }
 

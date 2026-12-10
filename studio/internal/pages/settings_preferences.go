@@ -34,9 +34,9 @@ var (
 	}
 )
 
-func setActiveFontSize(size string)                     { design.SetDefaultFontSize(size) }
-func activeFontSize() string                            { return design.DefaultFontSize() }
-func studioFontSizeSpecs() []studioFontSizeSpec         { return design.AllFontSizeSpecs() }
+func setActiveFontSize(size string)                      { design.SetDefaultFontSize(size) }
+func activeFontSize() string                             { return design.DefaultFontSize() }
+func studioFontSizeSpecs() []studioFontSizeSpec          { return design.AllFontSizeSpecs() }
 func studioFontSizeSpecFor(id string) studioFontSizeSpec { return design.FontSizeSpecFor(id) }
 func applyStudioFontSize(paletteFontSize float32) float32 {
 	return design.ApplyFontSize(paletteFontSize)
@@ -145,9 +145,10 @@ func (s *viewState) languageSettingRow(c *ui.Context) {
 	hWrap(c, t.Density.Section, func() {
 		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline).Children(func() {
 			balancedText(c, tr(c, "settings.language.heading")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-			ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+			ui.Box(c).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).Children(func() {
 				if desc != "" {
-					prettyText(c, desc).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					descEl := ui.Text(c, desc).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, descEl, desc, desc, t.Type.Caption, false)
 				}
 			})
 		})
@@ -410,13 +411,13 @@ type settingsViewState struct {
 	minimizeToTrayNow                     func() error
 	restoreFromTray                       func()
 	keepServicesPersist                   settingPersister[bool]
-	updateState                       core.UpdateState
-	envState                          core.EnvironmentState
-	envConfigOpen                     bool
-	envEverRunning                    bool
-	envReadyToastSeq                  uint64
-	sidebarEnvOpen                    bool
-	updateDialogOpen                  bool
+	updateState                           core.UpdateState
+	envState                              core.EnvironmentState
+	envConfigOpen                         bool
+	envEverRunning                        bool
+	envReadyToastSeq                      uint64
+	sidebarEnvOpen                        bool
+	updateDialogOpen                      bool
 	updateRPCBusy                         bool
 	updateReadyPromptDismissedVersion     string
 	updateCheckFn                         func(context.Context) (core.UpdateState, error)

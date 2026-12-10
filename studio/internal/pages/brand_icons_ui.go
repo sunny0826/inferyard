@@ -70,10 +70,8 @@ func enginePillWithHint(c *ui.Context, label, hint string) {
 	scale := stateScale(c, engineIconKind(hint))
 	fontSize := c.Theme().Rem(.86)
 	pill := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(22).Gap(t.Density.Tight).
-		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Background(scale.SubtleBg).Label(label)
-	if c.Preferences().HighContrast {
-		pill.Border(1, scale.Border)
-	}
+		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Background(scale.SubtleBg).
+		Border(1, pick(c.Preferences().HighContrast, scale.Border, ui.Color{})).Label(label)
 	var txtEl ui.Element
 	pill.Children(func() {
 		renderBrandEngineIcon(c, hint, 12, scale.Fg)

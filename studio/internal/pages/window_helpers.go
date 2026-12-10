@@ -44,11 +44,13 @@ func (s *viewState) bindFrameViewState(c *ui.Context) func() {
 }
 
 func (s *viewState) loadingView(c *ui.Context) {
+	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
 	if s.failure != nil || s.refreshFailure != "" {
-		button(c, tr(c, "shell.loading.retry_page")).AlignSelf(ui.Start).OnClick(s.refreshAction)
+		host.Children(func() {
+			button(c, tr(c, "shell.loading.retry_page")).AlignSelf(ui.Start).OnClick(s.refreshAction)
+		})
 		return
 	}
-	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
 	show := delayedVisible(c, host, "page-load", !s.loaded || s.hydrating)
 	host.Children(func() {
 		if show {
@@ -156,8 +158,32 @@ func (s *viewState) openLocalEngineWizard(family string) {
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 }
 
+func (s *viewState) shellSidebarWidth() float32 {
+	if s.shell == nil {
+		return 232
+	}
+	if !s.shell.LeftExpanded() {
+		return 0
+	}
+	if lw := s.shell.LeftWidth(); lw > 0 {
+		return lw
+	}
+	return 232
+}
+
+func (s *viewState) shellContentAreaWidth(c *ui.Context) float32 {
+	winW, _ := c.Size()
+	if winW <= 0 {
+		return 520
+	}
+	return max(float32(280), winW-s.shellSidebarWidth())
+}
+
 func (s *viewState) contentView(c *ui.Context) {
 	defer s.bindFrameViewState(c)()
+	if areaW := s.shellContentAreaWidth(c); areaW > 0 {
+		setContentWidthHint(c, max(float32(280), areaW-tokens(c).Density.Page*2))
+	}
 	page := canonicalPageID(s.selected)
 	if page == "chat" && s.loaded && !s.hasRunningChatTargets() {
 		s.selected, page = "services", "services"
@@ -190,11 +216,14 @@ func (s *viewState) renderContentPageContainer(c *ui.Context, page string, swap 
 	scroll.Children(func() {
 		ui.Column(c).Gap(t.Density.Section).Children(func() {
 			s.feedback(c)
-			if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
-				s.loadingView(c)
-				return
-			}
-			s.renderScrolledPageBody(c, page)
+			ui.Column(c.Key("page-body-" + page)).FillWidth().MinWidth(0).Gap(t.Density.Section).
+				Transition(siblingPositionTransition(c)).Children(func() {
+				if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
+					s.loadingView(c)
+					return
+				}
+				s.renderScrolledPageBody(c, page)
+			})
 		})
 	})
 }

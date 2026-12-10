@@ -269,7 +269,7 @@ func (s ViewSwap) Enter(c *ui.Context, el ui.Element) ui.Element {
 }
 
 func TabPanel(c *ui.Context, key string, index int, gap float32, fn func()) {
-	host := ui.Column(c.Key(key + "-panels")).FillWidth()
+	host := ui.Column(c.Key(key + "-panels")).FillWidth().MinWidth(0).Transition(SizeHeightTransition(c))
 	swap := BeginViewSwap(c, host, fmt.Sprint(index), index, true)
 	host.Children(func() {
 		panel := ui.Column(c.Key(fmt.Sprintf("%s-panel-%d", key, index))).FillWidth().Gap(gap)
@@ -331,7 +331,7 @@ func FoldKeyed(c *ui.Context, key, title string, fn func()) {
 }
 
 func FoldKeyedWith(c *ui.Context, key, title string, compact, withDivider bool, fn func()) {
-	instant := MotionInstant(c)
+	instant := !MotionAnimated(c)
 	container := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Shrink(0)
 	open := ui.Local(container, "open", func() bool { return false })
 	container.Children(func() {
@@ -373,9 +373,9 @@ func renderFoldTrigger(c *ui.Context, open *bool, title string, compact, instant
 				fg = t.Color.FgPrimary
 			}
 			titleSize, titleWeight = t.Type.Caption, 500
-			titleEl = ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).TextColor(fg).MinWidth(0).SingleLine()
+			titleEl = ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).FontFeatures("tnum").TextColor(fg).MinWidth(0).SingleLine()
 		} else {
-			titleEl = components.Text(c, title).MinWidth(0).SingleLine()
+			titleEl = components.Text(c, title).FontFeatures("tnum").MinWidth(0).SingleLine()
 		}
 		FoldArrow(c, 90*turn)
 	})
@@ -399,6 +399,7 @@ func renderFoldPanel(c *ui.Context, compact, withDivider, instant bool, fn func(
 		panel.Transition(ui.ElementTransition{
 			Duration: k.Dur(c, tk.Duration), Ease: MotionEaseOut,
 			ExitDuration: k.Dur(c, tk.Exit), ExitEase: MotionEaseOut,
+			Position: true, Height: true,
 			Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true, Opacity: 0},
 		})
 	}

@@ -225,7 +225,9 @@ func speedElapsedRow(c *ui.Context, r *speedTask, elapsed string, pct int, embed
 		})
 		if embedBar {
 			ui.Box(c).Grow(1)
-			ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, speedStageStateKind(r.stage))).Shrink(0).SingleLine()
+			ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Section, 700)).Shrink(0).Justify(ui.End).Children(func() {
+				ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, speedStageStateKind(r.stage))).SingleLine()
+			})
 		}
 	})
 }

@@ -64,7 +64,7 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 			ui.Column(c.Key("standalone-drawer-engine-slot")).FillWidth().MinHeight(62).Transition(sizeHeightTransition(c)).Children(func() {
 				if len(engineOptions) == 0 {
 					if s.checks.Checking > 0 {
-						ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
+						ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 					} else if !s.engineVerifyPending {
 						compactNotice(c, stateWarning, tr(c, "models.serve.drawer.no_engine"))
 					}
@@ -127,16 +127,27 @@ func (s *viewState) standaloneDialogs(c *ui.Context) {
 	}
 }
 
+func standaloneBadgeMinWidth(c *ui.Context) float32 {
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
+		tr(c, "models.serve.badge.preparing"),
+		tr(c, "models.serve.badge.starting"),
+		tr(c, "models.serve.badge.running"),
+		tr(c, "models.serve.badge.stopping"),
+		tr(c, "models.serve.badge.failed"),
+	)
+}
+
 func (s *viewState) renderModelStandaloneBadge(c *ui.Context, m core.ModelAsset) {
 	if !m.Available {
 		inlineBadge(c, tr(c, "common.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
 		return
 	}
+	minW := standaloneBadgeMinWidth(c)
 	switch rowState, _, _, _, _ := s.standaloneRowState(m); rowState {
 	case "preparing", "starting", "running", "stopping":
-		inlineBadge(c, tr(c, "models.serve.badge."+rowState), pick(rowState == "running", stateSuccess, stateActive), badgeOptions{Style: badgeDot, Size: sizeSM})
+		inlineBadge(c, tr(c, "models.serve.badge."+rowState), pick(rowState == "running", stateSuccess, stateActive), badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(minW)
 	case "failed":
-		inlineBadge(c, tr(c, "models.serve.badge.failed"), stateDanger, badgeOptions{Style: badgeDot, Size: sizeSM})
+		inlineBadge(c, tr(c, "models.serve.badge.failed"), stateDanger, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(minW)
 	}
 }
 
@@ -185,46 +196,48 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 		return
 	}
 	t := tokens(c)
-	switch sub.rowState {
-	case "preparing", "starting", "running", "stopping":
-		studioTooltipGroup(c, ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			if sub.endpoint != "" {
-				epEl := captionNum(c, sub.endpoint).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle()
-				studioTooltipIfTruncated(c, epEl, sub.endpoint, sub.endpoint, t.Type.Caption, false)
-				outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).OnClick(func() { s.copyServiceEndpoint(c, sub.svc) })
-			}
-			if sub.webOK {
-				outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.action.open_web_ui")).OnClick(func() { s.openEngineWebUI(c, sub.webURL) })
-			}
-			if sub.logPath != "" {
-				outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(sub.logPath) })
-			}
-		})
-	case "failed":
-		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-			if sub.errSummary != "" {
-				components.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
-				txtEl := ui.Text(c, sub.errSummary).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0).SingleLine()
-				studioTooltipIfTruncated(c, txtEl, sub.errSummary, sub.errSummary, t.Type.Caption, false)
-			} else {
-				ui.Box(c).Grow(1)
-			}
-			if sub.logPath != "" {
-				cardGhostIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).
-					Label(tr(c, "common.action.open_log") + " · " + m.Name).
-					OnClick(func() { s.openEngineCardLog(sub.logPath) })
-			}
-			if sub.apiErr != nil {
-				dismissLabel := tr(c, "models.serve.action.dismiss_error")
-				cardGhostIconButton(c, remixicon.X, dismissLabel).Label(dismissLabel + " · " + m.Name).OnClick(func() {
-					s.standalone.setLastError(m.Name, nil)
-					if sub.svc.State == "failed" {
-						s.standalone.dismissSvcError(m.Name, sub.svc)
-					}
-				})
-			}
-		})
-	}
+	ui.Column(c.Key("standalone-subrow-inner-" + m.Name)).FillWidth().MinWidth(0).Transition(sizeHeightTransition(c)).Children(func() {
+		switch sub.rowState {
+		case "preparing", "starting", "running", "stopping":
+			studioTooltipGroup(c, ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+				if sub.endpoint != "" {
+					epEl := captionNum(c, sub.endpoint).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, epEl, sub.endpoint, sub.endpoint, t.Type.Caption, false)
+					outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).OnClick(func() { s.copyServiceEndpoint(c, sub.svc) })
+				}
+				if sub.webOK {
+					outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.action.open_web_ui")).OnClick(func() { s.openEngineWebUI(c, sub.webURL) })
+				}
+				if sub.logPath != "" {
+					outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(sub.logPath) })
+				}
+			})
+		case "failed":
+			studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+				if sub.errSummary != "" {
+					components.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
+					txtEl := ui.Text(c, sub.errSummary).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0).SingleLine()
+					studioTooltipIfTruncated(c, txtEl, sub.errSummary, sub.errSummary, t.Type.Caption, false)
+				} else {
+					ui.Box(c).Grow(1)
+				}
+				if sub.logPath != "" {
+					cardGhostIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).
+						Label(tr(c, "common.action.open_log") + " · " + m.Name).
+						OnClick(func() { s.openEngineCardLog(sub.logPath) })
+				}
+				if sub.apiErr != nil {
+					dismissLabel := tr(c, "models.serve.action.dismiss_error")
+					cardGhostIconButton(c, remixicon.X, dismissLabel).Label(dismissLabel + " · " + m.Name).OnClick(func() {
+						s.standalone.setLastError(m.Name, nil)
+						if sub.svc.State == "failed" {
+							s.standalone.dismissSvcError(m.Name, sub.svc)
+						}
+					})
+				}
+			})
+		}
+	})
 }
 
 func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.ModelAsset) {
@@ -234,8 +247,8 @@ func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.Mod
 	rowState, _, _, _, _ := s.standaloneRowState(m)
 	switch rowState {
 	case "preparing":
-		t, prepLabel := tokens(c), tr(c, "models.serve.badge.preparing")
-		b := ui.ButtonBase(c).Size(28, 28).Shrink(0).Radius(max(t.Radius.SM, t.Radius.Control-2)).
+		t, prepLabel, sz := tokens(c), tr(c, "models.serve.badge.preparing"), squareIconButtonSize(c)
+		b := ui.ButtonBase(c).Size(sz, sz).Shrink(0).Radius(max(t.Radius.SM, t.Radius.Control-2)).
 			AlignSelf(ui.Center).AlignItems(ui.Center).Justify(ui.Center).
 			Background(t.Color.AccentSubtleBg).Border(1, t.Color.Accent.Alpha(.28)).TextColor(t.Color.Accent).
 			Label(prepLabel + " · " + m.Name).Disabled(true)

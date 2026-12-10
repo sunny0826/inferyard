@@ -36,8 +36,9 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 	logPath := w.engineState.LogPath
 	ui.Column(c.Key("engine-log-diagnostics")).FillWidth().Gap(t.Density.Tight).Children(func() {
 		componentFoldKeyed(c, "engine-log-tail", tr(c, "dashboard.engine_log.tail_fold"), func() {
+			body := ui.Column(c.Key("engine-log-tail-body")).FillWidth().MinWidth(0).Transition(sizeHeightTransition(c))
 			if strings.TrimSpace(logPath) == "" {
-				secondaryCaption(c, tr(c, "dashboard.engine_log.empty"))
+				body.Children(func() { secondaryCaption(c, tr(c, "dashboard.engine_log.empty")) })
 				return
 			}
 			svc := w.service
@@ -47,21 +48,33 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 				}
 				return core.ReadLogTail(logPath, 20)
 			})
+			showLoading := delayedVisible(c, body, "engine-log-load", !loaded)
 			if !loaded {
-				return
+				body.MinHeight(120).AlignItems(ui.Center).Justify(ui.Center)
 			}
-			if err != nil {
-				ui.Text(c, trf(c, "dashboard.engine_log.read_failed", "error", err.Error())).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
-				return
-			}
-			if tail == "" {
-				secondaryCaption(c, tr(c, "dashboard.engine_log.empty"))
-				return
-			}
-			applyMaterial(c, ui.Scroll(c.Key("engine-log-tail-scroll")).FillWidth().MaxHeight(260), materialSunken).
-				Label(tr(c, "dashboard.engine_log.tail_label")).Children(func() {
-				ui.Column(c).FillWidth().Padding(t.Density.Inset).Children(func() {
-					ui.Text(c, tail).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+			body.Children(func() {
+				if !loaded {
+					if showLoading {
+						hCenter(c, t.Density.Row, func() {
+							activitySpinner(c, tr(c, "reports.list.loading"))
+							secondaryCaption(c, tr(c, "reports.list.loading"))
+						})
+					}
+					return
+				}
+				if err != nil {
+					ui.Text(c, trf(c, "dashboard.engine_log.read_failed", "error", err.Error())).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
+					return
+				}
+				if tail == "" {
+					secondaryCaption(c, tr(c, "dashboard.engine_log.empty"))
+					return
+				}
+				applyMaterial(c, ui.Scroll(c.Key("engine-log-tail-scroll")).FillWidth().MaxHeight(260), materialSunken).
+					Label(tr(c, "dashboard.engine_log.tail_label")).Children(func() {
+					ui.Column(c).FillWidth().Padding(t.Density.Inset).Children(func() {
+						ui.Text(c, tail).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+					})
 				})
 			})
 		})
@@ -97,22 +110,32 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 }
 
 func (w *viewState) renderDashboardServiceHeader(c *ui.Context, showLogIcon, showStopIcon bool) {
-	t := tokens(c)
+	t, sz := tokens(c), squareIconButtonSize(c)
+	runningText := trf(c, "dashboard.service.running_badge", "pid", w.engineState.Pid, "endpoint", w.engineState.Endpoint)
+	stoppingText := tr(c, "dashboard.service.stopping_badge")
+	statusMinW := dotBadgeMinWidth(c, t.Type.Caption, 14+t.Density.Tight, runningText, stoppingText)
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 		heading(c, tr(c, "dashboard.service.heading"), 3)
-		switch w.engineState.State {
-		case "running":
-			badge(c, trf(c, "dashboard.service.running_badge", "pid", w.engineState.Pid, "endpoint", w.engineState.Endpoint), stateSuccess, badgeOptions{Style: badgeDot})
-		case "stopping":
-			badge(c, tr(c, "dashboard.service.stopping_badge"), stateWarning, badgeOptions{Style: badgeDot, Live: true})
+		if w.engineState.State == "running" || w.engineState.State == "stopping" {
+			ui.Box(c.Key("dashboard-service-status-badge")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+				if w.engineState.State == "running" {
+					badge(c, runningText, stateSuccess, badgeOptions{Style: badgeDot}).MinWidth(statusMinW)
+				} else {
+					badge(c, stoppingText, stateWarning, badgeOptions{Style: badgeDot, Live: true}).MinWidth(statusMinW)
+				}
+			})
 		}
 		ui.Box(c).Grow(1)
-		if showLogIcon {
-			outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { w.openEngineLogFile(w.engineState.LogPath) })
-		}
-		if showStopIcon && w.stopEngineGate(c) {
-			w.stopEngine()
-		}
+		ui.Box(c).Size(sz, sz).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if showLogIcon {
+				outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { w.openEngineLogFile(w.engineState.LogPath) })
+			}
+		})
+		ui.Box(c).Size(sz, sz).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if showStopIcon && w.stopEngineGate(c) {
+				w.stopEngine()
+			}
+		})
 	})
 }
 

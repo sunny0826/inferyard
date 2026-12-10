@@ -234,11 +234,27 @@ func attachRecentBodyTooltips(c *ui.Context, body ui.Element, info recentRowView
 	}
 }
 
+func recentServiceAgoMinWidth(c *ui.Context) float32 {
+	size := tokens(c).Type.Caption
+	samples := []string{
+		tr(c, "services.recent.time.yesterday"),
+		trf(c, "common.time.minutes_ago", "count", 59),
+		trf(c, "common.time.hours_ago", "count", 23),
+		trf(c, "nodes.time.days_ago", "count", 29),
+		"2026/12/31",
+	}
+	w := float32(68)
+	for _, sample := range samples {
+		w = max(w, tabularSampleWidth(c, sample, size, 400))
+	}
+	return w
+}
+
 func renderRecentServiceAgo(c *ui.Context, agoLabel, fullTS string, compact bool) {
 	if compact || agoLabel == "" {
 		return
 	}
-	agoMinW := max(float32(68), tabularSampleWidth(c, "Yesterday", tokens(c).Type.Caption, 400))
+	agoMinW := recentServiceAgoMinWidth(c)
 	ui.Box(c).MinWidth(agoMinW).Shrink(0).AlignItems(ui.End).Children(func() {
 		timeEl := mutedNum(c, agoLabel).SingleLine()
 		if fullTS != "" {
@@ -285,7 +301,7 @@ func (s *viewState) renderRecentMetadataRow(c *ui.Context, entry recentServiceEn
 	t := tokens(c)
 	var tailEl ui.Element
 	var tailText, joined string
-	hWrap(c, 5, func() {
+	hWrap(c.Key("recent-meta-"+recentPresetUniqueID(entry.preset)), 5, func() {
 		s.renderRecentMetadataChips(c, entry)
 		var tailColor ui.Color
 		joined, tailColor = recentMetadataTail(c, entry, agoLabel, compact)
@@ -293,7 +309,7 @@ func (s *viewState) renderRecentMetadataRow(c *ui.Context, entry recentServiceEn
 			tailText = "· " + joined
 			tailEl = truncTextNoFocus(c, tailText, t.Type.Caption, 400, tailColor, true).MaxWidthPercent(100)
 		}
-	}).MinWidth(0)
+	}).MinWidth(0).Transition(sizeHeightTransition(c))
 	return tailEl, tailText, joined
 }
 

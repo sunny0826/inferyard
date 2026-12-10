@@ -22,7 +22,11 @@ func resolveErrorBannerCopy(e *core.ApiError) (string, []string) {
 }
 
 func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
-	errorRecoveryBannerWithHeadline(c, "", "", e, actions)
+	renderErrorRecoveryBanner(c, "", "", e, actions, true)
+}
+
+func errorRecoveryBannerInReveal(c *ui.Context, e *core.ApiError, actions func()) {
+	renderErrorRecoveryBanner(c, "", "", e, actions, false)
 }
 
 func flushPendingBannerToast(c *ui.Context, pendingToast **toastSpec) {
@@ -125,6 +129,10 @@ func copyErrorDiagnostics(c *ui.Context, owner *viewState, pendingToast **toastS
 }
 
 func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string, e *core.ApiError, actions func()) {
+	renderErrorRecoveryBanner(c, title, customHeadline, e, actions, true)
+}
+
+func renderErrorRecoveryBanner(c *ui.Context, title, customHeadline string, e *core.ApiError, actions func(), animate bool) {
 	if e == nil {
 		return
 	}
@@ -133,17 +141,22 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 		message = customHeadline
 	}
 	diagText := formatErrorDiagnostics(e, message)
-	host := ui.Column(c.Key("error-banner-" + e.Code)).FillWidth().Transition(collapseTransition(c))
+	host := ui.Column(c.Key("error-banner-" + e.Code)).FillWidth()
+	if animate {
+		host.Transition(collapseTransition(c))
+	}
 	pendingToast := ui.Local(host, "copy-diag-toast", func() *toastSpec { return nil })
 	flushPendingBannerToast(c, pendingToast)
 	owner := activeFrameViewState(c)
 	detailsFn := buildErrorBannerDetails(c, e, extraLines, detailText, logTailText)
 	host.Children(func() {
 		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateDanger,
-			Icon:    remixicon.CircleAlert,
-			Title:   title,
-			Message: message,
+			Key:          "error-notice-" + e.Code + "-" + title,
+			Kind:         stateDanger,
+			Icon:         remixicon.CircleAlert,
+			Title:        title,
+			Message:      message,
+			NoTransition: true,
 			Actions: func() {
 				if diagText != "" && outlineIconButton(c, remixicon.Copy, tr(c, "common.error.copy_diagnostics")).Clicked() {
 					copyErrorDiagnostics(c, owner, pendingToast, diagText)

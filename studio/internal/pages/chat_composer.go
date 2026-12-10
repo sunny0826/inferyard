@@ -71,14 +71,18 @@ func (s *viewState) renderChatComposerLeadingControls(c *ui.Context, sess *core.
 	}
 	ui.Box(c).Width(1).Height(14).Shrink(0).Background(t.Color.BorderSubtle)
 	s.renderChatComposerParamsChip(c, sess)
-	if len(sess.Messages) > 0 && !s.chatIsStreaming() {
+	if len(sess.Messages) > 0 {
+		streaming := s.chatIsStreaming()
 		transparent := ui.RGBA(0, 0, 0, 0)
-		if cardSquareIconButtonR(c, remixicon.Trash, tr(c, "chat.action.clear"), cardSquareButtonStyle{
+		clearBtn := cardSquareIconButtonR(c, remixicon.Trash, tr(c, "chat.action.clear"), cardSquareButtonStyle{
 			size: 26, rad: t.Radius.Full, iconSize: 13,
-			bg: transparent, hoverBg: t.Color.SurfaceHover, pressedBg: t.Color.SurfacePressed,
+			bg: transparent, hoverBg: pick(streaming, transparent, t.Color.SurfaceHover),
+			pressedBg: pick(streaming, transparent, t.Color.SurfacePressed),
 			border: transparent, hoverBorder: transparent, pressedBorder: transparent,
-			fg: t.Color.FgTertiary, hoverFg: t.Color.FgPrimary,
-		}).Clicked() {
+			fg: pick(streaming, t.Color.FgDisabled, t.Color.FgTertiary),
+			hoverFg: pick(streaming, t.Color.FgDisabled, t.Color.FgPrimary),
+		}).Disabled(streaming)
+		if !streaming && clearBtn.Clicked() {
 			s.chatClearActiveSession()
 		}
 	}

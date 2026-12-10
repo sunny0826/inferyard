@@ -136,9 +136,12 @@ func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, t
 	}
 	row.Children(func() {
 		s.renderChatHistorySelectButton(c, sess.ID, info)
-		if s.chat.streamingSessionID == sess.ID && s.chatIsStreaming() {
-			dotLoader(c, dots.PatternTyping, 12, t.Color.Accent, tr(c, "chat.status.streaming"))
-		}
+		ui.Box(c.Key("chat-sess-stream-"+sess.ID)).Size(12, 12).Shrink(0).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if s.chat.streamingSessionID == sess.ID && s.chatIsStreaming() {
+				dotLoader(c, dots.PatternTyping, 12, t.Color.Accent, tr(c, "chat.status.streaming"))
+			}
+		})
 		delBtn := cardGhostIconButton(c, remixicon.Trash, tr(c, "chat.history.delete"))
 		delBtn.Label(tr(c, "chat.history.delete") + " · " + info.title)
 		if delBtn.Clicked() {
@@ -268,7 +271,7 @@ func (s *viewState) renderChatSamplingPresets(c *ui.Context, sess *core.ChatSess
 func (s *viewState) renderChatNumericFields(c *ui.Context, sess *core.ChatSession) {
 	t := tokens(c)
 	host := ui.Box(c.Key("chat-param-numeric-host")).FillWidth().MinWidth(0)
-	drawerInnerW := containerWidth(c, host, max(float32(220), c.Theme().Space(108)-t.Density.Section*2))
+	drawerInnerW := containerWidth(c, host, 0)
 	cols := gridColumnsForWidth(c, drawerInnerW, 136, t.Density.Row, 3)
 	host.Children(func() {
 		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).AlignItems(ui.End).Children(func() {

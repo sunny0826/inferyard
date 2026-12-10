@@ -110,9 +110,11 @@ func studioSelectItemRowFaded(c *ui.Context, label string, active, disabled bool
 	var overflowed bool
 	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 		txt, overflowed = fadedMenuText(c, label, t.Type.Body, weight, fg)
-		if active {
-			components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
-		}
+		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if active {
+				components.Icon(c, remixicon.Check).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+			}
+		})
 	})
 	return txt, overflowed
 }
@@ -149,12 +151,16 @@ func studioSelectField[T comparable](c *ui.Context, spec studioSelectFieldSpec[T
 	}
 	if spec.StableHint {
 		t := tokens(c)
-		ui.Field(c, spec.Name, func() {
+		var msgEl ui.Element
+		f := ui.Field(c, spec.Name, func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 				renderControl()
-				stableFieldMessageSlot(c, spec.Description, "")
+				msgEl = stableFieldMessageSlot(c, spec.Description, "")
 			})
 		})
+		if spec.Description != "" && msgEl.Valid() {
+			f.DescribedBy(msgEl)
+		}
 		return
 	}
 	f := ui.Field(c, spec.Name, renderControl)
@@ -164,13 +170,18 @@ func studioSelectField[T comparable](c *ui.Context, spec studioSelectFieldSpec[T
 }
 
 func richSelectField[T comparable](c *ui.Context, key, name, description string, selected *T, options []richSelectOption[T]) {
+	t := tokens(c)
+	var msgEl ui.Element
 	f := ui.Field(c, name, func() {
-		renderStudioSelect(c, studioSelectSpec[T]{
-			Key: key, Name: name, Selected: selected, Options: options, MinPopupW: 240, Rich: true,
+		ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+			renderStudioSelect(c, studioSelectSpec[T]{
+				Key: key, Name: name, Selected: selected, Options: options, MinPopupW: 240, Rich: true,
+			})
+			msgEl = stableFieldMessageSlot(c, description, "")
 		})
 	})
-	if description != "" {
-		f.Description(description)
+	if description != "" && msgEl.Valid() {
+		f.DescribedBy(msgEl)
 	}
 }
 
@@ -197,7 +208,7 @@ func (s *viewState) engineSelectField(c *ui.Context, key, name, description stri
 			}
 			if core.ComputeBackendLabel(backend) != "" {
 				item.Display = stripComputeBackendPrefix(opt.Label, backend)
-				item.Trailing = func() { computeBackendBadge(c, backend) }
+				item.Trailing = func() { computeBackendBadgeCompact(c, backend) }
 			}
 		}
 		rich[i] = item
@@ -273,7 +284,7 @@ func segmentedControlNoClamp[T comparable](c *ui.Context, key, name string, sele
 				Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name)
 		})
 	})
-	ensureSelectedVisible(stripHost, stateHost, activeEl, "segnc-last", *selected)
+	ensureSelectedVisible(c, stripHost, stateHost, activeEl, "segnc-last", *selected)
 	return stripHost
 }
 
@@ -291,7 +302,7 @@ func contextSpeedTierField(c *ui.Context, selected *int, maxContext *int64) {
 	if limit > 0 && int64(inferyard.ContextSpeed256K) > limit {
 		desc = trf(c, "models.serve.drawer.context_limit", "limit", formatContextTokens(limit))
 	}
-	segmentedField(c, tr(c, "speed.select.context_tier"), desc, selected, opts)
+	segmentedFieldStableHint(c, tr(c, "speed.select.context_tier"), desc, selected, opts)
 }
 
 func multiSelectFilterToolbar(c *ui.Context, key, label string, query *string, total int, allSelected, noneSelected bool, onSelectAll, onClear func()) {

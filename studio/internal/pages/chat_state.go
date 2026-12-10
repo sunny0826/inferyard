@@ -90,11 +90,17 @@ type chatViewState struct {
 	tempInput            string
 	topPInput            string
 	maxTokensInput       string
-	scroll               ui.ScrollState
-	autoFollow           bool
-	copiedKey          string
-	copiedUntil        time.Time
-	copyTimerSeq       uint64
+	scroll              ui.ScrollState
+	autoFollow          bool
+	followSettleUntil   time.Time
+	lastScrollY         float32
+	lastScrollMaxY      float32
+	lastTrackSessionID  string
+	lastStreamMsgID     string
+	lastStreamStatus    core.ChatMessageStatus
+	copiedKey           string
+	copiedUntil         time.Time
+	copyTimerSeq        uint64
 }
 
 func (s *viewState) chatResetTransientUI() {
@@ -102,6 +108,7 @@ func (s *viewState) chatResetTransientUI() {
 	s.chat.historyQuery = ""
 	s.chat.editingMsgID, s.chat.editingDraft = "", ""
 	s.chat.autoFollow = true
+	s.chat.followSettleUntil = time.Time{}
 }
 
 func (st *chatViewState) ensureBlankSession() {
@@ -359,15 +366,15 @@ func (s *viewState) applyChatSnapshot(snap core.ChatSnapshot) {
 		s.chat.appliedSeq = snap.Seq
 	}
 	wasStreaming := s.chat.streamingMsgID != ""
+	wasActiveStreaming := s.chatActiveSessionStreaming()
 	s.chat.sessions = snap.Sessions
 	s.chat.streamingSessionID = snap.StreamingSessionID
 	s.chat.streamingMsgID = snap.StreamingMessageID
 	s.reconcileActiveChatSession()
-	if s.chatActiveSessionStreaming() {
-		nearBottom := !wasStreaming || s.chat.scroll.MaxY <= 72 || (s.chat.scroll.MaxY-s.chat.scroll.Y) <= 72
-		if nearBottom {
-			s.chat.autoFollow = true
-		}
+	pinned := s.chat.autoFollow || !wasStreaming || (!wasActiveStreaming && (s.chat.scroll.MaxY <= 4 || s.chat.scroll.MaxY-s.chat.scroll.Y <= 4))
+	if (s.chatActiveSessionStreaming() || wasActiveStreaming) && pinned {
+		s.chat.autoFollow = true
+		s.chat.followSettleUntil = time.Time{}
 	}
 }
 

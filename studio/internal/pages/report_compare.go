@@ -35,26 +35,30 @@ func (s *viewState) loadReportComparison() {
 
 func (s *viewState) reportCompareView(c *ui.Context) {
 	defer s.reportComparePicker(c)
-	if s.nodes.compareLoading {
-		ui.Column(c.Key("report-compare-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c)).Children(func() {
-			pageLoadingSkeleton(c)
-		})
-		return
-	}
-	if s.nodes.compareErr != nil {
-		errorView(c, s.nodes.compareErr)
-		return
-	}
-	comparison := s.nodes.comparison
-	if comparison == nil {
-		return
-	}
-	leftHeader, rightHeader := s.comparisonReportNameFor(c, comparison.LeftRef), s.comparisonReportNameFor(c, comparison.RightRef)
-	s.compareQualitySummary(c, comparison, leftHeader, rightHeader)
-	for _, run := range comparison.Runs {
-		s.compareRunCard(c, run, leftHeader, rightHeader)
-	}
-	s.compareCasesCard(c, comparison.Cases, leftHeader, rightHeader)
+	host := ui.Column(c.Key("report-compare-host")).FillWidth().MinWidth(0).MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
+	showLoading := delayedVisible(c, host, "report-compare-load", s.nodes.compareLoading)
+	host.Children(func() {
+		if s.nodes.compareLoading {
+			if showLoading {
+				pageLoadingSkeleton(c)
+			}
+			return
+		}
+		if s.nodes.compareErr != nil {
+			errorView(c, s.nodes.compareErr)
+			return
+		}
+		comparison := s.nodes.comparison
+		if comparison == nil {
+			return
+		}
+		leftHeader, rightHeader := s.comparisonReportNameFor(c, comparison.LeftRef), s.comparisonReportNameFor(c, comparison.RightRef)
+		s.compareQualitySummary(c, comparison, leftHeader, rightHeader)
+		for _, run := range comparison.Runs {
+			s.compareRunCard(c, run, leftHeader, rightHeader)
+		}
+		s.compareCasesCard(c, comparison.Cases, leftHeader, rightHeader)
+	})
 }
 
 func compareColumnWidth(c *ui.Context) float32 {

@@ -241,7 +241,8 @@ func (s *viewState) caseModalSplitBody(c *ui.Context, spec caseModalBodySpec) {
 		bodyH = bodyRow.Bounds().H
 	}
 	if bodyH <= 0 {
-		bodyH = max(float32(200), spec.maxModalH*0.72)
+		headerChrome := t.Density.Section*2 + badgeRowMinHeight(c)*2 + t.Density.Tight + 3
+		bodyH = max(float32(200), spec.maxModalH-headerChrome)
 	}
 	bodyRow.Children(func() {
 		ui.Column(c).Grow(42).MinWidth(0).FillHeight().MinHeight(0).Background(t.Color.Sunken).Children(func() {

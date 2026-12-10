@@ -9,6 +9,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
+	"inferyard/studio/internal/l10n"
 )
 
 func (s *viewState) openBenchmarksFlow() {
@@ -236,11 +237,11 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 			OnClick:        func() { s.handleBenchmarkTaskClick(task, openedSweep) },
 		}
 	}, func(_ float32) {
-		if isLive {
+		collapseReveal(c, "bench-task-progress-"+task.TaskId, isLive, 0, func() {
 			ui.Box(c).FillWidth().Padding(0, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
 				progressBar(c, liveProgress, title).Height(4)
 			})
-		}
+		})
 	})
 }
 
@@ -277,15 +278,25 @@ func (s *viewState) renderBenchmarkTaskTrailing(c *ui.Context, task core.RunTask
 	if taskBackend == "" && engName != "" && (!s.remoteView() || task.Kind == "context_speed") {
 		taskBackend = s.engineComputeBackendByName(engName)
 	}
-	computeBackendBadge(c, taskBackend)
-	if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId) {
-		*openedSweep = true
-		s.openSweepFromHistory(sweepID, false)
+	if core.ComputeBackendLabel(taskBackend) != "" {
+		ui.Box(c.Key("bench-task-backend-" + task.TaskId)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+			computeBackendBadge(c, taskBackend)
+		})
 	}
-	if task.Exclusivity != "" {
-		exclusivityBadge(c, task.Exclusivity)
+	if sweepID != "" {
+		clicked := false
+		ui.Box(c.Key("bench-task-sweep-wrap-" + task.TaskId)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+			clicked = sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId)
+		})
+		if clicked {
+			*openedSweep = true
+			s.openSweepFromHistory(sweepID, false)
+		}
 	}
-	smBadge(c, taskLabelFor(contextLocale(c), task), runTaskStateKind(task), badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
+	collapseExclusivityBadge(c, "bench-task-excl-"+task.TaskId, task.Exclusivity)
+	ui.Box(c.Key("bench-task-status-" + task.TaskId)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+		smBadge(c, taskLabelFor(contextLocale(c), task), runTaskStateKind(task), badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
+	})
 }
 
 func (s *viewState) handleBenchmarkTaskClick(task core.RunTask, openedSweep bool) {
@@ -381,9 +392,13 @@ func reportAlreadyListed(rep core.ReportSummary, seen map[string]bool) bool {
 
 func taskStatusBadgeMinWidth(c *ui.Context) float32 {
 	loc := contextLocale(c)
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
+	raw := dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
 		stateLabelFor(loc, "starting"), stateLabelFor(loc, "running"), stateLabelFor(loc, "cancelling"),
-		stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
+		stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"),
+		l10n.T(loc, "common.task.queued"), l10n.T(loc, "common.task.exit.complete"),
+		l10n.T(loc, "common.task.exit.blocked"), l10n.T(loc, "common.task.exit.incomplete"), l10n.T(loc, "common.task.exit.tool_error"),
+		l10n.T(loc, "common.task.prep.switching_service"), l10n.T(loc, "common.task.prep.starting_engine"), l10n.T(loc, "common.task.prep.binding"))
+	return min(raw, float32(168)*fontScaleFactor(c))
 }
 
 func sweepStateBadgeMinWidth(c *ui.Context) float32 {

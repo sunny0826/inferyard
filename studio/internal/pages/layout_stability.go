@@ -14,6 +14,9 @@ func collapseTransition(c *ui.Context) ui.ElementTransition { return design.Coll
 func sizeHeightTransition(c *ui.Context) ui.ElementTransition {
 	return design.SizeHeightTransition(c)
 }
+func siblingPositionTransition(c *ui.Context) ui.ElementTransition {
+	return design.SiblingPositionTransition(c)
+}
 func collapseReveal(c *ui.Context, key string, visible bool, gap float32, fn func()) {
 	design.CollapseReveal(c, key, visible, gap, fn)
 }
@@ -33,6 +36,13 @@ type busyHoldButtonState struct {
 	lastLabel string
 }
 
+func tactileButtonHorizontalChrome(variant components.ButtonVariant, m tactileButtonMetrics) float32 {
+	if variant == components.ButtonLink {
+		return m.ArrowNudgeX + 4*m.U
+	}
+	return m.PaddingX*2 + m.Border*2
+}
+
 func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label string, active bool) ui.Element {
 	m := tactileButtonMetricsFor(c, sizeMD)
 	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", variant), sizeMD), variant, sizeMD).Label(label)
@@ -40,12 +50,12 @@ func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label strin
 	st := ui.Local(b, "busy-hold-w", func() busyHoldButtonState {
 		return busyHoldButtonState{lastLabel: label}
 	})
-	if st.lastLabel != label && !showSpinner {
+	if st.lastLabel != label && !active && !showSpinner {
 		st.lastLabel = label
 		st.idleWidth = 0
 	}
 	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.LabelSize, Weight: 600})
-	naturalW := float32(math.Ceil(float64(textW))) + m.PaddingX*2 + m.Border*2
+	naturalW := float32(math.Ceil(float64(textW))) + tactileButtonHorizontalChrome(variant, m) + 2
 	if !showSpinner {
 		if measured := b.LayoutBounds().W; measured > 0 {
 			st.idleWidth = measured
@@ -53,7 +63,10 @@ func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label strin
 	}
 	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconNone)
 	if showSpinner {
-		holdW := max(naturalW, st.idleWidth)
+		holdW := st.idleWidth
+		if holdW <= 0 {
+			holdW = naturalW
+		}
 		spinnerColor := tactileButtonTokensFor(variant, c.Theme().Dark).Rest.Label
 		b.Width(holdW).Justify(ui.Center).AlignItems(ui.Center)
 		b.Children(func() {
@@ -79,7 +92,7 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 	m := tactileButtonMetricsFor(c, size)
 	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c.Key(key), "", variant), size), variant, size).Label(label)
 	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.LabelSize, Weight: 600})
-	targetW := float32(math.Ceil(float64(textW))) + m.PaddingX*2 + m.Border*2
+	targetW := float32(math.Ceil(float64(textW))) + tactileButtonHorizontalChrome(variant, m) + 2
 
 	st := ui.Local(b, "morph-label", func() morphingButtonState {
 		return morphingButtonState{curLabel: label}
@@ -96,7 +109,7 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 	morphDur := max(k.Dur(c, tk.Duration), time.Millisecond)
 	fadeDur := max(k.Dur(c, tk.Fade), time.Millisecond)
 
-	reduced := c.Preferences().ReduceMotion
+	reduced := !motionAnimated(c)
 	w := targetW
 	if !reduced {
 		w = b.AnimateWith("morph-w", targetW, morphDur, motionEaseOut)

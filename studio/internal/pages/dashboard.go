@@ -60,7 +60,7 @@ func (s *viewState) dashboardView(c *ui.Context) {
 		return
 	}
 	if s.newTaskPending {
-		host := ui.Column(c.Key("new-task-pending")).FillWidth().MinHeight(110)
+		host := ui.Column(c.Key("new-task-pending")).FillWidth().MinHeight(240).Transition(sizeHeightTransition(c))
 		show := delayedVisible(c, host, "new-task-pending", true)
 		host.Children(func() {
 			if show {
@@ -80,7 +80,7 @@ func (s *viewState) dashboardView(c *ui.Context) {
 	s.workflowView(c)
 	collapseReveal(c, "dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{
-			Kind: stateWarning, Message: tr(c, "dashboard.retry.completed_kept"),
+			Key: "dashboard-retry-notice", Kind: stateWarning, Message: tr(c, "dashboard.retry.completed_kept"), NoTransition: true,
 			Actions: func() {
 				primaryIconButton(c, remixicon.RotateCw, tr(c, "dashboard.retry.button")).OnClick(s.retryBenchmark)
 			},
@@ -234,22 +234,25 @@ func (s *viewState) renderBundleStatusRow(c *ui.Context) {
 func (s *viewState) renderStageAlerts(c *ui.Context, action string) {
 	failed := s.failedBundles()
 	for _, b := range s.taskBundles() {
-		if s.liveBundleTask(b.Bundle) != nil || failed[b.Bundle] || b.BlockedReason == nil {
-			continue
+		showBlocked := s.liveBundleTask(b.Bundle) == nil && !failed[b.Bundle] && b.BlockedReason != nil &&
+			!(*b.BlockedReason == "no_local_model" && s.availableTaskAssets().model && s.preparingTask())
+		msg := ""
+		if showBlocked {
+			msg = human(*b.BlockedReason)
 		}
-		if *b.BlockedReason == "no_local_model" && s.availableTaskAssets().model && s.preparingTask() {
-			continue
-		}
-		compactNotice(c, pick(b.Phase == "run_incomplete", stateWarning, stateDanger), human(*b.BlockedReason))
+		compactNoticeReveal(c, "stage-alert-blocked-"+b.Bundle, showBlocked, 0, pick(b.Phase == "run_incomplete", stateWarning, stateDanger), msg)
 	}
-	if (s.task.failure != nil || s.bindFailure != nil) && !s.stageHandlesFailure(action) {
+	showAborted := (s.task.failure != nil || s.bindFailure != nil) && !s.stageHandlesFailure(action)
+	abortedMsg := ""
+	if showAborted {
 		cause, _ := s.stepDiagnosis()
 		code := ""
 		if cause != nil {
 			code = cause.Code
 		}
-		compactNotice(c, stateDanger, trf(c, "dashboard.task.aborted", "reason", human(code)))
+		abortedMsg = trf(c, "dashboard.task.aborted", "reason", human(code))
 	}
+	compactNoticeReveal(c, "stage-alert-aborted", showAborted, 0, stateDanger, abortedMsg)
 }
 
 func (s *viewState) serviceCardVisible() bool {

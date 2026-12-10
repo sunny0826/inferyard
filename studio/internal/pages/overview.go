@@ -145,9 +145,19 @@ func (s *viewState) resolveOverviewHardwareStripInfo(c *ui.Context, isRemote boo
 	}
 }
 
+func overviewHardwareStatusMinWidth(c *ui.Context) float32 {
+	t := tokens(c)
+	chrome := max(12+t.Density.Tight, t.Density.Row*2+2)
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), chrome,
+		tr(c, "nodes.lib.hw_cached"),
+		tr(c, "library.hw.ready"),
+		tr(c, "downloads.starter.badge.detecting"),
+		tr(c, "overview.hw.ready_to_pick"),
+	)
+}
+
 func (s *viewState) renderOverviewHardwareStripRow(c *ui.Context, isRemote bool, node core.NodeSnapshot, info overviewHardwareStripInfo, expanded bool) {
 	t := tokens(c)
-	statusStyle := pick(info.refreshing, badgeDot, badgeSoft)
 	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 		ui.Box(c).Size(36, 36).Shrink(0).Radius(t.Radius.Control).
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
@@ -155,12 +165,21 @@ func (s *viewState) renderOverviewHardwareStripRow(c *ui.Context, isRemote bool,
 			renderBrandHardwareIcon(c, info.hwHint, 18, remixicon.Cpu, t.Color.Accent)
 		})
 		hwCol := ui.Column(c).Grow(1).MinWidth(180).MaxWidthPercent(100).Gap(3)
-		tightHw := compactForWidth(c, containerWidth(c, hwCol, 0), 340)
+		hwColFallback := max(float32(180), estimatedContentWidth(c)-36-t.Density.Stack*2-pick(isRemote, float32(220), float32(130)))
+		tightHw := compactForWidth(c, containerWidth(c, hwCol, hwColFallback), 340)
+		hwBadgeMinW := overviewHardwareStatusMinWidth(c)
 		hwCol.Children(func() {
 			hWrap(c, t.Density.Row, func() {
 				truncTextMiddle(c, info.title, t.Type.Body, 700, t.Color.FgPrimary, true).Shrink(1)
-				adaptiveStatusBadge(c, info.statusText, info.statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: info.refreshing}, tightHw)
-			}).MinWidth(0)
+				statusStyle := pick(info.refreshing, badgeDot, badgeSoft)
+				slot := ui.Row(c).Shrink(0).AlignItems(ui.Center).MinHeight(badgeRowMinHeight(c))
+				if !tightHw {
+					slot.MinWidth(hwBadgeMinW)
+				}
+				slot.Children(func() {
+					adaptiveStatusBadge(c, info.statusText, info.statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: info.refreshing}, tightHw).AlignSelf(ui.Center)
+				})
+			}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
 			subEl := ui.Text(c, info.subText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).MaxLines(2)
 			studioTooltipIfTruncated(c, subEl, info.subText, info.subText, t.Type.Caption, false)
 		})
@@ -183,12 +202,17 @@ func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node cor
 	nodeID := s.activeNodeID()
 	info := s.resolveOverviewHardwareStripInfo(c, isRemote, node)
 	expanded := info.canExpandDetails && s.overviewHwExpanded
-	applyMaterial(c, ui.Column(c.Key("overview-hw-strip")).FillWidth().Gap(0).
-		Padding(12, t.Card.PaddingX), materialCard).Children(func() {
-		s.renderOverviewHardwareStripRow(c, isRemote, node, info, expanded)
-		collapseReveal(c, "overview-hw-details-"+nodeID, expanded, 0, func() {
-			ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack, 0, 0, 0).Children(func() {
-				s.renderOverviewHardwareDetails(c, isRemote, info.snapshot, info.remoteHW, info.parseErr)
+	strip := applyMaterial(c, ui.Column(c.Key("overview-hw-strip")).FillWidth().Gap(0).
+		Padding(12, t.Card.PaddingX), materialCard)
+	stripInnerW := max(float32(200), containerWidth(c, strip, 0)-t.Card.PaddingX*2-2)
+	strip.Children(func() {
+		withContainerWidthHint(c, stripInnerW, func() {
+			s.renderOverviewHardwareStripRow(c, isRemote, node, info, expanded)
+			collapseReveal(c, "overview-hw-details-"+nodeID, expanded, 0, func() {
+				ui.Column(c.Key("overview-hw-details-inner-"+nodeID)).FillWidth().Gap(t.Density.Row).
+					Padding(t.Density.Stack, 0, 0, 0).Transition(sizeHeightTransition(c)).Children(func() {
+					s.renderOverviewHardwareDetails(c, isRemote, info.snapshot, info.remoteHW, info.parseErr)
+				})
 			})
 		})
 	})
@@ -202,17 +226,18 @@ func (s *viewState) renderOverviewHardwareDetails(
 	parseErr error,
 ) {
 	t := tokens(c)
+	wellInnerW := max(float32(200), estimatedContentWidth(c)-t.Density.Section*2-2)
 	if isRemote {
 		if len(remoteHW) > 0 && parseErr == nil {
 			cardInsetWell(c, ui.Column(c).FillWidth().Padding(t.Density.Stack, t.Density.Section)).Children(func() {
-				deviceHardwareSpecGrid(c, remoteHW)
+				withContainerWidthHint(c, wellInnerW, func() { deviceHardwareSpecGrid(c, remoteHW) })
 			})
 		}
 		return
 	}
 	if snapshot != nil && parseErr == nil {
 		cardInsetWell(c, ui.Column(c).FillWidth().Padding(t.Density.Stack, t.Density.Section)).Children(func() {
-			deviceHardwareSpecGrid(c, snapshot.object("hardware"))
+			withContainerWidthHint(c, wellInnerW, func() { deviceHardwareSpecGrid(c, snapshot.object("hardware")) })
 		})
 	}
 	deviceErr := s.device.LastError
@@ -236,9 +261,12 @@ func (s *viewState) renderOverviewHardwareDetails(
 		})
 		return
 	}
-	if snapshot == nil && s.device.LastError == nil && !s.device.Refreshing {
-		ui.Text(c, tr(c, "library.hw.summary_uncollected")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-	}
+	uncollected := snapshot == nil && s.device.LastError == nil && !s.device.Refreshing
+	collapseReveal(c, "overview-hw-uncollected", uncollected, 0, func() {
+		ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+			ui.Text(c, tr(c, "library.hw.summary_uncollected")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		})
+	})
 }
 
 func (s *viewState) overviewPageHeader(c *ui.Context) pageHeaderSpec {
@@ -313,72 +341,4 @@ func (s *viewState) libraryRemoteOfflineStrip(c *ui.Context, node core.NodeSnaps
 		ui.Text(c, tr(c, "nodes.lib.offline_strip")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(200)
 		refreshIconButton(c, tr(c, "nodes.action.check"), checking).Disabled(checking || s.busy).OnClick(func() { s.checkNode(nodeID) })
 	})
-}
-
-func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
-	t := tokens(c)
-	ui.Column(c.Key("library-installed-models")).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			heading(c, tr(c, "models.section.installed_models"), 2)
-			ui.Box(c).Grow(1)
-			if len(reg.Models) > 0 {
-				modelCardSearchControl(c, "installed-models-search", &s.modelLibrary.installedQuery, tr(c, "models.search.installed_placeholder"))
-			}
-			if isRemote {
-				outlineIconButton(c, remixicon.FolderPlus, tr(c, "nodes.lib.add_model_dir")).Disabled(!node.Online || s.busy).
-					OnClick(func() { s.openAddRemoteModelDir(node.Record.NodeID) })
-			} else {
-				outlineIconButton(c, remixicon.FolderPlus, tr(c, "models.action.add_model_dir")).Disabled(s.busy || !s.canBrowse()).
-					OnClick(func() { s.pickExtraModelsRoot(emptyText(s.settings.Effective.ModelsRoot)) })
-			}
-		})
-		s.modelLibrary.syncInstalledQuery()
-		modelErr := reg.ModelError
-		if s.suppressOutdatedCLIError(modelErr) {
-			modelErr = nil
-		}
-		errorView(c, modelErr)
-		if isRemote {
-			s.renderRemoteStorageSummary(c, node, nodeAssetScan(node))
-		} else {
-			s.modelStorageAndRootsView(c)
-		}
-		if len(reg.Models) == 0 {
-			emptyGuideCard(c, emptyGuideOptions{
-				Icon: remixicon.Layers, Title: tr(c, "models.empty.no_models"), Surface: emptySunken,
-				Action: func() {
-					button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.navigateTo("overview", "") })
-				},
-			})
-			return
-		}
-		filtered := s.filterInstalledModels(reg.Models, s.modelLibrary.installedQuery)
-		ui.Column(c.Key("library-installed-models-results-" + node.Record.NodeID)).FillWidth().MinHeight(220).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
-			if len(filtered) == 0 {
-				modelCardSearchNoMatch(c, func() { s.modelLibrary.installedQuery = "" })
-				return
-			}
-			cols := modelCardGridColumns(c, len(filtered))
-			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, modelCardPageSize(cols))
-			ui.Grid(c.Key("library-installed-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
-				if isRemote {
-					assets := nodeAssetScan(node)
-					for _, m := range pageItems {
-						s.remoteInstalledModelCard(c, node, assets, m, pending)
-					}
-					return
-				}
-				for _, model := range pageItems {
-					s.installedModelCard(c, model, pending)
-				}
-			})
-			modelCardPaginationBar(c, "installed-models-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
-		})
-	})
-
-	if isRemote {
-		s.renderRemoteModelsCatalog(c, node, nodeAssetScan(node))
-	} else {
-		s.downloadsModelsTab(c)
-	}
 }

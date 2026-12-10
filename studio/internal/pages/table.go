@@ -49,6 +49,8 @@ func pageTableNormalizedColumns(c *ui.Context, columns []ui.TableColumn) []ui.Ta
 	for i, col := range columns {
 		if col.Width <= 0 && !col.Fixed {
 			col.MinWidth = pageTableMinColWidth(c, col, minFlex)
+		} else if col.Sortable && col.Width > 0 && !col.Fixed {
+			col.Width = max(col.Width, pageTableMinColWidth(c, col, 0))
 		}
 		out[i] = col
 	}
@@ -349,8 +351,24 @@ func kvNode(c *ui.Context, tree ui.TreeParts, label string, value any, parent st
 			ui.Box(c).Size(theme.Space(4), theme.Space(4)).Shrink(0).Role(ui.RoleNone)
 			keyEl := ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxWidthPercent(45).MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, keyEl, label, label, t.Type.Caption, false)
-			ui.Text(c, kvValue(c, label, value)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).Selectable()
+			valStr := kvValue(c, label, value)
+			valEl := ui.Text(c, valStr).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).Selectable()
+			if kvIsNumericValue(label, value, valStr) {
+				valEl.FontFeatures("tnum")
+			}
 		})
+	}
+}
+
+func kvIsNumericValue(key string, value any, formatted string) bool {
+	if strings.HasSuffix(key, "_bytes") || key == "bytes" {
+		return true
+	}
+	switch value.(type) {
+	case json.Number, int, int32, int64, uint, uint32, uint64, float32, float64:
+		return true
+	default:
+		return hasDigit(formatted)
 	}
 }
 

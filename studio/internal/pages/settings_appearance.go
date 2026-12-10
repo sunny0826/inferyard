@@ -89,10 +89,12 @@ func (s *viewState) appearanceSettingRows(c *ui.Context) {
 		})
 
 		seg := ui.SegmentedBase(c, &idx, len(appearanceOptions))
+		trackW := containerWidth(c, seg.Track, 0)
+		estTileW := max(float32(80), (trackW-t.Density.CardGap*float32(max(0, len(appearanceOptions)-1)))/float32(max(1, len(appearanceOptions))))
 		seg.Track.FillWidth().Gap(t.Density.CardGap).AlignItems(ui.Stretch).Label(tr(c, "settings.appearance.mode_label")).
 			Children(func() {
 				for i, opt := range appearanceOptions {
-					s.appearanceOptionTile(c, seg.Segment(i), opt, i == idx)
+					s.appearanceOptionTile(c, seg.Segment(i), opt, i == idx, estTileW)
 				}
 			}).FillEqually()
 		if seg.Track.Changed() && idx >= 0 && idx < len(appearanceOptions) {
@@ -106,7 +108,7 @@ func (s *viewState) appearanceSettingRows(c *ui.Context) {
 	}).MinWidth(0)
 }
 
-func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt appearanceOption, active bool) {
+func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt appearanceOption, active bool, fallbackW float32) {
 	t := tokens(c)
 	optLabel := tr(c, opt.labelKey)
 	bg, border := t.Color.Sunken, pick(c.Preferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle)
@@ -124,7 +126,7 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 		item.Border(1, border)
 	}
 
-	tileW := containerWidth(c, item, 0)
+	tileW := containerWidth(c, item, fallbackW)
 	innerW := tileW - t.Density.Row*2
 	tightTile := innerW > 0 && innerW < 115
 	var labelEl ui.Element

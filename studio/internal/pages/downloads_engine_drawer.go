@@ -38,7 +38,7 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 			if family.Description != "" {
 				prettyText(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 			}
-			hWrapCenter(c, t.Density.Tight, func() {
+			ui.Row(c.Key("engine-drawer-badges-" + family.ID)).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
 				smBadge(c, core.ModelFormatLabel(family.ModelFormat), stateNeutral, badgeOutline)
 				if rel.Version != "" {
 					smBadge(c, rel.Version, stateNeutral, badgeSoft)
@@ -226,6 +226,49 @@ func (s *viewState) engineDrawerInstructionsBlock(c *ui.Context, note, cmd strin
 	})
 }
 
+type engineDrawerCTA struct {
+	variant   components.ButtonVariant
+	label     string
+	ariaLabel string
+	disabled  bool
+	onClick   func()
+}
+
+func (s *viewState) resolveEngineDrawerCTA(c *ui.Context, st *downloadsUIState, family core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) engineDrawerCTA {
+	releaseInstalled := s.isCatalogEngineBuildInstalled(family.ID, rel, build, hostPlatform)
+	cta := engineDrawerCTA{variant: components.ButtonPrimary}
+	installAria := trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)
+	setInstallCTA := func(active bool, activeKey string, onInstall func()) {
+		cta.ariaLabel = installAria
+		switch {
+		case active:
+			cta.label, cta.disabled = tr(c, activeKey), true
+		case releaseInstalled:
+			cta.variant, cta.label, cta.disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
+		default:
+			cta.label, cta.disabled, cta.onClick = tr(c, "downloads.engine_drawer.install_version"), s.busy, onInstall
+		}
+	}
+	switch {
+	case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
+		setInstallCTA(s.downloadActive("polystrata") || s.downloadActive(core.ManagedStrataInstallMode), "downloads.action.installing", func() {
+			st.engineDrawerOpen = false
+			s.acquireManagedSetupEngine(family, rel, build)
+		})
+	case build.CanManagedVenvInstallOn(hostPlatform):
+		setInstallCTA(s.isEngineFamilyDownloading(family), "downloads.action.installing", func() {
+			st.engineDrawerOpen = false
+			s.acquireManagedEngine(family, rel, build)
+		})
+	case build.CanDirectDownloadOn(hostPlatform):
+		setInstallCTA(s.isEngineSourceDownloading(build.PrimaryURL()), "downloads.action.downloading", func() { s.acquireEngine(build.PrimaryURL(), "") })
+	case build.PrimaryURL() != "":
+		cta.variant, cta.label, cta.ariaLabel = components.ButtonOutline, tr(c, "downloads.action.open_download_page"), trf(c, "downloads.action.open_download_page_label", "id", family.ID)
+		cta.onClick = func() { s.openDownloadURL(c, family.Name, build.PrimaryURL()) }
+	}
+	return cta
+}
+
 func (s *viewState) engineDrawerFooter(c *ui.Context, st *downloadsUIState, family core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) {
 	t := tokens(c)
 	vStack(c.Key("downloads-engine-drawer-footer"), t.Density.Row, func() {
@@ -233,56 +276,31 @@ func (s *viewState) engineDrawerFooter(c *ui.Context, st *downloadsUIState, fami
 		hWrap(c, t.Density.Row, func() {
 			hWrapCenter(c, t.Density.Tight, func() {
 				if family.SupportsWizard {
-					outlineButton(c, tr(c, "common.action.register_local_engine")).Label(trf(c, "downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(func() {
-						st.engineDrawerOpen = false
-						s.openLocalEngineWizard(family.ID)
+					ui.Box(c.Key("engine-drawer-register-btn")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+						outlineButton(c, tr(c, "common.action.register_local_engine")).Label(trf(c, "downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(func() {
+							st.engineDrawerOpen = false
+							s.openLocalEngineWizard(family.ID)
+						})
 					})
 				}
 				if relURL := engineReleaseLink(family, rel); relURL != "" && relURL != build.PrimaryURL() {
-					ghostButton(c, tr(c, "downloads.engine_drawer.open_release_page")).OnClick(func() { s.openDownloadURL(c, family.Name+" "+rel.Version, relURL) })
+					ui.Box(c.Key("engine-drawer-release-page")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+						ghostButton(c, tr(c, "downloads.engine_drawer.open_release_page")).OnClick(func() { s.openDownloadURL(c, family.Name+" "+rel.Version, relURL) })
+					})
 				}
 			})
-			releaseInstalled := s.isCatalogEngineBuildInstalled(family.ID, rel, build, hostPlatform)
 			ui.Box(c).Grow(1)
-			ctaVariant, ctaLabel, ctaAriaLabel, ctaDisabled := components.ButtonPrimary, "", "", false
-			var ctaOnClick func()
-			installAria := trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)
-			setInstallCTA := func(active bool, activeKey string, onInstall func()) {
-				ctaAriaLabel = installAria
-				switch {
-				case active:
-					ctaLabel, ctaDisabled = tr(c, activeKey), true
-				case releaseInstalled:
-					ctaVariant, ctaLabel, ctaDisabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
-				default:
-					ctaLabel, ctaDisabled, ctaOnClick = tr(c, "downloads.engine_drawer.install_version"), s.busy, onInstall
-				}
-			}
-			switch {
-			case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
-				setInstallCTA(s.downloadActive("polystrata") || s.downloadActive(core.ManagedStrataInstallMode), "downloads.action.installing", func() {
-					st.engineDrawerOpen = false
-					s.acquireManagedSetupEngine(family, rel, build)
+			cta := s.resolveEngineDrawerCTA(c, st, family, rel, build, hostPlatform)
+			if cta.label != "" {
+				ui.Box(c.Key("engine-drawer-primary-cta-wrap")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+					btn := morphingLabelButton(c, "engine-drawer-primary-cta", cta.variant, sizeMD, cta.label).Disabled(cta.disabled)
+					if cta.ariaLabel != "" {
+						btn.Label(cta.ariaLabel)
+					}
+					if cta.onClick != nil && btn.Clicked() {
+						cta.onClick()
+					}
 				})
-			case build.CanManagedVenvInstallOn(hostPlatform):
-				setInstallCTA(s.isEngineFamilyDownloading(family), "downloads.action.installing", func() {
-					st.engineDrawerOpen = false
-					s.acquireManagedEngine(family, rel, build)
-				})
-			case build.CanDirectDownloadOn(hostPlatform):
-				setInstallCTA(s.isEngineSourceDownloading(build.PrimaryURL()), "downloads.action.downloading", func() { s.acquireEngine(build.PrimaryURL(), "") })
-			case build.PrimaryURL() != "":
-				ctaVariant, ctaLabel, ctaAriaLabel = components.ButtonOutline, tr(c, "downloads.action.open_download_page"), trf(c, "downloads.action.open_download_page_label", "id", family.ID)
-				ctaOnClick = func() { s.openDownloadURL(c, family.Name, build.PrimaryURL()) }
-			}
-			if ctaLabel != "" {
-				btn := morphingLabelButton(c, "engine-drawer-primary-cta", ctaVariant, sizeMD, ctaLabel).Disabled(ctaDisabled)
-				if ctaAriaLabel != "" {
-					btn.Label(ctaAriaLabel)
-				}
-				if ctaOnClick != nil && btn.Clicked() {
-					ctaOnClick()
-				}
 			}
 		})
 	}).Shrink(0)

@@ -180,23 +180,28 @@ func (s *viewState) proxySettingRows(c *ui.Context) {
 
 func (s *viewState) nodeCleanupDangerRows(c *ui.Context) {
 	visible := s.remoteView() || len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
-	collapseReveal(c, "settings-node-cleanup", visible, 0, func() {
+	collapseReveal(c, "settings-node-cleanup", visible, tokens(c).Density.CardGap, func() {
 		node := s.activeNode()
 		cleanCurrentDisabled := s.busy || !node.Online || (node.Record.NodeID == core.LocalNodeID && !s.canCleanWorkspaceArtifacts())
-		vStack(c, tokens(c).Density.CardGap, func() {
+		ui.Column(c.Key("settings-node-cleanup-rows")).FillWidth().MinWidth(0).Gap(tokens(c).Density.CardGap).
+			Transition(sizeHeightTransition(c)).Children(func() {
 			cardDivider(c)
-			cardSettingRow(c, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_current_desc", "node", nodeDisplayName(node)), func() {
-				quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(cleanCurrentDisabled).OnClick(func() {
-					if node.Record.NodeID == core.LocalNodeID {
-						s.cleanArtifactsConfirm = true
-					} else {
-						s.nodes.cleanNodeConfirm = true
-					}
+			ui.Column(c.Key("settings-node-cleanup-current")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+				cardSettingRow(c, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_current_desc", "node", nodeDisplayName(node)), func() {
+					quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(cleanCurrentDisabled).OnClick(func() {
+						if node.Record.NodeID == core.LocalNodeID {
+							s.cleanArtifactsConfirm = true
+						} else {
+							s.nodes.cleanNodeConfirm = true
+						}
+					})
 				})
 			})
 			cardDivider(c)
-			cardSettingRow(c, tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_desc"), func() {
-				quietDangerButton(c, tr(c, "nodes.settings.clean_cache")).Disabled(s.busy).OnClick(func() { s.nodes.cleanCacheConfirm = true })
+			ui.Column(c.Key("settings-node-cleanup-cache")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+				cardSettingRow(c, tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_desc"), func() {
+					quietDangerButton(c, tr(c, "nodes.settings.clean_cache")).Disabled(s.busy).OnClick(func() { s.nodes.cleanCacheConfirm = true })
+				})
 			})
 		})
 	})

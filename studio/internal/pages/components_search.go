@@ -39,6 +39,7 @@ type searchableSelectSpec struct {
 	Placeholder string
 	EmptyFormat string
 	Options     []string
+	StableHint  bool
 }
 
 type searchableSelectCtx struct {
@@ -49,6 +50,20 @@ type searchableSelectCtx struct {
 }
 
 func searchableSelectField(c *ui.Context, selected *string, spec searchableSelectSpec) {
+	if spec.StableHint {
+		t := tokens(c)
+		var msgEl ui.Element
+		f := ui.Field(c, spec.Name, func() {
+			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+				renderSearchableSelectFieldBody(c, selected, spec)
+				msgEl = stableFieldMessageSlot(c, spec.Description, "")
+			})
+		})
+		if spec.Description != "" && msgEl.Valid() {
+			f.DescribedBy(msgEl)
+		}
+		return
+	}
 	f := ui.Field(c, spec.Name, func() {
 		renderSearchableSelectFieldBody(c, selected, spec)
 	})

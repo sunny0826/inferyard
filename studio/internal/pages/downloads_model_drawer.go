@@ -100,9 +100,16 @@ func (s *viewState) renderCatalogModelDrawerSource(c *ui.Context, opts catalogMo
 	heading(c, tr(c, "downloads.engine_drawer.section.urls"), 3)
 	usingMirror := entry.MirrorURL != "" && *opts.source == core.DownloadSourceModelScope
 	hasSHA := !usingMirror && activeURL == entry.URL && entry.SHA256 != ""
-	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+	sourceLabelW := max(
+		boldStableWidth(c, "Hugging Face", t.Type.Body),
+		boldStableWidth(c, cmp.Or(modelCatalogMirrorLabel(entry), "ModelScope"), t.Type.Body),
+		boldStableWidth(c, activeSourceLabel, t.Type.Body),
+	)
+	applyMaterial(c, ui.Column(c.Key(opts.drawerKey+"-source-inset-"+entry.ID)).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset).Transition(sizeHeightTransition(c)), materialInset).Children(func() {
 		hWrap(c, t.Density.Tight, func() {
-			balancedText(c, activeSourceLabel).Bold()
+			ui.Box(c).MinWidth(sourceLabelW).AlignItems(ui.Start).Children(func() {
+				balancedText(c, activeSourceLabel).Bold()
+			})
 			if !opts.isRemote && entry.Bytes > 0 {
 				badge(c, catalogHumanSize(entry.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 			}

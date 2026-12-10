@@ -61,7 +61,7 @@ func (w *viewState) renderCandidateSelectionGrid(c *ui.Context) (revoked, hasEli
 	ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Stack).Children(func() {
 		prevEngine := w.engine
 		if len(engineOptions) == 0 {
-			disabledSelectField(c, tr(c, "common.engine"), engineHint, tr(c, "dashboard.candidate.select_engine"))
+			disabledSelectFieldStableHint(c, tr(c, "common.engine"), engineHint, tr(c, "dashboard.candidate.select_engine"))
 		} else {
 			w.engineSelectField(c, "candidate-engine-select", tr(c, "common.engine"), engineHint, &w.engine, engineOptions)
 		}
@@ -80,9 +80,9 @@ func (w *viewState) renderCandidateSelectionGrid(c *ui.Context) (revoked, hasEli
 func (w *viewState) renderCandidateModelField(c *ui.Context, engineReady bool, compatModels []core.ModelAsset) {
 	switch {
 	case !engineReady:
-		disabledSelectField(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.select_engine_first"))
+		disabledSelectFieldStableHint(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.select_engine_first"))
 	case len(compatModels) == 0:
-		disabledSelectField(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.no_compatible_models"))
+		disabledSelectFieldStableHint(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.no_compatible_models"))
 	default:
 		modelOptions := make([]components.NativeSelectOption[string], 0, len(compatModels)+1)
 		if w.model == "" {
@@ -157,17 +157,24 @@ func (w *viewState) candidateCreateDisabled(revoked, hasEligible, engineReady bo
 func (w *viewState) candidateFields(c *ui.Context) {
 	w.verifyTaskEngines()
 	w.reconcileCandidateSelection()
-	if w.sweepModeSwitch(c) {
+	t := tokens(c)
+	renderSelectionAndMeta := func() (bool, bool, bool, []core.ModelAsset) {
+		revoked, hasEligible, engineReady, compatModels := w.renderCandidateSelectionGrid(c)
+		w.recordCandidateSelection()
+		collapseReveal(c, "candidate-verifying-engines", w.checks.Checking > 0, t.Density.Tight, func() {
+			prettyText(c, trf(c, "dashboard.candidate.verifying_engines", "count", w.checks.Checking)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		})
+		w.renderCandidateMetaStrip(c)
+		return revoked, hasEligible, engineReady, compatModels
+	}
+	if w.sweepModeSwitchWithParams(c, func() {
+		renderSelectionAndMeta()
+		w.sweepSelection(c)
+	}) {
 		return
 	}
-	t := tokens(c)
-	revoked, hasEligible, engineReady, compatModels := w.renderCandidateSelectionGrid(c)
-	w.recordCandidateSelection()
-	collapseReveal(c, "candidate-verifying-engines", w.checks.Checking > 0, t.Density.Tight, func() {
-		prettyText(c, trf(c, "dashboard.candidate.verifying_engines", "count", w.checks.Checking)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-	})
-	w.renderCandidateMetaStrip(c)
-	if w.speedSelection(c) || w.sweepSelection(c) {
+	revoked, hasEligible, engineReady, compatModels := renderSelectionAndMeta()
+	if w.speedSelection(c) {
 		return
 	}
 	w.bundleSelection(c)
@@ -242,7 +249,7 @@ func (w *viewState) activeRunElapsedStrip(c *ui.Context, task *core.RunTask, lab
 	if liveRun {
 		elapsed = w.formatTaskElapsed(c, emptyText(task.StartedAt))
 	}
-	applyMaterial(c, ui.Row(c.Key("run-elapsed-"+task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+	applyMaterial(c, ui.Row(c.Key("run-elapsed-"+task.TaskId)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			if liveRun {
@@ -251,34 +258,38 @@ func (w *viewState) activeRunElapsedStrip(c *ui.Context, task *core.RunTask, lab
 				staticStatusDot(c, t.Color.Active.Solid)
 			}
 		})
-		labelMinW := float32(0)
-		if p != nil && p.Total != nil && *p.Total > 0 {
-			labelMinW = tabularSampleWidth(c, trf(c, "dashboard.run.cases_progress", "done", *p.Total, "total", *p.Total), t.Type.Body, 400)
+		sampleTotal := int64(999)
+		if p != nil && p.Total != nil && *p.Total > sampleTotal {
+			sampleTotal = *p.Total
 		}
+		labelMinW := tabularSampleWidth(c, trf(c, "dashboard.run.cases_progress", "done", sampleTotal, "total", sampleTotal), t.Type.Body, 400)
 		ui.Box(c).MinWidth(labelMinW).MaxWidthPercent(100).Children(func() {
 			lbl := ui.Text(c, label).FontFeatures("tnum").MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, lbl, label, label, t.Type.Body, false)
 		})
-		if elapsed != "" {
-			elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
-			captionNum(c, "· "+elapsed).MinWidth(elapsedMinW).Shrink(0).SingleLine()
-		}
-		ui.Box(c).Grow(1)
-		if p != nil && p.CurrentCaseId != nil && *p.CurrentCaseId != "" {
-			caseText := trf(c, "detail.current_case", "case_id", *p.CurrentCaseId)
-			scale := stateScale(c, stateActive)
-			pill := ui.Box(c).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Start).
-				AlignItems(ui.Center).Justify(ui.Center).
-				Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Label(caseText)
-			if c.Preferences().HighContrast {
-				pill.Background(t.Color.Surface).Border(1, scale.Border)
-			} else {
-				pill.Background(scale.SubtleBg).Border(1, ui.Color{})
+		elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
+		ui.Box(c).MinWidth(elapsedMinW).Shrink(0).Children(func() {
+			if elapsed != "" {
+				captionNum(c, "· "+elapsed).SingleLine()
 			}
-			pill.Children(func() {
-				truncTextMiddle(c, caseText, c.Theme().Rem(.86), 400, scale.Fg, true).MaxWidthPercent(100)
-			})
-		}
+		})
+		ui.Row(c).Grow(1).MinWidth(0).MinHeight(badgeRowMinHeight(c)).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			if p != nil && p.CurrentCaseId != nil && *p.CurrentCaseId != "" {
+				caseText := trf(c, "detail.current_case", "case_id", *p.CurrentCaseId)
+				scale := stateScale(c, stateActive)
+				pill := ui.Box(c).MinWidth(pick(compactLayout(c), float32(0), float32(120))).MaxWidthPercent(100).Shrink(1).
+					AlignItems(ui.Center).Justify(ui.Center).
+					Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Label(caseText)
+				if c.Preferences().HighContrast {
+					pill.Background(t.Color.Surface).Border(1, scale.Border)
+				} else {
+					pill.Background(scale.SubtleBg).Border(1, ui.Color{})
+				}
+				pill.Children(func() {
+					truncTextMiddle(c, caseText, c.Theme().Rem(.86), 400, scale.Fg, true).MaxWidthPercent(100)
+				})
+			}
+		})
 		if embedBar {
 			ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Section, 700)).Shrink(0).Justify(ui.End).Children(func() {
 				if value >= 0 {
@@ -326,29 +337,37 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 	if !(w.stepFailed() && !w.serviceCardVisible()) {
 		heading(c, tr(c, "dashboard.run.heading"), 3)
 	}
-	if slices.ContainsFunc(w.tasks, func(t core.RunTask) bool { return t.State == "failed" || t.State == "cancelled" }) {
+	hasIncomplete := slices.ContainsFunc(w.tasks, func(t core.RunTask) bool { return t.State == "failed" || t.State == "cancelled" })
+	collapseReveal(c, "run-last-incomplete", hasIncomplete, t.Density.Tight, func() {
 		prettyText(c, tr(c, "dashboard.run.last_incomplete"))
-	}
+	})
 	b := w.active()
 	if b == nil || b.NextAction == "none" {
 		return
 	}
+	blockedMsg := ""
 	if b.BlockedReason != nil {
-		prettyText(c, human(*b.BlockedReason))
+		blockedMsg = human(*b.BlockedReason)
 	}
+	collapseReveal(c, "run-blocked-reason", b.BlockedReason != nil, t.Density.Tight, func() {
+		prettyText(c, blockedMsg)
+	})
 	if blockedPlan(*b) {
 		return
 	}
 	label := tr(c, pick(b.NextAction == "resume", "dashboard.run.resume_button", "dashboard.run.start_button"))
-	cardDivider(c)
-	dialogActionsRow(c, func() {
-		primaryButton(c, label).Disabled(w.busy || !w.runServiceReady(*b)).OnClick(func() {
-			bundle, state, workspace := *b, w.engineState, w.progress.Workspace
-			ctx, cancel := context.WithCancel(w.ctx)
-			w.taskCancel = cancel
-			w.guideWork(func() (string, *core.ApiError) {
-				defer cancel()
-				return l10n.TR("dashboard.toast.run_queued"), executeExistingBundle(ctx, bundle, workspace, state, w.service.WizardExecute)
+	ui.Column(c.Key("dashboard-run-actions")).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Transition(siblingPositionTransition(c)).Children(func() {
+		cardDivider(c)
+		dialogActionsRow(c, func() {
+			morphingLabelButton(c, "dashboard-run-cta", components.ButtonPrimary, sizeMD, label).
+				Disabled(w.busy || !w.runServiceReady(*b)).OnClick(func() {
+				bundle, state, workspace := *b, w.engineState, w.progress.Workspace
+				ctx, cancel := context.WithCancel(w.ctx)
+				w.taskCancel = cancel
+				w.guideWork(func() (string, *core.ApiError) {
+					defer cancel()
+					return l10n.TR("dashboard.toast.run_queued"), executeExistingBundle(ctx, bundle, workspace, state, w.service.WizardExecute)
+				})
 			})
 		})
 	})

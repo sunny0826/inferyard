@@ -191,7 +191,7 @@ func studioToasts(c *ui.Context) {
 			t.Elevation.MD,
 		).Transition(ui.ElementTransition{
 			Duration: resizeDuration, Ease: toastResizeEase, ExitDuration: exitDuration, ExitEase: ui.EaseIn,
-			Width: true, Colors: reduced, Exit: exitMotion,
+			Width: true, Height: true, Colors: reduced, Exit: exitMotion,
 		})
 		edgeEntrance(c, pill.TransformOrigin(.5, 0), -1)
 		pill.Children(func() {
@@ -228,7 +228,8 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 	}
 
 	innerRadius := concentricRadius(t.Radius.Floating, t.Density.Row)
-	ui.Box(c).Size(24, 24).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+	slotSize := max(float32(24), c.Theme().Rem(1.9))
+	ui.Box(c).Size(slotSize, slotSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		if data.Kind == toastKindProgress || ((data.Kind == toastKindStatus || data.Kind == toastKindDanger) && data.FromProgress) {
 			bg, fg, pat := t.Color.Active.SubtleBg, t.Color.Active.Fg, dots.PatternOrbit
 			switch data.Kind {
@@ -237,14 +238,14 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 			case toastKindDanger:
 				bg, fg, pat = t.Color.Danger.SubtleBg, t.Color.Danger.Fg, dots.PatternCross
 			}
-			ui.Box(c.Key("toast-dots-slot-"+data.ID)).Size(24, 24).Radius(innerRadius).
+			ui.Box(c.Key("toast-dots-slot-"+data.ID)).Size(slotSize, slotSize).Radius(innerRadius).
 				AlignItems(ui.Center).Justify(ui.Center).Background(bg).Children(func() {
 				dotStatusMorph(c, "toast-dots-"+data.ID, pat, 16, fg, "")
 			})
 			return
 		}
 		slot := ui.Box(c.Key(fmt.Sprintf("toast-icon-%d-%d", data.Kind, data.Phase))).
-			Size(24, 24).Radius(innerRadius).AlignItems(ui.Center).Justify(ui.Center).Transition(iconTransition)
+			Size(slotSize, slotSize).Radius(innerRadius).AlignItems(ui.Center).Justify(ui.Center).Transition(iconTransition)
 		if data.Kind == toastKindAction {
 			slot.Background(t.Color.AccentSubtleBg).Children(func() { studioCountdownRing(c, host, data, paused, reduced) })
 			return

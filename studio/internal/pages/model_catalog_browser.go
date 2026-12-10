@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -48,11 +49,8 @@ func (s *viewState) renderRemoteUnifiedModelCatalog(c *ui.Context, node core.Nod
 
 func (s *viewState) renderUnifiedModelCatalog(c *ui.Context, opts unifiedCatalogOpts) {
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
-	if len(snap.Families) == 0 {
-		return
-	}
 	st := s.ensureModelCatalogUI()
-	vStack(c.Key("unified-catalog-"+opts.nodeKey), tokens(c).Density.Section, func() {
+	collapseReveal(c, "unified-catalog-"+opts.nodeKey, len(snap.Families) > 0, tokens(c).Density.Section, func() {
 		s.renderCatalogDirectory(c, st, snap, opts)
 	})
 }
@@ -130,7 +128,7 @@ func (s *viewState) renderCatalogDirectoryHeader(c *ui.Context, st *modelCatalog
 		})
 		ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
 			if len(snap.PendingForHardware) > 0 {
-				if inlineButton(c, components.ButtonOutline, trf(c, "models.catalog.batch.action", "count", len(snap.PendingForHardware))).Clicked() {
+				if inlineButton(c, components.ButtonOutline, trf(c, "models.catalog.batch.action", "count", len(snap.PendingForHardware))).FontFeatures("tnum").Clicked() {
 					st.batchPlanOpen = !st.batchPlanOpen
 				}
 			}
@@ -138,14 +136,15 @@ func (s *viewState) renderCatalogDirectoryHeader(c *ui.Context, st *modelCatalog
 			modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
 		})
 	})
-	if st.batchPlanOpen {
+	collapseReveal(c, "catalog-batch-panel", st.batchPlanOpen, 0, func() {
 		s.renderCatalogPendingBatchPanel(c, snap, opts)
-	}
+	})
 }
 
 func (s *viewState) renderCatalogFilterBar(c *ui.Context, st *modelCatalogUIState) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Gap(t.Density.Row).Children(func() {
+	ui.Row(c.Key("catalog-filter-bar")).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Gap(t.Density.Row).
+		Transition(siblingPositionTransition(c)).Children(func() {
 		ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
 			modelCardSearchControl(c, "catalog-models-search", &s.modelLibrary.catalogQuery, tr(c, "models.search.catalog_placeholder"))
 			s.renderCatalogIntentChips(c, st)
@@ -156,21 +155,27 @@ func (s *viewState) renderCatalogFilterBar(c *ui.Context, st *modelCatalogUIStat
 
 func (s *viewState) renderCatalogDirectoryGrid(c *ui.Context, st *modelCatalogUIState, shown []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
 	t := tokens(c)
-	if len(shown) == 0 {
-		modelCardSearchNoMatch(c, func() {
-			s.modelLibrary.catalogQuery = ""
-			st.curationFilter, st.intentFilter, st.engineFilter, st.onlyCompatible = "all", "all", "all", false
-		})
-		return
+	gridTr := sizeHeightTransition(c)
+	if gridTr.Duration > 0 {
+		gridTr.Position = true
 	}
-	cols := modelCardGridColumns(c, len(shown))
-	pageItems, _, totalPages := paginateModelSlice(shown, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
-	ui.Grid(c.Key("unified-catalog-grid-" + opts.nodeKey)).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
-		for _, fam := range pageItems {
-			s.renderCatalogFamilyCard(c, fam, opts)
+	ui.Column(c.Key("unified-catalog-results-" + opts.nodeKey)).FillWidth().MinWidth(0).MinHeight(220).Gap(t.Density.Row).Transition(gridTr).Children(func() {
+		if len(shown) == 0 {
+			modelCardSearchNoMatch(c, func() {
+				s.modelLibrary.catalogQuery = ""
+				st.curationFilter, st.intentFilter, st.engineFilter, st.onlyCompatible = "all", "all", "all", false
+			})
+			return
 		}
+		cols := modelCardGridColumns(c, len(shown))
+		pageItems, _, totalPages := paginateModelSlice(shown, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
+		ui.Grid(c.Key("unified-catalog-grid-" + opts.nodeKey)).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+			for _, fam := range pageItems {
+				s.renderCatalogFamilyCard(c, fam, opts)
+			}
+		})
+		modelCardPaginationBar(c, "unified-catalog-pager-"+opts.nodeKey, &s.modelLibrary.catalogPage, totalPages, len(shown))
 	})
-	modelCardPaginationBar(c, "unified-catalog-pager-"+opts.nodeKey, &s.modelLibrary.catalogPage, totalPages, len(shown))
 }
 
 func (s *viewState) renderCatalogUnsupportedFold(c *ui.Context, incompat []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
@@ -201,10 +206,28 @@ func (s *viewState) renderCatalogDirectory(c *ui.Context, st *modelCatalogUIStat
 		s.renderCatalogDirectoryHeader(c, st, snap, opts)
 		s.renderCatalogFilterBar(c, st)
 		s.renderCatalogDirectoryGrid(c, st, shown, opts)
-		if hideIncompat && len(incompat) > 0 {
+		collapseReveal(c, "catalog-unsupported-fold-wrap-"+opts.nodeKey, hideIncompat && len(incompat) > 0, 0, func() {
 			s.renderCatalogUnsupportedFold(c, incompat, opts)
-		}
+		})
 	})
+}
+
+func renderCatalogFilterChip(c *ui.Context, key, lbl string, active, tabular bool) bool {
+	t := tokens(c)
+	chip := ui.Row(c.Key(key)).AlignItems(ui.Center).MinHeight(t.Control.XS).
+		Padding(2, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable().Label(lbl)
+	if active {
+		chip.Background(t.Color.AccentSelection).Border(1, t.Color.Accent)
+	} else {
+		chip.Background(t.Color.Surface).Border(1, t.Color.BorderDefault)
+	}
+	chip.Children(func() {
+		fg := pick(active, t.Color.Accent, t.Color.FgSecondary)
+		ui.Box(c).MinWidth(boldStableWidth(c, lbl, t.Type.Caption)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			truncText(c, lbl, t.Type.Caption, pick(active, 600, 500), fg, tabular)
+		})
+	})
+	return chip.Clicked()
 }
 
 func (s *viewState) renderCatalogCurationPills(c *ui.Context, st *modelCatalogUIState) {
@@ -216,23 +239,10 @@ func (s *viewState) renderCatalogCurationPills(c *ui.Context, st *modelCatalogUI
 	}
 	hWrap(c, t.Density.Tight, func() {
 		for _, it := range items {
-			active := st.curationFilter == it.id
-			lbl := tr(c, it.key)
-			chip := ui.Row(c.Key("cat-cur-"+it.id)).AlignItems(ui.Center).MinHeight(t.Control.XS).
-				Padding(2, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable().Label(lbl)
-			if active {
-				chip.Background(t.Color.AccentSelection).Border(1, t.Color.Accent)
-			} else {
-				chip.Background(t.Color.Surface).Border(1, t.Color.BorderDefault)
-			}
-			if chip.Clicked() {
+			if renderCatalogFilterChip(c, "cat-cur-"+it.id, tr(c, it.key), st.curationFilter == it.id, it.id != "all") {
 				st.curationFilter = it.id
 				s.modelLibrary.catalogPage = 0
 			}
-			chip.Children(func() {
-				fg := pick(active, t.Color.Accent, t.Color.FgSecondary)
-				truncText(c, lbl, t.Type.Caption, pick(active, 600, 500), fg, false)
-			})
 		}
 	})
 }
@@ -249,28 +259,16 @@ func (s *viewState) renderCatalogIntentChips(c *ui.Context, st *modelCatalogUISt
 	}
 	hWrap(c, t.Density.Tight, func() {
 		for _, it := range intents {
-			active := st.intentFilter == it.id
-			lbl := tr(c, it.key)
-			chip := ui.Row(c.Key("cat-intent-"+it.id)).AlignItems(ui.Center).MinHeight(t.Control.XS).
-				Padding(2, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable().Label(lbl)
-			if active {
-				chip.Background(t.Color.AccentSelection).Border(1, t.Color.Accent)
-			} else {
-				chip.Background(t.Color.Surface).Border(1, t.Color.BorderDefault)
-			}
-			if chip.Clicked() {
+			if renderCatalogFilterChip(c, "cat-intent-"+it.id, tr(c, it.key), st.intentFilter == it.id, false) {
 				st.intentFilter = it.id
 				s.modelLibrary.catalogPage = 0
 			}
-			chip.Children(func() {
-				fg := pick(active, t.Color.Accent, t.Color.FgSecondary)
-				truncText(c, lbl, t.Type.Caption, pick(active, 600, 500), fg, false)
-			})
 		}
 	})
 }
 
 func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIState) {
+	t := tokens(c)
 	opts := []richSelectOption[string]{
 		{Value: "all", Label: tr(c, "models.catalog.engine.all")},
 		{Value: "mlx-lm", Label: "mlx-lm"},
@@ -280,7 +278,14 @@ func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIS
 		{Value: "ninfer", Label: "ninfer"},
 		{Value: "vllm", Label: "vllm"},
 	}
-	ui.Box(c).MinWidth(116).MaxWidth(180).MaxWidthPercent(100).Children(func() {
+	var maxOptW float32
+	for _, opt := range opts {
+		if w, _ := c.MeasureText(0, ui.Span{Text: opt.Label, Size: t.Type.Body}); w > maxOptW {
+			maxOptW = w
+		}
+	}
+	selectW := min(float32(180), max(float32(132), float32(math.Ceil(float64(maxOptW)))+48))
+	ui.Box(c).Width(selectW).MaxWidthPercent(100).Children(func() {
 		renderStudioSelect(c, studioSelectSpec[string]{
 			Key: "catalog-engine-select", Name: tr(c, "models.catalog.engine.label"),
 			Selected: &st.engineFilter, Options: opts, MinPopupW: 160,
@@ -320,7 +325,7 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 		if strings.TrimSpace(summaryText) == "" {
 			summaryText = fam.Summary.ForLocale(locale)
 		}
-		secondaryCaption(c, summaryText)
+		secondaryCaption(c, summaryText).MinHeight(captionLineHeight(c))
 		renderCatalogMemoryBar(c, v.Fit)
 
 		sunkenColumn(c, t.Density.Tight+2, t.Density.Row+2, 2, func() {
@@ -329,7 +334,7 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 					truncTextMiddle(c, trf(c, "models.catalog.rec_variant", "label", v.Quantization), t.Type.Caption, 600, t.Color.FgPrimary, false)
 					truncTextMiddle(c, fmt.Sprintf("%s · %s · %s", v.Engine, catalogHumanSize(v.DownloadBytes), catalogFitReasonText(c, v.Fit)), t.Type.ShellDetail, 400, t.Color.FgSecondary, true)
 				})
-				ui.Column(c).AlignItems(ui.End).Shrink(0).Gap(1).Children(func() {
+				ui.Column(c).AlignItems(ui.End).Shrink(0).Gap(1).MinHeight(captionLineHeight(c) * 2).Children(func() {
 					if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
 						truncText(c, fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total), t.Type.Caption, 600, t.Color.FgPrimary, true)
 						if v.Evidence.SpeedTPS != nil {

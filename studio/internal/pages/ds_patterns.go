@@ -22,7 +22,9 @@ func compactNotice(c *ui.Context, kind stateKind, message string) {
 }
 
 func compactNoticeReveal(c *ui.Context, key string, show bool, gap float32, kind stateKind, message string) {
-	collapseReveal(c, key, show, gap, func() { compactNotice(c, kind, message) })
+	collapseReveal(c, key, show, gap, func() {
+		noticeBanner(c, noticeBannerOptions{Key: key + "-notice", Kind: kind, Size: bannerCompact, Message: message, NoTransition: true})
+	})
 }
 
 func compactListRowCard(c *ui.Context, key string, build func(iconR float32) listRowOptions, extra func(rowR float32)) {

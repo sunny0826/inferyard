@@ -248,3 +248,44 @@ func TestOverflowWidthBreakpointsAndGridColumns(t *testing.T) {
 		t.Fatalf("GridColumnsForWidth mismatch: wide=%d mid=%d tiny=%d large=%d", colsWide, colsMid, colsTiny, largeCols)
 	}
 }
+
+func TestContainerWidthHintStackAndTransitionsRespectInstant(t *testing.T) {
+	var shellW, outerW, innerW, afterW float32
+	var trInstant, trAnim, sibAnim ui.ElementTransition
+	var cjkH, capH float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		SetContentWidthHint(c, 840)
+		shellW = EstimatedContentWidth(c)
+		WithContainerWidthHint(c, 420, func() {
+			outerW = EstimatedContentWidth(c)
+			WithContainerWidthHint(c, 260, func() {
+				innerW = EstimatedContentWidth(c)
+			})
+		})
+		afterW = EstimatedContentWidth(c)
+
+		SetMotionInstant(c, false)
+		trAnim = CollapseTransition(c)
+		sibAnim = SiblingPositionTransition(c)
+		SetMotionInstant(c, true)
+		trInstant = CollapseTransition(c)
+
+		tok := TokensOf(c)
+		_, cjkH = c.MeasureText(0, ui.Span{Text: "汉测", Size: tok.Type.Caption})
+		capH = CaptionLineHeight(c)
+	}, 1200, 300)
+	tt.Frame()
+
+	if shellW != 840 || outerW != 420 || innerW != 260 || afterW != 840 {
+		t.Fatalf("width hint stack mismatch: shell=%.1f outer=%.1f inner=%.1f after=%.1f", shellW, outerW, innerW, afterW)
+	}
+	if !trAnim.Position || !trAnim.Height || !sibAnim.Position || sibAnim.Height {
+		t.Fatalf("unexpected transition flags: collapse=%+v sibling=%+v", trAnim, sibAnim)
+	}
+	if trInstant.Duration >= 0 || trInstant.ExitDuration >= 0 {
+		t.Fatalf("CollapseTransition ignored MotionInstant: %+v", trInstant)
+	}
+	if capH < cjkH {
+		t.Fatalf("CaptionLineHeight %.1f < CJK height %.1f", capH, cjkH)
+	}
+}

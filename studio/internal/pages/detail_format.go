@@ -56,7 +56,7 @@ func detailOutcomeBadges(c *ui.Context, passCount, failCount int, total *int64) 
 	t := tokens(c)
 	badgeFont := c.Theme().Rem(.86)
 	sampleMax := 999
-	if total != nil && *total > 0 {
+	if total != nil && int(*total) > sampleMax {
 		sampleMax = int(*total)
 	}
 	passKey := "pass"

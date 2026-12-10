@@ -251,7 +251,11 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 	ui.Column(c.Key("engine-status-panel")).FillWidth().Gap(t.Density.Stack).Transition(sizeHeightTransition(c)).Children(func() {
 		engineCardHeader(c, headerOpts)
 		collapseReveal(c, "engine-status-kv", len(rows) > 0, t.Density.Tight, func() {
-			applyMaterial(c, ui.Column(c.Key("engine-status-kv-box")).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack).Transition(sizeHeightTransition(c)), materialSunken).Children(func() {
+			kvTr := sizeHeightTransition(c)
+			if motionAnimated(c) {
+				kvTr.Position = true
+			}
+			applyMaterial(c, ui.Column(c.Key("engine-status-kv-box")).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack).Transition(kvTr), materialSunken).Children(func() {
 				for _, row := range rows {
 					engineInfoKVRow(c, row.label, row.value, row.tabular)
 				}

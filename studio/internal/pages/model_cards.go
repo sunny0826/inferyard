@@ -50,7 +50,8 @@ func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, 
 		cardBox.Border(1, border)
 	}
 	applyShadow(cardBox, elev)
-	cardBox.Children(body)
+	innerW := max(float32(200), containerWidth(c, cardBox, 0)-t.Card.PaddingX*2-2)
+	cardBox.Children(func() { withContainerWidthHint(c, innerW, body) })
 }
 
 func modelCardLocalSourcePill(c *ui.Context, fullPath string) {

@@ -77,26 +77,35 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 		})
 		return
 	}
-	if !s.loaded || s.hydrating {
-		applyMaterial(c, ui.Row(c.Key("reports-table-loading")).FillWidth().MinHeight(240).AlignItems(ui.Center).Justify(ui.Center).
-			Gap(t.Density.Row).Padding(t.Card.Padding).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
-			activitySpinner(c, tr(c, "reports.list.loading"))
-			secondaryCaption(c, tr(c, "reports.list.loading"))
+	host := ui.Column(c.Key("reports-table-host")).FillWidth().MinWidth(0).MinHeight(240).Gap(t.Density.Stack).Transition(sizeHeightTransition(c))
+	loading := !s.loaded || s.hydrating
+	showLoading := delayedVisible(c, host, "reports-table-load", loading)
+	host.Children(func() {
+		if loading {
+			if showLoading {
+				applyMaterial(c, ui.Row(c.Key("reports-table-loading")).FillWidth().MinHeight(240).AlignItems(ui.Center).Justify(ui.Center).
+					Gap(t.Density.Row).Padding(t.Card.Padding), materialCard).Children(func() {
+					activitySpinner(c, tr(c, "reports.list.loading"))
+					secondaryCaption(c, tr(c, "reports.list.loading"))
+				})
+			}
+			return
+		}
+		reports := s.reportSummaries()
+		if len(reports) == 0 {
+			s.renderReportsEmptyState(c)
+			return
+		}
+		sweepByRef, hasSweepReports := s.collectReportSweepMap(reports)
+		activeFilter := strings.TrimSpace(s.reportsUI.query) != "" || s.reportsUI.sourceFilter != ""
+		filtered := filterUnifiedReports(c, reports, sweepByRef, s.reportsUI.query, s.reportsUI.sourceFilter)
+		collapseReveal(c, "reports-table-toolbar-wrap", len(reports) >= 2 || hasSweepReports || activeFilter, 0, func() {
+			s.renderReportsTableToolbar(c, len(reports), len(filtered), hasSweepReports)
 		})
-		return
-	}
-	reports := s.reportSummaries()
-	if len(reports) == 0 {
-		s.renderReportsEmptyState(c)
-		return
-	}
-	sweepByRef, hasSweepReports := s.collectReportSweepMap(reports)
-	activeFilter := strings.TrimSpace(s.reportsUI.query) != "" || s.reportsUI.sourceFilter != ""
-	filtered := filterUnifiedReports(c, reports, sweepByRef, s.reportsUI.query, s.reportsUI.sourceFilter)
-	if len(reports) >= 2 || hasSweepReports || activeFilter {
-		s.renderReportsTableToolbar(c, len(reports), len(filtered), hasSweepReports)
-	}
-	s.renderReportsTableResults(c, filtered, sweepByRef)
+		ui.Box(c.Key("reports-table-results-slot")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+			s.renderReportsTableResults(c, reports, filtered, sweepByRef)
+		})
+	})
 }
 
 func (s *viewState) renderReportsEmptyState(c *ui.Context) {
@@ -128,10 +137,12 @@ func (s *viewState) renderReportsTableToolbar(c *ui.Context, totalCount, filtere
 	toolbar.Children(func() {
 		searchQueryBox(c, &s.reportsUI.query, placeholder, searchW).Label(fullPH)
 		if hasSweepReports || s.reportsUI.sourceFilter != "" {
-			segmentedControl(c, tr(c, "reports.list.filter_label"), &s.reportsUI.sourceFilter, []components.NativeSelectOption[string]{
-				{Value: "", Label: tr(c, "dashboard.history.filter.all")},
-				{Value: "standalone", Label: tr(c, "reports.list.filter.standalone")},
-				{Value: "sweep", Label: tr(c, "sweep.history.badge")},
+			ui.Box(c.Key("reports-source-filter")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+				segmentedControl(c, tr(c, "reports.list.filter_label"), &s.reportsUI.sourceFilter, []components.NativeSelectOption[string]{
+					{Value: "", Label: tr(c, "dashboard.history.filter.all")},
+					{Value: "standalone", Label: tr(c, "reports.list.filter.standalone")},
+					{Value: "sweep", Label: tr(c, "sweep.history.badge")},
+				})
 			})
 		}
 		ui.Box(c).Grow(1)
@@ -141,21 +152,23 @@ func (s *viewState) renderReportsTableToolbar(c *ui.Context, totalCount, filtere
 			tabularSampleWidth(c, totalCountText, t.Type.Caption, 400),
 			tabularSampleWidth(c, trf(c, "common.table.filtered_count", "filtered", totalCount, "total", totalCount), t.Type.Caption, 400),
 		)
-		ui.Box(c).MinWidth(countMinW).Shrink(0).AlignItems(ui.End).Children(func() { captionNum(c, countSummary).SingleLine() })
-		outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).Disabled(!activeFilter).OnClick(func() {
-			s.reportsUI.query, s.reportsUI.sourceFilter = "", ""
+		ui.Box(c.Key("reports-toolbar-count")).MinWidth(countMinW).Shrink(0).AlignItems(ui.End).Transition(siblingPositionTransition(c)).Children(func() { captionNum(c, countSummary).SingleLine() })
+		ui.Box(c.Key("reports-toolbar-clear")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+			outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).Disabled(!activeFilter).OnClick(func() {
+				s.reportsUI.query, s.reportsUI.sourceFilter = "", ""
+			})
 		})
 	})
 }
 
-func (s *viewState) renderReportsTableResults(c *ui.Context, filtered []core.UnifiedReportSummary, sweepByRef map[string]string) {
+func (s *viewState) renderReportsTableResults(c *ui.Context, allReports, filtered []core.UnifiedReportSummary, sweepByRef map[string]string) {
 	ui.Column(c.Key("reports-table-results")).FillWidth().MinWidth(0).MinHeight(220).Transition(sizeHeightTransition(c)).Children(func() {
 		if len(filtered) == 0 {
 			tableNoMatchEmptyState(c, func() { s.reportsUI.query, s.reportsUI.sourceFilter = "", "" })
 			return
 		}
 		multiSource := len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
-		layout := s.computeReportTableLayout(c, filtered, sweepByRef)
+		layout := s.computeReportTableLayout(c, allReports, sweepByRef)
 		applyMaterial(c, ui.Column(c.Key("reports-unified-table")).FillWidth().MinWidth(0).Gap(0).Clip(), materialCard).Children(func() {
 			if !layout.compact {
 				renderReportsTableHeader(c, layout)
@@ -288,104 +301,6 @@ func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingTex
 			}
 		})
 	})
-}
-
-type reportRowMetaInfo struct {
-	fullBundle, bundleLabel, runCountText, shortTS, fullTS string
-}
-
-func collectReportRowMetaInfo(c *ui.Context, report core.ReportSummary) reportRowMetaInfo {
-	var info reportRowMetaInfo
-	if len(report.RunSummaries) <= 1 {
-		info.fullBundle = reportBundleLabel(report)
-	} else {
-		if shared, ok := reportSharedBundleLabel(report); ok {
-			info.fullBundle = shared
-		}
-		info.runCountText = trf(c, "reports.list.run_count", "count", len(report.RunIds))
-	}
-	info.bundleLabel = shortReportBundleLabel(info.fullBundle)
-	if report.ModifiedAt != nil {
-		info.shortTS, info.fullTS = formatReportListTimestamp(*report.ModifiedAt)
-	}
-	return info
-}
-
-func renderReportMetaSourcePart(c *ui.Context, spec reportTableRowSpec) {
-	t, maxNodeW := tokens(c), c.Theme().Rem(11)
-	if !spec.isRemote {
-		localEl := ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
-			MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-		reportTruncatedTooltip(c, localEl, spec.sourceName, spec.sourceName, t.Type.Caption, 500)
-		return
-	}
-	tipParts := []string{trf(c, "nodes.reports.remote", "node", spec.sourceName), tr(c, pick(spec.verifiedFromRaw, "nodes.reports.verified", "nodes.reports.unverified"))}
-	if !spec.sourceOnline {
-		tipParts = append(tipParts, tr(c, "nodes.reports.offline"))
-	}
-	nodeCluster := ui.Row(c).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(4)
-	nodeCluster.Children(func() {
-		dot := ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0)
-		if spec.sourceOnline {
-			dot.Background(t.Color.Success.Solid)
-		} else {
-			dot.Border(1.25, t.Color.FgTertiary)
-		}
-		ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
-			MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-		iconFn := pick(spec.verifiedFromRaw, remixicon.CircleCheck, remixicon.Info)
-		iconCol := pick(spec.verifiedFromRaw, semanticAccentColor(c, t.Color.Success), t.Color.FgTertiary)
-		components.Icon(c, iconFn).Size(12, 12).Shrink(0).TextColor(iconCol).Role(ui.RoleNone)
-	})
-	studioTooltip(c, nodeCluster, strings.Join(tipParts, " · "))
-}
-
-func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
-	t := tokens(c)
-	meta := collectReportRowMetaInfo(c, spec.report)
-	showExclusive := spec.exclusivity == core.ExclusivityExclusive
-	if !spec.showSource && !showExclusive && meta.bundleLabel == "" && meta.runCountText == "" && meta.shortTS == "" {
-		return
-	}
-	hWrapCenter(c, 3, func() {
-		hasPrev := false
-		emitPart := func(fn func()) {
-			if hasPrev {
-				hCenter(c, 3, func() {
-					tertiaryCaption(c, "·").Shrink(0).SingleLine()
-					fn()
-				}).MinWidth(0)
-			} else {
-				fn()
-			}
-			hasPrev = true
-		}
-		if spec.showSource && spec.sourceName != "" {
-			emitPart(func() { renderReportMetaSourcePart(c, spec) })
-		}
-		if showExclusive {
-			emitPart(func() {
-				ui.Text(c, tr(c, "reports.exclusivity.exclusive")).FontSize(t.Type.Caption).TextColor(semanticAccentColor(c, t.Color.Success)).Shrink(0).SingleLine()
-			})
-		}
-		if meta.bundleLabel != "" {
-			emitPart(func() {
-				bundleEl := secondaryCaption(c, meta.bundleLabel).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-				reportTruncatedTooltip(c, bundleEl, meta.bundleLabel, meta.fullBundle, t.Type.Caption, 400)
-			})
-		}
-		if meta.runCountText != "" {
-			emitPart(func() { captionNum(c, meta.runCountText).Shrink(0).SingleLine() })
-		}
-		if meta.shortTS != "" {
-			emitPart(func() {
-				tsEl := mutedNum(c, meta.shortTS).Shrink(0).SingleLine()
-				if meta.fullTS != "" && meta.fullTS != meta.shortTS {
-					studioTooltip(c, tsEl, meta.fullTS)
-				}
-			})
-		}
-	}).FillWidth().MinWidth(0)
 }
 
 func renderReportExpandedRuns(c *ui.Context, spec reportTableRowSpec, layout reportTableLayout, totalRuns int) {

@@ -135,24 +135,29 @@ func latestResourceReading(c *ui.Context, series resourceSeries) string {
 
 func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, samples []core.ResourceSample) {
 	active, t := !terminal(task.State) && task.State != "cancelling" && !task.Queued, tokens(c)
-	applyMaterial(c, ui.Column(c.Key("detail-resource-card")).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		series, selected := s.cachedResourceSeries(task.TaskId, samples)
-		sampleCount := pick(len(series) == 0, len(samples), len(selected))
-		hWrapCenter(c, t.Density.Row, func() {
-			heading(c, tr(c, "common.loading.resource_chart_title"), 2)
-			ui.Box(c).Grow(1)
-			smBadge(c, trf(c, "chart.resource.sample_count", "count", sampleCount), stateNeutral, badgeSoft)
-		}).FillWidth()
-		visibleMetrics := visibleResourceMetrics(c, series)
-		chartHost := ui.Column(c).FillWidth().MinWidth(0).MinHeight(200).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c))
-		chartCols := gridColumnsForWidth(c, containerWidth(c, chartHost, 0), 300, t.Density.Stack, 2)
-		chartHost.Children(func() {
-			if len(visibleMetrics) == 0 {
-				renderResourceEmptyState(c, task.TaskId, active, len(samples) > 0)
-				return
-			}
-			renderResourceMetricGrid(c, visibleMetrics, series, chartCols)
-			collapseReveal(c, "resource-sample-fold", len(selected) > 0, 0, func() { s.resourceSampleFold(c, selected) })
+	cardBox := applyMaterial(c, ui.Column(c.Key("detail-resource-card")).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard)
+	cardInnerW := max(float32(200), containerWidth(c, cardBox, 0)-t.Card.Padding*2-2)
+	cardBox.Children(func() {
+		withContainerWidthHint(c, cardInnerW, func() {
+			series, selected := s.cachedResourceSeries(task.TaskId, samples)
+			sampleCount := pick(len(series) == 0, len(samples), len(selected))
+			sampleBadgeMinW := tabularSampleWidth(c, trf(c, "chart.resource.sample_count", "count", 9999), c.Theme().Rem(.86), 400) + t.Density.Row*2 + 2
+			hWrapCenter(c, t.Density.Row, func() {
+				heading(c, tr(c, "common.loading.resource_chart_title"), 2)
+				ui.Box(c).Grow(1)
+				smBadge(c, trf(c, "chart.resource.sample_count", "count", sampleCount), stateNeutral, badgeSoft).MinWidth(sampleBadgeMinW)
+			}).FillWidth()
+			visibleMetrics := visibleResourceMetrics(c, series)
+			chartHost := ui.Column(c).FillWidth().MinWidth(0).MinHeight(200).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c))
+			chartCols := gridColumnsForWidth(c, containerWidth(c, chartHost, 0), 300, t.Density.Stack, 2)
+			chartHost.Children(func() {
+				if len(visibleMetrics) == 0 {
+					renderResourceEmptyState(c, task.TaskId, active, len(samples) > 0)
+					return
+				}
+				renderResourceMetricGrid(c, visibleMetrics, series, chartCols)
+				collapseReveal(c, "resource-sample-fold", len(selected) > 0, 0, func() { s.resourceSampleFold(c, selected) })
+			})
 		})
 	})
 }
@@ -222,9 +227,12 @@ func renderResourceMetricCard(c *ui.Context, grp *resourceHoverGroupState, metri
 		hCenter(c, t.Density.Tight, func() {
 			ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(metric.color)
 			truncText(c, metric.label, t.Type.Caption, 700, t.Color.FgPrimary, false).Grow(1)
-			if latest := latestResourceReading(c, chosen); latest != "" {
-				ui.Text(c, latest).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
-			}
+			latestMinW := tabularSampleWidth(c, "999.99 GiB", t.Type.Caption, 700)
+			ui.Row(c).MinWidth(latestMinW).Justify(ui.End).Shrink(0).Children(func() {
+				if latest := latestResourceReading(c, chosen); latest != "" {
+					ui.Text(c, latest).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
+				}
+			})
 		}).FillWidth()
 		ui.Box(c).FillWidth().MinHeight(subLineH).Children(func() {
 			if label := secondarySourceLabel(c, metric.id, chosen.source); label != "" {

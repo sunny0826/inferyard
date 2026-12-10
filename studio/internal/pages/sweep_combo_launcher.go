@@ -177,6 +177,10 @@ func (s *viewState) sweepComboBlockReason() string {
 type sweepComboPreviewCache struct{ plan *core.SweepComboPlan }
 
 func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
+	return s.sweepModeSwitchWithParams(c, nil)
+}
+
+func (s *viewState) sweepModeSwitchWithParams(c *ui.Context, paramsBody func()) bool {
 	if s.speed == nil || !s.speed.sweep {
 		return false
 	}
@@ -201,45 +205,63 @@ func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
 				panel := ui.Column(c.Key("sweep-mode-panel-0")).FillWidth().Gap(t.Density.CardGap).Padding(t.Density.CardGap, 0, 0, 0)
 				swap.Enter(c, panel)
 				panel.Children(func() { s.sweepComboSelection(c) })
+			} else if paramsBody != nil {
+				panel := ui.Column(c.Key("sweep-mode-panel-1")).FillWidth().Gap(t.Density.CardGap).Padding(t.Density.CardGap, 0, 0, 0)
+				swap.Enter(c, panel)
+				panel.Children(paramsBody)
 			}
 		})
 	})
-	return l.mode == sweepModeCombo
+	return l.mode == sweepModeCombo || paramsBody != nil
 }
 
-func renderSweepComboPickerCard[T any](c *ui.Context, cardKey, searchKey, barKey, title string, icon func() *ui.SVG, items []T, picked int, sel map[string]bool, nameFn func(T) string, matchFn func(T, string) bool, renderRow func(T, *bool)) {
+type sweepComboPickerSpec[T any] struct {
+	cardKey, searchKey, barKey, title string
+	icon                              func() *ui.SVG
+	items                             []T
+	picked                            int
+	sel                               map[string]bool
+	nameFn                            func(T) string
+	matchFn                           func(T, string) bool
+	renderRow                         func(T, *bool)
+}
+
+func renderSweepComboPickerCard[T any](c *ui.Context, spec sweepComboPickerSpec[T]) {
 	t := tokens(c)
-	card := sweepSectionFrame(c, cardKey).Role(ui.RoleGroup).Label(title)
-	search := ui.Local(card, searchKey, func() selectSearchState { return selectSearchState{} })
+	card := sweepSectionFrame(c, spec.cardKey).Role(ui.RoleGroup).Label(spec.title)
+	search := ui.Local(card, spec.searchKey, func() selectSearchState { return selectSearchState{} })
+	countMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", len(spec.items), len(spec.items)), c.Theme().Rem(.86), 400) + t.Density.Row*2 + 2
 	card.Children(func() {
-		sweepSectionHeader(c, title,
-			func() { components.Icon(c, icon).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
-			func() { smBadge(c, fmt.Sprintf("%d / %d", picked, len(items)), stateNeutral, badgeSoft) })
-		cardDivider(c)
-		multiSelectFilterToolbar(c, barKey, title, &search.query, len(items), picked == len(items), picked == 0,
+		sweepSectionHeader(c, spec.title,
+			func() { components.Icon(c, spec.icon).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
 			func() {
-				for _, item := range items {
-					if matchFn(item, search.query) {
-						sel[nameFn(item)] = true
+				smBadge(c, fmt.Sprintf("%d / %d", spec.picked, len(spec.items)), stateNeutral, badgeSoft).MinWidth(countMinW)
+			})
+		cardDivider(c)
+		multiSelectFilterToolbar(c, spec.barKey, spec.title, &search.query, len(spec.items), spec.picked == len(spec.items), spec.picked == 0,
+			func() {
+				for _, item := range spec.items {
+					if spec.matchFn(item, search.query) {
+						spec.sel[spec.nameFn(item)] = true
 					}
 				}
 			},
-			func() { clear(sel) })
+			func() { clear(spec.sel) })
 		matched := 0
-		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(196).Children(func() {
+		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().Height(196).Children(func() {
 			vStack(c, t.Density.Tight, func() {
-				for _, item := range items {
-					if !matchFn(item, search.query) {
+				for _, item := range spec.items {
+					if !spec.matchFn(item, search.query) {
 						continue
 					}
 					matched++
-					name := nameFn(item)
-					checked := sel[name]
-					renderRow(item, &checked)
-					sel[name] = checked
+					name := spec.nameFn(item)
+					checked := spec.sel[name]
+					spec.renderRow(item, &checked)
+					spec.sel[name] = checked
 				}
 				if matched == 0 {
-					studioSelectNoMatch(c, search.query, len(items))
+					studioSelectNoMatch(c, search.query, len(spec.items))
 				}
 			}).Padding(t.Density.Row)
 		})
@@ -272,25 +294,30 @@ func (s *viewState) renderSweepComboPickGrid(c *ui.Context, engines []core.Engin
 		}
 	}
 	ui.Grid(c.Key("sweep-combo-pick-grid")).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Stack).Children(func() {
-		renderSweepComboPickerCard(c, "sweep-combo-engines", "combo-eng-search", "combo-eng-bar", tr(c, "sweep.combo.engines"), remixicon.Server,
-			engines, pickedEngines, cl.engines,
-			func(e core.EngineAsset) string { return e.Name },
-			func(e core.EngineAsset, q string) bool {
+		renderSweepComboPickerCard(c, sweepComboPickerSpec[core.EngineAsset]{
+			cardKey: "sweep-combo-engines", searchKey: "combo-eng-search", barKey: "combo-eng-bar",
+			title: tr(c, "sweep.combo.engines"), icon: remixicon.Server,
+			items: engines, picked: pickedEngines, sel: cl.engines,
+			nameFn: func(e core.EngineAsset) string { return e.Name },
+			matchFn: func(e core.EngineAsset, q string) bool {
 				return selectQueryMatches(q, e.Name, computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
 			},
-			func(e core.EngineAsset, checked *bool) {
+			renderRow: func(e core.EngineAsset, checked *bool) {
 				backend := s.engineComputeBackend(e)
 				sweepAssetCheckRow(c, sweepAssetCheckSpec{
 					key: "combo-eng-" + e.Name, a11yLabel: computeBackendChoiceLabel(e.Name, backend), title: e.Name, checked: checked,
 					leading:  func() { engineIconBox(c, s.engineIconHint(e.Name), 22, t.Radius.SM) },
 					trailing: func() { computeBackendBadge(c, backend) },
 				})
-			})
-		renderSweepComboPickerCard(c, "sweep-combo-models", "combo-mdl-search", "combo-mdl-bar", tr(c, "sweep.combo.models"), remixicon.Box,
-			models, pickedModels, cl.models,
-			func(m core.ModelAsset) string { return m.Name },
-			func(m core.ModelAsset, q string) bool { return selectQueryMatches(q, m.Name, modelLabel(m)) },
-			func(m core.ModelAsset, checked *bool) {
+			},
+		})
+		renderSweepComboPickerCard(c, sweepComboPickerSpec[core.ModelAsset]{
+			cardKey: "sweep-combo-models", searchKey: "combo-mdl-search", barKey: "combo-mdl-bar",
+			title: tr(c, "sweep.combo.models"), icon: remixicon.Box,
+			items: models, picked: pickedModels, sel: cl.models,
+			nameFn:  func(m core.ModelAsset) string { return m.Name },
+			matchFn: func(m core.ModelAsset, q string) bool { return selectQueryMatches(q, m.Name, modelLabel(m)) },
+			renderRow: func(m core.ModelAsset, checked *bool) {
 				fmtTag := core.ModelFormatLabel(m.Format)
 				sweepAssetCheckRow(c, sweepAssetCheckSpec{
 					key: "combo-mdl-" + m.Name, a11yLabel: modelLabel(m), title: m.Name, checked: checked,
@@ -301,7 +328,8 @@ func (s *viewState) renderSweepComboPickGrid(c *ui.Context, engines []core.Engin
 						}
 					},
 				})
-			})
+			},
+		})
 	})
 	return pickedEngines, pickedModels
 }

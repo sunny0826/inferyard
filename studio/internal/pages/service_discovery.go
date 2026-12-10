@@ -101,7 +101,7 @@ func (s *viewState) managedServiceView(c *ui.Context) {
 		keyValueRow(c, "PID", fmt.Sprintf("%d", state.Pid), true)
 	}
 	if state.Endpoint != "" {
-		keyValueRow(c, tr(c, "common.service_endpoint"), loopbackEndpoint(state.Endpoint), false)
+		keyValueRow(c, tr(c, "common.service_endpoint"), loopbackEndpoint(state.Endpoint), true)
 	}
 	if s.managedServiceActive() {
 		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row), func() {
@@ -125,26 +125,26 @@ func (s *viewState) discoveryBody(c *ui.Context, bindable bool) {
 	refreshBtn := func() {
 		refreshIconButton(c, tr(c, "engine.discovery.refresh"), s.discovering).Disabled(s.discovering || s.busy).OnClick(s.refreshDiscovery)
 	}
-	errorView(c, s.discoveryError)
+	collapseReveal(c, "disc-body-err", s.discoveryError != nil, t.Density.Tight, func() {
+		errorView(c, s.discoveryError)
+	})
 	entries := s.externalDiscoveredEntries()
-	if len(entries) > 0 {
+	ui.Column(c.Key("disc-body-content")).FillWidth().MinWidth(0).Gap(t.Density.Row).
+		Transition(sizeHeightTransition(c)).Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			ui.Box(c).Grow(1)
+			slot := ui.Box(c.Key("disc-body-empty-slot")).Grow(1).MinWidth(0).MinHeight(captionLineHeight(c) * 2)
+			if len(entries) == 0 && s.discoveryError == nil && !s.discovering {
+				slot.Children(func() { ui.Text(c, s.discoveryEmptyMessage(c)).TextColor(t.Color.FgSecondary) })
+			}
 			refreshBtn()
 		})
-		componentFold(c, tr(c, "engine.discovery.compatible_fold"), func() {
-			for _, entry := range entries {
-				s.compatibleEndpointView(c, entry.service, entry.endpoint, bindable)
-			}
+		collapseReveal(c, "disc-body-entries", len(entries) > 0, t.Density.Row, func() {
+			componentFoldKeyed(c, "disc-compatible-fold", tr(c, "engine.discovery.compatible_fold"), func() {
+				for _, entry := range entries {
+					s.compatibleEndpointView(c, entry.service, entry.endpoint, bindable)
+				}
+			})
 		})
-		return
-	}
-	studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		slot := ui.Box(c).Grow(1).MinWidth(0).MinHeight(captionLineHeight(c))
-		if s.discoveryError == nil && !s.discovering {
-			slot.Children(func() { ui.Text(c, s.discoveryEmptyMessage(c)).TextColor(t.Color.FgSecondary) })
-		}
-		refreshBtn()
 	})
 }
 
@@ -163,7 +163,8 @@ func (s *viewState) compatibleEndpointView(c *ui.Context, service inferyard.Disc
 		if endpoint.Reason != nil {
 			ui.Text(c, human(*endpoint.Reason))
 		}
-		componentFold(c, trf(c, "engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
+		componentFoldKeyed(c, fmt.Sprintf("compat-models-fold-%d-%s", service.PID, endpoint.URL),
+			trf(c, "engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
 			renderDiscoveredModelIDList(c, fmt.Sprintf("compat-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, tokens(c).Type.Body)
 		})
 		if bindable {
@@ -188,7 +189,8 @@ func (s *viewState) discoveredServicesSection(c *ui.Context) {
 		})
 	})
 	collapseReveal(c, "discovered-svc-empty", len(entries) == 0 && s.discoveryError == nil, t.Density.Tight, func() {
-		ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+		ui.Box(c.Key("discovered-svc-empty-slot")).FillWidth().MinWidth(0).
+			MinHeight(captionLineHeight(c) * 2).Transition(sizeHeightTransition(c)).Children(func() {
 			if !s.discovering {
 				secondaryCaption(c, s.discoveryEmptyMessage(c))
 			}
@@ -211,7 +213,7 @@ func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.
 				hWrapCenter(c, t.Density.Row, func() {
 					truncTextMiddle(c, name, t.Type.Section, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 					extLabel := tr(c, "services.discovered.external_badge") + " · " + trf(c, "common.models_count", "count", len(endpoint.Models))
-					extEl := tertiaryCaption(c, extLabel).MinWidth(0).MaxWidthPercent(100).SingleLine()
+					extEl := tertiaryCaption(c, extLabel).FontFeatures("tnum").MinWidth(0).MaxWidthPercent(100).SingleLine()
 					studioTooltipIfTruncated(c, extEl, extLabel, extLabel, t.Type.Caption, false)
 				}).MinWidth(0)
 				captionNum(c, fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL)).MinWidth(0)
@@ -235,8 +237,12 @@ func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.
 			warningBanner(c, tr(c, "engine.discovery.ambiguous_listener"))
 		})
 		if len(endpoint.Models) > 0 {
-			componentFold(c, trf(c, "engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
-				renderDiscoveredModelIDList(c, fmt.Sprintf("disc-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, t.Type.Caption)
+			ui.Box(c.Key(fmt.Sprintf("disc-models-wrap-%d-%s", service.PID, endpoint.URL))).FillWidth().MinWidth(0).
+				Transition(siblingPositionTransition(c)).Children(func() {
+				componentFoldKeyed(c, fmt.Sprintf("disc-models-fold-%d-%s", service.PID, endpoint.URL),
+					trf(c, "engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
+					renderDiscoveredModelIDList(c, fmt.Sprintf("disc-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, t.Type.Caption)
+				})
 			})
 		}
 	})

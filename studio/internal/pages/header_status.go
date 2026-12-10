@@ -8,7 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
+	"inferyard/studio/internal/l10n"
 )
 
 type queueActivity struct{ running, waiting int }
@@ -99,66 +101,17 @@ func (s *viewState) sidebarServiceRow(c *ui.Context) {
 		s.sidebarRemoteServiceRow(c)
 		return
 	}
-	t, q := tokens(c), s.queueActivity()
+	q := s.queueActivity()
 	active, exited := s.activeManagedServices(), s.effectiveExitedNotices()
-	state := cmp.Or(s.engineState.State, "stopped")
-	if len(active) > 0 {
-		state = active[0].State
-	} else if (state == "stopped" || state == "failed") && len(s.pendingStandalonePreparations()) > 0 {
-		state = "starting"
-	}
-	exitedAlert := len(exited) > 0 && len(active) == 0
-	kind, label, highlight := engineStateKind(state), tr(c, "sidebar.status.service_idle"), false
-	var onClick func()
-	if exitedAlert {
-		kind, highlight = stateDanger, true
-		label = pick(len(exited) > 1, trf(c, "sidebar.status.services_exited_count", "count", len(exited)), tr(c, "sidebar.status.service_exited"))
-		onClick = func() { s.navigateTo("services", "") }
-	} else if len(active) > 1 {
-		kind, label = stateSuccess, trf(c, "sidebar.status.services_running_count", "count", len(active))
-	} else {
-		switch state {
-		case "running":
-			label = tr(c, "sidebar.status.service_running")
-		case "starting":
-			label = tr(c, "sidebar.status.service_starting")
-		case "stopping":
-			label = tr(c, "sidebar.status.service_stopping")
-		case "orphaned":
-			label, highlight = tr(c, "sidebar.status.service_orphaned"), true
-		case "failed":
-			label, highlight = tr(c, "sidebar.status.service_failed"), true
-		}
-	}
-	aria := pick(exitedAlert || len(active) > 1, label, trf(c, "shell.header.engine_label", "status", stateLabelFor(contextLocale(c), state)))
-	runningLike := len(active) > 0 || state == "running" || state == "starting" || state == "stopping"
-	animated := !exitedAlert && runningLike
-	badgeText := ""
-	if exitedAlert && len(exited) > 1 {
-		badgeText = fmt.Sprintf("%d", len(exited))
-	} else if !exitedAlert && len(active) > 1 {
-		badgeText = fmt.Sprintf("%d", len(active))
-	}
+	sum := s.buildSidebarServiceSummary(c, active, len(exited))
 	s.sidebarStatusRow(c, sidebarStatusSpec{
-		key: "sidebar-engine-status", label: label, ariaLabel: aria, badgeText: badgeText,
-		dot: !exitedAlert && badgeText == "" && runningLike, dotPulse: animated,
-		kind: kind, highlight: highlight, progress: -1, popWidth: c.Theme().Space(92), onClick: onClick,
-		leadingWith: func(hovered bool) {
-			if exitedAlert || state == "failed" || state == "orphaned" {
-				components.Icon(c, remixicon.CircleAlert).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
-				return
-			}
-			components.Icon(c, remixicon.Server).Size(15, 15).TextColor(pick(hovered || runningLike, t.Color.FgPrimary, t.Color.FgSecondary)).Role(ui.RoleNone)
-		},
-		open: &s.sidebarServiceOpen,
-		pop: func(close func()) {
-			if len(active) > 1 || (len(active) == 1 && active[0].Origin == core.EngineOriginStandalone) {
-				s.sidebarManagedServicesPopover(c, active, q.active(), close)
-			} else {
-				s.engineStatusPanel(c, q.active(), close)
-			}
-			button(c, tr(c, "sidebar.status.open_services")).AlignSelf(ui.Start).OnClick(func() { s.navigateTo("services", ""); close() })
-		},
+		key: "sidebar-engine-status", label: sum.label, ariaLabel: sum.aria, badgeText: sum.badgeText,
+		dot:      !sum.exitedAlert && sum.badgeText == "" && sum.runningLike,
+		dotPulse: !sum.exitedAlert && sum.runningLike,
+		kind:     sum.kind, highlight: sum.highlight, progress: -1, popWidth: c.Theme().Space(92), onClick: sum.onClick,
+		leadingWith: func(hovered bool) { renderSidebarServiceLeading(c, sum, hovered) },
+		open:        &s.sidebarServiceOpen,
+		pop:         func(close func()) { s.renderSidebarServicePopover(c, active, q.active(), close) },
 	})
 }
 
@@ -216,66 +169,56 @@ func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.E
 	})
 }
 
+func sidebarQueueBadgeMinWidth(c *ui.Context, current string) float32 {
+	t := tokens(c)
+	fontSize := c.Theme().Rem(.86)
+	var maxW float32
+	for _, sample := range []string{
+		current,
+		tr(c, "sidebar.status.queue_preparing"),
+		trf(c, "sidebar.status.queue_running", "running", 99),
+		trf(c, "sidebar.status.queue_running_waiting", "running", 99, "waiting", 99),
+	} {
+		maxW = max(maxW, tabularSampleWidth(c, sample, fontSize, 400))
+	}
+	return maxW + t.Density.Row*2 + 2
+}
+
+func sidebarQueueTaskStatusMinWidth(c *ui.Context) float32 {
+	t, loc := tokens(c), contextLocale(c)
+	var maxW float32
+	for _, sample := range []string{
+		stateLabelFor(loc, "starting"),
+		stateLabelFor(loc, "running"),
+		stateLabelFor(loc, "cancelling"),
+		l10n.T(loc, "common.task.queued"),
+	} {
+		maxW = max(maxW, tabularSampleWidth(c, sample, t.Type.Caption, 400))
+	}
+	return maxW
+}
+
 func (s *viewState) sidebarQueueRow(c *ui.Context) {
 	rt := s.activeRuntimeSlice()
 	q, activeTasks := s.runtimeQueueState(rt)
-	preparing := !rt.IsRemote && s.busy
+	preparingRaw := !rt.IsRemote && s.busy
+	preparing := preparingRaw
+	if !design.MotionInstant(c) {
+		if host := c.Root(); host.Valid() {
+			preparing = delayedVisible(c, host, "sidebar-queue-preparing", preparingRaw)
+		}
+	}
 	if !q.active() && !preparing {
 		return
 	}
-	label := tr(c, "sidebar.status.queue_preparing")
-	if total := q.running + q.waiting; total > 0 {
-		if q.waiting > 0 {
-			label = trf(c, "sidebar.status.queue_running_waiting", "running", q.running, "waiting", q.waiting)
-		} else {
-			label = trf(c, "sidebar.status.queue_running", "running", q.running)
-		}
-	}
+	label := sidebarQueueLabel(c, q)
 	badgeText := pick(q.running+q.waiting > 0, fmt.Sprintf("%d", q.running+q.waiting), "")
 	s.sidebarStatusRow(c, sidebarStatusSpec{
 		key: pick(rt.IsRemote, "sidebar-remote-queue-status", "sidebar-queue-status"), label: label, ariaLabel: label,
 		badgeText: badgeText, kind: stateActive, progress: -1,
 		leading: func() { sidebarQueueLeading(c, (rt.Online && q.running > 0) || preparing) },
 		open:    &s.sidebarQueueOpen,
-		pop: func(close func()) {
-			t := tokens(c)
-			vStack(c, t.Density.Row, func() {
-				queueTitle := tr(c, "shell.header.task_queue")
-				hRow(c, t.Density.Row, func() {
-					heading(c, queueTitle, 3).Grow(1).MinWidth(0)
-					smBadge(c, label, stateActive, badgeSoft)
-				})
-				verticalFadeScroll(c, "sidebar-queue-list", 320, queueTitle, func() {
-					queueList := ui.Column(c.Key("sidebar-queue-list")).FillWidth().Gap(t.Density.Tight)
-					qItems := beginStaggerList(c, queueList, 0)
-					queueList.Children(func() {
-						for _, raw := range activeTasks {
-							task := raw
-							qItems.item("sidebar-queue-"+task.TaskId, func() {
-								isRunning := rt.Online && !task.Queued && task.State != "queued"
-								title := ""
-								if rt.IsRemote {
-									task = s.effectiveLiveTask(s.enrichTaskForDisplay(task))
-									title = benchmarkTaskTitle(c, task)
-								} else if task.Bundle != nil {
-									title = *task.Bundle
-								} else {
-									title = tr(c, "common.context_speed")
-								}
-								applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
-									Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
-									queueTaskIndicator(c, isRunning)
-									truncTextMiddle(c, title, t.Type.Caption, 400, t.Color.FgPrimary, false).Grow(1)
-									ui.Text(c, taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
-								})
-							})
-						}
-						qItems.end()
-					})
-				})
-				outlineButton(c, tr(c, "sidebar.status.open_benchmarks")).AlignSelf(ui.Start).OnClick(func() { s.navigateTo("benchmarks", ""); close() })
-			})
-		},
+		pop:     func(close func()) { s.renderSidebarQueuePopover(c, rt, activeTasks, label, close) },
 	})
 }
 

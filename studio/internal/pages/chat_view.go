@@ -3,9 +3,12 @@ package pages
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -21,6 +24,7 @@ func (s *viewState) renderChatNavRow(c *ui.Context) {
 	iconFg := pick(active, t.Color.Accent, t.Color.FgSecondary)
 	row := ui.Row(c.Key("nav-chat")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
+		Transition(collapseTransition(c)).
 		Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
 	if active {
 		row.Background(t.Color.AccentSelection)
@@ -39,10 +43,17 @@ func (s *viewState) renderChatNavRow(c *ui.Context) {
 		if active {
 			txt.Bold()
 		}
-		if s.chatIsStreaming() {
-			dotLoader(c, dots.PatternTyping, 12, t.Color.Accent, "")
-		} else if len(s.chat.sessions) > 0 {
-			renderSidebarCountPill(c, fmt.Sprintf("%d", len(s.chat.sessions)), false)
+		if s.chatIsStreaming() || len(s.chat.sessions) > 0 {
+			pillFont := c.Theme().Rem(.78)
+			trailMinW := max(float32(28), tabularSampleWidth(c, "99+", pillFont, 700)+12)
+			ui.Box(c.Key("nav-chat-trail")).Shrink(0).MinWidth(trailMinW).MinHeight(16).
+				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				if s.chatIsStreaming() {
+					dotLoader(c, dots.PatternTyping, 12, t.Color.Accent, "")
+				} else {
+					renderSidebarCountPill(c, fmt.Sprintf("%d", len(s.chat.sessions)), false)
+				}
+			})
 		}
 	})
 	tooltipOnParentIfTruncated(c, row, txt, label, t.Type.Body, pick(active, 700, 400))
@@ -58,9 +69,15 @@ func (s *viewState) chatPageHeader(c *ui.Context) pageHeaderSpec {
 			s.renderChatHeaderModelPicker(c, targets, target)
 			switch {
 			case s.chatActiveSessionStreaming():
-				adaptiveStatusBadge(c, tr(c, "chat.status.streaming"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true}, tightHeader)
+				ui.Row(c.Key("chat-header-status-streaming")).Shrink(0).AlignItems(ui.Center).
+					Transition(collapseTransition(c)).Children(func() {
+					adaptiveStatusBadge(c, tr(c, "chat.status.streaming"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true}, tightHeader)
+				})
 			case target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened:
-				adaptiveStatusBadge(c, tr(c, "chat.badge.unmapped"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeDot}, tightHeader)
+				ui.Row(c.Key("chat-header-status-unmapped")).Shrink(0).AlignItems(ui.Center).
+					Transition(collapseTransition(c)).Children(func() {
+					adaptiveStatusBadge(c, tr(c, "chat.badge.unmapped"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeDot}, tightHeader)
+				})
 			}
 		},
 		actions: func() {
@@ -95,6 +112,7 @@ func (s *viewState) renderChatHeaderModelPicker(c *ui.Context, targets []chatTar
 	var triggerTxt ui.Element
 	sel.Trigger.MinHeight(t.Control.SM).MinWidth(0).MaxWidth(pickerMaxW).
 		Padding(4, 26, 4, 10).Radius(t.Radius.Control).
+		Transition(siblingPositionTransition(c)).
 		Label(pickerLabel).Value(currentLabel).Children(func() {
 		triggerTxt = ui.Text(c, currentLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).
 			Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
@@ -113,9 +131,11 @@ func (s *viewState) renderChatHeaderModelPicker(c *ui.Context, targets []chatTar
 				item.Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						_, overflowed = fadedMenuText(c, lbl, t.Type.Caption, pick(active, 500, 400), t.Color.FgPrimary)
-						if active {
-							components.Icon(c, remixicon.Check).Size(13, 13).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
-						}
+						ui.Box(c).Size(13, 13).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							if active {
+								components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Accent).Role(ui.RoleNone)
+							}
+						})
 					})
 				})
 				if overflowed {
@@ -143,7 +163,10 @@ func (s *viewState) renderChatContextPill(c *ui.Context, limit int) {
 		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
 	}
 	text := fmt.Sprintf("%s / %s", formatContextK(used), formatContextK(limit))
-	meter := ui.Row(c.Key("chat-context-meter")).Shrink(0).Height(24).AlignItems(ui.Center).
+	sampleText := fmt.Sprintf("999.9K / %s", formatContextK(limit))
+	pillMinW := tabularSampleWidth(c, sampleText, t.Type.ShellDetail, 400) + 18
+	meter := ui.Row(c.Key("chat-context-meter")).Shrink(0).Height(24).MinWidth(pillMinW).
+		AlignItems(ui.Center).Justify(ui.Center).
 		Padding(0, 8).Radius(t.Radius.Full).Background(bg).Border(1, border)
 	meter.Children(func() {
 		ui.Text(c, text).FontSize(t.Type.ShellDetail).FontFeatures("tnum").TextColor(fg).SingleLine()
@@ -156,35 +179,120 @@ func (s *viewState) chatView(c *ui.Context) {
 	s.renderChatComposer(c)
 }
 
+func (s *viewState) resetChatFollowOnSessionSwitch() {
+	if s.chat.lastTrackSessionID == s.chat.activeSessionID {
+		return
+	}
+	s.chat.lastTrackSessionID = s.chat.activeSessionID
+	s.chat.lastScrollY, s.chat.lastScrollMaxY = 0, 0
+	s.chat.followSettleUntil = time.Time{}
+	s.chat.lastStreamMsgID, s.chat.lastStreamStatus = "", ""
+}
+
+func (s *viewState) updateChatAutoFollowOnScroll(activeStreaming bool) (maxYChanged bool) {
+	curY, curMaxY := s.chat.scroll.Y, s.chat.scroll.MaxY
+	userScrolledUp := curY < s.chat.lastScrollY-1 && curY < curMaxY-1
+	if userScrolledUp {
+		s.chat.autoFollow = false
+		s.chat.followSettleUntil = time.Time{}
+	}
+	scrolledBackToBottom := curY > s.chat.lastScrollY+1 && curMaxY-curY <= 4
+	if activeStreaming && scrolledBackToBottom {
+		s.chat.autoFollow = true
+	}
+	maxYChanged = curMaxY != s.chat.lastScrollMaxY
+	s.chat.lastScrollY, s.chat.lastScrollMaxY = curY, curMaxY
+	return maxYChanged
+}
+
+func (s *viewState) pollChatStreamStatusChange(sess *core.ChatSession) bool {
+	var lastMsgID string
+	var lastStatus core.ChatMessageStatus
+	if sess != nil && len(sess.Messages) > 0 {
+		last := sess.Messages[len(sess.Messages)-1]
+		lastMsgID, lastStatus = last.ID, last.Status
+	}
+	changed := lastMsgID != "" && (lastMsgID != s.chat.lastStreamMsgID || lastStatus != s.chat.lastStreamStatus)
+	s.chat.lastStreamMsgID, s.chat.lastStreamStatus = lastMsgID, lastStatus
+	return changed
+}
+
+func (s *viewState) settleChatAutoFollow(c *ui.Context, activeStreaming, changed bool) {
+	now := c.Now()
+	settleDur := design.MotionAccordion.Dur(c, design.MotionAccordion.Tokens(c).Duration) + 40*time.Millisecond
+	if activeStreaming || changed {
+		if motionAnimated(c) {
+			s.chat.followSettleUntil = now.Add(settleDur)
+		} else if changed {
+			s.chat.followSettleUntil = now
+		}
+	}
+	s.chat.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{})
+	if activeStreaming {
+		return
+	}
+	if !motionAnimated(c) {
+		if !changed {
+			s.chat.autoFollow = false
+			s.chat.followSettleUntil = time.Time{}
+		}
+		return
+	}
+	if s.chat.followSettleUntil.IsZero() {
+		s.chat.followSettleUntil = now.Add(settleDur)
+		c.After(16 * time.Millisecond)
+		return
+	}
+	if now.Before(s.chat.followSettleUntil) {
+		c.After(16 * time.Millisecond)
+		return
+	}
+	s.chat.autoFollow = false
+	s.chat.followSettleUntil = time.Time{}
+}
+
+func (s *viewState) syncChatAutoFollow(c *ui.Context, sess *core.ChatSession) {
+	s.resetChatFollowOnSessionSwitch()
+	activeStreaming := s.chatActiveSessionStreaming()
+	maxYChanged := s.updateChatAutoFollowOnScroll(activeStreaming)
+	statusChanged := s.pollChatStreamStatusChange(sess)
+	if !s.chat.autoFollow {
+		return
+	}
+	s.settleChatAutoFollow(c, activeStreaming, statusChanged || maxYChanged)
+}
+
 func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 	t := tokens(c)
 	sess, target := s.activeChatSession(), s.activeChatTarget()
-	if s.chat.autoFollow {
-		s.chat.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{})
-		s.chat.autoFollow = false
-	}
+	s.syncChatAutoFollow(c, sess)
 	ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		ui.Scroll(c.Key("chat-messages-scroll-"+s.chat.activeSessionID)).Fill().TrackScroll(&s.chat.scroll).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
-				Padding(t.Density.Section, t.Density.Page, t.Density.Section+12, t.Density.Page).Gap(12).Children(func() {
-				s.feedback(c)
-				needTunnel := target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened
-				collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Density.Tight, func() {
-					if target != nil {
-						s.renderChatRemoteTunnelNotice(c, target)
+		ui.Scroll(c.Key("chat-messages-scroll-" + s.chat.activeSessionID)).Fill().TrackScroll(&s.chat.scroll).Children(func() {
+			chatCol := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
+				Padding(t.Density.Section, t.Density.Page, t.Density.Section+12, t.Density.Page).Gap(12)
+			chatColW := containerWidth(c, chatCol, min(float32(760), s.shellContentAreaWidth(c)))
+			chatInnerW := max(float32(220), chatColW-t.Density.Page*2)
+			chatCol.Children(func() {
+				withContainerWidthHint(c, chatInnerW, func() {
+					s.feedback(c)
+					needTunnel := target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened
+					collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Density.Tight, func() {
+						if target != nil {
+							s.renderChatRemoteTunnelNotice(c, target)
+						}
+					})
+					compactNoticeReveal(c, "chat-bench-busy-reveal", target != nil && target.BusyBenchmark,
+						t.Density.Tight, stateWarning, tr(c, "chat.notice.benchmark_busy"))
+
+					if sess == nil || len(sess.Messages) == 0 {
+						s.renderChatReadyEmpty(c, target)
+						return
+					}
+					for idx := range sess.Messages {
+						isLast := idx == len(sess.Messages)-1
+						s.renderChatMessage(c, &sess.Messages[idx], idx, isLast)
 					}
 				})
-				compactNoticeReveal(c, "chat-bench-busy-reveal", target != nil && target.BusyBenchmark,
-					t.Density.Tight, stateWarning, tr(c, "chat.notice.benchmark_busy"))
-
-				if sess == nil || len(sess.Messages) == 0 {
-					s.renderChatReadyEmpty(c, target)
-					return
-				}
-				for idx := range sess.Messages {
-					isLast := idx == len(sess.Messages)-1
-					s.renderChatMessage(c, &sess.Messages[idx], idx, isLast)
-				}
 			})
 		})
 
@@ -193,7 +301,7 @@ func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 				Gradient(t.Color.Canvas, t.Color.Canvas.Alpha(0), 180)
 		}
 
-		awayFromBottom := s.chat.scroll.MaxY > 72 && (s.chat.scroll.MaxY-s.chat.scroll.Y) > 72
+		awayFromBottom := !s.chat.autoFollow && s.chat.scroll.MaxY > 72 && (s.chat.scroll.MaxY-s.chat.scroll.Y) > 72
 		if awayFromBottom {
 			ui.Row(c).Absolute().Left(0).Right(0).Bottom(10).Justify(ui.Center).PassThrough().Children(func() {
 				btn := ui.ButtonBase(c.Key("chat-scroll-bottom")).Size(32, 32).AlignItems(ui.Center).Justify(ui.Center).
@@ -232,7 +340,7 @@ func (s *viewState) renderChatRemoteTunnelNotice(c *ui.Context, target *chatTarg
 func (s *viewState) renderChatReadyEmpty(c *ui.Context, target *chatTarget) {
 	t := tokens(c)
 	host := ui.Column(c.Key("chat-empty-ready")).FillWidth().MinWidth(0).Gap(24).Padding(48, 0, 0, 0)
-	containerW := containerWidth(c, host, min(float32(760), estimatedContentWidth(c)))
+	containerW := containerWidth(c, host, 0)
 	host.Children(func() {
 		if target != nil {
 			headingKey := pick(target.ready(), "chat.empty.ready_heading", "chat.empty.pending_heading")

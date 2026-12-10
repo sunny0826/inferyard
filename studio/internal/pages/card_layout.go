@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"math"
 	"regexp"
 	"strings"
 	"unicode"
@@ -48,8 +49,9 @@ func groupedSection(c *ui.Context, title string, headerRight func(), body func()
 				}
 			})
 		}
-		applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).
-			Children(body)
+		cardEl := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard)
+		innerW := max(float32(200), containerWidth(c, cardEl, 0)-t.Card.PaddingX*2-2)
+		cardEl.Children(func() { withContainerWidthHint(c, innerW, body) })
 	})
 }
 
@@ -64,13 +66,15 @@ func dangerSection(c *ui.Context, title string, body func()) {
 			Padding(t.Card.PaddingY, t.Card.PaddingX).
 			Radius(t.Radius.Surface).
 			Background(t.Color.Surface).
-			Border(t.Card.Edge, t.Color.Danger.Border)
+			Border(t.Card.Edge, t.Color.Danger.Border).
+			Transition(sizeHeightTransition(c))
 		if c.Preferences().HighContrast {
 			box.Border(1.5, t.Color.Danger.Solid)
 		} else {
 			applyShadow(box, t.Elevation.XS)
 		}
-		box.Children(body)
+		innerW := max(float32(200), containerWidth(c, box, 0)-t.Card.PaddingX*2-2)
+		box.Children(func() { withContainerWidthHint(c, innerW, body) })
 	})
 }
 
@@ -96,25 +100,33 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 	hostW := containerWidth(c, host, 0)
 	cols := gridColumnsForWidth(c, hostW, 158, t.Density.CardGap, len(items))
 	perTileInner := max(float32(110), (hostW-t.Density.CardGap*float32(max(0, cols-1)))/float32(cols)-34)
-	valSamples := make([]string, 0, len(items))
+	valSamples := make([]string, 0, len(items)*2)
 	for _, it := range items {
 		sample := it.Value
 		if it.Unit != "" {
 			sample = sample + " " + it.Unit
 		}
 		valSamples = append(valSamples, sample)
+		if hasDigit(it.Value) || it.Value == "—" {
+			worst := "999.9"
+			if it.Unit != "" {
+				worst += " " + it.Unit
+			}
+			valSamples = append(valSamples, worst)
+		}
 	}
 	metricSize := fitMetricScale(c, valSamples, t.Type.Metric, 600, perTileInner)
+	valRowMinH := max(captionLineHeight(c), float32(math.Ceil(float64(t.Type.Metric*1.25))))
 	host.Children(func() {
 		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
 			for _, item := range items {
-				renderKPIStripTile(c, item, metricSize)
+				renderKPIStripTile(c, item, metricSize, valRowMinH)
 			}
 		})
 	})
 }
 
-func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize float32) {
+func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize, valRowMinH float32) {
 	t := tokens(c)
 	tile := ui.Column(c).FillWidth().MinWidth(0).Gap(6).
 		Padding(12, 16).
@@ -133,7 +145,7 @@ func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize float32) {
 			studioTooltipIfTruncated(c, lbl, item.Label, item.Label, t.Type.Caption, false)
 		})
 		fullVal := strings.TrimSpace(item.Value + " " + item.Unit)
-		valRow := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Label(fullVal)
+		valRow := ui.Row(c).FillWidth().MinWidth(0).MinHeight(valRowMinH).AlignItems(ui.Center).Gap(6).Label(fullVal)
 		var valEl ui.Element
 		valRow.Children(func() {
 			if item.ShowDot {
@@ -336,7 +348,9 @@ func staggerColumn(c *ui.Context, key string, gap float32, fn func(*staggerList)
 
 func cardColumn(c *ui.Context, gap float32, fn func()) ui.Element {
 	t := tokens(c)
-	return applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(gap).Padding(t.Card.Padding), materialCard).Children(fn)
+	col := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(gap).Padding(t.Card.Padding), materialCard)
+	innerW := max(float32(200), containerWidth(c, col, 0)-t.Card.Padding*2-2)
+	return col.Children(func() { withContainerWidthHint(c, innerW, fn) })
 }
 
 func sunkenColumn(c *ui.Context, padY, padX, gap float32, fn func()) ui.Element {

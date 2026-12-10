@@ -12,8 +12,11 @@ func renderQuietInlineNotice(c, bannerCtx *ui.Context, opts noticeBannerOptions,
 	if opts.Title != "" {
 		align = ui.Start
 	}
-	ui.Row(bannerCtx).FillWidth().AlignItems(align).Gap(t.Density.Row).Padding(2, 0).
-		Transition(collapseTransition(c)).Children(func() {
+	row := ui.Row(bannerCtx).FillWidth().AlignItems(align).Gap(t.Density.Row).Padding(2, 0)
+	if !opts.NoTransition {
+		row.Transition(collapseTransition(c))
+	}
+	row.Children(func() {
 		renderQuietNoticeLeading(c, opts, icon, scale)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			renderNoticeBodyText(c, opts, compact, opts.Kind != stateSuccess)

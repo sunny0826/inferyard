@@ -108,7 +108,7 @@ func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick 
 			attachUnderlineTabIndicator(c, tabs.List, active)
 		}
 	})
-	ensureSelectedVisible(stripHost, tabs.List, active, "tabs-last-sel", *selected)
+	ensureSelectedVisible(c, stripHost, tabs.List, active, "tabs-last-sel", *selected)
 	return tabs
 }
 
@@ -234,7 +234,7 @@ func listRow(c *ui.Context, opts listRowOptions) ui.Element {
 			opts.Leading()
 		}
 		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			titleEl, subEl = renderListRowTextColumn(c, opts, wrapTrailing)
+			titleEl, subEl = renderListRowTextColumn(c, opts, wrapTrailing, rowW)
 			if opts.Trailing != nil {
 				ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(opts.Trailing)
 			}
@@ -244,10 +244,17 @@ func listRow(c *ui.Context, opts listRowOptions) ui.Element {
 	return row
 }
 
-func renderListRowTextColumn(c *ui.Context, opts listRowOptions, wrapTrailing bool) (titleEl, subEl ui.Element) {
+func renderListRowTextColumn(c *ui.Context, opts listRowOptions, wrapTrailing bool, rowW float32) (titleEl, subEl ui.Element) {
 	t := tokens(c)
 	minTitleW := pick(wrapTrailing, float32(180), float32(140))
-	ui.Column(c).Grow(1).MinWidth(minTitleW).Gap(t.Density.Hairline).Children(func() {
+	if !opts.BoldTitle && opts.Title != "" {
+		boldW := boldStableWidth(c, opts.Title, t.Type.Body)
+		capW := max(minTitleW, rowW*0.55)
+		if boldW > minTitleW {
+			minTitleW = min(boldW, capW)
+		}
+	}
+	ui.Column(c).Grow(1).Basis(0).MinWidth(minTitleW).MaxWidthPercent(100).Gap(t.Density.Hairline).Children(func() {
 		titleEl = ui.Text(c, opts.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 		if opts.MiddleTruncate {
 			titleEl.TruncateMiddle()

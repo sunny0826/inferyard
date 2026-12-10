@@ -26,10 +26,13 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 
 func (s *viewState) reportSourcesDialogBody(c *ui.Context) {
 	t := tokens(c)
-	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.Stack).Children(func() {
+	body := ui.Column(c.Key("report-sources-body")).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.Stack)
+	hydrating := !s.loaded || s.hydrating
+	showHydrating := delayedVisible(c, body, "report-sources-load", hydrating)
+	body.Children(func() {
 		secondaryCaption(c, tr(c, "reports.dialog.select_runs"))
 		runs := s.historyRuns()
-		s.reportSourcesStatusView(c, runs)
+		s.reportSourcesStatusView(c, runs, hydrating, showHydrating)
 		s.pruneReportChoices(runs)
 		if len(runs) > 0 {
 			s.reportSourcesList(c, runs)
@@ -38,7 +41,7 @@ func (s *viewState) reportSourcesDialogBody(c *ui.Context) {
 	})
 }
 
-func (s *viewState) reportSourcesStatusView(c *ui.Context, runs []core.RunSummary) {
+func (s *viewState) reportSourcesStatusView(c *ui.Context, runs []core.RunSummary, hydrating, showHydrating bool) {
 	t := tokens(c)
 	switch {
 	case s.historyError != nil:
@@ -52,16 +55,21 @@ func (s *viewState) reportSourcesStatusView(c *ui.Context, runs []core.RunSummar
 		} else {
 			renderErr()
 		}
-	case !s.loaded || s.hydrating:
-		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row)
-		if len(runs) == 0 {
-			row.Grow(1).MinHeight(220).Justify(ui.Center)
-		}
-		row.Children(func() {
-			activitySpinner(c, tr(c, "reports.dialog.loading"))
-			secondaryCaption(c, tr(c, "reports.dialog.loading"))
+	case len(runs) > 0:
+		collapseReveal(c, "report-sources-hydrating", showHydrating, 0, func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				activitySpinner(c, tr(c, "reports.dialog.loading"))
+				secondaryCaption(c, tr(c, "reports.dialog.loading"))
+			})
 		})
-	case len(runs) == 0:
+	case hydrating:
+		ui.Row(c.Key("report-sources-empty-loading")).FillWidth().Grow(1).MinHeight(220).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Row).Children(func() {
+			if showHydrating {
+				activitySpinner(c, tr(c, "reports.dialog.loading"))
+				secondaryCaption(c, tr(c, "reports.dialog.loading"))
+			}
+		})
+	default:
 		ui.Column(c).FillWidth().Grow(1).MinHeight(220).Justify(ui.Center).Children(func() {
 			emptyGuideCard(c, emptyGuideOptions{
 				Icon: remixicon.FileText, Title: tr(c, "reports.dialog.empty"), Surface: emptySunken,
@@ -91,7 +99,7 @@ func (s *viewState) pruneReportChoices(runs []core.RunSummary) {
 func (s *viewState) reportSourcesList(c *ui.Context, runs []core.RunSummary) {
 	t := tokens(c)
 	itemRadius := concentricRadius(t.Radius.Inset, t.Density.Tight)
-	srcWrap := ui.Column(c.Key("report-sources-wrap")).FillWidth().Grow(1).MinHeight(220).Gap(t.Density.Tight)
+	srcWrap := ui.Column(c.Key("report-sources-wrap")).FillWidth().Grow(1).MinHeight(220).Gap(t.Density.Tight).Transition(siblingPositionTransition(c))
 	srcSearch := ui.Local(srcWrap, "report-sources-search", func() selectSearchState { return selectSearchState{} })
 	srcWrap.Children(func() {
 		multiSelectFilterToolbar(c, "report-sources-bar", tr(c, "reports.dialog.sources_list_aria"), &srcSearch.query, len(runs),

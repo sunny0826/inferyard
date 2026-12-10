@@ -137,19 +137,28 @@ func (s *viewState) speedTypeSwitch(c *ui.Context) bool {
 	return w.selected
 }
 
-func (s *viewState) renderSpeedConfigPanel(c *ui.Context, noticeKey string, maxCtx *int64, reason string, stopAction func(), busy bool, onStart func()) {
+type speedConfigPanelSpec struct {
+	noticeKey  string
+	maxCtx     *int64
+	reason     string
+	stopAction func()
+	busy       bool
+	onStart    func()
+}
+
+func (s *viewState) renderSpeedConfigPanel(c *ui.Context, spec speedConfigPanelSpec) {
 	t, w := tokens(c), s.ensureSpeedWorkspace()
-	contextSpeedTierField(c, &w.context, maxCtx)
+	contextSpeedTierField(c, &w.context, spec.maxCtx)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
 		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 	})
-	collapseReveal(c, noticeKey, reason != "" || stopAction != nil, 0, func() {
-		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason, Actions: stopAction})
+	collapseReveal(c, spec.noticeKey, spec.reason != "" || spec.stopAction != nil, 0, func() {
+		noticeBanner(c, noticeBannerOptions{Key: spec.noticeKey + "-notice", Kind: stateWarning, Size: bannerCompact, Message: spec.reason, Actions: spec.stopAction, NoTransition: true})
 	})
 	cardDivider(c)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-		primaryActionButton(c, tr(c, "speed.action.start"), busy).Disabled(reason != "").OnClick(onStart)
+		primaryActionButton(c, tr(c, "speed.action.start"), spec.busy).Disabled(spec.reason != "").OnClick(spec.onStart)
 	})
 }
 
@@ -172,7 +181,13 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 			}
 		}
 	}
-	s.renderSpeedConfigPanel(c, "speed-select-notice", maxCtx, s.speedStartBlockReason(), stopAction, false, s.startSpeed)
+	s.renderSpeedConfigPanel(c, speedConfigPanelSpec{
+		noticeKey:  "speed-select-notice",
+		maxCtx:     maxCtx,
+		reason:     s.speedStartBlockReason(),
+		stopAction: stopAction,
+		onStart:    s.startSpeed,
+	})
 	return true
 }
 
@@ -255,8 +270,57 @@ func speedStageStateKind(stage speedStage) stateKind {
 	}
 }
 
+func (s *viewState) speedTaskHeader(c *ui.Context, r *speedTask, stepCount string, stepKind stateKind) {
+	t := tokens(c)
+	ui.Row(c.Key("speed-target-card")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+		modelIconBox(c, s.modelIconHint(r.model), 36, t.Radius.Control)
+		vGrow(c, t.Density.Tight, func() {
+			hWrapCenter(c, t.Density.Row, func() {
+				balancedText(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
+				computeBackendBadge(c, s.speedTaskBackend(r))
+				smBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeDot).MinWidth(speedStageBadgeMinWidth(c))
+			})
+			hWrapCenter(c, t.Density.Row, func() {
+				captionNum(c, inferyard.ContextSpeedBundleID+" · "+r.id)
+				if r.budget > 0 {
+					ui.Row(c.Key("speed-time-budget-" + r.id)).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+						tertiaryCaption(c, "·").Shrink(0).SingleLine()
+						captionNum(c, trf(c, "speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).Shrink(0).SingleLine()
+					})
+				}
+			})
+		})
+		hShrink(c, t.Density.Row, func() {
+			inlineBadge(c, stepCount, stepKind, badgeOptions{Size: sizeSM})
+			if s.dangerIconDestructiveAction(c, remixicon.Square, destructiveOption{
+				kind: destructiveCancelRun, id: r.id, label: tr(c, "speed.cancel.label"), confirmLabel: tr(c, "speed.cancel.confirm"),
+				prompt: tr(c, "speed.cancel.prompt"), disabled: !r.active() || r.stage == speedCancelling,
+			}) {
+				s.cancelSpeed()
+			}
+		})
+	})
+}
+
+func (s *viewState) speedTaskBody(c *ui.Context, r *speedTask, pct int, barValue float64, embedBar bool) {
+	t := tokens(c)
+	elapsed := ""
+	if r.stage == speedMeasuring {
+		elapsed = s.formatTaskElapsed(c, r.startedAt)
+	}
+	speedElapsedRow(c, r, elapsed, pct, embedBar)
+	if embedBar {
+		progressBar(c, barValue, tr(c, "speed.task.progress_bar_label"))
+	}
+	speedSampleSlots(c, r)
+	collapseReveal(c, "speed-reason-"+r.id, r.reason != "", 0, func() {
+		noticeBanner(c, noticeBannerOptions{Key: "speed-reason-notice-" + r.id, Kind: stateWarning, Size: bannerCompact, Message: r.reason, NoTransition: true})
+	})
+	collapseReveal(c, "speed-actions-"+r.id, !r.active(), t.Density.CardGap, func() { s.speedTaskActions(c, r) })
+}
+
 func (s *viewState) speedTaskView(c *ui.Context) {
-	t, r := tokens(c), s.speed.current
+	r := s.speed.current
 	current := speedPhaseCurrent(r.stage)
 	steps, stepCount, stepKind := speedWorkflowSteps(c, current, r.stage == speedFailed, r)
 	if r.stage == speedCancelled || r.stage == speedPartial {
@@ -272,53 +336,11 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 		Active: true, Static: !r.active() || r.stage == speedCancelling,
 		Value: pick(r.stage == speedDone, 1.0, barValue), PercentLabel: pctLabel, AriaLabel: tr(c, "speed.task.progress_bar_label"),
 	}
-
 	pipelineCard(c, pipelineCardOptions{
 		Key: "speed-task-card", Steps: steps, Current: current, Failed: r.stage == speedFailed,
 		RowLabel: tr(c, "speed.task.progress_card"), StepCount: stepCount, StepKind: stepKind, Progress: prog,
-		Header: func() {
-			ui.Row(c.Key("speed-target-card")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
-				modelIconBox(c, s.modelIconHint(r.model), 36, t.Radius.Control)
-				vGrow(c, t.Density.Tight, func() {
-					hWrapCenter(c, t.Density.Row, func() {
-						balancedText(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
-						computeBackendBadge(c, s.speedTaskBackend(r))
-						smBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeDot)
-					})
-					hWrapCenter(c, t.Density.Row, func() {
-						captionNum(c, inferyard.ContextSpeedBundleID+" · "+r.id)
-						if r.budget > 0 {
-							tertiaryCaption(c, "·").Shrink(0).SingleLine()
-							captionNum(c, trf(c, "speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).Shrink(0).SingleLine()
-						}
-					})
-				})
-				hShrink(c, t.Density.Row, func() {
-					inlineBadge(c, stepCount, stepKind, badgeOptions{Size: sizeSM})
-					if s.dangerIconDestructiveAction(c, remixicon.Square, destructiveOption{
-						kind: destructiveCancelRun, id: r.id, label: tr(c, "speed.cancel.label"), confirmLabel: tr(c, "speed.cancel.confirm"),
-						prompt: tr(c, "speed.cancel.prompt"), disabled: !r.active() || r.stage == speedCancelling,
-					}) {
-						s.cancelSpeed()
-					}
-				})
-			})
-		},
-		Body: func(embedBar bool) {
-			elapsed := ""
-			if r.stage == speedMeasuring {
-				elapsed = s.formatTaskElapsed(c, r.startedAt)
-			}
-			speedElapsedRow(c, r, elapsed, pct, embedBar)
-			if embedBar {
-				progressBar(c, barValue, tr(c, "speed.task.progress_bar_label"))
-			}
-			speedSampleSlots(c, r)
-			collapseReveal(c, "speed-reason-"+r.id, r.reason != "", 0, func() {
-				noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: r.reason})
-			})
-			collapseReveal(c, "speed-actions-"+r.id, !r.active(), t.Density.CardGap, func() { s.speedTaskActions(c, r) })
-		},
+		Header: func() { s.speedTaskHeader(c, r, stepCount, stepKind) },
+		Body:   func(embedBar bool) { s.speedTaskBody(c, r, pct, barValue, embedBar) },
 	})
 }
 
@@ -411,6 +433,14 @@ func speedMissingLabels(loc string, c inferyard.SpeedColumns) string {
 		}
 	}
 	return strings.Join(missing, l10n.T(loc, "common.semicolon_separator"))
+}
+
+func speedStageBadgeMinWidth(c *ui.Context) float32 {
+	labels := make([]string, len(speedStageKeys))
+	for i, k := range speedStageKeys {
+		labels[i] = tr(c, k)
+	}
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight, labels...)
 }
 
 func speedStageKind(stage speedStage) stateKind {

@@ -318,6 +318,13 @@ func (s *viewState) polystrataDownloadNotice(c *ui.Context, task core.DownloadTa
 	}
 }
 
+func polystrataHeaderPillMinWidth(c *ui.Context) float32 {
+	t, theme := tokens(c), c.Theme()
+	wCancel, _ := c.MeasureText(0, ui.Span{Text: tr(c, "downloads.polystrata.cancel_install"), Size: t.Type.Caption, Weight: 700})
+	wInstall, _ := c.MeasureText(0, ui.Span{Text: tr(c, "downloads.badge.installing"), Size: t.Type.Caption, Weight: 700})
+	return max(float32(100), float32(math.Ceil(float64(max(wCancel, wInstall)+12+theme.Space(1.5)+theme.Space(5.25)+4))))
+}
+
 func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	t := tokens(c)
 	color := downloadStateColor(c, task.State)
@@ -328,7 +335,7 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 			return
 		}
 		ui.Row(c).MinHeight(t.Control.SM).AlignItems(ui.Center).Children(func() {
-			statusBadge(c, polystrataStateLabel(task.State), color).MinHeight(t.Control.SM).AlignSelf(ui.Center)
+			statusBadge(c, polystrataStateLabel(task.State), color).MinWidth(polystrataHeaderPillMinWidth(c)).MinHeight(t.Control.SM).AlignSelf(ui.Center)
 		})
 	}
 	var actions func()

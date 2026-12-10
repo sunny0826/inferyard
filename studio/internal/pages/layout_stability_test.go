@@ -1,11 +1,14 @@
 package pages
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
 )
 
 func TestLayoutStabilityActionButtonAndMorphingButton(t *testing.T) {
@@ -180,4 +183,91 @@ func TestLayoutStabilityPageTableAndKVView(t *testing.T) {
 	ttKV.Frame()
 	requireRole(t, ttKV, ui.RoleTree, "")
 	requireRole(t, ttKV, ui.RoleTreeItem, "nested")
+}
+
+func TestLayoutStabilitySharedPrimitivesS6S10S11S12(t *testing.T) {
+	// S6: engineSelectField trigger height stays constant between plain option and backend-badged engine.
+	s := readyState("benchmarks")
+	s.registry.Engines = []core.EngineAsset{{Name: "mlx-lm", Family: "mlx-lm", Backend: "metal"}}
+	selectedEng := ""
+	opts := []components.NativeSelectOption[string]{
+		{Value: "", Label: "Select engine", Disabled: true},
+		{Value: "mlx-lm", Label: "[Metal] mlx-lm"},
+	}
+	var belowSel ui.Rect
+	ttEng := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(360).Gap(8).Children(func() {
+			s.engineSelectField(c, "eng-s6", "Engine", "", &selectedEng, opts)
+			belowSel = ui.Box(c).FillWidth().Height(16).LayoutBounds()
+		})
+	}, 420, 200)
+	ttEng.Frame()
+	trig0 := requireRole(t, ttEng, ui.RolePopUpButton, "Engine").Bounds
+	y0 := belowSel.Y
+	selectedEng = "mlx-lm"
+	ttEng.Frame()
+	trig1 := requireRole(t, ttEng, ui.RolePopUpButton, "Engine").Bounds
+	if !almostEq(trig0.H, trig1.H, 0.5) || !almostEq(y0, belowSel.Y, 0.5) {
+		t.Fatalf("engineSelectField trigger height shifted: %.1f->%.1f belowY %.1f->%.1f", trig0.H, trig1.H, y0, belowSel.Y)
+	}
+
+	// S10: WithDisabledTooltip preserves child ui.Local state and bounds across tip toggle.
+	tip := ""
+	initCount := 0
+	var btnBounds ui.Rect
+	ttTip := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			btn := withDisabledTooltip(c, tip, func() ui.Element {
+				b := primaryButton(c, "Launch").Disabled(tip != "")
+				_ = ui.Local(b, "tip-persist-test", func() int { initCount++; return initCount })
+				return b
+			})
+			btnBounds = btn.LayoutBounds()
+		})
+	}, 400, 120)
+	ttTip.Frame()
+	b0 := btnBounds
+	tip = "Blocked while running"
+	ttTip.Frame()
+	if !almostEq(b0.W, btnBounds.W, 0.5) || !almostEq(b0.H, btnBounds.H, 0.5) || initCount != 1 {
+		t.Fatalf("WithDisabledTooltip reset child state or bounds: %+v->%+v initCount=%d", b0, btnBounds, initCount)
+	}
+
+	// S11: listRow selection bolding does not shift or wrap trailing controls.
+	rowSelected := false
+	var trailRect ui.Rect
+	ttRow := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(420).Children(func() {
+			listRow(c, listRowOptions{
+				Title:    "Qwen3-32B-Instruct-Q4_K_M",
+				Selected: rowSelected,
+				Trailing: func() { trailRect = smBadge(c, "Ready", stateSuccess, badgeSoft).LayoutBounds() },
+			})
+		})
+	}, 480, 140)
+	ttRow.Frame()
+	tr0 := trailRect
+	rowSelected = true
+	ttRow.Frame()
+	if !almostEq(tr0.X, trailRect.X, 1.0) || !almostEq(tr0.Y, trailRect.Y, 1.0) {
+		t.Fatalf("listRow selection shifted trailing: %+v -> %+v", tr0, trailRect)
+	}
+
+	// S12: long notification body renders Show more toggle on Frame 1.
+	longItem := &studioNotification{
+		ID:        "n-long",
+		Kind:      stateWarning,
+		Title:     "Engine warning",
+		Body:      strings.Repeat("Long diagnostic explanation sentence covering GPU memory limits. ", 6),
+		CreatedAt: time.Now(),
+	}
+	ttNotif := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Width(344).Padding(12).Children(func() {
+			s.notificationCardInner(c, longItem, true)
+		})
+	}, 400, 260)
+	ttNotif.Frame()
+	if _, ok := ttNotif.AccessByRole(ui.RoleButton, l10n.TR("common.show_more")); !ok {
+		t.Fatalf("expected Show more toggle on Frame 1 for 4+ line notification body; texts=%v", ttNotif.Texts())
+	}
 }

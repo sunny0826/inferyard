@@ -5,10 +5,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/l10n"
 )
 
 func CollapseTransition(c *ui.Context) ui.ElementTransition {
-	if c.Preferences().ReduceMotion {
+	if !MotionAnimated(c) {
 		return ui.ElementTransition{Duration: -1, ExitDuration: -1}
 	}
 	k := MotionAccordion
@@ -18,13 +19,15 @@ func CollapseTransition(c *ui.Context) ui.ElementTransition {
 		Ease:         MotionEaseOut,
 		ExitDuration: k.Dur(c, tk.Exit),
 		ExitEase:     MotionEaseIn,
+		Position:     true,
+		Height:       true,
 		Enter:        &ui.Motion{Collapse: true, Opacity: 0},
 		Exit:         &ui.Motion{Collapse: true, Opacity: 0},
 	}
 }
 
 func SizeHeightTransition(c *ui.Context) ui.ElementTransition {
-	if c.Preferences().ReduceMotion {
+	if !MotionAnimated(c) {
 		return ui.ElementTransition{Duration: -1, ExitDuration: -1}
 	}
 	k := MotionAccordion
@@ -36,6 +39,21 @@ func SizeHeightTransition(c *ui.Context) ui.ElementTransition {
 	}
 }
 
+func SiblingPositionTransition(c *ui.Context) ui.ElementTransition {
+	if !MotionAnimated(c) {
+		return ui.ElementTransition{Duration: -1, ExitDuration: -1}
+	}
+	k := MotionAccordion
+	tk := k.Tokens(c)
+	return ui.ElementTransition{
+		Duration:     k.Dur(c, tk.Duration),
+		Ease:         MotionEaseOut,
+		ExitDuration: k.Dur(c, tk.Exit),
+		ExitEase:     MotionEaseIn,
+		Position:     true,
+	}
+}
+
 func CollapseReveal(c *ui.Context, key string, visible bool, gap float32, fn func()) {
 	if !visible {
 		return
@@ -44,10 +62,19 @@ func CollapseReveal(c *ui.Context, key string, visible bool, gap float32, fn fun
 		Transition(CollapseTransition(c)).Children(fn)
 }
 
+func SingleLineHeight(c *ui.Context, size float32) float32 {
+	_, latinH := c.MeasureText(0, ui.Span{Text: "Ag", Size: size})
+	cjkSample := l10n.T(l10n.LanguageZhHans, "common.save")
+	_, cjkH := c.MeasureText(0, ui.Span{Text: cjkSample, Size: size})
+	return max(latinH, cjkH)
+}
+
+func measuredLineHeight(c *ui.Context, size, floor float32) float32 {
+	return max(floor, float32(math.Ceil(float64(SingleLineHeight(c, size)))))
+}
+
 func CaptionLineHeight(c *ui.Context) float32 {
-	t := TokensOf(c)
-	_, h := c.MeasureText(0, ui.Span{Text: "Ag", Size: t.Type.Caption})
-	return max(float32(16), float32(math.Ceil(float64(h))))
+	return measuredLineHeight(c, TokensOf(c).Type.Caption, 16)
 }
 
 func BadgeRowMinHeight(c *ui.Context) float32 {
@@ -56,14 +83,19 @@ func BadgeRowMinHeight(c *ui.Context) float32 {
 }
 
 func ShellLabelLineHeight(c *ui.Context) float32 {
-	t := TokensOf(c)
-	_, h := c.MeasureText(0, ui.Span{Text: "Ag", Size: t.Type.ShellLabel})
-	return max(float32(13), float32(math.Ceil(float64(h))))
+	return measuredLineHeight(c, TokensOf(c).Type.ShellLabel, 13)
 }
 
 func BoldStableWidth(c *ui.Context, label string, size float32) float32 {
-	w, _ := c.MeasureText(0, ui.Span{Text: label, Size: size, Weight: 700})
-	return float32(math.Ceil(float64(w)))
+	span := ui.Span{Text: label, Size: size, Weight: 700}
+	for i := 0; i < len(label); i++ {
+		if label[i] >= '0' && label[i] <= '9' {
+			span.Features = "tnum"
+			break
+		}
+	}
+	w, _ := c.MeasureText(0, span)
+	return float32(math.Ceil(float64(w))) + 2
 }
 
 func TabularSampleWidth(c *ui.Context, sample string, size float32, weight int) float32 {
