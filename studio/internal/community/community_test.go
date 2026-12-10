@@ -134,3 +134,25 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 		t.Fatalf("expected logged out status")
 	}
 }
+
+func TestCallbackLocaleRespectsAcceptLanguagePriority(t *testing.T) {
+	cases := []struct {
+		header string
+		want   string
+	}{
+		{"en-US,en;q=0.9,zh-CN;q=0.8", "en"},
+		{"zh-CN,zh;q=0.9,en;q=0.8", "zh-Hans"},
+		{"fr-FR,zh;q=0.5,en;q=0.9", "en"},
+		{"en;q=0,zh;q=0.5", "zh-Hans"},
+		{"", "en"},
+	}
+	for _, tc := range cases {
+		if got := callbackLocale(tc.header); got != tc.want {
+			t.Fatalf("callbackLocale(%q) = %q, want %q", tc.header, got, tc.want)
+		}
+	}
+	enPage := renderOAuthCallbackPage("en-US,en;q=0.9,zh-CN;q=0.8", true, "https://example.com/me", "")
+	if !strings.Contains(enPage, `<html lang="en">`) || !strings.Contains(enPage, "Authorization Received") {
+		t.Fatalf("expected English authorization-received page, got: %s", enPage[:min(len(enPage), 240)])
+	}
+}

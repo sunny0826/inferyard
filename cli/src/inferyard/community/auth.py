@@ -186,12 +186,12 @@ def _callback_html(success: bool, err_detail: str = "") -> bytes:
         if success
         else '<path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'
     )
-    title = "InferYard — 登录成功" if success else "InferYard — 登录未完成"
-    heading = "已登录 InferYard" if success else "登录未完成"
-    sub = "Signed in to InferYard" if success else "Sign-in did not complete"
-    body = "您可以关闭此标签页并返回 InferYard。" if success else html.escape(err_detail)
+    title = "InferYard — 已收到授权" if success else "InferYard — 登录未完成"
+    heading = "已收到 GitHub 授权" if success else "登录未完成"
+    sub = "Authorization received" if success else "Sign-in did not complete"
+    body = "请返回 InferYard 查看登录结果，您可以关闭此标签页。" if success else html.escape(err_detail)
     body_en = (
-        "You can close this tab and return to InferYard."
+        "Return to InferYard to finish signing in. You can close this tab."
         if success
         else "Please return to InferYard and try signing in again."
     )

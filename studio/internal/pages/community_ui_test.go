@@ -5,10 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -93,6 +97,45 @@ func TestSidebarAccountBarAndLeaderboardEntry(t *testing.T) {
 	click(t, tt, l10n.TR("shell.account.sign_out"))
 	tt.Frame()
 	requireFind(t, tt, l10n.TR("shell.account.sign_in"))
+}
+
+func TestAvatarFailureDoesNotRetryEveryFrame(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		http.NotFound(w, nil)
+	}))
+	defer srv.Close()
+
+	authPath := filepath.Join(t.TempDir(), "auth.json")
+	t.Setenv("INFERYARD_AUTH_PATH", authPath)
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+	creds := map[string]any{
+		"schema_version": 1,
+		"supabase_url":   community.SupabaseURL(),
+		"access_token":   "tok",
+		"refresh_token":  "ref",
+		"user_id":        "11111111-1111-1111-1111-111111111111",
+		"github_login":   "alice_bench",
+		"avatar_url":     srv.URL + "/missing.png",
+	}
+	raw, _ := json.Marshal(creds)
+	if err := os.WriteFile(authPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := readyState("overview")
+	tt := testUI(func(c *ui.Context) { s.sidebarAccountBar(c) }, 260, 120)
+	for range 5 {
+		tt.Frame()
+	}
+	time.Sleep(80 * time.Millisecond)
+	for range 5 {
+		tt.Frame()
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 avatar fetch attempt on 404, got %d", got)
+	}
 }
 
 func TestModelCatalogDrawerShowsCachedCommunityBenchmarks(t *testing.T) {

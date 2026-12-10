@@ -261,7 +261,7 @@ func (s *viewState) ensureAvatarLoaded(avatarURL string) *ui.Bitmap {
 		s.community.avatarLoading = false
 		return nil
 	}
-	if s.community.avatarURL == trimmed && (s.community.avatarBitmap != nil || s.community.avatarLoading) {
+	if s.community.avatarURL == trimmed {
 		return s.community.avatarBitmap
 	}
 	s.community.avatarURL = trimmed

@@ -3,16 +3,48 @@ package community
 import (
 	"fmt"
 	"html"
+	"strconv"
 	"strings"
 
 	"inferyard/studio/internal/l10n"
 )
 
-func callbackLocale(acceptLang string) string {
-	if strings.Contains(strings.ToLower(acceptLang), "zh") {
-		return "zh-Hans"
+func parseAcceptLangEntry(part string) (string, float64) {
+	seg := strings.Split(strings.TrimSpace(part), ";")
+	tag := strings.ToLower(strings.TrimSpace(seg[0]))
+	q := 1.0
+	for _, p := range seg[1:] {
+		k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+			if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && parsed >= 0 && parsed <= 1 {
+				q = parsed
+			}
+		}
 	}
-	return "en"
+	return tag, q
+}
+
+func callbackLocale(acceptLang string) string {
+	bestLoc, bestQ := "en", -1.0
+	for _, part := range strings.Split(acceptLang, ",") {
+		tag, q := parseAcceptLangEntry(part)
+		if q <= 0 {
+			continue
+		}
+		var cand string
+		switch {
+		case tag == "zh" || strings.HasPrefix(tag, "zh-"):
+			cand = "zh-Hans"
+		case tag == "en" || strings.HasPrefix(tag, "en-"):
+			cand = "en"
+		default:
+			continue
+		}
+		if q > bestQ {
+			bestLoc, bestQ = cand, q
+		}
+	}
+	return bestLoc
 }
 
 func renderOAuthCallbackPage(acceptLang string, success bool, workspaceURL, errDetail string) string {
