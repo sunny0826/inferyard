@@ -256,3 +256,84 @@ func TestCancellationVsTimeoutAcrossResolveAndTransfer(t *testing.T) {
 		t.Fatalf("parallel DownloadFile cancel must not wrap into PreparationError, got %+v", prep)
 	}
 }
+
+func TestHTTP200BodyIdleTimeoutReturnsNetworkTimeoutNotCanceled(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	writeFirstByte := true
+	bodyStallStarted := make(chan struct{}, 4)
+
+	stallSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "20")
+		w.WriteHeader(http.StatusOK)
+		if writeFirstByte {
+			_, _ = w.Write([]byte("X"))
+		}
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		select {
+		case bodyStallStarted <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer stallSrv.Close()
+
+	shortClient, err := NewHTTPClientWithTransport("", 150*time.Millisecond, stallSrv.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zeroRetries := 0
+
+	// 1. Fresh HTTP 200 stream stalling mid-body -> download_body / network_timeout (NOT context.Canceled).
+	_, err = DownloadFile(context.Background(), DownloadFileOptions{
+		URL: stallSrv.URL + "/fresh.bin", DestPath: filepath.Join(t.TempDir(), "fresh.part"),
+		Client: shortClient, Concurrency: 1, MaxChunkRetries: &zeroRetries, Timeout: 150 * time.Millisecond,
+	})
+	var prep *PreparationError
+	if errors.Is(err, context.Canceled) || !errors.As(err, &prep) ||
+		prep.Details["failure_stage"] != "download_body" || prep.Details["failure_cause"] != "network_timeout" {
+		t.Fatalf("fresh HTTP 200 body idle timeout: got %T (%v), want download_body/network_timeout", err, err)
+	}
+
+	// 2. Resume receiving 200 OK and stalling on first-chunk peek -> download_body / network_timeout.
+	writeFirstByte = false
+	resumePart := filepath.Join(t.TempDir(), "resume.part")
+	if err := os.WriteFile(resumePart, []byte("abcd"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = DownloadFile(context.Background(), DownloadFileOptions{
+		URL: stallSrv.URL + "/resume.bin", DestPath: resumePart, Resume: true,
+		Client: shortClient, Concurrency: 1, MaxChunkRetries: &zeroRetries, Timeout: 150 * time.Millisecond,
+	})
+	if errors.Is(err, context.Canceled) || !errors.As(err, &prep) ||
+		prep.Details["failure_stage"] != "download_body" || prep.Details["failure_cause"] != "network_timeout" {
+		t.Fatalf("resume HTTP 200 first-chunk idle timeout: got %T (%v), want download_body/network_timeout", err, err)
+	}
+
+	// 3. Real caller cancellation during stalled HTTP 200 body -> context.Canceled.
+	writeFirstByte = true
+	for len(bodyStallStarted) > 0 {
+		<-bodyStallStarted
+	}
+	longClient, err := NewHTTPClientWithTransport("", 10*time.Second, stallSrv.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-bodyStallStarted
+		cancel()
+	}()
+	_, err = DownloadFile(cancelCtx, DownloadFileOptions{
+		URL: stallSrv.URL + "/cancel.bin", DestPath: filepath.Join(t.TempDir(), "cancel.part"),
+		Client: longClient, Concurrency: 1, MaxChunkRetries: &zeroRetries, Timeout: 10 * time.Second,
+	})
+	if !errors.Is(err, context.Canceled) || errors.As(err, &prep) {
+		t.Fatalf("caller cancel during HTTP 200 body: got %T (%v), want raw context.Canceled", err, err)
+	}
+}

@@ -66,13 +66,6 @@ func openPartFileWriter(destPath string, appendMode bool) (io.WriteCloser, error
 	}
 	return &syncingFileWriter{f: f}, nil
 }
-func responseContext(resp *http.Response) context.Context {
-	if resp == nil || resp.Request == nil {
-		return nil
-	}
-	return resp.Request.Context()
-}
-
 func openStreamWithRetry(ctx context.Context, client *HTTPClient, rawURL string, headers http.Header, authOrigin *URLOrigin, maxRetries int) (*http.Response, error) {
 	for attempt := 0; ; {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -113,7 +106,7 @@ func handle416Response(resp *http.Response, spec transferSpec) (transferOutcome,
 	}
 	return transferOutcome{}, dlErr(spec.incompleteReason, "download_open", "transfer_error")
 }
-func stream200Response(resp *http.Response, spec transferSpec) (transferOutcome, error) {
+func stream200Response(ctx context.Context, resp *http.Response, spec transferSpec) (transferOutcome, error) {
 	if err := ensureAllowedContentEncoding(resp.Header, spec.allowedEncodings, spec.incompleteReason); err != nil {
 		return transferOutcome{}, err
 	}
@@ -124,11 +117,11 @@ func stream200Response(resp *http.Response, spec transferSpec) (transferOutcome,
 		}
 		exactPtr = &exact
 	}
-	return streamSingleResponse(resp, spec, false, 0, parseContentLength(resp.Header), exactPtr)
+	return streamSingleResponse(ctx, resp, spec, false, 0, parseContentLength(resp.Header), exactPtr)
 }
 
 func streamSingleResponse(
-	resp *http.Response, spec transferSpec, resumingAppend bool, initialOffset int64, fileTotal, expectedBodyLen *int64,
+	ctx context.Context, resp *http.Response, spec transferSpec, resumingAppend bool, initialOffset int64, fileTotal, expectedBodyLen *int64,
 ) (transferOutcome, error) {
 	var firstBuf []byte
 	if !resumingAppend && spec.resume && spec.offset > 0 {
@@ -137,7 +130,7 @@ func streamSingleResponse(
 			if n > 0 {
 				firstBuf = append([]byte(nil), tmp[:n]...)
 			} else if rErr != nil {
-				if isContextCanceled(responseContext(resp), rErr) {
+				if isContextCanceled(ctx, rErr) {
 					return transferOutcome{}, context.Canceled
 				}
 				cause := "transfer_error"
@@ -177,7 +170,7 @@ func streamSingleResponse(
 		}
 		if rErr != nil {
 			if !errors.Is(rErr, io.EOF) {
-				if isContextCanceled(responseContext(resp), rErr) {
+				if isContextCanceled(ctx, rErr) {
 					bodyErr = context.Canceled
 				} else {
 					bodyErr = dlErr(spec.incompleteReason, "download_body", ClassifyNetError(rErr))
@@ -242,7 +235,7 @@ func tryParallelProbe(ctx context.Context, spec *transferSpec) (transferOutcome,
 			return transferOutcome{}, false, true, nil
 		}
 	case http.StatusOK:
-		out, sErr := stream200Response(resp, *spec)
+		out, sErr := stream200Response(ctx, resp, *spec)
 		return out, true, false, sErr
 	case http.StatusBadRequest, http.StatusNotImplemented:
 		return transferOutcome{}, false, true, nil
@@ -291,13 +284,13 @@ func executeTransfer(ctx context.Context, spec transferSpec) (transferOutcome, e
 				expectedBodyLen = &exact
 			}
 		}
-		return streamSingleResponse(resp, spec, true, spec.offset, fileTotal, expectedBodyLen)
+		return streamSingleResponse(ctx, resp, spec, true, spec.offset, fileTotal, expectedBodyLen)
 	}
 	if spec.resume && spec.offset > 0 && resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 		return handle416Response(resp, spec)
 	}
 	if resp.StatusCode == http.StatusOK {
-		return stream200Response(resp, spec)
+		return stream200Response(ctx, resp, spec)
 	}
 	return transferOutcome{}, dlErr(spec.incompleteReason, "download_open", ClassifyHTTPStatus(resp.StatusCode))
 }
