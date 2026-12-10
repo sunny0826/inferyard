@@ -1,6 +1,7 @@
 package scoring
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -41,16 +42,23 @@ func classHasASCIIEscape(cls string) bool {
 }
 
 type classAtom struct {
-	raw    string
-	r      rune
-	isChar bool
-	next   int
+	raw       string
+	r         rune
+	isChar    bool
+	shorthand bool
+	next      int
 }
 
 func readClassAtom(inner string, pos int) classAtom {
 	if inner[pos] == '\\' {
 		end := skipClassEscape(inner, pos)
 		raw := inner[pos:end]
+		if len(raw) == 2 {
+			switch raw[1] {
+			case 'd', 'D', 'w', 'W', 's', 'S':
+				return classAtom{raw: raw, shorthand: true, next: end}
+			}
+		}
 		if r, ok := decodeClassEscape(raw); ok {
 			return classAtom{raw: raw, r: r, isChar: true, next: end}
 		}
@@ -60,7 +68,7 @@ func readClassAtom(inner string, pos int) classAtom {
 	return classAtom{raw: inner[pos : pos+size], r: r, isChar: true, next: pos + size}
 }
 
-func safeClassAtomRaw(atom classAtom) string {
+func safeClassLiteralRaw(atom classAtom) string {
 	switch atom.raw {
 	case "-", "]", "[", "^":
 		return `\` + atom.raw
@@ -69,9 +77,24 @@ func safeClassAtomRaw(atom classAtom) string {
 	}
 }
 
-func translateCharClass(cls string, st regexFlagState) string {
+func safeClassRangeEndpointRaw(atom classAtom) string {
+	switch atom.r {
+	case '-':
+		return `\x2d`
+	case ']':
+		return `\x5d`
+	case '[':
+		return `\x5b`
+	case '^':
+		return `\x5e`
+	default:
+		return atom.raw
+	}
+}
+
+func translateCharClass(cls string, st regexFlagState) (string, error) {
 	if len(cls) < 2 || cls[len(cls)-1] != ']' {
-		return cls
+		return cls, nil
 	}
 	innerStart := 1
 	negated := false
@@ -91,20 +114,32 @@ func translateCharClass(cls string, st regexFlagState) string {
 		b.WriteByte('^')
 	}
 	for i := 0; i < len(inner); {
-		if inner[i] == '\\' && i+1 < len(inner) && st.ascii {
-			if repl, ok := asciiClassEscape(inner[i+1]); ok {
-				b.WriteString(repl)
-				i += 2
-				continue
-			}
-		}
 		lo := readClassAtom(inner, i)
+		if lo.shorthand {
+			if lo.next+1 < len(inner) && inner[lo.next] == '-' {
+				hi := readClassAtom(inner, lo.next+1)
+				return "", fmt.Errorf("bad character range %s-%s", lo.raw, hi.raw)
+			}
+			if st.ascii {
+				if repl, ok := asciiClassEscape(lo.raw[1]); ok {
+					b.WriteString(repl)
+					i = lo.next
+					continue
+				}
+			}
+			b.WriteString(lo.raw)
+			i = lo.next
+			continue
+		}
 		if lo.isChar && lo.next+1 < len(inner) && inner[lo.next] == '-' {
 			hi := readClassAtom(inner, lo.next+1)
+			if hi.shorthand {
+				return "", fmt.Errorf("bad character range %s-%s", lo.raw, hi.raw)
+			}
 			if hi.isChar {
-				b.WriteString(safeClassAtomRaw(lo))
+				b.WriteString(safeClassRangeEndpointRaw(lo))
 				b.WriteByte('-')
-				b.WriteString(safeClassAtomRaw(hi))
+				b.WriteString(safeClassRangeEndpointRaw(hi))
 				if st.ic {
 					if isolate {
 						b.WriteString(asciiCaseCounterpartRange(lo.r, hi.r))
@@ -116,7 +151,7 @@ func translateCharClass(cls string, st regexFlagState) string {
 				continue
 			}
 		}
-		b.WriteString(safeClassAtomRaw(lo))
+		b.WriteString(safeClassLiteralRaw(lo))
 		if st.ic && lo.isChar && lo.r < 0x80 {
 			if isolate {
 				if cp, ok := asciiCaseCounterpartByte(byte(lo.r)); ok {
@@ -132,7 +167,7 @@ func translateCharClass(cls string, st regexFlagState) string {
 	if isolate {
 		b.WriteByte(')')
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 func decodeHexUnicodeEscape(raw string) (rune, bool) {

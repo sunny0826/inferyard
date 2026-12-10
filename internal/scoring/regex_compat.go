@@ -24,7 +24,10 @@ type regexFlagState struct {
 
 // CompilePythonRegex compiles a Python re pattern with re.MULTILINE semantics under CGO_ENABLED=0.
 func CompilePythonRegex(pattern string) (*CompiledRegex, error) {
-	translated := translatePythonRegex(pattern)
+	translated, err := translatePythonRegex(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("compile regex %q: %w", pattern, err)
+	}
 	opts := regexp2.RegexOptions(regexp2.Multiline | regexp2.Unicode)
 	re, err := regexp2.Compile(translated, opts)
 	if err != nil {
@@ -41,7 +44,7 @@ func (c *CompiledRegex) MatchString(text string) (bool, error) {
 
 // translatePythonRegex aligns Python re constructs with regexp2 while keeping
 // regexp2's native (?i) intact for named groups, backreferences, and ASCII hex escapes.
-func translatePythonRegex(pat string) string {
+func translatePythonRegex(pat string) (string, error) {
 	var b strings.Builder
 	b.Grow(len(pat) + 32)
 	stack := []regexFlagState{{ic: false, ascii: false}}
@@ -56,7 +59,11 @@ func translatePythonRegex(pat string) string {
 		switch ch {
 		case '[':
 			end := scanCharClassEnd(pat, i)
-			b.WriteString(translateCharClass(pat[i:end], cur()))
+			cls, err := translateCharClass(pat[i:end], cur())
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(cls)
 			i = end
 		case '(':
 			i = emitParenConstruct(&b, pat, i, &stack)
@@ -70,7 +77,7 @@ func translatePythonRegex(pat string) string {
 			i = emitOutsideLiteral(&b, pat, i, cur())
 		}
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 func emitOutsideEscape(b *strings.Builder, pat string, i int, st regexFlagState) int {

@@ -162,6 +162,9 @@ func TestReviewRegressionsFloatOrderASCIIStructuredAndSVG(t *testing.T) {
 		{extraPat: `(?ai)300[a-z-0]`, replace: [2]string{"传感器报文", "传感器300-报文"}},
 		{extraPat: `(?ai)300[A-B-z]`, replace: [2]string{"传感器报文", "传感器300c报文"}},
 		{extraPat: `(?ai)300[\w-]`, replace: [2]string{"传感器报文", "传感器300-报文"}},
+		{extraPat: `300[--/]`, replace: [2]string{"传感器报文", "传感器300.报文"}},
+		{extraPat: `300[!--]`, replace: [2]string{"传感器报文", "传感器300+报文"}},
+		{extraPat: `(?ai)300[\--a]`, replace: [2]string{"传感器报文", "传感器300k报文"}},
 	} {
 		var item map[string]any
 		if err := json.Unmarshal(inst16Raw, &item); err != nil {
@@ -192,6 +195,12 @@ sys.stdout.write(json_bytes(score_case(d["case"], d["answer"], d["policy"])).dec
 		wantBytes := runPythonCLI(t, pyOne, pyReq)
 		if string(gotBytes) != string(wantBytes) {
 			t.Errorf("instruction-16 + %s mismatch:\nGO: %s\nPY: %s", probe.extraPat, gotBytes, wantBytes)
+		}
+	}
+
+	for _, badPat := range []string{`300[a-\d]`, `300[\w-0]`, `(?ai)300[a-\s]`} {
+		if _, err := CompilePythonRegex(badPat); err == nil {
+			t.Errorf("CompilePythonRegex(%q) unexpectedly succeeded; Python rejects shorthand range", badPat)
 		}
 	}
 
