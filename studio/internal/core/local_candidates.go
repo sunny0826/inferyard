@@ -4,7 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	iyconfig "inferyard/internal/config"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
 	"inferyard/studio/internal/inferyard"
 	"net"
 	"net/url"
@@ -144,6 +148,110 @@ func statPair(path string) (size, modTime int64, ok bool) {
 	return st.Size(), st.ModTime().UnixNano(), true
 }
 
+func statMatches(path string, wantSize, wantModTime int64) bool {
+	sz, mt, ok := statPair(path)
+	return ok && sz == wantSize && mt == wantModTime
+}
+
+func candidateDescribeCacheKey() string {
+	return "go|" + strings.TrimSpace(os.Getenv("INFERYARD_NODE_STATE_DIR"))
+}
+
+func isContextCancel(ctx context.Context, err error) bool {
+	return (ctx != nil && ctx.Err() != nil) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func candidateDescribeLimitationError(code, limitation string) *ApiError {
+	e := Err(code)
+	if trimmed := strings.TrimSpace(limitation); trimmed != "" {
+		e.Limitations = []string{trimmed}
+	}
+	return e
+}
+
+func classifyCandidateDescribeError(err error) *ApiError {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return Err("cancelled")
+	}
+	var ce *evidence.ContractError
+	if errors.As(err, &ce) {
+		e := Err("cli_blocked")
+		e.Limitations = []string{"invalid_input"}
+		e.Details = map[string]any{
+			"field":  sanitizeErrorDetail(ce.Field),
+			"reason": sanitizeErrorDetail(ce.Reason),
+			"detail": sanitizeErrorDetail(ce.Error()),
+		}
+		return e
+	}
+	var pe *evidence.PreflightError
+	if errors.As(err, &pe) {
+		return candidateDescribeLimitationError("cli_blocked", pe.Code)
+	}
+	var prep *iyconfig.PreparationError
+	if errors.As(err, &prep) {
+		code := "cli_blocked"
+		if prep.Code == 4 {
+			code = "cli_error"
+		}
+		return candidateDescribeLimitationError(code, prep.Reason)
+	}
+	var uf *evidence.UnsupportedFormatError
+	if errors.As(err, &uf) {
+		return candidateDescribeLimitationError("cli_blocked", "unsupported_format")
+	}
+	var ee *evidence.EvidenceError
+	if errors.As(err, &ee) {
+		return candidateDescribeLimitationError("cli_error", ee.Code)
+	}
+	return apiErrorWithDetail("cli_error", err.Error())
+}
+
+func parseDescribedCandidate(rawDesc map[string]any) (inferyard.CandidateDescription, *ApiError) {
+	envelope := map[string]any{
+		"command":      "config describe",
+		"status":       "prepared",
+		"completeness": "complete",
+		"run_id":       nil,
+		"evidence_dir": nil,
+		"limitations":  []any{},
+		"details":      rawDesc,
+	}
+	encoded, err := canonicaljson.MarshalCompact(envelope)
+	if err != nil {
+		return inferyard.CandidateDescription{}, Err("candidate_description_invalid")
+	}
+	parsed, err := inferyard.ParseCandidateDescription(encoded, 0)
+	if err != nil {
+		return inferyard.CandidateDescription{}, Err("candidate_description_invalid")
+	}
+	return parsed, nil
+}
+
+func (s *Service) lookupCachedCandidate(path string, u UserSettings) (inferyard.CandidateDescription, bool) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return inferyard.CandidateDescription{}, false
+	}
+	cliKey, instKey := candidateDescribeCacheKey(), installationsFingerprint(u.EngineInstallations)
+	s.caches.mu.Lock()
+	entry, ok := s.caches.candidates[path]
+	s.caches.mu.Unlock()
+	if !ok || entry.size != st.Size() || entry.modTime != st.ModTime().UnixNano() || entry.cliKey != cliKey || entry.installsKey != instKey {
+		return inferyard.CandidateDescription{}, false
+	}
+	if !statMatches(entry.enginePath, entry.engineSize, entry.engineMTime) || !statMatches(entry.modelPath, entry.modelSize, entry.modelMTime) {
+		return inferyard.CandidateDescription{}, false
+	}
+	return cloneCandidateDescription(entry.desc), true
+}
+
+func (s *Service) evictCachedCandidate(path string) {
+	s.caches.mu.Lock()
+	delete(s.caches.candidates, path)
+	s.caches.mu.Unlock()
+}
+
 func (s *Service) describeCandidate(ctx context.Context, candidate string, useCache bool) (inferyard.CandidateDescription, *ApiError) {
 	var result inferyard.CandidateDescription
 	path, failure := s.candidateFile(candidate)
@@ -151,46 +259,34 @@ func (s *Service) describeCandidate(ctx context.Context, candidate string, useCa
 		return result, failure
 	}
 	u := s.userSettings()
-	probe := s.probe(u)
-	if probe.Status != "ok" {
-		return result, cliProbeError(probe)
-	}
 	if useCache {
-		if st, err := os.Stat(path); err == nil {
-			cliKey, instKey := *probe.Path+"|"+str(probe.Version), installationsFingerprint(u.EngineInstallations)
-			s.caches.mu.Lock()
-			entry, ok := s.caches.candidates[path]
-			s.caches.mu.Unlock()
-			if ok && entry.size == st.Size() && entry.modTime == st.ModTime().UnixNano() && entry.cliKey == cliKey && entry.installsKey == instKey {
-				engSz, engMT, engOK := statPair(entry.enginePath)
-				modSz, modMT, modOK := statPair(entry.modelPath)
-				if engOK && modOK && engSz == entry.engineSize && engMT == entry.engineMTime && modSz == entry.modelSize && modMT == entry.modelMTime {
-					return cloneCandidateDescription(entry.desc), nil
-				}
-			}
+		if cached, ok := s.lookupCachedCandidate(path, u); ok {
+			return cached, nil
 		}
 	}
-	evict := func() {
-		s.caches.mu.Lock()
-		delete(s.caches.candidates, path)
-		s.caches.mu.Unlock()
+	if ctx == nil {
+		ctx = s.ctx
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	out, err := s.exec(ctx, *probe.Path, "config", "describe", "--candidate", path)
 	if ctx.Err() != nil {
 		return result, Err("cancelled")
 	}
-	if failure := exitError(out, err); failure != nil {
-		evict()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	rawDesc, err := iyconfig.DescribeCandidate(ctx, path, iyconfig.DescribeOptions{})
+	if isContextCancel(ctx, err) {
+		return result, Err("cancelled")
+	}
+	if err != nil {
+		s.evictCachedCandidate(path)
+		return result, classifyCandidateDescribeError(err)
+	}
+	parsed, failure := parseDescribedCandidate(rawDesc)
+	if failure != nil {
+		s.evictCachedCandidate(path)
 		return result, failure
 	}
-	if result, err = inferyard.ParseCandidateDescription(out.Stdout, out.ExitCode); err != nil {
-		evict()
-		return result, Err("candidate_description_invalid")
-	}
-	s.cacheCandidateDescription(path, probe, u, result)
-	return result, nil
+	s.cacheCandidateDescription(path, InferyardProbe{}, u, parsed)
+	return parsed, nil
 }
 
 func (s *Service) describeCandidateCached(ctx context.Context, candidate string) (inferyard.CandidateDescription, *ApiError) {
@@ -201,10 +297,7 @@ func (s *Service) DescribeCandidate(ctx context.Context, candidate string) (infe
 	return s.describeCandidate(ctx, candidate, false)
 }
 
-func (s *Service) cacheCandidateDescription(path string, probe InferyardProbe, u UserSettings, result inferyard.CandidateDescription) {
-	if probe.Path == nil {
-		return
-	}
+func (s *Service) cacheCandidateDescription(path string, _ InferyardProbe, u UserSettings, result inferyard.CandidateDescription) {
 	st, statErr := os.Stat(path)
 	if statErr != nil {
 		return
@@ -221,7 +314,7 @@ func (s *Service) cacheCandidateDescription(path string, probe InferyardProbe, u
 	}
 	stored := cachedCandidateDesc{
 		size: st.Size(), modTime: st.ModTime().UnixNano(),
-		cliKey: *probe.Path + "|" + str(probe.Version), installsKey: installationsFingerprint(u.EngineInstallations),
+		cliKey: candidateDescribeCacheKey(), installsKey: installationsFingerprint(u.EngineInstallations),
 		enginePath: engPath, engineSize: engSz, engineMTime: engMT,
 		modelPath: modPath, modelSize: modSz, modelMTime: modMT, desc: cloneCandidateDescription(result),
 	}

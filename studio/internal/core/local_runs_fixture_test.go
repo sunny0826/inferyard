@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	iyconfig "inferyard/internal/config"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -29,32 +31,176 @@ func runLocalQueueHelper(args []string) {
 	}
 }
 
+const localCandidateTOMLTemplate = `schema_version = 3
+definition = "local-engine-config.v1"
+
+[device]
+id = "FIXTURE-LOCAL-1"
+client_position = "same_host_native"
+
+[model]
+display_name = "Fixture Local Model"
+repo = "fixture/local"
+revision = "v1"
+kind = %q
+local_path = %q
+packing = "Q4_K_M"
+template_path = %q
+template_sha256 = %q
+
+[engine]
+adapter = "local_openai_v1"
+family = %q
+backend = %q
+installation_path = %q
+installation_sha256 = %q
+%sstartup_args = %s
+working_directory = %q
+served_model = "fixture-local"
+[engine.environment]
+
+[endpoint]
+url = %q
+server_pid = 1
+process_start_ticks = 1
+
+[bundle]
+path = %q
+version = "fixture-v1"
+
+[generation]
+temperature = 0
+max_tokens = 32
+reasoning_mode = "off"
+
+[conditions]
+context_size = 4096
+cache_policy = "unknown"
+ac_online = true
+profile = "balanced"
+governor = "unknown"
+epp = "unknown"
+model_loaded = true
+background_load = "idle"
+
+[safety]
+interval_seconds = 1.0
+check_environment = true
+
+[output]
+root = %q
+`
+
+type localQueueAssets struct {
+	workDir, exePath         string
+	modelPath, modelKind     string
+	backend                  string
+	templatePath, tplSHA     string
+	runtimePath, runtimeSHA  string
+	psConfigPath, psConfigSH string
+}
+
 type localQueueFixture struct {
 	s                                    *Service
 	mu                                   sync.Mutex
 	workspace, results, family, endpoint string
+	assets                               localQueueAssets
 	candidates                           []CandidateRun
 	bindPIDs                             []int64
-	describeCalls                        int
 	runBundles                           []string
 	failBundle                           string
 	blockRun                             bool
 	runStarted                           chan string
 }
 
+func writeCanonicalFixtureJSON(t *testing.T, path string, doc any) string {
+	t.Helper()
+	raw, err := canonicaljson.MarshalCompact(doc)
+	must(t, err)
+	mustWriteFile(t, path, raw, 0o600)
+	return evidence.SHA256Bytes(raw)
+}
+
+func prepareLocalQueueAssets(t *testing.T, workspace, family string) localQueueAssets {
+	t.Helper()
+	workDir := filepath.Join(workspace, "engine")
+	mustMkdir(t, workDir)
+	exePath := writeFakeEngineHelper(t, workDir)
+	exeID, err := iyconfig.HashFile(context.Background(), exePath, "")
+	must(t, err)
+
+	a := localQueueAssets{workDir: workDir, exePath: exePath, modelKind: "directory", backend: "metal"}
+	if family == "llama-cpp" || family == inferyard.PolystrataFamily {
+		a.modelKind, a.backend = "gguf", "cpu"
+		a.modelPath = filepath.Join(workspace, "model.gguf")
+		mustWriteFile(t, a.modelPath, []byte("fixture-gguf"), 0o600)
+	} else {
+		a.modelPath = filepath.Join(workspace, "model")
+		mustMkdir(t, a.modelPath)
+	}
+	a.templatePath = filepath.Join(workspace, "template.jinja")
+	tplBytes := []byte("{{ messages[0].content }}")
+	mustWriteFile(t, a.templatePath, tplBytes, 0o600)
+	a.tplSHA = evidence.SHA256Bytes(tplBytes)
+
+	if family == inferyard.PolystrataFamily {
+		mustWriteFile(t, filepath.Join(workDir, "serve", "server.py"), []byte("# server\n"), 0o600)
+		mustWriteFile(t, filepath.Join(workDir, "setup.py"), []byte("# setup\n"), 0o600)
+		mustWriteFile(t, filepath.Join(workDir, "engine", "strata"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+		a.psConfigPath = filepath.Join(workspace, "polystrata.json")
+		a.psConfigSH = writeCanonicalFixtureJSON(t, a.psConfigPath, map[string]any{
+			"args": []any{"--model", a.modelPath, "--max-context", "4096"},
+		})
+	}
+	a.runtimePath = filepath.Join(workspace, "installation.json")
+	a.runtimeSHA = writeCanonicalFixtureJSON(t, a.runtimePath, map[string]any{
+		"schema_version": int64(3),
+		"definition":     iyconfig.LocalRuntimeDefinition,
+		"installation": map[string]any{
+			"schema_version":    int64(3),
+			"definition":        iyconfig.LocalInstallationDefinition,
+			"family":            family,
+			"executable":        exePath,
+			"working_directory": workDir,
+			"runtime_roots":     []any{workDir},
+			"environment":       map[string]any{},
+		},
+		"python": nil,
+		"roots": []any{
+			map[string]any{
+				"path": exePath,
+				"entries": []any{
+					map[string]any{"path": filepath.Base(exePath), "sha256": exeID.SHA256, "size": exeID.Size, "symlink": nil},
+				},
+			},
+		},
+		"unresolved_libraries": []any{},
+	})
+	return a
+}
+
 func newLocalQueueFixture(t *testing.T, family string) *localQueueFixture {
 	t.Helper()
+	if _, _, err := iyconfig.CheckFamilyPlatform(family); err != nil {
+		t.Skipf("platform unsupported for local family %s: %v", family, err)
+	}
 	workspace, err := canonical(t.TempDir())
 	must(t, err)
 	f := &localQueueFixture{
 		workspace: workspace, results: filepath.Join(workspace, "results"),
 		family: family, endpoint: fmt.Sprintf("http://127.0.0.1:%d", freePort(t)),
+		assets:     prepareLocalQueueAssets(t, workspace, family),
 		runStarted: make(chan string, 8),
 	}
 	f.s = testService(t, f.execute)
 	f.s.settings.WorkspaceRoot = &f.workspace
 	f.s.engineTimeout = 3 * time.Second
 	for _, bundle := range []string{"zh-core", "zh-svg-pelican"} {
+		bundleID := bundle
+		if bundle == inferyard.DefaultBundleCore {
+			bundleID = "zh-core-v3"
+		}
+		writeTestV3Bundle(t, filepath.Join(workspace, "bundles", bundle+".json"), bundleID)
 		path := filepath.Join(workspace, "candidates", bundle, "candidate.toml")
 		must(t, f.writeConfig(path, bundle))
 		f.candidates = append(f.candidates, CandidateRun{CandidatePath: path, Bundle: bundle, Family: family})
@@ -74,53 +220,25 @@ func (f *localQueueFixture) writeConfig(path, bundle string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(bundlePath), 0o700); err != nil {
-		return err
-	}
-	bundleID := bundle
-	if bundle == inferyard.DefaultBundleCore {
-		bundleID = "zh-core-v3"
-	}
-	raw, _ := json.Marshal(map[string]string{"bundle_id": bundleID})
-	if err := os.WriteFile(bundlePath, raw, 0o600); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(fmt.Sprintf("[output]\nroot = %q\n[bundle]\npath = %q\n[endpoint]\nserver_pid = 1\nprocess_start_ticks = 1\n", f.results, bundlePath)), 0o600)
-}
-
-func (f *localQueueFixture) description() inferyard.Execution {
-	hash := strings.Repeat("a", 64)
 	port := strings.TrimPrefix(f.endpoint, "http://127.0.0.1:")
-	launch := map[string]any{
-		"kind": "direct_process", "argv": []string{os.Args[0], "local-queue-helper", "--host", "127.0.0.1", "--port", port},
-		"working_directory": f.workspace, "environment": map[string]string{}, "ownership": "operator",
+	startupArgs := []string{"local-queue-helper", "--host", "127.0.0.1", "--port", port}
+	psLines := ""
+	if f.assets.psConfigPath != "" {
+		psLines = fmt.Sprintf("polystrata_config_path = %q\npolystrata_config_sha256 = %q\n", f.assets.psConfigPath, f.assets.psConfigSH)
 	}
-	kind := "directory"
-	if f.family == "llama-cpp" || f.family == inferyard.PolystrataFamily {
-		kind = "gguf"
-	}
-	return cliJSONExec(0, "config describe", "prepared", "complete", nil, map[string]any{
-		"schema_version": 3, "definition": "local-engine-description.v2", "family": f.family, "model_requests_sent": 0, "bound": false,
-		"launch": launch, "assets": map[string]any{
-			"installation": map[string]any{"path": filepath.Join(f.workspace, "installation.json"), "sha256": hash, "declaration_sha256": hash},
-			"model":        map[string]any{"path": filepath.Join(f.workspace, "model"), "kind": kind},
-			"template":     map[string]any{"path": filepath.Join(f.workspace, "template.jinja"), "sha256": hash},
-		},
-		"endpoint": map[string]any{"url": f.endpoint, "server_pid": 1, "process_start_ticks": 1}, "conditions": map[string]any{"context_size": 4096},
-		"generation": map[string]any{"max_tokens": 32, "temperature": 0}, "safety": map[string]any{"interval_seconds": 1, "check_environment": true},
-		"effective_parameters": nil, "effective_template": nil, "effective_unknown_reason": "requires_live_engine_observation",
-	})
+	body := fmt.Sprintf(
+		localCandidateTOMLTemplate,
+		f.assets.modelKind, f.assets.modelPath, f.assets.templatePath, f.assets.tplSHA,
+		f.family, f.assets.backend, f.assets.runtimePath, f.assets.runtimeSHA,
+		psLines, formatTOMLStringSlice(startupArgs), f.assets.workDir,
+		f.endpoint, bundlePath, f.results,
+	)
+	return os.WriteFile(path, []byte(body), 0o600)
 }
 
 func (f *localQueueFixture) execute(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
 	if out, ok := cliVersionReply(args); ok {
 		return out, nil
-	}
-	if len(args) > 1 && args[0] == "config" && args[1] == "describe" {
-		f.mu.Lock()
-		f.describeCalls++
-		f.mu.Unlock()
-		return f.description(), nil
 	}
 	if len(args) > 1 && args[0] == "config" && args[1] == "bind" {
 		_, _, bundle, err := readConfig(argValue(args, "--candidate"))

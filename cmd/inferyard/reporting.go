@@ -1,10 +1,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"inferyard/internal/analysis"
@@ -36,12 +36,8 @@ func runVerify(args []string) int {
 	if target == "" {
 		return emitArgumentError("verify", "--path is required")
 	}
-	remaps, err := parseSourceRoots(sourceRoots)
-	if err != nil {
-		return emitArgumentError("verify", err.Error())
-	}
 	srcRun := canonicalPath(*sourceRun)
-	return dispatchVerify(target, srcRun, remaps)
+	return dispatchVerify(target, srcRun, []string(sourceRoots))
 }
 
 func parseSourceRoots(values []string) ([][2]string, error) {
@@ -59,72 +55,204 @@ func parseSourceRoots(values []string) ([][2]string, error) {
 	return out, nil
 }
 
-func dispatchVerify(target, sourceRun string, remaps [][2]string) int {
+var verifyMarkers = map[string][]string{
+	"overhead":          {"result.json"},
+	"repeat":            {"repetition-summary.json"},
+	"rescore":           {"rescore.json", "parent-analysis.json", "parent-lineage.json"},
+	"export":            {"export.json"},
+	"public":            {"candidate.json", "redactions.json", "REPRODUCE.md"},
+	"legacy-report":     {"index.json"},
+	"comparison":        {"comparison.json"},
+	"engine-comparison": {"engine-comparison.json"},
+	"extension":         {"packet.json"},
+}
+
+func readMarkerObject(root, name string) (map[string]any, error) {
+	path, err := evidence.LocalFile(root, name)
+	if err != nil {
+		return nil, err
+	}
+	val, err := evidence.ReadJSON(path)
+	if err != nil {
+		return nil, err
+	}
+	obj, ok := val.(map[string]any)
+	if !ok {
+		return nil, evidence.NewEvidenceError("invalid_artifact_marker")
+	}
+	return obj, nil
+}
+
+func identifyVerifyArtifact(target string) (map[string]bool, bool, error) {
 	info, err := os.Stat(target)
 	if err != nil {
-		return emitIOError("verify", err)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, evidence.NewEvidenceError("verify_requires_artifact_directory")
+		}
+		return nil, false, evidence.NewEvidenceError("unreadable_verify_artifact")
+	}
+	if info.Mode().IsRegular() {
+		return map[string]bool{"plan": true}, true, nil
 	}
 	if !info.IsDir() {
-		if filepath.Base(target) == "studio.json" {
-			return handleContractOrIOError("verify", evidence.NewEvidenceError("studio_report_not_verifiable"))
+		return nil, false, evidence.NewEvidenceError("verify_requires_artifact_directory")
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		return nil, false, evidence.NewEvidenceError("unreadable_verify_artifact")
+	}
+	names := make(map[string]bool, len(entries))
+	for _, ent := range entries {
+		names[ent.Name()] = true
+	}
+	if names["studio.json"] {
+		if len(names) != 1 {
+			return nil, false, evidence.NewEvidenceError("conflicting_verify_artifacts")
 		}
-		return emitBlocked("verify", "path", "unsupported verification target")
+		return map[string]bool{"studio-report": true}, false, nil
 	}
-	has := func(name string) bool {
-		st, statErr := os.Stat(filepath.Join(target, name))
-		return statErr == nil && !st.IsDir()
+	found := map[string]bool{}
+	for kind, markers := range verifyMarkers {
+		for _, m := range markers {
+			if names[m] {
+				found[kind] = true
+				break
+			}
+		}
 	}
-	if has("studio.json") {
-		return handleContractOrIOError("verify", evidence.NewEvidenceError("studio_report_not_verifiable"))
+	fit := names["checkpoint.json"]
+	var manifest map[string]any
+	if names["manifest.json"] {
+		manifest, err = readMarkerObject(target, "manifest.json")
+		if err != nil {
+			return nil, false, err
+		}
+		if def, _ := manifest["definition"].(string); strings.HasPrefix(def, "engine_fit_manifest.") {
+			fit = true
+		}
+		if _, ok := manifest["evidence_layout_version"]; ok {
+			found["run"] = true
+		}
 	}
-	if sourceRun != "" {
+	if names["inputs.json"] {
+		found["run"] = true
+	}
+	if names["run.json"] {
+		runDoc, err := readMarkerObject(target, "run.json")
+		if err != nil {
+			return nil, false, err
+		}
+		if kind, _ := runDoc["kind"].(string); strings.HasPrefix(kind, "extension_packet.") {
+			found["extension"] = true
+		} else if def, _ := runDoc["definition"].(string); strings.HasPrefix(def, "engine_fit_run.") {
+			fit = true
+		} else {
+			found["run"] = true
+		}
+	}
+	if fit {
+		if names["index.json"] {
+			return nil, false, evidence.NewEvidenceError("conflicting_verify_artifacts")
+		}
+		for k := range found {
+			if k != "comparison" {
+				return nil, false, evidence.NewEvidenceError("conflicting_verify_artifacts")
+			}
+		}
+		return map[string]bool{"engine-fit": true}, false, nil
+	}
+	if manifest != nil {
+		if policy, ok := manifest["policy"].(string); ok && strings.HasPrefix(policy, "public-summary.") {
+			found["public"] = true
+		}
+	}
+	if names["report.html"] && !found["extension"] && !found["engine-comparison"] {
+		found["legacy-report"] = true
+	}
+	if names["batch.json"] {
+		found["batch"] = true
+	}
+	if names["plan.json"] && !found["repeat"] && !found["extension"] && !found["run"] && !found["batch"] {
+		found["plan"] = true
+	}
+	if names["analysis.json"] && !found["rescore"] && !found["export"] {
+		return nil, false, evidence.NewEvidenceError("unsupported_verify_artifact")
+	}
+	if len(found) == 0 {
+		return nil, false, evidence.NewEvidenceError("unsupported_verify_artifact")
+	}
+	if len(found) > 1 && !(len(found) == 2 && found["comparison"] && found["legacy-report"]) {
+		return nil, false, evidence.NewEvidenceError("conflicting_verify_artifacts")
+	}
+	return found, false, nil
+}
+
+func acceptsSourceRoots(kinds map[string]bool) bool {
+	for k := range kinds {
+		if k == "legacy-report" && kinds["comparison"] {
+			continue
+		}
+		if k != "comparison" && k != "engine-comparison" {
+			return false
+		}
+	}
+	return len(kinds) > 0
+}
+
+func dispatchVerify(target, sourceRun string, rawSourceRoots []string) int {
+	kinds, isFile, err := identifyVerifyArtifact(target)
+	if err != nil {
+		return handleContractOrIOError("verify", err)
+	}
+	if !kinds["public"] && sourceRun != "" {
 		return emitBlocked("verify", "verify.source_run", "only public artifacts accept source run")
 	}
-	if len(remaps) > 0 {
+	if len(rawSourceRoots) > 0 && !acceptsSourceRoots(kinds) {
 		return emitBlocked("verify", "verify.source_root", "only comparison/engine-comparison accept source roots")
 	}
-	if has("rescore.json") {
+	remaps, err := parseSourceRoots(rawSourceRoots)
+	if err != nil {
+		return emitBlocked("verify", "source_root", err.Error())
+	}
+	switch {
+	case kinds["studio-report"]:
+		return handleVerifyError(evidence.NewEvidenceError("studio_report_not_verifiable"), len(remaps) > 0)
+	case kinds["plan"]:
+		return verifyPlanTarget(target, isFile)
+	case kinds["batch"]:
+		return verifyBatchTarget(target)
+	case kinds["run"]:
+		res, vErr := analysis.VerifyRun(target)
+		if vErr != nil {
+			return handleVerifyError(vErr, len(remaps) > 0)
+		}
+		return emitResult(res.ExitCode, commandResult{
+			Command: "verify", Status: res.Status, Completeness: res.Completeness,
+			Limitations: res.Limitations, Details: res.Details,
+		})
+	case kinds["rescore"]:
 		details, vErr := reporting.VerifyRescore(target, sourceRun, remaps)
 		if vErr != nil {
-			return handleContractOrIOError("verify", vErr)
+			return handleVerifyError(vErr, len(remaps) > 0)
 		}
 		details["artifact_type"] = "rescore"
 		return emitOK("verify", "verified", details)
-	}
-	if has("export.json") {
+	case kinds["export"]:
 		details, vErr := reporting.VerifyExport(target, sourceRun, remaps)
 		if vErr != nil {
-			return handleContractOrIOError("verify", vErr)
+			return handleVerifyError(vErr, len(remaps) > 0)
 		}
 		details["artifact_type"] = "export"
 		return emitOK("verify", "verified", details)
-	}
-	isRun, invErr := evidence.HasRunInventory(target)
-	if invErr != nil {
-		return handleContractOrIOError("verify", invErr)
-	}
-	if isRun {
-		res, vErr := analysis.VerifyRun(target)
-		if vErr != nil {
-			return handleContractOrIOError("verify", vErr)
-		}
-		return emitResult(res.ExitCode, commandResult{
-			Command:      "verify",
-			Status:       res.Status,
-			Completeness: res.Completeness,
-			Limitations:  res.Limitations,
-			Details:      res.Details,
-		})
-	}
-	if has("index.json") || has("report.html") {
-		return handleContractOrIOError("verify", &evidence.UnsupportedFormatError{
-			Artifact:          "report",
-			SavedVersion:      "legacy",
+	case kinds["legacy-report"] && !kinds["comparison"]:
+		return handleVerifyError(&evidence.UnsupportedFormatError{
+			Artifact: "report", SavedVersion: "legacy",
 			SupportedVersions: []int{evidence.SchemaVersion},
 			Message:           "legacy presentation artifact is unsupported",
-		})
+		}, false)
+	default:
+		return handleVerifyError(evidence.NewEvidenceError("unsupported_verify_artifact"), false)
 	}
-	return emitBlocked("verify", "path", "unrecognized artifact directory")
 }
 
 func runReport(args []string) int {

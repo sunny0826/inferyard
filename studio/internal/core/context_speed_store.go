@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"inferyard/internal/analysis"
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	"inferyard/studio/internal/inferyard"
 	"os"
@@ -268,6 +271,8 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 	return rows, nil
 }
 
+const contextSpeedCacheKey = "go"
+
 func (s *Service) ReadContextSpeed(ctx context.Context, id string) (inferyard.ContextSpeedResult, *ApiError) {
 	rows, e := s.ContextSpeedHistory()
 	if e != nil {
@@ -280,17 +285,15 @@ func (s *Service) ReadContextSpeed(ctx context.Context, id string) (inferyard.Co
 		if !terminal(t.State) {
 			return inferyard.ContextSpeedResult{}, Conflict("run_active")
 		}
-		p := s.probe(s.userSettings())
-		if p.Status != "ok" {
-			return inferyard.ContextSpeedResult{}, cliProbeError(p)
-		}
-		return s.readContextSpeed(ctx, *p.Path, t.ContextSpeed)
+		return s.readContextSpeed(ctx, "", t.ContextSpeed)
 	}
 	return inferyard.ContextSpeedResult{}, Err("not_found")
 }
 
-func (s *Service) readContextSpeed(ctx context.Context, binary string, task *ContextSpeedTask) (inferyard.ContextSpeedResult, *ApiError) {
-	fail := func(code string) (inferyard.ContextSpeedResult, *ApiError) { return inferyard.ContextSpeedResult{}, Err(code) }
+func (s *Service) readContextSpeed(ctx context.Context, _ string, task *ContextSpeedTask) (inferyard.ContextSpeedResult, *ApiError) {
+	fail := func(code string) (inferyard.ContextSpeedResult, *ApiError) {
+		return inferyard.ContextSpeedResult{}, Err(code)
+	}
 	if task == nil || task.Batch == nil {
 		return fail("batch_not_created")
 	}
@@ -302,61 +305,92 @@ func (s *Service) readContextSpeed(ctx context.Context, binary string, task *Con
 	if err != nil {
 		return fail("output_root_outside_results")
 	}
+	if ctx.Err() != nil {
+		return fail("cancelled")
+	}
 	planSHA := ""
 	if task.Plan != nil {
 		planSHA = task.Plan.SHA256
 	}
-	if cached, ok := s.cachedSpeedResultGet(path, binary, planSHA); ok {
+	if cached, ok := s.cachedSpeedResultGet(path, contextSpeedCacheKey, planSHA); ok {
 		return cached, nil
 	}
-	out, err := s.exec(ctx, binary, "speed-results", "--batch", path)
-	if ctx.Err() != nil || out.ExitCode == 130 {
+	execRes, err := analysis.ExecuteContextSpeed(ctx, path)
+	if isContextCancelled(ctx, err) {
 		return fail("cancelled")
 	}
 	if err != nil {
 		return fail("cli_error")
 	}
-	r, err := inferyard.ParseContextSpeed(out.Stdout, out.ExitCode)
+	return s.parseAndCacheContextSpeed(execRes, *results, path, planSHA, task)
+}
+
+func isContextCancelled(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func (s *Service) parseAndCacheContextSpeed(
+	execRes analysis.ContextSpeedExecution, resultsRoot, path, planSHA string, task *ContextSpeedTask,
+) (inferyard.ContextSpeedResult, *ApiError) {
+	fail := func(code string) (inferyard.ContextSpeedResult, *ApiError) {
+		return inferyard.ContextSpeedResult{}, Err(code)
+	}
+	raw, err := canonicaljson.MarshalCompact(execRes.CommandPayload())
+	if err != nil {
+		return fail("context_speed_invalid_response")
+	}
+	r, err := inferyard.ParseContextSpeed(raw, execRes.ExitCode)
 	if err != nil {
 		return fail("context_speed_invalid_response")
 	}
 	if r.ReadError != nil {
-		code := "cli_error"
-		if out.ExitCode == 2 {
-			code = "cli_blocked"
-		}
-		e := Err(code)
-		if fixedReason.MatchString(r.ReadError.Code) {
-			e.Limitations = []string{r.ReadError.Code}
-		}
-		return inferyard.ContextSpeedResult{}, e
+		return inferyard.ContextSpeedResult{}, contextSpeedReadError(execRes.ExitCode, r.ReadError.Code)
 	}
-	envelope, err := inferyard.Parse(out.Stdout)
+	envelope, err := inferyard.Parse(raw)
 	if err != nil || envelope.EvidenceDir == nil {
 		return fail("context_speed_invalid_response")
 	}
-	if returned, err := Resolve(*results, *envelope.EvidenceDir); err != nil || returned != path {
-		return fail("batch_identity_mismatch")
+	if bindErr := validateContextSpeedBindings(resultsRoot, path, *envelope.EvidenceDir, task, r); bindErr != nil {
+		return inferyard.ContextSpeedResult{}, bindErr
+	}
+	if execRes.ExitCode == 0 && envelope.Status == "finished" && envelope.Completeness == "complete" {
+		s.cachedSpeedResultPut(path, contextSpeedCacheKey, planSHA, r)
+	}
+	return r, nil
+}
+
+func contextSpeedReadError(exitCode int, reason string) *ApiError {
+	code := "cli_error"
+	if exitCode == 2 {
+		code = "cli_blocked"
+	}
+	e := Err(code)
+	if fixedReason.MatchString(reason) {
+		e.Limitations = []string{reason}
+	}
+	return e
+}
+
+func validateContextSpeedBindings(resultsRoot, path, evidenceDir string, task *ContextSpeedTask, r inferyard.ContextSpeedResult) *ApiError {
+	if returned, err := Resolve(resultsRoot, evidenceDir); err != nil || returned != path {
+		return Err("batch_identity_mismatch")
 	}
 	if task.Plan != nil {
 		if r.Source.PlanSHA256 != task.Plan.SHA256 || len(task.Plan.TrialIDs) != 5 {
-			return fail("plan_identity_mismatch")
+			return Err("plan_identity_mismatch")
 		}
 		for i, sample := range r.Samples {
 			if sample.TrialID != task.Plan.TrialIDs[i] {
-				return fail("trial_identity_mismatch")
+				return Err("trial_identity_mismatch")
 			}
 		}
 	}
 	for _, sample := range r.Samples {
 		if sample.Run != nil {
 			if _, err := Resolve(path, filepath.Join(path, filepath.FromSlash(sample.Run.Path))); err != nil {
-				return fail("run_identity_mismatch")
+				return Err("run_identity_mismatch")
 			}
 		}
 	}
-	if out.ExitCode == 0 && envelope.Status == "finished" && envelope.Completeness == "complete" {
-		s.cachedSpeedResultPut(path, binary, planSHA, r)
-	}
-	return r, nil
+	return nil
 }

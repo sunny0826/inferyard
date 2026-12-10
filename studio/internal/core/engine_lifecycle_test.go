@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"inferyard/studio/internal/core/proctree"
@@ -51,9 +50,6 @@ func TestOrderedShutdownDrainsRealRunBeforeEngine(t *testing.T) {
 	s.setExec(func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
-		}
-		if out, ok := engineFixtureDescription(args); ok {
-			return out, nil
 		}
 		return (inferyard.Client{Path: path}).Exec(ctx, args...)
 	})
@@ -141,15 +137,15 @@ func TestBindingRecoveryAcrossRestartAndCrash(t *testing.T) {
 
 func TestStartValidationRejectsBeforeLaunch(t *testing.T) {
 	for _, tc := range []struct {
-		name, path, code string
-		args             []string
+		name, path, code, startupCode string
+		args                          []string
 	}{
-		{"wildcard", "", "engine_host_not_loopback", []string{"--host", "0.0.0.0", "--port", "48857"}},
-		{"inline", "", "engine_host_not_loopback", []string{"--host=192.168.1.1", "--port=48857"}},
-		{"credential", "", "engine_credentials_forbidden", []string{"--host", "127.0.0.1", "--port", "48857", "--api-key=secret"}},
-		{"token", "", "engine_credentials_forbidden", []string{"--host", "127.0.0.1", "--port", "48857", "sk-secret"}},
-		{"missing", "/missing/engine", "engine_not_executable", []string{"--host", "127.0.0.1", "--port", "48857"}},
-		{"permission", "non-executable", "engine_not_executable", []string{"--host", "127.0.0.1", "--port", "48857"}},
+		{"wildcard", "", "engine_host_not_loopback", "", []string{"--host", "0.0.0.0", "--port", "48857"}},
+		{"inline", "", "engine_host_not_loopback", "", []string{"--host=192.168.1.1", "--port=48857"}},
+		{"credential", "", "cli_blocked", "engine_credentials_forbidden", []string{"--host", "127.0.0.1", "--port", "48857", "--api-key=secret"}},
+		{"token", "", "cli_blocked", "engine_credentials_forbidden", []string{"--host", "127.0.0.1", "--port", "48857", "sk-secret"}},
+		{"missing", "/missing/engine", "engine_not_executable", "", []string{"--host", "127.0.0.1", "--port", "48857"}},
+		{"permission", "non-executable", "engine_not_executable", "", []string{"--host", "127.0.0.1", "--port", "48857"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			workspace, candidate := engineWorkspace(t, freePort(t))
@@ -160,11 +156,16 @@ func TestStartValidationRejectsBeforeLaunch(t *testing.T) {
 			} else if tc.path != "" {
 				path = tc.path
 			}
-			args, _ := json.Marshal(tc.args)
-			mustWriteFile(t, filepath.Join(candidate, "candidate.toml"), []byte(fmt.Sprintf("[engine]\nbinary_path = %q\nstartup_args = %s\n", path, args)), 0600)
+			writeLegacyCandidateConfig(t, candidate, path, tc.args)
 			s := engineService(t, workspace)
-			if _, e := s.StartEngine(candidate); e == nil || e.Code != tc.code || strings.Contains(e.Message, "secret") {
+			_, e := s.StartEngine(candidate)
+			if e == nil || e.Code != tc.code || strings.Contains(e.Message, "secret") || strings.Contains(fmt.Sprint(e.Details), "secret") {
 				t.Fatalf("%+v", e)
+			}
+			if tc.startupCode != "" {
+				if _, _, se := validateStartup(Startup{Path: path, Args: tc.args}); se == nil || se.Code != tc.startupCode {
+					t.Fatalf("validateStartup=%+v, want %s", se, tc.startupCode)
+				}
 			}
 			if s.engine != nil {
 				t.Fatal("started rejected engine")

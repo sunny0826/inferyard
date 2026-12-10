@@ -1,9 +1,9 @@
-"""Score a hosted OpenAI-compatible chat model on a benchmark bundle with the real scorer.
+"""Score a hosted OpenAI-compatible chat model on a benchmark bundle with the real Go scorer.
 
-Quick cross-model comparison only: answers are NOT sealed evidence. Run from ``cli/``:
+Quick cross-model comparison only: answers are NOT sealed evidence. Run directly from repo root:
 
     export MY_KEY=...   # the key is read from this env var, never from argv
-    mise exec -- uv run --frozen python ../tools/api_bench.py \
+    python3 tools/api_bench.py \
         --base-url https://api.example.com/v1 --model some-model --api-key-env MY_KEY
 """
 
@@ -13,6 +13,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -20,12 +22,13 @@ import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
-from inferyard.analysis.scoring import score_case
-from inferyard.bundles.registry import bundle_bytes, catalog_entry
+Json = Any
+Obj = dict[str, Any]
 
-type Json = str | int | float | bool | None | list[Json] | dict[str, Json]
-type Obj = dict[str, Json]
+REPO_ROOT = Path(__file__).resolve().parent.parent
+BENCHMARKS_DIR = REPO_ROOT / "benchmarks"
 
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -49,9 +52,38 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def catalog_entries() -> list[Obj]:
+    doc = json.loads((BENCHMARKS_DIR / "catalog.json").read_text(encoding="utf-8"))
+    return [entry for entry in doc.get("bundles", []) if isinstance(entry, dict)]
+
+
+def catalog_entry(name_or_id: str) -> Obj | None:
+    entries = catalog_entries()
+    for entry in entries:
+        if entry.get("name") == name_or_id:
+            return entry
+    for entry in entries:
+        rel = entry.get("file")
+        if not isinstance(rel, str):
+            continue
+        bundle_path = BENCHMARKS_DIR / rel
+        if not bundle_path.is_file():
+            continue
+        doc = json.loads(bundle_path.read_text(encoding="utf-8"))
+        if isinstance(doc, dict) and doc.get("bundle_id") == name_or_id:
+            return entry
+    return None
+
+
 def load_bundle(name: str) -> Obj:
     path = Path(name)
-    raw = path.read_bytes() if path.suffix == ".json" and path.exists() else bundle_bytes(name)
+    if path.suffix == ".json" and path.exists():
+        raw = path.read_bytes()
+    else:
+        entry = catalog_entry(name)
+        if entry is None:
+            raise FileNotFoundError(f"unknown bundle: {name}")
+        raw = (BENCHMARKS_DIR / str(entry["file"])).read_bytes()
     bundle: Obj = json.loads(raw.decode("utf-8"))
     return bundle
 
@@ -65,7 +97,54 @@ def token_budget(args: argparse.Namespace) -> int:
     hints = hints if isinstance(hints, dict) else {}
     key = "reasoning_max_tokens" if args.reasoning else "default_max_tokens"
     value = hints.get(key)
-    return int(value) if isinstance(value, int) else 1024
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else 1024
+
+
+def _bundle_arg(bundle_spec: str) -> str:
+    path = Path(bundle_spec)
+    if path.suffix == ".json" and path.exists():
+        return str(path.resolve())
+    return bundle_spec
+
+
+def _scorer_command(bundle_spec: str) -> tuple[list[str], Path | None, dict[str, str] | None]:
+    tail = ["_internal", "score-jsonl", "--bundle", _bundle_arg(bundle_spec)]
+    override = os.environ.get("INFERYARD_BIN", "").strip()
+    if override:
+        return [override, *tail], None, None
+    if (REPO_ROOT / "go.mod").is_file():
+        env = {**os.environ, "CGO_ENABLED": "0"}
+        if shutil.which("go"):
+            return ["go", "run", "./cmd/inferyard", *tail], REPO_ROOT, env
+        if shutil.which("mise"):
+            return ["mise", "exec", "--", "go", "run", "./cmd/inferyard", *tail], REPO_ROOT, env
+    if found := shutil.which("inferyard"):
+        return [found, *tail], None, None
+    raise RuntimeError("cannot find Go toolchain or inferyard binary; set INFERYARD_BIN")
+
+
+def score_batch(bundle_spec: str, items: list[Obj]) -> list[Obj]:
+    if not items:
+        return []
+    cmd, cwd, env = _scorer_command(bundle_spec)
+    payload = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in items)
+    proc = subprocess.run(
+        cmd,
+        input=payload,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        cwd=cwd,
+        env=env,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        raise RuntimeError(f"scorer failed (exit {proc.returncode}): {detail}")
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    if len(lines) != len(items):
+        raise RuntimeError(f"scorer returned {len(lines)} lines for {len(items)} items")
+    return [json.loads(line) for line in lines]
 
 
 def request_once(args: argparse.Namespace, key: str, prompt: str, budget: int) -> tuple[str, str | None]:
@@ -107,17 +186,48 @@ def ask(args: argparse.Namespace, key: str, prompt: str, budget: int) -> tuple[s
     return "", None, error
 
 
-def run_case(args: argparse.Namespace, key: str, bundle: Obj, case: Obj, budget: int) -> Obj:
-    policy = bundle["answer_policy"]
+def fetch_case(
+    args: argparse.Namespace, key: str, case: Obj, budget: int
+) -> tuple[Obj, str, str | None, str | None]:
     answer, finish, error = ask(args, key, str(case["prompt"]), budget)
-    if error is not None:
-        return {"case_id": case["case_id"], "category": case["category"], "answer": "", "error": error, "state": "error"}
-    score = score_case(case, answer, policy, finish_reason=finish)
-    failed = [r["rule"] for r in score["rule_results"] if not r["passed"]]
-    return {
-        "case_id": case["case_id"], "category": case["category"], "answer": answer,
-        "finish_reason": finish, "state": score["quality_state"], "failed_rules": failed,
-    }
+    return case, answer, finish, error
+
+
+def score_responses(
+    bundle_spec: str, fetched: list[tuple[Obj, str, str | None, str | None]]
+) -> list[Obj]:
+    to_score: list[Obj] = [
+        {"case_id": str(case["case_id"]), "answer": answer, "finish_reason": finish}
+        for case, answer, finish, error in fetched
+        if error is None
+    ]
+    scored_iter = iter(score_batch(bundle_spec, to_score))
+    rows: list[Obj] = []
+    for case, answer, finish, error in fetched:
+        if error is not None:
+            rows.append(
+                {
+                    "case_id": case["case_id"],
+                    "category": case["category"],
+                    "answer": "",
+                    "error": error,
+                    "state": "error",
+                }
+            )
+            continue
+        score = next(scored_iter)
+        failed = [r["rule"] for r in score["rule_results"] if not r["passed"]]
+        rows.append(
+            {
+                "case_id": case["case_id"],
+                "category": case["category"],
+                "answer": answer,
+                "finish_reason": finish,
+                "state": score["quality_state"],
+                "failed_rules": failed,
+            }
+        )
+    return rows
 
 
 def summarize(rows: list[Obj]) -> None:
@@ -130,7 +240,8 @@ def summarize(rows: list[Obj]) -> None:
         total += passed
         print(f"{cat:<16}{passed:>3} / {len(by_cat[cat])}")
     errors = sum(1 for r in rows if r["state"] == "error")
-    print(f"{'TOTAL':<16}{total:>3} / {len(rows)}  ({total / len(rows):.1%}); request errors: {errors}")
+    pct = (total / len(rows)) if rows else 0.0
+    print(f"{'TOTAL':<16}{total:>3} / {len(rows)}  ({pct:.1%}); request errors: {errors}")
     for row in rows:
         if row["state"] != "pass":
             detail = row.get("error") or ",".join(map(str, row.get("failed_rules") or []))[:80]
@@ -149,7 +260,8 @@ def main(argv: list[str]) -> int:
     budget = token_budget(args)
     print(f"model={args.model} bundle={bundle.get('bundle_id')} cases={len(cases)} max_tokens={budget}", file=sys.stderr)
     with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
-        rows = list(pool.map(lambda c: run_case(args, key, bundle, c, budget), cases))
+        fetched = list(pool.map(lambda c: fetch_case(args, key, c, budget), cases))
+    rows = score_responses(args.bundle, fetched)
     summarize(rows)
     if args.out:
         args.out.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")

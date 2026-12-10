@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"inferyard/studio/internal/inferyard"
 	"io"
 	"net"
@@ -88,14 +89,132 @@ func runEngineHelper(args []string) {
 	os.Exit(1)
 }
 
+func writeTestV3Bundle(t *testing.T, path, bundleID string) {
+	t.Helper()
+	doc := map[string]any{
+		"schema_version": 3,
+		"bundle_id":      bundleID,
+		"version":        "fixture-v1",
+		"language":       "zh-CN",
+		"license_note":   "Original synthetic test fixture.",
+		"review_records": []any{},
+		"answer_policy": map[string]any{
+			"instruction_newlines":  "crlf_to_lf",
+			"strip_line_edges":      true,
+			"ignore_empty_lines":    true,
+			"unicode_normalization": "none",
+			"reasoning":             "separate_channel_excluded_content_unchanged",
+		},
+		"cases": []any{
+			map[string]any{
+				"case_id":          "instruction-01",
+				"category":         "instruction",
+				"prompt":           "只回答：北京",
+				"reference_answer": "北京",
+				"rules": map[string]any{
+					"literal_contains":    []string{"北京"},
+					"literal_forbidden":   []string{"上海"},
+					"nonempty_line_count": 1,
+				},
+			},
+		},
+		"task_protocol": "quality",
+	}
+	raw, err := json.Marshal(doc)
+	must(t, err)
+	mustWriteFile(t, path, raw, 0o600)
+}
+
+func formatTOMLStringSlice(items []string) string {
+	quoted := make([]string, len(items))
+	for i, s := range items {
+		quoted[i] = strconv.Quote(s)
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
+const legacyCandidateTOMLTemplate = `schema_version = 3
+[device]
+id = "FIXTURE-LOCAL-001"
+client_position = "same_host_native"
+
+[model]
+display_name = "Fixture synthetic model"
+repo = "fixture/local"
+revision = "fixture-v1"
+local_path = "fixture.gguf"
+packing = "Q4_K_M"
+template_path = "fixture.jinja"
+template_sha256 = %q
+
+[engine]
+adapter = "prism_llama_server_v1"
+release = "fixture"
+binary_path = %q
+binary_sha256 = %q
+runtime_library_manifest = "fixture-libraries.json"
+startup_args = %s
+backend = "cpu"
+
+[endpoint]
+url = "http://127.0.0.1:%d"
+server_pid = 12345
+process_start_ticks = 67890
+
+[bundle]
+path = %q
+version = "fixture-v1"
+
+[generation]
+temperature = 0.0
+top_p = 1.0
+top_k = 0
+min_p = 0.0
+presence_penalty = 0.0
+repeat_penalty = 1.0
+seed = 42
+seed_support = "unknown"
+max_tokens = 32
+reasoning_mode = "off"
+stop = []
+
+[conditions]
+context_size = 4096
+threads = 4
+threads_batch = 4
+slots = 1
+cache_policy = "unknown"
+ac_online = true
+profile = "balanced"
+governor = "unknown"
+epp = "unknown"
+model_loaded = false
+background_load = "idle"
+
+[output]
+root = "results"
+`
+
+func writeLegacyCandidateConfig(t *testing.T, candidateDir, binaryPath string, startupArgs []string) {
+	t.Helper()
+	bundlePath := filepath.Join(candidateDir, "fixture-bundle.json")
+	writeTestV3Bundle(t, bundlePath, "fixture-core")
+	hash := strings.Repeat("a", 64)
+	_, port := startupAddress(startupArgs)
+	if port <= 0 {
+		port = 8080
+	}
+	toml := fmt.Sprintf(legacyCandidateTOMLTemplate, hash, binaryPath, hash, formatTOMLStringSlice(startupArgs), port, bundlePath)
+	mustWriteFile(t, filepath.Join(candidateDir, "candidate.toml"), []byte(toml), 0o600)
+}
+
 func engineWorkspace(t *testing.T, port int) (root, candidate string) {
 	t.Helper()
 	root = t.TempDir()
 	candidate = filepath.Join(root, "candidates", "c1")
 	binary, err := os.Executable()
 	must(t, err)
-	toml := "[engine]\nbinary_path = " + strconv.Quote(binary) + "\nstartup_args = [\"--port\", \"" + strconv.Itoa(port) + "\", \"--host\", \"127.0.0.1\"]\n"
-	mustWriteFile(t, filepath.Join(candidate, "candidate.toml"), []byte(toml), 0o600)
+	writeLegacyCandidateConfig(t, candidate, binary, []string{"--port", strconv.Itoa(port), "--host", "127.0.0.1"})
 	return root, candidate
 }
 
@@ -110,9 +229,6 @@ func engineServiceCtx(t *testing.T, ctx context.Context, workspace string) *Serv
 	mustWriteFile(t, settings, []byte(`{"workspace_root": `+strconv.Quote(workspace)+`}`), 0o600)
 	s, err := New(ctx, Options{SettingsPath: settings, EngineStartTimeout: 3 * time.Second, Execute: func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
 		if out, ok := cliVersionReply(args); ok {
-			return out, nil
-		}
-		if out, ok := engineFixtureDescription(args); ok {
 			return out, nil
 		}
 		return (inferyard.Client{Path: path}).Exec(ctx, args...)
@@ -191,34 +307,4 @@ func requireSymlink(t *testing.T, oldname, newname string) {
 		}
 		t.Fatal(err)
 	}
-}
-
-func engineFixtureDescription(args []string) (inferyard.Execution, bool) {
-	if len(args) != 4 || args[0] != "config" || args[1] != "describe" || args[2] != "--candidate" {
-		return inferyard.Execution{}, false
-	}
-	raw, err := os.ReadFile(args[3])
-	if err != nil {
-		return inferyard.Execution{ExitCode: 2}, true
-	}
-	var binary string
-	var argv []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		if k, v, ok := strings.Cut(line, "="); ok {
-			switch strings.TrimSpace(k) {
-			case "binary_path":
-				binary, _ = strconv.Unquote(strings.TrimSpace(v))
-			case "startup_args":
-				_ = json.Unmarshal([]byte(strings.TrimSpace(v)), &argv)
-			}
-		}
-	}
-	hash := strings.Repeat("a", 64)
-	details := map[string]any{
-		"schema_version": 3, "definition": "engine-description.v1", "adapter": "llama_cpp_b11146_v1", "model_requests_sent": 0,
-		"launch":   map[string]any{"kind": "direct_process", "argv": append([]string{binary}, argv...), "working_directory": nil, "environment": nil, "ownership": "operator"},
-		"assets":   map[string]any{"engine": map[string]any{"path": binary, "sha256": hash}, "model": map[string]any{"path": "/fixture/model.gguf", "kind": "gguf"}, "template": map[string]any{"path": "/fixture/template.jinja", "sha256": hash}},
-		"endpoint": map[string]any{"url": "http://127.0.0.1:8080", "server_pid": 1, "process_start_ticks": 1}, "conditions": map[string]any{"context_size": 4096}, "generation": map[string]any{"max_tokens": 32, "temperature": 0},
-	}
-	return cliJSONExec(0, "config describe", "prepared", "complete", nil, details), true
 }
