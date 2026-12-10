@@ -345,7 +345,7 @@ def resolve_model_url(
     url: str, *, kind: str = "auto", token_env: str | None = None,
     timeout_seconds: int | float = 30, proxy_origin: str | None = None,
     client: httpx.Client | None = None,
-) -> dict:
+) -> JSONRecord:
     """Resolve one HF/ModelScope GGUF or directory URL to a pinned commit revision."""
     parsed = parse_resolvable_source(url, kind=kind)
     validate_proxy_origin(proxy_origin)

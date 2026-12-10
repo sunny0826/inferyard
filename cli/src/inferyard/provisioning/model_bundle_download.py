@@ -160,7 +160,21 @@ def _bundle_response(out_path: Path, model_path: Path, kind: str, total_bytes: i
     }
 
 
-def _run_bundle(host: str, out, token: str | None, **opts):
+from collections.abc import Callable
+
+type _BundleOption = (
+    Callable[[int | float], httpx.Timeout]
+    | Callable[[httpx.Client, Path, ProgressEmitter], JSONRecord]
+    | httpx.Client
+    | int
+    | float
+    | bool
+    | str
+    | None
+)
+
+
+def _run_bundle(host: str, out: str | Path, token: str | None, **opts: _BundleOption) -> JSONRecord:
     from inferyard.provisioning.model_source import hf_endpoint_base
 
     validate_proxy_origin(opts["proxy_origin"])

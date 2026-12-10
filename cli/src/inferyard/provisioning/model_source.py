@@ -5,7 +5,7 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from urllib.parse import quote, unquote, urlencode, urlsplit
+from urllib.parse import SplitResult, quote, unquote, urlencode, urlsplit
 
 from inferyard.platforms.asset_scan import parse_gguf_shard_filename
 from inferyard.provisioning.preparation_io import failure_details, PreparationError, read_json
@@ -25,7 +25,7 @@ MISMATCH = "model_source_metadata_mismatch"
 BUDGET_KEYS = frozenset({"total_seconds", "read_seconds", "cleanup_seconds", "max_bytes"})
 
 
-def _has_valid_port(parsed) -> bool:
+def _has_valid_port(parsed: SplitResult) -> bool:
     try:
         _ = parsed.port
     except ValueError:
@@ -33,7 +33,7 @@ def _has_valid_port(parsed) -> bool:
     return bool(parsed.hostname)
 
 
-def _has_invalid_endpoint_parts(parsed) -> bool:
+def _has_invalid_endpoint_parts(parsed: SplitResult) -> bool:
     if parsed.scheme != "https" or not parsed.netloc or "@" in parsed.netloc or not _has_valid_port(parsed):
         return True
     return parsed.username is not None or parsed.password is not None or bool(parsed.query or parsed.fragment)
@@ -150,7 +150,7 @@ def _is_clean_url(url: str) -> bool:
     return not any(ord(c) < 33 or ord(c) == 127 for c in url)
 
 
-def _parse_pinned_base(url: str):
+def _parse_pinned_base(url: str) -> tuple[str, str, str, str, list[str], list[str]]:
     if not _is_clean_url(url):
         raise ValueError
     parsed = urlsplit(url)
