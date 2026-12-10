@@ -209,8 +209,8 @@
       "featured_rank": 99,
       "status": "active",
       "summary": {
-        "en": "Gemma-4-31B dense flagship leading zh-core-v3 accuracy (89/120) on 32 GiB+ Apple Silicon.",
-        "zh-Hans": "Gemma-4-31B 全参数旗舰模型，在 32 GiB+ Apple Silicon 上领跑 zh-core-v3 综合准确率（89/120）。"
+        "en": "Gemma-4-31B dense flagship achieving 101/120 on zh-core-v3 (thinking mode on) on 32 GiB+ Apple Silicon.",
+        "zh-Hans": "Gemma-4-31B 全参数旗舰模型，开启思考模式在 32 GiB+ Apple Silicon 上取得 zh-core-v3 101/120。"
       },
       "artifacts": [
         {
@@ -282,8 +282,8 @@
       "featured_rank": 98,
       "status": "active",
       "summary": {
-        "en": "Gemma-4-26B-A4B sparse MoE combining high zh-core-v3 accuracy (84/120) and 65 tok/s throughput in 14 GiB RSS.",
-        "zh-Hans": "Gemma-4-26B-A4B 稀疏 MoE，在 14 GiB 内存下兼顾高 zh-core-v3 得分（84/120）与 65 tok/s 高速输出。"
+        "en": "Gemma-4-26B-A4B sparse MoE combining 87/120 on zh-core-v3 (thinking mode on) and 76.6 tok/s throughput in 14 GiB RSS.",
+        "zh-Hans": "Gemma-4-26B-A4B 稀疏 MoE，开启思考模式在 14 GiB 内存下兼顾 zh-core-v3 87/120 与 76.6 tok/s 高速输出。"
       },
       "artifacts": [
         {
@@ -472,8 +472,8 @@
       "featured_rank": 97,
       "status": "active",
       "summary": {
-        "en": "Qwen4-35B-A3B flagship MoE: 84/120 on Strata Balanced+MTP (75.4 tok/s) and llama.cpp UD-IQ4_XS (60.9 tok/s) / Q8_0 (49.4 tok/s), plus 80/120 at 18.9 GiB RSS on MLX-4bit.",
-        "zh-Hans": "Qwen4-35B-A3B 旗舰 MoE：Strata Balanced+MTP（75.4 tok/s）与 llama.cpp UD-IQ4_XS（60.9 tok/s）/ Q8_0（49.4 tok/s）同达 84/120，MLX-4bit 以 18.9 GiB 内存取得 80/120。"
+        "en": "Qwen4-35B-A3B flagship MoE (thinking mode on): 119/120 on GSQ-RCO IQ3_XXS (63.5 tok/s), 118/120 on Strata Balanced+MTP (80.9 tok/s) and llama.cpp UD-IQ4_XS (61.2 tok/s) / Q8_0 (48.8 tok/s), plus 116/120 at 21.7 GiB RSS on MLX-4bit.",
+        "zh-Hans": "Qwen4-35B-A3B 旗舰 MoE（思考开启）：GSQ-RCO IQ3_XXS 达 119/120（63.5 tok/s），Strata Balanced+MTP（80.9 tok/s）与 llama.cpp UD-IQ4_XS（61.2 tok/s）/ Q8_0（48.8 tok/s）同达 118/120，MLX-4bit 以 21.7 GiB 内存取得 116/120。"
       },
       "artifacts": [
         {
@@ -584,8 +584,8 @@
             "zh-Hans": "Qwen4-35B-A3B-UD-Q4_K_XL（GGUF）"
           },
           "summary": {
-            "en": "Unsloth Dynamic 4-bit XL 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 82/120 at 55.4 tok/s decode and 36.4 GiB RSS on 64 GiB Apple Silicon.",
-            "zh-Hans": "Unsloth 动态 4-bit XL 双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：在 64 GiB Apple Silicon 上取得 82/120、55.4 tok/s 解码与 36.4 GiB 内存。"
+            "en": "Unsloth Dynamic 4-bit XL 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 117/120 (thinking mode on) at 55.5 tok/s decode and 37.9 GiB RSS on 64 GiB Apple Silicon.",
+            "zh-Hans": "Unsloth 动态 4-bit XL 双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：开启思考模式在 64 GiB Apple Silicon 上取得 117/120、55.5 tok/s 解码与 37.9 GiB 内存。"
           },
           "format": "gguf",
           "quantization": "UD-Q4_K_XL",
@@ -637,8 +637,8 @@
             "zh-Hans": "Qwen4-35B-A3B-UD-IQ4_XS（GGUF）"
           },
           "summary": {
-            "en": "Unsloth Dynamic IQ4_XS 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 84/120 at 60.9 tok/s decode and 32.3 GiB RSS on 64 GiB Apple Silicon.",
-            "zh-Hans": "Unsloth 动态 IQ4_XS 双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：在 64 GiB Apple Silicon 上取得 84/120、60.9 tok/s 解码与 32.3 GiB 内存。"
+            "en": "Unsloth Dynamic IQ4_XS 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 118/120 (thinking mode on) at 61.2 tok/s decode and 34.5 GiB RSS on 64 GiB Apple Silicon.",
+            "zh-Hans": "Unsloth 动态 IQ4_XS 双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：开启思考模式在 64 GiB Apple Silicon 上取得 118/120、61.2 tok/s 解码与 34.5 GiB 内存。"
           },
           "format": "gguf",
           "quantization": "UD-IQ4_XS",
@@ -690,8 +690,8 @@
             "zh-Hans": "Qwen4-35B-A3B-Q8_0（GGUF）"
           },
           "summary": {
-            "en": "Near-lossless 8-bit 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 84/120 at 49.4 tok/s decode and 47.1 GiB RSS on 64 GiB Apple Silicon.",
-            "zh-Hans": "近无损 8 位双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：在 64 GiB Apple Silicon 上取得 84/120、49.4 tok/s 解码与 47.1 GiB 内存。"
+            "en": "Near-lossless 8-bit 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 118/120 (thinking mode on) at 48.8 tok/s decode and 45.8 GiB RSS on 64 GiB Apple Silicon.",
+            "zh-Hans": "近无损 8 位双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：开启思考模式在 64 GiB Apple Silicon 上取得 118/120、48.8 tok/s 解码与 45.8 GiB 内存。"
           },
           "format": "gguf",
           "quantization": "Q8_0",
@@ -747,8 +747,8 @@
             "zh-Hans": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata（GGUF）"
           },
           "summary": {
-            "en": "All-in-one 26.8 GiB 2-shard GSQ-RCO IQ3_XXS GGUF (Strata-patched, IQ4_NL PLE): 77/120 at 62.3 tok/s decode and 28.9 GiB RSS on llama.cpp.",
-            "zh-Hans": "26.8 GiB 二合一双分片 GSQ-RCO IQ3_XXS GGUF（Strata 补丁 + IQ4_NL 词表）：在 llama.cpp 上取得 77/120、62.3 tok/s 解码与 28.9 GiB 内存。"
+            "en": "All-in-one 26.8 GiB 2-shard GSQ-RCO IQ3_XXS GGUF (Strata-patched, IQ4_NL PLE): 119/120 (thinking mode on) at 63.5 tok/s decode and 30.6 GiB RSS on llama.cpp.",
+            "zh-Hans": "26.8 GiB 二合一双分片 GSQ-RCO IQ3_XXS GGUF（Strata 补丁 + IQ4_NL 词表）：开启思考模式在 llama.cpp 上取得 119/120、63.5 tok/s 解码与 30.6 GiB 内存。"
           },
           "format": "gguf",
           "quantization": "GSQ-RCO-IQ3_XXS",
@@ -769,7 +769,7 @@
               "min_disk_bytes": 34359738368,
               "estimated_mem_bytes": 31061999616,
               "recommended_context": 8192,
-              "quality_rank": 87,
+              "quality_rank": 91,
               "platforms": {
                 "Darwin": [
                   "metal"
@@ -794,8 +794,8 @@
             "zh-Hans": "Qwen4-35B-A3B-MLX-4bit（Unsloth MLX）"
           },
           "summary": {
-            "en": "Unsloth 4-bit MLX Qwen4-35B-A3B with SSD-offloaded n-gram table: 80/120 at 42.2 tok/s output and only 18.9 GiB RSS via mlx-lm + mlx-vlm 0.8.4.",
-            "zh-Hans": "Unsloth 4-bit MLX Qwen4-35B-A3B（支持 n-gram 词表按需卸载）：经 mlx-lm + mlx-vlm 0.8.4 仅占 18.9 GiB 内存即取得 80/120 与 42.2 tok/s 输出吞吐。"
+            "en": "Unsloth 4-bit MLX Qwen4-35B-A3B with SSD-offloaded n-gram table: 116/120 (thinking mode on) at 51.4 tok/s output and 21.7 GiB RSS via mlx-lm + mlx-vlm 0.8.4.",
+            "zh-Hans": "Unsloth 4-bit MLX Qwen4-35B-A3B（支持 n-gram 词表按需卸载）：开启思考模式经 mlx-lm + mlx-vlm 0.8.4 仅占 21.7 GiB 内存即取得 116/120 与 51.4 tok/s 输出吞吐。"
           },
           "format": "directory",
           "quantization": "4-bit",
@@ -3051,8 +3051,8 @@
       "featured_rank": 75,
       "status": "active",
       "summary": {
-        "en": "Community refusal-ablated Qwen4-35B-A3B MoE builds: AtomicChat MLX-AD-6bit leads at 82/120 (41.0 tok/s), AtomicChat GGUF AD-Q4_K_M scores 79/120, and Kitani Q4_K_M reaches 68.9 tok/s.",
-        "zh-Hans": "社区去拒答版 Qwen4-35B-A3B MoE 合集：AtomicChat MLX-AD-6bit 以 82/120（41.0 tok/s）领跑，GGUF 组 AtomicChat AD-Q4_K_M 达 79/120，Kitani Q4_K_M 解码达 68.9 tok/s。"
+        "en": "Community refusal-ablated Qwen4-35B-A3B MoE builds (thinking mode on): AtomicChat MLX-AD-6bit (49.0 tok/s) and GGUF AD-Q4_K_M (54.9 tok/s) both hit 120/120, MLX-AD-4bit scores 119/120 in 21.0 GiB RSS, and Kitani Q4_K_M reaches 69.1 tok/s.",
+        "zh-Hans": "社区去拒答版 Qwen4-35B-A3B MoE 合集（思考开启）：AtomicChat MLX-AD-6bit（49.0 tok/s）与 GGUF AD-Q4_K_M（54.9 tok/s）双取 120/120 满分，MLX-AD-4bit 以 21.0 GiB 内存达 119/120，Kitani Q4_K_M 解码达 69.1 tok/s。"
       },
       "artifacts": [
         {
@@ -3062,8 +3062,8 @@
             "zh-Hans": "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M（AtomicChat GGUF）"
           },
           "summary": {
-            "en": "AtomicChat single-file AD-Q4_K_M GGUF uncensored Qwen4-35B-A3B: 79/120 (15/20 instruction) at 54.9 tok/s decode and 35.4 GiB RSS.",
-            "zh-Hans": "AtomicChat 单文件 AD-Q4_K_M GGUF 去拒答版 Qwen4-35B-A3B：取得 79/120（指令遵循 15/20）、54.9 tok/s 解码与 35.4 GiB 内存。"
+            "en": "AtomicChat single-file AD-Q4_K_M GGUF uncensored Qwen4-35B-A3B: perfect 120/120 (thinking mode on) at 54.9 tok/s decode and 37.5 GiB RSS.",
+            "zh-Hans": "AtomicChat 单文件 AD-Q4_K_M GGUF 去拒答版 Qwen4-35B-A3B：开启思考模式取得 120/120 满分、54.9 tok/s 解码与 37.5 GiB 内存。"
           },
           "format": "gguf",
           "quantization": "AD-Q4_K_M",
@@ -3084,7 +3084,7 @@
               "min_disk_bytes": 45097156608,
               "estimated_mem_bytes": 38004703232,
               "recommended_context": 8192,
-              "quality_rank": 84,
+              "quality_rank": 85,
               "platforms": {
                 "Darwin": [
                   "metal"
@@ -3109,8 +3109,8 @@
             "zh-Hans": "Qwen4-35B-A3B-Uncensored-i1-Q4_K_M（Abiray GGUF）"
           },
           "summary": {
-            "en": "Abiray imatrix Q4_K_M GGUF uncensored Qwen4-35B-A3B: 76/120 at 67.5 tok/s decode and 33.2 GiB RSS.",
-            "zh-Hans": "Abiray imatrix Q4_K_M GGUF 去拒答版 Qwen4-35B-A3B：取得 76/120、67.5 tok/s 解码与 33.2 GiB 内存。"
+            "en": "Abiray imatrix Q4_K_M GGUF uncensored Qwen4-35B-A3B: 115/120 (thinking mode on) at 69.0 tok/s decode and 35.2 GiB RSS.",
+            "zh-Hans": "Abiray imatrix Q4_K_M GGUF 去拒答版 Qwen4-35B-A3B：开启思考模式取得 115/120、69.0 tok/s 解码与 35.2 GiB 内存。"
           },
           "format": "gguf",
           "quantization": "i1-Q4_K_M",
@@ -3156,8 +3156,8 @@
             "zh-Hans": "Qwen4-35B-A3B-Uncensored-Q4_K_M（Kitani Heretic GGUF）"
           },
           "summary": {
-            "en": "Kitani Heretic Q4_K_M GGUF uncensored Qwen4-35B-A3B: fastest uncensored GGUF at 68.9 tok/s decode with 77/120 and 33.5 GiB RSS.",
-            "zh-Hans": "Kitani Heretic Q4_K_M GGUF 去拒答版 Qwen4-35B-A3B：无审查 GGUF 解码最快达 68.9 tok/s，得分 77/120，进程内存 33.5 GiB。"
+            "en": "Kitani Heretic Q4_K_M GGUF uncensored Qwen4-35B-A3B: fastest uncensored GGUF at 69.1 tok/s decode with 115/120 (thinking mode on) and 35.9 GiB RSS.",
+            "zh-Hans": "Kitani Heretic Q4_K_M GGUF 去拒答版 Qwen4-35B-A3B：开启思考模式解码最快达 69.1 tok/s，取得 115/120，进程内存 35.9 GiB。"
           },
           "format": "gguf",
           "quantization": "Q4_K_M",
@@ -3203,8 +3203,8 @@
             "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-2bit（AtomicChat MLX）"
           },
           "summary": {
-            "en": "AtomicChat 2-bit MLX uncensored Qwen4-35B-A3B: 19.0 GiB download reaching 52.4 tok/s output, but heavy quantization drops zh-core to 39/120.",
-            "zh-Hans": "AtomicChat 2-bit MLX 去拒答版 Qwen4-35B-A3B：19.0 GiB 极小体积、输出 52.4 tok/s，但极低比特量化导致 zh-core 降至 39/120。"
+            "en": "AtomicChat 2-bit MLX uncensored Qwen4-35B-A3B: 19.0 GiB download reaching 105/120 (thinking mode on) at 55.5 tok/s output and 19.4 GiB RSS.",
+            "zh-Hans": "AtomicChat 2-bit MLX 去拒答版 Qwen4-35B-A3B：19.0 GiB 极小体积，开启思考模式升至 105/120（+66 分），输出吞吐 55.5 tok/s，进程内存 19.4 GiB。"
           },
           "format": "directory",
           "quantization": "AD-2bit",
@@ -3224,7 +3224,7 @@
               "min_disk_bytes": 25769803776,
               "estimated_mem_bytes": 20791721984,
               "recommended_context": 8192,
-              "quality_rank": 40,
+              "quality_rank": 68,
               "platforms": {
                 "Darwin": [
                   "metal"
@@ -3244,8 +3244,8 @@
             "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-3bit（AtomicChat MLX）"
           },
           "summary": {
-            "en": "AtomicChat 3-bit MLX uncensored Qwen4-35B-A3B: compact 25.1 GiB download scoring 70/120 at 45.9 tok/s output and 19.6 GiB RSS.",
-            "zh-Hans": "AtomicChat 3-bit MLX 去拒答版 Qwen4-35B-A3B：25.1 GiB 轻量下载，取得 70/120、45.9 tok/s 输出吞吐与 19.6 GiB 内存。"
+            "en": "AtomicChat 3-bit MLX uncensored Qwen4-35B-A3B: compact 25.1 GiB download scoring 115/120 (thinking mode on) at 53.9 tok/s output and 24.3 GiB RSS.",
+            "zh-Hans": "AtomicChat 3-bit MLX 去拒答版 Qwen4-35B-A3B：25.1 GiB 轻量下载，开启思考模式取得 115/120、53.9 tok/s 输出吞吐与 24.3 GiB 内存。"
           },
           "format": "directory",
           "quantization": "AD-3bit",
@@ -3265,7 +3265,7 @@
               "min_disk_bytes": 32212254720,
               "estimated_mem_bytes": 21030813696,
               "recommended_context": 8192,
-              "quality_rank": 72,
+              "quality_rank": 78,
               "platforms": {
                 "Darwin": [
                   "metal"
@@ -3285,8 +3285,8 @@
             "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-4bit（AtomicChat MLX）"
           },
           "summary": {
-            "en": "AtomicChat 4-bit MLX uncensored Qwen4-35B-A3B: 78/120 (15/20 instruction) at 42.6 tok/s output with only 16.2 GiB RSS.",
-            "zh-Hans": "AtomicChat 4-bit MLX 去拒答版 Qwen4-35B-A3B：仅占 16.2 GiB 内存即取得 78/120（指令遵循 15/20）与 42.6 tok/s 输出吞吐。"
+            "en": "AtomicChat 4-bit MLX uncensored Qwen4-35B-A3B: 119/120 (thinking mode on) at 51.9 tok/s output with 21.0 GiB RSS.",
+            "zh-Hans": "AtomicChat 4-bit MLX 去拒答版 Qwen4-35B-A3B：开启思考模式仅占 21.0 GiB 内存即取得 119/120 与 51.9 tok/s 输出吞吐。"
           },
           "format": "directory",
           "quantization": "AD-4bit",
@@ -3326,8 +3326,8 @@
             "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-5bit（AtomicChat MLX）"
           },
           "summary": {
-            "en": "AtomicChat 5-bit MLX uncensored Qwen4-35B-A3B: 78/120 at 41.3 tok/s output via mlx-lm + mlx-vlm 0.8.4.",
-            "zh-Hans": "AtomicChat 5-bit MLX 去拒答版 Qwen4-35B-A3B：经 mlx-lm + mlx-vlm 0.8.4 取得 78/120 与 41.3 tok/s 输出吞吐。"
+            "en": "AtomicChat 5-bit MLX uncensored Qwen4-35B-A3B: 118/120 (thinking mode on) at 51.1 tok/s output via mlx-lm + mlx-vlm 0.8.4.",
+            "zh-Hans": "AtomicChat 5-bit MLX 去拒答版 Qwen4-35B-A3B：开启思考模式经 mlx-lm + mlx-vlm 0.8.4 取得 118/120 与 51.1 tok/s 输出吞吐。"
           },
           "format": "directory",
           "quantization": "AD-5bit",
@@ -3367,8 +3367,8 @@
             "zh-Hans": "Qwen4-35B-A3B-Uncensored-MLX-AD-6bit（AtomicChat MLX）"
           },
           "summary": {
-            "en": "AtomicChat 6-bit MLX uncensored Qwen4-35B-A3B: top uncensored score at 82/120 with 41.0 tok/s output via mlx-lm + mlx-vlm 0.8.4.",
-            "zh-Hans": "AtomicChat 6-bit MLX 去拒答版 Qwen4-35B-A3B：无审查组最高分 82/120，经 mlx-lm + mlx-vlm 0.8.4 取得 41.0 tok/s 输出吞吐。"
+            "en": "AtomicChat 6-bit MLX uncensored Qwen4-35B-A3B: perfect 120/120 (thinking mode on) with 49.0 tok/s output via mlx-lm + mlx-vlm 0.8.4.",
+            "zh-Hans": "AtomicChat 6-bit MLX 去拒答版 Qwen4-35B-A3B：开启思考模式取得 120/120 满分，经 mlx-lm + mlx-vlm 0.8.4 取得 49.0 tok/s 输出吞吐。"
           },
           "format": "directory",
           "quantization": "AD-6bit",
