@@ -150,7 +150,7 @@ wheels = [
 
 [[package]]
 name = "inferyard"
-version = "0.0.48"
+version = "0.0.49"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
