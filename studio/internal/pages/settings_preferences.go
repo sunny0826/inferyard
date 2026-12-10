@@ -245,6 +245,35 @@ func (s *viewState) changeDownloadSource(source string) {
 	})
 }
 
+func (s *viewState) loadHFMirrorSettings(v core.SettingsResponse) {
+	if !s.hfMirrorPersist.saving {
+		s.useHFMirror = v.Effective.UseHFMirror || v.Settings.UseHFMirror
+	}
+}
+
+func (s *viewState) hfMirrorSettingRow(c *ui.Context) {
+	enabled := s.useHFMirror
+	labeledSwitchRow(c, tr(c, "settings.hf_mirror.label"), tr(c, "settings.hf_mirror.description"), tr(c, "settings.hf_mirror.switch_label"), &enabled)
+	if enabled != s.useHFMirror {
+		s.changeHFMirror(enabled)
+	}
+}
+
+func (s *viewState) changeHFMirror(enabled bool) {
+	if enabled == s.useHFMirror {
+		return
+	}
+	s.useHFMirror = enabled
+	s.hfMirrorPersist.persist(s, settingPersistSpec[bool]{
+		key: "use_hf_mirror", value: enabled, flushOnCancel: true, clearSettings: true,
+		commit: func(saved core.SettingsResponse) {
+			s.settings.Settings.UseHFMirror, s.settings.Effective.UseHFMirror = saved.Settings.UseHFMirror, saved.Effective.UseHFMirror
+		},
+		apply:    func(resp core.SettingsResponse) { s.useHFMirror = resp.Effective.UseHFMirror },
+		rollback: func(*core.SettingsResponse, bool) { s.useHFMirror = s.settings.Effective.UseHFMirror },
+	})
+}
+
 type settingPersistSpec[T any] struct {
 	key           string
 	value         T
@@ -390,6 +419,8 @@ type settingsViewState struct {
 	tokenEnv, downloadProxy               string
 	downloadSource                        string
 	downloadSourcePersist                 settingPersister[string]
+	useHFMirror                           bool
+	hfMirrorPersist                       settingPersister[bool]
 	settingsEpochMu                       sync.Mutex
 	settingsEpoch                         uint64
 	themeMode, appliedThemeMode           string

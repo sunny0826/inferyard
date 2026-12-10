@@ -19,13 +19,48 @@ SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 OWNER_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 PLATFORMS = {"huggingface.co": "huggingface", "modelscope.cn": "modelscope"}
+DEFAULT_HF_ENDPOINT = "https://huggingface.co"
+HF_MIRROR_HOST = "hf-mirror.com"
 MISMATCH = "model_source_metadata_mismatch"
 BUDGET_KEYS = frozenset({"total_seconds", "read_seconds", "cleanup_seconds", "max_bytes"})
 
 
+def _has_invalid_endpoint_parts(parsed) -> bool:
+    if parsed.scheme != "https" or not parsed.netloc or "@" in parsed.netloc:
+        return True
+    return parsed.username is not None or parsed.password is not None or bool(parsed.query or parsed.fragment)
+
+
+def _valid_hf_endpoint(raw: str) -> str | None:
+    if not raw or not raw.isascii() or any(ord(c) < 33 or ord(c) == 127 for c in raw):
+        return None
+    parsed = urlsplit(raw)
+    if _has_invalid_endpoint_parts(parsed):
+        return None
+    return f"https://{parsed.netloc.lower()}{parsed.path.rstrip('/')}"
+
+
+def hf_endpoint_base() -> str:
+    """Return validated HTTPS base URL from HF_ENDPOINT, falling back to huggingface.co."""
+    return _valid_hf_endpoint(os.environ.get("HF_ENDPOINT", "").strip().rstrip("/")) or DEFAULT_HF_ENDPOINT
+
+
+def platform_for_host(host: str) -> str | None:
+    """Map canonical and mirror hostnames to a supported platform name."""
+    lower = host.lower()
+    if lower in PLATFORMS:
+        return PLATFORMS[lower]
+    if lower == HF_MIRROR_HOST:
+        return "huggingface"
+    endpoint_host = urlsplit(hf_endpoint_base()).netloc.lower()
+    if endpoint_host and lower == endpoint_host:
+        return "huggingface"
+    return None
+
+
 def build_file_download_url(platform: str, repository: str, revision: str, file_path: str) -> str:
     if platform == "huggingface":
-        return f"https://huggingface.co/{repository}/resolve/{revision}/{quote(file_path, safe='/')}"
+        return f"{hf_endpoint_base()}/{repository}/resolve/{revision}/{quote(file_path, safe='/')}"
     query = urlencode({"Revision": revision, "FilePath": file_path})
     return f"https://modelscope.cn/api/v1/models/{repository}/repo?{query}"
 
@@ -33,7 +68,7 @@ def build_file_download_url(platform: str, repository: str, revision: str, file_
 def build_tree_api_url(platform: str, repository: str, revision: str, subpath: str = "") -> str:
     if platform == "huggingface":
         suffix = f"/{quote(subpath, safe='/')}" if subpath else ""
-        return f"https://huggingface.co/api/models/{repository}/tree/{revision}{suffix}?recursive=true"
+        return f"{hf_endpoint_base()}/api/models/{repository}/tree/{revision}{suffix}?recursive=true"
     query = urlencode({"Revision": revision, "Recursive": "True"})
     return f"https://modelscope.cn/api/v1/models/{repository}/repo/files?{query}"
 
@@ -101,18 +136,18 @@ def decode_validated_path_parts(parts: list[str], *, min_len: int = 1) -> list[s
     return decoded
 
 
+def _is_clean_url(url: str) -> bool:
+    if not isinstance(url, str) or not url.isascii() or "?" in url or "#" in url:
+        return False
+    return not any(ord(c) < 33 or ord(c) == 127 for c in url)
+
+
 def _parse_pinned_base(url: str):
-    if (
-        not isinstance(url, str)
-        or not url.isascii()
-        or any(ord(c) < 33 or ord(c) == 127 for c in url)
-        or "?" in url
-        or "#" in url
-    ):
+    if not _is_clean_url(url):
         raise ValueError
     parsed = urlsplit(url)
-    host = parsed.netloc.lower()
-    if parsed.scheme != "https" or host not in PLATFORMS:
+    platform = platform_for_host(parsed.netloc.lower())
+    if parsed.scheme != "https" or platform is None:
         raise ValueError
     parts = parsed.path.split("/")
     decoded = decode_validated_path_parts(parts, min_len=5)
@@ -121,7 +156,7 @@ def _parse_pinned_base(url: str):
     owner, repo = decoded[:2]
     if not OWNER_REPO.fullmatch(owner) or not OWNER_REPO.fullmatch(repo):
         raise ValueError
-    return PLATFORMS[host], f"{owner}/{repo}", parts[3], parts[4].lower(), parts, decoded
+    return platform, f"{owner}/{repo}", parts[3], parts[4].lower(), parts, decoded
 
 
 def parse_directory_source(url: str, *, allow_file_parent: bool = False) -> ModelDirectorySource:
@@ -233,10 +268,11 @@ def source_declaration(record_path, model, *, repo=None, revision=None):
 
 
 __all__ = [
-    "BUDGET_KEYS", "DEFINITION", "DEFINITION_V2", "DEFINITION_V3", "ENVIRONMENT_NAME", "MISMATCH",
-    "ModelDirectorySource", "ModelSource", "OWNER_REPO", "PARSER", "PLATFORMS", "REVISION",
-    "SHA256", "build_file_download_url", "build_tree_api_url", "decode_validated_path_parts",
-    "extract_modelscope_files", "extract_tree_item_size", "parse_directory_source",
-    "parse_gguf_shard_filename", "parse_source", "read_token_env", "source_declaration",
-    "validate_token_env",
+    "BUDGET_KEYS", "DEFAULT_HF_ENDPOINT", "DEFINITION", "DEFINITION_V2", "DEFINITION_V3",
+    "ENVIRONMENT_NAME", "HF_MIRROR_HOST", "MISMATCH", "ModelDirectorySource", "ModelSource",
+    "OWNER_REPO", "PARSER", "PLATFORMS", "REVISION", "SHA256", "build_file_download_url",
+    "build_tree_api_url", "decode_validated_path_parts", "extract_modelscope_files",
+    "extract_tree_item_size", "hf_endpoint_base", "parse_directory_source",
+    "parse_gguf_shard_filename", "parse_source", "platform_for_host", "read_token_env",
+    "source_declaration", "validate_token_env",
 ]

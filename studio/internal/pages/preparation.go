@@ -18,6 +18,7 @@ func (s *viewState) loadSettings(v core.SettingsResponse) {
 	s.loadTraySettings(v)
 	s.loadWorkspaceSettings(v)
 	s.loadDownloadSourceSettings(v)
+	s.loadHFMirrorSettings(v)
 	s.loadProxySettings(v)
 }
 
@@ -96,6 +97,8 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 		s.languageSettingRow(c)
 		cardDivider(c)
 		s.downloadSourceSettingRow(c)
+		cardDivider(c)
+		s.hfMirrorSettingRow(c)
 		cardDivider(c)
 		s.reasoningModeSettingRow(c)
 	})
@@ -253,6 +256,7 @@ func (s *viewState) applySettings(value core.SettingsResponse) {
 	s.loadLanguageSettings(value)
 	s.loadTraySettings(value)
 	s.loadDownloadSourceSettings(value)
+	s.loadHFMirrorSettings(value)
 }
 
 func directoryStateFor(locale, value string, readiness core.DirectoryReadiness, previous string) string {

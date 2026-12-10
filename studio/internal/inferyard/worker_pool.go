@@ -340,33 +340,87 @@ func (p *WorkerPool) run(ctx context.Context, path, dir string, onStderrLine fun
 	return p.fallback(ctx, key.path, dir, onStderrLine, args...)
 }
 
-func (p *WorkerPool) execOnWorker(ctx context.Context, w *warmWorker, fromIdle bool, dir string, onStderrLine func(string), args []string) (Execution, bool, error) {
-	out := Execution{ExitCode: -1, Status: Unknown}
-	onEvent := EventHandlerFrom(ctx)
+func workerRequestEnv(ctx context.Context) map[string]string {
 	envSlice := os.Environ()
 	if extra := PrependedPaths(ctx); len(extra) > 0 {
 		envSlice = MergePrependedPath(envSlice, extra)
 	}
+	if ctxEnv := EnvOverrides(ctx); len(ctxEnv) > 0 {
+		envSlice = MergeEnvOverrides(envSlice, ctxEnv)
+	}
+	return environToMap(envSlice)
+}
+
+func (p *WorkerPool) finishClosedWorker(w *warmWorker, fromIdle, sawFrame bool, cancelErr, ctxErr error) (Execution, bool, error) {
+	out := Execution{ExitCode: -1, Status: Unknown}
+	p.unregisterActive(w)
+	w.killAndWait()
+	if cancelErr != nil {
+		out.Status = Cancelled
+		return out, false, cancelErr
+	}
+	if fromIdle && !sawFrame && ctxErr == nil {
+		return out, true, errors.New("idle worker closed unexpectedly")
+	}
+	return out, false, errors.New("worker closed before completion frame")
+}
+
+func handleWorkerStderrFrame(line string, streamedStderr *bytes.Buffer, onStderrLine func(string), onEvent func(LiveEvent)) {
+	if isControl, ev, valid := parseStderrControlLine([]byte(line)); isControl {
+		if valid && onEvent != nil {
+			onEvent(ev)
+		}
+		return
+	}
+	clean := strings.TrimRight(line, "\r\n")
+	streamedStderr.WriteString(clean)
+	streamedStderr.WriteByte('\n')
+	if onStderrLine != nil {
+		onStderrLine(clean)
+	}
+}
+
+func handleWorkerFrame(frame workerFrame, streamedStderr *bytes.Buffer, onStderrLine func(string), onEvent func(LiveEvent)) (Execution, bool) {
+	switch frame.Type {
+	case "stderr":
+		handleWorkerStderrFrame(frame.Line, streamedStderr, onStderrLine, onEvent)
+		return Execution{}, false
+	case "event":
+		if onEvent != nil && len(frame.Event) > 0 {
+			var ev LiveEvent
+			if json.Unmarshal(frame.Event, &ev) == nil && ev.Kind != "" {
+				onEvent(ev)
+			}
+		}
+		return Execution{}, false
+	case "done":
+		out := Execution{Stdout: []byte(frame.Stdout), ExitCode: frame.ExitCode, Status: MapExitCode(frame.ExitCode)}
+		if frame.Stderr != "" || streamedStderr.Len() == 0 {
+			out.Stderr = stripStderrControlBytes([]byte(frame.Stderr))
+		} else {
+			out.Stderr = stripStderrControlBytes(streamedStderr.Bytes())
+		}
+		return out, true
+	default:
+		return Execution{}, false
+	}
+}
+
+func (p *WorkerPool) execOnWorker(ctx context.Context, w *warmWorker, fromIdle bool, dir string, onStderrLine func(string), args []string) (Execution, bool, error) {
+	out := Execution{ExitCode: -1, Status: Unknown}
+	onEvent := EventHandlerFrom(ctx)
 	reqID := p.nextID.Add(1)
 	req := workerExecReq{
-		ID:           reqID,
-		Op:           "exec",
-		Argv:         append([]string(nil), args...),
-		Cwd:          dir,
-		Env:          environToMap(envSlice),
-		StreamEvents: onEvent != nil,
+		ID: reqID, Op: "exec", Argv: append([]string(nil), args...),
+		Cwd: dir, Env: workerRequestEnv(ctx), StreamEvents: onEvent != nil,
 	}
 	if err := w.writeLine(req); err != nil {
 		p.unregisterActive(w)
 		w.killAndWait()
-		if fromIdle && ctx.Err() == nil {
-			return out, true, err
-		}
-		return out, false, err
+		return out, fromIdle && ctx.Err() == nil, err
 	}
 
 	var streamedStderr bytes.Buffer
-	sawFrame := false
 	var cancelErr error
 	var graceCh <-chan time.Time
 	var graceTimer *time.Timer
@@ -375,68 +429,29 @@ func (p *WorkerPool) execOnWorker(ctx context.Context, w *warmWorker, fromIdle b
 			graceTimer.Stop()
 		}
 	}()
-	ctxDone := ctx.Done()
+	sawFrame, ctxDone := false, ctx.Done()
 
 	for {
 		select {
 		case line, ok := <-w.lines:
 			if !ok {
-				p.unregisterActive(w)
-				w.killAndWait()
-				if cancelErr != nil {
-					out.Status = Cancelled
-					return out, false, cancelErr
-				}
-				if fromIdle && !sawFrame && ctx.Err() == nil {
-					return out, true, errors.New("idle worker closed unexpectedly")
-				}
-				return out, false, errors.New("worker closed before completion frame")
+				return p.finishClosedWorker(w, fromIdle, sawFrame, cancelErr, ctx.Err())
 			}
 			var frame workerFrame
-			if err := json.Unmarshal(bytes.TrimSpace(line), &frame); err != nil || frame.ID != reqID {
+			if json.Unmarshal(bytes.TrimSpace(line), &frame) != nil || frame.ID != reqID {
 				continue
 			}
 			sawFrame = true
-			switch frame.Type {
-			case "stderr":
-				if isControl, ev, valid := parseStderrControlLine([]byte(frame.Line)); isControl {
-					if valid && onEvent != nil {
-						onEvent(ev)
-					}
-				} else {
-					clean := strings.TrimRight(frame.Line, "\r\n")
-					streamedStderr.WriteString(clean)
-					streamedStderr.WriteByte('\n')
-					if onStderrLine != nil {
-						onStderrLine(clean)
-					}
-				}
-			case "event":
-				if onEvent != nil && len(frame.Event) > 0 {
-					var ev LiveEvent
-					if json.Unmarshal(frame.Event, &ev) == nil && ev.Kind != "" {
-						onEvent(ev)
-					}
-				}
-			case "done":
-				out.Stdout = []byte(frame.Stdout)
-				if frame.Stderr != "" || streamedStderr.Len() == 0 {
-					out.Stderr = stripStderrControlBytes([]byte(frame.Stderr))
-				} else {
-					out.Stderr = stripStderrControlBytes(streamedStderr.Bytes())
-				}
-				out.ExitCode = frame.ExitCode
-				out.Status = MapExitCode(out.ExitCode)
+			if doneOut, done := handleWorkerFrame(frame, &streamedStderr, onStderrLine, onEvent); done {
 				p.returnIdle(w)
 				if cancelErr != nil {
-					out.Status = Cancelled
-					return out, false, cancelErr
+					doneOut.Status = Cancelled
+					return doneOut, false, cancelErr
 				}
-				return out, false, nil
+				return doneOut, false, nil
 			}
 		case <-ctxDone:
-			ctxDone = nil
-			cancelErr = ctx.Err()
+			ctxDone, cancelErr = nil, ctx.Err()
 			_ = w.writeLine(workerCancelReq{ID: reqID, Op: "cancel"})
 			graceTimer = time.NewTimer(effectiveDrainGrace(ctx, p.GracePeriod))
 			graceCh = graceTimer.C

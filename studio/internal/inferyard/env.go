@@ -9,6 +9,42 @@ import (
 )
 
 type prependedPathKey struct{}
+type envOverridesKey struct{}
+
+func WithEnvOverrides(ctx context.Context, kvs ...string) context.Context {
+	merged := append(EnvOverrides(ctx), kvs...)
+	clean := make([]string, 0, len(merged))
+	for _, kv := range merged {
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.TrimSpace(k) != "" {
+			clean = append(clean, kv)
+		}
+	}
+	if len(clean) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, envOverridesKey{}, clean)
+}
+
+func EnvOverrides(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	kvs, ok := ctx.Value(envOverridesKey{}).([]string)
+	if !ok || len(kvs) == 0 {
+		return nil
+	}
+	return append([]string(nil), kvs...)
+}
+
+func MergeEnvOverrides(environ []string, kvs []string) []string {
+	out := append([]string(nil), environ...)
+	for _, kv := range kvs {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			out = setEnvKey(out, k, v)
+		}
+	}
+	return out
+}
 
 func WithPrependedPath(ctx context.Context, dirs ...string) context.Context {
 	merged := cleanUniqueDirs(append(append([]string(nil), dirs...), PrependedPaths(ctx)...))

@@ -160,15 +160,18 @@ def _bundle_response(out_path: Path, model_path: Path, kind: str, total_bytes: i
     }
 
 
-def _run_bundle(host: str, out, token: str | None, *, timeout_factory, timeout_seconds, client, progress_stream, resume, proxy_origin, runner):
-    validate_proxy_origin(proxy_origin)
-    resolved_out = Path(out).absolute() if resume else new_path(out)
-    emitter = ProgressEmitter(enabled=progress_stream)
+def _run_bundle(host: str, out, token: str | None, **opts):
+    from inferyard.provisioning.model_source import hf_endpoint_base
+
+    validate_proxy_origin(opts["proxy_origin"])
+    resolved_out = Path(out).absolute() if opts["resume"] else new_path(out)
+    emitter = ProgressEmitter(enabled=opts["progress_stream"])
+    auth_base = hf_endpoint_base() if host == "huggingface.co" else f"https://{host}"
     return run_with_http_client(
-        timeout_seconds, client, lambda active: runner(active, resolved_out, emitter),
-        proxy_origin=proxy_origin,
-        auth_origin=origin_of(f"https://{host}") if token is not None else None,
-        timeout_factory=timeout_factory, http_error_reason=INCOMPLETE,
+        opts["timeout_seconds"], opts["client"], lambda active: opts["runner"](active, resolved_out, emitter),
+        proxy_origin=opts["proxy_origin"],
+        auth_origin=origin_of(auth_base) if token is not None else None,
+        timeout_factory=opts["timeout_factory"], http_error_reason=INCOMPLETE,
     )
 
 
