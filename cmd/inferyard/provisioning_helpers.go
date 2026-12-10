@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"inferyard/internal/bundles"
+	"inferyard/internal/config"
 	"inferyard/internal/evidence"
 	"inferyard/internal/provisioning"
 )
@@ -93,6 +94,13 @@ func emitPreparationError(cmd string, cfg provisionedRunConfig, pe *provisioning
 func handleProvisioningError(cmd string, cfg provisionedRunConfig, ctx context.Context, err error) int {
 	var pe *provisioning.PreparationError
 	hasPrep := errors.As(err, &pe)
+	if !hasPrep {
+		var cpe *config.PreparationError
+		if errors.As(err, &cpe) {
+			pe = provisioning.NewPrepError(cpe.Reason, cpe.Code, nil)
+			hasPrep = true
+		}
+	}
 	if hasPrep && pe.Code == exitInterrupted {
 		return emitPreparationError(cmd, cfg, pe)
 	}

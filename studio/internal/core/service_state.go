@@ -12,7 +12,7 @@ import (
 //
 // Lock ordering invariants:
 //   - Outer serialization locks (settingsMu, cliInstallMu, probeExecMu,
-//     serveProbeExecMu, progressExecMu, exclusivityMu, presetsMu) may call into
+//     progressExecMu, exclusivityMu, presetsMu) may call into
 //     Service methods that acquire mu, checkMu, probeMu, or caches.mu, but must
 //     never be acquired while holding mu.
 //   - mu is the primary runtime coordination lock guarding serviceLifecycle
@@ -114,32 +114,25 @@ func newEngineCheckState() engineCheckState {
 	}
 }
 
-// cliProbeState owns InferYard CLI version/serve-capability probe caching and
+// cliProbeState owns InferYard CLI version probe caching and
 // single-flight probe execution locks.
-// Cached metadata (probeGen, probe*, serveProbe*, serveSupported) is guarded by
-// probeMu; probeExecMu/serveProbeExecMu/progressExecMu serialize subprocess
+// Cached metadata (probeGen, probe*) is guarded by
+// probeMu; probeExecMu/progressExecMu serialize subprocess
 // probes; probeCacheDiskMu serializes on-disk probe cache writes.
 type cliProbeState struct {
-	probeMu           sync.Mutex
-	probeExecMu       sync.Mutex
-	serveProbeExecMu  sync.Mutex
-	probeCacheDiskMu  sync.Mutex
-	progressExecMu    sync.Mutex
-	probeCachePath    string
-	probeGen          uint64
-	probePath         string
-	probeVersion      string
-	lastProbeVersion  string
-	probeSize         int64
-	probeModTime      int64
-	probeCheckedAt    time.Time
-	probeResult       InferyardProbe
-	serveProbePath    string
-	serveProbeVersion string
-	serveProbeSize    int64
-	serveProbeModTime int64
-	serveProbeChecked time.Time
-	serveSupported    bool
+	probeMu          sync.Mutex
+	probeExecMu      sync.Mutex
+	probeCacheDiskMu sync.Mutex
+	progressExecMu   sync.Mutex
+	probeCachePath   string
+	probeGen         uint64
+	probePath        string
+	probeVersion     string
+	lastProbeVersion string
+	probeSize        int64
+	probeModTime     int64
+	probeCheckedAt   time.Time
+	probeResult      InferyardProbe
 }
 
 // envSetupState owns local environment provisioning and direct CLI installation state.

@@ -5,15 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -121,42 +120,6 @@ func servePlanToStartup(plan inferyard.ServePlan) Startup {
 	return result
 }
 
-func normalizedPath(p string) string {
-	if p == "" {
-		return ""
-	}
-	if eval, err := filepath.EvalSymlinks(p); err == nil {
-		return filepath.Clean(eval)
-	}
-	return filepath.Clean(p)
-}
-
-func expectedEngineExecutable(eng registryEntry) (string, bool) {
-	if eng.installation != "" {
-		if decl, ok := readInstallationDecl(eng.installation); ok && decl.Executable != "" {
-			return decl.Executable, true
-		}
-		return "", false
-	}
-	if runtime.GOOS == "windows" {
-		if eng.receipt == "" {
-			return "", false
-		}
-		raw, err := os.ReadFile(eng.receipt)
-		if err != nil {
-			return "", false
-		}
-		var rec struct {
-			EngineBinary string `json:"engine_binary"`
-		}
-		if json.Unmarshal(raw, &rec) != nil || rec.EngineBinary == "" {
-			return "", false
-		}
-		return filepath.Join(filepath.Dir(eng.receipt), rec.EngineBinary), true
-	}
-	return eng.path, eng.path != ""
-}
-
 func safeServeDir(workspace, slug string) (string, *ApiError) {
 	serveRoot := filepath.Join(workspace, "serve")
 	for _, p := range []string{serveRoot, filepath.Join(serveRoot, slug)} {
@@ -195,6 +158,199 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 	return state, startup, nil
 }
 
+type standaloneLaunchTarget struct {
+	workspace  string
+	modelEntry registryEntry
+	engEntry   registryEntry
+	budget     ServiceMemoryBudget
+	occupied   map[int]bool
+}
+
+func findStandaloneRegistryEntries(reg registryData, model, engine string) (registryEntry, registryEntry, *ApiError) {
+	var modelEntry, engEntry registryEntry
+	var mFound, eFound bool
+	for i := range reg.models {
+		if reg.models[i].model.Name == model {
+			modelEntry, mFound = reg.models[i], true
+			break
+		}
+	}
+	if !mFound {
+		return registryEntry{}, registryEntry{}, Err("not_found")
+	}
+	if !modelEntry.model.Available {
+		return registryEntry{}, registryEntry{}, Err("model_unavailable")
+	}
+	for i := range reg.engines {
+		if reg.engines[i].engine.Name == engine {
+			engEntry, eFound = reg.engines[i], true
+			break
+		}
+	}
+	if !eFound {
+		return registryEntry{}, registryEntry{}, Err("not_found")
+	}
+	return modelEntry, engEntry, nil
+}
+
+func existingStandaloneMatches(state EngineState, slug string, req StandaloneStartRequest) bool {
+	runningPort := cmp.Or(state.Port, portFromEndpoint(state.Endpoint))
+	return state.Candidate == slug && state.LANAccess == req.LANAccess && (req.Port == 0 || req.Port == runningPort)
+}
+
+func (s *Service) checkStandaloneAdmissionLocked(serviceID, slug, sweepID string, req StandaloneStartRequest) (EngineState, *ApiError, bool) {
+	switch {
+	case s.closing:
+		return EngineState{}, Err("service_closing"), true
+	case s.deletingAssets > 0:
+		return EngineState{}, workspaceBusyError(), true
+	case s.localSweepBlocksLocked(sweepID):
+		return EngineState{}, Conflict("sweep_active"), true
+	case s.runsActiveLocked():
+		return EngineState{}, Err("run_active"), true
+	case s.orphan != nil:
+		return clone(s.orphan.state), Err("engine_orphaned"), true
+	case s.orphanedServices[serviceID] != nil:
+		return clone(s.orphanedServices[serviceID].state), Err("engine_orphaned"), true
+	}
+	if existing := s.services[serviceID]; existing != nil && isActiveServiceState(existing.state.State) {
+		state := clone(existing.state)
+		if existingStandaloneMatches(state, slug, req) {
+			return state, nil, true
+		}
+		return state, Err("engine_candidate_mismatch"), true
+	}
+	if _, busy := s.preparingServices[serviceID]; busy {
+		return EngineState{}, Err("engine_candidate_mismatch"), true
+	}
+	return EngineState{}, nil, false
+}
+
+func (s *Service) admitStandaloneLaunch(ctx context.Context, req StandaloneStartRequest, slug, serviceID, sweepID string) (standaloneLaunchTarget, EngineState, *ApiError, bool) {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	if ctx.Err() != nil {
+		return standaloneLaunchTarget{}, EngineState{}, Err("cancelled"), true
+	}
+	w := workspaceRoot(s.userSettings())
+	if w == nil {
+		return standaloneLaunchTarget{}, EngineState{}, Conflict("settings_incomplete"), true
+	}
+	reg := s.registry()
+	modelEntry, engEntry, regErr := findStandaloneRegistryEntries(reg, req.Model, req.Engine)
+	if regErr != nil {
+		return standaloneLaunchTarget{}, EngineState{}, regErr, true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st, err, stop := s.checkStandaloneAdmissionLocked(serviceID, slug, sweepID, req); stop {
+		return standaloneLaunchTarget{}, st, err, true
+	}
+	if s.preparingServices == nil {
+		s.preparingServices = map[string]preparingService{}
+	}
+	budget := s.checkServiceMemoryBudgetWithArgsLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg)
+	if budget.Known && !budget.Enough {
+		return standaloneLaunchTarget{}, EngineState{}, &ApiError{
+			Code: "insufficient_memory",
+			Message: l10n.TRf("core.engine.err.insufficient_memory",
+				"required", fmt.Sprintf("%.1f", budget.EstimatedGB), "remaining", fmt.Sprintf("%.1f", budget.RemainingGB)),
+			Details: map[string]any{"required_gb": budget.EstimatedGB, "remaining_gb": budget.RemainingGB, "available_gb": budget.AvailableGB, "used_gb": budget.UsedGB},
+		}, true
+	}
+	s.preparingServices[serviceID] = preparingService{estimatedMemoryGB: budget.EstimatedGB, gpuLayers: cloneValPtr(req.GPULayers)}
+	return standaloneLaunchTarget{
+		workspace: *w, modelEntry: modelEntry, engEntry: engEntry, budget: budget, occupied: s.occupiedPortsLocked(),
+	}, EngineState{}, nil, false
+}
+
+func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standaloneLaunchTarget, req StandaloneStartRequest, serveDir string, port int) (Startup, *ApiError) {
+	opts := preparation.ServePrepareOptions{
+		ModelPath: target.modelEntry.path, ContextSize: int(req.ContextSize), Port: &port, OutDir: serveDir,
+	}
+	switch {
+	case target.engEntry.installation != "":
+		opts.InstallationPath = target.engEntry.installation
+	case runtime.GOOS == "windows":
+		if target.engEntry.receipt == "" {
+			return Startup{}, Err("runtime_receipt_missing")
+		}
+		opts.RuntimeReceiptPath = target.engEntry.receipt
+	default:
+		opts.EnginePath = target.engEntry.path
+	}
+	_, prepErr := s.runPreparation(ctx, func(callCtx context.Context) (map[string]any, error) {
+		return prepareServePlan(callCtx, opts)
+	})
+	if isPreparationCancelled(ctx, prepErr) {
+		return Startup{}, Err("cancelled")
+	}
+	if prepErr != nil {
+		return Startup{}, servePrepareErrorToAPI(ctx, prepErr)
+	}
+	planPath := filepath.Join(serveDir, "serve-plan.json")
+	if !isRegularNonSymlink(planPath) {
+		return Startup{}, Err("cli_error")
+	}
+	raw, readErr := os.ReadFile(planPath)
+	if readErr != nil {
+		return Startup{}, Err("cli_error")
+	}
+	plan, parseErr := inferyard.ParseServePlan(raw)
+	if parseErr != nil {
+		return Startup{}, Err("cli_error")
+	}
+	return servePlanToStartup(plan), nil
+}
+
+func (s *Service) resolveStandaloneStartup(ctx context.Context, target standaloneLaunchTarget, req StandaloneStartRequest, serveDir, bindHost string) (Startup, int, *ApiError) {
+	planPath, reservedPort := filepath.Join(serveDir, "serve-plan.json"), 0
+	if cached, _, cachedPort, ok := loadCachedStandalonePlan(planPath, target.modelEntry.path, target.engEntry, req.ContextSize); ok {
+		if (req.Port == 0 || req.Port == cachedPort) && s.tryReservePort(bindHost, cachedPort) {
+			return cached, cachedPort, nil
+		}
+		targetPort, portErr := s.reserveStandalonePort(bindHost, req.Port)
+		if portErr != nil {
+			return Startup{}, 0, portErr
+		}
+		reservedPort = targetPort
+		if rewritten, ok := rewriteStartupPort(cached, targetPort); ok {
+			return rewritten, reservedPort, nil
+		}
+	}
+	if ctx.Err() != nil {
+		s.releaseReservedPort(reservedPort)
+		return Startup{}, 0, Err("cancelled")
+	}
+	if reservedPort == 0 {
+		var portErr *ApiError
+		if reservedPort, portErr = s.reserveStandalonePort(bindHost, req.Port); portErr != nil {
+			return Startup{}, 0, portErr
+		}
+	}
+	startup, apiErr := s.prepareStandalonePlanGo(ctx, target, req, serveDir, reservedPort)
+	if apiErr != nil {
+		s.releaseReservedPort(reservedPort)
+		return Startup{}, 0, apiErr
+	}
+	return startup, reservedPort, nil
+}
+
+func prepareStandaloneHostAndDir(target standaloneLaunchTarget, req StandaloneStartRequest, slug string) (string, string, *ApiError) {
+	bindHost := "127.0.0.1"
+	if req.LANAccess {
+		bindHost = "0.0.0.0"
+	}
+	if req.Port > 0 && (target.occupied[req.Port] || checkBindPortAvailable(bindHost, req.Port) != nil) {
+		return "", "", portInUseError(req.Port)
+	}
+	serveDir, dirErr := safeServeDir(target.workspace, slug)
+	if dirErr != nil {
+		return "", "", dirErr
+	}
+	return bindHost, serveDir, nil
+}
+
 func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartRequest, sweepID string) (EngineState, Startup, *ApiError) {
 	req.Model, req.Engine = strings.TrimSpace(req.Model), strings.TrimSpace(req.Engine)
 	if apiErr := validateStandaloneStartRequest(req); apiErr != nil {
@@ -203,96 +359,8 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 	if ctx.Err() != nil {
 		return EngineState{}, Startup{}, Err("cancelled")
 	}
-
 	slug, serviceID := standaloneSlug(req.Model, req.Engine, req.ContextSize), ServiceIDFor(req.Model, req.Engine)
-	var (
-		u                     UserSettings
-		workspace             string
-		modelEntry, engEntry  registryEntry
-		budget                ServiceMemoryBudget
-		occupied              map[int]bool
-	)
-	earlyState, earlyErr, shouldReturn := func() (EngineState, *ApiError, bool) {
-		s.settingsMu.Lock()
-		defer s.settingsMu.Unlock()
-		if ctx.Err() != nil {
-			return EngineState{}, Err("cancelled"), true
-		}
-		u = s.userSettings()
-		w := workspaceRoot(u)
-		if w == nil {
-			return EngineState{}, Conflict("settings_incomplete"), true
-		}
-		workspace = *w
-		reg := s.registry()
-		var mFound, eFound bool
-		for i := range reg.models {
-			if reg.models[i].model.Name == req.Model {
-				modelEntry, mFound = reg.models[i], true
-				break
-			}
-		}
-		if !mFound {
-			return EngineState{}, Err("not_found"), true
-		}
-		if !modelEntry.model.Available {
-			return EngineState{}, Err("model_unavailable"), true
-		}
-		for i := range reg.engines {
-			if reg.engines[i].engine.Name == req.Engine {
-				engEntry, eFound = reg.engines[i], true
-				break
-			}
-		}
-		if !eFound {
-			return EngineState{}, Err("not_found"), true
-		}
-
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		switch {
-		case s.closing:
-			return EngineState{}, Err("service_closing"), true
-		case s.deletingAssets > 0:
-			return EngineState{}, workspaceBusyError(), true
-		case s.localSweepBlocksLocked(sweepID):
-			return EngineState{}, Conflict("sweep_active"), true
-		case s.runsActiveLocked():
-			return EngineState{}, Err("run_active"), true
-		case s.orphan != nil:
-			return clone(s.orphan.state), Err("engine_orphaned"), true
-		case s.orphanedServices[serviceID] != nil:
-			return clone(s.orphanedServices[serviceID].state), Err("engine_orphaned"), true
-		}
-		if existing := s.services[serviceID]; existing != nil && isActiveServiceState(existing.state.State) {
-			state := clone(existing.state)
-			if state.Candidate == slug && state.LANAccess == req.LANAccess {
-				runningPort := cmp.Or(state.Port, portFromEndpoint(state.Endpoint))
-				if req.Port == 0 || req.Port == runningPort {
-					return state, nil, true
-				}
-			}
-			return state, Err("engine_candidate_mismatch"), true
-		}
-		if s.preparingServices == nil {
-			s.preparingServices = map[string]preparingService{}
-		}
-		if _, busy := s.preparingServices[serviceID]; busy {
-			return EngineState{}, Err("engine_candidate_mismatch"), true
-		}
-		budget = s.checkServiceMemoryBudgetWithArgsLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg)
-		if budget.Known && !budget.Enough {
-			return EngineState{}, &ApiError{
-				Code: "insufficient_memory",
-				Message: l10n.TRf("core.engine.err.insufficient_memory",
-					"required", fmt.Sprintf("%.1f", budget.EstimatedGB), "remaining", fmt.Sprintf("%.1f", budget.RemainingGB)),
-				Details: map[string]any{"required_gb": budget.EstimatedGB, "remaining_gb": budget.RemainingGB, "available_gb": budget.AvailableGB, "used_gb": budget.UsedGB},
-			}, true
-		}
-		s.preparingServices[serviceID] = preparingService{estimatedMemoryGB: budget.EstimatedGB, gpuLayers: cloneValPtr(req.GPULayers)}
-		occupied = s.occupiedPortsLocked()
-		return EngineState{}, nil, false
-	}()
+	target, earlyState, earlyErr, shouldReturn := s.admitStandaloneLaunch(ctx, req, slug, serviceID, sweepID)
 	if shouldReturn {
 		return earlyState, Startup{}, earlyErr
 	}
@@ -301,137 +369,46 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 		delete(s.preparingServices, serviceID)
 		s.mu.Unlock()
 	}()
-
-	bindHost := "127.0.0.1"
-	if req.LANAccess {
-		bindHost = "0.0.0.0"
+	bindHost, serveDir, prepErr := prepareStandaloneHostAndDir(target, req, slug)
+	if prepErr != nil {
+		return EngineState{}, Startup{}, prepErr
 	}
-	if req.Port > 0 && (occupied[req.Port] || checkBindPortAvailable(bindHost, req.Port) != nil) {
-		return EngineState{}, Startup{}, portInUseError(req.Port)
+	startup, reservedPort, apiErr := s.resolveStandaloneStartup(ctx, target, req, serveDir, bindHost)
+	if apiErr != nil {
+		return EngineState{}, Startup{}, apiErr
 	}
-	serveDir, dirErr := safeServeDir(workspace, slug)
-	if dirErr != nil {
-		return EngineState{}, Startup{}, dirErr
-	}
-	planPath, reservedPort := filepath.Join(serveDir, "serve-plan.json"), 0
 	defer func() {
 		if reservedPort > 0 {
 			s.releaseReservedPort(reservedPort)
 		}
 	}()
-
-	var startup Startup
-	reused := false
-	if cached, _, cachedPort, ok := loadCachedStandalonePlan(planPath, modelEntry.path, engEntry, req.ContextSize); ok {
-		if (req.Port == 0 || req.Port == cachedPort) && s.tryReservePort(bindHost, cachedPort) {
-			reservedPort, startup, reused = cachedPort, cached, true
-		} else {
-			targetPort, portErr := s.reserveStandalonePort(bindHost, req.Port)
-			if portErr != nil {
-				return EngineState{}, Startup{}, portErr
-			}
-			reservedPort = targetPort
-			if rewritten, ok := rewriteStartupPort(cached, targetPort); ok {
-				startup, reused = rewritten, true
-			}
-		}
-	}
-	if !reused {
-		cliPath, cliErr := s.resolveServeCLI(ctx, u)
-		if cliErr != nil {
-			return EngineState{}, Startup{}, cliErr
-		}
-		if ctx.Err() != nil {
-			return EngineState{}, Startup{}, Err("cancelled")
-		}
-		port := reservedPort
-		if port == 0 {
-			var portErr *ApiError
-			if port, portErr = s.reserveStandalonePort(bindHost, req.Port); portErr != nil {
-				return EngineState{}, Startup{}, portErr
-			}
-			reservedPort = port
-		}
-		args := []string{"serve", "prepare", "--model", modelEntry.path, "--context-size", strconv.FormatInt(req.ContextSize, 10), "--port", strconv.Itoa(port), "--out", serveDir, "--json"}
-		switch {
-		case engEntry.installation != "":
-			args = append(args, "--installation", engEntry.installation)
-		case runtime.GOOS == "windows":
-			if engEntry.receipt == "" {
-				return EngineState{}, Startup{}, Err("runtime_receipt_missing")
-			}
-			args = append(args, "--runtime-receipt", engEntry.receipt)
-		default:
-			args = append(args, "--engine", engEntry.path)
-		}
-		out, execErr := s.exec(ctx, cliPath, args...)
-		if ctx.Err() != nil {
-			return EngineState{}, Startup{}, Err("cancelled")
-		}
-		if execErr != nil || out.ExitCode != 0 {
-			if parsed, parseErr := inferyard.Parse(out.Stdout); parseErr == nil {
-				code := "cli_error"
-				if len(parsed.Limitations) > 0 {
-					code = parsed.Limitations[0]
-				}
-				apiErr := Err(code)
-				populateCLIExecutionError(apiErr, &parsed, out.Stderr)
-				return EngineState{}, Startup{}, apiErr
-			}
-			detail := summarizeStderr(out.Stderr)
-			if detail == "" && execErr != nil {
-				detail = sanitizeErrorDetail(execErr.Error())
-			}
-			return EngineState{}, Startup{}, apiErrorWithDetail("cli_error", detail)
-		}
-		if !isRegularNonSymlink(planPath) {
-			return EngineState{}, Startup{}, Err("cli_error")
-		}
-		raw, readErr := os.ReadFile(planPath)
-		if readErr != nil {
-			return EngineState{}, Startup{}, Err("cli_error")
-		}
-		plan, parseErr := inferyard.ParseServePlan(raw)
-		if parseErr != nil {
-			return EngineState{}, Startup{}, Err("cli_error")
-		}
-		startup = servePlanToStartup(plan)
-	}
 	if ctx.Err() != nil {
 		return EngineState{}, Startup{}, Err("cancelled")
 	}
-
-	startup = applyStandaloneArgs(startup, req)
-	startup, lanErr := applyLANAccess(startup, serveDir, req.LANAccess)
+	startup, lanErr := applyLANAccess(applyStandaloneArgs(startup, req), serveDir, req.LANAccess)
 	if lanErr != nil {
 		return EngineState{}, Startup{}, lanErr
 	}
-	startup.ServiceID, startup.EstimatedMemoryGB = serviceID, budget.EstimatedGB
-	state, apiErr := s.startManagedServiceLocked(startup, slug, serviceID, reservedPort, workspace)
-	if apiErr != nil {
-		return state, Startup{}, apiErr
+	startup.ServiceID, startup.EstimatedMemoryGB = serviceID, target.budget.EstimatedGB
+	state, startErr := s.startManagedServiceLocked(startup, slug, serviceID, reservedPort, target.workspace)
+	if startErr != nil {
+		return state, Startup{}, startErr
 	}
-	if reservedPort > 0 {
+	s.finalizeStandaloneLaunch(serviceID, req, state, &reservedPort)
+	return state, startup, nil
+}
+
+func (s *Service) finalizeStandaloneLaunch(serviceID string, req StandaloneStartRequest, state EngineState, reservedPort *int) {
+	if *reservedPort > 0 {
 		s.mu.Lock()
-		delete(s.reservedPorts, reservedPort)
+		delete(s.reservedPorts, *reservedPort)
 		s.mu.Unlock()
-		if state.Port != reservedPort {
-			releaseProcessPort(reservedPort)
+		if state.Port != *reservedPort {
+			releaseProcessPort(*reservedPort)
 		}
-		reservedPort = 0
+		*reservedPort = 0
 	}
 	s.mu.Lock()
 	s.clearExitNoticesForServiceLocked(serviceID, req.Model, req.Engine)
 	s.mu.Unlock()
-	return state, startup, nil
-}
-
-func portInUseError(port int) *ApiError {
-	if port > 0 {
-		return &ApiError{
-			Code: "engine_port_in_use", Message: l10n.TRf("core.engine.err.port_in_use_numbered", "port", strconv.Itoa(port)),
-			Details: map[string]any{"port": port},
-		}
-	}
-	return &ApiError{Code: "engine_port_in_use", Message: l10n.TR("core.engine.err.port_in_use")}
 }

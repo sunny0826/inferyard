@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -19,11 +20,10 @@ type preparedCandidateInputs struct {
 	normalizedMode  string
 	selected        *registryEntry
 	model           string
-	probe           InferyardProbe
 	instKey         string
 	expectedDeclSHA string
 	family          string
-	port            string
+	port            int
 	targets         []preparedBundleTarget
 }
 
@@ -32,20 +32,25 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 	if failure != nil {
 		return nil, failure
 	}
-	args, failure := buildConfigCreateArgs(in, req.ServicePID)
+	opts, failure := buildLocalCandidateCreateOptions(in, req.ServicePID)
 	if failure != nil {
 		return nil, failure
 	}
 	cliKey, generation := s.captureCheckGeneration()
-	out, err := s.exec(ctx, *in.probe.Path, args...)
-	if failure := validateConfigCreateOutput(ctx, out, err, in.selected.installation, in.instKey); failure != nil {
+	details, err := s.runPreparation(ctx, func(callCtx context.Context) (map[string]any, error) {
+		return createLocalCandidates(callCtx, opts)
+	})
+	if failure := validateLocalCandidateCreateResult(ctx, err, in.selected.installation, in.instKey); failure != nil {
 		return nil, failure
 	}
-	inline := parseInlineCandidateDescriptions(out.Stdout, in.targets)
+	inline := parseInlineCandidateDescriptionsMap(details, in.targets)
 	return s.collectPreparedCandidates(ctx, in, inline, cliKey, generation)
 }
 
 func (s *Service) prepareLocalCandidateInputs(ctx context.Context, req LocalCandidateRequest) (preparedCandidateInputs, *ApiError) {
+	if ctx != nil && ctx.Err() != nil {
+		return preparedCandidateInputs{}, Err("cancelled")
+	}
 	u := s.userSettings()
 	workspace, results := workspaceRoot(u), s.resultsRoot(u)
 	if workspace == nil || results == nil || len(req.Bundles) < 1 {
@@ -63,10 +68,6 @@ func (s *Service) prepareLocalCandidateInputs(ctx context.Context, req LocalCand
 	if failure != nil {
 		return preparedCandidateInputs{}, failure
 	}
-	probe := s.probe(u)
-	if probe.Status != "ok" {
-		return preparedCandidateInputs{}, cliProbeError(probe)
-	}
 	instKey, expectedDeclSHA, failure := s.checkCachedInstallationEligibility(&selectedEntry)
 	if failure != nil {
 		return preparedCandidateInputs{}, failure
@@ -81,7 +82,7 @@ func (s *Service) prepareLocalCandidateInputs(ctx context.Context, req LocalCand
 	}
 	return preparedCandidateInputs{
 		u: u, workspace: *workspace, results: *results, normalizedMode: normalizedMode,
-		selected: &selectedEntry, model: model, probe: probe, instKey: instKey,
+		selected: &selectedEntry, model: model, instKey: instKey,
 		expectedDeclSHA: expectedDeclSHA, family: s.resolveEngineFamilyFast(&selectedEntry),
 		port: port, targets: targets,
 	}, nil
@@ -111,18 +112,26 @@ func (s *Service) checkCachedInstallationEligibility(selected *registryEntry) (s
 	return instKey, "", nil
 }
 
-func resolveCandidatePort(servicePID int64, endpoint string) (string, *ApiError) {
+func resolveCandidatePort(servicePID int64, endpoint string) (int, *ApiError) {
 	switch {
 	case servicePID > 0:
-		return localEndpointPort(endpoint)
+		raw, apiErr := localEndpointPort(endpoint)
+		if apiErr != nil {
+			return 0, apiErr
+		}
+		port, err := strconv.Atoi(raw)
+		if err != nil || port <= 0 {
+			return 0, Err("invalid_request")
+		}
+		return port, nil
 	case servicePID < 0:
-		return "", Err("invalid_request")
+		return 0, Err("invalid_request")
 	default:
 		allocated, err := ChooseFreeLoopbackPort(DefaultBenchmarkPort)
 		if err != nil || allocated <= 0 {
-			return "", Err("internal_error")
+			return 0, Err("internal_error")
 		}
-		return strconv.Itoa(allocated), nil
+		return allocated, nil
 	}
 }
 
@@ -153,44 +162,44 @@ func resolvePreparedBundleTargets(ctx context.Context, workspace string, bundles
 	return targets, nil
 }
 
-func buildConfigCreateArgs(in preparedCandidateInputs, servicePID int64) ([]string, *ApiError) {
-	args := []string{"config", "create"}
+func buildLocalCandidateCreateOptions(in preparedCandidateInputs, servicePID int64) (preparation.CreateCandidateOptions, *ApiError) {
+	port := in.port
+	opts := preparation.CreateCandidateOptions{
+		Model:         in.model,
+		Results:       in.results,
+		Port:          &port,
+		Bundles:       make([]string, len(in.targets)),
+		Outs:          make([]string, len(in.targets)),
+		ReasoningMode: in.normalizedMode,
+	}
 	switch {
 	case in.selected.installation != "":
-		args = append(args, "--installation", in.selected.installation)
+		opts.Installation = in.selected.installation
 	case runtime.GOOS == "windows":
 		if in.selected.receipt == "" {
-			return nil, Err("runtime_receipt_missing")
+			return preparation.CreateCandidateOptions{}, Err("runtime_receipt_missing")
 		}
-		args = append(args, "--runtime-receipt", in.selected.receipt)
+		opts.RuntimeReceipt = in.selected.receipt
 	default:
-		args = append(args, "--engine", in.selected.path)
+		opts.Engine = in.selected.path
 	}
-	args = append(args, "--model", in.model, "--results", in.results, "--port", in.port)
-	for _, target := range in.targets {
-		args = append(args, "--bundle", target.bundlePath, "--out", target.outputDir)
-	}
-	if in.normalizedMode != "" {
-		args = append(args, "--reasoning-mode", in.normalizedMode)
+	for i, target := range in.targets {
+		opts.Bundles[i] = target.bundlePath
+		opts.Outs[i] = target.outputDir
 	}
 	if servicePID > 0 {
-		args = append(args, "--service-pid", strconv.FormatInt(servicePID, 10))
+		pid := int(servicePID)
+		opts.ServicePID = &pid
 	}
-	return args, nil
+	return opts, nil
 }
 
-func validateConfigCreateOutput(ctx context.Context, out inferyard.Execution, err error, installation, instKey string) *ApiError {
-	if ctx.Err() != nil {
+func validateLocalCandidateCreateResult(ctx context.Context, err error, installation, instKey string) *ApiError {
+	if isPreparationCancelled(ctx, err) {
 		return Err("cancelled")
 	}
-	if failure := exitError(out, err); failure != nil {
-		if installation != "" && len(failure.Limitations) > 0 && strings.HasPrefix(failure.Limitations[0], "local_engine_") {
-			return &ApiError{Code: "local_engine_installation_rejected", Limitations: failure.Limitations}
-		}
-		return failure
-	}
-	if out.ExitCode != 0 {
-		return Err("cli_error")
+	if err != nil {
+		return localCandidatePrepError(ctx, err, installation)
 	}
 	if installation != "" && instKey != installationKey(installation) {
 		return Err("local_engine_installation_changed")
@@ -198,14 +207,17 @@ func validateConfigCreateOutput(ctx context.Context, out inferyard.Execution, er
 	return nil
 }
 
-func parseInlineCandidateDescriptions(stdout []byte, targets []preparedBundleTarget) map[string]inferyard.CandidateDescription {
+func parseInlineCandidateDescriptionsMap(details map[string]any, targets []preparedBundleTarget) map[string]inferyard.CandidateDescription {
 	inline := map[string]inferyard.CandidateDescription{}
-	r, parseErr := inferyard.Parse(stdout)
-	if parseErr != nil || len(r.Details) == 0 {
+	if len(details) == 0 {
+		return inline
+	}
+	raw, err := json.Marshal(details)
+	if err != nil {
 		return inline
 	}
 	var parsed batchCreateDetails
-	if json.Unmarshal(r.Details, &parsed) != nil || len(parsed.Candidates) != len(targets) {
+	if json.Unmarshal(raw, &parsed) != nil || len(parsed.Candidates) != len(targets) {
 		return inline
 	}
 	for i, item := range parsed.Candidates {
@@ -226,7 +238,7 @@ func (s *Service) collectPreparedCandidates(
 	candidates := make([]CandidateRun, 0, len(in.targets))
 	for _, target := range in.targets {
 		candidate := filepath.Join(target.outputDir, "candidate.toml")
-		desc, failure := s.resolvePreparedDescription(ctx, candidate, in.probe, in.u, inline)
+		desc, failure := s.resolvePreparedDescription(ctx, candidate, in.u, inline)
 		if failure != nil {
 			return nil, failure
 		}
@@ -248,10 +260,10 @@ func (s *Service) collectPreparedCandidates(
 }
 
 func (s *Service) resolvePreparedDescription(
-	ctx context.Context, candidate string, probe InferyardProbe, u UserSettings, inline map[string]inferyard.CandidateDescription,
+	ctx context.Context, candidate string, u UserSettings, inline map[string]inferyard.CandidateDescription,
 ) (inferyard.CandidateDescription, *ApiError) {
 	if desc, ok := inline[candidate]; ok {
-		s.cacheCandidateDescription(candidate, probe, u, desc)
+		s.cacheCandidateDescription(candidate, InferyardProbe{}, u, desc)
 		return desc, nil
 	}
 	return s.DescribeCandidate(ctx, candidate)

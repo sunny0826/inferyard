@@ -100,7 +100,7 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		tunnels:  newTunnelTracker(receipts, creds.TLSConfig, opts.TunnelDialTimeout),
 		eventCh:  make(chan remote.ControlV2Frame, 256),
 	}
-	agent.services = newServiceManager(creds.StateDir, receipts, agent.enqueueEvent, agent.pythonOpts)
+	agent.services = newServiceManager(creds.StateDir, receipts, agent.enqueueEvent)
 	agent.jobs = newJobManager(creds.StateDir, agent.enqueueEvent, agent.pythonOpts)
 	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.hasActiveJobs, agent.enqueueEvent, creds.Config.UVPath, &agent.workspaceMu)
 	return agent, nil

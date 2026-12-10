@@ -174,12 +174,15 @@ func (s *Service) candidateStage(t *runEntry, stage string) {
 	s.state(t)
 }
 
-func (s *Service) reusableGroupEngine(t *runEntry, desc inferyard.CandidateDescription) (EngineState, bool) {
-	s.mu.Lock()
-	if s.closing || s.orphan != nil || s.engine == nil || s.engine.state.State != "running" {
-		s.mu.Unlock()
-		return EngineState{}, false
+func reusableGroupEngineMatches(state EngineState, bound *EngineState, prevDesc, desc inferyard.CandidateDescription) bool {
+	if state.Pid <= 0 || state.Pid != bound.Pid || state.StartTicks <= 0 || state.StartTicks != bound.StartTicks {
+		return false
 	}
+	return state.Endpoint == desc.Endpoint.URL && prevDesc.Family == desc.Family &&
+		prevDesc.Assets.Model.Path == desc.Assets.Model.Path && prevDesc.Conditions.ContextSize == desc.Conditions.ContextSize
+}
+
+func (s *Service) findMatchedGroupRunLocked(t *runEntry) *runEntry {
 	var matched *runEntry
 	for _, prev := range s.runs {
 		if prev == t {
@@ -189,15 +192,23 @@ func (s *Service) reusableGroupEngine(t *runEntry, desc inferyard.CandidateDescr
 			matched = prev
 		}
 	}
+	return matched
+}
+
+func (s *Service) reusableGroupEngine(t *runEntry, desc inferyard.CandidateDescription) (EngineState, bool) {
+	s.mu.Lock()
+	if s.closing || s.orphan != nil || s.engine == nil || s.engine.state.State != "running" {
+		s.mu.Unlock()
+		return EngineState{}, false
+	}
+	matched := s.findMatchedGroupRunLocked(t)
 	if matched == nil {
 		s.mu.Unlock()
 		return EngineState{}, false
 	}
 	state, bound, prevDesc := clone(s.engine.state), matched.local.bound, matched.local.description
 	s.mu.Unlock()
-	if state.Pid <= 0 || state.Pid != bound.Pid || state.StartTicks <= 0 || state.StartTicks != bound.StartTicks ||
-		state.Endpoint != desc.Endpoint.URL || prevDesc.Family != desc.Family ||
-		prevDesc.Assets.Model.Path != desc.Assets.Model.Path || prevDesc.Conditions.ContextSize != desc.Conditions.ContextSize {
+	if !reusableGroupEngineMatches(state, bound, prevDesc, desc) {
 		return EngineState{}, false
 	}
 	if ticks, err := s.processTicks(state.Pid); err != nil || ticks != state.StartTicks {
@@ -275,19 +286,17 @@ func (s *Service) bindCandidateRunConfig(ctx context.Context, t *runEntry, state
 	if failure != nil {
 		return "", failure
 	}
-	args, failure := BindArgs(t.local.candidate, output, state.Pid, state.Endpoint)
+	opts, failure := buildBindServiceOptions(t.local.candidate, output, state.Pid, state.Endpoint)
 	if failure != nil {
 		return "", failure
 	}
-	out, err := s.exec(ctx, t.binary, args...)
-	if ctx.Err() != nil {
+	if _, err := s.runPreparation(ctx, func(callCtx context.Context) (map[string]any, error) {
+		return bindService(callCtx, opts)
+	}); err != nil {
+		return "", preparationErrorToAPI(ctx, err)
+	}
+	if ctx != nil && ctx.Err() != nil {
 		return "", Err("cancelled")
-	}
-	if failure := exitError(out, err); failure != nil {
-		return "", failure
-	}
-	if out.ExitCode != 0 {
-		return "", Err("cli_error")
 	}
 	if ticks, identityErr := s.processTicks(state.Pid); identityErr != nil || ticks != state.StartTicks {
 		return "", Err("candidate_binding_invalid")

@@ -44,10 +44,9 @@ type managedService struct {
 // ServiceManager supervises node-local model services directly in Go without any
 // persistent Python supervisor daemon. Standalone services survive agent exit.
 type ServiceManager struct {
-	stateDir   string
-	receipts   *ReceiptStore
-	onEvent    func(remote.ControlV2Frame)
-	pythonOpts func() PythonExecOptions
+	stateDir string
+	receipts *ReceiptStore
+	onEvent  func(remote.ControlV2Frame)
 
 	mu            sync.Mutex
 	closed        bool
@@ -61,13 +60,11 @@ func newServiceManager(
 	stateDir string,
 	receipts *ReceiptStore,
 	onEvent func(remote.ControlV2Frame),
-	pythonOpts func() PythonExecOptions,
 ) *ServiceManager {
 	return &ServiceManager{
 		stateDir:      stateDir,
 		receipts:      receipts,
 		onEvent:       onEvent,
-		pythonOpts:    pythonOpts,
 		reservedPorts: make(map[int]struct{}),
 		managed:       make(map[string]*managedService),
 		adopted:       make(map[string]context.CancelFunc),
@@ -206,7 +203,7 @@ func jsonNumberInt(raw any) (int, bool) {
 	}
 }
 
-// Start validates params, prepares the serve plan via a one-shot helper, launches a
+// Start validates params, prepares the serve plan in-process via internal/preparation, launches a
 // detached model engine subprocess directly in Go, persists its receipt, and probes readiness.
 func (m *ServiceManager) Start(ctx context.Context, params map[string]any) (ServiceRecord, *remote.RPCError) {
 	parsed, rpcErr := parseServiceStartParams(params)
@@ -287,19 +284,7 @@ func (m *ServiceManager) releaseServiceSlot(port int, serviceDir string) {
 func (m *ServiceManager) prepareServicePlan(
 	ctx context.Context, params map[string]any, serviceDir string, port int,
 ) (servicePlanResult, *remote.RPCError) {
-	raw, rpcErr := runOneShotPythonWorker(ctx, m.pythonOpts(), "service-plan", map[string]any{
-		"params":      params,
-		"service_dir": serviceDir,
-		"port":        port,
-	})
-	if rpcErr != nil {
-		return servicePlanResult{}, rpcErr
-	}
-	var plan servicePlanResult
-	if err := json.Unmarshal(raw, &plan); err != nil || len(plan.Argv) == 0 {
-		return servicePlanResult{}, &remote.RPCError{Code: "operation_failed", Message: "invalid serve plan response"}
-	}
-	return plan, nil
+	return prepareServicePlanDirect(ctx, params, serviceDir, port)
 }
 
 func (m *ServiceManager) launchPreparedService(

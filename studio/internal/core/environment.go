@@ -196,9 +196,7 @@ func (s *Service) warmCompatibleCLI(ctx context.Context) {
 	if ctx == nil || ctx.Err() != nil {
 		return
 	}
-	if p := s.probe(s.userSettings()); p.Status == "ok" && p.Path != nil && *p.Path != "" {
-		_ = s.checkServeSupported(ctx, *p.Path)
-	}
+	_ = s.probe(s.userSettings())
 }
 
 func (s *Service) finishDirectCLIInstall(ctx context.Context) {

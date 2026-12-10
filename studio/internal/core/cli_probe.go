@@ -21,9 +21,8 @@ type persistedCLIProbeCache struct {
 	Path           string `json:"path"`
 	Size           int64  `json:"size"`
 	ModTime        int64  `json:"mod_time"`
-	CLIVersion     string `json:"cli_version"`
-	Source         string `json:"source,omitempty"`
-	ServeSupported bool   `json:"serve_supported,omitempty"`
+	CLIVersion    string `json:"cli_version"`
+	Source        string `json:"source,omitempty"`
 }
 
 func cliOutdatedError(cliVersion *string) *ApiError {
@@ -189,8 +188,6 @@ func (s *Service) clearProbeCache() {
 	s.probeGen++
 	s.probePath, s.probeVersion, s.probeSize, s.probeModTime, s.probeCheckedAt = "", "", 0, 0, time.Time{}
 	s.probeResult, s.lastProbeVersion = InferyardProbe{}, ""
-	s.serveProbePath, s.serveProbeVersion, s.serveProbeSize, s.serveProbeModTime, s.serveProbeChecked, s.serveSupported =
-		"", "", 0, 0, time.Time{}, false
 	s.probeMu.Unlock()
 	s.removePersistedProbeCache()
 	if s.workerPool != nil {
@@ -233,10 +230,6 @@ func (s *Service) loadPersistedProbeCache() {
 		entry.Path, Version, entry.Size, entry.ModTime, nowTime
 	s.probeResult = InferyardProbe{Path: ptr(entry.Path), Version: ptr(entry.CLIVersion), Source: entry.Source, Status: "ok"}
 	s.lastProbeVersion = entry.CLIVersion
-	if entry.ServeSupported {
-		s.serveProbePath, s.serveProbeVersion, s.serveProbeSize, s.serveProbeModTime, s.serveProbeChecked, s.serveSupported =
-			entry.Path, Version, entry.Size, entry.ModTime, nowTime, true
-	}
 	s.probeMu.Unlock()
 }
 
@@ -249,11 +242,9 @@ func (s *Service) savePersistedProbeCache() {
 		s.probeMu.Unlock()
 		return
 	}
-	serveOK := s.serveSupported && s.serveProbePath == s.probePath && s.serveProbeVersion == s.probeVersion &&
-		s.serveProbeSize == s.probeSize && s.serveProbeModTime == s.probeModTime
 	entry := persistedCLIProbeCache{
 		StudioVersion: s.probeVersion, Path: s.probePath, Size: s.probeSize, ModTime: s.probeModTime,
-		CLIVersion: *s.probeResult.Version, Source: s.probeResult.Source, ServeSupported: serveOK,
+		CLIVersion: *s.probeResult.Version, Source: s.probeResult.Source,
 	}
 	s.probeMu.Unlock()
 	raw, err := json.Marshal(entry)

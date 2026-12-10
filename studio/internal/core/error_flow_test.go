@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"inferyard/internal/preparation"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 	"path/filepath"
 	"strings"
@@ -114,18 +116,13 @@ func TestStartStandalonePreservesServePrepareDetailsAndStderr(t *testing.T) {
 	var calls atomic.Int32
 	s, _, model, engine := setupStandaloneTestService(t, true, &calls, nil)
 	wait(t, func() bool { return !s.Assets().AssetsRefreshing && !s.Device().Refreshing })
-	s.wrapExec(func(origExec Executor) Executor {
-		return func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-			if len(args) >= 2 && args[0] == "serve" && args[1] == "prepare" {
-				ex := cliJSONExec(2, "serve prepare", "blocked", "none", []string{"model_context_unsupported"}, map[string]any{
-					"requested_context_size": 131072, "max_context_size": 32768,
-				})
-				ex.Stderr = []byte("context size 131072 exceeds model max 32768\npreflight blocked; verify configuration, identity and service readiness\n")
-				return ex, nil
-			}
-			return origExec(ctx, path, args...)
-		}
-	})
+	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, _ preparation.ServePrepareOptions) (map[string]any, error) {
+		return nil, provisioning.NewPrepError("model_context_unsupported", 2, map[string]any{
+			"requested_context_size": 131072,
+			"max_context_size":       32768,
+			"detail":                 "context size 131072 exceeds model max 32768",
+		})
+	}))
 
 	_, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{Model: model, Engine: engine, ContextSize: 131072})
 	if apiErr == nil || apiErr.Code != "model_context_unsupported" ||

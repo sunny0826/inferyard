@@ -15,6 +15,8 @@ import (
 	iyconfig "inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
+	"inferyard/internal/preparation"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -192,6 +194,21 @@ func newLocalQueueFixture(t *testing.T, family string) *localQueueFixture {
 		assets:     prepareLocalQueueAssets(t, workspace, family),
 		runStarted: make(chan string, 8),
 	}
+	t.Cleanup(SetTestBindService(func(_ context.Context, opts preparation.BindServiceOptions) (map[string]any, error) {
+		_, _, bundle, err := readConfig(opts.CandidatePath)
+		if err != nil {
+			return nil, err
+		}
+		f.mu.Lock()
+		f.bindPIDs = append(f.bindPIDs, int64(opts.PID))
+		fail := f.failBundle == bundle
+		f.mu.Unlock()
+		if fail {
+			return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+		}
+		cfgPath := filepath.Join(opts.OutDir, "config.toml")
+		return map[string]any{"config": cfgPath}, f.writeConfig(cfgPath, bundle)
+	}))
 	f.s = testService(t, f.execute)
 	f.s.settings.WorkspaceRoot = &f.workspace
 	f.s.engineTimeout = 3 * time.Second
@@ -239,21 +256,6 @@ func (f *localQueueFixture) writeConfig(path, bundle string) error {
 func (f *localQueueFixture) execute(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
 	if out, ok := cliVersionReply(args); ok {
 		return out, nil
-	}
-	if len(args) > 1 && args[0] == "config" && args[1] == "bind" {
-		_, _, bundle, err := readConfig(argValue(args, "--candidate"))
-		if err != nil {
-			return inferyard.Execution{}, err
-		}
-		pid, _ := strconv.ParseInt(argValue(args, "--pid"), 10, 64)
-		f.mu.Lock()
-		f.bindPIDs = append(f.bindPIDs, pid)
-		fail := f.failBundle == bundle
-		f.mu.Unlock()
-		if fail {
-			return result(2), nil
-		}
-		return result(0), f.writeConfig(filepath.Join(argValue(args, "--out"), "config.toml"), bundle)
 	}
 	if args[0] == "run" {
 		_, _, bundle, err := readConfig(argValue(args, "--config"))

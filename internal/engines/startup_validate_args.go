@@ -1,0 +1,405 @@
+package engines
+
+import (
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"inferyard/internal/evidence"
+)
+
+var (
+	pythonInterpreterFlags = map[string]bool{
+		"-u": true, "-B": true, "-E": true, "-I": true,
+		"-s": true, "-S": true, "-P": true, "-O": true, "-OO": true,
+	}
+	sensitiveStartupFlags = map[string]bool{
+		"--api-key": true, "--api-key-file": true, "--password": true,
+		"--token": true, "-hft": true, "--hf-token": true,
+	}
+	urlAuthorityCredRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#"]+)`)
+	winDriveAbsRe      = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	winUNCAbsRe        = regexp.MustCompile(`^\\\\[^\\/]+[\\/][^\\/]+`)
+)
+
+// ValidateLocalArguments mirrors platforms/local_engines/startup.py:validate_arguments.
+func ValidateLocalArguments(family string, startupArgs []string, modelPath string, contextSize int, polystrataConfigPath string) error {
+	return validateLocalArguments(family, startupArgs, modelPath, contextSize, polystrataConfigPath, "", "", false)
+}
+
+func validateLocalArguments(family string, startupArgs []string, modelPath string, contextSize int, polystrataConfigPath, workingDir, bootstrapPath string, requireWorkingDir bool) error {
+	if isStrataFamily(family) {
+		return validateStrataArguments(startupArgs, polystrataConfigPath, workingDir, requireWorkingDir)
+	}
+	var observedModel string
+	var err error
+	switch {
+	case isDirectoryFamily(family):
+		observedModel, err = extractDirectoryModel(family, startupArgs, bootstrapPath)
+	case family == "llama-cpp":
+		observedModel, err = extractModelOption(startupArgs, map[string]bool{"-m": true, "--model": true}, true)
+	default:
+		return &evidence.PreflightError{Code: "local_engine_direct_family_invalid"}
+	}
+	if err != nil {
+		return err
+	}
+	if err := requireSameAbsPath(observedModel, modelPath, "local_engine_model_argument_mismatch"); err != nil {
+		return err
+	}
+	return validateLocalParameters(family, startupArgs, contextSize)
+}
+
+func validateStrataArguments(args []string, polystrataConfigPath, workingDir string, requireWorkingDir bool) error {
+	if len(args) < 3 {
+		return &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+	}
+	_, serverWin, okServer := parseAbsPathStrict(args[0])
+	if !okServer || !strings.HasSuffix(absPathBaseName(args[0], serverWin), ".py") {
+		return &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+	}
+	if requireWorkingDir || workingDir != "" {
+		if _, cwdWin, okCWD := parseAbsPathStrict(workingDir); !okCWD || serverWin != cwdWin {
+			return &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+		}
+	}
+	rest := args[1:]
+	cfgArg, err := extractModelOption(rest, map[string]bool{"--config": true}, true)
+	if err != nil {
+		return err
+	}
+	engineOpt, hasEngineOpt, err := OptionalStartupArgValue(rest, []string{"--engine"})
+	if err != nil {
+		return err
+	}
+	if hasEngineOpt && engineOpt != "strata" {
+		return &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+	}
+	return requireSameAbsPath(cfgArg, polystrataConfigPath, "local_engine_model_argument_mismatch")
+}
+
+func extractDirectoryModel(family string, args []string, bootstrapPath string) (string, error) {
+	tail, err := stripPythonEntrypoint(family, args, bootstrapPath)
+	if err != nil {
+		return "", err
+	}
+	if family == "vllm" && len(tail) > 0 && !strings.HasPrefix(tail[0], "-") {
+		if err := RejectCredentialArguments(tail[1:]); err != nil {
+			return "", err
+		}
+		return tail[0], nil
+	}
+	modelOpts := map[string]bool{"--model": true}
+	if family == "omlx" {
+		modelOpts = map[string]bool{"--model-dir": true}
+	}
+	return extractModelOption(tail, modelOpts, true)
+}
+
+func validateLocalParameters(family string, args []string, contextSize int) error {
+	if isStrataFamily(family) || family == "omlx" {
+		return nil
+	}
+	var ctxFlags []string
+	switch family {
+	case "llama-cpp":
+		ctxFlags = []string{"-c", "--ctx-size"}
+	case "mlx-lm", "vllm":
+		ctxFlags = []string{"--max-model-len"}
+	default:
+		return nil
+	}
+	obsCtx, found, err := OptionalStartupArgValue(args, ctxFlags)
+	if err != nil {
+		return err
+	}
+	if found && obsCtx != strconv.Itoa(contextSize) {
+		return &evidence.PreflightError{Code: "local_engine_context_argument_mismatch"}
+	}
+	return nil
+}
+
+// RejectCredentialArguments mirrors engine_fit_entrypoints.py:reject_credential_arguments.
+func RejectCredentialArguments(args []string) error {
+	for _, raw := range args {
+		opt, val, _ := strings.Cut(raw, "=")
+		lowerOpt := strings.ToLower(strings.TrimSpace(opt))
+		if sensitiveStartupFlags[lowerOpt] ||
+			strings.HasPrefix(lowerOpt, "sk-") ||
+			strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "sk-") ||
+			hasEmbeddedURLCreds(raw) {
+			return &evidence.PreflightError{Code: "engine_credentials_forbidden"}
+		}
+	}
+	return nil
+}
+
+func hasEmbeddedURLCreds(raw string) bool {
+	for _, m := range urlAuthorityCredRe.FindAllStringSubmatch(raw, -1) {
+		if strings.Contains(m[1], "@") {
+			return true
+		}
+	}
+	return false
+}
+
+func extractModelOption(args []string, modelOpts map[string]bool, rejectCredentials bool) (string, error) {
+	if rejectCredentials {
+		if err := RejectCredentialArguments(args); err != nil {
+			return "", err
+		}
+	}
+	var models []string
+	for i := 0; i < len(args); i++ {
+		opt, val, hasEq := strings.Cut(args[i], "=")
+		if !modelOpts[opt] && opt != "--max-model-len" {
+			continue
+		}
+		if !hasEq {
+			i++
+			if i >= len(args) {
+				return "", &evidence.PreflightError{Code: "engine_fit_model_argument_ambiguous"}
+			}
+			val = args[i]
+		}
+		if modelOpts[opt] {
+			if val == "" || strings.HasPrefix(val, "-") {
+				return "", &evidence.PreflightError{Code: "engine_fit_model_argument_ambiguous"}
+			}
+			models = append(models, val)
+		} else if n, err := strconv.Atoi(val); err != nil || n < 1 {
+			return "", &evidence.PreflightError{Code: "engine_fit_model_argument_ambiguous"}
+		}
+	}
+	if len(models) != 1 {
+		return "", &evidence.PreflightError{Code: "engine_fit_model_argument_ambiguous"}
+	}
+	return models[0], nil
+}
+
+// OptionalStartupArgValue mirrors startup.py:_optional_value.
+func OptionalStartupArgValue(args []string, names []string) (string, bool, error) {
+	nameSet := make(map[string]bool, len(names))
+	for _, n := range names {
+		nameSet[n] = true
+	}
+	var found []string
+	for i, arg := range args {
+		opt, inline, hasEq := strings.Cut(arg, "=")
+		if !nameSet[opt] {
+			continue
+		}
+		if hasEq {
+			found = append(found, inline)
+		} else if i+1 < len(args) {
+			found = append(found, args[i+1])
+		} else {
+			return "", false, &evidence.PreflightError{Code: "local_engine_startup_parameter_ambiguous"}
+		}
+	}
+	if len(found) > 1 {
+		return "", false, &evidence.PreflightError{Code: "local_engine_startup_parameter_ambiguous"}
+	}
+	if len(found) == 0 {
+		return "", false, nil
+	}
+	return found[0], true, nil
+}
+
+// ReplaceStartupArguments mirrors platforms/startup_arguments.py:replace_arguments.
+func ReplaceStartupArguments(args []string, replacements map[string]string) []string {
+	result := append([]string(nil), args...)
+	for i, arg := range args {
+		opt, _, hasEq := strings.Cut(arg, "=")
+		rep, ok := replacements[opt]
+		if !ok {
+			continue
+		}
+		if hasEq {
+			result[i] = opt + "=" + rep
+		} else if i+1 < len(args) {
+			result[i+1] = rep
+		}
+	}
+	return result
+}
+
+// SanitizedStartupArguments mirrors platforms/startup_arguments.py:sanitized_arguments.
+func SanitizedStartupArguments(args []string) []string {
+	result := make([]string, 0, len(args))
+	skip := false
+	for _, arg := range args {
+		if skip {
+			skip = false
+			continue
+		}
+		opt, _, hasEq := strings.Cut(arg, "=")
+		if sensitiveStartupFlags[opt] {
+			skip = !hasEq
+			continue
+		}
+		result = append(result, arg)
+	}
+	return result
+}
+
+func skipPythonFlags(args []string) int {
+	cursor := 0
+	for cursor < len(args) && pythonInterpreterFlags[args[cursor]] {
+		cursor++
+	}
+	return cursor
+}
+
+func isLegacyBootstrapPath(raw, bootstrapPath string) bool {
+	return (bootstrapPath != "" && raw == bootstrapPath) ||
+		strings.HasSuffix(raw, "/data/local_engine/bootstrap.py") ||
+		strings.HasSuffix(raw, `\data\local_engine\bootstrap.py`)
+}
+
+func stripPythonEntrypoint(family string, args []string, bootstrapPath string) ([]string, error) {
+	rest := args[skipPythonFlags(args):]
+	if len(rest) == 0 {
+		return nil, &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+	}
+	if len(rest) >= 2 && isLegacyBootstrapPath(rest[0], bootstrapPath) {
+		if rest[1] != family {
+			return nil, &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+		}
+		return rest[2:], nil
+	}
+	var stripped []string
+	var ok bool
+	switch family {
+	case "mlx-lm":
+		stripped, ok = stripMLXEntrypoint(rest)
+	case "vllm":
+		stripped, ok = stripVLLMEntrypoint(rest)
+	case "omlx":
+		stripped, ok = stripOMLXEntrypoint(rest)
+	}
+	if !ok {
+		return nil, &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+	}
+	return stripped, nil
+}
+
+func stripMLXEntrypoint(rest []string) ([]string, bool) {
+	if len(rest) >= 2 && rest[0] == "-m" && (rest[1] == "mlx_lm.server" || rest[1] == "mlx_lm") {
+		return rest[2:], true
+	}
+	if len(rest) >= 1 && strings.HasSuffix(rest[0], ".py") {
+		return rest[1:], true
+	}
+	return nil, false
+}
+
+func stripVLLMEntrypoint(rest []string) ([]string, bool) {
+	if len(rest) >= 2 && rest[0] == "-m" && rest[1] == "vllm.entrypoints.openai.api_server" {
+		return rest[2:], true
+	}
+	if len(rest) >= 2 && rest[1] == "serve" {
+		if _, base := splitParentBaseRaw(rest[0]); base == "vllm" {
+			return rest[2:], true
+		}
+	}
+	return nil, false
+}
+
+func stripOMLXEntrypoint(rest []string) ([]string, bool) {
+	if len(rest) == 0 {
+		return nil, false
+	}
+	if len(rest) >= 3 && rest[0] == "-m" && (rest[1] == "omlx.cli" || rest[1] == "omlx") && rest[2] == "serve" {
+		return rest[3:], true
+	}
+	if rest[0] == "serve" {
+		return rest[1:], true
+	}
+	if len(rest) >= 2 && rest[1] == "serve" {
+		if _, base := splitParentBaseRaw(rest[0]); strings.EqualFold(base, "omlx") || strings.EqualFold(base, "omlx-cli") {
+			return rest[2:], true
+		}
+	}
+	return nil, false
+}
+
+func requireSameAbsPath(actualRaw, expectedRaw, reason string) error {
+	na, wa, okA := parseAbsPathStrict(actualRaw)
+	nb, wb, okB := parseAbsPathStrict(expectedRaw)
+	if !okA || !okB || wa != wb || na != nb {
+		return &evidence.PreflightError{Code: reason}
+	}
+	return nil
+}
+
+func parseAbsPathStrict(raw string) (string, bool, bool) {
+	if raw == "" {
+		return "", false, false
+	}
+	if strings.HasPrefix(raw, "/") {
+		cleaned := path.Clean(raw)
+		if cleaned != raw {
+			return "", false, false
+		}
+		for _, seg := range strings.Split(raw, "/") {
+			if seg == ".." {
+				return "", false, false
+			}
+		}
+		return cleaned, false, true
+	}
+	if !winDriveAbsRe.MatchString(raw) && !winUNCAbsRe.MatchString(raw) {
+		return "", false, false
+	}
+	norm := strings.ReplaceAll(raw, "/", `\`)
+	for _, seg := range strings.Split(norm, `\`) {
+		if seg == ".." {
+			return "", true, false
+		}
+	}
+	return strings.ToLower(normalizeWindowsAbsPath(norm)), true, true
+}
+
+func normalizeWindowsAbsPath(s string) string {
+	var prefix, rest string
+	if strings.HasPrefix(s, `\\`) {
+		parts := strings.Split(strings.TrimLeft(s, `\`), `\`)
+		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
+			prefix = `\\` + parts[0] + `\` + parts[1] + `\`
+			rest = strings.Join(parts[2:], `\`)
+		}
+	} else if len(s) >= 3 && s[1] == ':' && s[2] == '\\' {
+		prefix, rest = s[:3], s[3:]
+	}
+	var segs []string
+	for _, seg := range strings.Split(rest, `\`) {
+		if seg != "" && seg != "." {
+			segs = append(segs, seg)
+		}
+	}
+	return prefix + strings.Join(segs, `\`)
+}
+
+func absPathBaseName(raw string, isWindows bool) string {
+	if isWindows {
+		norm := normalizeWindowsAbsPath(strings.ReplaceAll(raw, "/", `\`))
+		trimmed := strings.TrimRight(norm, `\`)
+		if idx := strings.LastIndexByte(trimmed, '\\'); idx >= 0 {
+			if strings.HasPrefix(norm, `\\`) && strings.Count(trimmed, `\`) < 4 {
+				return ""
+			}
+			return trimmed[idx+1:]
+		}
+		return ""
+	}
+	trimmed := strings.TrimRight(raw, "/")
+	if trimmed == "" {
+		return ""
+	}
+	if idx := strings.LastIndexByte(trimmed, '/'); idx >= 0 {
+		return trimmed[idx+1:]
+	}
+	return trimmed
+}
