@@ -277,8 +277,7 @@ func (s *Service) verifyPolystrataEngineDeleteTarget(u UserSettings, paths *Boun
 func (s *Service) deleteManagedPolystrataEngine(name string, eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
 	unregistered, err := s.deleteManagedPolystrataInstall(name, eng.Path, "", expectedTarget, expectedFP, nil)
 	if unregistered || err == nil {
-		s.VerifyEngines()
-		_ = s.RefreshAssets()
+		s.notifyEngineDeleted(false)
 	}
 	return err
 }

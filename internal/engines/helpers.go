@@ -131,7 +131,31 @@ func splitParentBaseRaw(p string) (parent, base string) {
 	if parentEnd == 0 {
 		return vol + rest[:1], base
 	}
-	return vol + rest[:parentEnd], base
+	return stripTrailingDotParentRaw(vol, rest[:parentEnd]), base
+}
+
+func stripTrailingDotParentRaw(vol, rest string) string {
+	for {
+		end := len(rest)
+		for end > 0 && isRawPathSep(rest[end-1]) {
+			end--
+		}
+		if end == 0 {
+			return vol + rest[:1]
+		}
+		trimmed := rest[:end]
+		if trimmed == "." {
+			return vol + "."
+		}
+		if len(trimmed) >= 2 && trimmed[len(trimmed)-1] == '.' && isRawPathSep(trimmed[len(trimmed)-2]) {
+			rest = trimmed[:len(trimmed)-2]
+			if rest == "" {
+				return vol + trimmed[:1]
+			}
+			continue
+		}
+		return vol + trimmed
+	}
 }
 
 func safeResolve(p string) (string, bool) {
@@ -295,9 +319,19 @@ func pickVenvPython(
 		}
 	}
 	if preferred != "" {
-		prefClean := filepath.Clean(preferred)
-		if allowedParents[filepath.Dir(prefClean)] && (!crossPlatform || isPythonBinaryName(filepath.Base(prefClean))) {
-			addCand(prefClean)
+		prefParentRaw, prefBase := splitParentBaseRaw(preferred)
+		if prefBase != "" && (!crossPlatform || isPythonBinaryName(prefBase)) {
+			prefParentClean := filepath.Clean(prefParentRaw)
+			if allowedParents[prefParentClean] {
+				addCand(filepath.Join(prefParentClean, prefBase))
+			} else if prefRes, ok := safeResolve(prefParentRaw); ok {
+				for _, item := range search {
+					if itemRes, ok2 := safeResolve(item.dir); ok2 && itemRes == prefRes {
+						addCand(filepath.Join(item.dir, prefBase))
+						break
+					}
+				}
+			}
 		}
 	}
 	for _, item := range search {

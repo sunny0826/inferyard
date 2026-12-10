@@ -381,11 +381,13 @@ func collectPolystrataTargets(ctx context.Context, extraPaths []string, home, cw
 			case strings.HasPrefix(name, "python"):
 				preserved := filepath.Join(parentResolved, baseName)
 				inferred := inferPolystrataRoot(raw, sys)
+				preferred := raw
 				if inferred == "" {
 					inferred = inferPolystrataRoot(preserved, sys)
+					preferred = preserved
 				}
 				if inferred != "" {
-					targets = append(targets, polystrataTarget{root: inferred, preferred: preserved})
+					targets = append(targets, polystrataTarget{root: inferred, preferred: preferred})
 				}
 			}
 		} else if isDir(raw) {
