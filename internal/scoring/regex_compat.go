@@ -18,8 +18,9 @@ type CompiledRegex struct {
 }
 
 type regexFlagState struct {
-	ic    bool
-	ascii bool
+	ic      bool
+	ascii   bool
+	verbose bool
 }
 
 // CompilePythonRegex compiles a Python re pattern with re.MULTILINE semantics under CGO_ENABLED=0.
@@ -57,6 +58,18 @@ func translatePythonRegex(pat string) (string, error) {
 			continue
 		}
 		switch ch {
+		case '#':
+			if cur().verbose {
+				if nl := strings.IndexByte(pat[i:], '\n'); nl >= 0 {
+					b.WriteString(pat[i : i+nl+1])
+					i += nl + 1
+				} else {
+					b.WriteString(pat[i:])
+					i = len(pat)
+				}
+				continue
+			}
+			i = emitOutsideLiteral(&b, pat, i, cur())
 		case '[':
 			end := scanCharClassEnd(pat, i)
 			cls, err := translateCharClass(pat[i:end], cur())
@@ -119,6 +132,19 @@ func emitOutsideEscape(b *strings.Builder, pat string, i int, st regexFlagState)
 
 func emitParenConstruct(b *strings.Builder, pat string, i int, stack *[]regexFlagState) int {
 	cur := (*stack)[len(*stack)-1]
+	if strings.HasPrefix(pat[i:], "(?#") {
+		if end := scanCommentGroupEnd(pat, i); end > i {
+			b.WriteString("(?#)")
+			return end
+		}
+	}
+	if strings.HasPrefix(pat[i:], "(?(") {
+		if rp := strings.IndexByte(pat[i+3:], ')'); rp >= 0 {
+			b.WriteString(pat[i : i+3+rp+1])
+			*stack = append(*stack, cur)
+			return i + 3 + rp + 1
+		}
+	}
 	if strings.HasPrefix(pat[i:], "(?P<") {
 		if gt := strings.IndexByte(pat[i+4:], '>'); gt >= 0 {
 			b.WriteString("(?<")
@@ -200,7 +226,11 @@ func parseInlineFlags(pat string, start int, cur regexFlagState) (int, string, r
 				next.ascii = false
 			}
 			seenFlag = true
-		case 'm', 's', 'x':
+		case 'x':
+			next.verbose = !neg
+			seenFlag = true
+			appendFlag(&posFlags, &negFlags, neg, c)
+		case 'm', 's':
 			seenFlag = true
 			appendFlag(&posFlags, &negFlags, neg, c)
 		case 'L':
@@ -226,6 +256,19 @@ func parseInlineFlags(pat string, start int, cur regexFlagState) (int, string, r
 		j++
 	}
 	return 0, "", cur, false
+}
+
+func scanCommentGroupEnd(pat string, start int) int {
+	for j := start + 3; j < len(pat); j++ {
+		if pat[j] == '\\' && j+1 < len(pat) {
+			j++
+			continue
+		}
+		if pat[j] == ')' {
+			return j + 1
+		}
+	}
+	return -1
 }
 
 func appendFlag(pos, neg *strings.Builder, isNeg bool, ch byte) {
