@@ -196,6 +196,145 @@ func TestW1aCLICrossLanguageParity(t *testing.T) {
 	if len(rawBuilt) == 0 {
 		t.Fatal("empty built bundle")
 	}
+
+	// 5. Default local hardware probe parity (`catalog recommend --only-compatible --models-dir models`, no --hardware-json).
+	t.Run("catalog_recommend_default_local_hardware", func(t *testing.T) {
+		args := []string{"catalog", "recommend", "--only-compatible", "--models-dir", "models"}
+		goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
+		pyExe, pyArgs := pythonCLIArgs(root, args...)
+		pyCode, pyOut, pyErr := runCLI(t, root, env, pyExe, pyArgs...)
+		if goCode != 0 || pyCode != 0 {
+			t.Fatalf("codes: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+		}
+		var gDoc, pDoc struct {
+			Details struct {
+				Hardware struct {
+					Platform      string `json:"platform"`
+					Backend       string `json:"backend"`
+					RAMTotalBytes int64  `json:"ram_total_bytes"`
+					VRAMBytes     int64  `json:"vram_bytes"`
+				} `json:"hardware"`
+				Stats struct {
+					CompatibleCount int `json:"compatible_count"`
+				} `json:"stats"`
+			} `json:"details"`
+		}
+		if err := json.Unmarshal(goOut, &gDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(pyOut, &pDoc); err != nil {
+			t.Fatal(err)
+		}
+		if gDoc.Details.Hardware != pDoc.Details.Hardware || gDoc.Details.Stats != pDoc.Details.Stats {
+			t.Errorf("default hardware recommend mismatch:\nGO: %+v\nPY: %+v", gDoc.Details, pDoc.Details)
+		}
+	})
+
+	// 6. Relative & symlinked --models-dir canonicalization matches Python `Path.resolve()`.
+	t.Run("catalog_verify_relative_and_symlink_models_dir", func(t *testing.T) {
+		for _, target := range []string{"models"} {
+			args := []string{"catalog", "verify", "--models-dir", target}
+			goCode, goOut, _ := runCLI(t, root, env, goBin, args...)
+			pyExe, pyArgs := pythonCLIArgs(root, args...)
+			pyCode, pyOut, _ := runCLI(t, root, env, pyExe, pyArgs...)
+			if goCode != 0 || pyCode != 0 {
+				t.Fatalf("codes: go=%d py=%d", goCode, pyCode)
+			}
+			if canonicalizeJSON(t, "go rel verify", goOut) != canonicalizeJSON(t, "py rel verify", pyOut) {
+				t.Errorf("relative models_dir mismatch:\nGO: %s\nPY: %s", goOut, pyOut)
+			}
+		}
+		symDir := filepath.Join(t.TempDir(), "models-link")
+		if err := os.Symlink(filepath.Join(root, "models"), symDir); err == nil {
+			args := []string{"catalog", "verify", "--models-dir", symDir}
+			goCode, goOut, _ := runCLI(t, root, env, goBin, args...)
+			pyExe, pyArgs := pythonCLIArgs(root, args...)
+			pyCode, pyOut, _ := runCLI(t, root, env, pyExe, pyArgs...)
+			if goCode != 0 || pyCode != 0 {
+				t.Fatalf("symlink codes: go=%d py=%d", goCode, pyCode)
+			}
+			if canonicalizeJSON(t, "go sym verify", goOut) != canonicalizeJSON(t, "py sym verify", pyOut) {
+				t.Errorf("symlink models_dir mismatch:\nGO: %s\nPY: %s", goOut, pyOut)
+			}
+		}
+	})
+
+	// 7. Duplicate artifact_id corrupt evidence file is caught before map overwrite.
+	t.Run("catalog_verify_catches_duplicate_corrupt_evidence", func(t *testing.T) {
+		copyRoot := filepath.Join(t.TempDir(), "models")
+		evCopyDir := filepath.Join(copyRoot, "evidence")
+		if err := os.MkdirAll(evCopyDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		catRaw, err := os.ReadFile(filepath.Join(root, "models", "catalog.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(copyRoot, "catalog.json"), catRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		entries, err := os.ReadDir(filepath.Join(root, "models", "evidence"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var firstRaw []byte
+		for _, ent := range entries {
+			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
+				continue
+			}
+			raw, readErr := os.ReadFile(filepath.Join(root, "models", "evidence", ent.Name()))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if firstRaw == nil {
+				firstRaw = raw
+			}
+			if err := os.WriteFile(filepath.Join(evCopyDir, ent.Name()), raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var corrupt map[string]any
+		if err := json.Unmarshal(firstRaw, &corrupt); err != nil {
+			t.Fatal(err)
+		}
+		corrupt["schema_version"] = 2
+		corruptRaw, _ := json.Marshal(corrupt)
+		if err := os.WriteFile(filepath.Join(evCopyDir, "000-extra.json"), corruptRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out, _ := runCLI(t, root, env, goBin, "catalog", "verify", "--models-dir", copyRoot)
+		if code != 2 {
+			t.Fatalf("duplicate corrupt evidence exit=%d, want 2; out=%s", code, out)
+		}
+		text := string(out)
+		if !strings.Contains(text, "duplicate artifact_id") || !strings.Contains(text, "schema_version") {
+			t.Errorf("expected duplicate + schema_version errors, got: %s", text)
+		}
+	})
+
+	// 8. Enum validation exits 2; --help across subcommands exits 0.
+	t.Run("flag_enums_and_help_exit_codes", func(t *testing.T) {
+		for _, badArgs := range [][]string{
+			{"catalog", "list", "--intent", "balnced"},
+			{"catalog", "recommend", "--curation", "invalid"},
+		} {
+			if code, out, _ := runCLI(t, root, env, goBin, badArgs...); code != 2 {
+				t.Errorf("%v exit=%d, want 2; out=%s", badArgs, code, out)
+			}
+		}
+		for _, helpArgs := range [][]string{
+			{"bundles", "--help"},
+			{"bundles", "verify", "--help"},
+			{"catalog", "--help"},
+			{"catalog", "pending", "--help"},
+			{"auth", "--help"},
+			{"submit", "--help"},
+		} {
+			if code, _, stderr := runCLI(t, root, env, goBin, helpArgs...); code != 0 {
+				t.Errorf("%v exit=%d, want 0; stderr=%s", helpArgs, code, stderr)
+			}
+		}
+	})
 }
 
 func writeMinimalSealedRunForParity(t *testing.T) string {

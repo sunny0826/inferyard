@@ -5,18 +5,25 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 
 	"inferyard/internal/catalog"
 )
 
+var (
+	validCatalogIntents = map[string]bool{
+		"all": true, "balanced": true, "coding": true, "fast": true, "quality": true, "long_context": true,
+	}
+	validCatalogCurations = map[string]bool{
+		"all": true, "verified": true, "pending": true,
+	}
+)
+
 func runCatalog(args []string) int {
-	if len(args) == 0 {
-		return emitArgumentError("catalog", "expected subcommand: list | recommend | verify | refresh | pending | build-bundle")
+	if len(args) == 0 || isHelpArg(args[0]) {
+		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard catalog <list | recommend | verify | refresh | pending | build-bundle> [options]")
+		return exitOK
 	}
 	switch args[0] {
 	case "list":
@@ -38,20 +45,27 @@ func runCatalog(args []string) int {
 
 func runCatalogRecommend(cmd, okStatus string, args []string) int {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	intent := fs.String("intent", "all", "intent filter")
-	curation := fs.String("curation", "all", "curation filter")
+	intent := fs.String("intent", "all", "intent filter: all | balanced | coding | fast | quality | long_context")
+	curation := fs.String("curation", "all", "curation filter: all | verified | pending")
 	engine := fs.String("engine", "all", "engine filter")
 	onlyCompat := fs.Bool("only-compatible", false, "include only compatible artifacts")
 	hardwareJSONPath := fs.String("hardware-json", "", "hardware snapshot JSON path")
 	modelsDir := fs.String("models-dir", "", "models directory override")
-	if err := fs.Parse(args); err != nil {
-		return emitArgumentError(cmd, err.Error())
+	if code, ok := parseFlagSet(fs, cmd, args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		return emitArgumentError(cmd, "unexpected positional arguments")
 	}
-	var hwRaw []byte
+	trimmedIntent := strings.TrimSpace(*intent)
+	if !validCatalogIntents[trimmedIntent] {
+		return emitArgumentError(cmd, "invalid --intent: "+trimmedIntent)
+	}
+	trimmedCuration := strings.TrimSpace(*curation)
+	if !validCatalogCurations[trimmedCuration] {
+		return emitArgumentError(cmd, "invalid --curation: "+trimmedCuration)
+	}
+	var hw catalog.HardwareProfile
 	if path := strings.TrimSpace(*hardwareJSONPath); path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -61,19 +75,20 @@ func runCatalogRecommend(cmd, okStatus string, args []string) int {
 		if err := json.Unmarshal(raw, &check); err != nil || check == nil {
 			return emitBlocked(cmd, "hardware_json", "hardware-json must be a JSON object")
 		}
-		hwRaw = raw
+		hw = catalog.ExtractHardwareProfile(raw)
 	} else {
-		hwRaw, _ = json.Marshal(map[string]any{"platform": goPlatformName()})
+		cwd, _ := os.Getwd()
+		hw = catalog.DetectLocalHardware(cwd)
 	}
 	opts := catalog.RecommendOptions{
-		Intent:         *intent,
-		Curation:       *curation,
-		Engine:         *engine,
+		Intent:         trimmedIntent,
+		Curation:       trimmedCuration,
+		Engine:         strings.TrimSpace(*engine),
 		OnlyCompatible: *onlyCompat,
 	}
 	dir := strings.TrimSpace(*modelsDir)
 	if dir != "" {
-		snap, err := catalog.BuildRecommendationSnapshot(dir, hwRaw, opts)
+		snap, err := catalog.BuildRecommendationSnapshotFromProfile(canonicalPath(dir), hw, opts)
 		if err != nil {
 			return emitIOError(cmd, err)
 		}
@@ -83,7 +98,6 @@ func runCatalogRecommend(cmd, okStatus string, args []string) int {
 	if err != nil {
 		return emitIOError(cmd, err)
 	}
-	hw := catalog.ExtractHardwareProfile(hwRaw)
 	snap := catalog.RecommendCatalog(cat, ev, hw, opts)
 	if sourceKind != "" {
 		snap.SourceKind = sourceKind
@@ -93,10 +107,9 @@ func runCatalogRecommend(cmd, okStatus string, args []string) int {
 
 func runCatalogVerify(args []string) int {
 	fs := flag.NewFlagSet("catalog verify", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	modelsDir := fs.String("models-dir", "", "models directory")
-	if err := fs.Parse(args); err != nil {
-		return emitArgumentError("catalog verify", err.Error())
+	if code, ok := parseFlagSet(fs, "catalog verify", args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		return emitArgumentError("catalog verify", "unexpected positional arguments")
@@ -119,12 +132,11 @@ func runCatalogVerify(args []string) int {
 
 func runCatalogRefresh(args []string) int {
 	fs := flag.NewFlagSet("catalog refresh", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	targetURL := fs.String("url", "", "catalog bundle URL")
 	expectedSHA := fs.String("expected-sha256", "", "expected bundle SHA-256")
 	proxyOrigin := fs.String("proxy-origin", "", "proxy origin")
-	if err := fs.Parse(args); err != nil {
-		return emitArgumentError("catalog refresh", err.Error())
+	if code, ok := parseFlagSet(fs, "catalog refresh", args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		return emitArgumentError("catalog refresh", "unexpected positional arguments")
@@ -150,12 +162,11 @@ func runCatalogRefresh(args []string) int {
 
 func runCatalogPending(args []string) int {
 	fs := flag.NewFlagSet("catalog pending", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	platform := fs.String("platform", "", "platform filter: Darwin | Windows | Linux")
 	suite := fs.String("suite", "zh-core", "benchmark suite")
 	modelsDir := fs.String("models-dir", "", "models directory")
-	if err := fs.Parse(args); err != nil {
-		return emitArgumentError("catalog pending", err.Error())
+	if code, ok := parseFlagSet(fs, "catalog pending", args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		return emitArgumentError("catalog pending", "unexpected positional arguments")
@@ -172,14 +183,13 @@ func runCatalogPending(args []string) int {
 
 func runCatalogBuildBundle(args []string) int {
 	fs := flag.NewFlagSet("catalog build-bundle", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	modelsDir := fs.String("models-dir", "", "models directory")
 	outPath := fs.String("out", "", "output catalog.bundle.json path (required)")
 	shaOut := fs.String("sha256-out", "", "optional .sha256 output path")
 	metaOut := fs.String("meta-out", "", "optional catalog-meta.json output path")
 	sourceCommit := fs.String("source-commit", "", "optional git commit SHA")
-	if err := fs.Parse(args); err != nil {
-		return emitArgumentError("catalog build-bundle", err.Error())
+	if code, ok := parseFlagSet(fs, "catalog build-bundle", args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		return emitArgumentError("catalog build-bundle", "unexpected positional arguments")
@@ -187,13 +197,7 @@ func runCatalogBuildBundle(args []string) int {
 	if strings.TrimSpace(*outPath) == "" {
 		return emitArgumentError("catalog build-bundle", "--out is required")
 	}
-	dir := strings.TrimSpace(*modelsDir)
-	if dir != "" {
-		if abs, err := filepath.Abs(dir); err == nil {
-			dir = abs
-		}
-	}
-	res, err := catalog.BuildCatalogBundle(dir, catalog.BuildBundleOptions{
+	res, err := catalog.BuildCatalogBundle(canonicalPath(*modelsDir), catalog.BuildBundleOptions{
 		OutPath:      strings.TrimSpace(*outPath),
 		SHA256Out:    strings.TrimSpace(*shaOut),
 		MetaOut:      strings.TrimSpace(*metaOut),
@@ -207,15 +211,4 @@ func runCatalogBuildBundle(args []string) int {
 		return emitIOError("catalog build-bundle", err)
 	}
 	return emitOK("catalog build-bundle", "built", res)
-}
-
-func goPlatformName() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "Darwin"
-	case "windows":
-		return "Windows"
-	default:
-		return "Linux"
-	}
 }

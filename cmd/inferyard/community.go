@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"io"
+	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -14,12 +13,17 @@ import (
 )
 
 func runAuth(args []string) int {
-	if len(args) == 0 {
-		return emitArgumentError("auth", "expected subcommand: login | status | logout")
+	if len(args) == 0 || isHelpArg(args[0]) {
+		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard auth <login | status | logout> [options]")
+		return exitOK
 	}
 	switch args[0] {
 	case "status":
-		if len(args) > 1 {
+		fs := flag.NewFlagSet("auth status", flag.ContinueOnError)
+		if code, ok := parseFlagSet(fs, "auth status", args[1:]); !ok {
+			return code
+		}
+		if fs.NArg() > 0 {
 			return emitArgumentError("auth status", "unexpected arguments")
 		}
 		st := community.CLIAuthStatus()
@@ -29,7 +33,11 @@ func runAuth(args []string) int {
 		}
 		return emitOK("auth status", status, st)
 	case "logout":
-		if len(args) > 1 {
+		fs := flag.NewFlagSet("auth logout", flag.ContinueOnError)
+		if code, ok := parseFlagSet(fs, "auth logout", args[1:]); !ok {
+			return code
+		}
+		if fs.NArg() > 0 {
 			return emitArgumentError("auth logout", "unexpected arguments")
 		}
 		res, err := community.LogoutWithResult()
@@ -46,10 +54,9 @@ func runAuth(args []string) int {
 
 func runAuthLogin(args []string) int {
 	fs := flag.NewFlagSet("auth login", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	timeoutSec := fs.Float64("timeout-seconds", 180.0, "OAuth login timeout in seconds")
-	if err := fs.Parse(args); err != nil {
-		return emitArgumentError("auth login", err.Error())
+	if code, ok := parseFlagSet(fs, "auth login", args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		return emitArgumentError("auth login", "unexpected positional arguments")
@@ -74,32 +81,23 @@ func runAuthLogin(args []string) int {
 
 func runSubmit(args []string) int {
 	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	runPath := fs.String("run", "", "sealed run directory path (required)")
 	artifactID := fs.String("artifact-id", "", "optional explicit catalog artifact ID")
 	visibility := fs.String("visibility", "public", "submission visibility: public | anonymous")
 	note := fs.String("note", "", "optional note (<= 280 UTF-16 code units)")
 	modelsDir := fs.String("models-dir", "", "optional models directory")
 	dryRun := fs.Bool("dry-run", false, "preview submission payload without uploading")
-	if err := fs.Parse(args); err != nil {
-		return emitArgumentError("submit", err.Error())
+	if code, ok := parseFlagSet(fs, "submit", args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		return emitArgumentError("submit", "unexpected positional arguments")
 	}
-	trimmedRun := strings.TrimSpace(*runPath)
+	trimmedRun := canonicalPath(*runPath)
 	if trimmedRun == "" {
 		return emitArgumentError("submit", "--run is required")
 	}
-	if resolved, err := filepath.Abs(trimmedRun); err == nil {
-		trimmedRun = resolved
-	}
-	trimmedModels := strings.TrimSpace(*modelsDir)
-	if trimmedModels != "" {
-		if resolved, err := filepath.Abs(trimmedModels); err == nil {
-			trimmedModels = resolved
-		}
-	}
+	trimmedModels := canonicalPath(*modelsDir)
 	opts := community.ProjectOptions{
 		Visibility:   strings.TrimSpace(*visibility),
 		Note:         *note,

@@ -49,6 +49,27 @@ func decodeRawJSONObject(raw []byte, label string) (map[string]any, error) {
 	return obj, nil
 }
 
+type rawEvidenceFile struct {
+	FileName string
+	Key      string
+	Doc      map[string]any
+}
+
+func canonicalizeDir(dir string) string {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		abs = filepath.Clean(trimmed)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil && resolved != "" {
+		return resolved
+	}
+	return abs
+}
+
 // VerifyModelsDir validates modelsDir/catalog.json and modelsDir/evidence/*.json
 // matching `cli/src/inferyard/application/catalog_cmd.py:_handle_verify`.
 func VerifyModelsDir(modelsDir string) (VerifyReport, error) {
@@ -59,6 +80,7 @@ func VerifyModelsDir(modelsDir string) (VerifyReport, error) {
 	if dir == "" {
 		return VerifyReport{}, fmt.Errorf("model catalog directory not found")
 	}
+	dir = canonicalizeDir(dir)
 	catPath := filepath.Join(dir, "catalog.json")
 	catBytes, err := os.ReadFile(catPath)
 	if err != nil {
@@ -68,11 +90,11 @@ func VerifyModelsDir(modelsDir string) (VerifyReport, error) {
 	if err != nil {
 		return VerifyReport{}, err
 	}
-	rawEv, err := loadRawEvidenceDir(filepath.Join(dir, "evidence"))
+	evFiles, err := loadRawEvidenceDir(filepath.Join(dir, "evidence"))
 	if err != nil {
 		return VerifyReport{}, err
 	}
-	errs := ValidateCatalogRaw(rawCat, rawEv)
+	errs := validateCatalogWithEvidenceFiles(rawCat, evFiles)
 	familyCount := 0
 	if models, ok := rawCat["models"].([]any); ok {
 		familyCount = len(models)
@@ -80,13 +102,13 @@ func VerifyModelsDir(modelsDir string) (VerifyReport, error) {
 	return VerifyReport{
 		ModelsDir:     dir,
 		FamilyCount:   familyCount,
-		EvidenceCount: len(rawEv),
+		EvidenceCount: len(evFiles),
 		Errors:        errs,
 	}, nil
 }
 
-func loadRawEvidenceDir(evidenceDir string) (map[string]map[string]any, error) {
-	out := map[string]map[string]any{}
+func loadRawEvidenceDir(evidenceDir string) ([]rawEvidenceFile, error) {
+	var out []rawEvidenceFile
 	entries, err := os.ReadDir(evidenceDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -111,9 +133,39 @@ func loadRawEvidenceDir(evidenceDir string) (map[string]map[string]any, error) {
 		if key == "" {
 			key = strings.TrimSuffix(ent.Name(), ".json")
 		}
-		out[key] = doc
+		out = append(out, rawEvidenceFile{FileName: ent.Name(), Key: key, Doc: doc})
 	}
 	return out, nil
+}
+
+func validateCatalogWithEvidenceFiles(rawCatalog map[string]any, evFiles []rawEvidenceFile) []string {
+	errs := ValidateCatalogRaw(rawCatalog, nil)
+	if len(evFiles) == 0 {
+		return errs
+	}
+	stripped := stripDerivedFields(rawCatalog)
+	seenArtifacts, _ := validateRawFamilies(stripped)
+	evSchema, schErr := compiledEvidenceSchema()
+	if schErr != nil {
+		return append(errs, fmt.Sprintf("evidence schema compiler error: %v", schErr))
+	}
+	majors, majErr := loadSuiteMajors()
+	if majErr != nil {
+		return append(errs, fmt.Sprintf("benchmark suite loader error: %v", majErr))
+	}
+	seenByKey := map[string]string{}
+	for _, ef := range evFiles {
+		if prev, dup := seenByKey[ef.Key]; dup {
+			errs = append(errs, fmt.Sprintf("evidence[%s]: duplicate artifact_id across %s and %s", ef.Key, prev, ef.FileName))
+		} else {
+			seenByKey[ef.Key] = ef.FileName
+		}
+		errs = append(errs, validateSingleEvidenceDoc(ef.Key, ef.Doc, seenArtifacts, evSchema, majors)...)
+	}
+	if errs == nil {
+		return []string{}
+	}
+	return errs
 }
 
 // ValidateCatalogRaw validates a raw catalog object and optional evidence documents
@@ -349,22 +401,26 @@ func validateRawEvidenceMap(rawEvidence map[string]map[string]any, seenArtifacts
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		doc := rawEvidence[key]
-		artID := asString(doc["artifact_id"])
-		if artID == "" {
-			artID = key
-		}
-		if !seenArtifacts[artID] {
-			errs = append(errs, fmt.Sprintf("evidence references unknown artifact_id: %s", artID))
-		}
-		normDoc, err := normalizeJSONValue(doc)
-		if err != nil {
-			errs = append(errs, fmt.Sprintf("evidence[%s] schema error at <root>: %v", artID, err))
-			continue
-		}
-		errs = append(errs, collectSchemaErrors(evSchema, normDoc, fmt.Sprintf("evidence[%s]", artID))...)
-		errs = append(errs, validateRawEvidenceEntries(artID, asMap(normDoc), majors)...)
+		errs = append(errs, validateSingleEvidenceDoc(key, rawEvidence[key], seenArtifacts, evSchema, majors)...)
 	}
+	return errs
+}
+
+func validateSingleEvidenceDoc(key string, doc map[string]any, seenArtifacts map[string]bool, evSchema *jsonschema.Schema, majors map[string]string) []string {
+	var errs []string
+	artID := asString(doc["artifact_id"])
+	if artID == "" {
+		artID = key
+	}
+	if !seenArtifacts[artID] {
+		errs = append(errs, fmt.Sprintf("evidence references unknown artifact_id: %s", artID))
+	}
+	normDoc, err := normalizeJSONValue(doc)
+	if err != nil {
+		return append(errs, fmt.Sprintf("evidence[%s] schema error at <root>: %v", artID, err))
+	}
+	errs = append(errs, collectSchemaErrors(evSchema, normDoc, fmt.Sprintf("evidence[%s]", artID))...)
+	errs = append(errs, validateRawEvidenceEntries(artID, asMap(normDoc), majors)...)
 	return errs
 }
 

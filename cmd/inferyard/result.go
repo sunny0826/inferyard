@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"inferyard/internal/bundles"
@@ -109,6 +111,39 @@ func emitIOError(cmd string, err error) int {
 		Limitations:  []string{"io_error"},
 		Details:      nil,
 	})
+}
+
+func isHelpArg(arg string) bool {
+	return arg == "-h" || arg == "--help" || arg == "help"
+}
+
+func parseFlagSet(fs *flag.FlagSet, cmd string, args []string) (int, bool) {
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fs.SetOutput(os.Stdout)
+			_, _ = fmt.Fprintf(os.Stdout, "usage: inferyard %s [options]\n", cmd)
+			fs.PrintDefaults()
+			return exitOK, false
+		}
+		return emitArgumentError(cmd, err.Error()), false
+	}
+	return exitOK, true
+}
+
+func canonicalPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		abs = filepath.Clean(trimmed)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil && resolved != "" {
+		return resolved
+	}
+	return abs
 }
 
 func handleContractOrIOError(cmd string, err error) int {

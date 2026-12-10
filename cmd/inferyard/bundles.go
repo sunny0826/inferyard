@@ -2,7 +2,8 @@ package main
 
 import (
 	"flag"
-	"io"
+	"fmt"
+	"os"
 	"strings"
 
 	"inferyard/internal/bundles"
@@ -10,13 +11,18 @@ import (
 )
 
 func runBundles(args []string) int {
-	if len(args) == 0 {
-		return emitArgumentError("bundles", "expected subcommand: list | verify")
+	if len(args) == 0 || isHelpArg(args[0]) {
+		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard bundles <list | verify [bundle_target]>")
+		return exitOK
 	}
 	switch args[0] {
 	case "list":
-		if len(args) > 1 {
-			return emitArgumentError("bundles list", "unexpected arguments: "+strings.Join(args[1:], " "))
+		fs := flag.NewFlagSet("bundles list", flag.ContinueOnError)
+		if code, ok := parseFlagSet(fs, "bundles list", args[1:]); !ok {
+			return code
+		}
+		if fs.NArg() > 0 {
+			return emitArgumentError("bundles list", "unexpected arguments: "+strings.Join(fs.Args(), " "))
 		}
 		details, err := bundles.List()
 		if err != nil {
@@ -24,12 +30,16 @@ func runBundles(args []string) int {
 		}
 		return emitOK("bundles list", "listed", details)
 	case "verify":
-		if len(args) > 2 {
+		fs := flag.NewFlagSet("bundles verify", flag.ContinueOnError)
+		if code, ok := parseFlagSet(fs, "bundles verify", args[1:]); !ok {
+			return code
+		}
+		if fs.NArg() > 1 {
 			return emitArgumentError("bundles verify", "expected at most one bundle target path")
 		}
 		target := ""
-		if len(args) == 2 {
-			target = args[1]
+		if fs.NArg() == 1 {
+			target = fs.Arg(0)
 		}
 		details, err := bundles.Verify(target)
 		if err != nil {
@@ -43,10 +53,9 @@ func runBundles(args []string) int {
 
 func runCatalogue(args []string) int {
 	fs := flag.NewFlagSet("catalogue", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	kind := fs.String("kind", "", "catalogue kind: methods | metrics | components")
-	if err := fs.Parse(args); err != nil {
-		return emitArgumentError("catalogue", err.Error())
+	if code, ok := parseFlagSet(fs, "catalogue", args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		return emitArgumentError("catalogue", "unexpected positional arguments")
