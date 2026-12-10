@@ -1,10 +1,14 @@
 package pages
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,11 +103,23 @@ func TestSidebarAccountBarAndLeaderboardEntry(t *testing.T) {
 	requireFind(t, tt, l10n.TR("shell.account.sign_in"))
 }
 
-func TestAvatarFailureDoesNotRetryEveryFrame(t *testing.T) {
+func TestAvatarFailureDoesNotRetryEveryFrameAndRetriesAfterRelogin(t *testing.T) {
 	var hits atomic.Int32
+	var serveOK atomic.Bool
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 20, G: 120, B: 220, A: 255})
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
-		http.NotFound(w, nil)
+		if !serveOK.Load() {
+			http.NotFound(w, nil)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngBuf.Bytes())
 	}))
 	defer srv.Close()
 
@@ -117,24 +133,48 @@ func TestAvatarFailureDoesNotRetryEveryFrame(t *testing.T) {
 		"refresh_token":  "ref",
 		"user_id":        "11111111-1111-1111-1111-111111111111",
 		"github_login":   "alice_bench",
-		"avatar_url":     srv.URL + "/missing.png",
+		"avatar_url":     srv.URL + "/avatar.png",
 	}
 	raw, _ := json.Marshal(creds)
 	if err := os.WriteFile(authPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
+	pending := make(chan func(), 8)
 	s := readyState("overview")
+	s.updateWindow = func(fn func()) { pending <- fn }
 	tt := testUI(func(c *ui.Context) { s.sidebarAccountBar(c) }, 260, 120)
-	for range 5 {
-		tt.Frame()
+	tt.Frame()
+	select {
+	case fn := <-pending:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial avatar 404 callback")
 	}
-	time.Sleep(80 * time.Millisecond)
 	for range 5 {
 		tt.Frame()
 	}
 	if got := hits.Load(); got != 1 {
 		t.Fatalf("expected exactly 1 avatar fetch attempt on 404, got %d", got)
+	}
+
+	// Logout clears avatar failure state; re-login with the same URL fetches the recovered PNG.
+	click(t, tt, l10n.TR("shell.account.sign_out"))
+	tt.Frame()
+	serveOK.Store(true)
+	if err := os.WriteFile(authPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	select {
+	case fn := <-pending:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for relogin avatar callback")
+	}
+	tt.Frame()
+	if got := hits.Load(); got != 2 || s.community.avatarBitmap == nil {
+		t.Fatalf("expected relogin to retry and load avatar bitmap: hits=%d bitmap=%v", got, s.community.avatarBitmap != nil)
 	}
 }
 

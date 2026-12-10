@@ -58,12 +58,21 @@ func currentAuthDiskStamp() string {
 	return fmt.Sprintf("%s|%s|%d|%d", community.SupabaseURL(), path, info.Size(), info.ModTime().UnixNano())
 }
 
+func (s *viewState) resetAvatarState() {
+	s.community.avatarURL = ""
+	s.community.avatarBitmap = nil
+	s.community.avatarLoading = false
+}
+
 func (s *viewState) ensureCommunityAuthLoaded() community.AuthStatus {
 	stamp := currentAuthDiskStamp()
 	if !s.community.authLoaded || s.community.authStamp != stamp {
 		s.community.authStatus = community.CurrentStatus()
 		s.community.authStamp = stamp
 		s.community.authLoaded = true
+		if !s.community.authStatus.Authenticated {
+			s.resetAvatarState()
+		}
 	}
 	return s.community.authStatus
 }
@@ -122,6 +131,7 @@ func (s *viewState) signOutCommunity(c *ui.Context) {
 	s.community.authStatus = community.CurrentStatus()
 	s.community.authStamp = currentAuthDiskStamp()
 	s.community.authLoaded = true
+	s.resetAvatarState()
 	s.enqueueStatusToast(tr(c, "settings.community.toast.signed_out"))
 }
 
