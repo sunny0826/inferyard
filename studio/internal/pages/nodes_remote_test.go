@@ -55,7 +55,13 @@ func TestRemoteLibraryReadsSnapshotsAcrossThreePages(t *testing.T) {
 	if s.selected != "models" {
 		t.Fatalf("selected=%q, want models", s.selected)
 	}
-	requireTexts(t, tt, "Remote installed model", "/srv/models", l10n.TR("models.catalog.fit.optimal"))
+	requireTexts(t, tt, l10n.TR("models.tab.recommended"), l10n.TR("models.catalog.fit.optimal"))
+	click(t, tt, l10n.TR("models.tab.installed"))
+	tt.Frame()
+	requireTexts(t, tt, "Remote installed model", "/srv/models")
+	click(t, tt, l10n.TR("models.tab.downloadable"))
+	tt.Frame()
+	requireTexts(t, tt, l10n.TR("library.section.catalog_models"), l10n.TR("models.catalog.fit.optimal"))
 	click(t, tt, l10n.TR("nav.engines"))
 	tt.Frame()
 	if s.selected != "engines" {

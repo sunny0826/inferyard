@@ -232,8 +232,13 @@ func (r *resilRunner) verifyOverviewServicesAndModels() {
 		})
 	}), "engine.card.title")
 
-	s.selected = "models"
+	s.selected, s.modelsTab = "models", modelsTabRecommended
+	r.checkView([]string{r.tr("models.catalog.spot.primary_badge")}, "models.tab.recommended", "models.tab.installed", "models.tab.downloadable")
+	s.modelsTab = modelsTabInstalled
 	r.requireAccess(r.checkView(nil, "models.section.installed_models"), resilModelQ4, resilModelQ8, resilModelStrata)
+	s.modelsTab = modelsTabDownloadable
+	r.checkView(nil, "library.section.catalog_models")
+	s.modelsTab = modelsTabRecommended
 }
 
 func (r *resilRunner) verifyBenchmarksSpeedAndSweep() {
@@ -350,7 +355,7 @@ func TestOverflowResilienceResponsiveResizeDrag(t *testing.T) {
 			if loc != l10n.LanguageEn {
 				return
 			}
-			for _, pg := range [][2]string{{"services", "services.kpi.active"}, {"models", "models.section.installed_models"}} {
+			for _, pg := range [][2]string{{"services", "services.kpi.active"}, {"models", "models.tab.recommended"}} {
 				s.selected = pg[0]
 				tt.SetSize(1440, 800)
 				tt.Frame()

@@ -1,7 +1,9 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -19,27 +21,8 @@ func findCatalogFamily(families []inferyard.ModelCatalogFamily, id string) (infe
 }
 
 func (s *viewState) renderOverviewModelSpotlight(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
-	st := s.ensureDownloadsUI()
-	opts := unifiedCatalogOpts{
-		nodeKey:        "local",
-		targetLabel:    tr(c, "models.catalog.local_target"),
-		rawDeviceJSON:  s.device.Snapshot,
-		source:         &st.modelSource,
-		onSourceChange: st.setDirectModelSource,
-		showBrowseAll:  true,
-	}
-	if isRemote {
-		opts = unifiedCatalogOpts{
-			nodeKey:       node.Record.NodeID,
-			targetLabel:   s.nodeName(c, node),
-			rawDeviceJSON: node.DeviceSnapshot.Snapshot,
-			source:        &s.nodes.remoteModelSource,
-			showBrowseAll: true,
-			isRemote:      true,
-			remoteNode:    node,
-			remoteAssets:  nodeAssetScan(node),
-		}
-	}
+	opts := s.modelsCatalogOpts(c, isRemote, node)
+	opts.showBrowseAll = true
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
 	s.renderCatalogSpotlight(c, snap, opts)
 }
@@ -80,7 +63,7 @@ func renderCatalogSpotlightSkeleton(c *ui.Context, opts unifiedCatalogOpts) {
 				bar(112, 28)
 			})
 		})
-		ui.Column(c.Key("spot-skeleton-sides-"+opts.nodeKey)).Grow(2).MinWidth(240).MaxWidthPercent(100).Gap(t.Density.Row).Children(func() {
+		ui.Column(c.Key("spot-skeleton-sides-" + opts.nodeKey)).Grow(2).MinWidth(240).MaxWidthPercent(100).Gap(t.Density.Row).Children(func() {
 			for i := 0; i < 2; i++ {
 				ui.Column(c.Key(fmt.Sprintf("spot-skeleton-side-%s-%d", opts.nodeKey, i))).FillWidth().MinWidth(0).
 					MinHeight(116).Gap(8).Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Surface).
@@ -94,6 +77,24 @@ func renderCatalogSpotlightSkeleton(c *ui.Context, opts unifiedCatalogOpts) {
 	})
 }
 
+func (s *viewState) renderCatalogSpotlightHeader(c *ui.Context, opts unifiedCatalogOpts) {
+	if opts.hideHeading && !opts.showBrowseAll {
+		return
+	}
+	t := tokens(c)
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
+		if !opts.hideHeading {
+			heading(c, trf(c, "models.catalog.spot.heading", "target", opts.targetLabel), 2).Grow(1).MinWidth(0)
+		} else {
+			ui.Box(c).Grow(1)
+		}
+		if opts.showBrowseAll && inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
+			s.modelsTab = modelsTabDownloadable
+			s.navigateTo("models", "")
+		}
+	})
+}
+
 func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
 	var primaryFam inferyard.ModelCatalogFamily
 	hasPrimary := false
@@ -101,22 +102,15 @@ func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCa
 		primaryFam, hasPrimary = findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
 	}
 	pending := !hasPrimary && s.isCatalogSpotlightPending(opts)
-	t := tokens(c)
-	collapseReveal(c, "overview-spotlight-"+opts.nodeKey, hasPrimary || pending, t.Density.Row, func() {
-		ui.Column(c.Key("overview-spotlight-body-" + opts.nodeKey)).FillWidth().MinWidth(0).Gap(t.Density.Row).
+	t, prefix := tokens(c), cmp.Or(opts.keyPrefix, "overview")
+	collapseReveal(c, prefix+"-spotlight-"+opts.nodeKey, hasPrimary || pending, t.Density.Row, func() {
+		ui.Column(c.Key(prefix + "-spotlight-body-" + opts.nodeKey)).FillWidth().MinWidth(0).Gap(t.Density.Row).
 			Transition(sizeHeightTransition(c)).Children(func() {
 			if !hasPrimary {
 				renderCatalogSpotlightSkeleton(c, opts)
 				return
 			}
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
-				heading(c, trf(c, "models.catalog.spot.heading", "target", opts.targetLabel), 2).Grow(1).MinWidth(0)
-				if opts.showBrowseAll {
-					if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
-						s.navigateTo("models", "")
-					}
-				}
-			})
+			s.renderCatalogSpotlightHeader(c, opts)
 			spotRow := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Wrap().Gap(t.Density.Stack)
 			spotW := containerWidth(c, spotRow, 0)
 			primaryW := spotW
@@ -170,7 +164,10 @@ func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVarian
 			renderCatalogSpotMetric(c, tpsVal, tr(c, "models.catalog.metric.speed"))
 			renderCatalogSpotMetric(c, catalogHumanSize(v.DownloadBytes), tr(c, "models.catalog.metric.size"))
 			ui.Column(c).Grow(1).MinWidth(140).MaxWidthPercent(100).Gap(3).Children(func() {
-				truncTextMiddle(c, fmt.Sprintf("%s · %s", v.Quantization, v.Engine), t.Type.Caption, 600, t.Color.FgPrimary, false)
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					truncTextMiddle(c, v.Quantization, t.Type.Caption, 600, t.Color.FgPrimary, false)
+					tertiaryCaption(c, v.Engine).SingleLine()
+				})
 				renderCatalogMemoryBar(c, v.Fit)
 			})
 		})
@@ -185,6 +182,7 @@ func (s *viewState) renderCatalogSpotlightPrimary(c *ui.Context, primaryFam infe
 			renderCatalogSpotlightPrimaryHeader(c, primaryFam, v)
 			secondaryCaption(c, tr(c, "models.catalog.spot.primary_why"))
 			renderCatalogSpotlightMetrics(c, v)
+			ui.Spacer(c)
 			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				if inlineButton(c, components.ButtonSecondary, trf(c, "models.catalog.variants_count", "count", len(primaryFam.Variants))).Clicked() {
 					s.openModelFamilyDrawer(opts.nodeKey, primaryFam.ID, v.ID)
@@ -192,7 +190,7 @@ func (s *viewState) renderCatalogSpotlightPrimary(c *ui.Context, primaryFam infe
 				ui.Box(c).Grow(1)
 				s.renderCatalogVariantCTA(c, primaryFam, v, opts, false)
 			})
-		})
+		}).Grow(1)
 	})
 }
 
@@ -213,7 +211,7 @@ func (s *viewState) renderCatalogSpotlightSideCard(c *ui.Context, fam inferyard.
 	t := tokens(c)
 	v := fam.BestVariant
 	roleLabel := tr(c, "models.catalog.spot."+role)
-	box := ui.Column(c.Key("spot-side-"+opts.nodeKey+"-"+fam.ID)).FillWidth().MinWidth(0).Gap(4).
+	box := ui.Column(c.Key("spot-side-"+opts.nodeKey+"-"+fam.ID)).FillWidth().Grow(1).MinWidth(0).Justify(ui.Center).Gap(4).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Surface).
 		Role(ui.RoleButton).Focusable().Label(roleLabel + " " + fam.Title)
 	if box.Hovered() {
@@ -224,7 +222,7 @@ func (s *viewState) renderCatalogSpotlightSideCard(c *ui.Context, fam inferyard.
 	if box.Clicked() {
 		s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)
 	}
-	metaText := fmt.Sprintf("%s · %s", v.Quantization, v.Engine)
+	metaText := strings.Join(nonEmptyStrings(v.Quantization, v.Engine), "  ")
 	var titleEl, metaEl ui.Element
 	box.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
@@ -235,7 +233,10 @@ func (s *viewState) renderCatalogSpotlightSideCard(c *ui.Context, fam inferyard.
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			metaEl = tertiaryCaption(c, metaText).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil && v.Evidence.SpeedTPS != nil {
-				mutedNum(c, fmt.Sprintf("%d/%d · %.1f tok/s", *v.Evidence.Passed, *v.Evidence.Total, *v.Evidence.SpeedTPS)).FontSize(t.Type.ShellDetail).Shrink(0).SingleLine()
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					mutedNum(c, fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total)).FontSize(t.Type.ShellDetail).SingleLine()
+					mutedNum(c, fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)).FontSize(t.Type.ShellDetail).SingleLine()
+				})
 			}
 		})
 	})

@@ -17,6 +17,7 @@ final class PolystrataRealUITests: StudioUITestCase {
         let expectedModel = ProcessInfo.processInfo.environment["INFERYARD_POLYSTRATA_UI_MODEL"] ?? ""
 
         click("模型")
+        selectTab("已安装", timeout: 15)
         expectText("已安装的模型", timeout: 20)
         if !expectedModel.isEmpty {
             expectInstalledModelCard(title: expectedModel, format: "PolyStrata 模型包", timeout: 20)

@@ -34,7 +34,7 @@ func TestMainHeaderContainsTitleAndActionButtons(t *testing.T) {
 	}{
 		{"services", func() *viewState { return readyState("services") }, l10n.TR("nav.services"), []string{l10n.TR("common.action.start_model")}, l10n.TR("services.section.managed")},
 		{"overview", func() *viewState { return readyState("overview") }, l10n.TR("nav.overview"), []string{l10n.TR("downloads.starter.redetect"), l10n.TR("common.action.start_model")}, ""},
-		{"models", func() *viewState { return readyState("models") }, l10n.TR("nav.models"), []string{l10n.TR("models.action.rescan"), l10n.TR("downloads.page.settings")}, l10n.TR("models.section.installed_models")},
+		{"models", func() *viewState { return readyState("models") }, l10n.TR("nav.models"), []string{l10n.TR("models.action.rescan"), l10n.TR("downloads.page.settings")}, l10n.TR("models.tab.recommended")},
 		{"engines", func() *viewState { return readyState("engines") }, l10n.TR("nav.engines"), []string{l10n.TR("models.action.rescan"), l10n.TR("downloads.page.settings")}, l10n.TR("models.section.installed_engines")},
 		{"benchmarks", func() *viewState { return readyState("benchmarks") }, l10n.TR("nav.benchmarks"), []string{l10n.TR("benchmarks.action.new")}, l10n.TR("benchmarks.tab.tasks")},
 		{"reports", func() *viewState { return readyState("reports") }, l10n.TR("nav.reports"), []string{l10n.TR("nodes.compare.action"), l10n.TR("reports.action.create_from_history")}, l10n.TR("reports.tab.reports")},

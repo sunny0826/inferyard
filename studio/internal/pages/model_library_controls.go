@@ -13,6 +13,7 @@ import (
 )
 
 type modelLibraryUIState struct {
+	recommendedPage                    int
 	installedQuery, installedLastQuery string
 	installedPage                      int
 	catalogQuery, catalogLastQuery     string
@@ -156,6 +157,17 @@ func paginationPageWindow(cur, total int) []int {
 	return pages
 }
 
+func modelPaginationScopeKey(key string) string {
+	switch {
+	case strings.Contains(key, "catalog"):
+		return "library.section.catalog_models"
+	case strings.Contains(key, "recommended"):
+		return "models.recommended.more_heading"
+	default:
+		return "models.section.installed_models"
+	}
+}
+
 func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, totalCount int) {
 	collapseReveal(c, key+"-wrap", totalPages > 1, 0, func() {
 		t := tokens(c)
@@ -164,13 +176,13 @@ func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, to
 		ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight, 0, 0, 0).Children(func() {
 			captionNum(c, trf(c, "models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount))
 			ui.Box(c).Grow(1)
-			sectionScope := tr(c, pick(strings.Contains(key, "catalog"), "library.section.catalog_models", "models.section.installed_models"))
+			sectionScope := tr(c, modelPaginationScopeKey(key))
 			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 				compactPaginationIconButton(c, remixicon.ArrowLeft, tr(c, "models.pagination.prev")).
 					Label(tr(c, "models.pagination.prev") + " · " + sectionScope).Disabled(cur == 0).OnClick(func() { *page = cur - 1 })
 				for slotIdx, idx := range paginationPageWindow(cur, totalPages) {
 					if idx < 0 {
-						ui.Box(c.Key(key+"-ell-"+strconv.Itoa(slotIdx))).MinWidth(18).MinHeight(t.Control.SM).
+						ui.Box(c.Key(key + "-ell-" + strconv.Itoa(slotIdx))).MinWidth(18).MinHeight(t.Control.SM).
 							AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 							ui.Text(c, "…").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
 						})

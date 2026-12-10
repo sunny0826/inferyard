@@ -25,7 +25,7 @@ func modelCardShell(c *ui.Context, key string, selected bool, body func()) {
 	modelCardShellLabeled(c, key, "", selected, body)
 }
 
-func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, body func()) {
+func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, body func()) ui.Element {
 	t := tokens(c)
 	rad := t.Radius.Surface
 	cardBox := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(rad)
@@ -52,6 +52,7 @@ func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, 
 	applyShadow(cardBox, elev)
 	innerW := max(float32(200), containerWidth(c, cardBox, 0)-t.Card.PaddingX*2-2)
 	cardBox.Children(func() { withContainerWidthHint(c, innerW, body) })
+	return cardBox
 }
 
 func modelCardLocalSourcePill(c *ui.Context, fullPath string) {
@@ -123,14 +124,11 @@ func modelCardSummarySlot(c *ui.Context, text string, warn bool) {
 }
 
 func renderModelCardSpecRow(c *ui.Context, formatBadge string, specs []string) {
-	hWrapCenter(c, 5, func() {
+	hWrapCenter(c, 8, func() {
 		if formatBadge != "" {
 			inlineBadge(c, formatBadge, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 		}
-		for i, spec := range specs {
-			if i > 0 {
-				tertiaryCaption(c, "·").SingleLine()
-			}
+		for _, spec := range specs {
 			captionNum(c, spec).SingleLine()
 		}
 	}).FillWidth()
@@ -361,9 +359,8 @@ func (s *viewState) renderCatalogModelCardFooter(c *ui.Context, opts catalogMode
 					}).MinWidth(0).Shrink(0)
 				}
 				if repoSlug != "" {
-					displayedSlug := "· " + repoSlug
-					slugEl := ui.Text(c, displayedSlug).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-					studioTooltipIfTruncated(c, slugEl, displayedSlug, repoSlug, t.Type.ShellDetail, false)
+					slugEl := ui.Text(c, repoSlug).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, slugEl, repoSlug, repoSlug, t.Type.ShellDetail, false)
 				}
 			})
 			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
