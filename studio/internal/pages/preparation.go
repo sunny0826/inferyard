@@ -103,6 +103,8 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 		s.reasoningModeSettingRow(c)
 	})
 
+	s.settingsCommunitySection(c)
+
 	ui.Column(c.Key("settings-desktop-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
 		groupedSection(c, tr(c, "settings.group.desktop"), nil, func() {
 			s.traySettingRows(c)

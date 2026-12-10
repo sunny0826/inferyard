@@ -291,7 +291,7 @@ func renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCatalogUIState, f
 	}
 }
 
-func renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogUIState, fam inferyard.ModelCatalogFamily, sel inferyard.ModelCatalogVariant) {
+func (s *viewState) renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogUIState, fam inferyard.ModelCatalogFamily, sel inferyard.ModelCatalogVariant, preferredHW string) {
 	t := tokens(c)
 	locale := contextLocale(c)
 	vStack(c, t.Density.Section, func() {
@@ -321,6 +321,7 @@ func renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogUIState, fam inf
 					TextColor(t.Color.FgSecondary).FontFeatures("tnum").MinWidth(0).Selectable()
 			})
 		})
+		s.renderDrawerCommunityBenchmarks(c, sel.ID, preferredHW)
 	})
 }
 
@@ -352,7 +353,7 @@ func (s *viewState) renderModelFamilyDrawer(c *ui.Context) {
 		Width: 460,
 	}, func(ui.Element) {
 		drawerScrollScaffold(c, "unified-family-drawer-scroll", func() {
-			renderModelFamilyDrawerBody(c, st, fam, sel)
+			s.renderModelFamilyDrawerBody(c, st, fam, sel, snap.Hardware.GPULabel)
 		}, func() {
 			s.renderModelFamilyDrawerFooter(c, st, fam, sel, opts)
 		})

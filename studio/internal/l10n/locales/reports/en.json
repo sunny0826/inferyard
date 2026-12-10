@@ -182,5 +182,18 @@
   "reports.toast.create_failed": "Failed to create report",
   "reports.toast.creating": "Creating report…",
   "reports.exclusivity.exclusive": "Exclusive",
-  "reports.exclusivity.external": "External connections"
+  "reports.exclusivity.external": "External connections",
+  "reports.community.share_button": "Share to Community",
+  "reports.community.heading": "Share Benchmark Summary",
+  "reports.community.visibility_label": "Attribution",
+  "reports.community.visibility_public": "Public (@GitHub)",
+  "reports.community.visibility_anonymous": "Anonymous",
+  "reports.community.note_placeholder": "Optional note (visible to you and reviewers, <= 280 chars)",
+  "reports.community.submit": "Submit",
+  "reports.community.submitting": "Submitting…",
+  "reports.community.sign_in_first": "Sign In to Share",
+  "reports.community.open_me": "Manage in Workspace",
+  "reports.community.status_created": "Submitted ({status}).",
+  "reports.community.status_duplicate": "Already submitted ({status}).",
+  "reports.community.status_failed": "Submission failed: {error}"
 }

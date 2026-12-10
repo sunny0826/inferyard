@@ -196,6 +196,7 @@ func (s *viewState) reportView(c *ui.Context) {
 			sweepID = s.findSweepIDForOpenedReport()
 		}
 		run := report.index.Runs[report.run]
+		s.renderReportCommunityShare(c, report, run)
 		reportMetrics(c, run)
 		s.reportSVGSection(c, report, run)
 		reportTelemetryBand(c, run)

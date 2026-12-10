@@ -16,6 +16,7 @@ _COMMAND_MODULE_MAP: dict[str, str] = {
             "bundles", "progress", "memory-check", "device-check", "catalogue", "plan", "verify",
             "speed-results", "repeat-summary", "report", "rescore", "export", "public",
             "compare", "compare-engines", "compare-plan", "filter-candidates",
+            "auth", "submit",
         ),
         "analysis",
     ),
