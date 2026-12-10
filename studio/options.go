@@ -9,6 +9,8 @@ import (
 type startupOptions struct {
 	mcpMode         bool
 	mcpEndpointFile string
+	internalMode    bool
+	internalArgs    []string
 	devProfile      string
 	devAssets       string
 	devROModels     []string
@@ -19,8 +21,16 @@ type startupOptions struct {
 }
 
 func parseOptions(args []string, output io.Writer) (startupOptions, error) {
-	if len(args) > 0 && args[0] == "mcp" {
-		return parseMCPOptions(args[1:], output)
+	if len(args) > 0 {
+		switch args[0] {
+		case "mcp":
+			return parseMCPOptions(args[1:], output)
+		case "_internal":
+			return startupOptions{
+				internalMode: true,
+				internalArgs: append([]string(nil), args[1:]...),
+			}, nil
+		}
 	}
 	var options startupOptions
 	flags := flag.NewFlagSet("inferyard-studio", flag.ContinueOnError)
@@ -32,6 +42,10 @@ func parseOptions(args []string, output io.Writer) (startupOptions, error) {
 	if flags.NArg() != 0 {
 		return options, fmt.Errorf("unexpected argument: %s", flags.Arg(0))
 	}
+	return options, validateDevelopmentFlags(flags, options)
+}
+
+func validateDevelopmentFlags(flags *flag.FlagSet, options startupOptions) error {
 	devVisited := false
 	emptyDevStatus := false
 	flags.Visit(func(f *flag.Flag) {
@@ -44,12 +58,12 @@ func parseOptions(args []string, output io.Writer) (startupOptions, error) {
 		}
 	})
 	if devVisited && (options.devProfile == "" || options.devCLI == "") {
-		return options, fmt.Errorf("--dev-profile and --dev-cli are both required for development mode")
+		return fmt.Errorf("--dev-profile and --dev-cli are both required for development mode")
 	}
 	if emptyDevStatus {
-		return options, fmt.Errorf("--dev-status path must not be empty")
+		return fmt.Errorf("--dev-status path must not be empty")
 	}
-	return options, nil
+	return nil
 }
 
 func parseMCPOptions(args []string, output io.Writer) (startupOptions, error) {

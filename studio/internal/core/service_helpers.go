@@ -2,8 +2,11 @@ package core
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"net"
@@ -18,6 +21,7 @@ import (
 const DefaultBenchmarkPort = 48857
 
 var (
+	inspectDevice          = platforms.InspectDevice
 	reservePortFunc        = listenLoopbackPort
 	reservePortOnHostFunc  = listenPortOnHost
 	processReservedPortsMu sync.Mutex
@@ -111,36 +115,158 @@ func (s *Service) beginRefreshLocked(flag *bool) (UserSettings, []string, bool, 
 	return u, roots, true, nil
 }
 
+func deviceCheckEnvelope(execRes *platforms.DeviceCheckExecution) ([]byte, error) {
+	if execRes == nil {
+		return nil, errors.New("empty device-check execution")
+	}
+	var evidenceDir any
+	if execRes.EvidenceDir != "" {
+		evidenceDir = execRes.EvidenceDir
+	}
+	limits := execRes.Limitations
+	if limits == nil {
+		limits = []string{}
+	}
+	return canonicaljson.MarshalCompact(map[string]any{
+		"command": "device-check", "status": execRes.Status, "completeness": execRes.Completeness,
+		"run_id": nil, "evidence_dir": evidenceDir, "limitations": limits, "details": execRes.Details,
+	})
+}
+
+func parseDeviceRefreshResult(execRes *platforms.DeviceCheckExecution) (json.RawMessage, *ApiError) {
+	raw, err := deviceCheckEnvelope(execRes)
+	if err != nil {
+		return nil, Err("internal_error")
+	}
+	if execRes.ExitCode != 0 && execRes.ExitCode != 2 {
+		return nil, cmp.Or(exitError(inferyard.Execution{ExitCode: execRes.ExitCode, Stdout: raw}, nil), Err("cli_error"))
+	}
+	r, err := inferyard.Parse(raw)
+	if err != nil {
+		return nil, Err("internal_error")
+	}
+	if _, err = inferyard.ParseDeviceCheck(r); err != nil {
+		return nil, Err("internal_error")
+	}
+	return r.Details, nil
+}
+
+func SetTestInspectDevice(fn func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error)) func() {
+	prev := inspectDevice
+	inspectDevice = fn
+	return func() { inspectDevice = prev }
+}
+
+func runDeviceRefresh(
+	ctx context.Context,
+	roots []string,
+	fn func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error),
+) (json.RawMessage, *ApiError) {
+	ctx = normalizeProgressCtx(ctx)
+	if ctx.Err() != nil {
+		return nil, Err("cancelled")
+	}
+	execRes, err := fn(ctx, platforms.InspectDeviceOptions{
+		ModelsRoots:   roots,
+		NoModelsRoots: len(roots) == 0,
+	})
+	if isContextCancelled(ctx, err) {
+		return nil, Err("cancelled")
+	}
+	if err != nil {
+		return nil, Err("internal_error")
+	}
+	return parseDeviceRefreshResult(execRes)
+}
+
+func parseWizardDeviceCheckArgs(args []string) (platforms.InspectDeviceOptions, *ApiError) {
+	var opts platforms.InspectDeviceOptions
+	for i := 0; i < len(args); i++ {
+		flag := args[i]
+		if flag == "--json" {
+			continue
+		}
+		if flag == "--no-models-roots" {
+			opts.NoModelsRoots = true
+			continue
+		}
+		if i+1 >= len(args) {
+			return opts, Err("invalid_request")
+		}
+		i++
+		if !applyDeviceCheckValueFlag(&opts, flag, args[i]) {
+			return opts, Err("invalid_request")
+		}
+	}
+	return opts, nil
+}
+
+func applyDeviceCheckValueFlag(opts *platforms.InspectDeviceOptions, flag, val string) bool {
+	switch flag {
+	case "--models-root":
+		opts.ModelsRoots = append(opts.ModelsRoots, val)
+	case "--disk-path":
+		opts.DiskPath = val
+	case "--model":
+		opts.ModelPath = val
+	case "--out":
+		opts.OutDir = val
+	default:
+		return false
+	}
+	return true
+}
+
+func (s *Service) resolveWizardDeviceCheckOptions(args []string) (platforms.InspectDeviceOptions, *ApiError) {
+	opts, apiErr := parseWizardDeviceCheckArgs(args)
+	if apiErr != nil {
+		return opts, apiErr
+	}
+	if !opts.NoModelsRoots && len(opts.ModelsRoots) == 0 && opts.ModelPath == "" {
+		models := s.modelsRoot(s.userSettings())
+		if models == nil {
+			return opts, Conflict("settings_incomplete")
+		}
+		opts.ModelsRoots = []string{*models}
+	}
+	return opts, nil
+}
+
+func filterFixedReasons(reasons []string) []string {
+	var out []string
+	for _, reason := range reasons {
+		if fixedReason.MatchString(reason) {
+			out = append(out, reason)
+		}
+	}
+	return out
+}
+
+func (s *Service) finishWizardDeviceCheck(execRes *platforms.DeviceCheckExecution, err error) (WizardResult, *ApiError) {
+	result := WizardResult{Tasks: []RunTask{}}
+	if execRes == nil || (err != nil && execRes.ExitCode == 0) {
+		return result, Err("internal_error")
+	}
+	result.Status, result.ExitCode = inferyard.MapExitCode(execRes.ExitCode), execRes.ExitCode
+	if execRes.ExitCode != 0 {
+		result.Limitations = filterFixedReasons(execRes.Limitations)
+		return result, nil
+	}
+	return result, s.wizardFinalizeSuccess("device-check", nil)
+}
+
 func (s *Service) RefreshDevice() *ApiError {
 	s.mu.Lock()
-	u, roots, ok, apiErr := s.beginRefreshLocked(&s.device.Refreshing)
+	_, roots, ok, apiErr := s.beginRefreshLocked(&s.device.Refreshing)
 	if !ok {
 		s.mu.Unlock()
 		return apiErr
 	}
-	gen, capturedAt := s.deviceGeneration, now()
+	gen, capturedAt, ctx, fn := s.deviceGeneration, now(), s.ctx, inspectDevice
 	s.mu.Unlock()
 	go func() {
 		defer s.postSetupWG.Done()
-		p := s.probe(u)
-		var failure *ApiError
-		var snapshot json.RawMessage
-		if p.Status != "ok" {
-			failure = cliProbeError(p)
-		} else {
-			out, e := s.exec(s.ctx, *p.Path, append([]string{"device-check", "--json"}, modelsRootCLIArgs(roots)...)...)
-			if e != nil {
-				failure = Err("internal_error")
-			} else if out.ExitCode != 0 && out.ExitCode != 2 {
-				failure = cmp.Or(exitError(out, nil), Err("cli_error"))
-			} else if r, pe := inferyard.Parse(out.Stdout); pe != nil {
-				failure = Err("internal_error")
-			} else if _, pe = inferyard.ParseDeviceCheck(r); pe != nil {
-				failure = Err("internal_error")
-			} else {
-				snapshot = r.Details
-			}
-		}
+		snapshot, failure := runDeviceRefresh(ctx, roots, fn)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if gen != s.deviceGeneration {

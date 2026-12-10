@@ -62,9 +62,7 @@ func TestPrepareLocalCombinationBatchesMultipleBundlesInSingleCLIInvocation(t *t
 		case "--version":
 			return inferyard.Execution{Stdout: []byte("inferyard fixture source=release")}, nil
 		case "assets":
-			return inferyard.Execution{Stdout: []byte(fmt.Sprintf(`{"command":"assets scan","status":"inspected","completeness":"complete","run_id":null,"evidence_dir":null,"limitations":[],"details":{"schema_version":3,"definition":"asset-scan.v1","models":[{"path":%q,"format":"gguf","size_bytes":7,"architecture":"qwen3","context_length":32768,"available":true,"reason":null},{"path":%q,"format":"gguf","size_bytes":7,"architecture":"qwen3","context_length":32768,"available":true,"reason":null}],"model_requests_sent":0}}`, modelA, modelB))}, nil
-		case "device-check":
-			return inferyard.Execution{Stdout: []byte(fmt.Sprintf(`{"command":"device-check","status":"inspected","completeness":"complete","limitations":[],"details":{"kind":"device_preflight.v1","hardware":{},"platform_capabilities":{},"recommendation":{"status":"recommended"},"models":[{"path":%q,"status":"available"},{"path":%q,"status":"available"}]}}`, modelA, modelB))}, nil
+			return inferyard.Execution{Stdout: []byte(fmt.Sprintf(`{"command":"assets scan","status":"scanned","completeness":"complete","run_id":null,"evidence_dir":null,"limitations":[],"details":{"definition":"asset-scan.v1","models":[{"name":"A.gguf","path":%q,"format":"gguf","size_bytes":7,"architecture":"qwen3","context_length":32768,"available":true,"reason":null},{"name":"B.gguf","path":%q,"format":"gguf","size_bytes":7,"architecture":"qwen3","context_length":32768,"available":true,"reason":null}],"engines":[],"model_requests_sent":0}}`, modelA, modelB))}, nil
 		case "progress":
 			progressCalls++
 			return inferyard.Execution{ExitCode: 2}, nil

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/studio/internal/inferyard"
+	"inferyard/internal/platforms"
 )
 
 func TestEnvSetupRefusesNonEmptyDirWithoutCreatingSubdirs(t *testing.T) {
@@ -35,21 +35,21 @@ func TestEnvSetupRefusesNonEmptyDirWithoutCreatingSubdirs(t *testing.T) {
 }
 
 func TestEnvSetupSwitchBetweenReadyWorkspacesUpdatesSummary(t *testing.T) {
-	svc, _, wsA, _ := setupEnvTestService(t, "0.20.0", true)
 	blockDevice := make(chan struct{})
-	t.Cleanup(func() { close(blockDevice) })
-	svc.wrapExec(func(origExec Executor) Executor {
-		return func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-			if len(args) > 0 && args[0] == "device-check" {
-				select {
-				case <-blockDevice:
-				case <-ctx.Done():
-					return inferyard.Execution{}, ctx.Err()
-				}
-			}
-			return origExec(ctx, path, args...)
+	restoreDevice := SetTestInspectDevice(func(ctx context.Context, _ platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
+		select {
+		case <-blockDevice:
+			return &platforms.DeviceCheckExecution{
+				ExitCode: 0, Status: "inspected", Completeness: "complete",
+				Details: map[string]any{"kind": platforms.PreflightKind, "hardware": map[string]any{"cpu": "Apple M4"}, "models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{}},
+			}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	})
+	t.Cleanup(restoreDevice)
+	svc, _, wsA, _ := setupEnvTestService(t, "0.20.0", true)
+	t.Cleanup(func() { close(blockDevice) })
 	wsB := filepath.Join(t.TempDir(), "workspace-b")
 	for _, ws := range []string{wsA, wsB} {
 		for _, sub := range []string{"results", "models", "engines", "reports"} {
@@ -139,6 +139,17 @@ func TestEnsureEnvironmentWaitsWithoutCancellingAutoSetup(t *testing.T) {
 }
 
 func TestEnvStepDeviceScanFailureWithPriorSnapshotMarksSkipped(t *testing.T) {
+	var failDevice atomic.Bool
+	restoreDevice := SetTestInspectDevice(func(_ context.Context, _ platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
+		if failDevice.Load() {
+			return nil, errors.New("sensor error")
+		}
+		return &platforms.DeviceCheckExecution{
+			ExitCode: 0, Status: "inspected", Completeness: "complete",
+			Details: map[string]any{"kind": platforms.PreflightKind, "hardware": map[string]any{"cpu": "Apple M4"}, "models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{}},
+		}, nil
+	})
+	t.Cleanup(restoreDevice)
 	svc, _, ws, _ := setupEnvTestService(t, "0.20.0", true)
 	for _, sub := range []string{"results", "models", "engines", "reports"} {
 		if err := os.MkdirAll(filepath.Join(ws, sub), 0o700); err != nil {
@@ -153,14 +164,7 @@ func TestEnvStepDeviceScanFailureWithPriorSnapshotMarksSkipped(t *testing.T) {
 		t.Fatalf("expected initial device_scan done, got %+v", st1.Steps[3])
 	}
 
-	svc.wrapExec(func(origExec Executor) Executor {
-		return func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-			if len(args) > 0 && args[0] == "device-check" {
-				return inferyard.Execution{ExitCode: 1}, errors.New("sensor error")
-			}
-			return origExec(ctx, path, args...)
-		}
-	})
+	failDevice.Store(true)
 	st2, err := svc.EnsureEnvironment(context.Background())
 	mustAPI(t, err)
 	if st2.Phase != EnvPhaseReady || st2.Steps[3].Status != StepSkipped {

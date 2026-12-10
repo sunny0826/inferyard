@@ -5,6 +5,8 @@ import (
 	_ "embed"
 	"errors"
 	"flag"
+	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/desktop"
 	"inferyard/studio/internal/l10n"
@@ -48,6 +51,39 @@ func runMCPStdioBridge(ctx context.Context, options startupOptions) int {
 		return 1
 	}
 	return 0
+}
+
+func runInternalCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (sample-memory)")
+		return 2
+	}
+	switch args[0] {
+	case "sample-memory":
+		return runInternalSampleMemory(args[1:], stdout, stderr)
+	default:
+		_, _ = fmt.Fprintf(stderr, "_internal: unknown subcommand %q\n", args[0])
+		return 2
+	}
+}
+
+func runInternalSampleMemory(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("_internal sample-memory", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	maxProcs := fs.Int("max-processes", 4096, "maximum number of processes to sample")
+	if err := fs.Parse(args); err != nil {
+		_, _ = fmt.Fprintf(stderr, "_internal sample-memory: %v\n", err)
+		return 2
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "_internal sample-memory: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
+	if *maxProcs <= 0 {
+		_, _ = fmt.Fprintln(stderr, "_internal sample-memory: --max-processes must be positive")
+		return 2
+	}
+	return platforms.RunSampleMemoryWorker(stdout, *maxProcs)
 }
 
 func shutdownStudio(service *core.Service, mcpServer *mcp.LocalServer, status devStatusReporter) bool {
@@ -134,6 +170,9 @@ func runMain() (exitCode int) {
 		}
 		log.Print(err)
 		return 2
+	}
+	if options.internalMode {
+		return runInternalCommand(options.internalArgs, os.Stdout, os.Stderr)
 	}
 	version, ok := resolveStudioVersion()
 	if !ok {

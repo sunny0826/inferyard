@@ -34,7 +34,7 @@ func TestHostLockBooleanPrecheck(t *testing.T) {
 	c := mustDial(t, d.SocketPath())
 
 	// 1. Clean state file retaining lingering dirty_token (exact HostLock.clean() state) -> ALLOWED.
-	cleanPayload := `{"schema_version":1,"dirty":false,"dirty_token":"prior-token-123","run_id":"run-prev"}`
+	cleanPayload := `{"schema_version":1,"dirty":false,"dirty_token":"prior-token-123","run_id":"run-prev","kind":"run","endpoint":"http://127.0.0.1:8080","server_pid":4242,"process_start_ticks":9001,"request_id":"req-prev"}`
 	if err := os.WriteFile(statePath, []byte(cleanPayload), 0o600); err != nil {
 		t.Fatalf("write clean state: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestHostLockBooleanPrecheck(t *testing.T) {
 	}
 
 	// 2. Boolean dirty == true -> BLOCKED (host_state_dirty).
-	dirtyPayload := `{"schema_version":1,"dirty":true,"dirty_token":"active-token","run_id":"run-crash"}`
+	dirtyPayload := `{"schema_version":1,"dirty":true,"dirty_token":"active-token","run_id":"run-crash","kind":"run","endpoint":"http://127.0.0.1:8080","server_pid":4242,"process_start_ticks":9001,"request_id":"req-crash"}`
 	if err := os.WriteFile(statePath, []byte(dirtyPayload), 0o600); err != nil {
 		t.Fatalf("write dirty state: %v", err)
 	}

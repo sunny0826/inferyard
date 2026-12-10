@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"inferyard/internal/hostlock"
 )
 
 const (
@@ -149,24 +151,7 @@ func (l *InstanceLock) Close() error {
 
 // ProbeFileLock non-blockingly checks whether an external process holds an exclusive lock on path.
 func ProbeFileLock(path string) (bool, error) {
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	defer func() { _ = file.Close() }()
-
-	if err := tryLockWindowsFile(file); err != nil {
-		if errors.Is(err, winErrLockViolation) {
-			return true, nil
-		}
-		return false, err
-	}
-	var ov syscall.Overlapped
-	_, _, _ = procUnlkEx.Call(file.Fd(), 0, 1, 0, uintptr(unsafe.Pointer(&ov)))
-	return false, nil
+	return hostlock.ProbeLock(path)
 }
 
 // ValidateSocketPath checks Windows AF_UNIX sun_path byte-length bounds before socket creation.
@@ -232,10 +217,6 @@ func removeStaleSocket(stateDir, sockPath string) error {
 func DialTransport(ctx context.Context, addr string) (net.Conn, error) {
 	var d net.Dialer
 	return d.DialContext(ctx, "unix", addr)
-}
-
-func openNoFollowReadOnly(path string) (*os.File, error) {
-	return os.Open(path)
 }
 
 func tryLockWindowsFile(file *os.File) error {

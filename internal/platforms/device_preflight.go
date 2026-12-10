@@ -1,0 +1,256 @@
+package platforms
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
+)
+
+// ExistingAncestor resolves path via evidence.ResolvePath and walks up until an existing path is found.
+func ExistingAncestor(path string) string {
+	cand, err := evidence.ResolvePath(path)
+	if err != nil || cand == "" {
+		cand = path
+	}
+	for {
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+		parent := filepath.Dir(cand)
+		if parent == cand {
+			return cand
+		}
+		cand = parent
+	}
+}
+
+func setModelsDisk(hardware, missing map[string]any, pathText string, free any, errReason string) {
+	hardware["models_disk_path"] = pathText
+	hardware["models_disk_free_bytes"] = free
+	delete(missing, "models_disk_path")
+	if errReason == "" {
+		delete(missing, "models_disk_free_bytes")
+	} else {
+		missing["models_disk_free_bytes"] = errReason
+	}
+}
+
+func attachModelsDisk(
+	hardware map[string]any,
+	roots []string,
+	modelPath string,
+	selectedModelPath string,
+	diskFn func(string) (any, string),
+	devFn func(string) (uint64, bool),
+) {
+	if _, exists := hardware["models_disk_free_bytes"]; exists {
+		return
+	}
+	sources := asMap(hardware["sources"])
+	if sources == nil {
+		sources = map[string]any{}
+		hardware["sources"] = sources
+	}
+	sources["models_disk_free_bytes"] = "shutil.disk_usage"
+	missing := asMap(hardware["missing"])
+	if missing == nil {
+		missing = map[string]any{}
+		hardware["missing"] = missing
+	}
+
+	direct := modelPath
+	if direct == "" {
+		direct = selectedModelPath
+	}
+	if direct != "" {
+		target := ExistingAncestor(direct)
+		free, errReason := diskFn(target)
+		setModelsDisk(hardware, missing, target, free, errReason)
+		return
+	}
+	if len(roots) == 0 {
+		return
+	}
+
+	targets := make([]string, len(roots))
+	rootEntries := make([]map[string]any, 0, len(roots))
+	devs := map[uint64]bool{}
+	anyDevMissing := false
+	for i, root := range roots {
+		target := ExistingAncestor(root)
+		targets[i] = target
+		free, errReason := diskFn(target)
+		entry := map[string]any{"path": target, "disk_free_bytes": free}
+		if errReason != "" {
+			entry["missing"] = errReason
+		}
+		rootEntries = append(rootEntries, entry)
+		if dev, ok := devFn(target); ok {
+			devs[dev] = true
+		} else {
+			anyDevMissing = true
+		}
+	}
+
+	if len(targets) == 1 || (len(devs) == 1 && !anyDevMissing) {
+		first := rootEntries[0]
+		setModelsDisk(hardware, missing, asString(first["path"]), first["disk_free_bytes"], asString(first["missing"]))
+	} else {
+		hardware["models_disk_path"] = nil
+		hardware["models_disk_free_bytes"] = nil
+		hardware["models_disk_roots"] = rootEntries
+		missing["models_disk_path"] = "multiple_models_roots_unselected"
+		missing["models_disk_free_bytes"] = "multiple_models_roots_unselected"
+	}
+}
+
+func deviceNextSteps(recommendation map[string]any) []map[string]any {
+	selected := asMap(recommendation["selected"])
+	reason := recommendation["reason"]
+	if selected == nil {
+		action := "resolve_blocker"
+		if asString(reason) == "no_local_model" {
+			action = "provide_local_gguf"
+		}
+		return []map[string]any{{"action": action, "reason": reason}}
+	}
+	return []map[string]any{
+		{"action": "configure_and_bind_existing_service", "reason": "live_preflight_required"},
+		{"action": "probe", "command": []string{"inferyard", "probe", "--config", "CONFIG.toml"}},
+	}
+}
+
+// InspectDeviceReport builds the device_preflight.v1 JSON document matching device_preflight.py:inspect_device.
+func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, diskPath string) (map[string]any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	hardware, err := HardwareSnapshot(ctx, diskPath)
+	if err != nil {
+		return nil, err
+	}
+	models, err := DiscoverModels(ctx, roots, modelPath)
+	if err != nil {
+		return nil, err
+	}
+	recommendation := Recommend(hardware, models, false)
+	selectedPath := asString(asMap(recommendation["selected"])["model_path"])
+	attachModelsDisk(hardware, roots, modelPath, selectedPath, diskFreeWithReason, statDeviceID)
+
+	platformVal := asString(hardware["platform"])
+	if platformVal == "" {
+		platformVal = PlatformName()
+	}
+	return map[string]any{
+		"kind":                   PreflightKind,
+		"hardware":               hardware,
+		"models":                 models,
+		"recommendation":         recommendation,
+		"starter_recommendation": RecommendStarter(hardware, models),
+		"model_requests_sent":    0,
+		"platform_capabilities":  PlatformCapabilities(platformVal),
+		"ready_to_run":           false,
+		"next_steps":             deviceNextSteps(recommendation),
+	}, nil
+}
+
+func deviceScanInputs(opts InspectDeviceOptions) ([]string, string) {
+	var roots []string
+	if opts.NoModelsRoots {
+		roots = []string{}
+	} else if len(opts.ModelsRoots) > 0 {
+		roots = append([]string(nil), opts.ModelsRoots...)
+	} else {
+		roots = []string{"artifacts"}
+	}
+	diskPath := opts.DiskPath
+	if diskPath == "" {
+		base := opts.OutDir
+		if base == "" {
+			base, _ = os.Getwd()
+		}
+		diskPath = ExistingAncestor(base)
+	}
+	return roots, diskPath
+}
+
+func writePreflightArtifact(outDir string, report map[string]any) error {
+	if _, err := os.Lstat(outDir); err == nil {
+		return &os.PathError{Op: "mkdir", Path: outDir, Err: os.ErrExist}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	parent := filepath.Dir(outDir)
+	if parent != "" && parent != "." && parent != outDir {
+		if err := os.MkdirAll(parent, 0o755); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(outDir, 0o755); err != nil {
+		return err
+	}
+	raw, err := canonicaljson.MarshalCompact(report)
+	if err != nil {
+		return err
+	}
+	target := evidence.JoinRaw(outDir, "device-preflight.json")
+	return evidence.AtomicBytes(target, raw)
+}
+
+// InspectDevice runs full device-check matching application/device.py:execute.
+func InspectDevice(ctx context.Context, opts InspectDeviceOptions) (*DeviceCheckExecution, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	roots, diskPath := deviceScanInputs(opts)
+	report, err := InspectDeviceReport(ctx, roots, opts.ModelPath, diskPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if opts.OutDir != "" {
+		if err := writePreflightArtifact(opts.OutDir, report); err != nil {
+			return &DeviceCheckExecution{
+				ExitCode:     4,
+				Status:       "error",
+				Completeness: "incomplete",
+				Limitations:  []string{"io_error"},
+			}, err
+		}
+	}
+
+	rec := asMap(report["recommendation"])
+	models := asMapSlice(report["models"])
+	accepted := asString(rec["status"]) == "recommended"
+	inspected := len(models) == 0 && len(opts.ModelsRoots) == 0 && opts.ModelPath == ""
+
+	status := "blocked"
+	exitCode := 2
+	limitations := []string{}
+	switch {
+	case accepted:
+		status = "recommended"
+		exitCode = 0
+	case inspected:
+		status = "inspected"
+		exitCode = 0
+	default:
+		if r := asString(rec["reason"]); r != "" {
+			limitations = []string{r}
+		}
+	}
+
+	return &DeviceCheckExecution{
+		ExitCode:     exitCode,
+		Status:       status,
+		Completeness: "complete",
+		EvidenceDir:  opts.OutDir,
+		Limitations:  limitations,
+		Details:      report,
+	}, nil
+}

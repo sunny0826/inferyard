@@ -342,12 +342,12 @@ func TestStageBStudioHostLockCoexistence(t *testing.T) {
 	t.Cleanup(func() { _ = d.Close() })
 	svc := newStageBService(t, localnode.DialConfig{StateDir: stateDir, SocketPath: d.SocketPath()})
 
-	cleanJSON := `{"schema_version":1,"dirty":false,"dirty_token":"prior-token-123","run_id":"run-prev"}`
+	cleanJSON := `{"schema_version":1,"dirty":false,"dirty_token":"prior-token-123","run_id":"run-prev","kind":"run","endpoint":"http://127.0.0.1:8080","server_pid":4242,"process_start_ticks":9001,"request_id":"req-prev"}`
 	mustWriteFile(t, statePath, []byte(cleanJSON), 0o600)
 	if res, err := svc.CheckLocalHostLock(ctx); err != nil || !res.Allowed || res.Dirty || res.DirtyToken != "prior-token-123" {
 		t.Fatalf("expected clean state with lingering dirty_token ALLOWED, got %+v err=%v", res, err)
 	}
-	mustWriteFile(t, statePath, []byte(`{"schema_version":1,"dirty":true,"dirty_token":"active-token","run_id":"run-crash"}`), 0o600)
+	mustWriteFile(t, statePath, []byte(`{"schema_version":1,"dirty":true,"dirty_token":"active-token","run_id":"run-crash","kind":"run","endpoint":"http://127.0.0.1:8080","server_pid":4242,"process_start_ticks":9001,"request_id":"req-crash"}`), 0o600)
 	if res, err := svc.CheckLocalHostLock(ctx); err != nil || res.Allowed || !res.Dirty || res.Reason != "host_state_dirty" {
 		t.Fatalf("expected dirty=true BLOCKED (host_state_dirty), got %+v err=%v", res, err)
 	}
