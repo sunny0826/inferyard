@@ -25,6 +25,8 @@
   "engine.discovery.refresh": "刷新服务列表",
   "engine.endpoint.non_local": "非本机地址",
   "engine.fit.checking": "核验中…（{eligible} 个可用 · {ineligible} 个不可用）",
+  "engine.fit.grouped_checking": "核验中…（{families} 个引擎 · {eligible} 个可用 · {ineligible} 个不可用）",
+  "engine.fit.grouped_summary": "{families} 个引擎 · {eligible} 个可用 · {ineligible} 个不可用",
   "engine.fit.summary": "{eligible} 个可用 · {ineligible} 个不可用",
   "engine.info.config": "配置",
   "engine.info.context_pid": "上下文 {context} · PID {pid}",

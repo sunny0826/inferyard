@@ -17,7 +17,7 @@ import (
 
 func (w *viewState) engineChoices(c *ui.Context) ([]components.NativeSelectOption[string], bool, bool) {
 	var eligible []string
-	for _, e := range w.registry.Engines {
+	for _, e := range orderEnginesWithinTracks(w.registry.Engines) {
 		el := w.eligibility(e.Name)
 		if el.State == core.EngineCheckEligible || (!w.checks.Supported && el.State != core.EngineCheckIneligible) {
 			eligible = append(eligible, e.Name)

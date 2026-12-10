@@ -231,39 +231,7 @@ func (s *viewState) engineBadgeState(engine core.EngineAsset) (string, stateKind
 }
 
 func (s *viewState) engineStateLine(engine core.EngineAsset) string {
-	parts := appendNonEmpty(nil, engine.Family)
-	declLabel := l10n.TR("engine.detail.installation_decl")
-	if engine.Kind == "local_installation" && !strings.Contains(engine.Source, declLabel) {
-		parts = append(parts, declLabel)
-	}
-	parts = appendNonEmpty(parts, engine.Source)
-	el := s.eligibility(engine.Name)
-	switch el.State {
-	case core.EngineCheckEligible:
-		if len(parts) == 0 {
-			parts = append(parts, l10n.TR("engine.detail.verified"))
-		}
-	case core.EngineCheckChecking:
-		parts = append(parts, l10n.TR("engine.detail.checking"))
-	case core.EngineCheckIneligible:
-		if el.Release != "" {
-			parts = append(parts, l10n.TRf("engine.detail.ineligible_release", "reason", human(el.Reason), "release", el.Release))
-		} else {
-			parts = append(parts, l10n.TRf("common.unavailable_reason", "reason", human(el.Reason)))
-		}
-	default:
-		if !s.checks.Supported {
-			parts = append(parts, l10n.TR("engine.detail.unverified_cli_old"))
-		} else if el.Reason != "" {
-			parts = append(parts, l10n.TRf("engine.detail.unverified_reason", "reason", human(el.Reason)))
-		} else {
-			parts = append(parts, l10n.TR("engine.badge.unknown"))
-		}
-		if s.checks.Supported && el.Detail != "" {
-			parts = append(parts, el.Detail)
-		}
-	}
-	return joinParts(parts)
+	return s.engineCleanSubtitle(engine, false)
 }
 
 func (s *viewState) engineFit() string {
@@ -271,13 +239,19 @@ func (s *viewState) engineFit() string {
 		return l10n.TR("common.cli_outdated_verify_hint")
 	}
 	eligible, ineligible := 0, 0
+	families := map[string]struct{}{}
 	for _, e := range s.registry.Engines {
+		families[core.EngineFamilyKey(e.Family, e.Name)] = struct{}{}
 		switch s.eligibility(e.Name).State {
 		case core.EngineCheckEligible:
 			eligible++
 		case core.EngineCheckIneligible:
 			ineligible++
 		}
+	}
+	if len(families) > 0 && len(s.registry.Engines) > len(families) {
+		key := pick(s.checks.Checking > 0, "engine.fit.grouped_checking", "engine.fit.grouped_summary")
+		return l10n.TRf(key, "families", strconv.Itoa(len(families)), "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
 	}
 	key := pick(s.checks.Checking > 0, "engine.fit.checking", "engine.fit.summary")
 	return l10n.TRf(key, "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))

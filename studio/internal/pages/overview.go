@@ -320,6 +320,8 @@ func (s *viewState) enginesPageView(c *ui.Context) {
 	isRemote, node, nodeID, reg := s.remoteView(), s.activeNode(), s.activeNodeID(), s.activeRegistry()
 	host := ui.Column(c.Key("engines-page-host-" + nodeID)).FillWidth().Gap(t.Density.Section)
 	pending := ui.Local(host, "pending-delete", func() pendingAssetDelete { return pendingAssetDelete{} })
+	cleanupPending := ui.Local(host, "pending-engine-cleanup", func() pendingEngineCleanup { return pendingEngineCleanup{} })
+	expandedGroups := ui.Local(host, "expanded-engine-groups", func() map[string]bool { return map[string]bool{} })
 	wizardOpen := ui.Local(host, "local-engine-wizard-open", func() bool { return false })
 	if !isRemote && s.wizardOpenRequested {
 		*wizardOpen, s.wizardOpenRequested = true, false
@@ -327,9 +329,13 @@ func (s *viewState) enginesPageView(c *ui.Context) {
 	host.Children(func() {
 		collapseReveal(c, "engines-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(c, node) })
 		s.renderActiveDownloadsCard(c)
-		s.libraryEnginesTab(c, isRemote, node, reg, pending, wizardOpen)
+		s.libraryEnginesTab(c, enginesTabState{
+			isRemote: isRemote, node: node, reg: reg,
+			pending: pending, cleanupPending: cleanupPending, expandedGroups: *expandedGroups, wizardOpen: wizardOpen,
+		})
 	})
 	s.assetDeleteDialog(c, pending)
+	s.engineCleanupDialog(c, cleanupPending)
 	s.renderActiveLibraryDrawers(c)
 }
 

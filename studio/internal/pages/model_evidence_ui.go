@@ -276,10 +276,13 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 		})
 		return
 	}
-	ui.Box(c).Label(tr(c, "models.engine.action.update")).Children(func() {
-		outlineIconButton(c, remixicon.ExternalLink, tr(c, "models.engine.action.update")).
+	isHintCmd := strings.TrimSpace(upd.HintCommand) != ""
+	updateIcon := pick(isHintCmd, remixicon.Copy, remixicon.CircleArrowUp)
+	tooltipText := tr(c, pick(isHintCmd, "models.engine.action.copy_update_cmd", "models.engine.action.update"))
+	ui.Box(c).Label(tooltipText).Children(func() {
+		outlineIconButton(c, updateIcon, tooltipText).
 			Label(updateLabel).Description(targetLabel).Disabled(s.busy || !s.activeNodeOnline()).OnClick(func() {
-			if strings.TrimSpace(upd.HintCommand) != "" {
+			if isHintCmd {
 				s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), upd.HintCommand)
 				return
 			}

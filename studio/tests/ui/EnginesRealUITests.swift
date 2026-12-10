@@ -116,18 +116,23 @@ final class EnginesRealUITests: StudioUITestCase {
                 return true
             }
             if family == "llama-cpp" {
-                return self.anyTextContains("llama.cpp · PrismML · ")
-                    && !self.textExists(engineName)
+                return self.textExists("llama.cpp")
+                    && self.textExists("PrismML")
+                    && !self.textExists("b10743")
                     && self.textExists("已核验")
             }
             return self.textExists("已核验")
         }
         if family == "polystrata" {
+            let expandLabel = "展开 PolyStrata 的全部版本（共 2 个）"
+            if buttonMatching(expandLabel).exists {
+                click(expandLabel, timeout: 10)
+            }
             let unlinkLabel = "移除引擎关联 · \(engineName)"
             if buttonMatching(unlinkLabel).exists {
                 click(unlinkLabel, timeout: 15)
                 wait("Pre-upgrade PolyStrata installation is unlinked", timeout: 15) {
-                    !self.textExists(engineName)
+                    !self.buttonMatching(unlinkLabel).exists
                 }
             }
         }

@@ -79,6 +79,7 @@ type assetsViewState struct {
 	engineUpdateNotifiedSig    string
 	engineUpdateCheckFn        func(context.Context) (core.EngineUpdatesStatus, *core.ApiError)
 	engineUpdateRunFn          func(string) (core.DownloadTask, *core.ApiError)
+	setDefaultEngineFn         func(string) (core.SettingsResponse, *core.ApiError)
 	wizardOpenRequested        bool
 	wizardPresetFamily         string
 	downloads                  []core.DownloadTask

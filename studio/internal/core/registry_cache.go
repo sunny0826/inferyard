@@ -215,29 +215,55 @@ func engineReceipt(enginePath string) string {
 	return ""
 }
 
-func nameEntries(entries []registryEntry, engine bool) {
+func engineEntryBaseName(e registryEntry) string {
+	if e.displayName != "" {
+		return e.displayName
+	}
+	if e.installation != "" {
+		return e.family + " · " + filepath.Base(e.installation)
+	}
+	dirName, binName := filepath.Base(filepath.Dir(e.path)), filepath.Base(e.path)
+	if isLlamaServerBinary(binName) {
+		if label, ok := llamaCppReadableLabel(dirName); ok {
+			return label
+		}
+		if strings.EqualFold(dirName, "bin") {
+			if label, ok := llamaCppReadableLabel(filepath.Base(filepath.Dir(filepath.Dir(e.path)))); ok {
+				return label
+			}
+		}
+	}
+	return dirName + " · " + binName
+}
+
+func disambiguateCollidingName(base string, e registryEntry, engine bool) string {
+	if !engine {
+		return base + " · " + e.source
+	}
+	if slug := EngineDisambiguatorLabel(EngineAsset{Path: e.path}); slug != "" && !strings.EqualFold(slug, base) {
+		return base + " · " + slug
+	}
+	if e.source != "" {
+		return base + " · " + e.source
+	}
+	return base
+}
+
+func assignEntryName(e *registryEntry, name string, engine bool) {
+	if engine {
+		e.engine.Name = name
+		return
+	}
+	e.model.Name = name
+}
+
+func assignBaseEntryNames(entries []registryEntry, engine bool) map[string]int {
 	counts := map[string]int{}
 	for i := range entries {
 		e := &entries[i]
 		name := cmp.Or(e.displayName, filepath.Base(e.path))
 		if engine {
-			dirName, binName := filepath.Base(filepath.Dir(e.path)), filepath.Base(e.path)
-			name = dirName + " · " + binName
-			if e.installation != "" {
-				name = e.family + " · " + filepath.Base(e.installation)
-			} else if isLlamaServerBinary(binName) {
-				if label, ok := llamaCppReadableLabel(dirName); ok {
-					name = label
-				} else if strings.EqualFold(dirName, "bin") {
-					if label, ok := llamaCppReadableLabel(filepath.Base(filepath.Dir(filepath.Dir(e.path)))); ok {
-						name = label
-					}
-				}
-			}
-			name = cmp.Or(e.displayName, name)
-		}
-		counts[name]++
-		if engine {
+			name = engineEntryBaseName(*e)
 			kind, family := "legacy_binary", "llama-cpp"
 			if e.installation != "" {
 				kind, family = "local_installation", e.family
@@ -246,30 +272,46 @@ func nameEntries(entries []registryEntry, engine bool) {
 		} else {
 			e.model.Name = name
 		}
+		counts[name]++
 	}
+	return counts
+}
+
+func appendPathDisambiguatorHash(name, path string, engine bool) string {
+	identity := sha256.Sum256([]byte(path))
+	suffixLen := 6
+	if engine {
+		suffixLen = 3
+	}
+	return name + fmt.Sprintf(" · %x", identity[:suffixLen])
+}
+
+func nameEntries(entries []registryEntry, engine bool) {
+	counts := assignBaseEntryNames(entries, engine)
 	labels, duplicates := make([]string, len(entries)), map[string]int{}
 	for i, e := range entries {
-		name := e.model.Name
-		if engine {
-			name = e.engine.Name
-		}
+		name := pickStr(engine, e.engine.Name, e.model.Name)
 		if counts[name] > 1 {
-			name += " · " + e.source
+			name = disambiguateCollidingName(name, e, engine)
 		}
 		labels[i] = name
 		duplicates[name]++
 	}
+	finalDups := map[string]int{}
 	for i := range entries {
 		name := labels[i]
-		if duplicates[name] > 1 {
-			identity := sha256.Sum256([]byte(entries[i].path))
-			name += fmt.Sprintf(" · %x", identity[:6])
+		if duplicates[name] > 1 && engine && entries[i].source != "" && !strings.HasSuffix(name, " · "+entries[i].source) {
+			name += " · " + entries[i].source
 		}
-		if engine {
-			entries[i].engine.Name = name
-		} else {
-			entries[i].model.Name = name
+		labels[i] = name
+		finalDups[name]++
+	}
+	for i := range entries {
+		name := labels[i]
+		if finalDups[name] > 1 {
+			name = appendPathDisambiguatorHash(name, entries[i].path, engine)
 		}
+		assignEntryName(&entries[i], name, engine)
 	}
 }
 

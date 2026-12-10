@@ -171,8 +171,15 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 			versionByName[asset.Name] = asset.Version
 		}
 	}
+	ApplyDefaultEngineFlags(reg.Engines, nil, nil)
 	if len(reg.Engines) > 0 {
 		reg.DefaultEngine = reg.Engines[0].Name
+		for _, eng := range reg.Engines {
+			if eng.IsDefault {
+				reg.DefaultEngine = eng.Name
+				break
+			}
+		}
 	}
 	return reg, entries, versionByName
 }

@@ -25,6 +25,8 @@
   "engine.discovery.refresh": "Refresh Services",
   "engine.endpoint.non_local": "Non-local address",
   "engine.fit.checking": "Verifying… ({eligible} available · {ineligible} unavailable)",
+  "engine.fit.grouped_checking": "Verifying… ({families} engines · {eligible} available · {ineligible} unavailable)",
+  "engine.fit.grouped_summary": "{families} engines · {eligible} available · {ineligible} unavailable",
   "engine.fit.summary": "{eligible} available · {ineligible} unavailable",
   "engine.info.config": "Config",
   "engine.info.context_pid": "Context {context} · PID {pid}",

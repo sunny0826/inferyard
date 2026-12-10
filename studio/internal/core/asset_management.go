@@ -448,6 +448,9 @@ func (s *Service) executeVerifiedAssetDelete(kind, canonDelete string, isDir boo
 		}
 		return Err("internal_error")
 	}
+	if kind == "engine" {
+		s.pruneDefaultEnginePath(canonDelete)
+	}
 	_ = s.RefreshAssets()
 	return nil
 }

@@ -83,9 +83,12 @@ func (s *Service) stageUninstallManagedDirLocked(
 		_ = os.Rename(stagedDir, installDir)
 		return "", Err("internal_error")
 	}
-	if len(removeRaw) > 0 {
-		nextU := clone(u)
-		nextU.EngineInstallations = slices.DeleteFunc(slices.Clone(nextU.EngineInstallations), func(raw string) bool { return removeRaw[raw] })
+	nextU := clone(u)
+	prunedDefault := pruneDefaultEngines(&nextU, installDir)
+	if len(removeRaw) > 0 || prunedDefault {
+		if len(removeRaw) > 0 {
+			nextU.EngineInstallations = slices.DeleteFunc(slices.Clone(nextU.EngineInstallations), func(raw string) bool { return removeRaw[raw] })
+		}
 		if _, saveErr := s.saveSettings(nextU); saveErr != nil {
 			_ = os.Rename(stagedDir, installDir)
 			return "", saveErr

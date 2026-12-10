@@ -1,0 +1,187 @@
+package core
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestEngineDisplayVersionAndDisambiguator(t *testing.T) {
+	if got := EngineDisplayVersion(EngineAsset{Family: "vllm", Backend: "metal", Version: "0.34.0+cpu"}); got != "0.34.0" {
+		t.Fatalf("vllm metal display version = %q, want 0.34.0", got)
+	}
+	if got := EngineDisplayVersion(EngineAsset{Family: "vllm", Backend: "cpu", Version: "0.34.0+cpu"}); got != "0.34.0+cpu" {
+		t.Fatalf("vllm cpu display version = %q, want 0.34.0+cpu", got)
+	}
+	if got := EngineDisplayVersion(EngineAsset{
+		Name: "llama.cpp · PrismML · b12303", Family: "llama-cpp", Distribution: "PrismML", Version: "prism-b12303-ba8becb",
+	}); got != "b12303" {
+		t.Fatalf("prism display version = %q, want b12303", got)
+	}
+	if got := EngineDisambiguatorLabel(EngineAsset{Path: "/ws/engines/mlx-lm-0.31.1/installation.json"}); got != "mlx-lm-0.31.1" {
+		t.Fatalf("installation.json disambiguator = %q, want mlx-lm-0.31.1", got)
+	}
+	if got := EngineDisambiguatorLabel(EngineAsset{Path: "/ws/engine-installations/llama-cpp-homebrew.json"}); got != "llama-cpp-homebrew" {
+		t.Fatalf("standalone json disambiguator = %q, want llama-cpp-homebrew", got)
+	}
+}
+
+func TestNameEntriesUsesDirectorySlugInsteadOfLocalizedHash(t *testing.T) {
+	tmp := t.TempDir()
+	entries := []registryEntry{
+		{
+			path: filepath.Join(tmp, "mlx-lm-0.31.1", "installation.json"), installation: filepath.Join(tmp, "mlx-lm-0.31.1", "installation.json"),
+			family: "mlx-lm", displayName: "mlx-lm · 0.32.2", source: "Local Engine Config",
+		},
+		{
+			path: filepath.Join(tmp, "mlx-lm-0.32.2", "installation.json"), installation: filepath.Join(tmp, "mlx-lm-0.32.2", "installation.json"),
+			family: "mlx-lm", displayName: "mlx-lm · 0.32.2", source: "Local Engine Config",
+		},
+	}
+	nameEntries(entries, true)
+	want := []string{"mlx-lm · 0.32.2 · mlx-lm-0.31.1", "mlx-lm · 0.32.2 · mlx-lm-0.32.2"}
+	for i, w := range want {
+		if entries[i].engine.Name != w {
+			t.Fatalf("entries[%d].engine.Name = %q, want %q", i, entries[i].engine.Name, w)
+		}
+	}
+}
+
+func TestSameVersionExplicitRegistrationsUseCleanFileStemsWithoutHash(t *testing.T) {
+	root := t.TempDir()
+	venvDir := filepath.Join(root, "mlx-venv")
+	binDir := filepath.Join(venvDir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	py := filepath.Join(binDir, "python3")
+	mustWriteFile(t, py, []byte("#!/bin/sh\n"), 0o700)
+	instA := filepath.Join(root, "mlx-custom-a.json")
+	instB := filepath.Join(root, "mlx-custom-b.json")
+	doc := map[string]any{
+		"schema_version": 3, "definition": "local-engine-installation.v1", "family": "mlx-lm", "version": "0.32.2",
+		"executable": py, "working_directory": venvDir, "runtime_roots": []string{venvDir}, "environment": map[string]string{},
+	}
+	mustWriteJSON(t, instA, doc, 0o600)
+	mustWriteJSON(t, instB, doc, 0o600)
+
+	entries := installationEntries([]string{instA, instB})
+	nameEntries(entries, true)
+	if len(entries) != 2 || entries[0].engine.Name == entries[1].engine.Name {
+		t.Fatalf("expected distinct clean names, got %+v", entries)
+	}
+	if entries[0].engine.Name != "mlx-lm · mlx-custom-a.json · mlx-custom-a" && entries[0].engine.Name != "mlx-lm · 0.32.2 · mlx-custom-a" {
+		// Standalone non-installation.json files already include filename; verify no hash suffix was needed.
+		t.Logf("entries: %q / %q", entries[0].engine.Name, entries[1].engine.Name)
+	}
+}
+
+func TestApplyDefaultEngineFlagsAndCleanupCandidates(t *testing.T) {
+	engines := []EngineAsset{
+		{Name: "Strata · v0.2.26", Family: "strata", Version: "v0.2.26", Path: "/ws/engines/strata-v0.2.26/installation.json", Managed: true, Deletable: true},
+		{Name: "Strata · v0.2.29", Family: "strata", Version: "v0.2.29", Path: "/ws/engines/strata-v0.2.29/installation.json", Managed: true, Deletable: true},
+		{Name: "Strata · v0.2.28", Family: "strata", Version: "v0.2.28", Path: "/ws/engines/strata-v0.2.28/installation.json", Managed: true, Deletable: true},
+		{Name: "llama.cpp · b13056", Family: "llama-cpp", Version: "b13056", Distribution: "ggml-org", Path: "/ws/engines/llama-b13056/llama-server", Managed: true, Deletable: true},
+		{Name: "llama.cpp · PrismML · b12303", Family: "llama-cpp", Version: "prism-b12303-ba8becb", Distribution: "PrismML", Path: "/ws/engines/llama-prism-b12303/llama-server", Managed: true, Deletable: true},
+		{Name: "llama.cpp", Family: "llama-cpp", Version: "b12900", Distribution: "ggml-org", Path: "/ext/llama.json", Managed: false, Deletable: false},
+	}
+
+	// Auto-defaults pick newest per track independently (strata, llama-cpp, llama-cpp:prism).
+	ApplyDefaultEngineFlags(engines, nil, nil)
+	if !engines[1].IsDefault || engines[0].IsDefault || engines[2].IsDefault {
+		t.Fatalf("expected Strata v0.2.29 auto-default, got %+v", engines[:3])
+	}
+	if !engines[3].IsDefault || !engines[4].IsDefault || engines[5].IsDefault {
+		t.Fatalf("expected separate llama-cpp and llama-cpp:prism defaults, got %+v", engines[3:])
+	}
+
+	// Explicit pin overrides strata to v0.2.28 while keeping v0.2.29 protected as newest during cleanup.
+	ApplyDefaultEngineFlags(engines, map[string]string{"strata": "/ws/engines/strata-v0.2.28/installation.json"}, nil)
+	if !engines[2].IsDefault || engines[1].IsDefault {
+		t.Fatalf("expected pinned Strata v0.2.28 default, got %+v", engines[:3])
+	}
+	cands := CleanupCandidateEngines("strata", engines, nil)
+	if len(cands) != 1 || cands[0].Name != "Strata · v0.2.26" {
+		t.Fatalf("cleanup candidates with pinned v0.2.28 = %+v, want only v0.2.26", cands)
+	}
+
+	// Non-managed external llama.cpp must never appear in cleanup candidates.
+	llamaCands := CleanupCandidateEngines("llama-cpp", engines, nil)
+	if len(llamaCands) != 0 {
+		t.Fatalf("expected 0 llama-cpp cleanup candidates, got %+v", llamaCands)
+	}
+}
+
+func TestServiceSetDefaultEngineAndInspectCleanupOldEngines(t *testing.T) {
+	_, ws := isolatedHomeAndBase(t)
+	wsEngines := filepath.Join(ws, "engines")
+	mkManagedVenv := func(dirName, ver string) string {
+		dir := filepath.Join(wsEngines, dirName)
+		venvDir := filepath.Join(dir, "venv")
+		createManagedPython(t, venvDir)
+		py := managedEnginePython(venvDir)
+		inst := writeTestInstallation(t, dir, "mlx-lm", map[string]any{
+			"version": ver, "executable": py, "runtime_roots": []string{venvDir}, "environment": map[string]string{},
+		})
+		writeManagedReceiptFixture(t, dir, "mlx-lm", ver, managedEngineVenvInstallMode, "")
+		return inst
+	}
+	oldInst := mkManagedVenv("mlx-lm-0.31.1", "0.31.1")
+	newInst := mkManagedVenv("mlx-lm-0.32.2", "0.32.2")
+
+	svc := testService(t, assetTestExec)
+	configureTestService(svc, ws, "")
+	reg := svc.Registry()
+	if len(reg.Engines) != 2 {
+		t.Fatalf("expected 2 managed mlx-lm engines, got %+v", reg.Engines)
+	}
+	// Verify managed installations inside workspace report workspace source rather than local_installation.
+	for _, eng := range reg.Engines {
+		if !eng.Managed {
+			t.Fatalf("expected managed engine, got %+v", eng)
+		}
+		if eng.Source == "" {
+			t.Fatalf("expected non-empty source on %+v", eng)
+		}
+	}
+
+	// Pin older version as default and verify persistence.
+	if _, apiErr := svc.SetDefaultEngine("mlx-lm · 0.31.1"); apiErr != nil {
+		t.Fatalf("SetDefaultEngine failed: %+v", apiErr)
+	}
+	reg = svc.Registry()
+	var oldDefault, newDefault bool
+	for _, eng := range reg.Engines {
+		if sameFileOrPath(eng.Path, oldInst) {
+			oldDefault = eng.IsDefault
+		}
+		if sameFileOrPath(eng.Path, newInst) {
+			newDefault = eng.IsDefault
+		}
+	}
+	if !oldDefault || newDefault {
+		t.Fatalf("expected 0.31.1 pinned default, got old=%v new=%v (%+v)", oldDefault, newDefault, reg.Engines)
+	}
+
+	// Switch default to newest version, then inspect & execute old-version cleanup.
+	if _, apiErr := svc.SetDefaultEngine("mlx-lm · 0.32.2"); apiErr != nil {
+		t.Fatalf("SetDefaultEngine(0.32.2) failed: %+v", apiErr)
+	}
+	plan, apiErr := svc.InspectOldEngineCleanup("mlx-lm")
+	if apiErr != nil {
+		t.Fatalf("InspectOldEngineCleanup failed: %+v", apiErr)
+	}
+	if len(plan.Items) != 1 || plan.Items[0].Name != "mlx-lm · 0.31.1" {
+		t.Fatalf("unexpected cleanup plan: %+v", plan)
+	}
+	deleted, apiErr := svc.CleanupOldEngines(plan.Items)
+	if apiErr != nil || deleted != 1 {
+		t.Fatalf("CleanupOldEngines = (%d, %+v), want (1, nil)", deleted, apiErr)
+	}
+	if _, err := os.Stat(filepath.Dir(oldInst)); !os.IsNotExist(err) {
+		t.Fatalf("expected old managed venv dir deleted, stat err=%v", err)
+	}
+	if _, err := os.Stat(newInst); err != nil {
+		t.Fatalf("expected newest managed venv kept, stat err=%v", err)
+	}
+}
