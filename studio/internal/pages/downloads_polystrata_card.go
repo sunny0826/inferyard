@@ -86,7 +86,8 @@ func polystrataStateLabel(state string) string {
 }
 
 var downloadFailureStageKeys = map[string]string{
-	"token": "downloads.failure_stage.token", "download_open": "downloads.failure_stage.download_open",
+	"token": "downloads.failure_stage.token", "listing": "downloads.failure_stage.listing",
+	"download_open": "downloads.failure_stage.download_open",
 	"download_body": "downloads.failure_stage.download_body", "disk_write": "downloads.failure_stage.disk_write",
 	"checksum": "downloads.failure_stage.checksum", "verify": "downloads.failure_stage.checksum",
 }

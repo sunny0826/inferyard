@@ -166,5 +166,7 @@
   "models.catalog.drawer.variants_heading": "选择量化与引擎变体",
   "models.catalog.drawer.recommended": "本机推荐",
   "models.catalog.drawer.args_heading": "验证过的推荐启动参数",
-  "models.catalog.drawer.inspect_req": "查看门槛"
+  "models.catalog.drawer.inspect_req": "查看门槛",
+  "models.catalog.hf_only_badge": "仅 Hugging Face",
+  "models.catalog.hf_only_tooltip": "暂无 ModelScope 镜像，将直接从 Hugging Face 下载。"
 }

@@ -393,6 +393,9 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 				hWrapCenter(c, t.Density.Tight, func() {
 					renderCatalogCurationBadge(c, fam.CurationTier)
 					inlineBadge(c, catalogFitLabel(c, v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
+					if isHuggingFaceOnlyVariant(v) {
+						renderHuggingFaceOnlyBadge(c)
+					}
 					metaText := strings.Join(nonEmptyStrings(fam.Publisher, fam.Params, fam.Architecture), " / ")
 					truncTextMiddle(c, metaText, t.Type.ShellDetail, 400, t.Color.FgTertiary, true).MaxWidthPercent(100)
 				}).FillWidth().MinWidth(0)

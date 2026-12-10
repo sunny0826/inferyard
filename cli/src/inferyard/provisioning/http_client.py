@@ -11,7 +11,9 @@ from inferyard.provisioning.preparation_io import (
     classify_httpx_error, classify_os_error, failure_details, PreparationError,
     validate_positive_timeout,
 )
-from inferyard.provisioning.system_proxy import detect_system_proxy_origin, parse_no_proxy_mounts
+from inferyard.provisioning.system_proxy import (
+    HostBypassRules, detect_system_proxy_origin, resolve_system_proxy_config,
+)
 
 Origin = tuple[str, str, int | None]
 
@@ -151,6 +153,26 @@ def run_with_http_client(
         ) from None
 
 
+class _BypassProxyClient(httpx.Client):
+    """httpx.Client routing CIDR and trailing-wildcard bypass hosts via the default direct transport."""
+
+    def __init__(
+        self, *, bypass_rules: HostBypassRules, timeout: httpx.Timeout, proxy: str,
+        mounts: dict[str, None] | None = None,
+        event_hooks: dict[str, list[Callable[[httpx.Request], None]]] | None = None,
+    ) -> None:
+        super().__init__(
+            trust_env=False, follow_redirects=True, timeout=timeout,
+            proxy=proxy, mounts=mounts, event_hooks=event_hooks,
+        )
+        self._bypass_rules = bypass_rules
+
+    def _transport_for_url(self, url: httpx.URL) -> httpx.BaseTransport:
+        if self._bypass_rules.matches(url.host or ""):
+            return self._transport
+        return super()._transport_for_url(url)
+
+
 def open_http_client(
     timeout_seconds: int | float | httpx.Timeout, *, proxy_origin: str | None = None,
     auth_origin: Origin | str | httpx.URL | None = None,
@@ -159,24 +181,32 @@ def open_http_client(
 ) -> httpx.Client:
     """Build an httpx.Client with trust_env=False, validated proxy, and auth origin hook."""
     no_proxy_mounts: dict[str, None] = {}
+    host_bypass = HostBypassRules()
     if proxy_origin is not None or transport is not None:
         validated_proxy = validate_proxy_origin(proxy_origin)
     else:
-        bypass_all, no_proxy_mounts = parse_no_proxy_mounts()
-        validated_proxy = None if bypass_all else resolve_effective_proxy_origin(None)
+        validated_proxy, no_proxy_mounts, host_bypass = resolve_system_proxy_config(validate_proxy_origin)
     timeout = (
         timeout_factory(timeout_seconds)
         if timeout_factory is not None
         else _default_timeout(timeout_seconds)
     )
-    kwargs: dict[str, object] = {"trust_env": False, "follow_redirects": True, "timeout": timeout}
-    if validated_proxy is not None:
-        kwargs["proxy"] = validated_proxy
-        if no_proxy_mounts:
-            kwargs["mounts"] = no_proxy_mounts
+    event_hooks: dict[str, list[Callable[[httpx.Request], None]]] | None = None
     if auth_origin is not None:
         allowed = auth_origin if isinstance(auth_origin, tuple) else origin_of(auth_origin)
-        kwargs["event_hooks"] = {"request": [_strip_cross_origin_auth(allowed)]}
-    if transport is not None:
-        kwargs["transport"] = transport
-    return httpx.Client(**kwargs)
+        event_hooks = {"request": [_strip_cross_origin_auth(allowed)]}
+    active_mounts = no_proxy_mounts if (validated_proxy is not None and no_proxy_mounts) else None
+    if validated_proxy is not None and transport is None and (host_bypass.networks or host_bypass.prefixes):
+        return _BypassProxyClient(
+            bypass_rules=host_bypass, timeout=timeout, proxy=validated_proxy,
+            mounts=active_mounts, event_hooks=event_hooks,
+        )
+    return httpx.Client(
+        trust_env=False,
+        follow_redirects=True,
+        timeout=timeout,
+        proxy=validated_proxy,
+        mounts=active_mounts,
+        event_hooks=event_hooks,
+        transport=transport,
+    )

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager
 import hashlib
 import itertools
@@ -13,7 +13,7 @@ import httpx
 
 from inferyard.provisioning import range_window as _rw
 from inferyard.provisioning.preparation_io import (
-    classify_http_status, failure_details, PreparationError,
+    classify_http_status, classify_httpx_error, failure_details, PreparationError, StreamOpenError,
 )
 from inferyard.provisioning.range_window import (
     ProgressContext, ensure_identity_encoding, header_value, iter_response_raw,
@@ -79,18 +79,20 @@ def _guarded_progress_writer(
 
 
 @contextmanager
-def _open_stream_with_retry(client: httpx.Client, url: str, headers: dict[str, str]):
+def _open_stream_with_retry(
+    client: httpx.Client, url: str, headers: dict[str, str]
+) -> Generator[httpx.Response]:
     attempt = 0
     while True:
         try:
             cm = client.stream("GET", url, headers=headers)
             opened = cm.__enter__()
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
             if attempt < _rw.MAX_CHUNK_RETRIES:
                 attempt += 1
                 time.sleep(min(0.25 * (2 ** (attempt - 1)), 1.0))
                 continue
-            raise
+            raise StreamOpenError(classify_httpx_error(exc)) from None
         try:
             if opened.status_code in (408, 429, 500, 502, 503, 504) and attempt < _rw.MAX_CHUNK_RETRIES:
                 cm.__exit__(None, None, None)

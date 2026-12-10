@@ -260,6 +260,9 @@ func renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCatalogUIState, f
 			if isBest {
 				inlineBadge(c, tr(c, "models.catalog.drawer.recommended"), stateInfo, badgeOptions{Size: sizeSM, Style: badgeSoft})
 			}
+			if isHuggingFaceOnlyVariant(v) {
+				renderHuggingFaceOnlyBadge(c)
+			}
 			ui.Box(c).Grow(1)
 			inlineBadge(c, catalogFitLabel(c, v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
 		})
@@ -299,6 +302,9 @@ func renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogUIState, fam inf
 			})
 			prettyText(c, fam.Summary.ForLocale(locale))
 			renderCatalogMemoryBar(c, sel.Fit)
+			collapseReveal(c, "catalog-drawer-hf-only-"+sel.ID, isHuggingFaceOnlyVariant(sel), 0, func() {
+				compactNotice(c, stateWarning, tr(c, "downloads.model_drawer.hf_only_notice"))
+			})
 		})
 		vStack(c.Key("catalog-drawer-variants"), t.Density.Row, func() {
 			heading(c, tr(c, "models.catalog.drawer.variants_heading"), 3)

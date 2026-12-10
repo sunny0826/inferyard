@@ -319,6 +319,9 @@ func renderCatalogModelCardHeader(c *ui.Context, opts catalogModelCardOpts, titl
 				if opts.fitText != "" {
 					inlineBadge(c, opts.fitText, opts.fitKind, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				}
+				if isHuggingFaceOnlyCatalogEntry(entry) {
+					renderHuggingFaceOnlyBadge(c)
+				}
 				if opts.downloaded {
 					inlineBadge(c, tr(c, "downloads.metric.downloaded"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				} else if opts.downloading {

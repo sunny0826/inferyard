@@ -28,6 +28,14 @@ class PreparationError(RuntimeError):
         super().__init__(reason)
 
 
+class StreamOpenError(RuntimeError):
+    """Raised when opening the initial HTTP download stream fails before body transfer."""
+
+    def __init__(self, cause: str) -> None:
+        self.cause = cause
+        super().__init__(cause)
+
+
 def failure_details(stage: str, cause: str) -> dict[str, str]:
     return {"failure_stage": stage, "failure_cause": cause}
 

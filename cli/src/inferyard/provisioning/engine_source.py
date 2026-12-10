@@ -1,15 +1,24 @@
 """Engine archive URL parsing, validation, and in-process resumable acquisition."""
 
+from __future__ import annotations
+
+from collections.abc import Callable
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
+
+if TYPE_CHECKING:
+    import httpx
 
 from inferyard._io import sha256_bytes
 from inferyard.provisioning.http_client import build_http_timeout, run_with_http_client, validate_proxy_origin
 from inferyard.provisioning.parallel_range import execute_transfer
-from inferyard.provisioning.preparation_io import PreparationError, failure_details, new_path, utc_now_iso
+from inferyard.provisioning.preparation_io import (
+    PreparationError, StreamOpenError, failure_details, new_path, utc_now_iso,
+)
 from inferyard.provisioning.transfer_progress import (
     ProgressEmitter, cleanup_parts, download_resumable_part, open_output_directory, publish_file,
 )
@@ -101,11 +110,20 @@ def download_to_stream(
     return size, actual
 
 
-def run_with_client(timeout_seconds, client, action, *, proxy_origin=None):
-    return run_with_http_client(
-        timeout_seconds, client, action, proxy_origin=proxy_origin,
-        timeout_factory=_timeout, http_error_reason=INCOMPLETE,
-    )
+def run_with_client[T](
+    timeout_seconds: int | float | httpx.Timeout,
+    client: httpx.Client | None,
+    action: Callable[[httpx.Client], T],
+    *,
+    proxy_origin: str | None = None,
+) -> T:
+    try:
+        return run_with_http_client(
+            timeout_seconds, client, action, proxy_origin=proxy_origin,
+            timeout_factory=_timeout, http_error_reason=INCOMPLETE,
+        )
+    except StreamOpenError as exc:
+        raise PreparationError(INCOMPLETE, details=failure_details("download_open", exc.cause)) from None
 
 
 def _download(client, source, out, *, emitter, resume):
