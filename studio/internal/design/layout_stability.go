@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/l10n"
 )
 
 func CollapseTransition(c *ui.Context) ui.ElementTransition {
@@ -61,10 +62,15 @@ func CollapseReveal(c *ui.Context, key string, visible bool, gap float32, fn fun
 		Transition(CollapseTransition(c)).Children(fn)
 }
 
-func measuredLineHeight(c *ui.Context, size, floor float32) float32 {
+func SingleLineHeight(c *ui.Context, size float32) float32 {
 	_, latinH := c.MeasureText(0, ui.Span{Text: "Ag", Size: size})
-	_, cjkH := c.MeasureText(0, ui.Span{Text: "汉测", Size: size})
-	return max(floor, float32(math.Ceil(float64(max(latinH, cjkH)))))
+	cjkSample := l10n.T(l10n.LanguageZhHans, "common.save")
+	_, cjkH := c.MeasureText(0, ui.Span{Text: cjkSample, Size: size})
+	return max(latinH, cjkH)
+}
+
+func measuredLineHeight(c *ui.Context, size, floor float32) float32 {
+	return max(floor, float32(math.Ceil(float64(SingleLineHeight(c, size)))))
 }
 
 func CaptionLineHeight(c *ui.Context) float32 {

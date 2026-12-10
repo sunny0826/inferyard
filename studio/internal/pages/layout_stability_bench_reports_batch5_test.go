@@ -220,13 +220,15 @@ func TestLayoutStabilityBatch5SweepLauncherAndResult(t *testing.T) {
 			}
 		}
 		ui.Column(c).Width(420).Gap(8).Children(func() {
-			renderSweepComboPickerCard(c, "combo-test-card", "combo-test-search", "combo-test-bar", "Models", remixicon.Box,
-				items, picked, sel,
-				func(v string) string { return v },
-				func(v, q string) bool { return selectQueryMatches(q, v) },
-				func(v string, checked *bool) {
+			renderSweepComboPickerCard(c, sweepComboPickerSpec[string]{
+				cardKey: "combo-test-card", searchKey: "combo-test-search", barKey: "combo-test-bar",
+				title: "Models", icon: remixicon.Box, items: items, picked: picked, sel: sel,
+				nameFn:  func(v string) string { return v },
+				matchFn: func(v, q string) bool { return selectQueryMatches(q, v) },
+				renderRow: func(v string, checked *bool) {
 					sweepAssetCheckRow(c, sweepAssetCheckSpec{key: "row-" + v, a11yLabel: v, title: v, checked: checked})
-				})
+				},
+			})
 			belowPicker = ui.Box(c).FillWidth().Height(16).LayoutBounds()
 		})
 	}, 480, 420)

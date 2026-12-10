@@ -179,44 +179,51 @@ func (s *viewState) chatView(c *ui.Context) {
 	s.renderChatComposer(c)
 }
 
-func (s *viewState) syncChatAutoFollow(c *ui.Context, sess *core.ChatSession) {
-	if s.chat.lastTrackSessionID != s.chat.activeSessionID {
-		s.chat.lastTrackSessionID = s.chat.activeSessionID
-		s.chat.lastScrollY, s.chat.lastScrollMaxY = 0, 0
-		s.chat.followSettleUntil = time.Time{}
-		s.chat.lastStreamMsgID, s.chat.lastStreamStatus = "", ""
+func (s *viewState) resetChatFollowOnSessionSwitch() {
+	if s.chat.lastTrackSessionID == s.chat.activeSessionID {
+		return
 	}
+	s.chat.lastTrackSessionID = s.chat.activeSessionID
+	s.chat.lastScrollY, s.chat.lastScrollMaxY = 0, 0
+	s.chat.followSettleUntil = time.Time{}
+	s.chat.lastStreamMsgID, s.chat.lastStreamStatus = "", ""
+}
+
+func (s *viewState) updateChatAutoFollowOnScroll(activeStreaming bool) (maxYChanged bool) {
 	curY, curMaxY := s.chat.scroll.Y, s.chat.scroll.MaxY
 	userScrolledUp := curY < s.chat.lastScrollY-4 && curMaxY-curY > 72
 	if userScrolledUp {
 		s.chat.autoFollow = false
 		s.chat.followSettleUntil = time.Time{}
 	}
-	activeStreaming := s.chatActiveSessionStreaming()
 	nearBottom := curMaxY <= 72 || (curMaxY-curY) <= 72
 	if activeStreaming && nearBottom && !userScrolledUp {
 		s.chat.autoFollow = true
 	}
+	maxYChanged = curMaxY != s.chat.lastScrollMaxY
+	s.chat.lastScrollY, s.chat.lastScrollMaxY = curY, curMaxY
+	return maxYChanged
+}
+
+func (s *viewState) pollChatStreamStatusChange(sess *core.ChatSession) bool {
 	var lastMsgID string
 	var lastStatus core.ChatMessageStatus
 	if sess != nil && len(sess.Messages) > 0 {
 		last := sess.Messages[len(sess.Messages)-1]
 		lastMsgID, lastStatus = last.ID, last.Status
 	}
-	statusChanged := lastMsgID != "" && (lastMsgID != s.chat.lastStreamMsgID || lastStatus != s.chat.lastStreamStatus)
+	changed := lastMsgID != "" && (lastMsgID != s.chat.lastStreamMsgID || lastStatus != s.chat.lastStreamStatus)
 	s.chat.lastStreamMsgID, s.chat.lastStreamStatus = lastMsgID, lastStatus
-	maxYChanged := curMaxY != s.chat.lastScrollMaxY
-	s.chat.lastScrollY, s.chat.lastScrollMaxY = curY, curMaxY
+	return changed
+}
 
-	if !s.chat.autoFollow {
-		return
-	}
+func (s *viewState) settleChatAutoFollow(c *ui.Context, activeStreaming, changed bool) {
 	now := c.Now()
 	settleDur := design.MotionAccordion.Dur(c, design.MotionAccordion.Tokens(c).Duration) + 40*time.Millisecond
-	if activeStreaming || statusChanged || maxYChanged {
+	if activeStreaming || changed {
 		if motionAnimated(c) {
 			s.chat.followSettleUntil = now.Add(settleDur)
-		} else if statusChanged || maxYChanged {
+		} else if changed {
 			s.chat.followSettleUntil = now
 		}
 	}
@@ -225,7 +232,7 @@ func (s *viewState) syncChatAutoFollow(c *ui.Context, sess *core.ChatSession) {
 		return
 	}
 	if !motionAnimated(c) {
-		if !maxYChanged && !statusChanged {
+		if !changed {
 			s.chat.autoFollow = false
 			s.chat.followSettleUntil = time.Time{}
 		}
@@ -244,12 +251,23 @@ func (s *viewState) syncChatAutoFollow(c *ui.Context, sess *core.ChatSession) {
 	s.chat.followSettleUntil = time.Time{}
 }
 
+func (s *viewState) syncChatAutoFollow(c *ui.Context, sess *core.ChatSession) {
+	s.resetChatFollowOnSessionSwitch()
+	activeStreaming := s.chatActiveSessionStreaming()
+	maxYChanged := s.updateChatAutoFollowOnScroll(activeStreaming)
+	statusChanged := s.pollChatStreamStatusChange(sess)
+	if !s.chat.autoFollow {
+		return
+	}
+	s.settleChatAutoFollow(c, activeStreaming, statusChanged || maxYChanged)
+}
+
 func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 	t := tokens(c)
 	sess, target := s.activeChatSession(), s.activeChatTarget()
 	s.syncChatAutoFollow(c, sess)
 	ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		ui.Scroll(c.Key("chat-messages-scroll-"+s.chat.activeSessionID)).Fill().TrackScroll(&s.chat.scroll).Children(func() {
+		ui.Scroll(c.Key("chat-messages-scroll-" + s.chat.activeSessionID)).Fill().TrackScroll(&s.chat.scroll).Children(func() {
 			chatCol := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
 				Padding(t.Density.Section, t.Density.Page, t.Density.Section+12, t.Density.Page).Gap(12)
 			chatColW := containerWidth(c, chatCol, min(float32(760), s.shellContentAreaWidth(c)))

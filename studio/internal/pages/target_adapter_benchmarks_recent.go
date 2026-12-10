@@ -30,39 +30,73 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 	})
 }
 
-func (s *viewState) renderBenchmarkRecentItems(c *ui.Context, items *staggerList, isRemote bool, tasks []core.RunTask, historyRuns []core.RunSummary, lookup sweepRunLookup) {
-	found := false
-	seenRuns := map[string]bool{}
-	remoteReportByTask := map[string]string{}
-	if isRemote {
-		for _, job := range s.activeNode().Jobs {
-			if job.Task.TaskId != "" && job.RemoteReportID != "" {
-				remoteReportByTask[job.Task.TaskId] = job.RemoteReportID
-			}
+type recentBenchmarkListCtx struct {
+	items              *staggerList
+	isRemote           bool
+	nodeID             string
+	seenRuns           map[string]bool
+	remoteReportByTask map[string]string
+	lookup             sweepRunLookup
+}
+
+func (s *viewState) buildRemoteReportByTask(isRemote bool) map[string]string {
+	out := map[string]string{}
+	if !isRemote {
+		return out
+	}
+	for _, job := range s.activeNode().Jobs {
+		if job.Task.TaskId != "" && job.RemoteReportID != "" {
+			out[job.Task.TaskId] = job.RemoteReportID
 		}
 	}
-	nodeID := s.activeNodeID()
+	return out
+}
+
+func markRecentTaskSeen(rc *recentBenchmarkListCtx, task core.RunTask) {
+	if p := cleanMatchPath(emptyText(task.RunPath)); p != "" {
+		rc.seenRuns[p] = true
+	}
+	if task.TaskId != "" {
+		rc.seenRuns[task.TaskId] = true
+		if repID := rc.remoteReportByTask[task.TaskId]; repID != "" {
+			rc.seenRuns[repID], rc.seenRuns[core.RemoteReportReference(rc.nodeID, repID)] = true, true
+		}
+	}
+	if rid := emptyText(task.RunId); rid != "" {
+		rc.seenRuns[rid] = true
+	}
+}
+
+func markRecentReportSeen(seenRuns map[string]bool, rep core.ReportSummary) {
+	for _, rid := range rep.RunIds {
+		if rid != "" {
+			seenRuns[rid] = true
+		}
+	}
+	for _, rp := range rep.RunPaths {
+		if p := cleanMatchPath(emptyText(rp)); p != "" {
+			seenRuns[p] = true
+		}
+	}
+}
+
+func (s *viewState) appendRecentBenchmarkTasks(c *ui.Context, rc *recentBenchmarkListCtx, tasks []core.RunTask) bool {
+	found := false
 	for i, count := 0, 0; i < len(tasks) && count < 5; i++ {
 		task := tasks[i]
-		if !terminal(task.State) || lookup.sweepIDForTask(task) != "" {
+		if !terminal(task.State) || rc.lookup.sweepIDForTask(task) != "" {
 			continue
 		}
 		found, count = true, count+1
-		if p := cleanMatchPath(emptyText(task.RunPath)); p != "" {
-			seenRuns[p] = true
-		}
-		if task.TaskId != "" {
-			seenRuns[task.TaskId] = true
-			if repID := remoteReportByTask[task.TaskId]; repID != "" {
-				seenRuns[repID], seenRuns[core.RemoteReportReference(nodeID, repID)] = true, true
-			}
-		}
-		if rid := emptyText(task.RunId); rid != "" {
-			seenRuns[rid] = true
-		}
+		markRecentTaskSeen(rc, task)
 		taskCopy := task
-		items.item("recent-task-"+taskCopy.TaskId, func() { s.renderBenchmarkTaskRowWithLookup(c, taskCopy, lookup) })
+		rc.items.item("recent-task-"+taskCopy.TaskId, func() { s.renderBenchmarkTaskRowWithLookup(c, taskCopy, rc.lookup) })
 	}
+	return found
+}
+
+func (s *viewState) appendRecentBenchmarkSweeps(c *ui.Context, rc *recentBenchmarkListCtx) bool {
+	found := false
 	for i, count := 0, 0; i < len(s.sweeps) && count < 5; i++ {
 		rec := s.sweeps[i]
 		if (rec.State != core.SweepStateCompleted && rec.State != core.SweepStateCancelled) || !s.sweepOnActiveNode(rec) {
@@ -70,66 +104,112 @@ func (s *viewState) renderBenchmarkRecentItems(c *ui.Context, items *staggerList
 		}
 		found, count = true, count+1
 		recCopy := rec
-		items.item("recent-sweep-"+recCopy.ID, func() { s.renderSweepListRow(c, recCopy) })
+		rc.items.item("recent-sweep-"+recCopy.ID, func() { s.renderSweepListRow(c, recCopy) })
 	}
-	if !isRemote && s.speed != nil {
-		for i, count := 0, 0; i < len(s.speed.history) && count < 5; i++ {
-			r := s.speed.history[i]
-			if r == nil || r.nodeID != "" || r.active() || seenRuns[r.id] {
-				continue
-			}
-			found, count, seenRuns[r.id] = true, count+1, true
-			speedTask := r.toRunTask()
-			items.item("recent-speed-"+r.id, func() { s.renderBenchmarkTaskRowWithLookup(c, speedTask, lookup) })
+	return found
+}
+
+func (s *viewState) appendRecentBenchmarkSpeeds(c *ui.Context, rc *recentBenchmarkListCtx) bool {
+	if rc.isRemote || s.speed == nil {
+		return false
+	}
+	found := false
+	for i, count := 0, 0; i < len(s.speed.history) && count < 5; i++ {
+		r := s.speed.history[i]
+		if r == nil || r.nodeID != "" || r.active() || rc.seenRuns[r.id] {
+			continue
+		}
+		found, count, rc.seenRuns[r.id] = true, count+1, true
+		speedTask := r.toRunTask()
+		rc.items.item("recent-speed-"+r.id, func() { s.renderBenchmarkTaskRowWithLookup(c, speedTask, rc.lookup) })
+	}
+	return found
+}
+
+func remoteUnifiedReportHidden(urep core.UnifiedReportSummary, rc *recentBenchmarkListCtx) bool {
+	if urep.NodeID != rc.nodeID || rc.seenRuns[urep.ReportRef] {
+		return true
+	}
+	if urep.RemoteReportID != "" && rc.seenRuns[urep.RemoteReportID] {
+		return true
+	}
+	return reportAlreadyListed(urep.ReportSummary, rc.seenRuns) || rc.lookup.sweepIDForUnifiedReport(urep) != ""
+}
+
+func (s *viewState) appendRecentRemoteReports(c *ui.Context, rc *recentBenchmarkListCtx) bool {
+	found := false
+	ureps := s.reportSummaries()
+	for i, count := 0, 0; i < len(ureps) && count < 5; i++ {
+		urep := ureps[i]
+		if remoteUnifiedReportHidden(urep, rc) {
+			continue
+		}
+		found, count = true, count+1
+		urepCopy := urep
+		rc.items.item("recent-urep-"+urepCopy.ReportRef, func() { s.renderRecentUnifiedReportRow(c, urepCopy) })
+	}
+	return found
+}
+
+func (s *viewState) appendRecentLocalReports(c *ui.Context, rc *recentBenchmarkListCtx) bool {
+	found := false
+	for i, count := 0, 0; i < len(s.reports) && count < 5; i++ {
+		rep := s.reports[i]
+		if reportAlreadyListed(rep, rc.seenRuns) || rc.lookup.sweepIDForReport(rep) != "" {
+			continue
+		}
+		found, count = true, count+1
+		markRecentReportSeen(rc.seenRuns, rep)
+		repCopy := rep
+		rc.items.item("recent-rep-"+cmp.Or(repCopy.ReportId, repCopy.Path), func() { s.renderRecentReportRowWithLookup(c, repCopy, rc.lookup) })
+	}
+	return found
+}
+
+func (s *viewState) appendRecentHistoryRuns(c *ui.Context, rc *recentBenchmarkListCtx, historyRuns []core.RunSummary) bool {
+	found := false
+	for i, count := 0, 0; i < len(historyRuns) && count < 5; i++ {
+		r := historyRuns[i]
+		p := cleanMatchPath(r.Path)
+		if (p != "" && rc.seenRuns[p]) || (r.RunId != "" && rc.seenRuns[r.RunId]) || rc.lookup.sweepIDForRun(r) != "" {
+			continue
+		}
+		found, count = true, count+1
+		if p != "" {
+			rc.seenRuns[p] = true
+		}
+		if r.RunId != "" {
+			rc.seenRuns[r.RunId] = true
+		}
+		runCopy := r
+		rc.items.item("recent-hist-"+cmp.Or(runCopy.RunId, p), func() { s.renderRecentHistoryRunRowWithLookup(c, runCopy, rc.lookup) })
+	}
+	return found
+}
+
+func (s *viewState) renderBenchmarkRecentItems(c *ui.Context, items *staggerList, isRemote bool, tasks []core.RunTask, historyRuns []core.RunSummary, lookup sweepRunLookup) {
+	rc := &recentBenchmarkListCtx{
+		items:              items,
+		isRemote:           isRemote,
+		nodeID:             s.activeNodeID(),
+		seenRuns:           map[string]bool{},
+		remoteReportByTask: s.buildRemoteReportByTask(isRemote),
+		lookup:             lookup,
+	}
+	found := false
+	mark := func(ok bool) {
+		if ok {
+			found = true
 		}
 	}
+	mark(s.appendRecentBenchmarkTasks(c, rc, tasks))
+	mark(s.appendRecentBenchmarkSweeps(c, rc))
+	mark(s.appendRecentBenchmarkSpeeds(c, rc))
 	if isRemote {
-		ureps := s.reportSummaries()
-		for i, count := 0, 0; i < len(ureps) && count < 5; i++ {
-			urep := ureps[i]
-			if urep.NodeID != nodeID || seenRuns[urep.ReportRef] || (urep.RemoteReportID != "" && seenRuns[urep.RemoteReportID]) || reportAlreadyListed(urep.ReportSummary, seenRuns) || lookup.sweepIDForUnifiedReport(urep) != "" {
-				continue
-			}
-			found, count = true, count+1
-			urepCopy := urep
-			items.item("recent-urep-"+urepCopy.ReportRef, func() { s.renderRecentUnifiedReportRow(c, urepCopy) })
-		}
+		mark(s.appendRecentRemoteReports(c, rc))
 	} else {
-		for i, count := 0, 0; i < len(s.reports) && count < 5; i++ {
-			rep := s.reports[i]
-			if reportAlreadyListed(rep, seenRuns) || lookup.sweepIDForReport(rep) != "" {
-				continue
-			}
-			found, count = true, count+1
-			for _, rid := range rep.RunIds {
-				if rid != "" {
-					seenRuns[rid] = true
-				}
-			}
-			for _, rp := range rep.RunPaths {
-				if p := cleanMatchPath(emptyText(rp)); p != "" {
-					seenRuns[p] = true
-				}
-			}
-			repCopy := rep
-			items.item("recent-rep-"+cmp.Or(repCopy.ReportId, repCopy.Path), func() { s.renderRecentReportRowWithLookup(c, repCopy, lookup) })
-		}
-		for i, count := 0, 0; i < len(historyRuns) && count < 5; i++ {
-			r := historyRuns[i]
-			p := cleanMatchPath(r.Path)
-			if (p != "" && seenRuns[p]) || (r.RunId != "" && seenRuns[r.RunId]) || lookup.sweepIDForRun(r) != "" {
-				continue
-			}
-			found, count = true, count+1
-			if p != "" {
-				seenRuns[p] = true
-			}
-			if r.RunId != "" {
-				seenRuns[r.RunId] = true
-			}
-			runCopy := r
-			items.item("recent-hist-"+cmp.Or(runCopy.RunId, p), func() { s.renderRecentHistoryRunRowWithLookup(c, runCopy, lookup) })
-		}
+		mark(s.appendRecentLocalReports(c, rc))
+		mark(s.appendRecentHistoryRuns(c, rc, historyRuns))
 	}
 	if !found {
 		items.item("recent-empty", func() { secondaryCaption(c, tr(c, "benchmarks.group.recent_empty")) })

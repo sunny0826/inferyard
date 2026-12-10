@@ -299,8 +299,9 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 	installable := remoteEngineBuildInstallable(build, platform)
 	downloading := remoteDownloadInFlight(node, req.Title, req.SourceURL)
 
-	s.renderCatalogEngineRow(c, "remote-cat-eng-"+family.ID, s.nodes.remoteEngineDetails == family.ID, true, family, build.Variant,
-		func() {
+	s.renderCatalogEngineRow(c, catalogEngineRowSpec{
+		key: "remote-cat-eng-" + family.ID, selected: s.nodes.remoteEngineDetails == family.ID, showRec: true, fam: family, variant: build.Variant,
+		statusBadges: func() {
 			if downloading || showInstalled || !installable {
 				minW := catalogEngineStatusBadgeMinWidth(c)
 				ui.Box(c.Key("remote-cat-eng-status-" + family.ID)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
@@ -315,10 +316,10 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 				})
 			}
 		},
-		func() {
+		metaLine: func() {
 			captionNum(c, joinParts([]string{core.DistributionLabel(release.Distribution), release.Version, core.PlatformLabel(build.Platform), build.Variant}))
 		},
-		func() {
+		actions: func() {
 			outlineIconButton(c, remixicon.Info, trf(c, "downloads.engines.versions_urls_label", "id", family.ID)).OnClick(func() {
 				s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = family.ID, false, ""
 				st.selectedRelease[family.ID], st.selectedBuild[family.ID] = release.ID, build.ID
@@ -330,7 +331,7 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 					OnClick(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
 			}
 		},
-	)
+	})
 }
 
 func remoteModelFitBadge(c *ui.Context, hw deviceObject, bytes int64) (string, stateKind) {

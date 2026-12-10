@@ -41,6 +41,80 @@ func (s *viewState) nodeConfigDrawerError(node core.NodeSnapshot) *core.ApiError
 	return nil
 }
 
+func (s *viewState) renderNodeConfigStatusBar(c *ui.Context, node core.NodeSnapshot) {
+	t := tokens(c)
+	nodeID := node.Record.NodeID
+	checking := s.nodeChecking(nodeID)
+	statusText, statusKind := s.nodeStatusBadge(c, node)
+	studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)), func() {
+		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			smBadge(c, s.nodeTransportBadge(c, node), stateNeutral, badgeSoft)
+			inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
+				MinWidth(nodeStatusBadgeMinWidth(c))
+			if ver := s.nodeCLIVersion(node); ver != "" {
+				outdated := s.nodeCLIOutdated(node)
+				key := pick(outdated, "nodes.cli_outdated", "common.cli_version")
+				smBadge(c, trf(c, key, "version", ver), pick(outdated, stateWarning, stateNeutral), badgeSoft)
+			}
+		})
+		ui.Row(c.Key("node-config-actions-" + nodeID)).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+			Transition(siblingPositionTransition(c)).Children(func() {
+			if visible, _ := s.nodeUpgradeVisible(node); visible {
+				ui.Box(c.Key("node-config-upgrade-" + nodeID)).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+					s.nodeUpgradeIconButton(c, node)
+				})
+			}
+			ui.Box(c.Key("node-config-refresh-" + nodeID)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+				refreshIconButton(c, tr(c, "nodes.config.refresh"), checking).
+					Disabled(checking).OnClick(func() { s.checkNode(nodeID) })
+			})
+		})
+	})
+}
+
+func (s *viewState) renderNodeConfigRenameField(c *ui.Context, node core.NodeSnapshot) {
+	t := tokens(c)
+	nodeID := node.Record.NodeID
+	currentName := s.nodeName(c, node)
+	trimmed := strings.TrimSpace(s.nodes.configNameDraft)
+	changed := trimmed != "" && trimmed != currentName
+	vStack(c, t.Density.Tight, func() {
+		secondaryCaption(c, tr(c, "nodes.config.rename_label"))
+		hRow(c, t.Density.Row, func() {
+			nameBox := studioTextBox(c, &s.nodes.configNameDraft).
+				Placeholder(tr(c, "nodes.pairing.display_name_placeholder")).
+				Grow(1).MinWidth(0).Label(tr(c, "nodes.config.rename_label"))
+			if nameBox.Submitted() && changed && !s.busy {
+				s.saveNodeName(nodeID)
+			}
+			outlineButton(c, tr(c, "nodes.config.rename_save")).Disabled(!changed || s.busy).OnClick(func() { s.saveNodeName(nodeID) })
+		})
+	})
+}
+
+func (s *viewState) renderNodeConfigDrawerFooter(c *ui.Context, node core.NodeSnapshot, isLocal, isActiveView bool) {
+	nodeID := node.Record.NodeID
+	if isLocal {
+		s.cleanWorkspaceArtifactsButton(c)
+	} else {
+		quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(!node.Online || s.busy).
+			OnClick(func() { s.nodes.configCleanConfirm = true })
+		quietDangerButton(c, tr(c, "nodes.action.remove")).Disabled(s.busy).
+			OnClick(func() { s.requestRemoveNode(nodeID) })
+	}
+	ui.Box(c).Grow(1)
+	button(c, tr(c, "common.close")).OnClick(func() { s.nodes.configOpen = false })
+	if !isActiveView {
+		primaryButton(c, tr(c, "nodes.action.switch")).OnClick(func() {
+			s.selectViewNode(nodeID)
+			if s.nodes.activeID == nodeID {
+				s.nodes.configOpen = false
+				s.enqueueStatusToast(trf(c, "nodes.toast.switched", "node", s.nodeName(c, node)))
+			}
+		})
+	}
+}
+
 func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 	node, ok := s.findNode(s.nodes.configNodeID)
 	if !ok {
@@ -60,54 +134,13 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 		nodeID := node.Record.NodeID
 		isLocal := nodeID == core.LocalNodeID
 		isActiveView := s.activeNode().Record.NodeID == nodeID
-		checking := s.nodeChecking(nodeID)
-		statusText, statusKind := s.nodeStatusBadge(c, node)
 		snapshot, parseErr := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 		hw := nodeHardware(snapshot)
 
 		drawerScrollScaffold(c, "", func() {
 			vStack(c, t.Density.Section, func() {
-				studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)), func() {
-					ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-						smBadge(c, s.nodeTransportBadge(c, node), stateNeutral, badgeSoft)
-						inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
-							MinWidth(nodeStatusBadgeMinWidth(c))
-						if ver := s.nodeCLIVersion(node); ver != "" {
-							outdated := s.nodeCLIOutdated(node)
-							key := pick(outdated, "nodes.cli_outdated", "common.cli_version")
-							smBadge(c, trf(c, key, "version", ver), pick(outdated, stateWarning, stateNeutral), badgeSoft)
-						}
-					})
-					ui.Row(c.Key("node-config-actions-" + nodeID)).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
-						Transition(siblingPositionTransition(c)).Children(func() {
-						if visible, _ := s.nodeUpgradeVisible(node); visible {
-							ui.Box(c.Key("node-config-upgrade-" + nodeID)).Shrink(0).Transition(collapseTransition(c)).Children(func() {
-								s.nodeUpgradeIconButton(c, node)
-							})
-						}
-						ui.Box(c.Key("node-config-refresh-" + nodeID)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-							refreshIconButton(c, tr(c, "nodes.config.refresh"), checking).
-								Disabled(checking).OnClick(func() { s.checkNode(nodeID) })
-						})
-					})
-				})
-
-				currentName := s.nodeName(c, node)
-				trimmed := strings.TrimSpace(s.nodes.configNameDraft)
-				changed := trimmed != "" && trimmed != currentName
-				vStack(c, t.Density.Tight, func() {
-					secondaryCaption(c, tr(c, "nodes.config.rename_label"))
-					hRow(c, t.Density.Row, func() {
-						nameBox := studioTextBox(c, &s.nodes.configNameDraft).
-							Placeholder(tr(c, "nodes.pairing.display_name_placeholder")).
-							Grow(1).MinWidth(0).Label(tr(c, "nodes.config.rename_label"))
-						if nameBox.Submitted() && changed && !s.busy {
-							s.saveNodeName(nodeID)
-						}
-						outlineButton(c, tr(c, "nodes.config.rename_save")).Disabled(!changed || s.busy).OnClick(func() { s.saveNodeName(nodeID) })
-					})
-				})
-
+				s.renderNodeConfigStatusBar(c, node)
+				s.renderNodeConfigRenameField(c, node)
 				if !isLocal {
 					s.renderNodeWorkspaceField(c, node)
 				}
@@ -129,25 +162,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 				})
 			}).Padding(0, 2, t.Density.Row, 0)
 		}, func() {
-			if isLocal {
-				s.cleanWorkspaceArtifactsButton(c)
-			} else {
-				quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(!node.Online || s.busy).
-					OnClick(func() { s.nodes.configCleanConfirm = true })
-				quietDangerButton(c, tr(c, "nodes.action.remove")).Disabled(s.busy).
-					OnClick(func() { s.requestRemoveNode(nodeID) })
-			}
-			ui.Box(c).Grow(1)
-			button(c, tr(c, "common.close")).OnClick(func() { s.nodes.configOpen = false })
-			if !isActiveView {
-				primaryButton(c, tr(c, "nodes.action.switch")).OnClick(func() {
-					s.selectViewNode(nodeID)
-					if s.nodes.activeID == nodeID {
-						s.nodes.configOpen = false
-						s.enqueueStatusToast(trf(c, "nodes.toast.switched", "node", s.nodeName(c, node)))
-					}
-				})
-			}
+			s.renderNodeConfigDrawerFooter(c, node, isLocal, isActiveView)
 		})
 	})
 }

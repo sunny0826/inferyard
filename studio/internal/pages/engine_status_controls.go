@@ -159,12 +159,83 @@ func enginePillSolidColors(c *ui.Context, kind stateKind) (rest, hover, pressed,
 	return rest, hover, pressed, solidContrastFg(rest)
 }
 
+func engineActionDisabledColors(c *ui.Context, b ui.Element, opts engineHeaderActionOptions) (fg, iconFg ui.Color) {
+	t, scale := tokens(c), stateScale(c, opts.kind)
+	borderWidth := pick(c.Preferences().HighContrast, float32(1.5), float32(1))
+	if opts.action == "stop" && !c.Preferences().HighContrast {
+		fg, iconFg = scale.Fg.Alpha(.58), scale.Solid.Alpha(.55)
+		b.Background(scale.SubtleBg).Border(borderWidth, scale.Solid.Alpha(.16)).TextColor(fg)
+		return fg, iconFg
+	}
+	fg, iconFg = t.Color.FgDisabled, t.Color.FgDisabled
+	b.Background(t.Color.Sunken).Border(borderWidth, t.Color.BorderSubtle).TextColor(fg)
+	return fg, iconFg
+}
+
+func engineActionTactileTokens(c *ui.Context, b ui.Element, opts engineHeaderActionOptions, hovered bool) tactileVariantTokens {
+	dark, scale := c.Theme().Dark, stateScale(c, opts.kind)
+	hoverKind := stateSuccess
+	if opts.action == "stop" {
+		hoverKind = stateDanger
+	}
+	hBg, hHov, hPrs, hFg := enginePillSolidColors(c, hoverKind)
+	hTok := tactileSolidVariantTokens(hBg, hHov, hPrs, hFg, dark)
+
+	var vt tactileVariantTokens
+	switch {
+	case opts.action == "stop":
+		rBg, rHov, rPrs, rFg := enginePillSolidColors(c, opts.kind)
+		vt = tactileSolidVariantTokens(rBg, rHov, rPrs, rFg, dark)
+	case opts.kind == stateDanger:
+		vt = tactileLightTintedTokens(scale.SubtleBg, scale.SubtleBg, scale.SubtleBg, scale.Border, scale.Border, scale.Border, scale.Fg, dark)
+	default:
+		vt = tactileSecondaryTokens(dark)
+	}
+	vt.Hover, vt.Pressed = hTok.Hover, hTok.Pressed
+	if hovered && !b.Hovered() && !b.Pressed() {
+		vt.Rest = hTok.Hover
+	}
+	return vt
+}
+
+func engineActionButtonColors(c *ui.Context, b ui.Element, opts engineHeaderActionOptions, hovered bool) (fg, iconFg ui.Color) {
+	if b.IsDisabled() {
+		return engineActionDisabledColors(c, b, opts)
+	}
+	t := tokens(c)
+	vt := engineActionTactileTokens(c, b, opts, hovered)
+	fg, _, _, _ = applyTactileButtonMaterial(c, b, vt, tactileButtonMetricsFor(c, sizeMD))
+	b.Radius(t.Radius.Full)
+	iconFg = fg
+	if opts.action != "stop" && !hovered && opts.kind != stateDanger {
+		iconFg = t.Color.Success.Fg
+	}
+	return fg, iconFg
+}
+
+func engineActionButtonIcon(c *ui.Context, b ui.Element, opts engineHeaderActionOptions, showSpinner bool, iconFg ui.Color) {
+	t := tokens(c)
+	ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		switch {
+		case showSpinner:
+			dotLoader(c, dots.PatternSpinner, 12, iconFg, trf(c, "engine.action.in_progress", "action", opts.actionLabel))
+		case opts.action == "stop" && b.IsDisabled():
+			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(iconFg)
+		case opts.action == "stop":
+			ui.Box(c).Size(8, 8).Radius(2).Background(iconFg)
+		default:
+			components.Icon(c, remixicon.Play).Size(11, 11).TextColor(iconFg)
+		}
+	})
+}
+
 func engineHeaderActionButton(c *ui.Context, opts engineHeaderActionOptions) ui.Element {
 	return withDisabledTooltip(c, opts.tooltip, func() ui.Element {
-		t, theme, scale := tokens(c), c.Theme(), stateScale(c, opts.kind)
+		t, theme := tokens(c), c.Theme()
 		actionText := tr(c, pick(opts.action == "stop", "common.stop", pick(opts.kind == stateDanger, "common.retry", "common.start")))
-		pillMinW := engineStatusPillMinWidth(c)
-		b := ui.ButtonBase(c).MinWidth(pillMinW).MinHeight(t.Control.SM).Padding(0, theme.Space(3), 0, theme.Space(2.25)).Radius(t.Radius.Full).Label(opts.actionLabel).Disabled(opts.disabled)
+		b := ui.ButtonBase(c).MinWidth(engineStatusPillMinWidth(c)).MinHeight(t.Control.SM).
+			Padding(0, theme.Space(3), 0, theme.Space(2.25)).Radius(t.Radius.Full).
+			Label(opts.actionLabel).Disabled(opts.disabled)
 
 		showSpinner := opts.busy
 		if opts.action == "start" {
@@ -172,69 +243,11 @@ func engineHeaderActionButton(c *ui.Context, opts engineHeaderActionOptions) ui.
 		}
 		hovered := !b.IsDisabled() && (b.Hovered() || b.Pressed() || b.FocusVisible())
 		labelText := pick(hovered, actionText, opts.statusText)
+		fg, iconFg := engineActionButtonColors(c, b, opts, hovered)
 
-		var fg, iconFg ui.Color
-		if b.IsDisabled() {
-			borderWidth := pick(c.Preferences().HighContrast, float32(1.5), float32(1))
-			if opts.action == "stop" && !c.Preferences().HighContrast {
-				fg, iconFg = scale.Fg.Alpha(.58), scale.Solid.Alpha(.55)
-				b.Background(scale.SubtleBg).Border(borderWidth, scale.Solid.Alpha(.16)).TextColor(fg)
-			} else {
-				fg, iconFg = t.Color.FgDisabled, t.Color.FgDisabled
-				b.Background(t.Color.Sunken).Border(borderWidth, t.Color.BorderSubtle).TextColor(fg)
-			}
-		} else {
-			dark := theme.Dark
-			m := tactileButtonMetricsFor(c, sizeMD)
-			var vt tactileVariantTokens
-			switch {
-			case opts.action == "stop":
-				rBg, rHov, rPrs, rFg := enginePillSolidColors(c, opts.kind)
-				dBg, dHov, dPrs, dFg := enginePillSolidColors(c, stateDanger)
-				vt = tactileSolidVariantTokens(rBg, rHov, rPrs, rFg, dark)
-				dTok := tactileSolidVariantTokens(dBg, dHov, dPrs, dFg, dark)
-				vt.Hover, vt.Pressed = dTok.Hover, dTok.Pressed
-				if hovered && !b.Hovered() && !b.Pressed() {
-					vt.Rest = dTok.Hover
-				}
-			case opts.kind == stateDanger:
-				sBg, sHov, sPrs, sFg := enginePillSolidColors(c, stateSuccess)
-				sTok := tactileSolidVariantTokens(sBg, sHov, sPrs, sFg, dark)
-				vt = tactileLightTintedTokens(scale.SubtleBg, scale.SubtleBg, scale.SubtleBg, scale.Border, scale.Border, scale.Border, scale.Fg, dark)
-				vt.Hover, vt.Pressed = sTok.Hover, sTok.Pressed
-				if hovered && !b.Hovered() && !b.Pressed() {
-					vt.Rest = sTok.Hover
-				}
-			default:
-				sBg, sHov, sPrs, sFg := enginePillSolidColors(c, stateSuccess)
-				sTok := tactileSolidVariantTokens(sBg, sHov, sPrs, sFg, dark)
-				vt = tactileSecondaryTokens(dark)
-				vt.Hover, vt.Pressed = sTok.Hover, sTok.Pressed
-				if hovered && !b.Hovered() && !b.Pressed() {
-					vt.Rest = sTok.Hover
-				}
-			}
-			fg, _, _, _ = applyTactileButtonMaterial(c, b, vt, m)
-			b.Radius(t.Radius.Full)
-			iconFg = fg
-			if opts.action != "stop" && !hovered && opts.kind != stateDanger {
-				iconFg = t.Color.Success.Fg
-			}
-		}
 		b.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(theme.Space(1.5)).Children(func() {
-				ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					switch {
-					case showSpinner:
-						dotLoader(c, dots.PatternSpinner, 12, iconFg, trf(c, "engine.action.in_progress", "action", opts.actionLabel))
-					case opts.action == "stop" && b.IsDisabled():
-						ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(iconFg)
-					case opts.action == "stop":
-						ui.Box(c).Size(8, 8).Radius(2).Background(iconFg)
-					default:
-						components.Icon(c, remixicon.Play).Size(11, 11).TextColor(iconFg)
-					}
-				})
+				engineActionButtonIcon(c, b, opts, showSpinner, iconFg)
 				ui.Text(c, labelText).Bold().FontSize(t.Type.Caption).TextColor(fg).SingleLine()
 			})
 		})

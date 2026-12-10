@@ -353,9 +353,7 @@ func fitCanvasMiddleLine(p *ui.Painter, span ui.Span, maxW float32) (ui.Span, fl
 }
 
 func singleLineTextHeight(c *ui.Context, size float32) float32 {
-	_, latinH := c.MeasureText(0, ui.Span{Text: "Ag", Size: size})
-	_, cjkH := c.MeasureText(0, ui.Span{Text: "汉测", Size: size})
-	return max(latinH, cjkH)
+	return design.SingleLineHeight(c, size)
 }
 
 func measureMultiLineHeight(c *ui.Context, text string, size, maxW float32, maxLines int) float32 {

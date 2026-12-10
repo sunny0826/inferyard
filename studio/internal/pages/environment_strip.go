@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -115,100 +114,23 @@ func (s *viewState) environmentStrip(c *ui.Context) {
 		inSettings := canonicalPageID(s.selected) == "settings"
 		bound := s.service != nil && s.service.BoundPaths() != nil
 		running := st.Phase == core.EnvPhaseRunning
-		hc := c.Preferences().HighContrast
-		sc := stateScale(c, kind)
 
-		host := ui.Column(c.Key("env-strip-card")).FillWidth().Padding(12, t.Card.PaddingX).Gap(t.Density.Row).
-			Radius(t.Radius.Surface).Background(t.Color.Surface).Transition(sizeHeightTransition(c))
-		if st.Phase == core.EnvPhaseFailed || st.Phase == core.EnvPhaseBoundBlocked {
-			if hc {
-				applyAccentBorderOverlay(host, sc.Solid, t.Radius.Surface)
-			} else {
-				host.Border(t.Card.Edge, sc.Border)
-			}
-		} else {
-			host.Border(t.Card.Edge, t.Color.BorderSubtle)
-		}
-		applyShadow(host, t.Elevation.XS)
-
+		host := buildEnvStripHost(c, st, kind)
 		_, elapsed := delayedElapsed(c, host, "env-strip-running", running)
-
 		hostInnerW := max(float32(200), containerWidth(c, host, 0)-t.Card.PaddingX*2-2)
+
 		host.Children(func() {
 			withContainerWidthHint(c, hostInnerW, func() {
-				// Header row: status indicator + title + compact action buttons
-				hWrapCenter(c, t.Density.Row, func() {
-					hRow(c, t.Density.Row, func() {
-						ui.Box(c).Size(15, 15).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							switch st.Phase {
-							case core.EnvPhaseRunning:
-								dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
-							case core.EnvPhaseFailed:
-								components.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
-							case core.EnvPhaseBoundBlocked:
-								components.Icon(c, remixicon.TriangleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning)).Role(ui.RoleNone)
-							default:
-								components.Icon(c, remixicon.SlidersHorizontal).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-							}
-						})
-						ui.Text(c, s.envStripTitle(c, st)).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-					}).Grow(1).MinWidth(200)
-
-					studioTooltipGroup(c, ui.Row(c.Key("env-strip-actions")).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).
-						Transition(siblingPositionTransition(c)), func() {
-						if !inSettings && !bound {
-							cfgLabel := tr(c, pick(s.envConfigOpen, "env.action.hide_config", "env.action.config"))
-							ui.Box(c.Key("env-strip-cfg-wrap")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-								if morphingLabelButton(c, "env-strip-cfg-btn", components.ButtonOutline, sizeMD, cfgLabel).Expanded(s.envConfigOpen).Clicked() {
-									s.envConfigOpen = !s.envConfigOpen
-								}
-							})
-						}
-						if label, variant, onClick, ok := s.envStripPrimaryAction(c, st); ok {
-							ui.Box(c.Key("env-strip-primary-wrap")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
-								morphingLabelButton(c, "env-strip-primary-btn", variant, sizeMD, label).OnClick(onClick)
-							})
-						}
-					})
-				})
-
-				// 4-step horizontal progress pills
+				s.renderEnvStripHeader(c, st, inSettings, bound)
 				s.renderEnvStepsRow(c, st.Steps)
-
-				// Active progress bar & detail line while running
-				collapseReveal(c, "env-strip-running-progress", running, t.Density.Tight, func() {
-					active := envActiveStep(st.Steps)
-					progressVal := -1.0
-					detail := tr(c, "env.status.preparing")
-					if active != nil {
-						if strings.TrimSpace(active.Detail) != "" {
-							detail = active.Detail
-						}
-						if active.Progress != nil {
-							progressVal = *active.Progress
-							detail = fmt.Sprintf("%s (%.0f%%)", detail, progressVal*100)
-						}
-					}
-					progressBar(c, progressVal, tr(c, "env.progress.aria"))
-					ui.Text(c, detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-					collapseReveal(c, "env-strip-slow-notice", elapsed >= loadingSlowThreshold, 0, func() {
-						ui.Text(c, tr(c, "env.status.slow_notice")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-					})
-				})
-
-				// Bound mode guidance
+				renderEnvStripRunningProgress(c, st, running, elapsed)
 				collapseReveal(c, "env-strip-bound-notice", st.Phase == core.EnvPhaseBoundBlocked, 0, func() {
 					ui.Text(c, tr(c, "env.bound.notice")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				})
-
-				// Single-layer error diagnostics when failed
 				collapseReveal(c, "env-strip-error-detail", st.Phase == core.EnvPhaseFailed && st.Error != nil, 0, func() {
 					s.renderEnvErrorDetail(c, st.Error)
 				})
-
-				// Inline quick config (workspace path + download source + proxy)
-				showInlineConfig := s.envConfigOpen && !inSettings && !bound
-				collapseReveal(c, "env-strip-inline-config", showInlineConfig, 0, func() {
+				collapseReveal(c, "env-strip-inline-config", s.envConfigOpen && !inSettings && !bound, 0, func() {
 					s.renderEnvInlineConfig(c)
 				})
 			})
