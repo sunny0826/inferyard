@@ -68,7 +68,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
       - name: Cache uv (Pluvy)
@@ -166,7 +166,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
       - name: Fast Studio Go unit tests (CGO_ENABLED=0)
@@ -199,7 +199,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
       - name: Studio pages race-detector tests (shard ${{ matrix.shard }}/3)

@@ -14,8 +14,7 @@ import (
 const internalErrorScopeKey = "ui_error_scope"
 
 func l10nHasKey(key string) bool {
-	_, _, ok := l10n.Catalog().Message(l10n.LanguageEn, key)
-	return ok
+	return l10n.HasMessage(l10n.LanguageEn, key)
 }
 
 func l10nLookupPrefix(locale, prefix, code string) (string, bool) {

@@ -1,4 +1,4 @@
-module inferyard/studio
+module inferyard
 
 go 1.27.3
 
@@ -12,6 +12,7 @@ require (
 )
 
 require (
+	github.com/dlclark/regexp2 v1.11.5 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/google/uuid v1.6.0 // indirect

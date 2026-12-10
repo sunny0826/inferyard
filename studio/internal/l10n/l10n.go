@@ -9,10 +9,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"testing/fstest"
-
-	mygoi18n "github.com/egoist/mygo/i18n"
-	_ "github.com/egoist/mygo/locales/zh-Hans"
 )
 
 const (
@@ -45,66 +41,79 @@ const (
 var localeFiles embed.FS
 
 var (
-	catalog     *mygoi18n.Catalog
-	mergedData  map[string]map[string]string
-	overrideMu  sync.RWMutex
-	overrideTag string
+	mergedData     map[string]map[string]string
+	overrideMu     sync.RWMutex
+	overrideTag    string
+	localeProvider func() string
 )
 
 func init() {
-	cat, data, err := loadCatalog(localeFiles)
+	data, err := loadCatalogData(localeFiles)
 	if err != nil {
 		panic(fmt.Sprintf("l10n: failed to load embedded catalogs: %v", err))
 	}
-	catalog = cat
 	mergedData = data
-	mygoi18n.Register(catalog)
 }
 
-func loadCatalog(fsList ...fs.FS) (*mygoi18n.Catalog, map[string]map[string]string, error) {
+func loadCatalogData(fsList ...fs.FS) (map[string]map[string]string, error) {
 	byLang := map[string]map[string]string{}
 	seenSource := map[string]map[string]string{}
-
 	for _, fsys := range fsList {
 		if fsys == nil {
 			continue
 		}
-		entries, err := fs.Glob(fsys, "locales/*/*.json")
-		if err != nil {
-			return nil, nil, err
-		}
-		sort.Strings(entries)
-
-		for _, file := range entries {
-			base := path.Base(file)
-			lang := strings.TrimSuffix(base, ".json")
-			raw, err := fs.ReadFile(fsys, file)
-			if err != nil {
-				return nil, nil, fmt.Errorf("read %s: %w", file, err)
-			}
-			var doc map[string]string
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				return nil, nil, fmt.Errorf("parse %s: %w", file, err)
-			}
-			if byLang[lang] == nil {
-				byLang[lang] = map[string]string{}
-				seenSource[lang] = map[string]string{}
-			}
-			for k, v := range doc {
-				if strings.HasPrefix(k, "@") {
-					continue
-				}
-				if prev, exists := seenSource[lang][k]; exists {
-					return nil, nil, fmt.Errorf("duplicate key %q for %s in %s and %s", k, lang, prev, file)
-				}
-				seenSource[lang][k] = file
-				byLang[lang][k] = v
-			}
+		if err := mergeCatalogFS(fsys, byLang, seenSource); err != nil {
+			return nil, err
 		}
 	}
+	return byLang, nil
+}
 
-	memFS := fstest.MapFS{}
-	for lang, msgs := range byLang {
+func mergeCatalogFS(fsys fs.FS, byLang, seenSource map[string]map[string]string) error {
+	entries, err := fs.Glob(fsys, "locales/*/*.json")
+	if err != nil {
+		return err
+	}
+	sort.Strings(entries)
+	for _, file := range entries {
+		if err := mergeLocaleFile(fsys, file, byLang, seenSource); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mergeLocaleFile(fsys fs.FS, file string, byLang, seenSource map[string]map[string]string) error {
+	lang := strings.TrimSuffix(path.Base(file), ".json")
+	raw, err := fs.ReadFile(fsys, file)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", file, err)
+	}
+	var doc map[string]string
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("parse %s: %w", file, err)
+	}
+	if byLang[lang] == nil {
+		byLang[lang] = map[string]string{}
+		seenSource[lang] = map[string]string{}
+	}
+	for k, v := range doc {
+		if strings.HasPrefix(k, "@") {
+			continue
+		}
+		if prev, exists := seenSource[lang][k]; exists {
+			return fmt.Errorf("duplicate key %q for %s in %s and %s", k, lang, prev, file)
+		}
+		seenSource[lang][k] = file
+		byLang[lang][k] = v
+	}
+	return nil
+}
+
+// BuildLocaleJSONMap encodes each merged locale catalog for GUI i18n registration.
+func BuildLocaleJSONMap() (map[string][]byte, error) {
+	out := make(map[string][]byte, len(mergedData))
+	for lang, msgs := range mergedData {
 		payload := make(map[string]string, len(msgs)+1)
 		payload["@@locale"] = lang
 		for k, v := range msgs {
@@ -112,24 +121,32 @@ func loadCatalog(fsList ...fs.FS) (*mygoi18n.Catalog, map[string]map[string]stri
 		}
 		encoded, err := json.Marshal(payload)
 		if err != nil {
-			return nil, nil, fmt.Errorf("marshal merged %s: %w", lang, err)
+			return nil, fmt.Errorf("marshal merged %s: %w", lang, err)
 		}
-		memFS[lang+".json"] = &fstest.MapFile{Data: encoded}
+		out[lang+".json"] = encoded
 	}
+	return out, nil
+}
 
-	cat, err := mygoi18n.NewCatalog(memFS, LanguageEn)
-	if err != nil {
-		return nil, nil, err
-	}
-	return cat, byLang, nil
+// SetLocaleProvider registers an optional host runtime locale reader (e.g. GUI bridge).
+func SetLocaleProvider(fn func() string) {
+	overrideMu.Lock()
+	localeProvider = fn
+	overrideMu.Unlock()
 }
 
 func SupportedLanguages() []string {
 	return []string{LanguageEn, LanguageZhHans}
 }
 
-func Catalog() *mygoi18n.Catalog {
-	return catalog
+// HasMessage reports whether key exists in the specified locale catalog.
+func HasMessage(locale, key string) bool {
+	msgs := mergedData[locale]
+	if msgs == nil {
+		return false
+	}
+	_, ok := msgs[key]
+	return ok
 }
 
 func NormalizeLanguage(value string) string {
@@ -137,18 +154,10 @@ func NormalizeLanguage(value string) string {
 	case "", LanguageSystem, "auto":
 		return LanguageSystem
 	}
-	norm := mygoi18n.Normalize(value)
-	if norm == "" {
-		return LanguageSystem
+	if matched := matchSupportedLocale(normalizeTag(value)); matched != "" {
+		return matched
 	}
-	switch {
-	case norm == LanguageEn || strings.HasPrefix(norm, "en-"):
-		return LanguageEn
-	case norm == LanguageZhHans || norm == "zh" || norm == "zh-CN" || norm == "zh-SG" || strings.HasPrefix(norm, "zh-Hans-"):
-		return LanguageZhHans
-	default:
-		return LanguageSystem
-	}
+	return LanguageSystem
 }
 
 func ParseLanguageSetting(value string) (string, bool) {
@@ -156,15 +165,10 @@ func ParseLanguageSetting(value string) (string, bool) {
 	if trimmed == "" || trimmed == LanguageSystem {
 		return LanguageSystem, true
 	}
-	norm := mygoi18n.Normalize(trimmed)
-	switch {
-	case norm == LanguageEn || strings.HasPrefix(norm, "en-"):
-		return LanguageEn, true
-	case norm == LanguageZhHans || norm == "zh" || norm == "zh-CN" || norm == "zh-SG" || strings.HasPrefix(norm, "zh-Hans-"):
-		return LanguageZhHans, true
-	default:
-		return "", false
+	if matched := matchSupportedLocale(normalizeTag(trimmed)); matched != "" {
+		return matched, true
 	}
+	return "", false
 }
 
 func LocaleForSetting(setting string) string {
@@ -179,27 +183,24 @@ func LocaleForSetting(setting string) string {
 }
 
 func ResolvedLanguageName(locale string) string {
-	resolved := resolveDisplayLocale(locale)
-	switch resolved {
-	case LanguageZhHans:
+	if resolveDisplayLocale(locale) == LanguageZhHans {
 		return "简体中文"
-	default:
-		return "English"
 	}
+	return "English"
 }
 
 func resolveDisplayLocale(locale string) string {
 	if strings.TrimSpace(locale) == "" {
 		locale = CurrentLocale()
 	}
-	norm := mygoi18n.Normalize(locale)
+	norm := normalizeTag(locale)
 	if norm == "" {
 		return LanguageEn
 	}
-	if mygoi18n.IsPseudo(norm) {
+	if isPseudoLocale(norm) {
 		return norm
 	}
-	if matched := mygoi18n.Match([]string{norm}, SupportedLanguages()); matched != "" {
+	if matched := matchSupportedLocale(norm); matched != "" {
 		return matched
 	}
 	return LanguageEn
@@ -208,12 +209,15 @@ func resolveDisplayLocale(locale string) string {
 func CurrentLocale() string {
 	overrideMu.RLock()
 	tag := overrideTag
+	provider := localeProvider
 	overrideMu.RUnlock()
 	if tag != "" {
 		return tag
 	}
-	if loc := strings.TrimSpace(mygoi18n.Locale()); loc != "" {
-		return loc
+	if provider != nil {
+		if loc := strings.TrimSpace(provider()); loc != "" {
+			return loc
+		}
 	}
 	return LanguageEn
 }
@@ -230,19 +234,38 @@ func SetTestLocale(locale string) func() {
 	}
 }
 
-func T(locale, key string) string {
-	if locale == "" {
-		locale = CurrentLocale()
+func lookupTemplate(locale, key string) (string, string, bool) {
+	resolved := resolveDisplayLocale(locale)
+	if msgs := mergedData[resolved]; msgs != nil {
+		if tmpl, ok := msgs[key]; ok {
+			return tmpl, resolved, true
+		}
 	}
-	return catalog.Format(locale, key, nil)
+	if resolved != LanguageEn {
+		if msgs := mergedData[LanguageEn]; msgs != nil {
+			if tmpl, ok := msgs[key]; ok {
+				return tmpl, LanguageEn, true
+			}
+		}
+	}
+	return "", resolved, false
+}
+
+func T(locale, key string) string {
+	tmpl, resolved, ok := lookupTemplate(locale, key)
+	if !ok {
+		return key
+	}
+	return formatMessage(tmpl, resolved, nil)
 }
 
 func Tf(locale, key string, kv ...any) string {
-	if locale == "" {
-		locale = CurrentLocale()
+	tmpl, resolved, ok := lookupTemplate(locale, key)
+	if !ok {
+		return key
 	}
 	if len(kv) == 0 {
-		return catalog.Format(locale, key, nil)
+		return formatMessage(tmpl, resolved, nil)
 	}
 	args := make(map[string]any, len(kv)/2)
 	for i := 0; i+1 < len(kv); i += 2 {
@@ -250,7 +273,7 @@ func Tf(locale, key string, kv ...any) string {
 			args[name] = kv[i+1]
 		}
 	}
-	return catalog.Format(locale, key, args)
+	return formatMessage(tmpl, resolved, args)
 }
 
 func TR(key string) string {

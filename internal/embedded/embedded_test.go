@@ -1,0 +1,88 @@
+package embedded
+
+import (
+	"bytes"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot resolve caller path")
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+}
+
+func TestEmbeddedAssetsMatchCLISourceByteForByte(t *testing.T) {
+	root := repoRoot(t)
+	pairs := [][2]string{
+		{"engine_fit/mlx_server.py", "cli/src/inferyard/data/engine_fit/mlx_server.py"},
+		{"local_engine/mlx_server.py", "cli/src/inferyard/data/local_engine/mlx_server.py"},
+		{"methods.json", "cli/src/inferyard/data/methods.json"},
+		{"metrics.json", "cli/src/inferyard/data/metrics.json"},
+		{"community/README.md", "cli/src/inferyard/data/community/README.md"},
+		{"community/configs/linux.example.toml", "cli/src/inferyard/data/community/configs/linux.example.toml"},
+		{"community/configs/macos.example.toml", "cli/src/inferyard/data/community/configs/macos.example.toml"},
+		{"community/configs/windows.example.toml", "cli/src/inferyard/data/community/configs/windows.example.toml"},
+	}
+	for _, pair := range pairs {
+		got, err := fs.ReadFile(DataFS(), pair[0])
+		if err != nil {
+			t.Fatalf("read embedded %s: %v", pair[0], err)
+		}
+		want, err := os.ReadFile(filepath.Join(root, pair[1]))
+		if err != nil {
+			t.Fatalf("read source %s: %v", pair[1], err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("embedded %s differs from %s", pair[0], pair[1])
+		}
+	}
+}
+
+func TestMaterializeMLXLayoutAndLegacyRemap(t *testing.T) {
+	mat, err := MaterializeMLX(t.TempDir())
+	if err != nil {
+		t.Fatalf("MaterializeMLX: %v", err)
+	}
+	if len(mat.DiagnosticSHA256) != 64 || len(mat.FormalSHA256) != 64 || len(mat.BundleSHA256) != 64 {
+		t.Fatalf("invalid materialized sha256 digests: %+v", mat)
+	}
+	// Verify relative path load by executing materialized formal script --help with Python.
+	if py, err := exec.LookPath("python3"); err == nil {
+		cmd := exec.Command(py, "-B", mat.FormalPath, "--help")
+		out, runErr := cmd.CombinedOutput()
+		if runErr != nil {
+			t.Fatalf("materialized formal mlx_server.py --help failed: %v\n%s", runErr, out)
+		}
+		cmdDiag := exec.Command(py, "-B", mat.DiagnosticPath, "--help")
+		outDiag, runDiagErr := cmdDiag.CombinedOutput()
+		if runDiagErr != nil {
+			t.Fatalf("materialized diagnostic mlx_server.py --help failed: %v\n%s", runDiagErr, outDiag)
+		}
+	}
+
+	legacyFormal := "/Users/example/.local/share/uv/tools/inferyard/lib/python3.15/site-packages/inferyard/data/local_engine/mlx_server.py"
+	if got, ok := RemapManagedMLXScript(legacyFormal, mat); !ok || got != mat.FormalPath {
+		t.Errorf("legacy formal remap = (%q, %v), want (%q, true)", got, ok, mat.FormalPath)
+	}
+	legacyDiag := `C:\Users\dev\venv\Lib\site-packages\inferyard\data\engine_fit\mlx_server.py`
+	if got, ok := RemapManagedMLXScript(legacyDiag, mat); !ok || got != mat.DiagnosticPath {
+		t.Errorf("legacy diag remap = (%q, %v), want (%q, true)", got, ok, mat.DiagnosticPath)
+	}
+	prevGo := "/tmp/state/runtime-scripts/mlx/" + strings.Repeat("a", 64) + "/local_engine/mlx_server.py"
+	if got, ok := RemapManagedMLXScript(prevGo, mat); !ok || got != mat.FormalPath {
+		t.Errorf("prev Go formal remap = (%q, %v), want (%q, true)", got, ok, mat.FormalPath)
+	}
+	custom := "/opt/custom/my_mlx_server.py"
+	if got, ok := RemapManagedMLXScript(custom, mat); ok || got != custom {
+		t.Errorf("custom script must not remap: got (%q, %v)", got, ok)
+	}
+}
