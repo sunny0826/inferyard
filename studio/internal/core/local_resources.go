@@ -5,13 +5,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -196,6 +195,7 @@ func installationPath(path string) (string, *ApiError) {
 }
 
 func (s *Service) RegisterEngineInstallation(ctx context.Context, path string) (SettingsResponse, *ApiError) {
+	ctx = normalizeProgressCtx(ctx)
 	path, failure := installationPath(path)
 	if failure != nil {
 		return SettingsResponse{}, failure
@@ -204,14 +204,10 @@ func (s *Service) RegisterEngineInstallation(ctx context.Context, path string) (
 	if key == "installation|unreadable" {
 		return SettingsResponse{}, Err("local_engine_installation_unreadable")
 	}
-	p := s.probe(s.userSettings())
-	if p.Status != "ok" {
-		return SettingsResponse{}, cliProbeError(p)
-	}
-	cliKey, checkGen := s.captureCheckGeneration(p)
+	cliKey, checkGen := s.captureCheckGeneration()
 	ctx, cancel := context.WithTimeout(ctx, installationCheckTimeout)
 	defer cancel()
-	result, failure := s.checkInstallationWithCLI(ctx, str(p.Path), path)
+	result, failure := checkInstallationDirect(ctx, checkEngine, path)
 	if failure != nil {
 		return SettingsResponse{}, failure
 	}
@@ -264,52 +260,21 @@ func (s *Service) InvalidateEngineChecks() {
 	s.VerifyEngines()
 }
 
-func (s *Service) execLocalEngineSubcommand(ctx context.Context, timeout time.Duration, binary, expectedCmd string, execFailErr *ApiError, args ...string) (inferyard.Execution, *ApiError) {
-	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	out, err := s.exec(cmdCtx, binary, args...)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
-			return out, Err("cli_outdated")
-		}
-		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
-			return out, Err("cancelled")
-		}
-		return out, execFailErr
-	}
-	if out.ExitCode == inferyard.ExitBlocked {
-		var header struct {
-			Command string `json:"command"`
-		}
-		if json.Unmarshal(out.Stdout, &header) != nil || header.Command != expectedCmd {
-			return out, Err("cli_outdated")
-		}
-		return out, exitError(out, nil)
-	}
-	if out.ExitCode != 0 {
-		return out, exitError(out, nil)
-	}
-	return out, nil
-}
-
 func (s *Service) DetectLocalEngines(ctx context.Context) (inferyard.EngineDetectResult, *ApiError) {
-	if ctx == nil {
-		ctx = context.Background()
+	ctx = normalizeProgressCtx(ctx)
+	if ctx.Err() != nil {
+		return inferyard.EngineDetectResult{}, Err("cancelled")
 	}
-	p := s.probe(s.userSettings())
-	if p.Status != "ok" {
-		return inferyard.EngineDetectResult{}, cliProbeError(p)
+	cmdCtx, cancel := context.WithTimeout(ctx, engineDetectTimeout)
+	defer cancel()
+	execRes, err := detectLocalEngines(cmdCtx, engines.DetectOptions{})
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return inferyard.EngineDetectResult{}, Err("cancelled")
 	}
-	out, apiErr := s.execLocalEngineSubcommand(ctx, engineDetectTimeout, *p.Path, "engine detect",
-		&ApiError{Code: "engine_detect_error", Message: l10n.TR("core.local_engine.err.detect_failed")}, "engine", "detect")
-	if apiErr != nil {
-		return inferyard.EngineDetectResult{}, apiErr
+	if err != nil || execRes == nil {
+		return inferyard.EngineDetectResult{}, &ApiError{Code: "engine_detect_error", Message: l10n.TR("core.local_engine.err.detect_failed")}
 	}
-	result, err := inferyard.ParseEngineDetect(out.Stdout)
-	if err != nil {
-		return inferyard.EngineDetectResult{}, &ApiError{Code: "engine_detect_invalid_response", Message: l10n.TR("core.local_engine.err.detect_invalid_response")}
-	}
-	return result, nil
+	return parseDetectLocalEnginesResult(ctx, cmdCtx, execRes)
 }
 
 func engineSlugFromExecutable(executable string) string {
@@ -403,30 +368,13 @@ func validateInitLocalEngineRequest(req InitLocalEngineRequest) (validatedInitLo
 	return v, nil
 }
 
-func buildInitInstallationArgs(v validatedInitLocalEngine, outPath string) []string {
-	args := []string{"engine", "init-installation", "--family", v.family, "--executable", v.executable, "--out", outPath}
-	if v.workingDir != "" {
-		args = append(args, "--working-directory", v.workingDir)
-	}
-	for _, root := range v.runtimeRoots {
-		args = append(args, "--runtime-root", root)
-	}
-	if v.dataDir != "" {
-		args = append(args, "--data-dir", v.dataDir)
-	}
-	return args
-}
-
 func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalEngineRequest) (SettingsResponse, *ApiError) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = normalizeProgressCtx(ctx)
 	v, failure := validateInitLocalEngineRequest(req)
 	if failure != nil {
 		return SettingsResponse{}, failure
 	}
-	u := s.userSettings()
-	workspace := workspaceRoot(u)
+	workspace := workspaceRoot(s.userSettings())
 	if workspace == nil || strings.TrimSpace(*workspace) == "" {
 		return SettingsResponse{}, Conflict("settings_incomplete")
 	}
@@ -434,18 +382,16 @@ func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalE
 	if failure != nil {
 		return SettingsResponse{}, failure
 	}
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return SettingsResponse{}, cliProbeError(p)
-	}
-	args := buildInitInstallationArgs(v, outPath)
-	out, apiErr := s.execLocalEngineSubcommand(ctx, installationCheckTimeout, *p.Path, "engine init-installation", Err("internal_error"), args...)
+	parsed, apiErr := runInitEngineInstallation(ctx, engines.InitInstallationOptions{
+		Family:           v.family,
+		Executable:       v.executable,
+		OutPath:          outPath,
+		WorkingDirectory: v.workingDir,
+		RuntimeRoots:     v.runtimeRoots,
+		DataDir:          v.dataDir,
+	}, l10n.TR("core.local_engine.err.init_invalid_response"))
 	if apiErr != nil {
 		return SettingsResponse{}, apiErr
-	}
-	parsed, err := inferyard.ParseInitInstallation(out.Stdout)
-	if err != nil {
-		return SettingsResponse{}, &ApiError{Code: "engine_init_invalid_response", Message: l10n.TR("core.local_engine.err.init_invalid_response")}
 	}
 	return s.RegisterEngineInstallation(ctx, parsed.Out)
 }

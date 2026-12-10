@@ -169,6 +169,51 @@ func (s *Service) resolveLiveCleanupCandidate(item OldEngineCleanupItem) (Engine
 	return EngineAsset{}, false
 }
 
+func (s *Service) beginDeferredEngineRefresh() {
+	s.mu.Lock()
+	s.batchDeleteRefreshDepth++
+	s.mu.Unlock()
+}
+
+func (s *Service) endDeferredEngineRefresh() {
+	s.mu.Lock()
+	if s.batchDeleteRefreshDepth > 0 {
+		s.batchDeleteRefreshDepth--
+	}
+	run := s.batchDeleteRefreshDepth == 0 && s.batchDeleteRefreshPending
+	pub := s.batchDeletePublishUpdates
+	if run {
+		s.batchDeleteRefreshPending = false
+		s.batchDeletePublishUpdates = false
+	}
+	s.mu.Unlock()
+	if run {
+		s.runPostDeleteEngineRefresh(pub)
+	}
+}
+
+func (s *Service) notifyEngineDeleted(publishUpdates bool) {
+	s.mu.Lock()
+	if s.batchDeleteRefreshDepth > 0 {
+		s.batchDeleteRefreshPending = true
+		if publishUpdates {
+			s.batchDeletePublishUpdates = true
+		}
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.runPostDeleteEngineRefresh(publishUpdates)
+}
+
+func (s *Service) runPostDeleteEngineRefresh(publishUpdates bool) {
+	s.VerifyEngines()
+	_ = s.RefreshAssets()
+	if publishUpdates {
+		s.publishEngineUpdatesEvent(false)
+	}
+}
+
 // CleanupOldEngines deletes each verified engine from an OldEngineCleanupPlan after
 // re-verifying against live registry/default state and resolving current asset names by path.
 func (s *Service) CleanupOldEngines(items []OldEngineCleanupItem) (int, *ApiError) {
@@ -181,6 +226,8 @@ func (s *Service) CleanupOldEngines(items []OldEngineCleanupItem) (int, *ApiErro
 	if busy {
 		return 0, workspaceBusyError()
 	}
+	s.beginDeferredEngineRefresh()
+	defer s.endDeferredEngineRefresh()
 	deleted, skipped := 0, 0
 	for _, item := range items {
 		live, ok := s.resolveLiveCleanupCandidate(item)

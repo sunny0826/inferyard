@@ -2,66 +2,37 @@ package core
 
 import (
 	"context"
-	"inferyard/studio/internal/inferyard"
+	"inferyard/internal/platforms"
 	"testing"
 )
 
+func discoveredServiceRow(pid int64, name string, ticks int64, url, health string, models any, reason any) map[string]any {
+	return map[string]any{
+		"pid": pid, "process_name": name, "process_start_ticks": ticks,
+		"endpoints": []map[string]any{{
+			"url": url, "health": health, "models": models, "reason": reason, "ambiguous_listener": false,
+		}},
+	}
+}
+
 func TestDiscoverExcludesLocalMagpieServices(t *testing.T) {
-	payload := `{
-		"command": "service discover",
-		"status": "discovered",
-		"completeness": "complete",
-		"run_id": null,
-		"evidence_dir": null,
-		"limitations": [],
-		"details": {
-			"model_requests_sent": 0,
-			"services": [
-				{
-					"pid": 100,
-					"process_name": "magpie",
-					"process_start_ticks": 1001,
-					"endpoints": [{"url": "http://127.0.0.1:3425", "health": "4xx", "models": ["cloud/a"], "reason": null, "ambiguous_listener": false}]
+	t.Cleanup(SetTestDiscoverServices(func(_ context.Context) (*platforms.ServiceDiscoveryExecution, error) {
+		return &platforms.ServiceDiscoveryExecution{
+			ExitCode: 0, Status: "discovered", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"model_requests_sent": 0,
+				"services": []map[string]any{
+					discoveredServiceRow(100, "magpie", 1001, "http://127.0.0.1:3425", "4xx", []string{"cloud/a"}, nil),
+					discoveredServiceRow(101, "Magpie.exe", 1002, "http://127.0.0.1:3426", "4xx", []string{"cloud/b"}, nil),
+					discoveredServiceRow(102, "magpie-bun", 1003, "http://127.0.0.1:3488", "4xx", nil, "models_http_4xx"),
+					discoveredServiceRow(103, "Magpie Helper", 1004, "http://127.0.0.1:3489", "4xx", []string{"cloud/c"}, nil),
+					discoveredServiceRow(200, "llama-server", 2001, "http://127.0.0.1:48857", "2xx", []string{"qwen3-8b"}, nil),
+					discoveredServiceRow(201, "ollama", 2002, "http://127.0.0.1:11434", "2xx", []string{"llama3.2"}, nil),
 				},
-				{
-					"pid": 101,
-					"process_name": "Magpie.exe",
-					"process_start_ticks": 1002,
-					"endpoints": [{"url": "http://127.0.0.1:3426", "health": "4xx", "models": ["cloud/b"], "reason": null, "ambiguous_listener": false}]
-				},
-				{
-					"pid": 102,
-					"process_name": "magpie-bun",
-					"process_start_ticks": 1003,
-					"endpoints": [{"url": "http://127.0.0.1:3488", "health": "4xx", "models": null, "reason": "models_http_4xx", "ambiguous_listener": false}]
-				},
-				{
-					"pid": 103,
-					"process_name": "Magpie Helper",
-					"process_start_ticks": 1004,
-					"endpoints": [{"url": "http://127.0.0.1:3489", "health": "4xx", "models": ["cloud/c"], "reason": null, "ambiguous_listener": false}]
-				},
-				{
-					"pid": 200,
-					"process_name": "llama-server",
-					"process_start_ticks": 2001,
-					"endpoints": [{"url": "http://127.0.0.1:48857", "health": "2xx", "models": ["qwen3-8b"], "reason": null, "ambiguous_listener": false}]
-				},
-				{
-					"pid": 201,
-					"process_name": "ollama",
-					"process_start_ticks": 2002,
-					"endpoints": [{"url": "http://127.0.0.1:11434", "health": "2xx", "models": ["llama3.2"], "reason": null, "ambiguous_listener": false}]
-				}
-			]
-		}
-	}`
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		return inferyard.Execution{ExitCode: 0, Stdout: []byte(payload)}, nil
-	})
+			},
+		}, nil
+	}))
+	s := newTestService(t, Options{})
 
 	got, apiErr := s.Discover(context.Background())
 	mustAPI(t, apiErr)
@@ -74,31 +45,18 @@ func TestDiscoverExcludesLocalMagpieServices(t *testing.T) {
 }
 
 func TestDiscoverReturnsEmptySliceWhenOnlyMagpieFound(t *testing.T) {
-	payload := `{
-		"command": "service discover",
-		"status": "discovered",
-		"completeness": "complete",
-		"run_id": null,
-		"evidence_dir": null,
-		"limitations": [],
-		"details": {
-			"model_requests_sent": 0,
-			"services": [
-				{
-					"pid": 100,
-					"process_name": "magpie",
-					"process_start_ticks": 1001,
-					"endpoints": [{"url": "http://127.0.0.1:3425", "health": "4xx", "models": ["cloud/a"], "reason": null, "ambiguous_listener": false}]
-				}
-			]
-		}
-	}`
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		return inferyard.Execution{ExitCode: 0, Stdout: []byte(payload)}, nil
-	})
+	t.Cleanup(SetTestDiscoverServices(func(_ context.Context) (*platforms.ServiceDiscoveryExecution, error) {
+		return &platforms.ServiceDiscoveryExecution{
+			ExitCode: 0, Status: "discovered", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"model_requests_sent": 0,
+				"services": []map[string]any{
+					discoveredServiceRow(100, "magpie", 1001, "http://127.0.0.1:3425", "4xx", []string{"cloud/a"}, nil),
+				},
+			},
+		}, nil
+	}))
+	s := newTestService(t, Options{})
 
 	got, apiErr := s.Discover(context.Background())
 	mustAPI(t, apiErr)

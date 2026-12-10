@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -16,95 +14,6 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/remote"
 )
-
-type cliCommandEnvelope struct {
-	Command     string          `json:"command"`
-	Status      string          `json:"status"`
-	Details     json.RawMessage `json:"details"`
-	Limitations []string        `json:"limitations"`
-}
-
-func (a *Agent) runStatelessPythonCLI(
-	ctx context.Context, args []string,
-) (cliCommandEnvelope, int, *remote.RPCError) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if ctx.Err() != nil {
-		return cliCommandEnvelope{}, 0, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
-	}
-	pythonExe, err := ResolvePythonExecutable(a.pythonOpts())
-	if err != nil {
-		return cliCommandEnvelope{}, 0, &remote.RPCError{Code: "python_runtime_unavailable", Message: err.Error()}
-	}
-	cmdArgs := append([]string{"-m", "inferyard"}, args...)
-	cmd := exec.CommandContext(ctx, pythonExe, cmdArgs...)
-	cmd.Env = statelessPythonEnv(a.pythonOpts().Env)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	runErr := cmd.Run()
-	if ctx.Err() != nil {
-		return cliCommandEnvelope{}, 0, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
-	}
-	exitCode := 0
-	if runErr != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(runErr, &exitErr) {
-			return cliCommandEnvelope{}, 0, &remote.RPCError{Code: "python_runtime_unavailable", Message: runErr.Error()}
-		}
-		exitCode = exitErr.ExitCode()
-	}
-	env, parseErr := parseCLIEnvelope(stdout.Bytes())
-	if parseErr != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = parseErr.Error()
-		}
-		return cliCommandEnvelope{}, exitCode, &remote.RPCError{Code: "operation_failed", Message: msg}
-	}
-	return env, exitCode, nil
-}
-
-func statelessPythonEnv(baseEnv []string) []string {
-	env := os.Environ()
-	if len(baseEnv) > 0 {
-		env = append([]string(nil), baseEnv...)
-	}
-	return append(env, "PYTHONDONTWRITEBYTECODE=1", "INFERYARD_NO_DAEMON=1")
-}
-
-func parseCLIEnvelope(stdout []byte) (cliCommandEnvelope, error) {
-	trimmed := bytes.TrimSpace(stdout)
-	if len(trimmed) == 0 {
-		return cliCommandEnvelope{}, errors.New("empty CLI output")
-	}
-	var env cliCommandEnvelope
-	if err := json.Unmarshal(trimmed, &env); err == nil && len(bytes.TrimSpace(env.Details)) > 0 {
-		return env, nil
-	}
-	lines := bytes.Split(trimmed, []byte("\n"))
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := bytes.TrimSpace(lines[i])
-		if len(line) == 0 || line[0] != '{' {
-			continue
-		}
-		if err := json.Unmarshal(line, &env); err == nil && env.Command != "" {
-			return env, nil
-		}
-	}
-	return cliCommandEnvelope{}, errors.New("invalid CLI JSON envelope")
-}
-
-func (a *Agent) pythonOpts() PythonExecOptions {
-	return PythonExecOptions{
-		StateDir:               a.creds.StateDir,
-		PythonExecutable:       a.opts.PythonExecutable,
-		ConfigPythonExecutable: a.creds.Config.PythonExecutable,
-		UVPath:                 a.creds.Config.UVPath,
-	}
-}
 
 func buildDeviceCheckOptions(stateDir string, params map[string]any) (platforms.InspectDeviceOptions, *remote.RPCError) {
 	scanRoots, explicitRoots, rpcErr := modelScanRoots(stateDir, params)
@@ -187,50 +96,95 @@ func (a *Agent) handleDeviceCheck(ctx context.Context, rawParams json.RawMessage
 	return deviceCheckExecutionToRPC(execRes, err)
 }
 
-func (a *Agent) handleAssetsScan(ctx context.Context, rawParams json.RawMessage) (any, *remote.RPCError) {
-	params, rpcErr := decodeRPCParamsObject(rawParams)
+func buildAssetsScanOptions(
+	stateDir string, params map[string]any,
+) (platforms.ScanAssetsOptions, []string, *remote.RPCError) {
+	scanRoots, _, rpcErr := modelScanRoots(stateDir, params)
 	if rpcErr != nil {
-		return nil, rpcErr
+		return platforms.ScanAssetsOptions{}, nil, rpcErr
 	}
-	scanRoots, _, rpcErr := modelScanRoots(a.creds.StateDir, params)
-	if rpcErr != nil {
-		return nil, rpcErr
-	}
-	defaultEngineRoots := engineScanRoots(a.creds.StateDir)
+	defaultEngineRoots := engineScanRoots(stateDir)
 	engineRoots, customEngines, rpcErr := extractStringSliceParam(params, "engine_roots")
 	if rpcErr != nil {
-		return nil, rpcErr
+		return platforms.ScanAssetsOptions{}, nil, rpcErr
 	}
 	if !customEngines {
 		engineRoots = defaultEngineRoots
 	}
 	includeMeta, _ := params["include_engine_meta"].(bool)
+	opts := platforms.ScanAssetsOptions{
+		ModelsRoots:       scanRoots,
+		EngineRoots:       engineRoots,
+		IncludeEngineMeta: includeMeta,
+	}
+	return opts, defaultEngineRoots, nil
+}
 
-	args := []string{"assets", "scan"}
-	for _, root := range scanRoots {
-		args = append(args, "--models-root", root)
+func mapScanExecutionError(err error) *remote.RPCError {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
 	}
-	for _, root := range engineRoots {
-		args = append(args, "--engine-root", root)
+	var contractErr *evidence.ContractError
+	if errors.As(err, &contractErr) {
+		return &remote.RPCError{Code: "invalid_params", Message: contractErr.Error()}
 	}
-	if includeMeta {
-		args = append(args, "--include-engine-meta")
-	}
+	return &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+}
 
-	env, exitCode, rpcErr := a.runStatelessPythonCLI(ctx, args)
+func assetsScanExecutionToRPC(execRes *platforms.AssetScanExecution, err error) (json.RawMessage, *remote.RPCError) {
+	if err != nil {
+		return nil, mapScanExecutionError(err)
+	}
+	if execRes == nil {
+		return nil, &remote.RPCError{Code: "operation_failed", Message: "assets scan returned empty result"}
+	}
+	if slices.Contains(execRes.Limitations, "invalid_input") {
+		return nil, &remote.RPCError{
+			Code:    "invalid_params",
+			Message: fmt.Sprintf("assets scan invalid input (exit=%d)", execRes.ExitCode),
+		}
+	}
+	if execRes.ExitCode != 0 || execRes.Details == nil {
+		msg := fmt.Sprintf("assets scan failed (exit=%d)", execRes.ExitCode)
+		if reason := strings.TrimSpace(execRes.ErrReason); reason != "" {
+			msg = fmt.Sprintf("assets scan failed (%s, exit=%d)", reason, execRes.ExitCode)
+		}
+		return nil, &remote.RPCError{Code: "operation_failed", Message: msg}
+	}
+	raw, marshalErr := canonicaljson.MarshalCompact(execRes.Details)
+	if marshalErr != nil {
+		return nil, &remote.RPCError{Code: "operation_failed", Message: marshalErr.Error()}
+	}
+	return json.RawMessage(bytes.TrimSpace(raw)), nil
+}
+
+func (a *Agent) handleAssetsScan(ctx context.Context, rawParams json.RawMessage) (any, *remote.RPCError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	params, rpcErr := decodeRPCParamsObject(rawParams)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if exitCode != 0 || len(bytes.TrimSpace(env.Details)) == 0 {
-		return nil, &remote.RPCError{
-			Code:    "operation_failed",
-			Message: fmt.Sprintf("assets scan failed (exit=%d)", exitCode),
-		}
+	opts, defaultEngineRoots, rpcErr := buildAssetsScanOptions(a.creds.StateDir, params)
+	if rpcErr != nil {
+		return nil, rpcErr
 	}
-	if !includeMeta {
-		return env.Details, nil
+	if ctx.Err() != nil {
+		return nil, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
 	}
-	return annotateScannedAssetsJSON(env.Details, allWorkspaces(a.creds.StateDir), defaultEngineRoots)
+	execRes, err := platforms.ScanAssets(ctx, opts)
+	if ctx.Err() != nil {
+		return nil, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
+	}
+	raw, rpcErr := assetsScanExecutionToRPC(execRes, err)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if !opts.IncludeEngineMeta {
+		return raw, nil
+	}
+	return annotateScannedAssetsJSON(raw, allWorkspaces(a.creds.StateDir), defaultEngineRoots)
 }
 
 func annotateScannedAssetsJSON(raw json.RawMessage, workspaces, defaultEngineRoots []string) (any, *remote.RPCError) {

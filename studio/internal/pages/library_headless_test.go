@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/engines"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -65,17 +67,30 @@ func newLibraryDownloadService(t *testing.T) (*core.Service, string, *sync.Mutex
 	}
 	writeTestFile(t, filepath.Join(dir, "settings.json"), raw)
 
+	t.Cleanup(core.SetTestCheckEngine(func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
+		return &engines.CheckExecution{
+			ExitCode: 0, Status: "checked", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"definition": "local-engine-check.v2", "eligible": true, "reason": nil, "family": "polystrata",
+				"declaration_sha256":  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				"verification_scope":  "installation_runtime_closure_only",
+				"model_requests_sent": 0, "ready_to_run": false,
+			},
+		}, nil
+	}))
+	t.Cleanup(core.SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
+		return &platforms.AssetScanExecution{
+			ExitCode: 0, Status: "scanned", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"definition": inferyard.AssetScanDefinition, "models": []any{}, "engines": []any{}, "model_requests_sent": 0,
+			},
+		}, nil
+	}))
 	var mu sync.Mutex
 	var calls [][]string
 	execFn := func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, nil
-		}
-		if len(args) >= 2 && args[0] == "engine" && args[1] == "check" {
-			return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"command":"engine check","status":"checked","completeness":"complete","run_id":null,"evidence_dir":null,"limitations":[],"details":{"definition":"local-engine-check.v2","eligible":true,"reason":null,"family":"polystrata","declaration_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","verification_scope":"installation_runtime_closure_only","model_requests_sent":0,"ready_to_run":false}}`)}, nil
-		}
-		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
-			return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"command":"assets scan","status":"scanned","completeness":"complete","run_id":null,"evidence_dir":null,"limitations":[],"details":{"models":[],"engines":[]}}`)}, nil
 		}
 		return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"command":"ok","status":"complete","completeness":"complete","run_id":null,"evidence_dir":null,"limitations":[],"details":{}}`)}, nil
 	}

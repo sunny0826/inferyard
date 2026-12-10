@@ -285,9 +285,7 @@ func (s *Service) deleteManagedStrataEngine(eng EngineAsset, expectedTarget, exp
 
 func (s *Service) finishDeleteManagedDirEngine(failure *ApiError) *ApiError {
 	if failure == nil {
-		s.VerifyEngines()
-		_ = s.RefreshAssets()
-		s.publishEngineUpdatesEvent(false)
+		s.notifyEngineDeleted(true)
 	}
 	return failure
 }

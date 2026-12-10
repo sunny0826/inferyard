@@ -36,7 +36,7 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 	if failure != nil {
 		return nil, failure
 	}
-	cliKey, generation := s.captureCheckGeneration(in.probe)
+	cliKey, generation := s.captureCheckGeneration()
 	out, err := s.exec(ctx, *in.probe.Path, args...)
 	if failure := validateConfigCreateOutput(ctx, out, err, in.selected.installation, in.instKey); failure != nil {
 		return nil, failure

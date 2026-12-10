@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -29,7 +30,16 @@ func TestDeleteManagedAssetSingleGGUFFolderAndSiblings(t *testing.T) {
 		{Path: soleGGUF, Name: "smol", Format: "gguf", SizeBytes: ptr(int64(4)), Available: true},
 		{Path: sharedGGUF, Name: "main", Format: "gguf", SizeBytes: ptr(int64(4)), Available: true},
 	}
-	s := testService(t, assetTestExecFor(&models))
+	t.Cleanup(SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
+		list := []inferyard.ScannedModel{}
+		for _, m := range models {
+			if _, err := os.Stat(m.Path); err == nil {
+				list = append(list, m)
+			}
+		}
+		return mockAssetScanExecution(list, nil), nil
+	}))
+	s := testService(t, assetTestExec)
 	s.mu.Lock()
 	s.settings.WorkspaceRoot = &base
 	s.assets.Parsed = &inferyard.AssetScan{Definition: inferyard.AssetScanDefinition, Models: models, Engines: []inferyard.ScannedEngine{}}
@@ -122,21 +132,16 @@ func TestDeleteManagedAssetInternalAndEscapingSymlinks(t *testing.T) {
 	mustWriteFile(t, filepath.Join(escapeEngineDir, "engine-prepare.json"), []byte(`{"out":"`+filepath.ToSlash(escapeEngineDir)+`"}`), 0o644)
 	must(t, os.Symlink(outsideSecret, filepath.Join(escapeEngineDir, "bin", "escape.dylib")))
 
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
-			engines := []inferyard.ScannedEngine{}
-			for _, bin := range []string{safeBin, escapeBin} {
-				if info, err := os.Stat(bin); err == nil {
-					engines = append(engines, inferyard.ScannedEngine{Path: bin, ModifiedNs: info.ModTime().UnixNano()})
-				}
+	t.Cleanup(SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
+		engines := []inferyard.ScannedEngine{}
+		for _, bin := range []string{safeBin, escapeBin} {
+			if info, err := os.Stat(bin); err == nil {
+				engines = append(engines, inferyard.ScannedEngine{Path: bin, ModifiedNs: info.ModTime().UnixNano()})
 			}
-			return mockAssetScanExec(nil, engines), nil
 		}
-		return inferyard.Execution{}, nil
-	})
+		return mockAssetScanExecution(nil, engines), nil
+	}))
+	s := testService(t, assetTestExec)
 	s.mu.Lock()
 	s.settings.WorkspaceRoot, s.settings.ExtraModelsRoots = &ws, []string{modelsRoot}
 	s.mu.Unlock()

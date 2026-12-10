@@ -186,7 +186,10 @@ type workspaceRuntime struct {
 	rebuilding       bool
 	runs             []*runEntry
 	downloads        []*downloadEntry
-	deletingAssets   int
+	deletingAssets            int
+	batchDeleteRefreshDepth   int
+	batchDeleteRefreshPending bool
+	batchDeletePublishUpdates bool
 	wake             chan struct{}
 	hostStatePath    string
 	exclusivityMu    sync.Mutex

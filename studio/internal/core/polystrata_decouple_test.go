@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -75,13 +76,11 @@ func TestPolystrataModelAcquireAutoChainsEngineAndSupportsRetry(t *testing.T) {
 	var modelAttempts int
 	var dataDir string
 
+	t.Cleanup(SetTestCheckEngine(func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
+		return mockEngineCheckExecution("polystrata", nil), nil
+	}))
 	s, _, _, dd := newPolystrataTestEnv(t,
-		func(ctx context.Context, bin string, args ...string) (inferyard.Execution, error) {
-			if len(args) >= 2 && args[0] == "engine" && args[1] == "check" {
-				return mockEngineCheckExec("polystrata", nil), nil
-			}
-			return assetTestExec(ctx, bin, args...)
-		},
+		nil,
 		func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
 			mu.Lock()
 			calls = append(calls, append([]string(nil), args...))
@@ -233,16 +232,14 @@ func TestPolystrataMutualExclusionFollowUpConflictAndFailureVisibility(t *testin
 	var s *Service
 	var base, dataDir string
 
+	t.Cleanup(SetTestCheckEngine(func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
+		if failModelProbe.CompareAndSwap(true, false) {
+			configureTestService(s, "", filepath.Join(base, "missing-cli-binary"))
+		}
+		return mockEngineCheckExecution("polystrata", nil), nil
+	}))
 	s, base, _, dataDir = newPolystrataTestEnv(t,
-		func(ctx context.Context, bin string, args ...string) (inferyard.Execution, error) {
-			if len(args) >= 2 && args[0] == "engine" && args[1] == "check" {
-				if failModelProbe.CompareAndSwap(true, false) {
-					configureTestService(s, "", filepath.Join(base, "missing-cli-binary"))
-				}
-				return mockEngineCheckExec("polystrata", nil), nil
-			}
-			return assetTestExec(ctx, bin, args...)
-		},
+		nil,
 		func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
 			if len(args) >= 2 && args[0] == "engine" && args[1] == "prepare-polystrata" {
 				<-releaseEngine

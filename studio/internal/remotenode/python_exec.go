@@ -26,13 +26,30 @@ const (
 // ErrPythonRuntimeUnavailable indicates no usable local Python interpreter could be resolved.
 var ErrPythonRuntimeUnavailable = errors.New("python runtime unavailable")
 
-// PythonExecOptions configures local Python interpreter discovery for stateless CLI and worker calls.
+// PythonExecOptions configures local Python interpreter discovery for worker and runtime calls.
 type PythonExecOptions struct {
 	StateDir               string
 	PythonExecutable       string
 	ConfigPythonExecutable string
 	UVPath                 string
 	Env                    []string
+}
+
+func (a *Agent) pythonOpts() PythonExecOptions {
+	return PythonExecOptions{
+		StateDir:               a.creds.StateDir,
+		PythonExecutable:       a.opts.PythonExecutable,
+		ConfigPythonExecutable: a.creds.Config.PythonExecutable,
+		UVPath:                 a.creds.Config.UVPath,
+	}
+}
+
+func statelessPythonEnv(baseEnv []string) []string {
+	env := os.Environ()
+	if len(baseEnv) > 0 {
+		env = append([]string(nil), baseEnv...)
+	}
+	return append(env, "PYTHONDONTWRITEBYTECODE=1", "INFERYARD_NO_DAEMON=1")
 }
 
 type oneShotRPCEnvelope struct {
