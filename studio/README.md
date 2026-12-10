@@ -67,7 +67,7 @@ For paired checkout development (builds both CLI and Studio into an isolated `.i
 
 ```sh
 mise run dev
-mise run dev:tokens  # Export studio/internal/design tokens to build/design-tokens.css and HTML showcase
+mise run dev:tokens  # Export studio/internal/design tokens to studio/build/design-tokens.css and studio/build/design-tokens-demo.html
 ```
 
 To build Studio directly from `studio/`:

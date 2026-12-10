@@ -40,18 +40,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		resolvedDemo = defaultDemoPath
 	}
 
-	if err := exportCSSOutput(resolvedOut, *fontsDir, *embedFonts, stdout); err != nil {
+	if err := exportCSSOutput(resolvedOut, *fontsDir, *embedFonts, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
-	if err := exportDemoOutput(resolvedDemo, *fontsDir, *embedFonts, stdout); err != nil {
+	if err := exportDemoOutput(resolvedDemo, *fontsDir, *embedFonts, stderr); err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func exportCSSOutput(outPath, fontsDir string, embedFonts bool, stdout io.Writer) error {
+func exportCSSOutput(outPath, fontsDir string, embedFonts bool, stdout, statusOut io.Writer) error {
 	if outPath == "" {
 		return nil
 	}
@@ -68,11 +68,11 @@ func exportCSSOutput(outPath, fontsDir string, embedFonts bool, stdout io.Writer
 	if err := writeTextFile(outPath, css); err != nil {
 		return fmt.Errorf("write %s: %w", outPath, err)
 	}
-	fmt.Fprintf(stdout, "Wrote CSS tokens: %s\n", outPath)
+	fmt.Fprintf(statusOut, "Wrote CSS tokens: %s\n", outPath)
 	return nil
 }
 
-func exportDemoOutput(demoPath, fontsDir string, embedFonts bool, stdout io.Writer) error {
+func exportDemoOutput(demoPath, fontsDir string, embedFonts bool, statusOut io.Writer) error {
 	if demoPath == "" {
 		return nil
 	}
@@ -83,7 +83,7 @@ func exportDemoOutput(demoPath, fontsDir string, embedFonts bool, stdout io.Writ
 	if err := writeTextFile(demoPath, GenerateDemoHTML(demoCSS)); err != nil {
 		return fmt.Errorf("write %s: %w", demoPath, err)
 	}
-	fmt.Fprintf(stdout, "Wrote HTML demo:  %s\n", demoPath)
+	fmt.Fprintf(statusOut, "Wrote HTML demo:  %s\n", demoPath)
 	return nil
 }
 

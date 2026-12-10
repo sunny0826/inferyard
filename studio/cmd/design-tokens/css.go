@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -76,9 +77,26 @@ func fontFaceURL(opts CSSOptions, file string) (string, error) {
 		return "data:font/ttf;base64," + base64.StdEncoding.EncodeToString(raw), nil
 	}
 	if opts.FontURLRel != "" {
-		return strings.TrimRight(opts.FontURLRel, "/") + "/" + file, nil
+		return escapeURLPath(strings.TrimRight(opts.FontURLRel, "/")) + "/" + url.PathEscape(file), nil
 	}
 	return "", nil
+}
+
+func escapeURLPath(raw string) string {
+	prefix := ""
+	rest := raw
+	if strings.HasPrefix(rest, "file://") {
+		prefix = "file://"
+		rest = strings.TrimPrefix(rest, "file://")
+	}
+	parts := strings.Split(rest, "/")
+	for i, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			continue
+		}
+		parts[i] = url.PathEscape(seg)
+	}
+	return prefix + strings.Join(parts, "/")
 }
 
 func resolveTokens(accent string, dark bool, fontSizeID string) (design.Tokens, [3]design.TactileButtonMetrics) {
@@ -184,12 +202,17 @@ func writeFontSizeBlock(b *strings.Builder, selector, fontSizeID string) {
 
 func writeButtonSizeVars(b *strings.Builder, name string, m design.TactileButtonMetrics) {
 	fmt.Fprintf(b, "  --btn-%s-height: %s;\n", name, px(m.Height))
+	fmt.Fprintf(b, "  --btn-%s-u: %s;\n", name, fmtNum(float64(m.U), 4))
 	fmt.Fprintf(b, "  --btn-%s-font-size: %s;\n", name, px(m.LabelSize))
 	fmt.Fprintf(b, "  --btn-%s-padding-x: %s;\n", name, px(m.PaddingX))
 	fmt.Fprintf(b, "  --btn-%s-icon-padding-x: %s;\n", name, px(m.IconPaddingX))
 	fmt.Fprintf(b, "  --btn-%s-gap: %s;\n", name, px(m.IconGap))
 	fmt.Fprintf(b, "  --btn-%s-radius: %s;\n", name, px(m.Radius))
 	fmt.Fprintf(b, "  --btn-%s-icon-size: %s;\n", name, px(m.IconSize))
+	fmt.Fprintf(b, "  --btn-%s-arrow-size: %s;\n", name, px(m.ArrowSize))
+	fmt.Fprintf(b, "  --btn-%s-arrow-gap: %s;\n", name, px(m.ArrowGap))
+	fmt.Fprintf(b, "  --btn-%s-arrow-nudge-x: %s;\n", name, px(m.ArrowNudgeX))
+	fmt.Fprintf(b, "  --btn-%s-underline-offset: %s;\n", name, px(m.UnderlineOffset))
 }
 
 func writeAccentPalettes(b *strings.Builder) {
@@ -217,7 +240,7 @@ func paletteSelector(accent string, dark bool) string {
 }
 
 func writePaletteBlock(b *strings.Builder, accent string, dark bool) {
-	tok, metrics := resolveTokens(accent, dark, design.FontSizeDefault)
+	tok, _ := resolveTokens(accent, dark, design.FontSizeDefault)
 	c := tok.Color
 	fmt.Fprintf(b, "%s {\n", paletteSelector(accent, dark))
 	if dark {
@@ -238,7 +261,7 @@ func writePaletteBlock(b *strings.Builder, accent string, dark bool) {
 	fmt.Fprintf(b, "  --shadow-xs: %s;\n", cssElevation(tok.Elevation.XS))
 	fmt.Fprintf(b, "  --shadow-md: %s;\n", cssElevation(tok.Elevation.MD))
 	fmt.Fprintf(b, "  --shadow-lg: %s;\n", cssElevation(tok.Elevation.LG))
-	writeDangerButtonVars(b, accent, dark, c, metrics[1].U)
+	writeDangerButtonVars(b, accent, dark, c)
 	b.WriteString("}\n\n")
 }
 
