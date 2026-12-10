@@ -26,6 +26,7 @@ final class BonsaiRealUITests: StudioUITestCase {
         let modelOption = "\(chosenModel) · GGUF"
 
         click("模型")
+        selectTab("已安装", timeout: 15)
         expectText("已安装的模型", timeout: 25)
         for modelFile in allModels {
             expectInstalledModelCard(title: modelFile, format: "GGUF", timeout: 25)

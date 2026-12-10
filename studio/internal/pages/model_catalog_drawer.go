@@ -62,7 +62,7 @@ func (s *viewState) renderCatalogUnsupportedRow(c *ui.Context, fam inferyard.Mod
 		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).Background(t.Color.Sunken).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(140).Gap(1).Children(func() {
 			truncTextMiddle(c, fam.Title, t.Type.Caption, 600, t.Color.FgPrimary, false)
-			sub := fmt.Sprintf("%s · %s", fam.Params, v.Quantization)
+			sub := strings.Join(nonEmptyStrings(fam.Params, v.Quantization), " / ")
 			subEl := tertiaryCaption(c, sub).FontFeatures("tnum").MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, subEl, sub, sub, t.Type.Caption, false)
 		})
@@ -267,10 +267,13 @@ func renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCatalogUIState, f
 			inlineBadge(c, catalogFitLabel(c, v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
 		})
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			mutedNum(c, fmt.Sprintf("%s · %dK", catalogHumanSize(v.DownloadBytes), v.RecommendedContext/1024)).FontSize(t.Type.ShellDetail).Shrink(0).SingleLine()
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				mutedNum(c, catalogHumanSize(v.DownloadBytes)).FontSize(t.Type.ShellDetail).SingleLine()
+				mutedNum(c, fmt.Sprintf("%dK", v.RecommendedContext/1024)).FontSize(t.Type.ShellDetail).SingleLine()
+			})
 			ui.Box(c).Grow(1)
 			if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil && v.Evidence.SpeedTPS != nil {
-				detailText = fmt.Sprintf("%d/%d · %.1f tok/s", *v.Evidence.Passed, *v.Evidence.Total, *v.Evidence.SpeedTPS)
+				detailText = fmt.Sprintf("%d/%d  %.1f tok/s", *v.Evidence.Passed, *v.Evidence.Total, *v.Evidence.SpeedTPS)
 				detailEl = truncTextNoFocus(c, detailText, t.Type.ShellDetail, 400, t.Color.FgSecondary, true).MaxWidthPercent(100)
 			} else {
 				detailText = catalogFitReasonText(c, v.Fit)
@@ -295,7 +298,7 @@ func renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogUIState, fam inf
 		vStack(c, t.Density.Tight, func() {
 			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				renderCatalogCurationBadge(c, fam.CurationTier)
-				tertiaryCaption(c, fmt.Sprintf("%s · %s · %s", fam.Publisher, fam.Params, fam.Architecture)).MinWidth(0).FontFeatures("tnum")
+				tertiaryCaption(c, strings.Join(nonEmptyStrings(fam.Publisher, fam.Params, fam.Architecture), " / ")).MinWidth(0).FontFeatures("tnum")
 			})
 			prettyText(c, fam.Summary.ForLocale(locale))
 			renderCatalogMemoryBar(c, sel.Fit)

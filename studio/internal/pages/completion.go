@@ -262,6 +262,7 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 					s.openLocalEngineWizard("")
 					return
 				}
+				s.modelsTab = modelsTabInstalled
 				s.navigateTo("models", "")
 			})
 			if s.activeDownloadCount() > 0 {

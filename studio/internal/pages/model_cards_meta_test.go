@@ -80,6 +80,8 @@ func TestRemoteInstalledModelHomepageIsolation(t *testing.T) {
 func TestLocalExtraModelRootRemovableChipAndPlatformSplit(t *testing.T) {
 	extra := filepath.Join(t.TempDir(), "extra-models-drive")
 	s, tt := newModelCardsTestState(t, []string{extra})
+	s.modelsTab = modelsTabInstalled
+	tt.Frame()
 	primary := emptyText(s.settings.Effective.ModelsRoot)
 	requireNoTexts(t, tt, primary)
 	requireTexts(t, tt, extra)

@@ -201,6 +201,7 @@ func (s *viewState) resetWorkspace() {
 	s.reportChoices.Clear()
 	s.reportDialogOpen, s.reportDiscardConfirm, s.resumeDiscardConfirm = false, false, false
 	s.settingsLeaveConfirm, s.pendingNavAction = false, nil
+	s.modelsTab = modelsTabRecommended
 	s.benchmarksTab, s.reportsTab, s.settingsTab = benchmarksTabTasks, reportsTabList, settingsTabGeneral
 	s.historyQuery, s.historyStatusFilter, s.historyDetailPath = "", "", ""
 	s.reportsUI, s.reports, s.reportsError = reportsListUIState{}, nil, nil

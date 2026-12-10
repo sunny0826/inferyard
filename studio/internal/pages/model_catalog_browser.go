@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -10,19 +11,44 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 )
 
 type unifiedCatalogOpts struct {
+	keyPrefix      string
 	nodeKey        string
 	targetLabel    string
 	rawDeviceJSON  json.RawMessage
 	source         *string
 	onSourceChange func(string)
+	hideHeading    bool
 	showBrowseAll  bool
 	isRemote       bool
 	remoteNode     core.NodeSnapshot
 	remoteAssets   inferyard.AssetScan
+}
+
+func (s *viewState) modelsCatalogOpts(c *ui.Context, isRemote bool, node core.NodeSnapshot) unifiedCatalogOpts {
+	if isRemote {
+		return unifiedCatalogOpts{
+			nodeKey:       node.Record.NodeID,
+			targetLabel:   s.nodeName(c, node),
+			rawDeviceJSON: node.DeviceSnapshot.Snapshot,
+			source:        &s.nodes.remoteModelSource,
+			isRemote:      true,
+			remoteNode:    node,
+			remoteAssets:  nodeAssetScan(node),
+		}
+	}
+	st := s.ensureDownloadsUI()
+	return unifiedCatalogOpts{
+		nodeKey:        "local",
+		targetLabel:    tr(c, "models.catalog.local_target"),
+		rawDeviceJSON:  s.device.Snapshot,
+		source:         &st.modelSource,
+		onSourceChange: st.setDirectModelSource,
+	}
 }
 
 func (s *viewState) renderLocalUnifiedModelCatalog(c *ui.Context, st *downloadsUIState) {
@@ -50,8 +76,31 @@ func (s *viewState) renderRemoteUnifiedModelCatalog(c *ui.Context, node core.Nod
 func (s *viewState) renderUnifiedModelCatalog(c *ui.Context, opts unifiedCatalogOpts) {
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
 	st := s.ensureModelCatalogUI()
-	collapseReveal(c, "unified-catalog-"+opts.nodeKey, len(snap.Families) > 0, tokens(c).Density.Section, func() {
-		s.renderCatalogDirectory(c, st, snap, opts)
+	if len(snap.Families) == 0 {
+		s.renderCatalogEmptyState(c, opts)
+		return
+	}
+	s.renderCatalogDirectory(c, st, snap, opts)
+}
+
+func (s *viewState) renderCatalogEmptyState(c *ui.Context, opts unifiedCatalogOpts) {
+	if s.isCatalogSpotlightPending(opts) {
+		renderCatalogSpotlightSkeleton(c, opts)
+		return
+	}
+	title := tr(c, "models.catalog.empty_title")
+	desc := tr(c, "models.catalog.empty_desc")
+	if opts.isRemote && !opts.remoteNode.Online {
+		desc = tr(c, "models.catalog.offline_desc")
+	}
+	var action func()
+	if !opts.isRemote && !s.deviceCollectionBlocked() {
+		action = func() {
+			outlineButton(c, tr(c, "downloads.starter.redetect")).OnClick(s.refreshDevice)
+		}
+	}
+	emptyGuideCard(c, emptyGuideOptions{
+		Icon: remixicon.Layers, Title: title, Description: desc, Surface: emptySunken, Action: action,
 	})
 }
 
@@ -293,6 +342,33 @@ func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIS
 	})
 }
 
+func renderCatalogFamilyVariantWell(c *ui.Context, v inferyard.ModelCatalogVariant) {
+	t := tokens(c)
+	sunkenColumn(c, t.Density.Tight+2, t.Density.Row+2, 2, func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(140).Gap(1).Children(func() {
+				truncTextMiddle(c, trf(c, "models.catalog.rec_variant", "label", v.Quantization), t.Type.Caption, 600, t.Color.FgPrimary, false)
+				hWrapCenter(c, t.Density.Row, func() {
+					truncTextMiddle(c, v.Engine, t.Type.ShellDetail, 500, t.Color.FgSecondary, false)
+					mutedNum(c, catalogHumanSize(v.DownloadBytes)).FontSize(t.Type.ShellDetail).SingleLine()
+					truncTextMiddle(c, catalogFitReasonText(c, v.Fit), t.Type.ShellDetail, 400, t.Color.FgTertiary, false)
+				}).FillWidth().MinWidth(0)
+			})
+			ui.Column(c).AlignItems(ui.End).Shrink(0).Gap(1).MinHeight(captionLineHeight(c) * 2).Children(func() {
+				if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
+					truncText(c, fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total), t.Type.Caption, 600, t.Color.FgPrimary, true)
+					if v.Evidence.SpeedTPS != nil {
+						mutedNum(c, fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)).FontSize(t.Type.ShellDetail).SingleLine()
+					}
+				} else {
+					secondaryCaption(c, tr(c, "models.catalog.unmeasured")).SingleLine()
+					tertiaryCaption(c, "—").SingleLine()
+				}
+			})
+		})
+	})
+}
+
 func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
 	t := tokens(c)
 	locale := contextLocale(c)
@@ -304,8 +380,9 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 	}
 	links := modelCatalogHomepages(bestEntry, sourcePref)
 	isSelected := s.modelCatalog.drawerOpen && s.modelCatalog.drawerFamilyID == fam.ID
+	cardPrefix := cmp.Or(opts.keyPrefix, "cat")
 
-	modelCardShellLabeled(c, "cat-fam-"+opts.nodeKey+"-"+fam.ID, fam.Title, isSelected, func() {
+	modelCardShellLabeled(c, cardPrefix+"-fam-"+opts.nodeKey+"-"+fam.ID, fam.Title, isSelected, func() {
 		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, fam.Title, 32, t.Radius.Control)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
@@ -319,7 +396,8 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 					if isHuggingFaceOnlyVariant(v) {
 						renderHuggingFaceOnlyBadge(c)
 					}
-					truncTextMiddle(c, fmt.Sprintf("%s · %s · %s", fam.Publisher, fam.Params, fam.Architecture), t.Type.ShellDetail, 400, t.Color.FgTertiary, true).MaxWidthPercent(100)
+					metaText := strings.Join(nonEmptyStrings(fam.Publisher, fam.Params, fam.Architecture), " / ")
+					truncTextMiddle(c, metaText, t.Type.ShellDetail, 400, t.Color.FgTertiary, true).MaxWidthPercent(100)
 				}).FillWidth().MinWidth(0)
 			})
 		})
@@ -330,26 +408,8 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 		}
 		secondaryCaption(c, summaryText).MinHeight(captionLineHeight(c))
 		renderCatalogMemoryBar(c, v.Fit)
-
-		sunkenColumn(c, t.Density.Tight+2, t.Density.Row+2, 2, func() {
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(140).Gap(1).Children(func() {
-					truncTextMiddle(c, trf(c, "models.catalog.rec_variant", "label", v.Quantization), t.Type.Caption, 600, t.Color.FgPrimary, false)
-					truncTextMiddle(c, fmt.Sprintf("%s · %s · %s", v.Engine, catalogHumanSize(v.DownloadBytes), catalogFitReasonText(c, v.Fit)), t.Type.ShellDetail, 400, t.Color.FgSecondary, true)
-				})
-				ui.Column(c).AlignItems(ui.End).Shrink(0).Gap(1).MinHeight(captionLineHeight(c) * 2).Children(func() {
-					if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
-						truncText(c, fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total), t.Type.Caption, 600, t.Color.FgPrimary, true)
-						if v.Evidence.SpeedTPS != nil {
-							mutedNum(c, fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)).FontSize(t.Type.ShellDetail).SingleLine()
-						}
-					} else {
-						secondaryCaption(c, tr(c, "models.catalog.unmeasured")).SingleLine()
-						tertiaryCaption(c, "—").SingleLine()
-					}
-				})
-			})
-		})
+		ui.Spacer(c)
+		renderCatalogFamilyVariantWell(c, v)
 
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			varBtn := inlineButton(c, components.ButtonGhost, trf(c, "models.catalog.variants_count", "count", len(fam.Variants)))

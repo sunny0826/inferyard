@@ -69,6 +69,8 @@ func newModelCardsTestState(t *testing.T, extraRoots []string) (*viewState, *ui.
 
 func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 	s, tt := newModelCardsTestState(t, nil)
+	click(t, tt, l10n.TR("models.tab.installed"))
+	tt.Frame()
 	requireTexts(t, tt, "Qwen3-4B-Q4_K_M.gguf", "40K", "27B", "PTQ1_0")
 
 	topRightOpenDir := l10n.TRf("models.action.open_dir_label", "name", "Qwen3-4B-Q4_K_M.gguf")
@@ -104,6 +106,15 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 	if !ok {
 		t.Fatal("expected qwen3-4b catalog entry")
 	}
+	for _, label := range []string{
+		l10n.TRf("models.card.homepage_label", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
+		l10n.TRf("models.card.homepage_source_label", "source", "Hugging Face", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
+		l10n.TRf("models.card.homepage_source_label", "source", "ModelScope", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
+	} {
+		requireNoRole(t, tt, ui.RoleButton, label)
+	}
+
+	click(t, tt, l10n.TR("models.tab.downloadable"))
 	s.modelLibrary.catalogQuery = "Qwen3-4B"
 	tt.Frame()
 	catalogHF := l10n.TRf("models.card.homepage_source_label", "source", "Hugging Face", "name", modelCatalogTitle(qwenEntry))
@@ -121,18 +132,12 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 		!slices.Contains(opened, "https://modelscope.cn/Qwen/Qwen3-4B-GGUF") {
 		t.Fatalf("expected both HF and ModelScope URLs opened, got %v", opened)
 	}
-
-	for _, label := range []string{
-		l10n.TRf("models.card.homepage_label", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
-		l10n.TRf("models.card.homepage_source_label", "source", "Hugging Face", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
-		l10n.TRf("models.card.homepage_source_label", "source", "ModelScope", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
-	} {
-		requireNoRole(t, tt, ui.RoleButton, label)
-	}
 }
 
 func TestModelCardsSearchAndPagination(t *testing.T) {
 	s, tt := newModelCardsTestState(t, nil)
+	click(t, tt, l10n.TR("models.tab.installed"))
+	tt.Frame()
 	requireTexts(t, tt, "Qwen3-4B-Q4_K_M.gguf")
 	requireNoTexts(t, tt, "DeepSeek-R1-Distill-32B-Q4_K_M.gguf")
 	click(t, tt, l10n.TR("models.pagination.next")+" · "+l10n.TR("models.section.installed_models"))
@@ -153,6 +158,7 @@ func TestModelCardsSearchAndPagination(t *testing.T) {
 
 func TestDownloadedModelCardTitleAndDropdownLabel(t *testing.T) {
 	s, tt := newModelCardsTestState(t, nil)
+	s.modelsTab = modelsTabInstalled
 	modelsRoot := emptyText(s.settings.Effective.ModelsRoot)
 	wantCardTitle := "Qwen3-0.6B-Q8_0 · Qwen3-0.6B-Q8_0.gguf"
 	s.registry.Models = []core.ModelAsset{

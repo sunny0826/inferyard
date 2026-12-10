@@ -384,28 +384,30 @@ func engineTaskStatus(task core.DownloadTask) string {
 	return l10n.TR(prefix + "unknown")
 }
 
+func downloadTaskKnownTotalMetaLine(c *ui.Context, task core.DownloadTask, total int64) string {
+	pct := max(0.0, progressValue(task.DownloadedBytes, task.TotalBytes)*100)
+	parts := []string{fmt.Sprintf("%s / %s (%.1f%%)", formatDownloadBytes(task.DownloadedBytes), formatDownloadBytes(total), pct)}
+	if task.BytesPerSecond != nil && *task.BytesPerSecond > 0 {
+		parts = append(parts, formatRate(*task.BytesPerSecond))
+		if task.State == "downloading" && task.DownloadedBytes < total && (task.Stage == "" || task.Stage == "downloading") {
+			parts = append(parts, trf(c, "downloads.eta.remaining", "eta", formatDownloadETA(float64(total-task.DownloadedBytes)/(*task.BytesPerSecond))))
+		}
+	} else if st := downloadStageLabel(task.Stage); task.State == "downloading" && st != "" && task.Stage != "downloading" {
+		parts = append(parts, st)
+	}
+	return strings.Join(parts, "  ")
+}
+
 func downloadTaskMetaLine(c *ui.Context, task core.DownloadTask, indeterminate bool) string {
 	if indeterminate {
 		return engineTaskStatus(task)
 	}
-	var parts []string
 	if task.TotalBytes != nil {
-		total := *task.TotalBytes
-		pct := max(0.0, progressValue(task.DownloadedBytes, task.TotalBytes)*100)
-		parts = append(parts, fmt.Sprintf("%s / %s (%.1f%%)", formatDownloadBytes(task.DownloadedBytes), formatDownloadBytes(total), pct))
-		if task.BytesPerSecond != nil && *task.BytesPerSecond > 0 {
-			parts = append(parts, formatRate(*task.BytesPerSecond))
-			if task.State == "downloading" && task.DownloadedBytes < total && (task.Stage == "" || task.Stage == "downloading") {
-				parts = append(parts, trf(c, "downloads.eta.remaining", "eta", formatDownloadETA(float64(total-task.DownloadedBytes)/(*task.BytesPerSecond))))
-			}
-		} else if st := downloadStageLabel(task.Stage); task.State == "downloading" && st != "" && task.Stage != "downloading" {
-			parts = append(parts, st)
-		}
-		return joinParts(parts)
+		return downloadTaskKnownTotalMetaLine(c, task, *task.TotalBytes)
 	}
-	parts = append(parts, formatDownloadBytes(task.DownloadedBytes))
+	parts := []string{formatDownloadBytes(task.DownloadedBytes)}
 	if task.BytesPerSecond != nil && *task.BytesPerSecond > 0 {
 		parts = append(parts, formatRate(*task.BytesPerSecond))
 	}
-	return joinParts(appendNonEmpty(parts, downloadStageLabel(task.Stage)))
+	return strings.Join(appendNonEmpty(parts, downloadStageLabel(task.Stage)), "  ")
 }

@@ -27,6 +27,7 @@ func TestStandaloneModelCardDismissesSvcErrorAndShowsSubsequentFailures(t *testi
 	model := core.ModelAsset{Name: modelName, Format: "gguf", Path: modelPath, Available: true}
 
 	s := readyState("models")
+	s.modelsTab = modelsTabInstalled
 	s.registry = core.Registry{Models: []core.ModelAsset{model}}
 	s.engineState = core.EngineState{
 		ServiceID: "svc-qwen-1", Origin: core.EngineOriginStandalone, State: "failed",

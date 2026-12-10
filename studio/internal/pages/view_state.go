@@ -60,11 +60,11 @@ type servicesViewState struct {
 	stopEngineAPI            func() (core.EngineState, *core.ApiError)
 	probingReuse             bool
 	stoppingForHandoff       bool
-	probeReuseSeq        uint64
-	engineFailureCleared string
-	processes            []core.ProcessCandidate
-	processesLoading     bool
-	processesLoadedAt    time.Time
+	probeReuseSeq            uint64
+	engineFailureCleared     string
+	processes                []core.ProcessCandidate
+	processesLoading         bool
+	processesLoadedAt        time.Time
 }
 
 type assetsViewState struct {
@@ -84,6 +84,7 @@ type assetsViewState struct {
 	downloads                  []core.DownloadTask
 	downloadsUI                *downloadsUIState
 	dismissedDownloadIDs       map[string]string
+	modelsTab                  int
 	modelLibrary               modelLibraryUIState
 	modelCatalog               modelCatalogUIState
 	modelEvidence              map[string]core.ModelEvidenceSummary
@@ -92,49 +93,49 @@ type assetsViewState struct {
 }
 
 type benchmarksViewState struct {
-	speed                                                       *speedWorkspace
-	benchmarksTab                                               int
-	benchFlowOpen                                               bool
-	historyFromFlow                                             bool
-	newTaskPending                                              bool
-	binding                                                     bool
-	bindingBundle                                               string
-	bindingStale                                                bool
-	bindFailure                                                 *core.ApiError
-	failedBundle                                      string
-	installationPath                                  string
-	initDir, engine, process, bindEndpoint, candidate string
-	endpoint, pid                                               string
-	model                                                       string
-	lastCandidateEngine                                         string
-	lastCandidateInit                                           bool
-	task                                                        benchmarkTask
-	selectedBundles                                             map[string]bool
-	focusedRun                                                  string
-	taskCancel                                                  context.CancelFunc
-	deviceChecked                                               string
-	denied                                                      map[string]bool
-	progress                                                    *inferyard.WorkspaceProgress
-	runProgress                                                 *core.RunProgress
-	activeRunDetail                                             *core.RunTaskDetail
-	tasks                                                       []core.RunTask
-	history                                                     core.RunHistoryResponse
-	historyError                                                *core.ApiError
-	historyTable                                                pageTableState
-	historyQuery, historyStatusFilter, historyDetailPath        string
-	detailID                                                    string
-	detail                                                      *core.RunTaskDetail
-	detailError                                                 *core.ApiError
-	detailMu                                                    sync.Mutex
-	requestedDetail                                             string
-	casesTable, samplesTable                                    pageTableState
-	casesTablePage, resourceTablePage                           int
-	detailCaseID                                                string
-	viewedDetailTaskID                                          string
-	resourceCache                                               resourceViewCache
-	cancelRun                                                   func(string) (core.RunTask, *core.ApiError)
-	cancelRound                                                 func(string) (core.RunTask, *core.ApiError)
-	runTasks                                                    func() []core.RunTask
+	speed                                                *speedWorkspace
+	benchmarksTab                                        int
+	benchFlowOpen                                        bool
+	historyFromFlow                                      bool
+	newTaskPending                                       bool
+	binding                                              bool
+	bindingBundle                                        string
+	bindingStale                                         bool
+	bindFailure                                          *core.ApiError
+	failedBundle                                         string
+	installationPath                                     string
+	initDir, engine, process, bindEndpoint, candidate    string
+	endpoint, pid                                        string
+	model                                                string
+	lastCandidateEngine                                  string
+	lastCandidateInit                                    bool
+	task                                                 benchmarkTask
+	selectedBundles                                      map[string]bool
+	focusedRun                                           string
+	taskCancel                                           context.CancelFunc
+	deviceChecked                                        string
+	denied                                               map[string]bool
+	progress                                             *inferyard.WorkspaceProgress
+	runProgress                                          *core.RunProgress
+	activeRunDetail                                      *core.RunTaskDetail
+	tasks                                                []core.RunTask
+	history                                              core.RunHistoryResponse
+	historyError                                         *core.ApiError
+	historyTable                                         pageTableState
+	historyQuery, historyStatusFilter, historyDetailPath string
+	detailID                                             string
+	detail                                               *core.RunTaskDetail
+	detailError                                          *core.ApiError
+	detailMu                                             sync.Mutex
+	requestedDetail                                      string
+	casesTable, samplesTable                             pageTableState
+	casesTablePage, resourceTablePage                    int
+	detailCaseID                                         string
+	viewedDetailTaskID                                   string
+	resourceCache                                        resourceViewCache
+	cancelRun                                            func(string) (core.RunTask, *core.ApiError)
+	cancelRound                                          func(string) (core.RunTask, *core.ApiError)
+	runTasks                                             func() []core.RunTask
 }
 
 type sweepsViewState struct {

@@ -172,6 +172,7 @@ func TestLibraryHeadlessExtraRootsIneligibleEngineAndUpdates(t *testing.T) {
 		},
 	}
 
+	s.modelsTab = modelsTabInstalled
 	tt := renderThemed(s.view, 1280, 2200)
 	requireTexts(t, tt, "DeepSeek-R1-Distill-32B-Q4_K_M.gguf", extraRoot)
 
@@ -289,7 +290,7 @@ func TestLibraryHeadlessPolystrataAndVariantDrawers(t *testing.T) {
 	waitCoreDownloadDone(t, svc, "polystrata")
 
 	// Strata Pack variant drawer (Q2_0 strata) triggers model acquire-polystrata.
-	s.selected, s.modelLibrary.catalogQuery = "models", "Qwen3.8-Flash-Next"
+	s.selected, s.modelsTab, s.modelLibrary.catalogQuery = "models", modelsTabDownloadable, "Qwen3.8-Flash-Next"
 	tt.Frame()
 	strataEntry, ok := core.CatalogEntryByID("polystrata-qwen38-q2-0")
 	if !ok {

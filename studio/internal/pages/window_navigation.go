@@ -111,6 +111,7 @@ func (s *viewState) resetReportsPage() {
 
 func (s *viewState) resetInferenceAssetPage() {
 	s.standalone.drawerOpen, s.serviceParams.open, s.serviceUsage.open = false, false, false
+	s.modelCatalog.drawerOpen = false
 	if s.downloadsUI != nil {
 		s.downloadsUI.modelDrawerOpen, s.downloadsUI.engineDrawerOpen = false, false
 	}
@@ -130,7 +131,10 @@ func (s *viewState) resetActivePage(resolved string) {
 		s.chat.historyOpen, s.chat.paramsOpen = false, false
 		s.chat.autoFollow = true
 		return
-	case "overview", "models", "engines":
+	case "models":
+		s.modelsTab = modelsTabRecommended
+		s.resetInferenceAssetPage()
+	case "overview", "engines":
 		s.resetInferenceAssetPage()
 	case "settings":
 		s.settingsTab = settingsTabGeneral

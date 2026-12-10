@@ -108,12 +108,42 @@ func emptyText(p *string) string {
 
 func terminal(state string) bool { return state == "done" || state == "failed" || state == "cancelled" }
 
+func (s *viewState) modelsScrollKey() string {
+	switch s.modelsTab {
+	case modelsTabInstalled:
+		return "models/installed"
+	case modelsTabDownloadable:
+		return "models/downloadable"
+	default:
+		return "models"
+	}
+}
+
+func (s *viewState) reportsScrollKey() string {
+	switch {
+	case s.nodes.compareOpen:
+		return "reports/compare"
+	case s.openedReport != nil:
+		return "report/" + s.openedReport.reference
+	case s.speed != nil && s.speed.opened != nil:
+		return "reports/speed-detail"
+	case s.reportsTab == reportsTabSpeed:
+		return "reports/speed"
+	case s.reportsTab == reportsTabSweeps:
+		return "reports/sweeps"
+	default:
+		return "reports"
+	}
+}
+
 func (s *viewState) pageScroll() *ui.ScrollState {
 	if s.scrolls == nil {
 		s.scrolls = map[string]*ui.ScrollState{}
 	}
 	key := canonicalPageID(s.selected)
 	switch key {
+	case "models":
+		key = s.modelsScrollKey()
 	case "benchmarks":
 		if s.detailID != "" {
 			key = "detail"
@@ -121,18 +151,7 @@ func (s *viewState) pageScroll() *ui.ScrollState {
 			key = "benchmarks/history"
 		}
 	case "reports":
-		switch {
-		case s.nodes.compareOpen:
-			key = "reports/compare"
-		case s.openedReport != nil:
-			key = "report/" + s.openedReport.reference
-		case s.speed != nil && s.speed.opened != nil:
-			key = "reports/speed-detail"
-		case s.reportsTab == reportsTabSpeed:
-			key = "reports/speed"
-		case s.reportsTab == reportsTabSweeps:
-			key = "reports/sweeps"
-		}
+		key = s.reportsScrollKey()
 	case "settings":
 		if s.settingsTab == settingsTabAbout {
 			key = "settings/about"

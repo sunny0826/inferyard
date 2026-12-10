@@ -23,6 +23,7 @@ final class EnginesRealUITests: StudioUITestCase {
         let polystrataModel = env["INFERYARD_ENGINES_UI_POLYSTRATA_MODEL"] ?? ""
 
         click("模型")
+        selectTab("已安装", timeout: 15)
         expectText("已安装的模型", timeout: 25)
         if enabled.contains("llama-cpp") {
             expectInstalledModelCard(title: "SmolLM2-135M-Instruct-Q4_K_M.gguf", format: "GGUF", timeout: 20)
