@@ -147,7 +147,7 @@ def _handle_plan_matrix(request: CommandRequest) -> tuple[int, CommandResult]:
         assets_scan=assets,
         options=MatrixPlanOptions(
             suite=request.catalog_suite or "zh-core",
-            reasoning_mode=request.reasoning_mode or "off",
+            reasoning_mode=request.reasoning_mode or "on",
         ),
     )
     groups = plan_bundle["matrix_plan"].get("groups")

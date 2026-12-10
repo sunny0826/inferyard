@@ -19,7 +19,8 @@
       "total": 120,
       "pass_rate": 0.0,
       "speed_tps": 451.6,
-      "measured_at": "2026-12-08T06:16:34.618675+00:00"
+      "measured_at": "2026-12-08T06:16:34.618675+00:00",
+      "reasoning_mode": "off"
     },
     {
       "engine": "llama-cpp",
@@ -37,7 +38,8 @@
       "total": 120,
       "pass_rate": 0.0,
       "speed_tps": 101.18,
-      "measured_at": "2026-12-08T08:48:29.233333+00:00"
+      "measured_at": "2026-12-08T08:48:29.233333+00:00",
+      "reasoning_mode": "off"
     }
   ]
 }

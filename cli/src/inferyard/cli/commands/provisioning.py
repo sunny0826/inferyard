@@ -240,7 +240,7 @@ def _add_catalog(commands: _SubParsers) -> None:
     plan_m.add_argument("--hardware-json", dest="catalog_hardware_json", type=Path)
     plan_m.add_argument("--assets-json", dest="catalog_assets_json", type=Path)
     plan_m.add_argument("--suite", dest="catalog_suite", default="zh-core")
-    plan_m.add_argument("--reasoning-mode", choices=("off", "on"), default="off")
+    plan_m.add_argument("--reasoning-mode", choices=("off", "on"), default="on")
     plan_m.add_argument("--out", type=Path)
     plan_m.add_argument("--models-dir", dest="catalog_models_dir", type=Path)
 

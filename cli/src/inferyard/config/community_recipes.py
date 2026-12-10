@@ -37,7 +37,7 @@ class PlatformCandidateInputs:
     revision: str | None = None
     port: int = 48857
     max_tokens: int = 512
-    reasoning_mode: str = "off"
+    reasoning_mode: str = "on"
 
 
 @dataclass(frozen=True)

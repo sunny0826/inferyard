@@ -98,13 +98,14 @@ def raise_context_for_target(base_ctx: int, target_tokens: int | None, model_pat
 
 def reasoning_modes(family: str, raw_mode: str | None, model_input: Path) -> tuple[str | None, str | None]:
     if family not in STRATA_SERVER_FAMILIES:
-        return raw_mode, raw_mode
+        mode = raw_mode or "on"
+        return mode, mode
     inherited = None
     if raw_mode is None:
         from .strata_qwen4 import qwen4_prepared_reasoning_mode
 
         inherited = qwen4_prepared_reasoning_mode(model_input)
-    return raw_mode or (None if inherited is not None else "off"), raw_mode or inherited or "off"
+    return raw_mode or (None if inherited is not None else "on"), raw_mode or inherited or "on"
 
 
 def default_batch_context(

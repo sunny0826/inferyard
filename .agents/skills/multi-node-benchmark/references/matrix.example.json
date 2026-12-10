@@ -4,7 +4,7 @@
   "node": "win-node",
   "expected_version": "0.0.31",
   "suite": "zh-core",
-  "reasoning_mode": "off",
+  "reasoning_mode": "on",
   "smoke": { "suite": "zh-smoke", "min_pass_rate": 0.5 },
   "preflight": {
     "min_available_ram_gib": 8.5,

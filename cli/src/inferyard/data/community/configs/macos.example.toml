@@ -30,8 +30,8 @@ process_start_ticks = 1
 path = "../bundles/REPLACE_SELECTED_BUNDLE.json"
 version = "REPLACE_BUNDLE_VERSION"
 [generation]
-max_tokens = 512
-reasoning_mode = "off"
+max_tokens = 4096
+reasoning_mode = "on"
 seed = 42
 seed_support = "unknown"
 temperature = 0.7

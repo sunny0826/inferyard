@@ -15,7 +15,7 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
 
 - **模型来源**：HuggingFace URL（最常见）、ModelScope URL，或 `models/catalog.json` 中已有 `artifact_id`
 - **目标引擎与节点**：`llama-cpp`（跨三端）、`mlx-lm`（macOS Apple Silicon）、`vllm`（目录引擎 ID 为 `vllm`，Apple Silicon 专用版传 `--engine vllm-metal` 或手动补 `platforms: {"Darwin": ["metal"]}`）、`strata`（PolyStrata）；未指定节点时按硬件适配矩阵自动选择
-- **测评口径（默认）**：`zh-smoke` 门禁 + `zh-core` 主测、`reasoning_mode=off`、上下文 `8192`（Windows 8 GiB VRAM 混合模型可按需降为 `4096`）
+- **测评口径（默认）**：`zh-smoke` 门禁 + `zh-core` 主测、`reasoning_mode=on`、上下文 `8192`（Windows 8 GiB VRAM 混合模型可按需降为 `4096`）
 
 ## Phase 0：切分支与 HF → ModelScope 镜像优先入册（本机）
 

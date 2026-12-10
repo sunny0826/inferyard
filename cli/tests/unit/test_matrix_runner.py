@@ -96,6 +96,12 @@ def test_complete_run_smokes_each_pair_once_and_reports(tmp_path: Path) -> None:
     assert [params["bundles"][0] for _, params in trials.calls] == ["zh-smoke", "zh-core", "zh-core"]
     formal = trials.calls[1][1]
     assert formal["extra_args"] == ["-ctk", "q8_0"] and formal["reasoning_mode"] == "off"
+
+    default_plan = _plan()
+    default_plan.pop("reasoning_mode")
+    default_trials = FakeTrials()
+    code_def, _ = _run(write_json(tmp_path / "plan-default.json", default_plan), tmp_path / "out-default", _deps(default_trials))
+    assert code_def == 0 and default_trials.calls[1][1]["reasoning_mode"] == "on"
     first = summary["trials"][0]
     assert (first["passed"], first["total"]) == (100, 120)
     assert first["speed_metric"] == "decode_tokens_per_second"

@@ -109,7 +109,7 @@ def fresh_macos(selected, results):
     return current
 
 
-def resolve_max_tokens(bundle: dict, context_size: int, reasoning_mode: str = "off") -> int:
+def resolve_max_tokens(bundle: JSONRecord, context_size: int, reasoning_mode: str = "on") -> int:
     return resolve_bundle_max_tokens(bundle, context_size, explicit_max_tokens=None, resolved_mode=reasoning_mode)
 
 
@@ -274,7 +274,8 @@ def _resolve_selected_and_bundle(
 
 
 def _resolve_reasoning_mode(request: CommandRequest) -> str:
-    reasoning_mode = getattr(request, "reasoning_mode", None) or "off"
+    default_mode = "off" if request.benchmark_profile == "context-speed" else "on"
+    reasoning_mode = getattr(request, "reasoning_mode", None) or default_mode
     if reasoning_mode not in ("off", "on") or (request.benchmark_profile == "context-speed" and reasoning_mode == "on"):
         raise PreparationError("invalid_input")
     return reasoning_mode

@@ -57,7 +57,7 @@ def _windows_rtx5090_32g_128g() -> dict:
 def test_recommend_starter_macos_m5_pro_64g_picks_benchmarked_mlx_and_vllm():
     rec = recommend_starter(_darwin_m5_pro_64g())
     assert (rec["status"], rec["engine"], rec["model_id"], rec["reason"]) == ("recommended", "mlx-lm", "model-gemma4-31b-mlx-4bit", "benchmark_hardware_fit")
-    assert (rec["benchmark"]["passed"], rec["benchmark"]["total"], rec["benchmark"]["speed_tps"]) == (89, 120, 11.68)
+    assert (rec["benchmark"]["passed"], rec["benchmark"]["total"], rec["benchmark"]["speed_tps"]) == (101, 120, 13.94)
     assert "xcode_clt_missing" not in rec["notes"] and rec["polystrata_models"]
     assert [a["model_id"] for a in rec["alternatives"]] == ["model-gemma4-26b-a4b-mlx-4bit", "model-qwen4-35b-a3b-ud-iq4xs", "model-qwen3.5-9b-mlx-4bit"]
     rec_32g = recommend_starter({**_darwin_m5_pro_64g(), "memory_total_bytes": 32 * GIB, "memory_available_bytes": 24 * GIB})
@@ -123,7 +123,7 @@ def test_device_output_human_formats_vllm_metal_and_benchmark_metrics():
     vllm_alt = next(a for a in starter["alternatives"] if a["engine"] == "vllm")
     text = _render(hw, {**starter, **vllm_alt, "status": "recommended", "reason": "benchmark_hardware_fit"})
     assert "默认推荐：vllm-metal（GPU · Metal）· GPT-OSS-20B-MXFP4-Q8" in text
-    assert "zh-core 得分 81/120（67.5%），输出吞吐 80.5 tok/s" in text
+    assert "zh-core 得分 111/120（92.5%），输出吞吐 80.3 tok/s" in text
     assert "按硬件实测表现匹配推荐组合" in text
 
     win_hw = _windows_rtx4060_8g_16g()
@@ -135,6 +135,6 @@ def test_starter_catalog_includes_benchmarked_qwen4_models_with_safe_args():
     q4, q6 = fallback["model-qwen4-35b-a3b-q4km"], fallback["model-qwen4-35b-a3b-ud-q6kxl"]
     assert q4["recommended_args"] == q6["recommended_args"] == ["-fa", "on"]
     assert "--no-mmap" not in q4["recommended_args"] and "-ctk" not in q4["recommended_args"]
-    assert (q4["benchmark"]["passed"], q4["benchmark"]["speed_metric"], q4["benchmark"]["speed_tps"]) == (78, "decode_tps", 63.27)
-    assert (q6["benchmark"]["passed"], q6["benchmark"]["speed_tps"]) == (83, 53.51)
+    assert (q4["benchmark"]["passed"], q4["benchmark"]["speed_metric"], q4["benchmark"]["speed_tps"]) == (115, "decode_tps", 62.99)
+    assert (q6["benchmark"]["passed"], q6["benchmark"]["speed_tps"]) == (117, 51.69)
     assert q6["quality_rank"] > q4["quality_rank"]

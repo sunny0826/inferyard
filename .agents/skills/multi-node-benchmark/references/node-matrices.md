@@ -21,7 +21,7 @@
 
 ## 统一口径
 
-- 题集：`zh-smoke`(24) 作为计划里的 `smoke` 门禁，`zh-core`(120) 作为 `suite`；默认 `reasoning_mode=off`。
+- 题集：`zh-smoke`(24) 作为计划里的 `smoke` 门禁，`zh-core`(120) 作为 `suite`；默认 `reasoning_mode=on`。
 - 门禁写进计划的 `preflight`（全局值，组内可覆盖），例如 M-A / M-B 分成两个组，分别设 48 / 56 GiB。
 - 「速度下限」对应组内的 `min_speed_tps`，只标记 `below_speed_floor`，不中断批测。
 - 「Promote K=2 / Round 2」由协调者按第 1 轮 summary 生成新计划，见 SKILL.md。

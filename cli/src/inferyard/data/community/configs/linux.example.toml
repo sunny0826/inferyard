@@ -31,7 +31,7 @@ path = "../bundles/REPLACE_SELECTED_BUNDLE.json"
 version = "REPLACE_BUNDLE_VERSION"
 [generation]
 max_tokens = 512
-reasoning_mode = "off"
+reasoning_mode = "on"
 seed = 42
 seed_support = "unknown"
 temperature = 0.7

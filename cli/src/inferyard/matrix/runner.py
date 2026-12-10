@@ -125,16 +125,15 @@ def _open_output(plan: dict, out: Path) -> dict:
     return state
 
 
-def _params(plan: dict, trial: Trial, suite: str) -> dict:
-    params = {
+def _params(plan: JSONRecord, trial: Trial, suite: str) -> JSONRecord:
+    params: JSONRecord = {
         "model_path": trial.model["path"], "model_name": trial.model["name"],
         "engine_path": trial.engine["path"], "engine_name": trial.engine["name"],
         "bundles": [suite], "context_size": trial.context_size,
     }
     if trial.engine.get("family"):
         params["engine_family"] = trial.engine["family"]
-    if plan.get("reasoning_mode"):
-        params["reasoning_mode"] = plan["reasoning_mode"]
+    params["reasoning_mode"] = plan.get("reasoning_mode") or "on"
     if trial.gpu_layers is not None:
         params["gpu_layers"] = trial.gpu_layers
     if trial.extra_args:

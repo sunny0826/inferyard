@@ -85,6 +85,7 @@ def test_pending_and_plan_matrix_produces_valid_matrix_plan(tmp_path: Path) -> N
     plan = bundle["matrix_plan"]
     Draft202012Validator(export_schema("matrix_plan")).validate(plan)
     assert plan["node"] == "win-rtx5090"
+    assert plan["reasoning_mode"] == "on"
     assert bundle["planned_download_bytes"] <= 40 * GIB
     assert len(plan["groups"]) >= 1
 
@@ -102,6 +103,9 @@ def test_import_evidence_promotes_l1_and_rejects_unranked(tmp_path: Path) -> Non
     clean_cat = json.loads((Path(__file__).resolve().parents[3] / "models" / "catalog.json").read_text(encoding="utf-8"))
     (models_dir / "catalog.json").write_text(json.dumps(clean_cat, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    (tmp_path / "matrix-plan.json").write_text(
+        json.dumps({"reasoning_mode": "on"}), encoding="utf-8",
+    )
     summary_path = tmp_path / "matrix-summary.json"
     summary_path.write_text(
         json.dumps({
@@ -163,6 +167,7 @@ def test_import_evidence_promotes_l1_and_rejects_unranked(tmp_path: Path) -> Non
     assert promoted["curation_tier"] == "verified"
     assert promoted["evidence"][0]["passed"] == 102
     assert promoted["evidence"][0]["speed_tps"] == 94.5
+    assert promoted["evidence"][0]["reasoning_mode"] == "on"
     assert promoted["evidence"][0]["speed_metric"] == "decode_tps"
     assert promoted["evidence"][0]["peak_mem_bytes"] == 8 * (1 << 30)
 
