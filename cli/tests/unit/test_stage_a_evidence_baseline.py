@@ -29,7 +29,7 @@ from inferyard.reporting.studio_report import read_studio_report, write_studio_r
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _VALID_CONFIG_TOML = Path(__file__).resolve().parents[1] / "fixtures" / "config" / "valid.toml"
-_STUDIO_PARTIAL_RUN_FIXTURE = _REPO_ROOT / "studio" / "internal" / "evidence" / "testdata" / "run"
+_STUDIO_PARTIAL_RUN_FIXTURE = _REPO_ROOT / "internal" / "evidence" / "testdata" / "run"
 _STUDIO_REPORT_FIXTURE = (
     _REPO_ROOT / "studio" / "internal" / "inferyard" / "testdata" / "studio-report.json"
 )

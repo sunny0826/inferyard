@@ -188,11 +188,14 @@ func TestW1b1ReportingCLICrossLanguageParity(t *testing.T) {
 			{"verify", "--path", sealedA, "--source-run", sealedB},
 			{"verify", "--path", sealedA, "--source-root", "/old=/new"},
 		} {
-			gCode, _, _ := runCLI(t, root, env, goBin, badVerify...)
+			gCode, gOut, _ := runCLI(t, root, env, goBin, badVerify...)
 			pExe, pArgs := pythonCLIArgs(root, badVerify...)
-			pCode, _, _ := runCLI(t, root, env, pExe, pArgs...)
+			pCode, pOut, _ := runCLI(t, root, env, pExe, pArgs...)
 			if gCode != 2 || pCode != 2 {
 				t.Errorf("%v codes: go=%d py=%d, want 2", badVerify, gCode, pCode)
+			}
+			if canonicalizeJSON(t, "go bad verify", gOut) != canonicalizeJSON(t, "py bad verify", pOut) {
+				t.Errorf("%v JSON envelope mismatch:\nGO: %s\nPY: %s", badVerify, gOut, pOut)
 			}
 		}
 	})

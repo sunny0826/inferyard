@@ -77,6 +77,12 @@ func dispatchVerify(target, sourceRun string, remaps [][2]string) int {
 	if has("studio.json") {
 		return handleContractOrIOError("verify", evidence.NewEvidenceError("studio_report_not_verifiable"))
 	}
+	if sourceRun != "" {
+		return emitBlocked("verify", "verify.source_run", "only public artifacts accept source run")
+	}
+	if len(remaps) > 0 {
+		return emitBlocked("verify", "verify.source_root", "only comparison/engine-comparison accept source roots")
+	}
 	if has("rescore.json") {
 		details, vErr := reporting.VerifyRescore(target, sourceRun, remaps)
 		if vErr != nil {
@@ -98,9 +104,6 @@ func dispatchVerify(target, sourceRun string, remaps [][2]string) int {
 		return handleContractOrIOError("verify", invErr)
 	}
 	if isRun {
-		if sourceRun != "" || len(remaps) > 0 {
-			return emitBlocked("verify", "source_run", "source overrides are not supported for run verification")
-		}
 		res, vErr := analysis.VerifyRun(target)
 		if vErr != nil {
 			return handleContractOrIOError("verify", vErr)
