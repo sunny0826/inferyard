@@ -171,6 +171,7 @@
   "models.catalog.hf_only_tooltip": "暂无 ModelScope 镜像，将直接从 Hugging Face 下载。",
   "models.catalog.community.heading": "社区实测",
   "models.catalog.community.open_board": "查看完整榜单",
+  "models.catalog.community.empty": "暂无该模型的社区实测数据。",
   "models.catalog.community.samples": "{samples} 条实测 · {contributors} 位贡献者",
   "models.catalog.community.reasoning_tag": "推理：{mode}"
 }
