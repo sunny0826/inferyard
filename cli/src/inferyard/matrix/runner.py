@@ -109,32 +109,32 @@ def output_running(out: Path) -> bool:
     return False
 
 
-def _open_output(plan: dict, out: Path) -> dict:
+def _open_output(plan: JSONRecord, out: Path) -> _MatrixState:
     """Freeze the plan on first use; a later call must pass the identical plan to resume."""
+    effective_plan: JSONRecord = {**plan, "reasoning_mode": plan.get("reasoning_mode") or "on"}
     frozen = out / "matrix-plan.json"
     if frozen.is_file():
-        if _canonical(json.loads(frozen.read_text(encoding="utf-8"))) != _canonical(plan):
+        if _canonical(json.loads(frozen.read_text(encoding="utf-8"))) != _canonical(effective_plan):
             raise MatrixBlocked("matrix_plan_mismatch")
         return json.loads((out / "state.json").read_text(encoding="utf-8"))
     if out.exists() and any(entry.name not in PRIVATE_ENTRIES for entry in out.iterdir()):
         raise MatrixBlocked("output_not_empty")
     out.mkdir(parents=True, exist_ok=True)
-    _write_json(frozen, plan)
-    state = {"started_at": _now(), "trials": {}, "smoke": {}}
+    _write_json(frozen, effective_plan)
+    state: _MatrixState = {"started_at": _now(), "trials": {}, "smoke": {}}
     _write_json(out / "state.json", state)
     return state
 
 
-def _params(plan: dict, trial: Trial, suite: str) -> dict:
-    params = {
+def _params(plan: JSONRecord, trial: Trial, suite: str) -> JSONRecord:
+    params: JSONRecord = {
         "model_path": trial.model["path"], "model_name": trial.model["name"],
         "engine_path": trial.engine["path"], "engine_name": trial.engine["name"],
         "bundles": [suite], "context_size": trial.context_size,
     }
     if trial.engine.get("family"):
         params["engine_family"] = trial.engine["family"]
-    if plan.get("reasoning_mode"):
-        params["reasoning_mode"] = plan["reasoning_mode"]
+    params["reasoning_mode"] = plan.get("reasoning_mode") or "on"
     if trial.gpu_layers is not None:
         params["gpu_layers"] = trial.gpu_layers
     if trial.extra_args:
@@ -238,10 +238,18 @@ async def _run_trial(
         record["speed_metric"], record["below_speed_floor"] = _speed(trial, outcome.metrics)
 
 
-def _summary(plan, state, records, status, blocked_reason, studio_report) -> dict:
+def _summary(
+    plan: JSONRecord,
+    state: _MatrixState,
+    records: list[JSONRecord],
+    status: str,
+    blocked_reason: str | None,
+    studio_report: str | None,
+) -> JSONRecord:
     summary = {
         "schema_version": SCHEMA_VERSION, "run_id": plan["run_id"], "node": plan["node"],
-        "platform": platform.system().lower(), "inferyard_version": __version__, "status": status,
+        "platform": platform.system().lower(), "inferyard_version": __version__,
+        "reasoning_mode": plan.get("reasoning_mode") or "on", "status": status,
         "blocked_reason": blocked_reason, "studio_report": studio_report,
         "started_at": state["started_at"], "finished_at": _now(),
         "smoke": list(state["smoke"].values()), "trials": records,

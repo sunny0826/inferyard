@@ -80,9 +80,9 @@ func NormalizeFontSize(raw string) string { return normalizeSettingEnum(raw, Fon
 func (s *Service) FontSize() string       { return NormalizeFontSize(s.userSettings().FontSize) }
 
 func ParseReasoningMode(raw string) (string, bool) {
-	return parseSettingEnum(raw, ReasoningModeOff, false, ReasoningModeOn)
+	return parseSettingEnum(raw, ReasoningModeOn, false, ReasoningModeOff)
 }
-func NormalizeReasoningMode(raw string) string { return normalizeSettingEnum(raw, ReasoningModeOff, ParseReasoningMode) }
+func NormalizeReasoningMode(raw string) string { return normalizeSettingEnum(raw, ReasoningModeOn, ParseReasoningMode) }
 func (s *Service) ReasoningMode() string       { return NormalizeReasoningMode(s.userSettings().ReasoningMode) }
 
 func ParseDownloadSource(raw string) (string, bool) {
@@ -132,7 +132,7 @@ func patchStringEnum(raw json.RawMessage, dst *string, def string, parse func(st
 	return nil
 }
 
-func (s *Service) applySettingsPatchExtra(u *UserSettings, key string, raw json.RawMessage) (bool, *ApiError) {
+func applySettingsEnumPatch(u *UserSettings, key string, raw json.RawMessage) (bool, *ApiError) {
 	switch key {
 	case "download_source":
 		return true, patchStringEnum(raw, &u.DownloadSource, DownloadSourceModelScope, ParseDownloadSource)
@@ -145,22 +145,36 @@ func (s *Service) applySettingsPatchExtra(u *UserSettings, key string, raw json.
 	case "language":
 		return true, patchStringEnum(raw, &u.Language, LanguageSystem, l10n.ParseLanguageSetting)
 	case "reasoning_mode":
-		return true, patchStringEnum(raw, &u.ReasoningMode, ReasoningModeOff, ParseReasoningMode)
+		return true, patchStringEnum(raw, &u.ReasoningMode, ReasoningModeOn, ParseReasoningMode)
+	default:
+		return false, nil
+	}
+}
+
+func patchDownloadProxy(u *UserSettings, raw json.RawMessage) *ApiError {
+	var proxy *string
+	if json.Unmarshal(raw, &proxy) != nil {
+		return Err("invalid_request")
+	}
+	if proxy == nil || strings.TrimSpace(*proxy) == "" {
+		u.DownloadProxy = nil
+		return nil
+	}
+	trimmed := strings.TrimRight(strings.TrimSpace(*proxy), "/")
+	if !ValidateDownloadProxy(trimmed) {
+		return Err("invalid_request")
+	}
+	u.DownloadProxy = &trimmed
+	return nil
+}
+
+func (s *Service) applySettingsPatchExtra(u *UserSettings, key string, raw json.RawMessage) (bool, *ApiError) {
+	if handled, err := applySettingsEnumPatch(u, key, raw); handled {
+		return true, err
+	}
+	switch key {
 	case "download_proxy":
-		var proxy *string
-		if json.Unmarshal(raw, &proxy) != nil {
-			return true, Err("invalid_request")
-		}
-		if proxy == nil || strings.TrimSpace(*proxy) == "" {
-			u.DownloadProxy = nil
-			return true, nil
-		}
-		trimmed := strings.TrimRight(strings.TrimSpace(*proxy), "/")
-		if !ValidateDownloadProxy(trimmed) {
-			return true, Err("invalid_request")
-		}
-		u.DownloadProxy = &trimmed
-		return true, nil
+		return true, patchDownloadProxy(u, raw)
 	case "minimize_to_tray":
 		var enabled *bool
 		if json.Unmarshal(raw, &enabled) != nil {

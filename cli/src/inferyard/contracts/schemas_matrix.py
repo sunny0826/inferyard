@@ -94,6 +94,7 @@ MATRIX_SUMMARY = obj(
         "node": LABEL,
         "platform": LABEL,
         "inferyard_version": LABEL,
+        "reasoning_mode": enum("off", "on"),
         "status": enum("complete", "partial", "blocked"),
         "blocked_reason": nullable(LABEL),
         "studio_report": nullable(LABEL),
@@ -101,5 +102,18 @@ MATRIX_SUMMARY = obj(
         "finished_at": LABEL,
         "smoke": array(MATRIX_SMOKE),
         "trials": array(MATRIX_TRIAL),
-    }
+    },
+    [
+        "run_id",
+        "node",
+        "platform",
+        "inferyard_version",
+        "status",
+        "blocked_reason",
+        "studio_report",
+        "started_at",
+        "finished_at",
+        "smoke",
+        "trials",
+    ],
 )

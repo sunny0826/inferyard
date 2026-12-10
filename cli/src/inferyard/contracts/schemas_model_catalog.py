@@ -182,6 +182,7 @@ EVIDENCE_ENTRY = obj(
         "engine": enum("llama-cpp", "mlx-lm", "vllm", "omlx", "ninfer", "strata", "strata-poly"),
         "backends": array(enum("metal", "cuda", "hip", "cpu"), minimum=1),
         "suite": LABEL,
+        "reasoning_mode": enum("off", "on"),
         "bundle_version": LABEL,
         "scorer_version": LABEL,
         "passed": nullable(NAT),

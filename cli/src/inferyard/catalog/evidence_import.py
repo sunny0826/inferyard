@@ -47,6 +47,7 @@ _EVIDENCE_VALIDATOR = Draft202012Validator(MODEL_EVIDENCE)
 @dataclass(frozen=True)
 class _ReportMeta:
     suite: str
+    reasoning_mode: str
     bundle_version: str
     scorer_version: str
     run_id: str
@@ -245,6 +246,20 @@ def _read_run_inputs_meta(run_path_raw: JSONValue, base_dir: Path) -> JSONRecord
     return {"config": cfg, "bundle": bnd}
 
 
+def _normalize_reasoning_mode(*candidates: JSONValue) -> str:
+    return next((t for raw in candidates if (t := str(raw or "").strip().lower()) in ("off", "on")), "")
+
+
+def _read_plan_reasoning_mode(base_dir: Path) -> str:
+    plan_file = base_dir / "matrix-plan.json"
+    if not plan_file.is_file():
+        return ""
+    try:
+        return _normalize_reasoning_mode(_as_dict(json.loads(plan_file.read_text(encoding="utf-8"))).get("reasoning_mode"))
+    except (OSError, ValueError):
+        return ""
+
+
 def _trial_companion_context(trial: JSONRecord, meta: _ReportMeta) -> tuple[JSONRecord, JSONRecord]:
     run_path = _first_str(trial.get("run_path"))
     run_view = meta.companion_runs.get(run_path, {})
@@ -252,7 +267,7 @@ def _trial_companion_context(trial: JSONRecord, meta: _ReportMeta) -> tuple[JSON
         resolved = _resolve_companion_path(run_path, meta.base_dir)
         if resolved is not None:
             run_view = meta.companion_runs.get(str(resolved.resolve()), {})
-    inputs_doc = _read_run_inputs_meta(trial.get("run_path"), meta.base_dir) if not run_view else {}
+    inputs_doc = _read_run_inputs_meta(trial.get("run_path"), meta.base_dir) if (not run_view or not meta.reasoning_mode) else {}
     return run_view, inputs_doc
 
 
@@ -310,10 +325,16 @@ def _extract_matrix_trial(
         return None, {"artifact_id": tid, "reason": "missing_backend"}
     if suite is None:
         return None, {"artifact_id": tid, "reason": "unsupported_suite"}
+    reasoning_mode = _normalize_reasoning_mode(
+        trial.get("reasoning_mode"),
+        meta.reasoning_mode,
+        _as_dict(_as_dict(inputs_doc.get("config")).get("generation")).get("reasoning_mode"),
+    )
     fields: JSONRecord = {
         "engine": engine,
         "backends": [backend],
         "suite": suite,
+        **({"reasoning_mode": reasoning_mode} if reasoning_mode else {}),
         "bundle_version": bundle_ver,
         "scorer_version": scorer_ver,
         "speed_metric": speed_metric,
@@ -329,6 +350,7 @@ def _extract_matrix_trials(
 ) -> tuple[list[JSONRecord], list[JSONRecord]]:
     meta = _ReportMeta(
         suite=_first_str(report.get("suite")),
+        reasoning_mode=_normalize_reasoning_mode(report.get("reasoning_mode"), _read_plan_reasoning_mode(base_dir)),
         bundle_version=_first_str(report.get("bundle_version")),
         scorer_version=_first_str(report.get("scorer_version")),
         run_id=str(report.get("run_id") or ""),
@@ -380,10 +402,16 @@ def _extract_studio_run(
         SCORER_VERSION,
     )
     machine = _as_dict(profile.get("machine"))
+    inputs_doc = _read_run_inputs_meta(source.get("path"), base_dir)
+    reasoning_mode = _normalize_reasoning_mode(
+        facets.get("reasoning_mode"),
+        _as_dict(_as_dict(inputs_doc.get("config")).get("generation")).get("reasoning_mode"),
+    )
     fields: JSONRecord = {
         "engine": engine,
         "backends": [backend],
         "suite": suite,
+        **({"reasoning_mode": reasoning_mode} if reasoning_mode else {}),
         "bundle_version": bundle_ver,
         "scorer_version": scorer_ver,
         "speed_metric": speed_metric,

@@ -362,3 +362,110 @@ def test_mlx_backend_propagates_original_value_error_when_mlx_vlm_absent(monkeyp
 
     with pytest.raises(ValueError, match="Model type qwen4_moe not supported"):
         formal.MLXBackend(model_dir, 2048)
+
+
+def test_thinking_splitter_handles_qwen_gemma_chunk_boundaries_and_truncation():
+    # Qwen3.6/3.8/4: prompt already ends with <think>\n
+    sp = formal._ThinkingSplitter("<think>", "</think>", initial_reasoning=True)
+    parts = (
+        sp.feed("step 1") + sp.feed("</th") + sp.feed("ink>\n\n42") + sp.flush()
+    )
+    assert "".join(t for c, t in parts if c == "reasoning") == "step 1"
+    assert "".join(t for c, t in parts if c == "content") == "42"
+
+    # Gemma-4: <|channel>thought ... <channel|> split across chunks
+    sp_gemma = formal._ThinkingSplitter("<|channel>thought", "<channel|>", initial_reasoning=False)
+    parts = (
+        sp_gemma.feed("<|channel>")
+        + sp_gemma.feed("thought\nplan")
+        + sp_gemma.feed("<chan")
+        + sp_gemma.feed("nel|>\nanswer")
+        + sp_gemma.flush()
+    )
+    assert "".join(t for c, t in parts if c == "reasoning") == "\nplan"
+    assert "".join(t for c, t in parts if c == "content") == "answer"
+
+    # Truncated mid-thinking stays in reasoning channel
+    sp_trunc = formal._ThinkingSplitter("<think>", "</think>", initial_reasoning=True)
+    parts = sp_trunc.feed("still thinking</thi") + sp_trunc.flush()
+    assert "".join(t for c, t in parts if c == "reasoning") == "still thinking</thi"
+    assert "".join(t for c, t in parts if c == "content") == ""
+
+    # Thinking off / normal answer not touched even if later mentioning <think>
+    sp_plain = formal._ThinkingSplitter("<think>", "</think>", initial_reasoning=False)
+    parts = sp_plain.feed("Use <think> tag.") + sp_plain.flush()
+    assert "".join(t for c, t in parts if c == "reasoning") == ""
+    assert "".join(t for c, t in parts if c == "content") == "Use <think> tag."
+
+
+def test_formal_server_splits_reasoning_content_for_stream_and_nonstream():
+    def produce(_prompt, _tokens):
+        yield response("plan ", finish=None, count=1)
+        yield response("hard</th", finish=None, count=2)
+        yield response("ink>\n\n42", finish="stop", count=3)
+
+    backend = SyntheticBackend(produce=produce)
+    backend.thinking_spec = lambda _prompt: ("<think>", "</think>", True)
+    with server(backend) as inst:
+        status, raw = request(inst, "POST", "/v1/chat/completions", payload(stream=False))
+        assert status == 200
+        doc = json.loads(raw)
+        msg = doc["choices"][0]["message"]
+        assert msg["reasoning_content"] == "plan hard"
+        assert msg["content"] == "42"
+
+        status, raw = request(inst, "POST", "/v1/chat/completions", payload(stream=True))
+        assert status == 200
+        reasoning, content = [], []
+        for line in raw.decode().splitlines():
+            if not line.startswith("data: ") or line == "data: [DONE]":
+                continue
+            chunk = json.loads(line[6:])
+            if chunk["choices"]:
+                delta = chunk["choices"][0]["delta"]
+                if "reasoning_content" in delta:
+                    reasoning.append(delta["reasoning_content"])
+                if "content" in delta:
+                    content.append(delta["content"])
+        assert "".join(reasoning) == "plan hard"
+        assert "".join(content) == "42"
+
+
+def test_thinking_spec_requires_trailing_start_tag_and_ignores_user_mentions():
+    def _spec(tags, decoded_tail):
+        backend = formal.MLXBackend.__new__(formal.MLXBackend)
+        backend._thinking = tags
+        backend.tokenizer = SimpleNamespace(decode=lambda _ids, **_kw: decoded_tail)
+        return backend.thinking_spec([1, 2, 3])
+
+    assert _spec(("<think>", "</think>"), "<|im_start|>assistant\n<think>\n") == ("<think>", "</think>", True)
+    assert _spec(("<think>", "</think>"), "What is <think>?<|im_end|>\n<|im_start|>assistant\n") == ("<think>", "</think>", False)
+    assert _spec(("<|channel>thought", "<channel|>"), "<|turn>model\n<|channel>thought\n") == ("<|channel>thought", "<channel|>", True)
+    assert _spec(("<|channel>thought", "<channel|>"), "<|turn>model\n<|channel>thought\n<channel|>") == ("<|channel>thought", "<channel|>", False)
+
+    def produce(_prompt, _tokens):
+        yield response("A tag.", finish="stop", count=2)
+
+    backend = SyntheticBackend(produce=produce)
+    backend._thinking = ("<think>", "</think>")
+    backend.tokenizer = SimpleNamespace(decode=lambda _ids, **_kw: "What is <think>?<|im_end|>\n<|im_start|>assistant\n")
+    backend.prepare_prompt = lambda _prompt, _tokens, **_kw: [1, 2, 3]
+    backend.thinking_spec = lambda prompt: formal.MLXBackend.thinking_spec(backend, prompt)
+    with server(backend) as inst:
+        status, raw = request(inst, "POST", "/v1/chat/completions", payload(stream=False))
+        assert status == 200
+        msg = json.loads(raw)["choices"][0]["message"]
+        assert msg["content"] == "A tag."
+        assert not msg.get("reasoning_content")
+
+        status, raw = request(inst, "POST", "/v1/chat/completions", payload(stream=True))
+        assert status == 200
+        reasoning, content = [], []
+        for line in raw.decode().splitlines():
+            if not line.startswith("data: ") or line == "data: [DONE]":
+                continue
+            delta = json.loads(line[6:])["choices"][0]["delta"] if json.loads(line[6:])["choices"] else {}
+            reasoning.append(delta.get("reasoning_content", ""))
+            content.append(delta.get("content", ""))
+        assert "".join(reasoning) == ""
+        assert "".join(content) == "A tag."

@@ -89,7 +89,7 @@ func TestSweepRunnerUserCancelDuringLastStopIsCancelled(t *testing.T) {
 
 func TestSweepHelpersFreezeAndRedact(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
-	if mode, _ := env.s.resolveSweepReasoning(""); mode != ReasoningModeOff {
+	if mode, _ := env.s.resolveSweepReasoning(""); mode != ReasoningModeOn {
 		t.Fatalf("empty reasoning froze as %q", mode)
 	}
 	for _, tc := range []struct{ a, b, want string }{

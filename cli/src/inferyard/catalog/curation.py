@@ -43,7 +43,7 @@ class MatrixPlanOptions:
     suite: str = "zh-core"
     smoke_suite: str = "zh-smoke"
     smoke_min_pass_rate: float = 0.6
-    reasoning_mode: str = "off"
+    reasoning_mode: str = "on"
     run_id: str | None = None
     expected_version: str | None = None
     disk_budget_bytes: int | None = None

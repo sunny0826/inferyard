@@ -221,8 +221,8 @@
             "zh-Hans": "Gemma-4-31B-4bit（MLX 目录模型）"
           },
           "summary": {
-            "en": "4-bit MLX Gemma-4-31B achieving top zh-core-v3 accuracy (89/120) within 17 GiB RSS.",
-            "zh-Hans": "4 位 MLX Gemma-4-31B，在 17 GiB 内存内取得 zh-core-v3 最高分（89/120）。"
+            "en": "4-bit MLX Gemma-4-31B achieving 101/120 on zh-core-v3 (thinking mode on) within 17 GiB RSS.",
+            "zh-Hans": "4 位 MLX Gemma-4-31B，开启思考模式在 17 GiB 内存内取得 zh-core-v3 101/120。"
           },
           "format": "directory",
           "quantization": "4-bit",
@@ -294,8 +294,8 @@
             "zh-Hans": "Gemma-4-26B-A4B-4bit（MLX 目录模型）"
           },
           "summary": {
-            "en": "4-bit MLX 26B-A4B MoE delivering 84/120 on zh-core-v3 at 65.1 tok/s within 14 GiB RSS.",
-            "zh-Hans": "4 位 MLX 26B-A4B MoE，在 14 GiB 内存内实现 zh-core-v3 84/120 与 65.1 tok/s 输出吞吐。"
+            "en": "4-bit MLX 26B-A4B MoE delivering 87/120 on zh-core-v3 (thinking mode on) at 76.6 tok/s within 14 GiB RSS.",
+            "zh-Hans": "4 位 MLX 26B-A4B MoE，开启思考模式在 14 GiB 内存内实现 zh-core-v3 87/120 与 76.6 tok/s 输出吞吐。"
           },
           "format": "directory",
           "quantization": "4-bit",
@@ -1217,8 +1217,8 @@
             "zh-Hans": "Qwen3.8-27B-6bit（MLX 目录模型）"
           },
           "summary": {
-            "en": "6-bit MLX Qwen3.8-27B reaching 82/120 on zh-core-v3 for 32 GiB+ Apple Silicon.",
-            "zh-Hans": "6 位 MLX Qwen3.8-27B，面向 32 GiB+ Apple Silicon，zh-core-v3 得分 82/120。"
+            "en": "6-bit MLX Qwen3.8-27B reaching 115/120 on zh-core-v3 (thinking mode on) for 32 GiB+ Apple Silicon.",
+            "zh-Hans": "6 位 MLX Qwen3.8-27B，面向 32 GiB+ Apple Silicon，开启思考模式 zh-core-v3 得分 115/120。"
           },
           "format": "directory",
           "quantization": "6-bit",

@@ -96,6 +96,12 @@ def test_complete_run_smokes_each_pair_once_and_reports(tmp_path: Path) -> None:
     assert [params["bundles"][0] for _, params in trials.calls] == ["zh-smoke", "zh-core", "zh-core"]
     formal = trials.calls[1][1]
     assert formal["extra_args"] == ["-ctk", "q8_0"] and formal["reasoning_mode"] == "off"
+
+    default_plan = _plan()
+    default_plan.pop("reasoning_mode")
+    default_trials = FakeTrials()
+    code_def, _ = _run(write_json(tmp_path / "plan-default.json", default_plan), tmp_path / "out-default", _deps(default_trials))
+    assert code_def == 0 and default_trials.calls[1][1]["reasoning_mode"] == "on"
     first = summary["trials"][0]
     assert (first["passed"], first["total"]) == (100, 120)
     assert first["speed_metric"] == "decode_tokens_per_second"
@@ -261,3 +267,22 @@ def test_output_lock_rejects_a_concurrent_run(tmp_path: Path) -> None:
         os.close(first)
     os.close(acquire_output_lock(out))
     assert _run(write_json(tmp_path / "plan.json", _plan()), out, _deps(FakeTrials()))[0] == 0
+
+
+def test_matrix_plan_freezes_default_reasoning_mode_and_blocks_legacy_resume(tmp_path: Path) -> None:
+    plan_no_mode = _plan()
+    plan_no_mode.pop("reasoning_mode")
+    plan_path = write_json(tmp_path / "plan.json", plan_no_mode)
+
+    out = tmp_path / "out"
+    code, summary = _run(plan_path, out, _deps(FakeTrials()))
+    assert code == 0 and summary["reasoning_mode"] == "on"
+    frozen = json.loads((out / "matrix-plan.json").read_text(encoding="utf-8"))
+    assert frozen["reasoning_mode"] == "on"
+    assert _run(plan_path, out, _deps(FakeTrials()))[0] == 0
+
+    legacy_out = tmp_path / "legacy-out"
+    write_json(legacy_out / "matrix-plan.json", plan_no_mode)
+    write_json(legacy_out / "state.json", {"started_at": "2026-01-01T00:00:00+00:00", "trials": {}, "smoke": {}})
+    with pytest.raises(MatrixBlocked, match="matrix_plan_mismatch"):
+        _run(plan_path, legacy_out, _deps(FakeTrials()))

@@ -401,7 +401,7 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	if strings.TrimSpace(req.ReuseServiceID) == "" {
 		backend = DetectEngineBackend(EngineBackendQuery{Family: family, EnginePath: enginePath, Name: engineName, Platform: strings.TrimSpace(snap.Record.Platform)})
 	}
-	mode := cmp.Or(strings.TrimSpace(req.ReasoningMode), strings.TrimSpace(s.userSettings().ReasoningMode))
+	mode := cmp.Or(strings.TrimSpace(req.ReasoningMode), s.ReasoningMode())
 	setOptionalParams(params, map[string]string{
 		"engine_family": family, "backend": backend, "installation": installation, "runtime_receipt": receipt,
 		"reasoning_mode": mode, "reuse_service_id": strings.TrimSpace(req.ReuseServiceID),

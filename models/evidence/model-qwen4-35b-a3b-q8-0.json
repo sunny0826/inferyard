@@ -19,7 +19,8 @@
       "total": 120,
       "pass_rate": 0.7,
       "speed_tps": 49.39,
-      "measured_at": "2026-12-08T11:01:04.863433+00:00"
+      "measured_at": "2026-12-08T11:01:04.863433+00:00",
+      "reasoning_mode": "off"
     }
   ]
 }

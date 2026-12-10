@@ -178,6 +178,140 @@ func value(flags map[string][]string, name string) string {
 	return ""
 }
 
+func (s *Service) wizardPrepareConfigCreateArgs(args []string, flags map[string][]string, q WizardRequest) ([]string, *ApiError) {
+	if q.EngineName != "" {
+		var err *ApiError
+		if args, err = s.candidateEngineArgs(args, q.EngineName, runtime.GOOS); err != nil {
+			return nil, err
+		}
+	}
+	if q.PreflightPath != "" {
+		args = resourceArg(args, "--preflight", q.PreflightPath)
+	}
+	if value(flags, "--results") == "" {
+		if res := s.resultsRoot(s.userSettings()); res != nil {
+			args = resourceArg(args, "--results", *res)
+		}
+	}
+	if value(flags, "--reasoning-mode") == "" {
+		args = resourceArg(args, "--reasoning-mode", s.ReasoningMode())
+	}
+	return args, nil
+}
+
+func (s *Service) wizardDispatchTask(args []string, flags map[string][]string) (WizardResult, bool, *ApiError) {
+	result := WizardResult{Tasks: []RunTask{}}
+	if args[0] == "run" {
+		tasks, err := s.StartRuns(StartRunsRequest{ConfigPaths: []string{value(flags, "--config")}, AllowSingleBundle: ptr(true)})
+		result.Tasks, result.Status = tasks, inferyard.Complete
+		return result, true, err
+	}
+	if args[0] != "resume" {
+		return result, false, nil
+	}
+	req := ResumeRunRequest{FromRun: value(flags, "--from-run")}
+	if endpoint := value(flags, "--endpoint-url"); endpoint != "" {
+		pid, err := strconv.ParseInt(value(flags, "--server-pid"), 10, 64)
+		if err != nil {
+			return result, true, Err("invalid_request")
+		}
+		req.EndpointUrl, req.ServerPid = &endpoint, &pid
+	}
+	task, err := s.Resume(req)
+	if err == nil {
+		result.Tasks = append(result.Tasks, task)
+	}
+	result.Status = inferyard.Complete
+	return result, true, err
+}
+
+func wizardPrepareOutputPath(cmd, out string) *ApiError {
+	if out == "" {
+		return nil
+	}
+	if !filepath.IsAbs(out) {
+		return Err("invalid_request")
+	}
+	if cmd == "init" {
+		if !canInitWorkspaceDir(out) {
+			return Conflict("output_exists")
+		}
+	} else if _, err := os.Lstat(out); !os.IsNotExist(err) {
+		return Conflict("output_exists")
+	}
+	if os.MkdirAll(filepath.Dir(out), 0700) != nil {
+		return Err("internal_error")
+	}
+	return nil
+}
+
+func (s *Service) wizardAppendDeviceCheckArgs(args []string, flags map[string][]string, u UserSettings) ([]string, *ApiError) {
+	if value(flags, "--models-root") == "" {
+		models := s.modelsRoot(u)
+		if models == nil {
+			return nil, Conflict("settings_incomplete")
+		}
+		args = append(args, "--models-root", *models)
+	}
+	if flags["--json"] == nil {
+		args = append(args, "--json")
+	}
+	return args, nil
+}
+
+func (s *Service) wizardFinalizeSuccess(cmd string, flags map[string][]string) *ApiError {
+	if cmd == "init" && s.paths == nil {
+		root := value(flags, "--out")
+		if root == "" {
+			return Err("invalid_request")
+		}
+		workspace, _ := json.Marshal(root)
+		if _, err := s.UpdateSettings(map[string]json.RawMessage{"workspace_root": workspace}); err != nil {
+			return err
+		}
+	}
+	if cmd == "report" {
+		report, err := s.reportSummary(value(flags, "--out"))
+		if err != nil {
+			return Err("internal_error")
+		}
+		s.Bus.Publish("report.created", map[string]any{"report": report})
+	}
+	s.Bus.Publish("sync.reset", map[string]string{"reason": "workspace_changed"})
+	return nil
+}
+
+func wizardParseLimitations(stdout []byte) []string {
+	parsed, err := inferyard.Parse(stdout)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, reason := range parsed.Limitations {
+		if fixedReason.MatchString(reason) {
+			out = append(out, reason)
+		}
+	}
+	return out
+}
+
+func (s *Service) wizardPrepareCLIArgs(args []string, flags map[string][]string, q WizardRequest) ([]string, *ApiError) {
+	if s.paths != nil && args[0] == "init" && value(flags, "--out") != s.paths.Workspace {
+		return nil, Conflict("paths_bound")
+	}
+	if args[0] == "device-check" && q.ModelName != "" {
+		path, err := s.resourcePath(q.ModelName, false)
+		if err != nil {
+			return nil, err
+		}
+		args, flags["--model"] = resourceArg(args, "--model", path), []string{path}
+	}
+	if len(args) > 1 && args[0] == "config" && args[1] == "create" {
+		return s.wizardPrepareConfigCreateArgs(args, flags, q)
+	}
+	return args, nil
+}
+
 func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardResult, *ApiError) {
 	result := WizardResult{Tasks: []RunTask{}}
 	s.mu.Lock()
@@ -190,86 +324,23 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 	if e != nil {
 		return result, e
 	}
-	if s.paths != nil && args[0] == "init" && value(flags, "--out") != s.paths.Workspace {
-		return result, Conflict("paths_bound")
+	if args, e = s.wizardPrepareCLIArgs(args, flags, q); e != nil {
+		return result, e
 	}
-	if args[0] == "device-check" && q.ModelName != "" {
-		path, err := s.resourcePath(q.ModelName, false)
-		if err != nil {
-			return result, err
-		}
-		args, flags["--model"] = resourceArg(args, "--model", path), []string{path}
-	}
-	if len(args) > 1 && args[0] == "config" && args[1] == "create" {
-		if q.EngineName != "" {
-			var err *ApiError
-			if args, err = s.candidateEngineArgs(args, q.EngineName, runtime.GOOS); err != nil {
-				return result, err
-			}
-		}
-		if q.PreflightPath != "" {
-			args = resourceArg(args, "--preflight", q.PreflightPath)
-		}
-		if value(flags, "--results") == "" {
-			if res := s.resultsRoot(s.userSettings()); res != nil {
-				args = resourceArg(args, "--results", *res)
-			}
-		}
-		if value(flags, "--reasoning-mode") == "" && s.ReasoningMode() == ReasoningModeOn {
-			args = resourceArg(args, "--reasoning-mode", ReasoningModeOn)
-		}
-	}
-	if args[0] == "run" {
-		tasks, err := s.StartRuns(StartRunsRequest{ConfigPaths: []string{value(flags, "--config")}, AllowSingleBundle: ptr(true)})
-		result.Tasks, result.Status = tasks, inferyard.Complete
-		return result, err
-	}
-	if args[0] == "resume" {
-		req := ResumeRunRequest{FromRun: value(flags, "--from-run")}
-		if endpoint := value(flags, "--endpoint-url"); endpoint != "" {
-			pid, err := strconv.ParseInt(value(flags, "--server-pid"), 10, 64)
-			if err != nil {
-				return result, Err("invalid_request")
-			}
-			req.EndpointUrl, req.ServerPid = &endpoint, &pid
-		}
-		task, err := s.Resume(req)
-		if err == nil {
-			result.Tasks = append(result.Tasks, task)
-		}
-		result.Status = inferyard.Complete
-		return result, err
+	if dispatched, ok, err := s.wizardDispatchTask(args, flags); ok {
+		return dispatched, err
 	}
 	u := s.userSettings()
 	p := s.probe(u)
 	if p.Status != "ok" {
 		return result, cliProbeError(p)
 	}
-	if out := value(flags, "--out"); out != "" {
-		if !filepath.IsAbs(out) {
-			return result, Err("invalid_request")
-		}
-		if args[0] == "init" {
-			if !canInitWorkspaceDir(out) {
-				return result, Conflict("output_exists")
-			}
-		} else if _, err := os.Lstat(out); !os.IsNotExist(err) {
-			return result, Conflict("output_exists")
-		}
-		if os.MkdirAll(filepath.Dir(out), 0700) != nil {
-			return result, Err("internal_error")
-		}
+	if err := wizardPrepareOutputPath(args[0], value(flags, "--out")); err != nil {
+		return result, err
 	}
 	if args[0] == "device-check" {
-		if value(flags, "--models-root") == "" {
-			models := s.modelsRoot(u)
-			if models == nil {
-				return result, Conflict("settings_incomplete")
-			}
-			args = append(args, "--models-root", *models)
-		}
-		if flags["--json"] == nil {
-			args = append(args, "--json")
+		if args, e = s.wizardAppendDeviceCheckArgs(args, flags, u); e != nil {
+			return result, e
 		}
 	}
 	out, err := s.exec(ctx, *p.Path, args...)
@@ -278,34 +349,10 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 	}
 	result.Status, result.ExitCode = inferyard.MapExitCode(out.ExitCode), out.ExitCode
 	if out.ExitCode != 0 {
-		if parsed, err := inferyard.Parse(out.Stdout); err == nil {
-			for _, reason := range parsed.Limitations {
-				if fixedReason.MatchString(reason) {
-					result.Limitations = append(result.Limitations, reason)
-				}
-			}
-		}
+		result.Limitations = wizardParseLimitations(out.Stdout)
 		return result, nil
 	}
-	if args[0] == "init" && s.paths == nil {
-		root := value(flags, "--out")
-		if root == "" {
-			return result, Err("invalid_request")
-		}
-		workspace, _ := json.Marshal(root)
-		if _, err := s.UpdateSettings(map[string]json.RawMessage{"workspace_root": workspace}); err != nil {
-			return result, err
-		}
-	}
-	if args[0] == "report" {
-		report, err := s.reportSummary(value(flags, "--out"))
-		if err != nil {
-			return result, Err("internal_error")
-		}
-		s.Bus.Publish("report.created", map[string]any{"report": report})
-	}
-	s.Bus.Publish("sync.reset", map[string]string{"reason": "workspace_changed"})
-	return result, nil
+	return result, s.wizardFinalizeSuccess(args[0], flags)
 }
 
 func canInitWorkspaceDir(out string) bool {

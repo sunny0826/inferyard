@@ -317,44 +317,70 @@ func (s *Service) startVenvEngineUpgrade(engineName string, entry registryEntry,
 	return clone(d.Task), nil
 }
 
+func venvUpgradeTargetSpecs(info EngineUpdateInfo, pkg string) []string {
+	if len(info.WheelURLs) > 0 {
+		return append([]string(nil), info.WheelURLs...)
+	}
+	targetSpec := pkg
+	if ver := strings.TrimPrefix(strings.TrimSpace(info.LatestVersion), "v"); ver != "" {
+		if _, ok := version.ParseSemverVersion(ver); ok {
+			targetSpec = pkg + "==" + ver
+		}
+	}
+	return []string{targetSpec}
+}
+
+func venvUpgradeError(out inferyard.Execution, execErr error) *ApiError {
+	rawOut := string(out.Stderr)
+	if strings.TrimSpace(rawOut) == "" {
+		rawOut = string(out.Stdout)
+	}
+	var details map[string]any
+	if tail := summarizeLogTail(rawOut, 8); tail != "" {
+		details = map[string]any{"log_tail": tail}
+	} else if execErr != nil {
+		if detail := sanitizeErrorDetail(execErr.Error()); detail != "" {
+			details = map[string]any{"detail": detail}
+		}
+	}
+	return &ApiError{Code: "engine_upgrade_failed", Message: l10n.TR("core.engine_update.err.upgrade_failed"), Details: details}
+}
+
+func (s *Service) finalizeVenvEngineUpgrade(entry registryEntry, info EngineUpdateInfo) {
+	if entry.installation != "" {
+		installDir := filepath.Dir(entry.installation)
+		if receipt, ok := readManagedEngineReceipt(installDir); ok && receipt.InstallMode == managedEngineVenvInstallMode {
+			if ver := cmp.Or(readVenvPackageVersion(entry, info.Family), strings.TrimSpace(info.LatestVersion)); ver != "" {
+				receipt.Version = ver
+			}
+			_ = writeManagedEngineReceipt(installDir, receipt)
+		}
+	}
+	if s.engineUpdater != nil {
+		s.engineUpdater.clearBinaryVersion(resolveEngineExecutablePath(entry))
+	}
+	s.InvalidateEngineChecks()
+	_ = s.RefreshAssets()
+}
+
 func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, entry registryEntry, info EngineUpdateInfo, venvPython, pkg string) {
 	defer d.cancel()
-	var targetSpecs []string
-	if len(info.WheelURLs) > 0 {
-		targetSpecs = append(targetSpecs, info.WheelURLs...)
-	} else {
-		targetSpec := pkg
-		if ver := strings.TrimPrefix(strings.TrimSpace(info.LatestVersion), "v"); ver != "" {
-			if _, ok := version.ParseSemverVersion(ver); ok {
-				targetSpec = pkg + "==" + ver
-			}
-		}
-		targetSpecs = []string{targetSpec}
+	out, execErr := s.executeVenvUpgrade(ctx, venvPython, venvUpgradeTargetSpecs(info, pkg)...)
+	cancelled := ctx.Err() != nil || out.ExitCode == inferyard.ExitCancelled
+	failed := !cancelled && (execErr != nil || out.ExitCode != 0)
+	if !cancelled && !failed {
+		s.finalizeVenvEngineUpgrade(entry, info)
 	}
-
-	out, execErr := s.executeVenvUpgrade(ctx, venvPython, targetSpecs...)
 
 	s.mu.Lock()
 	d.Task.FinishedAt = ptr(now())
 	d.Task.Stage = ""
 	switch {
-	case ctx.Err() != nil || out.ExitCode == inferyard.ExitCancelled:
+	case cancelled:
 		d.Task.State = "cancelled"
-	case execErr != nil || out.ExitCode != 0:
+	case failed:
 		d.Task.State = "failed"
-		rawOut := string(out.Stderr)
-		if strings.TrimSpace(rawOut) == "" {
-			rawOut = string(out.Stdout)
-		}
-		var details map[string]any
-		if tail := summarizeLogTail(rawOut, 8); tail != "" {
-			details = map[string]any{"log_tail": tail}
-		} else if execErr != nil {
-			if detail := sanitizeErrorDetail(execErr.Error()); detail != "" {
-				details = map[string]any{"detail": detail}
-			}
-		}
-		d.Task.Error = &ApiError{Code: "engine_upgrade_failed", Message: l10n.TR("core.engine_update.err.upgrade_failed"), Details: details}
+		d.Task.Error = venvUpgradeError(out, execErr)
 	default:
 		d.Task.State = "done"
 	}
@@ -362,20 +388,6 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 	s.mu.Unlock()
 
 	if doneOK {
-		if entry.installation != "" {
-			installDir := filepath.Dir(entry.installation)
-			if receipt, ok := readManagedEngineReceipt(installDir); ok && receipt.InstallMode == managedEngineVenvInstallMode {
-				if ver := cmp.Or(readVenvPackageVersion(entry, info.Family), strings.TrimSpace(info.LatestVersion)); ver != "" {
-					receipt.Version = ver
-				}
-				_ = writeManagedEngineReceipt(installDir, receipt)
-			}
-		}
-		if s.engineUpdater != nil {
-			s.engineUpdater.clearBinaryVersion(resolveEngineExecutablePath(entry))
-		}
-		s.InvalidateEngineChecks()
-		_ = s.RefreshAssets()
 		s.publishEngineUpdatesEvent(false)
 	}
 	s.Bus.Publish("download.state", map[string]any{"task": taskSnap})

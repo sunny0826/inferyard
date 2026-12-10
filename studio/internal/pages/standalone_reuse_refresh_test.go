@@ -207,7 +207,7 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 			s.managedServices = []core.EngineState{svc}
 		}
 
-		wantReasoningSVG := mode == core.ReasoningModeOn && hasPelican
+		wantReasoningSVG := core.NormalizeReasoningMode(mode) == core.ReasoningModeOn && hasPelican
 		expectedForFloor := func(floor int64) int64 {
 			var target int64
 			switch {

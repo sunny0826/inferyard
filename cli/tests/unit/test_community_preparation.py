@@ -370,3 +370,12 @@ def test_workspace_bundle_sync_preserves_same_name_local_manual_edits_and_symlin
     assert sync_workspace_bundles(ws) is False
     assert manual_path.read_bytes() == manual_raw
     assert pelican_path.is_symlink() and outside.read_bytes() == outside_raw
+
+
+def test_packaged_example_configs_have_context_budget_headroom():
+    configs_dir = ROOT / "src" / "inferyard" / "data" / "community" / "configs"
+    for name in ("linux.example.toml", "macos.example.toml", "windows.example.toml"):
+        doc = tomllib.loads((configs_dir / name).read_text(encoding="utf-8"))
+        assert doc["conditions"]["context_size"] > doc["generation"]["max_tokens"], name
+    macos = tomllib.loads((configs_dir / "macos.example.toml").read_text(encoding="utf-8"))
+    assert macos["conditions"]["context_size"] == 8192

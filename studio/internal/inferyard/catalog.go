@@ -48,6 +48,7 @@ type ModelCatalogEvidence struct {
 	Engine        string   `json:"engine"`
 	Backends      []string `json:"backends"`
 	Suite         string   `json:"suite"`
+	ReasoningMode string   `json:"reasoning_mode,omitempty"`
 	BundleVersion string   `json:"bundle_version,omitempty"`
 	ScorerVersion string   `json:"scorer_version,omitempty"`
 	Passed        *int     `json:"passed"`
