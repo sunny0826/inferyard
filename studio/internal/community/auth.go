@@ -370,9 +370,12 @@ func loopbackCallbackHandler(codeCh chan<- string, errCh chan<- error) http.Hand
 			http.NotFound(w, r)
 			return
 		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		acceptLang := r.Header.Get("Accept-Language")
 		if e := r.URL.Query().Get("error"); e != "" {
 			desc := r.URL.Query().Get("error_description")
-			http.Error(w, "OAuth error: "+e, http.StatusBadRequest)
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(renderOAuthCallbackPage(acceptLang, false, "", strings.TrimSpace(e+" "+desc))))
 			select {
 			case errCh <- fmt.Errorf("oauth_callback_error: %s %s", e, desc):
 			default:
@@ -381,15 +384,15 @@ func loopbackCallbackHandler(codeCh chan<- string, errCh chan<- error) http.Hand
 		}
 		code := r.URL.Query().Get("code")
 		if code == "" {
-			http.Error(w, "Missing code", http.StatusBadRequest)
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(renderOAuthCallbackPage(acceptLang, false, "", "missing_oauth_code")))
 			select {
 			case errCh <- fmt.Errorf("missing_oauth_code"):
 			default:
 			}
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte("<h2>InferYard Login Complete</h2><p>You may close this tab.</p>"))
+		_, _ = w.Write([]byte(renderOAuthCallbackPage(acceptLang, true, WebsiteURL()+"/me", "")))
 		select {
 		case codeCh <- code:
 		default:

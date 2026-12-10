@@ -66,9 +66,46 @@ func TestSettingsCommunityAuthCardSyncsExternalLoginAndLogout(t *testing.T) {
 	requireFind(t, tt, l10n.TR("settings.community.sign_in"))
 }
 
+func TestSidebarAccountBarAndLeaderboardEntry(t *testing.T) {
+	authPath := filepath.Join(t.TempDir(), "auth.json")
+	t.Setenv("INFERYARD_AUTH_PATH", authPath)
+
+	s := readyState("benchmarks")
+	tt := testUI(func(c *ui.Context) { s.renderLeftNav(c, true) }, 260, 760)
+	tt.Frame()
+	requireFind(t, tt, l10n.TR("shell.account.sign_in"))
+	requireFind(t, tt, l10n.TR("shell.nav.leaderboard"))
+
+	creds := map[string]any{
+		"schema_version": 1,
+		"supabase_url":   community.SupabaseURL(),
+		"access_token":   "tok",
+		"refresh_token":  "ref",
+		"user_id":        "11111111-1111-1111-1111-111111111111",
+		"github_login":   "alice_bench",
+	}
+	raw, _ := json.Marshal(creds)
+	if err := os.WriteFile(authPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	requireFind(t, tt, "@alice_bench")
+	click(t, tt, l10n.TR("shell.account.sign_out"))
+	tt.Frame()
+	requireFind(t, tt, l10n.TR("shell.account.sign_in"))
+}
+
 func TestModelCatalogDrawerShowsCachedCommunityBenchmarks(t *testing.T) {
 	cacheDir := t.TempDir()
 	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", cacheDir)
+
+	// Empty state still shows Community Benchmarks section and empty hint.
+	sEmpty := readyState("models")
+	ttEmpty := testUI(func(c *ui.Context) { sEmpty.renderDrawerCommunityBenchmarks(c, "model-qwen3-0.6b-q8", "local") }, 600, 500)
+	ttEmpty.Frame()
+	requireFind(t, ttEmpty, l10n.TR("models.catalog.community.heading"))
+	requireFind(t, ttEmpty, l10n.TR("models.catalog.community.empty"))
+	requireFind(t, ttEmpty, l10n.TR("models.catalog.community.open_board"))
 	aggRaw := `[{
 		"artifact_id": "model-qwen3-0.6b-q8",
 		"hardware_class": "apple-m4-max-64gb",

@@ -133,8 +133,8 @@
   "update.toast.release_opened": "已在浏览器打开发布页",
   "update.toast.package_open_failed": "无法打开安装包",
   "update.toast.package_opened": "已打开安装包",
-  "settings.group.community": "社区账号",
-  "settings.community.row_title": "Local AI Club（GitHub）",
+  "settings.group.community": "账号",
+  "settings.community.row_title": "InferYard 账号（GitHub）",
   "settings.community.signed_out_desc": "使用 GitHub 登录以分享已封存的测评结果，并在网页空间查看管理。",
   "settings.community.signed_in_desc": "当前账号 @{login}，与 InferYard CLI 共用登录状态。",
   "settings.community.sign_in": "使用 GitHub 登录",
@@ -142,6 +142,13 @@
   "settings.community.open_workspace": "打开我的空间",
   "settings.community.sign_out": "退出登录",
   "settings.community.toast.signed_in": "已登录 @{login}。",
-  "settings.community.toast.signed_out": "已退出社区账号。",
-  "settings.community.toast.auth_failed": "社区登录失败：{error}"
+  "settings.community.toast.signed_out": "已退出登录。",
+  "settings.community.toast.auth_failed": "登录失败：{error}",
+  "settings.community.callback.success_title": "InferYard — 登录成功",
+  "settings.community.callback.success_heading": "已登录 InferYard",
+  "settings.community.callback.success_body": "您可以关闭此标签页并返回 InferYard 应用。",
+  "settings.community.callback.open_workspace": "打开我的空间",
+  "settings.community.callback.error_title": "InferYard — 登录未完成",
+  "settings.community.callback.error_heading": "登录未完成",
+  "settings.community.callback.error_body": "请返回 InferYard 重新尝试登录。"
 }

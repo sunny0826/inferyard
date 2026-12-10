@@ -187,6 +187,9 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 						s.renderChatNavRow(c)
 					}
 				}
+				if activeWS == workspaceBenchmark {
+					s.sidebarLeaderboardRow(c)
+				}
 			})
 		}).Padding(t.Density.Tight, t.Density.Row)
 	}
@@ -202,6 +205,8 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 		} else {
 			navBody()
 		}
+		cardDivider(c)
+		s.sidebarAccountBar(c)
 		cardDivider(c)
 		s.sidebarFooterBar(c)
 	})

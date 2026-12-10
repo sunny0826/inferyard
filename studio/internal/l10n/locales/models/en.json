@@ -171,6 +171,7 @@
   "models.catalog.hf_only_tooltip": "No ModelScope mirror is available; downloads directly from Hugging Face.",
   "models.catalog.community.heading": "Community Benchmarks",
   "models.catalog.community.open_board": "View Leaderboard",
+  "models.catalog.community.empty": "No community benchmarks for this model yet.",
   "models.catalog.community.samples": "{samples} runs · {contributors} contributors",
   "models.catalog.community.reasoning_tag": "Reasoning: {mode}"
 }
