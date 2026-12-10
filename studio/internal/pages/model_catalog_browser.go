@@ -22,6 +22,7 @@ type unifiedCatalogOpts struct {
 	rawDeviceJSON     json.RawMessage
 	source            *string
 	onSourceChange    func(string)
+	hideHeading       bool
 	showSourceControl bool
 	showBrowseAll     bool
 	onBrowseAll       func()
@@ -343,6 +344,33 @@ func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIS
 	})
 }
 
+func renderCatalogFamilyVariantWell(c *ui.Context, v inferyard.ModelCatalogVariant) {
+	t := tokens(c)
+	sunkenColumn(c, t.Density.Tight+2, t.Density.Row+2, 2, func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(140).Gap(1).Children(func() {
+				truncTextMiddle(c, trf(c, "models.catalog.rec_variant", "label", v.Quantization), t.Type.Caption, 600, t.Color.FgPrimary, false)
+				hWrapCenter(c, t.Density.Row, func() {
+					truncTextMiddle(c, v.Engine, t.Type.ShellDetail, 500, t.Color.FgSecondary, false)
+					mutedNum(c, catalogHumanSize(v.DownloadBytes)).FontSize(t.Type.ShellDetail).SingleLine()
+					truncTextMiddle(c, catalogFitReasonText(c, v.Fit), t.Type.ShellDetail, 400, t.Color.FgTertiary, false)
+				}).FillWidth().MinWidth(0)
+			})
+			ui.Column(c).AlignItems(ui.End).Shrink(0).Gap(1).MinHeight(captionLineHeight(c) * 2).Children(func() {
+				if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
+					truncText(c, fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total), t.Type.Caption, 600, t.Color.FgPrimary, true)
+					if v.Evidence.SpeedTPS != nil {
+						mutedNum(c, fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)).FontSize(t.Type.ShellDetail).SingleLine()
+					}
+				} else {
+					secondaryCaption(c, tr(c, "models.catalog.unmeasured")).SingleLine()
+					tertiaryCaption(c, "—").SingleLine()
+				}
+			})
+		})
+	})
+}
+
 func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
 	t := tokens(c)
 	locale := contextLocale(c)
@@ -367,7 +395,8 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 				hWrapCenter(c, t.Density.Tight, func() {
 					renderCatalogCurationBadge(c, fam.CurationTier)
 					inlineBadge(c, catalogFitLabel(c, v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
-					truncTextMiddle(c, fmt.Sprintf("%s · %s · %s", fam.Publisher, fam.Params, fam.Architecture), t.Type.ShellDetail, 400, t.Color.FgTertiary, true).MaxWidthPercent(100)
+					metaText := strings.Join(nonEmptyStrings(fam.Publisher, fam.Params, fam.Architecture), " / ")
+					truncTextMiddle(c, metaText, t.Type.ShellDetail, 400, t.Color.FgTertiary, true).MaxWidthPercent(100)
 				}).FillWidth().MinWidth(0)
 			})
 		})
@@ -378,26 +407,8 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 		}
 		secondaryCaption(c, summaryText).MinHeight(captionLineHeight(c))
 		renderCatalogMemoryBar(c, v.Fit)
-
-		sunkenColumn(c, t.Density.Tight+2, t.Density.Row+2, 2, func() {
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(140).Gap(1).Children(func() {
-					truncTextMiddle(c, trf(c, "models.catalog.rec_variant", "label", v.Quantization), t.Type.Caption, 600, t.Color.FgPrimary, false)
-					truncTextMiddle(c, fmt.Sprintf("%s · %s · %s", v.Engine, catalogHumanSize(v.DownloadBytes), catalogFitReasonText(c, v.Fit)), t.Type.ShellDetail, 400, t.Color.FgSecondary, true)
-				})
-				ui.Column(c).AlignItems(ui.End).Shrink(0).Gap(1).MinHeight(captionLineHeight(c) * 2).Children(func() {
-					if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
-						truncText(c, fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total), t.Type.Caption, 600, t.Color.FgPrimary, true)
-						if v.Evidence.SpeedTPS != nil {
-							mutedNum(c, fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)).FontSize(t.Type.ShellDetail).SingleLine()
-						}
-					} else {
-						secondaryCaption(c, tr(c, "models.catalog.unmeasured")).SingleLine()
-						tertiaryCaption(c, "—").SingleLine()
-					}
-				})
-			})
-		})
+		ui.Spacer(c)
+		renderCatalogFamilyVariantWell(c, v)
 
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			varBtn := inlineButton(c, components.ButtonGhost, trf(c, "models.catalog.variants_count", "count", len(fam.Variants)))

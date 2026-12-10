@@ -164,7 +164,7 @@
   "nodes.lib.rec_cta": "一键安装并下载到 {node}",
   "nodes.lib.rec_offline_hint": "机器离线，恢复在线后可一键部署到此机器",
   "nodes.lib.rec_source_label": "远端拉取源",
-  "nodes.lib.storage_line": "远端目录 {root} · 已占用 {used} · 剩余可用 {free}",
+  "nodes.lib.storage_line": "远端目录 {root}，已占用 {used}，剩余可用 {free}",
   "nodes.lib.add_model_dir": "添加远端模型目录",
   "nodes.lib.add_dir_title": "在 {node} 上添加模型目录",
   "nodes.lib.add_dir_desc": "输入该远端机器上已存放模型权重的绝对路径（无需通过本机上传）：",

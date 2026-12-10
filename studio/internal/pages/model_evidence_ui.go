@@ -113,7 +113,7 @@ func (s *viewState) renderModelEvidenceInline(c *ui.Context, m core.ModelAsset) 
 		for _, rec := range summary.ByEngine {
 			parts = append(parts, fmt.Sprintf("%s %.1f tok/s", rec.Engine, rec.TokensPerSecond))
 		}
-		fullBreakdown = strings.Join(parts, " · ")
+		fullBreakdown = strings.Join(parts, ", ")
 	}
 	host := ui.Box(c).FillWidth().MinWidth(0)
 	narrow := compactForWidth(c, containerWidth(c, host, 0), 360)

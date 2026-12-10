@@ -164,7 +164,7 @@
   "nodes.lib.rec_cta": "Install & Download on {node}",
   "nodes.lib.rec_offline_hint": "Machine is offline. Reconnect to deploy to this machine.",
   "nodes.lib.rec_source_label": "Remote source",
-  "nodes.lib.storage_line": "Remote path {root} · {used} used · {free} free",
+  "nodes.lib.storage_line": "Remote path {root}, {used} used, {free} free",
   "nodes.lib.add_model_dir": "Add Remote Model Directory",
   "nodes.lib.add_dir_title": "Add Model Directory on {node}",
   "nodes.lib.add_dir_desc": "Enter an absolute path on the remote machine where model weights already reside:",

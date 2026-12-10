@@ -31,7 +31,7 @@ final class ReleaseUITests: StudioUITestCase {
 
         switchWorkspace("推理工作区", timeout: 10)
         click("模型")
-        expectTab("已推荐", timeout: 10)
+        expectTab("推荐", timeout: 10)
         selectTab("已安装", timeout: 10)
         expectText("已安装的模型")
         selectTab("可下载", timeout: 10)

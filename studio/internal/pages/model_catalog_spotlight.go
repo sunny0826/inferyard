@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -81,9 +82,16 @@ func renderCatalogSpotlightSkeleton(c *ui.Context, opts unifiedCatalogOpts) {
 }
 
 func (s *viewState) renderCatalogSpotlightHeader(c *ui.Context, opts unifiedCatalogOpts) {
+	if opts.hideHeading && !opts.showSourceControl && !opts.showBrowseAll {
+		return
+	}
 	t := tokens(c)
 	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
-		heading(c, trf(c, "models.catalog.spot.heading", "target", opts.targetLabel), 2).Grow(1).MinWidth(0)
+		if !opts.hideHeading {
+			heading(c, trf(c, "models.catalog.spot.heading", "target", opts.targetLabel), 2).Grow(1).MinWidth(0)
+		} else {
+			ui.Box(c).Grow(1)
+		}
 		if !opts.showSourceControl && !opts.showBrowseAll {
 			return
 		}
@@ -172,7 +180,10 @@ func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVarian
 			renderCatalogSpotMetric(c, tpsVal, tr(c, "models.catalog.metric.speed"))
 			renderCatalogSpotMetric(c, catalogHumanSize(v.DownloadBytes), tr(c, "models.catalog.metric.size"))
 			ui.Column(c).Grow(1).MinWidth(140).MaxWidthPercent(100).Gap(3).Children(func() {
-				truncTextMiddle(c, fmt.Sprintf("%s · %s", v.Quantization, v.Engine), t.Type.Caption, 600, t.Color.FgPrimary, false)
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					truncTextMiddle(c, v.Quantization, t.Type.Caption, 600, t.Color.FgPrimary, false)
+					tertiaryCaption(c, v.Engine).SingleLine()
+				})
 				renderCatalogMemoryBar(c, v.Fit)
 			})
 		})
@@ -187,6 +198,7 @@ func (s *viewState) renderCatalogSpotlightPrimary(c *ui.Context, primaryFam infe
 			renderCatalogSpotlightPrimaryHeader(c, primaryFam, v)
 			secondaryCaption(c, tr(c, "models.catalog.spot.primary_why"))
 			renderCatalogSpotlightMetrics(c, v)
+			ui.Spacer(c)
 			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				if inlineButton(c, components.ButtonSecondary, trf(c, "models.catalog.variants_count", "count", len(primaryFam.Variants))).Clicked() {
 					s.openModelFamilyDrawer(opts.nodeKey, primaryFam.ID, v.ID)
@@ -194,7 +206,7 @@ func (s *viewState) renderCatalogSpotlightPrimary(c *ui.Context, primaryFam infe
 				ui.Box(c).Grow(1)
 				s.renderCatalogVariantCTA(c, primaryFam, v, opts, false)
 			})
-		})
+		}).Grow(1)
 	})
 }
 
@@ -215,7 +227,7 @@ func (s *viewState) renderCatalogSpotlightSideCard(c *ui.Context, fam inferyard.
 	t := tokens(c)
 	v := fam.BestVariant
 	roleLabel := tr(c, "models.catalog.spot."+role)
-	box := ui.Column(c.Key("spot-side-"+opts.nodeKey+"-"+fam.ID)).FillWidth().MinWidth(0).Gap(4).
+	box := ui.Column(c.Key("spot-side-"+opts.nodeKey+"-"+fam.ID)).FillWidth().Grow(1).MinWidth(0).Justify(ui.Center).Gap(4).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Surface).
 		Role(ui.RoleButton).Focusable().Label(roleLabel + " " + fam.Title)
 	if box.Hovered() {
@@ -226,7 +238,7 @@ func (s *viewState) renderCatalogSpotlightSideCard(c *ui.Context, fam inferyard.
 	if box.Clicked() {
 		s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)
 	}
-	metaText := fmt.Sprintf("%s · %s", v.Quantization, v.Engine)
+	metaText := strings.Join(nonEmptyStrings(v.Quantization, v.Engine), "  ")
 	var titleEl, metaEl ui.Element
 	box.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
@@ -237,7 +249,10 @@ func (s *viewState) renderCatalogSpotlightSideCard(c *ui.Context, fam inferyard.
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			metaEl = tertiaryCaption(c, metaText).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil && v.Evidence.SpeedTPS != nil {
-				mutedNum(c, fmt.Sprintf("%d/%d · %.1f tok/s", *v.Evidence.Passed, *v.Evidence.Total, *v.Evidence.SpeedTPS)).FontSize(t.Type.ShellDetail).Shrink(0).SingleLine()
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					mutedNum(c, fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total)).FontSize(t.Type.ShellDetail).SingleLine()
+					mutedNum(c, fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)).FontSize(t.Type.ShellDetail).SingleLine()
+				})
 			}
 		})
 	})

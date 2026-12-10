@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -16,6 +17,9 @@ func TestModelsPageDefaultsToRecommendedAndSwitchesTabs(t *testing.T) {
 	if s.modelsTab != modelsTabRecommended {
 		t.Fatalf("default modelsTab = %d, want %d", s.modelsTab, modelsTabRecommended)
 	}
+	if got := l10n.T(l10n.LanguageZhHans, "models.tab.recommended"); got != "推荐" {
+		t.Fatalf("zh-Hans models.tab.recommended = %q, want 推荐", got)
+	}
 	recTab := l10n.TR("models.tab.recommended")
 	instTab := l10n.TR("models.tab.installed")
 	dlTab := l10n.TR("models.tab.downloadable")
@@ -23,7 +27,40 @@ func TestModelsPageDefaultsToRecommendedAndSwitchesTabs(t *testing.T) {
 		requireRole(t, tt, ui.RoleTab, lbl)
 	}
 	requireTexts(t, tt, l10n.TR("models.catalog.spot.primary_badge"), l10n.TR("models.recommended.more_heading"))
-	requireNoTexts(t, tt, l10n.TR("models.section.installed_models"), l10n.TR("models.catalog.only_compatible"))
+	requireNoTexts(t, tt,
+		l10n.TRf("models.catalog.spot.heading", "target", l10n.TR("models.catalog.local_target")),
+		l10n.TR("models.section.installed_models"),
+		l10n.TR("models.catalog.only_compatible"),
+	)
+
+	// Verify spotlight primary card aligns top & bottom with the side-picks column and contains no middle dot.
+	snap := s.modelCatalogSnapshotFor("local", s.device.Snapshot)
+	if snap.Spotlight.Primary == nil || len(snap.Spotlight.SidePicks) == 0 {
+		t.Fatalf("expected populated spotlight for M3 Max, got %+v", snap.Spotlight)
+	}
+	primaryFam, ok := findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
+	if !ok {
+		t.Fatalf("missing primary family %q", snap.Spotlight.Primary.FamilyID)
+	}
+	firstPick := snap.Spotlight.SidePicks[0]
+	lastPick := snap.Spotlight.SidePicks[len(snap.Spotlight.SidePicks)-1]
+	firstFam, _ := findCatalogFamily(snap.Families, firstPick.FamilyID)
+	lastFam, _ := findCatalogFamily(snap.Families, lastPick.FamilyID)
+	primaryRect := requireRole(t, tt, ui.RoleGroup, primaryFam.Title).Bounds
+	firstRect := requireRole(t, tt, ui.RoleButton, l10n.TR("models.catalog.spot."+firstPick.Role)+" "+firstFam.Title).Bounds
+	lastRect := requireRole(t, tt, ui.RoleButton, l10n.TR("models.catalog.spot."+lastPick.Role)+" "+lastFam.Title).Bounds
+	if !almostEq(primaryRect.Y, firstRect.Y, 1.0) || !almostEq(primaryRect.Y+primaryRect.H, lastRect.Y+lastRect.H, 1.0) {
+		t.Fatalf("spotlight cards not aligned: primary=%+v firstSide=%+v lastSide=%+v", primaryRect, firstRect, lastRect)
+	}
+	ttSpotOnly := testUI(func(c *ui.Context) {
+		c.SetTheme(studioTheme(c))
+		s.renderModelsRecommendedTab(c, false, core.NodeSnapshot{})
+	}, 1120, 1400)
+	for _, node := range ttSpotOnly.AccessAll() {
+		if node.Role == ui.RoleText && strings.Contains(node.Name, "·") {
+			t.Fatalf("unexpected middle dot U+00B7 in Models Recommended tab visible text: %q", node.Name)
+		}
+	}
 
 	click(t, tt, instTab)
 	tt.Frame()
