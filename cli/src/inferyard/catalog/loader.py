@@ -383,8 +383,17 @@ def _project_legacy_entry(art: JSONRecord, pool_names: set[str]) -> tuple[str, J
     return pool, entry
 
 
-@lru_cache(maxsize=1)
-def load_legacy_starter_catalog() -> StarterCatalog:
+def _cache_bundle_fingerprint() -> tuple[int, int] | None:
+    bundle_path = _cache_dir() / _CACHE_BUNDLE_NAME
+    try:
+        st = bundle_path.stat()
+    except OSError:
+        return None
+    return (st.st_size, st.st_mtime_ns)
+
+
+@lru_cache(maxsize=2)
+def _load_legacy_starter_catalog_cached(_cache_fp: tuple[int, int] | None) -> StarterCatalog:
     """Project the unified catalog (respecting validated local cache) into starter-catalog.v1."""
     unified = load_catalog(use_cache=True)
     pools: dict[str, list[JSONRecord]] = {
@@ -405,12 +414,17 @@ def load_legacy_starter_catalog() -> StarterCatalog:
     }
 
 
+def load_legacy_starter_catalog() -> StarterCatalog:
+    return _load_legacy_starter_catalog_cached(_cache_bundle_fingerprint())
+
+
 def clear_catalog_cache() -> None:
-    load_legacy_starter_catalog.cache_clear()
+    _load_legacy_starter_catalog_cached.cache_clear()
 
 
 from inferyard.catalog.refresh import (  # noqa: E402, F401
     DEFAULT_CATALOG_BUNDLE_URL,
+    _validate_remote_bundle,
     default_catalog_url,
     refresh_catalog,
 )

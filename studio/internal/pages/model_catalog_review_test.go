@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"encoding/json"
+	"inferyard/studio/internal/catalog"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"os"
@@ -10,7 +11,6 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestModelCatalogEngineFilterUsesMatchedVariant(t *testing.T) {
@@ -135,14 +135,7 @@ func TestModelCatalogPageCacheInvalidatesAfterCatalogRefresh(t *testing.T) {
 	defer svc.Shutdown(context.Background())
 
 	s := &viewState{ctx: t.Context(), service: svc}
-	uiApplied := make(chan struct{}, 4)
-	s.updateWindow = func(fn func()) {
-		fn()
-		select {
-		case uiApplied <- struct{}{}:
-		default:
-		}
-	}
+	s.updateWindow = func(fn func()) { fn() }
 
 	macHW := json.RawMessage(`{"platform":"Darwin","architecture":"arm64","apple_silicon":true,"memory_total_bytes":68719476736,"models_disk_free_bytes":549755813888,"gpu":{"devices":[{"vendor":"Apple","name":"Apple M3 Max","metal_supported":true}]}}`)
 
@@ -158,21 +151,46 @@ func TestModelCatalogPageCacheInvalidatesAfterCatalogRefresh(t *testing.T) {
 		t.Fatalf("unchanged cache repeat: source=%q calls=%d", again.SourceKind, catalogCalls.Load())
 	}
 
-	// 2. Simulate `inferyard catalog refresh` writing catalog.bundle.json, then reopen with identical hardware.
-	if err := os.WriteFile(filepath.Join(cacheDir, "catalog.bundle.json"), []byte(`{"catalog":{"models":[]}}`), 0o644); err != nil {
+	// 2. Simulate `inferyard catalog refresh` writing a valid updated catalog.bundle.json,
+	// then reopen with identical hardware: pure Go picks up the new cache immediately with 0 CLI calls.
+	repoDir := catalog.FindRepoModelsDir()
+	if repoDir == "" {
+		t.Skip("repo models/ directory not found")
+	}
+	catDoc, evMap, err := catalog.LoadFromDir(repoDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_ = s.modelCatalogSnapshotFor("remote-mac", macHW)
-	select {
-	case <-uiApplied:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for async refreshed catalog callback")
+	refreshedFam := catDoc.Models[0]
+	refreshedFam.ID = "refreshed-family"
+	catDoc.Models = []catalog.RawModel{refreshedFam}
+	refreshedEv := map[string][]catalog.RawEvidence{}
+	for _, art := range refreshedFam.Artifacts {
+		if entries, ok := evMap[art.ID]; ok {
+			refreshedEv[art.ID] = entries
+		}
+	}
+	bundleBytes, err := json.Marshal(map[string]any{"catalog": catDoc, "evidence": refreshedEv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "catalog.bundle.json"), bundleBytes, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	refreshed := s.modelCatalogSnapshotFor("remote-mac", macHW)
 	if refreshed.SourceKind != "cache" || len(refreshed.Families) != 1 || refreshed.Families[0].ID != "refreshed-family" {
 		t.Fatalf("after refresh: expected cache/1 refreshed-family, got source=%q families=%d", refreshed.SourceKind, len(refreshed.Families))
 	}
-	if catalogCalls.Load() != 1 {
-		t.Fatalf("expected exactly 1 CLI call after refresh + repeat hit, got %d", catalogCalls.Load())
+	if catalogCalls.Load() != 0 {
+		t.Fatalf("expected 0 CLI calls when valid refreshed cache is evaluated in pure Go, got %d", catalogCalls.Load())
+	}
+
+	// 3. Corrupted cache bundle falls back cleanly to bundled catalog with 0 CLI calls.
+	if err := os.WriteFile(filepath.Join(cacheDir, "catalog.bundle.json"), []byte(`{"catalog":{"models":[]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fallback := s.modelCatalogSnapshotFor("remote-mac", macHW)
+	if fallback.SourceKind != "bundled" || len(fallback.Families) == 0 || catalogCalls.Load() != 0 {
+		t.Fatalf("corrupted cache fallback: expected bundled with 0 CLI calls, got source=%q families=%d calls=%d", fallback.SourceKind, len(fallback.Families), catalogCalls.Load())
 	}
 }

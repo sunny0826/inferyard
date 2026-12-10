@@ -42,7 +42,9 @@ func TestStudioBackgroundCatalogHotRefreshWithoutCLI(t *testing.T) {
 		t.Fatalf("marshal B: %v", err)
 	}
 
+	releaseResp := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-releaseResp
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("ETag", `"phase1-b-etag"`)
 		_, _ = w.Write(rawB)
@@ -63,32 +65,30 @@ func TestStudioBackgroundCatalogHotRefreshWithoutCLI(t *testing.T) {
 	t.Setenv("INFERYARD_BUNDLED_CATALOG_PATH", bundledPath)
 	t.Setenv("INFERYARD_CATALOG_URL", srv.URL+"/catalog/v1/catalog.bundle.json")
 
-	updatedCh := make(chan struct{}, 4)
+	// Queue UI callbacks to run serially on the test goroutine (matching real win.Update).
+	uiCallbacks := make(chan func(), 4)
 	state := &viewState{
-		ctx: t.Context(),
-		// Simulate CLI unavailable (no service, CLI status missing).
+		ctx:     t.Context(),
 		service: nil,
 		updateWindow: func(fn func()) {
-			fn()
-			select {
-			case updatedCh <- struct{}{}:
-			default:
-			}
+			uiCallbacks <- fn
 		},
 	}
 	state.ready.CLI.Status = "missing"
 
 	hwJSON := json.RawMessage(`{"platform":"Darwin","backend":"metal","ram_total_bytes":68719476736}`)
 
-	// 1. First render immediately serves bundled A without CLI.
+	// 1. First render immediately serves bundled A without CLI while remote response is held.
 	snap1 := state.modelCatalogSnapshotFor("local", hwJSON)
 	if snap1.SourceKind != "bundled" || len(snap1.Families) != len(catA.Models) {
 		t.Fatalf("expected immediate bundled A (%d families), got source=%q len=%d", len(catA.Models), snap1.SourceKind, len(snap1.Families))
 	}
 
-	// 2. Background refresh downloads B and triggers UI update.
+	// 2. Release remote B and apply the queued UI callback on the main test goroutine.
+	close(releaseResp)
 	select {
-	case <-updatedCh:
+	case cb := <-uiCallbacks:
+		cb()
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for background catalog hot refresh")
 	}

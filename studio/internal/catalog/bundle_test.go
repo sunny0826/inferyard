@@ -19,12 +19,15 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFromDir failed: %v", err)
 	}
-	rawA, err := json.Marshal(bundleEnvelope{Catalog: *catA, Evidence: evA})
+	rawA, err := json.Marshal(map[string]any{"catalog": *catA, "evidence": evA})
 	if err != nil {
 		t.Fatalf("marshal bundle A: %v", err)
 	}
 
-	var envB bundleEnvelope
+	var envB struct {
+		Catalog  RawCatalog               `json:"catalog"`
+		Evidence map[string][]RawEvidence `json:"evidence"`
+	}
 	if err := json.Unmarshal(rawA, &envB); err != nil {
 		t.Fatalf("unmarshal clone B: %v", err)
 	}
@@ -106,5 +109,49 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 	res5 := RefreshRemote(context.Background(), targetURL, srv.Client())
 	if res5.Status != "updated" {
 		t.Fatalf("expected re-download after corruption, got %+v", res5)
+	}
+}
+
+func TestParseBundleRejectsStaleEvidenceVersions(t *testing.T) {
+	repoDir := FindRepoModelsDir()
+	if repoDir == "" {
+		t.Skip("repo models/ directory not found")
+	}
+	catDoc, _, err := LoadFromDir(repoDir)
+	if err != nil {
+		t.Fatalf("LoadFromDir: %v", err)
+	}
+	artID := catDoc.Models[0].Artifacts[0].ID
+	baseEntry := map[string]any{
+		"engine": "llama-cpp", "backends": []string{"cuda"}, "suite": "zh-core",
+		"bundle_version": "3.1.0", "scorer_version": "phase2.v3",
+		"passed": 95, "total": 120, "pass_rate": 0.792,
+		"speed_tps": 28.75, "speed_metric": "decode_tps",
+		"peak_mem_bytes": 5808943923, "hardware_label": "MX550 2GB",
+	}
+	cases := map[string]map[string]any{
+		"v2-suite":           {"suite": "zh-core-v2"},
+		"missing-bver":       {"bundle_version": ""},
+		"v2-bundle-major":    {"bundle_version": "2.0.0"},
+		"unsupported-scorer": {"scorer_version": "phase2.v9"},
+		"legacy-tool-ver":    {"inferyard_version": "0.0.44"},
+	}
+	for name, patch := range cases {
+		t.Run(name, func(t *testing.T) {
+			entry := map[string]any{}
+			for k, v := range baseEntry {
+				entry[k] = v
+			}
+			for k, v := range patch {
+				entry[k] = v
+			}
+			raw, _ := json.Marshal(map[string]any{
+				"catalog":  catDoc,
+				"evidence": map[string]any{artID: []any{entry}},
+			})
+			if _, _, err := ParseBundle(raw); err == nil {
+				t.Fatalf("expected ParseBundle to reject stale evidence case %s", name)
+			}
+		})
 	}
 }

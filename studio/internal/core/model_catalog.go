@@ -84,7 +84,7 @@ func RefreshModelCatalogRemote(ctx context.Context) catalog.RefreshResult {
 		cachedEvidenceRaw = nil
 		cachedCatalogSource = ""
 		cachedCatalogMu.Unlock()
-		bumpLiveCatalogGen()
+		SetLiveModelCatalogSnapshot(nil)
 	}
 	return res
 }

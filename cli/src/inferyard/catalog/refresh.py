@@ -22,19 +22,28 @@ def default_catalog_url() -> str:
     return env_url or DEFAULT_CATALOG_BUNDLE_URL
 
 
-def _read_valid_cached_etag(meta_path: Path, bundle_path: Path, url: str) -> str:
-    if not meta_path.is_file() or not bundle_path.is_file():
-        return ""
+def _read_cached_meta_and_sha(meta_path: Path, bundle_path: Path) -> tuple[JSONRecord, str] | None:
     try:
         doc = json.loads(meta_path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict) or doc.get("url") != url:
-            return ""
-        etag, sha = str(doc.get("etag") or ""), str(doc.get("sha256") or "")
-        if not etag or not sha or hashlib.sha256(bundle_path.read_bytes()).hexdigest() != sha:
-            return ""
-        return etag
+        actual_sha = hashlib.sha256(bundle_path.read_bytes()).hexdigest()
     except (OSError, ValueError):
+        return None
+    return (doc, actual_sha) if isinstance(doc, dict) else None
+
+
+def _read_valid_cached_etag(
+    meta_path: Path, bundle_path: Path, url: str, expected_sha256: str | None = None,
+) -> str:
+    loaded = _read_cached_meta_and_sha(meta_path, bundle_path)
+    if loaded is None:
         return ""
+    doc, actual_sha = loaded
+    etag, sha = str(doc.get("etag") or ""), str(doc.get("sha256") or "")
+    if doc.get("url") != url or not etag or actual_sha != sha:
+        return ""
+    if expected_sha256 and actual_sha != expected_sha256.lower():
+        return ""
+    return etag
 
 
 def _write_atomic(dest: Path, data: bytes) -> None:
@@ -65,7 +74,13 @@ def _fetch_remote_bundle(
             return resp.read(), str(resp.headers.get("ETag", ""))
     except urllib.error.HTTPError as exc:
         if exc.code == 304:
-            return {"status": "not_modified", "etag": etag, "cache_path": str(bundle_path)}
+            if etag:
+                return {"status": "not_modified", "etag": etag, "cache_path": str(bundle_path)}
+            return {
+                "status": "rejected",
+                "error": "unexpected_304_without_valid_cache",
+                "cache_path": str(bundle_path),
+            }
         return {"status": "offline_fallback", "error": f"HTTP {exc.code}", "cache_path": str(bundle_path)}
     except (OSError, urllib.error.URLError) as exc:
         return {"status": "offline_fallback", "error": str(exc), "cache_path": str(bundle_path)}
@@ -109,7 +124,7 @@ def refresh_catalog(
     target_url = (url or "").strip() or default_catalog_url()
     root = _cache_dir(cache_dir)
     meta_path, bundle_path = root / _CACHE_META_NAME, root / _CACHE_BUNDLE_NAME
-    etag = _read_valid_cached_etag(meta_path, bundle_path, target_url)
+    etag = _read_valid_cached_etag(meta_path, bundle_path, target_url, expected_sha256=expected_sha256)
     fetched = _fetch_remote_bundle(
         target_url, etag=etag, proxy_origin=proxy_origin, timeout=timeout, bundle_path=bundle_path,
     )

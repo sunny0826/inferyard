@@ -21,9 +21,23 @@ const (
 )
 
 type bundleEnvelope struct {
-	Catalog  RawCatalog               `json:"catalog"`
-	Evidence map[string][]RawEvidence `json:"evidence"`
+	Catalog  RawCatalog                 `json:"catalog"`
+	Evidence map[string][]json.RawMessage `json:"evidence"`
 }
+
+var (
+	supportedSuiteMajors = map[string]string{
+		"zh-core":        "3",
+		"en-core":        "3",
+		"zh-svg-pelican": "1",
+		"zh-core-lite":   "1",
+	}
+	supportedScorerVersions = map[string]bool{
+		"phase2.v3": true,
+		"phase2.v2": true,
+		"phase2.v1": true,
+	}
+)
 
 type cacheMeta struct {
 	ETag   string `json:"etag"`
@@ -55,19 +69,63 @@ func sha256Hex(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func validateEvidenceEntryRaw(raw json.RawMessage) (RawEvidence, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return RawEvidence{}, fmt.Errorf("invalid evidence entry: %w", err)
+	}
+	if _, hasLegacy := fields["inferyard_version"]; hasLegacy {
+		return RawEvidence{}, fmt.Errorf("legacy inferyard_version field not allowed")
+	}
+	var ev RawEvidence
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return RawEvidence{}, fmt.Errorf("parse evidence entry: %w", err)
+	}
+	wantMajor, ok := supportedSuiteMajors[ev.Suite]
+	if !ok {
+		return RawEvidence{}, fmt.Errorf("unsupported suite %q", ev.Suite)
+	}
+	major, _, _ := strings.Cut(ev.BundleVersion, ".")
+	if major != wantMajor {
+		return RawEvidence{}, fmt.Errorf("incompatible bundle_version %q for suite %q", ev.BundleVersion, ev.Suite)
+	}
+	if !supportedScorerVersions[ev.ScorerVersion] {
+		return RawEvidence{}, fmt.Errorf("unsupported scorer_version %q", ev.ScorerVersion)
+	}
+	return ev, nil
+}
+
 // ParseBundle validates and decodes a catalog.bundle.json payload.
 func ParseBundle(raw []byte) (*RawCatalog, map[string][]RawEvidence, error) {
 	var env bundleEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, nil, fmt.Errorf("parse catalog bundle: %w", err)
 	}
-	if env.Catalog.Definition == "" || len(env.Catalog.Models) == 0 {
-		return nil, nil, fmt.Errorf("invalid catalog bundle: missing catalog models")
+	if env.Catalog.SchemaVersion != 1 || env.Catalog.Definition != "model-catalog.v1" || len(env.Catalog.Models) == 0 {
+		return nil, nil, fmt.Errorf("invalid catalog bundle: unsupported catalog schema or empty models")
 	}
-	if env.Evidence == nil {
-		env.Evidence = map[string][]RawEvidence{}
+	knownArtifacts := map[string]bool{}
+	for _, fam := range env.Catalog.Models {
+		for _, art := range fam.Artifacts {
+			knownArtifacts[art.ID] = true
+		}
 	}
-	return &env.Catalog, env.Evidence, nil
+	evMap := map[string][]RawEvidence{}
+	for artID, rawEntries := range env.Evidence {
+		if !knownArtifacts[artID] {
+			return nil, nil, fmt.Errorf("evidence references unknown artifact_id %q", artID)
+		}
+		parsed := make([]RawEvidence, 0, len(rawEntries))
+		for _, item := range rawEntries {
+			ev, err := validateEvidenceEntryRaw(item)
+			if err != nil {
+				return nil, nil, fmt.Errorf("evidence[%s]: %w", artID, err)
+			}
+			parsed = append(parsed, ev)
+		}
+		evMap[artID] = parsed
+	}
+	return &env.Catalog, evMap, nil
 }
 
 // LoadBundleFile reads and validates a catalog.bundle.json file from disk.
