@@ -13,6 +13,7 @@ import (
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
+	"inferyard/internal/preparation"
 )
 
 type fallbackPrismInputs struct {
@@ -85,17 +86,33 @@ type fallbackBuildInput struct {
 	envSnap     map[string]any
 }
 
+func resolveFallbackBackendAndNGL(selectedMode, enginePath, system string) (string, string) {
+	mode := strings.TrimSpace(selectedMode)
+	if mode != "metal" && mode != "cuda" {
+		mode = "cpu"
+	}
+	if mode != "cpu" {
+		if bundled := preparation.LlamaCppBundledBackends(enginePath, system); bundled != nil && !bundled[mode] {
+			mode = "cpu"
+		}
+	}
+	switch mode {
+	case "metal":
+		return "metal", "99"
+	case "cuda":
+		return "cuda", "999"
+	default:
+		return "cpu", "0"
+	}
+}
+
 func buildFallbackPrismConfig(b fallbackBuildInput) (map[string]any, error) {
 	manifestPath := filepath.Join(b.inp.candDir, "engine-sha256.json")
 	templatePath := filepath.Join(b.inp.candDir, "chat-template.jinja")
 	threads, _ := jsonNumberInt(b.selected["threads"])
 	minMem, _ := jsonNumberInt(b.selected["min_available_memory_bytes"])
 	minDisk, _ := jsonNumberInt(b.selected["min_disk_bytes"])
-	mode := stringField(b.selected, "mode")
-	ngl := "0"
-	if mode == "metal" {
-		ngl = "99"
-	}
+	mode, ngl := resolveFallbackBackendAndNGL(stringField(b.selected, "mode"), b.engineID.Path, b.system)
 	displayName := stringField(b.metadata, "general.name")
 	if displayName == "" {
 		displayName = filePathStem(b.modelPath)

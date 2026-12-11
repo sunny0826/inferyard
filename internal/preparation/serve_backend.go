@@ -35,6 +35,12 @@ func listMatchingDirNames(dir, pattern string, caseInsensitive bool) []string {
 	return out
 }
 
+// LlamaCppBundledBackends inspects shared ggml backend libraries colocated with a llama-server binary.
+// It returns nil when no ggml backend libraries are present (e.g. statically linked or test binaries).
+func LlamaCppBundledBackends(exePath, system string) map[string]bool {
+	return llamaCppBundledBackends(exePath, system)
+}
+
 func llamaCppBundledBackends(exePath, system string) map[string]bool {
 	if exePath == "" {
 		return nil
