@@ -123,6 +123,7 @@ func TestW4bReviewTotalObserverControlV2PublicCLI(t *testing.T) {
 			break
 		}
 		transientHostCPU := false
+		transientSkew := false
 		offArmCompleted := false
 		_ = filepath.WalkDir(lastRunRoot, func(p string, d os.DirEntry, e error) error {
 			if e != nil || d.IsDir() {
@@ -131,9 +132,11 @@ func TestW4bReviewTotalObserverControlV2PublicCLI(t *testing.T) {
 			if d.Name() == "guardian.jsonl" {
 				b, _ := os.ReadFile(p)
 				if bytes.Contains(b, []byte("zero_host_interval")) ||
-					bytes.Contains(b, []byte("host_process_counter_skew")) ||
 					bytes.Contains(b, []byte("external_cpu_safety_threshold_reached")) {
 					transientHostCPU = true
+				}
+				if bytes.Contains(b, []byte("host_process_counter_skew")) {
+					transientSkew = true
 				}
 			}
 			if d.Name() == "events.jsonl" {
@@ -144,10 +147,13 @@ func TestW4bReviewTotalObserverControlV2PublicCLI(t *testing.T) {
 			}
 			return nil
 		})
-		if bytes.Contains(rOut, []byte("system_memory_unavailable")) || !transientHostCPU {
+		if bytes.Contains(rOut, []byte("system_memory_unavailable")) || (!transientHostCPU && !transientSkew) {
 			t.Fatalf("extension run(v2) failed: code=%d stderr=%s stdout=%s", rCode, rErr, rOut)
 		}
 		if attempt == 2 {
+			if !transientHostCPU {
+				t.Fatalf("extension run(v2) repeatedly hit host_process_counter_skew across all 3 attempts: code=%d stderr=%s stdout=%s", rCode, rErr, rOut)
+			}
 			if !offArmCompleted {
 				t.Fatalf("extension run(v2) tripped host CPU before completing first off-arm: code=%d stdout=%s", rCode, rOut)
 			}

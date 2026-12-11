@@ -243,27 +243,35 @@ func hasNotExecutedRequest(r *analysis.BatchRun) bool {
 	return false
 }
 
-func canonicalResumePath(p string) (string, error) {
+func canonicalResumePath(p string, evalFn func(string) (string, error)) (string, error) {
 	resolved, err := evidence.ResolvePath(p)
 	if err != nil {
 		return "", err
 	}
-	if eval, evalErr := filepath.EvalSymlinks(resolved); evalErr == nil {
-		return filepath.Clean(eval), nil
+	if evalFn != nil {
+		if eval, evalErr := evalFn(resolved); evalErr == nil {
+			return filepath.Clean(eval), nil
+		}
 	}
 	return resolved, nil
 }
 
 func resolveResumeSource(history PlanHistory, fromRun string) (*analysis.BatchRun, error) {
+	return resolveResumeSourceWithEval(history, fromRun, filepath.EvalSymlinks)
+}
+
+func resolveResumeSourceWithEval(
+	history PlanHistory, fromRun string, evalFn func(string) (string, error),
+) (*analysis.BatchRun, error) {
 	if fromRun == "" {
 		return nil, evidence.NewEvidenceError("resume_source_not_in_batch")
 	}
-	resolvedFrom, err := canonicalResumePath(fromRun)
+	resolvedFrom, err := canonicalResumePath(fromRun, evalFn)
 	if err != nil {
 		return nil, evidence.NewEvidenceError("resume_source_not_in_batch")
 	}
 	if history.Root != "" {
-		resolvedRuns, rErr := canonicalResumePath(evidence.JoinRaw(history.Root, "runs"))
+		resolvedRuns, rErr := canonicalResumePath(evidence.JoinRaw(history.Root, "runs"), evalFn)
 		if rErr != nil || filepath.Dir(resolvedFrom) != resolvedRuns {
 			return nil, evidence.NewEvidenceError("resume_source_not_in_batch")
 		}
@@ -272,7 +280,7 @@ func resolveResumeSource(history PlanHistory, fromRun string) (*analysis.BatchRu
 		if r == nil {
 			continue
 		}
-		rp, rErr := canonicalResumePath(r.Path)
+		rp, rErr := canonicalResumePath(r.Path, evalFn)
 		if rErr == nil && rp == resolvedFrom {
 			return r, nil
 		}
