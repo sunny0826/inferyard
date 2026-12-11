@@ -94,6 +94,8 @@ func cloneStudioRun(run inferyard.StudioRun) inferyard.StudioRun {
 			SampledPeakRSSReason:         cloneValPtr(run.Dashboard.SampledPeakRSSReason),
 			SampledMinimumAvailableBytes: cloneValPtr(run.Dashboard.SampledMinimumAvailableBytes),
 			MinimumAvailableReason:       cloneValPtr(run.Dashboard.MinimumAvailableReason),
+			SampledPeakGPUMemoryBytes:    cloneValPtr(run.Dashboard.SampledPeakGPUMemoryBytes),
+			SampledPeakGPUMemoryReason:   cloneValPtr(run.Dashboard.SampledPeakGPUMemoryReason),
 			Throughput:                   cloneStudioThroughput(run.Dashboard.Throughput),
 			OutputBlockIntervals:         cloneStudioOutputBlockIntervals(run.Dashboard.OutputBlockIntervals),
 		},

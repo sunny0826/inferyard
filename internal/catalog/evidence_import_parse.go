@@ -48,6 +48,16 @@ func extractMatrixTrial(
 		"hardware_label": firstTrimmedStr(trial["hardware_label"], meta.hwLabel),
 		"source_run_id":  sourceRunID,
 	}
+	rvDash := asMap(runView["dashboard"])
+	rvTP, rvLat := asMap(rvDash["throughput"]), asMap(rvDash["latency"])
+	addReportMetricFields(fields, reportMetricCandidates{
+		gpuBytes:    []any{trial["peak_gpu_mem_bytes"], rvDash["sampled_peak_gpu_memory_bytes"]},
+		decodeTPS:   []any{trial["decode_tokens_per_second"], trial["decode_tps"], rvTP["decode_tokens_per_second"]},
+		outputTPS:   []any{trial["output_tokens_per_second"], trial["output_tps"], rvTP["output_tokens_per_second"]},
+		latencyP50:  []any{trial["latency_p50_ms"], rvLat["p50"]},
+		latencyP95:  []any{trial["latency_p95_ms"], rvLat["p95"]},
+		contextSize: []any{trial["context_size"], runView["context_size"]},
+	})
 	if reasoningMode != "" {
 		fields["reasoning_mode"] = reasoningMode
 	}
@@ -146,6 +156,15 @@ func extractStudioRun(
 		"hardware_label": firstTrimmedStr(profile["title"], machine["cpu"]),
 		"source_run_id":  firstTrimmedStrDefault("studio-import", source["run_id"]),
 	}
+	throughput, latency := asMap(dashboard["throughput"]), asMap(dashboard["latency"])
+	addReportMetricFields(fields, reportMetricCandidates{
+		gpuBytes:    []any{dashboard["sampled_peak_gpu_memory_bytes"]},
+		decodeTPS:   []any{throughput["decode_tokens_per_second"]},
+		outputTPS:   []any{throughput["output_tokens_per_second"]},
+		latencyP50:  []any{latency["p50"]},
+		latencyP95:  []any{latency["p95"]},
+		contextSize: []any{run["context_size"], asMap(asMap(inputsDoc["config"])["conditions"])["context_size"]},
+	})
 	if reasoningMode != "" {
 		fields["reasoning_mode"] = reasoningMode
 	}

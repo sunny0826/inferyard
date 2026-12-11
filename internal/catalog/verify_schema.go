@@ -44,6 +44,12 @@ const modelEvidenceSchemaJSON = `{
           "speed_tps": { "anyOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
           "speed_metric": { "anyOf": [{ "type": "string", "enum": ["decode_tps", "output_tps"] }, { "type": "null" }] },
           "peak_mem_bytes": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+          "peak_gpu_mem_bytes": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+          "decode_tps": { "anyOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "type": "null" }] },
+          "output_tps": { "anyOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "type": "null" }] },
+          "latency_p50_ms": { "anyOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
+          "latency_p95_ms": { "anyOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
+          "context_size": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
           "hardware_label": { "type": "string" },
           "measured_at": { "type": "string", "minLength": 1 },
           "source_run_id": { "type": "string", "minLength": 1 }

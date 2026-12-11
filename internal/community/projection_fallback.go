@@ -57,8 +57,14 @@ type rawStudioRun struct {
 			DecodeTokensPerSecond *float64 `json:"decode_tokens_per_second"`
 			OutputTokensPerSecond *float64 `json:"output_tokens_per_second"`
 		} `json:"throughput"`
-		SampledPeakRSSBytes *float64 `json:"sampled_peak_rss_bytes"`
+		Latency struct {
+			P50 *float64 `json:"p50"`
+			P95 *float64 `json:"p95"`
+		} `json:"latency"`
+		SampledPeakRSSBytes       *float64 `json:"sampled_peak_rss_bytes"`
+		SampledPeakGPUMemoryBytes *float64 `json:"sampled_peak_gpu_memory_bytes"`
 	} `json:"dashboard"`
+	ContextSize *int64 `json:"context_size"`
 }
 
 func (r rawStudioRun) toInput() StudioRunInput {
@@ -80,6 +86,10 @@ func (r rawStudioRun) toInput() StudioRunInput {
 		QualityNumerator:        r.Dashboard.Quality.Numerator,
 		QualityDenominator:      r.Dashboard.Quality.Denominator,
 		SampledPeakRSSBytes:     r.Dashboard.SampledPeakRSSBytes,
+		SampledPeakGPUBytes:     r.Dashboard.SampledPeakGPUMemoryBytes,
+		LatencyP50Ms:            r.Dashboard.Latency.P50,
+		LatencyP95Ms:            r.Dashboard.Latency.P95,
+		ContextSize:             r.ContextSize,
 	}
 	if r.Dashboard.Throughput != nil {
 		in.DecodeTokensPerSecond = r.Dashboard.Throughput.DecodeTokensPerSecond
@@ -191,6 +201,10 @@ func extractFromSummaryFile(runDir string) (projectedRunFields, error) {
 		passRate:        passRate,
 		peakMemBytes:    nil,
 		hardwareLabel:   truncateRunes(hwLabel, 160),
+		metrics: reportMetricsFromInput(runDir, StudioRunInput{
+			DecodeTokensPerSecond: summary.Performance.DecodeTokensPerSecond,
+			OutputTokensPerSecond: summary.Performance.OutputTokensPerSecond,
+		}),
 	}, nil
 }
 

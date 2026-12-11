@@ -176,21 +176,27 @@ type RawEvidenceDoc struct {
 
 // RawEvidence mirrors one benchmark evidence entry.
 type RawEvidence struct {
-	Engine        string   `json:"engine"`
-	Backends      []string `json:"backends"`
-	Suite         string   `json:"suite"`
-	ReasoningMode string   `json:"reasoning_mode,omitempty"`
-	BundleVersion string   `json:"bundle_version,omitempty"`
-	ScorerVersion string   `json:"scorer_version,omitempty"`
-	Passed        *int     `json:"passed"`
-	Total         *int     `json:"total"`
-	PassRate      *float64 `json:"pass_rate"`
-	SpeedTPS      *float64 `json:"speed_tps"`
-	SpeedMetric   *string  `json:"speed_metric"`
-	PeakMemBytes  *int64   `json:"peak_mem_bytes"`
-	HardwareLabel string   `json:"hardware_label"`
-	SourceRunID   string   `json:"source_run_id,omitempty"`
-	MeasuredAt    string   `json:"measured_at,omitempty"`
+	Engine          string   `json:"engine"`
+	Backends        []string `json:"backends"`
+	Suite           string   `json:"suite"`
+	ReasoningMode   string   `json:"reasoning_mode,omitempty"`
+	BundleVersion   string   `json:"bundle_version,omitempty"`
+	ScorerVersion   string   `json:"scorer_version,omitempty"`
+	Passed          *int     `json:"passed"`
+	Total           *int     `json:"total"`
+	PassRate        *float64 `json:"pass_rate"`
+	SpeedTPS        *float64 `json:"speed_tps"`
+	SpeedMetric     *string  `json:"speed_metric"`
+	PeakMemBytes    *int64   `json:"peak_mem_bytes"`
+	PeakGPUMemBytes *int64   `json:"peak_gpu_mem_bytes,omitempty"`
+	DecodeTPS       *float64 `json:"decode_tps,omitempty"`
+	OutputTPS       *float64 `json:"output_tps,omitempty"`
+	LatencyP50Ms    *float64 `json:"latency_p50_ms,omitempty"`
+	LatencyP95Ms    *float64 `json:"latency_p95_ms,omitempty"`
+	ContextSize     *int64   `json:"context_size,omitempty"`
+	HardwareLabel   string   `json:"hardware_label"`
+	SourceRunID     string   `json:"source_run_id,omitempty"`
+	MeasuredAt      string   `json:"measured_at,omitempty"`
 }
 
 // FitResult is the per-artifact hardware fit verdict and memory bar payload.

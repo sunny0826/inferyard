@@ -124,6 +124,14 @@ func validateStudioRunSemantics(run map[string]any, path string) error {
 			return &evidence.ContractError{Field: path + "." + pair[1], Reason: "required exactly when value is missing"}
 		}
 	}
+	_, hasGPU := dash["sampled_peak_gpu_memory_bytes"]
+	_, hasGPUReason := dash["sampled_peak_gpu_memory_reason"]
+	if hasGPU != hasGPUReason {
+		return &evidence.ContractError{Field: path + ".sampled_peak_gpu_memory_bytes", Reason: "must appear with its reason"}
+	}
+	if hasGPU && (dash["sampled_peak_gpu_memory_bytes"] == nil) != (dash["sampled_peak_gpu_memory_reason"] != nil) {
+		return &evidence.ContractError{Field: path + ".sampled_peak_gpu_memory_reason", Reason: "required exactly when value is missing"}
+	}
 	if tp := asMap(dash["throughput"]); tp != nil {
 		for _, pair := range [][2]string{
 			{"requests_per_second", "requests_per_second_reason"},

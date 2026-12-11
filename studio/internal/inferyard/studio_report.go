@@ -109,6 +109,8 @@ type StudioDashboard struct {
 	SampledPeakRSSReason         *string                     `json:"sampled_peak_rss_reason"`
 	SampledMinimumAvailableBytes *float64                    `json:"sampled_minimum_available_bytes"`
 	MinimumAvailableReason       *string                     `json:"minimum_available_reason"`
+	SampledPeakGPUMemoryBytes    *float64                    `json:"sampled_peak_gpu_memory_bytes" strict:"opt"`
+	SampledPeakGPUMemoryReason   *string                     `json:"sampled_peak_gpu_memory_reason" strict:"opt"`
 	Throughput                   *StudioThroughput           `json:"throughput" strict:"opt,nonnull"`
 	OutputBlockIntervals         *StudioOutputBlockIntervals `json:"output_block_intervals" strict:"opt,nonnull"`
 }
@@ -261,7 +263,8 @@ func validateStudioDashboardSemantics(d StudioDashboard, requests int, rawTP map
 		return err
 	}
 	if (d.SampledPeakRSSBytes == nil) != (d.SampledPeakRSSReason != nil) ||
-		(d.SampledMinimumAvailableBytes == nil) != (d.MinimumAvailableReason != nil) {
+		(d.SampledMinimumAvailableBytes == nil) != (d.MinimumAvailableReason != nil) ||
+		(d.SampledPeakGPUMemoryBytes != nil && d.SampledPeakGPUMemoryReason != nil) {
 		return errors.New("studio report resource reason must appear exactly when the value is missing")
 	}
 	if d.Throughput != nil {

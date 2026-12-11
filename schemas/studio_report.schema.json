@@ -249,6 +249,12 @@
               "minimum_available_reason": {
                 "$ref": "#/$defs/nullable_non_empty_string"
               },
+              "sampled_peak_gpu_memory_bytes": {
+                "$ref": "#/$defs/nullable_non_negative_number"
+              },
+              "sampled_peak_gpu_memory_reason": {
+                "$ref": "#/$defs/nullable_non_empty_string"
+              },
               "throughput": {
                 "type": "object",
                 "properties": {

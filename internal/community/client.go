@@ -61,6 +61,12 @@ type SubmissionPayload struct {
 	Total                *int     `json:"total"`
 	PassRate             *float64 `json:"pass_rate"`
 	PeakMemBytes         *int64   `json:"peak_mem_bytes"`
+	PeakGPUMemBytes      *int64   `json:"peak_gpu_mem_bytes"`
+	DecodeTPS            *float64 `json:"decode_tps"`
+	OutputTPS            *float64 `json:"output_tps"`
+	LatencyP50Ms         *float64 `json:"latency_p50_ms"`
+	LatencyP95Ms         *float64 `json:"latency_p95_ms"`
+	ContextSize          *int64   `json:"context_size"`
 	HardwareLabel        string   `json:"hardware_label"`
 	HardwareClass        string   `json:"hardware_class"`
 	Visibility           string   `json:"visibility"`

@@ -66,6 +66,10 @@ func TestParseStudioReportRejectsInvariantViolations(t *testing.T) {
 		},
 		"missing memory without reason": func(d map[string]any) { dash(d)["sampled_peak_rss_reason"] = nil },
 		"present memory with reason":    func(d map[string]any) { dash(d)["sampled_peak_rss_bytes"] = json.Number("1024") },
+		"present gpu memory with reason": func(d map[string]any) {
+			dash(d)["sampled_peak_gpu_memory_bytes"] = json.Number("1024")
+			dash(d)["sampled_peak_gpu_memory_reason"] = "resource_samples_missing"
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -101,6 +105,9 @@ func TestStudioReportParserMatchesExportedSchema(t *testing.T) {
 		{"bad backend", []string{"runs", "0", "profile", "engine", "backend"}, json.RawMessage(`"gpu"`), false},
 		{"bad state", []string{"runs", "0", "requests", "0", "state"}, json.RawMessage(`"unknown"`), false},
 		{"unknown root field", []string{"extra"}, json.RawMessage("1"), false},
+		{"gpu memory peak", dashPath("sampled_peak_gpu_memory_bytes"), json.RawMessage("6442450944"), false},
+		{"gpu memory reason", dashPath("sampled_peak_gpu_memory_reason"), json.RawMessage(`"resource_samples_missing"`), false},
+		{"string gpu memory peak", dashPath("sampled_peak_gpu_memory_bytes"), json.RawMessage(`"1"`), false},
 		{"unknown throughput field", dashPath("throughput", "excluded_count"), json.RawMessage("0"), true},
 		{"missing throughput reason", dashPath("throughput", "goodput_per_second_reason"), nil, true},
 		{"decode speed without reason", dashPath("throughput", "decode_tokens_per_second_reason"), nil, true},

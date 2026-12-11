@@ -29,6 +29,8 @@ type testSealedRunOpts struct {
 	eventsLines []map[string]any
 	omitStudio  bool
 	summaryDoc  map[string]any
+	dashExtra   map[string]any
+	runExtra    map[string]any
 }
 
 func writeTestSealedRun(t *testing.T, runDir string, opts testSealedRunOpts) {
@@ -125,6 +127,13 @@ func writeTestSealedRun(t *testing.T, runDir string, opts testSealedRunOpts) {
 				},
 			},
 		},
+	}
+	run := studio["runs"].([]any)[0].(map[string]any)
+	for k, v := range opts.dashExtra {
+		run["dashboard"].(map[string]any)[k] = v
+	}
+	for k, v := range opts.runExtra {
+		run[k] = v
 	}
 	sRaw, _ := json.MarshalIndent(studio, "", "  ")
 	if err := os.WriteFile(filepath.Join(runDir, "report", "studio.json"), sRaw, 0o644); err != nil {
