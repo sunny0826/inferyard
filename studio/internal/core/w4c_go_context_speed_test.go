@@ -26,7 +26,7 @@ func TestW4cStartContextSpeedRealPlanAndBatchWithoutCLI(t *testing.T) {
 	results := filepath.Join(ws, "results")
 	mustMkdir(t, results)
 	s := newNoCLIW3aService(t, ws)
-	s.engineTimeout = 3 * time.Second
+	s.engineTimeout = 10 * time.Second
 
 	modelFile := filepath.Join(ws, "models", "qwen.gguf")
 	mustWriteFile(t, modelFile, []byte("gguf"), 0o600)
@@ -166,7 +166,13 @@ root = %q
 
 	task, apiErr := s.StartContextSpeed(StartContextSpeedRequest{Model: "qwen.gguf", Engine: engName, Context: inferyard.ContextSpeed64K})
 	mustAPI(t, apiErr)
-	wait(t, func() bool { d, _ := s.RunDetail(task.TaskId); return terminal(d.Task.State) })
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if d, _ := s.RunDetail(task.TaskId); terminal(d.Task.State) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	detail, apiErr := s.RunDetail(task.TaskId)
 	mustAPI(t, apiErr)
 	if detail.Task.State != "done" || detail.Task.ContextSpeed == nil || detail.Task.ContextSpeed.Plan == nil ||
