@@ -13,8 +13,8 @@ func TestNodeCLIUpgradeRejectsActiveDownload(t *testing.T) {
 	var fetchCalled atomic.Bool
 	agent, err := NewAgent(AgentOptions{
 		StateDir:      h.stateDir,
-		CLIVersion:    "0.0.45",
-		UpgradeSkipUV: true,
+		CLIVersion:             "0.0.45",
+		UpgradeSkipHostRefresh: true,
 		UpgradeFetcher: func(_ context.Context, _, _ string) ([]byte, error) {
 			fetchCalled.Store(true)
 			return nil, errors.New("should not fetch")

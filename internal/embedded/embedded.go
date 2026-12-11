@@ -18,6 +18,19 @@ const (
 	mlxFormalRel     = "local_engine/mlx_server.py"
 )
 
+// VersionOverride optionally overrides the embedded studio/VERSION at link time via:
+// -ldflags "-X inferyard/internal/embedded.VersionOverride=${VERSION}".
+var VersionOverride string
+
+// ToolVersion returns the active InferYard release version (without a leading "v"),
+// preferring VersionOverride when set and falling back to the embedded studio/VERSION.
+func ToolVersion() string {
+	if v := strings.TrimPrefix(strings.TrimSpace(VersionOverride), "v"); v != "" {
+		return v
+	}
+	return strings.TrimPrefix(strings.TrimSpace(rootassets.StudioVersionRaw), "v")
+}
+
 // MLXMaterialized describes the extracted dual MLX adapter script layout on disk.
 type MLXMaterialized struct {
 	RootDir          string

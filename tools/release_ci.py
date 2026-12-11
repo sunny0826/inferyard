@@ -151,30 +151,56 @@ _REQUIRED_INFERYARDD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
+_REQUIRED_INFERYARD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("inferyard-v*-darwin-arm64", re.compile(r"^inferyard-v(\d+\.\d+\.\d+)-darwin-arm64$")),
+    ("inferyard-v*-darwin-amd64", re.compile(r"^inferyard-v(\d+\.\d+\.\d+)-darwin-amd64$")),
+    ("inferyard-v*-linux-amd64", re.compile(r"^inferyard-v(\d+\.\d+\.\d+)-linux-amd64$")),
+    ("inferyard-v*-linux-arm64", re.compile(r"^inferyard-v(\d+\.\d+\.\d+)-linux-arm64$")),
+    (
+        "inferyard-v*-windows-amd64.exe",
+        re.compile(r"^inferyard-v(\d+\.\d+\.\d+)-windows-amd64\.exe$"),
+    ),
+)
 
-def _validate_inferyardd_assets(names: list[str]) -> None:
+
+def _validate_go_binary_assets(
+    names: list[str],
+    kind: str,
+    patterns: tuple[tuple[str, re.Pattern[str]], ...],
+) -> str:
     missing: list[str] = []
     versions: set[str] = set()
-    for label, pattern in _REQUIRED_INFERYARDD_PATTERNS:
+    for label, pattern in patterns:
         matches = [m for name in names if (m := pattern.fullmatch(name)) is not None]
         if not matches:
             missing.append(label)
         elif len(matches) > 1:
-            raise SystemExit(f"duplicate inferyardd release assets matching {label}: {names}")
+            raise SystemExit(f"duplicate {kind} release assets matching {label}: {names}")
         else:
             versions.add(matches[0].group(1))
     if missing:
         raise SystemExit(
-            f"missing required inferyardd release assets: {', '.join(missing)} (got {names})"
+            f"missing required {kind} release assets: {', '.join(missing)} (got {names})"
         )
     if len(versions) != 1:
-        raise SystemExit(f"mismatched inferyardd release versions: {sorted(versions)}")
+        raise SystemExit(f"mismatched {kind} release versions: {sorted(versions)}")
+    return next(iter(versions))
 
 
-def generate_sha256sums(assets_dir: Path, *, expected_count: int = 10) -> Path:
+def generate_sha256sums(assets_dir: Path, *, expected_count: int = 15) -> Path:
     files = sorted(p for p in assets_dir.iterdir() if p.is_file() and p.name != "SHA256SUMS")
     names = [p.name for p in files]
-    _validate_inferyardd_assets(names)
+    inferyardd_version = _validate_go_binary_assets(
+        names, "inferyardd", _REQUIRED_INFERYARDD_PATTERNS
+    )
+    inferyard_version = _validate_go_binary_assets(
+        names, "inferyard", _REQUIRED_INFERYARD_PATTERNS
+    )
+    if inferyardd_version != inferyard_version:
+        raise SystemExit(
+            "mismatched Go binary release versions: "
+            f"inferyardd={inferyardd_version} inferyard={inferyard_version}"
+        )
     if len(files) != expected_count:
         raise SystemExit(f"expected {expected_count} release assets, got {names}")
     lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files]

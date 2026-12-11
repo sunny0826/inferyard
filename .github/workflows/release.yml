@@ -153,18 +153,21 @@ jobs:
         run: |
           mise exec -- python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/...
           mise exec -- go test -tags release . -count=1
+          mise exec -- go -C .. test -count=1 ./internal/embedded
+          mise exec -- go -C .. test -count=1 -run '^(TestHeadlessBinariesDoNotDependOnMyGoOrGUI|TestRootInternalAndCLIDoNotDependOnStudio|TestInternalSampleMemoryAllShippedBinaries)$' ./cmd/inferyard
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
       - name: Build native release binary
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.metadata.outputs.version }}
           SOURCE_COMMIT: ${{ github.sha }}
         run: |
           binary="build/$TARGET/inferyard-studio"
           if [ "$TARGET" = windows-amd64 ]; then binary="$binary.exe"; fi
           mkdir -p "$(dirname "$binary")"
           build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT}"
+          ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
           mise exec -- go build -tags release -ldflags "$ldflags" -o "$binary" .
       - name: Verify release binary rejects --debug-ui
         shell: bash
@@ -174,32 +177,20 @@ jobs:
           binary="build/$TARGET/inferyard-studio"
           if [ "$TARGET" = windows-amd64 ]; then binary="$binary.exe"; fi
           "$binary" --help > /dev/null
-          set +e
-          "$binary" --debug-ui > /dev/null 2>&1
-          status=$?
-          set -e
-          if [ "$status" -ne 2 ]; then
-            echo "Expected --debug-ui exit 2, got $status"
-            exit 1
-          fi
+          set +e; "$binary" --debug-ui > /dev/null 2>&1; status=$?; set -e
+          if [ "$status" -ne 2 ]; then echo "Expected --debug-ui exit 2, got $status"; exit 1; fi
       - name: Check Windows installer compiler
         if: matrix.target == 'windows-amd64'
         shell: pwsh
         run: |
           $compiler = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
-            throw "Inno Setup compiler not found: $compiler"
-          }
+          if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw "Inno Setup compiler not found: $compiler" }
       - name: Package Studio archive
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
           SOURCE_COMMIT: ${{ github.sha }}
-        run: >-
-          mise exec -- python scripts/package.py
-          --target "$TARGET"
-          --source-commit "$SOURCE_COMMIT"
-          --out "dist/studio-$TARGET"
+        run: mise exec -- python scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-$TARGET"
       - name: Build and smoke-test standalone inferyardd binary
         shell: bash
         env:
@@ -207,20 +198,42 @@ jobs:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.metadata.outputs.version }}
         run: |
-          binary="dist/studio-${TARGET}/inferyardd-v${VERSION}-${TARGET}"
-          if [ "$TARGET" = windows-amd64 ]; then binary="${binary}.exe"; fi
+          ext=""
+          if [ "$TARGET" = windows-amd64 ]; then ext=".exe"; fi
+          ldflags="-X main.version=${VERSION} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
+          binary="dist/studio-${TARGET}/inferyardd-v${VERSION}-${TARGET}${ext}"
           mkdir -p "$(dirname "$binary")"
-          mise exec -- go build -ldflags "-X main.version=${VERSION}" -o "$binary" ./cmd/inferyardd
+          mise exec -- go build -ldflags "$ldflags" -o "$binary" ./cmd/inferyardd
           output="$("$binary" --version | tr -d '\r')"
           expected="inferyardd ${VERSION}"
-          if [ "$output" != "$expected" ]; then
-            echo "Expected inferyardd --version '$expected', got '$output'" >&2
-            exit 1
-          fi
+          if [ "$output" != "$expected" ]; then echo "Expected inferyardd --version '$expected', got '$output'" >&2; exit 1; fi
           if [ "$TARGET" = darwin-arm64 ]; then
-            GOOS=darwin GOARCH=amd64 mise exec -- go build -ldflags "-X main.version=${VERSION}" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-darwin-amd64" ./cmd/inferyardd
+            GOOS=darwin GOARCH=amd64 mise exec -- go build -ldflags "$ldflags" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-darwin-amd64" ./cmd/inferyardd
           elif [ "$TARGET" = linux-amd64 ]; then
-            GOOS=linux GOARCH=arm64 mise exec -- go build -ldflags "-X main.version=${VERSION}" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-linux-arm64" ./cmd/inferyardd
+            GOOS=linux GOARCH=arm64 mise exec -- go build -ldflags "$ldflags" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-linux-arm64" ./cmd/inferyardd
+          fi
+      - name: Build and smoke-test standalone inferyard CLI binary
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+          EXPECTED_VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          ext=""
+          if [ "$TARGET" = windows-amd64 ]; then ext=".exe"; fi
+          ldflags="-X main.version=${VERSION} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
+          binary="dist/studio-${TARGET}/inferyard-v${VERSION}-${TARGET}${ext}"
+          mkdir -p "$(dirname "$binary")"
+          mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/${binary}" ./cmd/inferyard
+          "$binary" --help > /dev/null
+          "$binary" --versions > "$RUNNER_TEMP/versions.json"
+          "$binary" --schema studio_report > "$RUNNER_TEMP/studio_report.schema.json"
+          mise exec -- python ../tools/release_ci.py verify-cli-smoke
+          if [ "$TARGET" = darwin-arm64 ]; then
+            GOOS=darwin GOARCH=amd64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/dist/studio-${TARGET}/inferyard-v${VERSION}-darwin-amd64" ./cmd/inferyard
+          elif [ "$TARGET" = linux-amd64 ]; then
+            GOOS=linux GOARCH=arm64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/dist/studio-${TARGET}/inferyard-v${VERSION}-linux-arm64" ./cmd/inferyard
           fi
       - name: Mount and check macOS DMG
         if: matrix.target == 'darwin-arm64'
@@ -228,64 +241,18 @@ jobs:
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
           MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release
-        run: |
-          mkdir -p "$MOUNT_POINT"
-          hdiutil attach \
-            "dist/studio-darwin-arm64/inferyard-studio-v${VERSION}-darwin-arm64.dmg" \
-            -readonly -nobrowse -mountpoint "$MOUNT_POINT"
-          test -L "$MOUNT_POINT/Applications"
-          test "$(readlink "$MOUNT_POINT/Applications")" = "/Applications"
-          test -f "$MOUNT_POINT/InferYard Studio.app/Contents/Resources/AppIcon.icns"
-          test -f "$MOUNT_POINT/InferYard Studio.app/Contents/Resources/LICENSE"
-          mise exec -- python ../tools/release_ci.py verify-dmg-entries
-          binary="$MOUNT_POINT/InferYard Studio.app/Contents/MacOS/inferyard-studio"
-          "$binary" --help > /dev/null
-          set +e
-          "$binary" --debug-ui > /dev/null 2>&1
-          status=$?
-          set -e
-          if [ "$status" -ne 2 ]; then
-            echo "Expected DMG --debug-ui exit 2, got $status"
-            exit 1
-          fi
+        run: bash ../tools/verify_macos_dmg.sh
       - name: Detach macOS DMG
         if: ${{ always() && matrix.target == 'darwin-arm64' }}
         shell: bash
         run: |
-          if hdiutil info | grep -Fq "$RUNNER_TEMP/inferyard-studio-release"; then
-            hdiutil detach "$RUNNER_TEMP/inferyard-studio-release"
-          fi
+          if hdiutil info | grep -Fq "$RUNNER_TEMP/inferyard-studio-release"; then hdiutil detach "$RUNNER_TEMP/inferyard-studio-release"; fi
       - name: Install and check Windows installer
         if: matrix.target == 'windows-amd64'
         shell: pwsh
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          $installer = (Resolve-Path "dist/studio-windows-amd64/inferyard-studio-v$($env:VERSION)-windows-amd64.exe").Path
-          $install = Join-Path $env:RUNNER_TEMP 'inferyard-studio-install'
-          $result = Start-Process -FilePath $installer -ArgumentList @(
-            '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$install`""
-          ) -Wait -PassThru
-          if ($result.ExitCode -ne 0) { throw "Installer exit code: $($result.ExitCode)" }
-          $binary = Join-Path $install 'inferyard-studio.exe'
-          if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Installed executable is missing' }
-          & $binary --help *> $null
-          if ($LASTEXITCODE -ne 0) { throw "Installed --help exit code: $LASTEXITCODE" }
-          & $binary --debug-ui *> $null
-          if ($LASTEXITCODE -ne 2) { throw "Installed --debug-ui exit code: $LASTEXITCODE" }
-          $uninstaller = Join-Path $install 'unins000.exe'
-          if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'Uninstaller is missing' }
-          $result = Start-Process -FilePath $uninstaller -ArgumentList @(
-            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
-          ) -Wait -PassThru
-          if ($result.ExitCode -ne 0) { throw "Uninstaller exit code: $($result.ExitCode)" }
-          $deadline = [DateTime]::UtcNow.AddSeconds(30)
-          while ((Test-Path -LiteralPath $install) -and ([DateTime]::UtcNow -lt $deadline)) {
-            Start-Sleep -Milliseconds 100
-          }
-          if (Test-Path -LiteralPath $install) { throw 'Uninstall did not remove the application directory within 30 seconds' }
-          exit 0
+        run: '& ../tools/verify_windows_installer.ps1'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: studio-dist-${{ matrix.target }}
@@ -294,6 +261,7 @@ jobs:
             studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.exe
             studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.tar.gz
             studio/dist/studio-${{ matrix.target }}/inferyardd-v${{ needs.metadata.outputs.version }}-*
+            studio/dist/studio-${{ matrix.target }}/inferyard-v${{ needs.metadata.outputs.version }}-*
           retention-days: 1
           if-no-files-found: error
 
@@ -387,15 +355,8 @@ jobs:
           VERSION: ${{ needs.metadata.outputs.version }}
           SOURCE_COMMIT: ${{ github.sha }}
         run: |
-          gh api "repos/$GH_REPO/releases/generate-notes" \
-            -f tag_name="$TAG" \
-            -f target_commitish="$SOURCE_COMMIT" \
-            --jq .body > generated-notes.md
-          python3 tools/release_notes.py \
-            --version "$VERSION" \
-            --changelog cli/CHANGELOG.md \
-            --generated generated-notes.md \
-            --out release-notes.md
+          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$SOURCE_COMMIT" --jq .body > generated-notes.md
+          python3 tools/release_notes.py --version "$VERSION" --changelog cli/CHANGELOG.md --generated generated-notes.md --out release-notes.md
       - name: Publish GitHub Release
         shell: bash
         env:
@@ -407,24 +368,13 @@ jobs:
         run: |
           while IFS=$'\t' read -r rel_id rel_tag rel_draft; do
             if [ "$rel_tag" = "$TAG" ]; then
-              if [ "$rel_draft" = "false" ]; then
-                echo "Published release for $TAG already exists (id=$rel_id); refusing to overwrite."
-                exit 1
-              fi
+              if [ "$rel_draft" = "false" ]; then echo "Published release for $TAG already exists (id=$rel_id); refusing to overwrite."; exit 1; fi
               echo "Removing stale draft release $rel_id for $TAG before re-creating..."
               gh api -X DELETE "repos/$GH_REPO/releases/$rel_id"
             fi
           done < <(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | [.id, .tag_name, .draft] | @tsv')
-
-          args=(
-            release create "$TAG" release-assets/*
-            --target "$SOURCE_COMMIT"
-            --title "$TAG"
-            --notes-file release-notes.md
-          )
-          if [ "$IS_DRAFT" = "true" ]; then
-            args+=(--draft)
-          fi
+          args=(release create "$TAG" release-assets/* --target "$SOURCE_COMMIT" --title "$TAG" --notes-file release-notes.md)
+          if [ "$IS_DRAFT" = "true" ]; then args+=(--draft); fi
           gh "${args[@]}"
       - name: Publish latest.json to Cloudflare R2
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.draft == true) }}
@@ -439,18 +389,7 @@ jobs:
           AWS_DEFAULT_REGION: auto
         run: |
           for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-            if [ -z "${!name}" ]; then
-              echo "Missing required Cloudflare R2 secret: $name" >&2
-              exit 1
-            fi
+            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
           done
-          python3 tools/release_manifest.py \
-            --tag "$TAG" \
-            --repo "$GH_REPO" \
-            --notes-file release-notes.md \
-            --assets-dir release-assets \
-            --out latest.json
-          aws s3 cp latest.json "s3://${R2_BUCKET}/latest.json" \
-            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
-            --content-type "application/json; charset=utf-8" \
-            --cache-control "public, max-age=300"
+          python3 tools/release_manifest.py --tag "$TAG" --repo "$GH_REPO" --notes-file release-notes.md --assets-dir release-assets --out latest.json
+          aws s3 cp latest.json "s3://${R2_BUCKET}/latest.json" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" --content-type "application/json; charset=utf-8" --cache-control "public, max-age=300"

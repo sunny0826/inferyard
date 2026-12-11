@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/redaction"
@@ -19,8 +20,8 @@ import (
 	"inferyard/internal/runtime"
 )
 
-// DefaultToolVersion matches cli/src/inferyard/__init__.py:__version__.
-const DefaultToolVersion = "0.0.49"
+// DefaultToolVersion matches studio/VERSION (or embedded.VersionOverride at link time).
+var DefaultToolVersion = embedded.ToolVersion()
 
 const (
 	exitOK          = 0

@@ -86,3 +86,32 @@ func TestMaterializeMLXLayoutAndLegacyRemap(t *testing.T) {
 		t.Errorf("custom script must not remap: got (%q, %v)", got, ok)
 	}
 }
+
+func TestToolVersionMatchesStudioVersionAndRespectsOverride(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "studio", "VERSION"))
+	if err != nil {
+		t.Fatalf("read studio/VERSION: %v", err)
+	}
+	want := strings.TrimPrefix(strings.TrimSpace(string(raw)), "v")
+	if want == "" {
+		t.Fatal("studio/VERSION must not be empty")
+	}
+
+	orig := VersionOverride
+	t.Cleanup(func() { VersionOverride = orig })
+
+	VersionOverride = ""
+	if got := ToolVersion(); got != want {
+		t.Fatalf("ToolVersion() = %q, want %q", got, want)
+	}
+
+	VersionOverride = " v9.8.7\n"
+	if got := ToolVersion(); got != "9.8.7" {
+		t.Fatalf("ToolVersion() with v-prefixed override = %q, want %q", got, "9.8.7")
+	}
+
+	VersionOverride = " 1.2.3 "
+	if got := ToolVersion(); got != "1.2.3" {
+		t.Fatalf("ToolVersion() with trimmed override = %q, want %q", got, "1.2.3")
+	}
+}

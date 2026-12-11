@@ -1,24 +1,18 @@
 package remotenode
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/remote"
 )
 
-const (
-	uvToolDirTimeout        = 5 * time.Second
-	autostartRefreshTimeout = 15 * time.Second
-)
+const autostartRefreshTimeout = 15 * time.Second
 
 // LastUpgradedProcess returns the PID and start ticks of the most recently
 // spawned upgraded inferyardd child process, if any.
@@ -41,19 +35,12 @@ func (a *Agent) handleNodeCLIUpgrade(ctx context.Context, rawParams json.RawMess
 		}
 	}()
 
-	uvPath, rpcErr := a.prepareUVToolUpgrade(ctx)
-	if rpcErr != nil {
-		return nil, rpcErr
-	}
 	binBytes, rpcErr := a.downloadVerifiedUpgradeBinary(ctx, ver, proxyOrigin)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
 	stagedBin, rpcErr := stageUpgradeBinary(a.creds.StateDir, ver, binBytes)
 	if rpcErr != nil {
-		return nil, rpcErr
-	}
-	if rpcErr := a.runUVToolUpgrade(ctx, uvPath, ver, proxyOrigin); rpcErr != nil {
 		return nil, rpcErr
 	}
 	a.refreshUserBinEntryBestEffort(stagedBin, binBytes)
@@ -105,175 +92,12 @@ func (a *Agent) fetchUpgradeResource(ctx context.Context, rawURL, proxyOrigin st
 	return data, nil
 }
 
-func (a *Agent) prepareUVToolUpgrade(ctx context.Context) (string, *remote.RPCError) {
-	if a.opts.UpgradeSkipUV {
-		return "", nil
-	}
-	pyExe, err := ResolvePythonExecutable(a.pythonOpts())
-	if err != nil {
-		return "", nil
-	}
-	uvPath, ok := resolveUVExecutable(a.creds.Config.UVPath)
-	if !ok || !isUVManagedInferyardPython(ctx, uvPath, pyExe) {
-		return "", &remote.RPCError{
-			Code:    "cli_upgrade_unsupported",
-			Message: "agent Python CLI is not running from a uv tool install",
-			Details: upgradeUnsupportedDetails(a.creds.StateDir),
-		}
-	}
-	return uvPath, nil
-}
-
-func upgradeUnsupportedDetails(stateDir string) map[string]any {
-	resolvedStateDir := resolvePathLikePython(stateDir)
-	isDefault := false
-	if defaultDir, err := DefaultStateDir(); err == nil && defaultDir != "" {
-		isDefault = sameNormalizedPath(resolvedStateDir, defaultDir)
-	}
-	return map[string]any{
-		"state_dir":         resolvedStateDir,
-		"default_state_dir": isDefault,
-	}
-}
-
-func (a *Agent) runUVToolUpgrade(ctx context.Context, uvPath, ver, proxyOrigin string) *remote.RPCError {
-	if uvPath == "" {
-		return nil
-	}
-	cmd := exec.CommandContext(
-		ctx, uvPath, "tool", "install", "--color", "never", "--python", "3.15", "--upgrade", "inferyard=="+ver,
-	)
-	cmd.Env = envWithOptionalProxy(os.Environ(), proxyOrigin)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		if ctx != nil && ctx.Err() != nil {
-			return &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
-		}
-		return &remote.RPCError{Code: "cli_upgrade_failed", Message: formatUpgradeCmdError(stderr.String(), stdout.String(), err)}
-	}
-	return nil
-}
-
-func resolveUVExecutable(configured string) (string, bool) {
-	if trimmed := strings.TrimSpace(configured); trimmed != "" {
-		if resolved, ok := resolveExecutablePath(trimmed); ok {
-			return resolved, true
-		}
-	}
-	return resolveExecutablePath("uv")
-}
-
-func isUVManagedInferyardPython(ctx context.Context, uvPath, pyExe string) bool {
-	cleanPy := filepath.Clean(pyExe)
-	prefix := filepath.Dir(filepath.Dir(cleanPy))
-	if prefix == "" || prefix == "." || prefix == string(filepath.Separator) {
-		return false
-	}
-	for _, toolDir := range resolveUVToolDirs(ctx, uvPath) {
-		expected := filepath.Join(toolDir, "inferyard")
-		if sameNormalizedPath(prefix, expected) {
-			return true
-		}
-	}
-	return false
-}
-
-func resolveUVToolDirs(ctx context.Context, uvPath string) []string {
-	dirs := make([]string, 0, 6)
-	if queried := queryUVToolDir(ctx, uvPath); queried != "" {
-		dirs = append(dirs, queried)
-	}
-	if envDir := strings.TrimSpace(os.Getenv("UV_TOOL_DIR")); envDir != "" {
-		dirs = append(dirs, envDir)
-	}
-	if uvDir := filepath.Dir(uvPath); uvDir != "" {
-		dirs = append(dirs, filepath.Join(filepath.Dir(uvDir), "tools"))
-	}
-	dirs = append(dirs, defaultUVToolDirs()...)
-	return dedupeStrings(dirs)
-}
-
-func queryUVToolDir(ctx context.Context, uvPath string) string {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	qCtx, cancel := context.WithTimeout(ctx, uvToolDirTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(qCtx, uvPath, "tool", "dir").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func defaultUVToolDirs() []string {
-	if runtime.GOOS == "windows" {
-		out := make([]string, 0, 2)
-		for _, envName := range []string{"APPDATA", "LOCALAPPDATA"} {
-			if base := strings.TrimSpace(os.Getenv(envName)); base != "" {
-				out = append(out, filepath.Join(base, "uv", "tools"))
-			}
-		}
-		return out
-	}
-	out := make([]string, 0, 2)
-	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
-		out = append(out, filepath.Join(xdg, "uv", "tools"))
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		out = append(out, filepath.Join(home, ".local", "share", "uv", "tools"))
-	}
-	return out
-}
-
-func sameNormalizedPath(a, b string) bool {
-	ca, cb := filepath.Clean(a), filepath.Clean(b)
-	ra, rb := resolvePathLikePython(ca), resolvePathLikePython(cb)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(ca, cb) || strings.EqualFold(ra, rb)
-	}
-	return ca == cb || ra == rb
-}
-
-func envWithOptionalProxy(base []string, proxyOrigin string) []string {
-	if proxyOrigin == "" {
-		return base
-	}
-	out := make([]string, 0, len(base)+4)
-	for _, entry := range base {
-		k, _, ok := strings.Cut(entry, "=")
-		if ok && isProxyEnvKey(k) {
-			continue
-		}
-		out = append(out, entry)
-	}
-	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
-		out = append(out, key+"="+proxyOrigin)
-	}
-	return out
-}
-
-func isProxyEnvKey(key string) bool {
-	return strings.EqualFold(key, "HTTP_PROXY") || strings.EqualFold(key, "HTTPS_PROXY")
-}
-
-func formatUpgradeCmdError(stderr, stdout string, err error) string {
-	if msg := strings.TrimSpace(stderr); msg != "" {
-		return msg
-	}
-	if msg := strings.TrimSpace(stdout); msg != "" {
-		return msg
-	}
-	return err.Error()
-}
-
 func (a *Agent) refreshUserBinEntryBestEffort(stagedBin string, binBytes []byte) {
-	refreshUserBinEntryBestEffort(a.creds.StateDir, stagedBin, binBytes, a.opts.UpgradeSkipUV)
+	refreshUserBinEntryBestEffort(a.creds.StateDir, stagedBin, binBytes, a.opts.UpgradeSkipHostRefresh)
 }
 
 func (a *Agent) refreshAutostartManifestBestEffort(ctx context.Context, stagedBin string) {
-	if a.opts.UpgradeSkipUV || !a.autostartInstalled() {
+	if a.opts.UpgradeSkipHostRefresh || !a.autostartInstalled() {
 		return
 	}
 	if ctx == nil {

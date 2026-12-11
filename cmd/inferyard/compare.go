@@ -4,13 +4,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"strings"
 
 	"inferyard/internal/reporting"
 )
 
 func cliToolVersion() string {
-	return strings.TrimPrefix(strings.TrimSpace(version), "v")
+	return effectiveVersion()
 }
 
 func flagWasSet(fs *flag.FlagSet, name string) bool {

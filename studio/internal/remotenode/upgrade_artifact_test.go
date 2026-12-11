@@ -145,8 +145,8 @@ func TestNodeCLIUpgradeChecksumMismatchAndConflictingSumsFailClosed(t *testing.T
 	// 1. Checksum mismatch must fail closed without creating staged binary.
 	agentMismatch, err := NewAgent(AgentOptions{
 		StateDir:      h.stateDir,
-		CLIVersion:    "0.0.45",
-		UpgradeSkipUV: true,
+		CLIVersion:             "0.0.45",
+		UpgradeSkipHostRefresh: true,
 		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
 			switch rawURL {
 			case sumsURL:
@@ -275,8 +275,8 @@ func TestNodeCLIUpgradeRefreshesUserLocalBinSymlinkAndPreservesUnrelated(t *test
 
 	agent, err := NewAgent(AgentOptions{
 		StateDir:      h.stateDir,
-		CLIVersion:    "1.2.3",
-		UpgradeSkipUV: true,
+		CLIVersion:             "1.2.3",
+		UpgradeSkipHostRefresh: true,
 		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
 			switch rawURL {
 			case sumsURL:

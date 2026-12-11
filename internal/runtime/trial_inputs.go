@@ -7,12 +7,13 @@ import (
 
 	"inferyard/internal/analysis"
 	"inferyard/internal/config"
+	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
 	"inferyard/internal/redaction"
 	"inferyard/internal/scoring"
 )
 
-const runtimeToolVersion = "0.0.49"
+var runtimeToolVersion = embedded.ToolVersion()
 
 type configSourceSpec struct {
 	data          []byte
