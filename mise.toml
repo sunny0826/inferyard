@@ -130,7 +130,7 @@ description = "Run opt-in L2 real-hardware regression suites (pass --list, --dry
 run = "python tools/regress_hardware.py"
 
 [tasks.schemas]
-description = "Check exported root JSON schemas against Go schema definitions"
+description = "Validate root schemas/*.schema.json file set, JSON format, Draft 2020-12 compilation, and embedded parity"
 run = "go run ./cmd/export-schemas --check"
 
 [tasks."test:studio-ui:polystrata"]

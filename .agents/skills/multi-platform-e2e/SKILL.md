@@ -9,7 +9,7 @@ description: "Orchestrate real-machine cross-platform multi-node E2E testing acr
 
 ## 核心原则
 
-- **零污染隔离**：控制端使用独立临时 `HOME` 与工作区，绝不读写宿主 `~/.inferyard`；远端节点使用独立测试根目录（如 Windows `D:\inferyard-e2e\`、Linux/macOS `/tmp/inferyard-e2e/`）与独立 Python venv，严禁覆盖全局 `inferyard` 安装。
+- **零污染隔离**：控制端使用独立临时 `HOME` 与工作区，绝不读写宿主 `~/.inferyard`；远端节点使用独立测试根目录（如 Windows `D:\inferyard-e2e\`、Linux/macOS `/tmp/inferyard-e2e/`）与独立测试二进制目录，严禁覆盖全局 `inferyard` / `inferyardd` 安装。
 - **正式构建验证**：真机 E2E 必须驱动正式包（禁用 `--debug-ui`），确保覆盖真实网络、真实下载、真实进程绑定与真实报告渲染。
 - **单轮最小代价**：优先使用最小模型（如 `SmolLM2-135M-Instruct-Q4_K_M.gguf`，~101 MiB）与单题集（`zh-svg-pelican`），一轮完整联调控制在 3–5 分钟内。
 - **真机发现即沉淀回归**：每修一个真机阻塞项，必须补齐对应单测/集成测试，并避免为低概率假设堆砌防御代码。
@@ -26,7 +26,7 @@ description: "Orchestrate real-machine cross-platform multi-node E2E testing acr
 协调 Agent (本地会话) ── Lody MCP (lody_session_chat / attachments) ──▶ 远端节点 (Windows / Linux / macOS)
 ```
 
-- **发包方式**：本地 `cd cli && mise exec -- uv build --wheel` 打包待测 wheel，通过 `lody_session_chat(..., attachments=[wheel])` 传到远端节点，用 `uv pip install --python <venv>/python --force-reinstall --no-deps <wheel>` 覆盖安装到隔离 venv。
+- **发包方式**：本地在仓库根目录按目标平台交叉编译纯 Go 二进制（`CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> mise exec -- go build -o /tmp/inferyardd ./studio/cmd/inferyardd` 与 `./cmd/inferyard`），通过 `lody_session_chat(..., attachments=[...])` 传到远端节点的隔离测试目录直接执行，无需 Python 虚拟环境。
 - **状态同步**：UI 测试进程通过 `E2E_SIGNAL:<stage>:<json>` 输出阶段事件（如 `step1_pairing`、`step3_service_running`、`step4_benchmark_done`）；需要远端配合后再继续的步骤，通过 `coord_dir` 内的约定 JSON 文件（如 `step4_benchmark_ready.json`）握手，避免硬编码 `sleep`。
 - **异步调度**：后台运行 UI 测试时，用 `schedule` 定时器检查 `xcodebuild.log` 推进阶段；合并“清理残留进程 + 零 IP 加入”到单次远端消息，节省 Lody 16 跳委托预算（`chainBudget`）。
 
@@ -48,7 +48,7 @@ description: "Orchestrate real-machine cross-platform multi-node E2E testing acr
 ## 平台专属避坑清单
 
 ### Windows 节点
-- **文件锁（`os error 32`）**：覆盖安装新 wheel 前，必须先停止该隔离 venv 中运行的 `inferyard.exe` 与 `llama-server.exe`。
+- **文件锁（`os error 32`）**：覆盖替换远端测试目录里的 `inferyard.exe` / `inferyardd.exe` 前，必须先停止该隔离目录中运行的 `inferyard.exe`、`inferyardd.exe` 与 `llama-server.exe`。
 - **避免残留自启动项**：联调执行 `inferyardd node join` 时务必附加 `--no-autostart`，防止写入当前用户的 `InferYardAgent` Windows 登录自启动项。
 - **TUN 网卡与代理**：存在 `tun0`/`wintun`/`tailscale`/`wg` 时，零 IP UDP 发现需依赖按局域网 IPv4 网卡并行绑定；若存在 `HTTP_PROXY`，排查本机 `127.0.0.1` 探测时需区分 `trust_env=True/False`。
 - **路径输入**：在 macOS XCUITest 中向输入框填写 Windows 反斜杠路径（`D:\...`）时，使用剪贴板 `NSPasteboard` + `Cmd+A` / `Cmd+V`，不要用 `typeText`。
@@ -61,8 +61,8 @@ description: "Orchestrate real-machine cross-platform multi-node E2E testing acr
 
 ### Linux 节点
 - **后端与 GPU 观测**：分别验证 NVIDIA（`nvidia-smi` → `cuda`）、AMD（ROCm → `hip`）与纯 CPU（`cpu`）的 `engine.backend` 推断与 `-ngl` 一致性。
-- **服务权限与自启动**：同样使用 `--no-autostart` 避免修改用户 systemd unit；确认 `llama-server` 与 `inferyard` 同用户运行以满足 `psutil.net_connections` 与 PID 属主校验。
-- **无头环境**：Linux 若作为纯远端节点，只需 `inferyardd node join`/`connect` 与隔离 venv；若后续作为 Studio 控制端，需准备独立 X11/Wayland 会话与桌面自动化驱动。
+- **服务权限与自启动**：同样使用 `--no-autostart` 避免修改用户 systemd unit；确认 `llama-server` 与 `inferyard` / `inferyardd` 同用户运行以满足进程属主与回环连接校验。
+- **无头环境**：Linux 若作为纯远端节点，只需 `inferyardd node join`/`connect` 独立纯 Go 二进制；若后续作为 Studio 控制端，需准备独立 X11/Wayland 会话与桌面自动化驱动。
 
 ---
 

@@ -116,8 +116,8 @@ func TestExactDecimalFormattingContract(t *testing.T) {
 }
 
 func TestGoldenBundlesEvidenceSchemasAndScorers(t *testing.T) {
-	// 1. Verify all 10 exported schemas match root schemas/ byte-for-byte.
-	stale, err := schemas.Export(filepath.Join(repoRoot(t), "schemas"), true)
+	// 1. Verify all 10 source-of-truth schemas in root schemas/ compile and match embedded bytes.
+	stale, err := schemas.CheckParity(filepath.Join(repoRoot(t), "schemas"))
 	if err != nil || len(stale) > 0 {
 		t.Fatalf("schema drift detected: stale=%v err=%v", stale, err)
 	}

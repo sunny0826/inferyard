@@ -10,7 +10,7 @@
 | --- | --- |
 | `benchmarks/` | 测评题集唯一真相源（`catalog.json` + `bundles/*.json`），经 [assets_embed.go](assets_embed.go) 编译期嵌入 Go 二进制 |
 | `models/` | 模型目录与实测证据唯一真相源（`catalog.json` + `evidence/*.json`），编译期嵌入 Go 二进制 |
-| `schemas/` | 10 份对外导出 JSON Schema（`*.schema.json`），由 `go run ./cmd/export-schemas` 生成 |
+| `schemas/` | 10 份对外 JSON Schema 契约唯一真相源（`*.schema.json`），编译期嵌入 Go 二进制，由 `go run ./cmd/export-schemas --check` 校验文件集合、格式与 Draft 2020-12 编译 |
 | `cmd/` + `internal/` | 共享纯 Go 核心与独立 CLI（`cmd/inferyard`、`cmd/export-schemas`、`internal/` 及 `internal/embedded/data/`），负责测评执行、原始证据封存、离线核验与 `studio.json`（`schema_version = 3`） |
 | `studio/` | MyGo 原生桌面应用与远端代理服务（`studio/cmd/inferyardd`、`studio/VERSION`），消费 `core.Service`、`internal/` 与 `studio.json`，无前端构建 |
 | `scripts/` | 跨平台 CLI 一键安装脚本（`install.sh`、`install.ps1`）及本地校验单测（`test_install.py`） |
@@ -31,7 +31,7 @@ mise run test:studio:e2e             # Studio 真 CLI 跨平台 E2E
 mise run regress:hardware -- --list  # L2：按需本机真机与 macOS 原生 UI（test:studio-ui:*）
 ```
 
-修改对外 schema 定义（`bundle`、`config_input`、`context_speed_result`、`engine_check`、`manifest`、`matrix_plan`、`matrix_summary`、`model_catalog`、`serve_plan`、`studio_report`）后，在仓库根目录运行 `mise exec -- go run ./cmd/export-schemas` 重新生成 `schemas/*.schema.json`，勿手改产物（`--check` 校验漂移）。
+修改 `schemas/*.schema.json` 中的对外契约（`bundle`、`config_input`、`context_speed_result`、`engine_check`、`manifest`、`matrix_plan`、`matrix_summary`、`model_catalog`、`serve_plan`、`studio_report`）后，在仓库根目录运行 `mise run schemas`（即 `go run ./cmd/export-schemas --check`）校验文件集合、JSON 格式、Draft 2020-12 编译与内嵌一致性。
 
 ## 工程原则
 

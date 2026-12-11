@@ -66,7 +66,7 @@ validate_semver() {
 
 validate_repo() {
   case "$1" in
-    ""|*[!A-Za-z0-9_.-/]*|/*|*/|*//*|*..*|./*|*/.) return 1 ;;
+    ""|*[!A-Za-z0-9_./-]*|/*|*/|*//*|*..*|./*|*/.) return 1 ;;
     */*/*) return 1 ;;
     */*) return 0 ;;
     *) return 1 ;;
@@ -289,6 +289,9 @@ main() {
   TARGET_DIR="${INSTALL_DIR%/}"
   [ -n "$TARGET_DIR" ] || TARGET_DIR="/"
   TARGET_BIN="${TARGET_DIR}/inferyard"
+  if [ -d "$TARGET_BIN" ]; then
+    die "Install destination is an existing directory: $TARGET_BIN"
+  fi
 
   TMP_BIN=$(mktemp "${TARGET_DIR}/.inferyard.tmp.XXXXXX")
   cp "$ASSET_FILE" "$TMP_BIN"

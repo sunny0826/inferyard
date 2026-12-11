@@ -170,9 +170,16 @@ try {
 
   New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
   $TargetBin = Join-Path $InstallDir 'inferyard.exe'
+  if (Test-Path -LiteralPath $TargetBin -PathType Container) {
+    throw "Install destination is an existing directory: $TargetBin"
+  }
   $StageBin = Join-Path $InstallDir ('.inferyard.tmp.' + [System.Guid]::NewGuid().ToString('N') + '.exe')
   Copy-Item -LiteralPath $TmpBin -Destination $StageBin -Force
-  Move-Item -LiteralPath $StageBin -Destination $TargetBin -Force
+  if (Test-Path -LiteralPath $TargetBin -PathType Leaf) {
+    [System.IO.File]::Replace($StageBin, $TargetBin, $null)
+  } else {
+    [System.IO.File]::Move($StageBin, $TargetBin)
+  }
   $StageBin = $null
 
   Write-Output "Installed inferyard v$Ver to $TargetBin"

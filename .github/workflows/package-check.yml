@@ -77,16 +77,6 @@ jobs:
             git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
             python3 tools/check_file_length.py --base "$base_sha"
           fi
-      - name: Terminology, copy, and tooling tests
-        shell: bash
-        run: |
-          python3 tools/check_terminology.py
-          python3 -m unittest discover -s tools -p 'test_*.py'
-          python3 -m unittest discover -s studio/scripts -p 'test_*.py'
-          python3 -m unittest discover -s studio/tests/ui -p 'test_*.py'
-          if [ -d scripts ]; then
-            python3 -m unittest discover -s scripts -p 'test_*.py'
-          fi
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
       - name: Cache Go modules and build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -97,6 +87,16 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
+      - name: Terminology, copy, and tooling tests
+        shell: bash
+        run: |
+          mise exec -- python3 tools/check_terminology.py
+          mise exec -- python3 -m unittest discover -s tools -p 'test_*.py'
+          mise exec -- python3 -m unittest discover -s studio/scripts -p 'test_*.py'
+          mise exec -- python3 -m unittest discover -s studio/tests/ui -p 'test_*.py'
+          if [ -d scripts ]; then
+            mise exec -- python3 -m unittest discover -s scripts -p 'test_*.py'
+          fi
       - name: Cache uv (Ruff and Pluvy)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -148,3 +148,15 @@ jobs:
           mise exec -- go run ./cmd/export-schemas --check
           mise exec -- go run ./cmd/inferyard bundles verify
           mise exec -- go run ./cmd/inferyard catalog verify
+
+  windows-install:
+    name: Windows CLI installer tests (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run Windows PowerShell install.ps1 integration tests
+        shell: pwsh
+        run: python -m unittest discover -s scripts -p 'test_*.py' -v

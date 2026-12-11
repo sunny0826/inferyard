@@ -68,53 +68,91 @@ func CompileBytes(url string, raw []byte) (*jsonschema.Schema, error) {
 	return sch, nil
 }
 
-// Export writes or checks the 10 exported *.schema.json files inside targetDir.
-func Export(targetDir string, checkOnly bool) ([]string, error) {
-	expected := make(map[string][]byte, len(ExportedSchemas))
+// ValidateJSONFile validates a JSON document on disk against either a named embedded
+// schema (such as "studio_report") or a JSON Schema file path.
+func ValidateJSONFile(schemaRef, jsonPath string) error {
+	sch, err := compileSchemaRef(schemaRef)
+	if err != nil {
+		return err
+	}
+	rawDoc, err := os.ReadFile(jsonPath)
+	if err != nil {
+		return fmt.Errorf("read document %s: %w", jsonPath, err)
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(rawDoc))
+	if err != nil {
+		return fmt.Errorf("parse document %s: %w", jsonPath, err)
+	}
+	if err := sch.Validate(doc); err != nil {
+		return fmt.Errorf("schema validation failed for %s: %w", jsonPath, err)
+	}
+	return nil
+}
+
+func compileSchemaRef(schemaRef string) (*jsonschema.Schema, error) {
+	if slices.Contains(ExportedSchemas, schemaRef) {
+		return Compile(schemaRef)
+	}
+	raw, err := os.ReadFile(schemaRef)
+	if err != nil {
+		return nil, fmt.Errorf("read schema %s: %w", schemaRef, err)
+	}
+	return CompileBytes("file://"+filepath.ToSlash(schemaRef), raw)
+}
+
+// ValidateDir verifies the 10 hand-maintained *.schema.json files inside targetDir
+// directly from disk: exact file set, JSON syntax, trailing newline, required metadata,
+// and Draft 2020-12 compilation. Returns any missing or unexpected schema filenames.
+func ValidateDir(targetDir string) ([]string, error) {
+	expected := make(map[string]struct{}, len(ExportedSchemas))
 	for _, name := range ExportedSchemas {
-		raw, err := RawBytes(name)
-		if err != nil {
-			return nil, err
+		expected[name+".schema.json"] = struct{}{}
+	}
+	issues, err := findObsoleteSchemas(targetDir, expected)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range ExportedSchemas {
+		rel := name + ".schema.json"
+		raw, readErr := os.ReadFile(filepath.Join(targetDir, rel))
+		if os.IsNotExist(readErr) {
+			issues = append(issues, rel)
+			continue
+		}
+		if readErr != nil {
+			return nil, fmt.Errorf("read schema %s: %w", rel, readErr)
 		}
 		if err := validateSchemaFormat(name, raw); err != nil {
 			return nil, err
 		}
-		expected[name+".schema.json"] = raw
 	}
-	obsolete, err := findObsoleteSchemas(targetDir, expected)
-	if err != nil {
-		return nil, err
-	}
-	var stale []string
-	if checkOnly {
-		stale = append(stale, obsolete...)
-	} else {
-		for _, rel := range obsolete {
-			if err := os.Remove(filepath.Join(targetDir, rel)); err != nil {
-				return nil, err
-			}
-		}
+	sort.Strings(issues)
+	return issues, nil
+}
+
+// CheckParity verifies targetDir on disk and ensures every file matches the
+// compile-time embedded copy byte-for-byte.
+func CheckParity(targetDir string) ([]string, error) {
+	issues, err := ValidateDir(targetDir)
+	if err != nil || len(issues) > 0 {
+		return issues, err
 	}
 	for _, name := range ExportedSchemas {
 		rel := name + ".schema.json"
-		dst := filepath.Join(targetDir, rel)
-		want := expected[rel]
-		if checkOnly {
-			got, readErr := os.ReadFile(dst)
-			if readErr != nil || !bytes.Equal(got, want) {
-				stale = append(stale, rel)
-			}
-			continue
-		}
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		embeddedRaw, err := RawBytes(name)
+		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(dst, want, 0o644); err != nil {
+		diskRaw, err := os.ReadFile(filepath.Join(targetDir, rel))
+		if err != nil {
 			return nil, err
+		}
+		if !bytes.Equal(diskRaw, embeddedRaw) {
+			issues = append(issues, rel)
 		}
 	}
-	sort.Strings(stale)
-	return stale, nil
+	sort.Strings(issues)
+	return issues, nil
 }
 
 func validateSchemaFormat(name string, raw []byte) error {
@@ -124,14 +162,19 @@ func validateSchemaFormat(name string, raw []byte) error {
 	if !bytes.HasSuffix(raw, []byte("\n")) {
 		return fmt.Errorf("schema %s missing trailing newline", name)
 	}
-	var check any
-	if err := json.Unmarshal(raw, &check); err != nil {
-		return fmt.Errorf("schema %s invalid JSON: %w", name, err)
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return fmt.Errorf("schema %s invalid JSON object: %w", name, err)
+	}
+	schemaURI, _ := obj["$schema"].(string)
+	schemaID, _ := obj["$id"].(string)
+	if strings.TrimSpace(schemaURI) == "" || strings.TrimSpace(schemaID) == "" {
+		return fmt.Errorf("schema %s missing $schema or $id", name)
 	}
 	return nil
 }
 
-func findObsoleteSchemas(targetDir string, expected map[string][]byte) ([]string, error) {
+func findObsoleteSchemas(targetDir string, expected map[string]struct{}) ([]string, error) {
 	if _, err := os.Stat(targetDir); os.IsNotExist(err) {
 		return nil, nil
 	}

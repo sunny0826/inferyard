@@ -101,15 +101,15 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
    - **基准口径铁律**：测试基准只写题集版本与评分器版本（如 `zh-core v3.1.0` · `phase2.v3`），**不得把 InferYard 工具版本写进测试基准**；
    - 术语严格遵循 `report/glossary.md`；缺测保留 `—` / `null`，不补 `0`。
 4. **同步回归单测**：
-   若目录条目或顶层推荐变化影响既有断言，同步更新 `cli/tests/unit/test_model_catalog.py` 与 `cli/tests/unit/test_hardware_recommendation.py`。
+   若目录条目或顶层推荐变化影响既有断言，同步更新 `internal/catalog/` 与 `cmd/inferyard/` 下对应的 Go 回归测试。
 
 ## Phase 4：门禁验收与交付
 
 合入前在本机执行全套快速与核心验证：
 
 ```bash
-mise run regress:fast      # Ruff / ty / Pluvy / schemas / catalog verify / lint:copy / Studio 检查
-mise run test:unit         # CLI 单元与推荐回归测试
+mise run regress:fast      # Ruff / Pluvy / schemas / catalog verify / lint:copy / Go 核心与 Studio 检查
+mise run test:go-core      # Go 核心、CLI 与推荐回归测试
 mise run test:studio:all   # Studio 目录解析与单测
 ```
 

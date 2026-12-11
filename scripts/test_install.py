@@ -8,6 +8,7 @@ import platform
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -102,6 +103,7 @@ def _run_install_sh(
     )
 
 
+@unittest.skipIf(sys.platform == "win32", "POSIX sh installer tests run on macOS/Linux")
 class TestInstallSh(unittest.TestCase):
     def test_bash_and_sh_syntax_check(self) -> None:
         for shell in ("bash", "sh"):
@@ -234,6 +236,53 @@ class TestInstallSh(unittest.TestCase):
                 self.assertNotEqual(res.returncode, 0)
                 self.assertIn("invalid repository", res.stderr.lower())
 
+    def test_hyphenated_repo_name_succeeds(self) -> None:
+        version = "0.0.49"
+        asset = _host_asset_name(version)
+        payload = b"#!/bin/sh\necho 'mirror ok'\n"
+        digest = hashlib.sha256(payload).hexdigest()
+        sums = f"{digest}  {asset}\n".encode()
+
+        with (
+            _FixtureServer({f"/{asset}": payload, "/SHA256SUMS": sums}) as srv,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            bin_dir = Path(tmp) / "bin"
+            res = _run_install_sh(
+                [
+                    "--version", version,
+                    "--repo", "example-org/infer-yard",
+                    "--dir", str(bin_dir),
+                ],
+                env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url},
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+            self.assertEqual((bin_dir / "inferyard").read_bytes(), payload)
+            self.assertEqual(srv.requests, ["/SHA256SUMS", f"/{asset}"])
+
+    def test_existing_directory_at_destination_fails(self) -> None:
+        version = "0.0.49"
+        asset = _host_asset_name(version)
+        payload = b"#!/bin/sh\necho 'ok'\n"
+        digest = hashlib.sha256(payload).hexdigest()
+        sums = f"{digest}  {asset}\n".encode()
+
+        with (
+            _FixtureServer({f"/{asset}": payload, "/SHA256SUMS": sums}) as srv,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            bin_dir = Path(tmp) / "bin"
+            blocking_dir = bin_dir / "inferyard"
+            blocking_dir.mkdir(parents=True)
+            res = _run_install_sh(
+                ["--version", version, "--dir", str(bin_dir)],
+                env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url},
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("existing directory", res.stderr.lower())
+            self.assertTrue(blocking_dir.is_dir())
+            self.assertEqual(list(blocking_dir.iterdir()), [])
+
 
 class TestInstallPs1Static(unittest.TestCase):
     def test_ps1_security_and_structure_invariants(self) -> None:
@@ -255,11 +304,14 @@ class TestInstallPs1Static(unittest.TestCase):
             "SHA256SUMS",
             "Get-FileHash -Algorithm SHA256",
             "inferyard-v$Ver-windows-amd64.exe",
-            "Move-Item",
+            "Test-Path -LiteralPath $TargetBin -PathType Container",
+            "[System.IO.File]::Replace($StageBin, $TargetBin, $null)",
+            "[System.IO.File]::Move($StageBin, $TargetBin)",
             "finally {",
         ]
         for snippet in required_snippets:
             self.assertIn(snippet, text, msg=f"Missing required snippet in install.ps1: {snippet}")
+        self.assertNotIn("Move-Item", text, msg="install.ps1 must not use non-atomic Move-Item")
 
         # Basic delimiter balance check outside single-quoted here-strings.
         stripped = re.sub(r"@'.*?'@", "", text, flags=re.DOTALL)

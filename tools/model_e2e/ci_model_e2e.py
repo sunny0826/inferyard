@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 import urllib.request
@@ -207,8 +208,39 @@ def assert_scoring(document: dict, smoke_cases: int) -> dict[str, int]:
     return {"pass": states.count("pass"), "fail": states.count("fail"), "denominator": quality["denominator"]}
 
 
+def _validate_studio_schema(schema: dict, studio_path: Path) -> None:
+    """Validate studio.json against the full Draft 2020-12 studio_report schema."""
+    with tempfile.TemporaryDirectory() as tmp:
+        schema_path = Path(tmp) / "studio_report.schema.json"
+        schema_path.write_text(json.dumps(schema, ensure_ascii=False) + "\n", encoding="utf-8")
+        go_bin = shutil.which("go")
+        if go_bin:
+            cmd = [
+                go_bin, "run", "./cmd/export-schemas",
+                "--validate-schema", str(schema_path),
+                "--file", str(studio_path),
+            ]
+        elif shutil.which("mise"):
+            cmd = [
+                "mise", "exec", "--", "go", "run", "./cmd/export-schemas",
+                "--validate-schema", str(schema_path),
+                "--file", str(studio_path),
+            ]
+        else:
+            raise SystemExit("go toolchain is required to validate studio.json against studio_report.schema.json")
+        res = subprocess.run(
+            cmd, cwd=REPO_ROOT, env={**os.environ, "CGO_ENABLED": "0"},
+            capture_output=True, text=True, check=False,
+        )
+        if res.returncode != 0:
+            raise SystemExit(
+                f"studio.json failed studio_report schema validation (exit {res.returncode}):\n"
+                f"{res.stderr.strip() or res.stdout.strip()}"
+            )
+
+
 def validate_studio(report: Path, run_dirs: list[Path]) -> tuple[dict, str]:
-    """Verify sealed runs via Go CLI and validate studio.json against the exported schema."""
+    """Verify sealed runs via Go CLI and validate studio.json against the full exported schema."""
     for run_dir in run_dirs:
         _, verified = cli(["verify", "--path", str(run_dir)])
         if verified.get("status") != "verified" or verified.get("completeness") != "complete":
@@ -216,18 +248,10 @@ def validate_studio(report: Path, run_dirs: list[Path]) -> tuple[dict, str]:
     _, schema = cli(["--schema", "studio_report"])
     if not isinstance(schema, dict) or not schema.get("$id"):
         raise SystemExit(f"invalid exported studio_report schema: {schema}")
-    required = schema.get("required") or []
-    raw = (report / "studio.json").read_bytes()
+    studio_path = report / "studio.json"
+    _validate_studio_schema(schema, studio_path)
+    raw = studio_path.read_bytes()
     document = json.loads(raw)
-    if not isinstance(document, dict):
-        raise SystemExit("studio.json root must be a JSON object")
-    missing = [key for key in required if key not in document]
-    if missing:
-        raise SystemExit(f"studio.json missing required schema keys: {missing}")
-    if document.get("schema_version") != 3:
-        raise SystemExit(f"unexpected studio.json schema_version: {document.get('schema_version')}")
-    if not isinstance(document.get("runs"), list):
-        raise SystemExit("studio.json runs must be a list")
     return document, hashlib.sha256(raw).hexdigest()
 
 
