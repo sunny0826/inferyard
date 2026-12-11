@@ -141,8 +141,9 @@ func tryExtractFromEventsFallback(runDir string) (projectedRunFields, bool, erro
 		QualityComplete:         qComplete,
 		QualityNumerator:        qNum,
 		QualityDenominator:      qDen,
-		SampledPeakRSSBytes:     reduceFallbackMemoryPeak(filepath.Join(runDir, "memory.jsonl")),
 	}
+	in.SampledPeakRSSBytes, in.SampledPeakGPUBytes = reduceFallbackMemoryPeaks(filepath.Join(runDir, "memory.jsonl"))
+	in.LatencyP50Ms, in.LatencyP95Ms = reduceFallbackLatency(requests)
 	fields, err := extractFromStudioRunInput(runDir, in)
 	return fields, true, err
 }
@@ -389,82 +390,57 @@ func reduceFallbackDecodeTPS(requests []reducedRequest, buildVerified bool) *flo
 	return &p50
 }
 
-func reduceFallbackOutputTPS(requests []reducedRequest) *float64 {
+func fallbackRequestSpan(requests []reducedRequest) (int64, int64, bool) {
 	hasSend, hasTerm := false, false
-	var minSend, maxTerm, totalTokens int64
-	completedCount := 0
+	var minSend, maxTerm int64
 	for _, r := range requests {
-		if r.Terminal != nil {
-			if r.Terminal.TSendNS != nil && (!hasSend || *r.Terminal.TSendNS < minSend) {
-				minSend, hasSend = *r.Terminal.TSendNS, true
-			}
-			if r.Terminal.TTerminalNS != nil && (!hasTerm || *r.Terminal.TTerminalNS > maxTerm) {
-				maxTerm, hasTerm = *r.Terminal.TTerminalNS, true
-			}
+		if r.Terminal == nil {
+			continue
 		}
-		if r.ExecutionState == "completed" {
-			completedCount++
-			if r.Terminal == nil || r.Terminal.TokenSource != "endpoint.usage" || r.Terminal.TokenScope != "completion_tokens" || r.Terminal.CompletionTokens == nil || *r.Terminal.CompletionTokens < 0 {
-				return nil
-			}
-			totalTokens += *r.Terminal.CompletionTokens
+		if r.Terminal.TSendNS != nil && (!hasSend || *r.Terminal.TSendNS < minSend) {
+			minSend, hasSend = *r.Terminal.TSendNS, true
+		}
+		if r.Terminal.TTerminalNS != nil && (!hasTerm || *r.Terminal.TTerminalNS > maxTerm) {
+			maxTerm, hasTerm = *r.Terminal.TTerminalNS, true
 		}
 	}
-	if !hasSend || !hasTerm || maxTerm <= minSend || completedCount == 0 {
+	return minSend, maxTerm, hasSend && hasTerm && maxTerm > minSend
+}
+
+func endpointCompletionTokens(r reducedRequest) (int64, bool) {
+	t := r.Terminal
+	if t == nil || t.TokenSource != "endpoint.usage" || t.TokenScope != "completion_tokens" || t.CompletionTokens == nil || *t.CompletionTokens < 0 {
+		return 0, false
+	}
+	return *t.CompletionTokens, true
+}
+
+func fallbackCompletedTokens(requests []reducedRequest) (int64, int, bool) {
+	var total int64
+	completed := 0
+	for _, r := range requests {
+		if r.ExecutionState != "completed" {
+			continue
+		}
+		tokens, ok := endpointCompletionTokens(r)
+		if !ok {
+			return 0, 0, false
+		}
+		completed++
+		total += tokens
+	}
+	return total, completed, true
+}
+
+func reduceFallbackOutputTPS(requests []reducedRequest) *float64 {
+	totalTokens, completedCount, ok := fallbackCompletedTokens(requests)
+	if !ok || completedCount == 0 {
+		return nil
+	}
+	minSend, maxTerm, ok := fallbackRequestSpan(requests)
+	if !ok {
 		return nil
 	}
 	rate := float64(totalTokens) / (float64(maxTerm-minSend) / 1e9)
 	return &rate
-}
-
-func reduceFallbackMemoryPeak(path string) *float64 {
-	lines, _, err := readJSONLLines(path)
-	if err != nil || len(lines) == 0 {
-		return nil
-	}
-	clocks := map[string]bool{}
-	rssBySource := map[string]float64{}
-	rssSeen := map[string]bool{}
-	anyValidRow := false
-	for _, line := range lines {
-		var row struct {
-			MetricName string   `json:"metric_name"`
-			Phase      string   `json:"phase"`
-			Source     string   `json:"source"`
-			ClockID    string   `json:"clock_id"`
-			Value      *float64 `json:"value"`
-		}
-		if json.Unmarshal(line, &row) != nil {
-			continue
-		}
-		if row.MetricName != "service_rss" && row.MetricName != "system_mem_available" {
-			continue
-		}
-		if row.Phase == "residual" || strings.HasSuffix(row.Source, ":cycle_confirmed_idle") {
-			continue
-		}
-		anyValidRow = true
-		clocks[row.ClockID] = true
-		if row.MetricName == "service_rss" {
-			if !rssSeen[row.Source] {
-				rssSeen[row.Source] = true
-				if row.Value != nil {
-					rssBySource[row.Source] = *row.Value / mibBytes
-				}
-			} else if row.Value != nil {
-				valMiB := *row.Value / mibBytes
-				if prev, ok := rssBySource[row.Source]; !ok || valMiB > prev {
-					rssBySource[row.Source] = valMiB
-				}
-			}
-		}
-	}
-	if !anyValidRow || len(clocks) != 1 || len(rssSeen) != 1 {
-		return nil
-	}
-	for _, maxMiB := range rssBySource {
-		v := maxMiB * mibBytes
-		return &v
-	}
-	return nil
 }

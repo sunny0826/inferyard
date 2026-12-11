@@ -260,6 +260,10 @@ func TestSubmitDryRunInputsAndEventsFallback(t *testing.T) {
 	if resL07.Submission.PeakMemBytes == nil || *resL07.Submission.PeakMemBytes != int64(7)<<30 {
 		t.Fatalf("run-l07 peak_mem_bytes = %v, want %d", resL07.Submission.PeakMemBytes, int64(7)<<30)
 	}
+	if sub := resL07.Submission; sub.DecodeTPS == nil || *sub.DecodeTPS != *sub.SpeedTPS || sub.LatencyP50Ms == nil ||
+		sub.LatencyP95Ms != nil || sub.PeakGPUMemBytes != nil || sub.ContextSize == nil || *sub.ContextSize != 4096 {
+		t.Fatalf("run-l07 report metrics = %+v", sub)
+	}
 
 	resN04, err := SubmitRunDir(context.Background(), runN04, ProjectOptions{}, true, nil)
 	if err != nil {

@@ -13,7 +13,7 @@ func MemoryView(samples []map[string]any) map[string]any {
 	rows := make([]map[string]any, 0, len(samples))
 	for _, sample := range samples {
 		mn := asString(sample["metric_name"])
-		if mn != "service_rss" && mn != "system_mem_available" {
+		if mn != "service_rss" && mn != "system_mem_available" && mn != "service_gpu_memory" {
 			continue
 		}
 		if asString(sample["phase"]) == "residual" {
@@ -26,10 +26,12 @@ func MemoryView(samples []map[string]any) map[string]any {
 	}
 	serviceRSS := map[string]any{}
 	sysAvail := map[string]any{}
+	serviceGPU := map[string]any{}
 	if len(rows) == 0 {
 		return map[string]any{
 			"service_rss":          serviceRSS,
 			"system_mem_available": sysAvail,
+			"service_gpu_memory":   serviceGPU,
 			"reason":               "resource_samples_missing",
 		}
 	}
@@ -41,14 +43,17 @@ func MemoryView(samples []map[string]any) map[string]any {
 		return map[string]any{
 			"service_rss":          serviceRSS,
 			"system_mem_available": sysAvail,
+			"service_gpu_memory":   serviceGPU,
 			"reason":               "resource_clock_mismatch",
 		}
 	}
 	reduceMetric(rows, "service_rss", true, serviceRSS)
 	reduceMetric(rows, "system_mem_available", false, sysAvail)
+	reduceMetric(rows, "service_gpu_memory", true, serviceGPU)
 	return map[string]any{
 		"service_rss":          serviceRSS,
 		"system_mem_available": sysAvail,
+		"service_gpu_memory":   serviceGPU,
 		"reason":               nil,
 	}
 }

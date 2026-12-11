@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,9 +66,15 @@ func TestImportEvidenceMatrixSummaryAndCompanion(t *testing.T) {
 	writeTestJSON(t, filepath.Join(nodeDir, "report", "studio.json"), map[string]any{
 		"runs": []any{
 			map[string]any{
-				"source":  map[string]any{"path": remoteOK},
-				"profile": map[string]any{"engine": map[string]any{"family": "llama-cpp", "backend": "cuda"}},
-				"facets":  map[string]any{"bundle_label": "zh-core · 3.1.0"},
+				"source":       map[string]any{"path": remoteOK},
+				"profile":      map[string]any{"engine": map[string]any{"family": "llama-cpp", "backend": "cuda"}},
+				"facets":       map[string]any{"bundle_label": "zh-core · 3.1.0"},
+				"context_size": 8192,
+				"dashboard": map[string]any{
+					"latency":                       map[string]any{"p50": 812.346, "p95": nil},
+					"throughput":                    map[string]any{"output_tokens_per_second": 70.126},
+					"sampled_peak_gpu_memory_bytes": 6 * GiB,
+				},
 			},
 			map[string]any{
 				"source":  map[string]any{"path": remoteSlow},
@@ -156,11 +163,19 @@ func TestImportEvidenceMatrixSummaryAndCompanion(t *testing.T) {
 	if len(qwenEntries) != 1 || asString(qwenEntries[0]["engine"]) != "llama-cpp" || !reflect.DeepEqual(qwenEntries[0]["backends"], []any{"cuda"}) {
 		t.Fatalf("unexpected qwen evidence entries: %#v", qwenEntries)
 	}
+	assertReportMetrics(t, qwenEntries[0], map[string]string{
+		"peak_gpu_mem_bytes": "6442450944", "decode_tps": "88.46", "output_tps": "70.13",
+		"latency_p50_ms": "812.35", "latency_p95_ms": "", "context_size": "8192",
+	})
 	smolDoc := stripMeasuredAtFromEvidence(t, filepath.Join(goModels, "evidence", "model-smollm2-135m.json"))
 	smolEntries := mapSlice(smolDoc["entries"])
 	if len(smolEntries) != 1 || !reflect.DeepEqual(smolEntries[0]["backends"], []any{"hip"}) || asString(smolEntries[0]["scorer_version"]) != "phase2.v3" {
 		t.Fatalf("unexpected smollm evidence entries: %#v", smolEntries)
 	}
+	assertReportMetrics(t, smolEntries[0], map[string]string{
+		"peak_gpu_mem_bytes": "", "decode_tps": "210.2", "output_tps": "",
+		"latency_p50_ms": "", "latency_p95_ms": "", "context_size": "",
+	})
 
 	ver, err := VerifyModelsDir(goModels)
 	if err != nil || len(ver.Errors) != 0 {
@@ -214,10 +229,13 @@ func TestImportEvidenceStudioReportAndErrors(t *testing.T) {
 					"engine":  map[string]any{"adapter": "llama_cpp_b11146_v1", "backend": "hip"},
 					"machine": map[string]any{"cpu": "AMD Ryzen 9"},
 				},
+				"context_size": 4096,
 				"dashboard": map[string]any{
-					"quality":                map[string]any{"numerator": 96, "denominator": 120, "excluded": 0, "complete": true},
-					"throughput":             map[string]any{"output_tokens_per_second": 112.4, "decode_tokens_per_second": 128.6},
-					"sampled_peak_rss_bytes": 4 * GiB,
+					"quality":                       map[string]any{"numerator": 96, "denominator": 120, "excluded": 0, "complete": true},
+					"throughput":                    map[string]any{"output_tokens_per_second": 112.4, "decode_tokens_per_second": 128.6},
+					"latency":                       map[string]any{"p50": 640.5, "p95": 990.25},
+					"sampled_peak_rss_bytes":        4 * GiB,
+					"sampled_peak_gpu_memory_bytes": nil,
 				},
 			},
 		},
@@ -239,6 +257,10 @@ func TestImportEvidenceStudioReportAndErrors(t *testing.T) {
 	if len(entries) != 1 || asString(entries[0]["engine"]) != "llama-cpp" || !reflect.DeepEqual(entries[0]["backends"], []any{"hip"}) {
 		t.Fatalf("unexpected studio evidence entry: %#v", entries)
 	}
+	assertReportMetrics(t, entries[0], map[string]string{
+		"peak_gpu_mem_bytes": "", "decode_tps": "128.6", "output_tps": "112.4",
+		"latency_p50_ms": "640.5", "latency_p95_ms": "990.25", "context_size": "4096",
+	})
 	if ver, err := VerifyModelsDir(goModels); err != nil || len(ver.Errors) != 0 {
 		t.Fatalf("VerifyModelsDir studio import: err=%v errors=%v", err, ver.Errors)
 	}
@@ -270,5 +292,22 @@ func writeTestJSON(t *testing.T, dst string, val any) {
 	}
 	if err := os.WriteFile(dst, raw, 0o644); err != nil {
 		t.Fatalf("write %s: %v", dst, err)
+	}
+}
+
+// assertReportMetrics checks optional report metrics; an empty want means the key must be absent.
+func assertReportMetrics(t *testing.T, entry map[string]any, want map[string]string) {
+	t.Helper()
+	for key, w := range want {
+		v, ok := entry[key]
+		if w == "" {
+			if ok {
+				t.Fatalf("%s must stay absent, got %v in %#v", key, v, entry)
+			}
+			continue
+		}
+		if !ok || fmt.Sprint(v) != w {
+			t.Fatalf("%s = %v (present=%v), want %s", key, v, ok, w)
+		}
 	}
 }

@@ -41,6 +41,10 @@ func buildSubmissionFromReportRun(report *reportViewState, run core.ReportRun, v
 		MachineMemoryTotalBytes: run.Profile.Machine.MemoryTotalBytes,
 		QualityComplete:         run.Dashboard.Quality.Complete,
 		SampledPeakRSSBytes:     run.Dashboard.SampledPeakRSSBytes,
+		SampledPeakGPUBytes:     run.Dashboard.SampledPeakGPUMemoryBytes,
+		LatencyP50Ms:            run.Dashboard.Latency.P50,
+		LatencyP95Ms:            run.Dashboard.Latency.P95,
+		ContextSize:             run.ContextSize,
 	}
 	if run.Profile.Engine.Family != nil {
 		in.EngineFamily = *run.Profile.Engine.Family

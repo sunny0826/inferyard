@@ -43,6 +43,7 @@ func DashboardView(summary map[string]any, requests, samples []map[string]any) m
 	categories, complete := dashboardCategories(summary)
 	peak, peakReason := dashboardMemory(memory, "service_rss")
 	available, availReason := dashboardMemory(memory, "system_mem_available")
+	gpuPeak, gpuPeakReason := dashboardMemory(memory, "service_gpu_memory")
 
 	var numSum, denSum, exclSum int64
 	for _, row := range categories {
@@ -75,6 +76,8 @@ func DashboardView(summary map[string]any, requests, samples []map[string]any) m
 		"sampled_peak_rss_reason":         peakReason,
 		"sampled_minimum_available_bytes": available,
 		"minimum_available_reason":        availReason,
+		"sampled_peak_gpu_memory_bytes":   gpuPeak,
+		"sampled_peak_gpu_memory_reason":  gpuPeakReason,
 		"throughput":                      dashboardThroughput(summary, requests),
 		"output_block_intervals":          dashboardOutputIntervals(summary),
 	}

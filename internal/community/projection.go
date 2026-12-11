@@ -42,6 +42,10 @@ type StudioRunInput struct {
 	QualityNumerator        *int64
 	QualityDenominator      *int64
 	SampledPeakRSSBytes     *float64
+	SampledPeakGPUBytes     *float64
+	LatencyP50Ms            *float64
+	LatencyP95Ms            *float64
+	ContextSize             *int64
 }
 
 type projectedRunFields struct {
@@ -59,6 +63,7 @@ type projectedRunFields struct {
 	passRate        *float64
 	peakMemBytes    *int64
 	hardwareLabel   string
+	metrics         reportMetrics
 }
 
 type frozenConfigPayload struct {
@@ -72,6 +77,9 @@ type frozenConfigPayload struct {
 		Repo        string `json:"repo"`
 		DisplayName string `json:"display_name"`
 	} `json:"model"`
+	Conditions struct {
+		ContextSize *int64 `json:"context_size"`
+	} `json:"conditions"`
 	Engine struct {
 		Family  string `json:"family"`
 		Name    string `json:"name"`
@@ -347,11 +355,7 @@ func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFi
 	rawSuite, bver := parseBundleLabelParts(in.BundleLabel)
 	speedMetric, speedTPS := extractSpeed(in.DecodeTokensPerSecond, in.OutputTokensPerSecond)
 	passed, total, passRate := extractQuality(in.QualityNumerator, in.QualityDenominator, in.QualityComplete)
-	var peakMem *int64
-	if in.SampledPeakRSSBytes != nil && !math.IsNaN(*in.SampledPeakRSSBytes) && !math.IsInf(*in.SampledPeakRSSBytes, 0) && *in.SampledPeakRSSBytes >= 0 {
-		v := int64(*in.SampledPeakRSSBytes)
-		peakMem = &v
-	}
+	peakMem := nonNegativeBytes(in.SampledPeakRSSBytes)
 	engine := strings.TrimSpace(in.EngineFamily)
 	if engine == "" {
 		engine = strings.TrimSpace(in.EngineAdapter)
@@ -378,6 +382,7 @@ func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFi
 		passRate:        passRate,
 		peakMemBytes:    peakMem,
 		hardwareLabel:   formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel),
+		metrics:         reportMetricsFromInput(runDir, in),
 	}, nil
 }
 
@@ -421,6 +426,12 @@ func finalizeSubmission(manifestSHA string, fields projectedRunFields, visibilit
 		Total:                fields.total,
 		PassRate:             fields.passRate,
 		PeakMemBytes:         fields.peakMemBytes,
+		PeakGPUMemBytes:      fields.metrics.peakGPUMemBytes,
+		DecodeTPS:            fields.metrics.decodeTPS,
+		OutputTPS:            fields.metrics.outputTPS,
+		LatencyP50Ms:         fields.metrics.latencyP50Ms,
+		LatencyP95Ms:         fields.metrics.latencyP95Ms,
+		ContextSize:          fields.metrics.contextSize,
 		HardwareLabel:        hwLabel,
 		HardwareClass:        NormalizeHardwareClass(hwLabel),
 		Visibility:           visibility,

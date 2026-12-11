@@ -109,6 +109,8 @@ type StudioDashboard struct {
 	SampledPeakRSSReason         *string                     `json:"sampled_peak_rss_reason"`
 	SampledMinimumAvailableBytes *float64                    `json:"sampled_minimum_available_bytes"`
 	MinimumAvailableReason       *string                     `json:"minimum_available_reason"`
+	SampledPeakGPUMemoryBytes    *float64                    `json:"sampled_peak_gpu_memory_bytes" strict:"opt"`
+	SampledPeakGPUMemoryReason   *string                     `json:"sampled_peak_gpu_memory_reason" strict:"opt"`
 	Throughput                   *StudioThroughput           `json:"throughput" strict:"opt,nonnull"`
 	OutputBlockIntervals         *StudioOutputBlockIntervals `json:"output_block_intervals" strict:"opt,nonnull"`
 }
@@ -234,6 +236,32 @@ func validateStudioDashboardSemantics(d StudioDashboard, requests int, rawTP map
 	if (d.Quality.Reason == nil) != d.Quality.Complete {
 		return errors.New("studio report quality reason must appear exactly when incomplete")
 	}
+	if err := validateStudioCategories(d); err != nil {
+		return err
+	}
+	if *d.Latency.SampleCount+*d.Latency.Excluded != int64(requests) {
+		return errors.New("studio report latency must cover every request")
+	}
+	if err := validateQuantiles(*d.Latency.SampleCount, d.Latency.Min, d.Latency.P50, d.Latency.P95, d.Latency.Max, false, nil, nil); err != nil {
+		return err
+	}
+	if !studioResourceReasonsConsistent(d) {
+		return errors.New("studio report resource reason must appear exactly when the value is missing")
+	}
+	if d.Throughput != nil {
+		if err := validateStudioThroughput(d.Throughput, rawTP); err != nil {
+			return err
+		}
+	}
+	if iv := d.OutputBlockIntervals; iv != nil {
+		if err := validateQuantiles(iv.IntervalCount, iv.Min, iv.P50, iv.P95, iv.Max, true, iv.Reason, iv.P95Reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateStudioCategories(d StudioDashboard) error {
 	if len(d.Categories) > 6 {
 		return errors.New("invalid studio report categories")
 	}
@@ -254,34 +282,26 @@ func validateStudioDashboardSemantics(d StudioDashboard, requests int, rawTP map
 	if *d.Quality.Numerator != sumNum || *d.Quality.Denominator != sumDen || *d.Quality.Excluded != sumExcl {
 		return errors.New("studio report quality must equal the sum of category counts")
 	}
-	if *d.Latency.SampleCount+*d.Latency.Excluded != int64(requests) {
-		return errors.New("studio report latency must cover every request")
+	return nil
+}
+
+func studioResourceReasonsConsistent(d StudioDashboard) bool {
+	return (d.SampledPeakRSSBytes == nil) == (d.SampledPeakRSSReason != nil) &&
+		(d.SampledMinimumAvailableBytes == nil) == (d.MinimumAvailableReason != nil) &&
+		(d.SampledPeakGPUMemoryBytes == nil || d.SampledPeakGPUMemoryReason == nil)
+}
+
+func validateStudioThroughput(tp *StudioThroughput, rawTP map[string]json.RawMessage) error {
+	_, hasVal := rawTP["decode_tokens_per_second"]
+	_, hasReason := rawTP["decode_tokens_per_second_reason"]
+	if hasVal != hasReason {
+		return errors.New("studio report decode speed and reason must appear together")
 	}
-	if err := validateQuantiles(*d.Latency.SampleCount, d.Latency.Min, d.Latency.P50, d.Latency.P95, d.Latency.Max, false, nil, nil); err != nil {
-		return err
-	}
-	if (d.SampledPeakRSSBytes == nil) != (d.SampledPeakRSSReason != nil) ||
-		(d.SampledMinimumAvailableBytes == nil) != (d.MinimumAvailableReason != nil) {
-		return errors.New("studio report resource reason must appear exactly when the value is missing")
-	}
-	if d.Throughput != nil {
-		tp := d.Throughput
-		_, hasVal := rawTP["decode_tokens_per_second"]
-		_, hasReason := rawTP["decode_tokens_per_second_reason"]
-		if hasVal != hasReason {
-			return errors.New("studio report decode speed and reason must appear together")
-		}
-		if (tp.RequestsPerSecond == nil) != (tp.RequestsPerSecondReason != nil) ||
-			(tp.OutputTokensPerSecond == nil) != (tp.OutputTokensPerSecondReason != nil) ||
-			(tp.GoodputPerSecond == nil) != (tp.GoodputPerSecondReason != nil) ||
-			(hasVal && (tp.DecodeTokensPerSecond == nil) != (tp.DecodeTokensPerSecondReason != nil)) {
-			return errors.New("studio report throughput reason must appear exactly when the value is missing")
-		}
-	}
-	if iv := d.OutputBlockIntervals; iv != nil {
-		if err := validateQuantiles(iv.IntervalCount, iv.Min, iv.P50, iv.P95, iv.Max, true, iv.Reason, iv.P95Reason); err != nil {
-			return err
-		}
+	if (tp.RequestsPerSecond == nil) != (tp.RequestsPerSecondReason != nil) ||
+		(tp.OutputTokensPerSecond == nil) != (tp.OutputTokensPerSecondReason != nil) ||
+		(tp.GoodputPerSecond == nil) != (tp.GoodputPerSecondReason != nil) ||
+		(hasVal && (tp.DecodeTokensPerSecond == nil) != (tp.DecodeTokensPerSecondReason != nil)) {
+		return errors.New("studio report throughput reason must appear exactly when the value is missing")
 	}
 	return nil
 }
