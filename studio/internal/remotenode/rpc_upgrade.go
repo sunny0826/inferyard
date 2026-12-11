@@ -111,7 +111,7 @@ func (a *Agent) refreshAutostartManifestBestEffort(ctx context.Context, stagedBi
 	}
 	res, err := mgr.Install(refreshCtx, AutostartInstallOptions{
 		Activate: mgr.targetGOOS() == "windows",
-		Command:  []string{stagedBin, "node", "connect", "--state-dir", a.creds.StateDir},
+		Command:  append([]string{stagedBin}, a.buildUpgradedAgentArgs()...),
 		NoSpawn:  true,
 	})
 	if err != nil {

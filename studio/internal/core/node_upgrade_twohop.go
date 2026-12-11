@@ -96,17 +96,25 @@ func (s *Service) recoverHop2AfterDisconnect(ctx context.Context, nodeID string,
 		return s.finishTimedOutUpgrade(ctx, nodeID, "", "", nil)
 	}
 	waitDeadline := time.Now().Add(waitBudget)
+	waitCtx, cancelWait := context.WithDeadline(ctx, waitDeadline)
+	defer cancelWait()
 	answered, confirmed := "", ""
 	var confirmedPeer remote.NodePeer
 	for time.Now().Before(waitDeadline) {
 		if !sleepContext(ctx, min(nodeUpgradePollInterval, time.Until(waitDeadline))) {
 			return NodeRecord{}, Err("cancelled")
 		}
-		var peer remote.NodePeer
-		answered, peer = s.pollOnlineNodeVersion(ctx, nodeID)
+		if waitCtx.Err() != nil {
+			break
+		}
+		nextAnswered, peer := s.pollOnlineNodeVersion(waitCtx, nodeID)
 		if ctx.Err() != nil {
 			return NodeRecord{}, Err("cancelled")
 		}
+		if nextAnswered == "" && waitCtx.Err() != nil {
+			break
+		}
+		answered = nextAnswered
 		if answered == spec.target {
 			return s.nodes.recordCLIVersion(nodeID, answered)
 		}

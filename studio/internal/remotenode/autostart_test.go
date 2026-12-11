@@ -285,7 +285,12 @@ func TestUpgradeRefreshAutostartManifestPureGo(t *testing.T) {
 	t.Setenv(pythonEnvVar, "")
 
 	mgr := &AutostartManager{StateDir: h.stateDir, GOOS: "darwin", Directories: map[string]string{"launch_agents": laDir}}
-	agent, err := NewAgent(AgentOptions{StateDir: h.stateDir, UpgradeSkipHostRefresh: false, AutostartRefreshManager: mgr})
+	agent, err := NewAgent(AgentOptions{
+		StateDir:                h.stateDir,
+		HubAddrs:                []string{"127.0.0.1:49999", "hub-alt.local:49999"},
+		UpgradeSkipHostRefresh:  false,
+		AutostartRefreshManager: mgr,
+	})
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
@@ -293,8 +298,12 @@ func TestUpgradeRefreshAutostartManifestPureGo(t *testing.T) {
 	stagedBin := filepath.Join(h.stateDir, "runtime", "1.2.5", "inferyardd")
 	agent.refreshAutostartManifestBestEffort(context.Background(), stagedBin)
 
-	if rawPlist, err := os.ReadFile(plistPath); err != nil || !strings.Contains(string(rawPlist), stagedBin) {
-		t.Fatalf("refreshed plist missing %q (err=%v):\n%s", stagedBin, err, string(rawPlist))
+	rawPlist, err := os.ReadFile(plistPath)
+	plistStr := string(rawPlist)
+	for _, want := range []string{stagedBin, "<string>--state-dir</string>", h.stateDir, "<string>--hub</string>", "127.0.0.1:49999", "hub-alt.local:49999"} {
+		if err != nil || !strings.Contains(plistStr, want) {
+			t.Fatalf("refreshed plist missing %q (err=%v):\n%s", want, err, plistStr)
+		}
 	}
 	rawMarker, err := os.ReadFile(filepath.Join(h.stateDir, AutostartMarkerFilename))
 	var marker AutostartResult
