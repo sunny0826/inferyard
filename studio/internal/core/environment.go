@@ -11,19 +11,17 @@ import (
 type EnvironmentPhase string
 
 const (
-	EnvPhaseIdle         EnvironmentPhase = "idle"
-	EnvPhaseRunning      EnvironmentPhase = "running"
-	EnvPhaseReady        EnvironmentPhase = "ready"
-	EnvPhaseCancelled    EnvironmentPhase = "cancelled"
-	EnvPhaseFailed       EnvironmentPhase = "failed"
-	EnvPhaseBoundBlocked EnvironmentPhase = "bound_blocked"
+	EnvPhaseIdle      EnvironmentPhase = "idle"
+	EnvPhaseRunning   EnvironmentPhase = "running"
+	EnvPhaseReady     EnvironmentPhase = "ready"
+	EnvPhaseCancelled EnvironmentPhase = "cancelled"
+	EnvPhaseFailed    EnvironmentPhase = "failed"
 )
 
 type SetupStepID string
 
 const (
 	StepDirectories SetupStepID = "directories"
-	StepCLI         SetupStepID = "cli"
 	StepWorkspace   SetupStepID = "workspace"
 	StepDeviceScan  SetupStepID = "device_scan"
 )
@@ -57,10 +55,7 @@ type EnvironmentState struct {
 	Error         *ApiError        `json:"error,omitempty"`
 }
 
-var (
-	autoEnvRetryDelays = []time.Duration{3 * time.Second, 6 * time.Second}
-	envDeviceWaitLimit = 8 * time.Second
-)
+var envDeviceWaitLimit = 8 * time.Second
 
 func envTargetVersion() string {
 	v := strings.TrimPrefix(strings.TrimSpace(Version), "v")
@@ -77,20 +72,11 @@ func isReadinessComplete(r Readiness) bool {
 func defaultSetupSteps(r Readiness, hasDevice bool) []SetupStep {
 	dirsDone := r.Results.Exists && r.Models.Exists && r.Workspace.Configured
 	wsPath := strings.TrimSpace(str(r.Workspace.Path))
-	cliVer := strings.TrimPrefix(strings.TrimSpace(str(r.CLI.Version)), "v")
-	cliSummary := ""
-	if r.CLI.Status == "ok" && cliVer != "" {
-		cliSummary = "v" + cliVer
-	} else if r.CLI.Status == "outdated" && cliVer != "" {
-		cliSummary = "v" + cliVer
-	}
-	steps := []SetupStep{
+	return []SetupStep{
 		{ID: StepDirectories, Status: pickStepStatus(dirsDone), Summary: wsPath},
-		{ID: StepCLI, Status: pickStepStatus(r.CLI.Status == "ok"), Summary: cliSummary},
 		{ID: StepWorkspace, Status: pickStepStatus(r.Workspace.Initialized)},
-		{ID: StepDeviceScan, Status: pickStepStatus(hasDevice && r.CLI.Status == "ok")},
+		{ID: StepDeviceScan, Status: pickStepStatus(hasDevice)},
 	}
-	return steps
 }
 
 func pickStepStatus(done bool) SetupStepStatus {
@@ -108,7 +94,6 @@ func cloneEnvState(st EnvironmentState) EnvironmentState {
 	if len(out.Steps) == 0 {
 		out.Steps = []SetupStep{
 			{ID: StepDirectories, Status: StepPending},
-			{ID: StepCLI, Status: StepPending},
 			{ID: StepWorkspace, Status: StepPending},
 			{ID: StepDeviceScan, Status: StepPending},
 		}
@@ -134,21 +119,14 @@ func (s *Service) snapshotEnvironmentFromReadiness(r Readiness) EnvironmentState
 	s.mu.Lock()
 	hasDevice := s.device.CapturedAt != nil && s.device.LastError == nil
 	s.mu.Unlock()
-	steps := defaultSetupSteps(r, hasDevice)
 	phase := EnvPhaseIdle
-	var topErr *ApiError
 	if isReadinessComplete(r) {
 		phase = EnvPhaseReady
-	} else if s.paths != nil && r.CLI.Status != "ok" {
-		phase = EnvPhaseBoundBlocked
-		topErr = cliProbeError(r.CLI)
-		steps[1].Status, steps[1].Error = StepFailed, clone(topErr)
 	}
 	return EnvironmentState{
 		Phase:         phase,
 		TargetVersion: envTargetVersion(),
-		Steps:         steps,
-		Error:         topErr,
+		Steps:         defaultSetupSteps(r, hasDevice),
 	}
 }
 
@@ -186,70 +164,6 @@ func (s *Service) finishEnvironmentLocked(runID uint64, phase EnvironmentPhase, 
 	return true
 }
 
-func (s *Service) warmCompatibleCLI(ctx context.Context) {
-	if s == nil {
-		return
-	}
-	if ctx == nil {
-		ctx = s.ctx
-	}
-	if ctx == nil || ctx.Err() != nil {
-		return
-	}
-	_ = s.probe(s.userSettings())
-}
-
-func (s *Service) finishDirectCLIInstall(ctx context.Context) {
-	if s == nil {
-		return
-	}
-	s.evictProgressCache()
-	s.warmCompatibleCLI(ctx)
-	if s.Bus != nil {
-		_ = s.Bus.Publish("sync.reset", map[string]string{"reason": "cli_upgraded"})
-	}
-}
-
-func (s *Service) recoverAfterCLICompatible(u UserSettings) {
-	s.clearProbeCache()
-	s.evictProgressCache()
-	s.mu.Lock()
-	refreshDevice := (s.device.LastError != nil && s.device.LastError.Code == "cli_outdated") || s.device.Refreshing
-	refreshAssets := (s.assets.AssetsError != nil && s.assets.AssetsError.Code == "cli_outdated") || s.assets.AssetsRefreshing
-	if refreshDevice {
-		s.deviceGeneration++
-		if s.device.LastError != nil && s.device.LastError.Code == "cli_outdated" {
-			s.device.Snapshot, s.device.CapturedAt, s.device.LastError = nil, nil, nil
-		}
-		s.device.Refreshing = false
-	}
-	if refreshAssets {
-		s.assetsGen++
-		if s.assets.AssetsError != nil && s.assets.AssetsError.Code == "cli_outdated" {
-			s.assets = AssetsState{}
-		} else {
-			s.assets.AssetsRefreshing = false
-		}
-	}
-	s.mu.Unlock()
-	s.warmCompatibleCLI(s.ctx)
-	if len(s.allModelsRoots(u)) > 0 {
-		if refreshAssets {
-			s.RefreshAssets()
-		}
-		if refreshDevice {
-			s.RefreshDevice()
-		}
-	}
-	if s.Bus != nil {
-		_ = s.Bus.Publish("sync.reset", map[string]string{"reason": "cli_upgraded"})
-	}
-}
-
-func isRetryableEnvError(e *ApiError) bool {
-	return e != nil && (e.Code == "cli_upgrade_failed" || e.Code == "install_failed" || e.Code == "download_failed")
-}
-
 func (s *Service) StartAutoEnvironmentSetup() {
 	if s == nil {
 		return
@@ -270,7 +184,7 @@ func (s *Service) StartAutoEnvironmentSetup() {
 				s.markReadyFromReadiness(r)
 				return
 			}
-			_, _ = s.runEnvironmentSetup(s.ctx, "auto", autoEnvRetryDelays, false)
+			_, _ = s.runEnvironmentSetup(s.ctx, "auto", false)
 		}()
 	})
 }
@@ -307,7 +221,7 @@ func (s *Service) StartEnvironmentSetup() {
 	}
 	s.envMu.Unlock()
 	go func() {
-		_, _ = s.runEnvironmentSetup(s.ctx, "manual", nil, false)
+		_, _ = s.runEnvironmentSetup(s.ctx, "manual", false)
 	}()
 }
 
@@ -318,7 +232,7 @@ func (s *Service) EnsureEnvironment(ctx context.Context) (EnvironmentState, *Api
 	if ctx == nil {
 		ctx = cmp.Or[context.Context](s.ctx, context.Background())
 	}
-	return s.runEnvironmentSetup(ctx, "manual", nil, false)
+	return s.runEnvironmentSetup(ctx, "manual", false)
 }
 
 func (s *Service) CancelEnvironmentSetup() EnvironmentState {
@@ -362,15 +276,25 @@ func (s *Service) waitEnvironmentDone() {
 	}
 }
 
-func (s *Service) onEnvironmentSettingsChanged(workspaceChanged, cliChanged, networkChanged bool) {
-	if s == nil || (!workspaceChanged && !cliChanged && !networkChanged) {
+func shouldRestartEnvSetup(phase EnvironmentPhase, workspaceChanged bool) bool {
+	switch phase {
+	case EnvPhaseRunning, EnvPhaseFailed, EnvPhaseCancelled, EnvPhaseIdle:
+		return true
+	case EnvPhaseReady:
+		return workspaceChanged
+	default:
+		return false
+	}
+}
+
+func (s *Service) onEnvironmentSettingsChanged(workspaceChanged, networkChanged bool) {
+	if s == nil || (!workspaceChanged && !networkChanged) {
 		return
 	}
 	s.envMu.Lock()
 	autoEnabled := s.envAutoEnabled
 	phase := s.envState.Phase
 	s.envMu.Unlock()
-
 	if !autoEnabled && phase == "" {
 		return
 	}
@@ -379,24 +303,15 @@ func (s *Service) onEnvironmentSettingsChanged(workspaceChanged, cliChanged, net
 		if phase != EnvPhaseReady {
 			s.CancelEnvironmentSetup()
 			s.markReadyFromReadiness(r)
-		} else if workspaceChanged || cliChanged {
+		} else if workspaceChanged {
 			s.markReadyFromReadiness(r)
 		}
 		return
 	}
-	shouldRestart := false
-	switch {
-	case phase == EnvPhaseRunning && (workspaceChanged || networkChanged || cliChanged):
-		shouldRestart = true
-	case (phase == EnvPhaseFailed || phase == EnvPhaseCancelled || phase == EnvPhaseIdle || phase == EnvPhaseBoundBlocked) && (workspaceChanged || networkChanged || cliChanged):
-		shouldRestart = true
-	case phase == EnvPhaseReady && (workspaceChanged || cliChanged):
-		shouldRestart = true
-	}
-	if !shouldRestart {
+	if !shouldRestartEnvSetup(phase, workspaceChanged) {
 		return
 	}
 	go func() {
-		_, _ = s.runEnvironmentSetup(s.ctx, "manual", nil, true)
+		_, _ = s.runEnvironmentSetup(s.ctx, "manual", true)
 	}()
 }

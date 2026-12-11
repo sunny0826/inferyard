@@ -4,12 +4,11 @@ import (
 	"cmp"
 	"context"
 	"inferyard/internal/provisioning"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"time"
 )
 
 const (
@@ -263,6 +262,23 @@ func polystrataPrepareOptions(d *downloadEntry, proxy string, env map[string]str
 	return opts
 }
 
+func pathContainsDir(pathEnv, dir string) bool {
+	cleaned := strings.TrimSpace(dir)
+	if cleaned == "" {
+		return false
+	}
+	target := filepath.Clean(cleaned)
+	for _, entry := range filepath.SplitList(pathEnv) {
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+		if entryClean := filepath.Clean(entry); (runtime.GOOS == "windows" && strings.EqualFold(entryClean, target)) || entryClean == target {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) polystrataUVDir() string {
 	toolsDir := ""
 	if strings.TrimSpace(s.settingsPath) != "" {
@@ -273,7 +289,7 @@ func (s *Service) polystrataUVDir() string {
 		return ""
 	}
 	uvDir := filepath.Dir(uvPath)
-	if inferyard.PathContainsDir(os.Getenv("PATH"), uvDir) {
+	if pathContainsDir(os.Getenv("PATH"), uvDir) {
 		return ""
 	}
 	return uvDir
@@ -281,10 +297,9 @@ func (s *Service) polystrataUVDir() string {
 
 func (s *Service) runPolystrataSetup(ctx context.Context, d *downloadEntry) {
 	defer d.cancel()
-	execCtx := inferyard.WithDrainGrace(ctx, 8*time.Second)
 	emitter := provisioning.NewProgressEmitter(nil, s.newTransferProgressCallback(d, nil))
 	opts := polystrataPrepareOptions(d, s.downloadProxy(), s.polystrataProvisionEnv(), emitter)
-	details, prepErr := s.runProvisioning(execCtx, func(callCtx context.Context) (map[string]any, error) {
+	details, prepErr := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return preparePolystrata(callCtx, opts)
 	})
 	if prepErr == nil && ctx.Err() == nil {

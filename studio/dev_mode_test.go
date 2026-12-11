@@ -26,10 +26,6 @@ func TestDevelopmentBindingsReadOnlyAssets(t *testing.T) {
 	tmp := t.TempDir()
 	profile := filepath.Join(tmp, "profile")
 	assets := filepath.Join(tmp, "assets")
-	cli := filepath.Join(tmp, "inferyard")
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	prodModels := filepath.Join(tmp, "prod", "models")
 	extraModels := filepath.Join(tmp, "extra-models")
 	prodEngines := filepath.Join(tmp, "prod", "engines")
@@ -47,7 +43,6 @@ func TestDevelopmentBindingsReadOnlyAssets(t *testing.T) {
 		"--dev-ro-models", extraModels,
 		"--dev-ro-models", prodModels,
 		"--dev-ro-engines", prodEngines,
-		"--dev-cli", cli,
 	}, &out)
 	if err != nil {
 		t.Fatalf("parseOptions failed: %v", err)
@@ -75,5 +70,25 @@ func TestDevelopmentBindingsReadOnlyAssets(t *testing.T) {
 	opts.devROModels = []string{badFile}
 	if _, _, _, err := developmentBindings(opts); err == nil {
 		t.Fatal("expected error for non-directory --dev-ro-models")
+	}
+}
+
+func TestDevelopmentFlagsProfileOnlyAndRejectLegacyDevCLI(t *testing.T) {
+	tmp := t.TempDir()
+	profile := filepath.Join(tmp, "profile")
+	var out bytes.Buffer
+	opts, err := parseOptions([]string{"--dev-profile", profile}, &out)
+	if err != nil {
+		t.Fatalf("--dev-profile alone failed: %v", err)
+	}
+	paths, _, _, err := developmentBindings(opts)
+	if err != nil || paths == nil || paths.Workspace == "" {
+		t.Fatalf("developmentBindings(--dev-profile) failed: paths=%+v err=%v", paths, err)
+	}
+	if _, err := parseOptions([]string{"--dev-assets", filepath.Join(tmp, "assets")}, &out); err == nil {
+		t.Fatal("expected error when --dev-assets is passed without --dev-profile")
+	}
+	if _, err := parseOptions([]string{"--dev-profile", profile, "--dev-cli", "/tmp/inferyard"}, &out); err == nil {
+		t.Fatal("expected legacy --dev-cli flag to be rejected")
 	}
 }

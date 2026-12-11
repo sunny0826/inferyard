@@ -33,31 +33,38 @@ func (s *Service) waitExistingEnvRun(ctx context.Context, waitedRunID uint64, do
 	return st, Err("internal_error")
 }
 
-func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, retryDelays []time.Duration, cancelExisting bool) (EnvironmentState, *ApiError) {
-	if ctx == nil {
-		ctx = cmp.Or[context.Context](s.ctx, context.Background())
+type envRunReservation struct {
+	runID      uint64
+	runCtx     context.Context
+	cancel     context.CancelFunc
+	prevCancel context.CancelFunc
+	done       chan struct{}
+}
+
+func (s *Service) tryJoinRunningEnv(ctx context.Context, cancelExisting bool) (EnvironmentState, *ApiError, bool) {
+	if cancelExisting {
+		return EnvironmentState{}, nil, false
 	}
-	if s.ctx != nil && s.ctx.Err() != nil {
-		return s.EnvironmentStatus(), Err("service_closing")
-	}
-	if !cancelExisting {
-		s.envMu.Lock()
-		if s.envState.Phase == EnvPhaseRunning {
-			waitedRunID, done, hook := s.envRunID, s.envDone, s.envWaitHook
-			if hook != nil {
-				hook(waitedRunID)
-			}
-			s.envMu.Unlock()
-			return s.waitExistingEnvRun(ctx, waitedRunID, done)
-		}
+	s.envMu.Lock()
+	if s.envState.Phase != EnvPhaseRunning {
 		s.envMu.Unlock()
+		return EnvironmentState{}, nil, false
 	}
-	r := s.Readiness()
+	waitedRunID, done, hook := s.envRunID, s.envDone, s.envWaitHook
+	if hook != nil {
+		hook(waitedRunID)
+	}
+	s.envMu.Unlock()
+	st, err := s.waitExistingEnvRun(ctx, waitedRunID, done)
+	return st, err, true
+}
+
+func (s *Service) reserveEnvRun(ctx context.Context, trigger string, cancelExisting bool, r Readiness) (*envRunReservation, EnvironmentState, *ApiError) {
 	s.envMu.Lock()
 	if s.ctx != nil && s.ctx.Err() != nil {
 		st := cloneEnvState(s.envState)
 		s.envMu.Unlock()
-		return st, Err("service_closing")
+		return nil, st, Err("service_closing")
 	}
 	if !cancelExisting && s.envState.Phase == EnvPhaseRunning {
 		waitedRunID, done, hook := s.envRunID, s.envDone, s.envWaitHook
@@ -65,15 +72,15 @@ func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, retry
 			hook(waitedRunID)
 		}
 		s.envMu.Unlock()
-		return s.waitExistingEnvRun(ctx, waitedRunID, done)
+		st, err := s.waitExistingEnvRun(ctx, waitedRunID, done)
+		return nil, st, err
 	}
 	prevCancel := s.envCancel
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	s.envRunID++
 	runID := s.envRunID
-	s.envCancel = cancel
-	s.envDone = done
+	s.envCancel, s.envDone = cancel, done
 	s.envState = EnvironmentState{
 		Seq:           s.envState.Seq,
 		Phase:         EnvPhaseRunning,
@@ -84,54 +91,35 @@ func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, retry
 	}
 	s.publishEnvironmentLocked()
 	s.envMu.Unlock()
+	return &envRunReservation{runID: runID, runCtx: runCtx, cancel: cancel, prevCancel: prevCancel, done: done}, EnvironmentState{}, nil
+}
 
-	defer func() {
-		s.envMu.Lock()
-		if s.envDone == done {
-			s.envDone = nil
-		}
-		s.envMu.Unlock()
-		close(done)
-	}()
-
-	if prevCancel != nil {
-		prevCancel()
+func (s *Service) releaseEnvDone(done chan struct{}) {
+	s.envMu.Lock()
+	if s.envDone == done {
+		s.envDone = nil
 	}
+	s.envMu.Unlock()
+	close(done)
+}
 
-	s.cliInstallMu.Lock()
-	defer func() {
-		s.cliInstallMu.Unlock()
-		cancel()
-	}()
-
+func (s *Service) executeEnvSteps(runID uint64, runCtx context.Context) (EnvironmentState, *ApiError) {
 	if !s.isCurrentEnvRun(runID) || runCtx.Err() != nil {
 		return s.markEnvCancelledIfCurrent(runID), Err("cancelled")
 	}
-
 	if apiErr := s.envStepDirectories(runID, runCtx); apiErr != nil {
 		return s.failEnvStep(runID, StepDirectories, EnvPhaseFailed, apiErr)
 	}
-
-	if phase, apiErr := s.envStepCLI(runID, runCtx, retryDelays); apiErr != nil {
-		if phase == EnvPhaseCancelled {
-			return s.markEnvCancelledIfCurrent(runID), apiErr
-		}
-		return s.failEnvStep(runID, StepCLI, phase, apiErr)
-	}
-
 	if apiErr := s.envStepWorkspace(runID, runCtx); apiErr != nil {
 		if runCtx.Err() != nil || apiErr.Code == "cancelled" {
 			return s.markEnvCancelledIfCurrent(runID), Err("cancelled")
 		}
 		return s.failEnvStep(runID, StepWorkspace, EnvPhaseFailed, apiErr)
 	}
-
 	s.envStepDeviceScan(runID, runCtx)
-
 	if !s.isCurrentEnvRun(runID) || runCtx.Err() != nil {
 		return s.markEnvCancelledIfCurrent(runID), Err("cancelled")
 	}
-
 	s.envMu.Lock()
 	ok := s.finishEnvironmentLocked(runID, EnvPhaseReady, nil)
 	out := cloneEnvState(s.envState)
@@ -140,6 +128,32 @@ func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, retry
 		_ = s.Bus.Publish("sync.reset", map[string]string{"reason": "environment_ready"})
 	}
 	return out, nil
+}
+
+func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, cancelExisting bool) (EnvironmentState, *ApiError) {
+	if ctx == nil {
+		ctx = cmp.Or[context.Context](s.ctx, context.Background())
+	}
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return s.EnvironmentStatus(), Err("service_closing")
+	}
+	if st, err, joined := s.tryJoinRunningEnv(ctx, cancelExisting); joined {
+		return st, err
+	}
+	res, st, apiErr := s.reserveEnvRun(ctx, trigger, cancelExisting, s.Readiness())
+	if res == nil {
+		return st, apiErr
+	}
+	defer s.releaseEnvDone(res.done)
+	if res.prevCancel != nil {
+		res.prevCancel()
+	}
+	s.envExecMu.Lock()
+	defer func() {
+		s.envExecMu.Unlock()
+		res.cancel()
+	}()
+	return s.executeEnvSteps(res.runID, res.runCtx)
 }
 
 func (s *Service) isCurrentEnvRun(runID uint64) bool {
@@ -211,81 +225,6 @@ func (s *Service) envStepDirectories(runID uint64, ctx context.Context) *ApiErro
 		st.Status, st.Summary, st.Detail, st.Error = StepDone, ws, "", nil
 	})
 	return nil
-}
-
-func (s *Service) envStepCLI(runID uint64, ctx context.Context, retryDelays []time.Duration) (EnvironmentPhase, *ApiError) {
-	if ctx.Err() != nil {
-		return EnvPhaseCancelled, Err("cancelled")
-	}
-	s.clearProbeCache()
-	u := s.userSettings()
-	p := s.probe(u)
-	if p.Status == "ok" && p.Path != nil {
-		s.recoverAfterCLICompatible(u)
-		ver := strings.TrimPrefix(strings.TrimSpace(str(p.Version)), "v")
-		summary := ""
-		if ver != "" {
-			summary = "v" + ver
-		}
-		s.updateEnvironmentStep(runID, StepCLI, func(st *SetupStep) {
-			st.Status, st.Summary, st.Detail, st.Progress, st.Error = StepDone, summary, "", nil, nil
-		})
-		return EnvPhaseRunning, nil
-	}
-	if s.paths != nil {
-		return EnvPhaseBoundBlocked, cliProbeError(p)
-	}
-
-	s.updateEnvironmentStep(runID, StepCLI, func(st *SetupStep) {
-		st.Status, st.Error = StepRunning, nil
-	})
-
-	report := func(prog installProgress) {
-		s.updateEnvironmentStep(runID, StepCLI, func(st *SetupStep) {
-			st.Status = StepRunning
-			if prog.Message != "" {
-				st.Detail = prog.Message
-			}
-			st.Progress = clone(prog.Progress)
-		})
-	}
-
-	var apiErr *ApiError
-	for attempt := 0; ; attempt++ {
-		if _, apiErr = s.installCLILocked(ctx, report); apiErr == nil {
-			break
-		}
-		if ctx.Err() != nil || apiErr.Code == "cancelled" {
-			return EnvPhaseCancelled, Err("cancelled")
-		}
-		if cur := s.userSettings(); s.probe(cur).Status == "ok" {
-			s.recoverAfterCLICompatible(cur)
-			apiErr = nil
-			break
-		}
-		if attempt >= len(retryDelays) || !isRetryableEnvError(apiErr) {
-			return EnvPhaseFailed, apiErr
-		}
-		if !sleepContext(ctx, retryDelays[attempt]) {
-			return EnvPhaseCancelled, Err("cancelled")
-		}
-		if cur := s.userSettings(); s.probe(cur).Status == "ok" {
-			s.recoverAfterCLICompatible(cur)
-			apiErr = nil
-			break
-		}
-	}
-	s.finishDirectCLIInstall(ctx)
-	curProbe := s.probe(s.userSettings())
-	ver := strings.TrimPrefix(strings.TrimSpace(str(curProbe.Version)), "v")
-	summary := ""
-	if ver != "" {
-		summary = "v" + ver
-	}
-	s.updateEnvironmentStep(runID, StepCLI, func(st *SetupStep) {
-		st.Status, st.Summary, st.Detail, st.Progress, st.Error = StepDone, summary, "", nil, nil
-	})
-	return EnvPhaseRunning, nil
 }
 
 func (s *Service) envStepWorkspace(runID uint64, ctx context.Context) *ApiError {

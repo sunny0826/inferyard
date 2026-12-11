@@ -14,7 +14,6 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	"inferyard/internal/scoring"
-	"inferyard/studio/internal/inferyard"
 )
 
 type jsonObj = map[string]any
@@ -57,9 +56,6 @@ func newNoCLISpeedService(t *testing.T) (*Service, string, string) {
 	mustMkdir(t, results)
 	s, err := New(context.Background(), Options{
 		SettingsPath: filepath.Join(ws, "settings.json"),
-		Execute: func(context.Context, string, ...string) (inferyard.Execution, error) {
-			panic("ReadContextSpeed must not invoke CLI Execute")
-		},
 	})
 	must(t, err)
 	s.settings.WorkspaceRoot = &ws

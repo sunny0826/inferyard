@@ -19,12 +19,8 @@ func newNoCLIProgressService(t *testing.T, ws *string) *Service {
 	s, err := New(ctx, Options{
 		SettingsPath:  filepath.Join(t.TempDir(), "settings.json"),
 		HostStatePath: filepath.Join(t.TempDir(), "host.json"),
-		Execute: func(_ context.Context, bin string, args ...string) (inferyard.Execution, error) {
-			panic("unexpected CLI execution in pure-Go Progress: " + bin)
-		},
 	})
 	must(t, err)
-	s.settings.InferyardPath = nil
 	s.settings.WorkspaceRoot = ws
 	return s
 }

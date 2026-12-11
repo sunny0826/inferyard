@@ -72,7 +72,7 @@ func writeDirtyHostMarker(t *testing.T, path string, dirty bool, token string, p
 }
 
 func TestWithDirtyRecoveryArgsSafetyBoundaries(t *testing.T) {
-	s := testService(t, nil)
+	s := testService(t)
 	live := map[int64]int64{}
 	s.identityReader = func(pid int64) (int64, error) {
 		if ticks, ok := live[pid]; ok {

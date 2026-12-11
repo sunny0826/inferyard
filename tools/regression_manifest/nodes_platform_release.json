@@ -271,7 +271,7 @@
       "id": "INV-UPD-01",
       "domain": "desktop_tray_and_updates",
       "tier": "L1",
-      "summary": "Studio self-update rejects tampered SHA-256 checksums/active workloads, and auto CLI upgrade retries, surfaces failure banners, or clears stale errors on recovery.",
+      "summary": "Studio self-update rejects tampered SHA-256 checksums/active workloads, and local environment setup initializes workspace, surfaces failure banners, restarts on settings change, or cancels cleanly.",
       "entrypoints": [
         "mise:test:studio:all",
         "mise:regress:local"
@@ -293,9 +293,9 @@
           "file": "studio/internal/core/environment_test.go",
           "symbols": [
             "TestStartAutoEnvironmentSetupFullFirstRun",
-            "TestStartAutoEnvironmentSetupRetriesAndMarksFailedStep",
-            "TestStartAutoEnvironmentSetupRecoversMidRetry",
-            "TestCancelEnvironmentSetupCancelsInFlightInstall"
+            "TestStartAutoEnvironmentSetupMarksFailedWorkspaceAndRestartsOnSettingsChange",
+            "TestCancelEnvironmentSetupCancelsInFlightWorkspaceInit",
+            "TestBuiltinCLIProbeAndLegacySettingsIgnored"
           ]
         },
         {

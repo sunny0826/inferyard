@@ -11,7 +11,7 @@ final class EnginesRealUITests: StudioUITestCase {
             appEnvKey: "INFERYARD_ENGINES_UI_APP",
             homeEnvKey: "INFERYARD_ENGINES_UI_HOME",
             skipReason: "EnginesRealUITests requires run_engines.py",
-            pythonPathEnvKey: "INFERYARD_ENGINES_UI_PYTHONPATH",
+            hostLockDirEnvKey: "INFERYARD_ENGINES_UI_HOST_LOCK_DIR",
             extraEnvKeys: ["INFERYARD_ENGINE_UPDATE_GITHUB_API", "INFERYARD_ENGINE_UPDATE_PYPI_API"]
         )
     }

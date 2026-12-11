@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"inferyard/studio/internal/core/proctree"
-	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,12 +18,6 @@ func newOwnerReopenService(t *testing.T, ws string, rec engineOwner, ticks func(
 	mustWriteJSON(t, settingsPath, UserSettings{WorkspaceRoot: &ws}, 0o600)
 	return newTestService(t, Options{
 		SettingsPath: settingsPath, ProcessStartTicks: ticks,
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if v, ok := cliVersionReply(args); ok {
-				return v, nil
-			}
-			return inferyard.Execution{}, errors.New("unexpected CLI call")
-		},
 	})
 }
 

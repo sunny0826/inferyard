@@ -195,7 +195,6 @@ func TestNodeCLIUpgradeBlocksConcurrentJobStartAndMutatingRPCs(t *testing.T) {
 func TestNodeCLIUpgradeSucceedsWithoutPythonOrUV(t *testing.T) {
 	h := startPairedHubHarness(t)
 	t.Setenv("PATH", "")
-	t.Setenv(pythonEnvVar, "")
 	t.Setenv(StateDirEnvVar, "")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("LOCALAPPDATA", t.TempDir())
@@ -221,7 +220,6 @@ func TestNodeCLIUpgradeSucceedsWithoutPythonOrUV(t *testing.T) {
 	agent, err := NewAgent(AgentOptions{
 		StateDir:               h.stateDir,
 		CLIVersion:             "0.0.46",
-		PythonExecutable:       "/nonexistent/python",
 		UpgradeSkipHostRefresh: false,
 		UpgradeFetcher:         makeSignedUpgradeFetcher(targetVer, binBytes),
 	})

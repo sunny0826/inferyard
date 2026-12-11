@@ -20,7 +20,7 @@ func TestNativeE2ARound1Regressions(t *testing.T) {
 }
 
 func runE2AModelRootsSymlinkRegression(t *testing.T) {
-	_, _, peer := startNativeAgentForTest(t, "")
+	_, _, peer := startNativeAgentForTest(t)
 	base := t.TempDir()
 	actualChild := filepath.Join(base, "actual", "child")
 	if err := os.MkdirAll(actualChild, 0o755); err != nil {
@@ -140,7 +140,6 @@ func runE2ABracketedReportListAndServiceLogsRegression(t *testing.T) {
 
 func runE2ADeviceCheckAndAssetsScanRelativeRootsRegression(t *testing.T) {
 	t.Setenv("PATH", "")
-	t.Setenv("INFERYARD_PYTHON", "")
 	cwdDir := t.TempDir()
 	relModelsDir := filepath.Join(cwdDir, "rel-models")
 	if err := os.MkdirAll(relModelsDir, 0o755); err != nil {
@@ -151,7 +150,7 @@ func runE2ADeviceCheckAndAssetsScanRelativeRootsRegression(t *testing.T) {
 	}
 	t.Chdir(cwdDir)
 
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 	var dev map[string]any
 	if err := peer.Call(context.Background(), remote.MethodNodeDeviceCheck, map[string]any{
 		"models_roots": []string{},

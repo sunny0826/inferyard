@@ -6,11 +6,7 @@ import (
 	"inferyard/internal/platforms"
 	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/inferyard"
-	"os"
 	"path/filepath"
-	"runtime"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -47,8 +43,8 @@ func TestPrepareSweepAvoidsDoubleDeviceCheckAndReusesRecentSnapshot(t *testing.T
 			[]inferyard.ScannedEngine{{Path: engineBin, ModifiedNs: 1, Family: "llama-cpp", Version: "b9999"}},
 		), nil
 	}))
-	s := testService(t, assetTestExec)
-	configureTestService(s, ws, "")
+	s := testService(t)
+	configureTestService(s, ws)
 	s.RefreshAssets()
 	wait(t, func() bool {
 		return !s.Registry().Refreshing && len(s.Registry().Engines) == 1 && len(s.Registry().Models) == 1
@@ -107,13 +103,7 @@ func TestAsyncExclusivityNonBlockingAndNoCrossRunContamination(t *testing.T) {
 		}
 		return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
 	}))
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		t.Fatalf("unexpected CLI call during pure-Go StartRuns: %v", args)
-		return inferyard.Execution{}, nil
-	})
+	s := testService(t)
 	ws := t.TempDir()
 	s.mu.Lock()
 	s.settings.WorkspaceRoot = &ws
@@ -155,40 +145,18 @@ func TestAsyncExclusivityNonBlockingAndNoCrossRunContamination(t *testing.T) {
 	}
 }
 
-func TestPersistedCLIProbeCacheEliminatesColdStartSubprocesses(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script wrapper requires unix")
-	}
+func TestBuiltinCLIProbeColdStartWithoutExternalBinary(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	withHubVersion(t, "9.9.9")
 	tmp := t.TempDir()
-	callLog, fakeCLI := filepath.Join(tmp, "cli-calls.log"), filepath.Join(tmp, "inferyard")
-	absSchema, err := filepath.Abs(filepath.Join("..", "..", "..", "cli", "schemas", "serve_plan.schema.json"))
-	must(t, err)
-	script := fmt.Sprintf("#!/bin/sh\necho \"$@\" >> %s\nif [ \"$1\" = \"worker\" ]; then exit 2; fi\nif [ \"$1\" = \"--version\" ]; then echo \"inferyard 9.9.9 source=release\"; exit 0; fi\nif [ \"$1\" = \"--schema\" ] && [ \"$2\" = \"serve_plan\" ]; then cat %s; exit 0; fi\nexit 1\n",
-		strconv.Quote(callLog), strconv.Quote(absSchema))
-	mustWriteFile(t, fakeCLI, []byte(script), 0o755)
 	settingsPath := filepath.Join(tmp, "settings.json")
-	mustWriteJSON(t, settingsPath, UserSettings{InferyardPath: &fakeCLI}, 0o600)
+	mustWriteFile(t, settingsPath, []byte(`{"inferyard_path":"/nonexistent/inferyard"}`), 0o600)
 
-	s1 := newTestService(t, Options{SettingsPath: settingsPath, HostStatePath: filepath.Join(tmp, "host.json")})
-	if st := s1.Settings(); st.Effective.InferyardStatus != "ok" || !s1.ServeSupported(context.Background()) {
-		t.Fatalf("expected s1 CLI ok and ServeSupported=true, got %+v", st.Effective)
+	s := newTestService(t, Options{SettingsPath: settingsPath, HostStatePath: filepath.Join(tmp, "host.json")})
+	if st := s.Settings(); st.Effective.InferyardStatus != "ok" || str(st.Effective.InferyardVersion) != "9.9.9" || !s.ServeSupported(context.Background()) {
+		t.Fatalf("expected builtin CLI ok 9.9.9 and ServeSupported=true, got %+v", st.Effective)
 	}
-	_ = s1.Shutdown(context.Background())
-
-	rawBefore, _ := os.ReadFile(callLog)
-	linesBefore := len(strings.Split(strings.TrimSpace(string(rawBefore)), "\n"))
-
-	s2 := newTestService(t, Options{SettingsPath: settingsPath, HostStatePath: filepath.Join(tmp, "host2.json")})
-	if st := s2.Settings(); st.Effective.InferyardStatus != "ok" || str(st.Effective.InferyardVersion) != "9.9.9" || !s2.ServeSupported(context.Background()) {
-		t.Fatalf("expected cached CLI probe ok 9.9.9 and ServeSupported=true, got %+v", st.Effective)
-	}
-	_ = s2.Shutdown(context.Background())
-
-	rawAfter, _ := os.ReadFile(callLog)
-	afterText := strings.TrimSpace(string(rawAfter))
-	for i, line := range strings.Split(afterText, "\n") {
-		if i >= linesBefore && (strings.HasPrefix(line, "--version") || strings.HasPrefix(line, "--schema")) {
-			t.Fatalf("unexpected subprocess probe %q on warm persisted cache restart (log=%q)", line, afterText)
-		}
+	if r := s.Readiness(); r.CLI.Status != "ok" || r.CLI.Source != "builtin" || str(r.CLI.Version) != "9.9.9" {
+		t.Fatalf("expected builtin readiness CLI ok 9.9.9, got %+v", r.CLI)
 	}
 }

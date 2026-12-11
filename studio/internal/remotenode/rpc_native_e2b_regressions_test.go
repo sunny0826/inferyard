@@ -20,7 +20,7 @@ import (
 )
 
 func TestNativeE2BServiceArrayCommandReceiptBlocksDelete(t *testing.T) {
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 	engDir := filepath.Join(h.stateDir, "workspace", "engines", "llama-cpp-arr")
 	if err := os.MkdirAll(engDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestNativeE2BWorkspaceCleanRefusesExternalSymlinkAlias(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX directory symlink test")
 	}
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 	modelsDir := filepath.Join(h.stateDir, "workspace", "models")
 	if err := os.MkdirAll(modelsDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestNativeE2BWorkspaceCleanRefusesExternalSymlinkAlias(t *testing.T) {
 }
 
 func TestNativeE2BUpgradeRetryCleanupOnlyAndSyncValidation(t *testing.T) {
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 	enginesDir := filepath.Join(h.stateDir, "workspace", "engines")
 	oldDir := filepath.Join(enginesDir, "llama-cpp-b100")
 	newDir := filepath.Join(enginesDir, "llama-cpp-b200")
@@ -203,7 +203,7 @@ func TestNativeE2BLinuxCUDAResumePartNames(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	h, agent, peer := startNativeAgentForTest(t, "")
+	h, agent, peer := startNativeAgentForTest(t)
 	agent.downloads.httpClient = newMockProvisioningClient(t, srv)
 	cudaDir := filepath.Join(h.stateDir, "workspace", "engines", "llama-cpp-b12973")
 	if err := os.MkdirAll(cudaDir, 0o755); err != nil {
@@ -330,7 +330,7 @@ func TestNativeE2BWorkspaceSetAndDownloadStartSerialized(t *testing.T) {
 	defer srv.Close()
 
 	for iter := range 3 {
-		h, agent, peer := startNativeAgentForTest(t, "")
+		h, agent, peer := startNativeAgentForTest(t)
 		agent.downloads.httpClient = newMockProvisioningClient(t, srv)
 		oldWS := filepath.Join(h.stateDir, "workspace")
 		newWS := filepath.Join(t.TempDir(), fmt.Sprintf("ws-new-%d", iter))

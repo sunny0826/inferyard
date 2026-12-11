@@ -10,7 +10,7 @@ final class PairingExpiryRealUITests: StudioUITestCase {
             appEnvKey: "INFERYARD_PAIRING_UI_APP",
             homeEnvKey: "INFERYARD_PAIRING_UI_HOME",
             skipReason: "Real pairing expiry UI E2E requires run_pairing_expiry.py",
-            pythonPathEnvKey: "INFERYARD_PAIRING_UI_PYTHONPATH",
+            hostLockDirEnvKey: "INFERYARD_PAIRING_UI_HOST_LOCK_DIR",
             activate: false,
             windowTimeout: 20,
             exactWindowTitle: "InferYard Studio"

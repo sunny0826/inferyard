@@ -76,7 +76,7 @@ func TestStandaloneModelCardDismissesSvcErrorAndShowsSubsequentFailures(t *testi
 
 func TestLaunchStandaloneRequestBindsFailurePageToOrigin(t *testing.T) {
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
-	svc, _ := newTestService(t, core.UserSettings{}, nil)
+	svc, _ := newTestService(t, core.UserSettings{})
 	s := readyState("models")
 	s.ctx, s.service = context.Background(), svc
 	drain := withWindowUpdates(s, 2)
@@ -121,7 +121,7 @@ func TestRestartRunningServiceBindsFailurePageToOriginAcrossStopAndStart(t *test
 	t.Run("local stop failure", func(t *testing.T) {
 		ws := filepath.Join(t.TempDir(), "ws")
 		writeTestFile(t, filepath.Join(ws, "engine-owners", "svc-stop-fail.json"), []byte("{corrupt"))
-		svc, _ := newTestService(t, core.UserSettings{WorkspaceRoot: &ws}, nil)
+		svc, _ := newTestService(t, core.UserSettings{WorkspaceRoot: &ws})
 		s := readyState("services")
 		s.ctx, s.service = context.Background(), svc
 		s.managedServices = []core.EngineState{runningStandaloneSvc("svc-stop-fail", "Qwen3-8B-Q4_K_M.gguf", "llama-cpp", "", 0, 0)}
@@ -136,7 +136,7 @@ func TestRestartRunningServiceBindsFailurePageToOriginAcrossStopAndStart(t *test
 	})
 
 	t.Run("local stop succeeds then start fails", func(t *testing.T) {
-		svc, _ := newTestService(t, core.UserSettings{}, nil)
+		svc, _ := newTestService(t, core.UserSettings{})
 		s := readyState("services")
 		s.ctx, s.service = context.Background(), svc
 		s.managedServices = []core.EngineState{runningStandaloneSvc("svc-restart-start-fail", "Qwen3-8B-Q4_K_M.gguf", "llama-cpp", "", 0, 0)}

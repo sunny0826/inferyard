@@ -12,10 +12,11 @@ import (
 	"time"
 
 	"inferyard/internal/platforms"
+	"inferyard/internal/provisioning"
 )
 
 func TestEnvSetupRefusesNonEmptyDirWithoutCreatingSubdirs(t *testing.T) {
-	svc, _, _, _ := setupEnvTestService(t, "0.20.0", false)
+	svc, _ := setupEnvTestService(t, false)
 	dirtyDir := filepath.Join(t.TempDir(), "existing-project")
 	mustWriteFile(t, filepath.Join(dirtyDir, "README.md"), []byte("user project"), 0o644)
 
@@ -48,7 +49,7 @@ func TestEnvSetupSwitchBetweenReadyWorkspacesUpdatesSummary(t *testing.T) {
 		}
 	})
 	t.Cleanup(restoreDevice)
-	svc, _, wsA, _ := setupEnvTestService(t, "0.20.0", true)
+	svc, wsA := setupEnvTestService(t, true)
 	t.Cleanup(func() { close(blockDevice) })
 	wsB := filepath.Join(t.TempDir(), "workspace-b")
 	for _, ws := range []string{wsA, wsB} {
@@ -77,8 +78,8 @@ func TestEnvSetupSwitchBetweenReadyWorkspacesUpdatesSummary(t *testing.T) {
 	if stB.Phase != EnvPhaseReady || stB.Steps[0].Summary != wsB {
 		t.Fatalf("expected updated ready summary %q, got %+v", wsB, stB)
 	}
-	if stB.Steps[3].Status == StepDone {
-		t.Fatalf("expected device_scan not falsely marked done before device snapshot exists, got %+v", stB.Steps[3])
+	if stB.Steps[2].Status == StepDone {
+		t.Fatalf("expected device_scan not falsely marked done before device snapshot exists, got %+v", stB.Steps[2])
 	}
 	events, _, _ := svc.Bus.After(cursor)
 	var sawEnv bool
@@ -94,21 +95,21 @@ func TestEnvSetupSwitchBetweenReadyWorkspacesUpdatesSummary(t *testing.T) {
 }
 
 func TestEnsureEnvironmentWaitsWithoutCancellingAutoSetup(t *testing.T) {
-	svc, binDir, _, currentVer := setupEnvTestService(t, "", true)
-	cliPath := filepath.Join(binDir, cliBinaryName())
+	svc, _ := setupEnvTestService(t, true)
 	started := make(chan struct{})
 	release := make(chan struct{})
-	calls := stubUVEnvCmd(binDir, func(ctx context.Context) ([]byte, error) {
+	var calls atomic.Int32
+	origInit := initWorkspace
+	t.Cleanup(SetTestInitWorkspace(func(ctx context.Context, opts provisioning.InitWorkspaceOptions) (map[string]any, error) {
+		calls.Add(1)
 		close(started)
 		select {
 		case <-release:
-			mustWriteFile(t, cliPath, []byte("fake-cli"), 0o755)
-			currentVer.Store("0.20.0")
-			return []byte("installed"), nil
+			return origInit(ctx, opts)
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-	})
+	}))
 
 	svc.StartAutoEnvironmentSetup()
 	<-started
@@ -134,7 +135,7 @@ func TestEnsureEnvironmentWaitsWithoutCancellingAutoSetup(t *testing.T) {
 
 	got := <-doneCh
 	if got.Phase != EnvPhaseReady || calls.Load() != 1 {
-		t.Fatalf("expected shared single uv install to finish ready, phase=%s calls=%d", got.Phase, calls.Load())
+		t.Fatalf("expected shared single init to finish ready, phase=%s calls=%d", got.Phase, calls.Load())
 	}
 }
 
@@ -150,7 +151,7 @@ func TestEnvStepDeviceScanFailureWithPriorSnapshotMarksSkipped(t *testing.T) {
 		}, nil
 	})
 	t.Cleanup(restoreDevice)
-	svc, _, ws, _ := setupEnvTestService(t, "0.20.0", true)
+	svc, ws := setupEnvTestService(t, true)
 	for _, sub := range []string{"results", "models", "engines", "reports"} {
 		if err := os.MkdirAll(filepath.Join(ws, sub), 0o700); err != nil {
 			t.Fatal(err)
@@ -160,21 +161,20 @@ func TestEnvStepDeviceScanFailureWithPriorSnapshotMarksSkipped(t *testing.T) {
 
 	st1, err := svc.EnsureEnvironment(context.Background())
 	mustAPI(t, err)
-	if st1.Steps[3].Status != StepDone {
-		t.Fatalf("expected initial device_scan done, got %+v", st1.Steps[3])
+	if st1.Steps[2].Status != StepDone {
+		t.Fatalf("expected initial device_scan done, got %+v", st1.Steps[2])
 	}
 
 	failDevice.Store(true)
 	st2, err := svc.EnsureEnvironment(context.Background())
 	mustAPI(t, err)
-	if st2.Phase != EnvPhaseReady || st2.Steps[3].Status != StepSkipped {
-		t.Fatalf("expected failed rescan with prior snapshot to mark device_scan skipped, got phase=%s step=%+v", st2.Phase, st2.Steps[3])
+	if st2.Phase != EnvPhaseReady || st2.Steps[2].Status != StepSkipped {
+		t.Fatalf("expected failed rescan with prior snapshot to mark device_scan skipped, got phase=%s step=%+v", st2.Phase, st2.Steps[2])
 	}
 }
 
 func TestEnsureEnvironmentReplacedBySettingsChangeReturnsCancelled(t *testing.T) {
-	svc, binDir, _, currentVer := setupEnvTestService(t, "", true)
-	cliPath := filepath.Join(binDir, cliBinaryName())
+	svc, _ := setupEnvTestService(t, true)
 	started1 := make(chan struct{})
 	started2 := make(chan struct{})
 	release2 := make(chan struct{})
@@ -183,7 +183,8 @@ func TestEnsureEnvironmentReplacedBySettingsChangeReturnsCancelled(t *testing.T)
 	t.Cleanup(releaseSecond)
 
 	var attempt atomic.Int32
-	stubUVEnvCmd(binDir, func(ctx context.Context) ([]byte, error) {
+	origInit := initWorkspace
+	t.Cleanup(SetTestInitWorkspace(func(ctx context.Context, opts provisioning.InitWorkspaceOptions) (map[string]any, error) {
 		if attempt.Add(1) == 1 {
 			close(started1)
 			<-ctx.Done()
@@ -192,13 +193,11 @@ func TestEnsureEnvironmentReplacedBySettingsChangeReturnsCancelled(t *testing.T)
 		close(started2)
 		select {
 		case <-release2:
-			mustWriteFile(t, cliPath, []byte("fake-cli"), 0o755)
-			currentVer.Store("0.20.0")
-			return []byte("installed"), nil
+			return origInit(ctx, opts)
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-	})
+	}))
 
 	svc.StartAutoEnvironmentSetup()
 	<-started1

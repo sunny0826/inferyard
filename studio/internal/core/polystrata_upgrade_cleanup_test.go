@@ -52,8 +52,8 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 	sharedCfg := filepath.Join(dataDir, "strata-q2_0.json")
 	writeFullCfg(sharedCfg, poly5Dir)
 
-	s := testService(t, assetTestExec)
-	configureTestService(s, ws, "", poly5Inst, poly6Inst)
+	s := testService(t)
+	configureTestService(s, ws, poly5Inst, poly6Inst)
 	var poly5Name string
 	for _, eng := range s.Registry().Engines {
 		if !eng.Deletable {
@@ -114,14 +114,13 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 	}))
 	upSvc := newTestService(t, Options{
 		SettingsPath: filepath.Join(base, "up-settings.json"), HostStatePath: filepath.Join(base, "up-host.json"),
-		Execute: assetTestExec,
 		EngineUpdate: EngineUpdateOptions{
 			HTTPClient: srv.Client(), GitHubAPIBase: srv.URL,
 			CachePath: filepath.Join(base, "up-cache.json"), CacheTTL: 6 * time.Hour,
 			Platform: "darwin/arm64", AllowInsecureHTTP: true,
 		},
 	})
-	configureTestService(upSvc, ws, os.Args[0], poly5Inst)
+	configureTestService(upSvc, ws, poly5Inst)
 
 	_, apiErr = upSvc.CheckEngineUpdates(context.Background())
 	mustAPI(t, apiErr)
@@ -179,7 +178,7 @@ func TestDownloadOutputLockedAllowsReuseAfterFailedTaskAndUpgradeAvoidsOutputExi
 	enginesRoot := filepath.Join(ws, "engines")
 	mustMkdir(t, enginesRoot)
 
-	s := testService(t, assetTestExec)
+	s := testService(t)
 	s.mu.Lock()
 	s.settings.WorkspaceRoot = &ws
 	failedOutDir := filepath.Join(enginesRoot, "polystrata-v0.2.20-poly.9")

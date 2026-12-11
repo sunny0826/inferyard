@@ -86,8 +86,7 @@ type loopbackRemoteEnv struct {
 
 func setupLoopbackHub(t *testing.T, cliVersion string, extra ...func(*remote.HubConfig)) (*Env, *core.Service, remote.Hub, string, string) {
 	t.Helper()
-	cliPath := ResolveCLI(t)
-	env := NewEnv(t, cliPath)
+	env := NewEnv(t, "")
 	root := evalPath(t.TempDir())
 	hubDir, stateDir, agentHostDir := filepath.Join(root, "hub"), filepath.Join(root, "agent-state"), filepath.Join(root, "agent-host")
 	if err := os.MkdirAll(agentHostDir, 0o700); err != nil {
@@ -118,7 +117,7 @@ func setupLoopbackHub(t *testing.T, cliVersion string, extra ...func(*remote.Hub
 func startPairedLoopbackNode(t *testing.T, displayName string) *loopbackRemoteEnv {
 	t.Helper()
 	env, svc, hub, stateDir, agentHostDir := setupLoopbackHub(t, core.Version)
-	updateSettings(t, svc, map[string]any{"inferyard_path": env.CLIPath, "workspace_root": env.Workspace})
+	updateSettings(t, svc, map[string]any{"workspace_root": env.Workspace})
 	nodeID := pairLoopbackNode(t, svc, hub, stateDir, displayName)
 	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, stateDir, hub.Addr(), agentHostDir)
 	re := &loopbackRemoteEnv{

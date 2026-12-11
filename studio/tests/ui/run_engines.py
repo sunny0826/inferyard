@@ -141,7 +141,7 @@ def main() -> int:
             os.environ,
             TEST_RUNNER_INFERYARD_ENGINES_UI_APP=str(app),
             TEST_RUNNER_INFERYARD_ENGINES_UI_HOME=str(staged.home),
-            TEST_RUNNER_INFERYARD_ENGINES_UI_PYTHONPATH=str(staged.python_path),
+            TEST_RUNNER_INFERYARD_ENGINES_UI_HOST_LOCK_DIR=str(staged.host_lock_dir),
             TEST_RUNNER_INFERYARD_ENGINES_UI_ENGINES=",".join(engines),
             TEST_RUNNER_INFERYARD_ENGINES_UI_POLYSTRATA_MODEL=(
                 staged.polystrata.model_name if staged.polystrata is not None else ""

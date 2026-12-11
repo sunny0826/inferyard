@@ -10,6 +10,10 @@ import (
 )
 
 func systemTools() []Tool {
+	return append(systemReadTools(), systemWriteTools()...)
+}
+
+func systemReadTools() []Tool {
 	return []Tool{
 		{
 			Meta: ToolMeta{
@@ -66,10 +70,15 @@ func systemTools() []Tool {
 				return svc.Settings(), nil
 			},
 		},
+	}
+}
+
+func systemWriteTools() []Tool {
+	return []Tool{
 		{
 			Meta: ToolMeta{
 				Name:        "studio_settings_update",
-				Description: "Update Studio settings via patch keys (download_source, download_proxy, theme, accent, font_size, language, reasoning_mode, minimize_to_tray, keep_services_on_quit, workspace_root, inferyard_path, extra_models_roots) or add/remove an extra models root.",
+				Description: "Update Studio settings via patch keys (download_source, download_proxy, theme, accent, font_size, language, reasoning_mode, minimize_to_tray, keep_services_on_quit, workspace_root, extra_models_roots) or add/remove an extra models root.",
 				InputSchema: objSchema(map[string]any{
 					"patch":                    objProp("Partial settings object passed to UpdateSettings."),
 					"add_extra_models_root":    strProp("Optional absolute directory path to add as an extra models root."),
@@ -82,7 +91,7 @@ func systemTools() []Tool {
 		{
 			Meta: ToolMeta{
 				Name:        "studio_provision",
-				Description: "Ensure the local Studio environment is ready (directories, CLI, workspace init, hardware scan) or cancel an active setup.",
+				Description: "Ensure the local Studio environment is ready (directories, workspace init, hardware scan) or cancel an active setup.",
 				InputSchema: objSchema(map[string]any{
 					"action": enumProp("Environment setup action to perform.", "ensure", "cancel"),
 				}, "action"),

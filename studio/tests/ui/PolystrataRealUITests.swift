@@ -9,7 +9,7 @@ final class PolystrataRealUITests: StudioUITestCase {
             appEnvKey: "INFERYARD_POLYSTRATA_UI_APP",
             homeEnvKey: "INFERYARD_POLYSTRATA_UI_HOME",
             skipReason: "Local PolyStrata real UI E2E requires run_polystrata.py",
-            pythonPathEnvKey: "INFERYARD_POLYSTRATA_UI_PYTHONPATH"
+            hostLockDirEnvKey: "INFERYARD_POLYSTRATA_UI_HOST_LOCK_DIR"
         )
     }
 

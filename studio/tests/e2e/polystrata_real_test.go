@@ -36,7 +36,7 @@ func TestPolystrataRealLifecycle(t *testing.T) {
 		Stage: func(t *testing.T, ctx context.Context, svc *core.Service, env *Env, _ string) string {
 			staged = stageLocalPolystrata(t, env.CLIPath, env.Workspace)
 			if _, apiErr := svc.RegisterEngineInstallation(ctx, staged.InstPath); apiErr != nil {
-				t.Fatalf("RegisterEngineInstallation(%s) failed: %+v [%s]", staged.InstPath, apiErr, lastStderr(env.Recorder))
+				t.Fatalf("RegisterEngineInstallation(%s) failed: %+v", staged.InstPath, apiErr)
 			}
 			return staged.WorkDir
 		},
@@ -70,7 +70,7 @@ func TestPolystrataRealLifecycle(t *testing.T) {
 				ModelName: model.Name, EngineName: engine.Name, Bundles: []string{"zh-svg-pelican"},
 			})
 			if apiErr != nil {
-				t.Fatalf("PrepareLocalCandidates failed: %+v [%s]", apiErr, lastStderr(env.Recorder))
+				t.Fatalf("PrepareLocalCandidates failed: %+v", apiErr)
 			}
 			if tasks, apiErr := svc.StartCandidateRuns(core.CandidateRunsRequest{
 				Candidates: candidates, AllowSingleBundle: true,

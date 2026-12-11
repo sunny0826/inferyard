@@ -14,14 +14,13 @@ import (
 
 type busWakeUpdate struct {
 	events          []core.Event
-	cliSnap         cliRecoverySnapshot
 	nodeSnap        nodeStateSnapshot
 	openAdd         bool
 	clearRemoteExcl bool
 }
 
 func (u busWakeUpdate) hasWork() bool {
-	return len(u.events) > 0 || u.cliSnap.valid || u.nodeSnap.valid || u.openAdd || u.clearRemoteExcl
+	return len(u.events) > 0 || u.nodeSnap.valid || u.openAdd || u.clearRemoteExcl
 }
 
 func newViewState(ctx context.Context, service *core.Service, page string) (*viewState, string, bool) {
@@ -95,11 +94,7 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 	})
 }
 
-func (s *viewState) captureBusWakeUpdate(events []core.Event, reset bool) busWakeUpdate {
-	var cliSnap cliRecoverySnapshot
-	if eventsMayRecoverCLI(events, reset) {
-		cliSnap = s.captureCLIRecoverySnapshot()
-	}
+func (s *viewState) captureBusWakeUpdate(events []core.Event) busWakeUpdate {
 	syncNodes, syncReports, openAdd, clearRemoteExcl := nodeEventsPlan(events)
 	var nodeSnap nodeStateSnapshot
 	if syncNodes {
@@ -108,7 +103,7 @@ func (s *viewState) captureBusWakeUpdate(events []core.Event, reset bool) busWak
 		nodeSnap = s.captureUnifiedReportsSnapshot()
 	}
 	return busWakeUpdate{
-		events: events, cliSnap: cliSnap, nodeSnap: nodeSnap,
+		events: events, nodeSnap: nodeSnap,
 		openAdd: openAdd, clearRemoteExcl: clearRemoteExcl,
 	}
 }
@@ -116,9 +111,6 @@ func (s *viewState) captureBusWakeUpdate(events []core.Event, reset bool) busWak
 func (s *viewState) applyBusWakeUpdate(ctx context.Context, u busWakeUpdate) {
 	if ctx.Err() != nil {
 		return
-	}
-	if u.cliSnap.valid {
-		s.applyCLIRecoverySnapshot(u.cliSnap)
 	}
 	if len(u.events) > 0 {
 		s.ingestCoreEvents(u.events)
@@ -134,7 +126,7 @@ func (s *viewState) applyBusWakeUpdate(ctx context.Context, u busWakeUpdate) {
 
 func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint64, bool) {
 	events, reset, next := s.service.Bus.After(cursor)
-	update := s.captureBusWakeUpdate(events, reset)
+	update := s.captureBusWakeUpdate(events)
 	if update.hasWork() {
 		if ctx.Err() != nil {
 			return next, false

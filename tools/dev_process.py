@@ -58,28 +58,17 @@ def process_identity(pid: int) -> tuple[str, str] | None:
 
 class _DarwinProcBSDInfo(ctypes.Structure):
     _fields_ = [
-        ("flags", ctypes.c_uint32),
-        ("status", ctypes.c_uint32),
-        ("xstatus", ctypes.c_uint32),
-        ("pid", ctypes.c_uint32),
-        ("ppid", ctypes.c_uint32),
-        ("uid", ctypes.c_uint32),
-        ("gid", ctypes.c_uint32),
-        ("ruid", ctypes.c_uint32),
-        ("rgid", ctypes.c_uint32),
-        ("svuid", ctypes.c_uint32),
-        ("svgid", ctypes.c_uint32),
-        ("reserved", ctypes.c_uint32),
-        ("comm", ctypes.c_char * 16),
-        ("name", ctypes.c_char * 32),
-        ("nfiles", ctypes.c_uint32),
-        ("pgid", ctypes.c_uint32),
-        ("pjobc", ctypes.c_uint32),
-        ("e_tdev", ctypes.c_uint32),
-        ("e_tpgid", ctypes.c_uint32),
-        ("nice", ctypes.c_int32),
-        ("start_tvsec", ctypes.c_uint64),
-        ("start_tvusec", ctypes.c_uint64),
+        ("flags", ctypes.c_uint32), ("status", ctypes.c_uint32),
+        ("xstatus", ctypes.c_uint32), ("pid", ctypes.c_uint32),
+        ("ppid", ctypes.c_uint32), ("uid", ctypes.c_uint32),
+        ("gid", ctypes.c_uint32), ("ruid", ctypes.c_uint32),
+        ("rgid", ctypes.c_uint32), ("svuid", ctypes.c_uint32),
+        ("svgid", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+        ("comm", ctypes.c_char * 16), ("name", ctypes.c_char * 32),
+        ("nfiles", ctypes.c_uint32), ("pgid", ctypes.c_uint32),
+        ("pjobc", ctypes.c_uint32), ("e_tdev", ctypes.c_uint32),
+        ("e_tpgid", ctypes.c_uint32), ("nice", ctypes.c_int32),
+        ("start_tvsec", ctypes.c_uint64), ("start_tvusec", ctypes.c_uint64),
     ]
 
 
@@ -92,11 +81,8 @@ def _process_identity_macos(pid: int) -> tuple[str, str] | None:
     info = _DarwinProcBSDInfo()
     info_size = ctypes.sizeof(info)
     got = lib.proc_pidinfo(
-        ctypes.c_int(pid),
-        ctypes.c_int(3),
-        ctypes.c_uint64(0),
-        ctypes.byref(info),
-        ctypes.c_int(info_size),
+        ctypes.c_int(pid), ctypes.c_int(3), ctypes.c_uint64(0),
+        ctypes.byref(info), ctypes.c_int(info_size),
     )
     if got != info_size:
         err = ctypes.get_errno()
@@ -170,11 +156,8 @@ def _process_identity_windows(pid: int) -> tuple[str, str] | None:
 
         creation, exit_t, kernel_t, user_t = FILETIME(), FILETIME(), FILETIME(), FILETIME()
         if not kernel32.GetProcessTimes(
-            handle,
-            ctypes.byref(creation),
-            ctypes.byref(exit_t),
-            ctypes.byref(kernel_t),
-            ctypes.byref(user_t),
+            handle, ctypes.byref(creation), ctypes.byref(exit_t),
+            ctypes.byref(kernel_t), ctypes.byref(user_t),
         ):
             raise DevError(f"Cannot query start time for PID {pid}")
         start_ticks = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
@@ -316,15 +299,9 @@ def _terminate_and_wait(proc: subprocess.Popen[bytes], timeout: float) -> bool:
 
 
 def _reclaim_unready_child(
-    proc: subprocess.Popen[bytes],
-    session_file: Path,
-    record: dict[str, object],
-    sync_fn,
-    *,
-    stop_timeout: float,
+    proc: subprocess.Popen[bytes], session_file: Path, record: dict[str, object], sync_fn, *, stop_timeout: float
 ) -> None:
-    exited = _terminate_and_wait(proc, stop_timeout)
-    if exited:
+    if _terminate_and_wait(proc, stop_timeout):
         _cleanup_exited_session(session_file, record)
     else:
         sync_fn()
@@ -334,7 +311,6 @@ def launch_studio(
     root: Path,
     state_dir: Path,
     binary: Path,
-    cli: Path,
     profile: Path,
     assets: Path,
     label: str,
@@ -353,18 +329,12 @@ def launch_studio(
     ro_models, ro_engines = readonly_assets
     args = [
         str(binary),
-        "--dev-profile",
-        str(profile),
-        "--dev-assets",
-        str(assets),
+        "--dev-profile", str(profile),
+        "--dev-assets", str(assets),
         *(flag for d in ro_models for flag in ("--dev-ro-models", str(d))),
         *(flag for d in ro_engines for flag in ("--dev-ro-engines", str(d))),
-        "--dev-cli",
-        str(cli),
-        "--dev-label",
-        label,
-        "--dev-status",
-        str(status_file),
+        "--dev-label", label,
+        "--dev-status", str(status_file),
     ]
     kwargs: dict[str, object] = {"cwd": root}
     if os.name == "nt":
@@ -374,7 +344,6 @@ def launch_studio(
     pending_record: dict[str, object] = {
         "state": "pending",
         "binary": normalize_exe_path(str(binary)),
-        "cli": str(cli),
         "profile": str(profile),
         "assets": str(assets),
         "ro_models": [str(d) for d in ro_models],
@@ -393,12 +362,7 @@ def launch_studio(
         raise
     except BaseException:
         if proc is not None:
-            partial: dict[str, object] = {
-                **pending_record,
-                "state": "starting",
-                "pid": proc.pid,
-                "start_id": "",
-            }
+            partial: dict[str, object] = {**pending_record, "state": "starting", "pid": proc.pid, "start_id": ""}
 
             def _sync_partial() -> None:
                 ident = process_identity(proc.pid)
@@ -407,18 +371,11 @@ def launch_studio(
                     atomic_write_json(session_file, partial)
 
             try:
-                _reclaim_unready_child(
-                    proc, session_file, partial, _sync_partial, stop_timeout=stop_timeout
-                )
+                _reclaim_unready_child(proc, session_file, partial, _sync_partial, stop_timeout=stop_timeout)
             except DevError:
                 pass
         raise
-    record: dict[str, object] = {
-        **pending_record,
-        "state": "starting",
-        "pid": proc.pid,
-        "start_id": "",
-    }
+    record: dict[str, object] = {**pending_record, "state": "starting", "pid": proc.pid, "start_id": ""}
     session_persisted = False
 
     def _sync_starting_session() -> None:
@@ -439,9 +396,7 @@ def launch_studio(
             code = proc.poll()
             if code is not None:
                 _cleanup_exited_session(session_file, record)
-                raise DevError(
-                    f"Development Studio exited early with code {code}; inspect {log_path}"
-                )
+                raise DevError(f"Development Studio exited early with code {code}; inspect {log_path}")
             _sync_starting_session()
             status = _read_status(status_file)
             if status and status.get("state") == "ready" and status.get("pid") == proc.pid:
@@ -463,18 +418,14 @@ def launch_studio(
                 pass
         raise
     if not ready:
-        _reclaim_unready_child(
-            proc, session_file, record, _sync_starting_session, stop_timeout=stop_timeout
-        )
+        _reclaim_unready_child(proc, session_file, record, _sync_starting_session, stop_timeout=stop_timeout)
         raise DevError(
             f"Development Studio (PID {proc.pid}) did not become ready within {int(ready_timeout)}s; inspect {log_path}"
         )
     identity = process_identity(proc.pid)
     if identity is None:
         _cleanup_exited_session(session_file, record)
-        raise DevError(
-            f"Development Studio (PID {proc.pid}) exited immediately after ready; inspect {log_path}"
-        )
+        raise DevError(f"Development Studio (PID {proc.pid}) exited immediately after ready; inspect {log_path}")
     record["state"] = "ready"
     record["binary"], record["start_id"] = identity
     atomic_write_json(session_file, record)

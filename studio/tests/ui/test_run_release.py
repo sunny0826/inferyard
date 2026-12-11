@@ -18,16 +18,13 @@ RELEASE_PASS = "Test Case '-[PreviewUITests.ReleaseUITests testProductionPagesAn
 
 
 class TestReleaseRunner(unittest.TestCase):
-    def make_inputs(self, root: Path) -> tuple[Path, Path, Path]:
+    def make_inputs(self, root: Path) -> tuple[Path, Path]:
         app = root / "package/InferYard Studio.app"
         app.mkdir(parents=True)
         report = root / "e2e/workspace/reports/report-1/studio.json"
         report.parent.mkdir(parents=True)
         report.write_text("{}")
-        cli = root / "cli/inferyard"
-        cli.parent.mkdir()
-        cli.write_text("")
-        return app, report.parents[3], cli
+        return app, report.parents[3]
 
     def invoke(
         self, argv: list[str], exit_code: int = 0, log_text: str = RELEASE_PASS
@@ -51,13 +48,12 @@ class TestReleaseRunner(unittest.TestCase):
     def test_release_runner_isolates_home_and_binds_e2e_report(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            app, e2e_root, cli = self.make_inputs(root)
+            app, e2e_root = self.make_inputs(root)
             output = root / "output"
             result, launch = self.invoke([
                 "run_release.py",
                 "--app", str(app),
                 "--e2e-root", str(e2e_root),
-                "--cli", str(cli),
                 "--output-root", str(output),
             ])
             self.assertEqual(result, 0)
@@ -70,9 +66,9 @@ class TestReleaseRunner(unittest.TestCase):
             settings = json.loads(
                 (home / "Library/Application Support/InferYard Studio/settings.json").read_text()
             )
-            self.assertEqual(settings["inferyard_path"], str(cli.resolve()))
             self.assertEqual(settings["workspace_root"], str((e2e_root / "workspace").resolve()))
             for legacy_key in (
+                "inferyard_path",
                 "results_root",
                 "models_root",
                 "model_download_name",
@@ -94,12 +90,11 @@ class TestReleaseRunner(unittest.TestCase):
     def test_missing_pass_receipt_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            app, e2e_root, cli = self.make_inputs(root)
+            app, e2e_root = self.make_inputs(root)
             result, _ = self.invoke([
                 "run_release.py",
                 "--app", str(app),
                 "--e2e-root", str(e2e_root),
-                "--cli", str(cli),
                 "--output-root", str(root / "output"),
             ], log_text="")
             self.assertEqual(result, 65)
@@ -107,12 +102,11 @@ class TestReleaseRunner(unittest.TestCase):
     def test_release_runner_supports_test_without_building(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            app, e2e_root, cli = self.make_inputs(root)
+            app, e2e_root = self.make_inputs(root)
             result, launch = self.invoke([
                 "run_release.py",
                 "--app", str(app),
                 "--e2e-root", str(e2e_root),
-                "--cli", str(cli),
                 "--output-root", str(root / "output"),
                 "--test-without-building",
             ])

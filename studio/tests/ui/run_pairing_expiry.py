@@ -24,10 +24,10 @@ PASS_MARKER = (
 
 
 def prepare_environment(output: Path, cli: Path) -> tuple[Path, Path, Path]:
-    workspace, python_path = bootstrap_cli_workspace(output, cli)
+    workspace, host_lock_dir = bootstrap_cli_workspace(output, cli)
     home = output / "home"
-    write_studio_settings(home, cli, workspace, keep_services_on_quit=False)
-    return home, workspace, python_path
+    write_studio_settings(home, workspace, keep_services_on_quit=False)
+    return home, workspace, host_lock_dir
 
 
 def main() -> int:
@@ -40,14 +40,14 @@ def main() -> int:
         darwin_error="real pairing expiry UI E2E requires macOS, an unlocked desktop, and Xcode",
         bundle_id_prefix="local.inferyard.studio-pairing-ui",
     )
-    home, workspace, python_path = prepare_environment(output, cli)
+    home, workspace, host_lock_dir = prepare_environment(output, cli)
     try:
         print(f"Pairing expiry real UI E2E artifacts: {output}\nWaiting across real 5-minute pairing TTL (~5m10s)...", flush=True)
         env = dict(
             os.environ,
             TEST_RUNNER_INFERYARD_PAIRING_UI_APP=str(app),
             TEST_RUNNER_INFERYARD_PAIRING_UI_HOME=str(home),
-            TEST_RUNNER_INFERYARD_PAIRING_UI_PYTHONPATH=str(python_path),
+            TEST_RUNNER_INFERYARD_PAIRING_UI_HOST_LOCK_DIR=str(host_lock_dir),
             TEST_RUNNER_INFERYARD_PAIRING_EXPIRY_TIMEOUT=str(args.expiry_timeout),
         )
         return execute_xcode_suite(

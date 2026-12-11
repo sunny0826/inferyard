@@ -16,7 +16,7 @@ import (
 )
 
 func TestRemoveInstallationWithUndoDispatchesToastOnUIThread(t *testing.T) {
-	svc, _ := newTestService(t, core.UserSettings{}, nil)
+	svc, _ := newTestService(t, core.UserSettings{})
 	s := readyState("engines")
 	s.ctx = context.Background()
 	s.service = svc
@@ -137,7 +137,7 @@ func TestLogTailCacheThrottlesAndLoadsAsyncWithWindow(t *testing.T) {
 }
 
 func TestRemoteReportExclusivityAndModelEvidenceCacheAsync(t *testing.T) {
-	svc, _ := newTestService(t, core.UserSettings{}, nil)
+	svc, _ := newTestService(t, core.UserSettings{})
 	s := readyState("reports")
 	s.ctx = context.Background()
 	s.service = svc
@@ -272,7 +272,7 @@ func TestNodePairingAndTunnelsDispatchOffUIThread(t *testing.T) {
 }
 
 func TestReconcileOpenedSweepsUsesPrefetchedRecord(t *testing.T) {
-	svc, _ := newTestService(t, core.UserSettings{}, nil)
+	svc, _ := newTestService(t, core.UserSettings{})
 	s := readyState("benchmarks")
 	s.ctx = context.Background()
 	s.service = svc
@@ -286,7 +286,7 @@ func TestReconcileOpenedSweepsUsesPrefetchedRecord(t *testing.T) {
 	s.setRequestedSweepID(prefetched.ID)
 
 	ok := s.applyRefreshBatch(refreshBatch{
-		epoch: s.settingsSequence(), cliGen: s.appliedCLIGen,
+		epoch:  s.settingsSequence(),
 		sweeps: []core.SweepRecord{}, openedSweepID: prefetched.ID,
 		openedSweep: prefetched, openedSweepFetched: true,
 	})

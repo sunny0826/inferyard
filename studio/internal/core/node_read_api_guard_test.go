@@ -143,14 +143,13 @@ func TestNodeReadAPICleanWorkspaceArtifactsPublishesRunCleanedDelta(t *testing.T
 	}
 }
 
-func TestServeSupportedMissingCLIDoesNotBumpCLIGeneration(t *testing.T) {
+func TestServeSupportedNativelyWithoutExternalCLI(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	svc, _ := newNodeTestService(t, newMockRemoteHub())
-	gen0 := svc.CLIGeneration()
 	if !svc.ServeSupported(context.Background()) {
 		t.Fatal("expected ServeSupported=true natively even when CLI is missing from PATH")
 	}
-	if gen1 := svc.CLIGeneration(); gen1 != gen0 {
-		t.Fatalf("ServeSupported bumped CLIGeneration: %d -> %d", gen0, gen1)
+	if r := svc.Readiness(); r.CLI.Status != "ok" || r.CLI.Source != "builtin" {
+		t.Fatalf("expected builtin CLI readiness, got %+v", r.CLI)
 	}
 }

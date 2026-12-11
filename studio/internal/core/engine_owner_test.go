@@ -1,9 +1,6 @@
 package core
 
 import (
-	"context"
-	"errors"
-	"inferyard/studio/internal/inferyard"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,12 +61,6 @@ func ownerService(t *testing.T, f *ownerFixture) (*Service, string) {
 	mustWriteJSON(t, settings, UserSettings{WorkspaceRoot: &workspace}, 0o600)
 	s := newTestService(t, Options{
 		SettingsPath: settings, ProcessStartTicks: f.read, SignalProcess: f.signal, OrphanStopTimeout: time.Millisecond,
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if v, ok := cliVersionReply(args); ok {
-				return v, nil
-			}
-			return inferyard.Execution{}, errors.New("unexpected CLI request")
-		},
 	})
 	return s, path
 }

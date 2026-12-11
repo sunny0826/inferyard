@@ -38,18 +38,6 @@ func readExistingJSONMap(path string) (map[string]any, error) {
 	return doc, nil
 }
 
-func readJSONStringField(path, key string) string {
-	doc, err := readExistingJSONMap(path)
-	if err != nil {
-		return ""
-	}
-	raw, ok := doc[key].(string)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(raw)
-}
-
 func writeAtomicPrivateJSON(path string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {

@@ -16,7 +16,6 @@ import (
 	"inferyard/internal/preparation"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/inferyard"
 )
 
 func TestPrepareLocalCombinationBatchesMultipleBundlesInSingleCLIInvocation(t *testing.T) {
@@ -44,7 +43,7 @@ func TestPrepareLocalCombinationBatchesMultipleBundlesInSingleCLIInvocation(t *t
 		writeExec(filepath.Join(root, "bundles", b+".json"), []byte(fmt.Sprintf(`{"bundle_id":%q,"version":"1.0"}`, b)))
 	}
 
-	var createCalls, describeCalls, progressCalls, checkCalls int
+	var createCalls, checkCalls int
 	var capturedCreateOpts preparation.CreateCandidateOptions
 
 	t.Cleanup(core.SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
@@ -110,30 +109,13 @@ func TestPrepareLocalCombinationBatchesMultipleBundlesInSingleCLIInvocation(t *t
 		}, nil
 	}))
 
-	execute := func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		switch args[0] {
-		case "--version":
-			return inferyard.Execution{Stdout: []byte("inferyard fixture source=release")}, nil
-		case "progress":
-			progressCalls++
-			return inferyard.Execution{ExitCode: 2}, nil
-		case "config":
-			if args[1] == "describe" {
-				describeCalls++
-				return inferyard.Execution{ExitCode: 2}, nil
-			}
-		}
-		return inferyard.Execution{}, fmt.Errorf("unexpected command: %v", args)
-	}
-
-	binary, _ := os.Executable()
-	raw, _ := json.Marshal(core.UserSettings{InferyardPath: &binary, WorkspaceRoot: &root, ExtraModelsRoots: []string{filepath.Dir(modelA)}})
+	raw, _ := json.Marshal(core.UserSettings{WorkspaceRoot: &root, ExtraModelsRoots: []string{filepath.Dir(modelA)}})
 	settings := filepath.Join(root, "settings.json")
 	writeExec(settings, raw)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	service, err := core.New(ctx, core.Options{SettingsPath: settings, Execute: execute})
+	service, err := core.New(ctx, core.Options{SettingsPath: settings})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,8 +138,8 @@ func TestPrepareLocalCombinationBatchesMultipleBundlesInSingleCLIInvocation(t *t
 	if apiErr != nil {
 		t.Fatalf("prepareLocalCombination failed: %+v (opts=%+v)", apiErr, capturedCreateOpts)
 	}
-	if createCalls != 1 || describeCalls != 0 || progressCalls != 0 || checkCalls != 0 {
-		t.Fatalf("unexpected subprocess counts: create=%d describe=%d progress=%d check=%d", createCalls, describeCalls, progressCalls, checkCalls)
+	if createCalls != 1 || checkCalls != 0 {
+		t.Fatalf("unexpected preparation counts: create=%d check=%d", createCalls, checkCalls)
 	}
 	if len(res.localCandidates) != len(bundles) {
 		t.Fatalf("prepared %d candidates, want %d", len(res.localCandidates), len(bundles))

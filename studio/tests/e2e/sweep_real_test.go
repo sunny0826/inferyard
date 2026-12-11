@@ -33,7 +33,7 @@ func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core
 	stageFakeEngineBinary(t, engBin, "node")
 
 	svc := newTestService(t, env, 20*time.Second, true)
-	updateSettings(t, svc, map[string]any{"inferyard_path": cli, "workspace_root": env.Workspace})
+	updateSettings(t, svc, map[string]any{"workspace_root": env.Workspace})
 	if _, apiErr := svc.InitAndRegisterLocalEngine(ctx, core.InitLocalEngineRequest{
 		Family: "llama-cpp", Executable: engBin,
 	}); apiErr != nil {

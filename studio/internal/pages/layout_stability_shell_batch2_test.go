@@ -144,13 +144,12 @@ func TestBatch2PageHeaderAndUpdateBadgeStability(t *testing.T) {
 
 func TestBatch2EnvironmentStripStability(t *testing.T) {
 	s := readyState("overview")
-	s.ready.CLI.Status, s.settingsLoaded, s.workspace = "not_found", true, "/tmp/ws"
+	s.ready.Workspace.Initialized, s.settingsLoaded, s.workspace = false, true, "/tmp/ws"
 	s.settings.Effective.WorkspaceRoot = ptr("/tmp/ws")
 	s.envState = core.EnvironmentState{
 		Phase: core.EnvPhaseIdle,
 		Steps: []core.SetupStep{
 			{ID: core.StepDirectories, Status: core.StepPending},
-			{ID: core.StepCLI, Status: core.StepPending},
 			{ID: core.StepWorkspace, Status: core.StepPending},
 			{ID: core.StepDeviceScan, Status: core.StepPending},
 		},
@@ -163,7 +162,7 @@ func TestBatch2EnvironmentStripStability(t *testing.T) {
 		})
 	}, 920, 640)
 	b2Settle(tt)
-	title0, cli0, cta0 := requireFind(t, tt, l10n.TR("env.strip.idle_title")), requireFind(t, tt, l10n.TR("env.step.cli")), b2Btn(t, tt, "env.action.start_setup").W
+	title0, ws0, cta0 := requireFind(t, tt, l10n.TR("env.strip.idle_title")), requireFind(t, tt, l10n.TR("env.step.workspace")), b2Btn(t, tt, "env.action.start_setup").W
 
 	s.envState.Phase, s.envState.Cancelable, s.envState.Steps[0].Status = core.EnvPhaseRunning, true, core.StepRunning
 	tt.Frame()
@@ -172,10 +171,10 @@ func TestBatch2EnvironmentStripStability(t *testing.T) {
 	ctaMid := b2Btn(t, tt, "common.cancel").W
 	settleMotion(tt)
 	cta1 := b2Btn(t, tt, "common.cancel").W
-	title1 := requireFind(t, tt, l10n.TRf("env.strip.running_title", "current", 1, "total", 4))
-	cli1 := requireFind(t, tt, l10n.TR("env.step.cli"))
-	if !almostEq(title0.X, title1.X, 0.5) || !almostEq(cli0.X, cli1.X, 1.0) {
-		t.Fatalf("env strip icon/step shifted: title %.1f->%.1f cli %.1f->%.1f", title0.X, title1.X, cli0.X, cli1.X)
+	title1 := requireFind(t, tt, l10n.TRf("env.strip.running_title", "current", 1, "total", 3))
+	ws1 := requireFind(t, tt, l10n.TR("env.step.workspace"))
+	if !almostEq(title0.X, title1.X, 0.5) || !almostEq(ws0.X, ws1.X, 1.0) {
+		t.Fatalf("env strip icon/step shifted: title %.1f->%.1f ws %.1f->%.1f", title0.X, title1.X, ws0.X, ws1.X)
 	}
 	if !(cta0 > cta1+20) || !(ctaMid < cta0 && ctaMid > cta1) {
 		t.Fatalf("env strip CTA did not morph: %.1f -> %.1f -> %.1f", cta0, ctaMid, cta1)

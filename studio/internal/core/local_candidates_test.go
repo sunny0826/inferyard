@@ -19,15 +19,8 @@ import (
 func newNoCLICandidateService(t *testing.T, workspace string) *Service {
 	t.Helper()
 	settingsPath := filepath.Join(t.TempDir(), "settings.json")
-	missingCLI := filepath.Join(workspace, "missing-inferyard-cli")
-	mustWriteFile(t, settingsPath, []byte(fmt.Sprintf(`{"workspace_root": %q, "inferyard_path": %q}`, workspace, missingCLI)), 0o600)
-	s := newTestService(t, Options{
-		SettingsPath: settingsPath,
-		Execute: func(_ context.Context, path string, args ...string) (inferyard.Execution, error) {
-			panic(fmt.Sprintf("unexpected CLI subprocess execution: %s %v", path, args))
-		},
-	})
-	return s
+	mustWriteFile(t, settingsPath, []byte(fmt.Sprintf(`{"workspace_root": %q}`, workspace)), 0o600)
+	return newTestService(t, Options{SettingsPath: settingsPath})
 }
 
 func TestDescribeCandidatePureGoWithoutCLIAndRespectsCancellation(t *testing.T) {

@@ -201,7 +201,7 @@ func TestTrayQuitAndWindowClosePolicies(t *testing.T) {
 	if sSig.quitDialog.open {
 		t.Fatal("cancelled context must bypass quit dialog")
 	}
-	svc, _ := newTestService(t, core.UserSettings{}, nil)
+	svc, _ := newTestService(t, core.UserSettings{})
 	if err := svc.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}

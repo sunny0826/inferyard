@@ -135,7 +135,7 @@ func TestCleanWorkspaceArtifactsRejectsRegisteredEngineOverlap(t *testing.T) {
 	instPath := filepath.Join(root, "installation.json")
 	mustWriteJSON(t, instPath, map[string]any{"executable": exe, "working_directory": engineDir}, 0o644)
 	svc := newTestService(t, Options{SettingsPath: filepath.Join(root, "settings.json")})
-	configureTestService(svc, ws, "", instPath)
+	configureTestService(svc, ws, instPath)
 	if _, err := svc.CleanWorkspaceArtifacts(); err == nil {
 		t.Fatal("expected error when results contains registered local engine")
 	}

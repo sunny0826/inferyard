@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/localnode"
 	"inferyard/studio/internal/remote"
 	"log"
@@ -17,16 +16,12 @@ import (
 
 var Version = "dev"
 
-type Executor func(context.Context, string, ...string) (inferyard.Execution, error)
-
 type Options struct {
 	Paths              *BoundPaths
 	ProcessStartTicks  func(int64) (int64, error)
 	SignalProcess      func(int64, os.Signal) error
 	OrphanStopTimeout  time.Duration
 	SettingsPath       string
-	Execute            Executor
-	ExecStream         func(context.Context, func(string), string, ...string) (inferyard.Execution, error)
 	HostStatePath      string
 	EngineStartTimeout time.Duration
 	Update             UpdateOptions
@@ -51,11 +46,10 @@ type Service struct {
 	settingsState    // User settings, settingsMu, and settings file path.
 	engineRuntime    // Local primary engine, managed services, orphans, and process hooks.
 	engineCheckState // Engine eligibility verification cache and concurrency gate.
-	cliProbeState    // InferYard CLI version and serve-capability probe cache.
-	envSetupState    // Environment provisioning and CLI installation orchestration.
+	envSetupState    // Environment provisioning orchestration.
 	sweepRuntime     // Active Config Sweep coordination and sweep store I/O lock.
 	workspaceRuntime // Local device, assets, history, runs, downloads, presets, exclusivity.
-	execRuntime      // CLI executor hooks, worker pool, and shutdown waitgroups.
+	execRuntime      // Registry scan hooks and shutdown waitgroups.
 	caches           serviceCaches
 	updater          *updateManager
 	engineUpdater    *engineUpdateManager
@@ -64,51 +58,22 @@ type Service struct {
 	chat             *chatStore
 }
 
-func prepareServiceOptions(o *Options) (*inferyard.WorkerPool, string, error) {
+func prepareServiceOptions(o *Options) error {
 	if o.Paths != nil {
 		o.Paths = o.Paths.clone()
 		if err := o.Paths.validate(); err != nil {
-			return nil, "", err
+			return err
 		}
 		o.SettingsPath = o.Paths.Settings
 	}
 	if o.SettingsPath == "" {
 		d, err := os.UserConfigDir()
 		if err != nil {
-			return nil, "", err
+			return err
 		}
 		o.SettingsPath = filepath.Join(d, "InferYard Studio", "settings.json")
 	}
-	var workerPool *inferyard.WorkerPool
-	var probeCachePath string
-	if o.Execute == nil {
-		workerPool = inferyard.NewWorkerPool()
-		probeCachePath = filepath.Join(filepath.Dir(o.SettingsPath), "cli-probe-cache.json")
-		o.Execute = func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-			return workerPool.Exec(ctx, path, args...)
-		}
-		if o.ExecStream == nil {
-			o.ExecStream = func(ctx context.Context, onLine func(string), path string, args ...string) (inferyard.Execution, error) {
-				return workerPool.ExecStream(ctx, onLine, path, args...)
-			}
-		}
-	}
-	if o.ExecStream == nil {
-		o.ExecStream = fallbackExecStream(o.Execute)
-	}
-	return workerPool, probeCachePath, nil
-}
-
-func fallbackExecStream(execFn Executor) func(context.Context, func(string), string, ...string) (inferyard.Execution, error) {
-	return func(ctx context.Context, onLine func(string), path string, args ...string) (inferyard.Execution, error) {
-		out, err := execFn(ctx, path, args...)
-		if onLine != nil && len(out.Stderr) > 0 {
-			for _, line := range strings.Split(strings.TrimRight(string(out.Stderr), "\r\n"), "\n") {
-				onLine(strings.TrimRight(line, "\r"))
-			}
-		}
-		return out, err
-	}
+	return nil
 }
 
 func loadInitialUserSettings(path string) (UserSettings, error) {
@@ -127,37 +92,14 @@ func loadInitialUserSettings(path string) (UserSettings, error) {
 	return settings, nil
 }
 
-func New(ctx context.Context, o Options) (*Service, error) {
-	workerPool, probeCachePath, err := prepareServiceOptions(&o)
-	if err != nil {
-		return nil, err
-	}
-	cleanupOnErr := func(cancel context.CancelFunc) {
-		cancel()
-		if workerPool != nil {
-			workerPool.Close()
-		}
-	}
-	serviceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	settings, err := loadInitialUserSettings(o.SettingsPath)
-	if err != nil {
-		cleanupOnErr(cancel)
-		return nil, err
-	}
-	localOwner, err := connectLocalOwner(ctx, o.LocalNode)
-	if err != nil {
-		cleanupOnErr(cancel)
-		return nil, err
-	}
+func newServiceStruct(serviceCtx context.Context, cancel context.CancelFunc, o Options, settings UserSettings, localOwner *localOwnerBridge) *Service {
 	s := &Service{
 		Bus:              NewEventBus(),
 		serviceLifecycle: serviceLifecycle{ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{})},
 		settingsState:    settingsState{settings: settings, settingsPath: o.SettingsPath},
 		engineRuntime:    newEngineRuntime(o),
 		engineCheckState: newEngineCheckState(),
-		cliProbeState:    cliProbeState{probeCachePath: probeCachePath},
 		workspaceRuntime: newWorkspaceRuntime(o.HostStatePath),
-		execRuntime:      execRuntime{execFn: o.Execute, execStreamFn: o.ExecStream, workerPool: workerPool},
 		paths:            o.Paths,
 		localOwner:       localOwner,
 	}
@@ -167,14 +109,32 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		s.settings = s.paths.bind(s.settings)
 		s.registryRootsFn = func(string) []string { return allEngineScanRoots(s.paths) }
 	}
+	return s
+}
+
+func New(ctx context.Context, o Options) (*Service, error) {
+	if err := prepareServiceOptions(&o); err != nil {
+		return nil, err
+	}
+	serviceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	settings, err := loadInitialUserSettings(o.SettingsPath)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	localOwner, err := connectLocalOwner(ctx, o.LocalNode)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	s := newServiceStruct(serviceCtx, cancel, o, settings, localOwner)
 	nodes, err := newNodeManager(s, o.RemoteHub)
 	if err != nil {
 		_ = localOwner.disconnect(ctx, false)
-		cleanupOnErr(cancel)
+		cancel()
 		return nil, err
 	}
 	s.nodes = nodes
-	s.loadPersistedProbeCache()
 	s.detectEngineOwner()
 	go s.runQueue()
 	go func() {
@@ -189,57 +149,6 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		s.RefreshDevice()
 	}
 	return s, nil
-}
-
-func (s *Service) withCLIEnv(execCtx context.Context) context.Context {
-	if s.UseHFMirror() {
-		return inferyard.WithEnvOverrides(execCtx, "HF_ENDPOINT="+HFMirrorEndpoint)
-	}
-	return execCtx
-}
-
-func (s *Service) exec(execCtx context.Context, path string, args ...string) (inferyard.Execution, error) {
-	if !s.beginExec() {
-		return inferyard.Execution{}, context.Canceled
-	}
-	defer s.execWG.Done()
-	if execCtx == nil {
-		execCtx = s.ctx
-	}
-	execCtx = s.withCLIEnv(execCtx)
-	s.execMu.RLock()
-	fn := s.execFn
-	s.execMu.RUnlock()
-	return fn(execCtx, path, args...)
-}
-
-func (s *Service) execStream(execCtx context.Context, onLine func(string), path string, args ...string) (inferyard.Execution, error) {
-	if !s.beginExec() {
-		return inferyard.Execution{}, context.Canceled
-	}
-	defer s.execWG.Done()
-	if execCtx == nil {
-		execCtx = s.ctx
-	}
-	execCtx = s.withCLIEnv(execCtx)
-	s.execMu.RLock()
-	fn := s.execStreamFn
-	s.execMu.RUnlock()
-	return fn(execCtx, onLine, path, args...)
-}
-
-func (s *Service) setExec(fn Executor) Executor {
-	s.execMu.Lock()
-	prev := s.execFn
-	s.execFn = fn
-	s.execMu.Unlock()
-	return prev
-}
-
-func (s *Service) wrapExec(wrap func(Executor) Executor) {
-	s.execMu.Lock()
-	s.execFn = wrap(s.execFn)
-	s.execMu.Unlock()
 }
 
 func (s *Service) getRegistryRoots() func(string) []string {
@@ -281,9 +190,9 @@ func (s *Service) userSettings() UserSettings {
 
 func (s *Service) Settings() SettingsResponse {
 	u := s.userSettings()
-	p := s.probe(u)
+	p := builtinCLIProbe()
 	return SettingsResponse{u, EffectiveSettings{
-		WorkspaceRoot: workspaceRoot(u), InferyardPath: p.Path, InferyardVersion: p.Version, InferyardStatus: p.Status,
+		WorkspaceRoot: workspaceRoot(u), InferyardVersion: p.Version, InferyardStatus: p.Status,
 		ResultsRoot: s.resultsRoot(u), ModelsRoot: s.modelsRoot(u), ExtraModelsRoots: append([]string(nil), u.ExtraModelsRoots...),
 		DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: u.DownloadProxy, UseHFMirror: u.UseHFMirror,
 		Theme: NormalizeTheme(u.Theme), Accent: NormalizeAccent(u.Accent), FontSize: NormalizeFontSize(u.FontSize),
@@ -305,21 +214,15 @@ func (s *Service) validateSettingsPatchKeys(patch map[string]json.RawMessage) *A
 }
 
 func patchPathSettings(u *UserSettings, patch map[string]json.RawMessage) *ApiError {
-	for _, k := range []string{"workspace_root", "inferyard_path"} {
-		v, ok := patch[k]
-		if !ok {
-			continue
-		}
-		var p *string
-		if json.Unmarshal(v, &p) != nil || (p == nil && k != "inferyard_path") || (p != nil && (!filepath.IsAbs(*p) || strings.ContainsRune(*p, 0))) {
-			return Err("invalid_request")
-		}
-		if k == "workspace_root" {
-			u.WorkspaceRoot = p
-		} else {
-			u.InferyardPath = p
-		}
+	v, ok := patch["workspace_root"]
+	if !ok {
+		return nil
 	}
+	var p *string
+	if json.Unmarshal(v, &p) != nil || p == nil || !filepath.IsAbs(*p) || strings.ContainsRune(*p, 0) {
+		return Err("invalid_request")
+	}
+	u.WorkspaceRoot = p
 	return nil
 }
 
@@ -330,7 +233,7 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 		return SettingsResponse{}, apiErr
 	}
 	u := s.userSettings()
-	prevWorkspace, prevCLI := str(workspaceRoot(u)), str(u.InferyardPath)
+	prevWorkspace := str(workspaceRoot(u))
 	prevSource, prevProxy, prevHFMirror := NormalizeDownloadSource(u.DownloadSource), str(u.DownloadProxy), u.UseHFMirror
 	if apiErr := patchPathSettings(&u, patch); apiErr != nil {
 		s.settingsMu.Unlock()
@@ -346,46 +249,38 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 	}
 	res, apiErr := s.saveSettings(u)
 	wsChanged := str(workspaceRoot(u)) != prevWorkspace
-	cliChanged := str(u.InferyardPath) != prevCLI
 	netChanged := NormalizeDownloadSource(u.DownloadSource) != prevSource || str(u.DownloadProxy) != prevProxy || u.UseHFMirror != prevHFMirror
 	s.settingsMu.Unlock()
 	if apiErr == nil {
-		s.onEnvironmentSettingsChanged(wsChanged, cliChanged, netChanged)
+		s.onEnvironmentSettingsChanged(wsChanged, netChanged)
 	}
 	return res, apiErr
 }
 
-func (s *Service) saveSettings(u UserSettings) (SettingsResponse, *ApiError) {
-	return s.persistSettings(u, false)
+func (s *Service) workspaceBusyLocked() bool {
+	return s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 ||
+		s.runsActiveLocked() || s.hasActiveManagedServicesLocked() || (s.engine != nil && isActiveServiceState(s.engine.state.State))
 }
 
-func (s *Service) persistSettings(u UserSettings, forceCLIRefresh bool) (SettingsResponse, *ApiError) {
-	if s.paths != nil && !s.paths.matches(u) {
-		return SettingsResponse{}, Conflict("paths_bound")
-	}
-	s.mu.Lock()
-	workspaceChanged := str(workspaceRoot(u)) != str(workspaceRoot(s.settings))
-	if workspaceChanged && (s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.runsActiveLocked() || s.hasActiveManagedServicesLocked() || (s.engine != nil && isActiveServiceState(s.engine.state.State))) {
-		s.mu.Unlock()
-		return SettingsResponse{}, Err("workspace_busy")
-	}
-	s.mu.Unlock()
+func (s *Service) writeSettingsFile(u UserSettings) *ApiError {
 	settingsDir := filepath.Dir(s.settingsPath)
 	if err := os.MkdirAll(settingsDir, 0o700); err != nil {
-		return SettingsResponse{}, Err("internal_error")
+		return Err("internal_error")
 	}
 	if err := os.Chmod(settingsDir, 0o700); err != nil {
-		return SettingsResponse{}, Err("internal_error")
+		return Err("internal_error")
 	}
 	data, _ := json.Marshal(u)
 	if err := writeFileAtomic(settingsDir, s.settingsPath, data, 0); err != nil {
-		return SettingsResponse{}, Err("internal_error")
+		return Err("internal_error")
 	}
-	s.mu.Lock()
-	cliChanged := forceCLIRefresh || str(u.InferyardPath) != str(s.settings.InferyardPath)
-	changed := str(s.resultsRoot(u)) != str(s.resultsRoot(s.settings))
-	modelsChanged := str(s.modelsRoot(u)) != str(s.modelsRoot(s.settings)) || !slices.Equal(u.ExtraModelsRoots, s.settings.ExtraModelsRoots)
-	if modelsChanged || cliChanged {
+	return nil
+}
+
+func (s *Service) applySavedSettingsLocked(u UserSettings, workspaceChanged bool) (resultsChanged, modelsChanged bool) {
+	resultsChanged = str(s.resultsRoot(u)) != str(s.resultsRoot(s.settings))
+	modelsChanged = str(s.modelsRoot(u)) != str(s.modelsRoot(s.settings)) || !slices.Equal(u.ExtraModelsRoots, s.settings.ExtraModelsRoots)
+	if modelsChanged {
 		s.deviceGeneration++
 		s.device = DeviceResponse{}
 		s.assetsGen++
@@ -396,31 +291,40 @@ func (s *Service) persistSettings(u UserSettings, forceCLIRefresh bool) (Setting
 		s.exitNotices, s.exitNoticesLoaded = nil, false
 	}
 	s.settings = u
-	if changed {
+	if resultsChanged {
 		s.rebuilding = true
 		s.history = RunHistoryResponse{ResultsRoot: s.resultsRoot(u), ScannedAt: now(), Batches: []BatchSummary{}, StandaloneRuns: []RunSummary{}}
 	}
-	s.mu.Unlock()
-	if workspaceChanged || changed {
-		s.caches.clearAll()
+	return resultsChanged, modelsChanged
+}
+
+func (s *Service) saveSettings(u UserSettings) (SettingsResponse, *ApiError) {
+	if s.paths != nil && !s.paths.matches(u) {
+		return SettingsResponse{}, Conflict("paths_bound")
 	}
-	if cliChanged {
-		s.clearProbeCache()
-		s.evictProgressCache()
-		if !forceCLIRefresh && s.probe(u).Status == "ok" {
-			s.warmCompatibleCLI(s.ctx)
-			if s.Bus != nil {
-				_ = s.Bus.Publish("sync.reset", map[string]string{"reason": "cli_upgraded"})
-			}
-		}
+	s.mu.Lock()
+	workspaceChanged := str(workspaceRoot(u)) != str(workspaceRoot(s.settings))
+	if workspaceChanged && s.workspaceBusyLocked() {
+		s.mu.Unlock()
+		return SettingsResponse{}, Err("workspace_busy")
+	}
+	s.mu.Unlock()
+	if apiErr := s.writeSettingsFile(u); apiErr != nil {
+		return SettingsResponse{}, apiErr
+	}
+	s.mu.Lock()
+	resultsChanged, modelsChanged := s.applySavedSettingsLocked(u, workspaceChanged)
+	s.mu.Unlock()
+	if workspaceChanged || resultsChanged {
+		s.caches.clearAll()
 	}
 	if workspaceChanged {
 		s.detectEngineOwner()
 	}
-	if changed {
+	if resultsChanged {
 		go s.rebuild(u)
 	}
-	if (modelsChanged || cliChanged) && len(s.allModelsRoots(u)) > 0 {
+	if modelsChanged && len(s.allModelsRoots(u)) > 0 {
 		s.RefreshAssets()
 		s.RefreshDevice()
 	}

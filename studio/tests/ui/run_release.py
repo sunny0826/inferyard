@@ -22,9 +22,9 @@ from ui_runner_common import (
 PASS_MARKER = "Test Case '-[PreviewUITests.ReleaseUITests testProductionPagesAndRealReport]' passed"
 
 
-def prepare_home(output: Path, e2e_root: Path, cli: Path) -> tuple[Path, Path]:
+def prepare_home(output: Path, e2e_root: Path) -> tuple[Path, Path]:
     home, workspace = output / "home", e2e_root / "workspace"
-    write_studio_settings(home, cli, workspace)
+    write_studio_settings(home, workspace)
     return home, workspace
 
 
@@ -60,7 +60,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, default=None)
     parser.add_argument("--e2e-root", type=Path, default=None)
-    parser.add_argument("--cli", type=Path, default=None)
+    parser.add_argument("--cli", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--output-root", type=Path, default=Path("build/release-ui-e2e"))
     parser.add_argument("--derived-data", type=Path, default=None, help="shared build cache outside --output-root")
     mode = parser.add_mutually_exclusive_group()
@@ -78,20 +78,18 @@ def main() -> int:
         rc = subprocess.run(xcode_command(None, derived_data, build_only=True), check=False).returncode
         print(f"UI e2e build-for-testing {'passed' if rc == 0 else 'failed'}: {time.perf_counter() - started:.1f}s", flush=True)
         return rc
-    if args.app is None or args.e2e_root is None or args.cli is None:
-        parser.error("--app, --e2e-root, and --cli are required unless --build-only is set")
-    app, e2e_root, cli = args.app.resolve(), args.e2e_root.resolve(), args.cli.resolve()
+    if args.app is None or args.e2e_root is None:
+        parser.error("--app and --e2e-root are required unless --build-only is set")
+    app, e2e_root = args.app.resolve(), args.e2e_root.resolve()
     if not app.is_dir():
         parser.error(f"packaged .app is missing: {app}")
-    if not cli.is_file():
-        parser.error(f"CLI executable is missing: {cli}")
     reports = sorted(e2e_root.glob("workspace/reports/*/studio.json"))
     if len(reports) != 1:
         parser.error(f"expected one real E2E studio.json, found {len(reports)}")
     preflight_desktop(parser, require_unlocked_desktop)
 
     output = Path(tempfile.mkdtemp(prefix="run-", dir=args.output_root.resolve()))
-    home, workspace = prepare_home(output, e2e_root, cli)
+    home, workspace = prepare_home(output, e2e_root)
     env = dict(
         os.environ,
         TEST_RUNNER_INFERYARD_RELEASE_APP=str(app),

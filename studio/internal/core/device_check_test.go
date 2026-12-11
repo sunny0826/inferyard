@@ -20,9 +20,6 @@ func newNoCLIDeviceService(t *testing.T, ws *string) (*Service, context.CancelFu
 	s, err := New(ctx, Options{
 		SettingsPath:  filepath.Join(t.TempDir(), "settings.json"),
 		HostStatePath: filepath.Join(t.TempDir(), "host.json"),
-		Execute: func(_ context.Context, bin string, _ ...string) (inferyard.Execution, error) {
-			panic("unexpected CLI execution in pure-Go device-check: " + bin)
-		},
 	})
 	must(t, err)
 	t.Cleanup(func() {
@@ -31,7 +28,6 @@ func newNoCLIDeviceService(t *testing.T, ws *string) (*Service, context.CancelFu
 		_ = s.ShutdownWithOptions(shutCtx, true)
 	})
 	s.mu.Lock()
-	s.settings.InferyardPath = nil
 	s.settings.WorkspaceRoot = ws
 	s.mu.Unlock()
 	return s, cancel

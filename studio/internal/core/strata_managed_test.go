@@ -62,12 +62,12 @@ func TestStrataPrepareArgsMirrorManagedInstall(t *testing.T) {
 }
 
 func TestStrataManagedEngineDeleteInspectAndRun(t *testing.T) {
-	svc := testService(t, assetTestExec)
+	svc := testService(t)
 	_, ws := isolatedHomeAndBase(t)
 	instPath, outDir := writeStrataManagedInstall(t, ws)
 	canonInst, err := canonical(instPath)
 	must(t, err)
-	configureTestService(svc, ws, "", instPath)
+	configureTestService(svc, ws, instPath)
 	svc.checkMu.Lock()
 	svc.checks[canonInst] = engineCheckEntry{key: installationKey(canonInst), verified: true, result: EngineEligibility{State: EngineCheckEligible, Family: "strata"}}
 	svc.checkNames = []engineCheckTarget{{name: "Strata", path: canonInst, key: installationKey(canonInst)}}
@@ -221,7 +221,7 @@ func TestStrataUpdateTargetsAndEvaluation(t *testing.T) {
 }
 
 func TestInitAndRegisterLocalEngineAcceptsStrata(t *testing.T) {
-	svc, root := testService(t, assetTestExec), t.TempDir()
+	svc, root := testService(t), t.TempDir()
 	exePath := filepath.Join(root, "terminal", "0.1.74", "python", "bin", "python")
 	dataDir := filepath.Join(root, "Strata-data")
 	var captured engines.InitInstallationOptions

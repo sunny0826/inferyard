@@ -63,7 +63,7 @@ func callDeviceCheckRPC(t *testing.T, peer remote.ControlV2Peer, params any) map
 
 func TestDeviceCheckNativeEmptyModelsRootsWithoutPython(t *testing.T) {
 	t.Setenv("PATH", "")
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 
 	dev := callDeviceCheckRPC(t, peer, map[string]any{"models_roots": []string{}})
 	if dev["kind"] != platforms.PreflightKind {
@@ -87,7 +87,7 @@ func TestDeviceCheckNativeEmptyModelsRootsWithoutPython(t *testing.T) {
 
 func TestDeviceCheckNativeDefaultModelsRootsWithoutPython(t *testing.T) {
 	t.Setenv("PATH", "")
-	_, _, peer := startNativeAgentForTest(t, "")
+	_, _, peer := startNativeAgentForTest(t)
 
 	// Default omitted models_roots returns blocked (exit 2) payload cleanly without Python.
 	defDev := callDeviceCheckRPC(t, peer, map[string]any{})
@@ -112,7 +112,7 @@ func TestDeviceCheckNativeExplicitAndRelativeModelsRootsWithoutPython(t *testing
 	writeDeviceCheckTestGGUF(t, filepath.Join(absDir, "abs.gguf"), "Abs Model")
 	t.Chdir(cwdDir)
 
-	_, _, peer := startNativeAgentForTest(t, "")
+	_, _, peer := startNativeAgentForTest(t)
 
 	relDev := callDeviceCheckRPC(t, peer, map[string]any{"models_roots": []string{"rel-models"}})
 	relModels, _ := relDev["models"].([]any)
@@ -140,7 +140,7 @@ func TestDeviceCheckNativeModelPathWithoutPython(t *testing.T) {
 	modelFile := filepath.Join(t.TempDir(), "direct.gguf")
 	writeDeviceCheckTestGGUF(t, modelFile, "Direct Model")
 
-	_, _, peer := startNativeAgentForTest(t, "")
+	_, _, peer := startNativeAgentForTest(t)
 	dev := callDeviceCheckRPC(t, peer, map[string]any{"model_path": modelFile})
 	if dev["kind"] != platforms.PreflightKind {
 		t.Fatalf("expected kind=%q, got %v", platforms.PreflightKind, dev["kind"])
@@ -161,7 +161,7 @@ func TestDeviceCheckNativeModelPathWithoutPython(t *testing.T) {
 
 func TestDeviceCheckNativeCancelAndInvalidParams(t *testing.T) {
 	t.Setenv("PATH", "")
-	_, agent, peer := startNativeAgentForTest(t, "")
+	_, agent, peer := startNativeAgentForTest(t)
 
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel()

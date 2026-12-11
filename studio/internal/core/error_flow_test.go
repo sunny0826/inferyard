@@ -2,11 +2,11 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"inferyard/internal/preparation"
 	"inferyard/internal/provisioning"
-	"inferyard/studio/internal/inferyard"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -31,7 +31,7 @@ func TestApiErrorStringNeverEmpty(t *testing.T) {
 
 func TestExitErrorStructuredDetailsAndStderrFallback(t *testing.T) {
 	t.Run("exec error preserves sanitized stderr or error string", func(t *testing.T) {
-		withStderr := exitError(inferyard.Execution{
+		withStderr := exitError(CommandOutput{
 			Stderr: []byte("\x1b[31mfatal: python runtime missing Bearer sk-secret999\x1b[0m\n"),
 		}, errors.New("exit status 1"))
 		detail, _ := withStderr.Details["detail"].(string)
@@ -39,7 +39,7 @@ func TestExitErrorStructuredDetailsAndStderrFallback(t *testing.T) {
 			!strings.Contains(detail, "fatal: python runtime missing Bearer [REDACTED]") || strings.Contains(detail, "sk-secret999") {
 			t.Fatalf("unexpected error/detail: %+v", withStderr)
 		}
-		fromErr := exitError(inferyard.Execution{}, errors.New("fork/exec /opt/inferyard: permission denied"))
+		fromErr := exitError(CommandOutput{}, errors.New("fork/exec /opt/inferyard: permission denied"))
 		if fromErr == nil || fromErr.Details["detail"] != "fork/exec /opt/inferyard: permission denied" {
 			t.Fatalf("expected exec error fallback detail, got %+v", fromErr)
 		}
@@ -83,7 +83,7 @@ func TestExitErrorStructuredDetailsAndStderrFallback(t *testing.T) {
 			t.Fatalf("expected ContractError stderr preserved without boilerplate, got %+v", got)
 		}
 
-		crash := exitError(inferyard.Execution{
+		crash := exitError(CommandOutput{
 			ExitCode: 1,
 			Stderr:   []byte("ImportError: libcuda.so.1: cannot open shared object file: No such file or directory\n"),
 		}, nil)
@@ -116,6 +116,9 @@ func TestStartStandalonePreservesServePrepareDetailsAndStderr(t *testing.T) {
 	var calls atomic.Int32
 	s, _, model, engine := setupStandaloneTestService(t, true, &calls, nil)
 	wait(t, func() bool { return !s.Assets().AssetsRefreshing && !s.Device().Refreshing })
+	s.mu.Lock()
+	s.device.Snapshot = json.RawMessage(`{"hardware":{"memory_total_bytes":68719476736,"memory_available_bytes":51539607552}}`)
+	s.mu.Unlock()
 	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, _ preparation.ServePrepareOptions) (map[string]any, error) {
 		return nil, provisioning.NewPrepError("model_context_unsupported", 2, map[string]any{
 			"requested_context_size": 131072,
@@ -149,16 +152,6 @@ func TestInstallAndUpgradeSanitizeUTF8MultiByteANSIAndCredentials(t *testing.T) 
 		}
 	}
 
-	t.Run("InstallCLI", func(t *testing.T) {
-		stubFakeUV(t, func(string, ...string) ([]byte, error) { return rawOutput, errors.New("exit status 1") })
-		withHubVersion(t, "0.0.9")
-		s := installService(t, func(context.Context, string, ...string) (inferyard.Execution, error) {
-			return inferyard.Execution{}, errors.New("not found")
-		})
-		_, apiErr := installCLIForTest(s, context.Background(), nil)
-		assertCleanTail(t, "InstallCLI", apiErr)
-	})
-
 	t.Run("ManagedEngineInstall", func(t *testing.T) {
 		origCmd := managedEngineCommandOutput
 		t.Cleanup(func() { managedEngineCommandOutput = origCmd })
@@ -176,12 +169,12 @@ func TestInstallAndUpgradeSanitizeUTF8MultiByteANSIAndCredentials(t *testing.T) 
 			SettingsPath: filepath.Join(dir, "settings.json"),
 			EngineUpdate: EngineUpdateOptions{
 				Platform: "darwin/arm64",
-				ExecUpgrade: func(context.Context, string, ...string) (inferyard.Execution, error) {
-					return inferyard.Execution{ExitCode: 1, Stderr: rawOutput}, errors.New("exit status 1")
+				ExecUpgrade: func(context.Context, string, ...string) (CommandOutput, error) {
+					return CommandOutput{ExitCode: 1, Stderr: rawOutput}, errors.New("exit status 1")
 				},
 			},
 		})
-		configureTestService(svc, "", "", mlxInst)
+		configureTestService(svc, "", mlxInst)
 		_, apiErr := svc.UpdateEngine(svc.Registry().Engines[0].Name)
 		mustAPI(t, apiErr)
 		var failedErr *ApiError

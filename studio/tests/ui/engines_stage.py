@@ -53,7 +53,7 @@ POLYSTRATA_DOWNGRADED_VERSION = "v0.2.20-poly.4"
 class StagedEnginesEnv:
     home: Path
     workspace: Path
-    python_path: Path
+    host_lock_dir: Path
     engines: tuple[str, ...]
     polystrata: StagedPolystrata | None
     host_inferyard: Path | None
@@ -198,8 +198,8 @@ def stage_engines_environment(
     user_home = host_home if host_home is not None else Path.home()
     host_inferyard = user_home / ".inferyard"
     host_snap = snapshot_dir_state(host_inferyard) if host_inferyard.is_dir() else None
-    workspace, python_path = bootstrap_cli_workspace(output, cli)
-    cli_env = dict(os.environ, PYTHONPATH=str(python_path))
+    workspace, host_lock_dir = bootstrap_cli_workspace(output, cli)
+    cli_env = dict(os.environ, INFERYARD_HOST_LOCK_DIR=str(host_lock_dir))
 
     installations: list[str] = []
     if "llama-cpp" in engines:
@@ -231,8 +231,8 @@ def stage_engines_environment(
 
     home = output / "home"
     (home / ".cache/huggingface/hub").mkdir(parents=True, exist_ok=True)
-    write_studio_settings(home, cli, workspace, keep_services_on_quit=False, engine_installations=installations)
-    return StagedEnginesEnv(home, workspace, python_path, engines, staged_ps, host_inferyard if host_snap is not None else None, host_snap)
+    write_studio_settings(home, workspace, keep_services_on_quit=False, engine_installations=installations)
+    return StagedEnginesEnv(home, workspace, host_lock_dir, engines, staged_ps, host_inferyard if host_snap is not None else None, host_snap)
 
 
 def verify_host_assets_unchanged(staged: StagedEnginesEnv) -> None:

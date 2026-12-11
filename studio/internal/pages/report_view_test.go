@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"context"
 	"encoding/base64"
 	"os"
 	"path/filepath"
@@ -14,10 +13,7 @@ import (
 )
 
 func TestReportViewReadsStudioJSONOnly(t *testing.T) {
-	noCLI := filepath.Join(t.TempDir(), "no-cli")
-	service, root := newTestService(t, core.UserSettings{InferyardPath: &noCLI}, func(context.Context, string, ...string) (inferyard.Execution, error) {
-		panic("report view must not call CLI")
-	})
+	service, root := newTestService(t, core.UserSettings{})
 	fixture := reportFixture(t)
 	writeTestFile(t, filepath.Join(root, "reports", "good", "studio.json"), fixture)
 	writeTestFile(t, filepath.Join(root, "reports", "bad", "studio.json"), []byte("{broken"))

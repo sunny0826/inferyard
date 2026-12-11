@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
@@ -193,12 +192,7 @@ func newStageARealService(t *testing.T, nodeID, hostname string) (context.Contex
 		events: make(chan remote.HubEvent, 256),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	svc, err := core.New(ctx, core.Options{
-		SettingsPath: cfg, RemoteHub: hub,
-		Execute: func(context.Context, string, ...string) (inferyard.Execution, error) {
-			return inferyard.Execution{}, nil
-		},
-	})
+	svc, err := core.New(ctx, core.Options{SettingsPath: cfg, RemoteHub: hub})
 	if err != nil {
 		cancel()
 		t.Fatal(err)

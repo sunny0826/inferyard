@@ -16,7 +16,7 @@ import (
 
 func TestReportExportPureGoSingleSealedRunAndClassifications(t *testing.T) {
 	t.Setenv("PATH", "")
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 
 	fix := setupFakePrismRunFixture(t, filepath.Join(h.stateDir, "jobs", "seed-single"))
 	res := rt.ExecuteSingleRun(context.Background(), fix.runOptions())
@@ -91,7 +91,7 @@ func TestReportExportPureGoSingleSealedRunAndClassifications(t *testing.T) {
 
 func TestReportExportPureGoBatchResumableClassification(t *testing.T) {
 	t.Setenv("PATH", "")
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 
 	fix := setupFakePrismRunFixture(t, filepath.Join(h.stateDir, "jobs", "seed-batch"))
 	planPath := createFrozenTestPlan(t, fix, filepath.Join(fix.dir, "plan"))
@@ -140,7 +140,7 @@ func TestReportExportPureGoBatchResumableClassification(t *testing.T) {
 
 func TestReportExportPureGoPathContainmentAndErrors(t *testing.T) {
 	t.Setenv("PATH", "")
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 	outsideDir := t.TempDir()
 
 	assertRPCError := func(name string, params map[string]any, wantCode, wantMsg string) {

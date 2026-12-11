@@ -15,30 +15,21 @@ class StudioUITestCase: XCTestCase {
     var defaultClickTimeout: TimeInterval { 15 }
 
     func launchStudioApp(
-        appEnvKey: String,
-        homeEnvKey: String,
-        skipReason: String,
-        pythonPathEnvKey: String? = nil,
-        extraEnvKeys: [String] = [],
-        activate: Bool = true,
-        windowTimeout: TimeInterval = 20,
-        exactWindowTitle: String? = nil
+        appEnvKey: String, homeEnvKey: String, skipReason: String,
+        hostLockDirEnvKey: String? = nil, extraEnvKeys: [String] = [],
+        activate: Bool = true, windowTimeout: TimeInterval = 20, exactWindowTitle: String? = nil
     ) throws {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
-        guard let appPath = env[appEnvKey], let home = env[homeEnvKey],
-              !appPath.isEmpty, !home.isEmpty else {
+        guard let appPath = env[appEnvKey], let home = env[homeEnvKey], !appPath.isEmpty, !home.isEmpty else {
             throw XCTSkip(skipReason)
         }
         app = XCUIApplication(url: URL(fileURLWithPath: appPath))
         app.launchEnvironment["HOME"] = home
         app.launchEnvironment["MYGO_LOCALE"] = "zh-Hans"
-        if let pythonPathEnvKey, let pythonPath = env[pythonPathEnvKey], !pythonPath.isEmpty {
-            app.launchEnvironment["PYTHONPATH"] = pythonPath
-            if let hostDir = pythonPath.split(separator: ":").first.map(String.init),
-               FileManager.default.fileExists(atPath: (hostDir as NSString).appendingPathComponent("sitecustomize.py")) {
-                app.launchEnvironment["INFERYARD_DEV_HOST_STATE_PATH"] = (hostDir as NSString).appendingPathComponent("host-state.json")
-            }
+        if let hostLockDirEnvKey, let hostDir = env[hostLockDirEnvKey], !hostDir.isEmpty {
+            app.launchEnvironment["INFERYARD_HOST_LOCK_DIR"] = hostDir
+            app.launchEnvironment["INFERYARD_DEV_HOST_STATE_PATH"] = (hostDir as NSString).appendingPathComponent("host-state.json")
         }
         for key in extraEnvKeys {
             if let value = env[key], !value.isEmpty { app.launchEnvironment[key] = value }
@@ -54,9 +45,7 @@ class StudioUITestCase: XCTestCase {
         if let testRun, testRun.totalFailureCount > 0 {
             if screenshotWindow.exists { keepScreenshot(failureScreenshotName) }
             let tree = XCTAttachment(string: app.debugDescription)
-            tree.name = "Accessibility tree"
-            tree.lifetime = .keepAlways
-            add(tree)
+            tree.name = "Accessibility tree"; tree.lifetime = .keepAlways; add(tree)
         }
         app.terminate()
     }
@@ -90,19 +79,15 @@ class StudioUITestCase: XCTestCase {
     func textExists(_ value: String) -> Bool { text(value).exists }
 
     func textContaining(_ substring: String) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", substring, substring)).firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", substring, substring)).firstMatch
     }
 
     func anyTextContains(_ substring: String) -> Bool {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@", substring, substring))
-            .firstMatch.exists
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@", substring, substring)).firstMatch.exists
     }
 
     func descendantStartingWith(_ prefix: String) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", prefix, prefix)).firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", prefix, prefix)).firstMatch
     }
 
     func expectText(_ value: String, timeout: TimeInterval = 10) {
@@ -123,17 +108,13 @@ class StudioUITestCase: XCTestCase {
         let card = app.groups.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
         let titleEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch
         let formatEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", format, format)).firstMatch
-        wait("Missing installed model card: \(title) (\(format))", timeout: timeout) {
-            card.exists && titleEl.exists && formatEl.exists
-        }
+        wait("Missing installed model card: \(title) (\(format))", timeout: timeout) { card.exists && titleEl.exists && formatEl.exists }
     }
 
     func keepScreenshot(_ name: String) {
         guard screenshotWindow.exists else { return }
         let attachment = XCTAttachment(screenshot: screenshotWindow.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 
     func dismissFloatingNotificationsIfPresent(maxAttempts: Int = 4) {
@@ -147,9 +128,7 @@ class StudioUITestCase: XCTestCase {
 
     func typeLiteralText(_ element: XCUIElement, _ value: String) {
         let pb = NSPasteboard.general
-        let savedItems = (pb.pasteboardItems ?? []).map { item in
-            item.types.compactMap { t in item.data(forType: t).map { (t, $0) } }
-        }
+        let savedItems = (pb.pasteboardItems ?? []).map { item in item.types.compactMap { t in item.data(forType: t).map { (t, $0) } } }
         defer {
             pb.clearContents()
             let restored: [NSPasteboardItem] = savedItems.compactMap { pairs in
@@ -160,8 +139,7 @@ class StudioUITestCase: XCTestCase {
             }
             if !restored.isEmpty { pb.writeObjects(restored) }
         }
-        pb.clearContents()
-        pb.setString(value, forType: .string)
+        pb.clearContents(); pb.setString(value, forType: .string)
         element.typeKey("v", modifierFlags: .command)
         if poll(timeout: 1.5, condition: { (element.value as? String)?.contains(value) == true }) { return }
         let editMenu = app.menuBarItems.matching(NSPredicate(format: "title IN %@", ["编辑", "Edit"])).firstMatch
@@ -282,12 +260,8 @@ class StudioUITestCase: XCTestCase {
 
     @discardableResult
     func selectPopUpMatchingOption(
-        menuLabel: String,
-        predicate: NSPredicate,
-        textPredicate: NSPredicate? = nil,
-        timeout: TimeInterval = 20,
-        closeDescription: String? = nil,
-        assertNonEmptyLabel: Bool = true
+        menuLabel: String, predicate: NSPredicate, textPredicate: NSPredicate? = nil,
+        timeout: TimeInterval = 20, closeDescription: String? = nil, assertNonEmptyLabel: Bool = true
     ) -> (matchedRow: Bool, label: String) {
         let menu = app.popUpButtons[menuLabel].firstMatch
         wait("Menu \(menuLabel) exists and is enabled", timeout: timeout) { menu.exists && menu.isEnabled }
@@ -300,8 +274,7 @@ class StudioUITestCase: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         let rowItem = list.tableRows.matching(predicate).firstMatch
         let textItem = list.staticTexts.matching(textPredicate ?? predicate).firstMatch
-        var item = rowItem
-        var matchedRow = true
+        var item = rowItem; var matchedRow = true
         wait("Menu \(menuLabel) option matching \(predicate) exists", timeout: 10) {
             if rowItem.exists { item = rowItem; matchedRow = true; return true }
             if textItem.exists { item = textItem; matchedRow = false; return true }
@@ -323,17 +296,12 @@ class StudioUITestCase: XCTestCase {
         let pred = NSPredicate(format: "label == %@ OR title == %@", exactItem, exactItem)
         _ = selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
         let menu = app.popUpButtons[menuLabel].firstMatch
-        wait("Menu \(menuLabel) reflects \(exactItem)", timeout: 5) {
-            menu.exists && String(describing: menu.value ?? "") == exactItem
-        }
+        wait("Menu \(menuLabel) reflects \(exactItem)", timeout: 5) { menu.exists && String(describing: menu.value ?? "") == exactItem }
     }
 
     func chooseMenuPrefixOption(
-        menuLabel: String,
-        prefix: String,
-        excluding: String? = nil,
-        expectedBackendBadge: ((String) -> String?)? = nil,
-        timeout: TimeInterval = 20
+        menuLabel: String, prefix: String, excluding: String? = nil,
+        expectedBackendBadge: ((String) -> String?)? = nil, timeout: TimeInterval = 20
     ) {
         let bracketPrefix = "] " + prefix
         let pred: NSPredicate
@@ -365,9 +333,7 @@ class StudioUITestCase: XCTestCase {
             )
         }
         let menu = app.popUpButtons[menuLabel].firstMatch
-        wait("Menu \(menuLabel) reflects \(expectedValue)", timeout: 5) {
-            menu.exists && String(describing: menu.value ?? "") == expectedValue
-        }
+        wait("Menu \(menuLabel) reflects \(expectedValue)", timeout: 5) { menu.exists && String(describing: menu.value ?? "") == expectedValue }
     }
 
     func waitForManagedServiceRunning(label: String, timeout: TimeInterval) {
@@ -380,112 +346,5 @@ class StudioUITestCase: XCTestCase {
             return (sidebarBtn.exists || engineBtn.exists || self.anyTextContains("服务运行中"))
                 && !self.textExists("启动中") && !self.anyTextContains("服务启动中")
         }
-    }
-
-    func verifyServiceConnectivity(label: String, screenshotName: String? = nil, timeout: TimeInterval = 120) {
-        click("调用示例", timeout: 15)
-        expectText("连通性测试", timeout: 10)
-        click("发一条测试请求", timeout: 15)
-        let okLine = descendantStartingWith("HTTP 200 · 延迟 "), replyLine = descendantStartingWith("回复：")
-        wait("Connectivity test on \(label) returns HTTP 200 and non-empty reply", timeout: timeout) {
-            if self.anyTextContains("请求失败：") {
-                XCTFail("Connectivity test failed on running \(label) service")
-                return true
-            }
-            guard okLine.exists && replyLine.exists else { return false }
-            let raw = replyLine.label.isEmpty ? replyLine.title : replyLine.label
-            return !raw.replacingOccurrences(of: "回复：", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        if let screenshotName { keepScreenshot(screenshotName) }
-        closeDrawer(closeLabel: "关闭调用示例", markerText: "连通性测试")
-    }
-
-    func stopManagedService(label: String, timeout: TimeInterval = 60) {
-        click("停止", timeout: 15)
-        click("确认停止", timeout: 15)
-        wait("Managed \(label) service stops cleanly", timeout: timeout) {
-            self.textExists("暂无运行中的受管服务") && self.textExists("暂无运行实例")
-                && !self.textExists("停止中") && !self.anyTextContains("服务停止中")
-        }
-    }
-
-    func openBenchmarkSetup(engineReadyTimeout: TimeInterval = 30, expectModelInitiallyDisabled: Bool = false) {
-        clickSectionSwitch("测评工作区", timeout: 10)
-        let newBenchBtn = buttonMatching("新建测评"), engineMenu = app.popUpButtons["引擎"].firstMatch, startBtn = buttonMatching("开始测评")
-        wait("Benchmarks page renders", timeout: 20) { newBenchBtn.exists || engineMenu.exists || startBtn.exists }
-        if newBenchBtn.exists { click("新建测评", timeout: 15) }
-        wait("Engine dropdown is ready", timeout: engineReadyTimeout) { engineMenu.exists && engineMenu.isEnabled }
-        if expectModelInitiallyDisabled {
-            let modelMenu = app.popUpButtons["测评模型"].firstMatch
-            if modelMenu.exists { XCTAssertFalse(modelMenu.isEnabled, "Model dropdown must stay disabled until an engine is selected") }
-        }
-    }
-
-    func selectOnlyPelicanBundle() {
-        let zhCore = app.checkBoxes["zh-core"].firstMatch, zhPelican = app.checkBoxes["zh-svg-pelican"].firstMatch
-        expectExists(zhCore, timeout: 10)
-        expectExists(zhPelican, timeout: 10)
-        if String(describing: zhCore.value ?? "") == "1" {
-            wait("zh-core checkbox becomes hittable", timeout: 10) {
-                self.revealIfNeeded(zhCore)
-                if zhCore.isHittable { return true }
-                self.dismissFloatingNotificationsIfPresent()
-                return zhCore.isHittable
-            }
-            zhCore.click()
-        }
-        if String(describing: zhPelican.value ?? "") == "0" {
-            wait("zh-svg-pelican checkbox becomes hittable", timeout: 10) {
-                self.revealIfNeeded(zhPelican)
-                if zhPelican.isHittable { return true }
-                self.dismissFloatingNotificationsIfPresent()
-                return zhPelican.isHittable
-            }
-            zhPelican.click()
-        }
-        wait("Only zh-svg-pelican remains selected", timeout: 5) {
-            String(describing: zhCore.value ?? "") == "0" && String(describing: zhPelican.value ?? "") == "1"
-        }
-    }
-
-    func runBenchmarkAndVerifyReport(
-        label: String,
-        timeout: TimeInterval,
-        stageFailures: [String] = [],
-        configuredScreenshotName: String = "4-Benchmark-Configured",
-        reportScreenshotName: String = "5-Benchmark-Report"
-    ) {
-        let startBtn = buttonMatching("开始测评")
-        wait("Start Benchmark button is enabled", timeout: 20) { startBtn.exists && startBtn.isEnabled }
-        keepScreenshot(configuredScreenshotName)
-        click("开始测评", timeout: 15)
-        let abortedLine = descendantStartingWith("当前任务已中止："), viewReportBtn = app.buttons["查看报告"].firstMatch
-        wait("Real \(label) benchmark finishes and exposes View Report", timeout: timeout) {
-            if abortedLine.exists {
-                XCTFail("Real \(label) benchmark aborted: \(abortedLine.label.isEmpty ? abortedLine.title : abortedLine.label)")
-                return true
-            }
-            for heading in stageFailures where self.textExists(heading) {
-                XCTFail("Real \(label) benchmark failed at stage heading: \(heading)")
-                return true
-            }
-            return viewReportBtn.exists && viewReportBtn.isEnabled
-        }
-        click("查看报告", timeout: 20)
-        expectText("各类任务表现", timeout: 30)
-        expectExists(app.buttons["返回报告列表"].firstMatch, timeout: 15)
-        keepScreenshot(reportScreenshotName)
-    }
-
-    func findLlamaServerHasMetal(under root: URL) -> Bool? {
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: nil) else { return nil }
-        for case let fileURL as URL in enumerator where fileURL.lastPathComponent == "llama-server" {
-            let resolved = fileURL.resolvingSymlinksInPath()
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: resolved.path, isDirectory: &isDir), !isDir.boolValue else { continue }
-            return fm.fileExists(atPath: resolved.deletingLastPathComponent().appendingPathComponent("libggml-metal.dylib").path)
-        }
-        return nil
     }
 }

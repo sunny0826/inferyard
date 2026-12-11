@@ -42,7 +42,6 @@ type AgentConfig struct {
 	AutostartMode      string   `json:"autostart_mode,omitempty"`
 	AllowedTunnelPorts []int    `json:"allowed_tunnel_ports"`
 	UVPath             string   `json:"uv_path,omitempty"`
-	PythonExecutable   string   `json:"python_executable,omitempty"`
 }
 
 // Credentials bundles the resolved node state directory, parsed agent config,
@@ -159,7 +158,6 @@ func loadAgentConfig(path string) (AgentConfig, error) {
 	cfg.NodeID = strings.TrimSpace(cfg.NodeID)
 	cfg.CASha256 = strings.TrimSpace(cfg.CASha256)
 	cfg.UVPath = strings.TrimSpace(cfg.UVPath)
-	cfg.PythonExecutable = strings.TrimSpace(cfg.PythonExecutable)
 	return cfg, nil
 }
 

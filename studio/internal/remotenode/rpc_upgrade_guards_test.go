@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -51,5 +55,49 @@ func TestNodeCLIUpgradeRejectsActiveDownload(t *testing.T) {
 	}
 	if fetchCalled.Load() {
 		t.Fatal("fetcher must not be called when a download is active")
+	}
+}
+
+func TestUpgradeRefreshAutostartManifestPureGo(t *testing.T) {
+	h := startPairedHubHarness(t)
+	laDir := filepath.Join(t.TempDir(), "LaunchAgents")
+	plistPath := filepath.Join(laDir, LaunchAgentFilename)
+	if err := WriteAutostartMarker(h.stateDir, AutostartResult{Mode: "launch_agent", Path: plistPath}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "")
+
+	mgr := &AutostartManager{StateDir: h.stateDir, GOOS: "darwin", Directories: map[string]string{"launch_agents": laDir}}
+	agent, err := NewAgent(AgentOptions{
+		StateDir:                h.stateDir,
+		HubAddrs:                []string{"127.0.0.1:49999", "hub-alt.local:49999"},
+		UpgradeSkipHostRefresh:  false,
+		AutostartRefreshManager: mgr,
+	})
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+
+	stagedBin := filepath.Join(h.stateDir, "runtime", "1.2.5", "inferyardd")
+	agent.refreshAutostartManifestBestEffort(context.Background(), stagedBin)
+
+	rawPlist, err := os.ReadFile(plistPath)
+	plistStr := string(rawPlist)
+	for _, want := range []string{stagedBin, "<string>--state-dir</string>", h.stateDir, "<string>--hub</string>", "127.0.0.1:49999", "hub-alt.local:49999"} {
+		if err != nil || !strings.Contains(plistStr, want) {
+			t.Fatalf("refreshed plist missing %q (err=%v):\n%s", want, err, plistStr)
+		}
+	}
+	rawMarker, err := os.ReadFile(filepath.Join(h.stateDir, AutostartMarkerFilename))
+	var marker AutostartResult
+	if err != nil || json.Unmarshal(rawMarker, &marker) != nil || marker.Mode != "launch_agent" || marker.Path != plistPath {
+		t.Fatalf("unexpected autostart.json: %s (err=%v)", string(rawMarker), err)
+	}
+}
+
+func TestSupportedInferyarddTargetsCoversAllReleasePlatforms(t *testing.T) {
+	want := [][2]string{{"darwin", "arm64"}, {"darwin", "amd64"}, {"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}}
+	if !slices.Equal(SupportedInferyarddTargets, want) {
+		t.Fatalf("SupportedInferyarddTargets = %v, want %v", SupportedInferyarddTargets, want)
 	}
 }

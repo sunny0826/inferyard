@@ -16,7 +16,7 @@ func newModelCardsTestState(t *testing.T, extraRoots []string) (*viewState, *ui.
 	t.Helper()
 	svc, _ := newTestService(t, core.UserSettings{
 		ExtraModelsRoots: extraRoots,
-	}, nil)
+	})
 	settings := svc.Settings()
 	modelsRoot := emptyText(settings.Effective.ModelsRoot)
 	s := readyState("models")

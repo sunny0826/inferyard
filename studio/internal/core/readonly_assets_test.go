@@ -50,11 +50,10 @@ func newReadOnlyAssetTestService(t *testing.T) (*Service, string, string, string
 	devEngines := mustCanonicalDir(t, filepath.Join(tmp, "dev-assets", "engines"))
 	roModels := mustCanonicalDir(t, filepath.Join(tmp, "prod-ws", "models"))
 	roEngines := mustCanonicalDir(t, filepath.Join(tmp, "prod-ws", "engines"))
-	cliBin := makeExecutableBinary(t, filepath.Join(tmp, "bin", "inferyard"))
 	settingsDir := mustCanonicalDir(t, filepath.Join(tmp, "dev-profile"))
 
 	paths := &BoundPaths{
-		CLI: cliBin, Workspace: ws, Results: results,
+		Workspace: ws, Results: results,
 		Models: devModels, Engines: devEngines,
 		ReadOnlyModels:  []string{roModels},
 		ReadOnlyEngines: []string{roEngines},
@@ -62,12 +61,7 @@ func newReadOnlyAssetTestService(t *testing.T) (*Service, string, string, string
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	svc, err := New(ctx, Options{
-		Paths: paths,
-		Execute: func(context.Context, string, ...string) (inferyard.Execution, error) {
-			return inferyard.Execution{}, nil
-		},
-	})
+	svc, err := New(ctx, Options{Paths: paths})
 	if err != nil {
 		t.Fatal(err)
 	}

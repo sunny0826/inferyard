@@ -5,10 +5,8 @@ import (
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/preparation"
-	"inferyard/studio/internal/inferyard"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -29,14 +27,7 @@ func TestEngineMonitorPreservesLogTailOnStartupTimeoutAndPostHealthCrash(t *test
 		mustWriteFile(t, settingsPath, []byte(`{"workspace_root": `+strconv.Quote(workspace)+`}`), 0o600)
 		s := newTestService(t, Options{
 			SettingsPath: settingsPath, EngineStartTimeout: 180 * time.Millisecond,
-			Execute: func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-				if out, ok := cliVersionReply(args); ok {
-					return out, nil
-				}
-				return (inferyard.Client{Path: path}).Exec(ctx, args...)
-			},
 		})
-		s.settings.InferyardPath = ptr(os.Args[0])
 		_, apiErr := s.StartEngine(candidate)
 		mustAPI(t, apiErr)
 		failed := pollEngine(t, s, "failed")

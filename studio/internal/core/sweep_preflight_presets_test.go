@@ -172,7 +172,7 @@ func TestSweepRound3Regressions(t *testing.T) {
 	instDir := filepath.Join(env.ws, "engines", "local-llama")
 	instFile := filepath.Join(instDir, "installation.json")
 	mustWriteJSON(t, instFile, map[string]any{"family": "llama-cpp", "executable": filepath.Join(instDir, "llama-server")}, 0o600)
-	configureTestService(env.s, "", "", instFile)
+	configureTestService(env.s, "", instFile)
 	var instEngName string
 	for _, e := range env.s.Registry().Engines {
 		if e.Kind == "local_installation" {

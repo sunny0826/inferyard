@@ -127,7 +127,7 @@ func TestSweepHeadlessConfigComboThemesAndRecommendedPreset(t *testing.T) {
 	}
 
 	// Recommended round-2 combo item: save_preset focuses round-2 row and persists via real core.Service.
-	svc, root := newTestService(t, core.UserSettings{}, nil)
+	svc, root := newTestService(t, core.UserSettings{})
 	rec := buildHeadlessComboSweepRecord()
 	raw, err := json.Marshal(rec)
 	if err != nil {

@@ -170,7 +170,7 @@ func TestLegacyReadOnlyBackwardCompatibilityWithoutManifest(t *testing.T) {
 
 func TestManagedEngineDeleteRemovesManifestEntryAndPreservesSiblings(t *testing.T) {
 	_, workspace := isolatedHomeAndBase(t)
-	s := testService(t, assetTestExec)
+	s := testService(t)
 	enginesRoot := filepath.Join(workspace, "engines")
 
 	dirA := filepath.Join(enginesRoot, "mlx-lm-0.31.0")
@@ -187,7 +187,7 @@ func TestManagedEngineDeleteRemovesManifestEntryAndPreservesSiblings(t *testing.
 		Definition: managedEngineDefinition, Family: "mlx-lm", Version: "0.32.2", InstallMode: managedEngineVenvInstallMode,
 	}))
 
-	configureTestService(s, workspace, "", instA, instB)
+	configureTestService(s, workspace, instA, instB)
 	var engA EngineAsset
 	for _, eng := range s.Registry().Engines {
 		if sameFileOrPath(eng.Path, instA) {
@@ -218,8 +218,8 @@ func TestManagedEngineDeleteRemovesManifestEntryAndPreservesSiblings(t *testing.
 
 func TestBinaryReplaceCleanupUpdatesEngineManifest(t *testing.T) {
 	_, workspace := isolatedHomeAndBase(t)
-	s := testService(t, assetTestExec)
-	configureTestService(s, workspace, "")
+	s := testService(t)
+	configureTestService(s, workspace)
 	enginesRoot := filepath.Join(workspace, "engines")
 
 	oldDir := filepath.Join(enginesRoot, "llama-cpp-b8000")

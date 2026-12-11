@@ -54,16 +54,14 @@ func runRealEngineLifecycle(t *testing.T, spec realLifecycleSpec) {
 		t.Setenv("HOME", isolatedHome)
 	}
 
-	cli := ResolveCLI(t)
-	env := NewEnv(t, cli)
+	env := NewEnv(t, "")
 	env.Options.EngineStartTimeout = spec.StartTimeout
 	if spec.PreService != nil {
 		spec.PreService(t, env)
 	}
 	ctx := context.Background()
 	service := newTestService(t, env, 45*time.Second, false)
-	updateSettings(t, service, map[string]any{"inferyard_path": cli})
-	runWizard(t, service, ctx, "inferyard init --out "+quote(env.Workspace), env.Recorder)
+	runWizard(t, service, ctx, "inferyard init --out "+quote(env.Workspace))
 
 	engineRootDir := spec.Stage(t, ctx, service, env, realHome)
 	_ = service.RefreshAssets()
@@ -106,7 +104,7 @@ func runRealEngineLifecycle(t *testing.T, spec realLifecycleSpec) {
 		GPULayers: &gpuLayers, Threads: &threads,
 	})
 	if apiErr != nil {
-		t.Fatalf("StartStandalone #1 failed: %+v [%s]", apiErr, lastStderr(env.Recorder))
+		t.Fatalf("StartStandalone #1 failed: %+v", apiErr)
 	}
 	waitEngineRunning(t, service, spec.StartTimeout)
 	running := service.Engine()
@@ -149,9 +147,6 @@ func runRealEngineLifecycle(t *testing.T, spec realLifecycleSpec) {
 		t.Fatalf("expected owner file removed after stop, err=%v", err)
 	}
 
-	if got := countServePrepare(env.Recorder); got != 0 {
-		t.Fatalf("expected 0 serve prepare CLI subprocess calls in pure-Go Studio, got %d", got)
-	}
 	planMark := markCachedServePlan(t, env.Workspace)
 	if _, apiErr := service.StartStandalone(ctx, core.StandaloneStartRequest{
 		Model: modelAsset.Name, Engine: engineAsset.Name, ContextSize: spec.StandaloneCtx,
@@ -160,9 +155,6 @@ func runRealEngineLifecycle(t *testing.T, spec realLifecycleSpec) {
 	}
 	waitEngineRunning(t, service, spec.StartTimeout)
 	assertServePlanReused(t, env.Workspace, planMark)
-	if got := countServePrepare(env.Recorder); got != 0 {
-		t.Fatalf("expected 0 serve prepare CLI subprocess calls on reuse for %s, got %d", spec.Name, got)
-	}
 	stopStandalone(2)
 
 	lanPort := freePortInt(t)
@@ -170,7 +162,7 @@ func runRealEngineLifecycle(t *testing.T, spec realLifecycleSpec) {
 		Model: modelAsset.Name, Engine: engineAsset.Name, ContextSize: spec.StandaloneCtx,
 		Port: lanPort, LANAccess: true,
 	}); apiErr != nil {
-		t.Fatalf("StartStandalone #3 (LAN + custom port) failed: %+v [%s]", apiErr, lastStderr(env.Recorder))
+		t.Fatalf("StartStandalone #3 (LAN + custom port) failed: %+v", apiErr)
 	}
 	waitEngineRunning(t, service, spec.StartTimeout)
 	lanRunning := service.Engine()
@@ -183,7 +175,7 @@ func runRealEngineLifecycle(t *testing.T, spec realLifecycleSpec) {
 	stopStandalone(3)
 
 	spec.RunBenchmark(t, ctx, service, env, modelAsset, engineAsset)
-	waitTasksTerminal(t, service, spec.BenchmarkTimeout, env.Recorder)
+	waitTasksTerminal(t, service, spec.BenchmarkTimeout)
 	doneTasks := service.RunTasks()
 	doneTask := doneTasks[len(doneTasks)-1]
 	if doneTask.RunPath == nil || doneTask.Exit == nil || doneTask.Exit.Completeness == nil || *doneTask.Exit.Completeness != "complete" {
@@ -196,7 +188,7 @@ func runRealEngineLifecycle(t *testing.T, spec realLifecycleSpec) {
 
 	report, apiErr := service.CreateReport(core.CreateReportRequest{RunPaths: []string{*doneTask.RunPath}})
 	if apiErr != nil {
-		t.Fatalf("CreateReport failed: %+v [%s]", apiErr, lastStderr(env.Recorder))
+		t.Fatalf("CreateReport failed: %+v", apiErr)
 	}
 	if idx, idxErr := service.ReportIndex(report.ReportId); idxErr != nil || idx == nil || len(idx.Runs) != 1 {
 		t.Fatalf("ReportIndex(%s) failed: idx=%+v err=%+v", report.ReportId, idx, idxErr)

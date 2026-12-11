@@ -9,38 +9,13 @@ import (
 	"runtime"
 	"slices"
 	"testing"
-	"time"
 
 	"inferyard/studio/internal/remote"
 )
 
-func startNativeAgentForTest(t *testing.T, pythonExe string) (*pairedHubHarness, *Agent, remote.ControlV2Peer) {
+func startNativeAgentForTest(t *testing.T) (*pairedHubHarness, *Agent, remote.ControlV2Peer) {
 	t.Helper()
-	h := startPairedHubHarness(t)
-	agent, err := NewAgent(AgentOptions{
-		StateDir:         h.stateDir,
-		InitialBackoff:   20 * time.Millisecond,
-		PythonExecutable: pythonExe,
-	})
-	if err != nil {
-		t.Fatalf("NewAgent: %v", err)
-	}
-	agentCtx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = agent.Run(agentCtx)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-	waitHubEvent(t, h.events, remote.HubEventPeerConnected)
-	peer, ok := h.hub.Peer(h.nodeID)
-	if !ok {
-		t.Fatal("expected connected Control v2 peer")
-	}
-	return h, agent, peer.(remote.ControlV2Peer)
+	return startNativeAgentForTestOnHarness(t, startPairedHubHarness(t))
 }
 
 func findRepoPython(t *testing.T) string {
@@ -69,7 +44,7 @@ func findRepoPython(t *testing.T) string {
 }
 
 func TestNativeModelRootsGetSetAndValidationWithoutBridge(t *testing.T) {
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 	extraA := filepath.Join(t.TempDir(), "models-a")
 	extraB := filepath.Join(t.TempDir(), "models-b")
 	for _, dir := range []string{extraA, extraB} {
@@ -147,7 +122,7 @@ func TestNativeModelRootsGetSetAndValidationWithoutBridge(t *testing.T) {
 }
 
 func TestNativeReportListAndServiceLogsWithoutBridge(t *testing.T) {
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 
 	// 1. Empty report.list returns empty JSON array [].
 	var repRes struct {
@@ -331,8 +306,7 @@ func assertE2AScannedEngines(t *testing.T, rawEngines any, managedEngDir, custom
 
 func TestNativeStatelessDeviceCheckAndAssetsScanWithoutPersistentBridge(t *testing.T) {
 	t.Setenv("PATH", "")
-	t.Setenv("INFERYARD_PYTHON", "")
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 
 	// 1. node.device_check runs in-process without Python or persistent bridge.
 	var dev map[string]any
