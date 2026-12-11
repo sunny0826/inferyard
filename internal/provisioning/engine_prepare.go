@@ -55,7 +55,7 @@ func moveResumedPartsToStage(
 	if err := os.MkdirAll(filepath.Dir(archivePath), 0o755); err != nil {
 		return fail(err)
 	}
-	if err := os.Rename(filepath.Join(resumeDir, partName), archivePath); err != nil {
+	if err := renamePathWithRetry(filepath.Join(resumeDir, partName), archivePath, false); err != nil {
 		return fail(err)
 	}
 	runtimePaths := make([]string, 0, len(specs))
@@ -64,7 +64,7 @@ func moveResumedPartsToStage(
 		if err := os.MkdirAll(filepath.Dir(rtPath), 0o755); err != nil {
 			return fail(err)
 		}
-		if err := os.Rename(filepath.Join(resumeDir, rtPartNames[idx]), rtPath); err != nil {
+		if err := renamePathWithRetry(filepath.Join(resumeDir, rtPartNames[idx]), rtPath, false); err != nil {
 			return fail(err)
 		}
 		runtimePaths = append(runtimePaths, rtPath)

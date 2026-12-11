@@ -246,7 +246,7 @@ func PublishStagedDirectory(stagedDir, targetDir string) error {
 	if _, err := os.Lstat(targetDir); err == nil {
 		return NewPrepError("output_exists", 2, nil)
 	}
-	if err := os.Rename(stagedDir, targetDir); err != nil {
+	if err := renamePathWithRetry(stagedDir, targetDir, true); err != nil {
 		if errors.Is(err, os.ErrExist) || errors.Is(err, syscall.EEXIST) ||
 			errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.ENOTDIR) {
 			return NewPrepError("output_exists", 2, nil)
@@ -261,7 +261,7 @@ func PublishStagedDirectory(stagedDir, targetDir string) error {
 
 // PublishFile atomically renames tempName to finalName inside dir and syncs dir.
 func PublishFile(dir, tempName, finalName string) error {
-	if err := os.Rename(filepath.Join(dir, tempName), filepath.Join(dir, finalName)); err != nil {
+	if err := renamePathWithRetry(filepath.Join(dir, tempName), filepath.Join(dir, finalName), false); err != nil {
 		return diskErr(err)
 	}
 	if err := SyncDirectory(dir); err != nil {

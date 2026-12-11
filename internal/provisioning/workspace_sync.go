@@ -271,7 +271,7 @@ func atomicWriteFile(target string, data []byte, prefix string) error {
 			return err
 		}
 	}
-	if err := os.Rename(tmpName, target); err != nil {
+	if err := renamePathWithRetry(tmpName, target, false); err != nil {
 		return err
 	}
 	cleanup = false

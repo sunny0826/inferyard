@@ -26,7 +26,9 @@ func dlErr(reason, stage, cause string) *PreparationError {
 	return NewPrepError(reason, 2, FailureDetails(stage, cause))
 }
 func diskErr(err error) *PreparationError {
-	return NewPrepError("io_error", 4, FailureDetails("disk_write", ClassifyOSError(err)))
+	prep := NewPrepError("io_error", 4, FailureDetails("disk_write", ClassifyOSError(err)))
+	prep.Err = err
+	return prep
 }
 type transferSpec struct {
 	client                   *HTTPClient
