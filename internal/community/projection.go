@@ -46,6 +46,7 @@ type StudioRunInput struct {
 	LatencyP50Ms            *float64
 	LatencyP95Ms            *float64
 	ContextSize             *int64
+	SVGOutputs              []RunSVGOutput
 }
 
 type projectedRunFields struct {
@@ -64,6 +65,7 @@ type projectedRunFields struct {
 	peakMemBytes    *int64
 	hardwareLabel   string
 	metrics         reportMetrics
+	svgOutputs      []SubmissionSVG
 }
 
 type frozenConfigPayload struct {
@@ -383,6 +385,7 @@ func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFi
 		peakMemBytes:    peakMem,
 		hardwareLabel:   formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel),
 		metrics:         reportMetricsFromInput(runDir, in),
+		svgOutputs:      selectSubmissionSVGs(in.SVGOutputs),
 	}, nil
 }
 
@@ -407,6 +410,10 @@ func finalizeSubmission(manifestSHA string, fields projectedRunFields, visibilit
 	hwLabel := truncateRunes(fields.hardwareLabel, 160)
 	if hwLabel == "" {
 		hwLabel = "Unknown Hardware"
+	}
+	var svgOutputs []SubmissionSVG
+	if fields.suite == svgSuite {
+		svgOutputs = fields.svgOutputs
 	}
 	return SubmissionPayload{
 		SchemaVersion:        SubmissionSchemaVersion,
@@ -436,6 +443,7 @@ func finalizeSubmission(manifestSHA string, fields projectedRunFields, visibilit
 		HardwareClass:        NormalizeHardwareClass(hwLabel),
 		Visibility:           visibility,
 		Note:                 note,
+		SVGOutputs:           svgOutputs,
 	}, nil
 }
 
