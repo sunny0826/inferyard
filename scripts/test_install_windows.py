@@ -34,12 +34,7 @@ def _powershell_exe() -> str:
     return _available_powershells()[0]
 
 
-def _run_install_ps1(
-    args: list[str],
-    *,
-    env_overrides: dict[str, str] | None = None,
-    shell_exe: str | None = None,
-) -> subprocess.CompletedProcess[str]:
+def _clean_ps_env(env_overrides: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ)
     for key in (
         "INFERYARD_VERSION",
@@ -52,9 +47,18 @@ def _run_install_ps1(
         env.pop(key, None)
     if env_overrides:
         env.update(env_overrides)
+    return env
+
+
+def _run_install_ps1(
+    args: list[str],
+    *,
+    env_overrides: dict[str, str] | None = None,
+    shell_exe: str | None = None,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [shell_exe or _powershell_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(INSTALL_PS1), *args],
-        env=env,
+        env=_clean_ps_env(env_overrides),
         text=True,
         capture_output=True,
         timeout=60,
@@ -190,6 +194,46 @@ class TestInstallPs1WindowsExecution(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertTrue(blocking_dir.is_dir())
             self.assertEqual(list(blocking_dir.iterdir()), [])
+
+    def test_relative_install_dir_after_set_location(self) -> None:
+        v1, v2 = "0.0.48", "0.0.49"
+        asset1 = f"inferyard-v{v1}-windows-amd64.exe"
+        asset2 = f"inferyard-v{v2}-windows-amd64.exe"
+        payload1 = b"MZ-rel-v0.0.48"
+        payload2 = b"MZ-rel-v0.0.49"
+        sums1 = f"{hashlib.sha256(payload1).hexdigest()}  {asset1}\n".encode()
+        sums2 = f"{hashlib.sha256(payload2).hexdigest()}  {asset2}\n".encode()
+
+        def _ps_quote(value: str) -> str:
+            return "'" + value.replace("'", "''") + "'"
+
+        for shell_exe in _available_powershells():
+            with self.subTest(shell=Path(shell_exe).name), tempfile.TemporaryDirectory() as tmp:
+                workdir = Path(tmp) / "switched-cwd"
+                workdir.mkdir(parents=True)
+                with (
+                    _FixtureServer({f"/{asset1}": payload1, "/SHA256SUMS": sums1}) as srv1,
+                    _FixtureServer({f"/{asset2}": payload2, "/SHA256SUMS": sums2}) as srv2,
+                ):
+                    cmd_str = (
+                        f"$ErrorActionPreference = 'Stop'; "
+                        f"Set-Location -LiteralPath {_ps_quote(str(workdir))}; "
+                        f"& {_ps_quote(str(INSTALL_PS1))} -Version {v1} -InstallDir '.\\bin' -DownloadBase {_ps_quote(srv1.base_url)}; "
+                        f"& {_ps_quote(str(INSTALL_PS1))} -Version {v2} -InstallDir '.\\bin' -DownloadBase {_ps_quote(srv2.base_url)}"
+                    )
+                    res = subprocess.run(
+                        [shell_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd_str],
+                        env=_clean_ps_env(),
+                        text=True,
+                        capture_output=True,
+                        timeout=60,
+                        check=False,
+                    )
+                    self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+                    target = workdir / "bin" / "inferyard.exe"
+                    self.assertTrue(target.is_file())
+                    self.assertEqual(target.read_bytes(), payload2)
+                    self.assertEqual([p.name for p in (workdir / "bin").iterdir()], ["inferyard.exe"])
 
 
 if __name__ == "__main__":

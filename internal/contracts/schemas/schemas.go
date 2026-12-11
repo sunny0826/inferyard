@@ -16,6 +16,9 @@ import (
 	rootassets "inferyard"
 )
 
+// Draft202012SchemaURI is the required JSON Schema meta-schema URI for all managed contracts.
+const Draft202012SchemaURI = "https://json-schema.org/draft/2020-12/schema"
+
 // ExportedSchemas lists the 10 external JSON Schema contracts in canonical sorted order.
 var ExportedSchemas = []string{
 	"bundle",
@@ -168,8 +171,11 @@ func validateSchemaFormat(name string, raw []byte) error {
 	}
 	schemaURI, _ := obj["$schema"].(string)
 	schemaID, _ := obj["$id"].(string)
-	if strings.TrimSpace(schemaURI) == "" || strings.TrimSpace(schemaID) == "" {
-		return fmt.Errorf("schema %s missing $schema or $id", name)
+	if strings.TrimSpace(schemaURI) != Draft202012SchemaURI {
+		return fmt.Errorf("schema %s must declare $schema %q, got %q", name, Draft202012SchemaURI, schemaURI)
+	}
+	if strings.TrimSpace(schemaID) == "" {
+		return fmt.Errorf("schema %s missing $id", name)
 	}
 	return nil
 }

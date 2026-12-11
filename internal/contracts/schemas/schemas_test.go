@@ -74,6 +74,23 @@ func TestValidateDirDetectsMissingExtraAndInvalidSchemas(t *testing.T) {
 	if _, err := ValidateDir(tmp3); err == nil {
 		t.Fatal("expected ValidateDir to fail on invalid Draft 2020-12 schema")
 	}
+
+	tmp4 := copySchemasToTemp(t)
+	draft07 := `{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:inferyard:test:draft07",
+  "type": "object",
+  "properties": {
+    "tags": {"type": "array", "items": [{"type": "string"}]}
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(tmp4, "bundle.schema.json"), []byte(draft07), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateDir(tmp4); err == nil {
+		t.Fatal("expected ValidateDir to reject Draft-07 schema masquerading as Draft 2020-12")
+	}
 }
 
 func TestValidateJSONFileEnforcesFullDraft202012Schema(t *testing.T) {

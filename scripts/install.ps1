@@ -163,17 +163,25 @@ try {
     throw "Missing SHA-256 entry for $Asset in SHA256SUMS"
   }
 
-  $ActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $TmpBin).Hash.ToLowerInvariant()
+  $Sha256 = [System.Security.Cryptography.SHA256]::Create()
+  $BinStream = [System.IO.File]::OpenRead($TmpBin)
+  try {
+    $ActualSha = ([System.BitConverter]::ToString($Sha256.ComputeHash($BinStream)) -replace '-', '').ToLowerInvariant()
+  } finally {
+    $BinStream.Dispose()
+    $Sha256.Dispose()
+  }
   if ($ActualSha -ne $ExpectedSha) {
     throw "SHA-256 checksum mismatch for $Asset (expected $ExpectedSha, got $ActualSha)"
   }
 
-  New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-  $TargetBin = Join-Path $InstallDir 'inferyard.exe'
+  $InstallDirInfo = New-Item -ItemType Directory -Path $InstallDir -Force
+  $ResolvedInstallDir = $InstallDirInfo.FullName
+  $TargetBin = Join-Path $ResolvedInstallDir 'inferyard.exe'
   if (Test-Path -LiteralPath $TargetBin -PathType Container) {
     throw "Install destination is an existing directory: $TargetBin"
   }
-  $StageBin = Join-Path $InstallDir ('.inferyard.tmp.' + [System.Guid]::NewGuid().ToString('N') + '.exe')
+  $StageBin = Join-Path $ResolvedInstallDir ('.inferyard.tmp.' + [System.Guid]::NewGuid().ToString('N') + '.exe')
   Copy-Item -LiteralPath $TmpBin -Destination $StageBin -Force
   if (Test-Path -LiteralPath $TargetBin -PathType Leaf) {
     [System.IO.File]::Replace($StageBin, $TargetBin, [NullString]::Value)
@@ -184,7 +192,7 @@ try {
 
   Write-Output "Installed inferyard v$Ver to $TargetBin"
 
-  $NormalizedInstallDir = $InstallDir.TrimEnd('\')
+  $NormalizedInstallDir = $ResolvedInstallDir.TrimEnd('\')
   $PathEntries = if ($env:PATH) {
     @($env:PATH -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') })
   } else {
