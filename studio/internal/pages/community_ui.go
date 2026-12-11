@@ -44,6 +44,7 @@ type communityUIState struct {
 
 	shareOpen          bool
 	shareEligible      bool
+	shareSVGCount      int
 	shareReportRef     string
 	shareRunIndex      int
 	shareVisibility    string // "public" | "anonymous"

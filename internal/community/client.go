@@ -44,33 +44,34 @@ type AggregateEntry struct {
 
 // SubmissionPayload matches community-submission.v1 accepted by inferyard-submit.
 type SubmissionPayload struct {
-	SchemaVersion        string   `json:"schema_version"`
-	SourceManifestSHA256 string   `json:"source_manifest_sha256"`
-	ArtifactID           string   `json:"artifact_id"`
-	ModelSourceRef       string   `json:"model_source_ref"`
-	BindingConfidence    string   `json:"binding_confidence"`
-	Engine               string   `json:"engine"`
-	Backend              string   `json:"backend"`
-	Suite                string   `json:"suite"`
-	BundleVersion        string   `json:"bundle_version"`
-	ScorerVersion        string   `json:"scorer_version"`
-	ReasoningMode        string   `json:"reasoning_mode"`
-	SpeedMetric          string   `json:"speed_metric"`
-	SpeedTPS             *float64 `json:"speed_tps"`
-	Passed               *int     `json:"passed"`
-	Total                *int     `json:"total"`
-	PassRate             *float64 `json:"pass_rate"`
-	PeakMemBytes         *int64   `json:"peak_mem_bytes"`
-	PeakGPUMemBytes      *int64   `json:"peak_gpu_mem_bytes"`
-	DecodeTPS            *float64 `json:"decode_tps"`
-	OutputTPS            *float64 `json:"output_tps"`
-	LatencyP50Ms         *float64 `json:"latency_p50_ms"`
-	LatencyP95Ms         *float64 `json:"latency_p95_ms"`
-	ContextSize          *int64   `json:"context_size"`
-	HardwareLabel        string   `json:"hardware_label"`
-	HardwareClass        string   `json:"hardware_class"`
-	Visibility           string   `json:"visibility"`
-	Note                 string   `json:"note"`
+	SchemaVersion        string          `json:"schema_version"`
+	SourceManifestSHA256 string          `json:"source_manifest_sha256"`
+	ArtifactID           string          `json:"artifact_id"`
+	ModelSourceRef       string          `json:"model_source_ref"`
+	BindingConfidence    string          `json:"binding_confidence"`
+	Engine               string          `json:"engine"`
+	Backend              string          `json:"backend"`
+	Suite                string          `json:"suite"`
+	BundleVersion        string          `json:"bundle_version"`
+	ScorerVersion        string          `json:"scorer_version"`
+	ReasoningMode        string          `json:"reasoning_mode"`
+	SpeedMetric          string          `json:"speed_metric"`
+	SpeedTPS             *float64        `json:"speed_tps"`
+	Passed               *int            `json:"passed"`
+	Total                *int            `json:"total"`
+	PassRate             *float64        `json:"pass_rate"`
+	PeakMemBytes         *int64          `json:"peak_mem_bytes"`
+	PeakGPUMemBytes      *int64          `json:"peak_gpu_mem_bytes"`
+	DecodeTPS            *float64        `json:"decode_tps"`
+	OutputTPS            *float64        `json:"output_tps"`
+	LatencyP50Ms         *float64        `json:"latency_p50_ms"`
+	LatencyP95Ms         *float64        `json:"latency_p95_ms"`
+	ContextSize          *int64          `json:"context_size"`
+	HardwareLabel        string          `json:"hardware_label"`
+	HardwareClass        string          `json:"hardware_class"`
+	Visibility           string          `json:"visibility"`
+	Note                 string          `json:"note"`
+	SVGOutputs           []SubmissionSVG `json:"svg_outputs,omitempty"`
 }
 
 // SubmitResult captures the outcome of POST /functions/v1/inferyard-submit.

@@ -64,6 +64,7 @@ type projectedRunFields struct {
 	peakMemBytes    *int64
 	hardwareLabel   string
 	metrics         reportMetrics
+	svgOutputs      []SubmissionSVG
 }
 
 type frozenConfigPayload struct {
@@ -408,6 +409,10 @@ func finalizeSubmission(manifestSHA string, fields projectedRunFields, visibilit
 	if hwLabel == "" {
 		hwLabel = "Unknown Hardware"
 	}
+	var svgOutputs []SubmissionSVG
+	if fields.suite == svgSuite {
+		svgOutputs = fields.svgOutputs
+	}
 	return SubmissionPayload{
 		SchemaVersion:        SubmissionSchemaVersion,
 		SourceManifestSHA256: manifestSHA,
@@ -436,6 +441,7 @@ func finalizeSubmission(manifestSHA string, fields projectedRunFields, visibilit
 		HardwareClass:        NormalizeHardwareClass(hwLabel),
 		Visibility:           visibility,
 		Note:                 note,
+		SVGOutputs:           svgOutputs,
 	}, nil
 }
 
@@ -457,6 +463,9 @@ func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (Su
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
+	if err := attachEvidenceSVGs(runDir, &fields); err != nil {
+		return SubmissionPayload{}, err
+	}
 	return finalizeSubmission(manifestSHA, fields, visibility, note, opts)
 }
 
@@ -473,6 +482,9 @@ func ProjectRunDir(runDir string, opts ProjectOptions) (SubmissionPayload, error
 	}
 	fields, err := extractRunFields(runDir)
 	if err != nil {
+		return SubmissionPayload{}, err
+	}
+	if err := attachEvidenceSVGs(runDir, &fields); err != nil {
 		return SubmissionPayload{}, err
 	}
 	return finalizeSubmission(manifestSHA, fields, visibility, note, opts)
