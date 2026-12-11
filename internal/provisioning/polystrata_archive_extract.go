@@ -64,6 +64,9 @@ func psWalkTar(archivePath string, fn func(*tar.Header, io.Reader) error) error 
 		if rErr != nil {
 			return rErr
 		}
+		if isTarMetaHeader(h.Typeflag) {
+			continue
+		}
 		if err := fn(h, tr); err != nil {
 			return err
 		}

@@ -91,5 +91,6 @@
   "err.polystrata.venv_failed": "Failed to create PolyStrata virtual environment.",
   "err.polystrata.venv_invalid": "PolyStrata virtual environment is invalid. Prepare the environment again.",
   "err.polystrata.venv_missing": "PolyStrata virtual environment is missing. Prepare the environment first.",
-  "err.polystrata.xcode_clt_missing": "Xcode Command Line Tools are missing. Please install them first."
+  "err.polystrata.xcode_clt_missing": "Xcode Command Line Tools are missing. Please install them first.",
+  "err.unsafe_archive_entry": "Engine archive contains an unsafe entry and was blocked. Check the source and retry."
 }

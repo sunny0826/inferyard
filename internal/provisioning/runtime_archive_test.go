@@ -2,6 +2,8 @@ package provisioning
 
 import (
 	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"os"
@@ -162,4 +164,98 @@ func TestLinuxCudaRuntimeSpecsAndPartNames(t *testing.T) {
 	}); err != nil || !reflect.DeepEqual(got, []string{"b.zip.part", "runtime_00_b.zip.part", "runtime_01_b.zip.part"}) {
 		t.Fatalf("multi collision=%v err=%v", got, err)
 	}
+}
+
+func makeTestTarGzWithPaxGlobalHeader(t *testing.T, specs []tarSpec) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{
+		Typeflag:   tar.TypeXGlobalHeader,
+		Name:       "pax_global_header",
+		Format:     tar.FormatPAX,
+		PAXRecords: map[string]string{"comment": "0123456789abcdef0123456789abcdef01234567"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range specs {
+		kind := s.kind
+		if kind == 0 {
+			kind = tar.TypeReg
+		}
+		hdr := &tar.Header{Name: s.name, Mode: 0o644, Size: int64(len(s.data)), Typeflag: kind, Linkname: s.link}
+		if kind == tar.TypeDir {
+			hdr.Mode, hdr.Size = 0o755, 0
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if kind == tar.TypeReg || kind == tar.TypeRegA {
+			if _, err := tw.Write(s.data); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestTarPaxGlobalHeaderIgnored(t *testing.T) {
+	tmp := t.TempDir()
+
+	t.Run("polystrata_git_archive", func(t *testing.T) {
+		archive := filepath.Join(tmp, "polystrata.tar.gz")
+		payload := makeTestTarGzWithPaxGlobalHeader(t, []tarSpec{
+			{kind: tar.TypeDir, name: "PolyStrata-0.2.20-poly.13/"},
+			{kind: tar.TypeDir, name: "PolyStrata-0.2.20-poly.13/terminal/"},
+			{kind: tar.TypeDir, name: "PolyStrata-0.2.20-poly.13/terminal/serve/"},
+			{name: "PolyStrata-0.2.20-poly.13/terminal/setup.py", data: []byte("print('ok')\n")},
+			{name: "PolyStrata-0.2.20-poly.13/terminal/serve/server.py", data: []byte("print('srv')\n")},
+		})
+		if err := os.WriteFile(archive, payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		outDir := filepath.Join(tmp, "polystrata-out")
+		staging := filepath.Join(tmp, "polystrata-stage")
+		if err := os.MkdirAll(staging, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := psExtractAndPublishPolystrata(archive, outDir, "tar_gz", "https://example.test/poly.tar.gz", strings.Repeat("a", 64), staging); err != nil {
+			t.Fatalf("psExtractAndPublishPolystrata failed on git-archive tarball: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(outDir, "terminal", "setup.py")); err != nil {
+			t.Fatalf("expected stripped terminal/setup.py: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(outDir, "pax_global_header")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("pax_global_header must not be extracted, stat err=%v", err)
+		}
+	})
+
+	t.Run("engine_tar_archive", func(t *testing.T) {
+		archive := filepath.Join(tmp, "engine.tar.gz")
+		payload := makeTestTarGzWithPaxGlobalHeader(t, []tarSpec{
+			{kind: tar.TypeDir, name: "bin/"},
+			{name: "bin/llama-server", data: []byte("fake-bin")},
+		})
+		if err := os.WriteFile(archive, payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		outDir := filepath.Join(tmp, "engine-out")
+		rel, err := ExtractEngineTar(archive, outDir)
+		if err != nil {
+			t.Fatalf("ExtractEngineTar failed on tarball with pax_global_header: %v", err)
+		}
+		if rel != "bin/llama-server" {
+			t.Fatalf("selected binary = %q, want bin/llama-server", rel)
+		}
+		if _, err := os.Lstat(filepath.Join(outDir, "pax_global_header")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("pax_global_header must not be extracted, stat err=%v", err)
+		}
+	})
 }
