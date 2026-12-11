@@ -29,9 +29,10 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 		"./internal/catalog",
 		"./internal/config",
 		"./internal/community",
-		"./internal/contracts/timing",
+		"./internal/contracts/...",
 		"./internal/evidence",
 		"./internal/engines",
+		"./internal/extensions",
 		"./internal/hostlock",
 		"./internal/platforms",
 		"./internal/analysis",
@@ -64,6 +65,27 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 				if dep == bad || strings.HasPrefix(dep, bad+"/") {
 					t.Errorf("headless target %s transitively imports forbidden GUI dependency %s", target, dep)
 				}
+			}
+		}
+	}
+}
+
+func TestRootInternalAndCLIDoNotDependOnStudio(t *testing.T) {
+	root := repoRoot(t)
+	forbidden := []string{
+		"inferyard/studio",
+		"github.com/egoist/mygo",
+	}
+	cmd := exec.Command("go", "list", "-deps", "./cmd/inferyard", "./internal/...")
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -deps ./cmd/inferyard ./internal/... failed: %v\n%s", err, out)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		for _, bad := range forbidden {
+			if dep == bad || strings.HasPrefix(dep, bad+"/") {
+				t.Errorf("root CLI/internal transitively imports forbidden dependency %s", dep)
 			}
 		}
 	}

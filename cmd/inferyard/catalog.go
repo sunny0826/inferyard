@@ -22,10 +22,10 @@ var (
 
 func runCatalog(args []string) int {
 	if len(args) == 0 {
-		return emitArgumentError("catalog", "expected subcommand: list | recommend | verify | refresh | pending | build-bundle")
+		return emitArgumentError("catalog", "expected subcommand: list | recommend | verify | refresh | pending | plan-matrix | import-evidence | add | build-bundle")
 	}
 	if isHelpArg(args[0]) {
-		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard catalog <list | recommend | verify | refresh | pending | build-bundle> [options]")
+		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard catalog <list | recommend | verify | refresh | pending | plan-matrix | import-evidence | add | build-bundle> [options]")
 		return exitOK
 	}
 	switch args[0] {
@@ -39,6 +39,12 @@ func runCatalog(args []string) int {
 		return runCatalogRefresh(args[1:])
 	case "pending":
 		return runCatalogPending(args[1:])
+	case "plan-matrix":
+		return runCatalogPlanMatrix(args[1:])
+	case "import-evidence":
+		return runCatalogImportEvidence(args[1:])
+	case "add":
+		return runCatalogAdd(args[1:])
 	case "build-bundle":
 		return runCatalogBuildBundle(args[1:])
 	default:
