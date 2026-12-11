@@ -261,11 +261,18 @@ func TestEngineFitRunRedactionSafetyCancelAndRecovery(t *testing.T) {
 	}
 
 	// 3. Mid-run ctx cancellation -> exit 130, sealed incomplete run, dirty lock with recovery_token.
+	chatStarted := make(chan struct{}, 1)
 	slowSrv := newEFFakeServer(t, "llama-cpp", "m", "", "ok")
 	slowSrv.delay = 2 * time.Second
+	slowSrv.onChatStart = func() {
+		select {
+		case chatStarted <- struct{}{}:
+		default:
+		}
+	}
 	midCtx, midCancel := context.WithCancel(context.Background())
 	go func() {
-		time.Sleep(120 * time.Millisecond)
+		<-chatStarted
 		midCancel()
 	}()
 	midOut := filepath.Join(tmp, "mid-cancel")

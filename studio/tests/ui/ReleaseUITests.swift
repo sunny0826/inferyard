@@ -6,12 +6,6 @@ final class ReleaseUITests: StudioUITestCase {
     override var failureScreenshotName: String { "Failed production window" }
     override var defaultClickTimeout: TimeInterval { 10 }
 
-    private var contentScrollView: XCUIElement {
-        let scrollViews = screenshotWindow.children(matching: .scrollView)
-        let candidates = scrollViews.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
-        return candidates.max(by: { $0.frame.width < $1.frame.width }) ?? scrollViews.firstMatch
-    }
-
     override func setUpWithError() throws {
         try launchStudioApp(
             appEnvKey: "INFERYARD_RELEASE_APP",
@@ -120,11 +114,11 @@ final class ReleaseUITests: StudioUITestCase {
 
         selectTab("通用")
         _ = selectSegment("English", in: contentScrollView, reveal: true)
-        expectExists(app.buttons["Overview"], timeout: 10)
-        expectExists(app.buttons["Services"], timeout: 10)
-        expectExists(app.buttons["Models"], timeout: 10)
-        expectExists(app.buttons["Engines"], timeout: 10)
-        expectExists(app.buttons["Settings"], timeout: 10)
+        expectExists(buttonMatching("Overview"), timeout: 10)
+        expectExists(buttonMatching("Services"), timeout: 10)
+        expectExists(buttonMatching("Models"), timeout: 10)
+        expectExists(buttonMatching("Engines"), timeout: 10)
+        expectExists(buttonMatching("Settings"), timeout: 10)
         for leaked in ["nav.benchmarks", "settings.language.", "settings.appearance.", "workspace.inference"] {
             let raw = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", leaked, leaked)
@@ -132,15 +126,15 @@ final class ReleaseUITests: StudioUITestCase {
             XCTAssertFalse(raw.exists, "Raw i18n key prefix \(leaked) must not leak in English mode")
         }
         switchWorkspace("Benchmark workspace", timeout: 10)
-        expectExists(app.buttons["Benchmarks"], timeout: 10)
-        expectExists(app.buttons["Reports"], timeout: 10)
+        expectExists(buttonMatching("Benchmarks"), timeout: 10)
+        expectExists(buttonMatching("Reports"), timeout: 10)
         keepScreenshot("Production live English")
 
         click("Settings")
         selectTab("General")
         _ = selectSegment("简体中文", in: contentScrollView, reveal: true)
-        expectExists(app.buttons["测评"], timeout: 10)
-        expectExists(app.buttons["报告"], timeout: 10)
-        expectExists(app.buttons["设置"], timeout: 10)
+        expectExists(buttonMatching("测评"), timeout: 10)
+        expectExists(buttonMatching("报告"), timeout: 10)
+        expectExists(buttonMatching("设置"), timeout: 10)
     }
 }

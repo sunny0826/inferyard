@@ -292,7 +292,7 @@ func TestW4cResumeAndCandidateRunsWithoutCLI(t *testing.T) {
 		return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
 	}))
 	wizRes, apiErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: fmt.Sprintf("inferyard resume --from-run %s --endpoint-url http://127.0.0.1:48857 --server-pid 4242", runDir),
+		Command: fmt.Sprintf("inferyard resume --from-run %s --endpoint-url http://127.0.0.1:48857 --server-pid 4242", quoteWizardArg(runDir)),
 	})
 	mustAPI(t, apiErr)
 	if len(wizRes.Tasks) != 1 {

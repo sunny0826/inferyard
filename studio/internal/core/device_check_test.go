@@ -114,7 +114,7 @@ func TestWizardExecuteDeviceCheckInspectedWithoutCLI(t *testing.T) {
 	_, unsub, cursor := s.Bus.Subscribe()
 	defer unsub()
 	outDir := filepath.Join(ws, "preflight", "device-inspected")
-	cmd := "inferyard device-check --no-models-roots --disk-path " + ws + " --out " + outDir + " --json"
+	cmd := "inferyard device-check --no-models-roots --disk-path " + quoteWizardArg(ws) + " --out " + quoteWizardArg(outDir) + " --json"
 	res, apiErr := s.WizardExecute(context.Background(), WizardRequest{Command: cmd})
 	mustAPI(t, apiErr)
 	if res.ExitCode != inferyard.ExitComplete || res.Status != inferyard.Complete || len(res.Limitations) != 0 {
@@ -139,7 +139,7 @@ func TestWizardExecuteDeviceCheckBlockedAndCancelledWithoutCLI(t *testing.T) {
 
 	blockedOut := filepath.Join(ws, "preflight", "device-blocked")
 	res, apiErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: "inferyard device-check --out " + blockedOut,
+		Command: "inferyard device-check --out " + quoteWizardArg(blockedOut),
 	})
 	mustAPI(t, apiErr)
 	if res.ExitCode != inferyard.ExitBlocked || res.Status != inferyard.Blocked || !slices.Contains(res.Limitations, "no_local_model") {
@@ -153,7 +153,7 @@ func TestWizardExecuteDeviceCheckBlockedAndCancelledWithoutCLI(t *testing.T) {
 	cancel()
 	canceledOut := filepath.Join(ws, "preflight", "device-cancelled")
 	if _, cancelErr := s.WizardExecute(cCtx, WizardRequest{
-		Command: "inferyard device-check --no-models-roots --out " + canceledOut,
+		Command: "inferyard device-check --no-models-roots --out " + quoteWizardArg(canceledOut),
 	}); cancelErr == nil || cancelErr.Code != "cancelled" {
 		t.Fatalf("expected cancelled ApiError, got %+v", cancelErr)
 	}
@@ -179,8 +179,8 @@ func TestWizardExecuteDeviceCheckParsesAllFlags(t *testing.T) {
 	t.Cleanup(restore)
 
 	s, _ := newNoCLIDeviceService(t, &ws)
-	cmd := "inferyard device-check --models-root " + rootA + " --models-root " + rootB +
-		" --disk-path " + ws + " --model " + modelPath + " --out " + outDir + " --json"
+	cmd := "inferyard device-check --models-root " + quoteWizardArg(rootA) + " --models-root " + quoteWizardArg(rootB) +
+		" --disk-path " + quoteWizardArg(ws) + " --model " + quoteWizardArg(modelPath) + " --out " + quoteWizardArg(outDir) + " --json"
 	res, apiErr := s.WizardExecute(context.Background(), WizardRequest{Command: cmd})
 	mustAPI(t, apiErr)
 	if res.ExitCode != 0 || res.Status != inferyard.Complete {
@@ -189,5 +189,14 @@ func TestWizardExecuteDeviceCheckParsesAllFlags(t *testing.T) {
 	if !slices.Equal(captured.ModelsRoots, []string{rootA, rootB}) ||
 		captured.DiskPath != ws || captured.ModelPath != modelPath || captured.OutDir != outDir || captured.NoModelsRoots {
 		t.Fatalf("unexpected parsed options: %+v", captured)
+	}
+
+	winModel := `C:\Users\runner\models\demo.gguf`
+	winOutDir := filepath.Join(ws, "preflight", "device-win-model")
+	winCmd := "inferyard device-check --no-models-roots --model " + quoteWizardArg(winModel) + " --out " + quoteWizardArg(winOutDir) + " --json"
+	winRes, winErr := s.WizardExecute(context.Background(), WizardRequest{Command: winCmd})
+	mustAPI(t, winErr)
+	if winRes.ExitCode != 0 || winRes.Status != inferyard.Complete || captured.ModelPath != winModel || captured.OutDir != winOutDir || !captured.NoModelsRoots {
+		t.Fatalf("expected Windows backslash path preserved, got res=%+v opts=%+v", winRes, captured)
 	}
 }

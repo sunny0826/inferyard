@@ -331,7 +331,7 @@ func TestW3aStudioUseHFMirrorRoutesRealResolveAndAcquireThroughMirror(t *testing
 	// 3. WizardExecute model acquire with use_hf_mirror=true connects to hf-mirror.com:443.
 	wizOut := filepath.Join(ws, "wizard-mirror")
 	_, _ = s.WizardExecute(context.Background(), WizardRequest{
-		Command: "inferyard model acquire --source " + pinnedURL + " --out " + wizOut + " --timeout-seconds 5",
+		Command: "inferyard model acquire --source " + pinnedURL + " --out " + quoteWizardArg(wizOut) + " --timeout-seconds 5",
 	})
 	if got := takeTargets(); !slices.Contains(got, "hf-mirror.com:443") || slices.Contains(got, "huggingface.co:443") {
 		t.Fatalf("WizardExecute(mirror=true) targets = %v, want only hf-mirror.com:443", got)

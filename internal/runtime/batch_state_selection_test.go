@@ -2,7 +2,11 @@ package runtime
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
+	stdruntime "runtime"
+	"strings"
 	"testing"
 
 	"inferyard/internal/analysis"
@@ -132,5 +136,92 @@ func TestNextTrialSelectionFreshProcessAndBindService(t *testing.T) {
 		EndpointURL: "http://127.0.0.1:9099",
 	}); err == nil {
 		t.Fatal("expected service_binding_requires_endpoint_and_pid")
+	}
+}
+
+func TestResolveResumeSourceCanonicalizesAliasParentPath(t *testing.T) {
+	base := t.TempDir()
+	realUser := filepath.Join(base, "real", "runneradmin")
+	batchRoot := filepath.Join(realUser, "batch-alias")
+	runDir := filepath.Join(batchRoot, "runs", "run-01")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canonRoot, err := canonicalResumePath(batchRoot, filepath.EvalSymlinks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonRun, err := canonicalResumePath(runDir, filepath.EvalSymlinks)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Place symlink/junction in a separate directory so its name can never collide
+	// with NTFS 8.3 short names (e.g. RUNNER~1) generated for sibling directories.
+	linksDir := filepath.Join(base, "links")
+	if err := os.MkdirAll(linksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	aliasUser := filepath.Join(linksDir, "profile-alias")
+	if err := os.Symlink(realUser, aliasUser); err != nil {
+		if stdruntime.GOOS == "windows" {
+			if jErr := exec.Command("cmd", "/c", "mklink", "/J", aliasUser, realUser).Run(); jErr != nil {
+				t.Fatalf("create alias symlink/junction: symlink=%v junction=%v", err, jErr)
+			}
+		} else {
+			t.Fatalf("os.Symlink failed: %v", err)
+		}
+	}
+	aliasFromRun := filepath.Join(aliasUser, "batch-alias", "runs", "run-01")
+	wantRun := &analysis.BatchRun{
+		Path: canonRun,
+		Trial: &analysis.TrialData{
+			Run: map[string]any{"run_id": "run-01", "trial_id": "t1"},
+		},
+	}
+	hist := PlanHistory{Root: canonRoot, Runs: []*analysis.BatchRun{wantRun}}
+
+	got, err := resolveResumeSource(hist, aliasFromRun)
+	if err != nil || got != wantRun {
+		t.Fatalf("resolveResumeSource failed for alias path %q (canon=%q): got=%+v err=%v", aliasFromRun, canonRun, got, err)
+	}
+
+	// Non-symlink short-name alias (mirroring Win32 8.3 short names where os.Lstat reports
+	// ModeSymlink == 0 so evidence.ResolvePath leaves the short segment unexpanded, while
+	// EvalSymlinks / GetFinalPathNameByHandle expands it to the canonical long path).
+	shortUser := filepath.Join(base, "short-8dot3", "RUNNER_SHORT")
+	shortRun := filepath.Join(shortUser, "batch-alias", "runs", "run-01")
+	if err := os.MkdirAll(shortRun, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedShort, err := canonicalResumePath(shortRun, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedRealUser, err := canonicalResumePath(realUser, filepath.EvalSymlinks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedShortUser := filepath.Dir(filepath.Dir(filepath.Dir(resolvedShort)))
+	if _, err := resolveResumeSourceWithEval(hist, shortRun, nil); err == nil {
+		t.Fatalf("expected resolveResumeSource without EvalSymlinks to reject unexpanded short path %q", shortRun)
+	}
+	win83Eval := func(p string) (string, error) {
+		if p == resolvedShortUser || strings.HasPrefix(p, resolvedShortUser+string(os.PathSeparator)) {
+			return resolvedRealUser + p[len(resolvedShortUser):], nil
+		}
+		return filepath.EvalSymlinks(p)
+	}
+	gotShort, err := resolveResumeSourceWithEval(hist, shortRun, win83Eval)
+	if err != nil || gotShort != wantRun {
+		t.Fatalf("resolveResumeSourceWithEval failed for non-symlink short path %q: got=%+v err=%v", shortRun, gotShort, err)
+	}
+
+	outsideRun := filepath.Join(base, "other-batch", "runs", "run-01")
+	if err := os.MkdirAll(outsideRun, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveResumeSource(hist, outsideRun); err == nil {
+		t.Fatal("expected resume_source_not_in_batch for outside run")
 	}
 }

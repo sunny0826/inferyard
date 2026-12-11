@@ -105,7 +105,7 @@ func TestW3aWorkspaceInitAndWizardExecuteWithoutCLI(t *testing.T) {
 
 	// WizardExecute("init") runs real provisioning.InitWorkspace, updates workspace_root, and rejects duplicate!
 	wizWS := filepath.Join(t.TempDir(), "wizard-ws")
-	res, apiErr := s.WizardExecute(context.Background(), WizardRequest{Command: "inferyard init --out " + wizWS})
+	res, apiErr := s.WizardExecute(context.Background(), WizardRequest{Command: "inferyard init --out " + quoteWizardArg(wizWS)})
 	mustAPI(t, apiErr)
 	if res.ExitCode != 0 || res.Status != inferyard.Complete {
 		t.Fatalf("unexpected wizard init result: %+v", res)
@@ -113,7 +113,7 @@ func TestW3aWorkspaceInitAndWizardExecuteWithoutCLI(t *testing.T) {
 	if got := str(s.userSettings().WorkspaceRoot); got != wizWS {
 		t.Fatalf("expected workspace_root updated to %q, got %q", wizWS, got)
 	}
-	if _, dupErr := s.WizardExecute(context.Background(), WizardRequest{Command: "inferyard init --out " + wizWS}); dupErr == nil || dupErr.Code != "conflict" || dupErr.Details["reason"] != "output_exists" {
+	if _, dupErr := s.WizardExecute(context.Background(), WizardRequest{Command: "inferyard init --out " + quoteWizardArg(wizWS)}); dupErr == nil || dupErr.Code != "conflict" || dupErr.Details["reason"] != "output_exists" {
 		t.Fatalf("expected conflict/output_exists on second wizard init, got %+v", dupErr)
 	}
 
@@ -132,16 +132,16 @@ func TestW3aWorkspaceInitAndWizardExecuteWithoutCLI(t *testing.T) {
 	rev := strings.Repeat("e", 40)
 	modelOut := filepath.Join(t.TempDir(), "wiz-model")
 	mRes, apiErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: "inferyard model acquire --source https://huggingface.co/org/repo/blob/" + rev + "/m.gguf --out " + modelOut + " --token-env HF_TOKEN --timeout-seconds 45",
+		Command: "inferyard model acquire --source https://huggingface.co/org/repo/blob/" + rev + "/m.gguf --out " + quoteWizardArg(modelOut) + " --token-env HF_TOKEN --timeout-seconds 45",
 	})
 	mustAPI(t, apiErr)
-	if mRes.ExitCode != 0 || !gotModelOpts.RequirePinned || gotModelOpts.TokenEnv != "HF_TOKEN" || gotModelOpts.Timeout != 45*time.Second {
+	if mRes.ExitCode != 0 || !gotModelOpts.RequirePinned || gotModelOpts.TokenEnv != "HF_TOKEN" || gotModelOpts.Timeout != 45*time.Second || gotModelOpts.OutDir != modelOut {
 		t.Fatalf("unexpected wizard model acquire: res=%+v opts=%+v", mRes, gotModelOpts)
 	}
 
 	engOut := filepath.Join(t.TempDir(), "wiz-engine")
 	eRes, apiErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: "inferyard engine acquire --source https://github.com/ggml-org/llama.cpp/releases/download/b1/llama.tar.gz --out " + engOut + " --timeout-seconds 60",
+		Command: "inferyard engine acquire --source https://github.com/ggml-org/llama.cpp/releases/download/b1/llama.tar.gz --out " + quoteWizardArg(engOut) + " --timeout-seconds 60",
 	})
 	mustAPI(t, apiErr)
 	if eRes.ExitCode != 0 || gotEngineOpts.Timeout != 60*time.Second || gotEngineOpts.OutDir != engOut {
@@ -153,7 +153,7 @@ func TestW3aWorkspaceInitAndWizardExecuteWithoutCLI(t *testing.T) {
 		return nil, provisioning.NewPrepError("engine_acquire_incomplete", 2, nil)
 	})
 	errRes, apiErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: "inferyard engine acquire --source https://github.com/ggml-org/llama.cpp/releases/download/b1/llama.tar.gz --out " + filepath.Join(t.TempDir(), "err-eng"),
+		Command: "inferyard engine acquire --source https://github.com/ggml-org/llama.cpp/releases/download/b1/llama.tar.gz --out " + quoteWizardArg(filepath.Join(t.TempDir(), "err-eng")),
 	})
 	restoreErr()
 	mustAPI(t, apiErr)
@@ -163,14 +163,14 @@ func TestW3aWorkspaceInitAndWizardExecuteWithoutCLI(t *testing.T) {
 	cCtx, cCancel := context.WithCancel(context.Background())
 	cCancel()
 	if _, cErr := s.WizardExecute(cCtx, WizardRequest{
-		Command: "inferyard init --out " + filepath.Join(t.TempDir(), "cancel-ws"),
+		Command: "inferyard init --out " + quoteWizardArg(filepath.Join(t.TempDir(), "cancel-ws")),
 	}); cErr == nil || cErr.Code != "cancelled" {
 		t.Fatalf("expected cancelled wizard init, got %+v", cErr)
 	}
 
 	// config create now runs directly in Go (Wave 3b); missing engine inputs return blocked result without CLI.
 	cfgRes, cfgErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: "inferyard config create --bundle zh-core --out " + filepath.Join(t.TempDir(), "cand"),
+		Command: "inferyard config create --bundle zh-core --out " + quoteWizardArg(filepath.Join(t.TempDir(), "cand")),
 	})
 	mustAPI(t, cfgErr)
 	if cfgRes.ExitCode != inferyard.ExitBlocked || cfgRes.Status != inferyard.Blocked {
@@ -182,7 +182,7 @@ func TestW3aWorkspaceInitAndWizardExecuteWithoutCLI(t *testing.T) {
 	}))
 	runCfg := config(t, filepath.Join(wizWS, "results"), "zh-core")
 	runRes, runErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: "inferyard run --config " + runCfg,
+		Command: "inferyard run --config " + quoteWizardArg(runCfg),
 	})
 	mustAPI(t, runErr)
 	if runRes.ExitCode != 0 || runRes.Status != inferyard.Complete || len(runRes.Tasks) != 1 {

@@ -10,6 +10,11 @@ class StudioUITestCase: XCTestCase {
     }
 
     var screenshotWindow: XCUIElement { mainWindow }
+    var contentScrollView: XCUIElement {
+        let scrollViews = screenshotWindow.children(matching: .scrollView)
+        let candidates = scrollViews.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+        return candidates.max(by: { $0.frame.width < $1.frame.width }) ?? scrollViews.firstMatch
+    }
     var failureScreenshotName: String { "Failed Studio window" }
     var defaultPollInterval: TimeInterval { 0.2 }
     var defaultClickTimeout: TimeInterval { 15 }
@@ -101,7 +106,9 @@ class StudioUITestCase: XCTestCase {
     }
 
     func buttonMatching(_ label: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "title == %@ OR label == %@", label, label)).firstMatch
+        let counted = "^\(NSRegularExpression.escapedPattern(for: label)) · [0-9]+$"
+        let pred = NSPredicate(format: "title == %@ OR label == %@ OR title MATCHES %@ OR label MATCHES %@", label, label, counted, counted)
+        return app.buttons.matching(pred).firstMatch
     }
 
     func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {
@@ -158,11 +165,12 @@ class StudioUITestCase: XCTestCase {
     }
 
     func revealIfNeeded(_ element: XCUIElement) {
-        let scroll = mainWindow.children(matching: .scrollView).element(boundBy: 1)
+        let scroll = contentScrollView
         guard scroll.exists else { return }
         for _ in 0..<6 {
             let viewport = scroll.frame, frame = element.frame
-            if frame.isEmpty || viewport.isEmpty || (frame.minY >= viewport.minY && frame.maxY <= viewport.maxY) { return }
+            if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
+            if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
             let delta = frame.maxY > viewport.maxY ? viewport.maxY - frame.maxY : viewport.minY - frame.minY
             scroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
         }

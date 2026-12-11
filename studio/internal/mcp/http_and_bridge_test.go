@@ -43,6 +43,13 @@ func newTestCoreService(t *testing.T) *core.Service {
 		defer stop()
 		_ = svc.Shutdown(shutCtx)
 	})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if !svc.Device().Refreshing && !svc.Registry().Refreshing {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	return svc
 }
 
