@@ -25,14 +25,14 @@ __all__ = ["PASS_MARKER", "StagedBonsai", "main", "prepare_environment", "stage_
 def prepare_environment(
     output: Path, cli: Path, *, engine_override: Path | None = None, model_override: Path | None = None, host_home: Path | None = None
 ) -> tuple[Path, Path, Path, StagedBonsai]:
-    workspace, python_path = bootstrap_cli_workspace(output, cli)
+    workspace, host_lock_dir = bootstrap_cli_workspace(output, cli)
     staged = stage_local_bonsai(
         workspace, engine_override=engine_override, model_override=model_override,
         home=host_home if host_home is not None else Path.home(),
     )
     home = output / "home"
-    write_studio_settings(home, cli, workspace, keep_services_on_quit=False)
-    return home, workspace, python_path, staged
+    write_studio_settings(home, workspace, keep_services_on_quit=False)
+    return home, workspace, host_lock_dir, staged
 
 
 def main() -> int:
@@ -47,7 +47,7 @@ def main() -> int:
         bundle_id_prefix="local.inferyard.studio-bonsai-ui",
     )
     try:
-        home, workspace, python_path, staged = prepare_environment(output, cli, engine_override=args.engine, model_override=args.model)
+        home, workspace, host_lock_dir, staged = prepare_environment(output, cli, engine_override=args.engine, model_override=args.model)
     except FileNotFoundError as exc:
         shutil.rmtree(output, ignore_errors=True)
         parser.error(str(exc))
@@ -63,7 +63,7 @@ def main() -> int:
             os.environ,
             TEST_RUNNER_INFERYARD_BONSAI_UI_APP=str(app),
             TEST_RUNNER_INFERYARD_BONSAI_UI_HOME=str(home),
-            TEST_RUNNER_INFERYARD_BONSAI_UI_PYTHONPATH=str(python_path),
+            TEST_RUNNER_INFERYARD_BONSAI_UI_HOST_LOCK_DIR=str(host_lock_dir),
             TEST_RUNNER_INFERYARD_BONSAI_UI_MODEL=staged.chosen_model_filename,
             TEST_RUNNER_INFERYARD_BONSAI_UI_ALL_MODELS=",".join(staged.all_model_filenames),
             TEST_RUNNER_INFERYARD_BONSAI_UI_ENGINE_PREFIX=staged.engine_prefix,

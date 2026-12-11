@@ -50,7 +50,7 @@ func TestSweepRealHardwareSmoke(t *testing.T) {
 		t.Fatalf("inferyard init failed: %v\n%s", err, string(out))
 	}
 	settingsPath := filepath.Join(rootDir, "settings.json")
-	mustWriteJSON(t, settingsPath, UserSettings{WorkspaceRoot: ptr(ws), InferyardPath: ptr(cliBin), ExtraModelsRoots: []string{filepath.Dir(modelSrc)}}, 0o600)
+	mustWriteJSON(t, settingsPath, UserSettings{WorkspaceRoot: ptr(ws), ExtraModelsRoots: []string{filepath.Dir(modelSrc)}}, 0o600)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()

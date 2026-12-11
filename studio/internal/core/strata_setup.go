@@ -5,12 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/internal/provisioning"
-	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 )
 
 const (
@@ -186,10 +184,9 @@ func strataPrepareOptions(outDir, dataDir string, req *StrataSetupRequest, resum
 
 func (s *Service) runStrataSetup(ctx context.Context, d *downloadEntry) {
 	defer d.cancel()
-	execCtx := inferyard.WithDrainGrace(ctx, 8*time.Second)
 	emitter := provisioning.NewProgressEmitter(nil, s.newTransferProgressCallback(d, nil))
 	opts := strataPrepareOptions(d.Task.OutDir, d.dataDir, d.strata, d.resume, s.downloadProxy(), emitter)
-	details, prepErr := s.runProvisioning(execCtx, func(callCtx context.Context) (map[string]any, error) {
+	details, prepErr := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return prepareStrata(callCtx, opts)
 	})
 	if prepErr == nil && ctx.Err() == nil {

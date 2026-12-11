@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"inferyard/studio/internal/inferyard"
 	"os"
 	"sync"
 	"time"
@@ -11,15 +10,14 @@ import (
 // Domain state components embedded in Service.
 //
 // Lock ordering invariants:
-//   - Outer serialization locks (settingsMu, cliInstallMu, probeExecMu,
-//     progressExecMu, exclusivityMu, presetsMu) may call into
-//     Service methods that acquire mu, checkMu, probeMu, or caches.mu, but must
-//     never be acquired while holding mu.
+//   - Outer serialization locks (settingsMu, envExecMu, progressExecMu,
+//     exclusivityMu, presetsMu) may call into Service methods that acquire
+//     mu, checkMu, or caches.mu, but must never be acquired while holding mu.
 //   - mu is the primary runtime coordination lock guarding serviceLifecycle
 //     flags (closing, updateApplying), settingsState.settings, engineRuntime
 //     mutable maps/entries, sweepRuntime coordination fields, workspaceRuntime
 //     mutable state, and execRuntime.execClosed.
-//   - checkMu, probeMu, envMu, execMu, and caches.mu are leaf or narrow-scope
+//   - checkMu, envMu, execMu, and caches.mu are leaf or narrow-scope
 //     locks that guard only their owning domain struct and never acquire
 //     settingsMu or outer serialization locks.
 //   - sweepIOMu serializes on-disk sweep.json reads/writes independently of mu.
@@ -114,33 +112,12 @@ func newEngineCheckState() engineCheckState {
 	}
 }
 
-// cliProbeState owns InferYard CLI version probe caching and
-// single-flight probe execution locks.
-// Cached metadata (probeGen, probe*) is guarded by
-// probeMu; probeExecMu/progressExecMu serialize subprocess
-// probes; probeCacheDiskMu serializes on-disk probe cache writes.
-type cliProbeState struct {
-	probeMu          sync.Mutex
-	probeExecMu      sync.Mutex
-	probeCacheDiskMu sync.Mutex
-	progressExecMu   sync.Mutex
-	probeCachePath   string
-	probeGen         uint64
-	probePath        string
-	probeVersion     string
-	lastProbeVersion string
-	probeSize        int64
-	probeModTime     int64
-	probeCheckedAt   time.Time
-	probeResult      InferyardProbe
-}
-
-// envSetupState owns local environment provisioning and direct CLI installation state.
-// cliInstallMu serializes uv/CLI installation; envMu guards envState, envCancel,
+// envSetupState owns local environment provisioning state.
+// envExecMu serializes environment setup runs; envMu guards envState, envCancel,
 // envDone, envRunID, envWaitHook, and envAutoEnabled; envAutoOnce ensures single
 // automatic bootstrap trigger.
 type envSetupState struct {
-	cliInstallMu   sync.Mutex
+	envExecMu      sync.Mutex
 	envMu          sync.Mutex
 	envState       EnvironmentState
 	envCancel      context.CancelFunc
@@ -185,6 +162,7 @@ type workspaceRuntime struct {
 	batchDeletePublishUpdates bool
 	wake             chan struct{}
 	hostStatePath    string
+	progressExecMu   sync.Mutex
 	exclusivityMu    sync.Mutex
 	reportSem        chan struct{}
 	presetsMu        sync.Mutex
@@ -199,16 +177,13 @@ func newWorkspaceRuntime(hostStatePath string) workspaceRuntime {
 	}
 }
 
-// execRuntime owns CLI subprocess execution hooks, worker pool, and shutdown waitgroups.
-// execFn, execStreamFn, and registryRootsFn are guarded by execMu; execClosed is
-// guarded by Service.mu alongside execWG.Add(1); speedPreparing and postSetupWG
-// track in-flight async work drained during beginShutdown.
+// execRuntime owns registry scan hooks and shutdown waitgroups for tracked async work.
+// registryRootsFn is guarded by execMu; execClosed is guarded by Service.mu alongside
+// execWG.Add(1); speedPreparing and postSetupWG track in-flight async work drained
+// during beginShutdown.
 type execRuntime struct {
 	execMu          sync.RWMutex
-	execFn          Executor
-	execStreamFn    func(context.Context, func(string), string, ...string) (inferyard.Execution, error)
 	registryRootsFn func(string) []string
-	workerPool      *inferyard.WorkerPool
 	execClosed      bool
 	execWG          sync.WaitGroup
 	speedPreparing  sync.WaitGroup

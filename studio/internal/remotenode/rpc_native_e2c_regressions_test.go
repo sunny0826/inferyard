@@ -26,7 +26,7 @@ func TestNativeE2CRound1LogTailRedaction(t *testing.T) {
 	if repoPy == "" {
 		t.Skip("repo python not found")
 	}
-	h, _, peer := startNativeAgentForTest(t, repoPy)
+	h, _, peer := startNativeAgentForTest(t)
 	binDir := t.TempDir()
 	fakeEngine := filepath.Join(binDir, "llama-server")
 	script := fmt.Sprintf(`#!%s
@@ -92,7 +92,7 @@ func TestNativeE2CRound1StartupTimeoutKillsChildProcessTree(t *testing.T) {
 	if repoPy == "" {
 		t.Skip("repo python not found")
 	}
-	h, _, peer := startNativeAgentForTest(t, repoPy)
+	h, _, peer := startNativeAgentForTest(t)
 	childMeta := filepath.Join(t.TempDir(), "child.json")
 	fakeEngine := filepath.Join(t.TempDir(), "llama-server")
 	script := fmt.Sprintf(`#!%s
@@ -146,7 +146,7 @@ func TestNativeE2CRound1RunningSamplesMemoryAndLateServedModel(t *testing.T) {
 	if repoPy == "" {
 		t.Skip("repo python not found")
 	}
-	_, _, peer := startNativeAgentForTest(t, repoPy)
+	_, _, peer := startNativeAgentForTest(t)
 	fakeEngine := filepath.Join(t.TempDir(), "llama-server")
 	script := fmt.Sprintf(`#!%s
 import http.server, json, sys, time
@@ -217,10 +217,6 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 }
 
 func TestNativeE2CRound1QueuedConfigFrozenAndGracefulCloseCancelsQueue(t *testing.T) {
-	repoPy := findRepoPython(t)
-	if repoPy == "" {
-		t.Skip("repo python not found")
-	}
 	h := startPairedHubHarness(t)
 	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -316,7 +312,7 @@ func TestNativeE2CRound1QueuedConfigFrozenAndGracefulCloseCancelsQueue(t *testin
 		t.Fatalf("expected queued job cancelled/130 after graceful close, got %+v err=%v", docAfterClose, err)
 	}
 
-	_, _, peer2 := startNativeAgentForTestOnHarness(t, h, repoPy)
+	_, _, peer2 := startNativeAgentForTestOnHarness(t, h)
 	var prog map[string]any
 	if err := peer2.Call(context.Background(), remote.MethodJobProgress, map[string]any{"job_id": "job-q-2"}, &prog); err != nil {
 		t.Fatalf("job.progress after reconnect: %v", err)

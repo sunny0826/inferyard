@@ -23,8 +23,8 @@ from polystrata_stage import (
 from ui_runner_common import (
     add_real_ui_args,
     bootstrap_cli_workspace,
+    build_local_go_cli,
     build_local_studio_app,
-    default_cli_path,
     execute_xcode_suite,
     prepare_real_ui_session,
     terminate_workspace_processes,
@@ -34,19 +34,19 @@ from ui_runner_common import (
 
 PASS_MARKER = "Test Case '-[PreviewUITests.PolystrataRealUITests testRealPolystrataStudioLifecycle]' passed"
 __all__ = [
-    "PASS_MARKER", "WEIGHT_FLAGS", "StagedPolystrata", "build_local_studio_app", "clone_tree_cow",
-    "default_cli_path", "estimate_strata_disk_bytes", "main", "polystrata_config_display_name",
+    "PASS_MARKER", "WEIGHT_FLAGS", "StagedPolystrata", "build_local_go_cli", "build_local_studio_app",
+    "clone_tree_cow", "estimate_strata_disk_bytes", "main", "polystrata_config_display_name",
     "resolve_local_installation", "rewrite_prefixes", "snapshot_dir_state", "stage_local_polystrata",
     "terminate_workspace_processes", "verify_dir_unchanged",
 ]
 
 
 def prepare_environment(output: Path, cli: Path, installation_path: Path) -> tuple[Path, Path, Path, StagedPolystrata]:
-    workspace, python_path = bootstrap_cli_workspace(output, cli)
+    workspace, host_lock_dir = bootstrap_cli_workspace(output, cli)
     staged = stage_local_polystrata(installation_path, workspace)
     home = output / "home"
-    write_studio_settings(home, cli, workspace, keep_services_on_quit=False, engine_installations=[str(staged.installation_path)])
-    return home, workspace, python_path, staged
+    write_studio_settings(home, workspace, keep_services_on_quit=False, engine_installations=[str(staged.installation_path)])
+    return home, workspace, host_lock_dir, staged
 
 
 def _collect_run_summaries(workspace: Path) -> list[dict[str, object]]:
@@ -87,14 +87,14 @@ def main() -> int:
         darwin_error="local PolyStrata native UI E2E requires macOS, an unlocked desktop, and Xcode",
         precheck=_resolve_inst,
     )
-    home, workspace, python_path, staged = prepare_environment(output, cli, installation_box[0])
+    home, workspace, host_lock_dir, staged = prepare_environment(output, cli, installation_box[0])
     try:
         print(f"PolyStrata real UI E2E artifacts: {output}\nStaged smallest local model: {staged.model_name}", flush=True)
         env = dict(
             os.environ,
             TEST_RUNNER_INFERYARD_POLYSTRATA_UI_APP=str(app),
             TEST_RUNNER_INFERYARD_POLYSTRATA_UI_HOME=str(home),
-            TEST_RUNNER_INFERYARD_POLYSTRATA_UI_PYTHONPATH=str(python_path),
+            TEST_RUNNER_INFERYARD_POLYSTRATA_UI_HOST_LOCK_DIR=str(host_lock_dir),
             TEST_RUNNER_INFERYARD_POLYSTRATA_UI_MODEL=staged.model_name,
         )
 

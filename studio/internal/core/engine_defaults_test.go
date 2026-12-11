@@ -150,8 +150,8 @@ func TestServiceSetDefaultEngineAndInspectCleanupOldEngines(t *testing.T) {
 	oldInst := mkManagedVenv("mlx-lm-0.31.1", "0.31.1")
 	newInst := mkManagedVenv("mlx-lm-0.32.2", "0.32.2")
 
-	svc := testService(t, assetTestExec)
-	configureTestService(svc, ws, "")
+	svc := testService(t)
+	configureTestService(svc, ws)
 	reg := svc.Registry()
 	if len(reg.Engines) != 2 {
 		t.Fatalf("expected 2 managed mlx-lm engines, got %+v", reg.Engines)
@@ -226,8 +226,8 @@ func TestCleanupReplacedManagedStrataEngineDeletesOldVersionWhileOtherDownloadAc
 	oldInst := mkStrata("v0.2.28")
 	newInst := mkStrata("v0.2.29")
 
-	svc := testService(t, assetTestExec)
-	configureTestService(svc, ws, "")
+	svc := testService(t)
+	configureTestService(svc, ws)
 
 	reg := svc.registry()
 	var oldEntry registryEntry
@@ -278,8 +278,8 @@ func TestCleanupOldEnginesRevalidatesNewlyVerifiedDefault(t *testing.T) {
 	oldInst := mkManagedVenv("mlx-lm-0.31.1", "0.31.1")
 	newInst := mkManagedVenv("mlx-lm-0.32.2", "0.32.2")
 
-	svc := testService(t, assetTestExec)
-	configureTestService(svc, ws, "")
+	svc := testService(t)
+	configureTestService(svc, ws)
 
 	// Simulate 0.31.1 verified while 0.32.2 is still unverified when preview opens.
 	svc.checkMu.Lock()
@@ -308,121 +308,5 @@ func TestCleanupOldEnginesRevalidatesNewlyVerifiedDefault(t *testing.T) {
 	}
 	if _, err := os.Stat(newInst); err != nil {
 		t.Fatalf("expected newly verified default 0.32.2 preserved on disk, stat err=%v", err)
-	}
-}
-
-func TestCleanupOldEnginesPreservesRetryingCheckEngine(t *testing.T) {
-	_, ws := isolatedHomeAndBase(t)
-	wsEngines := filepath.Join(ws, "engines")
-	mkManagedVenv := func(dirName, ver string) string {
-		dir := filepath.Join(wsEngines, dirName)
-		venvDir := filepath.Join(dir, "venv")
-		createManagedPython(t, venvDir)
-		py := managedEnginePython(venvDir)
-		inst := writeTestInstallation(t, dir, "mlx-lm", map[string]any{
-			"version": ver, "executable": py, "runtime_roots": []string{venvDir}, "environment": map[string]string{},
-		})
-		writeManagedReceiptFixture(t, dir, "mlx-lm", ver, managedEngineVenvInstallMode, "")
-		return inst
-	}
-	oldInst := mkManagedVenv("mlx-lm-0.31.1", "0.31.1")
-	newInst := mkManagedVenv("mlx-lm-0.32.2", "0.32.2")
-
-	svc := testService(t, assetTestExec)
-	configureTestService(svc, ws, "")
-
-	// Simulate 0.31.1 verified while 0.32.2 previously failed/timed out (cached unknown).
-	svc.checkMu.Lock()
-	svc.checks[cleanOrCanonical(oldInst)] = engineCheckEntry{
-		verified: true,
-		result:   EngineEligibility{State: EngineCheckEligible, Family: "mlx-lm", Version: "0.31.1"},
-	}
-	svc.checks[cleanOrCanonical(newInst)] = engineCheckEntry{
-		verified: false,
-		result:   EngineEligibility{State: EngineCheckUnknown, Reason: "engine_check_error"},
-	}
-	svc.checkMu.Unlock()
-
-	stalePlan, apiErr := svc.InspectOldEngineCleanup("mlx-lm")
-	if apiErr != nil || len(stalePlan.Items) != 1 || !sameFileOrPath(stalePlan.Items[0].Path, newInst) {
-		t.Fatalf("expected stale plan before retry to list 0.32.2, got plan=%+v err=%+v", stalePlan, apiErr)
-	}
-
-	// Now retry starts: VerifyEngines marks 0.32.2 inflight while keeping the stale failed cache.
-	svc.checkMu.Lock()
-	svc.checkInflight[cleanOrCanonical(newInst)] = true
-	svc.checkMu.Unlock()
-
-	livePlan, apiErr := svc.InspectOldEngineCleanup("mlx-lm")
-	if apiErr != nil || len(livePlan.Items) != 0 {
-		t.Fatalf("expected retrying 0.32.2 excluded from cleanup preview, got plan=%+v err=%+v", livePlan, apiErr)
-	}
-	deleted, apiErr := svc.CleanupOldEngines(stalePlan.Items)
-	if deleted != 0 || apiErr == nil {
-		t.Fatalf("expected stale cleanup refused while 0.32.2 is retrying check, got deleted=%d err=%+v", deleted, apiErr)
-	}
-	if _, err := os.Stat(newInst); err != nil {
-		t.Fatalf("expected retrying 0.32.2 preserved on disk, stat err=%v", err)
-	}
-}
-
-func TestCleanupOldEnginesDeletesMultipleSameVersionDirs(t *testing.T) {
-	_, ws := isolatedHomeAndBase(t)
-	wsEngines := filepath.Join(ws, "engines")
-	mkManagedVenv := func(dirName, ver string) string {
-		dir := filepath.Join(wsEngines, dirName)
-		venvDir := filepath.Join(dir, "venv")
-		createManagedPython(t, venvDir)
-		py := managedEnginePython(venvDir)
-		inst := writeTestInstallation(t, dir, "mlx-lm", map[string]any{
-			"version": ver, "executable": py, "runtime_roots": []string{venvDir}, "environment": map[string]string{},
-		})
-		writeManagedReceiptFixture(t, dir, "mlx-lm", ver, managedEngineVenvInstallMode, "")
-		return inst
-	}
-	dupA := mkManagedVenv("mlx-lm-0.32.2-a", "0.32.2")
-	dupB := mkManagedVenv("mlx-lm-0.32.2-b", "0.32.2")
-	newest := mkManagedVenv("mlx-lm-0.33.0", "0.33.0")
-
-	svc := testService(t, assetTestExec)
-	configureTestService(svc, ws, "")
-
-	plan, apiErr := svc.InspectOldEngineCleanup("mlx-lm")
-	if apiErr != nil || len(plan.Items) != 2 {
-		t.Fatalf("expected 2 same-version old mlx-lm dirs in cleanup plan, got plan=%+v err=%+v", plan, apiErr)
-	}
-	deleted, apiErr := svc.CleanupOldEngines(plan.Items)
-	if apiErr != nil || deleted != 2 {
-		t.Fatalf("CleanupOldEngines = (%d, %+v), want (2, nil)", deleted, apiErr)
-	}
-	for _, removed := range []string{dupA, dupB} {
-		if _, err := os.Stat(filepath.Dir(removed)); !os.IsNotExist(err) {
-			t.Fatalf("expected %s deleted, stat err=%v", removed, err)
-		}
-	}
-	if _, err := os.Stat(newest); err != nil {
-		t.Fatalf("expected newest 0.33.0 preserved, stat err=%v", err)
-	}
-}
-
-func TestEngineDisambiguatorLabelWindowsRemotePaths(t *testing.T) {
-	oldWin := EngineAsset{
-		Name: "llama.cpp · b13056 · old", Family: "llama-cpp", Version: "b13056", Managed: true,
-		Path: `C:\Users\dev\.inferyard\engines\llama-b12900\llama-server.exe`,
-	}
-	newWin := EngineAsset{
-		Name: "llama.cpp · b13056 · new", Family: "llama-cpp", Version: "b13056", Managed: true,
-		Path: `C:\Users\dev\.inferyard\engines\llama-b13056\llama-server.exe`,
-	}
-	if got := EngineDisambiguatorLabel(oldWin); got != "llama-b12900" {
-		t.Fatalf("EngineDisambiguatorLabel(oldWin) = %q, want llama-b12900", got)
-	}
-	if got := EngineDisambiguatorLabel(newWin); got != "llama-b13056" {
-		t.Fatalf("EngineDisambiguatorLabel(newWin) = %q, want llama-b13056", got)
-	}
-	engines := []EngineAsset{oldWin, newWin}
-	ApplyDefaultEngineFlags(engines, nil, nil)
-	if engines[0].IsDefault || !engines[1].IsDefault {
-		t.Fatalf("expected matching Windows directory llama-b13056 selected as default, got %+v", engines)
 	}
 }

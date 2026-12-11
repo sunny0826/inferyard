@@ -18,9 +18,6 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if os.Getenv("INFERYARD_TEST_FAKE_UV") == "1" {
-		os.Exit(runFakeUVHelper(os.Args[1:]))
-	}
 	if os.Getenv("MYGO_LOCALE") == "" {
 		_ = os.Setenv("MYGO_LOCALE", l10n.LanguageZhHans)
 	}
@@ -126,7 +123,7 @@ func writeTestFile(t *testing.T, path string, data []byte) {
 	}
 }
 
-func newTestService(t *testing.T, settings core.UserSettings, execFn func(context.Context, string, ...string) (inferyard.Execution, error)) (*core.Service, string) {
+func newTestService(t *testing.T, settings core.UserSettings) (*core.Service, string) {
 	t.Helper()
 	dir := t.TempDir()
 	if settings.WorkspaceRoot == nil {
@@ -139,7 +136,7 @@ func newTestService(t *testing.T, settings core.UserSettings, execFn func(contex
 	}
 	writeTestFile(t, settingsPath, raw)
 	ctx, cancel := context.WithCancel(context.Background())
-	svc, err := core.New(ctx, core.Options{SettingsPath: settingsPath, Execute: execFn})
+	svc, err := core.New(ctx, core.Options{SettingsPath: settingsPath})
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -391,10 +388,7 @@ func reportFixture(t *testing.T) []byte {
 
 func reportFixtureService(t *testing.T) (*core.Service, string) {
 	t.Helper()
-	noCLI := filepath.Join(t.TempDir(), "no-cli")
-	svc, root := newTestService(t, core.UserSettings{InferyardPath: &noCLI}, func(context.Context, string, ...string) (inferyard.Execution, error) {
-		panic("reading a report must not run CLI commands")
-	})
+	svc, root := newTestService(t, core.UserSettings{})
 	dir := filepath.Join(root, "reports", "summary-1")
 	writeTestFile(t, filepath.Join(dir, "studio.json"), reportFixture(t))
 	return svc, dir

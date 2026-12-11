@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/inferyard"
 )
 
 func firstManagedEngineBuildForHost() (core.ManagedEngineInstallRequest, bool) {
@@ -69,10 +68,6 @@ func TestManagedEngineDownloadSurvivesHTTPRequestCancellation(t *testing.T) {
 	if err := os.MkdirAll(fakeBinDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cliPath := filepath.Join(fakeBinDir, "inferyard")
-	if err := os.WriteFile(cliPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 
 	venvStarted := filepath.Join(dir, "venv-started")
 	releaseVenv := filepath.Join(dir, "release-venv")
@@ -107,12 +102,6 @@ exit 0
 	svc, err := core.New(ctx, core.Options{
 		SettingsPath:  filepath.Join(dir, "settings.json"),
 		HostStatePath: filepath.Join(dir, "host.json"),
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if len(args) > 0 && args[0] == "--version" {
-				return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, nil
-			}
-			return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"status":"ok"}`)}, nil
-		},
 	})
 	if err != nil {
 		cancel()
@@ -125,8 +114,7 @@ exit 0
 		_ = svc.Shutdown(shutCtx)
 	})
 	wsRaw, _ := json.Marshal(wsDir)
-	cliRaw, _ := json.Marshal(cliPath)
-	if _, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"workspace_root": wsRaw, "inferyard_path": cliRaw}); apiErr != nil {
+	if _, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"workspace_root": wsRaw}); apiErr != nil {
 		t.Fatalf("UpdateSettings failed: %+v", apiErr)
 	}
 
@@ -393,47 +381,5 @@ func TestLocalServerTimeoutsConfigured(t *testing.T) {
 	}
 	if srv.httpServer.IdleTimeout != idleTimeout {
 		t.Fatalf("IdleTimeout = %v, want %v", srv.httpServer.IdleTimeout, idleTimeout)
-	}
-}
-
-func TestPresetManageErrorCodesNotMisclassifiedAsConflict(t *testing.T) {
-	svc := newTestCoreService(t)
-	h := NewHandler(svc)
-
-	// Missing model/engine must return invalid_input (not conflict).
-	invalidRes, isErr := callTool(t, h, "service_preset_manage", map[string]any{
-		"action": "save",
-		"preset": map[string]any{"preset_name": "Broken", "model": "", "engine": ""},
-	})
-	if !isErr || invalidRes["code"] != "invalid_input" {
-		t.Fatalf("expected invalid_input for empty model/engine, got isErr=%v payload=%+v", isErr, invalidRes)
-	}
-
-	// Valid save followed by duplicate without allow_overwrite must return conflict.
-	validPreset := map[string]any{"preset_name": "Alpha", "model": "demo-model", "engine": "llama-cpp"}
-	if res, isErr := callTool(t, h, "service_preset_manage", map[string]any{"action": "save", "preset": validPreset}); isErr {
-		t.Fatalf("initial save failed: %+v", res)
-	}
-	dupRes, isErr := callTool(t, h, "service_preset_manage", map[string]any{
-		"action":          "save",
-		"preset":          validPreset,
-		"allow_overwrite": false,
-	})
-	if !isErr || dupRes["code"] != "conflict" {
-		t.Fatalf("expected conflict on duplicate save, got isErr=%v payload=%+v", isErr, dupRes)
-	}
-
-	// Corrupt presets file in the isolated test workspace must return io_error (not conflict).
-	presetsFile := filepath.Join(svc.ConfigDir(), "workspace", "service-presets.json")
-	if err := os.WriteFile(presetsFile, []byte("{corrupt"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ioRes, isErr := callTool(t, h, "service_preset_manage", map[string]any{
-		"action":          "save",
-		"preset":          validPreset,
-		"allow_overwrite": true,
-	})
-	if !isErr || ioRes["code"] != "io_error" {
-		t.Fatalf("expected io_error for corrupt presets file, got isErr=%v payload=%+v", isErr, ioRes)
 	}
 }

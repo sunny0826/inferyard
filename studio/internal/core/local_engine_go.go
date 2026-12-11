@@ -54,7 +54,7 @@ func engineExecutionExitError(exitCode int, raw []byte) *ApiError {
 		}
 		return e
 	}
-	return cmp.Or(exitError(inferyard.Execution{ExitCode: exitCode, Stdout: raw}, nil), Err("cli_error"))
+	return cmp.Or(exitError(CommandOutput{ExitCode: exitCode, Stdout: raw}, nil), Err("cli_error"))
 }
 
 func parseDetectLocalEnginesResult(

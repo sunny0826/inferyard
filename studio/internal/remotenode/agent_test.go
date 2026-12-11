@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +28,10 @@ func TestResolveStateDirAndStrictCAVerification(t *testing.T) {
 	gotExplicit, err := ResolveStateDir(explicitDir)
 	if err != nil || gotExplicit != filepath.Clean(explicitDir) {
 		t.Fatalf("ResolveStateDir(explicit) = %q (err=%v), want %q", gotExplicit, err, explicitDir)
+	}
+	relResolved, err := ResolveStateDir(filepath.Join(".", "relative-node-state"))
+	if err != nil || !filepath.IsAbs(relResolved) {
+		t.Fatalf("expected absolute stateDir for relative input, got %q (err=%v)", relResolved, err)
 	}
 
 	// Verify strict CA validation rejects a Hub signed by an unrelated CA.
@@ -246,5 +251,26 @@ func TestReceiptStoreStopServiceVerifiedAndFailClosed(t *testing.T) {
 	}
 	if persisted["status"] != "stopped" || persisted["model_name"] != "TestModel" {
 		t.Fatalf("expected receipt updated preserving existing fields, got %+v", persisted)
+	}
+}
+
+func TestLoadCredentialsIgnoresLegacyPythonExecutable(t *testing.T) {
+	h := startPairedHubHarness(t)
+	cfgPath := filepath.Join(h.stateDir, configFileName)
+	doc, err := readExistingJSONMap(cfgPath)
+	if err != nil {
+		t.Fatalf("read agent_config.json: %v", err)
+	}
+	doc["python_executable"] = "/legacy/nonexistent/python3"
+	if err := writeAtomicPrivateJSON(cfgPath, doc); err != nil {
+		t.Fatalf("write legacy agent_config.json: %v", err)
+	}
+	creds, err := LoadCredentials(h.stateDir)
+	if err != nil || creds.Config.NodeID != h.nodeID {
+		t.Fatalf("LoadCredentials with legacy python_executable = (%+v, %v)", creds, err)
+	}
+	encoded, err := json.Marshal(creds.Config)
+	if err != nil || strings.Contains(string(encoded), "python_executable") {
+		t.Fatalf("AgentConfig must not emit python_executable: %s (err=%v)", string(encoded), err)
 	}
 }

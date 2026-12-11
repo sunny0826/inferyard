@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lightweight checkout development launcher for paired Studio and editable CLI."""
+"""Lightweight checkout development launcher for pure-Go InferYard Studio."""
 
 from __future__ import annotations
 
@@ -30,43 +30,20 @@ ROOT = Path(__file__).resolve().parents[1]
 STATE_DIR_NAME = ".inferyard-dev"
 
 __all__ = [
-    "DevError",
-    "atomic_write_json",
-    "branch_key",
-    "check_legacy_active",
-    "develop",
-    "discover_prod_readonly_assets",
-    "ensure_workspace",
-    "launch_studio",
-    "launcher_lock",
-    "main",
-    "process_identity",
-    "resolve_assets_dir",
-    "resolve_profile",
-    "stop_recorded",
+    "DevError", "atomic_write_json", "branch_key", "check_legacy_active", "develop",
+    "discover_prod_readonly_assets", "ensure_workspace", "launch_studio", "launcher_lock",
+    "main", "process_identity", "resolve_assets_dir", "resolve_profile", "stop_recorded",
     "workspace_ready",
 ]
 
 
 def _run(
-    args: list[str],
-    *,
-    cwd: Path,
-    env: dict[str, str] | None = None,
-    capture: bool = False,
-    timeout: int = 600,
+    args: list[str], *, cwd: Path, env: dict[str, str] | None = None, capture: bool = False, timeout: int = 600
 ) -> subprocess.CompletedProcess[str]:
     try:
         result = subprocess.run(
-            args,
-            cwd=cwd,
-            env=env,
-            check=False,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            capture_output=capture,
-            timeout=timeout,
+            args, cwd=cwd, env=env, check=False, text=True,
+            encoding="utf-8", errors="replace", capture_output=capture, timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DevError(f"Command failed to run: {args[0]}") from exc
@@ -206,20 +183,13 @@ def ensure_macos_bundle(binary: Path, version: str) -> None:
     (binary.parent.parent / "Info.plist").write_bytes(plistlib.dumps(plist))
 
 
-def cli_executable(root: Path) -> Path:
-    venv = root / "cli" / ".venv"
-    if os.name == "nt":
-        return venv / "Scripts" / "inferyard.exe"
-    return venv / "bin" / "inferyard"
-
-
-def sync_cli(root: Path) -> Path:
-    print("Syncing editable CLI environment (cli/.venv)...", flush=True)
-    _run(["uv", "sync", "--frozen"], cwd=root / "cli")
-    cli = cli_executable(root).resolve()
-    if not cli.is_file():
-        raise DevError(f"Expected CLI executable after uv sync: {cli}")
-    return cli
+def _go_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env.setdefault("GOPROXY", "https://goproxy.cn,direct")
+    env["CGO_ENABLED"] = "0"
+    env["GOWORK"] = "off"
+    env["GOFLAGS"] = "-mod=readonly"
+    return env
 
 
 def build_studio_staged(root: Path, state_dir: Path) -> tuple[Path, Path]:
@@ -228,14 +198,9 @@ def build_studio_staged(root: Path, state_dir: Path) -> tuple[Path, Path]:
     final_binary = studio_binary_path(state_dir)
     ensure_macos_bundle(final_binary, studio_version(root))
     staged = final_binary.with_name(f"{final_binary.stem}.next{final_binary.suffix}")
-    env = os.environ.copy()
-    env.setdefault("GOPROXY", "https://goproxy.cn,direct")
-    env["CGO_ENABLED"] = "0"
-    env["GOWORK"] = "off"
-    env["GOFLAGS"] = "-mod=readonly"
     build_time = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     ldflags = f"-X inferyard/studio/internal/core.BuildTime={build_time}"
-    _run(["go", "build", "-ldflags", ldflags, "-o", str(staged), "."], cwd=root / "studio", env=env)
+    _run(["go", "build", "-ldflags", ldflags, "-o", str(staged), "."], cwd=root / "studio", env=_go_env())
     _run([str(staged), "--help"], cwd=root, capture=True, timeout=15)
     return staged.resolve(), final_binary
 
@@ -364,7 +329,7 @@ def workspace_ready(workspace: Path) -> bool:
     return isinstance(data, dict) and data.get("kind") == "community_init.v1"
 
 
-def ensure_workspace(cli: Path, profile: Path) -> Path:
+def ensure_workspace(root: Path, profile: Path) -> Path:
     workspace = profile / "workspace"
     if workspace_ready(workspace):
         return workspace
@@ -372,17 +337,21 @@ def ensure_workspace(cli: Path, profile: Path) -> Path:
         raise DevError(
             f"Development workspace is not initialized: {workspace}; run `mise run dev:rebuild`"
         )
-    _run([str(cli), "init", "--out", str(workspace)], cwd=profile, capture=True)
+    _run(
+        ["go", "run", "./cmd/inferyard", "init", "--out", str(workspace)],
+        cwd=root,
+        env=_go_env(),
+        capture=True,
+    )
     if not workspace_ready(workspace):
-        raise DevError(f"CLI init did not produce a valid workspace: {workspace}")
+        raise DevError(f"Workspace initialization did not produce a valid workspace: {workspace}")
     return workspace
 
 
 def _is_isolated_mode(flag: bool) -> bool:
     if flag:
         return True
-    env_val = os.environ.get("INFERYARD_DEV_ISOLATED", "").strip().lower()
-    return env_val in {"1", "true", "yes"}
+    return os.environ.get("INFERYARD_DEV_ISOLATED", "").strip().lower() in {"1", "true", "yes"}
 
 
 def _print_readonly_assets(ro_models: list[Path], ro_engines: list[Path]) -> None:
@@ -393,12 +362,7 @@ def _print_readonly_assets(ro_models: list[Path], ro_engines: list[Path]) -> Non
 
 
 def develop(
-    root: Path,
-    action: str,
-    *,
-    prepare_only: bool = False,
-    assets_dir: str | None = None,
-    isolated: bool = False,
+    root: Path, action: str, *, prepare_only: bool = False, assets_dir: str | None = None, isolated: bool = False
 ) -> None:
     root = root.resolve()
     state_dir = _safe_subdir(root, STATE_DIR_NAME)
@@ -409,17 +373,15 @@ def develop(
             print("Stopped development Studio." if stopped else "No running development Studio recorded.")
             return
         branch = current_branch(root)
-        cli = sync_cli(root)
         staged_binary, final_binary = build_studio_staged(root, state_dir)
         assets = resolve_assets_dir(root, state_dir, assets_dir)
         ro_models, ro_engines = (
             ([], []) if _is_isolated_mode(isolated) else discover_prod_readonly_assets(assets)
         )
         profile, pointer = resolve_profile(state_dir, branch, rebuild=(action == "rebuild"))
-        workspace = ensure_workspace(cli, profile)
+        workspace = ensure_workspace(root, profile)
         if prepare_only:
             print(f"Prepared development build without launching Studio: {staged_binary}")
-            print(f"CLI: {cli}")
             print(f"Workspace: {workspace}")
             _print_readonly_assets(ro_models, ro_engines)
             return
@@ -428,18 +390,10 @@ def develop(
         binary = final_binary.resolve()
         label = branch_label(branch)
         session = launch_studio(
-            root,
-            state_dir,
-            binary,
-            cli,
-            profile,
-            assets,
-            label,
-            readonly_assets=(ro_models, ro_engines),
+            root, state_dir, binary, profile, assets, label, readonly_assets=(ro_models, ro_engines)
         )
         atomic_write_json(pointer, {"profile_root": str(profile)})
         print(f"Development Studio started (PID {session['pid']}) [{label}]")
-        print(f"CLI: {cli}")
         print(f"Workspace: {workspace}")
         _print_readonly_assets(ro_models, ro_engines)
         print(f"Log: {session['log']}")
@@ -449,18 +403,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", nargs="?", choices=("start", "rebuild", "stop"), default="start")
     parser.add_argument(
-        "--prepare-only",
-        action="store_true",
-        help="Sync CLI, build Studio, and initialize workspace without opening a window",
+        "--prepare-only", action="store_true",
+        help="Build Studio and initialize workspace without opening a window",
     )
     parser.add_argument(
-        "--assets",
-        metavar="DIR",
+        "--assets", metavar="DIR",
         help="Directory for downloaded models and engines instead of the default shared location",
     )
     parser.add_argument(
-        "--isolated",
-        action="store_true",
+        "--isolated", action="store_true",
         help="Do not mount production Studio models and engines read-only",
     )
     args = parser.parse_args(argv)
@@ -472,11 +423,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--isolated cannot be combined with stop")
     try:
         develop(
-            ROOT,
-            args.action,
-            prepare_only=args.prepare_only,
-            assets_dir=args.assets,
-            isolated=args.isolated,
+            ROOT, args.action, prepare_only=args.prepare_only,
+            assets_dir=args.assets, isolated=args.isolated,
         )
     except (DevError, OSError) as exc:
         print(f"Development launcher: {exc}", file=sys.stderr)

@@ -151,7 +151,6 @@ func (s *viewState) boundPathsSection(c *ui.Context) {
 		ui.Text(c, tr(c, "settings.dev_paths.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 		for _, row := range [][2]string{
 			{tr(c, "common.source"), p.Source},
-			{"CLI", p.CLI},
 			{tr(c, "settings.dev_paths.workspace"), p.Workspace},
 			{tr(c, "settings.dev_paths.results"), p.Results},
 			{tr(c, "nav.models"), p.Models},

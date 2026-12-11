@@ -39,7 +39,7 @@ func TestDeleteManagedAssetSingleGGUFFolderAndSiblings(t *testing.T) {
 		}
 		return mockAssetScanExecution(list, nil), nil
 	}))
-	s := testService(t, assetTestExec)
+	s := testService(t)
 	s.mu.Lock()
 	s.settings.WorkspaceRoot = &base
 	s.assets.Parsed = &inferyard.AssetScan{Definition: inferyard.AssetScanDefinition, Models: models, Engines: []inferyard.ScannedEngine{}}
@@ -62,7 +62,7 @@ func TestDeleteManagedAssetRefusesBusyWorkspaceAndSafetyViolations(t *testing.T)
 	mustWriteFile(t, safeGGUF, []byte("gguf"), 0o644)
 	mustWriteFile(t, filepath.Join(evidenceDir, "manifest.json"), []byte("{}"), 0o644)
 
-	s := testService(t, assetTestExec)
+	s := testService(t)
 	s.mu.Lock()
 	s.settings.WorkspaceRoot = &base
 	s.assets.Parsed = &inferyard.AssetScan{
@@ -141,7 +141,7 @@ func TestDeleteManagedAssetInternalAndEscapingSymlinks(t *testing.T) {
 		}
 		return mockAssetScanExecution(nil, engines), nil
 	}))
-	s := testService(t, assetTestExec)
+	s := testService(t)
 	s.mu.Lock()
 	s.settings.WorkspaceRoot, s.settings.ExtraModelsRoots = &ws, []string{modelsRoot}
 	s.mu.Unlock()

@@ -15,15 +15,12 @@ import (
 
 func newNoCLIW2bService(t *testing.T, ws string) (*Service, context.CancelFunc) {
 	t.Helper()
-	missingCLI := filepath.Join(t.TempDir(), "missing-inferyard")
+	t.Setenv("PATH", t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	s, err := New(ctx, Options{
 		SettingsPath:  filepath.Join(t.TempDir(), "settings.json"),
 		HostStatePath: filepath.Join(t.TempDir(), "host.json"),
-		Execute: func(_ context.Context, bin string, _ ...string) (inferyard.Execution, error) {
-			panic("unexpected CLI execution in pure-Go W2b path: " + bin)
-		},
 	})
 	must(t, err)
 	t.Cleanup(func() {
@@ -32,11 +29,10 @@ func newNoCLIW2bService(t *testing.T, ws string) (*Service, context.CancelFunc) 
 		_ = s.ShutdownWithOptions(shutCtx, true)
 	})
 	s.mu.Lock()
-	s.settings.InferyardPath = ptr(missingCLI)
 	s.settings.WorkspaceRoot = ptr(ws)
 	s.mu.Unlock()
-	if p := s.probe(s.userSettings()); p.Status != "not_found" {
-		t.Fatalf("expected not_found CLI probe, got %+v", p)
+	if p := s.Readiness().CLI; p.Status != "ok" || p.Source != "builtin" {
+		t.Fatalf("expected builtin ok CLI probe, got %+v", p)
 	}
 	return s, cancel
 }

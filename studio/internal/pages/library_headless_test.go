@@ -51,8 +51,7 @@ func newLibraryDownloadService(t *testing.T) (*core.Service, string, *sync.Mutex
 			t.Fatal(err)
 		}
 	}
-	cliPath := os.Args[0]
-	settings := core.UserSettings{WorkspaceRoot: &dir, InferyardPath: &cliPath}
+	settings := core.UserSettings{WorkspaceRoot: &dir}
 	raw, err := json.Marshal(settings)
 	if err != nil {
 		t.Fatal(err)
@@ -111,15 +110,8 @@ func newLibraryDownloadService(t *testing.T) (*core.Service, string, *sync.Mutex
 			"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		}, nil
 	}))
-	execFn := func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if len(args) > 0 && args[0] == "--version" {
-			return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, nil
-		}
-		return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"command":"ok","status":"complete","completeness":"complete","run_id":null,"evidence_dir":null,"limitations":[],"details":{}}`)}, nil
-	}
 	svc, err := core.New(t.Context(), core.Options{
 		SettingsPath: filepath.Join(dir, "settings.json"),
-		Execute:      execFn,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -138,13 +130,9 @@ func TestLibraryHeadlessExtraRootsIneligibleEngineAndUpdates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	noCLI := filepath.Join(t.TempDir(), "no-cli")
 	svc, _ := newTestService(t, core.UserSettings{
 		WorkspaceRoot:    &dir,
-		InferyardPath:    &noCLI,
 		ExtraModelsRoots: []string{extraRoot},
-	}, func(_ context.Context, _ string, _ ...string) (inferyard.Execution, error) {
-		return inferyard.Execution{ExitCode: 1}, nil
 	})
 
 	const llamaName, brokenName = "llama.cpp · llama-server", "vLLM · local"

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/inferyard"
 )
 
 type Env struct {
@@ -23,7 +22,6 @@ type Env struct {
 	Settings    string
 	CLIPath     string
 	HostLockDir string
-	Recorder    *Recorder
 	Options     core.Options
 }
 
@@ -139,17 +137,9 @@ func NewEnv(t *testing.T, cliPath string) *Env {
 		CLIPath:     cliPath,
 		HostLockDir: hostRoot,
 	}
-	real := func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		return (inferyard.Client{
-			Path: path,
-			Env:  []string{"INFERYARD_HOST_LOCK_DIR=" + hostRoot},
-		}).Exec(ctx, args...)
-	}
-	env.Recorder = NewRecorder(t, filepath.Join(root, "transcript"), real)
 	env.Options = core.Options{
 		SettingsPath:       env.Settings,
 		HostStatePath:      filepath.Join(hostRoot, "host-state.json"),
-		Execute:            env.Recorder.Exec,
 		EngineStartTimeout: 30 * time.Second,
 	}
 	return env

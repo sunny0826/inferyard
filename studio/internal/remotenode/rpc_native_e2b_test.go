@@ -19,7 +19,7 @@ import (
 )
 
 func TestNativeAssetDeleteAndWorkspaceCleanWithoutBridge(t *testing.T) {
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 	ws := filepath.Join(h.stateDir, "workspace")
 	modelsDir := filepath.Join(ws, "models")
 	enginesDir := filepath.Join(ws, "engines")
@@ -209,7 +209,7 @@ func TestNativeDownloadStartListCancelAndWorkspaceGuardWithoutBridge(t *testing.
 	}))
 	defer srv.Close()
 
-	h, agent, peer := startNativeAgentForTest(t, "")
+	h, agent, peer := startNativeAgentForTest(t)
 	agent.downloads.httpClient = newMockProvisioningClient(t, srv)
 
 	// 1. Initial download.list returns empty slice.

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/inferyard"
 )
 
 func newTestCoreService(t *testing.T) *core.Service {
@@ -28,12 +27,6 @@ func newTestCoreService(t *testing.T) *core.Service {
 	svc, err := core.New(ctx, core.Options{
 		SettingsPath:  filepath.Join(dir, "settings.json"),
 		HostStatePath: filepath.Join(dir, "host.json"),
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if len(args) > 0 && args[0] == "--version" {
-				return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, nil
-			}
-			return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"status":"ok"}`)}, nil
-		},
 	})
 	if err != nil {
 		cancel()

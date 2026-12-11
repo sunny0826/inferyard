@@ -5,29 +5,23 @@ import (
 	"encoding/json"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
-	"inferyard/studio/internal/inferyard"
-	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 )
 
-func newPolystrataTestEnv(t *testing.T, exec Executor, execStream func(context.Context, func(string), string, ...string) (inferyard.Execution, error)) (*Service, string, string, string) {
+func newPolystrataTestEnv(t *testing.T) (*Service, string, string, string) {
 	t.Helper()
 	_, base := isolatedHomeAndBase(t)
 	ws := filepath.Join(base, "ws")
 	modelsRoot := filepath.Join(ws, "models")
 	dataDir := filepath.Join(modelsRoot, "polystrata-data")
 	mustMkdir(t, ws, modelsRoot)
-	if exec == nil {
-		exec = assetTestExec
-	}
 	s := newTestService(t, Options{
 		SettingsPath: filepath.Join(base, "settings.json"), HostStatePath: filepath.Join(base, "host.json"),
-		Execute: exec, ExecStream: execStream,
 	})
-	configureTestService(s, ws, os.Args[0])
+	configureTestService(s, ws)
 	return s, base, ws, dataDir
 }
 
@@ -104,7 +98,7 @@ func TestPolystrataModelAcquireAutoChainsEngineAndSupportsRetry(t *testing.T) {
 			"installation_path": opts.InstallationPath, "model_config_path": cfgPath, "log_path": logPath,
 		}, nil
 	}))
-	s, _, _, dd := newPolystrataTestEnv(t, nil, nil)
+	s, _, _, dd := newPolystrataTestEnv(t)
 	dataDir = dd
 
 	firstTask, apiErr := s.CreatePolystrataModelAcquire(PolystrataModelRequest{
@@ -155,7 +149,7 @@ func TestPolystrataHIPDoesNotAutoFillMismatchedPrebuilt(t *testing.T) {
 		mu.Unlock()
 		return nil, provisioning.NewPrepError("polystrata_preflight_blocked", 2, nil)
 	}))
-	s, _, _, _ := newPolystrataTestEnv(t, nil, nil)
+	s, _, _, _ := newPolystrataTestEnv(t)
 
 	if _, apiErr := s.CreatePolystrataSetup(PolystrataSetupRequest{EngineOnly: true, Backend: "hip"}); apiErr == nil || apiErr.Code != "engine_update_manual_required" {
 		t.Fatalf("expected hip engine-only without explicit prebuilt to require manual selection, got %+v", apiErr)
@@ -206,7 +200,7 @@ func TestPolystrataAMDHostWithEmptyBackendFallsBackToHIP(t *testing.T) {
 		mu.Unlock()
 		return nil, provisioning.NewPrepError("polystrata_preflight_blocked", 2, nil)
 	}))
-	s, _, _, _ := newPolystrataTestEnv(t, nil, nil)
+	s, _, _, _ := newPolystrataTestEnv(t)
 	s.mu.Lock()
 	s.device.Snapshot = json.RawMessage(`{"starter_recommendation":{"definition":"starter-recommendation.v1","status":"blocked","reason":"multiple_model_roots_unselected"},"hardware":{"platform":"Linux","gpu":{"status":"observed","source":"sysfs_drm","devices":[{"vendor":"amd","name":"Radeon RX 7900 XTX"}]}}}`)
 	s.mu.Unlock()
@@ -246,7 +240,7 @@ func TestPolystrataMutualExclusionFollowUpConflictAndFailureVisibility(t *testin
 		<-releaseModel
 		return nil, provisioning.NewPrepError("polystrata_setup_failed", 2, nil)
 	}))
-	s, _, _, dataDir = newPolystrataTestEnv(t, nil, nil)
+	s, _, _, dataDir = newPolystrataTestEnv(t)
 
 	t1, apiErr := s.CreatePolystrataModelAcquire(PolystrataModelRequest{Family: "qwen", Model: "Q2_0"})
 	if apiErr != nil || t1.Kind != "polystrata" || t1.RequestedSourceUrl != "polystrata://qwen/Q2_0" {

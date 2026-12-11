@@ -100,14 +100,21 @@ func waitManagedServiceStopped(t *testing.T, service *core.Service, serviceID st
 	t.Fatalf("managed service %s did not stop in time: state=%+v active=%+v", serviceID, st, service.ManagedServices())
 }
 
-func countServePrepare(recorder *Recorder) int {
-	n := 0
-	for _, rec := range recorder.Records() {
-		if len(rec.Argv) >= 3 && rec.Argv[1] == "serve" && rec.Argv[2] == "prepare" {
-			n++
+func splitLines(data []byte) [][]byte {
+	var lines [][]byte
+	start := 0
+	for i, b := range data {
+		if b == '\n' {
+			if i > start {
+				lines = append(lines, data[start:i])
+			}
+			start = i + 1
 		}
 	}
-	return n
+	if start < len(data) {
+		lines = append(lines, data[start:])
+	}
+	return lines
 }
 
 type servePlanCacheMark struct {

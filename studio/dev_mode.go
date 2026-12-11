@@ -72,7 +72,6 @@ func registerDevelopment(flags *flag.FlagSet, o *startupOptions) {
 	flags.StringVar(&o.devAssets, "dev-assets", "", "Shared development assets directory for models and engines")
 	flags.Var(multiStringFlag{target: &o.devROModels}, "dev-ro-models", "Read-only model root directory shared into development mode (repeatable)")
 	flags.Var(multiStringFlag{target: &o.devROEngines}, "dev-ro-engines", "Read-only engine root directory shared into development mode (repeatable)")
-	flags.StringVar(&o.devCLI, "dev-cli", "", "Path to the checkout inferyard CLI executable")
 	flags.StringVar(&o.devLabel, "dev-label", "", "Development label shown in window title and sidebar")
 	flags.StringVar(&o.devStatus, "dev-status", "", "Status JSON path for launcher readiness and shutdown handoff")
 }
@@ -141,10 +140,6 @@ func developmentBindings(o startupOptions) (*core.BoundPaths, mygo.WindowStateSt
 	if err != nil {
 		return nil, nil, devStatusReporter{}, fmt.Errorf("invalid --dev-assets: %w", err)
 	}
-	cli, err := resolveDevPath(o.devCLI, false)
-	if err != nil {
-		return nil, nil, devStatusReporter{}, fmt.Errorf("invalid --dev-cli: %w", err)
-	}
 	statusPath, err := resolveDevStatusPath(o.devStatus)
 	if err != nil {
 		return nil, nil, devStatusReporter{}, err
@@ -164,7 +159,7 @@ func developmentBindings(o startupOptions) (*core.BoundPaths, mygo.WindowStateSt
 		label = "dev"
 	}
 	paths := &core.BoundPaths{
-		CLI: cli, Workspace: workspace, Results: filepath.Join(workspace, "results"),
+		Workspace: workspace, Results: filepath.Join(workspace, "results"),
 		Models: models, Engines: engines, ReadOnlyModels: roModels, ReadOnlyEngines: roEngines,
 		Settings: filepath.Join(profile, "settings.json"), Source: l10n.TRf("dev.source", "label", label),
 		WindowTitle: l10n.TRf("app.title.dev", "label", label), SourceLabel: label,

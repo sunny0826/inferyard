@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -81,22 +80,13 @@ func writeReportIndexFixture(t *testing.T, root, reportID string, idx *core.Repo
 }
 
 func TestReportsHeadlessBatchOverviewNavigationAndCreateFromHistory(t *testing.T) {
-	cliPath := os.Args[0]
 	batchIdx := buildSevenRunBatchIndex(t)
 	for i := range batchIdx.Runs {
 		if tp := batchIdx.Runs[i].Dashboard.Throughput; tp != nil && tp.DecodeTokensPerSecond == nil && tp.DecodeTokensPerSecondReason == nil {
 			tp.DecodeTokensPerSecondReason = ptr("decode_speed_unavailable")
 		}
 	}
-	svc, root := newTestService(t, core.UserSettings{InferyardPath: &cliPath}, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if len(args) > 0 && args[0] == "--version" {
-			return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, nil
-		}
-		if len(args) > 0 && args[0] == "report" {
-			t.Fatalf("unexpected CLI report invocation; CreateReport should run pure Go")
-		}
-		return inferyard.Execution{ExitCode: 0}, nil
-	})
+	svc, root := newTestService(t, core.UserSettings{})
 	writeReportIndexFixture(t, root, "compare-report", batchIdx)
 	_, reports, apiErr := svc.Reports()
 	if apiErr != nil || len(reports) != 1 {
@@ -218,10 +208,7 @@ func TestReportsHeadlessBatchOverviewNavigationAndCreateFromHistory(t *testing.T
 }
 
 func TestReportsHeadlessPaginationBrokenRetryAndPelicanSVG(t *testing.T) {
-	noCLI := filepath.Join(t.TempDir(), "no-cli")
-	svc, root := newTestService(t, core.UserSettings{InferyardPath: &noCLI}, func(context.Context, string, ...string) (inferyard.Execution, error) {
-		panic("reading a report must not run CLI commands")
-	})
+	svc, root := newTestService(t, core.UserSettings{})
 	longIdx, err := inferyard.ParseStudioReport(reportFixture(t))
 	if err != nil {
 		t.Fatal(err)

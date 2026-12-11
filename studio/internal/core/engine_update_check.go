@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"inferyard/studio/internal/core/version"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"net/http"
 	"os"
@@ -41,7 +40,7 @@ type EngineUpdateOptions struct {
 	DisableBackgroundCheck bool
 	AllowInsecureHTTP      bool
 	Now                    func() time.Time
-	ExecUpgrade            func(ctx context.Context, name string, args ...string) (inferyard.Execution, error)
+	ExecUpgrade            func(ctx context.Context, name string, args ...string) (CommandOutput, error)
 }
 
 type EngineUpdatesStatus struct {

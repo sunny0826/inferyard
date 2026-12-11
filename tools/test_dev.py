@@ -312,5 +312,91 @@ class DevProdReadOnlyAssetsTests(unittest.TestCase):
             dev.main(["stop", "--isolated"])
 
 
+class DevPureGoLauncherTests(unittest.TestCase):
+    def test_ensure_workspace_initializes_with_go_cli_without_uv(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            profile = root / "profile"
+            profile.mkdir()
+
+            def fake_run(args: list[str], *, cwd: Path, env: dict[str, str] | None = None, **_: object):
+                self.assertEqual(args[:5], ["go", "run", "./cmd/inferyard", "init", "--out"])
+                self.assertEqual(cwd, root)
+                assert env is not None
+                self.assertEqual(env["CGO_ENABLED"], "0")
+                self.assertEqual(env["GOWORK"], "off")
+                self.assertEqual(env["GOFLAGS"], "-mod=readonly")
+                ws = Path(args[5])
+                ws.mkdir(parents=True, exist_ok=True)
+                (ws / "preparation.json").write_text(
+                    json.dumps({"kind": "community_init.v1", "schema_version": 3}),
+                    encoding="utf-8",
+                )
+
+            with patch.object(dev, "_run", side_effect=fake_run) as run_mock:
+                workspace = dev.ensure_workspace(root, profile)
+                self.assertEqual(workspace, profile / "workspace")
+                run_mock.assert_called_once()
+                # Second call short-circuits when preparation.json is already present.
+                self.assertEqual(dev.ensure_workspace(root, profile), workspace)
+                run_mock.assert_called_once()
+
+    def test_launch_studio_omits_dev_cli_flag_and_session_cli_field(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            state = root / ".inferyard-dev"
+            state.mkdir()
+            binary = state / "inferyard-studio"
+            binary.write_text("", encoding="utf-8")
+            profile = state / "profile"
+            assets = state / "assets"
+            ro_model = root / "prod-models"
+            ro_engine = root / "prod-engines"
+            for d in (profile, assets, ro_model, ro_engine):
+                d.mkdir(parents=True)
+
+            captured_args: list[str] = []
+
+            class FakeProc:
+                pid = 7777
+
+                def poll(self) -> int | None:
+                    return None
+
+            def fake_popen(args: list[str], **_: object) -> FakeProc:
+                captured_args.extend(args)
+                status_file = Path(args[args.index("--dev-status") + 1])
+                status_file.write_text(json.dumps({"state": "ready", "pid": 7777}), encoding="utf-8")
+                return FakeProc()
+
+            with (
+                patch.object(dev_process.subprocess, "Popen", side_effect=fake_popen),
+                patch.object(
+                    dev_process,
+                    "process_identity",
+                    return_value=(dev_process.normalize_exe_path(str(binary)), "start-7777"),
+                ),
+            ):
+                record = dev_process.launch_studio(
+                    root, state, binary, profile, assets, "feat-pure-go",
+                    readonly_assets=([ro_model], [ro_engine]),
+                    ready_timeout=2.0,
+                )
+
+            self.assertEqual(captured_args[0], str(binary))
+            self.assertIn("--dev-profile", captured_args)
+            self.assertIn("--dev-assets", captured_args)
+            self.assertIn("--dev-ro-models", captured_args)
+            self.assertIn("--dev-ro-engines", captured_args)
+            self.assertIn("--dev-label", captured_args)
+            self.assertIn("--dev-status", captured_args)
+            for arg in captured_args:
+                self.assertNotIn("dev-cli", arg)
+            self.assertNotIn("cli", record)
+            session = json.loads((state / "session.json").read_text(encoding="utf-8"))
+            self.assertNotIn("cli", session)
+            self.assertEqual(session["state"], "ready")
+
+
 if __name__ == "__main__":
     unittest.main()

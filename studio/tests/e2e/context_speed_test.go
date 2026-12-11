@@ -145,8 +145,7 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		t.Skip("context-speed community candidate requires darwin/arm64 or windows/x64")
 	}
-	cli := ResolveCLI(t)
-	env := NewEnv(t, cli)
+	env := NewEnv(t, "")
 
 	if err := os.MkdirAll(env.Models, 0o700); err != nil {
 		t.Fatal(err)
@@ -166,7 +165,7 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 	}
 
 	service := newTestService(t, env, 30*time.Second, false)
-	updateSettings(t, service, map[string]any{"inferyard_path": cli, "workspace_root": env.Workspace})
+	updateSettings(t, service, map[string]any{"workspace_root": env.Workspace})
 	_ = service.RefreshAssets()
 	modelName, engineName := discoverFakeAssets(t, service, func(m core.ModelAsset) bool {
 		return m.Name == "fake-speed-262k.gguf"
@@ -174,8 +173,9 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 	waitUntil(t, 30*time.Second, 25*time.Millisecond, "device and registry idle", func() bool {
 		return !service.Device().Refreshing && !service.Registry().Refreshing
 	})
-	_ = service.Settings()
-	beforeSeq := len(env.Recorder.Records())
+	if st := service.Settings(); st.Effective.InferyardStatus != "ok" {
+		t.Fatalf("expected builtin InferyardStatus ok, got %+v", st.Effective)
+	}
 
 	started, apiErr := service.StartContextSpeed(core.StartContextSpeedRequest{
 		Model: modelName, Engine: engineName, Context: 65536,
@@ -185,13 +185,13 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 	}
 
 	var opsDir string
-	waitUntil(t, 45*time.Second, 50*time.Millisecond, "context-speed queued/running; stderr="+lastStderr(env.Recorder), func() bool {
+	waitUntil(t, 45*time.Second, 50*time.Millisecond, "context-speed queued/running", func() bool {
 		for _, task := range service.RunTasks() {
 			if task.TaskId != started.TaskId {
 				continue
 			}
 			if task.State == "failed" {
-				t.Fatalf("context-speed task failed during setup: %+v (stderr: %s)", task.Error, lastStderr(env.Recorder))
+				t.Fatalf("context-speed task failed during setup: err=%+v exit=%+v", task.Error, task.Exit)
 			}
 			if task.ContextSpeed != nil {
 				opsDir = task.ContextSpeed.Operations
@@ -205,20 +205,6 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 	})
 	_, _ = service.CancelRun(started.TaskId)
 
-	var unexpectedCLICmds []string
-	for _, rec := range env.Recorder.Records()[beforeSeq:] {
-		if len(rec.Argv) < 2 {
-			continue
-		}
-		cmd := strings.Join(rec.Argv[1:min(len(rec.Argv), 3)], " ")
-		if strings.HasPrefix(cmd, "--version") {
-			continue
-		}
-		unexpectedCLICmds = append(unexpectedCLICmds, cmd)
-	}
-	if len(unexpectedCLICmds) != 0 {
-		t.Fatalf("expected 0 CLI subprocess calls during pure-Go context-speed prep, got %v", unexpectedCLICmds)
-	}
 	for _, rel := range []string{
 		filepath.Join("candidates", "selected", "candidate.toml"),
 		filepath.Join("bound", "selected", "config.toml"),

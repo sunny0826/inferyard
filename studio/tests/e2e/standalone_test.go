@@ -187,8 +187,7 @@ func setupWindowsCommunityFake(t *testing.T, workspace string) {
 
 func TestStandaloneServeLifecycle(t *testing.T) {
 	allowParallel(t)
-	cli := ResolveCLI(t)
-	env := NewEnv(t, cli)
+	env := NewEnv(t, "")
 	ctx := context.Background()
 
 	assets := writeFakeAssets(t)
@@ -202,10 +201,10 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 	}
 
 	service := newTestService(t, env, 30*time.Second, false)
-	updateSettings(t, service, map[string]any{"inferyard_path": cli, "workspace_root": env.Workspace})
+	updateSettings(t, service, map[string]any{"workspace_root": env.Workspace})
 	_ = service.RefreshAssets()
 	if !service.ServeSupported(ctx) {
-		t.Fatalf("expected synced CLI to support standalone serve")
+		t.Fatalf("expected built-in Studio core to support standalone serve")
 	}
 	modelName, engineName := discoverFakeAssets(t, service, func(m core.ModelAsset) bool {
 		return strings.HasSuffix(m.Name, ".gguf")
@@ -263,9 +262,6 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 		t.Fatalf("expected owner file removed after stop, err=%v", err)
 	}
 
-	if got := countServePrepare(env.Recorder); got != 0 {
-		t.Fatalf("expected 0 serve prepare CLI subprocess calls in pure-Go Studio, got %d", got)
-	}
 	planMark := markCachedServePlan(t, env.Workspace)
 	if _, apiErr := service.StartStandalone(ctx, core.StandaloneStartRequest{
 		Model: modelName, Engine: engineName, ContextSize: wantCtx,
@@ -274,9 +270,6 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 	}
 	waitEngineRunning(t, service, 30*time.Second)
 	assertServePlanReused(t, env.Workspace, planMark)
-	if got := countServePrepare(env.Recorder); got != 0 {
-		t.Fatalf("expected 0 serve prepare CLI subprocess calls on reuse, got %d", got)
-	}
 	if _, stopErr := service.StopEngine(); stopErr != nil {
 		t.Fatalf("2nd StopEngine failed: %+v", stopErr)
 	}

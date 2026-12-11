@@ -9,7 +9,6 @@ import (
 
 func TestEnvironmentStripNonBlockingAndInlineConfig(t *testing.T) {
 	s := readyState("overview")
-	s.ready.CLI = core.InferyardProbe{Status: "not_found"}
 	s.ready.Workspace.Initialized = false
 	s.ready.Results.Exists = false
 	s.ready.Models.Exists = false
@@ -22,8 +21,7 @@ func TestEnvironmentStripNonBlockingAndInlineConfig(t *testing.T) {
 		Cancelable:    true,
 		Steps: []core.SetupStep{
 			{ID: core.StepDirectories, Status: core.StepDone},
-			{ID: core.StepCLI, Status: core.StepRunning, Detail: "正在下载 uv", Progress: &prog},
-			{ID: core.StepWorkspace, Status: core.StepPending},
+			{ID: core.StepWorkspace, Status: core.StepRunning, Detail: "正在初始化工作区", Progress: &prog},
 			{ID: core.StepDeviceScan, Status: core.StepPending},
 		},
 	}
@@ -32,9 +30,8 @@ func TestEnvironmentStripNonBlockingAndInlineConfig(t *testing.T) {
 	tt.Frame()
 	// Strip shows step progress AND overview page remains visible underneath (non-blocking).
 	requireTexts(t, tt,
-		l10n.TRf("env.strip.running_title", "current", 2, "total", 4),
+		l10n.TRf("env.strip.running_title", "current", 2, "total", 3),
 		l10n.TR("env.step.directories"),
-		l10n.TR("env.step.cli"),
 		l10n.TR("env.step.workspace"),
 		l10n.TR("env.step.device_scan"),
 		l10n.TR("common.cancel"),
@@ -55,7 +52,7 @@ func TestEnvironmentStripNonBlockingAndInlineConfig(t *testing.T) {
 	// Services page is also non-blocking when environment is missing.
 	s.selected = "services"
 	tt.Frame()
-	requireTexts(t, tt, l10n.TR("services.section.managed"), l10n.TR("env.step.cli"))
+	requireTexts(t, tt, l10n.TR("services.section.managed"), l10n.TR("env.step.workspace"))
 
 	// Settings page hides duplicate inline config form while keeping status strip.
 	s.selected = "settings"
@@ -89,20 +86,19 @@ func TestEnvironmentStripNonBlockingAndInlineConfig(t *testing.T) {
 	}
 }
 
-func TestEnvironmentStripFailedAndBoundBlockedStates(t *testing.T) {
+func TestEnvironmentStripFailedAndCancelledStates(t *testing.T) {
 	s := readyState("overview")
-	s.ready.CLI = core.InferyardProbe{Status: "outdated", Version: ptr("0.0.12")}
+	s.ready.Workspace.Initialized = false
 	s.envState = core.EnvironmentState{
 		Seq:           2,
 		Phase:         core.EnvPhaseFailed,
 		TargetVersion: "0.0.40",
 		Steps: []core.SetupStep{
 			{ID: core.StepDirectories, Status: core.StepDone},
-			{ID: core.StepCLI, Status: core.StepFailed, Error: &core.ApiError{Code: "cli_upgrade_failed", Message: "upgrade failed", Details: map[string]any{"log_tail": "timeout downloading wheel"}}},
-			{ID: core.StepWorkspace, Status: core.StepDone},
+			{ID: core.StepWorkspace, Status: core.StepFailed, Error: &core.ApiError{Code: "output_exists", Message: "init failed", Details: map[string]any{"log_tail": "workspace dir not empty"}}},
 			{ID: core.StepDeviceScan, Status: core.StepPending},
 		},
-		Error: &core.ApiError{Code: "cli_upgrade_failed", Message: "upgrade failed", Details: map[string]any{"log_tail": "timeout downloading wheel"}},
+		Error: &core.ApiError{Code: "output_exists", Message: "init failed", Details: map[string]any{"log_tail": "workspace dir not empty"}},
 	}
 	tt := testUI(s.view, 1200, 900)
 	tt.Frame()
@@ -111,23 +107,21 @@ func TestEnvironmentStripFailedAndBoundBlockedStates(t *testing.T) {
 		l10n.TR("common.retry"),
 		l10n.TR("services.exited.log_tail"),
 		l10n.TR("common.error.details"),
-		"timeout downloading wheel",
+		"workspace dir not empty",
 	)
 	click(t, tt, l10n.TR("common.error.details"))
 	tt.Frame()
-	requireTexts(t, tt, "cli_upgrade_failed")
+	requireTexts(t, tt, "output_exists")
 
 	s.envState = core.EnvironmentState{
 		Seq:   3,
-		Phase: core.EnvPhaseBoundBlocked,
+		Phase: core.EnvPhaseCancelled,
 		Steps: []core.SetupStep{
 			{ID: core.StepDirectories, Status: core.StepDone},
-			{ID: core.StepCLI, Status: core.StepFailed},
-			{ID: core.StepWorkspace, Status: core.StepDone},
+			{ID: core.StepWorkspace, Status: core.StepPending},
 			{ID: core.StepDeviceScan, Status: core.StepPending},
 		},
-		Error: &core.ApiError{Code: "cli_outdated", Message: "outdated"},
 	}
 	tt.Frame()
-	requireTexts(t, tt, l10n.TR("env.strip.bound_title"), l10n.TR("env.bound.notice"), l10n.TR("env.action.recheck"))
+	requireTexts(t, tt, l10n.TR("env.strip.cancelled_title"), l10n.TR("env.action.resume_setup"))
 }

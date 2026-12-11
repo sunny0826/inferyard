@@ -20,7 +20,7 @@ import (
 
 func TestNativeE2CWorkspaceSetPureGo(t *testing.T) {
 	t.Setenv("PATH", "")
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 
 	// 1. Switch workspace to a brand-new directory with zero Python available.
 	newWS := filepath.Join(t.TempDir(), "ws-pure-go")
@@ -115,9 +115,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 	writeMinimalGGUF(t, modelFile)
 
 	agent1, err := NewAgent(AgentOptions{
-		StateDir:         h.stateDir,
-		InitialBackoff:   20 * time.Millisecond,
-		PythonExecutable: repoPy,
+		StateDir:       h.stateDir,
+		InitialBackoff: 20 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("NewAgent 1: %v", err)
@@ -198,7 +197,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 	}
 
 	// Start agent2 on the same stateDir, verify adoption, and stop cleanly via service.stop.
-	_, agent2, peer2 := startNativeAgentForTestOnHarness(t, h, repoPy)
+	_, agent2, peer2 := startNativeAgentForTestOnHarness(t, h)
 	adopted := agent2.AdoptedServices()
 	if len(adopted) != 1 || adopted[0].ServiceID != "svc-e2c-live" || adopted[0].PID != liveRec.PID {
 		t.Fatalf("expected agent2 to adopt surviving service, got %+v", adopted)
@@ -218,40 +217,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 	}
 }
 
-func startNativeAgentForTestOnHarness(t *testing.T, h *pairedHubHarness, pythonExe string) (*pairedHubHarness, *Agent, remote.ControlV2Peer) {
-	t.Helper()
-	agent, err := NewAgent(AgentOptions{
-		StateDir:         h.stateDir,
-		InitialBackoff:   20 * time.Millisecond,
-		PythonExecutable: pythonExe,
-	})
-	if err != nil {
-		t.Fatalf("NewAgent: %v", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = agent.Run(ctx)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-	waitHubEvent(t, h.events, remote.HubEventPeerConnected)
-	peer, ok := h.hub.Peer(h.nodeID)
-	if !ok {
-		t.Fatal("expected connected Control v2 peer")
-	}
-	return h, agent, peer.(remote.ControlV2Peer)
-}
-
 func TestNativeE2CJobsPureGoReadsStartCancelAndReportExport(t *testing.T) {
-	repoPy := findRepoPython(t)
-	if repoPy == "" {
-		t.Skip("repo python not found")
-	}
-	h, _, peer := startNativeAgentForTest(t, repoPy)
+	h, _, peer := startNativeAgentForTest(t)
 
 	// 1. Seed a finished job + context_speed_result.json and verify job.list, job.progress, job.speed_result.
 	doneJobDir := filepath.Join(h.stateDir, "jobs", "job-speed-1")

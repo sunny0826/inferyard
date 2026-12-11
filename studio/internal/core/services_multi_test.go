@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"inferyard/studio/internal/core/proctree"
-	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
 	"testing"
@@ -133,15 +132,7 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 
 	settingsPath := filepath.Join(t.TempDir(), "settings.json")
 	mustWriteJSON(t, settingsPath, UserSettings{WorkspaceRoot: &workspace}, 0o600)
-	s2, newErr := New(context.Background(), Options{
-		SettingsPath: settingsPath,
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if out, ok := cliVersionReply(args); ok {
-				return out, nil
-			}
-			return inferyard.Execution{}, errors.New("unexpected CLI call")
-		},
-	})
+	s2, newErr := New(context.Background(), Options{SettingsPath: settingsPath})
 	must(t, newErr)
 	t.Cleanup(func() {
 		c, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)

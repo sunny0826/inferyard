@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
 	"os"
@@ -10,12 +9,8 @@ import (
 	"testing"
 )
 
-func noopExec(context.Context, string, ...string) (inferyard.Execution, error) {
-	return inferyard.Execution{}, nil
-}
-
 func TestRegistryScanIncompleteSeparatesUnknownFromEmpty(t *testing.T) {
-	s := testService(t, noopExec)
+	s := testService(t)
 	local := func(assets AssetsState) bool {
 		s.mu.Lock()
 		s.assets, s.device = assets, DeviceResponse{}
@@ -37,8 +32,8 @@ func TestRegistryScanIncompleteSeparatesUnknownFromEmpty(t *testing.T) {
 }
 
 func TestRegistryDownloadBackfillSkipsSecondarySplitGGUFShards(t *testing.T) {
-	s, ws := testService(t, noopExec), t.TempDir()
-	configureTestService(s, ws, "")
+	s, ws := testService(t), t.TempDir()
+	configureTestService(s, ws)
 	outDir := filepath.Join(ws, "models", "qwen4-35b-a3b-ud-q6kxl")
 	shard1 := filepath.Join(outDir, "Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf")
 	mustWriteFile(t, shard1, []byte("12345"), 0o644)
@@ -63,7 +58,7 @@ func TestRegistryDownloadBackfillSkipsSecondarySplitGGUFShards(t *testing.T) {
 }
 
 func TestRegistryDropsBareBinaryAlreadyCoveredByInstallation(t *testing.T) {
-	s, ws := testService(t, noopExec), t.TempDir()
+	s, ws := testService(t), t.TempDir()
 	engBin := filepath.Join(ws, "engines", "fake-llama", "llama-server")
 	mustWriteFile(t, engBin, []byte("#!/bin/sh\n"), 0o755)
 	instPath := filepath.Join(ws, "engine-installations", "llama-cpp-fake-llama.json")
@@ -98,7 +93,7 @@ func TestRegistryDropsBareBinaryAlreadyCoveredByInstallation(t *testing.T) {
 
 	must(t, os.RemoveAll(filepath.Dir(other)))
 	s.setRegistryRoots(func(string) []string { return []string{filepath.Join(ws, "engines")} })
-	configureTestService(s, ws, "", instPath)
+	configureTestService(s, ws, instPath)
 	s.mu.Lock()
 	s.assets = AssetsState{Parsed: &inferyard.AssetScan{}}
 	s.mu.Unlock()
@@ -108,7 +103,7 @@ func TestRegistryDropsBareBinaryAlreadyCoveredByInstallation(t *testing.T) {
 }
 
 func TestSweepPlannersUseVerifiedEngineCheckVersionForQwen4(t *testing.T) {
-	s, ws := testService(t, noopExec), t.TempDir()
+	s, ws := testService(t), t.TempDir()
 	engBin := filepath.Join(ws, "engines", "custom", "llama-server")
 	modelPath := filepath.Join(ws, "models", "qwen4", "Qwen4-35B-A3B-Q4_K_M.gguf")
 	mustWriteFile(t, engBin, []byte("#!/bin/sh\n"), 0o755)
@@ -119,7 +114,7 @@ func TestSweepPlannersUseVerifiedEngineCheckVersionForQwen4(t *testing.T) {
 	must(t, err)
 
 	s.setRegistryRoots(func(string) []string { return []string{filepath.Join(ws, "engines")} })
-	configureTestService(s, ws, "")
+	configureTestService(s, ws)
 	s.mu.Lock()
 	s.assets = AssetsState{Parsed: &inferyard.AssetScan{Models: []inferyard.ScannedModel{{
 		Path: canonModel, Format: "gguf", SizeBytes: ptr(int64(4)), Architecture: ptr("qwen4exp"), Available: true,

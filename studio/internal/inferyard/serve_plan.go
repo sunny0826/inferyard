@@ -1,7 +1,6 @@
 package inferyard
 
 import (
-	"encoding/json"
 	"errors"
 	"net/url"
 	"slices"
@@ -24,10 +23,6 @@ type ServePlan struct {
 }
 
 var (
-	servePlanRequiredKeys = []string{
-		"schema_version", "argv", "environment", "working_directory", "endpoint",
-		"model_path", "model_kind", "context_size", "family", "adapter", "local",
-	}
 	servePlanModelKinds = []string{"gguf", "ninfer", "directory", "strata_pack"}
 	servePlanFamilies   = []string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}
 	servePlanAdapters   = []string{"local_openai_v1", "prism_llama_server_v1"}
@@ -81,25 +76,4 @@ func ParseServePlan(raw []byte) (ServePlan, error) {
 		return ServePlan{}, errors.New("invalid serve plan fields")
 	}
 	return plan, nil
-}
-
-func SupportsServePlanSchema(raw []byte) bool {
-	data, err := validateUniqueJSONObject(raw)
-	if err != nil {
-		return false
-	}
-	var doc struct {
-		ID         string                     `json:"$id"`
-		Type       string                     `json:"type"`
-		Properties map[string]json.RawMessage `json:"properties"`
-	}
-	if json.Unmarshal(data, &doc) != nil || doc.ID != "urn:local-ai-bench:schema:v3:serve_plan" || doc.Type != "object" {
-		return false
-	}
-	for _, key := range servePlanRequiredKeys {
-		if _, ok := doc.Properties[key]; !ok {
-			return false
-		}
-	}
-	return true
 }

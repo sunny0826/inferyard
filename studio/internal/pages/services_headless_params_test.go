@@ -43,7 +43,6 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing
 	if err := os.Chmod(engBin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cliPath := os.Args[0]
 	t.Cleanup(core.SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
 		return &platforms.AssetScanExecution{
 			ExitCode: 0, Status: "scanned", Completeness: "complete", Limitations: []string{},
@@ -60,29 +59,7 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing
 			},
 		}, nil
 	}))
-	svc, _ := newTestService(t, core.UserSettings{WorkspaceRoot: &dir, InferyardPath: &cliPath}, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if len(args) > 0 && args[0] == "--version" {
-			return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 0.0.46\n")}, nil
-		}
-		if len(args) >= 2 && args[0] == "--schema" && args[1] == "serve_plan" {
-			return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"$id":"urn:local-ai-bench:schema:v3:serve_plan","type":"object","properties":{"schema_version":{},"argv":{},"environment":{},"working_directory":{},"endpoint":{},"model_path":{},"model_kind":{},"context_size":{},"family":{},"adapter":{},"local":{}}}`)}, nil
-		}
-		if len(args) > 0 && args[0] == "serve-plan" {
-			port := "48857"
-			for i := 0; i+1 < len(args); i++ {
-				if args[i] == "--port" {
-					port = args[i+1]
-				}
-			}
-			plan, _ := json.Marshal(inferyard.ServePlan{
-				SchemaVersion: 3, Argv: []string{engBin, "--port", port}, Environment: map[string]string{},
-				WorkingDirectory: dir, Endpoint: "http://127.0.0.1:" + port, ModelPath: model14,
-				ModelKind: "gguf", ContextSize: 8192, Family: "llama-cpp", Adapter: "local_openai_v1", Local: true,
-			})
-			return inferyard.Execution{ExitCode: 0, Stdout: plan}, nil
-		}
-		return inferyard.Execution{ExitCode: 0, Stdout: []byte(`{"command":"ok","status":"complete","completeness":"complete","run_id":null,"evidence_dir":null,"limitations":[],"details":{}}`)}, nil
-	})
+	svc, _ := newTestService(t, core.UserSettings{WorkspaceRoot: &dir})
 	var reg core.Registry
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -198,10 +175,7 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing
 }
 
 func TestServicesHeadlessRecentServicesPruneRemoveAndDeleteModal(t *testing.T) {
-	noCLI := filepath.Join(t.TempDir(), "no-cli")
-	svc, _ := newTestService(t, core.UserSettings{InferyardPath: &noCLI}, func(context.Context, string, ...string) (inferyard.Execution, error) {
-		return inferyard.Execution{ExitCode: 1}, nil
-	})
+	svc, _ := newTestService(t, core.UserSettings{})
 	const eng, model = "llama.cpp · PrismML Metal", "Qwen3-14B-Q4_K_M.gguf"
 	presets := []core.ServicePreset{
 		{NodeID: core.LocalNodeID, Model: model, Engine: eng, ContextSize: 16384, GPULayers: ptr(-1), LastStartedAt: "2026-11-28T10:00:00Z"},

@@ -134,7 +134,7 @@ func TestSweepSaveAsPresetRulesExplicitF16AndLiveDuplicateCheck(t *testing.T) {
 		t.Fatalf("switching f16->q8_0 left stale flags: err=%q got=%+v want=%+v", errMsg, switchedReq.ExtraArgs, wantSwitched)
 	}
 
-	svc, _ := newTestService(t, core.UserSettings{}, nil)
+	svc, _ := newTestService(t, core.UserSettings{})
 	s.service, s.recentServices = svc, nil
 	if err := svc.SaveNodeServicePreset(core.LocalNodeID, core.ServicePreset{
 		NodeID: core.LocalNodeID, PresetName: name, Model: "tiny.gguf", Engine: "llama.cpp", ContextSize: 8192,

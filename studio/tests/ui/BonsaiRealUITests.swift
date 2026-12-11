@@ -9,7 +9,7 @@ final class BonsaiRealUITests: StudioUITestCase {
             appEnvKey: "INFERYARD_BONSAI_UI_APP",
             homeEnvKey: "INFERYARD_BONSAI_UI_HOME",
             skipReason: "Local Bonsai real UI E2E requires run_bonsai.py",
-            pythonPathEnvKey: "INFERYARD_BONSAI_UI_PYTHONPATH"
+            hostLockDirEnvKey: "INFERYARD_BONSAI_UI_HOST_LOCK_DIR"
         )
     }
 

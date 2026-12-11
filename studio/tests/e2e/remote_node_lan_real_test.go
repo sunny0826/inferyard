@@ -128,8 +128,7 @@ func TestRemoteNodeHostInterfacesAndHyperVFilter(t *testing.T) {
 
 func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 	requireLANE2E(t)
-	cliPath := ResolveCLI(t)
-	env := NewEnv(t, cliPath)
+	env := NewEnv(t, "")
 
 	listenAddr, udpAddr := "", ""
 	if rawPort := strings.TrimSpace(os.Getenv("INFERYARD_LAN_HUB_PORT")); rawPort != "" {

@@ -1,6 +1,61 @@
 package inferyard
 
-import "slices"
+import (
+	"encoding/json"
+	"slices"
+)
+
+type ExitStatus string
+
+const (
+	Complete   ExitStatus = "complete"
+	Blocked    ExitStatus = "blocked"
+	Incomplete ExitStatus = "incomplete"
+	Error      ExitStatus = "error"
+	Cancelled  ExitStatus = "cancelled"
+	Unknown    ExitStatus = "unknown"
+)
+
+const (
+	ExitComplete   = 0
+	ExitBlocked    = 2
+	ExitIncomplete = 3
+	ExitToolError  = 4
+	ExitCancelled  = 130
+)
+
+func MapExitCode(code int) ExitStatus {
+	switch code {
+	case ExitComplete:
+		return Complete
+	case ExitBlocked:
+		return Blocked
+	case ExitIncomplete:
+		return Incomplete
+	case ExitToolError:
+		return Error
+	case ExitCancelled:
+		return Cancelled
+	default:
+		return Unknown
+	}
+}
+
+const (
+	LiveEventRunCreated       = "run_created"
+	LiveEventTrialEvent       = "trial_event"
+	LiveEventMemorySample     = "memory_sample"
+	LiveEventBatchTrialSealed = "batch_trial_sealed"
+)
+
+type LiveEvent struct {
+	Kind      string          `json:"kind"`
+	RunID     string          `json:"run_id,omitempty"`
+	RunPath   string          `json:"run_path,omitempty"`
+	TrialID   string          `json:"trial_id,omitempty"`
+	Completed int             `json:"completed,omitempty"`
+	Row       json.RawMessage `json:"row,omitempty"`
+}
 
 const (
 	ContextSpeed64K  = 65536

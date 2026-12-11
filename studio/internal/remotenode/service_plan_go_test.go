@@ -65,13 +65,7 @@ func newTestAgentWithoutPython(t *testing.T) *Agent {
 	t.Helper()
 	isolatePureGoNoPythonEnv(t)
 	h := startPairedHubHarness(t)
-	missingPy := filepath.Join(t.TempDir(), "nonexistent-python")
-	if _, err := ResolvePythonExecutable(PythonExecOptions{
-		StateDir: h.stateDir, PythonExecutable: missingPy,
-	}); !errors.Is(err, ErrPythonRuntimeUnavailable) {
-		t.Fatalf("expected ErrPythonRuntimeUnavailable, got %v", err)
-	}
-	agent, err := NewAgent(AgentOptions{StateDir: h.stateDir, PythonExecutable: missingPy})
+	agent, err := NewAgent(AgentOptions{StateDir: h.stateDir})
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}

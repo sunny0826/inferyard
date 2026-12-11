@@ -230,11 +230,6 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 	if !hasDirtyReason {
 		t.Fatalf("expected dirty_service_requires_bound_recovery limitation, got err=%+v exit=%+v", blocked.Error, blocked.Exit)
 	}
-	for _, rec := range env.Recorder.Records() {
-		if slices.Contains(rec.Argv, "--recovery-confirm") {
-			t.Fatalf("Studio must not inject --recovery-confirm while old dirty process is alive: %v", rec.Argv)
-		}
-	}
 
 	if _, apiErr := svc.StopManagedService(liveB.ServiceID); apiErr != nil {
 		t.Fatalf("StopManagedService B: %+v", apiErr)
@@ -247,11 +242,6 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 		t.Fatalf("expected auto-recovery run to complete once old process is dead, got %+v", recovered)
 	}
 	assertRecoveryObservationRecorded(t, *recovered.RunPath, "tok-dead-proc", "run-prior-dirty")
-	for _, rec := range env.Recorder.Records() {
-		if slices.Contains(rec.Argv, "--recovery-confirm") {
-			t.Fatalf("pure-Go run must not spawn CLI subprocess for --recovery-confirm: %v", rec.Argv)
-		}
-	}
 	var hostAfter struct {
 		Dirty bool `json:"dirty"`
 	}

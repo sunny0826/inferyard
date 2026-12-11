@@ -127,7 +127,7 @@ func TestFetchDarwinOMLXReleaseSkipsRCAndMatchesPythonMinorWheel(t *testing.T) {
 	mustWriteJSON(t, brewInst, map[string]any{"definition": "local-engine-installation.v1", "family": "omlx", "executable": "/opt/homebrew/bin/omlx"}, 0o600)
 	brewEntry := registryEntry{
 		path: brewInst, rawPath: brewInst, installation: brewInst, family: "omlx",
-		engine: EngineAsset{Name: "oMLX · brew", Family: "omlx", Path: brewInst, Version: "0.8.5"},
+		engine: EngineAsset{Name: "oMLX · brew", Family: "omlx", Path: brewInst, Version: "0.8.5", Python: "3.12"},
 	}
 	brewUpdates := evaluateEngineUpdates(engineUpdateEvalInput{
 		engines:       []registryEntry{brewEntry},
@@ -153,7 +153,7 @@ func TestOMLXVersionProbeAndRunParams(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		fakeBin := filepath.Join(t.TempDir(), "omlx")
 		mustWriteFile(t, fakeBin, []byte("#!/bin/sh\necho 0.8.5\n"), 0o700)
-		svc := testService(t, nil)
+		svc := testService(t)
 		if got := svc.probeOMLXVersion(context.Background(), fakeBin); got != "0.8.5" {
 			t.Fatalf("probeOMLXVersion = %q, want 0.8.5", got)
 		}

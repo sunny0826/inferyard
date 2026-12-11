@@ -45,13 +45,7 @@ func TestExecuteRunLiveEventsImmediateRunningAndNoExitSleep(t *testing.T) {
 		}
 		return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
 	}))
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		t.Fatalf("unexpected CLI call in TestExecuteRunLiveEventsImmediateRunningAndNoExitSleep: %v", args)
-		return inferyard.Execution{}, nil
-	})
+	s := testService(t)
 
 	wake, unsub, cursor := s.Bus.Subscribe()
 	defer unsub()
@@ -97,13 +91,7 @@ func TestExecuteContextSpeedLiveBatchTrialSealed(t *testing.T) {
 		<-release
 		return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
 	}))
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		t.Fatalf("unexpected CLI call in TestExecuteContextSpeedLiveBatchTrialSealed: %v", args)
-		return inferyard.Execution{}, nil
-	})
+	s := testService(t)
 	ws, err := canonical(t.TempDir())
 	must(t, err)
 	s.settings.WorkspaceRoot = &ws
@@ -170,13 +158,7 @@ func TestResumeSingleDirDirectCheckParityAndSpeed(t *testing.T) {
 		resumedFrom.Store(opts.ResumeFrom)
 		return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
 	}))
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		t.Fatalf("unexpected CLI call in TestResumeSingleDirDirectCheckParityAndSpeed: %v", args)
-		return inferyard.Execution{}, nil
-	})
+	s := testService(t)
 	ws := t.TempDir()
 	results := filepath.Join(ws, "results")
 	s.settings.WorkspaceRoot = &ws

@@ -49,7 +49,7 @@ func (s *viewState) bootstrap() {
 	if s.ctx == nil || s.ctx.Err() != nil {
 		return
 	}
-	settingsEpoch, cliGen, envState := s.settingsSequence(), s.service.CLIGeneration(), s.service.EnvironmentStatus()
+	settingsEpoch, envState := s.settingsSequence(), s.service.EnvironmentStatus()
 	ready, settings := s.service.Readiness(), s.service.Settings()
 	device, tasks, downloads := s.service.Device(), s.service.RunTasks(), s.service.Downloads()
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
@@ -68,7 +68,6 @@ func (s *viewState) bootstrap() {
 		if (s.ctx != nil && s.ctx.Err() != nil) || !s.refreshBatchCurrent(settingsEpoch) || s.loaded {
 			return
 		}
-		s.appliedCLIGen = max(s.appliedCLIGen, cliGen)
 		s.ready = ready
 		s.applyNodeStateSnapshot(nodeSnap)
 		s.ensureNodeSwitchRuntimeHook()
@@ -133,7 +132,6 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	selNode, selGen := s.selectionForRead()
 	batch := refreshBatch{
 		epoch:         s.settingsSequence(),
-		cliGen:        s.service.CLIGeneration(),
 		mask:          mask,
 		hasChecks:     true,
 		selectionNode: selNode,
@@ -166,7 +164,6 @@ func (s *viewState) benchmarkNeedsEngineVerify() bool {
 
 type refreshBatch struct {
 	epoch                      uint64
-	cliGen                     uint64
 	full                       bool
 	mask                       refreshMask
 	device                     core.DeviceResponse
@@ -273,10 +270,9 @@ func (s *viewState) reconcileOpenedSweeps(b refreshBatch) {
 }
 
 func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
-	if !s.refreshBatchCurrent(b.epoch) || b.cliGen < s.appliedCLIGen || (s.service != nil && b.cliGen < s.service.CLIGeneration()) {
+	if !s.refreshBatchCurrent(b.epoch) {
 		return false
 	}
-	s.appliedCLIGen = max(s.appliedCLIGen, b.cliGen)
 	mask := pick(b.full && b.mask == refreshNone, refreshAll, b.mask)
 	s.applyRefreshCoreAndDetail(b)
 	s.applySettings(b.settings)

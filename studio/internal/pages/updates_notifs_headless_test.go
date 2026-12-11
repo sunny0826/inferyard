@@ -2,103 +2,20 @@ package pages
 
 import (
 	"context"
-	"fmt"
-	"os"
+	"errors"
 	"path/filepath"
-	"runtime"
-	"slices"
-	"strconv"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"inferyard/internal/platforms"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
-func fakeUVExeName(base string) string {
-	if runtime.GOOS == "windows" {
-		return base + ".exe"
-	}
-	return base
-}
-
-func runFakeUVHelper(args []string) int {
-	stateDir := os.Getenv("INFERYARD_TEST_FAKE_UV_STATE")
-	if len(args) == 1 && args[0] == "--version" {
-		fmt.Println("uv 99.0.0")
-		return 0
-	}
-	if len(args) >= 2 && args[0] == "tool" && args[1] == "dir" {
-		fmt.Println(filepath.Join(stateDir, "bin"))
-		return 0
-	}
-	if len(args) >= 2 && args[0] == "tool" && args[1] == "install" {
-		if !slices.Contains(args, "inferyard==0.0.46") {
-			fmt.Fprintf(os.Stderr, "unexpected install target: %v\n", args)
-			return 2
-		}
-		countPath := filepath.Join(stateDir, "install_count")
-		raw, _ := os.ReadFile(countPath)
-		n, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
-		n++
-		if err := os.WriteFile(countPath, []byte(strconv.Itoa(n)), 0o600); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 2
-		}
-		switch n {
-		case 1:
-			fmt.Fprintln(os.Stderr, "simulated cli upgrade failure")
-			return 1
-		case 2:
-			_ = os.WriteFile(filepath.Join(stateDir, "attempt2_started"), []byte("1"), 0o600)
-			time.Sleep(30 * time.Second)
-			return 1
-		default:
-			binDir := filepath.Join(stateDir, "bin")
-			if err := os.MkdirAll(binDir, 0o755); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				return 2
-			}
-			cliPath := filepath.Join(binDir, fakeUVExeName("inferyard"))
-			if err := os.WriteFile(cliPath, []byte("fake-upgraded-cli"), 0o755); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				return 2
-			}
-			return 0
-		}
-	}
-	fmt.Fprintf(os.Stderr, "unexpected fake uv args: %v\n", args)
-	return 2
-}
-
-func setupFakeUV(t *testing.T, stateDir string) {
-	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	uvDir := filepath.Join(stateDir, "uvbin")
-	if err := os.MkdirAll(uvDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	uvPath := filepath.Join(uvDir, fakeUVExeName("uv"))
-	if err := os.Symlink(exe, uvPath); err != nil {
-		data, readErr := os.ReadFile(exe)
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		if writeErr := os.WriteFile(uvPath, data, 0o755); writeErr != nil {
-			t.Fatal(writeErr)
-		}
-	}
-	t.Setenv("INFERYARD_TEST_FAKE_UV", "1")
-	t.Setenv("INFERYARD_TEST_FAKE_UV_STATE", stateDir)
-	t.Setenv("PATH", uvDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-}
-
-func TestUpdatesHeadlessDialogLifecycleAndCLIOutdatedStrip(t *testing.T) {
+func TestUpdatesHeadlessDialogLifecycleAndEnvSetupStrip(t *testing.T) {
 	s := readyState("overview")
 	rel := &core.UpdateRelease{
 		Version:      "0.10.0",
@@ -186,33 +103,43 @@ func TestUpdatesHeadlessDialogLifecycleAndCLIOutdatedStrip(t *testing.T) {
 		t.Fatalf("expected retry to complete to v0.10.0: open=%v state=%+v", s.updateDialogOpen, s.updateState)
 	}
 
-	// Real outdated CLI upgrade UI click wiring:
-	// outdated(0.0.12) -> start_setup -> cli_upgrade_failed(outdated) -> retry -> running -> cancel(outdated) -> resume -> upgraded(0.0.46) & ready.
+	// Real Go environment setup UI click wiring:
+	// idle -> start_setup -> failed -> retry -> running -> cancel -> resume -> ready & strip hidden.
 	setTestCoreVersion(t, "0.0.46")
-	stateDir := t.TempDir()
-	setupFakeUV(t, stateDir)
-	oldCLIPath := filepath.Join(stateDir, "old", fakeUVExeName("inferyard"))
-	writeTestFile(t, oldCLIPath, []byte("fake-old-cli"))
-	if err := os.Chmod(oldCLIPath, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	upgradedCLIPath := filepath.Join(stateDir, "bin", fakeUVExeName("inferyard"))
-	wsDir := filepath.Join(stateDir, "workspace")
-	svc, _ := newTestService(t, core.UserSettings{
-		InferyardPath: &oldCLIPath,
-		WorkspaceRoot: &wsDir,
-	}, func(_ context.Context, bin string, args ...string) (inferyard.Execution, error) {
-		if slices.Contains(args, "--version") {
-			if filepath.Clean(bin) == filepath.Clean(upgradedCLIPath) {
-				return inferyard.Execution{Stdout: []byte("inferyard 0.0.46\n")}, nil
-			}
-			return inferyard.Execution{Stdout: []byte("inferyard 0.0.12\n")}, nil
+	t.Cleanup(core.SetTestInspectDevice(func(_ context.Context, _ platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
+		return &platforms.DeviceCheckExecution{
+			ExitCode: 0, Status: "inspected", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"kind": platforms.PreflightKind, "hardware": map[string]any{"cpu": "Apple M4"},
+				"models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{},
+			},
+		}, nil
+	}))
+	t.Cleanup(core.SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
+		return &platforms.AssetScanExecution{
+			ExitCode: 0, Status: "scanned", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"definition": inferyard.AssetScanDefinition, "model_requests_sent": 0,
+				"roots": []any{}, "models": []any{}, "engines": []any{},
+			},
+		}, nil
+	}))
+	var attempts atomic.Int32
+	attempt2Started := make(chan struct{})
+	t.Cleanup(core.SetTestInitWorkspace(func(ctx context.Context, opts provisioning.InitWorkspaceOptions) (map[string]any, error) {
+		switch attempts.Add(1) {
+		case 1:
+			return nil, errors.New("simulated workspace init failure")
+		case 2:
+			close(attempt2Started)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		default:
+			return provisioning.InitWorkspace(ctx, opts)
 		}
-		if len(args) >= 1 && args[0] == "device-check" {
-			return inferyard.Execution{Stdout: []byte(`{"command":"device-check","status":"complete","completeness":"complete","details":{"kind":"device_preflight.v1","hardware":{"cpu":"Apple M4"},"models":[],"recommendation":{},"platform_capabilities":{}}}`)}, nil
-		}
-		return inferyard.Execution{Stdout: []byte(`{"command":"assets scan","status":"scanned","completeness":"complete","details":{"definition":"` + inferyard.AssetScanDefinition + `","model_requests_sent":0,"roots":[],"models":[],"engines":[]}}`)}, nil
-	})
+	}))
+	wsDir := filepath.Join(t.TempDir(), "workspace")
+	svc, _ := newTestService(t, core.UserSettings{WorkspaceRoot: &wsDir})
 
 	waitEnvPhase := func(want core.EnvironmentPhase) core.EnvironmentState {
 		t.Helper()
@@ -227,47 +154,37 @@ func TestUpdatesHeadlessDialogLifecycleAndCLIOutdatedStrip(t *testing.T) {
 		t.Fatalf("timed out waiting for env phase %q, got %+v", want, svc.EnvironmentStatus())
 		return core.EnvironmentState{}
 	}
-	waitFile := func(path string) {
-		t.Helper()
-		deadline := time.Now().Add(8 * time.Second)
-		for time.Now().Before(deadline) {
-			if _, err := os.Stat(path); err == nil {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		t.Fatalf("timed out waiting for file %q", path)
-	}
 
 	s.service = svc
-	s.selected, s.benchFlowOpen, s.serveSupported = "benchmarks", true, false
+	s.selected, s.benchFlowOpen, s.serveSupported = "benchmarks", true, true
 	s.ready = svc.Readiness()
-	if s.ready.CLI.Status != "outdated" {
-		t.Fatalf("expected initial CLI status outdated, got %+v", s.ready.CLI)
+	if s.ready.CLI.Status != "ok" || s.ready.Workspace.Initialized {
+		t.Fatalf("expected built-in CLI ok and uninitialized workspace, got %+v", s.ready)
 	}
 	s.applyEnvironmentState(svc.EnvironmentStatus())
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("env.strip.idle_title"), l10n.TR("env.action.start_setup"))
 
-	// Click Start Setup -> attempt 1 hits installCLILocked and fails with cli_upgrade_failed; CLI stays outdated.
+	// Click Start Setup -> attempt 1 fails -> EnvPhaseFailed.
 	click(t, tt, l10n.TR("env.action.start_setup"))
 	failedSt := waitEnvPhase(core.EnvPhaseFailed)
-	if failedSt.Error == nil || failedSt.Error.Code != "cli_upgrade_failed" {
-		t.Fatalf("expected cli_upgrade_failed on attempt 1, got %+v", failedSt)
-	}
-	if r := svc.Readiness(); r.CLI.Status != "outdated" {
-		t.Fatalf("expected CLI to remain outdated after failed upgrade, got %+v", r.CLI)
+	if failedSt.Error == nil {
+		t.Fatalf("expected error on attempt 1, got %+v", failedSt)
 	}
 	s.applyEnvironmentState(failedSt)
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("env.strip.failed_title"), l10n.TR("common.retry"))
 
-	// Click Retry -> attempt 2 blocks in fake uv tool install -> click Cancel -> EnvPhaseCancelled & CLI still outdated.
+	// Click Retry -> attempt 2 blocks in initWorkspace -> click Cancel -> EnvPhaseCancelled.
 	click(t, tt, l10n.TR("common.retry"))
-	waitFile(filepath.Join(stateDir, "attempt2_started"))
+	select {
+	case <-attempt2Started:
+	case <-time.After(8 * time.Second):
+		t.Fatal("timed out waiting for attempt 2 to start")
+	}
 	runningSt := waitEnvPhase(core.EnvPhaseRunning)
 	if !runningSt.Cancelable {
-		t.Fatalf("expected running upgrade state to be cancelable, got %+v", runningSt)
+		t.Fatalf("expected running setup state to be cancelable, got %+v", runningSt)
 	}
 	s.applyEnvironmentState(runningSt)
 	tt.Frame()
@@ -275,29 +192,22 @@ func TestUpdatesHeadlessDialogLifecycleAndCLIOutdatedStrip(t *testing.T) {
 	if s.envState.Phase != core.EnvPhaseCancelled {
 		t.Fatalf("expected EnvPhaseCancelled after cancel click, got %+v", s.envState)
 	}
-	if r := svc.Readiness(); r.CLI.Status != "outdated" {
-		t.Fatalf("expected CLI to remain outdated after cancel, got %+v", r.CLI)
-	}
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("env.strip.cancelled_title"), l10n.TR("env.action.resume_setup"))
 
-	// Click Resume Setup -> attempt 3 installs upgraded CLI 0.0.46 -> EnvPhaseReady, CLI ok, strip hidden.
+	// Click Resume Setup -> attempt 3 initializes workspace -> EnvPhaseReady & strip hidden.
 	click(t, tt, l10n.TR("env.action.resume_setup"))
 	s.applyEnvironmentState(waitEnvPhase(core.EnvPhaseReady))
 	s.ready = svc.Readiness()
 	tt.Frame()
-	if s.ready.CLI.Status != "ok" || s.ready.CLI.Version == nil || *s.ready.CLI.Version != "0.0.46" {
-		t.Fatalf("expected upgraded CLI 0.0.46 ok after resume, got %+v", s.ready.CLI)
+	if s.ready.CLI.Status != "ok" || !s.ready.Workspace.Initialized {
+		t.Fatalf("expected initialized workspace and built-in CLI ok after resume, got %+v", s.ready)
 	}
-	if s.ready.CLI.Path == nil || filepath.Clean(*s.ready.CLI.Path) != filepath.Clean(upgradedCLIPath) {
-		t.Fatalf("expected persisted CLI path %q, got %+v", upgradedCLIPath, s.ready.CLI.Path)
-	}
-	rawCount, err := os.ReadFile(filepath.Join(stateDir, "install_count"))
-	if err != nil || strings.TrimSpace(string(rawCount)) != "3" {
-		t.Fatalf("expected 3 uv tool install attempts, got %q (err=%v)", string(rawCount), err)
+	if got := attempts.Load(); got != 3 {
+		t.Fatalf("expected 3 workspace init attempts, got %d", got)
 	}
 	if s.envStripVisible() {
-		t.Fatal("expected env strip hidden after CLI upgrade recovery")
+		t.Fatal("expected env strip hidden after environment setup completes")
 	}
 }
 

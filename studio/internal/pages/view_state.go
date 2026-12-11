@@ -370,7 +370,6 @@ type refreshRuntimeState struct {
 	snapshotMu         sync.Mutex
 	snapshotSeq        uint64
 	appliedSnapshotSeq uint64
-	appliedCLIGen      uint64
 	updateWindow       func(func())
 	runtimeRead        runtimeReadState
 }

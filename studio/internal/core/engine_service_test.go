@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"inferyard/studio/internal/inferyard"
 	"io"
 	"net"
 	"net/http"
@@ -223,14 +222,8 @@ func engineServiceCtx(t *testing.T, ctx context.Context, workspace string) *Serv
 	t.Helper()
 	settings := filepath.Join(t.TempDir(), "settings.json")
 	mustWriteFile(t, settings, []byte(`{"workspace_root": `+strconv.Quote(workspace)+`}`), 0o600)
-	s, err := New(ctx, Options{SettingsPath: settings, EngineStartTimeout: 3 * time.Second, Execute: func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		if out, ok := cliVersionReply(args); ok {
-			return out, nil
-		}
-		return (inferyard.Client{Path: path}).Exec(ctx, args...)
-	}})
+	s, err := New(ctx, Options{SettingsPath: settings, EngineStartTimeout: 3 * time.Second})
 	must(t, err)
-	s.settings.InferyardPath = ptr(os.Args[0])
 	t.Cleanup(func() {
 		c, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -282,17 +275,6 @@ func writeFakeEngineHelper(t *testing.T, dir string) string {
 	dst := filepath.Join(dir, "llama-server")
 	mustWriteFile(t, dst, []byte("#!/bin/sh\nexec "+strconv.Quote(helperBin)+" \"$@\"\n"), 0o755)
 	return dst
-}
-
-func writeDummyCLI(t *testing.T) string {
-	t.Helper()
-	name := "inferyard"
-	if runtime.GOOS == "windows" {
-		name = "inferyard.exe"
-	}
-	p := filepath.Join(t.TempDir(), name)
-	mustWriteFile(t, p, []byte("#!/bin/sh\n"), 0o755)
-	return p
 }
 
 func requireSymlink(t *testing.T, oldname, newname string) {

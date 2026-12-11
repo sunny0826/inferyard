@@ -2,7 +2,6 @@ package pages
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -229,59 +228,48 @@ func TestAboutCLIVersionFormattingAndSettingsDisplay(t *testing.T) {
 	requireNoTexts(t, tt, "· "+l10n.TR("update.cli_not_installed"))
 }
 
-func TestLocalNodeCLIVersionRecoveryAndRefreshGenerationGuard(t *testing.T) {
+func TestLocalNodeCLIVersionAndRefreshEpochGuard(t *testing.T) {
 	s := readyState("services")
-	s.ready.CLI = core.InferyardProbe{Status: "outdated", Version: ptr("0.0.33")}
-	s.envState = core.EnvironmentState{Seq: 2, Phase: core.EnvPhaseRunning, TargetVersion: "0.0.35"}
-	s.device.LastError = &core.ApiError{Code: "cli_outdated", Message: "outdated 0.0.33"}
+	s.ready.CLI = core.InferyardProbe{Status: "ok", Version: ptr("0.0.35"), Source: "builtin"}
 	s.nodes.snapshots = []core.NodeSnapshot{{
-		Record:         core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Local Mac", CLIVersion: "0.0.35", Transport: core.NodeTransportLocal},
-		Online:         true,
-		DeviceSnapshot: core.DeviceResponse{LastError: &core.ApiError{Code: "cli_outdated", Message: "outdated 0.0.33"}},
-		AssetsSnapshot: core.AssetsState{AssetsError: &core.ApiError{Code: "cli_outdated", Message: "outdated 0.0.33"}},
+		Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Local Mac", CLIVersion: "0.0.35", Transport: core.NodeTransportLocal},
+		Online: true,
 	}}
-	if got := s.nodeCLIVersion(s.nodes.snapshots[0]); got != "0.0.33" {
-		t.Fatalf("nodeCLIVersion(local) = %q, want 0.0.33", got)
-	}
-	s.applyCLIRecoverySnapshot(cliRecoverySnapshot{
-		valid: true, epoch: s.settingsSequence(), cliGen: 1, serveSupported: true,
-		ready:    core.Readiness{CLI: core.InferyardProbe{Status: "ok", Version: ptr("0.0.35")}, Workspace: s.ready.Workspace, Results: s.ready.Results, Models: s.ready.Models},
-		envState: core.EnvironmentState{Seq: 3, Phase: core.EnvPhaseReady},
-	})
-	local := s.nodes.snapshots[0]
-	if local.DeviceSnapshot.LastError != nil || local.AssetsSnapshot.AssetsError != nil || local.Record.CLIVersion != "0.0.35" || s.envState.Phase != core.EnvPhaseReady || s.nodeCLIVersion(local) != "0.0.35" {
-		t.Fatalf("local node did not sync on recovery: %+v env=%+v", local, s.envState)
+	if got := s.nodeCLIVersion(s.nodes.snapshots[0]); got != "0.0.35" {
+		t.Fatalf("nodeCLIVersion(local) = %q, want 0.0.35", got)
 	}
 	s.ready.CLI = core.InferyardProbe{Status: "not_found"}
-	if s.nodeCLIVersion(local) != "" || !strings.Contains(formatAboutCopyText("en", core.BuildInfo{Version: "0.0.35"}, s.ready.CLI), "CLI Version: Not installed") {
+	if s.nodeCLIVersion(s.nodes.snapshots[0]) != "" || !strings.Contains(formatAboutCopyText("en", core.BuildInfo{Version: "0.0.35"}, s.ready.CLI), "CLI Version: Not installed") {
 		t.Fatal("not_found CLI state mismatch")
 	}
 
-	svc, dir := newTestService(t, core.UserSettings{}, nil)
+	svc, _ := newTestService(t, core.UserSettings{})
 	s2 := readyState("overview")
-	s2.service, s2.discovering, s2.appliedCLIGen = svc, true, svc.CLIGeneration()
+	s2.service, s2.discovering = svc, true
 	s2.envState = core.EnvironmentState{Seq: 1, Phase: core.EnvPhaseRunning, TargetVersion: "0.0.35"}
-	staleGen := svc.CLIGeneration()
-	rawPath, _ := json.Marshal(filepath.Join(dir, "inferyard-upgraded"))
-	if _, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"inferyard_path": rawPath}); apiErr != nil {
+	staleEpoch := s2.settingsSequence()
+	rawSource, _ := json.Marshal(core.DownloadSourceHuggingFace)
+	updated, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"download_source": rawSource})
+	if apiErr != nil {
 		t.Fatalf("UpdateSettings failed: %+v", apiErr)
 	}
-	currentGen := svc.CLIGeneration()
-	if currentGen <= staleGen || s2.appliedCLIGen != staleGen {
-		t.Fatalf("generation check failed: stale=%d current=%d applied=%d", staleGen, currentGen, s2.appliedCLIGen)
+	s2.syncSavedGroups(map[string]json.RawMessage{"download_source": rawSource}, s2.settingsDraft(), updated)
+	currentEpoch := s2.settingsSequence()
+	if currentEpoch <= staleEpoch {
+		t.Fatalf("settings epoch did not advance: stale=%d current=%d", staleEpoch, currentEpoch)
 	}
-	tornBatch := refreshBatch{
-		epoch: s2.settingsSequence(), cliGen: staleGen, mask: refreshAll,
-		device:   core.DeviceResponse{LastError: &core.ApiError{Code: "cli_outdated", Message: "outdated 0.0.33"}},
+	staleBatch := refreshBatch{
+		epoch: staleEpoch, mask: refreshAll,
+		device:   core.DeviceResponse{LastError: &core.ApiError{Code: "internal_error", Message: "stale error"}},
 		envState: core.EnvironmentState{Seq: 2, Phase: core.EnvPhaseReady},
 		ready:    core.Readiness{CLI: core.InferyardProbe{Status: "ok", Version: ptr("0.0.35")}},
 	}
-	if s2.applyRefreshBatch(tornBatch) || s2.device.LastError != nil || s2.envState.Phase != core.EnvPhaseRunning {
-		t.Fatalf("cross-generation refresh batch leaked stale state: dev=%+v env=%+v", s2.device.LastError, s2.envState)
+	if s2.applyRefreshBatch(staleBatch) || s2.device.LastError != nil || s2.envState.Phase != core.EnvPhaseRunning {
+		t.Fatalf("stale-epoch refresh batch leaked stale state: dev=%+v env=%+v", s2.device.LastError, s2.envState)
 	}
-	freshBatch := tornBatch
-	freshBatch.cliGen, freshBatch.device = currentGen, core.DeviceResponse{}
-	if !s2.applyRefreshBatch(freshBatch) || s2.appliedCLIGen != currentGen || s2.device.LastError != nil || s2.envState.Phase != core.EnvPhaseReady {
-		t.Fatalf("fresh refresh batch failed: gen=%d dev=%+v env=%+v", s2.appliedCLIGen, s2.device.LastError, s2.envState)
+	freshBatch := staleBatch
+	freshBatch.epoch, freshBatch.device = currentEpoch, core.DeviceResponse{}
+	if !s2.applyRefreshBatch(freshBatch) || s2.device.LastError != nil || s2.envState.Phase != core.EnvPhaseReady {
+		t.Fatalf("fresh refresh batch failed: dev=%+v env=%+v", s2.device.LastError, s2.envState)
 	}
 }

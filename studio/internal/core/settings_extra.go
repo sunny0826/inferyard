@@ -101,7 +101,7 @@ func isAllowedSettingKey(k string, pathsBound bool) bool {
 	switch k {
 	case "download_source", "download_proxy", "use_hf_mirror", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit":
 		return true
-	case "inferyard_path", "workspace_root", "extra_models_roots":
+	case "workspace_root", "extra_models_roots":
 		return !pathsBound
 	default:
 		return false

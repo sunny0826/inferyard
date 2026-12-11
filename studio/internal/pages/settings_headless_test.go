@@ -9,7 +9,7 @@ import (
 )
 
 func TestSettingsHeadlessProxyPersistenceAndNoRetiredCardFolds(t *testing.T) {
-	svc, _ := newTestService(t, core.UserSettings{}, nil)
+	svc, _ := newTestService(t, core.UserSettings{})
 	s := readyState("settings")
 	s.ctx = t.Context()
 	s.service = svc
@@ -56,7 +56,7 @@ func TestSettingsHeadlessProxyPersistenceAndNoRetiredCardFolds(t *testing.T) {
 }
 
 func TestSettingsHeadlessHFMirrorTogglePersists(t *testing.T) {
-	svc, _ := newTestService(t, core.UserSettings{}, nil)
+	svc, _ := newTestService(t, core.UserSettings{})
 	s := readyState("settings")
 	s.ctx = t.Context()
 	s.service = svc

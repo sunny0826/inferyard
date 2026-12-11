@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -114,13 +113,10 @@ func newTestService(t *testing.T, opts Options) *Service {
 	return s
 }
 
-func configureTestService(s *Service, ws, cli string, installs ...string) {
+func configureTestService(s *Service, ws string, installs ...string) {
 	s.settingsMu.Lock()
 	if ws != "" {
 		s.settings.WorkspaceRoot = ptr(ws)
-	}
-	if cli != "" {
-		s.settings.InferyardPath = ptr(cli)
 	}
 	if installs != nil {
 		s.settings.EngineInstallations = installs
@@ -128,7 +124,7 @@ func configureTestService(s *Service, ws, cli string, installs ...string) {
 	s.settingsMu.Unlock()
 }
 
-func cliJSONExec(code int, cmd, status, completeness string, lims []string, details any) inferyard.Execution {
+func cliJSONExec(code int, cmd, status, completeness string, lims []string, details any) CommandOutput {
 	if lims == nil {
 		lims = []string{}
 	}
@@ -136,7 +132,7 @@ func cliJSONExec(code int, cmd, status, completeness string, lims []string, deta
 		"command": cmd, "status": status, "completeness": completeness,
 		"run_id": nil, "evidence_dir": nil, "limitations": lims, "details": details,
 	})
-	return inferyard.Execution{ExitCode: code, Stdout: raw}
+	return CommandOutput{ExitCode: code, Stdout: raw}
 }
 
 func mockEngineCheckExecution(family string, extra map[string]any) *engines.CheckExecution {
@@ -171,13 +167,6 @@ func mockAssetScanExecution(models []inferyard.ScannedModel, engs []inferyard.Sc
 	return &platforms.AssetScanExecution{
 		ExitCode: 0, Status: "scanned", Completeness: "complete", Limitations: []string{}, Details: details,
 	}
-}
-
-func assetTestExec(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-	if v, ok := cliVersionReply(args); ok {
-		return v, nil
-	}
-	return inferyard.Execution{}, nil
 }
 
 func writeTestInstallation(t *testing.T, dir, family string, extra map[string]any) string {
@@ -285,9 +274,8 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 	modelsDir, enginesDir := filepath.Join(ws, "models"), filepath.Join(ws, "engines")
 	mustMkdir(t, modelsDir, enginesDir)
 	engineBin := writeFakeEngineHelper(t, filepath.Join(enginesDir, cfg.engineSubdir))
-	fakeCLI := writeDummyCLI(t)
 	settingsPath := filepath.Join(t.TempDir(), "settings.json")
-	mustWriteJSON(t, settingsPath, UserSettings{WorkspaceRoot: &ws, InferyardPath: &fakeCLI}, 0o600)
+	mustWriteJSON(t, settingsPath, UserSettings{WorkspaceRoot: &ws}, 0o600)
 
 	ctxLen, arch := int64(32768), "llama"
 	scannedModels := make([]inferyard.ScannedModel, 0, len(cfg.modelSizes))
@@ -346,15 +334,6 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 	}))
 	s, err := New(context.Background(), Options{
 		SettingsPath: settingsPath, EngineStartTimeout: cfg.startTimeout,
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if cfg.totalCLICalls != nil {
-				cfg.totalCLICalls.Add(1)
-			}
-			if out, ok := cliVersionReply(args); ok {
-				return out, nil
-			}
-			return inferyard.Execution{ExitCode: 2, Stderr: []byte("unexpected: " + strings.Join(args, " "))}, nil
-		},
 	})
 	must(t, err)
 	t.Cleanup(func() {

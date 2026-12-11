@@ -71,7 +71,7 @@ func TestBonsaiRealLifecycle(t *testing.T) {
 				Command:   commandOf([]string{"device-check", "--json", "--out", preflightDir}),
 			})
 			if devErr != nil || devRes.ExitCode != 0 {
-				t.Fatalf("wizard device-check failed: err=%+v res=%+v [%s]", devErr, devRes, lastStderr(env.Recorder))
+				t.Fatalf("wizard device-check failed: err=%+v res=%+v", devErr, devRes)
 			}
 			candDir := filepath.Join(env.Workspace, "candidates", "zh-svg-pelican-1")
 			createArgs := []string{
@@ -82,7 +82,7 @@ func TestBonsaiRealLifecycle(t *testing.T) {
 			if staged.ChosenSourceJSON != "" {
 				createArgs = append(createArgs, "--model-source", staged.ChosenSourceJSON)
 			}
-			runWizard(t, svc, ctx, commandOf(createArgs), env.Recorder)
+			runWizard(t, svc, ctx, commandOf(createArgs))
 
 			candToml := filepath.Join(candDir, "candidate.toml")
 			if _, apiErr := svc.StartEngine(candToml); apiErr != nil {
@@ -94,7 +94,7 @@ func TestBonsaiRealLifecycle(t *testing.T) {
 			runWizard(t, svc, ctx, commandOf([]string{
 				"config", "bind", "--candidate", candToml,
 				"--pid", strconv.FormatInt(benchEng.Pid, 10), "--endpoint", benchEng.Endpoint, "--out", boundDir,
-			}), env.Recorder)
+			}))
 			allowSingle := true
 			if tasks, apiErr := svc.StartRuns(core.StartRunsRequest{
 				ConfigPaths: []string{filepath.Join(boundDir, "config.toml")}, AllowSingleBundle: &allowSingle,

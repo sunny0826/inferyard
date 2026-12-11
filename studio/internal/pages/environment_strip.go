@@ -13,7 +13,7 @@ import (
 func envStepIndex(steps []core.SetupStep) (current, total int) {
 	total = len(steps)
 	if total == 0 {
-		return 1, 4
+		return 1, 3
 	}
 	for i, step := range steps {
 		if step.Status == core.StepRunning || step.Status == core.StepFailed {
@@ -33,8 +33,6 @@ func envStepLabel(c *ui.Context, id core.SetupStepID) string {
 	switch id {
 	case core.StepDirectories:
 		return tr(c, "env.step.directories")
-	case core.StepCLI:
-		return tr(c, "env.step.cli")
 	case core.StepWorkspace:
 		return tr(c, "env.step.workspace")
 	case core.StepDeviceScan:
@@ -67,8 +65,6 @@ func (s *viewState) envStripTitle(c *ui.Context, st core.EnvironmentState) strin
 		return tr(c, "env.strip.failed_title")
 	case core.EnvPhaseCancelled:
 		return tr(c, "env.strip.cancelled_title")
-	case core.EnvPhaseBoundBlocked:
-		return tr(c, "env.strip.bound_title")
 	default:
 		return tr(c, "env.strip.idle_title")
 	}
@@ -80,7 +76,7 @@ func (s *viewState) envStripStateKind(st core.EnvironmentState) stateKind {
 		return stateActive
 	case core.EnvPhaseFailed:
 		return stateDanger
-	case core.EnvPhaseBoundBlocked, core.EnvPhaseCancelled, core.EnvPhaseIdle:
+	case core.EnvPhaseCancelled, core.EnvPhaseIdle:
 		return stateWarning
 	default:
 		return stateSuccess
@@ -96,8 +92,6 @@ func (s *viewState) envStripPrimaryAction(c *ui.Context, st core.EnvironmentStat
 		return tr(c, "common.cancel"), components.ButtonSecondary, s.cancelEnvironmentSetup, true
 	case core.EnvPhaseFailed:
 		return tr(c, "common.retry"), components.ButtonPrimary, s.startEnvironmentSetup, true
-	case core.EnvPhaseBoundBlocked:
-		return tr(c, "env.action.recheck"), components.ButtonPrimary, s.startEnvironmentSetup, true
 	case core.EnvPhaseCancelled:
 		return tr(c, "env.action.resume_setup"), components.ButtonPrimary, s.startEnvironmentSetup, true
 	default:
@@ -124,9 +118,6 @@ func (s *viewState) environmentStrip(c *ui.Context) {
 				s.renderEnvStripHeader(c, st, inSettings, bound)
 				s.renderEnvStepsRow(c, st.Steps)
 				renderEnvStripRunningProgress(c, st, running, elapsed)
-				collapseReveal(c, "env-strip-bound-notice", st.Phase == core.EnvPhaseBoundBlocked, 0, func() {
-					ui.Text(c, tr(c, "env.bound.notice")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				})
 				collapseReveal(c, "env-strip-error-detail", st.Phase == core.EnvPhaseFailed && st.Error != nil, 0, func() {
 					s.renderEnvErrorDetail(c, st.Error)
 				})
@@ -170,11 +161,7 @@ func (s *viewState) renderEnvStepChip(c *ui.Context, step core.SetupStep) {
 	}
 	label := envStepLabel(c, step.ID)
 	weight := pick(step.Status == core.StepRunning || step.Status == core.StepFailed, 600, 500)
-	summary := ""
-	if step.ID == core.StepCLI && step.Summary != "" {
-		summary = step.Summary
-	}
-	var labelEl, sumEl ui.Element
+	var labelEl ui.Element
 	pill := ui.Row(c.Key("env-step-"+string(step.ID))).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(5).
 		Padding(4, 9).Radius(t.Radius.Control).Background(bg).Border(1, border).
 		Transition(siblingPositionTransition(c))
@@ -194,20 +181,8 @@ func (s *viewState) renderEnvStepChip(c *ui.Context, step core.SetupStep) {
 		ui.Box(c).Basis(boldStableWidth(c, label, t.Type.Caption)).Shrink(1).MinWidth(0).AlignItems(ui.Start).Children(func() {
 			labelEl = ui.Text(c, label).FontSize(t.Type.Caption).FontWeight(weight).TextColor(fg).MinWidth(0).SingleLine()
 		})
-		if summary != "" {
-			ui.Box(c.Key("env-step-summary-" + string(step.ID))).MinWidth(0).Shrink(1).Transition(collapseTransition(c)).Children(func() {
-				sumEl = ui.Text(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine().TruncateMiddle()
-			})
-		}
 	})
-	if summary != "" {
-		tooltipOnParentIfAnyTruncated(c, pill,
-			truncatedTextCandidate{el: labelEl, text: label, size: t.Type.Caption, weight: weight},
-			truncatedTextCandidate{el: sumEl, text: summary, size: t.Type.Caption, weight: 400},
-		)
-	} else {
-		tooltipOnParentIfTruncated(c, pill, labelEl, label, t.Type.Caption, weight)
-	}
+	tooltipOnParentIfTruncated(c, pill, labelEl, label, t.Type.Caption, weight)
 }
 
 func (s *viewState) renderEnvErrorDetail(c *ui.Context, apiErr *core.ApiError) {
@@ -297,7 +272,7 @@ func (s *viewState) sidebarEnvironmentRow(c *ui.Context) {
 	st := s.effectiveEnvState()
 	kind := s.envStripStateKind(st)
 	running := st.Phase == core.EnvPhaseRunning
-	failed := st.Phase == core.EnvPhaseFailed || st.Phase == core.EnvPhaseBoundBlocked
+	failed := st.Phase == core.EnvPhaseFailed
 	label := s.envStripTitle(c, st)
 	s.sidebarStatusRow(c, sidebarStatusSpec{
 		key: "sidebar-env-status", label: label, ariaLabel: label,
@@ -329,8 +304,6 @@ func (s *viewState) sidebarEnvironmentRow(c *ui.Context) {
 				hWrap(c, t.Density.Tight, func() {
 					if running && st.Cancelable {
 						button(c, tr(c, "common.cancel")).OnClick(func() { s.cancelEnvironmentSetup(); close() })
-					} else if st.Phase == core.EnvPhaseBoundBlocked {
-						primaryActionButton(c, tr(c, "env.action.recheck"), false).OnClick(func() { s.startEnvironmentSetup(); close() })
 					} else {
 						primaryActionButton(c, tr(c, pick(st.Phase == core.EnvPhaseFailed, "common.retry", "env.action.resume_setup")), false).OnClick(func() { s.startEnvironmentSetup(); close() })
 					}

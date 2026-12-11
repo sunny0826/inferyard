@@ -47,8 +47,35 @@ def resolve_derived_data(output_root: Path, override: Path | None) -> Path:
     return override.resolve() if override is not None else output_root.resolve().parent / "ui-derived-data"
 
 
-def default_cli_path() -> Path:
-    return REPO_ROOT / "cli/.venv/bin/inferyard"
+def _go_build_env() -> dict[str, str]:
+    return dict(
+        os.environ,
+        GOTOOLCHAIN="go1.27.3",
+        GOPROXY=os.environ.get("GOPROXY", "https://goproxy.cn,direct"),
+        CGO_ENABLED="0",
+    )
+
+
+def build_local_go_cli(output: Path, *, repo_root: Path = REPO_ROOT) -> Path:
+    bin_name = "inferyard.exe" if sys.platform == "win32" else "inferyard"
+    cli_path = output / "bin" / bin_name
+    cli_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["go", "build", "-o", str(cli_path), "./cmd/inferyard"],
+        cwd=repo_root,
+        env=_go_build_env(),
+        check=True,
+    )
+    return cli_path.resolve()
+
+
+def resolve_cli_path(explicit: Path | None, output: Path, *, repo_root: Path = REPO_ROOT) -> Path:
+    if explicit is not None:
+        cli = explicit.expanduser().resolve()
+        if not cli.is_file():
+            raise FileNotFoundError(f"CLI executable is missing: {cli}")
+        return cli
+    return build_local_go_cli(output, repo_root=repo_root)
 
 
 def studio_settings_path(user_home: Path) -> Path:
@@ -75,13 +102,12 @@ def build_local_studio_app(
     app = output / "app/InferYard Studio.app"
     macos_dir = app / "Contents/MacOS"
     macos_dir.mkdir(parents=True, exist_ok=True)
-    env = dict(
-        os.environ,
-        GOTOOLCHAIN="go1.27.3",
-        GOPROXY=os.environ.get("GOPROXY", "https://goproxy.cn,direct"),
-        CGO_ENABLED="0",
+    subprocess.run(
+        ["go", "build", "-o", str(macos_dir / "InferYard Studio"), "."],
+        cwd=studio_dir,
+        env=_go_build_env(),
+        check=True,
     )
-    subprocess.run(["go", "build", "-o", str(macos_dir / "InferYard Studio"), "."], cwd=studio_dir, env=env, check=True)
     info = {
         "CFBundleDevelopmentRegion": "en",
         "CFBundleDisplayName": "InferYard Studio",
@@ -102,19 +128,16 @@ def build_local_studio_app(
 
 
 def bootstrap_cli_workspace(output: Path, cli: Path) -> tuple[Path, Path]:
-    host_dir = output / "host"
+    host_dir = (output / "host").resolve()
     host_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(UI_DIR.parent / "e2e/cli_bootstrap.py", host_dir / "sitecustomize.py")
-    existing_py = os.environ.get("PYTHONPATH", "").strip()
-    python_path = f"{host_dir}{os.pathsep}{existing_py}" if existing_py else str(host_dir)
     workspace = output / "workspace"
-    subprocess.run([str(cli), "init", "--out", str(workspace)], env=dict(os.environ, PYTHONPATH=python_path), check=True)
-    return workspace, Path(python_path)
+    env = dict(os.environ, INFERYARD_HOST_LOCK_DIR=str(host_dir))
+    subprocess.run([str(cli), "init", "--out", str(workspace)], env=env, check=True)
+    return workspace, host_dir
 
 
 def write_studio_settings(
     home: Path,
-    cli: Path,
     workspace: Path,
     *,
     keep_services_on_quit: bool | None = None,
@@ -123,7 +146,7 @@ def write_studio_settings(
     settings_dir = home / "Library/Application Support/InferYard Studio"
     settings_dir.mkdir(parents=True, exist_ok=True)
     settings_dir.chmod(0o700)
-    settings: dict[str, Any] = {"inferyard_path": str(cli), "workspace_root": str(workspace)}
+    settings: dict[str, Any] = {"workspace_root": str(workspace)}
     if keep_services_on_quit is not None:
         settings["keep_services_on_quit"] = keep_services_on_quit
     if engine_installations is not None:
@@ -169,9 +192,11 @@ def prepare_real_ui_session(
 ) -> tuple[Path, Path, Path, Path]:
     if sys.platform != "darwin":
         parser.error(darwin_error)
-    cli = (args.cli or default_cli_path()).expanduser().resolve()
-    if not cli.is_file():
-        parser.error(f"CLI executable is missing: {cli} (run `mise run cli:sync` first)")
+    explicit_cli: Path | None = None
+    if args.cli is not None:
+        explicit_cli = args.cli.expanduser().resolve()
+        if not explicit_cli.is_file():
+            parser.error(f"CLI executable is missing: {explicit_cli}")
     if precheck is not None:
         precheck()
     preflight_desktop(parser)
@@ -179,6 +204,7 @@ def prepare_real_ui_session(
     output = Path(tempfile.mkdtemp(prefix="run-", dir=args.output_root.resolve()))
     derived_data = resolve_derived_data(args.output_root, args.derived_data)
     derived_data.mkdir(parents=True, exist_ok=True)
+    cli = resolve_cli_path(explicit_cli, output)
     bundle_id = f"{bundle_id_prefix}.{output.name}" if bundle_id_prefix else "local.inferyard.studio-polystrata-ui"
     app = args.app.expanduser().resolve() if args.app else build_local_studio_app(STUDIO_DIR, output, bundle_id=bundle_id)
     if not app.is_dir():

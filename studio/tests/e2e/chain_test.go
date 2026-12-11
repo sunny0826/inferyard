@@ -16,13 +16,11 @@ import (
 
 func TestChainBindRunReport(t *testing.T) {
 	allowParallel(t)
-	cli := ResolveCLI(t)
-	env := NewEnv(t, cli)
+	env := NewEnv(t, "")
 	ctx := context.Background()
 	service := newTestService(t, env, 30*time.Second, false)
-	updateSettings(t, service, map[string]any{"inferyard_path": cli})
 
-	runWizard(t, service, ctx, "inferyard init --out "+quote(env.Workspace), env.Recorder)
+	runWizard(t, service, ctx, "inferyard init --out "+quote(env.Workspace))
 	eff := service.Settings().Effective
 	if eff.ResultsRoot == nil || *eff.ResultsRoot != env.Results {
 		t.Fatalf("Effective.ResultsRoot = %v, want %q", eff.ResultsRoot, env.Results)
@@ -47,7 +45,7 @@ func TestChainBindRunReport(t *testing.T) {
 			t.Fatalf("progress error: %+v", apiErr)
 		}
 		if p.ExitCode != 0 || p.Progress == nil {
-			t.Fatalf("progress blocked, exit %d: %s", p.ExitCode, lastStderr(env.Recorder))
+			t.Fatalf("progress blocked, exit %d: %+v", p.ExitCode, p)
 		}
 		progress := p.Progress
 		if progress.DefaultScopeComplete {
@@ -56,7 +54,7 @@ func TestChainBindRunReport(t *testing.T) {
 		t.Logf("step %d: next_action=%s", step, progress.NextAction)
 		switch progress.NextAction {
 		case "device_check", "report":
-			runWizard(t, service, ctx, *progress.NextCommand, env.Recorder)
+			runWizard(t, service, ctx, *progress.NextCommand)
 		case "prepare_candidate":
 			for _, b := range progress.Bundles {
 				if b.CandidatePath == nil {
@@ -75,12 +73,12 @@ func TestChainBindRunReport(t *testing.T) {
 			engine := service.Engine()
 			for _, b := range progress.Bundles {
 				if b.Phase == "bound_missing" && b.NextCommand != nil {
-					runWizard(t, service, ctx, bindCommand(t, *b.NextCommand, engine.Pid, engine.Endpoint), env.Recorder)
+					runWizard(t, service, ctx, bindCommand(t, *b.NextCommand, engine.Pid, engine.Endpoint))
 				}
 			}
 		case "run":
-			runWizard(t, service, ctx, *progress.NextCommand, env.Recorder)
-			waitTasksTerminal(t, service, 10*time.Minute, env.Recorder)
+			runWizard(t, service, ctx, *progress.NextCommand)
+			waitTasksTerminal(t, service, 10*time.Minute)
 		default:
 			t.Fatalf("unexpected next_action %q", progress.NextAction)
 		}
@@ -105,24 +103,15 @@ func TestChainBindRunReport(t *testing.T) {
 	assertReportExists(t, final.Progress.Workspace)
 }
 
-func runWizard(t *testing.T, service *core.Service, ctx context.Context, command string, recorder *Recorder) {
+func runWizard(t *testing.T, service *core.Service, ctx context.Context, command string) {
 	t.Helper()
 	result, apiErr := service.WizardExecute(ctx, core.WizardRequest{Command: command})
 	if apiErr != nil {
-		t.Fatalf("wizard %q: %+v [%s]", command, apiErr, analyzeFailure(recorder))
+		t.Fatalf("wizard %q: %+v", command, apiErr)
 	}
 	if result.ExitCode != 0 {
-		t.Fatalf("wizard %q exit %d limitations %v [%s]", command, result.ExitCode, result.Limitations, analyzeFailure(recorder))
+		t.Fatalf("wizard %q exit %d limitations %v", command, result.ExitCode, result.Limitations)
 	}
-}
-
-func lastStderr(recorder *Recorder) string {
-	records := recorder.Records()
-	if len(records) == 0 {
-		return ""
-	}
-	data, _ := os.ReadFile(records[len(records)-1].StderrFile)
-	return strings.TrimSpace(string(data))
 }
 
 func placeFakeModel(t *testing.T, modelsRoot, modelPath string) {
@@ -194,9 +183,9 @@ func waitEngineRunning(t *testing.T, service *core.Service, timeout time.Duratio
 	})
 }
 
-func waitTasksTerminal(t *testing.T, service *core.Service, timeout time.Duration, recorder *Recorder) {
+func waitTasksTerminal(t *testing.T, service *core.Service, timeout time.Duration) {
 	t.Helper()
-	waitUntil(t, timeout, 500*time.Millisecond, "run tasks terminal ["+analyzeFailure(recorder).String()+"]", func() bool {
+	waitUntil(t, timeout, 500*time.Millisecond, "run tasks terminal", func() bool {
 		tasks := service.RunTasks()
 		if len(tasks) == 0 {
 			return false
@@ -208,7 +197,7 @@ func waitTasksTerminal(t *testing.T, service *core.Service, timeout time.Duratio
 		}
 		last := tasks[len(tasks)-1]
 		if last.State != "done" || last.Exit == nil || last.Exit.ExitCode != 0 {
-			t.Fatalf("run task state %s exit %+v [%s]", last.State, last.Exit, analyzeFailure(recorder))
+			t.Fatalf("run task state %s exit %+v err %+v", last.State, last.Exit, last.Error)
 		}
 		return true
 	})

@@ -31,8 +31,8 @@ func TestDeleteManagedPolystrataEngineVenvExternalAndSafetyGuards(t *testing.T) 
 	extInst := setupPolystrataInstallFixture(t, filepath.Join(base, "external-ps"), dataDir, "v0.1.44-ext", true)
 	noReceiptInst := setupPolystrataInstallFixture(t, filepath.Join(ws, "engines", "polystrata-noreceipt"), dataDir, "v0.1.43-nr", false)
 
-	s := testService(t, assetTestExec)
-	configureTestService(s, ws, "", managedInst, extInst, noReceiptInst)
+	s := testService(t)
+	configureTestService(s, ws, managedInst, extInst, noReceiptInst)
 	s.checkMu.Lock()
 	s.checks[managedInst] = engineCheckEntry{key: installationKey(managedInst), verified: true, result: EngineEligibility{State: EngineCheckEligible, Family: "polystrata"}}
 	s.checkNames = []engineCheckTarget{{name: "PolyStrata · v0.1.45-poly.10", path: managedInst, key: installationKey(managedInst)}}
@@ -106,8 +106,8 @@ func TestDeleteManagedPolystrataEngineRejectsEscapingSymlinkAndEvidence(t *testi
 		installs = append(installs, escapeInst, filepath.Join(linkedDir, "installation.json"))
 	}
 
-	s := testService(t, assetTestExec)
-	configureTestService(s, ws, "", installs...)
+	s := testService(t)
+	configureTestService(s, ws, installs...)
 	for _, e := range s.Registry().Engines {
 		switch e.Path {
 		case evInst:
@@ -168,8 +168,8 @@ func TestDeleteManagedPolystrataModelsSharedExternalAndBusyGuards(t *testing.T) 
 	mustWriteFile(t, extModelOutside, bytes.Repeat([]byte("y"), 64), 0o600)
 	cfgExternal := writeStrataConfigFixture(t, filepath.Join(psDir, "strata-ext.json"), "External Refs", []string{"--model", extModelInRoot, "--mmproj", extModelOutside})
 
-	s := testService(t, assetTestExec)
-	configureTestService(s, ws, "", psInst)
+	s := testService(t)
+	configureTestService(s, ws, psInst)
 	findModel := func(cfgPath string) ModelAsset {
 		t.Helper()
 		for _, m := range s.Registry().Models {

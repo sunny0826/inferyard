@@ -40,18 +40,9 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 		mustWriteFile(t, newBin, []byte("#!/bin/sh\n"), 0o755)
 		return map[string]any{"engine": newBin, "bytes": int64(1024), "sha256": strings.Repeat("b", 64)}, nil
 	}))
-	mockExec := func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		return assetTestExec(context.Background(), "", args...)
-	}
 	newUpdateSvc := func(wsDir string, extraRoots []string) *Service {
 		t.Helper()
-		cliPath := filepath.Join(t.TempDir(), "inferyard")
-		mustWriteFile(t, cliPath, []byte("#!/bin/sh\n"), 0o755)
 		svc := newTestService(t, Options{
-			Execute: mockExec,
 			EngineUpdate: EngineUpdateOptions{
 				HTTPClient: srv.Client(), GitHubAPIBase: srv.URL, CachePath: filepath.Join(t.TempDir(), "update-cache.json"),
 				Platform: "darwin/arm64", AllowInsecureHTTP: true,
@@ -60,7 +51,7 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 		if len(extraRoots) > 0 {
 			svc.setRegistryRoots(func(ws string) []string { return append([]string{filepath.Join(ws, "engines")}, extraRoots...) })
 		}
-		configureTestService(svc, wsDir, cliPath)
+		configureTestService(svc, wsDir)
 		return svc
 	}
 	seedOldBin := func(dir string) string {
@@ -136,15 +127,15 @@ func TestUpdateEngineVenvInUseGuardAndExecution(t *testing.T) {
 		SettingsPath: filepath.Join(dir, "settings.json"),
 		EngineUpdate: EngineUpdateOptions{
 			Platform: "darwin/arm64",
-			ExecUpgrade: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
+			ExecUpgrade: func(_ context.Context, _ string, args ...string) (CommandOutput, error) {
 				gotSpec = args[len(args)-1]
 				mustWriteFile(t, filepath.Join(siteDir, "METADATA"), []byte("Name: mlx-lm\nVersion: 0.32.2\n"), 0o644)
 				close(doneCh)
-				return inferyard.Execution{ExitCode: 0}, nil
+				return CommandOutput{ExitCode: 0}, nil
 			},
 		},
 	})
-	configureTestService(svc, "", "", mlxInst)
+	configureTestService(svc, "", mlxInst)
 	reg := svc.Registry()
 	if len(reg.Engines) != 1 {
 		t.Fatalf("expected 1 registered engine, got %d", len(reg.Engines))

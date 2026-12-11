@@ -64,8 +64,8 @@ func newSweepStoreEnv(t *testing.T, deviceOut string, deviceCode int, deviceDela
 	t.Cleanup(SetTestScanAssets(func(_ context.Context, _ platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
 		return mockAssetScanExecution(nil, []inferyard.ScannedEngine{{Path: engineBin, ModifiedNs: 1, Family: "llama-cpp", Version: "b9999"}}), nil
 	}))
-	s := testService(t, assetTestExec)
-	configureTestService(s, ws, "")
+	s := testService(t)
+	configureTestService(s, ws)
 	return sweepStoreEnv{s: s, ws: ws, deviceRuns: runs}
 }
 

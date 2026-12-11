@@ -8,8 +8,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"inferyard/studio/internal/inferyard"
 )
 
 func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *testing.T) {
@@ -50,13 +48,7 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 			return &updateCheckError{code: "update_apply_failed", message: "simulated fail"}
 		}
 	})
-	configureTestService(applySvc, t.TempDir(), os.Args[0])
-	applySvc.setExec(func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if out, ok := cliVersionReply(args); ok {
-			return out, nil
-		}
-		return inferyard.Execution{}, nil
-	})
+	configureTestService(applySvc, t.TempDir())
 	_, err = applySvc.CheckForUpdate(context.Background())
 	must(t, err)
 	_, err = applySvc.updater.downloadUpdate(context.Background(), true)

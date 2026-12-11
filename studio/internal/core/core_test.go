@@ -12,25 +12,13 @@ import (
 	"time"
 )
 
-func testService(t *testing.T, execute Executor) *Service {
+func testService(t *testing.T) *Service {
 	t.Helper()
 	ctx, c := context.WithCancel(context.Background())
 	t.Cleanup(c)
-	s, e := New(ctx, Options{SettingsPath: filepath.Join(t.TempDir(), "settings.json"), Execute: execute, HostStatePath: filepath.Join(t.TempDir(), "host.json")})
+	s, e := New(ctx, Options{SettingsPath: filepath.Join(t.TempDir(), "settings.json"), HostStatePath: filepath.Join(t.TempDir(), "host.json")})
 	must(t, e)
-	s.settings.InferyardPath = ptr(os.Args[0])
 	return s
-}
-
-func cliVersionReply(args []string) (inferyard.Execution, bool) {
-	if len(args) > 0 && args[0] == "--version" {
-		return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, true
-	}
-	return inferyard.Execution{}, false
-}
-
-func result(code int) inferyard.Execution {
-	return inferyard.Execution{ExitCode: code, Stdout: []byte(`{"command":"run","status":"complete","completeness":"complete","limitations":[]}`)}
 }
 
 func config(t *testing.T, root, bundle string) string {
@@ -75,13 +63,7 @@ func TestQueueCancellationAndExitMapping(t *testing.T) {
 		<-ctx.Done()
 		return iyruntime.RunResult{ExitCode: inferyard.ExitCancelled, Status: "interrupted", Completeness: "incomplete"}
 	})
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		t.Fatalf("unexpected CLI execution in StartRuns: %v", args)
-		return inferyard.Execution{}, nil
-	})
+	s := testService(t)
 	ws := t.TempDir()
 	root := filepath.Join(ws, "results")
 	s.settings.WorkspaceRoot = &ws
@@ -112,13 +94,7 @@ func TestQueueCancellationAndExitMapping(t *testing.T) {
 			t.Cleanup(SetTestExecuteSingleRun(func(_ context.Context, _ iyruntime.SingleRunOptions) iyruntime.RunResult {
 				return iyruntime.RunResult{ExitCode: code, Status: "complete", Completeness: "complete", Limitations: []string{}}
 			}))
-			s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-				if v, ok := cliVersionReply(args); ok {
-					return v, nil
-				}
-				t.Fatalf("unexpected CLI execution in StartRuns(%d): %v", code, args)
-				return inferyard.Execution{}, nil
-			})
+			s := testService(t)
 			ws := t.TempDir()
 			s.settings.WorkspaceRoot = &ws
 			ts, e := s.StartRuns(StartRunsRequest{ConfigPaths: []string{config(t, filepath.Join(ws, "results"), "a")}, AllowSingleBundle: ptr(true)})
@@ -154,13 +130,7 @@ func TestContainmentAndSourceValidation(t *testing.T) {
 }
 
 func TestReportCreationAndResumeValidation(t *testing.T) {
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		t.Fatalf("unexpected CLI invocation during pure-Go CreateReport: %v", args)
-		return result(0), nil
-	})
+	s := testService(t)
 	ws := t.TempDir()
 	root := filepath.Join(ws, "results")
 	run := filepath.Join(root, "run")
@@ -260,7 +230,7 @@ func TestCurrentBuildInfoFallsBackToVCSAndPreservesMissingBuildTime(t *testing.T
 }
 
 func TestContextSpeedZeroBatchExcludedFromOrdinaryHistory(t *testing.T) {
-	s := testService(t, nil)
+	s := testService(t)
 	ws := t.TempDir()
 	s.settings.WorkspaceRoot = &ws
 	batch := filepath.Join(ws, "results", "zero-speed")

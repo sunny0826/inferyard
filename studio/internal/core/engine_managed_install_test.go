@@ -20,7 +20,7 @@ func writeManagedReceiptFixture(t *testing.T, dir, family, version, mode, source
 
 func TestManagedVenvRegistryInspectAndDelete(t *testing.T) {
 	_, workspace := isolatedHomeAndBase(t)
-	s := testService(t, assetTestExec)
+	s := testService(t)
 	installDir := filepath.Join(workspace, "engines", "mlx-lm-0.32.2")
 	createManagedPython(t, filepath.Join(installDir, "venv"))
 	installationPath := writeTestInstallation(t, installDir, "mlx-lm", map[string]any{"executable": "python", "environment": map[string]string{}})
@@ -30,7 +30,7 @@ func TestManagedVenvRegistryInspectAndDelete(t *testing.T) {
 	discoveredDir := filepath.Join(workspace, "engines", "mlx-lm-discovered")
 	discoveredPath := writeTestInstallation(t, discoveredDir, "mlx-lm", map[string]any{"executable": "python", "environment": map[string]string{}})
 	writeManagedReceiptFixture(t, discoveredDir, "mlx-lm", "0.32.2", managedEngineVenvInstallMode, "")
-	configureTestService(s, workspace, "", installationPath, externalPath)
+	configureTestService(s, workspace, installationPath, externalPath)
 
 	var managed *EngineAsset
 	discovered := false
@@ -63,7 +63,7 @@ func TestManagedVenvRegistryInspectAndDelete(t *testing.T) {
 
 func TestManagedVenvDeleteBlockedByExternalWizardDependent(t *testing.T) {
 	_, workspace := isolatedHomeAndBase(t)
-	s := testService(t, assetTestExec)
+	s := testService(t)
 	installDir := filepath.Join(workspace, "engines", "mlx-lm-0.32.2")
 	venvDir := filepath.Join(installDir, "venv")
 	createManagedPython(t, venvDir)
@@ -76,7 +76,7 @@ func TestManagedVenvDeleteBlockedByExternalWizardDependent(t *testing.T) {
 		"executable": extra["executable"], "working_directory": filepath.ToSlash(installDir),
 		"runtime_roots": extra["runtime_roots"], "environment": map[string]string{},
 	}, 0o600)
-	configureTestService(s, workspace, "", instPath, wizardInst)
+	configureTestService(s, workspace, instPath, wizardInst)
 
 	var managed *EngineAsset
 	for _, eng := range s.Registry().Engines {
@@ -96,9 +96,9 @@ func TestManagedVenvDeleteBlockedByExternalWizardDependent(t *testing.T) {
 
 func TestManualWorkspaceInstallationWithoutReceiptIsNotManaged(t *testing.T) {
 	_, workspace := isolatedHomeAndBase(t)
-	s := testService(t, assetTestExec)
+	s := testService(t)
 	manualPath := writeTestInstallation(t, filepath.Join(workspace, "engines", "custom-mlx"), "mlx-lm", map[string]any{"executable": "python", "environment": map[string]string{}})
-	configureTestService(s, workspace, "", manualPath)
+	configureTestService(s, workspace, manualPath)
 	for _, eng := range s.Registry().Engines {
 		if eng.Path == manualPath {
 			if eng.Managed || eng.Deletable || eng.InstallMode != "external" {
@@ -112,8 +112,8 @@ func TestManualWorkspaceInstallationWithoutReceiptIsNotManaged(t *testing.T) {
 
 func TestCLIManagedEngineReceiptsAreAutoDiscoveredAndDeletable(t *testing.T) {
 	_, workspace := isolatedHomeAndBase(t)
-	s := testService(t, assetTestExec)
-	configureTestService(s, workspace, "")
+	s := testService(t)
+	configureTestService(s, workspace)
 
 	vllmDir := filepath.Join(workspace, "engines", "vllm-0.31.0")
 	vllmVenv := filepath.Join(vllmDir, "venv")

@@ -211,7 +211,7 @@ func newLocalQueueFixture(t *testing.T, family string) *localQueueFixture {
 		return map[string]any{"config": cfgPath}, f.writeConfig(cfgPath, bundle)
 	}))
 	t.Cleanup(SetTestExecuteSingleRun(f.executeRun))
-	f.s = testService(t, f.execute)
+	f.s = testService(t)
 	f.s.settings.WorkspaceRoot = &f.workspace
 	f.s.engineTimeout = 3 * time.Second
 	for _, bundle := range []string{"zh-core", "zh-svg-pelican"} {
@@ -253,13 +253,6 @@ func (f *localQueueFixture) writeConfig(path, bundle string) error {
 		f.endpoint, bundlePath, f.results,
 	)
 	return os.WriteFile(path, []byte(body), 0o600)
-}
-
-func (f *localQueueFixture) execute(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-	if out, ok := cliVersionReply(args); ok {
-		return out, nil
-	}
-	return inferyard.Execution{}, fmt.Errorf("unexpected CLI fixture command %v", args)
 }
 
 func (f *localQueueFixture) executeRun(ctx context.Context, opts iyruntime.SingleRunOptions) iyruntime.RunResult {

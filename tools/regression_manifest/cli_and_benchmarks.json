@@ -190,7 +190,7 @@
         {
           "file": "studio/internal/pages/updates_notifs_headless_test.go",
           "symbols": [
-            "TestUpdatesHeadlessDialogLifecycleAndCLIOutdatedStrip"
+            "TestUpdatesHeadlessDialogLifecycleAndEnvSetupStrip"
           ]
         },
         {

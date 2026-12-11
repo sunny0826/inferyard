@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -48,13 +47,7 @@ func TestEnginesPageMultiVersionGroupingExpandSetDefaultInstallAndCleanup(t *tes
 	oldInst := mkManagedMlx("mlx-lm-0.31.1", "0.31.1")
 	newInst := mkManagedMlx("mlx-lm-0.32.2", "0.32.2")
 
-	noCLI := filepath.Join(t.TempDir(), "no-cli")
-	svc, _ := newTestService(t, core.UserSettings{
-		WorkspaceRoot: &ws,
-		InferyardPath: &noCLI,
-	}, func(_ context.Context, _ string, _ ...string) (inferyard.Execution, error) {
-		return inferyard.Execution{ExitCode: 1}, nil
-	})
+	svc, _ := newTestService(t, core.UserSettings{WorkspaceRoot: &ws})
 
 	s := readyState("engines")
 	s.ctx, s.service = t.Context(), svc

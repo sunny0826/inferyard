@@ -173,7 +173,7 @@ func TestSweepHistoryBadgeEnterActivatesSweepNotDrawer(t *testing.T) {
 }
 
 func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
-	svc, dir := newTestService(t, core.UserSettings{}, nil)
+	svc, dir := newTestService(t, core.UserSettings{})
 	s := sweepLauncherState()
 	s.service = svc
 	rec := sweepResultFixture()
@@ -224,7 +224,7 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 	rawRec, _ := json.Marshal(diskRec)
 	writeTestFile(t, filepath.Join(dir, "sweeps", diskRec.ID, "sweep.json"), rawRec)
 	s.openSweep(diskRec.ID)
-	s.applyRefreshBatch(refreshBatch{epoch: s.settingsSequence(), cliGen: s.appliedCLIGen, sweeps: []core.SweepRecord{}})
+	s.applyRefreshBatch(refreshBatch{epoch: s.settingsSequence(), sweeps: []core.SweepRecord{}})
 	if s.sweepResultUI().loadError != nil {
 		t.Fatalf("unexpected loadError after stale list refresh: %v", s.sweepResultUI().loadError)
 	}
@@ -263,7 +263,7 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "sweeps", legacyRec.ID, "sweep.json"), legacyBytes)
 	s.openSweep(legacyRec.ID)
 	s.sweeps, s.sweepResultUI().loadError = nil, core.Err("io_error")
-	s.applyRefreshBatch(refreshBatch{epoch: s.settingsSequence(), cliGen: s.appliedCLIGen, sweeps: []core.SweepRecord{legacyRec}})
+	s.applyRefreshBatch(refreshBatch{epoch: s.settingsSequence(), sweeps: []core.SweepRecord{legacyRec}})
 	if recovered, ok := s.findSweepRecord(legacyRec.ID); !ok || recovered.Items[0].Metrics == nil || recovered.Items[0].Metrics.QualityComplete == nil || !*recovered.Items[0].Metrics.QualityComplete {
 		t.Fatalf("legacy sweep did not re-backfill QualityComplete: ok=%v metrics=%+v", ok, recovered.Items[0].Metrics)
 	}

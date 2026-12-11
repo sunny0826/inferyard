@@ -2,7 +2,6 @@ package e2e
 
 import (
 	"encoding/json"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -25,24 +24,11 @@ type stagedPolystrata struct {
 	ChosenPath string `json:"chosen_path"`
 }
 
-func resolvePythonForStager(t *testing.T, cliPath string) string {
+func resolvePythonForStager(t *testing.T) string {
 	t.Helper()
-	cliDir := filepath.Dir(cliPath)
 	names := []string{"python3", "python"}
 	if runtime.GOOS == "windows" {
 		names = []string{"python.exe", "python3.exe"}
-	}
-	for _, dir := range []string{
-		cliDir,
-		filepath.Join(repoRoot(t), "cli", ".venv", "bin"),
-		filepath.Join(repoRoot(t), "cli", ".venv", "Scripts"),
-	} {
-		for _, name := range names {
-			cand := filepath.Join(dir, name)
-			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-				return cand
-			}
-		}
 	}
 	for _, name := range names {
 		if p, err := exec.LookPath(name); err == nil {
@@ -53,9 +39,9 @@ func resolvePythonForStager(t *testing.T, cliPath string) string {
 	return ""
 }
 
-func runPythonStager(t *testing.T, cliPath, scriptName, workspace, realHome string, out any) {
+func runPythonStager(t *testing.T, scriptName, workspace, realHome string, out any) {
 	t.Helper()
-	py := resolvePythonForStager(t, cliPath)
+	py := resolvePythonForStager(t)
 	script := filepath.Join(repoRoot(t), "studio", "tests", "ui", scriptName)
 	snapPath := filepath.Join(t.TempDir(), scriptName+".snapshot.json")
 	args := []string{script, "--workspace", workspace, "--snapshot-out", snapPath}
@@ -81,18 +67,18 @@ func runPythonStager(t *testing.T, cliPath, scriptName, workspace, realHome stri
 	})
 }
 
-func stageLocalBonsai(t *testing.T, cliPath, realHome, workspace string) stagedBonsai {
+func stageLocalBonsai(t *testing.T, _ string, realHome, workspace string) stagedBonsai {
 	t.Helper()
 	var staged stagedBonsai
-	runPythonStager(t, cliPath, "bonsai_stage.py", workspace, realHome, &staged)
+	runPythonStager(t, "bonsai_stage.py", workspace, realHome, &staged)
 	t.Logf("staged local Bonsai models (%d total, primary=%s) and engine=%s", len(staged.AllModels), staged.ChosenModelName, staged.EngineBin)
 	return staged
 }
 
-func stageLocalPolystrata(t *testing.T, cliPath, workspace string) stagedPolystrata {
+func stageLocalPolystrata(t *testing.T, _ string, workspace string) stagedPolystrata {
 	t.Helper()
 	var staged stagedPolystrata
-	runPythonStager(t, cliPath, "polystrata_stage.py", workspace, "", &staged)
+	runPythonStager(t, "polystrata_stage.py", workspace, "", &staged)
 	t.Logf("staged smallest local PolyStrata model config: %s", filepath.Base(staged.ChosenPath))
 	return staged
 }

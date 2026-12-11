@@ -165,8 +165,7 @@ func assertScanWithMeta(t *testing.T, scan map[string]any, f assetsScanFixtures)
 
 func TestAssetsScanNativeGGUFAndEngineMetaWithoutPython(t *testing.T) {
 	t.Setenv("PATH", "")
-	t.Setenv("INFERYARD_PYTHON", "")
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 	ws := filepath.Join(h.stateDir, "workspace")
 	f := setupAssetsScanMetaFixtures(t, ws)
 
@@ -183,8 +182,7 @@ func TestAssetsScanNativeGGUFAndEngineMetaWithoutPython(t *testing.T) {
 
 func TestAssetsScanNativeWorkspaceDefaultAndRelativeRootsWithoutPython(t *testing.T) {
 	t.Setenv("PATH", "")
-	t.Setenv("INFERYARD_PYTHON", "")
-	h, _, peer := startNativeAgentForTest(t, "")
+	h, _, peer := startNativeAgentForTest(t)
 
 	ws := filepath.Join(h.stateDir, "workspace")
 	writeDeviceCheckTestGGUF(t, filepath.Join(ws, "models", "ws.gguf"), "Workspace GGUF")
@@ -226,8 +224,7 @@ func TestAssetsScanNativeWorkspaceDefaultAndRelativeRootsWithoutPython(t *testin
 
 func TestAssetsScanNativeCancelNonDirAndInvalidParams(t *testing.T) {
 	t.Setenv("PATH", "")
-	t.Setenv("INFERYARD_PYTHON", "")
-	_, agent, peer := startNativeAgentForTest(t, "")
+	_, agent, peer := startNativeAgentForTest(t)
 
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel()

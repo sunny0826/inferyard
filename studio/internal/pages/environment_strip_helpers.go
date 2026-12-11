@@ -17,7 +17,7 @@ func buildEnvStripHost(c *ui.Context, st core.EnvironmentState, kind stateKind) 
 	sc := stateScale(c, kind)
 	host := ui.Column(c.Key("env-strip-card")).FillWidth().Padding(12, t.Card.PaddingX).Gap(t.Density.Row).
 		Radius(t.Radius.Surface).Background(t.Color.Surface).Transition(sizeHeightTransition(c))
-	if st.Phase == core.EnvPhaseFailed || st.Phase == core.EnvPhaseBoundBlocked {
+	if st.Phase == core.EnvPhaseFailed {
 		if c.Preferences().HighContrast {
 			applyAccentBorderOverlay(host, sc.Solid, t.Radius.Surface)
 		} else {
@@ -40,8 +40,6 @@ func (s *viewState) renderEnvStripHeader(c *ui.Context, st core.EnvironmentState
 					dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 				case core.EnvPhaseFailed:
 					components.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
-				case core.EnvPhaseBoundBlocked:
-					components.Icon(c, remixicon.TriangleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning)).Role(ui.RoleNone)
 				default:
 					components.Icon(c, remixicon.SlidersHorizontal).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				}

@@ -37,7 +37,6 @@ type AgentOptions struct {
 	WriteTimeout            time.Duration
 	TunnelDialTimeout       time.Duration
 	Ops                     proctree.Ops
-	PythonExecutable        string
 	CustomRPCHandler        RPCHandlerFunc
 	OnConnected             func(hubAddr string)
 	UpgradeFetcher          func(ctx context.Context, rawURL, proxy string) ([]byte, error)

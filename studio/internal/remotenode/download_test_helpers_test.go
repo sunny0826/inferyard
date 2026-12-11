@@ -145,7 +145,6 @@ func makeTestEngineTarGz(t *testing.T, binaryName string, body []byte) []byte {
 func isolatePureGoNoPythonEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("PATH", "")
-	t.Setenv("INFERYARD_PYTHON", "")
 }
 
 type downloadEventRecorder struct {

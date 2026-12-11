@@ -15,7 +15,6 @@ type startupOptions struct {
 	devAssets       string
 	devROModels     []string
 	devROEngines    []string
-	devCLI          string
 	devLabel        string
 	devStatus       string
 }
@@ -50,15 +49,15 @@ func validateDevelopmentFlags(flags *flag.FlagSet, options startupOptions) error
 	emptyDevStatus := false
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "dev-profile", "dev-assets", "dev-ro-models", "dev-ro-engines", "dev-cli", "dev-label", "dev-status":
+		case "dev-profile", "dev-assets", "dev-ro-models", "dev-ro-engines", "dev-label", "dev-status":
 			devVisited = true
 			if f.Name == "dev-status" && f.Value.String() == "" {
 				emptyDevStatus = true
 			}
 		}
 	})
-	if devVisited && (options.devProfile == "" || options.devCLI == "") {
-		return fmt.Errorf("--dev-profile and --dev-cli are both required for development mode")
+	if devVisited && options.devProfile == "" {
+		return fmt.Errorf("--dev-profile is required for development mode")
 	}
 	if emptyDevStatus {
 		return fmt.Errorf("--dev-status path must not be empty")

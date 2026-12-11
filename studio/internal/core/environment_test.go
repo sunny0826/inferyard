@@ -4,63 +4,30 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
+	"inferyard/internal/embedded"
+	"inferyard/internal/provisioning"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"inferyard/studio/internal/inferyard"
 )
 
-func setupEnvTestService(t *testing.T, initialVer string, withWorkspace bool) (*Service, string, string, *atomic.Value) {
+func setupEnvTestService(t *testing.T, withWorkspace bool) (*Service, string) {
 	t.Helper()
 	withHubVersion(t, "0.20.0")
-	origDelays, origWait := autoEnvRetryDelays, envDeviceWaitLimit
-	autoEnvRetryDelays = []time.Duration{2 * time.Millisecond, 2 * time.Millisecond}
+	origWait := envDeviceWaitLimit
 	envDeviceWaitLimit = 150 * time.Millisecond
-	t.Cleanup(func() {
-		autoEnvRetryDelays = origDelays
-		envDeviceWaitLimit = origWait
-	})
+	t.Cleanup(func() { envDeviceWaitLimit = origWait })
 
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 
-	binDir := filepath.Join(root, "bin")
-	cliPath, uvPath := filepath.Join(binDir, cliBinaryName()), filepath.Join(binDir, uvBinaryName())
-	if initialVer != "" {
-		mustWriteFile(t, cliPath, []byte("fake-cli"), 0o755)
-	}
-	mustWriteFile(t, uvPath, []byte("fake-uv"), 0o755)
-
-	var currentVer atomic.Value
-	currentVer.Store(initialVer)
-
-	origLookPath, origStat, origCmd := installLookPath, installStat, installCommandOutput
-	t.Cleanup(func() { installLookPath, installStat, installCommandOutput = origLookPath, origStat, origCmd })
-	installLookPath = func(file string) (string, error) {
-		switch file {
-		case uvBinaryName():
-			return uvPath, nil
-		case cliBinaryName():
-			if currentVer.Load().(string) != "" {
-				return cliPath, nil
-			}
-		}
-		return "", errors.New("not found")
-	}
-	installStat = os.Stat
-
 	wsDir := filepath.Join(root, "workspace")
 	settingsPath := filepath.Join(root, "settings.json")
 	user := UserSettings{}
-	if initialVer != "" {
-		user.InferyardPath = ptr(cliPath)
-	}
 	if withWorkspace {
 		user.WorkspaceRoot = ptr(wsDir)
 	}
@@ -69,36 +36,8 @@ func setupEnvTestService(t *testing.T, initialVer string, withWorkspace bool) (*
 	svc := newTestService(t, Options{
 		SettingsPath:  settingsPath,
 		HostStatePath: filepath.Join(root, "host.json"),
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if slices.Contains(args, "--version") {
-				v := currentVer.Load().(string)
-				if v == "" {
-					return inferyard.Execution{ExitCode: 1}, nil
-				}
-				return inferyard.Execution{Stdout: []byte("inferyard " + v + "\n")}, nil
-			}
-			return inferyard.Execution{Stdout: []byte(`{"ok":true}`)}, nil
-		},
 	})
-	return svc, binDir, wsDir, &currentVer
-}
-
-func stubUVEnvCmd(binDir string, onInstall func(context.Context) ([]byte, error)) *atomic.Int32 {
-	var calls atomic.Int32
-	installCommandOutput = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
-		if len(args) >= 1 && args[0] == "--version" {
-			return []byte("uv " + uvRelease + "\n"), nil
-		}
-		if len(args) >= 2 && args[0] == "tool" && args[1] == "install" {
-			calls.Add(1)
-			return onInstall(ctx)
-		}
-		if len(args) >= 3 && args[0] == "tool" && args[1] == "dir" && args[2] == "--color" {
-			return []byte(binDir + "\n"), nil
-		}
-		return []byte(""), nil
-	}
-	return &calls
+	return svc, wsDir
 }
 
 func waitEnvPhase(t *testing.T, svc *Service, want EnvironmentPhase) EnvironmentState {
@@ -111,14 +50,37 @@ func waitEnvPhase(t *testing.T, svc *Service, want EnvironmentPhase) Environment
 	return st
 }
 
+func TestBuiltinCLIProbeAndLegacySettingsIgnored(t *testing.T) {
+	withHubVersion(t, "dev")
+	p := builtinCLIProbe()
+	if p.Status != "ok" || p.Source != "builtin" || str(p.Version) != embedded.ToolVersion() {
+		t.Fatalf("builtinCLIProbe(dev) = %+v, want ok/builtin/%q", p, embedded.ToolVersion())
+	}
+
+	withHubVersion(t, "v0.25.1")
+	p = builtinCLIProbe()
+	if p.Status != "ok" || p.Source != "builtin" || str(p.Version) != "0.25.1" {
+		t.Fatalf("builtinCLIProbe(v0.25.1) = %+v, want ok/builtin/0.25.1", p)
+	}
+
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	mustWriteFile(t, settingsPath, []byte(`{"inferyard_path":"/legacy/inferyard","theme":"dark"}`), 0o600)
+	svc := newTestService(t, Options{SettingsPath: settingsPath, HostStatePath: filepath.Join(dir, "host.json")})
+	if st := svc.Settings(); st.Settings.Theme != "dark" || st.Effective.InferyardStatus != "ok" || str(st.Effective.InferyardVersion) != "0.25.1" {
+		t.Fatalf("unexpected settings after loading legacy inferyard_path: %+v", st)
+	}
+	if local := svc.localNodeRecord(); local.CLIVersion != "0.25.1" {
+		t.Fatalf("expected local node CLIVersion=0.25.1, got %q", local.CLIVersion)
+	}
+	rawCLI, _ := json.Marshal("/tmp/inferyard")
+	if _, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"inferyard_path": rawCLI}); apiErr == nil || apiErr.Code != "invalid_request" {
+		t.Fatalf("expected invalid_request for removed inferyard_path setting, got %+v", apiErr)
+	}
+}
+
 func TestStartAutoEnvironmentSetupFullFirstRun(t *testing.T) {
-	svc, binDir, _, currentVer := setupEnvTestService(t, "", false)
-	cliPath := filepath.Join(binDir, cliBinaryName())
-	installCalls := stubUVEnvCmd(binDir, func(context.Context) ([]byte, error) {
-		mustWriteFile(t, cliPath, []byte("fake-cli"), 0o755)
-		currentVer.Store("0.20.0")
-		return []byte("installed inferyard==0.20.0\n"), nil
-	})
+	svc, _ := setupEnvTestService(t, false)
 
 	_, unsub, cursor := svc.Bus.Subscribe()
 	defer unsub()
@@ -126,8 +88,8 @@ func TestStartAutoEnvironmentSetupFullFirstRun(t *testing.T) {
 	svc.StartAutoEnvironmentSetup()
 	st := waitEnvPhase(t, svc, EnvPhaseReady)
 
-	if got := installCalls.Load(); got != 1 {
-		t.Fatalf("expected 1 uv install call, got %d", got)
+	if len(st.Steps) != 3 || st.Steps[0].ID != StepDirectories || st.Steps[1].ID != StepWorkspace || st.Steps[2].ID != StepDeviceScan {
+		t.Fatalf("expected 3 clean setup steps, got %+v", st.Steps)
 	}
 	for _, step := range st.Steps {
 		if step.Status != StepDone {
@@ -135,8 +97,8 @@ func TestStartAutoEnvironmentSetupFullFirstRun(t *testing.T) {
 		}
 	}
 	r := svc.Readiness()
-	if !isReadinessComplete(r) {
-		t.Fatalf("expected full readiness after auto setup, got %+v", r)
+	if !isReadinessComplete(r) || r.CLI.Status != "ok" || r.CLI.Source != "builtin" {
+		t.Fatalf("expected full built-in readiness after auto setup, got %+v", r)
 	}
 
 	events, _, _ := svc.Bus.After(cursor)
@@ -155,65 +117,43 @@ func TestStartAutoEnvironmentSetupFullFirstRun(t *testing.T) {
 	}
 }
 
-func TestStartAutoEnvironmentSetupRetriesAndMarksFailedStep(t *testing.T) {
-	svc, binDir, _, _ := setupEnvTestService(t, "0.0.1", true)
-	installCalls := stubUVEnvCmd(binDir, func(context.Context) ([]byte, error) {
-		return []byte("network timeout"), errors.New("exit status 1")
-	})
+func TestStartAutoEnvironmentSetupMarksFailedWorkspaceAndRestartsOnSettingsChange(t *testing.T) {
+	svc, _ := setupEnvTestService(t, true)
+	var failInit atomic.Bool
+	failInit.Store(true)
+	origInit := initWorkspace
+	t.Cleanup(SetTestInitWorkspace(func(ctx context.Context, opts provisioning.InitWorkspaceOptions) (map[string]any, error) {
+		if failInit.Load() {
+			return nil, errors.New("disk permission denied")
+		}
+		return origInit(ctx, opts)
+	}))
 
 	svc.StartAutoEnvironmentSetup()
 	failed := waitEnvPhase(t, svc, EnvPhaseFailed)
-
-	if got := installCalls.Load(); got != 3 {
-		t.Fatalf("expected 3 attempts (initial + 2 retries), got %d", got)
+	if failed.Error == nil || failed.Steps[0].Status != StepDone || failed.Steps[1].Status != StepFailed || failed.Steps[1].Error == nil {
+		t.Fatalf("expected directories done and workspace failed, got %+v", failed)
 	}
-	if failed.Error == nil || failed.Error.Code != "cli_upgrade_failed" {
-		t.Fatalf("expected cli_upgrade_failed, got %+v", failed)
-	}
-	if failed.Steps[0].Status != StepDone || failed.Steps[1].Status != StepFailed || failed.Steps[1].Error == nil {
-		t.Fatalf("expected directories done and cli failed, got %+v", failed.Steps)
-	}
-}
 
-func TestStartAutoEnvironmentSetupRecoversMidRetry(t *testing.T) {
-	svc, binDir, _, currentVer := setupEnvTestService(t, "0.0.1", true)
-	svc.mu.Lock()
-	svc.device.LastError = &ApiError{Code: "cli_outdated", Message: "outdated"}
-	svc.assets.AssetsError = &ApiError{Code: "cli_outdated", Message: "outdated"}
-	svc.mu.Unlock()
+	failInit.Store(false)
+	rawSource, _ := json.Marshal(DownloadSourceHuggingFace)
+	_, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"download_source": rawSource})
+	mustAPI(t, apiErr)
 
-	installCalls := stubUVEnvCmd(binDir, func(context.Context) ([]byte, error) {
-		currentVer.Store("0.20.0")
-		svc.clearProbeCache()
-		return []byte("transient failure"), errors.New("exit status 1")
-	})
-
-	svc.StartAutoEnvironmentSetup()
 	st := waitEnvPhase(t, svc, EnvPhaseReady)
-	if st.Error != nil || installCalls.Load() != 1 {
-		t.Fatalf("expected recovery after 1 call, st=%+v calls=%d", st, installCalls.Load())
-	}
-	wait(t, func() bool {
-		svc.mu.Lock()
-		defer svc.mu.Unlock()
-		return !svc.device.Refreshing && !svc.assets.AssetsRefreshing
-	})
-	svc.mu.Lock()
-	devErr, assetErr := svc.device.LastError, svc.assets.AssetsError
-	svc.mu.Unlock()
-	if devErr != nil || assetErr != nil {
-		t.Fatalf("expected stale cli_outdated cleared, got dev=%+v assets=%+v", devErr, assetErr)
+	if st.Error != nil {
+		t.Fatalf("expected ready after settings change restart, got %+v", st)
 	}
 }
 
-func TestCancelEnvironmentSetupCancelsInFlightInstall(t *testing.T) {
-	svc, binDir, _, _ := setupEnvTestService(t, "", true)
+func TestCancelEnvironmentSetupCancelsInFlightWorkspaceInit(t *testing.T) {
+	svc, _ := setupEnvTestService(t, true)
 	started := make(chan struct{})
-	stubUVEnvCmd(binDir, func(ctx context.Context) ([]byte, error) {
+	t.Cleanup(SetTestInitWorkspace(func(ctx context.Context, _ provisioning.InitWorkspaceOptions) (map[string]any, error) {
 		close(started)
 		<-ctx.Done()
 		return nil, ctx.Err()
-	})
+	}))
 
 	svc.StartEnvironmentSetup()
 	<-started
@@ -236,70 +176,24 @@ func TestCancelEnvironmentSetupCancelsInFlightInstall(t *testing.T) {
 	}
 }
 
-func TestBoundPathsOutdatedEntersBoundBlockedAndRecovers(t *testing.T) {
+func TestBoundPathsEnsureEnvironmentReachesReady(t *testing.T) {
 	withHubVersion(t, "0.20.0")
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cliPath := filepath.Join(root, cliBinaryName())
-	mustWriteFile(t, cliPath, []byte("dev-cli"), 0o755)
+	must(t, err)
 	wsDir := filepath.Join(root, "ws")
-	var currentVer atomic.Value
-	currentVer.Store("0.0.1")
 
 	svc := newTestService(t, Options{
 		Paths: &BoundPaths{
-			Source: "dev", CLI: cliPath, Workspace: wsDir,
+			Source: "dev", Workspace: wsDir,
 			Results: filepath.Join(wsDir, "results"), Models: filepath.Join(wsDir, "models"),
 			Engines: filepath.Join(wsDir, "engines"), Settings: filepath.Join(root, "settings.json"),
 		},
 		HostStatePath: filepath.Join(root, "host.json"),
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if slices.Contains(args, "--version") {
-				return inferyard.Execution{Stdout: []byte("inferyard " + currentVer.Load().(string) + "\n")}, nil
-			}
-			return inferyard.Execution{Stdout: []byte(`{"schema_version":3}`)}, nil
-		},
 	})
 
 	st, apiErr := svc.EnsureEnvironment(context.Background())
-	if apiErr == nil || apiErr.Code != "cli_outdated" || st.Phase != EnvPhaseBoundBlocked {
-		t.Fatalf("expected bound_blocked/cli_outdated, got st=%+v err=%+v", st, apiErr)
-	}
-
-	currentVer.Store("0.20.0")
-	st, apiErr = svc.EnsureEnvironment(context.Background())
 	if apiErr != nil || st.Phase != EnvPhaseReady {
-		t.Fatalf("expected ready after bound CLI updated, got st=%+v err=%+v", st, apiErr)
-	}
-}
-
-func TestUpdateSettingsRestartsFailedEnvironmentSetup(t *testing.T) {
-	svc, binDir, _, currentVer := setupEnvTestService(t, "0.0.1", true)
-	cliPath := filepath.Join(binDir, cliBinaryName())
-	var failFirst atomic.Bool
-	failFirst.Store(true)
-	stubUVEnvCmd(binDir, func(context.Context) ([]byte, error) {
-		if failFirst.Load() {
-			return []byte("proxy required"), errors.New("exit status 1")
-		}
-		mustWriteFile(t, cliPath, []byte("fake-cli"), 0o755)
-		currentVer.Store("0.20.0")
-		return []byte("installed"), nil
-	})
-
-	svc.StartAutoEnvironmentSetup()
-	waitEnvPhase(t, svc, EnvPhaseFailed)
-
-	failFirst.Store(false)
-	rawSource, _ := json.Marshal(DownloadSourceHuggingFace)
-	_, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"download_source": rawSource})
-	mustAPI(t, apiErr)
-
-	st := waitEnvPhase(t, svc, EnvPhaseReady)
-	if st.Error != nil {
-		t.Fatalf("expected ready after changing download_source, got %+v", st)
+		t.Fatalf("expected ready for bound paths with built-in CLI, got st=%+v err=%+v", st, apiErr)
 	}
 }
 

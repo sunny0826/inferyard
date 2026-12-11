@@ -4,11 +4,9 @@ import (
 	"cmp"
 	"context"
 	"inferyard/internal/provisioning"
-	"inferyard/studio/internal/inferyard"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 type PolystrataModelRequest struct {
@@ -284,10 +282,9 @@ func (s *Service) finishPolystrataModelSuccess(d *downloadEntry, cfgRaw, instRaw
 
 func (s *Service) runPolystrataModelAcquire(ctx context.Context, d *downloadEntry) {
 	defer d.cancel()
-	execCtx := inferyard.WithDrainGrace(ctx, 8*time.Second)
 	emitter := provisioning.NewProgressEmitter(nil, s.newTransferProgressCallback(d, nil))
 	opts := polystrataModelAcquireOptions(d.polystrataModel, d.dataDir, s.downloadProxy(), s.polystrataProvisionEnv(), emitter)
-	details, prepErr := s.runProvisioning(execCtx, func(callCtx context.Context) (map[string]any, error) {
+	details, prepErr := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return acquirePolystrataModel(callCtx, opts)
 	})
 	if prepErr == nil && ctx.Err() == nil {

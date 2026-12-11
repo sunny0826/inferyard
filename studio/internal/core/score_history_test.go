@@ -39,7 +39,7 @@ func writeFinishedRun(t *testing.T, root, reason string) {
 }
 
 func TestHistoryTreatsAbnormalStopAfterLastCaseAsIncomplete(t *testing.T) {
-	s := testService(t, nil)
+	s := testService(t)
 	ws, err := canonical(t.TempDir())
 	must(t, err)
 	root := filepath.Join(ws, "results")
