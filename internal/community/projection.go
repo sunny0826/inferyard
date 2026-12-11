@@ -409,6 +409,7 @@ func finalizeSubmission(manifestSHA string, fields projectedRunFields, visibilit
 	if hwLabel == "" {
 		hwLabel = "Unknown Hardware"
 	}
+	desc := describeModel(fields.modelCandidates)
 	var svgOutputs []SubmissionSVG
 	if fields.suite == svgSuite {
 		svgOutputs = fields.svgOutputs
@@ -418,6 +419,9 @@ func finalizeSubmission(manifestSHA string, fields projectedRunFields, visibilit
 		SourceManifestSHA256: manifestSHA,
 		ArtifactID:           boundID,
 		ModelSourceRef:       safeModelSourceRef(fields.modelCandidates),
+		ModelTitle:           desc.title,
+		ModelQuantization:    desc.quantization,
+		ModelPublisher:       desc.publisher,
 		BindingConfidence:    confidence,
 		Engine:               truncateRunes(engine, 64),
 		Backend:              truncateRunes(backend, 64),
