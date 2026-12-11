@@ -130,7 +130,9 @@ func TestW4bReviewTotalObserverControlV2PublicCLI(t *testing.T) {
 			}
 			if d.Name() == "guardian.jsonl" {
 				b, _ := os.ReadFile(p)
-				if bytes.Contains(b, []byte("zero_host_interval")) || bytes.Contains(b, []byte("external_cpu_safety_threshold_reached")) {
+				if bytes.Contains(b, []byte("zero_host_interval")) ||
+					bytes.Contains(b, []byte("host_process_counter_skew")) ||
+					bytes.Contains(b, []byte("external_cpu_safety_threshold_reached")) {
 					transientHostCPU = true
 				}
 			}

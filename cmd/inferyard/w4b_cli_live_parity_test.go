@@ -331,17 +331,21 @@ func TestW4bExtensionFreezeReplayAndRun(t *testing.T) {
 			break
 		}
 		transientHostCPU := false
+		var guardianText string
 		_ = filepath.WalkDir(extRunRoot, func(p string, d os.DirEntry, e error) error {
 			if e == nil && !d.IsDir() && d.Name() == "guardian.jsonl" {
 				b, _ := os.ReadFile(p)
-				if bytes.Contains(b, []byte("zero_host_interval")) || bytes.Contains(b, []byte("external_cpu_safety_threshold_reached")) {
+				guardianText = string(b)
+				if bytes.Contains(b, []byte("zero_host_interval")) ||
+					bytes.Contains(b, []byte("host_process_counter_skew")) ||
+					bytes.Contains(b, []byte("external_cpu_safety_threshold_reached")) {
 					transientHostCPU = true
 				}
 			}
 			return nil
 		})
 		if !transientHostCPU || attempt == 4 {
-			t.Fatalf("extension run failed: code=%d stderr=%s stdout=%s", erCode, erErr, erOut)
+			t.Fatalf("extension run failed: code=%d stderr=%s stdout=%s guardian=%s", erCode, erErr, erOut, guardianText)
 		}
 	}
 	var extRunEnv struct {

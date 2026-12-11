@@ -2,7 +2,10 @@ package runtime
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
+	stdruntime "runtime"
 	"testing"
 
 	"inferyard/internal/analysis"
@@ -132,5 +135,55 @@ func TestNextTrialSelectionFreshProcessAndBindService(t *testing.T) {
 		EndpointURL: "http://127.0.0.1:9099",
 	}); err == nil {
 		t.Fatal("expected service_binding_requires_endpoint_and_pid")
+	}
+}
+
+func TestResolveResumeSourceCanonicalizesAliasParentPath(t *testing.T) {
+	base := t.TempDir()
+	realUser := filepath.Join(base, "runneradmin")
+	batchRoot := filepath.Join(realUser, "batch-alias")
+	runDir := filepath.Join(batchRoot, "runs", "run-01")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canonRoot, err := canonicalResumePath(batchRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonRun, err := canonicalResumePath(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	aliasUser := filepath.Join(base, "RUNNER~1")
+	if err := os.Symlink(realUser, aliasUser); err != nil {
+		if stdruntime.GOOS == "windows" {
+			if jErr := exec.Command("cmd", "/c", "mklink", "/J", aliasUser, realUser).Run(); jErr != nil {
+				t.Fatalf("create alias symlink/junction: symlink=%v junction=%v", err, jErr)
+			}
+		} else {
+			t.Fatalf("os.Symlink failed: %v", err)
+		}
+	}
+	aliasFromRun := filepath.Join(aliasUser, "batch-alias", "runs", "run-01")
+	wantRun := &analysis.BatchRun{
+		Path: canonRun,
+		Trial: &analysis.TrialData{
+			Run: map[string]any{"run_id": "run-01", "trial_id": "t1"},
+		},
+	}
+	hist := PlanHistory{Root: canonRoot, Runs: []*analysis.BatchRun{wantRun}}
+
+	got, err := resolveResumeSource(hist, aliasFromRun)
+	if err != nil || got != wantRun {
+		t.Fatalf("resolveResumeSource failed for alias path %q (canon=%q): got=%+v err=%v", aliasFromRun, canonRun, got, err)
+	}
+
+	outsideRun := filepath.Join(base, "other-batch", "runs", "run-01")
+	if err := os.MkdirAll(outsideRun, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveResumeSource(hist, outsideRun); err == nil {
+		t.Fatal("expected resume_source_not_in_batch for outside run")
 	}
 }

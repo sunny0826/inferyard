@@ -185,7 +185,7 @@ func TestW3bWizardConfigCreateAndBindWithoutCLI(t *testing.T) {
 	srcRec := filepath.Join(ws, "source.json")
 	res, apiErr := s.WizardExecute(context.Background(), WizardRequest{
 		EngineName: engName, PreflightPath: preflight,
-		Command: fmt.Sprintf("inferyard config create --workspace %s --bundle zh-core --out %s --port 48861 --model-source %s --model-repo org/repo --model-revision rev123 --reasoning-mode off", ws, candOut, srcRec),
+		Command: fmt.Sprintf("inferyard config create --workspace %s --bundle zh-core --out %s --port 48861 --model-source %s --model-repo org/repo --model-revision rev123 --reasoning-mode off", quoteWizardArg(ws), quoteWizardArg(candOut), quoteWizardArg(srcRec)),
 	})
 	mustAPI(t, apiErr)
 	if res.ExitCode != 0 || res.Status != inferyard.Complete || gotCreate.Workspace != ws || gotCreate.Bundle != "zh-core" ||
@@ -199,7 +199,7 @@ func TestW3bWizardConfigCreateAndBindWithoutCLI(t *testing.T) {
 
 	boundOut := filepath.Join(ws, "bound", "wiz-b1")
 	bindRes, apiErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: fmt.Sprintf("inferyard config bind --candidate %s --pid 4321 --endpoint http://127.0.0.1:48861 --out %s", filepath.Join(candOut, "candidate.toml"), boundOut),
+		Command: fmt.Sprintf("inferyard config bind --candidate %s --pid 4321 --endpoint http://127.0.0.1:48861 --out %s", quoteWizardArg(filepath.Join(candOut, "candidate.toml")), quoteWizardArg(boundOut)),
 	})
 	mustAPI(t, apiErr)
 	if bindRes.ExitCode != 0 || bindRes.Status != inferyard.Complete || gotBind.PID != 4321 || gotBind.Endpoint != "http://127.0.0.1:48861" || gotBind.OutDir != boundOut {
@@ -211,7 +211,7 @@ func TestW3bWizardConfigCreateAndBindWithoutCLI(t *testing.T) {
 		return nil, &evidence.PreflightError{Code: "service_process_unavailable"}
 	})
 	errRes, apiErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: fmt.Sprintf("inferyard config bind --candidate %s --pid 4321 --endpoint http://127.0.0.1:48861 --out %s", filepath.Join(candOut, "candidate.toml"), filepath.Join(ws, "bound", "wiz-b2")),
+		Command: fmt.Sprintf("inferyard config bind --candidate %s --pid 4321 --endpoint http://127.0.0.1:48861 --out %s", quoteWizardArg(filepath.Join(candOut, "candidate.toml")), quoteWizardArg(filepath.Join(ws, "bound", "wiz-b2"))),
 	})
 	restoreBindErr()
 	mustAPI(t, apiErr)
@@ -219,7 +219,7 @@ func TestW3bWizardConfigCreateAndBindWithoutCLI(t *testing.T) {
 		t.Fatalf("unexpected wizard bind error result: %+v", errRes)
 	}
 	badPIDRes, apiErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: fmt.Sprintf("inferyard config bind --candidate %s --pid abc --endpoint http://127.0.0.1:48861 --out %s", filepath.Join(candOut, "candidate.toml"), filepath.Join(ws, "bound", "wiz-b3")),
+		Command: fmt.Sprintf("inferyard config bind --candidate %s --pid abc --endpoint http://127.0.0.1:48861 --out %s", quoteWizardArg(filepath.Join(candOut, "candidate.toml")), quoteWizardArg(filepath.Join(ws, "bound", "wiz-b3"))),
 	})
 	mustAPI(t, apiErr)
 	if badPIDRes.ExitCode != 2 || !slices.Equal(badPIDRes.Limitations, []string{"invalid_input"}) {
@@ -228,7 +228,7 @@ func TestW3bWizardConfigCreateAndBindWithoutCLI(t *testing.T) {
 	cCtx, cCancel := context.WithCancel(context.Background())
 	cCancel()
 	if _, cErr := s.WizardExecute(cCtx, WizardRequest{
-		Command: "inferyard config create --bundle zh-core --out " + filepath.Join(ws, "candidates", "wiz-cancel"),
+		Command: "inferyard config create --bundle zh-core --out " + quoteWizardArg(filepath.Join(ws, "candidates", "wiz-cancel")),
 	}); cErr == nil || cErr.Code != "cancelled" {
 		t.Fatalf("expected cancelled wizard config create, got %+v", cErr)
 	}

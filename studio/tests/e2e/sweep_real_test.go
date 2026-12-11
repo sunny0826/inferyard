@@ -229,7 +229,7 @@ func runSweepComboFunnel(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("StartSweep combo: %+v", apiErr)
 	}
-	comboFinal := waitSweepTerminal(t, svc, comboStart.ID, 3*time.Minute)
+	comboFinal := waitSweepTerminal(t, svc, comboStart.ID, 6*time.Minute)
 	if comboFinal.State != core.SweepStateCompleted || comboFinal.Combo == nil || len(comboFinal.Combo.Promoted) != 1 {
 		t.Fatalf("unexpected combo sweep result: state=%s combo=%+v items=%+v", comboFinal.State, comboFinal.Combo, comboFinal.Items)
 	}

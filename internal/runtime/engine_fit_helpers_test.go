@@ -32,6 +32,7 @@ type efFakeServer struct {
 	delay       time.Duration
 	busy        bool
 	reqCount    int
+	onChatStart func()
 }
 
 func newEFFakeServer(t *testing.T, engine, servedModel, apiKey, replyText string) *efFakeServer {
@@ -55,6 +56,7 @@ func (f *efFakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	replyText := f.replyText
 	delay := f.delay
 	busy := f.busy
+	onChatStart := f.onChatStart
 	f.mu.Unlock()
 
 	if apiKey != "" && r.Header.Get("Authorization") != "Bearer "+apiKey {
@@ -94,6 +96,9 @@ func (f *efFakeServer) handle(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.reqCount++
 		f.mu.Unlock()
+		if onChatStart != nil {
+			onChatStart()
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		fl, _ := w.(http.Flusher)

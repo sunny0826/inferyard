@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import unittest
+from pathlib import Path
 
-from tools.ensure_r2_cors import ensure_r2_cors, merge_public_read_cors
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ensure_r2_cors import ensure_r2_cors, merge_public_read_cors  # noqa: E402
 
 
 def _cp(rc: int, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:

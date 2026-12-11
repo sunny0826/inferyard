@@ -127,6 +127,13 @@ func amdSnapshotPlatform(_ context.Context, _ bool) map[string]any {
 	return unavailGPU("unsupported_platform")
 }
 
+func normalizeDarwinPowerPolicy(powerPolicy map[string]any) any {
+	if len(powerPolicy) == 0 {
+		return nil
+	}
+	return powerPolicy
+}
+
 // EnvironmentSnapshot returns the macOS runtime environment snapshot matching macos_identity.py.
 func EnvironmentSnapshot(ctx context.Context, constants map[string]any) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
@@ -147,14 +154,13 @@ func EnvironmentSnapshot(ctx context.Context, constants map[string]any) (map[str
 	acSources := map[string]any{}
 	if acPtr != nil {
 		acVal = *acPtr
+		acSources["iokit:providing-power"] = "0"
 		if *acPtr {
 			acSources["iokit:providing-power"] = "1"
-		} else {
-			acSources["iokit:providing-power"] = "0"
 		}
 	}
 	var profile any
-	if powerPolicy != nil {
+	if len(powerPolicy) > 0 {
 		if low, ok := strictInt(powerPolicy["low_power_mode"]); ok {
 			profile = fmt.Sprintf("macos-low-power:%d", low)
 		}
@@ -176,16 +182,14 @@ func EnvironmentSnapshot(ctx context.Context, constants map[string]any) (map[str
 		}
 		return nil
 	})
-	durabilityVal := constantValue(constants, "evidence_durability", func() any {
-		return durabilityMeta()
-	})
+	durabilityVal := constantValue(constants, "evidence_durability", func() any { return durabilityMeta() })
 	overrides := map[string]any{
 		"boot_id":             bootVal,
 		"memory_source":       "host_statistics64:free+inactive",
 		"ac_sources":          acSources,
 		"ac_online":           acVal,
 		"profile":             profile,
-		"macos_power_policy":  powerPolicy,
+		"macos_power_policy":  normalizeDarwinPowerPolicy(powerPolicy),
 		"swap_pages":          map[string]any{"pswpin": swap["pswpin"], "pswpout": swap["pswpout"]},
 		"swap_source":         swap["source"],
 		"page_size_bytes":     swap["page_size_bytes"],

@@ -8,13 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
+	"inferyard/internal/platforms"
 	"inferyard/internal/scoring"
 )
 
@@ -177,13 +177,12 @@ func buildV2BatchFixture(t *testing.T, eligible bool) (string, string) {
 	if err != nil {
 		t.Fatalf("ReadFrozenPlan: %v", err)
 	}
-	modelStat, err := os.Stat(modelDir)
-	if err != nil {
+	if _, err := os.Stat(modelDir); err != nil {
 		t.Fatal(err)
 	}
 	var devID, inoID int64
-	if st, ok := modelStat.Sys().(*syscall.Stat_t); ok {
-		devID, inoID = int64(st.Dev), int64(st.Ino)
+	if dev, ino, ok := platforms.FileDeviceInode(modelDir); ok {
+		devID, inoID = int64(dev), int64(ino)
 	}
 
 	allTrials := asMapSlice(plan["trials"])

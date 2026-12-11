@@ -88,7 +88,32 @@ func candBuildEngineAndConditions(
 	if policy, exists := bctx.environment["macos_power_policy"]; exists && policy != nil {
 		conditions["macos_power_policy"] = deepCopyAny(policy)
 	}
+	if adm := candLinuxEnvironmentAdmission(bctx.system, bctx.environment); adm != nil {
+		conditions["environment_admission"] = adm
+	}
 	return engineSection, conditions
+}
+
+func candLinuxEnvironmentAdmission(system string, env map[string]any) map[string]any {
+	if system != "Linux" {
+		return nil
+	}
+	observedRequired := make([]any, 0, 4)
+	if _, ok := env["ac_online"].(bool); ok {
+		observedRequired = append(observedRequired, "ac_online")
+	}
+	for _, k := range []string{"profile", "governor", "epp"} {
+		if strVal(env[k]) != "" {
+			observedRequired = append(observedRequired, k)
+		}
+	}
+	if len(observedRequired) == 4 {
+		return nil
+	}
+	return map[string]any{
+		"definition":      "environment-admission.v2",
+		"required_fields": observedRequired,
+	}
 }
 
 func candBuildLocalConfig(
